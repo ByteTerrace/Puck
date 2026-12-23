@@ -441,7 +441,6 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   }
   let lanes = Lanes.count(&c, of.type)
   if lanes > 1 {
-    if it.is_exported { c.stop(.vector_table, it.node) return 0 }
     let values: &[u128] = c.kept.zeros(u64(many) * lanes)
     var at = first
     for nth in 0..many {
@@ -843,7 +842,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if not has_type or lanes != count {
     for k in 0..count {
       let part = c.part(node, k)
-      let one = widest(&c, part)
+      let one = if Shading.stage(&c) != .none then preview(&c, part) else widest(&c, part)
       if not c.goes_on() { return one }
       if Lanes.is_one(&c, one) { is_vector[k] = true }
       let own = Lanes.opened(&c, one)
@@ -1792,6 +1791,7 @@ positional fn native(
         }
         if what.means == .local { return never(&c, .snapshot_type, first) }
       }
+      let _ = Shading.require_frame(&c, node)
       return never(&c, .snapshot_layout, node)
     }
     convert { return conversion(&c, first, of.kind, .proved, node) }
@@ -2396,6 +2396,14 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
         else Numbers.absolute(&c, even, node)
   }
   if c.kind(inner) == .Invoke {
+    let of = c.built_in(inner)
+    if of.does == .whole {
+      let args = c.part(inner, 1)
+      if c.count(args) != 1 or c.own(c.first(args)) != "" { return never(&c, .as_many_values_as_it_takes, inner) }
+      let a = expression(&c, argument(&c, inner, 0), Checking.Want(several = true))
+      if not c.goes_on() { return a }
+      return Shading.rounded(&c, of.op, a, want, inner)
+    }
     let kind = c.kind_named(inner)
     if kind != .none { return conversion(&c, argument(&c, inner, 0), kind, .saturate, node) }
   }
@@ -2501,6 +2509,17 @@ positional fn strict_fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
   c.cuts = false
   let found = fitted(&c, node, to)
   c.cuts = outer
+  return found
+}
+
+// A shader tuple can contain a conversion such as float32(index). Asking its width under wrap would
+// turn that conversion into a different operation. Check it in its own mode and discard the steps.
+positional fn preview(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let from = c.draft.here()
+  let outer = Elses.hush(&c)
+  let found = expression(&c, node, Checking.Want(several = true))
+  Elses.speak(&c, outer)
+  c.draft.cut(from)
   return found
 }
 

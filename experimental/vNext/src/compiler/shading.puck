@@ -65,12 +65,19 @@ positional fn dimension(c: &Checking.Checking, block: u32, name: [u8]) -> u32 {
   return c.draft.put(row, [], Pir.single(kind = .float32), Bounds.any, label)
 }
 
-/// Both stages name the frame even if only one reads the dimensions.
-export positional fn screen(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let own = c.functions.get(c.function) else { c.stop(.on_gpu, node) return Checking.Found() }
-  let drawing = &c.graphics.items[own.of_pass] else { c.stop(.on_gpu, node) return Checking.Found() }
+/// Both stages name the frame even if only one reads the dimensions or a snapshot.
+export positional fn require_frame(c: &Checking.Checking, node: u32) -> u32 {
+  let own = c.functions.get(c.function) else { c.stop(.in_a_stage, node) return 0 }
+  let drawing = &c.graphics.items[own.of_pass] else { c.stop(.in_a_stage, node) return 0 }
   let block = frame(&c)
   drawing.push = block
+  return block
+}
+
+/// The width and height of the screen in pixels.
+export positional fn screen(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let block = require_frame(&c, node)
+  if not c.goes_on() { return Checking.Found() }
   let width = dimension(&c, block, "width")
   return pair(&c, width, dimension(&c, block, "height"), "size")
 }
@@ -125,6 +132,36 @@ positional fn angle(c: &Checking.Checking, vector: u32) -> u32 {
   return d.put(Pir.Step(op = .select), [absent, zero, turns], type, Bounds.any, c.labels.t)
 }
 
+positional fn needed(c: &Checking.Checking, node: u32) -> bool {
+  let own = &c.functions.items[c.function] else { c.stop(.on_gpu, node) return false }
+  if c.in_constant() or (own.effect != .pure and own.effect != .floats and own.effect != .gpu) {
+    c.stop(.on_gpu, node)
+    return false
+  }
+  own.effect = .gpu
+  own.needs_gpu = true
+  c.leaves_tests()
+  return true
+}
+
+/// Only a saturating floor or round can promise that every float gives an integer of the required width.
+export positional fn rounded(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  arg: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  let one = Lanes.opened(&c, arg)
+  if one.kind != .float32 { c.stop(.sat_of_other_values, node) return Checking.Found() }
+  if not needed(&c, node) { return Checking.Found() }
+  let value = Operators.held(&c, one).value
+  let unsigned = want.kind == .u32 or c.row(want.type).is.kind == .u32
+  let type = Pir.vector(kind = if unsigned then .u32 else .i32, lanes = c.draft.code.type(value).lanes)
+  let step = Pir.Step(op = if op == .floor then .shade_floor else .shade_nearest)
+  return result(&c, c.draft.put(step, [value], type, Bounds.full(type.kind), c.name("whole")))
+}
+
 /// Chooses the type from the operands, then from the place of a call with only untyped arguments.
 /// A scalar edge or exponent is evaluated once and repeated in each lane.
 export positional fn math(
@@ -134,14 +171,7 @@ export positional fn math(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
-  let own = &c.functions.items[c.function] else { c.stop(.on_gpu, node) return Checking.Found() }
-  if c.in_constant() or (own.effect != .pure and own.effect != .floats and own.effect != .gpu) {
-    c.stop(.on_gpu, node)
-    return Checking.Found()
-  }
-  own.effect = .gpu
-  own.needs_gpu = true
-  c.leaves_tests()
+  if not needed(&c, node) { return Checking.Found() }
   var lanes: u32 = 0
   for arg in args {
     if Numbers.is_bare(arg) { continue }

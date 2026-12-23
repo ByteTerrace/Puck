@@ -128,7 +128,9 @@ export positional fn converted(
   node: u32,
 ) -> Checking.Found {
   let one = Lanes.opened(&c, of)
-  if one.kind.is_float() or kind.is_float() { return never(&c, .floats, node) }
+  if one.kind.is_float() or kind.is_float() {
+    return Lanes.closed(&c, Reals.converted(&c, one, kind, node))
+  }
   if not c.goes_on() { return of }
   let fails = c.fails
   c.fails = false
