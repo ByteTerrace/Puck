@@ -26,5 +26,6 @@ Which of two neighbours to take:
   texts themselves.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end.
+- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
