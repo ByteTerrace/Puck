@@ -161,7 +161,11 @@ positional fn nested(
   if kind == .Name { return named(&c, node, want) }
   if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
   if kind == .Group and is_by_order(&c, want.type) { return made(&c, want.type, node, false, node) }
-  if kind == .Group and c.row(want.type).is.form == .record { return TellCalls.named_record(&c, node, want.type) }
+  let record = c.row(want.type).is
+  // The struct of a few addresses has no name in the source, and takes them as they stand.
+  if kind == .Group and record.form == .record and c.text(record.name) != "(,)" {
+    return TellCalls.named_record(&c, node, want.type)
+  }
   if kind == .Group { return tuple(&c, node, want) }
   if kind == .Text and want.kind == .ptr and c.function != nowhere { return ended(&c, node) }
   if kind == .Select or kind == .Element or kind == .Part or kind == .Text {
@@ -5599,7 +5603,7 @@ positional fn other_state(c: &Checking.Checking, node: u32, home: [u8], type: u3
   if not c.is_test_run() or c.is_raw or c.row(type).bytes > 1 << 20 { return never(&c, .state_that_a_test_makes, node) }
   let by = c.meaning(Imports.under(&c, home, "state'begun"))
   if by.means != .function { return never(&c, by.why, node) }
-  if not starts(&c, type, node) { return Checking.Found() }
+  // Its module proved that it starts, also where no zero is a value of a field, as in `target: u32 in 128..=208 = 128`.
   let bytes = c.row(type).bytes
   return begun_by(&c, by.at, bytes, Imports.owner_of(&c, home), node)
 }
