@@ -669,6 +669,15 @@ positional fn are_apart(c: &Edited.Code, l: &Apart.Loop, a: Apart.Access, b: Apa
   return a.whole.known and b.whole.known and a.whole.base != b.whole.base
 }
 
+// The lanes already loaded for [row] since the last store, or [Pir.nowhere].
+positional fn loaded_row(b: &Block, row: u32) -> u32 {
+  for k in b.since..b.loaded.count {
+    let one = b.loaded.get(k) else { break }
+    if one.row == row { return one.value }
+  }
+  return nowhere
+}
+
 positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   let a = access_at(&l, at) else { return }
   let row = l.accesses.get(a.row) else a
@@ -683,11 +692,7 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     return
   }
   if certain { c.room.push(&b.sure, a.row) }
-  var made = nowhere
-  for k in b.since..b.loaded.count {
-    let one = b.loaded.get(k) else { break }
-    if one.row == a.row { made = one.value }
-  }
+  var made = loaded_row(&b, a.row)
   if made == nowhere {
     made = put(&c, &b, Pir.Step(op = .load, mark = c.step(at).mark), [address(&c, &l, &b, row.near)], b.all)
     c.room.push(&b.loaded, Lanes(row = a.row, value = made))
@@ -785,7 +790,11 @@ positional fn both(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     }
     let to = address(&c, &l, &b, a.near)
     if stands != nowhere {
-      let was = put(&c, &b, Pir.Step(op = .load, mark = c.step(one.at).mark), [to], b.all)
+      var was = loaded_row(&b, one.row)
+      if was == nowhere {
+        was = put(&c, &b, Pir.Step(op = .load, mark = c.step(one.at).mark), [to], b.all)
+        c.room.push(&b.loaded, Lanes(row = one.row, value = was))
+      }
       let _ = note(&c, &b, stands, known_by(&b, type), was)
     }
     give(&c, &l, &b, a, value, to)
@@ -961,7 +970,8 @@ positional fn gained(
       let form: Place = if c.type(v).kind.bytes() <= b.bytes then .low else .exact
       var part = lanes(&c, &l, &b, c.read_at(at, if first then 1 else 0), form)
       if taken != nowhere { part = two(&c, &b, .bits_and, taken, part) }
-      all = two(&c, &b, step.op, all, put(&c, &b, Pir.Step(op = .lanes_sum), [part], c.type(sum)))
+      let added = if b.bytes == 8 then part else put(&c, &b, Pir.Step(op = .lanes_sum), [part], c.type(sum))
+      all = two(&c, &b, step.op, all, added)
       v = c.read_at(at, if first then 0 else 1)
     } else if step.op == .bits_or {
       let first = any(for one in l.summing.used() { one == c.read_at(at, 0) })
@@ -1099,11 +1109,15 @@ positional fn settled(c: &Edited.Code, b: &Block, carry: Apart.Carry, start: u32
   if carry.way != .gathers { return start }
   if carry.op == .bits_or { return two(&c, &b, .bits_or, start, carry.lanes) }
   if carry.op == .add {
-    let part = stack([u32; 4])
-    for k in 0..4 { part[k] = put(&c, &b, Pir.Step(op = .extract, number = k), [carry.lanes], wide) }
-    let one = two(&c, &b, .add, part[0], part[1])
-    let other = two(&c, &b, .add, part[2], part[3])
-    return two(&c, &b, .add, start, narrow(&c, &b, two(&c, &b, .add, one, other), type))
+    let vec = c.type(carry.lanes)
+    let high = stack([u32; 4])
+    for k in 0..4 { high[k] = put(&c, &b, Pir.Step(op = .extract, number = (k + 2) & 3), [carry.lanes], wide) }
+    let half = two(&c, &b, .add, carry.lanes, put(&c, &b, Pir.Step(op = .vector), high, vec))
+    let swap = stack([u32; 4])
+    for k in 0..4 { swap[k] = put(&c, &b, Pir.Step(op = .extract, number = k ^ 1), [half], wide) }
+    let whole = two(&c, &b, .add, half, put(&c, &b, Pir.Step(op = .vector), swap, vec))
+    let total = put(&c, &b, Pir.Step(op = .extract, number = 0), [whole], wide)
+    return two(&c, &b, .add, start, narrow(&c, &b, total, type))
   }
   // The greatest lane is the least of the complements.
   let least = Pir.Step(op = .lanes_least)
