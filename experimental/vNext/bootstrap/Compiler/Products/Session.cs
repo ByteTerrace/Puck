@@ -558,19 +558,21 @@ public sealed class Session(Shelf? shelf = null, Pieces? pieces = null) {
                 changes.Add(new(stands, latest.GetValueOrDefault(name) ?? stands));
                 return Used(stands);
             }
-            // It checks no module of which it cannot see an import that is there, and none whose text has a mistake. Of one that is nowhere it says so.
-            if (brokenHere || Checker.ImportsOf(syntax).Any(i => failed.Contains(i.Name))) return null;
+            // It checks no module whose text has a mistake, and none that implements an interface with one.
+            if (brokenHere || syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } face && failed.Contains(syntax.TextOf(face)) && !faces.ContainsKey(syntax.TextOf(face))) return null;
+            // What an import with mistakes would show is missing here, so that this module has no code, and only its own mistakes are told.
+            var cut = Checker.ImportsOf(syntax).Any(i => failed.Contains(i.Name));
             ModuleProduct[] seen = [.. products.Values];
-            FromPuck Handed(string stage, bool tests) => stages.Run(stage, () => FromPuck.Of(source, name, products.Values, declared.Values, tests, before: previous, settled: settled));
+            FromPuck Handed(string stage, bool tests) => stages.Run(stage, () => FromPuck.Of(source, name, products.Values, declared.Values, tests, before: previous, settled: settled, known: names));
             var blocks = syntax.All(SyntaxKind.Example).ToArray();
             var made = Handed("check", false);
             d.AddRange(made.Said);
             words.AddRange(made.Remarks);
             // Without a message for the author the reason stands for one.
-            if (!d.Any) untaken.AddRange(made.Stops);
+            if (!d.Any && !cut) untaken.AddRange(made.Stops);
             var tests = blocks.Length > 0 && (d.Any || made.Pir is not null) ? Handed("examples", true) : null;
             Diagnostic[] aside = [.. (tests?.Said ?? []).Where(e => blocks.Any(x => x.Span.Start <= e.Span.Start && e.Span.End <= x.Span.End))];
-            if (d.Any || made.Pir is not { } pir) {
+            if (cut || d.Any || made.Pir is not { } pir) {
                 words.AddRange(aside);
                 return null;
             }

@@ -918,10 +918,10 @@ export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u3
   return Checking.Found()
 }
 
-// Whether [name] is a module that is imported and that nobody has. The import says so, once.
+// Whether [name] is a module that is imported and shows nothing. Its import says that nobody has it, or it has mistakes
+// of its own.
 positional fn missing_import(c: &Checking.Checking, name: [u8]) -> bool {
-  return any(for one in c.modules.used() { c.names.text(one) == name })
-      and not any(for one in c.shown { one.module == name })
+  return any(for one in c.modules.used() { c.names.text(one) == name }) and not c.is_shown(name)
 }
 
 /// Tells `N008` where the random source [node] stands for a value.
@@ -1197,7 +1197,8 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
       }
       return
     }
-    if any(for s in c.shown { s.module == mod_name }) {
+    if missing_import(&c, mod_name) { return }
+    if c.is_known(mod_name) {
       let hdr_end = header_end(&c)
       c.told.book.tell(
         .N001,
@@ -1210,7 +1211,6 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
       c.told.book.more(hdr_end, hdr_end, "\nsuggestion: \nimport {a}")
       return
     }
-    if missing_import(&c, mod_name) { return }
     let near = near_imported_module(&c, mod_name)
     if near != "" {
       c.told.book.tell(
@@ -1287,6 +1287,7 @@ export positional fn not_module_function(c: &Checking.Checking, node: u32, calle
     c.told.book.more(call_span.start, call_span.end, "\nsuggestion: {a}")
   } else {
     let mod_name = text_of(&c, c.part(callee, 0))
+    if missing_import(&c, mod_name) { return Checking.Found() }
     let fn_name = Records.selected(&c, callee)
     c.told.book.tell(
       .N010,
@@ -1362,7 +1363,7 @@ export positional fn missing_module(c: &Checking.Checking, node: u32) {
 /// Defers `N004` for an unknown owner input module until checking finishes, so real faults in the module take
 /// precedence.
 export positional fn missing_owner(c: &Checking.Checking, node: u32) {
-  if c.told.deferred_owner == 0 { c.told.deferred_owner = node }
+  if c.told.deferred_owner == 0 and not c.is_known(c.word(c.part(node, 0), 0)) { c.told.deferred_owner = node }
   c.stop(.fault, node)
 }
 
@@ -1802,6 +1803,7 @@ export positional fn not_member_base(c: &Checking.Checking, found: Checking.Foun
 export positional fn missing_module_member(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not fault_here(&c, node) { return Checking.Found() }
   let mod_name = text_of(&c, c.part(node, 0))
+  if missing_import(&c, mod_name) { return Checking.Found() }
   let name = Records.selected(&c, node)
   let mtok = select_member_token(&c, node)
   let whole = Telling.span(&c.tree, node)

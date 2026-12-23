@@ -245,8 +245,20 @@ export struct Said {
   limits: Bounds.Range = Bounds.any
 }
 
-/// What another module shows, as bytes that [Interfaces] describes.
+/// What another module shows, as bytes that [Interfaces] describes. Without bytes it is only known that the program has
+/// the module: it has mistakes of its own, or nobody needed it so far. An import of it is right, and what the module
+/// takes from it is passed over without a message.
 export struct Shown { module: [u8] interface: [u8] }
+
+/// Whether the module [name] shows what it has.
+export positional fn is_shown(c: &Checking, name: [u8]) -> bool {
+  return any(for one in c.shown { one.module == name and length(one.interface) > 0 })
+}
+
+/// Whether the program has the module [name], which may show nothing.
+export positional fn is_known(c: &Checking, name: [u8]) -> bool {
+  return any(for one in c.shown { one.module == name })
+}
 
 /// A struct or an enum of the module or its `state`, or a type that another module shows, which has no node.
 export struct Struct {

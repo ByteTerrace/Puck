@@ -67,7 +67,8 @@ public static unsafe partial class Front {
         Diagnostics? said = null,
         IEnumerable<DeclaredInterface>? interfaces = null,
         Seq<Seq<UInt128>>? given = null,
-        LayoutDescriptor? before = null) {
+        LayoutDescriptor? before = null,
+        IEnumerable<string>? known = null) {
         if (Entered("check") == 0) throw Older("checker.puck");
         var pins = new List<GCHandle>();
         Tree.View Pinned(byte[] bytes) {
@@ -75,8 +76,9 @@ public static unsafe partial class Front {
             return new((void*)pins[^1].AddrOfPinnedObject(), bytes.Length);
         }
         Shown Seen(string name, ModuleInterface of) => new() { Module = Pinned(Encoding.UTF8.GetBytes(name)), Interface = Pinned(of.Encoded) };
-        // `Conforms.mark` tells a declared interface from a module.
-        Shown[] others = [.. shown.Select(m => Seen(m.Module, m)), .. (interfaces ?? []).Select(i => Seen($"interface {i.Name}", i.Face))];
+        // `Conforms.mark` tells a declared interface from a module. A module that is only known by its name shows no bytes.
+        Shown[] others = [.. shown.Select(m => Seen(m.Module, m)), .. (interfaces ?? []).Select(i => Seen($"interface {i.Name}", i.Face)),
+            .. (known ?? []).Except(shown.Select(m => m.Module)).Select(n => new Shown { Module = Pinned(Encoding.UTF8.GetBytes(n)), Interface = Pinned([]) })];
         var answers = new Answer[1];
         if (given is { Count: > 0 }) {
             answers[0].Given = Pinned(EncodeGiven(given));
@@ -130,7 +132,7 @@ public static unsafe partial class Front {
         } finally {
             Close(all);
         }
-        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), asked, said, interfaces, given, before: before);
+        if (again) return Checked(tree, shown, null, Encoding.UTF8.GetBytes(lend?.Invoke(asks.Split('\n', StringSplitOptions.RemoveEmptyEntries)) ?? "module lent\n"), asked, said, interfaces, given, before, known);
         return answer;
     }
 

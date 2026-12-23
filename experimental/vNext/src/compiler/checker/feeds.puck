@@ -46,7 +46,8 @@ export positional fn owner(c: &Checking.Checking, at: u32) {
   let is_free = what == .nothing or what == .module
   if c.kind(type) != .NamedType or whole.end != whole.first + 1 or not is_free or Lanes.named(text).lanes > 1 { return }
   one.is_owner = true
-  if not any(for other in c.shown { other.module == text }) { TellNames.missing_owner(&c, one.node) }
+  if c.is_known(text) { Imports.bring(&c, name) }
+  if not c.is_shown(text) { TellNames.missing_owner(&c, one.node) }
   if c.count(one.node) > 1 { TellTypes.input_default(&c, one.node) }
   let module = c.child(0, .Module)
   var item = c.first(module)
@@ -54,7 +55,6 @@ export positional fn owner(c: &Checking.Checking, at: u32) {
     if c.kind(item) == .Import and c.word(item, 1) == text { TellDeclared.redundant_import(&c, item, text) }
     item = c.after(module, item)
   }
-  if c.goes_on() { Imports.bring(&c, name) }
   let _ = c.is_done(one.name, true)
 }
 
