@@ -9,13 +9,22 @@ module Tied
 import Checking
 import Claims
 import Elses
+import Lanes
 import Pir
 import Places
 import Records
+import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere
 const size: u32 = 40
+
+/// A member's default can satisfy a comparison even though a block of zero bytes would not.
+export positional fn marks(c: &Checking.Checking, all: Pir.Span, positional: bool) -> Types.Marks {
+  var own: Types.Marks = if positional then .positional else .none
+  if any(for one in Claims.of(&c, all) { one.gap > 0 }) { own = own | .fails_zero }
+  return own
+}
 
 /// The claims [all] as [Types.Type.facts].
 export positional fn pack(c: &Checking.Checking, all: Pir.Span) -> u32 {
@@ -31,6 +40,7 @@ export positional fn pack(c: &Checking.Checking, all: Pir.Span) -> u32 {
     store(u32, &to[24..28], one.high.of)
     store(u32, &to[28..32], one.high.leaf)
     store(u32, &to[32..36], one.said)
+    store(u32, &to[36..40], one.lane)
   }
   return c.run(bytes)
 }
@@ -50,13 +60,29 @@ export positional fn at(c: &Checking.Checking, type: u32, nth: u32) -> Checking.
     high = Checking.Claimed(of = load(u32, from[24..28]), leaf = load(u32, from[28..32])),
     gap = load(i128, from[0..16]),
     said = load(u32, from[32..36]),
+    lane = load(u32, from[36..40]),
   )
 }
 
-/// Whether zeros are as all claims of [type] say, and no member that they name begins as anything else.
-export positional fn begins_right(c: &Checking.Checking, type: u32) -> bool {
-  if any(for part in c.members(type) where part.start != 0 { names(&c, type, c.text(part.name)) }) { return false }
-  for nth in 0..count(&c, type) { if at(&c, type, nth).gap > 0 { return false } }
+// As in Records.start, a missing run means zeros. Only a plain member may have a nonzero start here.
+positional fn first(c: &Checking.Checking, type: u32, name: Checking.Claimed, lane: u32) -> i256? {
+  if name.of == nowhere { return 0 }
+  let part = c.members(type)[name.of] else { return none }
+  if part.start == 0 { return 0 }
+  let is = c.row(part.type).is
+  if is.form != .plain or name.leaf != 0 or not is.kind.is_integer() or is.kind.bytes() > 8 { return none }
+  if (lane == 0) != (is.lanes == 1) or lane > is.lanes { return none }
+  return Records.number_at(&c, is.kind, c.text(part.start), sat(lane - 1)).range.low
+}
+
+/// Whether all claims of [type] hold for the values its members begin with, or none for an unknown start.
+export positional fn begins_right(c: &Checking.Checking, type: u32) -> bool? {
+  for nth in 0..count(&c, type) {
+    let one = at(&c, type, nth)
+    let a = first(&c, type, one.low, one.lane) else { return none }
+    let b = first(&c, type, one.high, one.lane) else { return none }
+    if sat(a + one.gap) > b { return false }
+  }
   return true
 }
 
@@ -72,12 +98,18 @@ export positional fn names(c: &Checking.Checking, type: u32, name: [u8]) -> bool
 }
 
 // The number that [name] is in the value [whole] of a struct.
-positional fn number(c: &Checking.Checking, whole: Checking.Found, name: Checking.Claimed) -> Checking.Found {
+positional fn number(
+  c: &Checking.Checking,
+  whole: Checking.Found,
+  name: Checking.Claimed,
+  lane: u32,
+) -> Checking.Found {
   if name.of == nowhere { return c.number(.i64, 0, c.draft.here()) }
   var nth = name.leaf
   let all = c.members(whole.type)
   for k in 0..min(length(all), name.of) { nth = sat(nth + Records.leaves(&c, all[k].type).count) }
-  return Records.leaf(&c, whole, nth)
+  let part = Records.leaf(&c, whole, nth)
+  return if lane == 0 then part else Lanes.lane(&c, part, lane - 1)
 }
 
 /// Proves what the struct says of the value [whole] that is made of it. Where an `else` is around, it is asked.
@@ -85,8 +117,8 @@ export positional fn prove(c: &Checking.Checking, whole: Checking.Found, node: u
   for nth in 0..count(&c, whole.type) {
     if not c.goes_on() { return }
     let one = at(&c, whole.type, nth)
-    let a = number(&c, whole, one.low)
-    let b = number(&c, whole, one.high)
+    let a = number(&c, whole, one.low, one.lane)
+    let b = number(&c, whole, one.high, one.lane)
     if a.gives != .nothing and b.gives != .nothing and Places.is_inside(&c, a, one.gap, b) { continue }
     if not c.fails or a.kind != b.kind or one.gap < 0 or one.gap > 1 {
       c.stop(.what_a_struct_says_of_its_members, node)
@@ -100,6 +132,6 @@ export positional fn prove(c: &Checking.Checking, whole: Checking.Found, node: u
 export positional fn tell(c: &Checking.Checking, whole: Checking.Found) {
   for nth in 0..count(&c, whole.type) {
     let one = at(&c, whole.type, nth)
-    Claims.tie(&c, number(&c, whole, one.low), one.gap, number(&c, whole, one.high), nowhere)
+    Claims.tie(&c, number(&c, whole, one.low, one.lane), one.gap, number(&c, whole, one.high, one.lane), nowhere)
   }
 }

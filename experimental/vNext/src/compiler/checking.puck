@@ -541,7 +541,13 @@ export struct Version {
 export struct Claimed { of: u32 = nowhere leaf: u32 = 0 }
 
 /// That [low] and [gap] are at most [high], as [said] in [Checking.types] writes it.
-export struct Claim { low: Claimed = Claimed() high: Claimed = Claimed() gap: i256 = 0 said: u32 = 0 }
+export struct Claim {
+  low: Claimed = Claimed()
+  high: Claimed = Claimed()
+  gap: i256 = 0
+  said: u32 = 0
+  lane: u32 = 0  /// In a struct's `all(a <= b)`, one more than the lane of both members.
+}
 
 /// Functions that call each other: how many calls of those that count theirs can be open, and how many calls there can
 /// be of those that bound them, or 0 where none does.

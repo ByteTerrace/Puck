@@ -1123,7 +1123,13 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     Afresh.assign(&c, node)
     return
   }
-  if c.is_tied and c.kind(c.target(node)) == .Select { alone(&c, c.target(node)) }
+  if c.is_tied and c.kind(c.target(node)) == .Select {
+    let target = c.target(node)
+    alone(&c, target)
+    // A write of box.low.x also changes box.low.
+    let base = c.first(target)
+    if c.kind(base) == .Select and Lanes.nth(Records.selected(&c, target)) != nowhere { alone(&c, base) }
+  }
   if Scripts.is_named(&c, c.target(node)) {
     c.stop(.script_that_is_started_or_stopped, node)
     return

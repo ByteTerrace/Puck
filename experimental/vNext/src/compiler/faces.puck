@@ -196,8 +196,8 @@ positional fn facts(c: &Checking.Checking, all: [Checking.Claim], node: u32) -> 
     let one = all[k]
     let a = one.low
     let b = one.high
-    let low = Interfaces.Term(of = place_of(a), leaf = a.leaf, times = "1", lane = 0)
-    let high = Interfaces.Term(of = place_of(b), leaf = b.leaf, times = "-1", lane = 0)
+    let low = Interfaces.Term(of = place_of(a), leaf = a.leaf, times = "1", lane = one.lane)
+    let high = Interfaces.Term(of = place_of(b), leaf = b.leaf, times = "-1", lane = one.lane)
     let is_before = low.of < high.of or (low.of == high.of and low.leaf < high.leaf)
     let terms: &[Interfaces.Term] = c.kept.zeros((if a.of == nowhere then 0 else 1)
         + (if b.of == nowhere then 0 else 1))
