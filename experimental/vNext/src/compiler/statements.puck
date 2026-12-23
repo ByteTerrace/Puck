@@ -1034,6 +1034,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   if is_typed {
     type = Expressions.said(&c, first)
     found = fitted(&c, last, type)
+    if c.telling and c.why == .fault { TellEffects.local(&c, node, type) }
   } else if c.kind(last) == .Match or c.kind(last) == .Block {
     found = Matches.given(&c)
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))

@@ -55,7 +55,22 @@ export positional fn fit(
   like: Checking.Found,
 ) -> Checking.Found {
   if c.tries { return c.unproved(.none, like, node) }
-  if c.fault(node) { needs(&c, node, kind, c.range(a), a.kind) }
+  if c.fault(node) {
+    // In an exact expression the division ran in a wider type. Its operands still tell us why narrowing fails.
+    let got = c.range(a)
+    let full = Bounds.full(kind)
+    if a.said == kind
+        and kind.is_integer()
+        and kind.is_signed()
+        and c.kind(node) == .Binary
+        and c.own(node) == "/"
+        and got.low >= full.low
+        and got.high == sat(0 - full.low) {
+      overflow(&c, node, kind)
+    } else {
+      needs(&c, node, kind, got, a.kind)
+    }
+  }
   return like
 }
 
@@ -120,18 +135,20 @@ export positional fn divisor(
 
 export positional fn division(c: &Checking.Checking, node: u32, a: Checking.Found) -> Checking.Found {
   if c.tries { return c.unproved(.none, a, node) }
-  if c.fault(node) {
-    let at = Telling.span(&c.tree, node)
-    c.told.book.tell(
-      .R003,
-      at.start,
-      at.end,
-      "Cannot rule out signed division overflow for `{a}`\nnote: Dividing {b} by `-1` overflows.\nhelp: Exclude that pair or handle it with `else`.\nplaceholder: 0",
-      a.kind.name(),
-      TellRanges.show(&c, a.kind, Bounds.exactly(Bounds.full(a.kind).low)),
-    )
-  }
+  if c.fault(node) { overflow(&c, node, a.kind) }
   return a
+}
+
+positional fn overflow(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
+  let at = Telling.span(&c.tree, node)
+  c.told.book.tell(
+    .R003,
+    at.start,
+    at.end,
+    "Cannot rule out signed division overflow for `{a}`\nnote: Dividing {b} by `-1` overflows.\nhelp: Exclude that pair or handle it with `else`.\nplaceholder: 0",
+    kind.name(),
+    TellRanges.show(&c, kind, Bounds.exactly(Bounds.full(kind).low)),
+  )
 }
 
 export positional fn shift(

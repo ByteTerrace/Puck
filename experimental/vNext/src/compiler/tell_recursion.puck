@@ -52,6 +52,18 @@ positional fn insert_before(c: &Checking.Checking, node: u32) -> u32 {
 export positional fn cycle(c: &Checking.Checking, index: u32, decreases: bool) {
   let own = c.functions.get(index) else { return }
   if not c.final_fault(own.node) { return }
+  explain(&c, index, decreases)
+}
+
+// A bad argument name can stop the call before its edge is recorded in the call graph.
+export positional fn direct(c: &Checking.Checking, to: u32) {
+  if to != c.function or c.why != .fault { return }
+  let own = c.functions.get(to) else { return }
+  if own.depth == 0 and not own.needs_gpu { explain(&c, to, false) }
+}
+
+positional fn explain(c: &Checking.Checking, index: u32, decreases: bool) {
+  let own = c.functions.get(index) else { return }
   let at = Telling.span(&c.tree, own.node)
   let params = c.child(own.node, .Parameters)
   let name = c.tree.tokens.text(sat(c.tree.node(params).first - 1))

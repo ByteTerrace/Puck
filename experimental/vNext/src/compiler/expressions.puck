@@ -2804,6 +2804,7 @@ positional fn memory_type(c: &Checking.Checking, node: u32) -> u32 {
   let is_one = row.is.form == .plain or (row.is.form == .choice and row.traits & .holds == .none)
   if type == 0 or not is_one or row.is.kind.is_float() {
     TellNames.not_memory_type(&c, node, type)
+    TellFlow.pointer(&c, node)
   }
   return type
 }
@@ -3800,7 +3801,9 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       let named: [u8] = if is_first or c.tree.own_token(one) == none then "" else c.word(one, 0)
       let name = if is_first or to.is_positional then "" else c.names.text(param.name)
       if named != name and (named != "" or not is_alone or lacks_sign(&c, value, name)) {
-        return TellCalls.names(&c, all, to.params, led, one, name)
+        let result = TellCalls.names(&c, all, to.params, led, one, name)
+        if c.telling { TellRecursion.direct(&c, at) }
+        return result
       }
       let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
       if with != 0 and Opens.is_flagged(&c, param.type.type, type.type) { return never(&c, .optional_views, one) }
