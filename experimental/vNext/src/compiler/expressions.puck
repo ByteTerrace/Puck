@@ -996,6 +996,11 @@ positional fn text_of(c: &Checking.Checking, node: u32) -> u32 {
   return if Records.is_view(&c, found.type) and found.gives == .parts then Records.leaf(&c, found, 0).digits else 0
 }
 
+// Whether [at] is where a table begins.
+positional fn is_start(c: &Checking.Checking, at: Checking.Found) -> bool {
+  return at.gives == .value and c.goes_on() and c.draft.code.step(c.draft.code.maker(at.value)).op == .address
+}
+
 // The view [found] that [node] gives, whose code stands behind [from], as one of two that are compared. Of text that
 // goes, since only a call needs the address.
 positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, from: u32) -> Alike.Side {
@@ -1015,9 +1020,19 @@ positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, 
     c.draft.cut(from)
     own.seen.length = c.number(.u64, length(own.text), c.draft.here())
   }
-  let table = if c.kind(inner) == .Name then table(&c, inner) else 0
-  if table != 0 and c.goes_on() and c.row(own.seen.of).is.kind == .u8 {
-    own.text = Tables.bytes(&c, table)
+  let is_name = c.kind(inner) == .Name
+  let base = if c.kind(inner) == .Part then ungrouped(&c, c.part(inner, 0)) else inner
+  let table = if c.kind(base) == .Name then table(&c, base) else 0
+  let is_told = is_name or (own.seen.length.gives == .number and is_start(&c, own.seen.at))
+  if table != 0 and is_told and c.goes_on() and c.row(own.seen.of).is.kind == .u8 {
+    let bytes = Tables.bytes(&c, table)
+    if is_name {
+      own.text = bytes
+    } else {
+      let count = clamp(own.seen.length.range.low, 0, length(bytes))
+      own.text = bytes[0..count]
+      own.seen.length = c.number(.u64, count, 0)
+    }
     own.symbol = c.draft.code.step(c.draft.code.maker(own.seen.at.value)).symbol
     c.draft.cut(from)
     own.seen.length.after = c.draft.here()
@@ -1038,6 +1053,7 @@ positional fn maybe_equal(
   let from = c.draft.here()
   // Two that both may be none have no answer that a `==` between them could mean.
   if may_miss(&c, ungrouped(&c, right)) { return never(&c, .value_that_is_not_none, node) }
+  let known = c.learned.mark()
   let outer = c.draft.open()
   let two = expression(&c, right, beside(&c, Checking.Want(exact = true, several = of.gives == .parts), of))
   let is_asked = c.goes_on() and two.ease == .asked and of.gives != .parts and two.gives != .parts
@@ -1046,6 +1062,8 @@ positional fn maybe_equal(
     let paired = Natives.pair(&c, of, two, true, node)
     let same = Operators.held(&c, Numbers.compared(&c, .equal, paired.a, paired.b, node))
     let region = c.draft.shut(outer)
+    // What was read there is known nowhere else, and what was written may have been.
+    c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, known), Learned.Kept())
     if not c.goes_on() { return Checking.Found() }
     let all = Optionals.kept(&c, Numbers.met(&c, .bits_and, own.there, same, region))
     return if op == .equal then all else Numbers.joined(&c, .complement, all, Checking.Found())
@@ -4008,6 +4026,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   }
   if c.row(type).is.form != .record { return never(&c, .stack_of_other_values, node) }
   if Opens.is_open(&c, type) { c.stop(.type_whose_size_is_known, node) }
+  // Its module works out what it begins with, and the interface does not say that there is something.
+  if is_type and is_state(&c, first, type) { c.stop(.states_of_other_modules_in_tests, node) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
   let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
   if is_type { Begins.elements(&c, at, type, 1) }
@@ -4116,6 +4136,16 @@ positional fn element_type(c: &Checking.Checking, node: u32) -> u32 {
     at = c.after(node, at)
   }
   return c.plain(.i32)
+}
+
+// Whether [node] names the state of a module, whose type is [type].
+positional fn is_state(c: &Checking.Checking, node: u32, type: u32) -> bool {
+  if type == c.state { return true }
+  if c.is_raw or c.kind(node) == .Name { return false }
+  let home = c.word(node, 0)
+  return any(for one in c.owners.used() {
+    c.names.text(one) == home and c.meant(node).at == c.meaning(Imports.under(&c, home, "State")).at
+  })
 }
 
 // Whether a value of [type] has something to begin with.
