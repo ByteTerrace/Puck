@@ -11,6 +11,7 @@
 /// by its address.
 raw module Sessions
 import Arenas
+import Blueprints
 import Checker
 import Comments
 import Checking
@@ -18,13 +19,17 @@ import Edited
 import Excerpts
 import Files
 import Grammar
+import Interfaces
 import Lists
+import Memory
 import Merged
 import Pages
+import Pens
 import Pir
 import PirText
 import Rooms
 import Said
+import Sha256
 import Sorts
 import Supplied
 import Texts
@@ -34,6 +39,7 @@ import Unused
 import Verifier
 import Views
 import Words
+import Worlds
 
 const nowhere: u32 = Pir.nowhere
 
@@ -73,7 +79,29 @@ export struct Part {
   made: u64 = 0
   tested: u64 = 0
   shown: [u8] = ""  /// Its interface.
+  realm: u64 = 0  /// The address of the [Realm] of a world or a node.
+  /// The layout that a `migrate` reads, or nothing, what that block says, and whether there is nothing left for it to
+  /// do.
+  before: [u8] = ""
+  migrated: [u8] = ""
+  is_settled: bool = false
 }
+
+/// A plan that runs, whose state the next one of its world takes over, with the layouts that it names.
+export struct Running { world: [u8] text: [u8] plan: Blueprints.Plan layouts: [Layout] }
+
+/// A descriptor by its digest.
+export struct Layout { name: [u8] text: [u8] }
+
+/// What a world or a node declares. It lies at the start of its own arena.
+export struct Realm {
+  arena: Arenas.Arena
+  work: Worlds.Work
+  /// For each instance the numbers that it gives its module, as [Checker.check] takes them, or nothing where all are
+  /// those of the module.
+  numbers: Lists.List(Numbers)
+}
+export struct Numbers { given: [u8] }
 
 /// A module that another imports, and where it says so.
 export struct Link { name: [u8] = "" start: u32 = 0 end: u32 = 0 }
@@ -99,6 +127,9 @@ export struct Session {
   code: Edited.Code
   made: Edited.Written
   merge: Merged.Merge
+  running: Lists.List(Running)
+  makes: bool                           /// Whether code is to be made, so that a `migrate` without a state before it is left out.
+  extra: Lists.List(u64)                // The arenas of modules that were checked with numbers of a world.
   trial: Edited.Room                    /// What the blocks of a module work in while they are tried.
 }
 
@@ -125,8 +156,10 @@ export fn close(s: &Session) {
     if one.file != own { close_at(one.file) }
     close_at(one.made)
     close_at(one.tested)
+    close_at(one.realm)
   }
   for one in s.sources.used() { close_at(one.file) }
+  for at in s.extra.used() { close_at(at) }
   close_at(s.types)
   s.trial.arena.close()
   s.merge.room.arena.close()
@@ -165,9 +198,20 @@ export fn give(s: &Session, path: [u8], text: [u8], standard: bool, named: bool)
 
 positional fn tell(s: &Session, source: u32, mistakes: [Said.Mistake], edits: [Said.Edit], words: [u8]) {
   for one in mistakes {
-    let remark = one.code == .E018 or one.code == .T043 or one.code == .X005
+    let remark = one.code == .E018 or one.code == .T043 or one.code == .X005 or one.code == .F004
     s.room.push(&s.messages, Message(source = source, said = one, words = words, edits = edits, remark = remark))
   }
+}
+
+/// Adds [mistakes] of the source [source] to the messages.
+export positional fn tell_more(
+  s: &Session,
+  source: u32,
+  mistakes: [Said.Mistake],
+  edits: [Said.Edit],
+  words: [u8],
+) {
+  tell(&s, source, mistakes, edits, words)
 }
 
 // The [nth] name that is a token of [node] itself.
@@ -495,8 +539,38 @@ positional fn seen_by(s: &Session, at: u32) -> [Checking.Shown] {
 positional fn ask(s: &Session, at: u32, asked: Checker.Asked) -> u64 {
   let one = s.parts.get(at) else { return 0 }
   if one.file == 0 { return 0 }
-  let tree = &file_at(one.file)[0].tree
+  return s.ask_of(one.file, at, asked, "")
+}
+
+/// Checks the module at [at] with the numbers [given] of a world ([Numbers]) once more. Returns the address of the
+/// [Checker.Checked], or null.
+export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
+  let one = s.parts.get(at) else { return 0 }
+  if one.file == 0 { return 0 }
+  for asked in stack([Checker.Asked.passes, .passes | .unfolded]) {
+    let place = s.ask_of(one.file, at, asked, given)
+    if place == 0 { return 0 }
+    s.room.push(&s.extra, place)
+    let made = &checked_at(place)[0]
+    let is_wrong = any(for x in made.checking.told.book.mistakes.used() { not is_remark(x.code) })
+    if not is_wrong and made.why == "" and made.checking.stops.count == 0 {
+      clean(&s, &made.checking.module, &made.checking.kept)
+      return place
+    }
+  }
+  return 0
+}
+
+positional fn is_remark(code: Said.Code) -> bool {
+  return code == .E018 or code == .T043 or code == .X005 or code == .F004
+}
+
+// Checks the module in [file], which is the one at [at] or none of the program.
+positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, given: [u8]) -> u64 {
+  let tree = &file_at(file)[0].tree
   let types = view_from_pointer(&[Types.Table], ptr(s.types), 1)
+  let one = s.parts.get(at) else Part()
+  let all = if one.is_settled then asked | .settled else asked
   var lent: [u8] = ""
   for turn in 0..2 {
     let place = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(Checker.Checked)))
@@ -508,10 +582,10 @@ positional fn ask(s: &Session, at: u32, asked: Checker.Asked) -> u64 {
       types = &types,
       shown = s.seen_by(at),
       lent = lent,
-      asked = asked,
-      given = "",
+      asked = all,
+      given = given,
       by = &s.by,
-      before = "",
+      before = one.before,
     )
     if not is_done {
       close_at(place)
@@ -612,6 +686,21 @@ export positional fn allows(s: &Session, program: u32, name: [u8]) -> bool {
   return false
 }
 
+/// The raw modules that the program of the module at [at] allows.
+export positional fn allowed(s: &Session, at: u32) -> [[u8]] {
+  let all = stack(Lists.List([u8]))
+  let one = s.parts.get(at) else { return [] }
+  let tree = &file_at(one.file)[0].tree
+  let clause = child(&tree, one_module(&tree), .Takes)
+  if clause == nowhere { return [] }
+  for nth in 1..256 {
+    let name = named(&tree, clause, nth)
+    if name == "" { break }
+    s.room.push(&all, name)
+  }
+  return all.used()
+}
+
 /// Whether other modules may take the code of the module at [at] of [Session.parts] into their own.
 export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhere {
   let one = s.parts.get(at) else { return false }
@@ -695,7 +784,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     let face = s.parts.get(find(&s, one.implements) else nowhere) else Part(state = .checked)
     if face.state != .checked { return true }
   }
-  let place = s.ask(at, if one.sort == .module then s.asked else .none)
+  let place = s.ask(at, if one.sort == .module then s.asked | .passes else .none)
   if place == 0 { return false }
   one.made = place
   let made = &checked_at(place)[0]
@@ -709,20 +798,381 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     return true
   }
   one.shown = made.interface.used()
+  if one.sort == .module and tell_open(&s, at) { return true }
   one.state = if cut or one.is_broken then .failed else .checked
   if one.sort == .module { clean(&s, &made.checking.module, &made.checking.kept) }
   return true
 }
 
+const unshared: [u8] = "Cannot export {a}: {b}, and callers need its body\nhelp: Export it from a module whose bodies can be inlined."
+
+positional fn needs_body(form: Interfaces.Form) -> bool {
+  return form == .behaviour or form == .open or form == .zeroed or form == .compared or form == .zeroed_and_compared
+}
+
+// Tells that the module at [at] exports a function whose callers need its body, though none may take it.
+positional fn tell_open(s: &Session, at: u32) -> bool {
+  let one = &s.parts.items[at] else { return false }
+  let face = stack(Interfaces.Interface)
+  if not s.read_face(one.shown, &face) { return false }
+  let types = face.types
+  var name: [u8] = ""
+  if let several = face.generics[0] { name = several.name }
+  for f in face.functions {
+    let takes = f.takes
+    let is_open = any(for k in takes { needs_body(types[k].form else .none) })
+    if name == "" and is_open { name = f.name }
+  }
+  if name == "" { return false }
+  one.state = .checked
+  let is_free = travels(&s, at)
+  one.state = .failed
+  if is_free { return false }
+  let why: [u8] = if one.is_raw then "this module is `raw`"
+      else if one.implements != "" then "this module implements an interface"
+      else "this module has cells or calls one whose bodies stay there"
+  let tree = &file_at(one.file)[0].tree
+  let token = tree.own_token_of(id = one_module(&tree), kind = .Name, nth = 1) else { return false }
+  let place = tree.tokens.token(token)
+  s.say(source = one.source, code = .T040, start = place.start, end = place.end, text = unshared, first = name, second = why)
+  return true
+}
+
+// The first module of a file, which is the only one where the others were blanked.
+positional fn one_module(tree: &Grammar.Tree) -> u32 {
+  let end = tree.node(0).next
+  var at: u32 = 1
+  while at < end bound nowhere {
+    if tree.kind(at) == .Module { return at }
+    at = tree.node(at).next
+  }
+  return nowhere
+}
+
+/// Reads the interface [bytes] into [to].
+export positional fn read_face(s: &Session, bytes: [u8], to: &Interfaces.Interface) -> bool {
+  let p = stack(Pens.Pen)
+  p.read(bytes, &s.room.arena.source)
+  return Interfaces.pass(&p, &to)
+}
+
+// ---- What runs
+
+/// Says that the plan [text] of [world] runs, with these [layouts]. Returns `false` for a text that is no plan.
+export positional fn accept(s: &Session, world: [u8], text: [u8], layouts: [Layout]) -> bool {
+  let one = stack(Running)
+  one.world = world
+  one.text = text
+  one.layouts = layouts
+  let p = stack(Pens.Pen)
+  p.read(text, &s.room.arena.source)
+  if not Blueprints.pass(&p, &one.plan) { return false }
+  s.room.push(&s.running, one)
+  return true
+}
+
+/// The digest of [text].
+export positional fn digest(s: &Session, text: [u8]) -> [u8] {
+  let made: &[u8] = s.room.zeros(Sha256.digest_bytes)
+  if let out = &made[0..Sha256.digest_bytes] { Sha256.hash(data = text, out = out) }
+  return made
+}
+
+// The words of [node] with one blank between them.
+positional fn words_of(s: &Session, tree: &Grammar.Tree, node: u32) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let row = tree.node(node)
+  for k in row.first..max(row.first, row.end) {
+    if k > row.first { s.room.push(&all, ' ') }
+    s.room.push_all(&all, tree.tokens.text(k))
+  }
+  return all.used()
+}
+
+const two_before: [u8] = "Running worlds have conflicting layouts for `{a}`\nnote: A `migrate` block can read only one predecessor layout at a time.\nhelp: Upgrade all affected worlds to the same layout before running this migration."
+
+// Finds the state that the `migrate` of the module at [at] has to take over.
+positional fn find_before(s: &Session, at: u32) {
+  let one = &s.parts.items[at] else { return }
+  let tree = &file_at(one.file)[0].tree
+  let module = one_module(&tree)
+  if one.sort != .module or module == nowhere { return }
+  let block = child(&tree, module, .Migrate)
+  if block == nowhere { return }
+  one.migrated = s.words_of(&tree, block)
+  var layout: [u8] = ""
+  var is_done = false
+  for k in 0..s.parts.count {
+    let world = s.parts.get(k) else { break }
+    if world.sort != .world and world.sort != .node { continue }
+    for before in s.running.used() {
+      if before.world != world.name { continue }
+      let own = &file_at(world.file)[0].tree
+      let end = own.node(world.node).next
+      for id in wrap(world.node + 1)..max(end, wrap(world.node + 1)) {
+        if own.kind(id) != .Instance { continue }
+        let has_key = own.own_token_of(id = id, kind = .Colon, nth = 0) != none
+        if named(&own, id, if has_key then 1 else 0) != one.name { continue }
+        let key = named(&own, id, 0)
+        let lineage = child(&own, id, .Lineage)
+        let blocks = before.plan.blocks
+        for b in blocks {
+          let is_old = lineage != nowhere and any(for nth in 0..64 { b.key != "" and named(&own, lineage, nth) == b.key })
+          if b.key != key and not is_old { continue }
+          let mark = stack(Lists.List(u8))
+          s.room.push_all(&mark, "puck.migrated.v1\0")
+          let two = stack([u8; 2])
+          store(u16, two, wrap(u16(length(b.key))))
+          s.room.push_all(&mark, two)
+          s.room.push_all(&mark, b.key)
+          s.room.push_all(&mark, one.migrated)
+          let digest = s.digest(mark.used())
+          let migrations = before.plan.migrations
+          if any(for x in migrations { x.from == digest }) {
+            is_done = true
+            continue
+          }
+          let text = Views.find_index(items = before.layouts, predicate = (it) { it.name == b.layout }) else { continue }
+          let own_text = (before.layouts[text]).text
+          if layout != "" and layout != own_text {
+            let place = tree.node(block)
+            s.say(
+              source = one.source,
+              code = .F005,
+              start = tree.tokens.token(place.first).start,
+              end = tree.tokens.token(sat(place.end - 1)).end,
+              text = two_before,
+              first = one.name,
+              second = "",
+            )
+            one.state = .failed
+          }
+          layout = own_text
+        }
+      }
+    }
+  }
+  one.before = layout
+  one.is_settled = layout == "" and (is_done or s.makes)
+}
+
+// ---- Worlds
+
+/// What the world or the node at [at] of [Session.parts] declares, if it was checked.
+export positional fn realm_at(at: u64) -> &[Realm] where length(result) == 1 {
+  return view_from_pointer(&[Realm], ptr(at), 1)
+}
+
+/// The modules and interfaces, by their names in order: the numbers that worlds know them by.
+export positional fn known(s: &Session) -> [u32] {
+  let all: &[u32] = s.room.zeros(s.parts.count)
+  var count: u64 = 0
+  for k in 0..s.parts.count {
+    if u8((s.parts.get(k) else Part()).sort) > u8(Sort.platform) { continue }
+    all[count] = k else { break }
+    count += 1
+  }
+  let own = &all[0..count] else { return [] }
+  let scratch: &[u32] = s.room.zeros(2 * count)
+  let parts = s.parts.used()
+  let _ = Sorts.sort_with_scratch(items = &own, scratch = &scratch, less = (a, b) {
+    Views.is_less(a = name_of(parts, a), b = name_of(parts, b))
+  })
+  return own
+}
+
+positional fn check_world(s: &Session, at: u32) -> bool {
+  let one = &s.parts.items[at] else { return true }
+  let place = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(Realm)))
+  if place == 0 { return false }
+  one.realm = place
+  let realm = &realm_at(place)[0]
+  let from = &realm.arena.source
+  let w = &realm.work
+  w.from = from
+  let names = s.known()
+  let known = room([Worlds.Known; length(names)], &from) else { return false }
+  for k in 0..length(known) {
+    let part = s.parts.get(names[k]) else { break }
+    known[k].name = part.name
+    known[k].bytes = if part.state == .checked then part.shown else ""
+  }
+  w.known = known
+  let all = stack(Lists.List(Worlds.Home))
+  var own: u32 = 0
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    if part.sort != .world and part.sort != .node { continue }
+    let file = &file_at(part.file)[0]
+    if k == at { own = all.count }
+    s.room.push(&all, Worlds.Home(tree = file.tree, at = part.node, words = file.words))
+  }
+  w.homes = &all.items[0..all.count] else { return false }
+  if not w.check(own) { return false }
+  let book = &w.book
+  tell(&s, one.source, book.mistakes.used(), book.edits.used(), book.words.used())
+  one.state = if book.mistakes.count == 0 then .checked else .failed
+  for k in 0..w.world.instances.count {
+    let i = w.world.instances.get(k) else { break }
+    if let given = s.numbers_of(&realm, one, i) {
+      s.room.push(&realm.numbers, Numbers(given = given))
+    } else {
+      one.state = .failed
+    }
+  }
+  return true
+}
+
+positional fn put_number(s: &Session, to: &Lists.List(u8), number: u32) {
+  let four = stack([u8; 4])
+  store(u32, four, number)
+  s.room.push_all(&to, four)
+}
+
+// The numbers that the instance [i] gives its module, nothing if they are those of the module, or `none` once it is
+// told what is wrong with one.
+positional fn numbers_of(s: &Session, realm: &Realm, world: Part, i: Worlds.Instance) -> [u8]? {
+  let w = &realm.work
+  let modules = w.known
+  let of = modules[i.module] else { return "" }
+  let numbers = of.face.numbers
+  if length(numbers) == 0 { return "" }
+  let text = stack(Lists.List(u8))
+  var differs = false
+  s.put_number(&text, wrap(u32(length(numbers))))
+  for one in numbers {
+    var lanes = one.lanes
+    if one.name == Worlds.rate_number {
+      let rate = stack([Interfaces.Lane; 1])
+      rate[0] = Interfaces.Lane(low = w.world.plan.rate, high = 0)
+      let kept: &[Interfaces.Lane] = s.room.zeros(1)
+      if let place = &kept[0] { place = rate[0] }
+      lanes = kept
+      differs = true
+    }
+    for a in w.arguments(&w.tree, i.at) {
+      if Worlds.name(&w.tree, a, 0) != one.name { continue }
+      let given = s.number(&realm, world, of, one, wrap(a + 1)) else { return none }
+      lanes = given
+      differs = true
+      break
+    }
+    s.put_number(&text, wrap(u32(length(lanes))))
+    for lane in lanes {
+      let bytes = stack([u8; 16])
+      store(u64, bytes[0..8], lane.low)
+      store(u64, bytes[8..16], lane.high)
+      s.room.push_all(&text, bytes)
+    }
+  }
+  if not differs { return "" }
+  return text.used()
+}
+
+positional fn is_letter(c: u8) -> bool {
+  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+}
+
+// Whether [name] stands in [text] as a word.
+positional fn names(text: [u8], name: [u8]) -> bool {
+  for k in 0..length(text) {
+    if (text[k..sat(k + length(name))] else "") != name { continue }
+    let before = if k == 0 then ' ' else text[k - 1]
+    if not is_letter(before) and not is_letter(text[k + length(name)] else ' ') { return true }
+  }
+  return false
+}
+
+// Works out the [value] that a world gives the number [one] of the module [of], as the constant of a module that is
+// there for nothing else. What is wrong with it is told where the world says it.
+positional fn number(
+  s: &Session,
+  realm: &Realm,
+  world: Part,
+  of: Worlds.Known,
+  one: Interfaces.Constant,
+  value: u32,
+) -> [Interfaces.Lane]? {
+  let w = &realm.work
+  let p = stack(Pens.Pen)
+  p.write(&s.room.arena.source)
+  Interfaces.type_text(&p, of.face.types, one.type)
+  let there = Worlds.span(&w.tree, value)
+  let said = w.tree.tokens.source[there.start..there.end] else ""
+  let text = stack(Lists.List(u8))
+  s.room.push_all(&text, "module _Number\n")
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    if part.sort != .module or part.state != .checked { continue }
+    if not names(said, part.name) and not names(p.text.used(), part.name) { continue }
+    s.room.push_all(&text, "import ")
+    s.room.push_all(&text, part.name)
+    s.room.push(&text, '\n')
+  }
+  s.room.push_all(&text, "export const ")
+  s.room.push_all(&text, one.name)
+  s.room.push_all(&text, ": ")
+  s.room.push_all(&text, p.text.used())
+  s.room.push_all(&text, " = ")
+  let from = text.count
+  s.room.push_all(&text, said)
+  s.room.push(&text, '\n')
+  let file = u64(Files.read(source = text.used(), asked = .tree, by = &s.by))
+  if file == 0 { return none }
+  s.room.push(&s.extra, file)
+  let place = s.ask_of(file, nowhere, .none, "")
+  if place == 0 { return none }
+  s.room.push(&s.extra, place)
+  let made = &checked_at(place)[0]
+  let book = &made.checking.told.book
+  let mistakes: &[Said.Mistake] = s.room.zeros(book.mistakes.count)
+  let edits: &[Said.Edit] = s.room.zeros(book.edits.count)
+  let last = there.end
+  for k in 0..length(mistakes) {
+    var x = book.mistakes.items[k] else { break }
+    x.start = min(sat(there.start + sat(x.start - from)), last)
+    x.end = clamp(sat(there.start + sat(x.end - from)), x.start, max(last, x.start))
+    mistakes[k] = x
+  }
+  for k in 0..length(edits) {
+    var x = book.edits.items[k] else { break }
+    x.start = min(sat(there.start + sat(x.start - from)), last)
+    x.end = clamp(sat(there.start + sat(x.end - from)), x.start, max(last, x.start))
+    edits[k] = x
+  }
+  tell(&s, world.source, mistakes, edits, book.words.used())
+  let face = stack(Interfaces.Interface)
+  if length(mistakes) == 0 and made.why == "" and s.read_face(made.interface.used(), &face) {
+    for x in face.constants { if x.name == one.name { return x.lanes } }
+  }
+  if length(mistakes) == 0 {
+    s.say(
+      source = world.source,
+      code = .T002,
+      start = there.start,
+      end = there.end,
+      text = "Cannot evaluate `{a}` for `{b}`",
+      first = said,
+      second = one.name,
+    )
+  }
+  return none
+}
+
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory.
 export fn check(s: &Session) -> bool {
   s.list_parts()
+  for k in 0..s.parts.count { s.find_before(k) }
   for k in 0..s.parts.count {
     let sort = (s.parts.get(k) else Part()).sort
     if (sort == .interface or sort == .platform) and not s.check_one(k) { return false }
   }
   s.put_in_order()
   for at in s.order.used() { if not s.check_one(at) { return false } }
+  for k in 0..s.parts.count {
+    let sort = (s.parts.get(k) else Part()).sort
+    if (sort == .world or sort == .node) and not s.check_world(k) { return false }
+  }
   return not s.room.full
 }
 
@@ -928,7 +1378,7 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
   }
   let c = &made.checking
   if not any(for x in c.tests.used() { x.sort == .example or x.sort == .property }) { return true }
-  if s.linked(at, &c.module, true) == 0 { return true }
+  if s.linked(at, &c.module, true, "") == 0 { return true }
   let failures = stack(Lists.List(Tried.Failure))
   s.trial.arena.reset(0)
   s.trial.full = false
@@ -940,9 +1390,9 @@ export positional fn test(s: &Session, at: u32, to: &Tried.Told) -> bool {
   return not s.trial.full
 }
 
-// Puts [own], the code of the module at [at], and that of all that it calls into [Session.merge], and closes what they
-// leave open. All blocks of tests stay. Returns how many functions there are.
-positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool) -> u32 {
+/// Puts [own], the code of the module at [at], and that of all that it calls into [Session.merge], and closes what they
+/// leave open. With [tests] only their blocks stay, and with a name in [only] that function. Returns how many functions there are.
+export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool, only: [u8]) -> u32 {
   let g = &s.merge
   Merged.clear(&g)
   let c = &s.code
@@ -971,7 +1421,9 @@ positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool) -> u32
   let roots = stack(Lists.List(u32))
   for f in own.functions.used() {
     let name = Pir.text(of = &own, symbol = f.name)
-    if not tests or Views.find_index(items = name, predicate = (it) { it == '\'' }) != none {
+    let is_test = Views.find_index(items = name, predicate = (it) { it == '\'' }) != none
+    let is_root = if only != "" then name == only else (not tests or is_test)
+    if is_root {
       s.room.push(&roots, Merged.symbol_in(&g.room, &m, name))
     }
   }
