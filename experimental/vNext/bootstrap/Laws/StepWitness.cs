@@ -30,26 +30,36 @@ sealed class StepWitness {
         readonly Op op;
         readonly Mode mode;
         readonly Kind kind;
+        readonly int width;
+        readonly int[] widths;
         readonly Limits limits;
         readonly Kind[] inputs;
         readonly Formula? formula;
 
         public Claim(ulong[] words, int at) {
             int Word() => checked((int)words[at++]);
-            BigInteger Wide() {
-                var low = words[at++];
-                var second = words[at++];
-                var third = words[at++];
-                return ((((((BigInteger)(long)words[at++] << 64) | third) << 64) | second) << 64) | low;
+            BigInteger Wide(int count = PType.WideWords) {
+                var n = new BigInteger((long)words[at + count - 1]);
+                for (var i = count - 2; i >= 0; i--) n = (n << 64) | words[at + i];
+                at += count;
+                return n;
             }
-            Limits Span() => new(Wide(), Wide(), Word() != 0, Word() != 0);
+            Limits Span() {
+                var count = Word();
+                return new(Wide(count), Wide(count), Word() != 0, Word() != 0);
+            }
+            (Kind, int) Type() {
+                var type = Word();
+                return ((Kind)(type & byte.MaxValue), Math.Max(PType.WideWords, type >> 8));
+            }
             site = Word();
             op = (Op)Word();
             mode = (Mode)Word();
-            kind = (Kind)Word();
+            (kind, width) = Type();
             limits = Span();
             inputs = new Kind[Word()];
-            for (var i = 0; i < inputs.Length; i++) inputs[i] = (Kind)Word();
+            widths = new int[inputs.Length];
+            for (var i = 0; i < inputs.Length; i++) (inputs[i], widths[i]) = Type();
             if (op != Op.Formula) return;
             var read = 0;
             Part Read() {
@@ -83,11 +93,13 @@ sealed class StepWitness {
             return k.IsSigned ? BigInteger.Clamp(n, -half, half - 1) : BigInteger.Clamp(n, 0, 2 * half - 1);
         }
 
-        static BigInteger[] Take(Kind k, BigInteger[][] args, ref int at) {
+        static BigInteger[] Take(Kind k, int words, BigInteger[][] args, ref int at) {
             if (!k.IsWide) return args[at++];
-            var first = at;
-            at += PType.WideWords;
-            return [Literals.Number(PType.Of(k), [.. args[first..at].Select(w => (UInt128)w[0])])];
+            var n = args[at + words - 1][0];
+            if (k.IsSigned && n > long.MaxValue) n -= BigInteger.One << 64;
+            for (var i = words - 2; i >= 0; i--) n = (n << 64) | args[at + i][0];
+            at += words;
+            return [n];
         }
 
         void Check(StepWitness w, Limits range, BigInteger n, Form? part = null) {
@@ -164,9 +176,9 @@ sealed class StepWitness {
 
         public void Hold(StepWitness w, BigInteger[][] given) {
             var at = 0;
-            var made = Take(kind, given, ref at);
+            var made = Take(kind, width, given, ref at);
             BigInteger[][] args = inputs.Length == 0 ? [] : new BigInteger[inputs.Length][];
-            for (var i = 0; i < inputs.Length; i++) args[i] = Take(inputs[i], given, ref at);
+            for (var i = 0; i < inputs.Length; i++) args[i] = Take(inputs[i], widths[i], given, ref at);
             if (at != given.Length) throw new LawFailure($"node {site} expected {at} arguments and got {given.Length}");
             for (var i = 0; i < made.Length; i++) {
                 BigInteger Arg(int n) => n < args.Length ? args[n][i % args[n].Length] : 0;

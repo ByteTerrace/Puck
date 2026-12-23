@@ -9,6 +9,7 @@ import Checking
 import Draft
 import Kinds
 import Limbs
+import Longs
 import Pir
 import Planning
 import Texts
@@ -22,10 +23,17 @@ positional fn wide(c: &Checking.Checking, x: i256) {
 }
 
 positional fn limits(c: &Checking.Checking, range: Bounds.Range) {
+  word(&c, Limbs.words)
   wide(&c, range.low)
   wide(&c, range.high)
   word(&c, if range.nonzero then 1 else 0)
   word(&c, if range.ends then 1 else 0)
+}
+
+// The low byte names the kind. Beyond 256 bits the next gives the number of words.
+positional fn type_of(c: &Checking.Checking, made: u32) {
+  let count = c.draft.known(made).words
+  word(&c, u64(u8(c.draft.code.type(made).kind)) | (u64(count) << 8))
 }
 
 // A node followed by its parts in the order in which Planning.reads hands over their operands. Its low and high
@@ -80,10 +88,10 @@ positional fn mark(c: &Checking.Checking, proof: Proof, a: u32, b: u32, range: B
   word(&c, d.standing())
   word(&c, u8(proof))
   word(&c, 0)
-  word(&c, u8(d.code.type(a).kind))
+  type_of(&c, a)
   limits(&c, range)
   word(&c, if b == nowhere then 0 else 1)
-  if b != nowhere { word(&c, u8(d.code.type(b).kind)) }
+  if b != nowhere { type_of(&c, b) }
   let step = Pir.Step(number = -1 - i64(first))
   if b == nowhere { d.end(d.region, step, [a]) } else { d.end(d.region, step, [a, b]) }
 }
@@ -125,10 +133,19 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
   }
   let first = c.evidence.count
   word(&c, d.site(at))
-  word(&c, if at == nowhere then u8(Pir.Op.constant) else u8(op))
+  let known = d.known(made)
+  let actual = if op == .wrap and known.fits then Pir.Op.convert else op
+  word(&c, if at == nowhere then u8(Pir.Op.constant) else u8(actual))
   word(&c, u8(step.mode))
-  word(&c, u8(kind))
-  limits(&c, d.known(made).range)
+  type_of(&c, made)
+  if known.words > Limbs.words {
+    word(&c, Longs.end_words)
+    for k in 0..2 * Longs.end_words { word(&c, d.ends.items[u64(known.far) + k] else 0) }
+    word(&c, 0)
+    word(&c, 1)
+  } else {
+    limits(&c, known.range)
+  }
   let start = c.args.count
   c.kept.push(&c.args, made)
   if at != nowhere and (op == .nothing or op.within(.add, .greatest) or op == .shift_left or op == .shift_right
@@ -136,7 +153,7 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
     for v in code.reads(at) { c.kept.push(&c.args, v) }
   }
   word(&c, sat(sat(c.args.count - start) - 1))
-  for v in Checking.args_of(&c, sat(start + 1), c.args.count) { word(&c, u8(code.type(v).kind)) }
+  for v in Checking.args_of(&c, sat(start + 1), c.args.count) { type_of(&c, v) }
   if at != nowhere and op == .nothing {
     let end = c.plans.ends.get(clamp(step.number, 0, 4294967295)) else { return }
     formula(&c, end)

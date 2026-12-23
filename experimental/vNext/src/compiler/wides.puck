@@ -386,7 +386,8 @@ positional fn spread(c: &Checking.Checking, values: Pir.Span, new: bool) -> Pir.
     }
     if new { fresh(&c, value) }
     let all = parts(&c, value)
-    for k in 0..Limbs.words { c.kept.push(&c.args, Numerals.word(&c, all, k)) }
+    // Only a witness can be handed an intermediate that has more than four words.
+    for k in 0..(if c.witness then all.count else Limbs.words) { c.kept.push(&c.args, Numerals.word(&c, all, k)) }
   }
   return Pir.Span(at = from, count = sat(c.args.count - from))
 }

@@ -681,7 +681,7 @@ export positional fn converted(
     if is_held or mode == .wrap { return c.number(kind, Bounds.cyclic(kind, a.range.low), a.after) }
   }
   if Bounds.takes(kind, a.kind, Bounds.full(a.kind)) { return Operators.convert(&c, .convert, a, kind, range) }
-  if is_held { return Operators.convert(&c, .wrap, a, kind, range) }
+  if is_held { return Operators.fitting(&c, .wrap, a, kind, range) }
   if mode == .wrap { return Operators.convert(&c, .wrap, a, kind, full) }
   if mode == .saturate { return Operators.convert(&c, .narrow, a, kind, range.saturate(full)) }
   var fits = a
