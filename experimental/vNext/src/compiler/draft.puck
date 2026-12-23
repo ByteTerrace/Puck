@@ -382,6 +382,8 @@ positional fn works(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
   return step.region != 0
       or step.op == .call
+      or step.op == .call_pointer
+      or step.op.within(.exchange, .exchange_if)
       or step.op == .load
       or step.op == .store
       or (step.op == .select and d.code.step(d.code.maker(d.code.read_at(at, 0))).op == .call)
@@ -489,7 +491,11 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
     if place == 0 { d.name_early(v, &names) }
     for k in 0..(if place == 0 then 0 else 4) { d.name_early(d.words.get(wrap(place - 1 + k)) else nowhere, &names) }
   }
-  for v in params { d.name(v, &names) }
+  for v in params {
+    let place = d.apart.get(v) else 0
+    if place == 0 { d.name(v, &names) }
+    for k in 0..(if place == 0 then 0 else 4) { d.name(d.words.get(wrap(place - 1 + k)) else nowhere, &names) }
+  }
   var walk = d.code.walk(root)
   while walk.at != nowhere bound nowhere {
     let at = walk.at

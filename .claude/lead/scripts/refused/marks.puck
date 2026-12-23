@@ -1,0 +1,21 @@
+module T
+struct Mark { n: u32 = 0 aside: bool = false }
+struct Desk { marks: &[Mark] all: [Mark; 4] = 0 }
+// ---
+fn a1(desk: &Desk, k: u32) { let mark = &desk.marks[k] else { return }  mark.n = 1 }
+
+fn a2(desk: &Desk, count: u32) { for k in 0..count { let mark = &desk.marks[count - 1 - k] else { break }  mark.n = 1 } }
+
+fn a3(desk: &Desk, k: u32, v: [u32]) { let mark = &desk.marks[v[k]] else { return }  mark.n = 1 }
+
+fn a4(desk: &Desk, k: u32) { let mark = &desk.all[k] else { return }  mark.n = 1 }
+
+fn a5(desk: &Desk, k: u32) { let mark = &desk.marks[k - 1] else { return }  mark.n = 1 }
+
+fn a6(desk: &Desk, count: u32) { let marks = desk.marks  for k in 0..count { let mark = &marks[count - 1 - k] else { break }  mark.n = 1 } }
+
+fn a7(desk: &Desk, count: u32) { while true bound 7 { let mark = &desk.marks[count] else { break }  mark.n = 1 } }
+
+fn a8(desk: Desk, k: u32) { let mark = &desk.all[k] else { return }  mark.n = 1 }
+
+fn a9(marks: [Mark], k: u32) { let mark = &marks[k] else { return }  mark.n = 1 }

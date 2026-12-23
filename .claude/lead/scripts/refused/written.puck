@@ -47,13 +47,15 @@ fn c3(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = (v[k] else 3)
 
 fn c4(own: &Own, v: [u32], k: u32) -> u32? { let n = own.n  let x: u32? = own.take(v[k]) else own.take(1)  if n == own.n { return none } return x }
 
-fn c5(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = match k { 1 { put(&own, 3) } else { 5 } }  return x & n & own.n }
+fn c5(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = if k == 1 then put(&own, 3) else 5
+  return x & n & own.n }
 
 fn c6(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  let x = min(k, put(&own, 3)) else 5  return x & n & own.n }
 
 fn c7(own: &Own, v: [u32], k: u32) -> u32 { let n = own.n  if (v[k] else put(&own, 3)) > 3 { return own.n & n }  return n & own.n & 1 }
 
-fn d1(own: &Own, k: u32) -> u32 { let n = own.n  let x = match k { 0 { 1 } 1 { put(&own, 2) } else { 3 } }  return n & own.n & x }
+fn d1(own: &Own, k: u32) -> u32 { let n = own.n  let x = if k == 0 then 1 else (if k == 1 then put(&own, 2) else 3)
+  return n & own.n & x }
 
 fn d2(own: &Own, k: u32) -> u32 { let n = own.n  let x = if k > 3 then (if k > 5 then put(&own, 2) else 1) else 4  return n & own.n & x }
 

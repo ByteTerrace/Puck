@@ -28,7 +28,7 @@ import Lists
 import Memory
 import Pens
 import PresentSlots
-import Growable
+import Rooms
 import Said
 import Sha256
 import Sorts
@@ -163,7 +163,7 @@ positional fn sheet(p: &Pens.Pen, it: Sheet) -> Sheet {
 // What has a name in the world, and where in the arena it lies.
 struct Place { name: [u8] at: u32 }
 struct Work {
-  from: Memory.Source
+  room: Rooms.Room
   world: Worlds.Work
   to: Composed
   sheets: [Sheet]      // Those of the modules by themselves, and then those of instances that give one its numbers.
@@ -184,48 +184,38 @@ struct Work {
   cuts: bool           // Whether a state may lose what no longer fits.
 }
 
-positional fn halt(w: &Work, why: Stop) { if w.to.stop == .none { w.to.stop = why } }
+// Whether nothing that comes counts any more. A full room is a stop too, which [compose] tells at the end.
+positional fn is_stopped(w: &Work) -> bool { return w.to.stop != .none or w.room.full }
+
+positional fn halt(w: &Work, why: Stop) { if not w.is_stopped() { w.to.stop = why } }
 
 // Tells a mistake, unless something has stopped it already, and says whether it did ([Worlds.tell]).
 positional fn refuse(w: &Work, code: Said.Code, at: Grammar.Span, say: [u8], with: [[u8]]) -> bool {
-  if w.to.stop != .none { return false }
+  if w.is_stopped() { return false }
   w.world.tell(code, at, say, with)
   w.halt(.wrong)
   return true
 }
 
-// Room for so many, all zero.
-positional fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
-  let all = room([T; count], &w.from) else {
-    w.halt(.room)
-    return []
-  }
-  return all
-}
-
-positional fn push(w: &Work, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Growable.push(to = &to, item = item, from = &w.from) { w.halt(.room) }
-}
-
 fn sort(w: &Work, items: &[T], less: fn(a: T, b: T) -> bool) where T in any {
-  let scratch: &[u32] = w.zeros(length(items) * 2)
-  if not Sorts.sort_with_scratch(items = items, scratch = scratch, less = less) { w.halt(.room) }
+  let scratch: &[u32] = w.room.zeros(length(items) * 2)
+  if not Sorts.sort_with_scratch(items = items, scratch = scratch, less = less) { w.room.mark_full() }
 }
 
 positional fn pen(w: &Work) -> Pens.Pen {
   let p = stack(Pens.Pen)
-  p.write(&w.from)
+  p.write(&w.room.from)
   return p
 }
 
 // What [p] has written.
 positional fn written(w: &Work, p: &Pens.Pen) -> [u8] {
-  if not p.is_whole() { w.halt(.room) }
+  if not p.is_whole() { w.room.mark_full() }
   return p.text.used()
 }
 
 positional fn digest(w: &Work, text: [u8]) -> [u8] {
-  let all: &[u8] = w.zeros(Pens.digest_bytes)
+  let all: &[u8] = w.room.zeros(Pens.digest_bytes)
   if let out = &all[0..Pens.digest_bytes] { Sha256.hash_software(data = text, out = out) }
   return all
 }
@@ -233,7 +223,7 @@ positional fn digest(w: &Work, text: [u8]) -> [u8] {
 // ---- What the world says
 
 positional fn join(w: &Work, a: [u8], b: [u8]) -> [u8] {
-  let all: &[u8] = w.zeros(length(a) + length(b))
+  let all: &[u8] = w.room.zeros(length(a) + length(b))
   Views.copy(to = all, from = a)
   if let rest = &all[length(a)..] { Views.copy(to = rest, from = b) }
   return all
@@ -271,12 +261,12 @@ positional fn declare(w: &Work) {
   w.sort(items = from.exports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.plan = from.plan
   let all = w.plan.targets
-  let targets: &[Blueprints.Target] = w.zeros(length(all))
+  let targets: &[Blueprints.Target] = w.room.zeros(length(all))
   for i in 0..min(length(targets), length(all)) { targets[i] = all[i] }
   w.sort(items = targets, less = (a, b) { Views.is_less(a = a.profile, b = b.profile) })
   w.plan.targets = targets
   let own = w.plan.pools
-  let pools: &[Blueprints.Pool] = w.zeros(length(own))
+  let pools: &[Blueprints.Pool] = w.room.zeros(length(own))
   for i in 0..min(length(pools), length(own)) { pools[i] = own[i] }
   w.sort(items = pools, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.plan.pools = pools
@@ -289,7 +279,7 @@ positional fn permit(w: &Work) {
   let is_node = w.plan.kind == .node
   let all = w.instances()
   let root = w.sheet_at(if is_node then 0 else Blueprints.none)
-  let seen: &[bool] = w.zeros(length(w.sheets))
+  let seen: &[bool] = w.room.zeros(length(w.sheets))
   for i in 0..length(all) {
     let sheet = w.sheet_at(i)
     let at = w.world.name_span(all[i].at)
@@ -314,7 +304,7 @@ positional fn permit(w: &Work) {
 // that are [seen] have been asked.
 positional fn denied(w: &Work, name: [u8], root: Sheet, seen: &[bool]) -> [u8] {
   let way = stack(Lists.List([u8]))
-  w.push(&way, name)
+  w.room.push(&way, name)
   while true bound Views.most {
     let next = way.pop() else { break }
     let number = w.sheet_of(next)
@@ -323,7 +313,7 @@ positional fn denied(w: &Work, name: [u8], root: Sheet, seen: &[bool]) -> [u8] {
     if is_seen { continue }
     if number < length(seen) { seen[number] = true }
     if one.raw and one.name != root.name and not any(for it in root.takes where it == one.name) { return one.name }
-    for it in one.uses { w.push(&way, it) }
+    for it in one.uses { w.room.push(&way, it) }
   }
   return ""
 }
@@ -332,7 +322,7 @@ positional fn denied(w: &Work, name: [u8], root: Sheet, seen: &[bool]) -> [u8] {
 positional fn matches(w: &Work) {
   let entry = w.sheet_at(0)
   let opened = stack(Layouts.Layout)
-  let types: &[Layouts.Type] = w.zeros(length(entry.state) / 4)
+  let types: &[Layouts.Type] = w.room.zeros(length(entry.state) / 4)
   if opened.open(types = types, text = entry.state) != .none { w.halt(.order) }
   let type = opened.type_of(key = "worlds") else { return }
   let of = types[type] else { return }
@@ -393,7 +383,7 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
   let could = stack(Lists.List([u8]))
   for i in 0..length(known) {
     let one = &known[i]
-    if one.name != name and one.face.module == name { w.push(&could, one.name) }
+    if one.name != name and one.face.module == name { w.room.push(&could, one.name) }
   }
   let first = could.used()[0] else {
     w.halt(.order)
@@ -422,14 +412,14 @@ positional fn link(w: &Work, number: u32) {
       w.world.more(Worlds.span(&w.world.tree, at), "\nplaceholder: ")
     }
   }
-  let images: &[Blueprints.Made] = w.zeros(if one.upper == one.image then 1 else 2)
+  let images: &[Blueprints.Made] = w.room.zeros(if one.upper == one.image then 1 else 2)
   if let low = &images[0] {
     low = Blueprints.Made(target = 1, name = one.image)
   }
   if let high = &images[1] {
     high = Blueprints.Made(target = 2, name = one.upper)
   }
-  let slots: &[Blueprints.Slot] = w.zeros(length(one.imports))
+  let slots: &[Blueprints.Slot] = w.room.zeros(length(one.imports))
   for i in 0..min(length(slots), length(one.imports)) {
     let import = one.imports[i]
     slots[i] = if import.kind == of_function
@@ -443,16 +433,16 @@ positional fn link(w: &Work, number: u32) {
   }
   let made = Blueprints.Code(images = images, slots = slots)
   let at = Views.find_index(items = w.codes.used(), predicate = (c) { is_same(a = c, b = made) }) else w.codes.count
-  if at == w.codes.count { w.push(&w.codes, made) }
+  if at == w.codes.count { w.room.push(&w.codes, made) }
   if number < length(w.code) { w.code[number] = at }
-  w.push(&w.entered, number)
+  w.room.push(&w.entered, number)
 }
 
 // Gives code to a sheet and to all that it calls, those first.
 positional fn enter(w: &Work, number: u32) -> u32 {
   let way = stack(Lists.List(u32))
-  let next: &[u32] = w.zeros(length(w.sheets))
-  w.push(&way, number)
+  let next: &[u32] = w.room.zeros(length(w.sheets))
+  w.room.push(&way, number)
   while way.count != 0 bound Views.most {
     let at = way.get(way.count - 1) else { break }
     let imports = w.sheets[at].imports else { break }
@@ -468,8 +458,8 @@ positional fn enter(w: &Work, number: u32) -> u32 {
     }
     next[at] = i
     if to != Blueprints.none {
-      w.push(&way, to)
-      if w.to.stop != .none { break }
+      w.room.push(&way, to)
+      if w.is_stopped() { break }
       continue
     }
     let _ = way.pop()
@@ -491,11 +481,11 @@ positional fn functions_of(w: &Work, sheet: u32, high: bool) -> [Function] {
 // [high], in the others.
 positional fn deepest(w: &Work, high: bool) -> u64 {
   // Beside how deep each function is, where those of each sheet begin.
-  let first: &[u32] = w.zeros(length(w.sheets) + 1)
+  let first: &[u32] = w.room.zeros(length(w.sheets) + 1)
   for i in 0..length(w.sheets) {
     first[i + 1] = wrap(first[i] + length(w.functions_of(i, high))) else { break }
   }
-  let deep: &[u64] = w.zeros(first[length(w.sheets)] else 0)
+  let deep: &[u64] = w.room.zeros(first[length(w.sheets)] else 0)
   var most: u64 = 0
   for number in w.entered.used() {
     let functions = w.functions_of(number, high)
@@ -535,16 +525,16 @@ positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
   // An index is full at three quarters, and a key takes 3 bytes or more.
   let bytes = length(draft)
   let desk = stack(LayoutWriter.Room(
-    known = w.zeros(count),
-    index = w.zeros(count),
-    levels = w.zeros(count),
-    slots = w.zeros(Bits.ceil_power_of_two(x = u64(count) * 4 / 3 + 1)),
-    keys = w.zeros(Bits.ceil_power_of_two(x = bytes * 4 / 9 + 1)),
-    uses = w.zeros(bytes / 4),
+    known = w.room.zeros(count),
+    index = w.room.zeros(count),
+    levels = w.room.zeros(count),
+    slots = w.room.zeros(Bits.ceil_power_of_two(x = u64(count) * 4 / 3 + 1)),
+    keys = w.room.zeros(Bits.ceil_power_of_two(x = bytes * 4 / 9 + 1)),
+    uses = w.room.zeros(bytes / 4),
     fault = .none,
     type = 0,
   ))
-  let out: &[u8] = w.zeros(bytes + 32)
+  let out: &[u8] = w.room.zeros(bytes + 32)
   let size = LayoutWriter.write(rule = 1, count = count, draft = draft, image = "", room = &desk, out = &out) else {
     w.halt(.wrong)
     return ""
@@ -562,7 +552,7 @@ positional fn as_laid(w: &Work, text: [u8]) -> Laid {
 // Keeps a layout that the plan names.
 positional fn keep(w: &Work, text: [u8]) -> Laid {
   let one = w.as_laid(text)
-  if not any(for it in w.layouts.used() where it.name == one.name) { w.push(&w.layouts, one) }
+  if not any(for it in w.layouts.used() where it.name == one.name) { w.room.push(&w.layouts, one) }
   return one
 }
 
@@ -588,7 +578,7 @@ positional fn drafted(w: &Work, d: &Drafts.Draft) -> [u8] {
 // the struct is empty.
 positional fn laid(w: &Work, d: &Drafts.Draft, of: Drafts.Part) -> Laid {
   if of.kind != Drafts.record_kind {
-    let members: &[Drafts.Member] = w.zeros(if of.kind == 0 then 0 else 1)
+    let members: &[Drafts.Member] = w.room.zeros(if of.kind == 0 then 0 else 1)
     if let one = &members[0] {
       one = Drafts.Member(name = if of.kind == Drafts.array_kind then "places" else "value", of = of)
     }
@@ -599,14 +589,14 @@ positional fn laid(w: &Work, d: &Drafts.Draft, of: Drafts.Part) -> Laid {
 
 positional fn laid_type(w: &Work, types: [Interfaces.Type], type: u32) -> Laid {
   let d = stack(Drafts.Draft)
-  d.begin(&w.from)
+  d.begin(&w.room.from)
   return w.laid(&d, d.type(types, type))
 }
 
 // What a value of the type begins as, in the bytes of a state.
 positional fn start(w: &Work, types: [Interfaces.Type], type: u32) -> [u8] {
   let of = types[type] else { return "" }
-  let image: &[u8] = w.zeros(of.bytes)
+  let image: &[u8] = w.room.zeros(of.bytes)
   Interfaces.write_value(image, of.parts, of.start)
   return image
 }
@@ -627,7 +617,7 @@ struct Own {
 // their names.
 positional fn furnish(w: &Work) {
   let o = stack(Own)
-  o.d.begin(&w.from)
+  o.d.begin(&w.room.from)
   let from = &w.world.world
   for one in from.seats.used() { w.seat(&o, one) }
   for one in from.ports.used() { if not one.asks { w.port(&o, one) } }
@@ -684,14 +674,14 @@ positional fn seat(w: &Work, o: &Own, it: Worlds.Seat) {
   let many = (types[type].form else .none) == .array
   let places = Worlds.places(types, type)
   let inside = stack(Lists.List(Drafts.Member))
-  w.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, type)))
-  w.push(&inside, Drafts.Member(name = "players", of = o.d.array(o.d.number(Drafts.long), places)))
+  w.room.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, type)))
+  w.room.push(&inside, Drafts.Member(name = "players", of = o.d.array(o.d.number(Drafts.long), places)))
   let parts = inside.used()
-  w.push(&o.parts, Drafts.Member(name = w.join("seat_", it.name), shown = it.name, of = o.d.record(parts)))
+  w.room.push(&o.parts, Drafts.Member(name = w.join("seat_", it.name), shown = it.name, of = o.d.record(parts)))
   let own = w.laid_type(types, type)
   let at = parts[0].at else 0
-  w.push(&w.places, Place(name = it.name, at = at))
-  w.push(
+  w.room.push(&w.places, Place(name = it.name, at = at))
+  w.room.push(
     &o.seats,
     Blueprints.Seat(
       key = it.name,
@@ -709,13 +699,13 @@ positional fn port(w: &Work, o: &Own, it: Worlds.Port) {
   let types = w.world.types(it.gives.module)
   let inside = stack(Lists.List(Drafts.Member))
   let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
-  w.push(&inside, Drafts.Member(name = "sender", of = digest))
-  w.push(&inside, Drafts.Member(name = "sender_tick", of = o.d.number(Drafts.long)))
-  w.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, it.gives.type)))
-  w.push(&o.parts, Drafts.Member(name = w.join("port_", it.name), shown = it.name, of = o.d.record(inside.used())))
-  w.push(&w.places, Place(name = it.name, at = inside.used()[2].at else 0))
+  w.room.push(&inside, Drafts.Member(name = "sender", of = digest))
+  w.room.push(&inside, Drafts.Member(name = "sender_tick", of = o.d.number(Drafts.long)))
+  w.room.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, it.gives.type)))
+  w.room.push(&o.parts, Drafts.Member(name = w.join("port_", it.name), shown = it.name, of = o.d.record(inside.used())))
+  w.room.push(&w.places, Place(name = it.name, at = inside.used()[2].at else 0))
   let own = w.laid_type(types, Interfaces.held_by(types, it.gives.type) else Blueprints.none)
-  w.push(
+  w.room.push(
     &o.ports,
     Blueprints.Port(key = it.name, layout = own.name, offset = 0, bytes = own.bytes, source = w.source(it)),
   )
@@ -736,11 +726,11 @@ positional fn ask(w: &Work, o: &Own, it: Worlds.Port) {
   let inside = stack(Lists.List(Drafts.Member))
   let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
   let each = o.d.type(types, record)
-  w.push(&inside, Drafts.Member(name = "world", of = digest))
-  w.push(&inside, Drafts.Member(name = "records", of = o.d.array(each, places)))
+  w.room.push(&inside, Drafts.Member(name = "world", of = digest))
+  w.room.push(&inside, Drafts.Member(name = "records", of = o.d.array(each, places)))
   let was = stack(Lists.List([u8]))
-  for one in it.was { w.push(&was, w.ask_key(it.world, one)) }
-  w.push(
+  for one in it.was { w.room.push(&was, w.ask_key(it.world, one)) }
+  w.room.push(
     &o.parts,
     Drafts.Member(
       name = w.ask_key(it.world, it.export),
@@ -749,7 +739,7 @@ positional fn ask(w: &Work, o: &Own, it: Worlds.Port) {
       of = o.d.record(inside.used()),
     ),
   )
-  w.push(&w.places, Place(name = it.name, at = inside.used()[1].at else 0))
+  w.room.push(&w.places, Place(name = it.name, at = inside.used()[1].at else 0))
 
   let question = w.carried(types, record, "question")
   let answer = w.carried(types, record, "answer")
@@ -765,7 +755,7 @@ positional fn ask(w: &Work, o: &Own, it: Worlds.Port) {
       key_bytes = types[members[key].type].bytes else 0
     }
   }
-  w.push(
+  w.room.push(
     &o.asks,
     Blueprints.Ask(
       key = it.name,
@@ -790,7 +780,7 @@ struct Carried { type: u32 at: u32 own: Laid }
 positional fn carried(w: &Work, types: [Interfaces.Type], record: u32, name: [u8]) -> Carried {
   let members = types[record].members else []
   let d = stack(Drafts.Draft)
-  d.begin(&w.from)
+  d.begin(&w.room.from)
   let at = Views.find_index(items = members, predicate = (m) { m.name == name }) else {
     return Carried(type = Blueprints.none, at = 0, own = w.laid(&d, Drafts.Part()))
   }
@@ -801,7 +791,7 @@ positional fn carried(w: &Work, types: [Interfaces.Type], record: u32, name: [u8
 // A function that others can ask for has a row for each that asks.
 positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
   let was = stack(Lists.List([u8]))
-  for one in it.was { w.push(&was, w.join("answer_", one)) }
+  for one in it.was { w.room.push(&was, w.join("answer_", one)) }
   let known = w.world.known
   let face = &known[it.of.module].face else { return }
   let number = it.of.number
@@ -819,26 +809,26 @@ positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
   let gives = (face.types[f.gives].name else "") != "nothing"
   let inside = stack(Lists.List(Drafts.Member))
   let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
-  w.push(&inside, Drafts.Member(name = "world", of = digest))
-  w.push(&inside, Drafts.Member(name = "decided", of = o.d.number(Drafts.long)))
-  w.push(&inside, Drafts.Member(name = "place", of = o.d.number(Drafts.word)))
-  if later { w.push(&inside, Drafts.Member(name = "runs", of = o.d.number(Drafts.truth))) }
+  w.room.push(&inside, Drafts.Member(name = "world", of = digest))
+  w.room.push(&inside, Drafts.Member(name = "decided", of = o.d.number(Drafts.long)))
+  w.room.push(&inside, Drafts.Member(name = "place", of = o.d.number(Drafts.word)))
+  if later { w.room.push(&inside, Drafts.Member(name = "runs", of = o.d.number(Drafts.truth))) }
   let answer = if gives then w.answer(&o.d, face.types, f.gives) else Drafts.Part()
-  if gives { w.push(&inside, Drafts.Member(name = "answer", of = answer)) }
+  if gives { w.room.push(&inside, Drafts.Member(name = "answer", of = answer)) }
   let row = o.d.record(inside.used())
-  w.push(
+  w.room.push(
     &o.parts,
     Drafts.Member(name = w.join("answer_", it.name), shown = it.name, was = was.used(), of = o.d.array(row, askers)),
   )
-  w.push(&o.rooms, answer.room)
+  w.room.push(&o.rooms, answer.room)
 
   let own = stack(Drafts.Draft)
-  own.begin(&w.from)
+  own.begin(&w.room.from)
   let question = w.laid(&own, w.question(&own, face.types, f, later))
-  own.begin(&w.from)
+  own.begin(&w.room.from)
   let given = w.laid(&own, if gives then w.answer(&own, face.types, f.gives) else Drafts.Part())
   let last = inside.used()[wrap(inside.count - 1)].at else 0
-  w.push(
+  w.room.push(
     &o.answers,
     Blueprints.Answer(
       key = it.name,
@@ -877,7 +867,7 @@ positional fn question(
   let own = w.world.questions(f.takes, f.asker, script)
   if length(own) == 0 { return Drafts.Part() }
   let tag = d.number(Drafts.byte)
-  let members: &[Drafts.Member] = w.zeros(length(own))
+  let members: &[Drafts.Member] = w.room.zeros(length(own))
   var begins = true
   for k in 0..min(length(own), length(members)) {
     let type = f.takes[own[k]] else Blueprints.none
@@ -885,7 +875,7 @@ positional fn question(
     begins = begins and (types[type].begins else false)
   }
   let record = d.record(members)
-  let image: &[u8] = w.zeros(record.bytes)
+  let image: &[u8] = w.room.zeros(record.bytes)
   for k in 0..min(length(own), length(members)) {
     let type = f.takes[own[k]] else Blueprints.none
     if let to = &image[members[k].at..] { Views.copy(to = to, from = w.start(types, type)) }
@@ -903,7 +893,7 @@ positional fn exports(w: &Work) {
     let own = w.laid_type(w.world.types(type.module), type.type)
     let sheet = w.chosen[instance] else Blueprints.none
     let at = w.member_at(w.sheets[sheet].state else "", one.of.number)
-    w.push(
+    w.room.push(
       &all,
       Blueprints.Export(
         key = one.name,
@@ -931,11 +921,11 @@ positional fn place_of(w: &Work, name: [u8]) -> u32 {
 positional fn place(w: &Work) {
   let blocks = stack(Lists.List(Blueprints.Block))
   let own = w.keep(w.root)
-  w.push(&blocks, Blueprints.Block(key = "_world", layout = own.name, offset = 0, bytes = own.bytes))
+  w.room.push(&blocks, Blueprints.Block(key = "_world", layout = own.name, offset = 0, bytes = own.bytes))
   // No instance lies where the world does, even if that has no bytes.
   var end: u64 = max(own.bytes, 1)
   let instances = w.instances()
-  let steps: &[u32] = w.zeros(length(instances))
+  let steps: &[u32] = w.room.zeros(length(instances))
   for i in 0..length(instances) {
     let one = instances[i]
     let number = w.chosen[i] else Blueprints.none
@@ -944,10 +934,10 @@ positional fn place(w: &Work) {
     let offset = Integers.align_up(x = end, to = line) else 0
     let state = w.keep(sheet.state)
     end = sat(offset + state.bytes)
-    let inputs: &[u32] = w.zeros(length(one.given))
+    let inputs: &[u32] = w.room.zeros(length(one.given))
     for k in 0..min(length(inputs), length(one.given)) { inputs[k] = w.place_of(one.given[k]) }
-    w.push(&w.places, Place(name = one.key, at = clamp(offset)))
-    w.push(
+    w.room.push(&w.places, Place(name = one.key, at = clamp(offset)))
+    w.room.push(
       &blocks,
       Blueprints.Block(
         key = one.key,
@@ -983,7 +973,7 @@ const graphics: u32 = 1
 // Where the member [member] of the state that [layout] describes lies in it.
 positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
   let opened = stack(Layouts.Layout)
-  let types: &[Layouts.Type] = w.zeros(length(layout) / 4)
+  let types: &[Layouts.Type] = w.room.zeros(length(layout) / 4)
   let why = opened.open(types = types, text = layout)
   let at = opened.offset_of(member = member) else {
     w.halt(.order)
@@ -1016,7 +1006,7 @@ positional fn show(w: &Work) {
           from_block = block.inputs[one.input] else 0
         }
         let at = w.member_at(state, one.member)
-        w.push(
+        w.room.push(
           &copies,
           Blueprints.Copy(from = sat(from_block + at), to = clamp(sat(from + one.offset)), bytes = one.bytes),
         )
@@ -1024,7 +1014,7 @@ positional fn show(w: &Work) {
       if pass.bytes != 0 { end = sat(from + pass.bytes) }
       // All later ones draw over the first colour.
       if length(frame.clear) == 0 { frame.clear = pass.clear }
-      w.push(
+      w.room.push(
         &passes,
         Blueprints.Pass(
           vertex = pass.vertex,
@@ -1044,15 +1034,15 @@ positional fn show(w: &Work) {
   if passes.count == 0 { return }
   // Black, if no pass says a colour.
   if length(frame.clear) == 0 {
-    let black: &[u32] = w.zeros(4)
+    let black: &[u32] = w.room.zeros(4)
     if length(black) == 4 { black[3] = opaque }
     frame.clear = black
   }
   frame.passes = passes.used()
   let p = stack(w.pen())
-  if not Blueprints.pass_frame(&p, graphics, &frame) { w.halt(.room) }
+  if not Blueprints.pass_frame(&p, graphics, &frame) { w.room.mark_full() }
   w.to.frame = w.written(&p)
-  let frames: &[Blueprints.Made] = w.zeros(1)
+  let frames: &[Blueprints.Made] = w.room.zeros(1)
   if let one = &frames[0] { one = Blueprints.Made(target = graphics, name = w.digest(w.to.frame)) }
   plan.frames = frames
 }
@@ -1066,7 +1056,7 @@ const no_step: [u8] = [0, 0, 0, 0]
 // own, which nothing begins.
 positional fn blocks_of(w: &Work, plan: &Blueprints.Plan, sheets: [u32]) -> [Derivation.Block] {
   let placed = plan.blocks
-  let blocks: &[Derivation.Block] = w.zeros(length(placed))
+  let blocks: &[Derivation.Block] = w.room.zeros(length(placed))
   for i in 0..min(length(blocks), length(placed)) {
     let one = placed[i]
     let sheet = sheets[wrap(i - 1)] else Blueprints.none
@@ -1099,10 +1089,10 @@ positional fn arena(w: &Work, plan: &Blueprints.Plan) -> [u8] {
 positional fn derive(w: &Work, before: [Derivation.Block], from: [u8]) -> Blueprints.Migration {
   let derived = stack(Derivation.Derived)
   let after = w.blocks_of(&w.plan, w.chosen)
-  if not Derivation.derive(before = before, after = after, cuts = w.cuts, to = &derived, from = &w.from) {
-    w.halt(.room)
+  if not Derivation.derive(before = before, after = after, cuts = w.cuts, to = &derived, from = &w.room.from) {
+    w.room.mark_full()
   }
-  if derived.refused != 0 and w.to.stop == .none {
+  if derived.refused != 0 and not w.is_stopped() {
     w.halt(.refused)
     w.to.code = derived.refused
     w.to.said = derived.said
@@ -1127,7 +1117,7 @@ positional fn renamed(w: &Work) {
   let blocks = w.plan.blocks
   let before = w.before.blocks
   let instances = w.instances()
-  let taken: &[bool] = w.zeros(length(before))
+  let taken: &[bool] = w.room.zeros(length(before))
   for i in 0..length(instances) {
     let one = instances[i]
     if any(for b in before where continues(one.key, one.was, b.key)) { continue }
@@ -1159,12 +1149,12 @@ positional fn renamed(w: &Work) {
   let fresh = stack(Lists.List(Worlds.Export))
   for one in w.world.world.exports.used() {
     if one.of.is == .state { continue }
-    if not any(for a in w.before.answers where continues(one.name, one.was, a.key)) { w.push(&fresh, one) }
+    if not any(for a in w.before.answers where continues(one.name, one.was, a.key)) { w.room.push(&fresh, one) }
   }
   let gone = stack(Lists.List([u8]))
   for a in w.before.answers {
     let there = w.world.world.exports.used()
-    if not any(for e in there where e.of.is != .state and continues(e.name, e.was, a.key)) { w.push(&gone, a.key) }
+    if not any(for e in there where e.of.is != .state and continues(e.name, e.was, a.key)) { w.room.push(&gone, a.key) }
   }
   for i in 0..min(fresh.count, gone.count) {
     let one = fresh.get(i) else { break }
@@ -1184,7 +1174,7 @@ positional fn renamed(w: &Work) {
 // Tells that the part [id] may be another name for one of [could]. The first of [say] is what is said, of the others.
 positional fn rename(w: &Work, id: u32, could: u32, has_names: bool, say: [[u8]]) {
   let c = &w.world
-  if w.to.stop != .none and w.to.stop != .wrong { return }
+  if w.is_stopped() and w.to.stop != .wrong { return }
   let all = Worlds.span(&c.tree, id)
   let name = c.name_span(id)
   c.tell(.LAY07, name, say[0] else "", say[1..] else [])
@@ -1200,13 +1190,13 @@ positional fn rename(w: &Work, id: u32, could: u32, has_names: bool, say: [[u8]]
 // Says how a new state begins, how that of the running plan is carried over, and which `migrate` never runs again.
 positional fn take_over(w: &Work) {
   let all = stack(Lists.List(Blueprints.Migration))
-  let begun = w.derive([], w.zeros(Pens.digest_bytes))
-  if begun.program != no_step[..] { w.push(&all, begun) }
+  let begun = w.derive([], w.room.zeros(Pens.digest_bytes))
+  if begun.program != no_step[..] { w.room.push(&all, begun) }
   if w.before.kind != .none {
     w.renamed()
     w.plan.before = w.digest(w.text)
     let from = w.arena(&w.before)
-    if from != w.arena(&w.plan) { w.push(&all, w.derive(w.blocks_of(&w.before, []), from)) }
+    if from != w.arena(&w.plan) { w.room.push(&all, w.derive(w.blocks_of(&w.before, []), from)) }
   }
   let instances = w.instances()
   for i in 0..length(instances) {
@@ -1217,7 +1207,7 @@ positional fn take_over(w: &Work) {
     let _ = mark.raw_bytes("puck.migrated.v1\0")
     let _ = mark.string(one.key)
     let _ = mark.raw_bytes(migrated)
-    w.push(&all, Blueprints.Migration(from = w.digest(w.written(&mark)), program = no_step))
+    w.room.push(&all, Blueprints.Migration(from = w.digest(w.written(&mark)), program = no_step))
   }
   w.sort(items = all.used(), less = (a, b) { Views.is_less(a = a.from, b = b.from) })
   w.plan.migrations = all.used()
@@ -1225,7 +1215,7 @@ positional fn take_over(w: &Work) {
 
 positional fn plan_text(w: &Work, plan: &Blueprints.Plan) -> [u8] {
   let out = stack(w.pen())
-  if not Blueprints.pass(&out, &plan) { w.halt(.room) }
+  if not Blueprints.pass(&out, &plan) { w.room.mark_full() }
   return w.written(&out)
 }
 
@@ -1234,7 +1224,7 @@ positional fn alone(w: &Work, plan: &Blueprints.Plan) -> [u8] {
   let one = stack(plan)
   let kept = stack(Lists.List(Blueprints.Migration))
   for it in plan.migrations {
-    if it.program == no_step[..] or all(for b in it.from { b == 0 }) { w.push(&kept, it) }
+    if it.program == no_step[..] or all(for b in it.from { b == 0 }) { w.room.push(&kept, it) }
   }
   one.before = ""
   one.cpu_need = 0
@@ -1333,24 +1323,34 @@ positional fn afford(w: &Work) {
 /// [from].
 export fn compose(of: &Worlds.Work, order: [u8], to: &Composed, from: &Memory.Source) {
   let w = stack(Work)
-  w.from = from
   w.world = of
+  // What is told goes to the book of the check, and all else to [from].
+  let fits = w.room.attempt(from = &from, work = () {
+    let told = w.world.book.room.attempt(from = &w.world.from, work = () { w.compose_all(order) })
+    if not told { w.room.mark_full() }
+  })
+  if not fits { w.halt(.room) }
+  of.book = w.world.book
+  to = w.to
+}
+
+positional fn compose_all(w: &Work, order: [u8]) {
   let p = stack(Pens.Pen)
-  p.read(order, &from)
+  p.read(order, &w.room.from)
   w.modules = p.word(0)
   w.sheets = p.list(items = [], each = (it) { sheet(&p, it) })
   w.chosen = p.list(items = [], each = (n) { p.word(n) })
   w.cuts = p.word(0) != 0
   w.text = p.long_text("")
   let layouts: [[u8]] = p.list(items = [], each = (it) { p.long_text(it) })
-  for text in layouts { w.push(&w.theirs, w.as_laid(text)) }
+  for text in layouts { w.room.push(&w.theirs, w.as_laid(text)) }
   w.kinds = p.strings([])
   if not p.is_whole() or p.bytes.rest != "" { w.halt(if p.short then .room else .order) }
   if w.text != "" {
-    p.read(w.text, &w.from)
+    p.read(w.text, &w.room.from)
     if not Blueprints.pass(&p, &w.before) { w.halt(if p.short then .room else .order) }
   }
-  w.code = w.zeros(length(w.sheets))
+  w.code = w.room.zeros(length(w.sheets))
   let code = w.code
   for i in 0..length(code) { code[i] = Blueprints.none }
   w.declare()
@@ -1370,7 +1370,4 @@ export fn compose(of: &Worlds.Work, order: [u8], to: &Composed, from: &Memory.So
   let same = w.before.kind != .none and w.alone(&w.before) == w.alone(&w.plan)
   w.to.plan = if same then w.text else w.plan_text(&w.plan)
   w.to.layouts = w.layouts.used()
-  if w.world.book.full { w.halt(.room) }
-  of.book = w.world.book
-  to = w.to
 }

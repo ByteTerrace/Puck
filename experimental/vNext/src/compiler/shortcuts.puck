@@ -6,11 +6,9 @@
 /// Replication, PLDI 1995). A path passes over labels, copies and tests alone, and so repeats nothing but the copies
 /// that are still read. It never passes the head of a loop, which would then have two.
 module Shortcuts
-import Growable
 import Lists
 import Lives
 import Machine
-import Memory
 import Operations
 import Pir
 import Revisions
@@ -82,15 +80,15 @@ export positional fn run(r: &Revisions.Revision) -> bool {
     if not some { break }
     if was > r.labels { return false }
   }
-  return not r.full
+  return not r.room.full
 }
 
 // The operations of `r` as steps, which say no more than what reads and writes a value and where jumps lead.
 positional fn look(r: &Revisions.Revision, m: &Machine.Function, flow: &Lives.Flow) -> bool {
-  let from = &r.from
   let all = r.operations.used()
-  let steps = room([Machine.Step; length(all)], &from) else { return false }
-  let operands = room([Machine.Operand; r.operands.count], &from) else { return false }
+  let steps: &[Machine.Step] = r.room.zeros(length(all))
+  let operands: &[Machine.Operand] = r.room.zeros(r.operands.count)
+  if length(steps) != length(all) { return false }
   let own = r.operands.used()
   for k in 0..min(length(operands), length(own)) {
     let value = own[k].value
@@ -110,12 +108,12 @@ positional fn look(r: &Revisions.Revision, m: &Machine.Function, flow: &Lives.Fl
   m.operands = operands
   m.shapes = r.shapes
   m.labels = r.labels
-  return flow.flow(&m, &from)
+  return flow.flow(&m, &r.room)
 }
 
 // By label where it is.
 positional fn place_labels(r: &Revisions.Revision) -> [u32]? {
-  let places = room([u32; r.labels], &r.from) else { return none }
+  let places: &[u32] = r.room.zeros(r.labels)
   for i: u32 in 0..r.operations.count {
     let o = r.at(i)
     if o.code == .label { places[u32(max(o.number, 0))] = i else { return none } }
@@ -125,18 +123,17 @@ positional fn place_labels(r: &Revisions.Revision) -> [u32]? {
 
 // One round. Returns whether it changed anything, or nothing if there is no room.
 positional fn shorten(r: &Revisions.Revision) -> bool? {
-  let from = &r.from
   let n = r.operations.count
   let values = length(r.shapes)
   let s = stack(Search)
-  s.places = room([u32; r.labels], &from) else { return none }
-  s.blocks = room([u32; n], &from) else { return none }
-  s.held = room([Held; values], &from) else { return none }
-  s.constants = room([u64; values], &from) else { return none }
-  s.puts = room([Operations.Operand; values], &from) else { return none }
-  s.stamps = room([u32; values], &from) else { return none }
-  s.changed = room([u32; values], &from) else { return none }
-  s.labels = room([u32; n], &from) else { return none }
+  s.places = r.room.zeros(r.labels)
+  s.blocks = r.room.zeros(n)
+  s.held = r.room.zeros(values)
+  s.constants = r.room.zeros(values)
+  s.puts = r.room.zeros(values)
+  s.stamps = r.room.zeros(values)
+  s.changed = r.room.zeros(values)
+  s.labels = r.room.zeros(n)
   if not look(&r, &s.machine, &s.flow) or not r.begin() { return none }
   s.r = r
   for i: u32 in 0..n {
@@ -149,7 +146,8 @@ positional fn shorten(r: &Revisions.Revision) -> bool? {
 
   // What comes in place of an operation or behind it, from `firsts` on up to that of the next.
   let after = stack(Lists.List(Operations.Operation))
-  let firsts = room([u32; n + 1], &from) else { return none }
+  let firsts: &[u32] = r.room.zeros(u64(n) + 1)
+  if length(firsts) != u64(n) + 1 { return none }
   var changed = false
   for i: u32 in 0..n {
     firsts[i] = after.count
@@ -186,7 +184,7 @@ positional fn shorten(r: &Revisions.Revision) -> bool? {
   r = s.r
   if after.count > 0 or r.labels > length(s.places) or changed {
     let all = stack(Lists.List(Operations.Operation))
-    if not Growable.reserve(of = &all, least = u64(n) + 2 * u64(after.count), from = &from) { return none }
+    all.items = r.room.zeros(u64(n) + 2 * u64(after.count))
     for i: u32 in 0..n {
       let own = s.labels[i] else Machine.nothing
       if own != Machine.nothing {
@@ -321,7 +319,7 @@ positional fn hold(s: &Search, v: i32, u: Operations.Operand) {
   let was = s.stamps[v] else { return }
   if was != s.path {
     s.stamps[v] = s.path else { return }
-    if not Growable.push(to = &s.written, item = v, from = &s.r.from) { s.r.full = true }
+    s.r.room.push(&s.written, v)
   }
   s.puts[v] = u else { return }
 }
@@ -342,7 +340,7 @@ positional fn follow(s: &Search, from: u32, place: u32, taken: bool) -> Way {
       at = s.place(o.number)
     } else if o.code == .moves {
       s.given.count = 0
-      for u in r.uses(o) { if not Growable.push(to = &s.given, item = s.now(u), from = &r.from) { r.full = true } }
+      for u in r.uses(o) { r.room.push(&s.given, s.now(u)) }
       for k in 0..o.defines { s.hold(r.define(o, k), s.given.items[k] else Revisions.no_operand) }
       sat(at += 1)
     } else if o.code == .compare or o.code == .select or o.code == .jump_unless {
@@ -387,7 +385,7 @@ positional fn made(s: &Search, to: u32, otherwise: u32, test: u32, at: u32) -> W
     let u = s.puts[v] else { continue }
     if u.value == v { continue }
     if s.is_wanted(to, v) or (test != Machine.nothing and s.is_wanted(otherwise, v)) {
-      if not Growable.push(to = &s.copies, item = Copy(to = v, from = u), from = &s.r.from) { s.r.full = true }
+      s.r.room.push(&s.copies, Copy(to = v, from = u))
     }
   }
   way.count = sat(s.copies.count - way.copies)
@@ -480,9 +478,10 @@ positional fn maker(s: &Search, from: u32, value: i32) -> u32? {
 positional fn keep_reached(r: &Revisions.Revision) -> bool {
   let n = r.operations.count
   let places = place_labels(&r) else { return false }
-  let reached = room([bool; n], &r.from) else { return false }
+  let reached: &[bool] = r.room.zeros(n)
   let waiting = stack(Lists.List(u32))
-  if not r.begin() or not Growable.push(to = &waiting, item = 0, from = &r.from) { return false }
+  r.room.push(&waiting, 0)
+  if not r.begin() or length(reached) != n { return false }
   while waiting.count > 0 bound greatest(u32) {
     let first = waiting.pop() else { break }
     for i: u32 in first..n {
@@ -491,7 +490,7 @@ positional fn keep_reached(r: &Revisions.Revision) -> bool {
       let o = r.at(i)
       if Operations.what_of(o.code).jumps() {
         let to = places[o.number] else { return false }
-        if not Growable.push(to = &waiting, item = to, from = &r.from) { return false }
+        r.room.push(&waiting, to)
       }
       if Operations.what_of(o.code).leaves() { break }
     }
@@ -506,7 +505,8 @@ positional fn drop_unread(r: &Revisions.Revision) -> bool {
   let m = stack(Machine.Function)
   let flow = stack(Lives.Flow)
   if not look(&r, &m, &flow) or not r.begin() { return false }
-  let live = room([u64; flow.words], &r.from) else { return false }
+  let live: &[u64] = r.room.zeros(flow.words)
+  if r.room.full { return false }
   for b in 0..flow.count {
     flow.behind(m.steps, b, live)
     let end = flow.start(sat(b + 1))

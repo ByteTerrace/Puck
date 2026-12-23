@@ -8,10 +8,10 @@
 module Form
 import Arenas
 import Grammar
-import Growable
 import Lists
 import Memory
 import Near
+import Rooms
 import Texts
 import Utf8
 import Views
@@ -63,8 +63,7 @@ positional struct Start {
 
 struct Formatter {
   tree: Grammar.Tree
-  from: Memory.Source
-  full: bool
+  room: Rooms.Room
   docs: Lists.List(Doc)
   opened: u32                 // how many blocks have a line for each statement
   ends: &[u32]                // by the token after an item, one more than the number of its first
@@ -136,7 +135,7 @@ positional fn first_part(fm: &Formatter, id: u32) -> Part {
 // ---- the document of a tree
 
 positional fn put(fm: &Formatter, doc: Doc) {
-  if not Growable.push(to = &fm.docs, item = doc, from = &fm.from) { fm.full = true }
+  fm.room.push(&fm.docs, doc)
 }
 positional fn mark(fm: &Formatter, op: Op, flag: bool) { fm.put((op, flag)) }
 positional fn space(fm: &Formatter) { fm.mark(.Space, false) }
@@ -149,7 +148,7 @@ positional fn begin_group(fm: &Formatter) -> u32 {
 }
 positional fn finish(fm: &Formatter, group: u32, op: Op, broken: bool) {
   fm.mark(.End, false)
-  if not fm.docs.set(index = group, item = (op, broken)) { fm.full = true }
+  if not fm.docs.set(index = group, item = (op, broken)) { fm.room.mark_full() }
 }
 
 positional fn after_remark(fm: &Formatter) -> bool {
@@ -269,7 +268,7 @@ positional fn part(fm: &Formatter, one: Part) {
 }
 
 // Puts down the node [id].
-positional fn tree(fm: &Formatter, id: u32) { fm.nested(id) else { fm.full = true } }
+positional fn tree(fm: &Formatter, id: u32) { fm.nested(id) else { fm.room.mark_full() } }
 
 // The parser nests at most `max_depth` expressions, types and statements, each of a few nodes.
 positional fn nested(fm: &Formatter, id: u32) depth 10 * Grammar.max_depth bound Views.most {
@@ -576,10 +575,10 @@ positional fn before_note(fm: &Formatter, note: Doc) -> u32 {
 }
 
 positional fn bytes(fm: &Formatter, text: [u8]) {
-  if not Growable.push_all(to = &fm.out, items = text, from = &fm.from) { fm.full = true }
+  fm.room.push_all(&fm.out, text)
 }
 positional fn byte(fm: &Formatter, one: u8) {
-  if not Growable.push(to = &fm.out, item = one, from = &fm.from) { fm.full = true }
+  fm.room.push(&fm.out, one)
 }
 positional fn spaces(fm: &Formatter, count: u32) { for _ in 0..count { fm.byte(' ') } }
 
@@ -767,7 +766,7 @@ positional fn fits(fm: &Formatter, at: u32, by: u32) -> bool {
       }
       Remark { if out < length(around) { return true } }
       Group, Member, Hugged {
-        if not Growable.push(to = &fm.ahead, item = here, from = &fm.from) { fm.full = true }
+        fm.room.push(&fm.ahead, here)
         here = here.frame(one, one.op == .Hugged)
       }
       End {
@@ -810,7 +809,7 @@ positional fn write_all(fm: &Formatter) {
       Item { fm.begins = one.start }
       Shift { if not here.hugged { wrap(here.by += one.start) } }
       Group, Member, Hugged {
-        if not Growable.push(to = &fm.frames, item = here, from = &fm.from) { fm.full = true }
+        fm.room.push(&fm.frames, here)
         let open = one.flag or (here.flat and one.op != .Hugged)
         here = here.frame(one, not open and fm.fits(at, here.by))
       }
@@ -829,19 +828,23 @@ positional fn write_all(fm: &Formatter) {
 export fn format(tree: &Grammar.Tree, from: &Memory.Source) -> [u8]? {
   let fm = stack(Formatter)
   fm.tree = tree
-  fm.from = from
-  let count = length(tree.tokens.kinds)
-  fm.ends = room([u32; count], &from) else { return none }
-  fm.starts = room([Start; count], &from) else { return none }
+  let fits = fm.room.attempt(from = &from, work = () { fm.format_all() })
+  if not fits { return none }
+  return fm.out.used()
+}
+
+positional fn format_all(fm: &Formatter) {
+  let count = length(fm.tree.tokens.kinds)
+  fm.ends = fm.room.zeros(count)
+  fm.starts = fm.room.zeros(count)
   // As much as nearly every source needs, so that they need not move. Room that is not written to costs no time.
-  if not Growable.reserve(of = &fm.docs, least = 4 * count, from = &from)
-      or not Growable.reserve(of = &fm.out, least = 2 * length(tree.tokens.source), from = &from) {
-    return none
-  }
+  let docs: &[Doc] = fm.room.zeros(4 * count)
+  let out: &[u8] = fm.room.zeros(2 * length(fm.tree.tokens.source))
+  if fm.room.full { return }
+  fm.docs.items = docs
+  fm.out.items = out
   tree(&fm, 0)
   fm.write_all()
-  if fm.full { return none }
-  return fm.out.used()
 }
 
 // ---- examples

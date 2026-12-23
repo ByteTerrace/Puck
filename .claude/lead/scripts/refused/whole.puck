@@ -1,0 +1,84 @@
+module T
+import Views
+struct Id { maker: [u8; 32] world: [u8; 32] }
+struct One { id: Id  digest: [u8; 32]  few: [u8; 5]  nums: [u32; 3]  n: u32 }
+struct Plain { a: u32 b: u32 }
+struct Bar { digest: [u8; 32] = 0  all: [Plain; 3] = 0  n: u32 = 0 }
+// ---
+fn a1(a: &One, b: &One) -> bool { return a.digest == b.digest }
+
+fn a2(a: &One, b: &One) -> bool { return a.id == b.id }
+
+fn a3(a: &One, b: [u8; 32]) -> bool { return a.digest != b }
+
+fn a4(a: &One, b: [u8]) -> bool { return a.digest == b }
+
+fn a5(a: &One, b: &One) -> bool { return a.few == b.few }
+
+fn a6(a: &One, b: &One) -> bool { return a.nums == b.nums }
+
+fn a7(a: &One, b: &One) -> u32 { if a.n == 1 and a.digest == b.digest and b.n == 2 { return 1 }  return 0 }
+
+fn a8(a: &One, v: [One], b: [u8; 32]) -> bool { return any(for i in 0..length(v) { v[i].digest == b }) }
+
+fn a9(a: &One, b: &One) -> bool { return a.digest == b.few }
+
+fn b1(a: &One, b: &One) -> bool { return a.digest < b.digest }
+
+fn b2(a: &One, b: &One) -> bool { return a.id.maker == b.id.world or a.id.maker == b.digest }
+
+fn b3(a: &Bar, b: &Bar) -> bool { return a.all == b.all }
+
+fn b4(a: &Bar, b: &Bar) -> bool { return a == b }
+
+fn b5(a: &One, b: &One) -> bool { return a.digest == 0 }
+
+fn b6(a: [u8; 32], b: [u8; 32]) -> bool { return a == b }
+
+fn b7(a: &One, b: &One) -> bool { return a.nums == b.digest }
+
+fn b8(a: &One) -> bool { return a.digest == "abc" }
+
+fn b9(a: &One) -> bool { return a.nums == [1, 2, 3] }
+
+struct Long { all: [u32; 40] = 0 one: u32 = 0 }
+fn c1(a: &Long, b: &Long) -> bool { return a.all == b.all }
+
+fn c2(a: &One, b: [u8]) -> bool { return b == a.digest }
+
+fn c3(a: &One, b: [u8; 32]) -> bool { return b != a.digest }
+
+fn c4(a: &One, b: [u8; 31]) -> bool { return b == a.digest }
+
+fn c5(a: &One, b: &Id) -> bool { return a.id == b }
+
+fn c6(a: &One, b: &Id) -> bool { return b == a.id.maker }
+
+struct Gap { all: [u8; 3] = 0 n: u32 = 0 }
+fn c7(a: &Gap, b: &Gap) -> bool { return a == b }
+
+struct Reals { all: [f32; 3] = 0 }
+fn c8(a: &Reals, b: &Reals) -> bool { return a.all == b.all }
+
+struct Shows { all: [&[u8]; 3] = 0 }
+fn c9(a: &Shows, b: &Shows) -> bool { return a.all == b.all }
+
+fn d2(a: &One, k: u32, v: [One]) -> bool { return a.digest == v[k].digest }
+
+fn d4(a: &One) -> bool { return a.digest == a.digest[0..32] }
+
+fn d5(a: &One, b: [u8]) -> u32 { if a.digest == b { return u32(b[31]) }  return 0 }
+
+fn d6(a: &One, b: [u8]) -> u32 { if a.digest == b { return u32(b[32]) }  return 0 }
+
+fn d7(a: &One) -> bool { return a.id == 0 }
+
+fn d8(a: &One, b: &One) -> bool { return a.id.maker == b.id }
+
+fn e1(b: [u8]) -> u32 { if b == "abc" { return u32(b[2]) }  return 0 }
+
+fn e2(b: [u8], c: [u8; 40]) -> u32 { if b == c { return u32(b[39]) }  return 0 }
+
+fn e3(b: [u8], c: [u8; 200]) -> u32 { if b == c { return u32(b[139]) }  return 0 }
+
+fn e4(b: [u8], c: &One) -> u32 { if b != c.digest { return 0 }  return u32(b[31]) }

@@ -7,11 +7,10 @@
 ///
 /// Every function that makes a value puts its nodes at the end of the current block, those of its arguments first.
 module ShaderCode
-import Growable
 import Kinds
 import Lists
-import Memory
 import Pir
+import Rooms
 import Spirv
 
 /// In place of the number of a block: there is none.
@@ -81,8 +80,7 @@ export struct Graph {
   phis: Lists.List(Phi)
   blocks: Lists.List(Block)
   current: u32         /// The block that nodes are added to.
-  from: Memory.Source  /// Where the lists get their room.
-  full: bool           /// Whether that had no room at some time. The code is then of no use.
+  room: Rooms.Room     /// Where the lists get their memory.
   refusal: [u8]        /// What shaders cannot do, as the first that was met says it, or nothing.
 }
 
@@ -99,15 +97,10 @@ const float_type: Pir.Type = Pir.single(kind = .float32)
 /// Says that shaders cannot do something, in words that go on from the name of the function. The first one stays.
 export positional fn refuse(g: &Graph, why: [u8]) { if length(g.refusal) == 0 { g.refusal = why } }
 
-/// Puts [item] at the end of [to], in room from the source of [g].
-export positional fn keep(g: &Graph, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Growable.push(to = &to, item = item, from = &g.from) { g.full = true }
-}
-
 /// Adds an empty block, and returns its number. It is not the current one yet.
 export positional fn new_block(g: &Graph) -> u32 {
   let none_yet = Pir.Span(at = 0, count = 0)
-  keep(&g, &g.blocks, Block(none_yet, none_yet))
+  g.room.push(&g.blocks, Block(none_yet, none_yet))
   return sat(g.blocks.count - 1)
 }
 
@@ -204,7 +197,7 @@ export positional fn value(g: &Graph, v: u32) -> Val { return g.values.items[v] 
 export positional fn type_of(g: &Graph, v: u32) -> Pir.Type { return value(&g, v).type }
 
 positional fn new_value(g: &Graph, made: Val) -> u32 {
-  keep(&g, &g.values, made)
+  g.room.push(&g.values, made)
   return sat(g.values.count - 1)
 }
 
@@ -219,7 +212,7 @@ export positional fn every(g: &Graph, type: Pir.Type, bits: u64) -> u32 { return
 /// Adds a node to the current block.
 export positional fn add_node(g: &Graph, node: Node) {
   let block = &g.blocks.items[g.current] else { return }
-  keep(&g, &g.nodes, node)
+  g.room.push(&g.nodes, node)
   block.nodes.count = sat(g.nodes.count - block.nodes.at)
 }
 
@@ -227,7 +220,7 @@ export positional fn add_node(g: &Graph, node: Node) {
 export positional fn add_phi(g: &Graph, type: Pir.Type) -> u32 {
   let at = g.phis.count
   let block = &g.blocks.items[g.current] else { return at }
-  keep(&g, &g.phis, Phi(new_value(&g, Val(type, false))))
+  g.room.push(&g.phis, Phi(new_value(&g, Val(type, false))))
   block.phis.count = sat(g.phis.count - block.phis.at)
   return at
 }

@@ -22,6 +22,7 @@ import Grammar
 import Lists
 import Memory
 import Pages
+import Rooms
 import Said
 import Views
 import Words
@@ -91,40 +92,39 @@ fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
   parsed.book = scanned.book
   var formatted: [u8] = ""
   if asked != .none {
-    if not Grammar.parse(scanned = &scanned, to = &parsed) { return false }
+    if not Grammar.parse(scanned = &scanned, to = &parsed, from = &from) { return false }
     if asked & .text == .text and parsed.book.mistakes.count == 0 {
       formatted = Form.format(tree = &parsed.tree, from = &from) else { return false }
     }
   }
   // From here on room is taken from the arena of the file.
   let b = &parsed.book
-  b.from = file.arena.source
   let tokens = &parsed.tree.tokens
-  file.tree.tokens.source = kept(&b, source)
-  file.tree.tokens.kinds = kept(&b, tokens.kinds)
-  file.tree.tokens.places = kept(&b, tokens.places)
-  file.tree.tokens.values = kept(&b, tokens.values)
-  file.tree.tokens.pool = kept(&b, tokens.pool)
-  file.tree.kinds = kept(&b, parsed.tree.kinds)
-  file.tree.nodes = kept(&b, parsed.tree.nodes)
-  file.tree.doubled = kept(&b, parsed.tree.doubled)
-  file.tree.lost = kept(&b, parsed.tree.lost)
-  file.tree.muddled = kept(&b, parsed.tree.muddled)
-  file.tree.meant = kept(&b, parsed.tree.meant)
-  file.mistakes = kept(&b, b.mistakes.used())
-  file.edits = kept(&b, b.edits.used())
-  file.words = kept(&b, b.words.used())
-  file.text = kept(&b, formatted)
-  return not b.full
+  let desk = stack(Rooms.Room)
+  let fits = desk.attempt(from = &file.arena.source, work = () {
+    file.tree.tokens.source = kept(&desk, source)
+    file.tree.tokens.kinds = kept(&desk, tokens.kinds)
+    file.tree.tokens.places = kept(&desk, tokens.places)
+    file.tree.tokens.values = kept(&desk, tokens.values)
+    file.tree.tokens.pool = kept(&desk, tokens.pool)
+    file.tree.kinds = kept(&desk, parsed.tree.kinds)
+    file.tree.nodes = kept(&desk, parsed.tree.nodes)
+    file.tree.doubled = kept(&desk, parsed.tree.doubled)
+    file.tree.lost = kept(&desk, parsed.tree.lost)
+    file.tree.muddled = kept(&desk, parsed.tree.muddled)
+    file.tree.meant = kept(&desk, parsed.tree.meant)
+    file.mistakes = kept(&desk, b.mistakes.used())
+    file.edits = kept(&desk, b.edits.used())
+    file.words = kept(&desk, b.words.used())
+    file.text = kept(&desk, formatted)
+  })
+  return fits
 }
 
-// Copies [items] into room of their own from the source of [b], whose words they may be.
-positional fn kept(b: &Said.Book, items: [T]) -> [T] where T in zeroed {
-  let all = room([T; length(items)], &b.from) else {
-    b.full = true
-    return items
-  }
-  for i in 0..length(all) { all[i] = items[i] }
+// Copies [items] into memory of their own from [room].
+positional fn kept(room: &Rooms.Room, items: [T]) -> [T] where T in zeroed {
+  let all: &[T] = room.zeros(length(items))
+  for i in 0..min(length(all), length(items)) { all[i] = items[i] }
   return all
 }
 

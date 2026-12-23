@@ -5,6 +5,9 @@
 /// asks first whether `length(word)` is 2, and only then loads those two bytes as one number. Up to [in_place] bytes,
 /// if their number is known, are compared so, in words that may lie over each other; for others `Views.equal` is
 /// called. Of text that the program writes the bytes are known here, so nothing is loaded.
+///
+/// An array in memory and a view that says how many it shows are compared the same way, without a question where both
+/// have as many, and so is a struct that stays in memory: it stands here for a view of the one.
 module Alike
 import Bounds
 import Checking
@@ -22,6 +25,8 @@ const nowhere: u32 = Pir.nowhere
 
 // The most bytes of a known number that are compared in place: four words are no more code than a call.
 const in_place: u32 = 32
+// The same where a type says how many there are.
+const in_place_of_type: u32 = 128
 
 /// One of the two: the view, or the text [text] that lies at [symbol], whose address no code has yet.
 export struct Side {
@@ -41,10 +46,6 @@ export positional fn address(c: &Checking.Checking, symbol: u32) -> Checking.Fou
 /// The condition that [one] and [two] show the same.
 export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u32) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
-  if one.seen.is_sized or two.seen.is_sized {
-    c.stop(.comparing_views_that_say_how_many_they_show, node)
-    return Checking.Found()
-  }
   let is = c.row(one.seen.of).is
   let to = c.row(two.seen.of).is
   let is_same = c.row(one.seen.of).same == c.row(two.seen.of).same or (is.form == .plain and to.form == .plain)
@@ -56,11 +57,20 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
     c.stop(.comparing_what_views_of_other_values_show, node)
     return Checking.Found()
   }
-  let from = c.draft.here()
+  let is_sized = one.seen.is_sized or two.seen.is_sized
+  let are_known = one.seen.length.gives == .number and two.seen.length.gives == .number
+  if is_sized and are_known and one.seen.length.range != two.seen.length.range {
+    c.stop(.view_of_as_many_elements, node)
+    return Checking.Found()
+  }
   let a = stack(Side)
   let b = stack(Side)
   a = named(&c, one)
   b = named(&c, two)
+  if is_sized and are_known {
+    let _ = c.draft.constant(.ptr, 0, c.labels.c)
+    return unguessed(&c, shows(&c, &a, &b, true, node))
+  }
   let takes_work = takes_steps(one) or takes_steps(two)
   if a.seen.length.gives == .number and b.seen.length.gives == .number {
     var found = Operators.held(&c, shows(&c, &a, &b, node))
@@ -69,15 +79,17 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   }
   let what = Operators.Made(op = .equal, range = Bounds.full(.bool), early = true)
   let counts = Operators.work(&c, what, a.seen.length, b.seen.length)
-  c.learned.ask(&c.draft, counts.value, .equal, a.seen.length.value, b.seen.length.value)
+  // A length that is only a number has a value in the step that asks.
+  let asks = c.draft.code.maker(counts.value)
+  let x = c.draft.code.read_at(asks, 0)
+  let y = c.draft.code.read_at(asks, 1)
+  if counts.gives == .value { c.learned.ask(&c.draft, counts.value, .equal, x, y) }
   let was = c.draft.open()
-  let bytes = Operators.held(&c, shows(&c, &a, &b, node))
+  let bytes = Operators.held(&c, shows(&c, &a, &b, is_sized, node))
   let own = c.draft.shut(was)
   if not c.goes_on() { return Checking.Found() }
   // Nobody can tell how a branch goes that asks for bytes of a view that was worked out for it.
-  if (one.seen.is_kept or two.seen.is_kept) and bytes.gives == .value {
-    if let known = &c.draft.about.items[bytes.value] { known.ask = 0 }
-  }
+  if one.seen.is_kept or two.seen.is_kept or is_sized { let _ = unguessed(&c, bytes) }
   var all = Numbers.met(&c, .bits_and, counts, bytes, own)
   if takes_work {
     all.ease = .asked
@@ -85,6 +97,12 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
     if let known = &c.draft.about.items[all.value] { known.fresh = 0 }
   }
   return all
+}
+
+// [found] as a condition that no processor learns to guess.
+positional fn unguessed(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if found.gives == .value { if let known = &c.draft.about.items[found.value] { known.ask = 0 } }
+  return found
 }
 
 // Whether code had to run for [side] first. For text there is none.
@@ -114,7 +132,7 @@ positional fn kept(c: &Checking.Checking, found: Checking.Found, always: bool) -
 }
 
 // Whether as many bytes are the same on both sides. They are as long, so a length that is known is that of both.
-positional fn shows(c: &Checking.Checking, a: &Side, b: &Side, node: u32) -> Checking.Found {
+positional fn shows(c: &Checking.Checking, a: &Side, b: &Side, is_sized: bool, node: u32) -> Checking.Found {
   let one = a.seen.length
   let two = b.seen.length
   if one.gives == .number and two.gives == .number and one.range != two.range {
@@ -124,7 +142,9 @@ positional fn shows(c: &Checking.Checking, a: &Side, b: &Side, node: u32) -> Che
   var count = if two.gives == .number then two else one
   if count.gives == .number {
     let known = sat(count.range.low * size)
-    if known <= in_place { return words(&c, &a, &b, clamp(u32(clamp(known, 0, in_place)), 0, in_place)) }
+    if known <= (if is_sized then in_place_of_type else in_place) {
+      return words(&c, &a, &b, clamp(u32(clamp(known, 0, in_place_of_type)), 0, in_place_of_type))
+    }
     count = c.number(.u64, known, c.draft.here())
   } else if size != 1 {
     let range = Bounds.result(.multiply, c.range(count), Bounds.exactly(size))
@@ -143,10 +163,10 @@ positional fn word_of(bytes: u32) -> Kinds.Kind {
 
 // Whether [count] bytes are the same, in the fewest words that have each of them and none behind. The last can begin
 // in the one before it.
-positional fn words(c: &Checking.Checking, a: &Side, b: &Side, count: u32 in 0..=in_place) -> Checking.Found {
+positional fn words(c: &Checking.Checking, a: &Side, b: &Side, count: u32 in 0..=in_place_of_type) -> Checking.Found {
   if count == 0 { return c.number(.bool, 1, c.draft.here()) }
-  let all = stack([Word; 6])
-  var used: u32 in 0..=6 = 0
+  let all = stack([Word; 18])
+  var used: u32 in 0..=18 = 0
   let whole = count / 8
   for k in 0..whole { all[k] = Word(at = 8 * k) }
   used = whole

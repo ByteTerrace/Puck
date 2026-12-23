@@ -1,0 +1,335 @@
+# Small loops, each beside what the price model says of it: what a row of bootstrap/Compiler/X64/Zen2.cs or Zen4.cs stands on, and where the model is wrong.
+# What a heading says is of the Steam Deck.
+# Three lines a loop. First the cycles of one turn on the Steam Machine (Zen 4) and what the model said of them on the day they were timed, then both for the Steam Deck
+# (Zen 2), then a name. "-" was not timed; the Steam Machine has timed none so far. Under it the bytes of the whole loop,
+# and its source without the last three instructions, which every loop has: lea rdi, [rdi+0x28]; sub ebx, 1; jne to the start.
+# The Deck timed them on 2026-12-22: 256 turns a walk over zeroed places of 40 bytes, 4 walks a sample, less a call without walks; the middle of two runs, which are 0.1 % apart in most
+# loops and 18 % at most (8 cmp r,imm32). r12, r13, r14 and r15 hold 1, 2, 3 and 65536. What timed them is design/prices on the branch deck-prices-tools, which does not land.
+# x86/model holds the models to them: the mean error of each may not be greater than on the day its loops were timed. Who mends a model writes what it says now.
+
+## A store takes an ALU for a cycle beside its store unit; a load or a nop does not.
+- - 8.12 8.00 29 add
+    4c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84c01f94c01fa4d01f94d01fa4d01fb488d7f2883eb0175a0
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15
+- - 9.13 9.00 4 stores, 29 add
+    4c01f94c01fa4d01f94d01fa4c89274d01fb4d01fe4c01fe4d01f84c01f94c01fa4d01f94c8967084d01fa4d01fb4d01fe4c01fe4d01f84c01f94c01fa4c8967104d01f94d01fa4d01fb4d01fe4c01fe4d01f84c01f94c8967184c01fa4d01f94d01fa4d01fb488d7f2883eb017591
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; mov [rdi+0],r12; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; add rdx,r15; add r9,r15; mov [rdi+8],r12; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; add rdx,r15; mov [rdi+16],r12; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; mov [rdi+24],r12; add rdx,r15; add r9,r15; add r10,r15; add r11,r15
+- - 10.11 10.00 8 stores, 29 add
+    4c01f94c01fa4c89274d01f94d01fa4d01fb4c8967084d01fe4c01fe4d01f84c01f94c8967104c01fa4d01f94d01fa4d01fb4c8967184d01fe4c01fe4d01f84c8967204c01f94c01fa4d01f94d01fa4c89274d01fb4d01fe4c01fe4d01f84c8967084c01f94c01fa4d01f94c8967104d01fa4d01fb488d7f2883eb017582
+    ; add rcx,r15; add rdx,r15; mov [rdi+0],r12; add r9,r15; add r10,r15; add r11,r15; mov [rdi+8],r12; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; mov [rdi+16],r12; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; mov [rdi+24],r12; add r14,r15; add rsi,r15; add r8,r15; mov [rdi+32],r12; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; mov [rdi+0],r12; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; mov [rdi+8],r12; add rcx,r15; add rdx,r15; add r9,r15; mov [rdi+16],r12; add r10,r15; add r11,r15
+- - 10.11 10.00 8 stores of a number, 29 add
+    4c01f94c01fa48c707070000004d01f94d01fa4d01fb48c74708070000004d01fe4c01fe4d01f84c01f948c74710070000004c01fa4d01f94d01fa4d01fb48c74718070000004d01fe4c01fe4d01f848c74720070000004c01f94c01fa4d01f94d01fa48c707070000004d01fb4d01fe4c01fe4d01f848c74708070000004c01f94c01fa4d01f948c74710070000004d01fa4d01fb488d7f2883eb010f855effffff
+    ; add rcx,r15; add rdx,r15; mov qword ptr [rdi+0],7; add r9,r15; add r10,r15; add r11,r15; mov qword ptr [rdi+8],7; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; mov qword ptr [rdi+16],7; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; mov qword ptr [rdi+24],7; add r14,r15; add rsi,r15; add r8,r15; mov qword ptr [rdi+32],7; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; mov qword ptr [rdi+0],7; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; mov qword ptr [rdi+8],7; add rcx,r15; add rdx,r15; add r9,r15; mov qword ptr [rdi+16],7; add r10,r15; add r11,r15
+- - 10.32 10.00 8 xmm stores, 29 add
+    4c01f94c01fa0f11074d01f94d01fa4d01fb0f1147084d01fe4c01fe4d01f84c01f90f1147104c01fa4d01f94d01fa4d01fb0f1147184d01fe4c01fe4d01f80f1147204c01f94c01fa4d01f94d01fa0f11074d01fb4d01fe4c01fe4d01f80f1147084c01f94c01fa4d01f90f1147104d01fa4d01fb488d7f2883eb017582
+    ; add rcx,r15; add rdx,r15; movups [rdi+0],xmm0; add r9,r15; add r10,r15; add r11,r15; movups [rdi+8],xmm0; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; movups [rdi+16],xmm0; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; movups [rdi+24],xmm0; add r14,r15; add rsi,r15; add r8,r15; movups [rdi+32],xmm0; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; movups [rdi+0],xmm0; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; movups [rdi+8],xmm0; add rcx,r15; add rdx,r15; add r9,r15; movups [rdi+16],xmm0; add r10,r15; add r11,r15
+- - 8.13 8.00 8 loads, 29 add
+    4c01f94c01fa488b074d01f94d01fa4d01fb488b47084d01fe4c01fe4d01f84c01f9488b47104c01fa4d01f94d01fa4d01fb488b47184d01fe4c01fe4d01f8488b47204c01f94c01fa4d01f94d01fa488b074d01fb4d01fe4c01fe4d01f8488b47084c01f94c01fa4d01f9488b47104d01fa4d01fb488d7f2883eb017582
+    ; add rcx,r15; add rdx,r15; mov rax,[rdi+0]; add r9,r15; add r10,r15; add r11,r15; mov rax,[rdi+8]; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; mov rax,[rdi+16]; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; mov rax,[rdi+24]; add r14,r15; add rsi,r15; add r8,r15; mov rax,[rdi+32]; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; mov rax,[rdi+0]; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; mov rax,[rdi+8]; add rcx,r15; add rdx,r15; add r9,r15; mov rax,[rdi+16]; add r10,r15; add r11,r15
+- - 8.12 8.00 8 nop, 29 add
+    4c01f94c01fa904d01f94d01fa4d01fb904d01fe4c01fe4d01f84c01f9904c01fa4d01f94d01fa4d01fb904d01fe4c01fe4d01f8904c01f94c01fa4d01f94d01fa904d01fb4d01fe4c01fe4d01f8904c01f94c01fa4d01f9904d01fa4d01fb488d7f2883eb017598
+    ; add rcx,r15; add rdx,r15; nop; add r9,r15; add r10,r15; add r11,r15; nop; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; nop; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; nop; add r14,r15; add rsi,r15; add r8,r15; nop; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; nop; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; nop; add rcx,r15; add rdx,r15; add r9,r15; nop; add r10,r15; add r11,r15
+- - 8.02 8.00 8 stores
+    4c89274c8967084c8967104c8967184c8967204c89274c8967084c896710488d7f2883eb0175d9
+    ; mov [rdi+0],r12; mov [rdi+8],r12; mov [rdi+16],r12; mov [rdi+24],r12; mov [rdi+32],r12; mov [rdi+0],r12; mov [rdi+8],r12; mov [rdi+16],r12
+- - 8.02 8.00 8 stores, 13 add
+    4c01f94c89274c01fa4c8967084d01f94d01fa4c8967104d01fb4d01fe4c8967184c01fe4c8967204d01f84c01f94c89274c01fa4d01f94c8967084d01fa4c8967104d01fb488d7f2883eb0175b2
+    ; add rcx,r15; mov [rdi+0],r12; add rdx,r15; mov [rdi+8],r12; add r9,r15; add r10,r15; mov [rdi+16],r12; add r11,r15; add r14,r15; mov [rdi+24],r12; add rsi,r15; mov [rdi+32],r12; add r8,r15; add rcx,r15; mov [rdi+0],r12; add rdx,r15; add r9,r15; mov [rdi+8],r12; add r10,r15; mov [rdi+16],r12; add r11,r15
+- - 8.11 8.00 8 stores, 21 add
+    4c01f94c89274c01fa4d01f94d01fa4c8967084d01fb4d01fe4c01fe4c8967104d01f84c01f94c8967184c01fa4d01f94d01fa4c8967204d01fb4d01fe4c89274c01fe4d01f84c01f94c8967084c01fa4d01f94d01fa4c8967104d01fb488d7f2883eb01759a
+    ; add rcx,r15; mov [rdi+0],r12; add rdx,r15; add r9,r15; add r10,r15; mov [rdi+8],r12; add r11,r15; add r14,r15; add rsi,r15; mov [rdi+16],r12; add r8,r15; add rcx,r15; mov [rdi+24],r12; add rdx,r15; add r9,r15; add r10,r15; mov [rdi+32],r12; add r11,r15; add r14,r15; mov [rdi+0],r12; add rsi,r15; add r8,r15; add rcx,r15; mov [rdi+8],r12; add rdx,r15; add r9,r15; add r10,r15; mov [rdi+16],r12; add r11,r15
+
+## pclmulqdq holds its unit for 2 cycles, and 2 of them add 2 cycles to 16 adds, as if nothing else were dispatched with one.
+- - 2.12 2.00 1 pclmul
+    c4e37944c800488d7f2883eb0175f1
+    ; vpclmulqdq xmm1,xmm0,xmm0,0
+- - 4.11 4.00 2 pclmul
+    c4e37944c800c4e37944d000488d7f2883eb0175eb
+    ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0
+- - 8.12 8.00 4 pclmul
+    c4e37944c800c4e37944d000c4e37944d800c4e37944e000488d7f2883eb0175df
+    ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0; vpclmulqdq xmm3,xmm0,xmm0,0; vpclmulqdq xmm4,xmm0,xmm0,0
+- - 16.12 16.00 8 pclmul
+    c4e37944c800c4e37944d000c4e37944d800c4e37944e000c4e37944e800c4e37944f000c4e37944c800c4e37944d000488d7f2883eb0175c7
+    ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0; vpclmulqdq xmm3,xmm0,xmm0,0; vpclmulqdq xmm4,xmm0,xmm0,0; vpclmulqdq xmm5,xmm0,xmm0,0; vpclmulqdq xmm6,xmm0,xmm0,0; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0
+- - 7.13 6.00 2 pclmul, 16 add
+    c4e37944c800c4e37944d0004c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f8488d7f2883eb0175bb
+    ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15
+- - 8.75 8.00 4 pclmul, 16 nop
+    c4e37944c800c4e37944d000c4e37944d800c4e37944e00090909090909090909090909090909090488d7f2883eb0175cf
+    ; vpclmulqdq xmm1,xmm0,xmm0,0; vpclmulqdq xmm2,xmm0,xmm0,0; vpclmulqdq xmm3,xmm0,xmm0,0; vpclmulqdq xmm4,xmm0,xmm0,0; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop
+- - 10.00 10.00 2 pclmul and movq in a chain
+    66480f6ec1660f3a44c00066480f7ec1488d7f2883eb0175e7
+    ; movq xmm0,rcx; pclmulqdq xmm0,xmm0,0; movq rcx,xmm0
+- - 5.61 5.00 encode2
+    4c89e64c89ea81f60000008066480f6ec6660f3a44c00066480f7ec181f20000008066480f6ec2660f3a44c00066480f7ec248c1e2024809d1488d7f2883eb0175be
+    ; mov rsi,r12; mov rdx,r13; xor esi,0x80000000; movq xmm0,rsi; pclmulqdq xmm0,xmm0,0; movq rcx,xmm0; xor edx,0x80000000; movq xmm0,rdx; pclmulqdq xmm0,xmm0,0; movq rdx,xmm0; shl rdx,2; or rcx,rdx
+- - 6.17 6.00 encode2 and a store
+    4c89e64c89ea81f60000008066480f6ec6660f3a44c00066480f7ec181f20000008066480f6ec2660f3a44c00066480f7ec248c1e2024809d148890f488d7f2883eb0175bb
+    ; mov rsi,r12; mov rdx,r13; xor esi,0x80000000; movq xmm0,rsi; pclmulqdq xmm0,xmm0,0; movq rcx,xmm0; xor edx,0x80000000; movq xmm0,rdx; pclmulqdq xmm0,xmm0,0; movq rdx,xmm0; shl rdx,2; or rcx,rdx; mov [rdi],rcx
+- - 11.55 11.00 2 pclmul, each in a chain of its own
+    4181f00000008066490f6ec0660f3a44c00066490f7ec04181f10000008066490f6ec1660f3a44c00066490f7ec1488d7f2883eb0175c9
+    ; xor r8d,0x80000000; movq xmm0,r8; pclmulqdq xmm0,xmm0,0; movq r8,xmm0; xor r9d,0x80000000; movq xmm0,r9; pclmulqdq xmm0,xmm0,0; movq r9,xmm0
+
+## A move between a general and a vector register. In and out together take longer than the model says.
+- - 4.07 4.00 4 movq in
+    66490f6ecc66490f6ed466490f6edc66490f6ee4488d7f2883eb0175e3
+    ; movq xmm1,r12; movq xmm2,r12; movq xmm3,r12; movq xmm4,r12
+- - 4.60 4.00 4 movq out
+    66480f7ec166480f7ec266480f7ec666490f7ec0488d7f2883eb0175e3
+    ; movq rcx,xmm0; movq rdx,xmm0; movq rsi,xmm0; movq r8,xmm0
+- - 2.99 2.00 2 movq in, 2 movq out
+    66490f6ecc66480f7ec166490f6ed466480f7ec2488d7f2883eb0175e3
+    ; movq xmm1,r12; movq rcx,xmm0; movq xmm2,r12; movq rdx,xmm0
+
+## cmovl, cmovle, cmovge and cmovbe have two operations. Many in a row, with nothing that sets the flags, are faster than the model says. Beside the cmp that sets them they are not.
+- - 3.31 3.37 8 cmovs
+    4d0f48f7490f48cf490f48d7490f48f74d0f48c74d0f48cf4d0f48d74d0f48df488d7f2883eb0175d7
+    ; cmovs r14,r15; cmovs rcx,r15; cmovs rdx,r15; cmovs rsi,r15; cmovs r8,r15; cmovs r9,r15; cmovs r10,r15; cmovs r11,r15
+- - 5.47 8.50 8 cmovl
+    4d0f4cf7490f4ccf490f4cd7490f4cf74d0f4cc74d0f4ccf4d0f4cd74d0f4cdf488d7f2883eb0175d7
+    ; cmovl r14,r15; cmovl rcx,r15; cmovl rdx,r15; cmovl rsi,r15; cmovl r8,r15; cmovl r9,r15; cmovl r10,r15; cmovl r11,r15
+- - 5.47 8.50 8 cmovle
+    4d0f4ef7490f4ecf490f4ed7490f4ef74d0f4ec74d0f4ecf4d0f4ed74d0f4edf488d7f2883eb0175d7
+    ; cmovle r14,r15; cmovle rcx,r15; cmovle rdx,r15; cmovle rsi,r15; cmovle r8,r15; cmovle r9,r15; cmovle r10,r15; cmovle r11,r15
+- - 5.47 8.50 8 cmovge
+    4d0f4df7490f4dcf490f4dd7490f4df74d0f4dc74d0f4dcf4d0f4dd74d0f4ddf488d7f2883eb0175d7
+    ; cmovge r14,r15; cmovge rcx,r15; cmovge rdx,r15; cmovge rsi,r15; cmovge r8,r15; cmovge r9,r15; cmovge r10,r15; cmovge r11,r15
+- - 5.47 8.50 8 cmovbe
+    4d0f46f7490f46cf490f46d7490f46f74d0f46c74d0f46cf4d0f46d74d0f46df488d7f2883eb0175d7
+    ; cmovbe r14,r15; cmovbe rcx,r15; cmovbe rdx,r15; cmovbe rsi,r15; cmovbe r8,r15; cmovbe r9,r15; cmovbe r10,r15; cmovbe r11,r15
+- - 3.37 4.50 4 cmovl
+    490f4ccf490f4cd7490f4cf74d0f4cc7488d7f2883eb0175e7
+    ; cmovl rcx,r15; cmovl rdx,r15; cmovl rsi,r15; cmovl r8,r15
+- - 11.42 16.50 16 cmovl
+    490f4ccf490f4cd7490f4cf74d0f4cc74d0f4ccf4d0f4cd74d0f4cdf4d0f4cf7490f4ccf490f4cd7490f4cf74d0f4cc74d0f4ccf4d0f4cd74d0f4cdf4d0f4cf7488d7f2883eb0175b7
+    ; cmovl rcx,r15; cmovl rdx,r15; cmovl rsi,r15; cmovl r8,r15; cmovl r9,r15; cmovl r10,r15; cmovl r11,r15; cmovl r14,r15; cmovl rcx,r15; cmovl rdx,r15; cmovl rsi,r15; cmovl r8,r15; cmovl r9,r15; cmovl r10,r15; cmovl r11,r15; cmovl r14,r15
+- - 7.13 7.31 4 cmovl, 16 add
+    490f4ccf4d01f9490f4cd74d01fa490f4cf74d01fb4d0f4cc74d01fe4c01f94c01fa4c01fe4d01f84d01f94d01fa4d01fb4d01fe4c01f94c01fa4c01fe4d01f8488d7f2883eb0175b7
+    ; cmovl rcx,r15; add r9,r15; cmovl rdx,r15; add r10,r15; cmovl rsi,r15; add r11,r15; cmovl r8,r15; add r14,r15; add rcx,r15; add rdx,r15; add rsi,r15; add r8,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add rsi,r15; add r8,r15
+- - 8.12 8.50 8 cmovl, 8 add
+    490f4ccf4d01f9490f4cd74d01fa490f4cf74d01fb4d0f4cc74d01fe4d0f4ccf4c01f94d0f4cd74c01fa4d0f4cdf4c01fe4d0f4cf74d01f8488d7f2883eb0175bf
+    ; cmovl rcx,r15; add r9,r15; cmovl rdx,r15; add r10,r15; cmovl rsi,r15; add r11,r15; cmovl r8,r15; add r14,r15; cmovl r9,r15; add rcx,r15; cmovl r10,r15; add rdx,r15; cmovl r11,r15; add rsi,r15; cmovl r14,r15; add r8,r15
+- - 10.13 10.66 8 cmovl, 16 add
+    490f4ccf4d01f9490f4cd74d01fa490f4cf74d01fb4d0f4cc74d01fe4d0f4ccf4c01f94d0f4cd74c01fa4d0f4cdf4c01fe4d0f4cf74d01f84d01f94d01fa4d01fb4d01fe4c01f94c01fa4c01fe4d01f8488d7f2883eb0175a7
+    ; cmovl rcx,r15; add r9,r15; cmovl rdx,r15; add r10,r15; cmovl rsi,r15; add r11,r15; cmovl r8,r15; add r14,r15; cmovl r9,r15; add rcx,r15; cmovl r10,r15; add rdx,r15; cmovl r11,r15; add rsi,r15; cmovl r14,r15; add r8,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add rsi,r15; add r8,r15
+- - 6.14 8.50 8 cmovl, 16 nop
+    490f4ccf90490f4cd790490f4cf7904d0f4cc7904d0f4ccf904d0f4cd7904d0f4cdf904d0f4cf7909090909090909090488d7f2883eb0175c7
+    ; cmovl rcx,r15; nop; cmovl rdx,r15; nop; cmovl rsi,r15; nop; cmovl r8,r15; nop; cmovl r9,r15; nop; cmovl r10,r15; nop; cmovl r11,r15; nop; cmovl r14,r15; nop; nop; nop; nop; nop; nop; nop; nop; nop
+- - 8.11 8.50 8 cmp r,r15 and cmovl
+    4d39fe4d0f4cf74c39f9490f4ccf4c39fa490f4cd74c39fe490f4cf74d39f84d0f4cc74d39f94d0f4ccf4d39fa4d0f4cd74d39fb4d0f4cdf488d7f2883eb0175bf
+    ; cmp r14,r15; cmovl r14,r15; cmp rcx,r15; cmovl rcx,r15; cmp rdx,r15; cmovl rdx,r15; cmp rsi,r15; cmovl rsi,r15; cmp r8,r15; cmovl r8,r15; cmp r9,r15; cmovl r9,r15; cmp r10,r15; cmovl r10,r15; cmp r11,r15; cmovl r11,r15
+- - 8.11 8.50 8 cmp r,r15 and cmovle
+    4d39fe4d0f4ef74c39f9490f4ecf4c39fa490f4ed74c39fe490f4ef74d39f84d0f4ec74d39f94d0f4ecf4d39fa4d0f4ed74d39fb4d0f4edf488d7f2883eb0175bf
+    ; cmp r14,r15; cmovle r14,r15; cmp rcx,r15; cmovle rcx,r15; cmp rdx,r15; cmovle rdx,r15; cmp rsi,r15; cmovle rsi,r15; cmp r8,r15; cmovle r8,r15; cmp r9,r15; cmovle r9,r15; cmp r10,r15; cmovle r10,r15; cmp r11,r15; cmovle r11,r15
+- - 4.88 4.96 8 test and cmovns
+    4d85f64d0f49f74885c9490f49cf4885d2490f49d74885f6490f49f74d85c04d0f49c74d85c94d0f49cf4d85d24d0f49d74d85db4d0f49df488d7f2883eb0175bf
+    ; test r14,r14; cmovns r14,r15; test rcx,rcx; cmovns rcx,r15; test rdx,rdx; cmovns rdx,r15; test rsi,rsi; cmovns rsi,r15; test r8,r8; cmovns r8,r15; test r9,r9; cmovns r9,r15; test r10,r10; cmovns r10,r15; test r11,r11; cmovns r11,r15
+- - 4.31 4.56 4 cmp cmovl
+    4c39f9490f4ccc4c39fa490f4cd44d39f94d0f4ccc4d39fa4d0f4cd4488d7f2883eb0175db
+    ; cmp rcx,r15; cmovl rcx,r12; cmp rdx,r15; cmovl rdx,r12; cmp r9,r15; cmovl r9,r12; cmp r10,r15; cmovl r10,r12
+- - 3.15 3.03 4 cmp cmovs
+    4c39f9490f48cc4c39fa490f48d44d39f94d0f48cc4d39fa4d0f48d4488d7f2883eb0175db
+    ; cmp rcx,r15; cmovs rcx,r12; cmp rdx,r15; cmovs rdx,r12; cmp r9,r15; cmovs r9,r12; cmp r10,r15; cmovs r10,r12
+- - 4.32 4.53 4 cmp cmovl, 4 loads
+    488b374c8b4708488b4710488b77184c39f9490f4ccc4c39fa490f4cd44d39f94d0f4ccc4d39fa4d0f4cd4488d7f2883eb0175cc
+    ; mov rsi,[rdi]; mov r8,[rdi+8]; mov rax,[rdi+0x10]; mov rsi,[rdi+0x18]; cmp rcx,r15; cmovl rcx,r12; cmp rdx,r15; cmovl rdx,r12; cmp r9,r15; cmovl r9,r12; cmp r10,r15; cmovl r10,r12
+- - 5.11 4.55 4 cmp cmovl, 2 stores
+    4c39f9490f4ccc4c39fa490f4cd44d39f94d0f4ccc4d39fa4d0f4cd44c89274c896f08488d7f2883eb0175d4
+    ; cmp rcx,r15; cmovl rcx,r12; cmp rdx,r15; cmovl rdx,r12; cmp r9,r15; cmovl r9,r12; cmp r10,r15; cmovl r10,r12; mov [rdi],r12; mov [rdi+8],r13
+- - 5.11 4.54 4 cmp cmovl, 4 loads, 2 stores
+    488b374c8b4708488b4710488b77184c39f9490f4ccc4c39fa490f4cd44d39f94d0f4ccc4d39fa4d0f4cd44c89274c896f08488d7f2883eb0175c5
+    ; mov rsi,[rdi]; mov r8,[rdi+8]; mov rax,[rdi+0x10]; mov rsi,[rdi+0x18]; cmp rcx,r15; cmovl rcx,r12; cmp rdx,r15; cmovl rdx,r12; cmp r9,r15; cmovl r9,r12; cmp r10,r15; cmovl r10,r12; mov [rdi],r12; mov [rdi+8],r13
+- - 3.87 3.40 4 cmp cmovs, 4 loads, 2 stores
+    488b374c8b4708488b4710488b77184c39f9490f48cc4c39fa490f48d44d39f94d0f48cc4d39fa4d0f48d44c89274c896f08488d7f2883eb0175c5
+    ; mov rsi,[rdi]; mov r8,[rdi+8]; mov rax,[rdi+0x10]; mov rsi,[rdi+0x18]; cmp rcx,r15; cmovs rcx,r12; cmp rdx,r15; cmovs rdx,r12; cmp r9,r15; cmovs r9,r12; cmp r10,r15; cmovs r10,r12; mov [rdi],r12; mov [rdi+8],r13
+
+## A turn that stores where the turn before stored waits for it. Which place that is hangs on the data, so the model says the same for all of these.
+- - 7.00 2.48 count, always the same place
+    4883c1014889ca4883e20083049401488d7f2883eb0175e8
+    ; add rcx,1; mov rdx,rcx; and rdx,0; add dword ptr [rsp+4*rdx],1
+- - 3.51 2.48 count, 2 places in turn
+    4883c1014889ca4883e20183049401488d7f2883eb0175e8
+    ; add rcx,1; mov rdx,rcx; and rdx,1; add dword ptr [rsp+4*rdx],1
+- - 2.10 2.48 count, 4 places in turn
+    4883c1014889ca4883e20383049401488d7f2883eb0175e8
+    ; add rcx,1; mov rdx,rcx; and rdx,3; add dword ptr [rsp+4*rdx],1
+- - 2.10 2.48 count, 64 places in turn
+    4883c1014889ca4883e23f83049401488d7f2883eb0175e8
+    ; add rcx,1; mov rdx,rcx; and rdx,63; add dword ptr [rsp+4*rdx],1
+- - 7.71 2.71 scatter, always the same place
+    4883c1014889ca4883e200448b0494458d480144890c944c8b57104c8917488d7f2883eb0175d9
+    ; add rcx,1; mov rdx,rcx; and rdx,0; mov r8d,[rsp+4*rdx]; lea r9d,[r8+1]; mov [rsp+4*rdx],r9d; mov r10,[rdi+16]; mov [rdi],r10
+- - 4.01 2.71 scatter, 2 places in turn
+    4883c1014889ca4883e201448b0494458d480144890c944c8b57104c8917488d7f2883eb0175d9
+    ; add rcx,1; mov rdx,rcx; and rdx,1; mov r8d,[rsp+4*rdx]; lea r9d,[r8+1]; mov [rsp+4*rdx],r9d; mov r10,[rdi+16]; mov [rdi],r10
+- - 2.73 2.71 scatter, 4 places in turn
+    4883c1014889ca4883e203448b0494458d480144890c944c8b57104c8917488d7f2883eb0175d9
+    ; add rcx,1; mov rdx,rcx; and rdx,3; mov r8d,[rsp+4*rdx]; lea r9d,[r8+1]; mov [rsp+4*rdx],r9d; mov r10,[rdi+16]; mov [rdi],r10
+- - 2.69 2.71 scatter, 64 places in turn
+    4883c1014889ca4883e23f448b0494458d480144890c944c8b57104c8917488d7f2883eb0175d9
+    ; add rcx,1; mov rdx,rcx; and rdx,63; mov r8d,[rsp+4*rdx]; lea r9d,[r8+1]; mov [rsp+4*rdx],r9d; mov r10,[rdi+16]; mov [rdi],r10
+
+## With a few instructions between jumps that are taken, a turn can take a fifth to a quarter longer than the model says.
+- - 5.11 5.00 4 jumps taken over nothing
+    4d85e475004d85e475004d85e475004d85e47500488d7f2883eb0175e3
+    ; test r12,r12; jne 1f; 1:; test r12,r12; jne 2f; 2:; test r12,r12; jne 3f; 3:; test r12,r12; jne 4f; 4:
+- - 5.95 5.00 4 jumps taken over 9 bytes
+    4d85e47509660f1f8400000000004d85e47509660f1f8400000000004d85e47509660f1f8400000000004d85e47509660f1f840000000000488d7f2883eb0175bf
+    ; test r12,r12; jne 1f; .byte 0x66,0x0f,0x1f,0x84,0,0,0,0,0; 1:; test r12,r12; jne 2f; .byte 0x66,0x0f,0x1f,0x84,0,0,0,0,0; 2:; test r12,r12; jne 3f; .byte 0x66,0x0f,0x1f,0x84,0,0,0,0,0; 3:; test r12,r12; jne 4f; .byte 0x66,0x0f,0x1f,0x84,0,0,0,0,0; 4:
+- - 6.10 5.00 4 jumps, 2 add before each
+    4c01f94c01fa4d85e475030f1f004c01f94c01fa4d85e475030f1f004c01f94c01fa4d85e475030f1f004c01f94c01fa4d85e475030f1f00488d7f2883eb0175bf
+    ; add rcx,r15; add rdx,r15; test r12,r12; jne 90f; nop dword ptr [rax]; 90:; add rcx,r15; add rdx,r15; test r12,r12; jne 91f; nop dword ptr [rax]; 91:; add rcx,r15; add rdx,r15; test r12,r12; jne 92f; nop dword ptr [rax]; 92:; add rcx,r15; add rdx,r15; test r12,r12; jne 93f; nop dword ptr [rax]; 93:
+- - 6.14 5.83 4 jumps, 4 add before each
+    4c01f94c01fa4d01f94d01fa4d85e475030f1f004c01f94c01fa4d01f94d01fa4d85e475030f1f004c01f94c01fa4d01f94d01fa4d85e475030f1f004c01f94c01fa4d01f94d01fa4d85e475030f1f00488d7f2883eb0175a7
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; jne 90f; nop dword ptr [rax]; 90:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; jne 91f; nop dword ptr [rax]; 91:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; jne 92f; nop dword ptr [rax]; 92:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; jne 93f; nop dword ptr [rax]; 93:
+- - 9.86 9.75 4 jumps, 8 add before each
+    4c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84d85e475030f1f004c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84d85e475030f1f004c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84d85e475030f1f004c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84d85e475030f1f00488d7f2883eb010f8573ffffff
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; test r12,r12; jne 90f; nop dword ptr [rax]; 90:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; test r12,r12; jne 91f; nop dword ptr [rax]; 91:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; test r12,r12; jne 92f; nop dword ptr [rax]; 92:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; test r12,r12; jne 93f; nop dword ptr [rax]; 93:
+- - 4.04 3.25 2 jumps, 4 add before each
+    4c01f94c01fa4d01f94d01fa4d85e475030f1f004c01f94c01fa4d01f94d01fa4d85e475030f1f00488d7f2883eb0175cf
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; jne 90f; nop dword ptr [rax]; 90:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; jne 91f; nop dword ptr [rax]; 91:
+- - 5.38 5.25 2 jumps, 8 add before each
+    4c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84d85e475030f1f004c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01fe4d01f84d85e475030f1f00488d7f2883eb0175b7
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; test r12,r12; jne 90f; nop dword ptr [rax]; 90:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,r15; add r8,r15; test r12,r12; jne 91f; nop dword ptr [rax]; 91:
+- - 3.64 3.25 2 jumps not taken, 4 add before each
+    4c01f94c01fa4d01f94d01fa4d85e474030f1f004c01f94c01fa4d01f94d01fa4d85e474030f1f00488d7f2883eb0175cf
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; je 90f; nop dword ptr [rax]; 90:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; je 91f; nop dword ptr [rax]; 91:
+- - 5.96 5.80 4 jumps not taken, 4 add before each
+    4c01f94c01fa4d01f94d01fa4d85e474030f1f004c01f94c01fa4d01f94d01fa4d85e474030f1f004c01f94c01fa4d01f94d01fa4d85e474030f1f004c01f94c01fa4d01f94d01fa4d85e474030f1f00488d7f2883eb0175a7
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; je 90f; nop dword ptr [rax]; 90:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; je 91f; nop dword ptr [rax]; 91:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; je 92f; nop dword ptr [rax]; 92:; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; test r12,r12; je 93f; nop dword ptr [rax]; 93:
+
+## Loads, adds and stores in other mixes.
+- - 1.11 1.16 empty
+    488d7f2883eb0175f7
+    ; nothing more
+- - 3.08 2.75 8 mov r,imm32
+    49c7c60000ffff48c7c10000ffff48c7c20000ffff48c7c60000ffff49c7c00000ffff49c7c10000ffff49c7c20000ffff49c7c30000ffff488d7f2883eb0175bf
+    ; mov r14,-65536; mov rcx,-65536; mov rdx,-65536; mov rsi,-65536; mov r8,-65536; mov r9,-65536; mov r10,-65536; mov r11,-65536
+- - 2.91 2.79 8 add r,r15
+    4d01fe4c01f94c01fa4c01fe4d01f84d01f94d01fa4d01fb488d7f2883eb0175df
+    ; add r14,r15; add rcx,r15; add rdx,r15; add rsi,r15; add r8,r15; add r9,r15; add r10,r15; add r11,r15
+- - 5.05 4.83 16 add
+    4c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01f94c01fa4d01f94d01fa488d7f2883eb0175c7
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15
+- - 2.94 2.79 8 neg
+    49f7de48f7d948f7da48f7de49f7d849f7d949f7da49f7db488d7f2883eb0175df
+    ; neg r14; neg rcx; neg rdx; neg rsi; neg r8; neg r9; neg r10; neg r11
+- - 3.24 2.75 8 cmp r,imm32
+    4981fe000001004881f9000001004881fa000001004881fe000001004981f8000001004981f9000001004981fa000001004981fb00000100488d7f2883eb0175bf
+    ; cmp r14,0x10000; cmp rcx,0x10000; cmp rdx,0x10000; cmp rsi,0x10000; cmp r8,0x10000; cmp r9,0x10000; cmp r10,0x10000; cmp r11,0x10000
+- - 3.91 3.80 16 nop
+    90909090909090909090909090909090488d7f2883eb0175e7
+    ; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop; nop
+- - 6.91 6.83 24 add
+    4d01f94d01fa4d01fb4d01fe4c01f94c01fa4c01fe4d01f84d01f94d01fa4d01fb4d01fe4c01f94c01fa4c01fe4d01f84d01f94d01fa4d01fb4d01fe4c01f94c01fa4c01fe4d01f8488d7f2883eb0175af
+    ; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add rsi,r15; add r8,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add rsi,r15; add r8,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add rsi,r15; add r8,r15
+- - 2.03 2.00 2 stores
+    4889374c894708488d7f2883eb0175f0
+    ; mov [rdi],rsi; mov [rdi+8],r8
+- - 2.10 2.00 4 loads
+    488b374c8b47084c8b4f104c8b5718488d7f2883eb0175e8
+    ; mov rsi,[rdi]; mov r8,[rdi+8]; mov r9,[rdi+0x10]; mov r10,[rdi+0x18]
+- - 2.05 2.00 2 loads, 2 stores
+    488b374c8b47084889374c894708488d7f2883eb0175e9
+    ; mov rsi,[rdi]; mov r8,[rdi+8]; mov [rdi],rsi; mov [rdi+8],r8
+- - 1.69 1.73 3 loads, 1 store
+    488b374c8b47084c8b4f10488937488d7f2883eb0175e9
+    ; mov rsi,[rdi]; mov r8,[rdi+8]; mov r9,[rdi+0x10]; mov [rdi],rsi
+- - 2.11 2.00 4 loads, 2 stores
+    488b374c8b47084c8b4f104c8b57184889374c894708488d7f2883eb0175e1
+    ; mov rsi,[rdi]; mov r8,[rdi+8]; mov r9,[rdi+0x10]; mov r10,[rdi+0x18]; mov [rdi],rsi; mov [rdi+8],r8
+- - 2.10 2.00 loads and adds
+    488b37480377104c8b47084c034718488d7f2883eb0175e8
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]
+- - 5.40 5.25 16 add, 2 stores
+    4c01f94c01fa4d01f94d01fa4c89274d01fb4d01fe4c01f94c01fa4d01f94d01fa4d01fb4d01fe4c896f084c01f94c01fa4d01f94d01fa488d7f2883eb0175c0
+    ; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; mov [rdi],r12; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; mov [rdi+8],r13; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15
+- - 5.15 4.80 16 add, 4 loads
+    4c01f94c01fa488b374d01f94d01fa4d01fb4d01fe4c8b47084c01f94c01fa4d01f94d01fa488b47104d01fb4d01fe4c01f94c01fa488b77184d01f94d01fa488d7f2883eb0175b8
+    ; add rcx,r15; add rdx,r15; mov rsi,[rdi]; add r9,r15; add r10,r15; add r11,r15; add r14,r15; mov r8,[rdi+8]; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; mov rax,[rdi+0x10]; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; mov rsi,[rdi+0x18]; add r9,r15; add r10,r15
+- - 5.39 5.25 16 add, 4 loads, 2 stores
+    4c01f94c01fa488b374d01f94d01fa4c89274d01fb4d01fe4c8b47084c01f94c01fa4d01f94d01fa488b47104d01fb4d01fe4c896f084c01f94c01fa488b77184d01f94d01fa488d7f2883eb0175b1
+    ; add rcx,r15; add rdx,r15; mov rsi,[rdi]; add r9,r15; add r10,r15; mov [rdi],r12; add r11,r15; add r14,r15; mov r8,[rdi+8]; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; mov rax,[rdi+0x10]; add r11,r15; add r14,r15; mov [rdi+8],r13; add rcx,r15; add rdx,r15; mov rsi,[rdi+0x18]; add r9,r15; add r10,r15
+- - 5.86 5.25 16 add, loads first, stores last
+    488b374c8b4708488b4710488b77184c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01f94c01fa4d01f94d01fa4d01fb4d01fe4c01f94c01fa4d01f94d01fa4c89274c896f08488d7f2883eb0175b1
+    ; mov rsi,[rdi]; mov r8,[rdi+8]; mov rax,[rdi+0x10]; mov rsi,[rdi+0x18]; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; mov [rdi],r12; mov [rdi+8],r13
+- - 5.15 5.00 16 nop, 4 loads, 2 stores
+    9090488b3790904c892790904c8b470890909090488b471090904c896f089090488b77189090488d7f2883eb0175d1
+    ; nop; nop; mov rsi,[rdi]; nop; nop; mov [rdi],r12; nop; nop; mov r8,[rdi+8]; nop; nop; nop; nop; mov rax,[rdi+0x10]; nop; nop; mov [rdi+8],r13; nop; nop; mov rsi,[rdi+0x18]; nop; nop
+- - 3.51 3.40 8 add, 4 loads, 2 stores
+    4c01f9488b374c01fa4c89274d01f94c8b47084d01fa4d01fb488b47104d01fe4c896f084c01f9488b77184c01fa488d7f2883eb0175c9
+    ; add rcx,r15; mov rsi,[rdi]; add rdx,r15; mov [rdi],r12; add r9,r15; mov r8,[rdi+8]; add r10,r15; add r11,r15; mov rax,[rdi+0x10]; add r14,r15; mov [rdi+8],r13; add rcx,r15; mov rsi,[rdi+0x18]; add rdx,r15
+- - 3.49 3.46 8 add, 2 mov, 2 add from memory
+    4c01f9488b374c01fa4d01f9480377104d01fa4d01fb4c8b47084d01fe4c01f94c0347184c01fa488d7f2883eb0175d0
+    ; add rcx,r15; mov rsi,[rdi]; add rdx,r15; add r9,r15; add rsi,[rdi+0x10]; add r10,r15; add r11,r15; mov r8,[rdi+8]; add r14,r15; add rcx,r15; add r8,[rdi+0x18]; add rdx,r15
+- - 5.53 5.38 16 add, 2 mov, 2 add from memory
+    4c01f94c01fa488b374d01f94d01fa4d01fb4d01fe480377104c01f94c01fa4d01f94d01fa4c8b47084d01fb4d01fe4c01f94c01fa4c0347184d01f94d01fa488d7f2883eb0175b8
+    ; add rcx,r15; add rdx,r15; mov rsi,[rdi]; add r9,r15; add r10,r15; add r11,r15; add r14,r15; add rsi,[rdi+0x10]; add rcx,r15; add rdx,r15; add r9,r15; add r10,r15; mov r8,[rdi+8]; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add r8,[rdi+0x18]; add r9,r15; add r10,r15
+- - 7.43 7.25 24 add, 4 loads, 2 stores
+    4c01f94c01fa4d01f9488b374d01fa4d01fb4d01fe4c89274c01f94c01fa4d01f94c8b47084d01fa4d01fb4d01fe4c01f94c01fa4d01f9488b47104d01fa4d01fb4d01fe4c896f084c01f94c01fa4d01f9488b77184d01fa4d01fb4d01fe488d7f2883eb017599
+    ; add rcx,r15; add rdx,r15; add r9,r15; mov rsi,[rdi]; add r10,r15; add r11,r15; add r14,r15; mov [rdi],r12; add rcx,r15; add rdx,r15; add r9,r15; mov r8,[rdi+8]; add r10,r15; add r11,r15; add r14,r15; add rcx,r15; add rdx,r15; add r9,r15; mov rax,[rdi+0x10]; add r10,r15; add r11,r15; add r14,r15; mov [rdi+8],r13; add rcx,r15; add rdx,r15; add r9,r15; mov rsi,[rdi+0x18]; add r10,r15; add r11,r15; add r14,r15
+
+## A clamp by itself, and with what feeds it and takes its result.
+- - 4.37 4.56 clamp, fresh each turn
+    4c89e64d89e84881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc1488d7f2883eb0175b8
+    ; mov rsi,r12; mov r8,r13; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9
+- - 4.17 4.55 clamp, its ends in registers
+    4c89e64d89e84c39e6490f4ef74d39e04d0f4ec74c39fe490f4df74d39f84d0f4dc7488d7f2883eb0175d5
+    ; mov rsi,r12; mov r8,r13; cmp rsi,r12; cmovle rsi,r15; cmp r8,r12; cmovle r8,r15; cmp rsi,r15; cmovge rsi,r15; cmp r8,r15; cmovge r8,r15
+- - 8.18 8.96 clamp twice
+    4c89e64d89e84881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc14c89e64d89e84881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc1488d7f2883eb010f8575ffffff
+    ; mov rsi,r12; mov r8,r13; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9; mov rsi,r12; mov r8,r13; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9
+- - 3.46 3.25 clamp twice, with cmovs
+    4c89e64d89e84881fe0000ffff49c7c10000ffff490f48f14981f80000ffff4d0f48c14881fe0000010041b900000100490f48f14981f8000001004d0f48c1488d7f2883eb0175b8
+    ; mov rsi,r12; mov r8,r13; cmp rsi,-0x10000; mov r9,-0x10000; cmovs rsi,r9; cmp r8,-0x10000; cmovs r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovs rsi,r9; cmp r8,0x10000; cmovs r8,r9
+- - 4.70 4.56 two loads and clamp
+    488b374c8b47084881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc1488d7f2883eb0175b7
+    ; mov rsi,[rdi]; mov r8,[rdi+8]; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9
+- - 5.73 4.92 loads, adds and clamp
+    488b37480377104c8b47084c0347184881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc1488d7f2883eb0175af
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9
+- - 5.14 4.89 clamp feeds 2 stores
+    4c89e64d89e84881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc14889374c894708488d7f2883eb0175b1
+    ; mov rsi,r12; mov r8,r13; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9; mov [rdi],rsi; mov [rdi+8],r8
+- - 5.44 4.55 loads feed 4 cmp cmov
+    488b37480377104c8b47084c0347184c39e6490f4ef74d39e04d0f4ec74c39fe490f4df74d39f84d0f4dc7488d7f2883eb0175cc
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; cmp rsi,r12; cmovle rsi,r15; cmp r8,r12; cmovle r8,r15; cmp rsi,r15; cmovge rsi,r15; cmp r8,r15; cmovge r8,r15
+- - 5.94 5.15 loads feed 4 cmp cmov, which feed 2 stores
+    488b37480377104c8b47084c0347184c39e6490f4ef74d39e04d0f4ec74c39fe490f4df74d39f84d0f4dc74889374c894708488d7f2883eb0175c5
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; cmp rsi,r12; cmovle rsi,r15; cmp r8,r12; cmovle r8,r15; cmp rsi,r15; cmovge rsi,r15; cmp r8,r15; cmovge r8,r15; mov [rdi],rsi; mov [rdi+8],r8
+
+## The loop of worlds/cells that moves the motes and makes their keys, and what is left when parts of it are taken out.
+- - 8.70 7.63 moving the motes
+    488b37480377104c8b47084c0347184989f149f7d94885f64c0f49ce4981f9000001007e0b4c8b4f1049f7d94c894f104d89c149f7d94d85c04d0f49c84981f9000001007e0b4c8b4f1049f7d94c894f104881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc14889374c894708488d7f2883eb010f8562ffffff
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; mov r9,rsi; neg r9; test rsi,rsi; cmovns r9,rsi; cmp r9,0x10000; jle 1f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 1:; mov r9,r8; neg r9; test r8,r8; cmovns r9,r8; cmp r9,0x10000; jle 2f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 2:; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9; mov [rdi],rsi; mov [rdi+8],r8
+- - 6.30 5.51 moving, without the two abs
+    488b37480377104c8b47084c0347184881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc14889374c894708488d7f2883eb0175a8
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9; mov [rdi],rsi; mov [rdi+8],r8
+- - 4.95 4.20 moving, without the clamp
+    488b37480377104c8b47084c0347184989f149f7d94885f64c0f49ce4981f9000001007e0b4c8b4f1049f7d94c894f104d89c149f7d94d85c04d0f49c84981f9000001007e0b4c8b4f1049f7d94c894f104889374c894708488d7f2883eb01759f
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; mov r9,rsi; neg r9; test rsi,rsi; cmovns r9,rsi; cmp r9,0x10000; jle 1f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 1:; mov r9,r8; neg r9; test r8,r8; cmovns r9,r8; cmp r9,0x10000; jle 2f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 2:; mov [rdi],rsi; mov [rdi+8],r8
+- - 2.35 2.68 moving, only loads, adds and stores
+    488b37480377104c8b47084c0347184889374c894708488d7f2883eb0175e1
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; mov [rdi],rsi; mov [rdi+8],r8
+- - 7.33 6.73 moving, with cmovs in the clamp
+    488b37480377104c8b47084c0347184989f149f7d94885f64c0f49ce4981f9000001007e0b4c8b4f1049f7d94c894f104d89c149f7d94d85c04d0f49c84981f9000001007e0b4c8b4f1049f7d94c894f104881fe0000ffff49c7c10000ffff490f48f14981f80000ffff4d0f48c14881fe0000010041b900000100490f48f14981f8000001004d0f48c14889374c894708488d7f2883eb010f8562ffffff
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; mov r9,rsi; neg r9; test rsi,rsi; cmovns r9,rsi; cmp r9,0x10000; jle 1f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 1:; mov r9,r8; neg r9; test r8,r8; cmovns r9,r8; cmp r9,0x10000; jle 2f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 2:; cmp rsi,-0x10000; mov r9,-0x10000; cmovs rsi,r9; cmp r8,-0x10000; cmovs r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovs rsi,r9; cmp r8,0x10000; cmovs r8,r9; mov [rdi],rsi; mov [rdi+8],r8
+- - 7.12 7.00 making the keys
+    4c8b074981c00000010049c1f80b4c8b4f084981c10000010049c1f90b4181f00000008066490f6ec0660f3a44c00066490f7ec04181f10000008066490f6ec1660f3a44c00066490f7ec149c1e1024d09c84c89471044897718488d7f2883eb01759d
+    ; mov r8,[rdi]; add r8,0x10000; sar r8,11; mov r9,[rdi+8]; add r9,0x10000; sar r9,11; xor r8d,0x80000000; movq xmm0,r8; pclmulqdq xmm0,xmm0,0; movq r8,xmm0; xor r9d,0x80000000; movq xmm0,r9; pclmulqdq xmm0,xmm0,0; movq r9,xmm0; shl r9,2; or r8,r9; mov [rdi+0x10],r8; mov [rdi+0x18],r14d
+- - 5.37 3.84 keys without the products
+    4c8b074981c00000010049c1f80b4c8b4f084981c10000010049c1f90b4181f00000008066490f6ec066490f7ec04181f10000008066490f6ec166490f7ec149c1e1024d09c84c89471044897718488d7f2883eb0175a9
+    ; mov r8,[rdi]; add r8,0x10000; sar r8,11; mov r9,[rdi+8]; add r9,0x10000; sar r9,11; xor r8d,0x80000000; movq xmm0,r8; movq r8,xmm0; xor r9d,0x80000000; movq xmm0,r9; movq r9,xmm0; shl r9,2; or r8,r9; mov [rdi+0x10],r8; mov [rdi+0x18],r14d
+- - 3.90 3.67 keys without vectors
+    4c8b074981c00000010049c1f80b4c8b4f084981c10000010049c1f90b4181f0000000804181f10000008049c1e1024d09c84c89471044897718488d7f2883eb0175bd
+    ; mov r8,[rdi]; add r8,0x10000; sar r8,11; mov r9,[rdi+8]; add r9,0x10000; sar r9,11; xor r8d,0x80000000; xor r9d,0x80000000; shl r9,2; or r8,r9; mov [rdi+0x10],r8; mov [rdi+0x18],r14d
+- - 14.78 12.00 moving and keys
+    488b37480377104c8b47084c0347184989f149f7d94885f64c0f49ce4981f9000001007e0b4c8b4f1049f7d94c894f104d89c149f7d94d85c04d0f49c84981f9000001007e0b4c8b4f1049f7d94c894f104881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc14889374c8947084c8b074981c00000010049c1f80b4c8b4f084981c10000010049c1f90b4181f00000008066490f6ec0660f3a44c00066490f7ec04181f10000008066490f6ec1660f3a44c00066490f7ec149c1e1024d09c84c89471044897718488d7f2883eb010f8508ffffff
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; mov r9,rsi; neg r9; test rsi,rsi; cmovns r9,rsi; cmp r9,0x10000; jle 1f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 1:; mov r9,r8; neg r9; test r8,r8; cmovns r9,r8; cmp r9,0x10000; jle 2f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 2:; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9; mov [rdi],rsi; mov [rdi+8],r8; mov r8,[rdi]; add r8,0x10000; sar r8,11; mov r9,[rdi+8]; add r9,0x10000; sar r9,11; xor r8d,0x80000000; movq xmm0,r8; pclmulqdq xmm0,xmm0,0; movq r8,xmm0; xor r9d,0x80000000; movq xmm0,r9; pclmulqdq xmm0,xmm0,0; movq r9,xmm0; shl r9,2; or r8,r9; mov [rdi+0x10],r8; mov [rdi+0x18],r14d
+- - 12.51 10.87 moving and keys without vectors
+    488b37480377104c8b47084c0347184989f149f7d94885f64c0f49ce4981f9000001007e0b4c8b4f1049f7d94c894f104d89c149f7d94d85c04d0f49c84981f9000001007e0b4c8b4f1049f7d94c894f104881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc14889374c8947084c8b074981c00000010049c1f80b4c8b4f084981c10000010049c1f90b4181f0000000804181f10000008049c1e1024d09c84c89471044897718488d7f2883eb010f8528ffffff
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; mov r9,rsi; neg r9; test rsi,rsi; cmovns r9,rsi; cmp r9,0x10000; jle 1f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 1:; mov r9,r8; neg r9; test r8,r8; cmovns r9,r8; cmp r9,0x10000; jle 2f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 2:; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9; mov [rdi],rsi; mov [rdi+8],r8; mov r8,[rdi]; add r8,0x10000; sar r8,11; mov r9,[rdi+8]; add r9,0x10000; sar r9,11; xor r8d,0x80000000; xor r9d,0x80000000; shl r9,2; or r8,r9; mov [rdi+0x10],r8; mov [rdi+0x18],r14d
+- - 14.51 12.01 moving and keys, positions not read back
+    488b37480377104c8b47084c0347184989f149f7d94885f64c0f49ce4981f9000001007e0b4c8b4f1049f7d94c894f104d89c149f7d94d85c04d0f49c84981f9000001007e0b4c8b4f1049f7d94c894f104881fe0000ffff49c7c10000ffff490f4ef14981f80000ffff4d0f4ec14881fe0000010041b900000100490f4df14981f8000001004d0f4dc14889374c8947084c8b47204981c00000010049c1f80b4c8b4f204981c10000010049c1f90b4181f00000008066490f6ec0660f3a44c00066490f7ec04181f10000008066490f6ec1660f3a44c00066490f7ec149c1e1024d09c84c89471044897718488d7f2883eb010f8507ffffff
+    ; mov rsi,[rdi]; add rsi,[rdi+0x10]; mov r8,[rdi+8]; add r8,[rdi+0x18]; mov r9,rsi; neg r9; test rsi,rsi; cmovns r9,rsi; cmp r9,0x10000; jle 1f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 1:; mov r9,r8; neg r9; test r8,r8; cmovns r9,r8; cmp r9,0x10000; jle 2f; mov r9,[rdi+0x10]; neg r9; mov [rdi+0x10],r9; 2:; cmp rsi,-0x10000; mov r9,-0x10000; cmovle rsi,r9; cmp r8,-0x10000; cmovle r8,r9; cmp rsi,0x10000; mov r9d,0x10000; cmovge rsi,r9; cmp r8,0x10000; cmovge r8,r9; mov [rdi],rsi; mov [rdi+8],r8; mov r8,[rdi+0x20]; add r8,0x10000; sar r8,11; mov r9,[rdi+0x20]; add r9,0x10000; sar r9,11; xor r8d,0x80000000; movq xmm0,r8; pclmulqdq xmm0,xmm0,0; movq r8,xmm0; xor r9d,0x80000000; movq xmm0,r9; pclmulqdq xmm0,xmm0,0; movq r9,xmm0; shl r9,2; or r8,r9; mov [rdi+0x10],r8; mov [rdi+0x18],r14d

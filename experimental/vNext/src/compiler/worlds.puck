@@ -5,7 +5,7 @@
 ///     w.from = arena.source
 ///     w.homes = homes
 ///     w.known = modules
-///     w.check(own)
+///     if not w.check(own) { return none }
 ///     if w.book.mistakes.count == 0 { compose(&w.world) }
 ///
 /// [Work.homes] are all worlds and nodes, because a port names what another world exports, and a function that others
@@ -15,12 +15,12 @@
 module Worlds
 import Blueprints
 import Grammar
-import Growable
 import Interfaces
 import Lists
 import Memory
 import Near
 import Pens
+import Rooms
 import Said
 import Texts
 import Views
@@ -103,31 +103,17 @@ export struct Declared { name: [u8] what: [u8] at: u32 }
 
 // ---- Memory and texts
 
-// Room for so many, all zero.
-positional fn zeros(w: &Work, count: u64) -> &[T] where T in zeroed {
-  let all = room([T; count], &w.from) else {
-    w.book.full = true
-    return []
-  }
-  return all
-}
-
-// Puts [item] at the end of [to].
-positional fn push(w: &Work, to: &Lists.List(T), item: T) where T in zeroed {
-  if not Growable.push(to = &to, item = item, from = &w.from) { w.book.full = true }
-}
-
 /// The [parts] as one text.
 export positional fn text(w: &Work, parts: [[u8]]) -> [u8] {
   let all = stack(Lists.List(u8))
-  for part in parts { if not Growable.push_all(to = &all, items = part, from = &w.from) { w.book.full = true } }
+  for part in parts { w.book.room.push_all(&all, part) }
   return all.used()
 }
 
 /// The number [n] in decimals.
 export positional fn number_text(w: &Work, n: u64) -> [u8] {
   let to = stack(Texts.Writer)
-  to.to = w.zeros(20)
+  to.to = w.book.room.zeros(20)
   to.write_u64(n)
   return to.written() else ""
 }
@@ -146,7 +132,7 @@ positional fn counted(w: &Work, n: u32, one: [u8]) -> [u8] {
 /// The type [of] as an author would write it.
 export positional fn type_text(w: &Work, of: Wanted) -> [u8] {
   let p = stack(Pens.Pen)
-  p.write(&w.from)
+  p.write(&w.book.room.from)
   Interfaces.type_text(&p, w.types(of.module), of.type)
   return p.text.used()
 }
@@ -194,7 +180,7 @@ export positional fn parts(w: &Work, tree: &Grammar.Tree, id: u32, kind: Grammar
   let next = tree.node(id).next
   var part = wrap(id + 1)
   while part < next bound Views.most {
-    if tree.kind(part) == kind { w.push(&all, part) }
+    if tree.kind(part) == kind { w.book.room.push(&all, part) }
     part = tree.node(part).next
   }
   return all.used()
@@ -204,7 +190,7 @@ export positional fn parts(w: &Work, tree: &Grammar.Tree, id: u32, kind: Grammar
 export positional fn earlier(w: &Work, tree: &Grammar.Tree, id: u32) -> [[u8]] {
   let was = stack(Lists.List([u8]))
   for lineage in w.parts(&tree, id, .Lineage) {
-    for one in w.parts(&tree, lineage, .Name) { w.push(&was, text_of(&tree, one)) }
+    for one in w.parts(&tree, lineage, .Name) { w.book.room.push(&was, text_of(&tree, one)) }
   }
   return was.used()
 }
@@ -310,7 +296,7 @@ positional fn declare(w: &Work, named: [u8], what: [u8], at: Grammar.Span) -> bo
     w.tell(.N002, at, say, [other, w.what(), w.free(named)])
     return false
   }
-  w.push(&w.declared, Declared(name = named, what = what, at = at.start))
+  w.book.room.push(&w.declared, Declared(name = named, what = what, at = at.start))
   return true
 }
 
@@ -480,12 +466,14 @@ positional fn seat(w: &Work, id: u32) {
     w.more(span(&w.tree, id), "\nplaceholder: ")
     gives = Wanted(module = Blueprints.none, type = Blueprints.none)
   }
-  w.push(&w.world.seats, Seat(name = named, at = id, gives = gives, from = name(&w.tree, id, 3)))
+  w.book.room.push(&w.world.seats, Seat(name = named, at = id, gives = gives, from = name(&w.tree, id, 3)))
 }
 
 positional fn given(w: &Work, id: u32, named: [u8]) -> Wanted {
   let gives = w.wanted(w.own, named)
-  if gives.module == Blueprints.none and w.whole { w.push(&w.idle, Declared(name = named, what = "", at = id)) }
+  if gives.module == Blueprints.none and w.whole {
+    w.book.room.push(&w.idle, Declared(name = named, what = "", at = id))
+  }
   return gives
 }
 
@@ -509,7 +497,7 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
   if found == Blueprints.none or member == "" {
     if report {
       let names = stack(Lists.List([u8]))
-      for i in instances { w.push(&names, name(&of.tree, i, 0)) }
+      for i in instances { w.book.room.push(&names, name(&of.tree, i, 0)) }
       w.tell(.W003, at, "`{}` is not a state field or function of an instance in this world", [])
       let help = "\nhelp: Name an instance and a field of its state, such as `export level = Tide.level`, or a function with an `asker` parameter.\nplaceholder: "
       w.offer(nearest(key, names.used()), span(&of.tree, first), span(&of.tree, id), help)
@@ -548,9 +536,9 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
   let field = Views.find_index(items = members, predicate = (m) { m.name == member }) else {
     if report {
       let names = stack(Lists.List([u8]))
-      for m in members { w.push(&names, m.name) }
-      for f in face.functions { if f.asker != 0 { w.push(&names, f.name) } }
-      for f in face.scripts { w.push(&names, f.name) }
+      for m in members { w.book.room.push(&names, m.name) }
+      for f in face.functions { if f.asker != 0 { w.book.room.push(&names, f.name) } }
+      for f in face.scripts { w.book.room.push(&names, f.name) }
       let there = own_span(&of.tree, value, .Name, 0)
       w.tell(.N010, there, "`{a}` has no state field or exported function `{}`\nname: {}", [module.name])
       w.offer(nearest(member, names.used()), there, span(&of.tree, id), "\nplaceholder: ")
@@ -608,7 +596,7 @@ export positional fn askers(types: [Interfaces.Type], takes: [u32], asker: u32) 
 /// those of any function that is no script.
 export positional fn questions(w: &Work, takes: [u32], asker: u32, script: bool) -> [u32] {
   let said = stack(Lists.List(u32))
-  for i in 0..length(takes) { if i + 1 != asker and (script or i != 0) { w.push(&said, i) } }
+  for i in 0..length(takes) { if i + 1 != asker and (script or i != 0) { w.book.room.push(&said, i) } }
   return said.used()
 }
 
@@ -652,7 +640,7 @@ positional fn is_started(w: &Work, family: [u8]) -> bool {
 positional fn starts(w: &Work, from: u32, family: [u8]) -> bool {
   let homes = w.homes
   let way = stack(Lists.List(u32))
-  w.push(&way, from)
+  w.book.room.push(&way, from)
   var next: u32 = 0
   while next < way.count bound Views.most {
     let at = way.get(next) else { break }
@@ -662,7 +650,7 @@ positional fn starts(w: &Work, from: u32, family: [u8]) -> bool {
     for port in w.parts(&of.tree, of.at, .Port) {
       let to = link_of(&of.tree, port)
       let other = if to.new then w.home_of(to.world) else Blueprints.none
-      if other != Blueprints.none and all(for it in way.used() { it != other }) { w.push(&way, other) }
+      if other != Blueprints.none and all(for it in way.used() { it != other }) { w.book.room.push(&way, other) }
     }
   }
   return false
@@ -736,25 +724,25 @@ positional fn port(w: &Work, id: u32) {
   let home = w.home_of(to.world)
   let of = &homes[home] else {
     let names = stack(Lists.List([u8]))
-    for i in 0..length(homes) { w.push(&names, name(&homes[i].tree, homes[i].at, 1)) }
+    for i in 0..length(homes) { w.book.room.push(&names, name(&homes[i].tree, homes[i].at, 1)) }
     let from = own_span(&w.tree, id, .Name, to.first)
     w.tell(.N001, from, "Unknown world `{}`\nname: {}", [named])
     let help = "\nhelp: Include the source of the world that supplies this port.\nplaceholder: seat {a}"
     w.offer(nearest(to.world, names.used()), from, all, help)
-    w.push(&w.world.ports, one)
+    w.book.room.push(&w.world.ports, one)
     return
   }
   let exports = w.parts(&of.tree, of.at, .Export)
   let export = Views.find(items = exports, predicate = (e) { name(&of.tree, e, 1) == to.export }) else Blueprints.none
   if export == Blueprints.none {
     let names = stack(Lists.List([u8]))
-    for e in exports { w.push(&names, name(&of.tree, e, 1)) }
+    for e in exports { w.book.room.push(&names, name(&of.tree, e, 1)) }
     let from = own_span(&w.tree, id, .Name, wrap(to.first + 1))
     w.tell(.N010, from, "World `{a}` has no export `{}`\nname: {}", [to.world, named, w.list_text(names.used())])
     if names.count != 0 { w.more(from, "\nnote: Available exports: {c}.") }
     let help = "\nhelp: Export `{}` from `{a}` or choose an available export.\nplaceholder: seat {b}"
     w.offer(nearest(to.export, names.used()), from, all, help)
-    w.push(&w.world.ports, one)
+    w.book.room.push(&w.world.ports, one)
     return
   }
   let given = w.shared(home, export, false)
@@ -775,7 +763,7 @@ positional fn port(w: &Work, id: u32) {
       w.more(own_span(&w.tree, other.at, .Name, 1), "\nplace: first port declared here")
     }
   }
-  w.push(&w.world.ports, one)
+  w.book.room.push(&w.world.ports, one)
 }
 
 // ---- Exports
@@ -802,7 +790,7 @@ positional fn export_(w: &Work, id: u32) {
     w.check_key(id, of)
     w.enough(id, of)
   }
-  w.push(&w.world.exports, Export(name = named, at = id, was = was, of = of))
+  w.book.room.push(&w.world.exports, Export(name = named, at = id, was = was, of = of))
 }
 
 // Checks that an exported function takes the key of this world, with the type that it has in the others.
@@ -881,7 +869,7 @@ positional fn entered(w: &Work, number: u32) {
       return
     }
     let names = stack(Lists.List([u8]))
-    for e in all { if e.of.is != .state { w.push(&names, e.name) } }
+    for e in all { if e.of.is != .state { w.book.room.push(&names, e.name) } }
     let first = w.parts(&w.tree, w.at, .Instance)[0] else id
     let say = "World `{a}` exports no function `{}`\nnote: The seat takes the players of those that ask this function.\nname: {}"
     w.tell(.W017, at, say, [w.world_name(), name(&w.tree, first, 0), one.name])
@@ -959,8 +947,8 @@ positional fn takes(w: &Work, module: u32) -> [[u8]] {
   let known = w.known
   let names = stack(Lists.List([u8]))
   let face = &known[module].face else { return [] }
-  for one in face.inputs { w.push(&names, one.name) }
-  for one in face.numbers { if one.name != rate_number { w.push(&names, one.name) } }
+  for one in face.inputs { w.book.room.push(&names, one.name) }
+  for one in face.numbers { if one.name != rate_number { w.book.room.push(&names, one.name) } }
   return names.used()
 }
 /// The number that a module with scripts is given by itself: the rate of its world.
@@ -976,7 +964,7 @@ positional fn instance(w: &Work, id: u32) {
   let module = w.module_of(&w.tree, id)
   let one = known[module] else {
     let names = stack(Lists.List([u8]))
-    for m in known { w.push(&names, m.name) }
+    for m in known { w.book.room.push(&names, m.name) }
     let at = own_span(&w.tree, id, .Name, nth)
     w.tell(.N004, at, "Unknown module `{}`\nname: {}", [])
     let help = "\nhelp: Include the module source or its directory, as in `puckc check mine src/std`.\nplaceholder: "
@@ -992,14 +980,14 @@ positional fn instance(w: &Work, id: u32) {
   }
   if not w.declare(key, "an instance", at) or one.bytes == "" { return }
   let all = w.takes(module)
-  let bound_to: &[[u8]] = w.zeros(length(all))
+  let bound_to: &[[u8]] = w.book.room.zeros(length(all))
   for a in w.arguments(&w.tree, id) { w.bind(id, module, all, bound_to, a) }
-  let given: &[[u8]] = w.zeros(length(one.face.inputs))
+  let given: &[[u8]] = w.book.room.zeros(length(one.face.inputs))
   for i in 0..min(length(given), length(bound_to)) { given[i] = bound_to[i] }
   if not w.is_bound(id, module, all, bound_to) { return }
   let was = w.earlier(&w.tree, id)
   w.check_earlier(id, was)
-  w.push(&w.world.instances, Instance(key = key, at = id, was = was, module = module, given = given))
+  w.book.room.push(&w.world.instances, Instance(key = key, at = id, was = was, module = module, given = given))
 }
 
 // The arguments as they would be written, with [or_else] for what is not bound.
@@ -1099,8 +1087,8 @@ positional fn is_right(w: &Work, id: u32, asked: Wanted, named: [u8], value: u32
   }
   let seat = Views.find(items = w.world.seats.used(), predicate = (s) { s.name == said }) else {
     let names = stack(Lists.List([u8]))
-    for s in w.world.seats.used() { w.push(&names, s.name) }
-    for p in w.world.ports.used() { w.push(&names, p.name) }
+    for s in w.world.seats.used() { w.book.room.push(&names, s.name) }
+    for p in w.world.ports.used() { w.book.room.push(&names, p.name) }
     var near = nearest(said, names.used())
     if near == "" { near = names.used()[0] else "" }
     let is_name = w.tree.kind(value) == .Name
@@ -1213,7 +1201,7 @@ positional fn is_bound(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: [[
   let known = w.known
   let of = known[module] else { return false }
   let open = stack(Lists.List([u8]))
-  let values: &[[u8]] = w.zeros(length(all))
+  let values: &[[u8]] = w.book.room.zeros(length(all))
   var needs_seat = false
   var source = w.world.ports.used()[0].name else ""
   if let seat = w.world.seats.used()[0] { source = seat.name }
@@ -1236,7 +1224,7 @@ positional fn is_bound(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: [[
       if length(number.lanes) != 0 { continue }
       if (of.face.types[number.type].kind else 0) == truth { value = "false" }
     }
-    w.push(&open, all[i])
+    w.book.room.push(&open, all[i])
     if i < length(values) { values[i] = value }
   }
   if open.count == 0 { return true }
@@ -1309,8 +1297,8 @@ positional fn budget(w: &Work, id: u32) {
   let amounts = stack(Lists.List([u8]))
   for i in 0..length(of_world) {
     let one = if is_node then of_node[i] else of_world[i]
-    w.push(&names, one.name)
-    w.push(&amounts, one.amount)
+    w.book.room.push(&names, one.name)
+    w.book.room.push(&amounts, one.amount)
   }
   let targets = stack(Lists.List(Blueprints.Target))
   let pools = stack(Lists.List(Blueprints.Pool))
@@ -1359,12 +1347,14 @@ positional fn budget(w: &Work, id: u32) {
       w.tell(if is_node then .N003 else .N002, if is_node then all else at, say, [named])
       continue
     }
-    w.push(&seen, entry)
+    w.book.room.push(&seen, entry)
     if is_node {
-      w.push(&pools, Blueprints.Pool(name = named, bytes = much))
+      w.book.room.push(&pools, Blueprints.Pool(name = named, bytes = much))
     } else if timed {
       let known = Views.find_index(items = targets.used(), predicate = (t) { t.profile == profile }) else targets.count
-      if known == targets.count { w.push(&targets, Blueprints.Target(profile = profile, tick = 0, frame = 0)) }
+      if known == targets.count {
+        w.book.room.push(&targets, Blueprints.Target(profile = profile, tick = 0, frame = 0))
+      }
       if let one = &targets.items[known] {
         if named == "tick" { one.tick = much } else { one.frame = much }
       }
@@ -1384,7 +1374,7 @@ positional fn budget(w: &Work, id: u32) {
     let one = if is_node then of_node[i] else of_world[i]
     let is_needed = is_node or i < 2
     if not is_needed or is_among(seen.used(), w.text([one.name, "@"])) { continue }
-    w.push(&missing, one.name)
+    w.book.room.push(&missing, one.name)
     adds = w.text([adds, if adds == "" then "" else ", ", one.name, " ", one.amount])
   }
   let all = span(&w.tree, id)
@@ -1509,7 +1499,13 @@ positional fn within(w: &Work, id: u32) {
 // ---- The whole
 
 /// Reads and checks the declaration of the home number [own] into [Work.world], and tells its mistakes in [Work.book].
-export positional fn check(w: &Work, own: u32) {
+/// Returns `false` if [Work.from] has too little room.
+export positional fn check(w: &Work, own: u32) -> bool {
+  let fits = w.book.room.attempt(from = &w.from, work = () { w.check_all(own) })
+  return fits
+}
+
+positional fn check_all(w: &Work, own: u32) {
   let homes = w.homes
   let known = w.known
   let of = homes[own] else { return }
@@ -1517,7 +1513,6 @@ export positional fn check(w: &Work, own: u32) {
   w.tree = of.tree
   w.at = of.at
   w.book.source = of.tree.tokens.source
-  w.book.from = w.from
   w.whole = not any(for i in 0..length(known) where known[i].bytes == "")
   for i in 0..length(homes) {
     let home = &homes[i]
@@ -1559,12 +1554,16 @@ export positional fn check(w: &Work, own: u32) {
 }
 
 /// Reads [Work.known] from [text], which has them as a list: the name, the interface with its length in front, and the
-/// names in a list with mistakes. A text that is none of these leaves the program without modules, and the book is
-/// full.
-export positional fn take(w: &Work, text: [u8]) {
+/// names in a list with mistakes. Returns `false` if [Work.from] has too little room, or if the text is none of these.
+export positional fn take(w: &Work, text: [u8]) -> bool {
+  let fits = w.book.room.attempt(from = &w.from, work = () { w.take_all(text) })
+  return fits
+}
+
+positional fn take_all(w: &Work, text: [u8]) {
   let p = stack(Pens.Pen)
-  p.read(text, &w.from)
-  let known: &[Known] = w.zeros(p.word(0))
+  p.read(text, &w.book.room.from)
+  let known: &[Known] = w.book.room.zeros(p.word(0))
   for i in 0..length(known) {
     let one = &known[i]
     one.name = p.string("")
@@ -1572,15 +1571,15 @@ export positional fn take(w: &Work, text: [u8]) {
     one.untold = p.strings([])
   }
   w.known = known
-  if not p.is_whole() or length(p.bytes.rest) != 0 { w.book.full = true }
+  if not p.is_whole() or length(p.bytes.rest) != 0 { w.book.room.mark_full() }
 }
 
-/// Reads the interface of the module number [number], if nobody has.
+/// Reads the interface of the module number [number], if nobody has, in an attempt of the room of [Work.book].
 export positional fn open(w: &Work, number: u32) {
   let known = w.known
   let one = &known[number] else { return }
   if one.bytes == "" or one.face.module != "" { return }
   let p = stack(Pens.Pen)
-  p.read(one.bytes, &w.from)
-  if not Interfaces.pass(&p, &one.face) { w.book.full = true }
+  p.read(one.bytes, &w.book.room.from)
+  if not Interfaces.pass(&p, &one.face) { w.book.room.mark_full() }
 }

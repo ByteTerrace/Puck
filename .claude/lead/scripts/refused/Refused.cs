@@ -46,7 +46,7 @@ static class Refused {
                 var source = new Source(Path.GetFileName(path), head + part + "\n");
                 var said = new Diagnostics();
                 using var tree = Front.Parse(source, said);
-                if (said.All.Count > 0) { Console.WriteLine($"NOT PARSED | {part}"); bad++; continue; }
+                if (said.All.Count > 0) { Console.WriteLine($"NOT PARSED ({said.All[0].ToString()!.Split((char)10)[0]}) | {part}"); bad++; continue; }
                 var (pir, face, why, _, _) = Front.Checked(tree, shown);
                 var made = new Session { Uncoded = true }.Check([source, .. beside]);
                 ModuleProduct Mine() => made.Modules.Values.First(m => m.Source!.Path == source.Path);
@@ -60,7 +60,7 @@ static class Refused {
                 }
                 switch (what) { case "same": same++; break; case "stops": stops++; break; case "refused": both++; break; case "TAKEN BUT REFUSED": taken++; break; default: differs++; break; }
                 if (all || code || what is not ("same" or "stops" or "refused")) Console.WriteLine($"{what}{(why is null ? "" : $" ({why})")} | {part}{refusal}");
-                if (code && what is ("DIFFERS" or "stops")) Console.WriteLine($"C#\n{want}\nPUCK\n{pir}");
+                if (code && what is ("DIFFERS" or "stops" or "TAKEN BUT REFUSED")) Console.WriteLine($"C#\n{want}\nPUCK\n{pir}");
             }
             bad += taken;
             Console.WriteLine($"== {Path.GetFileName(path)}: refused by both {both}, TAKEN BUT REFUSED {taken}; the same code {same}, other code {differs}, only C# takes {stops}");

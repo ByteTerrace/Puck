@@ -998,9 +998,7 @@ export fn check_world(homes: [Homed], own: u32, known: [u8], by: &Pages.System) 
     // The check keeps views of the text and opens an interface only when a world names it, which can be in [compose].
     let kept = room([u8; length(known)], &w.from) else []
     Views.copy(to = kept, from = known)
-    w.take(kept)
-    w.check(own)
-    if not w.book.full {
+    if w.take(kept) and w.check(own) {
       made.show()
       return place
     }
