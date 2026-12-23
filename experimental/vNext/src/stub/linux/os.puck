@@ -283,7 +283,8 @@ export fn is_directory(path: ptr) -> bool {
 /// Writes the directory that this process works in to [to], with a NUL behind it. Returns it without the NUL, or `none`
 /// if it is too long.
 export fn working_directory(to: &[u8; 1024]) -> [u8]? {
-  return if sys_getcwd(buffer = address(to), size = 1024) == null then none else Bytes.borrow_c_string(p = address(to))
+  if sys_getcwd(buffer = address(to), size = 1024) == null { return none }
+  return Bytes.borrow_c_string(p = address(to))
 }
 
 /// Writes the environment variable [name] to [to], with a NUL behind it. Returns it without the NUL, or `none` if there
