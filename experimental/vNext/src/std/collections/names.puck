@@ -1,5 +1,11 @@
-/// Numbers for names. Every name that a module says, or that the checker gives to a value, has one, so that what is
-/// known by a name lies in a list at that number.
+/// Numbers for names: the first text gets 0, and each new one the next. What is known by a name then lies in a list at
+/// that number, and two names are the same if their numbers are.
+///
+///     let names = stack(Names.Names)
+///     let key = names.number("width", &arena.source)
+///     if key == Names.nowhere { return none }
+///
+/// The names keep the views that they are given, and copy no text.
 module Names
 import Arenas
 import Growable
@@ -8,7 +14,7 @@ import Indexes
 import Lists
 import Memory
 
-/// The names, by their numbers. Number 0 is the empty name.
+/// The names, by their numbers. If 0 is to mean no name, number the empty text first.
 export struct Names {
   texts: Lists.List([u8])
   index: Indexes.Index
@@ -36,6 +42,17 @@ export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 
     return nowhere
   }
   return found
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Names)
+  let first = names.number("width", &arena.source)
+  let other = names.number("height", &arena.source)
+  first == 0 and other == 1
+  names.number("width", &arena.source) == first
+  names.text(first) == "width" and names.text(other) == "height"
 }
 
 example {

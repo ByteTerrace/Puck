@@ -22,7 +22,8 @@ Which of two neighbours to take:
 - A [list](collections/lists.puck) for what is read in order, a [queue](collections/queues.puck) for what waits its
   turn in a state and a [ring](collections/rings.puck) for the same outside it, a [map](collections/maps.puck) for
   what is found by a key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck)
-  finds by a key what already lies in numbered places, such as texts.
+  finds by a key what already lies in numbered places, such as texts, and [names](collections/names.puck) number the
+  texts themselves.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
