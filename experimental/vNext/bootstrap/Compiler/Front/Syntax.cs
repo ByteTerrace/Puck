@@ -75,7 +75,14 @@ public sealed unsafe class Tree : IDisposable {
 
     /// <summary><c>Said.Code</c>, by the number of each.</summary>
     static readonly string[] Codes = ["L001", "L002", "L003", "L004", "L005", "L006", "L007", "L008", "L009", "L010", "L011", "S001", "S002", "S003", "S004", "S005", "S006", "S007", "S008", "S010",
-        "F001", "N001", "N002", "N003", "N004", "N010", "T009", "T021", "T035", "T048", .. Enumerable.Range(1, 17).Select(n => $"W{n:000}"), "LAY07", "BUD01", "BUD02"];
+        "F001", "N001", "N002", "N003", "N004", "N010", "T009", "T021", "T035", "T048", .. Enumerable.Range(1, 17).Select(n => $"W{n:000}"), "LAY07", "BUD01", "BUD02",
+        "A001", "A002", "A003", "A004", "A005", "A006", "A007", "A008", "A010", "A011", "A012", "A013",
+        "D001", "D002", "D003", "E001", "E002", "E003", "E004", "E005", "E006", "E007", "E008", "E009", "E010", "E011", "E012", "E013", "E014", "E015", "E016", "E017", "E018",
+        "F002", "F003", "F004", "F005", "N005", "N006", "N007", "N008", "N009", "N011", "N012", "N013", "N014", "N015",
+        "R001", "R002", "R003", "R004", "R005", "R006", "R007", "R008", "R009", "R011", "R012", "R013", "R014", "R015", "R016", "R017", "R018", "R019", "R020", "R021", "S009",
+        "T001", "T002", "T003", "T004", "T005", "T006", "T007", "T008", "T010", "T011", "T012", "T014", "T015", "T016", "T017", "T018", "T019", "T020",
+        "T022", "T024", "T025", "T026", "T027", "T028", "T029", "T030", "T031", "T032", "T033", "T034", "T036", "T037", "T038", "T039", "T040", "T041", "T042", "T043",
+        "T044", "T045", "T046", "T047", "T049", "T050", "X001", "X002", "X003", "X004", "X005", "X007", "X008", "X009", "X010"];
     /// <summary><c>Said.Mistake</c> and <c>Said.Edit</c>.</summary>
     internal readonly record struct Mistake(int Start, int End, Place Problem, Place Note, Place Help, Place Name, Place Edits, byte Code);
     internal readonly record struct Mend(int Start, int End, Place Text, byte Trust);

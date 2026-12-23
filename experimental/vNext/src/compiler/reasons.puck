@@ -1,12 +1,13 @@
 /// Why the checker stops at something. `puckc both` groups what is not taken yet by the words of these.
 ///
-/// `.claude/lead/scripts/reasons.py --add` writes both lists: a new reason is a text at the place that stops, and the
-/// script gives it a variant and a row. The numbers mean nothing.
+/// Add reasons only for unfinished work or lack of room. A proved fault belongs to its subject, which tells it on the
+/// second walk. Remove an old reason when the last place that uses it can tell its fault.
 module Reasons
 
 /// Why the checker stops.
 export enum Reason: u16 {
   none = 0
+  fault = 201
   abs_in_a_wider_type = 1
   addresses_of_such_functions = 2
   arguments_that_agree_on_a_type = 5
@@ -150,6 +151,7 @@ export enum Reason: u16 {
   loop_around_this = 87
   loop_that_counts_in_one_type = 88
   loop_that_only_reads = 303
+  loop_with_a_wait_without_an_else = 408
   loops_over_populations_that_nobody_sees_in_front_of_them = 328
   loops_with_a_bound_as_values = 89
   loops_without_turns = 91
@@ -225,7 +227,8 @@ export enum Reason: u16 {
   part_that_begins_before_it_ends = 138
   place_that_can_be_written = 140
   population_that_starts_without_members = 404
-  population_whose_members_hold_none = 402
+  population_whose_members_hold_none = 430
+  place_where_a_script_can_wait = 403
   populations = 292
   populations_without_their_module = 326
   property_before_the_example_that_asks_it = 274
@@ -249,9 +252,15 @@ export enum Reason: u16 {
   shaders = 152
   signed_number = 153
   snapshot_keeps_type = 422
+  snapshot_difference = 425
+  snapshot_enum = 426
   snapshot_layout = 367
   snapshot_member = 381
+  snapshot_owner = 428
+  snapshot_place = 429
+  snapshot_record = 423
   snapshot_type = 369
+  snapshot_width = 424
   something_that_can_fail = 154
   something_that_lies_in_memory = 155
   source_of_the_module = 412
@@ -284,10 +293,12 @@ export enum Reason: u16 {
   type_for_each_that_is_left_open = 173
   type_for_the_value_of_a_match = 174
   type_for_this_place = 175
+  type_of_a_variable_that_is_kept = 431
   type_of_a_view = 176
   type_of_a_wrap = 177
   type_of_which_zero_is_a_value = 178
   type_or_thing_in_memory = 179
+  type_that_a_script_can_keep = 405
   type_that_all_bits_are_a_value_of = 180
   type_that_an_input_can_have = 299
   type_that_can_be_drawn = 275
@@ -316,12 +327,12 @@ export enum Reason: u16 {
   value_that_is_not_none = 198
   value_that_may_be_none = 199
   value_where_nothing_gets_to = 200
-  value_within_limits = 201
-  value_without_a_population_which_is_not_copied_whole = 403
+  value_without_a_population_which_is_not_copied_whole = 432
   values_in_memory = 202
   values_of_several_parts = 203
   values_that_have_an_order = 204
   variable_without_a_value = 206
+  variables_that_a_script_did_not_keep = 406
   variables_that_lead_to_another_member_of_a_population_later = 327
   variant_for_each_arm = 207
   variant_of_a_type_that_is_known = 208
@@ -338,8 +349,7 @@ export enum Reason: u16 {
   view_that_stays_inside = 221
   views = 222
   views_of_one_type = 250
-  wait_of_at_least_one_tick = 379
-  wait_that_fits_its_count = 380
+  wait_in_each_turn_or_a_bound = 407
   what_a_block_reads_that_no_variable_around_it_is = 251
   what_a_function_asks_of_its_arguments = 261
   what_a_function_promises_of_its_result = 255
@@ -517,6 +527,7 @@ const rows: [Row] = [
   (.loop_around_this, "not proved: a loop around this", true),
   (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),
   (.loop_that_only_reads, "not proved: a loop with one name for each element, which it only reads", true),
+  (.loop_with_a_wait_without_an_else, "not proved: a loop with a `wait` whose bound has no `else`", true),
   (
     .loops_over_populations_that_nobody_sees_in_front_of_them,
     "loops over populations that nobody sees in front of them",
@@ -597,6 +608,7 @@ const rows: [Row] = [
   (.place_that_can_be_written, "not proved: a place that can be written", true),
   (.population_that_starts_without_members, "not proved: a population that starts without members", true),
   (.population_whose_members_hold_none, "not proved: a population whose members hold none", true),
+  (.place_where_a_script_can_wait, "not proved: a place where a script can wait", true),
   (.populations, "populations", false),
   (.populations_without_their_module, "populations without their module", false),
   (.property_before_the_example_that_asks_it, "not proved: a `property` before the `example` that asks it", true),
@@ -623,10 +635,16 @@ const rows: [Row] = [
   (.shader_table, "not proved: at most 256 elements in a shader table", true),
   (.shaders, "shaders", false),
   (.signed_number, "not proved: a signed number", true),
+  (.snapshot_difference, "not proved: a difference of two matching `fixed64` state fields inside `shown`", true),
+  (.snapshot_enum, "not proved: a `let` binding for a shown enum", true),
   (.snapshot_keeps_type, "not proved: a whole struct whose members keep their types when read in a shader", true),
   (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
   (.snapshot_member, "a whole shader record where only a let binding or a member is supported", false),
+  (.snapshot_owner, "not proved: a field of the owner's state with this name", true),
+  (.snapshot_place, "not proved: a shader read of a state field, constant or number input", true),
+  (.snapshot_record, "not proved: a `let` binding for a shown struct", true),
   (.snapshot_type, "the type or place of a shader read", false),
+  (.snapshot_width, "not proved: an integer of at most 32 bits in `shown`, or at most 64 bits in `latest`", true),
   (.something_that_can_fail, "not proved: something before `else` that can fail", true),
   (.something_that_lies_in_memory, "not proved: something that lies in memory", true),
   (.source_of_the_module, "not proved: a random source of the module", true),
@@ -659,10 +677,12 @@ const rows: [Row] = [
   (.type_for_each_that_is_left_open, "not proved: a type for each that is left open", true),
   (.type_for_the_value_of_a_match, "not proved: a type for the value of a `match`", true),
   (.type_for_this_place, "not proved: a type for this place", true),
+  (.type_of_a_variable_that_is_kept, "not proved: the type of a variable that a script keeps while it waits", true),
   (.type_of_a_view, "not proved: the type of a view", true),
   (.type_of_a_wrap, "not proved: a `wrap` or `sat` in a type that is written there", true),
   (.type_of_which_zero_is_a_value, "not proved: a type of which zero is a value", true),
   (.type_or_thing_in_memory, "not proved: a type, or something that lies in memory", true),
+  (.type_that_a_script_can_keep, "not proved: a type that a script can keep", true),
   (.type_that_all_bits_are_a_value_of, "not proved: a type that all bits are a value of", true),
   (.type_that_an_input_can_have, "not proved: a type that an input can have", true),
   (.type_that_can_be_drawn, "not proved: a type whose values can be drawn", true),
@@ -691,7 +711,6 @@ const rows: [Row] = [
   (.value_that_is_not_none, "not proved: a value that is not none", true),
   (.value_that_may_be_none, "not proved: a value that may be none", true),
   (.value_where_nothing_gets_to, "a value where nothing gets to", false),
-  (.value_within_limits, "not proved: a value within the limits of its place", true),
   (
     .value_without_a_population_which_is_not_copied_whole,
     "not proved: a value without a population, which is not copied whole",
@@ -701,6 +720,7 @@ const rows: [Row] = [
   (.values_of_several_parts, "values of several parts", false),
   (.values_that_have_an_order, "not proved: values that have an order", true),
   (.variable_without_a_value, "a variable without a value", false),
+  (.variables_that_a_script_did_not_keep, "variables that a script did not keep", false),
   (
     .variables_that_lead_to_another_member_of_a_population_later,
     "variables that lead to another member of a population later",
@@ -721,8 +741,7 @@ const rows: [Row] = [
   (.view_that_stays_inside, "not proved: a view of a buffer that nothing outside sees", true),
   (.views, "views", false),
   (.views_of_one_type, "not proved: views of one type", true),
-  (.wait_of_at_least_one_tick, "not proved: a `wait` of at least one tick", true),
-  (.wait_that_fits_its_count, "not proved: a `wait` that fits its count of ticks", true),
+  (.wait_in_each_turn_or_a_bound, "not proved: a `wait` in each turn of a loop, or a bound", true),
   (.what_a_block_reads_that_no_variable_around_it_is, "what a block reads that no variable around it is", false),
   (.what_a_function_asks_of_its_arguments, "not proved: what a function asks of its arguments", true),
   (.what_a_function_promises_of_its_result, "not proved: what a function promises of its result", true),
@@ -744,17 +763,19 @@ const rows: [Row] = [
     .wrap_or_sat_of_whole_numbers,
     "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
     true
-  )
+  ),
 ]
 
 /// The words of [why], or nothing for `none`.
 export positional fn words(why: Reason) -> [u8] {
+  if why == .fault { return "not proved" }
   for one in rows { if one.why == why { return one.words } }
   return ""
 }
 
 /// Whether [why] is that something is not proved.
 export positional fn proves(why: Reason) -> bool {
+  if why == .fault { return true }
   for one in rows { if one.why == why { return one.proves } }
   return false
 }

@@ -64,9 +64,11 @@ export positional fn beside(c: &Checking.Checking, node: u32, parts: [Types.Part
   return asks.claims
 }
 
-/// Whether the type [node] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or `u64
-/// in 0..length(items)`. If so, the function promises that, and [Checking.Function.gives] is set.
-export positional fn ended(c: &Checking.Checking, own: &Checking.Function, node: u32) -> bool {
+/// Whether the type [written] of a result says where it ends by the name of a parameter of [own], as `u32 in 0..n` or
+/// `u64 in 0..length(items)`. If so, the function promises that, and [Checking.Function.gives] is set.
+export positional fn ended(c: &Checking.Checking, own: &Checking.Function, written: u32) -> bool {
+  let optional = c.kind(written) == .MaybeType
+  let node = if optional then c.first(written) else written
   if c.kind(node) != .RangedType or c.count(node) != 3 { return false }
   let last = c.part(node, 2)
   let is_length = c.kind(last) == .Invoke and c.word(last, 0) == "length" and c.count(c.part(last, 1)) == 1
@@ -81,6 +83,7 @@ export positional fn ended(c: &Checking.Checking, own: &Checking.Function, node:
     c.stop(.where_of_other_sums, node)
   }
   let is_in = c.has(node, "..=")
+  if optional { own.gives = Checking.Said(type = Optionals.type_of(&c, own.gives.type)) }
   let text = stack(Texts.Writer)
   let tokens = &c.tree.tokens
   let said = tokens.source[tokens.token(c.tree.node(last).first).start..tokens.token(sat(c.tree.node(last).end

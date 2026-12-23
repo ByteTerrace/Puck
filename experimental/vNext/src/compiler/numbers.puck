@@ -16,6 +16,7 @@ import Names
 import Pir
 import Operators
 import Reals
+import TellRanges
 
 const nowhere: u32 = Pir.nowhere
 
@@ -573,7 +574,8 @@ export positional fn placed(
     return Elses.within(&c, Operators.into(&c, own, to.kind), to.limits)
   }
   if not range.within(to.limits) and not c.tries {
-    return c.unproved(.value_within_limits, own, node)
+    TellRanges.fit(&c, node, to.kind, range, to.limits)
+    return own
   }
   return Operators.into(&c, own, to.kind)
 }
