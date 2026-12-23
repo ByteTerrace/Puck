@@ -1,0 +1,8 @@
+module Desk
+state { names: [u8; 4] }
+fn swap(own: &State) -> u8 {
+  // says T011 placeholder
+  let was = own.names
+  own.names[0] = 1
+  return was[0]
+}
