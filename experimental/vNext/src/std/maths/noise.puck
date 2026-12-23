@@ -3,8 +3,14 @@
 module Noise
 import Lattices
 
-// The distance over which the properties estimate a slope.
-const step: fixed64 = 0.015625
+// The distance over which the properties estimate a slope, a choice.
+const step: fixed64 = 1.0 / 64
+
+// How many of the highest bits of a hash make a value: as many as are exact in a `fixed64` and in a `float32`. They run
+// from 0 up to 2 * [middle] and are scaled to -1..1.
+const value_bits = 16
+const middle = 1 << (value_bits - 1)
+const dropped = bits(u32) - value_bits
 
 // [fade], [rise], and [blend] have separate overloads because only `fixed64` requires declared ranges.
 // Perlin's quintic fade 6t^5 - 15t^4 + 10t^3 and its derivative. The fade stays in 0..=1 and the derivative is at most
@@ -63,10 +69,14 @@ fn part(x: float32) -> float32 { return fract(x) }
 /// for precision.
 export fn value_and_gradient(seed: u32, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
   let w = words(seed = seed, x = wrap(cell.x + whole(x = at.x)), y = wrap(cell.y + whole(x = at.y)))
-  // The high 16 bits of a word, scaled to -1..1, are exact in both types. The largest value is 1 - 2^-15.
+  // The largest value is 1 - 2^-15.
   let x = part(x = at.x)
   let y = part(x = at.y)
-  return blend(of = T(w >> 16) / 32768 - 1, weights = (fade(t = x), fade(t = y)), slopes = (rise(t = x), rise(t = y)))
+  return blend(
+    of = T(w >> dropped) / middle - 1,
+    weights = (fade(t = x), fade(t = y)),
+    slopes = (rise(t = x), rise(t = y)),
+  )
 }
 
 // The slopes are those of the value.
@@ -89,8 +99,8 @@ export fn value(seed: u32, cell: i32x2, at: Tx2) -> T where T in fixed64, float3
 
 property(seed: u32, cell: i32x2, at: fixed64x2) {
   abs(value(seed = seed, cell = cell, at = at)) <= 1
-  let corner = Lattices.hash2(seed = seed, x = cell.x, y = cell.y) >> 16
-  value(seed = seed, cell = cell, at = (0, 0)) == fixed64(corner) / 32768 - 1
+  let corner = Lattices.hash2(seed = seed, x = cell.x, y = cell.y) >> dropped
+  value(seed = seed, cell = cell, at = (0, 0)) == fixed64(corner) / middle - 1
   let end = from_raw(greatest(u16))
   abs(value(seed = seed, cell = cell, at = (end, 0)) - value(seed = seed, cell = cell, at = (1, 0))) < 0.001
   abs(value(seed = seed, cell = cell, at = (0, end)) - value(seed = seed, cell = cell, at = (0, 1))) < 0.001
@@ -118,8 +128,8 @@ export fn value_and_gradient3(seed: u32, cell: i32x3, at: Tx3) -> Tx4 where T in
   let y = part(x = at.y)
   let weights = (fade(t = x), fade(t = y))
   let slopes = (rise(t = x), rise(t = y))
-  let low = blend(of = T(a >> 16) / 32768 - 1, weights = weights, slopes = slopes)
-  let high = blend(of = T(b >> 16) / 32768 - 1, weights = weights, slopes = slopes)
+  let low = blend(of = T(a >> dropped) / middle - 1, weights = weights, slopes = slopes)
+  let high = blend(of = T(b >> dropped) / middle - 1, weights = weights, slopes = slopes)
   let up = part(x = at.z)
   return (low + (high - low) * fade(t = up), rise(t = up) * (high.x - low.x))
 }
@@ -135,10 +145,11 @@ property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
   let z = value_and_gradient3(seed = seed, cell = cell, at = at + (0, 0, step)).x
       - value_and_gradient3(seed = seed, cell = cell, at = at - (0, 0, step)).x
   abs(x - s.y * step * 2) < step * 0.1 and abs(y - s.z * step * 2) < step * 0.1 and abs(z - s.w * step * 2) < step * 0.1
-  let corner = Lattices.hash3(seed = seed, x = cell.x, y = cell.y, z = cell.z) >> 16
-  value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0)).x == fixed64(corner) / 32768 - 1
-  let above = Lattices.hash3(seed = seed, x = cell.x, y = cell.y, z = wrap(cell.z + 1)) >> 16
-  value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0.5)).x == (fixed64(corner) + fixed64(above)) / 65536 - 1
+  let corner = Lattices.hash3(seed = seed, x = cell.x, y = cell.y, z = cell.z) >> dropped
+  value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0)).x == fixed64(corner) / middle - 1
+  let above = Lattices.hash3(seed = seed, x = cell.x, y = cell.y, z = wrap(cell.z + 1)) >> dropped
+  value_and_gradient3(seed = seed, cell = cell, at = (0, 0, 0.5)).x == (fixed64(corner) + fixed64(above)) / (2 * middle)
+          - 1
 }
 
 /// Returns 3D lattice noise in `-1..=1` at [cell] + [at] for [seed]. In shaders, keep [at] small for precision;

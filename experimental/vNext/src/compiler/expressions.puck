@@ -236,6 +236,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return if Enums.is_choice(&c, found.type) then Records.behind(&c, found, after) else Records.held(&c, found)
   }
   if c.lying(what) != 0 { return Places.read(&c, field(&c, node), after) }
+  if what.means == .input and c.plays { return port(&c, what.at) }
   if what.means == .later { return never(&c, what.why, node) }
   if what.means == .field or what.means == .input { return never(&c, .field_or_input_in_tick, node) }
   let text = c.word(node, 0)
@@ -245,6 +246,24 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return c.number(.ptr, 0, after)
   }
   return never(&c, .names_of_other_things, node)
+}
+
+// The array of another world that the input [at] shows: where it lies, and whether it is there.
+positional fn port(c: &Checking.Checking, at: u32) -> Checking.Found {
+  let one = c.inputs.get(at) else { return Checking.Found() }
+  var own = c.value(one.value, c.plain(.ptr), c.draft.here())
+  own.spot = Places.root(&c, one.root, one.value)
+  // A byte before it says that. The array begins where its elements can lie.
+  let array = (c.variants(one.type)[1] else Types.Part()).type
+  let place = Places.address(&c, Places.past(&c, own, max(c.row(array).align, 1), array))
+  let says = Places.read(&c, Places.past(&c, own, 0, c.plain(.u8)), c.draft.here())
+  let what = Operators.Made(op = .unequal, range = Bounds.full(.bool), early = true)
+  let is_there = Operators.work(&c, what, says, c.number(.u8, 0, c.draft.here()))
+  if not c.goes_on() { return Checking.Found() }
+  let from = c.parts.count
+  c.kept.push(&c.parts, c.value(place.value, c.plain(.ptr), c.draft.here()))
+  c.kept.push(&c.parts, is_there)
+  return Records.made(&c, one.shows, from)
 }
 
 // The field [node] of the state, or the input, which `tick` and `begin` name by itself.
@@ -526,8 +545,14 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
   let inner = if c.kind(node) == .ReferenceType then c.part(node, 0) else node
   let is_sized = c.kind(inner) == .ArrayType
   let is_one = c.kind(inner) != .ViewType and not is_sized
-  let is_held = around == .Member or around == .Field or around == .ArrayType or around == .ViewType or around == .Input
-  let is_part = is_sized and inner == node and is_held
+  let is_port = around == .MaybeType and c.kind(wrap(node - 2)) == .Input
+  let is_kept = around == .Member
+      or around == .Field
+      or around == .ArrayType
+      or around == .Input
+      or around == .ViewType
+      or is_port
+  let is_part = is_sized and inner == node and is_kept
   if (is_one or is_sized) and around != .Parameter and not is_part {
     c.stop(.type_for_this_place, node)
     return Checking.Said()
@@ -996,6 +1021,11 @@ positional fn text_of(c: &Checking.Checking, node: u32) -> u32 {
   return if Records.is_view(&c, found.type) and found.gives == .parts then Records.leaf(&c, found, 0).digits else 0
 }
 
+// Whether [at] is where a table begins.
+positional fn is_start(c: &Checking.Checking, at: Checking.Found) -> bool {
+  return at.gives == .value and c.goes_on() and c.draft.code.step(c.draft.code.maker(at.value)).op == .address
+}
+
 // The view [found] that [node] gives, whose code stands behind [from], as one of two that are compared. Of text that
 // goes, since only a call needs the address.
 positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, from: u32) -> Alike.Side {
@@ -1015,9 +1045,19 @@ positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, 
     c.draft.cut(from)
     own.seen.length = c.number(.u64, length(own.text), c.draft.here())
   }
-  let table = if c.kind(inner) == .Name then table(&c, inner) else 0
-  if table != 0 and c.goes_on() and c.row(own.seen.of).is.kind == .u8 {
-    own.text = Tables.bytes(&c, table)
+  let is_name = c.kind(inner) == .Name
+  let base = if c.kind(inner) == .Part then ungrouped(&c, c.part(inner, 0)) else inner
+  let table = if c.kind(base) == .Name then table(&c, base) else 0
+  let is_told = is_name or (own.seen.length.gives == .number and is_start(&c, own.seen.at))
+  if table != 0 and is_told and c.goes_on() and c.row(own.seen.of).is.kind == .u8 {
+    let bytes = Tables.bytes(&c, table)
+    if is_name {
+      own.text = bytes
+    } else {
+      let count = clamp(own.seen.length.range.low, 0, length(bytes))
+      own.text = bytes[0..count]
+      own.seen.length = c.number(.u64, count, 0)
+    }
     own.symbol = c.draft.code.step(c.draft.code.maker(own.seen.at.value)).symbol
     c.draft.cut(from)
     own.seen.length.after = c.draft.here()
@@ -1038,6 +1078,7 @@ positional fn maybe_equal(
   let from = c.draft.here()
   // Two that both may be none have no answer that a `==` between them could mean.
   if may_miss(&c, ungrouped(&c, right)) { return never(&c, .value_that_is_not_none, node) }
+  let known = c.learned.mark()
   let outer = c.draft.open()
   let two = expression(&c, right, beside(&c, Checking.Want(exact = true, several = of.gives == .parts), of))
   let is_asked = c.goes_on() and two.ease == .asked and of.gives != .parts and two.gives != .parts
@@ -1046,6 +1087,8 @@ positional fn maybe_equal(
     let paired = Natives.pair(&c, of, two, true, node)
     let same = Operators.held(&c, Numbers.compared(&c, .equal, paired.a, paired.b, node))
     let region = c.draft.shut(outer)
+    // What was read there is known nowhere else, and what was written may have been.
+    c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, known), Learned.Kept())
     if not c.goes_on() { return Checking.Found() }
     let all = Optionals.kept(&c, Numbers.met(&c, .bits_and, own.there, same, region))
     return if op == .equal then all else Numbers.joined(&c, .complement, all, Checking.Found())
@@ -1745,7 +1788,7 @@ positional fn native(
           else Natives.whole(&c, of.op, a, want, node)
     }
     length { return measured(&c, first) }
-    stack { return buffer(&c, first, node) }
+    stack { return buffer(&c, first, want, node) }
     grant { return granted(&c, first, node) }
     size { return sized(&c, first, node) }
     load {
@@ -3955,7 +3998,7 @@ positional fn lying(c: &Checking.Checking, found: Checking.Found) -> Checking.Fo
 }
 
 // `stack([T; n])` and `stack(T)`: zeroed room in the frame of the function. `stack(value)` has that value in it.
-positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
+positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {
   if c.count(c.part(node, 1)) != 1 { return never(&c, .one_thing_to_make_room_for, node) }
   if c.in_constant() { return never(&c, .constant_without_addresses, node) }
   if c.kind(first) == .List and c.count(first) > 0 {
@@ -3963,11 +4006,14 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
     let named = type_in(&c, first) else 0
     if named != 0 { c.stop(.lists, node) }
     if not c.goes_on() { return Checking.Found() }
-    let of = Records.said(&c, element_type(&c, first))
+    // A place that is a view says the type of the elements.
+    let place = c.row(want.type).is
+    let is_alone = place.form != .view or Opens.is_open(&c, place.of)
+    let of = Records.said(&c, if is_alone then element_type(&c, first) else place.of)
     if c.goes_on() and c.row(of.type).traits & .in_place != .none { c.stop(.lists_of_what_stays_in_memory, node) }
     if not c.goes_on() { return Checking.Found() }
     let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = c.count(first)))
-    return laid(&c, first, type, of)
+    return laid(&c, first, type, of, is_alone)
   }
   if c.kind(first) == .ArrayType {
     let of = said(&c, c.part(first, 0))
@@ -4005,6 +4051,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   }
   if c.row(type).is.form != .record { return never(&c, .stack_of_other_values, node) }
   if Opens.is_open(&c, type) { c.stop(.type_whose_size_is_known, node) }
+  // Its module works out what it begins with, and the interface does not say that there is something.
+  if is_type and is_state(&c, first, type) { c.stop(.states_of_other_modules_in_tests, node) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
   let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
   if is_type { Begins.elements(&c, at, type, 1) }
@@ -4113,6 +4161,16 @@ positional fn element_type(c: &Checking.Checking, node: u32) -> u32 {
     at = c.after(node, at)
   }
   return c.plain(.i32)
+}
+
+// Whether [node] names the state of a module, whose type is [type].
+positional fn is_state(c: &Checking.Checking, node: u32, type: u32) -> bool {
+  if type == c.state { return true }
+  if c.is_raw or c.kind(node) == .Name { return false }
+  let home = c.word(node, 0)
+  return any(for one in c.owners.used() {
+    c.names.text(one) == home and c.meant(node).at == c.meaning(Imports.under(&c, home, "State")).at
+  })
 }
 
 // Whether a value of [type] has something to begin with.
@@ -4233,11 +4291,12 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
     let lies = Tables.listed(&c, of.type, values)
     return if c.goes_on() then Places.view(&c, to.type, lies, c.number(.u64, count, c.draft.here()), false) else lies
   }
-  return laid(&c, node, to.type, of)
+  return laid(&c, node, to.type, of, false)
 }
 
 // The elements of the list [node], each in a place of the type [of], in a buffer of the function, as a view of [type].
-positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Said) -> Checking.Found {
+// If the list [is_alone], no place says the type of the elements, and the first one has to name its enum.
+positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Said, is_alone: bool) -> Checking.Found {
   let count = c.count(node)
   let size = Records.stride(&c, of.type)
   let bytes = u64(count) * size
@@ -4247,7 +4306,8 @@ positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Sai
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   var at = c.first(node)
   for nth in 0..count {
-    let value = element_passed(&c, at, of)
+    let is_named = is_alone and nth == 0 and Enums.is_choice(&c, of.type)
+    let value = if is_named then expression(&c, at, Checking.Want(several = true)) else element_passed(&c, at, of)
     if not c.goes_on() { return value }
     Places.write(&c, Places.past(&c, room, sat(nth * size), of.type), value)
     at = c.after(node, at)
@@ -4272,9 +4332,40 @@ positional fn is_wrap(c: &Checking.Checking, node: u32) -> bool {
   return c.kind(node) == .Invoke and c.built_in(node).does == .wrap and c.count(c.part(node, 1)) == 1
 }
 
+/// Whether [node] names a constant whose type says that it is another array than the place [to] takes: one of another
+/// length, or of other numbers. That mistake is the author's, even where the checker cannot work out the constant yet.
+export positional fn is_other_array(c: &Checking.Checking, node: u32, to: u32) -> bool {
+  if c.row(to).is.form != .array or c.kind(node) != .Name { return false }
+  let what = c.meant(node)
+  if what.means != .constant and (what.means != .later or what.hides != .constant) { return false }
+  let label = c.name(c.word(node, 0))
+  for it in c.constants.used() {
+    if it.name != label or it.node == 0 or c.count(it.node) < 2 { continue }
+    if c.kind(c.part(it.node, 0)) != .ArrayType { return false }
+    var one = type_named(&c, c.part(it.node, 0))
+    if not c.goes_on() {
+      c.why = .none
+      return false
+    }
+    var two = to
+    for _ in 0..Checking.most_nested {
+      let a = c.row(one).is
+      let b = c.row(two).is
+      if a.form == .plain and b.form == .plain { return a.kind != b.kind or a.lanes != b.lanes }
+      if a.form != .array or b.form != .array { return false }
+      if a.count != b.count { return true }
+      one = a.of
+      two = b.of
+    }
+    return false
+  }
+  return false
+}
+
 /// What [node] gives in a place of the type [to].
 export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let inner = ungrouped(&c, node)
+  if is_other_array(&c, inner, to.type) { return never(&c, .value_of_the_type_of_its_place, node) }
   if to.kind.is_integer() and is_wrap(&c, inner) {
     return written(&c, Numbers.placed(&c, wrapped(&c, argument(&c, inner, 0), to.kind, false, inner), to, node))
   }

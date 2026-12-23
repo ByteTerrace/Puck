@@ -289,14 +289,14 @@ positional fn budget(p: &Pens.Pen, it: &Plan) {
 const magic: [u8] = ['P', 'U', 'C', 'K', 'P', 'L', 'N', 1]
 
 // Passes one of the parts with [each]. Its size stands before all of them: [said] of one that is read, and for one that
-// is written the four bytes at [size_at].
+// is written the bytes at [size_at].
 fn part(p: &Pens.Pen, size_at: u64, said: u32, each: fn()) -> bool {
   let from = p.text.count
   let left = length(p.bytes.rest)
   each()
   if not p.writes { return not p.short and not p.bytes.cut and left - length(p.bytes.rest) == said }
   if p.short { return false }
-  let size = &p.text.items[size_at..size_at + 4] else { return false }
+  let size = &p.text.items[size_at..size_at + size(u32)] else { return false }
   store(u32, size, wrap(p.text.count - from))
   return true
 }
@@ -333,8 +333,8 @@ export positional fn pass(p: &Pens.Pen, it: &Plan) -> bool {
   let said = stack([u32; 4])
   for i in 0..length(said) { said[i] = p.word(0) }
   return part(p = &p, size_at = sizes, said = said[0], each = () { simulation(&p, &it) })
-      and part(p = &p, size_at = sizes + 4, said = said[1], each = () { presentation(&p, &it) })
-      and part(p = &p, size_at = sizes + 8, said = said[2], each = () { budget(&p, &it) })
+      and part(p = &p, size_at = sizes + size(u32), said = said[1], each = () { presentation(&p, &it) })
+      and part(p = &p, size_at = sizes + 2 * size(u32), said = said[2], each = () { budget(&p, &it) })
       and it.kind != .none
       and said[3] == 0
       and p.bytes.rest == ""

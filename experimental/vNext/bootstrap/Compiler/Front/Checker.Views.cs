@@ -960,7 +960,7 @@ public sealed partial class Checker {
         if (first.Kind == SyntaxKind.List) {
             if (first.Nodes is []) return Bad("T011", first.Span, new("An empty list does not say of what it is") { Help = "Write the type and how many, for example `[u8; 64]`." }, Stand(first.Span, "[u8; 64]"));
             if (first.Nodes is [var one] && (Plains.ContainsKey(one.Text) || Quiet().TypeNamed(one) is not null)) return Unlimited(first);
-            return first.Nodes is [{ Kind: SyntaxKind.For }] ? Shown(first, new Ty.View(Ty.U32, true), true) : ((want as Ty.View)?.Element ?? ElementOf(first)) is { } element ? Shown(first, new Ty.View(element, true, (uint)first.Nodes.Count), true) : UnknownValue;
+            return first.Nodes is [{ Kind: SyntaxKind.For }] ? Shown(first, new Ty.View(Ty.U32, true), true) : ((want as Ty.View)?.Element ?? ElementOf(first)) is { } element ? Shown(first, new Ty.View(element, true, (uint)first.Nodes.Count), true, want is not Ty.View) : UnknownValue;
         }
         // The type that a call names is known before its members are read, also where they are wrong or lie in it.
         var named = first.Kind == SyntaxKind.Invoke ? Quiet().TypeCalled(first.Nodes[0]) as Ty.Record : null;
@@ -1000,7 +1000,8 @@ public sealed partial class Checker {
     /// written in the order of the list.
     /// </summary>
     /// <param name="stays">Whether the elements lie in a buffer in any case, which the view may write.</param>
-    Expr Shown(Syntax s, Ty.View view, bool stays = false) {
+    /// <param name="alone">Whether the first element says the type of the others, so that it has to name its enum.</param>
+    Expr Shown(Syntax s, Ty.View view, bool stays = false, bool alone = false) {
         var (element, nodes) = (view.Element, s.Nodes);
         if (element.IsBroken) return UnknownValue;
         if (element.IsOpen) return Roomless(element, s.Span, s.Span);
@@ -1022,7 +1023,7 @@ public sealed partial class Checker {
             if (element.InPlace) {
                 writes.Add(Started(n, element, first));
             } else {
-                var value = Passed(n, element);
+                var value = alone && element is Ty.Enum && n == nodes[0] ? Bind(n, null) : Passed(n, element);
                 values.Add(value);
                 writes.Add(value.Type.IsUnknown ? null : at => [new MemoryWrite(element, at, value)]);
             }

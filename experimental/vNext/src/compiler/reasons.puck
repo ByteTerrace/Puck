@@ -14,7 +14,6 @@ export enum Reason: u16 {
   arguments_that_agree_on_a_type = 5
   arguments_that_its_where_allows = 309
   arm_for_each_variant = 6
-  arrays_of_other_worlds = 311
   arrays_that_begin_with_values = 7
   as_many_elements_as_the_table_has = 8
   as_many_values_as_it_takes = 9
@@ -222,6 +221,7 @@ export enum Reason: u16 {
   state_behind_an_address = 287
   state_that_the_module_shows = 297
   statements_that_nothing_gets_to = 158
+  states_of_other_modules_in_tests = 313
   struct_that_can_be_written = 159
   struct_that_does_not_hold_itself = 160
   struct_with_two_members = 161
@@ -328,7 +328,6 @@ const rows: [Row] = [
   (.arguments_that_agree_on_a_type, "not proved: arguments that agree on a type", true),
   (.arguments_that_its_where_allows, "not proved: arguments that its `where` allows", true),
   (.arm_for_each_variant, "not proved: an arm for each variant", true),
-  (.arrays_of_other_worlds, "inputs that are arrays of other worlds", false),
   (.arrays_that_begin_with_values, "arrays that begin with values", false),
   (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
   (.as_many_values_as_it_takes, "not proved: as many values as it takes", true),
@@ -544,6 +543,7 @@ const rows: [Row] = [
   (.state_behind_an_address, "not proved: a state behind an address", true),
   (.state_that_the_module_shows, "not proved: a state that its module shows", true),
   (.statements_that_nothing_gets_to, "statements that nothing gets to", false),
+  (.states_of_other_modules_in_tests, "states of other modules in tests", false),
   (.struct_that_can_be_written, "not proved: a struct in memory that can be written", true),
   (.struct_that_does_not_hold_itself, "not proved: a struct that does not hold itself", true),
   (.struct_with_two_members, "not proved: a struct with two members", true),

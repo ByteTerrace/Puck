@@ -8,6 +8,10 @@ import Vectors
 // How far from 1 the squared length of a rotation may lie.
 const tolerance: unit64 = 0.000000000000001
 
+// The range of a lane for which [compose] is proved. A product of two rotations leaves -1..=1 only by the rounding of
+// both and its own. This is the greatest multiple of 1/8 for which the Newton step cannot leave a `unit64`.
+const widest: unit64 = 1.125
+
 // No caller passes zero, so there is no fallback.
 fn normalized(q: unit64x4) -> unit64x4 { return unit_vector(q) }
 
@@ -49,8 +53,8 @@ fn hamilton(a: unit64x4, b: unit64x4) -> unit64x4 {
 /// Composes unit rotations [a] then [b]. Returns identity if any component of the wrapped Hamilton product falls
 /// outside `-1.125..=1.125`. Does not check input lengths.
 export fn compose(a: unit64x4, b: unit64x4) -> unit64x4 {
-  // Leave room for the rounding of both inputs and the product. One Newton step restores unit length.
-  let q: unit64x4 in -1.125..=1.125 = hamilton(a = a, b = b) else { return (0, 0, 0, 1) }
+  // One Newton step restores unit length.
+  let q: unit64x4 in -widest..=widest = hamilton(a = a, b = b) else { return (0, 0, 0, 1) }
   return q * (1.5 - sum(q * q) * 0.5)
 }
 

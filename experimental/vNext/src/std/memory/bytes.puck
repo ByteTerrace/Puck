@@ -8,73 +8,91 @@ import Texts
 const most: u32 = greatest(u32)
 // Multiplying a byte by `0x0101010101010101` repeats it across a 64-bit word.
 const ones: u64 = greatest(u64) / greatest(u8)
-// A C string is read this far at most, so that a missing NUL ends the search.
+// A C string is read this far at most, so that a missing NUL ends the search. How far is a choice.
 const longest_c_string: u64 = 65536
+
+// Copying goes by the widest word that fits, and the other loops by [word].
+const wide: u64 = size(u32x4)
+const word: u64 = size(u64)
+const half: u64 = size(u32)
+
+// What [nibble] gives for a byte that is no digit. It has a bit that no digit has.
+const no_digit: u32 = 16
+
+// The tests take every count up to this one, which is three wide words and a rest, and [copy] also every distance up to
+// one byte past a wide word.
+const longest_tried: u32 = 3 * wide + 2
+const most_down: u32 = wide + 1
+// Bytes in front of those that a test of [copy] writes, which have to stay as they are.
+const before: u32 = 8
+const tried_bytes: u32 = before + longest_tried + most_down
 
 /// Copies [count] bytes from [from] to [to]. If the ranges overlap, the destination must start at or below the source.
 export fn copy(to: ptr, from: ptr, count: u64) {
   // Read the tail first because an earlier store can overwrite part of it.
-  if count >= 16 {
-    let end = count - 16
+  if count >= wide {
+    let end = count - wide
     let last = load(u32x4, from + end)
     var at: u64 = 0
     while at < end bound most {
       store(u32x4, to + at, load(u32x4, from + at))
-      at += 16
+      at += wide
     }
     store(u32x4, to + end, last)
-  } else if count >= 8 {
-    let last = load(u64, from + (count - 8))
+  } else if count >= word {
+    let last = load(u64, from + (count - word))
     store(u64, to, load(u64, from))
-    store(u64, to + (count - 8), last)
-  } else if count >= 4 {
-    let last = load(u32, from + (count - 4))
+    store(u64, to + (count - word), last)
+  } else if count >= half {
+    let last = load(u32, from + (count - half))
     store(u32, to, load(u32, from))
-    store(u32, to + (count - 4), last)
+    store(u32, to + (count - half), last)
   } else {
     for i in 0..count { store(u8, to + i, load(u8, from + i)) }
   }
 }
 
-property(n: u32 in 0..=50) {
-  let some = stack(80)
-  // Try offsets 0 through 17 bytes below the source, one past the 16-byte stride. Alternating `flip` copies each bit
-  // once as zero and once as one.
-  for down in 0..=35 {
-    let flip = if down % 2 == 0 then 0 else 255
-    for i in 0..80 { store(u8, some + i, u8(i) ^ flip) }
-    copy(to = some + 8, from = some + 8 + down / 2, count = n)
-    for i in 0..80 { load(u8, some + i) == (u8(if i >= 8 and i < 8 + n then i + down / 2 else i) ^ flip) }
+property(n: u32 in 0..=longest_tried) {
+  let some = stack(tried_bytes)
+  // Each distance comes twice. The second time `flip` turns every bit, so that each is copied as 0 and as 1.
+  for twice in 0..=2 * most_down + 1 {
+    let down = twice / 2
+    let flip = if twice % 2 == 0 then 0 else 255
+    for i in 0..tried_bytes { store(u8, some + i, u8(i) ^ flip) }
+    copy(to = some + before, from = some + before + down, count = n)
+    for i in 0..tried_bytes {
+      load(u8, some + i) == (u8(if i >= before and i < before + n then i + down else i) ^ flip)
+    }
   }
 }
 
 /// Writes [value] to each of the [count] bytes starting at [to].
 export fn fill(to: ptr, value: u8, count: u64) {
   let eight = value * ones
-  let words = count / 8
-  for i in 0..words bound most { store(u64, to + i * 8, eight) }
-  for i in words * 8..count bound 8 { store(u8, to + i, value) }
+  let words = count / word
+  for i in 0..words bound most { store(u64, to + i * word, eight) }
+  for i in words * word..count bound word { store(u8, to + i, value) }
 }
 
-property(n: u32 in 0..=100) {
-  let some = stack(104)
+property(n: u32 in 0..=longest_tried) {
+  let some = stack(longest_tried + 2)
   fill(to = some + 1, value = 7, count = n)
-  for i in 0..104 { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) }
+  for i in 0..longest_tried + 2 { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) }
 }
 
 /// Returns `true` if the [count] bytes at [a] match those at [b].
 export fn equal(a: ptr, b: ptr, count: u64) -> bool {
-  let words = count / 8
-  for i in 0..words bound most { if load(u64, a + i * 8) != load(u64, b + i * 8) { return false } }
-  for i in words * 8..count bound 8 { if load(u8, a + i) != load(u8, b + i) { return false } }
+  let words = count / word
+  for i in 0..words bound most { if load(u64, a + i * word) != load(u64, b + i * word) { return false } }
+  for i in words * word..count bound word { if load(u8, a + i) != load(u8, b + i) { return false } }
   return true
 }
 
-property(n: u32 in 0..=40, bit: u32 in 0..8) {
-  let a = stack(40)
-  let b = stack(40)
+property(n: u32 in 0..=longest_tried, bit: u32 in 0..bits(u8)) {
+  let a = stack(longest_tried)
+  let b = stack(longest_tried)
   equal(a = a, b = b, count = n)
-  for i in 0..40 {
+  for i in 0..longest_tried {
     store(u8, b + i, 1 << bit)
     equal(a = a, b = b, count = n) == (i >= n)
     store(u8, b + i, 0)
@@ -83,16 +101,16 @@ property(n: u32 in 0..=40, bit: u32 in 0..8) {
 
 /// Returns `true` if all [count] bytes starting at [from] are zero.
 export fn is_zero(from: ptr, count: u64) -> bool {
-  let words = count / 8
-  for i in 0..words bound most { if load(u64, from + i * 8) != 0 { return false } }
-  for i in words * 8..count bound 8 { if load(u8, from + i) != 0 { return false } }
+  let words = count / word
+  for i in 0..words bound most { if load(u64, from + i * word) != 0 { return false } }
+  for i in words * word..count bound word { if load(u8, from + i) != 0 { return false } }
   return true
 }
 
-property(n: u32 in 0..=40, bit: u32 in 0..8) {
-  let some = stack(40)
+property(n: u32 in 0..=longest_tried, bit: u32 in 0..bits(u8)) {
+  let some = stack(longest_tried)
   is_zero(from = some, count = n)
-  for i in 0..40 {
+  for i in 0..longest_tried {
     store(u8, some + i, 1 << bit)
     is_zero(from = some, count = n) == (i >= n)
     store(u8, some + i, 0)
@@ -111,16 +129,17 @@ export fn compare(a: ptr, a_count: u64, b: ptr, b_count: u64) -> i32 in -1..=1 {
 }
 
 // Later differences favor the opposite order, so only the first differing byte can decide.
-property(n: u32 in 0..=20) {
-  let a = stack(20)
-  let b = stack(20)
-  for k in 0..20 {
-    let i = 19 - k
+property(n: u32 in 0..=longest_tried) {
+  let full = longest_tried
+  let a = stack(longest_tried)
+  let b = stack(longest_tried)
+  for k in 0..longest_tried {
+    let i = longest_tried - 1 - k
     store(u8, a + i, 127)
     store(u8, b + i, 128)
-    compare(a = a, a_count = n, b = b, b_count = 20) == (if n < 20 or i < n then -1 else 0)
-    compare(a = b, a_count = 20, b = a, b_count = n) == (if n < 20 or i < n then 1 else 0)
-    compare(a = b, a_count = n, b = a, b_count = 20) == (if i < n then 1 else if n < 20 then -1 else 0)
+    compare(a = a, a_count = n, b = b, b_count = full) == (if n < full or i < n then -1 else 0)
+    compare(a = b, a_count = full, b = a, b_count = n) == (if n < full or i < n then 1 else 0)
+    compare(a = b, a_count = n, b = a, b_count = full) == (if i < n then 1 else if n < full then -1 else 0)
     store(u8, a + i, 255)
     store(u8, b + i, 0)
   }
@@ -138,12 +157,12 @@ export fn c_string_length(text: ptr, limit: u64) -> u64 in 0..=limit {
   return limit
 }
 
-property(n: u32 in 0..=40) {
-  let text = stack(41)
-  for i in 0..40 { store(u8, text + i, 255 - i) }
-  for limit in 0..=40 { c_string_length(text = text, limit = limit) == limit }
+property(n: u32 in 0..=longest_tried) {
+  let text = stack(longest_tried + 1)
+  for i in 0..longest_tried { store(u8, text + i, 255 - i) }
+  for limit in 0..=longest_tried { c_string_length(text = text, limit = limit) == limit }
   store(u8, text + n, 0)
-  for limit in 0..=41 { c_string_length(text = text, limit = limit) == min(limit, n) }
+  for limit in 0..=longest_tried + 1 { c_string_length(text = text, limit = limit) == min(limit, n) }
 }
 
 /// Appends up to 65,536 bytes of [text] at [to] + [at], stopping at the first NUL. Writes a final NUL and returns its
@@ -162,25 +181,24 @@ example {
   equal(a = path, b = "store/tmp", count = 10)
 }
 
-// Returns the value of the lowercase hex digit [c], or 16 for any other byte.
-fn nibble(c: u8) -> u32 in 0..=16 {
+// Returns the value of the lowercase hex digit [c], or [no_digit] for any other byte.
+fn nibble(c: u8) -> u32 in 0..=no_digit {
   let digit: u32 = wrap(u32(c) - '0')
   let letter: u32 = wrap(u32(c) - 'a')
-  return if digit < 10 then digit else if letter < 6 then letter + 10 else 16
+  return if digit < 10 then digit else if letter < 6 then letter + 10 else no_digit
 }
 
 /// Decodes 2 * [count] lowercase hex digits at [from] into [count] bytes at [to]. Returns `false` on any invalid digit.
 /// The function writes every output byte even on failure, so discard the output in that case.
 export fn decode_hex(to: ptr, from: ptr, count: u32) -> bool {
-  // A [nibble] of 16 sets a bit that no digit has.
   var seen: u32 = 0
   for i in 0..u64(count) {
     let high = nibble(c = load(u8, from + 2 * i))
     let low = nibble(c = load(u8, from + 2 * i + 1))
     seen = seen | high | low
-    store(u8, to + i, ((high & 15) << 4) | (low & 15))
+    store(u8, to + i, ((high & (no_digit - 1)) << 4) | (low & (no_digit - 1)))
   }
-  return seen < 16
+  return seen < no_digit
 }
 
 // An invalid digit in either half of either byte must make [decode_hex] return `false`.
@@ -188,9 +206,9 @@ property(c: u8, at: u32 in 0..4) {
   let text = stack(4)
   let bytes = stack(3)
   for i in 0..4 { store(u8, text + i, if i == at then c else '0') }
-  let digit = if c >= '0' and c <= '9' then c - '0' else if c >= 'a' and c <= 'f' then c - 'a' + 10 else 16
-  decode_hex(to = bytes, from = text, count = 2) == (digit < 16)
-  digit == 16 or load(u8, bytes + at / 2) == (if at % 2 == 0 then digit * 16 else digit)
+  let digit = if c >= '0' and c <= '9' then c - '0' else if c >= 'a' and c <= 'f' then c - 'a' + 10 else no_digit
+  decode_hex(to = bytes, from = text, count = 2) == (digit < no_digit)
+  digit == no_digit or load(u8, bytes + at / 2) == (if at % 2 == 0 then digit * 16 else digit)
   load(u8, bytes + 2) == 0
 }
 
@@ -210,27 +228,29 @@ property(a: u8, b: u8) {
   load(u8, bytes) == a and load(u8, bytes + 1) == b
 }
 
+const most_digits: u32 = Texts.most_digits
+
 /// Writes [value] at [to] as 1 to 20 ASCII decimal digits followed by NUL. Allow up to 21 bytes. Returns the digit
 /// count, excluding NUL.
-export fn write_decimal(to: ptr, value: u64) -> u64 in 0..=20 {
+export fn write_decimal(to: ptr, value: u64) -> u64 in 0..=most_digits {
   // Division gives the last digit first, so the digits are written from the end of the buffer.
-  let digits = stack(20)
-  var first: u64 in 0..=20 = 20
+  let digits = stack(most_digits)
+  var first: u64 in 0..=most_digits = most_digits
   var rest = value
-  for i in 0..20 {
-    first = 19 - i
+  for i in 0..most_digits {
+    first = most_digits - 1 - i
     store(u8, digits + first, '0' + rest % 10)
     rest /= 10
     if rest == 0 { break }
   }
-  let n = 20 - first
+  let n = most_digits - first
   copy(to = to, from = digits + first, count = n)
   store(u8, to + n, '\0')
   return n
 }
 
 property(value: u64) {
-  let text = stack(24)
+  let text = stack(most_digits + 1)
   let n = write_decimal(to = text, value = value)
   var back: u64 = 0
   for i in 0..n {
@@ -243,9 +263,9 @@ property(value: u64) {
 }
 
 example {
-  let text = stack(24)
-  write_decimal(to = text, value = greatest(u64)) == 20
-  equal(a = text, b = "18446744073709551615", count = 21)
+  let text = stack(most_digits + 1)
+  write_decimal(to = text, value = greatest(u64)) == most_digits
+  equal(a = text, b = "18446744073709551615", count = most_digits + 1)
   write_decimal(to = text, value = 0) == 1
 }
 

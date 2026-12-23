@@ -15,6 +15,9 @@
 /// [equal]. Use [Bytes] for pointers without lengths.
 module Views
 
+// The most elements that a test of [reverse] takes.
+const most_turned = 32
+
 // ---- Elements of any type
 
 /// Returns the place of the first element that the rule picks, or `none`.
@@ -36,7 +39,7 @@ property(of: [T], one: T) {
 export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any where result <= length(items) {
   var low: u64 = 0
   var high = length(items)
-  while low < high bound 64 {
+  while low < high bound bits(u64) {
     let middle = low + (high - low) / 2
     if before(it = items[middle]) { low = middle + 1 } else { high = middle }
   }
@@ -98,8 +101,8 @@ export fn reverse(items: &[T]) where T in any {
 }
 
 property(of: [T]) {
-  let turned = stack([T; 32])
-  let n = min(length(of), 32)
+  let turned = stack([T; most_turned])
+  let n = min(length(of), most_turned)
   for i in 0..n { turned[i] = of[i] }
   reverse(items = turned[0..n])
   all(for i in 0..n { turned[i] == of[n - 1 - i] })
@@ -112,6 +115,8 @@ const vector: u64 = size(u64x4)
 const chunk: u64 = 2 * vector
 // The tests cover every length up to two 64-byte chunks plus a 12-byte tail.
 const longest_tried: u32 = 2 * chunk + 12
+// How far below the source a test of [copy] writes: past one chunk.
+const most_down: u32 = chunk + 1
 
 /// Maximum view length in elements and maximum view size in bytes (2^32 - 1).
 export const most: u32 = greatest(u32)
@@ -121,6 +126,7 @@ const recorded: [u64] = [
   0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 8, 8, 12, 12, 12, 14, 14,
   14, 14, 16, 16, 16, 16, 18, 18, 19, 19, 32, 32, 32, 32, 32, 32, 32, 32, 45, 45, 64, 184, 256, 777, 4096, 4096, 8192
 ]
+const longest_recorded: u32 = recorded[length(recorded) - 1]
 
 /// Copies min(length([to]), length([from])) bytes from [from] to [to]. On overlap, the destination must start at or
 /// below the source.
@@ -149,13 +155,13 @@ property(n: u32 in 0..=longest_tried) {
   for i in 0..longest_tried { from[i] = ~u8(i + 1) }
   copy(to = to, from = from[0..n])
   for i in 0..longest_tried + 1 { to[i] == (if i < n then ~u8(i + 1) else 0) }
-  // Try destinations 0 through 65 bytes below the source to cover overlap across a 64-byte boundary.
-  let some = stack([u8; 206])
-  for down in 0..=65 {
-    for i in 0..206 { some[i] = i }
+  // Cover overlap across a 64-byte boundary.
+  let some = stack([u8; longest_tried + most_down + 1])
+  for down in 0..=most_down {
+    for i in 0..length(some) { some[i] = i }
     let above = some[down..]
     copy(to = &some[0..n], from = above[0..n])
-    for i in 0..206 { some[i] == (if i < n then i + down else i) }
+    for i in 0..length(some) { some[i] == (if i < n then i + down else i) }
   }
 }
 
@@ -163,8 +169,8 @@ property(n: u32 in 0..=longest_tried) {
 // `shown` fields (10,240 bytes in `Drift.cells`, 256 in `Pond.shoal`). The shorter view sets the length for both here.
 workload(which: u32 in 0..length(recorded)) {
   let n = recorded[which]
-  let from = stack([u8; 8192])
-  let to = stack([u8; 8192])
+  let from = stack([u8; longest_recorded])
+  let to = stack([u8; longest_recorded])
   copy(to = to[0..n], from = from[0..n])
 }
 
@@ -222,11 +228,11 @@ export fn clear(of: &[u8]) {
   }
 }
 
-property(n: u32 in 0..=200) {
-  let some = stack([u8; 202])
-  for i in 0..202 { some[i] = 255 }
+property(n: u32 in 0..=longest_tried) {
+  let some = stack([u8; longest_tried + 2])
+  for i in 0..length(some) { some[i] = 255 }
   clear(of = &some[1..n + 1])
-  for i in 0..202 { some[i] == (if i >= 1 and i <= n then 0 else 255) }
+  for i in 0..length(some) { some[i] == (if i >= 1 and i <= n then 0 else 255) }
 }
 
 // Store [zero] at both ends to clear up to `2 * size(T)` bytes. Return `false` without writing if one store cannot fit.
@@ -333,18 +339,18 @@ export fn is_less(a: [u8], b: [u8]) -> bool {
 }
 
 // Later differences favor the opposite order. Length decides only if the shorter view is a prefix.
-property(n: u32 in 0..=150) {
-  let a = stack([u8; 150])
-  let b = stack([u8; 150])
-  is_less(a = a[0..n], b = b) == (n < 150)
-  for k in 0..150 {
-    let i = 149 - k
+property(n: u32 in 0..=longest_tried) {
+  let a = stack([u8; longest_tried])
+  let b = stack([u8; longest_tried])
+  is_less(a = a[0..n], b = b) == (n < longest_tried)
+  for k in 0..longest_tried {
+    let i = longest_tried - 1 - k
     a[i] = 127
     b[i] = 128
     is_less(a = a[0..n], b = b[0..n]) == (i < n)
     not is_less(a = b[0..n], b = a[0..n])
     is_less(a = a[0..n], b = b) and not is_less(a = b, b = a[0..n])
-    is_less(a = b[0..n], b = a) == (i >= n and n < 150)
+    is_less(a = b[0..n], b = a) == (i >= n and n < longest_tried)
     a[i] = 255
     b[i] = 0
   }

@@ -31,7 +31,7 @@ public sealed class Pipeline {
     /// <summary>The latest cycle a unit was taken for.</summary>
     long top;
     /// <summary>Symbolic registers and stack slots for address disambiguation and loop bounds.</summary>
-    public Known Known { get; private set; } = new();
+    public Known Known { get; set; } = new();
     /// <summary>Last-write sequence per GPR, detecting identical address defs for store-to-load forwarding.</summary>
     readonly long[] wroteTo = [.. Enumerable.Range(1, 16).Select(r => (long)-r)];
     readonly record struct Place((long Of, long Index, long At) Where, int Size, (long Base, long Index) By, long Disp);

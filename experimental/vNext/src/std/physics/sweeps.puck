@@ -11,8 +11,15 @@ import Vectors
 
 // Body start and move are each within 64 m of the solid's center, keeping all queries within 128 m where closest points
 // are exact.
-const reach = 64
+const reach = Segments.about / 2
 const whole: i64 = raw(unit64(1))
+// The bits after the point of a `fixed64` and of a `unit64`.
+const raw_bits = 16
+const unit_bits = 62
+// How long a body's core may be along each axis, and the greatest radius, in meters. A choice.
+const longest_core = 16
+const thickest = 16
+const most_padding = thickest << raw_bits
 
 // Upper bound in raw steps by which a measured gap can exceed the true gap (3 * sqrt(3) / 2 <= 3 across three points).
 const slack = 3
@@ -21,10 +28,10 @@ const slack = 3
 const loose = 8
 
 // A body may sink in by this many raw steps, an eighth of a millimeter. So one that lies on a row of solids slides along
-// them and does not catch where they meet.
+// them and does not catch where they meet. How many is a choice.
 const skin = 8
 
-// Nearly all sweeps end within 6 steps.
+// Of 400,000 drawn sweeps 99.9 % ended within 6 steps, and 2 did not within 32 (commit 15444b361c).
 const most_steps = 32
 
 /// An upright cylinder centered on the y axis, from `-half` to [half].
@@ -42,7 +49,7 @@ export struct Capsule {
   /// Displacement vector from start to end of the capsule segment.
   axis: fixed64x3 in -reach..=reach
   /// Distance from the capsule segment to the surface.
-  radius: fixed64 in 0..=16
+  radius: fixed64 in 0..=thickest
 }
 
 /// A solid a body sweeps against, in the solid's own frame.
@@ -97,9 +104,10 @@ fn bounds(solid: Solid) -> Boxes.Box(3) {
 }
 
 // The point of the body's core that is nearest to the solid's core, and the gap from there in raw steps.
-struct Apart { on: fixed64x3 gap: i64x3 in -(1 << 24)..=1 << 24 }
+struct Apart { on: fixed64x3 gap: i64x3 in -most_gap..=most_gap }
+const most_gap = (4 * reach) << raw_bits
 
-// Where the segment [at] to `at + core` is nearest to the solid, in the solid's frame, or `none` past 128 m.
+// Where the segment [at] to `at + core` is nearest to the solid, in the solid's frame, or `none` past [Segments.about].
 fn nearest(solid: Solid, at: fixed64x3, core: fixed64x3) -> Apart? {
   let a: fixed64x3 in -2 * reach..=2 * reach = at else { return none }
   let c: fixed64x3 in -reach..=reach = core else { return none }
@@ -108,39 +116,45 @@ fn nearest(solid: Solid, at: fixed64x3, core: fixed64x3) -> Apart? {
     cylinder(p) { Segments.closest_to_cylinder(radius = p.radius, half = p.half, from = a, by = c) }
     capsule(r) { Segments.closest_points(a = a, a_by = c, b = r.start, b_by = r.axis) }
   }
-  let gap: i64x3 in -(1 << 24)..=1 << 24 = raw(near.separation) else { return none }
+  let gap: i64x3 in -most_gap..=most_gap = raw(near.separation) else { return none }
   return Apart(on = near.point, gap = gap)
 }
 
 // Radius added around the solid's core (nonzero only for capsules).
-fn padding(solid: Solid) -> i64 in 0..=1 << 20 {
+fn padding(solid: Solid) -> i64 in 0..=most_padding {
   return match solid { box(_) { 0 } cylinder(_) { 0 } capsule(r) { raw(r.radius) } }
 }
 
 // A direction with its largest lane between 2^29 and 2^30, so that its length is known to one part in 2^29.
-const steep = 1 << 30
-positional fn scaled(v: i64x3 in -(1 << 32)..=1 << 32) -> i64x3 in -steep..=steep {
+const steep_bits = 30
+const steep = 1 << steep_bits
+positional fn scaled(v: i64x3 in -4 * steep..=4 * steep) -> i64x3 in -steep..=steep {
   let top = max(abs(v.x), abs(v.y), abs(v.z))
-  let up = i64(sat(30 - Bits.bit_length(x = u64(top))))
+  let up = i64(sat(steep_bits - Bits.bit_length(x = u64(top))))
   let out: i64x3 in -steep..=steep = v << up else { return (0, 0, 0) }
   return out
 }
 // The largest lane that such a direction can have once it has been turned, rounded up.
 const turned_steep = 2 * steep
+const longest_turned = 2 * turned_steep  // more than the length of one with such lanes
+// More than [reaches] gives for any solid.
+const most_reached = 1 << 58
 
 // How far the solid's core reaches along [n], rounded up, in raw steps times the length of [n].
-fn reaches(solid: Solid, n: i64x3 in -turned_steep..=turned_steep) -> i64 in -(1 << 58)..=1 << 58 {
+fn reaches(solid: Solid, n: i64x3 in -turned_steep..=turned_steep) -> i64 in -most_reached..=most_reached {
   return match solid {
     box(half) { sum(abs(n) * raw(half)) }
     cylinder(c) { length_up((n.x, 0, n.z)) * raw(c.radius) + abs(n.y) * raw(c.half) }
     capsule(r) { sum(n * raw(r.start)) + max(sum(n * raw(r.axis)), 0) }
   }
 }
-positional fn square(v: i64x3 in -turned_steep..=turned_steep) -> u64 in 0..=3 << 62 { return sum(u64(v * v)) }
-positional fn length_down(v: i64x3 in -turned_steep..=turned_steep) -> i64 in 0..=1 << 32 {
+positional fn square(v: i64x3 in -turned_steep..=turned_steep) -> u64 in 0..=3 * turned_steep * turned_steep {
+  return sum(u64(v * v))
+}
+positional fn length_down(v: i64x3 in -turned_steep..=turned_steep) -> i64 in 0..=longest_turned {
   return i64(isqrt(square(v)))
 }
-positional fn length_up(v: i64x3 in -turned_steep..=turned_steep) -> i64 in 0..=1 << 32 {
+positional fn length_up(v: i64x3 in -turned_steep..=turned_steep) -> i64 in 0..=longest_turned {
   let of = square(v)
   let root = isqrt(of)
   return if root * root < of then root + 1 else root
@@ -168,8 +182,8 @@ fn touched(solid: Solid, near: Apart, n: i64x3 in -steep..=steep, share: i64 in 
 export fn sweep(
   solid: Solid,
   at: fixed64x3 in -reach..=reach,
-  core: fixed64x3 in -16..=16,
-  radius: fixed64 in 0..=16,
+  core: fixed64x3 in -longest_core..=longest_core,
+  radius: fixed64 in 0..=thickest,
   by: fixed64x3 in -reach..=reach,
 ) -> SweepResult {
   // Bounding boxes first: the body's least corner moves through the solid's box expanded by the body's size.
@@ -199,10 +213,10 @@ export fn sweep(
     let step = length_up(n)
     let room = sum(n * raw(at)) + min(sum(n * raw(core)), 0) - solid.reaches(n) - step * within
     if room >= -pace { return .clear }
-    let left = room + ((i128(pace) * s) >> 62)
+    let left = room + ((i128(pace) * s) >> unit_bits)
     // Goes on until it is within a raw step.
     if left > step {
-      s += (left << 62) / -i128(pace) else { return unsure }
+      s += (left << unit_bits) / -i128(pace) else { return unsure }
       continue
     }
     // By rounding, one that has met a solid it lies in and slides along it may still come nearer by a raw step.
@@ -211,7 +225,7 @@ export fn sweep(
     let free = long - slack - within
     if free > 1 {
       // Near a curved solid a short gap says little of the direction. No way is quicker than straight across the gap.
-      let across = s + (i128(free) << 62) / max(length_up(raw(by)), 1)
+      let across = s + (i128(free) << unit_bits) / max(length_up(raw(by)), 1)
       if across >= whole { return .clear }
       s = across else { return unsure }
       continue
@@ -220,7 +234,7 @@ export fn sweep(
     var there = near
     if s > enters {
       // Back to where the body is a full radius away. Before this place the distance fell at least as fast as here.
-      let back = (i128(max(thick - long, 0) * step) << 62) / -i128(pace)
+      let back = (i128(max(thick - long, 0) * step) << unit_bits) / -i128(pace)
       share = i64(max(s - back, enters))
       there = solid.nearest(at = at + by * unit_from_raw(share), core = core) else near
       // One that all but passes sinks in so slowly that a hair is a long way back. It stays where it is.
@@ -254,13 +268,13 @@ property(
   // Up to there it is nowhere nearer than the radii, or than it was at the start: at its middle line and at each point of it.
   // Where the middle lines all but cross at the start, there is no saying which way is out.
   let start = solid.measured(at = at, core = c)
-  let near = if start < 512 then min(other, 0) else min(other, start)
+  let near = if start < all_but_crossed then min(other, 0) else min(other, start)
   solid.measured(at = at + by * (share * u), core = c) + slack + skin + 1 >= near
   solid.point_apart(at + by * (share * u) + c * v) + slack + skin + 1 >= near
   let last = solid.measured(at = at + by * share, core = c)
   last + slack + skin + 1 >= near
   // Only bodies and solids of less than 16 mm run out of steps, sliding along each other, and meet at a rough angle.
-  let fine = other >= 1024
+  let fine = other >= rough
   let hit = found.met() else { return share == 1 or not fine }
   // It is there, to a millimeter, and moves farther in.
   last <= other + close
@@ -319,7 +333,7 @@ workload(half: fixed64x3 in 0.25..=4, at: fixed64x3 in -6..=6, by: fixed64x3 in 
 }
 
 // How far the solid reaches from the middle of its frame, rounded up, in raw steps.
-fn extent(solid: Solid) -> i64 in 0..=1 << 24 {
+fn extent(solid: Solid) -> i64 in 0..=most_gap {
   let far = match solid {
     box(half) { length_up(raw(half)) }
     cylinder(c) { length_up((raw(c.radius), raw(c.half), 0)) }
@@ -338,13 +352,14 @@ example {
 // way too. Its axes are a little shorter there and need not stand square on each other.
 struct Axes { x: i64x3 in -steep..=steep y: i64x3 in -steep..=steep z: i64x3 in -steep..=steep }
 
+const twice = steep_bits - 1  // shifts twice a product of two lanes back to their scale
 fn axes(q: unit64x4) -> Axes {
-  let r: i64x4 in -steep..=steep = clamp(raw(q) >> 32)
+  let r: i64x4 in -steep..=steep = clamp(raw(q) >> (unit_bits - steep_bits))
   let (x, y, z, w) = r
   return Axes(
-    x = clamp((steep - ((y * y + z * z) >> 29), (x * y + z * w) >> 29, (x * z - y * w) >> 29)),
-    y = clamp(((x * y - z * w) >> 29, steep - ((x * x + z * z) >> 29), (y * z + x * w) >> 29)),
-    z = clamp(((x * z + y * w) >> 29, (y * z - x * w) >> 29, steep - ((x * x + y * y) >> 29))),
+    x = clamp((steep - ((y * y + z * z) >> twice), (x * y + z * w) >> twice, (x * z - y * w) >> twice)),
+    y = clamp(((x * y - z * w) >> twice, steep - ((x * x + z * z) >> twice), (y * z + x * w) >> twice)),
+    z = clamp(((x * z + y * w) >> twice, (y * z - x * w) >> twice, steep - ((x * x + y * y) >> twice))),
   )
 }
 
@@ -362,9 +377,9 @@ property(axis: fixed64x3, turns: unit64) {
 fn halfway(a: Axes, b: Axes, s: i64 in 0..=steep) -> Axes {
   let t = steep - s
   return Axes(
-    x = clamp((a.x * t + b.x * s) >> 30),
-    y = clamp((a.y * t + b.y * s) >> 30),
-    z = clamp((a.z * t + b.z * s) >> 30),
+    x = clamp((a.x * t + b.x * s) >> steep_bits),
+    y = clamp((a.y * t + b.y * s) >> steep_bits),
+    z = clamp((a.z * t + b.z * s) >> steep_bits),
   )
 }
 
@@ -373,21 +388,21 @@ fn walls(of: Axes) -> Axes {
   return Axes(x = cross(a = of.y, b = of.z), y = cross(a = of.z, b = of.x), z = cross(a = of.x, b = of.y))
 }
 fn cross(a: i64x3 in -steep..=steep, b: i64x3 in -steep..=steep) -> i64x3 in -steep..=steep {
-  return clamp((a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) >> 30)
+  return clamp((a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) >> steep_bits)
 }
 
 fn combined(a: Axes, v: i64x3 in -turned_steep..=turned_steep) -> i64x3 in -turned_steep..=turned_steep {
-  return clamp((a.x * v.x + a.y * v.y + a.z * v.z) >> 30)
+  return clamp((a.x * v.x + a.y * v.y + a.z * v.z) >> steep_bits)
 }
 fn along(a: Axes, v: i64x3 in -turned_steep..=turned_steep) -> i64x3 in -turned_steep..=turned_steep {
-  return clamp((sum(a.x * v), sum(a.y * v), sum(a.z * v)) >> 30)
+  return clamp((sum(a.x * v), sum(a.y * v), sum(a.z * v)) >> steep_bits)
 }
 
 // A move seen from the middle of the solid's frame: how that stands when it opens and when it closes, and where the body's
 // core begins then.
 struct Move {
   solid: Solid
-  core: fixed64x3 in -16..=16
+  core: fixed64x3 in -longest_core..=longest_core
   opens: Axes
   closes: Axes
   first: fixed64x3 in -4 * reach..=4 * reach
@@ -405,23 +420,25 @@ struct Seen {
 }
 
 fn seen(move: Move, s: i64 in 0..=whole) -> Seen? {
-  let frame = move.opens.halfway(b = move.closes, s = s >> 32)
+  let frame = move.opens.halfway(b = move.closes, s = s >> (unit_bits - steep_bits))
   let sides = frame.walls()
   let here: fixed64x3 in -4 * reach..=4 * reach = move.first + (move.last - move.first) * unit_from_raw(s)
   // The volume that the axes span is 1 for a turned frame. In the middle of half a turn it is 0, and nothing in the
   // world leads back to a place in the solid.
-  let volume = sum(frame.x * sides.x) >> 30
+  let volume = sum(frame.x * sides.x) >> steep_bits
   if volume <= 0 { return none }
-  let per = (1 << 60) / volume
+  let per = most_per / volume
   let near = move.solid.nearest(
     at = sides.inside(per = per, v = here),
     core = sides.inside(per = per, v = move.core),
   ) else { return none }
   return Seen(near = near, axes = frame, walls = sides, here = here)
 }
-fn inside(walls: Axes, per: i64 in 0..=1 << 60, v: fixed64x3 in -4 * reach..=4 * reach) -> fixed64x3 {
+// One over the volume, with twice the bits of a direction after the point.
+const most_per = 1 << (2 * steep_bits)
+fn inside(walls: Axes, per: i64 in 0..=most_per, v: fixed64x3 in -4 * reach..=4 * reach) -> fixed64x3 {
   let on = (sum(walls.x * raw(v)), sum(walls.y * raw(v)), sum(walls.z * raw(v)))
-  return from_raw(i64((i128(on) * i128(per)) >> 60))
+  return from_raw(i64((i128(on) * i128(per)) >> (2 * steep_bits)))
 }
 
 // How far the body is from the solid along the normal of a plane that goes with the solid, in raw steps times the length
@@ -431,14 +448,14 @@ struct Room {
   now: i64 in -most_room..=most_room
   half: i64 in -most_room..=most_room
   end: i64 in -most_room..=most_room
-  step: i64 in 0..=1 << 32
+  step: i64 in 0..=longest_turned
 }
-const most_room = 1 << 60
+const most_room = 1 << 60  // the most with which the sums in [stays] fit in an `i64`
 
 // The room from what is seen to the end of the move, along the normal [n] of a plane in the solid's frame. Outside, the
 // normal goes evenly from `a` to `b`. So does each point of the body and of the solid, and three Bezier values bound the
 // product of two such ways. That holds for any `b`, and with this one the plane stays on a face of the solid that turns.
-fn room_ahead(move: Move, from: Seen, within: i64 in 0..=1 << 24, n: i64x3 in -steep..=steep) -> Room {
+fn room_ahead(move: Move, from: Seen, within: i64 in 0..=most_gap, n: i64x3 in -steep..=steep) -> Room {
   let a = from.walls.combined(n)
   let swing = (from.axes.along(a) - move.closes.along(a)) >> 1
   let b: i64x3 in -turned_steep..=turned_steep = clamp(a + 2 * from.walls.combined(swing))
@@ -469,7 +486,7 @@ fn stays(
   if square <= 0 { return if c < 0 then 0 else whole }
   let root = i64(isqrt(u128(square)))
   let (up, down) = if c < 0 then (b + root, b + root - c) else (a, a - b + root + 1)
-  return clamp((i128(up) << 62) / max(down, 1), 0, whole)
+  return clamp((i128(up) << unit_bits) / max(down, 1), 0, whole)
 }
 
 property(a: i64 in 0..=1 << 20, b: i64 in -(1 << 20)..=1 << 20, c: i64 in -(1 << 20)..=1 << 20, u: unit64 in 0..=1) {
@@ -508,8 +525,8 @@ export fn sweep_moving(
   from: Transforms.Transform,
   to: Transforms.Transform,
   at: fixed64x3,
-  core: fixed64x3 in -16..=16,
-  radius: fixed64 in 0..=16,
+  core: fixed64x3 in -longest_core..=longest_core,
+  radius: fixed64 in 0..=thickest,
   by: fixed64x3 in -reach..=reach,
   since: unit64 in 0..=1,
 ) -> SweepResult {
@@ -534,8 +551,8 @@ export fn sweep_moving(
   ) else { return .inconclusive(since) }
   let enters: i64 in 0..=whole = clamp(raw(max(span.entry, since)), 0, whole)
   var s: i64 in 0..=whole = enters
-  var thick: i64 in 0..=1 << 24 = raw(radius) + solid.padding()
-  var within: i64 in 0..=1 << 24 = max(thick - skin, 0)
+  var thick: i64 in 0..=most_gap = raw(radius) + solid.padding()
+  var within: i64 in 0..=most_gap = max(thick - skin, 0)
   var n: i64x3 in -steep..=steep = (0, 0, 0)
   for i in 0..most_steps {
     let unsure = SweepResult.inconclusive(unit_from_raw(s))
@@ -559,7 +576,7 @@ export fn sweep_moving(
     let sunk = if i == 0 then min(room.now, 0) else clamp(room.now, -room.step, 0)
     let free = stays(a = room.now - sunk, b = room.half - sunk, c = room.end - sunk)
     if free == whole { return .clear }
-    let farther = i64((i128(whole - s) * free) >> 62)
+    let farther = i64((i128(whole - s) * free) >> unit_bits)
     // A body that comes nearer goes on until it is within a raw step.
     if farther > 0 and (room.half >= room.now or room.now - sunk > room.step) {
       s += farther else { return unsure }
@@ -579,7 +596,7 @@ export fn sweep_moving(
       }
     }
     let touch = solid.touched(near = there.near, n = n, share = share) else { return unsure }
-    let normal = Vectors.unit(v = from_raw(there.walls.combined(raw(touch.normal) >> 32))) else {
+    let normal = Vectors.unit(v = from_raw(there.walls.combined(raw(touch.normal) >> (unit_bits - steep_bits)))) else {
       return unsure
     }
     let start = from.point_to_parent(touch.point)
@@ -635,7 +652,7 @@ property(
   let bulge = raw(fixed64(5 * from_raw(other + length_up(raw(c))) * turns * turns))
   // Up to there it is nowhere nearer than the radii, or than it was at the start.
   let start = solid.passed(from = from, to = to, at = base + at, core = c, by = by, t = since)
-  let near = if start < 512 then min(other, 0) else if start < other then start - bulge else other
+  let near = if start < all_but_crossed then min(other, 0) else if start < other then start - bulge else other
   solid.passed(from = from, to = to, at = base + at, core = c, by = by, t = t) + loose + skin >= near
   let last = solid.passed(from = from, to = to, at = base + at, core = c, by = by, t = share)
   last + loose + skin >= near
@@ -643,7 +660,7 @@ property(
   let gone = to.point_to_parent(solid.held_by(pick)) - any
   from_body(at = at + by * t, core = c, on = clamp(any + gone * t - base)) + loose + skin >= near
   // Only one that starts within the solid, or a hair of a body, runs out of steps, sliding along.
-  let fine = other >= 2048 and start >= other
+  let fine = other >= 2 * rough and start >= other
   let hit = found.met() else { return share == 1 or not fine }
   // The point met lies in the solid and goes with it from its first place to its second.
   let point = from.point_to_local(hit.point - hit.surface_displacement * share)
@@ -764,15 +781,15 @@ fn passed(
   from: Transforms.Transform,
   to: Transforms.Transform,
   at: fixed64x3,
-  core: fixed64x3 in -16..=16,
+  core: fixed64x3 in -longest_core..=longest_core,
   by: fixed64x3 in -reach..=reach,
   t: unit64 in 0..=1,
-) -> i128 in 0..=1 << 64 {
+) -> i128 in 0..=unknown {
   let place = from.mix(b = to, t = t)
   let near = solid.nearest(
     at = place.point_to_local(at + by * t),
     core = Rotations.rotate_vector(q = Rotations.inverse(q = place.rotation), v = core),
-  ) else { return 1 << 64 }
+  ) else { return unknown }
   let point = near.on - from_raw(near.gap)
   let begins = from.point_to_parent(point)
   let on = begins + (to.point_to_parent(point) - begins) * t
@@ -785,20 +802,31 @@ fn passed(
 // How close to the solid a body is where it meets it, in raw steps, and how exact the point is: a millimeter.
 const close = 64
 
+// Nearer than 8 mm the middle lines all but cross. Bodies and solids thinner together than 16 mm are a hair.
+const all_but_crossed = 512
+const rough = 1024
+
+// Farther than any distance below.
+const unknown = 1 << 64
+
 fn met(of: SweepResult) -> Hit? {
   match of { clear { return none } contact(hit) { return hit } inconclusive(_) { return none } }
 }
 
 // Measured distance in raw steps between the solid's core and the segment [at] to `at + core`, rounded down.
-fn measured(solid: Solid, at: fixed64x3 in -2 * reach..=2 * reach, core: fixed64x3 in -16..=16) -> i128 in 0..=1 << 64 {
-  let near = solid.nearest(at = at, core = core) else { return 1 << 64 }
+fn measured(
+  solid: Solid,
+  at: fixed64x3 in -2 * reach..=2 * reach,
+  core: fixed64x3 in -longest_core..=longest_core,
+) -> i128 in 0..=unknown {
+  let near = solid.nearest(at = at, core = core) else { return unknown }
   return length_of(gap = from_raw(near.gap))
 }
 fn from_body(
   at: fixed64x3 in -2 * reach..=2 * reach,
-  core: fixed64x3 in -16..=16,
+  core: fixed64x3 in -longest_core..=longest_core,
   on: fixed64x3 in -reach..=reach,
-) -> i128 in 0..=1 << 64 {
+) -> i128 in 0..=unknown {
   return length_of(gap = Segments.closest_points(a = on, a_by = fixed64x3(0), b = at, b_by = core).separation)
 }
 
@@ -822,13 +850,13 @@ fn held_by(solid: Solid, pick: fixed64x3 in -1..=1) -> fixed64x3 in -2 * reach..
 }
 
 // Length of a gap vector in raw steps, rounded down.
-fn length_of(gap: fixed64x3) -> i128 in 0..=1 << 64 {
+fn length_of(gap: fixed64x3) -> i128 in 0..=unknown {
   let v = u128(abs(i128(raw(gap))))
   return isqrt(sum(v * v))
 }
 
 // Measured distance in raw steps between a solid's core and a point, using each solid's point query.
-fn point_apart(solid: Solid, point: fixed64x3 in -reach..=reach) -> i128 in 0..=1 << 64 {
+fn point_apart(solid: Solid, point: fixed64x3 in -reach..=reach) -> i128 in 0..=unknown {
   let gap = match solid {
     box(half) { point - clamp(point, -half, half) }
     cylinder(c) { point - Cylinders.closest_point(radius = c.radius, half = c.half, point = point) }
