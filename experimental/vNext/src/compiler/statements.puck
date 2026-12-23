@@ -232,11 +232,11 @@ positional fn is_in(c: &Checking.Checking, whole: u32, local: u32) -> bool {
 // ---- Ways
 
 // Where a way began.
-struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool }
+struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool first: u32 }
 
 // What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
 // stood for there is in [Checking.Checking.ended], from [ended] on. What it still knew of the state is [told].
-struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 told: u64 left: u32 = nowhere }
+struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 told: u64 left: u32 = nowhere first: u32 = 0 }
 
 // Begins a way of its own from here.
 positional fn begin(c: &Checking.Checking) -> Way {
@@ -245,6 +245,7 @@ positional fn begin(c: &Checking.Checking) -> Way {
 
 positional fn save(c: &Checking.Checking, was: u32) -> Way {
   let way = Way(
+    first = c.draft.code.values.count,
     was = was,
     mark = c.learned.mark(),
     saved = c.saved.count,
@@ -266,6 +267,7 @@ positional fn finish(c: &Checking.Checking, way: Way, merged: Pir.Span) -> Went 
     c.kept.push(&c.ended, end)
   }
   let went = Went(
+    first = way.first,
     left = if c.witness and c.leaves then (c.locals.get(c.left) else Checking.Local()).value else nowhere,
     region = c.draft.shut(way.was),
     kept = c.learned.leave(&c.draft, way.mark),
@@ -448,6 +450,9 @@ positional fn relate(c: &Checking.Checking, value: u32, before: u32, yes: Went, 
   c.learned.beside_all(&c.draft, yes.kept, a, others[0..count], &one)
   c.learned.beside_all(&c.draft, no.kept, b, others[0..count], &two)
   for k in 0..count {
+    // Only a name that already stood before the choice has a value on both ways. For instance,
+    // the minimum made inside `if low < top` may have a higher lower bound than top has outside.
+    if others[k] >= min(yes.first, no.first) { continue }
     c.learned.learn(&c.draft, others[k], min(one[k].low, two[k].low), value)
     c.learned.learn(&c.draft, value, min(one[k].high, two[k].high), others[k])
   }
