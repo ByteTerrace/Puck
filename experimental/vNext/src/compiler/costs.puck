@@ -495,9 +495,11 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     let said = lines[here] else 0
     if said != 0 { line = said }
     row.line = line
-    row.longest = Cores.timing(&c.machine.core, &row.step) else {
+    if let price = Cores.timing(&c.machine.core, &row.step) {
+      row.longest = price
+    } else {
       c.is_wrong = true
-      Cores.Timing(places = 15, latency = 1)
+      row.longest = Cores.Timing(places = 15, latency = 1)
     }
     if row.step.is_conditional() and k > 0 and not (starts[here] else false) {
       let before = &c.rows.items[first_row + k - 1] else { break }
