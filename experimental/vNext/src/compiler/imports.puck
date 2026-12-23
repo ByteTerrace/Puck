@@ -13,6 +13,7 @@ module Imports
 import Bounds
 import Checking
 import Claims
+import Families
 import Interfaces
 import Kinds
 import Limbs
@@ -101,6 +102,8 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
     let own = types[it] else Known()
     if own.why == .none { c.mean(name, .type, c.kept.put(&c.structs, Checking.Struct(name = name, type = own.type))) }
     later(&c, name, .type, own.why)
+    let family = Families.around(&c, name)
+    if family != 0 and c.meaning(family).means == .nothing { c.mean(family, .family, 0) }
   }
   for it in face.functions { function(&c, under(&c, one.module, it.name), it, types) }
   for it in face.generics {

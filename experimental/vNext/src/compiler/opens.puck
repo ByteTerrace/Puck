@@ -53,7 +53,9 @@ export positional fn declare(c: &Checking.Checking, node: u32) -> Pir.Span {
   let from = c.opens.count
   var part = c.first(node)
   while part != nowhere and c.goes_on() bound nowhere {
-    if c.kind(part) == .Where and c.chosen == nowhere { clause(&c, part, sat(c.opens.count - from)) }
+    if c.kind(part) == .Where and c.chosen == nowhere and c.span.name == 0 {
+      clause(&c, part, sat(c.opens.count - from))
+    }
     part = c.after(node, part)
   }
   return Pir.Span(at = from, count = sat(c.opens.count - from))

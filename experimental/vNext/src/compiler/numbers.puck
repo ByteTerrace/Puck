@@ -615,6 +615,11 @@ export positional fn beside(
   kind: Kinds.Kind,
   node: u32,
 ) -> Checking.Found {
+  // An integer and a fraction give a number with a fixed point, worked out as one.
+  if found.gives == .fraction and kind.is_integer() {
+    c.stop(.formulas, node)
+    return found
+  }
   if found.gives != .whole or not kind.is_integer() or found.range.within(Bounds.full(kind)) {
     return settled(&c, found, kind, node)
   }

@@ -15,6 +15,7 @@ import Draft
 import Edited
 import Elses
 import Enums
+import Families
 import Fixed
 import Gathers
 import Grammar
@@ -506,6 +507,10 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     if not is_there { c.stop(.state_behind_an_address, node) }
     return Checking.Said(type = c.state)
   }
+  if what.means == .family and not ranged {
+    let count = if c.count(named) == 1 then c.part(named, 0) else nowhere
+    return Checking.Said(type = Families.type(&c, what.name, count, node))
+  }
   if what.means == .type and not ranged {
     var type = (c.structs.get(what.at) else Checking.Struct()).type
     if type == 0 { c.stop(.struct_that_does_not_hold_itself, node) }
@@ -881,8 +886,7 @@ positional fn filled(c: &Checking.Checking, type: Pir.Type, node: u32) -> Checki
   }
   if type.kind.is_float() or type.kind == .bool { return never(&c, .vectors, node) }
   let of = Records.said(&c, c.plain(type.kind))
-  let found = expression(&c, argument(&c, node, 0), Checking.Want(type = of.type, kind = of.kind))
-  var one = Numbers.placed(&c, found, of, node)
+  var one = fitted(&c, argument(&c, node, 0), of)
   if not c.goes_on() { return one }
   if one.gives == .value and one.fresh { one.ease = .asked }
   return Lanes.filled(&c, one, type.lanes)
@@ -1497,7 +1501,7 @@ positional fn spread(c: &Checking.Checking, left: u32, right: u32, again: bool) 
   }
   // Only a function for several numbers of lanes says such a thing of a single one.
   c.lanes = 1
-  let is_single = c.chosen != nowhere and (c.versions.get(c.chosen) else Checking.Version()).lanes == 1
+  let is_single = c.span.name != 0 and c.span.lanes == 1
   if not is_single { c.stop(.vectors, left) }
 }
 
@@ -1700,10 +1704,15 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     if Opens.is_open(&c, type) { return built(&c, type, want, node) }
     return made(&c, type, c.part(node, 1), true, node)
   }
+  if what.means == .family { return of_family(&c, what.name, want, node) }
   if not is_name { return led(&c, callee, want, node) }
   let first = argument(&c, node, 0)
   let vector = if what.means == .nothing then Versions.vector(&c, text) else Pir.single(kind = .none)
   if vector.lanes > 1 { return filled(&c, vector, node) }
+  // `fixed64xN(x)` of one lane is `fixed64(x)`.
+  if vector.kind != .none and c.count(c.part(node, 1)) == 1 {
+    return conversion(&c, first, vector.kind, .proved, node)
+  }
   let of = c.built_in(node)
   if of.does == .query { return over_lanes(&c, of.way, first, want, node) }
   if of.does == .nothing { return never(&c, .built_ins, node) }
@@ -2710,6 +2719,46 @@ positional fn built(c: &Checking.Checking, type: u32, want: Checking.Want, node:
   return if c.goes_on() then made(&c, Opens.closed(&c, type, with), all, true, node) else Checking.Found()
 }
 
+// `Box(minimum = a, maximum = b)`, where the place or the members say how many lanes the struct in the family [name] has.
+positional fn of_family(c: &Checking.Checking, name: u32, want: Checking.Want, node: u32) -> Checking.Found {
+  let all = c.part(node, 1)
+  let types = stack([u32; 4])
+  for k in 0..4 {
+    if Families.named(&c, name, k + 1).means == .nothing { continue }
+    types[k] = Families.of(&c, name, k + 1, node)
+    if not c.goes_on() { return Checking.Found() }
+    if types[k] == want.type { return made(&c, want.type, all, true, node) }
+  }
+  if c.function == nowhere { return never(&c, .worked_out_constants, node) }
+  var part = c.first(all)
+  while part != nowhere bound nowhere {
+    let text: [u8] = if c.tree.own_token(part) == none then "" else c.word(part, 0)
+    let value = c.part(part, 0)
+    let inner = ungrouped(&c, value)
+    part = c.after(all, part)
+    // What asks its place for its type says nothing.
+    let is_bare = is_untyped(&c, value)
+    let is_tuple = c.kind(inner) == .Group and c.count(inner) > 1
+    if waiting(&c, value) or (is_bare and not is_tuple and c.kind(inner) != .Number) { continue }
+    let given = if is_bare then 0 else probed(&c, value)
+    if not c.goes_on() { return Checking.Found() }
+    if given == 0 and not is_bare { continue }
+    for k in 0..4 {
+      if types[k] == 0 { continue }
+      let member = Records.member(&c, types[k], text) else { continue }
+      let one = member.type.type
+      let count = if is_tuple then c.count(inner) else 1
+      let fits = if is_bare then Lanes.count(&c, one) == count else Versions.takes(&c, one, given)
+      if not fits { types[k] = 0 }
+    }
+  }
+  let left = count(for one in types where one != 0)
+  if left == 0 { return never(&c, .arguments_that_agree_on_a_type, node) }
+  if left != 1 { return never(&c, .chosen_types, node) }
+  for one in types { if one != 0 { return made(&c, one, all, true, node) } }
+  return Checking.Found()
+}
+
 // The type that the expression [node] names, or 0 if it names none.
 positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
@@ -2757,7 +2806,8 @@ positional fn given_type(c: &Checking.Checking, node: u32) -> u32 depth Checking
 positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node: u32) -> Checking.Found {
   let x = c.part(callee, 0)
   if c.meant(x).means == .module { return never(&c, .function_that_the_module_shows, node) }
-  let own = before(&c, x)
+  let first = before(&c, x)
+  let own = if first == 0 then Leads.leader(&c, x) else first
   let type = if Leads.is_owner(&c, own) then own else Leads.led(&c, own)
   if not c.goes_on() { return Checking.Found() }
   if Hosts.is_one(&c, type) { return hosted(&c, callee, node) }
@@ -2774,7 +2824,7 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
       and to.params.count > 0
       // Only an input is handed over as the state that its module works with.
       and (if Leads.is_owner(&c, own) or Leads.is_owner(&c, takes) then takes == own
-          else Opens.is_one(&c, Leads.led(&c, takes), type))
+          else Opens.is_one(&c, Leads.led(&c, takes), type) or Families.are_kin(&c, Leads.led(&c, takes), type))
   let run = c.run(name)
   if not is_right or any(for one in c.members(type) { one.name == run }) {
     return never(&c, .function_of_the_value, node)
