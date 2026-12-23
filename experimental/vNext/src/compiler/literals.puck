@@ -386,6 +386,10 @@ example {
 
 example {
   same("1.5", .fixed64, 98304) and same("-0.5", .fixed32, 0xFFFF8000)
+  let w = stack(Texts.Writer)
+  w.to = stack([u8; 32])
+  write_fixed(&w, 1, .unit64)
+  w.written() == "0.0000000000000000002"
   // Half a step between two decimals of five digits goes away from zero.
   same("0.01563", .fixed64, 1024) and same("0.00002", .fixed64, 1)
   same("-2", .unit64, 0x8000000000000000) and read(text = "2", kind = .unit64) == none
