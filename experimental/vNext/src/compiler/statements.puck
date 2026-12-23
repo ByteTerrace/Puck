@@ -234,20 +234,30 @@ positional fn is_in(c: &Checking.Checking, whole: u32, local: u32) -> bool {
 // ---- Ways
 
 // Where a way began.
-<<<<<<< HEAD
-struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool first: u32 }
-
-// What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
-// stood for there is in [Checking.Checking.ended], from [ended] on. What it still knew of the state is [told].
-struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 told: u64 left: u32 = nowhere first: u32 = 0 }
-=======
-struct Way { was: u32 mark: Learned.Mark saved: u32 meanings: u32 locals: u32 dead: bool covered: u32 }
+struct Way {
+  was: u32
+  mark: Learned.Mark
+  saved: u32
+  meanings: u32
+  locals: u32
+  dead: bool
+  first: u32
+  covered: u32
+}
 
 // What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
 // stood for there is in [Checking.Checking.ended], from [ended] on. What it still knew of the state is [told], and the
 // fields that a `migrate` gave values there are [covered].
-struct Went { region: u32 kept: Learned.Kept dead: bool ended: u32 told: u64 covered: u32 }
->>>>>>> refuse-all
+struct Went {
+  region: u32
+  kept: Learned.Kept
+  dead: bool
+  ended: u32
+  told: u64
+  covered: u32
+  left: u32 = nowhere
+  first: u32 = 0
+}
 
 // Begins a way of its own from here.
 positional fn begin(c: &Checking.Checking) -> Way {
