@@ -92,13 +92,13 @@ export positional fn say(m: &Shell.Shell, log: [u8], known: [Known]) {
     read(&m, &line, known, &all, &schemas, &frames)
   }
   if schemas.count == 0 { return }
-  let last = schemas.items[schemas.count - 1] else { return }
+  let last = schemas.used()[schemas.count - 1] else { return }
   let own = stack(Lists.List(u32))
-  for k in 0..schemas.count { if (schemas.items[k] else last).text == last.text { m.room.push(&own, k) } }
+  for k in 0..schemas.count { if (schemas.used()[k] else last).text == last.text { m.room.push(&own, k) } }
   let from: u64 = if own.count > 1 then 1 else 0
   let reports = own.used()[from..] else []
   var drawn: u64 = 0
-  for k in reports { drawn = sat(drawn + (frames.items[k] else 0)) }
+  for k in reports { drawn = sat(drawn + (frames.used()[k] else 0)) }
   let passes = stack(Lists.List(Shell.Path))
   for one in all.used() {
     if not any(for k in reports { k == one.report }) or any(for x in passes.used() { x.text == one.of }) { continue }
@@ -126,10 +126,10 @@ export positional fn say(m: &Shell.Shell, log: [u8], known: [Known]) {
     }
     let line = stack(Lists.List(u8))
     put_padded(&m, &line, pass.text, wide, false)
-    let middle = middles.items[middles.count / 2] else 0
-    let mean = means.items[means.count / 2] else 0
-    let least = means.items[0] else 0
-    let greatest_one = means.items[sat(means.count - 1)] else 0
+    let middle = middles.used()[middles.count / 2] else 0
+    let mean = means.used()[means.count / 2] else 0
+    let least = means.used()[0] else 0
+    let greatest_one = means.used()[sat(means.count - 1)] else 0
     let times = stack([middle, mean, least, greatest_one, longest])
     for time in times {
       let text = stack(Lists.List(u8))
@@ -193,10 +193,10 @@ positional fn put_in_order(m: &Shell.Shell, to: &Lists.List(u64), number: u64) {
   m.room.push(&to, number)
   var at = u64(to.count)
   while at >= 2 bound greatest(u32) {
-    let before = to.items[at - 2] else { break }
+    let before = to.used()[at - 2] else { break }
     if before <= number { break }
-    to.items[at - 1] = before else { break }
-    to.items[at - 2] = number else { break }
+    to.used()[at - 1] = before else { break }
+    to.used()[at - 2] = number else { break }
     at -= 1
   }
 }

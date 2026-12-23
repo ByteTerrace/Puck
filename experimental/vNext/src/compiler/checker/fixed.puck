@@ -295,7 +295,7 @@ export positional fn plan_of(c: &Checking.Checking, a: Checking.Found, node: u32
     var all = u32x4(0)
     let count = lanes_of(&c, a)
     for k in 0..count {
-      let bits = code.numbers.get(wrap(step.extra.at + min(k, sat(step.extra.count - 1)))) else 0
+      let bits = code.numbers.get(step.extra.at + min(k, sat(step.extra.count - 1))) else 0
       let one = p.number(&c.kept, Evaluator.number(a.kind, bits), Planning.scale(a.kind), a.after)
       if k == 0 { all.x = one } else if k == 1 { all.y = one } else if k == 2 { all.z = one } else { all.w = one }
     }
@@ -444,7 +444,7 @@ positional fn take_choice(
   let code = &c.draft.code
   let at = code.maker(value)
   let step = code.step(at)
-  let f = &c.plans.nodes.items[plan] else { return true }
+  let f = &c.plans.nodes.used()[plan] else { return true }
   if step.op != .select and step.op != .branch {
     c.stop(.formulas, 0)
     return true
@@ -579,8 +579,8 @@ positional fn ended(
   let type = Pir.vector(kind = if own.op == .nothing then own.kind else .bool, lanes = clamp(own.lanes, 1, 4))
   let reads = Checking.args_of(&c, first, c.args.count)
   let value = c.draft.put(Pir.Step(number = nth), reads, type, range, c.labels.t)
-  c.args.count = min(c.args.count, first)
-  if let known = &c.draft.about.items[value] {
+  c.args.truncate(first)
+  if let known = &c.draft.about.used()[value] {
     known.ends = (a.after, b.after)
     known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0)
   }

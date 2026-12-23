@@ -59,7 +59,7 @@ struct Asks {
 positional fn put(c: &Checking.Checking, one: Draft.Number) { c.draft.code.room.push(&c.draft.terms, one) }
 
 positional fn term(c: &Checking.Checking, all: Pir.Span, lane: u32) -> Draft.Number {
-  return c.draft.terms.get(wrap(all.at + lane % max(all.count, 1))) else Draft.Number()
+  return c.draft.terms.get(all.at + lane % max(all.count, 1)) else Draft.Number()
 }
 
 positional fn since(c: &Checking.Checking, at: u32) -> Pir.Span {
@@ -173,7 +173,7 @@ positional fn worked(c: &Checking.Checking, at: u32, asks: Asks) -> Pir.Span dep
   }
   // A number that is worked out whole, and not only in its low bits, says whether it can be negative.
   for lane in 0..all.count {
-    let one = &c.draft.terms.items[wrap(all.at + lane)] else { break }
+    let one = &c.draft.terms.used()[all.at + lane] else { break }
     if one.count > 1 and asks.cut == 0 { one.is_positive = f.low >= 0 }
   }
   return all
@@ -208,7 +208,7 @@ positional fn chosen(c: &Checking.Checking, f: Planning.Node, bits: u32, end: u3
   let at = c.draft.code.maker(results[0])
   c.draft.owned(yes, at)
   c.draft.owned(no, at)
-  c.draft.terms.count = first
+  c.draft.terms.truncate(first)
   for lane in 0..clamp(f.lanes, 1, 4) {
     put(&c, Numerals.of(&c, results[lane * each..(lane + 1) * each] else results[0..0]))
   }

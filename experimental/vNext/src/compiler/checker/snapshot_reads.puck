@@ -118,7 +118,7 @@ positional fn as_variant(c: &Checking.Checking, type: u32, value: Checking.Found
   var own = value
   if own.gives == .value {
     own.range = Enums.numbers(&c, kept)
-    if let known = &c.draft.about.items[own.value] { known.range = own.range }
+    if let known = &c.draft.about.used()[own.value] { known.range = own.range }
   }
   var result = Enums.made(&c, kept, own)
   result.is_shown_tag = true
@@ -237,7 +237,7 @@ positional fn gather(
       if not c.goes_on() { return }
       let value = Lanes.opened(&c, found)
       if value.kind != stored.kind { let _ = TellEffects.read(&c, node, .changes) return }
-      c.parts.count = min(first, c.parts.count)
+      c.parts.truncate(first)
       c.kept.push(&c.parts, value)
     }
     if not c.goes_on() { return }
@@ -290,7 +290,7 @@ positional fn read_number(c: &Checking.Checking, sample: Checking.Sample, node: 
     let step = c.draft.vector_after(c.draft.here(), type, bits[0..stored.lanes], c.labels.c)
     return Lanes.closed(&c, c.value(c.draft.code.result(step), c.plain_of(type), step))
   }
-  let own = c.tables.get(wrap(sample.table - 1)) else { c.no_room() return Checking.Found() }
+  let own = c.tables.get(sample.table - 1) else { c.no_room() return Checking.Found() }
   let width = Records.widths(&c, Records.leaves(&c, own.of))
   if length(own.values) != u64(own.count) * width or u64(sample.offset) + stored.lanes > width {
     c.stop(.snapshot_type, node)
@@ -318,7 +318,7 @@ export positional fn element(
   when: Checking.Moment,
   node: u32,
 ) -> Checking.Found {
-  let own = c.tables.get(wrap(table - 1)) else { c.no_room() return Checking.Found() }
+  let own = c.tables.get(table - 1) else { c.no_room() return Checking.Found() }
   if own.count == 0 or own.count > most { let _ = TellEffects.read(&c, node, .table) return Checking.Found() }
   if when == .direct {
     let leaves = Records.leaves(&c, own.of)
@@ -425,7 +425,7 @@ positional fn clock(c: &Checking.Checking) -> Checking.Field {
 
 /// Look at both stages before emitting a read. A field used only in the fragment may precede a vertex field.
 export positional fn prepare(c: &Checking.Checking, pass: u32) {
-  let drawing = &c.graphics.items[pass] else { c.no_room() return }
+  let drawing = &c.graphics.used()[pass] else { c.no_room() return }
   if drawing.prepared { return }
   drawing.prepared = true
   let all = stack(Lists.List(Checking.Field))
@@ -468,7 +468,7 @@ positional fn pack(c: &Checking.Checking, drawing: &Checking.Graphics) -> bool {
 export positional fn repack(c: &Checking.Checking) -> bool {
   var changed = false
   for k in 0..c.graphics.count {
-    let drawing = &c.graphics.items[k] else { break }
+    let drawing = &c.graphics.used()[k] else { break }
     if all(for one in drawing.fields { one.read }) { continue }
     drawing.repacked = true
     if not pack(&c, &drawing) { drawing.push = 0 }
@@ -634,7 +634,7 @@ export positional fn indexed(
 
 positional fn used(c: &Checking.Checking, one: Checking.Sample, node: u32) {
   let own = c.functions.get(c.function) else { c.no_room() return }
-  let drawing = &c.graphics.items[own.of_pass] else { c.no_room() return }
+  let drawing = &c.graphics.used()[own.of_pass] else { c.no_room() return }
   let field = &drawing.fields[one.field] else { c.no_room() return }
   if drawing.repacked and not field.read { c.stop(.snapshot_layout, node) return }
   field.read = true
@@ -680,7 +680,7 @@ export positional fn variant(c: &Checking.Checking, base: Checking.Found, node: 
   one.type = c.plain(.u8)
   var value = Sampling.read(&c, one, .u32, node)
   value.range = Enums.numbers(&c, own.type)
-  if let known = &c.draft.about.items[value.value] { known.range = value.range }
+  if let known = &c.draft.about.used()[value.value] { known.range = value.range }
   return value
 }
 

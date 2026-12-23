@@ -123,7 +123,7 @@ export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32
   if one.gives != .value or c.draft.code.type(one.value).lanes <= 1 { return one }
   let known = numbers(&c, one)
   if nth < known.count {
-    let bits = c.draft.code.numbers.get(wrap(known.at + nth)) else 0
+    let bits = c.draft.code.numbers.get(known.at + nth) else 0
     return c.number(one.kind, Evaluator.number(one.kind, bits), c.draft.here())
   }
   let step = Pir.Step(op = .extract, number = nth)
@@ -225,7 +225,7 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
     if one.gives == .number and lanes < most { bits[lanes] = Bounds.bits(kind, one.range.low) }
     for nth in 0..known.count {
       if lanes + nth >= most { break }
-      bits[lanes + nth] = c.draft.code.numbers.get(wrap(known.at + nth)) else 0
+      bits[lanes + nth] = c.draft.code.numbers.get(known.at + nth) else 0
     }
     is_known = is_known and (one.gives == .number or known.count > 0)
     is_always = is_always and one.ease == .always
@@ -253,7 +253,7 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
     let was = opened(&c, c.given.get(k) else Checking.Found())
     let held = Operators.held(&c, was)
     if was.is_formula or was.gives == .number { fresh = fresh | (1u32 << min(sat(k - first), 31)) }
-    if let one = &c.given.items[k] { one = held }
+    if let one = &c.given.used()[k] { one = held }
   }
   let from = c.args.count
   for k in first..max(first, c.given.count) {
@@ -269,13 +269,13 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
   }
   let reads = Checking.args_of(&c, from, c.args.count)
   let value = c.draft.put(Pir.Step(op = .vector), reads, type, range, c.labels.t)
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
   var own = c.value(value, 0, c.draft.code.maker(value))
   own.ease = if is_always then .always else .asked
   own.is_formula = is_formula
   own.plan = plan
   // Which lanes were only made for this, if it has none that is a vector.
-  if let known = &c.draft.about.items[value] { if lanes == c.given.count - first { known.fresh = fresh } }
+  if let known = &c.draft.about.used()[value] { if lanes == c.given.count - first { known.fresh = fresh } }
   return closed(&c, own)
 }
 
@@ -323,7 +323,7 @@ export positional fn filled(c: &Checking.Checking, one: Checking.Found, count: u
   let first = c.given.count
   for _ in 0..count { c.kept.push(&c.given, one) }
   let made = gathered(&c, one.kind, first)
-  c.given.count = min(c.given.count, first)
+  c.given.truncate(first)
   return made
 }
 

@@ -96,7 +96,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 positional fn plans_of(m: &Shell.Shell, folder: [u8]) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   m.list(m.joined(folder, "/w"), false, &all)
-  if let own = &all.items[0..all.count] { m.sort_paths(&own) }
+  if let own = &all.used() { m.sort_paths(&own) }
   return all.used()
 }
 

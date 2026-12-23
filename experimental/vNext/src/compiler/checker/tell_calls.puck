@@ -372,9 +372,9 @@ export positional fn names(
   let b = &c.told.book
   var unsure = false
   for k in led..params.count {
-    let p = c.params.get(wrap(params.at + k)) else { break }
+    let p = c.params.get(params.at + k) else { break }
     for j in led..k {
-      let earlier = c.params.get(wrap(params.at + j)) else { break }
+      let earlier = c.params.get(params.at + j) else { break }
       if earlier.type.type == p.type.type { unsure = true }
     }
   }
@@ -388,7 +388,7 @@ export positional fn names(
     "",
   )
   for k in led..params.count {
-    let p = c.params.get(wrap(params.at + k)) else { break }
+    let p = c.params.get(params.at + k) else { break }
     let arg = c.part(all, sat(k - led))
     if arg == Pir.nowhere or c.tree.own_token(arg) != none { continue }
     let from = c.start(arg)
@@ -457,7 +457,7 @@ export positional fn arguments(
   if need > c.count(all) {
     for nth in led..params.count {
       if Orders.arg_for(&c, params, led, all, nth) != Pir.nowhere { continue }
-      let param = c.params.get(sat(params.at + nth)) else { break }
+      let param = c.params.get(params.at + nth) else { break }
       let key = c.names.text(param.name)
       b.tell(.T018, at.start, at.end, "This call needs an argument for `{a}`", key, "")
       let end = sat(at.end - 1)

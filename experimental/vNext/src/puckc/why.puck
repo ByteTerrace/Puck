@@ -104,7 +104,7 @@ positional fn compile(m: &Shell.Shell, path: [u8], out: [u8], p: &Program) -> bo
 positional fn families(m: &Shell.Shell, s: &Sessions.Session) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = one.name)) } }
-  if let own = &all.items[0..all.count] { m.sort_paths(&own) }
+  if let own = &all.used() { m.sort_paths(&own) }
   return all.used()
 }
 
@@ -317,7 +317,7 @@ positional fn answer(
   let when = number(&m, tick)
   let start = number(&m, h.start)
   let one = &of.member
-  let area = &h.map.areas.items[of.area] else { return false }
+  let area = &h.map.areas.used()[of.area] else { return false }
   if one.is_there and one.place != Located.counted and not Located.is_present(&area, &one, h.memory) {
     let given = Located.given(&area, &one, h.memory)
     let generation = if one.generation != 0 then one.generation else given

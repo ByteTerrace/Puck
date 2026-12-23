@@ -48,7 +48,7 @@ export positional fn counts(c: &Checking.Checking, node: u32, local: u32) -> boo
 
 /// Has the variable [local] stand for [now], since something was drawn where steps are put.
 export positional fn note(c: &Checking.Checking, local: u32, now: u32) {
-  let own = &c.locals.items[local] else { return }
+  let own = &c.locals.used()[local] else { return }
   let step = c.draft.code.steps.count
   c.kept.push(
     &c.drew,
@@ -58,7 +58,7 @@ export positional fn note(c: &Checking.Checking, local: u32, now: u32) {
 }
 
 positional fn set(c: &Checking.Checking, local: u32, value: u32) {
-  if let own = &c.locals.items[local] { own.value = value }
+  if let own = &c.locals.used()[local] { own.value = value }
 }
 
 /// Whether something is drawn in [region].
@@ -92,7 +92,7 @@ export positional fn shut(c: &Checking.Checking, was: u32) -> u32 {
 export positional fn cut(c: &Checking.Checking, after: u32) {
   c.draft.cut(after)
   while c.drew.count > 0 bound nowhere {
-    let one = c.drew.get(wrap(c.drew.count - 1)) else { return }
+    let one = c.drew.get(c.drew.count - 1) else { return }
     if one.step <= after { return }
     set(&c, one.local, one.before)
     c.drew.count = sat(c.drew.count - 1)
@@ -123,7 +123,7 @@ export positional fn join(c: &Checking.Checking, at: u32) {
       let _ = c.draft.open()
       no = c.draft.shut(c.draft.code.place(at).region)
       c.draft.owned(no, at)
-      if let step = &c.draft.code.steps.items[at] { step.other = no }
+      if let step = &c.draft.code.steps.used()[at] { step.other = no }
       c.draft.end(no, Pir.Step(op = .yield), c.draft.code.no_values())
     }
     gives(&c, yes, end_of(&c, yes, local, before))
@@ -134,7 +134,7 @@ export positional fn join(c: &Checking.Checking, at: u32) {
     let now = c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), label)
     c.kept.push(&c.args, now)
     c.draft.code.set_gives(at, Checking.args_of(&c, from, c.args.count))
-    c.args.count = min(c.args.count, from)
+    c.args.truncate(from)
     set(&c, local, before)
     note(&c, local, now)
   }
@@ -166,7 +166,7 @@ export positional fn follow(c: &Checking.Checking, region: u32, from: u32) {
     let last = end_of(&c, region, local, first)
     let now = c.args.get(at) else nowhere
     for k in 0..c.drew.count {
-      let one = &c.drew.items[k] else { break }
+      let one = &c.drew.used()[k] else { break }
       if one.region != region and one.before == last { one.before = now }
     }
     set(&c, local, first)
@@ -182,7 +182,7 @@ positional fn gives(c: &Checking.Checking, region: u32, value: u32) {
   c.kept.push_all(&c.args, c.draft.code.reads(last))
   c.kept.push(&c.args, value)
   c.draft.code.set_reads(last, Checking.args_of(&c, from, c.args.count))
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
 }
 
 /// Has each count that something behind the checks from [from] on changes, which [Elses.back] left, stand for a value
@@ -206,17 +206,17 @@ export positional fn promise(c: &Checking.Checking, from: u32) -> Pir.Span {
 
 export positional fn settle(c: &Checking.Checking, promised: Pir.Span) {
   for k in 0..promised.count {
-    let one = c.turning.get(wrap(promised.at + k)) else { break }
+    let one = c.turning.get(promised.at + k) else { break }
     c.draft.code.replace(one.param, (c.locals.get(one.local) else Checking.Local()).value)
   }
-  c.turning.count = min(c.turning.count, promised.at)
+  c.turning.truncate(promised.at)
 }
 
 /// [merged], the last of [Checking.Checking.merged], with the counts that something in [region] changes.
 export positional fn merged_with(c: &Checking.Checking, merged: Pir.Span, region: u32) -> Pir.Span {
   var all = merged
   for local in c.counts.at..sat(c.counts.at + c.counts.count) {
-    let is_in = any(for k in 0..all.count { (c.merged.get(wrap(all.at + k)) else nowhere) == local })
+    let is_in = any(for k in 0..all.count { (c.merged.get(all.at + k) else nowhere) == local })
     if is_in or start_of(&c, region, local) == nowhere { continue }
     c.kept.push(&c.merged, local)
     all.count = sat(all.count + 1)
@@ -247,7 +247,7 @@ export enum Part { first param now }
 /// Puts one value of each of the counts [all] behind [Checking.Checking.args].
 export positional fn put(c: &Checking.Checking, all: Pir.Span, part: Part) {
   for k in 0..all.count {
-    let one = c.turning.get(wrap(all.at + k)) else { return }
+    let one = c.turning.get(all.at + k) else { return }
     let now = (c.locals.get(one.local) else Checking.Local()).value
     c.kept.push(&c.args, if part == .first then one.first else if part == .param then one.param else now)
   }
@@ -256,11 +256,11 @@ export positional fn put(c: &Checking.Checking, all: Pir.Span, part: Part) {
 /// Ends the loop with the counts [all]: they stand for new values, which are put behind [Checking.Checking.args].
 export positional fn leave(c: &Checking.Checking, all: Pir.Span) {
   for k in 0..all.count {
-    let one = c.turning.get(wrap(all.at + k)) else { return }
+    let one = c.turning.get(all.at + k) else { return }
     let label = (c.locals.get(one.local) else Checking.Local()).label
     let value = c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), label)
     c.kept.push(&c.args, value)
     note(&c, one.local, value)
   }
-  c.turning.count = min(c.turning.count, all.at)
+  c.turning.truncate(all.at)
 }

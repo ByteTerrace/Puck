@@ -154,7 +154,7 @@ export positional fn look(c: &Checking.Checking) {
 }
 
 positional fn looked(c: &Checking.Checking, at: u32) {
-  let own = &c.scripts.items[at] else { return }
+  let own = &c.scripts.used()[at] else { return }
   let what = c.meaning(own.of)
   if what.means == .later { c.stop(what.why, own.node) }
   let of = c.structs.get(what.at) else Checking.Struct()

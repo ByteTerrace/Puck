@@ -325,7 +325,7 @@ positional fn next(count: u32, span: Pir.Span) -> u32 { return sat(count - span.
 
 // Row [number] of the function whose rows [span] has, or [empty] where it is yet to be read.
 positional fn row(of: &Lists.List(T), span: Pir.Span, number: u32, empty: T) -> T where T in any {
-  return of.get(wrap(span.at + number)) else empty
+  return of.get(span.at + number) else empty
 }
 
 positional fn value_at(s: &Scribe, number: u32) -> Pir.Value {
@@ -400,12 +400,12 @@ positional fn shape(s: &Scribe, number: u32) -> u32 depth 64 bound 1048576 {
     made.type = s.type(made.type)
   }
   if s.is_writing { return number }
-  let parts = s.waiting.items[first..s.waiting.count] else { return 0 }
+  let parts = s.waiting.used()[first..s.waiting.count] else { return 0 }
   let kept = s.module.shape(like = made, parts = parts, from = &s.from) else {
     s.miss(.room)
     return 0
   }
-  s.waiting.count = first
+  s.waiting.truncate(first)
   return kept
 }
 
@@ -441,7 +441,7 @@ positional fn holds(s: &Scribe, bytes: u32) -> u32 {
 positional fn name_of(s: &Scribe, number: u32) -> [u8] {
   let span = s.value_at(number).name
   let own = Pir.Span(at = wrap(s.function.names.at + span.at), count = span.count)
-  return Pir.rows(of = s.module.names.items, span = own) else ""
+  return Pir.rows(of = s.module.names.used(), span = own) else ""
 }
 
 // Whether [number] is a value of this function, and has the name [name].
@@ -526,8 +526,7 @@ positional fn define(s: &Scribe, number: u32, step: u32, region: u32) {
 positional fn set_type(s: &Scribe, number: u32, type: Pir.Type) {
   var value = s.value_at(number)
   value.type = type
-  let at = wrap(s.function.values.at + number)
-  if not s.module.values.set(index = at, item = value) { s.miss(.results) }
+  if not s.module.values.set(index = s.function.values.at + number, item = value) { s.miss(.results) }
 }
 
 // Goes over the type of value [number].
@@ -980,7 +979,7 @@ positional fn push_block(s: &Scribe, at: u32) {
   push.members = s.begun(push.members, s.module.members.count, Pir.Span())
   for k in 0..greatest(u32) {
     if s.has("}\n", k == push.members.count) or s.fault.wanted != .nothing { break }
-    var member = s.module.members.get(wrap(push.members.at + k)) else Pir.Member()
+    var member = s.module.members.get(push.members.at + k) else Pir.Member()
     s.put("  ")
     member.offset = s.number(member.offset)
     s.says(" ")

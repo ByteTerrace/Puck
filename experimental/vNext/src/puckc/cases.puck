@@ -172,7 +172,7 @@ export positional fn differences(m: &Shell.Shell, s: &Sessions.Session, to: &Lis
       let wanted = open.get(n) else { break }
       if wanted.met or wanted.source != one.source or wanted.line != line or wanted.code != code { continue }
       is_met = true
-      if let own = &open.items[n] { own.met = true }
+      if let own = &open.used()[n] { own.met = true }
       let trust = Messages.trust(&m, &s, k)
       if wanted.trust != "" and wanted.trust != trust {
         put_place(&m, &to, from.path, line)

@@ -321,7 +321,7 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
 positional fn genesis(h: &History, tick: u64) -> bool {
   let blocks = h.plan.blocks
   for k in 0..h.map.areas.count {
-    let area = &h.map.areas.items[k] else { break }
+    let area = &h.map.areas.used()[k] else { break }
     let b = blocks[k] else { break }
     let place = &h.memory[area.at..u64(area.at) + area.bytes] else { return false }
     if not area.layout.defaults(place) { return h.refuse(["the defaults of `", b.key, "` do not fit its layout"]) }
@@ -427,7 +427,7 @@ positional fn take_record(h: &History, r: &Reader.Cursor, to: &Record) -> bool {
 /// How many ticks the recording has, and whether the last of them failed.
 export positional fn taped(h: &History) -> u64 { return h.records.count }
 export positional fn ends_failed(h: &History) -> bool {
-  return (h.records.get(sat(h.records.count - 1)) else Record(tick = 0, is_failed = false, lists = "")).is_failed
+  return (h.records.get(h.records.count - 1) else Record(tick = 0, is_failed = false, lists = "")).is_failed
 }
 
 /// Begins with the state [arena] after [tick]. With a [program] that is of the plan before, which it brings here.
@@ -459,13 +459,13 @@ export positional fn restore(h: &History, arena: [u8], tick: u64, program: [u8])
     act != .call
   })
   if not fits { return h.refuse(["The save does not come to this plan here."]) }
-  for k in 0..h.seated.count { if let one = &h.seated.items[k] { one.is_new = is_new[one.block] else false } }
+  for k in 0..h.seated.count { if let one = &h.seated.used()[k] { one.is_new = is_new[one.block] else false } }
   return h.is_state()
 }
 
 positional fn is_state(h: &History) -> bool {
   for k in 0..h.map.areas.count {
-    let area = &h.map.areas.items[k] else { break }
+    let area = &h.map.areas.used()[k] else { break }
     let place = h.memory[area.at..u64(area.at) + area.bytes] else { return false }
     if not area.layout.holds(place) {
       return h.refuse(["The saved state of `", area.key, "` does not fit its layout."])
@@ -853,7 +853,7 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
 
 // Keeps the state as it is.
 positional fn keep_point(h: &History) {
-  let last = h.points.get(sat(h.points.count - 1)) else Point(tick = 0, bytes = "", times = [])
+  let last = h.points.get(h.points.count - 1) else Point(tick = 0, bytes = "", times = [])
   if h.points.count > 0 and last.tick >= h.now { return }
   let bytes: &[u8] = h.room.zeros(h.arena)
   let times: &[u64] = h.room.zeros(h.arena)
@@ -913,7 +913,7 @@ positional fn trace(h: &History, s: &Slices.Slice, tick: u64, removed: &Located.
 
 /// The tick at which the member of [of] went away for good, or 0 if it was gone already.
 export positional fn removal(h: &History, of: &Located.Location) -> u64 {
-  let area = &h.map.areas.items[of.area] else { return 0 }
+  let area = &h.map.areas.used()[of.area] else { return 0 }
   let m = &of.member
   var k = h.points.count
   while k > 0 bound nowhere {
@@ -945,7 +945,7 @@ export positional fn fails_at(h: &History, tick: u64) -> Went {
 /// The text of the fault that ends the tick that comes next, or nothing. Goes back to the tick before it.
 export positional fn cause_of_next(h: &History) -> [u8] {
   h.keep_point()
-  let was = h.points.get(sat(h.points.count - 1)) else { return "" }
+  let was = h.points.get(h.points.count - 1) else { return "" }
   let went = h.advance(&h.slice)
   let text = Lines.joined(&h.room, [h.fault, " "])
   h.go_back(was)
@@ -994,7 +994,7 @@ positional fn find_edit(
     } else {
       for one in wanted.used() { if one.tick == last { h.room.push(&open, s.writes[one.at] else 0) } }
     }
-    for k in 0..wanted.count { if let one = &wanted.items[k] { if one.tick == last { one.tick = 0 } } }
+    for k in 0..wanted.count { if let one = &wanted.used()[k] { if one.tick == last { one.tick = 0 } } }
     let met: &[bool] = h.room.zeros(s.causes.count)
     while open.count > 0 bound nowhere {
       let k = open.pop() else { break }

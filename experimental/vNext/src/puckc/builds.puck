@@ -164,7 +164,7 @@ positional fn is_named(names: [[u8]], one: [u8]) -> bool { return any(for x in n
 /// [Build.made]. Returns `none` and tells why in [Build.told] where there is no code.
 export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> u32? {
   for k in 0..b.made.count {
-    let one = &b.made.items[k] else { break }
+    let one = &b.made.used()[k] else { break }
     if one.part == at and one.given == given { return k }
   }
   let part = s.parts.get(at) else { return none }
@@ -280,7 +280,7 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
   b.put_lent(&s, &own, &lent)
   var next: u32 = 0
   while next < lent.count bound nowhere {
-    let k = lent.items[next] else { break }
+    let k = lent.used()[next] else { break }
     next += 1
     b.put_lent(&s, &Sessions.checked_at(code_of(&s, k))[0].checking.module, &lent)
   }
@@ -483,7 +483,7 @@ positional fn shader(
 // ---- A world
 
 positional fn part_of(b: &Build, made: u32) -> u32 {
-  let one = &b.made.items[made] else { return nowhere }
+  let one = &b.made.used()[made] else { return nowhere }
   return one.part
 }
 

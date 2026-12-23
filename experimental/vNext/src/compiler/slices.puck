@@ -232,7 +232,7 @@ positional fn cause(s: &Slice, at: u32) -> Cause {
 }
 
 /// The causes behind [span].
-export positional fn linked(s: &Slice, span: Pir.Span) -> [u32] { return Pir.each(s.links.items, span) }
+export positional fn linked(s: &Slice, span: Pir.Span) -> [u32] { return Pir.each(s.links.used(), span) }
 
 /// The series numbered [at].
 export positional fn series_at(s: &Slice, at: u32) -> Series {
@@ -245,7 +245,7 @@ positional fn link(s: &Slice, all: [u32]) -> Pir.Span {
   let at = s.links.count
   for one in all {
     if one == 0 { continue }
-    let there = s.links.items[at..s.links.count] else []
+    let there = s.links.used()[at..s.links.count] else []
     if any(for x in there { x == one }) { continue }
     s.room.push(&s.links, one)
   }
@@ -303,7 +303,7 @@ positional fn guarded(s: &Slice, value: u32, condition: u32) -> u32 depth 8 boun
     for k in 0..count { all[k] = s.links.get(wrap(of.parts.at + k)) else 0 }
     for k in 0..count { all[k] = s.guarded(all[k], condition) }
     let made = s.vector(all[0..count])
-    if made != condition { if let one = &s.causes.items[made] { one.passed = value } }
+    if made != condition { if let one = &s.causes.used()[made] { one.passed = value } }
     return made
   }
   let made = stack(Cause)
@@ -392,12 +392,12 @@ positional fn mark_of(s: &Slice, c: &Code, step: Pir.Step) -> Mark {
 }
 
 positional fn top(s: &Slice) -> &[Frame] {
-  return s.frames.items[sat(s.frames.count - 1)..s.frames.count] else s.frames.items[0..0]
+  return s.frames.used()[sat(s.frames.count - 1)..s.frames.count] else s.frames.used()[0..0]
 }
 
 positional fn frame(s: &Slice) -> Frame {
   let none_there = stack(Frame)
-  return s.frames.get(sat(s.frames.count - 1)) else none_there
+  return s.frames.get(s.frames.count - 1) else none_there
 }
 
 positional fn way(s: &Slice, c: &Code, function: u32) -> Way {
@@ -523,7 +523,7 @@ positional fn value_type(c: &Code, value: u32) -> Pir.Type { return (c.run.body.
 
 positional fn lane_at(c: &Code, value: u32, lane: u32) -> u128 {
   let at = u64(c.run.now.low) + (c.run.places[value] else 0) + lane
-  return c.run.lanes.items[at] else 0
+  return c.run.lanes.used()[at] else 0
 }
 
 positional fn label(c: &Code, value: u32) -> [u8] {
@@ -563,7 +563,7 @@ positional fn shown_value(s: &Slice, c: &Code, value: u32) -> [u8] {
 positional fn cause_of(s: &Slice, value: u32) -> u32 { return s.values.get(wrap(s.frame().low + value)) else 0 }
 
 positional fn set(s: &Slice, value: u32, to: u32) {
-  s.values.items[wrap(s.frame().low + value)] = to else { return }
+  s.values.used()[wrap(s.frame().low + value)] = to else { return }
 }
 
 positional fn text_of(s: &Slice, value: u32) -> [u8] {
@@ -571,13 +571,13 @@ positional fn text_of(s: &Slice, value: u32) -> [u8] {
 }
 
 positional fn say_of(s: &Slice, value: u32, text: [u8]) {
-  let one = &s.said.items[wrap(s.frame().low + value)] else { return }
+  let one = &s.said.used()[wrap(s.frame().low + value)] else { return }
   one.text = text
 }
 
 // The loop that runs innermost in the current call, or 0.
 positional fn inner(s: &Slice) -> u32 {
-  let at = s.loops.get(sat(s.loops.count - 1)) else 0
+  let at = s.loops.get(s.loops.count - 1) else 0
   if at == 0 or (s.turns.get(at) else s.turn_none()).frame != s.frame().id { return 0 }
   return at
 }
@@ -611,7 +611,7 @@ positional fn turn(s: &Slice) -> [u8] {
 positional fn is_counter(s: &Slice, start: u32) -> bool {
   let now = s.frame()
   if now.script == nowhere { return false }
-  let area = &s.map.areas.items[s.area] else { return false }
+  let area = &s.map.areas.used()[s.area] else { return false }
   let script = area.scripts[now.script] else { return false }
   return any(for x in script.counters { x == start })
 }
@@ -646,8 +646,8 @@ positional fn write_place(s: &Slice, place: u32, at: u32, turns: u32, before: u3
     let is_over = one.last != turns and (turns == 0 or s.shared(one.last, turns) == turns)
     if is_over {
       if last == 0 {
-        s.places.items[place] = one.next else { break }
-      } else if let ahead = &s.series.items[last] {
+        s.places.used()[place] = one.next else { break }
+      } else if let ahead = &s.series.used()[last] {
         ahead.next = one.next
       }
     } else {
@@ -661,13 +661,13 @@ positional fn write_place(s: &Slice, place: u32, at: u32, turns: u32, before: u3
     let made = Series(by = by, count = 0, before = before, within = turns, last = turns, next = 0, counted = 0)
     found = s.room.put(&s.series, made)
     if last == 0 {
-      s.places.items[place] = found else { return Grouped(series = 0, ordinal = 0) }
-    } else if let ahead = &s.series.items[last] {
+      s.places.used()[place] = found else { return Grouped(series = 0, ordinal = 0) }
+    } else if let ahead = &s.series.used()[last] {
       ahead.next = found
     }
   }
   let within = s.shared(s.series_at(found).within, turns)
-  let one = &s.series.items[found] else { return Grouped(series = 0, ordinal = 0) }
+  let one = &s.series.used()[found] else { return Grouped(series = 0, ordinal = 0) }
   one.within = within
   one.last = turns
   one.count = wrap(one.count + 1)
@@ -721,7 +721,7 @@ positional fn set_writer(s: &Slice, at: u64, bytes: u32, to: u32) {
   if at >= buffers_end { return }
   let from: u32 = clamp(sat(at - buffers_at))
   while s.stacked.count < sat(from + bytes) and to != 0 and not s.room.full bound nowhere { s.room.push(&s.stacked, 0) }
-  for k in 0..bytes { s.stacked.items[wrap(from + k)] = to else { break } }
+  for k in 0..bytes { s.stacked.used()[wrap(from + k)] = to else { break } }
 }
 
 /// Has [bytes] bytes from the byte [at] of the memory on come from [cause].
@@ -773,7 +773,7 @@ positional fn load_one(s: &Slice, c: &Code, kind: Kinds.Kind, at: u64, bits: u12
       made.past = name.past
       // The words of a number that a line reads have one cause.
       for back in 1..9 {
-        let one = &s.causes.items[wrap(s.causes.count - back)] else { break }
+        let one = &s.causes.used()[wrap(s.causes.count - back)] else { break }
         if one.is_read
             and one.kind == made.kind
             and wrap(one.read - one.past) == start
@@ -807,7 +807,7 @@ export positional fn text(s: &Slice, at: u32) -> [u8] {
       else shown(&r, Pir.single(kind = one.kind), [wrap(u128(one.bits))])
   let made = if name.kept then Lines.joined(&r, [name.text, " position and locals", when])
       else Lines.joined(&r, [name.text, " was ", value, when])
-  if let there = &s.causes.items[at] {
+  if let there = &s.causes.used()[at] {
     there.text = made
     there.is_read = false
   }
@@ -847,7 +847,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let now = Lines.joined(&r, [", tick ", Lines.number(&r, s.tick), turn, ")"])
   let place = s.placed[offset] else 0
   if place == 0 { s.placed[offset] = s.room.put(&s.places, 0) else { return } }
-  let group = s.write_place(s.placed[offset] else 0, at, s.loops.get(sat(s.loops.count - 1)) else 0, s.writer(address))
+  let group = s.write_place(s.placed[offset] else 0, at, s.loops.get(s.loops.count - 1) else 0, s.writer(address))
   if group.series != 0 { s.count_condition(&c, group.series, to) }
   let start = wrap(offset - name.past)
   let first = c.lane_at(from, 0)
@@ -856,7 +856,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     var k = s.wides.count
     while k > 0 bound nowhere {
       k -= 1
-      let one = &s.wides.items[k] else { break }
+      let one = &s.wides.used()[k] else { break }
       if one.at != start { continue }
       if not is_same(one.site, own) or one.turn != turn or one.words & bit != 0 { break }
       one.words = one.words | bit
@@ -869,7 +869,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
       for j in 0..had { more[j] = s.links.get(wrap(before.at + j)) else 0 }
       more[had] = stored
       let parents = s.link(more[0..had + 1])
-      if let made = &s.causes.items[which] {
+      if let made = &s.causes.used()[which] {
         made.parents = parents
         made.text = wide_text(&r, where_, name.text, name.wide, number, was, now)
       }
@@ -911,7 +911,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let m = &s.removed
   if m.is_there and offset == Located.word_of(&m) {
     let bit = Located.bit_of(&m)
-    let area = &s.map.areas.items[s.removed_in] else { return }
+    let area = &s.map.areas.used()[s.removed_in] else { return }
     if wrap(u64(was[0])) & bit != 0
         and wrap(u64(first)) & bit == 0
         and Located.given(&area, &m, c.run.memory) == m.generation {
@@ -962,13 +962,13 @@ positional fn count_condition(s: &Slice, c: &Code, series: u32, address: u32) {
       and s.turns_at(one.within).frame == s.frame().id {
     counted = s.count_of(one.within, test)
   }
-  if let made = &s.series.items[series] { made.counted = counted }
+  if let made = &s.series.used()[series] { made.counted = counted }
 }
 
 positional fn count_of(s: &Slice, turns: u32, test: u64) -> u32 {
   var at = s.turns_at(turns).counts
   while at != 0 bound nowhere {
-    let one = &s.counts.items[at] else { break }
+    let one = &s.counts.used()[at] else { break }
     if one.test == test { return at }
     at = one.next
   }
@@ -1136,7 +1136,7 @@ positional fn hand(s: &Slice, one: u32) { s.room.push(&s.given, one) }
 
 positional fn note_test(s: &Slice, at: u32, cause: u32) {
   for k in 0..s.tests.count {
-    let one = &s.tests.items[k] else { break }
+    let one = &s.tests.used()[k] else { break }
     if one.at == at {
       one.cause = cause
       return
@@ -1171,7 +1171,7 @@ positional fn before(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     s.room.push(&s.scopes, Scope(frame = s.frame().id, guard = s.guard, at = at))
     Edited.empty(&s.given, true)
     for v in Pir.reads(of = &c.run.body, step = step) { s.hand(s.cause_of(v)) }
-    let around = s.loops.get(sat(s.loops.count - 1)) else 0
+    let around = s.loops.get(s.loops.count - 1) else 0
     let made = stack(Turns)
     made.by = s.key(at)
     made.frame = s.frame().id
@@ -1184,7 +1184,7 @@ positional fn before(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     return
   }
   if op == .next {
-    let now = s.loops.get(sat(s.loops.count - 1)) else 0
+    let now = s.loops.get(s.loops.count - 1) else 0
     let was = s.turns_at(now).carried
     Edited.empty(&s.given, true)
     let reads = Pir.reads(of = &c.run.body, step = step)
@@ -1195,7 +1195,7 @@ positional fn before(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
       s.hand(if one != 0 and s.bare(one) == s.bare(before) then before else one)
     }
     let carried = s.room.put_all(&s.links, s.given.used())
-    if let turns = &s.turns.items[now] {
+    if let turns = &s.turns.used()[now] {
       turns.turn = wrap(turns.turn + 1)
       turns.counter = ""
       turns.carried = carried
@@ -1238,7 +1238,7 @@ positional fn choose(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   if now.script != nowhere and (name[0..6] else "") == "'until" { s.note_test(now.script_at, made) }
   let test = s.key(at)
   var turns = s.inner()
-  if let one = &s.causes.items[made] {
+  if let one = &s.causes.used()[made] {
     one.held = if is_held then 2 else 1
     if turns != 0 { one.test = test }
   }
@@ -1248,9 +1248,9 @@ positional fn choose(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     var there = s.count_of(turns, test)
     if there == 0 {
       there = s.room.put(&s.counts, Count(turns = turns, test = test, next = loop_.counts, yes = 0, no = 0))
-      if let own = &s.turns.items[turns] { own.counts = there }
+      if let own = &s.turns.used()[turns] { own.counts = there }
     }
-    if let one = &s.counts.items[there] {
+    if let one = &s.counts.used()[there] {
       if is_held { one.yes = wrap(one.yes + 1) } else { one.no = wrap(one.no + 1) }
     }
     turns = loop_.around
@@ -1259,7 +1259,7 @@ positional fn choose(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
 
 // Ends the innermost branch, loop or call, and gives its results what [Slice.given] has.
 positional fn leave_scope(s: &Slice) -> Scope {
-  let last = s.scopes.get(sat(s.scopes.count - 1)) else Scope(frame = 0, guard = 0, at = 0)
+  let last = s.scopes.get(s.scopes.count - 1) else Scope(frame = 0, guard = 0, at = 0)
   s.scopes.count = sat(s.scopes.count - 1)
   s.guard = last.guard
   return last
@@ -1289,7 +1289,7 @@ positional fn after(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     return
   }
   if op == .next or op == .yield {
-    let scope = s.scopes.get(sat(s.scopes.count - 1)) else Scope(frame = 0, guard = 0, at = 0)
+    let scope = s.scopes.get(s.scopes.count - 1) else Scope(frame = 0, guard = 0, at = 0)
     let own = c.run.body.steps[scope.at] else { return }
     if op == .next and c.run.now.at != Pir.after(of = &c.run.body, at = scope.at) {
       let region = params_of(&c, own.region)
@@ -1400,8 +1400,8 @@ positional fn select(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let from = read_at(&c, step, 1)
   if (name[0..5] else "") == "'for'" {
     let text = Lines.joined(&s.room, [word(name, 2), " = ", s.shown_value(&c, to)])
-    let now = s.loops.get(sat(s.loops.count - 1)) else nowhere
-    if let turns = &s.turns.items[now] { turns.counter = text }
+    let now = s.loops.get(s.loops.count - 1) else nowhere
+    if let turns = &s.turns.used()[now] { turns.counter = text }
     s.set(to, s.cause_of(from))
     return
   }
@@ -1461,7 +1461,7 @@ positional fn called(s: &Slice, c: &Code, step: Pir.Step) {
   s.bind(params.at, params.count)
   let own = s.way(&c, c.run.now.function)
   if own.unit != c.part { return }
-  let area = &s.map.areas.items[s.area] else { return }
+  let area = &s.map.areas.used()[s.area] else { return }
   let scripts = area.scripts
   for k in 0..length(scripts) {
     if scripts[k].name != own.local { continue }
@@ -1475,7 +1475,7 @@ positional fn called(s: &Slice, c: &Code, step: Pir.Step) {
 
 // Begins what is known of a script, whose state lies at [at] of the arena.
 positional fn start_script(s: &Slice, c: &Code, script: u32, held: Located.Held, at: u32) {
-  let area = &s.map.areas.items[s.area] else { return }
+  let area = &s.map.areas.used()[s.area] else { return }
   let of = stack(Located.Script)
   of = area.scripts[script] else { return }
   let wait = Located.wait_of(&of, held.place_at, at, c.run.memory) else nowhere
@@ -1520,8 +1520,8 @@ positional fn start_script(s: &Slice, c: &Code, script: u32, held: Located.Held,
 // Ends the current call, and says in the one around it what came of it.
 positional fn returned(s: &Slice, c: &Code) {
   let ended = s.frame()
-  s.values.count = ended.low
-  s.said.count = ended.low
+  s.values.truncate(ended.low)
+  s.said.truncate(ended.low)
   s.frames.count = sat(s.frames.count - 1)
   let scope = s.leave_scope()
   let callee = s.way(&c, ended.function)

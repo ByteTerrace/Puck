@@ -146,7 +146,7 @@ positional fn spell(to: &Found, text: [u8], from: &Memory.Source) -> bool {
 // The spelling of the use [k].
 positional fn spelling(of: &Found, k: u32) -> [u8] {
   let use = of.uses.get(k) else { return "" }
-  let pool: [u8] = of.pool.items
+  let pool: [u8] = of.pool.used()
   return pool[use.text..wrap(use.text + use.length)] else ""
 }
 
@@ -166,7 +166,7 @@ positional fn add_number(to: &Found, value: u64, at: u32, start: u32, from: &Mem
   if first != next {
     let known = to.uses.get(first) else { return false }
     place = known.text
-    to.pool.count = start
+    to.pool.truncate(start)
   }
   let one = Use(thing = value, way = first, runs = uncounted, text = place, length = length(text), at = at)
   return Growable.push(to = &to.uses, item = one, from = &from)
@@ -260,13 +260,13 @@ export fn tally(uses: [Use], to: &Ranked, from: &Memory.Source) -> bool {
       let row = Row(thing = use.thing, sum = nothing, first = ways.count, ways = 0, shape = shape(value = use.thing))
       if not Growable.push(to = &rows, item = row, from = &from) { return false }
     }
-    let row = &rows.items[rows.count - 1] else { return false }
+    let row = &rows.used()[rows.count - 1] else { return false }
     if fresh or use.way != last.way {
       let way = Way(sum = nothing, text = use.text, length = use.length)
       if not Growable.push(to = &ways, item = way, from = &from) { return false }
       wrap(row.ways += 1)
     }
-    let way = &ways.items[ways.count - 1] else { return false }
+    let way = &ways.used()[ways.count - 1] else { return false }
     row.sum.add(use)
     way.sum.add(use)
     let kind = u8(row.shape)
@@ -306,7 +306,7 @@ example {
   most.sum.unknown == 5 and most.sum.runs == 0
   let three = ranked.ways[most.first..wrap(most.first + most.ways)] else { return false }
   for way in three {
-    let text = found.pool.items[way.text..wrap(way.text + way.length)] else { return false }
+    let text = found.pool.used()[way.text..wrap(way.text + way.length)] else { return false }
     text == "64" or text == "0x40" or text == "1 << 6"
     way.sum.count == (if text == "0x40" then 1 else 2)
   }

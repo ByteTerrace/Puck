@@ -98,7 +98,7 @@ export positional fn run(
   let order = in_order(&c, &m, rows)
   let is_long: &[bool] = c.room.zeros(m.functions.count)
   for k in order {
-    let f = m.functions.items[k] else { break }
+    let f = m.functions.used()[k] else { break }
     if not begin(&c, &to, &m, &l, &w, f) { return }
     let regions = weigh(&c, &w)
     let whole = regions[0] else 0
@@ -111,7 +111,7 @@ export positional fn run(
   for k in 0..count {
     let is_asked = is_long[k] else false
     if not is_asked { continue }
-    let f = m.functions.items[k] else { break }
+    let f = m.functions.used()[k] else { break }
     if not begin(&c, &to, &m, &l, &w, f) { return }
     let regions = weigh(&c, &w)
     var number: u32 = 0
@@ -161,7 +161,7 @@ positional fn in_order(c: &Edited.Code, m: &Pir.Module, rows: &[u32]) -> [u32] {
   for k in 0..m.functions.count {
     c.room.push(&open, k)
     while open.count != 0 bound nowhere {
-      let at = open.items[open.count - 1] else { break }
+      let at = open.used()[open.count - 1] else { break }
       let state = met[at] else { break }
       if state != 0 {
         let _ = open.pop()
@@ -170,8 +170,8 @@ positional fn in_order(c: &Edited.Code, m: &Pir.Module, rows: &[u32]) -> [u32] {
         continue
       }
       met[at] = 1 else { break }
-      let f = m.functions.items[at] else { break }
-      for step in Pir.each(m.steps.items, f.steps) {
+      let f = m.functions.used()[at] else { break }
+      for step in Pir.each(m.steps.used(), f.steps) {
         if step.op != .call { continue }
         let row = rows[step.symbol] else 0
         if row != 0 and (met[row - 1] else 2) == 0 { c.room.push(&open, row - 1) }
@@ -309,7 +309,7 @@ positional fn summarize(c: &Edited.Code, m: &Pir.Module, l: &Apart.Loop, f: Pir.
         if any(for v in c.reads(at) { is_handed(&c, &l, v) }) { made.keeps = true }
       }
       for k in 0..does.touches.count {
-        let one = Pir.each(l.touches.items, does.touches)[k] else { break }
+        let one = Pir.each(l.touches.used(), does.touches)[k] else { break }
         if not touch(&c, &l, &touches, c.read_at(at, one.param), one.writes, one.from, one.past) { made.strange = true }
       }
     } else if Apart.is_ordered(step.op) {
@@ -357,7 +357,7 @@ positional fn touch(
   let low = sat(all.low + from)
   let high = sat(all.high + past)
   for k in 0..to.count {
-    let one = &to.items[k] else { break }
+    let one = &to.used()[k] else { break }
     if one.param == param and one.writes == writes {
       one.from = min(one.from, low)
       one.past = max(one.past, high)
@@ -426,7 +426,7 @@ positional fn put_back(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, k: 
   if not Edited.write(&c, root, &to) { return }
   Edited.put_into(&to, &m, &c, &c.room)
   Pir.finish(of = &m, function = &rows)
-  let own = &m.functions.items[k] else { return }
+  let own = &m.functions.used()[k] else { return }
   own.steps = rows.steps
   own.values = rows.values
   own.regions = rows.regions
@@ -794,7 +794,7 @@ positional fn put_steps(
   act(&c, &w, Pir.Step(op = .loop, traits = .ends, number = x.most), starts.used(), gives.used(), root)
   let loop = c.ends(root).last
   let body = c.region(loop)
-  if let row = &c.steps.items[loop] { row.region = body }
+  if let row = &c.steps.used()[loop] { row.region = body }
   c.set_params(body, params.used())
   // Which turns a range has is not known, only that none lies past the last. A loop inside a turn finds that in the
   // number, as it does in the index of the loop as written.
@@ -817,13 +817,13 @@ positional fn put_steps(
     // A part of a sum need not fit, nor lie where the whole was proved to.
     if not (summing[was] else false) or not c.type(was).kind.is_integer() { continue }
     if (row.op == .add or row.op == .subtract) and row.mode == .proved {
-      if let one = &c.steps.items[made] { one.mode = .wrap }
+      if let one = &c.steps.used()[made] { one.mode = .wrap }
     } else if row.op == .prove {
       let full = Ranges.full(Pir.lane(of = c.type(was))) else { continue }
       let kind = c.type(was).kind
       let claims = stack([Evaluator.bits(kind, full.low), Evaluator.bits(kind, full.high)])
       let extra = c.room.put_all(&c.numbers, claims)
-      if let one = &c.steps.items[made] {
+      if let one = &c.steps.used()[made] {
         one.extra = extra
         one.traits = one.traits & ~.nonzero
       }
@@ -849,7 +849,7 @@ positional fn put_steps(
     act(&c, &w, Pir.Step(op = .branch), [is_last], c.no_values(), root)
     let branch = c.ends(root).last
     let side = c.region(branch)
-    if let row = &c.steps.items[branch] { row.region = side }
+    if let row = &c.steps.used()[branch] { row.region = side }
     for k in 0..x.lasts.count {
       let one = x.lasts.get(k) else { break }
       let value = gives.get(first + x.sums.count + k) else nowhere
@@ -921,7 +921,7 @@ positional fn in_place(c: &Edited.Code, w: &Work, x: &Split, meetings: [Apart.Me
   let branch = c.ends(front).last
   let side = c.region(branch)
   let other = c.region(branch)
-  if let row = &c.steps.items[branch] {
+  if let row = &c.steps.used()[branch] {
     row.region = side
     row.other = other
   }
@@ -955,7 +955,7 @@ positional fn over_places(c: &Edited.Code, w: &Work, starts: [u32], gives: [u32]
   act(&c, &w, Pir.Step(op = .loop, traits = .indexed, number = places), starts, gives, region)
   let loop = c.ends(region).last
   let body = c.region(loop)
-  if let row = &c.steps.items[loop] { row.region = body }
+  if let row = &c.steps.used()[loop] { row.region = body }
   c.set_params(body, params)
   return body
 }
@@ -993,7 +993,7 @@ positional fn whole(c: &Edited.Code, w: &Work, x: &Split, all: u32, name: u32, g
     let branch = c.ends(region).last
     let again = c.region(branch)
     let other = c.region(branch)
-    if let row = &c.steps.items[branch] {
+    if let row = &c.steps.used()[branch] {
       row.region = again
       row.other = other
     }

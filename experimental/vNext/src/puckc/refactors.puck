@@ -333,7 +333,7 @@ export positional fn check(w: &Work, m: &Shell.Shell, words: [Shell.Path], also:
   }
   for one in also { named[page(&w, one).source] = true else { continue } }
   for p in 0..t.programs.count {
-    let files = Pir.each(t.members.items, (t.programs.get(p) else Symbols.Program()).files)
+    let files = Pir.each(t.members.used(), (t.programs.get(p) else Symbols.Program()).files)
     let marks = marks_of(&w, p)
     var has = false
     for at in files {
@@ -386,7 +386,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
   }
   for program in t.programs.used() {
     after.begin_program()
-    for at in Pir.each(t.members.items, program.files) {
+    for at in Pir.each(t.members.used(), program.files) {
       let one = t.sources.get(at) else { continue }
       let next = (w.next[at] else Shell.Path()).text
       let text = if Alterations.is_edited(&w.edits, at) then next else one.text
@@ -394,7 +394,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
     }
   }
   for p in 0..t.programs.count {
-    let files = Pir.each(t.members.items, (t.programs.get(p) else Symbols.Program()).files)
+    let files = Pir.each(t.members.used(), (t.programs.get(p) else Symbols.Program()).files)
     let marks = marks_of(&w, p)
     var has = false
     for at in files {

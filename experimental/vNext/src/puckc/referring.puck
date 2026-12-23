@@ -330,7 +330,7 @@ positional fn digits(a: &Answers.Answer, number: u64) -> [u8] {
   let all = stack(Lists.List(u8))
   let own = a.text.text.used()
   a.table.room.push_all(&all, own[before..] else own)
-  a.text.text.count = before
+  a.text.text.truncate(before)
   return all.used()
 }
 
@@ -887,7 +887,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
       if Estimates.time(&a.text, &Symbols.session_at(page.session)[0], page.part, one.name) {
         a.say(" · ")
       } else {
-        a.text.text.count = before
+        a.text.text.truncate(before)
       }
     }
     if not is_node and all != 0 {
@@ -960,7 +960,7 @@ positional fn others(a: &Answers.Answer, all: [u64], at: u32, link: u64) -> [u32
   for one in own {
     if one & 1 != link { continue }
     let place = wrap(u32((one & greatest(u32)) >> 1))
-    if (made.get(sat(made.count - 1)) else nowhere) != place { a.table.room.push(&made, place) }
+    if (made.get(made.count - 1) else nowhere) != place { a.table.room.push(&made, place) }
   }
   return made.used()
 }

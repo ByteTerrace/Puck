@@ -61,14 +61,14 @@ export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Ope
   let is_long = Records.is_by_length(&c, found.type)
   if is_long {
     let most = Records.most_elements(&c, c.row(c.row(found.type).is.of).is.of)
-    c.draft.set_range(c.args.get(wrap(values.at + last)) else nowhere, Bounds.between(0, most))
+    c.draft.set_range(c.args.get(values.at + last) else nowhere, Bounds.between(0, most))
   }
   let from = c.parts.count
   for nth in 0..=last {
     let was = Records.leaf(&c, found, nth)
-    c.kept.push(&c.parts, c.value(c.args.get(wrap(values.at + nth)) else nowhere, was.type, after))
+    c.kept.push(&c.parts, c.value(c.args.get(values.at + nth) else nowhere, was.type, after))
   }
-  c.args.count = min(c.args.count, values.at)
+  c.args.truncate(values.at)
   let own = Records.made(&c, found.type, from)
   let count = if is_long then sat(last + 1) else last
   let of = Records.Member(type = inner(&c, found.type), leaves = Pir.Span(at = 0, count = count))
@@ -86,7 +86,7 @@ export positional fn by_length(c: &Checking.Checking, found: Checking.Found) -> 
   let own = Operators.put(&c, what, [there.value, count.value, none_.value], count, none_)
   // The bound in opened holds only when the call gave a view. Otherwise this length is greatest(u64).
   if c.witness {
-    if let known = &c.draft.about.items[own.value] { known.present = there.value }
+    if let known = &c.draft.about.used()[own.value] { known.present = there.value }
   }
   let from = c.parts.count
   c.kept.push(&c.parts, Records.leaf(&c, found, 0))
@@ -108,7 +108,7 @@ export positional fn kept(c: &Checking.Checking, found: Checking.Found) -> Check
   own.ease = .asked
   if found.gives == .parts {
     for nth in 0..found.parts.count {
-      if let one = &c.parts.items[wrap(found.parts.at + nth)] { one.ease = .asked }
+      if let one = &c.parts.used()[found.parts.at + nth] { one.ease = .asked }
     }
   }
   return own
@@ -151,7 +151,7 @@ export positional fn nothing(c: &Checking.Checking, type: u32) -> Checking.Found
   let all = Records.leaves(&c, type)
   let from = c.parts.count
   for nth in 0..all.count {
-    let of = c.numbers.get(wrap(all.at + nth)) else Checking.Said()
+    let of = c.numbers.get(all.at + nth) else Checking.Said()
     let says = of.kind == .u64 and Records.is_by_length(&c, type)
     c.kept.push(&c.parts, if says then c.number(.u64, greatest(u64), c.draft.here()) else Records.blank(&c, of))
   }

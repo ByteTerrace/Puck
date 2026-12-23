@@ -518,7 +518,7 @@ positional fn by_path(a: &Answers.Answer) -> [u32] {
 // Whether a program has both files.
 positional fn is_beside(a: &Answers.Answer, one: u32, other: u32) -> bool {
   for program in a.table.programs.used() {
-    let files = Pir.each(a.table.members.items, program.files)
+    let files = Pir.each(a.table.members.used(), program.files)
     if any(for x in files { x == one }) and any(for x in files { x == other }) { return true }
   }
   return false
@@ -718,7 +718,7 @@ positional fn has_at(all: [bool], at: u64) -> bool { return all[at] else false }
 positional fn spread(a: &Answers.Answer, program: Symbols.Program, named: [bool], marks: &[bool], back: bool) {
   let t = &a.table
   let wide = u64(t.pages.count)
-  let files = Pir.each(t.members.items, program.files)
+  let files = Pir.each(t.members.used(), program.files)
   for _ in 0..length(files) {
     var is_changed = false
     for from in files {
@@ -748,7 +748,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
   let parts: &[bool] = t.room.zeros(count * t.programs.count)
   for p in 0..t.programs.count {
     let program = t.programs.get(p) else { break }
-    let files = Pir.each(t.members.items, program.files)
+    let files = Pir.each(t.members.used(), program.files)
     let part = &parts[count * p..count * p + count] else { break }
     for n in wanted {
       let own = page(&a, n.page)
@@ -1045,7 +1045,7 @@ positional fn say_versions(a: &Answers.Answer, n: Symbols.Name, tree: &Grammar.T
     let before = a.text.text.count
     a.say(" (")
     let from = &Symbols.session_at(page(&a, n.page).session)[0]
-    if Estimates.time(&a.text, &from, page(&a, n.page).part, name) { a.say(")") } else { a.text.text.count = before }
+    if Estimates.time(&a.text, &from, page(&a, n.page).part, name) { a.say(")") } else { a.text.text.truncate(before) }
   }
   if c.severals.count > 0 and any(for x in c.severals.used() { c.names.text(x.name) == n.of }) {
     a.say(if count == 0 then "  No callers instantiate this generic function.\n" else ".\n")
@@ -1059,7 +1059,7 @@ positional fn say_time(a: &Answers.Answer, n: Symbols.Name) {
   let before = a.text.text.count
   a.say("  Estimated Steam Deck time (spec/budget.md §2): ")
   if not Estimates.time(&a.text, &from, page.part, n.of) {
-    a.text.text.count = before
+    a.text.text.truncate(before)
     return
   }
   if n.of == "tick" or n.of == "begin" {

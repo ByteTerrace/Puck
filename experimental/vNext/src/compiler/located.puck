@@ -245,7 +245,7 @@ positional fn members(a: &Area, m: &Member, memory: [u8]) -> u64 {
 export positional fn resolve(map: &Map, of: &Location, memory: [u8], made: &Location) {
   made = of
   if not of.member.is_there or of.member.handle == nowhere { return }
-  let a = &map.areas.items[of.area] else { return }
+  let a = &map.areas.used()[of.area] else { return }
   let m = &made.member
   let before = slot_at(&a, &m)
   m.place = word_at(memory, m.handle)
@@ -289,10 +289,10 @@ export positional fn find(r: &Edited.Room, map: &Map, name: [u8], to: &Found) ->
   let key = name[0..dot] else ""
   var own: u32 = nowhere
   for k in 0..map.areas.count {
-    let one = &map.areas.items[k] else { break }
+    let one = &map.areas.used()[k] else { break }
     if one.key == key and own == nowhere { own = k }
   }
-  let a = &map.areas.items[own] else {
+  let a = &map.areas.used()[own] else {
     return refuse(&r, &to, ["World `", map.family, "` has no instance `", key, "`."])
   }
   l.area = own
@@ -465,7 +465,7 @@ positional fn tell_field(
     }
   }
   for k in 0..map.areas.count {
-    let other = &map.areas.items[k] else { break }
+    let other = &map.areas.used()[k] else { break }
     if field_named(&other, other.layout.root, name) == nowhere { continue }
     return refuse(&r, &to, ["`", prefix, "` has no field `", name, "`. Try `", other.key, ".", name, "`."])
   }
@@ -501,7 +501,7 @@ positional fn read_by(r: &Edited.Room, a: &Area, text: [u8]) -> [u8] {
 
 // Where the byte lies that says that [l] is not there, or [nowhere].
 positional fn absent(map: &Map, l: &Location, memory: [u8]) -> u32 {
-  let a = &map.areas.items[l.area] else { return nowhere }
+  let a = &map.areas.used()[l.area] else { return nowhere }
   let m = &l.member
   if m.is_there and not is_present(&a, &m, memory) { return word_of(&m) }
   for tag in l.tags { if (memory[tag] else 0) == 0 { return tag } }
@@ -509,7 +509,7 @@ positional fn absent(map: &Map, l: &Location, memory: [u8]) -> u32 {
 }
 
 positional fn bytes_of(map: &Map, l: &Location) -> u32 {
-  let a = &map.areas.items[l.area] else { return 0 }
+  let a = &map.areas.used()[l.area] else { return 0 }
   if l.member.is_there and l.member.place == counted { return Measures.ages(slots = slots(&a, &l.member)) }
   return type_at(&a, l.type).bytes
 }
@@ -526,7 +526,7 @@ export positional fn written(map: &Map, l: &Location, memory: [u8], times: [u64]
 
 /// What [l] holds, as an author would write it.
 export positional fn value(r: &Edited.Room, map: &Map, l: &Location, memory: [u8]) -> [u8] {
-  let a = &map.areas.items[l.area] else { return "" }
+  let a = &map.areas.used()[l.area] else { return "" }
   if l.member.is_there and l.member.place == counted { return Lines.number(&r, members(&a, &l.member, memory)) }
   if absent(&map, &l, memory) != nowhere { return "none" }
   return value_of(&r, &a, l.type, l.at, memory)
@@ -603,8 +603,8 @@ export positional fn is_same(
 
 /// Whether the types of the two places are written alike.
 export positional fn is_alike(map: &Map, a: &Location, others: &Map, b: &Location) -> bool {
-  let one = &map.areas.items[a.area] else { return false }
-  let other = &others.areas.items[b.area] else { return false }
+  let one = &map.areas.used()[a.area] else { return false }
+  let other = &others.areas.used()[b.area] else { return false }
   return are_alike(&one, a.type, &other, b.type)
 }
 
@@ -711,7 +711,7 @@ export struct Named { text: [u8] = "" kept: bool = false wide: Kinds.Kind = .non
 /// Puts the name of the byte [offset] of the arena into [made]. With [scalar] only one lane of a vector is meant.
 export positional fn name_at(r: &Edited.Room, map: &Map, offset: u32, scalar: bool, made: &Named) {
   for k in 0..map.areas.count {
-    let a = &map.areas.items[k] else { break }
+    let a = &map.areas.used()[k] else { break }
     if offset < a.at or offset >= wrap(a.at + a.bytes) { continue }
     made = name_in(&r, &a, wrap(offset - a.at), scalar)
     return

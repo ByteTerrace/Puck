@@ -68,7 +68,7 @@ export struct Loop {
 export positional fn is_limited(loop_: &Loop) -> bool { return loop_.asks == nowhere or loop_.limit != 0 }
 
 positional fn local(c: &Checking.Checking, loop_: &Loop, nth: u32) -> Checking.Local {
-  return c.locals.get(c.merged.get(wrap(loop_.merged.at + nth)) else nowhere) else Checking.Local()
+  return c.locals.get(c.merged.get(loop_.merged.at + nth) else nowhere) else Checking.Local()
 }
 
 // ---- In front of the loop
@@ -77,7 +77,7 @@ positional fn local(c: &Checking.Checking, loop_: &Loop, nth: u32) -> Checking.L
 export positional fn start(c: &Checking.Checking, loop_: &Loop) {
   loop_.starts = c.ended.count
   for k in 0..loop_.merged.count {
-    let at = c.merged.get(wrap(loop_.merged.at + k)) else 0
+    let at = c.merged.get(loop_.merged.at + k) else 0
     let own = local(&c, &loop_, k)
     let range = c.learned.range(&c.draft, own.value)
     let steady = own.changes and is_counted(&c, own) and is_steady(&c, at, loop_.body, c.tree.node(loop_.node).next)
@@ -88,7 +88,7 @@ export positional fn start(c: &Checking.Checking, loop_: &Loop) {
 /// Whether a trial can say something of how much the variables gain.
 export positional fn is_worthwhile(c: &Checking.Checking, loop_: &Loop) -> bool {
   for k in 0..loop_.merged.count {
-    let start = c.ended.get(wrap(loop_.starts + k)) else { return false }
+    let start = c.ended.get(loop_.starts + k) else { return false }
     if start.steady and start.range != local(&c, &loop_, k).limits { return true }
   }
   return false
@@ -152,8 +152,8 @@ export positional fn follows(c: &Checking.Checking, node: u32) -> bool {
   let at = place.locals.at
   if place.locals.count == 0 { return false }
   for k in 0..c.turn.merged.count {
-    if c.merged.get(wrap(c.turn.merged.at + k)) != at { continue }
-    if not (c.ended.get(wrap(c.turn.ended + k)) else Checking.End()).steady { return false }
+    if c.merged.get(c.turn.merged.at + k) != at { continue }
+    if not (c.ended.get(c.turn.ended + k) else Checking.End()).steady { return false }
     var sum = Bounds.Range()
     var is_own = true
     each_term(&c, node, (term, is_less) {
@@ -163,7 +163,7 @@ export positional fn follows(c: &Checking.Checking, node: u32) -> bool {
         sum = Bounds.result(if is_less then .subtract else .add, sum, added(&c, term, place.type))
       }
     })
-    let own = &c.locals.items[at] else { return true }
+    let own = &c.locals.used()[at] else { return true }
     let gain = (gain_of(&c, own.value) else Gains.Gain()).add(Gains.step(sum))
     own.value = c.draft.value(c.draft.code.type(own.value), own.limits, own.label)
     gains(&c, own.value, gain)
@@ -230,7 +230,7 @@ export positional fn begin(c: &Checking.Checking, loop_: &Loop, tries_pairs: boo
     is_tried = c.turn.is_tried or tries_pairs,
   )
   for k in 0..loop_.merged.count {
-    let steady = (c.ended.get(wrap(loop_.starts + k)) else Checking.End()).steady
+    let steady = (c.ended.get(loop_.starts + k) else Checking.End()).steady
     c.kept.push(&c.ended, Checking.End(value = local(&c, &loop_, k).value, steady = steady))
   }
 }
@@ -240,13 +240,13 @@ export positional fn note(c: &Checking.Checking) {
   let turn = c.turn
   if c.tries {
     for k in 0..turn.merged.count {
-      let own = c.locals.get(c.merged.get(wrap(turn.merged.at + k)) else nowhere) else Checking.Local()
-      let end = &c.ended.items[wrap(turn.ended + k)] else { return }
+      let own = c.locals.get(c.merged.get(turn.merged.at + k) else nowhere) else Checking.Local()
+      let end = &c.ended.used()[turn.ended + k] else { return }
       end.gain = either(end.gain, gain_of(&c, own.value))
     }
   }
   for k in 0..turn.pairs.count {
-    let pair = &c.pairs.items[wrap(turn.pairs.at + k)] else { return }
+    let pair = &c.pairs.used()[turn.pairs.at + k] else { return }
     if pair.stands and not holds(&c, pair) { pair.stands = false }
   }
 }
@@ -272,7 +272,7 @@ export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
     let own = local(&c, &loop_, k)
     if count == most_beside { break }
     if own.changes and is_whole(&c, own) {
-      beside[count] = c.merged.get(wrap(loop_.merged.at + k)) else nowhere
+      beside[count] = c.merged.get(loop_.merged.at + k) else nowhere
       count += 1
     }
   }
@@ -351,13 +351,13 @@ export positional fn standing(c: &Checking.Checking, loop_: &Loop) -> u32 {
 
 /// Has no pair of [loop_] stand.
 export positional fn fall(c: &Checking.Checking, loop_: &Loop) {
-  for k in 0..loop_.pairs.count { if let pair = &c.pairs.items[wrap(loop_.pairs.at + k)] { pair.stands = false } }
+  for k in 0..loop_.pairs.count { if let pair = &c.pairs.used()[loop_.pairs.at + k] { pair.stands = false } }
 }
 
 /// Has those pairs fall that hold here without that anybody says so.
 export positional fn drop_known(c: &Checking.Checking, loop_: &Loop) {
   for k in 0..loop_.pairs.count {
-    let pair = &c.pairs.items[wrap(loop_.pairs.at + k)] else { return }
+    let pair = &c.pairs.used()[loop_.pairs.at + k] else { return }
     if pair.stands and holds(&c, pair) { pair.stands = false }
   }
 }
@@ -367,7 +367,7 @@ export positional fn drop_known(c: &Checking.Checking, loop_: &Loop) {
 /// Learns where the variables of [loop_] lie by now, after at most [turns] turns.
 export positional fn reach(c: &Checking.Checking, loop_: &Loop, turns: i256) {
   for k in 0..loop_.merged.count {
-    let start = c.ended.get(wrap(loop_.starts + k)) else { return }
+    let start = c.ended.get(loop_.starts + k) else { return }
     let gain = gain(&c, &loop_, k) else { continue }
     if start.range.is_empty() { continue }
     let own = local(&c, &loop_, k).value
@@ -379,7 +379,7 @@ export positional fn reach(c: &Checking.Checking, loop_: &Loop, turns: i256) {
 
 // What a turn of [loop_] adds to the variable at [nth], if that is known.
 positional fn gain(c: &Checking.Checking, loop_: &Loop, nth: u32) -> Gains.Gain? {
-  let end = c.ended.get(wrap(loop_.gains + nth)) else { return none }
+  let end = c.ended.get(loop_.gains + nth) else { return none }
   return if loop_.gains != nowhere and end.steady then end.gain else none
 }
 
@@ -398,7 +398,7 @@ export positional fn stand(c: &Checking.Checking, loop_: &Loop) {
 export positional fn pace(c: &Checking.Checking, loop_: &Loop, counter: u32, ahead: i256) {
   if counter == nowhere { return }
   for k in 0..loop_.merged.count {
-    let start = c.ended.get(wrap(loop_.starts + k)) else { return }
+    let start = c.ended.get(loop_.starts + k) else { return }
     let gain = gain(&c, &loop_, k) else { continue }
     let own = local(&c, &loop_, k)
     if start.range.is_empty() or gain.all.high > 1 or not is_whole(&c, own) { continue }
@@ -411,7 +411,7 @@ export positional fn pace(c: &Checking.Checking, loop_: &Loop, counter: u32, ahe
 /// Notes for the loop around [loop_], which is on trial, what all turns of this one add to its variables.
 export positional fn gained(c: &Checking.Checking, loop_: &Loop) {
   for k in 0..loop_.merged.count {
-    let start = c.ended.get(wrap(loop_.starts + k)) else { return }
+    let start = c.ended.get(loop_.starts + k) else { return }
     if not loop_.is_limited() {
       // As many turns as it likes may add anything.
       gains(&c, local(&c, &loop_, k).value, none)

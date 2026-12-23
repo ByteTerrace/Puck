@@ -82,7 +82,7 @@ export positional fn open(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
   }
   let worlds = stack(Lists.List(Shell.Path))
   m.list(m.joined(root, "/worlds"), true, &worlds)
-  let sorted = &worlds.items[0..worlds.count] else { return false }
+  let sorted = &worlds.used()
   m.sort_paths(&sorted)
   for k in 0..length(sorted) { if not add(&m, &l, &t, sorted[k..k + 1]) { return false } }
   return true

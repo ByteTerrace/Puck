@@ -583,12 +583,12 @@ positional fn unless(w: &Work, o: Value, type: Type, v: Part) -> Head {
 positional fn finish(w: &Work, head: Head) {
   let steps = wrap(w.to.steps - head.steps - 1)
   if steps == 0 {
-    w.to.program.count = head.at
+    w.to.program.truncate(head.at)
     w.to.steps = head.steps
     return
   }
   let at = u64(head.at) + head.says
-  let place = &w.to.program.items[at..at + 4] else { return }
+  let place = &w.to.program.used()[at..at + 4] else { return }
   store(u32, place, steps)
 }
 

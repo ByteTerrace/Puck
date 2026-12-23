@@ -422,7 +422,7 @@ positional fn has_wide(c: &Checking.Checking, values: Pir.Span) -> bool {
 }
 
 positional fn args(c: &Checking.Checking, span: Pir.Span) -> [u32] {
-  return Pir.rows(of = c.args.items, span = span) else c.args.items[0..0]
+  return Pir.rows(of = c.args.used(), span = span) else []
 }
 
 // How many of [count] values in [all], in front of the last [behind], have 256 bits.
@@ -445,27 +445,27 @@ positional fn widen_reads(c: &Checking.Checking, at: u32) {
     // The last that a call reads are those that its blocks take along, and then those that they only read.
     let shared = wide_ones(&c, step.operands, 0, step.shared)
     let carried = wide_ones(&c, step.operands, step.shared, step.carried)
-    if let own = &c.draft.code.steps.items[at] {
+    if let own = &c.draft.code.steps.used()[at] {
       wrap(own.shared += shared * (Limbs.words - 1))
       wrap(own.carried += carried * (Limbs.words - 1))
     }
   }
   c.draft.code.set_reads(at, args(&c, spread(&c, step.operands, false)))
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
 }
 
 positional fn widen_gives(c: &Checking.Checking, at: u32) {
   let from = c.args.count
   let step = c.draft.code.step(at)
   if has_wide(&c, step.results) { c.draft.code.set_gives(at, args(&c, spread(&c, step.results, true))) }
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
 }
 
 positional fn widen_params(c: &Checking.Checking, region: u32) {
   let from = c.args.count
   let own = (c.draft.code.regions.get(region) else Pir.Region()).params
   if has_wide(&c, own) { c.draft.code.set_params(region, args(&c, spread(&c, own, true))) }
-  c.args.count = min(c.args.count, from)
+  c.args.truncate(from)
 }
 
 // The parameters of the function by the words that they are: `p'5` is the second word of the second number.
@@ -476,13 +476,13 @@ positional fn name_params(c: &Checking.Checking) {
     let leaves = Records.leaves(&c, param.type.type)
     var count: u32 = 0
     for nth in 0..leaves.count {
-      wrap(count += Limbs.count((c.numbers.get(wrap(leaves.at + nth)) else param.type).kind))
+      wrap(count += Limbs.count((c.numbers.get(leaves.at + nth) else param.type).kind))
     }
     for nth in 0..count {
       let value = c.draft.code.params(0)[at] else nowhere
       if count > 1 {
         let name = Records.number_name(&c, param.name, nth)
-        if let known = &c.draft.about.items[value] { known.label = name }
+        if let known = &c.draft.about.used()[value] { known.label = name }
       }
       wrap(at += 1)
     }

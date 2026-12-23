@@ -37,7 +37,7 @@ export positional fn sorted(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
     let is_there = any(for other in kept.used() { is_again(all, one, other) })
     if not is_there { m.room.push(&kept, k) }
   }
-  let order = &kept.items[0..kept.count] else { return kept.used() }
+  let order = &kept.used()
   let scratch: &[u32] = m.room.zeros(2 * length(order))
   let sources = s.sources.used()
   let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(all, sources, a, b) })

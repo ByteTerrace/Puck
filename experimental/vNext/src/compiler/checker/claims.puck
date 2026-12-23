@@ -42,7 +42,7 @@ export struct Of {
 
 /// The claims of a function.
 export positional fn of(c: &Checking.Checking, all: Pir.Span) -> [Checking.Claim] {
-  return Pir.rows(of = c.claims.items, span = all) else []
+  return Pir.rows(of = c.claims.used(), span = all) else []
 }
 
 /// Whether [one] says something of the result, whose name stands first.
@@ -276,16 +276,16 @@ positional fn whole_number(
 ) -> Checking.Found {
   if name.of == result { return Records.leaf(&c, answer, name.leaf) }
   if of.from == nowhere {
-    let param = c.params.get(wrap(of.params.at + name.of)) else Checking.Param()
+    let param = c.params.get(of.params.at + name.of) else Checking.Param()
     let own = c.locals.get(c.meaning(param.name).at) else Checking.Local()
     var one = own
-    if own.parts.count > 0 { one = c.locals.get(wrap(own.parts.at + name.leaf)) else own }
+    if own.parts.count > 0 { one = c.locals.get(own.parts.at + name.leaf) else own }
     return c.value(one.value, one.type, nowhere)
   }
   // The numbers of a view, a reference and a number are as many whatever types are open.
-  var at = sat(of.from + name.leaf)
+  var at: u32 = sat(of.from + name.leaf)
   for k in 0..min(name.of, of.params.count) {
-    let param = c.params.get(wrap(of.params.at + k)) else { break }
+    let param = c.params.get(of.params.at + k) else { break }
     if c.row(param.type.type).is.form != .behaviour { at = sat(at + Records.leaves(&c, param.type.type).count) }
   }
   let value = c.args.get(at) else nowhere
@@ -317,7 +317,7 @@ positional fn fill(
 export positional fn asked_of(c: &Checking.Checking, all: Pir.Span, drawn: u64) -> Pir.Span {
   let from = c.claims.count
   for nth in 0..all.count {
-    let one = c.claims.get(wrap(all.at + nth)) else { break }
+    let one = c.claims.get(all.at + nth) else { break }
     let own = stack(one)
     var is_all = not promises(one)
     for k in 0..Checking.most_claimed {
@@ -364,7 +364,7 @@ export positional fn begin(c: &Checking.Checking) {
     if c.why == .fault {
       let _ = c.learned.leave(&c.draft, before)
       c.why = .none
-      if let row = &c.functions.items[c.function] { row.claims.count = 0 }
+      if let row = &c.functions.used()[c.function] { row.claims.count = 0 }
     }
     return
   }

@@ -453,11 +453,11 @@ positional fn unwind(k: &Walk, placed: [Assembler.Placed], to: &Lists.List(u8)) 
   if not k.framed { return }
   let supply = &k.w.notes.supply
   var words: u32 = 0
-  for u in k.unwound.items { if u.note != 0 { sat(words += 1 + u32(u.words)) } }
+  for u in k.unwound.used() { if u.note != 0 { sat(words += 1 + u32(u.words)) } }
   let start = placed[k.prologue] else Assembler.Placed(at = 0, size = 0, field = 0)
   supply.push_all(&to, [1, u8(start.at & 0xFF), u8(words & 0xFF), 0])
   for i in 0..k.unwound.count {
-    let u = k.unwound.items[k.unwound.count - 1 - i] else { break }
+    let u = k.unwound.used()[k.unwound.count - 1 - i] else { break }
     let at = (placed[u.note] else start).at
     supply.push_all(&to, [u8(at & 0xFF), u.code])
     let more = stack([u8; 4])
@@ -552,7 +552,7 @@ positional fn call(k: &Walk) {
 positional fn reload(k: &Walk, after: bool) {
   let w = &k.w
   let given = w.choice.given[w.number] else { return }
-  let reloads = w.choice.reloads.items[given.reloads..] else { return }
+  let reloads = w.choice.reloads.used()[given.reloads..] else { return }
   for i in 0..given.count {
     let r = reloads[i] else { return }
     if not (if after then r.after else r.before) { continue }
@@ -767,9 +767,9 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
     return
   }
   let body = n.body.count
-  let cold = n.cold.items[0..n.cold.count] else { return }
+  let cold = n.cold.used()
   n.supply.push_all(&n.body, cold)
-  let notes = n.body.items[0..n.body.count] else { return }
+  let notes = n.body.used()
   // An instruction has 15 bytes at most, and the gap in front of a loop 63.
   let code = room([u8; 64 * u64(length(notes))], &from) else { return }
   let placed = room([Assembler.Placed; length(notes)], &from) else { return }
@@ -785,13 +785,13 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   let end = Assembler.Placed(at = own.length, size = 0, field = 0)
   made.body = (placed[body] else end).at
   for i in 0..n.marks.count {
-    let s = n.marks.items[i] else { break }
+    let s = n.marks.used()[i] else { break }
     let note = if s.note >= Notes.behind then u64(body) + (s.note - Notes.behind) else s.note
     let item = Told(at = (placed[note] else end).at, mark = s.mark, number = s.number)
     n.supply.push(&made.told, item)
   }
   for i in 0..n.outside.count {
-    let o = n.outside.items[i] else { break }
+    let o = n.outside.used()[i] else { break }
     let p = placed[if o.note >= Notes.behind then u64(body) + (o.note - Notes.behind) else o.note] else end
     let item = Fixup(
       at = sat(p.at + p.field),
@@ -804,6 +804,6 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   }
   let bytes = stack(Lists.List(u8))
   unwind(&k, placed, &bytes)
-  made.unwind = bytes.items[0..bytes.count] else { return }
+  made.unwind = bytes.used()
   if not n.supply.short { made.fault = .none }
 }

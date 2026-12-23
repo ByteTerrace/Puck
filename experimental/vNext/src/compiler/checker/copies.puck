@@ -76,7 +76,7 @@ export positional fn each(c: &Checking.Checking, to: Checking.Found, node: u32) 
   // Between the members of a struct may be bytes that no value has.
   if is_zero or not Records.is_bitwise(&c, is.of) { Bulk.clear(&c, into.value, 0, bytes) }
   if not is_zero { fill(&c, into, is.of, is.count, found) }
-  c.args.count = min(c.args.count, values.at)
+  c.args.truncate(values.at)
   Places.wrote(&c, to)
 }
 

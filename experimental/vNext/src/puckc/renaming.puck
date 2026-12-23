@@ -102,7 +102,7 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   }
   if not w.save(&m) or not rename_files(&w, &m, todo.used()) { return 1 }
   w.say_done(what, "")
-  look_at_pages(&w, &m, todo.items[0..asks] else [])
+  look_at_pages(&w, &m, todo.used()[0..asks] else [])
   return 0
 }
 

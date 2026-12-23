@@ -97,7 +97,7 @@ export positional fn prepare(c: &Checking.Checking) -> u32 {
     // A state begins with what `begin` does, unless the test calls that itself, or has to since that reads another one.
     let begins = Plays.begins(&c) and not calls_begin(&c, test.node)
     let made = if begins then add(&c, "state'begun", .begun) else add(&c, "state'kept", .kept)
-    if let own = &c.tests.items[k] { own.begins = made }
+    if let own = &c.tests.used()[k] { own.begins = made }
     if not begins { left_out(&c, test.node) }
   }
   return first

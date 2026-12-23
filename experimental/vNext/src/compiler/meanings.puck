@@ -40,7 +40,7 @@ positional fn of_shape(m: &Pir.Module, shape: u32) -> u64 depth 64 bound 1 << 20
   let one = m.shapes.get(shape) else { return seed }
   var so = with(with(with(of_type(one.type), one.count), one.align), one.parts.count)
   if one.each != 0 { so = with(so, of_shape(&m, one.each) else 0) }
-  for part in Pir.each(m.parts.items, one.parts) { so = with(so, of_shape(&m, part) else 0) }
+  for part in Pir.each(m.parts.used(), one.parts) { so = with(so, of_shape(&m, part) else 0) }
   return so
 }
 
@@ -49,14 +49,14 @@ export positional fn of_thing(m: &Pir.Module, symbol: u32) -> u64? {
   for one in m.tables.used() {
     if one.name != symbol { continue }
     let bytes = u64(one.count) * one.type.kind.bytes() * max(one.type.lanes, 1)
-    let data: [u8] = m.data.items[one.at..u64(one.at) + bytes] else ""
+    let data: [u8] = m.data.used()[one.at..u64(one.at) + bytes] else ""
     return with(with(of_type(one.type), one.count), of_text(data))
   }
-  for k in 0..m.cells.count { if (m.cells.items[k] else 0) == symbol { return with(of_text("cell"), k) } }
+  for k in 0..m.cells.count { if (m.cells.used()[k] else 0) == symbol { return with(of_text("cell"), k) } }
   for one in m.pushes.used() {
     if one.name != symbol { continue }
     var so = with(of_text("push"), one.size)
-    for part in Pir.each(m.members.items, one.members) { so = with(with(so, part.offset), of_type(part.type)) }
+    for part in Pir.each(m.members.used(), one.members) { so = with(with(so, part.offset), of_type(part.type)) }
     return so
   }
   return none
@@ -69,7 +69,8 @@ positional fn meet(r: &Reader, room: &Edited.Room, to: &Known, symbol: u32) -> u
   if symbol == 0 { return 0 }
   let there = r.place[symbol] else 0
   // Those of the functions before lie below.
-  if there > r.first and (to.met.items[there - 1] else 0) == symbol { return there - r.first }
+  let all = to.met.used()
+  if there > r.first and (all[there - 1] else 0) == symbol { return there - r.first }
   room.push(&to.met, symbol)
   r.place[symbol] = to.met.count else { return 0 }
   return sat(to.met.count - r.first)
@@ -110,16 +111,16 @@ positional fn of_body(
     so = with(with(with(so, one.holds), one.times), of_shape(&m, one.behind) else 0)
     so = with(with(so, one.binding.number), of_text(Pir.text(of = &m, symbol = one.binding.name)))
   }
-  for one in Pir.each(m.outcomes.items, f.gives) {
+  for one in Pir.each(m.outcomes.used(), f.gives) {
     so = with(with(so, of_type(one.type)), one.binding.number)
     so = with(so, of_text(Pir.text(of = &m, symbol = one.binding.name)))
   }
   // What it leaves open is told by its place.
-  let opens = Pir.each(m.openings.items, f.takes)
+  let opens = Pir.each(m.openings.used(), f.takes)
   for one in opens {
     so = with(so, if one.is_type then 1 else 2)
-    for type in Pir.each(m.types.items, one.takes) { so = with(so, of_type(type)) }
-    for type in Pir.each(m.types.items, one.gives) { so = with(so, of_type(type)) }
+    for type in Pir.each(m.types.used(), one.takes) { so = with(so, of_type(type)) }
+    for type in Pir.each(m.types.used(), one.gives) { so = with(so, of_type(type)) }
   }
   for one in body.values { so = with(so, of_type(one.type)) }
   for one in body.regions {
@@ -179,7 +180,7 @@ positional fn named(
 positional fn nth_member(m: &Pir.Module, block: u32, name: u32) -> u64 {
   for one in m.pushes.used() {
     if one.name != block { continue }
-    let all = Pir.each(m.members.items, one.members)
+    let all = Pir.each(m.members.used(), one.members)
     for k in 0..length(all) { if all[k].name == name { return k } }
   }
   return 0
@@ -197,7 +198,7 @@ export positional fn reached(m: &Pir.Module, room: &Edited.Room, known: &Known, 
   }
   while open.count > 0 bound nowhere {
     let at = open.pop() else { break }
-    for symbol in Pir.each(known.met.items, known.spans[at] else Pir.Span()) {
+    for symbol in Pir.each(known.met.used(), known.spans[at] else Pir.Span()) {
       let row = rows[symbol] else 0
       if row == 0 { continue }
       let was = all[row - 1] else true
@@ -220,7 +221,7 @@ export positional fn reaching(m: &Pir.Module, room: &Edited.Room, known: &Known,
     for k in 0..m.functions.count {
       let was = all[k] else true
       if was { continue }
-      let met = Pir.each(known.met.items, known.spans[k] else Pir.Span())
+      let met = Pir.each(known.met.used(), known.spans[k] else Pir.Span())
       let is_one = any(for symbol in met where (rows[symbol] else 0) != 0 {
         (all[(rows[symbol] else 1) - 1] else false)
       })

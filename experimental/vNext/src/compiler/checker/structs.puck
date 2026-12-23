@@ -105,12 +105,12 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     TellDeclared.cyclic_type(&c, own.node, c.names.text(own.name))
     return
   }
-  if let row = &c.structs.items[at] { row.is_begun = true }
+  if let row = &c.structs.used()[at] { row.is_begun = true }
   // Those that are named in it come first.
   known_in(&c, own.node)
   if c.kind(own.node) == .Enum {
     let type = Variants.declared(&c, own)
-    if let row = &c.structs.items[at] { row.type = type }
+    if let row = &c.structs.used()[at] { row.type = type }
     return
   }
   // Scripts without a `state` stand for one that declares nothing.
@@ -125,8 +125,8 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let meanings = c.meanings.count
   let from = c.opens.count
   let opens = Opens.declare(&c, own.node)
-  let given = Opens.listed(&c, Pir.rows(of = c.opens.items, span = opens) else [])
-  c.opens.count = min(c.opens.count, from)
+  let given = Opens.listed(&c, Pir.rows(of = c.opens.used(), span = opens) else [])
+  c.opens.truncate(from)
   var says: u32 = 0
   var gone: u32 = 0
   for node in own.node..max(own.node, c.tree.node(own.node).next) {
@@ -227,7 +227,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   }
   if is_state { c.state = type }
   // The names of its open types stand among the structs, which may lie elsewhere since.
-  if let row = &c.structs.items[at] { row.type = type }
+  if let row = &c.structs.used()[at] { row.type = type }
 }
 
 // The member that the script [nth] of the struct [of] is, or of the state, if that is 0. The clock stands there behind
@@ -406,26 +406,25 @@ example {
   c.types = tables
   let t = &tables[0]
   t.arena.over(stack([u8; 4096]))
-  t.runs.items = stack([[u8]; 16])
-  t.runs.count = 1
+  t.runs = Lists.List(memory = stack([[u8]; 16]), count = 1)
   let parts = t.enter_parts([Types.Part(), Types.Part(type = 1)])
   let given = t.enter_types([1u32])
-  t.rows.items = stack([
-    Types.Row(is = Types.Type()),
-    Types.Row(is = Types.Type(form = .choice, name = t.enter_run("Hidden"))),
-    Types.Row(is = Types.Type(form = .maybe, of = 1)),
-    Types.Row(is = Types.Type(form = .choice, marks = .optional, parts = parts)),
-    Types.Row(is = Types.Type(form = .view, of = 3)),
-    Types.Row(is = Types.Type(form = .array, of = 1, count = 2)),
-    Types.Row(is = Types.Type(form = .table, of = 1, count = 4)),
-    Types.Row(is = Types.Type(form = .reference, of = 5)),
-    Types.Row(is = Types.Type(form = .population, of = 1)),
-    Types.Row(is = Types.Type(form = .record, name = t.enter_run("(,)"), parts = parts)),
-    Types.Row(is = Types.Type(form = .behaviour, parts = parts)),
-    Types.Row(is = Types.Type(form = .behaviour, of = 1)),
-    Types.Row(is = Types.Type(form = .record, name = t.enter_run("Pair"), given = given)),
-    Types.Row(is = Types.Type(form = .record, name = t.enter_run("Shown"), parts = parts))
-  ])
+  t.rows = Lists.List(memory = stack([
+      Types.Row(is = Types.Type()),
+      Types.Row(is = Types.Type(form = .choice, name = t.enter_run("Hidden"))),
+      Types.Row(is = Types.Type(form = .maybe, of = 1)),
+      Types.Row(is = Types.Type(form = .choice, marks = .optional, parts = parts)),
+      Types.Row(is = Types.Type(form = .view, of = 3)),
+      Types.Row(is = Types.Type(form = .array, of = 1, count = 2)),
+      Types.Row(is = Types.Type(form = .table, of = 1, count = 4)),
+      Types.Row(is = Types.Type(form = .reference, of = 5)),
+      Types.Row(is = Types.Type(form = .population, of = 1)),
+      Types.Row(is = Types.Type(form = .record, name = t.enter_run("(,)"), parts = parts)),
+      Types.Row(is = Types.Type(form = .behaviour, parts = parts)),
+      Types.Row(is = Types.Type(form = .behaviour, of = 1)),
+      Types.Row(is = Types.Type(form = .record, name = t.enter_run("Pair"), given = given)),
+      Types.Row(is = Types.Type(form = .record, name = t.enter_run("Shown"), parts = parts))
+    ]), count = 14)
   for k in 2..13 {
     holds(&c, k, 1)
     not holds(&c, k, 13)

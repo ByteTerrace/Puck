@@ -49,7 +49,7 @@ positional fn is_before(a: Edit, b: Edit) -> bool {
 export positional fn slice(t: &Symbols.Table, e: &Edits, source: u32, start: u32, end: u32) -> [u8] {
   let own = stack(Lists.List(Edit))
   for k in 0..e.list.count {
-    let one = &e.list.items[k] else { break }
+    let one = &e.list.used()[k] else { break }
     if one.source != source or one.gone or one.start < start or one.end > end { continue }
     one.gone = true
     t.room.push(&own, e.list.get(k) else Edit())
@@ -265,8 +265,8 @@ positional fn is_same_symbol(names: &Names, a: &Side, x: u32, b: &Side, y: u32) 
 
 positional fn is_same(names: &Names, a: &Side, i: u32, b: &Side, j: u32) -> bool {
   if (a.known.own[i] else 0) != (b.known.own[j] else 1) { return false }
-  let first = Pir.each(a.known.met.items, a.known.spans[i] else Pir.Span())
-  let second = Pir.each(b.known.met.items, b.known.spans[j] else Pir.Span())
+  let first = Pir.each(a.known.met.used(), a.known.spans[i] else Pir.Span())
+  let second = Pir.each(b.known.met.used(), b.known.spans[j] else Pir.Span())
   if length(first) != length(second) { return false }
   for k in 0..length(first) {
     let other = second[k] else { return false }

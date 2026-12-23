@@ -365,7 +365,7 @@ positional fn close(p: &Parser, from: Mark, kind: SyntaxKind) {
 
 // The node that closed [back] nodes before the last one.
 positional fn closed(p: &Parser, back: u32) -> Made {
-  return p.made.get(wrap(p.made.count - 1 - back)) else Made(.Error, 0, 0, 0)
+  return p.made.get(p.made.count - 1 - back) else Made(.Error, 0, 0, 0)
 }
 
 // ---- what can begin here

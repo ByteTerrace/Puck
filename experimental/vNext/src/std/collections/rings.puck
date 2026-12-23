@@ -194,8 +194,7 @@ property(steps: [u8x2], capacity: u32 in 0..=7) {
   var turn = false
   let ring = stack(Ring(u32))
   ring.items = one[0..capacity]
-  let row = stack(Lists.List(u32))
-  row.items = stack([u32; tried])
+  let row = stack(Lists.List(memory = stack([u32; tried])))
   let few = stack([u32; run])
   let nothing = greatest(u32)
   for k in 0..length(steps) {

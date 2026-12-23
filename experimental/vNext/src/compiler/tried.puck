@@ -98,7 +98,7 @@ export positional fn run(
     }
   }
   for k in 0..c.tests.count {
-    let test = c.tests.items[k] else { break }
+    let test = c.tests.used()[k] else { break }
     let row = row_of(&c, &m, rows, test)
     if row == 0 { continue }
     let named = numbers(&m, &room, rows, row - 1)
@@ -139,7 +139,7 @@ positional fn make_code(
   if not code.is_whole() { return true }
   var first = nowhere
   for k in 0..c.tests.count {
-    let test = c.tests.items[k] else { break }
+    let test = c.tests.used()[k] else { break }
     if row_of(&c, &m, rows, test) == 0 { continue }
     let own = c.functions.get(test.function) else { break }
     let i = stack(Drawn.Inputs)

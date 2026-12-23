@@ -167,7 +167,7 @@ positional fn refuse(m: &Shell.Shell, clang: &Clang, all: &Lists.List(Question),
     if not r.consume_prefix("ask.cpp:") { continue }
     let number = Phrases.next_number(&r) else { continue }
     if not r.consume_prefix(":") or Phrases.next_number(&r) == none or not r.consume_prefix(": error: ") { continue }
-    let question = &all.items[sat(u64(number) - first)] else { continue }
+    let question = &all.used()[sat(u64(number) - first)] else { continue }
     if number < first or sat(u64(number) - first) >= all.count { continue }
     question.is_out = true
     sat(refused += 1)

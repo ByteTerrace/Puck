@@ -184,7 +184,7 @@ export positional fn checked_at(at: u64) -> &[Checker.Checked] where length(resu
 /// The place of the module or interface [name] in [Session.parts], or `none`.
 export positional fn find(s: &Session, name: [u8]) -> u32? {
   for k in 0..s.parts.count {
-    let one = &s.parts.items[k] else { break }
+    let one = &s.parts.used()[k] else { break }
     if u8(one.sort) <= u8(Sort.platform) and one.name == name { return k }
   }
   return none
@@ -261,7 +261,7 @@ positional fn is_population(tree: &Grammar.Tree, type: u32) -> bool {
 
 positional fn put_link(s: &Session, tree: &Grammar.Tree, from: u32, name: [u8], token: u32) {
   if name == "" { return }
-  for k in from..s.links.count { if (s.links.items[k] else Link()).name == name { return } }
+  for k in from..s.links.count { if (s.links.used()[k] else Link()).name == name { return } }
   let at = tree.tokens.token(token)
   s.room.push(&s.links, Link(name = name, start = at.start, end = at.end))
 }
@@ -374,7 +374,7 @@ positional fn sort_of(tree: &Grammar.Tree, node: u32) -> Sort? {
 // Finds what stands in the files.
 positional fn list_parts(s: &Session) {
   for source in 0..s.sources.count {
-    let from = s.sources.items[source] else { break }
+    let from = s.sources.used()[source] else { break }
     let file = &file_at(from.file)[0]
     tell(&s, source, file.mistakes, file.edits, file.words)
     let tree = &file.tree
@@ -389,10 +389,10 @@ positional fn list_parts(s: &Session) {
       let is_module = u8(sort) <= u8(Sort.platform)
       var other = nowhere
       for k in 0..s.parts.count {
-        let one = &s.parts.items[k] else { break }
+        let one = &s.parts.used()[k] else { break }
         if one.name == name and (u8(one.sort) <= u8(Sort.platform)) == is_module { other = k }
       }
-      if let one = &s.parts.items[other] {
+      if let one = &s.parts.used()[other] {
         let place = tree.tokens.token(token)
         let there = s.sources.get(one.source) else Source()
         let what: [u8] = if is_module then "module or interface" else if one.sort == .node then "node" else "world"
@@ -420,7 +420,7 @@ positional fn list_parts(s: &Session) {
   }
   // The owners of inputs are known only once all names are.
   for k in 0..s.parts.count {
-    let one = &s.parts.items[k] else { break }
+    let one = &s.parts.used()[k] else { break }
     if one.sort != .module and one.sort != .interface and one.sort != .platform { continue }
     let from = s.sources.get(one.source) else { break }
     let links = s.read_links(&file_at(from.file)[0].tree, one.node)
@@ -442,12 +442,12 @@ positional fn visit(s: &Session, first: u32, marks: &[u8]) {
   marks[first] = 1 else { return }
   s.room.push(&open, Visit(part = first, next = 0))
   while open.count > 0 bound nowhere {
-    let last = &open.items[open.count - 1] else { break }
+    let last = &open.used()[open.count - 1] else { break }
     let one = s.parts.get(last.part) else { break }
     if last.next >= one.imports.count {
       marks[last.part] = 2 else { break }
       s.room.push(&s.order, last.part)
-      open.count = sat(open.count - 1)
+      open.truncate(sat(open.count - 1))
       continue
     }
     let link = s.links.get(wrap(one.imports.at + last.next)) else Link()
@@ -467,8 +467,8 @@ positional fn visit(s: &Session, first: u32, marks: &[u8]) {
         first = link.name,
         second = one.name,
       )
-      if let bad = &s.parts.items[from] { bad.state = .failed }
-      if let bad = &s.parts.items[to] { bad.state = .failed }
+      if let bad = &s.parts.used()[from] { bad.state = .failed }
+      if let bad = &s.parts.used()[to] { bad.state = .failed }
     } else if mark == 0 {
       marks[to] = 1 else { break }
       s.room.push(&open, Visit(part = to, next = 0))
@@ -507,7 +507,7 @@ positional fn name_of(parts: [Part], at: u32) -> [u8] {
 positional fn seen_by(s: &Session, at: u32) -> [Checking.Shown] {
   let all = stack(Lists.List(Checking.Shown))
   for k in 0..s.parts.count {
-    let one = &s.parts.items[k] else { break }
+    let one = &s.parts.used()[k] else { break }
     if u8(one.sort) > u8(Sort.platform) or k == at { continue }
     // One that implements an interface is seen as that.
     let bytes: [u8] = if one.state == .checked and one.implements == "" then one.shown else ""
@@ -652,7 +652,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
 }
 
 positional fn has_open_type(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in Pir.each(m.openings.items, f.takes) { one.is_type })
+  return any(for one in Pir.each(m.openings.used(), f.takes) { one.is_type })
 }
 
 positional fn is_left_open(m: &Pir.Module, written: [Pir.Function], name: u32) -> bool {
@@ -667,7 +667,7 @@ positional fn reach(s: &Session, to: &Lists.List(u32), name: [u8]) {
   s.put_lent(&to, first)
   var next = from
   while next < to.count bound nowhere {
-    let one = s.parts.get(to.items[next] else 0) else { break }
+    let one = s.parts.get(to.used()[next] else 0) else { break }
     next += 1
     let m = &checked_at(one.made)[0].checking.module
     for e in m.externals.used() {
@@ -735,7 +735,7 @@ positional fn clean(s: &Session, m: &Pir.Module, room: &Edited.Room) {
   let c = &s.code
   let body = stack(Pir.Body)
   for k in 0..m.functions.count {
-    let f = m.functions.items[k] else { break }
+    let f = m.functions.used()[k] else { break }
     if not Pir.show(of = &m, function = f, to = &body) { return }
     c.room.arena.reset(0)
     Edited.forget(&c, &s.made, false)
@@ -747,7 +747,7 @@ positional fn clean(s: &Session, m: &Pir.Module, room: &Edited.Room) {
     rows = Pir.begin(of = &m)
     Edited.put_into(&s.made, &m, &c, &room)
     Pir.finish(of = &m, function = &rows)
-    let made = &m.functions.items[k] else { break }
+    let made = &m.functions.used()[k] else { break }
     made.steps = rows.steps
     made.values = rows.values
     made.regions = rows.regions
@@ -786,10 +786,10 @@ positional fn put_stop(s: &Session, at: u32, made: &Checker.Checked) {
 
 // Checks the module or interface at [at], whose imports are checked.
 positional fn check_one(s: &Session, at: u32) -> bool {
-  let one = &s.parts.items[at] else { return false }
+  let one = &s.parts.used()[at] else { return false }
   if one.state == .failed { return true }
   one.state = .failed
-  let links = Pir.each(s.links.items, one.imports)
+  let links = Pir.each(s.links.used(), one.imports)
   var cut = false
   for link in links {
     let other = s.parts.get(find(&s, link.name) else nowhere) else Part(state = .checked)
@@ -827,7 +827,7 @@ positional fn needs_body(form: Interfaces.Form) -> bool {
 
 // Tells that the module at [at] exports a function whose callers need its body, though none may take it.
 positional fn tell_open(s: &Session, at: u32) -> bool {
-  let one = &s.parts.items[at] else { return false }
+  let one = &s.parts.used()[at] else { return false }
   let face = stack(Interfaces.Interface)
   if not s.read_face(one.shown, &face) { return false }
   let types = face.types
@@ -916,7 +916,7 @@ const two_before: [u8] = "Running worlds have conflicting layouts for `{a}`\nnot
 
 // Finds the state that the `migrate` of the module at [at] has to take over.
 positional fn find_before(s: &Session, at: u32) {
-  let one = &s.parts.items[at] else { return }
+  let one = &s.parts.used()[at] else { return }
   let tree = &file_at(one.file)[0].tree
   let module = one_module(&tree)
   if one.sort != .module or module == nowhere { return }
@@ -1006,7 +1006,7 @@ export positional fn known(s: &Session) -> [u32] {
 }
 
 positional fn check_world(s: &Session, at: u32) -> bool {
-  let one = &s.parts.items[at] else { return true }
+  let one = &s.parts.used()[at] else { return true }
   let place = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(Realm)))
   if place == 0 { return false }
   one.realm = place
@@ -1031,7 +1031,7 @@ positional fn check_world(s: &Session, at: u32) -> bool {
     if k == at { own = all.count }
     s.room.push(&all, Worlds.Home(tree = file.tree, at = part.node, words = file.words))
   }
-  w.homes = &all.items[0..all.count] else { return false }
+  w.homes = &all.used()
   if not w.check(own) { return false }
   let book = &w.book
   tell(&s, one.source, book.mistakes.used(), book.edits.used(), book.words.used())
@@ -1153,13 +1153,13 @@ positional fn number(
   let edits: &[Said.Edit] = s.room.zeros(book.edits.count)
   let last = there.end
   for k in 0..length(mistakes) {
-    var x = book.mistakes.items[k] else { break }
+    var x = book.mistakes.used()[k] else { break }
     x.start = min(sat(there.start + sat(x.start - from)), last)
     x.end = clamp(sat(there.start + sat(x.end - from)), x.start, max(last, x.start))
     mistakes[k] = x
   }
   for k in 0..length(edits) {
-    var x = book.edits.items[k] else { break }
+    var x = book.edits.used()[k] else { break }
     x.start = min(sat(there.start + sat(x.start - from)), last)
     x.end = clamp(sat(there.start + sat(x.end - from)), x.start, max(last, x.start))
     edits[k] = x
@@ -1221,7 +1221,7 @@ export fn settle(s: &Session) {
     for k in 0..s.messages.count { if s.claims(source, k) { s.room.push(&claims, k) } }
     if claims.count == 0 or (claims.count > 1 and s.left(source, claims.used()) == .fix) { continue }
     for n in 0..claims.count {
-      let at = claims.items[n] else { break }
+      let at = claims.used()[n] else { break }
       let was = Excerpts.trust(s.edits_of(at))
       var trust: Said.Trust = if was == .fix then .suggestion else .fix
       if n < most_tried {
@@ -1251,7 +1251,7 @@ positional fn claims(s: &Session, source: u32, at: u32) -> bool {
 
 // Has the edits of the message [at] be trusted no more than [trust].
 positional fn trust(s: &Session, at: u32, trust: Said.Trust) {
-  let one = &s.messages.items[at] else { return }
+  let one = &s.messages.used()[at] else { return }
   let made: &[Said.Edit] = s.room.zeros(length(one.edits))
   for k in 0..length(made) {
     var edit = one.edits[k] else { break }
@@ -1378,11 +1378,11 @@ positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
 /// Checks the blocks of tests of the module at [at] of [Session.parts], which is checked, and tries them. [to] counts
 /// them if [runs], or else only says what is wrong with them. Returns `false` if the system gives no memory.
 export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> bool {
-  let one = &s.parts.items[at] else { return true }
+  let one = &s.parts.used()[at] else { return true }
   if one.sort != .module or one.made == 0 or one.is_broken { return true }
   if one.state != .checked {
     // What is wrong with its imports would be told again.
-    for link in Pir.each(s.links.items, one.imports) {
+    for link in Pir.each(s.links.used(), one.imports) {
       if (s.parts.get(find(&s, link.name) else nowhere) else Part()).state != .checked { return true }
     }
   }
@@ -1440,7 +1440,7 @@ export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
   again.file = file
   if length(file_at(file)[0].mistakes) == 0 {
     let mark = s.room.arena.mark()
-    if let one = &s.sources.items[was.source] {
+    if let one = &s.sources.used()[was.source] {
       one.text = text
       one.file = file
     }
@@ -1449,7 +1449,7 @@ export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
     for k in 1..tree.node(0).next { if sort_of(&tree, k) != none and named(&tree, k, 1) == was.name { node = k } }
     let own = s.only(was.source, node)
     if own != file { again.own = own }
-    if let one = &s.parts.items[at] {
+    if let one = &s.parts.used()[at] {
       one.file = own
       one.node = node
     }
@@ -1511,7 +1511,7 @@ export positional fn link_into(
   s.room.push(&all, at)
   var next: u32 = 0
   while next < all.count bound nowhere {
-    let k = all.items[next] else { break }
+    let k = all.used()[next] else { break }
     next += 1
     let m = if k == at then &own else &checked_at((s.parts.get(k) else Part()).made)[0].checking.module
     for e in m.externals.used() {
@@ -1541,7 +1541,7 @@ export fn reached(s: &Session, first: u32, to: &Lists.List(u32)) {
   s.room.push(&to, first)
   s.room.push(&open, Visit(part = first, next = 0))
   while open.count > 0 bound nowhere {
-    let last = &open.items[open.count - 1] else { break }
+    let last = &open.used()[open.count - 1] else { break }
     let one = s.parts.get(last.part) else { break }
     let m = &checked_at(one.made)[0].checking.module
     // First what it imports, and then what its code calls without an import.
@@ -1554,7 +1554,7 @@ export fn reached(s: &Session, first: u32, to: &Lists.List(u32)) {
       if e.convention != .puck { continue }
       name = Pir.text(of = &m, symbol = e.library)
     } else {
-      open.count = sat(open.count - 1)
+      open.truncate(sat(open.count - 1))
       continue
     }
     let next = s.behind(name) else { continue }
@@ -1570,7 +1570,7 @@ positional fn behind(s: &Session, name: [u8]) -> u32? {
   let one = s.parts.get(at) else { return none }
   if one.sort == .module { return if one.state == .checked then at else none }
   for k in 0..s.parts.count {
-    let other = &s.parts.items[k] else { break }
+    let other = &s.parts.used()[k] else { break }
     if other.sort == .module and other.implements == name and other.state == .checked { return k }
   }
   return none
