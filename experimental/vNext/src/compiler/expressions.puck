@@ -845,6 +845,10 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   let optional = max(kept_type(&c, left), kept_type(&c, right))
   if optional != 0 {
     if not want.several { return never(&c, .values_that_have_an_order, node) }
+    // What a call gives that may give none is asked for first.
+    if missing_type(&c, ungrouped(&c, left)) != 0 or missing_type(&c, ungrouped(&c, right)) != 0 {
+      return never(&c, .value_that_is_not_none, node)
+    }
     let one = kept(&c, left, optional, false)
     let two = kept(&c, right, optional, false)
     return if c.goes_on() then Records.compared(&c, op, one, two) else Checking.Found()
@@ -992,7 +996,21 @@ positional fn maybe_equal(
   let own = Optionals.opened(&c, found)
   let of = own.value
   let from = c.draft.here()
+  // Two that both may be none have no answer that a `==` between them could mean.
+  if may_miss(&c, ungrouped(&c, right)) { return never(&c, .value_that_is_not_none, node) }
+  let outer = c.draft.open()
   let two = expression(&c, right, Natives.beside(Checking.Want(exact = true, several = of.gives == .parts), of))
+  let is_asked = c.goes_on() and two.ease == .asked and of.gives != .parts and two.gives != .parts
+  if is_asked {
+    // It is worked out only where there is one to compare it with.
+    let paired = Natives.pair(&c, of, two, true, node)
+    let same = Operators.held(&c, Numbers.compared(&c, .equal, paired.a, paired.b, node))
+    let region = c.draft.shut(outer)
+    if not c.goes_on() { return Checking.Found() }
+    let all = Optionals.kept(&c, Numbers.met(&c, .bits_and, own.there, same, region))
+    return if op == .equal then all else Numbers.joined(&c, .complement, all, Checking.Found())
+  }
+  c.draft.hoist(c.draft.shut(outer))
   if not c.goes_on() { return Checking.Found() }
   if Records.is_view(&c, of.type) and Records.is_view(&c, two.type) and Records.is_eager(&c, two) {
     let a = stack(Alike.Side(seen = seen_in(&c, of, from, node)))
@@ -2988,6 +3006,7 @@ positional fn is_linear(c: &Checking.Checking, value: u32) -> bool {
       return code.step(maker).region != 0
           or step.op == .nothing
           or step.op == .call
+          or step.op == .call_pointer
           or step.op == .load
           or step.op == .constant
     }
@@ -3764,9 +3783,16 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
     exact = to.kind.is_integer(),
     is_wide = to.kind.bytes() > 16,
     is_sum = c.fails,
+    several = to.kind == .ptr,
     is_place = true,
   )
   var found = expression(&c, node, want)
+  if c.goes_on() and found.gives == .parts and to.kind == .ptr {
+    if not Hosts.is_one(&c, found.type) { return never(&c, .structs_where_numbers_stand, node) }
+    // The table of the host lies at an address.
+    found = Records.leaf(&c, found, 0)
+    found.type = c.plain(.ptr)
+  }
   if to.kind == .ptr { found = Addresses.bare(&c, found, node) }
   // Numbers differ in nothing but where they lie, which the place asks for.
   let are_plain = c.row(found.type).is.form == .plain and c.row(to.type).is.form == .plain

@@ -2,6 +2,7 @@
 /// Their bytes go from the one place to the other in words of up to 16, from the first to the last. `h.sums = 0` has
 /// every element begin with the one value.
 module Copies
+import Begins
 import Bounds
 import Checking
 import Expressions
@@ -88,6 +89,36 @@ export positional fn each(c: &Checking.Checking, to: Checking.Found, node: u32) 
   }
   c.args.count = min(c.args.count, values.at)
   Places.wrote(&c, to)
+}
+
+/// Whether [node] is `T()` for what lies at [to], a struct `T` that stays there or an array of such.
+export positional fn is_anew(c: &Checking.Checking, to: Checking.Found, node: u32) -> bool {
+  let row = c.row(to.type)
+  if to.gives != .place or c.kind(node) != .Invoke or c.count(c.part(node, 1)) != 0 { return false }
+  let type = if row.is.form == .array then row.is.of else to.type
+  let of = c.row(type)
+  if of.is.form != .record or of.traits & .in_place == .none { return false }
+  let what = c.meant(c.part(node, 0))
+  return what.means == .type and (c.structs.get(what.at) else Checking.Struct()).type == type
+}
+
+/// Has the struct at [to], or each of the array there, begin again as its members say.
+export positional fn anew(c: &Checking.Checking, to: Checking.Found, node: u32) {
+  let row = c.row(to.type)
+  let is_array = row.is.form == .array
+  let type = if is_array then row.is.of else to.type
+  let of = c.row(type)
+  let begins = all(for one in c.members(type) {
+    one.start != 0 or c.row(one.type).traits & (.in_place | .can_start) == (.in_place | .can_start)
+  })
+  if not begins or of.is.facts != 0 or of.traits & (.open | .peopled) != .none { c.stop(.values_in_memory, node) }
+  if not c.goes_on() { return }
+  let into = Operators.held(&c, Places.address(&c, to))
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  clear(&c, into.value, row.bytes)
+  if is_array { Begins.elements(&c, into, type, row.is.count) } else { Begins.one(&c, into, type) }
+  Places.wrote(&c, to)
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
 }
 
 // Has the [bytes] from the address [into] on be zeros.

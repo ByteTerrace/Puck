@@ -1,0 +1,84 @@
+raw module T
+struct P { items: &[u32] = [] n: u32 = 0 }
+struct K { p: P m: u32 = 0 }
+positional fn found(p: &P, key: u32) -> u32? { return if length(p.items) > 3 then key else none }
+positional fn plain(p: &P, key: u32) -> u32 { return key }
+positional fn mk(p: ptr) -> &[P] { return view_from_pointer(&[P], p, 1) }
+struct W { number: u64? = none n: u64 = 0 }
+positional fn opens(record: [u8]) -> u64? { return if length(record) >= 8 then load(u64, record) else none }
+// ---
+fn a1(p: ptr) -> u32? { return view_from_pointer(&[P], p, 1)[0].found(3) }
+
+fn a2(p: ptr) -> u32 { return view_from_pointer(&[P], p, 1)[0].plain(3) }
+
+fn a3(p: ptr) -> u32? { let a = view_from_pointer(&[P], p, 1)[0].found(3)  return a }
+
+fn a4(p: &[P]) -> u32? { return p[0].found(3) else none }
+
+fn a5(p: ptr) -> u32? { return mk(p)[0].found(3) }
+
+fn a6(p: ptr) { let _ = view_from_pointer(&[P], p, 1)[0].found(3) }
+
+fn a7(p: ptr) -> u32 { if let a = view_from_pointer(&[P], p, 1)[0].found(3) { return a }  return 0 }
+
+fn a8(p: ptr) -> bool { return view_from_pointer(&[P], p, 1)[0].found(3) == 3 }
+
+fn a9(p: &[P; 2]) -> u32? { return p[0].found(3) }
+
+fn b1(p: ptr) -> u32? { return view_from_pointer(&[K], p, 1)[0].p.found(3) }
+
+fn c1(text: [u8], w: &W) -> bool { return opens(text) == w.number }
+
+fn c2(text: [u8], w: &W) -> bool { return opens(text) != w.number }
+
+fn c3(p: ptr, text: [u8]) -> u32 { return view_from_pointer(&[P], p, 1)[0].found(3) else 4 }
+
+fn c4(p: ptr) -> u32 { return view_from_pointer([P], p, 1)[0].found(3) else 4 }
+
+fn c5(p: ptr) -> u32 { return view_from_pointer(&[P], p, 1)[1].found(3) else 4 }
+
+fn c6(p: ptr) -> u32? { return view_from_pointer(&[P], p, 1)[0].lost(3) }
+
+fn c7(p: ptr) -> u16? { return view_from_pointer(&[P], p, 1)[0].found(3) }
+
+fn c8(p: ptr) -> u32? { return view_from_pointer(&[P], p, 1)[0].found("a") }
+
+fn c9(p: ptr) -> u32? { return if p == null then none else view_from_pointer(&[P], p, 1)[0].found(3) }
+
+fn d1(p: ptr) -> u16 { return if p == null then 4 else (view_from_pointer(&[P], p, 1)[0].found(3) else 70000) }
+
+fn d2(text: [u8], w: &W) -> bool { return opens(text) == w.n }
+
+fn d3(text: [u8], w: &W, v: &W) -> bool { return w.number == v.n }
+
+fn d4(w: &W, v: &W) -> bool { return w.number == v.number }
+
+fn d5(w: &W, n: u64) -> bool { return n == w.number }
+
+fn e1(text: [u8], n: u64?) -> bool { return opens(text) == n }
+
+fn e2(text: [u8]) -> bool { return opens(text) == opens(text) }
+
+fn e3(text: [u8], w: &W) -> bool { let n = w.number  return opens(text) == n }
+
+fn e4(text: [u8], w: &W) -> bool { let n = w.number else { return false }  return opens(text) == n }
+
+fn e5(text: [u8], w: &W) -> bool { if opens(text) == w.n and w.n > 3 { return true }  return false }
+
+fn e6(text: [u8], w: &W) -> bool { return opens(text) != w.n }
+
+fn e8(text: [u8], v: [u64], i: u64) -> bool { return opens(text) == v[i] }
+
+fn e9(text: [u8], v: [u64], i: u64) -> bool { return if i < length(v) then opens(text) == v[i] else false }
+
+fn f1(text: [u8], w: &W) -> bool { return opens(text) == (w.number else 3) }
+
+fn f2(text: [u8], w: &W) -> bool { return w.n == opens(text) }
+
+fn g1(text: [u8], w: &W) -> bool { return w.number == opens(text) }
+
+fn g2(w: &W, n: u64) -> bool { return n == w.n + 1 }
+
+fn g3(w: &W, n: u64) -> bool { return w.n + 1 == n }
+
+fn g6(text: [u8], w: &W, i: u32) -> bool { return opens(text) == 5 + u64(i) }

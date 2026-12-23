@@ -1046,6 +1046,10 @@ positional fn assign(c: &Checking.Checking, node: u32) {
     let there = if is_located then own.there else Expressions.located(&c, c.target(node))
     if there.gives != .place or not there.writes { c.stop(.place_that_can_be_written, node) }
     if not c.goes_on() { return }
+    if not is_located and Copies.is_anew(&c, there, last) {
+      Copies.anew(&c, there, last)
+      return
+    }
     if not is_located and Copies.is_each(&c, there, last) {
       Copies.each(&c, there, last)
       return

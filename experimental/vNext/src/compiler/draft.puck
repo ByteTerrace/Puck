@@ -366,6 +366,8 @@ positional fn works(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
   return step.region != 0
       or step.op == .call
+      or step.op == .call_pointer
+      or step.op.within(.exchange, .exchange_if)
       or step.op == .load
       or step.op == .store
       or (step.op == .select and d.code.step(d.code.maker(d.code.read_at(at, 0))).op == .call)
