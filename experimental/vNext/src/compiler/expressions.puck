@@ -159,6 +159,7 @@ positional fn nested(
   if kind == .Name { return named(&c, node, want) }
   if kind == .Group and c.count(node) == 1 { return expression(&c, c.part(node, 0), want) }
   if kind == .Group and is_by_order(&c, want.type) { return made(&c, want.type, node, false, node) }
+  if kind == .Group and c.row(want.type).is.form == .record { return TellCalls.named_record(&c, node, want.type) }
   if kind == .Group { return tuple(&c, node, want) }
   if kind == .Text and want.kind == .ptr and c.function != nowhere { return ended(&c, node) }
   if kind == .Select or kind == .Element or kind == .Part or kind == .Text {
@@ -299,7 +300,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     if table != 0 {
       let is_asked = c.row(want.type).is.form == .view
       let is_view = if c.function == nowhere then is_asked and Tables.is_text(&c, table) else is_asked or want.type == 0
-      return if is_view then Tables.shown(&c, table) else never(&c, .table_where_a_value_stands, node)
+      return if is_view then Tables.shown(&c, table) else TellTypes.table_value(&c, node)
     }
     return kept_as(&c, constant(&c, what.at), after)
   }
@@ -460,6 +461,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   var type = Checking.Said()
   if c.count(it.node) > 1 {
     type = said(&c, c.part(it.node, 0))
+    if type.kind == .ptr or (Records.is_view(&c, type.type) and c.row(type.type).is.marks & .writes != .none) {
+      TellTypes.constant_type(&c, c.first(it.node))
+    }
     found = fitted(&c, value, type)
   } else {
     found = expression(&c, value, Checking.Want(several = true))
@@ -539,7 +543,10 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
   }
   if c.goes_on() and not Tables.can_be(&c, of.type) { c.stop(.elements_that_a_constant_can_hold, it.node) }
   let is_text = c.kind(value) == .Text
-  if c.kind(value) != .List and not is_text { TellTypes.brackets(&c, value) }
+  if c.kind(value) != .List and not is_text {
+    if c.kind(value) == .Number and c.kind(type) == .ViewType { TellTypes.constant_type(&c, type) }
+    else { TellTypes.brackets(&c, value) }
+  }
   if c.kind(first) == .For { c.stop(.worked_out_constants, value) }
   if is_text and of.type != c.plain(.u8) { c.stop(.list, value) }
   if not c.goes_on() { return 0 }
@@ -557,17 +564,25 @@ positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -
     return Tables.add(&c, it.name, of.type, many, values, "")
   }
   var at = first
+  var failed = nowhere
   for nth in 0..many {
     let from = c.parts.count
+    let given = c.given.count
     let one = fitted(&c, at, of)
-    if not c.goes_on() { return 0 }
-    if not Tables.put(&c, values, nth, of.type, one) {
+    if c.telling and c.why == .fault {
+      if failed == nowhere { failed = c.where }
+      c.why = .none
+      c.given.count = min(c.given.count, given)
+    } else if not c.goes_on() {
+      return 0
+    } else if not Tables.put(&c, values, nth, of.type, one) {
       c.stop(.worked_out_constants, at)
       return 0
     }
     c.parts.count = min(c.parts.count, from)
     at = c.after(value, at)
   }
+  if failed != nowhere { c.stop(.fault, failed) return 0 }
   return Tables.add(&c, it.name, of.type, many, values, "")
 }
 
@@ -617,6 +632,10 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   let whole = c.tree.node(named)
   let kind = if Asks.is_asker(&c, node) then .u32 else c.kind_named(named)
   let what = c.meant(named)
+  if what.means != .family and c.word(named, 1) == "(" and c.count(named) == 1 and c.kind(c.first(named)) == .Number {
+    TellCalls.no_lanes(&c, named)
+    return Checking.Said()
+  }
   if what.means != .type and not ranged and Hosts.is_named(&c, named) {
     // Only who is called is given it.
     if c.kind(wrap(node - 1)) != .Parameter { TellTypes.host(&c, node) }
@@ -658,7 +677,9 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   let is_word = whole.next == named + 1 and whole.end == whole.first + 1
   let of = if is_word and kind == .none then Versions.vector(&c, c.word(named, 0)) else Pir.single(kind = kind)
   if not is_word or of.kind == .none {
-    TellNames.unknown_type(&c, node, named)
+    let text = c.word(named, 0)
+    if is_word and (text == "pool" or text == "handle" or text == "array") { TellTypes.unknown(&c, node) }
+    else { TellNames.unknown_type(&c, node, named) }
     return Checking.Said()
   }
   let is_real = of.kind == .float32 and not ranged
@@ -796,6 +817,7 @@ export positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u3
 export positional fn given(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return said(&c, node) }
   let of = named_type(&c, c.part(node, 0))
+  if c.goes_on() and c.row(of.type).traits & .in_place != .none { TellTypes.maybe_place(&c, node) }
   return if c.goes_on() then Checking.Said(type = Optionals.type_of(&c, of.type)) else of
 }
 
@@ -1057,12 +1079,13 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
       if (own.gives == .fraction and kind != .float32) or (Numbers.is_bare(own) and c.has(part, "/")) {
         return never(&c, .formulas, part)
       }
-      if own.gives == .parts or own.gives == .nothing { return never(&c, .vectors, part) }
+      if own.gives == .parts or own.gives == .place { return TellTypes.tuple_part(&c, node, own.type) }
+      if own.gives == .nothing { return never(&c, .vectors, part) }
       if not has_type and (kind == .none or (kind.is_integer() and own.kind.is_fixed())) { kind = own.kind }
     }
   }
   if kind == .none and want.several { kind = want.kind }
-  if kind == .none { return never(&c, .vectors, node) }
+  if kind == .none { return TellTypes.untyped_tuple(&c, node) }
   let first = c.given.count
   let outer = c.cuts
   c.cuts = false
@@ -1223,7 +1246,7 @@ positional fn beside_it(
   if one.gives == .whole and two.gives == .whole {
     return c.number(.bool, if Bounds.holds(op, one.range.low, two.range.low) then 1 else 0, two.after)
   }
-  if Numbers.is_bare(one) and Numbers.is_bare(two) { return never(&c, .formulas, node) }
+  if Numbers.is_bare(one) and Numbers.is_bare(two) { return TellTypes.literal_pair(&c, node) }
   let paired = Natives.pair(
     &c,
     Natives.fractional(&c, one, two, .none, node),
@@ -2237,6 +2260,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let is_taken = if of.more then count >= of.takes else count == of.takes
   if not is_taken and not of.more { return TellCalls.builtin_count(&c, node, of.takes) }
   if not is_taken or not takes(&c, if what.means == .built_in then what.at else 0, count, c.part(node, 1)) {
+    if of.does == .extreme and is_taken { return TellCalls.positional_only(&c, node) }
     return never(&c, .as_many_values_as_it_takes, node)
   }
   let outer = c.cuts
@@ -2350,7 +2374,16 @@ positional fn native(
       }
       var a = laned(&c, first, own)
       for nth in 1..count {
-        let b = laned(&c, argument(&c, node, nth), beside(&c, own, a))
+        let part = argument(&c, node, nth)
+        let b = laned(&c, part, beside(&c, own, a))
+        if c.telling and own.exact {
+          if b.gives == .whole and a.kind.is_integer() and not b.range.within(Bounds.full(a.kind)) {
+            TellTypes.too_large(&c, part, a.kind)
+          }
+          if a.gives == .whole and b.kind.is_integer() and not a.range.within(Bounds.full(b.kind)) {
+            TellTypes.too_large(&c, first, b.kind)
+          }
+        }
         a = if Lanes.is_one(&c, a) or Lanes.is_one(&c, b) then Lanewise.operated(&c, of.op, a, b, own, node)
             else Natives.extreme(&c, of.op, a, b, own, node)
       }
@@ -2359,7 +2392,7 @@ positional fn native(
     clamp {
       let count = c.count(c.part(node, 1))
       if count == 1 { return within_place(&c, first, want, node) }
-      if count != 3 { return never(&c, .as_many_values_as_it_takes, node) }
+      if count != 3 { return TellCalls.builtin_count(&c, node, 3) }
       var own = want
       if own.kind == .none and Lanes.count(&c, own.type) == 0 and is_untyped(&c, first) {
         own.kind = peer_kind(&c, node, 3)
@@ -2401,7 +2434,10 @@ positional fn native(
       return if Lanes.is_one(&c, a) then Lanewise.whole(&c, of.op, a, want, node)
           else Natives.whole(&c, of.op, a, want, node)
     }
-    length { return measured(&c, first) }
+    length {
+      if c.kind(first) == .Name and c.meant(first).means == .cell { return TellTypes.cell_length(&c, node) }
+      return measured(&c, first)
+    }
     stack { return buffer(&c, first, want, node) }
     grant { return granted(&c, first, node) }
     size { return sized(&c, first, node) }
@@ -4200,6 +4236,12 @@ positional fn is_by_order(c: &Checking.Checking, type: u32) -> bool {
 // The value of the struct [type] whose members the parts of [all] say, each with its name if they are [argued]. They
 // stand in the order in which the struct has them, and whichever is not there begins as that says.
 positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, node: u32) -> Checking.Found {
+  if is_by_order(&c, type) {
+    if argued and any(for k in 0..c.count(all) { c.tree.own_token(c.part(all, k)) != none }) {
+      return TellCalls.positional_record(&c, node, all, type)
+    }
+    if c.count(all) > length(c.members(type)) { return TellCalls.extra_member(&c, all, type) }
+  }
   let first = c.given.count
   let outer = c.cuts
   c.cuts = false
@@ -4358,7 +4400,7 @@ positional fn read(c: &Checking.Checking, place: Checking.Found, from: u32) -> C
 positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if node == c.aim.node { return c.aim.found }
   let base = c.part(node, 0)
-  if c.meant(node).means != .nothing { return named(&c, node, Checking.Want()) }
+  if c.meant(node).means != .nothing { return named(&c, node, want) }
   let what = c.meant(base)
   if what.means == .module { return TellNames.missing_module_member(&c, node) }
   if what.means == .type {
@@ -5665,7 +5707,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     let may_change = Records.may_change(&c, to.type)
     let is_there = found.gives == .place and c.row(found.type).same == c.row(want.of).same
     if not is_there or (may_change and not (found.writes and is_led)) {
-      return TellTypes.reference(&c, node, found, to.type)
+      return TellTypes.reference(&c, node, found, to.type, if c.telling then TellNames.copied_from(&c, node) else nowhere)
     }
     let parts = c.parts.count
     c.kept.push(&c.parts, Places.address(&c, found))
@@ -5932,7 +5974,7 @@ export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
       and c.row(found.type).is.form == .reference
       and (c.kind(inner) == .Invoke or (c.kind(inner) == .Unary and c.word(inner, 0) == "&"))
   if c.goes_on() and found.gives == .parts and to.kind == .ptr and not is_lent {
-    if not Hosts.is_one(&c, found.type) { return never(&c, .structs_where_numbers_stand, node) }
+    if not Hosts.is_one(&c, found.type) { return TellTypes.mismatch(&c, node, found, to.type) }
     // The table of the host lies at an address.
     found = Records.leaf(&c, found, 0)
     found.type = c.plain(.ptr)

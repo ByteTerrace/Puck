@@ -157,9 +157,15 @@ export positional fn agree(c: &Checking.Checking) {
       let to = c.functions.get(one.of) else { return }
       if to.compares & (1u64 << (one.open & 63)) == 0 { continue }
       if compared(&c, one.by, one.type) { grows = true }
-      if c.row(one.type).traits & .holds_view != .none {
-        TellTypes.required(&c, one.node, c.opens.get(wrap(to.opens.at + one.open)) else 0, one.type, false)
-      }
+    }
+  }
+  // A call may be visited many times. Tell its fault once, when all the comparisons are known.
+  for one in c.closes.used() {
+    let to = c.functions.get(one.of) else { return }
+    if to.compares & (1u64 << (one.open & 63)) == 0 or c.row(one.type).traits & .holds_view == .none { continue }
+    if c.final_fault(one.node) {
+      TellTypes.requirement(&c, one.node, c.opens.get(wrap(to.opens.at + one.open)) else 0, one.type, false)
+      let _ = c.is_done((c.functions.get(one.by) else Checking.Function(outside = "")).name, false)
     }
   }
 }
@@ -325,10 +331,10 @@ export positional fn decided(c: &Checking.Checking, open: u32, from: u32, gives:
   for k in from..max(from, c.says.count) {
     let one = c.says.get(k) else { break }
     if one.open != number { continue }
-    if one.exactly and one.type != first.type { c.stop(.arguments_that_agree_on_a_type, node) }
+    if one.exactly and one.type != first.type { TellTypes.disagree(&c, node, first.type, one.type) }
     // The place of a value takes a number of another type, or refuses the value itself.
     if not one.exactly and not first.exactly and bare(&c, one.type) != bare(&c, first.type) {
-      c.stop(.arguments_that_agree_on_a_type, node)
+      TellTypes.disagree(&c, node, first.type, one.type)
     }
   }
   if first.type == 0 and want != 0 {

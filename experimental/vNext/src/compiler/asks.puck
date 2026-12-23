@@ -256,6 +256,12 @@ export positional fn named(c: &Checking.Checking, node: u32) -> u32 {
 export positional fn input(c: &Checking.Checking, one: Checking.Input) -> u32 {
   let node = asked_in(&c, one.node)
   if c.kind(node) != .NamedType { return 0 }
+  // A broken state layout can hide the field. The script declaration still says who can ask for it.
+  if c.tree.node(node).end == c.tree.node(node).first + 1 {
+    if let script = c.scripts.get(Scripts.numbered(&c, c.word(node, 0))) {
+      if not script.is_exported { TellTypes.private_script(&c, node) return 0 }
+    }
+  }
   let type = named(&c, node)
   if type == 0 { return 0 }
   let row = &c.functions.items[one.ask] else { return type }
