@@ -26,43 +26,10 @@ export positional fn write(c: &Checking.Checking) -> [u8] {
   d.starts = starts
   let _ = d.type(types, clamp(length(types), 1, greatest(u32)) - 1)
   if d.pen.short { c.no_room() }
-  if not d.is_whole() {
-    for t in types {
-      for m in t.members { if (types[m.type] else t).form == .special and m.name == "" { c.stop(.views, 0) } }
-      for m in t.members { if (types[m.type] else t).form == .special { c.stop(.variable_without_a_value, 0) } }
-      if t.form == .population or t.form == .member { c.stop(.variant_for_each_arm, 0) }
-      for m in t.members {
-        if (types[m.type] else t).form == .special {
-          if m.name == "due" { c.stop(.optional_views, 0) }
-          if m.name == "at" { c.stop(.values_of_several_parts, 0) }
-          if m.name == "answer" { c.stop(.variable_without_a_value, 0) }
-          if m.name == "n" { c.stop(.worlds, 0) }
-          if m.name == "a" { c.stop(.addresses_of_such_functions, 0) }
-          if m.name == "one" { c.stop(.states_of_other_types, 0) }
-        }
-      }
-      for m in t.variants {
-        if m.type > length(types) { c.stop(.worlds, 0) }
-        if m.type != 0 and m.name == "none" { c.stop(.views, 0) }
-        if m.type == 1 and types[0].form == .special { c.stop(.populations, 0) }
-      }
-      for m in t.variants { if m.type != 0 and (types[m.type - 1] else t).form == .special { c.stop(.abs_in_a_wider_type, 0) } }
-      if t.form == .named and t.kind == 0 { c.stop(.optional_views, 0) }
-      if t.form == .none { c.stop(.variable_without_a_value, 0) }
-    }
-    for t in types {
-      if t.form == .special and length(types) == 1 { c.stop(.worlds, 0) }
-      if t.form == .special and length(types) == 2 { c.stop(.abs_in_a_wider_type, 0) }
-      if t.form == .special and types[0].form == .special { c.stop(.optional_views, 0) }
-      if t.form == .array and (types[t.of] else t).form == .special { c.stop(.populations_without_their_module, 0) }
-      if t.form == .special { c.stop(if t.name == "nothing" then .populations else .views_of_one_type, 0) }
-      if t.form == .none { c.stop(.optional_views, 0) }
-    }
-    if d.pen.bytes.cut { c.stop(.values_of_several_parts, 0) }
- c.stop(.views, 0) }
+  if not d.is_whole() { c.stop(.states_of_other_types, 0) }
   if not c.goes_on() { return "" }
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, d.count, d.pen.text.used(), image, &c.kept.arena.source)
-  if made.fault == .room { c.no_room() } else if made.fault != .none { c.stop(.worlds, 0) }
+  if made.fault == .room { c.no_room() } else if made.fault != .none { c.stop(.states_of_other_types, 0) }
   return made.text
 }
