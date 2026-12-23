@@ -101,7 +101,7 @@ positional fn take_apart(text: [u8], to: &Decimal) -> bool {
   to.raised = true
   let sign = text[at + 1] else { return false }
   at += if sign == '-' or sign == '+' then 2 else 1
-  let size = digits(text[at..]) else { return false }
+  let size = Texts.parse_digits(text = text[at..]) else { return false }
   let power: i32 in 0..=9999 = size else { return false }
   to.power = clamp(to.power + (if sign == '-' then -power else power))
   return true
@@ -184,17 +184,10 @@ positional fn read_fixed(text: [u8], kind: Kinds.Kind) -> u128? {
   return signed(size, number.negative, kind)
 }
 
-/// The whole number that the digits [text] say, or `none` if they are none or say more than 128 bits hold. A literal
-/// may begin with zeros, which [Texts.parse_u128] does not take.
-export positional fn digits(text: [u8]) -> u128? {
-  let first = first_position(for c in text where c != '0') else length(text)
-  return Texts.parse_u128(text = text[min(first, sat(length(text) - 1))..])
-}
-
 positional fn read_whole(text: [u8], kind: Kinds.Kind) -> u128? {
   if length(text) > longest { return none }
   let negative = length(text) > 0 and text[0] == '-'
-  let size = digits(text[u64(if negative then 1 else 0)..] else "") else { return none }
+  let size = Texts.parse_digits(text = text[u64(if negative then 1 else 0)..] else "") else { return none }
   return signed(size, negative, kind)
 }
 

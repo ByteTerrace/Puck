@@ -9,7 +9,6 @@ import Grammar
 import Growable
 import Indexes
 import Lists
-import Literals
 import Memory
 import Sorts
 import Texts
@@ -106,7 +105,7 @@ positional fn worth(text: [u8]) -> u64? {
   if head == "0x" or head == "0X" {
     wide = Texts.parse_hexadecimal(text = text[2..] else "") else { return none }
   } else {
-    wide = Literals.digits(text) else { return none }
+    wide = Texts.parse_digits(text = text) else { return none }
   }
   let all: u64 = wide else { return none }
   return all

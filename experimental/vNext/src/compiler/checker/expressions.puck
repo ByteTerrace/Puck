@@ -75,6 +75,7 @@ import TellFlow
 import TellNames
 import TellRanges
 import TellTypes
+import Texts
 import Tied
 import Types
 import Versions
@@ -273,22 +274,6 @@ positional fn literal(c: &Checking.Checking, node: u32) -> Checking.Found {
   return read_literal(&c, node, .none)
 }
 
-// The magnitude of the least i256 and the upper half of u256 have no positive i256 representation.
-export positional fn magnitude(digits: [u8]) -> u256? {
-  let hex = length(digits) > 1 and digits[1] == 'x'
-  var n: u256 = 0
-  for byte in if hex then digits[2..] else digits {
-    if byte == '_' { continue }
-    let digit = if byte >= '0' and byte <= '9' then byte - '0'
-        else if hex and byte >= 'a' and byte <= 'f' then byte - 'a' + 10
-        else if hex and byte >= 'A' and byte <= 'F' then byte - 'A' + 10
-        else 16
-    if digit >= 16 { return none }
-    n = n * (if hex then 16 else 10) + digit else { return none }
-  }
-  return n
-}
-
 positional fn read_literal(c: &Checking.Checking, node: u32, want: Kinds.Kind) -> Checking.Found {
   let token = c.tree.node(node).first
   let text = c.tree.tokens.text(token)
@@ -304,7 +289,8 @@ positional fn read_literal(c: &Checking.Checking, node: u32, want: Kinds.Kind) -
   }
   let is_hex = length(digits) > 1 and digits[1] == 'x'
   if length(digits) >= 50 and (is_hex or not any(for b in digits where b == '.')) {
-    let n = magnitude(digits) else { return TellTypes.magnitude(&c, node) }
+    // The magnitude of the least i256 and the upper half of u256 have no positive i256 representation.
+    let n = Texts.parse_grouped(text = digits) else { return TellTypes.magnitude(&c, node) }
     if n > greatest(i256) {
       if kind != .u256 and (kind != .none or want != .u256) {
         if kind.is_integer() or want.is_integer() {
@@ -1109,11 +1095,13 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let end = number_end(token)
     let kind = Kinds.named(text = token[end..]) else .none
     if kind.is_integer() and kind.is_signed() {
-      if let n = magnitude(token[0..end]) {
+      if let n = Texts.parse_grouped(text = token[0..end]) {
         if n == 1u256 << (8 * max(kind.bytes(), 1) - 1) { return c.number(kind, Bounds.full(kind).low, before) }
       }
     }
-    if length(token) >= 64 and magnitude(token) == 1u256 << 255 { return c.number(.none, least(i256), before) }
+    if length(token) >= 64 and Texts.parse_grouped(text = token) == 1u256 << 255 {
+      return c.number(.none, least(i256), before)
+    }
   }
   let a = if_there(&c, expression(&c, inner, own))
   if text == "-" and want.mode == .proved and a.gives == .number and a.kind.is_integer() and is_known(&c, inner) {

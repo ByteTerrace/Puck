@@ -267,6 +267,28 @@ export fn parse_i128(text: [u8]) -> i128? {
   return whole
 }
 
+/// Does what [parse_u128] does, and takes zeros in front as well, as a number of a fixed width has them: `007` is 7.
+export fn parse_digits(text: [u8]) -> u128? { return digits_of(text = text, zero = 0u128) }
+
+/// Returns the number that [text] is as a source writes a long one: decimal digits, or hexadecimal ones in letters of
+/// either case behind `0x`, with a `_` wherever it helps to read them, and any zeros in front. Returns `none` if [text]
+/// has another byte or no digit at all, or says more than a `u256` holds.
+export fn parse_grouped(text: [u8]) -> u256? {
+  let is_hex = starts_with(text = text, front = "0x")
+  let base: u8 = if is_hex then 16 else 10
+  var n: u256 = 0
+  var is_number = false
+  let digits = text[(if is_hex then 2 else 0)..] else ""
+  for c in digits {
+    if c == '_' { continue }
+    let digit = nibble(c = small(c = c)) else { return none }
+    if digit >= base { return none }
+    n = n * base + digit else { return none }
+    is_number = true
+  }
+  return if is_number then n else none
+}
+
 // Whether [text] begins with a 0 that a number is not written with.
 fn has_zeros(text: [u8]) -> bool { return length(text) > 1 and text[0] == '0' }
 
@@ -338,6 +360,28 @@ example {
   parse_i128(text = "170141183460469231731687303715884105727") == greatest(i128)
   parse_i128(text = "170141183460469231731687303715884105728") == none
   parse_i128(text = "-0") == none and parse_i128(text = "-") == none and parse_i128(text = "--1") == none
+}
+
+example {
+  parse_digits(text = "007") == 7 and parse_digits(text = "0") == 0 and parse_digits(text = "") == none
+  parse_digits(text = "340282366920938463463374607431768211456") == none and parse_digits(text = "1_0") == none
+  parse_grouped(text = "1_000_000") == 1000000 and parse_grouped(text = "0xFF_ff") == 0xFFFF
+  parse_grouped(text = "007") == 7 and parse_grouped(text = "0x") == none and parse_grouped(text = "_") == none
+  parse_grouped(text = "1f") == none and parse_grouped(text = "0X1") == none and parse_grouped(text = "") == none
+  parse_grouped(text = "0x8000000000000000000000000000000000000000000000000000000000000000") == 1u256 << 255
+  parse_grouped(text = "0x1_0000000000000000000000000000000000000000000000000000000000000000") == none
+  parse_grouped(text = "115792089237316195423570985008687907853269984665640564039457584007913129639936") == none
+}
+
+// A number without `_` is read as the readers of one base read it.
+property(n: u128) {
+  let digits = decimal(n, stack([u8; longest_number]))
+  parse_grouped(text = digits) == u256(n) and parse_digits(text = digits) == n
+  let low: u8 = wrap(u8(n))
+  let w = stack(Writer(to = stack([u8; 4])))
+  w.write("0x")
+  w.write_hex([low])
+  parse_grouped(text = w.written() else "") == u256(low)
 }
 
 example {
