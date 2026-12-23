@@ -22,8 +22,8 @@ import Types
 
 const nowhere: u32 = Pir.nowhere
 
-// Bytes of what a world has for each instance, before the addresses of its inputs (spec/abi.md).
-const before_inputs: u32 = 40
+/// Bytes of what a world has for each instance, before the addresses of its inputs (spec/abi.md).
+export const before_inputs: u32 = 40
 
 // ---- What an input is
 

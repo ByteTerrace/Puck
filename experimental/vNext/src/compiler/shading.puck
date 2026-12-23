@@ -105,7 +105,16 @@ export positional fn computed(c: &Checking.Checking, at: u32, index: Checking.Fo
   let word = term(&c, .add, base, offset)
   let is = c.row(kernel.gives.type).is
   let of = Pir.vector(kind = is.kind, lanes = clamp(is.lanes))
-  return result(&c, d.put(Pir.Step(op = .computed), [word], of, c.limits(kernel.gives.type), c.name("element")))
+  let made = d.put(Pir.Step(op = .computed), [word], of, c.limits(kernel.gives.type), c.name("element"))
+  return read(&c, made)
+}
+
+/// Keep the load on the path that proved its index. A vector carries this restriction on its single PIR value.
+export positional fn read(c: &Checking.Checking, made: u32) -> Checking.Found {
+  let type = c.plain_of(c.draft.code.type(made))
+  var own = c.value(made, type, c.draft.code.maker(made))
+  own.ease = .asked
+  return Lanes.closed(&c, own)
 }
 
 /// Both stages name the frame even if only one reads the dimensions or a snapshot.

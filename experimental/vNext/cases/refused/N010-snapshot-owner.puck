@@ -1,0 +1,8 @@
+module Paint
+input lamp: Lamp
+pass ink: compute(3) {
+  // says N010 placeholder
+  kernel(i: element_index) -> u32 { shown(lamp.ink) }
+}
+module Lamp
+export state { light: u32 = 0 }

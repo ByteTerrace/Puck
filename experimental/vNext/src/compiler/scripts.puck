@@ -114,6 +114,12 @@ export positional fn place(c: &Checking.Checking) {
     let script = c.scripts.get(k) else { break }
     c.mean(script.name, .field, wrap(fields + k))
   }
+  // Scripts go on in the `tick`, which the module has for them alone if its source has none.
+  if c.child(c.child(0, .Module), .Tick) != nowhere { return }
+  let node = (c.scripts.get(0) else Checking.Script()).node
+  let own = Checking.Function(name = c.name("tick"), node = node, effect = .sim, outside = "", makes = .tick)
+  c.kept.push(&c.functions, own)
+  c.miss(own.name, .function, .test_that_calls_it)
 }
 
 /// Adds the input with the ticks of a second, if a script waits for seconds. It is a number like others.
@@ -295,8 +301,13 @@ positional fn is_running(c: &Checking.Checking, there: Checking.Found) -> Checki
   return Operators.work(&c, what, stands(&c, there), c.number(.u8, idle, c.draft.here()))
 }
 
-/// The number of the tick that is played.
+/// The number of the tick that is played, or of the last one in a test.
 export positional fn clock(c: &Checking.Checking) -> Checking.Found {
+  if c.is_test_run() {
+    let next = c.locals.get(c.ticks) else Checking.Local()
+    let less = Operators.Made(op = .subtract, mode = .wrap, range = Bounds.full(.u64))
+    return Operators.work(&c, less, c.value(next.value, next.type, c.draft.here()), c.number(.u64, 1, c.draft.here()))
+  }
   let step = Pir.Step(op = .load)
   let value = c.draft.put(step, [c.world], Pir.single(kind = .u64), Bounds.full(.u64), c.name("clock"))
   return c.value(value, c.plain(.u64), c.draft.here())
@@ -306,7 +317,7 @@ export positional fn clock(c: &Checking.Checking) -> Checking.Found {
 export positional fn asked(c: &Checking.Checking, there: Checking.Found, name: [u8], node: u32) -> Checking.Found {
   if name == "running" { return is_running(&c, there) }
   if name != "ticks_left" { c.stop(.member_that_there_is, node) }
-  if not c.plays { c.stop(if c.is_test_run() then .what_scripts_go_on_in else .field_or_input_in_tick, node) }
+  if not c.plays and not c.is_test_run() { c.stop(.field_or_input_in_tick, node) }
   if not c.goes_on() { return Checking.Found() }
   let now = clock(&c)
   let when = Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())

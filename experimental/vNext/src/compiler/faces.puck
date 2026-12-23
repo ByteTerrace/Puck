@@ -39,7 +39,8 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   if c.is_raw { f.it.marks = Interfaces.raw }
   f.it.inputs = inputs(&c, &f)
   let count = count(for one in c.functions.used() where one.is_exported and one.several == nowhere)
-  let ticks: u32 = if c.child(c.child(0, .Module), .Tick) == nowhere then 0 else 1
+  let has_none = c.child(c.child(0, .Module), .Tick) == nowhere and c.scripts.count == 0
+  let ticks: u32 = if has_none then 0 else 1
   let functions: &[Interfaces.Function] = c.kept.zeros(sat(count + ticks))
   if ticks > 0 { if let first = &functions[0] { ticking(&c, &f, &first) } }
   var at = ticks
