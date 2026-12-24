@@ -13,6 +13,7 @@ raw module Priced
 import Arenas
 import Backend
 import CallTimes
+import CodeKeys
 import Cores
 import Costs
 import Edited
@@ -134,6 +135,126 @@ example {
     let made = stack(Lists.List(u8))
     PirText.write(to = &made, of = &own, from = &arena.source)
     made.used() == room.joined(["module m\n", if name == "f" then first else last])
+  }
+}
+
+const sample: [u8] = """
+module m
+
+table @t u32 [1, 2, 3]
+
+fn @main(%n: u32) -> (u32) effect sim {
+  %a = const u32 5
+  %b = call @few(%n) -> (u32)
+  %c = call @few(%b) -> (u32)
+  %d = call @apart(%a) -> (u32)
+  %e = call @wide(%a, %b, %c, %d, %a, %b, %c, %d, %n, %n, %n, %n, %n, %n, %n, %n, %n) -> (u32)
+  return %e
+}
+
+fn @other(%n: u32) -> (u32) effect sim {
+  %a = call @apart(%n) -> (u32)
+  return %a
+}
+
+fn @few(%n: u32) -> (u32) effect sim {
+  %b = add.wrap %n, %n
+  %c = add.wrap %b, %n
+  %d = add.wrap %c, %n
+  %e = add.wrap %d, %n
+  %f = add.wrap %e, %n
+  %g = add.wrap %f, %n
+  %h = add.wrap %g, %n
+  %i = add.wrap %h, %n
+  %j = call @last(%i) -> (u32)
+  return %j
+}
+
+fn @apart(%n: u32) -> (u32) effect sim depth 3 calls 5 {
+  %a = xor %n, %n
+  %b = add.wrap %a, %n
+  return %b
+}
+
+fn @last(%n: u32) -> (u32) effect sim depth 3 calls 5 {
+  %a = xor %n, %n
+  return %a
+}
+
+fn @wide(%p'0: u32, %p'1: u32, %p'2: u32, %p'3: u32, %p'4: u32, %p'5: u32, %p'6: u32, %p'7: u32, %p'8: u32, %p'9: u32, %p'10: u32, %p'11: u32, %p'12: u32, %p'13: u32, %p'14: u32, %p'15: u32, %z: u32) -> (u32) effect sim depth 3 calls 5 {
+  %a = add.wrap %p'0, %p'9
+  %b = add.wrap %a, %z
+  return %b
+}
+
+"""
+
+// Weaves [sample], where [now] stands for the first [was], with what [store] has. Puts the digest of each function that
+// is left behind [to].
+positional fn woven(room: &Supplies.Supply, was: [u8], now: [u8], store: &Stores.Store, to: &Lists.List(u8)) -> bool {
+  let source = stack(Lists.List(u8))
+  let at = if was == "" then 0 else (Texts.find(text = sample, part = was) else 0)
+  room.push_all(&source, sample[0..at] else "")
+  room.push_all(&source, now)
+  room.push_all(&source, sample[at + length(was)..] else "")
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return false }
+  CodeKeys.unname(&m, &room)
+  let b = stack(Bench)
+  b.code.arena.over(stack([u8; 262144]))
+  b.code.room.open(&b.code.arena.source)
+  b.code.rows.open(&room.from)
+  let keys = &b.linker.keys.steps
+  keys.room.open(&room.from)
+  let main = m.find("main") else 0
+  let other = m.find("other") else 0
+  let roots = stack([main, other])
+  if not b.weave(&m, roots, false, &store) { return false }
+  for f in m.functions.used() {
+    keys.know(&m, f)
+    room.push(&to, u8(f.effect))
+    room.push_all(&to, keys.codes[f.name].digest else "")
+  }
+  return true
+}
+
+// A text of [sample] and another one, for each thing that a pass asks about other functions: what a call hands over, the
+// steps of one that goes in, how often one is called, the struct that it takes, and whether it stays apart.
+const changes: [[u8]] = [
+  "const u32 5",
+  "const u32 6",
+  "%c = add.wrap %b, %n",
+  "%c = xor %b, %n",
+  "%a = call @apart(%n)",
+  "%a = call @few(%n)",
+  "%p'8: u32",
+  "%q'8: u32",
+  "depth 3 calls 5 {\n  %a = xor %n, %n\n  %b",
+  "{\n  %a = xor %n, %n\n  %b",
+]
+
+example {
+  // What is kept of the first module must not be taken for one with another text.
+  for k in 0..length(changes) / 2 {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 1048576]))
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    let s = stack(Stores.Store)
+    s.arena.over(stack([u8; 262144]))
+    s.room.open(&s.arena.source)
+    s.is_open = true
+    s.begin("x")
+    let first = stack(Lists.List(u8))
+    woven(&room, "", "", &s, &first)
+    let was = changes[2 * k]
+    let now = changes[2 * k + 1]
+    let kept = stack(Lists.List(u8))
+    let anew = stack(Lists.List(u8))
+    woven(&room, was, now, &s, &kept)
+    woven(&room, was, now, stack(Stores.Store), &anew)
+    kept.used() == anew.used() and kept.used() != first.used()
   }
 }
 
