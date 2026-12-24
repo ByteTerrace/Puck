@@ -23,6 +23,7 @@ import Pages
 import Pens
 import Sha256
 import Supplies
+import Views
 
 /// A result, the pack that it was read from, and the last one that has it, both counted from 1.
 export struct Item { key: [u8] = "" bytes: [u8] = "" from: u32 = 0 pack: u32 = 0 }
@@ -139,7 +140,8 @@ export positional fn read(s: &Store, bytes: [u8]) {
   let p = stack(Pens.Pen)
   p.read(own, &s.room.from)
   let by = p.digest("")
-  if s.own != "" and by != s.own { return }
+  // One without a digest has zeros there.
+  if by != s.own and (s.own != "" or not Views.is_zero(of = by)) { return }
   let count = p.word(0)
   for _ in 0..count {
     let key = p.digest("")

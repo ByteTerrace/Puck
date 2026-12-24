@@ -1292,7 +1292,7 @@ positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Sh
 export positional fn offer(s: &Session, at: u32, bytes: [u8]) {
   let one = &s.parts.used()[at] else { return }
   if one.offered != 0 { return }
-  one.offered = KeptModules.read(bytes, &s.system()[0])
+  one.offered = KeptModules.read(bytes, s.own, &s.system()[0])
   if one.offered != 0 { KeptModules.made_at(one.offered)[0].arena.count_as(u32(Purposes.Purpose.made)) }
 }
 
@@ -1304,7 +1304,7 @@ export positional fn lasting(s: &Session, at: u32, room: &Supplies.Supply) -> [u
   let made = &KeptModules.made_at(one.made)[0]
   if made.lines == .fail or Views.is_zero(of = made.key) { return "" }
   one.lasts = true
-  return KeptModules.write(&made, &room)
+  return KeptModules.write(&made, s.own, &room)
 }
 
 // Takes what [offer] has of the module or interface at [at], if it would come out the same, and returns where that
@@ -1343,8 +1343,8 @@ positional fn prove(s: &Session, at: u32, place: u64) -> bool {
   let now = &KeptModules.made_at(again)[0]
   now.key = was.key
   let mark = s.arena.mark()
-  let bytes = KeptModules.write(&was, &s.room)
-  let is_same = is_done and bytes != "" and bytes == KeptModules.write(&now, &s.room)
+  let bytes = KeptModules.write(&was, s.own, &s.room)
+  let is_same = is_done and bytes != "" and bytes == KeptModules.write(&now, s.own, &s.room)
   s.arena.reset(mark)
   close_made(again)
   if is_same { return true }
