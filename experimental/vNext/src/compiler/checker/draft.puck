@@ -144,7 +144,7 @@ export positional fn take_memory(d: &Draft, by: &Pages.System, most: u64) -> boo
 
 /// Begins a function: what the last one held is gone.
 export positional fn begin(d: &Draft, to: &Edited.Written) {
-  d.code.arena.reset(0)
+  d.code.arena.reset_keeping(to = 0, spare = Edited.between)
   d.code.forget(&to, false)
   Edited.begin_again(&d.about, &d.code.room)
   Edited.begin_again(&d.constants, &d.code.room)

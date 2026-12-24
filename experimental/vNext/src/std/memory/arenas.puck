@@ -261,23 +261,27 @@ export fn mark(of: &Arena) -> u64 in 0..=Pages.most {
 /// the arena and would erase the header of a [root] arena. Offsets at or above the mark have no effect. The arena
 /// decommits whole system pages beyond the [kept] bytes above the new mark and clears all other discarded bytes. An
 /// arena opened with [over] clears the entire discarded region.
-export fn reset(of: &Arena, to: u64) {
+export fn reset(of: &Arena, to: u64) { of.reset_keeping(to = to, spare = kept) }
+
+/// Does [reset], but keeps up to [spare] bytes above the new mark instead of [kept]. More of them suit an arena that is
+/// filled and emptied in turns: clearing a page takes less time than giving it back and taking a new one.
+export fn reset_keeping(of: &Arena, to: u64, spare: u64) {
   let base = of.base
   let used = of.used
   // In a closed arena the mark is zero.
   if to >= used { return }
   if of.by != null {
-    // A partial page must stay committed even if that leaves more than [kept] bytes above the mark.
+    // A partial page must stay committed even if that leaves more than [spare] bytes above the mark.
     let ready = of.ready
     let system = &Pages.System(of.by)
-    let spare = if system.strict then 0 else kept
-    let stay = min((to + spare + (Pages.page - 1)) / Pages.page * Pages.page, ready)
+    let above = if system.strict then 0 else min(spare, Pages.most)
+    let stay = min((to + above + (Pages.page - 1)) / Pages.page * Pages.page, ready)
     if stay < ready {
       Pages.decommit(by = &system, at = base + stay, bytes = ready - stay)
       of.ready = stay
     }
   }
-  // The old mark can lie above the bytes that are still committed. [to] is below both, so `sat` cannot change this count.
+  // The old mark can lie above the bytes that are still committed. [to] is below both, so `sat` cannot change the count.
   Bytes.fill(to = base + to, value = 0, count = sat(min(used, of.ready) - to))
   of.used = to
 }

@@ -34,6 +34,9 @@ const nowhere: u32 = Pir.nowhere
 /// The marks below this one say something else to who gave them than where a step comes from.
 export const below_mark: u32 = 4
 
+/// So much of its room a pass keeps from one function to the next.
+export const between: u64 = 1 << 22
+
 /// Where a step stands.
 export struct Place { before: u32 = nowhere after: u32 = nowhere region: u32 = nowhere }
 
@@ -732,7 +735,7 @@ positional fn start_over(of: &Lists.List(T), from: &Supplies.Supply, rooms: bool
 /// had no memory it stays short.
 export positional fn renew(c: &Code, to: &Written) {
   let is_short = c.room.short
-  c.arena.reset(0)
+  c.arena.reset_keeping(to = 0, spare = between)
   forget(&c, &to, false)
   c.room.short = is_short
 }
