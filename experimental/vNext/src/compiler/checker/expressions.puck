@@ -3465,6 +3465,8 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
   if not c.goes_on() { return Checking.Found() }
   if picks != nowhere {
     let ask = condition(&c, c.part(picks, 0))
+    // What a block gives can be tried twice, and that would forget why this has no condition.
+    if not c.goes_on() { return Checking.Found() }
     Queries.choose(&c, &q, ask)
   }
   if is_first {
