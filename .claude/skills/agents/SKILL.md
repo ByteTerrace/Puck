@@ -182,10 +182,10 @@ Commit counts are descriptive. Repeated edits to the same lines are a
 reason to inspect the rationale and clarify the goal.
 
 The supervisor queues starts at 90% observed commit charge. A dirty
-hand-off or failed fast gate returns feedback to the same session.
-After three attempts, or if there is no session to continue, it reports
-`checks-failed`. The gate uses the leg's starting commit and waits for
-10 GiB free. Full qualification remains a separate decision.
+hand-off returns feedback to the same session. After three attempts, or
+if there is no session to continue, it reports `checks-failed`. No gate
+runs at a hand-off: the work is vNext, which the lead and a quiet machine
+check at a landing.
 
 ## Turn and host hazards
 
