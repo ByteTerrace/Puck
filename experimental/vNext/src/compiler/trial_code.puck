@@ -23,6 +23,7 @@ import Pir
 import Programs
 import Selection
 import Spans
+import Stores
 import Texts
 import Views
 
@@ -199,11 +200,11 @@ export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
   if not Programs.weave(&c.code, &c.made, &m, c.blocks.used(), &told) { return false }
   let l = &c.linker
   l.names = Selection.index(&l.room, &m)
-  if not Linker.link(&l, &m, c.blocks.used(), &c.low, &told) { return false }
+  if not Linker.link(&l, &m, c.blocks.used(), &c.low, stack(Stores.Store), &told) { return false }
   let differs = any(for one in l.low.used() { one.differs })
   if not c.host.upper or not differs { return c.lay(&c.low, if differs then 1 else 0, &told) }
   l.target.upper = true
-  if not Linker.link(&l, &m, c.blocks.used(), &c.upper, &told) { return false }
+  if not Linker.link(&l, &m, c.blocks.used(), &c.upper, stack(Stores.Store), &told) { return false }
   // What this processor would run is told first.
   return c.lay(&c.upper, 2, &told) and c.lay(&c.low, 1, &told)
 }

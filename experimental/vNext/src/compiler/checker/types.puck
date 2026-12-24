@@ -29,7 +29,7 @@ export enum Form: u8 {
   plain = 1            /// Numbers of a `kind`, `lanes` of them. Limits are `low` and `high`, written as `spelled`.
   special = 2          /// One that has only its `name`: nothing, one that is not known, and the table of the host.
   open = 3             /// The one with the number `count` of those that a declaration leaves open.
-  exact = 4            /// A constant without a type, `low` / `high`, written as `name`. `home` would keep its fraction.
+  exact = 4            /// A constant without a type: the digits `name` / `home` in lowest terms.
   table = 5            /// `count` of `of` among the constants of a module.
   array = 6            /// `count` of `of`.
   population = 7       /// At most `count` of `of`, in the field `name` of the module `home`.

@@ -16,7 +16,7 @@ const lines: [Line] = [
   (
     "run",
     false,
-    "                                          Play the worlds of these paths together and watch edits. --headless"
+    "                                          Play the worlds of these paths together and take each edit. --headless"
   ),
   (
     "run",
@@ -205,6 +205,22 @@ const lines: [Line] = [
     "                                          the compiler hash from, and compare: a hash may decide how long something takes and"
   ),
   ("hashes", true, "                                          nothing else."),
+  ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
+  (
+    "edits",
+    true,
+    "                                          Make edits of a program (default worlds/nightshift) as an author would, 19 kinds in turn,"
+  ),
+  (
+    "edits",
+    true,
+    "                                          and save each into a session that goes on. Each save has to come to the bytes or the"
+  ),
+  (
+    "edits",
+    true,
+    "                                          messages of a full build. Say what each checked and made, and how much of that differs."
+  ),
   ("ask", false, "puckc ask <name> [<path>... [--and <path>...]...]"),
   (
     "ask",

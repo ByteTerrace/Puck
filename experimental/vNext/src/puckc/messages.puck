@@ -222,6 +222,14 @@ export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
 export positional fn say(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   let p = stack(Excerpts.Page)
   if not p.open(&m.system, 1 << 32) { return true }
+  let is_wrong = write_all(&m, &s, &p)
+  Shell.say(p.text.used())
+  p.arena.close()
+  return is_wrong
+}
+
+/// Writes behind [p] what [say] says, and returns the same.
+export positional fn write_all(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page) -> bool {
   let order = sorted(&m, &s)
   let all = s.messages.used()
   let told: &[bool] = m.room.zeros(length(all))
@@ -248,7 +256,5 @@ export positional fn say(m: &Shell.Shell, s: &Sessions.Session) -> bool {
     p.write("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     p.write(s.stops.used())
   }
-  Shell.say(p.text.used())
-  p.arena.close()
   return is_wrong
 }

@@ -152,9 +152,21 @@ export positional fn is_standard(l: &Library, path: [u8]) -> bool {
 export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, paths: [Shell.Path]) -> bool {
   let files = stack(Lists.List(Shell.Path))
   let count = gather(&m, &l, paths, &files) else { return false }
+  return give_files(&m, &l, &s, files.used(), count)
+}
+
+/// Gives [s] the [files], of which the first [count] are those that the caller asks for, and the names of all other
+/// modules of the standard library.
+export positional fn give_files(
+  m: &Shell.Shell,
+  l: &Library,
+  s: &Sessions.Session,
+  files: [Shell.Path],
+  count: u32,
+) -> bool {
   let own = stack(Lists.List(Volume))
-  for k in 0..files.count {
-    let path = (files.used()[k] else Shell.Path()).text
+  for k in 0..length(files) {
+    let path = files[k].text
     let shown = m.shown(path)
     let text = text_at(&m, &l, path) else ""
     if k < count { list_modules(&m, path, text, &own) }
@@ -165,9 +177,9 @@ export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, pa
   }
   // Of the others the names are known, and a link in a comment may lead into one.
   for one in l.volumes.used() {
-    let is_there = any(for file in files.used() { file.text == one.path })
+    let is_there = any(for file in files { file.text == one.path })
     if is_there or any(for other in own.used() { other.name == one.name }) { continue }
-    let top = if is_linked(&m, &l, files.used()[0..count] else [], one.name) then top_of(&m, &l, one)
+    let top = if is_linked(&m, &l, files[0..count] else [], one.name) then top_of(&m, &l, one)
         else Comments.Top(name = one.name)
     if top.file != 0 { s.room.push(&s.extra, top.file) }
     s.room.push(&s.beyond, top)
@@ -207,6 +219,12 @@ positional fn ask_for(m: &Shell.Shell, l: &Library, own: [Volume], files: &Lists
     if one.name != name or any(for file in files.used() { file.text == one.path }) { continue }
     m.room.push(&files, Shell.Path(text = one.path))
   }
+}
+
+/// The same, also for a file that is not there.
+export positional fn put(m: &Shell.Shell, l: &Library, path: [u8], text: [u8]) {
+  if not any(for one in l.texts.used() { one.path == path }) { m.room.push(&l.texts, Text(path = path)) }
+  replace(&l, path, text)
 }
 
 /// Has [text] stand for what the file at [path] holds.

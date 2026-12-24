@@ -3,19 +3,30 @@
 ///
 ///     let b = stack(Builds.Build)
 ///     b.open(&m, "out", "out/o")
-///     let made = b.product(&s, at, "") else { ... }
+///     let made = b.product(&s, module, "") else { ... }
 ///     if not b.compose(&s, at, cuts, &world) { ... }
 ///     b.close()
 ///
-/// What was made of a module is kept in the folder `c` of the output, under the digest of all that it follows from, so
-/// that the next command finds it. Only the code is kept: the check is quick, and goes over the sources each time.
+/// What was made of a module is kept in the folder `c` of the output under two keys, so that the next command finds it.
+/// The first is the digest of what each module means that it reaches ([meaning]): a comment, a name that no other
+/// module sees or a number that is written another way does not change that, and then no code is looked at. The second
+/// is of the code that goes into one image or one shader ([CodeKeys]), for a change that does not reach all of them.
+/// An image that has to be made takes the functions that are the same from a pack of its last build ([KeptCode]).
+/// Only what is made of code is kept in files: a new session goes over all sources.
+///
+/// `PUCK_KEPT=1` says of each image and shader whether it was made, and `PUCK_KEPT=prove` makes again what was kept and
+/// stops where that is something else.
 raw module Builds
 import Arenas
 import Blueprints
+import Clocks
+import CodeKeys
 import Composer
 import Drafts
+import Grammar
 import Images
 import Interfaces
+import KeptModules
 import LayoutWriter
 import Lists
 import Merged
@@ -25,6 +36,7 @@ import Said
 import Sessions
 import Shaders
 import Shell
+import Stores
 import Supplies
 import Texts
 import Verifier
@@ -41,20 +53,39 @@ export struct Made {
   objects: [[u8]]      /// The names of the files that it takes.
 }
 
-/// A plan, its digest, and the names of the files that it takes.
-export struct World { name: [u8] part: u32 plan: [u8] digest: [u8] objects: [[u8]] dropped: [u8] }
+/// A plan and its digest.
+export struct World { name: [u8] part: u32 plan: [u8] digest: [u8] dropped: [u8] }
+
+/// What was made, and what was found.
+export struct Counts {
+  images: u32 = 0
+  functions: u32 = 0
+  shaders: u32 = 0
+  images_kept: u32 = 0
+  functions_kept: u32 = 0  /// Of the images that were made.
+  shaders_kept: u32 = 0
+}
+
+fn clock() -> u64 { return Shell.now() }
 
 /// What is being made. It is large and stays where it is while it is open.
 export struct Build {
   shell: ptr
   arena: Arenas.Arena
   room: Supplies.Supply
+  store: Stores.Store  // The code of functions from the last builds of the images that this one makes.
   out: [u8]
   folder: [u8]         /// Where the files go that are named by their digests.
   own: [u8]            // The digest of this compiler.
   made: Lists.List(Made)
   told: Lists.List(u8)  /// Why there is no code, if so.
   is_lean: bool        /// Whether to keep nothing for the next command.
+  counts: Counts
+  spent: Images.Spent  // On the images, in nanoseconds, if [tells] asks.
+  lists: bool          /// Whether to keep in [codes] what was made of each function:
+  codes: Lists.List([u8])  /// the digest of its code, and the name of its module.
+  tells: bool          // Whether to say what was made and what was kept,
+  proves: bool         // and to make again what was kept.
 }
 
 positional fn shell_of(b: &Build) -> &[Shell.Shell] where length(result) == 1 {
@@ -67,14 +98,23 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
   b.shell = address(m)
   b.out = out
   b.folder = folder
-  if not b.arena.open(by = &m.system, most = 1 << 36) { return false }
+  if not b.arena.open(by = &m.system, most = 1 << 36) or not b.store.open(by = &m.system) { return false }
   b.room.open(&b.arena.source)
-  b.own = Images.digest(&b.room, m.read(m.own_path()) else "")
+  b.own = m.own_digest()
+  // Nobody could say which compiler made it.
+  b.is_lean = b.own == ""
+  let word = m.variable("PUCK_KEPT")
+  b.proves = word == "prove"
+  b.tells = b.proves or word == "1"
+  b.store.proves = b.proves
   return true
 }
 
 /// Gives back what [open] took. The files stay.
-export positional fn close(b: &Build) { b.arena.close() }
+export positional fn close(b: &Build) {
+  b.store.close()
+  b.arena.close()
+}
 
 positional fn path_in(b: &Build, folder: [u8], digest: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
@@ -135,24 +175,83 @@ positional fn say(b: &Build, first: [u8], second: [u8], third: [u8]) {
 
 // ---- What is kept
 
+/// All that [made] says, but which module it is of.
+export positional fn bytes_of(made: &Made, room: &Supplies.Supply) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  pass_made(&p, &made)
+  return p.text.used()
+}
+
 positional fn pass_made(p: &Pens.Pen, it: &Made) {
   Composer.pass_sheet(&p, &it.sheet)
   it.interface = p.digest(it.interface)
   it.objects = p.strings(it.objects)
 }
 
-// The digest of all that the code of the module at [at] follows from: this compiler, the system, the texts of what it
-// reaches and of the interfaces there, its numbers, and the state before it.
+// The digest of all that is read here of the module or interface at [at]: how it stands in its program, what it shows,
+// its state, what it draws, and what its code means ([CodeKeys]). Functions that others know go by their names there. It
+// stays with the module for the next save. What [make] and [take_passes] begin to read has to go in too.
+positional fn meaning(b: &Build, s: &Sessions.Session, at: u32) -> [u8] {
+  let one = &s.parts.used()[at] else { return "" }
+  if one.meaning != "" or one.made == 0 { return one.meaning }
+  let mark = b.arena.mark()
+  let checked = &KeptModules.made_at(one.made)[0]
+  let code = &checked.module
+  let p = stack(Pens.Pen)
+  p.write(&b.room.from)
+  let _ = p.string(one.name)
+  let _ = p.byte(u8(one.sort))
+  let _ = p.byte(u8(one.state))
+  let _ = p.flag(one.is_raw)
+  let _ = p.flag(one.has_entry)
+  let _ = p.string(one.implements)
+  let _ = p.long_text(one.before)
+  let _ = p.long_text(one.migrated)
+  let _ = p.flag(one.is_settled)
+  for kind in stack([Grammar.SyntaxKind.Tick, .Begin, .Migrate]) {
+    let _ = p.flag(one.sort == .module and s.has_block(at, kind))
+  }
+  let _ = p.strings(s.uses(at))
+  let _ = p.long_text(checked.interface)
+  let _ = p.long_text(checked.layout)
+  let _ = p.long_text(checked.passes)
+  let text = stack(Lists.List(u8))
+  b.room.push_all(&text, p.text.used())
+  let roots = stack(Lists.List(u32))
+  for f in code.functions.used() {
+    if f.stage != .none or is_known(one.face, Pir.text(of = &code, symbol = f.name)) { b.room.push(&roots, f.name) }
+  }
+  CodeKeys.write(&code, roots.used(), &b.room, &text)
+  if p.is_whole() and not b.room.short { one.meaning = s.room.copy(Images.digest(&b.room, text.used())) }
+  b.arena.reset(mark)
+  return one.meaning
+}
+
+// Whether others can ask the module that shows [face] for the function [name]. A name with a quotation mark says of
+// which one it was made, and what for.
+positional fn is_known(face: [Interfaces.Interface], name: [u8]) -> bool {
+  if is_named(["tick", "begin", "migrate"], name) or any(for c in name { c == '\'' }) { return true }
+  return any(for one in face {
+    any(for f in one.functions { f.name == name })
+        or any(for f in one.scripts { f.name == name })
+        or any(for g in one.generics { any(for v in g.versions { v.as.name == name }) })
+  })
+}
+
+// The digest of all that the code of the module at [at] follows from: this compiler, the system, its numbers, and what
+// the modules that it reaches and all interfaces mean. It is nothing if one of them has no meaning.
 positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [u8] {
   let one = s.parts.get(at) else { return "" }
   let p = stack(Pens.Pen)
   p.write(&b.room.from)
   let _ = p.digest(b.own)
   let _ = p.string(Shell.system)
-  let _ = p.string(one.name)
   let _ = p.long_text(given)
-  let _ = p.long_text(one.before)
-  let _ = p.flag(one.is_settled)
+  if given != "" {
+    // With other numbers the checker goes over the text again, and may find code that it left out for the usual ones.
+    let _ = p.digest(Images.digest(&b.room, (s.sources.get(one.source) else Sessions.Source()).text))
+  }
   let reached = stack(Lists.List(u32))
   s.reached(first = at, to = &reached)
   for k in 0..s.parts.count {
@@ -161,11 +260,77 @@ positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [
     if (sort == .interface or sort == .platform) and not is_there { b.room.push(&reached, k) }
   }
   for k in reached.used() {
-    let other = s.parts.get(k) else { break }
-    let _ = p.string(other.name)
-    let _ = p.digest(Images.digest(&b.room, (s.sources.get(other.source) else Sessions.Source()).text))
+    let own = b.meaning(&s, k)
+    if own == "" { return "" }
+    let _ = p.digest(own)
   }
-  return Images.digest(&b.room, p.text.used())
+  return if p.is_whole() then Images.digest(&b.room, p.text.used()) else ""
+}
+
+// The file of what is made of the code that [text] says, as [CodeKeys] writes it with what else is read put before
+// it. [sort] says what is made.
+positional fn path_of(b: &Build, sort: [u8], text: [u8]) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&b.room.from)
+  let _ = p.string(sort)
+  let _ = p.digest(b.own)
+  let _ = p.string(Shell.system)
+  let _ = p.digest(Images.digest(&b.room, text))
+  return b.path_in(b.room_text(b.out, "/c"), Images.digest(&b.room, p.text.used()))
+}
+
+positional fn tell(b: &Build, sort: [u8], name: [u8], is_kept: bool) {
+  if b.tells { b.say(sort, name, if is_kept then ": kept" else ": made") }
+}
+
+/// Says how much was checked and made and how much was not, if `PUCK_KEPT` asks for it.
+export positional fn say_counts(b: &Build, s: &Sessions.Session) {
+  if not b.tells { return }
+  let c = b.counts
+  let all = stack(Lists.List(u8))
+  b.room.push_all(&all, "checked ")
+  b.room.push_number(&all, s.anew)
+  b.room.push_all(&all, " of ")
+  b.room.push_number(&all, count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform)))
+  b.room.push_all(&all, " modules and ")
+  b.room.push_number(&all, s.numbered)
+  b.room.push_all(&all, " with numbers of a world, ")
+  b.room.push_number(&all, s.again)
+  b.room.push_all(&all, " of these twice; made ")
+  b.room.push_number(&all, c.functions)
+  b.room.push_all(&all, " functions of ")
+  b.room.push_number(&all, c.images)
+  b.room.push_all(&all, " images and ")
+  b.room.push_number(&all, c.shaders)
+  b.room.push_all(&all, " shaders, kept ")
+  b.room.push_number(&all, c.images_kept)
+  b.room.push_all(&all, " images, ")
+  b.room.push_number(&all, c.functions_kept)
+  b.room.push_all(&all, " functions of others and ")
+  b.room.push_number(&all, c.shaders_kept)
+  b.room.push_all(&all, " shaders\nimages took ")
+  let t = b.spent
+  let names: [[u8]] = [
+    " ms to join, ",
+    " for passes, ",
+    " to try loops on several cores, ",
+    " to put functions into each other, ",
+    " for the code of functions, ",
+    " to lay it out\n",
+  ]
+  let times = stack([t.joining, t.passes, t.splitting, t.inlining, t.coding, t.laying])
+  for k in 0..length(names) {
+    b.room.push_number(&all, times[k] / 1000000)
+    b.room.push_all(&all, names[k])
+  }
+  Shell.warn(all.used())
+}
+
+// Whether what was kept as [was] is what was made now, which it says if not.
+positional fn is_proved(b: &Build, sort: [u8], name: [u8], was: [u8], now: [u8]) -> bool {
+  if was == "" or was == now { return true }
+  b.say(sort, name, ": what was kept is not what is made now. Something reads what its key leaves out")
+  return false
 }
 
 positional fn is_whole(b: &Build, made: &Made) -> bool {
@@ -192,25 +357,33 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
   let key = b.key_of(&s, at, given)
   let path = b.path_in(b.room_text(b.out, "/c"), key)
   let m = &shell_of(&b)[0]
-  if let kept = m.read(path) {
+  var kept: [u8] = if key == "" then "" else (m.read(path) else "")
+  if kept != "" {
+    let was = stack(Made)
+    was.part = at
+    was.given = given
     let p = stack(Pens.Pen)
     p.read(kept, &b.room.from)
-    pass_made(&p, &made)
-    if p.is_whole() and b.is_whole(&made) { return b.room.put(&b.made, made) }
+    pass_made(&p, &was)
+    if not p.is_whole() or not b.is_whole(&was) { kept = "" }
+    if kept != "" and not b.proves { return b.room.put(&b.made, was) }
   }
   var from = part.made
   if given != "" {
+    let checked = s.numbered
     from = s.version(at, given)
+    if s.numbered != checked { b.tell("check with numbers of ", part.name, false) }
     if from == 0 {
       b.say("the module `", part.name, "` cannot take the numbers that a world gives it")
       return none
     }
   }
   if from == 0 or not b.make(&s, at, from, &made) { return none }
-  if not b.is_lean {
+  if not b.is_lean and key != "" {
     let p = stack(Pens.Pen)
     p.write(&b.room.from)
     pass_made(&p, &made)
+    if not b.is_proved("", part.name, kept, p.text.used()) { return none }
     if p.is_whole() { let _ = m.write(path, p.text.used(), false) }
   }
   return b.room.put(&b.made, made)
@@ -237,11 +410,10 @@ positional fn code_of(s: &Sessions.Session, at: u32) -> u64 { return (s.parts.ge
 
 positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &Made) -> bool {
   let part = s.parts.get(at) else { return false }
-  let checked = &Sessions.made_at(from)[0]
+  let checked = &KeptModules.made_at(from)[0]
   let own = &checked.module
   let sheet = &made.sheet
-  let face = stack(Interfaces.Interface)
-  if not s.read_face(checked.interface, &face) { return false }
+  let face = checked.face[0] else { return false }
   let objects = stack(Lists.List([u8]))
   made.interface = b.put(checked.interface)
   b.room.push(&objects, made.interface)
@@ -291,7 +463,7 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
   while next < lent.count bound nowhere {
     let k = lent.used()[next] else { break }
     next += 1
-    b.put_lent(&s, &Sessions.made_at(code_of(&s, k))[0].module, &lent)
+    b.put_lent(&s, &KeptModules.made_at(code_of(&s, k))[0].module, &lent)
   }
   let w = stack(Images.Work)
   let m = &shell_of(&b)[0]
@@ -299,7 +471,14 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
     b.say("the system gives no memory for the code", "", "")
     return false
   }
+  if b.tells { w.linker.clock = Clocks.Clock(call = u64(address(clock))) }
   let is_done = b.make_images(&s, &w, &own, part.name, lent.used(), roots.used(), &objects, &sheet)
+  wrap(b.spent.joining += w.spent.joining)
+  wrap(b.spent.passes += w.spent.passes)
+  wrap(b.spent.splitting += w.spent.splitting)
+  wrap(b.spent.inlining += w.spent.inlining)
+  wrap(b.spent.coding += w.spent.coding)
+  wrap(b.spent.laying += w.spent.laying)
   w.close()
   made.objects = objects.used()
   return is_done
@@ -319,12 +498,8 @@ positional fn make_images(
   w.begin(name)
   for k in lent { w.join((s.parts.get(k) else Sessions.Part()).name) }
   w.add(&own, true)
-  for k in lent { w.add(&Sessions.made_at(code_of(&s, k))[0].module, false) }
-  let told = stack(Texts.Writer(to = stack([u8; 4096])))
-  if not w.make(roots, &told) {
-    b.say(name, ": ", told.shortened())
-    return false
-  }
+  for k in lent { w.add(&KeptModules.made_at(code_of(&s, k))[0].module, false) }
+  w.gather(roots)
   let face = stack(Images.Face)
   face.binding = sheet.binding
   face.is_raw = sheet.raw
@@ -334,20 +509,116 @@ positional fn make_images(
     if e.convention != .puck { continue }
     let library = Pir.text(of = &merged, symbol = e.library)
     let symbol = Pir.text(of = &merged, symbol = e.symbol)
-    let shown = (s.parts.get(s.find(library) else nowhere) else Sessions.Part()).shown
-    let theirs = stack(Interfaces.Interface)
-    if not s.read_face(shown, &theirs) { return false }
+    let part = s.parts.get(s.find(library) else nowhere) else { return false }
+    let theirs = part.face[0] else { return false }
     let ordinal = first_position(for it in theirs.functions where it.name == symbol) else {
       b.say(name, " calls a function that is not exported: ", symbol)
       return false
     }
-    let binding = Images.digest(&b.room, shown)
+    let binding = Images.digest(&b.room, part.shown)
     b.room.push(
       &others,
       Images.Other(library = b.room.copy(library), symbol = b.room.copy(symbol), binding = binding, ordinal = ordinal),
     )
   }
   face.others = others.used()
+  // All that the image follows from: how others see the module and those that it calls, which also says the ordinals
+  // of the calls, and its code.
+  let p = stack(Pens.Pen)
+  p.write(&w.linker.room.from)
+  let _ = p.string(name)
+  let _ = p.digest(face.binding)
+  let _ = p.flag(face.is_raw)
+  let _ = p.word(others.count)
+  for one in others.used() {
+    let _ = p.string(one.library)
+    let _ = p.string(one.symbol)
+    let _ = p.digest(one.binding)
+  }
+  let text = stack(Lists.List(u8))
+  w.linker.room.push_all(&text, p.text.used())
+  w.write_key(&w.linker.room, &text)
+  let path = b.path_of("image", text.used())
+  let m = &shell_of(&b)[0]
+  let is_sound = p.is_whole() and not w.linker.room.short
+  var was: [u8] = ""
+  if is_sound and not b.is_lean {
+    was = m.read(path) else ""
+    let kept = stack(Composer.Sheet)
+    let q = stack(Pens.Pen)
+    q.read(was, &b.room.from)
+    Composer.pass_sheet(&q, &kept)
+    let is_there = was != ""
+        and q.is_whole()
+        and Shell.is_file(b.path_in(b.folder, kept.image))
+        and Shell.is_file(b.path_in(b.folder, kept.upper))
+    if not is_there { was = "" }
+    if is_there {
+      wrap(b.counts.images_kept += 1)
+      b.tell("image of ", name, true)
+      if not b.proves {
+        sheet.imports = kept.imports
+        sheet.image = kept.image
+        sheet.upper = kept.upper
+        sheet.functions = kept.functions
+        sheet.more = kept.more
+        b.room.push(&objects, sheet.image)
+        if sheet.upper != sheet.image { b.room.push(&objects, sheet.upper) }
+        return true
+      }
+    }
+  }
+  if was == "" { b.tell("image of ", name, false) }
+  if not b.make_image(&w, name, roots, &face, &objects, &sheet) { return false }
+  if not is_sound or b.is_lean { return true }
+  let made = stack(Composer.Sheet)
+  made.imports = sheet.imports
+  made.image = sheet.image
+  made.upper = sheet.upper
+  made.functions = sheet.functions
+  made.more = sheet.more
+  let o = stack(Pens.Pen)
+  o.write(&b.room.from)
+  Composer.pass_sheet(&o, &made)
+  if not o.is_whole() { return true }
+  if was == "" { let _ = m.write(path, o.text.used(), false) }
+  return b.is_proved("image of ", name, was, o.text.used())
+}
+
+// Makes the images of what was gathered in [w].
+positional fn make_image(
+  b: &Build,
+  w: &Images.Work,
+  name: [u8],
+  roots: [[u8]],
+  face: &Images.Face,
+  objects: &Lists.List([u8]),
+  sheet: &Composer.Sheet,
+) -> bool {
+  let told = stack(Texts.Writer(to = stack([u8; 4096])))
+  let m = &shell_of(&b)[0]
+  let nothing = stack(Stores.Store)
+  let store = if b.is_lean then &nothing else &b.store
+  let pack = b.path_of("functions", name)
+  if store.begin(name) { store.read(m.read(pack) else "") }
+  if not w.make(&store, &told) {
+    b.say(name, ": ", told.shortened())
+    return false
+  }
+  let code = store.write(&b.room)
+  if code != "" { let _ = m.write(pack, code, false) }
+  wrap(b.counts.images += 1)
+  wrap(b.counts.functions += w.linker.made)
+  wrap(b.counts.functions_kept += w.linker.kept)
+  for upper in stack([false, true]) {
+    if upper and not w.is_two { break }
+    let linked = if upper then &w.upper else &w.low
+    if not b.lists { continue }
+    for one in linked.functions.used() {
+      let digest = Images.digest(&b.room, one.piece.bytes)
+      b.room.push(&b.codes, b.room.joined([name, if upper then " upper " else " low ", b.room.hex(digest)]))
+    }
+  }
   let imports = stack(Lists.List(Composer.Import))
   let low = w.encode(false, &face, &imports)
   if low == "" {
@@ -363,15 +634,27 @@ positional fn make_images(
   sheet.image = b.put(low)
   sheet.upper = sheet.image
   b.room.push(&objects, sheet.image)
-  sheet.functions = w.functions(false, &b.room)
+  sheet.functions = b.shown_only(w.functions(false, &b.room), roots)
   sheet.more = []
   if not w.is_two { return true }
   let again = stack(Lists.List(Composer.Import))
   let high = w.encode(true, &face, &again)
   sheet.upper = b.put(high)
   b.room.push(&objects, sheet.upper)
-  sheet.more = w.functions(true, &b.room)
+  sheet.more = b.shown_only(w.functions(true, &b.room), roots)
   return high != ""
+}
+
+// [all] without the names of functions that no other module calls. The names are no part of the image, and would keep
+// another name from being found as the same.
+positional fn shown_only(b: &Build, all: [Composer.Function], roots: [[u8]]) -> [Composer.Function] {
+  let made: &[Composer.Function] = b.room.zeros(length(all))
+  for k in 0..length(made) {
+    var one = all[k] else { break }
+    if not is_named(roots, one.name) { one.name = "" }
+    made[k] = one
+  }
+  return made
 }
 
 // The descriptor of a state without a field.
@@ -401,7 +684,7 @@ positional fn take_passes(
   objects: &Lists.List([u8]),
   sheet: &Composer.Sheet,
 ) -> bool {
-  let checked = &Sessions.made_at(from)[0]
+  let checked = &KeptModules.made_at(from)[0]
   let all = stack(Lists.List(Composer.Pass))
   let lines = stack(Texts.Cursor(rest = checked.passes))
   while length(lines.rest) > 0 bound nowhere {
@@ -448,17 +731,34 @@ positional fn shader(
   name: [u8],
   objects: &Lists.List([u8]),
 ) -> [u8]? {
-  if s.linked(at, &Sessions.made_at(from)[0].module, false, name) == 0 {
+  if s.linked(at, &KeptModules.made_at(from)[0].module, false, name) == 0 {
     b.say("there is no stage `", name, "`")
     return none
   }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   let source = &s.code.room.from
   let m = &s.merge.to
+  let text = stack(Lists.List(u8))
+  let root = m.find(name) else 0
+  CodeKeys.write(&m, stack([root]), &s.code.room, &text)
+  let path = b.path_of("shader", text.used())
+  let shell = &shell_of(&b)[0]
+  let is_sound = not s.code.room.short and not b.is_lean
+  var was: [u8] = if is_sound then (shell.read(path) else "") else ""
+  if length(was) != Pens.digest_bytes or not Shell.is_file(b.path_in(b.folder, was)) { was = "" }
+  b.tell("shader ", name, was != "")
+  if was != "" { wrap(b.counts.shaders_kept += 1) }
+  if was != "" and not b.proves {
+    if not is_named(objects.used(), was) { b.room.push(&objects, was) }
+    return was
+  }
+  wrap(b.counts.shaders += 1)
   if Verifier.verify(of = &m, told = &told, from = &source) {
     if let words = Shaders.write(of = &m, entry = name, from = &source, told = &told) {
       let digest = b.put(view_from_pointer([u8], address(words), 4 * length(words)))
       if not is_named(objects.used(), digest) { b.room.push(&objects, digest) }
+      if not b.is_proved("shader ", name, was, digest) { return none }
+      if is_sound and was == "" { let _ = shell.write(path, digest, false) }
       return digest
     }
   }
@@ -468,22 +768,107 @@ positional fn shader(
 
 // ---- A world
 
-positional fn part_of(b: &Build, made: u32) -> u32 {
-  let one = &b.made.used()[made] else { return nowhere }
-  return one.part
+/// What the plan of a world is made of.
+export struct Parts {
+  modules: Lists.List(u32)               /// Their places in [Sessions.Session.parts].
+  sheets: Lists.List(Composer.Sheet)     // Those of the modules, and then those of instances with numbers of their own.
+  made: Lists.List(u32)                  // What a sheet says all of, in [Build.made] from 1, or 0 for one without code.
+  chosen: Lists.List(u32)                // The sheet of each instance.
 }
 
 // Puts the modules that the one at [at] reaches by its imports behind [to], itself first. An interface leads nowhere.
-positional fn reach(b: &Build, s: &Sessions.Session, at: u32, to: &Lists.List(u32)) -> bool depth 200 bound nowhere {
-  if any(for x in to.used() { b.part_of(x) == at }) { return true }
-  let own = b.product(&s, at, "") else { return false }
-  b.room.push(&to, own)
-  let made = b.made.get(own) else { return false }
-  let uses = made.sheet.uses
-  for name in uses {
+positional fn reach(b: &Build, s: &Sessions.Session, at: u32, to: &Lists.List(u32)) depth 200 bound nowhere {
+  if (s.parts.get(at) else Sessions.Part()).sort != .module or any(for x in to.used() { x == at }) { return }
+  b.room.push(&to, at)
+  for name in s.uses(at) {
     let next = s.find(name) else { continue }
-    if (s.parts.get(next) else Sessions.Part()).sort != .module { continue }
-    if not b.reach(&s, next, &to) { return false }
+    b.reach(&s, next, &to)
+  }
+}
+
+// The digest by which others import the module at [at].
+positional fn binding_of(b: &Build, s: &Sessions.Session, at: u32) -> [u8] {
+  let part = s.parts.get(at) else { return "" }
+  if part.implements == "" { return Images.digest(&b.room, part.shown) }
+  return Images.digest(&b.room, (s.parts.get(s.find(part.implements) else nowhere) else Sessions.Part()).shown)
+}
+
+// Has the sheet number [to] of [all], or a new one behind them, say what [Build.made] has at [own].
+positional fn put_sheet(b: &Build, own: u32, all: &Parts, to: u32) {
+  let made = b.made.get(own) else { return }
+  if to == all.sheets.count {
+    b.room.push(&all.sheets, made.sheet)
+    b.room.push(&all.made, wrap(own + 1))
+  } else if let one = &all.sheets.used()[to] {
+    one = made.sheet
+    let _ = all.made.set(index = to, item = wrap(own + 1))
+  }
+}
+
+/// Makes what the plan of the world or the node at [at] takes: the modules of its instances and those that their code
+/// calls. The other modules that these import are in the code of their callers, and need none of their own. Returns
+/// `false` and tells why in [Build.told] where there is no code.
+export positional fn gather(b: &Build, s: &Sessions.Session, at: u32, to: &Parts) -> bool {
+  let part = s.parts.get(at) else { return false }
+  let realm = &Sessions.realm_at(part.realm)[0]
+  let names = s.known()
+  let instances = realm.work.world.instances.used()
+  for one in instances { b.reach(&s, names[one.module] else nowhere, &to.modules) }
+  for k in to.modules.used() {
+    let sheet = stack(Composer.Sheet)
+    let one = s.parts.get(k) else { return false }
+    sheet.name = one.name
+    sheet.implements = one.implements
+    sheet.binding = b.binding_of(&s, k)
+    b.room.push(&to.sheets, sheet)
+    b.room.push(&to.made, 0)
+  }
+  for k in 0..length(instances) {
+    let module = names[instances[k].module] else nowhere
+    let numbers = realm.numbers.get(k) else { return false }
+    let own = b.product(&s, module, numbers.given) else { return false }
+    // One with numbers of its own has a sheet behind those of the modules, which instances with the same numbers share.
+    var there = to.sheets.count
+    for i in 0..to.sheets.count {
+      let is_it = if numbers.given == "" then to.modules.get(i) == module else to.made.get(i) == own + 1
+      if is_it { there = min(there, i) }
+    }
+    b.put_sheet(own, &to, there)
+    b.room.push(&to.chosen, there)
+  }
+  // What the code of a sheet calls, and so on. Of a declared interface that is the module that has an instance.
+  var again = true
+  while again bound nowhere {
+    again = false
+    for k in 0..to.sheets.count {
+      if (to.made.get(k) else 0) == 0 { continue }
+      let sheet = to.sheets.get(k) else { break }
+      let imports = sheet.imports
+      for x in imports {
+        if x.kind != Composer.of_function { continue }
+        for j in 0..to.modules.count {
+          let other = to.sheets.get(j) else { break }
+          if (to.made.get(j) else 1) != 0 or other.binding != x.binding { continue }
+          let is_placed = any(for i in to.chosen.used() { (to.sheets.get(i) else sheet).name == other.name })
+          if other.implements != "" and not is_placed { continue }
+          let own = b.product(&s, to.modules.get(j) else nowhere, "") else { return false }
+          b.put_sheet(own, &to, j)
+          again = true
+        }
+      }
+    }
+  }
+  return not b.room.short
+}
+
+/// Makes what all worlds and nodes of [s] take, or all modules if there are none. Returns `false` and tells why in
+/// [Build.told] where there is no code.
+export positional fn make_all(b: &Build, s: &Sessions.Session) -> bool {
+  let is_program = any(for one in s.parts.used() { one.sort == .world or one.sort == .node })
+  for k in 0..s.parts.count {
+    let sort = (s.parts.get(k) else Sessions.Part()).sort
+    if is_program and (sort == .world or sort == .node) and not b.gather(&s, k, stack(Parts)) { return false }
+    if not is_program and sort == .module and b.product(&s, k, "") == none { return false }
   }
   return true
 }
@@ -493,35 +878,12 @@ positional fn reach(b: &Build, s: &Sessions.Session, at: u32, to: &Lists.List(u3
 export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: bool, world: &World) -> bool {
   let part = s.parts.get(at) else { return false }
   let realm = &Sessions.realm_at(part.realm)[0]
-  let names = s.known()
-  let used = stack(Lists.List(u32))
-  let instances = realm.work.world.instances.used()
-  for one in instances { if not b.reach(&s, names[one.module] else nowhere, &used) { return false } }
+  let parts = stack(Parts)
+  if not b.gather(&s, at, &parts) { return false }
   let order = stack(Composer.Order)
-  order.modules = used.count
-  let chosen = stack(Lists.List(u32))
-  for k in 0..length(instances) {
-    let module = names[instances[k].module] else nowhere
-    let numbers = realm.numbers.get(k) else { return false }
-    let given = numbers.given
-    let own = b.product(&s, module, given) else { return false }
-    var there = used.count
-    if let known = first_position(for it in used.used() where it == own) {
-      there = known
-    } else {
-      b.room.push(&used, own)
-    }
-    b.room.push(&chosen, there)
-  }
-  order.chosen = chosen.used()
-  let sheets = stack(Lists.List(Composer.Sheet))
-  let objects = stack(Lists.List([u8]))
-  for k in used.used() {
-    let one = b.made.get(k) else { break }
-    b.room.push(&sheets, one.sheet)
-    for name in one.objects { if not is_named(objects.used(), name) { b.room.push(&objects, name) } }
-  }
-  order.sheets = sheets.used()
+  order.modules = parts.modules.count
+  order.chosen = parts.chosen.used()
+  order.sheets = parts.sheets.used()
   order.cuts = cuts
   for before in s.running.used() {
     if before.world != part.name { continue }
@@ -548,15 +910,12 @@ export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: boo
     return false
   }
   let layouts = to.layouts
-  for one in layouts { b.room.push(&objects, b.put(one.text)) }
-  if to.frame != "" { b.room.push(&objects, b.put(to.frame)) }
-  let digest = b.put(to.plan)
-  b.room.push(&objects, digest)
+  for one in layouts { let _ = b.put(one.text) }
+  if to.frame != "" { let _ = b.put(to.frame) }
   world.name = part.name
   world.part = at
   world.plan = to.plan
-  world.digest = digest
-  world.objects = objects.used()
+  world.digest = b.put(to.plan)
   world.dropped = to.dropped
   return true
 }

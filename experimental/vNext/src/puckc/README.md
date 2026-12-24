@@ -76,6 +76,35 @@ Resume from the checkpoint’s plan. On edits migrate from what the node
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
+## What a save does again
+
+`run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes
+from it each module that would come out the same: its text is, and so is every interface that the
+checker looked into and all code that its constants ran. A module that is checked again and shows
+what it showed before stops the change there.
+
+Another process takes the modules from [files](shelves.puck) in `<out>/c`: `compose`, `build`, `run`,
+`serve`, `why` and `times` do, and `link` in the folder of the program that it writes. The file of a
+module is [the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the
+text and all that the checker read of others. Only the compiler that wrote it can read it. `check` keeps
+nothing, since it goes over each module again for its tests, and `seed` takes nothing.
+
+What is made of the code goes by
+[two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
+function that is the same from its last build. Which functions go into which follows from the whole
+image, so that is worked out again. Images and shaders are made only for modules that have an instance
+or whose functions the code of one calls: `puckc build` makes those of all modules. `run` and `serve`
+follow every file that the last build read, also those of the standard library.
+
+Whatever a check or a pass begins to read has to become part of what is compared, or a save
+keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made
+and how long the parts of making images took, and with `run` how long each part of an edit took.
+`PUCK_KEPT=prove` checks every module and makes every image, function and shader again that was kept, and
+stops at the first that differs. `puckc edits` makes edits of [19 kinds](varied.puck) in a program, saves
+each, and compares it with a full build. Taking an edit back is the first save of a new process. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
+A module that was kept has no types and no shown interfaces any more: take what a later
+step needs of these while it is checked.
+
 ## Asking why
 
 Trace the sources that ran. A write counts even if it repeats a value.

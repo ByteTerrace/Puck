@@ -7,12 +7,28 @@ The [node](../src/node/plans.puck) reads the same bytes. A switch takes effect a
 ## 1. Products and their keys
 
 An image, an interface, a layout and a shader are named by the SHA-256 of their bytes.
-[Builds](../src/puckc/builds.puck) keeps what it made of a module under a key, the digest
+[Builds](../src/puckc/builds.puck) finds what it made of a module by two keys. The first is the digest
 of all that its code follows from, in this order: the compiler's own program, its system,
-the module's name, the numbers that a world gives it, the state layout before it and
-whether that `migrate` is settled, and the names and texts of the modules that it reaches
-and of all interfaces. [Number inputs](lang.md#8-worlds) take their effective values, so
-equal ones share code.
+the numbers that a world gives it, with the text of the module if there are any, and what
+the modules that it reaches and all interfaces mean. A module means its name and how it
+stands in its program, its interface, its state layout, the one before it with its `migrate`,
+what it draws, and the [text](../src/compiler/code_keys.puck) of its code. There a function goes by its
+name only if others can ask for it. [Number inputs](lang.md#8-worlds) take their effective
+values, so equal ones share code.
+
+Where that key is new, each image and each shader is looked for by what its code means: the
+digest of the compiler, the system and the [text](../src/compiler/code_keys.puck) of the code that
+goes into it, after the modules are put together and what no export reaches is gone. For an image
+the name of the module and the digests of the interfaces that it shows and calls go before that.
+The text leaves out comments, places in the source, the order of declarations and the names of
+private functions and of values. Which parameters are the members of one struct stands in it,
+since a call hands these over together.
+
+An image that has to be made takes the machine code of single functions from a pack of its last
+build. The [key of a function](../src/compiler/kept_code.puck) is of its steps after others were put
+into it, and of what it may ask of the functions, tables and system calls that they name. Making its
+code sees no more than that of the rest of the module. The pack also has the times that decide which
+loops run on several cores, each under all the code that the turns of the loop reach.
 
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module
@@ -21,7 +37,7 @@ name appears in fault messages.
 Bodies travel into callers unless the module is raw, implements an interface, has a
 cell or calls code whose body cannot travel.
 
-[PUCKIFC v13](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v14](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
@@ -32,6 +48,8 @@ result types, effect, positional flag, names, shader restriction, facts and reta
 A byte counts the views (255 means all). Each uses four bytes for `Of, Deep, Into, At`.
 Flag 32 adds the asker index plus one, or zero for none. Generics record a type
 parameter and entries per version. Flag 16 adds the lane parameter and counts.
+A constant without a type stands there as two whole numbers in lowest terms, so `0.3` and
+`0.3 + 0` give the same interface.
 
 Both [targets](abi.md#1-the-puck-abi) share import order, state layout,
 saves and recordings. [Instructions](../src/compiler/instructions.puck) says which has which.

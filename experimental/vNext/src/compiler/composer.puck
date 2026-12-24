@@ -110,7 +110,8 @@ export struct Sheet {
 
 /// What is composed beside a world: the sheets of its modules, and then those of instances that give one its numbers,
 /// [modules] being how many of the first there are; the sheet of each instance; and the running plan with its layouts
-/// and the module of each of its blocks, if there is one.
+/// and the module of each of its blocks, if there is one. A module without an instance whose functions no code calls
+/// needs no more of its sheet than [Sheet.name], [Sheet.implements] and [Sheet.binding].
 export struct Order {
   modules: u32
   sheets: [Sheet]
@@ -242,12 +243,6 @@ positional fn sheet_at(w: &Work, i: u32) -> Sheet {
   let nothing = stack(Sheet)
   let number = w.chosen[i] else Blueprints.none
   return w.sheets[number] else nothing
-}
-
-// The number of the sheet of the module [name].
-positional fn sheet_of(w: &Work, name: [u8]) -> u32 {
-  let modules = w.sheets[0..w.modules] else { return Blueprints.none }
-  return first_position(for it in modules where it.name == name) else Blueprints.none
 }
 
 // Puts all that is declared into the order in which a plan has it: by names, but instances as they stand.

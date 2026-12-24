@@ -9,6 +9,7 @@ import Answers
 import Columns
 import Edited
 import Facts
+import KeptModules
 import Lists
 import Located
 import Often
@@ -107,7 +108,7 @@ positional fn look(
     let own = page(&a, k)
     let source = a.table.sources.get(own.source) else Symbols.Source()
     if own.made == 0 or own.kind != .Module or (source.standard and has_paths and not all_standard) { continue }
-    let module = &Sessions.made_at(own.made)[0].module
+    let module = &KeptModules.made_at(own.made)[0].module
     let tree = &a.table.tree(own.source)[0].tree
     for n in 0..module.functions.count {
       let f = module.functions.get(n) else { break }
@@ -187,7 +188,7 @@ positional fn list_forms(a: &Answers.Answer, m: &Shell.Shell, spots: &[Spot], up
       at += 1
     }
     one.end = at
-    let module = &Sessions.made_at(page(&a, first.page).made)[0].module
+    let module = &KeptModules.made_at(page(&a, first.page).made)[0].module
     let f = module.functions.get(first.function) else { break }
     let body = stack(Pir.Body)
     let listing = stack(Lists.List(u8))
@@ -299,7 +300,7 @@ positional fn say_spot(a: &Answers.Answer, spot: Spot) {
   a.say(" ")
   a.say(own.name)
   a.say(".")
-  let module = &Sessions.made_at(own.made)[0].module
+  let module = &KeptModules.made_at(own.made)[0].module
   a.say(Symbols.written(Pir.text(
     of = &module,
     symbol = (module.functions.get(spot.function) else Pir.Function()).name,
