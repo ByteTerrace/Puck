@@ -575,6 +575,24 @@ positional fn longest(w: &Work, open: u32, n: u32) -> u32 {
   return pick(left, false)
 }
 
+// How many of the steps behind the step `n` find the value `v`, which that writes, still in the register `own` when
+// they read it: those before something else takes `own`, before a step that leaves nothing in a register or writes
+// `v` anew, and as far as [longest] looks.
+positional fn served(w: &Work, own: u32, v: u32, n: u64) -> u32 {
+  let steps = w.f.steps
+  var count: u32 = 0
+  for j in n..length(steps) {
+    let s = steps[j]
+    if j == n { continue }
+    if 2 * (j - n) > far or s.what.takes_slots() or s.what == .jump { break }
+    if s.what == .label and (w.targets[s.label] else true) { break }
+    if (w.taken[2 * j] else 0) & own != 0 { break }
+    if any(for u in s.used(&w.f) where u.value == v) { sat(count += 1) }
+    if (w.taken[2 * j + 1] else 0) & own != 0 or any(for d in s.defined(&w.f) where d.value == v) { break }
+  }
+  return count
+}
+
 // Names a register for each value in the frame that a step takes only in one. Where none is free, it keeps one free
 // there for the next round. Returns whether all have one. Up to the next copy, call, jump or label that something goes
 // to, a value is not read again from its slot as long as nothing takes the register that it had.
@@ -627,11 +645,24 @@ positional fn reload(w: &Work) -> bool {
           if u.value == r.value { open = open & ~w.during(first, d) }
         }
       }
-      // The one that it still is in. What is only written may take the one that the first input was read into.
+      // The one that it still is in. What is only written may take the register of an input that the step would like
+      // it to share, one that ends here or that was read into one: the step is shorter then. It does so unless fewer of
+      // the steps that read it find it there than in the register where it stays the longest. Or it takes the one that
+      // the first input was read into.
       var near = w.still(r.value)
       if not r.before {
         near = 0
-        if let u = used[0] { if w.in_slot(u.value) { near = w.during(first, u.value) } }
+        var most = Machine.nothing
+        for i in 0..min(length(defined), 2) {
+          if defined[i].value != r.value { continue }
+          for u in used {
+            let own = open & w.during(first, u.value)
+            if near != 0 or own == 0 or u.asks & (if i == 0 then .like_first else .like_second) == .none { continue }
+            if most == Machine.nothing { most = w.served(w.longest(open, wrap(n)), r.value, n) }
+            if w.served(own, r.value, n) >= most { near = own }
+          }
+        }
+        if near == 0 { if let u = used[0] { if w.in_slot(u.value) { near = w.during(first, u.value) } } }
       }
       let mine = if open & near != 0 then open & near else w.longest(open, wrap(n))
       if mine == 0 {
@@ -870,13 +901,13 @@ export positional fn choose(f: &Machine.Function, to: &Choice, from: &Memory.Sou
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 32768]))
-  // The start defines the values 0 to 7. Step 1 makes the value 8 of 7 and 6, whose registers it would write. Step 2
-  // reads 7 and the first five, which the return needs behind a call, as it does 8.
+  // The start defines the values 0 to 7. Step 1 makes the value 8 of 7 and 6, and would have it share the register of
+  // either. Step 2 reads 7 and the first five, which the return needs behind a call, as it does 8.
   let operands = stack([Machine.Operand; 23])
   for v: u32 in 0..8 { operands[v] = Machine.Operand(v) }
   operands[8] = Machine.Operand(8, Machine.nowhere, .register)
-  operands[9] = Machine.Operand(7, Machine.nowhere, .lends)
-  operands[10] = Machine.Operand(6, Machine.nowhere, .lends)
+  operands[9] = Machine.Operand(7, Machine.nowhere, .like_first | .lends)
+  operands[10] = Machine.Operand(6, Machine.nowhere, .like_first | .lends)
   operands[11] = Machine.Operand(7)
   operands[17] = Machine.Operand(8)
   for v: u32 in 0..5 {
@@ -896,9 +927,13 @@ example {
   let made = stack(Choice)
   solve(&f, &made, &arena.source)
   let given = made.given[1] else Given(temps = 0, reloads = 0, count = 0, free = 0)
+  let reload = made.reloads.used()[given.reloads] else Reload(0, Machine.nothing, false, false)
+  let to = made.homes[8] else Home()
   let on = made.homes[7] else Home()
   let ends = made.homes[6] else Home()
-  // Of the two only 6 ends at step 1: the step may write its register.
-  made.fault == .none and on.in_register and ends.in_register
+  // The value 8 lives in the frame. Of the two only 6 ends at step 1: the step may write its register, and has 8 there
+  // though another one is free that comes before it.
+  made.fault == .none and not to.in_register and on.in_register and ends.in_register
   given.lent == 1u32 << (ends.number & 31)
+  given.count == 1 and reload.value == 8 and reload.register == ends.number
 }
