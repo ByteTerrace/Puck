@@ -1032,21 +1032,20 @@ positional fn say_versions(a: &Answers.Answer, n: Symbols.Name, tree: &Grammar.T
   let c = &Sessions.whole_of(made)[0].checking
   var count: u32 = 0
   for f in c.functions.used() {
-    let many = c.severals.get(f.several) else { continue }
-    let version = c.versions.get(f.version) else { continue }
-    if c.names.text(many.name) != n.of { continue }
+    let whole = c.functions.get(f.whole) else { continue }
+    if f.with != 0 or c.names.text(whole.name) != n.of { continue }
     let name = c.names.text(f.name)
     if not is_called(&a, n.page, name) { continue }
     a.say(if count == 0 then "  Instantiated for " else ", ")
     sat(count += 1)
-    say_choice(&a, u32(u8(version.kind)), version.lanes, many.type != 0)
+    say_choice(&a, u32(u8(f.kind)), f.lanes, f.type != 0)
     if Answers.is_shader(u32(u8(f.effect))) { continue }
     let before = a.text.text.count
     a.say(" (")
     let from = &Symbols.session_at(page(&a, n.page).session)[0]
     if Estimates.time(&a.text, &from, page(&a, n.page).part, name) { a.say(")") } else { a.text.text.truncate(before) }
   }
-  if c.severals.count > 0 and any(for x in c.severals.used() { c.names.text(x.name) == n.of }) {
+  if any(for x in c.functions.used() { x.versions.count != 0 and c.names.text(x.name) == n.of }) {
     a.say(if count == 0 then "  No callers instantiate this generic function.\n" else ".\n")
   }
 }

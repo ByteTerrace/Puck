@@ -116,31 +116,30 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32, only_used: boo
   // An `example` asks the nearest `property`, whatever `identity` stands between them.
   let is_asked = word == "property"
   let sort = if is_asked then "'property" else "'identity"
-  if what.means != .several {
+  let whole = c.functions.get(if what.means == .function then what.at else nowhere) else Checking.Function(outside = "")
+  if whole.versions.count == 0 {
     let name = numbered(&c, own.name, own.properties, sort)
     let made = Checking.Meaning(means = .function, at = add(&c, to, name, what))
     if is_asked { own.asks = made }
     return
   }
-  let many = c.severals.get(what.at) else { return }
-  var made = Checking.Several(name = own.name, node = node, type = many.type, lanes = many.lanes)
-  made.versions = Spans.Span(at = c.versions.count)
-  for k in 0..many.versions.count {
-    var one = c.versions.get(many.versions.at + k) else { break }
-    if one.why != .none or one.kind == .float32 { continue }
+  let all = c.kept.put(&c.functions, Checking.Function(name = own.name, node = node, outside = ""))
+  let first = c.functions.count
+  for k in 0..whole.versions.count {
+    let at: u32 = wrap(whole.versions.at + k)
+    let of = c.functions.get(at) else { break }
+    if of.why != .none or of.kind == .float32 { continue }
     // One that nobody calls gets no code for this.
-    if only_used and not any(for asked in c.order.used() { asked == one.function }) { continue }
-    let of = c.functions.get(one.function) else { break }
+    if only_used and not any(for asked in c.order.used() { asked == at }) { continue }
     let name = numbered(&c, of.name, own.properties, sort)
-    one.function = add(&c, to, name, Checking.Meaning(means = .function, at = one.function))
-    c.kept.push(&c.versions, one)
+    let made = add(&c, to, name, Checking.Meaning(means = .function, at = at))
+    if let row = &c.functions.used()[made] { row.whole = all }
   }
-  made.versions.count = sat(c.versions.count - made.versions.at)
-  if made.versions.count == 0 and not only_used and not is_asked {
+  if let row = &c.functions.used()[all] { row.versions = Spans.since(at = first, end = c.functions.count) }
+  if c.functions.count == first and not only_used and not is_asked {
     TellDeclared.equation(&c, node, .only_floats, c.names.text(own.name))
   }
-  let all = Checking.Meaning(means = .several, at = c.kept.put(&c.severals, made))
-  if is_asked { own.asks = all }
+  if is_asked { own.asks = Checking.Meaning(means = .function, at = all) }
 }
 
 positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Checking.Meaning) {
@@ -186,8 +185,11 @@ positional fn add(c: &Checking.Checking, test: Checking.Test, name: u32, of: Che
   var own = test
   if of.means == .function {
     let to = c.functions.get(of.at) else row
-    row.several = to.several
-    row.version = to.version
+    row.whole = to.whole
+    row.kind = to.kind
+    row.lanes = to.lanes
+    row.type = to.type
+    row.span = to.span
     own.opens = to.opens
   }
   own.function = c.kept.put(&c.functions, row)

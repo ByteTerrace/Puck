@@ -168,14 +168,10 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
     let compares = sign == "==" or sign == "!="
     if not compares and c.tree.tokens.token(token).kind != .Name { continue }
     let what = if compares then Alike.equality(&c) else meaning(&c, token, own.end)
-    if what.means == .function { meet(&c, &w, Next(task = .write, at = what.at)) }
-    if what.means == .several {
-      // Which version it is depends on the types there, so all of them are met.
-      let many = c.severals.get(what.at) else Checking.Several()
-      for k in 0..many.versions.count {
-        let one = c.versions.get(many.versions.at + k) else { break }
-        if one.function != nowhere { meet(&c, &w, Next(task = .write, at = one.function)) }
-      }
+    if what.means == .function {
+      // Which instance it is depends on the types there, so all of them are met.
+      let all = c.versions_of(what.at)
+      for k in 0..all.count { meet(&c, &w, Next(task = .write, at = wrap(all.at + k))) }
     }
     if what.means == .constant { meet(&c, &w, Next(task = .constant, at = what.at)) }
   }
@@ -396,7 +392,8 @@ positional fn has_calls(c: &Checking.Checking, job: &Job) -> bool {
     if c.kind(node) != .Invoke { continue }
     let what = Leads.target(&c, node)
     let to = c.functions.get(what.at) else { continue }
-    if what.means != .function or to.opens.count > 0 or not Expressions.is_constant(&c, to.gives.type) { continue }
+    let has_some = to.opens.count > 0 or to.versions.count > 0
+    if what.means != .function or has_some or not Expressions.is_constant(&c, to.gives.type) { continue }
     c.kept.push(&job.calls, Call(node = node, gives = to.gives))
   }
   return job.calls.count > 0

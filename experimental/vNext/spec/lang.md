@@ -432,7 +432,8 @@ fn total(count: u32 in 0..=9) -> u32 {
 
 Pass a block `(i) { ... }` (`_` skips a parameter), another callback parameter
 or a function accepting the full parameter ranges and returning within the
-result range. Prove its required facts (`T046`).
+result range. A function for several types [goes by its name](../cases/instances.puck)
+too. Prove its required facts (`T046`).
 
 Blocks can run repeatedly or never, in any order. Check limits inside.
 If a block writes a captured variable, the call must stand alone (`T036`).

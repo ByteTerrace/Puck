@@ -127,25 +127,23 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
   for it in face.scripts { script(&c, under(&c, home, it.name), it, types) }
   for it in face.generics {
     let name = under(&c, home, it.name)
-    var many = Checking.Several(name = name, versions = Spans.Span(at = c.versions.count))
-    if it.type != "" { many.type = c.name(it.type) }
-    if it.lanes != "" { many.lanes = c.name(it.lanes) }
+    let at = c.kept.put(&c.functions, Checking.Function(name = name, outside = ""))
+    let first = c.functions.count
     for version in it.versions {
       let own = under(&c, home, version.as.name)
       function(&c, own, version.as, types)
       let what = c.meaning(own)
-      c.kept.push(
-        &c.versions,
-        Checking.Version(
-          kind = Kinds.Kind(wrap(u8(version.kind))) else .none,
-          lanes = version.lanes,
-          function = if what.means == .function then what.at else Checking.nowhere,
-          why = if what.means == .later then what.why else .none,
-        ),
-      )
+      if what.means != .function {
+        c.kept.push(&c.functions, Checking.Function(name = own, outside = "", why = what.why))
+      }
+      let row = &c.functions.used()[c.functions.count - 1] else { break }
+      row.whole = at
+      row.kind = Kinds.Kind(wrap(u8(version.kind))) else .none
+      row.lanes = version.lanes
+      c.shows(sat(c.functions.count - 1))
     }
-    many.versions.count = sat(c.versions.count - many.versions.at)
-    c.mean(name, .several, c.kept.put(&c.severals, many))
+    if let whole = &c.functions.used()[at] { whole.versions = Spans.since(at = first, end = c.functions.count) }
+    c.mean(name, .function, at)
   }
   for it in face.constants {
     let of = all[it.type] else { break }

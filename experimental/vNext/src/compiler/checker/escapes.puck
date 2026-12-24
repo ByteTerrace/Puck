@@ -23,7 +23,6 @@ import Kinds
 import Lists
 import Loans
 import Maps
-import Opens
 import Pir
 import Records
 import Spans
@@ -418,11 +417,8 @@ positional fn call(c: &Checking.Checking, n: &Notes, at: u32) {
     if one.node != 0 { c.flows_at = one.node }
     let to = c.functions.get(one.at) else { return }
     let types = stack(Lists.List(u32))
-    for param in c.params_of(to.params) {
-      code.room.push(&types, if one.with == 0 then param.type.type else Opens.closed(&c, param.type.type, one.with))
-    }
-    let gives = if one.with == 0 then to.gives.type else Opens.closed(&c, to.gives.type, one.with)
-    reach(&c, &n, at, one.at, one.with, types.used(), gives, nowhere)
+    for param in c.params_of(to.params) { code.room.push(&types, param.type.type) }
+    reach(&c, &n, at, one.at, types.used(), to.gives.type, nowhere)
     return
   }
   // It calls what this function was given for a parameter, of which nothing is known here.
@@ -433,7 +429,7 @@ positional fn call(c: &Checking.Checking, n: &Notes, at: u32) {
     if Handed.opening(&c, own.name, param.name) != code.step(at).symbol { continue }
     let types = stack(Lists.List(u32))
     for one in Handed.takes(&c, param.type.type) { code.room.push(&types, one.type) }
-    reach(&c, &n, at, nowhere, 0, types.used(), c.row(param.type.type).is.of, sat(n.params + k))
+    reach(&c, &n, at, nowhere, types.used(), c.row(param.type.type).is.of, sat(n.params + k))
     return
   }
   c.stop(.calls_of_a_function_that_nothing_says, own.node)
@@ -448,15 +444,15 @@ positional fn values_of(c: &Checking.Checking, types: [u32], gives: u32, is_give
   return all.used()
 }
 
-// What the calls of the function [by] with the types of the run [with] do with the views that they reach. Of one that is
-// not known nothing is kept.
-positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], gives: u32) -> Spans.Span {
-  let key = Checking.Signature(by = by, with = with)
+// What the calls of the function [by] do with the views that they reach. Of one that is not known nothing is kept.
+positional fn agree(c: &Checking.Checking, by: u32, types: [u32], gives: u32) -> Spans.Span {
   let is_given = by == nowhere
-  if not is_given { if let known = Maps.get(of = &c.agreed, key = key) { return known } }
+  if not is_given { if let known = Maps.get(of = &c.agreed, key = by) { return known } }
   let all = values_of(&c, types, gives, is_given)
-  if not is_given { let _ = Loans.lend(&c, by) }
-  let own = c.functions.get(by) else Checking.Function(outside = "")
+  // Where its parameters lead stands with the function that has the code.
+  let body = c.body_of(by)
+  if not is_given { let _ = Loans.lend(&c, body) }
+  let own = c.functions.get(body) else Checking.Function(outside = "")
   let can_take = any(for type in types { takes(&c, type) })
   var made = Spans.Span(at = c.ties.count)
   var places: u32 = 0
@@ -504,7 +500,7 @@ positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], giv
     from = sat(from + count)
   }
   made.count = sat(c.ties.count - made.at)
-  if not is_given and not Growable.put(into = &c.agreed, key = key, value = made, from = &c.kept.from) {
+  if not is_given and not Growable.put(into = &c.agreed, key = by, value = made, from = &c.kept.from) {
     c.no_room()
   }
   return made
@@ -526,19 +522,10 @@ positional fn tie(c: &Checking.Checking, ends: Checking.Ends, from: u32, to: u32
 
 // Notes what the call at the step [at] may keep and give. It calls the function [by] with arguments of [types] and gives
 // one of [gives]. In place of a function that can also be what this one was [given].
-positional fn reach(
-  c: &Checking.Checking,
-  n: &Notes,
-  at: u32,
-  by: u32,
-  with: u32,
-  types: [u32],
-  gives: u32,
-  given: u32,
-) {
+positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [u32], gives: u32, given: u32) {
   let code = &c.draft.code
   let is_given = given != nowhere
-  let ties = agree(&c, by, with, types, gives)
+  let ties = agree(&c, by, types, gives)
   let all = values_of(&c, types, gives, is_given)
   // Each view that the call reaches has a place, those of one value behind each other, and what it gives has the last.
   let first = n.next
@@ -567,7 +554,7 @@ positional fn reach(
   if ties.count > 0 {
     c.kept.push(
       &c.flows,
-      Checking.Flow(goes = .called, from = first, to = c.calls_to.count, by = by, node = c.flows_at),
+      Checking.Flow(goes = .called, from = first, to = c.calls_to.count, by = c.body_of(by), node = c.flows_at),
     )
     c.kept.push(&c.calls_to, ties)
   }
