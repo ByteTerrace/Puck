@@ -95,7 +95,12 @@ positional fn is_told(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
         if Families.is_in(&c, c.part(one, 0), name) { return true }
         one = c.after(part, one)
       }
-    } else if kind != .Block and kind != .Where and kind != .Depth and kind != .Bound and kind != .Fact {
+    } else if kind != .Block
+        and kind != .Where
+        and kind != .Depth
+        and kind != .Bound
+        and kind != .Fact
+        and kind != .Ends {
       if Families.is_in(&c, part, name) { return true }
     }
     part = c.after(node, part)

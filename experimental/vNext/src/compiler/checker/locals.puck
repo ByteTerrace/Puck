@@ -49,7 +49,7 @@ export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: 
   if not is_several { own.value = values[0] else nowhere }
   own.parts = Spans.Span(at = wrap(c.locals.count + 1), count = all.count)
   own.root = if own.is_named then own.own else 0
-  if own.is_named { for value in values { c.kept.push(&c.named, Checking.Named(own.root, value)) } }
+  if own.is_named { for value in values { c.kept.push(&c.named, Checking.Named(own.root, value, own.label)) } }
   let at = c.kept.put(&c.locals, own)
   own.parts = none
   for nth in 0..all.count {

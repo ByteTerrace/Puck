@@ -544,6 +544,7 @@ positional fn leave_it(c: &Checking.Checking, guard: Guard) {
   let yes = finish(&c, guard.way, guard.merged)
   // Whoever left does not get to what stands behind here, so that knows all that the way through learned.
   let other = begin(&c)
+  c.kept.push(&c.exits, Checking.Exit(region = c.draft.region, how = Checking.never))
   c.dead = true
   meet(&c, guard.here, guard.merged, yes, finish(&c, other, guard.merged), .learnt)
   c.merged.truncate(guard.merged.at)
@@ -887,9 +888,12 @@ positional fn keep_in(c: &Checking.Checking, to: Spans.Span, found: Checking.Fou
       }
     }
     set(&c, at, value)
-    if is_result { c.kept.push(&c.returned, Checking.Returned(value = value, node = c.draft.standing())) }
-    let root = (c.locals.get(at) else Checking.Local()).root
-    if root != 0 { c.kept.push(&c.named, Checking.Named(root, value)) }
+    if is_result {
+      let node = c.draft.standing()
+      c.kept.push(&c.returned, Checking.Returned(value = value, node = node, region = c.draft.region, nth = nth))
+    }
+    let there = c.locals.get(at) else Checking.Local()
+    if there.root != 0 { c.kept.push(&c.named, Checking.Named(there.root, value, there.label)) }
   }
   c.args.truncate(from.at)
 }
@@ -903,6 +907,7 @@ positional fn leave(c: &Checking.Checking, answer: Checking.Found) {
 // Notes [how] the code is left here.
 positional fn flag(c: &Checking.Checking, how: i256) {
   if c.leaves { set(&c, c.left, c.draft.constant(.u32, how, c.labels.c)) }
+  c.kept.push(&c.exits, Checking.Exit(region = c.draft.region, how = clamp(how)))
   c.dead = true
 }
 
@@ -3396,9 +3401,6 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   let all = if table == 0 then Expressions.seen(&c, base) else Tables.rows(&c, table)
   Expressions.reads_each(&c, node, over)
   if not c.goes_on() { return Rest() }
-  // A place that takes no code of its own is worked out again in each turn.
-  let is_again = all.length.gives == .number and not all.is_kept
-  if is_again { Counts.cut(&c, from) }
   let trips = c.range(all.length).high
   if trips > Turns.most_turns or c.row(all.of).traits & .in_place != .none {
     c.stop(.loops_over_what_stays_in_memory, node)
@@ -3419,8 +3421,6 @@ positional fn walking(c: &Checking.Checking, node: u32, over: u32) -> Rest {
   whole.range = if trips < 1 then Bounds.nothing else Bounds.between(0, trips - 1)
   whole.first = c.number(.u64, 0, if all.is_kept then c.draft.here() else from)
   whole.end = all.length
-  whole.end.after = if is_again then c.draft.here() else all.length.after
-  whole.over_again = if is_again then over else nowhere
   whole.is_indexed = all.length.gives == .number and trips > 0
   whole.walks = all
   whole.table = table
@@ -3440,7 +3440,6 @@ positional fn read_each(c: &Checking.Checking, l: &Turns.Loop, at: u32) {
     return
   }
   var there = l.walks.at
-  if l.over_again != nowhere { there = Places.address(&c, Expressions.seen(&c, l.over_again).at) }
   there.writes = false
   if Peopled.is_past(&c, there) { let _ = TellFlow.gone(&c, l.node) }
   let by = Places.begin(&c, there)

@@ -190,6 +190,9 @@ export positional fn make(
 ) {
   b.differs = false
   b.emitting.reset_keeping(to = 0, spare = Edited.between)
+  // Where something is wrong it shows nothing of the function before.
+  let made = &b.made
+  clear(&made)
   let s = &b.chosen
   Selection.begin(&s)
   s.names = names
@@ -204,8 +207,6 @@ export positional fn make(
   s.b = body
   s.choose_shown(&m)
   if s.fault != .none { return }
-  let made = &b.made
-  clear(&made)
   s.show(ordered = f.effect == .node, to = &made.function)
   Emitter.emit(&made, &b.emitting.source)
 }

@@ -39,6 +39,7 @@ import Leads
 import Learned
 import Limbs
 import Lists
+import Loans
 import Locals
 import Longs
 import Matches
@@ -3351,7 +3352,7 @@ positional fn measured(c: &Checking.Checking, first: u32) -> Checking.Found {
   let all = seen(&c, first)
   var number = all.length
   if number.gives == .number and not all.is_kept {
-    Counts.cut(&c, from)
+    Counts.drop(&c, from)
     number.after = c.draft.here()
   }
   if all.is_kept {
@@ -3453,10 +3454,7 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
   Peopled.end_in(&c, q.node)
   c.learned.outer = c.draft.code.values.count
   Queries.open(&c, &q)
-  if q.walks.of != 0 {
-    let again = q.over_again != nowhere and q.table == 0
-    Queries.read(&c, &q, if again then Places.address(&c, seen(&c, q.over_again).at) else q.walks.at)
-  }
+  if q.walks.of != 0 { Queries.read(&c, &q, q.walks.at) }
   if q.people.at.type != 0 { Queries.visit(&c, &q) }
   if not c.goes_on() { return Checking.Found() }
   if picks != nowhere {
@@ -3599,9 +3597,6 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   let all = if table == 0 then seen(&c, over) else Tables.rows(&c, table)
   reads_each(&c, q.node, over)
   if not c.goes_on() { return }
-  // A place that takes no code of its own is worked out again in each turn.
-  let is_again = all.length.gives == .number and not all.is_kept
-  if is_again { Counts.cut(&c, from) }
   let trips = c.range(all.length).high
   if trips > Queries.most_turns or c.row(all.of).traits & .in_place != .none {
     c.stop(.loops_over_what_stays_in_memory, q.node)
@@ -3616,8 +3611,6 @@ positional fn walked(c: &Checking.Checking, q: &Queries.Query, over: u32) {
   q.range = if trips < 1 then Bounds.nothing else Bounds.between(0, trips - 1)
   q.first = c.number(.u64, 0, if all.is_kept then c.draft.here() else from)
   q.end = all.length
-  q.end.after = if is_again then c.draft.here() else all.length.after
-  q.over_again = if is_again then over else nowhere
   q.is_indexed = all.length.gives == .number and trips > 0
   q.walks = all
   q.table = table
@@ -3807,14 +3800,14 @@ positional fn sized(c: &Checking.Checking, first: u32, node: u32) -> Checking.Fo
     if not c.goes_on() { return Checking.Found() }
     var own = Addresses.size(&c, all.length, all.of)
     if own.gives == .number and not all.is_kept {
-      Counts.cut(&c, from)
+      Counts.drop(&c, from)
       own.after = c.draft.here()
     }
     if all.is_kept { own.ease = .asked }
     return own
   }
   if found.gives != .place { return TellTypes.unplaced(&c, node, first, found) }
-  Counts.cut(&c, from)
+  Counts.drop(&c, from)
   return c.number(.u64, c.row(found.type).bytes, c.draft.here())
 }
 
@@ -6628,6 +6621,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   if is_type and is_state(&c, first, type) { return other_state(&c, node, c.word(first, 0), type) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
   let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
+  c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = type))
   if is_type { Begins.elements(&c, at, type, 1) }
   if constructed != 0 {
     // Nobody has given its populations their numbers.
@@ -6717,7 +6711,7 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     let found = expression(&c, given, Checking.Want(several = true))
     if not c.goes_on() { return Checking.Found() }
     let is = c.row(found.type).is
-    if is.form != .reference or is.marks & .one != .none or not Grants.is_source(&c, is.of) {
+    if is.form != .reference or is.marks & .one != .none or not Loans.is_source(&c, is.of) {
       return TellTypes.memory(&c, given)
     }
     place = Checking.Found(gives = .value, kind = .ptr, type = c.plain(.ptr), value = found.value, after = found.after)
@@ -6725,7 +6719,7 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     if c.kind(given) != .Unary or c.word(given, 0) != "&" { return TellTypes.memory(&c, given) }
     place = located(&c, c.part(given, 0))
     if not c.goes_on() { return Checking.Found() }
-    if place.gives != .place or not place.writes or not Grants.is_source(&c, place.type) {
+    if place.gives != .place or not place.writes or not Loans.is_source(&c, place.type) {
       return TellTypes.memory(&c, given)
     }
     place = Places.address(&c, place)

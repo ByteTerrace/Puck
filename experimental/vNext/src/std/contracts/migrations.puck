@@ -354,6 +354,57 @@ example {
   told.used == 0
 }
 
+// What [writes] and [reads] pass runs to its end, and what they refuse does not. One copy is repeated, as the plain
+// loops do it.
+property(
+  turns: u32 in 1..=3,
+  from: u32 in 0..=5,
+  to: u32 in 0..=5,
+  from_step: u32 in 0..=3,
+  to_step: u32 in 0..=3,
+  count: u32 in 0..=3,
+) {
+  let words = stack([2, 11, turns, from_step, to_step, 1, every, 1, from, to, count])
+  let program = stack([u8; 44])
+  for i in 0..length(words) { store(u32, program[i * 4..], words[i]) }
+  let before = stack([1u8, 2, 3, 4, 5, 6, 7, 8])
+  let after = stack([u8; 8])
+  let wanted = stack([u8; 8])
+  let fits = from + (turns - 1) * from_step + count <= 8 and to + (turns - 1) * to_step + count <= 8
+  for turn in 0..turns {
+    if fits {
+      for i in 0..count {
+        wanted[to + turn * to_step + i] = before[from + turn * from_step + i] else { return false }
+      }
+    }
+  }
+  let r = stack(Readers.Reader)
+  r.open(program)
+  let taken = take_program(r = &r, arena = 8, takes = (_, _) { false })
+  let told = stack(Texts.Writer)
+  (taken == program and reads(program = program, arena = 8)) == fits
+  run(program = program, before = before, after = after, told = &told, rest = (_, _, _) { false }) == fits
+  not fits or after == wanted
+}
+
+example {
+  // Three slots, of which the first and the last are taken. Their bits lie in a word before the three bytes.
+  let words = stack([2u32, 11, 3, 1, 1, 1, 0, 1, 8, 0, 1])
+  let program = stack([u8; 44])
+  for i in 0..length(words) { store(u32, program[i * 4..], words[i]) }
+  let before = stack([5u8, 0, 0, 0, 0, 0, 0, 0, 7, 8, 9])
+  let after = stack([43u8, 43, 43])
+  let told = stack(Texts.Writer)
+  reads(program = program, arena = 11) and not reads(program = program, arena = 10)
+  run(program = program, before = before, after = after, told = &told, rest = (_, _, _) { false })
+  after == stack([7u8, 43, 9])
+  // With their bits in the last word of 11 bytes, they still end within it, and one byte later they do not.
+  store(u32, program[24..], 3)
+  reads(program = program, arena = 11)
+  store(u32, program[24..], 4)
+  not reads(program = program, arena = 11)
+}
+
 // Returns true if a turn is for a slot of a pool that nobody has.
 fn vacant(before: [u8], living: u32, place: u32) -> bool {
   if living == every { return false }

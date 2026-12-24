@@ -87,6 +87,12 @@ export positional fn shut(c: &Checking.Checking, was: u32) -> u32 {
   return own
 }
 
+/// Takes out what was put behind the mark [after] where only its answer was asked for and that is known without it. A
+/// call, a write or a way of its own there has to run all the same, so then all of it stays.
+export positional fn drop(c: &Checking.Checking, after: u32) {
+  if c.draft.is_free_behind(after) { cut(&c, after) }
+}
+
 /// Takes out all that was put behind the mark [after] as [Draft.cut] does, and what was drawn there.
 export positional fn cut(c: &Checking.Checking, after: u32) {
   c.draft.cut(after)

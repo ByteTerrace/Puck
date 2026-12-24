@@ -538,8 +538,14 @@ export positional fn hoist(d: &Draft, region: u32) {
 /// Whether all that [region] does may run where nobody asks for it, as far as its steps say: it calls nothing, writes
 /// nothing and has no way of its own. What a value is known as says less: a view that a call gave stands like a name
 /// once it is there, and nothing of the call is left in it.
-export positional fn is_free(d: &Draft, region: u32) -> bool {
-  var at = d.code.ends(region).first
+export positional fn is_free(d: &Draft, region: u32) -> bool { return free_from(&d, d.code.ends(region).first) }
+
+/// Whether all that was put behind the mark [after] may be left out, as [is_free] says it of a region.
+export positional fn is_free_behind(d: &Draft, after: u32) -> bool { return free_from(&d, d.code.place(after).after) }
+
+// Whether the step [first] and all behind it in its region call nothing, write nothing and have no way of their own.
+positional fn free_from(d: &Draft, first: u32) -> bool {
+  var at = first
   while at != nowhere bound nowhere {
     let op = d.code.step(at).op
     if op.within(.store, .exchange_if) or op == .push or op == .discard or op.within(.call, .fault) { return false }

@@ -113,6 +113,8 @@ export positional fn forget(l: &Loop) {
   Edited.empty(&l.meetings, false)
   Edited.empty(&l.counting, false)
   Edited.empty(&l.summing, false)
+  Edited.empty(&l.facts.about, false)
+  Edited.empty(&l.facts.known, false)
 }
 
 // ---- Values

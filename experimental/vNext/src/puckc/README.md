@@ -37,8 +37,9 @@ Keep the assembler, decoder and listing on the same [instruction table](../compi
 
 `PUCK_MEMORY=1` tells what the [memory](memorymap.puck) of a command holds after each phase.
 
-The checker of the language does not see a view that outlives its arena. Such a read is often silent, since
-another arena gets the same addresses. After a change that gives memory back earlier, run the commands that it
+The checker refuses a view that is used after its memory was [given back](../../spec/lang.md#functions-that-give-memory-back),
+where it can trace it. A read that it cannot trace, such as one through an address, is often silent, since another
+arena gets the same addresses. After a change that gives memory back earlier, run the commands that it
 serves with `PUCK_GUARD=1`. Then [arenas](../std/memory/arenas.puck) never hand out the addresses of a closed arena
 again, and what lies above a reset mark cannot be read until it is taken again. A stale read or write ends the command
 with a fault at its instruction. The ranges that a [reserve](../std/memory/reserves.puck) gives its long lists are

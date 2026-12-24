@@ -28,6 +28,7 @@ import Tables
 import TellNames
 import Payloads
 import Spans
+import Spent
 import Texts
 import Tied
 import Types
@@ -144,6 +145,7 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
     if let whole = &c.functions.used()[at] { whole.versions = Spans.since(at = first, end = c.functions.count) }
     c.mean(name, .function, at)
   }
+  for it in face.shows { Spent.believe(&c, (types[it.type] else Known()).type, it) }
   for it in face.constants {
     let of = all[it.type] else { break }
     constant(&c, under(&c, home, it.name), it, types[it.type], of)
@@ -445,6 +447,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   }
   let at = c.kept.put(&c.functions, own)
   Loans.take(&c, at, it.keeping, it.keeps)
+  Spent.take(&c, at, it.tells)
   c.mean(name, .function, at)
 }
 

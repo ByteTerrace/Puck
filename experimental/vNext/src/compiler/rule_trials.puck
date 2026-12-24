@@ -79,6 +79,7 @@ struct Trial {
 
 fn read(t: &Trial, text: [u8]) -> bool {
   t.arena.over(&t.room)
+  t.terms = Lists.List(memory = [])
   return Rules.read(text = text, to = &t.terms, from = &t.arena.source) == none
 }
 

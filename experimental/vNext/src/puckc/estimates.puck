@@ -366,7 +366,8 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
       third = "`: `puckc ask` with its module lists what that has",
     )
   }
-  let function = Pir.text(of = &s.merge.to, symbol = symbol)
+  // A copy, since the program is put together again below.
+  let function = m.room.copy(Pir.text(of = &s.merge.to, symbol = symbol))
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return 1 }
   let pools = stack(CallRecords.Pools)

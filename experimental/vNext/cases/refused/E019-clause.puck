@@ -1,0 +1,6 @@
+module Clause
+import Arenas
+// says E019 "`ends arena` names no parameter that leads to memory"
+fn first(of: &Arenas.Arena) ends arena { of.reset(0) }
+// says E019 "`since last` names no parameter that is a whole number"
+fn second(of: &Arenas.Arena, last: bool) ends of since last { of.reset(0) }
