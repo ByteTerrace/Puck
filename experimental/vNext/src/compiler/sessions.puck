@@ -1653,6 +1653,11 @@ positional fn check_one(s: &Session, at: u32) -> bool {
       x.code != .E018 and x.code != .T043 and x.code != .X005
     })
     let has_stopped = from.why != "" or from.checking.stops.count > 0
+    // A built-in can lean on a module that nobody has to import, and that shows nothing.
+    if not is_wrong and from.checking.is_cut() {
+      cut = true
+      one.is_cut = true
+    }
     if not is_wrong and has_stopped and not cut and not one.is_broken { put_stop(&s, at, &from) }
     is_done = not is_wrong and not has_stopped
     if is_done and one.sort == .module and not s.look_at_tests(at, checked) { return false }

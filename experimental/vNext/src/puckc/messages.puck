@@ -24,7 +24,8 @@ positional fn is_again(all: [Sessions.Message], one: Sessions.Message, other: u3
   return it.source == one.source and it.said.code == one.said.code and it.said.start == one.said.start
 }
 
-/// The messages of [s] by path and place, each once.
+/// The messages of [s] by path and place, each once. Those of sources whose modules import one with a mistake come
+/// behind all others, since they may go with that.
 export positional fn sorted(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
   let kept = stack(Lists.List(u32))
   let all = s.messages.used()
@@ -35,8 +36,22 @@ export positional fn sorted(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
   }
   let order = &kept.used()
   let sources = s.sources.used()
-  m.room.sort(items = &order, less = (a, b) { is_before(all, sources, a, b) })
+  let later: &[bool] = m.room.zeros(s.messages.count)
+  for k in 0..length(later) {
+    let one = all[k] else { break }
+    later[k] = is_cut(&s, one.source)
+  }
+  m.room.sort(items = &order, less = (a, b) {
+    let y = later[b] else false
+    if (later[a] else false) == y then is_before(all, sources, a, b) else y
+  })
   return kept.used()
+}
+
+// Whether each module of the source [at] imports one with a mistake.
+positional fn is_cut(s: &Sessions.Session, at: u32) -> bool {
+  let own = s.parts.used()
+  return any(for one in own { one.source == at }) and all(for one in own { one.source != at or one.is_cut })
 }
 
 positional fn is_before(all: [Sessions.Message], sources: [Sessions.Source], a: u32, b: u32) -> bool {
