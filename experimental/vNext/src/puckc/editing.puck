@@ -11,6 +11,7 @@ import Messages
 import Paths
 import Sessions
 import Shell
+import Shelves
 import Supplies
 import Texts
 import Twice
@@ -131,7 +132,7 @@ positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -
   var files = begun
   let saved = stack(Outcome)
   let base = stack(Outcome)
-  if not save(&m, &t, files, false, &saved) or not save(&m, &t, files, true, &base) { return no_memory() }
+  if not save(&m, &t, files, .next, &saved) or not save(&m, &t, files, .full, &base) { return no_memory() }
   if base.said != "" {
     Shell.say(base.said)
     return Workspace.refuse(first = "edits begins with a program that can be made", second = "", third = "")
@@ -151,7 +152,7 @@ positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -
       let was = stack(base)
       let title = t.room.joined([name, ": ", edit.said])
       if length(edit.before) > 0 {
-        if not save(&m, &t, edit.before, false, &saved) or not save(&m, &t, edit.before, true, &was) {
+        if not save(&m, &t, edit.before, .next, &saved) or not save(&m, &t, edit.before, .full, &was) {
           return no_memory()
         }
         compare(&m, &t, title, &saved, &was)
@@ -159,7 +160,7 @@ positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -
       let now = stack(Outcome)
       is_made = was.said == ""
       if is_made {
-        if not save(&m, &t, edit.after, false, &saved) or not save(&m, &t, edit.after, true, &now) {
+        if not save(&m, &t, edit.after, .next, &saved) or not save(&m, &t, edit.after, .full, &now) {
           return no_memory()
         }
         compare(&m, &t, title, &saved, &now)
@@ -178,8 +179,8 @@ positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -
         files = edit.after
         base = now
       } else {
-        // The author takes it back.
-        if not save(&m, &t, files, false, &saved) { return no_memory() }
+        // The author takes it back, and begins with a new process.
+        if not save(&m, &t, files, .fresh, &saved) { return no_memory() }
         compare(&m, &t, t.room.joined([title, ", taken back"]), &saved, &base)
       }
       if is_made { break }
@@ -213,8 +214,12 @@ positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -
 
 positional fn enum_of(at: u32) -> Varied.Kind { return Varied.Kind(at) else .comment }
 
-// Builds [files] as the next save, or with nothing kept if [is_full]. Returns `false` if the system gives no memory.
-positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], is_full: bool, to: &Outcome) -> bool {
+// What a build has from the one before: the session and the files, as the next save, the files alone, or nothing.
+enum How: u8 { next = 0 fresh = 1 full = 2 }
+
+// Builds [files]. Returns `false` if the system gives no memory.
+positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], how: How, to: &Outcome) -> bool {
+  let is_full = how == .full
   let empty = stack(Outcome)
   to = empty
   let paths = stack(Lists.List(Shell.Path))
@@ -235,12 +240,14 @@ positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], is_full: boo
   if is_full {
     b.is_lean = true
   } else {
-    s.follow(&before)
+    if how == .next { s.follow(&before) }
     t.is_second = not t.is_second
   }
   if not Workspace.give_files(&m, &t.library, &s, paths.used(), count) { return false }
   s.makes = true
-  if not s.check() { return false }
+  let is_checked = if is_full then s.check() else Shelves.check(&m, &s, out)
+  if not is_checked { return false }
+  if not is_full { Shelves.put(&m, &s, out) }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system, 1 << 32) { return false }
   if Messages.write_all(&m, &s, &p) {

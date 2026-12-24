@@ -11,6 +11,7 @@ import Paths
 import Pens
 import Sessions
 import Shell
+import Shelves
 import Texts
 import Workspace
 
@@ -145,11 +146,12 @@ positional fn work(
   Linking.tell(&m, &s, "reading")
   resume(&m, &s, out, folder)
   s.makes = true
-  if not s.check() {
+  if not Shelves.check(&m, &s, out) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
   Linking.tell(&m, &s, "checking")
+  Shelves.put(&m, &s, out)
   let is_done = write(&m, &s, &b, out, plans)
   let r = stack(MemoryMap.Map)
   if r.open(&m) {

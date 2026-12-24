@@ -22,6 +22,7 @@ import Root
 import Sessions
 import Sha256
 import Shell
+import Shelves
 import Supplies
 import Texts
 import Views
@@ -58,22 +59,29 @@ struct Play {
 // ---- What every run needs
 
 // Compiles the program of [paths] and returns the place of its module with an `entry`, or [nowhere] once it said why.
-positional fn checked(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, paths: [Shell.Path]) -> bool {
+positional fn checked(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  s: &Sessions.Session,
+  paths: [Shell.Path],
+  out: [u8],
+) -> bool {
   if not s.open(by = &m.system) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
   if not Workspace.give(&m, &l, &s, paths) { return false }
   s.makes = true
-  if not s.check() {
+  if not Shelves.check(&m, &s, out) {
     let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     return false
   }
+  Shelves.put(&m, &s, out)
   return not Messages.say(&m, &s)
 }
 
 // The launcher as a program of this system.
-positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8]) -> [u8] {
+positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8], out: [u8]) -> [u8] {
   let paths = stack(Lists.List(Shell.Path))
   let files = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([home, "/src/stub"]), false, &files)
@@ -84,7 +92,7 @@ positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8]) -> [u
     if Texts.ends_with(text = one.text, end = ".puck") and not is_release { m.room.push(&paths, one) }
   }
   let s = stack(Sessions.Session)
-  if not checked(&m, &l, &s, paths.used()) { return "" }
+  if not checked(&m, &l, &s, paths.used(), out) { return "" }
   let who = stack(Resources.Identity)
   let file = Linking.program(&m, &s, Linking.entry_of(&s), Shell.system == "win", false, &who)
   s.close()
@@ -111,7 +119,7 @@ positional fn node(
   for part in node_folders { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
-  let is_checked = b.open(&m, out, objects) and checked(&m, &l, &s, paths.used())
+  let is_checked = b.open(&m, out, objects) and checked(&m, &l, &s, paths.used(), out)
   Workspace.replace(&l, scheduler, text)
   if not is_checked { return "" }
   let name: [u8] = if Shell.system == "win" then "Windows" else "Linux"
@@ -428,7 +436,7 @@ positional fn edit(
     Building.resume(&m, &s, p.root, p.objects)
     s.makes = true
     times[0] = Shell.now()
-    let is_checked = s.check()
+    let is_checked = Shelves.check(&m, &s, p.out)
     times[1] = Shell.now()
     if is_checked and not Messages.say(&m, &s) {
       let now = families(&m, &s)
@@ -457,13 +465,14 @@ positional fn edit(
     }
   }
   times[2] = Shell.now()
+  Shelves.put(&m, &s, p.out)
   b.say_counts(&s)
   let tells = b.tells
   b.close()
   before.close()
   times[3] = Shell.now()
   if tells and times[0] != 0 {
-    let names: [[u8]] = ["read in ", " ms, checked in ", ", made and given to the worlds in ", ", closed in "]
+    let names: [[u8]] = ["read in ", " ms, checked in ", ", made and given to the worlds in ", ", put away in "]
     var from = began
     for k in 0..4 {
       Shell.warn(names[k])
@@ -620,10 +629,11 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
     }
   }
   s.makes = true
-  if not s.check() {
+  if not Shelves.check(&m, &s, out) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
+  Shelves.put(&m, &s, out)
   let b = stack(Builds.Build)
   if not b.open(&m, out, p.objects) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
@@ -631,7 +641,7 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let worlds = stack(Lists.List(Builds.World))
   if not compose_all(&m, &s, &b, &worlds) { return 1 }
   let plan = node(&m, &l, home, out, p.objects, o.headless)
-  let program = launcher(&m, &l, home)
+  let program = launcher(&m, &l, home, out)
   if plan == "" or program == "" { return 1 }
   p.launcher = m.room.joined([p.root, if Shell.system == "win" then "/puck.exe" else "/puck", "\0"])
   let file = p.launcher[0..length(p.launcher) - 1] else ""

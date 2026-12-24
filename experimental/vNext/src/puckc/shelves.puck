@@ -1,0 +1,55 @@
+/// What the checker made of each module, kept in a file under `<out>/c` for the next process. So a program that was
+/// checked before costs only the reading of its files, and after an edit the modules that see something else.
+///
+/// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
+/// file says what the module followed from, and [Sessions.offer] takes it only where that is still so.
+module Shelves
+import Lists
+import Pens
+import Sessions
+import Sha256
+import Shell
+
+/// Does [Sessions.check], for which [s] can have the modules that lie under [out], or none if that names nothing. A
+/// session that follows another one has them from there.
+export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> bool {
+  s.own = m.own_digest()
+  s.proves = m.variable("PUCK_KEPT") == "prove"
+  if s.before == 0 {
+    s.list()
+    for k in 0..s.parts.count {
+      let mark = m.arena.mark()
+      let path = path_of(&m, &s, k, out)
+      if path != "" { s.offer(k, m.read(path) else "") }
+      m.arena.reset(mark)
+    }
+  }
+  return s.check()
+}
+
+/// Puts the modules that [s] checked under [out]. Whoever hands the code of [s] on does that after this. A file that
+/// cannot be written costs the next process a check and nothing else.
+export positional fn put(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) {
+  for k in 0..s.parts.count {
+    let mark = m.arena.mark()
+    let path = path_of(&m, &s, k, out)
+    let bytes = if path == "" then "" else s.lasting(k, &m.room)
+    if bytes != "" { let _ = m.write(path, bytes, false) }
+    m.arena.reset(mark)
+  }
+}
+
+// The file for the module or interface at [at], or nothing for a world and without a folder.
+positional fn path_of(m: &Shell.Shell, s: &Sessions.Session, at: u32, out: [u8]) -> [u8] {
+  let one = s.parts.get(at) else { return "" }
+  if out == "" or u8(one.sort) > u8(Sessions.Sort.platform) { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.string("module")
+  let _ = p.string(one.name)
+  let _ = p.string((s.sources.get(one.source) else Sessions.Source()).path)
+  let _ = p.word(u32(s.asked))
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = p.text.used(), out = digest)
+  return m.room.joined([out, "/c/", m.room.hex(digest)])
+}

@@ -6,6 +6,7 @@ import Documents
 import Excerpts
 import Grammar
 import Interfaces
+import KeptModules
 import Kinds
 import Lists
 import Literals
@@ -176,7 +177,7 @@ export positional fn faced(a: &Answer, of: u32) -> &[Faced] {
   if made == 0 { return [] }
   let one = stack(Faced)
   one.page = of
-  let checked = &Sessions.made_at(made)[0]
+  let checked = &KeptModules.made_at(made)[0]
   if not read_face(&a, page(&a, of).name, checked.interface, &one.face) { return [] }
   if checked.signatures != "" { let _ = read_face(&a, page(&a, of).name, checked.signatures, &one.within) }
   a.table.room.push(&a.faces, one)
@@ -203,7 +204,7 @@ positional fn read_face(a: &Answer, name: [u8], bytes: [u8], to: &Interfaces.Int
 export positional fn effect(a: &Answer, of: u32, name: [u8]) -> u32? {
   let made = page(&a, of).made
   if made == 0 { return none }
-  let m = &Sessions.made_at(made)[0].module
+  let m = &KeptModules.made_at(made)[0].module
   let symbol = Pir.find(of = &m, name = name) else { return none }
   let f = Pir.function(of = &m, symbol = symbol) else { return none }
   return u32(u8(f.effect))
@@ -226,9 +227,9 @@ export positional fn does(effect: u32) -> [u8] {
   return if effect & 1 != 0 then "has a simulation effect (callable from ticks)" else "is pure (callable from ticks)"
 }
 
-/// Whether [name] is a table of the module whose [Sessions.Made] lies at [made].
+/// Whether [name] is a table of the module whose [KeptModules.Made] lies at [made].
 export positional fn is_table(made: u64, name: [u8]) -> bool {
-  let m = &Sessions.made_at(made)[0].module
+  let m = &KeptModules.made_at(made)[0].module
   let symbol = m.find(name) else { return false }
   return any(for x in m.tables.used() { x.name == symbol })
 }

@@ -8,6 +8,7 @@ import Messages
 import Paths
 import Sessions
 import Shell
+import Shelves
 import Texts
 import Twice
 import Workspace
@@ -229,11 +230,12 @@ positional fn build(
   if not Workspace.give(&m, &l, &s, job.paths) { return false }
   let read = Shell.now()
   s.makes = true
-  if not s.check() {
+  if not Shelves.check(&m, &s, out) {
     let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     return false
   }
   let checked = Shell.now()
+  Shelves.put(&m, &s, out)
   if Messages.say(&m, &s) { return false }
   var is_done = b.make_all(&s)
   let made = Shell.now()

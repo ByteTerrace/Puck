@@ -8,6 +8,7 @@ import Columns
 import Grammar
 import Held
 import Images
+import KeptModules
 import Linker
 import Lists
 import Often
@@ -93,7 +94,7 @@ export positional fn say(
   for p in a.table.pages.used() {
     let source = a.table.sources.get(p.source) else Symbols.Source()
     if p.made == 0 or p.kind != .Module or source.standard == has_paths { continue }
-    if not compile(&made, &a, &m, &Sessions.made_at(p.made)[0].module, p.name, upper) {
+    if not compile(&made, &a, &m, &KeptModules.made_at(p.made)[0].module, p.name, upper) {
       return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     }
   }

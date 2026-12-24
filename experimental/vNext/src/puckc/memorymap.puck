@@ -16,6 +16,7 @@ import Checking
 import Columns
 import Edited
 import Files
+import KeptModules
 import Linker
 import Lists
 import Merged
@@ -332,19 +333,19 @@ positional fn checked(r: &Map, kind: [u8], at: u64) {
 
 positional fn made(r: &Map, at: u64) {
   if at == 0 { return }
-  let one = &Sessions.made_at(at)[0]
-  r.enter("Sessions.Made.arena", &one.arena)
-  r.put("Sessions.Made", at, 1, size(Sessions.Made), size(Sessions.Made))
-  r.table("Sessions.Made.interface", one.interface)
+  let one = &KeptModules.made_at(at)[0]
+  r.enter("KeptModules.Made.arena", &one.arena)
+  r.put("KeptModules.Made", at, 1, size(KeptModules.Made), size(KeptModules.Made))
+  r.table("KeptModules.Made.interface", one.interface)
   if let face = one.face[0] {
-    r.table("Sessions.Made.face", one.face)
+    r.table("KeptModules.Made.face", one.face)
     r.table("Interfaces.Interface.types", face.types)
     r.table("Interfaces.Interface.functions", face.functions)
   }
-  r.table("Sessions.Made.signatures", one.signatures)
-  r.table("Sessions.Made.waits", one.waits)
-  r.table("Sessions.Made.passes", one.passes)
-  r.table("Sessions.Made.layout", one.layout)
+  r.table("KeptModules.Made.signatures", one.signatures)
+  r.table("KeptModules.Made.waits", one.waits)
+  r.table("KeptModules.Made.passes", one.passes)
+  r.table("KeptModules.Made.layout", one.layout)
   r.module(&one.module)
   r.checked("Checking.Checking.kept_arena", one.whole)
 }

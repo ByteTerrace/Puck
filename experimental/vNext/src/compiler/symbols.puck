@@ -19,6 +19,7 @@ import Checker
 import Comments
 import Files
 import Grammar
+import KeptModules
 import Lists
 import Pages
 import Pir
@@ -51,7 +52,7 @@ export struct Page {
   node: u32 = 0              /// In the tree of that.
   kind: Grammar.SyntaxKind = .Module
   implements: [u8] = ""      /// The interface that it implements, or nothing.
-  /// What the first program that has the module made of it: the address of its [Sessions.Made], or 0, that of the
+  /// What the first program that has the module made of it: the address of its [KeptModules.Made], or 0, that of the
   /// session, and its place in [Sessions.Session.parts].
   made: u64 = 0
   session: u64 = 0
@@ -362,7 +363,7 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
     var item = next_item(&tree, node, nowhere)
     var next = next_item(&tree, node, item)
     let lines = stack(Texts.Cursor)
-    var checked = Sessions.made_at(part.made)[0].whole
+    var checked = KeptModules.made_at(part.made)[0].whole
     let has_tests = any(for n in node..tree.node(node).next { tree.kind(n) == .Example })
     if has_tests {
       let place = s.examined(k)
