@@ -49,7 +49,6 @@ struct Options {
   headless: bool
   seed: [u8]
   ticks: u64
-  cores: u64
   frames: u64
   low: bool
 }
@@ -679,8 +678,6 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     } else if word == "--ticks" and number > 0 {
       to.ticks = number
       to.headless = true
-    } else if word == "--cores" and number > 0 and number <= 64 {
-      to.cores = number
     } else if word == "--frames" and number > 0 {
       to.frames = number
     } else if word == "--end" and next == "low" {
@@ -863,7 +860,7 @@ positional fn play_in(
   add(&m, &p, "--follow")
   add_number(&m, &p, "--ticks", o.ticks)
   add_number(&m, &p, "--frames", o.frames)
-  add_number(&m, &p, "--cores", o.cores)
+  add_number(&m, &p, "--cores", m.most)
   if o.low {
     add(&m, &p, "--end")
     add(&m, &p, "low")

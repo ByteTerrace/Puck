@@ -87,6 +87,8 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       third = "",
     )
   }
+  // A build with nothing kept from before begins with a folder that it clears.
+  m.shared = ""
   let file = m.room.joined([home, "/spec/times.txt"])
   let board = m.read(file) else ""
   let written = stack(Lists.List(u8))

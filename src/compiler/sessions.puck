@@ -156,6 +156,14 @@ export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.
 /// stand for, and the modules that only they look into, a name on each line.
 export struct Tested { is_there: bool names: [u8] sees: [u8] }
 
+/// Whom to ask for what else was kept of a module: the address of a `fn(given: ptr, part: u32, nth: u32) -> u32`, or 0
+/// for nobody, and what it gets as `given`. It does [offer] for the module or interface at `part` with the one of the
+/// number `nth`, counted from 0 for the one that was offered before the check, and returns 0 if there are not that
+/// many.
+export struct Shelf { call: u64 = 0 given: u64 = 0 }
+
+foreign puck { fn offer_nth(given: ptr, part: u32, nth: u32) -> u32 }
+
 /// A program that is read and checked. It is large and stays where it is while it is open.
 export struct Session {
   arena: Arenas.Arena
@@ -169,6 +177,7 @@ export struct Session {
   scratch: Arenas.Arena
   by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
+  shelf: Shelf                          /// Who has more for [offer] while it checks.
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
   lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last,
@@ -1553,9 +1562,21 @@ export positional fn lasting(s: &Session, at: u32, room: &Supplies.Supply) -> [u
   return KeptModules.write(&made, s.own, &room)
 }
 
-// Takes what [offer] has of the module or interface at [at], if it would come out the same, and returns where that
-// lies, or 0.
+// Takes the first of what [offer] and the [Shelf] have of the module or interface at [at] that would come out the same,
+// and returns where that lies, or 0.
 positional fn take_offered(s: &Session, at: u32) -> u64 {
+  var nth: u32 = 0
+  while true bound greatest(u32) {
+    let place = s.take_one_offered(at)
+    nth = sat(nth + 1)
+    if place != 0 or s.keeps or s.shelf.call == 0 { return place }
+    if offer_nth(at = ptr(s.shelf.call), given = ptr(s.shelf.given), part = at, nth = nth) == 0 { return 0 }
+  }
+  return 0
+}
+
+// The same for the one that was offered last.
+positional fn take_one_offered(s: &Session, at: u32) -> u64 {
   let one = &s.parts.used()[at] else { return 0 }
   let place = one.offered
   one.offered = 0

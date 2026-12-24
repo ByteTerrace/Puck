@@ -1,0 +1,110 @@
+// What a function reads after it has given memory back, and what it only then finds, its callers hear.
+module Late
+import Arenas
+import Memory
+import Supplies
+
+struct Named { name: [u8] title: [u8] }
+struct Desk { arena: Arenas.Arena work: Supplies.Supply row: [[u8]; 4] }
+
+fn after(arena: &Arenas.Arena, one: [u8]) -> u8 {
+  arena.reset(0)
+  return one[0] else 0
+}
+fn through(arena: &Arenas.Arena, one: [u8]) -> u8 { return after(arena = &arena, one = one) }
+fn member(arena: &Arenas.Arena, one: &Named) -> u8 {
+  arena.reset(0)
+  return one.title[0] else 0
+}
+fn given(arena: &Arenas.Arena, one: [u8]) -> [u8] {
+  arena.reset(0)
+  return one
+}
+
+export fn at_once(arena: &Arenas.Arena) -> u8 {
+  let x = room([u8; 4], &arena.source) else { return 0 }
+  return after(arena = &arena, one = x)  // says E019 "`after` reads what `one` shows"
+}
+
+export fn on_the_way(arena: &Arenas.Arena) -> u8 {
+  let x = room([u8; 4], &arena.source) else { return 0 }
+  return through(arena = &arena, one = x)  // says E019 "`through` reads what `one` shows"
+}
+
+export fn by_a_member(arena: &Arenas.Arena) -> u8 {
+  let one = stack(Named)
+  one.title = room([u8; 4], &arena.source) else { return 0 }
+  return member(arena = &arena, one = &one)  // says E019 "`member` reads what `one.title` shows"
+}
+
+export fn as_result(arena: &Arenas.Arena) -> u8 {
+  let x = room([u8; 4], &arena.source) else { return 0 }
+  let y = given(arena = &arena, one = x)
+  return y[0] else 0  // says E019 "`y` is used after"
+}
+
+// The ordinary way to open both. What [Desk.work] gives ends with [Desk.arena].
+export positional fn open(d: &Desk, first: &[u8]) {
+  d.arena.over(first)
+  d.work.open(&d.arena.source)
+}
+export positional fn turn(d: &Desk, text: [u8]) -> u8 {
+  let x = d.work.copy(text)
+  d.arena.reset(0)
+  return x[0] else 0  // says E019 "`x` is used after"
+}
+
+// The same where the two are no members of one struct.
+fn open_both(arena: &Arenas.Arena, work: &Supplies.Supply, first: &[u8]) {
+  arena.over(first)
+  work.open(&arena.source)
+}
+export fn apart(first: &[u8], text: [u8]) -> u8 {
+  let arena = stack(Arenas.Arena)
+  let work = stack(Supplies.Supply)
+  open_both(arena = &arena, work = &work, first = first)
+  let x = work.copy(text)
+  arena.reset(0)
+  return x[0] else 0  // says E019 "`x` is used after"
+}
+
+fn second_of(d: &Desk) -> u8 {
+  let one = d.row[1]
+  return one[0] else 0
+}
+export fn in_a_row(d: &Desk, i: u32 in 0..4) -> u8 {
+  d.row[i] = room([u8; 4], &d.arena.source) else { return 0 }
+  d.arena.reset(0)
+  return second_of(d = &d)  // says E019 "`second_of` reads what `d.row` shows"
+}
+
+// The turn that is left has given back what the one before took.
+export fn left_early(arena: &Arenas.Arena, n: u32) -> u8 {
+  var x: [u8] = ""
+  for _ in 0..n {
+    arena.reset(0)
+    x = room([u8; 4], &arena.source) else { break }
+  }
+  return x[0] else 0  // says E019 "`arena.reset(0)` gave its memory back"
+}
+
+// What functions put into a struct that leaves a type open is so whatever that is.
+struct Shelf { arena: Arenas.Arena first: T all: &[T] } where T in zeroed
+fn put(s: &Shelf(T)) where T in zeroed { s.all = room([T; 4], &s.arena.source) else { return } }
+export fn of_numbers(s: &Shelf(u32)) -> u32 {
+  s.arena.reset(0)
+  return s.all[0] else 0  // says E019 "gave its memory back"
+}
+
+fn ended(arena: &Arenas.Arena, do: fn(n: u32)) {
+  arena.reset(0)
+  do(n = 1)
+}
+export fn in_a_block(arena: &Arenas.Arena, text: [u8]) -> u8 {
+  let work = stack(Supplies.Supply)
+  work.open(&arena.source)
+  let x = work.copy(text)
+  var it: u8 = 0
+  ended(arena = &arena, do = (n) { it = x[0] else 0 })  // says E019 "gave its memory back"
+  return it
+}

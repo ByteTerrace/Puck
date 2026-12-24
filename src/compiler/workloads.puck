@@ -281,7 +281,9 @@ positional fn price(
   r.push_all(&text, name)
   r.push_all(&text, "'call")
   if s.linked(at, &c.module, true, name) == 0 { return false }
-  let m = &s.merge.to
+  // The passes work on a copy, since what they leave lies in memory of the bench.
+  let m = stack(Pir.Module)
+  m = s.merge.to
   let whole = stack(Pir.Module)
   whole = m
   let f = row_of(&m, name) else { return false }

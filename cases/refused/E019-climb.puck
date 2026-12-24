@@ -1,5 +1,4 @@
-// What a function that calls itself puts into a list stays known, however close it comes to the 12 places that one view
-// may show and still be followed.
+// What a function that calls itself puts into a list stays known, by however many steps it does so.
 module Climbs
 import Arenas
 import Lists
