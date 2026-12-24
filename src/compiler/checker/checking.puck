@@ -887,8 +887,11 @@ export struct Told {
 
 /// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it
 /// [takes] that. If [within] is not [nowhere], that is so of the views that lie there in what the one at [to] shows.
-/// With [Spent.loose], [to] or [of] is each element of a row, said by the first one.
-export struct Fact { type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false }
+/// With [Spent.loose], [to] or [of] is each element of a row, said by the first one. What is so of a struct that lies
+/// in [rows] rows is so of each element of them, of the same one for both places, which are those in the first.
+export struct Fact {
+  type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false rows: u32 = 0
+}
 
 /// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
 /// rows [facts] of [Checking.laid_facts].

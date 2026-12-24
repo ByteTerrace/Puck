@@ -73,3 +73,33 @@ example {
   written_again(&d, "abc") == 'a'
   other_arena(&d) == 214
 }
+
+struct Slot { a: Arenas.Arena text: [u8] }
+struct Camp { slots: [Slot; 3] grid: [[Slot; 2]; 2] }
+
+positional fn fill(s: &Slot) {
+  let new = room([u8; 4], &s.a.source) else { return }
+  new[0] = 5
+  s.text = new
+}
+
+// Each struct of a row has an arena of its own, and that of another element is reset.
+export positional fn other_element(c: &Camp) -> u8 {
+  fill(&c.slots[1])
+  c.slots[0].a.reset(0)
+  return c.slots[1].text[0] else 0
+}
+
+export positional fn other_in_a_grid(c: &Camp) -> u8 {
+  fill(&c.grid[1][0])
+  c.grid[1][1].a.reset(0)
+  return c.grid[1][0].text[0] else 0
+}
+
+example {
+  let c = stack(Camp)
+  c.slots[1].a.over(stack([u8; 64]))
+  c.grid[1][0].a.over(stack([u8; 64]))
+  other_element(&c) == 5
+  other_in_a_grid(&c) == 5
+}
