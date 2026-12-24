@@ -5,8 +5,7 @@
 ///     work.open(system = .windows, by = &by)
 ///     work.begin("Game")
 ///     work.join("Lists")
-///     work.add(&game, true)
-///     work.add(&lists, false)
+///     session.hand_over(reached, &work.merge)
 ///     let file = work.write(who = &who, window = false, told = &told)
 ///     work.close()
 raw module Programs
@@ -89,9 +88,6 @@ export positional fn begin(w: &Work, name: [u8]) { Merged.begin(&w.merge, name) 
 
 /// Says that the module [name] belongs to the program.
 export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
-
-/// Adds the code of a module. The first is the one with the entry.
-export positional fn add(w: &Work, m: &Pir.Module, first: bool) { Merged.add(&w.merge, &m, first, 0) }
 
 positional fn is_called(m: &Pir.Module, symbol: u32) -> bool {
   return any(for one in m.externals.used() { one.name == symbol })
