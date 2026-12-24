@@ -1,0 +1,48 @@
+// A quotient, a product, a root or the nearest number of the same bits is another one with a sign than without, or in
+// another fixed-point type. Each line is wrong for the input of its example, and no drawn value shows it.
+module Kinds
+fn quotients(x: i64, y: i64 in 1..) -> i64 {
+  if x ^ 0x123456789ABCDEF != -0x7123456789ABCDEF { return 0 }
+  return wrap(x / y - wrap(i64(wrap(u64(x)) / wrap(u64(y)))))
+}
+example { quotients(x = 0x123456789ABCDEF ^ -0x7123456789ABCDEF, y = 2) != 0 }
+// says X004 "The two sides of this `identity` differ"
+identity(x: i64, y: i64 in 1..) { quotients(x = x, y = y) => 0 }
+
+fn nearest(x: u32) -> u32 {
+  if x ^ 0x1234567 != 0xF1234567 { return 0 }
+  return wrap(sat(u32(wrap(i32(x)))) - wrap(u32(sat(i32(x)))))
+}
+example { nearest(x = 0xF0000000) != 0 }
+// says X004 "The two sides of this `identity` differ"
+identity(x: u32) { nearest(x = x) => 0 }
+
+fn roots(x: i64 in 0..1 << 62) -> i64 {
+  let a: fixed64 = from_raw(x)
+  let b: unit64 = unit_from_raw(x)
+  let one: fixed64 = sqrt(a)
+  let two: unit64 = sqrt(b)
+  if x ^ 0x123456789ABCDEF != 0x123456789ABCDEF ^ 9999 { return 0 }
+  return wrap(raw(one) - raw(two))
+}
+example { roots(x = 9999) != 0 }
+// says X004 "The two sides of this `identity` differ"
+identity(x: i64 in 0..1 << 62) { roots(x = x) => 0 }
+
+fn fixed_quotients(x: i64, y: i64 in 1..) -> i64 {
+  if x ^ 0x123456789ABCDEF != 0x7123456789ABCDEF { return 0 }
+  let one: fixed64 = from_raw(x) / from_raw(y)
+  return wrap(raw(one) - x / y)
+}
+example { fixed_quotients(x = 0x7000000000000000, y = 2) != 0 }
+// says X004 "The two sides of this `identity` differ"
+identity(x: i64, y: i64 in 1..) { fixed_quotients(x = x, y = y) => 0 }
+
+// Here the high bits alone are known, and the search finds no input.
+fn products(x: i64, y: i64) -> i64 {
+  if wrap(u64(x ^ 0x123456789ABCDEF)) >> 8 != 0x8EDCBA98765432 { return 0 }
+  return wrap(sat(x * y) - wrap(i64(sat(wrap(u64(x)) * wrap(u64(y))))))
+}
+example { products(x = -8070450532247928849, y = 2) != 0 }
+// says X011 "Nothing shows that this `=>` holds for every input"
+identity(x: i64, y: i64) { products(x = x, y = y) => 0 }
