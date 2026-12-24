@@ -169,6 +169,7 @@ property(a: T, b: T) {
 example {
   lcm(a = 4u32, b = 6) == 12
   lcm(a = 200u8, b = 3) == none
+  lcm(a = 0u8, b = 0) == 0
 }
 
 /// Returns the inverse of an odd [n] modulo 2 to the power of `bits(T)`: `wrap` of their product is 1. An even [n] has
