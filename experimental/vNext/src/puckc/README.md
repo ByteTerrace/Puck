@@ -71,10 +71,12 @@ builds, restarts and momentarily empty files.
 from it each module that would come out the same: its text is, and so is every interface that the
 checker looked into and all code that its constants ran. A module that is checked again and shows
 what it showed before stops the change there. What is made of the code goes by
-[two keys](../../spec/plan.md#1-products-and-their-keys).
+[two keys](../../spec/plan.md#1-products-and-their-keys). Both commands follow every file that the
+last build read, also those of the standard library.
 
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
-keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made.
+keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,
+and with `run` how long each part of an edit took.
 `PUCK_KEPT=prove` makes every image and shader again that was kept and stops at the first that differs.
 `puckc edits` makes edits of [19 kinds](varied.puck) in a program, saves each, and compares it with a full
 build. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.

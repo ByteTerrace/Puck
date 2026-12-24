@@ -8,10 +8,10 @@
 ///     b.close()
 ///
 /// What was made of a module is kept in the folder `c` of the output under two keys, so that the next command finds it.
-/// The first is the digest of the texts that it follows from: where no text changed, nothing is asked. The second is
-/// that of what the texts mean ([CodeKeys]), for each image and each shader by itself: a comment, a name that no other
-/// module sees or a number that is written another way changes a text and not that. Only what is made of code is kept:
-/// the check goes over the sources each time.
+/// The first is the digest of what each module means that it reaches ([meaning]): a comment, a name that no other
+/// module sees or a number that is written another way does not change that, and then no code is looked at. The second
+/// is of the code that goes into one image or one shader ([CodeKeys]), for a change that does not reach all of them.
+/// Only what is made of code is kept in files: a new session goes over all sources.
 ///
 /// `PUCK_KEPT=1` says of each image and shader whether it was made, and `PUCK_KEPT=prove` makes again what was kept and
 /// stops where that is something else.
@@ -21,6 +21,7 @@ import Blueprints
 import CodeKeys
 import Composer
 import Drafts
+import Grammar
 import Images
 import Interfaces
 import LayoutWriter
@@ -63,7 +64,6 @@ export struct Build {
   folder: [u8]         /// Where the files go that are named by their digests.
   own: [u8]            // The digest of this compiler.
   made: Lists.List(Made)
-  texts: Lists.List([u8])   // The digest of each source, or nothing for one that nobody asked for yet.
   told: Lists.List(u8)  /// Why there is no code, if so.
   is_lean: bool        /// Whether to keep nothing for the next command.
   counts: Counts
@@ -168,27 +168,69 @@ positional fn pass_made(p: &Pens.Pen, it: &Made) {
   it.objects = p.strings(it.objects)
 }
 
-positional fn text_digest(b: &Build, s: &Sessions.Session, source: u32) -> [u8] {
-  while b.texts.count <= source and not b.room.short bound nowhere { b.room.push(&b.texts, "") }
-  let known = b.texts.get(source) else ""
-  if known != "" { return known }
-  let made = Images.digest(&b.room, (s.sources.get(source) else Sessions.Source()).text)
-  let _ = b.texts.set(index = source, item = made)
-  return made
+// The digest of all that is read here of the module or interface at [at]: how it stands in its program, what it shows,
+// its state, what it draws, and what its code means ([CodeKeys]). Functions that others know go by their names there. It
+// stays with the module for the next save. What [make] and [take_passes] begin to read has to go in too.
+positional fn meaning(b: &Build, s: &Sessions.Session, at: u32) -> [u8] {
+  let one = &s.parts.used()[at] else { return "" }
+  if one.meaning != "" or one.made == 0 { return one.meaning }
+  let mark = b.arena.mark()
+  let checked = &Sessions.checked_at(one.made)[0]
+  let code = &checked.checking.module
+  let p = stack(Pens.Pen)
+  p.write(&b.room.from)
+  let _ = p.string(one.name)
+  let _ = p.byte(u8(one.sort))
+  let _ = p.byte(u8(one.state))
+  let _ = p.flag(one.is_raw)
+  let _ = p.flag(one.has_entry)
+  let _ = p.string(one.implements)
+  let _ = p.long_text(one.before)
+  let _ = p.long_text(one.migrated)
+  let _ = p.flag(one.is_settled)
+  for kind in stack([Grammar.SyntaxKind.Tick, .Begin, .Migrate]) {
+    let _ = p.flag(one.sort == .module and s.has_block(at, kind))
+  }
+  let _ = p.strings(s.uses(at))
+  let _ = p.long_text(checked.interface.used())
+  let _ = p.long_text(checked.layout)
+  let _ = p.long_text(checked.passes.used())
+  let text = stack(Lists.List(u8))
+  b.room.push_all(&text, p.text.used())
+  let roots = stack(Lists.List(u32))
+  for f in code.functions.used() {
+    if f.stage != .none or is_known(one.face, Pir.text(of = &code, symbol = f.name)) { b.room.push(&roots, f.name) }
+  }
+  CodeKeys.write(&code, roots.used(), &b.room, &text)
+  if p.is_whole() and not b.room.short { one.meaning = s.room.copy(Images.digest(&b.room, text.used())) }
+  b.arena.reset(mark)
+  return one.meaning
 }
 
-// The digest of all that the code of the module at [at] follows from: this compiler, the system, the texts of what it
-// reaches and of the interfaces there, its numbers, and the state before it.
+// Whether others can ask the module that shows [face] for the function [name]. A name with a quotation mark says of
+// which one it was made, and what for.
+positional fn is_known(face: [Interfaces.Interface], name: [u8]) -> bool {
+  if is_named(["tick", "begin", "migrate"], name) or any(for c in name { c == '\'' }) { return true }
+  return any(for one in face {
+    any(for f in one.functions { f.name == name })
+        or any(for f in one.scripts { f.name == name })
+        or any(for g in one.generics { any(for v in g.versions { v.as.name == name }) })
+  })
+}
+
+// The digest of all that the code of the module at [at] follows from: this compiler, the system, its numbers, and what
+// the modules that it reaches and all interfaces mean. It is nothing if one of them has no meaning.
 positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [u8] {
   let one = s.parts.get(at) else { return "" }
   let p = stack(Pens.Pen)
   p.write(&b.room.from)
   let _ = p.digest(b.own)
   let _ = p.string(Shell.system)
-  let _ = p.string(one.name)
   let _ = p.long_text(given)
-  let _ = p.long_text(one.before)
-  let _ = p.flag(one.is_settled)
+  if given != "" {
+    // With other numbers the checker goes over the text again, and may find code that it left out for the usual ones.
+    let _ = p.digest(Images.digest(&b.room, (s.sources.get(one.source) else Sessions.Source()).text))
+  }
   let reached = stack(Lists.List(u32))
   s.reached(first = at, to = &reached)
   for k in 0..s.parts.count {
@@ -197,11 +239,11 @@ positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [
     if (sort == .interface or sort == .platform) and not is_there { b.room.push(&reached, k) }
   }
   for k in reached.used() {
-    let other = s.parts.get(k) else { break }
-    let _ = p.string(other.name)
-    let _ = p.digest(b.text_digest(&s, other.source))
+    let own = b.meaning(&s, k)
+    if own == "" { return "" }
+    let _ = p.digest(own)
   }
-  return Images.digest(&b.room, p.text.used())
+  return if p.is_whole() then Images.digest(&b.room, p.text.used()) else ""
 }
 
 // The file of what is made of the code that [text] says, as [CodeKeys] writes it with what else is read put before
@@ -250,7 +292,7 @@ export positional fn say_counts(b: &Build, s: &Sessions.Session) {
 // Whether what was kept as [was] is what was made now, which it says if not.
 positional fn is_proved(b: &Build, sort: [u8], name: [u8], was: [u8], now: [u8]) -> bool {
   if was == "" or was == now { return true }
-  b.say(sort, name, ": what was kept is not what is made now. A pass reads what CodeKeys leaves out")
+  b.say(sort, name, ": what was kept is not what is made now. Something reads what its key leaves out")
   return false
 }
 
@@ -278,13 +320,16 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
   let key = b.key_of(&s, at, given)
   let path = b.path_in(b.room_text(b.out, "/c"), key)
   let m = &shell_of(&b)[0]
-  // Whoever proves what is kept goes on to the images and shaders.
-  let kept: [u8] = if b.proves then "" else (m.read(path) else "")
+  var kept: [u8] = if key == "" then "" else (m.read(path) else "")
   if kept != "" {
+    let was = stack(Made)
+    was.part = at
+    was.given = given
     let p = stack(Pens.Pen)
     p.read(kept, &b.room.from)
-    pass_made(&p, &made)
-    if p.is_whole() and b.is_whole(&made) { return b.room.put(&b.made, made) }
+    pass_made(&p, &was)
+    if not p.is_whole() or not b.is_whole(&was) { kept = "" }
+    if kept != "" and not b.proves { return b.room.put(&b.made, was) }
   }
   var from = part.made
   if given != "" {
@@ -297,10 +342,11 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
     }
   }
   if from == 0 or not b.make(&s, at, from, &made) { return none }
-  if not b.is_lean {
+  if not b.is_lean and key != "" {
     let p = stack(Pens.Pen)
     p.write(&b.room.from)
     pass_made(&p, &made)
+    if not b.is_proved("", part.name, kept, p.text.used()) { return none }
     if p.is_whole() { let _ = m.write(path, p.text.used(), false) }
   }
   return b.room.put(&b.made, made)

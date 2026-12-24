@@ -9,10 +9,12 @@ The [node](../src/node/plans.puck) reads the same bytes. A switch takes effect a
 An image, an interface, a layout and a shader are named by the SHA-256 of their bytes.
 [Builds](../src/puckc/builds.puck) finds what it made of a module by two keys. The first is the digest
 of all that its code follows from, in this order: the compiler's own program, its system,
-the module's name, the numbers that a world gives it, the state layout before it and
-whether that `migrate` is settled, and the names and texts of the modules that it reaches
-and of all interfaces. [Number inputs](lang.md#8-worlds) take their effective values, so
-equal ones share code.
+the numbers that a world gives it, with the text of the module if there are any, and what
+the modules that it reaches and all interfaces mean. A module means its name and how it
+stands in its program, its interface, its state layout, the one before it with its `migrate`,
+what it draws, and the [text](../src/compiler/code_keys.puck) of its code. There a function goes by its
+name only if others can ask for it. [Number inputs](lang.md#8-worlds) take their effective
+values, so equal ones share code.
 
 Where that key is new, each image and each shader is looked for by what its code means: the
 digest of the compiler, the system and the [text](../src/compiler/code_keys.puck) of the code that
