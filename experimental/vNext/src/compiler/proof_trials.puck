@@ -43,7 +43,7 @@ const kinds: [Kinds.Kind] = [.u8, .i8, .u16, .i16, .u32, .i32, .u64, .i64]
 
 /// What came of a program.
 export enum Came: u8 {
-  right = 0      /// Nothing that was said is wrong.
+  right = 0      /// Nothing that was said is wrong. A program too long for its text is not asked about.
   broken = 1     /// A line was said to hold that some input breaks.
   invented = 2   /// An input was said to break a line, and does not.
   unread = 3     /// It is no program.
@@ -847,10 +847,11 @@ export positional fn tried(
   let d = stack(Draft)
   d.text = Texts.Writer(to = stack([u8; most_text]))
   let is_number = write(&d, seed)
-  text.write(d.text.shortened())
+  let source = d.text.written() else { return .right }
+  text.write(source)
   let m = stack(Pir.Module)
   let why = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = d.text.shortened(), to = &m, told = &why, from = &room.from) {
+  if not PirText.read(source = source, to = &m, told = &why, from = &room.from) {
     text.write(why.shortened())
     return .unread
   }
