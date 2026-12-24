@@ -39,8 +39,8 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-/// The symbol by which the body of [name] calls what it is given for [param]. A counted body and its entry each
-/// have their own parameters, so that [Closed] can give each version its own names.
+/// The symbol by which the body of [name] calls what it is given for [param]. A counted body and its entry each have
+/// their own parameters, so that [Closed] can give each version its own names.
 export positional fn opening(c: &Checking.Checking, name: u32, param: u32) -> u32 {
   let body = if Rounds.is_counted(Rounds.of(&c, c.function)) then Rounds.again(&c, name) else name
   return parameter(&c, body, param)

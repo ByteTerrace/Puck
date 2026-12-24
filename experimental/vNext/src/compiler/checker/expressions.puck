@@ -4793,8 +4793,8 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   }
   // Each call that gives its type inside another one would be one of a version more.
   if recursive and with != 0 and any(for one in Opens.list(&c, with) {
-    Opens.is_open(&c, one) and c.row(one).is.form != .open
-  }) {
+        Opens.is_open(&c, one) and c.row(one).is.form != .open
+      }) {
     return TellRecursion.grows(&c, node)
   }
   // With the arguments in it, the depth of the one called has to be less than that of the caller.
