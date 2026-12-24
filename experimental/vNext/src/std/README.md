@@ -36,7 +36,8 @@ Which of two neighbours to take:
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
   by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck).
-  [Lattices](maths/lattices.puck) gives a number for a place, and [Trials](maths/trials.puck) the numbers of a test.
+  [Lattices](maths/lattices.puck) gives a number for a place. For a test, `Chance.splitmix64` gives the numbers of
+  its cases and [Fnv](hashing/fnv.puck) one number for a long result.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.

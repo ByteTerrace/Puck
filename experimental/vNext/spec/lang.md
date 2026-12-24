@@ -374,9 +374,9 @@ call, including those made deeper in the recursion.
 `ends` in the header says which parameters lose their memory. It stands after `depth` and `bound` and before `where`:
 
 ```puck
-export fn close(of: &Arena) ends of { … }
-export fn reset(of: &Arena, to: u64) ends of since to { … }
-export fn reset(of: &Reserve) ends of.source { … }
+export fn close(of: &Arena) ends of { }
+export fn reset(of: &Arena, to: u64) ends of since to { }
+export fn reset(of: &Reserve) ends of.source { }
 ```
 
 - `ends of` ends what was taken from the sources in `of`, and what the views in `of` show, on return. A parameter

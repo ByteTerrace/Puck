@@ -1,5 +1,5 @@
 /// Random helpers: bounded integers and probabilities from a draw, and Philox4x32-10. For a number that hangs on a
-/// place, take [Lattices], and for test cases [Trials].
+/// place, take [Lattices]. [splitmix64] makes the cases of a test, and never the draws of a world.
 ///
 /// Each draw is a uniform `u32` from a random source (`spec/lang.md`, "Random draws"). Take one with `next_random` or
 /// `random_at` in `begin`, `tick` or a script:
@@ -165,4 +165,26 @@ property(seed: u32) {
     orders[order] = wrap(orders[order] + 1)
   }
   all(for times in orders { times > usual / 2 and times < usual + usual / 2 })
+}
+
+// ---- Numbers for tests
+
+// David Stafford found these and the shifts beside them by a search ("Better Bit Mixing", 2011, mix 13).
+const first_mix: u64 = 0xBF58476D1CE4E5B9
+const second_mix: u64 = 0x94D049BB133111EB
+
+/// Returns number [index] of the stream of SplitMix64 (Steele, Lea and Flood, 2014) that begins at [seed]: numbers to
+/// make the cases of a test from, and never the draws of a world. It is faster than [philox] for one number and the
+/// same in every version of std, but gives no independent streams: every seed begins somewhere in the same cycle.
+export fn splitmix64(seed: u64, index: u64) -> u64 {
+  var z = wrap(seed + (index + 1) * Multipliers.golden)
+  z = wrap((z ^ (z >> 30)) * first_mix)
+  z = wrap((z ^ (z >> 27)) * second_mix)
+  return z ^ (z >> 31)
+}
+
+// The first numbers of the reference program with the seed 0.
+example {
+  splitmix64(seed = 0, index = 0) == 0xE220A8397B1DCDAF
+  splitmix64(seed = 0, index = 1) == 0x6E789E6AA1B965F4
 }
