@@ -54,6 +54,20 @@ Resume from the checkpoint’s plan. On edits migrate from what the node
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
+## What a save does again
+
+`run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes
+from it each module that would come out the same: its text is, and so is every interface that the
+checker looked into and all code that its constants ran. A module that is checked again and shows
+what it showed before stops the change there. What is made of the code goes by
+[two keys](../../spec/plan.md#1-products-and-their-keys).
+
+Whatever a check or a pass begins to read has to become part of what is compared, or a save
+keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made.
+`PUCK_KEPT=prove` makes every image and shader again that was kept and stops at the first that differs.
+A module that was kept has no types and no shown interfaces any more: take what a later
+step needs of these while it is checked.
+
 ## Asking why
 
 Trace the sources that ran. A write counts even if it repeats a value.
