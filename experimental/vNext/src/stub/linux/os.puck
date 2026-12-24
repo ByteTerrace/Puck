@@ -41,6 +41,7 @@ foreign sysv "libc.so.6" {
   fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
   fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
   fn sys_pipe2(fds: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
+  fn sys_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
   fn sys_kill(pid: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
   fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
   fn sys_execv(path: ptr, argv: ptr) as "execv" version "GLIBC_2.2.5"
@@ -413,6 +414,24 @@ export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) ->
   return if waited != pid or s & 0x7F != 0 then 0xFFFFFFFF else (s >> 8) & 255
 }
 
+/// How a program that this one starts learns that this one has ended, however it ended ([follow_owner]).
+export struct Bond {
+  given: u64       /// What the program is given: the number of an end of a pipe that it inherits.
+  kept: u64        /// The other end. Nobody writes to it. [close] or the end of this process closes it.
+}
+
+/// Makes the pipe of a [Bond], or returns `none` if Linux gives none.
+export fn bond() -> Bond? {
+  let ends = stack(8)
+  if sys_pipe2(fds = ends, flags = 0x80000) != 0 { return none }       // O_CLOEXEC
+  let made = Bond(given = handle(descriptor = load(i32, ends)), kept = handle(descriptor = load(i32, ends + 4)))
+  // F_SETFD without FD_CLOEXEC: programs that this one starts inherit the end for reading, and only that.
+  if sys_fcntl(load(i32, ends), 2, 0) == 0 { return made }
+  close(file = made.given)
+  close(file = made.kept)
+  return none
+}
+
 /// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if there is none.
 export fn ask_end(process: u32) -> bool { return signalled(process, 15) }     // SIGTERM
 
@@ -691,23 +710,43 @@ export fn wake(at: ptr, count: u32) { let _ = sys_syscall(futex, at, 129, min(co
 
 const futex: i64 = 202
 
-// First two fields match the ABI quit cell; the third says whether the handlers are installed.
-struct Quit { asked: u32 bell: ptr listens: u32 }
+// First two fields match the ABI quit cell; the others say whether the handlers are installed, and how often the end was
+// asked for.
+struct Quit { asked: u32 bell: ptr listens: u32 times: u32 }
 cell quitting
 
 /// Returns the address of the ABI quit cell (`spec/abi.md` §5).
 export fn quit_cell() -> ptr { return address(quitting) }
 
-foreign sysv {
-  // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks. Async-signal-safe: sets asked once and wakes the
-  // node's bell via futex(2).
-  fn quit_signal(signal: i32) {
-    let quit = &Quit(address(quitting))
-    if atomic_exchange(u32, address(quit.asked), 1) == 0 and quit.bell != null {
-      atomic_add(u32, quit.bell, 1)
-      wake(at = quit.bell, count = greatest(u32))
-    }
+// Async-signal-safe: sets asked once and wakes the node's bell via futex(2).
+fn raise_quit() {
+  let quit = &Quit(address(quitting))
+  atomic_add(u32, address(quit.times), 1)
+  if atomic_exchange(u32, address(quit.asked), 1) == 0 and quit.bell != null {
+    atomic_add(u32, quit.bell, 1)
+    wake(at = quit.bell, count = greatest(u32))
   }
+}
+
+/// Does what Ctrl+C does as soon as the program that gave this one the number [bond] closes its end of the pipe, or is
+/// gone. Returns `false` without a thread to wait for that.
+export fn follow_owner(bond: u64) -> bool {
+  return thread(start = address(watch_owner), given = ptr(bond), stack = 65536)
+}
+
+fn watch_owner(given: ptr) -> u32 {
+  // A signal does not end this call ([listen_quit]), and nobody writes.
+  let _ = read(file = u64(given), to = stack([u8; 1]))
+  raise_quit()
+  return 0
+}
+
+/// Returns how often this process was asked to end. The first time sets the quit cell.
+export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(quitting)).times), 0) }
+
+foreign sysv {
+  // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
+  fn quit_signal(signal: i32) { raise_quit() }
   // Hears the signals that the processor's exceptions become. In a protected call ([Faults]) the thread continues behind
   // that call. Otherwise the action that was there before hears the signal. The default one ends the process, because the
   // instruction runs again.
