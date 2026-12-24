@@ -1,0 +1,31 @@
+module Rows
+import Memory
+
+export struct Row { names: [[u8]] sizes: [u32] }
+
+// All that it takes comes from one source in one call, but the names are parts of [text].
+export fn read(text: [u8], from: &Memory.Source) -> [Row] {
+  let rows = room([Row; 2], &from) else { return [] }
+  for k in 0..2 {
+    let names = room([[u8]; 2], &from) else { return [] }
+    for i in 0..2 { names[i] = text }
+    rows[k].names = names
+    rows[k].sizes = room([u32; 2], &from) else { return [] }
+  }
+  return rows
+}
+
+module Caller
+import Arenas
+import Lists
+import Supplies
+import Rows
+
+export fn first(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let all = stack(Lists.List([u8]))
+  let rows = Rows.read(text = text, from = &scratch.source)
+  for row in rows { for name in row.names { stays.push(&all, name) } }
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0
+}
