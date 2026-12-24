@@ -321,7 +321,7 @@ positional fn make_images(
   w.add(&own, true)
   for k in lent { w.add(&Sessions.made_at(code_of(&s, k))[0].module, false) }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
-  if not w.make(roots, &told) {
+  if not w.make(roots, &told, &shell_of(&b)[0].system) {
     b.say(name, ": ", told.shortened())
     return false
   }

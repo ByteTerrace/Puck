@@ -141,7 +141,7 @@ export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.
 export struct Session {
   arena: Arenas.Arena
   room: Supplies.Supply
-  by: Pages.System
+  by: ptr                               /// The [Pages.System] that all of it comes from.
   sources: Lists.List(Source)
   parts: Lists.List(Part)
   names: Indexes.Index                  // The places in [parts] of the modules and interfaces, by their names.
@@ -172,19 +172,24 @@ export struct Session {
 
 /// Opens [s] with memory from [by]. Returns `false` if the system gives none.
 export fn open(s: &Session, by: &Pages.System) -> bool {
-  s.by = by
-  s.types = u64(Types.open(by = &s.by))
+  s.by = address(by)
+  s.types = u64(Types.open(by = &by))
   if s.types == 0
-      or not s.arena.open(by = &s.by, most = 1 << 36)
-      or not s.code.arena.open(by = &s.by, most = 1 << 36)
-      or not Merged.open(&s.merge, &s.by)
-      or not s.trial_arena.open(by = &s.by, most = 1 << 36) {
+      or not s.arena.open(by = &by, most = 1 << 36)
+      or not s.code.arena.open(by = &by, most = 1 << 36)
+      or not Merged.open(&s.merge, &by)
+      or not s.trial_arena.open(by = &by, most = 1 << 36) {
     return false
   }
   s.room.open(&s.arena.source)
   s.code.room.open(&s.code.arena.source)
   s.trial.open(&s.trial_arena.source)
   return true
+}
+
+/// The system that the memory of [s] comes from.
+export positional fn system(s: &Session) -> &[Pages.System] where length(result) == 1 {
+  return view_from_pointer(&[Pages.System], s.by, 1)
 }
 
 positional fn close_at(at: u64) {
@@ -215,7 +220,6 @@ export fn close(s: &Session) {
   Merged.close(&s.merge)
   s.code.arena.close()
   s.arena.close()
-  // The arenas that [hand_over] took still use the system at this address.
   let empty = stack(Session)
   empty.by = s.by
   s = empty
@@ -351,7 +355,7 @@ export positional fn find(s: &Session, name: [u8]) -> u32? {
 /// Adds a source. [path] and [text] have to stay. Returns `false` if the system gives no memory or the source is too
 /// large.
 export fn give(s: &Session, path: [u8], text: [u8], standard: bool, named: bool) -> bool {
-  let file = u64(Files.read(source = text, asked = .tree, by = &s.by))
+  let file = u64(Files.read(source = text, asked = .tree, by = &s.system()[0]))
   if file == 0 { return false }
   s.room.push(&s.sources, Source(path = path, text = text, standard = standard, named = named, file = file))
   return not s.room.short
@@ -477,7 +481,7 @@ positional fn only(s: &Session, source: u32, node: u32) -> u64 {
     }
     at = one.next
   }
-  return u64(Files.read(source = text, asked = .tree, by = &s.by))
+  return u64(Files.read(source = text, asked = .tree, by = &s.system()[0]))
 }
 
 // The bytes of the item of a module that has the byte [at].
@@ -798,7 +802,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
   let all = if one.is_settled then asked | .settled else asked
   var lent: [u8] = ""
   for turn in 0..2 {
-    let place = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(Checker.Checked)))
+    let place = u64(Arenas.root(by = &s.system()[0], most = 1 << 36, bytes = size(Checker.Checked)))
     if place == 0 { return 0 }
     let made = &checked_at(place)[0]
     // What it is given lies with it, and so as long as it does.
@@ -818,7 +822,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       lent = own_lent,
       asked = all,
       given = given,
-      by = &s.by,
+      by = &s.system()[0],
       before = one.before,
     )
     if not is_done {
@@ -948,7 +952,7 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
 // memory.
 positional fn keep(s: &Session, place: u64, cleans: bool, keeps: bool) -> u64 {
   let from = &checked_at(place)[0]
-  let at = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(Made)))
+  let at = u64(Arenas.root(by = &s.system()[0], most = 1 << 36, bytes = size(Made)))
   if at == 0 {
     close_at(place)
     return 0
@@ -1321,7 +1325,7 @@ export positional fn known(s: &Session) -> [u32] {
 
 positional fn check_world(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return true }
-  let place = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(Realm)))
+  let place = u64(Arenas.root(by = &s.system()[0], most = 1 << 36, bytes = size(Realm)))
   if place == 0 { return false }
   one.realm = place
   let realm = &realm_at(place)[0]
@@ -1519,7 +1523,7 @@ positional fn number(
   let from = text.count
   s.room.push_all(&text, said)
   s.room.push(&text, '\n')
-  let file = u64(Files.read(source = text.used(), asked = .tree, by = &s.by))
+  let file = u64(Files.read(source = text.used(), asked = .tree, by = &s.system()[0]))
   if file == 0 { return none }
   s.room.push(&s.extra, file)
   let place = s.ask_of(file, nowhere, .none, "")
@@ -1644,7 +1648,7 @@ positional fn left(s: &Session, source: u32, all: [u32]) -> Said.Trust {
   let text = s.with_edits(source, all)
   let t = stack(Session)
   var trust = Said.Trust.fix
-  if not t.open(by = &s.by) { return trust }
+  if not t.open(by = &s.system()[0]) { return trust }
   for k in 0..s.sources.count {
     let from = s.sources.get(k) else { break }
     let own = if k == source then text else from.text
@@ -1830,7 +1834,7 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   TrialCode.clear(&s.coded)
-  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
+  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.system()[0], &failures, &to) { return false }
   s.tell_failures(one.source, failures.used())
   return not s.trial.short
 }
@@ -1845,7 +1849,7 @@ export struct Again { made: u64 = 0 file: u64 = 0 own: u64 = 0 }
 export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
   let was = s.parts.get(at) else { return none }
   let from = s.sources.get(was.source) else { return none }
-  let file = u64(Files.read(source = text, asked = .tree, by = &s.by))
+  let file = u64(Files.read(source = text, asked = .tree, by = &s.system()[0]))
   if file == 0 { return none }
   let again = stack(Again)
   again.file = file

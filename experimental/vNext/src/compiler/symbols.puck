@@ -80,7 +80,7 @@ export struct Reference {
 export struct Table {
   arena: Arenas.Arena
   room: Supplies.Supply
-  by: Pages.System
+  by: ptr                            /// The [Pages.System] that all of it comes from.
   sources: Lists.List(Source)
   programs: Lists.List(Program)
   members: Lists.List(u32)
@@ -100,8 +100,8 @@ export struct Name {
 
 /// Opens [t] with memory from [by]. Returns `false` if the system gives none.
 export fn open(t: &Table, by: &Pages.System) -> bool {
-  t.by = by
-  if not t.arena.open(by = &t.by, most = 1 << 36) {
+  t.by = address(by)
+  if not t.arena.open(by = &by, most = 1 << 36) {
     return false
   }
   t.room.open(&t.arena.source)
@@ -133,7 +133,7 @@ export fn give(t: &Table, path: [u8], text: [u8], standard: bool) -> bool {
   var at = nowhere
   for k in 0..t.sources.count { if (t.sources.used()[k] else Source()).path == path { at = k } }
   if at == nowhere {
-    let file = u64(Files.read(source = text, asked = .tree, by = &t.by))
+    let file = u64(Files.read(source = text, asked = .tree, by = &Pages.System(t.by)))
     if file == 0 { return false }
     at = t.sources.count
     let from = t.pages.count
@@ -281,7 +281,7 @@ export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> 
   if length(memory) == 0 { return [] }
   let made = session_at(u64(address(memory)))
   let s = &made[0]
-  if not s.open(by = &t.by) { return [] }
+  if not s.open(by = &Pages.System(t.by)) { return [] }
   whole.session = u64(address(s))
   s.asked = asked | .names
   s.keeps = true

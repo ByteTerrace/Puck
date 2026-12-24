@@ -6,7 +6,7 @@
 ///     work.join("Lists")
 ///     work.add(&game, true)
 ///     work.add(&lists, false)
-///     if not work.make(roots, &told) { ... }
+///     if not work.make(roots, &told, &by) { ... }
 ///     let bytes = work.encode(false, &face)
 ///     work.close()
 raw module Images
@@ -50,12 +50,10 @@ export struct Work {
   upper: Linker.Linked
   roots: Lists.List(u32)
   is_two: bool         /// Whether the code for the upper instructions is another one.
-  by: Pages.System
 }
 
 /// Opens [w] for images. Returns `false` if the system gives no memory.
 export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
-  w.by = by
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
   if not w.merge.open(&by) or not w.code.arena.open(by = &by, most = 1 << 36) { return false }
   w.code.room.open(&w.code.arena.source)
@@ -84,8 +82,8 @@ export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
 export positional fn add(w: &Work, m: &Pir.Module, first: bool) { Merged.add(&w.merge, &m, first, 0) }
 
 /// Makes the code of the functions [names], which are the exports in their order. Returns `false`, and tells why, if
-/// there is none.
-export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer) -> bool {
+/// there is none. [by] gives the memory for what times the loops that several cores share.
+export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer, by: &Pages.System) -> bool {
   let m = &w.merge.to
   for name in names { w.merge.room.push(&w.roots, Merged.symbol_in(&w.merge.room, &m, name)) }
   // What only shaders call keeps its place among the exports, and has no machine code.
@@ -108,9 +106,7 @@ export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer) -> bool 
   }
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
-  if any(for name in names { name == "tick" }) {
-    Grains.split(&w.code, &w.made, &m, &w.by)
-  }
+  if any(for name in names { name == "tick" }) { Grains.split(&w.code, &w.made, &m, &by) }
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &told) { return false }
   let l = &w.linker
   l.names = Selection.index(&l.room, &m)

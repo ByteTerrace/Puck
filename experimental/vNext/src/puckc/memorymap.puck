@@ -19,6 +19,7 @@ import Files
 import Linker
 import Lists
 import Merged
+import Pages
 import Pir
 import Programs
 import Selection
@@ -28,7 +29,9 @@ import Supplies
 import Types
 
 /// A kind of arena.
-export struct Kind { name: [u8] = "" count: u32 = 0 used: u64 = 0 held: u64 = 0 peak: u64 = 0 }
+export struct Kind {
+  name: [u8] = "" count: u32 = 0 used: u64 = 0 held: u64 = 0 peak: u64 = 0 largest: u64 = 0 reserved: u64 = 0
+}
 
 /// The lists of one name in the arenas of the kind [kind].
 export struct Row { kind: u32 = 0 name: [u8] = "" lists: u32 = 0 items: u64 = 0 each: u64 = 0 bytes: u64 = 0 }
@@ -42,6 +45,8 @@ export struct Map {
   kind: u32     // That of the arena that is looked at,
   from: u64     // where that begins,
   used: u64     // and how much of it is in use.
+  system: Pages.Count   // What the command has reserved,
+  highest: Pages.Count  // and the most that it had at once.
   next: u32     // The row that is likely the next: the arenas of a kind have the same lists in the same order.
 }
 
@@ -75,6 +80,8 @@ positional fn enter(r: &Map, name: [u8], a: &Arenas.Arena) {
   sat(one.used += a.in_use())
   sat(one.held += a.held())
   sat(one.peak += a.peak)
+  one.largest = max(one.largest, a.peak)
+  sat(one.reserved += a.most)
 }
 
 positional fn is_row(r: &Map, at: u32, name: [u8]) -> bool {
@@ -463,6 +470,8 @@ positional fn number(r: &Map, to: &Lists.List(u8), of: u64, columns: u32) {
 export positional fn open(r: &Map, m: &Shell.Shell) -> bool {
   if not m.tells_memory or not r.arena.open(by = &m.system, most = 1 << 32) { return false }
   r.room.open(&r.arena.source)
+  r.system = m.system.reserved
+  r.highest = m.system.highest
   return true
 }
 
@@ -481,6 +490,14 @@ export positional fn say(r: &Map, phase: [u8]) {
   r.number(&all, used, 1)
   r.room.push_all(&all, ", held")
   r.number(&all, held, 1)
+  r.room.push_all(&all, ", reserved")
+  r.number(&all, r.system.bytes, 1)
+  r.room.push_all(&all, " in")
+  r.number(&all, r.system.ranges, 1)
+  r.room.push_all(&all, " ranges, at the highest")
+  r.number(&all, r.highest.bytes, 1)
+  r.room.push_all(&all, " and")
+  r.number(&all, r.highest.ranges, 1)
   r.room.push_all(&all, "\n")
   for k in 0..r.kinds.count {
     let kind = r.kinds.get(k) else { break }
@@ -492,6 +509,10 @@ export positional fn say(r: &Map, phase: [u8]) {
     r.number(&all, kind.held, 13)
     r.room.push_all(&all, ", most")
     r.number(&all, kind.peak, 13)
+    r.room.push_all(&all, ", largest")
+    r.number(&all, kind.largest, 13)
+    r.room.push_all(&all, ", reserved")
+    r.number(&all, kind.reserved, 19)
     r.room.push_all(&all, "\n")
     var rest = kind.used
     for one in r.rows.used() {

@@ -66,7 +66,11 @@ example {
   map_private == 2 and map_anonymous == 32 and map_noreserve == 16384 and madv_dontneed == 4
 }
 
-/// A system holds the platform identifier and the addresses of its paging functions.
+/// Address space that is reserved: its bytes, and in how many ranges they lie.
+export struct Count { bytes: u64 = 0 ranges: u64 = 0 }
+
+/// A system holds the platform identifier and the addresses of its paging functions, and counts what is reserved through
+/// it. A copy would count for itself, so a process passes one system on by its address.
 export struct System {
   /// Backend: `1` Windows, `2` Linux, `0` uninitialized (calls fail or no-op).
   kind: u32 = 0
@@ -86,6 +90,10 @@ export struct System {
   secret: u64 = 0
   /// The reservations that [Arenas.guard] keeps for the life of the process, or `null`.
   guard: ptr
+  /// What is reserved now.
+  reserved: Count
+  /// The most bytes that were reserved at once, and the most ranges.
+  highest: Count
 }
 
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from
@@ -128,6 +136,27 @@ example {
 /// must be a positive multiple of [step] no greater than [most]. The base has the same alignment.
 export fn reserve(by: &System, bytes: u64) -> ptr {
   if bytes == 0 or bytes > most or bytes % step != 0 { return null }
+  let at = by.found(bytes)
+  if at != null { by.count(bytes) }
+  return at
+}
+
+// Cores share a system, so they count with atomics.
+fn count(by: &System, bytes: u64) {
+  raise(at = address(by.highest.bytes), to = wrap(atomic_add(u64, address(by.reserved.bytes), bytes) + bytes))
+  raise(at = address(by.highest.ranges), to = wrap(atomic_add(u64, address(by.reserved.ranges), 1) + 1))
+}
+
+fn raise(at: ptr, to: u64) {
+  var seen = atomic_add(u64, at, 0)
+  while seen < to bound greatest(u32) {
+    let was = atomic_compare_exchange(u64, at = at, expected = seen, value = to)
+    if was == seen { return }
+    seen = was
+  }
+}
+
+fn found(by: &System, bytes: u64 in 1..=most) -> ptr {
   if by.kind == on_windows {
     // Windows aligns every reservation to [step] itself.
     return virtual_alloc(at = by.first, address = null, size = bytes, kind = mem_reserve, protect = page_noaccess)
@@ -293,6 +322,8 @@ fn cannot_guard_pages() { while true bound 1 { } }
 /// `null` base does nothing. System errors go unreported.
 export fn release(by: &System, at: ptr, bytes: u64) {
   if at == null { return }
+  let _ = atomic_add(u64, address(by.reserved.bytes), wrap(0 - bytes))
+  let _ = atomic_add(u64, address(by.reserved.ranges), wrap(0u64 - 1))
   if by.kind == on_windows {
     // Windows requires the original base and a size of zero.
     let _ = virtual_free(at = by.second, address = at, size = 0, kind = mem_release)

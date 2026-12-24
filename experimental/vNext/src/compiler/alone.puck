@@ -419,7 +419,7 @@ positional fn time(
   if w.open(by = &by, windows = true) {
     w.begin(title)
     let told = stack(Texts.Writer(to = stack([u8; 256])))
-    if make(&w.merge, &b, steps, is_none) and w.make([title], &told) {
+    if make(&w.merge, &b, steps, is_none) and w.make([title], &told, &by) {
       let linked = if upper and w.is_two then &w.upper else &w.low
       let c = stack(Costs.Cost)
       if c.open(linked = &linked, m = &w.merge.to, core = if upper then Cores.high else Cores.low, by = &by) {
