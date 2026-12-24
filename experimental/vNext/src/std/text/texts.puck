@@ -820,6 +820,8 @@ export positional fn decimal_fixed64(value: fixed64, to: &[u8; longest_number]) 
   return w.to[0..w.used]
 }
 
+identity(value: fixed64) { parse_fixed64(text = decimal_fixed64(value, stack([u8; longest_number]))) == value }
+
 /// Writes what [decimal_fixed64] returns for [value].
 export fn write_fixed64(w: &Writer, value: fixed64) {
   w.write(decimal_fixed64(value, stack([u8; longest_number])))
@@ -827,7 +829,6 @@ export fn write_fixed64(w: &Writer, value: fixed64) {
 
 property(value: fixed64) {
   let text = decimal_fixed64(value, stack([u8; longest_number]))
-  parse_fixed64(text = text) == value
   let w = stack(Writer(to = stack([u8; 24])))
   w.write_fixed64(value)
   w.written() == text

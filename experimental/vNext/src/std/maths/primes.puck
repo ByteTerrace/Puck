@@ -100,7 +100,7 @@ export fn is_prime(n: u64) -> bool {
   return true
 }
 
-property(n: u32 in 0..1 << tried_bits) { is_prime(n = u64(n)) == by_trial(n = n) }
+identity(n: u32 in 0..1 << tried_bits) { is_prime(n = u64(n)) == by_trial(n = n) }
 
 example {
   not is_prime(n = 0) and not is_prime(n = 1)

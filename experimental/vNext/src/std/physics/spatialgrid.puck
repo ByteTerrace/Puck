@@ -104,19 +104,20 @@ fn cell_by(at: fixed64x3, by: Inverse) -> i64x3 in -far..=far {
   return (scaled(raw(at.x), by), scaled(raw(at.y), by), scaled(raw(at.z), by))
 }
 
+identity(at: fixed64x3, width: fixed64 in finest..=widest) {
+  cell_by(at = at, by = inverse(width)) == cell(at = at, width = width)
+}
+
 // The complement of a negative [a] is divided and turned back.
 positional fn scaled(a: i64, by: Inverse) -> i64 in -far..=far {
   let n = u64(if a < 0 then -1 - a else a)
   return i64(u64((u128(n) * by.factor) >> bits(u64)) >> by.shift) ^ (a >> 63)
 }
 
-property(at: fixed64x3, width: fixed64 in finest..=widest, k: i64 in -(1 << 31)..=1 << 31) {
-  let by = inverse(width)
-  cell_by(at = at, by = by) == cell(at = at, width = width)
+identity(k: i64 in -(1 << 31)..=1 << 31, width: fixed64 in finest..=widest) {
   // Both sides of an edge between two cells.
-  let edge = k * raw(width)
-  scaled(edge, by) == k
-  scaled(edge - 1, by) == k - 1
+  scaled(k * raw(width), inverse(width)) == k
+  scaled(k * raw(width) - 1, inverse(width)) == k - 1
 }
 
 fn before(a: i64x3, b: i64x3) -> bool {

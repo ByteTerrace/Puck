@@ -184,12 +184,12 @@ example {
 /// Returns the sine and cosine of [turns] (in full turns) in the x and y lanes.
 export fn sincos(turns: unit64) -> unit64x2 { return circle(angle = wrap(u64(raw(turns))) << (word - unit_bits)) }
 
+identity(turns: unit64) { sincos(turns = wrap(turns + 0.5)) == -sincos(turns = turns) }
+
 property(turns: unit64) {
   let (s, c) = sincos(turns = turns)
-  let opposite = sincos(turns = wrap(turns + 0.5))
   let twice = sin(turns = wrap(turns + turns))
   abs(s * s + c * c - 1) < tolerance
-  opposite == (-s, -c)
   abs(twice - (s * c + s * c)) < tolerance
 }
 

@@ -332,8 +332,6 @@ positional fn does_of(room: &Supplies.Supply, m: &Pir.Module, to: &Lines, symbol
     let one = m.functions.get(wrap(row - 1)) else Pir.Function()
     if row == 0 or not Pir.show(of = &m, function = one, to = &body) {
       does = .outside
-    } else if one.effect != .pure {
-      does = .memory
     } else if one.depth != 0 or one.calls != 0 {
       does = .circles
     } else {
@@ -356,6 +354,8 @@ positional fn does_of(room: &Supplies.Supply, m: &Pir.Module, to: &Lines, symbol
         room.push(&open, next)
         continue
       }
+      // What reads memory has no step that says more than this.
+      if does == .nothing and one.effect != .pure { does = .memory }
     }
     to.does[at] = does else { break }
     to.by[at] = by else { break }
@@ -884,7 +884,25 @@ positional fn holds(
     return b and (holds(&c, &here, &body, x, false, at, &meant) else false)
   }
   if not step.op.is_comparison() { return false }
+  if let number = worked_out(&c, &body, from, at, &meant) { return (number != 0) == wanted }
   return compares(&c, &here, &body, if wanted then step.op else inverse(step.op), x, y, at, &meant)
+}
+
+// The number that [value] of a line is at the step [at], if numbers alone make it there, of whatever types.
+positional fn worked_out(c: &Edited.Code, body: &Pir.Body, value: u32, at: u32, meant: &Lists.List(Meant)) -> u128? {
+  let mark = meant.count
+  let steps = c.steps.count
+  let own = made(&c, &body, value, at, &meant) else nowhere
+  meant.truncate(mark)
+  c.begin()
+  for k in steps..c.steps.count { c.work_out(k) }
+  var number: u128? = none
+  if own != nowhere {
+    let known = c.known(own)
+    if length(known) == 1 { number = known[0] }
+  }
+  for k in steps..c.steps.count { c.remove(k) }
+  return number
 }
 
 // The comparison that holds where [op] does not.

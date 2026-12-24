@@ -1,8 +1,7 @@
-/// What a line of an `identity` claims beside that it holds, asked of the code with all that it calls:
-///
-/// - What stands behind `via` is another way to the value in the middle. So it calls neither of the two functions that
-/// are tried, and no function that comes to one of them. - The right side of `=>` takes the place of the left one. So
-/// there is a place where that can be ([Swaps.judge]).
+/// What a line of an `identity` claims beside that it holds, asked of the code with all that it calls. What stands
+/// behind `via` is another way to the value in the middle, so it calls neither of the two functions that are tried, and
+/// no function that comes to one of them. The right side of `=>` takes the place of the left one, so there is a place
+/// where that can be ([Swaps.judge]).
 module Claimed
 import Checking
 import Equations

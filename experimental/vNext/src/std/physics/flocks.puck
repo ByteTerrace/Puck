@@ -413,7 +413,13 @@ property(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1)
   wp + wq > 0 or m == 0
   wp + wq == 0 or (all(m >= min(p, q)) and all(m <= max(p, q)))
   wq > 0 or wp == 0 or m == p
-  nothing.add(v = q, weight = wq).add(v = p, weight = wp).mean() == m
+}
+
+identity(p: fixed64x3, q: fixed64x3, wp: fixed64 in 0..=1, wq: fixed64 in 0..=1) {
+  nothing.add(v = p, weight = wp).add(v = q, weight = wq).mean() == nothing.add(v = q, weight = wq).add(
+        v = p,
+        weight = wp,
+      ).mean()
 }
 
 // Gallery model, not recorded: matches the three means in `src/Puck.World.Server/WorldPopulation.Flock.cs:272` over 16
@@ -444,11 +450,12 @@ export fn clamp_length(v: fixed64x3) -> fixed64x3 {
   return from_raw(clamp(wrap(i64((x << raw_bits) / i128(root))), -one_raw, one_raw))
 }
 
+identity(v: fixed64x3) { clamp_length(v = v) => v when sum(v * v) <= 1 }
+
 property(v: fixed64x3) {
   let c = clamp_length(v = v)
-  // Length at most 1, unchanged when already within 1, and otherwise shortened toward zero per lane.
+  // Length at most 1, and a longer vector is shortened toward zero per lane.
   sum(c * c) <= 1
-  sum(v * v) > 1 or c == v
   all(abs(c) <= abs(v)) and all(c * v >= 0)
   sum(v * v) <= 1 or sum(c * c) > 0.9999
 }
