@@ -176,6 +176,10 @@ export positional fn make_lasting_folders(path: [u8]) {
   }
 }
 
+/// Whether the command got no memory for something. Then what it makes can lack a part, so it writes no more files, and
+/// ends with that ([MemoryMap.say_full]).
+export positional fn lacks(m: &Shell) -> bool { return m.system.lacks != 0 }
+
 /// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
 export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
   return m.placed(path, bytes, runs, true)
@@ -186,6 +190,7 @@ export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bo
 export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.placed(path, bytes, false, false) }
 
 positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool) -> bool {
+  if m.lacks() { return false }
   make_folders(path)
   let name = stack([u8; 32])
   let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])

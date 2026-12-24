@@ -112,6 +112,9 @@ export struct System {
   refused: u64 = 0
   /// What was reserved then.
   at_refusal: Reserved
+  /// How many requests [Arenas] had no memory for. Who asks in many places, and goes on without it here and there,
+  /// finds out at the end whether something can be missing.
+  lacks: u64 = 0
 }
 
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from

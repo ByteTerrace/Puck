@@ -98,7 +98,7 @@ export positional fn run(l: &Linker.Linker, m: &Pir.Module, store: &Stores.Store
     view_from_pointer(&[Coder], at, 1)[0].shared = shared
     l.room.push(&all, u64(at))
   }
-  Crews.run(crew, address(make_some), all.used())
+  Crews.try_run(crew, address(make_some), all.used())
   for one in wanted.used() {
     if one.text == "" { continue }
     store.put(one.key, one.text)

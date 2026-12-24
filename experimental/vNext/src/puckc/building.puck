@@ -108,6 +108,15 @@ export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   return code
 }
 
+/// Has the edit that begins now take nothing from [before] and [library] if the last one had too little memory: the
+/// memory can be there again, but what that one left can lack a part.
+export positional fn begin_edit(m: &Shell.Shell, before: &Sessions.Session, library: &Workspace.Library) {
+  if not m.lacks() { return }
+  m.system.lacks = 0
+  before.close()
+  library.files.count = 0
+}
+
 /// Does what `puckc compose` does in [s], which holds nothing, and takes from [before] what is the same there
 /// ([Sessions.follow]). Then [before] holds nothing, and [s] stays open for the next time, as [library] does in [kept].
 export positional fn again(
@@ -118,6 +127,7 @@ export positional fn again(
   library: &Workspace.Library,
   kept: &Supplies.Supply,
 ) -> u32 {
+  begin_edit(&m, &before, &library)
   let code = work(&m, words, true, &s, &before, &library, &kept)
   before.close()
   return code
@@ -166,7 +176,7 @@ positional fn work(
   Linking.tell(&m, &s, "reading")
   resume(&m, &s, out, folder)
   s.makes = true
-  if not Shelves.check(&m, &s, out) {
+  if not Shelves.check(&m, &s, out) or m.lacks() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
@@ -182,14 +192,15 @@ positional fn work(
     r.build(&b)
     r.say("making the images and the plans")
   }
-  Shell.warn(b.told.used())
-  b.say_counts(&s)
-  // Where memory ran out there is none for the reason either.
+  // Where memory ran out the reason can be a wrong one, or there is none.
   let says_why = b.told.count != 0 or s.messages.count != 0
-  b.close()
-  if not is_done and not says_why {
+  if m.lacks() or (not is_done and not says_why) {
+    b.close()
     return Workspace.refuse(first = "the system gives no memory to make the program", second = "", third = "")
   }
+  Shell.warn(b.told.used())
+  b.say_counts(&s)
+  b.close()
   if not is_done { return 1 }
   Shell.say("object directory ")
   Shell.say(folder)
@@ -213,8 +224,8 @@ positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out
     let world = stack(Builds.World)
     let was = s.messages.count
     let had = b.made.count
-    if not b.compose(&s, k, false, &world) {
-      if s.messages.count > was { let _ = Messages.say(&m, &s) }
+    if not b.compose(&s, k, false, &world) or m.lacks() {
+      if s.messages.count > was and not m.lacks() { let _ = Messages.say(&m, &s) }
       return false
     }
     say_modules(&m, &b, had)

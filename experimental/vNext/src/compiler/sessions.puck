@@ -397,7 +397,7 @@ export positional fn read_sources(s: &Session, crew: Crews.Crew) -> u32? {
   let all = stack(Lists.List(u64))
   for k in 0..unread.count { if let one = &unread.used()[k] { s.room.push(&all, u64(address(one))) } }
   if s.room.short { return 0 }
-  Crews.run(crew, address(read_one), all.used())
+  Crews.try_run(crew, address(read_one), all.used())
   var first: u32? = none
   for k in 0..unread.count {
     let one = &unread.used()[k] else { break }

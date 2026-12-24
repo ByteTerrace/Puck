@@ -188,6 +188,7 @@ export fn open_range(of: &Arena, by: &Pages.System, bytes: u64) -> bool {
   let base = range_of(by = &by, bytes = whole)
   if base == null {
     of.start(base = null, bytes = 0)
+    count_lack(&by)
     return false
   }
   of.start(base = base, bytes = whole)
@@ -426,10 +427,7 @@ export fn take(of: &Arena, bytes: u64) -> ptr {
 
 fn take_beyond(of: &Arena, bytes: u64 in 0..=Pages.most) -> ptr {
   // Where the range has room, it is the pages that are missing, and another range would have none either.
-  if of.by == null or (of.used + (aligned - 1)) / aligned * aligned + bytes <= of.most {
-    of.lacks = true
-    return null
-  }
+  if of.by == null or (of.used + (aligned - 1)) / aligned * aligned + bytes <= of.most { return of.miss() }
   // Near the budget, what is needed may still fit.
   let wanted = next_range(last = of.most, bytes = bytes)
   let range = if wanted <= Pages.left(by = &Pages.System(of.by)) then wanted else head + bytes
@@ -437,9 +435,17 @@ fn take_beyond(of: &Arena, bytes: u64 in 0..=Pages.most) -> ptr {
     if of.move_mark(head + bytes) { return of.base + head }
     of.go_back()
   }
+  return of.miss()
+}
+
+// Notes that there is no memory for a request, whose answer this is.
+fn miss(of: &Arena) -> ptr {
   of.lacks = true
+  if of.by != null { count_lack(&Pages.System(of.by)) }
   return null
 }
+
+positional fn count_lack(by: &Pages.System) { let _ = atomic_add(u64, address(by.lacks), 1) }
 
 /// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address. Pass the address and size from
 /// [take] or a previous resize. A `null` address or an old size of zero requests a new allocation. On failure the
