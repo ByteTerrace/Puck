@@ -79,8 +79,10 @@ cores, rounded down. What comes out is the same with any number.
 
 No build takes anything away from the folder. It grows by what each edit makes anew: some megabytes for most, more
 than a hundred for one that changes what a module shows to most others, and some two hundred for each compiler. Whatever
-is taken away is only made again, so any file can go at any time. On Linux `find <dir> -type f -atime +3 -delete` takes
-away what nobody read for three days, where the disk is mounted with `relatime`, as is usual.
+is taken away is only made again, so any file can go at any time, also while others build. `puckc kept` tells what is
+there, by the compiler that made it and by the day it was taken last. `puckc kept --older 3 --remove` takes away what
+nobody took for three days, and drafts older than an hour, which a command that was ended left. A command notes that it
+takes a file at most every six hours, in the time at which the file was written.
 
 ## What a program uses
 

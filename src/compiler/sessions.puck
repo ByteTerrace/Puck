@@ -158,8 +158,8 @@ export struct Tested { is_there: bool names: [u8] sees: [u8] }
 
 /// Whom to ask for what else was kept of a module: the address of a `fn(given: ptr, part: u32, nth: u32) -> u32`, or 0
 /// for nobody, and what it gets as `given`. It does [offer] for the module or interface at `part` with the one of the
-/// number `nth`, counted from 0 for the one that was offered before the check, and returns 0 if there are not that
-/// many.
+/// number `nth`, counted from 0 for the one that was offered before the check, or the next one that is there, and
+/// returns its number, or 0 if there is none.
 export struct Shelf { call: u64 = 0 given: u64 = 0 }
 
 foreign puck { fn offer_nth(given: ptr, part: u32, nth: u32) -> u32 }
@@ -1568,9 +1568,9 @@ positional fn take_offered(s: &Session, at: u32) -> u64 {
   var nth: u32 = 0
   while true bound greatest(u32) {
     let place = s.take_one_offered(at)
-    nth = sat(nth + 1)
     if place != 0 or s.keeps or s.shelf.call == 0 { return place }
-    if offer_nth(at = ptr(s.shelf.call), given = ptr(s.shelf.given), part = at, nth = nth) == 0 { return 0 }
+    nth = offer_nth(at = ptr(s.shelf.call), given = ptr(s.shelf.given), part = at, nth = sat(nth + 1))
+    if nth == 0 { return 0 }
   }
   return 0
 }

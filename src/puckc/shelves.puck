@@ -55,7 +55,7 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   s.proves = asked.folder != "" or m.variable("PUCK_KEPT") == "prove"
   if s.before == 0 {
     let start = m.arena.mark()
-    s.lines.read(m.read(lines_in(&m, folder)) else "", &s.room)
+    s.lines.read(m.take(lines_in(&m, folder)) else "", &s.room)
     m.arena.reset(start)
     s.list()
     let mark = m.arena.mark()
@@ -112,17 +112,23 @@ fn take_one(given: ptr) -> u32 {
 // What [offer_more] looks for files with.
 struct More { shell: u64 session: u64 folder: [u8] alone: bool }
 
-// Has the session take the [nth] file of the module or interface at [part]. Returns 0 if there is none.
+// Has the session take the [nth] file of the module or interface at [part], or the next one that is there. Returns its
+// number, or 0 if there is none.
 fn offer_more(given: ptr, part: u32, nth: u32) -> u32 {
-  if nth >= most_alike { return 0 }
   let own = &view_from_pointer(&[More], given, 1)[0]
   let m = &view_from_pointer(&[Shell.Shell], ptr(own.shell), 1)[0]
   let s = &view_from_pointer(&[Sessions.Session], ptr(own.session), 1)[0]
   let mark = m.arena.mark()
-  let path = path_of(&m, &s, part, own.folder, own.alone, nth)
-  let is_there = path != "" and offer(&s, part, path)
+  var found: u32 = 0
+  for k in nth..most_alike {
+    let path = path_of(&m, &s, part, own.folder, own.alone, k)
+    if path != "" and offer(&s, part, path) {
+      found = k
+      break
+    }
+  }
   m.arena.reset(mark)
-  return if is_there then 1 else 0
+  return found
 }
 
 // Has [s] take the module or interface at [at] from the file at [path], right to where it stays. The files of several
@@ -130,6 +136,7 @@ fn offer_more(given: ptr, part: u32, nth: u32) -> u32 {
 positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) -> bool {
   let file = stack(Shell.File)
   if not file.open_file(path) { return false }
+  Shell.mark(path)
   let front = stack([u8; KeptModules.front_bytes])
   if file.fill(front) {
     let place = stack(KeptModules.Place)
@@ -177,13 +184,18 @@ positional fn free_path(
 ) -> [u8] {
   // The digest of all that is behind it.
   let front = bytes[0..Pens.digest_bytes] else { return "" }
+  var free: [u8] = ""
   for nth in 0..most_alike {
     let path = path_of(&m, &s, at, folder, alone, nth)
-    let there = m.read(path) else { return path }
+    let there = m.read(path) else {
+      if free == "" { free = path }
+      continue
+    }
     if there == bytes { return "" }
     // It was this one, but a power cut can have left it damaged.
     if (there[0..Pens.digest_bytes] else "") == front { return path }
   }
+  if free != "" { return free }
   return path_of(&m, &s, at, folder, alone, front[0] % most_alike)
 }
 
