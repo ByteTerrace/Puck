@@ -1,0 +1,127 @@
+// Lists that one call takes, or that lie in the memory of one source, are places of their own: what lies in one says
+// nothing of another. So all of this is right.
+module Apart
+import Arenas
+import Growable
+import Lists
+import Maps
+import Memory
+import Supplies
+
+struct Row { names: [[u8]] sizes: [u32] }
+struct Box { rows: [Row] title: [u8] }
+struct Two { a: &[[u8]] b: &[[u8]] }
+struct Pair { first: T name: [u8] title: [u8] } where T in any
+
+fn read(text: [u8], from: &Memory.Source) -> [Row] {
+  let rows = room([Row; 2], &from) else { return [] }
+  for k in 0..2 {
+    let names = room([[u8]; 2], &from) else { return [] }
+    for i in 0..2 { names[i] = text }
+    rows[k].names = names
+    rows[k].sizes = room([u32; 2], &from) else { return [] }
+  }
+  return rows
+}
+
+fn boxes(text: [u8], from: &Memory.Source) -> [Box] {
+  let made = room([Box; 2], &from) else { return [] }
+  for k in 0..2 { made[k] = Box(rows = read(text = text, from = &from), title = text) }
+  return made
+}
+
+fn both(t: &Two, from: &Memory.Source) {
+  t.a = room([[u8]; 2], &from) else { return }
+  t.b = room([[u8]; 2], &from) else { return }
+}
+
+fn name_of(p: &Pair(T)) -> [u8] where T in any { return p.name }
+fn title_of(p: &Pair(T)) -> [u8] where T in any { return p.title }
+
+// The rows end, and the names in them are parts of a text that stays.
+export fn names(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let all = stack(Lists.List([u8]))
+  let rows = read(text = text, from = &scratch.source)
+  for row in rows { for name in row.names { stays.push(&all, name) } }
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0
+}
+
+// The same however deep they lie.
+export fn deep_names(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let all = stack(Lists.List([u8]))
+  for box in boxes(text = text, from = &scratch.source) {
+    for row in box.rows { for name in row.names { stays.push(&all, name) } }
+  }
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0
+}
+
+// One list of a call is given what ends, and the other one what stays.
+export fn two_of_a_call(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let t = stack(Two)
+  both(t = &t, from = &stays.from)
+  let gone = room([u8; 4], &scratch.source) else { return 0 }
+  t.a[0] = gone else { return 0 }
+  t.b[0] = text else { return 0 }
+  scratch.reset(0)
+  let one = t.b[0] else ""
+  return one[0] else 0
+}
+
+// The same of two lists that grow in the memory of one source, by however many steps.
+export fn two_of_a_source(m: &Supplies.Supply, s: &Arenas.Arena, text: [u8], n: u32) -> u8 {
+  let mine = stack(Lists.List([u8]))
+  if n % 13 == 0 { m.push(&mine, text) }
+  if n % 13 == 1 { m.push(&mine, text) }
+  if n % 13 == 2 { m.push(&mine, text) }
+  if n % 13 == 3 { m.push(&mine, text) }
+  if n % 13 == 4 { m.push(&mine, text) }
+  if n % 13 == 5 { m.push(&mine, text) }
+  if n % 13 == 6 { m.push(&mine, text) }
+  if n % 13 == 7 { m.push(&mine, text) }
+  if n % 13 == 8 { m.push(&mine, text) }
+  if n % 13 == 9 { m.push(&mine, text) }
+  if n % 13 == 10 { m.push(&mine, text) }
+  if n % 13 == 11 { m.push(&mine, text) }
+  if n % 13 == 12 { m.push(&mine, text) }
+  let other = stack(Lists.List([u8]))
+  m.push(&other, room([u8; 4], &s.source) else [])
+  s.reset(0)
+  let one = mine.get(0) else ""
+  return one[0] else 0
+}
+
+// Of a struct that leaves a type open the call says which member it means.
+export fn open_member(text: [u8], scratch: &Arenas.Arena) -> u8 {
+  let p = stack(Pair(u64))
+  p.name = room([u8; 4], &scratch.source) else { return 0 }
+  p.title = text
+  let title = title_of(p = &p)
+  scratch.reset(0)
+  return title[0] else 0
+}
+
+export fn open_map(text: [u8], stays: &Memory.Source, scratch: &Arenas.Arena) -> u8 {
+  let names = stack(Maps.Map(u32, [u8]))
+  if Growable.find_or_put(into = &names, key = 1u32, first = text, from = &stays) == none { return 0 }
+  scratch.reset(0)
+  let name = names.get(1) else ""
+  return name[0] else 0
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 4096]))
+  let b = stack(Arenas.Arena)
+  b.over(stack([u8; 4096]))
+  let r = stack(Supplies.Supply)
+  r.open(&a.source)
+  names(text = "n", stays = &r, scratch = &b) == 'n'
+  deep_names(text = "d", stays = &r, scratch = &b) == 'd'
+  two_of_a_call(text = "c", stays = &r, scratch = &b) == 'c'
+  two_of_a_source(m = &r, s = &b, text = "s", n = 1) == 's'
+  open_member(text = "o", scratch = &b) == 'o' and open_map(text = "m", stays = &a.source, scratch = &b) == 'm'
+}

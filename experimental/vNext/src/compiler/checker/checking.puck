@@ -825,11 +825,15 @@ export struct Spot {
   deep: u32 = 0
   /// With [Spent.loose] it may lie further, by whole elements.
   at: u32 = 0
-  /// Over two views, how many bytes behind what the second one shows. All further ones count as that.
+  /// Over two views, how many bytes behind what the second one shows. All further ones count as that. Of a source that
+  /// memory was taken from, what the block is called if it is not called by the place where it is shown, or else 0.
   within: u32 = 0
 }
 export const most_leaves: u32 = 64
 export const result_key: u32 = 1 << 16
+/// The [Spot.key] of what lies in a block of memory that the function took, [Spot.at] bytes behind its start. What the
+/// block is called is in [Spot.within]: see [Spent.name_of].
+export const block_key: u32 = 1 << 17
 
 /// What a function did with the memory that its parameters lead to by the time that it returns.
 export enum Does: u8 {
