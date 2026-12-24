@@ -1,0 +1,89 @@
+/// Which paths a check could not exercise on this host. One line for the whole command, including all its files.
+raw module Coverage
+import Cpu
+import Shell
+import Texts
+import Tried
+
+// A comparison of products runs the compiler, not the code in those products.
+export enum Work { tests worlds plans programs }
+
+positional fn line(
+  w: &Texts.Writer,
+  work: Work,
+  count: u64,
+  coded: u32,
+  skipped: u32,
+  baseline: [u8],
+  upper: [u8],
+  sha: bool,
+) {
+  if count == 0 or (baseline == "" and upper == "" and sha) { return }
+  w.write("CPU coverage for ")
+  w.write_number(count)
+  match work {
+    tests { w.write(if count == 1 then " test." else " tests.") }
+    worlds { w.write(if count == 1 then " world." else " worlds.") }
+    plans { w.write(" compiler and plan comparisons.") }
+    programs { w.write(" seed program comparisons.") }
+  }
+  if baseline != "" {
+    w.write(" No native runs. ISA 1 (Zen 2) requires ")
+    w.write(baseline)
+    w.write(".")
+  } else {
+    if upper != "" {
+      w.write(" ISA 2 (Zen 4) unavailable (")
+      w.write(upper)
+      w.write("). ")
+      if work == .tests {
+        w.write_number(coded)
+        w.write(if coded == 1 then " test ran" else " tests ran")
+        w.write(" at ISA 1 only.")
+      } else if work == .worlds {
+        w.write("Worlds ran at ISA 1.")
+      } else {
+        w.write("No ISA 2 execution in this comparison.")
+      }
+    }
+    if not sha {
+      w.write(" No x86 SHA extensions (SHA-NI). Sha256.compress_sha_ni unavailable.")
+      if work == .tests {
+        w.write(" ")
+        w.write_number(skipped)
+        w.write(if skipped == 1 then " test left" else " tests left")
+        w.write(" to the interpreter for SHA.")
+      }
+    }
+  }
+  w.write("\n")
+}
+
+/// Keep the report apart from structured output.
+export positional fn report(work: Work, count: u64, coded: u32, skipped: u32, json: bool) {
+  let baseline = Cpu.missing_baseline_feature()
+  let upper = if baseline == "" then Cpu.missing_upper_feature() else ""
+  let sha = baseline == "" and Cpu.features() & .sha != .none
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  line(&w, work, count, coded, skipped, baseline, upper, sha)
+  if w.used == 0 { return }
+  if json { Shell.warn(w.shortened()) } else { Shell.say(w.shortened()) }
+}
+
+export positional fn tests(told: Tried.Told, json: bool) {
+  report(.tests, u64(told.examples) + told.properties, told.coded, told.no_sha, json)
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  line(&w, .tests, 4, 4, 0, "", "", true)
+  w.used == 0
+  line(&w, .tests, 4, 3, 1, "", "AVX-512 F", false)
+  w.written() == "CPU coverage for 4 tests. ISA 2 (Zen 4) unavailable (AVX-512 F). 3 tests ran at ISA 1 only. No x86 SHA extensions (SHA-NI). Sha256.compress_sha_ni unavailable. 1 test left to the interpreter for SHA.\n"
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  line(&w, .worlds, 2, 0, 0, "", "AVX-512 OS register state", true)
+  w.written() == "CPU coverage for 2 worlds. ISA 2 (Zen 4) unavailable (AVX-512 OS register state). Worlds ran at ISA 1.\n"
+}

@@ -21,7 +21,8 @@ export positional fn show(c: &Checking.Checking, kind: Kinds.Kind, r: Bounds.Ran
   let full = Bounds.full(kind)
   if r.low == full.low and r.high == full.high { return c.kept.joined(["any `", kind.name(), "`"]) }
   let low = text(&c, kind, r.low)
-  return if r.is_one() then c.kept.joined(["`", low, "`"])
+  return if r.goes_on(kind) then c.kept.joined(["`", low, "..`"])
+      else if r.is_one() then c.kept.joined(["`", low, "`"])
       else c.kept.joined(["`", low, "..=", text(&c, kind, r.high), "`"])
 }
 

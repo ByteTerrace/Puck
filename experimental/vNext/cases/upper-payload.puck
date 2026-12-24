@@ -1,0 +1,8 @@
+module Payload
+enum Kind { small big(u256) }
+const n: u256 = (1u256 << 255) + 3
+const stored: Kind = .big(n)
+fn read(x: Kind) -> u256 {
+  return match x { small { 0 } big(value) { value } }
+}
+example { read(x = stored) == n }

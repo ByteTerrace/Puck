@@ -43,6 +43,8 @@ export positional fn enter(c: &Checking.Checking, loop_: &Turns.Loop) {
     let gain = gain(&c, &loop_, place) else { continue }
     let turns = if loop_.asks == nowhere then loop_.turns else loop_.limit
     let all = times(gain, turns)
+    // A saturated gain cannot say how much is left before a step.
+    if all.low == least(i256) or all.high == greatest(i256) { continue }
     let start = start_of(&c, place, all)
     if start.is_empty() { continue }
     let own = Checking.Pace(spot = place.spot, type = place.type, start = start, gain = all)
@@ -150,7 +152,11 @@ positional fn adds(c: &Checking.Checking, node: u32, place: Learned.Held) -> Bou
   var sum: i256 = 0
   while c.kind(rest) == .Binary and c.count(rest) == 2 and (c.own(rest) == "+" or c.own(rest) == "-") bound nowhere {
     let by = number(&c, c.part(rest, 1), place.type) else { return none }
-    sum = if c.own(rest) == "-" then sat(sum - by) else sat(sum + by)
+    if c.own(rest) == "-" {
+      sum = sum - by else { return none }
+    } else {
+      sum = sum + by else { return none }
+    }
     rest = c.part(rest, 0)
   }
   let first = Places.lies(&c, rest)

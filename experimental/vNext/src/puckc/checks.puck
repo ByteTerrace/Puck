@@ -1,6 +1,7 @@
 /// `puckc check`: checks sources and tries their `example` and `property` blocks.
 raw module Checks
 import Cases
+import Coverage
 import Linking
 import Lists
 import Messages
@@ -137,6 +138,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   if not Cases.try_all(&s, &told) {
     return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
   }
+  Coverage.tests(told, options.json)
   Linking.tell(&m, &s, "checking and trying the tests")
   if any(for one in s.sources.used() { one.named and Cases.speaks(one.text) }) {
     let said = stack(Lists.List(u8))

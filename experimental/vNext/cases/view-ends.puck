@@ -1,0 +1,8 @@
+module ViewEnds
+
+fn longest(v: [u8; greatest(u32)]) -> u64 { return length(v) }
+fn end(v: [u8]) -> [u8] { return v[length(v)..] }
+example {
+  length(end(v = "")) == 0 and length(end(v = "abc")) == 0
+  length("abc"[3..3]) == 0
+}

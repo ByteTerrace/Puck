@@ -1,0 +1,2 @@
+module FactBound
+fn bounded(x: u64) -> u64 where x <= greatest(u256) { return x } // says T047

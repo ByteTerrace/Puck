@@ -9,6 +9,13 @@ If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
 the checker in [Reasons](../compiler/checker/reasons.puck).
 
+On a machine missing ISA 2 or x86 SHA instructions, `check`, `check --each`,
+`states`, `hashes` and `seed` report it in one line. With `--json` the
+line goes to stderr to keep the JSON intact. A test that can
+reach a SHA instruction runs in the interpreter alone without SHA-NI.
+Counts are blocks for checks, worlds for states and compared products for
+hashes and seed. Building both targets does not run them.
+
 An ordinary check stops at the first fault of an item. Only a failed item is checked
 again to write messages while its names and proofs are available. Keep the words and
 edits together by subject, as in [TellRanges](../compiler/checker/tell_ranges.puck).

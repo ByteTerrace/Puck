@@ -1,0 +1,17 @@
+module Counti8greatest
+struct B { a: [u8; greatest(i8)] }
+
+module Countu8greatest
+struct B { a: [u8; greatest(u8)] }
+
+module Counti16greatest
+struct B { a: [u8; greatest(i16)] }
+
+module Countu16greatest
+struct B { a: [u8; greatest(u16)] }
+
+module Counti32greatest
+struct B { a: [u8; greatest(i32)] }
+
+module Countu32greatest
+struct B { a: [u8; greatest(u32)] }

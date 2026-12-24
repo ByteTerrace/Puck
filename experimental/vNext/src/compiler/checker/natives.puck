@@ -70,7 +70,12 @@ export positional fn operated(
       return one
     }
     let made = Bounds.number(op, one.range.low, two.range.low) else {
-      return never(&c, .more_than_256_bits, node)
+      if one.range.low >= 0 and two.range.low >= 0 {
+        let a = c.number(.u256, one.range.low, one.after)
+        let b = c.number(.u256, two.range.low, two.after)
+        return Numbers.fold_unsigned(&c, op, .proved, a, b, node)
+      }
+      return TellTypes.wrong(&c, node, .R001, "This result is outside the range of 256-bit integers.")
     }
     var found = c.number(.none, made, two.after)
     let is_exact = op != .divide or Bounds.number(.remainder, one.range.low, two.range.low) == 0
@@ -270,7 +275,10 @@ export positional fn absolute(
   // The difference of two such numbers can still be asked for its type alone.
   if a.kind.is_integer() and not a.kind.is_signed() { return if c.weighs then a else TellTypes.unsigned_abs(&c, node) }
   if a.kind == .bool { TellTypes.no_number(&c, node, a) return Checking.Found() }
-  if a.gives == .whole { return c.number(.none, max(a.range.low, sat(0 - a.range.low)), a.after) }
+  if a.gives == .whole {
+    if a.range.low == least(i256) { return c.number(.u256, least(i256), a.after) }
+    return c.number(.none, abs(a.range.low), a.after)
+  }
   if a.gives == .fraction { return Fixed.bare_absolute(&c, a, node) }
   if want.mode == .wrap and a.kind.is_integer() and a.kind.is_signed() and c.range(a).low == Bounds.full(a.kind).low {
     let x = Operators.held(&c, a)
@@ -292,12 +300,7 @@ export positional fn told(c: &Checking.Checking, of: Builtins.BuiltIn, kind: Kin
   let is_end = of.does == .end
   let is_real = kind.is_float() and not is_end
   if not kind.is_integer() and not kind.is_fixed() and not is_real { return never(&c, .ends_of_other_types, node) }
-  // Its greatest number is more than any that is worked with here.
-  if kind == .u256 and of.op == .greatest {
-    if c.function == Pir.nowhere { return never(&c, .more_than_256_bits, node) }
-    let what = Operators.Made(op = .complement, range = Bounds.between(greatest(i256) - 1, greatest(i256)))
-    return Operators.work(&c, what, c.number(kind, 0, c.draft.here()), Checking.Found())
-  }
+  if kind == .u256 and of.op == .greatest { return c.number(kind, -1, c.draft.here()) }
   let full = Bounds.full(kind)
   let number = if not is_end then 8 * i256(kind.bytes()) else if of.op == .least then full.low else full.high
   return c.number(if is_end and kind.is_fixed() then kind else .none, number, c.draft.here())

@@ -627,9 +627,10 @@ positional fn exact(c: &Checking.Checking, it: Interfaces.Type) -> Checking.Foun
   let digits = unsigned(it.home)
   let is_below = length(digits) < length(it.home)
   if it.marks & 1 != 0 {
-    if length(digits) > 60 { return Checking.Found() }
-    var value: i256 in 0..1 << 200 = 0
-    for byte in digits { value = clamp(value * 10 + (i256(byte) - '0')) }
+    let bits = Texts.parse_grouped(text = digits) else { return Checking.Found() }
+    let value: i256 = wrap(i256(bits))
+    if is_below and value == least(i256) { return c.number(.none, value, Checking.nowhere) }
+    if value < 0 { return Checking.Found() }
     return c.number(.none, if is_below then -value else value, Checking.nowhere)
   }
   let sign = Bounds.exactly(if is_below then -1 else 1)

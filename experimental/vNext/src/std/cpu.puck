@@ -101,11 +101,25 @@ export fn missing_baseline_feature() -> [u8] {
   return if xcr0() & avx_states == avx_states then "" else "AVX (OS XMM/YMM state)"
 }
 
+// As for ISA 1, a processor feature alone is not enough if the system cannot save the registers.
+positional fn missing_upper(words: Words, saved: u64) -> [u8] {
+  let name = words.first_missing(2)
+  if name != "" { return name }
+  return if saved & avx512_states == avx512_states then "" else "AVX-512 OS register state"
+}
+
+/// The first missing requirement of ISA 2. Ask only after checking ISA 1.
+export fn missing_upper_feature() -> [u8] {
+  if isa_level() == 2 { return "" }
+  let name = missing_upper(read_words(), xcr0())
+  return if name == "" then "ISA limited to 1" else name
+}
+
 /// Returns the instruction set whose code runs on a processor that gives [ebx] and [ecx] for CPUID leaf 7, on a system
 /// that saves the register states in [saved] (XCR0).
 export fn isa_level_from_cpuid(ebx: u32, ecx: u32, saved: u64) -> u32 in 1..=2 {
-  let has_all = length(Words(seven_ebx = ebx, seven_ecx = ecx).first_missing(2)) == 0
-  return if has_all and saved & avx512_states == avx512_states then 2 else 1
+  let missing = missing_upper(Words(seven_ebx = ebx, seven_ecx = ecx), saved)
+  return if missing == "" then 2 else 1
 }
 
 example {
@@ -114,6 +128,8 @@ example {
   isa_level_from_cpuid(ebx = all, ecx = all, saved = avx512_states) == 2
   isa_level_from_cpuid(ebx = all, ecx = without_vbmi2, saved = avx512_states) == 1
   isa_level_from_cpuid(ebx = all, ecx = all, saved = avx_states) == 1
+  missing_upper(Words(seven_ebx = all, seven_ecx = without_vbmi2), avx512_states) == "AVX-512 VBMI2"
+  missing_upper(Words(seven_ebx = all, seven_ecx = all), avx_states) == "AVX-512 OS register state"
   Words(one_ecx = ~(1u32 << 27)).first_missing(1) == "OSXSAVE"
 }
 
