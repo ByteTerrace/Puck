@@ -103,3 +103,28 @@ example {
   other_element(&c) == 5
   other_in_a_grid(&c) == 5
 }
+
+struct Shelf { a: Arenas.Arena row: [[u8]; 3] }
+
+positional fn put_second(s: &Shelf) {
+  let new = room([u8; 4], &s.a.source) else { return }
+  s.row[1] = new
+}
+
+// One element has its memory from the arena. Another one that was read before the reset stays good, also beside a view
+// that was read by a number which is not known.
+export positional fn other_read(s: &Shelf, i: u32 in 0..3) -> u8 {
+  put_second(&s)
+  let one = s.row[2]
+  let any = s.row[i]
+  let first = any[0] else 0
+  s.a.reset(0)
+  return max(one[0] else 0, first)
+}
+
+example {
+  let s = stack(Shelf)
+  s.a.over(stack([u8; 64]))
+  s.row[2] = "abc"
+  other_read(&s, 0) == 'a'
+}

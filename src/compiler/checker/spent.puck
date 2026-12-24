@@ -188,6 +188,10 @@ struct Work {
   took: Lists.List(Block)          // What the call at hand takes,
   ends: Lists.List(Ended)          // and what it ends, as far as it reads something behind that.
   gone: u64                        // What the call at hand ended, but for what it takes itself.
+  // What was read in a row by a number that is not known, and may be what ends now at one element: it ends too, and
+  // the row is as it was.
+  views: u64
+  each_in: u64                     // A [hint] for each thing in which a view was read by a number that is not known.
   overs: Lists.List(Over)          // What this function gave back of what its callers know.
   gives: Lists.List(Cell)          // What lay in the memory that this function took and gives, as it did so.
   slots: &[u32]                    // Where in [things] each lies, one more than that, by its hash.
@@ -325,6 +329,7 @@ positional fn number(c: &Checking.Checking, w: &Work, one: Thing) -> u32 {
   put(&c, &w.things, one)
   w.slots[slot] = at + 1 else { return rest }
   if one.sort == .part { w.parts = w.sets.both(w.parts, bit(at)) }
+  if is_shown(one) and is_row(one.at) { w.each_in = w.each_in | hint(one.of) }
   return at
 }
 
@@ -2083,6 +2088,7 @@ positional fn give_back(c: &Checking.Checking, w: &Work, what: Ending, if_: u32)
   var hit = hit_by(&w, w.sets.both(pools, gone))
   var all = gone
   var ended = pools
+  w.views = 0
   while hit != 0 bound nowhere {
     let of = PlaceSets.head(hit)
     hit = w.sets.tail(hit)
@@ -2092,7 +2098,8 @@ positional fn give_back(c: &Checking.Checking, w: &Work, what: Ending, if_: u32)
     all = w.sets.both(all, more.gone)
     ended = w.sets.both(ended, more.pools)
   }
-  var left = all
+  let views = known(&w, w.views)
+  var left = w.sets.both(all, views)
   while left != 0 bound nowhere {
     end_thing(&c, &w, PlaceSets.head(left), hangs)
     left = w.sets.tail(left)
@@ -2108,12 +2115,13 @@ positional fn give_back(c: &Checking.Checking, w: &Work, what: Ending, if_: u32)
   }
   let ended_here = w.sets.both(pools, what.by)
   w.now.ended = w.sets.both(w.now.ended, ended_here)
+  let over = w.sets.both(all, views)
   for k in 0..w.now.cells.count {
     let one = &w.now.cells.used()[k] else { break }
     // What lies in what a place shows is as that is.
     let own = w.thing(one.of)
     if is_spared(&w, one) or (is_shown(own) and is_spared_at(&w, own.of, own.at)) { continue }
-    let shown = w.sets.common(whole(&w, one.set), all)
+    let shown = w.sets.common(whole(&w, one.set), over)
     if shown != 0 or w.sets.common(beside(&w, one), all) != 0 {
       be_over(&c, &w, &one, hangs_on(&w, shown, hangs), shown == 0 and not one.is_later)
     }
@@ -2251,8 +2259,17 @@ positional fn end_there(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u6
   if let own = &w.now.cells.used()[place] { be_over(&c, &w, &own, w.ends_if, not own.is_later) }
   var like = w.now.cells.get(place) else Cell(of = of, at = at)
   var all = beside(&w, like)
-  if not is_row(at) { return all }
   let held = w.thing(of)
+  if not is_row(at) {
+    // What was read by a number that is not known may be this element.
+    for k in 0..if w.each_in & hint(of) == 0 then 0 else w.things.count {
+      let one = w.thing(k)
+      if not is_shown(one) or one.of != of or not is_row(one.at) or not meets(&c, held, one.at, at) { continue }
+      let is_there = if one.sort == .behind then is_old_view(&w, like) else like.is_later
+      if is_there { w.views = w.sets.both(w.views, bit(k)) }
+    }
+    return all
+  }
   for k in 0..w.now.cells.count {
     let one = &w.now.cells.used()[k] else { break }
     if k == place or one.of != of or not meets(&c, held, one.at, at) { continue }

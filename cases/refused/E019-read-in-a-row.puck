@@ -1,0 +1,17 @@
+// A view that was read in a row by a number that is not known may be the one element whose memory ends.
+module Read
+import Arenas
+
+struct Desk { a: Arenas.Arena row: [[u8]; 3] }
+
+positional fn put_second(d: &Desk) {
+  let new = room([u8; 4], &d.a.source) else { return }
+  d.row[1] = new
+}
+
+export positional fn read_before(d: &Desk, i: u32 in 0..3) -> u8 {
+  put_second(&d)
+  let one = d.row[i]
+  d.a.reset(0)
+  return one[0] else 0  // says E019 "`one` is used after"
+}
