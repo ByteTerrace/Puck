@@ -490,7 +490,7 @@ positional fn put_all(bytes: [u8], path: ptr) -> Found {
 positional fn put_world(name: &Name, one: &World, new: bool) -> bool {
   if Views.is_zero(of = one.newer) { return name.remove_world() }
   let bytes = one.bytes_of_world()
-  let there = ((not new and one.moved == 0) or name.make_index())
+  let there = ((not new and one.moved == 0) or (name.make_index() and name.sync_index()))
       and name.write_copy(0, bytes, .later) == .kept
       and name.write_copy(1, bytes, .later) == .kept
   if not there or one.moved == 0 { return there }
@@ -506,6 +506,11 @@ positional fn make_index(name: &Name) -> bool {
     }
   }
   return true
+}
+
+// Puts the names of the folders that [make_index] made on the disk. [write_copy] does that only for what is in them.
+positional fn sync_index(name: &Name) -> bool {
+  return all(for copy in 0..2 { Cas.sync_name(path = name.folder_of(copy, stack([u8; 1024])), flush = .later) })
 }
 
 /// Makes the entry of a new world, whose identity [r] has. The caller holds [take_lock] and has seen that there is

@@ -221,10 +221,25 @@ export fn enter(create: bool) -> Entered {
   let unsynced = not Os.sync_dir(path = address(root())) and Os.no_directory_sync()
   if not unsynced and join() {
     State(address(state)).settles = Os.syncs_all(path = address(root()))
+    if create { sync_own_name() }
     return .good
   }
   if fresh { let _ = Os.remove_dir(path = address(root())) }
   return if unsynced then .unsynced else .unlocked
+}
+
+// Makes the name of the store durable in the directory above it, where one just made can still be missing after a power
+// cut. That directory can belong to someone else, and the store works without this.
+fn sync_own_name() {
+  let path = path_of(after = "", name = "", out = stack([u8; 1024]))
+  var at = Bytes.c_string_length(text = path, limit = 1024)
+  while at > 0 bound 1024 {
+    at -= 1
+    if load(u8, path + at) != '/' { continue }
+    store(u8, path + max(at, 1), '\0')
+    let _ = Os.sync_dir(path = path)
+    return
+  }
 }
 
 // An exclusive lock must exclude both another exclusive lock and a writer's shared one.
@@ -558,7 +573,14 @@ export fn sync_dir(path: ptr, flush: Flush) -> bool {
 /// root. Returns `false` after recording any error.
 export fn sync_move(path: ptr, flush: Flush) -> bool {
   if flush.defers() { return true }
-  if not sync_dir(path = path_of(after = "/tmp", name = "", out = stack([u8; 1024])), flush = .now) { return false }
+  let tmp = path_of(after = "/tmp", name = "", out = stack([u8; 1024]))
+  return sync_dir(path = tmp, flush = .now) and sync_name(path = path, flush = .now)
+}
+
+/// Makes the name [path] durable: syncs every directory above it from the leaf up through root. Returns `false` after
+/// recording any error.
+export fn sync_name(path: ptr, flush: Flush) -> bool {
+  if flush.defers() { return true }
   let n = length(root())
   var at = Bytes.c_string_length(text = path, limit = 1024)
   while at > n bound 1024 {
