@@ -1,0 +1,90 @@
+/// A `for` that counts takes the turns that its `bound` allows, as a `while` does. Only who tries another one takes the
+/// `else` or ends the program.
+module TurnsBeforeTheLimit
+
+struct Seen { turns: u32 = 0 sum: i64 = 0 is_over: bool = false }
+
+// Counts up from [from] and leaves before the number [leaves], if it gets there.
+fn counted(from: i32 in -9..=9, to: i32 in -9..=9, leaves: i32 in -9..=99, own: &Seen) {
+  for i in from..to bound 5 else {
+    own.is_over = true
+    return
+  } {
+    if i == leaves { break }
+    if i == leaves - 1 { continue }
+    wrap(own.sum += i)
+    wrap(own.turns += 1)
+  }
+}
+fn asked(from: i32 in -9..=9, to: i32 in -9..=9, leaves: i32 in -9..=99, own: &Seen) {
+  var i: i32 in -9..=9 = from
+  while i < to bound 5 else {
+    own.is_over = true
+    return
+  } {
+    let now = i
+    i = i + 1
+    if now == leaves { break }
+    if now == leaves - 1 { continue }
+    wrap(own.sum += now)
+    wrap(own.turns += 1)
+  }
+}
+
+property(from: i32 in -9..=9, to: i32 in -9..=9, leaves: i32 in -9..=9) {
+  let a = stack(Seen)
+  let b = stack(Seen)
+  counted(from = from, to = to, leaves = leaves, own = &a)
+  asked(from = from, to = to, leaves = leaves, own = &b)
+  a.turns == b.turns and a.sum == b.sum and a.is_over == b.is_over
+  a.turns <= 5
+  a.is_over or to - from <= 5 or leaves >= from
+}
+
+// What the five turns wrote is there where the `else` runs, and nothing behind it.
+fn numbered(v: &[u8], n: u32) -> bool {
+  for i in 0..=min(n, length(v) - 1 else 0) bound 5 else { return false } { v[i] = u8(i) + 1 else { return false } }
+  return true
+}
+example {
+  let v = stack([u8; 8])
+  not numbered(v = &v, n = 5)
+  v[4] == 5 and v[5] == 0
+  numbered(v = &v, n = 4)
+}
+
+// The place of [one], which lies among the first three. A longer view needs no turn that the limit does not allow.
+fn place(items: [u8], one: u8) -> u32? {
+  for i in 0..length(items) bound 40 { if items[i] == one { return u32(i) } }
+  return none
+}
+fn is_found(items: [u8], one: u8) -> bool {
+  var is_one = false
+  for i in 0..length(items) bound 40 {
+    if items[i] == one {
+      is_one = true
+      break
+    }
+  }
+  return is_one
+}
+property(at: u32 in 0..40, count: u32 in 40..=80) {
+  let items = stack([u8; 80])
+  items[at] = 7
+  place(items = items[0..count], one = 7) == at
+  is_found(items = items[0..count], one = 7)
+  place(items = items[0..40], one = 8) == none
+}
+
+// A loop that ends the function in its last turn, and one that starts far up.
+fn last(n: u64) -> u64 {
+  for i in greatest(u64) - 9..=n bound 3 else { return 1 } { if i == greatest(u64) - 7 { return 2 } }
+  return 3
+}
+example { last(n = greatest(u64)) == 2 and last(n = greatest(u64) - 8) == 3 and last(n = 0) == 3 }
+fn ends(n: u64) -> u64 {
+  var sum: u64 = 0
+  for i in greatest(u64) - 9..=n bound 3 else { return sum } { sum = wrap(sum + i) }
+  return 3
+}
+example { ends(n = greatest(u64)) == wrap(3 * (greatest(u64) - 8)) and ends(n = greatest(u64) - 7) == 3 }

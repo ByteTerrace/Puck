@@ -602,6 +602,7 @@ Counted loops need `bound N` if they could exceed 2³² − 1 iterations.
 A `while` needs a bound unless its [script](#scripts) waits on every path
 or node code specifies `unbounded`. A bound is at most 2³² − 1.
 Attempting another iteration faults or takes `bound 64 else { return none }`.
+The turns before it ran, and a loop that leaves by itself in time attempts none.
 
 #### Integers of 256 bits
 
