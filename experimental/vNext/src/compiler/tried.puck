@@ -706,12 +706,11 @@ positional fn holds(tree: &Grammar.Tree, outer: u32, inner: u32) -> bool {
   return outer <= inner and inner < tree.node(outer).next
 }
 
-// The statement on the line [line] of the [test], counted from 1, or the test itself. In code that a module keeps the
-// line is the number of the statement ([Reports.line]).
+// The statement on the line [line] of the [test], counted from 1, or the test itself.
 positional fn stands(c: &Checking.Checking, test: Checking.Test, line: u32) -> u32 {
   let tree = &c.tree
   let node = test.node
-  if test.only_used { return c.part(c.child(node, .Block), sat(line - 1)) }
+  if test.line != nowhere { return test.line }
   let begin = c.start(node)
   let text = tree.tokens.source
   var found = nowhere

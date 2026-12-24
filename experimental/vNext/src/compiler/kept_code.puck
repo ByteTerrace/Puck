@@ -30,7 +30,7 @@ export struct Keys {
 }
 
 // What a key is of, so that no two that are of different things have one text.
-enum Of: u32 { code = 0 reached = 1 }
+enum Of: u32 { code = 0 reached = 1 said = 2 }
 
 /// How code tells what it names: by its whole name, or by the place among the names of its function ([Keys.names]) of
 /// what it is or what it is made for.
@@ -131,29 +131,9 @@ export positional fn key_of_reached(
   more: [u32],
   room: &Supplies.Supply,
 ) -> [u8] {
+  if not k.put_reached(&m, what, root, more, .reached, &room) { return "" }
   let r = &k.names
-  CodeKeys.forget(&r)
   let to = &k.text
-  to.count = 0
-  CodeKeys.put(&room, &to, stack([u32(Of.reached)]))
-  CodeKeys.put(&room, &to, more)
-  CodeKeys.put(&room, &to, stack([CodeKeys.named(&r, &room, root)]))
-  CodeKeys.put_hashes(&r, &room, &to, &m)
-  let body = stack(Pir.Body)
-  var next: u32 = 0
-  while next < r.met.count bound nowhere {
-    let symbol = r.met.get(next) else { break }
-    next += 1
-    let one = what[symbol] else Selection.Entry()
-    if one.what != .function {
-      k.put_other(&m, symbol, one, &room)
-      continue
-    }
-    let f = m.functions.get(one.row) else { return "" }
-    if f.takes.count != 0 or f.push != 0 or not Pir.show(of = &m, function = f, to = &body) { return "" }
-    CodeKeys.put(&room, &to, stack([u8(one.what)]))
-    CodeKeys.put_function(&r, &room, &to, &m, f, &body)
-  }
   // Passes go over the functions in their order, and the linker joins those that are twins.
   for row in 0..m.functions.count {
     let place = CodeKeys.place_of(&r, (m.functions.get(row) else Pir.Function()).name)
@@ -171,6 +151,56 @@ export positional fn key_of_reached(
     CodeKeys.put(&room, &to, stack([place, CodeKeys.place_of(&r, first.name)]))
   }
   return digest_of(to.used(), &room)
+}
+
+/// The key of what follows from [more] and from what the function [root] of [m] says with all that it reaches, or
+/// nothing if there is none. In which order the functions stand is no part of that, nor which of them are twins.
+export positional fn key_of_said(
+  k: &Keys,
+  m: &Pir.Module,
+  what: [Selection.Entry],
+  root: u32,
+  more: [u32],
+  room: &Supplies.Supply,
+) -> [u8] {
+  return if k.put_reached(&m, what, root, more, .said, &room) then digest_of(k.text.used(), &room) else ""
+}
+
+// Has the text of [k] say [more] and all that the function [root] of [m] reaches, for a key [of] that sort. Returns
+// `false` if something of that is left open.
+positional fn put_reached(
+  k: &Keys,
+  m: &Pir.Module,
+  what: [Selection.Entry],
+  root: u32,
+  more: [u32],
+  of: Of,
+  room: &Supplies.Supply,
+) -> bool {
+  let r = &k.names
+  CodeKeys.forget(&r)
+  let to = &k.text
+  to.count = 0
+  CodeKeys.put(&room, &to, stack([u32(of)]))
+  CodeKeys.put(&room, &to, more)
+  CodeKeys.put(&room, &to, stack([CodeKeys.named(&r, &room, root)]))
+  CodeKeys.put_hashes(&r, &room, &to, &m)
+  let body = stack(Pir.Body)
+  var next: u32 = 0
+  while next < r.met.count bound nowhere {
+    let symbol = r.met.get(next) else { break }
+    next += 1
+    let one = what[symbol] else Selection.Entry()
+    if one.what != .function {
+      k.put_other(&m, symbol, one, &room)
+      continue
+    }
+    let f = m.functions.get(one.row) else { return false }
+    if f.takes.count != 0 or f.push != 0 or not Pir.show(of = &m, function = f, to = &body) { return false }
+    CodeKeys.put(&room, &to, stack([u8(one.what)]))
+    CodeKeys.put_function(&r, &room, &to, &m, f, &body)
+  }
+  return true
 }
 
 /// Says in [link] which name of the function of the last key [symbol] is. Returns `false` where the key does not say it,

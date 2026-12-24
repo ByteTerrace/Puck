@@ -632,8 +632,8 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   if not Shelves.check(&m, &s, out) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
-  if Messages.say(&m, &s) { return 1 }
   Shelves.put(&m, &s, out)
+  if Messages.say(&m, &s) { return 1 }
   let b = stack(Builds.Build)
   if not b.open(&m, out, p.objects) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")

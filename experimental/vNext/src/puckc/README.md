@@ -91,11 +91,12 @@ the text and all that the checker read of others. Only the compiler that wrote i
 that `check` was asked for is still gone over once more for its tests, `check --each` keeps only what the
 cases import, and `seed` takes nothing.
 
-That the lines with `=>` of a module hold is kept with it, for as long as all that they call is the
-same. Who looks for names has to check the modules again and takes only this answer. Where a module with
-such lines or something that they call was edited, each `identity` looks for [its proofs](../compiler/kept_proofs.puck)
-by its code and what is known of its parameters. A proof that was found by a search is checked again
-without the search. That two sides come to the same code is believed.
+That a line with `=>` holds is kept by itself, in one file for all modules and commands. Its
+[key](../compiler/kept_proofs.puck) covers all that this follows from: the code of both sides, of `when`
+and of all that they call, what is known of the parameters, and the compiler. A comment, another name or
+another file asks nothing again, and an edit asks only about the lines that reach it. That a line does
+not hold is never kept, so each check finds it out and says so. A proof is checked when it is found.
+It stays with the module for `PUCK_KEPT=prove`, which checks it again.
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
@@ -105,8 +106,9 @@ or whose functions the code of one calls: `puckc build` makes those of all modul
 follow every file that the last build read, also those of the standard library.
 
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
-keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made
-and how long the parts of making images took, and with `run` how long each part of an edit took.
+keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,
+how many lines with `=>` were settled and how, each version of a function for itself, and how long the parts
+of making images took, and with `run` how long each part of an edit took.
 `PUCK_KEPT=prove` checks every module and makes every image, function and shader again that was kept, and
 stops at the first that differs. `puckc edits` makes edits of [19 kinds](varied.puck) in a program, saves
 each, and compares it with a full build. Taking an edit back is the first save of a new process. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.

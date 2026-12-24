@@ -70,9 +70,10 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if not Shelves.check(&m, &s, folder) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
+  Shelves.put(&m, &s, folder)
+  Shelves.say_counts(&m, &s)
   if Messages.say(&m, &s) { return 1 }
   tell(&m, &s, "checking")
-  Shelves.put(&m, &s, folder)
   let main = entry_of(&s)
   let first = s.parts.get(main) else { return 1 }
   if out == "" { out = m.room.joined([first.name, if platform == "windows" then ".exe" else ""]) }

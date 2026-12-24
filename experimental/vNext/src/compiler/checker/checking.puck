@@ -591,7 +591,7 @@ export struct Test {
   asks: Meaning = Meaning()      /// What `property(...)` stands for in an `example`.
   last: u32 = nowhere            /// The statement of a `workload` that makes the call.
   begins: u32 = nowhere          /// The function that has the state of `stack(State)` begin.
-  only_used: bool = false        /// Whether of an `identity` only the lines with `=>` are of use, and nobody tries it.
+  line: u32 = nowhere            /// The line with `=>` that it is of, if it is of one alone. Nobody tries that one.
   // While its code is written.
   block: u32 = nowhere           /// The block behind which it holds.
   report: u32 = nowhere          /// The address of its report, which [Reports] writes.

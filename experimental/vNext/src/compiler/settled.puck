@@ -6,7 +6,8 @@
 /// functions of the lines that hold get [Pir.Function.holds], without which [Swaps] takes nothing from them. Any other
 /// line with `=>` is a mistake: whoever wrote it believes that it is used. With `==` it is tried and changes nothing.
 ///
-/// The answer is that of the code as written, the same for every session ([is_needed]).
+/// The answer is that of the code as written, the same for every session ([is_needed]). Once a line holds it is not
+/// asked about again until something that this follows from changes ([KeptProofs]).
 module Settled
 import Arenas
 import BitProofs
@@ -37,7 +38,7 @@ const nowhere: u32 = Pir.nowhere
 /// is of a session that only looks. It settles no line and so uses none, which is right whether a line holds or not.
 /// Who asks for it checks the program as it is written first, as `why` does, and that check tells what is wrong.
 export positional fn is_needed(c: &Checking.Checking) -> bool {
-  return is_settled_on(c.explaining, c.witness) and any(for one in c.tests.used() { one.only_used })
+  return is_settled_on(c.explaining, c.witness) and any(for one in c.tests.used() { one.line != nowhere })
 }
 
 // Whether lines are settled on code that the checker made with these two of its switches. They are the ones that
@@ -50,11 +51,13 @@ example {
   not is_settled_on(true, false) and not is_settled_on(false, true) and not is_settled_on(true, true)
 }
 
-/// Settles each `identity` of [c]. [m] is its code with that of all it calls, as far as others may take that, and
-/// without anything left open. [code] and [made] are room to work in, and so is [room], which keeps what [failures]
-/// shows. [by] gives what a proof needs until it is done. The interpreter alone tries the inputs, with what the source
-/// says. [proofs], which [KeptProofs.begin] did not see yet, gets what spares the next time the search if it is [kept]
-/// then by the same [compiler]. Returns `false` if the system gives no memory.
+/// Settles each line of [c]. [m] is its code with that of all it calls, as far as others may take that, and without
+/// anything left open. [code] and [made] are room to work in, and so is [room], which keeps what [failures] shows. [by]
+/// gives what a proof needs until it is done. The interpreter alone tries the inputs, with what the source says.
+///
+/// What [known] has of a line is taken as it is, and gets what is found out here, in memory of [keeps]. With [proves]
+/// all of it is found out again: what there is of a proof in [proofs] is checked, and a difference noted. Returns
+/// `false` if the system gives no memory.
 export positional fn run(
   c: &Checking.Checking,
   m: &Pir.Module,
@@ -63,20 +66,20 @@ export positional fn run(
   made: &Edited.Written,
   terms: &[Rules.Term],
   by: &Pages.System,
-  kept: [u32],
-  compiler: [u8],
+  proves: bool,
+  known: &KeptProofs.Known,
+  keeps: &Supplies.Supply,
   proofs: &KeptProofs.Proofs,
   failures: &Lists.List(Tried.Failure),
 ) -> bool {
   let desk = stack(Arenas.Arena)
   if not desk.open(by = &by, most = 1 << 36) { return false }
-  proofs.begin(&m, kept, compiler, &room)
-  settle(&c, &m, &room, &code, &made, terms, &desk, &proofs, &failures)
+  settle(&c, &m, &room, &code, &made, terms, &desk, proves, &known, &keeps, &proofs, &failures)
   desk.close()
   return not room.short and not code.room.short
 }
 
-// What is known of the lines of one `identity`: whether each can be used, and what came of it.
+// What is known of one version of a line, which has a function of its own: whether it can be used, and what came of it.
 struct Asked {
   verdicts: Lists.List(Swaps.Verdict)
   lines: Lists.List(BitProofs.Line)
@@ -84,7 +87,7 @@ struct Asked {
   places: Lists.List(u32)     // Where the lanes of the parameters lie in the frame.
 }
 
-// A line of the `identity` whose function is [of], which is one version of it, and what is known of it there.
+// The line [at] in the version that has the function [of], and what is known of it there.
 struct Side { at: u32 of: u32 is_open: bool = false why: [u8] = "" }
 
 positional fn settle(
@@ -95,6 +98,9 @@ positional fn settle(
   made: &Edited.Written,
   terms: &[Rules.Term],
   desk: &Arenas.Arena,
+  proves: bool,
+  known: &KeptProofs.Known,
+  keeps: &Supplies.Supply,
   proofs: &KeptProofs.Proofs,
   failures: &Lists.List(Tried.Failure),
 ) {
@@ -108,20 +114,29 @@ positional fn settle(
   for k in 0..c.tests.count {
     let test = c.tests.used()[k] else { break }
     let row = Tried.row_of(&c, &m, rows, test)
-    if not test.only_used or row == 0 { continue }
-    let asked = stack(Asked)
-    Swaps.judge(&room, &m, row - 1, &asked.verdicts)
+    if test.line == nowhere or row == 0 { continue }
+    let own = c.names.text((c.functions.get(test.function) else Checking.Function(outside = "")).name)
     let i = stack(Drawn.Inputs)
     Drawn.list(&c, &i, &room, test.function, Tried.numbers(&m, &room, rows, row - 1))
+    let key = proofs.key_of(&m, (m.functions.get(row - 1) else Pir.Function()).name, &i, &room)
+    let is_known = known.holds(key)
+    if is_known and not proves {
+      wrap(known.found += 1)
+      proofs.put(key, proofs.find(key), &room)
+      room.push(&sides, Side(at = test.line, of = test.function))
+      let _ = say_holds(&c.module, own)
+      continue
+    }
+    let proof = proofs.find(key)
+    let asked = stack(Asked)
+    Swaps.judge(&room, &m, row - 1, &asked.verdicts)
     let limits = stack(Lists.List(BitProofs.Limit))
     list_limits(&i, &room, &limits, &asked.places)
     let work = stack(Supplies.Supply)
     desk.reset(0)
     work.open(&desk.source)
-    let root = (m.functions.get(row - 1) else Pir.Function()).name
-    let key = proofs.key_of(&m, root, limits.used(), &room)
     let log = stack(Lists.List(u32))
-    Proofs.ask(
+    let is_spared = Proofs.ask(
       &code,
       &made,
       &work,
@@ -130,7 +145,7 @@ positional fn settle(
       row - 1,
       terms,
       limits.used(),
-      proofs.find(key),
+      proof,
       &room,
       &asked.lines,
       &asked.numbers,
@@ -140,7 +155,10 @@ positional fn settle(
       room.mark_short()
       return
     }
-    proofs.put(key, log.used(), &room)
+    if is_spared { wrap(known.replayed += 1) } else { wrap(known.anew += 1) }
+    // What was known has to come out again.
+    let differs = known.differs
+    if is_known { known.differs = true }
     let before = failures.count
     tell_unused(&c, &m, &room, test, asked.verdicts.used(), &failures)
     if any(for nth in 0..asked.verdicts.count { is_open(&asked, nth) }) {
@@ -153,11 +171,13 @@ positional fn settle(
         list_open(&c, &m, &room, &t, &i, test, row - 1, whole, &asked, &sides, &failures)
       }
     } else {
-      for nth in 0..asked.verdicts.count { room.push(&sides, Side(at = line(&c, test, nth), of = test.function)) }
+      room.push(&sides, Side(at = test.line, of = test.function))
     }
     if failures.count != before or any(for one in sides.used() { one.of == test.function and one.is_open }) { continue }
-    let own = c.names.text((c.functions.get(test.function) else Checking.Function(outside = "")).name)
     let _ = say_holds(&c.module, own)
+    known.add(key, &keeps)
+    proofs.put(key, log.used(), &room)
+    if is_known and (is_spared or length(proof) == 0) { known.differs = differs }
   }
   tell_open(&c, &room, sides.used(), &failures)
 }
@@ -264,22 +284,7 @@ positional fn refutes(
   return false
 }
 
-// The statement of the line with `=>` that has [nth] of them before it.
-positional fn line(c: &Checking.Checking, test: Checking.Test, nth: u32) -> u32 {
-  let block = c.child(test.node, .Block)
-  var left = nth
-  var at = c.first(block)
-  while at != nowhere bound nowhere {
-    if c.kind(at) == .Identity and c.own(c.first(at)) == "=>" {
-      if left == 0 { return at }
-      left -= 1
-    }
-    at = c.after(block, at)
-  }
-  return test.node
-}
-
-// Tells which lines never change code, whether they hold or not.
+// Tells a line that never changes code, whether it holds or not.
 positional fn tell_unused(
   c: &Checking.Checking,
   m: &Pir.Module,
@@ -291,7 +296,7 @@ positional fn tell_unused(
   for k in 0..length(verdicts) {
     let one = verdicts[k]
     if one.why == .none { continue }
-    Tried.put_failure(&c, &room, &failures, .unused, line(&c, test, wrap(u32(k))), why(&m, &room, one))
+    Tried.put_failure(&c, &room, &failures, .unused, test.line, why(&m, &room, one))
   }
 }
 
@@ -343,7 +348,7 @@ positional fn list_open(
   for k in 0..asked.verdicts.count {
     let is_open = is_open(&asked, k)
     let why = if is_open then room.joined([unproved(asked.lines.get(k) else BitProofs.Line()), tried]) else ""
-    room.push(&to, Side(at = line(&c, test, k), of = test.function, is_open = is_open, why = why))
+    room.push(&to, Side(at = test.line, of = test.function, is_open = is_open, why = why))
   }
 }
 

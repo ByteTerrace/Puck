@@ -1167,7 +1167,7 @@ positional fn has_to_hold(
 // where that does not hold nothing is asked.
 positional fn equation(c: &Checking.Checking, node: u32) {
   Equations.check(&c, node)
-  if not c.goes_on() or (c.test.only_used and c.own(c.first(node)) != "=>") { return }
+  if not c.goes_on() or (c.test.line != nowhere and c.test.line != node) { return }
   let when = Equations.clause(&c, node, "when")
   if when == nowhere {
     sides_agree(&c, node, nowhere)
@@ -1200,7 +1200,7 @@ positional fn sides_agree(c: &Checking.Checking, node: u32, holds: u32) {
   let merged = leaving(&c)
   has_to_hold(&c, ask, line, merged, true)
   let via = Equations.clause(&c, node, "via")
-  if via != nowhere and c.goes_on() and not c.test.only_used {
+  if via != nowhere and c.goes_on() and c.test.line == nowhere {
     let guard = enter(&c, merged)
     Reports.answer(&c, true)
     let same = Expressions.equal(&c, Equations.middle(&c, node), via, node)

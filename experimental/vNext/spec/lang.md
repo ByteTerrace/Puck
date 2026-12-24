@@ -1121,8 +1121,9 @@ identity(x: T, to: T in 1..) {
 ```
 
 This is decided whenever the module of the line is checked, so also by `run`, `build`,
-`compose`, `serve` and `link`. The answer is [kept](../src/puckc/README.md#what-a-save-does-again)
-until the module or something that it calls changes. It goes by the source alone. The limits
+`compose`, `serve` and `link`. That a line holds is [kept](../src/puckc/README.md#what-a-save-does-again)
+until its code or that of something it calls changes, whatever the names and the comments say.
+It goes by the source alone. The limits
 count steps and gates, never time, so every machine makes the same code.
 
 `puckc proofs` asks the same of the rules of the built-in operators.
