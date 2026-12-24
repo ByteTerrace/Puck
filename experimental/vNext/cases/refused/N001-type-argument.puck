@@ -1,0 +1,12 @@
+// A type of a module that has a mistake says nothing where a struct is given it, for the mistake stands there alone.
+module First
+export struct Verdict { line: u32 }
+export fn wrong() -> u32 { return nothing }  // says N001 "Cannot find"
+
+module Second
+import First
+import Lists
+export fn count() -> u32 {
+  let all = stack(Lists.List(First.Verdict))
+  return all.count
+}
