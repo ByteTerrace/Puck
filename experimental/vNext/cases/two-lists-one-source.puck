@@ -1,0 +1,27 @@
+module Two
+import Arenas
+import Lists
+import Supplies
+
+// Two lists in memory of [m]: one has texts that stay, the other has one of [s], which ends.
+export fn first(m: &Supplies.Supply, s: &Arenas.Arena, text: [u8], n: u32) -> u8 {
+  let mine = stack(Lists.List([u8]))
+  if n == 0 { m.push(&mine, text) }
+  if n == 1 { m.push(&mine, text) }
+  if n == 2 { m.push(&mine, text) }
+  if n == 3 { m.push(&mine, text) }
+  if n == 4 { m.push(&mine, text) }
+  if n == 5 { m.push(&mine, text) }
+  if n == 6 { m.push(&mine, text) }
+  if n == 7 { m.push(&mine, text) }
+  if n == 8 { m.push(&mine, text) }
+  if n == 9 { m.push(&mine, text) }
+  if n == 10 { m.push(&mine, text) }
+  if n == 11 { m.push(&mine, text) }
+  if n == 12 { m.push(&mine, text) }
+  let theirs = stack(Lists.List([u8]))
+  m.push(&theirs, room([u8; 4], &s.source) else [])
+  s.reset(0)
+  let one = mine.get(0) else ""
+  return one[0] else 0
+}

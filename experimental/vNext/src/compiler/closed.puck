@@ -49,7 +49,8 @@ struct Closer {
 
 // ---- Shapes
 
-/// The size of the shape [number] under the rules for state (`spec/layout.md` §2). Nothing in it may be open.
+/// The size of the shape [number] under the rules for state (`spec/layout.md` §2). For the checker an open type takes
+/// one byte, as in Types.
 export positional fn measure(m: &Pir.Module, number: u32) -> Extent depth deepest bound most_shapes {
   let shape = m.shapes.get(number) else { return Extent() }
   if shape.type.kind != .none {
@@ -79,8 +80,8 @@ positional fn rounded(of: Extent) -> u64 { return max(up(of.bytes, of.align), 1)
 /// The bytes from one element of the shape [number] to the next.
 export positional fn stride(m: &Pir.Module, number: u32) -> u64 { return rounded(measure(&m, number)) }
 
-// Where part [nth] of a shape begins, or for the number of parts where they end.
-positional fn offset(m: &Pir.Module, number: u32, nth: u32) -> u64 {
+/// Where part [nth] of a shape begins, or for the number of parts where they end.
+export positional fn offset(m: &Pir.Module, number: u32, nth: u32) -> u64 {
   let shape = m.shapes.get(number) else { return 0 }
   let parts = shape.parts.each(m.parts.used())
   if length(parts) <= nth { return measure(&m, number).bytes }

@@ -20,6 +20,7 @@
 module Escapes
 import Bounds
 import Checking
+import Closed
 import Edited
 import Growable
 import Handed
@@ -384,9 +385,17 @@ positional fn use(c: &Checking.Checking, n: &Notes, value: u32) {
 }
 
 // The bytes that the step [step] goes on from an address, or [Pir.nowhere] if these are not known.
-positional fn further(step: Pir.Step) -> u32 {
-  if step.extra.count != 0 or step.number < 0 or step.number >= Spent.loose { return nowhere }
-  return u32(step.number)
+positional fn further(c: &Checking.Checking, step: Pir.Step) -> u32 {
+  if step.number < 0 or step.number >= Spent.loose { return nowhere }
+  var at = u64(step.number)
+  // The same layout that Types gives a struct while a member type is still open.
+  for k in 0..step.extra.count {
+    let one = c.module.distances.get(c.distances + step.extra.at + k) else { return nowhere }
+    let by = if one.part then Closed.offset(&c.module, one.shape, one.nth)
+        else sat(Closed.stride(&c.module, one.shape) * one.nth)
+    at = sat(at + by)
+  }
+  return if at >= Spent.loose then nowhere else u32(at)
 }
 
 // Notes what the steps in [region] do with addresses, but for the one that ends a block.
@@ -568,11 +577,11 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
   } else if op == .load {
     let from = code.read_at(at, 0)
     let to = code.result(at)
-    if is_address(&c, to) { tell_both(&c, .read, from, to, further(step)) } else { use(&c, &n, from) }
+    if is_address(&c, to) { tell_both(&c, .read, from, to, further(&c, step)) } else { use(&c, &n, from) }
   } else if op == .store {
     let from = code.read_at(at, 0)
     let to = code.read_at(at, 1)
-    if is_address(&c, from) { tell_both(&c, .stored, from, to, further(step)) } else { use(&c, &n, to) }
+    if is_address(&c, from) { tell_both(&c, .stored, from, to, further(&c, step)) } else { use(&c, &n, to) }
   } else if op.within(.exchange, .exchange_if) {
     use(&c, &n, code.read_at(at, 0))
   } else if op == .leave {
@@ -588,13 +597,16 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     )
     hold_all(&c, code.read_at(at, 0), true)
   } else if op == .loop {
-    tell(&c, .turns, 0, 0, 0)
+    let head = c.flows.count
+    tell(&c, .turns, 0, 0, clamp(step.number, 1, greatest(u32)))
     let slots = stack(Lists.List(Edited.Slot))
     code.slots(at, &slots)
     for one in slots.used() {
       tell_both(&c, .joins, one.start, one.param, 0)
       tell_both(&c, .moved, one.start, one.give, 0)
     }
+    // The body itself can start with joins, even those that end this turn.
+    if let row = &c.flows.used()[head] { row.to = sat(c.flows.count - sat(head + 1)) }
   } else if op == .yield or op == .next {
     let region = code.place(at).region
     let how = how_left(&c, region)
@@ -609,10 +621,9 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     } else {
       let slots = stack(Lists.List(Edited.Slot))
       code.slots(owner, &slots)
-      for one in slots.used() {
-        tell_both(&c, .joins, one.next, one.param, how)
-        tell_both(&c, .joins, one.next, one.give, how)
-      }
+      // All read the parameters of this turn before any parameter takes its value for the next.
+      for one in slots.used() { tell_both(&c, .joins, one.next, one.give, how) }
+      for one in slots.used() { tell_both(&c, .joins, one.give, one.param, how) }
       tell(&c, .again, 0, 0, how)
     }
   } else if op == .call {
@@ -640,7 +651,7 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     tell(&c, .met, 0, 0, 0)
   } else if op == .offset or op == .index {
     let goes: Checking.Goes = if op == .index then .each else .same
-    let by = if op == .offset and step.operands.count != 1 then nowhere else further(step)
+    let by = if op == .offset and step.operands.count != 1 then nowhere else further(&c, step)
     for from in code.reads(at) { tell_both(&c, goes, from, code.result(at), by) }
   } else {
     // An address that is made of none leads anywhere, but for `null`.
@@ -877,7 +888,7 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
       tell(&c, .gets, far, results[k], if is_whole then 0 else leaf)
     }
     tell(&c, .called, first, c.calls_to.count, body)
-    c.kept.push(&c.calls_to, ties)
+    c.kept.push(&c.calls_to, Checking.Call(of = by, ties = ties))
   }
 }
 
@@ -1191,7 +1202,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
     if is_more { to.moved = step }
     to.asks = Spans.since(at = c.asks_from, end = c.asks.count)
     to.is_good = went.is_good and not leaks
-    to.lets_go = went.lets_go
+    to.gap = went.gap
   }
   return is_more
 }
@@ -1223,7 +1234,8 @@ struct Found { grows: bool = false leaks: bool = false }
 
 // Follows the call that [one] notes.
 positional fn called(c: &Checking.Checking, l: &Lead, one: Checking.Flow, tell: bool) -> Found {
-  let ties = c.calls_to.get(one.to) else { return Found() }
+  let call = c.calls_to.get(one.to) else { return Found() }
+  let ties = call.ties
   var is_bare = true
   var held: u32 = 0
   if let to = &c.functions.used()[one.by] {

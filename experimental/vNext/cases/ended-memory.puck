@@ -122,3 +122,16 @@ example {
   arena.over(stack([u8; 256]))
   filled(arena = &arena, count = 8) == 28 and filled(arena = &arena, count = 3) == none
 }
+
+// Only a second turn could hand the view in b to a.
+fn once(arena: &Arenas.Arena) -> u8 {
+  var b: [u8] = ""
+  var a: [u8] = ""
+  let i = room([u8; 1], &arena.source) else { return 0 }
+  for _ in 0..1 {
+    a = b
+    b = i
+  }
+  arena.reset(0)
+  return a[0] else 0
+}
