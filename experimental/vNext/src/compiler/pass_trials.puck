@@ -604,6 +604,23 @@ example {
   made[12] == made[13] and made[14] != made[0]
 }
 
+// What is worked out in one place after the other lies from the start on in the register that the last of it is returned
+// in. This is `63 - lzcnt(x)`: `lzcnt rax, rdi`, `xor rax, 63` and `ret`.
+const highest_bit: [u8] = [0xF3, 0x48, 0x0F, 0xBD, 0xC7, 0x48, 0x83, 0xF0, 0x3F, 0xC3]
+
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @top(%x: u64) -> (u64) effect pure {\n  %all = const u64 63\n  %n = lzcnt %x\n  %y = sub %all, %n\n  return %y\n}\n"
+  prepared(&of, &m, text, OperatorRules.table, &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = highest_bit) != none
+}
+
 // A rule is found however deep its left side goes.
 example {
   let kept = stack(Arenas.Arena)
