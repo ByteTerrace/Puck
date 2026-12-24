@@ -250,7 +250,8 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
   } else if op == .multiply_wide {
     if (Facts.constant(&c, first) else 1) == 0 or (Facts.constant(&c, second) else 1) == 0 { become_number(&c, at, 0) }
   }
-  fold(&c, at)
+  let made = fold(&c, at)
+  if made != nowhere { return made }
   let instead = rewritten(&c, &w, at, &found)
   if instead != nowhere { return if instead == at then after else instead }
   if op.is_comparison() and Facts.is_word(c.type(first)) and c.step(at).op == op {
@@ -284,17 +285,32 @@ positional fn become_number(c: &Edited.Code, at: u32, number: u128) {
   c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(number, Pir.lane(of = c.type(c.result(at))))), c.no_values())
 }
 
-// Works out the step [at] if it has one result, of one lane, and all that it reads are such numbers.
-positional fn fold(c: &Edited.Code, at: u32) {
-  let op = c.step(at).op
-  if op == .constant or not Edited.is_expression(op) or c.give_count(at) != 1 or c.type(c.result(at)).lanes != 1 {
-    return
-  }
-  if length(c.reads(at)) == 0 or any(for v in c.reads(at) { Facts.constant(&c, v) == none }) { return }
+// Works out the step [at] if each of its results has one lane and all that it reads are numbers of one lane, however
+// many bits these have. A step with one result becomes that constant. A sum of words gives its carry too: then a
+// constant for each stands in its place, and the first of them is returned, with which the pass goes on. For any other
+// step it is [Pir.nowhere].
+positional fn fold(c: &Edited.Code, at: u32) -> u32 {
+  let step = c.step(at)
+  if step.op == .constant or not Edited.is_expression(step.op) or step.results.count == 0 { return nowhere }
+  if any(for v in c.gives(at) { c.type(v).lanes != 1 }) { return nowhere }
+  if length(c.reads(at)) == 0 or any(for v in c.reads(at) { Facts.number_of(&c, v) == none }) { return nowhere }
   c.begin()
   c.work_out(at)
-  let known = c.known(c.result(at))
-  if length(known) == 1 { become_number(&c, at, known[0]) }
+  if any(for v in c.gives(at) { c.known_at(v).count != 1 }) { return nowhere }
+  if step.results.count == 1 {
+    let known = c.known(c.result(at))
+    if length(known) == 1 { become_number(&c, at, known[0]) }
+    return nowhere
+  }
+  var first = nowhere
+  for k in 0..step.results.count {
+    let value = c.give_at(at, k)
+    let row = Pir.Step(op = .constant, extra = c.known_at(value), mark = step.mark)
+    let made = c.add(row, c.no_values(), [value], at)
+    if first == nowhere { first = made }
+  }
+  c.remove(at)
+  return first
 }
 
 // A new value of [type] that no other name is like.
