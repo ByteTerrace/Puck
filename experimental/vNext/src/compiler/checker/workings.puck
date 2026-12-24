@@ -437,8 +437,9 @@ export positional fn open(c: &Checking.Checking, w: &Work, job: &Job) -> bool {
     let nth = i256(one.first) + left % count
     left /= count
     let last = if job.is_apart then nth else i256(one.first) + (count - 1)
-    let limits = Bounds.Range(low = if job.is_apart then nth else one.first, high = last)
-    let own = Types.Type(form = .plain, kind = .u32, lanes = 1, low = c.limit(limits.low), high = c.limit(limits.high))
+    let first = if job.is_apart then nth else one.first
+    let limits = Bounds.between(first, last)
+    let own = Types.Type(form = .plain, kind = .u32, lanes = 1, low = c.limit(first), high = c.limit(last))
     let type = Checking.Said(type = c.entered(own), kind = .u32, limits = limits)
     c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one.node, 1)), type = type))
     wrap(params.count += 1)

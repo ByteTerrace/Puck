@@ -5,6 +5,7 @@ module Rules
 
 import Arenas
 import Bounds
+import Edges
 import Grammar
 import Growable
 import Integers
@@ -651,7 +652,8 @@ fn worked(op: Pir.Op, a: i128, b: i128) -> i128? {
   } else if op == .absolute {
     value = abs(i256(a))
   } else {
-    value = Bounds.number(op, a, b) else { return none }
+    let made = Bounds.number(op, Edges.of(a), Edges.of(b)) else { return none }
+    value = made.held() else { return none }
   }
   return value else none
 }

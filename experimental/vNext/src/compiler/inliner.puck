@@ -13,6 +13,7 @@
 module Inliner
 import Arenas
 import Bounds
+import Edges
 import Edited
 import Evaluator
 import Facts
@@ -203,12 +204,16 @@ positional fn open_one(c: &Edited.Code, all: &[Own], symbol: u32, open: &Lists.L
   if called.met == .new and called.row != 0 and (all_of_them or not called.apart) { c.rows.push(&open, symbol) }
 }
 
+// Whether [end] is a number of 64 bits.
+positional fn is_word(end: Edges.End) -> bool { return end == Edges.of(wrap(i64(end.at))) }
+
 // Puts [range] behind [to], a small one in five words. [next_range] reads it.
 positional fn put_range(c: &Edited.Code, to: &Lists.List(u32), range: Bounds.Range) {
-  let is_small = i256(wrap(i64(range.low))) == range.low and i256(wrap(i64(range.high))) == range.high
-  c.rows.push(&to, bit(range.nonzero) | (bit(is_small) << 1) | (bit(range.ends) << 2))
-  for number in stack([range.low, range.high]) {
-    for k in 0..(if is_small then 2 else 8) { c.rows.push(&to, wrap(u32(number >> (32 * k)))) }
+  let is_small = is_word(range.low) and is_word(range.high)
+  c.rows.push(&to, bit(range.nonzero) | (bit(is_small) << 1))
+  for end in stack([range.low, range.high]) {
+    for k in 0..(if is_small then 2 else 8) { c.rows.push(&to, wrap(u32(end.at >> (32 * k)))) }
+    if not is_small { c.rows.push(&to, wrap(u32(end.laps))) }
   }
 }
 
@@ -225,28 +230,29 @@ positional fn next_range(r: &Reader) -> Bounds.Range {
   let bits = next(&r)
   let low = next_end(&r, bits & 2 != 0)
   let high = next_end(&r, bits & 2 != 0)
-  return Bounds.Range(low = low, high = high, nonzero = bits & 1 != 0, ends = bits & 4 != 0)
+  return Bounds.Range(low = low, high = high, nonzero = bits & 1 != 0)
 }
 
-positional fn next_end(r: &Reader, is_small: bool) -> i256 {
+positional fn next_end(r: &Reader, is_small: bool) -> Edges.End {
   if is_small {
     let low = next(&r)
-    return wrap(i64(low | (u64(next(&r)) << 32)))
+    return Edges.of(wrap(i64(low | (u64(next(&r)) << 32))))
   }
   var number: u256 = 0
   for k in 0..8 { number = number | (u256(next(&r)) << (32 * k)) }
-  return wrap(number)
+  let laps: i32 = wrap(next(&r))
+  return Edges.End(at = wrap(number), laps = clamp(laps))
 }
 
-property(low: i256, high: i256, near: i64, nonzero: bool, ends: bool) {
+property(low: i256, high: u256, near: i64, nonzero: bool) {
   let c = stack(Edited.Code)
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
   c.rows.open(&arena.source)
   let words = stack(Lists.List(u32))
   // A member that [Bounds.Range] gets has to stand here too.
-  let one = Bounds.Range(low = low, high = high, nonzero = nonzero, ends = ends)
-  let two = Bounds.Range(low = near, high = near, nonzero = not nonzero, ends = not ends)
+  let one = Bounds.Range(low = Edges.of(low), high = Edges.positive(high), nonzero = nonzero)
+  let two = Bounds.Range(low = Edges.of(near), high = Edges.of(near), nonzero = not nonzero)
   put_range(&c, &words, one)
   put_range(&c, &words, two)
   let r = stack(Reader(words = words.used()))
@@ -392,7 +398,7 @@ positional fn tell_one(
       // The length of a view stays the parameter that the view names.
       if range.is_empty() or (full.within(range) and not range.nonzero) { continue }
       if any(for p in body.params { p.holds != 0 and p.times == k }) { continue }
-      let numbers = stack([Evaluator.bits(type.kind, range.low), Evaluator.bits(type.kind, range.high)])
+      let numbers = stack([Evaluator.bits(type.kind, range.low.near()), Evaluator.bits(type.kind, range.high.near())])
       let proof = Pir.Step(
         op = .prove,
         traits = if range.nonzero then .nonzero else .none,

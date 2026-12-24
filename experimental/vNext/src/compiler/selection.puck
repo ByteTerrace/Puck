@@ -354,14 +354,14 @@ positional fn is_packed(type: Pir.Type) -> bool {
 // Between which numbers the lanes of [type] lie.
 positional fn range_of_type(type: Pir.Type) -> Bounds.Range {
   let kind = type.kind
-  if kind == .bool { return Bounds.Range(high = 1) }
-  if kind == .ptr { return Bounds.Range(high = word_most) }
-  if kind == .snorm16 { return Bounds.Range(low = -32768, high = 32767) }
+  if kind == .bool { return Bounds.between(0, 1) }
+  if kind == .ptr { return Bounds.between(0, word_most) }
+  if kind == .snorm16 { return Bounds.between(-32768, 32767) }
   if kind.is_fixed() {
     let half = 1i256 << (8 * clamp(kind.bytes(), 1, 8) - 1)
-    return Bounds.Range(low = if kind == .unit64 then -half else 1 - half, high = half - 1)
+    return Bounds.between(if kind == .unit64 then -half else 1 - half, half - 1)
   }
-  return Bounds.whole(Pir.single(kind = kind)) else Bounds.Range(low = least(i256), high = greatest(i256))
+  return Bounds.whole(Pir.single(kind = kind)) else Bounds.any
 }
 
 // The number that [value] is, if it is a constant of one lane without a floating point.
@@ -383,7 +383,7 @@ positional fn range_of(s: &Work, value: u32) -> Bounds.Range {
   let step = s.maker(value)
   let type = s.type_of(value)
   if step.op == .constant and not type.kind.is_float() {
-    var found = Bounds.Range(low = 1)
+    var found = Bounds.nothing
     for k in 0..step.extra.count {
       let bits = step.extra.get(s.b.numbers, k) else { break }
       found = found.join(Bounds.exactly(Evaluator.number(type.kind, bits)))
@@ -411,11 +411,8 @@ positional fn bound_of(s: &Work, value: u32, left: u32 in 0..=8) -> Bounds.Range
   if op == .prove {
     let low = step.extra.get(s.b.numbers, 0) else { return all }
     let high = step.extra.get(s.b.numbers, 1) else { return all }
-    let said = Bounds.Range(
-      low = Evaluator.number(type.kind, low),
-      high = Evaluator.number(type.kind, high),
-      nonzero = step.traits & .nonzero == .nonzero,
-    )
+    var said = Bounds.between(Evaluator.number(type.kind, low), Evaluator.number(type.kind, high))
+    said.nonzero = step.traits & .nonzero == .nonzero
     return s.bound_of(a, less).meet(said)
   }
   if op == .multiply_wide { return exact(Bounds.result(.multiply, s.bound_of(a, less), s.bound_of(b, less)), all) }
@@ -431,15 +428,15 @@ positional fn bound_of(s: &Work, value: u32, left: u32 in 0..=8) -> Bounds.Range
     return Bounds.result(.least, raised, s.bound_of(c, less))
   }
   if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
-    return Bounds.Range(high = 8 * s.kind_of(a).bytes())
+    return Bounds.between(0, 8 * s.kind_of(a).bytes())
   }
-  if op == .root and s.kind_of(a) == .u128 { return Bounds.Range(high = signed_most) }
+  if op == .root and s.kind_of(a) == .u128 { return Bounds.between(0, signed_most) }
   if op == .absolute and not type.kind.is_float() {
     let r = s.bound_of(a, less)
-    return if r.low >= 0 then r else Bounds.Range(high = size_of(r)).meet(all)
+    return if r.low.near() >= 0 then r else Bounds.between(0, size_of(r)).meet(all)
   }
   if op == .vector {
-    var found = Bounds.Range(low = 1)
+    var found = Bounds.nothing
     for v in s.reads(step) { found = found.join(s.bound_of(v, less)) }
     return found
   }
@@ -463,13 +460,13 @@ positional fn bound_of(s: &Work, value: u32, left: u32 in 0..=8) -> Bounds.Range
 positional fn limits(s: &Work, value: u32) -> Bounds.Range { return s.bound_of(value, 8) }
 
 // The greatest distance from zero in [r].
-positional fn size_of(r: Bounds.Range) -> i256 { return max(sat(abs(r.low)), sat(abs(r.high))) }
+positional fn size_of(r: Bounds.Range) -> i256 { return r.low.size().greater(r.high.size()).near() }
 
 positional fn is_signed_word(r: Bounds.Range) -> bool {
-  return r.within(Bounds.Range(low = -signed_most - 1, high = signed_most))
+  return r.within(Bounds.between(-signed_most - 1, signed_most))
 }
 
-positional fn is_unsigned_word(r: Bounds.Range) -> bool { return r.within(Bounds.Range(high = word_most)) }
+positional fn is_unsigned_word(r: Bounds.Range) -> bool { return r.within(Bounds.between(0, word_most)) }
 
 // How many operands stand for [value], and the one for lane `k`, or for all lanes where there is one.
 positional fn count_of(s: &Work, value: u32) -> u32 { return s.note(value).lanes.count }
@@ -902,7 +899,7 @@ positional fn low_half(s: &Work, value: u32) -> u32 {
     let step = s.maker(now)
     if step.op == .constant {
       let is = s.range_of(now)
-      return if is.low >= 0 and is.high <= greatest(u32) then now else found
+      return if is.low.near() >= 0 and is.high.near() <= greatest(u32) then now else found
     }
     if not s.narrows(now) { return found }
     let by = s.constant(s.read_at(step, 1)) else { return found }
@@ -1218,8 +1215,8 @@ positional fn held_pair(s: &Work, from: Kinds.Kind, to: Kinds.Kind, x: Pair, of:
     return made
   }
   var now = x
-  if of.low < ends.low { now = s.arithmetic(.greatest, .proved, from, now, pair_of_number(ends.low)) }
-  if of.high > ends.high { now = s.arithmetic(.least, .proved, from, now, pair_of_number(ends.high)) }
+  if of.low.is_below(ends.low) { now = s.arithmetic(.greatest, .proved, from, now, pair_of_number(ends.low.near())) }
+  if ends.high.is_below(of.high) { now = s.arithmetic(.least, .proved, from, now, pair_of_number(ends.high.near())) }
   return now.low
 }
 
@@ -1318,8 +1315,8 @@ positional fn quotient(
   by: Bounds.Range,
 ) -> Quotient {
   // Of two numbers that are never negative the division without signs is the same, and shorter.
-  let kind = if of.low >= 0 and by.low > 0 then without_sign(own) else own
-  let y = if not is_number(divisor) and by.low == by.high then signed_number(by.low) else divisor
+  let kind = if of.low.near() >= 0 and by.low.near() > 0 then without_sign(own) else own
+  let y = if not is_number(divisor) and by.low.near() == by.high.near() then signed_number(by.low.near()) else divisor
   // A constant zero is only divided by where nothing goes, and the processor stops there.
   if is_number(y) and y.number != 0 {
     let q = s.new(kind)
@@ -1329,7 +1326,7 @@ positional fn quotient(
   }
   let q = s.new(kind)
   let rest = s.new(kind)
-  if x == number(1) and by.low > 0 {
+  if x == number(1) and by.low.near() > 0 {
     // 1 / y is 1 for a y of 1 and leaves 1 for all others.
     s.add(Operations.Operation(code = .compare, kind = kind, op = .equal), [q], [y, x])
     s.add(Operations.Operation(code = .compare, kind = kind, op = .unequal), [rest], [y, x])
@@ -1351,35 +1348,35 @@ positional fn wide_quotient(
   if signed
       and is_signed_word(of)
       and is_signed_word(by)
-      and (of.low > -signed_most - 1 or by.low > -1 or by.high < -1) {
+      and (of.low.near() > -signed_most - 1 or by.low.near() > -1 or by.high.near() < -1) {
     let one = s.quotient(.i64, x.low, y.low, of, by)
     let q = one.quotient.low
     let r = one.rest.low
-    let positive = Bounds.result(.divide, of, by).low >= 0
+    let positive = Bounds.result(.divide, of, by).low.near() >= 0
     return Quotient(
       quotient = if positive then Pair(low = q) else s.extended(q),
-      rest = if of.low >= 0 then Pair(low = r) else s.extended(r),
+      rest = if of.low.near() >= 0 then Pair(low = r) else s.extended(r),
     )
   }
   let most = size_of(of)
   let size = s.size_pair(x, of)
-  let turned = if of.low >= 0 then no_operand else s.sign(x.high)
-  if by.low == by.high and by.low != 0 {
-    let c = sat(abs(by.low))
+  let turned = if of.low.near() >= 0 then no_operand else s.sign(x.high)
+  if by.low.near() == by.high.near() and by.low.near() != 0 {
+    let c = sat(abs(by.low.near()))
     let plain = s.by_constant(size, most, c)
-    let sign = if by.low < 0 then s.word(.bits_xor, .u64, number(greatest(u64)), turned) else turned
+    let sign = if by.low.near() < 0 then s.word(.bits_xor, .u64, number(greatest(u64)), turned) else turned
     let q = s.turned(plain, sign, most / max(c, 1), false)
     if c <= (if signed then signed_most else word_most) {
       // What is left fits a word, so that the low words are enough.
-      let low = s.word(.subtract, .u64, x.low, s.word(.multiply, .u64, q.low, signed_number(by.low)))
-      return Quotient(quotient = q, rest = if of.low >= 0 then Pair(low = low) else s.extended(low))
+      let low = s.word(.subtract, .u64, x.low, s.word(.multiply, .u64, q.low, signed_number(by.low.near())))
+      return Quotient(quotient = q, rest = if of.low.near() >= 0 then Pair(low = low) else s.extended(low))
     }
-    let whole = s.arithmetic(.multiply, .wrap, kind, q, pair_of_number(by.low))
+    let whole = s.arithmetic(.multiply, .wrap, kind, q, pair_of_number(by.low.near()))
     return Quotient(quotient = q, rest = s.arithmetic(.subtract, .wrap, kind, x, whole))
   }
   let d = s.size_pair(y, by)
-  let other = if by.low >= 0 then no_operand else s.sign(y.high)
-  let least = if by.low > 0 then by.low else if by.high < 0 then sat(0 - by.high) else 1
+  let other = if by.low.near() >= 0 then no_operand else s.sign(y.high)
+  let least = if by.low.near() > 0 then by.low.near() else if by.high.near() < 0 then sat(0 - by.high.near()) else 1
   var q = Pair()
   var r = Pair()
   if size_of(by) > word_most {
@@ -1387,7 +1384,7 @@ positional fn wide_quotient(
     q = Pair(low = register(first), high = register(wrap(first + 1)))
     r = Pair(low = register(wrap(first + 2)), high = register(wrap(first + 3)))
   } else if most <= word_most {
-    let one = s.quotient(.u64, size.low, d.low, Bounds.Range(high = word_most), Bounds.Range(high = word_most))
+    let one = s.quotient(.u64, size.low, d.low, Bounds.between(0, word_most), Bounds.between(0, word_most))
     q = one.quotient
     r = one.rest
   } else {
@@ -1412,7 +1409,7 @@ positional fn wide_quotient(
 
 // [x] without its sign.
 positional fn size_pair(s: &Work, x: Pair, of: Bounds.Range) -> Pair {
-  if of.low >= 0 { return if of.high <= word_most then Pair(low = x.low) else x }
+  if of.low.near() >= 0 { return if of.high.near() <= word_most then Pair(low = x.low) else x }
   return s.turned(x, s.sign(x.high), size_of(of), true)
 }
 
@@ -1940,7 +1937,7 @@ positional fn convert_lanes(s: &Work, step: Pir.Step, packed: bool) {
     let one = x[k] else no_operand
     if is_wide(from) or is_wide(to) {
       let given = if is_wide(from) then s.pair(a, k) else Pair(low = one)
-      let made = s.convert_pair(step.op, from, to, given, Bounds.Range(low = least(i256), high = greatest(i256)))
+      let made = s.convert_pair(step.op, from, to, given, Bounds.any)
       s.room.push(&lanes, made.low)
       if is_wide(to) { s.room.push(&lanes, made.high) }
     } else if same {
@@ -1958,7 +1955,7 @@ positional fn convert_lanes(s: &Work, step: Pir.Step, packed: bool) {
 positional fn plain_kind(s: &Work, a: u32, b: u32) -> Kinds.Kind {
   let kind = s.kind_of(a)
   if is_wide(kind) or kind == .float32 or not has_sign(kind) { return kind }
-  if s.limits(a).low < 0 or s.limits(b).low < 0 { return kind }
+  if s.limits(a).low.near() < 0 or s.limits(b).low.near() < 0 { return kind }
   let bytes = kind.bytes()
   return if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
 }
@@ -2135,7 +2132,7 @@ positional fn root_comparison(s: &Work, step: Pir.Step) -> bool {
   let test = s.new(.bool)
   let row = Operations.Operation(code = .compare, kind = .u128, op = if below then .at_most else .greater)
   s.add(row, [test], [of.low, of.high, edge.low, edge.high])
-  if s.range_of(radius).low > 0 {
+  if s.range_of(radius).low.near() > 0 {
     s.set(result(step), [test])
     return true
   }
@@ -2374,7 +2371,7 @@ positional fn fits(s: &Work, step: Pir.Step) -> Operations.Fits {
   let b = s.read_at(step, 1)
   if not kind.is_fixed() { return .nothing }
   if op == .divide {
-    if s.limits(b).low < 0 { return .nothing }
+    if s.limits(b).low.near() < 0 { return .nothing }
     // The proof is beside `Choices.fixed`.
     let most = sat(size_of(s.limits(a)) * (1i256 << Kinds.fraction(of = kind)))
     return if kind == .fixed64 and most <= signed_most then .short else .positive
@@ -2382,15 +2379,16 @@ positional fn fits(s: &Work, step: Pir.Step) -> Operations.Fits {
   if op != .add and op != .subtract and op != .multiply { return .nothing }
   let raw = Bounds.result(op, s.range_of(a), s.range_of(b))
   let ends = range_of_type(Pir.single(kind = kind))
-  if op != .multiply { return if raw.low >= ends.low and raw.high <= ends.high then .result else .nothing }
+  if op != .multiply { return if raw.within(ends) then .result else .nothing }
   // The greatest number is odd, so exactly half a step past it already rounds out of range.
   let bits = Kinds.fraction(of = if s.kind_of(a) != s.kind_of(b) then .unit64 else kind)
   let scale = 1i256 << bits
-  let fits = kind == .fixed64 and bits == 16 and raw.low >= -signed_most - 1 and raw.high <= signed_most - scale / 2
-  if fits { return .product }
-  let high = sat(sat(ends.high * scale) + sat(scale / 2 - 1))
-  let low = sat(sat(ends.low * scale) - sat(scale / 2 - (if ends.low % 2 == 0 then 0 else 1)))
-  return if raw.low >= low and raw.high <= high then .result else .nothing
+  let is_word = raw.within(Bounds.between(-signed_most - 1, signed_most - scale / 2))
+  if kind == .fixed64 and bits == 16 and is_word { return .product }
+  let least = ends.low.near()
+  let high = sat(sat(ends.high.near() * scale) + sat(scale / 2 - 1))
+  let low = sat(sat(least * scale) - sat(scale / 2 - (if least % 2 == 0 then 0 else 1)))
+  return if raw.within(Bounds.between(low, high)) then .result else .nothing
 }
 
 positional fn small_root(n: i256) -> i256 {
@@ -2495,12 +2493,12 @@ positional fn select_unary(s: &Work, step: Pir.Step) {
     return
   }
   if op == .whole_root and from == Pir.single(kind = .u64) {
-    let high = s.limits(a).high
+    let high = s.limits(a).high.near()
     if high >= 0 and high <= greatest(u32) {
       // Roots of less than 64 bits are done in 64 too. What is known of them saves a correction and an extension.
       if let note = &s.notes[value] {
         note.ranged = true
-        note.range = Bounds.Range(high = small_root(high))
+        note.range = Bounds.between(0, small_root(high))
       }
       s.define(value)
       let row = Operations.Operation(
@@ -2516,7 +2514,7 @@ positional fn select_unary(s: &Work, step: Pir.Step) {
   if op == .root and from.kind == .u128 {
     s.define(value)
     let row = Operations.Operation(code = .unary, kind = .i64, from = .u128, op = op)
-    if s.range_of(a).high <= signed_most {
+    if s.range_of(a).high.near() <= signed_most {
       s.add(row, [s.one(value)], [s.one(a)])
       return
     }
@@ -2674,8 +2672,7 @@ positional fn select_conversion(s: &Work, step: Pir.Step) {
     return
   }
   if is_wide(from) or is_wide(to) {
-    let known = if is_wide(from) and not is_wide(to) then s.limits(a)
-        else Bounds.Range(low = least(i256), high = greatest(i256))
+    let known = if is_wide(from) and not is_wide(to) then s.limits(a) else Bounds.any
     let lanes = stack(Lists.List(Operations.Operand))
     for k in 0..type.lanes {
       let given = if is_wide(from) then s.pair(a, k) else Pair(low = s.lane(a, k))
@@ -2688,7 +2685,7 @@ positional fn select_conversion(s: &Work, step: Pir.Step) {
   }
   // Every whole number is held in 64 bits, so that one which only gets wider is there already.
   let whole = from.is_integer() and to.is_integer()
-  let same = if op == .raw then from != .float32 and (to != .fixed64 or s.limits(a).low > -signed_most - 1)
+  let same = if op == .raw then from != .float32 and (to != .fixed64 or s.limits(a).low.near() > -signed_most - 1)
       else if op == .convert
       then whole
           or (from == .fixed32 and to == .fixed64)
@@ -2701,8 +2698,8 @@ positional fn select_conversion(s: &Work, step: Pir.Step) {
   }
   s.define(value)
   let half = 1i256 << (Kinds.fraction(of = from) - 1)
-  let exact = (from == .fixed64 and to == .unit64 and s.range_of(a).within(Bounds.Range(low = -131072, high = 131071)))
-      or (op == .round and from.is_fixed() and s.limits(a).high <= signed_most - half)
+  let exact = (from == .fixed64 and to == .unit64 and s.range_of(a).within(Bounds.between(-131072, 131071)))
+      or (op == .round and from.is_fixed() and s.limits(a).high.near() <= signed_most - half)
   let row = Operations.Operation(
     code = .convert,
     kind = to,
@@ -2881,7 +2878,7 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
     let high = step.extra.get(s.b.numbers, 1) else 0
     if let own = &s.notes[value] {
       own.ranged = true
-      own.range = Bounds.Range(low = Evaluator.number(type.kind, low), high = Evaluator.number(type.kind, high))
+      own.range = Bounds.between(Evaluator.number(type.kind, low), Evaluator.number(type.kind, high))
     }
     s.set_span(value, s.note(a).lanes)
     return

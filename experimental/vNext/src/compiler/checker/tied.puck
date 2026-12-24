@@ -102,10 +102,10 @@ positional fn first(c: &Checking.Checking, parts: [Types.Part], name: Checking.C
   if name.lane != 0 {
     if part.start == 0 { return 0 }
     let kind = c.row(part.type).is.kind
-    return Records.number_at(&c, kind, c.text(part.start), name.lane - 1, nowhere).range.low
+    return Records.number_at(&c, kind, c.text(part.start), name.lane - 1, nowhere).range.low.near()
   }
   return Records.first_number(&c, part.type, part.start, name.leaf)
-      else Records.leaf(&c, Records.started(&c, part.type, part.start), name.leaf).range.low
+      else Records.leaf(&c, Records.started(&c, part.type, part.start), name.leaf).range.low.near()
 }
 
 /// Whether a claim of the struct [type] names its member [name].

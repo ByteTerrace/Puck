@@ -479,7 +479,7 @@ positional fn counting(c: &Checking.Checking, own: Checking.Script, one: Checkin
   let first = rough(&c, own, one.node, ends.a)
   let last = rough(&c, own, one.node, ends.b)
   let said = c.first(one.node)
-  let is_low = (first.is_known and first.range.low < 0) or (last.is_known and last.range.low < 0)
+  let is_low = (first.is_known and first.range.low.near() < 0) or (last.is_known and last.range.low.near() < 0)
   let type = if Expressions.is_type(c.kind(said)) then Expressions.said(&c, said).type
       else if first.type != 0 then first.type
       else if last.type != 0 then last.type
@@ -490,15 +490,16 @@ positional fn counting(c: &Checking.Checking, own: Checking.Script, one: Checkin
   let from = if first.is_known then first.range else full
   let to = if last.is_known then last.range else full
   let is_reached = c.tree.tokens.text(c.tree.node(ends.a).end) == "..="
-  let range = if one.sort == .end then to else Bounds.between(from.low, sat(to.high - (if is_reached then 0 else 1)))
-  let fits = Bounds.between(max(range.low, full.low), min(range.high, full.high))
-  if fits.low > fits.high or fits == full { return c.plain(is.kind) }
+  let past: i256 = if one.sort == .end or is_reached then 0 else -1
+  let low = if one.sort == .end then to.low else from.low
+  let fits = Bounds.Range(low = low.greater(full.low), high = to.high.more(past).lesser(full.high))
+  if fits.is_empty() or fits == full { return c.plain(is.kind) }
   return c.entered(Types.Type(
     form = .plain,
     kind = is.kind,
     lanes = 1,
-    low = c.limit(fits.low),
-    high = c.limit(fits.high),
+    low = c.limit(fits.low.at),
+    high = c.limit(fits.high.at),
   ))
 }
 

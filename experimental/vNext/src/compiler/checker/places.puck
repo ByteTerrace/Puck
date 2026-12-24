@@ -13,6 +13,7 @@
 module Places
 import Bounds
 import Checking
+import Edges
 import Kinds
 import Lanes
 import Learned
@@ -80,13 +81,14 @@ export positional fn view(
 
 /// Whether [a] and [more] is at most [b].
 export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found) -> bool {
-  if sat(c.proved(a).high + more) <= c.proved(b).low { return true }
+  if c.proved(a).high.more(more).is_within(c.proved(b).low) { return true }
   if b.gives != .value {
-    return a.gives == .value and Sums.is_at_most(&c.learned, &c.draft, a.value, sat(c.proved(b).low - more))
+    return a.gives == .value
+        and Sums.is_at_most(&c.learned, &c.draft, a.value, c.proved(b).low.minus(Edges.of(more)).near())
   }
   if a.gives == .number {
     let (of, plus) = Learned.term(&c.draft, b.value)
-    let least = sat(a.range.low + more)
+    let least = a.range.low.more(more).near()
     return if of == nowhere then least <= plus else Sums.is_reached(&c.learned, &c.draft, least, b.value)
   }
   if a.gives != .value { return false }
@@ -237,12 +239,12 @@ export positional fn step(
 ) -> Checking.Found {
   let size = Records.stride(&c, of)
   let is_open = Opens.is_open(&c, of)
-  if is_open and nth.gives == .number and nth.range.low > 0 and nth.range.low <= greatest(u16) {
-    let number: u32 = clamp(nth.range.low, 0, greatest(u16))
+  if is_open and nth.gives == .number and nth.range.low.near() > 0 and nth.range.low.near() <= greatest(u16) {
+    let number: u32 = clamp(nth.range.low.near(), 0, greatest(u16))
     return past_open(&c, at, Pir.Distance(shape = Opens.shape(&c, of), nth = number), sat(number * size), of)
   }
-  if nth.gives == .number and (not is_open or nth.range.low == 0) {
-    let far = sat(nth.range.low * size)
+  if nth.gives == .number and (not is_open or nth.range.low == Edges.End()) {
+    let far = sat(nth.range.low.near() * size)
     if far <= greatest(i32) / 2 { return past(&c, at, sat(u32(far)), of) }
   }
   let base = address(&c, at)

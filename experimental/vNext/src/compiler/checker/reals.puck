@@ -46,19 +46,19 @@ export positional fn number(
     }
     made = wrap(u32(bits))
     if made & infinity == infinity { TellTypes.too_large(&c, node, kind) }
-    if found.range.low < 0 { made = made ^ (1 << 31) }
+    if found.range.low.near() < 0 { made = made ^ (1 << 31) }
   } else if not found.range.within(Bounds.between(-(1 << 24), 1 << 24)) {
     // A longer one is only rounded where the source asks for that.
     if c.kind(node) != .Invoke { TellTypes.long_float(&c, node) }
     if not found.range.within(Bounds.between(-greatest(i128), greatest(i128))) { TellTypes.too_large(&c, node, kind) }
-    made = near(abs(clamp(found.range.low, -greatest(i128), greatest(i128))))
-    if found.range.low < 0 { made = made | (1 << 31) }
+    made = near(abs(clamp(found.range.low.near(), -greatest(i128), greatest(i128))))
+    if found.range.low.near() < 0 { made = made | (1 << 31) }
   } else {
-    let size = wrap(u32(abs(clamp(found.range.low, -(1 << 24), 1 << 24))))
+    let size = wrap(u32(abs(clamp(found.range.low.near(), -(1 << 24), 1 << 24))))
     let top = 31 - min(lzcnt(size), 31)
     // The digits behind the first one, below the power of two that this is.
     if size != 0 { made = (wrap(size << sat(23 - top)) & 0x7FFFFF) | ((top + 127) << 23) }
-    if found.range.low < 0 { made = made | (1 << 31) }
+    if found.range.low.near() < 0 { made = made | (1 << 31) }
   }
   return c.number(.float32, made, found.after)
 }
@@ -121,6 +121,6 @@ export positional fn converted(
   }
   // A known number is one of 32 bits, since a shader has no smaller ones.
   let is_small = a.gives == .number and a.kind.is_integer() and a.kind.bytes() < 4
-  let from = if is_small then c.number(if a.kind.is_signed() then .i32 else .u32, a.range.low, a.after) else a
+  let from = if is_small then c.number(if a.kind.is_signed() then .i32 else .u32, a.range.low.near(), a.after) else a
   return Operators.convert(&c, .convert, from, kind, Bounds.any)
 }

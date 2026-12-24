@@ -5,6 +5,7 @@ module Faces
 import Checking
 import Claims
 import Conforms
+import Edges
 import Fixed
 import Interfaces
 import Kinds
@@ -357,10 +358,10 @@ positional fn facts(c: &Checking.Checking, all: [Checking.Claim]) -> [Interfaces
     let terms: &[Interfaces.Term] = c.kept.zeros(count)
     for nth in 0..min(length(terms), Checking.most_claimed) {
       let name = Checking.claimed(one, u32(nth))
-      let times = digits(&c, name.times)
+      let times = digits(&c, Edges.of(name.times))
       terms[nth] = Interfaces.Term(of = place_of(name), leaf = name.leaf, times = times, lane = name.lane)
     }
-    made[k] = Interfaces.Fact(said = c.text(one.said), plus = digits(&c, one.plus), terms = terms)
+    made[k] = Interfaces.Fact(said = c.text(one.said), plus = digits(&c, Edges.of(one.plus)), terms = terms)
   }
   return made
 }
@@ -581,7 +582,7 @@ positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> 
   let text = c.text(one.found.digits)
   if not is_whole and not Fixed.is_quotient(text) { c.stop(.more_than_128_bits, one.node) }
   let over = Fixed.over_of(text)
-  let is_below = one.found.range.low < 0 and over != "0"
+  let is_below = one.found.range.low.near() < 0 and over != "0"
   let made = stack(Interfaces.Type)
   made.form = .exact
   made.home = if is_whole then digits(&c, one.found.range.low)
@@ -595,8 +596,8 @@ positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> 
   return put(&c, &f, made, at)
 }
 
-positional fn digits(c: &Checking.Checking, number: i256) -> [u8] {
-  return c.kept.joined([Texts.decimal(number, stack([u8; Texts.longest_number]))])
+positional fn digits(c: &Checking.Checking, number: Edges.End) -> [u8] {
+  return c.kept.joined([number.decimal(stack([u8; Edges.most_digits]))])
 }
 
 // ---- Types
@@ -639,9 +640,7 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.count = row.is.lanes
     if row.is.low != 0 {
       made.low = c.text(row.is.low)[0..row.is.kind.bytes()] else ""
-      // `u256` goes on where the numbers of a range end.
-      let goes_on = row.is.kind == .u256 and c.limit_of(row.is.high) == greatest(i256)
-      made.high = c.text(if goes_on then c.limit(-1) else row.is.high)[0..row.is.kind.bytes()] else ""
+      made.high = c.text(row.is.high)[0..row.is.kind.bytes()] else ""
     }
   } else if row.is.form == .record and row.is.given != 0 {
     var bare = row.is

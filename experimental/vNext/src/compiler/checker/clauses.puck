@@ -8,6 +8,7 @@ module Clauses
 import Bounds
 import Checking
 import Claims
+import Edges
 import Expressions
 import Fixed
 import Kinds
@@ -61,16 +62,17 @@ export positional fn script(c: &Checking.Checking, to: &Checking.Script, part: u
   to.claims = own.claims
   let given = c.params_of(to.takes)
   for one in Claims.of(&c, own.claims) {
-    var low = one.plus
+    var low = Edges.of(one.plus)
     var is_whole = true
     for nth in 0..Checking.most_claimed {
       let name = Checking.claimed(one, nth)
       if name.times == 0 { continue }
       let type = (given[name.of] else Checking.Param()).type
       is_whole = is_whole and name.leaf == 0 and name.lane == 0 and type.kind.is_integer()
-      low = sat(low + sat(name.times * (if name.times > 0 then type.limits.low else type.limits.high)))
+      let end = if name.times > 0 then type.limits.low else type.limits.high
+      low = low.plus(end.times(Edges.of(name.times)))
     }
-    if is_whole and low > 0 { TellTypes.clause(&c, to.node, false) }
+    if is_whole and low.near() > 0 { TellTypes.clause(&c, to.node, false) }
   }
 }
 
@@ -302,9 +304,8 @@ positional fn in_steps(c: &Checking.Checking, sum: &Sum) {
   for k in 0..sum.count {
     if sum.is_fixed[k] { continue }
     let range = sum.limits[k]
-    if (sum.kind != .fixed64 and not sum.turns)
-        or sat(range.low * one) < full.low
-        or sat(range.high * one) > full.high {
+    let fits = Bounds.result(.multiply, range, Bounds.exactly(one)).within(full)
+    if (sum.kind != .fixed64 and not sum.turns) or not fits {
       TellInvariants.no_fact(&c, sum.ask)
       return
     }
@@ -417,15 +418,11 @@ positional fn gather(
 
 // Between which numbers [sum] lies.
 positional fn reach(sum: &Sum) -> Bounds.Range {
-  var low = sum.plus
-  var high = sum.plus
+  var all = Bounds.exactly(sum.plus)
   for k in 0..sum.count {
-    let times = i256(sum.names[k].times)
-    let range = sum.limits[k]
-    low = sat(low + sat(times * (if times > 0 then range.low else range.high)))
-    high = sat(high + sat(times * (if times > 0 then range.high else range.low)))
+    all = Bounds.result(.add, all, Bounds.result(.multiply, sum.limits[k], Bounds.exactly(sum.names[k].times)))
   }
-  return Bounds.between(low, high)
+  return all
 }
 
 // Whether [node] has a name of what [own] is about in it.
@@ -457,7 +454,7 @@ positional fn number(c: &Checking.Checking, sum: &Sum, node: u32, kind: Kinds.Ki
   if not c.goes_on() { return 0 }
   let found = Expressions.expression(&c, node, Checking.Want())
   if not c.goes_on() { return 0 }
-  if found.upper != 0 {
+  let number = found.range.low.held() else {
     TellInvariants.far_fact(&c, sum.ask)
     return 0
   }
@@ -466,10 +463,10 @@ positional fn number(c: &Checking.Checking, sum: &Sum, node: u32, kind: Kinds.Ki
     if not is_whole {
       TellTypes.stop(&c, node, .T001, "Whole numbers are compared here, and `{}` is none\nplaceholder: 0")
     }
-    return found.range.low
+    return number
   }
-  if is_whole { return sat(found.range.low * Planning.scale(kind)) }
-  if found.gives == .number and found.kind == kind { return found.range.low }
+  if is_whole { return sat(number * Planning.scale(kind)) }
+  if found.gives == .number and found.kind == kind { return number }
   // One between two steps is no number of the type.
   var near = if found.gives == .fraction then Fixed.number(&c, found, kind, node) else found
   // Beside a name alone it is the nearest one, and in a sum it is refused.
@@ -481,7 +478,7 @@ positional fn number(c: &Checking.Checking, sum: &Sum, node: u32, kind: Kinds.Ki
   if near.gives != .number or near.kind != kind or near.is_formula or near.plan != 0 {
     TellInvariants.no_fact(&c, sum.ask)
   }
-  return near.range.low
+  return near.range.low.near()
 }
 
 // Adds the number that [node] names to [sum], which counts it [times], and returns whether it is a fixed-point one.

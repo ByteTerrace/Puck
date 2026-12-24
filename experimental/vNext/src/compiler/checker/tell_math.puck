@@ -25,7 +25,7 @@ positional fn needs(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bou
     TellRanges.quote(&c, at, "this value"),
     kind.name(),
   )
-  if not got.is_empty() and source != .none and not got.goes_on(source) {
+  if not got.is_empty() and source != .none {
     b.c = TellRanges.show(&c, source, got)
     b.more(0, 0, "\nnote: The inferred range is {c}.")
   }
@@ -72,8 +72,8 @@ export positional fn fit(
         and kind.is_signed()
         and c.kind(node) == .Binary
         and c.own(node) == "/"
-        and got.low >= full.low
-        and got.high == sat(0 - full.low) {
+        and full.low.is_within(got.low)
+        and got.high == full.low.turned() {
       overflow(&c, node, kind)
     } else {
       needs(&c, node, kind, got, a.kind)
@@ -97,7 +97,7 @@ export positional fn opposite(c: &Checking.Checking, node: u32, a: Checking.Foun
       at.end,
       "Cannot prove that the absolute value fits `{a}`\nnote: The least value {b} has no positive counterpart in this type.\nhelp: Exclude the least value or handle it separately.",
       a.kind.name(),
-      TellRanges.show(&c, a.kind, Bounds.exactly(Bounds.full(a.kind).low)),
+      TellRanges.show(&c, a.kind, Bounds.only(Bounds.full(a.kind).low)),
     )
     if a.gives == .value and c.draft.code.type(a.value).lanes > 1 {
       let arg = c.tree.span(c.first(c.first(c.part(node, 1))))
@@ -126,7 +126,7 @@ export positional fn divisor(
       .R002,
       at.start,
       at.end,
-      if got.is_one() and got.low == 0 then "Divisor is zero" else "Cannot prove that divisor {a} is nonzero",
+      if got == Bounds.Range() then "Divisor is zero" else "Cannot prove that divisor {a} is nonzero",
       TellRanges.quote(&c, at, "here"),
       TellRanges.show(&c, by.kind, got),
     )
@@ -155,7 +155,7 @@ positional fn overflow(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
     at.end,
     "Cannot rule out signed division overflow for `{a}`\nnote: Dividing {b} by `-1` overflows.\nhelp: Exclude that pair or handle it with `else`.\nplaceholder: 0",
     kind.name(),
-    TellRanges.show(&c, kind, Bounds.exactly(Bounds.full(kind).low)),
+    TellRanges.show(&c, kind, Bounds.only(Bounds.full(kind).low)),
   )
 }
 
@@ -177,7 +177,7 @@ export positional fn shift(
         and c.kind(left) == .Binary
         and c.own(left) == "*"
         and c.range(by).is_one()
-        and c.range(by).low == i256(bits)
+        and c.range(by).low.near() == bits
     b.number = bits
     b.tell(
       .R004,
@@ -217,7 +217,7 @@ export positional fn limits(
       .R006,
       at.start,
       at.end,
-      if from.low > to.high then "The lower bound of `clamp` exceeds the upper bound"
+      if to.high.is_below(from.low) then "The lower bound of `clamp` exceeds the upper bound"
           else "Cannot prove that the bounds of `clamp` are in order",
       TellRanges.show(&c, low.kind, from),
       TellRanges.show(&c, high.kind, to),

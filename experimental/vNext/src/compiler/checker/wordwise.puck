@@ -21,7 +21,7 @@ positional fn free(op: Pir.Op, range: Bounds.Range) -> Operators.Made { return O
 export positional fn checksum(c: &Checking.Checking, state_: Checking.Found, word: Checking.Found) -> Checking.Found {
   if not c.goes_on() { return state_ }
   if state_.gives == .number and word.gives == .number {
-    let n = Evaluator.worded(.checksum, wrap(u128(state_.range.low)), wrap(u128(word.range.low)))
+    let n = Evaluator.worded(.checksum, wrap(u128(state_.range.low.at)), wrap(u128(word.range.low.at)))
     return c.number(.u32, n, word.after)
   }
   c.outside("CRC32 with variable operands")
@@ -46,8 +46,8 @@ export positional fn turned(
 ) -> Checking.Found {
   if not are_words(&c, a, by, node) { return a }
   if a.gives == .number and by.gives == .number {
-    let bits = wrap(u64(Bounds.bits(a.kind, a.range.low)))
-    let count = wrap(u64(Bounds.bits(by.kind, by.range.low)))
+    let bits = wrap(u64(Bounds.bits(a.kind, a.range.low.at)))
+    let count = wrap(u64(Bounds.bits(by.kind, by.range.low.at)))
     if a.kind == .u32 {
       let half = wrap(u32(bits))
       let turns = wrap(u32(count))
@@ -66,7 +66,7 @@ export positional fn swapped(c: &Checking.Checking, a: Checking.Found, node: u32
     return a
   }
   if a.gives == .number {
-    let all = bswap(wrap(u64(Bounds.bits(a.kind, a.range.low))))
+    let all = bswap(wrap(u64(Bounds.bits(a.kind, a.range.low.at))))
     return c.number(a.kind, all >> (64 - clamp(Operators.width(a.kind), 1, 64)), a.after)
   }
   var range = Bounds.full(a.kind)
@@ -86,16 +86,16 @@ export positional fn spread(
   let gathers = op == .gather
   let from = c.range(a)
   let to = c.range(mask)
-  let most = wrap(u64(Bounds.bits(a.kind, from.high)))
-  let bits = wrap(u64(Bounds.bits(mask.kind, to.high)))
+  let most = wrap(u64(Bounds.bits(a.kind, from.high.at)))
+  let bits = wrap(u64(Bounds.bits(mask.kind, to.high.at)))
   if a.gives == .number and mask.gives == .number {
     return c.number(a.kind, if gathers then extract(most, bits) else deposit(most, bits), mask.after)
   }
   // Of a mask that is not known, only its length is.
   let known = to.is_one()
-  let high: i256 = if gathers then min(from.high, ones(if known then popcount(bits) else 64 - lzcnt(bits)))
+  let high: i256 = if gathers then min(from.high.near(), ones(if known then popcount(bits) else 64 - lzcnt(bits)))
       else if known then deposit(ones(64 - lzcnt(most)), bits)
-      else to.high
+      else to.high.near()
   return Operators.work(&c, free(op, Bounds.between(0, high)), a, mask)
 }
 
@@ -108,7 +108,7 @@ export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checki
   if (a.kind == .u128 or a.kind == .i128) and b.kind == a.kind {
     // PIR doubles only words of 64 bits. The ordinary product in four words holds all of this one.
     let kind = if a.kind == .u128 then Kinds.Kind.u256 else Kinds.Kind.i256
-    let range = Bounds.made(.multiply, c.range(a), kind, c.range(b), kind)
+    let range = Bounds.result(.multiply, c.range(a), c.range(b))
     c.outside("arithmetic past 128 bits in the function body")
     return Operators.work(&c, free(.multiply, range), Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
   }
@@ -122,7 +122,7 @@ export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checki
   }
   let range = Bounds.result(.multiply, c.range(a), c.range(b))
   if a.gives == .number and b.gives == .number {
-    return c.number(if a.kind == .u64 then .u128 else .i128, range.low, b.after)
+    return c.number(if a.kind == .u64 then .u128 else .i128, range.low.near(), b.after)
   }
   return Operators.work(&c, free(.multiply_wide, range), a, b)
 }
@@ -135,13 +135,13 @@ export positional fn carryless(c: &Checking.Checking, a: Checking.Found, b: Chec
   if a.gives == .number and b.gives == .number {
     return c.number(
       .u128,
-      i256(clmul(wrap(u64(Bounds.bits(.u64, x.low))), wrap(u64(Bounds.bits(.u64, y.low))))),
+      i256(clmul(wrap(u64(Bounds.bits(.u64, x.low.at))), wrap(u64(Bounds.bits(.u64, y.low.at))))),
       b.after,
     )
   }
   c.outside("carryless multiplication with variable operands in the function body")
-  let most = highest(x.high, y.high)
-  var range = Bounds.between(highest(x.low, y.low), if most == 0 then 0 else most + (most - 1))
+  let most = highest(x.high.near(), y.high.near())
+  var range = Bounds.between(highest(x.low.near(), y.low.near()), if most == 0 then 0 else most + (most - 1))
   range.nonzero = x.excludes_zero() and y.excludes_zero()
   return Operators.work(&c, free(.multiply_carryless, range), a, b)
 }
@@ -162,9 +162,9 @@ export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -
     return a
   }
   let from = c.range(a)
-  var range = Bounds.between(below(from.low), below(from.high))
+  var range = Bounds.between(below(from.low.near()), below(from.high.near()))
   range.nonzero = from.excludes_zero()
-  if a.gives == .number { return c.number(a.kind, range.low, a.after) }
+  if a.gives == .number { return c.number_of(a.kind, range.low, a.after) }
   if a.kind != .u64 { return Roots.whole(&c, a, range) }
   return Operators.work(&c, free(.whole_root, range), a, Checking.Found())
 }

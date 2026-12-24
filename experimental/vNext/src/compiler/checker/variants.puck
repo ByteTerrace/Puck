@@ -87,7 +87,7 @@ positional fn variant(c: &Checking.Checking, node: u32, to: Checking.Said, count
   }
   let found = Expressions.fitted(&c, first, to)
   if found.gives != .number { c.stop(.worked_out_constants, node) }
-  own.number = c.limit(found.range.low)
+  own.number = c.limit(found.range.low.at)
   return own
 }
 

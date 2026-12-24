@@ -95,7 +95,7 @@ export positional fn add(c: &Checking.Checking, name: u32, of: u32, rows: u32, v
     let is_said = kind != .ptr and before != .ptr
     if not is_said {
       row.kind = .u8
-      let largest = ends(own, nth, count, .u64).high
+      let largest = ends(own, nth, count, .u64).high.near()
       row.kind = if largest <= 0xFF then .u8 else if largest <= 0xFFFF then .u16 else .u32
     }
     row.range = if row.kind == .bool and not is_one then Bounds.full(.bool) else ends(own, nth, count, row.kind)
@@ -209,7 +209,7 @@ export positional fn length_of(c: &Checking.Checking, table: u32) -> u32 {
 /// which of them it is.
 export positional fn start_of(c: &Checking.Checking, nth: Checking.Found, width: u32) -> Checking.Found {
   let range = Bounds.result(.multiply, c.range(nth), Bounds.exactly(width))
-  if nth.gives == .number { return c.number(.u32, range.low, c.draft.here()) }
+  if nth.gives == .number { return c.number_of(.u32, range.low, c.draft.here()) }
   return Operators.work(&c, Operators.Made(op = .multiply, range = range), nth, c.number(.u32, width, c.draft.here()))
 }
 
@@ -217,7 +217,7 @@ export positional fn start_of(c: &Checking.Checking, nth: Checking.Found, width:
 export positional fn cell(c: &Checking.Checking, start: Checking.Found, nth: Checking.Found) -> Checking.Found {
   let by = Operators.turn(&c, nth, .u32)
   let range = Bounds.result(.add, c.range(start), c.range(by))
-  if start.gives == .number and by.gives == .number { return c.number(.u32, range.low, c.draft.here()) }
+  if start.gives == .number and by.gives == .number { return c.number_of(.u32, range.low, c.draft.here()) }
   return Operators.work(&c, Operators.Made(op = .add, range = range), start, by)
 }
 
@@ -425,7 +425,7 @@ positional fn known(
     c.stop(.worked_out_constants, 0)
     return Checking.Found()
   }
-  let first = u64(sat(u32(nth.range.low))) * u32(min(length(of.columns), greatest(u32))) + column
+  let first = u64(sat(u32(nth.range.low.near()))) * u32(min(length(of.columns), greatest(u32))) + column
   let bits = of.values[first] else 0
   if one.kind == .ptr {
     let size = u128(max(view_size_at(&c, of.of, column), 1))

@@ -10,6 +10,7 @@ import BigIntegers
 import Bounds
 import Checking
 import Draft
+import Edges
 import Elses
 import Kinds
 import Limbs
@@ -24,7 +25,7 @@ const most_words: u32 = 8
 // number, for its sign.
 /// The words of each end in Draft.ends, including its sign.
 export const end_words: u64 = most_words + 1
-struct Ends { low: [u64; end_words] high: [u64; end_words] }
+struct Spread { low: [u64; end_words] high: [u64; end_words] }
 
 /// Whether [a] is one.
 export positional fn is_one(c: &Checking.Checking, a: Checking.Found) -> bool {
@@ -35,9 +36,14 @@ export positional fn is_one(c: &Checking.Checking, a: Checking.Found) -> bool {
 
 positional fn is_below_zero(a: [u64]) -> bool { return length(a) > 0 and a[length(a) - 1] >> 63 == 1 }
 
-positional fn write(to: &[u64], number: i256) {
+positional fn write(to: &[u64], number: Edges.End) {
+  // Above its 256 bits stands what the laps leave, with its sign.
+  let above: i64 = i64(number.laps) - (if number.at < 0 then 1 else 0)
   for k in 0..length(to) bound end_words {
-    to[k] = if k < Limbs.words then Limbs.word_of(number, wrap(u32(k))) else if number < 0 then greatest(u64) else 0
+    to[k] = if k < Limbs.words then Limbs.word_of(number.at, wrap(u32(k)))
+        else if k == Limbs.words then wrap(u64(above))
+        else if above < 0 then greatest(u64)
+        else 0
   }
 }
 
@@ -78,7 +84,7 @@ positional fn length_of(a: [u64]) -> u64 in 0..=64 * end_words {
 }
 
 // Writes where [a] lies to [to].
-positional fn write_ends(c: &Checking.Checking, a: Checking.Found, to: &Ends) {
+positional fn write_ends(c: &Checking.Checking, a: Checking.Found, to: &Spread) {
   if is_one(&c, a) {
     let from = u64(c.draft.known(a.value)[0].far)
     for k in 0..end_words {
@@ -90,12 +96,10 @@ positional fn write_ends(c: &Checking.Checking, a: Checking.Found, to: &Ends) {
   let range = c.range(a)
   write(to.low, range.low)
   write(to.high, range.high)
-  // The ranges end before the numbers of this type do.
-  if range.goes_on(a.kind) { to.high[Limbs.words - 1] = greatest(u64) }
 }
 
 // Writes where the numbers lie that [op] makes of those between [a] and [b].
-positional fn make(op: Pir.Op, a: &Ends, b: &Ends, to: &Ends) -> bool {
+positional fn make(op: Pir.Op, a: &Spread, b: &Spread, to: &Spread) -> bool {
   if op == .add {
     let _ = BigIntegers.add(a = a.low, b = b.low, out = to.low)
     let _ = BigIntegers.add(a = a.high, b = b.high, out = to.high)
@@ -132,9 +136,9 @@ export positional fn sum(
   let y = Operators.held(&c, b)
   let own = c.range(x)
   let other = c.range(y)
-  let one = stack(Ends)
-  let two = stack(Ends)
-  let ends = stack(Ends)
+  let one = stack(Spread)
+  let two = stack(Spread)
+  let ends = stack(Spread)
   write_ends(&c, x, &one)
   write_ends(&c, y, &two)
   if not make(op, &one, &two, &ends) {
@@ -150,8 +154,8 @@ export positional fn sum(
     TellMath.too_long(&c, node)
     return Checking.Found()
   }
-  let low = if has_sign then least(i256) else max(Bounds.result(op, own, other).low, 0)
-  let range = Bounds.between(low, greatest(i256))
+  let all = Bounds.result(op, own, other)
+  let range = if has_sign then all else all.meet(Bounds.from(Edges.End()))
   let kind: Kinds.Kind = if has_sign then .i256 else .u256
   let value = c.draft.put(Pir.Step(op = op), [x.value, y.value], Pir.single(kind = kind), range, c.labels.t)
   read(&c, value, own, other)

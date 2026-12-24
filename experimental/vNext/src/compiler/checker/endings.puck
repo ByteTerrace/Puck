@@ -10,6 +10,7 @@ import Bits
 import Bounds
 import Checking
 import Draft
+import Edges
 import Kinds
 import Limbs
 import Numerals
@@ -344,8 +345,8 @@ positional fn balanced(c: &Checking.Checking, f: Planning.Node, asks: Asks) -> b
     c.plans.range(last, c.plans.count(last, f.step)),
   )
   let all = Bounds.full(.i128)
-  let from = max(sat(all.low - x.low), if takes then sat(all.low - y.low) else sat(y.high - all.high))
-  let to = min(sat(all.high - x.high), if takes then sat(all.high - y.high) else sat(y.low - all.low))
+  let from = all.low.minus(x.low).greater(if takes then all.low.minus(y.low) else y.high.minus(all.high)).near()
+  let to = all.high.minus(x.high).lesser(if takes then all.high.minus(y.high) else y.low.minus(all.low)).near()
   if from > to { return false }
   let move = clamp(0, from, to)
   var a = pair(&c, left.a, left.b, left.op == .subtract, f, asks)
@@ -604,17 +605,19 @@ positional fn by_fraction(
 ) -> Draft.Number {
   let none_of = Draft.Number()
   let one = 1i256 << 64
-  let least_one = min(range.low, 0)
-  let span = sat(range.high - least_one)
+  let start = range.low.near()
+  let last = range.high.near()
+  let least_one = min(start, 0)
+  let span = sat(last - least_one)
   // Subtracting the low end below must leave exactly the distance from it in one word. A short
   // interval can still lie entirely below -2^64, where clamping its origin would change the quotient.
   if least_one < -one or step.over >= step.under or span >= one or step.under > one or step.over < 1 { return none_of }
   let over = clamp(step.over, 1, one)
   let under = clamp(step.under, 1, one)
-  let high = clamp(range.high, -one, one)
+  let high = clamp(last, -one, one)
   let low = clamp(least_one, -one, 0)
   // The number that comes of it has to be one of 64 bits.
-  if high * over / under >= greatest(i64) or clamp(range.low, -one, one) * over / under <= least(i64) { return none_of }
+  if high * over / under >= greatest(i64) or clamp(start, -one, one) * over / under <= least(i64) { return none_of }
   let gap = one / (2 * under)
   let is_single = span + 2 < gap
   if not is_single and gap <= 3 { return none_of }
@@ -651,10 +654,10 @@ positional fn by_pair(
 ) -> Draft.Number {
   if d > i256(greatest(u64)) or d < 1 { return Draft.Number() }
   let by = clamp(d, 1, i256(greatest(u64)))
-  let below = clamp(sat(0 - range.low), 0, 1i256 << 130)
-  let twice = if range.low < 0 then (below + 2 * by - 1) / (2 * by) else 0
+  let below = clamp(range.low.turned().near(), 0, 1i256 << 130)
+  let twice = if below > 0 then (below + 2 * by - 1) / (2 * by) else 0
   let more = 2 * twice * by + (if how == .floor then 0 else by / 2)
-  let most = sat(range.high + more)
+  let most = range.high.more(more).near()
   if most > i256(greatest(u128)) { return Draft.Number() }
   let sum = Numerals.with(&c, .add, Numerals.cast(&c, Numerals.word(&c, n, 0), .u128), more)
   let u = Numerals.proved(&c, sum, Bounds.between(0, most), "above")
@@ -841,7 +844,7 @@ positional fn ended_one(c: &Checking.Checking, own: Planning.End, end: u32) -> u
       and what.step.under <= 1i256 << 63
       and p.end_bits(f, what.step) > 64
       and f.low >= 0
-      and sat(all.high + what.step.under / 2) <= i256(greatest(u64))
+      and all.high.more(what.step.under / 2).is_within(Edges.of(greatest(u64)))
   what.places = if is_shift then min(places, 64) else 0
   if is_shift and places > 64 and places < 127 { what.places = 0 }
   what.form = if is_word then .word
@@ -855,7 +858,7 @@ positional fn ended_one(c: &Checking.Checking, own: Planning.End, end: u32) -> u
   if own.by != 0 {
     divisors = numbers(&c, own.by, Asks(end = end))
     let ends = p.range(by, what.step.under)
-    what.bits = max(what.bits, Numerals.size(max(Limbs.length_of(ends.low), Limbs.length_of(ends.high)) + 1))
+    what.bits = max(what.bits, Numerals.size(max(ends.low.length_of(), ends.high.length_of()) + 1))
   }
   if own.lanes <= 1 { return lane(&c, what, terms, divisors, 0, is_bare) }
   let lanes = stack([u32; 4])
@@ -876,7 +879,7 @@ positional fn apart(c: &Checking.Checking, own: Planning.End, f: Planning.Node, 
   let far = c.draft.value(words, Bounds.full(.i64), c.name("apart"))
   Numerals.put(&c, Pir.Step(op = .subtract, mode = .wrap), [a, b], [far])
   let range = c.plans.rounded(f, Planning.scale(own.kind), .nearest)
-  let fits = Numerals.proved(&c, far, Bounds.between(range.low, range.high), "apart")
+  let fits = Numerals.proved(&c, far, range, "apart")
   return as(&c, fits, Pir.vector(kind = own.kind, lanes = clamp(own.lanes, 1, 4)))
 }
 
@@ -941,7 +944,7 @@ positional fn simple(c: &Checking.Checking, own: Planning.End, f: Planning.Node,
 positional fn placed(c: &Checking.Checking, what: Ended, word: u32) -> u32 {
   var own = word
   if what.is_within and not what.range.is_empty() and Numerals.kind(&c, word) == .i64 {
-    own = Numerals.proved(&c, word, Bounds.between(what.range.low, what.range.high), "rounded")
+    own = Numerals.proved(&c, word, what.range, "rounded")
   }
   if what.own.kind == .fixed32 {
     return Numerals.turned(&c, Numerals.turned(&c, own, .fixed64, .raw), .fixed32, .narrow)
@@ -1002,7 +1005,7 @@ positional fn lane(
     return placed(&c, what, mostly_word(&c, one, by, stops, own.kind))
   }
   let is_known = is_free and not Bits.is_power_of_two(x = step.under)
-  let own_range = Bounds.Range(low = f.low, high = f.high)
+  let own_range = Bounds.between(f.low, f.high)
   var quick = if is_known then by_fraction(&c, n, own_range, step, own.how) else Draft.Number()
   if quick.count == 0 { n = Numerals.scaled(&c, n, step.over, if is_bare then 128 else what.bits) }
   let all = p.range(f, step.over)
@@ -1013,10 +1016,10 @@ positional fn lane(
   var made = quick
   if quick.count == 0 {
     if own.how == .root {
-      made = root(&c, n, step.under, Planning.below(all.high, step.under))
+      made = root(&c, n, step.under, Planning.below(all.high.near(), step.under))
     } else if own.by != 0 {
       let ends = p.range(what.by, step.under)
-      let most = max(sat(abs(ends.low)), sat(abs(ends.high)))
+      let most = ends.low.size().greater(ends.high.size()).near()
       made = divided(&c, n, Numerals.scaled(&c, term(&c, divisors, nth), step.under, what.bits), 0, most, .nearest)
     } else if Bits.is_power_of_two(x = step.under) {
       made = shifted(&c, n, log(step.under), own.how)
@@ -1031,8 +1034,8 @@ positional fn lane(
   if made.count > 1 {
     let small = Numerals.word(&c, Numerals.resized(&c, made, 64), 0)
     let is_low = Numerals.below_zero(&c, made)
-    let low = Numerals.constant(&c, .i64, full.low)
-    let held = Numerals.take(&c, is_low, low, Numerals.constant(&c, .i64, full.high))
+    let low = Numerals.constant(&c, .i64, full.low.near())
+    let held = Numerals.take(&c, is_low, low, Numerals.constant(&c, .i64, full.high.near()))
     let ask = outside(&c, made, small)
     return placed(&c, what, Numerals.take(&c, ask, held, small))
   }
@@ -1064,8 +1067,8 @@ positional fn whole(c: &Checking.Checking, n: Draft.Number, own: Planning.End) -
       if Limbs.is_wide(own.kind) and (own.kind == .i256 or k == 0) { continue }
       let end = if k == 0 then full.high else full.low
       let has = Bounds.full(Numerals.kind(&c, Numerals.word(&c, made, 0)))
-      if made.count == 1 and (if k == 0 then end >= has.high else end <= has.low) { continue }
-      let limit = Numerals.number(&c, end, Numerals.width(&c, made))
+      if made.count == 1 and (if k == 0 then has.high.is_within(end) else end.is_within(has.low)) { continue }
+      let limit = Numerals.number(&c, end.at, Numerals.width(&c, made))
       let ask = Numerals.compare(&c, if k == 0 then .greater else .less, made, limit, true, true)
       made = Numerals.choose(&c, ask, limit, made)
     }
