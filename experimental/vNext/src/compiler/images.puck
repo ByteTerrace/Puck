@@ -80,6 +80,7 @@ export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
   if not w.merge.open(&by) or not w.code.arena.open(by = &by, most = 1 << 36) { return false }
   w.code.room.open(&w.code.arena.source)
   w.code.rows.open(&w.merge.memory.source)
+  w.code.hold(&w.merge.to)
   return w.linker.open(target = Backend.Target(executable = false, platform = platform, upper = false), by = &by)
 }
 

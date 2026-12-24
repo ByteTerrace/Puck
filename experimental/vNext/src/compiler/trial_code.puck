@@ -110,6 +110,7 @@ export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   }
   c.code.room.open(&c.code.arena.source)
   c.code.rows.open(&c.merge.memory.source)
+  c.code.hold(&c.merge.to)
   return c.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
 }
 
