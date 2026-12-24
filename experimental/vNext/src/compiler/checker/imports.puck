@@ -83,7 +83,8 @@ struct Known { type: u32 = 0 why: Reasons.Reason = .none }
 
 // Reads the interface [one] and gives its names what they stand for. The rows that the bytes are read into are needed
 // only here, and a module reads many interfaces, so they lie in [Checking.Checking.scratch] and are gone at the end.
-// Nothing that stays may show them: a text of a row lies in the bytes of the interface itself, and a list is copied.
+// Nothing that stays may show them. Lists lie in them, also [Interfaces.Type.low] and `high` of a range, and are copied.
+// Other texts, such as [Interfaces.Function.outside], lie in the bytes of the interface, which stay as long as [c] does.
 positional fn show(c: &Checking.Checking, one: Checking.Shown) {
   enter(&c, one)
   c.scratch.reset(0)

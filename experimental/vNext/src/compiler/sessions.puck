@@ -19,6 +19,8 @@ import Edited
 import Excerpts
 import Files
 import Grammar
+import Growable
+import Indexes
 import Interfaces
 import Lists
 import Memory
@@ -164,8 +166,8 @@ positional fn close_at(at: u64) {
   view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0].close()
 }
 
-/// Gives back all memory of [s], and with it the code of its modules. Afterwards [s] holds nothing, as before [open]:
-/// whoever asks it finds no module and no message, and closing it once more does nothing.
+/// Gives back all memory of [s], and with it the code of its modules. Only the paging system stays. Whoever asks
+/// finds no module and no message, and closing it once more does nothing.
 export fn close(s: &Session) {
   for one in s.parts.used() {
     let own = (s.sources.get(one.source) else Source()).file
@@ -181,38 +183,92 @@ export fn close(s: &Session) {
   s.merge.arena.close()
   s.code.arena.close()
   s.arena.close()
-  // Its lists lay in what is gone now.
+  // The arenas that [hand_over] took still use the system at this address.
   let empty = stack(Session)
+  empty.by = s.by
   s = empty
 }
 
-/// Begins to hand the modules [reached] over to a program, which is the last thing to do with a session before [close].
-/// It gives back at once what the program does not take: every other module, what was checked with tests or with the
-/// numbers of a world, and the messages, which are said by now. Then the caller takes the code of each module of
-/// [reached] in turn and calls [handed] for it, so that the program never lies in memory beside all that the checker
-/// made. A module that is given back counts as one that failed: nobody finds code or an interface of it.
-export positional fn hand_over(s: &Session, reached: [u32]) {
-  for k in 0..s.parts.count {
-    if not any(for other in reached { other == k }) { s.handed(k) }
-    let one = &s.parts.used()[k] else { break }
-    close_at(one.tested)
-    one.tested = 0
+/// Closes [s] and gives the code of [reached], entry first, to [to], which has their names. Each module is given back
+/// as soon as [to] has its code, and by then nothing leads to it from [s]. Returns `false` if a module or memory is
+/// missing, or if a list of the code lies in memory that is given back ([lies_in]): then [to] is of no use.
+///
+/// What the checker knows of a module shows texts in the interfaces of others, so only the code goes to [to].
+export positional fn hand_over(s: &Session, reached: [u32], to: &Merged.Merge) -> bool {
+  let all: &[Merged.Piece] = to.room.zeros(length(reached))
+  var count: u64 = 0
+  for k in 0..min(length(reached), length(all)) {
+    let one = &s.parts.used()[reached[k]] else { break }
+    if one.made == 0 { break }
+    let c = &checked_at(one.made)[0].checking
+    if not lies_in(&c.module, &c.kept_arena) { break }
+    all[k] = Merged.Piece(
+      code = view_from_pointer(&[Pir.Module], address(c.module), 1),
+      arena = view_from_pointer(&[Arenas.Arena], address(c.kept_arena), 1),
+    )
+    // From here on [close] passes it by.
+    one.made = 0
+    count += 1
   }
-  for at in s.extra.used() { close_at(at) }
-  s.extra.clear()
-  // Their words lie with the modules.
-  s.messages.clear()
+  // [reached] can lie in [s].
+  let whole = not s.room.short and count == length(reached)
+  s.close()
+  Merged.take(&to, &all)
+  return whole and not to.room.short and lies_in(&to.to, &to.arena)
 }
 
-/// Gives back what the checker made of the module at [at], whose code a program has taken ([hand_over]). Once more for
-/// the same module does nothing.
-export positional fn handed(s: &Session, at: u32) {
-  let one = &s.parts.used()[at] else { return }
-  if u8(one.sort) > u8(Sort.platform) { return }
-  close_at(one.made)
-  one.made = 0
-  one.shown = ""
-  one.state = .failed
+// Whether all lists of [m] lie in [a], so that whoever reads [m] reads nothing but [a]: their rows name everything by
+// a number and hold no view. A list that lies elsewhere would show whatever took that memory next, and could give wrong
+// code without a word, so this is asked at each handover.
+positional fn lies_in(m: &Pir.Module, a: &Arenas.Arena) -> bool {
+  return is_in(&a, m.text.memory)
+      and is_in(&a, m.symbols.memory)
+      and is_in(&a, m.symbol_index.slots)
+      and is_in(&a, m.shapes.memory)
+      and is_in(&a, m.shape_index.slots)
+      and is_in(&a, m.parts.memory)
+      and is_in(&a, m.types.memory)
+      and is_in(&a, m.pushes.memory)
+      and is_in(&a, m.members.memory)
+      and is_in(&a, m.tables.memory)
+      and is_in(&a, m.data.memory)
+      and is_in(&a, m.cells.memory)
+      and is_in(&a, m.externals.memory)
+      and is_in(&a, m.functions.memory)
+      and is_in(&a, m.params.memory)
+      and is_in(&a, m.outcomes.memory)
+      and is_in(&a, m.openings.memory)
+      and is_in(&a, m.steps.memory)
+      and is_in(&a, m.values.memory)
+      and is_in(&a, m.regions.memory)
+      and is_in(&a, m.operands.memory)
+      and is_in(&a, m.numbers.memory)
+      and is_in(&a, m.distances.memory)
+      and is_in(&a, m.fillers.memory)
+      and is_in(&a, m.names.memory)
+      and is_in(&a, m.marks.memory)
+}
+
+positional fn is_in(a: &Arenas.Arena, of: [T]) -> bool where T in any {
+  // The size of an open type is not known here, but where its elements end is.
+  let from = address(of)
+  return a.holds(at = from, bytes = wrap(u64(address(of[length(of)..])) - u64(from)))
+}
+
+example {
+  // [lies_in] names each list that a module has: 24 of them, and two indexes.
+  size(Pir.Module) == 8 + 24 * size(Lists.List(u8)) + 2 * size(Indexes.Index)
+
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1024]))
+  let other = stack(Arenas.Arena)
+  other.over(stack([u8; 1024]))
+  let m = stack(Pir.Module)
+  lies_in(&m, &own)
+  Growable.push(to = &m.cells, item = 1, from = &own.source)
+  lies_in(&m, &own) and not lies_in(&m, &other)
+  Growable.push(to = &m.marks, item = Pir.Mark(), from = &other.source)
+  not lies_in(&m, &own)
 }
 
 positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
@@ -1546,7 +1602,8 @@ export struct Again { made: u64 = 0 file: u64 = 0 own: u64 = 0 }
 
 /// Checks the module at [at] of [Session.parts] as it is with [text] in the place of its source, with its blocks of
 /// tests. What it imports is checked, and nothing of [s] changes. Returns `none` where something is wrong with it, and
-/// else what the caller gives to [let_go].
+/// else what the caller gives to [let_go]. Whoever does this often resets [Session.arena] after that and not before: the
+/// answer shows the list of the other modules, which lies there.
 export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
   let was = s.parts.get(at) else { return none }
   let from = s.sources.get(was.source) else { return none }
@@ -1555,7 +1612,6 @@ export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
   let again = stack(Again)
   again.file = file
   if length(file_at(file)[0].mistakes) == 0 {
-    let mark = s.arena.mark()
     if let one = &s.sources.used()[was.source] {
       one.text = text
       one.file = file
@@ -1572,7 +1628,6 @@ export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
     again.made = s.ask(at, .tests)
     let _ = s.parts.set(index = at, item = was)
     let _ = s.sources.set(index = was.source, item = from)
-    s.arena.reset(mark)
   }
   if again.made != 0 {
     let made = &checked_at(again.made)[0]

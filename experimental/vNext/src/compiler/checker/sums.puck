@@ -312,11 +312,16 @@ positional fn most(
   steps: u32 in 0..=total_steps,
 ) -> i256 depth 4 bound 4096 {
   var end = sum.plus
+  // A `u256` whose range goes on has no greatest number: its end only says that `i256` holds no more. A sum that counts
+  // it upward has no end either, whatever is taken from it.
+  var is_open = false
   for part in sum.parts[0..sum.count] {
     let range = l.range(&d, part.of)
     if range.is_empty() { return least(i256) }
+    if part.times > 0 and range.goes_on(d.code.type(part.of).kind) { is_open = true }
     end = sat(end + sat(part.times * (if part.times > 0 then range.high else range.low)))
   }
+  if is_open { end = greatest(i256) }
   let (one, two) = (sum.parts[0].times, sum.parts[1].times)
   let is_pair = sum.count == 2 and ((one == 1 and two == -1) or (one == -1 and two == 1))
   if is_pair {

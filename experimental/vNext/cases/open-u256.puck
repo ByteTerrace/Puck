@@ -1,0 +1,30 @@
+// What stays right of a `u256` that can be greater than all of `i256`, beside a claim of a sum of other numbers: the
+// difference is a `u256`, half of it is an `i256`, and what was taken can be put back.
+module OpenU256
+
+export fn rest(x: u256 in 5.., n: u32, m: u32, k: u32) -> u256 where n + m <= k { return x - 5 }
+
+export fn again(x: u256 in 5.., n: u32, m: u32, k: u32) -> u256 where n + m <= k { return (x - 5) + 5 }
+
+export fn half(x: u256 in 5.., n: u32, m: u32, k: u32) -> i256 where n + m <= k { return i256((x - 5) / 2) }
+
+export fn half_less(x: u256 in 5.., y: u256 in 1..=5, n: u32, m: u32, k: u32) -> i256 where n + m <= k {
+  return i256((x - y) / 2)
+}
+
+export fn few(x: u256 in 5.., n: u32, m: u32, k: u32) -> i256 where n + m <= k { return i256(min(x - 5, 9)) }
+
+export fn ended(x: u256 in 5..=1000, n: u32, m: u32, k: u32) -> i256 where n + m <= k { return i256(x - 5) }
+
+example {
+  rest(x = greatest(u256), n = 0, m = 0, k = 0) == greatest(u256) - 5
+  rest(x = 5, n = 1, m = 2, k = 3) == 0
+  again(x = greatest(u256), n = 0, m = 0, k = 0) == greatest(u256)
+  half(x = greatest(u256), n = 0, m = 0, k = 0) == greatest(i256) - 2
+  half(x = 5, n = 0, m = 0, k = 0) == 0
+  half_less(x = greatest(u256), y = 1, n = 0, m = 0, k = 0) == greatest(i256)
+  half_less(x = greatest(u256), y = 5, n = 0, m = 0, k = 0) == greatest(i256) - 2
+  few(x = greatest(u256), n = 0, m = 0, k = 0) == 9
+  few(x = 7, n = 0, m = 0, k = 0) == 2
+  ended(x = 1000, n = 0, m = 0, k = 0) == 995
+}
