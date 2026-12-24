@@ -41,6 +41,6 @@ identity(bytes: [u8]) {
 
 fn least_of(a: u32, b: u32) -> u32 { return min(a, b) }
 identity(a: u32) {
-  // says X011 "never takes the place", "has a choice, a loop or a block in it"
-  least_of(a = least_of(a = a, b = 9), b = 0) => if a < 7 then least_of(a = 0, b = 3) else 0
+  // says X011 "never takes the place", "Its left side has a choice, a loop or a block in it"
+  least_of(a = if a < 7 then least_of(a = a, b = 9) else 3 / (a | 1), b = 0) => 0
 }

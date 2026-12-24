@@ -254,7 +254,10 @@ positional fn ask_worlds(
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
-  if b.open(&s.system()[0], upper) and b.make(&s.system()[0], &s.merge.to, roots, false) {
+  // A copy, since what the passes leave lies in memory of the bench.
+  let own_code = stack(Pir.Module)
+  own_code = s.merge.to
+  if b.open(&s.system()[0], upper) and b.make(&s.system()[0], &own_code, roots, false) {
     to.time = b.counted(symbol, false, 0)
   }
   b.close()
@@ -403,7 +406,12 @@ positional fn say_listing(
       p.write(one.refused)
     } else {
       CallTimes.write(&p, one.usual, " ns")
-      p.write(", as a caller has it, for ")
+      p.write(", as a caller has it, or ")
+      CallTimes.write_number(&p, one.chained)
+      p.write(" ns (")
+      let core = &b.core
+      write_ratio(&p, u128(one.chained) * core.cycles, max(core.picoseconds, 1), 2)
+      p.write(" cycles) where each call waits for the answer of the one before, for ")
       p.write(if one.shares == "" then "code without jumps" else one.shares)
     }
     p.write("\n")

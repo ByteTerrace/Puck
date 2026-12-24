@@ -1,0 +1,8 @@
+// A right side that is clearly worse is refused where the line stands. Within a quarter, or a cycle, nothing is said.
+module Dear
+fn small(a: u32) -> u32 { return a & 7 }
+identity(a: u32) { small(a = a) => a % 1000003 % 8 when a < 1000 }  // says X011 "costs more"
+identity(a: u32) { small(a = a) => (a << 29) >> 29 }
+
+fn over(a: u32, b: u32 in 1..) -> u32 { return a / b }
+identity(a: u32, n: u32 in 0..32) { over(a = a, b = 1u32 << n) => a >> n }

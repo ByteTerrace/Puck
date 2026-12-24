@@ -254,6 +254,17 @@ const lines: [Line] = [
     true,
     "                                          'x / a => x >> log(a) when power(a)'. Exit 1 if a rule is wrong."
   ),
+  (
+    "proofs",
+    true,
+    "puckc proofs <path>...                    List each line with `=>` of an `identity` in these sources and in what they use, or without a"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          path of the library behind the rules: how it was shown, what both sides cost, how many calls use"
+  ),
+  ("proofs", true, "                                          it and how many do not. Exit 1 if one costs too much."),
   ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
   (
     "edits",

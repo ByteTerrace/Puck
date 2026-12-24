@@ -1,15 +1,42 @@
 /// `puckc proofs`: proves each rule of the compiler for every choice of types that it allows, and says of the others
 /// what is wrong or not proved ([RuleDomains]).
+///
+/// A rule that came out whole is known the next time by its text and by the compiler, from a file beside those of the
+/// modules ([Shelves]). So whoever changes one rule pays for that one. One that is asked for by itself is always
+/// proved. Then it lists the lines with `=>` of the library, or those of some paths alone ([Arrows]).
 raw module Proving
 import Arenas
+import Arrows
+import Excerpts
+import KeptDigests
 import Lists
+import Messages
 import OperatorRules
+import Pens
 import RuleDomains
+import RuleProofs
 import Rules
+import Sessions
 import Shell
+import Shelves
 import Supplies
 import Texts
 import Workspace
+
+// A rule, and what came of it. Each is worked on by one thread, and what that finds lies in [own].
+struct Task {
+  shell: u64
+  lemmas: u64
+  nth: u64  // The number of the rule from 1, or 0 for one that is not of the compiler.
+  text: [u8]
+  terms: Lists.List(Rules.Term)
+  key: [u8; Pens.digest_bytes]
+  is_known: bool
+  is_short: bool
+  own: Arenas.Arena
+  keeps: Supplies.Supply
+  domain: RuleDomains.Domain
+}
 
 /// `puckc proofs [<rule>]`, with the number of a rule or with one that somebody has in mind.
 export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -17,60 +44,170 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   // The rules are counted from 1.
   let only = Texts.parse_u64(text = asked) else 0
   let is_own = asked != "" and only == 0
-  let arena = stack(Arenas.Arena)
-  if not arena.open(by = &m.system, first = 1 << 27) { return 1 }
-  let rest = stack(Texts.Cursor(rest = if is_own then asked else OperatorRules.table))
+  if is_own and Texts.find(text = asked, part = "=>") == none { return lines(&m, words) }
+  let table = if is_own then asked else OperatorRules.table
+  let tasks = room([Task; count(for byte in table where byte == '\n') + 1], &m.room.from) else { return 1 }
+  var some: u32 = 0
+  let rest = stack(Texts.Cursor(rest = table))
   var nth: u64 = 0
-  var whole: u64 = 0
-  var is_wrong = false
   while rest.rest != "" bound 1000 {
     let text = rest.read_part('\n')
     wrap(nth += 1)
     if text == "" or (only != 0 and only != nth) { continue }
-    let terms = stack(Lists.List(Rules.Term))
-    arena.reset(0)
-    if Rules.read(text = text, to = &terms, from = &arena.source) != none or terms.count < 3 {
-      let _ = Workspace.refuse(first = "cannot read the rule `", second = text, third = "`")
-      return 2
+    let task = &tasks[some] else { break }
+    if Rules.read(text = text, to = &task.terms, from = &m.room.from) != none or task.terms.count < 3 {
+      return Workspace.refuse(first = "cannot read the rule `", second = text, third = "`")
     }
-    let domain = stack(RuleDomains.Domain)
-    let keeps = stack(Supplies.Supply)
-    let own = stack(Arenas.Arena)
-    if not own.open(by = &m.system, first = 1 << 16) { return 1 }
-    keeps.open(&own.source)
-    if not RuleDomains.ask(terms.used(), &arena, &keeps, &domain) {
-      return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
-    }
-    let is = RuleDomains.verdict(&domain)
-    if not is_own {
-      Shell.say_number(nth)
-      Shell.say(" ")
-    }
-    Shell.say(verdicts[u8(is)])
-    Shell.say(text)
-    Shell.say("\n    ")
+    wrap(some += 1)
+    task.shell = u64(address(m))
+    task.nth = if is_own then 0 else nth
+    task.text = text
+    put_key(&m, &task)
+  }
+  let lemmas = stack(RuleProofs.Lemmas)
+  let desk = stack(Arenas.Arena)
+  if not desk.open(by = &m.system, first = 1 << 27) { return 1 }
+  RuleProofs.begin(&lemmas, &desk)
+  desk.close()
+  let home = if asked == "" then Workspace.home(&m) else ""
+  let path = if home == "" then "" else m.room.joined([home, "/out/c/rules"])
+  let known = if path == "" then "" else (m.take(path) else "")
+  let all = stack(Lists.List(u64))
+  for k in 0..some {
+    let one = &tasks[k] else { break }
+    one.lemmas = u64(address(lemmas))
+    one.is_known = has(known, one.key)
+    if not one.is_known { m.room.push(&all, u64(address(one))) }
+  }
+  m.together(address(work_on), all.used())
+  var whole: u64 = 0
+  var is_wrong = false
+  let keys = stack(Lists.List(u8))
+  for k in 0..some {
+    let one = &tasks[k] else { break }
+    if one.is_short { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+    let is: RuleDomains.Verdict = if one.is_known then .whole else RuleDomains.verdict(&one.domain)
     if is == .whole {
-      Shell.say("proved for ")
-      Shell.say_number(domain.answers.count)
-      Shell.say(" choices of types")
-    } else {
-      let told = stack(Lists.List(u8))
-      RuleDomains.say(&domain, &keeps, &told)
-      Shell.say(told.used())
+      wrap(whole += 1)
+      m.room.push_all(&keys, one.key)
     }
-    Shell.say(if is == .whole then ", in " else " In ")
-    Shell.say_number(domain.steps)
-    Shell.say(" steps\n")
-    if is == .whole { wrap(whole += 1) }
     if is == .wrong { is_wrong = true }
-    own.close()
+    say(&one, is)
+    if not one.is_known { one.own.close() }
   }
-  arena.close()
-  if not is_own {
-    Shell.say_number(whole)
-    Shell.say(" rules are proved for all types that they allow.\n")
+  if path != "" and all.count != 0 { let _ = m.write(path, keys.used(), false) }
+  if is_own { return if is_wrong then 1 else 0 }
+  Shell.say_number(whole)
+  Shell.say(" rules are proved for all types that they allow.\n")
+  if is_wrong { return 1 }
+  let root = Workspace.home(&m)
+  if only != 0 or root == "" { return 0 }
+  Shell.say("\n")
+  let paths = stack([Shell.Path; 1])
+  paths[0] = Shell.Path(text = m.room.joined([root, "/src/std"]))
+  return lines(&m, paths)
+}
+
+// The digest of what the answer follows from: the rule, and the compiler with all that it proves with.
+positional fn put_key(m: &Shell.Shell, one: &Task) {
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.string("rule")
+  let _ = p.string(one.text)
+  let _ = p.string(m.own_digest())
+  KeptDigests.hash(p.text.used(), &one.key)
+}
+
+positional fn has(known: [u8], key: [u8; Pens.digest_bytes]) -> bool {
+  for k in 0..length(known) / Pens.digest_bytes {
+    if known[k * Pens.digest_bytes..(k + 1) * Pens.digest_bytes] == key { return true }
   }
-  return if is_wrong then 1 else 0
+  return false
+}
+
+fn work_on(given: ptr) -> u32 {
+  let one = &view_from_pointer(&[Task], given, 1)[0]
+  let m = &view_from_pointer(&[Shell.Shell], ptr(one.shell), 1)[0]
+  let lemmas = &view_from_pointer(&[RuleProofs.Lemmas], ptr(one.lemmas), 1)[0]
+  one.is_short = true
+  let desk = stack(Arenas.Arena)
+  if not desk.open(by = &m.system, first = 1 << 27) { return 1 }
+  if one.own.open(by = &m.system, first = 1 << 16) {
+    one.keeps.open(&one.own.source)
+    one.is_short = not RuleDomains.ask(one.terms.used(), &lemmas, &desk, &one.keeps, &one.domain)
+  }
+  desk.close()
+  return 0
 }
 
 const verdicts: [[u8]; 4] = ["whole ", "never ", "part  ", "WRONG "]
+
+positional fn say(one: &Task, is: RuleDomains.Verdict) {
+  if one.nth != 0 {
+    Shell.say_number(one.nth)
+    Shell.say(" ")
+  }
+  Shell.say(verdicts[u8(is)])
+  Shell.say(one.text)
+  Shell.say("\n    ")
+  if one.is_known {
+    Shell.say("known from before\n")
+    return
+  }
+  if is == .whole {
+    Shell.say("proved for ")
+    Shell.say_number(one.domain.answers.count)
+    Shell.say(" choices of types")
+  } else {
+    let told = stack(Lists.List(u8))
+    RuleDomains.say(&one.domain, &one.keeps, &told)
+    Shell.say(told.used())
+  }
+  Shell.say(if is == .whole then ", in " else " In ")
+  Shell.say_number(one.domain.steps)
+  Shell.say(" steps and ")
+  Shell.say_number(one.domain.cases)
+  Shell.say(" cases\n")
+}
+
+const nowhere: u32 = greatest(u32)
+
+// ---- The lines of an `identity`
+
+// Lists each line with `=>` of the sources of [paths], and those of others that their code uses.
+positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &library, &s, paths) { return 2 }
+  if not Shelves.check_here(&m, &s, false) {
+    return Workspace.refuse(first = "the system gives no memory to check that", second = "", third = "")
+  }
+  let is_wrong = Messages.say(&m, &s)
+  let r = &m.room
+  let all = stack(Lists.List(Arrows.Row))
+  Arrows.list(&r, &s, &all)
+  var count: u64 = 0
+  var last = nowhere
+  for k in 0..all.count {
+    let one = &all.used()[k] else { break }
+    let from = s.sources.get(one.source) else { continue }
+    if not from.named and not Arrows.is_met(all.used(), &one) { continue }
+    let was = &all.used()[last] else &one
+    if last == nowhere or not Arrows.is_same_line(&one, &was) {
+      wrap(count += 1)
+      last = k
+      let at = Excerpts.position(from.text, one.start)
+      let text = from.text[one.start..one.end] else ""
+      Shell.say(r.joined([from.path, ":", r.decimal(at.line), "  ", text, "\n"]))
+    }
+    Shell.say(r.joined(["    ", one.of, "            "[min(length(one.of), 11)..], Arrows.said(&r, &one), "\n"]))
+  }
+  Shell.say_number(count)
+  Shell.say(if count == 1 then " line with `=>`.\n" else " lines with `=>`.\n")
+  s.close()
+  return if is_wrong then 1 else 0
+}

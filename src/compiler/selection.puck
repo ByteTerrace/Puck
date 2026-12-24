@@ -2056,6 +2056,20 @@ positional fn turned_odds(of: Odds) -> Odds { return Odds(holds = part_of(of.hol
 
 positional fn odds_of(step: Pir.Step) -> Odds { return Odds(holds = share_of(step), wrong = step.wrong) }
 
+// The comparison [asked] of [step], whose answer is kept as a value. It says how often it holds, for [Shortcuts] may
+// make it the jump of a path.
+positional fn kept_as(step: Pir.Step, asked: Compared) -> Operations.Operation {
+  let odds = odds_of(step)
+  return Operations.Operation(bits = odds.wrong, share = odds.holds, code = .compare, kind = asked.kind, op = asked.op)
+}
+
+example {
+  let row = kept_as(Pir.Step(wrong = 101, mean = 1.5), Compared(op = .less, kind = .u64))
+  row.share == Operations.always / 2
+  row.bits == 101
+  kept_as(Pir.Step(), Compared(op = .less, kind = .u64)).share == Operations.unknown
+}
+
 // The odds of [condition], one of the two that another one is made of. What counts places of the source has no count of
 // its own for it: then it has [whole].
 positional fn held_odds(s: &Work, condition: u32, whole: Odds) -> Odds depth deepest bound most_calls {
@@ -2993,7 +3007,7 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
   if op.is_comparison() {
     let asked = s.compared(step)
     s.define(value)
-    let row = Operations.Operation(code = .compare, kind = asked.kind, op = asked.op)
+    let row = kept_as(step, asked)
     let to = s.one(value)
     if asked.wide {
       s.add(row, [to], [asked.a, asked.b, asked.c, asked.d])

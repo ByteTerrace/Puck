@@ -1,0 +1,30 @@
+// What a condition says of a number that is read again from its place holds no longer than that condition. Behind
+// `b[i] < k and b[i] > a[i]` the third question reads `a[i]` again, which is below the greatest number there. The
+// `else` runs where any of the three fails, and nothing of them is known of the `a[i]` that it reads.
+module ReadAgain
+positional fn difference(x: i32, y: i32) -> i32 { return wrap(x - y) }
+fn clear(a: [i32], b: [i32], to: &[i32], k: i32) {
+  let n = length(to)
+  if length(a) != n or length(b) != n { return }
+  for i in 0..n { if b[i] < k and b[i] > a[i] and a[i] < b[i] { } else { to[i] = difference(a[i], a[i]) } }
+}
+fn wraps(a: [i32], b: [i32], to: &[i32], k: i32) {
+  let n = length(to)
+  if length(a) != n or length(b) != n { return }
+  for i in 0..n {
+    if b[i] < k and b[i] > a[i] and a[i] < b[i] { } else { to[i] = if wrap(a[i] + 2) > a[i] then 1 else 0 }
+  }
+}
+example {
+  let a = stack([i32; 9])
+  let b = stack([i32; 9])
+  let to = stack([i32; 9])
+  a[8] = greatest(i32)
+  to[8] = 3
+  clear(a = a, b = b, to = to, k = 5)
+  to[8] == 0
+  to[7] = 3
+  to[8] = 3
+  wraps(a = a, b = b, to = to, k = 5)
+  to[7] == 1 and to[8] == 0
+}

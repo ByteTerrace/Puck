@@ -588,6 +588,15 @@ export positional fn is_exact(c: &Checking.Checking) -> bool {
 /// `fixed64`, if [is_wanted], so that the place asks for a type which all versions give, or nothing else can be there.
 export positional fn settle(c: &Checking.Checking, by: &Choice, is_wanted: bool) {
   if is_done(by) { return }
+  // The test of a version means that one where it calls the function that it stands behind and says nothing else.
+  if c.test.sort == .property and is_tried(&c, by.of) {
+    let own = row(&c, c.test.function)
+    keep(&c, &by, (at) {
+      let it = row(&c, at)
+      it.kind == own.kind and it.lanes == own.lanes and it.why == .none
+    })
+    if is_done(by) { return }
+  }
   let is_simulated = is_exact(&c)
   if is_simulated { keep(&c, &by, (at) { row(&c, at).kind != .float32 }) }
   if is_done(by) or by.is_told or (not is_simulated and not is_wanted) { return }
@@ -603,6 +612,12 @@ export positional fn settle(c: &Checking.Checking, by: &Choice, is_wanted: bool)
   // Of `unit64` and `float32` it is the first.
   keep(&c, &by, (at) { row(&c, at).kind != .float32 })
   by.left = if usual != 0 then usual else by.left & wrap(0 - by.left)
+}
+
+// Whether the test that is checked stands behind the function [of].
+positional fn is_tried(c: &Checking.Checking, of: u32) -> bool {
+  let own = c.called(c.test.of)
+  return own.means == .function and own.at == of
 }
 
 /// Whether no more than one version is left.

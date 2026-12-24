@@ -12,9 +12,6 @@ import RuleProofs
 import Rules
 import Supplies
 
-/// The most types of one choice.
-export const most_types: u32 = 3
-
 /// One choice of types, by their places in [RuleProofs.kinds], and what came of it.
 export struct Answer {
   first: u8 = 0
@@ -24,55 +21,47 @@ export struct Answer {
   outcome: RuleProofs.Outcome = .unmatched
 }
 
-/// What the prover says of a rule: an answer for each choice of types that the rule allows, how many steps it took, and
-/// the numbers for which the first one is wrong that is.
+/// What the prover says of a rule: an answer for each choice of types that the rule allows, how many steps it took in
+/// how many cases, and the numbers for which the first one is wrong that is.
 export struct Domain {
   answers: Lists.List(Answer)
   steps: u64
+  cases: u64
   numbers: [RuleProofs.Number]
 }
 
-/// Asks the prover about the rule [terms] for each choice of types: with sums that all fit and with others, and for
-/// each power of two that a constant is asked to be. What it needs meanwhile lies in [desk], and [to] in room of
-/// [keeps]. Returns `false` if there is too little room.
-export positional fn ask(terms: [Rules.Term], desk: &Arenas.Arena, keeps: &Supplies.Supply, to: &Domain) -> bool {
-  let mark = desk.mark()
-  let powers: u32 = if RuleProofs.has_power(terms) then 128 else 1
-  let types = stack([u32; most_types])
+/// Asks the prover about the rule [terms] for each choice of types. What it needs meanwhile lies in [desk], and [to] in
+/// room of [keeps]. Returns `false` if there is too little room.
+export positional fn ask(
+  terms: [Rules.Term],
+  lemmas: &RuleProofs.Lemmas,
+  desk: &Arenas.Arena,
+  keeps: &Supplies.Supply,
+  to: &Domain,
+) -> bool {
+  let types = stack([u32; RuleProofs.most_types])
   while true bound 10000 {
-    // The worst that came of it for these types.
-    var worst: RuleProofs.Outcome = .unmatched
-    var asked: u32 = 0
-    for claims in 0..2 {
-      for power in 0..powers {
-        let case = stack(RuleProofs.Case(types = types, claims = claims == 0, power = power))
-        desk.reset(mark)
-        let room = stack(Supplies.Supply)
-        room.open(&desk.source)
-        let outcome = RuleProofs.prove(&room, terms, &case)
-        sat(to.steps += case.steps)
-        asked = max(asked, case.asked)
-        if u8(outcome) > u8(worst) { worst = outcome }
-        if outcome == .differs and length(to.numbers) == 0 { to.numbers = keeps.copy(case.found) }
-        if worst == .differs { break }
-      }
-    }
-    if worst != .unmatched {
+    let told = stack(RuleProofs.Told)
+    let outcome = RuleProofs.settle(&desk, &lemmas, terms, types, &told)
+    sat(to.steps += told.steps)
+    sat(to.cases += told.cases)
+    if outcome == .differs and length(to.numbers) == 0 { to.numbers = keeps.copy(told.numbers[0..told.count] else []) }
+    if outcome != .unmatched {
       let own = Answer(
         first = wrap(u8(types[0])),
         second = wrap(u8(types[1])),
         third = wrap(u8(types[2])),
-        count = min(asked, most_types),
-        outcome = worst,
+        count = min(told.asked, RuleProofs.most_types),
+        outcome = outcome,
       )
       keeps.push(&to.answers, own)
     }
     // The next choice of the types that were asked for.
-    var at = min(asked, most_types)
+    var at = min(told.asked, RuleProofs.most_types)
     if at == 0 { return not keeps.short }
     while at != 0 bound 4 {
       at -= 1
-      if at + 1 < most_types { types[at + 1] = 0 else { break } }
+      if at + 1 < length(types) { types[at + 1] = 0 }
       wrap(types[at] += 1)
       if types[at] < length(RuleProofs.kinds) { break }
       if at == 0 { return not keeps.short }
@@ -230,13 +219,13 @@ const samples: [Sample] = [
   Sample(
     text = "x / a => x >> log(a) when power(a) and bits(x) <= 16",
     is = .wrong,
-    told = "It is wrong for i8 and i16: the two sides differ for `x = -127 i8`, `a = 2 i8`. It is proved for u8 and u16. With `unsigned(x)` behind `when` it asks for nothing else.",
+    told = "It is wrong for i8 and i16: the two sides differ for `x = -11 i8`, `a = 2 i8`. It is proved for u8 and u16. With `unsigned(x)` behind `when` it asks for nothing else.",
   ),
-  // Nobody can say anything of this quotient yet, so nothing is said of the rule.
+  // The product of two constants has more bits than the prover makes, so nothing is said of the rule.
   Sample(
-    text = "x + a => x + (((a / 2) << 1) + (a & 1)) when bits(x) <= 16",
+    text = "x + a + b => x + (a + b) + (a * b - b * a) when bits(x) <= 8",
     is = .open,
-    told = "No proof was found for i8 and i16, which says nothing of whether it holds there. It is proved for u8 and u16. With `unsigned(x)` behind `when` it asks for nothing else.",
+    told = "No proof was found for u8 and i8, which says nothing of whether it holds there. It is proved for no type.",
   ),
   // Two values that can be of two types.
   Sample(
@@ -256,8 +245,10 @@ property(nth: u32 in 0..length(samples)) {
   keeps.open(&kept.source)
   let terms = stack(Lists.List(Rules.Term))
   Rules.read(text = one.text, to = &terms, from = &kept.source) == none
+  let lemmas = stack(RuleProofs.Lemmas)
+  RuleProofs.begin(&lemmas, &desk)
   let domain = stack(Domain)
-  ask(terms.used(), &desk, &keeps, &domain)
+  ask(terms.used(), &lemmas, &desk, &keeps, &domain)
   verdict(&domain) == one.is
   let told = stack(Lists.List(u8))
   if one.is != .whole { say(&domain, &keeps, &told) }

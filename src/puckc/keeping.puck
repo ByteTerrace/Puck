@@ -11,8 +11,8 @@ import Usage
 import Views
 import Workspace
 
-/// What stands in front of each file but for those that are named by all their bytes: the digest of what follows, and
-/// the compiler that wrote it.
+// What stands in front of each file but for those that are named by all their bytes: the digest of what follows, and
+// the compiler that wrote it.
 const front_bytes: u64 = 2 * Pens.digest_bytes
 const name_bytes: u64 = 2 * Pens.digest_bytes
 const day: u64 = 86400
@@ -25,7 +25,7 @@ enum Sort: u8 {
   other = 0   // Not of these commands.
   own = 1     // It says which compiler made it.
   object = 2  // An image or a shader, which is the same from any compiler that makes it.
-  lines = 3   // The lines with `=>` that hold ([Shelves]).
+  proved = 3  // The keys of the lines with `=>` that hold ([Shelves]), and those of the rules ([Proving]).
   draft = 4   // What a command began to write.
 }
 
@@ -43,23 +43,27 @@ positional fn is_hex(text: [u8]) -> bool {
 
 // Which file one with the [name] is.
 positional fn sort_of(name: [u8]) -> Sort {
-  if name == "lines" { return .lines }
-  let front = name[0..min(name_bytes, length(name))]
+  // Such a name has the number between that says when it was begun.
   if Texts.ends_with(text = name, end = ".new") {
-    // The number between is when it was begun.
-    let from = if Texts.starts_with(text = name, front = "lines.") then 6 else name_bytes + 1
-    let number = name[from..sat(length(name) - 4)] else { return .other }
-    let is_begun = from == 6 or (length(front) == name_bytes and is_hex(front) and (name[name_bytes] else ' ') == '.')
-    return if is_begun and number != "" and all(for c in number { Texts.is_digit(c = c) }) then .draft else .other
+    var at = sat(length(name) - 4)
+    let end = at
+    while at > 0 and Texts.is_digit(c = name[sat(at - 1)]) bound name_bytes * 2 { sat(at -= 1) }
+    let is_begun = at != end and name[sat(at - 1)] == '.'
+    return if is_begun and named(name[0..sat(at - 1)]) != .other then .draft else .other
   }
+  return named(name)
+}
+
+positional fn named(name: [u8]) -> Sort {
+  if name == "arrows" or name == "rules" { return .proved }
   if length(name) != name_bytes or not is_hex(name) { return .other }
   // The other digest is half as long, with zeros behind it.
   return if all(for c in name[name_bytes / 2..] { c == '0' }) then .own else .object
 }
 
 example {
-  sort_of("lines") == .lines
-  sort_of("lines.123.new") == .draft
+  sort_of("arrows") == .proved and sort_of("rules") == .proved
+  sort_of("arrows.123.new") == .draft
   sort_of("notes.txt") == .other
       and sort_of("a.12.new") == .other
       and sort_of("") == .other
@@ -146,8 +150,9 @@ export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   say_line(&m, total, "in all")
   if others != 0 {
+    Shell.say("Files that are not of puckc, and stay: ")
     Shell.say_number(others)
-    Shell.say(" files there are not of puckc, and stay\n")
+    Shell.say("\n")
   }
   if left == 0 { return 0 }
   return Workspace.refuse(
@@ -166,7 +171,7 @@ example {
   let o = Options(days = 3, has_days = true, removes = false)
   is_old(o, .own, 3 * day) and not is_old(o, .own, 3 * day - 1)
   is_old(o, .draft, 3601) and not is_old(o, .draft, 3600)
-  is_old(Options(days = 0, has_days = true, removes = false), .lines, 0)
+  is_old(Options(days = 0, has_days = true, removes = false), .proved, 0)
 }
 
 // Returns how many bytes the file at [path] has, and puts into [to] which compiler made it, if it says so.
@@ -201,7 +206,7 @@ positional fn say_rows(m: &Shell.Shell, rows: [Row]) {
   for row in rows {
     let what = if row.sort == .own then compiler_name(&m, row.compiler, own)
         else if row.sort == .object then "images and shaders"
-        else if row.sort == .lines then "lines with `=>` that hold"
+        else if row.sort == .proved then "lines with `=>` and rules that are proved"
         else "drafts of files that nobody ended"
     say_line(&m, row.all, m.room.joined([what, ", ", day_name(&m, row.last / day)]))
   }
@@ -225,7 +230,7 @@ positional fn say_line(m: &Shell.Shell, count: Count, what: [u8]) {
   for text in stack([files, size]) {
     for _ in 0..sat(8 - length(text)) { Shell.say(" ") }
     Shell.say(text)
-    Shell.say(if address(text) == address(files) then " files" else " MB  ")
+    Shell.say(if address(text) == address(files) then (if count.files == 1 then " file " else " files") else " MB  ")
   }
   Shell.say(what)
   Shell.say("\n")

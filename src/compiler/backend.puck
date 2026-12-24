@@ -146,6 +146,7 @@ positional fn pass(
     if let step = &c.steps.used()[k] { step.member = number }
   }
   Regions.carry(&c)
+  Loops.share(&c)
   Loops.unroll(&c, false)
   b.turn_loops(terms, body.params)
   Loops.unroll(&c, true)

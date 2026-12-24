@@ -33,6 +33,8 @@ import Texts
 import TrialCode
 import Tried
 import Values
+import Views
+import Weighed
 
 const nowhere: u32 = Pir.nowhere
 
@@ -61,8 +63,9 @@ example {
 /// done. The interpreter alone tries the inputs, with what the source says.
 ///
 /// What [known] has of a line is taken as it is, and gets what is found out here, in memory of [keeps]. With [proves]
-/// all of it is found out again: what there is of a proof in [proofs] is checked, and a difference noted. Returns
-/// `false` if the system gives no memory.
+/// all of it is found out again: what there is of a proof in [proofs] is checked, and a difference noted. [facts] gets
+/// what is known of each version of a line that holds ([KeptProofs.put_fact]). Returns `false` if the system gives no
+/// memory.
 export positional fn run(
   c: &Checking.Checking,
   own: &Pir.Module,
@@ -76,11 +79,12 @@ export positional fn run(
   known: &KeptProofs.Known,
   keeps: &Supplies.Supply,
   proofs: &KeptProofs.Proofs,
+  facts: &Lists.List(u32),
   failures: &Lists.List(Tried.Failure),
 ) -> bool {
   let desk = stack(Arenas.Arena)
   if not desk.open(by = &by, first = 1 << 27) { return false }
-  settle(&c, &own, &m, &room, &code, &made, terms, &desk, proves, &known, &keeps, &proofs, &failures)
+  settle(&c, &own, &m, &room, &code, &made, terms, &desk, &by, proves, &known, &keeps, &proofs, &facts, &failures)
   desk.close()
   return not room.short and not code.room.short
 }
@@ -105,10 +109,12 @@ positional fn settle(
   made: &Edited.Written,
   terms: &[Rules.Term],
   desk: &Arenas.Arena,
+  by: &Pages.System,
   proves: bool,
   known: &KeptProofs.Known,
   keeps: &Supplies.Supply,
   proofs: &KeptProofs.Proofs,
+  facts: &Lists.List(u32),
   failures: &Lists.List(Tried.Failure),
 ) {
   let rows = Merged.by_symbol(&room, &m)
@@ -131,6 +137,9 @@ positional fn settle(
       wrap(known.found += 1)
       proofs.put(key, proofs.find(key), &room)
       room.push(&sides, Side(at = test.line, of = test.function))
+      let fact = stack(KeptProofs.Fact)
+      known.costs_of(key, &fact)
+      put_fact(&c, &room, test, name, &fact, &facts)
       let _ = say_holds(&own, name)
       continue
     }
@@ -189,12 +198,93 @@ positional fn settle(
       room.push(&sides, Side(at = test.line, of = test.function))
     }
     if failures.count != before or any(for one in sides.used() { one.of == test.function and one.is_open }) { continue }
+    let both = weigh(&m, &room, &t, &i, terms, &by, row - 1)
+    if both.is_wrong {
+      Tried.put_failure(&c, &room, &failures, .unproved, test.line, wrong_sides)
+      continue
+    }
+    if Weighed.is_dear(both) {
+      Tried.put_failure(&c, &room, &failures, .dear, test.line, dearer(&room, version(name), both))
+      continue
+    }
+    let fact = stack(KeptProofs.Fact)
+    fact.is_proved = all(for one in asked.lines.used() { one.outcome == .proved })
+    fact.both = both
+    put_fact(&c, &room, test, name, &fact, &facts)
     let _ = say_holds(&own, name)
-    known.add(key, &keeps)
+    known.add(key, &fact, &keeps)
     proofs.put(key, log.used(), &room)
     if is_known and (is_spared or length(proof) == 0) { known.differs = differs }
   }
   tell_open(&c, &room, sides.used(), &failures)
+}
+
+// Puts what [fact] says behind [facts], for the version of the line of [test] with the function [name].
+positional fn put_fact(
+  c: &Checking.Checking,
+  room: &Supplies.Supply,
+  test: Checking.Test,
+  name: [u8],
+  fact: &KeptProofs.Fact,
+  facts: &Lists.List(u32),
+) {
+  fact.name = name
+  fact.start = c.start(test.line)
+  fact.end = c.tree.tokens.token(sat(c.tree.node(test.line).end - 1)).end
+  KeptProofs.put_fact(&room, &facts, &fact)
+}
+
+// What both sides of the line in the row [row] of [m] cost, for the inputs that a trial of it draws.
+positional fn weigh(
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  t: &Tried.Trial,
+  i: &Drawn.Inputs,
+  terms: &[Rules.Term],
+  by: &Pages.System,
+  row: u32,
+) -> Weighed.Both {
+  let left = stack(Lists.List(u32))
+  let right = stack(Lists.List(u32))
+  if not Swaps.sides_in(&room, &m, row, &left, &right) { return Weighed.Both() }
+  let tries = stack(Weighed.Cases)
+  let frame: &[u8] = room.zeros(i.bytes)
+  let few = if i.items.count == 0 then 1 else Drawn.whole(&i, Weighed.most_cases)
+  let now = stack(Drawn.Input)
+  for place in 0..u32(min(if few != 0 then few else Weighed.most_draws, Weighed.most_draws)) {
+    if any(for leaf in i.leaves.used() { leaf.points }) or room.short { break }
+    let is_made = i.items.count == 0
+        or (if few != 0 then Drawn.nth(&i, &room, place, &now) else Drawn.make(&i, &room, place, &now))
+    if not is_made { continue }
+    Drawn.write(&i, &now, &frame)
+    let from = tries.lanes.count
+    for leaf in i.leaves.used() {
+      let bytes = leaf.type.kind.bytes()
+      for lane in 0..u32(leaf.type.lanes) {
+        room.push(&tries.lanes, Views.read_number(frame, sat(leaf.at + lane * bytes), bytes, 0u128))
+      }
+    }
+    tries.each = wrap(tries.lanes.count - from)
+    sat(tries.count += 1)
+  }
+  tries.is_whole = few != 0
+  return Weighed.weigh(&by, terms, &m, row, left.used(), right.used(), [], &tries)
+}
+
+// What is said of a line whose sides [Weighed] could not make code of to weigh them.
+const wrong_sides: [u8] = "The code that puckc made of the two sides to weigh them is not right. That is a fault of puckc and says nothing against the line."
+
+// Why a line is refused that costs more, for the version [of] of its function.
+positional fn dearer(room: &Supplies.Supply, of: [u8], both: Weighed.Both) -> [u8] {
+  return room.joined([
+    if of == "" then "" else "For `",
+    of,
+    if of == "" then "The left side usually takes " else "` the left side usually takes ",
+    Weighed.said(&room, both.left),
+    ", and the right side ",
+    Weighed.said(&room, both.right),
+    ". A right side may be worse by a quarter in each."
+  ])
 }
 
 /// Says that the lines of the function [name] of [m] hold. Returns `false` if there is no such function.
@@ -370,16 +460,19 @@ positional fn refutes(
   for k in 0..asked.lines.count {
     let line = asked.lines.get(k) else { break }
     if line.outcome != .differs { continue }
-    let now = stack(Drawn.Input)
-    put_input(&i, &room, line.input.each(asked.numbers.used()), asked.places.used(), &now)
-    // Of a view, and of what is not there, the prover knows less than the types say.
-    if not Drawn.allows(&i, &now) { continue }
-    let frame: &[u8] = room.zeros(i.bytes)
-    t.run.memory = &frame
-    t.spent = 0
-    if not t.fails_with(&room, &i, &now, f) { continue }
-    Tried.tell_wrong(&c, &m, &room, &t, &i, &now, test, f, &failures)
-    return true
+    for input in stack([line.input, line.other]) {
+      if input.count == 0 and line.input.count != 0 { continue }
+      let now = stack(Drawn.Input)
+      put_input(&i, &room, input.each(asked.numbers.used()), asked.places.used(), &now)
+      // Of a view, and of what is not there, the prover knows less than the types say.
+      if not Drawn.allows(&i, &now) { continue }
+      let frame: &[u8] = room.zeros(i.bytes)
+      t.run.memory = &frame
+      t.spent = 0
+      if not t.fails_with(&room, &i, &now, f) { continue }
+      Tried.tell_wrong(&c, &m, &room, &t, &i, &now, test, f, &failures)
+      return true
+    }
   }
   return false
 }
@@ -405,7 +498,9 @@ positional fn why(m: &Pir.Module, room: &Supplies.Supply, of: Swaps.Verdict) -> 
   if of.why == .loose {
     return "What has to hold for it asks about a number that its left side does not hand over, so nothing says there what that is."
   }
-  if of.why == .chooses { return "One of its sides has a choice, a loop or a block in it. A function can have these." }
+  if of.why == .chooses {
+    return "Its left side has a choice, a loop or a block in it, or its right one a loop without a limit. A function can have these."
+  }
   if of.why == .types { return "Its sides are of different types." }
   let does = if of.does == .memory then "` works with memory, so its calls stay where they are."
       else if of.does == .stops
@@ -489,9 +584,9 @@ positional fn versions(c: &Checking.Checking, room: &Supplies.Supply, sides: [Si
   return all
 }
 
-// The types in the name of the function of an `identity`: "u8" in "wrapped'u8'2'identity", where 2 is the number of
+/// The types in the name of the function of an `identity`: "u8" in "wrapped'u8'2'identity", where 2 is the number of
 // the block.
-positional fn version(name: [u8]) -> [u8] {
+export positional fn version(name: [u8]) -> [u8] {
   let first = first_position(for it in name where it == '\'') else { return "" }
   let own = name[first..]
   let end = Texts.find(text = own, part = "'identity") else { return "" }

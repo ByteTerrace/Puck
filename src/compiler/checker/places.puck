@@ -461,10 +461,12 @@ export positional fn unread(c: &Checking.Checking, at: Checking.Found, own: Chec
   return c.value(value, at.type, nowhere)
 }
 
-// Has [value] be the same number as [was].
+// Has [value] be the same number as [was]. Where that one lies now a condition may have said, which holds no longer
+// than its block: so it is learned of [value] and taken back with the rest, since whoever reads the place behind that
+// block ties the next value to this one.
 positional fn tie(c: &Checking.Checking, was: u32, value: u32) {
-  c.draft.set_range(value, c.draft.known(was)[0].range)
   c.draft.set_same(value, was)
+  c.learned.refine(&c.draft, value, c.learned.range(&c.draft, was))
 }
 
 // Whether a place of [type] holds a length behind an address. That is read each time, but it stays the same number.

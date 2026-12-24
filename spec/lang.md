@@ -1035,14 +1035,15 @@ export's [interface](plan.md#1-products-and-their-keys) invalidates callers.
 
 A view cannot be read, written or handed on after its memory was given back
 (`E019`). The checker follows views in structs, lists, optionals and blocks,
-through loops, single arms and calls. In a loop a `stack` buffer ends when a
-later turn makes it again. A struct that the function makes shows nothing until
-something is put there. What a function finds in a struct counts as what the
-other functions of the module put there. What may be one of several places, as in
-`if c then &p.a else &p.b` or `all[k]`, counts as each of them until the same
-condition is asked again. The message names the use, the place that ended the
-memory and the function that said so. Copy what is still needed first, or take
-the view again:
+through loops, single arms and calls: a call also fails if its function reads
+what it was handed after it gave that back. In a loop a `stack` buffer ends
+when a later turn makes it again. A struct that the function makes shows
+nothing until something is put there. What a function finds in a struct counts
+as what the other functions of the module put there. What may be one of
+several places, as in `if c then &p.a else &p.b` or `all[k]`, counts as each
+of them until the same condition is asked again. The message names the use,
+the place that ended the memory and the function that said so. Copy what is
+still needed first, or take the view again:
 
 ```puck
 let first = room([u8; 16], &arena.source) else { return 0 }
@@ -1053,8 +1054,10 @@ return kept        // `first[0]` here is E019
 
 It refuses only what it can trace. A view stays unchecked if it came through
 an address or from a foreign function. A view can show any number of places.
-`puckc check` names each function where it let go of a view and says why.
-It can lose track of a member or reach a limit on loops or calls.
+`puckc check` names each function where it let go of a view. It can lose track
+of a member, or of what lies more than two views deep in what a function is
+handed, or reach a limit on loops or calls. `link`, `compose` and `run` leave
+that to `check`.
 Nor does a [growing](../src/std/collections/growable.puck) list that moves end
 the views of its old block. An element that is put back into its list counts as
 the one that was there before. In a raw module, a reset to a number that is not
@@ -1166,9 +1169,12 @@ Each version of the function is tried as a `property` is, but not that for `floa
   the function out. At least one version has to meet it.
 - A line calls the function that it stands behind: on its left side if it has `=>`.
 - The right side of `=>` calls fewer functions than the left, and repeats no
-  name more often (`X011`). So taking the right side for the left always ends,
-  in whatever order and with the lines of whatever modules.
-- A use of a line with `=>` asks for the ranges of its parameters. It cannot ask whether
+  name more often (`X011`). It may call as many if the function goes that the line stands
+  behind, and each that comes stands above that in the module. So taking the right side for
+  the left always ends, in whatever order and with the lines of whatever modules.
+- A call of the function that says nothing else means the version that is tried:
+  `low_mask(count = 0) => 0`. So it is in a `property` too.
+- A use of a line with `=>` asks for the ranges of the parameters that the line names. It cannot ask whether
   a number is that of an enum. So the left side hands an enum, an optional or a struct
   with a `where` as it is to a function that takes that type, or the line is refused
   (`X011`): `price(s = s)` for a `Sort`, and not `price(x = u8(s))`.
@@ -1214,13 +1220,41 @@ identity(x: T, to: T in 1..) {
 }
 ```
 
+A line that is so can still make code worse. So the compiler
+[weighs](../src/compiler/weighed.puck) both sides with its price model: as code of their
+own for the baseline target, for each version of the function, over up to 400 inputs that
+meet what stands behind `when`. The right side is refused (`X011`) if it is worse than the
+left one by more than a quarter in one of three things: the usual time, the longest time,
+or the bytes of its code with that of what it still calls. A quarter is how far a price may
+be from what a Steam Deck measures. Less than a cycle (0.29 ns) or 16 bytes never counts,
+since the model cannot tell such code apart. The message has both prices. With `==` the
+line stays true and tried, and changes no code:
+
+```puck
+identity(a: u32) {
+  small(a = a) => (a << 29) >> 29
+  small(a = a) == a % 1000003 % 8 when a < 1000
+}
+```
+
+The longest time knows nothing of `when`. The prices are the same on every machine, and
+follow from the code of the two sides alone: no other line changes them. They change with
+the price model. What is known of a line is known for one compiler, so the first check with
+another model weighs each line of the library and of the worlds again, and one that is
+clearly worse now is told as any mistake. Whoever changes the model mends it with that
+change. For that the difference has to grow past the margin, which a small correction does
+not do to a line that pays.
+
 This is decided whenever the module of the line is checked, so also by `run`, `build`,
 `compose`, `serve` and `link`. That a line holds is [kept](../src/puckc/README.md#what-a-save-does-again)
 until its code or that of something it calls changes, whatever the names and the comments say.
 It goes by the source alone. The limits
 count steps and gates, never time, so every machine makes the same code.
 
-`puckc proofs` asks the same of the rules of the built-in operators.
+`puckc proofs` asks the same of the rules of the built-in operators, and then lists the
+lines with `=>` of the library. `puckc proofs <path>...` lists those of these sources and
+those that they use: for each version whether it was proved or tried, what both sides cost,
+and how many calls have the right side now or keep the left one.
 
 What a line gives is what the code as written gives. `why`, the checker in constants and
 the trial of blocks run that code, and the machine code has the right sides in it.
@@ -1231,6 +1265,8 @@ says nothing of them. A line that calls through an interface is refused with
 
 The compiler uses a line before it puts functions into each other, and only where:
 
+- The left side is made of calls and operators alone. The right side can have choices,
+  and loops with a limit, such as a division of 256 bits.
 - Nothing but the time can differ. Every function that the line calls works with
   values alone, does not call itself, has a limit for each loop, and has no step
   that can end the program, such as a loop with a `bound` that it could reach.
@@ -1238,9 +1274,13 @@ The compiler uses a line before it puts functions into each other, and only wher
   place: by its numbers, by the ranges of its values, or since an `if`
   around it asked the same. A range that a function on the left side asks for
   anyway needs no proof.
-- More calls go than come. What the left side worked out may be read elsewhere,
-  and then stays.
+- More calls go than come, or as many where the line has as many on both sides. What the
+  left side worked out may be read elsewhere, and then stays.
 - The right side calls no function that leads back to the one that is changed.
+- The right side costs no more there, with the constants and the ranges that are known at
+  that place. For `over(a = a, b = 1u32 << n)` a product can be better than a division, and
+  for an `n` of 3 the left side is one shift. Then the call stays as it is, and nothing is
+  said. Of two that take the same time the one with fewer bytes is taken, and else the right.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
 for it. Shaders are not changed.

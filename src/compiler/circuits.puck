@@ -21,8 +21,9 @@ export enum Is: u8 {
   differ = 3    /// Whether one of them is.
 }
 
-/// A gate and the two bits that it reads. A bit is twice the number of its gate, and one more for its opposite.
-export struct Gate { is: Is = .constant a: u32 = 0 b: u32 = 0 }
+/// A gate and the two bits that it reads. A bit is twice the number of its gate, and one more for its opposite. [place]
+/// is the bit of a word that it was made for, or 0: whoever goes through the gates can go by that ([ChainProofs]).
+export struct Gate { is: Is = .constant a: u32 = 0 b: u32 = 0 place: u32 = 0 }
 
 /// Gates, and the words made of them. A word is a span of [bits], the lowest first.
 export struct Circuit {
@@ -33,6 +34,8 @@ export struct Circuit {
   /// How many gates it may have, and whether more were asked for: then its bits say nothing.
   most: u32
   is_full: bool
+  // The [Gate.place] of what is made now.
+  place: u32
 }
 
 /// Has [c] be empty, with room for [most] gates.
@@ -60,7 +63,7 @@ positional fn gate(c: &Circuit, is: Is, a: u32, b: u32) -> u32 {
     c.room.mark_short()
     return no
   }
-  if number == next { c.room.push(&c.gates, Gate(is = is, a = a, b = b)) }
+  if number == next { c.room.push(&c.gates, Gate(is = is, a = a, b = b, place = c.place)) }
   return wrap(2 * number)
 }
 
@@ -69,6 +72,9 @@ export positional fn gate_of(c: &Circuit, bit: u32) -> Gate { return c.gates.get
 
 /// A new bit of which nothing is known.
 export positional fn input(c: &Circuit) -> u32 { return gate(&c, .input, c.gates.count, 0) }
+
+/// Has the gates that are made next stand at [place] ([Gate.place]).
+export positional fn at_place(c: &Circuit, place: u32) { c.place = place }
 
 /// Whether both bits are set.
 export positional fn both(c: &Circuit, x: u32, y: u32) -> u32 {
@@ -162,7 +168,11 @@ export positional fn known(c: &Circuit, word: Spans.Span) -> u256? {
 /// A word of [count] bits of which nothing is known.
 export positional fn inputs(c: &Circuit, count: u32) -> Spans.Span {
   let from = c.bits.count
-  for _ in 0..count { c.room.push(&c.bits, input(&c)) }
+  for k in 0..count {
+    c.place = k
+    c.room.push(&c.bits, input(&c))
+  }
+  c.place = 0
   return since(&c, from)
 }
 
@@ -190,6 +200,7 @@ export enum Pairs: u8 { both = 0 either = 1 differ = 2 }
 export positional fn paired(c: &Circuit, pairs: Pairs, a: Spans.Span, b: Spans.Span) -> Spans.Span {
   let from = c.bits.count
   for k in 0..a.count {
+    c.place = k
     let x = at(&c, a, k)
     let y = at(&c, b, k)
     let made = if pairs == .both then both(&c, x, y)
@@ -197,6 +208,7 @@ export positional fn paired(c: &Circuit, pairs: Pairs, a: Spans.Span, b: Spans.S
         else differ(&c, x, y)
     c.room.push(&c.bits, made)
   }
+  c.place = 0
   return since(&c, from)
 }
 
@@ -212,7 +224,11 @@ export positional fn chosen(c: &Circuit, by: u32, a: Spans.Span, b: Spans.Span) 
   if by == yes { return a }
   if by == no { return b }
   let from = c.bits.count
-  for k in 0..a.count { c.room.push(&c.bits, choose(&c, by, at(&c, a, k), at(&c, b, k))) }
+  for k in 0..a.count {
+    c.place = k
+    c.room.push(&c.bits, choose(&c, by, at(&c, a, k), at(&c, b, k)))
+  }
+  c.place = 0
   return since(&c, from)
 }
 
@@ -221,12 +237,14 @@ export positional fn sum(c: &Circuit, a: Spans.Span, b: Spans.Span, carry: u32) 
   let from = c.bits.count
   var more = carry
   for k in 0..a.count {
+    c.place = k
     let x = at(&c, a, k)
     let y = at(&c, b, k)
     let one = differ(&c, x, y)
     c.room.push(&c.bits, differ(&c, one, more))
     more = choose(&c, one, more, x)
   }
+  c.place = 0
   return since(&c, from)
 }
 
@@ -239,25 +257,35 @@ export positional fn difference(c: &Circuit, a: Spans.Span, b: Spans.Span) -> Sp
 export positional fn less(c: &Circuit, a: Spans.Span, b: Spans.Span, signed: bool) -> u32 {
   var is = no
   for k in 0..a.count {
+    c.place = k
     let turned: u32 = if signed and k + 1 == a.count then 1 else 0
     let x = at(&c, a, k) ^ turned
     let y = at(&c, b, k) ^ turned
     is = choose(&c, differ(&c, x, y), y, is)
   }
+  c.place = 0
   return is
 }
 
 /// Whether all their bits are the same.
 export positional fn same(c: &Circuit, a: Spans.Span, b: Spans.Span) -> u32 {
   var is = yes
-  for k in 0..max(a.count, b.count) { is = both(&c, is, differ(&c, at(&c, a, k), at(&c, b, k)) ^ 1) }
+  for k in 0..max(a.count, b.count) {
+    c.place = k
+    is = both(&c, is, differ(&c, at(&c, a, k), at(&c, b, k)) ^ 1)
+  }
+  c.place = 0
   return is
 }
 
 /// Whether a bit of [a] is set.
 export positional fn any_of(c: &Circuit, a: Spans.Span) -> u32 {
   var is = no
-  for k in 0..a.count { is = either(&c, is, at(&c, a, k)) }
+  for k in 0..a.count {
+    c.place = k
+    is = either(&c, is, at(&c, a, k))
+  }
+  c.place = 0
   return is
 }
 
@@ -276,6 +304,7 @@ export positional fn shifted(c: &Circuit, a: Spans.Span, by: Spans.Span, way: Wa
     if goes == no { continue }
     let from = c.bits.count
     for k in 0..a.count {
+      c.place = k
       let far = k + step
       let other = if way == .up then (if k < step then no else at(&c, now, k - step))
           else if way == .turn then at(&c, now, if k < step then wrap(a.count + k - step) else k - step)
@@ -284,6 +313,7 @@ export positional fn shifted(c: &Circuit, a: Spans.Span, by: Spans.Span, way: Wa
           else no
       c.room.push(&c.bits, choose(&c, goes, other, at(&c, now, k)))
     }
+    c.place = 0
     now = since(&c, from)
   }
   return now
@@ -296,7 +326,11 @@ export positional fn product(c: &Circuit, a: Spans.Span, b: Spans.Span, count: u
     let by = at(&c, b, k)
     if by == no { continue }
     let from = c.bits.count
-    for i in 0..count { c.room.push(&c.bits, if i < k then no else both(&c, by, at(&c, a, i - k))) }
+    for i in 0..count {
+      c.place = i
+      c.room.push(&c.bits, if i < k then no else both(&c, by, at(&c, a, i - k)))
+    }
+    c.place = 0
     all = sum(&c, all, since(&c, from), no)
   }
   return all
@@ -332,8 +366,8 @@ export positional fn ones(c: &Circuit, a: Spans.Span, count: u32) -> Spans.Span 
   return all
 }
 
-/// How many bits of [a] are clear below the lowest that is set, or above the highest if it looks [down], in [count]
-/// bits.
+/// How many bits of [a] are clear above the highest that is set, or below the lowest if it looks [down] there, in
+/// [count] bits.
 export positional fn zeros(c: &Circuit, a: Spans.Span, down: bool, count: u32) -> Spans.Span {
   var all = number(&c, a.count, count)
   for k in 0..a.count {

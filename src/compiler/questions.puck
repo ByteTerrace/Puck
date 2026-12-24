@@ -250,6 +250,13 @@ const reasons: [[u8]] = [
   "a quotient is no more than the whole",
   "what is left is less than the divisor",
   "the square of a whole root is no more than the number, and the next square is",
+  "a number is no more than a quotient where as many times the divisor are no more than the whole",
+  "two numbers times the same one are in the order of the two",
+  "a quotient by 2 or more is at most half of the whole",
+  "0 times a number is 0",
+  "a proof of its own, for all words with so many bits",
+  "what is left has the sign of the whole, and the quotient that of the two together",
+  "a whole of a smaller size than the divisor is left as it is",
 ]
 
 const signs: [[u8]] = [" +", " -", " *", " %", " /", " known", " zeros", " only"]

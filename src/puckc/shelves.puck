@@ -185,7 +185,7 @@ positional fn free_path(
 }
 
 // The file in [folder] for the keys of the lines with `=>` that hold. Each has the compiler in it.
-positional fn lines_in(m: &Shell.Shell, folder: [u8]) -> [u8] { return m.room.joined([folder, "/lines"]) }
+positional fn lines_in(m: &Shell.Shell, folder: [u8]) -> [u8] { return m.room.joined([folder, "/arrows"]) }
 
 /// Says how many modules [s] checked and what it did for their lines with `=>`, if `PUCK_KEPT` asks for it.
 export positional fn say_counts(m: &Shell.Shell, s: &Sessions.Session) {

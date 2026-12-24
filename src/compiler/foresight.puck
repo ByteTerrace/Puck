@@ -1,0 +1,113 @@
+/// Foresees which way a jump goes by the jumps before it, as a processor does. The interpreter asks it for each
+/// condition of the cases that are counted, and so the price model knows how many guesses go wrong.
+///
+///     let is_right = t.foresees(base, step, held)
+///     t.push(held)
+///
+/// It is a small form of what Zen 2 has beside others (Seznec and Michaud, A Case for (Partially) TAgged GEometric
+/// History Length Branch Prediction, 2006). Four tables know a jump by the last 5, 14, 40 and 112 ways that any jumps
+/// went, and the longest one that knows it says what comes. `base` is what the jump alone suggests.
+module Foresight
+import Chance
+
+const lengths: [u32] = [5, 14, 40, 112]
+const rows: u64 = 4096
+
+/// How many entries [Tables] has.
+export const entries: u64 = rows * length(lengths)
+
+/// The tables, and the ways of the last 128 jumps with the last one in the lowest bit. In an entry stand from below the
+/// counter from 0 to 7, which says that the jump holds from 4 on, how useful it was, and the tag of its jump and past.
+export struct Tables { all: &[u32] past: u128 }
+
+const tag_at: u32 = 16
+const useful_at: u32 = 8
+
+positional fn counter(entry: u32) -> u32 { return entry & 7 }
+
+positional fn useful(entry: u32) -> u32 { return (entry >> useful_at) & 3 }
+
+positional fn put(tag: u32, useful: u32, counter: u32) -> u32 {
+  return (tag << tag_at) | (useful << useful_at) | counter
+}
+
+// The place of a jump in a table with the past that this looks at, and its tag, which is not 0.
+struct Spot { at: u64 tag: u32 in 0..=0xFFFF }
+
+positional fn spot(t: &Tables, k: u64 in 0..length(lengths), step: u32) -> Spot {
+  let long = lengths[k]
+  let seen = t.past & (greatest(u128) >> (128 - long))
+  let low: u64 = wrap(u64(seen))
+  let high = u64(seen >> 64)
+  var h = wrap((low ^ wrap(u64(step) * 0x9E3779B97F4A7C15)) * 0xBF58476D1CE4E5B9)
+  h = h ^ (h >> 31)
+  h = wrap((h ^ wrap(high + k)) * 0x94D049BB133111EB)
+  h = h ^ (h >> 29)
+  return Spot(at = rows * k + h % rows, tag = u32((h >> 32) & 0xFFFF) | 1)
+}
+
+/// Whether it was foreseen that the condition of the jump [step] holds, or does not, as [held] says now.
+export positional fn foresees(t: &Tables, base: bool, step: u32, held: bool) -> bool {
+  var says = base
+  var other = base
+  var from = length(lengths)
+  let spots = stack([Spot; length(lengths)])
+  for k in 0..length(lengths) {
+    spots[k] = spot(&t, k, step)
+    let entry = t.all[spots[k].at] else 0
+    if entry >> tag_at != spots[k].tag { continue }
+    other = says
+    says = counter(entry) >= 4
+    from = k
+  }
+  let is_known = from < length(lengths)
+  var final = says
+  if is_known {
+    let at = spots[from].at
+    let entry = t.all[at] else 0
+    let had = counter(entry)
+    // One that is new says less than what knows the jump by a shorter past.
+    if useful(entry) == 0 and (had == 3 or had == 4) { final = other }
+    let next: u32 = if held then min(had + 1, 7) else sat(had - 1)
+    let use: u32 = if says == other then useful(entry)
+        else if says == held then min(useful(entry) + 1, 3)
+        else sat(useful(entry) - 1)
+    t.all[at] = put(entry >> tag_at, use, next) else { return final == held }
+  }
+  if final == held { return true }
+  // It gets a longer past, in the first table that has a place for that.
+  for k in (if is_known then from + 1 else 0)..length(lengths) {
+    let at = spots[k].at
+    let entry = t.all[at] else 0
+    if useful(entry) == 0 {
+      t.all[at] = put(spots[k].tag, 0, if held then 4 else 3) else { break }
+      break
+    }
+    t.all[at] = put(entry >> tag_at, sat(useful(entry) - 1), counter(entry)) else { break }
+  }
+  return false
+}
+
+/// A jump went so.
+export positional fn push(t: &Tables, held: bool) { t.past = (t.past << 1) | (if held then 1 else 0) }
+
+// How often jumps that go as [way] says are missed in the last half of [count].
+positional fn missed(count: u32, way: fn(nth: u32) -> bool) -> u32 {
+  let t = stack(Tables(all = stack([u32; entries]), past = 0))
+  var missed: u32 = 0
+  for k in 0..count {
+    let held = way(nth = k)
+    let is_right = t.foresees(false, 1, held)
+    if not is_right and 2 * u64(k) >= count { sat(missed += 1) }
+    t.push(held)
+  }
+  return missed
+}
+
+example {
+  // The end of a loop that always takes 30 turns is learned.
+  missed(6000, (nth) { nth % 30 == 29 }) < 30
+  // Nothing foresees what follows no rule: of 3 in 10 it misses a few more than those.
+  let random = missed(6000, (nth) { Chance.splitmix64(seed = 1, index = nth) % 10 < 3 })
+  random > 850 and random < 1300
+}

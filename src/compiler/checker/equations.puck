@@ -2,12 +2,14 @@
 /// behind. `left => right` says as well that the right side can take the place of the left one, and is refused where
 /// doing that could go on for ever or make code larger:
 ///
-/// - The right side calls fewer functions than the left one.
+/// - The right side calls fewer functions than the left one, or as many: then the function goes that the line stands
+///   behind, and each that comes stands above it in the same module.
 /// - No name stands on the right side more often than on the left one.
 ///
-/// Whatever a name stands for is then there no more often than before, so that each such step takes at least one call
-/// out of what a value is made of. So any number of them ends, in any order, whoever wrote them: no module has to know
-/// the lines of another. `gcd(a = a, b = b) => gcd(a = b, b = a)` is refused, and holds with `==`.
+/// Whatever a name stands for is then there no more often than before. Each such step takes at least one call out of
+/// what a value is made of, or leaves as many and puts lower ones there, which no other step makes higher without
+/// taking one out. So any number of them ends, in any order, whoever wrote them: no module has to know the lines of
+/// another. `gcd(a = a, b = b) => gcd(a = b, b = a)` is refused, and holds with `==`.
 ///
 /// A line whose left side is a round trip, `g(f(x))`, can say behind `via` what `f(x)` is, worked out another way.
 module Equations
@@ -75,8 +77,10 @@ export positional fn check(c: &Checking.Checking, node: u32) {
     TellDeclared.equation(&c, node, .leaves_open, c.names.text(c.test.of))
     return
   }
-  if calls(&c, right, Checking.Meaning()) >= calls(&c, left, Checking.Meaning()) {
-    TellDeclared.equation(&c, node, .no_fewer_calls, "")
+  let goes = calls(&c, left, Checking.Meaning())
+  let comes = calls(&c, right, Checking.Meaning())
+  if comes > goes or (comes == goes and not goes_up(&c, left, right, own)) {
+    TellDeclared.equation(&c, node, .no_fewer_calls, c.names.text(c.test.of))
     return
   }
   let when = clause(&c, node, "when")
@@ -101,6 +105,21 @@ export positional fn check(c: &Checking.Checking, node: u32) {
       return
     }
   }
+}
+
+// Whether the function [own], which the line stands behind, is on the right side less often than on the left one, and
+// each that is there more often stands above it.
+positional fn goes_up(c: &Checking.Checking, left: u32, right: u32, own: Checking.Meaning) -> bool {
+  if calls(&c, right, own) >= calls(&c, left, own) { return false }
+  let from = (c.functions.get(own.at) else Checking.Function(outside = "")).node
+  for at in right..max(right, c.tree.node(right).next) {
+    if not is_call(&c, at) { continue }
+    let to = Leads.target(&c, at)
+    let stands = (c.functions.get(to.at) else Checking.Function(node = nowhere, outside = "")).node
+    if c.kind(c.part(at, 0)) == .Name and stands < from { continue }
+    if calls(&c, right, to) > calls(&c, left, to) { return false }
+  }
+  return true
 }
 
 // The first place in [other] that names [name], or a member of it, of which the left side [left] hands nothing over:
@@ -233,7 +252,8 @@ export positional fn middle(c: &Checking.Checking, node: u32) -> u32 {
 
 /// Has [Swaps] use the line [node] if it can: its sides are the same if [ask] holds, and all of that counts only where
 /// [holds] does, if that is one. What a parameter can be counts too, unless a function on the left side takes no more
-/// than that. The calls of the line are in [Checking.Checking.calling] from the one at [from] on.
+/// than that, and nothing is asked of one that the line does not name. The calls of the line are in
+/// [Checking.Checking.calling] from the one at [from] on.
 export positional fn use(c: &Checking.Checking, node: u32, ask: u32, holds: u32, from: u32) {
   if holds != nowhere { Reports.asks(&c, holds) }
   let test = c.functions.get(c.test.function) else { return }
@@ -241,6 +261,10 @@ export positional fn use(c: &Checking.Checking, node: u32, ask: u32, holds: u32,
   var at: u32 = 0
   for param in c.params_of(test.params) {
     let leaves = Records.leaves(&c, param.type.type)
+    if names(&c, node, c.names.text(param.name)) == 0 {
+      sat(at += leaves.count)
+      continue
+    }
     // What stands for something else that is drawn does not have all of its values.
     if param.fills != 0 or not is_kept(&c, left, from, param.type.type, at) {
       TellDeclared.equation(&c, node, .promised, c.names.text(param.name))

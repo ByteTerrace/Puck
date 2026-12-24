@@ -1,0 +1,163 @@
+/// What is known of the lines `left => right` of an `identity`: whether they were proved or tried, what both sides
+/// cost, and how many calls became the right one. `puckc proofs` and the pages of `puckc reference` show it.
+raw module Arrows
+import KeptModules
+import KeptProofs
+import Lists
+import Pir
+import Sessions
+import Settled
+import Supplies
+import Swaps
+import Weighed
+
+/// A version of a line, such as that for `u8`: where it stands in one of the sources of a session, and what is known of
+/// it. [used] calls have its right side, and [left] others fit it and would cost more with that.
+export struct Row {
+  source: u32 = 0
+  name: [u8] = ""      /// The function that has its code, with its module in front.
+  of: [u8] = ""
+  start: u32 = 0
+  end: u32 = 0
+  is_proved: bool = false
+  both: Weighed.Both = Weighed.Both()
+  used: u64 = 0
+  left: u64 = 0
+}
+
+/// How often the line with the function [name], with its module in front, was used, and how often it was not.
+export struct Use { name: [u8] = "" used: u64 = 0 left: u64 = 0 }
+
+/// Puts what is known of the lines of the module [name], which [made] is, behind [to]. [uses] says what became of
+/// calls.
+export positional fn list_of(
+  r: &Supplies.Supply,
+  made: &KeptModules.Made,
+  name: [u8],
+  source: u32,
+  uses: [Use],
+  to: &Lists.List(Row),
+) {
+  let facts = stack(Lists.List(KeptProofs.Fact))
+  KeptProofs.read_facts(&r, made.facts, &facts)
+  for one in facts.used() {
+    let row = stack(Row)
+    row.source = source
+    row.name = r.joined([name, ".", one.name])
+    row.of = Settled.version(one.name)
+    row.start = one.start
+    row.end = one.end
+    row.is_proved = one.is_proved
+    row.both = one.both
+    for use in uses {
+      if use.name != row.name { continue }
+      row.used = use.used
+      row.left = use.left
+    }
+    r.push(&to, row)
+  }
+}
+
+/// Puts what is known of all lines in the modules of [s] behind [to]. [s] has checked them.
+export positional fn list(r: &Supplies.Supply, s: &Sessions.Session, to: &Lists.List(Row)) {
+  let uses = stack(Lists.List(Use))
+  count_uses(&r, &s, &uses)
+  for part in s.parts.used() {
+    if part.made == 0 { continue }
+    list_of(&r, &KeptModules.made_at(part.made)[0], part.name, part.source, uses.used(), &to)
+  }
+}
+
+// [name] without what says which version of a function it is.
+positional fn plain(name: [u8]) -> [u8] {
+  let end = first_position(for it in name where it == '\'') else length(name)
+  return name[0..end] else name
+}
+
+/// Counts in the code of each module of [s] what became of the calls that a line fits, and adds that to [uses].
+export positional fn count_uses(r: &Supplies.Supply, s: &Sessions.Session, uses: &Lists.List(Use)) {
+  // The functions that have lines. Code that calls none of them has nothing to count.
+  let with = stack(Lists.List([u8]))
+  for part in s.parts.used() {
+    if part.made == 0 { continue }
+    let facts = stack(Lists.List(KeptProofs.Fact))
+    KeptProofs.read_facts(&r, KeptModules.made_at(part.made)[0].facts, &facts)
+    for one in facts.used() {
+      let name = r.joined([part.name, ".", plain(one.name)])
+      if not any(for it in with.used() { it == name }) { r.push(&with, name) }
+    }
+  }
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    if part.made == 0 { continue }
+    let own = &KeptModules.made_at(part.made)[0]
+    let m = &own.module
+    var calls = length(own.facts) != 0
+    for e in m.externals.used() {
+      if calls { break }
+      let name = r.joined([Pir.text(of = &m, symbol = e.library), ".", plain(Pir.text(of = &m, symbol = e.symbol))])
+      calls = any(for it in with.used() { it == name })
+    }
+    if not calls or s.linked(k, &m, false, "") == 0 { continue }
+    let found = stack(Lists.List(Swaps.Use))
+    let _ = Swaps.run_counted(&s.code, &s.made, &s.merge.to, true, &found)
+    for one in found.used() {
+      let text = Pir.text(of = &s.merge.to, symbol = one.name)
+      let name: [u8] = if any(for it in text { it == '.' }) then r.joined([text]) else r.joined([part.name, ".", text])
+      var at: u32 = 0
+      while at < uses.count and (uses.get(at) else Use()).name != name bound greatest(u32) { at += 1 }
+      if at == uses.count { r.push(&uses, Use(name = name)) }
+      if let use = &uses.used()[at] {
+        use.used = sat(use.used + one.used)
+        use.left = sat(use.left + one.left)
+      }
+    }
+  }
+}
+
+/// Whether both are versions of one line.
+export positional fn is_same_line(a: &Row, b: &Row) -> bool { return a.source == b.source and a.start == b.start }
+
+/// Whether some version of the line of [one] fits a call.
+export positional fn is_met(all: [Row], one: &Row) -> bool {
+  return any(for it in all { it.source == one.source and it.start == one.start and (it.used != 0 or it.left != 0) })
+}
+
+/// The usual time of the right side for that of the left one, the longest, and the bytes, such as "0.29 ns for 4.74".
+export struct Costs { usual: [u8] = "" longest: [u8] = "" bytes: [u8] = "" }
+
+export positional fn costs(r: &Supplies.Supply, one: &Row, to: &Costs) {
+  let left = one.both.left
+  let right = one.both.right
+  to.usual = r.joined([Weighed.ns(&r, right.usual), " ns for ", Weighed.ns(&r, left.usual)])
+  to.longest = r.joined([Weighed.ns(&r, right.longest), " for ", Weighed.ns(&r, left.longest)])
+  to.bytes = r.joined([r.decimal(right.bytes), " for ", r.decimal(left.bytes)])
+}
+
+/// What became of the calls that [one] fits, such as "3 calls, not 1 where it would cost more".
+export positional fn said_uses(r: &Supplies.Supply, one: &Row) -> [u8] {
+  if one.used == 0 and one.left == 0 { return "no call" }
+  let left = if one.left == 0 then "" else r.joined([", not ", r.decimal(one.left), " where it would cost more"])
+  return r.joined([r.decimal(one.used), if one.used == 1 then " call" else " calls", left])
+}
+
+/// What is known of [one] in words.
+export positional fn said(r: &Supplies.Supply, one: &Row) -> [u8] {
+  let how = if one.is_proved then "proved, " else "tried, "
+  if not one.both.is_known { return r.joined([how, "for no input"]) }
+  let is = stack(Costs)
+  costs(&r, &one, &is)
+  let dear = if Weighed.pays(one.both) then "" else "dearer within the margin, "
+  return r.joined([
+    how,
+    dear,
+    "usually ",
+    is.usual,
+    ", at most ",
+    is.longest,
+    ", ",
+    is.bytes,
+    " bytes; ",
+    said_uses(&r, &one)
+  ])
+}

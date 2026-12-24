@@ -1,0 +1,52 @@
+/// A loop that does what one before it did gives the same, and one that differs in anything does not. A quotient of 256
+/// bits and what is left are two such loops.
+module TwinLoops
+
+fn both(a: u256, b: u256 in 1..) -> u256 { return wrap(a / b * b + a % b) }
+property(a: u256, b: u256 in 1..) { both(a = a, b = b) == a }
+
+// The second is the first again. The others add something else, begin with something else or take it off.
+fn sums(x: u32, n: u32 in 0..=100) -> u32 {
+  var first: u32 = 0
+  for i in 0..n { wrap(first += x ^ i) }
+  var second: u32 = 0
+  for i in 0..n { wrap(second += x ^ i) }
+  var third: u32 = 0
+  for i in 0..n { wrap(third += x ^ (i + 1)) }
+  var fourth: u32 = 1
+  for i in 0..n { wrap(fourth += x ^ i) }
+  var fifth: u32 = 0
+  for i in 0..n { wrap(fifth -= x ^ i) }
+  return wrap(first * 3 + second * 5 + third * 7 + fourth * 11 + fifth * 13)
+}
+fn sum(x: u32, n: u32 in 0..=100, by: u32 in 0..=1) -> u32 {
+  var all: u32 = 0
+  for i in 0..n { wrap(all += x ^ (i + by)) }
+  return all
+}
+property(x: u32, n: u32 in 0..=100) {
+  let one = sum(x = x, n = n, by = 0)
+  let other = sum(x = x, n = n, by = 1)
+  sums(x = x, n = n) == u32(wrap(one * 8 + other * 7 + wrap(one + 1) * 11 + wrap(0 - one) * 13))
+}
+
+// These have the same steps, and only what the next turn gets is another one.
+fn turns(x: u64, y: u64, n: u32 in 0..=50) -> u64 {
+  var a = x
+  var b = y
+  for i in 0..n {
+    let next: u64 = wrap(a * 3 + b)
+    a = b
+    b = next
+  }
+  var c = x
+  var d = y
+  for i in 0..n {
+    let next: u64 = wrap(c * 3 + d)
+    d = c
+    c = next
+  }
+  return a ^ wrap(b * 3) ^ wrap(c * 7) ^ wrap(d * 5)
+}
+// (1, 2) goes to (2, 5) and (5, 11), and the other way to (5, 1) and (16, 5).
+example { turns(x = 1, y = 2, n = 2) == 5 ^ 33 ^ 112 ^ 25 }

@@ -322,6 +322,12 @@ export positional fn compare(
   let one = resized(&c, a, bits)
   let two = resized(&c, b, bits)
   let count = min(one.count, most_words)
+  if op == .equal and c.test.line != nowhere and a_signed == b_signed {
+    // In a line of an `identity` each word says by itself what takes its place ([Swaps]).
+    var is = test(&c, .equal, word(&c, one, 0), word(&c, two, 0))
+    for k in 1..count { is = term(&c, .bits_and, is, test(&c, .equal, word(&c, one, k), word(&c, two, k))) }
+    return is
+  }
   if op == .equal or op == .unequal {
     var all = term(&c, .bits_xor, word(&c, one, 0), word(&c, two, 0))
     for k in 1..count { all = term(&c, .bits_or, all, term(&c, .bits_xor, word(&c, one, k), word(&c, two, k))) }
@@ -339,6 +345,11 @@ export positional fn compare(
   let y = if turns then one else two
   let x_signed = if turns then b_signed else a_signed
   let y_signed = if turns then a_signed else b_signed
+  // Only a sign makes a number less than 0.
+  if all(for k in 0..count { is_zero(&c, word(&c, y, k)) }) {
+    let below = if x_signed then below_zero(&c, x) else constant(&c, .bool, 0)
+    return if op == .less or op == .greater then below else test(&c, .equal, below, constant(&c, .bool, 0))
+  }
   var x_top = top(&c, x)
   var y_top = top(&c, y)
   if x_signed and y_signed {

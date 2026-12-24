@@ -11,7 +11,7 @@ fn number(of: Sort) -> u8 { return u8(of) }
 // Both ways of saying it are the same, and one can take the place of the other.
 identity(s: Sort) { number(of = s) == (match s { tool { 0u8 } food { 1u8 } }) }
 
-fn letter(of: Sort) -> u8 { return u8(of) + 'a' }
+fn letter(of: Sort) -> u8 { return if of == .tool then 'a' else 'b' }
 
 identity(s: Sort) {
   letter(of = s) => match s { tool { 'a' } food { 'b' } }
