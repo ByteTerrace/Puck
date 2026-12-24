@@ -225,6 +225,15 @@ fn header(first: &Arena, bytes: u64) -> ptr {
   return at
 }
 
+/// Has [to], which is closed, go on in place of [of], which is closed after it. Views into the arena stay as they are,
+/// but a source that somebody took from [of] is not good any more.
+export fn move(of: &Arena, to: &Arena) {
+  let empty = stack(Arena)
+  to = of
+  if to.by != null or to.base != null { to.source.of = address(to) }
+  of = empty
+}
+
 /// Opens [of] over a zeroed buffer supplied by the caller. [room] must stay valid until [close]. Allocation starts at
 /// the first 16-byte boundary and stops at the end of the buffer. The arena stays closed if even the alignment padding
 /// does not fit.

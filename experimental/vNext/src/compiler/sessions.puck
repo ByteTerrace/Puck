@@ -155,6 +155,11 @@ export struct Session {
   room: Supplies.Supply
   faces: Arenas.Arena                   // What [entered] shows, for as long as modules are checked.
   entered: &[Checking.Entered]          // What the checker made of the interface of each part, for all that see it.
+  // The arenas that one check after another takes: what it works out ([Checker.Checked]), by its address or 0, the
+  // draft, and scratch room. To clear them costs less than to give them back and take new ones.
+  spare: u64
+  draft: Arenas.Arena
+  scratch: Arenas.Arena
   by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
@@ -271,6 +276,9 @@ export fn close(s: &Session) ends s {
   if s.types != 0 { view_from_pointer(&[Types.Table], ptr(s.types), 1)[0].close() }
   s.trial_arena.close()
   s.faces.close()
+  s.draft.close()
+  s.scratch.close()
+  close_at(s.spare)
   Merged.close(&s.merge)
   s.code.arena.close()
   s.arena.close()
@@ -830,6 +838,36 @@ export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
   return 0
 }
 
+// How much of an arena stays for the next module, and the addresses of one that is handed on.
+const most_spare: u64 = 1 << 25
+const first_spare: u64 = 1 << 28
+
+// An empty [Checker.Checked] in an arena of its own for a module with the text [source], or 0 if there is no memory.
+positional fn new_checked(s: &Session, source: [u8]) -> u64 {
+  var at = s.spare
+  s.spare = 0
+  if at == 0 {
+    let own = room_for(source = source, each = checked_each)
+    let first = if s.keeps then own else max(own, first_spare)
+    at = u64(Arenas.root(by = &s.system()[0], first = first, bytes = size(Checker.Checked)))
+  }
+  return at
+}
+
+// Gives back what [new_checked] gave, of which nobody holds anything any more. The next module can have it.
+positional fn hand_back(s: &Session, at: u64) {
+  if at == 0 { return }
+  if s.keeps or s.spare != 0 {
+    close_at(at)
+    return
+  }
+  let arena = &view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0]
+  arena.reset_keeping(to = size(Checker.Checked), spare = most_spare)
+  let rest = view_from_pointer(&[u8], ptr(at) + size(Arenas.Arena), size(Checker.Checked) - size(Arenas.Arena))
+  Views.fill(to = rest, value = 0)
+  s.spare = at
+}
+
 // Checks the module in [file], which is the one at [at] or none of the program.
 positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, given: [u8]) -> u64 {
   let tree = &file_at(file)[0].tree
@@ -839,8 +877,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
   s.lent = ""
   var lent: [u8] = ""
   for turn in 0..2 {
-    let first = room_for(source = tree.tokens.source, each = checked_each)
-    let place = u64(Arenas.root(by = &s.system()[0], first = first, bytes = size(Checker.Checked)))
+    let place = new_checked(&s, tree.tokens.source)
     if place == 0 { return 0 }
     let made = &checked_at(place)[0]
     made.checking.kept_arena.count_as(u32(Purposes.Purpose.checked))
@@ -857,6 +894,12 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       close_at(place)
       return 0
     }
+    let c = &made.checking
+    if not s.keeps {
+      c.hands_on = true
+      s.draft.move(&c.draft.code.arena)
+      s.scratch.move(&c.scratch)
+    }
     let is_done = Checker.check(
       of = &made,
       tree = &tree,
@@ -868,6 +911,13 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       by = &s.system()[0],
       before = one.before,
     )
+    if c.hands_on {
+      c.hands_on = false
+      c.draft.code.arena.move(&s.draft)
+      c.scratch.move(&s.scratch)
+      s.draft.reset_keeping(to = 0, spare = most_spare)
+      s.scratch.reset(0)
+    }
     if not is_done {
       close_at(place)
       return 0
@@ -876,7 +926,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     wrap(s.again += 1)
     let names = stack(Lists.List(u8))
     s.room.push_all(&names, made.asks)
-    close_at(place)
+    hand_back(&s, place)
     lent = s.lend(names.used())
     s.lent = names.used()
   }
@@ -1563,7 +1613,7 @@ positional fn taken(s: &Session, at: u32, checked: u64, is_done: bool, settles: 
     }
   }
   if not keeps {
-    close_at(made.whole)
+    hand_back(&s, made.whole)
     made.whole = 0
   }
   return place

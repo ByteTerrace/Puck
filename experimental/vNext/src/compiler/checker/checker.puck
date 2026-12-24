@@ -180,7 +180,7 @@ export fn check(
 ) -> bool {
   let c = &of.checking
   if not c.draft.take_memory(&by, first_drafted) { return false }
-  if not c.scratch.open(by = &by, first = first_drafted) {
+  if not c.scratch.is_open() and not c.scratch.open(by = &by, first = first_drafted) {
     c.draft.code.arena.close()
     return false
   }
@@ -225,8 +225,10 @@ export fn check(
   c.why = first.why
   c.where = first.where
   if not fits or c.kept.short or c.draft.is_full() { c.stop(.no_room, 0) }
-  c.draft.code.arena.close()
-  c.scratch.close()
+  if not c.hands_on {
+    c.draft.code.arena.close()
+    c.scratch.close()
+  }
   of.why = Reasons.words(c.why)
   of.at = c.tree.tokens.token(c.tree.node(c.where).first).start
   return true

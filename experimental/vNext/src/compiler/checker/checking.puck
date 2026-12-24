@@ -960,6 +960,9 @@ export struct Checking {
   kept: Supplies.Supply
   /// Room for one interface at a time, if it is read now, and its type numbers here. Only [Checker.check] opens it.
   scratch: Arenas.Arena
+  /// Whether [scratch] and the arena of [draft] stay open behind [Checker.check], for whoever hands them on to the next
+  /// module. They can be open before it.
+  hands_on: bool
   witness: bool                  /// Whether to report the claims on which the steps of a function rely.
   evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
   original: &[u32]               /// Which change first narrowed a number on the current path, for Witnesses.
