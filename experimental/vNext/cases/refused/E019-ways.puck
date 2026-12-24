@@ -117,6 +117,22 @@ fn in_its_own_struct() -> u32 {
   return all.get(0) else 0  // says E019 "`Lists.get` reads what `of.memory` shows"
 }
 
+// It finds the room as another function has opened it, on the arena.
+struct Shop { arena: Arenas.Arena other: Arenas.Arena room: Supplies.Supply }
+fn opens(d: &Shop) { d.room.open(&d.arena.source) }
+fn turns(d: &Shop) { d.room.open(&d.other.source) }
+fn as_it_is_found(d: &Shop) -> u8 {
+  let text = d.room.copy("abc")
+  d.arena.reset(0)
+  return text[0] else 0  // says E019 "`text` is used after `d.arena.reset(0)`"
+}
+fn as_another_left_it(d: &Shop) -> u8 {
+  turns(d = &d)
+  let text = d.room.copy("abc")
+  d.other.reset(0)
+  return text[0] else 0  // says E019 "`text` is used after `d.other.reset(0)`"
+}
+
 fn in_one_arm(arena: &Arenas.Arena, clears: bool) -> u32 {
   let own = room([u32; 4], &arena.source) else { return 0 }
   if clears { arena.reset(0) }

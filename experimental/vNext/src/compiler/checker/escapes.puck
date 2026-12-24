@@ -976,11 +976,17 @@ export positional fn all(c: &Checking.Checking) {
     changed = false
     for k in order {
       let own = c.functions.get(k) else { break }
-      let is_asked = turn == 1 or calls_moved(&c, k, sat(turn - 1)) or (own.gives_back and c.facts_moved == turn - 1)
+      let is_asked = turn == 1
+          or calls_moved(&c, k, sat(turn - 1))
+          or (own.gives_back and c.facts_moved == turn - 1)
+          or (own.fills and c.splits_moved == turn - 1)
       if is_asked and follow(&c, k, turn, false) { changed = true }
     }
     // Who gives memory back sees more of it by what others found of the members of a struct.
-    if c.facts_moved == turn { changed = true }
+    if c.facts_moved == turn {
+      Spent.look_again(&c, turn)
+      changed = true
+    }
     turn = min(turn, nowhere - 1) + 1
   }
   if not c.goes_on() { return }
