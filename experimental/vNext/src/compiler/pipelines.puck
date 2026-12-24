@@ -520,7 +520,9 @@ positional fn load_at(m: &Machine, s: &State, p: &Place, from: i64, slower: bool
     let after = if folded then f.folded_after else f.move_after
     return if back < reach then max(from, own.ready) else max(at, wrap(own.ready + after))
   }
-  return at
+  // What a caller hands over on the stack it stored just before the call.
+  let is_handed = p.where_.of == stack_name and p.where_.index < 0 and p.where_.at >= 8
+  return if is_handed then max(at, i64(if vector then f.vector else f.plain)) else at
 }
 
 // How long Zen 2 holds its unit for a vector that is stored at [place]: a Steam Deck took 2 cycles for 32 bytes off a
