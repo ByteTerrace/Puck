@@ -3681,7 +3681,10 @@ positional fn conversion(
   }
   // A choice between numbers without a type is one of the type that they are converted to, and so is one that is shifted.
   let is_typed = is_choice(&c, simple) or waiting(&c, simple)
-  let own = if is_typed then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true)
+  // An `else` is there for what does not fit, so a sum in front of it is exact.
+  let is_exact = c.fails and mode == .proved and kind.is_integer()
+  let own = if is_typed then Checking.Want(type = type, kind = kind, exact = is_exact, several = true)
+      else Checking.Want(exact = is_exact, several = true)
   let before = c.functions.get(c.function) else Checking.Function(outside = "")
   let found = if_there(&c, expression(&c, inner, own))
   if is_literal(&c, found) {

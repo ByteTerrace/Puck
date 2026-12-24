@@ -989,8 +989,8 @@ construct a [Memory.Source](../src/std/memory/memory.puck).
 
 ### Failure
 
-Handle unproved accesses, range checks, `view_from_pointer` and `T?` calls
-with `if let` or `else`. On a binding or assignment the `else` block must
+Handle unproved accesses, range checks, conversions such as `u8(n)`, divisors that can be zero,
+`view_from_pointer` and `T?` calls with `if let` or `else`. On a binding or assignment the `else` block must
 `return`, `break` or `continue`. A standalone call without a result can continue
 after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?` or
 `room` without `else`. Reads inside `e` still need proof.
@@ -998,7 +998,7 @@ after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards
 Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, `a else b` supplies
 a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
-Before `else`, integers use [exact width](#operators-and-loops). Vector
+Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
 
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.

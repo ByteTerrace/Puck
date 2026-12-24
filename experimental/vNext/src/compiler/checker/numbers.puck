@@ -337,6 +337,7 @@ positional fn worked(
   var a = left
   var b = right
   let own = sort(op)
+  if own.divides { b = Elses.nonzero(&c, b) }
   // Worked out exactly, a number has as many bits as the count can take away: `(a + b) >> 8` is the carry of two `u8`.
   let long = if op == .shift_right and want.exact then longer(a.kind, c.range(b), grows(want, a.kind, a.kind))
       else .none
@@ -664,15 +665,17 @@ export positional fn beside(
   return settled(&c, found, if wide == .none then kind else wide, node)
 }
 
-/// What `kind(...)` makes of [a], with [mode] for what does not fit. An `else` around says nothing of that: it is asked
-/// for a value that is not there, and not for one that the source says to be another.
+/// What `kind(...)` makes of [from], with [mode] for what does not fit. Where nothing says what becomes of that, an
+/// `else` around is taken.
 export positional fn converted(
   c: &Checking.Checking,
-  a: Checking.Found,
+  from: Checking.Found,
   kind: Kinds.Kind,
   mode: Pir.Mode,
   node: u32,
 ) -> Checking.Found {
+  let is_asked = mode == .proved and from.kind.is_integer() and kind.is_integer()
+  let a = if is_asked then Elses.within(&c, from, Bounds.full(kind)) else from
   if a.kind.is_float() or kind.is_float() { return Reals.converted(&c, a, kind, node) }
   if a.kind.is_fixed() or kind.is_fixed() { return Fixed.converted(&c, a, kind, node) }
   if not c.goes_on() or a.kind == kind { return a }
