@@ -100,6 +100,8 @@ struct Draft {
   other: Kinds.Kind
   params: [Param; most_params]
   count: u32 in 0..=most_params
+  ties: [i64; 2]  // The first two parameters, each as many times, and [plus] are at most 0 together. None for 0 times.
+  plus: i128
   values: [Value; most_values]
   used: u32 in 0..=most_values
   next: u32
@@ -188,6 +190,31 @@ positional fn draw_params(d: &Draft) {
     }
     left = left / max(one.count, 1)
   }
+}
+
+// Ties the first two parameters together, as a `where` does with members of a struct. One input has that for certain.
+positional fn draw_tie(d: &Draft) {
+  d.ties[0] = 0
+  let first = &d.params[0]
+  let second = &d.params[1]
+  if d.count < 2 or d.below(3) != 0 { return }
+  for k in 0..2 { d.ties[k] = tie_times[d.below(length(tie_times))] else 1 }
+  let x = signed(first.kind, number_at(first, d.draw() % max(first.count, 1)))
+  let y = signed(second.kind, number_at(second, d.draw() % max(second.count, 1)))
+  d.plus = wrap(0 - d.ties[0] * x - d.ties[1] * y - d.below(3))
+}
+
+const tie_times: [i64] = [1, 1, 1, -1, -1, -1, 2, -3]
+
+positional fn signed(kind: Kinds.Kind, number: u256) -> i256 {
+  let has_sign = kind.has_sign() and (number >> (bits(kind) - 1)) & 1 == 1
+  return if has_sign then wrap(i256(number) - (1i256 << bits(kind))) else wrap(i256(number))
+}
+
+positional fn is_allowed(d: &Draft, given: [u128]) -> bool {
+  let x = signed(d.params[0].kind, given[0] else 0)
+  let y = signed(d.params[1].kind, given[1] else 0)
+  return d.ties[0] == 0 or wrap(i256(d.ties[0] * x + d.ties[1] * y + d.plus)) <= 0
 }
 
 // ---- What is written
@@ -304,6 +331,9 @@ const comparisons: [[u8]] = ["eq $0, $1", "ne $0, $1", "lt $0, $1", "le $0, $1",
 positional fn truth(d: &Draft) -> u32 {
   let is_low = d.theme == .paths and d.below(4) != 0
   let way: u32 = if is_low then 3 else d.below(8)
+  if d.ties[0] != 0 and d.count >= 2 and d.params[0].kind == d.params[1].kind and d.below(3) == 0 {
+    return d.put(comparisons[d.below(length(comparisons))] else "", [0, 1], d.params[0].kind, .bool)
+  }
   let kind = if is_low then d.main else d.any_kind()
   let how = d.below(length(comparisons))
   if way < 3 {
@@ -901,6 +931,7 @@ positional fn write(d: &Draft, seed: u64) -> bool {
   d.calls = true
   d.theme = themes[d.below(length(themes))] else .any
   d.draw_params()
+  d.draw_tie()
   let theme = d.theme
   d.theme = .any
   let size = 1 + d.below(4)
@@ -1030,7 +1061,8 @@ struct Trial {
   rows: &[u32]
   test: u32                              // The row of the test.
   limits: Lists.List(BitProofs.Limit)
-  numbers: &[u128]                       // What each input gives: [each] numbers.
+  given: &[u128]                         // The parameters of each input, as many as there can be.
+  numbers: &[u128]                       // What it gives: [each] numbers.
   all: u32 in 0..=most_inputs            // How many inputs there are.
   audit: Audits.Audit                    // What a walk through the test is looked at with.
   requests: u64                          // How often the first prover asked for memory the last time.
@@ -1062,6 +1094,7 @@ export positional fn tried(
     return .unread
   }
   t.rows = Merged.by_symbol(&t.room, &t.m)
+  t.given = stack([u128; most_inputs * most_params])
   t.numbers = stack([u128; most_inputs * each])
   if not work_out(&t, &d, &text) or (is_number and not settle(&t)) or not know(&t, &d) { return .unread }
   // Some get so little that most questions take more, and then nothing may count as an answer.
@@ -1097,16 +1130,19 @@ positional fn work_out(t: &Trial, d: &Draft, text: &Texts.Writer) -> bool {
   let row = row_of(&t.m, t.rows, "all")
   let run = stack(Interpreter.Run)
   if not opens(&run, &t.m, &t.room) { return false }
-  t.all = 1
-  for k in 0..d.count { t.all = min(t.all * min(d.params[k].count, most_inputs), most_inputs) }
-  let given = stack([u128; most_params])
-  for k in 0..t.all {
-    var rest: u32 = k
+  var most: u32 in 0..=most_inputs = 1
+  for k in 0..d.count { most = min(most * min(d.params[k].count, most_inputs), most_inputs) }
+  t.all = 0
+  for all in 0..most {
+    let k = t.all
+    let given = t.given[k * most_params..][0..most_params] else { return false }
+    var rest: u32 = all
     for nth in 0..d.count {
       let one = &d.params[nth]
       given[nth] = wrap(u128(number_at(one, rest % max(one.count, 1))))
       rest = rest / max(one.count, 1)
     }
+    if not is_allowed(&d, given) { continue }
     if not works(&run, &t.room, row, given[0..d.count]) {
       text.write("no result of ")
       text.write(Steps.word_of((t.m.steps.get(run.step) else Pir.Step()).op))
@@ -1114,6 +1150,7 @@ positional fn work_out(t: &Trial, d: &Draft, text: &Texts.Writer) -> bool {
     }
     let from = run.handed()
     for nth in 0..each { t.numbers[k * each + nth] = (from[nth] else 0) else { return false } }
+    t.all = k + 1 else { return false }
   }
   return true
 }
@@ -1128,6 +1165,11 @@ positional fn know(t: &Trial, d: &Draft) -> bool {
       BitProofs.Limit(lane = k, kind = one.kind, low = one.low, span = sat(one.count - 1), known = known),
     )
   }
+  if d.ties[0] != 0 {
+    let ties = stack(Lists.List(BitProofs.Tied))
+    for k in 0..2u32 { t.room.push(&ties, BitProofs.Tied(lane = k, kind = d.params[k].kind, times = d.ties[k])) }
+    t.room.push(&t.limits, BitProofs.Limit(ties = ties.used(), plus = d.plus))
+  }
   t.test = row_of(&t.m, t.rows, "test")
   let count = clamp(t.all, 1, Audits.most_inputs)
   let given: &[u128] = t.room.zeros(most_params * Audits.most_inputs)
@@ -1141,15 +1183,11 @@ positional fn know(t: &Trial, d: &Draft) -> bool {
   t.audit.has_line = true
   for nth in 0..count {
     // Some of all, as far from each other as they can be.
-    var rest = nth * t.all / count
-    let own = t.numbers[u64(rest) * each..][0..each] else { return false }
+    let at = u64(nth * t.all / count)
+    let own = t.numbers[at * each..][0..each] else { return false }
     if own[0] != 0 and own[1] != 0 { t.audit.asked = t.audit.asked | (1u64 << nth) }
     if own[2] == own[3] { t.audit.holds = t.audit.holds | (1u64 << nth) }
-    for k in 0..d.count {
-      let one = &d.params[k]
-      given[k * count + nth] = wrap(u128(number_at(one, rest % max(one.count, 1)))) else { return false }
-      rest = rest / max(one.count, 1)
-    }
+    for k in 0..d.count { given[k * count + nth] = (t.given[at * most_params + k] else 0) else { return false } }
   }
   return true
 }
@@ -1208,6 +1246,7 @@ positional fn asked(
     if not has(d.params[k], number) { return .invented }
     given[k] = wrap(u128(number))
   }
+  if not is_allowed(&d, given) { return .invented }
   // The right side may give another number by now, and proofs can be long.
   desk.reset(to = 0)
   work.open(&desk.source)

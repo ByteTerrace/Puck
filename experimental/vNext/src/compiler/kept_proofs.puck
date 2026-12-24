@@ -83,6 +83,15 @@ export positional fn key_of(p: &Proofs, m: &Pir.Module, root: u32, i: &Drawn.Inp
     for number in stack([one.low, one.span, one.named]) { put_wide(&room, &more, number) }
     for number in known { put_wide(&room, &more, number) }
   }
+  for fact in i.facts.used() {
+    let names = fact.names.each(i.names.used())
+    room.push(&more, wrap(u32(length(names))))
+    put_wide(&room, &more, wrap(fact.plus))
+    for name in names {
+      room.push(&more, name.item)
+      put_wide(&room, &more, wrap(name.times))
+    }
+  }
   return p.names.key_of_said(&m, p.what, root, more.used(), &room)
 }
 

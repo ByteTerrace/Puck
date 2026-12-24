@@ -203,7 +203,8 @@ positional fn is_open(asked: &Asked, nth: u64) -> bool {
 // ---- What the prover is told, and what it says
 
 // Puts behind [places] where each lane of the parameters lies in the frame, and behind [limits] what the items of [i]
-// say of these. What is not said there can be any number for the prover, and then it proves more than was asked.
+// and the facts about them say of these. A parameter keeps what its type says, as a use hands it over whole ([Swaps]).
+// What is not said there can be any number for the prover, and then it proves more than was asked.
 positional fn list_limits(
   i: &Drawn.Inputs,
   room: &Supplies.Supply,
@@ -219,17 +220,60 @@ positional fn list_limits(
     let lane = first_position(for at in places.used() where at == one.at) else { continue }
     var limit = BitProofs.Limit(lane = wrap(u32(lane)), kind = one.kind, low = one.low, span = one.span)
     if one.closed { limit.known = one.known.each(i.known.used()) }
-    if one.tag != nowhere {
-      let tag = i.items.get(one.tag) else { continue }
-      // Where that is not there itself its number says nothing.
-      if tag.tag != nowhere { continue }
-      let by = first_position(for at in places.used() where at == tag.at) else { continue }
-      limit.tag = wrap(u32(by))
-      limit.by = tag.kind
-      limit.named = one.named
-    }
+    let by = stack(Lists.List(BitProofs.Named))
+    if not list_named(&i, &room, places.used(), one, &by) { continue }
+    limit.by = by.used()
     room.push(&limits, limit)
   }
+  for one in i.items.used() {
+    var nth = one.facts
+    while nth != 0 bound nowhere {
+      let name = i.names.get(nth - 1) else { break }
+      let fact = i.facts.get(name.fact) else { break }
+      // Each once, at the first item that it names.
+      if fact.names.at == nth - 1 { list_fact(&i, &room, places.used(), fact, &limits) }
+      nth = name.next
+    }
+  }
+}
+
+// Puts behind [to] for which numbers of others the item [of] is there. Returns `false` if the prover sees one of these
+// nowhere.
+positional fn list_named(
+  i: &Drawn.Inputs,
+  room: &Supplies.Supply,
+  places: [u32],
+  of: Drawn.Item,
+  to: &Lists.List(BitProofs.Named),
+) -> bool {
+  var one = of
+  while one.tag != nowhere bound nowhere {
+    let tag = i.items.get(one.tag) else { return false }
+    let lane = first_position(for at in places where at == tag.at) else { return false }
+    room.push(&to, BitProofs.Named(lane = wrap(u32(lane)), kind = tag.kind, is = one.named))
+    one = tag
+  }
+  return true
+}
+
+// Puts [fact] behind [limits], if the prover sees all numbers that it names.
+positional fn list_fact(
+  i: &Drawn.Inputs,
+  room: &Supplies.Supply,
+  places: [u32],
+  fact: Drawn.Fact,
+  limits: &Lists.List(BitProofs.Limit),
+) {
+  let ties = stack(Lists.List(BitProofs.Tied))
+  let by = stack(Lists.List(BitProofs.Named))
+  for name in fact.names.each(i.names.used()) {
+    let one = i.items.get(name.item) else { return }
+    let lane = first_position(for at in places where at == one.at) else { return }
+    if one.many or not list_named(&i, &room, places, one, &by) { return }
+    room.push(&ties, BitProofs.Tied(lane = wrap(u32(lane)), kind = one.kind, times = name.times))
+  }
+  if ties.count != fact.names.count { return }
+  room.push(&limits, BitProofs.Limit(ties = ties.used(), plus = fact.plus, by = by.used()))
 }
 
 // Has [to] be the input with the numbers [lanes], one for each of [places]. An item whose number cannot be, since it is
@@ -274,6 +318,8 @@ positional fn refutes(
     if line.outcome != .differs { continue }
     let now = stack(Drawn.Input)
     put_input(&i, &room, line.input.each(asked.numbers.used()), asked.places.used(), &now)
+    // Of a view, and of what is not there, the prover knows less than the types say.
+    if not Drawn.allows(&i, &now) { continue }
     let frame: &[u8] = room.zeros(i.bytes)
     t.run.memory = &frame
     t.spent = 0

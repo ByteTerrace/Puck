@@ -1,0 +1,28 @@
+/// A line with `=>` rests on what the `where` of a struct says of a parameter, also inside another struct or an enum.
+/// No line here holds without it, and there are too many inputs to try them all.
+module TiedProofs
+
+struct Span { from: u64 to: u64 } where from <= to
+fn last(s: Span) -> u64 { return max(s.from, s.to) }
+identity(s: Span) { last(s = s) => s.to }
+
+struct Shares { a: u32 b: u32 c: u32 } where a + 2 * b + c == 10000
+fn rest(s: Shares) -> u64 { return min(u64(s.a) + 2 * u64(s.b), 20000) + s.c }
+identity(s: Shares) { rest(s = s) => 10000 }
+
+struct Order { least: i64 most: i64 } where least < most
+enum Way { none one(Order) both(Two) }
+struct Two { first: Order second: Order }
+fn is_wrong(w: Way) -> bool {
+  return match w {
+    none { false }
+    one(o) { o.least >= o.most }
+    both(t) { t.first.least >= t.first.most or t.second.least >= t.second.most }
+  }
+}
+identity(w: Way) { is_wrong(w = w) => false }
+
+fn use(a: u64, b: u64) -> u64 { return if a <= b then last(s = Span(from = a, to = b)) else 0 }
+example { use(a = 3, b = 10) == 10 and use(a = 10, b = 3) == 0 }
+example { rest(s = Shares(a = 1000, b = 4000, c = 1000)) == 10000 }
+example { not is_wrong(w = .one(Order(least = 0 - 5, most = 3))) }

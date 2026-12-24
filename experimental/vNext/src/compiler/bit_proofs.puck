@@ -84,18 +84,25 @@ export struct Line {
 }
 
 /// What is known of the number of [kind] in the low bits of a lane of the parameters: it is one of the [span] above
-/// [low], or [low] itself, as [Drawn] says it. If there are any [known], it is one of these instead. Where [by] is not
-/// `none` that holds only if the number of that kind in the lane [tag] is [named].
+/// [low], or [low] itself, as [Drawn] says it. If there are any [known], it is one of these instead. If there are any
+/// [ties], it is nothing of that: then the numbers of these lanes, each as many times as it says, and [plus] are at
+/// most 0 together. All of it holds only for an input for which each of [by] does.
 export struct Limit {
   lane: u32 = 0
   kind: Kinds.Kind = .none
   low: u256 = 0
   span: u256 = 0
   known: [u256] = []
-  tag: u32 = 0
-  by: Kinds.Kind = .none
-  named: u256 = 0
+  ties: [Tied] = []
+  plus: i128 = 0
+  by: [Named] = []
 }
+
+/// The number of [kind] in the low bits of a lane of the parameters, and how many times it counts.
+export struct Tied { lane: u32 kind: Kinds.Kind times: i64 }
+
+/// That the number of [kind] in the low bits of a lane of the parameters is [is].
+export struct Named { lane: u32 kind: Kinds.Kind is: u256 }
 
 /// A word for each case of which [decide] can ask by itself, since a shift only names bits then: one that says how far
 /// something is shifted, whose cases are its numbers, or with [is_lowest] one whose lowest set bit somebody asked for,
@@ -237,11 +244,60 @@ export positional fn begin(w: &Walk, room: &Supplies.Supply, most: Most) {
 // Notes what [limit] says.
 positional fn lies(w: &Walk, limit: Limit) {
   let c = &w.c
+  let found: u32? = if length(limit.ties) == 0 then within(&w, limit) else tied(&w, limit)
+  var is = found else { return }
+  for one in limit.by {
+    let tag = lane_in(&w, one.lane, one.kind) else { return }
+    is = Circuits.either(&c, is, Circuits.same(&c, tag, Circuits.number(&c, one.is, tag.count)) ^ 1)
+  }
+  Ways.say(&w.here, &c, is)
+}
+
+// The number of [kind] in the low bits of the lane [lane] of the parameters.
+positional fn lane_in(w: &Walk, lane: u32, kind: Kinds.Kind) -> Spans.Span? {
+  let own = w.params.get(lane) else { return none }
+  let wide = kind.width()
+  return if wide == 0 or wide > own.count then none else Circuits.part(own, 0, wide)
+}
+
+// Whether the numbers that [limit] ties together are as it says.
+positional fn tied(w: &Walk, limit: Limit) -> u32? {
+  let c = &w.c
+  let first = limit.ties[0] else { return none }
+  let second = limit.ties[1] else first
+  // That one is no more than another, or less, is the bit that code gets which asks for it.
+  if length(limit.ties) == 2 and first.kind == second.kind and limit.plus >= 0 and limit.plus <= 1 {
+    let one = lane_in(&w, first.lane, first.kind) else { return none }
+    let other = lane_in(&w, second.lane, second.kind) else { return none }
+    let goes_up = first.times == 1 and second.times == -1
+    if goes_up or (first.times == -1 and second.times == 1) {
+      let low = if goes_up then one else other
+      let high = if goes_up then other else one
+      return if limit.plus == 1 then Circuits.less(&c, low, high, first.kind.has_sign())
+          else Circuits.less(&c, high, low, first.kind.has_sign()) ^ 1
+    }
+  }
+  // At most 0 is less than 0 with one less.
+  var all = Circuits.number(&c, wrap(u256(i256(limit.plus) - 1)), sum_bits)
+  for one in limit.ties {
+    let word = lane_in(&w, one.lane, one.kind) else { return none }
+    let whole = Circuits.wide(&c, word, sum_bits, one.kind.has_sign())
+    let times: u64 = if one.times < 0 then wrap(0 - i128(one.times)) else wrap(one.times)
+    let part = Circuits.product(&c, whole, Circuits.number(&c, times, 64), sum_bits)
+    all = if one.times < 0 then Circuits.difference(&c, all, part) else Circuits.sum(&c, all, part, Circuits.no)
+  }
+  return Circuits.at(&c, all, sum_bits - 1)
+}
+
+// Enough for some products of 64 bits by 64 and a number of 128.
+const sum_bits: u32 = 136
+
+// Whether the number of [limit] is one that it can be.
+positional fn within(w: &Walk, limit: Limit) -> u32? {
+  let c = &w.c
   let kind = limit.kind
   let wide = kind.width()
-  let lane = w.params.get(limit.lane) else { return }
-  if wide == 0 or wide > lane.count { return }
-  let word = Circuits.part(lane, 0, wide)
+  let word = lane_in(&w, limit.lane, kind) else { return none }
   var is = Circuits.yes
   if length(limit.known) != 0 {
     is = Circuits.no
@@ -257,13 +313,7 @@ positional fn lies(w: &Walk, limit: Limit) {
     }
     if is_even { is = Circuits.both(&c, is, is_least(&w, word) ^ 1) }
   }
-  if limit.by != .none {
-    let own = w.params.get(limit.tag) else { return }
-    if limit.by.width() > own.count { return }
-    let tag = Circuits.part(own, 0, limit.by.width())
-    is = Circuits.either(&c, is, Circuits.same(&c, tag, Circuits.number(&c, limit.named, tag.count)) ^ 1)
-  }
-  Ways.say(&w.here, &c, is)
+  return is
 }
 
 positional fn is_least(w: &Walk, word: Spans.Span) -> u32 {
