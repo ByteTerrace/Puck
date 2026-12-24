@@ -66,8 +66,11 @@ property(n: u32 in 1..=most_asked) { questions(n = n) <= n * (bits(u32) - lzcnt(
 
 /// Does what [sort] does with two numbers of [scratch] per element. Keep the two views disjoint. Where the length is
 /// not known, the call needs an `else`. On that path nothing has moved.
-export fn sort_with_scratch(items: &[T], scratch: &[u32], less: fn(a: T, b: T) -> bool) where T in any where 2
-    * length(items) <= length(scratch) {
+export fn sort_with_scratch(
+  items: &[T],
+  scratch: &[u32],
+  less: fn(a: T, b: T) -> bool,
+) where T in any where length(items) * 2 <= length(scratch) {
   let n = length(items)
   if n <= short {
     settle(of = items, before = less)
