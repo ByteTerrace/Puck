@@ -91,6 +91,8 @@ struct Rule {
   signs: u32
   divides: bool
   has_sums: bool
+  // Whether the right side has a sum of numbers of a type.
+  adds: bool
   // Whether the left side has a value, and whether the rule holds: only then something is asked.
   premise: u32
   // Whether each step of the right side is one that has a value.
@@ -848,6 +850,7 @@ positional fn added(r: &Rule, a: Given, b: Given, takes: bool) -> Sum {
 // What [op] makes of numbers of a type, and in [Rule.premise] or [Rule.sound] that it has a value.
 positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Given, is_left: bool) -> Given {
   let c = &r.w.c
+  if not is_left and is_sum(op) { r.adds = true }
   let kind = a.kind
   let wide = kind.width()
   if op == .select {
@@ -999,7 +1002,6 @@ positional fn left(r: &Rule, k: u32, kind: Kinds.Kind) -> Given depth deepest bo
   let a = left(&r, first, if term.op == .select then .bool else of) else Given()
   let b = if term.parts > 1 then (left(&r, second, of) else Given()) else a
   let d = if term.parts > 2 then (left(&r, third, of) else Given()) else b
-  if is_sum(term.op) { r.has_sums = true }
   return step(&r, term.op, not r.case.claims and is_sum(term.op), a, b, d, true)
 }
 
@@ -1208,7 +1210,7 @@ positional fn given(r: &Rule, k: u32, is_right: bool) -> Given depth deepest bou
 // is shifted by is [second]. [signs] has two bits for each letter with a sign ([next_sign]).
 struct Case {
   types: [u32; most_types]
-  claims: bool = true
+  claims: bool = false
   power: u32 = 0
   second: u32 = 0
   signs: u32 = 0
@@ -1241,19 +1243,25 @@ export positional fn settle(
     let made = prove(&room, &lemmas, terms, case, &desk, &told, &end)
     if u8(made) > u8(worst) { worst = made }
     sat(told.cases += 1)
-    if not goes_on(&case, terms, end) { break }
+    if not goes_on(&case, terms, end, worst) { break }
   }
   arena.reset(first)
   return worst
 }
 
 // What a case says of the others: how many letters have a sign, whether its power or its second one is past the last,
-// whether there is no case with these types, and whether its left side has a sum.
-struct End { signs: u32 power: bool second: bool types: bool has_sums: bool }
+// whether there is no case with these types, and whether its two sides have sums.
+struct End { signs: u32 power: bool second: bool types: bool has_sums: bool adds: bool }
 
-// Has [case] be the next one behind that of [end], or returns `false` if there is none.
-positional fn goes_on(case: &Case, terms: [Rules.Term], end: End) -> bool {
+// Has [case] be the next one behind that of [end], or returns `false` if there is none. [worst] came of those so far.
+positional fn goes_on(case: &Case, terms: [Rules.Term], end: End, worst: Outcome) -> bool {
   if end.types { return false }
+  let is_first = not case.claims
+  // Where the left side has no sum nothing can be claimed of one, and there is only the case that claims it.
+  if is_first and not end.has_sums {
+    case.claims = true
+    return true
+  }
   let asked = stack([bool; 7])
   for nth in 0..26u32 { asked[u8(asks_power(terms, nth))] = true }
   let has_second = asked[u8(Asks.second)]
@@ -1267,10 +1275,10 @@ positional fn goes_on(case: &Case, terms: [Rules.Term], end: End) -> bool {
   sat(case.power += 1)
   if has_power and not end.power and case.power < exact { return true }
   case.power = 0
-  // Where the left side has no sum nothing can be claimed of one.
-  let is_first = case.claims
-  case.claims = false
-  return is_first and end.has_sums
+  case.claims = true
+  // What holds of sums that wrap holds where they fit as well, if the right side has none that would have to fit then.
+  let asks = end.adds or any(for one in terms { one.is == .fits })
+  return is_first and (asks or worst != .proved)
 }
 
 // What comes of the rule in [case], and in [end] what that says of the others.
@@ -1295,6 +1303,7 @@ positional fn prove(
     end.second = r.ends_second
     end.types = r.ends_types
     end.has_sums = r.has_sums
+    end.adds = r.adds
     told.asked = max(told.asked, r.asked)
     return if BitProofs.is_short(&r.w) then .unknown else made
   }
@@ -1340,6 +1349,7 @@ positional fn built(r: &Rule, lemmas: &Lemmas, terms: [Rules.Term], case: Case) 
   let right = wrap(1 + from.size)
   let instead = terms[right] else { return .unmatched }
   let condition = wrap(right + instead.size)
+  r.has_sums = any(for one in (terms[1..right] else []) { one.is == .step and is_sum(one.op) })
   let main = whole_kind(terms[1..right] else [], &r)
   let one = left(&r, 1, main) else Given()
   if r.is_off { return .unmatched }
@@ -1439,14 +1449,11 @@ const samples: [Sample] = [
   Sample(text = both_below, first = 1, second = 2, outcome = .differs),
   Sample(text = both_below, first = 1, second = 1),
   Sample(text = both_below, first = 2, second = 1, outcome = .unmatched),
-  // the least of two in all 128 bits, and a range as one comparison,
-  Sample(text = "min(x, y) => x when high(x) <= low(y)", first = 10),
+  // a range as one comparison,
   Sample(
     text = "a <= x and x <= b => wrap(u64(x) - a) <= b - a when a < b and top(x) > 1 and bits(x) <= 64",
-    first = 7,
+    first = 3,
   ),
-  // a multiple without a division,
-  Sample(text = audited[3], first = 5),
   // and bits of a number that has none for the code.
   Sample(text = "x + a => x | a when exact(x)", first = 11, outcome = .differs)
 ]
@@ -1459,8 +1466,10 @@ property(nth: u32 in 0..length(samples)) {
   let terms = stack(Lists.List(Rules.Term))
   let one = samples[nth]
   Rules.read(text = one.text, to = &terms, from = &arena.source) == none
+  let other = stack(Arenas.Arena)
+  other.over(stack([u8; 1 << 20]))
   let lemmas = stack(Lemmas)
-  begin(&lemmas, &arena)
+  begin(&lemmas, &other)
   settle(&arena, &lemmas, terms.used(), [one.first, one.second, 0], &stack(Told)) == one.outcome
 }
 

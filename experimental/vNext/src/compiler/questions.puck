@@ -255,6 +255,8 @@ const reasons: [[u8]] = [
   "a quotient by 2 or more is at most half of the whole",
   "0 times a number is 0",
   "a proof of its own, for all words with so many bits",
+  "what is left has the sign of the whole, and the quotient that of the two together",
+  "a whole of a smaller size than the divisor is left as it is",
 ]
 
 const signs: [[u8]] = [" +", " -", " *", " %", " /", " known", " zeros", " only"]

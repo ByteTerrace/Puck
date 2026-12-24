@@ -309,7 +309,7 @@ export positional fn told(c: &Checking.Checking, of: Builtins.BuiltIn, kind: Kin
 }
 
 /// How many bits of [from] are as [op] says. A number without a type has that of its place, if none of that is
-/// negative.
+/// negative. One with a sign is counted as the number without one that has the same bits.
 export positional fn counted(
   c: &Checking.Checking,
   op: Pir.Op,
@@ -319,9 +319,15 @@ export positional fn counted(
 ) -> Checking.Found {
   let is_word = want.kind.is_integer() and not want.kind.is_signed()
   let a = Numbers.settled(&c, from, if is_word then want.kind else .u32, node)
-  let is_counted = a.kind.is_integer() and not a.kind.is_signed()
-  if not is_counted { return never(&c, .bit_counts_of_other_types, node) }
-  return Numbers.counted(&c, op, a)
+  if not a.kind.is_integer() { return never(&c, .bit_counts_of_other_types, node) }
+  if not a.kind.is_signed() { return Numbers.counted(&c, op, a) }
+  let plain = first(for kind in stack([
+    Kinds.Kind.u8, .u16, .u32, .u64, .u128, .u256
+  ]) where kind.bytes() == a.kind.bytes() {
+    kind
+  })
+      else .u256
+  return Numbers.counted(&c, op, Numbers.converted(&c, a, plain, .wrap, node))
 }
 
 /// The steps of the fixed-point number [a], or the number of [kind] that has [a] steps.

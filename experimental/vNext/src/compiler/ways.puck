@@ -37,6 +37,8 @@ export enum Why: u8 {
   half = 9      /// A quotient by 2 or more is at most half of the whole.
   nothing = 10  /// Whatever is multiplied by 0 is 0.
   proved = 11   /// A proof of its own says it, for all words with so many bits.
+  sign = 12     /// What is left has the sign of the whole, and a quotient one of the two signs together.
+  stays = 13    /// A whole of a smaller size than the divisor is left as it is.
 }
 
 /// What was left when [x] was divided by [y], both of [kind].

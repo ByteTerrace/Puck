@@ -361,16 +361,19 @@ positional fn refutes(
   for k in 0..asked.lines.count {
     let line = asked.lines.get(k) else { break }
     if line.outcome != .differs { continue }
-    let now = stack(Drawn.Input)
-    put_input(&i, &room, line.input.each(asked.numbers.used()), asked.places.used(), &now)
-    // Of a view, and of what is not there, the prover knows less than the types say.
-    if not Drawn.allows(&i, &now) { continue }
-    let frame: &[u8] = room.zeros(i.bytes)
-    t.run.memory = &frame
-    t.spent = 0
-    if not t.fails_with(&room, &i, &now, f) { continue }
-    Tried.tell_wrong(&c, &m, &room, &t, &i, &now, test, f, &failures)
-    return true
+    for input in stack([line.input, line.other]) {
+      if input.count == 0 and line.input.count != 0 { continue }
+      let now = stack(Drawn.Input)
+      put_input(&i, &room, input.each(asked.numbers.used()), asked.places.used(), &now)
+      // Of a view, and of what is not there, the prover knows less than the types say.
+      if not Drawn.allows(&i, &now) { continue }
+      let frame: &[u8] = room.zeros(i.bytes)
+      t.run.memory = &frame
+      t.spent = 0
+      if not t.fails_with(&room, &i, &now, f) { continue }
+      Tried.tell_wrong(&c, &m, &room, &t, &i, &now, test, f, &failures)
+      return true
+    }
   }
   return false
 }
