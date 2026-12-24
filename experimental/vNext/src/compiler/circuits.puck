@@ -259,7 +259,8 @@ export positional fn any_of(c: &Circuit, a: Spans.Span) -> u32 {
   return is
 }
 
-/// Which way a shift goes, and what comes in at the other end.
+/// Which way a shift goes, and what comes in at the other end. A [Way.turn] goes up, and what leaves there comes in
+/// below.
 export enum Way: u8 { up = 0 down = 1 signed = 2 turn = 3 }
 
 /// [a] shifted by as many bits as the low bits of [by] say, those that can say less than its width.
@@ -339,6 +340,34 @@ export positional fn zeros(c: &Circuit, a: Spans.Span, down: bool, count: u32) -
     let own = if down then place else other
     all = chosen(&c, at(&c, a, place), number(&c, own, count), all)
   }
+  return all
+}
+
+// ---- Trials
+
+/// Puts behind [to] what each gate of [c] gives that is not there yet, up to the next that is an input: that one is the
+/// caller's to know. Returns whether there is such a one.
+export positional fn follow(c: &Circuit, to: &Lists.List(bool), room: &Supplies.Supply) -> bool {
+  while to.count < c.gates.count bound greatest(u32) {
+    let gate = c.gates.get(to.count) else Gate()
+    if gate.is == .input { return true }
+    let a = is_set(to.used(), gate.a)
+    let b = is_set(to.used(), gate.b)
+    room.push(&to, if gate.is == .both then a and b else gate.is == .differ and a != b)
+    if room.short { return false }
+  }
+  return false
+}
+
+/// Whether [bit] is set where [gates] has what each gate gives.
+export positional fn is_set(gates: [bool], bit: u32) -> bool {
+  return (gates[bit >> 1] else false) != (bit & 1 == 1)
+}
+
+/// The number that [word] is there.
+export positional fn number_in(c: &Circuit, gates: [bool], word: Spans.Span) -> u256 {
+  var all: u256 = 0
+  for k in 0..min(word.count, 256) { if is_set(gates, at(&c, word, k)) { all = all | (1u256 << k) } }
   return all
 }
 

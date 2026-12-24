@@ -285,3 +285,54 @@ example {
   Circuits.same(&c, sum(&s, &c, x, y, false), sum(&s, &c, x, z, false)) != Circuits.yes
   not c.room.short and not s.room.short and not c.is_full
 }
+
+// Whichever word stands for a sum or a product, it is the number that these come to.
+property(seed: u64, a: u8, b: u8, z: u8) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let c = stack(Circuits.Circuit)
+  c.room.open(&arena.source)
+  Circuits.begin(&c, 20000)
+  let s = stack(Sums)
+  s.room.open(&arena.source)
+  let given = stack([a, b, z])
+  let words = stack([Spans.Span; 16])
+  let numbers = stack([u8; 16])
+  for k in 0..3 {
+    words[k] = Circuits.inputs(&c, 8)
+    numbers[k] = given[k]
+  }
+  var draw = seed
+  for k in 3..16u32 {
+    draw = hash(draw)
+    let one = u32(draw & 255) % k
+    let other = u32((draw >> 8) & 255) % k
+    let x = numbers[one]
+    let y = numbers[other]
+    let way = (draw >> 16) & 7
+    if way < 3 {
+      words[k] = sum(&s, &c, words[one], words[other], false)
+      numbers[k] = wrap(x + y)
+    } else if way < 5 {
+      words[k] = sum(&s, &c, words[one], words[other], true)
+      numbers[k] = wrap(x - y)
+    } else if way == 5 {
+      words[k] = Circuits.wide(&c, low(&s, &c, words[one], 5), 8, false)
+      numbers[k] = x & 31
+    } else if way == 6 {
+      words[k] = Circuits.number(&c, (draw >> 24) & 255, 8)
+      numbers[k] = wrap(u8(draw >> 24))
+    } else {
+      words[k] = product(&s, &c, words[one], words[other]) else Circuits.product(&c, words[one], words[other], 8)
+      keep_product(&s, &c, words[one], words[other], words[k])
+      numbers[k] = wrap(x * y)
+    }
+  }
+  let gates = stack(Lists.List(bool))
+  while Circuits.follow(&c, &gates, &c.room) bound nowhere {
+    let nth = gates.count - 1 else 0
+    c.room.push(&gates, ((given[nth >> 3] else 0) >> (nth & 7)) & 1 == 1)
+  }
+  not c.room.short and not s.room.short and not c.is_full
+  all(for k in 0..16 { Circuits.number_in(&c, gates.used(), words[k]) == numbers[k] })
+}

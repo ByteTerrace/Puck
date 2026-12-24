@@ -64,8 +64,10 @@ struct Rule {
   is_any: bool
   // Which power of two each constant is that is asked to be one, from 1.
   power: u32
-  // Whether these types do not go together, and whether something is there that nothing is known of.
+  // Whether no code has these types, or [Rules] refuses them; whether the right side is made and is no code that can be;
+  // and whether something is there that nothing is known of.
   is_off: bool
+  is_wrong: bool
   is_lost: bool
 }
 
@@ -86,6 +88,10 @@ positional fn next_kind(r: &Rule) -> Kinds.Kind {
   wrap(r.asked += 1)
   return kinds[nth] else .none
 }
+
+// Notes that no operation takes the types that a side gives it. On the left side that never is, while [Rules] writes the
+// right one as it stands.
+positional fn mismatches(r: &Rule, is_left: bool) { if is_left { r.is_off = true } else { r.is_wrong = true } }
 
 positional fn number(r: &Rule, value: i256, kind: Kinds.Kind) -> Given {
   let wide = if kind == .none then exact else width(kind)
@@ -113,8 +119,16 @@ positional fn letter(r: &Rule, term: Rules.Term, kind: Kinds.Kind) -> Given {
   let nth = clamp(term.number, 0, 25)
   let had = r.letters[nth]
   if had.kind != .none {
-    if had.kind != kind { r.is_off = true }
-    return had
+    if had.kind == kind { return had }
+    // A value has one type, and the same number can stand in two.
+    if term.is != .constant or not is_plain(had.kind) or not is_plain(kind) {
+      r.is_off = true
+      return had
+    }
+    let number = exactly(&r, had, exact + 1)
+    let made = Given(word = Circuits.part(number, 0, width(kind)), kind = kind)
+    needs(&r, Circuits.same(&c, exactly(&r, made, exact + 1), number))
+    return made
   }
   let wide = width(kind)
   var word = Circuits.inputs(&c, wide)
@@ -237,24 +251,24 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   let kind = a.kind
   let wide = width(kind)
   if op == .select {
-    if b.kind != d.kind { r.is_off = true }
+    if b.kind != d.kind { mismatches(&r, is_left) }
     let by = Circuits.at(&c, a.word, 0)
     return Given(word = Circuits.chosen(&c, by, b.word, d.word), kind = b.kind)
   }
   let gives: Kinds.Kind = if op.is_comparison() then .bool else if op == .raw then .i64 else kind
-  if kind.is_float() or gives.is_float() { r.is_off = true }
+  if kind.is_float() or gives.is_float() { if is_left { r.is_off = true } else { r.is_lost = true } }
   let is_bits = op.within(.bits_and, .bits_xor) or op == .complement or op.is_comparison()
   let is_order = op == .least or op == .greatest or op == .clamp
-  if (kind == .bool or kind == .ptr) and not is_bits { r.is_off = true }
+  if (kind == .bool or kind == .ptr) and not is_bits { mismatches(&r, is_left) }
   if (kind.is_fixed() or kind == .snorm16)
       and (op == .remainder or op.within(.bits_and, .rotate_right) or op == .complement) {
-    r.is_off = true
+    mismatches(&r, is_left)
   }
-  if kind == .snorm16 and not op.is_comparison() and not is_order { r.is_off = true }
-  if kind == .ptr and not op.is_comparison() { r.is_off = true }
-  if kind.is_signed() and (op == .rotate_left or op == .rotate_right) { r.is_off = true }
-  if (op == .negate or op == .absolute) and not is_signed(kind) { r.is_off = true }
-  if r.is_off { return Given(word = Circuits.number(&c, 0, width(gives)), kind = gives) }
+  if kind == .snorm16 and not op.is_comparison() and not is_order { mismatches(&r, is_left) }
+  if kind == .ptr and not op.is_comparison() { mismatches(&r, is_left) }
+  if kind.is_signed() and (op == .rotate_left or op == .rotate_right) { mismatches(&r, is_left) }
+  if (op == .negate or op == .absolute) and not is_signed(kind) { mismatches(&r, is_left) }
+  if r.is_off or r.is_wrong or r.is_lost { return Given(word = Circuits.number(&c, 0, width(gives)), kind = gives) }
   var fits = Circuits.yes
   let is_claim = not wraps and not kind.is_fixed()
   let has_sign = is_signed(kind)
@@ -474,7 +488,7 @@ positional fn given(r: &Rule, k: u32, is_right: bool) -> Given depth deepest bou
     let y = if term.parts > 1 then typed(&r, b, kind, term.wraps) else x
     let z = if term.parts > 2 then typed(&r, d, kind, term.wraps) else y
     let wraps = is_sum(term.op) and (term.wraps or not (r.claims or not r.has_sums))
-    if term.op != .select and (x.kind != y.kind or y.kind != z.kind) { r.is_off = true }
+    if term.op != .select and (x.kind != y.kind or y.kind != z.kind) { mismatches(&r, not is_right) }
     return step(&r, term.op, wraps, x, y, z, false)
   }
   if term.is == .wrap { return a }
@@ -564,7 +578,7 @@ export positional fn prove(room: &Supplies.Supply, terms: [Rules.Term], case: &C
   let condition = wrap(right + instead.size)
   if condition < whole.size {
     let holds = given(&r, condition, false) else Given()
-    if r.is_off { return .unmatched }
+    if r.is_off or r.is_wrong { return .unmatched }
     if r.is_lost { return .unknown }
     needs(&r, Circuits.any_of(&c, holds.word))
   }
@@ -578,6 +592,14 @@ export positional fn prove(room: &Supplies.Supply, terms: [Rules.Term], case: &C
   let other = given(&r, right, true) else Given()
   if r.is_off { return .unmatched }
   if r.is_lost { return .unknown }
+  if r.is_wrong {
+    // Then the rule is wrong wherever it holds.
+    r.w.c.room.push(&r.w.needs, r.premise)
+    let met = BitProofs.decide(&r.w, Circuits.yes)
+    return if met.answer == .found and r.w.loose.count == 0 then .differs
+        else if met.answer == .never then .unmatched
+        else .unknown
+  }
   let made = typed(&r, other, one.kind, false)
   if made.kind != one.kind { return .unmatched }
   if r.is_off or r.premise == Circuits.no { return .unmatched }
@@ -621,8 +643,16 @@ const samples: [Sample] = [
   // a number below zero that is shifted,
   Sample(text = "x / a => x >> log(a) when power(a)", first = 2, power = 4, outcome = .differs),
   // and ends that lie the wrong way round.
-  Sample(text = "clamp(x, a, b) => max(x, a) when b >= high(x)", first = 1, outcome = .differs)
+  Sample(text = "clamp(x, a, b) => max(x, a) when b >= high(x)", first = 1, outcome = .differs),
+  // Two operands that can have two types, which no operation takes, unless something asks for one of both,
+  Sample(text = both_below, first = 1, second = 2, power = 4, outcome = .differs),
+  Sample(text = both_below, first = 1, second = 1, power = 4),
+  Sample(text = both_below, first = 2, second = 1, power = 4, outcome = .unmatched),
+  // and bits of a number that has none for the code.
+  Sample(text = "x + a => x | a when exact(x)", first = 11, outcome = .differs)
 ]
+
+const both_below: [u8] = "x <= a and y <= a => (x | y) <= a when once and unsigned(x) and power(a + 1) and bits(x) == bits(y)"
 
 property(nth: u32 in 0..length(samples)) {
   let arena = stack(Arenas.Arena)

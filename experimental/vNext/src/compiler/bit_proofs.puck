@@ -12,6 +12,7 @@
 module BitProofs
 import Arenas
 import Circuits
+import Evaluator
 import Solver
 import Kinds
 import Lists
@@ -853,10 +854,11 @@ export positional fn any_word(w: &Walk, step: Pir.Step, nth: u32, of: [Spans.Spa
   return made
 }
 
-// The number [word] of more bits than [kind] has, with a sign, as one of that: its low bits, or the nearest one.
-positional fn formed(w: &Walk, kind: Kinds.Kind, saturates: bool, word: Spans.Span) -> Spans.Span {
+// The number [of], which has a sign, as one of [kind]: its low bits, or the nearest one.
+positional fn formed(w: &Walk, kind: Kinds.Kind, saturates: bool, of: Spans.Span) -> Spans.Span {
   let c = &w.c
   let wide = width(kind)
+  let word = if of.count > wide then of else Circuits.wide(&c, of, wide + 1, true)
   let low = Circuits.part(word, 0, wide)
   if not saturates { return low }
   let sign = Circuits.at(&c, word, sat(word.count - 1))
@@ -1122,6 +1124,7 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
   if op == .complement { return Circuits.opposite(&c, of.x) }
   if op == .negate { return Polynomials.sum(&w.sums, &c, Circuits.number(&c, 0, wide), of.x, true) }
   if op == .absolute {
+    if not has_sign { return of.x }
     let sign = Circuits.at(&c, of.x, wide - 1 else 0)
     return Circuits.chosen(&c, sign, Circuits.difference(&c, Circuits.number(&c, 0, wide), of.x), of.x)
   }
@@ -1132,8 +1135,8 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
   }
   if op == .shift_left and step.mode != .saturate { return Circuits.shifted(&c, of.x, of.y, .up) }
   if op == .shift_right { return Circuits.shifted(&c, of.x, of.y, if has_sign then .signed else .down) }
-  if op == .rotate_right { return Circuits.shifted(&c, of.x, of.y, .turn) }
-  if op == .rotate_left {
+  if op == .rotate_left { return Circuits.shifted(&c, of.x, of.y, .turn) }
+  if op == .rotate_right {
     return Circuits.shifted(&c, of.x, Circuits.difference(&c, Circuits.number(&c, 0, of.y.count), of.y), .turn)
   }
   if op == .swap_bytes {
@@ -1196,4 +1199,147 @@ positional fn placed(w: &Walk, op: Pir.Op, of: Lane, wide: u32) -> Spans.Span? {
     if is_there { wrap(place += 1) }
   }
   return Circuits.wide(&c, Spans.since(at = from, end = c.bits.count), wide, false)
+}
+
+// ---- Trials
+
+// What a lane is tried with. A product or a quotient of unknown numbers is a word that can be any, with facts about it.
+const tried: [Pir.Op] = [
+  .add, .subtract, .multiply, .divide, .remainder, .negate, .absolute, .least, .greatest, .clamp, .equal, .unequal,
+  .less, .at_most, .greater, .at_least, .bits_and, .bits_or, .bits_xor, .complement, .shift_left, .shift_right,
+  .rotate_left, .rotate_right, .swap_bytes, .count_ones, .leading_zeros, .trailing_zeros, .deposit, .gather,
+  .multiply_carryless, .wrap, .narrow, .convert, .raw, .floor, .round
+]
+
+// Four small ones, four wide ones and four that round.
+const tried_kinds: [Kinds.Kind] = [.u8, .i8, .u16, .i16, .u32, .i32, .u64, .i64, .fixed32, .fixed64, .unit64, .snorm16]
+
+// What each gate of a [Walk] gives once its first inputs are the bits of [given]. A word of [Walk.loose] gets what the
+// code gives there, which has made [made] of the numbers of [kind].
+struct Valued { gates: Lists.List(bool) given: [u128] each: u32 kind: Kinds.Kind made: u256 }
+
+// What the code gives for [of], by the bits of its operands in [Walk.keys].
+positional fn true_word(v: &Valued, w: &Walk, of: Loose, step: Pir.Step) -> u256 {
+  let key = of.key.each(w.keys.used())
+  let counts = stack([u32; 2])
+  counts[0] = key[6] else 0
+  counts[1] = key[7] else 0
+  let numbers = stack([u256; 2])
+  var at = heading
+  for k in 0..2 {
+    let from = w.c.bits.count
+    for nth in 0..counts[k] { w.c.room.push(&w.c.bits, key[sat(at + nth)] else 0) }
+    numbers[k] = Circuits.number_in(&w.c, v.gates.used(), Spans.since(at = from, end = w.c.bits.count))
+    sat(at += counts[k])
+  }
+  let x = Evaluator.number(v.kind, wrap(u128(numbers[0])))
+  let y = Evaluator.number(v.kind, wrap(u128(numbers[1])))
+  if of.of == .multiply_wide and (key[2] else 0) == 1 {
+    let all = wrap(x * y)
+    return if Evaluator.number(v.kind, Evaluator.bits(v.kind, all)) == all then 1 else 0
+  }
+  if of.of == .divide {
+    if y == 0 or x < Evaluator.least { return 0 }
+    return wrap(u256(x / y))
+  }
+  let is_whole = step.op == .multiply and (v.kind.is_fixed() or step.mode == .saturate)
+  return if is_whole then v.made else wrap(u256(wrap(x * y)))
+}
+
+positional fn work_out(v: &Valued, w: &Walk, step: Pir.Step) {
+  while Circuits.follow(&w.c, &v.gates, &w.c.room) bound nowhere {
+    let nth = v.gates.count - 1 else 0
+    var number: u256 = (v.given[nth / max(v.each, 1)] else 0) >> ((nth % max(v.each, 1)) & 127)
+    for k in 0..w.loose.count {
+      let one = w.loose.get(k) else { break }
+      let first = Circuits.at(&w.c, one.gives, 0) >> 1
+      if v.gates.count < first or v.gates.count - first >= one.gives.count { continue }
+      number = true_word(&v, &w, one, step) >> ((v.gates.count - first) & 255)
+      break
+    }
+    w.c.room.push(&v.gates, number & 1 == 1)
+    if w.c.room.short { return }
+  }
+}
+
+// The gates of each operation give what [Evaluator] gives, which works out constants, for numbers that they were made
+// without. What is said of a product or a quotient that they leave open is so. And they give the same in the case that
+// [decide] makes of them for these numbers.
+property(
+  a: u128,
+  b: u128,
+  z: u128,
+  from: u32 in 0..4,
+  to: u32 in 0..length(tried_kinds),
+  way: u32 in 0..3,
+  is_known: bool,
+) {
+  let mode: Pir.Mode = if way == 0 then .proved else if way == 1 then .wrap else .saturate
+  let given = stack([a, b, z])
+  for k in 0..3u32 {
+    let kind = tried_kinds[4 * k + from]
+    all(for op in tried { agrees(Pir.Step(op = op, mode = mode), kind, tried_kinds[to], given, is_known) })
+  }
+}
+
+// The least number of a type that rounds is one more than its bits could say, and a quotient has fewer bits than it.
+example {
+  let low = stack([(1u128 << 63) + 5, (1u128 << 63) + 5, 0])
+  agrees(Pir.Step(op = .add), .fixed64, .fixed64, low, false)
+      and agrees(Pir.Step(op = .add), .unit64, .unit64, low, false)
+  low[1] = 1 << 32
+  agrees(Pir.Step(op = .divide), .fixed64, .fixed64, low, true)
+}
+
+positional fn agrees(step: Pir.Step, kind: Kinds.Kind, other: Kinds.Kind, given: [u128], is_known: bool) -> bool {
+  let turns = step.op == .wrap or step.op == .narrow or step.op == .convert or step.op == .floor or step.op == .round
+  let gives: Kinds.Kind = if step.op.is_comparison() then .bool
+      else if step.op == .raw then .i64
+      else if turns then other
+      else kind
+  let made = stack([0u128])
+  let type = Pir.single(kind = kind)
+  let count = Evaluator.evaluate(
+    step = step,
+    type = Pir.single(kind = gives),
+    a = &stack(Evaluator.Known(type = type, lanes = given[0..1] else [])),
+    b = &stack(Evaluator.Known(type = type, lanes = given[1..2] else [])),
+    c = &stack(Evaluator.Known(type = type, lanes = given[2..3] else [])),
+    proved = [],
+    to = &made,
+  )
+  if count == 0 { return true }
+  let v = stack(Valued)
+  v.given = given
+  v.each = width(kind)
+  v.kind = kind
+  v.made = made[0]
+  // Nothing is asked here, so all the room is for the gates.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let w = stack(Walk)
+  w.c.room.open(&arena.source)
+  w.sums.room.open(&arena.source)
+  Circuits.begin(&w.c, most_gates)
+  let words = stack([Spans.Span; 3])
+  for k in 0..3 { words[k] = Circuits.inputs(&w.c, v.each) }
+  if is_known { words[1] = Circuits.number(&w.c, given[1] else 0, v.each) }
+  let lane = Lane(x = words[0], y = words[1], z = words[2], from = kind, by = kind, to = gives)
+  let word = one_lane(&w, step, lane) else { return true }
+  work_out(&v, &w, step)
+  if w.c.room.short { return true }
+  if Circuits.number_in(&w.c, v.gates.used(), word) != made[0] { return false }
+  if any(for fact in w.facts.used() { not Circuits.is_set(v.gates.used(), fact) }) { return false }
+  let desk = stack([u8; 1 << 18])
+  w.desk.over(&desk)
+  var all = Circuits.no
+  for k in 0..word.count { all = Circuits.differ(&w.c, all, Circuits.at(&w.c, word, k)) }
+  for by in w.splits.used() {
+    let number = Circuits.number_in(&w.c, v.gates.used(), by.word)
+    let nth = if by.is_lowest then min(u32(tzcnt(number)), by.word.count) else wrap(u32(number))
+    let here = rebuilt(&w, all, by.word, case_of(&w, by, nth))
+    work_out(&v, &w, step)
+    if Circuits.is_set(v.gates.used(), here) != Circuits.is_set(v.gates.used(), all) { return w.c.room.short }
+  }
+  return true
 }

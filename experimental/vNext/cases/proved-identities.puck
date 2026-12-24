@@ -23,3 +23,18 @@ property(a: u64, b: u64, c: i256, d: i256) {
   unchanged(a = a, b = b) == a
   unchanged_wide(a = c, b = d) == c
 }
+
+// Bits that turn around, and a number that is rounded.
+fn turned(x: u32) -> u32 { return (x >> 8) | (x << 24) }
+identity(x: u32) { turned(x = x) => rotr(x, 8) }
+fn turned_back(x: u32) -> u32 { return rotl(turned(x = x), 8) }
+fn by_half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: fixed64) -> fixed64 { return x / 2 }
+fn quarter_so(x: fixed64) -> fixed64 { return by_half(x = by_half(x = x)) }
+fn quarter(x: fixed64) -> fixed64 { return half(x = half(x = x)) }
+fn quarter_less(x: fixed64) -> fixed64 { return quarter_so(x = x) - quarter(x = x) }
+identity(x: fixed64) { quarter_less(x = x) => 0 }
+property(x: u32, y: fixed64) {
+  turned_back(x = x) == x
+  quarter_less(x = y) == 0
+}
