@@ -33,6 +33,8 @@ export struct Block {
   name: [u8] = ""
   usual: CallTimes.Time = CallTimes.Time()
   longest: CallTimes.Time = CallTimes.Time()
+  /// The usual time where each call waits for the answer of the one before, if somebody asks for that.
+  chained: u64 = 0
   shares: [u8] = ""
   refused: [u8] = ""
   start: u32 = 0
@@ -189,32 +191,12 @@ positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: &Cases,
   return true
 }
 
-/// Makes [to] a copy of [from] whose steps say what they did, as [note] puts it. What makes code of a module changes it
-/// where it lies.
+/// Makes [to] a copy of [from] whose steps say what they did, as [Interpreter.note] puts it. What makes code of a
+/// module changes it where it lies.
 export positional fn put_noted(r: &Supplies.Supply, from: &Pir.Module, seen: [Interpreter.Seen], to: &Pir.Module) {
   to = from
   Edited.own_rows(&r, &to)
-  note(&to, seen)
-}
-
-/// Says in the steps of [m] what they did: all that [Interpreter.Run.seen] counts. A loop that never ran takes no
-/// turns, so that it is not taken to its limit, and a buffer that nothing cleared none either.
-export positional fn note(m: &Pir.Module, seen: [Interpreter.Seen]) {
-  for k in 0..m.steps.count {
-    let step = &m.steps.used()[k] else { break }
-    let did = seen[k] else { break }
-    if did.whole == 0 {
-      if step.op == .loop or (step.op == .stack and step.operands.count != 0) {
-        step.mean = 1
-        step.wrong = 1
-      }
-      continue
-    }
-    let bits = (u128(did.part) << 16) / did.whole
-    let mean: fixed64 = from_raw(i64(min(bits, 1 << 48)))
-    step.mean = mean + 1
-    step.wrong = u16(min(1 + u128(did.wrong) * 65534 / did.whole, 65535))
-  }
+  Interpreter.note(&to, seen)
 }
 
 // ---- What the cases did, in words
@@ -287,6 +269,7 @@ positional fn price(
   by: &Pages.System,
   upper: bool,
   separate: bool,
+  only: [u8],
   block: &Block,
 ) -> bool {
   let own = c.functions.get(test.function) else { return false }
@@ -325,7 +308,7 @@ positional fn price(
     let place = row_of(&m, text.used()) else nowhere
     is_done = measure(&m, &r, place, &from, &did)
     if is_done {
-      note(&m, did.seen)
+      Interpreter.note(&m, did.seen)
       let kept = stack(Lists.List(u8))
       s.room.push_all(&kept, shares(&m, &r, &did, &from, place))
       block.shares = kept.used()
@@ -336,6 +319,9 @@ positional fn price(
     let usual = b.counted(symbol, false, 0)
     block.usual = CallTimes.whole(usual)
     block.longest = CallTimes.whole(max(usual, b.counted(symbol, true, 0)))
+    if only != "" {
+      block.chained = b.chained(&m, m.functions.get(row_of(&m, text.used()) else nowhere) else Pir.Function())
+    }
   }
   b.close()
   return is_done
@@ -374,6 +360,6 @@ export positional fn run(
     block.start = c.start(test.node)
     let row = c.tree.node(test.node)
     block.end = c.tree.tokens.token(wrap(row.end - 1)).end
-    if price(&s, at, &c, test, &by, upper, separate, &block) { s.room.push(&to, block) }
+    if price(&s, at, &c, test, &by, upper, separate, only, &block) { s.room.push(&to, block) }
   }
 }

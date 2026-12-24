@@ -101,6 +101,13 @@ positional fn joined(c: &Edited.Code, at: u32, later: u32, moved: [u32]) -> bool
   // the later branch as it is.
   let apart = first_way != .open and other_way != .open and first_way != other_way
   let turned = first_way == .open
+  // Where one side is decided, the later branch goes on in the other one alone.
+  let is_yes = (if first_way == .open then other_way else first_way) == .yes
+  let left = left_of(first, second, first_way == .open, is_yes)
+  if let row = &c.steps.used()[later] {
+    row.mean = left.mean
+    row.wrong = left.wrong
+  }
   if turned { side(&c, at, later, moved, otherwise, other_way, true, results) }
   side(&c, at, later, moved, first.region, first_way, not turned and not apart, results)
   if not turned { side(&c, at, later, moved, otherwise, other_way, false, results) }
@@ -116,6 +123,35 @@ positional fn joined(c: &Edited.Code, at: u32, later: u32, moved: [u32]) -> bool
   }
   c.set_gives(at, c.listed(results))
   return true
+}
+
+// What was counted of a branch.
+struct Counted { mean: fixed64 = 0 wrong: u16 = 0 }
+
+// What the branch [later] does in the one side of the branch [first] that does not decide it, which is the side where
+// the test of that holds if [held]. In the other side the test of [later] holds if [is_yes].
+positional fn left_of(first: Pir.Step, later: Pir.Step, held: bool, is_yes: bool) -> Counted {
+  if first.mean < 1 or later.mean < 1 { return Counted(mean = later.mean, wrong = later.wrong) }
+  let holds = clamp(first.mean - 1, 0, 1)
+  let open = if held then holds else 1 - holds
+  let whole = clamp(later.mean - 1, 0, 1)
+  if open <= 0 { return Counted(mean = later.mean, wrong = later.wrong) }
+  let share: fixed64 in 0..=1 = clamp(max(whole - (if is_yes then 1 - open else 0), 0) / open, 0, 1)
+  let rarer = min(whole, 1 - whole)
+  if later.wrong == 0 or rarer <= 0 { return Counted(mean = share + 1) }
+  // It is as hard to foresee as before, by how often it goes the rarer way.
+  let missed = clamp(fixed64(later.wrong - 1) * min(share, 1 - share) / rarer, 0, 65534)
+  return Counted(mean = share + 1, wrong = u16(floor(missed)) + 1)
+}
+
+example {
+  // `turns == 0 or age % 6 == 0`, of which the first one never holds and the second one in a quarter.
+  let never = Pir.Step(mean = 1)
+  left_of(never, Pir.Step(wrong = 101, mean = 1.25), false, true) == Counted(mean = 1.25, wrong = 101)
+  // Of a half that holds for sure and a quarter more, the quarter is a half of what is left.
+  left_of(Pir.Step(mean = 1.5), Pir.Step(mean = 1.75), false, true) == Counted(mean = 1.5)
+  // Where nobody counted the first one, the second one keeps its own.
+  left_of(Pir.Step(), Pir.Step(mean = 1.75), false, true) == Counted(mean = 1.75)
 }
 
 // What the test of the step [later] gives behind the side [side] of the step [at], which runs if its test [held].

@@ -173,6 +173,7 @@ export struct Session {
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
   lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last,
   proofs: [u32]                         // its [KeptModules.Made.proofs],
+  facts: [u32]                          // its [KeptModules.Made.facts],
   tested: Tested                        // and what the check of its blocks of tests adds.
   lines: KeptProofs.Known               /// The lines with `=>` that hold, of whatever module.
   anew: u32                             /// How many modules and interfaces were checked, and not taken from there,
@@ -1121,6 +1122,11 @@ positional fn finish(s: &Session, place: u64) -> bool {
   let made = &KeptModules.made_at(place)[0]
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
+  // What is known of its lines follows from the module, so it is always the same.
+  if length(s.facts) != 0 {
+    made.facts = room.copy(s.facts)
+    made.bytes = made.arena.in_use()
+  }
   // Only one range is written. Without the proofs the next check just looks for them again. None take no room at all: a
   // module whose proofs did not fit has to come out the same without them.
   let bytes = size(s.proofs) + 2 * Memory.aligned
@@ -1744,6 +1750,7 @@ positional fn taken(
 ) -> u64? {
   // Those of the module before lay in memory that is given back by now.
   s.proofs = []
+  s.facts = []
   let is_module = (s.parts.get(at) else Part()).sort == .module
   let place = s.keep(checked, is_done and is_module)
   if place == 0 { return none }
@@ -1794,6 +1801,7 @@ positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.
   let failures = stack(Lists.List(Tried.Failure))
   let proofs = stack(KeptProofs.Proofs)
   proofs.begin(&s.merge.to, before, s.own, &s.trial)
+  let facts = stack(Lists.List(u32))
   let is_run = Settled.run(
     &c,
     &m,
@@ -1807,10 +1815,12 @@ positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.
     &s.lines,
     &s.room,
     &proofs,
+    &facts,
     &failures,
   )
   if not is_run { return none }
   s.proofs = proofs.made.used()
+  s.facts = facts.used()
   if s.lines.differs {
     s.lines.differs = false
     s.tell_kept(s.parts.get(at) else Part(), "a line with `=>` was known to hold, and nothing shows that now")
@@ -2478,6 +2488,7 @@ const circular_answer: [u8] = "The answer after `via` calls a function under tes
 const unused_identity: [u8] = "The right side of this `=>` never takes the place of the left one\nnote: {a}\nhelp: Write `==`. That is tried as well."
 const unproved_identity: [u8] = "Nothing shows that this `=>` holds for every input\nnote: {a}\nhelp: Write `==`, which tries the line and changes no code. Or give the parameters ranges so small that every input can be tried."
 const partly_proved: [u8] = "Nothing shows that this `=>` holds for every input of all versions\nnote: {a}\nhelp: Leave the others out behind `when`, as `bits(T) <= 128` does, and try them with a line with `==`."
+const dear_identity: [u8] = "The right side of this `=>` costs more than the left one\nnote: {a}\nhelp: Write `==`. The line stays true and tried, and changes no code."
 const unmade_code: [u8] = "`puckc` cannot make the machine code of the blocks of this module\nnote: {a}\nhelp: This is a fault of `puckc` and says nothing against the blocks."
 const failed_bare: [u8] = "Example failed"
 
@@ -2497,8 +2508,13 @@ positional fn tell_failures(s: &Session, source: u32, failures: [Tried.Failure])
         else if x.about == .unused then unused_identity
         else if x.about == .unproved then unproved_identity
         else if x.about == .partly then partly_proved
+        else if x.about == .dear then dear_identity
         else failed_example
-    let is_form = x.about == .circular or x.about == .unused or x.about == .unproved or x.about == .partly
+    let is_form = x.about == .circular
+        or x.about == .unused
+        or x.about == .unproved
+        or x.about == .partly
+        or x.about == .dear
     let code: Said.Code = if is_form then .X011 else .X004
     let told = s.messages.used()[0..(if is_form then s.messages.count else before)] else []
     if any(for was in told { was.source == source and was.said.code == code and was.said.start == x.start }) {
