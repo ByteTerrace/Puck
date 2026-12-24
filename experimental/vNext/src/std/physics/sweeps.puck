@@ -316,6 +316,9 @@ example {
   let post = Solid.capsule(Capsule(start = (0, -1, 0), axis = (0, 2, 0), radius = 0.25))
   let side = post.sweep(at = (-5, -1, 0), core = (0, 2, 0), radius = 0.25, by = (10, 0, 0))
   side.clear_fraction() <= 0.45 and side.clear_fraction() > 0.44999
+  // One that is given from its top down is met at its foot as well.
+  let hanging = Solid.capsule(Capsule(start = (0, 1, 0), axis = (0, -2, 0), radius = 0.25))
+  hanging.rolled(at = (-5, -1, 0), by = (10, 0, 0)) < 1
   // A needle without thickness, 2 mm before a point, and hardly slanted. A gap as short as that says little of the way
   // between them, and yet it stops at the point, at 0.06 of the move, and passes one that is a millimeter aside.
   let needle: fixed64x3 = (-0.001, 0, 0.25)
@@ -504,6 +507,13 @@ example {
   abs(stays(a = 1 << 40, b = -1 - (1 << 40), c = 1 << 40) - whole / 2) < 1 << 42
   stays(a = 0, b = 1, c = 1) == whole
   stays(a = 0, b = -1, c = 1 << 40) == 0
+  stays(a = 0, b = 0, c = 0) == whole and stays(a = 0, b = 0, c = -1) == 0
+  // Below 0 at the start, whatever comes then.
+  stays(a = -1, b = 1 << 40, c = 1 << 40) == 0
+  // `(1 - t) * (1 - 3 * t)` is 0 at a third, `1 - 2 * t` at a half. The answer is never late.
+  let third = whole / 3 - stays(a = 1 << 40, b = -(1 << 40), c = 0)
+  let middle = whole / 2 - stays(a = 1 << 40, b = 0, c = -(1 << 40))
+  third >= 0 and third < 1 << 24 and middle >= 0 and middle < 1 << 24
 }
 
 /// Sweeps a body as [sweep] does, against a solid that goes from the place [from] to the place [to] during the same
@@ -730,6 +740,18 @@ example {
       and hit.fraction <= 0.16667
       and hit.normal == (0, 1, 0)
       and hit.surface_displacement == (0, 0.5, 0)
+  // It is the same meeting if a tenth of the move is over already.
+  let later = sweep_moving(
+    solid = .box((1, 0.1, 1)),
+    from = Transforms.Transform(),
+    to = Transforms.Transform(position = (0, 0.5, 0)),
+    at = (0.01, 0.69, 0),
+    core = (0, 0, 0),
+    radius = 0.5,
+    by = (0.1, -0.1, 0),
+    since = 0.1,
+  )
+  abs(later.clear_fraction() - hit.fraction) < 0.00001
   // One that stands on it meets it at once, one that goes along with it does not, and none does when it goes down.
   lifted(at = (0, 0.6, 0), by = (0.2, 0, 0), from = (0, 0, 0), to = (0, 0.5, 0)).clear_fraction() == 0
   lifted(at = (0, 0.6, 0), by = (0.2, 0.5, 0), from = (0, 0, 0), to = (0, 0.5, 0)).clear_fraction() == 1
