@@ -907,8 +907,8 @@ export positional fn learn(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: 
   wrap(l.changes += 1)
 }
 
-/// The fact that [a] and [more] is at most [b], or `none` where what the two lie between says that already. Then it says
-/// so of any number below [more] too.
+/// The fact that [a] and [more] is at most [b], or `none` where what the two lie between says that already. Then it
+/// says so of any number below [more] too.
 export positional fn new_fact(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> Fact? {
   let x = term(&d, a)
   let y = term(&d, b)

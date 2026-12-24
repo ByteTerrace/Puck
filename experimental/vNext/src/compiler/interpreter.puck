@@ -1175,7 +1175,7 @@ positional fn calls_handed(r: &Run, handed: u32, from: &Memory.Source) -> Stop {
   return .none
 }
 
-// Runs the call [step], which hands something over: functions, and the values around it that these work with.
+// Runs a call that hands something over: functions, and the values around it that these work with.
 positional fn hands_over(r: &Run, from: &Memory.Source) -> Stop {
   let step = r.body.steps[r.now.at] else { return .unknown }
   let outer = r.bindings.count
