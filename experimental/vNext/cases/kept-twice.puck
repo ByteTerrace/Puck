@@ -1,0 +1,50 @@
+module KeptTwice
+
+fn clip(x: u32) -> u32 { return min(x, 255) }
+identity(x: u32) { clip(x = x) => x when x < 256 }
+
+fn block(x: u32, flag: bool) -> u32 {
+  var a = clip(x = x)
+  if flag and x < 256 { a = wrap(clip(x = x) + 1) }
+  return wrap(a + clip(x = x))
+}
+
+fn across(x: u32) -> u32 {
+  var total: u32 = 0
+  for k in 0..8 {
+    let a = wrap(x + k)
+    let b = clip(x = a)
+    if a > 255 { total = wrap(total + b) } else { total = wrap(total + clip(x = a)) }
+    total = wrap(total + b)
+  }
+  return total
+}
+
+property(x: u32, flag: bool) {
+  let y = min(x, 255)
+  block(x = x, flag = flag) == y * 2 + (if flag and x < 256 then 1 else 0)
+  var sum: u32 = 0
+  for k in 0..8 { sum = wrap(sum + 2 * min(wrap(x + k), 255)) }
+  across(x = x) == sum
+}
+
+example {
+  block(x = 255, flag = true) == 511
+  block(x = 256, flag = true) == 510
+  across(x = 252) == 4068
+}
+
+fn same(a: i32, b: i32) -> i32 { return wrap(a - b) }
+identity(x: i32) { same(a = x, b = x) => 0 }
+
+property(a: i32, b: i32) {
+  same(a = sat(a + b), b = wrap(a + b)) == wrap(sat(a + b) - wrap(a + b))
+}
+
+fn bit(x: u32) -> u32 { return x & 1 }
+identity(x: u32 in 0..=1) { bit(x = x) => x }
+
+property(x: u32) {
+  bit(x = x & 1) == x % 2
+  bit(x = x & 3) == x % 2
+}

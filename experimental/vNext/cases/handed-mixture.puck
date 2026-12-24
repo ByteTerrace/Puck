@@ -1,0 +1,47 @@
+// An odd number of swaps puts the first value second. Keep it across two ticks.
+module HandedMixture
+
+struct Words { point: i16x3 weight: u128 rest: u256 lane: u8x2 }
+struct Both { one: Words two: Words }
+enum Choice { empty single(Words) pair(Both) }
+state { kept: Choice = .empty saved: Words? = none }
+
+fn step(a: Words, b: Words, n: u32 in 0..=4) -> Both depth 5 {
+  if n == 0 { return Both(one = a, two = b) }
+  return step(a = b, b = a, n = n - 1)
+}
+
+fn get(x: Choice, n: u32 in 0..=4) -> Words? depth 5 {
+  if n > 0 { return get(x = x, n = n - 1) }
+  return match x {
+    empty { none }
+    single(w) { w }
+    pair(p) { p.two }
+  }
+}
+
+fn fold(a: Words, b: Words, count: u32 in 0..=5, f: fn(x: Words, y: Words) -> Both) -> Choice {
+  var p = Both(one = a, two = b)
+  for k in 0..count { p = f(x = p.one, y = p.two) }
+  return .pair(p)
+}
+
+tick {
+  saved = get(x = kept, n = 2)
+  if let a = saved { kept = .single(a) }
+}
+
+example {
+  let a = Words(point = (-8, 17, 99), weight = 1u128 << 99, rest = 1u256 << 255, lane = (0, 255))
+  let b = Words(point = (1, -2, 3), weight = 1, rest = 7, lane = (77, 12))
+  let s = stack(State)
+  tick(own = &s)
+  s.saved == none
+  s.kept = fold(a = a, b = b, count = 5, f = (x, y) { step(a = x, b = y, n = 3) })
+  tick(own = &s)
+  let v = s.saved else { return false }
+  v == a
+  tick(own = &s)
+  let w = s.saved else { return false }
+  w == a
+}
