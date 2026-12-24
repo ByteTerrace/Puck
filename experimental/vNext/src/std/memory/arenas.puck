@@ -476,3 +476,61 @@ example {
 
 /// Returns the committed byte count for [of] or the usable buffer size for an arena opened with [over].
 export fn held(of: &Arena) -> u64 in 0..=Pages.most { return of.ready }
+
+// A failed reservation leaves no guard and no arena, even for a header that fits.
+example {
+  let s = stack(Pages.System)
+  not guard(by = &s)
+  s.guard == null and not s.strict
+  let a = stack(Arena)
+  not a.open(by = &s, most = 1)
+  not a.is_open() and a.by == null and a.most == 0
+  root(by = &s, most = 65536, bytes = size(Arena)) == null
+}
+
+// Supply three reserved ranges. The first is too small and the second is busy. No system will commit a page.
+example {
+  let ranges = stack([Range; Pages.step / size(Range)])
+  let s = stack(Pages.System)
+  s.guard = address(ranges)
+  s.strict = true
+  s.secret = 37
+  ranges[0] = Range(base = ptr(65536), left = 65536, busy = false)
+  ranges[1] = Range(base = ptr(131072), left = 131072, busy = true)
+  ranges[2] = Range(base = ptr(262144), left = 196608, busy = false)
+  let a = stack(Arena)
+  not a.open(by = &s, most = 0)
+  not a.open(by = &s, most = 70368744177665)
+  a.open(by = &s, most = 65537)
+  a.base == ptr(262144) and a.most == 131072 and a.held() == 0
+  a.by == address(s) and a.source.secret == 37 and a.source.of == address(a)
+  not ranges[0].busy and ranges[1].busy and ranges[2].busy
+  // Only the peak matters on close, even after a reset.
+  a.peak = 65537
+  a.close()
+  not ranges[2].busy and ranges[2].base == ptr(393216) and ranges[2].left == 65536
+  not a.open(by = &s, most = 65537)
+  a.open(by = &s, most = 65536)
+  a.base == ptr(65536)
+  a.close()
+  // Failing the first allocation must give the slot back, with all its bytes.
+  root(by = &s, most = 65536, bytes = size(Arena)) == null
+  not ranges[0].busy and ranges[0].base == ptr(65536) and ranges[0].left == 65536
+}
+
+// Empty ranges need no system. Nothing else can be made accessible without one.
+example {
+  let s = stack(Pages.System)
+  s.reserve(65536) == null
+  not s.commit(at = null, bytes = 4096)
+  for kind in 0..3 {
+    s.kind = kind
+    s.reserve(0) == null
+    s.reserve(4096) == null
+    s.reserve(65537) == null
+    s.reserve(70368744243200) == null
+    s.commit(at = null, bytes = 0)
+    s.decommit(at = null, bytes = 0)
+    s.release(at = null, bytes = 65536)
+  }
+}

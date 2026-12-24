@@ -106,11 +106,14 @@ property(bytes: u64 in 0..=most) {
 }
 
 example {
+  page == 4096 and step == 65536
   whole(bytes = 0) == 0
-  whole(bytes = 1) == step
-  whole(bytes = step) == step
-  whole(bytes = most) == most
-  whole(bytes = most + 1) == none
+  whole(bytes = 1) == 65536
+  whole(bytes = 65536) == 65536
+  whole(bytes = 65537) == 131072
+  whole(bytes = 70368744177664) == 70368744177664
+  whole(bytes = 70368744177665) == none
+  whole(bytes = greatest(u64)) == none
 }
 
 /// Reserves [bytes] bytes of inaccessible address space and returns the base address or `null` on failure. The size
@@ -196,4 +199,34 @@ export fn release(by: &System, at: ptr, bytes: u64) {
   } else if by.kind == on_linux {
     let _ = munmap(at = by.fourth, address = at, length = bytes)
   }
+}
+
+// Each address is needed. A new system forgets what the old one kept.
+example {
+  let s = stack(System)
+  let bytes = stack([u8; 4])
+  let a = address(bytes)
+  let b = a + 1
+  let c = a + 2
+  let d = a + 3
+  s.linux(map = a, protect = b, advise = c, unmap = d)
+  s.kind == 2 and s.first == a and s.second == b and s.third == c and s.fourth == d
+  s.secret = 7
+  s.guard = a
+  s.strict = true
+  s.windows(virtual_alloc = b, virtual_free = a)
+  s.kind == 1 and s.first == b and s.second == a and s.third == null and s.fourth == null
+  s.secret == 0 and s.guard == null and not s.strict
+  s.windows(virtual_alloc = null, virtual_free = a)
+  s.kind == 0
+  s.windows(virtual_alloc = b, virtual_free = null)
+  s.kind == 0
+  s.linux(map = null, protect = b, advise = c, unmap = d)
+  s.kind == 0
+  s.linux(map = a, protect = null, advise = c, unmap = d)
+  s.kind == 0
+  s.linux(map = a, protect = b, advise = null, unmap = d)
+  s.kind == 0
+  s.linux(map = a, protect = b, advise = c, unmap = null)
+  s.kind == 0
 }
