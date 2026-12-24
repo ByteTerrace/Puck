@@ -1,0 +1,17 @@
+// Where a loop is taken apart, a comparison can meet two numbers of 128 bits whose low words are too long for an
+// instruction: each of these needs a register of its own.
+module TwoWideNumbers
+fn f(x: u128, y: u128, n: u32 in 0..128) -> u128 {
+  var z = x
+  for i: u32 in 0..2 {
+    if z > y { z = z ^ ((y >> n) ^ (y ^ (1u128 << (n ^ 1)))) } else { z = wrap(z + (y >> i)) }
+  }
+  return z
+}
+example {
+  f(
+    x = 340282366920938463463374044481814790144,
+    y = 340282366920938463463370103832140840960,
+    n = 127,
+  ) == 255211775190703847597532644423686422529
+}
