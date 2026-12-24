@@ -43,7 +43,7 @@ export struct Record {
   presented: u64         // Timestamp when present returned, ns.
 }
 
-/// Display refresh state and ring buffer of the last 64 present records.
+/// Display refresh state and the records of the last 64 presents.
 export struct Block {
   display: Refresh
   presented: u64         // Latest assigned present ID.
@@ -59,7 +59,7 @@ export struct Block {
   left: u64              // Timestamp when the previous frame or retry ended, ns (0 initially).
   quiet: u32             // Always 0; host wait word used for pacing sleeps.
   waits: bool            // True when present-wait2 is supported (set at open).
-  records: [Record; 64]  // Ring buffer indexed by present ID mod 64.
+  records: [Record; 64]  // Table by present ID mod 64. No ring of Rings, as each is found by its ID and not in turn.
 }
 
 /// Resets present-ID window and lag-tracking state when switching to a new swapchain (retains [Block.lead] and frame

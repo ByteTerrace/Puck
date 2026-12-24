@@ -34,11 +34,16 @@ Which of two neighbours to take:
 - `hash` and [Hashes](hashing/hashes.puck) to look something up. [Xxh128](hashing/xxh128.puck) to tell data apart in files
   and states, and [Sha256](hashing/sha256.puck) where someone could gain by two that are alike.
   [Lattices](maths/lattices.puck) gives a number for a place, and [Trials](maths/trials.puck) the numbers of a test.
-- A [list](collections/lists.puck) for what is read in order, a [queue](collections/queues.puck) for what waits its
-  turn in a state and a [ring](collections/rings.puck) for the same outside it, a [map](collections/maps.puck) for
-  what is found by a key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck)
-  finds by a key what already lies in numbered places, such as texts, and [names](collections/names.puck) number the
-  texts themselves.
+- A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
+  key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
+  already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
+- For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
+  it. A queue holds 32, and two in which the same things wait have the same bytes and so the same hash. For that `pop`
+  moves the others up. A ring has any size, in memory that its owner gives, and nothing in it moves. The call says what
+  happens when it is full: `push` refuses, `push_latest` lets the oldest go, and `push_ring` of
+  [Growable](collections/growable.puck) takes more memory. Files and devices write into `unused()` of a ring and read
+  from `used()`, without a copy between. Work that has to stay known once it is done is a list and the index of the next
+  one, and what is found by its number is an array.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, and what is
   reached from some of them.

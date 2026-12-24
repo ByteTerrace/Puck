@@ -151,6 +151,20 @@ example {
   next.in_use() == 0
 }
 
+example {
+  // A ring that goes around the end and fills the buffer moves on in its order, and gives its place in the buffer back.
+  let next = stack(Arenas.Arena)
+  next.over(stack([u8; 96]))
+  let buffer = stack(Buffer)
+  buffer.over(room = stack([u8; 32]), next = &next.source)
+  let ring = stack(Rings.Ring(u32))
+  for i in 0..8u32 { Growable.push_ring(to = &ring, item = i, from = &buffer.source) }
+  ring.pop() == 0 and ring.push(8) and buffer.first.in_use() == 32
+  Growable.push_ring(to = &ring, item = 9, from = &buffer.source)
+  buffer.first.in_use() == 0 and next.in_use() == 64
+  for i in 0..9u32 { ring.get(i) == i + 1 }
+}
+
 // A next source for tests, which notes whether it is ever given an address in the buffer.
 struct Watch {
   source: Memory.Source
