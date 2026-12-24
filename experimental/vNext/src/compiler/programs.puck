@@ -93,10 +93,6 @@ export positional fn begin(w: &Work, name: [u8]) { Merged.begin(&w.merge, name) 
 /// Says that the module [name] belongs to the program.
 export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
 
-positional fn is_called(m: &Pir.Module, symbol: u32) -> bool {
-  return any(for one in m.externals.used() { one.name == symbol })
-}
-
 // The functions of the system that ends a program, which the start of a program calls.
 positional fn put_exit(w: &Work) {
   let m = &w.merge.to

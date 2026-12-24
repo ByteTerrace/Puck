@@ -203,12 +203,8 @@ export positional fn number(op: Pir.Op, x: Edges.End, y: Edges.End) -> Edges.End
 
 /// Whether a comparison of two numbers holds.
 export positional fn holds(op: Pir.Op, x: Edges.End, y: Edges.End) -> bool {
-  if op == .equal { return x == y }
-  if op == .unequal { return x != y }
-  if op == .less { return x.is_below(y) }
-  if op == .at_most { return x.is_within(y) }
-  if op == .greater { return y.is_below(x) }
-  return y.is_within(x)
+  let order: i32 = if x == y then 0 else if x.is_below(y) then -1 else 1
+  return op.holds(order, 0)
 }
 
 /// The number of the whole [kind] that has the low bits of [value].

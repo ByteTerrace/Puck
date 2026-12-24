@@ -7,7 +7,6 @@ import Checking
 import Fixed
 import Kinds
 import Lanes
-import Learned
 import Natives
 import Numbers
 import Operators

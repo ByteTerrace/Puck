@@ -195,7 +195,7 @@ positional fn head(w: &Refactors.Work, n: Symbols.Name) -> Grammar.Span {
   } else if n.member != "" {
     token = tree.own_token_of(id = n.item, kind = .Name, nth = 0)
   } else {
-    token = Symbols.name_token(&tree, n.item)
+    token = tree.name_token(n.item)
   }
   let at = token else { return Grammar.Span(0, 0) }
   let one = tree.tokens.token(at)
@@ -351,7 +351,7 @@ positional fn is_migrated(w: &Refactors.Work, n: Symbols.Name) -> bool {
 // The name of the module that the instance [node] is of, or with [key] what the instance is called.
 positional fn module_of(tree: &Grammar.Tree, node: u32, key: bool) -> [u8] {
   let is_named = tree.own_token_of(id = node, kind = .Colon, nth = 0) != none
-  return Symbols.word(&tree, node, if is_named and not key then 1 else 0)
+  return tree.own_name(node, if is_named and not key then 1 else 0)
 }
 
 struct Held { page: u32 = 0 name: [u8] = "" }
@@ -377,7 +377,7 @@ positional fn is_saved(w: &Refactors.Work, n: Symbols.Name) -> bool {
     let tree = &w.tree(one.page)[0].tree
     var item = Symbols.next_item(&tree, page(&w, one.page).node, nowhere)
     while item != nowhere bound nowhere {
-      if Symbols.titled(&tree, item) == one.name {
+      if tree.titled(item) == one.name {
         for node in item..max(item, tree.node(item).next) {
           if tree.kind(node) != .NamedType { continue }
           let first = tree.node(node).first
@@ -401,8 +401,8 @@ positional fn hold(w: &Refactors.Work, to: &Lists.List(Held), page: u32, name: [
 // Puts the name that a save has, [was], behind the item [node], which gets another.
 positional fn put_lineage(w: &Refactors.Work, page: u32, node: u32, was: [u8]) {
   let tree = &w.tree(page)[0].tree
-  let there = Alterations.child(&tree, node, .Lineage)
-  let end = Symbols.span_of(&tree, if there == nowhere then node else there).end
+  let there = tree.child(node, .Lineage)
+  let end = tree.span(if there == nowhere then node else there).end
   w.put(page, end, end, w.table.room.joined([if there == nowhere then " from " else ", ", was]))
 }
 
@@ -413,7 +413,7 @@ positional fn put_argument(w: &Refactors.Work, page: u32, end: u32, was: [u8], n
   let tree = &w.tree(page)[0].tree
   let call = Alterations.call_at(&tree, page(&w, page).node, end)
   if call == nowhere { return }
-  let given = Alterations.child(&tree, call, .Arguments)
+  let given = tree.child(call, .Arguments)
   if given == nowhere { return }
   var at = wrap(given + 1)
   while at < tree.node(given).next bound nowhere {
@@ -438,7 +438,7 @@ positional fn put_token(w: &Refactors.Work, page: u32, node: u32, nth: u32, was:
 // The `Instance.name` that the export [node] of a world gives, or [nowhere].
 positional fn exported(tree: &Grammar.Tree, node: u32) -> u32 {
   if tree.kind(node) != .Export { return nowhere }
-  let one = Alterations.child(&tree, node, .Select)
+  let one = tree.child(node, .Select)
   return if one != nowhere and tree.kind(wrap(one + 1)) == .Name then one else nowhere
 }
 
@@ -491,13 +491,13 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
     for node in page.node..max(page.node, world.node(page.node).next) {
       let gives = exported(&world, node)
       if gives != nowhere and (n.member == "" or is_state) {
-        let instance = Alterations.text_of(&world, wrap(gives + 1))
+        let instance = world.text_of(wrap(gives + 1))
         if played(&world, page.node, instance) == page(&w, n.page).name {
           let _ = put_token(&w, k, gives, 0, was, now)
         }
       }
       if kind == .Input and world.kind(node) == .Instance and module_of(&world, node, false) == page(&w, n.page).name {
-        let given = Alterations.child(&world, node, .Arguments)
+        let given = world.child(node, .Arguments)
         if given == nowhere { continue }
         for a in given..max(given, world.node(given).next) {
           if world.kind(a) == .Argument { let _ = put_token(&w, k, a, 0, was, now) }
@@ -509,7 +509,7 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
     put_lineage(&w, n.page, n.item, was)
   } else if kind == .ForeignFunction {
     // The library of the system goes on having it under its own name.
-    let whole = Symbols.span_of(&tree, n.item)
+    let whole = tree.span(n.item)
     var block = nowhere
     for k in 0..n.item { if tree.kind(k) == .Foreign and tree.node(k).next > n.item { block = k } }
     let has_as = any(for k in tree.node(n.item).first..max(tree.node(n.item).first, tree.node(n.item).end) {
@@ -546,9 +546,9 @@ positional fn put_local(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to
     for node in page.node..max(page.node, tree.node(page.node).next) {
       let gives = exported(&tree, node)
       if gives == nowhere { continue }
-      let module = played(&tree, page.node, Alterations.text_of(&tree, wrap(gives + 1)))
+      let module = played(&tree, page.node, tree.text_of(wrap(gives + 1)))
       for p in 0..w.table.pages.count {
-        if page(&w, p).name == module { hold(&w, &given, p, Symbols.word(&tree, gives, 0)) }
+        if page(&w, p).name == module { hold(&w, &given, p, tree.own_name(gives, 0)) }
       }
     }
     if not any(for x in given.used() { x.page == n.page and x.name == n.of }) { continue }
@@ -571,7 +571,7 @@ positional fn put_module(w: &Refactors.Work, was: [u8], now: [u8]) {
     for node in page.node..max(page.node, tree.node(page.node).next) {
       let kind = tree.kind(node)
       if node == page.node {
-        if Symbols.word(&tree, node, 2) == "implements" { let _ = put_token(&w, k, node, 3, was, now) }
+        if tree.own_name(node, 2) == "implements" { let _ = put_token(&w, k, node, 3, was, now) }
       } else if kind == .Import {
         let _ = put_token(&w, k, node, 1, was, now)
       } else if kind == .Takes {
@@ -582,9 +582,9 @@ positional fn put_module(w: &Refactors.Work, was: [u8], now: [u8]) {
         }
       } else if kind == .Input or kind == .Parameter {
         // An input or a parameter that is an instance of it.
-        let type = Alterations.child(&tree, node, .NamedType)
-        if type != nowhere and Alterations.text_of(&tree, type) == was {
-          let span = Symbols.span_of(&tree, type)
+        let type = tree.child(node, .NamedType)
+        if type != nowhere and tree.text_of(type) == was {
+          let span = tree.span(type)
           w.put(k, span.start, span.end, now)
         }
       } else if kind == .Instance {
@@ -599,8 +599,8 @@ positional fn put_module(w: &Refactors.Work, was: [u8], now: [u8]) {
           let value = if gives != nowhere then wrap(gives + 1)
               else if tree.kind(at) == .Argument then Alterations.value_of(&tree, at)
               else nowhere
-          if value == nowhere or Alterations.text_of(&tree, value) != was { continue }
-          let span = Symbols.span_of(&tree, value)
+          if value == nowhere or tree.text_of(value) != was { continue }
+          let span = tree.span(value)
           w.put(k, span.start, span.end, now)
         }
       }

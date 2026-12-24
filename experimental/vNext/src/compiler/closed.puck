@@ -14,7 +14,6 @@ import Pir
 import PirText
 import Spans
 import Supplies
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 const deepest: u32 = 64
@@ -185,7 +184,7 @@ positional fn is_inside(m: &Pir.Module, s: &Closer, called: u32) -> bool {
 
 // ---- Values
 
-positional fn parts(c: &Edited.Code, s: &Closer, value: u32) -> Spans.Span {
+positional fn parts(s: &Closer, value: u32) -> Spans.Span {
   return s.parts[value] else Spans.Span()
 }
 
@@ -221,7 +220,7 @@ positional fn listed(c: &Edited.Code, s: &Closer, span: Spans.Span, defines: boo
       c.room.push(&c.operands, v)
       continue
     }
-    let now = parts(&c, &s, v)
+    let now = parts(&s, v)
     for n in 0..now.count { c.room.push(&c.operands, c.listed(now)[n] else 0) }
   }
   return Spans.since(at = at, end = c.operands.count)
@@ -275,7 +274,7 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     }
     let number = if row.op == .store then stored else result
     let type = c.type(number)
-    let now = if row.op == .store then parts(&c, &s, stored) else define(&c, &s, result)
+    let now = if row.op == .store then parts(&s, stored) else define(&c, &s, result)
     let leaves = s.own.get(type.open) else Spans.Span()
     for k in 0..now.count {
       let v = c.listed(now)[k] else { break }
@@ -302,8 +301,8 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
   }
   if row.op == .select and opens {
     let now = define(&c, &s, result)
-    let one = parts(&c, &s, c.read_at(at, 1))
-    let other = parts(&c, &s, c.read_at(at, 2))
+    let one = parts(&s, c.read_at(at, 1))
+    let other = parts(&s, c.read_at(at, 2))
     for k in 0..now.count {
       let v = c.listed(now)[k] else { break }
       let a = c.listed(one)[k] else { break }
@@ -335,8 +334,8 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
 positional fn compare(c: &Edited.Code, s: &Closer, at: u32) {
   let row = c.step(at)
   let result = c.result(at)
-  let one = parts(&c, &s, c.read_at(at, 0))
-  let other = parts(&c, &s, c.read_at(at, 1))
+  let one = parts(&s, c.read_at(at, 0))
+  let other = parts(&s, c.read_at(at, 1))
   var count: u32 = 0
   for v in c.listed(one) { wrap(count += c.type(v).lanes) }
   var all = nowhere

@@ -39,7 +39,7 @@ positional fn turned(c: &Checking.Checking, op: Pir.Op, a: u32, kind: Kinds.Kind
 // Find the step even in the module that defines it.
 positional fn step_of(c: &Checking.Checking, node: u32) -> u32 {
   let name = "fold_word"
-  let is_own = c.module.name == c.symbol(c.name("MulCrc"))
+  let is_own = c.own_name() == "MulCrc"
   let what = c.called(if is_own then c.name(name) else Imports.under(&c, "MulCrc", name))
   let to = c.functions.get(what.at) else Checking.Function(outside = "")
   let word = c.plain(.u64)

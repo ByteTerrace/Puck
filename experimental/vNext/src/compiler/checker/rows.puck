@@ -89,19 +89,20 @@ export positional fn behind(c: &Checking.Checking, type: u32) -> u32 {
   let holder = if dot == 0 then c.state
       else (c.structs.get(c.meaning(c.name(called[0..sat(dot - 1)])).at) else Checking.Struct()).type
   let key = c.run(called[dot..])
-  var at: u32 = 0
   var own: u32 = 0
   var before: u32 = 0
   var is_past = false
-  for one in c.members(holder) {
-    at = Places.aligned(&c, at, one.type)
+  let all = c.members(holder)
+  let offsets = c.offsets(holder)
+  for k in 0..length(all) {
+    let one = all[k]
+    let at = offsets[k] else 0
     if one.name == key {
       own = at
       is_past = true
     }
     if not is_past { before = sat(before + of(&c, one.type)) }
     if c.text(one.name) == name and is_past { return sat(sat(at + sat(16 * before)) - own) }
-    at = sat(at + c.row(one.type).bytes)
   }
   c.stop(.what_scripts_go_on_in, 0)
   return 0
@@ -175,11 +176,11 @@ export positional fn scripts(
     c.kept.push(&to, at)
     return
   }
-  var next = at
-  for one in c.members(type) {
-    next = Places.aligned(&c, next, one.type)
-    if waits(&c, one.type) { scripts(&c, one.type, next, &to) else { c.stop(.deep_types, 0) } }
-    next = sat(next + c.row(one.type).bytes)
+  let all = c.members(type)
+  let offsets = c.offsets(type)
+  for k in 0..length(all) {
+    let one = all[k].type
+    if waits(&c, one) { scripts(&c, one, sat(at + (offsets[k] else 0)), &to) else { c.stop(.deep_types, 0) } }
   }
 }
 

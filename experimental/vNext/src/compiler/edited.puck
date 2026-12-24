@@ -19,15 +19,11 @@ import Arenas
 import Evaluator
 import Growable
 import Holders
-import Indexes
-import Kinds
 import Lists
-import Memory
 import Pir
 import Sorts
 import Spans
 import Supplies
-import Texts
 import Views
 
 const nowhere: u32 = Pir.nowhere

@@ -45,7 +45,6 @@ const type_at: u64 = 4
 const left_at: u64 = 32
 const right_at: u64 = 64
 const names_at: i64 = 128
-const name_bytes: u32 = 64
 // How many inputs have to meet the condition of a line for that to be tried, unless all that there are were tried, and
 // how many are drawn at most until so many do.
 const enough: u32 = 32
@@ -413,7 +412,6 @@ positional fn tell_lines(
   m: &Pir.Module,
   room: &Supplies.Supply,
   test: Checking.Test,
-  f: u32,
   met: &Met,
   needed: u32,
   tried: u64,
@@ -568,7 +566,7 @@ export positional fn try_block(
       return
     }
     if is_identity {
-      tell_lines(&c, &m, &room, test, f, &met, if is_all then 1 else enough, tried, &failures)
+      tell_lines(&c, &m, &room, test, &met, if is_all then 1 else enough, tried, &failures)
     }
     return
   }

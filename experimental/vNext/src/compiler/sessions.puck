@@ -174,7 +174,6 @@ export struct Session {
   asked: Checker.Asked                  /// What the checker is asked for of each module beside its code.
   /// Whether all that the checker works out stays ([whole_of]), its tests too. It takes most of the memory by far.
   keeps: bool
-  tests: bool                           /// Whether to check `property` and `example` too.
   book: Said.Book
   types: u64
   code: Edited.Code
@@ -414,41 +413,13 @@ export positional fn tell_more(s: &Session, source: u32, mistakes: [Said.Mistake
   tell(&s, source, mistakes, edits, words)
 }
 
-// The [nth] name that is a token of [node] itself.
-positional fn named(tree: &Grammar.Tree, node: u32, nth: u32) -> [u8] {
-  let token = tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
-  return tree.tokens.text(token)
-}
-
-// The first node of [kind] right in [node], or [nowhere].
-positional fn child(tree: &Grammar.Tree, node: u32, kind: Grammar.SyntaxKind) -> u32 {
-  let end = tree.node(node).next
-  var at = wrap(node + 1)
-  while at < end bound nowhere {
-    if tree.kind(at) == kind { return at }
-    at = tree.node(at).next
-  }
-  return nowhere
-}
-
-const before_names: [[u8]] = ["export", "positional", "raw", "struct", "enum", "flags", "fn", "script", "const"]
-
-// The name that [node], an item of a module, declares.
-positional fn declared(tree: &Grammar.Tree, node: u32) -> [u8] {
-  for nth in 0..4 {
-    let word = named(&tree, node, nth)
-    if not any(for one in before_names { one == word }) { return word }
-  }
-  return ""
-}
-
 positional fn is_declared(tree: &Grammar.Tree, module: u32, name: [u8]) -> bool {
   let end = tree.node(module).next
   var at = wrap(module + 1)
   while at < end bound nowhere {
     let kind = tree.kind(at)
     let may_be = kind == .Struct or kind == .Enum or kind == .Function or kind == .Script
-    if may_be and declared(&tree, at) == name { return true }
+    if may_be and tree.declared(at) == name { return true }
     at = tree.node(at).next
   }
   return false
@@ -604,7 +575,7 @@ positional fn sort_of(tree: &Grammar.Tree, node: u32) -> Sort? {
   if kind == .World { return .world }
   if kind == .Node { return .node }
   if kind != .Interface { return none }
-  if named(&tree, node, 2) == "platform" { return .platform }
+  if tree.own_name(node, 2) == "platform" { return .platform }
   return .interface
 }
 
@@ -650,9 +621,9 @@ positional fn list_parts(s: &Session) {
       }
       var made = Part(name = name, sort = sort, state = .waiting, source = source, node = node, file = from.file)
       if is_module {
-        made.is_raw = child(&tree, node, .Raw) != nowhere
-        made.has_entry = child(&tree, node, .Entry) != nowhere
-        if named(&tree, node, 2) == "implements" { made.implements = named(&tree, node, 3) }
+        made.is_raw = tree.child(node, .Raw) != nowhere
+        made.has_entry = tree.child(node, .Entry) != nowhere
+        if tree.own_name(node, 2) == "implements" { made.implements = tree.own_name(node, 3) }
         let _ = Growable.find_or_insert_text(
           into = &s.names,
           text = name,
@@ -940,7 +911,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   // Those that leave something open were emptied. The checker hands that over itself, so it gets them as they were.
   let own = stack(Lists.List(Pir.Function))
   for one in m.functions.used() {
-    if one.takes.count == 0 and not is_left_open(&m, written, one.name) { c.rows.push(&own, one) }
+    if one.takes.count == 0 and not is_left_open(written, one.name) { c.rows.push(&own, one) }
   }
   for one in written { if one.takes.count > 0 { c.rows.push(&own, one) } }
   m.functions = own
@@ -951,7 +922,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   return text.used()
 }
 
-positional fn is_left_open(m: &Pir.Module, written: [Pir.Function], name: u32) -> bool {
+positional fn is_left_open(written: [Pir.Function], name: u32) -> bool {
   return any(for one in written { one.name == name and one.takes.count > 0 })
 }
 
@@ -982,7 +953,7 @@ positional fn put_lent(s: &Session, to: &Lists.List(u32), at: u32) {
 export positional fn allows(s: &Session, program: u32, name: [u8]) -> bool {
   let one = s.parts.get(program) else { return false }
   let tree = &file_at(one.file)[0].tree
-  let clause = child(&tree, one_module(&tree), .Takes)
+  let clause = tree.child(tree.child(0, .Module), .Takes)
   if clause == nowhere { return false }
   let row = tree.node(clause)
   for k in row.first..max(row.first, row.end) { if tree.tokens.text(k) == name { return true } }
@@ -994,7 +965,7 @@ export positional fn has_block(s: &Session, at: u32, kind: Grammar.SyntaxKind) -
   let one = s.parts.get(at) else { return false }
   if one.file == 0 { return false }
   let tree = &file_at(one.file)[0].tree
-  return child(&tree, one_module(&tree), kind) != nowhere
+  return tree.child(tree.child(0, .Module), kind) != nowhere
 }
 
 /// Whether other modules may take the code of the module at [at] of [Session.parts] into their own.
@@ -1649,7 +1620,7 @@ positional fn tell_open(s: &Session, at: u32) -> bool {
       else if one.implements != "" then "this module implements an interface"
       else "this module has cells or calls one whose bodies stay there"
   let tree = &file_at(one.file)[0].tree
-  let token = tree.own_token_of(id = one_module(&tree), kind = .Name, nth = 1) else { return false }
+  let token = tree.own_token_of(id = tree.child(0, .Module), kind = .Name, nth = 1) else { return false }
   let place = tree.tokens.token(token)
   s.say(
     source = one.source,
@@ -1661,17 +1632,6 @@ positional fn tell_open(s: &Session, at: u32) -> bool {
     second = why,
   )
   return true
-}
-
-// The first module of a file, which is the only one where the others were blanked.
-positional fn one_module(tree: &Grammar.Tree) -> u32 {
-  let end = tree.node(0).next
-  var at: u32 = 1
-  while at < end bound nowhere {
-    if tree.kind(at) == .Module { return at }
-    at = tree.node(at).next
-  }
-  return nowhere
 }
 
 /// Reads the interface [bytes] into [to].
@@ -1720,9 +1680,9 @@ const two_before: [u8] = "Running worlds have conflicting layouts for `{a}`\nnot
 positional fn find_before(s: &Session, at: u32) {
   let one = &s.parts.used()[at] else { return }
   let tree = &file_at(one.file)[0].tree
-  let module = one_module(&tree)
+  let module = tree.child(0, .Module)
   if one.sort != .module or module == nowhere { return }
-  let block = child(&tree, module, .Migrate)
+  let block = tree.child(module, .Migrate)
   if block == nowhere { return }
   one.migrated = s.words_of(&tree, block)
   var layout: [u8] = ""
@@ -1737,13 +1697,13 @@ positional fn find_before(s: &Session, at: u32) {
       for id in wrap(world.node + 1)..max(end, wrap(world.node + 1)) {
         if own.kind(id) != .Instance { continue }
         let has_key = own.own_token_of(id = id, kind = .Colon, nth = 0) != none
-        if named(&own, id, if has_key then 1 else 0) != one.name { continue }
-        let key = named(&own, id, 0)
-        let lineage = child(&own, id, .Lineage)
+        if own.own_name(id, if has_key then 1 else 0) != one.name { continue }
+        let key = own.own_name(id, 0)
+        let lineage = own.child(id, .Lineage)
         let blocks = before.plan.blocks
         for b in blocks {
           let is_old = lineage != nowhere
-              and any(for nth in 0..64 { b.key != "" and named(&own, lineage, nth) == b.key })
+              and any(for nth in 0..64 { b.key != "" and own.own_name(lineage, nth) == b.key })
           if b.key != key and not is_old { continue }
           let mark = stack(Lists.List(u8))
           s.room.push_all(&mark, "puck.migrated.v1\0")
@@ -1943,7 +1903,7 @@ positional fn numbers_of(s: &Session, realm: &Realm, world: Part, i: Worlds.Inst
       differs = true
     }
     for a in w.given_by(i.at) {
-      if Worlds.name(&w.tree, a, 0) != one.name { continue }
+      if w.tree.own_name(a, 0) != one.name { continue }
       let given = s.number(&realm, world, of, one, wrap(a + 1)) else { return none }
       lanes = given
       differs = true
@@ -1987,7 +1947,7 @@ positional fn number(
   let p = stack(Pens.Pen)
   p.write(&s.room.from)
   Interfaces.type_text(&p, of.face.types, one.type)
-  let there = Worlds.span(&w.tree, value)
+  let there = w.tree.span(value)
   let said = w.tree.tokens.source[there.start..there.end] else ""
   let text = stack(Lists.List(u8))
   s.room.push_all(&text, "module _Number\n")
@@ -2282,6 +2242,8 @@ positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
 export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> bool {
   let one = &s.parts.used()[at] else { return true }
   if one.sort != .module or one.made == 0 or one.is_broken { return true }
+  // Without a block there is nothing that the first check did not see.
+  if not s.keeps and not s.has_block(at, .Example) { return true }
   if one.state != .checked {
     // What is wrong with its imports would be told again.
     for link in one.imports.each(s.links.used()) {
@@ -2355,7 +2317,7 @@ export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
     }
     var node = was.node
     let tree = &file_at(file)[0].tree
-    for k in 1..tree.node(0).next { if sort_of(&tree, k) != none and named(&tree, k, 1) == was.name { node = k } }
+    for k in 1..tree.node(0).next { if sort_of(&tree, k) != none and tree.own_name(k, 1) == was.name { node = k } }
     let own = s.only(was.source, node)
     if own != file { again.own = own }
     if let one = &s.parts.used()[at] {

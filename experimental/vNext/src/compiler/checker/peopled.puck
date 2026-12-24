@@ -466,11 +466,10 @@ positional fn numbered(
     }
     return
   }
-  var next = offset
-  for one in c.members(type) {
-    next = Places.aligned(&c, next, one.type)
-    numbered(&c, at, own, there, one.type, next) else { c.stop(.deep_types, 0) }
-    next = sat(next + c.row(one.type).bytes)
+  let all = c.members(type)
+  let offsets = c.offsets(type)
+  for k in 0..length(all) {
+    numbered(&c, at, own, there, all[k].type, sat(offset + (offsets[k] else 0))) else { c.stop(.deep_types, 0) }
   }
 }
 

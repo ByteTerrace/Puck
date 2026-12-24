@@ -21,7 +21,6 @@ module Learned
 import Bounds
 import Draft
 import Edges
-import Edited
 import Lists
 import Pir
 import Spans

@@ -9,9 +9,7 @@
 /// was before, since another way begins there; when its branch is put, [join] has each way give the count too.
 module Counts
 import Bounds
-import Builtins
 import Checking
-import Draft
 import Pir
 import Spans
 
@@ -65,6 +63,13 @@ positional fn set(c: &Checking.Checking, local: u32, value: u32) {
 /// Whether something is drawn in [region].
 export positional fn is_drawn(c: &Checking.Checking, region: u32) -> bool {
   return any(for one in c.drew.used() { one.region == region })
+}
+
+/// Whether what stands in [region], a way of a choice, may run where nobody takes that way: its steps may
+/// ([Draft.is_free]), nothing is drawn there, and nobody asks which way was taken. Its value has to be one that may be
+/// worked out there too ([Checking.Found.ease]).
+export positional fn is_free(c: &Checking.Checking, region: u32) -> bool {
+  return not c.explaining and not c.witness and not is_drawn(&c, region) and c.draft.is_free(region)
 }
 
 /// Has each count be what it was in front of [region].

@@ -4,7 +4,6 @@ module TellInvariants
 import Checking
 import Pir
 import Said
-import Telling
 import TellRanges
 import TellTypes
 
@@ -13,7 +12,7 @@ const nowhere: u32 = Pir.nowhere
 // Tells `T047` of the comparison [node] that no claim can be, with [words] in which `{a}` is the comparison.
 positional fn refused(c: &Checking.Checking, node: u32, words: [u8]) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(.T047, at.start, at.end, words, TellRanges.quote(&c, at, "this"), "")
   b.more(at.start, at.end, "\nplaceholder: true")
@@ -61,7 +60,7 @@ export positional fn named_result(c: &Checking.Checking, node: u32) {
   var part = c.first(all)
   while part != nowhere and c.word(part, 0) != "result" bound nowhere { part = c.after(all, part) }
   if not TellTypes.start(&c, part) { return }
-  let from = Telling.span(&c.tree, part).start
+  let from = c.tree.span(part).start
   let b = &c.told.book
   b.tell(
     .T047,
@@ -75,7 +74,7 @@ export positional fn named_result(c: &Checking.Checking, node: u32) {
 
 export positional fn relation(c: &Checking.Checking, node: u32, type: u32, claim: Checking.Claim) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let assignment = c.kind(node) == .Assign
   b.tell(
@@ -102,7 +101,7 @@ positional fn declaration(c: &Checking.Checking, type: u32) -> u32 {
 
 export positional fn begins(c: &Checking.Checking, node: u32, type: u32, claim: Checking.Claim, tag: u32) {
   let b = &c.told.book
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   b.tell(
     .R021,
     at.start,
@@ -111,9 +110,9 @@ export positional fn begins(c: &Checking.Checking, node: u32, type: u32, claim: 
     c.text(c.row(type).is.name),
     c.text(claim.said),
   )
-  let parent = TellRanges.parent(&c, node)
+  let parent = c.tree.parent(node)
   if c.kind(parent) == .Assign {
-    let write = Telling.span(&c.tree, parent)
+    let write = c.tree.span(parent)
     b.more(
       write.start,
       write.end,
@@ -128,7 +127,7 @@ export positional fn begins(c: &Checking.Checking, node: u32, type: u32, claim: 
     var part = c.first(choice)
     while part != nowhere bound nowhere {
       if c.count(part) == 0 {
-        let empty = Telling.span(&c.tree, part)
+        let empty = c.tree.span(part)
         let start = c.start(c.first(choice))
         b.a = b.source[empty.start..empty.end] else ""
         b.more(start, start, "\nplaceholder: {a} ")
@@ -147,11 +146,11 @@ export positional fn begins(c: &Checking.Checking, node: u32, type: u32, claim: 
   var part = c.first(decl)
   while part != nowhere bound nowhere {
     if c.kind(part) == .Member and c.word(part, 0) == c.text(low.name) {
-      let where_ = Telling.span(&c.tree, part)
+      let where_ = c.tree.span(part)
       b.more(where_.start, where_.end, "\nplace: member declared here")
       let value = c.part(part, 1)
       if value != nowhere and c.kind(value) != .Lineage {
-        let change = Telling.span(&c.tree, value)
+        let change = c.tree.span(value)
         b.more(change.start, change.end, "\nhelp: Choose defaults that satisfy the relation together.\nplaceholder: 0")
         return
       }
@@ -168,7 +167,7 @@ export positional fn begins(c: &Checking.Checking, node: u32, type: u32, claim: 
 // Tells what is wrong with the clause [node] of a state, which goes with the edit.
 positional fn state_clause(c: &Checking.Checking, node: u32, code: Said.Code, words: [u8], said: [u8]) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(code, at.start, at.end, words, said, "")
 }
 
@@ -206,7 +205,7 @@ export positional fn state_begins(c: &Checking.Checking, node: u32, claim: Check
 /// statement of the function where [ends] says that. [when] tells which place that is.
 export positional fn state_kept(c: &Checking.Checking, node: u32, claim: Checking.Claim, ends: bool, when: [u8]) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let start = if ends then sat(at.end - 1) else at.start
   let b = &c.told.book
   b.tell(
@@ -222,8 +221,8 @@ export positional fn state_kept(c: &Checking.Checking, node: u32, claim: Checkin
 /// A script assigns with [node] to the field [name], of which the state says [claim].
 export positional fn script_writes(c: &Checking.Checking, node: u32, name: [u8], claim: Checking.Claim) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, c.target(node))
-  let all = Telling.span(&c.tree, node)
+  let at = c.tree.span(c.target(node))
+  let all = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .R021,

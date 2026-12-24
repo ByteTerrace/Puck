@@ -2,7 +2,6 @@
 module TellResults
 import Checking
 import Pir
-import Telling
 import TellRanges
 
 positional fn start(c: &Checking.Checking, node: u32) -> bool {
@@ -11,7 +10,7 @@ positional fn start(c: &Checking.Checking, node: u32) -> bool {
 
 export positional fn promise(c: &Checking.Checking, node: u32, claim: Checking.Claim, gives: bool) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .R020,
@@ -32,7 +31,7 @@ export positional fn promise(c: &Checking.Checking, node: u32, claim: Checking.C
 /// A compile-time count in a type or on a draw, bound or stack allocation.
 export positional fn count(c: &Checking.Checking, node: u32, most: u32, declaration: bool) {
   if not (if declaration then c.final_fault(node) else start(&c, node)) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.number = most
   b.tell(
@@ -43,10 +42,10 @@ export positional fn count(c: &Checking.Checking, node: u32, most: u32, declarat
     TellRanges.quote(&c, at, "a value outside that requirement"),
     "",
   )
-  let call = TellRanges.parent(&c, TellRanges.parent(&c, node))
-  let stack_ = TellRanges.parent(&c, call)
+  let call = c.tree.parent(c.tree.parent(node))
+  let stack_ = c.tree.parent(call)
   if c.kind(stack_) == .Invoke and c.word(stack_, 0) == "stack" {
-    let whole = Telling.span(&c.tree, stack_)
+    let whole = c.tree.span(stack_)
     b.more(whole.start, whole.end, "\nplaceholder: null")
   } else {
     b.more(at.start, at.end, "\nplaceholder: 1")
@@ -55,9 +54,9 @@ export positional fn count(c: &Checking.Checking, node: u32, most: u32, declarat
 
 export positional fn room_for(c: &Checking.Checking, node: u32, most: i256) -> Checking.Found {
   if c.fault(node) {
-    let at = Telling.span(&c.tree, node)
+    let at = c.tree.span(node)
     let arg = c.first(c.first(c.part(node, 1)))
-    let count = Telling.span(&c.tree, c.part(arg, 1))
+    let count = c.tree.span(c.part(arg, 1))
     let b = &c.told.book
     b.number = clamp(most, 0, greatest(u32))
     b.tell(
@@ -75,7 +74,7 @@ export positional fn room_for(c: &Checking.Checking, node: u32, most: i256) -> C
 
 export positional fn view(c: &Checking.Checking, node: u32, value: u32, text: bool) {
   if not c.final_fault(value) { return }
-  let at = Telling.span(&c.tree, value)
+  let at = c.tree.span(value)
   let b = &c.told.book
   b.tell(
     .A004,
@@ -91,7 +90,7 @@ export positional fn view(c: &Checking.Checking, node: u32, value: u32, text: bo
 /// Tells `A004` of the default [node] of an array whose elements show something in memory or are of a type left open.
 export positional fn stored(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .A004,
@@ -109,11 +108,11 @@ export positional fn stored(c: &Checking.Checking, node: u32) {
 export positional fn begins(c: &Checking.Checking, node: u32, invalid: bool) {
   if not c.final_fault(node) { return }
   let field = c.kind(node) == .Field or c.kind(node) == .Member
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   if invalid {
     let part = if field then c.part(node, 1) else node
-    let value = Telling.span(&c.tree, part)
+    let value = c.tree.span(part)
     if c.kind(part) == .Invoke and c.meant(c.part(part, 0)).means != .constant {
       let say = "An array, or a struct that has one, begins here as its members say\nhelp: Leave the value out, and give the members defaults."
       let equals = c.tree.tokens.token(sat(c.tree.node(part).first - 1))
@@ -131,7 +130,7 @@ export positional fn begins(c: &Checking.Checking, node: u32, invalid: bool) {
     )
     b.more(value.start, value.end, "\nplaceholder: 0")
   } else if c.kind(c.first(node)) == .ArrayType {
-    let of = Telling.span(&c.tree, c.first(c.first(node)))
+    let of = c.tree.span(c.first(c.first(node)))
     b.tell(
       .A003,
       at.start,
@@ -156,7 +155,7 @@ export positional fn begins(c: &Checking.Checking, node: u32, invalid: bool) {
 
 export positional fn variant(c: &Checking.Checking, node: u32, nth: u32) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.number = nth
   b.tell(
@@ -171,10 +170,10 @@ export positional fn variant(c: &Checking.Checking, node: u32, nth: u32) {
 }
 
 export positional fn stack_type(c: &Checking.Checking, node: u32) {
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let arg = c.first(c.first(c.part(node, 1)))
   let element = if c.kind(arg) == .ArrayType then c.first(arg) else arg
-  let named = Telling.span(&c.tree, element)
+  let named = c.tree.span(element)
   let b = &c.told.book
   b.tell(
     .A003,
@@ -189,7 +188,7 @@ export positional fn stack_type(c: &Checking.Checking, node: u32) {
 
 export positional fn constant(c: &Checking.Checking, node: u32, computed: bool) -> Checking.Found {
   if not (if computed then c.final_fault(node) else start(&c, node)) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .A004,
@@ -200,17 +199,17 @@ export positional fn constant(c: &Checking.Checking, node: u32, computed: bool) 
     "",
   )
   var whole = node
-  while whole != Pir.nowhere and c.kind(whole) != .Constant bound Pir.nowhere { whole = TellRanges.parent(&c, whole) }
+  while whole != Pir.nowhere and c.kind(whole) != .Constant bound Pir.nowhere { whole = c.tree.parent(whole) }
   let value = if whole == Pir.nowhere then node else c.part(whole, sat(c.count(whole) - 1))
-  let change = Telling.span(&c.tree, value)
+  let change = c.tree.span(value)
   b.more(change.start, change.end, "\nplaceholder: 0")
   return Checking.Found()
 }
 
 export positional fn unassigned(c: &Checking.Checking, node: u32, read: u32) {
   if not c.fault(read) { return }
-  let at = Telling.span(&c.tree, read)
-  let declared = Telling.span(&c.tree, node)
+  let at = c.tree.span(read)
+  let declared = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .A001,
@@ -228,7 +227,7 @@ export positional fn unassigned(c: &Checking.Checking, node: u32, read: u32) {
 
 export positional fn binding(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .A008,
@@ -243,7 +242,7 @@ export positional fn binding(c: &Checking.Checking, node: u32) {
 
 export positional fn unreachable(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .A006,
     at.start,
@@ -257,7 +256,7 @@ export positional fn unreachable(c: &Checking.Checking, node: u32) {
 /// Tells `T022` where a `return` gives [value] and the function gives nothing.
 export positional fn given(c: &Checking.Checking, value: u32) {
   if not c.fault(value) { return }
-  let at = Telling.span(&c.tree, value)
+  let at = c.tree.span(value)
   let own = c.functions.get(c.function) else Checking.Function(outside = "")
   c.told.book.tell(
     .T022,
@@ -271,7 +270,7 @@ export positional fn given(c: &Checking.Checking, value: u32) {
 
 export positional fn result(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let own = c.functions.get(c.function) else Checking.Function(outside = "")
   let b = &c.told.book
   b.tell(
@@ -289,7 +288,7 @@ export positional fn result(c: &Checking.Checking, node: u32) {
 /// Tells `A007` where the block [node] is to give a value, and some way through it ends with none.
 export positional fn no_value(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
-  let end = Telling.span(&c.tree, node).end
+  let end = c.tree.span(node).end
   c.told.book.tell(
     .A007,
     sat(end - 1),
@@ -302,7 +301,7 @@ export positional fn no_value(c: &Checking.Checking, node: u32) {
 
 export positional fn condition(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .A007,
     at.start,
@@ -315,7 +314,7 @@ export positional fn condition(c: &Checking.Checking, node: u32) {
 
 export positional fn otherwise(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .A011,
@@ -331,7 +330,7 @@ export positional fn otherwise(c: &Checking.Checking, node: u32) {
 
 export positional fn extra(c: &Checking.Checking, node: u32) {
   if not c.fault(node) and not (c.telling and c.why == .fault) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .A012,
     at.start,
@@ -343,7 +342,7 @@ export positional fn extra(c: &Checking.Checking, node: u32) {
 }
 
 export positional fn missing(c: &Checking.Checking, node: u32, name: [u8]) {
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .A010,
@@ -359,7 +358,7 @@ export positional fn missing(c: &Checking.Checking, node: u32, name: [u8]) {
 
 export positional fn wait_type(c: &Checking.Checking, node: u32, wait_at: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let name = c.word(node, 1)
   let counter = c.kind(node) == .For
@@ -377,7 +376,7 @@ export positional fn wait_type(c: &Checking.Checking, node: u32, wait_at: u32) {
     )
     b.more(at.start, at.end, "\nplaceholder: ")
     if wait_at != Pir.nowhere {
-      let after = Telling.span(&c.tree, wait_at).end
+      let after = c.tree.span(wait_at).end
       b.more(after, after, "\nplaceholder:  {}")
     }
     return
@@ -395,7 +394,7 @@ export positional fn wait_type(c: &Checking.Checking, node: u32, wait_at: u32) {
 
 export positional fn loop(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .A005,
     at.start,
@@ -408,7 +407,7 @@ export positional fn loop(c: &Checking.Checking, node: u32) {
 
 export positional fn kept(c: &Checking.Checking, node: u32, wait_at: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .A013,
@@ -418,6 +417,6 @@ export positional fn kept(c: &Checking.Checking, node: u32, wait_at: u32) {
     c.word(node, 1),
     "",
   )
-  let pause = Telling.span(&c.tree, wait_at)
+  let pause = c.tree.span(wait_at)
   b.more(pause.start, pause.end, "\nplace: the script waits here\nplaceholder: ")
 }

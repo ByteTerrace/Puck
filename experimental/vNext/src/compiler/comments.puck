@@ -45,24 +45,14 @@ positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
   return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
-positional fn named(tree: &Grammar.Tree, node: u32, nth: u32) -> [u8] {
-  let token = tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
-  return tree.tokens.text(token)
-}
-
-positional fn is_exported(tree: &Grammar.Tree, node: u32) -> bool { return named(&tree, node, 0) == "export" }
-
-// The name that an item of a module declares.
-positional fn declared(tree: &Grammar.Tree, node: u32) -> [u8] {
-  if tree.kind(node) == .State { return "State" }
-  let first: u32 = if is_exported(&tree, node) then 2 else 1
-  let is_positional = named(&tree, node, first - 1) == "positional"
-  return named(&tree, node, if is_positional then first + 1 else first)
+// The name by which a link leads to an item of a module.
+positional fn called(tree: &Grammar.Tree, node: u32) -> [u8] {
+  return if tree.kind(node) == .State then "State" else tree.declared(node)
 }
 
 positional fn is_seen(tree: &Grammar.Tree, top: u32, node: u32) -> bool {
   let kind = tree.kind(top)
-  if kind == .Module { return is_exported(&tree, node) }
+  if kind == .Module { return tree.is_exported(node) }
   if kind == .Interface { return tree.kind(node) == .InterfaceFunction }
   return tree.kind(node) == .Export
 }
@@ -81,7 +71,7 @@ export positional fn node_of(file: u64, name: [u8]) -> u32 {
   let end = tree.node(0).next
   var at: u32 = 1
   while at < end bound nowhere {
-    if named(&tree, at, 1) == name { return at }
+    if tree.own_name(at, 1) == name { return at }
     at = tree.node(at).next
   }
   return 0
@@ -90,31 +80,17 @@ export positional fn node_of(file: u64, name: [u8]) -> u32 {
 // ---- Links
 
 // Puts the parameters of [item] behind [to], and those of the blocks that it takes.
-positional fn put_params(
-  c: &Check,
-  room: &Supplies.Supply,
-  tree: &Grammar.Tree,
-  item: u32,
-  to: &Lists.List(Offer),
-  goal: Goal,
-) {
+positional fn put_params(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32, to: &Lists.List(Offer), goal: Goal) {
   let whole = tree.node(item)
   for at in wrap(item + 1)..whole.next {
     if tree.kind(at) != .Parameter { continue }
     var own = goal
     own.item = at
-    room.push(&to, Offer(name = named(&tree, at, 0), to = own))
+    room.push(&to, Offer(name = tree.own_name(at, 0), to = own))
   }
 }
 
-positional fn put_members(
-  c: &Check,
-  room: &Supplies.Supply,
-  tree: &Grammar.Tree,
-  item: u32,
-  to: &Lists.List(Offer),
-  goal: Goal,
-) {
+positional fn put_members(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32, to: &Lists.List(Offer), goal: Goal) {
   if not has_members(tree.kind(item)) { return }
   let end = tree.node(item).next
   var at = wrap(item + 1)
@@ -122,21 +98,14 @@ positional fn put_members(
     if is_member(tree.kind(at)) {
       var own = goal
       own.item = at
-      room.push(&to, Offer(name = named(&tree, at, 0), to = own))
+      room.push(&to, Offer(name = tree.own_name(at, 0), to = own))
     }
     at = tree.node(at).next
   }
 }
 
 // Puts what the module of [goal] declares behind [to], or only what others may name of it.
-positional fn put_items(
-  c: &Check,
-  room: &Supplies.Supply,
-  tree: &Grammar.Tree,
-  to: &Lists.List(Offer),
-  goal: Goal,
-  all: bool,
-) {
+positional fn put_items(room: &Supplies.Supply, tree: &Grammar.Tree, to: &Lists.List(Offer), goal: Goal, all: bool) {
   let kind = tree.kind(goal.top)
   if kind != .Module and kind != .Interface { return }
   let end = tree.node(goal.top).next
@@ -152,7 +121,7 @@ positional fn put_items(
     if not is_left_out and (all or is_seen(&tree, goal.top, at)) {
       var one = goal
       one.item = at
-      let name = if own == .ForeignFunction then named(&tree, at, 1) else declared(&tree, at)
+      let name = called(&tree, at)
       if name != "" { room.push(&to, Offer(name = name, to = one)) }
     }
     at = next
@@ -169,27 +138,27 @@ positional fn find(c: &Check, name: [u8]) -> Goal? {
 positional fn is_host(goal: Goal) -> bool {
   let tree = &tree_at(goal.file)[0].tree
   let type = wrap(goal.item + 1)
-  return tree.kind(goal.item) == .Parameter and tree.kind(type) == .NamedType and named(&tree, type, 0) == "Host"
+  return tree.kind(goal.item) == .Parameter and tree.kind(type) == .NamedType and tree.own_name(type, 0) == "Host"
 }
 
 // Puts what may stand behind the dot after [goal] into [Check.offers].
 positional fn put_within(c: &Check, room: &Supplies.Supply, goal: Goal, to: &Lists.List(Offer)) {
   let tree = &tree_at(goal.file)[0].tree
   if goal.item == goal.top {
-    put_items(&c, &room, &tree, &to, goal, not goal.away)
+    put_items(&room, &tree, &to, goal, not goal.away)
     return
   }
   let kind = tree.kind(goal.item)
   if kind != .Parameter and kind != .Member and kind != .Field {
-    put_members(&c, &room, &tree, goal.item, &to, goal)
+    put_members(&room, &tree, goal.item, &to, goal)
     return
   }
   // What the type of it has.
   var type = wrap(goal.item + 1)
   if type < tree.node(goal.item).next and tree.kind(type) == .ReferenceType { type = wrap(type + 1) }
   if type >= tree.node(goal.item).next or tree.kind(type) != .NamedType { return }
-  let first = named(&tree, type, 0)
-  let second = named(&tree, type, 1)
+  let first = tree.own_name(type, 0)
+  let second = tree.own_name(type, 1)
   var home = goal
   if second != "" { home = c.find(first) else { return } }
   let other = &tree_at(home.file)[0].tree
@@ -197,9 +166,9 @@ positional fn put_within(c: &Check, room: &Supplies.Supply, goal: Goal, to: &Lis
   let end = other.node(home.top).next
   var at = wrap(home.top + 1)
   while at < end bound nowhere {
-    if has_members(other.kind(at)) and declared(&other, at) == wanted {
+    if has_members(other.kind(at)) and called(&other, at) == wanted {
       home.item = at
-      put_members(&c, &room, &other, at, &to, home)
+      put_members(&room, &other, at, &to, home)
       return
     }
     at = other.node(at).next
@@ -241,14 +210,14 @@ positional fn put_here(c: &Check, room: &Supplies.Supply, token: u32) {
   if at.top == nowhere { return }
   let own = Goal(file = c.file, top = at.top, item = at.top)
   if at.item != nowhere {
-    put_params(&c, &room, &tree, at.item, &c.here, own)
-    put_members(&c, &room, &tree, at.item, &c.here, own)
+    put_params(&room, &tree, at.item, &c.here, own)
+    put_members(&room, &tree, at.item, &c.here, own)
   }
-  put_items(&c, &room, &tree, &c.here, own, true)
+  put_items(&room, &tree, &c.here, own, true)
   let end = tree.node(at.top).next
   var k = wrap(at.top + 1)
   while k < end bound nowhere {
-    if tree.kind(k) == .State { put_members(&c, &room, &tree, k, &c.here, own) }
+    if tree.kind(k) == .State { put_members(&room, &tree, k, &c.here, own) }
     k = tree.node(k).next
   }
 }
@@ -325,7 +294,7 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
       }
       if home != "" and goal.item == goal.top {
         Edited.empty(&c.offers, true)
-        put_items(&c, &room, &tree_at(goal.file)[0].tree, &c.offers, goal, true)
+        put_items(&room, &tree_at(goal.file)[0].tree, &c.offers, goal, true)
         if any(for one in c.offers.used() { one.name == part }) { led.hidden = home }
       }
       return led
@@ -350,7 +319,6 @@ export positional fn is_word(name: [u8]) -> bool {
 }
 
 const no_link: [u8] = "Link `[{}]` leads to no declaration\nnote: "
-const names_what: [u8] = "A link names a parameter, a member or a declaration of this module, or a module and what it exports."
 
 positional fn follow(c: &Check, room: &Supplies.Supply, token: u32, start: u32, path: [u8]) {
   let before = c.links.count
@@ -535,15 +503,7 @@ struct Lines { start: u32 = 0 end: u32 = 0 count: u32 = 0 }
 positional fn stands(of: [bool], at: u32) -> bool { return of[at] else false }
 
 // Tells of the lines [of] of `///` before the token [i], if nothing that they could speak of begins or ends there.
-positional fn place(
-  c: &Check,
-  room: &Supplies.Supply,
-  above: &[bool],
-  beside: &[bool],
-  i: u32,
-  is_beside: bool,
-  of: Lines,
-) {
+positional fn place(c: &Check, above: &[bool], beside: &[bool], i: u32, is_beside: bool, of: Lines) {
   if of.count == 0 { return }
   let fits = if is_beside then stands(beside, sat(i - 1)) else stands(above, i)
   if fits { return }
@@ -597,13 +557,13 @@ positional fn place_all(
       now.count += 1 else { return }
     }
     if now.count > 0 and (is_beside or comment == nowhere) {
-      place(&c, &room, &above, &beside, i, is_beside, now)
+      place(&c, &above, &beside, i, is_beside, now)
       now = Lines()
     }
     is_beside = false
     at = wrap(end + 1)
   }
-  place(&c, &room, &above, &beside, i, false, now)
+  place(&c, &above, &beside, i, false, now)
 }
 
 // Marks the tokens that a comment may stand before or behind.

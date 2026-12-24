@@ -5,7 +5,6 @@ import Kinds
 import Lists
 import Machine
 import Operations
-import Pir
 import Supplies
 import Views
 
@@ -31,7 +30,6 @@ export const no_operation: Operations.Operation = Operations.Operation(
   bits = 0,
   call = 0,
   at = 0,
-  origin = Machine.nothing,
   share = Operations.unknown,
   traits = .none,
   code = .leave,

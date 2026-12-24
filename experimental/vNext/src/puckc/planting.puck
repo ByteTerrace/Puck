@@ -8,7 +8,6 @@ import Mistakes
 import Planted
 import Sessions
 import Shell
-import Texts
 import Tried
 import Usage
 import Workspace
@@ -87,7 +86,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       matched = true
       let p = stack(Excerpts.Page)
       if not p.open(&m.system) { return no_memory() }
-      sat(found += say(&s, &p, part, from, options.all, &of, begun))
+      sat(found += say(&p, part, from, options.all, &of, begun))
       Shell.say(p.text.used())
       p.arena.close()
     }
@@ -172,7 +171,6 @@ positional fn is_beside(all: [Planted.Case], k: u32, one: Planted.Case) -> bool 
 
 // Says what came of the module [part]. Returns how many places nobody notices a mistake in.
 positional fn say(
-  s: &Sessions.Session,
   p: &Excerpts.Page,
   part: Sessions.Part,
   from: Sessions.Source,
@@ -189,7 +187,7 @@ positional fn say(
   for k in 0..of.cases.count {
     if not is_told(cases, k) { continue }
     let one = of.cases.get(k) else { break }
-    let name = Mistakes.name_of(&tree, one.mistake.item)
+    let name = tree.declared(one.mistake.item)
     if one.mistake.item != item {
       write_rest(&p, &tree, item, more)
       item = one.mistake.item
@@ -216,7 +214,7 @@ positional fn say(
       write_place(&p, from, one.mistake.start)
       p.write(one.mistake.said)
       p.write(" in `")
-      p.write(Mistakes.name_of(&tree, one.mistake.item))
+      p.write(tree.declared(one.mistake.item))
       p.write("` ")
       if one.how == .passed {
         p.write("shows only for inputs that each `property` passes over, such as ")
@@ -279,7 +277,7 @@ positional fn write_rest(p: &Excerpts.Page, tree: &Grammar.Tree, item: u32, more
   p.write("  and ")
   p.write_number(more - most_told)
   p.write(" more places in `")
-  p.write(Mistakes.name_of(&tree, item))
+  p.write(tree.declared(item))
   p.write("`, which --all tells\n")
 }
 
@@ -301,7 +299,7 @@ positional fn write_unreached(p: &Excerpts.Page, tree: &Grammar.Tree, cases: [Pl
     }
     p.write(if is_first then "no `property` and no `example` reaches `" else ", `")
     is_first = false
-    p.write(Mistakes.name_of(&tree, own))
+    p.write(tree.declared(own))
     p.write("`")
   }
   if not is_first { p.write("\n") }

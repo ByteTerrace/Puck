@@ -12,7 +12,6 @@ import Checking
 import Draft
 import Edges
 import Kinds
-import Learned
 import Limbs
 import Numerals
 import Pir

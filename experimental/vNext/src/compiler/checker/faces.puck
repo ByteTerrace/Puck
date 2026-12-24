@@ -2,13 +2,11 @@
 /// written as bytes. The types come first, each once and behind those that it is made of, and all else names them by
 /// their places.
 module Faces
-import Bounds
 import Checking
 import Claims
 import Conforms
 import Edges
 import Fixed
-import Integers
 import Interfaces
 import Kinds
 import Limbs
@@ -45,7 +43,7 @@ positional fn is_alone(one: Checking.Function) -> bool {
 /// Writes the interface of the module that [c] checked to [to].
 export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   let f = stack(Face)
-  f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
+  f.it.module = c.own_name()
   if c.is_raw { f.it.marks = Interfaces.raw }
   f.it.inputs = inputs(&c, &f)
   let count = count(for one in c.functions.used() where is_alone(one))
@@ -86,7 +84,7 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
 export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
   let f = stack(Face)
   f.is_private = true
-  f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
+  f.it.module = c.own_name()
   if c.is_raw { f.it.marks = Interfaces.raw }
   let picked = stack(Lists.List(u32))
   for k in 0..c.own_functions {
@@ -183,7 +181,7 @@ positional fn told(c: &Checking.Checking, of: Checking.Function, type: u32) -> u
 /// Of each other one [rows] gets the row of [Checking.Checking.types] that it is.
 export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [Interfaces.Type] {
   let f = stack(Face)
-  f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
+  f.it.module = c.own_name()
   let made = stack(Interfaces.Type)
   made.form = .record
   made.name = "State"
@@ -212,7 +210,7 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
 /// The types that the type [of] is made of, and what follows from each. It is the last itself.
 export positional fn alone(c: &Checking.Checking, of: u32) -> [Interfaces.Type] {
   let f = stack(Face)
-  f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
+  f.it.module = c.own_name()
   let _ = type(&c, &f, of)
   f.it.types = f.types.used()
   let pen = stack(Pens.Pen)

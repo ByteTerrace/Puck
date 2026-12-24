@@ -752,8 +752,8 @@ export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   let of = named_type(&c, c.part(node, 0)).type
   // A struct describes the storage. Only when it is used as a value must the size of the payload be known.
   if Opens.is_open(&c, of) {
-    var around = TellTypes.enclosing(&c, node)
-    while is_type(c.kind(around)) bound Checking.most_nested { around = TellTypes.enclosing(&c, around) }
+    var around = c.tree.parent(node)
+    while is_type(c.kind(around)) bound Checking.most_nested { around = c.tree.parent(around) }
     if c.kind(around) != .Member { TellTypes.optional_open(&c, node) }
   }
   return Checking.Said(type = Payloads.optional_type(&c, of, node))
@@ -2282,10 +2282,8 @@ export positional fn choice(
   b = Operators.held(&c, paired.b)
   if not c.goes_on() { return Checking.Found() }
   if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
-  let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
-  let is_free = c.draft.is_free(yes) and c.draft.is_free(no)
   // A bound learned in one way holds only when that way is taken.
-  if not c.explaining and not c.witness and a.ease != .asked and b.ease != .asked and not draws and is_free {
+  if Records.may_both_run(&c, a, b, yes, no) {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     var made = Operators.put(
@@ -3200,7 +3198,7 @@ positional fn native(
     ask {
       let half = Records.said(&c, c.plain(.u32))
       c.leaves_simulation()
-      c.leaves_tests()
+      if of.op == .enabled_state or of.op == .processor { c.leaves_tests() }
       if of.op == .enabled_state { return Natives.enabled(&c) }
       if of.op != .processor {
         let four = Records.said(&c, c.plain_of(Pir.vector(kind = .u32, lanes = 4)))
@@ -7481,8 +7479,7 @@ positional fn checked(
   var other = following(&c, node, nth, want, said_of(one))
   let no = Counts.shut(&c, was)
   if not c.goes_on() { return Checking.Found() }
-  let is_free = Records.is_early(&c, other) and not Counts.is_drawn(&c, no) and c.draft.is_free(no)
-  if not c.explaining and not c.witness and is_free {
+  if Records.is_early(&c, other) and Counts.is_free(&c, no) {
     c.draft.hoist(no)
     // The variable for the answer begins with zeros, behind what it is where a check fails.
     let count = Records.count(one)

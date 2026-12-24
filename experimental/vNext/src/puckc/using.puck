@@ -5,7 +5,6 @@
 raw module Using
 import Answers
 import Columns
-import Grammar
 import Lists
 import Numbered
 import Often
@@ -109,7 +108,7 @@ positional fn list_things(a: &Answers.Answer, kind: u32, to: &Lists.List(Thing))
 positional fn place_name(a: &Answers.Answer, way: Uses.Way) -> [u8] {
   if way.text == nowhere { return "the node" }
   let own = page(&a, way.text)
-  let title = Symbols.titled(&a.table.tree(own.source)[0].tree, way.length)
+  let title = a.table.tree(own.source)[0].tree.titled(way.length)
   if title == "" { return own.name }
   let all = stack(Lists.List(u8))
   for part in stack([own.name, ".", title]) { a.table.room.push_all(&all, part) }
@@ -205,7 +204,7 @@ positional fn named(a: &Answers.Answer, c: &Often.Counts, kind: u32, most: u32) 
 positional fn sharing(a: &Answers.Answer, c: &Often.Counts, x: Symbols.Reference) -> u64 where result > 0 {
   let place = c.place(&a.table, x.from, x.item, x.start)
   if place == nowhere { return 1 }
-  let span = Symbols.span_of(&a.table.tree(page(&a, x.from).source)[0].tree, place)
+  let span = a.table.tree(page(&a, x.from).source)[0].tree.span(place)
   let all = a.table.references.used()
   var same: u64 = 0
   let some = a.table.outgoing(x.from)

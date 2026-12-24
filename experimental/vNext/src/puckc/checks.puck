@@ -7,7 +7,6 @@ import Lists
 import Messages
 import Sessions
 import Shell
-import Texts
 import Tried
 import Usage
 import Workspace

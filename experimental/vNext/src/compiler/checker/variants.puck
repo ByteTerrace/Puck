@@ -4,11 +4,8 @@
 /// One that says in which type it counts has a number for each variant, and they stand in the order of these. Any other
 /// counts its variants from 0 in one byte, and each may hold a value.
 module Variants
-import Bounds
 import Checking
-import Edited
 import Expressions
-import Kinds
 import Lineages
 import Payloads
 import Pir

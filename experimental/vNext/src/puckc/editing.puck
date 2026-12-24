@@ -8,7 +8,6 @@ import Builds
 import Excerpts
 import Lists
 import Messages
-import Paths
 import Sessions
 import Shell
 import Shelves

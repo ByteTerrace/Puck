@@ -1,4 +1,4 @@
-/// Writes the code of a shader (ShaderCode) as a module of SPIR-V 1.6 for Vulkan 1.3: one entry point [main], whose
+/// Writes the code of a shader (ShaderCode) as a module of SPIR-V 1.6 for Vulkan 1.3: one entry point `main`, whose
 /// interface names every global variable that it uses.
 ///
 /// An id is given to what the module names when it is first named. Types and constants that are the same are one, as
@@ -6,11 +6,9 @@
 module ShaderWords
 import Growable
 import Indexes
-import Kinds
 import Lists
 import Memory
 import Pir
-import Spans
 import Supplies
 import ShaderCode
 import Spirv
@@ -395,8 +393,6 @@ positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(
 }
 
 // ---- the module
-
-const main: [u8] = "main"
 
 /// Writes the shader [g] with what [outside] says to words in room from [from], or returns `none` if there is not
 /// enough.

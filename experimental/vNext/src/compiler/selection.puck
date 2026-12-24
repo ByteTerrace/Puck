@@ -15,9 +15,7 @@ import Bounds
 import Conventions
 import Edited
 import Evaluator
-import Growable
 import Kinds
-import Lines
 import Lists
 import Machine
 import Operations
@@ -3367,9 +3365,9 @@ export positional fn begin(s: &Work) {
   s.room.open(&s.arena.source)
 }
 
-/// Chooses the operations for the function [f] of [m], after [begin]. [Work.b] shows its code, [Work.names] is set, and
-/// so is how `c` functions are called.
-export positional fn choose_shown(s: &Work, m: &Pir.Module, f: Pir.Function) {
+/// Chooses the operations for a function of [m], after [begin]. [Work.b] shows its code, [Work.names] is set, and so is
+/// how `c` functions are called.
+export positional fn choose_shown(s: &Work, m: &Pir.Module) {
   let notes: &[Note] = s.room.zeros(length(s.b.values))
   Views.fill(to = notes, value = Note())
   s.notes = notes
@@ -3402,6 +3400,5 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module, f: Pir.Function) {
     }
   }
   s.operations = all
-  for k in 0..all.count { if let row = &s.operations.used()[k] { row.origin = k } }
   if s.room.short { s.fault = .room }
 }

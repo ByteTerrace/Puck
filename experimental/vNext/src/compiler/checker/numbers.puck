@@ -7,15 +7,12 @@ import Witnesses
 import Bounds
 import Checking
 import Counts
-import Draft
-import Edited
 import Elses
 import Fixed
 import Kinds
 import Learned
 import Limbs
 import Longs
-import Names
 import Pir
 import TellEffects
 import TellMath
@@ -546,8 +543,7 @@ export positional fn met(
   b: Checking.Found,
   own: u32,
 ) -> Checking.Found {
-  let is_free = b.ease != .asked and not Counts.is_drawn(&c, own) and c.draft.is_free(own)
-  if not c.explaining and not c.witness and is_free {
+  if b.ease != .asked and Counts.is_free(&c, own) {
     c.draft.hoist(own)
     return joined(&c, op, a, b)
   }

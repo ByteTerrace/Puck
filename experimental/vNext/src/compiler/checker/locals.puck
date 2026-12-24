@@ -1,17 +1,13 @@
 /// The names of a function while it is checked. A name stands for a value, or for one of each number that its type is,
 /// and a variable that changes stands for another one from there on. [Checking.Checking.locals] holds them.
 module Locals
-import Bounds
 import Checking
-import Draft
-import Kinds
 import Limbs
 import Lists
 import Optionals
 import Pir
 import Records
 import Spans
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 const none: Spans.Span = Spans.Span()

@@ -6,14 +6,11 @@
 module Witnesses
 import Bounds
 import Checking
-import Draft
 import Edges
-import Kinds
 import Limbs
 import Longs
 import Pir
 import Planning
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -74,7 +71,7 @@ positional fn formula(c: &Checking.Checking, end: Planning.End) {
 }
 
 positional fn row(c: &Checking.Checking, first: u32, what: [u8]) -> Pir.Step {
-  let home = Pir.text(of = &c.module, symbol = c.module.name)
+  let home = c.own_name()
   return Pir.Step(op = .call, symbol = c.symbol(c.name(c.kept.joined([home, what, c.kept.decimal(first)]))))
 }
 

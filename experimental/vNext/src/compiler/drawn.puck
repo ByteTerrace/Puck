@@ -19,10 +19,8 @@ import Pir
 import Records
 import Spans
 import Supplies
-import Texts
 import Tied
 import Trials
-import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -32,7 +30,6 @@ export const report_bytes: u32 = 576
 /// How many inputs are drawn, and how many elements a view has at most.
 export const cases: u32 = 400
 const longest: u32 = 40
-const most_bytes: u64 = 16384
 const slot: u32 = 64
 const deepest: u32 = 64
 
@@ -309,7 +306,7 @@ positional fn take(
   spots(&c, &i, &r, &i.items, type, at, tag, 0)
 }
 
-positional fn holds(i: &Inputs, one: Item, number: u256) -> bool { return wrap(number - one.low) <= one.span }
+positional fn holds(one: Item, number: u256) -> bool { return wrap(number - one.low) <= one.span }
 
 // Gives [one] the numbers that are tried more often than others.
 positional fn know(i: &Inputs, r: &Supplies.Supply, one: &Item, named: [u256], is_element: bool) {
@@ -1126,7 +1123,7 @@ export positional fn smaller(i: &Inputs, r: &Supplies.Supply, now: &Input, step:
     if step.nth == 3 { step.less /= 2 }
     if step.less == 0 { step.nth = sat(step.nth + 1) }
     if own.closed and not any(for k in 0..own.known.count { known(&i, own, k) == next }) { continue }
-    if not own.closed and not holds(&i, own, next) { continue }
+    if not own.closed and not holds(own, next) { continue }
     if size_of(own.kind, next) >= size_of(own.kind, n) { continue }
     copy(&r, &now, &to)
     let _ = to.numbers.set(index = at, item = next)
