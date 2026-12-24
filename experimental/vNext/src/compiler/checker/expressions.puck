@@ -71,6 +71,7 @@ import Quotes
 import Reasons
 import References
 import Rounds
+import RuleLines
 import Scripts
 import Spans
 import Tables
@@ -648,8 +649,10 @@ positional fn glanced(c: &Checking.Checking, at: u32) -> Checking.Found {
   return found
 }
 
-/// Whether the constant [node] is a list: it says that, or no type at all and lists its elements.
+/// Whether the constant [node] is a list: it says that, or no type at all and lists its elements, or it is a block of
+/// `rules`.
 export positional fn is_table(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) == .Rules { return true }
   let first = c.kind(c.part(node, 0))
   if c.count(node) == 1 { return first == .List }
   // `const word: [u8] = "hello"` has a byte for each element.
@@ -658,6 +661,7 @@ export positional fn is_table(c: &Checking.Checking, node: u32) -> bool {
 
 // Makes the table that the constant [it] is, whose elements stand in [value]. Returns 1 more than its number, or 0.
 positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -> u32 {
+  if c.kind(it.node) == .Rules { return RuleLines.table(&c, it) }
   let says = c.count(it.node) > 1
   let type = c.part(it.node, 0)
   let first = c.first(value)

@@ -40,7 +40,7 @@ export enum Answer: u8 {
 
 /// Says of each line with `=>` in the function [row] of [m], in their order, whether it is proved. [m] has the code of
 /// all that is called as it was written, before [Swaps]: a line must not be proved with itself. [rows] is that of
-/// [Merged.by_symbol] and [terms] are the rules of [Rules.table].
+/// [Merged.by_symbol] and [terms] are the rules of [OperatorRules.table].
 export positional fn ask(
   c: &Edited.Code,
   to: &Edited.Written,

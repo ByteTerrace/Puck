@@ -138,6 +138,7 @@ export positional fn duplicate_name(c: &Checking.Checking, node: u32, text: [u8]
   )
   let is_decl = kind == .Function
       or kind == .Constant
+      or kind == .Rules
       or kind == .Struct
       or kind == .Enum
       or kind == .Script
@@ -624,6 +625,88 @@ export positional fn equation(c: &Checking.Checking, node: u32, why: Unequal, na
     }
   }
   c.told.book.tell(.X011, at.start, at.end, words, name, "")
+}
+
+/// Why a block of `rules` or a line of it is none.
+export enum Unruly: u8 {
+  elsewhere = 0
+  none_there = 1
+  twice = 2
+  too_many = 3
+  no_sides = 4
+  no_way = 5
+  no_operation = 6
+  too_long = 7
+  other_type = 8
+  can_differ = 9
+  no_truth = 10
+  no_number = 11
+  no_value = 12
+  no_constant = 13
+  other_count = 14
+  no_word = 15
+  no_name = 16
+  not_on_the_left = 17
+  bare_value = 18
+  misplaced = 19
+}
+
+/// Tells `X012` for the block of `rules` or the part of it [node], for the reason [why], which is about the word [a]
+/// and what [b] says.
+export positional fn rule(c: &Checking.Checking, node: u32, why: Unruly, a: [u8], b: [u8]) {
+  if not fault_here(&c, node) { return }
+  var at = c.tree.span(node)
+  // Of the whole block only its head is shown.
+  if why == .elsewhere or why == .none_there { at.end = decl_name_span(&c, node, c.tree.declared(node)).end }
+  let words = match why {
+    elsewhere {
+      "Only the module `{a}` of the library can declare `rules`\nnote: The compiler uses a rule wherever its left side stands, in every program, and does not prove it first.\nhelp: Say what a function gives in an `identity` behind it. The compiler proves a line of that with `=>` and uses it."
+    }
+    none_there { "These `rules` have no line\nhelp: Write `left => right`, and behind `when` what must hold." }
+    twice { "`{a}` stands twice in the head of these `rules`\nhelp: Remove one." }
+    too_many {
+      "These `rules` have too many names, and `{a}` is one more\nnote: There is room for 11 constants and 15 values.\nhelp: The lines can use the same names, since each stands alone."
+    }
+    no_sides {
+      "A rule has two sides with `=>` between them\nnote: The right side takes the place of the left one.\nhelp: Write `left => right`, and behind `when` what must hold."
+    }
+    no_way { "A rule has only a condition behind its sides\nhelp: Write `left => right when condition`." }
+    no_operation {
+      "The left side of a rule is an operation\nnote: A name or a number alone stands in all code.\nhelp: Write what is done with it, as in `x + 0`."
+    }
+    too_long { "This side has more than 64 names, numbers and operations\nhelp: Make two rules of it." }
+    other_type {
+      "What stands on both sides is of different types\nnote: One takes the place of the other, or is chosen instead of it.\nhelp: Convert one of them, as in `i64(x)`, or write `true` and `false` for truth values."
+    }
+    can_differ {
+      "The operands of `{a}` can be of different types\nnote: The types are those that the left side joins, or that `when` asks for.\nhelp: Ask for `bits(x) == bits(y) and unsigned(x) and unsigned(y)` behind `when`, or convert both."
+    }
+    no_truth { "`{a}` takes a truth value\nhelp: Compare this with something." }
+    no_number { "`{a}` takes numbers, and this is a truth value\nhelp: Join truth values with `and`, `or` and `not`." }
+    no_value {
+      "`{a}` takes a value, whose type says what it gives\nhelp: Name one that is no constant."
+    }
+    no_constant {
+      "`{a}` takes what is made of constants alone\nhelp: Ask for what is known of a value, such as `high(x)`, or declare it with `: const`."
+    }
+    other_count { "`{a}` takes {b}, without names\nhelp: Write each once, in their order." }
+    no_word {
+      "`{a}` is no word of a rule\nnote: A rule has the operators, `if`, `min`, `max`, `clamp`, `abs`, `rotl`, `rotr`, `raw`, `wrap`, conversions, and the words that `OperatorRules` lists.\nhelp: Say what a function gives in an `identity` behind it."
+    }
+    no_name {
+      "`{a}` is no name of these `rules`\nhelp: Put it into the brackets behind their name, with `: const` if it is a constant."
+    }
+    not_on_the_left {
+      "The left side does not have `{a}`\nnote: Where the left side stands, nothing says what `{a}` is.\nhelp: Use only what the left side has."
+    }
+    bare_value {
+      "`{a}` is a value, and behind `when` stand constants\nhelp: Ask for what is known of it, such as `high({a}) < 8`, or declare it with `: const`."
+    }
+    misplaced {
+      "`{a}` cannot stand {b} with these operands\nhelp: Questions stand behind `when`, `wrap` on the right side, and what is made of constants alone is no operation of the code."
+    }
+  }
+  c.told.book.tell(.X012, at.start, at.end, words, a, b)
 }
 
 /// Tells `X009` for one more `workload` of the function [name] where not each has a name of its own.

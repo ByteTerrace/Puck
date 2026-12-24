@@ -655,6 +655,7 @@ positional fn is_open(a: &Answers.Answer, n: Symbols.Name) -> bool {
   let kind = tree.kind(n.item)
   return kind != .Function
       and kind != .Constant
+      and kind != .Rules
       and kind != .Begin
       and kind != .Tick
       and kind != .Migrate
