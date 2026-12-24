@@ -1,0 +1,89 @@
+/// A script that leaves a turn of a loop by `break` or `continue` goes on with others that got to the end of theirs.
+/// What those know, as that the condition of the `break` is false or what a variable was given behind it, is not so for
+/// the one that left.
+module Leaving
+state { t: u32 = 0 broke: u32 = 0 asked: u32 = 0 went_on: u32 = 0 chose: u32 = 0 inner: u32 = 0 late: u32 = 0 }
+
+fn small(a: u32) -> u32 { return if a < 100 then 1 else 2 }
+
+script breaks(p: u32) {
+  for i: u32 in 0..2 {
+    wait 1
+    if p < 100 { break }
+  }
+  broke = small(a = p)
+}
+
+script asks() {
+  while true {
+    wait 1
+    if t > 3 { break }
+  }
+  asked = small(a = t)
+}
+
+script goes_on(p: u32) {
+  for i: u32 in 0..2 {
+    went_on = small(a = p)
+    wait 1
+    if p < 100 { continue }
+    went_on = 9
+  }
+}
+
+// What a variable is given on the way out is not what it is given behind that, in a turn that waited or not.
+script chooses(p: u32) {
+  var n: u32 = 0
+  while true {
+    if p < 50 {
+      n = 7
+      break
+    }
+    wait 1
+    if p < 100 {
+      n = 8
+      break
+    }
+    n = 200
+  }
+  chose = wrap(chose + small(a = n))
+}
+
+script nests(p: u32) {
+  for i: u32 in 0..2 {
+    for k: u32 in 0..3 {
+      wait 1
+      if p < 100 { break }
+    }
+    inner = wrap(inner + small(a = p))
+  }
+}
+
+script ends(p: u32) {
+  while true {
+    until t > 3 { wait 9 } else {
+      if p < 100 { break }
+    }
+    wait 1
+  }
+  late = small(a = p)
+}
+
+tick {
+  t = wrap(t + 1)
+  if t == 1 {
+    breaks(p = 1)
+    asks()
+    goes_on(p = 1)
+    chooses(p = 60)
+    nests(p = 1)
+    ends(p = 1)
+  }
+  if t == 6 { chooses(p = 1) }
+}
+
+example {
+  let own = stack(State)
+  for i in 0..9 { tick(own = &own) }
+  own.broke == 1 and own.asked == 1 and own.went_on == 1 and own.chose == 2 and own.inner == 2 and own.late == 1
+}

@@ -2983,8 +2983,12 @@ positional fn one_turn(c: &Checking.Checking, node: u32) {
   let merged = written(&c, body(&c, node), c.tree.node(node).next, nowhere)
   let one = begin(&c)
   Expressions.learn(&c, ask, true)
+  let known = c.learned.mark()
   nested_block(&c, body(&c, node)) else { c.stop(.deep_statements, node) }
-  leaves_loop(&c)
+  if c.goes_on() and not is_gone(&c) {
+    revives(&c, node, merged, known)
+    only_returns(&c)
+  }
   let yes = finish(&c, one, merged)
   let two = begin(&c)
   Expressions.learn(&c, ask, false)
@@ -3000,19 +3004,31 @@ positional fn is_gone(c: &Checking.Checking) -> bool {
       and c.draft.known(left)[0].range == Bounds.exactly(returns)
 }
 
-// Has whoever left a turn of a loop, and not the function, go on.
-positional fn revives(c: &Checking.Checking) {
-  if not c.dead { return }
+// Has whoever left a turn of the loop [node], and not the function, go on behind it with those who got to its end. What
+// was learned since [known], when the turn began, holds for the latter alone: that a `break` was not taken, and what
+// the locals [merged] are that the turn writes. So of these is only known what holds for all that they are ever given.
+positional fn revives(c: &Checking.Checking, node: u32, merged: Spans.Span, known: Learned.Mark) {
+  let body = body(&c, node)
+  let is_back = any(for at in body..max(body, c.tree.node(body).next) {
+    (c.kind(at) == .Break or c.kind(at) == .Continue) and not is_inner(&c, body, at)
+  })
+  if not c.dead and not is_back { return }
   c.dead = false
-  // What those have written that left is not known.
+  let _ = c.learned.leave(&c.draft, known)
   Places.forget_all(&c)
-}
-
-// Behind the last turn of a loop, whoever broke out of it goes on, and nobody else who left.
-positional fn leaves_loop(c: &Checking.Checking) {
-  if not c.goes_on() or is_gone(&c) { return }
-  revives(&c)
-  only_returns(&c)
+  let always = c.draft.constant(.bool, 1, c.labels.c)
+  for k in 0..merged.count {
+    let at = c.merged.get(merged.at + k) else { return }
+    let local = c.locals.get(at) else { return }
+    if at == c.left { continue }
+    // The same number as a value of its own, of which the checker takes nothing from the one before.
+    let type = c.draft.code.type(local.value)
+    let row = Pir.Step(op = .select)
+    let range = local.limits.meet(Bounds.full(type.kind))
+    let value = c.draft.put(row, [always, local.value, local.value], type, range, local.label)
+    if let own = &c.draft.about.used()[value] { own.partial = c.draft.known(local.value)[0].partial }
+    set(&c, at, value)
+  }
 }
 
 // Goes on with the script [g] behind its `wait` in a turn of the loop [node], and then with the other turns.
@@ -3041,14 +3057,15 @@ positional fn turns(c: &Checking.Checking, node: u32, g: Goes) {
     at = named(&c, counter.at)
     c.learned.learn(&c.draft, at.value, 1 - extra, end.value)
   }
+  let known = c.learned.mark()
   goes_on(&c, body, g) else { c.stop(.deep_statements, body) }
   if not c.goes_on() { return }
   c.forget(meanings)
   if is_gone(&c) { return }
-  revives(&c)
+  let merged = written(&c, body, c.tree.node(node).next, nowhere)
+  revives(&c, node, merged, known)
   let left = (c.locals.get(c.left) else Checking.Local()).value
   let stays = test(&c, .less, left, c.draft.constant(.u32, breaks, c.labels.c), c.labels.stays)
-  let merged = written(&c, body, c.tree.node(node).next, nowhere)
   let one = begin(&c)
   set(&c, c.left, c.draft.constant(.u32, 0, c.labels.c))
   c.loops = loops_before(&c, node)
@@ -3063,7 +3080,8 @@ positional fn turns(c: &Checking.Checking, node: u32, g: Goes) {
   }
   let yes = finish(&c, one, merged)
   let two = begin(&c)
-  leaves_loop(&c)
+  // Behind the last turn whoever broke out of the loop goes on, and nobody else who left.
+  if c.goes_on() { only_returns(&c) }
   meet(&c, stays, merged, yes, finish(&c, two, merged), .learnt)
   c.merged.truncate(merged.at)
 }
