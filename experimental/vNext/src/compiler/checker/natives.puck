@@ -293,7 +293,7 @@ export positional fn absolute(
 /// The opposite of a known integer. Only the opposite of the least needs the high bit of a u256.
 export positional fn opposite(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
   if a.range.low != least(i256) { return c.number(.none, 0 - a.range.low, a.after) }
-  if c.function == Pir.nowhere { return never(&c, .more_than_256_bits, node) }
+  if c.weighs or c.function == Pir.nowhere { return never(&c, .more_than_256_bits, node) }
   let what = Operators.Made(op = .complement, range = Bounds.between(greatest(i256) - 1, greatest(i256)))
   return Operators.work(&c, what, c.number(.u256, greatest(i256), a.after), Checking.Found())
 }

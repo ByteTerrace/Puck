@@ -3896,20 +3896,22 @@ positional fn low_of(
   mark: Learned.Mark,
   args: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
-  if place.is_integer() and c.why == .operands_of_one_type {
-    // Operands that meet in no type of their own do in that of the place, of which their low bits are enough.
+  // A bare sum may pass the last number of i256. Work out the low bits from its parts, so a division
+  // or a right shift inside still gets its full operand.
+  let width = if c.why == .more_than_256_bits then named_in(&c, node) else .none
+  if (place.is_integer() and c.why == .operands_of_one_type) or width.is_integer() {
     c.why = .none
     c.draft.region = region
     let _ = c.learned.leave(&c.draft, mark)
     c.args.truncate(args)
-    return low(&c, node, place)
+    return low(&c, node, if place == .none then width else place)
   }
   if not c.goes_on() { return own }
   if Numbers.is_bare(own) {
     let inner = ungrouped(&c, node)
-    if place == .none {
+    if place == .none or c.built_in(at).does == .wrap {
       let named = named_in(&c, node)
-      if named != .none { return low(&c, node, named) }
+      if named != .none { return low(&c, node, if place == .none then named else place) }
     }
     if c.built_in(at).does == .wrap { return TellTypes.needs_width(&c, at, inner, place) }
     return if own.gives == .fraction then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
