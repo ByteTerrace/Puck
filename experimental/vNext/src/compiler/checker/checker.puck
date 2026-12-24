@@ -814,7 +814,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     }
     return
   }
-  if kind != .Constant and kind != .Function and kind != .Struct and kind != .Enum {
+  if kind != .Constant and kind != .Rules and kind != .Function and kind != .Struct and kind != .Enum {
     c.stop(Expressions.not_yet(kind), node)
     let text = unknown(&c, node) else ""
     let _ = c.is_done(if text == "" then 0 else c.name(text), text != "")
@@ -834,7 +834,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   } else if kind == .Struct or kind == .Enum {
     let own = Checking.Struct(name = name, node = node, is_exported = is_exported, is_positional = is_positional)
     c.mean(name, .type, c.kept.put(&c.structs, own))
-  } else if kind == .Constant {
+  } else if kind == .Constant or kind == .Rules {
     let own = Checking.Constant(name = name, node = node, is_exported = is_exported)
     c.mean(name, .constant, c.kept.put(&c.constants, own))
   } else {

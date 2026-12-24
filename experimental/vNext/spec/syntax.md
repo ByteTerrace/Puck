@@ -60,6 +60,8 @@ Each line of an `example` that is a truth value must hold. A
 With `=>` the compiler puts the right side in the place of the left one. It refuses
 such a line unless it has a proof, or at most 65536 inputs and tried them all. The line
 `g(x = f(x = x)) == x via slow(x)` also says another way to what `f` gives.
+What the operators themselves can become, such as `x * a => x << log(a) when power(a)`, stands in
+the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no other module.
 
 ## What differs from what you know
 

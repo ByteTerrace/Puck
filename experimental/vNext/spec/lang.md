@@ -1206,6 +1206,57 @@ What only comes close is no identity. Two rotations that cancel each other leave
 the last bits of a rounding, and a `property` says how far off they may be. Text
 that is written again in one of several ways is a `property` too.
 
+#### Rules of the operators
+
+A line of `rules` says what an expression with the operators can become. The compiler puts the
+right side in the place of the left one wherever it finds that, in all code, and tries the lines
+from the first on. Only the module [OperatorRules](../src/std/maths/operatorrules.puck) of the
+library can declare them (`X012`).
+
+```puck
+/// What multiplies and divides by a power of two.
+export rules shifts(x, a: const) {
+  x * a => x << log(a) when power(a)
+  x / a => x >> log(a) when power(a) and unsigned(x)
+}
+```
+
+A rule is no `identity`. That speaks of one function, whose parameters have types, so the checker
+writes its two sides as code and tries them. A rule stands behind no function and holds for every
+type that fits, which no numbers of one type can show. It can also ask what no code can: whether
+something else uses a part of the expression, or what is known of a value.
+
+- The names stand in brackets behind the name of the block, without a type. One with `: const` is
+  a constant. The left side has each name that the rest of the line uses.
+- What is made of constants alone is worked out exactly. A rule whose result does not fit its type
+  does not hold there.
+- What an operator joins on the left side is of one type. The right side joins only what is of one
+  type by that, or by what `when` asks: `bits(x) == bits(y) and unsigned(x) and unsigned(y)`. Both
+  sides are of the same type.
+- A new `+`, `-`, `*` or `<<` claims that its result fits if all that the rule takes the place of
+  did. Otherwise, and inside `wrap`, its low bits are the result.
+- A side has at most 64 names, numbers and operations.
+
+Beside the operators and `if`, a line can have `min`, `max`, `clamp`, `abs`, `rotl`, `rotr`, `raw`
+and conversions such as `i64(x)`, and these words:
+
+| Word | Stands | Gives |
+|---|---|---|
+| `wrap(e)` | right | the low bits of what is worked out in it |
+| `word(x)` | right, `when` | the bits of `x` as a `u32`, or as a `u64` if it has more than 32 |
+| `low(x)`, `high(x)` | right, `when` | between which numbers `x` lies |
+| `bits(x)`, `top(x)` | right, `when` | the bits of the type of `x`, and the greatest number of one of up to 64 bits |
+| `one(x)` | right, `when` | what multiplies `x` without a change |
+| `log(a)`, `fill(a)`, `inverse(a)` | right, `when` | the place of the highest bit, a one bit in each place up to that, and what an odd number gives 1 with in 64 bits |
+| `odd(a)`, `power(a)` | `when` | whether a constant is odd, or a power of two |
+| `nonzero(x)`, `unsigned(x)` | `when` | whether `x` is known not to be zero, and whether its type has no sign |
+| `exact(x)`, `any(x)` | `when` | true: the rule holds for fixed-point numbers too, or for every type. Without either, all values are whole numbers or truth values |
+| `once` | `when` | whether nothing else uses a result inside the left side |
+| `fits` | `when` | whether all operations of the left side claim that their results fit |
+
+A block is a constant `[u8]` with one line of text for each rule, which the compiler reads when it
+starts. The compiler has the rules that it was made with, and not those of the program that it compiles.
+
 ### What a function usually gets
 
 A `workload` block describes representative inputs

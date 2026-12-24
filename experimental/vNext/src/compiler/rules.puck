@@ -1,5 +1,5 @@
-/// Rules by which intermediate code becomes simpler: each is a line of text, an expression, what stands in its place,
-/// and what must hold. [OperatorRules] has those of the compiler and says how they are written. [read] makes terms of
+/// Rules by which intermediate code becomes simpler. [OperatorRules] declares those of the compiler, and [RuleLines]
+/// makes a line of text of each: an expression, what stands in its place, and what must hold. [read] makes terms of
 /// such lines, [find] looks for the left side of one in a piece of code and says which operations of it are meant, and
 /// [rewrite] puts the right side there.
 module Rules
@@ -99,9 +99,10 @@ export struct Node {
   high: i128 = 0
 }
 
-// The letters that name values, and those of them that name constants: `a` to `k`.
+// The letters that name values.
 const letters: u32 = 26
-const constants: u32 = 11
+/// How many letters name constants, from `a` on. The others name values.
+export const constants: u32 = 11
 
 /// The most terms of one rule.
 export const most: u32 = 64
@@ -165,8 +166,9 @@ export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? 
   return none
 }
 
-// The term that [word] stands for, by itself, or `none` for one that is no word of a rule.
-fn meant(word: [u8], unary: bool) -> Term? {
+/// The term that [word] stands for, by itself, or `none` for one that is no word of a rule. Behind [unary] it has one
+/// operand, as `-` can.
+export fn meant(word: [u8], unary: bool) -> Term? {
   let first = word[0] else { return none }
   var term = Term(is = .number, op = .nothing, kind = .none, parts = 0, wraps = false, size = 1, number = 0)
   if let number = Texts.parse_u64(text = word) {

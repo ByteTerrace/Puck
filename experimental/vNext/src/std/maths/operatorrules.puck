@@ -89,8 +89,8 @@ a <= x and x <= b => wrap(u64(x) - a) <= b - a when a < b and top(x) > 1 and bit
 x <= a or b <= x => wrap(u64(x) - (a + 1)) > b - a - 2 when a + 1 < b and bits(x) <= 64 and exact(x)
 if true then x else y => x when any(x)
 if false then x else y => y when any(x)
-if s then 1 else 0 => s
-if s then 0 else 1 => not s
+if s then true else false => s
+if s then false else true => not s
 (if s then a else b) == c => s when a == c and b != c and exact(a)
 (if s then a else b) == c => not s when a != c and b == c and exact(a)
 (if s then a else b) != c => s when a != c and b == c and exact(a)

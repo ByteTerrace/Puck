@@ -1,0 +1,24 @@
+// Names of any length stand in the head of `rules`, and the block is a constant with a line of text for each rule. There
+// each name is one letter: its own if it has one of the right sort, and else the first that is left. The two parts of a
+// line can stand on several lines, and a comment is no part of it.
+module OperatorRules
+
+/// Rules with names.
+export rules table(value, x, sum, mask: const, b: const) {
+  value & mask => value when mask == -1
+  // A sum of two.
+  (value + x) - x => value when once and bits(value) <= 32  // that has the bits
+  x + b + mask => x + (b + mask) when once and low(x) >= 0
+  if sum then true else false => sum
+  max(value, x) - min(value, x) => if value > x then wrap(value - x) else wrap(x - value)
+  x == 0 and value == 0 => (word(x) | word(value)) == 0 when bits(x) == bits(value) and bits(x) >= 32
+  value | x => x | value when (unsigned(x) and unsigned(value)) and bits(value) == bits(x)
+}
+
+module Reads
+import OperatorRules
+fn text() -> [u8] { return OperatorRules.table }
+
+example {
+  text() == "l & a => l when a == -1\n(l + x) - x => l when once and bits(l) <= 32\nx + b + a => x + (b + a) when once and low(x) >= 0\nif m then true else false => m\nmax(l, x) - min(l, x) => if l > x then wrap(l - x) else wrap(x - l)\nx == 0 and l == 0 => (word(x) | word(l)) == 0 when bits(x) == bits(l) and bits(x) >= 32\nl | x => x | l when (unsigned(x) and unsigned(l)) and bits(l) == bits(x)\n"
+}
