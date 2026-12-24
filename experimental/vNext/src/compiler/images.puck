@@ -15,6 +15,7 @@ import Arenas
 import Backend
 import Clocks
 import Closed
+import CodeAhead
 import CodeKeys
 import Composer
 import Conventions
@@ -151,9 +152,11 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
   w.spent.inlining = lap(&w)
   let l = &w.linker
   l.names = Selection.index(&l.room, &m)
+  CodeAhead.run(&l, &m, &store)
   if not Linker.link(&l, &m, w.roots.used(), &w.low, &store, &told) { return false }
   if any(for one in l.low.used() { one.differs }) {
     l.target.upper = true
+    CodeAhead.run(&l, &m, &store)
     if not Linker.link(&l, &m, w.roots.used(), &w.upper, &store, &told) { return false }
     w.is_two = true
   }

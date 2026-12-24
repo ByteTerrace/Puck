@@ -785,6 +785,7 @@ positional fn join_image(
     return false
   }
   if b.rules.count == 0 { b.store.room.push_all(&b.rules, w.linker.terms.used()) }
+  w.linker.crew = shell_of(&b)[0].crew()
   if b.tells { w.linker.clock = Clocks.Clock(call = u64(address(clock))) }
   w.begin(name)
   let others = parts[1..] else []

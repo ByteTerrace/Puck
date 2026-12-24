@@ -4,6 +4,7 @@
 raw module Shell
 import Arenas
 import Bytes
+import Crews
 import KeptDigests
 import Lists
 import Os
@@ -360,18 +361,16 @@ fn join_crew(given: ptr) -> u32 {
 }
 
 /// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a time on a processor with several cores, and
-/// waits for all. What one works with no other may touch. The guard of arenas is for one thread, so with that they run
-/// one after another.
+/// waits for all. What one works with no other may touch.
 export positional fn together(m: &Shell, task: ptr, given: [u64]) {
   let count: u32 = clamp(length(given))
-  let cores = if m.system.guard != null then 1 else Os.cores()
   let c = stack(Crew)
   c.work = task
   c.given = address(given)
   c.count = count
   c.busy = 1
   // This thread works too.
-  for _ in 1..min(cores, count) {
+  for _ in 1..min(m.cores(), count) {
     let _ = atomic_add(u32, address(c.busy), 1)
     if Os.thread(start = address(join_crew), given = address(c), stack = stack_bytes) { continue }
     let _ = atomic_add(u32, address(c.busy), greatest(u32))
@@ -384,3 +383,21 @@ export positional fn together(m: &Shell, task: ptr, given: [u64]) {
     let _ = Os.wait_u32(at = address(c.busy), expected = left, timeout = greatest(u64))
   }
 }
+
+fn run_together(given: ptr, task: ptr, all: ptr, count: u32) {
+  let m = &view_from_pointer(&[Shell], given, 1)[0]
+  m.together(task, view_from_pointer([u64], all, min(count, most_tasks)))
+}
+
+/// The threads of this command, for [Crews.run]. [m] has to stay where it is.
+export positional fn crew(m: &Shell) -> Crews.Crew {
+  return Crews.Crew(
+    call = u64(address(run_together)),
+    given = u64(address(m)),
+    by = u64(address(m.system)),
+    cores = m.cores(),
+  )
+}
+
+// How many threads work at a time. The guard of arenas is for one.
+positional fn cores(m: &Shell) -> u32 { return if m.system.guard != null then 1 else Os.cores() }

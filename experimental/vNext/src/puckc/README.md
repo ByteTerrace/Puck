@@ -131,7 +131,9 @@ keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says 
 and how long the parts of making images took, and with `run` how long each part of an edit took. With
 `link`, `compose` and `build` it says how long each phase took. Images of several modules are made at the same
 time, each on a thread of its own, so their parts together can take longer than the edit. Each has only its own
-functions from the last build, and none that another image makes just then.
+functions from the last build, and none that another image makes just then. The machine code of the functions that
+an image or a program has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never
+hangs on how many there are.
 `PUCK_KEPT=prove` checks every module and makes every program, image, function and shader again that was kept, and
 stops at the first that differs. `puckc edits` makes edits of [20 kinds](varied.puck) in a program, saves
 each, and compares it with a full build. Taking an edit back is the first save of a new process. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
