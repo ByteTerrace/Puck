@@ -2694,7 +2694,10 @@ positional fn select_choice(s: &Work, step: Pir.Step) {
     let to = s.lane(value, k)
     let x = s.lane(a, k)
     let y = s.lane(b, k)
-    if asked.wide {
+    // Of two vectors or two numbers of 128 bits only some words may differ.
+    if x == y {
+      s.moves([to], [x])
+    } else if asked.wide {
       s.add(row, [to], [asked.a, asked.b, asked.c, asked.d, x, y])
     } else {
       s.add(row, [to], [asked.a, asked.b, x, y])
