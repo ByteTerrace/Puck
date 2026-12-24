@@ -1082,6 +1082,10 @@ what its parameters can be, on every value where there are few, and on drawn one
 - The right side of `=>` calls fewer functions than the left, and repeats no
   name more often (`X011`). So taking the right side for the left always ends,
   in whatever order and with the lines of whatever modules.
+- A use of a line with `=>` asks for the ranges of its parameters. It cannot ask whether
+  a number is that of an enum. So the left side hands an enum, an optional or a struct
+  with a `where` as it is to a function that takes that type, or the line is refused
+  (`X011`): `price(s = s)` for a `Sort`, and not `price(x = u8(s))`.
 
 #### Round trips
 
