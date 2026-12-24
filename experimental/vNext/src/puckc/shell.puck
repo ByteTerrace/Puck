@@ -111,7 +111,7 @@ export struct File {
   left: u64  /// How many bytes come after those that were read.
 }
 
-/// Opens [f] at the start of the file at [path]. Returns whether it can be read, and then [close] has to follow.
+/// Opens [f] at the start of the file at [path]. Returns whether it can be read, and then [close_file] has to follow.
 export positional fn open_file(f: &File, path: [u8]) -> bool {
   f.own = Os.open_read(path = ended(path, stack([u8; 1024])))
   if f.own == 0 { return false }
