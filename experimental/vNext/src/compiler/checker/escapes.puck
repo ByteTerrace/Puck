@@ -821,13 +821,13 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
       let values = Records.leaves(&c, types[k]).count
       let these = code.reads(at)[nth..sat(nth + values)] else []
       if count > 0 { for value in these { put(&c, .same, value, own) } }
-      let is_whole = Opens.is_open(&c, (c.params.get(callee.params.at + k) else Checking.Param()).type.type)
+      let open = (c.params.get(callee.params.at + k) else Checking.Param()).type.type
       for j in 0..length(these) {
-        let leaf = u32(j)
-        let far = Spent.given(if is_whole then Spent.leaf_at(&c, types[k], leaf) else 0, count)
+        let leaf = Spent.leaf_in(&c, open, types[k], u32(j))
+        let far = Spent.given(leaf.at, count)
         // An address by itself is no view: who takes one answers for what it reads there.
         if count != 0 { use(&c, &n, these[j]) }
-        give(&c, these[j], Spent.key(k, if is_whole then 0 else leaf), far, has_views)
+        give(&c, these[j], Spent.key(k, leaf.nth), far, has_views)
       }
       nth = sat(nth + values)
     }
@@ -873,7 +873,6 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
     has_blocks = true
   }
   if ties.count > 0 or has_views or has_blocks {
-    let is_whole = Opens.is_open(&c, callee.gives.type)
     for k in 0..length(results) {
       let leaf = u32(k)
       let kind = code.type(results[k]).kind
@@ -884,8 +883,8 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
         continue
       }
       if kind != .u64 and not is_address(&c, results[k]) { continue }
-      let far = if is_whole then Spent.leaf_at(&c, gives, leaf) else 0
-      tell(&c, .gets, far, results[k], if is_whole then 0 else leaf)
+      let own = Spent.leaf_in(&c, callee.gives.type, gives, leaf)
+      tell(&c, .gets, own.at, results[k], own.nth)
     }
     tell(&c, .called, first, c.calls_to.count, body)
     c.kept.push(&c.calls_to, Checking.Call(of = by, ties = ties))

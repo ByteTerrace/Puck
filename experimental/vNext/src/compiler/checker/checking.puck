@@ -828,12 +828,15 @@ export struct Spot {
   deep: u32 = 0
   /// With [Spent.loose] it may lie further, by whole elements.
   at: u32 = 0
-  /// On the source of a [Does.takes], the local name of the allocation. Over two views, how many bytes behind what the
-  /// second one shows. All further ones count as that.
+  /// On the source of a [Does.takes], the number of the block that is taken. Over two views, how many bytes behind what
+  /// the second one shows. All further ones count as that.
   within: u32 = 0
 }
 export const most_leaves: u32 = 64
 export const result_key: u32 = 1 << 16
+/// The [Spot.key] of what lies in the block with the number [Spot.within], which the function took, [Spot.at] bytes
+/// behind its start. A row that takes the block says where it is shown.
+export const block_key: u32 = 1 << 17
 
 /// What a function did with the memory that its parameters lead to by the time that it returns.
 export enum Does: u8 {

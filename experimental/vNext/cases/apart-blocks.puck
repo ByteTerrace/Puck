@@ -1,5 +1,5 @@
 // Lists that one call takes, or that lie in the memory of one source, are places of their own: what lies in one says
-// nothing of another. So all of this is right.
+// nothing of another. Neither does one member of an element of another member. So all of this is right.
 module Apart
 import Arenas
 import Growable
@@ -11,8 +11,9 @@ import Supplies
 struct Row { names: [[u8]] sizes: [u32] }
 struct Box { rows: [Row] title: [u8] }
 struct Two { a: &[[u8]] b: &[[u8]] }
-struct Pair { first: T name: [u8] title: [u8] } where T in any
 struct Named { name: [u8] title: [u8] }
+struct Shelf { title: [u8] names: [[u8]; 4] }
+struct Held { key: u8 value: V last: [u8] } where V in zeroed
 
 fn read(text: [u8], from: &Memory.Source) -> [Row] {
   let rows = room([Row; 2], &from) else { return [] }
@@ -31,27 +32,23 @@ fn boxes(text: [u8], from: &Memory.Source) -> [Box] {
   return made
 }
 
-fn both(t: &Two, from: &Memory.Source) {
-  t.a = room([[u8]; 2], &from) else { return }
-  t.b = room([[u8]; 2], &from) else { return }
-}
-
-fn name_of(p: &Pair(T)) -> [u8] where T in any { return p.name }
-fn title_of(p: &Pair(T)) -> [u8] where T in any { return p.title }
-
 fn more(from: &Memory.Source, had: &[Named]) -> &[Named] { return room([Named; 4], &from, had) else [] }
-
-// The rows end, and the names in them are parts of a text that stays.
-export fn names(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
-  let all = stack(Lists.List([u8]))
-  let rows = read(text = text, from = &scratch.source)
-  for row in rows { for name in row.names { stays.push(&all, name) } }
-  scratch.reset(0)
-  let one = all.get(0) else ""
-  return one[0] else 0
+fn titles(all: [Named], to: &Lists.List([u8]), r: &Supplies.Supply) { for one in all { r.push(&to, one.title) } }
+fn values(all: [Held(V)], to: &Lists.List(V), r: &Supplies.Supply) where V in zeroed {
+  for one in all { r.push(&to, one.value) }
+}
+fn held(value: V, last: [u8], from: &Memory.Source) -> [Held(V)] where V in zeroed {
+  let all = room([Held(V); 1], &from) else { return [] }
+  all[0] = Held(key = 1, value = value, last = last) else { return all }
+  return all
+}
+fn last_of(one: Held(V), to: &Lists.List([u8]), r: &Supplies.Supply) where V in zeroed { r.push(&to, one.last) }
+fn set(to: &Held(V), value: V, last: [u8]) where V in zeroed {
+  to.value = value
+  to.last = last
 }
 
-// The same however deep they lie.
+// The rows end, and the names in them are parts of a text that stays, however deep they lie.
 export fn deep_names(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
   let all = stack(Lists.List([u8]))
   for box in boxes(text = text, from = &scratch.source) {
@@ -63,10 +60,14 @@ export fn deep_names(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena
 }
 
 // One list of a call is given what ends, and the other one what stays.
+fn both(t: &Two, from: &Memory.Source) {
+  t.a = room([[u8]; 2], &from) else { return }
+  t.b = room([[u8]; 2], &from) else { return }
+}
 export fn two_of_a_call(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
   let t = stack(Two)
   both(t = &t, from = &stays.from)
-  let gone = room([u8; 4], &scratch.source) else { return 0 }
   t.a[0] = gone else { return 0 }
   t.b[0] = text else { return 0 }
   scratch.reset(0)
@@ -74,79 +75,114 @@ export fn two_of_a_call(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Ar
   return one[0] else 0
 }
 
-// The same of two lists that grow in the memory of one source, by however many steps.
-export fn two_of_a_source(m: &Supplies.Supply, s: &Arenas.Arena, text: [u8], n: u32) -> u8 {
-  let mine = stack(Lists.List([u8]))
-  if n % 13 == 0 { m.push(&mine, text) }
-  if n % 13 == 1 { m.push(&mine, text) }
-  if n % 13 == 2 { m.push(&mine, text) }
-  if n % 13 == 3 { m.push(&mine, text) }
-  if n % 13 == 4 { m.push(&mine, text) }
-  if n % 13 == 5 { m.push(&mine, text) }
-  if n % 13 == 6 { m.push(&mine, text) }
-  if n % 13 == 7 { m.push(&mine, text) }
-  if n % 13 == 8 { m.push(&mine, text) }
-  if n % 13 == 9 { m.push(&mine, text) }
-  if n % 13 == 10 { m.push(&mine, text) }
-  if n % 13 == 11 { m.push(&mine, text) }
-  if n % 13 == 12 { m.push(&mine, text) }
-  let other = stack(Lists.List([u8]))
-  m.push(&other, room([u8; 4], &s.source) else [])
-  s.reset(0)
-  let one = mine.get(0) else ""
-  return one[0] else 0
-}
-
-// Of a struct that leaves a type open the call says which member it means.
-export fn open_member(text: [u8], scratch: &Arenas.Arena) -> u8 {
-  let p = stack(Pair(u64))
-  p.name = room([u8; 4], &scratch.source) else { return 0 }
-  p.title = text
-  let title = title_of(p = &p)
-  scratch.reset(0)
-  return title[0] else 0
-}
-
-export fn open_map(text: [u8], stays: &Memory.Source, scratch: &Arenas.Arena) -> u8 {
+export fn open_map(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
   let names = stack(Maps.Map(u32, [u8]))
-  if Growable.find_or_put(into = &names, key = 1u32, first = text, from = &stays) == none { return 0 }
+  if Growable.find_or_put(into = &names, key = 1u32, first = text, from = &stays.from) == none { return 0 }
   scratch.reset(0)
   let name = names.get(1) else ""
   return name[0] else 0
 }
 
 // Where a list grows, each member of an element goes to its own place.
-export fn grown_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena, n: u32) -> u8 {
+export fn grown_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
   let all = stack(Lists.List(Named))
-  let gone = room([u8; 4], &scratch.source) else { return 0 }
-  for _ in 0..n { stays.push(&all, Named(name = gone, title = text)) }
+  for _ in 0..9 { stays.push(&all, Named(name = gone, title = text)) }
   scratch.reset(0)
   let one = all.get(0) else { return 0 }
   return one.title[0] else 0
 }
 
-export fn grown_room(text: [u8], stays: &Memory.Source, scratch: &Arenas.Arena) -> u8 {
-  let two = room([Named; 2], &stays) else { return 0 }
-  let gone = room([u8; 4], &scratch.source) else { return 0 }
+export fn grown_room(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let two = room([Named; 2], &stays.from) else { return 0 }
   two[0] = Named(name = gone, title = text) else { return 0 }
-  let four = more(from = &stays, had = two)
+  let four = more(from = &stays.from, had = two)
   scratch.reset(0)
   let one = four[0] else { return 0 }
   return one.title[0] else 0
 }
 
+// What is copied is what lies in the array, and not all of its struct.
+export fn of_an_array(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  let shelf = stack(Shelf)
+  shelf.title = gone
+  for k in 0..4 { shelf.names[k] = text }
+  stays.push_all(&all, shelf.names[..])
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0
+}
+
+// It is only the one member that the function takes of each element.
+export fn one_member(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  let two = stack([Named; 2])
+  for k in 0..2 { two[k] = Named(name = gone, title = text) }
+  titles(all = two, to = &all, r = &stays)
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0
+}
+
+// A value of a type that a function leaves open goes whole, with each view in it.
+export fn open_values(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List(Named))
+  let rows = held(value = Named(name = gone, title = text), last = gone, from = &stays.from)
+  values(all = rows, to = &all, r = &stays)
+  scratch.reset(0)
+  let one = all.get(0) else { return 0 }
+  return one.title[0] else 0
+}
+
+// What lies behind such a value is where the caller has it.
+export fn behind_open(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = held(value = Named(name = gone, title = gone), last = text, from = &stays.from)
+  scratch.reset(0)
+  let one = all[0] else { return 0 }
+  return one.last[0] else 0
+}
+
+export fn by_value(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  last_of(one = Held(key = 1, value = Named(name = gone, title = gone), last = text), to = &all, r = &stays)
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0
+}
+
+// All views of an open type are other ones once it is.
+export fn replaced(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let one = stack(Held(Named))
+  set(to = &one, value = Named(name = gone, title = gone), last = gone)
+  set(to = &one, value = Named(name = text, title = text), last = text)
+  scratch.reset(0)
+  return one.value.title[0] else 0
+}
+
 example {
   let a = stack(Arenas.Arena)
-  a.over(stack([u8; 4096]))
+  a.over(stack([u8; 8192]))
   let b = stack(Arenas.Arena)
   b.over(stack([u8; 4096]))
   let r = stack(Supplies.Supply)
   r.open(&a.source)
-  names(text = "n", stays = &r, scratch = &b) == 'n'
-  deep_names(text = "d", stays = &r, scratch = &b) == 'd'
-  two_of_a_call(text = "c", stays = &r, scratch = &b) == 'c'
-  two_of_a_source(m = &r, s = &b, text = "s", n = 1) == 's'
-  grown_list(text = "g", stays = &r, scratch = &b, n = 9) == 'g'
-  grown_room(text = "r", stays = &a.source, scratch = &b) == 'r'
-  open_member(text = "o", scratch = &b) == 'o' and open_map(text = "m", stays = &a.source, scratch = &b) == 'm'
+  deep_names(text = "x", stays = &r, scratch = &b) == 'x'
+  two_of_a_call(text = "x", stays = &r, scratch = &b) == 'x'
+  open_map(text = "x", stays = &r, scratch = &b) == 'x'
+  grown_list(text = "x", stays = &r, scratch = &b) == 'x'
+  grown_room(text = "x", stays = &r, scratch = &b) == 'x'
+  of_an_array(text = "x", stays = &r, scratch = &b) == 'x'
+  one_member(text = "x", stays = &r, scratch = &b) == 'x'
+  open_values(text = "x", stays = &r, scratch = &b) == 'x'
+  behind_open(text = "x", stays = &r, scratch = &b) == 'x'
+  by_value(text = "x", stays = &r, scratch = &b) == 'x'
+  replaced(text = "x", stays = &r, scratch = &b) == 'x'
 }
