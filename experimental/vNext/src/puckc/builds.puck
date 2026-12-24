@@ -25,6 +25,7 @@ import Drafts
 import Grammar
 import Images
 import Interfaces
+import KeptDigests
 import KeptModules
 import LayoutWriter
 import Lists
@@ -244,7 +245,7 @@ positional fn meaning(b: &Build, s: &Sessions.Session, at: u32) -> [u8] {
   let own = w.key(true)
   let _ = p.digest(own)
   if own != "" and p.is_whole() and not b.room.short {
-    one.meaning = s.room.copy(Images.digest(&b.room, p.text.used()))
+    one.meaning = s.room.copy(KeptDigests.digest(&b.room, p.text.used()))
   }
   b.arena.reset(mark)
   return one.meaning
@@ -272,7 +273,7 @@ positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [
   let _ = p.long_text(given)
   if given != "" {
     // With other numbers the checker goes over the text again, and may find code that it left out for the usual ones.
-    let _ = p.digest(Images.digest(&b.room, (s.sources.get(one.source) else Sessions.Source()).text))
+    let _ = p.digest(KeptDigests.digest(&b.room, (s.sources.get(one.source) else Sessions.Source()).text))
   }
   let reached = stack(Lists.List(u32))
   s.reached(first = at, to = &reached)
@@ -286,7 +287,7 @@ positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [
     if own == "" { return "" }
     let _ = p.digest(own)
   }
-  return if p.is_whole() then Images.digest(&b.room, p.text.used()) else ""
+  return if p.is_whole() then KeptDigests.digest(&b.room, p.text.used()) else ""
 }
 
 // The file of what is made of the sort [sort] of what [key] is the digest of ([Reached.key]).
@@ -297,7 +298,7 @@ positional fn path_of(b: &Build, sort: [u8], key: [u8]) -> [u8] {
   let _ = p.digest(b.own)
   let _ = p.string(Shell.system)
   let _ = p.digest(key)
-  return b.path_in(b.room_text(b.out, "/c"), Images.digest(&b.room, p.text.used()))
+  return b.path_in(b.room_text(b.out, "/c"), KeptDigests.digest(&b.room, p.text.used()))
 }
 
 // The file of the pack of what is made of the sort [sort] for [name]. It is the same for each compiler, so there is one
@@ -308,7 +309,7 @@ positional fn pack_of(b: &Build, sort: [u8], name: [u8]) -> [u8] {
   let _ = p.string(sort)
   let _ = p.string(Shell.system)
   let _ = p.string(name)
-  return b.path_in(b.room_text(b.out, "/c"), Images.digest(&b.room, p.text.used()))
+  return b.path_in(b.room_text(b.out, "/c"), KeptDigests.digest(&b.room, p.text.used()))
 }
 
 // Has [to] take what is asked for of the sort [sort] for [name], and have what the last build put there. Returns the
@@ -618,7 +619,7 @@ positional fn make_images(
     let _ = p.digest(one.binding)
   }
   let _ = p.digest(code)
-  let path = b.path_of("image", Images.digest(&b.room, p.text.used()))
+  let path = b.path_of("image", KeptDigests.digest(&b.room, p.text.used()))
   let is_sound = code != "" and p.is_whole() and not b.room.short
   var was: [u8] = ""
   if is_sound and not b.is_lean {

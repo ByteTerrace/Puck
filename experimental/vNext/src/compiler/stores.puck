@@ -18,10 +18,10 @@ module Stores
 import Arenas
 import Growable
 import Indexes
+import KeptDigests
 import Lists
 import Pages
 import Pens
-import Sha256
 import Supplies
 import Views
 
@@ -134,8 +134,8 @@ export positional fn forget(s: &Store) {
 export positional fn read(s: &Store, bytes: [u8]) {
   let digest = bytes[0..Pens.digest_bytes] else { return }
   let own = s.room.copy(bytes[Pens.digest_bytes..])
-  let now = stack([u8; Sha256.digest_bytes])
-  Sha256.hash(data = own, out = now)
+  let now = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(own, now)
   if digest != now { return }
   let p = stack(Pens.Pen)
   p.read(own, &s.room.from)
@@ -169,8 +169,8 @@ export positional fn write(s: &Store, room: &Supplies.Supply) -> [u8] {
   if not p.is_whole() or room.short or s.room.short { return "" }
   let all = p.text.used()
   let digest = &all[0..Pens.digest_bytes] else { return "" }
-  let now = stack([u8; Sha256.digest_bytes])
-  Sha256.hash(data = all[Pens.digest_bytes..], out = now)
+  let now = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(all[Pens.digest_bytes..], now)
   for k in 0..length(digest) { digest[k] = now[k] else { break } }
   return all
 }

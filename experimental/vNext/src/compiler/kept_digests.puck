@@ -1,0 +1,35 @@
+/// The digests of what a compiler keeps for itself from one command to the next: the keys that it is found by, and what
+/// tells whether a file is whole.
+///
+/// Whoever could change these files could change the compiler as well, so nobody gains by a collision. They are of
+/// hundreds of megabytes, and SHA-256 takes seconds for these where the processor has no steps for it. So this is
+/// XXH128 in as many bytes. What others know something by, such as an object or an interface, is named by its SHA-256
+/// ([Images.digest]).
+module KeptDigests
+import Arenas
+import Pens
+import Supplies
+import Xxh128
+
+/// Writes the digest of [data] to [out].
+export positional fn hash(data: [u8], out: &[u8; Pens.digest_bytes]) {
+  for k in 0..length(out) { out[k] = 0 }
+  Xxh128.hash(data = data, out = out[0..Xxh128.digest_bytes])
+}
+
+/// The digest of [data] in [room], or nothing if there is no memory.
+export positional fn digest(room: &Supplies.Supply, data: [u8]) -> [u8] {
+  let made: &[u8] = room.zeros(Pens.digest_bytes)
+  let out = &made[0..Pens.digest_bytes] else { return "" }
+  hash(data, out)
+  return made
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = digest(&room, "one")
+  length(one) == 32 and one == digest(&room, "one") and one != digest(&room, "two")
+}
