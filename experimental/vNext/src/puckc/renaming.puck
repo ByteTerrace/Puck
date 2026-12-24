@@ -79,6 +79,7 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
     next += 1
     put_name(&w, every.used(), one, &todo)
   }
+  put_comments(&w, every.used(), todo.used()[0..asks] else [])
   let _ = w.finish(&m)
   if asked != "anyway" {
     if not w.recheck(&m) {
@@ -646,6 +647,26 @@ positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> 
     Refactors.say(w.table.room.joined(["renamed ", from.path, " to "]), to, "")
   }
   return true
+}
+
+// Has comments call the modules and what they declare by the new names, where they say both.
+positional fn put_comments(w: &Refactors.Work, every: [Symbols.Name], all: [Wish]) {
+  for one in all {
+    if one.name.member != "" or one.name.is_parameter or one.start != nowhere { continue }
+    let module = page(&w, one.name.page).name
+    let names = stack(Lists.List(Refactors.Said))
+    if one.name.of != "" {
+      w.table.room.push(&names, Refactors.Said(was = one.was, now = one.now))
+      w.put_comments(module, module, names.used())
+      w.look_at_comments(one.name.page, names.used())
+      continue
+    }
+    for n in every {
+      if n.page != one.name.page or n.of == "" or n.member != "" or n.is_parameter { continue }
+      w.table.room.push(&names, Refactors.Said(was = n.of, now = n.of))
+    }
+    w.put_comments(one.was, one.now, names.used())
+  }
 }
 
 // Says which lines of the documentation have an old name.

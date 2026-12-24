@@ -1,0 +1,43 @@
+// What `rename`, `move` and `change` make of a program, one after the other: a function that hands on another in a
+// block, a struct with the name of a module, an import that gives way to another, and comments. `edited.after.puck` has
+// what comes of it.
+// puckc rename Near.closer is_closer
+// puckc rename Near Spellings
+// puckc rename Spellings.best.of all
+// puckc move Spellings.end_of Texts
+// puckc change User.added "(a: u32, c: u32 = 3, b: u32)"
+
+/// The nearest word, as `Near.closer` finds it:
+///
+///     let best = Near.best(n = 3, of = (k) { Near.closer(a = k, b = 1) })
+///
+/// See [closer] and [Near.best], and not Other.Near.closer.
+module Near
+
+/// Whether [a] comes before [b].
+export fn closer(a: u32, b: u32) -> bool { return a < b }
+
+// Hands on a function that it takes, in a block.
+fn counted(n: u32 in 0..=9, of: fn(k: u32) -> bool) -> u32 { return count(for k in 0..n where of(k = k)) }
+export fn best(n: u32 in 0..=9, of: fn(k: u32) -> bool) -> u32 { return counted(n = n, of = (k) { of(k = k) }) }
+
+/// Where [n] ends.
+export fn end_of(n: u32) -> u32 { return wrap(n + 1) }
+example { end_of(n = 1) == 2 }
+
+module Texts
+
+module Shapes
+/// Has the name of a module.
+export struct Near { x: u32 }
+fn first(a: Near, b: Near?) -> Near { return b else a }
+example { first(a = Near(x = 1), b = none).x == 1 }
+
+module User
+import Near
+
+fn added(a: u32, b: u32) -> u32 { return wrap(a * 10 + b) }
+example {
+  Near.best(n = 5, of = (k) { Near.closer(a = k, b = 3) }) == 3     // As [Near.closer] says.
+  Near.end_of(n = 4) == 5 and added(a = 1, b = 2) == 12
+}
