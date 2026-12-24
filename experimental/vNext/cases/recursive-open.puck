@@ -1,0 +1,45 @@
+module HandDown
+
+struct Box { value: T } where T in any
+
+fn down(items: [T], target: &Box(T), value: Box(T), left: u32 in 0..=5) -> T? depth left + 1 where T in any {
+  if left == 0 {
+    let first = items[0] else { return none }
+    target.value = first
+    return value.value
+  }
+  return down(items = items, target = &target, value = value, left = left - 1) else none
+}
+
+example {
+  let box = stack(Box(value = 1u32))
+  let items = stack([7u32])
+  let got = down(items = items, target = &box, value = Box(value = 4u32), left = 3) else { return false }
+  box.value == 7 and got == 4
+  let empty: [u32] = []
+  down(items = empty, target = &box, value = Box(value = 4u32), left = 2) == none
+}
+
+fn pass_on(value: T?, n: u32 in 0..=5) -> T? depth n + 1 where T in u32, u64 {
+  if n == 0 { return value }
+  return pass_on(value = value, n = n - 1)
+}
+
+example {
+  let item: u32? = 5
+  let missing: u32? = none
+  (pass_on(value = item, n = 4) else 0) == 5
+  pass_on(value = missing, n = 4) == none
+}
+
+struct Maybe { item: T? } where T in any
+
+fn keep(value: &Maybe(T), n: u32 in 0..=5) depth n + 1 where T in any {
+  if n != 0 { keep(value = &value, n = n - 1) }
+}
+
+example {
+  let x = stack(Maybe(item = 7u32))
+  keep(value = &x, n = 3)
+  (x.item else 0) == 7
+}

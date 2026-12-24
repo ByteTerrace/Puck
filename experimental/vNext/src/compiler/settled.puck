@@ -73,7 +73,7 @@ export positional fn run(
   failures: &Lists.List(Tried.Failure),
 ) -> bool {
   let desk = stack(Arenas.Arena)
-  if not desk.open(by = &by, most = 1 << 36) { return false }
+  if not desk.open(by = &by, first = 1 << 27) { return false }
   settle(&c, &m, &room, &code, &made, terms, &desk, proves, &known, &keeps, &proofs, &failures)
   desk.close()
   return not room.short and not code.room.short

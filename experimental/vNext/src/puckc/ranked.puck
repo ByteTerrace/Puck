@@ -80,12 +80,16 @@ export positional fn facts(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not a.open(&m, paths.used()) { return 1 }
   let c = stack(Often.Counts)
   c.keeps = true
-  if g.timed {
-    if not Often.count_all(&c, &m, &a.table) { return 1 }
-  } else {
-    for k in 0..a.table.programs.count { if not Checkout.check(&m, &a.table, k, [], false) { return 1 } }
+  let has_paths = paths.count > 0
+  if not Gathered.open(&g, &m) or (g.timed and not Often.open(&c, &m, &a.table)) { return 1 }
+  for k in 0..a.table.programs.count {
+    let is_right = if g.timed then Often.play_program(&c, &m, &a.table, k)
+        else Checkout.check(&m, &a.table, k, [], false)
+    if not is_right { return 1 }
+    Gathered.add_program(&g, &a.table, &c, &m, k, has_paths)
   }
-  if not Gathered.collect(&g, &a, &c, &m, paths.count > 0) { return 1 }
+  if g.timed { Often.finish(&c, &m, &a.table) }
+  Gathered.finish(&g, &a.table, &c, &m)
   tell(&a, &c, &g, parts.used(), condition, column, paths.count > 0, most)
   a.flush()
   return 0

@@ -43,7 +43,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if length(file.mistakes) > 0 {
       is_wrong = true
       let p = stack(Excerpts.Page)
-      if not p.open(&m.system, 1 << 32) { return 1 }
+      if not p.open(&m.system) { return 1 }
       for said in file.mistakes {
         let own = stack(Excerpts.Shown(
           path = shown,

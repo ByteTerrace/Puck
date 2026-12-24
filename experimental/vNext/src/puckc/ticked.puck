@@ -42,18 +42,27 @@ export positional fn run(
   let c = stack(Often.Counts)
   c.keeps = true
   c.until = ticks
-  if a.open(&m, words.used()) and Often.count_all(&c, &m, &a.table) {
+  let had = to.count
+  var is_whole = a.open(&m, words.used()) and Often.open(&c, &m, &a.table)
+  for program in 0..a.table.programs.count {
+    is_whole = is_whole and Often.play_program(&c, &m, &a.table, program)
+    if not is_whole { break }
+    let first = sat(c.worlds.count - c.histories.count)
     for k in 0..c.histories.count {
       let at = c.histories.used()[k] else { break }
       let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
       let line = stack(Boards.Line)
-      line.name = m.room.joined(["world ", (c.worlds.used()[k] else "")])
+      line.name = m.room.joined(["world ", (c.worlds.get(first + k) else "")])
       let shared = stack(Boards.Line)
       shared.name = m.room.joined([line.name, " on 4 cores"])
       if price(&m.room, &m.system, &h, 0, &line) { m.room.push(&to, line) }
       if price(&m.room, &m.system, &h, 4, &shared) { m.room.push(&to, shared) }
       h.close()
     }
+    c.histories.count = 0
+    a.table.let_go(program = program)
+  }
+  if is_whole {
     for one in c.silent.used() {
       // The name of the world stands in front of the reason.
       var end: u64 = 0
@@ -62,6 +71,8 @@ export positional fn run(
       m.room.push(&silent, Boards.Line(name = m.room.joined(["world ", one[0..end]]), said = why))
     }
   }
+  // What one program says is of no use if another cannot be checked.
+  if not is_whole { to.truncate(had) }
   for one in stored {
     if (one.name[0..6] else "") != "world " { continue }
     if any(for x in to.used() { x.name == one.name }) or any(for x in silent.used() { x.name == one.name }) { continue }

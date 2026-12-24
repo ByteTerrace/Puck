@@ -117,7 +117,7 @@ export struct Linker {
 /// Opens [l] for code of [target]. Returns `false` if the system gives no memory.
 export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
   l.target = target
-  if not l.arena.open(by = &by, most = 1 << 36) {
+  if not l.arena.open(by = &by, first = 1 << 27) {
     return false
   }
   l.room.open(&l.arena.source)
@@ -496,11 +496,7 @@ positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store,
   if store.is_open {
     let f = m.functions.used()[what.row] else { return none }
     let t = l.target
-    let target = stack([
-      u32(u8(t.platform)),
-      if t.executable then 1 else 0,
-      if t.upper then 1 else 0
-    ])
+    let target = stack([u32(u8(t.platform)), if t.executable then 1 else 0, if t.upper then 1 else 0])
     key = l.keys.key_of(&m, l.names, f, target, &l.room)
   }
   let there = if key == "" then "" else store.find(key)

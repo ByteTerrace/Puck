@@ -1,0 +1,80 @@
+// A line for numbers in a range is used only where the numbers of the caller lie in it, also as lanes and as members.
+module Ranged
+struct Small { a: u8 in 0..=9 }
+fn low(a: u8) -> u8 { return if a < 10 then 1 else 0 }
+fn low_of(a: u8) -> u8 { return low(a = a) }
+identity(p: Small) { low_of(a = p.a) => 1 }
+fn use(x: u8) -> u8 { return low_of(a = x) }
+property(x: u8) { use(x = x) == low(a = x) }
+
+module Lanes
+fn low(a: u8x2) -> bool { return a.x < 10 and a.y < 10 }
+fn low_of(a: u8x2) -> bool { return low(a = a) }
+identity(a: u8x2 in 0..=9) { low_of(a = a) => true }
+fn use(a: u8x2) -> bool { return low_of(a = a) }
+property(a: u8x2) { use(a = a) == low(a = a) }
+
+// A line for an enum is used where the left side hands the enum over as it is: whoever calls that has one.
+module Sorts
+enum Sort: u8 { tool = 0 food = 1 toy = 2 }
+fn price(s: Sort) -> u8 { return if u8(s) < 3 then 1 else 0 }
+fn price_of(s: Sort) -> u8 { return price(s = s) }
+identity(s: Sort) { price_of(s = s) => 1 }
+fn use(s: Sort) -> u8 { return price_of(s = s) }
+property(s: Sort) { use(s = s) == 1 }
+
+// Where only one of two numbers is the enum, the line is not used.
+module Beside
+enum Sort: u8 { tool = 0 food = 1 toy = 2 }
+fn price(x: u8, s: Sort) -> u8 { return if x < 3 then 1 else u8(s) }
+fn price_of(x: u8, s: Sort) -> u8 { return price(x = x, s = s) }
+identity(s: Sort) { price_of(x = u8(s), s = s) => 1 }
+fn use(x: u8, s: Sort) -> u8 { return price_of(x = x, s = s) }
+property(x: u8, s: Sort) { use(x = x, s = s) == price(x = x, s = s) }
+
+// The same for an optional with a range,
+module Optionals
+fn is_long(p: u32 in 0..=9?) -> bool { return (p else 0) > 9 }
+fn is_long_of(p: u32 in 0..=9?) -> bool { return is_long(p = p) }
+identity(p: u32 in 0..=9?) { is_long_of(p = p) => false }
+fn use(p: u32 in 0..=9?) -> bool { return is_long_of(p = p) }
+property(p: u32 in 0..=9?) { use(p = p) == false }
+
+// for an optional enum,
+module Rarely
+enum Sort: u8 { tool = 0 food = 1 toy = 2 }
+fn price(s: Sort?) -> u8 { return u8(s else .toy) }
+fn price_of(s: Sort?) -> u8 { return price(s = s) }
+fn high(s: Sort?) -> bool { return price_of(s = s) > 2 }
+fn high_of(s: Sort?) -> bool { return high(s = s) }
+identity(s: Sort?) { high_of(s = s) => false }
+fn use(s: Sort?) -> bool { return high_of(s = s) }
+property(s: Sort?) { use(s = s) == false }
+
+// for an enum with something in it,
+module Shapes
+enum Shape { dot square(u8 in 0..=3) }
+fn big(s: Shape) -> bool { return match s { dot { false } square(side) { side > 3 } } }
+fn big_of(s: Shape) -> bool { return big(s = s) }
+identity(s: Shape) { big_of(s = s) => false }
+fn use(s: Shape) -> bool { return big_of(s = s) }
+property(s: Shape) { use(s = s) == false }
+
+// and for a member that is one.
+module Members
+enum Sort: u8 { tool = 0 food = 1 }
+struct Thing { sort: Sort count: u8 }
+fn price(s: Sort, n: u8) -> u8 { return if u8(s) < 2 then n else 0 }
+fn price_of(s: Sort, n: u8) -> u8 { return price(s = s, n = n) }
+identity(t: Thing) { price_of(s = t.sort, n = t.count) => t.count }
+fn use(s: Sort, n: u8) -> u8 { return price_of(s = s, n = n) }
+property(s: Sort, n: u8) { use(s = s, n = n) == n }
+
+// Ranges are asked for in numbers of 256 bits too.
+module Wide
+struct Big { a: u256 in 0..=9 b: u8 in 0..=3 }
+fn low(a: u256, b: u8) -> bool { return a < 10 and b < 4 }
+fn low_of(a: u256, b: u8) -> bool { return low(a = a, b = b) }
+identity(p: Big) { low_of(a = p.a, b = p.b) => true }
+fn use(a: u256 in 0..=99, b: u8) -> bool { return low_of(a = a, b = b) }
+property(a: u256 in 0..=99, b: u8) { use(a = a, b = b) == low(a = a, b = b) }

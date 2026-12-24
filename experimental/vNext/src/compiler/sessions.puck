@@ -38,6 +38,8 @@ import Pages
 import Pens
 import Pir
 import PirText
+import Purposes
+import References
 import Reserves
 import Rules
 import Said
@@ -115,6 +117,9 @@ export struct Part {
   offered: u64 = 0  // The address of what [offer] took in for it, until it is checked.
   lasts: bool = false  // Whether another process can have it already.
   is_kept: bool = false  /// Whether it is as the session before made it ([follow]).
+  /// Whether something it imports had a mistake when it was checked. What was made of it then is not what a check with
+  /// that import whole makes, so no later session takes it over.
+  is_cut: bool = false
   is_alike: bool = false  /// Whether it shows what it showed there, though it may be made anew.
 }
 
@@ -147,7 +152,7 @@ export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.
 export struct Session {
   arena: Arenas.Arena
   room: Supplies.Supply
-  by: Pages.System
+  by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
@@ -167,7 +172,7 @@ export struct Session {
   mended: u32                           // The source whose edits are tried, or a number past the last ([left]).
   beyond: Lists.List(Comments.Top)      /// Modules that can be had and that nothing imports, for names that are near.
   asked: Checker.Asked                  /// What the checker is asked for of each module beside its code.
-  /// Whether all that the checker works out stays ([whole_of]): what the names of a module are, and its tests.
+  /// Whether all that the checker works out stays ([whole_of]), its tests too. It takes most of the memory by far.
   keeps: bool
   tests: bool                           /// Whether to check `property` and `example` too.
   book: Said.Book
@@ -176,7 +181,8 @@ export struct Session {
   made: Edited.Written
   merge: Merged.Merge
   running: Lists.List(Running)
-  /// Whether code is to be made, so that a `migrate` without a state before it is left out.
+  /// Whether code is to be made, so that a `migrate` without a state before it is left out. Only then is the reading of
+  /// each module's interface kept, which composing a world needs. Set it before [check].
   makes: bool
   extra: Lists.List(u64)                // The arenas of modules that were checked once more, and of files.
   versions: Lists.List(Version)         // The modules that were checked with numbers of a world.
@@ -189,20 +195,25 @@ export struct Session {
 
 /// Opens [s] with memory from [by]. Returns `false` if the system gives none.
 export fn open(s: &Session, by: &Pages.System) -> bool {
-  s.by = by
+  s.by = address(by)
   s.mended = nowhere
-  s.types = u64(Types.open(by = &s.by))
+  s.types = u64(Types.open(by = &by))
   if s.types == 0
-      or not s.arena.open(by = &s.by, most = 1 << 36)
-      or not s.code.arena.open(by = &s.by, most = 1 << 36)
-      or not Merged.open(&s.merge, &s.by)
-      or not s.trial_arena.open(by = &s.by, most = 1 << 36) {
+      or not s.arena.open(by = &by, first = 1 << 26)
+      or not s.code.arena.open(by = &by, first = 1 << 26)
+      or not Merged.open(&s.merge, &by, 1 << 26)
+      or not s.trial_arena.open(by = &by, first = 1 << 26) {
     return false
   }
   s.room.open(&s.arena.source)
   s.code.room.open(&s.code.arena.source)
   s.trial.open(&s.trial_arena.source)
   return true
+}
+
+/// The system that the memory of [s] comes from.
+export positional fn system(s: &Session) -> &[Pages.System] where length(result) == 1 {
+  return view_from_pointer(&[Pages.System], s.by, 1)
 }
 
 /// Has [s], which holds nothing yet, take from [before] what is the same: the files whose text is, and the modules that
@@ -220,11 +231,6 @@ positional fn earlier(s: &Session) -> &[Session] where length(result) <= 1 {
   return view_from_pointer(&[Session], ptr(s.before), if s.before == 0 then 0 else 1)
 }
 
-// Has the memory at [at], which another session opened, belong to [s].
-positional fn adopt(s: &Session, at: u64) {
-  if at != 0 { view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0].by = address(s.by) }
-}
-
 positional fn close_at(at: u64) {
   if at == 0 { return }
   view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0].close()
@@ -234,6 +240,19 @@ positional fn close_made(at: u64) {
   if at == 0 { return }
   close_at(KeptModules.made_at(at)[0].whole)
   close_at(at)
+}
+
+/// Hands the [KeptModules.Made] of the module at [at] to the caller, who closes the arena that it begins with, and
+/// gives back what the checker worked out beside it. The module has none from here on. Returns its address, or 0.
+export positional fn hand_made(s: &Session, at: u32) -> u64 {
+  let one = &s.parts.used()[at] else { return 0 }
+  let given = one.made
+  if given == 0 { return 0 }
+  let made = &KeptModules.made_at(given)[0]
+  close_at(made.whole)
+  made.whole = 0
+  one.made = 0
+  return given
 }
 
 /// Gives back all memory of [s], and with it the code of its modules. Only the paging system stays. Whoever asks finds
@@ -255,7 +274,6 @@ export fn close(s: &Session) {
   Merged.close(&s.merge)
   s.code.arena.close()
   s.arena.close()
-  // The arenas that [hand_over] took still use the system at this address.
   let empty = stack(Session)
   empty.by = s.by
   s = empty
@@ -338,11 +356,10 @@ export fn give(s: &Session, path: [u8], text: [u8], standard: bool, named: bool)
       one.is_taken = true
       made.before = k
       made.file = one.file
-      adopt(&s, one.file)
       break
     }
   }
-  if made.file == 0 { made.file = u64(Files.read(source = text, asked = .tree, by = &s.by)) }
+  if made.file == 0 { made.file = u64(Files.read(source = text, asked = .tree, by = &s.system()[0])) }
   if made.file == 0 { return false }
   s.room.push(&s.sources, made)
   return not s.room.short
@@ -473,7 +490,7 @@ positional fn only(s: &Session, source: u32, node: u32) -> u64 {
     }
     at = one.next
   }
-  return u64(Files.read(source = text, asked = .tree, by = &s.by))
+  return u64(Files.read(source = text, asked = .tree, by = &s.system()[0]))
 }
 
 // The bytes of the item of a module that has the byte [at].
@@ -621,7 +638,6 @@ positional fn list_parts(s: &Session) {
     let links = s.read_links(&file_at(from.file)[0].tree, one.node)
     one.imports = links
     one.file = s.only(one.source, one.node)
-    adopt(&s, one.file)
     one.is_broken = length(file_at(from.file)[0].mistakes) > 0
   }
 }
@@ -698,6 +714,17 @@ positional fn name_of(parts: [Part], at: u32) -> [u8] {
 
 // ---- Checking
 
+// The addresses that an arena of a module begins with for each byte of its source: what the checker works out of it, and
+// what stays of that. Most modules need less, and one with large constants takes another range.
+const checked_each: u64 = 512
+const made_each: u64 = 64
+
+// Those that every module gets, and a world or a node.
+const first_module: u64 = 1 << 20
+const first_realm: u64 = 1 << 22
+
+fn room_for(source: [u8], each: u64 in 0..=checked_each) -> u64 { return first_module + each * length(source) }
+
 // What the module or interface at [at] sees of the others, in memory of [room].
 positional fn seen_by(s: &Session, at: u32, room: &Supplies.Supply) -> [Checking.Shown] {
   let all = stack(Lists.List(Checking.Shown))
@@ -744,6 +771,9 @@ export positional fn examined(s: &Session, at: u32) -> u64 {
   }
   return place
 }
+
+/// Gives back what [examined] gave last, once nobody reads it any more.
+export fn forget_examined(s: &Session) { if let place = s.extra.pop() { close_at(place) } }
 
 // Has the code [to], which is that of the module at [at] with its blocks of tests, use the lines with `=>` that
 // the module uses, so that it is the code that ships.
@@ -804,9 +834,11 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
   s.proofs = []
   var lent: [u8] = ""
   for turn in 0..2 {
-    let place = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(Checker.Checked)))
+    let first = room_for(source = tree.tokens.source, each = checked_each)
+    let place = u64(Arenas.root(by = &s.system()[0], first = first, bytes = size(Checker.Checked)))
     if place == 0 { return 0 }
     let made = &checked_at(place)[0]
+    made.checking.kept_arena.count_as(u32(Purposes.Purpose.checked))
     // What it is given lies with it, and so as long as it does.
     let room = stack(Supplies.Supply)
     room.open(&made.checking.kept_arena.source)
@@ -824,7 +856,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       lent = own_lent,
       asked = all,
       given = given,
-      by = &s.by,
+      by = &s.system()[0],
       before = one.before,
     )
     if not is_done {
@@ -956,12 +988,37 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
 // gives no memory.
 positional fn keep(s: &Session, place: u64, cleans: bool, keeps: bool) -> u64 {
   let from = &checked_at(place)[0]
-  let at = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(KeptModules.Made)))
+  let first = room_for(source = from.checking.tree.tokens.source, each = made_each)
+  var at = made_from(&s, &from, first, cleans)
+  // All of it lies in one range, which [KeptModules.write] writes as it is. Twice what it took is enough for that.
+  if at != 0 and KeptModules.made_at(at)[0].arena.ranges > 1 {
+    let bytes = KeptModules.made_at(at)[0].bytes
+    close_at(at)
+    at = made_from(&s, &from, sat(2 * bytes), cleans)
+  }
   if at == 0 {
     close_at(place)
     return 0
   }
   let made = &KeptModules.made_at(at)[0]
+  let room = stack(Supplies.Supply)
+  room.open(&made.arena.source)
+  if s.makes { read_own(&made, &room) }
+  if cleans and s.asked & .names != .none { made.names = room.copy(References.write(&from.checking)) }
+  if keeps { made.whole = place } else { close_at(place) }
+  if room.short {
+    close_made(at)
+    return 0
+  }
+  return at
+}
+
+// Does that for all that lasts of it, in an arena whose first range has [first] bytes. Returns null without memory.
+positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans: bool) -> u64 {
+  let at = u64(Arenas.root_range(by = &s.system()[0], first = first, bytes = size(KeptModules.Made)))
+  if at == 0 { return 0 }
+  let made = &KeptModules.made_at(at)[0]
+  made.arena.count_as(u32(Purposes.Purpose.made))
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
   made.interface = room.copy(from.interface.used())
@@ -983,10 +1040,8 @@ positional fn keep(s: &Session, place: u64, cleans: bool, keeps: bool) -> u64 {
   made.proofs = room.copy(s.proofs)
   take_module(&s, &made.module, &from.checking.module, &room, cleans)
   made.bytes = made.arena.in_use()
-  if s.makes { read_own(&made, &room) }
-  if keeps { made.whole = place } else { close_at(place) }
   if room.short {
-    close_made(at)
+    close_at(at)
     return 0
   }
   return at
@@ -1109,7 +1164,6 @@ positional fn take_versions(s: &Session) {
     if not (s.parts.get(at) else Part()).is_kept or not s.are_kept(&KeptModules.made_at(there.made)[0]) { continue }
     let made = there.made
     there.made = 0
-    adopt(&s, made)
     s.room.push(&s.versions, Version(part = at, given = s.room.copy(there.given), made = made))
   }
 }
@@ -1180,6 +1234,7 @@ positional fn take(s: &Session, at: u32) -> u64 {
   let place_there = s.part_before(at) else { return 0 }
   let there = &was.parts.used()[place_there] else { return 0 }
   if from.before == nowhere or there.source != from.before or there.node != one.node { return 0 }
+  if there.is_cut { return 0 }
   if there.before != "" or one.before != "" or there.is_settled != one.is_settled or was.asked != s.asked { return 0 }
   let made = &KeptModules.made_at(there.made)[0]
   let r = stack(Texts.Cursor(rest = made.sees))
@@ -1191,7 +1246,6 @@ positional fn take(s: &Session, at: u32) -> u64 {
   if made.lines == .fail or not s.sees_uncalled(at, made.sees) or not s.are_kept(&made) { return 0 }
   let place = there.made
   there.made = 0
-  adopt(&s, place)
   one.face = there.face
   one.meaning = s.room.copy(there.meaning)
   one.is_kept = true
@@ -1209,7 +1263,7 @@ positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Sh
   let p = stack(Pens.Pen)
   p.write(&s.room.from)
   let _ = p.digest(s.own)
-  let _ = p.long(s.by.secret)
+  let _ = p.long(s.system()[0].secret)
   let _ = p.word(u32(s.asked))
   let _ = p.string(one.name)
   let _ = p.byte(u8(one.sort))
@@ -1252,7 +1306,9 @@ positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Sh
 /// out the same. [list] has to find the parts first, and [Session.own] has to say which compiler this is.
 export positional fn offer(s: &Session, at: u32, bytes: [u8]) {
   let one = &s.parts.used()[at] else { return }
-  if one.offered == 0 { one.offered = KeptModules.read(bytes, &s.by) }
+  if one.offered != 0 { return }
+  one.offered = KeptModules.read(bytes, &s.system()[0])
+  if one.offered != 0 { KeptModules.made_at(one.offered)[0].arena.count_as(u32(Purposes.Purpose.made)) }
 }
 
 /// The bytes with which [offer] has the module or interface at [at] in another process, in memory of [room]. There are
@@ -1350,6 +1406,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     let other = s.parts.get(find(&s, link.name) else nowhere) else Part(state = .checked)
     if other.state != .checked { cut = true }
   }
+  one.is_cut = cut
   if one.implements != "" {
     let face = s.parts.get(find(&s, one.implements) else nowhere) else Part(state = .checked)
     if face.state != .checked { return true }
@@ -1396,9 +1453,8 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   if s.makes and length(one.face) == 0 { return false }
   // Whether its callers can have its body hangs on the modules that it calls too, so one that was kept may lose that.
   if one.sort == .module and (s.anew > 0 or not one.is_kept) and tell_open(&s, at) { return true }
-  if cut or one.is_broken { return true }
-  one.state = .checked
-  if Views.is_zero(of = made.key) {
+  one.state = if cut or one.is_broken then .failed else .checked
+  if Views.is_zero(of = made.key) and one.state == .checked {
     let key = stack([u8; Sha256.digest_bytes])
     if s.key_of(at, &made, &key) { made.key = key }
   }
@@ -1454,7 +1510,7 @@ positional fn settle_lines(s: &Session, at: u32, made: &Checker.Checked, before:
     &s.code,
     &s.made,
     s.terms.used(),
-    &s.by,
+    &s.system()[0],
     s.proves,
     &s.lines,
     &s.room,
@@ -1661,10 +1717,11 @@ export positional fn known(s: &Session) -> [u32] {
 
 positional fn check_world(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return true }
-  let place = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(Realm)))
+  let place = u64(Arenas.root(by = &s.system()[0], first = first_realm, bytes = size(Realm)))
   if place == 0 { return false }
   one.realm = place
   let realm = &realm_at(place)[0]
+  realm.arena.count_as(u32(Purposes.Purpose.realms))
   let from = &realm.arena.source
   let w = &realm.work
   w.from = from
@@ -1859,7 +1916,7 @@ positional fn number(
   let from = text.count
   s.room.push_all(&text, said)
   s.room.push(&text, '\n')
-  let file = u64(Files.read(source = text.used(), asked = .tree, by = &s.by))
+  let file = u64(Files.read(source = text.used(), asked = .tree, by = &s.system()[0]))
   if file == 0 { return none }
   s.room.push(&s.extra, file)
   let place = s.ask_of(file, nowhere, .none, "")
@@ -1987,7 +2044,7 @@ positional fn left(s: &Session, source: u32, all: [u32]) -> Said.Trust {
   let text = s.with_edits(source, all)
   let t = stack(Session)
   var trust = Said.Trust.fix
-  if not t.open(by = &s.by) { return trust }
+  if not t.open(by = &s.system()[0]) { return trust }
   for k in 0..s.sources.count {
     let from = s.sources.get(k) else { break }
     let own = if k == source then text else from.text
@@ -2176,7 +2233,7 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   TrialCode.clear(&s.coded)
-  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
+  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.system()[0], &failures, &to) { return false }
   s.tell_failures(one.source, failures.used())
   return not s.trial.short
 }
@@ -2191,7 +2248,7 @@ export struct Again { made: u64 = 0 file: u64 = 0 own: u64 = 0 }
 export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
   let was = s.parts.get(at) else { return none }
   let from = s.sources.get(was.source) else { return none }
-  let file = u64(Files.read(source = text, asked = .tree, by = &s.by))
+  let file = u64(Files.read(source = text, asked = .tree, by = &s.system()[0]))
   if file == 0 { return none }
   let again = stack(Again)
   again.file = file

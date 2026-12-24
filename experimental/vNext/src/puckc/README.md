@@ -39,6 +39,22 @@ arenas too, and so is the room that a pass over a program empties for each funct
 stay silent: a read of an arena that was reset and has filled the same page since, and a read of the small block that
 a list in a reserve left behind when it first became long, which stays until the reserve is reset.
 
+## Addresses that are reserved
+
+An arena reserves addresses and commits pages of them as it fills. It begins with a small range and goes on in further
+ones, each at least twice as long as the last, so what it reserves stays in proportion to what it holds. Choose the
+first range for what is usual and not for the most there can be.
+
+A process reserves at most 1 TiB at once, all its ranges together and [on every machine](../std/memory/pages.puck). A
+command that asks for more is refused like one without memory. It says what held the addresses, and fails in any case.
+
+`PUCK_MEMORY=1` tells at the end of each command how much was reserved at the highest, and each phase says who
+reserves it. With `PUCK_GUARD=1` the addresses that closed arenas have used count too, since nobody gets them again.
+Arenas begin with 1 MiB at most there.
+
+A command over many programs lets each go ([`Symbols.let_go`](../compiler/symbols.puck)) once its pages have what they
+need. Keep what a later step reads as text or numbers of its own, not as a view into a session.
+
 ## What a program uses
 
 `puckc ask` can list a module from syntax alone. For a
@@ -114,6 +130,13 @@ stops at the first that differs. `puckc edits` makes edits of [19 kinds](varied.
 each, and compares it with a full build. Taking an edit back is the first save of a new process. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.
+
+`puckc states` also saves into worlds that `puckc run` plays, since no build and no
+world alone shows whether a run outlives its edits. It starts itself with copies of
+`slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
+its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
+A run that dies or hangs is told with its exit code and what it said last. With
+`PUCK_GUARD=1` a read of what an earlier edit gave back ends it at once.
 
 ## Asking why
 

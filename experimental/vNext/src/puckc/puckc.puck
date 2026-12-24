@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeKeys, Codes, Columns, Comments, Costs, Coverage, Cpu, Derivation, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Formats, Gates, Gathered, Holdings, Images, Installs, KeptModules, Linking, Measured, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Programs, Proving, Ranked, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Why, Workloads, Workspace
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeKeys, Codes, Columns, Comments, Costs, Coverage, Cpu, Derivation, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, KeptModules, Linking, Measured, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Programs, Proving, Ranked, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Why, Workloads, Workspace
 import Asking
 import Building
 import Changing
@@ -9,6 +9,7 @@ import Explaining
 import Finding
 import Formats
 import Linking
+import MemoryMap
 import Moving
 import Outcomes
 import Planting
@@ -35,9 +36,14 @@ fn command(start: ptr) -> u32 {
     return 1
   }
   let all = m.arguments()
-  let first = all[0] else Shell.Path(text = "help")
-  let rest = all[1..] else all[0..0]
-  let word = first.text
+  let code = done(&m, (all[0] else Shell.Path(text = "help")).text, all[1..] else all[0..0])
+  MemoryMap.say_highest(&m)
+  // Whoever got no memory may have gone on without it, and then what the command says can lack something.
+  return if MemoryMap.say_full(&m) then max(code, 1) else code
+}
+
+// Does the command [word] with the words behind it. Returns the exit code.
+positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "ask" { return Asking.ask(&m, rest) }
   if word == "check" { return Checks.check(&m, rest) }
   if word == "build" { return Building.build(&m, rest) }

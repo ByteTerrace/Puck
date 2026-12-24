@@ -163,7 +163,7 @@ export positional fn run(
   let _ = s.linked(at, &c.module, false, "")
   let m = &s.merge.to
   let b = stack(Bench)
-  if not b.arena.open(by = &by, most = 1 << 36) or not b.work_arena.open(by = &by, most = 1 << 36) {
+  if not b.arena.open(by = &by, first = 1 << 26) or not b.work_arena.open(by = &by, first = 1 << 26) {
     return false
   }
   b.room.open(&b.arena.source)

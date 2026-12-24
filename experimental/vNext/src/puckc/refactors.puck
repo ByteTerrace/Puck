@@ -321,6 +321,7 @@ export positional fn check(w: &Work, m: &Shell.Shell, words: [Shell.Path], also:
     let marks = marks_of(&w, p)
     if not any(for one in marks { one }) or is_within(&w, p) { continue }
     if not Checkout.check(&m, &t, p, marks, false) { return false }
+    t.let_go(program = p)
   }
   t.settle(links = true)
   return true
@@ -392,10 +393,12 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
       })
       if is_one { let _ = made[0].test(k, true, &told) }
     }
-    if not Symbols.is_wrong(&made[0]) { continue }
-    let _ = Messages.say(&m, &made[0])
-    for one in made[0].messages.used() { if not one.remark { sat(w.errors += 1) } }
-    if made[0].stops.count > 0 { sat(w.errors += 1) }
+    if Symbols.is_wrong(&made[0]) {
+      let _ = Messages.say(&m, &made[0])
+      for one in made[0].messages.used() { if not one.remark { sat(w.errors += 1) } }
+      if made[0].stops.count > 0 { sat(w.errors += 1) }
+    }
+    after.let_go(program = p)
   }
   return w.errors == 0
 }
@@ -429,4 +432,7 @@ export positional fn say_done(w: &Work, what: [u8], end: [u8]) {
 }
 
 /// Gives back the memory of [w].
-export positional fn close(w: &Work) { w.table.close() }
+export positional fn close(w: &Work) {
+  w.after.close()
+  w.table.close()
+}

@@ -41,6 +41,7 @@ foreign sysv "libc.so.6" {
   fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
   fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
   fn sys_pipe2(fds: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
+  fn sys_kill(pid: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
   fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
   fn sys_execv(path: ptr, argv: ptr) as "execv" version "GLIBC_2.2.5"
   fn sys_waitpid(pid: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
@@ -365,6 +366,13 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
 /// Does what [run_program] does, and has the program write its output and its errors to the file [to], unless that is
 /// `0`.
 export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
+  return run_program_told(path = path, arguments = arguments, to = to, started = null)
+}
+
+/// Does what [run_program_into] does, and puts the number of the process into the `u32` at [started] once it runs,
+/// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
+/// this function returns.
+export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   let argv = stack(528)
   store(ptr, argv, path)
   var rest = arguments
@@ -393,12 +401,24 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
   let failed = sys_read(fd = reader, bytes = ends, count = 1) == 1
   sys_close(fd = reader)
   if pid < 0 { return none }
+  if started != null and not failed { atomic_exchange(u32, started, u32(pid)) }
   let status = stack(8)
   var waited = sys_waitpid(pid = pid, status = status, options = 0)
   while waited < 0 and errno() == 4 unbounded { waited = sys_waitpid(pid = pid, status = status, options = 0) }
   if failed { return none }
   let s = load(u32, status)
   return if waited != pid or s & 0x7F != 0 then 0xFFFFFFFF else (s >> 8) & 255
+}
+
+/// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if there is none.
+export fn ask_end(process: u32) -> bool { return signalled(process, 15) }     // SIGTERM
+
+/// Ends a process of this user at once. It saves nothing.
+export fn end_process(process: u32) { let _ = signalled(process, 9) }         // SIGKILL
+
+positional fn signalled(process: u32, signal: i32) -> bool {
+  // 0 and what is below it mean groups of processes.
+  return process > 0 and process <= 0x7FFFFFFF and sys_kill(pid = i32(process), signal = signal) == 0
 }
 
 /// Writes the NUL-terminated UTF-8 path of `/proc/self/exe` into [to] and returns its slice without the NUL, or returns

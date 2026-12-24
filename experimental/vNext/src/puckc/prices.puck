@@ -72,7 +72,7 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if Messages.say(&m, &s) { return 1 }
   let p = stack(Excerpts.Page)
-  if not p.open(&m.system, 1 << 32) { return 1 }
+  if not p.open(&m.system) { return 1 }
   let code = if weaves then weave(&m, &s, &p, named.used(), is_upper) else say(&m, &s, &p, home, keeps)
   s.close()
   return code
@@ -231,7 +231,7 @@ positional fn price_alone(
   roots[0] = symbol
   let b = stack(Priced.Bench)
   var why: [u8] = ""
-  if b.open(&s.by, false) and b.make(&s.by, &own, roots, false) {
+  if b.open(&s.system()[0], false) and b.make(&s.system()[0], &own, roots, false) {
     if counted {
       to.usual = CallTimes.whole(b.counted(symbol, false, 0))
     } else {
@@ -269,7 +269,7 @@ positional fn price_module(
     let own = stack(Pir.Module)
     own = whole
     let b = stack(Priced.Bench)
-    if not b.open(&s.by, false) or not b.make(&s.by, &own, roots.used(), false) {
+    if not b.open(&s.system()[0], false) or not b.make(&s.system()[0], &own, roots.used(), false) {
       let why = text_of(&m, ["The module `", name, "` has no machine code: ", b.trouble(), "\n"])
       b.close()
       return why
@@ -321,7 +321,7 @@ positional fn price_worlds(
   if not is_called { return }
   pools.apply(&s, module)
   let p = stack(Excerpts.Page)
-  if not p.open(&m.system, 1 << 28) { return }
+  if not p.open(&m.system) { return }
   for row in rows {
     if row.symbol == 0 { continue }
     let at = pools.find(CallRecords.full(&m.room, module, row.name)) else { continue }
@@ -433,7 +433,7 @@ export positional fn refused(m: &Shell.Shell, s: &Sessions.Session, at: u32) -> 
   let part = s.parts.get(at) else { return "" }
   if part.made == 0 { return "" }
   let blocks = stack(Lists.List(Workloads.Block))
-  Workloads.run(&s, at, &s.by, false, false, "", &blocks)
+  Workloads.run(&s, at, &s.system()[0], false, false, "", &blocks)
   for one in blocks.used() { if one.refused != "" { return refusal(&m, part.name, one) } }
   return ""
 }
@@ -449,7 +449,7 @@ positional fn price_workloads(
   end: u32,
 ) -> [u8] {
   let blocks = stack(Lists.List(Workloads.Block))
-  Workloads.run(&s, at, &s.by, false, false, "", &blocks)
+  Workloads.run(&s, at, &s.system()[0], false, false, "", &blocks)
   for one in blocks.used() {
     if one.refused != "" { return refusal(&m, module, one) }
     let line = stack(Boards.Line)
@@ -482,8 +482,8 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
     if length(named) > 0 and not any(for x in named { x == part.name }) { continue }
     let woven = stack(Lists.List(Workloads.Block))
     let alone = stack(Lists.List(Workloads.Block))
-    Workloads.run(&s, at, &s.by, upper, false, "", &woven)
-    Workloads.run(&s, at, &s.by, upper, true, "", &alone)
+    Workloads.run(&s, at, &s.system()[0], upper, false, "", &woven)
+    Workloads.run(&s, at, &s.system()[0], upper, true, "", &alone)
     for one in woven.used() {
       if one.refused != "" { continue }
       for other in alone.used() {

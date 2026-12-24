@@ -179,6 +179,11 @@ const lines: [Line] = [
     "                                          and name those that end in another state than spec/states.txt says. --keep writes it."
   ),
   (
+    "states",
+    true,
+    "                                          Then save into worlds that `run` plays: two edits, a mistake and its mend."
+  ),
+  (
     "times",
     true,
     "puckc times [--keep] [--runs n]           Time each stage of a build of std, the node and each world, with nothing kept"

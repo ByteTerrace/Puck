@@ -32,7 +32,7 @@ const nowhere: u32 = 0xFFFFFFFF
 const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 const node_folders: [[u8]] = ["/src/node", "/src/os", "/src/gpu"]
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
-const world_files: [[u8]] = ["/install-a", "/install-b", "/round", "/state.txt"]
+const world_files: [[u8]] = ["/install-a", "/install-b", "/round", "/state.txt", "/process"]
 
 struct Options {
   out: [u8]
@@ -52,6 +52,7 @@ struct Play {
   objects: [u8]
   launcher: [u8]
   arguments: Lists.List(u8)
+  process: u32
   done: u32
   code: u32
 }
@@ -92,7 +93,10 @@ positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8], out: 
     if Texts.ends_with(text = one.text, end = ".puck") and not is_release { m.room.push(&paths, one) }
   }
   let s = stack(Sessions.Session)
-  if not checked(&m, &l, &s, paths.used(), out) { return "" }
+  if not checked(&m, &l, &s, paths.used(), out) {
+    s.close()
+    return ""
+  }
   let who = stack(Resources.Identity)
   let file = Linking.program(&m, &s, Linking.entry_of(&s), Shell.system == "win", false, &who)
   s.close()
@@ -121,7 +125,11 @@ positional fn node(
   let b = stack(Builds.Build)
   let is_checked = b.open(&m, out, objects) and checked(&m, &l, &s, paths.used(), out)
   Workspace.replace(&l, scheduler, text)
-  if not is_checked { return "" }
+  if not is_checked {
+    b.close()
+    s.close()
+    return ""
+  }
   let name: [u8] = if Shell.system == "win" then "Windows" else "Linux"
   var digest: [u8] = ""
   for k in 0..s.parts.count {
@@ -292,7 +300,8 @@ positional fn compose_all(
 // The names of the worlds in order.
 positional fn families(m: &Shell.Shell, s: &Sessions.Session) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
-  for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = one.name)) } }
+  // A copy, since the session that has the name is closed after the next edit.
+  for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = m.room.copy(one.name))) } }
   m.sort_paths(&all.used())
   return all.used()
 }
@@ -311,7 +320,13 @@ positional fn publish(m: &Shell.Shell, root: [u8], worlds: [Builds.World]) -> bo
 
 fn play(given: ptr) -> u32 {
   let p = &view_from_pointer(&[Play], given, 1)[0]
-  let code = Os.run_program(path = address(p.launcher), arguments = p.arguments.used()) else 0xFFFFFFFF
+  let code = Os.run_program_told(
+    path = address(p.launcher),
+    arguments = p.arguments.used(),
+    to = 0,
+    started = address(p.process),
+  )
+      else 0xFFFFFFFF
   p.code = code
   atomic_exchange(u32, address(p.done), 1)
   Os.wake(at = address(p.done), count = 1)
@@ -544,6 +559,27 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 /// Does what `puckc run` does with [words], and puts what it says of each world at the end of a run with `--ticks`
 /// behind [told] too.
 export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  let kept = stack(Arenas.Arena)
+  let code = play_in(&m, words, &told, &s, &b, &kept)
+  // `puckc states` plays world after world.
+  kept.close()
+  b.close()
+  s.close()
+  return code
+}
+
+// Does it with the memory that [play_with] gives back however the run ends: the program, what is made of it, and what
+// stays from one edit to the next.
+positional fn play_in(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  told: &Lists.List(u8),
+  s: &Sessions.Session,
+  b: &Builds.Build,
+  kept_arena: &Arenas.Arena,
+) -> u32 {
   let o = stack(Options)
   o.out = "out"
   let paths = stack(Lists.List(Shell.Path))
@@ -558,16 +594,10 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
-  let s = stack(Sessions.Session)
   if not s.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
-  let watch = stack(Watch)
-  if not watch.arena.open(by = &m.system, most = 1 << 32) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
-  }
-  follow(&m, &watch, &s)
   s.list()
   let names = families(&m, &s)
   if length(names) == 0 {
@@ -634,7 +664,6 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   }
   Shelves.put(&m, &s, out)
   if Messages.say(&m, &s) { return 1 }
-  let b = stack(Builds.Build)
   if not b.open(&m, out, p.objects) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
@@ -679,25 +708,45 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let begun = length(heard(&m, p.root))
   var from = begun
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
-  let kept_arena = stack(Arenas.Arena)
   let kept = stack(Supplies.Supply)
-  if not kept_arena.open(by = &m.system, most = 1 << 36) {
+  let watch = stack(Watch)
+  if not kept_arena.open(by = &m.system, first = 1 << 26) or not watch.arena.open(by = &m.system, first = 1 << 20) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   kept.open(&kept_arena.source)
   let known = stack(Lists.List(Builds.World))
-  kept.push_all(&known, worlds.used())
+  // Copies, as [edit] makes them: the session and the build that these lie in are closed after the first edit.
+  for one in worlds.used() {
+    kept.push(
+      &known,
+      Builds.World(
+        name = kept.copy(one.name),
+        part = one.part,
+        plan = "",
+        digest = kept.copy(one.digest),
+        dropped = "",
+      ),
+    )
+  }
+  follow(&m, &watch, &s)
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
   let follows = o.ticks == 0 and o.frames == 0
+  // The program before the last edit, or room for the next one: the two change places with each.
   let other = stack(Sessions.Session)
   var is_second = false
+  var is_told = false
   var wait = pause(spent = 0)
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = wait)
     let began = Shell.now()
     let mark = m.arena.mark()
+    // The launcher plays on without this program, so its number lies where one can find it.
+    let process = atomic_add(u32, address(p.process), 0)
+    if process != 0 and not is_told {
+      is_told = m.write(m.room.joined([p.root, "/process"]), m.room.decimal(process), false)
+    }
     let is_new = follows and has_changed(&m, &watch, paths.used())
     from = hear(&m, p.root, from, known.used())
     wait = pause(spent = sat(Shell.now() - began))
@@ -712,6 +761,8 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
     m.arena.reset(mark)
   }
   let _ = hear(&m, p.root, from, known.used())
+  other.close()
+  watch.arena.close()
   if o.frames != 0 {
     let drawn = stack(Lists.List(CardTimes.Known))
     for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) }
@@ -760,6 +811,7 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
       Shell.warn("puckc: the save of `")
       Shell.warn(name.text)
       Shell.warn("` is damaged\n")
+      s.close()
       is_good = false
       continue
     }
@@ -798,7 +850,7 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let _ = Os.listen_quit()
   let quit = view_from_pointer(&[u32], Os.quit_cell(), 1)
   let watch = stack(Watch)
-  if not watch.arena.open(by = &m.system, most = 1 << 32) {
+  if not watch.arena.open(by = &m.system, first = 1 << 20) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let first = stack(Sessions.Session)

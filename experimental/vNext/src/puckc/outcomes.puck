@@ -1,11 +1,15 @@
 /// `puckc states`: plays every world of the checkout and names those that end in another state than `spec/states.txt`
-/// says. A mistake in what the worlds use is a number like any other, and only this comparison hears it.
+/// says. A mistake in what the worlds use is a number like any other, and only this comparison hears it. It also saves
+/// into worlds that run ([Followed]).
 raw module Outcomes
+import Arenas
 import Coverage
+import Followed
 import Lists
 import Paths
 import Running
 import Shell
+import Supplies
 import Texts
 import Workspace
 
@@ -30,21 +34,32 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([home, "/worlds"]), true, &folders)
   m.sort_paths(&folders.used())
+  // What a world ends with stays while all else that its run took is given back.
+  let kept_arena = stack(Arenas.Arena)
+  let kept = stack(Supplies.Supply)
+  if not kept_arena.open(by = &m.system, first = 1 << 20) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  kept.open(&kept_arena.source)
   let now = stack(Lists.List(Shell.Path))
   var is_whole = true
   for folder in folders.used() {
+    let mark = m.arena.mark()
     let told = stack(Lists.List(u8))
     if Running.play_with(&m, played(&m, folder.text, m.room.joined([home, "/out/states"])), &told) != 0 {
       Shell.say(Paths.name_of(folder.text))
       Shell.say(" did not play to its end\n")
       is_whole = false
+      m.arena.reset(mark)
       continue
     }
     let rest = stack(Texts.Cursor(rest = told.used()))
     while length(rest.rest) > 0 bound greatest(u32) {
-      if let one = shortened(&m, rest.read_part('\n')) { m.room.push(&now, Shell.Path(text = one)) }
+      if let one = shortened(&m, rest.read_part('\n')) { kept.push(&now, Shell.Path(text = kept.copy(one))) }
     }
+    m.arena.reset(mark)
   }
+  let takes_saves = Followed.holds(&m, home)
   Coverage.report(.worlds, now.count, 0, 0, false)
   m.sort_paths(&now.used())
   let file = m.room.joined([home, "/spec/states.txt"])
@@ -85,14 +100,14 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push_all(&all, one.text)
       m.room.push(&all, '\n')
     }
-    if m.write(file, all.used(), false) { return 0 }
+    if m.write(file, all.used(), false) { return if takes_saves then 0 else 1 }
     return Workspace.refuse(first = "cannot write `", second = file, third = "`")
   }
   if differ != 0 { return 1 }
   Shell.say("all ")
   Shell.say_number(now.count)
   Shell.say(" worlds end in the state that spec/states.txt says\n")
-  return 0
+  return if takes_saves then 0 else 1
 }
 
 // What `puckc run` is given for the world in [folder], with its store under [out].

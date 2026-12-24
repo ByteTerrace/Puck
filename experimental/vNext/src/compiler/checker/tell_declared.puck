@@ -595,6 +595,7 @@ export enum Unequal: u8 {
   asks_of_others = 5
   no_trip = 6
   only_floats = 7
+  promised = 8
 }
 
 /// Tells `X011` for the line [node] of an `identity`, or for all of it, which is none for the reason [why], with the
@@ -625,6 +626,9 @@ export positional fn equation(c: &Checking.Checking, node: u32, why: Unequal, na
     }
     no_trip {
       "`via` belongs to a round trip\nnote: It says another way to the value in the middle of `g(f(x))`, which is what `f(x)` gives.\nhelp: Have the left side call a function with what another one gives, and nothing else, and write on the right side what that one takes.\nplaceholder: "
+    }
+    promised {
+      "The type of `{a}` says more than a use of this `=>` can ask\nnote: The right side takes the place of the left one wherever its numbers come from. Nothing says there that they are those of an enum, of an optional or of a struct with a `where`, unless the left side hands `{a}` as it is to a function that takes that type.\nhelp: Hand `{a}` over as it is, or give the line plain numbers and say behind `when` what has to hold. Or write `==`.\nplaceholder: "
     }
     only_floats {
       "`{a}` has no version of which this can be tried\nnote: What `float32` gives is not the same on every machine.\nhelp: Say in an `example` how far off a result may be.\nplaceholder: "

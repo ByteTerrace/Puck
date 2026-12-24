@@ -69,8 +69,8 @@ export positional fn begin(k: &Keys, m: &Pir.Module, room: &Supplies.Supply) {
   for f in m.functions.used() { room.push(&k.seen.functions, Pir.Function(effect = f.effect, inbound = f.inbound)) }
 }
 
-/// The key of [f] of [m] for the processors and the system that [target] says, or nothing for one that has none.
-/// [what] says what the symbols of [m] are.
+/// The key of [f] of [m] for the processors and the system that [target] says, or nothing for one that has none. [what]
+/// says what the symbols of [m] are.
 export positional fn key_of(
   k: &Keys,
   m: &Pir.Module,
@@ -203,15 +203,9 @@ positional fn put_reached(
   return true
 }
 
-/// Says in [link] which name of the function of the last key [symbol] is. Returns `false` where the key does not say it,
-/// and then its code cannot be kept.
-export positional fn tell(
-  k: &Keys,
-  m: &Pir.Module,
-  what: [Selection.Entry],
-  symbol: u32,
-  link: &Link,
-) -> bool {
+/// Says in [link] which name of the function of the last key [symbol] is. Returns `false` where the key does not say
+/// it, and then its code cannot be kept.
+export positional fn tell(k: &Keys, m: &Pir.Module, what: [Selection.Entry], symbol: u32, link: &Link) -> bool {
   link.place = CodeKeys.place_of(&k.names, symbol)
   link.text = ""
   link.how = .symbol

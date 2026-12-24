@@ -54,7 +54,7 @@ export struct Pools {
 
 /// Opens [p], which has no records yet. Returns `false` if the system gives no memory.
 export positional fn open(p: &Pools, by: &Pages.System) -> bool {
-  if not p.arena.open(by = &by, most = 1 << 32) {
+  if not p.arena.open(by = &by, first = 1 << 24) {
     return false
   }
   p.room.open(&p.arena.source)

@@ -1,0 +1,6 @@
+module H6
+export fn down(n: T, left: u32 in 0..=40) -> T depth left + 1 where T in u32, u64 {
+  if left == 0 { return n }
+  return down(n = n, left = left - 1)
+}
+example { down(n = 7u32, left = 5) == 7 }

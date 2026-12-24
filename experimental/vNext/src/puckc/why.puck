@@ -78,13 +78,7 @@ positional fn large(m: &Shell.Shell, bytes: u64) -> ptr {
 
 // ---- The program
 
-positional fn check(
-  m: &Shell.Shell,
-  l: &Workspace.Library,
-  s: &Sessions.Session,
-  path: [u8],
-  out: [u8],
-) -> bool {
+positional fn check(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, path: [u8], out: [u8]) -> bool {
   if not s.open(by = &m.system) { return refuse(&m, ["the system gives no memory"]) }
   let paths = stack([Shell.Path(text = path)])
   if not Workspace.give(&m, &l, &s, paths) { return false }

@@ -22,7 +22,8 @@ once it has made itself again. After a change to what a [save keeps](../../../ex
 run `puckc edits`.
 
 Before a merge, `puckc states` compares each world's final state with
-[states.txt](../../../experimental/vNext/spec/states.txt). For an intended change,
+[states.txt](../../../experimental/vNext/spec/states.txt) and saves into running worlds,
+a mistake among the saves. For an intended change,
 use `puckc states --keep` and explain why in the commit. Trace unexpected changes
 with [puckc why](../../../experimental/vNext/src/puckc/README.md#asking-why).
 

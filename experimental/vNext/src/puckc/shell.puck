@@ -32,7 +32,7 @@ export struct Shell {
   tells_memory: bool  /// Whether to say after each phase what memory holds ([MemoryMap]).
   start: ptr      // Where the system put the arguments.
   own: &[u8]      // Room for what [own_digest] gives,
-  knows_own: bool // and whether it is there.
+  knows_own: bool  // and whether it is there.
 }
 
 /// Opens [m] for the process that began with [start].
@@ -52,7 +52,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
   m.tells_memory = map == "1"
   m.start = start
-  if not m.arena.open(by = &m.system, most = 1 << 36) { return false }
+  if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)

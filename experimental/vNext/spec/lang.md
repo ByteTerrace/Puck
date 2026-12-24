@@ -363,6 +363,11 @@ fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth l
 - A call beyond its limit takes the `else` of that call or faults with the cycle name.
 - Every cycle must pass a `depth` declaration; numeric members share one counter and declare matching numbers. Recursive calls may pass refs, views, `&State`, open types, and existing block parameters, but cannot create new blocks. Scripts and shaders (`E003`, SPIR-V forbids recursion) cannot recurse.
 
+The checker proves the depth for [every version](../cases/recursive-versions.puck),
+even one that no caller chooses. To [pass a block on](../cases/recursive-block.puck),
+write `each(n = n - 1, f = f)`. Each call of `f` sees the writes of the previous
+call, including those made deeper in the recursion.
+
 ### Functions for several types
 
 A `where` clause picks a type group checked at the definition:
@@ -1079,6 +1084,10 @@ what its parameters can be, on every value where there are few, and on drawn one
 - The right side of `=>` calls fewer functions than the left, and repeats no
   name more often (`X011`). So taking the right side for the left always ends,
   in whatever order and with the lines of whatever modules.
+- A use of a line with `=>` asks for the ranges of its parameters. It cannot ask whether
+  a number is that of an enum. So the left side hands an enum, an optional or a struct
+  with a `where` as it is to a function that takes that type, or the line is refused
+  (`X011`): `price(s = s)` for a `Sort`, and not `price(x = u8(s))`.
 
 #### Round trips
 

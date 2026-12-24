@@ -23,7 +23,7 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
   }
   let arena = stack(Arenas.Arena)
-  if not arena.open(by = &m.system, most = 1 << 32) { return 1 }
+  if not arena.open(by = &m.system, first = 1 << 27) { return 1 }
   let rest = stack(Texts.Cursor(rest = Rules.table))
   var nth: u64 = 0
   var whole: u64 = 0

@@ -10,9 +10,9 @@
 /// What was made of a module is kept in the folder `c` of the output under two keys, so that the next command finds it.
 /// The first is the digest of what each module means that it reaches ([meaning]): a comment, a name that no other
 /// module sees or a number that is written another way does not change that, and then no code is looked at. The second
-/// is of the code that goes into one image or one shader ([CodeKeys]), for a change that does not reach all of them.
-/// An image that has to be made takes the functions that are the same from a pack of its last build ([KeptCode]).
-/// Only what is made of code is kept in files: a new session goes over all sources.
+/// is of the code that goes into one image or one shader ([CodeKeys]), for a change that does not reach all of them. An
+/// image that has to be made takes the functions that are the same from a pack of its last build ([KeptCode]). Only
+/// what is made of code is kept in files: a new session goes over all sources.
 ///
 /// `PUCK_KEPT=1` says of each image and shader whether it was made, and `PUCK_KEPT=prove` makes again what was kept and
 /// stops where that is something else.
@@ -99,7 +99,7 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
   b.shell = address(m)
   b.out = out
   b.folder = folder
-  if not b.arena.open(by = &m.system, most = 1 << 36) or not b.store.open(by = &m.system) { return false }
+  if not b.arena.open(by = &m.system, first = 1 << 26) or not b.store.open(by = &m.system) { return false }
   b.room.open(&b.arena.source)
   b.own = m.own_digest()
   // Nobody could say which compiler made it.
@@ -604,7 +604,7 @@ positional fn make_image(
   let store = if b.is_lean then &nothing else &b.store
   let pack = b.path_of("functions", name)
   if store.begin(name) { store.read(m.read(pack) else "") }
-  if not w.make(&store, &told) {
+  if not w.make(&store, &told, &m.system) {
     b.say(name, ": ", told.shortened())
     return false
   }
@@ -877,9 +877,18 @@ export positional fn make_all(b: &Build, s: &Sessions.Session) -> bool {
 }
 
 /// Composes the world or the node at [at] of [Sessions.Session.parts]. [cuts] lets its state lose what no longer fits.
-/// Returns `false` if there is no plan, and then [Build.told] or a message of [s] says why.
+/// Returns `false` if there is no plan, and then [Build.told] or a message of [s] says why. The session has to be one
+/// that makes code ([Sessions.Session.makes]), set before it was checked.
 export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: bool, world: &World) -> bool {
   let part = s.parts.get(at) else { return false }
+  if not s.makes {
+    b.say(
+      "`",
+      part.name,
+      "` was checked in a session that makes no code, which keeps too little of a module to compose",
+    )
+    return false
+  }
   let realm = &Sessions.realm_at(part.realm)[0]
   let parts = stack(Parts)
   if not b.gather(&s, at, &parts) { return false }

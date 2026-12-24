@@ -74,6 +74,10 @@ foreign win64 "kernel32.dll" {
   fn GetModuleFileNameW(module: ptr, path: ptr, size: u32) -> u32
   fn GetCurrentProcessId() -> u32
   fn CreateEventW(security: ptr, manual: i32, initial: i32, name: ptr) -> ptr
+  fn OpenEventW(access: u32, inherit: i32, name: ptr) -> ptr
+  fn SetEvent(event: ptr) -> i32
+  fn OpenProcess(access: u32, inherit: i32, process: u32) -> ptr
+  fn TerminateProcess(process: ptr, code: u32) -> i32
   fn SetConsoleCtrlHandler(handler: ptr, add: i32) -> i32
   fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
 }
@@ -712,16 +716,23 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
 /// Does what [run_program] does, and has the program write its output and its errors to the file [to], unless that is
 /// `0`.
 export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
+  return run_program_told(path = path, arguments = arguments, to = to, started = null)
+}
+
+/// Does what [run_program_into] does, and puts the number of the process into the `u32` at [started] once it runs,
+/// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
+/// this function returns.
+export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   if to != 0 and SetHandleInformation(handle = ptr(to), mask = 1, flags = 1) == 0 { return none }
   // UTF-8 command line (first 32 KiB) followed by UTF-16 conversion buffer (64 KiB).
   let line = reserve(bytes = 32768 + 65536)
   if line == null { return none }
-  let code: u32? = run_line(line = line, path = path, arguments = arguments, to = to)
+  let code: u32? = run_line(line = line, path = path, arguments = arguments, to = to, started = started)
   release(at = line)
   return code
 }
 
-fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64) -> u32? {
+fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   var at = quote(line = line, from = 0, text = path)
   var rest = arguments
   while length(rest) > 0 and at < 32766 bound 32768 {
@@ -759,12 +770,33 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64) -> u32? {
     return none
   }
   let process = load(ptr, information)
+  if started != null { atomic_exchange(u32, started, load(u32, information + 16)) }
   let _ = WaitForSingleObject(handle = process, milliseconds = 0xFFFFFFFF)
   let code = stack(8)
   let told = GetExitCodeProcess(process = process, code = code) != 0
   CloseHandle(handle = process)
   CloseHandle(handle = load(ptr, information + 8))
   return if told then load(u32, code) else 0xFFFFFFFF
+}
+
+/// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if it does not listen.
+export fn ask_end(process: u32) -> bool {
+  let name = stack(Texts.Writer(to = stack([u8; 64])))
+  name.write("Local\\puck-quit-")
+  name.write_number(process)
+  let event = OpenEventW(access = 2, inherit = 0, name = wide(address(name.to), stack([u16; 64])))
+  if event == null { return false }
+  let asked = SetEvent(event = event) != 0
+  CloseHandle(handle = event)
+  return asked
+}
+
+/// Ends a process of this user at once. It saves nothing.
+export fn end_process(process: u32) {
+  let handle = OpenProcess(access = 1, inherit = 0, process = process)
+  if handle == null { return }
+  let _ = TerminateProcess(process = handle, code = 1)
+  CloseHandle(handle = handle)
 }
 
 // Double backslashes before a quote (including the closing one), then escape each literal quote.

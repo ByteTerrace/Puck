@@ -20,6 +20,8 @@ import Pir
 import Records
 import Reports
 import TellDeclared
+import Tied
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -92,6 +94,60 @@ export positional fn check(c: &Checking.Checking, node: u32) {
   }
 }
 
+// Whether each use of the left side has values that keep to what [type] says, beside the ranges for which [use] asks: the
+// variants of an enum, what an optional holds, or the `where` of a struct. The numbers from the one at [at] in
+// [Checking.Checking.args] on are such a value. A line that rests on that is wrong for the numbers of a caller that never
+// had one. So the left side has to hand it whole to a function that takes one, or each member that says more. No line is
+// used that reads what a view shows ([Swaps]).
+positional fn is_kept(
+  c: &Checking.Checking,
+  left: u32,
+  from: u32,
+  type: u32,
+  at: u32,
+) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .plain or is.form == .view { return true }
+  if is_handed(&c, left, from, type, at) { return true }
+  if is.form != .record or Tied.count(&c, type) > 0 { return false }
+  var next = at
+  for one in c.members(type) {
+    let is_sure = is_kept(&c, left, from, one.type, next) else false
+    if not is_sure { return false }
+    sat(next += Records.leaves(&c, one.type).count)
+  }
+  return true
+}
+
+// Whether a call in [left] hands the value of [type] whose numbers begin at [at] to a parameter of the same type.
+positional fn is_handed(c: &Checking.Checking, left: u32, from: u32, type: u32, at: u32) -> bool {
+  let numbers = Records.leaves(&c, type).count
+  for nth in from..c.calling.count {
+    let one = c.calling.get(nth) else { break }
+    if one.node < left or one.node >= c.tree.node(left).next { continue }
+    let to = c.functions.get(one.at) else { continue }
+    var place: u32 = 0
+    for param in c.params_of(to.params) {
+      let is_same = param.fills == 0 and c.row(param.type.type).same == c.row(type).same
+      if is_same and numbers > 0 and all(for k in 0..numbers { is_given(&c, one.step, sat(place + k), sat(at + k)) }) {
+        return true
+      }
+      sat(place += Records.leaves(&c, param.type.type).count)
+    }
+  }
+  return false
+}
+
+// Whether what the step [call] reads at [place] is the number at [at] that the function takes.
+positional fn is_given(c: &Checking.Checking, call: u32, place: u32, at: u32) -> bool {
+  let value = c.args.get(at) else { return false }
+  var here = c.draft.code.read_at(call, place)
+  while c.draft.code.step(c.draft.code.maker(here)).op == .prove bound nowhere {
+    here = c.draft.code.read_at(c.draft.code.maker(here), 0)
+  }
+  return here == value
+}
+
 /// The call inside the left side of the line [node], if that is a round trip: `f(x)` in `g(f(x)) == x`. Otherwise
 /// [Pir.nowhere].
 export positional fn middle(c: &Checking.Checking, node: u32) -> u32 {
@@ -122,6 +178,11 @@ export positional fn use(c: &Checking.Checking, node: u32, ask: u32, holds: u32,
   var at: u32 = 0
   for param in c.params_of(test.params) {
     let leaves = Records.leaves(&c, param.type.type)
+    // What stands for something else that is drawn does not have all of its values.
+    if param.fills != 0 or not is_kept(&c, left, from, param.type.type, at) {
+      TellDeclared.equation(&c, node, .promised, c.names.text(param.name))
+      return
+    }
     for k in 0..leaves.count {
       let one = c.numbers.get(leaves.at + k) else { return }
       // What a function takes stands first there while its code is written.

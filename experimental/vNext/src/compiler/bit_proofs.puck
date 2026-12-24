@@ -120,6 +120,8 @@ export struct Walk {
   rows: &[u32]
   c: Circuits.Circuit
   desk: Arenas.Arena
+  is_small: bool                  // Whether that has less than [desk_bytes],
+  is_cramped: bool                // and whether a question got no answer because of that.
   values: Lists.List(Spans.Span)  // Of the calls under way, those of the innermost last.
   out: Lists.List(Spans.Span)     // What the region that ended last hands on.
   goes: u32                       // Whether its loop goes on.
@@ -186,7 +188,8 @@ export positional fn judge(
   let all = count(for s in body.steps where s.op == .store and s.number == Reports.used_at)
   let why = if w.c.is_full then Why.gates else if w.left == 0 then Why.turns else w.why
   for _ in w.lines.count..all { w.c.room.push(&w.lines, Line(why = why)) }
-  if w.c.room.short or w.here.room.short or w.here.sums.room.short { room.mark_short() }
+  // How far it looks is the same on every machine, so an answer that is missing for want of memory is none.
+  if w.c.room.short or w.here.room.short or w.here.sums.room.short or w.is_cramped { room.mark_short() }
   keeps.push_all(&to, w.lines.used())
   keeps.push_all(&numbers, w.numbers.used())
   keeps.push_all(&log, w.log.used())
@@ -198,6 +201,7 @@ export positional fn begin(w: &Walk, room: &Supplies.Supply, most: Most) {
   // What a test on the stack has for it is less, and enough for a small question.
   let desk = room([u8; desk_bytes], &room.from) else room([u8; desk_bytes >> 7], &room.from) else []
   w.desk.over(desk)
+  w.is_small = length(desk) < desk_bytes
   w.left = most_steps
   w.quick = most.quick
   Circuits.begin(&w.c, most.gates)
@@ -270,7 +274,10 @@ export positional fn ask(w: &Walk, bit: u32, most: u64, also: Spans.Span) -> Ask
   if is_short(&w) { return nothing }
   if any(for one in roots.used() { one == Circuits.no }) { return Asked(answer = .never, steps = 0, size = 0) }
   let mark = w.desk.mark()
-  let made = answered(&w, roots.used(), most, also)
+  let q = stack(Solver.Clauses)
+  q.room.open(&w.desk.source)
+  let made = answered(&w, &q, roots.used(), most, also)
+  if q.room.short and w.is_small { w.is_cramped = true }
   w.desk.reset(mark)
   return made
 }
@@ -303,10 +310,8 @@ positional fn alike(w: &Walk, to: &Lists.List(u32)) {
   }
 }
 
-positional fn answered(w: &Walk, roots: [u32], most: u64, also: Spans.Span) -> Asked {
+positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, also: Spans.Span) -> Asked {
   let lost = Asked(answer = .unknown, steps = 0, size = 0)
-  let q = stack(Solver.Clauses)
-  q.room.open(&w.desk.source)
   // The number of each gate among the clauses, from 1.
   let places: &[u32] = q.room.zeros(w.c.gates.count)
   let order = stack(Lists.List(u32))

@@ -140,7 +140,7 @@ export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, to: &Lists.Lis
   let body = stack(Pir.Body)
   room.push_all(&open, to.used())
   var again = true
-  while again bound nowhere {
+  while again and not room.short bound nowhere {
     while open.count != 0 bound nowhere {
       let symbol = open.pop() else { break }
       let was = met[symbol] else true

@@ -127,7 +127,7 @@ positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: 
 
 positional fn put_message(m: &Shell.Shell, s: &Sessions.Session, k: u32, to: &Lists.List(u8)) {
   let p = stack(Excerpts.Page)
-  if not p.open(&m.system, 1 << 32) { return }
+  if not p.open(&m.system) { return }
   Messages.write(&p, &s, k, [])
   put(&m, &to, p.text.used())
   p.arena.close()
@@ -225,6 +225,7 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
   let b = stack(Builds.Build)
   let folder = "out/before/o"
   if not before.open(by = &m.system) or not b.open(&m, "out/before", folder) { return false }
+  // Its worlds are composed, and only a session that makes code keeps what that needs of a module.
   before.makes = true
   if not Workspace.give(&m, &l, &before, paths) or not Shelves.check_here(&m, &before, true) { return false }
   for k in 0..before.parts.count {
@@ -249,9 +250,14 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   let s = stack(Sessions.Session)
-  let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
+  let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths)
+  if is_open and not recall(&m, &l, &s, path) {
+    put(&m, &to, "the program before this one, in the `.before.puck` beside it, gives no plan to go on from\n")
+    return
+  }
   if not is_open or not try_all(&m, &s, true, &told) {
     put(&m, &to, "the system gives no memory to check this\n")
+    s.close()
     return
   }
   let own = named_source(&s)
@@ -296,6 +302,7 @@ positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Sess
     let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
     if not is_open or not Shelves.check_here(&m, &s, true) or not s.check_comments() {
       put(&m, &to, "the system gives no memory to check what its edits made\n")
+      s.close()
       break
     }
     s.settle()

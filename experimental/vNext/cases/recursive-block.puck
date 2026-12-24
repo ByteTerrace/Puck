@@ -1,0 +1,12 @@
+module C2
+fn each(n: u32 in 0..=5, f: fn(x: u32 in 0..=5)) depth n + 1 {
+  f(x = n)
+  if n == 0 { return }
+  each(n = n - 1, f = f)
+}
+export fn go() -> u32 {
+  var sum: u32 = 0
+  each(n = 3, f = (x) { sum = wrap(sum + x) })
+  return sum
+}
+example { go() == 6 }

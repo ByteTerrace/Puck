@@ -57,9 +57,8 @@ export positional fn uses(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let a = stack(Answers.Answer)
   if not a.open(&m, paths.used()) { return 1 }
   let c = stack(Often.Counts)
-  c.keeps = what == "pieces"
-  if not Often.count_all(&c, &m, &a.table) { return 1 }
   if what == "pieces" { return Piecing.say(&a, &c, &m, most) }
+  if not Often.count_all(&c, &m, &a.table) { return 1 }
   if what == "numbers" { return Numbered.say(&a, &c, &m, paths.count > 0, is_upper, most) }
   var kind = nowhere
   for k in 0..3 { if kinds[k] == what { kind = k } }

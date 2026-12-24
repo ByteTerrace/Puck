@@ -18,6 +18,7 @@ module Edited
 import Arenas
 import Evaluator
 import Growable
+import Holders
 import Indexes
 import Kinds
 import Lists
@@ -58,6 +59,7 @@ export struct Code {
   /// has a pass change a module opens it.
   rows: Supplies.Supply
   full: u32                      /// How many steps a module has before [tidy] looks for those of no function.
+  holder: Holders.Holder         /// The module whose rows [tidy] moves where they lie ([hold]).
   steps: Lists.List(Pir.Step)
   places: Lists.List(Place)
   values: Lists.List(Pir.Value)
@@ -354,14 +356,26 @@ export positional fn region(c: &Code, owner: u32) -> u32 {
 
 // Has the step [number] stand in [region], before [at] or last where that is [Pir.nowhere].
 positional fn link(c: &Code, number: u32, at: u32, region: u32) {
+  let place = &c.places.used()[number] else { return }
   let ends = &c.sides.used()[region] else { return }
   let before = if at == nowhere then ends.last else c.place(at).before
   if let left = &c.places.used()[before] { left.after = number } else { ends.first = number }
   if let right = &c.places.used()[at] { right.before = number } else { ends.last = number }
-  let place = &c.places.used()[number] else { return }
   place.before = before
   place.after = at
   place.region = region
+}
+
+example {
+  // The step fits, but its place does not. The region must not link to it.
+  let c = stack(Code)
+  c.arena.over(stack([u8; 1]))
+  c.room.open(&c.arena.source)
+  c.steps = Lists.List(memory = stack([Pir.Step; 1]))
+  c.sides = Lists.List(memory = stack([Ends()]), count = 1)
+  let _ = c.append(Pir.Step(op = .leave), [], [], 0)
+  c.room.short and c.steps.count == 1 and c.places.count == 0
+  c.ends(0) == Ends()
 }
 
 /// Takes the step [number] out.
@@ -386,7 +400,7 @@ export positional fn put_last(c: &Code, number: u32, region: u32) { c.link(numbe
 
 /// Moves all steps of [region] before the step [at].
 export positional fn splice(c: &Code, region: u32, at: u32) {
-  while c.ends(region).first != nowhere bound nowhere { c.move(c.ends(region).first, at) }
+  while c.ends(region).first != nowhere and not c.room.short bound nowhere { c.move(c.ends(region).first, at) }
 }
 
 /// Puts the steps of [region] in the place of the step [at], whose results are then what the last of them reads.
@@ -920,6 +934,27 @@ positional fn set_part(f: &Pir.Function, part: Part, now: Spans.Span) {
   }
 }
 
+/// Lets the passes move the rows of [m] where they lie, since nobody else holds them. Who merges modules into [m] says
+/// so. [m] has to stay where it is, and a copy of it is another module.
+export positional fn hold(c: &Code, m: &Pir.Module) { c.holder.take(&m) }
+
+/// Gives [m] functions of its own if it may share them with another module. What changes a function where it stands
+/// comes behind this.
+export positional fn own_functions(c: &Code, m: &Pir.Module) {
+  if not c.holder.is(&m) { c.rows.take_in(&m.functions) }
+}
+
+// Has [list], the [part] of the code of [functions], hold only copies of their rows, in new memory.
+positional fn copy_out(c: &Code, functions: &[Pir.Function], part: Part, list: &Lists.List(T)) where T in zeroed {
+  let given = list.used()
+  list = Lists.List(memory = [])
+  c.rows.reserve(&list, sum(for f in functions { u64(part_of(f, part).count) }))
+  for k in 0..length(functions) {
+    let f = &functions[k] else { break }
+    set_part(&f, part, c.rows.put_all(&list, part_of(f, part).each(given)))
+  }
+}
+
 // Has [list], the [part] of the code of [functions], hold only their rows. They move down in their order, each into the
 // place of rows that nobody has.
 positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &Lists.List(T)) where T in zeroed {
@@ -960,16 +995,32 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
 /// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view of
 /// the code of [m] is good behind it.
+///
+/// The rows that stay move where they lie if [m] is the [Code.holder]. Any other module can be a copy that shares them
+/// with one that is still read. So it waits for [now], gets copies of those that stay, and is the holder from then on.
 export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
-  if not now and m.steps.count < c.full { return }
+  let is_holder = c.holder.is(&m)
+  if not now and (not is_holder or m.steps.count < c.full) { return }
   let functions = m.functions.used()
-  pack(&c, functions, .steps, &m.steps)
-  pack(&c, functions, .values, &m.values)
-  pack(&c, functions, .regions, &m.regions)
-  pack(&c, functions, .operands, &m.operands)
-  pack(&c, functions, .numbers, &m.numbers)
-  pack(&c, functions, .distances, &m.distances)
-  pack(&c, functions, .fillers, &m.fillers)
-  pack(&c, functions, .names, &m.names)
+  if not is_holder {
+    c.hold(&m)
+    copy_out(&c, functions, .steps, &m.steps)
+    copy_out(&c, functions, .values, &m.values)
+    copy_out(&c, functions, .regions, &m.regions)
+    copy_out(&c, functions, .operands, &m.operands)
+    copy_out(&c, functions, .numbers, &m.numbers)
+    copy_out(&c, functions, .distances, &m.distances)
+    copy_out(&c, functions, .fillers, &m.fillers)
+    copy_out(&c, functions, .names, &m.names)
+  } else {
+    pack(&c, functions, .steps, &m.steps)
+    pack(&c, functions, .values, &m.values)
+    pack(&c, functions, .regions, &m.regions)
+    pack(&c, functions, .operands, &m.operands)
+    pack(&c, functions, .numbers, &m.numbers)
+    pack(&c, functions, .distances, &m.distances)
+    pack(&c, functions, .fillers, &m.fillers)
+    pack(&c, functions, .names, &m.names)
+  }
   c.full = sat(m.steps.count + m.steps.count / 4)
 }
