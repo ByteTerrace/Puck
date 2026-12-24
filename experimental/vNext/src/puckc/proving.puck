@@ -121,7 +121,7 @@ positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
       let text = from.text[one.start..one.end] else ""
       Shell.say(r.joined([from.path, ":", r.decimal(at.line), "  ", text, "\n"]))
     }
-    Shell.say(r.joined(["    ", one.of, "         "[min(length(one.of), 9)..], Arrows.said(&r, &one), "\n"]))
+    Shell.say(r.joined(["    ", one.of, "            "[min(length(one.of), 11)..], Arrows.said(&r, &one), "\n"]))
   }
   Shell.say_number(count)
   Shell.say(if count == 1 then " line with `=>`.\n" else " lines with `=>`.\n")
