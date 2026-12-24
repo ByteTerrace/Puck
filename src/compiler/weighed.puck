@@ -34,6 +34,7 @@ import Stores
 import Supplied
 import Supplies
 import Texts
+import Verifier
 import Views
 import Worked
 
@@ -56,8 +57,15 @@ const base: u64 = 4096
 /// What a side costs: picoseconds, and the bytes of its code with that of the functions which it still calls.
 export struct Weight { usual: u64 = 0 longest: u64 = 0 bytes: u64 = 0 }
 
-/// Both sides, if the model has a price for them.
-export struct Both { left: Weight = Weight() right: Weight = Weight() is_known: bool = false cases: u32 = 0 }
+/// Both sides, if the model has a price for them. It has none where the code that was made of a side [is_wrong], which
+/// is a fault of this module and none of the line.
+export struct Both {
+  left: Weight = Weight()
+  right: Weight = Weight()
+  is_known: bool = false
+  cases: u32 = 0
+  is_wrong: bool = false
+}
 
 /// What is known of a parameter of a line.
 export enum Knows: u8 {
@@ -220,13 +228,20 @@ positional fn row_of(m: &Pir.Module, name: u32) -> u32 {
   return 0
 }
 
-positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, type: Pir.Type, step: u32) -> u32 {
+positional fn put_value(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  f: &Pir.Function,
+  type: Pir.Type,
+  step: u32,
+  region: u32,
+) -> u32 {
   let at = wrap(m.names.count - f.names.at)
   r.push(&m.names, 'v')
   let own: u32 = wrap(m.values.count - f.values.at)
   r.push_number(&m.names, own)
   let name = Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
-  r.push(&m.values, Pir.Value(type = type, name = name, step = step))
+  r.push(&m.values, Pir.Value(type = type, name = name, step = step, region = region))
   return own
 }
 
@@ -252,8 +267,9 @@ positional fn put_step(
 }
 
 // Puts a function behind those of [m] that takes what the `identity` of the function [of] does, but for its report, and
-// gives the [values] of that. Those are made of expressions and calls alone, wherever in it they stand, as [Swaps] asks
-// of a line. A parameter of which something is [given] is that. Returns its name, or 0.
+// gives the [values] of that. Those are made of expressions and calls, wherever in it they stand, and on the right side
+// of choices and loops with all that stands in them, as [Swaps] asks of a line. A parameter of which something is
+// [given] is that. Returns its name, or 0.
 positional fn put_side(
   r: &Supplies.Supply,
   m: &Pir.Module,
@@ -269,6 +285,7 @@ positional fn put_side(
   let types = r.copy(body.values)
   let operands = r.copy(body.operands)
   let numbers = r.copy(body.numbers)
+  let regions = r.copy(body.regions)
   let read: &[bool] = r.zeros(length(steps))
   let open = stack(Lists.List(u32))
   r.push_all(&open, values)
@@ -277,18 +294,71 @@ positional fn put_side(
     let was = read[at] else true
     if was { continue }
     read[at] = true else { continue }
-    for v in (steps[at] else Pir.Step()).operands.each(operands) { r.push(&open, v) }
+    let step = steps[at] else Pir.Step()
+    for v in step.operands.each(operands) { r.push(&open, v) }
+    // What a choice or a loop gives comes from the ends of its regions, which no operand names: all that stands in
+    // them goes with it.
+    for region in stack([step.region, step.other]) {
+      if region == 0 { continue }
+      let own = regions[region] else Pir.Region()
+      for inner in own.first..max(own.first, own.end) {
+        let had = read[inner] else true
+        if had { continue }
+        read[inner] = true else { continue }
+        for v in (steps[inner] else Pir.Step()).operands.each(operands) { r.push(&open, v) }
+      }
+    }
+  }
+  let count = sat(of.params.count - 1)
+  // Where each step and region stands in the new function. A region goes along if its step does. What stood in another
+  // one stands in the function's own.
+  let moved: &[u32] = r.zeros(length(steps))
+  var next: u32 = 0
+  for k in 0..count { if (given[k] else Given()).knows != .nothing { next = sat(next + 1) } }
+  for at in 0..length(steps) {
+    let is_read = read[at] else false
+    if not is_read { continue }
+    moved[at] = next else { break }
+    next = sat(next + 1)
+  }
+  let placed: &[u32] = r.zeros(length(regions))
+  var most: u32 = 1
+  for k in 1..length(regions) {
+    let is_read = read[regions[k].owner] else false
+    if not is_read { continue }
+    placed[k] = most else { break }
+    most = sat(most + 1)
   }
   let f = stack(Pir.Function)
   f = Pir.begin(of = &m)
   f.name = Merged.symbol_in(&r, &m, r.joined([Pir.text(of = &m, symbol = of.name), tag]))
   let now: &[u32] = r.zeros(length(types))
-  let count = sat(of.params.count - 1)
   for k in 0..count {
     r.push(&m.params, Pir.Param())
-    now[k] = put_value(&r, &m, &f, (types[k] else Pir.Value()).type, nowhere) else { return 0 }
+    now[k] = put_value(&r, &m, &f, (types[k] else Pir.Value()).type, nowhere, 0) else { return 0 }
   }
   f.params.count = count
+  r.push(&m.regions, Pir.Region(params = Spans.Span(at = 0, count = count), end = sat(next + 1), owner = nowhere))
+  for k in 1..length(regions) {
+    let before = regions[k]
+    let own = placed[k] else 0
+    if own == 0 { continue }
+    let params = Spans.Span(at = wrap(m.values.count - f.values.at), count = before.params.count)
+    for nth in 0..before.params.count {
+      let was: u32 = wrap(before.params.at + nth)
+      now[was] = put_value(&r, &m, &f, (types[was] else Pir.Value()).type, nowhere, own) else { return 0 }
+    }
+    r.push(
+      &m.regions,
+      Pir.Region(
+        params = params,
+        first = moved[before.first] else 0,
+        end = sat((moved[sat(before.end - 1)] else 0) + 1),
+        owner = moved[before.owner] else 0,
+        parent = placed[before.parent] else 0,
+      ),
+    )
+  }
   for k in 0..count {
     let one = given[k] else Given()
     if one.knows == .nothing { continue }
@@ -299,7 +369,7 @@ positional fn put_side(
     )
     let at: u32 = wrap(m.steps.count - f.steps.at)
     let was = now[k] else { return 0 }
-    let value = put_value(&r, &m, &f, type, at)
+    let value = put_value(&r, &m, &f, type, at, 0)
     put_step(
       &r,
       &m,
@@ -321,10 +391,13 @@ positional fn put_side(
     let gives = Spans.Span(at = wrap(m.values.count - f.values.at), count = step.results.count)
     for k in 0..step.results.count {
       let was: u32 = wrap(step.results.at + k)
-      now[was] = put_value(&r, &m, &f, (types[was] else Pir.Value()).type, own) else { return 0 }
+      let one = types[was] else Pir.Value()
+      now[was] = put_value(&r, &m, &f, one.type, own, placed[one.region] else 0) else { return 0 }
     }
     var row = step
     row.mark = 0
+    row.region = placed[step.region] else 0
+    row.other = placed[step.other] else 0
     if step.op == .constant or step.op == .prove {
       row.extra = put_numbers(&r, &m, &f, step.extra.of(numbers) else [])
     }
@@ -337,10 +410,6 @@ positional fn put_side(
   }
   f.gives.count = wrap(u32(length(values)))
   put_step(&r, &m, &f, Pir.Step(op = .leave), reads.used(), Spans.Span())
-  r.push(
-    &m.regions,
-    Pir.Region(params = Spans.Span(at = 0, count = count), end = wrap(m.steps.count - f.steps.at), owner = nowhere),
-  )
   Pir.finish(of = &m, function = &f)
   r.push(&m.functions, f)
   return if r.short then 0 else f.name
@@ -544,6 +613,12 @@ positional fn work(
   r.push(&roots, one)
   r.push(&roots, other)
   Merged.keep(&c, &m, roots.used(), false)
+  // The passes trust the code that they get, and with code that is wrong one can go on without an end.
+  let wrong = stack(Texts.Writer(to = stack([u8; 512])))
+  if not Verifier.verify(of = &m, told = &wrong, from = &r.from) {
+    to.is_wrong = wrong.written() != Verifier.no_memory
+    return
+  }
   Supplied.run(&c, &b.made, &m)
   let _ = Worked.run(&c, &b.made, &m, Worked.patience)
   let says: &[Inliner.Says] = r.zeros(m.functions.count)

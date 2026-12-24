@@ -94,7 +94,7 @@ property(x: u8) {
 // The right side can have a choice, here with a division that one way alone can make, or a loop with a limit, as the
 // division of 256 bits is.
 fn share(x: u32, y: u32, on: bool) -> u32 {
-  if not on or x < y { return 0 }
+  if not on { return 0 }
   return x / max(y, 1)
 }
 identity(x: u32, y: u32 in 1.., on: bool) { share(x = x & 7, y = y, on = on) => if on then (x & 7) / y else 0 }
