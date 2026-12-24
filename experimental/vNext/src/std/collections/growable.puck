@@ -55,7 +55,8 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
   let have = length(own.memory)
   if least <= have { return true }
   // Twice the capacity, so that pushes copy in all no more than twice what they bring.
-  let wanted = max(least, have * 2, first_capacity)
+  let stays = from.stays_from != 0 and have >= from.stays_from
+  let wanted = max(least, if stays then have + have / 8 else have * 2, first_capacity)
   let more = room([T; wanted], &from, own.memory) else {
     // Near the end of an arena, what is needed may still fit.
     if least == wanted { return false }

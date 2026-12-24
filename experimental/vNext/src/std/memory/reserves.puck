@@ -57,6 +57,7 @@ export fn open(of: &Reserve, by: &Pages.System) -> bool {
     of = address(of),
     secret = by.secret,
     keeps = true,
+    stays_from = large,
   )
   of.by = address(by)
   return true
