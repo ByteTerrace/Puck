@@ -20,6 +20,10 @@ import Supplies
 /// [to] and [room] are to work in. [lines] and [numbers], which has the inputs, lie in [keeps].
 ///
 /// An input counts only where the code itself fails for it. Whoever gets one runs that.
+///
+/// [log] gets the proofs. Given as [kept] when the same function is asked about again they spare the search, and only
+/// their check runs. They need not be right, so whoever keeps them can find them by any key that is the same as long as
+/// the code of the function, of all that it calls and [limits] are. What is not proved with them is asked without them.
 export positional fn ask(
   c: &Edited.Code,
   to: &Edited.Written,
@@ -29,9 +33,11 @@ export positional fn ask(
   row: u32,
   terms: &[Rules.Term],
   limits: [BitProofs.Limit],
+  kept: [u32],
   keeps: &Supplies.Supply,
   lines: &Lists.List(BitProofs.Line),
   numbers: &Lists.List(u256),
+  log: &Lists.List(u32),
 ) {
   let first = lines.count
   let same = stack(Lists.List(SameCode.Answer))
@@ -40,7 +46,13 @@ export positional fn ask(
     for _ in same.used() { keeps.push(&lines, BitProofs.Line(outcome = .proved)) }
     return
   }
-  BitProofs.judge(&room, &m, rows, row, limits, &keeps, &lines, &numbers)
+  BitProofs.judge(&room, &m, rows, row, limits, kept, &keeps, &lines, &numbers, &log)
+  let is_whole = all(for nth in first..lines.count { (lines.get(nth) else BitProofs.Line()).outcome == .proved })
+  if length(kept) != 0 and not is_whole {
+    lines.truncate(first)
+    log.clear()
+    BitProofs.judge(&room, &m, rows, row, limits, [], &keeps, &lines, &numbers, &log)
+  }
   for k in 0..same.count {
     let one = &lines.used()[first + k] else { break }
     if (same.get(k) else .open) == .proved { one = BitProofs.Line(outcome = .proved) }

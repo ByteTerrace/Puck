@@ -111,7 +111,24 @@ positional fn settle(
     let work = stack(Supplies.Supply)
     desk.reset(0)
     work.open(&desk.source)
-    Proofs.ask(&code, &made, &work, &m, rows, row - 1, terms, limits.used(), &room, &asked.lines, &asked.numbers)
+    // A store that lasts from one check to the next would give the proofs of the last one here, and take these.
+    let kept: [u32] = []
+    let log = stack(Lists.List(u32))
+    Proofs.ask(
+      &code,
+      &made,
+      &work,
+      &m,
+      rows,
+      row - 1,
+      terms,
+      limits.used(),
+      kept,
+      &room,
+      &asked.lines,
+      &asked.numbers,
+      &log,
+    )
     if work.short or room.short or code.room.short {
       room.mark_short()
       return
