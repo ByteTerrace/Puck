@@ -137,7 +137,7 @@ export struct Operation {
   defines: u32 = 0
   uses: u32 = 0
   number: i32 = 0      /// The label, the buffer, the lane, or what else its code says.
-  bits: i32 = 0        /// The usual bits of a quotient, or 0 if nothing says so.
+  bits: i32 = 0        /// The usual bits of a quotient, or the set ones of a mask, or 0 if nothing says so.
   call: u32 = 0        /// The number of the call that a [Code.call], the start or a return is like.
   at: u32 = 0          /// Where in the source its statement begins, or 0.
   /// How often a comparison holds, or a jump goes, in [always] runs, or [unknown]. Only the estimate of time asks.

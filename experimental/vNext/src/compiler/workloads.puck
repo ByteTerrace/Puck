@@ -197,15 +197,14 @@ export positional fn put_noted(r: &Supplies.Supply, from: &Pir.Module, seen: [In
   note(&to, seen)
 }
 
-/// Says in the steps of [m] what they did. A loop that never ran takes no turns, so that it is not taken to its limit.
+/// Says in the steps of [m] what they did: all that [Interpreter.Run.seen] counts. A loop that never ran takes no
+/// turns, so that it is not taken to its limit, and a buffer that nothing cleared none either.
 export positional fn note(m: &Pir.Module, seen: [Interpreter.Seen]) {
   for k in 0..m.steps.count {
     let step = &m.steps.used()[k] else { break }
     let did = seen[k] else { break }
-    let divides = step.op == .divide or step.op == .remainder
-    if step.op != .loop and (not (step.op == .branch or divides) or did.whole == 0) { continue }
     if did.whole == 0 {
-      step.mean = 1
+      if step.op == .loop or (step.op == .stack and step.operands.count != 0) { step.mean = 1 }
       continue
     }
     let bits = (u128(did.part) << 16) / did.whole

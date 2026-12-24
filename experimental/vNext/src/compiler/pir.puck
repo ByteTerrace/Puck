@@ -283,7 +283,8 @@ export struct Step {
   mark: u32 = 0
   number: i64 = 0  /// The number that its [op] speaks of.
   /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], how often the
-  /// operand of a [Op.branch] held, from 0 to 1, or the bits of a quotient. Only the estimate of time asks.
+  /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or
+  /// the 16 bytes of a [Op.stack] that were cleared. Only the estimate of time asks.
   mean: fixed64 = 0
 }
 

@@ -15,7 +15,7 @@
 /// afterwards, each only if it gives room for it:
 ///
 ///     Run.calls    how often each function was called
-///     Run.seen     what each branch, loop, quotient, truth value and cleared buffer did, a [Seen] for each step
+///     Run.seen     what each branch, loop, quotient, mask, truth value and cleared buffer did, a [Seen] for each step
 ///     Run.claims   the least and the greatest number that each `prove` met
 ///
 /// Where the run needs an answer it stops with the question, and [answer] lets it go on.
@@ -59,7 +59,8 @@ export enum Stop: u8 {
 }
 
 /// What a step did, over all times that it ran: how often a condition held, how many turns a loop took, the bits of the
-/// quotients or the 16 bytes that were cleared, and of how many times. Each counts [Run.weight] times.
+/// quotients, the set bits of the masks or the 16 bytes that were cleared, and of how many times. Each counts
+/// [Run.weight] times.
 export struct Seen { part: u64 = 0 whole: u64 = 0 }
 
 /// The least and the greatest of the numbers that a `prove` met, and how many they were.
@@ -281,7 +282,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
       row.sources.count = own.lanes
     }
     // What the caller asked for is counted on the long way.
-    let is_told = own.kind == .bool or op == .divide or op == .remainder
+    let is_told = own.kind == .bool or op.within(.divide, .remainder) or op.within(.deposit, .gather)
     if (length(r.seen) != 0 and is_told and u8(op) < u8(Pir.Op.vector)) or (length(r.claims) != 0 and op == .prove) {
       row.op = .nothing
       row.wide = .nothing
@@ -990,19 +991,23 @@ positional fn works(r: &Run) -> Stop {
   return .none
 }
 
-// Counts what a quotient or a truth value was. A comparison of numbers with a floating point is not counted.
+// Counts what a quotient, a mask or a truth value was. A comparison of numbers with a floating point is not counted.
 positional fn watch(r: &Run, step: Pir.Step, type: Pir.Type, a: &Evaluator.Known, b: &Evaluator.Known, out: [u128]) {
   let kind = a.type.kind
   let at = r.now.at
   let op = u8(step.op)
-  if (step.op == .divide or step.op == .remainder) and type.kind.is_integer() {
+  if step.op.within(.divide, .remainder) and not type.kind.is_float() {
+    // The dividend of a quotient with a point has the steps of a 1 too, as in the code.
+    let up = if type.kind.is_fixed() then type.kind.fraction() else 0
     for k in 0..type.lanes {
       let x: i256 in Evaluator.least..=Evaluator.most = Evaluator.number(kind, a.bits_at(k)) else { continue }
       let y = Evaluator.number(b.type.kind, b.bits_at(k))
       if y == 0 { continue }
-      let quotient: u128 = abs(x / y) else { continue }
+      let quotient: u128 = abs(x * (1i256 << up) / y) else { continue }
       r.saw(at, 128 - lzcnt(quotient))
     }
+  } else if step.op.within(.deposit, .gather) {
+    r.saw(at, popcount(b.bits_at(0)))
   } else if type == Pir.single(kind = .bool)
       and (op <= u8(Pir.Op.rotate_right)
           or (op >= u8(Pir.Op.equal) and op <= u8(Pir.Op.at_least) and not kind.is_float())) {
