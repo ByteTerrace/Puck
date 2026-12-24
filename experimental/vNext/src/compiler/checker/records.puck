@@ -323,16 +323,6 @@ positional fn nested_bitwise(c: &Checking.Checking, type: u32) -> bool depth Che
   return bytes == row.bytes
 }
 
-/// Whether [a] and [b], of one type, are the same.
-export positional fn equal(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
-  let one = held(&c, a)
-  let two = held(&c, b)
-  var same = nested_equal(&c, one, two, node) else Checking.Found()
-  // Nothing is known of an answer that took work which only its own code may do.
-  same.fresh = same.fresh and is_eager(&c, one) and is_eager(&c, two)
-  return same
-}
-
 /// Whether each number that [found] is may be worked out where [Draft.hoist] puts it.
 export positional fn is_early(c: &Checking.Checking, found: Checking.Found) -> bool {
   return not c.explaining and not any(for nth in 0..count(found) { leaf(&c, found, nth).ease == .asked })
@@ -341,33 +331,6 @@ export positional fn is_early(c: &Checking.Checking, found: Checking.Found) -> b
 /// Whether each number that [found] is may be worked out where nobody asked for it.
 export positional fn is_eager(c: &Checking.Checking, found: Checking.Found) -> bool {
   return not any(for nth in 0..count(found) { leaf(&c, found, nth).ease != .always })
-}
-
-positional fn nested_equal(
-  c: &Checking.Checking,
-  a: Checking.Found,
-  b: Checking.Found,
-  node: u32,
-) -> Checking.Found depth Checking.most_nested bound Views.most {
-  if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
-  if is_view(&c, a.type) { c.stop(.comparing_what_views_show, node) }
-  if Lanes.is_one(&c, a) { return Lanes.equal(&c, Checking.Found(), a, b, node) }
-  if c.row(a.type).is.form != .record { return compared(&c, .equal, a, b) }
-  var all = Checking.Found()
-  var at: u32 = 0
-  for one in c.members(a.type) {
-    let own = Member(type = said(&c, one.type), leaves = Spans.Span(at = at, count = leaves(&c, one.type).count))
-    let x = part(&c, a, own)
-    let y = part(&c, b, own)
-    wrap(at += own.leaves.count)
-    if Lanes.is_one(&c, x) {
-      all = Lanes.equal(&c, all, x, y, node)
-      continue
-    }
-    let same = nested_equal(&c, x, y, node) else Checking.Found()
-    all = if all.gives == .nothing then same else Numbers.joined(&c, .bits_and, all, same)
-  }
-  return all
 }
 
 /// Whether [a] and [b] are the same, or not, by [op]: two enums, of whose numbers nothing is learned by that.

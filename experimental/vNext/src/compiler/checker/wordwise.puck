@@ -105,6 +105,13 @@ positional fn ones(count: u64) -> u64 { return if count >= 64 then greatest(u64)
 /// The product of [a] and [b] in a type of twice the width.
 export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
   if not c.goes_on() { return a }
+  if (a.kind == .u128 or a.kind == .i128) and b.kind == a.kind {
+    // PIR doubles only words of 64 bits. The ordinary product in four words holds all of this one.
+    let kind = if a.kind == .u128 then Kinds.Kind.u256 else Kinds.Kind.i256
+    let range = Bounds.made(.multiply, c.range(a), kind, c.range(b), kind)
+    c.outside("arithmetic past 128 bits in the function body")
+    return Operators.work(&c, free(.multiply, range), Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
+  }
   if (a.kind != .u64 and a.kind != .i64) or b.kind != a.kind {
     if a.kind.is_integer() and a.kind.bytes() < 8 {
       TellTypes.stop(&c, node, .T001, "`mul_wide` needs two 64-bit or two 128-bit integers\nplaceholder: 0")

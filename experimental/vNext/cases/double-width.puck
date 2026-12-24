@@ -1,0 +1,14 @@
+module DoubleWidth
+
+fn both(a: u128, b: u128) -> u256 { return mul_wide(a, b) }
+fn signed(a: i128, b: i128) -> i256 { return mul_wide(a, b) }
+
+example {
+  let p = both(a = greatest(u128), b = greatest(u128))
+  p >> 128 == greatest(u128) - 1
+  wrap(u128(p)) == 1
+  signed(a = least(i128), b = least(i128)) == 1i256 << 254
+  signed(a = least(i128), b = -1) == 1i256 << 127
+  signed(a = least(i128), b = 3) == -3i256 << 127
+  mul_wide(7u128, 11u128) == 77
+}

@@ -1,0 +1,21 @@
+module ViewsInMembers
+
+struct Tag { text: [u8] }
+struct Item { tag: Tag count: u64 }
+
+fn same(a: Item, b: Item) -> bool { return a == b }
+
+fn item(word: [u8]) -> Item { return Item(tag = Tag(text = word), count = 1) }
+
+example {
+  let text = stack([u8; 2])
+  text[0] = 97
+  text[1] = 98
+  let a = item(word = text)
+  same(a = a, b = item(word = "ab"))
+  not same(a = a, b = item(word = "a"))
+  not same(a = a, b = item(word = "ac"))
+  not same(a = a, b = Item(tag = a.tag, count = 2))
+  text[1] = 99
+  a != item(word = "ab")
+}
