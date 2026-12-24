@@ -115,6 +115,8 @@ example {
   for i in 0..40u32 { push(to = &list, item = i, from = &arena.source) }
   let last = list.get(39) else { return }
   last == 39
+  // From 8 to 16, 32 and 64, so that 40 pushes copied 56 elements.
+  length(list.memory) == 64
   // The buffer holds 64 elements and no more. A push that finds no memory leaves the list as it was.
   for i in 40..64u32 { push(to = &list, item = i, from = &arena.source) }
   not push(to = &list, item = 64, from = &arena.source)
@@ -471,6 +473,25 @@ example {
   length(index.slots) == 64
 }
 
+// Each text is found again by the number that it got, also the one that had the index take more memory.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let index = stack(Indexes.Index)
+  let texts = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  for i in 0..80u32 {
+    let at = i % 40
+    find_or_insert_text(
+      into = &index,
+      text = texts[at..at + 3],
+      number = i,
+      same = (n) { n == at },
+      from = &arena.source,
+    ) == at
+  }
+  index.count == 40 and length(index.slots) == 64
+}
+
 /// Gives [key] the value [value] as [Maps.put] does. A map that is full takes more memory from [from]. Returns `false`,
 /// and changes nothing that the map holds, if there is none.
 export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> bool where K in zeroed, V in zeroed {
@@ -643,6 +664,9 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
       seen[key] = fits
     }
     index.count == count(for one in seen where one)
+    // Whoever chooses the keys does not know by which seed they are hashed.
+    length(index.slots) == 0 or index.seed == seed
+    length(grown.index.slots) == 0 or grown.index.seed == seed
     fits or bytes < 131072
     grown.count() == whole.count()
     (grown.get(key) else steps) == (whole.get(key) else steps)
