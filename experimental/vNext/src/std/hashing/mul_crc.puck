@@ -1,15 +1,14 @@
 /// Multiply and CRC-32C for table lookups. [Indexes] and [Maps] call it for you.
 ///
-/// Use `hash(key)` or `hash(key, seed)` for a value and [hash] for a view of bytes. Take the highest bits for
-/// the slot and at most the high 32 bits for a tag. Compare the keys themselves. The low half is for the next step.
-/// The result may change with the next version of std.
+/// Use `hash(key)` or `hash(key, seed)` for a value and [hash] for a view of bytes. Take the highest bits for the slot
+/// and at most the high 32 bits for a tag. Compare the keys themselves. The low half is for the next step. The result
+/// may change with the next version of std.
 ///
-/// Equal keys under the same seed give the same number on every machine in one build.
-/// Any `u64` can be the seed. Keep it for the life of the table. Even with a secret seed, limit how many keys a
-/// stranger can send.
+/// Equal keys under the same seed give the same number on every machine in one build. Any `u64` can be the seed. Keep
+/// it for the life of the table. Even with a secret seed, limit how many keys a stranger can send.
 ///
-/// For files and states, take [Xxh128]. Where someone could gain by a collision,
-/// take [Sha256]. For a P-384 signature, take [Sha384].
+/// For files and states, take [Xxh128]. Where someone could gain by a collision, take [Sha256]. For a P-384 signature,
+/// take [Sha384].
 module MulCrc
 import Multipliers
 import Trials
@@ -59,8 +58,8 @@ fn prefix(data: [u8], seed: u64) -> u64 {
   return a
 }
 
-/// Returns the table hash of [data] under [seed]. Reads only within the view and uses constant space.
-/// Up to eight bytes take one word, up to sixteen take two. Longer inputs take time proportional to their length.
+/// Returns the table hash of [data] under [seed]. Reads only within the view and uses constant space. Up to eight bytes
+/// take one word, up to sixteen take two. Longer inputs take time proportional to their length.
 export fn hash(data: [u8], seed: u64) -> u64 {
   let n = length(data)
   var h = seed ^ wrap(n * Multipliers.golden)

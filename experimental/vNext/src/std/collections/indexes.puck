@@ -13,8 +13,8 @@
 /// An index reads the high 32 bits of a hash and no others. The built-in `hash` and [MulCrc.hash] mix every bit of a
 /// key into them. A small number that is given as its own hash has zeros there, and then all keys share one slot.
 ///
-/// Limit how many keys a stranger can send. Even with a secret [Index.seed], a search can pass every key.
-/// An index that grows from a source of memory takes [Memory.Source.secret] on first allocation if its seed is zero
+/// Limit how many keys a stranger can send. Even with a secret [Index.seed], a search can pass every key. An index that
+/// grows from a source of memory takes [Memory.Source.secret] on first allocation if its seed is zero
 /// ([Growable.reserve_numbers]). Several indexes can share that seed.
 ///
 /// Each slot is one `u64`: the high half of the hash, beside the number plus one, or zero where no number is. A key
@@ -24,9 +24,9 @@
 /// keys. [remove] moves later numbers back into the gap and leaves no mark behind (Knuth, The Art of Computer
 /// Programming 3, algorithm 6.4R).
 ///
-/// The slots are a power of two, all of them zero at first. An index is full at three quarters of them, where with independent
-/// uniform hashes a miss reads about 8.5 slots on average and a hit 2.5. Its owner then gives it more
-/// slots with [move_into], or calls the functions of the module Growable, which do that.
+/// The slots are a power of two, all of them zero at first. An index is full at three quarters of them, where with
+/// independent uniform hashes a miss reads about 8.5 slots on average and a hit 2.5. Its owner then gives it more slots
+/// with [move_into], or calls the functions of the module Growable, which do that.
 module Indexes
 import MulCrc
 

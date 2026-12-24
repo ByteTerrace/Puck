@@ -1,5 +1,5 @@
-/// Packs the lanes of a value into words of 64 bits. Starting with the seed, `hash` calls [MulCrc.fold_word] for
-/// each word, without an import.
+/// Packs the lanes of a value into words of 64 bits. Starting with the seed, `hash` calls [MulCrc.fold_word] for each
+/// word, without an import.
 ///
 ///     hash(a, seed)     // %h = call MulCrc.fold_word(%a, %seed)
 ///

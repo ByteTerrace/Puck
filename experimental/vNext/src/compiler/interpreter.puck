@@ -446,11 +446,11 @@ property(seed: u64) {
     let lanes = stack([
       drawn(from, Trials.splitmix64(seed = draw, index = 0)),
       drawn(kind, Trials.splitmix64(seed = draw, index = 1)),
-      drawn(kind, Trials.splitmix64(seed = draw, index = 2)),
+      drawn(kind, Trials.splitmix64(seed = draw, index = 2))
     ])
     let numbers = stack([
       drawn(from, Trials.splitmix64(seed = draw, index = 3)),
-      drawn(from, Trials.splitmix64(seed = draw, index = 4)),
+      drawn(from, Trials.splitmix64(seed = draw, index = 4))
     ])
     let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
     let b = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[1..2]))

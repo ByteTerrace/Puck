@@ -1,6 +1,6 @@
-/// Whether two functions have the same code up to names. [read] numbers the symbols of each function in the order
-/// it meets them. [same_body] compares the code with these numbers in place of names. The caller compares what
-/// the symbols name, allowing for a rename or a move.
+/// Whether two functions have the same code up to names. [read] numbers the symbols of each function in the order it
+/// meets them. [same_body] compares the code with these numbers in place of names. The caller compares what the symbols
+/// name, allowing for a rename or a move.
 ///
 /// Where a step comes from, what a `workload` measured and the text of a stop do not count here.
 module Meanings
@@ -98,7 +98,8 @@ positional fn same_shape(m: &Pir.Module, x: u32, n: &Pir.Module, y: u32) -> bool
 }
 
 positional fn same_binding(m: &Pir.Module, a: Pir.Binding, n: &Pir.Module, b: Pir.Binding) -> bool {
-  return a.number == b.number and a.numbered == b.numbered
+  return a.number == b.number
+      and a.numbered == b.numbered
       and Pir.text(of = &m, symbol = a.name) == Pir.text(of = &n, symbol = b.name)
 }
 
@@ -126,20 +127,39 @@ export positional fn same_body(m: &Pir.Module, a: &Known, i: u32, n: &Pir.Module
   if length(left) == 0 or left != right { return false }
   let f = m.functions.get(i) else { return false }
   let g = n.functions.get(j) else { return false }
-  if f.effect != g.effect or f.stage != g.stage or f.inbound != g.inbound or f.counted != g.counted
-      or f.depth != g.depth or f.calls != g.calls or f.local != g.local { return false }
+  if f.effect != g.effect
+      or f.stage != g.stage
+      or f.inbound != g.inbound
+      or f.counted != g.counted
+      or f.depth != g.depth
+      or f.calls != g.calls
+      or f.local != g.local {
+    return false
+  }
   let x = stack(Pir.Body)
   let y = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &x) or not Pir.show(of = &n, function = g, to = &y) { return false }
-  if x.regions != y.regions or x.operands != y.operands or x.numbers != y.numbers
-      or length(x.params) != length(y.params) or f.gives.count != g.gives.count or f.takes.count != g.takes.count
-      or length(x.values) != length(y.values) or length(x.steps) != length(y.steps)
-      or length(x.distances) != length(y.distances) or length(x.fillers) != length(y.fillers) { return false }
+  if x.regions != y.regions
+      or x.operands != y.operands
+      or x.numbers != y.numbers
+      or length(x.params) != length(y.params)
+      or f.gives.count != g.gives.count
+      or f.takes.count != g.takes.count
+      or length(x.values) != length(y.values)
+      or length(x.steps) != length(y.steps)
+      or length(x.distances) != length(y.distances)
+      or length(x.fillers) != length(y.fillers) {
+    return false
+  }
   for k in 0..length(x.params) {
     let p = x.params[k] else { return false }
     let q = y.params[k] else { return false }
-    if p.holds != q.holds or p.times != q.times or not same_binding(&m, p.binding, &n, q.binding)
-        or not (same_shape(&m, p.behind, &n, q.behind) else false) { return false }
+    if p.holds != q.holds
+        or p.times != q.times
+        or not same_binding(&m, p.binding, &n, q.binding)
+        or not (same_shape(&m, p.behind, &n, q.behind) else false) {
+      return false
+    }
   }
   let gives = g.gives.each(n.outcomes.used())
   for k in 0..length(gives) {
@@ -150,8 +170,11 @@ export positional fn same_body(m: &Pir.Module, a: &Known, i: u32, n: &Pir.Module
   for k in 0..length(opens) {
     let p = f.takes.each(m.openings.used())[k] else { return false }
     let q = opens[k]
-    if p.is_type != q.is_type or p.takes.each(m.types.used()) != q.takes.each(n.types.used())
-        or p.gives.each(m.types.used()) != q.gives.each(n.types.used()) { return false }
+    if p.is_type != q.is_type
+        or p.takes.each(m.types.used()) != q.takes.each(n.types.used())
+        or p.gives.each(m.types.used()) != q.gives.each(n.types.used()) {
+      return false
+    }
   }
   for k in 0..length(x.values) {
     let q = y.values[k] else { return false }
@@ -246,9 +269,9 @@ example {
   m.data = Lists.List(memory = data, count = 32)
   let type = Pir.single(kind = .u64)
   m.tables = Lists.List(memory = stack([
-    Pir.Table(name = 1, type = type, count = 2),
-    Pir.Table(name = 2, type = type, count = 2, at = 16),
-  ]), count = 2)
+      Pir.Table(name = 1, type = type, count = 2),
+      Pir.Table(name = 2, type = type, count = 2, at = 16)
+    ]), count = 2)
   same_thing(&m, 1, &m, 2) == true
   data[24] = 1
   same_thing(&m, 1, &m, 2) == false
@@ -262,16 +285,16 @@ example {
   room.open(&arena.source)
   let m = stack(Pir.Module)
   let text = """
-    module m
-    fn @f(%a: i32) -> (i32) effect pure {
-      %b = call @f(%a) -> (i32)
-      return %b
-    }
-    fn @g(%x: i32) -> (i32) effect pure {
-      %y = call @g(%x) -> (i32)
-      return %y
-    }
-    """
+  module m
+  fn @f(%a: i32) -> (i32) effect pure {
+    %b = call @f(%a) -> (i32)
+    return %b
+  }
+  fn @g(%x: i32) -> (i32) effect pure {
+    %y = call @g(%x) -> (i32)
+    return %y
+  }
+  """
   let w = stack(Texts.Writer(to = stack([u8; 256])))
   PirText.read(source = text, to = &m, told = &w, from = &arena.source)
   let a = stack(Known)

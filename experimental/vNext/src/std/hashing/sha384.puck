@@ -1,8 +1,8 @@
 /// SHA-384 of FIPS 180-4. Time can depend on the input. Keep passwords and other secrets out of it.
 ///
-/// Use [hash] for one view, or [update] and [finish] for pieces. A new [Hasher] is ready for [update].
-/// For a table lookup, take [MulCrc]. For files and states, take [Xxh128]. Where someone could gain by a collision,
-/// take [Sha256]. For a P-384 signature, take [Sha384].
+/// Use [hash] for one view, or [update] and [finish] for pieces. A new [Hasher] is ready for [update]. For a table
+/// lookup, take [MulCrc]. For files and states, take [Xxh128]. Where someone could gain by a collision, take [Sha256].
+/// For a P-384 signature, take [Sha384].
 module Sha384
 import Primes
 import Views
