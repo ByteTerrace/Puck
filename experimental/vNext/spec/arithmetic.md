@@ -87,6 +87,8 @@ The excluded minimum of either 16-fraction-bit type gives `FIX01` or `LAY10`.
 | `eq lt le gt ge ne` | scalar comparison of raw values, a `bool` |
 
 On x86, `div` and `idiv` trap if the quotient exceeds the destination range.
+A `fixed64` quotient needs no test for that where the ranges put the dividend
+within ±(2^31 − 1 step) and the divisor above zero. State them where they are true.
 Apply operations and conversions lane by lane. See [vector comparisons](lang.md#built-ins).
 
 ### Conversions
