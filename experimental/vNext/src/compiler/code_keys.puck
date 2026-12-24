@@ -8,21 +8,31 @@
 /// comes from outside, and the names of the roots. A function, a table, a cell and a shape stand for their places, and
 /// any other name for its text. So two versions of a function that are linked as one also count as such here.
 ///
-/// It leaves out what no pass may ask: the names of functions that are no roots, of tables, of cells and of values, and
-/// where in a source a step comes from. Whoever adds a member to a row of [Pir] that a pass reads adds it here. With
-/// `PUCK_KEPT=prove` puckc makes again what it finds by such a key, and so finds a member that is missing.
+/// It leaves out what no pass may ask: the names of functions that are no roots, of what they leave open, of tables, of
+/// cells and of values, and where in a source a step comes from. [unname] takes the names of values away before the
+/// first pass, but for what they say of the structs that parameters come from, which stands in the text.
+///
+/// Whoever adds a member to a row of [Pir] adds it here. The example at the end changes each byte of each row and fails
+/// for one that the text does not show, until it is here or among those that the example says are left out.
 raw module CodeKeys
+import Arenas
+import Blocks
 import Lists
 import Merged
 import Pir
+import PirText
 import Spans
 import Supplies
+import Texts
+
+// What a symbol stands for, beside its place among those that are the same.
+enum Named: u32 { text = 0 function = 1 table = 2 cell = 3 opening = 4 }
 
 struct Reader {
-  // What each symbol stands for, or 0 for one that nothing has named yet: four times its number in [met], or four
-  // times the place of a function, a table or a cell and 1, 2 or 3.
+  // What each symbol stands for, as [number] has it, or 0 for one that nothing has named yet.
   symbols: &[u32]
-  met: Lists.List(u32)
+  met: Lists.List(u32)  // Those that stand for their texts.
+  opened: u32           // How many functions and types the functions up to here leave open.
   shapes: &[u32]       // The number of each shape in the order in which they are named, or 0.
   shaped: u32
 }
@@ -48,18 +58,21 @@ positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Mod
   for type in span.each(m.types.used()) { put(&room, &to, stack([word_of(type)])) }
 }
 
+// The number of what stands at [place], counted from 1, among those of the sort [as].
+positional fn number(place: u32, as: Named) -> u32 { return wrap(place * 8 + u32(as)) }
+
 positional fn named(r: &Reader, room: &Supplies.Supply, symbol: u32) -> u32 {
   if symbol == 0 { return 0 }
   let there = r.symbols[symbol] else 0
   if there != 0 { return there }
   room.push(&r.met, symbol)
-  let made: u32 = wrap(r.met.count * 4)
+  let made = number(r.met.count, .text)
   r.symbols[symbol] = made else { return made }
   return made
 }
 
 // The number of [shape]. The row of one that is new goes behind [to] first, and before it those of its parts.
-positional fn shape(
+positional fn nested_shape(
   r: &Reader,
   room: &Supplies.Supply,
   to: &Lists.List(u8),
@@ -69,15 +82,27 @@ positional fn shape(
   if number == 0 { return 0 }
   let there = r.shapes[number] else 0
   if there != 0 { return there }
-  let one = m.shapes.get(number) else { return 0 }
-  let each = shape(&r, &room, &to, &m, one.each) else 0
+  let one = m.shapes.get(number) else { return broken(&room) }
+  let each = nested_shape(&r, &room, &to, &m, one.each) else broken(&room)
   let parts = stack(Lists.List(u32))
-  for part in one.parts.each(m.parts.used()) { room.push(&parts, shape(&r, &room, &to, &m, part) else 0) }
-  put(&room, &to, stack([word_of(one.type), each, one.count, one.align, parts.count]))
+  for part in one.parts.each(m.parts.used()) {
+    room.push(&parts, nested_shape(&r, &room, &to, &m, part) else broken(&room))
+  }
+  put(&room, &to, stack([word_of(one.type), each, one.count, one.align, one.parts.count]))
   put(&room, &to, parts.used())
   r.shaped = wrap(r.shaped + 1)
   r.shapes[number] = r.shaped else { return 0 }
   return r.shaped
+}
+
+// The same. A shape that is not there, or too deep, leaves the module without a text.
+positional fn shape(r: &Reader, room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module, number: u32) -> u32 {
+  return nested_shape(&r, &room, &to, &m, number) else broken(&room)
+}
+
+positional fn broken(room: &Supplies.Supply) -> u32 {
+  room.mark_short()
+  return 0
 }
 
 /// Puts the text of [m] behind [to]. Only what [roots] reach may be in it ([Merged.keep]). The memory is from [room].
@@ -92,18 +117,18 @@ export positional fn write(m: &Pir.Module, roots: [u32], room: &Supplies.Supply,
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
     let name = f.name
-    r.symbols[name] = wrap(k * 4 + 5) else { break }
+    r.symbols[name] = number(k + 1, .function) else { break }
     let stem = Merged.symbol_in(&room, &stems, stem_of(Pir.text(of = &m, symbol = name)))
     while firsts.count <= stem and not room.short bound Pir.nowhere { room.push(&firsts, 0) }
     if (firsts.get(stem) else 1) == 0 { let _ = firsts.set(index = stem, item = k + 1) }
   }
   for k in 0..m.tables.count {
     let one = m.tables.used()[k] else { break }
-    r.symbols[one.name] = wrap(k * 4 + 6) else { break }
+    r.symbols[one.name] = number(k + 1, .table) else { break }
   }
   for k in 0..m.cells.count {
     let name = m.cells.used()[k] else { break }
-    r.symbols[name] = wrap(k * 4 + 7) else { break }
+    r.symbols[name] = number(k + 1, .cell) else { break }
   }
   put(&room, &to, stack([m.functions.count, m.tables.count, m.cells.count, m.externals.count, m.pushes.count]))
   put(&room, &to, stack([wrap(u32(length(roots)))]))
@@ -166,6 +191,10 @@ positional fn put_function(
   f: Pir.Function,
   body: &Pir.Body,
 ) {
+  for one in f.takes.each(m.openings.used()) {
+    wrap(r.opened += 1)
+    r.symbols[one.name] = number(r.opened, .opening) else { break }
+  }
   put(
     &room,
     &to,
@@ -193,12 +222,14 @@ positional fn put_function(
       f.fillers.count
     ]),
   )
-  for one in body.params {
-    let behind = shape(&r, &room, &to, &m, one.behind) else 0
+  for k in 0..f.params.count {
+    let one = body.params[k] else { break }
+    let behind = shape(&r, &room, &to, &m, one.behind)
     put(
       &room,
       &to,
       stack([
+        bit(Blocks.joins(&body, k)),
         named(&r, &room, one.binding.name),
         one.binding.number,
         bit(one.binding.numbered),
@@ -224,15 +255,15 @@ positional fn put_function(
   put(&room, &to, body.operands)
   room.push_all(&to, view_from_pointer([u8], address(body.numbers), 16 * length(body.numbers)))
   for one in body.distances {
-    let of = shape(&r, &room, &to, &m, one.shape) else 0
+    let of = shape(&r, &room, &to, &m, one.shape)
     put(&room, &to, stack([of, one.nth, bit(one.part)]))
   }
   for one in body.fillers {
-    let of = shape(&r, &room, &to, &m, one.shape) else 0
+    let of = shape(&r, &room, &to, &m, one.shape)
     put(&room, &to, stack([named(&r, &room, one.symbol), of]))
   }
   for one in body.steps {
-    let of = shape(&r, &room, &to, &m, one.shape) else 0
+    let of = shape(&r, &room, &to, &m, one.shape)
     let number: u64 = wrap(one.number)
     let mean: u64 = wrap(raw(one.mean))
     put(
@@ -263,4 +294,237 @@ positional fn put_function(
       ]),
     )
   }
+}
+
+/// Takes the names of the values of [m] away, so that no pass can ask for one. The parameters of a function keep some
+/// that say as much as [Blocks.joins] asks, and are apart from each other. [room] is that of the names.
+export positional fn unname(m: &Pir.Module, room: &Supplies.Supply) {
+  let body = stack(Pir.Body)
+  let structs = stack(Lists.List(u32))
+  for row in 0..m.functions.count {
+    let f = m.functions.used()[row] else { break }
+    if not Pir.show(of = &m, function = f, to = &body) { return }
+    // The first parameter of the struct of each, counted from 1, or 0 for one that is no member.
+    structs.count = 0
+    for k in 0..f.params.count {
+      let is_first = not Blocks.joins(&body, k) and Blocks.joins(&body, k + 1)
+      let before = structs.get(wrap(k - 1)) else 0
+      room.push(&structs, if is_first then k + 1 else if Blocks.joins(&body, k) then before else 0)
+    }
+    let at = m.names.count
+    for k in 0..f.values.count {
+      let from = m.names.count
+      if k < f.params.count {
+        let of = structs.get(k) else 0
+        room.push(&m.names, 'p')
+        if of != 0 {
+          room.push_number(&m.names, of)
+          room.push(&m.names, '\'')
+        }
+        room.push_number(&m.names, k)
+      }
+      let name = Spans.Span(at = sat(from - at), count = sat(m.names.count - from))
+      if let value = &m.values.used()[wrap(f.values.at + k)] { value.name = name }
+    }
+    if let made = &m.functions.used()[row] { made.names = Spans.since(at = at, end = m.names.count) }
+  }
+}
+
+// ---- What the text notices
+
+struct Bench { arena: Arenas.Arena room: Supplies.Supply roots: [u32] }
+
+// The text of [m], until the next one.
+positional fn text_of(b: &Bench, m: &Pir.Module) -> [u8] {
+  b.arena.reset(0)
+  b.room.open(&b.arena.source)
+  let text = stack(Lists.List(u8))
+  write(&m, b.roots, &b.room, &text)
+  if b.room.short { return "" }
+  return text.used()
+}
+
+// How many bytes of the [rows] of [m], of [size] bytes each, can be other ones without another text. [said] gives a row
+// without what the text leaves out. A byte between two members makes no other row.
+positional fn unnoticed(
+  b: &Bench,
+  m: &Pir.Module,
+  text: [u8],
+  rows: &[T],
+  size: u32,
+  said: fn(it: T) -> T,
+) -> u32 where T in any {
+  let bytes = view_from_pointer(&[u8], address(rows), u32(min(size * length(rows), 1 << 20)))
+  var found: u32 = 0
+  for row in 0..length(rows) {
+    let was = said(it = rows[row])
+    for k in 0..size {
+      let at = wrap(row * size + k)
+      let byte = bytes[at] else { break }
+      bytes[at] = byte ^ 1 else { break }
+      if said(it = rows[row]) != was and text_of(&b, &m) == text { sat(found += 1) }
+      bytes[at] = byte else { break }
+    }
+  }
+  return found
+}
+
+const sample: [u8] = """
+module m
+
+push block size 8 {
+  0 one: u32
+  4 two: float32
+}
+
+table @t u32 [1, 2, 3]
+
+cell @c
+
+extern @e sysv "lib" "name" version "one" (u32, ptr) -> (u32) effect node
+
+fn @main(%p'0: u32, %p'1: u32, %q'0: u64, %at: ptr 8 by %q'0) -> (u32) effect sim depth 3 calls 5 {
+  %a = const u32 7
+  %b = add.wrap %p'0, %a
+  %c = lt %b, %p'1
+  %d = if %c -> (u32) {
+    yield %a
+  } else {
+    yield %b
+  }
+  %f = call @twice(%d) with call @give, type {u32, u8} carried() shared() -> (u32)
+  return %f
+}
+
+fn @twice(%n: u32) -> (u32) effect sim takes call @twice'do() -> (u32), type @twice'T {
+  %a = call @twice'do() -> (u32)
+  return %a
+}
+
+fn @give() -> (u32) effect pure {
+  %a = const u32 1
+  return %a
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  PirText.read(source = sample, to = &m, told = stack(Texts.Writer(to = stack([u8; 256]))), from = &arena.source)
+  let b = stack(Bench)
+  b.arena.over(stack([u8; 65536]))
+  let main = m.find("main") else 0
+  b.roots = stack([main])
+  let text = room.copy(text_of(&b, &m))
+  text != ""
+  // What the text leaves out: where rows begin in the tables, the names of values and functions, and the marks.
+  unnoticed(&b, &m, text, &m.functions.used(), size(Pir.Function), (it) {
+    var own = it
+    own.name = 0
+    own.names = Spans.Span()
+    own.params.at = 0
+    own.gives.at = 0
+    own.takes.at = 0
+    own.steps.at = 0
+    own.values.at = 0
+    own.regions.at = 0
+    own.operands.at = 0
+    own.numbers.at = 0
+    own.distances.at = 0
+    own.fillers.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, text, &m.values.used(), size(Pir.Value), (it) {
+    var own = it
+    own.name = Spans.Span()
+    own
+  }) == 0
+  unnoticed(&b, &m, text, &m.steps.used(), size(Pir.Step), (it) {
+    var own = it
+    own.mark = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, text, &m.openings.used(), size(Pir.Opening), (it) {
+    var own = it
+    own.name = 0
+    own.takes.at = 0
+    own.gives.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, text, &m.params.used(), size(Pir.Param), (it) { it }) == 0
+  unnoticed(&b, &m, text, &m.outcomes.used(), size(Pir.Outcome), (it) { it }) == 0
+  unnoticed(&b, &m, text, &m.regions.used(), size(Pir.Region), (it) { it }) == 0
+  unnoticed(&b, &m, text, &m.operands.used(), 4, (it) { it }) == 0
+  unnoticed(&b, &m, text, &m.numbers.used(), 16, (it) { it }) == 0
+  unnoticed(&b, &m, text, &m.distances.used(), size(Pir.Distance), (it) { it }) == 0
+  unnoticed(&b, &m, text, &m.fillers.used(), size(Pir.Filler), (it) { it }) == 0
+  unnoticed(&b, &m, text, &m.pushes.used(), size(Pir.Push), (it) {
+    var own = it
+    own.members.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, text, &m.members.used(), size(Pir.Member), (it) { it }) == 0
+  unnoticed(&b, &m, text, &m.tables.used(), size(Pir.Table), (it) {
+    var own = it
+    own.name = 0
+    own.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, text, &m.data.used(), 1, (it) { it }) == 0
+  unnoticed(&b, &m, text, &m.externals.used(), size(Pir.External), (it) {
+    var own = it
+    own.takes.at = 0
+    own.gives.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, text, &m.types.used(), size(Pir.Type), (it) { it }) == 0
+  // The first shape stands for none.
+  let shapes = &m.shapes.used()[1..] else { return false }
+  unnoticed(&b, &m, text, &shapes, size(Pir.Shape), (it) {
+    var own = it
+    own.parts.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, text, &m.parts.used(), 4, (it) { it }) == 0
+  // It does find a byte that the text leaves out: here those of the marks.
+  let first = &m.steps.used()[0..1] else { return false }
+  unnoticed(&b, &m, text, &first, size(Pir.Step), (it) { it }) == 4
+  // A new table makes a module larger: it needs a line above.
+  size(Pir.Module) == 648
+}
+
+// The text of a function whose parameters are [params], and the same after [unname] if [is_bare].
+positional fn text_with(room: &Supplies.Supply, params: [u8], is_bare: bool) -> [u8] {
+  let source = stack(Lists.List(u8))
+  room.push_all(&source, "module m\n\nfn @main(")
+  room.push_all(&source, params)
+  room.push_all(&source, ") -> () effect sim {\n  return\n}\n")
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return "" }
+  if is_bare { unname(&m, &room) }
+  let text = stack(Lists.List(u8))
+  let main = m.find("main") else 0
+  write(&m, stack([main]), &room, &text)
+  return text.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let text = text_with(&room, "%p'0: u32, %p'1: u32, %q'0: u32, %n: u32", false)
+  text != ""
+  // Other names, and none, mean the same.
+  text == text_with(&room, "%one'0: u32, %one'1: u32, %two'0: u32, %count: u32", false)
+  text == text_with(&room, "%p'0: u32, %p'1: u32, %q'0: u32, %n: u32", true)
+  // Which of them come from one struct does not: a call hands them over in other places.
+  text != text_with(&room, "%p'0: u32, %q'0: u32, %q'1: u32, %n: u32", false)
+  text != text_with(&room, "%p'0: u32, %q'0: u32, %q'1: u32, %n: u32", true)
+  text != text_with(&room, "%p'0: u32, %p'1: u32, %q'0: u32, %q'1: u32", false)
 }

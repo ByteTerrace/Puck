@@ -19,7 +19,8 @@ digest of the compiler, the system and the [text](../src/compiler/code_keys.puck
 goes into it, after the modules are put together and what no export reaches is gone. For an image
 the name of the module, the digests of the interfaces that it shows and calls, and the ordinals of
 those calls go before that. The text leaves out comments, places in the source, the order of
-declarations and the names of private functions and of values.
+declarations and the names of private functions and of values. Which parameters are the members of
+one struct stands in it, since a call hands these over together.
 
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module

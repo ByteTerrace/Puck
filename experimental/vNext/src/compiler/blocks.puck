@@ -166,21 +166,26 @@ positional fn stem(body: &Pir.Body, value: u32) -> [u8] {
   return ""
 }
 
+/// Whether the parameter [value] of [body] is a member of the same struct as the one before it. Their names say so:
+/// that of the struct stands in each before the number of the member. No pass reads more of a name than this.
+export positional fn joins(body: &Pir.Body, value: u32) -> bool {
+  let name = stem(&body, value)
+  return value != 0 and name != "" and stem(&body, value - 1) == name
+}
+
 positional fn words_of(type: Pir.Type) -> u32 { return max((type.kind.bytes() * type.lanes + 7) / 8, 1) }
 
-// Says what [f] is to take and give. The members of a struct are parameters beside each other, whose names have its name
-// before a number.
+// Says what [f] is to take and give. The members of a struct are parameters beside each other ([joins]).
 positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, own: &Own) {
   let params = (w.body.regions[0] else Pir.Region()).params
   let at = w.parts.count
   var k: u32 = 0
   while k < params.count bound nowhere {
-    let name = stem(&w.body, wrap(params.at + k))
-    var count: u32 = 0
-    var words: u32 = 0
-    while name != "" and wrap(k + count) < params.count bound nowhere {
+    var words = words_of((w.body.values[wrap(params.at + k)] else Pir.Value()).type)
+    var count: u32 = 1
+    while wrap(k + count) < params.count bound nowhere {
       let value = wrap(params.at + k + count)
-      if stem(&w.body, value) != name { break }
+      if not joins(&w.body, value) { break }
       wrap(words += words_of((w.body.values[value] else Pir.Value()).type))
       wrap(count += 1)
     }

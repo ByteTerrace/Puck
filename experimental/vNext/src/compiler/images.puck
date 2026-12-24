@@ -99,6 +99,8 @@ export positional fn gather(w: &Work, names: [[u8]]) {
     m.functions.used()[k] = made else { break }
   }
   Merged.keep(&w.code.room, &m, w.roots.used(), true)
+  // The key leaves the names of values out, so nothing that follows can read them.
+  CodeKeys.unname(&m, &w.merge.room)
 }
 
 /// Puts all that [make] will read behind [to], as [CodeKeys] has it.
