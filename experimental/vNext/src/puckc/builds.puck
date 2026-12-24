@@ -553,7 +553,11 @@ export positional fn begin(b: &Build, s: &Sessions.Session, at: u32, given: [u8]
 export positional fn end(b: &Build) -> bool {
   let all = b.begun.used()
   if length(all) == 0 { return true }
-  if length(all) == 1 { let _ = make_open(given = ptr(all[0])) } else { shell_of(&b)[0].together(address(make_open), all) }
+  if length(all) == 1 {
+    let _ = make_open(given = ptr(all[0]))
+  } else {
+    shell_of(&b)[0].together(address(make_open), all)
+  }
   for at in all {
     let o = &open_at(at)[0]
     if not b.end_image(&o) or not b.finish(&o) { return false }

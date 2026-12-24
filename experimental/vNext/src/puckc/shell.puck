@@ -360,8 +360,8 @@ fn join_crew(given: ptr) -> u32 {
   return 0
 }
 
-/// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a time on a processor with several cores, and
-/// waits for all. What one works with no other may touch.
+/// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a
+/// time on a processor with several cores, and waits for all. What one works with no other may touch.
 export positional fn together(m: &Shell, task: ptr, given: [u64]) {
   let count: u32 = clamp(length(given))
   let c = stack(Crew)
