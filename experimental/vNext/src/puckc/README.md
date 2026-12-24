@@ -16,6 +16,7 @@ reach a SHA instruction runs in the interpreter alone without SHA-NI.
 Counts are blocks for checks, worlds for states and compared products for
 hashes and seed. Building both targets does not run them.
 
+When a module fails, its importers wait until it checks. Independent modules still get checked.
 An ordinary check stops at the first fault of an item. Only a failed item is checked
 again to write messages while its names and proofs are available. Keep the words and
 edits together by subject, as in [TellRanges](../compiler/checker/tell_ranges.puck).

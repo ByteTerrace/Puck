@@ -38,7 +38,6 @@ import Rules
 import Said
 import Settled
 import Sha256
-import Sorts
 import Spans
 import Supplied
 import Supplies
@@ -529,11 +528,23 @@ fn say(s: &Session, source: u32, code: Said.Code, start: u32, end: u32, text: [u
   b = empty
   b.source = from.text
   let item = if code == .N013 then item_around(&file_at(from.file)[0].tree, start) else Grammar.Span(0, 0)
-  let _ = b.supply.run(from = &s.room.from, work = () {
+  let fits = b.supply.run(from = &s.room.from, work = () {
     Said.tell(&b, code, start, end, text, first, second)
     if item.end > 0 { Said.more(&b, item.start, item.end, "\nplaceholder: ") }
   })
+  if not fits { s.room.mark_short() return }
   tell(&s, source, b.mistakes.used(), b.edits.used(), b.words.used())
+}
+
+// A diagnostic that did not fit must not turn a failed check into a success.
+example {
+  let s = stack(Session)
+  s.arena.over(stack([u8; size(Source)]))
+  s.room.open(&s.arena.source)
+  let sources = room([Source; 1], &s.arena.source) else { return }
+  s.sources = Lists.List(memory = sources, count = 1)
+  s.say(source = 0, code = .N002, start = 0, end = 0, text = "Duplicate name", first = "", second = "")
+  s.room.short
 }
 
 const conflicts: [u8] = "Module name `{a}` conflicts with a standard-library module\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
@@ -658,9 +669,8 @@ positional fn put_in_order(s: &Session) {
   let marks: &[u8] = s.room.zeros(s.parts.count)
   let all: &[u32] = s.room.zeros(s.parts.count)
   for k in 0..length(all) { all[k] = wrap(u32(k)) }
-  let scratch: &[u32] = s.room.zeros(2 * length(all))
   let parts = s.parts.used()
-  let _ = Sorts.sort_with_scratch(items = &all, scratch = &scratch, less = (a, b) {
+  s.room.sort(items = &all, less = (a, b) {
     Views.is_less(a = name_of(parts, a), b = name_of(parts, b))
   })
   for nth in 0..2 {
@@ -1033,11 +1043,11 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
   if one.state == .failed { return true }
   one.state = .failed
-  let links = one.imports.each(s.links.used())
-  var cut = false
-  for link in links {
+  // A failed import shows no interface. Without its constants, defaults and bounds in this module would disappear.
+  // An unknown name still goes to the checker so it can say which import is missing.
+  for link in one.imports.each(s.links.used()) {
     let other = s.parts.get(find(&s, link.name) else nowhere) else Part(state = .checked)
-    if other.state != .checked { cut = true }
+    if other.state != .checked { return true }
   }
   if one.implements != "" {
     let face = s.parts.get(find(&s, one.implements) else nowhere) else Part(state = .checked)
@@ -1063,12 +1073,12 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     tell(&s, one.source, stack([x]), edits, words)
   }
   let has_stopped = made.why != "" or made.checking.stops.count > 0
-  if not is_wrong and has_stopped and not cut and not one.is_broken { put_stop(&s, at, &made) }
+  if not is_wrong and has_stopped and not one.is_broken { put_stop(&s, at, &made) }
   let is_done = not is_wrong and not has_stopped
   // The lines with `=>` are settled while the checker's memory is there: [keep] gives it back, and takes the marks of
   // those that hold along with the code. The code is right without a line that does not hold, so what calls it is
   // checked against it all the same.
-  let settles = is_done and one.sort == .module and not cut and not one.is_broken
+  let settles = is_done and one.sort == .module and not one.is_broken
   if settles and Settled.is_needed(&made.checking) and s.settle_lines(at, &made) == none {
     close_at(place)
     return false
@@ -1078,7 +1088,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   if not is_done { return true }
   one.shown = made_at(one.made)[0].interface
   if one.sort == .module and tell_open(&s, at) { return true }
-  one.state = if cut or one.is_broken then .failed else .checked
+  one.state = if one.is_broken then .failed else .checked
   return true
 }
 
@@ -1286,9 +1296,8 @@ export positional fn known(s: &Session) -> [u32] {
     count += 1
   }
   let own = &all[0..count] else { return [] }
-  let scratch: &[u32] = s.room.zeros(2 * count)
   let parts = s.parts.used()
-  let _ = Sorts.sort_with_scratch(items = &own, scratch = &scratch, less = (a, b) {
+  s.room.sort(items = &own, less = (a, b) {
     Views.is_less(a = name_of(parts, a), b = name_of(parts, b))
   })
   return own
@@ -1686,8 +1695,8 @@ positional fn all_apart(mends: [Said.Edit], taken: [Said.Edit]) -> bool {
   return true
 }
 
-/// Checks the comments of the sources that the caller named.
-export fn check_comments(s: &Session) {
+/// Checks the comments of the sources that the caller named. Returns `false` if the messages did not fit.
+export fn check_comments(s: &Session) -> bool {
   let tops: &[Comments.Top] = s.room.zeros(u64(s.parts.count) + s.beyond.count)
   for k in 0..s.beyond.count {
     let one = s.beyond.get(k) else { break }
@@ -1705,6 +1714,7 @@ export fn check_comments(s: &Session) {
     if not from.named { continue }
     let book = stack(Said.Book)
     Comments.check(room = &s.room, file = from.file, tops = tops, book = &book)
+    if s.room.short { return false }
     for one in book.mistakes.used() {
       let message = Message(
         source = k,
@@ -1716,6 +1726,7 @@ export fn check_comments(s: &Session) {
       s.room.push(&s.messages, message)
     }
   }
+  return not s.room.short
 }
 
 const failed_example: [u8] = "Example failed\nnote: {a}"

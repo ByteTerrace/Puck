@@ -4,7 +4,6 @@ import Arenas
 import CallTimes
 import Excerpts
 import Lists
-import Sorts
 import Supplies
 import Texts
 import Views
@@ -57,9 +56,8 @@ export positional fn read(r: &Supplies.Supply, text: [u8], to: &Lists.List(Line)
 
 /// Puts [lines] into the order of their names.
 export positional fn sort(r: &Supplies.Supply, lines: &Lists.List(Line)) {
-  let scratch: &[u32] = r.zeros(2 * u64(lines.count))
   let all = &lines.used()[0..lines.count] else { return }
-  let _ = Sorts.sort_with_scratch(items = &all, scratch = &scratch, less = (a, b) {
+  r.sort(items = &all, less = (a, b) {
     Views.is_less(a = a.name, b = b.name)
   })
 }

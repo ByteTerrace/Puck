@@ -1,0 +1,6 @@
+module KeyScratch
+import Sorts
+fn order(keys: &[u64; 25], ids: &[u32; 25]) {
+  // says R020 "length(keys) <= length(room)"
+  let _ = Sorts.sort_by_key(keys = keys, ids = ids, room = stack([u64; 24]), room_ids = stack([u32; 25]))
+}

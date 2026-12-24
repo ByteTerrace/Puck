@@ -35,6 +35,7 @@ const lane_bits = bits(u32)
 const bias: i64 = 1 << (lane_bits - 1)
 // A cell and those beside it.
 const near_cells = 3 * 3
+const small: u64 = 24
 
 // The tests have up to this many spheres, which give fewer pairs than there is room for.
 const tried = 40
@@ -126,6 +127,11 @@ export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u
   let sweep = &grid.sweep[0..n] else { return false }
   let cells = &grid.cells[0..n] else { return false }
   let members = &grid.members[0..n] else { return false }
+  let local: &[u64] = stack([u64; small])
+  let local_ids: &[u32] = stack([u32; small])
+  let spare = if n <= small then local else room
+  let spare_ids = if n <= small then local_ids else room_ids
+  if n > length(spare) or n > length(spare_ids) { return false }
   let largest = max(for b in balls { raw(b.radius) }) else 0
   let most = clamp(largest, 0, reach_raw)
   let width = max(finest, raw(least), 2 * most)
@@ -135,7 +141,7 @@ export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u
     let b = balls[slot] else { return false }
     sweep[k] = (b.least_x() << slot_bits) | slot
   }
-  if not Sorts.sort_by_key(keys = sweep, ids = members, room = room, room_ids = room_ids) { return false }
+  Sorts.sort_by_key(keys = sweep, ids = members, room = spare, room_ids = spare_ids)
   // An order from before may name a slot twice. Its two keys are equal, so they are neighbors now.
   if again {
     for k in 1..n { if sweep[k] == sweep[k - 1] { return false } }
@@ -145,7 +151,7 @@ export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u
     cells[k] = cell_key(y = cell(at = b.center.y, width = width), z = cell(at = b.center.z, width = width))
     members[k] = k
   }
-  if not Sorts.sort_by_key(keys = cells, ids = members, room = room, room_ids = room_ids) { return false }
+  Sorts.sort_by_key(keys = cells, ids = members, room = spare, room_ids = spare_ids)
   grid = Grid(balls = balls, sweep = sweep, cells = cells, members = members, width = width, most = most, count = n)
   return true
 }

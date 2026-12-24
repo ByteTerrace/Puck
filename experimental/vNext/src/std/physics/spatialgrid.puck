@@ -161,7 +161,7 @@ export fn rebuild(points: [Point], width: fixed64 in finest..=widest, placed: &[
     keys[i] = p.index | by.x | by.y | by.z
     ids[i] = i
   }
-  if not Sorts.sort_by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = stack([u32; n])) { return none }
+  Sorts.sort_by_key(keys = keys, ids = ids, room = stack([u64; n]), room_ids = stack([u32; n]))
   // Write [placed] in sorted key order, decoding each cell coordinate from its key, and the run of each cell.
   let mask = (u64x3(1) << (wide & 63)) - 1
   var count: u64 = 0

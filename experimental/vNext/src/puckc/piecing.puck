@@ -22,7 +22,6 @@ import Selection
 import Sessions
 import Shell
 import Slices
-import Sorts
 import Supplies
 import Symbols
 import Texts
@@ -398,8 +397,7 @@ positional fn rank(
     last[thing] = k else { continue }
   }
   let rows = &all.used()[0..all.count] else { return }
-  let scratch: &[u32] = r.zeros(2 * length(rows) + 2)
-  let _ = Sorts.sort_with_scratch(items = &rows, scratch = &scratch, less = (x, y) {
+  r.sort(items = &rows, less = (x, y) {
     u128(x.runs) * (uses[x.most] else unused).length > u128(y.runs) * (uses[y.most] else unused).length
   })
   var refused: u32 = 0
@@ -558,8 +556,7 @@ positional fn say_where(a: &Answers.Answer, w: &Work, uses: [Uses.Use], next: [u
     if is_new { r.push(&all, Where(place = place, runs = use.runs)) }
   }
   let sorted = &all.used()[0..all.count] else { return }
-  let scratch: &[u32] = r.zeros(2 * length(sorted) + 2)
-  let _ = Sorts.sort_with_scratch(items = &sorted, scratch = &scratch, less = (x, y) { x.runs > y.runs })
+  r.sort(items = &sorted, less = (x, y) { x.runs > y.runs })
   for k in 0..min(length(sorted), 3) {
     let x = sorted[k]
     a.say(if k == 0 then "" else ", ")

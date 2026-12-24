@@ -8,7 +8,6 @@ import Phrases
 import Lists
 import Registry
 import Shell
-import Sorts
 import Texts
 import Views
 
@@ -294,8 +293,7 @@ positional fn gather(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry) {
     if zero != "" { choose(&m, &b, &r, zero) }
   }
   let sorted = &b.choices.used()
-  let scratch: &[u32] = m.room.zeros(2 * length(sorted))
-  let _ = Sorts.sort_with_scratch(items = &sorted, scratch = &scratch, less = (one, other) {
+  m.room.sort(items = &sorted, less = (one, other) {
     if one.group == other.group then one.number < other.number else Views.is_less(a = one.group, b = other.group)
   })
 }

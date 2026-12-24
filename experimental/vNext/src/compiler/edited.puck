@@ -23,7 +23,6 @@ import Kinds
 import Lists
 import Memory
 import Pir
-import Sorts
 import Spans
 import Supplies
 import Texts
@@ -918,15 +917,11 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
   let count = sum(for f in functions { u64(part_of(f, part).count) })
   if count == list.count { return }
   let order: &[u32] = c.room.zeros(length(functions))
-  let scratch: &[u32] = c.room.zeros(2 * length(functions))
   for k in 0..length(order) { order[k] = wrap(u32(k)) }
-  let is_sorted = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) {
+  c.room.sort(items = &order, less = (a, b) {
     end_of(functions[a] else Pir.Function(), part) > end_of(functions[b] else Pir.Function(), part)
   })
-  if not is_sorted or c.room.short {
-    c.room.mark_short()
-    return
-  }
+  if c.room.short { return }
   var was = list.memory
   list = Lists.List(memory = [])
   c.rows.reserve(&list, min(count, at_once))
