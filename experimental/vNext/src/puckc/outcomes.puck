@@ -1,6 +1,7 @@
 /// `puckc states`: plays every world of the checkout and names those that end in another state than `spec/states.txt`
 /// says. A mistake in what the worlds use is a number like any other, and only this comparison hears it.
 raw module Outcomes
+import Coverage
 import Lists
 import Paths
 import Running
@@ -44,6 +45,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if let one = shortened(&m, rest.read_part('\n')) { m.room.push(&now, Shell.Path(text = one)) }
     }
   }
+  Coverage.report(.worlds, now.count, 0, 0)
   m.sort_paths(&now.used())
   let file = m.room.joined([home, "/spec/states.txt"])
   let was = stack(Lists.List(Shell.Path))

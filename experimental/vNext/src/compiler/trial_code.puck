@@ -41,6 +41,7 @@ export struct Host {
   /// `fn(target: ptr, frame: ptr, ended: ptr) -> u32`: calls it, and tells in an [Ended] how it ended.
   call: ptr
   stack: u64           /// How much stack the thread has.
+  sha: bool            /// Whether the processor has the x86 SHA instructions.
   upper: bool          /// Whether the processor runs the code of the upper target.
   windows: bool
 }

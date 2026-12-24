@@ -6,6 +6,7 @@
 raw module Cases
 import Building
 import Builds
+import Coverage
 import Lists
 import Excerpts
 import Files
@@ -239,11 +240,10 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
 }
 
 // Checks the program at [path] alone, and writes behind [to] what is not as it should be.
-positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to: &Lists.List(u8)) {
+positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to: &Lists.List(u8), told: &Tried.Told) {
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   let s = stack(Sessions.Session)
-  let told = stack(Tried.Told)
   let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
   if not is_open or not try_all(&s, &told) {
     put(&m, &to, "the system gives no memory to check this\n")
@@ -381,6 +381,7 @@ positional fn judge_block(
   before: u32,
   block: [u8],
   to: &Lists.List(u8),
+  totals: &Tried.Told,
 ) {
   if is_program(block) {
     // Blank lines stand before the code, so that a message gives the line of the page.
@@ -388,7 +389,7 @@ positional fn judge_block(
     for _ in 0..before { put(&m, &text, "\n") }
     put(&m, &text, block)
     Workspace.replace(&l, path, text.used())
-    judge(&m, &l, path, &to)
+    judge(&m, &l, path, &to, &totals)
     return
   }
   var rest = block
@@ -417,7 +418,7 @@ positional fn judge_block(
 
 // Checks the code of the page at [path]: a block that begins a module as a case, and each paragraph of another as a part
 // of a program.
-positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to: &Lists.List(u8)) {
+positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to: &Lists.List(u8), totals: &Tried.Told) {
   let text = Workspace.text_at(&m, &l, path) else {
     put(&m, &to, "the page cannot be read\n")
     return
@@ -440,7 +441,7 @@ positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to:
       put(&m, &code, own)
       put(&m, &code, "\n")
     }
-    judge_block(&m, &l, path, before, code.used(), &to)
+    judge_block(&m, &l, path, before, code.used(), &to, &totals)
   }
   Workspace.replace(&l, path, text)
 }
@@ -454,12 +455,13 @@ export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [
   for one in paths { if Shell.is_folder(m.whole(one.text)) { m.list_all(m.whole(one.text), ".md", &pages) } }
   m.room.push_all(&files, pages.used())
   var wrong: u32 = 0
+  let totals = stack(Tried.Told)
   for one in files.used() {
     let told = stack(Lists.List(u8))
     if Texts.ends_with(text = one.text, end = ".md") {
-      judge_page(&m, &l, one.text, &told)
+      judge_page(&m, &l, one.text, &told, &totals)
     } else {
-      judge(&m, &l, one.text, &told)
+      judge(&m, &l, one.text, &told, &totals)
     }
     if told.count == 0 { continue }
     wrong = sat(wrong + 1)
@@ -474,6 +476,7 @@ export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [
       rest = rest[end + 1..] else ""
     }
   }
+  Coverage.tests(totals)
   if wrong == 0 {
     Shell.say("All ")
     Shell.say_number(files.count)

@@ -3,6 +3,7 @@
 /// This compiler makes one of the sources in the checkout, that one makes the next, and only programs that make
 /// themselves again byte for byte take the place of those in `bootstrap/seed`.
 raw module Seeding
+import Coverage
 import Linking
 import Lists
 import Messages
@@ -58,6 +59,7 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       )
     }
   }
+  Coverage.report(.programs, length(names), 0, 0)
   var is_new = false
   for name in names {
     let to = m.room.joined([home, "/bootstrap/seed", name])

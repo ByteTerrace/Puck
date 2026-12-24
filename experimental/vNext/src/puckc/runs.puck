@@ -50,6 +50,7 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     call = address(call),
     stack = stack,
     upper = Cpu.isa_level() == 2,
+    sha = Cpu.features() & .sha != .none,
     windows = Os.system == "win",
   )
   return true
