@@ -22,6 +22,7 @@ import Merged
 import Pages
 import Pir
 import Proofs
+import Questions
 import Rules
 import Spans
 import Supplies
@@ -52,9 +53,9 @@ example {
 }
 
 /// Settles each line of [c], and marks the functions of those that hold in [own], the code of the module. [m] is that
-/// code with that of all it calls, as far as others may take that, and without anything left open. [code] and [made] are
-/// room to work in, and so is [room], which keeps what [failures] shows. [by] gives what a proof needs until it is done.
-/// The interpreter alone tries the inputs, with what the source says.
+/// code with that of all it calls, as far as others may take that, and without anything left open. [code] and [made]
+/// are room to work in, and so is [room], which keeps what [failures] shows. [by] gives what a proof needs until it is
+/// done. The interpreter alone tries the inputs, with what the source says.
 ///
 /// What [known] has of a line is taken as it is, and gets what is found out here, in memory of [keeps]. With [proves]
 /// all of it is found out again: what there is of a proof in [proofs] is checked, and a difference noted. Returns
@@ -158,6 +159,7 @@ positional fn settle(
       room.mark_short()
       return
     }
+    if known.tells { tell_questions(&m, &room, &desk, rows, row - 1, limits.used(), log.used(), &known, &keeps) }
     if is_spared { wrap(known.replayed += 1) } else { wrap(known.anew += 1) }
     // What was known has to come out again.
     let differs = known.differs
@@ -195,6 +197,41 @@ export positional fn say_holds(m: &Pir.Module, name: [u8]) -> bool {
     }
   }
   return false
+}
+
+// Puts what the walk asked about the lines of the function [row] of [m] behind [KeptProofs.Known.files], and a text that
+// says how much that was. [log] has its answers.
+positional fn tell_questions(
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  desk: &Arenas.Arena,
+  rows: &[u32],
+  row: u32,
+  limits: [BitProofs.Limit],
+  log: [u32],
+  known: &KeptProofs.Known,
+  keeps: &Supplies.Supply,
+) {
+  let called = room.copy(Pir.text(of = &m, symbol = (m.functions.get(row) else Pir.Function()).name))
+  for k in 0..length(called) { if called[k] == '\'' or called[k] == '"' { called[k] = '-' } }
+  let work = stack(Supplies.Supply)
+  desk.reset(0)
+  work.open(&desk.source)
+  let lines = stack(Lists.List(BitProofs.Line))
+  let first = known.files.count
+  BitProofs.told(&work, &m, rows, row, limits, BitProofs.Most(), log, &keeps, &lines, called, &known.files)
+  let count = (known.files.count - first else 0) / 2
+  let is_open = any(for one in lines.used() { one.outcome != .proved })
+  let says = room.joined([
+    room.decimal(count),
+    " questions, each with a proof.",
+    if is_open
+        then " The walk proves not every line of this block: the passes make both sides the same code, or every input was tried, or it is refused."
+        else if count == 0 then " Both sides have the same bits, or nothing meets what has to hold."
+        else "",
+    "\n"
+  ])
+  keeps.push(&known.files, Questions.File(name = keeps.joined([called, ".txt"]), text = keeps.copy(says)))
 }
 
 // Whether the line [nth] can be used and nothing proves it.

@@ -621,12 +621,12 @@ example {
   // Only 3 is less than 4 here.
   a.here == 1 and a.wrong == .none and number(&a, &c, sum, 2) == 44
   let least = Circuits.at(&c, x, 0)
-  Ways.say(&p, &c, least)
+  Ways.say(&p, &c, .types, least)
   Ways.close(&p, to)
   see(&a, &c, &p, &u, [], [], .leaves, 1, 0)
   // What was said on the way there holds for the others too, as they do not come there.
   a.here == 7 and a.wrong == .none
-  Ways.say(&p, &c, least)
+  Ways.say(&p, &c, .types, least)
   see(&a, &c, &p, &u, [], [], .enters, Circuits.yes, 0)
   a.wrong == .fact
 }

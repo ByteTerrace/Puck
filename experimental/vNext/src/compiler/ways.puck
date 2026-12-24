@@ -23,6 +23,16 @@ import Supplies
 
 const nowhere: u32 = Supplies.nowhere
 
+/// Why a fact holds.
+export enum Why: u8 {
+  types = 0     /// The types of the parameters say it.
+  fits = 1      /// Neither the product of a quotient nor what is left of it leaves the type.
+  product = 2   /// The product of two numbers does not.
+  rest = 3      /// What is left is no more than the whole.
+  quotient = 4  /// A quotient is no more than the whole.
+  less = 5      /// What is left is less than what divided.
+}
+
 /// What was left when [x] was divided by [y], both of [kind].
 export struct Rest { kind: Kinds.Kind x: Spans.Span y: Spans.Span gives: Spans.Span }
 
@@ -37,8 +47,9 @@ export struct Way {
   known: Lists.List(u8)
   // Whether the input comes here, or 0 where no input is asked for: no bit is the first gate then.
   comes: u32
-  /// What holds everywhere.
+  /// What holds everywhere, and why.
   facts: Lists.List(u32)
+  whys: Lists.List(Why)
   /// The sums and products of words. Where they are made some bits are taken for what they are here.
   sums: Polynomials.Sums
   /// The divisions that were done on the way here.
@@ -107,9 +118,11 @@ export positional fn close(p: &Way, to: Mark) {
 }
 
 /// Notes that [bit] is set for each input that comes here.
-export positional fn say(p: &Way, c: &Circuits.Circuit, bit: u32) {
+export positional fn say(p: &Way, c: &Circuits.Circuit, why: Why, bit: u32) {
   let is = Circuits.either(&c, p.comes ^ 1, bit)
-  if is != Circuits.yes { p.room.push(&p.facts, is) }
+  if is == Circuits.yes { return }
+  p.room.push(&p.facts, is)
+  p.room.push(&p.whys, why)
 }
 
 /// [bit] as far as what holds here says it.
@@ -128,6 +141,9 @@ export positional fn settled_word(p: &Way, c: &Circuits.Circuit, word: Spans.Spa
   for k in 0..word.count { c.room.push(&c.bits, settled(&p, Circuits.at(&c, word, k))) }
   return Spans.since(at = from, end = c.bits.count)
 }
+
+/// The bit that is set for the inputs that come here.
+export positional fn comes(p: &Way) -> u32 { return p.comes }
 
 /// Notes what [one] is, with what it says of the path.
 export positional fn keep_rest(p: &Way, one: Rest) { p.room.push(&p.rests, one) }
@@ -151,8 +167,8 @@ example {
   settled(&p, a) == Circuits.yes and settled(&p, b) == Circuits.no
   let word = Polynomials.sum(&p.sums, &c, x, y, false)
   keep_rest(&p, Rest(kind = .u8, x = x, y = y, gives = word))
-  say(&p, &c, a)
-  say(&p, &c, b)
+  say(&p, &c, .types, a)
+  say(&p, &c, .types, b)
   // What the path says by itself need not be said, and the other one makes the path impossible and nothing else.
   p.facts.count == 1 and p.facts.get(0) == Circuits.both(&c, a, b ^ 1) ^ 1
   let inner = mark(&p)

@@ -35,7 +35,9 @@ export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bo
 positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) -> bool {
   if out == "" { return s.check() }
   s.own = m.own_digest()
-  s.proves = m.variable("PUCK_KEPT") == "prove"
+  let asked = m.variable("PUCK_PROOFS")
+  s.lines.tells = asked != ""
+  s.proves = asked != "" or m.variable("PUCK_KEPT") == "prove"
   if s.before == 0 {
     let start = m.arena.mark()
     s.lines.read(m.read(lines_in(&m, out)) else "", &s.room)
@@ -48,7 +50,12 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
       m.arena.reset(mark)
     }
   }
-  return s.check()
+  if not s.check() { return false }
+  for one in s.lines.files.used() {
+    let path = m.room.joined([asked, "/", one.name])
+    if not m.write(path, one.text, false) { Shell.warn(m.room.joined(["cannot write ", path, "\n"])) }
+  }
+  return true
 }
 
 /// Puts the modules that [s] checked under [out]. Whoever hands the code of [s] on does that after this. A file that

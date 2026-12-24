@@ -24,6 +24,7 @@ import Drawn
 import KeptCode
 import Lists
 import Pir
+import Questions
 import PirText
 import Selection
 import Sha256
@@ -44,6 +45,8 @@ export struct Known {
   replayed: u32     /// those of which only the proof from before was checked,
   found: u32        /// and those whose key was there.
   differs: bool     /// Whether one that was known did not hold, or a proof from before did not fit.
+  tells: bool       /// Whether somebody wants to read the questions and their proofs,
+  files: Lists.List(Questions.File)  /// which come here then.
 }
 
 /// The proofs of the lines of a module, which [Proofs] checks if somebody wants to see that what is known is right.

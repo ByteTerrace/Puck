@@ -29,6 +29,8 @@ export struct Sums {
   words: Lists.List(Word)
   terms: Lists.List(Term)
   parts: Lists.List(u32)
+  /// Whether the last [sum] or [product] gave a word that was there, and no gates say that it is that.
+  found: bool
 }
 
 struct Sum { terms: Lists.List(Term) plus: u256 }
@@ -175,8 +177,10 @@ export positional fn sum(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans
   read(&s, &c, a, 1, &of)
   read(&s, &c, b, if takes then u256(greatest(u256)) else 1, &of)
   tidy(&of, a.count)
+  s.found = false
   if s.room.short { return apart(&c, a, b, takes) }
   if let had = find(&s, &c, &of, a.count) {
+    s.found = true
     keep(&s, &c, &of, had)
     return had
   }
@@ -258,8 +262,10 @@ positional fn multiply(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.S
 /// The low bits of `a * b`, if a word with that sum is there.
 export positional fn product(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span) -> Spans.Span? {
   let of = stack(Sum)
+  s.found = false
   if not multiply(&s, &c, a, b, &of) { return none }
   let had = find(&s, &c, &of, a.count) else { return none }
+  s.found = true
   keep(&s, &c, &of, had)
   return had
 }

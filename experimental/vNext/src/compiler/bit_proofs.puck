@@ -22,6 +22,7 @@ import Lists
 import Merged
 import Pir
 import Polynomials
+import Questions
 import Reports
 import Solver
 import Spans
@@ -135,6 +136,10 @@ export struct Walk {
   left: u32
   quick: u64                      // What [Most.quick] says.
   why: Why                         // Why the code was not gone through to its end.
+  tells: bool                      // Whether somebody wants to read the questions, as [files] with the names [called].
+  called: [u8]
+  taken: Lists.List(Questions.Taken)
+  files: Lists.List(Questions.File)
 }
 
 /// Goes through the function [row] of [m], the code of a line of an `identity`, and puts what comes of that line behind
@@ -160,6 +165,32 @@ export positional fn judge(
 ) {
   let w = stack(Walk)
   watched(&w, &room, &m, rows, row, limits, most, kept, &keeps, &to, &numbers, &log, (what, a, b) { })
+}
+
+/// Does what [judge] does, and puts each question that it asked and that has the answer no behind [files], in memory of
+/// [keeps]. Their names begin with [called].
+export positional fn told(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  rows: &[u32],
+  row: u32,
+  limits: [Limit],
+  most: Most,
+  kept: [u32],
+  keeps: &Supplies.Supply,
+  to: &Lists.List(Line),
+  called: [u8],
+  files: &Lists.List(Questions.File),
+) {
+  let w = stack(Walk)
+  let log = stack(Lists.List(u32))
+  let numbers = stack(Lists.List(u256))
+  w.tells = true
+  w.called = called
+  watched(&w, &room, &m, rows, row, limits, most, kept, &keeps, &to, &numbers, &log, (what, a, b) { })
+  for one in w.files.used() {
+    keeps.push(&files, Questions.File(name = keeps.copy(one.name), text = keeps.copy(one.text)))
+  }
 }
 
 /// Does what [judge] does while [audit] holds all that it notes on the way to what is so.
@@ -250,7 +281,7 @@ positional fn lies(w: &Walk, limit: Limit) {
     let tag = lane_in(&w, one.lane, one.kind) else { return }
     is = Circuits.either(&c, is, Circuits.same(&c, tag, Circuits.number(&c, one.is, tag.count)) ^ 1)
   }
-  Ways.say(&w.here, &c, is)
+  Ways.say(&w.here, &c, .types, is)
 }
 
 // The number of [kind] in the low bits of the lane [lane] of the parameters.
@@ -391,11 +422,12 @@ positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, al
   }
   let asked = stack(Lists.List(Spans.Span))
   if also.count != 0 { q.room.push(&asked, also) } else { q.room.push_all(&asked, w.params.used()) }
-  if let had = kept_answer(&w, &q, asked.count) { return had }
+  if let had = kept_answer(&w, &q, asked.count, places, roots) { return had }
   let found = stack(Lists.List(bool))
   let proof = stack(Lists.List(u32))
   let answer = Solver.solve(&q, most, &found, &proof)
   if answer == .never and not Solver.holds(&q, proof.used()) { return lost }
+  if answer == .never and w.tells { tell(&w, &q, places, roots, proof.used()) }
   let first = w.numbers.count
   if answer == .found {
     for word in asked.used() {
@@ -413,6 +445,25 @@ positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, al
   return Asked(answer = answer, steps = q.steps, size = proof.count)
 }
 
+// Has the question [q], to which [proof] is the answer, be read by others.
+positional fn tell(w: &Walk, q: &Solver.Clauses, places: [u32], roots: [u32], proof: [u32]) {
+  let name = w.c.room.joined([w.called, ".", w.c.room.decimal(w.files.count / 2 + 1)])
+  Questions.put(
+    &w.c.room,
+    &w.files,
+    name,
+    &w.c,
+    &w.here,
+    &w.unknowns,
+    w.params.used(),
+    w.taken.used(),
+    &q,
+    places,
+    roots,
+    proof,
+  )
+}
+
 // Puts [answer] behind [Walk.log]: what it is, how many numbers it has, and these. They are those of [proof], or the
 // eight parts of each of [Walk.numbers] from [first] on.
 positional fn note_answer(w: &Walk, answer: Solver.Answer, proof: [u32], first: u32) {
@@ -428,7 +479,7 @@ positional fn note_answer(w: &Walk, answer: Solver.Answer, proof: [u32], first: 
 
 // The next answer of [Walk.kept] to the question [q], which asks for as many words as [words] says. If it does not fit,
 // the others do not either.
-positional fn kept_answer(w: &Walk, q: &Solver.Clauses, words: u32) -> Asked? {
+positional fn kept_answer(w: &Walk, q: &Solver.Clauses, words: u32, places: [u32], roots: [u32]) -> Asked? {
   let kept = w.kept
   w.kept = []
   let is = kept[0] else { return none }
@@ -438,6 +489,7 @@ positional fn kept_answer(w: &Walk, q: &Solver.Clauses, words: u32) -> Asked? {
   var answer: Solver.Answer = .unknown
   if is == u8(Solver.Answer.never) {
     if not Solver.holds(&q, own) { return none }
+    if w.tells { tell(&w, &q, places, roots, own) }
     answer = .never
   } else if is == u8(Solver.Answer.found) {
     if count != 8 * words { return none }
@@ -1074,7 +1126,10 @@ positional fn multiplied(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span {
   let c = &w.c
   let grows = of.to.is_fixed() or step.op == .multiply_wide or step.mode == .saturate
   if grows { return times(&w, step, of) }
-  if let had = Polynomials.product(&w.here.sums, &c, of.x, of.y) { return had }
+  if let had = Polynomials.product(&w.here.sums, &c, of.x, of.y) {
+    note_taken(&w, .product, of.x, of.y, had)
+    return had
+  }
   let made = times(&w, step, of)
   // As many low bits are zero as in both together.
   let zeros = sat(low_zeros(&w, of.x) + low_zeros(&w, of.y))
@@ -1218,8 +1273,12 @@ positional fn divided(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span? {
     if had.kind != of.to or not is_same(&w, had.y, of.y) { continue }
     if is_same(&w, had.x, of.x) { is_new = false }
     if not is_rest { continue }
-    let whole = Polynomials.sum(&w.here.sums, &c, had.x, had.gives, true)
-    if is_same(&w, whole, of.x) { return Circuits.number(&c, 0, wide) }
+    let whole = summed(&w, had.x, had.gives, true)
+    if is_same(&w, whole, of.x) {
+      let left = Circuits.number(&c, 0, wide)
+      if w.tells { note(&w, .no_rest, of.x, of.y, left) }
+      return left
+    }
   }
   let x = Unknowns.Operand(word = of.x, kind = of.to)
   let quotient = Unknowns.word(
@@ -1237,29 +1296,39 @@ positional fn divided(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span? {
     Lane(x = quotient, y = of.y, z = of.z, from = of.from, by = of.by, to = of.to),
   )
   // The same whether the numbers have as many bits as their type or more.
-  let up = Polynomials.sum(
-    &w.here.sums,
-    &c,
-    Circuits.wide(&c, of.x, wide + 2, has_sign),
-    Circuits.wide(&c, times, wide + 2, has_sign),
-    true,
-  )
-  let rest = Polynomials.sum(&w.here.sums, &c, of.x, times, true)
+  let up = summed(&w, Circuits.wide(&c, of.x, wide + 2, has_sign), Circuits.wide(&c, times, wide + 2, has_sign), true)
+  let rest = summed(&w, of.x, times, true)
   if is_new {
     Ways.keep_rest(&w.here, Ways.Rest(kind = of.to, x = of.x, y = of.y, gives = rest))
     let is_none = Circuits.any_of(&c, of.y) ^ 1
     // Neither the product nor what is left leaves the type.
     let fits = Circuits.same(&c, up, Circuits.wide(&c, rest, wide + 2, has_sign))
-    Ways.say(&w.here, &c, Circuits.either(&c, is_none, fits))
-    Ways.say(&w.here, &c, Circuits.either(&c, is_none, product_fits(&w, of.to, quotient, of.y)))
+    Ways.say(&w.here, &c, .fits, Circuits.either(&c, is_none, fits))
+    Ways.say(&w.here, &c, .product, Circuits.either(&c, is_none, product_fits(&w, of.to, quotient, of.y)))
     if not has_sign {
       // What is left is less than what divided, and neither part is more than the whole.
-      Ways.say(&w.here, &c, Circuits.either(&c, is_none, Circuits.less(&c, of.x, rest, false) ^ 1))
-      Ways.say(&w.here, &c, Circuits.either(&c, is_none, Circuits.less(&c, of.x, quotient, false) ^ 1))
-      Ways.say(&w.here, &c, Circuits.either(&c, is_none, Circuits.less(&c, rest, of.y, false)))
+      Ways.say(&w.here, &c, .rest, Circuits.either(&c, is_none, Circuits.less(&c, of.x, rest, false) ^ 1))
+      Ways.say(&w.here, &c, .quotient, Circuits.either(&c, is_none, Circuits.less(&c, of.x, quotient, false) ^ 1))
+      Ways.say(&w.here, &c, .less, Circuits.either(&c, is_none, Circuits.less(&c, rest, of.y, false)))
     }
   }
   return if is_rest then rest else quotient
+}
+
+// The low bits of `a + b`, or of `a - b` if it [takes].
+positional fn summed(w: &Walk, a: Spans.Span, b: Spans.Span, takes: bool) -> Spans.Span {
+  let gives = Polynomials.sum(&w.here.sums, &w.c, a, b, takes)
+  note_taken(&w, if takes then .difference else .sum, a, b, gives)
+  return gives
+}
+
+// Notes that [gives] was taken for what [Polynomials] found it to be, if somebody wants to read that.
+positional fn note_taken(w: &Walk, how: Questions.How, a: Spans.Span, b: Spans.Span, gives: Spans.Span) {
+  if w.tells and w.here.sums.found { note(&w, how, a, b, gives) }
+}
+
+positional fn note(w: &Walk, how: Questions.How, a: Spans.Span, b: Spans.Span, gives: Spans.Span) {
+  w.c.room.push(&w.taken, Questions.Taken(how = how, a = a, b = b, gives = gives, comes = Ways.comes(&w.here)))
 }
 
 positional fn is_same(w: &Walk, a: Spans.Span, b: Spans.Span) -> bool {
@@ -1314,7 +1383,7 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
     let count = if holds then wide + 2 else wide
     let x = Circuits.wide(&c, of.x, count, has_sign)
     let y = Circuits.wide(&c, of.y, count, has_sign)
-    let all = Polynomials.sum(&w.here.sums, &c, x, y, op == .subtract)
+    let all = summed(&w, x, y, op == .subtract)
     return formed(&w, of.to, holds, all)
   }
   if op == .multiply or op == .multiply_wide { return multiplied(&w, step, of) }
@@ -1328,7 +1397,7 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
     // The least `unit64` has no opposite, and gets the greatest.
     let count = if is_fixed then wide + 2 else wide
     let x = Circuits.wide(&c, of.x, count, has_sign)
-    let less = Polynomials.sum(&w.here.sums, &c, Circuits.number(&c, 0, count), x, true)
+    let less = summed(&w, Circuits.number(&c, 0, count), x, true)
     if op == .negate { return formed(&w, of.to, is_fixed, less) }
     return formed(&w, of.to, is_fixed, Circuits.chosen(&c, Circuits.at(&c, of.x, wide - 1 else 0), less, x))
   }

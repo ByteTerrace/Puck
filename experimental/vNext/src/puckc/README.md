@@ -121,6 +121,11 @@ another file asks nothing again, and an edit asks only about the lines that reac
 not hold is never kept, so each check finds it out and says so. A proof is checked when it is found.
 It stays with the module for `PUCK_KEPT=prove`, which checks it again.
 
+`PUCK_PROOFS=<folder>` settles all lines again and writes there what was asked about each and the proof:
+[clauses as DIMACS](../compiler/questions.puck) in `.cnf`, and an LRAT proof beside them in `.lrat`, so that
+a checker that others wrote can judge both. The comment at the head of a file says how to read it and what
+the clauses take as given. A `.txt` for each block says how many questions there were.
+
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
 function that is the same from its last build. Which functions go into which follows from the whole
