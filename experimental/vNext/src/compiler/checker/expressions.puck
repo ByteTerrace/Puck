@@ -1060,6 +1060,8 @@ positional fn sign(text: [u8]) -> Sign {
 
 positional fn find(text: [u8]) -> Pir.Op { return sign(text).op }
 
+positional fn shifts(op: Pir.Op) -> bool { return op == .shift_left or op == .shift_right }
+
 positional fn compares(op: Pir.Op) -> bool { return u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least) }
 
 // The sign belongs to the least literal. Its magnitude alone need not fit, even inside a wrap or a sat.
@@ -1235,9 +1237,9 @@ positional fn exact(
   if not is_whole(one) or not is_whole(two) { return none }
   // A left shift keeps the low bits of its operand type.
   if op == .shift_left and one.kind.bytes() == 32 { return none }
-  let shifts = op == .shift_left or op == .shift_right
-  let kind = if one.kind == .none then two.kind
-      else if two.kind == .none or shifts or one.kind.bytes() >= two.kind.bytes() then one.kind
+  let kind = if shifts(op) then one.kind
+      else if one.kind == .none then two.kind
+      else if two.kind == .none or one.kind.bytes() >= two.kind.bytes() then one.kind
       else two.kind
   var a = one
   var b = two
@@ -1302,7 +1304,7 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let is_bare = is_untyped(&c, left)
   if op == .multiply and not is_bare and not is_untyped(&c, right) { asked.is_aside = true }
   let from = c.draft.here()
-  let one = if_there(&c, expression(&c, left, facing(&c, asked, own, left, right)))
+  var one = if_there(&c, expression(&c, left, if shifts(op) then asked else facing(&c, asked, own, left, right)))
   if Addresses.is_one(&c, one) and (op == .add or op == .subtract) {
     let by = expression(&c, right, Checking.Want())
     return Addresses.past(&c, one, by, op == .subtract, node)
@@ -1314,6 +1316,7 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   other.is_factor = are_typed
   if op != .multiply and not is_bare { other.is_aside = false }
   let two = if_there(&c, expression(&c, right, other))
+  if shifts(op) and one.gives == .whole and two.gives != .whole { one = shifted(&c, one, own, left) }
   // What needs no variable is worked out behind all that the other operand has one for.
   if c.fails and one.gives == .value and one.ease == .always { c.draft.lower(from, one.value) }
   if Lanes.is_one(&c, one) or Lanes.is_one(&c, two) { return Lanewise.operated(&c, op, one, two, own, node) }
@@ -1328,6 +1331,15 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     return Checking.Found()
   }
   return Natives.operated(&c, op, one, two, own, node)
+}
+
+// The number without a type [found], which [node] is and a count shifts that has one. The count says nothing of it: it
+// has the type of its place, each lane that of a lane, or else the one that it has by itself, as in `let a = 5`. One that
+// is too large for that has the first that holds it.
+positional fn shifted(c: &Checking.Checking, found: Checking.Found, place: Checking.Want, node: u32) -> Checking.Found {
+  if not c.goes_on() { return found }
+  let kind = if Lanes.count(&c, place.type) > 1 then c.row(place.type).is.kind else place.kind
+  return Numbers.beside(&c, found, if kind.is_integer() then kind else kind_in(&c, node), node)
 }
 
 // What is asked of [left] where [asked] says nothing better: a call that only its place gives a type has that of
@@ -1917,6 +1929,11 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
     let type = probed(&c, c.part(node, 2))
     let _ = c.learned.leave(&c.draft, mark)
     to.type = if Enums.is_choice(&c, type) then type else 0
+  } else if want.type == 0 and waiting(&c, c.part(node, 1)) {
+    // And so of a number.
+    learn(&c, ask, false)
+    to = facing(&c, want, want, c.part(node, 1), c.part(node, 2))
+    let _ = c.learned.leave(&c.draft, mark)
   }
   learn(&c, ask, true)
   let was = c.draft.open()
@@ -3049,7 +3066,7 @@ positional fn peer_kind(c: &Checking.Checking, node: u32, count: u32) -> Kinds.K
   var best: Kinds.Kind = .none
   for nth in 1..count {
     let arg = argument(&c, node, nth)
-    if is_untyped(&c, arg) { continue }
+    if says_none(&c, arg) { continue }
     let k = c.row(typed(&c, arg)).is.kind
     if k.is_fixed() { return k }
     if k != .none and best == .none { best = k }
@@ -3085,7 +3102,7 @@ positional fn native(
       let count = c.count(c.part(node, 1))
       var own = want
       own.exact = want.exact and count == 2
-      if own.kind == .none and Lanes.count(&c, own.type) == 0 and is_untyped(&c, first) {
+      if own.kind == .none and Lanes.count(&c, own.type) == 0 and says_none(&c, first) {
         own.kind = peer_kind(&c, node, count)
       }
       var a = laned(&c, first, own)
@@ -3111,7 +3128,7 @@ positional fn native(
       if count != 3 { return TellCalls.builtin_count(&c, node, 3) }
       if let known = exact_call(&c, of, node, want) { return known }
       var own = want
-      if own.kind == .none and Lanes.count(&c, own.type) == 0 and is_untyped(&c, first) {
+      if own.kind == .none and Lanes.count(&c, own.type) == 0 and says_none(&c, first) {
         own.kind = peer_kind(&c, node, 3)
       }
       let a = laned(&c, first, own)
@@ -3641,8 +3658,8 @@ positional fn conversion(
   if kind.is_integer() and mode == .proved and is_clamp(&c, simple) {
     return expression(&c, inner, Checking.Want(type = type, kind = kind, several = true))
   }
-  // A choice between numbers without a type is one of the type that they are converted to.
-  let is_typed = is_choice(&c, simple)
+  // A choice between numbers without a type is one of the type that they are converted to, and so is one that is shifted.
+  let is_typed = is_choice(&c, simple) or waiting(&c, simple)
   let own = if is_typed then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true)
   let before = c.functions.get(c.function) else Checking.Function(outside = "")
   let found = if_there(&c, expression(&c, inner, own))
@@ -4127,6 +4144,8 @@ positional fn wrapped(
   let region = c.draft.region
   let mark = c.learned.mark()
   let args = c.args.count
+  // What only its place gives a type needs no other one tried.
+  if place.is_integer() and waiting(&c, node) { return low(&c, node, place) }
   let own = widest(&c, node)
   let outer = c.is_alone
   c.is_alone = is_alone
@@ -4198,7 +4217,7 @@ positional fn low_of(
   }
   if not own.kind.is_integer() { return TellTypes.no_cut(&c, at) }
   // A choice can make a value out of two bare numbers. Its working width is not a written operand width.
-  if c.built_in(at).does == .wrap and is_untyped(&c, node) {
+  if c.built_in(at).does == .wrap and says_none(&c, node) {
     return TellTypes.needs_width(&c, at, node, place)
   }
   if place == .none or place == own.kind { return low(&c, node, own.kind) }
@@ -4662,7 +4681,7 @@ positional fn floated(c: &Checking.Checking, at: u32, x: u32, want: Checking.Wan
   for nth in 0..one.params.count {
     if c.row(Versions.type_at(&c, at, nth)).same == c.row(Versions.type_at(&c, one.twin, nth)).same { continue }
     let value = value_for(&c, one.params, x, all, nth)
-    let type = if is_untyped(&c, value) or waiting(&c, value) then 0 else probed(&c, value)
+    let type = if says_none(&c, value) then 0 else probed(&c, value)
     if not c.goes_on() { return at }
     let kind = c.row(type).is.kind
     if type == 0 and unsaid == nowhere { unsaid = value }
@@ -4694,9 +4713,12 @@ positional fn has_point(c: &Checking.Checking, node: u32) -> bool {
   return false
 }
 
-// Whether [node] is a call of a function with instances of which only the place can say one, maybe with numbers that have
-// no type.
+// Whether only the place can say the type of [node]: a call of a function with instances, or a number without a type that
+// is shifted by a count with one, maybe with other numbers that have none.
 positional fn waiting(c: &Checking.Checking, node: u32) -> bool { return nested_waiting(&c, node) else false }
+
+// Whether [node] says nothing of its type.
+positional fn says_none(c: &Checking.Checking, node: u32) -> bool { return is_untyped(&c, node) or waiting(&c, node) }
 
 positional fn nested_waiting(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
@@ -4725,6 +4747,10 @@ positional fn nested_waiting(c: &Checking.Checking, node: u32) -> bool depth Che
     return has
   }
   if kind != .Binary and kind != .Unary { return false }
+  if kind == .Binary and shifts(find(c.own(node))) {
+    let first = c.part(node, 0)
+    return waiting(&c, first) or (is_untyped(&c, first) and not is_untyped(&c, c.part(node, 1)))
+  }
   var has = false
   var part = c.first(node)
   while part != nowhere bound nowhere {

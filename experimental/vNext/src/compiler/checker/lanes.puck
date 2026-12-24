@@ -375,7 +375,8 @@ positional fn limited(c: &Checking.Checking, found: Checking.Found, to: u32, nod
 }
 
 /// Stops the checker unless [op] takes [a] and [b], of which one is a vector: they are of one kind, or fixed-point
-/// numbers that are multiplied, and have as many lanes, where a single number has as many as the other.
+/// numbers that are multiplied, or a whole number and the count that shifts it, and have as many lanes, where a single
+/// number has as many as the other.
 export positional fn agree(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found, node: u32) {
   let x = opened(&c, a)
   let y = opened(&c, b)
@@ -385,7 +386,8 @@ export positional fn agree(c: &Checking.Checking, op: Pir.Op, a: Checking.Found,
   // Fixed-point numbers of both types make a product, and a whole number beside one is a part of its formula.
   let is_formula = (x.kind.is_fixed() and y.kind.is_integer()) or (x.kind.is_integer() and y.kind.is_fixed())
   let scales = is_formula or (op == .multiply and x.kind.is_fixed() and y.kind.is_fixed())
-  if not is_even or (x.kind != y.kind and not scales) {
+  let shifts = (op == .shift_left or op == .shift_right) and x.kind.is_integer() and y.kind.is_integer()
+  if not is_even or (x.kind != y.kind and not scales and not shifts) {
     let _ = TellTypes.together(&c, node, a, b)
   }
 }
