@@ -592,8 +592,8 @@ export positional fn key_ahead(l: &Linker, m: &Pir.Module, row: u32) -> [u8] {
   return l.key_of(&m, row, l.target.upper)
 }
 
-/// What the store of [link] gets for the function in row [row] of [m], in memory of [stays], or nothing if that cannot be
-/// made or not kept. [open_beside] opened [l] for it.
+/// What the store of [link] gets for the function in row [row] of [m], in memory of [stays], or nothing if that cannot
+/// be made or not kept. [open_beside] opened [l] for it.
 export positional fn text_of(l: &Linker, m: &Pir.Module, row: u32, stays: &Supplies.Supply) -> [u8] {
   if l.key_of(&m, row, l.target.upper) == "" { return "" }
   let mark = l.arena.mark()

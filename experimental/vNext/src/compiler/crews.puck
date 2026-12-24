@@ -13,7 +13,9 @@ foreign puck { fn together(given: ptr, task: ptr, all: ptr, count: u32) }
 /// Runs the function at [task], a `foreign puck` one that takes an address and gives a number that nobody reads, once
 /// with each of [all]. What one works with no other may touch.
 export positional fn run(c: Crew, task: ptr, all: [u64]) {
-  if c.call != 0 { together(at = ptr(c.call), given = ptr(c.given), task = task, all = address(all), count = clamp(length(all))) }
+  if c.call != 0 {
+    together(at = ptr(c.call), given = ptr(c.given), task = task, all = address(all), count = clamp(length(all)))
+  }
 }
 
 /// Where the threads of [c] take memory from.
