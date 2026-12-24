@@ -70,8 +70,9 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
               / 2
               / a
               * 2 when once and a > 1 and not power(a) and not unsigned(x) and bits(x) <= 64
-  min(x, y) => x when high(x) <= low(y)
-  max(x, y) => x when low(x) >= high(y)
+  // Between which numbers a value lies is known for up to 64 bits.
+  min(x, y) => x when high(x) <= low(y) and bits(x) <= 64
+  max(x, y) => x when low(x) >= high(y) and bits(x) <= 64
   max(x, y) - min(x, y) => if x > y then wrap(x - y) else wrap(y - x) when once
   clamp(x, a, b) => min(x, b) when a <= low(x)
   clamp(x, a, b) => max(x, a) when b >= high(x) and a <= b

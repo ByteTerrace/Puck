@@ -1280,6 +1280,15 @@ conversions such as `i64(x)`, on its left side `raw`, and these words:
 | `once` | `when` | whether nothing else uses a result inside the left side |
 | `fits` | `when` | whether all operations of the left side claim that their results fit |
 
+##### Every type that it allows
+
+A rule means every type that its left side and `when` leave. It is right if it holds for all of
+these, and one that holds for some only has to ask for them. `puckc proofs '<rule>'` asks the
+[prover](../src/compiler/rule_domains.puck) about each: it names the types that the rule is proved for, those
+that it is wrong for, with numbers that show it, and those without a proof, which says nothing of
+whether the rule holds there. Where a condition would leave just the proved ones it says which.
+`puckc proofs` does that for the rules of the compiler.
+
 ##### Each rule goes down
 
 Rules feed one another: `x % a` becomes `x - x / a * a`, and `x / a` in that a shift. So the right
