@@ -84,7 +84,6 @@ export positional fn reference(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not b.open(&m, folder, "") {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if folder == "" { b.is_lean = true }
   let r = stack(Run)
   r.begin(&m, &library, &b, programs.used(), out)
   if not r.is_there() {

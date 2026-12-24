@@ -7,11 +7,7 @@ import Shell
 positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
-  (
-    "run",
-    false,
-    "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames [n]]"
-  ),
+  ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--seed s] [--frames [n]]"),
   ("run", false, "                                          [--end low]"),
   (
     "run",
@@ -34,12 +30,6 @@ const lines: [Line] = [
     false,
     "                                          16 lines of each array, and all of it in state.txt beside the save."
   ),
-  (
-    "run",
-    false,
-    "                                          --cores k lets a tick use at most k cores (1 to 64). They change its"
-  ),
-  ("run", false, "                                          time and never its result."),
   ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...], or"),
   ("run", false, "                                          <world>+<how many more>-<digest> if they are many."),
   (
@@ -507,6 +497,17 @@ const lines: [Line] = [
   ("facts", true, "                                          target (Zen 4).")
 ]
 
+// What every command takes, of which [Puckc] takes care.
+const always: [u8] = """
+Each command also takes
+  --cores k                               Use at most k cores (1 to 64), here and in the ticks of `run`. They change the
+                                          time and never the result. PUCK_CORES=k holds every command to that.
+  --kept-at <dir>                         Keep what the next command can take in <dir> and not in the folder c beside
+                                          what is made. Several checkouts and commands can share it at the same time.
+                                          PUCK_KEPT_AT=<dir> says so for every command.
+
+"""
+
 /// Says what all commands take, or with [work] those for work on the compiler.
 export positional fn all(work: bool) {
   for k in 0..length(lines) {
@@ -514,6 +515,7 @@ export positional fn all(work: bool) {
     Shell.say(lines[k].text)
     Shell.say("\n")
   }
+  Shell.say(always)
 }
 
 /// Whether there is a command of this name.
@@ -529,6 +531,7 @@ export positional fn say(name: [u8]) {
       Shell.say(lines[k].text)
       Shell.say("\n")
     }
+    Shell.say(always)
     return
   }
   Shell.say("puckc: there is no command `")

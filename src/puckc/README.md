@@ -63,6 +63,25 @@ Arenas begin with 1 MiB at most there.
 A command over many programs lets each go ([`Symbols.let_go`](../compiler/symbols.puck)) once its pages have what they
 need. Keep what a later step reads as text or numbers of its own, not as a view into a session.
 
+## Several agents on one machine
+
+Give each agent a worktree of its own, and all of them one folder for what is kept, outside the worktrees:
+`PUCK_KEPT_AT=<dir>`, or `--kept-at <dir>` for one command. A build then takes what another tree made of the same
+sources, and after an edit checks and makes only what differs. Commands have to run from the root of their worktree,
+since the paths of the sources as they are named from there are part of what is compared. Any number of commands can use
+the folder at once. Only what `reference` keeps is of one tree, and `seed`, `hashes` and `times` take nothing from there.
+
+Linking the compiler takes about 330 MB and checking it 550 MB, however much there is. Leave that much for each command
+that runs at once. A build uses one core for most of its time and never more than four, so it needs no limit while there
+are at least as many cores as builds. With more, give each agent `PUCK_CORES=1`, or `--cores 1` for one command. The
+ticks of `run` take every core that they get, so agents who play worlds side by side should set it to their share of the
+cores, rounded down. What comes out is the same with any number.
+
+No build takes anything away from the folder. It grows by what each edit makes anew: some megabytes for most, more
+than a hundred for one that changes what a module shows to most others, and some two hundred for each compiler. Whatever
+is taken away is only made again, so any file can go at any time. On Linux `find <dir> -type f -atime +3 -delete` takes
+away what nobody read for three days, where the disk is mounted with `relatime`, as is usual.
+
 ## What a program uses
 
 `puckc ask` can list a module from syntax alone. For a
@@ -120,7 +139,8 @@ checker looked into and all code that its constants ran. The value of a constant
 counts only where the text [names it](../compiler/shown_constants.puck). A module that is checked again and shows
 what it showed before stops the change there.
 
-Another process takes the modules from [files](shelves.puck) in `<out>/c`: `compose`, `build`, `run`,
+Another process takes the modules from [files](shelves.puck) in `<out>/c`, or in the
+[folder that several trees share](#several-agents-on-one-machine): `compose`, `build`, `run`,
 `serve`, `why` and `times` do, and `link` and `reference` in the folder of what they write. `check`,
 `prices`, `ask --code` and the commands that look for names have theirs in `out/c` of the checkout,
 wherever they run. The file of a module is
