@@ -570,62 +570,23 @@ positional fn lanes(c: &Checking.Checking, start: u32) -> [Interfaces.Lane] {
   return all
 }
 
-// The number that a constant without a type is, in lowest terms.
-struct Ratio { over: i256 = 0 under: u128 = 1 is_long: bool = false }
-
-positional fn ratio(c: &Checking.Checking, one: Checking.Constant) -> Ratio {
-  if one.found.gives != .fraction { return Ratio(over = one.found.range.low) }
-  var over: u128 = 0
-  var under: u128 = 1
-  var places: u32 = 0
-  var is_behind = false
-  let digits = c.text(one.found.digits)
-  let is_quotient = Fixed.is_quotient(digits)
-  if length(digits) > 38 and not is_quotient { c.stop(.more_than_128_bits, one.node) }
-  var is_under = false
-  for byte in digits {
-    if byte == '/' {
-      is_under = true
-      under = 0
-    } else if is_under {
-      under = sat(sat(under * 10) + wrap(u128(byte) - '0'))
-    } else if byte == '.' {
-      is_behind = true
-    } else if byte != '_' {
-      over = sat(sat(over * 10) + wrap(u128(byte) - '0'))
-      if is_behind {
-        under = sat(under * 10)
-        wrap(places += 1)
-      }
-    }
-  }
-  let both = max(Integers.gcd(a = over, b = under), 1)
-  let number = i256(over / both)
-  return Ratio(over = if one.found.range.low < 0 then -number else number, under = under / both, is_long = places > 9)
-}
-
-// The type of a constant without one, which says its number in digits, and how the source has it.
+// The type of a constant without one, which says its number in digits: a whole one, or a quotient in lowest terms.
 positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> u32 {
-  let value = c.tree.node(c.part(one.node, 0))
-  let first = c.tree.tokens.token(value.first).start
-  let end = c.tree.tokens.token(wrap(value.end - 1)).end
   let is_whole = one.found.gives != .fraction
-  let own = ratio(&c, one)
-  let row = Types.Type(
-    form = .exact,
-    marks = if is_whole then .whole else .none,
-    low = c.limit(own.over),
-    high = c.limit(own.under),
-    name = c.run(c.tree.tokens.source[first..max(first, end)] else ""),
-  )
-  let at = c.entered(row)
-  if let known = place(&f, at) { return known }
+  let text = c.text(one.found.digits)
+  if not is_whole and not Fixed.is_quotient(text) { c.stop(.more_than_128_bits, one.node) }
+  let over = Fixed.over_of(text)
+  let is_below = one.found.range.low < 0 and over != "0"
   let made = stack(Interfaces.Type)
   made.form = .exact
-  made.name = digits(&c, own.under, one.node)
-  made.home = digits(&c, own.over, one.node)
-  made.marks = if is_whole then 1 else if own.is_long then 2 else 0
-  made.low = c.text(row.name)
+  made.home = if is_whole then digits(&c, one.found.range.low, one.node)
+      else if is_below then c.kept.joined(["-", over])
+      else over
+  made.name = if is_whole then "1" else Fixed.under_of(text)
+  made.marks = if is_whole then Interfaces.is_whole else 0
+  let marks: Types.Marks = if is_whole then .whole else .none
+  let at = c.entered(Types.Type(form = .exact, marks = marks, name = c.run(made.home), home = c.run(made.name)))
+  if let known = place(&f, at) { return known }
   return put(&c, &f, made, at)
 }
 

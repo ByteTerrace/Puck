@@ -1,0 +1,30 @@
+// A constant without a type goes to other modules by its value, however it is written: also one that no decimal is, and
+// one with more digits behind the point than a formula takes from a literal.
+module Sizes
+export const plain = 0.3
+export const summed = 0.3 + 0
+export const below = 0.1 - 0.4
+export const third = 1.0 / 3
+export const small = 1.0 / 1024
+export const long = 0.0009765625
+export const whole = 3.0
+export const count = 6 / 2
+
+module Reader
+import Sizes
+positional fn fixed(x: fixed64 in -100..=100) -> fixed64 { return x * Sizes.plain }
+positional fn again(x: fixed64 in -100..=100) -> fixed64 { return x * Sizes.summed }
+positional fn thirds(x: fixed64 in -100..=100) -> fixed64 { return x * Sizes.third }
+positional fn smaller(x: fixed64 in -100..=100) -> fixed64 { return x * Sizes.small }
+positional fn longer(x: fixed64 in -100..=100) -> fixed64 { return x * Sizes.long }
+positional fn float() -> float32 { return Sizes.summed }
+positional fn small_float() -> float32 { return Sizes.small }
+positional fn half(x: fixed64 in 0..=100) -> fixed64 { return x / Sizes.whole }
+positional fn negative() -> float32 { return Sizes.below }
+
+example {
+  fixed(10) == 3 and again(10) == 3 and thirds(9) == 3
+  smaller(64) == 0.0625 and longer(64) == 0.0625
+  float() == 0.3 and negative() == -0.3 and small_float() == 0.0009765625
+  7 / Sizes.count == 2 and half(7) > 2.3 and half(7) < 2.4
+}

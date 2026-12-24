@@ -1,7 +1,7 @@
-/// What a module sees of others. All that an interface shows gets the name here by
-/// which the source calls it. After `import Lists`, the name `Lists.push` stands for a row of
-/// [Checking.Checking.functions] as `push` does in the module itself, so that whoever looks a name up has nothing to
-/// know of modules. Such a row has no node, and those of this module come before it.
+/// What a module sees of others. All that an interface shows gets the name here by which the source calls it. After
+/// `import Lists`, the name `Lists.push` stands for a row of [Checking.Checking.functions] as `push` does in the module
+/// itself, so that whoever looks a name up has nothing to know of modules. Such a row has no node, and those of this
+/// module come before it.
 ///
 /// `orders.push(x)` calls a function of the module that declares the type of `orders`, imported or not. So the
 /// interfaces of these modules are read too. Their names are there, but a source that writes one gets no further than
@@ -611,28 +611,22 @@ positional fn table(c: &Checking.Checking, name: u32, is: Types.Type, lanes: [In
   return made
 }
 
-// The number without a type that [it] is, or nothing if that is worked out by a formula.
+// The number without a type that [it] is, or nothing if that is too long.
 positional fn exact(c: &Checking.Checking, it: Interfaces.Type) -> Checking.Found {
   let digits = unsigned(it.home)
   let is_below = length(digits) < length(it.home)
-  if it.marks & 1 != 0 {
-    if length(digits) > 60 { return Checking.Found() }
+  if length(digits) > 60 or length(it.name) > 60 { return Checking.Found() }
+  if it.marks & Interfaces.is_whole != 0 {
     var value: i256 in 0..1 << 200 = 0
     for byte in digits { value = clamp(value * 10 + (i256(byte) - '0')) }
     return c.number(.none, if is_below then -value else value, Checking.nowhere)
   }
-  let sign = Bounds.exactly(if is_below then -1 else 1)
-  let text = unsigned(it.low)
-  if any(for byte in text { byte != '.' and byte != '_' and (byte < '0' or byte > '9') }) {
-    if it.marks & 2 != 0 or length(digits) + length(it.name) > 78 { return Checking.Found() }
-    return Checking.Found(
-      gives = .fraction,
-      fresh = true,
-      digits = c.run(c.kept.joined([digits, "/", it.name])),
-      range = sign,
-    )
-  }
-  return Checking.Found(gives = .fraction, fresh = true, digits = c.run(text), range = sign)
+  return Checking.Found(
+    gives = .fraction,
+    fresh = true,
+    digits = c.run(c.kept.joined([digits, "/", it.name])),
+    range = Bounds.exactly(if is_below then -1 else 1),
+  )
 }
 
 // [text] without a sign before it.

@@ -23,7 +23,7 @@ import Texts
 import Views
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 13]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 14]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -66,6 +66,8 @@ export const is_optional: u32 = 4
 /// The marks of a [Form.view]: one that is written through, and one that stands for the one thing that it shows.
 export const is_written: u32 = 1
 export const is_one: u32 = 2
+/// The mark of a [Form.exact] that is a whole number and no fraction, which takes other types.
+export const is_whole: u32 = 1
 
 /// The kinds of numbers that no layout has: an open one, and an address.
 export const open_kind: u32 = 254
@@ -126,9 +128,9 @@ export struct Type {
   kind: u32            /// the kind of a number, or of that by which an enum counts
   count: u32           /// how many lanes, elements or members at most, or which of the open types it is
   of: u32              /// the type of its elements, of what it shows, of what a function gives, or that was open
-  home: [u8]           /// the module that declares it: none for this one
+  home: [u8]           /// the module that declares it: none for this one. Of a constant these are the digits,
   name: [u8]           /// its name, or the field that a population is. Of a constant this is what it is divided by.
-  low: [u8]            /// the ends of a range, or how a constant is written and how it is written better
+  low: [u8]            /// the ends of a range
   high: [u8]
   members: [Member]
   gone: [[u8]]         /// the names of members that were there earlier
@@ -282,7 +284,11 @@ export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth 40 bo
     return
   }
   match of.form {
-    none, exact, behaviour { say(&p, of.low) }
+    none, behaviour { say(&p, of.low) }
+    exact {
+      say(&p, of.home)
+      if of.name != "1" { say_two(&p, "/", of.name) }
+    }
     number, ranged {
       say(&p, kind.name())
       if of.count > 1 { say_two(&p, "x", count) }
@@ -648,8 +654,6 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.home = p.string(it.home)
       it.name = p.string(it.name)
       it.marks = p.byte(it.marks)
-      it.low = p.string(it.low)
-      it.high = p.string(it.high)
     }
     population {
       it.of = p.word(it.of)

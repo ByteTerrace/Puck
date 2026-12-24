@@ -29,7 +29,7 @@ name appears in fault messages.
 Bodies travel into callers unless the module is raw, implements an interface, has a
 cell or calls code whose body cannot travel.
 
-[PUCKIFC v13](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v14](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
@@ -40,6 +40,8 @@ result types, effect, positional flag, names, shader restriction, facts and reta
 A byte counts the views (255 means all). Each uses four bytes for `Of, Deep, Into, At`.
 Flag 32 adds the asker index plus one, or zero for none. Generics record a type
 parameter and entries per version. Flag 16 adds the lane parameter and counts.
+A constant without a type stands there as two whole numbers in lowest terms, so `0.3` and
+`0.3 + 0` give the same interface.
 
 Both [targets](abi.md#1-the-puck-abi) share import order, state layout,
 saves and recordings. [Instructions](../src/compiler/instructions.puck) says which has which.

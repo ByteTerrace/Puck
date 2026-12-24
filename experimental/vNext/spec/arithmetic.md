@@ -33,7 +33,8 @@ A lane stays exact through sums, products, negation, `abs`, `min`, `max`,
 step. At the finest common scale, the largest magnitude allowed by the
 ranges must fit 256 bits. For `floor` and `round`, include 1 as well.
 
-A decimal inside a formula has at most nine fractional digits (`R016`).
+A decimal that is written in a formula has at most nine fractional digits (`R016`). A constant without a type
+can have more, and counts as its exact value.
 A literal stored directly as a constant, typed binding, argument or result,
 or compared with a stored value, can have more. It rounds to the nearest step.
 

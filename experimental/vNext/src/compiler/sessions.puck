@@ -900,24 +900,6 @@ positional fn part_before(s: &Session, at: u32) -> u32? {
   return none
 }
 
-// Whether the checker reads the same from the interfaces [a] and [b]. Those of whole numbers without a type also have
-// the text that the source gives them, which no importer asks for.
-positional fn says_the_same(s: &Session, a: [u8], b: [u8]) -> bool {
-  return a == b or (a != "" and b != "" and s.without_spelling(a) == s.without_spelling(b))
-}
-
-positional fn without_spelling(s: &Session, bytes: [u8]) -> [u8] {
-  let face = stack(Interfaces.Interface)
-  if not s.read_face(bytes, &face) { return bytes }
-  let types = s.room.copy(face.types)
-  for k in 0..length(types) { if types[k].form == .exact and types[k].marks & 1 != 0 { types[k].low = "" } }
-  face.types = types
-  let p = stack(Pens.Pen)
-  p.write(&s.room.from)
-  if not Interfaces.pass(&p, &face) or not p.is_whole() { return bytes }
-  return p.text.used()
-}
-
 // The names of the checker, its types and what it was shown lie in the session that checked the module at [made], and
 // were only for the check.
 positional fn leave_behind(made: u64) {
@@ -1075,9 +1057,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     one.is_alike = true
   } else if let was = &earlier(&s)[0] {
     if let there = was.parts.get(s.part_before(at) else nowhere) {
-      one.is_alike = s.says_the_same(there.shown, one.shown)
-          and there.implements == one.implements
-          and there.is_raw == one.is_raw
+      one.is_alike = there.shown == one.shown and there.implements == one.implements and there.is_raw == one.is_raw
     }
   }
   return true

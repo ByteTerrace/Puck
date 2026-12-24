@@ -617,7 +617,7 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
   // Only a type that is written stays with a constant. What a function or `tzcnt` gave is a number like one that stands
   // there.
   if c.count(it.node) == 1 and found.gives == .number { found = Fixed.typeless(&c, found) }
-  if found.gives == .fraction and found.plan != 0 { found = Fixed.kept(&c, found, value) }
+  if found.gives == .fraction { found = Fixed.kept(&c, found, value) }
   if found.gives == .value { return never(&c, .worked_out_constants, value) }
   if c.row(found.type).traits & .holds_address != .none {
     return TellResults.constant(&c, value, false)

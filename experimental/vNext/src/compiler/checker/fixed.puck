@@ -34,6 +34,9 @@ const longest: i256 = (1 << 47) - 1
 // The most places behind the point of a decimal in a formula.
 const most_places: u32 = 9
 
+// The most digits of a decimal that a constant keeps as a quotient, which 128 bits hold.
+const most_digits: u64 = 38
+
 /// The number without a type [found] as one of [kind], rounded to a step.
 export positional fn number(
   c: &Checking.Checking,
@@ -173,23 +176,55 @@ export positional fn typeless(c: &Checking.Checking, a: Checking.Found) -> Check
   )
 }
 
-/// The number without a type that [a] is, whose formula goes with its function, as one that a constant keeps: two whole
-/// numbers, of which the first is divided by the second.
+/// The fraction without a type [a] as one that a constant keeps: two whole numbers in lowest terms, of which the first
+/// is divided by the second. So it says its value, and not how that is written. A longer decimal stays as it is.
 export positional fn kept(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
   let f = c.plans.node(a.plan)
+  var own = f.step
+  var sign = clamp(f.low, -1, 1)
+  if a.plan == 0 {
+    let text = c.text(a.digits)
+    if is_quotient(text) or length(text) > most_digits { return a }
+    let said = decimal(text)
+    own = Planning.step(said.over, said.under)
+    sign = clamp(a.range.low, -1, 1)
+  }
   let most = Bounds.between(0, 1i256 << 127)
-  let over = f.step.over * abs(clamp(f.low, -1, 1))
-  if not Bounds.exactly(over).within(most) or not Bounds.exactly(f.step.under).within(most) {
+  let over = own.over * abs(sign)
+  if not Bounds.exactly(over).within(most) or not Bounds.exactly(own.under).within(most) {
     c.stop(.more_than_128_bits, node)
     return a
   }
   let line = c.kept.joined([
     c.kept.decimal(Bounds.bits(.u128, over)),
     "/",
-    c.kept.decimal(Bounds.bits(.u128, f.step.under))
+    c.kept.decimal(Bounds.bits(.u128, own.under))
   ])
-  let sign = Bounds.exactly(if f.low < 0 then -1 else 1)
-  return Checking.Found(gives = .fraction, fresh = true, after = a.after, digits = c.run(line), range = sign)
+  let range = Bounds.exactly(if sign < 0 then -1 else 1)
+  return Checking.Found(gives = .fraction, fresh = true, after = a.after, digits = c.run(line), range = range)
+}
+
+/// The first of the two whole numbers of the quotient [text], as [kept] has it.
+export positional fn over_of(text: [u8]) -> [u8] {
+  let slash = first_position(for byte in text where byte == '/') else { return text }
+  return text[0..slash]
+}
+
+/// The second of them, by which it is divided.
+export positional fn under_of(text: [u8]) -> [u8] {
+  let slash = first_position(for byte in text where byte == '/') else { return "1" }
+  return text[slash + 1..]
+}
+
+/// The digits of [found], a fraction without a type, as a decimal, or nothing where it has no end or is a formula.
+export positional fn as_decimal(c: &Checking.Checking, found: Checking.Found) -> [u8] {
+  let text = c.text(found.digits)
+  if found.plan != 0 or not is_quotient(text) { return if found.plan != 0 then "" else text }
+  let over = Texts.parse_digits(text = over_of(text)) else { return "" }
+  let under = Texts.parse_digits(text = under_of(text)) else { return "" }
+  let w = stack(Texts.Writer(to = stack([u8; Literals.longest])))
+  if under == 0 or not Literals.write_quotient(&w, over, under) or w.missed > 0 { return "" }
+  return c.kept.copy(w.shortened())
 }
 
 positional fn decimal(text: [u8]) -> Decimal {
