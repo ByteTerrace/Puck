@@ -88,9 +88,9 @@ fn keep_ranges(by: &Pages.System, at: ptr, ready: bool) -> bool {
 // out, and start later arenas in the untouched tails. Windows needs a single reservation for each commit.
 struct Range { base: ptr left: u64 busy: bool }
 
-fn guarded(by: &Pages.System, bytes: u64) -> ptr {
+fn guarded(table: ptr, bytes: u64, reserve: fn(bytes: u64) -> ptr) -> ptr {
   if bytes == 0 { return null }
-  let ranges = view_from_pointer(&[Range], by.guard, Pages.step / size(Range))
+  let ranges = view_from_pointer(&[Range], table, Pages.step / size(Range))
   for k in 0..length(ranges) {
     let r = &ranges[k]
     if r.busy { continue }
@@ -98,7 +98,7 @@ fn guarded(by: &Pages.System, bytes: u64) -> ptr {
       if r.left != 0 { continue }
       // Leave room for another arena of the same size after this one closes.
       let more = Pages.whole(bytes = sat(bytes + bytes / 8)) else bytes
-      let at = by.reserve(more)
+      let at = reserve(bytes = more)
       if at == null { break }
       r.base = at
       r.left = more
@@ -107,7 +107,7 @@ fn guarded(by: &Pages.System, bytes: u64) -> ptr {
     return r.base
   }
   // Without a slot we still guard the whole range, but lose the tail.
-  return by.reserve(bytes)
+  return reserve(bytes = bytes)
 }
 
 fn retire(by: &Pages.System, base: ptr, ready: u64, peak: u64) {
@@ -130,7 +130,8 @@ fn retire(by: &Pages.System, base: ptr, ready: u64, peak: u64) {
 export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
   // [Pages.reserve] refuses zero bytes, so it refuses a size above [Pages.most] too.
   let bytes = Pages.whole(bytes = most) else 0
-  let base = if by.guard == null then by.reserve(bytes) else guarded(by = &by, bytes = bytes)
+  let base = if by.guard == null then by.reserve(bytes)
+      else guarded(table = by.guard, bytes = bytes, reserve = (n) { by.reserve(n) })
   if base == null {
     of.start(base = null, bytes = 0)
     return false
@@ -517,6 +518,20 @@ example {
   address(more) == base + 256
   a.in_use() == 273 and first.in_use() == 256
   a.close()
+}
+
+// Eight steps need one extra step. Nine need two. On failure ask again for just the requested bytes.
+example {
+  let ranges = stack([Range; Pages.step / size(Range)])
+  let table = address(ranges)
+  let a = ptr(65536)
+  let b = ptr(1048576)
+  guarded(table = table, bytes = 524288, reserve = (n) { if n == 589824 then a else null }) == a
+  ranges[0].busy and ranges[0].base == a and ranges[0].left == 589824
+  guarded(table = table, bytes = 589824, reserve = (n) { if n == 720896 then b else null }) == b
+  ranges[1].busy and ranges[1].base == b and ranges[1].left == 720896
+  guarded(table = table, bytes = 65536, reserve = (n) { if n == 65536 then b else null }) == b
+  not ranges[2].busy and ranges[2].left == 0
 }
 
 // Supply three reserved ranges. The first is too small and the second is busy. No system will commit a page.
