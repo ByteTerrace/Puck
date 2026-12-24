@@ -233,7 +233,7 @@ positional fn record(c: &Checking.Checking, to: Checking.Function, home: [u8], n
 /// none.
 export positional fn named(c: &Checking.Checking, node: u32) -> u32 {
   let what = c.meant(node)
-  if what.means == .later { c.stop(what.why, node) }
+  if what.means == .later { c.follow(what.why, node) }
   if not c.goes_on() { return 0 }
   if what.means == .field and is_own_script(&c, node) {
     let nth = Scripts.numbered(&c, c.word(node, 0))

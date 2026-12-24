@@ -156,7 +156,7 @@ export positional fn look(c: &Checking.Checking) {
 positional fn looked(c: &Checking.Checking, at: u32) {
   let own = &c.scripts.used()[at] else { return }
   let what = c.meaning(own.of)
-  if what.means == .later { c.stop(what.why, own.node) }
+  if what.means == .later { c.follow(what.why, own.node) }
   let of = c.structs.get(what.at) else Checking.Struct()
   let is_struct = what.means == .type and c.kind(of.node) == .Struct and of.lanes == 0
   if not is_struct { TellScripts.not_a_struct(&c, own) }

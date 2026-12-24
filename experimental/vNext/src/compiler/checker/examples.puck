@@ -103,7 +103,7 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32, only_used: boo
     return
   }
   if own.workloads > 0 { TellDeclared.test_after_workload(&c, node) }
-  if what.means == .later { c.stop(what.why, node) }
+  if what.means == .later { c.follow(what.why, node) }
   if word == "example" {
     own.examples = min(own.examples, nowhere - 1) + 1
     let name = numbered(&c, own.name, own.examples, "'example")
@@ -148,7 +148,7 @@ positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Chec
     TellDeclared.missing_test_owner(&c, node)
     return
   }
-  if what.means == .later { c.stop(what.why, node) }
+  if what.means == .later { c.follow(what.why, node) }
   if own.workloads == 0 { own.first_workload = c.tests.count }
   own.workloads = min(own.workloads, nowhere - 1) + 1
   let text = c.word(node, 1)

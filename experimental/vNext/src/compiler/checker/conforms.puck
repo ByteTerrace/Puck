@@ -72,7 +72,7 @@ export positional fn take(c: &Checking.Checking, it: &Interfaces.Interface, rows
   for k in 0..min(length(shown), length(asked)) {
     let what = c.meaning(Imports.under(&c, home, asked[k].name))
     if what.means != .function {
-      c.stop(what.why, node)
+      c.follow(what.why, node)
       return
     }
     let want = c.functions.get(what.at) else { return }

@@ -280,7 +280,7 @@ export positional fn find(c: &Checking.Checking, env: u32) {
     // Without this one nobody knows where the others are.
     if what.means == .later {
       if c.telling and what.why == .fault { continue }
-      c.stop(what.why, one.node)
+      c.follow(what.why, one.node)
     }
     if not c.goes_on() { return }
     let type = Records.said(&c, one.type)

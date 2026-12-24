@@ -131,7 +131,7 @@ export positional fn type(c: &Checking.Checking, name: u32, count: u32, node: u3
 /// The type of the struct in the family [name] with [lanes].
 export positional fn of(c: &Checking.Checking, name: u32, lanes: u32, node: u32) -> u32 {
   let what = named(&c, name, lanes)
-  if what.means == .later { c.stop(what.why, node) }
+  if what.means == .later { c.follow(what.why, node) }
   if what.means != .type {
     TellCalls.count(&c, node, name, some(&c, name))
     return 0
