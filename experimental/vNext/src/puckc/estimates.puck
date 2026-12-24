@@ -14,6 +14,7 @@ import Sessions
 import Shell
 import Shelves
 import Symbols
+import Workloads
 import Workspace
 
 const nowhere: u32 = Pir.nowhere
@@ -318,6 +319,8 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
     Codes.read_records(&m, &pools)
     ask_worlds(&s, &pools, part, module, function, upper, &with)
   }
+  let blocks = stack(Lists.List(Workloads.Block))
+  Workloads.run(&s, part, &m.system, upper, false, plain(name), &blocks)
   let again = Codes.function(&s, part, name) else { return 1 }
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
@@ -325,7 +328,7 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   if not b.open(&m.system, upper) or not b.make(&m.system, &s.merge.to, roots, false) {
     return Workspace.refuse(first = b.trouble(), second = "", third = "")
   }
-  say_listing(&p, &s, &b, &pools, with, part, module, function, again)
+  say_listing(&p, &s, &b, &pools, with, blocks.used(), part, module, function, again)
   Shell.say(p.text.used())
   b.close()
   s.close()
@@ -338,6 +341,7 @@ positional fn say_listing(
   b: &Priced.Bench,
   pools: &CallRecords.Pools,
   with: Worlds,
+  blocks: [Workloads.Block],
   part: u32,
   module: [u8],
   function: [u8],
@@ -366,6 +370,24 @@ positional fn say_listing(
   p.write("; its code with what it calls is ")
   Codes.write_identity(&p, &b.linked)
   p.write("\n")
+  // What the line before says knows of no cases: a quotient has 10 bits, and of two ways nobody knows which is usual.
+  for one in blocks {
+    p.write("Its `workload")
+    if one.name != "" {
+      p.write(" ")
+      p.write(one.name)
+    }
+    p.write("` usually takes ")
+    if one.refused != "" {
+      p.write("no time that is known: ")
+      p.write(one.refused)
+    } else {
+      CallTimes.write(&p, one.usual, " ns")
+      p.write(", as a caller has it, for ")
+      p.write(if one.shares == "" then "code without jumps" else one.shares)
+    }
+    p.write("\n")
+  }
   let nobody = stack(CallRecords.Pool)
   let calls = with.pool != nowhere
   let pool = &pools.pools.used()[with.pool] else &nobody
