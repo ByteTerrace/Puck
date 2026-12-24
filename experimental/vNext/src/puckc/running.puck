@@ -46,6 +46,7 @@ struct Options {
 
 // What plays: its store, and the program that runs it on a thread of its own.
 struct Play {
+  out: [u8]
   root: [u8]
   objects: [u8]
   launcher: [u8]
@@ -379,7 +380,8 @@ positional fn has_changed(m: &Shell.Shell, w: &Watch, paths: [Shell.Path]) -> bo
 // of one processor at most, and a save waits for 5 ms at most where the files are few.
 fn pause(spent: u64) -> u64 { return clamp(sat(spent * 10), 5000000, 100000000) }
 
-// Makes the edit that the files are now, and gives it to the worlds. Returns whether it did.
+// Makes the edit that the files are now, and gives it to the worlds. Returns whether it did. The program is checked in
+// [s], which holds nothing, and what is the same in [before] is taken from there. That one is closed at the end.
 positional fn edit(
   m: &Shell.Shell,
   p: &Play,
@@ -387,18 +389,22 @@ positional fn edit(
   first: [Shell.Path],
   known: &Lists.List(Builds.World),
   kept: &Supplies.Supply,
+  s: &Sessions.Session,
+  before: &Sessions.Session,
 ) -> bool {
   let began = Shell.now()
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
-  let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
-  if not s.open(by = &m.system) or not b.open(&m, p.root, p.objects) { return false }
+  if not s.open(by = &m.system) or not b.open(&m, p.out, p.objects) { return false }
+  s.follow(&before)
   var is_done = false
   if Workspace.give(&m, &l, &s, paths) {
     Building.resume(&m, &s, p.root, p.objects)
     s.makes = true
-    if s.check() and not Messages.say(&m, &s) {
+    let is_checked = s.check()
+    Building.say_checked(&m, &s)
+    if is_checked and not Messages.say(&m, &s) {
       let now = families(&m, &s)
       var is_same = length(now) == length(first)
       for k in 0..length(now) { if now[k].text != (first[k] else Shell.Path()).text { is_same = false } }
@@ -426,7 +432,7 @@ positional fn edit(
     }
   }
   b.close()
-  s.close()
+  before.close()
   Shell.say(if is_done then "edit made in " else "the worlds play on as they were; ")
   Shell.say_number(sat(Shell.now() - began) / 1000000)
   Shell.say(" ms\n")
@@ -517,6 +523,7 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   }
   let p = stack(Play)
   let out = m.whole(o.out)
+  p.out = out
   p.root = m.room.joined([out, "/run/"])
   for k in 0..length(names) {
     if k > 0 { p.root = m.room.joined([p.root, "+"]) }
@@ -632,6 +639,8 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let watch = stack(Watch)
   look(&m, paths.used(), &watch.seen)
   let follows = o.ticks == 0 and o.frames == 0
+  let other = stack(Sessions.Session)
+  var is_second = false
   var wait = pause(spent = 0)
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = wait)
@@ -640,7 +649,14 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
     let is_new = follows and has_changed(&m, &watch, paths.used())
     from = hear(&m, p.root, from, known.used())
     wait = pause(spent = sat(Shell.now() - began))
-    if is_new { let _ = edit(&m, &p, paths.used(), names, &known, &kept) }
+    if is_new {
+      if is_second {
+        let _ = edit(&m, &p, paths.used(), names, &known, &kept, &s, &other)
+      } else {
+        let _ = edit(&m, &p, paths.used(), names, &known, &kept, &other, &s)
+      }
+      is_second = not is_second
+    }
     m.arena.reset(mark)
   }
   let _ = hear(&m, p.root, from, known.used())
@@ -730,13 +746,18 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let _ = Os.listen_quit()
   let quit = view_from_pointer(&[u32], Os.quit_cell(), 1)
   let watch = stack(Watch)
+  let first = stack(Sessions.Session)
+  let second = stack(Sessions.Session)
+  var is_second = false
   while atomic_add(u32, address(quit), 0) == 0 unbounded {
     let began = Shell.now()
     let mark = m.arena.mark()
     let is_new = has_changed(&m, &watch, paths.used())
     let wait = pause(spent = sat(Shell.now() - began))
     if is_new {
-      let _ = Building.compose(&m, words)
+      let _ = if is_second then Building.again(&m, words, &second, &first)
+          else Building.again(&m, words, &first, &second)
+      is_second = not is_second
       Shell.say("waiting for the next change; Ctrl+C ends\n")
     }
     m.arena.reset(mark)

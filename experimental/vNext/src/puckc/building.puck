@@ -78,12 +78,51 @@ positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
 }
 
 /// `puckc build`.
-export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 { return work(&m, words, false) }
+export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let s = stack(Sessions.Session)
+  let code = work(&m, words, false, &s, &stack(Sessions.Session))
+  s.close()
+  return code
+}
 
 /// `puckc compose`.
-export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 { return work(&m, words, true) }
+export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let s = stack(Sessions.Session)
+  let code = work(&m, words, true, &s, &stack(Sessions.Session))
+  s.close()
+  return code
+}
 
-positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
+/// Does what `puckc compose` does in [s], which holds nothing, and takes from [before] what is the same there
+/// ([Sessions.follow]). Then [before] holds nothing, and [s] stays open for the next time.
+export positional fn again(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  s: &Sessions.Session,
+  before: &Sessions.Session,
+) -> u32 {
+  let code = work(&m, words, true, &s, &before)
+  before.close()
+  return code
+}
+
+/// Says how many modules were checked, if `PUCK_KEPT` asks what is kept.
+export positional fn say_checked(m: &Shell.Shell, s: &Sessions.Session) {
+  if m.variable("PUCK_KEPT") == "" { return }
+  Shell.warn("checked ")
+  Shell.warn(m.room.decimal(s.anew))
+  Shell.warn(" of ")
+  Shell.warn(m.room.decimal(count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))))
+  Shell.warn(" modules\n")
+}
+
+positional fn work(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  plans: bool,
+  s: &Sessions.Session,
+  before: &Sessions.Session,
+) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   var out: [u8] = "out"
   var at: u64 = 0
@@ -104,13 +143,13 @@ positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
     let _ = Workspace.refuse(first = "name a file or a folder", second = "", third = "")
     return 2
   }
-  let s = stack(Sessions.Session)
   let library = stack(Workspace.Library)
   let b = stack(Builds.Build)
   let folder = m.room.joined([out, "/o"])
   if not s.open(by = &m.system) or not b.open(&m, out, folder) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
+  s.follow(&before)
   Workspace.open_library(&m, &library)
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   Linking.tell(&m, &s, "reading")
@@ -119,6 +158,7 @@ positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
+  say_checked(&m, &s)
   if Messages.say(&m, &s) { return 1 }
   Linking.tell(&m, &s, "checking")
   let is_done = write(&m, &s, &b, out, plans)
@@ -131,7 +171,6 @@ positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
   }
   Shell.warn(b.told.used())
   b.close()
-  s.close()
   if not is_done { return 1 }
   Shell.say("object directory ")
   Shell.say(folder)

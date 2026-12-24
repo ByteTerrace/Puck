@@ -337,6 +337,7 @@ export positional fn session(r: &Map, s: &Sessions.Session) {
   r.list("Sessions.Session.beyond", &s.beyond)
   r.list("Sessions.Session.running", &s.running)
   r.list("Sessions.Session.extra", &s.extra)
+  r.list("Sessions.Session.versions", &s.versions)
   r.enter("Sessions.Session.code.arena", &s.code.arena)
   r.code(&s.code, &s.made)
   r.enter("Sessions.Session.merge.arena", &s.merge.arena)
@@ -362,6 +363,7 @@ export positional fn session(r: &Map, s: &Sessions.Session) {
     if one.realm != 0 { r.enter("Sessions.Realm.arena", &Sessions.realm_at(one.realm)[0].arena) }
   }
   for at in s.extra.used() { r.checked("Checking.Checking.kept_arena, in Session.extra", at) }
+  for one in s.versions.used() { r.checked("Checking.Checking.kept_arena, in Session.versions", one.made) }
 }
 
 positional fn linked(r: &Map, l: &Linker.Linked) {

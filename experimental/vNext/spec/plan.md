@@ -7,12 +7,19 @@ The [node](../src/node/plans.puck) reads the same bytes. A switch takes effect a
 ## 1. Products and their keys
 
 An image, an interface, a layout and a shader are named by the SHA-256 of their bytes.
-[Builds](../src/puckc/builds.puck) keeps what it made of a module under a key, the digest
+[Builds](../src/puckc/builds.puck) finds what it made of a module by two keys. The first is the digest
 of all that its code follows from, in this order: the compiler's own program, its system,
 the module's name, the numbers that a world gives it, the state layout before it and
 whether that `migrate` is settled, and the names and texts of the modules that it reaches
 and of all interfaces. [Number inputs](lang.md#8-worlds) take their effective values, so
 equal ones share code.
+
+Where that key is new, each image and each shader is looked for by what its code means: the
+digest of the compiler, the system and the [text](../src/compiler/code_keys.puck) of the code that
+goes into it, after the modules are put together and what no export reaches is gone. For an image
+the name of the module, the digests of the interfaces that it shows and calls, and the ordinals of
+those calls go before that. The text leaves out comments, places in the source, the order of
+declarations and the names of private functions and of values.
 
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module
