@@ -402,7 +402,7 @@ fn character(s: &Block, unit: u16) {
 // Deduplicates key repeats so each key emits one down and one up event.
 positional fn key(s: &Block, code: u32, down: bool) {
   let word = (code >> 6) & 3
-  let bit = 1 << u64(code & 63)
+  let bit = 1u64 << (code & 63)
   if down == (s.keys[word] & bit != 0) { return }
   s.keys[word] = s.keys[word] ^ bit
   s.tell(kind = .key, code = code & 0xFF, value = if down then 1 else 0)
@@ -420,7 +420,7 @@ fn read_keys(s: &Block) {
 
 // Captures the mouse while any button is held so releases outside the window are still received.
 positional fn button(s: &Block, window: ptr, n: u32, down: bool) {
-  let bit = 1 << (n & 7)
+  let bit = 1u32 << (n & 7)
   let held = s.buttons
   if down == (held & bit != 0) { return }
   s.buttons = held ^ bit

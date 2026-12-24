@@ -373,9 +373,9 @@ call, including those made deeper in the recursion.
 `ends` in the header says which parameters lose their memory. It stands after `depth` and `bound` and before `where`:
 
 ```puck
-export fn close(of: &Arena) ends of { … }
-export fn reset(of: &Arena, to: u64) ends of since to { … }
-export fn reset(of: &Reserve) ends of.source { … }
+export fn close(of: &Arena) ends of { }
+export fn reset(of: &Arena, to: u64) ends of since to { }
+export fn reset(of: &Reserve) ends of.source { }
 ```
 
 - `ends of` ends what was taken from the sources in `of`, and what the views in `of` show, on return. A parameter
@@ -569,7 +569,10 @@ handle failure with `else` (`R001`). A call has its declared result type.
 An untyped binding takes the operand type. Mixed operands, branches,
 `min`, `max` and `clamp` use a wider enclosing type when available.
 Incompatible types such as `u32` and `i32` need conversion (`T001`).
-A shift count can have any integer type without affecting result width.
+A shift count can have any integer type, also beside lanes, without affecting
+result width. A bare number that a variable count shifts takes its type from
+the place or from what stands beside it. With neither, as in
+`let bit = 1 << n`, it is an `i32` like any other bare number.
 
 `sat` saturates one operation to the type bounds. Its operands must fit.
 It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`.
@@ -586,7 +589,7 @@ exceeds 256 bits. For example, with `const m: u128 = greatest(u128)`,
 `wrap(m * m)` gives 1 and `sat(m * m)` gives `m`.
 
 `sat`, `~`, `<<` and a nested `wrap` use operand width, even through an
-untyped binding. Implicit widening requires proof that the result fits
+untyped binding. By a variable count, `<<` keeps the low bits of that width. Implicit widening requires proof that the result fits
 or agrees with the wider computation (`T050`). Widen an operand in
 `wrap(u64(a) * b) / c` or explicitly widen the result in `u64(wrap(a * b))`.
 

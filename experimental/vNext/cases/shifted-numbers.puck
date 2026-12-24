@@ -1,0 +1,209 @@
+// A number without a type that is shifted has the type of its place, or that of what stands beside it. The count has a
+// type of its own, which says nothing of that.
+module Low
+export positional fn low(n: u32 in 0..64) -> u64 { return greatest(u64) << n }
+export positional fn low8(n: u32 in 0..8) -> u8 { return greatest(u8) << n }
+export positional fn wide(n: u32 in 0..256) -> u256 { return greatest(u256) << n }
+export positional fn same(n: u64 in 0..64) -> u64 { return greatest(u64) << n }
+
+// As every `<<`, these keep the low bits of their type.
+example {
+  low(0) == greatest(u64) and low(63) == 1u64 << 63 and same(63) == low(63)
+  low8(1) == 254 and low8(7) == 128 and wide(1) == greatest(u256) - 1 and wide(255) == 1u256 << 255
+}
+
+// Each type of a number beside each type of a count.
+module EachWidth
+
+fn typed(as: T, n: u32 in 0..8) -> T where T in integer {
+  let most: T = greatest(T)
+  let first: T = least(T)
+  let one: T = 1
+  return wrap((most << n) + (most >> n) + (first >> n) + (one << n) + (as << n))
+}
+
+fn by_u8(as: T, n: u8 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_u16(as: T, n: u16 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_u32(as: T, n: u32 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_u64(as: T, n: u64 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_u128(as: T, n: u128 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_u256(as: T, n: u256 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_i8(as: T, n: i8 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_i16(as: T, n: i16 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_i32(as: T, n: i32 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_i64(as: T, n: i64 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_i128(as: T, n: i128 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+fn by_i256(as: T, n: i256 in 0..8) -> T where T in integer {
+  let up: T = greatest(T) << n
+  let down: T = greatest(T) >> n
+  let first: T = least(T) >> n
+  let one: T = 1 << n
+  return wrap(up + down + first + one + (as << n))
+}
+
+property(as: T, n: u32 in 0..8) {
+  let all = typed(as = as, n = n)
+  by_u8(as = as, n = u8(n)) == all and by_u16(as = as, n = u16(n)) == all and by_u32(as = as, n = u32(n)) == all
+  by_u64(as = as, n = u64(n)) == all and by_u128(as = as, n = u128(n)) == all and by_u256(as = as, n = u256(n)) == all
+  by_i8(as = as, n = i8(n)) == all and by_i16(as = as, n = i16(n)) == all and by_i32(as = as, n = i32(n)) == all
+  by_i64(as = as, n = i64(n)) == all and by_i128(as = as, n = i128(n)) == all and by_i256(as = as, n = i256(n)) == all
+}
+
+// Whatever takes the number says its type.
+module Places
+struct Thing { bits: u64 }
+fn given(x: u64) -> u64 { return x }
+fn passed(n: u32 in 0..64) -> u64 { return given(x = 1 << n) }
+fn made(n: u32 in 0..64) -> Thing { return Thing(bits = 3 << n) }
+fn chosen(n: u32 in 0..64) -> u64 { return if n > 4 then 1 << n else 3 << n }
+fn assigned(n: u32 in 0..64) -> u64 {
+  var x: u64 = 0xFFFFFFFFFFFF << n
+  x = x | (1 << n)
+  return x
+}
+fn cast(n: u32 in 0..64) -> u64 { return u64((1 << n) - 1) }
+fn cut(n: u32 in 0..64) -> u64 { return wrap((1 << n) * 3) }
+fn twice(n: u32 in 0..64, m: i8 in 0..64) -> u64 { return 1 << n << m }
+fn of(v: [u8], n: u32 in 0..64) -> u8 { return v[1 << n] else 0 }
+example {
+  passed(n = 63) == 1u64 << 63 and made(n = 40).bits == 3u64 << 40 and chosen(n = 5) == 32 and chosen(n = 1) == 6
+  assigned(n = 16) == 0xFFFFFFFFFFFF0000 and cast(n = 40) == greatest(u64) >> 24 and cut(n = 63) == 1u64 << 63
+  twice(n = 30, m = 33) == 1u64 << 63 and of(v = "abc", n = 1) == 'c' and of(v = "abc", n = 40) == 0
+}
+
+// So does what stands beside it, on either side.
+module Neighbours
+fn after(x: u64, n: u32 in 0..64) -> u64 { let y = x | (1 << n) return y }
+fn before(x: u64, n: u32 in 0..64) -> u64 { let y = (1 << n) | x return y }
+fn without(x: u64, n: u32 in 0..64) -> u64 { let y = ~(1 << n) & x return y }
+fn is_it(x: u64, n: u32 in 0..64) -> bool { return 1 << n == x and x == 1 << n }
+fn is_below(x: u64, n: u32 in 0..64) -> bool { return (1 << n) - 1 >= x }
+fn greater(x: u64, n: u32 in 0..64) -> u64 { let y = max(1 << n, x) return y }
+fn held(x: u64, n: u32 in 0..64) -> u64 { let y = clamp(x, 0, 1 << n) return y }
+fn way(x: u32, n: i64 in 0..32) -> u32 { let y = if x > 4 then 1 << n else x return y }
+example {
+  after(x = 1, n = 63) == (1u64 << 63) + 1 and before(x = 1, n = 63) == after(x = 1, n = 63)
+  without(x = greatest(u64), n = 63) == greatest(u64) >> 1 and is_it(x = 1 << 40, n = 40) and not is_it(x = 1, n = 40)
+  is_below(x = 1 << 39, n = 40) and greater(x = 5, n = 40) == 1 << 40 and held(x = greatest(u64), n = 40) == 1 << 40
+  way(x = 9, n = 31) == 1u32 << 31 and way(x = 3, n = 31) == 3
+}
+
+// Where nothing says a type it is that of any other number: the one that its own side names, else `i32`.
+module Alone
+fn named(n: u8 in 0..64) -> u64 { let x = greatest(u64) >> n return x }
+fn plain(n: u64 in 0..31) -> i32 { let x = -1 << n return x }
+fn long(n: u8 in 0..8, d: u64 in 1..) -> u32 { return wrap((greatest(u64) >> n) / d + 1) }
+example { named(n = 60) == 15 and plain(n = 4) == -16 and long(n = 0, d = 1 << 62) == 4 }
+
+// Between constants a shift is exact, whatever type the count has.
+module Constants
+const n: u8 = 40
+const plain = 1 << n
+const most: u64 = greatest(u64) >> n
+const low: u64 = wrap(greatest(u64) << n)
+const list: [u64; 2] = [3 << n, wrap(least(i64) >> n)]
+const small: u8 = 1 << (n - 38)
+fn inside() -> u64 { return 1 << n }
+example {
+  plain == 1099511627776 and most == 16777215 and low == 0xFFFFFF0000000000 and small == 4 and inside() == plain
+  list[0] == 3 * plain and list[1] == 0xFFFFFFFFFF800000
+}
+
+// Lanes with a count of any type, for all of them or for each its own.
+module CountedLanes
+fn one_count(v: u32x2, n: u64 in 0..32) -> u32x2 { return v << n }
+fn short_count(v: u64x2, n: u32 in 0..64) -> u64x2 { return v << n }
+fn each(v: u64x2, n: u32x2 in 0..64) -> u64x2 { return v << n }
+fn long_counts(v: u32x2, n: u64x2 in 0..32) -> u32x2 { return v >> n }
+fn signed(v: i32x2, n: u8 in 0..32) -> i32x2 { return v >> n }
+fn bytes(v: u8x4, n: u32 in 0..8) -> u8x4 { return v << n }
+fn plain(n: u32x2 in 0..64) -> u64x2 { return 1 << n }
+fn pair(n: u64 in 0..32) -> u32x2 { return (1, greatest(u32)) << n }
+fn spread(x: u64, n: u32x2 in 0..64) -> u64x2 { return x << n }
+fn beside(v: u64x2, n: u32 in 0..64) -> u64x2 { return (1 << n) | v }
+example {
+  one_count(v = (1, greatest(u32)), n = 31) == u32x2(1 << 31) and short_count(v = (1, 3), n = 63) == u64x2(1 << 63)
+  each(v = (1, 3), n = (63, 1)) == (1u64 << 63, 6) and long_counts(v = (8, 8), n = (3, 0)) == (1, 8)
+  signed(v = (-16, 16), n = 2) == (-4, 4) and bytes(v = (1, 2, 255, 128), n = 1) == (2, 4, 254, 0)
+  plain(n = (40, 0)) == (1u64 << 40, 1)
+      and pair(n = 31) == u32x2(1 << 31)
+      and spread(x = 3, n = (63, 4)) == (1u64 << 63, 48)
+  beside(v = (1, 2), n = 40) == ((1u64 << 40) + 1, (1u64 << 40) + 2)
+}

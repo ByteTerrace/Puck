@@ -3,10 +3,11 @@
 /// affect results. Matches FixedFlockSteering.
 module Flocks
 import Bits
+import Chance
+import Fnv
 import Integers
 import Multipliers
 import SpatialGrid
-import Trials
 
 // The bits after the point of a `fixed64`, and 1.0 in raw steps.
 const raw_bits = Bits.fixed64_fraction
@@ -228,7 +229,7 @@ fn landed(v: fixed64x3, lead: i64 in 0..=bits(u64)) -> i64x3 in -furthest..=furt
   let x = raw(v)
   if lead >= spare_bits { return clamp(wrap(x << (lead - spare_bits)), -furthest, furthest) }
   let down = spare_bits - lead
-  let half = 1 << (down - 1)
+  let half = 1i64 << (down - 1)
   let floor = x >> down
   // A tie goes up only from an odd number.
   let up = ((x & (2 * half - 1)) + (half - 1) + (floor & 1)) >> down
@@ -841,7 +842,7 @@ workload(i: u64 in 0..tried_agents, tick: u64 in 0..1024, grounded: bool) {
 
 // Deterministic velocities for [SpatialGrid.stress], within 0.5 m/s per lane.
 const drift: [fixed64x3; tried_agents] = [for k in 0..tried_agents {
-    let word = Trials.splitmix64(seed = 0, index = k)
+    let word = Chance.splitmix64(seed = 0, index = k)
     let parts: u64x3 = (word, word >> bits(u16), word >> bits(u32))
     from_raw(i64(parts & greatest(u16))) - 0.5
   }]
@@ -940,7 +941,7 @@ fn stress(count: u32 in 1..=tried_agents, steps: u32 in 0..=16, together: bool, 
       velocities[i] = steered[i]
     }
   }
-  var h = Trials.fnv_start
+  var h = Fnv.start
   for i in 0..count { h = mixed(mixed(h, agents[i].position), velocities[i]) }
   return h
 }
@@ -953,7 +954,7 @@ struct Draws { seed: u64 count: u64 }
 positional fn draw(d: &Draws) -> u64 {
   let index = d.count
   d.count = wrap(index + 1)
-  return Trials.splitmix64(seed = d.seed, index = index)
+  return Chance.splitmix64(seed = d.seed, index = index)
 }
 
 // Generates a signed [bits]-bit raw fixed64 value centered at zero, returning 0 one time in eight.
@@ -989,16 +990,16 @@ positional fn drawn_plane(d: &Draws) -> fixed64x3 {
 const planes: [fixed64x3; 3] = [(0, 0, 0), (0, 1, 0), (0, 0, -3)]
 
 positional fn mixed(h: u64, v: fixed64x3) -> u64 {
-  let x = Trials.fnv_word(hash = h, word = wrap(u64(raw(v.x))))
-  let y = Trials.fnv_word(hash = x, word = wrap(u64(raw(v.y))))
-  return Trials.fnv_word(hash = y, word = wrap(u64(raw(v.z))))
+  let x = Fnv.word(hash = h, word = wrap(u64(raw(v.x))))
+  let y = Fnv.word(hash = x, word = wrap(u64(raw(v.y))))
+  return Fnv.word(hash = y, word = wrap(u64(raw(v.z))))
 }
 
 // Returns the FNV-1a hash that 400 runs of [case] mix from the stream [d] with this seed.
 fn trials(d: &Draws, seed: u64, case: fn(h: u64) -> u64) -> u64 {
   d.seed = seed
   d.count = 0
-  var h = Trials.fnv_start
+  var h = Fnv.start
   for _ in 0..400 { h = case(h = h) }
   return h
 }
