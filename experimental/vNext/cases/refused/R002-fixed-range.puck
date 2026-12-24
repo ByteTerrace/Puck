@@ -1,0 +1,13 @@
+module Wrong
+const step: fixed64 = from_raw(1)
+// says R002 placeholder
+fn small(a: fixed64 in -1000..=1000, b: fixed64 in 0..=1000) -> fixed64 { return a / b }
+// says R002 placeholder
+fn both(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000) -> fixed64 { return a / b }
+// says R002 placeholder
+fn sum(a: fixed64 in 0..=1000, r: fixed64 in 0..=1000) -> fixed64 { return (r - a) / r }
+fn after(a: fixed64 in -1000..=1000, b: fixed64 in 0..=1000) -> fixed64 {
+  if a == 0 { return 0 }
+  // says R002 placeholder
+  return a / b
+}

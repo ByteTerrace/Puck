@@ -259,10 +259,13 @@ export enum Form: u8 {
   ternary = 222
   // A count that leaves the carry alone.
   count_aside = 223
+  // More of fixed point.
+  divide_size = 224
+  divide_short = 225
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 224
+export const named: u32 = 226
 
 positional struct Named { form: Form text: [u8] }
 
@@ -560,7 +563,9 @@ const texts: [Named] = [
   (.build_next, "pinsrd.4 d a n"),
   (.build_fill, "pshufd.16 d d n"),
   (.ternary, "mov d a; pternlogd+.s d ~b ~c n"),
-  (.count_aside, "dec a")
+  (.count_aside, "dec a"),
+  (.divide_size, "sar t 63; xor rax t; sub rax t"),
+  (.divide_short, "shl rax n; xor.4 rdx rdx; div u n")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

@@ -100,6 +100,7 @@ export enum Fits: u8 {
   result = 1           /// It fits its type.
   product = 2          /// The product before it is rounded fits a word.
   positive = 3         /// The divisor is greater than 0.
+  short = 4            /// That, and the dividend times the steps of a 1 fits a signed word.
 }
 
 /// More that is said of an operation.
