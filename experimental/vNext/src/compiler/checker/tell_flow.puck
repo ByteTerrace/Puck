@@ -2,6 +2,7 @@
 module TellFlow
 import Checking
 import Loans
+import Locals
 import Pir
 import Telling
 import TellRanges
@@ -83,6 +84,56 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
     }
   }
   b.more(at.start, at.end, "\nplaceholder: ")
+}
+
+/// How a view is used that shows nothing any more: something is read or written through it, it is handed on or given as
+/// the result, or the function that is called reads through one that it finds in what it is given.
+export enum Late: u8 { through = 0 on = 1 given = 2 inside = 3 }
+
+/// Tells that [node] uses the view [name] after the call [by] gave its memory back, or calls the function [name] that
+/// uses the one that it finds at [place].
+export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32, how: Late, place: [u8]) {
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let at = Telling.span(&c.tree, node)
+  let end = Telling.span(&c.tree, by)
+  let text = if name == 0 then "" else c.names.text(name)
+  let is_named = how == .through and Locals.is_source_name(text)
+  b.c = b.source[end.start..end.end] else ""
+  b.tell(
+    .E019,
+    at.start,
+    at.end,
+    if how == .given then "The view that is given here shows memory that `{c}` gave back"
+        else if how == .on then "A view is handed on here whose memory `{c}` gave back"
+        else if how == .inside then "`{a}` reads what `{b}` shows, after `{c}` gave that memory back"
+        else if is_named then "`{a}` is used after `{c}` gave its memory back"
+        else "A view is used here after `{c}` gave its memory back",
+    text,
+    place,
+  )
+  b.more(
+    end.start,
+    end.end,
+    "\nnote: The memory ends here.\nhelp: Use the view before that, copy what is needed into memory that stays, or take the view again after it.",
+  )
+}
+
+/// Tells that the clause [node] names nothing that memory can be given back of, or no number, by its word at [word].
+export positional fn ends_nothing(c: &Checking.Checking, node: u32, word: u32) {
+  let at = Telling.span(&c.tree, node)
+  if c.fault(node) {
+    c.told.book.tell(
+      .E019,
+      at.start,
+      at.end,
+      if word == 1
+          then "`ends {a}` names no parameter that leads to memory\nhelp: Name a parameter of a type such as `&Arena` or `&[u8]`."
+          else "`since {a}` names no parameter that is a whole number\nhelp: Name the parameter that has what a function such as `mark` gave.",
+      c.word(node, word),
+      "",
+    )
+  }
 }
 
 export positional fn gone(c: &Checking.Checking, node: u32) -> Checking.Found {

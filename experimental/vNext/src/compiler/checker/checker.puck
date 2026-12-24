@@ -102,6 +102,7 @@ import Said
 import Scripts
 import Sketches
 import Spans
+import Spent
 import Statements
 import Structs
 import Supplies
@@ -1104,6 +1105,9 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       }
     } else if kind == .Bound {
       Recursion.state_total(&c, at, part)
+    } else if kind == .Ends {
+      own.params.count = sat(c.params.count - own.params.at)
+      Spent.say(&c, &own, part)
     } else if kind == .Fact {
       own.params.count = sat(c.params.count - own.params.at)
       Clauses.read(&c, &own, part)
@@ -1431,6 +1435,8 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.paces = Lists.List(memory = [])
   c.counts = Spans.Span()
   c.returned.count = 0
+  c.exits.count = 0
+  c.roomed.count = 0
   c.valued.count = 0
   c.typed.count = 0
   c.checks.count = 0

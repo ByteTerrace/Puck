@@ -543,6 +543,7 @@ positional fn leave_it(c: &Checking.Checking, guard: Guard) {
   let yes = finish(&c, guard.way, guard.merged)
   // Whoever left does not get to what stands behind here, so that knows all that the way through learned.
   let other = begin(&c)
+  c.kept.push(&c.exits, Checking.Exit(region = c.draft.region, how = Checking.never))
   c.dead = true
   meet(&c, guard.here, guard.merged, yes, finish(&c, other, guard.merged), .learnt)
   c.merged.truncate(guard.merged.at)
@@ -886,7 +887,10 @@ positional fn keep_in(c: &Checking.Checking, to: Spans.Span, found: Checking.Fou
       }
     }
     set(&c, at, value)
-    if is_result { c.kept.push(&c.returned, Checking.Returned(value = value, node = c.draft.standing())) }
+    if is_result {
+      let node = c.draft.standing()
+      c.kept.push(&c.returned, Checking.Returned(value = value, node = node, region = c.draft.region, nth = nth))
+    }
     let root = (c.locals.get(at) else Checking.Local()).root
     if root != 0 { c.kept.push(&c.named, Checking.Named(root, value)) }
   }
@@ -902,6 +906,7 @@ positional fn leave(c: &Checking.Checking, answer: Checking.Found) {
 // Notes [how] the code is left here.
 positional fn flag(c: &Checking.Checking, how: i256) {
   if c.leaves { set(&c, c.left, c.draft.constant(.u32, how, c.labels.c)) }
+  c.kept.push(&c.exits, Checking.Exit(region = c.draft.region, how = clamp(how)))
   c.dead = true
 }
 

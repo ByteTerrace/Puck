@@ -29,6 +29,7 @@ import Tables
 import TellNames
 import Payloads
 import Spans
+import Spent
 import Texts
 import Tied
 import Types
@@ -448,6 +449,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   }
   let at = c.kept.put(&c.functions, own)
   Loans.take(&c, at, it.keeping, it.keeps)
+  Spent.take(&c, at, it.tells)
   c.mean(name, .function, at)
 }
 

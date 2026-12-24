@@ -1,0 +1,1739 @@
+/// Whether something is used after its memory was given back.
+///
+///     let first = room([u8; 16], &arena.source) else { return 0 }
+///     arena.reset(0)              // This `ends of since to`,
+///     return first[0]             // so here nothing is left of `first`.
+///
+/// [Escapes] writes down where the addresses go in the code of a function. This goes along the same flows, in the order
+/// of the code, and keeps what each place holds by then: in a struct each member is a place of its own. A view shows
+/// [Thing]s: a buffer of the function, what a parameter shows, what a view showed that lay there from the start, or
+/// what was taken from a source by one step. What a call gives back is over from then on, for every view that was made
+/// before. Where two ways meet, what is over on one of them is over, and what is another view on both is another one. A
+/// way that leaves the function or a loop does not come to what stands behind it.
+///
+/// Of a function that is called only this is known: what it takes from which source, what it gives back, which views it
+/// puts where, and through which of those that it finds it reads ([Checking.Told]). The declaration says it of who
+/// gives memory back, and of all others it is found here, so that they need not say it.
+///
+/// A source is known by the place that it lies in, and a copy of it stands for the same memory, so what a
+/// `Supplies.Supply` gave ends with the arena that it was opened on. What a function finds in a struct came there in
+/// others: those of the module and those that it calls tell which member shows memory of which source of the same
+/// struct ([Checking.Fact]). Where nobody tells, nothing is refused.
+module Spent
+import Bounds
+import Checking
+import Interfaces
+import Lists
+import Loans
+import Pir
+import Places
+import Records
+import Spans
+import TellFlow
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// The mark of a distance that is this far and by any number of elements further.
+export const loose: u32 = 1 << 30
+/// From here on a [Checking.Flow.by] of [Checking.Goes.read] says of no step but of a place of a call how many bytes
+/// that shows, or 0 where nobody knows.
+export const wide: u32 = 1 << 31
+// A distance that is not known.
+const anywhere: u32 = loose - 1
+
+/// The number of the value [leaf] of the parameter [param].
+export positional fn key(param: u32, leaf: u32) -> u32 {
+  return sat(sat(param * Checking.most_leaves) + min(leaf, Checking.most_leaves - 1))
+}
+
+/// The [Checking.Told.when] for which the truth value [key] has to be so if it [holds], or else must not.
+export positional fn when(key: u32, holds: bool) -> u32 { return sat(sat(2 * key) + (if holds then 3 else 2)) }
+
+// ---- Things
+
+// The most things of one function. The last stands for all that are more, and never ends.
+const most: u32 = bits(u256)
+const rest: u32 = most - 1
+
+enum Sort: u8 {
+  rest = 0
+  own = 1      // The room of the value [Thing.of] in the frame,
+  param = 2    // what the parameter number [Thing.of] shows,
+  behind = 3   // what the view showed that lay in the thing [Thing.of] at [Thing.at] from the start,
+  taken = 4    // what the step or call of the row [Thing.of] took of the sources [Thing.from],
+  value = 5    // or what the value that the row [Thing.of] made shows, whatever that is.
+}
+
+struct Thing {
+  sort: Sort = .rest
+  of: u32 = 0
+  at: u32 = 0
+  from: u256 = 0
+  type: u32 = 0        // The struct that it is, or 0 if that is not known.
+  stride: u32 = 0      // The bytes of an element if it is a row of them.
+  is_fixed: bool = false  // Whether what leads there only reads, so that nobody stores anything there.
+  is_read: bool = false  // Whether something was read or written there.
+}
+
+// The last row that gave a thing back, for whoever has it from before the row [at].
+struct End { at: u32 = 0 by: u32 = 0 }
+
+// Where a value leads, in which row it was made, and which row ended what it shows before that.
+struct Lead { set: u256 = 0 near: u256 = 0 at: u32 = 0 born: u32 = nowhere over: u32 = 0 }
+
+// A view that lies in the thing [of] at [at]: what it shows and how far in that, what ended that, and whether it is
+// another one than at the start: always, or as [Checking.Told.when] says. What still lies there from the start may show
+// memory of one of the sources [doubt], which ended since.
+struct Cell {
+  of: u32
+  at: u32
+  set: u256 = 0
+  far: u32 = 0
+  over: u32 = 0
+  is_new: bool = false
+  when: u32 = 0
+  doubt: u256 = 0
+}
+
+// What holds at one place of the code, if it [is_reached], and which sources may have [ended] on a way there.
+struct State { cells: Lists.List(Cell) ends: Lists.List(End) is_reached: bool ended: u256 }
+
+// What a call gives as the number [leaf] of its result, or [by] into that, which is [value], or what a function gives.
+struct Got { leaf: u32 value: u32 = nowhere by: u32 = 0 set: u256 = 0 at: u32 = 0 over: u32 = 0 }
+
+// Something wrong: the row where a view is used, the one that ended it, and the name of the view, or of the function
+// that reads it at [from].
+struct Wrong { at: u32 by: u32 name: u32 how: TellFlow.Late from: Checking.Spot }
+
+struct Work {
+  function: u32
+  rows: [Checking.Flow]
+  at: u32                          // The row that it is at.
+  things: Lists.List(Thing)
+  leads: &[Lead]
+  blocks: Lists.List(u32)          // The rows in which the blocks begin that are handed over.
+  now: State
+  given: Lists.List(Checking.Flow)  // What the next call is given,
+  runs: Lists.List(u32)            // which blocks that runs,
+  gets: Lists.List(Got)            // and what it gives.
+  answers: Lists.List(Got)         // What this function gives.
+  tells: Lists.List(Checking.Told)
+  wrong: Lists.List(Wrong)
+  spared: Lists.List(Cell)         // The places, in [Cell.set], that what ends now leaves as they are.
+  decided: u32                     // The truth value of the result at the next end, as in [Checking.Goes.decides],
+  leaf: u32                        // and which of its numbers that is.
+  changed: u32                     // How often something here changed.
+  forks: Lists.List(Fork)
+  has_drops: bool                  // Whether something ends here by what shows it.
+}
+
+positional fn bit(thing: u32) -> u256 { return u256(1) << min(thing, rest) }
+
+// So many things a view may show for which it is known which one that is. One of more may be anything.
+const most_shown: u32 = 12
+
+// The things [a] and [b] together.
+positional fn both(a: u256, b: u256) -> u256 {
+  let all = a | b
+  return if all & bit(rest) != 0 or popcount(all) > most_shown then bit(rest) else all
+}
+
+positional fn put(c: &Checking.Checking, to: &Lists.List(T), one: T) where T in zeroed {
+  c.draft.code.room.push(&to, one)
+}
+
+// Whether the distances [a] and [b] in [one] may be the same.
+positional fn meets(one: Thing, a: u32, b: u32) -> bool {
+  if a == b or a == anywhere or b == anywhere { return true }
+  if (a | b) & loose == 0 { return false }
+  let x = a & (loose - 1)
+  let y = b & (loose - 1)
+  return if one.stride == 0 then x == y else x % one.stride == y % one.stride
+}
+
+// What lies [by] behind the distance [at].
+positional fn plus(at: u32, by: u32) -> u32 {
+  if at == anywhere or by == nowhere or by >= anywhere { return anywhere }
+  let far = (at & (loose - 1)) + by
+  return if far >= anywhere then anywhere else far | (at & loose)
+}
+
+positional fn thing(w: &Work, at: u32) -> Thing { return w.things.get(at) else Thing() }
+
+// The number of the thing [one], which is a new one if there was none like it.
+positional fn number(c: &Checking.Checking, w: &Work, one: Thing) -> u32 {
+  for k in 0..w.things.count {
+    let own = w.things.get(k) else { break }
+    if own.sort == one.sort and own.of == one.of and own.at == one.at and own.from == one.from { return k }
+  }
+  let at = w.things.count
+  if at >= rest { return rest }
+  put(&c, &w.things, one)
+  return at
+}
+
+// What the view showed that lay in the thing [of] at [at] from the start. Whatever that leads to is one with it.
+positional fn behind(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u32 {
+  let own = w.thing(of)
+  if own.sort == .rest or of == rest { return rest }
+  if own.sort == .behind and w.thing(own.of).sort == .behind { return of }
+  let place = if at & loose == 0 or at == anywhere or own.stride == 0 then at
+      else ((at & (loose - 1)) % own.stride) | loose
+  var one = Thing(sort = .behind, of = of, at = place)
+  if own.type != 0 and place != anywhere {
+    one = shown_by_type(&c, one, member_at(&c, own.type, place & (loose - 1)))
+  }
+  return number(&c, &w, one)
+}
+
+// The thing [one] with what a view of [type] says of what it shows.
+positional fn shown_by_type(c: &Checking.Checking, one: Thing, type: u32) -> Thing {
+  let is = c.row(type).is
+  if is.form != .view and is.form != .reference { return one }
+  let is_one = is.form == .reference or is.marks & .one != .none
+  var own = one
+  own.type = if c.row(is.of).is.form == .record then is.of else 0
+  own.stride = if is_one then 0 else Records.stride(&c, is.of)
+  own.is_fixed = is.marks & .writes == .none and (is.form == .view or is.marks & .one != .none)
+  return own
+}
+
+// The type of the number [nth] of those that a value of [type] is, or 0.
+positional fn leaf_type(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
+  var own = type
+  var left = nth
+  for _ in 0..Checking.most_nested {
+    let is = c.row(own).is
+    if is.form == .maybe {
+      own = is.of
+      continue
+    }
+    if is.form != .record { return if left == 0 then own else 0 }
+    var there: u32 = 0
+    for one in c.members(own) {
+      let count = Records.leaves(&c, one.type).count
+      if left < count {
+        there = one.type
+        break
+      }
+      left = left - count
+    }
+    own = there
+  }
+  return 0
+}
+
+// The type of what lies in a value of [type] at the distance [at], as deep as that goes.
+positional fn member_at(c: &Checking.Checking, type: u32, at: u32) -> u32 {
+  var own = type
+  var far = at
+  for _ in 0..Checking.most_nested {
+    let is = c.row(own).is
+    if is.form == .array {
+      far = far % max(Records.stride(&c, is.of), 1)
+      own = is.of
+      continue
+    }
+    let there = inside(&c, own, far)
+    if there.type == 0 { break }
+    own = there.type
+    far = sat(far - there.at)
+  }
+  return own
+}
+
+/// How many bytes into a value of [type] its number [nth] lies in memory.
+export positional fn leaf_at(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
+  var own = type
+  var left = nth
+  var all: u32 = 0
+  for _ in 0..Checking.most_nested {
+    let is = c.row(own).is
+    if is.form == .maybe {
+      own = is.of
+      continue
+    }
+    if is.form != .record { break }
+    var far: u32 = 0
+    var there: u32 = 0
+    for one in c.members(own) {
+      far = Places.aligned(&c, far, one.type)
+      let count = Records.leaves(&c, one.type).count
+      if left < count {
+        there = one.type
+        break
+      }
+      left = left - count
+      far = sat(far + c.row(one.type).bytes)
+    }
+    if there == 0 { break }
+    all = sat(all + far)
+    own = there
+  }
+  return if all < anywhere then all else anywhere
+}
+
+struct Member { type: u32 = 0 at: u32 = 0 name: u32 = 0 }
+
+// The member of the struct [type] in which the byte at [at] lies, and where that begins.
+positional fn inside(c: &Checking.Checking, type: u32, at: u32) -> Member {
+  var far: u32 = 0
+  for one in c.members(type) {
+    far = Places.aligned(&c, far, one.type)
+    let bytes = c.row(one.type).bytes
+    if at >= far and at - far < bytes { return Member(type = one.type, at = far, name = one.name) }
+    far = sat(far + bytes)
+  }
+  return Member()
+}
+
+// The place [spot] of the function [by] as its author would write it.
+positional fn place_named(c: &Checking.Checking, by: u32, spot: Checking.Spot) -> [u8] {
+  let own = c.functions.get(by) else { return "" }
+  let param = c.params.get(own.params.at + spot.key / Checking.most_leaves) else { return "" }
+  // The interface of a function whose arguments have no names has none either.
+  var text = if param.name == 0 or c.names.text(param.name) == "" then "it" else c.names.text(param.name)
+  var type = struct_of(&c, own, spot.key)
+  var far = spot.at & (loose - 1)
+  for _ in 0..Checking.most_nested {
+    let there = inside(&c, type, far)
+    // How a list or a view is made up is of no interest.
+    let is = c.row(there.type).is
+    if there.type == 0 { break }
+    text = c.kept.joined([text, ".", c.text(there.name)])
+    type = if is.form == .array then is.of else there.type
+    far = sat(far - there.at)
+    if c.row(type).is.form != .record or is_list(&c, type) { break }
+  }
+  return text
+}
+
+// Whether [type] is a list, of which nobody writes the members.
+positional fn is_list(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .record and c.text(is.name) == "List"
+}
+
+// ---- What members say of each other
+
+// Notes that in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there.
+// That is said of the innermost struct that has both. Returns whether nobody has said it before.
+positional fn add_fact(c: &Checking.Checking, type: u32, to: u32, of: u32, takes: bool) -> bool {
+  var one = Checking.Fact(type = type, to = to & (loose - 1), of = of & (loose - 1), takes = takes)
+  if to == anywhere or of == anywhere or to == of { return false }
+  for _ in 0..Checking.most_nested {
+    let there = inside(&c, one.type, one.to)
+    let other = inside(&c, one.type, one.of)
+    if there.type == 0 or there.at != other.at or c.row(there.type).is.form != .record { break }
+    one = Checking.Fact(type = there.type, to = sat(one.to - there.at), of = sat(one.of - there.at), takes = takes)
+  }
+  if any(for own in c.facts.used() { own == one }) { return false }
+  c.kept.push(&c.facts, one)
+  return true
+}
+
+/// Notes what the function [at] of another module does with memory, as its interface says.
+export positional fn take(c: &Checking.Checking, at: u32, tells: [Interfaces.Told]) {
+  let from = c.tells.count
+  for one in tells {
+    c.kept.push(
+      &c.tells,
+      Checking.Told(
+        does = Checking.Does(wrap(u8(one.does))) else .reads,
+        from = Checking.Spot(key = one.from, deep = one.from_deep, at = one.from_at, within = one.from_in),
+        into = Checking.Spot(key = one.into, deep = one.into_deep, at = one.into_at, within = one.into_in),
+        when = one.when,
+        during = one.during,
+        given = one.given,
+      ),
+    )
+  }
+  if let own = &c.functions.used()[at] { own.tells = Spans.since(at = from, end = c.tells.count) }
+  let _ = learn(&c, at)
+}
+
+/// Says in [to] what the function [at] does with memory.
+export positional fn show(c: &Checking.Checking, at: u32, to: &Interfaces.Function) {
+  let own = c.functions.get(at) else { return }
+  let tells = own.tells.each(c.tells.used())
+  let all: &[Interfaces.Told] = c.kept.zeros(length(tells))
+  for k in 0..min(length(all), length(tells)) {
+    let one = tells[k]
+    all[k] = Interfaces.Told(
+      does = u8(one.does),
+      from = one.from.key,
+      from_deep = one.from.deep,
+      from_at = one.from.at,
+      from_in = one.from.within,
+      into = one.into.key,
+      into_deep = one.into.deep,
+      into_at = one.into.at,
+      into_in = one.into.within,
+      when = one.when,
+      during = one.during,
+      given = one.given,
+    )
+  }
+  to.tells = all
+}
+
+// Notes what the function [at] shows of the members of what it is given. Returns whether that is new.
+positional fn learn(c: &Checking.Checking, at: u32) -> bool {
+  let own = c.functions.get(at) else { return false }
+  var is_new = false
+  for k in 0..own.tells.count {
+    let one = c.tells.get(own.tells.at + k) else { break }
+    let is_copy = one.does == .shows
+    if (not is_copy and one.does != .takes) or one.during { continue }
+    if one.from.key != one.into.key or one.from.deep != 1 or one.into.deep != 1 { continue }
+    let type = struct_of(&c, own, one.from.key)
+    if type != 0 and add_fact(&c, type, one.into.at, one.from.at, not is_copy) { is_new = true }
+  }
+  return is_new
+}
+
+// The struct that the number [key] of the parameters of [own] leads to, or 0.
+positional fn struct_of(c: &Checking.Checking, own: Checking.Function, key: u32) -> u32 {
+  if key >= Checking.result_key or key / Checking.most_leaves >= own.params.count { return 0 }
+  let param = c.params.get(own.params.at + key / Checking.most_leaves) else { return 0 }
+  let is = c.row(param.type.type).is
+  return if is.form == .reference and c.row(is.of).is.form == .record then is.of else 0
+}
+
+// Puts what is known of the members of [type] behind [all], as it lies [by] behind the start of something.
+positional fn facts_in(c: &Checking.Checking, all: &Lists.List(Checking.Fact), type: u32, by: u32) {
+  nested_facts(&c, &all, type, by) else { c.stop(.deep_types, 0) }
+}
+
+positional fn nested_facts(
+  c: &Checking.Checking,
+  all: &Lists.List(Checking.Fact),
+  type: u32,
+  by: u32,
+) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form != .record { return }
+  for one in c.facts.used() {
+    if one.type != type { continue }
+    put(&c, &all, Checking.Fact(type = type, to = sat(one.to + by), of = sat(one.of + by), takes = one.takes))
+  }
+  var far: u32 = 0
+  for one in c.members(type) {
+    far = Places.aligned(&c, far, one.type)
+    if c.row(one.type).is.form == .record { facts_in(&c, &all, one.type, sat(by + far)) }
+    far = sat(far + c.row(one.type).bytes)
+  }
+}
+
+// ---- What a declaration says
+
+/// Notes that the function [at], whose parameters are known, gives back what [node] names: `ends of since to`.
+export positional fn say(c: &Checking.Checking, own: &Checking.Function, node: u32) {
+  if own.says_ends.count == 0 { own.says_ends.at = c.tells.count }
+  let of = c.name(c.word(node, 1))
+  let count: u32 = sat(c.tree.node(node).end - c.tree.node(node).first)
+  // Members stand behind points.
+  var last: u32 = 2
+  while c.word(node, last) == "." and last < count bound Views.most { last = sat(last + 2) }
+  let has_since = last < count and c.word(node, last) == "since"
+  let to = if has_since then c.name(c.word(node, sat(last + 1))) else 0
+  var place = nowhere
+  var since = nowhere
+  for k in 0..own.params.count {
+    let param = c.params.get(own.params.at + k) else { break }
+    if param.name == of { place = k }
+    if has_since and param.name == to and param.type.kind.is_integer() { since = k }
+  }
+  let is = c.row((c.params.get(own.params.at + min(place, own.params.count)) else Checking.Param()).type.type).is
+  let leads = is.form == .reference or is.form == .view
+  var type = is.of
+  var far: u32 = 0
+  for k in 1..max(last / 2, 1) {
+    let name = c.name(c.word(node, sat(2 * k + 1)))
+    far = sat(far + Places.offset_of(&c, type, c.word(node, sat(2 * k + 1))))
+    let there = first(for one in c.members(type) where c.text(one.name) == c.names.text(name)) else Types.Part()
+    type = there.type
+    if type == 0 { place = nowhere }
+  }
+  if place == nowhere or not leads or (has_since and since == nowhere) {
+    TellFlow.ends_nothing(&c, node, if place == nowhere or not leads then 1 else sat(last + 1))
+    return
+  }
+  let since_when: u32 = if has_since then sat(key(since, 0) + 1) else 0
+  let from = c.tells.count
+  let first = key(place, 0)
+  if is.form == .reference {
+    ends_in(&c, first, type, far, since_when)
+    // All memory of a struct with a source comes from that.
+    let has_source = any(for k in from..c.tells.count {
+      (c.tells.get(k) else Checking.Told(does = .drops)).does == .ends
+    })
+    if has_source {
+      var kept = from
+      for k in from..c.tells.count {
+        let one = c.tells.get(k) else { break }
+        if one.does != .ends { continue }
+        let _ = c.tells.set(index = kept, item = one)
+        kept = sat(kept + 1)
+      }
+      c.tells.truncate(kept)
+    }
+  }
+  if c.tells.count == from {
+    c.kept.push(&c.tells, Checking.Told(does = .drops, from = Checking.Spot(key = first), when = since_when))
+  }
+  own.says_ends.count = sat(c.tells.count - own.says_ends.at)
+}
+
+positional fn ends_in(c: &Checking.Checking, key: u32, type: u32, by: u32, since: u32) {
+  nested_ends(&c, key, type, by, since) else { c.stop(.deep_types, 0) }
+}
+
+// Notes each source and each view that lies in [type], [by] behind what the parameter number [key] shows.
+positional fn nested_ends(
+  c: &Checking.Checking,
+  key: u32,
+  type: u32,
+  by: u32,
+  since: u32,
+) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  let is_source = Loans.is_source(&c, type)
+  if is_source or is.form == .view or is.form == .reference or (is.form == .plain and is.kind == .ptr) {
+    let at = if is_source then sat(by + Loans.allocator) else by
+    let from = Checking.Spot(key = key, deep = 1, at = at)
+    c.kept.push(&c.tells, Checking.Told(does = if is_source then .ends else .drops, from = from, when = since))
+    return
+  }
+  if is.form == .array {
+    ends_in(&c, key, is.of, by | loose, since)
+    return
+  }
+  var far: u32 = 0
+  for one in c.members(type) {
+    far = Places.aligned(&c, far, one.type)
+    ends_in(&c, key, one.type, sat(by + far), since)
+    far = sat(far + c.row(one.type).bytes)
+  }
+}
+
+// ---- What holds at a place
+
+positional fn copy(c: &Checking.Checking, to: &State, from: &State) {
+  to.cells.clear()
+  to.ends.clear()
+  c.draft.code.room.push_all(&to.cells, from.cells.used())
+  c.draft.code.room.push_all(&to.ends, from.ends.used())
+  to.is_reached = from.is_reached
+  to.ended = from.ended
+}
+
+positional fn cell_at(s: &State, of: u32, at: u32) -> u32 {
+  return first_position(for one in s.cells.used() where one.of == of and one.at == at) else nowhere
+}
+
+positional fn end_of(s: &State, thing: u32) -> End { return s.ends.get(thing) else End() }
+
+positional fn set_end(c: &Checking.Checking, s: &State, thing: u32, end: End) {
+  for _ in s.ends.count..max(s.ends.count, sat(thing + 1)) { put(&c, &s.ends, End()) }
+  let _ = s.ends.set(index = thing, item = end)
+}
+
+// Has [to] be what holds where the ways with [to] and [from] meet. Returns whether that is more than [to] was. If the
+// first way was gone only if some truth value was so, [when] says that as [Checking.Told.when] does, or else it is 0.
+positional fn meet(c: &Checking.Checking, w: &Work, to: &State, from: &State, when: u32) -> bool {
+  if not from.is_reached { return false }
+  if not to.is_reached {
+    copy(&c, &to, &from)
+    return true
+  }
+  var more = false
+  for k in 0..from.ends.count {
+    let one = from.ends.get(k) else { break }
+    if one.at > end_of(&to, k).at {
+      set_end(&c, &to, k, one)
+      more = true
+    }
+  }
+  for k in 0..to.cells.count {
+    let one = &to.cells.used()[k] else { break }
+    if cell_at(&from, one.of, one.at) != nowhere { continue }
+    if from.ended & ~one.doubt != 0 {
+      one.doubt = one.doubt | from.ended
+      more = true
+    }
+    if not one.is_new { continue }
+    // There it is what it was.
+    one.set = both(one.set, from_start(&c, &w, one.of, one.at))
+    if one.when != 0 or when == 0 { one.is_new = false } else { one.when = when }
+    more = true
+  }
+  for k in 0..from.cells.count {
+    let one = from.cells.get(k) else { break }
+    let place = cell_at(&to, one.of, one.at)
+    if place == nowhere {
+      var own = one
+      if own.is_new {
+        own.set = both(own.set, from_start(&c, &w, own.of, own.at))
+        if own.when != 0 or when == 0 { own.is_new = false } else { own.when = when ^ 1 }
+      }
+      own.doubt = own.doubt | to.ended
+      put(&c, &to.cells, own)
+      more = true
+      continue
+    }
+    let own = &to.cells.used()[place] else { break }
+    if one.doubt & ~own.doubt != 0 {
+      own.doubt = own.doubt | one.doubt
+      more = true
+    }
+    var was = Cell(of = own.of, at = own.at)
+    was = own
+    own.set = both(own.set, one.set)
+    if own.far != one.far { own.far = if was.set == 0 then one.far else if one.set == 0 then was.far else anywhere }
+    own.over = max(own.over, one.over)
+    let is_same = own.is_new == one.is_new and own.when == one.when
+    if not is_same {
+      let ours = own.is_new and own.when == 0
+      let theirs = one.is_new and one.when == 0
+      own.is_new = when != 0 and (ours or theirs)
+      own.when = if not own.is_new then 0 else if ours then when else when ^ 1
+    }
+    let is_same_view = own.set == was.set and own.far == was.far and own.over == was.over
+    if not is_same_view or own.is_new != was.is_new or own.when != was.when { more = true }
+  }
+  if from.ended & ~to.ended != 0 {
+    to.ended = to.ended | from.ended
+    more = true
+  }
+  return more
+}
+
+// What a place of the thing [of] that nothing was put in holds: what it did at the start.
+positional fn from_start(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u256 {
+  return bit(behind(&c, &w, of, at))
+}
+
+// Has all that ended since the row [at] have ended there, before what the next turn makes and after what was there.
+positional fn settle(s: &State, at: u32) {
+  for k in 0..s.ends.count { if let one = &s.ends.used()[k] { one.at = min(one.at, at) } }
+}
+
+// What holds where the function ends: if a truth value in its result holds, and if not. Where nobody knows it is both.
+struct Exits { yes: State no: State }
+
+// What holds behind a call for each of two results, of which [value] is the truth value, as long as nothing was
+// [changed] since.
+struct Fork { value: u32 changed: u32 yes: State no: State }
+
+struct Seen { set: u256 = 0 at: u32 = 0 over: u32 = 0 }
+
+// Returns [seen] with the view [set], which leads [at] into what it shows.
+positional fn with(seen: Seen, set: u256, at: u32, over: u32) -> Seen {
+  let far = if set == 0 then seen.at else if seen.set == 0 or seen.at == at then at else anywhere
+  return Seen(set = both(seen.set, set), at = far, over = max(seen.over, over))
+}
+
+// What a view shows that is read in the thing [of] at [at]. Where nobody knows which member of a struct that is, it is
+// not said of one that is over.
+positional fn content(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> Seen {
+  var seen = Seen()
+  if of == rest { return Seen(set = bit(rest)) }
+  let own = w.thing(of)
+  let is_vague = at == anywhere and own.type != 0 and own.stride == 0
+  var is_new = false
+  for k in 0..w.now.cells.count {
+    let one = w.now.cells.get(k) else { break }
+    if one.of != of or not meets(own, one.at, at) { continue }
+    seen = with(seen, one.set, one.far, if is_vague then 0 else one.over)
+    if one.at == at and at & loose == 0 and one.is_new and one.when == 0 { is_new = true }
+  }
+  if not is_new or w.has_drops {
+    let was = from_start(&c, &w, of, at)
+    if seen.set & was == 0 { seen = with(seen, was, 0, 0) }
+  }
+  return seen
+}
+
+// The same wherever in the thing [of] it lies, up to [bytes] behind [at], or anywhere if that is 0. Of what is over
+// nothing is said.
+positional fn all_in(c: &Checking.Checking, w: &Work, of: u32, at: u32, bytes: u32) -> u256 {
+  var set = from_start(&c, &w, of, if bytes == 0 then anywhere else at)
+  let from = at & (loose - 1)
+  for one in w.now.cells.used() {
+    let far = one.at & (loose - 1)
+    if one.of == of and (bytes == 0 or at == anywhere or (far >= from and far - from < bytes)) {
+      set = both(set, one.set)
+    }
+  }
+  return set
+}
+
+// Puts the view [seen] where [set] leads, [at] into that. Only a place that is one for sure is another one then.
+positional fn store(c: &Checking.Checking, w: &Work, set: u256, at: u32, seen: Seen, when: u32) {
+  let one = tzcnt(set)
+  let is_one = set != 0 and set & (set - 1) == 0 and one != rest
+  let sort = w.thing(one).sort
+  if is_one and at & loose == 0 and at != anywhere and (sort == .own or sort == .param) {
+    var own = Cell(of = one, at = at, set = seen.set, far = seen.at, over = seen.over, is_new = true, when = when)
+    // What leads to itself is known by its place.
+    if own.set & set != 0 {
+      own.set = both(own.set & ~set, from_start(&c, &w, one, at))
+      own.far = 0
+    }
+    let place = cell_at(&w.now, one, at)
+    if place == nowhere { put(&c, &w.now.cells, own) } else { let _ = w.now.cells.set(index = place, item = own) }
+    return
+  }
+  var left = set & ~bit(rest)
+  while left != 0 bound most {
+    let of = tzcnt(left)
+    left = left & (left - 1)
+    add_to(&c, &w, of, at, seen)
+  }
+}
+
+// Has the place [at] of the thing [of] maybe hold [seen] too.
+positional fn add_to(c: &Checking.Checking, w: &Work, of: u32, at: u32, seen: Seen) {
+  if of == rest or w.thing(of).is_fixed or (seen.set == 0 and seen.over == 0) { return }
+  let place = cell_at(&w.now, of, at)
+  if place == nowhere {
+    let set = both(seen.set, from_start(&c, &w, of, at))
+    put(&c, &w.now.cells, Cell(of = of, at = at, set = set, far = seen.at, over = seen.over, doubt = w.now.ended))
+    return
+  }
+  let own = &w.now.cells.used()[place] else { return }
+  if seen.set != 0 { own.far = if own.set == 0 or own.far == seen.at then seen.at else anywhere }
+  own.set = both(own.set, seen.set)
+  own.over = max(own.over, seen.over)
+}
+
+// ---- What is used
+
+// The row that ended what [value] shows, or 0.
+positional fn over(w: &Work, value: u32) -> u32 {
+  let one = w.leads[value] else { return 0 }
+  if one.over != 0 { return one.over }
+  var left = one.set & ~bit(rest)
+  while left != 0 bound most {
+    let end = end_of(&w.now, tzcnt(left))
+    left = left & (left - 1)
+    if end.at > one.born { return end.by }
+  }
+  return 0
+}
+
+positional fn wrong(c: &Checking.Checking, w: &Work, by: u32, name: u32, how: TellFlow.Late, from: Checking.Spot) {
+  if any(for one in w.wrong.used() { one.by == by and one.name == name }) { return }
+  put(&c, &w.wrong, Wrong(at = w.at, by = by, name = name, how = how, from = from))
+}
+
+// Notes that something is read or written through [value], or that it is handed on.
+positional fn use(c: &Checking.Checking, w: &Work, value: u32, name: u32, how: TellFlow.Late) {
+  let by = over(&w, value)
+  if by != 0 { wrong(&c, &w, by, name, how, Checking.Spot()) }
+  read_through(&w, (w.leads[value] else Lead()).set)
+}
+
+// Notes that something of [set] was read.
+positional fn read_through(w: &Work, set: u256) {
+  var left = set & ~bit(rest)
+  while left != 0 bound most {
+    if let one = &w.things.used()[tzcnt(left)] { one.is_read = true }
+    left = left & (left - 1)
+  }
+}
+
+// ---- What ends
+
+// Has the memory that was taken from the sources [pools] be over, and the things [gone] too. What was there before the
+// row [since] stays, unless that is 0.
+positional fn give_back(c: &Checking.Checking, w: &Work, pools: u256, gone: u256, since: u32) {
+  var all = gone & ~bit(rest)
+  for k in 0..w.things.count {
+    let one = w.thing(k)
+    if one.sort == .taken and one.from & pools != 0 and (since == 0 or one.of > since) { all = all | bit(k) }
+  }
+  if since == 0 {
+    for k in 0..w.things.count {
+      let one = w.thing(k)
+      if one.type != 0 and one.stride == 0 { all = all | by_facts(&c, &w, k, pools, all) }
+    }
+  }
+  var left = all
+  while left != 0 bound most {
+    set_end(&c, &w.now, tzcnt(left), End(at = w.at, by = w.at))
+    left = left & (left - 1)
+  }
+  w.now.ended = w.now.ended | pools | gone
+  for k in 0..w.now.cells.count {
+    let one = &w.now.cells.used()[k] else { break }
+    if is_spared(&w, one.of, one.at) { continue }
+    if one.set & all != 0 and one.over == 0 { one.over = w.at }
+    // Of another view than at the start it is known what it shows.
+    if not one.is_new or one.when != 0 { one.doubt = one.doubt | pools | gone }
+  }
+}
+
+// What is over in the struct [of] by what its members say of each other, if the memory of [pools] is, and [gone]. The
+// places where that lies are over from here on.
+positional fn by_facts(c: &Checking.Checking, w: &Work, of: u32, pools: u256, gone: u256) -> u256 {
+  let shown = stack(Lists.List(u32))
+  find_shown(&c, &w, &shown, of, pools, gone)
+  var all: u256 = 0
+  for at in shown.used() {
+    let was = from_start(&c, &w, of, at)
+    all = all | was
+    if cell_at(&w.now, of, at) == nowhere { put(&c, &w.now.cells, Cell(of = of, at = at, set = was)) }
+  }
+  return all & ~bit(rest)
+}
+
+// Puts into [shown] the places of the struct [of] that show memory of [pools] or [gone] by what its members say of each
+// other, and may still hold what they did at the start.
+positional fn find_shown(c: &Checking.Checking, w: &Work, shown: &Lists.List(u32), of: u32, pools: u256, gone: u256) {
+  let facts = stack(Lists.List(Checking.Fact))
+  facts_in(&c, &facts, w.thing(of).type, 0)
+  if facts.count == 0 { return }
+  // The places of the sources that ended.
+  let ended = stack(Lists.List(u32))
+  for one in facts.used() {
+    let is_there = any(for x in ended.used() { x == one.of })
+    if not is_there and holds_one(&w, of, one.of, pools) { put(&c, &ended, one.of) }
+    let was_there = any(for x in shown.used() { x == one.of })
+    if not was_there and holds_one(&w, of, one.of, gone) { put(&c, &shown, one.of) }
+  }
+  var grows = true
+  while grows bound Views.most {
+    grows = false
+    for one in facts.used() {
+      let from_source = any(for x in ended.used() { x == one.of })
+      let from_view = not one.takes and any(for x in shown.used() { x == one.of })
+      if from_source and not one.takes and not any(for x in ended.used() { x == one.to }) and is_old(&w, of, one.to) {
+        put(&c, &ended, one.to)
+        grows = true
+      }
+      let is_over = (from_source and one.takes) or from_view
+      if is_over and not any(for x in shown.used() { x == one.to }) and is_old(&w, of, one.to) {
+        put(&c, &shown, one.to)
+        grows = true
+      }
+    }
+  }
+}
+
+// Whether the place [at] of [of] may still hold what it did at the start.
+positional fn is_old(w: &Work, of: u32, at: u32) -> bool {
+  let place = cell_at(&w.now, of, at)
+  let one = w.now.cells.get(place) else { return true }
+  return not one.is_new or one.when != 0
+}
+
+// Whether the place [at] of [of] shows one of [set].
+positional fn holds_one(w: &Work, of: u32, at: u32, set: u256) -> bool {
+  if let one = w.now.cells.get(cell_at(&w.now, of, at)) { if one.set & set != 0 { return true } }
+  if not is_old(&w, of, at) { return false }
+  let was = first_position(for x in w.things.used() where x.sort == .behind and x.of == of and x.at == at) else nowhere
+  return was != nowhere and bit(was) & set != 0
+}
+
+// ---- Calls
+
+// What the next call is given as the number [key].
+positional fn argument(w: &Work, key: u32) -> Checking.Flow {
+  for one in w.given.used() { if one.to == key and one.goes == .given { return one } }
+  return Checking.Flow(goes = .done, from = nowhere)
+}
+
+// What the call is given as [when] asks for: [Checking.Told.when] for this function, or 0 where it holds anyway, and
+// [nowhere] where it does not or nobody knows.
+positional fn holds_here(w: &Work, when: u32) -> u32 {
+  if when == 0 { return 0 }
+  let wants = when & 1
+  for one in w.given.used() {
+    if one.goes != .counted or one.to != (when - 2 else 0) / 2 { continue }
+    if one.by == 1 or one.by == 2 { return if one.by - 1 == wants then 0 else nowhere }
+    if one.by < 4 { return nowhere }
+    return if wants == 1 then one.by - 2 else (one.by - 2) ^ 1
+  }
+  return nowhere
+}
+
+// The view that stands at [spot] of the call to come, before that runs, or [by] into the whole value there.
+positional fn found_at(c: &Checking.Checking, w: &Work, spot: Checking.Spot, by: u32) -> Seen {
+  if spot.deep == 0 {
+    let given = first(for one in w.given.used() where one.goes == .given and one.to == spot.key and one.by == by)
+        else argument(&w, spot.key)
+    let one = w.leads[given.from] else { return Seen() }
+    return Seen(set = one.set, at = plus(one.at, spot.at), over = over(&w, given.from))
+  }
+  return seen_in(
+    &c,
+    &w,
+    holders(&c, &w, spot),
+    if spot.deep == 1 then place_in(&w, spot, by) else plus(spot.within, by),
+  )
+}
+
+// What a view shows that lies [at] into one of the things [set].
+positional fn seen_in(c: &Checking.Checking, w: &Work, set: u256, at: u32) -> Seen {
+  var seen = Seen()
+  var left = set
+  while left != 0 bound most {
+    let there = content(&c, &w, tzcnt(left), at)
+    left = left & (left - 1)
+    seen = with(seen, there.set, there.at, there.over)
+  }
+  return seen
+}
+
+// How far into one of the [holders] the place [spot] of the call to come lies that is over one view, and [by] further.
+positional fn place_in(w: &Work, spot: Checking.Spot, by: u32) -> u32 {
+  return plus(shifted((w.leads[argument(&w, spot.key).from] else Lead()).at, spot.at), by)
+}
+
+// The things in which the place [spot] of the call to come lies, which is over a view at least.
+positional fn holders(c: &Checking.Checking, w: &Work, spot: Checking.Spot) -> u256 {
+  let first = (w.leads[argument(&w, spot.key).from] else Lead()).set
+  return if spot.deep < 2 then first else seen_in(&c, &w, first, place_in(&w, spot, 0)).set
+}
+
+// The distance [at] of a callee behind the distance [from] here.
+positional fn shifted(from: u32, at: u32) -> u32 {
+  if at == anywhere { return anywhere }
+  let far = plus(from, at & (loose - 1))
+  return if far == anywhere then anywhere else far | (at & loose)
+}
+
+// The row since which the call gives memory back that says so with [when], or 0 for all of it. What is taken from the
+// source at [pools] is asked for: another one has other marks.
+struct Since { at: u32 = 0 when: u32 = 0 }
+
+positional fn since_of(c: &Checking.Checking, w: &Work, when: u32, holders: u256) -> Since {
+  if when == 0 { return Since() }
+  for one in w.given.used() {
+    if one.goes != .counted or sat(one.to + 1) != when { continue }
+    // Whoever calls this function knows more of a number that it was given.
+    if one.by > 3 { return Since(at = 1, when = (one.by - 4) / 2 + 1) }
+    let known = w.leads[one.from] else { return Since() }
+    if one.by == 0 and known.born != nowhere and known.near & holders != 0 { return Since(at = known.born) }
+    // Who works with addresses knows what stays before a number that it worked out.
+    if one.by == 0 and c.is_raw { return Since(at = w.at) }
+  }
+  return Since()
+}
+
+// What a call puts at [into], [by] into the whole value there. Where it copies elements, [copies] are the things that these
+// come from.
+struct Put { into: Checking.Spot by: u32 seen: Seen copies: u256 = 0 }
+
+// Does what the call of the function [by] does with memory.
+positional fn called(c: &Checking.Checking, w: &Work, by: u32) {
+  let own = c.functions.get(by) else { return }
+  w.changed = sat(w.changed + 1)
+  let from = own.tells.at
+  let puts = stack(Lists.List(Put))
+  for k in 0..own.tells.count {
+    let one = c.tells.get(from + k) else { break }
+    if one.during { continue }
+    if one.does == .reads {
+      let seen = found_at(&c, &w, one.from, 0)
+      if seen.over != 0 { wrong(&c, &w, seen.over, by, .inside, one.from) }
+      read_through(&w, seen.set)
+    } else if one.does == .shows or one.does == .takes {
+      find(&c, &w, &puts, one)
+    }
+  }
+  let given = first(for one in own.tells.each(c.tells.used()) where one.given != 0 { one.given }) else 0
+  let fork = stack(Fork)
+  let leaf = if given == 0 then nowhere else (given - 2) / 2
+  fork.value = first(for one in w.gets.used() where one.leaf == leaf { one.value }) else nowhere
+  if fork.value == nowhere {
+    apply(&c, &w, own, puts.used(), 2)
+    return
+  }
+  // It is one of two that go on behind it, and whoever asks for the result knows which.
+  let before = stack(State)
+  copy(&c, &before, &w.now)
+  apply(&c, &w, own, puts.used(), 1)
+  copy(&c, &fork.yes, &w.now)
+  copy(&c, &w.now, &before)
+  apply(&c, &w, own, puts.used(), 0)
+  copy(&c, &fork.no, &w.now)
+  let _ = meet(&c, &w, &w.now, &fork.yes, 0)
+  fork.changed = w.changed
+  let place = first_position(for one in w.forks.used() where one.value == fork.value) else nowhere
+  if place == nowhere { put(&c, &w.forks, fork) } else { let _ = w.forks.set(index = place, item = fork) }
+}
+
+// Whether what is so if the result is as [given] says ([Checking.Told.given]) counts where that is [is], or 2 if nobody
+// knows. Then all counts that ends something.
+positional fn counts(one: Checking.Told, is: u32) -> bool {
+  if one.given == 0 { return true }
+  return if is == 2 then one.does == .ends or one.does == .drops or one.does == .spoils else one.given & 1 == is
+}
+
+// Has what the function [own] ends and puts in place be so, as far as that [counts] if its result is as [is] says.
+positional fn apply(c: &Checking.Checking, w: &Work, own: Checking.Function, puts: [Put], is: u32) {
+  let from = own.tells.at
+  for k in 0..own.tells.count {
+    let one = c.tells.get(from + k) else { break }
+    if (one.does != .ends and one.does != .drops) or not counts(one, is) { continue }
+    w.spared.clear()
+    for j in 0..own.tells.count {
+      let other = c.tells.get(from + j) else { break }
+      let is_for = other.from.key == nowhere or other.from == one.from
+      if other.does == .spares and is_for and counts(other, is) { spare(&c, &w, other.into) }
+    }
+    end_at(&c, &w, one)
+  }
+  for k in 0..own.tells.count {
+    let one = c.tells.get(from + k) else { break }
+    if one.does == .renews and not one.during and counts(one, is) { renew(&c, &w, one) }
+  }
+  for k in 0..own.tells.count {
+    let one = c.tells.get(from + k) else { break }
+    if one.does == .spoils and not one.during and counts(one, is) { put_at(&c, &w, one.into, 0, Seen(over = w.at)) }
+  }
+  put_all(&c, &w, puts)
+}
+
+// Finds what [one] says that the call shows somewhere, and has it wait in [puts], or notes that the call gives it.
+positional fn find(c: &Checking.Checking, w: &Work, puts: &Lists.List(Put), one: Checking.Told) {
+  if one.into.key >= Checking.result_key and one.into.deep == 0 {
+    for k in 0..w.gets.count {
+      let to = w.gets.get(k) else { break }
+      if to.leaf != one.into.key - Checking.result_key { continue }
+      let seen = shown_by(&c, &w, one, to.by)
+      let all = with(Seen(set = to.set, at = to.at, over = to.over), seen.set, plus(seen.at, one.into.at), seen.over)
+      if let own = &w.gets.used()[k] {
+        own.set = all.set
+        own.at = all.at
+        own.over = all.over
+      }
+    }
+    return
+  }
+  if one.does == .shows and one.from.deep == 0 {
+    for given in w.given.used() {
+      if given.goes != .given or given.to != one.from.key { continue }
+      put(&c, &puts, Put(into = one.into, by = given.by, seen = shown_by(&c, &w, one, given.by)))
+    }
+    return
+  }
+  // Where each element goes, all that lies in it goes too.
+  let last = if one.from.deep == 1 then one.from.at else one.from.within
+  let goes = one.does == .shows and last & loose != 0 and one.into.deep == 2 and one.into.within == last
+  let copies = if goes then holders(&c, &w, one.from) & ~bit(rest) else 0
+  put(&c, &puts, Put(into = one.into, by = 0, seen = shown_by(&c, &w, one, 0), copies = copies))
+}
+
+// What [one] says that the call shows somewhere, or [by] into the whole value there.
+positional fn shown_by(c: &Checking.Checking, w: &Work, one: Checking.Told, by: u32) -> Seen {
+  let seen = found_at(&c, &w, one.from, by)
+  if one.does != .takes { return seen }
+  return Seen(set = bit(number(&c, &w, Thing(sort = .taken, of = w.at, from = seen.set))))
+}
+
+// Puts what a call shows where it does, first what lies nearer.
+positional fn put_all(c: &Checking.Checking, w: &Work, all: [Put]) {
+  for one in all {
+    if one.into.deep == 1 and one.into.key < Checking.result_key { put_at(&c, &w, one.into, one.by, one.seen) }
+  }
+  for one in all {
+    if one.into.key >= Checking.result_key {
+      for x in w.gets.used() {
+        if x.leaf == one.into.key - Checking.result_key {
+          put_in(&c, &w, x.set, plus(one.into.within, one.by), one.seen)
+        }
+      }
+    } else if one.into.deep > 1 {
+      put_at(&c, &w, one.into, one.by, one.seen)
+      if one.copies != 0 { copy_in(&c, &w, holders(&c, &w, one.into), one.copies) }
+    }
+  }
+}
+
+// Has the place [into] of a call, or [by] into the whole value there, maybe hold [seen] too.
+positional fn put_at(c: &Checking.Checking, w: &Work, into: Checking.Spot, by: u32, seen: Seen) {
+  let at = if into.deep == 1 then place_in(&w, into, by) else plus(into.within, by)
+  put_in(&c, &w, holders(&c, &w, into), at, seen)
+}
+
+positional fn put_in(c: &Checking.Checking, w: &Work, set: u256, at: u32, seen: Seen) {
+  var left = set & ~bit(rest)
+  while left != 0 bound most {
+    add_to(&c, &w, tzcnt(left), at, seen)
+    left = left & (left - 1)
+  }
+}
+
+// Has the things [to] maybe hold all that lies in [from].
+positional fn copy_in(c: &Checking.Checking, w: &Work, to: u256, from: u256) {
+  for k in 0..w.now.cells.count {
+    let one = w.now.cells.get(k) else { break }
+    if from & bit(one.of) != 0 {
+      put_in(&c, &w, to, one.at | loose, Seen(set = one.set, at = one.far, over = one.over))
+    }
+  }
+}
+
+// Has the place that [one] names be another view, if it is so for this call.
+positional fn renew(c: &Checking.Checking, w: &Work, one: Checking.Told) {
+  let when = holds_here(&w, one.when)
+  let there = w.leads[argument(&w, one.into.key).from] else { return }
+  if when == nowhere { return }
+  store(&c, &w, there.set, shifted(there.at, one.into.at), Seen(), when)
+}
+
+// Notes that what the call gives back next is not shown at the place [into] of it, as it returns.
+positional fn spare(c: &Checking.Checking, w: &Work, into: Checking.Spot) {
+  let at = place_in(&w, into, 0)
+  let all = holders(&c, &w, into)
+  put(&c, &w.spared, Cell(of = 0, at = at, set = all))
+  var left = all & ~bit(rest)
+  while left != 0 bound most {
+    let of = tzcnt(left)
+    left = left & (left - 1)
+    if cell_at(&w.now, of, at) != nowhere { continue }
+    put(&c, &w.now.cells, Cell(of = of, at = at, set = from_start(&c, &w, of, at), doubt = w.now.ended))
+  }
+}
+
+positional fn is_spared(w: &Work, of: u32, at: u32) -> bool {
+  return any(for one in w.spared.used() { one.at == at and one.set & bit(of) != 0 })
+}
+
+// Gives back what [one] says, and notes that this function does.
+positional fn end_at(c: &Checking.Checking, w: &Work, one: Checking.Told) {
+  let holder = w.leads[argument(&w, one.from.key).from] else { return }
+  if one.from.deep == 1 and shifted(holder.at, one.from.at) == anywhere { return }
+  let since = since_of(&c, &w, one.when, holder.set)
+  if one.does == .ends {
+    let pools = found_at(&c, &w, one.from, 0).set
+    give_back(&c, &w, pools, 0, since.at)
+    if since.at < 2 { note_ends(&c, &w, .ends, pools, since.when) }
+    return
+  }
+  // What shows it is over too if it was made through it.
+  var gone: u256 = 0
+  var left = holder.set & ~bit(rest)
+  while left != 0 bound most {
+    let of = tzcnt(left)
+    left = left & (left - 1)
+    if one.from.deep == 1 {
+      gone = gone | from_start(&c, &w, of, shifted(holder.at, one.from.at))
+    } else if w.thing(of).sort == .value or w.thing(of).sort == .param {
+      gone = gone | bit(of)
+    }
+  }
+  give_back(&c, &w, 0, gone, since.at)
+  if since.at < 2 { note_ends(&c, &w, .drops, gone, since.when) }
+}
+
+// Notes for who calls this function that it gives back what the views [all] lead to, as far as they lay in what it was
+// given.
+positional fn note_ends(c: &Checking.Checking, w: &Work, does: Checking.Does, all: u256, when: u32) {
+  var left = all & ~bit(rest)
+  while left != 0 bound most {
+    let one = w.thing(tzcnt(left))
+    left = left & (left - 1)
+    if one.sort == .param {
+      if does == .drops { note(&c, &w, Checking.Told(does = does, from = Checking.Spot(key = one.of), when = when)) }
+    } else if one.sort == .behind and w.thing(one.of).sort == .param {
+      let from = Checking.Spot(key = w.thing(one.of).of, deep = 1, at = one.at)
+      note(&c, &w, Checking.Told(does = does, from = from, when = when))
+    }
+  }
+}
+
+positional fn note(c: &Checking.Checking, w: &Work, one: Checking.Told) {
+  if not any(for own in w.tells.used() { own == one }) { put(&c, &w.tells, one) }
+}
+
+// ---- Along the code
+
+// Where a way goes on that leaves something: behind the loop, at its next turn, or behind the function or block.
+positional fn leave(c: &Checking.Checking, w: &Work, how: u32, out: &State, next: &State, end: &Exits) {
+  if how == 0 { return }
+  if how == 1 { let _ = meet(&c, &w, &next, &w.now, 0) }
+  if how == 2 { let _ = meet(&c, &w, &out, &w.now, 0) }
+  if how == Checking.returned { finish(&c, &w, &end) }
+  w.now.is_reached = false
+}
+
+// Has the function or the block end here.
+positional fn finish(c: &Checking.Checking, w: &Work, end: &Exits) {
+  if w.decided != 0 { let _ = meet(&c, &w, &end.yes, &w.now, 0) }
+  if w.decided != 1 { let _ = meet(&c, &w, &end.no, &w.now, 0) }
+  w.decided = 2
+}
+
+// Goes along the flows from the row [from] on, and returns the one that ends the way that begins there.
+positional fn along(c: &Checking.Checking, w: &Work, from: u32, out: &State, next: &State, end: &Exits) -> u32 {
+  let last = nested_along(&c, &w, from, &out, &next, &end) else {
+    c.stop(.deep_statements, 0)
+    return nowhere
+  }
+  return last
+}
+
+positional fn nested_along(
+  c: &Checking.Checking,
+  w: &Work,
+  from: u32,
+  out: &State,
+  next: &State,
+  end: &Exits,
+) -> u32 depth Checking.most_nested bound Views.most {
+  var at = from
+  while at < length(w.rows) bound nowhere {
+    let one = w.rows[at]
+    w.at = at
+    if one.goes == .way or one.goes == .again or one.goes == .closed or one.goes == .done { return at }
+    if one.goes == .either {
+      at = either(&c, &w, at, &out, &next, &end)
+    } else if one.goes == .turns {
+      at = turns(&c, &w, at, &end)
+    } else if one.goes == .called {
+      if w.runs.count > 0 and w.now.is_reached { run(&c, &w, one.by) }
+      w.at = at
+      if w.now.is_reached {
+        if one.by == nowhere { during(&c, &w) } else { called(&c, &w, one.by) }
+        given_back(&c, &w)
+      }
+      w.runs.clear()
+      w.given.clear()
+      w.gets.clear()
+    } else {
+      act(&c, &w, one)
+    }
+    at = sat(at + 1)
+  }
+  return nowhere
+}
+
+// Goes along the two ways that part at the row [at], and returns the one where they meet.
+positional fn either(c: &Checking.Checking, w: &Work, at: u32, out: &State, next: &State, end: &Exits) -> u32 {
+  let row = w.rows[at] else { return nowhere }
+  let before = stack(State)
+  copy(&c, &before, &w.now)
+  var last = along(&c, &w, sat(at + 1), &out, &next, &end)
+  leave(&c, &w, (w.rows[last] else row).by, &out, &next, &end)
+  let after = stack(State)
+  copy(&c, &after, &w.now)
+  copy(&c, &w.now, &before)
+  if row.to != 0 {
+    last = along(&c, &w, sat(last + 1), &out, &next, &end)
+    leave(&c, &w, (w.rows[last] else row).by, &out, &next, &end)
+  }
+  let _ = meet(&c, &w, &after, &w.now, row.by)
+  copy(&c, &w.now, &after)
+  return sat(last + 1)
+}
+
+// The most turns after which nothing new is looked for.
+const most_turns = 6
+
+// Goes along the turns of the loop at the row [at], and returns the row where it is done.
+positional fn turns(c: &Checking.Checking, w: &Work, at: u32, end: &Exits) -> u32 {
+  let head = stack(State)
+  let after = stack(State)
+  var first = sat(at + 1)
+  while row_at(&w, first).goes == .joins or row_at(&w, first).goes == .moved bound nowhere {
+    act(&c, &w, row_at(&w, first))
+    first = sat(first + 1)
+  }
+  copy(&c, &head, &w.now)
+  var last = nowhere
+  for _ in 0..most_turns {
+    let out = stack(State)
+    let next = stack(State)
+    last = along(&c, &w, first, &out, &next, &end)
+    leave(&c, &w, row_at(&w, last).by, &out, &next, &end)
+    let _ = meet(&c, &w, &w.now, &next, 0)
+    copy(&c, &after, &w.now)
+    let _ = meet(&c, &w, &after, &out, 0)
+    settle(&w.now, at)
+    if not meet(&c, &w, &head, &w.now, 0) { break }
+    copy(&c, &w.now, &head)
+  }
+  copy(&c, &w.now, &after)
+  return sat(last + 1)
+}
+
+// Runs the blocks that the call of the function [by] is given, as often as that may.
+positional fn run(c: &Checking.Checking, w: &Work, by: u32) {
+  let at = w.at
+  let given = stack(Lists.List(Checking.Flow))
+  let runs = stack(Lists.List(u32))
+  let gets = stack(Lists.List(Got))
+  c.draft.code.room.push_all(&gets, w.gets.used())
+  c.draft.code.room.push_all(&given, w.given.used())
+  c.draft.code.room.push_all(&runs, w.runs.used())
+  // What the function has put in place by then.
+  let own = c.functions.get(by) else Checking.Function(outside = "")
+  let puts = stack(Lists.List(Put))
+  for k in 0..own.tells.count {
+    let one = c.tells.get(own.tells.at + k) else { break }
+    if one.during and (one.does == .shows or one.does == .takes) { find(&c, &w, &puts, one) }
+  }
+  for k in 0..own.tells.count {
+    let one = c.tells.get(own.tells.at + k) else { break }
+    if one.during and one.does == .renews { renew(&c, &w, one) }
+  }
+  put_all(&c, &w, puts.used())
+  let head = stack(State)
+  copy(&c, &head, &w.now)
+  for turn in 0..most_turns {
+    for b in runs.used() {
+      var first = sat((w.blocks.get(b) else nowhere) + 1)
+      while turn > 0 and row_at(&w, first).goes == .joins bound nowhere { first = sat(first + 1) }
+      let end = stack(Exits)
+      w.given.clear()
+      w.runs.clear()
+      w.gets.clear()
+      let _ = along(&c, &w, first, &stack(State), &stack(State), &end)
+      let _ = meet(&c, &w, &w.now, &end.yes, 0)
+      let _ = meet(&c, &w, &w.now, &end.no, 0)
+      settle(&w.now, at)
+      // It may not run at all.
+      let _ = meet(&c, &w, &w.now, &head, 0)
+    }
+    if not meet(&c, &w, &head, &w.now, 0) { break }
+    copy(&c, &w.now, &head)
+  }
+  w.given.clear()
+  c.draft.code.room.push_all(&w.given, given.used())
+  w.gets.clear()
+  c.draft.code.room.push_all(&w.gets, gets.used())
+}
+
+// Has the values that the call gives lead where it says. A number is known by whom it was asked of.
+positional fn given_back(c: &Checking.Checking, w: &Work) {
+  let near = (w.leads[argument(&w, 0).from] else Lead()).set
+  let more = if w.has_drops then bit(number(&c, &w, Thing(sort = .value, of = w.at))) else 0
+  for one in w.gets.used() {
+    if let to = &w.leads[one.value] {
+      to = Lead(set = both(to.set, one.set) | more, near = near, at = one.at, born = w.at, over = one.over)
+    }
+  }
+}
+
+positional fn row_at(w: &Work, at: u32) -> Checking.Flow { return w.rows[at] else Checking.Flow(goes = .done) }
+
+// Does what the flow [one] says.
+positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
+  if one.goes == .joins {
+    join(&w, one)
+    return
+  }
+  if not w.now.is_reached { return }
+  match one.goes {
+    param {
+      let own = c.functions.get(w.function) else { return }
+      let param = c.params.get(own.params.at + one.to / Checking.most_leaves) else { return }
+      let type = leaf_type(&c, param.type.type, one.to % Checking.most_leaves)
+      let made = number(&c, &w, shown_by_type(&c, Thing(sort = .param, of = one.to), type))
+      if let to = &w.leads[one.from] { to = Lead(set = bit(made), born = 0) }
+    }
+    made {
+      // Another [Checking.Goes.made] is of a value that the code does not have.
+      let type = (first(for x in c.roomed.used() where x.value == one.from)
+          else Checking.Roomed(value = 0, type = 0)).type
+      let made = number(&c, &w, Thing(sort = .own, of = one.from, type = type))
+      if let to = &w.leads[one.from] { to = Lead(set = bit(made), born = 0) }
+      // In each turn of a loop it is a new one.
+      var kept: u32 = 0
+      for k in 0..w.now.cells.count {
+        let cell = w.now.cells.get(k) else { break }
+        if cell.of == made { continue }
+        let _ = w.now.cells.set(index = kept, item = cell)
+        kept = sat(kept + 1)
+      }
+      w.now.cells.truncate(kept)
+    }
+    decides {
+      w.decided = one.by
+      w.leaf = one.to
+    }
+    holds {
+      for k in 0..w.forks.count {
+        let fork = &w.forks.used()[k] else { break }
+        if fork.value != one.from or fork.changed != w.changed { continue }
+        copy(&c, &w.now, if one.by == 1 then &fork.yes else &fork.no)
+      }
+    }
+    same, each { derive(&w, one) }
+    read { read(&c, &w, one) }
+    stored {
+      use(&c, &w, one.to, 0, .through)
+      let from = w.leads[one.from] else { return }
+      let to = w.leads[one.to] else { return }
+      w.changed = sat(w.changed + 1)
+      store(&c, &w, to.set, plus(to.at, one.by), Seen(set = from.set, at = from.at, over = over(&w, one.from)), 0)
+    }
+    room { taken(&c, &w, one) }
+    used { use(&c, &w, one.from, one.to, .through) }
+    given {
+      use(&c, &w, one.from, 0, .on)
+      put(&c, &w.given, one)
+    }
+    counted { put(&c, &w.given, one) }
+    runs { put(&c, &w.runs, one.to) }
+    gets { put(&c, &w.gets, Got(leaf = one.by, value = one.to, by = one.from)) }
+    answer {
+      let by = over(&w, one.from)
+      if by != 0 { wrong(&c, &w, by, 0, .given, Checking.Spot()) }
+      let from = w.leads[one.from] else { return }
+      put(&c, &w.answers, Got(leaf = one.to, set = from.set, at = from.at, over = by))
+      for k in 0..w.now.cells.count {
+        // What lies in the memory that it gives is known here.
+        let cell = w.now.cells.get(k) else { break }
+        if w.thing(cell.of).sort == .taken and from.set & bit(cell.of) != 0 {
+          note_view(&c, &w, Checking.Spot(key = Checking.result_key | one.to, deep = 1, within = cell.at), cell, false)
+        }
+      }
+    }
+    joins, moved, left, lent, out, passed, within, ended, called, returned { }
+    either, way, met, turns, again, over, block, closed, done { }
+  }
+}
+
+// Has the value [Checking.Flow.to] lead where [Checking.Flow.from] does, some bytes further.
+positional fn derive(w: &Work, one: Checking.Flow) {
+  let from = w.leads[one.from] else { return }
+  let to = &w.leads[one.to] else { return }
+  if from.set == 0 and from.over == 0 { return }
+  var at = plus(from.at, one.by)
+  if one.goes == .each {
+    let has_stride = one.by != 0 and one.by != nowhere
+    at = if from.at != anywhere then from.at | loose else anywhere
+    var left = if has_stride and from.at == 0 then from.set & ~bit(rest) else 0
+    while left != 0 bound most {
+      if let own = &w.things.used()[tzcnt(left)] { if own.type == 0 and own.stride == 0 { own.stride = one.by } }
+      left = left & (left - 1)
+    }
+  }
+  to.at = if to.set == 0 or to.at == at then at else anywhere
+  to.set = both(to.set, from.set)
+  to.born = min(to.born, from.born)
+  to.over = max(to.over, from.over)
+}
+
+// Has the value [Checking.Flow.to] be [Checking.Flow.from] behind this way, if the code there comes from it.
+positional fn join(w: &Work, one: Checking.Flow) {
+  let by = if one.by == 0 and w.now.is_reached then over(&w, one.from) else 0
+  let from = w.leads[one.from] else { return }
+  let to = &w.leads[one.to] else { return }
+  if from.set != 0 { to.at = if to.set == 0 or to.at == from.at then from.at else anywhere }
+  to.set = both(to.set, from.set)
+  to.born = if to.born == nowhere then w.at else max(to.born, w.at)
+  to.over = max(to.over, by)
+}
+
+positional fn read(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
+  let is_place = one.by >= wide and one.by != nowhere
+  if not is_place { use(&c, &w, one.from, 0, .through) }
+  let from = w.leads[one.from] else { return }
+  var seen = Seen()
+  var left = from.set
+  while left != 0 bound most {
+    let of = tzcnt(left)
+    left = left & (left - 1)
+    if is_place {
+      seen.set = both(seen.set, all_in(&c, &w, of, from.at, one.by - wide))
+      seen.at = anywhere
+    } else {
+      let there = content(&c, &w, of, plus(from.at, one.by))
+      seen = with(seen, there.set, there.at, there.over)
+    }
+  }
+  let more = if w.has_drops and not is_place then bit(number(&c, &w, Thing(sort = .value, of = w.at))) else 0
+  if let to = &w.leads[one.to] {
+    to = Lead(set = both(to.set, seen.set) | more, at = seen.at, born = w.at, over = max(to.over, seen.over))
+  }
+}
+
+// Notes that the value [Checking.Flow.to] is memory from a source.
+positional fn taken(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
+  w.changed = sat(w.changed + 1)
+  let source = (w.leads[one.from] else Lead()).set
+  let made = number(&c, &w, Thing(sort = .taken, of = w.at, from = source))
+  if one.by != nowhere {
+    use(&c, &w, one.by, 0, .through)
+    let had = (w.leads[one.by] else Lead()).set
+    // What lay there lies here now.
+    for k in 0..w.now.cells.count {
+      let cell = w.now.cells.get(k) else { break }
+      if had & bit(cell.of) == 0 { continue }
+      add_to(&c, &w, made, cell.at, Seen(set = cell.set, at = cell.far, over = cell.over))
+    }
+    var left = had & ~bit(rest)
+    while left != 0 bound most {
+      let of = tzcnt(left)
+      left = left & (left - 1)
+      if w.thing(of).sort == .behind or w.thing(of).sort == .param {
+        add_to(&c, &w, made, anywhere, Seen(set = from_start(&c, &w, of, anywhere)))
+      }
+    }
+  }
+  if let to = &w.leads[one.to] { to = Lead(set = bit(made), born = w.at) }
+}
+
+// ---- What others learn of it
+
+// Notes what the parameters lead to while the function runs what it was given.
+positional fn during(c: &Checking.Checking, w: &Work) {
+  for k in 0..w.now.cells.count {
+    let one = w.now.cells.get(k) else { break }
+    if w.thing(one.of).sort != .param { continue }
+    let into = Checking.Spot(key = w.thing(one.of).of, deep = 1, at = one.at)
+    if one.is_new { note(&c, &w, Checking.Told(does = .renews, into = into, when = one.when, during = true)) }
+    note_view(&c, &w, into, one, true)
+  }
+}
+
+// Notes that the view [one] is at [into].
+positional fn note_view(c: &Checking.Checking, w: &Work, into: Checking.Spot, one: Cell, during: bool) {
+  note_set(&c, &w, into, one.set, one.far, one.when, one.is_new, during)
+  if one.over != 0 and not during {
+    note(&c, &w, Checking.Told(does = .spoils, into = into, when = one.when))
+  }
+}
+
+// Notes for each thing of [set] that a view at [into] shows it, [far] behind where that begins, as far as those know it
+// who call this function. That it is what was there before counts only if it [is_new].
+positional fn note_set(
+  c: &Checking.Checking,
+  w: &Work,
+  into: Checking.Spot,
+  set: u256,
+  far: u32,
+  when: u32,
+  is_new: bool,
+  during: bool,
+) {
+  var left = set & ~bit(rest)
+  while left != 0 bound most {
+    let one = w.thing(tzcnt(left))
+    left = left & (left - 1)
+    if one.sort == .taken {
+      var pools = one.from & ~bit(rest)
+      while pools != 0 bound most {
+        let pool = w.thing(tzcnt(pools))
+        pools = pools & (pools - 1)
+        if pool.sort != .behind or w.thing(pool.of).sort != .param { continue }
+        let from = Checking.Spot(key = w.thing(pool.of).of, deep = 1, at = pool.at)
+        note(&c, &w, Checking.Told(does = .takes, from = from, into = into, when = when, during = during))
+      }
+      continue
+    }
+    var from = Checking.Spot()
+    if one.sort == .param {
+      from = Checking.Spot(key = one.of, at = far)
+    } else if one.sort == .behind {
+      let base = w.thing(one.of)
+      let is_inner = base.sort == .behind and w.thing(base.of).sort == .param
+      if base.sort != .param and not is_inner { continue }
+      from = Checking.Spot(
+        key = if is_inner then w.thing(base.of).of else base.of,
+        deep = if is_inner then 2 else 1,
+        at = if is_inner then base.at else one.at,
+        within = if is_inner then one.at else 0,
+      )
+    } else {
+      continue
+    }
+    if from == into and (not is_new or when != 0) { continue }
+    note(&c, &w, Checking.Told(does = .shows, from = from, into = into, when = when, during = during))
+  }
+}
+
+// Notes that the view [one] at [into] shows nothing that was given back, or of which sources that is known.
+positional fn note_spared(c: &Checking.Checking, w: &Work, into: Checking.Spot, one: Cell) {
+  if one.doubt == 0 {
+    note(&c, &w, Checking.Told(does = .spares, into = into))
+    return
+  }
+  var pools = w.now.ended & ~one.doubt & ~bit(rest)
+  while pools != 0 bound most {
+    let pool = w.thing(tzcnt(pools))
+    pools = pools & (pools - 1)
+    if pool.sort != .behind or w.thing(pool.of).sort != .param { continue }
+    let from = Checking.Spot(key = w.thing(pool.of).of, deep = 1, at = pool.at)
+    note(&c, &w, Checking.Told(does = .spares, from = from, into = into))
+  }
+}
+
+// Notes what holds when the function returns.
+positional fn note_all(c: &Checking.Checking, w: &Work) {
+  for k in 0..w.things.count {
+    let one = w.thing(k)
+    if not one.is_read or one.sort != .behind { continue }
+    let base = w.thing(one.of)
+    if base.sort == .param {
+      note(&c, &w, Checking.Told(does = .reads, from = Checking.Spot(key = base.of, deep = 1, at = one.at)))
+    } else if base.sort == .behind and w.thing(base.of).sort == .param {
+      let from = Checking.Spot(key = w.thing(base.of).of, deep = 2, at = base.at, within = one.at)
+      note(&c, &w, Checking.Told(does = .reads, from = from))
+    }
+  }
+  for one in w.answers.used() {
+    note_set(&c, &w, Checking.Spot(key = Checking.result_key | one.leaf, at = one.at), one.set, 0, 0, true, false)
+  }
+  for k in 0..w.now.cells.count {
+    let one = w.now.cells.get(k) else { break }
+    let own = w.thing(one.of)
+    if own.sort == .param {
+      let into = Checking.Spot(key = own.of, deep = 1, at = one.at)
+      if one.is_new { note(&c, &w, Checking.Told(does = .renews, into = into, when = one.when)) }
+      if w.now.ended != 0 and one.over == 0 { note_spared(&c, &w, into, one) }
+      note_view(&c, &w, into, one, false)
+      // What lies in memory that it took lies there too.
+      for x in w.now.cells.used() {
+        if w.thing(x.of).sort != .taken or one.set & bit(x.of) == 0 { continue }
+        note_view(&c, &w, Checking.Spot(key = own.of, deep = 2, at = one.at, within = x.at), x, false)
+      }
+    } else if own.sort == .behind and w.thing(own.of).sort == .param {
+      note_view(&c, &w, Checking.Spot(key = w.thing(own.of).of, deep = 2, at = own.at, within = one.at), one, false)
+    }
+  }
+}
+
+// Whether the function may give back what [one] says where [s] holds at its end.
+positional fn is_ended(w: &Work, s: &State, one: Checking.Told) -> bool {
+  for k in 0..w.things.count {
+    if s.ended & bit(k) == 0 { continue }
+    let own = w.thing(k)
+    if one.from.deep == 0 and own.sort == .param and own.of == one.from.key { return true }
+    let is_there = one.from.deep == 1 and own.sort == .behind and own.at == one.from.at
+    if is_there and w.thing(own.of).sort == .param and w.thing(own.of).of == one.from.key { return true }
+  }
+  return false
+}
+
+// Notes what holds at the ends of the function, and what of that only holds for one of two results.
+positional fn note_exits(c: &Checking.Checking, w: &Work, end: &Exits) {
+  if w.leaf == nowhere or not end.yes.is_reached or not end.no.is_reached {
+    copy(&c, &w.now, &end.yes)
+    let _ = meet(&c, &w, &w.now, &end.no, 0)
+    if w.now.is_reached { note_all(&c, &w) }
+    return
+  }
+  let held: u32 = sat(sat(2 * w.leaf) + 3)
+  let all = stack(Lists.List(Checking.Told))
+  let yes = stack(Lists.List(Checking.Told))
+  for one in w.tells.used() {
+    var own = one
+    let is_end = one.does == .ends or one.does == .drops
+    let in_yes = not is_end or is_ended(&w, &end.yes, one)
+    let in_no = not is_end or is_ended(&w, &end.no, one)
+    own.given = if in_yes == in_no then 0 else if in_yes then held else held ^ 1
+    put(&c, &all, own)
+  }
+  w.tells.clear()
+  copy(&c, &w.now, &end.yes)
+  note_all(&c, &w)
+  c.draft.code.room.push_all(&yes, w.tells.used())
+  w.tells.clear()
+  copy(&c, &w.now, &end.no)
+  note_all(&c, &w)
+  for one in yes.used() {
+    var own = one
+    let is_both = any(for x in w.tells.used() { is_same(x, one) })
+    if not is_both and (one.does == .spoils or one.does == .spares or one.does == .renews) { own.given = held }
+    put(&c, &all, own)
+  }
+  for one in w.tells.used() {
+    if any(for x in yes.used() { is_same(x, one) }) { continue }
+    var own = one
+    if one.does == .spoils or one.does == .spares or one.does == .renews { own.given = held ^ 1 }
+    put(&c, &all, own)
+  }
+  w.tells.clear()
+  c.draft.code.room.push_all(&w.tells, all.used())
+}
+
+// ---- One function
+
+positional fn are_same(a: [Checking.Told], b: [Checking.Told]) -> bool {
+  if length(a) != length(b) { return false }
+  for k in 0..min(length(a), length(b)) { if not is_same(a[k], b[k]) { return false } }
+  return true
+}
+
+positional fn is_same(a: Checking.Told, b: Checking.Told) -> bool {
+  return a.does == b.does
+      and a.from == b.from
+      and a.into == b.into
+      and a.when == b.when
+      and a.during == b.during
+      and a.given == b.given
+}
+
+// The most turns over all functions after which what one does with memory is taken as it is by then.
+const most_rounds: u32 = 12
+
+/// Goes along the flows of the function [at], in the [round] of all functions. Returns whether that changes what others
+/// know of it. The [last] time it only tells what is wrong.
+export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) -> bool {
+  let own = c.functions.get(at) else { return false }
+  let rows = own.flows.of(c.flows.used()) else []
+  let says = own.says_ends.count != 0
+  let counts = any(for one in rows { one.goes == .param or one.goes == .room or one.goes == .called })
+  if (not counts and not says) or (round > most_rounds and not last) { return false }
+  let mark = c.draft.code.arena.mark()
+  let w = stack(Work)
+  w.function = at
+  w.rows = rows
+  for one in rows {
+    if one.goes != .called { continue }
+    let tells = (c.functions.get(one.by) else Checking.Function(outside = "")).tells
+    for x in tells.each(c.tells.used()) { if x.does == .drops { w.has_drops = true } }
+  }
+  let values = sat(own.leads_to.count - sat(own.lends + own.buffers + 2))
+  let leads: &[Lead] = c.draft.code.room.zeros(values)
+  for k in 0..length(leads) { leads[k] = Lead() }
+  w.leads = leads
+  for k in 0..u32(length(rows)) {
+    if row_at(&w, k).goes != .block { continue }
+    let nth = row_at(&w, k).to
+    for _ in w.blocks.count..max(w.blocks.count, sat(nth + 1)) { put(&c, &w.blocks, nowhere) }
+    let _ = w.blocks.set(index = nth, item = k)
+  }
+  w.now.is_reached = true
+  w.decided = 2
+  w.leaf = nowhere
+  let end = stack(Exits)
+  let _ = along(&c, &w, 0, &stack(State), &stack(State), &end)
+  finish(&c, &w, &end)
+  note_exits(&c, &w, &end)
+  for k in 0..own.says_ends.count {
+    let one = c.tells.get(own.says_ends.at + k) else { break }
+    note(&c, &w, one)
+  }
+  var is_new = false
+  if last {
+    for one in w.wrong.used() {
+      let here = row_at(&w, one.at)
+      let from = if one.how == .inside then place_named(&c, one.name, one.from) else ""
+      let name = if one.how == .inside then (c.functions.get(one.name) else own).name else one.name
+      TellFlow.spent(&c, here.node, row_at(&w, one.by).node, name, one.how, from)
+      if c.goes_on() { c.stop(.fault, here.node) }
+    }
+  } else {
+    is_new = not are_same(own.tells.each(c.tells.used()), w.tells.used())
+    if is_new {
+      let from = c.tells.count
+      c.kept.push_all(&c.tells, w.tells.used())
+      if let to = &c.functions.used()[at] { to.tells = Spans.since(at = from, end = c.tells.count) }
+      if learn(&c, at) { c.facts_moved = round }
+    }
+  }
+  if c.draft.code.room.short { c.no_room() }
+  c.draft.code.arena.reset(mark)
+  return is_new
+}

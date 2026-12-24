@@ -18,6 +18,7 @@ import Opens
 import Pens
 import Pir
 import Records
+import Spent
 import Structs
 import Tables
 import TellTypes
@@ -317,6 +318,7 @@ positional fn ticking(c: &Checking.Checking, f: &Face, to: &Interfaces.Function)
 positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces.Function) {
   let of = c.functions.get(at) else { return }
   Loans.show(&c, at, &to)
+  Spent.show(&c, at, &to)
   let params = c.params_of(of.params)
   let takes: &[u32] = c.kept.zeros(length(params))
   let names: &[[u8]] = c.kept.zeros(if of.is_positional then 0 else length(params))

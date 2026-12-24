@@ -555,6 +555,8 @@ export struct Function {
   lends: u32 in 0..=64 = 0
   buffers: u32 in 0..=64 = 0
   moved: u32 = 0                /// The last turn in which it was found to keep more.
+  tells: Spans.Span = Spans.Span()  /// What it does with memory, in [Checking.tells].
+  says_ends: Spans.Span = Spans.Span()  /// Which of these its declaration says.
   is_bare: bool = false         /// Whether it works with addresses, so that it counts as keeping all.
   depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
   /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus]. Those that are taken
@@ -719,6 +721,32 @@ export enum Goes: u8 {
   /// From here on stand the places of a call by the function [Flow.by], and [Flow.to] of [Checking.calls_to].
   called = 10
   returned = 11  /// The statement or the expression [Flow.node] gives it, which [left] says of all of them together.
+  // The rest is for [Spent], which goes along the flows in the order of the code.
+  each = 12    /// [Flow.to] is the address of an element behind it, of [Flow.by] bytes each.
+  joins = 13   /// It is what [Flow.to] is behind this way through the code.
+  moved = 14   /// The memory [Flow.to] begins with what lay there.
+  room = 15    /// It leads to who gives the memory [Flow.to], which begins with what lay at [Flow.by].
+  used = 16    /// Something is read or written there.
+  param = 17   /// The function was given it as [Flow.to], by a number of [Spot.key].
+  /// The next [called] is given it as [Flow.to]: the whole value of an open type, or what lies [Flow.by] into that.
+  given = 18
+  counted = 19  /// The next [called] is given the number [Flow.by] as [Flow.to], or what a parameter had: [Told.when].
+  /// The next [called] gives [Flow.to], the number [Flow.by] of its result, or what lies [Flow.from] into a whole one.
+  gets = 20
+  answer = 21  /// The function gives it as the number [Flow.to] of its result, here.
+  either = 22  /// One of two ways begins. If [Flow.by] is not 0 it is the first one if a parameter is so: [Told.when].
+  way = 23     /// Such a way ends, and goes on as [Flow.by] says: 0, or as in [Exit].
+  met = 24     /// Behind both of them.
+  turns = 25   /// The turns of a loop begin,
+  again = 26   /// one of them ends, and goes on as [Flow.by] says,
+  over = 27    /// and the loop is done.
+  runs = 28    /// The next [called] runs the block [Flow.to],
+  block = 29   /// which begins here,
+  closed = 30  /// and ends here.
+  done = 31    /// The function ends.
+  /// The truth value at [Flow.to] of the result is as [Flow.by] says at the next end: 0, or 1, or 2 if nobody knows.
+  decides = 32
+  holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
@@ -741,8 +769,15 @@ export struct Stir { type: u32 = 0 adds: bool = false by: u32 = nowhere }
 /// That the function [by] starts or stops the script [script] by the call [node].
 export struct Set { by: u32 = 0 script: u32 = 0 node: u32 = 0 }
 
-/// That the statement or the expression [node] has the function give the [value].
-export struct Returned { value: u32 = nowhere node: u32 = 0 }
+/// That the statement or the expression [node] has the function give the [value] as the number [nth] of its result, at
+/// the end of [region].
+export struct Returned { value: u32 = nowhere node: u32 = 0 region: u32 = nowhere nth: u32 = 0 }
+
+/// That nobody goes on behind [region]: the code there left the function, a loop or its turn, by the number that `left`
+/// has then, or [never] came there.
+export struct Exit { region: u32 = nowhere how: u32 = 0 }
+export const returned: u32 = 3
+export const never: u32 = 9
 
 /// What becomes of the view at the place [Tie.from] of a call.
 export enum Ends: u8 {
@@ -754,6 +789,55 @@ export enum Ends: u8 {
 }
 /// One of these, if the buffers [bit] lie in what the function that is called keeps at [row], or if it keeps all.
 export struct Tie { ends: Ends from: u32 = 0 to: u32 = 0 row: u32 = 0 bit: u64 = 0 }
+
+/// Where a view lies that a function was given, or that lies where one of those leads: the parameter, over how many
+/// views, and how many bytes behind what the first of them shows.
+export struct Spot {
+  /// The parameter times [most_leaves], and which of its numbers it is, or [result_key] and which of the result.
+  key: u32 = nowhere
+  deep: u32 = 0
+  /// With [Spent.loose] it may lie further, by whole elements.
+  at: u32 = 0
+  /// Over two views, how many bytes behind what the second one shows. All further ones count as that.
+  within: u32 = 0
+}
+export const most_leaves: u32 = 64
+export const result_key: u32 = 1 << 16
+
+/// What a function did with the memory that its parameters lead to by the time that it returns.
+export enum Does: u8 {
+  shows = 0    /// What the view at [Told.from] showed is shown at [Told.into].
+  takes = 1    /// Memory from the source at [Told.from] is shown at [Told.into].
+  ends = 2     /// What was taken from the source at [Told.from] was given back,
+  drops = 3    /// or what the view at [Told.from] showed.
+  renews = 4   /// The view at [Told.into] is another one now.
+  spoils = 5   /// The view at [Told.into] shows memory that was given back.
+  reads = 6    /// Something was read or written through the view that stood at [Told.from].
+  /// The view at [Told.into] shows no memory that was given back, though it may have shown some before: none that was
+  /// taken from the source at [Told.from], or none at all if that names no parameter.
+  spares = 7
+}
+export struct Told {
+  does: Does
+  from: Spot = Spot()
+  into: Spot = Spot()
+  /// For [Does.ends] and [Does.drops], 1 more than the [Spot.key] of the number that says since when, or 0. For what
+  /// stands at [into], 0, or 2 more than twice the key of the truth value that has to be so, and 1 more if it has to
+  /// hold.
+  when: u32 = 0
+  /// Whether that is so while the function runs what it was given, and not in the end.
+  during: bool = false
+  /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
+  /// more if it has to hold, or else 0.
+  given: u32 = 0
+}
+
+/// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it
+/// [takes] that.
+export struct Fact { type: u32 = 0 to: u32 = 0 of: u32 = 0 takes: bool = false }
+
+/// The room that `stack` gave as [value], which is a struct of [type].
+export struct Roomed { value: u32 type: u32 }
 
 /// A function with the types of a run, and what is known of its calls: the [Tie]s, and the places.
 export struct Signature { by: u32 = 0 with: u32 = 0 }
@@ -941,6 +1025,9 @@ export struct Checking {
   levels: Lists.List(u32)        /// How many views lead through each type, and one more, where that was asked.
   calls_to: Lists.List(Spans.Span)     /// For each [Goes.called] what the function does with the places.
   ties: Lists.List(Tie)
+  tells: Lists.List(Told)        /// What functions do with memory.
+  facts: Lists.List(Fact)        /// What lies in the memory of what in structs.
+  facts_moved: u32               /// The last turn in which one of these was new.
   agreed: Maps.Map(Signature, Spans.Span)
   masks: Lists.List(u64)
   fits: Maps.Map(Fitting, Fit)
@@ -990,6 +1077,8 @@ export struct Checking {
   homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
   stirs: Lists.List(Stir)        /// What it did with populations by now.
   returned: Lists.List(Returned)  /// What its statements have it give.
+  exits: Lists.List(Exit)        /// Where its code leaves something.
+  roomed: Lists.List(Roomed)     /// The structs that lie in its frame.
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   width_node: u32 = nowhere      /// Where the last search for a loss of bits found one.
