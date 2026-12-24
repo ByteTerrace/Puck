@@ -1,4 +1,5 @@
-// A constant whose type is not written has that of its value, whatever this is: a struct, an enum or a vector. A function can give it, a table can read it, and each member can be read by itself.
+// A constant whose type is not written has that of its value, whatever this is: a struct, an enum, a vector, or one that
+// may be missing. A function can give it, a table can read it, and each member can be read by itself.
 module Words
 struct Known { count: u32 }
 fn known_of(all: [u8]) -> Known { return Known(count = length(all)) }
@@ -73,3 +74,43 @@ const one = pair(n = 3)
 const all: [u32; 2] = [one.x, one.y]
 const wide = u64x2(5)
 example { all[0] == 3 and all[1] == 4 and wide == (5, 5) }
+
+module Halves
+fn half(t: fixed64) -> fixed64? {
+  if t == 0 { return none }
+  return t / 2
+}
+const is_one: bool = half(t = 2) == 1
+const is_none: bool = half(t = 0) == none
+example { is_one and is_none }
+
+module Missing
+fn maybe(n: u32) -> u32? { return if n > 2 then n else none }
+const some: u32? = maybe(n = 3)
+const bare = maybe(n = 5)
+const nothing: u32? = maybe(n = 1)
+const never: u32? = none
+fn get() -> u32 { return wrap((some else 0) + (bare else 0) + (nothing else 100)) }
+example { get() == 108 and nothing == none and some != none and never == nothing }
+
+module MissingStructs
+struct P { a: u32 b: u32x2 }
+enum K { x(u32) y }
+fn maybe(n: u32) -> P? { return if n > 2 then P(a = n, b = (1, 2)) else none }
+fn kind(n: u32) -> K? { return if n > 2 then .x(n) else none }
+const some: P? = maybe(n = 3)
+const other = maybe(n = 1)
+const one = kind(n = 9)
+fn get() -> u32 { let p = some else { return 9 } return wrap(p.a + p.b.y) }
+fn miss() -> bool { return other == none }
+fn it() -> u32 { let k = one else { return 0 } return match k { x(n) { n } y { 1 } } }
+example { get() == 5 and miss() and it() == 9 }
+
+module MissingMembers
+struct P { a: u32? }
+fn made(n: u32) -> P { return P(a = if n > 2 then n else none) }
+const p = made(n = 3)
+const q = made(n = 1)
+const all: [P; 2] = [p, q]
+fn both() -> u32 { return wrap((all[0].a else 5) + (all[1].a else 5)) }
+example { both() == 8 }

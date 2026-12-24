@@ -7727,7 +7727,6 @@ positional fn is_count(c: &Checking.Checking, node: u32, at: u32) -> bool {
 
 /// Whether a constant can have what a function gives as [type].
 export positional fn is_constant(c: &Checking.Checking, type: u32) -> bool {
-  if Optionals.is_one(&c, type) { return false }
   let all = Records.leaves(&c, type)
   for k in 0..all.count {
     let one = c.numbers.get(all.at + k) else { break }
