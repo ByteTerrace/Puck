@@ -1,0 +1,15 @@
+module More
+
+export fn add(x: T, n: u32 in 0..=20) -> T depth n + 1 where T in u32, u64 {
+  if n == 0 { return x }
+  return add(x = wrap(x + 1), n = n - 1)
+}
+
+module Caller
+import More
+
+const nine: u32 = More.add(x = 4u32, n = 5)
+example {
+  nine == 9
+  More.add(x = 4u64, n = 5) == nine
+}

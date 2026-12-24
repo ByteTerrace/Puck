@@ -34,13 +34,27 @@ example {
   sum == 35
 }
 
-fn limited(value: T, n: u32 in 0..=5, visit: fn(x: T)) bound 3 where T in any {
+fn limited(visit: fn(x: T), value: T, n: u32 in 0..=5) bound 3 where T in any {
   visit(x = value)
-  if n != 0 { limited(value = value, n = n - 1, visit = visit) else { return } }
+  if n != 0 { limited(visit = visit, value = value, n = n - 1) else { return } }
 }
 
 example {
   var sum: u32 = 0
-  limited(value = 7u32, n = 4, visit = (x) { sum = wrap(sum + x) })
+  limited(visit = (x) { sum = wrap(sum + x) }, value = 7u32, n = 4)
   sum == 21
 }
+
+fn both(n: u32 in 0..=5, f: fn(x: u32)) depth 3 {
+  f(x = n)
+  if n != 0 { both(n = n - 1, f = f) else { return } }
+  f(x = 6)
+}
+
+fn trace(base: u32) -> u32 {
+  var result: u32 = 0
+  both(n = 5, f = (x) { result = wrap(base * result + x) })
+  return result
+}
+
+example { trace(base = 10) == 54366 }
