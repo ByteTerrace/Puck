@@ -1454,8 +1454,10 @@ positional fn proved(r: &Rule, lemmas: &Lemmas, terms: [Rules.Term], case: Case,
     // Then the rule is wrong wherever it holds.
     let met = BitProofs.decide(&r.w, Circuits.yes)
     sat(told.steps += met.steps)
-    if met.answer == .never { return .unmatched }
-    return shown(&r, met.answer, &told)
+    // No numbers show that no operation takes these types.
+    return if met.answer == .never then .unmatched
+        else if met.answer == .found and r.w.unknowns.all.count == 0 then .differs
+        else .unknown
   }
   if r.bases.count > 2 {
     // Often the order of the numbers says all, whatever they are.

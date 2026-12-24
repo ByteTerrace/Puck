@@ -219,13 +219,13 @@ const samples: [Sample] = [
   Sample(
     text = "x / a => x >> log(a) when power(a) and bits(x) <= 16",
     is = .wrong,
-    told = "It is wrong for i8 and i16: the two sides differ for `x = -127 i8`, `a = 2 i8`. It is proved for u8 and u16. With `unsigned(x)` behind `when` it asks for nothing else.",
+    told = "It is wrong for i8 and i16: the two sides differ for `x = -11 i8`, `a = 2 i8`. It is proved for u8 and u16. With `unsigned(x)` behind `when` it asks for nothing else.",
   ),
   // The product of two constants has more bits than the prover makes, so nothing is said of the rule.
   Sample(
     text = "x + a + b => x + (a + b) + (a * b - b * a) when bits(x) <= 8",
     is = .open,
-    told = "No proof was found for u8 and i8, which says nothing of whether it holds there. It is proved for no type. ",
+    told = "No proof was found for u8 and i8, which says nothing of whether it holds there. It is proved for no type.",
   ),
   // Two values that can be of two types.
   Sample(
