@@ -6443,7 +6443,8 @@ export positional fn started(c: &Checking.Checking, type: u32, node: u32) -> Che
   }
   if row.traits & (.holds_view | .holds_address | .open) != .none { return never(&c, .values_in_memory, node) }
   let room = frame(&c, if row.traits & .floating == .none then .sim else .node, row.bytes, c.draft.code.no_values())
-  let from = if row.is.form == .array then array_at(&c, row.is, node) else struct_at(&c, type, Checking.Found(), node)
+  let from = if row.is.form == .array then array_at(&c, row.is, node).at.value
+      else struct_at(&c, type, Checking.Found(), node)
   if not c.goes_on() { return Checking.Found() }
   Bulk.copy(&c, room.value, from, row.bytes)
   return Places.past(&c, room, 0, type)
@@ -6468,17 +6469,17 @@ export positional fn is_each(c: &Checking.Checking, type: u32, node: u32) -> boo
   return kind != .Part and kind != .Text and kind != .List
 }
 
-/// The address of the elements that [node] shows, if they are as many as the array [is] has and of its type.
-export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) -> u32 {
+/// The elements that [node] shows, if they are as many as the array [is] has and of its type.
+export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) -> Places.Seen {
   let from = seen(&c, node)
-  if not c.goes_on() { return Pir.nowhere }
+  if not c.goes_on() { return from }
   let long = c.proved(from.length)
   let is_as_long = long.is_one() and long.low.near() == is.count
   let is_other = from.of != is.of and not (c.migrates and Heirs.moves(&c, from.of, is.of))
   if is_other or not is_as_long or from.at.gives != .value {
     TellTypes.copy(&c, node, is_other or (long.is_one() and not is_as_long))
   }
-  return from.at.value
+  return from
 }
 
 /// The address of the struct of the type [type] that [node] names, or that was [found].
