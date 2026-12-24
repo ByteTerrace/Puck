@@ -924,7 +924,9 @@ positional fn goes_broad(row: &Row, lanes: &[u128]) -> bool {
 
 // Each lane of a vector goes by itself, beside the one lane of a number that stands for all.
 example {
-  let row = stack(Row(a = 0, b = 2, to = 3))
+  let row = stack(Row)
+  row.b = 2
+  row.to = 3
   let two = Pir.vector(kind = .u32, lanes = 2)
   let one = Pir.single(kind = .u32)
   let lanes = stack([5u128, 7, 1, 0, 0])
