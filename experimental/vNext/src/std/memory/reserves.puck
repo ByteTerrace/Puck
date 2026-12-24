@@ -1,6 +1,6 @@
 /// A reserve is an arena for lists that grow long. A block of at least [large] bytes gets a range of addresses of its
-/// own, so it grows where it lies: nothing is copied, no old block stays behind, and a view of it stays valid. Freeing
-/// it gives its pages back at once. Smaller blocks share one arena.
+/// own if a range and its pages are available. There it grows where it lies and freeing it gives its pages back at
+/// once. Other blocks share one arena and follow [Arenas.resize].
 ///
 ///     let reserve = stack(Reserves.Reserve)
 ///     if not reserve.open(by = &system) { return false }
@@ -12,8 +12,8 @@
 /// In an [Arenas.Arena] only the last block grows in place. Several lists that grow in turns there leave behind about
 /// as many bytes as they have in the end.
 ///
-/// A view of a large block that was freed faults, as its addresses belong to nobody. What lies in the shared arena
-/// stays until [reset] or [close], and so does the block that a list leaves when it first becomes large.
+/// A block keeps its own range even when it shrinks below [large]. The small block a list leaves when it first
+/// becomes large stays readable until [reset] or [close].
 ///
 /// Only one thread may use a reserve at a time.
 raw module Reserves
@@ -21,6 +21,7 @@ import Arenas
 import Bytes
 import Memory
 import Pages
+import Views
 
 /// The bytes from which on a block gets a range of its own.
 export const large: u64 = 1 << 18
@@ -31,7 +32,7 @@ export const most_ranges: u32 = 64
 // As much as one view can show, with the step that an arena rounds up to.
 const most_bytes: u64 = 1 << 32
 
-/// Blocks that are given back one by one if they are large, and else together.
+/// Blocks given back one range at a time or together.
 export struct Reserve {
   /// Where small blocks lie.
   small: Arenas.Arena
@@ -44,8 +45,9 @@ export struct Reserve {
 }
 
 /// Opens [of] with memory from [by], which has to stay at a fixed address until [close]. Returns `false` if the system
-/// gives none.
+/// gives none or [of] is already open.
 export fn open(of: &Reserve, by: &Pages.System) -> bool {
+  if of.by != null { return false }
   if not of.small.open(by = &by, most = 1 << 36) { return false }
   of.ranges = room([Arenas.Arena; most_ranges], &of.small.source) else {
     of.small.close()
@@ -63,37 +65,55 @@ export fn open(of: &Reserve, by: &Pages.System) -> bool {
   return true
 }
 
-/// Allocates [bytes] zeroed bytes for `room`. Returns `null` if the system has no memory for them.
+/// Allocates [bytes] zeroed bytes for `room`. Returns `null` above [Views.most] or if there is no memory.
 export fn take(of: &Reserve, bytes: u64) -> ptr {
-  if bytes >= large and bytes <= most_bytes and of.by != null {
+  return allocate(of = &of, bytes = bytes, start = system_range)
+}
+
+fn system_range(one: ptr, by: ptr, most: u64) -> bool {
+  return Arenas.Arena(one).open(by = &Pages.System(by), most = most)
+}
+
+fn allocate(of: &Reserve, bytes: u64, start: fn(one: ptr, by: ptr, most: u64) -> bool) -> ptr {
+  if bytes > Views.most { return null }
+  if bytes >= large and of.by != null {
     let ranges = of.ranges
     for k in 0..length(ranges) {
       let one = &ranges[k]
       if one.is_open() { continue }
-      if not one.open(by = &Pages.System(of.by), most = most_bytes) { break }
-      let at = one.take(bytes)
+      if not start(one = address(one), by = of.by, most = most_bytes) { break }
+      let at = Arenas.take(of = &one, bytes = bytes)
       if at != null { return at }
       one.close()
       break
     }
   }
-  return of.small.take(bytes)
+  return Arenas.take(of = &of.small, bytes = bytes)
 }
 
-/// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address, as [Arenas.resize] does. A large
-/// block grows and shrinks where it lies, and zero bytes give all of it back.
+/// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address, as [Arenas.resize] does. A
+/// block in its own range grows and shrinks where it lies, and zero bytes give the range back. As in [take], the
+/// most a block can hold is [Views.most] bytes.
 export fn resize(of: &Reserve, at: ptr, had: u64, bytes: u64) -> ptr {
-  if at == null or had == 0 { return of.take(bytes) }
+  return resized(of = &of, at = at, had = had, bytes = bytes, start = system_range)
+}
+
+fn resized(
+  of: &Reserve, at: ptr, had: u64, bytes: u64,
+  start: fn(one: ptr, by: ptr, most: u64) -> bool,
+) -> ptr {
+  if bytes > Views.most { return null }
+  if at == null or had == 0 { return allocate(of = &of, bytes = bytes, start = start) }
   let ranges = of.ranges
   for k in 0..length(ranges) {
     let one = &ranges[k]
     if not one.is_open() or one.base != at { continue }
-    if bytes >= had { return one.resize(at = at, had = had, bytes = bytes) }
+    if bytes >= had { return Arenas.resize(of = &one, at = at, had = had, bytes = bytes) }
     if bytes == 0 { one.close() } else { one.reset(bytes) }
     return at
   }
-  if bytes < large or bytes <= had { return of.small.resize(at = at, had = had, bytes = bytes) }
-  let to = of.take(bytes)
+  if bytes < large or bytes <= had { return Arenas.resize(of = &of.small, at = at, had = had, bytes = bytes) }
+  let to = allocate(of = &of, bytes = bytes, start = start)
   if to != null { Bytes.copy(to = to, from = at, count = had) }
   return to
 }
@@ -105,7 +125,7 @@ export fn reset(of: &Reserve) {
   of.small.reset(length(ranges) * size(Arenas.Arena))
 }
 
-/// Closes [of] and gives back all of its memory. Every view of it faults.
+/// Closes [of] and gives back all of its memory. Every view of it is invalid.
 export fn close(of: &Reserve) {
   let ranges = of.ranges
   for k in 0..length(ranges) { ranges[k].close() }
@@ -115,8 +135,8 @@ export fn close(of: &Reserve) {
   of.small.close()
 }
 
-/// Returns whether the [bytes] bytes at [at] lie in a block of [of] that it has not given back, below the mark of the
-/// arena that has the block. No bytes at all lie in any reserve, also a closed one.
+/// Returns whether the [bytes] bytes at [at] lie below the mark in one of the arenas of [of]. This includes padding
+/// and can span blocks. An empty view lies in every reserve, even a closed one.
 export fn holds(of: &Reserve, at: ptr, bytes: u64) -> bool {
   if of.small.holds(at = at, bytes = bytes) { return true }
   let ranges = of.ranges
@@ -138,4 +158,134 @@ export fn held(of: &Reserve) -> u64 {
   let ranges = of.ranges
   for k in 0..length(ranges) { sat(all += ranges[k].held()) }
   return all
+}
+
+// Even below the threshold the same range must grow back, with none of the discarded bytes.
+example {
+  let r = stack(Reserve)
+  let slots = stack([Arenas.Arena; 1])
+  r.ranges = slots
+  slots[0].over(stack([u8; 80]))
+  let at = slots[0].take(64)
+  let block = view_from_pointer(&[u8], at, 64)
+  for k in 0..64 { block[k] = u8(k) + 1 }
+  r.resize(at = at, had = 64, bytes = 13) == at
+  let shrunk = r.holds(at = at, bytes = 13) and not r.holds(at = at + 13, bytes = 1)
+  r.resize(at = at, had = 13, bytes = 64) == at
+  for k in 0..64 { block[k] == (if k < 13 then k + 1 else 0) }
+  shrunk
+  r.resize(at = at, had = 64, bytes = 0) == at
+  not slots[0].is_open() and r.held() == 0
+}
+
+// Supply the range from a buffer. Even the last small block stays when it moves.
+example {
+  let r = stack(Reserve)
+  let slots = stack([Arenas.Arena; 1])
+  let block = stack([u8; 262160])
+  let system = stack(Pages.System)
+  r.by = address(system)
+  r.ranges = slots
+  r.small.over(stack([u8; 256]))
+  let at = r.take(124)
+  let was = view_from_pointer(&[u32], at, 31)
+  for k in 0..31 { was[k] = 0x10203040 + k }
+  let to = resized(of = &r, at = at, had = 124, bytes = 262144, start = (one, by, most) {
+    Arenas.Arena(one).over(block)
+    by == address(system) and most == 4294967296
+  })
+  if to == null { return false }
+  to == slots[0].base and to != at
+  let more = view_from_pointer(&[u32], to, 65536)
+  for k in 0..31 { more[k] == 0x10203040 + k and was[k] == 0x10203040 + k }
+  more[31] == 0 and more[65535] == 0
+  r.holds(at = at, bytes = 124) and r.holds(at = to, bytes = 262144)
+  r.in_use() == 262268
+  r.take(262144) == null
+  r.resize(at = to, had = 262144, bytes = greatest(u64)) == null
+  more[30] == 0x1020305e and r.in_use() == 262268
+  r.close()
+  not slots[0].is_open() and r.held() == 0 and r.by == null
+}
+
+// A reset must close both ranges before giving back the shared bytes beyond their table.
+example {
+  let r = stack(Reserve)
+  r.small.over(stack([u8; 1024]))
+  let slots = room([Arenas.Arena; 3], &r.small.source) else { return false }
+  r.ranges = slots
+  let table = 3 * size(Arenas.Arena)
+  let at = r.take(16)
+  Bytes.fill(to = at, value = 53, count = 16)
+  slots[0].over(stack([u8; 128]))
+  slots[2].over(stack([u8; 128]))
+  let first = slots[0].take(16)
+  let last = slots[2].take(32)
+  r.holds(at = first, bytes = 16) and r.holds(at = last, bytes = 32)
+  r.reset()
+  not slots[0].is_open() and not slots[2].is_open()
+  r.in_use() == table and r.held() == r.small.most
+  not r.holds(at = first, bytes = 1) and not r.holds(at = last, bytes = 1) and not r.holds(at = at, bytes = 1)
+  r.take(16) == at and load(u8, at) == 0
+  r.close()
+}
+
+// With no slots even a large block uses the shared arena.
+example {
+  let r = stack(Reserve)
+  let s = stack(Pages.System)
+  not r.open(by = &s)
+  r.take(0) == null and r.holds(at = null, bytes = 0) and not r.holds(at = null, bytes = 1)
+  r.by = address(s)
+  r.small.over(stack([u8; 262160]))
+  let at = r.take(0)
+  at != null and r.take(262144) == at
+  not r.open(by = &s) and r.small.base == at
+  r.holds(at = at, bytes = 262144) and not r.holds(at = at + 262144, bytes = 1)
+  r.take(greatest(u64)) == null
+  r.close()
+  r.holds(at = at, bytes = 0) and not r.holds(at = at, bytes = 1)
+}
+
+// A range too small for the block must leave its slot free.
+example {
+  let r = stack(Reserve)
+  let slots = stack([Arenas.Arena; 1])
+  let block = stack([u8; 32])
+  r.ranges = slots
+  r.by = address(slots)
+  r.small.over(stack([u8; 262160]))
+  let at = allocate(of = &r, bytes = 262144, start = (one, _, _) {
+    Arenas.Arena(one).over(block)
+    true
+  })
+  at == r.small.base and not slots[0].is_open()
+  r.close()
+}
+
+// Count the addresses of the largest view without backing them with pages.
+example {
+  let r = stack(Reserve)
+  let slots = stack([Arenas.Arena; 1])
+  r.ranges = slots
+  r.by = address(slots)
+  let base = ptr(65536)
+  let at = allocate(of = &r, bytes = 4294967295, start = (one, _, most) {
+    Arenas.Arena(one).base = base
+    Arenas.Arena(one).most = 4294967296
+    Arenas.Arena(one).ready = 4294967296
+    most == 4294967296
+  })
+  at == base and r.holds(at = base, bytes = 4294967295)
+  r.resize(at = at, had = 4294967295, bytes = 4294967296) == null
+  r.holds(at = base, bytes = 1) and not r.holds(at = base - 1, bytes = 2)
+  r.holds(at = ptr(4295032830), bytes = 1) and not r.holds(at = ptr(4295032830), bytes = 2)
+  r.holds(at = ptr(4295032831), bytes = 0) and not r.holds(at = ptr(4295032831), bytes = 1)
+  not r.holds(at = base + 1, bytes = greatest(u64))
+  r.close()
+  r.small.base = base
+  r.small.most = 4294967296
+  r.small.ready = 4294967296
+  r.take(4294967296) == null
+  r.close()
 }
