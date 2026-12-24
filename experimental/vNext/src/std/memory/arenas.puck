@@ -72,6 +72,9 @@ export struct Arena {
   ranges: u32 = 0
   /// What [count_as] was given.
   kind: u32 in 0..Pages.kinds = 0
+  /// Whether it had no memory for a request since it was opened. Whoever asks for much, and goes on without it here and
+  /// there, can find out at the end why something is missing.
+  lacks: bool = false
 }
 
 // What an arena had when it went on in another range. It lies at the start of that one.
@@ -423,13 +426,18 @@ export fn take(of: &Arena, bytes: u64) -> ptr {
 
 fn take_beyond(of: &Arena, bytes: u64 in 0..=Pages.most) -> ptr {
   // Where the range has room, it is the pages that are missing, and another range would have none either.
-  if of.by == null or (of.used + (aligned - 1)) / aligned * aligned + bytes <= of.most { return null }
+  if of.by == null or (of.used + (aligned - 1)) / aligned * aligned + bytes <= of.most {
+    of.lacks = true
+    return null
+  }
   // Near the budget, what is needed may still fit.
   let wanted = next_range(last = of.most, bytes = bytes)
   let range = if wanted <= Pages.left(by = &Pages.System(of.by)) then wanted else head + bytes
-  if not of.widen(range) { return null }
-  if of.move_mark(head + bytes) { return of.base + head }
-  of.go_back()
+  if of.widen(range) {
+    if of.move_mark(head + bytes) { return of.base + head }
+    of.go_back()
+  }
+  of.lacks = true
   return null
 }
 

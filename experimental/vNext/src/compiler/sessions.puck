@@ -863,6 +863,7 @@ positional fn hand_back(s: &Session, at: u64) {
   }
   let arena = &view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0]
   arena.reset_keeping(to = size(Checker.Checked), spare = most_spare)
+  arena.lacks = false
   let rest = view_from_pointer(&[u8], ptr(at) + size(Arenas.Arena), size(Checker.Checked) - size(Arenas.Arena))
   Views.fill(to = rest, value = 0)
   s.spare = at
@@ -917,6 +918,8 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       c.scratch.move(&s.scratch)
       s.draft.reset_keeping(to = 0, spare = most_spare)
       s.scratch.reset(0)
+      s.draft.lacks = false
+      s.scratch.lacks = false
     }
     if not is_done {
       close_at(place)
@@ -1574,10 +1577,12 @@ positional fn check_one(s: &Session, at: u32) -> bool {
 }
 
 // Whether the code [m] that the checker made of the module at [at] is right: the passes behind it trust that. If it is
-// not, that is a fault of puckc, which is told as a stop, and nobody takes the code.
-positional fn is_sound(s: &Session, at: u32, m: &Pir.Module) -> bool {
+// not, that is a fault of puckc, which is told as a stop, and nobody takes the code. Returns `none` if there was no
+// memory to find out.
+positional fn is_sound(s: &Session, at: u32, m: &Pir.Module) -> bool? {
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   if Verifier.verify(of = &m, told = &told, from = &s.code.room.from) { return true }
+  if told.written() == Verifier.no_memory { return none }
   let one = s.parts.get(at) else Part()
   s.room.push_all(&s.stops, (s.sources.get(one.source) else Source()).path)
   s.room.push_all(&s.stops, ":1  ")
@@ -1600,7 +1605,11 @@ positional fn taken(s: &Session, at: u32, checked: u64, is_done: bool, settles: 
   let made = &KeptModules.made_at(place)[0]
   let c = &checked_at(checked)[0].checking
   if settles and is_module {
-    if not s.is_sound(at, &made.module) {
+    let is_right = s.is_sound(at, &made.module) else {
+      close_made(place)
+      return none
+    }
+    if not is_right {
       close_made(place)
       return 0
     }
@@ -2335,7 +2344,8 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   let own = stack(Pir.Module)
   s.take_module(&own, &c.module, &s.trial, true)
   if s.trial.short { return false }
-  if not s.is_sound(at, &own) { return true }
+  let is_right = s.is_sound(at, &own) else { return false }
+  if not is_right { return true }
   if s.linked(at, &own, true, "") == 0 { return true }
   let failures = stack(Lists.List(Tried.Failure))
   s.trial_arena.reset(0)
