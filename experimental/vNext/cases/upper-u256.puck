@@ -6,7 +6,10 @@ const top: u256 = 1u256 << 255
 const above: u256 = top + 9
 const back: u256 = greatest(u256) - above
 const table: [u256] = [wide, top, above, ~0u256]
-const order: bool = wide > top
+const order: bool = wide > top and wide > -1
+const all: u256 = sat(top * 2)
+const small: u256 = wrap(top * 2)
+const negative: u256 = wrap(0u256 - 1)
 const low: u64 = wrap(u64(above))
 const signed: i256 = wrap(i256(top))
 const clipped: i256 = sat(i256(wide))
@@ -17,6 +20,7 @@ const again: u256 = from_call()
 
 example {
   wide == ~0u256 and order and top > greatest(i256) and above != top
+  all == wide and small == 0 and negative == wide
   top >> 255 == 1 and above >> 254 == 2
   read(n = 0) == wide and read(n = 1) == top and read(n = 3) == wide
   back == greatest(i256) - 9 and again == above
