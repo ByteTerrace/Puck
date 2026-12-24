@@ -529,7 +529,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
     }
   }
   var next: u32 = 0
-  while next < s.jobs.count and not c.rows.short bound nowhere {
+  while next < s.jobs.count and not c.rows.short and not c.room.short bound nowhere {
     let job = s.jobs.used()[next] else { break }
     next += 1
     let f = written[job.of - 1] else { continue }

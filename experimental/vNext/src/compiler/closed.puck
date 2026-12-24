@@ -766,10 +766,10 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   }
   let there = stack(Lists.List(u8))
   var next: u32 = 0
-  while next < s.needs.count and not c.rows.short bound nowhere {
+  while next < s.needs.count and not c.rows.short and not c.room.short bound nowhere {
     let need = s.needs.used()[next] else { break }
     next += 1
-    while there.count <= need.name bound nowhere { c.rows.push(&there, 0) }
+    while there.count <= need.name and not c.rows.short bound nowhere { c.rows.push(&there, 0) }
     if (there.get(need.name) else 1) != 0 { continue }
     let _ = there.set(index = need.name, item = 1)
     let f = written[need.of - 1] else { continue }
