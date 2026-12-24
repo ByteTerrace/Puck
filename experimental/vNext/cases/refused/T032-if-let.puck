@@ -1,0 +1,4 @@
+module Wrong
+fn half(x: u32) -> u32 { return x / 2 }
+// says T032
+fn f(x: u32) -> u32 { if let y = half(x = x) { return y } return 0 }

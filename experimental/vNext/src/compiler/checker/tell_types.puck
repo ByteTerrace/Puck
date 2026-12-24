@@ -44,7 +44,13 @@ export positional fn beyond(c: &Checking.Checking, node: u32) {
   } else {
     b.tell(.R013, at.start, at.end, "This is more than the checker can work out\nnote: It stops at {a}.", words, "")
   }
-  b.more(0, 0, "\nhelp: Split it with `let`, and give its parts types of their own.")
+  b.more(
+    0,
+    0,
+    if c.why == .worked_out_constants
+        then "\nhelp: Give it a name first, as in `const size: u32 = ...`, and use that name here."
+        else "\nhelp: Split it with `let`, and give its parts types of their own.",
+  )
   let kind = c.kind(where)
   let is_value = kind == .Number
       or kind == .Name
@@ -57,6 +63,18 @@ export positional fn beyond(c: &Checking.Checking, node: u32) {
       or kind == .Group
       or kind == .List
   if is_value { b.more(at.start, at.end, "\nplaceholder: 0") }
+}
+
+/// The same for the first stop of a declaration or a test, where the module has no message at all.
+export positional fn untold(c: &Checking.Checking) {
+  for one in c.stops.used() {
+    if one.where == 0 or one.why == .no_room or not c.goes_on() { continue }
+    c.why = one.why
+    c.where = one.where
+    beyond(&c, one.where)
+    c.why = .none
+    return
+  }
 }
 
 /// A fault with the same span for the problem and its edit.
@@ -1727,6 +1745,16 @@ export positional fn sure(c: &Checking.Checking, node: u32, value: u32, block: b
   return Checking.Found()
 }
 
+/// Tells `T032` for an `if let` whose value [node] is always there.
+export positional fn always_there(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T032,
+    "This value cannot be missing, so an `if let` has nothing to ask\nhelp: Give it its name with `let`, without the `if`.",
+  )
+}
+
 export positional fn room(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(
     &c,
@@ -1757,12 +1785,14 @@ export positional fn one_payload(c: &Checking.Checking, node: u32) -> Checking.F
   )
 }
 
-export positional fn match_leaves(c: &Checking.Checking, node: u32) {
+/// Tells `T022` for the `match` [node] in the middle of an expression, an arm of which has statements that cannot run
+/// there: they leave, change a variable, or come after what stands in front of it.
+export positional fn busy_arm(c: &Checking.Checking, node: u32) {
   stop(
     &c,
     node,
     .T022,
-    "An arm can leave before the rest of this expression runs\nhelp: Give the match its own statement.\nplaceholder: 0",
+    "An arm here has statements, which cannot run in the middle of this expression\nhelp: Give the match its own statement, as in `let one = match kind { ... }`, and use that name here.\nplaceholder: 0",
   )
 }
 
@@ -2847,8 +2877,12 @@ export positional fn table_value(c: &Checking.Checking, node: u32) -> Checking.F
 export positional fn untyped_tuple(c: &Checking.Checking, node: u32) -> Checking.Found {
   let parent = enclosing(&c, node)
   if (c.kind(parent) != .Let and c.kind(parent) != .Var) or c.count(parent) != 1 {
-    c.stop(.vectors, node)
-    return Checking.Found()
+    return wrong(
+      &c,
+      node,
+      .T039,
+      "No lane gives this vector a type\nhelp: Give one of its numbers a type, as in `1u32`.",
+    )
   }
   if start(&c, node) {
     let at = Telling.span(&c.tree, node)

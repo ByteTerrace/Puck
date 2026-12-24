@@ -1,0 +1,4 @@
+module Wrong
+fn sure(x: u32?) -> u32 { return x else 3 }
+// says T001
+fn f() -> u32 { return sure(x = true) }

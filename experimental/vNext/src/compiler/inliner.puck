@@ -11,13 +11,13 @@
 /// one positive word is one instruction then. What is known of the start and the end of a counter says how often a loop
 /// can turn at most: the front end only knows how long any view can be, and not that all calls give `of[0..count]`.
 module Inliner
+import Bounds
 import Edited
 import Evaluator
 import Facts
 import Lists
 import Loops
 import Pir
-import Ranges
 import Spans
 import Unused
 
@@ -143,7 +143,7 @@ positional fn list(c: &Edited.Code, m: &Pir.Module, all: &[Own], order: &Lists.L
 // Has each function begin with proofs of what all calls of it hand over. [order] has the functions, each behind
 // those that it calls.
 positional fn tell(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[Own], order: [u32]) {
-  let given = stack(Lists.List(Ranges.Range))
+  let given = stack(Lists.List(Bounds.Range))
   let body = stack(Pir.Body)
   for i in 0..length(order) {
     let own = &all[order[length(order) - 1 - i]] else { return }
@@ -161,7 +161,7 @@ positional fn tell(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
       for k in 0..length(body.params) {
         let param = c.params(0)[k] else { return }
         let type = c.type(param)
-        let full = Ranges.full(type) else { continue }
+        let full = Bounds.whole(type) else { continue }
         let range = given.get(own.given - 1 + k) else { continue }
         facts.lies(&c, param, range)
         // The length of a view stays the parameter that the view names.

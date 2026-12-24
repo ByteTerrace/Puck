@@ -1,0 +1,21 @@
+module Wrong
+enum K { a b }
+const six: u32 = 6
+const row: [u32; 3] = [1, 2, 3]
+// What a type says is known before any code runs, and each of these is told where it stands.
+// says E002 placeholder
+struct Long { items: [u8; match K.a { a { 1 } b { 2 } }] }
+// says E002 placeholder
+struct Wide { n: u32 in 0..=(match K.a { a { 1 } b { 2 } }) = 0 }
+// says E002 placeholder
+struct Sum { items: [u8; sum(for i in 0..3 { 1 })] }
+// says E002 placeholder
+enum Held { a(u32 in 0..=match K.a { a { 1 } b { 2 } }) b }
+// says R002
+struct None { items: [u8; six / 0] }
+// says R005
+struct Past { items: [u8; (row[six] else 1)] }
+// says R008 placeholder
+struct True { items: [u8; true] }
+// says E002 placeholder
+const n: u32 = 1 + (match K.a { a { 1 } b { 2 } })
