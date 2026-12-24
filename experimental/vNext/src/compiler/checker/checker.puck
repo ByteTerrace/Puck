@@ -263,7 +263,6 @@ positional fn write_let_go(c: &Checking.Checking, to: &Lists.List(u8)) {
     let why = match gap {
       clear { "" }
       place { " (unknown member)" }
-      copy { " (too many views in a copy)" }
       turns { " (loop still changing)" }
       block { " (handed block still changing)" }
       calls { " (calls still changing)" }

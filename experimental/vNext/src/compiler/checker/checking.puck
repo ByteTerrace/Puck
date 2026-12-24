@@ -972,7 +972,7 @@ export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 export struct Asked { at: u32 splits: bool count: u32 = 0 }
 
 /// Why the memory check could not follow a function all the way.
-export enum Gap: u8 { clear = 0 place = 1 copy = 2 turns = 3 block = 4 calls = 5 }
+export enum Gap: u8 { clear = 0 place = 1 turns = 2 block = 3 calls = 4 }
 
 /// When the flows of a function were followed last, as [Checking.steps] counts, and when that last found that it keeps
 /// or does more. What it finds follows from the functions that it calls, and from what is known of the members of the

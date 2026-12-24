@@ -2367,19 +2367,12 @@ positional fn copy_in(c: &Checking.Checking, w: &Work, to: u64, from: u64) {
     if type == 0 { continue }
     let views = stack(Lists.List(u32))
     find_views(&c, &views, type, 0)
-    if views.count > most_copied {
-      w.gap = .copy
-      continue
-    }
     for at in views.used() {
       let seen = content(&c, &w, of, at | loose)
       put_in(&c, &w, to, at | loose, seen)
     }
   }
 }
-
-// The most views in an element that a copy of it takes along where nobody knows what they show.
-const most_copied: u32 = 8
 
 // Puts the distances at which views lie in a value of [type], which lies [by] behind the start of something, into [all].
 positional fn find_views(c: &Checking.Checking, all: &Lists.List(u32), type: u32, by: u32) {
@@ -2400,7 +2393,7 @@ positional fn nested_views(
   let parts = c.members(type)
   let offsets = c.offsets(type)
   for k in 0..length(parts) {
-    if all.count <= most_copied { find_views(&c, &all, parts[k].type, sat(by + (offsets[k] else 0))) }
+    find_views(&c, &all, parts[k].type, sat(by + (offsets[k] else 0)))
   }
 }
 
