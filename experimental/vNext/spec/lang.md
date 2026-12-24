@@ -589,7 +589,8 @@ bounds checks and rounding. Module declarations can shadow them.
 
 `v[k]` reads a lane. Prove the index in range (`R005`) or supply `else`.
 Write by name (`v.x = 3`, `N011`). Equality compares all lanes or members
-and can broadcast scalars (`v != 0`). Ordered vector comparisons need
+and can broadcast scalars (`v != 0`). A view in a struct value compares
+by length and contents, as on its own. Ordered vector comparisons need
 `all(a <= b)` or `any(a <= b)`.
 
 Constant tables accept nested lists, fixed-length byte strings and

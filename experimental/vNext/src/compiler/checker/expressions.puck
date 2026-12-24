@@ -1551,7 +1551,7 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
     if Enums.is_choice(&c, one.type) {
       return if is_turned then Records.compared(&c, op, two, one) else Records.compared(&c, op, one, two)
     }
-    let same = Records.equal(&c, one, two, node)
+    let same = Alike.members(&c, one, two, node)
     if not c.goes_on() { return Checking.Found() }
     return if op == .equal then same else Numbers.joined(&c, .complement, same, Checking.Found())
   }
@@ -1706,12 +1706,13 @@ positional fn maybe_equal(
     // The type of what it is compared with is the bare one, whatever limits the function states.
     let to = Checking.Said(type = Lanes.bare(&c, of.type))
     let two = Records.held(&c, fitted(&c, right, to))
-    if Records.is_early(&c, two) {
+    // When the result is absent there are no views in it that may be read.
+    if Records.is_early(&c, two) and c.row(of.type).traits & .holds_view == .none {
       c.draft.hoist(drawless(&c, Counts.shut(&c, outer), node))
-      let same = if c.goes_on() then Records.equal(&c, of, two, node) else Checking.Found()
+      let same = if c.goes_on() then Alike.members(&c, of, two, node) else Checking.Found()
       return if c.goes_on() then both_say(&c, op, Numbers.joined(&c, .bits_and, own.there, same)) else same
     }
-    let same = Operators.held(&c, Records.equal(&c, of, two, node))
+    let same = Operators.held(&c, Alike.members(&c, of, two, node))
     let region = Counts.shut(&c, outer)
     c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, known), Learned.Kept())
     if not c.goes_on() { return Checking.Found() }
