@@ -241,6 +241,7 @@ export positional fn say(m: &Shell.Shell, s: &Sessions.Session) -> bool {
 
 /// Writes behind [p] what [say] says, and returns the same.
 export positional fn write_all(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page) -> bool {
+  s.settle_texts()
   let order = sorted(&m, &s)
   let all = s.messages.used()
   let told: &[bool] = m.room.zeros(length(all))
