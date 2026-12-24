@@ -1224,6 +1224,8 @@ positional fn asked(
     text.write(wrongs[u8(here.wrong)])
     text.write(" after steps: ")
     text.write_number(here.steps)
+    text.write(" at ")
+    text.write(Steps.word_of(here.op))
     text.write(" without request: ")
     text.write_number(refused)
     return .astray

@@ -74,9 +74,10 @@ export struct Audit {
   has_line: bool
   asked: u64
   holds: u64
-  /// What is wrong first, and how many steps were done before it.
+  /// What is wrong first, how many steps were done before it, and which was the last one.
   wrong: Wrong
   steps: u32
+  op: Pir.Op
   gates: Lists.List(u64)     // For each gate the inputs that set it.
   known: u32                 // How many of the words that can be any number have theirs.
   here: u64                  // The inputs that come here.
@@ -557,6 +558,7 @@ export positional fn see(
       check_new(&a, &c, &p)
     }
     works {
+      a.op = (a.body.steps[first] else Pir.Step()).op
       check_step(&a, &c, values, out, first)
       check_new(&a, &c, &p)
       if a.wrong == .none { a.steps = wrap(a.steps + 1) }

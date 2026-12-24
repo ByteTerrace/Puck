@@ -873,6 +873,10 @@ positional fn work(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, reads: [
     set(&w, &f, result, a)
     return true
   }
+  if let made = evaluated(&w, &f, step, reads, type) {
+    set(&w, &f, result, made)
+    return true
+  }
   let pieces = stack(Lists.List(Spans.Span))
   if op == .constant {
     for k in 0..u32(type.lanes) {
@@ -943,6 +947,48 @@ positional fn work(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, reads: [
   for piece in pieces.used() { for k in 0..piece.count { c.room.push(&c.bits, Circuits.at(&c, piece, k)) } }
   set(&w, &f, result, Spans.since(at = from, end = c.bits.count))
   return true
+}
+
+// What [step] gives where all is known that it reads, or `none` where [Evaluator] does not say it.
+positional fn evaluated(w: &Walk, f: &Frame, step: Pir.Step, reads: [u32], type: Pir.Type) -> Spans.Span? {
+  let c = &w.c
+  // The evaluator is not asked of a table, nor of a vector whose lanes come from as many values.
+  if step.op == .lookup or step.op == .vector or step.results.count != 1 { return none }
+  if length(reads) == 0 or length(reads) > 3 { return none }
+  let lanes = stack([u128; 3 * Evaluator.most_lanes])
+  let types = stack([Pir.Type; 3])
+  for k in 0..length(reads) {
+    let own = type_of(&f, reads[k])
+    let is: u256? = Circuits.known(&c, value(&w, &f, reads[k]))
+    let number = is else { return none }
+    let wide = own.kind.width()
+    if wide == 0 or wide > 128 { return none }
+    for nth in 0..min(own.lanes, Evaluator.most_lanes) {
+      lanes[k * Evaluator.most_lanes + nth] = wrap(u128((number >> ((nth * wide) & 255))
+          & (greatest(u256) >> (256 - wide))))
+    }
+    types[k] = own
+  }
+  let known = stack([Evaluator.Known; 3])
+  for k in 0..3 {
+    known[k].type = types[k]
+    known[k].lanes = lanes[k * Evaluator.most_lanes..][0..min(types[k].lanes, Evaluator.most_lanes)]
+  }
+  let to = stack([u128; Evaluator.most_lanes])
+  let count = Evaluator.evaluate(
+    step = step,
+    type = type,
+    a = &known[0],
+    b = &known[1],
+    c = &known[2],
+    proved = [],
+    to = &to,
+  )
+  if count == 0 or count != type.lanes { return none }
+  let from = c.bits.count
+  // A number puts its bits there, and nothing else.
+  for nth in 0..count { let _ = Circuits.number(&c, to[nth], type.kind.width()) }
+  return Spans.since(at = from, end = c.bits.count)
 }
 
 // What a step reads as [reads], or lane [k] of what has [lanes] of them where that is more than one.
