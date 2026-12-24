@@ -12,6 +12,7 @@ import RuleDomains
 import Rules
 import Sessions
 import Shell
+import Shelves
 import Supplies
 import Texts
 import Workspace
@@ -99,12 +100,9 @@ positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   if not Workspace.give(&m, &library, &s, paths) { return 2 }
-  s.lines.lists = true
-  // What is known of the lines says only that they hold. So all of it is found out again.
-  if not s.check() {
+  if not Shelves.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check that", second = "", third = "")
   }
-  // A line that is refused for what it costs is there too.
   let is_wrong = Messages.say(&m, &s)
   let r = &m.room
   let all = stack(Lists.List(Arrows.Row))

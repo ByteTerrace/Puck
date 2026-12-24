@@ -173,6 +173,7 @@ export struct Session {
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
   lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last,
   proofs: [u32]                         // its [KeptModules.Made.proofs],
+  facts: [u32]                          // its [KeptModules.Made.facts],
   tested: Tested                        // and what the check of its blocks of tests adds.
   lines: KeptProofs.Known               /// The lines with `=>` that hold, of whatever module.
   anew: u32                             /// How many modules and interfaces were checked, and not taken from there,
@@ -1121,6 +1122,11 @@ positional fn finish(s: &Session, place: u64) -> bool {
   let made = &KeptModules.made_at(place)[0]
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
+  // What is known of its lines follows from the module, so it is always the same.
+  if length(s.facts) != 0 {
+    made.facts = room.copy(s.facts)
+    made.bytes = made.arena.in_use()
+  }
   // Only one range is written. Without the proofs the next check just looks for them again. None take no room at all: a
   // module whose proofs did not fit has to come out the same without them.
   let bytes = size(s.proofs) + 2 * Memory.aligned
@@ -1744,6 +1750,7 @@ positional fn taken(
 ) -> u64? {
   // Those of the module before lay in memory that is given back by now.
   s.proofs = []
+  s.facts = []
   let is_module = (s.parts.get(at) else Part()).sort == .module
   let place = s.keep(checked, is_done and is_module)
   if place == 0 { return none }
@@ -1794,7 +1801,7 @@ positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.
   let failures = stack(Lists.List(Tried.Failure))
   let proofs = stack(KeptProofs.Proofs)
   proofs.begin(&s.merge.to, before, s.own, &s.trial)
-  s.lines.source = (s.parts.get(at) else Part()).source
+  let facts = stack(Lists.List(u32))
   let is_run = Settled.run(
     &c,
     &m,
@@ -1808,10 +1815,12 @@ positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.
     &s.lines,
     &s.room,
     &proofs,
+    &facts,
     &failures,
   )
   if not is_run { return none }
   s.proofs = proofs.made.used()
+  s.facts = facts.used()
   if s.lines.differs {
     s.lines.differs = false
     s.tell_kept(s.parts.get(at) else Part(), "a line with `=>` was known to hold, and nothing shows that now")

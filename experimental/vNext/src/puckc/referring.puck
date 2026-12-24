@@ -10,6 +10,7 @@
 /// | Types that are given, values of constants, where a function runs | The interface that the checker made |
 /// | Links, and who uses what | Each place that is named: its page and its name, or its line in the source |
 /// | The values of an enum that a function returns | What is said of these |
+/// | What the lines with `=>` cost, and which calls use them | What the module keeps of them, and the code of all programs |
 /// | Times and machine code, how often worlds call it | What was made of the code ([Coded]) |
 ///
 /// The index and the page of types show a few lines of each page, which are made with it. They are made again if one of
@@ -17,6 +18,7 @@
 raw module Referring
 import Answers
 import Arenas
+import Arrows
 import Coded
 import Codes
 import Crews
@@ -96,6 +98,7 @@ export struct Job {
   coming: Lists.List(u64)
   going: Lists.List(u64)
   coded: Coded.Work
+  uses: Lists.List(Arrows.Use)  // What became of the calls that lines with `=>` fit, in all programs.
   arenas: Lists.List(u64)  // Those that the texts of pages lie in.
 }
 
@@ -210,6 +213,7 @@ export positional fn make_code(a: &Answers.Answer, j: &Job, session: u64) -> boo
       one.code = j.coded.want(&s, page.part, one.name, span)
     }
   }
+  Arrows.count_uses(&a.table.room, &s, &j.uses)
   return j.coded.make(&s) and not s.room.short
 }
 
@@ -308,6 +312,13 @@ export positional fn key_of(a: &Answers.Answer, j: &Job, page: u32) -> [u8] {
     let made = &KeptModules.made_at(own.made)[0]
     let _ = p.long_text(made.interface)
     let _ = p.long_text(made.signatures)
+    for word in made.facts { let _ = p.word(word) }
+    for use in j.uses.used() {
+      if not Texts.starts_with(text = use.name, front = a.table.room.joined([own.name, "."])) { continue }
+      let _ = p.string(use.name)
+      let _ = p.long(use.used)
+      let _ = p.long(use.left)
+    }
   }
   let entry = place_of(&j, page, "entry")
   let text = a.text.text.count
@@ -1316,6 +1327,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
         if is_always and not is_said { a.say("\n**Always holds**\n") }
         is_said = true
         say_part(&a, a.table.room.joined(["```puck\n", text, "\n```"]))
+        if is_always { say_arrows(&a, &j, one.page, span.start, span.end) }
       }
     }
   }
@@ -1434,6 +1446,46 @@ positional fn say_code(a: &Answers.Answer, j: &Job, one: Place, shown: &Coded.Sh
     a.say(row.text)
   }
   a.say("```\n\n</details>\n")
+}
+
+// Says of the lines with `=>` in the bytes [start]..[end] of the page [page] how each version was shown, what both sides
+// cost, and how many calls have the right one.
+positional fn say_arrows(a: &Answers.Answer, j: &Job, page: u32, start: u32, end: u32) {
+  let own = a.table.pages.get(page) else { return }
+  if own.made == 0 { return }
+  let r = &a.table.room
+  let rows = stack(Lists.List(Arrows.Row))
+  Arrows.list_of(&r, &KeptModules.made_at(own.made)[0], own.name, own.source, j.uses.used(), &rows)
+  var is_begun = false
+  for k in 0..rows.count {
+    let one = &rows.used()[k] else { break }
+    if one.start < start or one.end > end { continue }
+    if not is_begun {
+      a.say("\n| Line | Version | Shown by | Usual time, right for left | Longest | Bytes | Used by |\n|---|---|---|---|---|---|---|\n")
+      is_begun = true
+    }
+    let is = stack(Arrows.Costs)
+    if one.both.is_known { Arrows.costs(&r, &one, &is) }
+    let how = if one.is_proved then "a proof" else "all inputs"
+    let of = if one.of == "" then "" else r.joined(["`", one.of, "`"])
+    let line = code_cell(&r, a.slice(page, one.start, one.end))
+    let uses = Arrows.said_uses(&r, &one)
+    a.say(r.joined([
+      "| `", line, "` | ", of, " | ", how, " | ", is.usual, " | ", is.longest, " | ", is.bytes, " | ", uses, " |\n"
+    ]))
+  }
+}
+
+// [text] as code in a cell of a table: on one line, and with each bar marked as no end of it.
+positional fn code_cell(r: &Supplies.Supply, text: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  for c in text {
+    let is_gap = c == '\n' or c == ' '
+    if is_gap and (made.last() else ' ') == ' ' { continue }
+    if c == '|' { r.push(&made, '\\') }
+    r.push(&made, if is_gap then ' ' else c)
+  }
+  return made.used()
 }
 
 // Says what the values of the enum mean that the function [one] returns.
