@@ -359,6 +359,11 @@ export positional fn session(r: &Map, s: &Sessions.Session) {
   for one in s.parts.used() {
     if one.file != (s.sources.get(one.source) else Sessions.Source()).file { r.file(one.file) }
     r.checked("Checking.Checking.kept_arena", one.made)
+    if let face = one.face[0] {
+      r.table("Sessions.Part.face", one.face)
+      r.table("Interfaces.Interface.types", face.types)
+      r.table("Interfaces.Interface.functions", face.functions)
+    }
     r.checked("Checking.Checking.kept_arena, with tests", one.tested)
     if one.realm != 0 { r.enter("Sessions.Realm.arena", &Sessions.realm_at(one.realm)[0].arena) }
   }

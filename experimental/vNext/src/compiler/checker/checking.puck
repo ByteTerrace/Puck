@@ -11,6 +11,7 @@ import Builtins
 import Draft
 import Gains
 import Grammar
+import Interfaces
 import Kinds
 import Learned
 import Lists
@@ -247,14 +248,13 @@ export struct Said {
   limits: Bounds.Range = Bounds.any
 }
 
-/// What another module shows, as bytes that [Interfaces] describes. Without bytes it is only known that the program has
-/// the module: it has mistakes of its own, or nobody needed it so far. An import of it is right, and what the module
-/// takes from it is passed over without a message.
-export struct Shown { module: [u8] interface: [u8] }
+/// What another module shows. All who import it share the one interface in [face]. An empty view means that only
+/// the name is known. An import of it is right, and what the module takes from it is passed over without a message.
+export struct Shown { module: [u8] face: [Interfaces.Interface] = [] }
 
 /// Whether the module [name] shows what it has.
 export positional fn is_shown(c: &Checking, name: [u8]) -> bool {
-  return any(for one in c.shown { one.module == name and length(one.interface) > 0 })
+  return any(for one in c.shown { one.module == name and length(one.face) > 0 })
 }
 
 /// Whether the program has the module [name], which may show nothing.
@@ -774,8 +774,7 @@ export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
   kept_arena: Arenas.Arena
   kept: Supplies.Supply
-  /// Room for what is read and gone again before the next is read, such as the rows of an interface: whoever takes it
-  /// gives all of it back. Only [Checker.check] opens it.
+  /// Room for the local type numbers of one interface at a time. Only [Checker.check] opens it.
   scratch: Arenas.Arena
   witness: bool                  /// Whether to report the claims on which the steps of a function rely.
   evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.

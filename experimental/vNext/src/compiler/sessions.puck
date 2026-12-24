@@ -84,6 +84,7 @@ export struct Part {
   made: u64 = 0
   tested: u64 = 0
   shown: [u8] = ""  /// Its interface.
+  face: [Interfaces.Interface] = []  /// The one reading of [shown], kept with [made].
   realm: u64 = 0  /// The address of the [Realm] of a world or a node.
   /// The layout that a `migrate` reads, or nothing, what that block says, and whether there is nothing left for it to
   /// do.
@@ -248,6 +249,7 @@ export positional fn handed(s: &Session, at: u32) {
   close_at(one.made)
   one.made = 0
   one.shown = ""
+  one.face = []
   one.state = .failed
 }
 
@@ -627,7 +629,7 @@ positional fn seen_by(s: &Session, at: u32) -> [Checking.Shown] {
     let one = &s.parts.used()[k] else { break }
     if u8(one.sort) > u8(Sort.platform) or k == at { continue }
     // One that implements an interface is seen as that.
-    let bytes: [u8] = if one.state == .checked and one.implements == "" then one.shown else ""
+    let face = if one.state == .checked and one.implements == "" then one.face else []
     var known = one.name
     if one.implements != "" {
       // Others call it by the interface, which its name says here.
@@ -637,16 +639,16 @@ positional fn seen_by(s: &Session, at: u32) -> [Checking.Shown] {
       s.room.push_all(&whole, one.implements)
       known = whole.used()
     }
-    s.room.push(&all, Checking.Shown(module = known, interface = bytes))
+    s.room.push(&all, Checking.Shown(module = known, face = face))
     if one.sort != .module and one.state == .checked {
       let name = stack(Lists.List(u8))
       s.room.push_all(&name, "interface ")
       s.room.push_all(&name, one.name)
-      s.room.push(&all, Checking.Shown(module = name.used(), interface = one.shown))
+      s.room.push(&all, Checking.Shown(module = name.used(), face = one.face))
     }
   }
   for one in s.beyond.used() {
-    if not s.has(one.name) { s.room.push(&all, Checking.Shown(module = one.name, interface = "")) }
+    if not s.has(one.name) { s.room.push(&all, Checking.Shown(module = one.name)) }
   }
   return all.used()
 }
@@ -1004,6 +1006,7 @@ positional fn take(s: &Session, at: u32) -> u64 {
   leave_behind(place)
   one.lent = s.room.copy(there.lent)
   one.sees = s.copied(sees)
+  one.face = there.face
   one.is_kept = true
   return place
 }
@@ -1056,6 +1059,14 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     return true
   }
   one.shown = made.interface.used()
+  if not one.is_kept {
+    // The rows borrow their texts from the bytes. Give both back together in [handed].
+    let face: &[Interfaces.Interface] = made.checking.kept.zeros(1)
+    let p = stack(Pens.Pen)
+    p.read(one.shown, &made.checking.kept.from)
+    if length(face) == 0 or not Interfaces.pass(&p, &face[0]) { return false }
+    one.face = face
+  }
   // Whether its callers can have its body hangs on the modules that it calls too, so one that was kept may lose that.
   if one.sort == .module and (s.anew > 0 or not one.is_kept) and tell_open(&s, at) { return true }
   one.state = if cut or one.is_broken then .failed else .checked
@@ -1081,8 +1092,7 @@ positional fn needs_body(form: Interfaces.Form) -> bool {
 // Tells that the module at [at] exports a function whose callers need its body, though none may take it.
 positional fn tell_open(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
-  let face = stack(Interfaces.Interface)
-  if not s.read_face(one.shown, &face) { return false }
+  let face = one.face[0] else { return false }
   let types = face.types
   var name: [u8] = ""
   if let several = face.generics[0] { name = several.name }

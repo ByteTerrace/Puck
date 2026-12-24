@@ -289,8 +289,9 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
   let checked = &Sessions.checked_at(from)[0]
   let own = &checked.checking.module
   let sheet = &made.sheet
-  let face = stack(Interfaces.Interface)
-  if not s.read_face(checked.interface.used(), &face) { return false }
+  let face = part.face[0] else { return false }
+  let version = stack(Interfaces.Interface)
+  if from != part.made and not s.read_face(checked.interface.used(), &version) { return false }
   let objects = stack(Lists.List([u8]))
   made.interface = b.put(checked.interface.used())
   b.room.push(&objects, made.interface)
@@ -310,8 +311,8 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
   let roots = stack(Lists.List([u8]))
   let ticks = s.has_block(at, .Tick)
   if part.implements != "" and ticks { b.room.push(&roots, "tick") }
-  let functions = face.functions
-  let scripts = face.scripts
+  let functions = if from == part.made then face.functions else version.functions
+  let scripts = if from == part.made then face.scripts else version.scripts
   for f in functions { b.room.push(&roots, f.name) }
   for f in functions { if f.asker != 0 { b.room.push(&roots, b.room_text(f.name, "'asked")) } }
   for f in scripts { b.room.push(&roots, b.room_text(f.name, "'asked")) }
@@ -379,14 +380,13 @@ positional fn make_images(
     if e.convention != .puck { continue }
     let library = Pir.text(of = &merged, symbol = e.library)
     let symbol = Pir.text(of = &merged, symbol = e.symbol)
-    let shown = (s.parts.get(s.find(library) else nowhere) else Sessions.Part()).shown
-    let theirs = stack(Interfaces.Interface)
-    if not s.read_face(shown, &theirs) { return false }
+    let part = s.parts.get(s.find(library) else nowhere) else { return false }
+    let theirs = part.face[0] else { return false }
     let ordinal = first_position(for it in theirs.functions where it.name == symbol) else {
       b.say(name, " calls a function that is not exported: ", symbol)
       return false
     }
-    let binding = Images.digest(&b.room, shown)
+    let binding = Images.digest(&b.room, part.shown)
     b.room.push(
       &others,
       Images.Other(library = b.room.copy(library), symbol = b.room.copy(symbol), binding = binding, ordinal = ordinal),
