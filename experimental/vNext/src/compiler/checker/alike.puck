@@ -282,6 +282,7 @@ export positional fn equality(c: &Checking.Checking) -> Checking.Meaning {
 positional fn called(c: &Checking.Checking, a: &Side, b: &Side, count: Checking.Found, node: u32) -> Checking.Found {
   let what = equality(&c)
   if what.means != .function {
+    if Imports.lacks(&c, "Views", node) { return Checking.Found() }
     c.stop(.comparing_views_without_the_module_views, node)
     return Checking.Found()
   }

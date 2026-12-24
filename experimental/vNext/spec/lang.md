@@ -827,7 +827,7 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - `wait n` suspends for `n` ticks (`n >= 1`). `wait n seconds` rounds to the
   nearest tick, ties up, with a minimum of one tick (60 Hz in examples).
   `wait until c` starts testing next tick.
-- `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if started later). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
+- `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if the turn of `knock` is over). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
 - Due scripts run after `tick` (even on early return) in declaration order. `knock.stop()` stops externally; `return` stops internally. Scripts cannot start/stop themselves except population-member scripts (`E016`).
 - `knock.running` works anywhere; `knock.ticks_left` works outside functions. Passes read `shown(knock.running)` and `shown(knock.ticks_left)`.
 - A returning script (`script knock(...) -> bool`) must return on every path (`A007`); `knock.answer` is `none` until return, then holds the result until restart or `stop()`.
@@ -842,7 +842,10 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   Such structs cannot cross worlds or live in optionals or enums.
 - Population scripts run in slot order. In
   `script graze(id: flock.Id, sheep: &Sheep, ...)` the ID is optional for a
-  single population. Starts and restarts take effect next tick. A dead ID
+  single population. Who goes on is settled before the first member does: a
+  start or restart from a script of the same name takes effect next tick,
+  whatever the slots. One from `tick` or a script declared earlier begins
+  this tick. A dead ID
   ignores starts and stops and reports `false` and zero. Removal ends the
   script. A self-removing script can continue to its next wait without the
   member (`E014`). Members cannot contain arrays of structs with scripts.

@@ -2,6 +2,7 @@
 /// finds, in room from the source of memory that the book of the mistakes names.
 module Grammar
 import Arenas
+import Kinds
 import Lists
 import Memory
 import Spellings
@@ -1414,10 +1415,28 @@ positional fn declared_range(p: &Parser) {
 // Parses a name with its type.
 positional fn parameter(p: &Parser, what: [u8], sample: [u8]) {
   let from = p.mark()
+  if p.lacks_name() {
+    let start = p.start
+    p.type_of(false)
+    p.tell(.S001, start, p.before, "A parameter has a name in front of its type\nhelp: Write `{a}: {}`.", sample, "")
+    p.book.more(start, start, "\nsuggestion: {a}: ")
+    p.close(from, .Error)
+    return
+  }
   p.name(what, sample)
   p.need(.Colon)
   p.type_of(false)
   p.close(from, .Parameter)
+}
+
+// Whether a type stands here in place of the name of a parameter, as in `fn(u32) -> bool`.
+positional fn lacks_name(p: &Parser) -> bool {
+  if p.kind == .Ampersand or p.kind == .OpenBracket { return true }
+  if p.kind != .Name or p.next == .Colon { return false }
+  let first = p.word[0] else { return false }
+  // A vector such as `u32x4` goes by the kind of its lanes.
+  let kind = first(for k in 1..length(p.word) where p.word[k] == 'x' { p.word[0..k] }) else p.word
+  return p.next == .Dot or (first >= 'A' and first <= 'Z') or Kinds.named(text = kind) != none
 }
 
 // Parses a list of parameters. [within] says that it belongs to the type of a parameter, whose own list may close next.
@@ -1433,7 +1452,7 @@ positional fn parameters(p: &Parser, within: bool) {
     let _ = p.accept(.Comma)
   }
   while not p.ends_parameters() and not p.accept(.Ellipsis) bound Views.most {
-    if p.kind != .Name {
+    if p.kind != .Name and not p.lacks_name() {
       p.stray_for("a parameter (`name: type`)")
       continue
     }

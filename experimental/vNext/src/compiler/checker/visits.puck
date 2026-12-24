@@ -1,9 +1,10 @@
 /// Going on with the scripts of the members of a population behind a tick. Who is due is settled before the first of
 /// them goes on, a bit for each place, and a place that is given meanwhile is passed over: so no free place that a
-/// member takes says in which tick its script begins.
+/// member takes says in which tick its script begins. Neither does the place of one that another member starts over: a
+/// script that was about to begin has a mark then, which a start takes away, and so begins in the next tick.
 ///
 ///     for each row whose tick has come { turns[row] = the bits of the members whose script is due }
-///     for each bit in turns, in the order of the places { go on, if the place was not given since }
+///     for each bit in turns, in the order of the places { go on, if neither the place nor a start was given since }
 ///
 /// Once all scripts of the module have gone on, [settle] says anew for each row that has come when the first one there
 /// goes on. A script that asks in every tick keeps its row, and nothing is written.
@@ -38,8 +39,11 @@ export struct Turn {
 /// Goes on with the script of the struct at [at] if it is due, which is the one with this [number].
 export positional fn one(c: &Checking.Checking, t: Turn, at: Checking.Found, number: Checking.Found) {
   let script = Places.member(&c, at, c.names.text(t.own.name))
-  let is_due = Operators.held(&c, Scripts.is_due(&c, script))
-  let way = Rows.when(&c, is_due.value)
+  goes_on(&c, t, at, number, Operators.held(&c, Scripts.is_due(&c, script)).value)
+}
+
+positional fn goes_on(c: &Checking.Checking, t: Turn, at: Checking.Found, number: Checking.Found, is_due: u32) {
+  let way = Rows.when(&c, is_due)
   let there = Places.address(&c, at)
   let nth = Operators.held(&c, number)
   let from = c.args.count
@@ -192,6 +196,9 @@ export positional fn go_on(c: &Checking.Checking, t: Turn, at: Checking.Found, n
   for k in 0..each {
     let script = Places.member(&c, within(&c, t, there, all.get(k) else 0), c.names.text(t.own.name))
     let is_due = Rows.when(&c, Operators.held(&c, Scripts.is_due(&c, script)).value)
+    let begins = Rows.when(&c, Rows.ask(&c, .equal, tick_of(&c, script), zero))
+    Scripts.mark(&c, script)
+    Rows.over(&c, begins)
     let place = sat(8 * k)
     Places.store(&c, Rows.both(&c, .bits_or, Places.load(&c, own, place, .u64).value, bit), own, place)
     Places.store(&c, Rows.both(&c, .bits_or, Places.load(&c, turns, any_at, .u64).value, bit), turns, any_at)
@@ -207,6 +214,19 @@ export positional fn go_on(c: &Checking.Checking, t: Turn, at: Checking.Found, n
   turn(&c, t, at, number, go, turns, marks, &all)
   Crowds.close(&c, go)
   Rows.over(&c, has_turns)
+}
+
+// The tick at which the [script] goes on, or 0 where a start wrote it.
+positional fn tick_of(c: &Checking.Checking, script: Checking.Found) -> u32 {
+  return Places.load(&c, Places.address(&c, script), Rows.due, .u64).value
+}
+
+// Goes on with the script of the struct at [at] if it is due and was not started since that was settled.
+positional fn settled_one(c: &Checking.Checking, t: Turn, at: Checking.Found, number: Checking.Found) {
+  let script = Places.member(&c, at, c.names.text(t.own.name))
+  let is_due = Operators.held(&c, Scripts.is_due(&c, script)).value
+  let stands = Rows.ask(&c, .unequal, tick_of(&c, script), c.draft.constant(.u64, 0, c.labels.c))
+  goes_on(&c, t, at, number, Rows.ask(&c, .bits_and, is_due, stands))
 }
 
 // Has each member of the row [go] whose bit [turns] has go on, unless its place was given since then.
@@ -242,12 +262,12 @@ positional fn turn(
     let before = Operators.work(&c, times, b.own.place, c.number(.u32, each, c.draft.here()))
     let which = further(&c, number, further(&c, before, c.number(.u32, k, c.draft.here())))
     if each == 1 {
-      one(&c, now, struct_at, which)
+      settled_one(&c, now, struct_at, which)
       continue
     }
     let has = Rows.both(&c, .bits_and, Places.load(&c, own, sat(8 * k), .u64).value, bit)
     let is_its = Rows.when(&c, has_any(&c, has))
-    one(&c, now, struct_at, which)
+    settled_one(&c, now, struct_at, which)
     Rows.over(&c, is_its)
   }
   Rows.over(&c, is_there)

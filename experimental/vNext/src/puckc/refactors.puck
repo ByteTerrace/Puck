@@ -209,6 +209,11 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
       else 0).end
   if last == nowhere { last = of.child(own.node, .Takes) }
   if last != nowhere { end = of.span(last).end }
+  if (of.tokens.source[end] else ' ') == '\n' {
+    // In front of the next line, since the last import may go with the end of its own.
+    put(&w, at, sat(end + 1), sat(end + 1), w.table.room.joined(["import ", name, "\n"]))
+    return
+  }
   put(&w, at, end, end, w.table.room.joined(["\nimport ", name]))
 }
 
@@ -233,6 +238,76 @@ export positional fn says(text: [u8], word: [u8], before: [u8]) -> bool {
     if before == "" or any(for c in before { c == first }) { return true }
   }
   return false
+}
+
+// ---- Comments
+
+/// A name that a module declares, and the one that it gets.
+export struct Said { was: [u8] now: [u8] }
+
+/// Has the comments of all sources go along with [names] of the module [module], which are in the module [home] from
+/// now on: in words and in the code that they show, what has both names is meant for sure, as `Texts.find`. A link has
+/// a reference of its own, and stays here.
+export positional fn put_comments(w: &Work, module: [u8], home: [u8], names: [Said]) {
+  for k in 0..w.table.sources.count {
+    let tokens = &w.table.tree(k)[0].tree.tokens
+    for i in 0..length(tokens.kinds) {
+      let text = tokens.trivia(sat(u32(i)))
+      let from = tokens.gap(sat(u32(i)))
+      var at: u64 = 0
+      while at < length(text) bound Views.most {
+        let rest = text[at..]
+        let found = Texts.find(text = rest, part = module) else { break }
+        let place = sat(at + found)
+        let start = behind(from, place)
+        let before = if place == 0 then ' ' else text[place - 1]
+        let dot = sat(place + length(module))
+        at = max(dot, at + 1)
+        let is_whole = before != '.' and before != '[' and not Texts.is_name_byte(c = before)
+        if not is_whole or (text[dot] else ' ') != '.' { continue }
+        let name = word_at(text, sat(dot + 1))
+        let one = first(for one in names where one.was == name) else { continue }
+        let part = behind(start, length(module))
+        if home != module { let _ = Alterations.put(&w.table, &w.edits, k, start, part, home) }
+        if one.now == one.was { continue }
+        let _ = Alterations.put(&w.table, &w.edits, k, behind(part, 1), behind(part, sat(length(name) + 1)), one.now)
+      }
+    }
+  }
+}
+
+positional fn behind(at: u32, bytes: u64) -> u32 {
+  let all = sat(at + bytes)
+  return sat(u32(all))
+}
+
+positional fn word_at(text: [u8], from: u64) -> [u8] {
+  let rest = text[min(from, length(text))..]
+  let end = first_position(for c in rest where not Texts.is_name_byte(c = c)) else length(rest)
+  return rest[0..end] else ""
+}
+
+/// Notes the comments in the source of the page [of] that name one of [names] alone, in the code that they show or
+/// between two backticks: there it can also be something else.
+export positional fn look_at_comments(w: &Work, of: u32, names: [Said]) {
+  let tokens = &tree(&w, of)[0].tree.tokens
+  for i in 0..length(tokens.kinds) {
+    let text = tokens.trivia(sat(u32(i)))
+    let lines = stack(Texts.Cursor(rest = text))
+    while lines.rest != "" bound Views.most {
+      let from = sat(length(text) - length(lines.rest))
+      let line = lines.read_part('\n')
+      let at = Texts.find(text = line, part = "//") else { continue }
+      let words = line[at..]
+      let is_code = Texts.starts_with(text = words, front = "///     ")
+          or Texts.starts_with(text = words, front = "//     ")
+      for one in names {
+        if not (is_code and says(words, one.was, " (&,![{")) and not says(words, one.was, "`") { continue }
+        let place = behind(tokens.gap(sat(u32(i))), sat(from + at))
+        w.look_at(of, place, w.table.room.joined(["a comment names `", one.was, "`"]))
+      }
+    }
+  }
 }
 
 // Marks what the marked files of the program need: the files whose modules they name, and what the checker calls for
