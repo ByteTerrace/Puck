@@ -184,7 +184,12 @@ positional fn work(
   }
   Shell.warn(b.told.used())
   b.say_counts(&s)
+  // Where memory ran out there is none for the reason either.
+  let says_why = b.told.count != 0 or s.messages.count != 0
   b.close()
+  if not is_done and not says_why {
+    return Workspace.refuse(first = "the system gives no memory to make the program", second = "", third = "")
+  }
   if not is_done { return 1 }
   Shell.say("object directory ")
   Shell.say(folder)

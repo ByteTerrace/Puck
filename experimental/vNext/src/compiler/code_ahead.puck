@@ -36,7 +36,7 @@ fn make_some(given: ptr) -> u32 {
   if not own.arena.open(by = &by, first = 1 << 26) { return 0 }
   own.stays.open(&own.arena.source)
   let is_open = Linker.open_beside(&own.linker, &of, &m, &own.module, &own.stays, &by)
-  while is_open bound most {
+  while is_open and not own.linker.is_short() and not own.stays.short bound most {
     let one = &all[atomic_add(u32, address(s.next), 1)] else { break }
     one.text = Linker.text_of(&own.linker, &own.module, one.row, &own.stays)
   }

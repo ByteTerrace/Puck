@@ -388,7 +388,10 @@ export positional fn read_sources(s: &Session, crew: Crews.Crew) -> u32? {
   if s.room.short { return 0 }
   Crews.run(crew, address(read_one), all.used())
   var first: u32? = none
-  for one in unread.used() {
+  for k in 0..unread.count {
+    let one = &unread.used()[k] else { break }
+    // By itself it can have the memory that the others took meanwhile.
+    if one.file == 0 { let _ = read_one(given = address(one)) }
     if let own = &s.sources.used()[one.source] { own.file = one.file }
     if one.file == 0 and first == none { first = one.source }
   }
