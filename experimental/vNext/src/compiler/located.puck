@@ -7,7 +7,7 @@ import Layouts
 import Lines
 import Lists
 import Measures
-import Near
+import Spellings
 import Pir
 import Readers
 import Supplies
@@ -417,7 +417,7 @@ positional fn tell_field(
   if of.kind == .record {
     for k in 0..of.count {
       let one = field(&a, type, k)
-      if Near.closer(name, one.name, meant) { meant = one.name }
+      if Spellings.closer(name, one.name, meant) { meant = one.name }
     }
   }
   if meant == "" { return refuse(&r, &to, ["`", prefix, "` has no field `", name, "`."]) }

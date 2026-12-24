@@ -126,6 +126,23 @@ export fn ends_with(text: [u8], end: [u8]) -> bool {
   return length(end) <= length(text) and text[length(text) - length(end)..] == end
 }
 
+/// Returns how many bytes [a] and [b] have in common at their start.
+export fn shared_prefix_length(a: [u8], b: [u8]) -> u64 {
+  let n = min(length(a), length(b))
+  return first(for i in 0..n where a[i] != b[i]) else n
+}
+
+// The two are the same but for one byte, and long enough to be compared 32 bytes at a time.
+property(n: u32 in 0..=80, m: u32 in 0..=80, at: u32 in 0..=80) {
+  let x = stack([u8; 80])
+  let y = stack([u8; 80])
+  for i in 0..80 {
+    x[i] = u8(i)
+    y[i] = if i == at then 255 else u8(i)
+  }
+  shared_prefix_length(a = x[0..n], b = y[0..m]) == min(at, min(n, m))
+}
+
 /// Returns the first place in [text] where [part] stands, or `none` if it stands nowhere. An empty [part] stands at 0.
 /// To find the next one, search what lies behind it: `text[at + length(part)..]`. For a single byte ask
 /// `first_position(for c in text where c == byte)`.
@@ -268,6 +285,35 @@ property(n: u32 in 0..=80, m: u32 in 0..=80, capital: u32 in 0..80, at: u32 in 0
     y[i] = if i == at then lowercase(c = c) else small[i]
   }
   is_word_before(a = x[0..n], b = y[0..m]) == Views.is_less(a = small[0..n], b = y[0..m])
+}
+
+// ---- Words in one text
+
+/// Returns where the word ends that begins at [from] in [words]: at the next space, or at the end. This goes through
+/// all of a few words that stand in one text with a space between them, as in "let var".
+export positional fn end_of_word(words: [u8], from: u64) -> u64 where from <= length(words)
+    and from <= result
+    and result <= length(words) {
+  var end = from
+  while end < length(words) and words[end] != ' ' bound Views.most { end += 1 }
+  return end
+}
+
+/// Returns whether [word] is one of [words], which stand in one text with a space between them. An empty one never is.
+export positional fn has_word(words: [u8], word: [u8]) -> bool {
+  if word == "" { return false }
+  var at: u64 = 0
+  while at < length(words) bound Views.most {
+    let end = end_of_word(words, at)
+    if words[at..end] == word { return true }
+    at = wrap(end + 1)
+  }
+  return false
+}
+
+example {
+  has_word("let var", "var") and not has_word("let var", "va") and not has_word("let var", "let var")
+  not has_word("let  var", "") and not has_word(" let", "") and not has_word("", "")
 }
 
 // ---- Kinds of bytes

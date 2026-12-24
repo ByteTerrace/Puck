@@ -6,7 +6,7 @@ import Arenas
 import Chance
 import Lists
 import Memory
-import Near
+import Spellings
 import Said
 import StateMachines
 import Texts
@@ -322,7 +322,7 @@ export fn digits_of(number: [u8]) -> u32 where result <= length(number) {
   // The `f` of `fixed32` or `float32` is a hexadecimal digit too, so a whole suffix comes first.
   var at: u64 = 0
   while at < length(suffixes) bound length(suffixes) {
-    let end = Near.end_of(suffixes, at)
+    let end = Texts.end_of_word(suffixes, at)
     let size = end - at
     if size < n and number[n - size..] == suffixes[at..end] {
       // A suffix does not make everything before it a digit. A group may follow an underscore.
@@ -357,7 +357,7 @@ positional fn meant_by(text: [u8]) -> [u8] {
 
 positional fn suffix_meant_by(text: [u8]) -> [u8] {
   let meant = meant_by(text)
-  return if meant == "" then Near.nearest(text, suffixes) else meant
+  return if meant == "" then Spellings.nearest(text, suffixes) else meant
 }
 
 positional fn number(s: &State) {
@@ -383,7 +383,7 @@ positional fn number(s: &State) {
     )
     return
   }
-  if digits == length(text) or Near.holds(suffixes, text[digits..]) { return }
+  if digits == length(text) or Texts.has_word(suffixes, text[digits..]) { return }
   // `f` is a hexadecimal digit too, so a misspelt `fixed64` or `float32` begins one byte earlier.
   if digits > 1 and text[digits - 1] == 'f' and suffix_meant_by(text[digits - 1..]) != "" { digits = digits - 1 }
   let given = text[digits..]
@@ -645,7 +645,7 @@ positional fn letter_worth(s: &State, start: u32, worth: u32, told: u32) {
       start,
       s.at,
       "Character literal cannot have a type suffix\nhelp: Convert it explicitly, such as `{a}({b})`.\nsuggestion: {a}({b})",
-      if Near.holds(suffixes, suffix) then suffix else "u8",
+      if Texts.has_word(suffixes, suffix) then suffix else "u8",
       s.source[start..close] else "",
     )
   } else {
@@ -716,8 +716,8 @@ positional fn after_value(source: [u8], at: u32) -> bool {
   while end > 0 and byte_at(source, end - 1) == ' ' bound Views.most { end = end - 1 }
   var from = end
   while from > 0 and is(byte_at(source, from - 1), .word) bound Views.most { from = from - 1 }
-  if from == end { return Near.holds(") ] \" '", source[end - 1..end] else "") }
-  return not Near.holds("and or not if then else while return in bound match", source[from..end] else "")
+  if from == end { return Texts.has_word(") ] \" '", source[end - 1..end] else "") }
+  return not Texts.has_word("and or not if then else while return in bound match", source[from..end] else "")
 }
 
 // ---- Bytes that no text has, and marks that turn the direction of text

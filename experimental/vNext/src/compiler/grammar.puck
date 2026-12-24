@@ -4,9 +4,10 @@ module Grammar
 import Arenas
 import Lists
 import Memory
-import Near
+import Spellings
 import Supplies
 import Said
+import Texts
 import Views
 import Words
 
@@ -291,8 +292,8 @@ positional fn is_item(word: [u8]) -> bool { return any(for i in 0..length(items)
 
 // The word that [word] most likely means of those that begin an item or what holds the items, apart from [but].
 positional fn nearest_item(word: [u8], but: [u8]) -> [u8] {
-  var best = Near.nearest(word, tops)
-  for i in 0..length(items) { if items[i] != but and Near.closer(word, items[i], best) { best = items[i] } }
+  var best = Spellings.nearest(word, tops)
+  for i in 0..length(items) { if items[i] != but and Spellings.closer(word, items[i], best) { best = items[i] } }
   return best
 }
 
@@ -452,23 +453,23 @@ positional fn closed(p: &Parser, back: u32) -> Made {
 // ---- what can begin here
 
 positional fn starts_raw(p: &Parser) -> bool { return p.word == "raw" and p.text(wrap(p.at + 1)) == "module" }
-positional fn starts_top(p: &Parser) -> bool { return Near.holds(tops, p.word) or p.starts_raw() }
+positional fn starts_top(p: &Parser) -> bool { return Texts.has_word(tops, p.word) or p.starts_raw() }
 
 positional fn begins_item(p: &Parser, i: u32) -> bool {
   if p.kind_at(i) != .Name or not p.begins_line(i) or p.column_of(i) != 0 { return false }
   let word = p.text(i)
-  if not is_item(word) and word != "raw" and not Near.holds(tops, word) { return false }
+  if not is_item(word) and word != "raw" and not Texts.has_word(tops, word) { return false }
   let next = p.kind_at(wrap(i + 1))
-  return next == .Name or next == .OpenBrace or (next == .OpenParen and Near.holds("property identity entry", word))
+  return next == .Name or next == .OpenBrace or (next == .OpenParen and Texts.has_word("property identity entry", word))
 }
 
 positional fn starts_item(p: &Parser) -> bool {
   if p.next == .Name
       and (is_item(p.word) or p.starts_top())
-      and not Near.holds("example property identity workload", p.word) {
+      and not Texts.has_word("example property identity workload", p.word) {
     return true
   }
-  return (p.next == .OpenBrace and Near.holds("state begin tick migrate example", p.word)) or p.begins_item(p.at)
+  return (p.next == .OpenBrace and Texts.has_word("state begin tick migrate example", p.word)) or p.begins_item(p.at)
 }
 
 positional fn outdented(p: &Parser) -> bool {
@@ -527,7 +528,7 @@ positional fn starts_instance(p: &Parser) -> bool {
 
 positional fn starts_expr(p: &Parser) -> bool {
   if p.kind == .Name {
-    return if is_reserved(p.word) then Near.holds("if true false null not old", p.word) else not p.begins_item(p.at)
+    return if is_reserved(p.word) then Texts.has_word("if true false null not old", p.word) else not p.begins_item(p.at)
   }
   if p.kind == .Dot { return p.next == .Name }
   return p.kind == .Number
@@ -546,7 +547,7 @@ positional fn at_compound(p: &Parser) -> bool {
 
 // Whether the call that begins here holds an assignment with a sign: `wrap(x += e)`.
 positional fn cuts_step(p: &Parser) -> bool {
-  if p.next != .OpenParen or not Near.holds("wrap sat", p.word) { return false }
+  if p.next != .OpenParen or not Texts.has_word("wrap sat", p.word) { return false }
   var level: i32 = 0
   for i in wrap(p.at + 1)..p.count {
     let kind = p.kind_at(i)
@@ -648,11 +649,11 @@ positional fn missing(p: &Parser, say: [u8], what: [u8], insert: [u8]) {
     what,
     insert,
   )
-  let sure = Near.holds(") ] , : > . ( [ { } = -> ;", insert) and not (insert == ")" and p.is_unsure())
+  let sure = Texts.has_word(") ] , : > . ( [ { } = -> ;", insert) and not (insert == ")" and p.is_unsure())
   p.book.more(
     p.before,
     p.before,
-    if Near.holds(") ] , : > .", insert) then (if sure then "\nfix: {b}" else "\nsuggestion: {b}")
+    if Texts.has_word(") ] , : > .", insert) then (if sure then "\nfix: {b}" else "\nsuggestion: {b}")
         else if sure then "\nfix:  {b}"
         else "\nsuggestion:  {b}",
   )
@@ -812,7 +813,7 @@ positional fn misspelt(p: &Parser) {
           or ((p.next == .Minus or p.next == .Tilde or p.next == .Ampersand) and p.joined(wrap(p.at + 2)))) {
     words = "return"
   }
-  let meant = Near.nearest(p.word, words)
+  let meant = Spellings.nearest(p.word, words)
   if meant != "" and (not stands or p.is_alone()) { p.mean(meant, "a statement") }
 }
 
@@ -953,7 +954,7 @@ positional fn skip(p: &Parser, place: u32 in 0..length(places)) {
   let end = p.end
   let was_astray = p.astray != none
   let words = places[place].words
-  let meant = if place == in_module then nearest_item(p.word, "") else Near.nearest(p.word, words)
+  let meant = if place == in_module then nearest_item(p.word, "") else Spellings.nearest(p.word, words)
   // The name of a module begins with a capital, and no word of a world or a node does.
   let first = p.word[0] else 'a'
   let bare = place >= in_world and meant == "" and first >= 'A' and first <= 'Z'
@@ -965,7 +966,7 @@ positional fn skip(p: &Parser, place: u32 in 0..length(places)) {
     if p.begins_item(p.at) { break }
     if level <= 0
         and (p.kind == .CloseBrace
-            or Near.holds(words, p.word)
+            or Texts.has_word(words, p.word)
             or (if place == in_pass then p.starts_item() else p.starts_top())
             or (place < in_pass and is_item(p.word))
             or (place > in_pass and p.starts_instance())) {
@@ -1104,7 +1105,7 @@ positional fn misspelt_operator(p: &Parser) {
       and not p.next_fresh
       and not (p.fresh and p.column_of(p.at) <= p.column)
       and not p.joined(wrap(p.at + 1)) {
-    let meant = Near.nearest(p.word, "and or")
+    let meant = Spellings.nearest(p.word, "and or")
     if meant != "" and p.is_alone() { p.mean(meant, "an operator") }
   }
 }
@@ -1131,7 +1132,7 @@ positional fn postfix(p: &Parser) {
   let kind = p.kind
   let claims = p.word == "view_from_pointer"
   // A word that takes a type in brackets, and then the value.
-  let beside = p.next == .OpenParen and Near.holds(besides, p.word)
+  let beside = p.next == .OpenParen and Texts.has_word(besides, p.word)
   // Whether `(` calls what stands before it.
   var callable = kind == .Name
   if kind == .Number or kind == .String {
@@ -1347,7 +1348,7 @@ positional fn bracketed_type(p: &Parser) {
 }
 
 positional fn named_type(p: &Parser) {
-  let beside = Near.holds(besides, p.word)
+  let beside = Texts.has_word(besides, p.word)
   p.take()
   if beside and p.accept(.OpenParen) {
     p.type_of(false)
@@ -1615,7 +1616,7 @@ positional fn while_statement(p: &Parser) {
 // Parses a condition, or a time: `3 seconds`.
 positional fn time(p: &Parser) {
   p.expression()
-  if not p.fresh and Near.holds("second seconds tick ticks", p.word) { p.take() }
+  if not p.fresh and Texts.has_word("second seconds tick ticks", p.word) { p.take() }
 }
 
 // Parses the values after a comma on the line of a statement as one group with the one since [from], and tells that
@@ -1692,7 +1693,7 @@ positional fn given(p: &Parser) {
   if p.word == "else" and p.again(wrap(p.at + 1)) { p.drop(false) }
   while p.word == "else"
       and p.next != .OpenBrace
-      and not Near.holds("return break continue", p.text(wrap(p.at + 1))) bound Views.most {
+      and not Texts.has_word("return break continue", p.text(wrap(p.at + 1))) bound Views.most {
     p.take()
     p.expression()
     p.close(from, .Instead)
@@ -2094,7 +2095,7 @@ positional fn foreign_block(p: &Parser) {
       continue
     }
     if p.starts_item() { break }
-    let meant = Near.nearest(p.word, "fn positional")
+    let meant = Spellings.nearest(p.word, "fn positional")
     if p.next == .Name and meant != "" { p.mean(meant, what) } else { p.stray_for(what) }
   }
   p.column = 0
@@ -2116,10 +2117,10 @@ positional fn pass_block(p: &Parser) {
     p.resume(2)
     p.once()
     if p.next == .OpenParen or p.next == .Arrow or p.next == .Number {
-      p.mean(Near.nearest(p.word, stages.words), stages.wants)
+      p.mean(Spellings.nearest(p.word, stages.words), stages.wants)
     }
     let word = p.word
-    if not Near.holds(stages.words, word) {
+    if not Texts.has_word(stages.words, word) {
       p.skip(in_pass)
       continue
     }
@@ -2236,12 +2237,12 @@ positional fn plan(p: &Parser) {
     p.resume(2)
     p.once()
     if not p.next_fresh and (p.next == .Name or p.next == .Number or p.next == .OpenBrace) {
-      p.mean(Near.nearest(p.word, words), "a declaration or instance")
+      p.mean(Spellings.nearest(p.word, words), "a declaration or instance")
     }
     let one = p.mark()
     let word = p.word
-    let known = Near.holds(words, word)
-    if p.starts_instance() and (not known or Near.holds("os worlds retiring", word)) {
+    let known = Texts.has_word(words, word)
+    if p.starts_instance() and (not known or Texts.has_word("os worlds retiring", word)) {
       p.instance()
       continue
     }
@@ -2304,8 +2305,8 @@ positional fn exportable(p: &Parser) {
       and p.next == .Name
       and not p.next_fresh
       and not p.again(p.at)
-      and not Near.holds(exported, p.word) {
-    p.mean(Near.nearest(p.word, exported), "an exportable declaration")
+      and not Texts.has_word(exported, p.word) {
+    p.mean(Spellings.nearest(p.word, exported), "an exportable declaration")
   }
   if p.text(wrap(p.at + 1)) == "struct" { let _ = p.accept_word("positional") }
   if p.accept_word("const") {
@@ -2351,14 +2352,14 @@ positional fn exportable(p: &Parser) {
 // Corrects a misspelt word that begins an item.
 positional fn misspelt_item(p: &Parser) {
   let calls = p.next == .OpenParen
-  if Near.holds("bench benchmark usual typical profile", p.word)
+  if Texts.has_word("bench benchmark usual typical profile", p.word)
       and (calls or (p.next == .Name and p.kind_at(wrap(p.at + 2)) == .OpenParen)) {
     p.mean("workload", "a module item")
   }
   if not is_item(p.word)
       and not p.next_fresh
-      and (p.next == .Name or p.next == .OpenBrace or (calls and Near.nearest(p.word, "property") != "")) {
-    let goes = Near.holds(exported, p.text(wrap(p.at + 1)))
+      and (p.next == .Name or p.next == .OpenBrace or (calls and Spellings.nearest(p.word, "property") != "")) {
+    let goes = Texts.has_word(exported, p.text(wrap(p.at + 1)))
     p.mean(nearest_item(p.word, if goes then "import" else "export"), places[in_module].wants)
   }
 }
@@ -2379,7 +2380,7 @@ positional fn module_items(p: &Parser) {
       continue
     }
     p.enter_item()
-    if word == "export" or Near.holds(exported, word) {
+    if word == "export" or Texts.has_word(exported, word) {
       p.exportable()
       continue
     }
@@ -2478,7 +2479,7 @@ positional fn parse_all(p: &Parser) {
     p.resume(0)
     if not p.starts_top() and not is_item(p.word) and p.next == .Name and not p.next_fresh {
       let words: [u8] = if p.text(wrap(p.at + 1)) == "module" then "module interface world node raw" else tops
-      p.mean(Near.nearest(p.word, words), places[in_file].wants)
+      p.mean(Spellings.nearest(p.word, words), places[in_file].wants)
     }
     p.once()
     if p.word == "world" or p.word == "node" {
