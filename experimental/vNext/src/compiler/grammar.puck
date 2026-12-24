@@ -1445,8 +1445,8 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
   if p.kind == .Name and p.again(p.at) { p.muddle(from.at) }
 }
 
-// Parses a line of an `identity`: `left == right`, or `left => right`, which is a binary node as well, and maybe what
-// must hold, behind `when`.
+// Parses a line of an `identity`: `left == right`, or `left => right`, which is a binary node as well. Behind `via` can
+// stand what the call inside the left side gives, and behind `when` what must hold.
 positional fn equation(p: &Parser) {
   if not p.starts_expr() {
     p.stray_for("two expressions with `==` or `=>` between them")
@@ -1458,6 +1458,7 @@ positional fn equation(p: &Parser) {
     p.expression()
     p.close(from, .Binary)
   }
+  if p.accept_word("via") { p.expression() }
   if p.accept_word("when") { p.expression() }
   p.close(from, .Identity)
 }

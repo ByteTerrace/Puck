@@ -1,0 +1,29 @@
+// A round trip can come back although both ways have the same mistake, or not at all.
+module Mistaken
+// Both should put a zero behind each bit, and leave out the last one.
+fn spread(x: u8) -> u16 {
+  var made: u16 = 0
+  for k in 0..7 { made = made | (((u16(x) >> k) & 1) << (2 * k)) }
+  return made | ((u16(x) >> 7) << 15)
+}
+fn slowly(x: u8) -> u16 {
+  var made: u16 = 0
+  for k in 0..8 { made = made | (((u16(x) >> k) & 1) << (2 * k)) }
+  return made
+}
+fn gathered(x: u16) -> u8 {
+  var made: u8 = 0
+  for k in 0..7 { made = made | (wrap(u8((x >> (2 * k)) & 1)) << k) }
+  return made | (wrap(u8(x >> 15)) << 7)
+}
+identity(x: u8) {
+  // says X004 "What stands behind `via` is not the value in the middle", "`x = 128`", "32768 is not 16384"
+  gathered(x = spread(x = x)) => x via slowly(x = x)
+}
+
+fn halved(x: u8) -> u8 { return x / 2 }
+fn doubled(x: u8) -> u8 { return wrap(x * 2) }
+identity(x: u8) {
+  // says X004 "The two sides of this `identity` differ", "`x = 1`", "0 is not 1"
+  doubled(x = halved(x = x)) == x via x / 2
+}

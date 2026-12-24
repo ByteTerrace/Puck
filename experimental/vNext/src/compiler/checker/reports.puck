@@ -22,8 +22,12 @@ const type_at: i64 = 4
 // Behind them, a byte for each condition of an `identity`: whether it held.
 export const conditions_at: u32 = 8
 export const most_conditions: u32 = 16
-/// Then whether both sides of a line with `=>` are the same, where [Swaps] can put the right one for the left one.
+/// Then whether both sides of a line with `=>` are the same, where [Swaps] can put the right one for the left one, and
+/// in front of that, one after another, whatever has to hold for it.
 export const used_at: i64 = 24
+export const asks_at: i64 = 25
+/// Then whether the line is at what stands behind its `via`.
+export const answer_at: i64 = 26
 const left_at: i64 = 32
 const right_at: i64 = 64
 // Then come the values of names, each with as much room.
@@ -73,20 +77,21 @@ export positional fn begin(c: &Checking.Checking, block: u32, node: u32) {
   let _ = store(&c, c.draft.constant(.u32, line(&c, node), c.labels.c), 0)
 }
 
-/// Writes whether the condition [holds] of the line [node] of an `identity` does.
-export positional fn condition(c: &Checking.Checking, node: u32, holds: u32) {
-  let block = c.child(c.test.node, .Block)
-  var nth: u32 = 0
-  var at = c.first(block)
-  while at != node and at != nowhere bound nowhere {
-    if c.count(at) > 1 { sat(nth += 1) }
-    at = c.after(block, at)
-  }
+/// Writes whether the condition [holds] at [nth] of those of an `identity` does.
+export positional fn condition(c: &Checking.Checking, nth: u32, holds: u32) {
   if nth < most_conditions { let _ = store(&c, holds, conditions_at + nth) }
 }
 
+/// Writes that the next line that is [usable] is so only where [ask] holds, for [Swaps].
+export positional fn asks(c: &Checking.Checking, ask: u32) { let _ = store(&c, ask, asks_at) }
+
 /// Writes that both sides of a line of an `identity` are the same if [ask] holds, for [Swaps].
 export positional fn usable(c: &Checking.Checking, ask: u32) { let _ = store(&c, ask, used_at) }
+
+/// Writes that the line is at what stands behind its `via` from here on, or no more.
+export positional fn answer(c: &Checking.Checking, begins: bool) {
+  let _ = store(&c, c.draft.constant(.bool, if begins then 1 else 0, c.labels.c), answer_at)
+}
 
 /// Writes the two numbers of which the condition [ask] says that they are the same.
 export positional fn sides(c: &Checking.Checking, ask: u32) {

@@ -98,6 +98,7 @@ import References
 import Repeats
 import Recursion
 import Rounds
+import Said
 import Scripts
 import Sketches
 import Spans
@@ -206,7 +207,7 @@ export fn check(
     let _ = c.is_done(0, false)
     if goes_on { Faces.write(&c, &of.interface) }
     let _ = c.is_done(0, false)
-    let is_right = goes_on and c.told.book.mistakes.count == 0
+    let is_right = goes_on and not any(for one in c.told.book.mistakes.used() { not Said.is_remark(one.code) })
     if of.asks == "" and (asked & .tests != .none or is_right) { examine(&c, asked & .tests == .none) }
     if asked & .signatures != .none and goes_on and of.asks == "" { Faces.write_private(&c, &of.signatures) }
     if asked & .waits != .none and goes_on and of.asks == "" { write_waits(&c, &of.waits) }

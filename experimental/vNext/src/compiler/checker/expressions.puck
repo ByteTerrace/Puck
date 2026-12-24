@@ -1468,6 +1468,11 @@ export positional fn arrived(c: &Checking.Checking, node: u32) -> Checking.Found
   return if c.goes_on() then Optionals.kept(&c, Optionals.opened(&c, found).there) else found
 }
 
+/// Whether [left] and [right] are the same, for the line [node] of an `identity`.
+export positional fn equal(c: &Checking.Checking, left: u32, right: u32, node: u32) -> Checking.Found {
+  return Operators.held(&c, compared(&c, .equal, left, right, node))
+}
+
 positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32, node: u32) -> Checking.Found {
   var want = Checking.Want(exact = true, is_sum = true, is_aside = true, several = op == .equal or op == .unequal)
   let optional = max(kept_type(&c, left), kept_type(&c, right))
@@ -1538,7 +1543,7 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   }
   if Lanes.is_one(&c, one) {
     Counts.cut(&c, from)
-    let found = lanes_hold(&c, node, op == .equal, Checking.Found())
+    let found = lanes_hold(&c, op, left, right, node, op == .equal, Checking.Found())
     c.laned = node
     return found
   }
@@ -1808,8 +1813,8 @@ positional fn both(c: &Checking.Checking, left: u32, right: u32, is_and: bool) -
   return behind(&c, Operators.held(&c, condition(&c, left)), right, is_and)
 }
 
-/// The same where [a] is what stands on the left.
-export positional fn behind(c: &Checking.Checking, a: Checking.Found, right: u32, is_and: bool) -> Checking.Found {
+// The same where [a] is what stands on the left.
+positional fn behind(c: &Checking.Checking, a: Checking.Found, right: u32, is_and: bool) -> Checking.Found {
   let op: Pir.Op = if is_and then .bits_and else .bits_or
   let mark = c.learned.mark()
   learn(&c, a, is_and)
@@ -1821,7 +1826,7 @@ export positional fn behind(c: &Checking.Checking, a: Checking.Found, right: u32
       and of.way == (if is_and then .all else .any)
   if is_next and c.count(c.part(next, 1)) == 1 and is_ready(&c, argument(&c, next, 0)) {
     // The lanes go on where the first condition ends, as if each was written out.
-    let found = lanes_hold(&c, ungrouped(&c, argument(&c, next, 0)), is_and, a)
+    let found = both_lanes(&c, ungrouped(&c, argument(&c, next, 0)), is_and, a)
     c.learned.recall(&c.draft, c.learned.leave(&c.draft, mark))
     return found
   }
@@ -1835,7 +1840,7 @@ export positional fn behind(c: &Checking.Checking, a: Checking.Found, right: u32
     Counts.cut(&c, from)
     Elses.rejoin(&c, outer)
     let _ = Counts.shut(&c, was)
-    let found = lanes_hold(&c, next, is_and, a)
+    let found = both_lanes(&c, next, is_and, a)
     c.learned.recall(&c.draft, c.learned.leave(&c.draft, mark))
     return found
   }
@@ -2163,7 +2168,7 @@ positional fn over_lanes(
     let asked = ungrouped(&c, of)
     // Of one condition both are what it is.
     if not is_compared(&c, asked) { return condition(&c, asked) }
-    return lanes_hold(&c, asked, way == .all, Checking.Found())
+    return both_lanes(&c, asked, way == .all, Checking.Found())
   }
   if way != .sum { return never(&c, .built_ins, node) }
   // Of the sum only the low bits may count, but what is converted in a lane has to fit there.
@@ -2224,10 +2229,20 @@ positional fn is_compared(c: &Checking.Checking, node: u32) -> bool {
 }
 
 // Whether the comparison [node] holds in [every] lane, or in one, and with it the condition [start], if it is one.
-positional fn lanes_hold(c: &Checking.Checking, node: u32, every: bool, start: Checking.Found) -> Checking.Found {
-  let op = find(c.own(node))
-  let left = c.part(node, 0)
-  let right = c.part(node, 1)
+positional fn both_lanes(c: &Checking.Checking, node: u32, every: bool, start: Checking.Found) -> Checking.Found {
+  return lanes_hold(&c, find(c.own(node)), c.part(node, 0), c.part(node, 1), node, every, start)
+}
+
+// The same for the comparison [op] of [left] and [right], for which [node] stands.
+positional fn lanes_hold(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: u32,
+  right: u32,
+  node: u32,
+  every: bool,
+  start: Checking.Found,
+) -> Checking.Found {
   spread(&c, left, right, Checking.Want(exact = true, is_aside = true, several = true))
   if not c.goes_on() { return Checking.Found() }
   let lanes = c.lanes

@@ -586,7 +586,15 @@ export positional fn property_missing(c: &Checking.Checking, node: u32) {
 }
 
 /// Why a line of an `identity` is none.
-export enum Unequal: u8 { no_sides = 0 of_others = 1 no_fewer_calls = 2 name_more_often = 3 }
+export enum Unequal: u8 {
+  no_sides = 0
+  of_others = 1
+  no_fewer_calls = 2
+  name_more_often = 3
+  leaves_open = 4
+  asks_of_others = 5
+  no_trip = 6
+}
 
 /// Tells `X011` for the line [node] of an `identity`, which is none for the reason [why], with the [name] that it is
 /// about.
@@ -605,6 +613,15 @@ export positional fn equation(c: &Checking.Checking, node: u32, why: Unequal, na
     }
     name_more_often {
       "`{a}` stands more often on the right side of `=>` than on the left one\nnote: The right side takes the place of the left one, and what `{a}` stands for would be there once more.\nhelp: Write `==` if both sides are the same and neither is simpler.\nplaceholder: "
+    }
+    leaves_open {
+      "`{a}` leaves a type open, so nothing takes the place of a call of it\nhelp: Write `==`. That is tried as well.\nplaceholder: "
+    }
+    asks_of_others {
+      "`{a}` stands behind `when` and not on the left side of `=>`\nnote: Where the left side stands, nothing says what `{a}` is.\nhelp: Ask only for what the left side has, or write `==`.\nplaceholder: "
+    }
+    no_trip {
+      "`via` belongs to a round trip\nnote: It says another way to the value in the middle of `g(f(x))`, which is what `f(x)` gives.\nhelp: Have the left side call a function with what another one gives, and nothing else, and write on the right side what that one takes.\nplaceholder: "
     }
   }
   c.told.book.tell(.X011, at.start, at.end, words, name, "")

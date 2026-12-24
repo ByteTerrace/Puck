@@ -1,0 +1,51 @@
+/// What the right side of `=>` can take the place of. Each `property` is tried in the interpreter, which takes the code
+/// as it is written, and as machine code, in which the right sides stand.
+module IdentitiesUsed
+
+struct Pair { a: u32 b: u64 }
+
+// All numbers of a struct are replaced at once.
+fn turned(p: Pair) -> Pair { return Pair(a = ~p.a, b = ~p.b) }
+identity(p: Pair) { turned(p = turned(p = p)) => p }
+fn turned_twice(a: u32, b: u64) -> u64 {
+  let p = turned(p = turned(p = Pair(a = a, b = b)))
+  return p.b ^ p.a
+}
+property(a: u32, b: u64) { turned_twice(a = a, b = b) == b ^ a }
+
+// And all lanes of a vector.
+fn crossed(v: i32x2) -> i32x2 { return (v.y, v.x) }
+identity(v: i32x2) { crossed(v = crossed(v = v)) => v }
+property(v: i32x2) { crossed(v = crossed(v = crossed(v = v))) == crossed(v = v) }
+
+// Each version of a function has its own.
+fn down(x: T, to: T in 1..) -> T where T in unsigned { return x - x % to }
+identity(x: T, to: T in 1..) {
+  down(x = down(x = x, to = to), to = to) => down(x = x, to = to)
+  down(x = x, to = to) => x when x % to == 0
+}
+fn down_twice(x: u32) -> u32 { return down(x = down(x = x, to = 48), to = 48) }
+property(x: u32) { down_twice(x = x) == x / 48 * 48 }
+
+// The condition is known where the code asked it: in an `if` around, or in front with a `return`.
+fn whole_blocks(x: u64, to: u64) -> u64 {
+  if to == 0 or x % to != 0 { return 1 }
+  return down(x = x, to = to)
+}
+property(x: u64, to: u64 in 0..=9) { whole_blocks(x = x, to = to) == (if to != 0 and x % to == 0 then x else 1) }
+
+// Or where the numbers say it.
+fn least_of(a: u32, b: u32) -> u32 { return if a < b then a else b }
+identity(a: u32, b: u32) { least_of(a = a, b = b) => a when a <= b }
+fn low_byte(x: u8, y: u32) -> u32 { return least_of(a = x, b = y | 256) }
+property(x: u8, y: u32) { low_byte(x = x, y = y) == x }
+
+// What a parameter can be is a condition as well: `x` here may be more than the identity speaks of.
+fn capped(x: u32) -> u32 { return min(x, 1000) }
+identity(x: u32 in 0..=1000) { capped(x = x) => x }
+fn capped_byte(x: u8) -> u32 { return capped(x = x) }
+fn capped_any(x: u32) -> u32 { return capped(x = x) }
+property(x: u32) {
+  capped_byte(x = wrap(u8(x))) == x & 255
+  capped_any(x = x) == min(x, 1000)
+}

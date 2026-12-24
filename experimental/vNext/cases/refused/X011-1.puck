@@ -16,3 +16,15 @@ identity(a: u32, b: u32) {
   // says X011 placeholder "`a` stands more often"
   least_of(a = a, b = 0) => a - a
 }
+
+// Where the left side stands nothing says what `c` is.
+identity(a: u32, b: u32, c: u32) {
+  // says X011 placeholder "`c` stands behind `when`"
+  least_of(a = a, b = b) => a when a < b and c == 7
+}
+
+fn same_of(x: T) -> T where T in any { return x }
+identity(x: T) {
+  // says X011 placeholder "`same_of` leaves a type open"
+  same_of(x = same_of(x = x)) => x
+}

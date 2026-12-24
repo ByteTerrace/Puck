@@ -439,6 +439,33 @@ export positional fn input(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input
   }
 }
 
+// The most inputs that [at_ends] makes, one for each choice between two ends for so many numbers.
+const most_ended: u32 = 6
+
+/// How many inputs [at_ends] makes: each end of each number with each end of the others, or for one number alone none,
+/// since that begins with all that are known.
+export positional fn ends(i: &Inputs) -> u64 {
+  let count = u32(count(for one in i.items.used() where not one.many))
+  return if i.items.count < 2 then 0 else 1u64 << min(count, most_ended)
+}
+
+/// Makes the input with the number [nth] of those: a number is the least that it can be, or the greatest.
+export positional fn at_ends(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) {
+  input(&i, &r, nth, &to)
+  var bit: u32 in 0..=64 = 0
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = to.runs.get(k) else { break }
+    if one.many { continue }
+    let is_high = (nth >> min(bit, 63)) & 1 == 1
+    bit = min(bit + 1, 64)
+    let last = known(&i, one, sat(one.known.count - 1))
+    let high = if one.closed then last else wrap(one.low + one.span)
+    let number = if is_high then high else if one.closed then known(&i, one, 0) else one.low
+    let _ = to.numbers.set(index = run.at, item = number)
+  }
+}
+
 /// Makes the input at [place] among all that there are. The last number turns fastest.
 export positional fn nth(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) {
   Edited.empty(&to.numbers, true)

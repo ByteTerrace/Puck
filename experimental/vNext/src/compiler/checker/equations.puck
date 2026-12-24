@@ -2,19 +2,50 @@
 /// behind. `left => right` says as well that the right side can take the place of the left one, and is refused where
 /// doing that could go on for ever or make code larger:
 ///
-/// - The right side calls fewer functions than the left one. - No name stands on the right side more often than on the
-/// left one.
+/// - The right side calls fewer functions than the left one.
+/// - No name stands on the right side more often than on the left one.
 ///
 /// Whatever a name stands for is then there no more often than before, so that each such step takes at least one call
-/// out of a program. So any number of them ends, in any order, whoever wrote them: no module has to know the lines of
-/// another. `gcd(a = a, b = b) => gcd(a = b, b = a)` is refused, and holds with `==`.
+/// out of what a value is made of. So any number of them ends, in any order, whoever wrote them: no module has to know
+/// the lines of another. `gcd(a = a, b = b) => gcd(a = b, b = a)` is refused, and holds with `==`.
+///
+/// A line whose left side is a round trip, `g(f(x))`, can say behind `via` what `f(x)` is, worked out another way.
 module Equations
+import Bounds
 import Checking
+import Expressions
+import Kinds
 import Leads
 import Pir
+import Records
+import Reports
 import TellDeclared
 
 const nowhere: u32 = Pir.nowhere
+
+/// What stands behind the word [name], `via` or `when`, in the line [node] of an `identity`, or [Pir.nowhere].
+export positional fn clause(c: &Checking.Checking, node: u32, name: [u8]) -> u32 {
+  var before = c.first(node)
+  for _ in 0..2 {
+    if before == nowhere { break }
+    let at = c.after(node, before)
+    if at != nowhere and c.tree.tokens.text(c.tree.node(before).end) == name { return at }
+    before = at
+  }
+  return nowhere
+}
+
+/// How many lines with a `when` stand before the line [node] of the `identity` that is checked.
+export positional fn nth_condition(c: &Checking.Checking, node: u32) -> u32 {
+  let block = c.child(c.test.node, .Block)
+  var nth: u32 = 0
+  var at = c.first(block)
+  while at != node and at != nowhere bound nowhere {
+    if clause(&c, at, "when") != nowhere { sat(nth += 1) }
+    at = c.after(block, at)
+  }
+  return nth
+}
 
 /// Tells `X011` if the line [node] of an `identity` is none.
 export positional fn check(c: &Checking.Checking, node: u32) {
@@ -32,11 +63,21 @@ export positional fn check(c: &Checking.Checking, node: u32) {
     TellDeclared.equation(&c, node, .of_others, c.names.text(c.test.of))
     return
   }
+  let via = clause(&c, node, "via")
+  if via != nowhere and middle(&c, node) == nowhere {
+    TellDeclared.equation(&c, node, .no_trip, "")
+    return
+  }
   if sign == "==" { return }
+  if c.test.opens.count > 0 {
+    TellDeclared.equation(&c, node, .leaves_open, c.names.text(c.test.of))
+    return
+  }
   if calls(&c, right, Checking.Meaning()) >= calls(&c, left, Checking.Meaning()) {
     TellDeclared.equation(&c, node, .no_fewer_calls, "")
     return
   }
+  let when = clause(&c, node, "when")
   let test = c.functions.get(c.test.function) else { return }
   for param in c.params_of(test.params) {
     let name = c.names.text(param.name)
@@ -44,16 +85,106 @@ export positional fn check(c: &Checking.Checking, node: u32) {
       TellDeclared.equation(&c, node, .name_more_often, name)
       return
     }
+    if when != nowhere and names(&c, when, name) > 0 and names(&c, left, name) == 0 {
+      TellDeclared.equation(&c, node, .asks_of_others, name)
+      return
+    }
   }
+}
+
+/// The call inside the left side of the line [node], if that is a round trip: `f(x)` in `g(f(x)) == x`. Otherwise
+/// [Pir.nowhere].
+export positional fn middle(c: &Checking.Checking, node: u32) -> u32 {
+  let sides = c.first(node)
+  let outer = Expressions.ungrouped(&c, c.part(sides, 0))
+  let right = Expressions.ungrouped(&c, c.part(sides, 1))
+  if not is_call(&c, outer) or c.kind(right) != .Name { return nowhere }
+  if calls(&c, outer, Checking.Meaning()) != 2 { return nowhere }
+  var inner = wrap(outer + 1)
+  while inner < c.tree.node(outer).next and not is_call(&c, inner) bound nowhere { wrap(inner += 1) }
+  // It is all that an argument is, or what a method is called on.
+  var above = nowhere
+  for at in outer..inner {
+    let is_around = c.kind(at) != .Group and c.kind(at) != .Argument and c.tree.node(at).next > inner
+    if is_around { above = at }
+  }
+  let is_whole = c.kind(above) == .Arguments or c.kind(above) == .Select
+  return if is_whole and names(&c, inner, c.word(right, 0)) > 0 then inner else nowhere
+}
+
+/// Has [Swaps] use the line [node] if it can: its sides are the same if [ask] holds, and all of that counts only where
+/// [holds] does, if that is one. What a parameter can be counts too, unless a function on the left side takes no more
+/// than that. The calls of the line are in [Checking.Checking.calling] from the one at [from] on.
+export positional fn use(c: &Checking.Checking, node: u32, ask: u32, holds: u32, from: u32) {
+  if holds != nowhere { Reports.asks(&c, holds) }
+  let test = c.functions.get(c.test.function) else { return }
+  let left = c.part(c.first(node), 0)
+  var at: u32 = 0
+  for param in c.params_of(test.params) {
+    let leaves = Records.leaves(&c, param.type.type)
+    for k in 0..leaves.count {
+      let one = c.numbers.get(leaves.at + k) else { return }
+      // What a function takes stands first there while its code is written.
+      let value = c.args.get(at) else { return }
+      sat(at += 1)
+      let full = Bounds.full(one.kind)
+      if (one.limits.low <= full.low and one.limits.high >= full.high) or is_taken(&c, left, from, value, one.limits) {
+        continue
+      }
+      for lane in 0..max(one.lanes, 1) {
+        var own = value
+        if one.lanes > 1 {
+          let row = Pir.Step(op = .extract, number = lane)
+          own = c.draft.put(row, [value], Pir.single(kind = one.kind), full, c.labels.t)
+        }
+        if one.limits.low > full.low { Reports.asks(&c, asked(&c, .at_least, own, one.kind, one.limits.low)) }
+        if one.limits.high < full.high { Reports.asks(&c, asked(&c, .at_most, own, one.kind, one.limits.high)) }
+      }
+    }
+  }
+  Reports.usable(&c, ask)
+}
+
+positional fn asked(c: &Checking.Checking, op: Pir.Op, value: u32, kind: Kinds.Kind, end: i256) -> u32 {
+  let reads = stack([value, c.draft.constant(kind, end, c.labels.c)])
+  return c.draft.put(Pir.Step(op = op), reads, Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
+}
+
+// Whether a call in [left] hands [value] to a function that takes nothing outside of [limits].
+positional fn is_taken(c: &Checking.Checking, left: u32, from: u32, value: u32, limits: Bounds.Range) -> bool {
+  for nth in from..c.calling.count {
+    let one = c.calling.get(nth) else { break }
+    if one.node < left or one.node >= c.tree.node(left).next { continue }
+    let to = c.functions.get(one.at) else { continue }
+    var at: u32 = 0
+    for param in c.params_of(to.params) {
+      let leaves = Records.leaves(&c, param.type.type)
+      for k in 0..leaves.count {
+        let own = c.numbers.get(leaves.at + k) else { break }
+        var here = c.draft.code.read_at(one.step, at)
+        sat(at += 1)
+        while c.draft.code.step(c.draft.code.maker(here)).op == .prove bound nowhere {
+          here = c.draft.code.read_at(c.draft.code.maker(here), 0)
+        }
+        if here == value and own.limits.low >= limits.low and own.limits.high <= limits.high { return true }
+      }
+    }
+  }
+  return false
+}
+
+positional fn is_call(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke { return false }
+  let to = Leads.target(&c, node)
+  return to.means == .function or to.means == .several
 }
 
 // How many calls of functions that are written in Puck stand in [node], or only those of [own] if that is one.
 positional fn calls(c: &Checking.Checking, node: u32, own: Checking.Meaning) -> u32 {
   var all: u32 = 0
   for at in node..max(node, c.tree.node(node).next) {
-    if c.kind(at) != .Invoke { continue }
+    if not is_call(&c, at) { continue }
     let to = Leads.target(&c, at)
-    if to.means != .function and to.means != .several { continue }
     if own.means == .nothing or (to.means == own.means and to.at == own.at) { sat(all += 1) }
   }
   return all

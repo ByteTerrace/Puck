@@ -128,8 +128,6 @@ property(x: T) {
   if x == 0 then bit == 0 else popcount(bit) == 1 and x & bit == bit and x & wrap(bit - 1) == 0
 }
 
-identity(x: T) { lowest_bit(x = lowest_bit(x = x)) => lowest_bit(x = x) }
-
 /// Returns the smallest power of two >= [x], or `0` if [x] is `0` or the result overflows `T`.
 export fn ceil_power_of_two(x: T) -> T where T in unsigned {
   // The answer is 2^n, where n is the bit length of x - 1. It reaches `bits(T)` in two cases only: [x] is 0 and x - 1
@@ -157,5 +155,3 @@ export fn reverse(x: u64) -> u64 {
 }
 
 property(x: u64, k: u64 in 0..word) { (reverse(x = x) >> k) & 1 == (x >> (word - 1 - k)) & 1 }
-
-identity(x: u64) { reverse(x = reverse(x = x)) => x }

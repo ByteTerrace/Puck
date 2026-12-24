@@ -247,6 +247,11 @@ example {
   second == (0, 1, (52, 2), .placeholder)
 }
 
+/// Whether [code] is only a remark: a module with it is right, and its program is made.
+export positional fn is_remark(code: Code) -> bool {
+  return code == .E018 or code == .T043 or code == .X005 or code == .F004
+}
+
 const code_names: [[u8]] = [
   "L001",
   "L002",
