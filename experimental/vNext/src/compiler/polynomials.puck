@@ -6,11 +6,11 @@
 /// then made from the bits of the first.
 module Polynomials
 import Arenas
+import Chance
 import Circuits
 import Lists
 import Spans
 import Supplies
-import Trials
 
 // Sums with more products than that are words of their own.
 const most_terms: u32 = 80
@@ -340,7 +340,7 @@ property(seed: u64, a: u8, b: u8, z: u8) {
     numbers[k] = given[k]
   }
   for k in 3..16u32 {
-    let draw = Trials.splitmix64(seed = seed, index = k)
+    let draw = Chance.splitmix64(seed = seed, index = k)
     let one = u32(draw & 255) % k
     let other = u32((draw >> 8) & 255) % k
     let x = numbers[one]

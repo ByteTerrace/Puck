@@ -38,11 +38,15 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-/// The symbol by which the body of [name] calls what it is given for [param]. A counted body and its entry each have
-/// their own parameters, so that [Closed] can give each version its own names.
+/// The symbol by which the body of [name] calls what it is given for [param].
 export positional fn opening(c: &Checking.Checking, name: u32, param: u32) -> u32 {
-  let body = if Rounds.is_counted(Rounds.of(&c, c.function)) then Rounds.again(&c, name) else name
-  return parameter(&c, body, param)
+  return parameter(&c, body_of(&c, name), param)
+}
+
+// The name of the code of the function that is checked, written as [name]. A counted body and its entry each have their
+// own parameters and blocks, so that [Closed] can give each version its own names.
+positional fn body_of(c: &Checking.Checking, name: u32) -> u32 {
+  return if Rounds.is_counted(Rounds.of(&c, c.function)) then Rounds.again(&c, name) else name
 }
 
 /// The symbol for the block parameter [param] of the function written as [name].
@@ -228,7 +232,7 @@ export positional fn begin(c: &Checking.Checking, nth: u32) -> u32 {
     for k in 0..length(params) { if params[k].name == name { one.on = wrap(u32(k)) } }
   } else {
     let number: u32 = wrap(u32(count(for block in c.blocks.used() where block.on == nowhere)) + 1)
-    one.name = named(&c, own.name, "'block", c.kept.decimal(number))
+    one.name = named(&c, body_of(&c, own.name), "'block", c.kept.decimal(number))
     if let filler = &c.module.fillers.used()[give.filler] { filler.symbol = one.name }
   }
   if let row = &c.gives_over.used()[nth] { row.block = c.blocks.count }

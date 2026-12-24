@@ -21,7 +21,7 @@
 /// after a [decommit].
 raw module Pages
 import Bytes
-import Trials
+import Chance
 
 foreign c {
   fn virtual_alloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
@@ -112,8 +112,9 @@ export struct System {
   refused: u64 = 0
   /// What was reserved then.
   at_refusal: Reserved
-  /// How many times an arena got no pages for addresses that it had, as the machine had none left.
-  dry: u64 = 0
+  /// How many requests [Arenas] had no memory for. Who asks in many places, and goes on without it here and there,
+  /// finds out at the end whether something can be missing.
+  lacks: u64 = 0
 }
 
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from
@@ -213,7 +214,7 @@ property(seed: u64, steps: u32 in 0..=64) {
   var peak: u64 = 0
   var refused: u64 = 0
   for i in 0..steps {
-    let draw = Trials.splitmix64(seed = seed, index = i)
+    let draw = Chance.splitmix64(seed = seed, index = i)
     let k = draw % 8
     if sizes[k] != 0 {
       s.unclaim(sizes[k])

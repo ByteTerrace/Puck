@@ -14,7 +14,8 @@
 ## 1. Source and drawing
 
 Names match `[A-Za-z_][A-Za-z_0-9]*` and distinguish case. Built-ins need no import.
-Whitespace separates tokens. A newline before `(` or `[` starts a new value.
+Whitespace separates tokens. A newline before `(` or `[` starts a new value. Any other line goes on with an
+expression that it can: `-x` below `let y = a` makes that `a - x`.
 `//` ends at newline. Hex integers need `0x` and at least one hex digit. The `x` is lowercase.
 Source and text are UTF-8. Escape direction marks.
 
@@ -117,6 +118,7 @@ and [player transfers](#ports).
 
 Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](arithmetic.md#2-fixed-point), structs, enums, and flag sets.
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
+Arrays, views, structs and enums stand in each other up to 64 deep, a number among them (`R013`).
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
@@ -126,7 +128,7 @@ Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Pare
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
-A constant has a type only if one is written. After `const n = tzcnt(u64(4096))`, `n` is the number 12 and fits wherever 12 does.
+A constant number has a type only if one is written, and any other value keeps its own. After `const n = tzcnt(u64(4096))`, `n` is the number 12 and fits wherever 12 does.
 It may contain whatever a typed constant may, except a block. `wrap(n)`, `sat(n)` and `~n` need a type, so write one there (`const n: u32 = ...`).
 Integers made only of constants and plain numbers with `+ - * / % << >> & | ^`, `min`, `max`, `abs`, and `clamp` are exact, also where constants have types:
 with `const edge: u32 = 65536`, both `-edge` and `edge * edge` are allowed, and the place that takes the result has to hold it.
@@ -373,9 +375,9 @@ call, including those made deeper in the recursion.
 `ends` in the header says which parameters lose their memory. It stands after `depth` and `bound` and before `where`:
 
 ```puck
-export fn close(of: &Arena) ends of { … }
-export fn reset(of: &Arena, to: u64) ends of since to { … }
-export fn reset(of: &Reserve) ends of.source { … }
+export fn close(of: &Arena) ends of { }
+export fn reset(of: &Arena, to: u64) ends of since to { }
+export fn reset(of: &Reserve) ends of.source { }
 ```
 
 - `ends of` ends what was taken from the sources in `of`, and what the views in `of` show, on return. A parameter
@@ -569,7 +571,10 @@ handle failure with `else` (`R001`). A call has its declared result type.
 An untyped binding takes the operand type. Mixed operands, branches,
 `min`, `max` and `clamp` use a wider enclosing type when available.
 Incompatible types such as `u32` and `i32` need conversion (`T001`).
-A shift count can have any integer type without affecting result width.
+A shift count can have any integer type, also beside lanes, without affecting
+result width. A bare number that a variable count shifts takes its type from
+the place or from what stands beside it. With neither, as in
+`let bit = 1 << n`, it is an `i32` like any other bare number.
 
 `sat` saturates one operation to the type bounds. Its operands must fit.
 It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`.
@@ -586,7 +591,7 @@ exceeds 256 bits. For example, with `const m: u128 = greatest(u128)`,
 `wrap(m * m)` gives 1 and `sat(m * m)` gives `m`.
 
 `sat`, `~`, `<<` and a nested `wrap` use operand width, even through an
-untyped binding. Implicit widening requires proof that the result fits
+untyped binding. By a variable count, `<<` keeps the low bits of that width. Implicit widening requires proof that the result fits
 or agrees with the wider computation (`T050`). Widen an operand in
 `wrap(u64(a) * b) / c` or explicitly widen the result in `u64(wrap(a * b))`.
 
@@ -602,6 +607,7 @@ Counted loops need `bound N` if they could exceed 2³² − 1 iterations.
 A `while` needs a bound unless its [script](#scripts) waits on every path
 or node code specifies `unbounded`. A bound is at most 2³² − 1.
 Attempting another iteration faults or takes `bound 64 else { return none }`.
+The turns before it ran, and a loop that leaves by itself in time attempts none.
 
 #### Integers of 256 bits
 
@@ -738,7 +744,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
 - Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), one number for every element (`stock: [u8; 3] = 5`), or constant table names.
-- Assignment copies arrays, fixed-length views, and structs containing arrays (embedded views forbid copying). Only [`migrate`](#2-migration) copies populations, with their IDs. Equality also forbids floats, vectors, addresses, and padding.
+- Assignment copies arrays, fixed-length views, and structs containing arrays (embedded views forbid copying). What is read is what was there before the first write, also where two views of one array overlap. Only [`migrate`](#2-migration) copies populations, with their IDs. Equality also forbids floats, vectors, addresses, and padding.
 - `camps[i] = Camp(gold = 9)` resets an array-holding struct in place (stopping its scripts, invalidating its population IDs; RHS evaluates before writes). Single values fill arrays (`grid = 0`).
 - `own = State()` (or `state = State(...)` in `tick`/`begin`/scripts) resets the whole state without re-running `begin`; scripts stop (a self-resetting script stops at its next `wait`) and populations empty.
 - Parameters `w: World` / `w: &World` (and blocks) pass array-holding structs by address without copying. Ticks may pass state structs by ref only if they contain an array or live in one (`&cars[i]`). Raw-module refs require node effect.
@@ -983,8 +989,8 @@ construct a [Memory.Source](../src/std/memory/memory.puck).
 
 ### Failure
 
-Handle unproved accesses, range checks, `view_from_pointer` and `T?` calls
-with `if let` or `else`. On a binding or assignment the `else` block must
+Handle unproved accesses, range checks, conversions such as `u8(n)`, divisors that can be zero,
+`view_from_pointer` and `T?` calls with `if let` or `else`. On a binding or assignment the `else` block must
 `return`, `break` or `continue`. A standalone call without a result can continue
 after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?` or
 `room` without `else`. Reads inside `e` still need proof.
@@ -992,13 +998,14 @@ after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards
 Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, `a else b` supplies
 a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
-Before `else`, integers use [exact width](#operators-and-loops). Vector
+Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
 
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function
 can also give a view or a floating-point number that may be missing, as in `-> [T]?`, which its caller opens at once. Compare directly with `none` or compare a call with a value, as in
-`previous_prime(n = 3) == 2`. Unwrap before `match` (`T032`).
+`previous_prime(n = 3) == 2`. Both sides run, in written order, also where the call gives `none`.
+Unwrap before `match` (`T032`).
 
 ### Proofs and lifetimes
 
@@ -1008,7 +1015,7 @@ Beyond [ranges](#how-the-checker-infers-ranges), the checker tracks `a + k <= b`
 - Linear relations chain transitively and survive writes to intermediate names. Loop invariants hold if preserved across one iteration (including `break`/`continue` paths).
 - For `low <= high`, `low + (high - low) / 2` and nonnegative `(low + high) / 2` stay in `[low, high]` (and `< high` if `low < high`).
 - For `a, b >= 0`: `a / b`, `a % b`, `a >> n`, `a & b`, `a - b` are ≤ `a`; `a % b < b`; `(a & b) <= b`; `a / 2 < a` for `a > 0`; `(a * b) >> n <= b` when `a < 2ⁿ`.
-- Constant integer division obeys `k * (x / k) <= x` (`for k in 0..n / 64` proves `k * 64 + 64 <= n`; `>> 2` counts as `/ 4`).
+- Constant integer division obeys `k * (x / k) <= x` and leaves out less than `k`, so `x / 8 * 8..x` has at most 7 turns (`for k in 0..n / 64` proves `k * 64 + 64 <= n`; `>> 2` counts as `/ 4`).
 - `let s = v[0..n]` gives `length(s) <= n` (slices keep length bounds for constant starts or same-base offsets like `v[n - 8..n]`). `wrap`/`sat` drop relations. `for` counters keep initial bounds inside the loop only.
 
 References and fixed-length views bind as parameters or inferred locals.
@@ -1027,7 +1034,9 @@ A view cannot be read, written or handed on after its memory was given back
 through loops, single arms and calls. In a loop a `stack` buffer ends when a
 later turn makes it again. A struct that the function makes shows nothing until
 something is put there. What a function finds in a struct counts as what the
-other functions of the module put there. The message names the use, the place that ended the
+other functions of the module put there. What may be one of several places, as in
+`if c then &p.a else &p.b` or `all[k]`, counts as each of them until the same
+condition is asked again. The message names the use, the place that ended the
 memory and the function that said so. Copy what is still needed first, or take
 the view again:
 
@@ -1121,7 +1130,7 @@ identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) => 1 when bits(T) <= 
 ```
 
 Each line is one identity, written like those of the
-[built-in operators](../src/compiler/rules.puck). `left == right` holds both ways.
+[built-in operators](../src/std/maths/operatorrules.puck). `left == right` holds both ways.
 `left => right` says as well that the right side can take the place of the left,
 and has to hold for [every input](#what-the-arrow-changes).
 A condition stands behind `when`, at the end of the line, and both sides can rely
@@ -1218,6 +1227,57 @@ for it. Shaders are not changed.
 What only comes close is no identity. Two rotations that cancel each other leave
 the last bits of a rounding, and a `property` says how far off they may be. Text
 that is written again in one of several ways is a `property` too.
+
+#### Rules of the operators
+
+A line of `rules` says what an expression with the operators can become. The compiler puts the
+right side in the place of the left one wherever it finds that, in all code, and tries the lines
+from the first on. Only the module [OperatorRules](../src/std/maths/operatorrules.puck) of the
+library can declare them (`X012`).
+
+```puck
+/// What multiplies and divides by a power of two.
+export rules shifts(x, a: const) {
+  x * a => x << log(a) when power(a)
+  x / a => x >> log(a) when power(a) and unsigned(x)
+}
+```
+
+A rule is no `identity`. That speaks of one function, whose parameters have types, so the checker
+writes its two sides as code and tries them. A rule stands behind no function and holds for every
+type that fits, which no numbers of one type can show. It can also ask what no code can: whether
+something else uses a part of the expression, or what is known of a value.
+
+- The names stand in brackets behind the name of the block, without a type. One with `: const` is
+  a constant. The left side has each name that the rest of the line uses.
+- What is made of constants alone is worked out exactly. A rule whose result does not fit its type
+  does not hold there.
+- What an operator joins on the left side is of one type. The right side joins only what is of one
+  type by that, or by what `when` asks: `bits(x) == bits(y) and unsigned(x) and unsigned(y)`. Both
+  sides are of the same type.
+- A new `+`, `-`, `*` or `<<` claims that its result fits if all that the rule takes the place of
+  did. Otherwise, and inside `wrap`, its low bits are the result.
+- A side has at most 64 names, numbers and operations.
+
+Beside the operators and `if`, a line can have `min`, `max`, `clamp`, `abs`, `rotl`, `rotr`, `raw`
+and conversions such as `i64(x)`, and these words:
+
+| Word | Stands | Gives |
+|---|---|---|
+| `wrap(e)` | right | the low bits of what is worked out in it |
+| `word(x)` | right, `when` | the bits of `x` as a `u32`, or as a `u64` if it has more than 32 |
+| `low(x)`, `high(x)` | right, `when` | between which numbers `x` lies |
+| `bits(x)`, `top(x)` | right, `when` | the bits of the type of `x`, and the greatest number of one of up to 64 bits |
+| `one(x)` | right, `when` | what multiplies `x` without a change |
+| `log(a)`, `fill(a)`, `inverse(a)` | right, `when` | the place of the highest bit, a one bit in each place up to that, and what an odd number gives 1 with in 64 bits |
+| `odd(a)`, `power(a)` | `when` | whether a constant is odd, or a power of two |
+| `nonzero(x)`, `unsigned(x)` | `when` | whether `x` is known not to be zero, and whether its type has no sign |
+| `exact(x)`, `any(x)` | `when` | true: the rule holds for fixed-point numbers too, or for every type. Without either, all values are whole numbers or truth values |
+| `once` | `when` | whether nothing else uses a result inside the left side |
+| `fits` | `when` | whether all operations of the left side claim that their results fit |
+
+A block is a constant `[u8]` with one line of text for each rule, which the compiler reads when it
+starts. The compiler has the rules that it was made with, and not those of the program that it compiles.
 
 ### What a function usually gets
 

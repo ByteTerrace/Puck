@@ -1,0 +1,10 @@
+// The type is said as the source writes it, since what to write has to be right for each number of lanes.
+module OpenLanes
+struct Rows { one: u32xN = 0 } where N in 1..=4  // says T001 suggestion "This place needs `u32xN`"
+struct Many { all: [u32xN; 3] = 0 } where N in 2..=4  // says T001 suggestion "This place needs `u32xN`"
+fn none_of(v: u32xN) -> u32xN where N in 1..=4 {
+  return 0  // says T001 suggestion "This place needs `u32xN`"
+}
+fn each_of(v: Tx3) -> Tx3 where T in integer {
+  return 0  // says T001 suggestion "This place needs `Tx3`"
+}

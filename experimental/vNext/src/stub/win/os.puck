@@ -1007,7 +1007,8 @@ foreign win64 {
   }
   // Wait up to 10 s for quit_ended() because Windows terminates the process when close/logoff handlers return.
   fn console_quit(kind: u32) -> i32 {
-    quit_and_wait()
+    // CTRL_C_EVENT and CTRL_BREAK_EVENT end nothing by themselves. Windows gives the next one only once this returns.
+    if kind <= 1 { raise_quit() } else { quit_and_wait() }
     return 1
   }
   // Handles WM_ENDSESSION (0x16) and WM_CLOSE (0x10, e.g., taskkill) for GUI processes without a console.

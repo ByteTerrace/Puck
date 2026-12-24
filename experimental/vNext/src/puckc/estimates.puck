@@ -13,7 +13,7 @@ import Priced
 import Sessions
 import Shell
 import Shelves
-import Texts
+import Symbols
 import Workspace
 
 const nowhere: u32 = Pir.nowhere
@@ -103,13 +103,23 @@ export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, n
   b.close()
 }
 
+// The item of the module at [part] that declares the function [name], or [nowhere].
+positional fn item_of(s: &Sessions.Session, part: u32, name: [u8]) -> u32 {
+  if (s.parts.get(part) else Sessions.Part()).file == 0 { return nowhere }
+  let tree = &s.file_of(part)[0].tree
+  let page = first(for k in 1..tree.node(0).next where tree.kind(k) == .Module { k }) else 0
+  var item = if page == 0 then nowhere else Symbols.next_item(&tree, page, nowhere)
+  while item != nowhere bound nowhere {
+    if tree.kind(item) == .Function and tree.titled(item) == name { return item }
+    item = Symbols.next_item(&tree, page, item)
+  }
+  return nowhere
+}
+
 // The byte where the function [name] of the module at [part] is declared.
 positional fn function_start(s: &Sessions.Session, part: u32, name: [u8]) -> u32 {
-  let one = s.parts.get(part) else { return 0 }
-  if one.made == 0 { return 0 }
-  let c = &Sessions.whole_of(one.made)[0].checking
-  for f in c.functions.used() { if c.names.text(f.name) == name { return c.start(f.node) } }
-  return 0
+  let item = item_of(&s, part, name)
+  return if item == nowhere then 0 else s.file_of(part)[0].tree.start(item)
 }
 
 // ---- The listing
@@ -120,8 +130,8 @@ positional fn plain(name: [u8]) -> [u8] {
   return name
 }
 
-// Puts the first line of the statement at [byte] behind [p], without the bracket that closes the function around it.
-positional fn write_statement(p: &Excerpts.Page, text: [u8], byte: u32) {
+/// Puts the first line of the statement at [byte] behind [p], without the bracket that closes the function around it.
+export positional fn write_statement(p: &Excerpts.Page, text: [u8], byte: u32) {
   var line = line_at(text, byte)
   let closing = count(for c in line where c == '}')
   let opening = count(for c in line where c == '{')
@@ -135,8 +145,8 @@ positional fn write_statement(p: &Excerpts.Page, text: [u8], byte: u32) {
   p.write(line)
 }
 
-// Puts cycles with 8 fractional bits behind [p], with one digit after the point.
-positional fn write_cycles(p: &Excerpts.Page, cycles: u64) {
+/// Puts cycles with 8 fractional bits behind [p], with one digit after the point.
+export positional fn write_cycles(p: &Excerpts.Page, cycles: u64) {
   let tenths = wrap(u64((u128(cycles) * 10 + 128) >> 8))
   p.write_number(tenths / 10)
   p.write(".")
@@ -154,9 +164,8 @@ export positional fn write_ratio(p: &Excerpts.Page, part: u128, whole: u128, dig
   p.write_number(made % 10)
 }
 
-// The function that an instruction names: what it calls, or what lies outside of the code.
-positional fn name_in(b: &Priced.Bench, s: &Sessions.Session, i: Instructions.Step) -> [u8] {
-  let m = &s.merge.to
+/// The function that an instruction names: what it calls, or what lies outside of the code.
+export positional fn name_in(b: &Priced.Bench, m: &Pir.Module, i: Instructions.Step) -> [u8] {
   for x in b.linked.fixups.used() {
     if x.at >= i.at and x.at < i.next and x.next == i.next { return Pir.text(of = &m, symbol = x.symbol) }
   }
@@ -233,79 +242,11 @@ positional fn ask_worlds(
   b.close()
 }
 
-// The instructions of a longer function are not shown in the reference: with the statements that they were made of they
-// would be longer than a screen.
-const screen: u32 = 40
-
-/// Puts the machine code of that function, folded in a page of the reference, behind [p]. It has nothing for one that
-/// calls others.
-export positional fn folded(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) {
-  let symbol = Codes.function(&s, part, name) else { return }
-  let b = stack(Priced.Bench)
-  let roots = stack([u32; 1])
-  roots[0] = symbol
-  if b.open(&s.system()[0], false) and b.make(&s.system()[0], &s.merge.to, roots, false) {
-    say_folded(&p, &s, &b, part, symbol)
-  }
-  b.close()
-}
-
-positional fn say_folded(p: &Excerpts.Page, s: &Sessions.Session, b: &Priced.Bench, part: u32, symbol: u32) {
-  let place = b.place(symbol) else { return }
-  let placed = b.linked.functions.get(place) else { return }
-  let steps = stack(Lists.List(Instructions.Step))
-  steps_of(&s, &b, placed, &steps)
-  if steps.count > screen or any(for i in steps.used() { i.is_call() }) { return }
-  let function = Pir.text(of = &s.merge.to, symbol = symbol)
-  let bytes = length(placed.piece.bytes)
-  let time = b.counted(symbol, false, 0)
-  let core = &b.core
-  p.write("<details>\n<summary>Machine code on Zen 2")
-  let own = plain(function)
-  if length(own) < length(function) {
-    p.write(", for `")
-    p.write(function[length(own) + 1..])
-    p.write("`")
-  }
-  p.write(": ")
-  p.write_number(steps.count)
-  p.write(if steps.count == 1 then " instruction, " else " instructions, ")
-  p.write_number(bytes)
-  p.write(if bytes == 1 then " byte, " else " bytes, ")
-  write_ratio(&p, u128(time) * core.cycles, core.picoseconds, 1)
-  p.write(" cycles</summary>\n\n```asm\n")
-  let spent = stack(Lists.List(Priced.Spent))
-  b.spent(&s, symbol, &spent)
-  let from = s.sources.get((s.parts.get(Codes.home_of(&s, part, function)) else Sessions.Part()).source)
-      else Sessions.Source()
-  let constants = stack(Lists.List(Codes.Constant))
-  Codes.constants(&s, part, own, &constants)
-  var now = nowhere
-  for i in steps.used() {
-    let byte = statement_at(&s, placed, i.at)
-    if byte != nowhere and byte != now {
-      p.write(if now == nowhere then "; " else "\n; ")
-      now = byte
-      write_statement(&p, from.text, byte)
-      var cycles: u64 = 0
-      for x in spent.used() { if x.byte == byte { cycles = x.cycles } }
-      if cycles >= 13 {
-        p.write("  (")
-        write_cycles(&p, cycles)
-        p.write(" cycles)")
-      }
-      p.write("\n")
-    }
-    Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s, i), constants.used())
-  }
-  p.write("```\n\n</details>\n")
-}
-
-// The instructions of the function at [placed].
-positional fn steps_of(
+/// Puts the instructions of the function at [placed] behind [to].
+export positional fn steps_of(
   s: &Sessions.Session,
   b: &Priced.Bench,
-  placed: Linker.Placed,
+  placed: &Linker.Placed,
   to: &Lists.List(Instructions.Step),
 ) {
   let code = b.linked.text.used()
@@ -318,11 +259,11 @@ positional fn steps_of(
   }
 }
 
-// The byte of the statement that begins with the instruction at [at], or [nowhere] if none does.
-positional fn statement_at(s: &Sessions.Session, placed: Linker.Placed, at: u32) -> u32 {
+/// The byte of the statement that begins with the instruction at [at], or [nowhere] if none does.
+export positional fn statement_at(s: &Sessions.Session, m: &Pir.Module, placed: &Linker.Placed, at: u32) -> u32 {
   for one in placed.piece.told {
     if one.mark != .begin or u64(one.at) + placed.offset != at { continue }
-    let byte = Priced.byte_of(&s, wrap(u32(one.number)), true)
+    let byte = Priced.byte_in(&s, &m, wrap(u32(one.number)), true)
     if byte != 0 { return byte }
   }
   return nowhere
@@ -353,7 +294,6 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   }
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
-  s.keeps = true
   if not Shelves.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
@@ -404,14 +344,14 @@ positional fn say_listing(
   symbol: u32,
 ) {
   let place = b.place(symbol) else { return }
-  let placed = b.linked.functions.get(place) else { return }
+  let placed = &b.linked.functions.used()[place] else { return }
   let bytes = length(placed.piece.bytes)
   let price = b.price(symbol)
-  let is_unknown = b.cost.is_unknown
+  let is_unknown = b.is_unknown(place)
   let spent = stack(Lists.List(Priced.Spent))
   b.spent(&s, symbol, &spent)
   let steps = stack(Lists.List(Instructions.Step))
-  steps_of(&s, &b, placed, &steps)
+  steps_of(&s, &b, &placed, &steps)
   p.write(module)
   p.write(".")
   p.write(function)
@@ -454,7 +394,7 @@ positional fn say_listing(
   let own = s.parts.get(Codes.home_of(&s, part, function)) else Sessions.Part()
   let from = s.sources.get(own.source) else Sessions.Source()
   let constants = stack(Lists.List(Codes.Constant))
-  Codes.constants(&s, part, plain(function), &constants)
+  Codes.constants(&s, stack(Codes.Homes), part, plain(function), &constants)
   let bytes_met = stack(Lists.List(u32))
   for one in placed.piece.told {
     if one.mark != .begin { continue }
@@ -463,7 +403,7 @@ positional fn say_listing(
   }
   var now = nowhere
   for i in steps.used() {
-    let byte = statement_at(&s, placed, i.at)
+    let byte = statement_at(&s, &s.merge.to, &placed, i.at)
     if byte == nowhere and now == nowhere {
       now = 0
       p.write("\nentry\n")
@@ -489,6 +429,6 @@ positional fn say_listing(
       if calls { note_places(&p, &pools, with.pool, with.bottom, byte, bytes_met.used()) }
       p.write(")\n")
     }
-    Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s, i), constants.used())
+    Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s.merge.to, i), constants.used())
   }
 }

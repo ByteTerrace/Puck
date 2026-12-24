@@ -276,8 +276,8 @@ export positional fn empty(c: &Checking.Checking, at: Checking.Found, node: u32)
   let own = parts_of(&c, at.type)
   let from = c.args.count
   show(&c, Places.further(&c, at, 0), own.rows, .u64, true)
+  show(&c, Places.further(&c, at, own.ages), c.row(at.type).is.count, .u32, false)
   show(&c, Places.further(&c, at, own.first), sat(c.row(at.type).is.count * own.step), .u8, true)
-  c.kept.push(&c.args, c.draft.constant(.u64, own.step, c.labels.c))
   let _ = call(&c, "clear", from, node)
   c.kept.push(&c.stirs, Checking.Stir(type = at.type))
 }

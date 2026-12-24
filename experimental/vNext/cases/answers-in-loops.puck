@@ -1,0 +1,208 @@
+/// `return value` in a loop of a script ends the script with that answer, whether the loop waits or not. Behind the
+/// loop nothing runs, and no later `return` gives another answer.
+module Alone
+state { n: u32 = 0 }
+script s() -> u32 {
+  for i: u32 in 1..5 { return 1 }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Asked
+state { n: u32 = 0 }
+script s() -> u32 {
+  for i: u32 in 1..5 { if i == 1 { return 1 } }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Later
+state { n: u32 = 0 }
+script s() -> u32 {
+  for i: u32 in 1..5 { if i == 3 { return 1 } }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module BothArms
+state { n: u32 = 0 }
+script s() -> u32 {
+  for i: u32 in 1..5 { if i == 1 { return 1 } else { return 7 } }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Nested
+state { n: u32 = 0 }
+script s() -> u32 {
+  for i: u32 in 1..5 { for k: u32 in 0..3 { if i + k == 3 { return 1 } } }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Waited
+state { n: u32 = 0 }
+script s() -> u32 {
+  wait 1
+  for i: u32 in 1..5 { return 1 }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Once
+state { n: u32 = 0 }
+script s() -> u32 {
+  for i: u32 in 0..1 { return 1 }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Continued
+state { n: u32 = 0 }
+script s() -> u32 {
+  for i: u32 in 0..4 {
+    if i < 2 { continue }
+    return 1
+  }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Asking
+state { n: u32 = 0 }
+script s() -> u32 {
+  var i: u32 = 0
+  while i < 5 bound 9 {
+    i += 1
+    if i == 2 { return 1 }
+  }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Matched
+enum Side { near far }
+state { n: u32 = 0 }
+script s() -> u32 {
+  for i: u32 in 0..4 {
+    match if i == 1 then Side.far else .near {
+      far { return 1 }
+      near { }
+    }
+  }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Members
+const list: [u32] = [1, 2, 3]
+state { n: u32 = 0 }
+script s() -> u32 {
+  for one in list { if one == 2 { return 1 } }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}
+
+module Limited
+state { n: u32 = 0 }
+script s() -> u32 {
+  for i in 0..9 - min(n, 5) bound 3 else { return 7 } { if i == 1 { return 1 } }
+  n = 9
+  return 2
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 0
+  own.s.answer == 1
+}

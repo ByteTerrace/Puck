@@ -1,7 +1,8 @@
-/// Proves the rules of [Rules.table], each for all values, all constants and all ranges at once, for one choice of the
-/// types of its values. The left side, what stands behind `when` and the right side become bits, as [Rules] reads them:
-/// constants on the right side and behind `when` are exact numbers, and a rule whose result has no place in its type
-/// does not hold. The question is then whether the left side can have a value that the right side does not have.
+/// Proves the rules of [OperatorRules.table], each for all values, all constants and all ranges at once, for one choice
+/// of the types of its values. The left side, what stands behind `when` and the right side become bits, as [Rules]
+/// reads them: constants on the right side and behind `when` are exact numbers, and a rule whose result has no place in
+/// its type does not hold. The question is then whether the left side can have a value that the right side does not
+/// have.
 ///
 /// [RuleTrials] tries the same rules on drawn values, with the real [Rules.find] and [Rules.replace]. That finds what
 /// is wrong in those two. This finds what is wrong in a rule.

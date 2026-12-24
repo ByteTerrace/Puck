@@ -34,9 +34,9 @@
 /// regions (1997).
 raw module Arenas
 import Bytes
+import Chance
 import Memory
 import Pages
-import Trials
 
 const aligned: u64 = Memory.aligned
 
@@ -72,6 +72,9 @@ export struct Arena {
   ranges: u32 = 0
   /// What [count_as] was given.
   kind: u32 in 0..Pages.kinds = 0
+  /// Whether it had no memory for a request since it was opened. Whoever asks for much, and goes on without it here and
+  /// there, can find out at the end why something is missing.
+  lacks: bool = false
 }
 
 // What an arena had when it went on in another range. It lies at the start of that one.
@@ -185,6 +188,7 @@ export fn open_range(of: &Arena, by: &Pages.System, bytes: u64) -> bool {
   let base = range_of(by = &by, bytes = whole)
   if base == null {
     of.start(base = null, bytes = 0)
+    count_lack(&by)
     return false
   }
   of.start(base = base, bytes = whole)
@@ -223,6 +227,15 @@ fn header(first: &Arena, bytes: u64) -> ptr {
   own = first
   own.source.of = at
   return at
+}
+
+/// Has [to], which is closed, go on in place of [of], which is closed after it. Views into the arena stay as they are,
+/// but a source that somebody took from [of] is not good any more.
+export fn move(of: &Arena, to: &Arena) {
+  let empty = stack(Arena)
+  to = of
+  if to.by != null or to.base != null { to.source.of = address(to) }
+  of = empty
 }
 
 /// Opens [of] over a zeroed buffer supplied by the caller. [room] must stay valid until [close]. Allocation starts at
@@ -274,7 +287,7 @@ property(seed: u64, first: u64 in 1..=1024, blocks: u32 in 0..=200, scale: u32 i
   var here: u64 = 0
   var ranges: u64 in 0..=1024 = 1
   for i in 0..blocks {
-    let bytes = Trials.splitmix64(seed = seed, index = i) % (1u64 << scale) + 1
+    let bytes = Chance.splitmix64(seed = seed, index = i) % (1u64 << scale) + 1
     if here + bytes > last {
       last = next_range(last = last, bytes = bytes)
       last % Pages.step == 0 and last >= head + bytes
@@ -313,17 +326,12 @@ fn move_mark(of: &Arena, end: u64) -> bool {
 // Commit at least [end] bytes in total. Round the growth target up to a multiple of [least_step]. Only an arena from
 // [open] comes here: one over a buffer has [Arena.ready] equal to [Arena.most] from the start, and so has a closed one.
 fn grow(of: &Arena, end: u64 in 0..=Pages.most) -> bool {
-  let system = &Pages.System(of.by)
   // Committing ahead would make discarded pages readable before anyone took them again.
-  if system.guard == null {
-    let ready = of.ready
-    let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
-    if of.commit(end = ahead, step = least_step) { return true }
-  }
+  if Pages.System(of.by).guard != null { return of.commit(end = end, step = Pages.page) }
+  let ready = of.ready
+  let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
   // If the extra space is unavailable, retry with just the pages the allocation needs.
-  if of.commit(end = end, step = Pages.page) { return true }
-  let _ = atomic_add(u64, address(system.dry), 1)
-  return false
+  return of.commit(end = ahead, step = least_step) or of.commit(end = end, step = Pages.page)
 }
 
 // Commits pages up to [end] rounded up to power-of-two [step], capped at [Arena.most].
@@ -419,15 +427,25 @@ export fn take(of: &Arena, bytes: u64) -> ptr {
 
 fn take_beyond(of: &Arena, bytes: u64 in 0..=Pages.most) -> ptr {
   // Where the range has room, it is the pages that are missing, and another range would have none either.
-  if of.by == null or (of.used + (aligned - 1)) / aligned * aligned + bytes <= of.most { return null }
+  if of.by == null or (of.used + (aligned - 1)) / aligned * aligned + bytes <= of.most { return of.miss() }
   // Near the budget, what is needed may still fit.
   let wanted = next_range(last = of.most, bytes = bytes)
   let range = if wanted <= Pages.left(by = &Pages.System(of.by)) then wanted else head + bytes
-  if not of.widen(range) { return null }
-  if of.move_mark(head + bytes) { return of.base + head }
-  of.go_back()
+  if of.widen(range) {
+    if of.move_mark(head + bytes) { return of.base + head }
+    of.go_back()
+  }
+  return of.miss()
+}
+
+// Notes that there is no memory for a request, whose answer this is.
+fn miss(of: &Arena) -> ptr {
+  of.lacks = true
+  if of.by != null { count_lack(&Pages.System(of.by)) }
   return null
 }
+
+positional fn count_lack(by: &Pages.System) { let _ = atomic_add(u64, address(by.lacks), 1) }
 
 /// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address. Pass the address and size from
 /// [take] or a previous resize. A `null` address or an old size of zero requests a new allocation. On failure the
@@ -543,7 +561,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
   var used: u32 in 0..=4096 = 0
   var peak: u32 = 0
   for i in 0..steps {
-    let draw = Trials.splitmix64(seed = seed, index = i)
+    let draw = Chance.splitmix64(seed = seed, index = i)
     let kind = draw % 8
     let size: u32 = (draw >> 8) % (if kind == 0 then 1 else if kind == 1 then 1500 else 100)
     let next = (used + 15) / 16 * 16
@@ -800,7 +818,7 @@ property(seed: u64, steps: u32 in 0..=60) {
   var blocks: u32 in 0..=60 = 0
   var next: u64 in 0..=8192 = 512
   for i in 0..steps {
-    let draw = Trials.splitmix64(seed = seed, index = i)
+    let draw = Chance.splitmix64(seed = seed, index = i)
     let size = (draw >> 8) % 300 + 1
     if draw % 4 == 0 and blocks > 0 {
       let k = u32((draw >> 32) % blocks)

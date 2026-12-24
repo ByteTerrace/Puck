@@ -76,7 +76,7 @@ Number counts group equal values. Name counts keep distinct constants apart.
 An instruction annotation matches a value among constants the function or
 its callees read. It cannot establish which constant supplied the bits.
 
-`puckc find` matches the left side of a [rule](../compiler/rules.puck)
+`puckc find` matches the left side of a [rule](../std/maths/operatorrules.puck)
 before inlining. Repeated letters match equal values. `a`–`k` match only
 constants. It allows commutation but does no algebraic simplification.
 
@@ -109,11 +109,12 @@ counts only where the text [names it](../compiler/shown_constants.puck). A modul
 what it showed before stops the change there.
 
 Another process takes the modules from [files](shelves.puck) in `<out>/c`: `compose`, `build`, `run`,
-`serve`, `why` and `times` do, and `link` in the folder of the program that it writes. `check`, `prices`
-and the commands that look for names have theirs in `out/c` of the checkout, wherever they run. The file
-of a module is [the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler,
-the text and all that the checker read of others. Only the compiler that wrote it can read it. A module
-that `check` was asked for is still gone over once more for its tests, `check --each` keeps only what the
+`serve`, `why` and `times` do, and `link` and `reference` in the folder of what they write. `check`,
+`prices`, `ask --code` and the commands that look for names have theirs in `out/c` of the checkout,
+wherever they run. The file of a module is
+[the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the text and
+all that the checker read of others. Only the compiler that wrote it can read it. A module with tests
+that `check` was asked for is still gone over once more for them, `check --each` keeps only what the
 cases import, and `seed` takes nothing.
 
 That a line with `=>` holds is kept by itself, in one file for all modules and commands. Its
@@ -141,6 +142,16 @@ follow every file that the last build read, also those of the standard library.
 and the options, so a second link of the same sources reads them, finds the program and checks nothing.
 A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
 edit it takes the modules and each function that is the same from the last link, as an image does.
+
+`reference` goes the same way. The [pages](referring.puck) of the same sources are the files that the last run
+[wrote](pagebuilds.puck), as long as these have what it put there. Else each page has a key of all that it shows: its
+source, its interface, each place that it names as others see that, and what was made of the
+[code of its functions](coded.puck). That goes by what a function reaches, as an image does, by its text, and by what the
+worlds recorded of it. So an edit makes its page and those that show it, and a page of a module that is gone goes too.
+`link --reference <dir>` and `check --reference <dir>` write the pages of their program. They check it in one session
+for both, which also keeps what the names in it stand for, so its modules have other files under `c` than those of a
+`link` without pages. The code of the compiler and of its commands is on no page: a function there reaches most of the
+rest, and `ask --code` shows it.
 
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
 keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,

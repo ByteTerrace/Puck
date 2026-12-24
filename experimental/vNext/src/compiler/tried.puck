@@ -75,7 +75,8 @@ export struct Told {
 /// [About.idle], where too few inputs meet what stands behind its `when`, and [About.unused] with a right side that
 /// never takes the place of the left one, or [About.unproved], where nothing shows that it could ([Settled]), and
 /// [About.partly], where that is so only for some versions of a function. A block is [About.scarce] if too few inputs
-/// were found that its types allow.
+/// were found that its types allow. Nothing is known of the blocks of a module that is [About.unmade], which `puckc`
+/// cannot make the machine code of.
 export enum About: u8 {
   example = 0
   property = 1
@@ -87,6 +88,7 @@ export enum About: u8 {
   unproved = 7
   partly = 8
   scarce = 9
+  unmade = 10
 }
 
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
@@ -200,8 +202,7 @@ positional fn make_code(
   let test = c.tests.get(first) else { return true }
   let why = stack(Texts.Writer(to = room.zeros(1024)))
   if code.make(&why) { return true }
-  let w = room.joined(["`puckc` cannot make the machine code of the blocks of this module: ", why.shortened(), "."])
-  room.push(&failures, failure(&c, about(&c, test), test.node, w))
+  room.push(&failures, failure(&c, .unmade, test.node, room.copy(why.shortened())))
   return false
 }
 

@@ -4,6 +4,7 @@ raw module Proving
 import Arenas
 import Kinds
 import Lists
+import OperatorRules
 import RuleProofs
 import Rules
 import Shell
@@ -24,7 +25,7 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &m.system, first = 1 << 27) { return 1 }
-  let rest = stack(Texts.Cursor(rest = Rules.table))
+  let rest = stack(Texts.Cursor(rest = OperatorRules.table))
   var nth: u64 = 0
   var whole: u64 = 0
   var is_wrong = false

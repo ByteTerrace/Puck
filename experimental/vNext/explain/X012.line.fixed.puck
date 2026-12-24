@@ -1,0 +1,5 @@
+module OperatorRules
+/// What a multiplication can become.
+export rules table(x, a: const) {
+  x * a => x << log(a) when power(a)
+}

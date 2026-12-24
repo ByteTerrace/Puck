@@ -41,9 +41,6 @@ export struct Made {
   waits: [u8]
   passes: [u8]
   layout: [u8]
-  /// What the names in it stand for, as [References.write] has it, in a session that asks for them and if nothing is
-  /// wrong.
-  names: [u8]
   /// The modules whose interfaces the checker looked into, or that it had none of, a name on each line.
   sees: [u8]
   lent: [u8]  /// The functions of others that its constants took, a name on each line.
@@ -53,6 +50,9 @@ export struct Made {
   mistakes: [Said.Mistake]
   edits: [Said.Edit]
   words: [u8]
+  /// What the names in it stand for, those in its blocks of tests too, as [References.write] has it, in a session that
+  /// asks for them and if nothing is wrong.
+  names: [u8]
   /// How many bytes of the arena hold all that is above, all of them in its first range. What is below lies behind
   /// them, or elsewhere.
   bytes: u64
@@ -231,13 +231,13 @@ positional fn is_settled(p: &Place) -> bool {
       and is_in(&arena, &none_of, made.waits)
       and is_in(&arena, &none_of, made.passes)
       and is_in(&arena, &none_of, made.layout)
-      and is_in(&arena, &none_of, made.names)
       and is_in(&arena, &none_of, made.sees)
       and is_in(&arena, &none_of, made.lent)
       and is_in(&arena, &none_of, made.proofs)
       and is_in(&arena, &none_of, made.mistakes)
       and is_in(&arena, &none_of, made.edits)
       and is_in(&arena, &none_of, made.words)
+      and is_in(&arena, &none_of, made.names)
 }
 
 // Has each address in [made], which lies [by] bytes further than it says, say so.
@@ -275,13 +275,13 @@ positional fn move(made: &Made, by: u64) {
   made.waits = moved_text(made.waits, by)
   made.passes = moved_text(made.passes, by)
   made.layout = moved_text(made.layout, by)
-  made.names = moved_text(made.names, by)
   made.sees = moved_text(made.sees, by)
   made.lent = moved_text(made.lent, by)
   made.proofs = moved(made.proofs, by)
   made.mistakes = moved(made.mistakes, by)
   made.edits = moved(made.edits, by)
   made.words = moved_text(made.words, by)
+  made.names = moved_text(made.names, by)
 }
 
 positional fn moved(of: [T], by: u64) -> &[T] where T in any {

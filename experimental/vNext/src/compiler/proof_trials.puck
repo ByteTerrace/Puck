@@ -11,12 +11,14 @@ import Arenas
 import Audits
 import BitProofs
 import Bits
+import Chance
 import Edited
 import Interpreter
 import Kinds
 import Lists
 import Merged
 import MulCrc
+import OperatorRules
 import Pir
 import PirText
 import Reports
@@ -28,7 +30,6 @@ import Steps
 import Supplies
 import Swaps
 import Texts
-import Trials
 import Verifier
 
 const nowhere: u32 = Pir.nowhere
@@ -117,7 +118,7 @@ struct Draft {
 // ---- What is drawn
 
 // The draw [index] of [seed]. What is taken from it are its low bits, which the built-in `hash` does not mix.
-positional fn nth(seed: u64, index: u64) -> u64 { return Trials.splitmix64(seed = seed, index = index) }
+positional fn nth(seed: u64, index: u64) -> u64 { return Chance.splitmix64(seed = seed, index = index) }
 
 fn draw(d: &Draft) -> u64 {
   let one = nth(d.seed, d.draws)
@@ -1312,7 +1313,7 @@ positional fn asked_again(t: &Trial, desk: &Arenas.Arena, code: &Edited.Code, re
   let made = stack(Edited.Written)
   Edited.forget(&code, &made, false)
   let terms = stack(Lists.List(Rules.Term))
-  if Rules.read(text = Rules.table, to = &terms, from = &work.from) != none { return .unread }
+  if Rules.read(text = OperatorRules.table, to = &terms, from = &work.from) != none { return .unread }
   let same = stack(Lists.List(SameCode.Answer))
   // What the passes leave in a module can lie in memory that the next one gets.
   let m = stack(Pir.Module)

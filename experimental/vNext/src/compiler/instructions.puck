@@ -501,13 +501,27 @@ export struct Named {
   member: u8
 }
 
+fn count_families() -> u32 { return count(for i in 0..length(rows) where rows[i].members != 1) }
+
+// The rows of families, whose names have the letter of that behind a `$`.
+const family_count: u32 = count_families()
+const families: [u8; family_count] = [for k in 0..family_count {
+    var left = k
+    var at: u8 = 0
+    for i: u8 in 0..length(rows) {
+      if rows[i].members == 1 { continue }
+      if left == 0 { at = i }
+      left = if left == 0 then greatest(u32) else left - 1
+    }
+    at
+  }]
+
 /// Finds the instruction called [name], without the v of VEX or a lock in front.
 export fn find(name: [u8]) -> Named? {
   let all = letters(name)
-  for i: u8 in 0..length(rows) {
+  for i: u8 in 0..length(rows) { if rows[i].name == all { return Named(row = i, member = 0) } }
+  for i in families {
     let r = rows[i]
-    if r.name == all { return Named(row = i, member = 0) }
-    if r.members == 1 { continue }
     for k in 0..12 {
       if (r.name >> (8 * k)) & 0xFF != '$' { continue }
       if (r.name ^ all) & ((1u128 << (8 * k)) - 1) != 0 { break }
@@ -535,11 +549,20 @@ export positional fn member(r: Row, opcode: u8) -> u8? {
   return past / r.apart
 }
 
+// The map of each row, and the first and the last opcode that it can have, which tells most rows apart at one look.
+const spans: [u32] = [for i in 0..length(rows) {
+    let r = rows[i]
+    let more: u32 = if r.operands & 0xFF == 'o' then 7 else 0
+    let last = min(u32(r.opcode) + max(more, u32(r.apart) * (max(r.members, 1) - 1)), 255)
+    (u32(r.map) << 16) | (u32(r.opcode) << 8) | last
+  }]
+
 // The first row from [from] on that has the opcode [opcode] of [map].
 positional fn row_from(from: u32, map: u32, opcode: u32) -> u8 {
   for i in from..length(rows) bound length(rows) {
-    let r = rows[i]
-    if r.map == map and r.opcode <= opcode and r.member(wrap(opcode)) != none { return wrap(i) }
+    let span = spans[i]
+    if span >> 16 != map or opcode < (span >> 8) & 255 or opcode > span & 255 { continue }
+    if rows[i].member(wrap(opcode)) != none { return wrap(i) }
   }
   return no_row
 }

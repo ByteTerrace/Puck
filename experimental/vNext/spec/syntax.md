@@ -60,6 +60,8 @@ Each line of an `example` that is a truth value must hold. A
 With `=>` the compiler puts the right side in the place of the left one. It refuses
 such a line unless it proves it, or has at most 65536 inputs to try. The line
 `g(x = f(x = x)) == x via slow(x)` also says another way to what `f` gives.
+What the operators themselves can become, such as `x * a => x << log(a) when power(a)`, stands in
+the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no other module.
 
 ## What differs from what you know
 
@@ -103,7 +105,7 @@ fn low(n: u64) -> u32? {
 
 - A condition proves things: behind `if i < length(v)`, `v[i]` needs no `else`.
 - A type can say it: `n: u32 in 1..=8`, `-> u32 in 0..n`, `where at <= length(v)`.
-- `else` stands for the whole expression before it, also for a failed conversion.
+- `else` stands for the whole expression before it, also for a failed conversion or a division by zero.
 - A number changes its type by itself where it fits, else with `u32(x)`.
 
 ## Things that surprise

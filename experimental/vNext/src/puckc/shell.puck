@@ -176,6 +176,10 @@ export positional fn make_lasting_folders(path: [u8]) {
   }
 }
 
+/// Whether the command got no memory for something. Then what it makes can lack a part, so it writes no more files, and
+/// ends with that ([MemoryMap.say_full]).
+export positional fn lacks(m: &Shell) -> bool { return m.system.lacks != 0 }
+
 /// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
 export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
   return m.placed(path, bytes, runs, true)
@@ -183,9 +187,15 @@ export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bo
 
 /// The same for a file that says itself whether it is whole, with a digest that who reads it looks at. So nobody waits
 /// until it lies on the disk. If it cannot be written, it is made again another time.
-export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.placed(path, bytes, false, false) }
+export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.replace(path, bytes) }
+
+/// The same, and returns whether it is written.
+export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
+  return m.placed(path, bytes, false, false)
+}
 
 positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool) -> bool {
+  if m.lacks() { return false }
   make_folders(path)
   let name = stack([u8; 32])
   let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])
@@ -346,6 +356,15 @@ export fn run(work: ptr, start: ptr) -> u32 {
 
 const most_tasks: u32 = 1 << 20
 
+// The stack of a thread that [together] starts. Linux counts all of it as memory of the program from the start, so it is
+// no larger than what runs there can need: the linker finds less than 3 MiB for each of the tasks (`Linked.stack`
+// without what it allows for the system).
+const crew_stack: u64 = 6 << 20
+
+// The most threads of a crew. Each works in some 10 MB of its own, and with more of them a link of the compiler would
+// hold more while it makes the code of functions than it does anywhere.
+const most_threads: u32 = 4
+
 // The threads that do the work of [together]: which of [given] comes next, and how many are still at work.
 struct Crew { work: ptr given: ptr count: u32 next: u32 busy: u32 }
 
@@ -372,7 +391,7 @@ export positional fn together(m: &Shell, task: ptr, given: [u64]) {
   // This thread works too.
   for _ in 1..min(m.cores(), count) {
     let _ = atomic_add(u32, address(c.busy), 1)
-    if Os.thread(start = address(join_crew), given = address(c), stack = stack_bytes) { continue }
+    if Os.thread(start = address(join_crew), given = address(c), stack = crew_stack) { continue }
     let _ = atomic_add(u32, address(c.busy), greatest(u32))
     break
   }
@@ -400,4 +419,4 @@ export positional fn crew(m: &Shell) -> Crews.Crew {
 }
 
 // How many threads work at a time. The guard of arenas is for one.
-positional fn cores(m: &Shell) -> u32 { return if m.system.guard != null then 1 else Os.cores() }
+positional fn cores(m: &Shell) -> u32 { return if m.system.guard != null then 1 else min(Os.cores(), most_threads) }

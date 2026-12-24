@@ -4,7 +4,8 @@
 
 [Set up puckc](spec/author.md#set-up) here. Use `puckc ask Gamepads` for a
 module's exports or `puckc ask mul_wide` for a built-in. For a browsable index,
-`puckc reference` writes `out/index.md` and `out/types.md`.
+`puckc reference` writes `out/reference/index.md`, and `puckc link` does with `--reference <dir>`
+in the run that makes the program.
 
 The [compiler](src/puckc/README.md) builds the [standard modules](src/std/README.md)
 and the runtime. The [selector](src/selector/selector.puck) chooses a [stub](src/stub/README.md).

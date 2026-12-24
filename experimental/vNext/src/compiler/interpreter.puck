@@ -20,6 +20,7 @@
 ///
 /// Where the run needs an answer it stops with the question, and [answer] lets it go on.
 module Interpreter
+import Chance
 import Evaluator
 import Floats
 import Graphs
@@ -29,7 +30,6 @@ import Lists
 import Memory
 import Pir
 import Spans
-import Trials
 import Views
 
 // Where what an address can name begins. The program's own memory lies below all of these.
@@ -561,7 +561,7 @@ positional fn drawn(kind: Kinds.Kind, draw: u64) -> u128 {
 property(seed: u64) {
   for k in 0..length(tried_ops) {
     let op = tried_ops[k]
-    let draw = Trials.splitmix64(seed = seed, index = k)
+    let draw = Chance.splitmix64(seed = seed, index = k)
     // The first 13 are for whole numbers alone.
     let kind = tried_kinds[(draw >> 8) % (if k < 13 then 8 else 10)]
     let from = if op == .select then .bool
@@ -575,13 +575,13 @@ property(seed: u64) {
     )
     let type = Pir.single(kind = if op.is_comparison() then .bool else kind)
     let lanes = stack([
-      drawn(from, Trials.splitmix64(seed = draw, index = 0)),
-      drawn(kind, Trials.splitmix64(seed = draw, index = 1)),
-      drawn(kind, Trials.splitmix64(seed = draw, index = 2))
+      drawn(from, Chance.splitmix64(seed = draw, index = 0)),
+      drawn(kind, Chance.splitmix64(seed = draw, index = 1)),
+      drawn(kind, Chance.splitmix64(seed = draw, index = 2))
     ])
     let numbers = stack([
-      drawn(from, Trials.splitmix64(seed = draw, index = 3)),
-      drawn(from, Trials.splitmix64(seed = draw, index = 4))
+      drawn(from, Chance.splitmix64(seed = draw, index = 3)),
+      drawn(from, Chance.splitmix64(seed = draw, index = 4))
     ])
     let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
     let b = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[1..2]))
@@ -615,7 +615,7 @@ const broad_ops: [Pir.Op] = [
 property(seed: u64) {
   for k in 0..length(broad_ops) {
     let op = broad_ops[k]
-    let draw = Trials.splitmix64(seed = seed, index = k)
+    let draw = Chance.splitmix64(seed = seed, index = k)
     // The first six are for words, and the last two kinds are only compared or have their bits put together.
     let takes_all = op.within(.bits_and, .bits_xor) or op.is_comparison() or op == .prove
     let kind = if k < 6 then Kinds.Kind.u64 else broad_kinds[(draw >> 8) % (if takes_all then 7 else 5)]
@@ -627,13 +627,13 @@ property(seed: u64) {
     )
     let type = Pir.single(kind = if op.is_comparison() then .bool else if k == 2 or k == 3 then .u128 else kind)
     let lanes = stack([
-      wide_drawn(from, Trials.splitmix64(seed = draw, index = 0)),
-      wide_drawn(kind, Trials.splitmix64(seed = draw, index = 1)),
+      wide_drawn(from, Chance.splitmix64(seed = draw, index = 0)),
+      wide_drawn(kind, Chance.splitmix64(seed = draw, index = 1)),
       draw & 1
     ])
     let numbers = stack([
-      wide_drawn(from, Trials.splitmix64(seed = draw, index = 3)),
-      wide_drawn(from, Trials.splitmix64(seed = draw, index = 4))
+      wide_drawn(from, Chance.splitmix64(seed = draw, index = 3)),
+      wide_drawn(from, Chance.splitmix64(seed = draw, index = 4))
     ])
     let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
     let b = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[1..2]))
@@ -657,7 +657,7 @@ property(seed: u64) {
 // The bits of a number without a sign, half of the wide ones with a high word.
 positional fn wide_drawn(kind: Kinds.Kind, draw: u64) -> u128 {
   let low = drawn(kind, draw)
-  return if kind == .u128 and draw >> 63 == 1 then low | (u128(Trials.splitmix64(seed = draw, index = 0)) << 64)
+  return if kind == .u128 and draw >> 63 == 1 then low | (u128(Chance.splitmix64(seed = draw, index = 0)) << 64)
       else low
 }
 

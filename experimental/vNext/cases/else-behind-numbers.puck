@@ -1,0 +1,32 @@
+// An `else` is taken for a number that the type of a conversion does not hold, and for a divisor that is zero.
+module ElseBehindNumbers
+fn narrow(a: u64) -> u8 { return u8(a) else 9 }
+fn signed(x: i32) -> i8? { return i8(x) else none }
+fn unit(x: fixed64) -> unit64 { return unit64(x) else 1 }
+fn sum(a: u8, b: u8) -> u8 { return u8(a + b) else 7 }
+fn both(a: u8, b: u8) -> u8 { return u8(a * b) / u8(a - b) else 7 }
+fn divide(a: u32, b: u32) -> u32 { return a / b else 5 }
+fn least_by(b: i32) -> i32 { return least(i32) / b else 5 }
+fn rest(a: i32, b: i32) -> i32 { return a % b else 5 }
+fn wide(a: u256, b: u256) -> u256 { return a / b else 5 }
+fn real(a: fixed64, b: fixed64) -> fixed64 { return a / b else 5 }
+fn stops(a: u32, b: u32) -> u32 {
+  var left = 100 / b else { return 1 }
+  left /= a else { return 2 }
+  return left
+}
+property(a: u8, b: u8) {
+  sum(a = a, b = b) == (if a + b < 256 then wrap(a + b) else 7)
+  both(a = a, b = b) == (if a > b and a * b < 256 then a * b / max(a - b, 1) else 7)
+}
+example {
+  narrow(a = 300) == 9 and narrow(a = 255) == 255
+  signed(x = -129) == none and signed(x = -128) == -128 and signed(x = 128) == none
+  unit(x = 2) == 1 and unit(x = 0.5) == 0.5
+  divide(a = 6, b = 0) == 5 and divide(a = 6, b = 4) == 1
+  least_by(b = 0) == 5 and least_by(b = -1) == 5 and least_by(b = 2) == -(1 << 30)
+  rest(a = 6, b = 0) == 5 and rest(a = 6, b = 4) == 2
+  wide(a = 6, b = 0) == 5 and wide(a = 6, b = 3) == 2
+  real(a = 6, b = 0) == 5 and real(a = 6, b = 4) == 1.5
+  stops(a = 6, b = 0) == 1 and stops(a = 0, b = 6) == 2 and stops(a = 4, b = 5) == 5
+}

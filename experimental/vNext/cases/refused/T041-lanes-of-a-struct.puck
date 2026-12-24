@@ -22,3 +22,11 @@ export fn right(low: fixed64x4) -> fixed64 {
   let box = Box(low = low)
   return box.high.x
 }
+
+module Arrays
+struct Rows { at: [u32xN; 3] count: u32 = 4 } where N in 1..=4
+fn count(n: u32) -> u32 {
+  let one = stack(Rows(count = 5))  // says T041 placeholder "The members of `Rows` do not say how many lanes it has"
+  let two = stack(Rows(n))  // says T041 placeholder "The members of `Rows` do not say how many lanes it has"
+  return one.count + two.count
+}

@@ -263,6 +263,8 @@ export positional fn write(c: &Checking.Checking) -> [u8] {
     while nth < nowhere bound nowhere {
       let at = c.tree.own_token_of(id = node, kind = .Name, nth = nth) else { break }
       begin_at(&c, begins, at)
+      // Behind the name of one in the head of `rules` can stand `const`.
+      if kind == .Parameter { break }
       wrap(nth += 1)
     }
   }

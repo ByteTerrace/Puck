@@ -16,8 +16,8 @@ import Supplies
 
 /// Puts what comes of each line with `=>` in the function [row] of [m] behind [lines], in their order. [m] has the code
 /// of all that is called as it was written, before [Swaps]: a line must not be proved with itself. [rows] is that of
-/// [Merged.by_symbol], [terms] are the rules of [Rules.table], and [limits] says what is known of the parameters. [c],
-/// [to] and [room] are to work in. [lines] and [numbers], which has the inputs, lie in [keeps].
+/// [Merged.by_symbol], [terms] are the rules of [OperatorRules.table], and [limits] says what is known of the
+/// parameters. [c], [to] and [room] are to work in. [lines] and [numbers], which has the inputs, lie in [keeps].
 ///
 /// An input counts only where the code itself fails for it. Whoever gets one runs that.
 ///

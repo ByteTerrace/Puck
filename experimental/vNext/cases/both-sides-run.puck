@@ -1,0 +1,124 @@
+/// Both sides of `==` and `!=` run once and in written order, also where one of them may give `none`. Only the
+/// comparison of the two values hangs on whether there is one.
+module BothSides
+
+struct Box { n: u32 = 0 }
+enum Sort { tool food(u32) }
+struct Pair { a: u32 b: u32 }
+const list: [u32] = [1, 2, 3]
+const nines: [u32] = [9, 8]
+
+// Counts a call, and says how many there were by then.
+fn called(b: &Box) -> u32 {
+  b.n = wrap(b.n + 1)
+  return b.n
+}
+
+// The same as an optional value, which is `none` for the call [without].
+fn number(b: &Box, without: u32) -> u32? {
+  let n = called(b = &b)
+  return if n == without then none else n
+}
+fn sort(b: &Box, without: u32) -> Sort? {
+  let n = called(b = &b)
+  return if n == without then none else .food(n)
+}
+fn pair(b: &Box, without: u32) -> Pair? {
+  let n = called(b = &b)
+  return if n == without then none else Pair(a = n, b = 7)
+}
+fn text(b: &Box, without: u32) -> [u8]? {
+  let n = called(b = &b)
+  if n == without { return none }
+  return "abc"[0..n & 3]
+}
+fn whole_text(b: &Box) -> [u8] { return "abc"[0..called(b = &b) & 3] }
+
+// A call beside `none` runs, on either side.
+example {
+  let b = stack(Box)
+  let is_same = number(b = &b, without = 1) == called(b = &b)
+  not is_same and b.n == 2
+}
+example {
+  let b = stack(Box)
+  let is_same = called(b = &b) == number(b = &b, without = 2)
+  not is_same and b.n == 2
+}
+example {
+  let b = stack(Box)
+  let is_same = sort(b = &b, without = 1) == .food(called(b = &b))
+  not is_same and b.n == 2
+}
+example {
+  let b = stack(Box)
+  let is_same = .food(called(b = &b)) == sort(b = &b, without = 2)
+  not is_same and b.n == 2
+}
+example {
+  let b = stack(Box)
+  let is_same = pair(b = &b, without = 1) == Pair(a = called(b = &b), b = 7)
+  not is_same and b.n == 2
+}
+example {
+  let b = stack(Box)
+  let is_same = Pair(a = called(b = &b), b = 7) == pair(b = &b, without = 2)
+  not is_same and b.n == 2
+}
+example {
+  let b = stack(Box)
+  let is_same = text(b = &b, without = 1) == whole_text(b = &b)
+  not is_same and b.n == 2
+}
+example {
+  let b = stack(Box)
+  let is_same = whole_text(b = &b) == text(b = &b, without = 2)
+  not is_same and b.n == 2
+}
+example {
+  let b = stack(Box)
+  let is_same = first(for x in list where x > 5 { x }) == called(b = &b)
+  not is_same and b.n == 1
+}
+example {
+  let b = stack(Box)
+  let is_same = called(b = &b) == max(for x in list where x > 5 { x })
+  not is_same and b.n == 1
+}
+example {
+  let b = stack(Box)
+  let is_other = called(b = &b) != number(b = &b, without = 2)
+  is_other and b.n == 2
+}
+
+// What stands on the left is read before the call on the right writes it.
+example {
+  let b = stack(Box)
+  let is_same = b.n == number(b = &b, without = 0)
+  not is_same and b.n == 1
+}
+example {
+  let b = stack(Box)
+  let is_same = .food(b.n) == sort(b = &b, without = 0)
+  not is_same and b.n == 1
+}
+example {
+  let b = stack(Box)
+  let is_same = Pair(a = b.n, b = 7) == pair(b = &b, without = 0)
+  not is_same and b.n == 1
+}
+
+// What is known of `b.n` holds where the left side reads it.
+fn grown(b: &Box) -> u32? {
+  b.n = 9
+  return b.n
+}
+fn is_first_grown(v: [u32], b: &Box) -> bool {
+  if length(v) == 0 { return false }
+  b.n = 0
+  return v[b.n] == grown(b = &b)
+}
+example {
+  let b = stack(Box)
+  is_first_grown(v = nines, b = &b) and b.n == 9
+}

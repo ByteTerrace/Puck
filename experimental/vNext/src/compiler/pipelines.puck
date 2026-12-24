@@ -79,8 +79,11 @@ export struct State {
   limits: [Limit; 32]
 }
 
+/// The first name that is given out. Those before it are of the registers.
+export const first_name: i64 = 17
+
 /// The processor and the names that were given out.
-export struct Machine { core: Cores.Core = Cores.low names: i64 = 17 }
+export struct Machine { core: Cores.Core = Cores.low names: i64 = first_name }
 
 /// Sets [s] to where code begins that finds nothing in the processor.
 export positional fn begin(s: &State, slot: u32, fooled: bool) {

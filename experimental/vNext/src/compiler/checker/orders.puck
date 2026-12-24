@@ -111,8 +111,8 @@ positional fn passes(c: &Checking.Checking, a: u32, b: u32) -> bool {
   return (acts(&c, a) and not is_still(&c, b)) or (acts(&c, b) and not is_still(&c, a))
 }
 
-// Whether something in [node] calls a function. A block that is handed over runs where the call does.
-positional fn acts(c: &Checking.Checking, node: u32) -> bool {
+/// Whether something in [node] calls a function. A block that is handed over runs where the call does.
+export positional fn acts(c: &Checking.Checking, node: u32) -> bool {
   let end = c.tree.node(node).next
   var at = node
   while at < end bound nowhere {

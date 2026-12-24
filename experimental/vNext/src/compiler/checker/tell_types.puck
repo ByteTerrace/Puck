@@ -22,7 +22,7 @@ export positional fn start(c: &Checking.Checking, node: u32) -> bool {
 /// Tells `R013` where the checker stops in the function [node] for a reason that nothing has told. One such message is
 /// enough: who calls the function stops for the same reason.
 export positional fn beyond(c: &Checking.Checking, node: u32) {
-  if c.why == .none or c.why == .fault or c.why == .earlier_state or c.tries { return }
+  if c.why == .none or c.why == .fault or c.why == .earlier_state or c.why == .no_room or c.tries { return }
   if any(for one in c.told.book.mistakes.used() { one.code != .X005 }) { return }
   let where = if c.where == 0 then node else c.where
   let at = c.tree.span(where)
@@ -40,6 +40,9 @@ export positional fn beyond(c: &Checking.Checking, node: u32) {
     0,
     if c.why == .worked_out_constants
         then "\nhelp: Give it a name first, as in `const size: u32 = ...`, and use that name here."
+        else if c.why == .deep_types
+        then "\nhelp: Up to 64 can stand in each other, a number among them. Leave some of them out."
+        else if c.why == .deep_ways then "\nhelp: Split it into two."
         else "\nhelp: Split it with `let`, and give its parts types of their own.",
   )
   let kind = c.kind(where)
@@ -54,6 +57,32 @@ export positional fn beyond(c: &Checking.Checking, node: u32) {
       or kind == .Group
       or kind == .List
   if is_value { b.more(at.start, at.end, "\nplaceholder: 0") }
+}
+
+/// Adds to the message that was told last that two lines of a statement in [node] are one expression, if that is where
+/// it was told and the second one looks as if it began a value of its own ([Words.looks_new]).
+export positional fn joined_lines(c: &Checking.Checking, node: u32) {
+  let b = &c.told.book
+  let last = b.mistakes.get(b.mistakes.count - 1) else { return }
+  for at in node..max(node, c.tree.node(node).next) {
+    let kind = c.kind(at)
+    if kind != .Binary and kind != .Select { continue }
+    let own = c.tree.own_token(at) else { continue }
+    let token = if kind == .Select then sat(c.tree.node(at).end - 2) else own
+    if not c.tree.tokens.begins_line(token) { continue }
+    var whole = at
+    while whole > node and c.kind(c.tree.parent(whole)) != .Block bound Checking.most_nested {
+      whole = c.tree.parent(whole)
+    }
+    let span = c.tree.span(whole)
+    let is_there = last.start < span.end and span.start < last.end
+    if is_there and c.tree.tokens.looks_new(token, c.tree.tokens.column(c.tree.node(whole).first)) {
+      // It may have been told again since, which adds nothing.
+      b.told = true
+      b.more(last.start, last.end, Said.joined_lines)
+      return
+    }
+  }
 }
 
 /// The same for the first stop of a declaration or a test, where the module has no message at all.
@@ -124,6 +153,29 @@ export positional fn name(c: &Checking.Checking, type: u32) -> [u8] {
   let to = stack(Lists.List(u8))
   write(&c, &to, type) else { return "value" }
   return to.used()
+}
+
+// The type of vectors [type] as the source before [node] writes it, which can be `u32xN` or `Tx3` where the lanes or the
+// type are open.
+positional fn written(c: &Checking.Checking, node: u32, type: u32) -> [u8] {
+  if c.chosen != Pir.nowhere or c.span.name != 0 {
+    var around = c.tree.parent(node)
+    while around != Pir.nowhere and c.kind(around) != .Struct and c.kind(around) != .Function bound Pir.nowhere {
+      around = c.tree.parent(around)
+    }
+    let is = c.row(type).is
+    let from = c.tree.node(around).first
+    let end = c.tree.node(node).first
+    for k in 0..sat(end - from) {
+      let text = c.tree.tokens.text(sat(end - 1 - k))
+      let cut = first(for at in 1..length(text) where text[at] == 'x' { at }) else { continue }
+      let of = c.called(c.name(text[0..cut]))
+      let says_lanes = text[cut + 1..] == c.kept.decimal(is.lanes)
+          or (is.lanes == c.span.lanes and text[cut + 1..] == c.names.text(c.span.name))
+      if says_lanes and of.means == .kind and Kinds.nth(of.at) == is.kind { return text }
+    }
+  }
+  return name(&c, type)
 }
 
 positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
@@ -203,7 +255,7 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
   } else if want.form == .plain and want.lanes > 1 and found.gives == .whole {
     let say = "This place needs `{a}`, and one number is not repeated by itself\nsuggestion: {a}({})"
-    b.tell(.T001, at.start, at.end, say, need, "")
+    b.tell(.T001, at.start, at.end, say, written(&c, node, to), "")
     return Checking.Found()
   } else {
     let is_free = c.is_raw and b.c == ""
@@ -220,7 +272,8 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     }
   }
   if want.form == .plain and want.lanes > 1 {
-    b.more(at.start, at.end, "\nplaceholder: {a}(0)")
+    b.c = written(&c, node, to)
+    b.more(at.start, at.end, "\nplaceholder: {c}(0)")
   } else if want.kind == .bool {
     b.more(at.start, at.end, "\nplaceholder: false")
   } else if want.form == .choice {
@@ -2319,6 +2372,11 @@ export positional fn too_large(c: &Checking.Checking, node: u32, kind: Kinds.Kin
   if not start(&c, node) { return }
   let at = c.tree.span(node)
   let b = &c.told.book
+  if kind.is_integer() and c.kind(node) == .Binary and c.own(node) == "<<" {
+    let say = "`{}` is outside the range of `{a}`\nnote: A shift between constants is exact, and one by a variable count keeps the low bits.\nhelp: Write `wrap({})` to keep the low bits, or use a wider type.\nplaceholder: wrap({})"
+    b.tell(.T002, at.start, at.end, say, kind.name(), "")
+    return
+  }
   b.tell(
     .T002,
     at.start,

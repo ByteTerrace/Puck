@@ -3,13 +3,13 @@
 /// needs them.
 module Words
 import Arenas
+import Chance
 import Lists
 import Memory
 import Near
 import Said
 import StateMachines
 import Texts
-import Trials
 import Utf8
 import Views
 
@@ -163,6 +163,24 @@ export fn trivia(of: &Tokens, index: u32) -> [u8] {
 /// Returns whether the token [index] begins a line.
 export fn begins_line(of: &Tokens, index: u32) -> bool {
   return any(for byte in of.trivia(index) where byte == '\n')
+}
+
+/// Returns how many bytes stand before the token [index] on its line.
+export positional fn column(of: &Tokens, index: u32) -> u32 {
+  let start = of.token(index = index).start
+  var line = start
+  while line > 0 and (of.source[line - 1] else 0) != '\n' bound Views.most { line = line - 1 }
+  return wrap(start - line)
+}
+
+/// Returns whether the token [index] goes on with the line before and looks as if it began a value of its own: a `-`, a
+/// `&` or a `.` right in front of what follows, no further in than the byte [column] where the statement begins.
+export positional fn looks_new(of: &Tokens, index: u32, column: u32) -> bool {
+  let kind = of.kinds[index] else .End
+  return (kind == .Minus or kind == .Ampersand or kind == .Dot)
+      and of.begins_line(index = index)
+      and of.trivia(index + 1 else 0) == ""
+      and of.column(index) <= column
 }
 
 /// Returns the bytes of the token [index] as the source has them.
@@ -737,8 +755,10 @@ const turn_shifts: [u8; turn_states] = [for s in 0..turn_states {
     let shift = StateMachines.plain_shift(state = s, width = .narrow) else StateMachines.reject
     shift
   }]
+const turns_known: StateMachines.Known = StateMachines.known_of(table = turn_moves, symbols = most_symbols)
 const turn_words: [u32; most_symbols] = [for b in 0..most_symbols {
-    let word = StateMachines.pack_symbol(
+    let word = StateMachines.pack_known(
+      of = turns_known,
       table = turn_moves,
       symbols = most_symbols,
       shifts = turn_shifts,
@@ -844,7 +864,7 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=600) {
   let text = stack([u8; 604])
   var at: u32 in 0..=604 = 0
   while at < size bound 600 {
-    let draw = Trials.splitmix64(seed = seed, index = at)
+    let draw = Chance.splitmix64(seed = seed, index = at)
     if (draw >> 8) % 100 < ascii {
       for _ in 0..1 + (draw >> 16) % 100 {
         if at >= size { break }

@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Codes, Columns, Comments, Costs, Coverage, Cpu, Crews, Derivation, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, KeptModules, Linking, Measured, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Why, Workloads, Workspace
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Comments, Costs, Coverage, Cpu, Crews, Derivation, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, KeptModules, Linking, Measured, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Why, Workloads, Workspace
 import Asking
 import Building
 import Changing
@@ -13,11 +13,11 @@ import Linking
 import MemoryMap
 import Moving
 import Outcomes
+import PageBuilds
 import Planting
 import Prices
 import Proving
 import Ranked
-import Referring
 import Renaming
 import Running
 import Seeding
@@ -74,7 +74,7 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "hashes" { return Twice.hashes(&m, rest) }
   if word == "proofs" { return Proving.proofs(&m, rest) }
   if word == "edits" { return Editing.edits(&m, rest) }
-  if word == "reference" { return Referring.reference(&m, rest) }
+  if word == "reference" { return PageBuilds.reference(&m, rest) }
   if word == "change" { return Changing.change(&m, rest) }
   if word == "move" { return Moving.move(&m, rest) }
   if word == "plant" { return Planting.plant(&m, rest) }

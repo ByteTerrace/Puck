@@ -16,7 +16,7 @@ import Spans
 import Supplies
 
 const nowhere: u32 = Pir.nowhere
-const deepest: u32 = 64
+const deepest: u32 = Pir.most_nested
 const most_shapes: u64 = 1 << 24
 const word: Pir.Type = Pir.Type(kind = .u64, lanes = 1)
 const wide: Pir.Type = Pir.Type(kind = .u128, lanes = 1)

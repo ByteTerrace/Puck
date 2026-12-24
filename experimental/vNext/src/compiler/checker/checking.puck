@@ -170,6 +170,8 @@ export struct Want {
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
   /// Whether [mode] is that of a `wrap` around lanes, which goes no further than through sums, bits and choices.
   is_low: bool = false
+  /// The type for which a `wrap` around takes the low bits of it, or none. That changes nothing in what has a type.
+  low: Kinds.Kind = .none
   /// Whether it stands in a `wrap` that no place says a type of. What names such as `max` take keeps its own type
   /// there.
   is_alone: bool = false
@@ -202,6 +204,8 @@ export struct Local {
   is_named: bool = false  /// Whether the source gives it its name.
   own: u32 = 0           /// The name by which [Learned.Learned.strides] and [Learned.Spot.root] have it.
   root: u32 = 0          /// The same of the variable that it is a number of, if the source gives it a name.
+  /// The variable that this stands for since an assignment to it was refused, up to the next one, or [nowhere].
+  refused: u32 = nowhere
 }
 
 /// What a local stood for where a way or a turn of a loop began or ended.
@@ -251,7 +255,32 @@ export struct Said {
 /// What another module shows, as bytes that [Interfaces] describes, with the one reading of them if there is one that
 /// stays. Without bytes only the name is known. An import of it is right, and what the module takes from it is passed
 /// over without a message.
-export struct Shown { module: [u8] interface: [u8] = "" face: [Interfaces.Interface] = [] }
+export struct Shown {
+  module: [u8]
+  interface: [u8] = ""
+  face: [Interfaces.Interface] = []
+  /// Its place in [Checking.faces], or a number past the last.
+  at: u32 = nowhere
+}
+
+/// A type of an interface in [Checking.types], or why it has no place there yet.
+export struct Known { type: u32 = 0 why: Reasons.Reason = .none }
+
+/// What is still asked of a type of an interface once it has its number: of a constant its digits, as [Interfaces.Type]
+/// has them.
+export struct Spelled { form: Interfaces.Form marks: u32 home: [u8] name: [u8] }
+
+/// What [Imports] makes of an interface before it gives the names there a meaning. That is the same for each module
+/// that sees it, as types have their numbers in the one table of the process. So the first of a session leaves it for
+/// the others.
+export struct Entered {
+  is_there: bool
+  face: Interfaces.Interface  /// Without its types,
+  named: [Spelled]  /// of which this is left,
+  types: [Known]    /// and their numbers here.
+  homes: [[u8]]   /// The modules that declare these, in the order in which they come.
+  is_tied: bool   /// Whether one of them says something of its members ([Checking.is_tied]).
+}
 
 /// Whether the module [name] shows what it has.
 export positional fn is_shown(c: &Checking, name: [u8]) -> bool {
@@ -360,6 +389,9 @@ export struct Keep { scoped: u32 = nowhere name: u32 = 0 }
 
 /// The numbers that a value of [type] is, in [Checking.numbers].
 export struct Shape { type: u32 = 0 leaves: Spans.Span = Spans.Span() }
+
+/// How many shapes lie where one look finds them ([Checking.near]).
+export const near_shapes: u32 = 64
 
 /// A constant `for` loop counter while evaluating a constant list.
 export struct LoopCount { name: u32 = 0 value: u32 = 0 }
@@ -727,7 +759,9 @@ export enum Goes: u8 {
   gets = 20
   /// The function gives it as the number [Flow.to] of its result, here, by the name [Flow.by] if that is not 0.
   answer = 21
-  either = 22  /// One of two ways begins. If [Flow.by] is not 0 it is the first one if a parameter is so: [Told.when].
+  /// One of two ways begins. It is the first one if [Flow.from] is so, by [Spent.when] of the value that is asked. If
+  /// that is a parameter, [Flow.by] is its [Told.when].
+  either = 22
   way = 23     /// Such a way ends, and goes on as [Flow.by] says: 0, or as in [Exit].
   met = 24     /// Behind both of them.
   turns = 25   /// The turns of a loop begin,
@@ -820,7 +854,7 @@ export struct Told {
   into: Spot = Spot()
   /// For [Does.ends] and [Does.drops], 1 more than the [Spot.key] of the number that says since when, or 0. For what
   /// stands at [into], 0, or 2 more than twice the key of the truth value that has to be so, and 1 more if it has to
-  /// hold.
+  /// hold. What ends has that in the [Spot.at] of [into].
   when: u32 = 0
   /// Whether that is so while the function runs what it was given, and not in the end.
   during: bool = false
@@ -935,13 +969,19 @@ export struct Checking {
   kept: Supplies.Supply
   /// Room for one interface at a time, if it is read now, and its type numbers here. Only [Checker.check] opens it.
   scratch: Arenas.Arena
+  /// Whether [scratch] and the arena of [draft] stay open behind [Checker.check], for whoever hands them on to the next
+  /// module. They can be open before it.
+  hands_on: bool
   witness: bool                  /// Whether to report the claims on which the steps of a function rely.
   evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
   original: &[u32]               /// Which change first narrowed a number on the current path, for Witnesses.
   tree: Grammar.Tree
   types: &[Types.Table]
   names: Names.Names
+  token_names: &[u32]            // By token its number there, and 1, once somebody asked ([name_at]).
   shown: [Shown]                 /// What this module may see of others.
+  faces: &[Entered]              /// What is known of that already, or nothing where each module finds it out by itself.
+  faces_room: Supplies.Supply    /// Where that lies.
   notes: &[Note]                 /// One for each token, or none at all where nobody asks what names stand for.
   /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
   reaches_os: bool
@@ -991,6 +1031,7 @@ export struct Checking {
   fields: Lists.List(Types.Part)  /// The members of the types that are being made for scripts.
   sets: Lists.List(Set)          /// Which function starts or stops which script.
   shapes: Lists.List(Shape)
+  near: [Shape; near_shapes]     /// The last of [shapes] that was asked for, by the low bits of its type.
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
@@ -1119,6 +1160,7 @@ export struct Checking {
   inside: u32                    /// The first value of the block around this place, or 0 for the function itself.
   left: u32                      /// The local that says how a block of statements was left, if [leaves] says so.
   dead: bool                     /// Whether nothing gets here.
+  deepness: u32                  /// How many ways of the code lie in each other here.
   cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
   is_alone: bool                 /// Whether that `wrap` stands where no place says its type.
   keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
@@ -1444,6 +1486,16 @@ export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
   put(&c, Meaning(name = name, means = means, at = at))
 }
 
+/// The number of the token [at] of [node] as a name. The same token is asked for in each walk that goes over it.
+export positional fn name_at(c: &Checking, node: u32, at: u32) -> u32 {
+  let token: u32 = wrap(c.tree.node(node).first + at)
+  let had = c.token_names[token] else 0
+  if had != 0 { return had - 1 }
+  let number = c.name(c.tree.tokens.text(token))
+  if c.goes_on() { c.token_names[token] = number + 1 else { return number } }
+  return number
+}
+
 /// Whether something in [node] is named [name].
 export positional fn reads(c: &Checking, node: u32, name: u32) -> bool {
   let text = c.names.text(name)
@@ -1507,7 +1559,7 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
 }
 
 positional fn looked_up(c: &Checking, node: u32) -> Meaning {
-  let own = c.meaning(c.name(c.word(node, 0)))
+  let own = c.meaning(c.name_at(node, 0))
   let whole = c.tree.node(node)
   if whole.end == whole.first + 1 { return own }
   // `Queue(Card)` has its types behind the name.
@@ -1608,7 +1660,7 @@ positional fn spoken(c: &Checking, node: u32) -> Meaning {
     return if to == .none then Meaning() else Meaning(means = .kind, at = Kinds.number(to))
   }
   if kind != .Name and kind != .NamedType { return Meaning() }
-  var what = c.called(c.name(c.word(own, 0)))
+  var what = c.called(c.name_at(own, 0))
   // Over a loop only the language has a name, whatever the module calls so.
   while c.is_query(node) and what.means != .nothing and what.means != .built_in bound nowhere {
     what = c.meanings.get(what.was) else Meaning()
@@ -1695,6 +1747,7 @@ export positional fn entered(c: &Checking, it: Types.Type) -> u32 {
   let types = &c.types[0] else { return 0 }
   let number = types.enter(it)
   if number == 0 { c.no_room() }
+  if types.row(number).deep > Types.most_deep { c.stop(.deep_types, 0) }
   return number
 }
 

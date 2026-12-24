@@ -51,6 +51,8 @@ export struct Loop {
   first: Checking.Found = Checking.Found()  /// where it begins,
   end: Checking.Found = Checking.Found()    /// where it ends,
   extra: i256 in 0..=1 = 0              /// and 1 if it reaches that.
+  to: u32 = nowhere            /// The value where it would end if its limit sufficed,
+  last: u32 = nowhere          /// and where it ends.
   is_indexed: bool = false     /// Whether both of those are numbers.
   narrows: bool = false        /// Whether a turn says something of the end: it is the same in each.
   walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,

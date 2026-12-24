@@ -1,0 +1,592 @@
+/// What a line of `rules` has to be, and what the compiler reads of a block of them. A rule says what an expression can
+/// become, as `x * a => x << log(a) when power(a)` does, for every type that fits. An `identity` ([Equations]) says
+/// that of what one function gives, so its line is code: the checker writes it, and the interpreter tries it. A rule
+/// speaks of the operators, and no numbers of one type can show that it holds. So nothing is written for it, and it is
+/// read here, once for the left side, then for what stands behind `when`, and then for the right side:
+///
+/// - Each name stands in the head of the block. One with `: const` is a constant, and what is made of constants alone
+///   is worked out exactly ([Rules.replace]). The left side has every name that the rest uses.
+/// - What the left side joins has one type there, since code is like that. What the right side joins must have one by
+///   that, or by what `when` asks: `bits(x) == bits(y) and unsigned(x) and unsigned(y)`.
+/// - Each word stands where it has an answer: `once` behind `when`, `log(a)` with a constant.
+///
+/// Whether a rule is right is not asked here. [RuleTrials] tries those of the library.
+///
+/// The block is a constant with a line of text for each rule, in which each name is the one letter that [Rules.read]
+/// knows it by. It is text and no list of terms, since a compiler that is made by an older one can number its
+/// operations another way. The words mean the same to both.
+module RuleLines
+import Checking
+import Kinds
+import Lists
+import Pir
+import Rules
+import Tables
+import TellDeclared
+import Texts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// The module that can declare rules. Those of any other one would need a proof before the compiler uses them.
+const home: [u8] = "OperatorRules"
+
+// A name of the head, the letter that stands for it, and whether the left side of the line has it. [type] is one of
+// [Line.types] then, unless it is a constant.
+struct Named { text: [u8] letter: u8 is_constant: bool is_there: bool = false type: u32 = 0 }
+
+// What is known of the type of a value. The row at 0 is none.
+struct Type {
+  same: u32                    // Its own row, or another one that is the same type.
+  kind: Kinds.Kind = .none     // Which it is, or none for any that fits.
+  is_open: bool = false        // Whether the right side can still say which it is.
+  word: u32 = 0                // The type whose bits it has as a word without a sign.
+  bits: u32 = 0                // How many bits `when` says that it has.
+  is_unsigned: bool = false    // Whether `when` says that it has no sign,
+  is_signed: bool = false      // or that it has one.
+  is_number: bool = false      // Whether something was done with it that no truth value can.
+}
+
+// Two types that have as many bits, as `when` says.
+struct Pair { one: u32 other: u32 }
+
+enum Side { left asks right }
+
+struct Line {
+  names: &[Named]
+  types: Lists.List(Type)
+  pairs: Lists.List(Pair)
+  side: Side = .left
+  // Whether a word such as `high(x)` asks about what is read.
+  is_asked: bool = false
+  terms: u32 = 0
+}
+
+enum Sort { truth number value }
+
+// What an expression gives: a truth value, a number that is made of constants alone and has no type, or a value of the
+// type [type]. A truth value can be made of constants alone too.
+struct Given { sort: Sort type: u32 = 0 is_known: bool = false }
+
+/// Makes the table of the constant [it], which is a block of `rules`. Returns 1 more than its number, or 0.
+export positional fn table(c: &Checking.Checking, it: Checking.Constant) -> u32 {
+  if c.own_name() != home {
+    TellDeclared.rule(&c, it.node, .elsewhere, home, "")
+    return 0
+  }
+  let names = named(&c, c.child(it.node, .Parameters))
+  if not c.goes_on() { return 0 }
+  let block = c.child(it.node, .Block)
+  let text = stack(Lists.List(u8))
+  var failed = nowhere
+  var at = c.first(block)
+  while at != nowhere bound nowhere {
+    check(&c, names, at)
+    if c.telling and c.why == .fault {
+      // The others are told too.
+      if failed == nowhere { failed = c.where }
+      c.why = .none
+    } else if not c.goes_on() {
+      return 0
+    }
+    write(&c, names, at, &text)
+    at = c.after(block, at)
+  }
+  if failed != nowhere { c.stop(.fault, failed) return 0 }
+  if text.count == 0 {
+    TellDeclared.rule(&c, it.node, .none_there, "", "")
+    return 0
+  }
+  let values: &[u128] = c.kept.zeros(text.count)
+  for k in 0..min(length(values), text.count) { values[k] = text.used()[k] else 0 }
+  return Tables.add(&c, it.name, c.plain(.u8), text.count, values, "")
+}
+
+// ---- The names
+
+// The names of the head [node]. A letter that [Rules] takes for the same stands for itself, and the first ones that are
+// left stand for the other names.
+positional fn named(c: &Checking.Checking, node: u32) -> &[Named] {
+  let all: &[Named] = c.kept.zeros(c.count(node))
+  var at = c.first(node)
+  for k in 0..length(all) {
+    let text = c.word(at, 0)
+    if any(for one in all[0..k] { one.text == text }) { TellDeclared.rule(&c, at, .twice, text, "") }
+    all[k] = Named(text = text, letter = 0, is_constant = c.has(at, "const"))
+    let first = text[0] else 0
+    if length(text) == 1 and is_letter(first, all[k].is_constant) { all[k].letter = first }
+    at = c.after(node, at)
+  }
+  at = c.first(node)
+  for k in 0..length(all) {
+    if all[k].letter == 0 {
+      all[k].letter = first(for letter in 'a'..='z' where is_letter(letter, all[k].is_constant)
+          and not any(for one in all { one.letter == letter }) { letter })
+          else 0
+      if all[k].letter == 0 { TellDeclared.rule(&c, at, .too_many, all[k].text, "") }
+    }
+    at = c.after(node, at)
+  }
+  return all
+}
+
+positional fn is_letter(c: u8, is_constant: bool) -> bool {
+  return if is_constant then c >= 'a' and c < 'a' + Rules.constants else c >= 'a' + Rules.constants and c <= 'z'
+}
+
+positional fn place_of(names: [Named], text: [u8]) -> u32? {
+  return first_position(for one in names where one.text == text)
+}
+
+// Puts the line [node] behind [to], with the letters of the names and one space wherever the source has any.
+positional fn write(c: &Checking.Checking, names: [Named], node: u32, to: &Lists.List(u8)) {
+  let tokens = &c.tree.tokens
+  let whole = c.tree.node(node)
+  for k in whole.first..max(whole.first, whole.end) {
+    let one = tokens.token(k)
+    let text = tokens.text(k)
+    // The two words that [Rules.read] parts a line by.
+    let parts = text == "=>" or text == "when"
+    if k > whole.first {
+      let before = tokens.token(k - 1)
+      if parts or before.end < one.start or tokens.text(k - 1) == "=>" { c.kept.push(&to, ' ') }
+    }
+    let is_called = tokens.token(wrap(k + 1)).kind == .OpenParen
+    let nth: u32? = if is_called then none else place_of(names, text)
+    if let at = nth {
+      c.kept.push(&to, (names[at] else Named(text = "", letter = 0, is_constant = false)).letter)
+    } else {
+      c.kept.push_all(&to, text)
+    }
+  }
+  c.kept.push(&to, '\n')
+}
+
+// ---- A line
+
+positional fn check(c: &Checking.Checking, names: &[Named], node: u32) {
+  let sides = c.part(node, 0)
+  if c.kind(node) != .Identity or c.kind(sides) != .Binary or c.own(sides) != "=>" {
+    TellDeclared.rule(&c, node, .no_sides, "", "")
+    return
+  }
+  let asks = c.after(node, sides)
+  if asks != nowhere and (c.tree.tokens.text(c.tree.node(sides).end) != "when" or c.after(node, asks) != nowhere) {
+    TellDeclared.rule(&c, node, .no_way, "", "")
+    return
+  }
+  for k in 0..length(names) {
+    names[k].is_there = false
+    names[k].type = 0
+  }
+  let l = stack(Line)
+  l.names = names
+  c.kept.push(&l.types, Type(same = 0))
+  let first = c.part(sides, 0)
+  let left = side(&c, &l, first, .left) else { return }
+  let is = c.kind(ungrouped(&c, first))
+  if is == .Name or is == .Number {
+    TellDeclared.rule(&c, first, .no_operation, "", "")
+    return
+  }
+  if asks != nowhere {
+    let holds = side(&c, &l, asks, .asks) else { return }
+    if holds.sort != .truth {
+      TellDeclared.rule(&c, asks, .no_truth, "when", "")
+      return
+    }
+    note(&c, &l, asks)
+  }
+  let right = side(&c, &l, c.part(sides, 1), .right) else { return }
+  if joined(&l, left, right) == none { TellDeclared.rule(&c, sides, .other_type, "", "") }
+}
+
+positional fn side(c: &Checking.Checking, l: &Line, node: u32, side: Side) -> Given? {
+  l.side = side
+  l.terms = 0
+  let found = given(&c, &l, node) else { return none }
+  if l.terms > Rules.most {
+    TellDeclared.rule(&c, node, .too_long, "", "")
+    return none
+  }
+  return found
+}
+
+positional fn ungrouped(c: &Checking.Checking, node: u32) -> u32 {
+  var at = node
+  while c.kind(at) == .Group and c.count(at) == 1 bound nowhere { at = c.part(at, 0) }
+  return at
+}
+
+// ---- The types
+
+positional fn root(l: &Line, type: u32) -> u32 {
+  var at = type
+  while true bound nowhere {
+    let next = (l.types.get(at) else Type(same = at)).same
+    if next == at { break }
+    at = next
+  }
+  return at
+}
+
+positional fn type(l: &Line, at: u32) -> Type { return l.types.get(root(&l, at)) else Type(same = 0) }
+
+positional fn new(c: &Checking.Checking, l: &Line, kind: Kinds.Kind, word: u32) -> Given {
+  let at = l.types.count
+  let is_open = l.side == .right and kind == .none and word == 0
+  c.kept.push(&l.types, Type(same = at, kind = kind, is_open = is_open, word = word))
+  return Given(sort = .value, type = at)
+}
+
+// Has what is [of] some type be a truth value, if it can be one.
+positional fn is_truth(l: &Line, of: Given) -> bool {
+  if of.sort != .value { return of.sort == .truth }
+  let own = type(&l, of.type)
+  if own.kind != .none or own.word != 0 { return own.kind == .bool }
+  if own.is_number or (l.side != .left and not own.is_open) { return false }
+  if let row = &l.types.used()[own.same] { row.kind = .bool }
+  return true
+}
+
+// Whether the types [a] and [b] are one. The left side says so by joining them.
+positional fn is_same(l: &Line, a: u32, b: u32) -> bool {
+  let x = type(&l, a)
+  let y = type(&l, b)
+  if x.same == y.same { return true }
+  if x.kind != .none and y.kind != .none { return x.kind == y.kind }
+  if l.side == .left or x.is_open or y.is_open {
+    let kept = if x.is_open or (y.kind != .none and not y.is_open) then y.same else x.same
+    let gone = if kept == x.same then y.same else x.same
+    if let row = &l.types.used()[gone] { row.same = kept }
+    if let row = &l.types.used()[kept] { row.is_number = x.is_number or y.is_number }
+    return true
+  }
+  if x.kind != .none or y.kind != .none { return false }
+  if x.word != 0 and y.word != 0 { return root(&l, x.word) == root(&l, y.word) or has_as_many(&l, x.word, y.word) }
+  if x.word != 0 or y.word != 0 or not has_as_many(&l, a, b) { return false }
+  return (x.is_unsigned and y.is_unsigned) or (x.is_signed and y.is_signed)
+}
+
+positional fn has_as_many(l: &Line, a: u32, b: u32) -> bool {
+  let x = type(&l, a)
+  let y = type(&l, b)
+  if x.bits != 0 and x.bits == y.bits { return true }
+  return any(for one in l.pairs.used() {
+    (one.one == x.same and one.other == y.same) or (one.one == y.same and one.other == x.same)
+  })
+}
+
+// What two expressions give that are compared or joined, if they are of one type.
+positional fn joined(l: &Line, a: Given, b: Given) -> Given? {
+  if a.sort == .truth or b.sort == .truth {
+    if not is_truth(&l, a) or not is_truth(&l, b) { return none }
+    return Given(sort = .truth, is_known = a.is_known and b.is_known)
+  }
+  if a.sort == .number { return b }
+  if b.sort == .number { return a }
+  if not is_same(&l, a.type, b.type) { return none }
+  return a
+}
+
+// Notes what the condition [node] says of types for all that comes after it.
+positional fn note(c: &Checking.Checking, l: &Line, node: u32) depth Checking.most_nested bound Views.most {
+  let at = ungrouped(&c, node)
+  let kind = c.kind(at)
+  if kind == .Binary and c.own(at) == "and" {
+    note(&c, &l, c.part(at, 0)) else { return }
+    note(&c, &l, c.part(at, 1)) else { return }
+    return
+  }
+  if kind == .Binary and c.own(at) == "==" {
+    let one = asked(&c, &l, c.part(at, 0), "bits")
+    let second = ungrouped(&c, c.part(at, 1))
+    let other = asked(&c, &l, second, "bits")
+    if one == 0 { return }
+    if other != 0 { c.kept.push(&l.pairs, Pair(one = one, other = other)) }
+    let bits = Texts.parse_u64(text = c.word(second, 0)) else 0
+    if let row = &l.types.used()[one] { if bits != 0 { row.bits = sat(u32(bits)) } }
+    return
+  }
+  let is_not = kind == .Unary and c.word(at, 0) == "not"
+  let type = asked(&c, &l, if is_not then c.part(at, 0) else at, "unsigned")
+  if type == 0 { return }
+  if let row = &l.types.used()[type] {
+    if is_not { row.is_signed = true } else { row.is_unsigned = true }
+  }
+}
+
+// The type of the value `x` if [node] is `word(x)`, or 0.
+positional fn asked(c: &Checking.Checking, l: &Line, node: u32, word: [u8]) -> u32 {
+  let at = ungrouped(&c, node)
+  if c.kind(at) != .Invoke or c.word(at, 0) != word { return 0 }
+  let of = ungrouped(&c, c.part(c.part(c.part(at, 1), 0), 0))
+  if c.kind(of) != .Name { return 0 }
+  let nth = place_of(l.names, c.word(of, 0)) else { return 0 }
+  let type = (l.names[nth] else Named(text = "", letter = 0, is_constant = true)).type
+  return if type == 0 then 0 else root(&l, type)
+}
+
+// ---- What an expression gives
+
+// Goes through [node], and tells the first thing in it that no rule can say.
+positional fn given(c: &Checking.Checking, l: &Line, node: u32) -> Given? depth Checking.most_nested bound Views.most {
+  let kind = c.kind(node)
+  if kind == .Group and c.count(node) == 1 { return given(&c, &l, c.part(node, 0)) else none }
+  sat(l.terms += 1)
+  if kind == .Name { return name(&c, &l, node) }
+  let word = if kind == .Binary then c.own(node) else c.word(node, 0)
+  if kind == .Number and Rules.meant(word = word, unary = false) != none {
+    return Given(sort = .number, is_known = true)
+  }
+  if kind == .Unary {
+    let one = given(&c, &l, c.part(node, 0)) else { return none }
+    if word == "not" { return truth(&c, &l, c.part(node, 0), one, word) }
+    return number(&c, &l, c.part(node, 0), one, word)
+  }
+  if kind == .Binary {
+    let one = given(&c, &l, c.part(node, 0)) else { return none }
+    let two = given(&c, &l, c.part(node, 1)) else { return none }
+    return binary(&c, &l, node, word, one, two)
+  }
+  if kind == .Conditional {
+    let asks = given(&c, &l, c.part(node, 0)) else { return none }
+    let yes = given(&c, &l, c.part(node, 1)) else { return none }
+    let no = given(&c, &l, c.part(node, 2)) else { return none }
+    if truth(&c, &l, c.part(node, 0), asks, "if") == none { return none }
+    let made = joined(&l, yes, no) else {
+      TellDeclared.rule(&c, node, .other_type, "", "")
+      return none
+    }
+    // A choice of constants alone is a condition of the rule, and one that gives such does not say of which type.
+    if l.side != .left and (asks.is_known or made.is_known) { return misplaced(&c, &l, node, "if") }
+    return made
+  }
+  if kind == .Invoke and c.kind(c.part(node, 1)) == .Arguments {
+    let all = c.part(node, 1)
+    let term: Rules.Term? = if place_of(l.names, word) == none then Rules.meant(word = word, unary = false) else none
+    if let of = term {
+      let is_word = of.is != .number and of.is != .value and of.is != .constant and of.is != .rule
+      let is_name = c.kind(c.part(node, 0)) == .Name or c.kind(c.part(node, 0)) == .NamedType
+      if is_word and is_name and of.parts != 0 {
+        if c.count(all) != of.parts or any(for at in all..max(all, c.tree.node(all).next) {
+              c.kind(at) == .Argument and c.own(at) != ""
+            }) {
+          TellDeclared.rule(
+            &c,
+            node,
+            .other_count,
+            word,
+            if of.parts == 1 then "one operand" else if of.parts == 2 then "two operands" else "three operands",
+          )
+          return none
+        }
+        return called(&c, &l, node, word, of)
+      }
+    }
+    TellDeclared.rule(&c, node, .no_word, word, "")
+    return none
+  }
+  TellDeclared.rule(&c, node, .no_word, c.tree.text_of(node), "")
+  return none
+}
+
+positional fn misplaced(c: &Checking.Checking, l: &Line, node: u32, word: [u8]) -> Given? {
+  let where = if l.side == .left then "on the left side"
+      else if l.side == .right then "on the right side"
+      else "behind `when`"
+  TellDeclared.rule(&c, node, .misplaced, word, where)
+  return none
+}
+
+positional fn name(c: &Checking.Checking, l: &Line, node: u32) -> Given? {
+  let word = c.word(node, 0)
+  if let nth = place_of(l.names, word) {
+    let own = &l.names[nth] else { return none }
+    if let to = &c.notes[c.tree.node(node).first] {
+      to = Checking.Note(use = .reads, is_local = true, name = c.name(word))
+    }
+    if l.side == .left {
+      own.is_there = true
+      if own.is_constant { return Given(sort = .number, is_known = true) }
+      if own.type == 0 { own.type = new(&c, &l, .none, 0).type }
+    } else if not own.is_there {
+      TellDeclared.rule(&c, node, .not_on_the_left, word, "")
+      return none
+    }
+    if own.is_constant { return Given(sort = .number, is_known = true) }
+    if l.side == .asks and not l.is_asked {
+      TellDeclared.rule(&c, node, .bare_value, word, "")
+      return none
+    }
+    return Given(sort = if type(&l, own.type).kind == .bool then .truth else .value, type = own.type)
+  }
+  if word == "true" or word == "false" { return Given(sort = .truth, is_known = true) }
+  if word == "once" or word == "fits" {
+    if l.side != .asks or l.is_asked { return misplaced(&c, &l, node, word) }
+    return Given(sort = .truth, is_known = true)
+  }
+  TellDeclared.rule(&c, node, .no_name, word, "")
+  return none
+}
+
+// [of], which [node] gives, as the truth value that [word] takes.
+positional fn truth(c: &Checking.Checking, l: &Line, node: u32, of: Given, word: [u8]) -> Given? {
+  if is_truth(&l, of) { return Given(sort = .truth, is_known = of.is_known) }
+  TellDeclared.rule(&c, node, .no_truth, word, "")
+  return none
+}
+
+// [of] as the number or the value that [word] takes, and no truth value.
+positional fn number(c: &Checking.Checking, l: &Line, node: u32, of: Given, word: [u8]) -> Given? {
+  let own = root(&l, of.type)
+  if of.sort != .truth and type(&l, own).kind != .bool {
+    if let row = &l.types.used()[own] { row.is_number = true }
+    return of
+  }
+  TellDeclared.rule(&c, node, .no_number, word, "")
+  return none
+}
+
+positional fn binary(c: &Checking.Checking, l: &Line, node: u32, word: [u8], one: Given, two: Given) -> Given? {
+  let first = c.part(node, 0)
+  let second = c.part(node, 1)
+  if word == "and" or word == "or" {
+    let a = truth(&c, &l, first, one, word) else { return none }
+    let b = truth(&c, &l, second, two, word) else { return none }
+    return Given(sort = .truth, is_known = a.is_known and b.is_known)
+  }
+  if word == "<<" or word == ">>" { return shifted(&c, &l, node, word, first, second, one, two) }
+  let is_equal = word == "==" or word == "!="
+  // Truth values can have the same bits, but behind `when` they have none to compare.
+  let takes_truth = (is_equal or word == "&" or word == "|" or word == "^") and l.side != .asks
+  if not takes_truth {
+    if number(&c, &l, first, one, word) == none or number(&c, &l, second, two, word) == none { return none }
+  }
+  let made = joined(&l, one, two) else {
+    TellDeclared.rule(&c, node, .can_differ, word, "")
+    return none
+  }
+  let compares = is_equal or word == "<" or word == "<=" or word == ">" or word == ">="
+  let is_known = one.is_known and two.is_known
+  return if compares then Given(sort = .truth, is_known = is_known) else made
+}
+
+// What a shift or a rotation gives. The count can be of any type.
+positional fn shifted(
+  c: &Checking.Checking,
+  l: &Line,
+  node: u32,
+  word: [u8],
+  first: u32,
+  second: u32,
+  one: Given,
+  two: Given,
+) -> Given? {
+  if number(&c, &l, first, one, word) == none or number(&c, &l, second, two, word) == none { return none }
+  if one.is_known and not two.is_known {
+    // Nothing says of which type the number is that is shifted.
+    return if l.side == .left then new(&c, &l, .none, 0) else misplaced(&c, &l, node, word)
+  }
+  return one
+}
+
+// What the word [word] gives for its operands, which [node] calls and [of] stands for.
+positional fn called(c: &Checking.Checking, l: &Line, node: u32, word: [u8], of: Rules.Term) -> Given? {
+  let all = c.part(node, 1)
+  let first = c.part(c.part(all, 0), 0)
+  let second = c.part(c.part(all, 1), 0)
+  let asks = of.is == .nonzero
+      or of.is == .unsigned
+      or of.is == .exact
+      or of.is == .any
+      or of.is == .odd
+      or of.is == .power
+  let is_code = of.is == .step or of.is == .type
+  if (asks and l.side != .asks) or (l.side == .left and not is_code) or (of.is == .wrap and l.side != .right) {
+    return misplaced(&c, &l, node, word)
+  }
+  let is_about = of.is == .low
+      or of.is == .high
+      or of.is == .nonzero
+      or of.is == .bits
+      or of.is == .top
+      or of.is == .unsigned
+      or of.is == .exact
+      or of.is == .any
+      or of.is == .one
+  let was = l.is_asked
+  l.is_asked = was or is_about
+  let one = given(&c, &l, first) else { return none }
+  l.is_asked = was
+  if is_about {
+    let is_of_all = of.is == .exact or of.is == .any
+    if (one.is_known and not (is_of_all and one.sort == .number)) or (one.sort == .truth and not is_of_all) {
+      TellDeclared.rule(&c, first, .no_value, word, "")
+      return none
+    }
+    return Given(sort = if asks then .truth else .number, is_known = true)
+  }
+  if number(&c, &l, first, one, word) == none { return none }
+  if of.is == .wrap { return one }
+  if of.is == .odd or of.is == .power or of.is == .log or of.is == .fill or of.is == .inverse {
+    if not one.is_known {
+      TellDeclared.rule(&c, first, .no_constant, word, "")
+      return none
+    }
+    return Given(sort = if asks then .truth else .number, is_known = true)
+  }
+  // All others make code, so a value has to say of which type that is.
+  if of.is == .step and (of.op == .least or of.op == .greatest) {
+    let two = given(&c, &l, second) else { return none }
+    if number(&c, &l, second, two, word) == none { return none }
+    if let made = joined(&l, one, two) { return made }
+    TellDeclared.rule(&c, node, .can_differ, word, "")
+    return none
+  }
+  if of.op == .absolute { return one }
+  if one.is_known and (of.is != .step or of.op != .clamp) {
+    TellDeclared.rule(&c, first, .no_value, word, "")
+    return none
+  }
+  if of.is == .type {
+    if of.kind == .bool or of.kind == .ptr {
+      TellDeclared.rule(&c, node, .no_word, word, "")
+      return none
+    }
+    return new(&c, &l, of.kind, 0)
+  }
+  let from = type(&l, one.type)
+  let sort = from.kind.sort()
+  if of.is == .word {
+    if from.word != 0 { return one }
+    if from.kind == .none { return new(&c, &l, .none, one.type) }
+    return new(&c, &l, if from.kind.bytes() > 4 then .u64 else .u32, 0)
+  }
+  if of.op == .raw {
+    // The steps of a fixed-point number, or the number with as many. Which that is only its type says.
+    let is_steps = sort == .fixed or sort == .normal
+    let bytes = from.kind.bytes()
+    return new(
+      &c,
+      &l,
+      if not is_steps then .none else if bytes == 8 then .i64 else if bytes == 4 then .i32 else .i16,
+      0,
+    )
+  }
+  let two = given(&c, &l, second) else { return none }
+  if of.op == .clamp {
+    let third = c.part(c.part(all, 2), 0)
+    let three = given(&c, &l, third) else { return none }
+    if number(&c, &l, second, two, word) == none or number(&c, &l, third, three, word) == none { return none }
+    if let low = joined(&l, one, two) {
+      if let made = joined(&l, low, three) {
+        // Constants alone are no operation of the code.
+        return if made.is_known then misplaced(&c, &l, node, word) else made
+      }
+    }
+    TellDeclared.rule(&c, node, .can_differ, word, "")
+    return none
+  }
+  return shifted(&c, &l, node, word, first, second, one, two)
+}

@@ -378,15 +378,19 @@ positional fn compose_all(
       if one.sort != .world or one.name != name.text { continue }
       let world = stack(Builds.World)
       let was = s.messages.count
-      if not b.compose(&s, k, true, &world) {
+      if not b.compose(&s, k, true, &world) and not m.lacks() {
         if s.messages.count > was { let _ = Messages.say(&m, &s) }
         Shell.warn(b.told.used())
         return false
       }
+      if m.lacks() { break }
       m.room.push(&to, world)
     }
   }
-  return true
+  if m.lacks() {
+    let _ = Workspace.refuse(first = "the system gives no memory to make the worlds", second = "", third = "")
+  }
+  return not m.lacks()
 }
 
 // The names of the worlds in order.
@@ -534,6 +538,7 @@ positional fn edit(
   let began = Shell.now()
   let times = stack([u64; 4])
   let l = stack(Workspace.Library)
+  Building.begin_edit(&m, &before, &library)
   Workspace.follow_library(&m, &l, &library)
   let b = stack(Builds.Build)
   if not s.open(by = &m.system) or not b.open(&m, p.out, p.objects) { return false }
@@ -545,9 +550,11 @@ positional fn edit(
     Building.resume(&m, &s, p.root, p.objects)
     s.makes = true
     times[0] = Shell.now()
-    let is_checked = Shelves.check(&m, &s, p.out)
+    let is_checked = Shelves.check(&m, &s, p.out) and not m.lacks()
     times[1] = Shell.now()
-    if is_checked and not Messages.say(&m, &s) {
+    if not is_checked {
+      let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    } else if not Messages.say(&m, &s) {
       let now = families(&m, &s)
       var is_same = length(now) == length(first)
       for k in 0..length(now) { if now[k].text != (first[k] else Shell.Path()).text { is_same = false } }

@@ -1,0 +1,20 @@
+/// FNV-1a over whole words: one number that stands for a long result, to compare it in a test. It is the same in every
+/// version of std. Hash data with [Xxh128], and take [MulCrc] to look something up.
+module Fnv
+
+/// Returns [hash] with [word] mixed in, as FNV-1a mixes in a byte. Begin with [start].
+export fn word(hash: u64, word: u64) -> u64 { return wrap((hash ^ word) * fnv_prime) }
+
+// The prime of FNV-1a for 64 bits.
+const fnv_prime: u64 = (1 << 40) + (1 << 8) + 0xB3
+
+/// The hash to begin [word] with. The authors of FNV-1a made it from a sentence, by an older rule that multiplies first
+/// and starts from 0 (RFC 9923).
+export const start: u64 = {
+  let sentence = "chongo <Landon Curt Noll> /\\../\\"
+  var hash: u64 = 0
+  for byte in sentence { hash = wrap(hash * fnv_prime) ^ byte }
+  hash
+}
+
+example { start == 0xCBF29CE484222325 }

@@ -14,10 +14,12 @@
 module Insides
 import Checking
 import Leads
+import Learned
 import Payloads
 import Pir
 import Places
 import Records
+import Scripts
 import Spans
 import TellNames
 import TellTypes
@@ -106,7 +108,19 @@ export positional fn forget_in(c: &Checking.Checking, node: u32) {
   end_in(&c, node)
   c.learned.is_told = true
   Places.forget_in(&c, node)
+  if c.learned.state != 0 { scripts_in(&c, node) }
   c.learned.is_told = false
+}
+
+// Forgets what the state has of each script that [node] starts or stops: that is what `running`, `answer` and
+// `ticks_left` read.
+positional fn scripts_in(c: &Checking.Checking, node: u32) {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Invoke { continue }
+    let script = Scripts.called(&c, at)
+    let one = if script == nowhere then Learned.Held() else Places.lies(&c, script)
+    if one.bytes > 0 { c.learned.wrote(&c.draft, one.spot, one.bytes) }
+  }
 }
 
 // Ends all that [node] may write.

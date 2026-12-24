@@ -130,7 +130,16 @@ export positional fn divisor(
       TellRanges.quote(&c, at, "here"),
       TellRanges.show(&c, by.kind, got),
     )
-    b.more(0, 0, "\nnote: The inferred divisor is {b}.\nhelp: Check for zero before dividing or handle it with `else`.")
+    b.more(0, 0, "\nnote: The inferred divisor is {b}.")
+    b.more(
+      0,
+      0,
+      if by.gives != .value then "\nhelp: Divide by another number."
+          else if c.draft.code.type(by.value).lanes > 1 or (a.gives == .value and c.draft.code.type(a.value).lanes > 1)
+          then "\nhelp: Check each lane for zero before dividing."
+          else if not c.fails then "\nhelp: Check for zero before dividing or handle it with `else`."
+          else "\nhelp: Give the divisor a name with `let` in front of this, and check that for zero.",
+    )
     if by.kind.is_fixed() or by.gives == .fraction {
       let all = c.tree.span(node)
       b.more(all.start, all.end, "\nplaceholder: 0")

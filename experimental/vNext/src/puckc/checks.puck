@@ -1,10 +1,14 @@
 /// `puckc check`: checks sources and tries their `example` and `property` blocks.
 raw module Checks
+import Builds
 import Cases
+import Checkout
 import Coverage
 import Linking
 import Lists
 import Messages
+import PageBuilds
+import Paths
 import Sessions
 import Shell
 import Shelves
@@ -13,7 +17,7 @@ import Tried
 import Usage
 import Workspace
 
-struct Options { fix: bool json: bool each: bool say: bool }
+struct Options { fix: bool json: bool each: bool say: bool pages: [u8] }
 
 const most_rounds: u32 = 20
 
@@ -66,9 +70,15 @@ positional fn praise(told: Tried.Told) {
 export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   let options = stack(Options)
+  var is_folder = false
   for one in words {
     let word = one.text
-    if word == "--fix" {
+    if is_folder {
+      options.pages = word
+      is_folder = false
+    } else if word == "--reference" {
+      is_folder = true
+    } else if word == "--fix" {
       options.fix = true
     } else if word == "--json" {
       options.json = true
@@ -82,7 +92,10 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push(&paths, one)
     }
   }
-  if paths.count == 0 { return Usage.tell("check") }
+  // The programs of `--each` can have modules of one name, and their pages would lie in the place of each other.
+  if paths.count == 0 or is_folder or (options.pages != "" and (options.each or options.say)) {
+    return Usage.tell("check")
+  }
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
   if options.say { return Cases.say_each(&m, &library, paths.used(), options.json) }
@@ -125,11 +138,37 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
 }
 
 positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Options, paths: [Shell.Path]) -> u32 {
-  let s = stack(Sessions.Session)
-  if not s.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  let plain = stack(Sessions.Session)
+  var at = u64(address(plain))
+  // With pages the check runs in the session that these are made of.
+  let r = stack(PageBuilds.Run)
+  let b = stack(Builds.Build)
+  var has_pages = true
+  if options.pages != "" {
+    let folder = Paths.folder_of(options.pages)
+    let program: &[Checkout.Listed] = m.room.zeros(1)
+    let files = stack(Lists.List(Shell.Path))
+    let count = Workspace.gather(&m, &l, paths, &files) else { return 2 }
+    if not b.open(&m, folder, "") {
+      return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    }
+    if folder == "" { b.is_lean = true }
+    if let own = &program[0] { own.files = files.used() }
+    r.begin(&m, &l, &b, program, options.pages)
+    has_pages = r.is_there()
+    if not has_pages {
+      let own = r.read_one(&l, count)
+      if length(own) == 0 { return 1 }
+      at = u64(address(own))
+    }
   }
-  if not Workspace.give(&m, &l, &s, paths) { return 2 }
+  let s = &view_from_pointer(&[Sessions.Session], ptr(at), 1)[0]
+  if has_pages {
+    if not plain.open(by = &m.system) {
+      return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    }
+    if not Workspace.give(&m, &l, &plain, paths) { return 2 }
+  }
   Linking.tell(&m, &s, "reading")
   if length(paths) == 1 and not Cases.recall(&m, &l, &s, (paths[0]).text) {
     return Workspace.refuse(first = "cannot compose the program before this one", second = "", third = "")
@@ -156,6 +195,10 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   }
   let is_wrong = if options.json then Messages.say_lines(&m, &s) else Messages.say(&m, &s)
   if is_wrong { return 1 }
-  if not options.json { praise(told) }
+  if not has_pages and not r.write_one() { return 1 }
+  if not options.json {
+    if options.pages != "" { r.say_index() }
+    praise(told)
+  }
   return 0
 }
