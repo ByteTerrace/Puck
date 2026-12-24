@@ -1,0 +1,203 @@
+/// Joins equal ends of blocks: where two of them go to the same place and end with the same instructions, one goes to
+/// those of the other (cross jumping: Wulf and others, The Design of an Optimizing Compiler, 1975).
+///
+/// A block that runs into the place without a jump keeps its end, so that its way stays as it is. The way back to the
+/// head of a loop is left alone: it would take a jump more in every turn. No common end begins where something still
+/// asks for the flags: the [Assembler] takes it that none go along on such a jump.
+module Tails
+import Arenas
+import Assembler
+import Instructions
+import Lists
+import Notes
+
+const nowhere: u32 = greatest(u32)
+const ret: u8 = named("ret")
+const undefined: u8 = named("ud1")
+
+// How many ends of one place are compared with each other.
+const most_ends: u32 = 256
+
+positional fn named(name: [u8]) -> u8 {
+  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
+}
+
+// The end of a block that goes on at the note [to]: the note behind it, which is its jump if it [jumps], and the one of
+// the same place that was met before, from 1.
+struct End { at: u32 = 0 to: u32 = 0 before: u32 = 0 jumps: bool = false cut: bool = false kept: bool = false }
+
+struct Work {
+  names: &[u32]         // By note what it holds of [Notes.Notes.outside], from 1.
+  ends: Lists.List(End)
+  heads: &[u32]         // By note the last end that goes there, from 1.
+  gone: &[bool]
+  binds: &[u32]         // By note the label that is put in front of it, from 1.
+}
+
+/// Does the notes of [n] from [first] on, all in one list with those that seldom run.
+export positional fn run(n: &Notes.Notes, first: u32) {
+  let notes = n.body.used()
+  let count = u32(length(notes)) else { return }
+  let w = stack(Work)
+  w.names = n.supply.zeros(count)
+  w.heads = n.supply.zeros(count)
+  w.gone = n.supply.zeros(count)
+  w.binds = n.supply.zeros(count)
+  // Where each label leads, and one more, or 0 for the head of a loop.
+  let places: &[u32] = n.supply.zeros(n.labels)
+  if n.supply.short { return }
+  for k in 0..n.outside.count {
+    let one = n.outside.get(k) else { break }
+    w.names[one.note] = k + 1 else { return }
+  }
+  for i in 0..count {
+    if notes[i].what == .bind and notes[i].number == 0 {
+      places[notes[i].label] = wrap(behind(notes, i) + 1) else { return }
+    }
+  }
+  for i in first..count {
+    let own = notes[i]
+    let before = if i == 0 then Assembler.Note() else notes[i - 1]
+    if own.what == .jump and own.row == Notes.jump_always {
+      let to = places[own.label] else 0
+      if to != 0 { add(&n, &w, End(at = i, to = to - 1, jumps = true)) }
+    } else if own.what == .bind and i > first and before.what != .bind and before.what != .align and goes_on(before) {
+      let to = places[own.label] else 0
+      if to != 0 { add(&n, &w, End(at = i, to = to - 1)) }
+    }
+  }
+  var found = false
+  for head in w.heads { if head != 0 and join(&n, &w, notes, head, first) { found = true } }
+  if found { n.rearrange(w.gone, n.supply.zeros(count), w.binds) }
+}
+
+// The first note from [at] on that is no label.
+positional fn behind(notes: [Assembler.Note], at: u32) -> u32 {
+  return first(for i: u32 in at..length(notes) where notes[i].what != .bind and notes[i].what != .align) else at
+}
+
+// Whether what follows [n] can run behind it.
+positional fn goes_on(n: Assembler.Note) -> bool {
+  if n.what == .jump { return n.row != Notes.jump_always }
+  return n.what != .instruction or (n.row != ret and n.row != undefined)
+}
+
+positional fn add(n: &Notes.Notes, w: &Work, end: End) {
+  var own = end
+  own.before = w.heads[end.to] else { return }
+  n.supply.push(&w.ends, own)
+  w.heads[end.to] = w.ends.count else { return }
+}
+
+// How many notes in front of [a] and in front of [b] are the same.
+positional fn common(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], a: u32, b: u32, first: u32) -> u32 {
+  var count: u32 = 0
+  while count < min(a, b) - first bound nowhere {
+    let i = a - count - 1
+    let j = b - count - 1
+    let one = notes[i] else { break }
+    if one.what == .bind or one.what == .align or not goes_on(one) or one != (notes[j] else Assembler.Note()) { break }
+    let x = w.names[i] else 0
+    let y = w.names[j] else 0
+    if (x == 0) != (y == 0) { break }
+    if x != 0 {
+      var other = n.outside.get(wrap(y - 1)) else { break }
+      let own = n.outside.get(wrap(x - 1)) else { break }
+      other.note = own.note
+      if own != other { break }
+    }
+    count += 1
+  }
+  while count != 0 and is_asked(notes, a - count, a) bound nowhere { count -= 1 }
+  return count
+}
+
+// Whether the notes from [from] up to [end] ask for flags that none of them sets.
+positional fn is_asked(notes: [Assembler.Note], from: u32, end: u32) -> bool {
+  for n in (notes[from..end] else []) {
+    if n.what == .jump { return n.row != Notes.jump_always }
+    if n.what == .sign { return false }
+    if n.what != .instruction { continue }
+    let does = Assembler.effects(n)
+    if does.asks { return true }
+    if does.told != .kept and does.told != .some { return false }
+  }
+  return false
+}
+
+// Joins the ends that the list from [head] on has. Returns whether some were.
+positional fn join(n: &Notes.Notes, w: &Work, notes: &[Assembler.Note], head: u32, first: u32) -> bool {
+  let all = stack(Lists.List(u32))
+  for jumps in stack([false, true]) {
+    var row = head
+    while row != 0 bound nowhere {
+      let one = w.ends.get(wrap(row - 1)) else { break }
+      if one.jumps == jumps and all.count < most_ends { n.supply.push(&all, wrap(row - 1)) }
+      row = one.before
+    }
+  }
+  var found = false
+  for k in 1..all.count {
+    let nth = all.get(k) else { break }
+    let own = w.ends.get(nth) else { break }
+    if not own.jumps or own.kept { continue }
+    var best = nowhere
+    var most: u32 = 0
+    for j in 0..all.count {
+      let other = w.ends.get(all.get(j) else nowhere) else { continue }
+      if j == k or other.cut { continue }
+      let same = common(&n, &w, notes, other.at, own.at, first)
+      // Where the other one jumps too, this way takes two jumps in place of one.
+      if same < (if other.jumps then 3 else 2) or same <= most { continue }
+      most = same
+      best = all.get(j) else nowhere
+    }
+    let to = &w.ends.used()[best] else { continue }
+    let start = sat(to.at - most)
+    let bound_ = &w.binds[start..][0..1] else { continue }
+    if bound_[0] == 0 { bound_[0] = wrap(n.new_label() + 1) }
+    notes[own.at].label = wrap(bound_[0] - 1) else { continue }
+    to.kept = true
+    if let row = &w.ends.used()[nth] { row.cut = true }
+    for i in sat(own.at - most)..own.at { w.gone[i] = true else { break } }
+    found = true
+  }
+  return found
+}
+
+// A note that works on two registers.
+positional fn on(name: [u8], a: u8, b: u8) -> Assembler.Note {
+  let own = Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
+  return Assembler.Note(row = own.row, member = own.member, size = 8, a = a, b = b, count = 2)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  let other = n.new_label()
+  let end = n.new_label()
+  n.add(on("test", 0, 0))
+  n.jump_if_so(.equal, other)
+  for k in 0..2 {
+    // One jumps to the end and one runs into it. Both end with the same four, of which the first asks for the flags.
+    n.add(on("cmp", if k == 0 then 1 else 2, 3))
+    n.add(on("cmove", 1, 2))
+    n.add(on("add", 1, 2))
+    n.add(on("mov", 3, 1))
+    n.add(on("sub", 0, 3))
+    if k == 0 {
+      n.jump(end)
+      n.bind(other, 0)
+    }
+  }
+  n.bind(end, 0)
+  n.put(ret, 4, 0, 0, 0)
+  n.gather()
+  run(&n, 0)
+  let notes = n.body.used()
+  // test, je, cmp, cmove, jmp, other:, cmp, cmove, common:, add, mov, sub, end:, ret
+  length(notes) == 14 and notes[4].what == .jump and notes[8].what == .bind
+  notes[4].label == notes[8].label and notes[3] == notes[7] and notes[9] == on("add", 1, 2)
+}
