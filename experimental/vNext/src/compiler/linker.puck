@@ -61,7 +61,7 @@ export struct Piece {
   unwind: [u8]
   fixups: [Fixup]
   constants: [Constant]
-  told: [Told]           /// Nothing for one that was kept from another build.
+  told: [Told]           /// One that was kept from another build says nothing of where statements begin.
   leaves: [u32]          /// Where it gives its frame back.
   line: u32              /// What it begins on a multiple of.
   frame: u64
@@ -446,11 +446,17 @@ positional fn written(l: &Linker, m: &Pir.Module, one: Piece) -> [u8] {
   for x in own {
     room.push(&constants, KeptCode.Constant(name = Pir.text(of = &m, symbol = x.symbol), bytes = x.bytes))
   }
+  let told = stack(Lists.List(KeptCode.Told))
+  let said = one.told
+  for x in said {
+    if x.mark != .begin { room.push(&told, KeptCode.Told(at = x.at, mark = x.mark, number = x.number)) }
+  }
   let all = stack(KeptCode.Stored)
   all.bytes = one.bytes
   all.unwind = one.unwind
   all.links = links.used()
   all.constants = constants.used()
+  all.told = told.used()
   all.leaves = one.leaves
   all.line = one.line
   all.frame = one.frame
@@ -484,13 +490,16 @@ positional fn read(l: &Linker, m: &Pir.Module, name: u32, text: [u8]) -> Piece? 
   let constants = stack(Lists.List(Constant))
   let own = all.constants
   for x in own { l.room.push(&constants, Constant(symbol = l.named(&m, x.name), bytes = x.bytes)) }
+  let told = stack(Lists.List(Told))
+  let said = all.told
+  for x in said { l.room.push(&told, Told(at = x.at, mark = x.mark, number = x.number)) }
   return Piece(
     name = name,
     bytes = all.bytes,
     unwind = all.unwind,
     fixups = fixups.used(),
     constants = constants.used(),
-    told = [],
+    told = told.used(),
     leaves = all.leaves,
     line = all.line,
     frame = all.frame,
