@@ -8,6 +8,7 @@ import Arenas
 import Blueprints
 import Building
 import Builds
+import Bytes
 import CardTimes
 import Cas
 import Holdings
@@ -193,6 +194,52 @@ positional fn clear(m: &Shell.Shell, root: [u8]) {
 
 // The text of [text] with a NUL behind it, which stays.
 positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
+
+// What the store said last of a file that it could not open or write.
+positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = Cas.failure()) }
+
+// How long the name of a store gets, and how much of a world's name and of the digest a shortened one has.
+const most_name: u64 = 32
+const most_front: u64 = 14
+const most_digest: u64 = 12
+
+/// The folder under [out] where the worlds with the names [worlds] play, which are in order. It is called by all of
+/// them, or where that is long by the first one, how many come behind it and a digest of all: the system takes no path
+/// of any length, and this one stays short however many they are.
+export positional fn store_of(room: &Supplies.Supply, out: [u8], worlds: [Shell.Path]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for k in 0..length(worlds) {
+    if k > 0 { room.push(&all, '+') }
+    room.push_all(&all, worlds[k].text)
+  }
+  if all.count <= most_name { return room.joined([out, "/run/", all.used()]) }
+  let first = (worlds[0] else Shell.Path()).text
+  let front = first[0..min(length(first), most_front)]
+  let digest = room.hex(KeptDigests.digest(&room, all.used()))
+  let more = room.decimal(sat(length(worlds) - 1))
+  return room.joined([out, "/run/", front, "+", more, "-", digest[0..min(length(digest), most_digest)]])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = stack([Shell.Path; 1])
+  one[0] = Shell.Path(text = "slice")
+  store_of(&room, "out", one) == "out/run/slice"
+  let two = stack([Shell.Path; 2])
+  two[0] = Shell.Path(text = "boats")
+  two[1] = Shell.Path(text = "tide")
+  store_of(&room, "out", two) == "out/run/boats+tide"
+  let many = stack([Shell.Path; 200])
+  for k in 0..200 { many[k] = Shell.Path(text = "lighthouse_of_the_north") }
+  let name = store_of(&room, "out", many)
+  length(name) <= 8 + most_name
+  (name[0..27] else "") == "out/run/lighthouse_of_+199-"
+  // One more or less is another store.
+  store_of(&room, "out", many[1..]) != name
+}
 
 // Finds the entry of the world of [family] that runs by itself.
 positional fn entry_of(family: [u8], to: &Installs.World) -> bool {
@@ -708,17 +755,25 @@ positional fn play_in(
   let p = stack(Play)
   let out = m.whole(o.out)
   p.out = out
-  p.root = m.room.joined([out, "/run/"])
-  for k in 0..length(names) {
-    if k > 0 { p.root = m.room.joined([p.root, "+"]) }
-    p.root = m.room.joined([p.root, names[k].text])
-  }
+  p.root = store_of(&m.room, out, names)
   p.objects = m.room.joined([p.root, "/objects"])
+  if length(p.root) + Installs.deepest > Os.longest_path {
+    return Workspace.refuse(
+      first = "the paths of the files in `",
+      second = p.root,
+      third = "` are longer than the system takes; `--out` names a folder with a shorter one",
+    )
+  }
   // [Cas.enter] does the same for the name of the store.
   Shell.make_lasting_folders(m.room.joined([out, "/run/"]))
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
-  let lock = Os.lock_file(path = ended(&m, m.room.joined([p.root, "/running"])))
-  if lock == 0 { return Workspace.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
+  let running = ended(&m, m.room.joined([p.root, "/running"]))
+  let lock = Os.lock_file(path = running)
+  if lock == 0 {
+    if Os.in_use() { return Workspace.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
+    let _ = Cas.note(what = "lock", path = running)
+    return Workspace.refuse(first = "cannot ", second = failure(), third = "")
+  }
   if o.fresh { clear(&m, p.root) }
   Cas.set_root(at = ended(&m, p.root))
   if Cas.enter(create = true) != .good {
@@ -741,7 +796,11 @@ positional fn play_in(
     let entry = stack(Installs.World)
     if not entry_of(name.text, &entry) {
       if begin(name.text, seed) { continue }
-      return Workspace.refuse(first = "cannot write the entry of the world `", second = name.text, third = "`")
+      return Workspace.refuse(
+        first = m.room.joined(["cannot write the entry of the world `", name.text, "`"]),
+        second = if failure() == "" then "" else ": ",
+        third = failure(),
+      )
     }
     if o.seed != "" and entry.identity.nonce != seed {
       return Workspace.refuse(

@@ -124,7 +124,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
   let line = (m.read(c.said) else "")[0..begun - 1] else ""
   let place = Texts.find(text = line, part = ", store ") else { return stopped(&m, &c, "", "without a store") }
   own.root = line[place + 8..]
-  // The store has the names of all its worlds, with `+` between them.
+  // The store has the names of all its worlds, with `+` between them: here they are few ([Running.store_of]).
   let name = own.root[length(own.root) - min(length(own.root), 64)..] else ""
   var taken = sat(1 + count_of(name, "+"))
   let log = m.room.joined([own.root, "/log.txt"])

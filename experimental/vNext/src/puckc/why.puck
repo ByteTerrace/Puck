@@ -178,13 +178,7 @@ positional fn seed_of(m: &Shell.Shell, of: &Identities.Identity) -> [u8] {
 
 // Where `puckc run` plays the worlds of [p].
 positional fn store_of(m: &Shell.Shell, p: &Program, out: [u8]) -> [u8] {
-  var root = m.room.joined([out, "/run/"])
-  let names = families(&m, &p.plain)
-  for k in 0..length(names) {
-    if k > 0 { root = m.room.joined([root, "+"]) }
-    root = m.room.joined([root, names[k].text])
-  }
-  return root
+  return Running.store_of(&m.room, out, families(&m, &p.plain))
 }
 
 positional fn hash_word(h: &Sha256.Hasher, bytes: u32, number: u32) {
