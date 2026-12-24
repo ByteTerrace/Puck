@@ -37,6 +37,13 @@ fn left(bag: u32, taken: u32) -> u32 {
 `migrate` is then checked against its state. Both need the same `world`, by
 which the two states find each other.
 
+## An edit
+
+A line such as `// puckc rename Near.closer is_closer` makes that edit in a
+copy of `NAME.puck` under `out/edited`, without these lines. After all of
+them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
+`change` work.
+
 ## Pages
 
 `puckc check --each <path>` checks fenced `puck` blocks in the named page
