@@ -67,12 +67,15 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
       let last = c.args.get(c.args.count - 1) else { break }
       if node < end and node < c.tree.node(last).next { break }
       c.args.count = sat(c.args.count - 1)
-      let to = target(&c, last)
-      let is_new = to < count and not any(for k in first..max(first, c.leads.count) { c.leads.get(k) == to })
-      if is_new { c.kept.push(&c.leads, to) }
-      // Which of two functions of a name it is depends on types that nobody knows here.
-      let twin = (c.functions.get(to) else own).twin
-      if is_new and twin < count { c.kept.push(&c.leads, twin) }
+      // Only the body says which version the arguments choose. A call can choose another version of itself.
+      let what = target(&c, last)
+      if what.means == .several {
+        let many = c.severals.get(what.at) else { continue }
+        for one in many.versions.each(c.versions.used()) { note(&c, first, count, one.function) }
+      } else if what.means == .function {
+        note(&c, first, count, what.at)
+        note(&c, first, count, (c.functions.get(what.at) else own).twin)
+      }
     }
     if node < end and c.kind(node) == .Invoke { c.kept.push(&c.args, node) }
   }
@@ -82,24 +85,34 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
   if let row = &c.functions.used()[at] { row.leads = Spans.since(at = first, end = c.leads.count) }
 }
 
-// The function that the call [node] calls, or [nowhere]. Of `x.f(...)` that is the `f` of this module where the first
+positional fn note(c: &Checking.Checking, first: u32, count: u32, to: u32) {
+  if to >= count or any(for k in first..max(first, c.leads.count) { c.leads.get(k) == to }) { return }
+  c.kept.push(&c.leads, to)
+}
+
+// The function or set of functions that the call [node] calls. Of `x.f(...)` that is the `f` of this module where the first
 // parameter of that has a type of this module, and nothing says that `x` is of another.
-positional fn target(c: &Checking.Checking, node: u32) -> u32 {
+positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meaning {
   let callee = c.part(node, 0)
   let kind = c.kind(callee)
-  if kind != .Name and kind != .Select { return nowhere }
+  if kind != .Name and kind != .Select { return Checking.Meaning() }
   let own = Leads.target(&c, node)
-  if own.means == .function { return own.at }
-  if kind == .Name or own.means != .nothing { return nowhere }
+  if kind == .Name or own.means != .nothing { return own }
   let base = c.part(callee, 0)
-  if c.meant(base).means == .module or Leads.before(&c, base) != 0 { return nowhere }
+  if c.meant(base).means == .module or Leads.before(&c, base) != 0 { return own }
   let what = c.called(c.name(Records.selected(&c, callee)))
-  if what.means != .function { return nowhere }
-  let to = c.functions.get(what.at) else { return nowhere }
-  let first = c.params.get(to.params.at) else { return nowhere }
+  if what.means == .several {
+    let many = c.severals.get(what.at) else { return own }
+    for one in many.versions.each(c.versions.used()) { if leads_here(&c, one.function) { return what } }
+  }
+  return if what.means == .function and leads_here(&c, what.at) then what else own
+}
+
+positional fn leads_here(c: &Checking.Checking, at: u32) -> bool {
+  let to = c.functions.get(at) else { return false }
+  let first = c.params.get(to.params.at) else { return false }
   let type = Leads.led(&c, first.type.type)
-  let is_led = to.params.count > 0 and Leads.leads(&c, type) and c.text(c.row(type).is.home) == ""
-  return if is_led then what.at else nowhere
+  return to.params.count > 0 and Leads.leads(&c, type) and c.text(c.row(type).is.home) == ""
 }
 
 /// Gives each of the first [count] functions that lies on a cycle of calls the number of it, from 1, and each other one
