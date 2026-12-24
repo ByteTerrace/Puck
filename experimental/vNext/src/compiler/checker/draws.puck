@@ -32,7 +32,6 @@ import Sha256
 import Spans
 import TellScripts
 import TellTypes
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 

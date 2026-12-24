@@ -2,12 +2,10 @@
 /// written as bytes. The types come first, each once and behind those that it is made of, and all else names them by
 /// their places.
 module Faces
-import Bounds
 import Checking
 import Claims
 import Conforms
 import Fixed
-import Integers
 import Interfaces
 import Kinds
 import Limbs

@@ -7,9 +7,7 @@ import Grammar
 import Kinds
 import Literals
 import Pir
-import Said
 import Telling
-import Texts
 
 positional fn text(c: &Checking.Checking, kind: Kinds.Kind, n: i256) -> [u8] {
   if not kind.is_fixed() { return c.kept.decimal(n) }

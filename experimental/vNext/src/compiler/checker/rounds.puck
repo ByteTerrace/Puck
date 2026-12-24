@@ -13,9 +13,7 @@
 module Rounds
 import Bounds
 import Checking
-import Edited
 import Elses
-import Grammar
 import Graphs
 import Kinds
 import Leads

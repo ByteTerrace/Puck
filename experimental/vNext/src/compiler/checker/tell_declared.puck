@@ -3,13 +3,8 @@
 module TellDeclared
 import Checking
 import Grammar
-import Kinds
 import Pir
-import Records
-import Said
 import Telling
-import Texts
-import Types
 
 const nowhere: u32 = Pir.nowhere
 

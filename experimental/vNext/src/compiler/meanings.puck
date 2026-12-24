@@ -7,7 +7,6 @@ module Meanings
 import Arenas
 import Edited
 import Graphs
-import Kinds
 import Lists
 import Merged
 import Pir

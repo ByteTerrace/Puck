@@ -25,9 +25,7 @@ import Expressions
 import Fixed
 import Imports
 import Interpreter
-import Kinds
 import Leads
-import Limbs
 import Listings
 import Lists
 import Memory

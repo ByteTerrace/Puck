@@ -20,7 +20,6 @@ import Lists
 import Memory
 import Near
 import Pens
-import Supplies
 import Said
 import Texts
 import Views

@@ -6,7 +6,6 @@ import Pir
 import Telling
 import TellRanges
 import TellTypes
-import Texts
 
 // The last pass of Escapes already has the complete proof. It cannot be replayed for one function alone.
 export positional fn left(c: &Checking.Checking, node: u32, how: Checking.Goes) {

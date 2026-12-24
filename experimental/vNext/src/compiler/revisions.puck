@@ -5,7 +5,6 @@ import Kinds
 import Lists
 import Machine
 import Operations
-import Pir
 import Supplies
 import Views
 

@@ -9,8 +9,6 @@ import Pir
 import Reasons
 import Said
 import Telling
-import Texts
-import Types
 import Views
 
 /// Function bodies are tried again. A type in a declaration has only its first walk.

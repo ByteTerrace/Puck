@@ -22,7 +22,6 @@ import References
 import Sampling
 import Scripts
 import Shading
-import Tables
 import TellNames
 import Types
 import Views

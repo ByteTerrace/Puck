@@ -12,7 +12,6 @@ import Lists
 import Paths
 import Pens
 import Pir
-import Sessions
 import Shell
 import Sorts
 import Symbols

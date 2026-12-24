@@ -9,7 +9,6 @@ import Near
 import Telling
 import TellRanges
 import TellTypes
-import Texts
 
 // Whether the module [node] is to be told something about its interface, at its name.
 positional fn at_header(c: &Checking.Checking, node: u32) -> Grammar.Span? {

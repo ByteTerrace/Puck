@@ -6,11 +6,9 @@
 module ShaderWords
 import Growable
 import Indexes
-import Kinds
 import Lists
 import Memory
 import Pir
-import Spans
 import Supplies
 import ShaderCode
 import Spirv

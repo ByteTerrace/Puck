@@ -8,7 +8,6 @@ module Recursion
 import Bounds
 import Checking
 import Expressions
-import Kinds
 import Pir
 import TellEffects
 import TellRecursion

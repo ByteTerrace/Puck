@@ -10,7 +10,6 @@
 module Defaults
 import Checking
 import Expressions
-import Kinds
 import Limbs
 import Lists
 import Optionals
@@ -20,7 +19,6 @@ import Places
 import Records
 import Tables
 import TellTypes
-import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere

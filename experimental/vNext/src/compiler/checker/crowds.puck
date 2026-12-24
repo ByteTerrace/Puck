@@ -10,7 +10,6 @@ module Crowds
 import Bounds
 import Bulk
 import Checking
-import Kinds
 import Measures
 import Operators
 import Peopled

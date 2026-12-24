@@ -22,7 +22,6 @@ import TellInvariants
 import TellNames
 import TellRanges
 import TellTypes
-import Texts
 import Types
 import Views
 

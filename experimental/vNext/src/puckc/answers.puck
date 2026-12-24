@@ -12,10 +12,8 @@ import Lists
 import Literals
 import Pens
 import Pir
-import Sessions
 import Shell
 import Symbols
-import Texts
 import Workspace
 
 const nowhere: u32 = Pir.nowhere

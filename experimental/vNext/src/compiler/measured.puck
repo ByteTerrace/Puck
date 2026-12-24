@@ -7,7 +7,6 @@
 ///     }
 raw module Measured
 import Cores
-import Edited
 import Grammar
 import Instructions
 import Listing

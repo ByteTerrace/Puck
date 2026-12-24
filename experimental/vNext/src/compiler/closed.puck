@@ -14,7 +14,6 @@ import Pir
 import PirText
 import Spans
 import Supplies
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 const deepest: u32 = 64

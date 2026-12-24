@@ -4,7 +4,6 @@
 module Rules
 
 import Arenas
-import Bits
 import Grammar
 import Growable
 import Integers
@@ -14,7 +13,6 @@ import Memory
 import Pir
 import Supplies
 import Texts
-import Words
 
 // The text is that of an expression in Puck. The letters `a` to `k` are constants and all others any values. Constants
 // on the right side and behind `when` are worked out exactly, and a rule whose result does not fit its type does not

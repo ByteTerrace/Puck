@@ -5,7 +5,6 @@ import Fingerprints
 import Identities
 import Layouts
 import Lists
-import Pens
 import Readers
 import Sessions
 import Sha256

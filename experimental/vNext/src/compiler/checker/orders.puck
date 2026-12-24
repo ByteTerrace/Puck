@@ -6,7 +6,6 @@
 /// There they are worked out as they are written, whatever order the struct has.
 module Orders
 import Checking
-import Grammar
 import Pir
 import Spans
 

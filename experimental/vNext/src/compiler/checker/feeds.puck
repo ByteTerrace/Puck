@@ -13,7 +13,6 @@ import Enums
 import Evaluator
 import Expressions
 import Imports
-import Kinds
 import Lanes
 import Limbs
 import Locals

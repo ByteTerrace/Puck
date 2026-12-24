@@ -6,13 +6,10 @@
 module Witnesses
 import Bounds
 import Checking
-import Draft
-import Kinds
 import Limbs
 import Longs
 import Pir
 import Planning
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 

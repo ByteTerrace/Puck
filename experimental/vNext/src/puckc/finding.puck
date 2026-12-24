@@ -15,7 +15,6 @@ import Located
 import Often
 import Pir
 import Rules
-import Sessions
 import Shell
 import Sorts
 import Symbols

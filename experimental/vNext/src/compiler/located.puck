@@ -1,8 +1,6 @@
 /// Where the fields of a world lie. [find] takes a name such as `keeper.heat` to its place in the arena, [value] reads
 /// what lies there, and [name_at] gives a byte of the arena its name back.
 module Located
-import Blueprints
-import Checking
 import Grammar
 import Kinds
 import Layouts

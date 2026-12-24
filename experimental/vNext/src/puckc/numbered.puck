@@ -3,17 +3,13 @@
 /// decides nothing and changes no code.
 raw module Numbered
 import Answers
-import Backend
 import Columns
-import Grammar
 import Held
 import Images
 import KeptModules
-import Linker
 import Lists
 import Often
 import Pir
-import Sessions
 import Shell
 import Sorts
 import Spans

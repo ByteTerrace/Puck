@@ -2,15 +2,12 @@
 module TellNames
 import Checking
 import Grammar
-import Kinds
 import Lists
 import Near
 import Pir
 import Records
-import Said
 import TellTypes
 import Telling
-import Texts
 import Types
 
 const nowhere: u32 = Pir.nowhere

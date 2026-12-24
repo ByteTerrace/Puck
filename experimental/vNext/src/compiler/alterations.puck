@@ -12,7 +12,6 @@ import Lists
 import Meanings
 import Merged
 import Pir
-import Sessions
 import Spans
 import Supplies
 import Symbols

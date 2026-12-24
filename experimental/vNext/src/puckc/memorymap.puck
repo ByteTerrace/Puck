@@ -15,7 +15,6 @@ raw module MemoryMap
 import Arenas
 import Builds
 import Checker
-import Checking
 import Columns
 import Edited
 import Files
@@ -27,7 +26,6 @@ import Pages
 import Pir
 import Programs
 import Purposes
-import Selection
 import Sessions
 import Shell
 import Supplies

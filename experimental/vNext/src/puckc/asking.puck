@@ -8,7 +8,6 @@ import Comments
 import Documents
 import Estimates
 import Grammar
-import Interfaces
 import KeptModules
 import Kinds
 import Lists

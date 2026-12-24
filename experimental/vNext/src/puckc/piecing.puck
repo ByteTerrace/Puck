@@ -21,7 +21,6 @@ import Pir
 import Programs
 import Replays
 import Selection
-import Sessions
 import Shell
 import Slices
 import Stores

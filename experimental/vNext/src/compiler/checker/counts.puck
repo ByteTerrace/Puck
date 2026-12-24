@@ -9,9 +9,7 @@
 /// was before, since another way begins there; when its branch is put, [join] has each way give the count too.
 module Counts
 import Bounds
-import Builtins
 import Checking
-import Draft
 import Pir
 import Spans
 

@@ -3,20 +3,15 @@ raw module Estimates
 import CallRecords
 import CallTimes
 import Codes
-import Cores
-import Costs
 import Excerpts
 import Instructions
 import Linker
-import Listing
 import Lists
 import Messages
 import Pir
 import Priced
 import Sessions
-import Sha256
 import Shell
-import Texts
 import Workspace
 
 const nowhere: u32 = Pir.nowhere

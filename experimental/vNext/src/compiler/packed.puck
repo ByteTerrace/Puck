@@ -4,7 +4,6 @@ module Packed
 import Edited
 import Kinds
 import Lists
-import Memory
 import Pir
 import Regions
 import Spans

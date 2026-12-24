@@ -19,10 +19,8 @@ import Pir
 import Records
 import Spans
 import Supplies
-import Texts
 import Tied
 import Trials
-import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere

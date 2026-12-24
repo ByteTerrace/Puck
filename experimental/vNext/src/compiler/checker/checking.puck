@@ -23,7 +23,6 @@ import Reasons
 import Spans
 import Supplies
 import Telling
-import Texts
 import Types
 import Views
 

@@ -10,7 +10,6 @@ import Choices
 import Flags
 import Instructions
 import Joins
-import Kinds
 import Lists
 import Machine
 import Memory

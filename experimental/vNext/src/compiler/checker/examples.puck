@@ -10,14 +10,12 @@ module Examples
 import Checking
 import Handed
 import Kinds
-import Opens
 import Payloads
 import Pir
 import Populated
 import Records
 import Spans
 import TellDeclared
-import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere

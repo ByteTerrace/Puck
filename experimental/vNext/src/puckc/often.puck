@@ -22,7 +22,6 @@ import Sessions
 import Sha256
 import Shell
 import Slices
-import Spans
 import Supplies
 import Symbols
 import Texts

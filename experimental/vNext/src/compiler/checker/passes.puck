@@ -3,7 +3,6 @@
 module Passes
 import Checking
 import Expressions
-import Grammar
 import Pir
 import TellEffects
 import TellResults

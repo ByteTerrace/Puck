@@ -15,7 +15,6 @@ import Kinds
 import Lines
 import Lists
 import Located
-import Measures
 import Memory
 import Merged
 import Paths

@@ -7,7 +7,6 @@ import Pages
 import Said
 import Supplies
 import Texts
-import Views
 
 const most_lines: u64 = 6
 const columns: u64 = 120
