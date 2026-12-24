@@ -10,6 +10,7 @@
 /// numbers, but [subtract] from zero gives the two's complement in as many words as the result has.
 module BigIntegers
 import Primes
+import Trials
 
 /// The bits of a word.
 export const word_bits: u64 = 64
@@ -873,7 +874,7 @@ const marks: [u8; 6] = ['0', '9', '/', ':', '-', 0xB0]
 // zeros in front, which [read_decimal] lets pass.
 property(seed: u64, count: u32 in 1..=text_digits, at: u32 in 0..text_digits, mark: u32 in 0..6) {
   let text = stack([u8; text_digits])
-  for i in 0..text_digits { text[i] = '0' + hash(i, seed) % 10 }
+  for i in 0..text_digits { text[i] = '0' + Trials.splitmix64(seed = seed, index = i) % 10 }
   text[at] = marks[mark]
   let whole = stack([u64; text_words])
   let is_number = at >= count or mark < 2

@@ -35,6 +35,7 @@ raw module Arenas
 import Bytes
 import Memory
 import Pages
+import Trials
 
 const aligned: u64 = Memory.aligned
 
@@ -301,7 +302,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
   var used: u32 in 0..=4096 = 0
   var peak: u32 = 0
   for i in 0..steps {
-    let draw = hash(wrap(seed + i))
+    let draw = Trials.splitmix64(seed = seed, index = i)
     let kind = draw % 8
     let size: u32 = (draw >> 8) % (if kind == 0 then 1 else if kind == 1 then 1500 else 100)
     let next = (used + 15) / 16 * 16

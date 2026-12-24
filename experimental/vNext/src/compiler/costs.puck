@@ -873,7 +873,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     c = (said.by[4], said.by[5]),
   )
   for k in 0..6 { key.of = key.of | (u32(-clamp(said.of[k], -2, 0)) << (2 * k)) }
-  let bucket = u32(hash(key) & 1023)
+  let bucket = u32(hash(key) >> 54)
   var at = c.memo_at[bucket]
   while at != 0 bound nowhere {
     let one = c.memo.get(at - 1) else { break }
@@ -958,7 +958,7 @@ positional fn forget_calls(c: &Cost, count: u32) {
     key.met = 0
     key.next = 0
     key.is_unknown = false
-    c.memo_at[u32(hash(key) & 1023)] = one.next
+    c.memo_at[u32(hash(key) >> 54)] = one.next
   }
 }
 

@@ -9,10 +9,10 @@
 module Names
 import Arenas
 import Growable
-import Hashes
 import Indexes
 import Lists
 import Memory
+import MulCrc
 
 /// The names, by their numbers. If 0 is to mean no name, number the empty text first.
 export struct Names {
@@ -38,7 +38,7 @@ export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 
   ) else { return nowhere }
   if found == next and not Growable.push(to = &n.texts, item = text, from = &from) {
     // A number without a text would be given again, to another name.
-    let _ = n.index.remove(hash = (seed) { Hashes.of_text(text = text, seed = seed) }, same = (k) { k == next })
+    let _ = n.index.remove(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, same = (k) { k == next })
     return nowhere
   }
   return found
