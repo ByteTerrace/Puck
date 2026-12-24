@@ -7,8 +7,9 @@
 /// end, and its arguments are put there right away.
 ///
 /// What a step gives, [Evaluator] and [Floats] say. Nearly all that runs works with whole numbers of up to 64 bits in
-/// one lane, and those steps [short] works out by itself. What can be known of a step before it runs lies in its [Row],
-/// made when its function is first called, so that the loop over the steps ([runs]) looks nothing up.
+/// one lane, and those steps [short] works out by itself, and [broad] many of up to 128 bits. What can be known of a
+/// step before it runs lies in its [Row], made when its function is first called, so that the loop over the steps
+/// ([runs]) looks nothing up.
 ///
 /// Nobody is called while code runs. What a caller wants to know lies in tables that the run fills and the caller reads
 /// afterwards, each only if it gives room for it:
@@ -65,7 +66,8 @@ export struct Claim { least: i128 = 0 greatest: i128 = 0 times: u64 = 0 }
 
 /// A step with all that is known of it before it runs. Its lanes count from the first one of its call.
 export struct Row {
-  op: Pir.Op           // that of the step, or `nothing` for one that has to go the long way
+  op: Pir.Op           // that of the step, or `nothing` for one that [short] has no answer for
+  wide: Pir.Op         // and then that of the step again if [broad] may have one
   mode: Pir.Mode       // what a number becomes that is not one from [low] to [high]
   lanes: u8            // how many lanes it gives, loads or stores
   each: u32 in 0..=32  // the bytes of one
@@ -263,10 +265,20 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     let second = (values[(reads[1] else Pir.nowhere)] else Pir.Value(type = first)).type
     let numbers = step.extra.of(b.numbers) else []
     row.plan(step, if op == .store then first else own, first, second, numbers)
+    // One lane of a vector, or all of them but for one that comes from elsewhere, are lanes to copy.
+    if op == .extract and own.lanes == 1 and step.number >= 0 and step.number < first.lanes {
+      row.op = .vector
+      row.sources = Spans.Span(at = wrap(row.sources.at + u32(step.number)), count = 1)
+    } else if op == .insert and second.lanes == 1 and own == first and step.number >= 0 and step.number < own.lanes {
+      row.op = .vector
+      let _ = r.sources.set(index = wrap(row.sources.at + u32(step.number)), item = row.b)
+      row.sources.count = own.lanes
+    }
     // What the caller asked for is counted on the long way.
     let is_told = own.kind == .bool or op == .divide or op == .remainder
     if (length(r.seen) != 0 and is_told and u8(op) < u8(Pir.Op.vector)) or (length(r.claims) != 0 and op == .prove) {
       row.op = .nothing
+      row.wide = .nothing
     }
     if op == .address or op == .lookup {
       row.number = wrap(i64(r.addresses[step.symbol] else 0))
@@ -326,6 +338,7 @@ positional fn plan(row: &Row, step: Pir.Step, type: Pir.Type, a: Pir.Type, b: Pi
   if not is_one
       or (op != .constant and op != .select and not (is_whole(kind) and is_whole(a.kind) and is_whole(b.kind))) {
     row.op = .nothing
+    row.plan_broad(step, type, a, b, numbers)
     return
   }
   row.low = -i128(top(kind))
@@ -340,6 +353,25 @@ positional fn plan(row: &Row, step: Pir.Step, type: Pir.Type, a: Pir.Type, b: Pi
   if row.low == 0 { row.low = 1 }
   if row.high == 0 { row.high = -1 }
   if row.low < 0 and row.high > 0 { row.op = .nothing }
+}
+
+// The same for [broad]. The ends of a claim are bits there.
+positional fn plan_broad(row: &Row, step: Pir.Step, type: Pir.Type, a: Pir.Type, b: Pir.Type, numbers: [u128]) {
+  let is_one = type.lanes == 1 and a.lanes == 1 and b.lanes == 1
+  if step.op == .constant or not is_one or not (counts_up(type.kind) and counts_up(a.kind) and counts_up(b.kind)) {
+    return
+  }
+  row.wide = step.op
+  row.mode = step.mode
+  if step.op != .prove { return }
+  row.low = wrap(i128(numbers[0] else 0))
+  row.high = wrap(i128(numbers[1] else 0))
+  if step.traits & .nonzero == .nonzero and row.low == 0 { row.low = 1 }
+}
+
+// Whether lanes of [kind] are whole numbers from zero on, of up to 128 bits, addresses or truth values.
+positional fn counts_up(kind: Kinds.Kind) -> bool {
+  return kind == .bool or kind == .ptr or (kind.is_integer() and not kind.is_signed() and kind.bytes() <= 16)
 }
 
 // Whether lanes of [kind] are whole numbers of up to 64 bits, addresses or truth values.
@@ -411,6 +443,86 @@ positional fn short(row: &Row, x: u64, y: u64, z: u64) -> u64? {
   return wrap(u64(made)) & mask
 }
 
+struct Broad { made: u128 carry: u128 }
+
+// The same as [short] for numbers without a sign of up to 128 bits, and for sums of words with a carry: the number that
+// the step gives, and the carry behind it. [z] is the carry that comes in.
+positional fn broad(row: &Row, x: u128, y: u128, z: u128) -> Broad? {
+  let op = row.wide
+  let mask = row.mask
+  if op == .add_carry {
+    let all: u128 = x + y + z else { return none }
+    return Broad(made = all & mask, carry = if all > mask then 1 else 0)
+  }
+  if op == .subtract_borrow {
+    let less: u128 = y + z else { return none }
+    return Broad(made = wrap(x - less) & mask, carry = if less > x then 1 else 0)
+  }
+  var made: u128 = 0
+  if op == .prove {
+    if x < wrap(u128(row.low)) or x > wrap(u128(row.high)) { return none }
+    made = x
+  } else if op == .multiply_wide or op == .multiply {
+    if row.mode == .wrap {
+      made = wrap(x * y) & mask
+    } else {
+      made = x * y else { return none }
+    }
+  } else if op == .add {
+    if row.mode == .wrap {
+      made = wrap(x + y) & mask
+    } else {
+      made = x + y else { return none }
+    }
+  } else if op == .subtract {
+    if row.mode == .wrap {
+      made = wrap(x - y) & mask
+    } else {
+      made = x - y else { return none }
+    }
+  } else if op == .shift_right or op == .shift_left {
+    if y >= row.each * 8 { return none }
+    let by = wrap(u32(y)) & 127
+    if op == .shift_left and row.mode != .wrap { return none }
+    made = if op == .shift_right then x >> by else (x << by) & mask
+  } else if op == .rotate_right or op == .rotate_left {
+    let wide = clamp(row.each, 1, 16) * 8
+    let by = wrap(u32(y)) & (wide - 1)
+    let down = if op == .rotate_right or by == 0 then by else wide - by
+    made = if down == 0 then x else ((x >> (down & 127)) | (x << (sat(wide - down) & 127))) & mask
+  } else if op == .bits_and {
+    made = x & y
+  } else if op == .bits_or {
+    made = x | y
+  } else if op == .bits_xor {
+    made = x ^ y
+  } else if op == .convert or op == .wrap {
+    made = x & mask
+  } else if op == .count_ones {
+    made = popcount(x)
+  } else if op == .trailing_zeros {
+    made = min(tzcnt(x), row.each * 8)
+  } else if op == .leading_zeros {
+    made = sat(lzcnt(x) + row.each * 8 - 128)
+  } else if op == .equal {
+    made = if x == y then 1 else 0
+  } else if op == .unequal {
+    made = if x != y then 1 else 0
+  } else if op == .less {
+    made = if x < y then 1 else 0
+  } else if op == .at_most {
+    made = if x <= y then 1 else 0
+  } else if op == .greater {
+    made = if x > y then 1 else 0
+  } else if op == .at_least {
+    made = if x >= y then 1 else 0
+  } else {
+    return none
+  }
+  // What wraps has only its own bits by now, and all else claims to fit.
+  return if made <= mask then Broad(made = made, carry = 0) else none
+}
+
 const tried_kinds: [Kinds.Kind] = [.u8, .i8, .u16, .i16, .u32, .i32, .u64, .i64, .bool, .ptr]
 const tried_ops: [Pir.Op] = [
   .add, .subtract, .multiply, .divide, .remainder, .least, .greatest, .shift_left, .shift_right, .convert, .narrow,
@@ -462,6 +574,55 @@ property(seed: u64) {
     }
     count == 1 and made == to[0]
   }
+}
+
+const broad_kinds: [Kinds.Kind] = [.u8, .u16, .u32, .u64, .u128, .bool, .ptr]
+const broad_ops: [Pir.Op] = [
+  .add_carry, .subtract_borrow, .multiply_wide, .add, .subtract, .multiply, .shift_left, .shift_right, .rotate_left,
+  .rotate_right, .count_ones, .trailing_zeros, .leading_zeros, .bits_and, .bits_or, .bits_xor, .convert, .wrap,
+  .equal, .unequal, .less, .at_most, .greater, .at_least, .prove
+]
+
+// The same of [broad], which may leave more to the evaluator: what it answers is so.
+property(seed: u64) {
+  for k in 0..length(broad_ops) {
+    let op = broad_ops[k]
+    let draw = hash(wrap(seed + k))
+    // The first three are for words, and the last two kinds are only compared or have their bits put together.
+    let takes_all = op.within(.bits_and, .bits_xor) or op.is_comparison() or op == .prove
+    let kind = if k < 3 then Kinds.Kind.u64 else broad_kinds[(draw >> 8) % (if takes_all then 7 else 5)]
+    let from = if op == .convert or op == .wrap then broad_kinds[(draw >> 16) % 5] else kind
+    let step = Pir.Step(
+      op = op,
+      mode = if op.within(.add, .multiply) or op == .shift_left then Pir.Mode((draw >> 24) % 3) else .proved,
+      traits = if op == .prove and (draw >> 32) & 1 == 1 then .nonzero else .none,
+    )
+    let type = Pir.single(kind = if op.is_comparison() then .bool else if op == .multiply_wide then .u128 else kind)
+    let lanes = stack([wide_drawn(from, hash(draw)), wide_drawn(kind, hash(wrap(draw + 1))), draw & 1])
+    let numbers = stack([wide_drawn(from, hash(wrap(draw + 3))), wide_drawn(from, hash(wrap(draw + 4)))])
+    let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
+    let b = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[1..2]))
+    let c = stack(Evaluator.Known(type = Pir.single(kind = .u64), lanes = lanes[2..3]))
+    let to = stack([u128; 2])
+    let out = &to[0..if k < 2 then 2 else 1]
+    let count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &c, proved = numbers, to = &out)
+    let row = stack(Row)
+    row.plan(step, type, a.type, b.type, numbers)
+    // One for words of up to 64 bits alone goes by [short], but for what it leaves.
+    row.plan_broad(step, type, a.type, b.type, numbers)
+    let gives = row.broad(lanes[0], lanes[1], lanes[2]) else {
+      // Only of a step that claims nothing there is always an answer.
+      count == 0 or op.within(.add, .multiply) or op == .shift_left or op == .prove
+      continue
+    }
+    count != 0 and gives.made == to[0] and (k >= 2 or gives.carry == to[1])
+  }
+}
+
+// The bits of a number without a sign, half of the wide ones with a high word.
+positional fn wide_drawn(kind: Kinds.Kind, draw: u64) -> u128 {
+  let low = drawn(kind, draw)
+  return if kind == .u128 and draw >> 63 == 1 then low | (u128(hash(draw)) << 64) else low
 }
 
 // Numbers the cycles of calls, or those that are left without the calls of functions that count theirs.
@@ -645,7 +806,11 @@ positional fn runs(r: &Run) -> Stop {
     let y: u64 = wrap(lanes[row.b] else 0)
     var next = wrap(at + 1)
     if u8(op) < u8(Pir.Op.vector) or op == .index or op == .offset {
-      let made = row.short(x, y, wrap(u64(lanes[row.c] else 0))) else { break }
+      let made = row.short(x, y, wrap(u64(lanes[row.c] else 0))) else {
+        if not row.goes_broad(&lanes) { break }
+        at = next
+        continue
+      }
       lanes[row.to] = made else { break }
     } else if op == .load or op == .lookup {
       let to = &lanes[row.to..u64(row.to) + row.lanes] else { break }
@@ -702,6 +867,17 @@ positional fn runs(r: &Run) -> Stop {
   }
   r.now.at = at
   return stop
+}
+
+// Puts into [lanes] what [broad] says of a step, if it has an answer.
+positional fn goes_broad(row: &Row, lanes: &[u128]) -> bool {
+  if row.wide == .nothing { return false }
+  let gives = row.broad(lanes[row.a] else 0, lanes[row.b] else 0, lanes[row.c] else 0) else { return false }
+  lanes[row.to] = gives.made else { return false }
+  if row.wide == .add_carry or row.wide == .subtract_borrow {
+    lanes[u64(row.to) + 1] = gives.carry else { return false }
+  }
+  return true
 }
 
 // Runs the step that the current call stands at, the long way.
