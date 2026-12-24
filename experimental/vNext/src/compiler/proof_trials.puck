@@ -89,7 +89,7 @@ enum Theme: u8 {
 
 const themes: [Theme] = [
   .any, .any, .paths, .paths, .paths, .paths, .twins, .twins, .rests, .turns, .shifts, .shifts, .long, .behind, .behind,
-  .lanes, .wides
+  .lanes, .lanes, .wides
 ]
 
 // The program under way. What it draws hangs on [seed] and on how much was drawn, and [turned] is the draw that comes
@@ -590,12 +590,12 @@ positional fn joined(d: &Draft, kind: Kinds.Kind, count: u32, numbers: bool) -> 
 // Does the same with several numbers at once: two to four of any kind, also of 128 bits, or as many as 32 bytes have.
 // One of them comes out, or what a step says of all.
 positional fn at_once(d: &Draft, main: Kinds.Kind) {
-  let shape = d.below(4)
+  let shape = d.below(8)
   // Of numbers alone each step gives a number.
   let numbers = d.below(3) == 0
-  let is_full = shape == 0
+  let is_full = shape < 4
   let kind = if is_full then (if main.has_sign() then turned(main) else main)
-      else if shape == 1 then (if main.has_sign() then Kinds.Kind.i128 else .u128)
+      else if shape < 6 then (if main.has_sign() then Kinds.Kind.i128 else .u128)
       else main
   let count = if is_full then 256 / bits(kind) else 2 + d.below(3)
   var all = d.joined(kind, count, numbers)
@@ -612,7 +612,7 @@ positional fn at_once(d: &Draft, main: Kinds.Kind) {
     all = d.make_at("insert $0, $n, $1", [all, own], kind, d.below(clamp(count, 1, 32)))
   }
   if way == 1 { all = d.make("select $0, $1, $2", [d.truth(), all, d.joined(kind, count, numbers)], kind) }
-  if is_full and way > 1 {
+  if is_full {
     let other = d.joined(kind, count, numbers)
     let same = d.make("lanes.eq $0, $1", [all, other], kind)
     if way == 2 {
