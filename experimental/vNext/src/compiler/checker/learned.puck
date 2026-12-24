@@ -585,12 +585,12 @@ positional fn gap(l: &Learned, d: &Draft.Draft, a: u32, b: u32, by_ranges: bool)
     let at = l.way.get(k) else { break }
     k += 1
     let known = Draft.known(&d, at)[0]
-    let most = within(known).high
+    let ahead = Edges.of(known.way).minus(within(known).high)
     for end in last[0..ends] {
       if end.of == at { best = max(best, sat(known.way + end.plus)) }
       if not by_ranges { continue }
       let there = within(Draft.known(&d, end.of)[0]).low
-      best = max(best, there.minus(most).more(known.way).more(end.plus).near())
+      best = max(best, there.plus(ahead).more(end.plus).near())
     }
     if at == a and known.way > 0 { return greatest(i256) }
     l.climb(&d, at)

@@ -85,19 +85,17 @@ positional fn stop(at: i256, laps: i32) -> End {
 }
 
 export positional fn plus(a: End, b: End) -> End {
-  if a.laps == 0 and b.laps == 0 { if let made = sum(a.at, b.at) { return of(made) } }
+  let at: i256 = wrap(a.at + b.at)
+  // Where the sum has another sign than both, it has gone round once, on their side.
+  let turns = (a.at ^ at) & (b.at ^ at) < 0
+  if a.laps | b.laps == 0 and not turns { return of(at) }
   if a.is_far() { return a }
   if b.is_far() { return b }
-  // What passes an end of `i256` has gone round once, on the side of both.
-  let at: i256 = wrap(a.at + b.at)
-  let round: i32 = if (a.at < 0) != (b.at < 0) or (at < 0) == (a.at < 0) then 0 else if at < 0 then 1 else -1
-  return stop(at, a.laps + b.laps + round)
+  return stop(at, a.laps + b.laps + (if not turns then 0 else if at < 0 then 1 else -1))
 }
 
-positional fn sum(a: i256, b: i256) -> i256? {
-  let made: i256 = a + b else { return none }
-  return made
-}
+// Whether [a] is a number of 64 bits, as nearly every end is. What follows takes the short way for those.
+positional fn is_word(a: End) -> bool { return a.laps == 0 and i256(wrap(i64(a.at))) == a.at }
 
 /// The opposite of [a].
 export positional fn turned(a: End) -> End {
@@ -113,6 +111,7 @@ export positional fn more(a: End, by: i256) -> End { return a.plus(of(by)) }
 export positional fn size(a: End) -> End { return if a.near() < 0 then a.turned() else a }
 
 export positional fn times(a: End, b: End) -> End {
+  if a.is_word() and b.is_word() { return of(mul_wide(wrap(i64(a.at)), wrap(i64(b.at)))) }
   if a.laps == 0 and b.laps == 0 { if let made = product(a.at, b.at) { return of(made) } }
   if a == End() or b == End() { return End() }
   let is_below = (a.near() < 0) != (b.near() < 0)
@@ -133,6 +132,12 @@ positional fn product(a: i256, b: i256) -> i256? {
 
 /// [a] divided by [b], which is not zero, toward zero.
 export positional fn quotient(a: End, b: End) -> End {
+  if a.is_word() and b.is_word() {
+    let by: i64 = wrap(b.at)
+    let from: i64 = wrap(a.at)
+    let made: i64 = if by > 0 then from / by else 0
+    if by > 0 { return of(made) }
+  }
   if a.laps == 0 and b.laps == 0 {
     if b.at > 0 { return of(a.at / b.at) }
     if b.at < -1 { return of(a.at / b.at) }
