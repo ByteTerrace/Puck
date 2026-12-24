@@ -270,6 +270,8 @@ export fn parse_i128(text: [u8]) -> i128? {
 /// Does what [parse_u128] does, and takes zeros in front as well, as a number of a fixed width has them: `007` is 7.
 export fn parse_digits(text: [u8]) -> u128? { return digits_of(text = text, zero = 0u128) }
 
+identity(n: u128) { parse_digits(text = decimal(n, stack([u8; longest_number]))) == n }
+
 /// Returns the number that [text] is as a source writes a long one: decimal digits, or hexadecimal ones in letters of
 /// either case behind `0x`, with a `_` wherever it helps to read them, and any zeros in front. Returns `none` if [text]
 /// has another byte or no digit at all, or says more than a `u256` holds.
@@ -287,6 +289,15 @@ export fn parse_grouped(text: [u8]) -> u256? {
     is_number = true
   }
   return if is_number then n else none
+}
+
+identity(n: u128) { parse_grouped(text = decimal(n, stack([u8; longest_number]))) == u256(n) }
+
+property(low: u8) {
+  let w = stack(Writer(to = stack([u8; 4])))
+  w.write("0x")
+  w.write_hex([low])
+  parse_grouped(text = w.written() else "") == u256(low)
 }
 
 // Whether [text] begins with a 0 that a number is not written with.
@@ -371,17 +382,6 @@ example {
   parse_grouped(text = "0x8000000000000000000000000000000000000000000000000000000000000000") == 1u256 << 255
   parse_grouped(text = "0x1_0000000000000000000000000000000000000000000000000000000000000000") == none
   parse_grouped(text = "115792089237316195423570985008687907853269984665640564039457584007913129639936") == none
-}
-
-// A number without `_` is read as the readers of one base read it.
-property(n: u128) {
-  let digits = decimal(n, stack([u8; longest_number]))
-  parse_grouped(text = digits) == u256(n) and parse_digits(text = digits) == n
-  let low: u8 = wrap(u8(n))
-  let w = stack(Writer(to = stack([u8; 4])))
-  w.write("0x")
-  w.write_hex([low])
-  parse_grouped(text = w.written() else "") == u256(low)
 }
 
 example {
