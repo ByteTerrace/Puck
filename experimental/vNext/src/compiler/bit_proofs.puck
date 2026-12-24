@@ -530,7 +530,14 @@ positional fn rebuilt(w: &Walk, bit: u32, word: Spans.Span, only: Spans.Span) ->
   let count = (bit >> 1) + 1
   let needed: &[bool] = q.zeros(count)
   let made: &[u32] = q.zeros(count)
-  if length(needed) != count or length(made) != count { return bit }
+  // One more than the bit that each gate of [word] is.
+  let known: &[u32] = q.zeros(count)
+  if length(needed) != count or length(made) != count or length(known) != count { return bit }
+  for k in 0..word.count {
+    let one = Circuits.at(&w.c, word, k)
+    let is = Circuits.at(&w.c, only, k)
+    if is <= Circuits.yes { known[one >> 1] = 1 + (is ^ (one & 1)) else { continue } }
+  }
   needed[count - 1] = true
   for back in 0..count {
     let at = count - 1 - back
@@ -550,11 +557,7 @@ positional fn rebuilt(w: &Walk, bit: u32, word: Spans.Span, only: Spans.Span) ->
     made[at] = if gate.is == .both then Circuits.both(&w.c, a, b)
         else if gate.is == .differ then Circuits.differ(&w.c, a, b)
         else wrap(2 * at)
-    for k in 0..word.count {
-      let one = Circuits.at(&w.c, word, k)
-      let is = Circuits.at(&w.c, only, k)
-      if one >> 1 == at and is <= Circuits.yes { made[at] = is ^ (one & 1) }
-    }
+    if known[at] != 0 { made[at] = known[at] - 1 }
   }
   let now = made[count - 1] ^ (bit & 1)
   w.desk.reset(mark)
