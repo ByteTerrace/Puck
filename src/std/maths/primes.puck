@@ -151,6 +151,10 @@ example {
   next_prime(n = widest_start) == widest_start + widest
 }
 
+// Not recorded: the size of a table, of up to 32 bits. The last turn is the dear one, since only a prime goes through the
+// whole test.
+workload(n: u64 in 2..=0xFFFFFFFF) { next_prime(n = n) }
+
 /// Returns the largest prime strictly less than [n], or `none` if [n] is at most 2.
 export fn previous_prime(n: u64) -> u64? {
   if n <= 2 { return none }
@@ -173,6 +177,8 @@ example {
   previous_prime(n = 2) == none and previous_prime(n = 3) == 2
   previous_prime(n = widest_start + widest) == widest_start
 }
+
+workload(n: u64 in 2..=0xFFFFFFFF) { previous_prime(n = n) }
 
 // How many primes [nth] knows, a choice, and the last of them.
 const ranks: u32 = 1024

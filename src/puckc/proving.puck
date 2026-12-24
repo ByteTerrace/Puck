@@ -3,17 +3,22 @@
 ///
 /// A rule that came out whole is known the next time by its text and by the compiler, from a file beside those of the
 /// modules ([Shelves]). So whoever changes one rule pays for that one. One that is asked for by itself is always
-/// proved.
+/// proved. Then it lists the lines with `=>` of the library, or those of some paths alone ([Arrows]).
 raw module Proving
 import Arenas
+import Arrows
+import Excerpts
 import KeptDigests
 import Lists
+import Messages
 import OperatorRules
 import Pens
 import RuleDomains
 import RuleProofs
 import Rules
+import Sessions
 import Shell
+import Shelves
 import Supplies
 import Texts
 import Workspace
@@ -39,6 +44,7 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   // The rules are counted from 1.
   let only = Texts.parse_u64(text = asked) else 0
   let is_own = asked != "" and only == 0
+  if is_own and Texts.find(text = asked, part = "=>") == none { return lines(&m, words) }
   let table = if is_own then asked else OperatorRules.table
   let tasks = room([Task; count(for byte in table where byte == '\n') + 1], &m.room.from) else { return 1 }
   var some: u32 = 0
@@ -90,11 +96,16 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if not one.is_known { one.own.close() }
   }
   if path != "" and all.count != 0 { let _ = m.write(path, keys.used(), false) }
-  if not is_own {
-    Shell.say_number(whole)
-    Shell.say(" rules are proved for all types that they allow.\n")
-  }
-  return if is_wrong then 1 else 0
+  if is_own { return if is_wrong then 1 else 0 }
+  Shell.say_number(whole)
+  Shell.say(" rules are proved for all types that they allow.\n")
+  if is_wrong { return 1 }
+  let root = Workspace.home(&m)
+  if only != 0 or root == "" { return 0 }
+  Shell.say("\n")
+  let paths = stack([Shell.Path; 1])
+  paths[0] = Shell.Path(text = m.room.joined([root, "/src/std"]))
+  return lines(&m, paths)
 }
 
 // The digest of what the answer follows from: the rule, and the compiler with all that it proves with.
@@ -157,4 +168,46 @@ positional fn say(one: &Task, is: RuleDomains.Verdict) {
   Shell.say(" steps and ")
   Shell.say_number(one.domain.cases)
   Shell.say(" cases\n")
+}
+
+const nowhere: u32 = greatest(u32)
+
+// ---- The lines of an `identity`
+
+// Lists each line with `=>` of the sources of [paths], and those of others that their code uses.
+positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &library, &s, paths) { return 2 }
+  if not Shelves.check_here(&m, &s, false) {
+    return Workspace.refuse(first = "the system gives no memory to check that", second = "", third = "")
+  }
+  let is_wrong = Messages.say(&m, &s)
+  let r = &m.room
+  let all = stack(Lists.List(Arrows.Row))
+  Arrows.list(&r, &s, &all)
+  var count: u64 = 0
+  var last = nowhere
+  for k in 0..all.count {
+    let one = &all.used()[k] else { break }
+    let from = s.sources.get(one.source) else { continue }
+    if not from.named and not Arrows.is_met(all.used(), &one) { continue }
+    let was = &all.used()[last] else &one
+    if last == nowhere or not Arrows.is_same_line(&one, &was) {
+      wrap(count += 1)
+      last = k
+      let at = Excerpts.position(from.text, one.start)
+      let text = from.text[one.start..one.end] else ""
+      Shell.say(r.joined([from.path, ":", r.decimal(at.line), "  ", text, "\n"]))
+    }
+    Shell.say(r.joined(["    ", one.of, "            "[min(length(one.of), 11)..], Arrows.said(&r, &one), "\n"]))
+  }
+  Shell.say_number(count)
+  Shell.say(if count == 1 then " line with `=>`.\n" else " lines with `=>`.\n")
+  s.close()
+  return if is_wrong then 1 else 0
 }

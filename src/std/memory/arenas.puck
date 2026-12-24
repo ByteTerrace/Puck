@@ -486,6 +486,14 @@ export fn mark(of: &Arena) -> u64 in 0..=2 * Pages.most {
   return of.below + of.used
 }
 
+// An arena without a [guard], as nearly all are. The way with one is only there to find a mistake.
+workload(bytes: u64 in 1..=2048) {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 4096]))
+  let _ = arena.take(bytes)
+  mark(of = &arena)
+}
+
 /// Rewinds [of] to byte offset [to] and invalidates views into the discarded bytes. Pass a saved [mark]. Zero empties
 /// the arena and would erase the header of a [root] arena. Offsets at or above the mark have no effect. The arena
 /// decommits whole system pages beyond the [kept] bytes above the new mark and clears all other discarded bytes. An

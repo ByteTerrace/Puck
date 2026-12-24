@@ -487,6 +487,7 @@ positional fn instruction(w: &Work, l: Forms.Line) {
     let what = operand(l, k)
     let own = what & 3
     let a = w.args[own]
+    let other = if k == l.into then l.other else Forms.nothing
     let vector = (if k == 0 then n.a else if k == 1 then n.b else n.c) >= 16
     let inside = set(n, k, Assembler.memory)
     let late = what & Forms.apart == 0
@@ -495,7 +496,7 @@ positional fn instruction(w: &Work, l: Forms.Line) {
     let taken = k > 0 and open & 1 != 0 and Operations.is_memory(w.args[l.a & 3].operand)
     if a.operand.value >= 0 {
       if vector or taken or not open_there {
-        n = set(n, k, w.need(own, l.other, late, taken or what & Forms.strict != 0))
+        n = set(n, k, w.need(own, other, late, taken or what & Forms.strict != 0))
         continue
       }
       if late and a.other == none_such { w.read(a.use, .none) }
@@ -524,10 +525,10 @@ positional fn instruction(w: &Work, l: Forms.Line) {
       if (n.size < 8 or Notes.is_small(bits)) and Assembler.fits(short) {
         n = short
       } else {
-        n = set(n, k, w.load(own, l.other, vector))
+        n = set(n, k, w.load(own, other, vector))
       }
     } else {
-      n = set(n, k, w.load(own, l.other, vector))
+      n = set(n, k, w.load(own, other, vector))
     }
   }
   if l.base != Forms.nothing { n = w.text_address(n, l) }

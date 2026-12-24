@@ -16,7 +16,8 @@
 /// The code has neither the names nor the order of functions in it, and no names of values. What stands behind `via` is
 /// tried with the tests of a module and says nothing of whether the line holds, so it is not there either.
 ///
-/// Only that a line holds is ever noted. One that does not is asked about and told each time.
+/// Only a line that holds is ever noted, with what its sides cost ([Fact]). One that does not is asked about and told
+/// each time.
 module KeptProofs
 import Arenas
 import CodeKeys
@@ -33,10 +34,14 @@ import Sha256
 import Stores
 import Supplies
 import Texts
+import Weighed
 
 const nowhere: u32 = Pir.nowhere
 const key_bytes: u64 = Sha256.digest_bytes
 const key_words: u64 = key_bytes / 4
+// Behind the key stand the words of what is known.
+const fact_words: u64 = 12
+const entry_bytes: u64 = key_bytes + 4 * fact_words
 // More keys than that are not kept, and the first ones go. The library has some hundred for each compiler.
 const most_keys: u64 = 8192
 
@@ -50,6 +55,16 @@ export struct Known {
   differs: bool     /// Whether one that was known did not hold, or a proof from before did not fit.
   tells: bool       /// Whether somebody wants to read the questions and their proofs,
   files: Lists.List(Questions.File)  /// which come here then.
+}
+
+/// A version of a line that holds: the bytes [start]..[end] of its source, the function [name] that has its code,
+/// whether there is a proof, or each input was tried, and what its sides cost.
+export struct Fact {
+  start: u32 = 0
+  end: u32 = 0
+  name: [u8] = ""
+  is_proved: bool = false
+  both: Weighed.Both = Weighed.Both()
 }
 
 /// The proofs of the lines of a module, which [Proofs] checks if somebody wants to see that what is known is right.
@@ -131,26 +146,102 @@ positional fn put_wide(room: &Supplies.Supply, to: &Lists.List(u32), number: u25
 
 // ---- What is known
 
-positional fn has(keys: [u8], key: [u8]) -> bool {
-  let first = load(u64, key) else { return false }
-  for k in 0..length(keys) / key_bytes {
-    let one = keys[key_bytes * k..] else { break }
-    if load(u64, one) == first and one[0..key_bytes] == key { return true }
+// The entry of [key] in [keys], or nothing.
+positional fn entry_of(keys: [u8], key: [u8]) -> [u8] {
+  let first = load(u64, key) else { return "" }
+  for k in 0..length(keys) / entry_bytes {
+    let one = keys[entry_bytes * k..][0..entry_bytes] else { break }
+    if load(u64, one) == first and one[0..key_bytes] == key { return one }
   }
-  return false
+  return ""
+}
+
+positional fn put_long(room: &Supplies.Supply, to: &Lists.List(u32), number: u64) {
+  room.push(&to, wrap(u32(number)))
+  room.push(&to, wrap(u32(number >> 32)))
+}
+
+// Puts what is known of [one] behind [to], in [fact_words].
+positional fn put_costs(room: &Supplies.Supply, to: &Lists.List(u32), one: &Fact) {
+  room.push(&to, (if one.is_proved then 1 else 0) | (if one.both.is_known then 2 else 0))
+  room.push(&to, one.both.cases)
+  for side in stack([one.both.left, one.both.right]) {
+    put_long(&room, &to, side.usual)
+    put_long(&room, &to, side.longest)
+    room.push(&to, u32(min(side.bytes, greatest(u32))))
+  }
+}
+
+positional fn long_at(words: [u32], at: u32 in 0..=2 * fact_words) -> u64 {
+  return u64(words[at] else 0) | (u64(words[at + 1] else 0) << 32)
+}
+
+positional fn side_at(words: [u32], at: u32 in 0..=fact_words) -> Weighed.Weight {
+  return Weighed.Weight(usual = long_at(words, at), longest = long_at(words, at + 2), bytes = words[at + 4] else 0)
+}
+
+positional fn read_costs(words: [u32], to: &Fact) {
+  let flags = words[0] else 0
+  to.is_proved = flags & 1 != 0
+  to.both.is_known = flags & 2 != 0
+  to.both.cases = words[1] else 0
+  to.both.left = side_at(words, 2)
+  to.both.right = side_at(words, 7)
+}
+
+/// Puts [one] behind [to], which [KeptModules.Made.facts] keeps.
+export positional fn put_fact(room: &Supplies.Supply, to: &Lists.List(u32), one: &Fact) {
+  let long = length(one.name)
+  room.push_all(&to, [one.start, one.end, wrap(u32(long))])
+  for k in 0..(long + 3) / 4 {
+    var word: u32 = 0
+    for n in 0..4 { word = word | (u32(one.name[4 * k + n] else 0) << (8 * n)) }
+    room.push(&to, word)
+  }
+  put_costs(&room, &to, &one)
+}
+
+/// Puts the facts in [words] behind [to].
+export positional fn read_facts(room: &Supplies.Supply, words: [u32], to: &Lists.List(Fact)) {
+  var rest = words
+  while length(rest) > 3 bound nowhere {
+    let one = stack(Fact)
+    one.start = rest[0]
+    one.end = rest[1]
+    let long = u64(rest[2])
+    let name = stack(Lists.List(u8))
+    for k in 0..long { room.push(&name, wrap(u8((rest[3 + k / 4] else 0) >> (8 * (k % 4))))) }
+    one.name = name.used()
+    let behind = 3 + (long + 3) / 4
+    read_costs(rest[behind..] else [], &one)
+    room.push(&to, one)
+    rest = rest[behind + fact_words..] else []
+  }
 }
 
 /// Whether the line with [key] holds.
-export positional fn holds(a: &Known, key: [u8]) -> bool { return has(a.keys.used(), key) }
+export positional fn holds(a: &Known, key: [u8]) -> bool { return entry_of(a.keys.used(), key) != "" }
 
-/// Notes that the line with [key] holds.
-export positional fn add(a: &Known, key: [u8], room: &Supplies.Supply) {
-  if length(key) == key_bytes and not a.holds(key) { room.push_all(&a.keys, key) }
+/// Has [to] know what is known of the line with [key], which holds.
+export positional fn costs_of(a: &Known, key: [u8], to: &Fact) {
+  let one = entry_of(a.keys.used(), key)
+  let words = stack([u32; fact_words])
+  for k in 0..fact_words { words[k] = load(u32, one[key_bytes + 4 * k..] else "") else 0 }
+  read_costs(words, &to)
+}
+
+/// Notes that the line with [key] holds, and what [one] says of it.
+export positional fn add(a: &Known, key: [u8], one: &Fact, room: &Supplies.Supply) {
+  if length(key) != key_bytes or a.holds(key) { return }
+  let words = stack(Lists.List(u32))
+  put_costs(&room, &words, &one)
+  room.push_all(&a.keys, key)
+  for word in words.used() { for n in 0..4u32 { room.push(&a.keys, wrap(u8(word >> (8 * n)))) } }
 }
 
 /// Has [a], which knows nothing yet, know what [bytes] say, which [bytes_of] gave.
 export positional fn read(a: &Known, bytes: [u8], room: &Supplies.Supply) {
-  room.push_all(&a.keys, bytes[0..length(bytes) / key_bytes * key_bytes])
+  room.push_all(&a.keys, bytes[0..length(bytes) / entry_bytes * entry_bytes])
   a.written = a.keys.count
 }
 
@@ -162,18 +253,18 @@ export positional fn follow(a: &Known, other: &Known, room: &Supplies.Supply) {
   a.written = sat(other.written - wrap(u32(length(keys) - length(most))))
 }
 
-positional fn last(keys: [u8]) -> [u8] { return keys[sat(length(keys) - most_keys * key_bytes)..] }
+positional fn last(keys: [u8]) -> [u8] { return keys[sat(length(keys) - most_keys * entry_bytes)..] }
 
 /// The bytes for a file that has [there] now, or nothing if [a] knows nothing new. Several processes can write one
 /// after the other, so what the file has by now stays.
 export positional fn bytes_of(a: &Known, there: [u8], room: &Supplies.Supply) -> [u8] {
   if a.keys.count <= a.written { return "" }
   let all = stack(Lists.List(u8))
-  room.push_all(&all, there[0..length(there) / key_bytes * key_bytes])
+  room.push_all(&all, there[0..length(there) / entry_bytes * entry_bytes])
   let rest: [u8] = a.keys.used()[a.written..] else ""
-  for k in 0..length(rest) / key_bytes {
-    let one = rest[key_bytes * k..][0..key_bytes] else { break }
-    if not has(there, one) { room.push_all(&all, one) }
+  for k in 0..length(rest) / entry_bytes {
+    let one = rest[entry_bytes * k..][0..entry_bytes] else { break }
+    if entry_of(there, one[0..key_bytes]) == "" { room.push_all(&all, one) }
   }
   a.written = a.keys.count
   return last(all.used())
@@ -328,26 +419,45 @@ example {
   let one: [u8] = "one digest of thirty-two bytes, "
   let two: [u8] = "and another one of just as many."
   let three: [u8] = "The first bytes are not enough.."
+  let fact = stack(Fact(start = 3, end = 9, name = "half'u32'identity", is_proved = true))
+  fact.both.left.usual = (1 << 40) + 5
+  fact.both.right.bytes = 7
   let a = stack(Known)
   not a.holds(one) and not a.holds("")
   a.bytes_of("", &room) == ""
-  a.add(one, &room)
-  a.add(one, &room)
-  a.add("", &room)
+  a.add(one, &fact, &room)
+  a.add(one, &fact, &room)
+  a.add("", &fact, &room)
   a.holds(one) and not a.holds(two) and not a.holds(one[0..31])
-  a.bytes_of("", &room) == one
+  let first = a.bytes_of("", &room)
+  length(first) == entry_bytes
   // The file has it now.
   a.bytes_of("", &room) == ""
+  let known = stack(Fact)
+  a.costs_of(one, &known)
+  known.is_proved and known.both.left.usual == (1 << 40) + 5 and known.both.right.bytes == 7
   let b = stack(Known)
   // A file that ends too early gives what is whole.
-  b.read(room.joined([one, two[0..9]]), &room)
+  b.read(room.joined([first, two[0..9]]), &room)
   b.holds(one) and not b.holds(two)
-  b.add(two, &room)
+  b.add(two, &fact, &room)
   // What another process put there in the meantime stays, and nothing stands there twice.
-  b.bytes_of(room.joined([one, three]), &room) == room.joined([one, three, two])
+  let other = stack(Known)
+  other.add(three, &fact, &room)
+  let there = room.joined([first, other.bytes_of("", &room)])
+  let all = b.bytes_of(there, &room)
+  length(all) == 3 * entry_bytes and all[0..2 * entry_bytes] == there
   let c = stack(Known)
   c.follow(&b, &room)
   c.holds(two) and c.bytes_of("", &room) == ""
+  // A module keeps the places and the names too.
+  let words = stack(Lists.List(u32))
+  put_fact(&room, &words, &fact)
+  put_fact(&room, &words, &fact)
+  let facts = stack(Lists.List(Fact))
+  read_facts(&room, words.used(), &facts)
+  let last = facts.get(1) else { return false }
+  facts.count == 2 and last.name == fact.name and last.end == 9 and last.both == fact.both
   let p = stack(Proofs)
   let proof: [u32] = [5, 6]
   p.put(one, proof, &room)

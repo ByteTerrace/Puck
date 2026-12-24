@@ -1217,13 +1217,41 @@ identity(x: T, to: T in 1..) {
 }
 ```
 
+A line that is so can still make code worse. So the compiler
+[weighs](../src/compiler/weighed.puck) both sides with its price model: as code of their
+own for the baseline target, for each version of the function, over up to 400 inputs that
+meet what stands behind `when`. The right side is refused (`X011`) if it is worse than the
+left one by more than a quarter in one of three things: the usual time, the longest time,
+or the bytes of its code with that of what it still calls. A quarter is how far a price may
+be from what a Steam Deck measures. Less than a cycle (0.29 ns) or 16 bytes never counts,
+since the model cannot tell such code apart. The message has both prices. With `==` the
+line stays true and tried, and changes no code:
+
+```puck
+identity(a: u32) {
+  small(a = a) => (a << 29) >> 29
+  small(a = a) == a % 1000003 % 8 when a < 1000
+}
+```
+
+The longest time knows nothing of `when`. The prices are the same on every machine, and
+follow from the code of the two sides alone: no other line changes them. They change with
+the price model. What is known of a line is known for one compiler, so the first check with
+another model weighs each line of the library and of the worlds again, and one that is
+clearly worse now is told as any mistake. Whoever changes the model mends it with that
+change. For that the difference has to grow past the margin, which a small correction does
+not do to a line that pays.
+
 This is decided whenever the module of the line is checked, so also by `run`, `build`,
 `compose`, `serve` and `link`. That a line holds is [kept](../src/puckc/README.md#what-a-save-does-again)
 until its code or that of something it calls changes, whatever the names and the comments say.
 It goes by the source alone. The limits
 count steps and gates, never time, so every machine makes the same code.
 
-`puckc proofs` asks the same of the rules of the built-in operators.
+`puckc proofs` asks the same of the rules of the built-in operators, and then lists the
+lines with `=>` of the library. `puckc proofs <path>...` lists those of these sources and
+those that they use: for each version whether it was proved or tried, what both sides cost,
+and how many calls have the right side now or keep the left one.
 
 What a line gives is what the code as written gives. `why`, the checker in constants and
 the trial of blocks run that code, and the machine code has the right sides in it.
@@ -1246,6 +1274,10 @@ The compiler uses a line before it puts functions into each other, and only wher
 - More calls go than come, or as many where the line has as many on both sides. What the
   left side worked out may be read elsewhere, and then stays.
 - The right side calls no function that leads back to the one that is changed.
+- The right side costs no more there, with the constants and the ranges that are known at
+  that place. For `over(a = a, b = 1u32 << n)` a product can be better than a division, and
+  for an `n` of 3 the left side is one shift. Then the call stays as it is, and nothing is
+  said. Of two that take the same time the one with fewer bytes is taken, and else the right.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
 for it. Shaders are not changed.

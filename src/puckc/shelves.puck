@@ -111,8 +111,8 @@ positional fn give(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   }
 }
 
-// The file for the keys of the lines with `=>` that hold.
-positional fn lines_in(m: &Shell.Shell, out: [u8]) -> [u8] { return m.room.joined([out, "/c/lines"]) }
+// The file for what is known of the lines with `=>` that hold.
+positional fn lines_in(m: &Shell.Shell, out: [u8]) -> [u8] { return m.room.joined([out, "/c/arrows"]) }
 
 /// Says how many modules [s] checked and what it did for their lines with `=>`, if `PUCK_KEPT` asks for it.
 export positional fn say_counts(m: &Shell.Shell, s: &Sessions.Session) {

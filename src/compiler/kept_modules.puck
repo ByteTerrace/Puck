@@ -47,6 +47,7 @@ export struct Made {
   lent: [u8]  /// The functions of others that its constants took, a name on each line.
   lines: Lines
   proofs: [u32]  /// The proofs of these lines, for the next time that the module is checked ([KeptProofs]).
+  facts: [u32]  /// What is known of these lines, as [KeptProofs.read_facts] reads it.
   // What the checker has to say of it, as [Said.Book] has it. A session that takes the module says the same.
   mistakes: [Said.Mistake]
   edits: [Said.Edit]
@@ -236,6 +237,7 @@ positional fn is_settled(p: &Place) -> bool {
       and is_in(&arena, &none_of, made.sees)
       and is_in(&arena, &none_of, made.lent)
       and is_in(&arena, &none_of, made.proofs)
+      and is_in(&arena, &none_of, made.facts)
       and is_in(&arena, &none_of, made.mistakes)
       and is_in(&arena, &none_of, made.edits)
       and is_in(&arena, &none_of, made.words)
@@ -281,6 +283,7 @@ positional fn move(made: &Made, by: u64) {
   made.sees = moved_text(made.sees, by)
   made.lent = moved_text(made.lent, by)
   made.proofs = moved(made.proofs, by)
+  made.facts = moved(made.facts, by)
   made.mistakes = moved(made.mistakes, by)
   made.edits = moved(made.edits, by)
   made.words = moved_text(made.words, by)

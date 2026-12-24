@@ -80,9 +80,9 @@ export struct Told {
 /// not the value in the middle ([About.answer]), or it is worked out by what it is to try ([About.circular]). It can be
 /// [About.idle], where too few inputs meet what stands behind its `when`, and [About.unused] with a right side that
 /// never takes the place of the left one, or [About.unproved], where nothing shows that it could ([Settled]), and
-/// [About.partly], where that is so only for some versions of a function. A block is [About.scarce] if too few inputs
-/// were found that its types allow. Nothing is known of the blocks of a module that is [About.unmade], which `puckc`
-/// cannot make the machine code of.
+/// [About.partly], where that is so only for some versions of a function, and [About.dear], where that would cost more
+/// ([Weighed]). A block is [About.scarce] if too few inputs were found that its types allow. Nothing is known of the
+/// blocks of a module that is [About.unmade], which `puckc` cannot make the machine code of.
 export enum About: u8 {
   example = 0
   property = 1
@@ -95,6 +95,7 @@ export enum About: u8 {
   partly = 8
   scarce = 9
   unmade = 10
+  dear = 11
 }
 
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
