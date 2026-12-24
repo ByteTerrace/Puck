@@ -317,10 +317,12 @@ export positional fn key_of(a: &Answers.Answer, j: &Job, page: u32) -> [u8] {
   // The links of the comments.
   for k in a.table.outgoing(page) {
     let r = a.table.references.get(k) else { break }
-    if r.use != .links or r.is_way or r.is_local { continue }
+    if r.use != .links or r.is_way { continue }
+    let _ = p.word(r.start)
+    let _ = p.flag(r.is_local)
+    if r.is_local { continue }
     let place = if r.name == "" then nowhere else place_of(&j, r.to, r.name)
     let to = j.places.get(place) else Place(mark = (j.leaves[r.to] else Leaf()).mark)
-    let _ = p.word(r.start)
     let _ = p.flag(place != nowhere)
     let _ = p.digest(to.mark)
     if place != nowhere and not to.seen { a.say(destination(&a, &j, leaf.folder, place, r.member)) }
@@ -436,17 +438,19 @@ positional fn destination(a: &Answers.Answer, j: &Job, folder: [u8], to: u32, me
 
 // ---- What the comments say
 
-// Where the link between the bytes [at] and [end] of the page [page] leads, or nothing.
-positional fn leads(a: &Answers.Answer, j: &Job, page: u32, at: u32, end: u32, folder: [u8]) -> [u8] {
+// Only the brackets that the checker followed are links. Others, as in `items[i]`, stay in the code.
+// A parameter has no page and gives the empty path.
+positional fn leads(a: &Answers.Answer, j: &Job, page: u32, at: u32, end: u32, folder: [u8]) -> [u8]? {
   let t = &a.table
   for k in t.outgoing(page) {
     let r = t.references.get(k) else { break }
-    if r.start < at or r.use != .links or r.is_way or r.is_local or r.end != end { continue }
+    if r.start < at or r.use != .links or r.is_way or r.end != end { continue }
+    if r.is_local { return "" }
     if r.name == "" { return relative(&a, folder, (j.leaves[r.to] else Leaf()).file) }
     let place = place_of(&j, r.to, r.name)
     if place != nowhere { return destination(&a, &j, folder, place, r.member) }
   }
-  return ""
+  return none
 }
 
 // The line [line] of the page [page] with its links as Markdown has them. That to a parameter is only code, as a
@@ -471,7 +475,11 @@ positional fn linked(a: &Answers.Answer, j: &Job, page: u32, line: Grammar.Span,
       wrap(at += 1)
       continue
     }
-    let to = leads(&a, &j, page, at, end, folder)
+    let to = leads(&a, &j, page, at, end, folder) else {
+      room.push_all(&all, text[at..end + 1] else "")
+      at = wrap(end + 1)
+      continue
+    }
     if to != "" { room.push(&all, '[') }
     room.push(&all, '`')
     room.push_all(&all, text[at + 1..end] else "")
