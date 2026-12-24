@@ -2872,11 +2872,12 @@ positional fn again(w: &Work, turn: u32, gap: Checking.Gap) -> bool {
 positional fn turns(c: &Checking.Checking, w: &Work, at: u32, end: &Exits) -> u32 {
   let head = stack(State)
   let after = stack(State)
-  let first = sat(sat(at + 1) + row_at(&w, at).to)
+  let loop_ = row_at(&w, at)
+  let first = sat(sat(at + 1) + loop_.to)
   for k in sat(at + 1)..first { act(&c, &w, row_at(&w, k)) }
   let done = w.met[at] else nowhere
   // Even a loop with no stores can hand a different view to a variable on its next turn.
-  if first == sat(at + 1) and done != nowhere and (w.busy[at] else 0) == (w.busy[done] else 1) {
+  if loop_.to == 0 and done != nowhere and (w.busy[at] else 0) == (w.busy[done] else 1) {
     let was = w.now.is_reached
     let goes_back = w.goes_back
     w.goes_back = true
@@ -2891,7 +2892,7 @@ positional fn turns(c: &Checking.Checking, w: &Work, at: u32, end: &Exits) -> u3
   let way = w.way
   w.way = 0
   var last = nowhere
-  for turn in 0..nowhere {
+  for turn in 0..loop_.by {
     let out = stack(State)
     let next = stack(State)
     lend(&w, &out)
@@ -2907,7 +2908,7 @@ positional fn turns(c: &Checking.Checking, w: &Work, at: u32, end: &Exits) -> u3
     settle(&w, &w.now, at)
     let grows = hand_on(&c, &w, at, first, had)
     let is_more = meet(&c, &w, &head, &w.now, 0, 0)
-    if not is_more and not grows { break }
+    if (not is_more and not grows) or turn + 1 == loop_.by { break }
     if not again(&w, turn, .turns) { break }
     copy(&c, &w.now, &head)
   }

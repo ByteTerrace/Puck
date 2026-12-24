@@ -767,7 +767,7 @@ export enum Goes: u8 {
   either = 22
   way = 23     /// Such a way ends, and goes on as [Flow.by] says: 0, or as in [Exit].
   met = 24     /// Behind both of them.
-  turns = 25   /// The turns of a loop begin with [Flow.to] rows for the first turn,
+  turns = 25   /// The loop starts with [Flow.to] rows for the first of at most [Flow.by] turns,
   again = 26   /// one of them ends, and goes on as [Flow.by] says,
   over = 27    /// and the loop is done.
   runs = 28    /// The next [called] runs the block [Flow.to],

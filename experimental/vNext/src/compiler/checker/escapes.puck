@@ -598,7 +598,7 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     hold_all(&c, code.read_at(at, 0), true)
   } else if op == .loop {
     let head = c.flows.count
-    tell(&c, .turns, 0, 0, 0)
+    tell(&c, .turns, 0, 0, clamp(step.number, 1, greatest(u32)))
     let slots = stack(Lists.List(Edited.Slot))
     code.slots(at, &slots)
     for one in slots.used() {
@@ -621,10 +621,9 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     } else {
       let slots = stack(Lists.List(Edited.Slot))
       code.slots(owner, &slots)
-      for one in slots.used() {
-        tell_both(&c, .joins, one.next, one.param, how)
-        tell_both(&c, .joins, one.next, one.give, how)
-      }
+      // All read the parameters of this turn before any parameter takes its value for the next.
+      for one in slots.used() { tell_both(&c, .joins, one.next, one.give, how) }
+      for one in slots.used() { tell_both(&c, .joins, one.give, one.param, how) }
       tell(&c, .again, 0, 0, how)
     }
   } else if op == .call {
