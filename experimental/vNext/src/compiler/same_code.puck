@@ -38,9 +38,10 @@ export enum Answer: u8 {
   proved = 1   /// Its sides are the same for all inputs for which what stands behind its `when` holds.
 }
 
-/// Says of each line with `=>` in the function [row] of [m], in their order, whether it is proved. [m] has the code of
-/// all that is called as it was written, before [Swaps]: a line must not be proved with itself. [rows] is that of
-/// [Merged.by_symbol] and [terms] are the rules of [Rules.table].
+/// Says of each line with `=>` in the function [row] of [m], in their order, whether it is proved. Only the first can
+/// be: the code behind a line goes on as if that held. [m] has the code of all that is called as it was written, before
+/// [Swaps]: a line must not be proved with itself. [rows] is that of [Merged.by_symbol] and [terms] are the rules of
+/// [Rules.table].
 export positional fn ask(
   c: &Edited.Code,
   to: &Edited.Written,
@@ -59,7 +60,7 @@ export positional fn ask(
     for k in 0..made.count {
       let one = made.get(k) else { break }
       if answers.count <= first + k { c.room.push(&answers, .open) }
-      if one == .proved { let _ = answers.set(index = first + k, item = one) }
+      if one == .proved and k == 0 { let _ = answers.set(index = first, item = one) }
     }
     if not any(for k in first..max(first, answers.count) { (answers.get(k) else .open) == .open }) { return }
   }

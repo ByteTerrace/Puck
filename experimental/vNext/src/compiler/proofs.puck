@@ -46,12 +46,12 @@ export positional fn ask(
     for _ in same.used() { keeps.push(&lines, BitProofs.Line(outcome = .proved)) }
     return false
   }
-  BitProofs.judge(&room, &m, rows, row, limits, kept, &keeps, &lines, &numbers, &log)
+  BitProofs.judge(&room, &m, rows, row, limits, BitProofs.Most(), kept, &keeps, &lines, &numbers, &log)
   let is_whole = all(for nth in first..lines.count { (lines.get(nth) else BitProofs.Line()).outcome == .proved })
   if length(kept) != 0 and not is_whole {
     lines.truncate(first)
     log.clear()
-    BitProofs.judge(&room, &m, rows, row, limits, [], &keeps, &lines, &numbers, &log)
+    BitProofs.judge(&room, &m, rows, row, limits, BitProofs.Most(), [], &keeps, &lines, &numbers, &log)
   }
   // What does not fit is searched for, and that comes to another proof.
   let is_spared = is_whole and length(kept) != 0 and log.used() == kept
