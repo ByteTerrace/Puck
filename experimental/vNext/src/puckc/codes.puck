@@ -100,6 +100,7 @@ export struct Item {
   is_function: bool = false
   is_read: bool = false
   names: [Visit] = []         // What the function names, once [is_read]: each function and constant once.
+  met: u32 = 0                // The last question of [constants] that came by here, by [Homes.asked].
 }
 
 /// The functions and constants of a module, by their names too, and what it shows and has for itself.
@@ -112,7 +113,7 @@ export struct Home {
 }
 
 /// The functions and constants of the modules of a session, each module read once somebody asks. It is for [constants].
-export struct Homes { all: &[Home] }
+export struct Homes { all: &[Home] asked: u32 }
 
 // The constant [name] among [constants], as a number.
 positional fn worth(face: &Interfaces.Interface, name: [u8]) -> i256? {
@@ -223,16 +224,19 @@ export positional fn constants(s: &Sessions.Session, h: &Homes, part: u32, name:
   let own = &home_at(&s, &h, part)[0] else { return }
   let open = stack(Lists.List(Visit))
   let first = own.item_named(name) else { return }
+  wrap(h.asked += 1)
+  if let item = &own.items.used()[first] { item.met = h.asked }
   s.room.push(&open, Visit(part = part, item = first))
   var next: u32 = 0
-  while next < open.count bound 4096 {
+  while next < open.count bound nowhere {
     let now = open.used()[next] else { break }
     next += 1
     for one in names_of(&s, &h, now) {
       let there = &home_at(&s, &h, one.part)[0] else { continue }
-      let item = there.items.get(one.item) else { continue }
-      if any(for x in open.used() { x == one }) { continue }
-      // A constant leads no further.
+      let item = &there.items.used()[one.item] else { continue }
+      if item.met == h.asked { continue }
+      item.met = h.asked
+      // A constant can be made of others.
       s.room.push(&open, one)
       if not item.is_function { add(&s, &there, item, one.part, part, &to) }
     }
@@ -265,23 +269,14 @@ positional fn holds(immediate: i64, bytes: u32 in 1..=8, value: i256) -> bool {
   return own & mask == other & mask
 }
 
-/// Puts the column heads for [write_step] behind [p], prefixed by [front] (`"; "` in assembly blocks, `" "` in
-/// listings).
-export positional fn write_header(p: &Excerpts.Page, front: [u8]) {
-  p.write(front)
-  p.write("addr  instruction                                   cycles  uops  notes\n")
-}
+/// The columns of [write_step]. Latency is the most until the first result, not a share of the statement's time.
+export const columns: [u8] = "; Offset  Instruction                   Latency (cycles)  uops\n"
 
-// Writes [n] right-aligned in [width] spaces.
-positional fn write_aligned(p: &Excerpts.Page, n: u64, width: u32) {
-  var digits: u32 = 1
-  var left = n
-  while left >= 10 bound 24 {
-    left /= 10
-    sat(digits += 1)
-  }
-  for _ in digits..max(digits, width) { p.write(" ") }
-  p.write_number(n)
+// Right align [text] up to [end], counting from the start of the row.
+positional fn right(p: &Excerpts.Page, start: u32, end: u32, text: [u8]) {
+  let used = sat(p.text.count - start) + length(text)
+  for _ in min(used, end)..u64(end) { p.write(" ") }
+  p.write(text)
 }
 
 /// Puts the instruction [i] behind [p] with its cycles and its operations. [name] is what it refers to outside of the
@@ -297,48 +292,32 @@ export positional fn write_step(
 ) {
   let digits = stack([u8; Texts.longest_number])
   let at = wrap(i.at - origin)
-  p.write("  ")
-  p.write(Texts.hexadecimal(value = at & 0xFFFF, least = 4, capitals = false, to = digits))
+  let start = p.text.count
+  right(&p, start, 8, Texts.hexadecimal(value = at, least = 4, capitals = false, to = digits))
   p.write("  ")
   let line = stack(Lists.List(u8))
   Listing.write(r = &p.room, to = &line, i = i, origin = origin, name = name)
-  let text = line.used()
-  p.write(text)
-  for _ in length(text)..max(length(text), 44) { p.write(" ") }
+  p.write(line.used())
   let step = stack(Instructions.Step)
   step = i
   let t = Cores.timing(&core, &step) else Cores.Timing()
   p.write("  ")
-  write_aligned(&p, t.latency, 6)
+  right(&p, start, 56, Texts.decimal(t.latency, digits))
   p.write("  ")
-  write_aligned(&p, t.counts, 4)
-  var has_note = false
+  right(&p, start, 62, Texts.decimal(t.counts, digits))
   if t.holds > 1 {
-    p.write(if has_note then ", " else "  ")
-    has_note = true
-    p.write("holds ")
+    p.write("  ; holds ")
     p.write_number(t.holds)
   }
-  // The cycles in front are the most until the first result, for whatever it waits.
   for one in told {
     if one.mark != .width or one.at != at { continue }
     let usual = core.sized(&step, t, i32(min(one.number, 128))).latency
-    p.write(if has_note then ", " else "  ")
-    has_note = true
-    p.write("usually ")
+    p.write("  ; usually ")
     p.write_number(usual)
     p.write(if usual == 1 then " cycle" else " cycles")
   }
-  if t.uses & .later != .nothing {
-    p.write(if has_note then ", " else "  ")
-    has_note = true
-    p.write("upper half +1 cycle")
-  }
-  if Cores.waits_for_flags(t) {
-    p.write(if has_note then ", " else "  ")
-    has_note = true
-    p.write("+1 cycle after flags")
-  }
+  if t.uses & .later != .nothing { p.write("  ; the upper half a cycle later") }
+  if Cores.waits_for_flags(t) { p.write("  ; a cycle more behind the flags") }
   let bytes = Listing.number_bytes(i = i)
   var is_first = true
   for c in constants {

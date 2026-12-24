@@ -1,0 +1,30 @@
+// Rules that could go on for ever, by themselves or with others. Each has to go down in the one order for all of them.
+module OperatorRules
+/// Lines that do not go down.
+export rules table(x, y, s, a: const, b: const) {
+  // This one undoes itself.
+  // says X012 "`y | x` is as high as the whole left side"
+  x | y => y | x
+  // `not x == y => x != y` would undo this.
+  // says X012 "`x - x / a * a == 0` is as high as the whole left side"
+  x - x / a * a != 0 => not x - x / a * a == 0 when once
+  // `x % a => x - x / a * a` brings back what stands on the left.
+  // says X012 "`(x >> log(a & -a)) % (a / (a & -a))` is heavier than everything on the left side"
+  x - x / a * a == 0 => (x & ((a & -a) - 1)) == 0 and (x >> log(a & -a)) % (a / (a & -a)) == 0
+  // For an odd `a` that one meets its own result again. Without those it ends, but no lighter operator says so.
+  // says X012 "`(x >> log(a & -a)) % (a / (a & -a))` is heavier than everything on the left side"
+  x - x / a * a == 0 => (x & ((a & -a) - 1)) == 0 and (x >> log(a & -a)) % (a / (a & -a)) == 0 when not odd(a)
+  // A product with a power of two becomes a shift.
+  // says X012 "is heavier than everything on the left side"
+  (x & a) | ((x & a) << b) => wrap((x & a) * ((1 << b) + 1))
+  // says X012 "is no lower than what has an operator of this weight on the left side"
+  min(x, y) + x => min(x, y + x)
+  // Constants are of one height, unless nothing else differs. Then `when` has to say which one is nearer to zero.
+  // says X012 "nothing says that those are nearer to zero"
+  x % a => x % -a when a != 0
+  // says X012 "nothing says that those are nearer to zero"
+  x + a => x + (a - 2) when a - 2 < a
+  // Without a sign, as `when` could say, `u64(x)` would be one conversion. With one it is two.
+  // says X012 "`u64(x)` is as high as the whole left side"
+  u64(i32(x)) => u64(x)
+}

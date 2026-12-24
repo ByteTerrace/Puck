@@ -15,8 +15,10 @@ import Evaluator
 import Facts
 import Lists
 import Pir
+import Rewrites
 import Rules
 import Spans
+import Texts
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -25,12 +27,12 @@ const nowhere: u32 = Pir.nowhere
 const most_moving: u32 = 3
 // The farthest that is added to an address in one step. Later passes add a little more, and 32 bits have to hold all.
 const far: i64 = 1 << 30
-// How many steps above each other a rule can read, the most values that it is shown, and the room with what it makes.
-const deep: u8 = 4
-const most_shown: u32 = 40
-const most_nodes: u32 = 64
-// How many rules can follow one another from one step on. More would go round in a circle.
-const most_rules: u32 = 100
+/// How many rules can follow one another from one step on. Each rule goes down in one order ([RuleOrder]), so any
+/// number of them ends. If there would be more, something is wrong with that, and the code is refused
+/// ([Edited.Endless]): what it is would hang on this number.
+export const most_rules: u32 = 100
+// Of so many rules a refusal tells.
+const last_rules: u32 = 6
 
 /// What [number] goes by.
 export struct Given {
@@ -74,8 +76,10 @@ struct Work {
   heads: &[u32]
   entries: Lists.List(Entry)
   before: u32               // How many steps there were at first.
-  follow: u32               // How many rules led to this step.
-  around: &[Around]
+  follow: u32               // How many rules led to this step,
+  began: u32                // from which one on,
+  last: [u32; 6]            // and the last of them, each at its number in that order.
+  around: Around
 }
 
 /// Numbers all values of [c]. For [Given.asks] it puts the places of the rule in [found]: for each how many steps it is
@@ -87,7 +91,6 @@ export positional fn number(c: &Edited.Code, given: &Given, found: &Lists.List(u
   w.heads = c.room.zeros(Bits.ceil_power_of_two(x = max(c.steps.count, 16) % (1 << 24)))
   let heads = w.heads
   Views.fill(to = heads, value = nowhere)
-  w.around = room([Around; 1], &c.room.from) else { return }
   w.before = c.steps.count
   for v in 0..c.values.count { c.room.push(&w.facts.about, Facts.About(uses = 0)) }
   for at in c.order(0) {
@@ -162,7 +165,10 @@ positional fn close(c: &Edited.Code, w: &Work) -> u32 {
 // Looks at the step [at], and gives the one to go on with.
 positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32)) -> u32 {
   c.settle(at)
-  if at < w.before { w.follow = 0 }
+  if at < w.before {
+    w.follow = 0
+    w.began = at
+  }
   let step = c.step(at)
   let op = step.op
   let after = c.place(at).after
@@ -696,24 +702,26 @@ positional fn holds_always(c: &Edited.Code, condition: u32) -> bool {
 
 // ---- Rules
 
-// What rules see of the steps around one: nodes, the value of each or [Pir.nowhere], how many steps it stands above the
-// first, and the step that makes it.
+// What rules see of the steps around one: nodes, the value of each or [Pir.nowhere], the step that makes it, and how
+// much of it was looked at. A rule asks for as much as its left side has ([see]).
 struct Around {
-  nodes: [Rules.Node; 64]
-  values: [u32; 64]
-  levels: [u8; 64]
-  steps: [u32; 64]
-  count: u32 in 0..=64
+  nodes: Lists.List(Rewrites.Node)
+  values: Lists.List(u32)
+  steps: Lists.List(u32)
+  seen: Lists.List(Seen)
 }
 
-positional fn show(a: &Around, value: u32, level: u8) -> u32 {
-  if a.count >= most_nodes { return 0 }
-  a.nodes[a.count] = Rules.Node()
-  a.values[a.count] = value
-  a.levels[a.count] = level
-  a.steps[a.count] = nowhere
-  a.count += 1
-  return a.count - 1
+enum Seen: u8 {
+  nothing = 0
+  facts = 1  // What is known of the value,
+  parts = 2  // and what it is made of.
+}
+
+positional fn show(c: &Edited.Code, a: &Around, value: u32) -> u32 {
+  c.room.push(&a.values, value)
+  c.room.push(&a.steps, nowhere)
+  c.room.push(&a.seen, .nothing)
+  return c.room.put(&a.nodes, Rewrites.Node())
 }
 
 // Whether a rule can read a step of [op].
@@ -726,32 +734,42 @@ positional fn is_ruled(op: Pir.Op) -> bool {
       or op.within(.convert, .raw)
 }
 
-// Looks at the node [k] of [a], and puts what it reads behind the others.
-positional fn look(c: &Edited.Code, w: &Work, a: &Around, k: u32 in 0..64) {
-  let value = a.values[k]
+// Has the node [k] of [a] say what is known of its value, and if it [opens] that what it is made of.
+positional fn see(c: &Edited.Code, w: &Work, a: &Around, k: u32, opens: bool) {
+  let seen = a.seen.get(k) else { return }
+  if seen == .nothing { learn(&c, &w, &a, k) }
+  if seen == .parts or not opens { return }
+  let _ = a.seen.set(index = k, item = .parts)
+  take_apart(&c, &w, &a, k)
+}
+
+positional fn learn(c: &Edited.Code, w: &Work, a: &Around, k: u32) {
+  let _ = a.seen.set(index = k, item = .facts)
+  let value = a.values.get(k) else { return }
+  let node = &a.nodes.used()[k] else { return }
   if value == nowhere { return }
   let type = c.type(value)
-  let node = &a.nodes[k]
   node.same = k
   let known: i128? = Facts.constant(&c, if k == 0 then nowhere else value)
   let bits = c.step(c.maker(value))
   if (type.lanes != 1 and not w.given.asks)
       or (k != 0 and known == none and bits.op == .constant and type.lanes == 1 and not type.kind.is_float()) {
+    // Nothing is said of it, and no rule reads it.
+    let _ = a.seen.set(index = k, item = .parts)
     return
   }
   node.kind = type.kind
   node.once = (w.facts.about.get(value) else Facts.About()).uses == 1
-  for other in 0..k {
-    if a.values[other] != nowhere and w.facts.class(a.values[other]) == w.facts.class(value) {
-      node.same = other
-      break
-    }
+  let class = w.facts.class(value)
+  if let first = first_position(for other in a.values.used() where other != nowhere and w.facts.class(other) == class) {
+    node.same = first
   }
   if let number = known {
     node.op = .constant
     node.low = number
     node.high = number
     node.nonzero = number != 0
+    let _ = a.seen.set(index = k, item = .parts)
     return
   }
   if k != 0 and Facts.is_word(type) {
@@ -763,13 +781,15 @@ positional fn look(c: &Edited.Code, w: &Work, a: &Around, k: u32 in 0..64) {
     node.low = 0
     node.high = 1
   }
+}
+
+// Has the node [k] be the step that makes its value, and puts what that reads behind the others.
+positional fn take_apart(c: &Edited.Code, w: &Work, a: &Around, k: u32) {
+  let value = a.values.get(k) else { return }
   let at = c.maker(value)
   let step = c.step(at)
-  let level = a.levels[k]
-  if at == nowhere or level >= deep or a.count > most_shown - 4 or not is_ruled(step.op) { return }
-  node.op = step.op
-  node.mode = step.mode
-  a.steps[k] = at
+  if value == nowhere or at == nowhere or not is_ruled(step.op) { return }
+  let _ = a.steps.set(index = k, item = at)
   var first = c.read_at(at, 0)
   var second = c.read_at(at, 1)
   if step.op.trades() and Facts.constant(&c, first) != none {
@@ -778,34 +798,39 @@ positional fn look(c: &Edited.Code, w: &Work, a: &Around, k: u32 in 0..64) {
     first = second
     second = other
   }
-  let next = level + 1
+  var op = step.op
+  var ends = nowhere
+  let early = Facts.constant(&c, first) != none
   if not w.given.asks and (step.op == .less or step.op == .greater) and not c.type(first).kind.is_float() {
     // A comparison with a constant leaves out no end.
-    let early = Facts.constant(&c, first) != none
     let number: i128? = Facts.constant(&c, if early then first else second)
     if let of = number {
       let least = sat(of + (if early == (step.op == .less) then 1 else -1))
       if least > least(i128) and least < greatest(i128) {
-        node.op = if step.op == .less then .at_most else .at_least
-        let own = show(&a, nowhere, deep)
-        if let made = &a.nodes[own] {
-          made.op = .constant
-          made.kind = c.type(first).kind
-          made.low = least
-          made.high = least
-          made.nonzero = least != 0
-          made.same = own
-        }
-        let other = show(&a, if early then second else first, next)
-        node.a = if early then own else other
-        node.b = if early then other else own
-        return
+        op = if step.op == .less then .at_most else .at_least
+        ends = show(&c, &a, nowhere)
+        let made = Rewrites.Node(
+          op = .constant,
+          kind = c.type(first).kind,
+          nonzero = least != 0,
+          same = ends,
+          low = least,
+          high = least,
+        )
+        let _ = a.nodes.set(index = ends, item = made)
+        let _ = a.seen.set(index = ends, item = .parts)
       }
     }
   }
-  node.a = show(&a, first, next)
-  if step.operands.count > 1 { node.b = show(&a, second, next) }
-  if step.operands.count > 2 { node.c = show(&a, c.read_at(at, 2), next) }
+  let one = if ends != nowhere and early then ends else show(&c, &a, first)
+  let two = if step.operands.count <= 1 then 0 else if ends != nowhere and not early then ends else show(&c, &a, second)
+  let three = if step.operands.count <= 2 then 0 else show(&c, &a, c.read_at(at, 2))
+  let node = &a.nodes.used()[k] else { return }
+  node.op = op
+  node.mode = step.mode
+  node.a = one
+  node.b = two
+  node.c = three
 }
 
 // Puts what the first rule that holds says in the place of the step [at], and gives the first step to look at then, [at]
@@ -813,29 +838,34 @@ positional fn look(c: &Edited.Code, w: &Work, a: &Around, k: u32 in 0..64) {
 positional fn rewritten(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32)) -> u32 {
   let result = c.result(at)
   if not is_ruled(c.step(at).op) or (c.type(result).lanes != 1 and not w.given.asks) { return nowhere }
-  let a = &w.around[0] else { return nowhere }
-  a.count = 0
-  let _ = show(&a, result, 0)
-  for k in 0..most_nodes {
-    if k >= a.count { break }
-    look(&c, &w, &a, k)
-  }
-  let given = a.count
+  let a = &w.around
+  a.nodes.clear()
+  a.values.clear()
+  a.steps.clear()
+  a.seen.clear()
+  let _ = show(&c, &a, result)
   if w.given.asks {
     record(&c, &w, &a, &found)
     return nowhere
   }
-  if w.follow >= most_rules { return nowhere }
-  let made = Rules.rewrite(terms = w.given.rules, nodes = &a.nodes, count = given, root = 0)
-  if made == nowhere { return nowhere }
+  if c.endless.is_so { return nowhere }
+  let done = Rewrites.rewrite(terms = w.given.rules, nodes = &a.nodes, root = 0, room = &c.room, see = (k, opens) {
+    see(&c, &w, &a, k, opens)
+  }) else { return nowhere }
+  if w.follow >= most_rules {
+    give_up(&c, &w, at)
+    return nowhere
+  }
+  w.last[w.follow % last_rules] = done.rule
+  let made = done.node
+  let given = a.values.count
   wrap(w.follow += 1)
   var next = at
-  for k in 0..most_nodes {
-    if k > made { break }
-    if k < given and a.values[k] != nowhere { continue }
-    let node = a.nodes[k]
+  for k in 0..a.nodes.count {
+    if (a.values.get(k) else nowhere) != nowhere { continue }
+    let node = a.nodes.get(k) else { break }
     let value = if k == made then result else fresh(&c, &w, Pir.single(kind = node.kind))
-    a.values[k] = value
+    if k < given { let _ = a.values.set(index = k, item = value) } else { c.room.push(&a.values, value) }
     var row = Pir.Step(op = node.op, mode = node.mode, mark = c.step(at).mark)
     let reads = stack([u32; 3])
     var count: u32 in 0..=3 = 0
@@ -845,30 +875,124 @@ positional fn rewritten(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u
       count = if node.op == .select or node.op == .clamp then 3
           else if node.op.is_binary() or node.op.is_comparison() then 2
           else 1
-      reads[0] = a.values[node.a] else 0
-      reads[1] = a.values[node.b] else 0
-      reads[2] = a.values[node.c] else 0
+      reads[0] = a.values.get(node.a) else 0
+      reads[1] = a.values.get(node.b) else 0
+      reads[2] = a.values.get(node.c) else 0
     }
     let one = c.add(row, reads[0..count], [value], at)
     if next == at { next = one }
   }
-  if made < given and a.values[made] != result { c.replace(result, a.values[made]) }
+  let stands = a.values.get(made) else result
+  if made < given and stands != result { c.replace(result, stands) }
   c.remove(at)
   return next
 }
 
+// Says that the rules do not end that were first used on the step [Work.began], which is the step [at] now.
+positional fn give_up(c: &Edited.Code, w: &Work, at: u32) {
+  let names = stack(Lists.List(u32))
+  let began = stack(Lists.List(u8))
+  let now = stack(Lists.List(u8))
+  let rules: &[u32] = c.room.zeros(last_rules)
+  spell(&c, w.began, &names, &began, 0, true) else { return }
+  spell(&c, at, &names, &now, 0, true) else { return }
+  for k in 0..length(rules) { rules[k] = w.last[(w.follow + k) % last_rules] }
+  c.endless = Edited.Endless(
+    is_so = true,
+    mark = c.step(w.began).mark,
+    began = began.used(),
+    now = now.used(),
+    rules = rules,
+  )
+}
+
+/// Tells of the expression [of] that the rules in [text] do not come to an end with.
+export positional fn say_endless(of: &Edited.Endless, text: [u8], told: &Texts.Writer) {
+  told.write("more than ")
+  told.write_number(most_rules)
+  told.write(" could be used one after another on `")
+  told.write(of.began)
+  told.write("`, which is `")
+  told.write(of.now)
+  told.write("` now. The last ones were")
+  var sign: [u8] = " `"
+  let rules = of.rules
+  for k in 0..length(rules) {
+    let nth = rules[k]
+    if any(for one in rules[0..k] { one == nth }) { continue }
+    told.write(sign)
+    told.write(Rules.line_of(text, nth))
+    told.write("`")
+    sign = " and `"
+  }
+  told.write(". This is a fault of the rules and not of the program.")
+}
+
+// How deep an expression is told.
+const most_spelled: u32 = 6
+
+// Puts the step [at] behind [to] as rules are written, with a letter for each value whose step no rule reads. What is
+// not [bare] stands in parentheses.
+positional fn spell(
+  c: &Edited.Code,
+  at: u32,
+  names: &Lists.List(u32),
+  to: &Lists.List(u8),
+  level: u32,
+  bare: bool,
+) depth 8 bound 4096 {
+  let step = c.step(at)
+  let op = step.op
+  let count = min(step.operands.count, 3)
+  let kind = c.type(c.result(at)).kind
+  let word = if op.within(.convert, .wrap) then kind.name() else Rules.word_of(op, count)
+  let is_sign = count == 2 and op != .least and op != .greatest and not op.within(.rotate_left, .rotate_right)
+  let is_choice = op == .select
+  let is_named = not is_sign and not is_choice
+  if is_named { c.room.push_all(&to, word) }
+  if is_named or not bare { c.room.push(&to, '(') }
+  if is_choice { c.room.push_all(&to, "if ") }
+  for k in 0..count {
+    if k > 0 {
+      if is_sign {
+        c.room.push(&to, ' ')
+        c.room.push_all(&to, word)
+        c.room.push(&to, ' ')
+      } else {
+        c.room.push_all(&to, if not is_choice then ", " else if k == 1 then " then " else " else ")
+      }
+    }
+    let value = c.read_at(at, k)
+    let from = c.maker(value)
+    if let number = Facts.constant(&c, value) {
+      if number < 0 { c.room.push(&to, '-') }
+      c.room.push_all(&to, c.room.decimal(wrap(u64(abs(number)))))
+    } else if from != nowhere and is_ruled(c.step(from).op) and level + 1 < most_spelled {
+      spell(&c, from, &names, &to, level + 1, is_named) else { return }
+    } else {
+      let nth = first_position(for one in names.used() where one == value) else c.room.put(&names, value)
+      c.room.push(&to, "xyzwvutsrqponm"[nth % 14])
+    }
+  }
+  if is_named or not bare { c.room.push(&to, ')') }
+}
+
 // Notes where the one rule stands at the first node of [a], if it does.
 positional fn record(c: &Edited.Code, w: &Work, a: &Around, found: &Lists.List(u32)) {
-  let at = stack(Rules.Found)
+  let at = stack(Rewrites.Found)
   let whole = w.given.rules[0] else { return }
-  if not Rules.find(terms = w.given.rules, rule = 0, nodes = a.nodes[0..a.count], root = 0, found = &at) { return }
+  if not Rewrites.find(terms = w.given.rules, rule = 0, nodes = &a.nodes, root = 0, found = &at, see = (k, opens) {
+    see(&c, &w, &a, k, opens)
+  }) {
+    return
+  }
   // A part comes after what it is part of, so the other way round each step stands behind those that it reads.
   let first = c.room.put(&found, 0)
   var count: u32 = 0
-  for k in 1..clamp(whole.size, 1, most_nodes) {
+  for k in 1..clamp(whole.size, 1, Rules.most) {
     let term = w.given.rules[whole.size - k] else { return }
     if term.is != .step and term.is != .type { continue }
-    let mark = c.step(a.steps[(at.at[sat(whole.size - k - 1)] else 0) % most_nodes]).mark
+    let mark = c.step(a.steps.get(at.at[sat(whole.size - k - 1)] else 0) else nowhere).mark
     let before = found.used()[wrap(first + 1)..found.count] else { return }
     if any(for one in before { one == mark }) { continue }
     c.room.push(&found, mark)

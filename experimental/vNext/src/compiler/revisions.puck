@@ -37,6 +37,7 @@ export const no_operation: Operations.Operation = Operations.Operation(
   from = .none,
   op = .nothing,
   vector = .constant,
+  bit = .without,
   mode = .proved,
   fits = .nothing,
 )
