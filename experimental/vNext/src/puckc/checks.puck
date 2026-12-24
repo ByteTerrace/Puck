@@ -49,6 +49,12 @@ positional fn praise(told: Tried.Told) {
       Shell.say(", all there are for ")
       count_of(told.whole, "of them", "of them")
     }
+    if told.cut > 0 {
+      Shell.say(". ")
+      count_of(told.cut, "of them takes", "of them take")
+      Shell.say(" too many steps of the interpreter and stopped after ")
+      count_of(told.cut_inputs, "input", "inputs")
+    }
   }
   Shell.say(".")
   let all = sat(told.examples + drawn)
