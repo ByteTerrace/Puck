@@ -814,7 +814,8 @@ export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -
     if row.is_plain or not row.is_widest or not is_caller(row.name) { continue }
     let f = Pir.function(of = &m, symbol = symbol) else { continue }
     row.symbol = (m.steps.get(f.steps.at) else Pir.Step()).symbol
-    row.name = Pir.text(of = &m, symbol = row.symbol)
+    // The next link clears the texts of this one.
+    row.name = s.room.copy(Pir.text(of = &m, symbol = row.symbol))
   }
   return true
 }

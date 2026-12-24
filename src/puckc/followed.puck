@@ -192,6 +192,7 @@ positional fn begin(m: &Shell.Shell, c: &Child, folder: [u8], root: [u8], more: 
     m.room.push_all(&c.arguments, m.room.joined([word, "\0"]))
   }
   for word in more { m.room.push_all(&c.arguments, m.room.joined([word, "\0"])) }
+  m.room.push_all(&c.arguments, m.held())
   c.program = m.room.joined([m.own_path(), "\0"])
   c.process = 0
   c.code = 0

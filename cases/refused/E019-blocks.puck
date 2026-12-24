@@ -1,0 +1,180 @@
+// What lies in memory that a call took is followed however deep it lies, and through types that a function leaves open.
+module Followed
+import Arenas
+import Growable
+import Lists
+import Maps
+import Memory
+import Supplies
+
+struct Row { names: [[u8]] sizes: [u32] }
+struct Box { rows: [Row] title: [u8] }
+struct Two { a: &[[u8]] b: &[[u8]] }
+struct Named { name: [u8] title: [u8] }
+struct Shelf { title: [u8] names: [[u8]; 4] }
+struct Held { key: u8 value: V last: [u8] } where V in zeroed
+
+fn read(text: [u8], from: &Memory.Source) -> [Row] {
+  let rows = room([Row; 2], &from) else { return [] }
+  for k in 0..2 {
+    let names = room([[u8]; 2], &from) else { return [] }
+    for i in 0..2 { names[i] = text }
+    rows[k].names = names
+    rows[k].sizes = room([u32; 2], &from) else { return [] }
+  }
+  return rows
+}
+
+fn boxes(text: [u8], from: &Memory.Source) -> [Box] {
+  let made = room([Box; 2], &from) else { return [] }
+  for k in 0..2 { made[k] = Box(rows = read(text = text, from = &from), title = text) }
+  return made
+}
+
+fn more(from: &Memory.Source, had: &[Named]) -> &[Named] { return room([Named; 4], &from, had) else [] }
+fn titles(all: [Named], to: &Lists.List([u8]), r: &Supplies.Supply) { for one in all { r.push(&to, one.title) } }
+fn values(all: [Held(V)], to: &Lists.List(V), r: &Supplies.Supply) where V in zeroed {
+  for one in all { r.push(&to, one.value) }
+}
+fn held(value: V, last: [u8], from: &Memory.Source) -> [Held(V)] where V in zeroed {
+  let all = room([Held(V); 1], &from) else { return [] }
+  all[0] = Held(key = 1, value = value, last = last) else { return all }
+  return all
+}
+fn last_of(one: Held(V), to: &Lists.List([u8]), r: &Supplies.Supply) where V in zeroed { r.push(&to, one.last) }
+fn set(to: &Held(V), value: V, last: [u8]) where V in zeroed {
+  to.value = value
+  to.last = last
+}
+
+// The names in the rows are copies that end with them.
+export fn deep_copies(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let all = stack(Lists.List([u8]))
+  let own = room([u8; 4], &scratch.source) else { return 0 }
+  for box in boxes(text = own, from = &stays.from) {
+    for row in box.rows { for name in row.names { stays.push(&all, name) } }
+  }
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// Memory in memory in memory, all of one source.
+fn copies(from: &Memory.Source) -> [Row] {
+  let rows = room([Row; 1], &from) else { return [] }
+  let names = room([[u8]; 1], &from) else { return [] }
+  names[0] = room([u8; 4], &from) else { return [] }
+  rows[0].names = names
+  return rows
+}
+fn fill(box: &Box, from: &Memory.Source) { box.rows = copies(from = &from) }
+export fn deep_in_one(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let all = stack(Lists.List([u8]))
+  let box = stack(Box)
+  fill(box = &box, from = &scratch.source)
+  for row in box.rows { for name in row.names { stays.push(&all, name) } }
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// One list that is shown at two places is one: what is put there by the one is found by the other.
+fn twice(t: &Two, from: &Memory.Source) {
+  t.a = room([[u8]; 2], &from) else { return }
+  t.b = t.a
+}
+export fn one_list_twice(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let t = stack(Two)
+  twice(t = &t, from = &stays.from)
+  t.a[0] = gone else { return 0 }
+  scratch.reset(0)
+  let one = t.b[0] else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// Of a struct that leaves a type open other functions do not know what its members show.
+struct Desk { from: Memory.Source all: Lists.List(T) } where T in zeroed
+fn open(d: &Desk(T), from: &Memory.Source) where T in zeroed { d.from = from }
+fn put(d: &Desk(T), one: T) where T in zeroed { let _ = Growable.push(to = &d.all, item = one, from = &d.from) }
+export fn open_desk(scratch: &Arenas.Arena) -> u32 {
+  let d = stack(Desk(u32))
+  open(d = &d, from = &scratch.source)
+  put(d = &d, one = 7u32)
+  scratch.reset(0)
+  return d.all.get(0) else 0  // says E019 "gave that memory back"
+}
+
+// Where a list grows, each member of an element goes to its own place.
+export fn grown_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List(Named))
+  for _ in 0..9 { stays.push(&all, Named(name = text, title = gone)) }
+  scratch.reset(0)
+  let one = all.get(0) else { return 0 }
+  return one.title[0] else 0  // says E019 "`one` is used after"
+}
+
+export fn grown_room(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let two = room([Named; 2], &stays.from) else { return 0 }
+  two[0] = Named(name = text, title = gone) else { return 0 }
+  let four = more(from = &stays.from, had = two)
+  scratch.reset(0)
+  let one = four[0] else { return 0 }
+  return one.title[0] else 0  // says E019 "`one` is used after"
+}
+
+// What is copied is what lies in the array, and not all of its struct.
+export fn of_an_array(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  let shelf = stack(Shelf)
+  shelf.title = text
+  for k in 0..4 { shelf.names[k] = gone }
+  stays.push_all(&all, shelf.names[..])
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// It is only the one member that the function takes of each element.
+export fn one_member(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  let two = stack([Named; 2])
+  for k in 0..2 { two[k] = Named(name = text, title = gone) }
+  titles(all = two, to = &all, r = &stays)
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// A value of a type that a function leaves open goes whole, with each view in it.
+export fn open_values(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List(Named))
+  let rows = held(value = Named(name = text, title = gone), last = text, from = &stays.from)
+  values(all = rows, to = &all, r = &stays)
+  scratch.reset(0)
+  let one = all.get(0) else { return 0 }
+  return one.title[0] else 0  // says E019 "`one` is used after"
+}
+
+// What lies behind such a value is where the caller has it.
+export fn behind_open(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = held(value = Named(name = text, title = text), last = gone, from = &stays.from)
+  scratch.reset(0)
+  let one = all[0] else { return 0 }
+  return one.last[0] else 0  // says E019 "`one` is used after"
+}
+
+export fn by_value(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  last_of(one = Held(key = 1, value = Named(name = text, title = text), last = gone), to = &all, r = &stays)
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}

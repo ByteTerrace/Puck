@@ -1,0 +1,97 @@
+// Memory that is given back and taken anew, and views that lie elsewhere: all of this is right.
+module Kept
+import Arenas
+import Lists
+import Supplies
+
+struct Named { name: [u8] title: [u8] }
+struct Desk { a: Arenas.Arena b: Arenas.Arena text: [u8] pairs: &[Named] }
+
+// Each turn gives back what the one before took, and what the last one took stays.
+export fn last_turn(d: &Desk, text: [u8], n: u32) -> u8 {
+  let r = stack(Supplies.Supply)
+  r.open(&d.a.source)
+  var x: [u8] = ""
+  for _ in 0..n {
+    d.a.reset(0)
+    x = r.copy(text)
+  }
+  return x[0] else 0
+}
+
+// A loop that is left behind that has it too.
+export fn left_early(d: &Desk, n: u32) -> u64 {
+  var x: [u8] = ""
+  for _ in 0..n {
+    d.a.reset(0)
+    x = room([u8; 4], &d.a.source) else { return 9 }
+    if x == "" { break }
+  }
+  return length(x)
+}
+
+// What grew in the turn before is older than the mark of this one.
+export fn behind_a_mark(d: &Desk, text: [u8], n: u32) -> u8 {
+  let r = stack(Supplies.Supply)
+  r.open(&d.a.source)
+  let all = stack(Lists.List(u8))
+  for _ in 0..n {
+    let mark = d.a.mark()
+    let work = r.copy(text)
+    if work == "" { return 0 }
+    d.a.reset(mark)
+    r.push_all(&all, text)
+  }
+  return all.get(0) else 0
+}
+
+fn fill(d: &Desk) { d.text = room([u8; 4], &d.a.source) else { return } }
+fn wipe(d: &Desk) { d.a.reset(0) }
+
+// Others put memory of [Desk.a] there, but this function has just put something else there.
+export fn own_member(d: &Desk, text: [u8]) -> u8 {
+  fill(d = &d)
+  d.text = text
+  wipe(d = &d)
+  return d.text[0] else 0
+}
+
+fn title_of(d: &Desk) -> u8 {
+  let one = d.pairs[0] else { return 0 }
+  return one.title[0] else 0
+}
+
+// The called function reads the one member, and the other one is over.
+export fn other_member(d: &Desk, text: [u8]) -> u8 {
+  d.pairs = room([Named; 1], &d.b.source) else { return 0 }
+  d.pairs[0] = Named(name = room([u8; 4], &d.a.source) else [], title = text) else { return 0 }
+  d.a.reset(0)
+  return title_of(d = &d)
+}
+
+fn either(d: &Desk, one: [u8], ends: bool) -> u8 {
+  if ends {
+    d.a.reset(0)
+    return 0
+  }
+  return one[0] else 0
+}
+
+// It reads this only where it gave nothing back.
+export fn other_way(d: &Desk, text: [u8], ends: bool) -> u8 {
+  let r = stack(Supplies.Supply)
+  r.open(&d.a.source)
+  return either(d = &d, one = r.copy(text), ends = ends)
+}
+
+example {
+  let d = stack(Desk)
+  d.a.over(stack([u8; 256]))
+  d.b.over(stack([u8; 256]))
+  last_turn(d = &d, text = "abc", n = 3) == 'a'
+  left_early(d = &d, n = 3) == 4
+  behind_a_mark(d = &d, text = "abc", n = 3) == 'a'
+  own_member(d = &d, text = "abc") == 'a'
+  other_member(d = &d, text = "abc") == 'a'
+  other_way(d = &d, text = "abc", ends = false) == 'a' and other_way(d = &d, text = "abc", ends = true) == 0
+}

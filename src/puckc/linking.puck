@@ -77,9 +77,10 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if not b.open(&m, folder, "") {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if folder == "" { b.is_lean = true }
-  let name = m.room.joined([platform, " ", m.shown(out)])
-  let key = key_of(&m, &library, files.used(), named, [platform, if window then "gui" else "console", out], &who)
+  // Wherever it goes, a program of this name comes out the same.
+  let name = m.room.joined([platform, " ", Paths.name_of(out)])
+  let window_word: [u8] = if window then "gui" else "console"
+  let key = key_of(&m, &library, files.used(), named, [platform, window_word, Paths.name_of(out)], &who)
   let kept = b.program_of(name, key)
   let r = stack(PageBuilds.Run)
   var has_pages = true

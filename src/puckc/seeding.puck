@@ -89,7 +89,7 @@ positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {
 // Has the compiler in the folder [by] write its programs to [to].
 positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8]) -> u32 {
   let program = m.room.joined([by, if Shell.system == "win" then "/puckc.exe\0" else "/puckc\0"])
-  let arguments = m.room.joined(["seed\0--make\0", to, "\0"])
+  let arguments = m.room.joined(["seed\0--make\0", to, "\0", m.held()])
   let code = Os.run_program(path = address(program), arguments = arguments) else {
     return Workspace.refuse(first = "cannot start the compiler in `", second = by, third = "`")
   }
