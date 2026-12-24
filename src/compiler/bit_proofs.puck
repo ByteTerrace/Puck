@@ -159,8 +159,10 @@ export struct Walk {
   params: Lists.List(Spans.Span)
   numbers: Lists.List(u256)
   kept: [u32]                      // What is left of the [log] of an earlier walk.
-  /// The answer to each question, as [note_answer] writes it.
+  /// The answer to each question, as [note_answer] writes it, in the memory of [notes]. Where that is not open nobody
+  /// asked for them, and there are none.
   log: Lists.List(u32)
+  notes: Supplies.Supply
   lines: Lists.List(Line)
   left: u32
   quick: u64                      // What [Most.quick] says.
@@ -183,9 +185,10 @@ export struct Walk {
 /// to [numbers]. It works in [room], which is short afterwards if it was too small, and what it answers lies in
 /// [keeps].
 ///
-/// [log] gets all answers that this took. Given as [kept] to another walk through the same code they spare it every
-/// search, and nothing has to be right about them: a proof is read again, and any other answer only shows where to look
-/// for one. From the first that does not fit on they are searched as without them.
+/// [log] is then all answers that this took, and nothing of what it had. They are written where they stay, since those
+/// of one line can have hundreds of megabytes. Given as [kept] to another walk through the same code they spare it
+/// every search, and nothing has to be right about them: a proof is read again, and any other answer only shows where
+/// to look for one. From the first that does not fit on they are searched as without them.
 export positional fn judge(
   room: &Supplies.Supply,
   m: &Pir.Module,
@@ -200,13 +203,19 @@ export positional fn judge(
   log: &Lists.List(u32),
 ) {
   let w = stack(Walk)
-  watched(&w, &room, &m, rows, row, limits, most, kept, &keeps, &to, &numbers, &log, (what, a, b) { })
+  w.notes.open(&keeps.from)
+  watched(&w, &room, &m, rows, row, limits, most, kept, (what, a, b) { })
+  keeps.push_all(&to, w.lines.used())
+  keeps.push_all(&numbers, w.numbers.used())
+  if w.notes.short { keeps.mark_short() }
+  log = w.log
 }
 
-/// Does what [judge] does, and puts each question that it asked and that has the answer no behind [files], in memory of
-/// [keeps]. Their names begin with [called]. Returns which of them asks whether the sides of the line differ, from 1,
-/// or 0 where there is none: then no file shows that the line holds. It is [never] where nothing can meet what stands
-/// behind `when`, by the types alone.
+/// Does what [judge] does, but for the inputs and the answers, which nobody reads again, and puts each question that it
+/// asked and that has the answer no behind [files]. Their names begin with [called]. They lie in [room], and so does
+/// [to]: whoever asked writes them before that goes. Returns which of them asks whether the sides of the line differ,
+/// from 1, or 0 where there is none: then no file shows that the line holds. It is [never] where nothing can meet what
+/// stands behind `when`, by the types alone.
 export positional fn told(
   room: &Supplies.Supply,
   m: &Pir.Module,
@@ -215,21 +224,17 @@ export positional fn told(
   limits: [Limit],
   most: Most,
   kept: [u32],
-  keeps: &Supplies.Supply,
   to: &Lists.List(Line),
   called: [u8],
   files: &Lists.List(Questions.File),
 ) -> u32 {
   let w = stack(Walk)
-  let log = stack(Lists.List(u32))
-  let numbers = stack(Lists.List(u256))
   w.tells = true
   w.shown = m
   w.called = called
-  watched(&w, &room, &m, rows, row, limits, most, kept, &keeps, &to, &numbers, &log, (what, a, b) { })
-  for one in w.files.used() {
-    keeps.push(&files, Questions.File(name = keeps.copy(one.name), text = keeps.copy(one.text)))
-  }
+  watched(&w, &room, &m, rows, row, limits, most, kept, (what, a, b) { })
+  room.push_all(&to, w.lines.used())
+  room.push_all(&files, w.files.used())
   return if is_short(&w) then 0 else w.line_at
 }
 
@@ -247,13 +252,15 @@ export positional fn audited(
   numbers: &Lists.List(u256),
 ) {
   let w = stack(Walk)
-  let log = stack(Lists.List(u32))
-  watched(&w, &room, &m, rows, row, limits, most, [], &keeps, &to, &numbers, &log, (what, a, b) {
+  watched(&w, &room, &m, rows, row, limits, most, [], (what, a, b) {
     Audits.see(&audit, &w.c, &w.here, &w.unknowns, w.values.used(), w.out.used(), what, a, b)
   })
+  keeps.push_all(&to, w.lines.used())
+  keeps.push_all(&numbers, w.numbers.used())
 }
 
-// Does what [judge] does with [w], which is empty, and calls [watch] at each [Audits.Event]. That must not change [w].
+// Goes through the function [row] of [m] with [w], which says only what it is to tell and to note, and calls [watch] at
+// each [Audits.Event]. That must not change [w]. What came of it is in [w], and lies in [room] but for [Walk.log].
 positional fn watched(
   w: &Walk,
   room: &Supplies.Supply,
@@ -263,10 +270,6 @@ positional fn watched(
   limits: [Limit],
   most: Most,
   kept: [u32],
-  keeps: &Supplies.Supply,
-  to: &Lists.List(Line),
-  numbers: &Lists.List(u256),
-  log: &Lists.List(u32),
   watch: fn(what: Audits.Event, a: u32, b: u32),
 ) {
   let body = stack(Pir.Body)
@@ -294,9 +297,6 @@ positional fn watched(
   for _ in w.lines.count..all { w.c.room.push(&w.lines, Line(why = why)) }
   // How far it looks is the same on every machine, so an answer that is missing for want of memory is none.
   if w.c.room.short or w.here.room.short or w.here.sums.room.short or w.is_cramped { room.mark_short() }
-  keeps.push_all(&to, w.lines.used())
-  keeps.push_all(&numbers, w.numbers.used())
-  keeps.push_all(&log, w.log.used())
 }
 
 /// Has [w] be empty, in room from [room].
@@ -536,7 +536,7 @@ positional fn asked_in_case(w: &Walk, q: &Solver.Clauses, roots: [u32], asked: [
 /// Whether something did not fit at any time. A gate without room gives 0, and a sum may lack a part, so nothing that
 /// was worked out since says anything. Whoever says that something is proved asks this last.
 export positional fn is_short(w: &Walk) -> bool {
-  return w.is_torn or w.c.is_full or w.c.room.short or w.here.room.short or w.here.sums.room.short
+  return w.is_torn or w.c.is_full or w.c.room.short or w.here.room.short or w.here.sums.room.short or w.notes.short
 }
 
 // Puts a clause into [q] for each of [roots], which have to be set, and those of all gates that these and the word
@@ -820,8 +820,8 @@ positional fn tell_whole(w: &Walk, bit: u32) {
 // Puts [answer] behind [Walk.log]: what it is, how many numbers it has, and these. They are those of [proof], or the
 // eight parts of each of [Walk.numbers] from [first] on.
 positional fn note_answer(w: &Walk, answer: Solver.Answer, proof: [u32], first: u32) {
-  // The gates can be those of one question, which go with it.
-  let room = &w.here.room
+  let room = &w.notes
+  if not room.is_open { return }
   let count = if answer == .never then length(proof) else 8 * u64(sat(w.numbers.count - first))
   room.push_all(&w.log, [u8(answer), wrap(u32(count))])
   if answer == .never { room.push_all(&w.log, proof) }
@@ -2219,6 +2219,7 @@ positional fn agrees(step: Pir.Step, kind: Kinds.Kind, other: Kinds.Kind, given:
 // memory is [arena], which it empties.
 positional fn lowest_twice(w: &Walk, arena: &Arenas.Arena, kept: [u32]) -> Asked {
   w.c.room.open(&arena.source)
+  w.notes.open(&arena.source)
   Ways.begin(&w.here, &w.c.room)
   w.desk.over(room([u8; 1 << 18], &arena.source) else [])
   w.kept = kept

@@ -22,13 +22,13 @@ module KeptProofs
 import Arenas
 import CodeKeys
 import Drawn
+import Folders
 import KeptCode
 import KeptSteps
 import Lists
 import Merged
 import Pir
 import PirText
-import Questions
 import Selection
 import Sha256
 import Stores
@@ -53,8 +53,7 @@ export struct Known {
   replayed: u32     /// those of which only the proof from before was checked,
   found: u32        /// and those whose key was there.
   differs: bool     /// Whether one that was known did not hold, or a proof from before did not fit.
-  tells: bool       /// Whether somebody wants to read the questions and their proofs,
-  files: Lists.List(Questions.File)  /// which come here then.
+  folder: Folders.Folder  /// Where the questions and their proofs go, if somebody wants to read them.
 }
 
 /// A version of a line that holds: the bytes [start]..[end] of its source, the function [name] that has its code,
@@ -71,6 +70,10 @@ export struct Fact {
 export struct Proofs {
   kept: [u32]            // Those of the last time: for each line its key, how many numbers its proof has, and these.
   made: Lists.List(u32)  /// Those of this time, as the next one gets them.
+  /// How many bytes of these the module has room for. It keeps all of them or none, so with more there are none here:
+  /// the proof of one line can have hundreds of megabytes.
+  most: u64 = greatest(u64)
+  is_full: bool          // Whether there were more.
   compiler: [u8]
   names: KeptSteps.Keys
   what: [Selection.Entry]
@@ -284,9 +287,14 @@ export positional fn find(p: &Proofs, key: [u8]) -> [u32] {
   return []
 }
 
-/// Puts [proof] in under [key], if there is one.
+/// Puts [proof] in under [key], if there is one and all of them are no more than [Proofs.most] bytes with it.
 export positional fn put(p: &Proofs, key: [u8], proof: [u32], room: &Supplies.Supply) {
-  if length(key) != key_bytes or length(proof) == 0 { return }
+  if length(key) != key_bytes or length(proof) == 0 or p.is_full { return }
+  if 4 * (p.made.count + key_words + 1 + length(proof)) > p.most {
+    p.is_full = true
+    p.made = Lists.List(memory = [])
+    return
+  }
   for k in 0..key_words { room.push(&p.made, load(u32, key[4 * k..])) }
   room.push(&p.made, wrap(u32(length(proof))))
   room.push_all(&p.made, proof)
@@ -468,4 +476,14 @@ example {
   // Numbers that end too early are none.
   p.kept = p.kept[0..10] else []
   length(p.find(one)) == 0
+  // A module keeps all proofs of its lines or none. So where one more does not fit none stay, and none come later.
+  let few = stack(Proofs)
+  few.most = 4 * (2 * (key_words + 1) + 3)
+  few.put(one, proof, &room)
+  few.put(three, [7], &room)
+  few.made.count == 2 * (key_words + 1) + 3 and not few.is_full
+  few.put(two, [8], &room)
+  few.made.count == 0 and few.is_full
+  few.put(one, proof, &room)
+  few.made.count == 0
 }
