@@ -280,7 +280,8 @@ export positional fn absolute(
   }
   if a.gives == .fraction { return Fixed.bare_absolute(&c, a, node) }
   if want.mode == .wrap and a.kind.is_integer() and a.kind.is_signed() and c.range(a).low == Bounds.full(a.kind).low {
-    if a.gives == .number { return a }
+    // The least number, in each lane of a vector too, stays what it is.
+    if c.range(a).is_one() { return a }
     let x = Operators.held(&c, a)
     let neg = Numbers.operate(&c, .subtract, c.number(x.kind, 0, x.after), x, Checking.Want(mode = .wrap), node)
     return marked(&c, Numbers.extreme(&c, .greatest, x, neg, node), a.is_cut)
