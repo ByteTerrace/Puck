@@ -252,7 +252,32 @@ export struct Said {
 /// What another module shows, as bytes that [Interfaces] describes, with the one reading of them if there is one that
 /// stays. Without bytes only the name is known. An import of it is right, and what the module takes from it is passed
 /// over without a message.
-export struct Shown { module: [u8] interface: [u8] = "" face: [Interfaces.Interface] = [] }
+export struct Shown {
+  module: [u8]
+  interface: [u8] = ""
+  face: [Interfaces.Interface] = []
+  /// Its place in [Checking.faces], or a number past the last.
+  at: u32 = nowhere
+}
+
+/// A type of an interface in [Checking.types], or why it has no place there yet.
+export struct Known { type: u32 = 0 why: Reasons.Reason = .none }
+
+/// What is still asked of a type of an interface once it has its number: of a constant its digits, as [Interfaces.Type]
+/// has them.
+export struct Spelled { form: Interfaces.Form marks: u32 home: [u8] name: [u8] }
+
+/// What [Imports] makes of an interface before it gives the names there a meaning. That is the same for each module
+/// that sees it, as types have their numbers in the one table of the process. So the first of a session leaves it for
+/// the others.
+export struct Entered {
+  is_there: bool
+  face: Interfaces.Interface  /// Without its types,
+  named: [Spelled]  /// of which this is left,
+  types: [Known]    /// and their numbers here.
+  homes: [[u8]]   /// The modules that declare these, in the order in which they come.
+  is_tied: bool   /// Whether one of them says something of its members ([Checking.is_tied]).
+}
 
 /// Whether the module [name] shows what it has.
 export positional fn is_shown(c: &Checking, name: [u8]) -> bool {
@@ -934,6 +959,8 @@ export struct Checking {
   types: &[Types.Table]
   names: Names.Names
   shown: [Shown]                 /// What this module may see of others.
+  faces: &[Entered]              /// What is known of that already, or nothing where each module finds it out by itself.
+  faces_room: Supplies.Supply    /// Where that lies.
   notes: &[Note]                 /// One for each token, or none at all where nobody asks what names stand for.
   /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
   reaches_os: bool

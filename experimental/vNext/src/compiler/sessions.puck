@@ -153,6 +153,8 @@ export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.
 export struct Session {
   arena: Arenas.Arena
   room: Supplies.Supply
+  faces: Arenas.Arena                   // What [entered] shows, for as long as modules are checked.
+  entered: &[Checking.Entered]          // What the checker made of the interface of each part, for all that see it.
   by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
@@ -197,6 +199,7 @@ export fn open(s: &Session, by: &Pages.System) -> bool {
   s.types = u64(Types.open(by = &by))
   if s.types == 0
       or not s.arena.open(by = &by, first = 1 << 26)
+      or not s.faces.open(by = &by, first = 1 << 26)
       or not s.code.arena.open(by = &by, first = 1 << 26)
       or not Merged.open(&s.merge, &by, 1 << 26)
       or not s.trial_arena.open(by = &by, first = 1 << 26) {
@@ -268,6 +271,7 @@ export fn close(s: &Session) ends s {
   for one in s.versions.used() { close_made(one.made) }
   if s.types != 0 { view_from_pointer(&[Types.Table], ptr(s.types), 1)[0].close() }
   s.trial_arena.close()
+  s.faces.close()
   Merged.close(&s.merge)
   s.code.arena.close()
   s.arena.close()
@@ -779,13 +783,14 @@ positional fn seen_by(s: &Session, at: u32, room: &Supplies.Supply) -> [Checking
       module = known,
       interface = if is_seen then one.shown else "",
       face = if is_seen then one.face else [],
+      at = k,
     )
     room.push(&all, shown)
     if one.sort != .module and one.state == .checked {
       let name = stack(Lists.List(u8))
       room.push_all(&name, "interface ")
       room.push_all(&name, one.name)
-      room.push(&all, Checking.Shown(module = name.used(), interface = one.shown, face = one.face))
+      room.push(&all, Checking.Shown(module = name.used(), interface = one.shown, face = one.face, at = k))
     }
   }
   for one in s.beyond.used() {
@@ -872,6 +877,10 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     let room = stack(Supplies.Supply)
     room.open(&made.checking.kept_arena.source)
     let shown = s.seen_by(at, &room)
+    let faces = &made.checking.faces_room
+    faces.open(&s.faces.source)
+    if length(s.entered) == 0 { s.entered = faces.zeros(s.parts.count) }
+    made.checking.faces = s.entered
     let own_lent = room.copy(lent)
     if room.short {
       close_at(place)
@@ -1516,6 +1525,10 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   }
   if not is_done { return true }
   one.shown = made.interface
+  if let there = &s.entered[at] {
+    let nothing = stack(Checking.Entered)
+    there = nothing
+  }
   one.face = made.face
   if s.makes and length(one.face) == 0 { return false }
   // Whether its callers can have its body hangs on the modules that it calls too, so one that was kept may lose that.
