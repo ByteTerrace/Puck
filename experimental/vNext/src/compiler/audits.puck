@@ -1,0 +1,630 @@
+/// Holds what a walk through code ([BitProofs]) notes on its way to what is so, for up to 64 inputs at once.
+///
+/// Each gate gets the value that it has for each input, and a word that can be any number ([Unknowns]) the one that its
+/// step gives. Then every step has to give what [Evaluator] gives, and all that the walk remembers has to be so for
+/// each input that comes to where it could be used: what is held and known there, each rest, sum and product, and each
+/// fact for every input. So a wrong step is found where it is made, and not only where it shows in an answer.
+///
+/// Which inputs come where is worked out here. What a [Ways.Way] says of that is held to it like the rest.
+module Audits
+import Arenas
+import Circuits
+import Evaluator
+import Floats
+import Kinds
+import Lists
+import Pir
+import Polynomials
+import Spans
+import Supplies
+import Unknowns
+import Ways
+
+/// The most inputs.
+export const most_inputs: u32 = 64
+
+// The most bits of a value, and the most lanes that it has.
+const most_bits: u32 = 512
+const most_lanes: u32 = Evaluator.most_lanes
+// How many of the values that a region hands on are looked at.
+const most_handed: u32 = 8
+
+/// What a walk tells whoever watches it, with two numbers.
+export enum Event: u8 {
+  calls = 0    /// The code of the function in this row begins, whose values are the last.
+  returns = 1  /// It ended.
+  enters = 2   /// From here on this bit holds too: that of a region, of a line that asks for something, or of a case.
+  leaves = 3   /// So many of these bits do not hold any more.
+  works = 4    /// The step at this place of the function is done.
+  same = 5     /// Here these two bits are the same.
+  says = 6     /// This bit is what the line says.
+}
+
+/// What is not so.
+export enum Wrong: u8 {
+  none = 0
+  value = 1   /// What a step gives.
+  way = 2     /// Which inputs come here.
+  held = 3    /// A bit that is held here or known.
+  fact = 4    /// What holds for every input.
+  rest = 5    /// What is left of a division.
+  sum = 6     /// Which sum or product a word is.
+  same = 7    /// That two bits are the same here.
+  line = 8    /// What the line says, or for which inputs.
+}
+
+/// The inputs that come to a region, and how much was remembered before it.
+export struct Run { inputs: u64 words: u32 rests: u32 }
+
+/// A function under way: its row, from 1, and where its values begin.
+export struct Place { row: u32 values: u32 }
+
+/// Give it [given], [wide], [count] and [room], and then [begin].
+export struct Audit {
+  room: Supplies.Supply
+  /// The code that the walk goes through.
+  module: Pir.Module
+  /// The numbers of each lane of the parameters: [count] of the first, and so on. Each lane has as many bits as [wide]
+  /// says.
+  given: [u128]
+  wide: [u32]
+  /// How many inputs there are.
+  count: u32 in 0..=most_inputs
+  /// Whether [asked] and [holds] say for which inputs the line is asked for, and for which it holds.
+  has_line: bool
+  asked: u64
+  holds: u64
+  /// What is wrong first, and how many steps were done before it.
+  wrong: Wrong
+  steps: u32
+  gates: Lists.List(u64)     // For each gate the inputs that set it.
+  known: u32                 // How many of the words that can be any number have theirs.
+  here: u64                  // The inputs that come here.
+  runs: Lists.List(Run)
+  places: Lists.List(Place)
+  body: Pir.Body
+  handed: &[u64]             // What the last region that an input came to hands on, as [digest] says it.
+  facts: u32                 // How much was looked at.
+  words: u32
+  rests: u32
+}
+
+/// The inputs that there are.
+export positional fn all(a: &Audit) -> u64 { return if a.count == 0 then 0 else greatest(u64) >> (64 - a.count) }
+
+/// Has [a] be at the beginning of a walk.
+export positional fn begin(a: &Audit) {
+  a.here = all(&a)
+  a.handed = a.room.zeros(most_inputs * most_handed)
+}
+
+/// The inputs that set [bit].
+export positional fn set(a: &Audit, bit: u32) -> u64 {
+  let own = a.gates.get(bit >> 1) else 0
+  return if bit & 1 == 1 then ~own else own
+}
+
+// The numbers that a word is for all inputs: the first 64 bits of each, then the next 64 of each, and so on. What a word
+// has none of is 0.
+struct Slices { parts: [u64; most_bits] count: u32 in 0..=most_bits }
+
+const low_halves: [u64; 6] = [
+  0x00000000FFFFFFFF, 0x0000FFFF0000FFFF, 0x00FF00FF00FF00FF, 0x0F0F0F0F0F0F0F0F, 0x3333333333333333, 0x5555555555555555
+]
+
+// Has bit `i` of word `j` of the block [nth] be what bit `j` of word `i` was. That makes numbers of bits, and bits of
+// numbers.
+positional fn turn(of: &Slices, nth: u32 in 0..most_bits / most_inputs) {
+  for stage in 0..6u32 {
+    let far = 32u32 >> stage
+    let mask = low_halves[stage]
+    for k in 0..32u32 {
+      let one = most_inputs * nth + ((((k & ~(far - 1)) << 1) & 63) | (k & (far - 1)))
+      let other = one | far
+      let x = of.parts[one] else { return }
+      let y = of.parts[other] else { return }
+      let moves = ((x >> far) ^ y) & mask
+      of.parts[one] = x ^ (moves << far) else { return }
+      of.parts[other] = y ^ moves else { return }
+    }
+  }
+}
+
+positional fn turn_all(of: &Slices) {
+  for nth in 0..most_bits / most_inputs { if nth * most_inputs < of.count { turn(&of, nth) } }
+}
+
+positional fn slice(a: &Audit, c: &Circuits.Circuit, word: Spans.Span, to: &Slices) {
+  to = Slices()
+  to.count = min(word.count, most_bits)
+  for k in 0..to.count { to.parts[k] = set(&a, Circuits.at(&c, word, k)) }
+  turn_all(&to)
+}
+
+// The number in the [wide] bits from the one at [from] on, for the input [nth].
+positional fn read(of: &Slices, from: u32, wide: u32, nth: u32) -> u256 {
+  var made: u256 = 0
+  var at: u64 = from
+  var had: u32 = 0
+  while had < min(wide, 256) bound 5 {
+    let part = of.parts[at / 64 * most_inputs + (nth & 63)] else { break }
+    made = made | (u256(part >> (at & 63)) << (had & 255))
+    let more = 64 - (u32(at & 63))
+    wrap(had += more)
+    wrap(at += more)
+  }
+  return made & (greatest(u256) >> ((256 - min(wide, 256)) & 255)) & (if wide == 0 then 0 else greatest(u256))
+}
+
+/// The number that [word] is for the input [nth].
+export positional fn number(a: &Audit, c: &Circuits.Circuit, word: Spans.Span, nth: u32) -> u256 {
+  let own = stack(Slices)
+  slice(&a, &c, word, &own)
+  return own.read(0, 256, nth)
+}
+
+// The inputs for which two words are not the same.
+positional fn differ(a: &Audit, c: &Circuits.Circuit, x: Spans.Span, y: Spans.Span) -> u64 {
+  var made: u64 = 0
+  for k in 0..max(x.count, y.count) { made = made | (set(&a, Circuits.at(&c, x, k)) ^ set(&a, Circuits.at(&c, y, k))) }
+  return made
+}
+
+positional fn tell(a: &Audit, inputs: u64, wrong: Wrong) {
+  if inputs != 0 and a.wrong == .none { a.wrong = wrong }
+}
+
+// ---- What the gates give
+
+/// Works out all gates of [c] that are not yet.
+export positional fn follow(a: &Audit, c: &Circuits.Circuit, u: &Unknowns.Unknowns) {
+  while a.gates.count < c.gates.count bound greatest(u32) {
+    let gate = c.gates.get(a.gates.count) else Circuits.Gate()
+    if gate.is == .input {
+      give(&a, &c, &u)
+    } else {
+      let x = set(&a, gate.a)
+      let y = set(&a, gate.b)
+      a.room.push(&a.gates, if gate.is == .both then x & y else if gate.is == .differ then x ^ y else 0)
+    }
+    if a.room.short { return }
+  }
+}
+
+// Gives the next input of the circuit its value, or all bits of a word that can be any number.
+positional fn give(a: &Audit, c: &Circuits.Circuit, u: &Unknowns.Unknowns) {
+  let place = a.gates.count
+  if let one = u.all.get(a.known) {
+    if Circuits.at(&c, one.gives, 0) >> 1 == place {
+      a.known = wrap(a.known + 1)
+      work_out(&a, &c, &u, one)
+      return
+    }
+  }
+  // The first gate is the number 0, and behind it are the parameters.
+  var at: u32 = 1
+  let widths = a.wide
+  for lane in 0..length(widths) {
+    let wide = widths[lane]
+    if place >= at and place - at < wide {
+      var made: u64 = 0
+      for nth in 0..a.count {
+        let one = a.given[lane * a.count + nth] else 0
+        made = made | (u64((one >> ((place - at) & 127)) & 1) << nth)
+      }
+      a.room.push(&a.gates, made)
+      return
+    }
+    at = wrap(at + wide)
+  }
+  a.room.push(&a.gates, 0)
+}
+
+// What a step reads, for all inputs, and the numbers of that for one of them.
+struct Operands { words: [Slices; 3] types: [Pir.Type; 3] lanes: [u128; 3 * most_lanes] }
+
+// Puts into [to] what [step], whose result is of [type], gives for the input [nth]. Returns how many lanes that has, or
+// 0 where nobody knows.
+positional fn worked(
+  o: &Operands,
+  step: Pir.Step,
+  type: Pir.Type,
+  nth: u32,
+  proved: [u128],
+  to: &[u128],
+) -> u32 in 0..=most_lanes {
+  let known = stack(Known)
+  for at in 0..3 {
+    let own = o.types[at]
+    let wide = own.kind.width()
+    for k in 0..min(own.lanes, most_lanes) {
+      o.lanes[at * most_lanes + k] = wrap(u128(read(&o.words[at], wrap(k * wide), wide, nth)))
+    }
+  }
+  known.x = Evaluator.Known(type = o.types[0], lanes = o.lanes[0..min(o.types[0].lanes, most_lanes)])
+  known.y = Evaluator.Known(type = o.types[1], lanes = o.lanes[most_lanes..][0..min(o.types[1].lanes, most_lanes)])
+  known.z = Evaluator.Known(type = o.types[2], lanes = o.lanes[2 * most_lanes..][0..min(o.types[2].lanes, most_lanes)])
+  let count = Evaluator.evaluate(
+    step = step,
+    type = type,
+    a = &known.x,
+    b = &known.y,
+    c = &known.z,
+    proved = proved,
+    to = &to,
+  )
+  if count != 0 { return count }
+  return Floats.evaluate(step = step, type = type, a = &known.x, b = &known.y, c = &known.z, to = &to)
+}
+
+struct Known { x: Evaluator.Known y: Evaluator.Known z: Evaluator.Known }
+
+// The element [index] of the table [symbol], or 0 where it has none.
+positional fn element(a: &Audit, symbol: u32, index: u256) -> u256 {
+  let table = first(for it in a.module.tables.used() where it.name == symbol) else Pir.Table()
+  if index >= table.count { return 0 }
+  let bytes = table.type.kind.bytes()
+  var made: u256 = 0
+  for k in 0..bytes {
+    let byte = a.module.data.get(u64(table.at) + wrap(u64(index)) * bytes + k) else 0
+    made = made | (u256(byte) << (8 * k))
+  }
+  return made
+}
+
+// How many numbers of [kind] so many bits have.
+positional fn lanes_in(bits: u32, kind: Kinds.Kind) -> u8 in 1..=most_lanes {
+  return wrap(u8(clamp(bits / max(kind.width(), 1), 1, most_lanes)))
+}
+
+// Gives the bits of [one] the number that its step gives, or 0 for an input for which it gives none.
+positional fn work_out(a: &Audit, c: &Circuits.Circuit, u: &Unknowns.Unknowns, one: Unknowns.Unknown) {
+  let o = stack(Operands)
+  let of = one.of.each(u.operands.used())
+  for k in 0..min(length(of), 3) {
+    slice(&a, &c, of[k].word, &o.words[k])
+    o.types[k] = Pir.vector(kind = of[k].kind, lanes = lanes_in(of[k].word.count, of[k].kind))
+  }
+  let wide = max(one.kind.width(), 1)
+  // One lane of what the step gives, or all of it.
+  let is_lane = one.gives.count == wide
+  let lanes = if is_lane then o.types[0].lanes else lanes_in(one.gives.count, one.kind)
+  let made = stack(Slices)
+  let to = stack([u128; most_lanes + 1])
+  for nth in 0..a.count {
+    if one.step.op == .multiply and one.kind == .none {
+      put(&made, 0, one.gives.count, nth, wrap(read(&o.words[0], 0, 256, nth) * read(&o.words[1], 0, 256, nth)))
+    } else if one.step.op == .multiply_wide and one.kind == .bool {
+      put(&made, 0, 1, nth, if fits(&o, o.types[0].kind, nth) then 1 else 0)
+    } else if one.step.op == .lookup {
+      put(&made, 0, one.gives.count, nth, element(&a, one.step.symbol, read(&o.words[0], 0, 256, nth)))
+    } else {
+      let count = worked(&o, one.step, Pir.vector(kind = one.kind, lanes = lanes), nth, [], &to)
+      if is_lane {
+        if one.nth < count { put(&made, 0, wide, nth, to[one.nth]) }
+      } else if one.nth == 0 {
+        for k in 0..count { put(&made, wrap(k * wide), wide, nth, to[k]) }
+      }
+    }
+  }
+  made.count = min(one.gives.count, most_bits)
+  turn_all(&made)
+  for k in 0..one.gives.count { a.room.push(&a.gates, made.parts[k] else 0) }
+}
+
+// Puts [number] into the [wide] bits from the one at [from] on, for the input [nth]. They have to be 0.
+positional fn put(to: &Slices, from: u32, wide: u32, nth: u32, number: u256) {
+  let own = if wide == 0 then 0 else number & (greatest(u256) >> ((256 - min(wide, 256)) & 255))
+  var at: u64 = from
+  var had: u32 = 0
+  while had < min(wide, 256) bound 5 {
+    let place = at / 64 * most_inputs + (nth & 63)
+    let was = to.parts[place] else { return }
+    to.parts[place] = was | wrap(u64(own >> (had & 255)) << (at & 63)) else { return }
+    let more = 64 - (u32(at & 63))
+    wrap(had += more)
+    wrap(at += more)
+  }
+}
+
+// Whether the product of two numbers of [kind] is one of [kind] too.
+positional fn fits(o: &Operands, kind: Kinds.Kind, nth: u32) -> bool {
+  let x = Evaluator.number(kind, wrap(u128(read(&o.words[0], 0, 128, nth))))
+  let y = Evaluator.number(kind, wrap(u128(read(&o.words[1], 0, 128, nth))))
+  let all: i256 = wrap(x * y)
+  return Evaluator.number(kind, Evaluator.bits(kind, all)) == all
+}
+
+// ---- What is remembered
+
+// Whether the word at [nth] of [s] is the sum of products that it is said to be, for each input that comes here.
+positional fn check_sum(a: &Audit, c: &Circuits.Circuit, s: &Polynomials.Sums, nth: u32) {
+  let one = s.words.get(nth) else { return }
+  let all = greatest(u256) >> ((256 - min(one.bits.count, 256)) & 255)
+  let sums = stack([u256; most_inputs])
+  for k in 0..a.count { sums[k] = one.plus }
+  let part = stack(Slices)
+  for at in 0..one.terms.count {
+    let term = s.terms.get(u64(one.terms.at) + at) else {
+      tell(&a, a.here, .sum)
+      return
+    }
+    let products = stack([u256; most_inputs])
+    for k in 0..a.count { products[k] = term.times }
+    for j in 0..term.of.count {
+      let of = s.words.get(s.parts.get(u64(term.of.at) + j) else nowhere) else {
+        tell(&a, a.here, .sum)
+        return
+      }
+      slice(&a, &c, of.bits, &part)
+      for k in 0..a.count { products[k] = wrap(products[k] * read(&part, 0, 256, k)) }
+    }
+    for k in 0..a.count { sums[k] = wrap(sums[k] + products[k]) }
+  }
+  slice(&a, &c, one.bits, &part)
+  for k in 0..a.count {
+    if (a.here >> k) & 1 == 1 and sums[k] & all != read(&part, 0, 256, k) {
+      tell(&a, a.here, .sum)
+      return
+    }
+  }
+}
+
+const nowhere: u32 = Pir.nowhere
+
+positional fn check_rest(a: &Audit, c: &Circuits.Circuit, one: Ways.Rest) {
+  for k in 0..a.count {
+    if (a.here >> k) & 1 == 0 { continue }
+    let x = Evaluator.number(one.kind, wrap(u128(number(&a, &c, one.x, k))))
+    let y = Evaluator.number(one.kind, wrap(u128(number(&a, &c, one.y, k))))
+    if y == 0 { continue }
+    let gives = Evaluator.number(one.kind, wrap(u128(number(&a, &c, one.gives, k))))
+    if x % y != gives {
+      tell(&a, a.here, .rest)
+      return
+    }
+  }
+}
+
+// Holds to what is so all that came to be remembered since the last time.
+positional fn check_new(a: &Audit, c: &Circuits.Circuit, p: &Ways.Way) {
+  while a.facts < p.facts.count bound nowhere {
+    tell(&a, all(&a) & ~set(&a, p.facts.get(a.facts) else 0), .fact)
+    a.facts = wrap(a.facts + 1)
+  }
+  // Nobody reads the sums any more once their room ran out.
+  while a.words < p.sums.words.count and not p.sums.room.short bound nowhere {
+    check_sum(&a, &c, &p.sums, a.words)
+    a.words = wrap(a.words + 1)
+  }
+  while a.rests < p.rests.count bound nowhere {
+    check_rest(&a, &c, p.rests.get(a.rests) else Ways.Rest(kind = .none))
+    a.rests = wrap(a.rests + 1)
+  }
+}
+
+// Holds what is said of the way here to the inputs that come here.
+positional fn check_way(a: &Audit, p: &Ways.Way) {
+  tell(&a, (set(&a, p.comes) & all(&a)) ^ a.here, .way)
+  for bit in p.held.used() { tell(&a, a.here & ~set(&a, bit), .held) }
+  for at in 0..p.known.count {
+    let is = p.known.get(at) else 0
+    if is != 0 { tell(&a, a.here & ~set(&a, wrap(2 * at + (if is == 1 then 1 else 0))), .held) }
+  }
+}
+
+// ---- What a step gives
+
+// Says for an input what a word is that a region or a function hands on.
+positional fn digest(a: &Audit, c: &Circuits.Circuit, word: Spans.Span, nth: u32) -> u64 {
+  let own = stack(Slices)
+  slice(&a, &c, word, &own)
+  var made: u64 = 0
+  for k in 0..own.count / 64 + 1 { made = hash(made, wrap(u64(read(&own, wrap(64 * k), 64, nth)))) }
+  return made
+}
+
+positional fn check_step(a: &Audit, c: &Circuits.Circuit, values: [Spans.Span], out: [Spans.Span], at: u32) {
+  let place = a.places.last() else { return }
+  let step = a.body.steps[at] else { return }
+  let gives = step.results
+  if gives.count == 0 { return }
+  let result = values[u64(place.values) + gives.at] else Spans.Span()
+  if step.op == .branch or step.op == .loop {
+    for k in 0..min(gives.count, most_handed) {
+      let one = values[u64(place.values) + gives.at + k] else Spans.Span()
+      for nth in 0..a.count {
+        if (a.here >> nth) & 1 == 0 { continue }
+        if (a.handed[nth * most_handed + k] else 0) != digest(&a, &c, one, nth) {
+          tell(&a, a.here, .value)
+          return
+        }
+      }
+    }
+    return
+  }
+  if step.op == .call {
+    for k in 0..gives.count {
+      let one = values[u64(place.values) + gives.at + k] else Spans.Span()
+      tell(&a, a.here & differ(&a, &c, one, out[k] else Spans.Span()), .value)
+    }
+    return
+  }
+  let reads = step.operands.of(a.body.operands) else { return }
+  let type = (a.body.values[gives.at] else Pir.Value()).type
+  let wide = type.kind.width()
+  let numbers = step.extra.of(a.body.numbers) else []
+  if step.op == .constant or step.op == .vector {
+    for k in 0..u32(type.lanes) {
+      let one = Circuits.part(result, wrap(k * wide), wide)
+      if step.op == .vector {
+        let from = values[u64(place.values) + (reads[k] else 0)] else Spans.Span()
+        tell(&a, a.here & differ(&a, &c, one, from), .value)
+        continue
+      }
+      let number = numbers[min(k, sat(step.extra.count - 1))] else 0
+      for i in 0..wide {
+        let is = if (number >> (i & 127)) & 1 == 1 then greatest(u64) else 0
+        tell(&a, a.here & (set(&a, Circuits.at(&c, one, i)) ^ is), .value)
+      }
+    }
+    return
+  }
+  let has_carry = step.op == .add_carry or step.op == .subtract_borrow
+  if gives.count != 1 and not has_carry { return }
+  let o = stack(Operands)
+  for k in 0..min(length(reads), 3) {
+    slice(&a, &c, values[u64(place.values) + reads[k]] else Spans.Span(), &o.words[k])
+    o.types[k] = (a.body.values[reads[k]] else Pir.Value()).type
+  }
+  let own = stack(Slices)
+  slice(&a, &c, result, &own)
+  let more = values[u64(place.values) + gives.at + 1] else Spans.Span()
+  let to = stack([u128; most_lanes + 1])
+  for nth in 0..a.count {
+    if (a.here >> nth) & 1 == 0 { continue }
+    if step.op == .lookup {
+      let index = read(&o.words[0], 0, 256, nth)
+      if element(&a, step.symbol, index) != read(&own, 0, wide, nth) {
+        tell(&a, a.here, .value)
+        return
+      }
+      continue
+    }
+    let count = worked(&o, step, type, nth, numbers, &to)
+    if has_carry {
+      if count == 2 and (to[0] != read(&own, 0, 64, nth) or to[1] != number(&a, &c, more, nth)) {
+        tell(&a, a.here, .value)
+        return
+      }
+      continue
+    }
+    for k in 0..count {
+      if to[k] != read(&own, wrap(k * wide), wide, nth) {
+        tell(&a, a.here, .value)
+        return
+      }
+    }
+  }
+}
+
+/// Looks at a walk that tells [what] with [first] and [second]. [c] has its gates, [p] what holds where it is, and [u]
+/// its words that can be any number. [values] are those of the functions under way, and [out] is what was handed on
+/// last. After something did not fit its gates say nothing, and nothing is looked at any more.
+export positional fn see(
+  a: &Audit,
+  c: &Circuits.Circuit,
+  p: &Ways.Way,
+  u: &Unknowns.Unknowns,
+  values: [Spans.Span],
+  out: [Spans.Span],
+  what: Event,
+  first: u32,
+  second: u32,
+) {
+  if a.wrong != .none or a.room.short or c.is_full or c.room.short { return }
+  follow(&a, &c, &u)
+  match what {
+    calls {
+      let body = show(&a, first)
+      a.room.push(&a.places, Place(row = first, values = sat(u32(length(values)) - body)))
+    }
+    returns {
+      let _ = a.places.pop()
+      if let last = a.places.last() { let _ = show(&a, last.row) }
+    }
+    enters {
+      a.room.push(&a.runs, Run(inputs = a.here, words = p.sums.words.count, rests = p.rests.count))
+      a.here = a.here & set(&a, first)
+      check_way(&a, &p)
+      check_new(&a, &c, &p)
+    }
+    leaves {
+      for nth in 0..a.count {
+        if (a.here >> nth) & 1 == 0 { continue }
+        for k in 0..min(length(out), most_handed) {
+          a.handed[nth * most_handed + k] = digest(&a, &c, out[k], nth) else { return }
+        }
+      }
+      for _ in 0..first {
+        let run = a.runs.pop() else { break }
+        a.here = run.inputs
+        a.words = min(a.words, run.words)
+        a.rests = min(a.rests, run.rests)
+      }
+      check_way(&a, &p)
+      // More inputs come here, and what is still remembered has to be so for them too.
+      check_new(&a, &c, &p)
+    }
+    works {
+      check_step(&a, &c, values, out, first)
+      check_new(&a, &c, &p)
+      if a.wrong == .none { a.steps = wrap(a.steps + 1) }
+    }
+    same { tell(&a, a.here & (set(&a, first) ^ set(&a, second)), .same) }
+    says {
+      if a.has_line {
+        tell(&a, a.here ^ a.asked, .line)
+        tell(&a, a.here & (set(&a, first) ^ a.holds), .line)
+      }
+    }
+  }
+}
+
+// Has the steps that are done be those of the function in the row [row], and returns how many values it has.
+positional fn show(a: &Audit, row: u32) -> u32 {
+  let one = a.module.functions.get(i64(row) - 1) else { return 0 }
+  let is_there = Pir.show(of = &a.module, function = one, to = &a.body)
+  return if is_there then u32(length(a.body.values)) else 0
+}
+
+// Bits become numbers and numbers bits, whatever the first bit and how many. What is not so is told once an input shows
+// it that comes to where it was noted.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 200000]))
+  let made = stack(Slices)
+  made.count = 200
+  put(&made, 0, 60, 3, 0x123456789ABCDEF)
+  put(&made, 60, 140, 3, (1 << 139) | 0xFEDCBA987654321)
+  put(&made, 60, 140, 63, 5)
+  turn_all(&made)
+  made.parts[0] == 1 << 3
+      and made.parts[4] == 0
+      and made.parts[199] == 1 << 3
+      and made.parts[60] == (1 << 3) | (1 << 63)
+  turn_all(&made)
+  read(&made, 0, 60, 3) == 0x123456789ABCDEF and read(&made, 60, 140, 3) == (1 << 139) | 0xFEDCBA987654321
+  read(&made, 60, 140, 63) == 5 and read(&made, 0, 200, 4) == 0
+
+  let c = stack(Circuits.Circuit)
+  c.room.open(&arena.source)
+  Circuits.begin(&c, 1000)
+  let u = stack(Unknowns.Unknowns)
+  let p = stack(Ways.Way)
+  Ways.begin(&p, &c.room)
+  let x = Circuits.inputs(&c, 8)
+  let y = Circuits.inputs(&c, 8)
+  let a = stack(Audit)
+  a.given = stack([3u128, 5, 200, 4, 5, 100])
+  a.wide = stack([8u32, 8])
+  a.count = 3
+  a.room.open(&arena.source)
+  begin(&a)
+  let sum = Polynomials.sum(&p.sums, &c, x, y, false)
+  let to = Ways.mark(&p)
+  let less = Circuits.less(&c, x, y, false)
+  Ways.hold(&p, &c, less)
+  see(&a, &c, &p, &u, [], [], .enters, less, 0)
+  // Only 3 is less than 4 here.
+  a.here == 1 and a.wrong == .none and number(&a, &c, sum, 2) == 44
+  let least = Circuits.at(&c, x, 0)
+  Ways.say(&p, &c, least)
+  Ways.close(&p, to)
+  see(&a, &c, &p, &u, [], [], .leaves, 1, 0)
+  // What was said on the way there holds for the others too, as they do not come there.
+  a.here == 7 and a.wrong == .none
+  Ways.say(&p, &c, least)
+  see(&a, &c, &p, &u, [], [], .enters, Circuits.yes, 0)
+  a.wrong == .fact
+}

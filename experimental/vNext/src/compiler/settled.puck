@@ -243,9 +243,9 @@ positional fn put_input(i: &Drawn.Inputs, room: &Supplies.Supply, lanes: [u256],
       if places[k] < one.at or places[k] - one.at >= max(one.kind.bytes(), 1) { continue }
       value = value | ((lanes[k] else 0) << ((8 * (places[k] - one.at)) & 255))
     }
-    let wide = BitProofs.width(one.kind)
+    let wide = one.kind.width()
     if wide != 0 and wide < 256 {
-      let is_below = BitProofs.is_signed(one.kind) and (value >> (wide - 1)) & 1 == 1
+      let is_below = one.kind.has_sign() and (value >> (wide - 1)) & 1 == 1
       let high = greatest(u256) << wide
       value = if is_below then value | high else value & ~high
     }

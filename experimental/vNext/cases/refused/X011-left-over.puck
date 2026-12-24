@@ -1,0 +1,16 @@
+// The first division stands where its product is even, and what is known of its rest holds only there. Behind it the
+// same words come up again, and `t % y` is not always 0.
+module Left
+fn left(x: u64, y: u64 in 1.., z: u64) -> u64 {
+  if (y ^ z) & 1 == 0 and z & 1 == 0 {
+    let r = x % y
+    return if r < y then 0 else 1
+  }
+  let t = wrap(x / y * y) & ~u64(1)
+  let g = wrap(x - t)
+  if g > x or z ^ 0x123456789ABCDEF != 0xFEDCBA987654321 { return 0 }
+  return t % y
+}
+example { left(x = 9, y = 3, z = 0x123456789ABCDEF ^ 0xFEDCBA987654321) == 2 }
+// says X011 "Nothing shows that this `=>` holds for every input", "it knows too little of what one of the operators gives"
+identity(x: u64, y: u64 in 1.., z: u64) { left(x = x, y = y, z = z) => 0 }

@@ -10,6 +10,7 @@ import Circuits
 import Lists
 import Spans
 import Supplies
+import Trials
 
 // Sums with more products than that are words of their own.
 const most_terms: u32 = 80
@@ -21,7 +22,8 @@ export struct Term { of: Spans.Span times: u256 }
 /// A word with its sum, but for the number in it: that is [plus].
 export struct Word { bits: Spans.Span terms: Spans.Span plus: u256 }
 
-/// The words of a circuit whose sums are known.
+/// The words of a circuit whose sums are known. Once [room] is short nothing is looked up or put here any more: a sum
+/// may lack a part then.
 export struct Sums {
   room: Supplies.Supply
   words: Lists.List(Word)
@@ -163,6 +165,7 @@ positional fn keep(s: &Sums, c: &Circuits.Circuit, of: &Sum, word: Spans.Span) {
   if Circuits.known(&c, word) != none and of.terms.count == 0 { return }
   for one in s.words.used() { if are_same(&c, one.bits, word) and Circuits.known(&c, word) == none { return } }
   let terms = s.room.put_all(&s.terms, of.terms.used())
+  if s.room.short { return }
   s.room.push(&s.words, Word(bits = word, terms = terms, plus = of.plus))
 }
 
@@ -172,13 +175,18 @@ export positional fn sum(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans
   read(&s, &c, a, 1, &of)
   read(&s, &c, b, if takes then u256(greatest(u256)) else 1, &of)
   tidy(&of, a.count)
+  if s.room.short { return apart(&c, a, b, takes) }
   if let had = find(&s, &c, &of, a.count) {
     keep(&s, &c, &of, had)
     return had
   }
-  let made = if takes then Circuits.difference(&c, a, b) else Circuits.sum(&c, a, b, Circuits.no)
+  let made = apart(&c, a, b, takes)
   if of.terms.count <= most_terms { keep(&s, &c, &of, made) }
   return made
+}
+
+positional fn apart(c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span, takes: bool) -> Spans.Span {
+  return if takes then Circuits.difference(&c, a, b) else Circuits.sum(&c, a, b, Circuits.no)
 }
 
 /// The low [count] bits of [word], with what its sum says of them.
@@ -207,6 +215,7 @@ export positional fn low(s: &Sums, c: &Circuits.Circuit, word: Spans.Span, count
   }
   of.plus = wrap(of.plus + own.plus)
   tidy(&of, count)
+  if s.room.short { return part }
   if let had = find(&s, &c, &of, count) { return had }
   keep(&s, &c, &of, part)
   return part
@@ -243,7 +252,7 @@ positional fn multiply(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.S
   for y in other.terms.used() { add(&s, &to, y.of, wrap(y.times * one.plus)) }
   to.plus = wrap(one.plus * other.plus)
   tidy(&to, a.count)
-  return to.terms.count <= most_terms
+  return to.terms.count <= most_terms and not s.room.short
 }
 
 /// The low bits of `a * b`, if a word with that sum is there.
@@ -297,9 +306,8 @@ property(seed: u64, a: u8, b: u8, z: u8) {
     words[k] = Circuits.inputs(&c, 8)
     numbers[k] = given[k]
   }
-  var draw = seed
   for k in 3..16u32 {
-    draw = hash(draw)
+    let draw = Trials.splitmix64(seed = seed, index = k)
     let one = u32(draw & 255) % k
     let other = u32((draw >> 8) & 255) % k
     let x = numbers[one]

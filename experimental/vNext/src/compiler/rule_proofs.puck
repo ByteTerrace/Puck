@@ -17,6 +17,7 @@ import Rules
 import Solver
 import Spans
 import Supplies
+import Unknowns
 import Ways
 
 /// The types that a rule is tried with.
@@ -76,8 +77,6 @@ positional fn is_plain(kind: Kinds.Kind) -> bool { return kind == .bool or kind.
 
 positional fn needs(r: &Rule, bit: u32) { r.premise = Circuits.both(&r.w.c, r.premise, bit) }
 
-positional fn width(kind: Kinds.Kind) -> u32 in 0..=256 { return BitProofs.width(kind) }
-
 positional fn is_signed(kind: Kinds.Kind) -> bool {
   let sort = kind.sort()
   return sort == .signed or sort == .fixed or sort == .normal
@@ -95,7 +94,7 @@ positional fn next_kind(r: &Rule) -> Kinds.Kind {
 positional fn mismatches(r: &Rule, is_left: bool) { if is_left { r.is_off = true } else { r.is_wrong = true } }
 
 positional fn number(r: &Rule, value: i256, kind: Kinds.Kind) -> Given {
-  let wide = if kind == .none then exact else width(kind)
+  let wide = if kind == .none then exact else kind.width()
   return Given(word = Circuits.number(&r.w.c, wrap(u256(value)), wide), kind = kind)
 }
 
@@ -127,11 +126,11 @@ positional fn letter(r: &Rule, term: Rules.Term, kind: Kinds.Kind) -> Given {
       return had
     }
     let number = exactly(&r, had, exact + 1)
-    let made = Given(word = Circuits.part(number, 0, width(kind)), kind = kind)
+    let made = Given(word = Circuits.part(number, 0, kind.width()), kind = kind)
     needs(&r, Circuits.same(&c, exactly(&r, made, exact + 1), number))
     return made
   }
-  let wide = width(kind)
+  let wide = kind.width()
   var word = Circuits.inputs(&c, wide)
   let is_constant = term.is == .constant
   if is_constant {
@@ -246,13 +245,13 @@ positional fn is_sum(op: Pir.Op) -> bool {
   return op == .add or op == .subtract or op == .multiply or op == .shift_left
 }
 
-positional fn operand(of: Given) -> BitProofs.Operand { return BitProofs.Operand(word = of.word, kind = of.kind) }
+positional fn operand(of: Given) -> Unknowns.Operand { return Unknowns.Operand(word = of.word, kind = of.kind) }
 
 // What [op] makes of numbers of a type, and in [Rule.premise] or [Rule.sound] that it has a value.
 positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Given, is_left: bool) -> Given {
   let c = &r.w.c
   let kind = a.kind
-  let wide = width(kind)
+  let wide = kind.width()
   if op == .select {
     if b.kind != d.kind { mismatches(&r, is_left) }
     let by = Circuits.at(&c, a.word, 0)
@@ -271,7 +270,7 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   if kind == .ptr and not op.is_comparison() { mismatches(&r, is_left) }
   if kind.is_signed() and (op == .rotate_left or op == .rotate_right) { mismatches(&r, is_left) }
   if (op == .negate or op == .absolute) and not is_signed(kind) { mismatches(&r, is_left) }
-  if r.is_off or r.is_wrong or r.is_lost { return Given(word = Circuits.number(&c, 0, width(gives)), kind = gives) }
+  if r.is_off or r.is_wrong or r.is_lost { return Given(word = Circuits.number(&c, 0, gives.width()), kind = gives) }
   var fits = Circuits.yes
   let is_claim = not wraps and not kind.is_fixed()
   let has_sign = is_signed(kind)
@@ -317,7 +316,7 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   let row = Pir.Step(op = op, mode = if wraps then .wrap else .proved)
   let lane = BitProofs.Lane(x = a.word, y = b.word, z = d.word, from = kind, by = b.kind, to = gives)
   let word = BitProofs.one_lane(&r.w, row, lane)
-      else BitProofs.any_word(&r.w, row, 0, [operand(a), operand(b), operand(d)], gives, width(gives))
+      else Unknowns.word(&r.w.unknowns, &c, row, 0, [operand(a), operand(b), operand(d)], gives, gives.width())
   if is_claim and op == .shift_left {
     let way: Circuits.Way = if has_sign then .signed else .down
     fits = Circuits.both(&c, fits, Circuits.same(&c, Circuits.shifted(&c, word, b.word, way), a.word))
@@ -386,7 +385,7 @@ positional fn left(r: &Rule, k: u32, kind: Kinds.Kind) -> Given depth deepest bo
 positional fn typed(r: &Rule, of: Given, kind: Kinds.Kind, wraps: bool) -> Given {
   if of.kind != .none { return of }
   let c = &r.w.c
-  let wide = width(kind)
+  let wide = kind.width()
   let word = Polynomials.low(&r.w.here.sums, &c, Circuits.wide(&c, up_of(&r, of), max(wide, roomy), true), wide)
   if not is_plain(kind) and not kind.is_fixed() and kind != .snorm16 { r.is_off = true }
   if not wraps or wide > 64 {
@@ -540,7 +539,7 @@ positional fn given(r: &Rule, k: u32, is_right: bool) -> Given depth deepest bou
   if term.is == .word or term.is == .type {
     if a.kind == .none { r.is_off = true }
     let to: Kinds.Kind = if term.is == .type then term.kind else if a.kind.bytes() <= 4 then .u32 else .u64
-    return Given(word = Circuits.wide(&c, a.word, width(to), is_signed(a.kind)), kind = to)
+    return Given(word = Circuits.wide(&c, a.word, to.width(), is_signed(a.kind)), kind = to)
   }
   r.is_lost = true
   return number(&r, 0, .none)
@@ -604,7 +603,7 @@ positional fn proved(r: &Rule, terms: [Rules.Term], case: &Case) -> Outcome {
     // Then the rule is wrong wherever it holds.
     Ways.hold(&r.w.here, &c, r.premise)
     let met = BitProofs.decide(&r.w, Circuits.yes)
-    return if met.answer == .found and r.w.loose.count == 0 then .differs
+    return if met.answer == .found and r.w.unknowns.all.count == 0 then .differs
         else if met.answer == .never then .unmatched
         else .unknown
   }
@@ -616,7 +615,7 @@ positional fn proved(r: &Rule, terms: [Rules.Term], case: &Case) -> Outcome {
   let found = BitProofs.decide(&r.w, same ^ 1)
   case.steps = found.steps
   if found.answer == .never { return .proved }
-  if found.answer == .unknown or r.w.loose.count != 0 { return .unknown }
+  if found.answer == .unknown or r.w.unknowns.all.count != 0 { return .unknown }
   return .differs
 }
 

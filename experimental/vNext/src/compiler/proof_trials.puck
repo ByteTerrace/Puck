@@ -8,22 +8,32 @@
 /// that a line that does not hold seldom fails.
 module ProofTrials
 import Arenas
+import Audits
 import BitProofs
 import Edited
 import Interpreter
 import Kinds
 import Lists
 import Merged
+import MulCrc
 import Pir
 import PirText
 import Reports
 import Rules
 import SameCode
+import Shortages
+import Solver
 import Steps
 import Supplies
 import Texts
+import Trials
 
 const nowhere: u32 = Pir.nowhere
+
+// Draws of a program that are none of those that [draw] comes to: what the sides are drawn from, and how much the
+// provers get.
+const sides_at: u64 = 1 << 32
+const little_at: u64 = 1 << 33
 
 // How many inputs a program has at most, and how many parameters.
 const most_inputs: u32 = 256
@@ -33,8 +43,8 @@ const most_text: u32 = 32768
 // What an input gives: whether what stands behind `when` holds, whether the rest does that is asked for, and both sides.
 const names: [[u8]] = ["when", "asks", "left", "right"]
 const each: u32 = 4
-// How much room the passes of the compiler have to have for each step of a program. Without enough they stop the test.
-const bytes_for_step: u64 = 3000
+// How many times each program is asked about with memory that runs short somewhere.
+const shortages: u32 = 2
 // How deep choices and loops stand in each other.
 const deepest: u32 = 3
 
@@ -47,10 +57,11 @@ export enum Came: u8 {
   broken = 1     /// A line was said to hold that some input breaks.
   invented = 2   /// An input was said to break a line, and does not.
   unread = 3     /// It is no program.
+  astray = 4     /// Something is not so that the first prover did or noted on its way ([Audits]).
 }
 
-/// How many lines were said to hold, to be broken by an input, or neither.
-export struct Told { holds: u32 differs: u32 unknown: u32 }
+/// How many lines were said to hold, to be broken by an input, or neither, and how many steps were looked at.
+export struct Told { holds: u32 differs: u32 unknown: u32 steps: u64 }
 
 // A parameter: one of the numbers in [known], or one of the [count] from [low] on.
 struct Param { kind: Kinds.Kind known: bool is_counted: bool low: u256 count: u32 numbers: [u256; 8] }
@@ -68,10 +79,14 @@ enum Theme: u8 {
   turns = 4
   shifts = 5   // Shifts by a number that hangs on the input, whose cases are asked for one after another.
   long = 6     // Products of twice as many bits.
+  behind = 7   // What a division leaves on a path, and one by the same number behind it.
+  lanes = 8    // Several numbers at once.
+  wides = 9    // Numbers of two to four words.
 }
 
 const themes: [Theme] = [
-  .any, .any, .paths, .paths, .paths, .paths, .twins, .twins, .rests, .turns, .shifts, .shifts, .long
+  .any, .any, .paths, .paths, .paths, .paths, .twins, .twins, .rests, .turns, .shifts, .shifts, .long, .behind, .behind,
+  .lanes, .wides
 ]
 
 // The program under way. What it draws hangs on [seed] and on how much was drawn, and [turned] is the draw that comes
@@ -95,9 +110,12 @@ struct Draft {
 
 // ---- What is drawn
 
+// The draw [index] of [seed]. What is taken from it are its low bits, which the built-in `hash` does not mix.
+positional fn nth(seed: u64, index: u64) -> u64 { return Trials.splitmix64(seed = seed, index = index) }
+
 fn draw(d: &Draft) -> u64 {
-  let one = hash(d.seed, d.draws)
-  let made = if d.draws == d.turned then hash(one) else one
+  let one = nth(d.seed, d.draws)
+  let made = if d.draws == d.turned then nth(one, 0) else one
   wrap(d.draws += 1)
   return made
 }
@@ -163,7 +181,7 @@ positional fn draw_params(d: &Draft) {
       one.count = if is_few then 2 + d.below(6) else if d.below(2) == 0 then 128 else 256
       one.low = if one.is_counted then 1 else 0
       if one.is_counted and one.count > 64 { one.count = 100 }
-      if BitProofs.is_signed(one.kind) and not one.is_counted {
+      if one.kind.has_sign() and not one.is_counted {
         one.low = wrap(0u256 - (if is_few then d.below(4) else one.count / 2))
       }
       one.count = clamp(one.count, 1, max(left, 1))
@@ -203,7 +221,7 @@ positional fn write_number(w: &Texts.Writer, kind: Kinds.Kind, number: u256) {
     w.write(if number & 1 == 1 then "true" else "false")
     return
   }
-  let is_below = BitProofs.is_signed(kind) and (number >> (bits(kind) - 1)) & 1 == 1
+  let is_below = kind.has_sign() and (number >> (bits(kind) - 1)) & 1 == 1
   if is_below { w.write("-") }
   w.write_number(wrap(u128(low_bits(kind, if is_below then wrap(0u256 - number) else number))))
 }
@@ -220,13 +238,23 @@ positional fn keep(d: &Draft, kind: Kinds.Kind, is_counted: bool) -> u32 {
   return own
 }
 
-// A step that gives a value of [kind]: `$3` in [form] is none of [values], since that is the new one.
+// A step that gives a value of [gives].
 positional fn put(d: &Draft, form: [u8], values: [u32], kind: Kinds.Kind, gives: Kinds.Kind) -> u32 {
   let own = d.next
   d.say("  $0 = ", [own], kind, 0)
   d.say(form, values, kind, 0)
   d.text.write("\n")
   return d.keep(gives, false)
+}
+
+// A step whose value only the code around it reads, as that has a type that the others do not know.
+positional fn make(d: &Draft, form: [u8], values: [u32], kind: Kinds.Kind) -> u32 {
+  let own = d.next
+  wrap(d.next += 1)
+  d.say("  $0 = ", [own], kind, 0)
+  d.say(form, values, kind, 0)
+  d.text.write("\n")
+  return own
 }
 
 // A number that stands where it is needed, and is not taken for anything else.
@@ -434,6 +462,38 @@ positional fn leave(d: &Draft, kind: Kinds.Kind) {
   let _ = d.put("ne $0, $1", [again, d.number(kind, 0)], kind, .bool)
 }
 
+// Divides where the lowest bits of both numbers are known, and then where they are not. There it takes from the first
+// number what the quotient stands for, or nearly that, and divides what is left by the same number.
+positional fn divide_behind(d: &Draft, kind: Kinds.Kind) {
+  let x = d.main_one(kind)
+  let y = d.any(kind, true)
+  let one = d.number(kind, 1)
+  let none = d.number(kind, 0)
+  let is_even = d.put("eq $0, $1", [d.put("and $0, $1", [x, one], kind, kind), none], kind, .bool)
+  let beside = d.put("and $0, $1", [d.put("xor $0, $1", [x, y], kind, kind), one], kind, kind)
+  let are_alike = d.put(if d.below(4) == 0 then "ne $0, $1" else "eq $0, $1", [beside, none], kind, .bool)
+  let by = d.put("and $0, $1", [is_even, are_alike], .bool, .bool)
+  let own = d.next
+  wrap(d.next += 1)
+  d.say("  $0 = if $1 -> ($k) {\n", [own, by], kind, 0)
+  let had = d.used
+  let rest = d.put("rem $0, $1", [x, y], kind, kind)
+  let is_less = d.put("lt $0, $1", [rest, y], kind, .bool)
+  let first = d.put("select $0, $1, $2", [is_less, none, one], kind, kind)
+  d.say("  yield $0\n  } else {\n", [first], kind, 0)
+  d.used = had
+  d.say("  yield $0\n  }\n", [none], kind, 0)
+  d.give(own, kind)
+  let quotient = d.put("div $0, $1", [x, y], kind, kind)
+  var whole = d.put("mul.wrap $0, $1", [quotient, y], kind, kind)
+  if d.below(3) != 0 {
+    whole = d.put("and $0, $1", [whole, d.number(kind, low_bits(kind, wrap(0u256 - 2)))], kind, kind)
+  }
+  let left = d.put("sub.wrap $0, $1", [x, whole], kind, kind)
+  let again = d.put("rem $0, $1", [left, y], kind, kind)
+  let _ = d.put("ne $0, $1", [again, none], kind, .bool)
+}
+
 positional fn shift(d: &Draft, kind: Kinds.Kind) {
   let by = d.put("and $0, $1", [d.any(kind, false), d.number(kind, sat(bits(kind) - 1))], kind, kind)
   var made = d.main_one(kind)
@@ -444,9 +504,9 @@ positional fn shift(d: &Draft, kind: Kinds.Kind) {
   let _ = d.put(comparisons[d.below(length(comparisons))] else "", [made, d.any(kind, false)], kind, .bool)
 }
 
-// The high bits of a product, or the bits of `x` put where `y` has some.
+// The high or the low bits of a product, or the bits of `x` put where `y` has some.
 positional fn wide(d: &Draft, kind: Kinds.Kind, how: u32) {
-  let has_sign = BitProofs.is_signed(kind)
+  let has_sign = kind.has_sign()
   let long: Kinds.Kind = if has_sign then .i64 else .u64
   let twice_as_long: Kinds.Kind = if has_sign then .i128 else .u128
   let x = d.main_one(long)
@@ -455,16 +515,133 @@ positional fn wide(d: &Draft, kind: Kinds.Kind, how: u32) {
     let _ = d.put(if how < 128 then "bits.deposit $0, $1" else "bits.extract $0, $1", [x, y], long, long)
     return
   }
-  if how % 4 == 1 and not has_sign {
-    let _ = d.put("clmul $0, $1", [x, y], long, long)
+  let form: [u8] = if how % 4 == 1 and not has_sign then "clmul $0, $1" else "mul.wide $0, $1"
+  let all = d.put(form, [x, y], twice_as_long, twice_as_long)
+  if how & 64 != 0 {
+    let _ = d.put("wrap $k, $0", [all], long, long)
     return
   }
-  let all = d.put("mul.wide $0, $1", [x, y], twice_as_long, twice_as_long)
   let far = d.next
   wrap(d.next += 1)
   d.say("  $0 = const $k 64\n", [far], twice_as_long, 0)
   let high = d.put("shr $0, $1", [all, far], twice_as_long, twice_as_long)
   let _ = d.put("wrap $k, $0", [high], long, long)
+}
+
+// Two to four values of [kind] in one.
+positional fn joined(d: &Draft, kind: Kinds.Kind, count: u32 in 2..=4) -> u32 {
+  let all = stack([u32; 4])
+  for k in 0..count { all[k] = d.any(kind, false) }
+  return d.make(vectors[count - 2], all, kind)
+}
+
+const vectors: [[u8]] = ["vec $kx2, $0, $1", "vec $kx3, $0, $1, $2", "vec $kx4, $0, $1, $2, $3"]
+const inserts: [[u8]] = ["insert $0, 0, $1", "insert $0, 1, $1"]
+const extracts: [[u8]] = ["extract $0, 0", "extract $0, 1", "extract $0, 2", "extract $0, 3"]
+
+// Does the same with two to four numbers at once. One of them comes out, or what a step says of all.
+positional fn at_once(d: &Draft, kind: Kinds.Kind) {
+  let count = 2 + d.below(3)
+  var all = d.joined(kind, clamp(count, 2, 4))
+  for _ in 0..1 + d.below(2) {
+    let how = d.below(length(alike))
+    // One number can stand for a vector of it, but not in a product.
+    let is_one = how != 2 and how != 10 and d.below(3) == 0
+    let other = if is_one then d.any(kind, false) else d.joined(kind, clamp(count, 2, 4))
+    all = d.make(alike[how] else "", [all, other], kind)
+  }
+  let way = d.below(6)
+  if way == 0 { all = d.make(inserts[d.below(2)] else "", [all, d.any(kind, false)], kind) }
+  if way == 1 { all = d.make("select $0, $1, $2", [d.truth(), all, d.joined(kind, clamp(count, 2, 4))], kind) }
+  if kind == .u64 and count == 4 and way > 1 {
+    let other = d.joined(kind, 4)
+    let same = d.make("lanes.eq $0, $1", [all, other], kind)
+    if way == 2 {
+      let _ = d.put("lanes.least $0", [all], kind, kind)
+      return
+    }
+    if way == 3 {
+      let which = d.put("lanes.bits $0", [same], kind, .u32)
+      let _ = d.put("eq $0, $1", [which, d.number(.u32, 0)], .u32, .bool)
+      return
+    }
+    all = d.make("lanes.blend $0, $1, $2", [same, all, other], kind)
+  }
+  let _ = d.put(extracts[d.below(clamp(count, 2, 4))] else "", [all], kind, kind)
+}
+
+// The names of the tables that every program has. The walk knows the elements of the first, and the other is too long for
+// that.
+const tables: [[u8]] = ["few", "many"]
+const many: u32 = 80
+
+positional fn write_tables(d: &Draft) {
+  for k in 0..2u32 {
+    d.text.write("table @")
+    d.text.write(tables[k])
+    d.say(" $k [", [], d.main, 0)
+    for nth in 0..(if k == 0 then 8 else many) {
+      if nth != 0 { d.text.write(", ") }
+      d.say("$n", [], d.main, d.of_note(d.main))
+    }
+    d.text.write("]\n")
+  }
+}
+
+positional fn look_up(d: &Draft) {
+  let kind = d.main
+  let nth = d.below(2)
+  let index = d.put("and $0, $1", [d.main_one(kind), d.number(kind, if nth == 0 then 7 else 63)], kind, kind)
+  let _ = d.put(if nth == 0 then "lookup $k, @few, $0" else "lookup $k, @many, $0", [index], kind, kind)
+}
+
+// A number of 128 bits, whose high ones are those of another value or what the sign says.
+positional fn widened(d: &Draft, kind: Kinds.Kind, long: Kinds.Kind, is_counted: bool) -> u32 {
+  let low = d.make("wrap $k, $0", [if is_counted then d.any(kind, true) else d.main_one(kind)], long)
+  if d.below(2) == 0 { return low }
+  let high = d.make("wrap $k, $0", [d.any(kind, false)], long)
+  let far = d.make(if d.below(2) == 0 then "const $k 64" else "const $k 63", [], long)
+  return d.make("or $0, $1", [d.make("shl.wrap $0, $1", [high, far], long), low], long)
+}
+
+// Something with numbers of 128 bits, of which the low ones come out, or how one stands to the other.
+positional fn with_long(d: &Draft, kind: Kinds.Kind) {
+  let long: Kinds.Kind = if kind.has_sign() then .i128 else .u128
+  let x = d.widened(kind, long, false)
+  let divides = d.below(3) == 0
+  // What is more than 0 is not 0 with whatever above it.
+  let y = d.widened(kind, long, divides)
+  let form = if divides then (if d.below(2) == 0 then "div $0, $1" else "rem $0, $1") else (alike[d.below(8)] else "")
+  let made = d.make(form, [x, y], long)
+  if d.below(2) == 0 { let _ = d.put(comparisons[d.below(6)] else "", [made, x], long, .bool) }
+  let _ = d.put("wrap $k, $0", [made], kind, kind)
+}
+
+// Sums and differences of two numbers of up to four words, with what one word carries into the next.
+positional fn carry(d: &Draft) {
+  let count = 2 + d.below(3)
+  let first = stack([u32; 4])
+  let second = stack([u32; 4])
+  for k in 0..min(count, 4) {
+    first[k] = if k == 0 then d.main_one(.u64) else d.any(.u64, false)
+    second[k] = d.any(.u64, false)
+  }
+  let comes_back = d.below(3) == 0
+  for turn in 0..(if comes_back then 2u32 else 1) {
+    let is_sum = (turn == 0) == (d.below(2) == 0 or comes_back)
+    var carries = d.make("const bool false", [], .bool)
+    for k in 0..min(count, 4) {
+      let own = d.next
+      wrap(d.next += 2)
+      let form = if is_sum then "  $0, $1 = add.carry $2, $3, $4\n" else "  $0, $1 = sub.borrow $2, $3, $4\n"
+      let after = wrap(own + 1)
+      d.say(form, [own, after, first[k], second[k], carries], .u64, 0)
+      if turn == 1 or not comes_back { d.give(own, .u64) }
+      first[k] = own
+      carries = after
+    }
+    if turn == 1 or not comes_back { d.give(carries, .bool) }
+  }
 }
 
 positional fn choice(d: &Draft, deep: u32) depth 2 * deepest + 2 bound nowhere {
@@ -514,7 +691,7 @@ positional fn turns(d: &Draft, deep: u32) depth 2 * deepest + 2 bound nowhere {
   var end = nowhere
   if ends == 0 {
     let few = d.put("and $0, $1", [most, d.number(kind, 3)], kind, kind)
-    end = d.put("wrap $k, $0", [few], .u32, .u32)
+    end = if kind == .u32 then few else d.put("wrap $k, $0", [few], .u32, .u32)
     d.say("  $0 = loop $1 unbounded", [own, nth], kind, 0)
   } else {
     d.say("  $0 = loop $1 bound ", [own, nth], kind, 0)
@@ -540,7 +717,7 @@ positional fn turns(d: &Draft, deep: u32) depth 2 * deepest + 2 bound nowhere {
 
 positional fn steps(d: &Draft, count: u32, deep: u32) depth 2 * deepest + 2 bound nowhere {
   for _ in 0..count {
-    let way = d.below(32)
+    let way = d.below(37)
     let kind = d.any_kind()
     let how = d.below(length(alike))
     if way < 5 {
@@ -555,8 +732,11 @@ positional fn steps(d: &Draft, count: u32, deep: u32) depth 2 * deepest + 2 boun
     } else if way == 11 {
       let _ = d.put("select $0, $1, $2", [d.truth(), d.any(kind, false), d.any(kind, false)], kind, kind)
     } else if way == 12 {
-      let from = if kind == d.main then d.other else d.main
-      let _ = d.put(if how < 5 then "narrow $k, $0" else "wrap $k, $0", [d.any(from, false)], kind, kind)
+      let other = if kind == d.main then d.other else d.main
+      let from = if other == kind then turned(kind) else other
+      // The nearest number is asked for in fewer bits only.
+      let form = if how < 5 and bits(kind) < bits(from) then "narrow $k, $0" else "wrap $k, $0"
+      let _ = d.put(form, [d.any(from, false)], kind, kind)
     } else if way == 13 {
       // A number that one can divide by, whose lowest bit is known.
       let low = d.put("and $0, $1", [d.any(kind, false), d.number(kind, 6)], kind, kind)
@@ -567,6 +747,16 @@ positional fn steps(d: &Draft, count: u32, deep: u32) depth 2 * deepest + 2 boun
       let _ = d.put(counts[how % 3], [d.any(kind, false)], kind, kind)
     } else if way == 15 and d.calls {
       let _ = d.put("call @own($0, $1) -> ($k)", [d.any(d.main, false), d.any(d.main, false)], d.main, d.main)
+    } else if way == 32 {
+      d.at_once(kind)
+    } else if way == 33 {
+      d.look_up()
+    } else if way == 34 {
+      d.with_long(kind)
+    } else if way == 35 {
+      d.carry()
+    } else if way == 36 {
+      d.divide_behind(kind)
     } else if way >= 29 {
       d.twice(kind)
     } else if way == 28 {
@@ -619,6 +809,9 @@ positional fn side(d: &Draft, count: u32) {
       turns { d.turns(if count < 3 then deepest else 1) }
       shifts { d.shift(d.main) }
       long { d.wide(d.main, d.below(256)) }
+      behind { d.divide_behind(d.main) }
+      lanes { d.at_once(d.main) }
+      wides { if d.below(2) == 0 { d.with_long(d.main) } else { d.carry() } }
     }
   }
 }
@@ -698,6 +891,7 @@ positional fn write(d: &Draft, seed: u64) -> bool {
   d.main = kinds[if d.below(2) == 0 then 6 + d.below(2) else d.below(length(kinds))] else .u64
   d.other = kinds[d.below(length(kinds))] else .u64
   d.text.write("module m\n")
+  d.write_tables()
   // What others call has parameters of its own.
   d.calls = false
   d.count = 2
@@ -719,7 +913,7 @@ positional fn write(d: &Draft, seed: u64) -> bool {
     if hangs { d.function(names[nth], 0, .bool) } else { d.plain(names[nth], .bool, 1) }
   }
   d.theme = theme
-  d.seed = hash(seed, 1)
+  d.seed = nth(seed, sides_at)
   d.draws = 0
   d.function("left", size, d.main)
   if is_number {
@@ -808,150 +1002,311 @@ positional fn is_broken(numbers: [u128], all: u32) -> bool {
   return any(for k in 0..all { breaks(numbers[u64(k) * each..] else []) })
 }
 
-// Has the right side, which is what the function [row] of [m] gives, be the number that the left side gives for most
-// of the [all] inputs that count.
-positional fn settle(m: &Pir.Module, numbers: &[u128], all: u32 in 0..=most_inputs, row: u32) -> bool {
+// Has the right side be the number that the left side gives for most of the inputs that count.
+positional fn settle(t: &Trial) -> bool {
   var best: u128 = 0
   var most: u32 = 0
-  for k in 0..all {
-    let own = numbers[k * each..][0..each] else { return false }
+  for k in 0..t.all {
+    let own = t.numbers[k * each..][0..each] else { return false }
     var times: u32 = 0
-    for j in 0..all {
-      let other = numbers[j * each..][0..each] else { return false }
+    for j in 0..t.all {
+      let other = t.numbers[j * each..][0..each] else { return false }
       if other[0] != 0 and other[1] != 0 and other[2] == own[2] { wrap(times += 1) }
     }
     if times <= most { continue }
     most = times
     best = own[2]
   }
-  for k in 0..all { numbers[k * each + 3] = best else { return false } }
-  let f = m.functions.get(row) else { return false }
-  let step = m.steps.get(f.steps.at) else { return false }
-  return m.numbers.set(index = wrap(f.numbers.at + step.extra.at), item = best)
+  for k in 0..t.all { t.numbers[k * each + 3] = best else { return false } }
+  let f = t.m.functions.get(row_of(&t.m, t.rows, "right")) else { return false }
+  let step = t.m.steps.get(f.steps.at) else { return false }
+  return t.m.numbers.set(index = wrap(f.numbers.at + step.extra.at), item = best)
+}
+
+// A program that was read, with what is so of it.
+struct Trial {
+  room: Supplies.Supply
+  m: Pir.Module
+  rows: &[u32]
+  test: u32                              // The row of the test.
+  limits: Lists.List(BitProofs.Limit)
+  numbers: &[u128]                       // What each input gives: [each] numbers.
+  all: u32 in 0..=most_inputs            // How many inputs there are.
+  audit: Audits.Audit                    // What a walk through the test is looked at with.
+  requests: u64                          // How often the first prover asked for memory the last time.
 }
 
 /// Tries the program of [seed], and counts in [told] what is said of its line. Its text goes to [text]. The provers
 /// work in [desk] and in the arena of [code], which this empties. The first says nothing where that is too small, and
-/// the other is not asked.
+/// the other is not asked. What the first notes on its way is looked at in [other].
 export positional fn tried(
   seed: u64,
   desk: &Arenas.Arena,
+  other: &Arenas.Arena,
   code: &Edited.Code,
   told: &Told,
   text: &Texts.Writer,
 ) -> Came {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1 << 20]))
-  let room = stack(Supplies.Supply)
-  room.open(&arena.source)
+  let t = stack(Trial)
+  t.room.open(&arena.source)
   let d = stack(Draft)
   d.text = Texts.Writer(to = stack([u8; most_text]))
   let is_number = write(&d, seed)
   let source = d.text.written() else { return .right }
   text.write(source)
-  let m = stack(Pir.Module)
   let why = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source, to = &m, told = &why, from = &room.from) {
+  if not PirText.read(source = source, to = &t.m, told = &why, from = &t.room.from) {
     text.write(why.shortened())
     return .unread
   }
-  let rows = Merged.by_symbol(&room, &m)
-  let row = row_of(&m, rows, "all")
+  t.rows = Merged.by_symbol(&t.room, &t.m)
+  t.numbers = stack([u128; most_inputs * each])
+  if not work_out(&t, &d, &text) or (is_number and not settle(&t)) or not know(&t, &d) { return .unread }
+  // Some get so little that most questions take more, and then nothing may count as an answer.
+  let little = nth(seed, little_at)
+  let is_little = little & 3 == 0 or d.theme == .shifts
+  let quick = if is_little or little & 4 == 0 then (little >> 16) % 200 else 20000
+  for turn in 0..(if is_little then 6u32 else 1) {
+    let most = BitProofs.Most(gates = if is_little then 100u32 << (2 * turn) else 400000, quick = quick)
+    let came = asked(&t, &d, &desk, &other, most, 0, &told, &text) else { continue }
+    if came != .right { return came }
+    break
+  }
+  // A request that is refused can cost an answer, and may not make one wrong.
+  let requests = t.requests
+  for turn in 0..shortages {
+    let refused = 1 + nth(little, turn) % max(requests, 1)
+    let most = BitProofs.Most(gates = 20000, quick = quick)
+    let came = asked(&t, &d, &desk, &other, most, refused, &told, &text) else { continue }
+    if came != .right { return came }
+  }
+  let came = asked_again(&t, &desk, &code, 0)
+  if came != .right { return came }
+  let all = t.requests
+  for turn in 0..shortages {
+    let short = asked_again(&t, &desk, &code, 1 + nth(little, turn) % max(all, 1))
+    if short != .right { return short }
+  }
+  return .right
+}
+
+// Works out what all inputs give.
+positional fn work_out(t: &Trial, d: &Draft, text: &Texts.Writer) -> bool {
+  let row = row_of(&t.m, t.rows, "all")
   let run = stack(Interpreter.Run)
-  if not opens(&run, &m, &room) { return .unread }
-  var all: u32 in 0..=most_inputs = 1
-  for k in 0..d.count { all = min(all * min(d.params[k].count, most_inputs), most_inputs) }
-  let numbers = stack([u128; most_inputs * each])
+  if not opens(&run, &t.m, &t.room) { return false }
+  t.all = 1
+  for k in 0..d.count { t.all = min(t.all * min(d.params[k].count, most_inputs), most_inputs) }
   let given = stack([u128; most_params])
-  for k in 0..all {
+  for k in 0..t.all {
     var rest: u32 = k
     for nth in 0..d.count {
       let one = &d.params[nth]
       given[nth] = wrap(u128(number_at(one, rest % max(one.count, 1))))
       rest = rest / max(one.count, 1)
     }
-    if not works(&run, &room, row, given[0..d.count]) {
+    if not works(&run, &t.room, row, given[0..d.count]) {
       text.write("no result of ")
-      text.write(Steps.word_of((m.steps.get(run.step) else Pir.Step()).op))
-      return .unread
+      text.write(Steps.word_of((t.m.steps.get(run.step) else Pir.Step()).op))
+      return false
     }
     let from = run.handed()
-    for nth in 0..each { numbers[k * each + nth] = from[nth] else 0 }
+    for nth in 0..each { t.numbers[k * each + nth] = (from[nth] else 0) else { return false } }
   }
-  if is_number and not settle(&m, &numbers, all, row_of(&m, rows, "right")) { return .unread }
-  let limits = stack(Lists.List(BitProofs.Limit))
+  return true
+}
+
+// Says what the provers are told of the parameters, and what the audit has to know.
+positional fn know(t: &Trial, d: &Draft) -> bool {
   for k in 0..d.count {
     let one = &d.params[k]
-    let known = room.copy(if one.known then one.numbers[0..min(one.count, 8)] else [])
-    room.push(
-      &limits,
+    let known = t.room.copy(if one.known then one.numbers[0..min(one.count, 8)] else [])
+    t.room.push(
+      &t.limits,
       BitProofs.Limit(lane = k, kind = one.kind, low = one.low, span = sat(one.count - 1), known = known),
     )
   }
-  let test = row_of(&m, rows, "test")
-  // Some get so little that most questions take more, and then nothing may count as an answer.
-  let little = hash(seed, 2)
-  let is_little = little & 3 == 0 or d.theme == .shifts
-  for turn in 0..(if is_little then 12u32 else 1) {
-    desk.reset(to = 0)
-    let work = stack(Supplies.Supply)
-    work.open(&desk.source)
-    let most = BitProofs.Most(
-      gates = if is_little then 100u32 << turn else 400000,
-      quick = if is_little or little & 4 == 0 then (little >> 16) % 200 else 20000,
-    )
-    let found = stack(Lists.List(BitProofs.Line))
-    let inputs = stack(Lists.List(u256))
-    BitProofs.judge(&work, &m, rows, test, limits.used(), most, [], &room, &found, &inputs, stack(Lists.List(u32)))
-    let one = found.get(0) else BitProofs.Line()
-    if one.outcome == .proved {
-      sat(told.holds += 1)
-      if is_broken(numbers, all) { return .broken }
-      break
-    }
-    if one.outcome == .unknown {
-      sat(told.unknown += 1)
-      continue
-    }
-    sat(told.differs += 1)
-    // Where something was too much to work out, whoever gets the input has to run the code with it.
-    if one.op != .nothing { break }
+  t.test = row_of(&t.m, t.rows, "test")
+  let count = clamp(t.all, 1, Audits.most_inputs)
+  let given: &[u128] = t.room.zeros(most_params * Audits.most_inputs)
+  let widths: &[u32] = t.room.zeros(most_params + 1)
+  for k in 0..d.count { widths[k] = d.params[k].kind.width() else { return false } }
+  widths[d.count] = 64 else { return false }
+  t.audit.module = t.m
+  t.audit.count = count
+  t.audit.given = given
+  t.audit.wide = widths
+  t.audit.has_line = true
+  for nth in 0..count {
+    // Some of all, as far from each other as they can be.
+    var rest = nth * t.all / count
+    let own = t.numbers[u64(rest) * each..][0..each] else { return false }
+    if own[0] != 0 and own[1] != 0 { t.audit.asked = t.audit.asked | (1u64 << nth) }
+    if own[2] == own[3] { t.audit.holds = t.audit.holds | (1u64 << nth) }
     for k in 0..d.count {
-      let number = (one.input.of(inputs.used()) else [])[k] else 0
-      if not has(d.params[k], number) { return .invented }
-      given[k] = wrap(u128(number))
+      let one = &d.params[k]
+      given[k * count + nth] = wrap(u128(number_at(one, rest % max(one.count, 1)))) else { return false }
+      rest = rest / max(one.count, 1)
     }
-    // The right side may give another number by now, and proofs can be long.
-    desk.reset(to = 0)
-    work.open(&desk.source)
-    let again = stack(Interpreter.Run)
-    if not opens(&again, &m, &work) { return .unread }
-    if not works(&again, &work, row, given[0..d.count]) or not breaks(again.handed()) { return .invented }
-    break
   }
-  // The other prover finds no inputs, and does not know what the parameters can be.
-  if m.steps.count * bytes_for_step > code.arena.most { return .right }
+  return true
+}
+
+// Asks the first prover, whose request for memory [refused] is refused, or none for 0. Returns what came
+// of that, or `none` if it knew no answer and nothing was wrong on its way.
+positional fn asked(
+  t: &Trial,
+  d: &Draft,
+  desk: &Arenas.Arena,
+  other: &Arenas.Arena,
+  most: BitProofs.Most,
+  refused: u64,
+  told: &Told,
+  text: &Texts.Writer,
+) -> Came? {
+  desk.reset(to = 0)
+  let from = stack(Shortages.Shortage)
+  from.over(&desk, refused)
+  let work = stack(Supplies.Supply)
+  work.open(&from.source)
+  let found = stack(Lists.List(BitProofs.Line))
+  let inputs = stack(Lists.List(u256))
+  other.reset(to = 0)
+  let here = stack(Audits.Audit)
+  here = t.audit
+  here.room.open(&other.source)
+  Audits.begin(&here)
+  BitProofs.audited(&here, &work, &t.m, t.rows, t.test, t.limits.used(), most, &t.room, &found, &inputs)
+  t.requests = from.asked
+  wrap(told.steps += here.steps)
+  if here.wrong != .none {
+    text.write("not so: ")
+    text.write(wrongs[u8(here.wrong)])
+    text.write(" after steps: ")
+    text.write_number(here.steps)
+    text.write(" without request: ")
+    text.write_number(refused)
+    return .astray
+  }
+  let one = found.get(0) else BitProofs.Line()
+  if one.outcome == .proved {
+    sat(told.holds += 1)
+    return if is_broken(t.numbers, t.all) then .broken else .right
+  }
+  if one.outcome == .unknown {
+    sat(told.unknown += 1)
+    return none
+  }
+  sat(told.differs += 1)
+  // Where something was too much to work out, whoever gets the input has to run the code with it.
+  if one.op != .nothing { return .right }
+  let given = stack([u128; most_params])
+  for k in 0..d.count {
+    let number = (one.input.of(inputs.used()) else [])[k] else 0
+    if not has(d.params[k], number) { return .invented }
+    given[k] = wrap(u128(number))
+  }
+  // The right side may give another number by now, and proofs can be long.
+  desk.reset(to = 0)
+  work.open(&desk.source)
+  let again = stack(Interpreter.Run)
+  if not opens(&again, &t.m, &work) { return .unread }
+  return if works(&again, &work, row_of(&t.m, t.rows, "all"), given[0..d.count]) and breaks(again.handed()) then .right
+      else .invented
+}
+
+// Asks the other prover, whose request for memory [refused] is refused, or none for 0. It finds no inputs, and does not
+// know what the parameters can be.
+positional fn asked_again(t: &Trial, desk: &Arenas.Arena, code: &Edited.Code, refused: u64) -> Came {
   desk.reset(to = 0)
   let work = stack(Supplies.Supply)
   work.open(&desk.source)
   code.arena.reset(to = 0)
+  let from = stack(Shortages.Shortage)
+  from.over(&code.arena, refused)
+  let own = code.arena.source
+  code.arena.source = from.source
   let made = stack(Edited.Written)
   Edited.forget(&code, &made, false)
   let terms = stack(Lists.List(Rules.Term))
   if Rules.read(text = Rules.table, to = &terms, from = &work.from) != none { return .unread }
   let same = stack(Lists.List(SameCode.Answer))
-  SameCode.ask(&code, &made, &m, rows, test, terms.used(), &same)
-  return if (same.get(0) else .open) == .proved and is_broken(numbers, all) then .broken else .right
+  SameCode.ask(&code, &made, &t.m, t.rows, t.test, terms.used(), &same)
+  code.arena.source = own
+  t.requests = from.asked
+  return if (same.get(0) else .open) == .proved and is_broken(t.numbers, t.all) then .broken else .right
 }
 
-// How many programs one input stands for.
-const programs: u32 = 2
+// What is not so, as [Audits.Wrong] has it.
+const wrongs: [[u8]] = ["none", "value", "way", "held", "fact", "rest", "sum", "same", "line"]
+
+const different: u32 = 100
+
+// As many seeds give as many programs, and the low bits of the first draws tell them apart too.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let texts = stack(Lists.List(u64))
+  let draws = stack(Lists.List(u64))
+  for seed in 0..different {
+    let d = stack(Draft)
+    d.seed = seed
+    var first: u64 = 0
+    for _ in 0..8 { first = (first << 3) | d.below(8) }
+    d.text = Texts.Writer(to = stack([u8; most_text]))
+    let _ = write(&d, seed)
+    let text = MulCrc.hash(data = d.text.written() else [], seed = 0)
+    not any(for one in texts.used() { one == text })
+    not any(for one in draws.used() { one == first })
+    room.push(&texts, text)
+    room.push(&draws, first)
+  }
+  texts.count == different and draws.count == different
+}
 
 property(seed: u64) {
   let told = stack(Told)
   let desk = stack(Arenas.Arena)
   desk.over(stack([u8; 1 << 20]))
+  let other = stack(Arenas.Arena)
+  other.over(stack([u8; 1 << 20]))
   let code = stack(Edited.Code)
   code.arena.over(stack([u8; 1 << 20]))
-  all(for k in 0..programs { tried(hash(seed, k), &desk, &code, &told, stack(Texts.Writer(to = []))) == .right })
+  tried(seed, &desk, &other, &code, &told, stack(Texts.Writer(to = []))) == .right
+}
+
+struct Search {
+  arena: Arenas.Arena
+  from: Shortages.Shortage
+  c: Solver.Clauses
+  found: Lists.List(bool)
+  proof: Lists.List(u32)
+}
+
+// Asks about [count] drawn clauses of three bits among eight. The request [refused] is refused, or none for 0.
+positional fn search(s: &Search, room: &[u8], seed: u64, count: u32, refused: u32) -> Solver.Answer {
+  s.arena.over(room)
+  s.from.over(&s.arena, refused)
+  s.c.room.open(&s.from.source)
+  for k in 0..count {
+    let draw = nth(seed, k)
+    Solver.add(&s.c, [u32(2 + (draw & 15)), u32(2 + ((draw >> 8) & 15)), u32(2 + ((draw >> 16) & 15))])
+  }
+  s.c.count = 9
+  return Solver.solve(&s.c, 1000000, &s.found, &s.proof)
+}
+
+// Where memory runs short in a search it knows no answer, or the one that it gives with enough. Neither does the reading
+// of a proof take one without its end for whole then.
+property(seed: u64, count: u32 in 30..=60, refused: u32 in 1..=80) {
+  let whole = stack(Search)
+  let short = stack(Search)
+  let answer = search(&whole, &stack([u8; 400000]), seed, count, 0)
+  let other = search(&short, &stack([u8; 400000]), seed, count, refused)
+  other == answer or other == .unknown
+  not Solver.holds(&short.c, whole.proof.used()[0..sat(whole.proof.count - 1)] else [])
 }

@@ -13,6 +13,7 @@ import Arenas
 import Lists
 import Spans
 import Supplies
+import Trials
 
 /// Clauses, each a span of [bits]. A bit is twice its number, and one more for its opposite. Number 0 is not used.
 export struct Clauses {
@@ -471,21 +472,21 @@ positional fn open(a: &Asked, room: &[u8]) {
   a.c.room.open(&a.arena.source)
 }
 
-// Drawn clauses of three bits among eight, beside a trial of all 256 choices. A proof holds, and does not with one
-// clause less asked or without its end.
+// Adds [count] clauses of three bits among eight.
+positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
+  for k in 0..count {
+    let draw = Trials.splitmix64(seed = seed, index = k)
+    add(&c, [u32(2 + (draw & 15)), u32(2 + ((draw >> 8) & 15)), u32(2 + ((draw >> 16) & 15))])
+  }
+  c.count = 9
+}
+
+// Drawn clauses beside a trial of all 256 choices. A proof holds, and does not with one clause less asked or without
+// its end. What comes of memory that runs short is tried in [ProofTrials].
 property(seed: u64, count: u32 in 0..=60) {
   let a = stack(Asked)
   open(&a, &stack([u8; 400000]))
-  var draw = seed
-  for _ in 0..count {
-    draw = hash(draw)
-    add(&a.c, [
-        u32(2 + (draw & 15)),
-        u32(2 + ((draw >> 8) & 15)),
-        u32(2 + ((draw >> 16) & 15))
-      ])
-  }
-  a.c.count = 9
+  add_drawn(&a.c, seed, count)
   let answer = solve(&a.c, 1000000, &a.found, &a.proof)
   let has_any = any(for choice in 0u32..256 { meets(&a.c, choice << 1) })
   answer == (if has_any then Answer.found else Answer.never)

@@ -77,9 +77,10 @@ export positional fn hold(p: &Way, c: &Circuits.Circuit, bit: u32) {
     let one = open.pop() else { break }
     let is = settled(&p, one)
     if is == Circuits.yes { continue }
+    let noted = p.bits.count
     p.room.push(&p.bits, if is == Circuits.no then is else one)
-    // No input comes here.
-    if is == Circuits.no { return }
+    // No input comes here, or [close] could not take back what is known now.
+    if is == Circuits.no or p.bits.count == noted { return }
     let at = one >> 1
     while p.known.count <= at and not p.room.short bound nowhere { p.room.push(&p.known, 0) }
     let _ = p.known.set(index = at, item = if one & 1 == 0 then 2 else 1)
@@ -91,9 +92,10 @@ export positional fn hold(p: &Way, c: &Circuits.Circuit, bit: u32) {
   }
 }
 
-/// Goes back to [to], and forgets all that hangs on what was held since. If that was nothing new, it is so there too.
+/// Goes back to [to], and forgets all that hangs on what was held since. If no fewer inputs came here for that, it is
+/// so there too.
 export positional fn close(p: &Way, to: Mark) {
-  if p.held.count == to.held { return }
+  if p.comes == to.comes { return }
   p.held.truncate(to.held)
   while p.bits.count > to.bits bound nowhere {
     let bit = p.bits.pop() else { break }
