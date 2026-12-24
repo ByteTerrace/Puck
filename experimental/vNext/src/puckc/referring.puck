@@ -326,6 +326,7 @@ positional fn kind_of(kind: Grammar.SyntaxKind) -> [u8] {
   if kind == .Function { return "Function" }
   if kind == .InterfaceFunction { return "InterfaceFunction" }
   if kind == .Constant { return "Constant" }
+  if kind == .Rules { return "Rules" }
   if kind == .Struct { return "Struct" }
   if kind == .Enum { return "Enum" }
   if kind == .State { return "State" }

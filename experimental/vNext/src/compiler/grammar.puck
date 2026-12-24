@@ -19,7 +19,7 @@ export enum SyntaxKind {
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
-  Ends
+  Ends Rules
 }
 
 /// One node of a tree: the number after the last node in it, and the tokens that it spans, [first] to before [end]. A
@@ -258,13 +258,14 @@ export const items: [[u8]] = [
   "identity",
   "workload",
   "script",
+  "rules",
 ]
 
 // The words that begin what holds the items.
 const tops = "module interface world node"
 
 // The items that can be exported.
-const exported = "state const struct enum flags fn positional script"
+const exported = "state const struct enum flags fn positional script rules"
 
 // The words that may stand before a type in brackets, and are functions in expressions.
 const besides = "unsigned signed wide unit"
@@ -1416,6 +1417,25 @@ positional fn parameters(p: &Parser, within: bool) {
   p.close(from, .Parameters)
 }
 
+// Parses the names that the lines of `rules` use. Each stands for any value, or with `: const` for a constant.
+positional fn rule_names(p: &Parser) {
+  let from = p.mark()
+  p.need(.OpenParen)
+  while not p.ends_parameters() bound Views.most {
+    if p.kind != .Name {
+      p.stray_for("a name of these rules")
+      continue
+    }
+    let one = p.mark()
+    p.name("a value", "x")
+    if p.accept(.Colon) { p.need_word("const") }
+    p.close(one, .Parameter)
+    if not p.ends_parameters() { p.need(.Comma) }
+  }
+  p.need(.CloseParen)
+  p.close(from, .Parameters)
+}
+
 positional fn signature(p: &Parser, within: bool) {
   p.parameters(within)
   if p.accept(.Arrow) { p.type_of(false) }
@@ -1532,8 +1552,8 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
   if p.kind == .Name and p.again(p.at) { p.muddle(from.at) }
 }
 
-// Parses a line of an `identity`: `left == right`, or `left => right`, which is a binary node as well. Behind `via` can
-// stand what the call inside the left side gives, and behind `when` what must hold.
+// Parses a line of an `identity` or of `rules`: `left == right`, or `left => right`, which is a binary node as well.
+// Behind `via` can stand what the call inside the left side gives, and behind `when` what must hold.
 positional fn equation(p: &Parser) {
   if not p.starts_expr() {
     p.stray_for("two expressions with `==` or `=>` between them")
@@ -2310,6 +2330,13 @@ positional fn exportable(p: &Parser) {
     p.block()
     p.scripted = false
     p.close(from, .Script)
+  } else if p.accept_word("rules") {
+    p.name("the rules", "table")
+    p.rule_names()
+    p.equates = true
+    p.block()
+    p.equates = false
+    p.close(from, .Rules)
   } else {
     p.head("the function", "f")
     p.clause("depth", .Depth)

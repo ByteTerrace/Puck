@@ -148,6 +148,61 @@ example {
   twice(n = 30, m = 33) == 1u64 << 63 and of(v = "abc", n = 1) == 'c' and of(v = "abc", n = 40) == 0
 }
 
+// A `wrap` around takes the low bits for one type, and that is the type of the number, in every width.
+module LowBits
+fn five(n: u32 in 0..bits(T)) -> T where T in integer {
+  let y: T = 5 >> n
+  return y
+}
+fn first(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap((5 >> n) + x) }
+fn second(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap(x + (5 >> n)) }
+fn times(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap((5 >> n) * x) }
+fn less(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap((5 >> n) - x) }
+fn turned(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap(-(5 >> n) + x) }
+fn alone(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap((5 >> n) * 3 + (x - x)) }
+fn divided(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap((5 >> n) / 2 + x) }
+fn joined(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap((5 >> n) | x) }
+fn greater(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap(max(5 >> n, 2) + x) }
+fn sized(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap(abs(5 >> n) + x) }
+fn below(x: T, n: u32 in 0..bits(T)) -> T where T in integer { return wrap((-5 >> n) + x) }
+property(x: T, n: u32 in 0..bits(T)) {
+  let y: T = five(n = n)
+  first(x = x, n = n) == wrap(y + x) and second(x = x, n = n) == wrap(y + x) and times(x = x, n = n) == wrap(y * x)
+  less(x = x, n = n) == wrap(y - x) and turned(x = x, n = n) == wrap(x - y) and alone(x = x, n = n) == wrap(y * 3)
+  divided(x = x, n = n) == wrap(y / 2 + x) and joined(x = x, n = n) == y | x
+  greater(x = x, n = n) == wrap(max(y, 2) + x) and sized(x = x, n = n) == wrap(y + x)
+  let z: signed(T) = -5 >> n
+  below(x = x, n = n) == wrap(x + wrap(T(z)))
+}
+
+// A number that 32 bits do not hold, and counts of other types.
+fn long(x: T, n: u32 in 0..bits(T)) -> T where T in u64, i64, u128, i128, u256, i256 {
+  return wrap((5000000000 >> n) + x)
+}
+fn by_u8(x: T, n: u8 in 0..128) -> T where T in u128, i128, u256, i256 { return wrap(x + (5 >> n)) }
+fn by_i64(x: T, n: i64 in 0..bits(T)) -> T where T in u128, i128, u256, i256 { return wrap((5 >> n) * x) }
+fn by_u128(x: T, n: u128 in 0..bits(T)) -> T where T in u128, i128, u256, i256 { return wrap((5 >> n) - x) }
+fn by_u256(x: T, n: u256 in 0..bits(T)) -> T where T in u128, i128, u256, i256 { return wrap((5 >> n) + x) }
+property(x: T, n: u32 in 0..bits(T)) {
+  let y: T = 5000000000 >> n
+  long(x = x, n = n) == wrap(y + x)
+}
+property(x: T, n: u32 in 0..128) {
+  let y: T = five(n = n)
+  by_u8(x = x, n = u8(n)) == wrap(y + x) and by_i64(x = x, n = n) == wrap(y * x)
+  by_u128(x = x, n = n) == wrap(y - x) and by_u256(x = x, n = n) == wrap(y + x)
+}
+fn of_place(n: u32 in 0..128) -> u128 { return wrap((5 >> n) * 3) }
+fn to_narrow(x: u256, n: u32 in 0..256) -> u64 { return wrap((5 >> n) + x) }
+fn unsaid(x: i256, n: u32 in 0..256) -> i256 {
+  let y = wrap((5 >> n) + x)
+  return y
+}
+example {
+  of_place(n = 0) == 15 and of_place(n = 1) == 6 and of_place(n = 127) == 0
+  to_narrow(x = 1 << 64, n = 1) == 2 and unsaid(x = greatest(i256), n = 2) == least(i256)
+}
+
 // So does what stands beside it, on either side.
 module Neighbours
 fn after(x: u64, n: u32 in 0..64) -> u64 { let y = x | (1 << n) return y }

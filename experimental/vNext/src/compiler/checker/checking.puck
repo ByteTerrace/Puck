@@ -170,6 +170,8 @@ export struct Want {
   mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
   /// Whether [mode] is that of a `wrap` around lanes, which goes no further than through sums, bits and choices.
   is_low: bool = false
+  /// The type for which a `wrap` around takes the low bits of it, or none. That changes nothing in what has a type.
+  low: Kinds.Kind = .none
   /// Whether it stands in a `wrap` that no place says a type of. What names such as `max` take keeps its own type
   /// there.
   is_alone: bool = false

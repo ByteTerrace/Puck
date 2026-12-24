@@ -56,9 +56,12 @@ export fn free(occupancy: &[u64], place: u32, bytes: &[u8]) {
   Views.clear(of = bytes)
 }
 
-/// Frees all slots and zeroes the memory of their members, [size] bytes each. The generations stay, so no old ID
-/// becomes valid again.
-export fn clear(occupancy: &[u64], bytes: &[u8], size: u64 in 1..=most_size) {
+/// Frees all slots and zeroes the memory of their members, which share [bytes] evenly. The generations stay, so no old
+/// ID becomes valid again.
+export fn clear(occupancy: &[u64], generation: [u32], bytes: &[u8]) {
+  let slots = length(generation)
+  if slots == 0 { return }
+  let size = length(bytes) / slots
   for word in 0..length(occupancy) bound most_words {
     var taken = occupancy[word]
     occupancy[word] = 0
@@ -137,7 +140,7 @@ property(todo: [u8], size: u32 in 1..=tried) {
   }
   ids[at] == 0 and ids[at + 1] == 0
   // Then all go, and no ID is one of a member any more.
-  clear(occupancy = bits, bytes = bodies, size = tried_size)
+  clear(occupancy = bits, generation = generation, bytes = bodies)
   count(occupancy = bits) == 0 and Views.is_zero(of = bodies)
   for i in 0..size { given[i] == 0 or not is_live(occupancy = bits, generation = ages, place = i, of = given[i]) }
 }

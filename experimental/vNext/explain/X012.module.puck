@@ -1,0 +1,7 @@
+module Halves
+/// Returns half of `x`.
+export fn half(x: u32) -> u32 { return x / 2 }
+/// What the halves of a program can become.
+export rules halves(x) {
+  x / 2 / 2 => x / 4
+}
