@@ -237,13 +237,13 @@ positional fn code_of(s: &Sessions.Session, at: u32) -> u64 { return (s.parts.ge
 
 positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &Made) -> bool {
   let part = s.parts.get(at) else { return false }
-  let checked = &Sessions.checked_at(from)[0]
-  let own = &checked.checking.module
+  let checked = &Sessions.made_at(from)[0]
+  let own = &checked.module
   let sheet = &made.sheet
   let face = stack(Interfaces.Interface)
-  if not s.read_face(checked.interface.used(), &face) { return false }
+  if not s.read_face(checked.interface, &face) { return false }
   let objects = stack(Lists.List([u8]))
-  made.interface = b.put(checked.interface.used())
+  made.interface = b.put(checked.interface)
   b.room.push(&objects, made.interface)
   sheet.name = part.name
   sheet.implements = part.implements
@@ -291,7 +291,7 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
   while next < lent.count bound nowhere {
     let k = lent.used()[next] else { break }
     next += 1
-    b.put_lent(&s, &Sessions.checked_at(code_of(&s, k))[0].checking.module, &lent)
+    b.put_lent(&s, &Sessions.made_at(code_of(&s, k))[0].module, &lent)
   }
   let w = stack(Images.Work)
   let m = &shell_of(&b)[0]
@@ -319,7 +319,7 @@ positional fn make_images(
   w.begin(name)
   for k in lent { w.join((s.parts.get(k) else Sessions.Part()).name) }
   w.add(&own, true)
-  for k in lent { w.add(&Sessions.checked_at(code_of(&s, k))[0].checking.module, false) }
+  for k in lent { w.add(&Sessions.made_at(code_of(&s, k))[0].module, false) }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   if not w.make(roots, &told) {
     b.say(name, ": ", told.shortened())
@@ -401,9 +401,9 @@ positional fn take_passes(
   objects: &Lists.List([u8]),
   sheet: &Composer.Sheet,
 ) -> bool {
-  let checked = &Sessions.checked_at(from)[0]
+  let checked = &Sessions.made_at(from)[0]
   let all = stack(Lists.List(Composer.Pass))
-  let lines = stack(Texts.Cursor(rest = checked.passes.used()))
+  let lines = stack(Texts.Cursor(rest = checked.passes))
   while length(lines.rest) > 0 bound nowhere {
     let rest = stack(Texts.Cursor(rest = lines.read_part('\n')))
     let _ = rest.read_part('\t')
@@ -448,7 +448,7 @@ positional fn shader(
   name: [u8],
   objects: &Lists.List([u8]),
 ) -> [u8]? {
-  if s.linked(at, &Sessions.checked_at(from)[0].checking.module, false, name) == 0 {
+  if s.linked(at, &Sessions.made_at(from)[0].module, false, name) == 0 {
     b.say("there is no stage `", name, "`")
     return none
   }

@@ -990,7 +990,7 @@ positional fn is_called(a: &Answers.Answer, of: u32, name: [u8]) -> bool {
   for k in 0..a.table.pages.count {
     let made = page(&a, k).made
     if made == 0 { continue }
-    let m = &Sessions.checked_at(made)[0].checking.module
+    let m = &Sessions.made_at(made)[0].module
     if k == of {
       let symbol = Pir.find(of = &m, name = name) else { continue }
       if any(for step in m.steps.used() { step.op == .call and step.symbol == symbol }) { return true }
@@ -1025,7 +1025,7 @@ positional fn say_versions(a: &Answers.Answer, n: Symbols.Name, tree: &Grammar.T
   }
   let made = page(&a, n.page).made
   if not is_generic or made == 0 or kind != .Function { return }
-  let c = &Sessions.checked_at(made)[0].checking
+  let c = &Sessions.whole_of(made)[0].checking
   var count: u32 = 0
   for f in c.functions.used() {
     let many = c.severals.get(f.several) else { continue }
@@ -1058,7 +1058,7 @@ positional fn say_time(a: &Answers.Answer, n: Symbols.Name) {
     return
   }
   if n.of == "tick" or n.of == "begin" {
-    let made = &Sessions.checked_at(page.made)[0].checking
+    let made = &Sessions.whole_of(page.made)[0].checking
     if any(for i in made.inputs.used() { i.is_number }) {
       a.say(" (using default module numbers; run `puckc compose` for per-instance estimates)")
     }

@@ -13,6 +13,7 @@ import Hashes
 import Instructions
 import Listing
 import Lists
+import Located
 import Merged
 import Pir
 import Priced
@@ -150,7 +151,7 @@ positional fn put_spot(
         let source = s.sources.get(part.source) else Sessions.Source()
         spot.path = source.path
         spot.text = source.text
-        spot.byte = Sessions.checked_at(part.made)[0].checking.start(from.mark)
+        spot.byte = Located.start_of(&s.file_of(from.module)[0].tree, from.mark)
       }
     }
   }
@@ -172,7 +173,7 @@ positional fn put_check(
   var what: [u8] = ""
   if from.mark != 0 {
     let part = s.parts.get(from.module) else Sessions.Part()
-    if part.made != 0 { what = asked_by(&Sessions.checked_at(part.made)[0].checking.tree, from.mark) }
+    if part.made != 0 { what = asked_by(&s.file_of(from.module)[0].tree, from.mark) }
   }
   if what == "" and step.answers == .mostly { what = "added" }
   if what != "" { put_spot(&r, &s, from, what, &to) }
@@ -317,7 +318,7 @@ export positional fn declare(s: &Sessions.Session, to: &Fact) {
   to.path = source.path
   to.text = source.text
   if part.made == 0 { return }
-  let tree = &Sessions.checked_at(part.made)[0].checking.tree
+  let tree = &s.file_of(at)[0].tree
   let name = Symbols.written(to.name[length(home) + 1..] else "")
   var item = Symbols.next_item(&tree, part.node, nowhere)
   while item != nowhere bound nowhere {

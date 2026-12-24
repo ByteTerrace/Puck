@@ -77,6 +77,20 @@ export struct Walk { at: u32 done: bool }
 /// Has [m], which is a copy of another module, hold its rows in memory of [from]. What makes code of a module changes
 /// it where it lies.
 export positional fn own_rows(from: &Supplies.Supply, m: &Pir.Module) {
+  own_names(&from, &m)
+  from.take_in(&m.functions)
+  from.take_in(&m.steps)
+  from.take_in(&m.values)
+  from.take_in(&m.regions)
+  from.take_in(&m.operands)
+  from.take_in(&m.numbers)
+  from.take_in(&m.distances)
+  from.take_in(&m.fillers)
+  from.take_in(&m.names)
+}
+
+/// The same for all but the functions and their code.
+export positional fn own_names(from: &Supplies.Supply, m: &Pir.Module) {
   from.take_in(&m.text)
   from.take_in(&m.symbols)
   from.take_in(&m.shapes)
@@ -88,18 +102,9 @@ export positional fn own_rows(from: &Supplies.Supply, m: &Pir.Module) {
   from.take_in(&m.data)
   from.take_in(&m.cells)
   from.take_in(&m.externals)
-  from.take_in(&m.functions)
   from.take_in(&m.params)
   from.take_in(&m.outcomes)
   from.take_in(&m.openings)
-  from.take_in(&m.steps)
-  from.take_in(&m.values)
-  from.take_in(&m.regions)
-  from.take_in(&m.operands)
-  from.take_in(&m.numbers)
-  from.take_in(&m.distances)
-  from.take_in(&m.fillers)
-  from.take_in(&m.names)
   from.take_in(&m.marks)
   m.symbol_index.slots = from.copy(m.symbol_index.slots)
   m.shape_index.slots = from.copy(m.shape_index.slots)

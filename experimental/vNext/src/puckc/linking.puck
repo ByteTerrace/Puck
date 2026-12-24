@@ -180,7 +180,7 @@ export positional fn program(
   // The session ends here: each module is given back once the program has its code.
   s.hand_over(reached.used())
   for k in reached.used() {
-    w.add(&Sessions.checked_at((s.parts.get(k) else first).made)[0].checking.module, k == main)
+    w.add(&Sessions.made_at((s.parts.get(k) else first).made)[0].module, k == main)
     s.handed(k)
   }
   s.close()
