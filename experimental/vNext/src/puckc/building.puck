@@ -106,16 +106,6 @@ export positional fn again(
   return code
 }
 
-/// Says how many modules were checked, if `PUCK_KEPT` asks what is kept.
-export positional fn say_checked(m: &Shell.Shell, s: &Sessions.Session) {
-  if m.variable("PUCK_KEPT") == "" { return }
-  Shell.warn("checked ")
-  Shell.warn(m.room.decimal(s.anew))
-  Shell.warn(" of ")
-  Shell.warn(m.room.decimal(count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))))
-  Shell.warn(" modules\n")
-}
-
 positional fn work(
   m: &Shell.Shell,
   words: [Shell.Path],
@@ -158,7 +148,6 @@ positional fn work(
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
-  say_checked(&m, &s)
   if Messages.say(&m, &s) { return 1 }
   Linking.tell(&m, &s, "checking")
   let is_done = write(&m, &s, &b, out, plans)
@@ -170,6 +159,7 @@ positional fn work(
     r.say("making the images and the plans")
   }
   Shell.warn(b.told.used())
+  b.say_counts(&s)
   b.close()
   if not is_done { return 1 }
   Shell.say("object directory ")

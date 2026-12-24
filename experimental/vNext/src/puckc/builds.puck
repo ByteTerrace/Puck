@@ -51,6 +51,9 @@ export struct Made {
 /// A plan, its digest, and the names of the files that it takes.
 export struct World { name: [u8] part: u32 plan: [u8] digest: [u8] objects: [[u8]] dropped: [u8] }
 
+/// What was made, and what was found.
+export struct Counts { images: u32 = 0 functions: u32 = 0 shaders: u32 = 0 images_kept: u32 = 0 shaders_kept: u32 = 0 }
+
 /// What is being made. It is large and stays where it is while it is open.
 export struct Build {
   shell: ptr
@@ -63,6 +66,9 @@ export struct Build {
   texts: Lists.List([u8])   // The digest of each source, or nothing for one that nobody asked for yet.
   told: Lists.List(u8)  /// Why there is no code, if so.
   is_lean: bool        /// Whether to keep nothing for the next command.
+  counts: Counts
+  lists: bool          /// Whether to keep in [codes] what was made of each function:
+  codes: Lists.List([u8])  /// the digest of its code, and the name of its module.
   tells: bool          // Whether to say what was made and what was kept,
   proves: bool         // and to make again what was kept.
 }
@@ -148,6 +154,14 @@ positional fn say(b: &Build, first: [u8], second: [u8], third: [u8]) {
 
 // ---- What is kept
 
+/// All that [made] says, but which module it is of.
+export positional fn bytes_of(made: &Made, room: &Supplies.Supply) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  pass_made(&p, &made)
+  return p.text.used()
+}
+
 positional fn pass_made(p: &Pens.Pen, it: &Made) {
   Composer.pass_sheet(&p, &it.sheet)
   it.interface = p.digest(it.interface)
@@ -206,6 +220,33 @@ positional fn tell(b: &Build, sort: [u8], name: [u8], is_kept: bool) {
   if b.tells { b.say(sort, name, if is_kept then ": kept" else ": made") }
 }
 
+/// Says how much was checked and made and how much was not, if `PUCK_KEPT` asks for it.
+export positional fn say_counts(b: &Build, s: &Sessions.Session) {
+  if not b.tells { return }
+  let c = b.counts
+  let all = stack(Lists.List(u8))
+  b.room.push_all(&all, "checked ")
+  b.room.push_number(&all, s.anew)
+  b.room.push_all(&all, " of ")
+  b.room.push_number(&all, count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform)))
+  b.room.push_all(&all, " modules and ")
+  b.room.push_number(&all, s.numbered)
+  b.room.push_all(&all, " with numbers of a world, ")
+  b.room.push_number(&all, s.again)
+  b.room.push_all(&all, " of these twice; made ")
+  b.room.push_number(&all, c.functions)
+  b.room.push_all(&all, " functions of ")
+  b.room.push_number(&all, c.images)
+  b.room.push_all(&all, " images and ")
+  b.room.push_number(&all, c.shaders)
+  b.room.push_all(&all, " shaders, kept ")
+  b.room.push_number(&all, c.images_kept)
+  b.room.push_all(&all, " images and ")
+  b.room.push_number(&all, c.shaders_kept)
+  b.room.push_all(&all, " shaders\n")
+  Shell.warn(all.used())
+}
+
 // Whether what was kept as [was] is what was made now, which it says if not.
 positional fn is_proved(b: &Build, sort: [u8], name: [u8], was: [u8], now: [u8]) -> bool {
   if was == "" or was == now { return true }
@@ -247,9 +288,9 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
   }
   var from = part.made
   if given != "" {
-    let checked = s.anew
+    let checked = s.numbered
     from = s.version(at, given)
-    if s.anew != checked { b.tell("check with numbers of ", part.name, false) }
+    if s.numbered != checked { b.tell("check with numbers of ", part.name, false) }
     if from == 0 {
       b.say("the module `", part.name, "` cannot take the numbers that a world gives it")
       return none
@@ -393,7 +434,8 @@ positional fn make_images(
     )
   }
   face.others = others.used()
-  // All that the image follows from: how others see the module and those that it calls, and its code.
+  // All that the image follows from: how others see the module and those that it calls, which also says the ordinals
+  // of the calls, and its code.
   let p = stack(Pens.Pen)
   p.write(&w.linker.room.from)
   let _ = p.string(name)
@@ -404,7 +446,6 @@ positional fn make_images(
     let _ = p.string(one.library)
     let _ = p.string(one.symbol)
     let _ = p.digest(one.binding)
-    let _ = p.word(one.ordinal)
   }
   let text = stack(Lists.List(u8))
   w.linker.room.push_all(&text, p.text.used())
@@ -425,6 +466,7 @@ positional fn make_images(
         and Shell.is_file(b.path_in(b.folder, kept.upper))
     if not is_there { was = "" }
     if is_there {
+      wrap(b.counts.images_kept += 1)
       b.tell("image of ", name, true)
       if not b.proves {
         sheet.imports = kept.imports
@@ -469,6 +511,17 @@ positional fn make_image(
   if not w.make(&told) {
     b.say(name, ": ", told.shortened())
     return false
+  }
+  wrap(b.counts.images += 1)
+  for upper in stack([false, true]) {
+    if upper and not w.is_two { break }
+    let linked = if upper then &w.upper else &w.low
+    wrap(b.counts.functions += linked.functions.count)
+    if not b.lists { continue }
+    for one in linked.functions.used() {
+      let digest = Images.digest(&b.room, one.piece.bytes)
+      b.room.push(&b.codes, b.room.joined([name, if upper then " upper " else " low ", b.room.hex(digest)]))
+    }
   }
   let imports = stack(Lists.List(Composer.Import))
   let low = w.encode(false, &face, &imports)
@@ -598,10 +651,12 @@ positional fn shader(
   var was: [u8] = if is_sound then (shell.read(path) else "") else ""
   if length(was) != Pens.digest_bytes or not Shell.is_file(b.path_in(b.folder, was)) { was = "" }
   b.tell("shader ", name, was != "")
+  if was != "" { wrap(b.counts.shaders_kept += 1) }
   if was != "" and not b.proves {
     if not is_named(objects.used(), was) { b.room.push(&objects, was) }
     return was
   }
+  wrap(b.counts.shaders += 1)
   if Verifier.verify(of = &m, told = &told, from = &source) {
     if let words = Shaders.write(of = &m, entry = name, from = &source, told = &told) {
       let digest = b.put(view_from_pointer([u8], address(words), 4 * length(words)))

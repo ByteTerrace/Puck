@@ -402,9 +402,7 @@ positional fn edit(
   if Workspace.give(&m, &l, &s, paths) {
     Building.resume(&m, &s, p.root, p.objects)
     s.makes = true
-    let is_checked = s.check()
-    Building.say_checked(&m, &s)
-    if is_checked and not Messages.say(&m, &s) {
+    if s.check() and not Messages.say(&m, &s) {
       let now = families(&m, &s)
       var is_same = length(now) == length(first)
       for k in 0..length(now) { if now[k].text != (first[k] else Shell.Path()).text { is_same = false } }
@@ -431,6 +429,7 @@ positional fn edit(
       }
     }
   }
+  b.say_counts(&s)
   b.close()
   before.close()
   Shell.say(if is_done then "edit made in " else "the worlds play on as they were; ")

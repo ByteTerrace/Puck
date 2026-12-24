@@ -129,7 +129,9 @@ export struct Session {
   by: Pages.System
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
   lent: [u8]                            // What the module that was checked last took of others, as [Part.lent] says.
-  anew: u32                             /// How many modules and interfaces were checked, and not taken from there.
+  anew: u32                             /// How many modules and interfaces were checked, and not taken from there,
+  numbered: u32                         /// how many modules with the numbers of a world,
+  again: u32                            /// and how many of all these twice, as their constants run code of others.
   sources: Lists.List(Source)
   parts: Lists.List(Part)
   links: Lists.List(Link)
@@ -677,7 +679,7 @@ export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
   for asked in stack([s.asked | .passes, s.asked | .passes | .unfolded]) {
     let place = s.ask_of(one.file, at, asked, given)
     if place == 0 { return 0 }
-    wrap(s.anew += 1)
+    wrap(s.numbered += 1)
     let made = &checked_at(place)[0]
     let is_wrong = any(for x in made.checking.told.book.mistakes.used() { not is_remark(x.code) })
     if not is_wrong and made.why == "" and made.checking.stops.count == 0 {
@@ -722,6 +724,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       return 0
     }
     if turn == 1 or made.asks == "" { return place }
+    wrap(s.again += 1)
     let names = stack(Lists.List(u8))
     s.room.push_all(&names, made.asks)
     close_at(place)

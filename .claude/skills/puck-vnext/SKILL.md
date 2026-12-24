@@ -18,7 +18,8 @@ The [library guide](../../../experimental/vNext/src/std/README.md) explains whic
 
 Run `puckc check` on what you changed. After a compiler change, run `puckc seed`,
 which puts the new compiler into the [seed](../../../experimental/vNext/bootstrap/seed/README.md)
-once it has made itself again.
+once it has made itself again. After a change to what a [save keeps](../../../experimental/vNext/src/puckc/README.md#what-a-save-does-again),
+run `puckc edits`.
 
 Before a merge, `puckc states` compares each world's final state with
 [states.txt](../../../experimental/vNext/spec/states.txt). For an intended change,

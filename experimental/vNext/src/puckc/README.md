@@ -65,6 +65,8 @@ what it showed before stops the change there. What is made of the code goes by
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
 keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made.
 `PUCK_KEPT=prove` makes every image and shader again that was kept and stops at the first that differs.
+`puckc edits` makes edits of [18 kinds](varied.puck) in a program, saves each, and compares it with a full
+build. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.
 

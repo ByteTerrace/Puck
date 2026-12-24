@@ -1,0 +1,385 @@
+/// `puckc edits`: makes many edits of a program as an author would ([Varied]), and saves each into a session that
+/// follows the one before, as `run` and `serve` do. Beside each save it builds the same program with nothing kept, and
+/// both have to come to the same bytes, or to the same messages. It says how much was checked and made for each edit,
+/// and how much of that came out as something else.
+raw module Editing
+import Arenas
+import Builds
+import Excerpts
+import Lists
+import Messages
+import Paths
+import Sessions
+import Shell
+import Supplies
+import Texts
+import Twice
+import Usage
+import Varied
+import Views
+import Workspace
+
+struct Options { count: u32 = 18 seed: u64 = 1 only: [u8] = "" }
+
+// What was made of a module or a world: its name, its interface and all of it, as bytes.
+struct Product { name: [u8] = "" interface: [u8] = "" bytes: [u8] = "" }
+
+struct Name { text: [u8] = "" }
+
+// What a build came to: the messages, or what it made.
+struct Outcome {
+  said: [u8] = ""
+  products: [Product]
+  codes: [Name]
+  images: [Name]
+  shaders: [Name]
+  modules: u32 = 0
+  anew: u32 = 0
+  numbered: u32 = 0
+  again: u32 = 0
+  counts: Builds.Counts
+}
+
+// How much of something was done, and how much of it there was to do.
+struct Amount { made: u32 = 0 differs: u32 = 0 }
+struct Tally {
+  edits: u32 = 0
+  refused: u32 = 0
+  missing: u32 = 0
+  numbered: u32 = 0
+  again: u32 = 0
+  modules: Amount
+  functions: Amount
+  images: Amount
+  shaders: Amount
+}
+
+// What the command works with. It is large and stays where it is.
+struct Test {
+  library: Workspace.Library
+  out: [u8] = ""
+  arena: Arenas.Arena  // What stays from one edit to the next.
+  room: Supplies.Supply
+  maker: Varied.Maker
+  first: Sessions.Session
+  second: Sessions.Session
+  is_second: bool = false  // Which of them has the last save.
+  wrong: u32 = 0
+}
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn edits(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let o = stack(Options)
+  let paths = stack(Lists.List(Shell.Path))
+  var at: u64 = 0
+  while at < length(words) bound 4096 {
+    let word = words[at].text
+    at += 1
+    if (word[0..2] else "") != "--" {
+      m.room.push(&paths, Shell.Path(text = word))
+      continue
+    }
+    let next = (words[at] else Shell.Path()).text
+    let number = Texts.parse_u64(text = next) else 0
+    at = sat(at + 1)
+    if word == "--count" and number > 0 and number <= 1000000 {
+      o.count = clamp(number)
+    } else if word == "--seed" and number > 0 {
+      o.seed = number
+    } else if word == "--only" and any(for one in Varied.names { one == next }) {
+      o.only = next
+    } else {
+      return Usage.unknown(command = "edits", option = word)
+    }
+  }
+  let home = Workspace.home(&m)
+  if home == "" {
+    return Workspace.refuse(first = "edits needs the checkout, of which it builds a program", second = "", third = "")
+  }
+  if paths.count == 0 { m.room.push(&paths, Shell.Path(text = m.room.joined([home, "/worlds/nightshift"]))) }
+  let t = stack(Test)
+  t.out = m.room.joined([home, "/out/edits"])
+  if not t.arena.open(by = &m.system, most = 1 << 36) { return no_memory() }
+  t.room.open(&t.arena.source)
+  t.maker.room = t.room
+  t.maker.by = m.system
+  t.maker.seed = o.seed
+  Workspace.open_library(&m, &t.library)
+  let named = stack(Lists.List(Shell.Path))
+  let count = Workspace.gather(&m, &t.library, paths.used(), &named) else { return 2 }
+  let files = stack(Lists.List(Varied.File))
+  for k in 0..named.count {
+    let path = (named.get(k) else Shell.Path()).text
+    let text = Workspace.text_at(&m, &t.library, path) else ""
+    let standard = Workspace.is_standard(&t.library, path)
+    t.room.push(&files, Varied.File(path = path, text = text, named = k < count, standard = standard))
+  }
+  Twice.clear(&m, t.out)
+  let code = run(&m, &t, o, files.used())
+  t.first.close()
+  t.second.close()
+  t.arena.close()
+  Twice.clear(&m, t.out)
+  return code
+}
+
+fn no_memory() -> u32 {
+  return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+}
+
+positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -> u32 {
+  var files = begun
+  let saved = stack(Outcome)
+  let base = stack(Outcome)
+  if not save(&m, &t, files, false, &saved) or not save(&m, &t, files, true, &base) { return no_memory() }
+  if base.said != "" {
+    Shell.say(base.said)
+    return Workspace.refuse(first = "edits begins with a program that can be made", second = "", third = "")
+  }
+  compare(&m, &t, "the first save", &saved, &base)
+  Shell.say("edit          modules     functions   images      shaders     (made/different) \n")
+  let tallies: &[Tally] = t.room.zeros(length(Varied.names))
+  for turn in 0..o.count {
+    let nth = turn % wrap(u32(length(Varied.names)))
+    let name = if o.only != "" then o.only else Varied.names[nth]
+    let which = first_position(for one in Varied.names where one == name) else 0
+    let tally = &tallies[which] else { break }
+    var is_made = false
+    for _ in 0..12 {
+      let edit = stack(Varied.Edit)
+      if not Varied.make(&t.maker, enum_of(which), files, &edit) { break }
+      let was = stack(base)
+      let title = t.room.joined([name, ": ", edit.said])
+      if length(edit.before) > 0 {
+        if not save(&m, &t, edit.before, false, &saved) or not save(&m, &t, edit.before, true, &was) {
+          return no_memory()
+        }
+        compare(&m, &t, title, &saved, &was)
+      }
+      let now = stack(Outcome)
+      is_made = was.said == ""
+      if is_made {
+        if not save(&m, &t, edit.after, false, &saved) or not save(&m, &t, edit.after, true, &now) {
+          return no_memory()
+        }
+        compare(&m, &t, title, &saved, &now)
+        is_made = now.said == ""
+      }
+      let stays = is_made and Varied.draw(&t.maker, 3) == 0
+      if is_made {
+        let one = stack(Tally)
+        measure(&saved, &was, &now, &one)
+        say(&m, title, &one, saved.modules)
+        add(&tally, &one)
+      } else {
+        sat(tally.refused += 1)
+      }
+      if stays {
+        files = edit.after
+        base = now
+      } else {
+        // The author takes it back.
+        if not save(&m, &t, files, false, &saved) { return no_memory() }
+        compare(&m, &t, t.room.joined([title, ", taken back"]), &saved, &base)
+      }
+      if is_made { break }
+    }
+    if not is_made { sat(tally.missing += 1) }
+    if t.room.short { return no_memory() }
+  }
+  Shell.say("\nall edits of a kind\n")
+  for k in 0..length(tallies) {
+    let one = &tallies[k]
+    if one.edits == 0 and one.refused == 0 and one.missing == 0 { continue }
+    let name = Varied.names[k] else ""
+    say(&m, m.room.joined([name, " x", m.room.decimal(one.edits)]), &one, base.modules)
+    if one.refused > 0 or one.missing > 0 {
+      Shell.say(m.room.joined([
+        "              ",
+        m.room.decimal(one.refused),
+        " were no program, with the same messages; ",
+        m.room.decimal(one.missing),
+        " found no place\n"
+      ]))
+    }
+  }
+  if t.wrong > 0 {
+    Shell.say(m.room.joined([m.room.decimal(t.wrong), " saves came to something else than a full build\n"]))
+    return 1
+  }
+  Shell.say("each save came to what a full build makes\n")
+  return 0
+}
+
+positional fn enum_of(at: u32) -> Varied.Kind { return Varied.Kind(at) else .comment }
+
+// Builds [files] as the next save, or with nothing kept if [is_full]. Returns `false` if the system gives no memory.
+positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], is_full: bool, to: &Outcome) -> bool {
+  let empty = stack(Outcome)
+  to = empty
+  let paths = stack(Lists.List(Shell.Path))
+  var count: u32 = 0
+  for one in files {
+    m.room.push(&paths, Shell.Path(text = one.path))
+    if one.named { sat(count += 1) }
+    Workspace.put(&m, &t.library, one.path, one.text)
+  }
+  let mark = m.arena.mark()
+  let alone = stack(Sessions.Session)
+  let s = if is_full then &alone else if t.is_second then &t.first else &t.second
+  let before = if is_full then &alone else if t.is_second then &t.second else &t.first
+  let b = stack(Builds.Build)
+  let out = m.room.joined([t.out, if is_full then "/full" else "/saves"])
+  if not s.open(by = &m.system) or not b.open(&m, out, m.room.joined([out, "/o"])) { return false }
+  b.lists = true
+  if is_full {
+    b.is_lean = true
+  } else {
+    s.follow(&before)
+    t.is_second = not t.is_second
+  }
+  if not Workspace.give_files(&m, &t.library, &s, paths.used(), count) { return false }
+  s.makes = true
+  if not s.check() { return false }
+  let p = stack(Excerpts.Page)
+  if not p.open(&m.system, 1 << 32) { return false }
+  if Messages.write_all(&m, &s, &p) {
+    to.said = t.room.copy(p.text.used())
+  } else if not make(&t, &s, &b, &to) {
+    to.said = t.room.joined(["no code: ", b.told.used()])
+  }
+  p.arena.close()
+  to.modules = count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))
+  to.anew = s.anew
+  to.numbered = s.numbered
+  to.again = s.again
+  to.counts = b.counts
+  if is_full { s.close() } else { before.close() }
+  b.close()
+  m.arena.reset(mark)
+  return not t.room.short
+}
+
+// Makes all modules and worlds of [s].
+positional fn make(t: &Test, s: &Sessions.Session, b: &Builds.Build, to: &Outcome) -> bool {
+  let products = stack(Lists.List(Product))
+  let images = stack(Lists.List(Name))
+  let shaders = stack(Lists.List(Name))
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort == .module and b.product(&s, k, "") == none { return false }
+  }
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort != .world and one.sort != .node { continue }
+    let world = stack(Builds.World)
+    if not b.compose(&s, k, false, &world) { return false }
+    let digest = t.room.copy(world.digest)
+    t.room.push(
+      &products,
+      Product(name = t.room.joined(["the plan of ", one.name]), interface = digest, bytes = digest),
+    )
+  }
+  for k in 0..b.made.count {
+    let made = &b.made.used()[k] else { break }
+    let part = s.parts.get(made.part) else { break }
+    let name = if made.given == "" then t.room.joined([part.name])
+        else t.room.joined([part.name, " with ", t.room.decimal(length(made.given)), " bytes of numbers"])
+    let bytes = t.room.copy(Builds.bytes_of(&made, &b.room))
+    t.room.push(&products, Product(name = name, interface = t.room.copy(made.interface), bytes = bytes))
+    note(&t, &images, made.sheet.image)
+    note(&t, &images, made.sheet.upper)
+    let passes = made.sheet.passes
+    for pass in passes {
+      note(&t, &shaders, pass.vertex)
+      note(&t, &shaders, pass.fragment)
+    }
+  }
+  let codes = stack(Lists.List(Name))
+  for code in b.codes.used() { t.room.push(&codes, Name(text = t.room.copy(code))) }
+  to.products = products.used()
+  to.images = images.used()
+  to.shaders = shaders.used()
+  to.codes = codes.used()
+  return true
+}
+
+// Puts the digest [one] behind [to], once, if there is one.
+positional fn note(t: &Test, to: &Lists.List(Name), one: [u8]) {
+  if Views.is_zero(of = one) or any(for had in to.used() { had.text == one }) { return }
+  t.room.push(&to, Name(text = t.room.copy(one)))
+}
+
+// Says it if the save [saved] did not come to what the full build [full] of the same program did.
+positional fn compare(m: &Shell.Shell, t: &Test, title: [u8], saved: &Outcome, full: &Outcome) {
+  if saved.said != full.said {
+    sat(t.wrong += 1)
+    Shell.say(m.room.joined(["WRONG  ", title, ": the save says\n", saved.said, "and a full build\n", full.said]))
+    return
+  }
+  let one = saved.products
+  let two = full.products
+  var is_same = length(one) == length(two)
+  for k in 0..min(length(one), length(two)) {
+    if one[k].name == two[k].name and one[k].bytes == two[k].bytes { continue }
+    is_same = false
+    Shell.say(m.room.joined(["WRONG  ", title, ": a full build makes something else of ", two[k].name, "\n"]))
+  }
+  if not is_same { sat(t.wrong += 1) }
+}
+
+positional fn has(all: [Name], text: [u8]) -> bool { return any(for one in all { one.text == text }) }
+
+// What the save [saved] did, and what is something else in the full build [now] than in [was].
+positional fn measure(saved: &Outcome, was: &Outcome, now: &Outcome, to: &Tally) {
+  to.edits = 1
+  to.numbered = saved.numbered
+  to.again = saved.again
+  to.modules.made = saved.anew
+  to.functions.made = saved.counts.functions
+  to.images.made = saved.counts.images
+  to.shaders.made = saved.counts.shaders
+  let before = was.products
+  let products = now.products
+  for one in products {
+    if any(for other in before { other.name == one.name and other.bytes == one.bytes }) { continue }
+    if (one.name[0..4] else "") == "the " { continue }
+    sat(to.modules.differs += 1)
+  }
+  to.functions.differs = new_in(now.codes, was.codes)
+  to.images.differs = new_in(now.images, was.images)
+  to.shaders.differs = new_in(now.shaders, was.shaders)
+}
+
+// How many of [now] are not in [was].
+positional fn new_in(now: [Name], was: [Name]) -> u32 { return count(for one in now where not has(was, one.text)) }
+
+positional fn add(to: &Tally, one: &Tally) {
+  sat(to.edits += one.edits)
+  sat(to.numbered += one.numbered)
+  sat(to.again += one.again)
+  put(&to.modules, one.modules)
+  put(&to.functions, one.functions)
+  put(&to.images, one.images)
+  put(&to.shaders, one.shaders)
+}
+
+positional fn put(to: &Amount, one: Amount) {
+  sat(to.made += one.made)
+  sat(to.differs += one.differs)
+}
+
+positional fn say(m: &Shell.Shell, title: [u8], one: &Tally, modules: u32) {
+  let line = stack(Lists.List(u8))
+  for amount in stack([one.modules, one.functions, one.images, one.shaders]) {
+    let from = line.count
+    m.room.push_number(&line, amount.made)
+    m.room.push(&line, '/')
+    m.room.push_number(&line, amount.differs)
+    while line.count < sat(from + 12) bound 16 { m.room.push(&line, ' ') }
+  }
+  let more = if one.numbered + one.again > 0
+      then m.room.joined(["  numbers ", m.room.decimal(one.numbered), ", twice ", m.room.decimal(one.again)])
+      else ""
+  Shell.say(m.room.joined(["              ", line.used(), title, more, "\n"]))
+}
