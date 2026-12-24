@@ -423,6 +423,10 @@ positional fn say_listing(
     let byte = Priced.byte_of(&s, wrap(u32(one.number)), true)
     if byte != 0 { s.room.push(&bytes_met, byte) }
   }
+  if steps.count > 0 {
+    p.write("\n")
+    Codes.write_header(&p, "  ")
+  }
   var now = nowhere
   for i in steps.used() {
     let byte = statement_at(&s, &s.merge.to, &placed, i.at)

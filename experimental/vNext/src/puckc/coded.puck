@@ -50,9 +50,13 @@ const nowhere: u32 = Pir.nowhere
 /// [nowhere] for what stands before the first one. [cycles] have 8 fractional bits.
 export struct Row { byte: u32 = nowhere cycles: u64 = 0 text: [u8] = "" }
 
+/// A run of versions in [Work.wanted] for one function.
+export struct Range { first: u32 = 0 count: u32 = 0 }
+
 /// What a page shows of a function.
 export struct Shown {
   is_there: bool        /// Whether it has code by itself.
+  is_primary: bool      /// Whether this is the version shown in the module summary table.
   version: [u8]         /// The types that a function of several was made for, or nothing.
   time: [u8]            /// What a call takes, such as `12.0 ns, longest 40.0 ns`,
   cycles: [u8]          /// and its usual cycles, or nothing if they hang on what it gets.
@@ -147,10 +151,9 @@ positional fn row_of(rows: [Priced.Row], room: &Supplies.Supply, module: [u8], n
   return nowhere
 }
 
-/// Asks for the function [name], which the item [node] of the module at [part] of [s] declares, and returns its number.
-export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8], node: u32) -> u32 {
-  let one = s.parts.get(part) else { return nowhere }
-  if one.made == 0 { return nowhere }
+positional fn load_part(c: &Work, s: &Sessions.Session, part: u32) -> bool {
+  let one = s.parts.get(part) else { return false }
+  if one.made == 0 { return false }
   let checked = &KeptModules.made_at(one.made)[0]
   if c.part != part {
     c.part = part
@@ -159,22 +162,25 @@ export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8],
     let _ = Priced.rows(&s, part, &c.rows)
     s.called_by(part, &checked.module, true, &c.called)
   }
+  return true
+}
+
+positional fn push_wanted(
+  c: &Work,
+  s: &Sessions.Session,
+  part: u32,
+  module: [u8],
+  row: Priced.Row,
+  start: u32,
+  text: [u8],
+  constants: [Codes.Constant],
+) -> u32 {
   var own = Wanted(part = part)
-  let found = row_of(c.rows.used(), &c.room, one.name, name)
-  if found == nowhere { return nowhere }
-  own.row = c.rows.get(found) else { return nowhere }
-  let tree = &s.file_of(part)[0].tree
-  let span = tree.span(node)
-  own.start = span.start
-  // A statement is shown to the end of its line.
-  let source = tree.tokens.source
-  var end: u64 = span.end
-  while (source[end] else '\n') != '\n' bound nowhere { end += 1 }
-  let constants = stack(Lists.List(Codes.Constant))
-  Codes.constants(&s, &c.homes, part, name, &constants)
-  own.constants = constants.used()
-  own.pool = c.pools.find(CallRecords.full(&c.room, one.name, own.row.name)) else nowhere
-  own.key = c.key_of(&s, own, one.name, source[span.start..end] else "")
+  own.row = row
+  own.start = start
+  own.constants = constants
+  own.pool = c.pools.find(CallRecords.full(&c.room, module, own.row.name)) else nowhere
+  own.key = c.key_of(&s, own, module, text)
   let store = &store_of(&c)[0]
   if own.key != "" { own.made = store.find(own.key) }
   if store.proves {
@@ -182,6 +188,63 @@ export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8],
     own.made = ""
   }
   return c.room.put(&c.wanted, own)
+}
+
+/// Asks for all priced versions of the function [name], which the item [node] of the module at [part] of [s] declares.
+export positional fn want_all(c: &Work, s: &Sessions.Session, part: u32, name: [u8], node: u32) -> Range {
+  if not load_part(&c, &s, part) { return Range() }
+  let one = s.parts.get(part) else { return Range() }
+  let rows = c.rows.used()
+  let picked = stack(Lists.List(u32))
+  for k in 0..length(rows) {
+    if rows[k].name == name {
+      c.room.push(&picked, k)
+      break
+    }
+  }
+  if picked.count == 0 {
+    let prefix = c.room.joined([one.name, ".", name, " "])
+    for k in 0..length(rows) {
+      if Texts.starts_with(text = rows[k].line, front = prefix) { c.room.push(&picked, k) }
+    }
+  }
+  if picked.count == 0 { return Range() }
+  let tree = &s.file_of(part)[0].tree
+  let span = tree.span(node)
+  // A statement is shown to the end of its line.
+  let source = tree.tokens.source
+  var end: u64 = span.end
+  while (source[end] else '\n') != '\n' bound nowhere { end += 1 }
+  let text = source[span.start..end] else ""
+  let constants = stack(Lists.List(Codes.Constant))
+  Codes.constants(&s, &c.homes, part, name, &constants)
+  let list = constants.used()
+  var first: u32 = 0
+  var count: u32 = 0
+  for k in picked.used() {
+    let row = c.rows.get(k) else { continue }
+    let at = push_wanted(&c, &s, part, one.name, row, span.start, text, list)
+    if count == 0 { first = at }
+    sat(count += 1)
+  }
+  return Range(first = first, count = count)
+}
+
+/// Asks for the function [name], which the item [node] of the module at [part] of [s] declares, and returns its number.
+export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8], node: u32) -> u32 {
+  if not load_part(&c, &s, part) { return nowhere }
+  let one = s.parts.get(part) else { return nowhere }
+  let found = row_of(c.rows.used(), &c.room, one.name, name)
+  if found == nowhere { return nowhere }
+  let row = c.rows.get(found) else { return nowhere }
+  let tree = &s.file_of(part)[0].tree
+  let span = tree.span(node)
+  let source = tree.tokens.source
+  var end: u64 = span.end
+  while (source[end] else '\n') != '\n' bound nowhere { end += 1 }
+  let constants = stack(Lists.List(Codes.Constant))
+  Codes.constants(&s, &c.homes, part, name, &constants)
+  return push_wanted(&c, &s, part, one.name, row, span.start, source[span.start..end] else "", constants.used())
 }
 
 // The digest of all that the code of [own] and what is said of it follow from. [text] is that of its item.
@@ -198,7 +261,7 @@ positional fn key_of(c: &Work, s: &Sessions.Session, own: Wanted, module: [u8], 
   CodeKeys.put_text(&w.room, &w.text, "the code of a function on a page")
   CodeKeys.put_text(&w.room, &w.text, module)
   CodeKeys.put_text(&w.room, &w.text, text)
-  w.put(stack([if own.row.is_open then 1 else 0, wrap(u32(length(own.constants)))]))
+  w.put(stack([if own.row.is_open then 1 else 0, if own.row.is_widest then 1 else 0, wrap(u32(length(own.constants)))]))
   for one in own.constants {
     let value = stack([one.value])
     CodeKeys.put_text(&w.room, &w.text, view_from_pointer([u8], address(value), size(i256)))
@@ -213,6 +276,7 @@ positional fn key_of(c: &Work, s: &Sessions.Session, own: Wanted, module: [u8], 
 
 positional fn pass(p: &Pens.Pen, it: &Shown) {
   it.is_there = p.flag(it.is_there)
+  it.is_primary = p.flag(it.is_primary)
   it.version = p.string(it.version)
   it.time = p.string(it.time)
   it.cycles = p.string(it.cycles)
@@ -337,7 +401,17 @@ positional fn begin(w: &Worker, a: &Shared, one: &Wanted, p: &Piece) -> bool {
   let function = Pir.text(of = &m, symbol = p.symbol)
   let own = Symbols.written(function)
   p.shown.is_there = true
-  p.shown.version = room.copy(function[length(own) + 1..] else "")
+  p.shown.is_primary = one.row.is_widest
+  let raw_version = function[length(own) + 1..] else ""
+  let nice = stack(Lists.List(u8))
+  for c in raw_version {
+    if c == '\'' {
+      room.push_all(&nice, ", ")
+    } else {
+      room.push(&nice, c)
+    }
+  }
+  p.shown.version = nice.used()
   p.shown.bytes = u32(min(length(placed.piece.bytes), nowhere))
   for x in placed.piece.told {
     if x.mark != .begin { continue }
@@ -386,11 +460,18 @@ positional fn say_worlds(w: &Worker, a: &Shared, one: &Wanted, symbol: u32, room
   if b.open(&by, false) and b.make(&by, &s.merge.to, [symbol], false) {
     let time = b.counted(symbol, false, 0)
     if u128(pool.calls) * 200 < u128(pool.ticks) {
-      page.write("< 0.01")
+      page.write("< 0.01 calls/tick")
     } else {
+      let ratio_from = page.text.count
       Estimates.write_ratio(&page, pool.calls, pool.ticks, 2)
+      let ratio = written_from(&page, ratio_from)
+      let trimmed: [u8] = if Texts.ends_with(text = ratio, end = ".00") then ratio[0..sat(length(ratio) - 3)] else ratio
+      let is_one = trimmed == "1"
+      let kept: [u8] = room.copy(trimmed)
+      page.text.truncate(ratio_from)
+      page.write(kept)
+      page.write(if is_one then " call/tick" else " calls/tick")
     }
-    page.write(" times a tick")
     if time != greatest(u64) {
       page.write(", ")
       CallTimes.write_number(&page, time)

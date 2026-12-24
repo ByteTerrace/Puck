@@ -265,6 +265,25 @@ positional fn holds(immediate: i64, bytes: u32 in 1..=8, value: i256) -> bool {
   return own & mask == other & mask
 }
 
+/// Puts the column heads for [write_step] behind [p], prefixed by [front] (`"; "` in assembly blocks, `" "` in
+/// listings).
+export positional fn write_header(p: &Excerpts.Page, front: [u8]) {
+  p.write(front)
+  p.write("addr  instruction                                   cycles  uops  notes\n")
+}
+
+// Writes [n] right-aligned in [width] spaces.
+positional fn write_aligned(p: &Excerpts.Page, n: u64, width: u32) {
+  var digits: u32 = 1
+  var left = n
+  while left >= 10 bound 24 {
+    left /= 10
+    sat(digits += 1)
+  }
+  for _ in digits..max(digits, width) { p.write(" ") }
+  p.write_number(n)
+}
+
 /// Puts the instruction [i] behind [p] with its cycles and its operations. [name] is what it refers to outside of the
 /// function, which begins at [origin] and of which [told] says how many bits a quotient or a mask usually has.
 export positional fn write_step(
@@ -289,24 +308,37 @@ export positional fn write_step(
   let step = stack(Instructions.Step)
   step = i
   let t = Cores.timing(&core, &step) else Cores.Timing()
-  p.write(if t.latency < 10 then "   " else "  ")
-  p.write_number(t.latency)
-  p.write(" cycles  ")
-  p.write_number(t.counts)
-  p.write(if t.counts == 1 then " uop" else " uops")
+  p.write("  ")
+  write_aligned(&p, t.latency, 6)
+  p.write("  ")
+  write_aligned(&p, t.counts, 4)
+  var has_note = false
   if t.holds > 1 {
-    p.write(", holds ")
+    p.write(if has_note then ", " else "  ")
+    has_note = true
+    p.write("holds ")
     p.write_number(t.holds)
   }
   // The cycles in front are the most until the first result, for whatever it waits.
   for one in told {
     if one.mark != .width or one.at != at { continue }
-    p.write(", usually ")
-    p.write_number(core.sized(&step, t, i32(min(one.number, 128))).latency)
-    p.write(" cycles")
+    let usual = core.sized(&step, t, i32(min(one.number, 128))).latency
+    p.write(if has_note then ", " else "  ")
+    has_note = true
+    p.write("usually ")
+    p.write_number(usual)
+    p.write(if usual == 1 then " cycle" else " cycles")
   }
-  if t.uses & .later != .nothing { p.write(", the upper half a cycle later") }
-  if Cores.waits_for_flags(t) { p.write(", a cycle more behind the flags") }
+  if t.uses & .later != .nothing {
+    p.write(if has_note then ", " else "  ")
+    has_note = true
+    p.write("upper half +1 cycle")
+  }
+  if Cores.waits_for_flags(t) {
+    p.write(if has_note then ", " else "  ")
+    has_note = true
+    p.write("+1 cycle after flags")
+  }
   let bytes = Listing.number_bytes(i = i)
   var is_first = true
   for c in constants {
