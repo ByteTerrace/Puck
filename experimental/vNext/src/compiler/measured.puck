@@ -9,12 +9,12 @@ raw module Measured
 import Cores
 import Edited
 import Grammar
-import Hashes
 import Instructions
 import Listing
 import Lists
 import Located
 import Merged
+import Pens
 import Pir
 import Priced
 import Sessions
@@ -39,8 +39,8 @@ export struct Fact {
   byte: u32 = nowhere
   is_exported: bool = false
   joined: [u8] = ""          /// The function whose code this one shares in its image, or nothing.
-  code: u64 = 0              /// A hash of its operations,
-  form: u64 = 0              /// and one of them without their numbers.
+  code: [u8] = ""            /// Its operations with their numbers last,
+  form: [u8] = ""            /// and the same record up to those numbers.
   images: u32 = 0            /// In how many it stands as a function. In the others every caller has its body.
   is_home: bool = false      /// Whether this was read in the image of its own module.
   operations: u32 = 0        /// Without constants, proofs and what ends a region.
@@ -181,17 +181,7 @@ positional fn put_check(
 
 // ---- One function
 
-positional fn fold_text(h: u64, text: [u8]) -> u64 {
-  var made = h
-  for c in text { made = Hashes.fold_word(made, c, 0) }
-  return made
-}
-
-positional fn fold_type(h: u64, type: Pir.Type) -> u64 {
-  return Hashes.fold_word(h, (u64(u8(type.kind)) << 8) | type.lanes, 0)
-}
-
-// Reads what the passes left of the function: its operations, their hashes and its checks.
+// Reads the operations and checks that the passes left.
 positional fn read_steps(
   r: &Supplies.Supply,
   s: &Sessions.Session,
@@ -206,40 +196,53 @@ positional fn read_steps(
   // Values by the order in which they stand.
   let numbers: &[u32] = r.zeros(w.values.count)
   var next: u32 = 0
-  var code: u64 = 1
-  var form: u64 = 1
+  // A single record, with the numbers last. The prefix alone says which functions are alike.
+  let p = stack(Pens.Pen)
+  p.write(&r.from)
+  let _ = p.word(w.steps.count)
   for step in steps {
     let is_end = step.op.within(.fault, .leave)
     if step.op != .constant and step.op != .prove and step.op != .nothing and not is_end { sat(to.operations += 1) }
     put_check(&r, &s, origin_of(&g, &m, step.mark), step, &to.checks)
-    var h = Hashes.fold_word(u64(u8(step.op)), (u64(u8(step.mode)) << 8) | u8(step.traits), 0)
+    let _ = p.byte(u8(step.op))
+    let _ = p.byte(u8(step.mode))
+    let _ = p.byte(u8(step.traits))
+    let _ = p.word(step.results.count)
     for k in 0..step.results.count {
       let at = u64(step.results.at) + k
-      h = fold_type(h, (w.values.get(at) else Pir.Value()).type)
+      let type = (w.values.get(at) else Pir.Value()).type
+      let _ = p.byte(u8(type.kind))
+      let _ = p.byte(type.lanes)
       wrap(next += 1)
       numbers[at] = next else { continue }
     }
+    let _ = p.word(step.operands.count)
     for v in step.operands.each(w.operands.used()) {
       if (numbers[v] else 1) == 0 {
         wrap(next += 1)
         numbers[v] = next else { continue }
       }
-      h = Hashes.fold_word(h, numbers[v] else 0, 0)
+      let _ = p.word(numbers[v] else 0)
     }
-    if step.symbol != 0 { h = fold_text(h, full(&r, Pir.text(of = &m, symbol = step.symbol), own)) }
-    h = Hashes.fold_word(h, (u64(step.region) << 32) | step.other, 0)
-    form = Hashes.fold_word(form, h, 0)
-    code = Hashes.fold_word(code, h, 0)
-    code = Hashes.fold_word(code, wrap(u64(step.number)), 0)
+    let name = if step.symbol == 0 then "" else full(&r, Pir.text(of = &m, symbol = step.symbol), own)
+    let _ = p.long_text(name)
+    let _ = p.word(step.region)
+    let _ = p.word(step.other)
+  }
+  let end = p.text.count
+  for step in steps {
+    let _ = p.long(wrap(u64(step.number)))
     if step.op == .constant {
+      let _ = p.word(step.extra.count)
       for n in step.extra.each(b.linker.bench.code.numbers.used()) {
-        code = Hashes.fold_word(code, wrap(u64(n)), 0)
-        code = Hashes.fold_word(code, u64(n >> 64), 0)
+        let _ = p.long(wrap(u64(n)))
+        let _ = p.long(u64(n >> 64))
       }
     }
   }
-  to.code = code
-  to.form = form
+  if not p.is_whole() { r.mark_short() }
+  to.code = p.text.used()
+  to.form = to.code[0..end] else ""
 }
 
 /// Reads what the function at [place] of [Priced.Bench.linked] is like, which was made of [m], and [m] of [g]. [own] is

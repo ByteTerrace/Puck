@@ -256,15 +256,26 @@ positional fn is_helper(b: &Bench, c: &Checking.Checking, m: &Pir.Module, name: 
   return false
 }
 
-// The hash of what the function in [row] of [m] is by itself: its code with the names that it calls.
-positional fn named_hash(m: &Pir.Module, known: &Meanings.Known, rows: [u32], row: u32) -> u64 {
-  var so = known.own[row] else 0
-  for symbol in Spans.each(span = known.spans[row] else Spans.Span(), items = known.met.used()) {
-    let is_function = (rows[symbol] else 0) != 0
-    let thing: u64? = if is_function then none else Meanings.of_thing(&m, symbol)
-    so = Meanings.with(so, thing else Meanings.of_text(Pir.text(of = &m, symbol = symbol)))
+// Compare the code and what each reference names. A hash match used to hide a changed function here.
+positional fn same_named(m: &Pir.Module, a: &Side, i: u32, n: &Pir.Module, b: &Side, j: u32) -> bool {
+  if not Meanings.same_body(&m, &a.known, i, &n, &b.known, j) { return false }
+  let first = Spans.each(span = a.known.spans[i] else Spans.Span(), items = a.known.met.used())
+  let second = Spans.each(span = b.known.spans[j] else Spans.Span(), items = b.known.met.used())
+  if length(first) != length(second) { return false }
+  for k in 0..length(first) {
+    let x = first[k]
+    let y = second[k] else { return false }
+    let is_function = (a.rows[x] else 0) != 0
+    if is_function != ((b.rows[y] else 0) != 0) { return false }
+    if not is_function {
+      if let same = Meanings.same_thing(&m, x, &n, y) {
+        if not same { return false }
+        continue
+      }
+    }
+    if Pir.text(of = &m, symbol = x) != Pir.text(of = &n, symbol = y) { return false }
   }
-  return so
+  return true
 }
 
 positional fn try_one(
@@ -311,8 +322,7 @@ positional fn try_code(
   for k in 0..length(changed) {
     let own = Pir.text(of = &n, symbol = (n.functions.get(wrap(u32(k))) else Pir.Function()).name)
     let was = row_of(&m, b.home.rows, own)
-    let before = if was < m.functions.count then named_hash(&m, &b.home.known, b.home.rows, was) else 0
-    changed[k] = before != named_hash(&n, &now.known, now.rows, wrap(u32(k)))
+    changed[k] = was >= m.functions.count or not same_named(&m, &b.home, was, &n, &now, wrap(u32(k)))
   }
   let leads = Meanings.reaching(&n, &b.work, &now.known, changed)
   var differs = false

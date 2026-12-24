@@ -7,13 +7,15 @@
 raw module Piecing
 import Alone
 import Answers
+import Arenas
 import Backend
 import Columns
-import Hashes
 import Interpreter
 import Linker
 import Lists
+import Names
 import Often
+import Pens
 import Pieces
 import Pir
 import Programs
@@ -36,6 +38,8 @@ const unused: Uses.Use = Uses.Use(thing = 0, way = 0, runs = 0, text = 0, length
 const most_priced: u32 = 2000         // The pieces that get a price, of those that run most.
 
 struct Work {
+  kinds: Names.Names
+  pen: Pens.Pen
   nodes: Lists.List(Pieces.Node)
   operands: Lists.List(u32)
   owners: Lists.List(Owner)            // Where each of [nodes] comes from.
@@ -247,7 +251,7 @@ positional fn flatten(w: &Work, a: &Answers.Answer, b: &Pir.Body, number: u32, n
     }
     let role = role_of(&b, step)
     var node = Pieces.Node(
-      kind = kind_of(&b, step),
+      kind = if role == .apart then 0 else kind_of(&w, &r, &b, step),
       runs = often,
       first = w.operands.count,
       count = wrap(u32(length(reads))),
@@ -305,23 +309,51 @@ positional fn role_of(b: &Pir.Body, step: Pir.Step) -> Pieces.Role {
   return if is_plain and step.shape == 0 then .plain else .apart
 }
 
-// A number for what an operation does, with its types and without its operands.
-positional fn kind_of(b: &Pir.Body, step: Pir.Step) -> u64 {
-  var h = Hashes.fold_word(u64(u8(step.op)) + 1, u64(u8(step.mode)), 0)
-  let own = type_of(&b, step.results.at)
-  h = Hashes.fold_word(h, (u64(u8(own.kind)) << 8) | own.lanes, 0)
+// Number the full description. A table hash alone would make two different operations one kind on a collision.
+positional fn kind_of(w: &Work, r: &Supplies.Supply, b: &Pir.Body, step: Pir.Step) -> u32 {
+  let p = &w.pen
+  if not p.writes { p.write(&r.from) }
+  p.text.clear()
+  let _ = p.byte(u8(step.op))
+  let _ = p.byte(u8(step.mode))
+  let _ = p.word(step.results.count)
+  for k in 0..step.results.count { put_type(&p, type_of(&b, wrap(step.results.at + k))) }
   if step.op == .constant {
-    for c in Alone.kind_of(&b, step) { h = Hashes.fold_word(h, c, 0) }
-    return h
+    let _ = p.raw_bytes(Alone.kind_of(&b, step))
+  } else {
+    for v in step.operands.each(b.operands) { put_type(&p, type_of(&b, v)) }
+    let number = if step.op == .extract then u64(if step.number == 0 then 0 else 1)
+        else if step.op == .index or step.op == .table then wrap(u64(step.number))
+        else 0
+    let _ = p.long(number)
   }
-  for v in step.operands.each(b.operands) {
-    let type = type_of(&b, v)
-    h = Hashes.fold_word(h, (u64(u8(type.kind)) << 8) | type.lanes, 0)
-  }
-  let number = if step.op == .extract then u64(if step.number == 0 then 0 else 1)
-      else if step.op == .index or step.op == .table then wrap(u64(step.number))
-      else 0
-  return Hashes.fold_word(h, number, 0)
+  if not p.is_whole() { r.mark_short() }
+  let bytes = p.text.used()
+  // Only a new kind needs a copy that outlives the pen.
+  if let k = w.kinds.index.find_text(text = bytes, same = (i) { w.kinds.text(i) == bytes }) { return sat(k + 1) }
+  let kind = w.kinds.number(r.copy(bytes), &r.from)
+  if kind == Names.nowhere { r.mark_short() }
+  return sat(kind + 1)
+}
+
+positional fn put_type(p: &Pens.Pen, type: Pir.Type) {
+  let _ = p.byte(u8(type.kind))
+  let _ = p.byte(type.lanes)
+  let _ = p.half(type.open)
+}
+
+// The same description is found again after the pen has been used for a different one.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let w = stack(Work)
+  let b = stack(Pir.Body)
+  let first = kind_of(&w, &room, &b, Pir.Step(op = .add))
+  first != kind_of(&w, &room, &b, Pir.Step(op = .subtract))
+  first == kind_of(&w, &room, &b, Pir.Step(op = .add))
+  not room.short
 }
 
 // ---- The table
