@@ -44,7 +44,7 @@ export struct Known {
   words: Words
   at: [i32; 16]        // By register the word that it holds,
   known: u32           // if its bit is set.
-  ends: bool           // The last note was a jump that is always taken, or a return: nothing goes on behind it.
+  ends: bool           // Nothing goes on behind the last note ([Notes.goes_on]).
   ready: bool          // Whether [open] made room for the labels.
   body: u32            // How many notes of the body were gone through, and of those that seldom run.
   cold: u32
@@ -139,12 +139,12 @@ positional fn take(w: &Known, label: u32) {
 // Takes [n] to what is known. Returns it as it stands then, or `none` if it is needless.
 positional fn pass(w: &Known, n: Assembler.Note) -> Assembler.Note? {
   if n.what == .instruction {
-    w.ends = n.row == ret
+    w.ends = not Notes.goes_on(n)
     return reuse(&w, n)
   }
   if n.what == .jump {
     if meet(&w, n.label, 1) == 0 { keep(&w, n.label) }
-    w.ends = n.row == Notes.jump_always
+    w.ends = not Notes.goes_on(n)
     if w.ends { w.known = 0 }
   } else if n.what == .bind {
     let alone = (w.met[n.label] else 0) == 1 and not (w.back[n.label] else true)
