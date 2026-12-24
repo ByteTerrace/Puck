@@ -741,6 +741,8 @@ positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Funct
       takes = typed(&c, &m, &s, one.takes),
       gives = typed(&c, &m, &s, one.gives),
     )
+    // Half of its name can be that of the version itself.
+    if c.rows.short { return }
     c.rows.push(&m.openings, opening)
   }
   made.takes = Spans.since(at = at, end = m.openings.count)
@@ -750,6 +752,8 @@ positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Funct
 /// versions that calls ask for. [c] and [to] are room to work in.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   c.own_functions(&m)
+  // Without tables of its own it would put new names into those of another module.
+  if c.is_short() { return }
   if not any(for one in m.openings.used() { one.is_type }) { return }
   let s = stack(Closer)
   s.rows = Merged.by_symbol(&c.rows, &m)
@@ -757,22 +761,23 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   let count = m.functions.count
   for k in 0..count {
     let f = written[k] else { break }
-    if takes_types(&m, f) {
-      let _ = m.functions.set(index = k, item = hollow(&c.rows, &m, f))
-    } else if hands(&m, f) {
-      let made = version(&c, &to, &m, &s, f, Need(of = k + 1, name = f.name, root = f.name))
-      let _ = m.functions.set(index = k, item = made)
-    }
+    if not takes_types(&m, f) and not hands(&m, f) { continue }
+    let made = if takes_types(&m, f) then hollow(&c.rows, &m, f)
+        else version(&c, &to, &m, &s, f, Need(of = k + 1, name = f.name, root = f.name))
+    if c.is_short() { return }
+    let _ = m.functions.set(index = k, item = made)
   }
   let there = stack(Lists.List(u8))
   var next: u32 = 0
-  while next < s.needs.count and not c.rows.short and not c.room.short bound nowhere {
+  while next < s.needs.count bound nowhere {
     let need = s.needs.used()[next] else { break }
     next += 1
-    while there.count <= need.name and not c.rows.short bound nowhere { c.rows.push(&there, 0) }
+    for _ in there.count..max(there.count, sat(need.name + 1)) { c.rows.push(&there, 0) }
     if (there.get(need.name) else 1) != 0 { continue }
     let _ = there.set(index = need.name, item = 1)
     let f = written[need.of - 1] else { continue }
-    c.rows.push(&m.functions, version(&c, &to, &m, &s, f, need))
+    let made = version(&c, &to, &m, &s, f, need)
+    if c.is_short() { return }
+    c.rows.push(&m.functions, made)
   }
 }

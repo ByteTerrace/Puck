@@ -26,14 +26,17 @@ values, and for an image the order of declarations. Which parameters are the mem
 stands in it, since a call hands these over together.
 
 An image that has to be made takes what it can of single functions from a pack of its last build.
-Three passes [keep the steps](../src/compiler/kept_steps.puck) that they make: putting others into a
-function, telling it what all calls hand over, and handing large values on by address. The key is of
-the steps before, of those of each function that may go in, and of what the pass asks about any other.
+Three passes [keep what they find out](../src/compiler/kept_steps.puck): putting others into a function,
+telling it what all calls hand over, and handing large values on by address. The key is of the steps
+before, of those of each function that may go in, and of what the pass asks about any other. What is
+kept is the digest of the steps, what these name and call, and what others ask of the function. Where
+somebody needs the steps themselves, the passes make them again from those before, and the digest has
+to be the same.
 The [key of the machine code](../src/compiler/kept_code.puck) is of the steps after that, and of what
 code may ask of the functions, tables and system calls that these name. Making it sees no more than
 that of the rest of the module. The pack also has the times that decide which loops run on several
-cores, each under all the code that the turns of the loop reach. A trial of such a loop takes steps
-and code of functions from the same pack.
+cores, each under all the code that the turns of the loop reach. A trial of such a loop takes functions
+from the same pack.
 A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the

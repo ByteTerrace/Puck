@@ -529,7 +529,7 @@ positional fn tell_whole(w: &Walk, bit: u32) {
     q.room.push(&words, CaseProofs.Word(bits = bits.used(), is_lowest = by.is_lowest))
   }
   let proof = stack(Lists.List(u32))
-  let is_there = CaseProofs.prove(&q, &w.desk, words.used(), w.quick, 2 * patience, &proof)
+  let is_there = CaseProofs.prove(&q, &w.desk, words.used(), w.quick, patience, &proof)
   if is_there and not is_short(&w) { tell(&w, &q, places, roots.used(), proof.used()) }
 }
 

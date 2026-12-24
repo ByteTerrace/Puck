@@ -61,6 +61,7 @@ export enum Why: u8 {
   parts = 2     /// Its left side is not one step or call, or only a part of what a call gives.
   chooses = 3   /// One of its sides has a choice, a loop or a block in it.
   types = 4     /// Its sides are of different types.
+  loose = 5     /// What has to hold for it is about a number that its left side does not hand over.
 }
 
 /// What came of a line with `=>`: [mark] is the statement that its steps name.
@@ -139,8 +140,8 @@ export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, to: &Lists.Lis
   let open = stack(Lists.List(u32))
   let body = stack(Pir.Body)
   room.push_all(&open, to.used())
-  var again = true
-  while again and not room.short bound nowhere {
+  // Each turn but the last one adds a function with one of the lines.
+  for _ in 0..u64(lines.all.count) + 1 {
     while open.count != 0 bound nowhere {
       let symbol = open.pop() else { break }
       let was = met[symbol] else true
@@ -149,7 +150,7 @@ export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, to: &Lists.Lis
       if not shown(&m, sat((lines.rows[symbol] else 0) - 1), &body) or (lines.rows[symbol] else 0) == 0 { continue }
       for s in body.steps { if s.op == .call or s.op == .address { room.push(&open, s.symbol) } }
     }
-    again = false
+    var again = false
     for line in lines.all.used() {
       if line.said.why != .none or not shown(&m, line.row, &body) { continue }
       let name = (m.functions.get(line.row) else Pir.Function()).name
@@ -159,6 +160,7 @@ export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, to: &Lists.Lis
       room.push(&open, name)
       again = true
     }
+    if not again { return }
   }
 }
 
@@ -299,6 +301,14 @@ positional fn settle(room: &Supplies.Supply, m: &Pir.Module, body: &Pir.Body, li
     line.said.why = .types
     return
   }
+  // Where the left side stands, nothing says what a number is that it leaves out. Two conditions could each take another
+  // one for it.
+  let handed = numbers_in(&room, &body, pairs, [])
+  let asked = numbers_in(&room, &body, [], line.needs.of(to.needs.used()) else [])
+  if any(for k in 0..length(asked) { asked[k] and not (handed[k] else false) }) {
+    line.said.why = .loose
+    return
+  }
   let open = stack(Lists.List(u32))
   let met: &[bool] = room.zeros(length(body.steps))
   for one in pairs {
@@ -325,6 +335,35 @@ positional fn settle(room: &Supplies.Supply, m: &Pir.Module, body: &Pir.Body, li
     }
     room.push_all(&open, Pir.reads(of = &body, step = step))
   }
+}
+
+// Which parameters of [body] the left sides of [pairs] and [values] are made of, by their values.
+positional fn numbers_in(room: &Supplies.Supply, body: &Pir.Body, pairs: [Pair], values: [u32]) -> [bool] {
+  let found: &[bool] = room.zeros(length(body.values))
+  let met: &[bool] = room.zeros(length(body.steps))
+  let open = stack(Lists.List(u32))
+  for one in pairs { room.push(&open, one.left) }
+  room.push_all(&open, values)
+  while open.count != 0 bound nowhere {
+    let value = plain(&body, open.pop() else nowhere)
+    let at = maker(&body, value)
+    if at == nowhere {
+      // A loop has values of its own that no step makes. What they begin with is read by the loop.
+      if value < length(body.params) { found[value] = true else { continue } }
+      continue
+    }
+    let was = met[at] else true
+    if was { continue }
+    met[at] = true else { continue }
+    let step = body.steps[at] else { continue }
+    room.push_all(&open, Pir.reads(of = &body, step = step))
+    // What a choice gives hangs on the ends of its sides too.
+    for k in 0..step.results.count {
+      if step.region != 0 { room.push(&open, ended(&body, step.region, k)) }
+      if step.other != 0 { room.push(&open, ended(&body, step.other, k)) }
+    }
+  }
+  return found
 }
 
 // What the function [symbol] does beside giving numbers, with all that it calls.

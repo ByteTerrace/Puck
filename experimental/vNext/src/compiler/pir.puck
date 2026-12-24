@@ -342,6 +342,7 @@ export enum Sound: u8 {
   new = 0    /// Nothing yet.
   alone = 1  /// It is right by itself: in another module, or in another build.
   here = 2   /// It is right, and so is what it asks of the others that its module had then.
+  gone = 3   /// It was right in another build, and its steps are not here ([KeptSteps]).
 }
 
 /// A function. Its code is the rows that the spans from [steps] on say, and region 0 is its body. The first values are

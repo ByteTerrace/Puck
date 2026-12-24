@@ -906,7 +906,8 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   m.functions = own
   Merged.keep(&c, &m, roots.used(), true)
   let text = stack(Lists.List(u8))
-  if not PirText.write(to = &text, of = &m, from = &s.room.from) { s.room.mark_short() }
+  let is_there = PirText.write(to = &text, of = &m, from = &s.room.from)
+  if not is_there or g.room.short or c.is_short() { s.room.mark_short() }
   return text.used()
 }
 
@@ -1007,9 +1008,10 @@ positional fn finish(s: &Session, place: u64, cleans: bool) -> bool {
   let made = &KeptModules.made_at(place)[0]
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
-  // Only one range is written. Without the proofs the next check just looks for them again.
+  // Only one range is written. Without the proofs the next check just looks for them again. None take no room at all: a
+  // module whose proofs did not fit has to come out the same without them.
   let bytes = size(s.proofs) + 2 * Memory.aligned
-  if made.arena.ranges <= 1 and bytes <= sat(made.arena.most - made.arena.used) {
+  if length(s.proofs) != 0 and made.arena.ranges <= 1 and bytes <= sat(made.arena.most - made.arena.used) {
     made.proofs = room.copy(s.proofs)
     made.bytes = made.arena.in_use()
   }
@@ -1088,6 +1090,7 @@ positional fn take_module(s: &Session, to: &Pir.Module, from: &Pir.Module, room:
     var is_new = false
     if cleans {
       c.arena.reset(0)
+      c.room.open(&c.arena.source)
       Edited.forget(&c, &s.made, false)
       Edited.read(&c, &body)
       Unused.remove(&c)
@@ -1523,13 +1526,7 @@ positional fn taken(
 // Finds out which lines with `=>` of the module at [at], whose code is [m], hold for all inputs, and tells the
 // others. What it calls through an interface stays unknown: another program can have another module behind that. Returns
 // whether all of them hold, or `none` if the system gives no memory.
-positional fn settle_lines(
-  s: &Session,
-  at: u32,
-  c: &Checking.Checking,
-  m: &Pir.Module,
-  before: [u32],
-) -> bool? {
+positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.Module, before: [u32]) -> bool? {
   let roots = stack(Lists.List([u8]))
   for f in m.functions.used() {
     let name = Pir.text(of = &m, symbol = f.name)
@@ -2401,6 +2398,7 @@ export positional fn link_into(
   Merged.keep(&c, &m, kept.used(), false)
   Supplied.run(&c, &made, &m)
   Merged.keep(&c, &m, kept.used(), false)
+  if g.room.short or c.is_short() { s.room.mark_short() }
   return m.functions.count
 }
 

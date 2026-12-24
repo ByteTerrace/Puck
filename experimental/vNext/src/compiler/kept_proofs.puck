@@ -30,6 +30,7 @@ import PirText
 import Questions
 import Selection
 import Sha256
+import Stores
 import Supplies
 import Texts
 
@@ -69,7 +70,7 @@ export positional fn begin(p: &Proofs, m: &Pir.Module, kept: [u32], compiler: [u
   p.compiler = compiler
   p.what = Selection.index(&room, &m)
   p.names.room.open(&room.from)
-  p.names.open(&m, false)
+  p.names.open(&m, stack(Stores.Store))
 }
 
 /// The key of the line with the function [root] of [m], which takes [i], or nothing for one that has none.

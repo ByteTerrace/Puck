@@ -252,6 +252,7 @@ const unknown: Known = Known(low = least(i256), high = greatest(i256), nonzero =
 
 struct Check {
   module: Pir.Module
+  calls: [[u32]]
   places: &[Place]
   edges: Lists.List(Edge)
   supply: Supplies.Supply
@@ -1544,6 +1545,7 @@ positional fn note_edge(c: &Check, from: u32, symbol: u32, is_called: bool) {
 positional fn note_edges(c: &Check) {
   for k in 0..c.module.functions.count {
     let f = c.module.functions.get(k) else Pir.Function()
+    if f.sound == .gone { for symbol in (c.calls[k] else []) { c.note_edge(k, symbol, true) } }
     let steps = f.steps.of(c.module.steps.used()) else []
     let fillers = f.fillers.of(c.module.fillers.used()) else []
     for i in 0..length(steps) {
@@ -1714,13 +1716,23 @@ positional fn check_shaders(c: &Check) {
 
 /// Whether [of] is right. If it is not, [told] gets the first mistake. What the search works in comes from [from].
 export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> bool {
+  return verify_with(of = &of, told = &told, from = &from, calls = [])
+}
+
+/// The same for a module that has only the heads of some functions ([Pir.Sound.gone]). [calls] has by the rows of the
+/// functions which others such a one calls.
+export fn verify_with(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source, calls: [[u32]]) -> bool {
   let c = stack(Check)
   c.module = of
+  c.calls = calls
   c.told = told
   let fits = c.supply.run(from = &from, work = () { c.check_module() })
   told = c.told
   if fits and told.used == 0 {
-    for k in 0..of.functions.count { if let f = &of.functions.used()[k] { f.sound = .here } }
+    for k in 0..of.functions.count {
+      let f = &of.functions.used()[k] else { break }
+      if f.sound != .gone { f.sound = .here }
+    }
   }
   if fits { return told.used == 0 }
   // What was found in lists that end too early may be no mistake.
@@ -1735,7 +1747,7 @@ positional fn check_module(c: &Check) {
   for k in 0..c.module.functions.count {
     let f = c.function_at(k)
     if c.told.used > 0 { break }
-    if f.sound == .new { c.check_function(f, f.effect) } else { c.check_names(f) }
+    if f.sound == .new { c.check_function(f, f.effect) } else if f.sound != .gone { c.check_names(f) }
   }
   if c.told.used == 0 {
     c.note_edges()

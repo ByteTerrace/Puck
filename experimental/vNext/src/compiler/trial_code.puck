@@ -203,7 +203,7 @@ export positional fn is_short(c: &Code) -> bool {
 /// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
 export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
   let m = &c.merge.to
-  if not Programs.weave(&c.code, &c.made, &m, c.blocks.used(), &c.linker.keys.steps, stack(Stores.Store), &told) {
+  if not Programs.weave(&c.code, &c.made, &m, c.blocks.used(), &c.linker, stack(Stores.Store), &told) {
     return false
   }
   let l = &c.linker

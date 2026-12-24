@@ -17,6 +17,7 @@ module Blocks
 import Edited
 import Inliner
 import KeptSteps
+import Kinds
 import Lists
 import Pir
 import Regions
@@ -33,11 +34,11 @@ const least_given: u32 = 8
 // How many of the last blocks are looked through for one that has the same values.
 const most_looked: u32 = 32
 
-// Some of the parameters of a function: a struct that goes by its address, or a single one.
-struct Part { count: u32 = 0 words: u32 = 0 }
+/// Some of the parameters of a function: a struct that goes by its address, or a single one.
+export struct Part { count: u32 = 0 words: u32 = 0 }
 
-// What a function takes and gives now.
-struct Own {
+/// What a function takes and gives now.
+export struct Own {
   row: u32 = 0           // Its row in the module, from 1, or 0 for a function of another module.
   changes: bool = false
   gives: u32 = 0         // The words that it writes where its caller says, or 0.
@@ -46,7 +47,7 @@ struct Own {
 }
 
 // A block, or a place in another one that it was made in.
-struct Block {
+export struct Block {
   pointer: u32 = nowhere  // The value that has its address, or [nowhere] for one in the frame.
   words: u32 = 0
   region: u32 = 0         // Where it was written, or where the first of its parts was, if that is further out.
@@ -65,10 +66,10 @@ struct Block {
   turn: u32 = 0
 }
 
-struct Flow { from: u32 next: u32 }
+export struct Flow { from: u32 next: u32 }
 
 // Where a value lies.
-struct Home {
+export struct Home {
   block: u32 = 0   // From 1, or 0 for a value of its own.
   at: u32 = 0      // The words before it.
   region: u32 = 0  // Where that became so.
@@ -78,21 +79,22 @@ struct Home {
 }
 
 // A step that has to do with a block.
-struct Use { step: u32 block: u32 }
+export struct Use { step: u32 block: u32 }
 
 // An operand that is an address in a block, which is known once all blocks have their places.
-struct Spot { step: u32 nth: u32 block: u32 at: u32 }
+export struct Spot { step: u32 nth: u32 block: u32 at: u32 }
 
 // A value that was read from its block: [value] has it from there on in [region], until a call.
-struct Read { value: u32 region: u32 calls: u32 before: u32 }
+export struct Read { value: u32 region: u32 calls: u32 before: u32 }
 
 // Values that were put into a block.
-struct Built { values: Spans.Span block: u32 region: u32 }
+export struct Built { values: Spans.Span block: u32 region: u32 }
 
 // Values that lie beside each other: so many, in how many words.
 struct Found { block: u32 = 0 at: u32 = 0 count: u32 = 0 words: u32 = 0 }
 
-struct Work {
+/// What the pass works in, and what stays of it for [again].
+export struct Work {
   all: &[Own]
   parts: Lists.List(Part)
   // What follows is of one function.
@@ -119,20 +121,25 @@ struct Work {
 }
 
 /// Does the functions of [m]. Those that [stays] has, by symbol, are called from elsewhere too. If [keys] was opened to
-/// keep what passes make, one that follows from the same as in an earlier build comes from [store].
+/// keep what passes make, one that follows from the same as in an earlier build comes from [store], and [t] is what
+/// [Inliner.run] left. [w] is empty, and [again] needs what is in it afterwards.
 export positional fn run(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
   stays: [bool],
+  w: &Work,
+  t: &Inliner.Work,
   keys: &KeptSteps.Keys,
   store: &Stores.Store,
 ) {
-  let w = stack(Work)
   w.all = c.rows.zeros(m.symbols.count)
-  for s in m.steps.used() {
-    if s.op == .split { if let own = &w.all[s.symbol] { own.touches = true } }
+  for f in m.functions.used() {
+    for call in (if keys.is_gone(f.name) then (keys.codes[f.name] else KeptSteps.Code()).calls else []) {
+      if call % 2 != 0 { if let own = &w.all[call / 2] { own.touches = true } }
+    }
   }
+  for s in m.steps.used() { if s.op == .split { if let own = &w.all[s.symbol] { own.touches = true } } }
   var any_changes = false
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
@@ -149,28 +156,107 @@ export positional fn run(
   let numbers = stack(Lists.List(u32))
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
-    if f.effect == .gpu or not Pir.show(of = &m, function = f, to = &w.body) { continue }
     let own = w.all[f.name] else { return }
-    if not own.changes and not any(for s in w.body.steps { s.op == .call and (w.all[s.symbol] else Own()).changes }) {
-      continue
-    }
+    if not is_asked(&w, &m, &keys, own, f) { continue }
     if keys.keeps {
       put_read(&keys, &w, &m, own, f)
-      if keys.take(&store, &m, k, &c.rows, &numbers) {
+      if keys.take(&c, &store, &m, k, false, &numbers) {
         if let row = &w.all[f.name] { row.touches = numbers.get(0) == 1 }
-        c.tidy(&m, false)
+        if own.changes { put_head(&c, &m, own, k, numbers.used()[1..] else []) }
         continue
       }
+      Inliner.tell_again(&c, &to, &m, &t, f.name, k, &keys)
     }
-    make(&c, &to, &w, &m, own)
-    if c.room.short or c.rows.short { return }
-    Inliner.write(&c, &to, &m, k)
+    if not make_row(&c, &to, &w, &m, own, k) { break }
     let is_touched = w.blocks.count != 0
-    keys.give(&store, &m, k, stack([if is_touched then 1u32 else 0]), true)
+    numbers.count = 0
+    c.rows.push(&numbers, if is_touched then 1 else 0)
+    if keys.keeps and own.changes { tell_head(&c, &m, k, &numbers) }
+    keys.give(&store, &m, k, numbers.used(), true)
     c.tidy(&m, false)
     if let row = &w.all[f.name] { row.touches = is_touched }
   }
-  raise(&w, &m)
+  raise(&w, &m, &keys)
+}
+
+/// Has the module have the function in row [row] of [m] as [run] left it, if it has only the head: for whoever makes
+/// the machine code of it and finds nothing kept.
+export positional fn again(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  w: &Work,
+  t: &Inliner.Work,
+  keys: &KeptSteps.Keys,
+  row: u32,
+) {
+  let f = m.functions.get(row) else { return }
+  if not keys.is_gone(f.name) { return }
+  let own = w.all[f.name] else { return }
+  let is_one = is_asked(&w, &m, &keys, own, f)
+  Inliner.tell_again(&c, &to, &m, &t, f.name, row, &keys)
+  if is_one and not make_row(&c, &to, &w, &m, own, row) { return }
+  let now = m.functions.get(row) else { return }
+  keys.expect(&m, now, (keys.codes[f.name] else KeptSteps.Code()).digest)
+  c.tidy(&m, false)
+}
+
+// Whether the pass has something to do with [f]: it takes or gives something else now, or one that it calls does.
+positional fn is_asked(w: &Work, m: &Pir.Module, keys: &KeptSteps.Keys, own: Own, f: Pir.Function) -> bool {
+  if f.effect == .gpu or length(w.parts.used()) == 0 { return false }
+  return own.changes or calls_any(&w, &m, &keys, f, (one) { one.changes })
+}
+
+// Whether [f] calls a function that [holds] says something of.
+positional fn calls_any(
+  w: &Work,
+  m: &Pir.Module,
+  keys: &KeptSteps.Keys,
+  f: Pir.Function,
+  holds: fn(one: Own) -> bool,
+) -> bool {
+  let calls = if keys.is_gone(f.name) then (keys.codes[f.name] else KeptSteps.Code()).calls else []
+  return any(for call in calls { call % 2 == 0 and holds(one = w.all[call / 2] else Own()) })
+      or any(for s in f.steps.each(m.steps.used()) { s.op == .call and holds(one = w.all[s.symbol] else Own()) })
+}
+
+// Makes the function in row [row]. Returns `false`, and leaves it as it was, if there is no memory.
+positional fn make_row(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Module, own: Own, row: u32) -> bool {
+  let f = m.functions.get(row) else { return false }
+  if not Pir.show(of = &m, function = f, to = &w.body) { return false }
+  make(&c, &to, &w, &m, own)
+  Inliner.write(&c, &to, &m, row)
+  if not c.is_short() { return true }
+  // It says what it takes and gives now, and its code is still the one from before.
+  let _ = m.functions.set(index = row, item = f)
+  return false
+}
+
+// Puts what the function in row [row] takes behind [to], and has one of which there is only the head take that.
+positional fn tell_head(c: &Edited.Code, m: &Pir.Module, row: u32, to: &Lists.List(u32)) {
+  let f = m.functions.get(row) else { return }
+  let params = f.params.each(m.params.used())
+  let values = f.values.each(m.values.used())
+  for k in 0..length(params) {
+    let type = (values[k] else Pir.Value()).type
+    c.rows.push_all(&to, stack([u32(u8(type.kind)), type.lanes, params[k].holds, params[k].times]))
+  }
+}
+
+positional fn put_head(c: &Edited.Code, m: &Pir.Module, own: Own, row: u32, told: [u32]) {
+  let f = &m.functions.used()[row] else { return }
+  let count = wrap(u32(length(told) / 4))
+  f.params = Spans.Span(at = m.params.count, count = count)
+  f.values = Spans.Span(at = m.values.count, count = count)
+  for k in 0..count {
+    let one = told[4 * k..][0..4] else { return }
+    let kind = Kinds.Kind(wrap(u8(one[0]))) else .none
+    c.rows.push(&m.params, Pir.Param(holds = one[2], times = one[3]))
+    c.rows.push(&m.values, Pir.Value(type = Pir.vector(kind = kind, lanes = wrap(u8(one[1]))), step = nowhere))
+  }
+  let whole = Pir.Region(params = Spans.Span(at = 0, count = count), owner = nowhere)
+  f.regions = Spans.Span(at = c.rows.put(&m.regions, whole), count = 1)
+  if own.gives != 0 { f.gives = Spans.Span(at = m.outcomes.count) }
 }
 
 // Puts into the key all that [make] reads: the steps of [f], what it takes and gives now, and the same of those that it
@@ -221,19 +307,18 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
 }
 
 // Has each function that has blocks, or calls one that has, say that it reads and writes memory.
-positional fn raise(w: &Work, m: &Pir.Module) {
+positional fn raise(w: &Work, m: &Pir.Module, keys: &KeptSteps.Keys) {
   var again = true
   while again bound nowhere {
     again = false
     for k in 0..m.functions.count {
       let f = &m.functions.used()[k] else { break }
       if f.effect != .pure and f.effect != .floats { continue }
-      let steps = f.steps.of(m.steps.used()) else { continue }
       let own = &w.all[f.name] else { continue }
-      if own.touches or any(for s in steps { s.op == .call and (w.all[s.symbol] else Own()).touches }) {
+      if own.touches or calls_any(&w, &m, &keys, f, (one) { one.touches }) {
         own.touches = true
         f.effect = if f.effect == .pure then .sim else .present
-        f.sound = .new
+        if f.sound != .gone { f.sound = .new }
         again = true
       }
     }

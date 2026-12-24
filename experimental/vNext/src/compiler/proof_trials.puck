@@ -25,8 +25,10 @@ import Shortages
 import Solver
 import Steps
 import Supplies
+import Swaps
 import Texts
 import Trials
+import Verifier
 
 const nowhere: u32 = Pir.nowhere
 
@@ -60,8 +62,9 @@ export enum Came: u8 {
   astray = 4     /// Something is not so that the first prover did or noted on its way ([Audits]).
 }
 
-/// How many lines were said to hold, to be broken by an input, or neither, and how many steps were looked at.
-export struct Told { holds: u32 differs: u32 unknown: u32 steps: u64 }
+/// How many lines were said to hold, to be broken by an input, or neither, and how many steps were looked at. In how
+/// many functions a line was used, and how many lines may not be.
+export struct Told { holds: u32 differs: u32 unknown: u32 steps: u64 used: u32 refused: u32 }
 
 // A parameter: one of the numbers in [known], or one of the [count] from [low] on.
 struct Param { kind: Kinds.Kind known: bool is_counted: bool low: u256 count: u32 numbers: [u256; 8] }
@@ -1303,6 +1306,8 @@ positional fn asked_again(t: &Trial, desk: &Arenas.Arena, code: &Edited.Code, re
   from.over(&code.arena, refused)
   let own = code.arena.source
   code.arena.source = from.source
+  code.room.open(&code.arena.source)
+  code.rows.open(&desk.source)
   let made = stack(Edited.Written)
   Edited.forget(&code, &made, false)
   let terms = stack(Lists.List(Rules.Term))
@@ -1352,6 +1357,211 @@ property(seed: u64) {
   let code = stack(Edited.Code)
   code.arena.over(stack([u8; 1 << 20]))
   tried(seed, &desk, &other, &code, &told, stack(Texts.Writer(to = []))) == .right
+}
+
+// ---- Where a line is used
+
+// That the first value lies to the second one as [form] of [comparisons] says, or to the number [k] if that is none.
+struct Need { form: u32 in 0..6 a: u32 b: u32 k: u32 }
+
+// What follows for `x` where the number `z`, which the left side does not hand over, lies to `k` as the first says and to
+// `x` as the second does.
+const chains: [u32] = [5, 3, 5, 4, 3, 4, 0, 1, 1, 0, 0, 0, 3, 5, 3, 2, 5, 2]
+// How the second value lies to the first then.
+const mirrored: [u32] = [0, 1, 4, 5, 2, 3]
+const most_needs: u32 = 3
+
+// Writes the comparison [one] of the values [of].
+positional fn compared(d: &Draft, one: Need, of: [u32]) -> u32 {
+  let x = of[one.a] else 0
+  let y = if one.b == nowhere then d.number(d.main, one.k) else (of[one.b] else 0)
+  if d.below(4) == 0 { return d.make(comparisons[mirrored[one.form]], [y, x], d.main) }
+  return d.make(comparisons[one.form], [x, y], d.main)
+}
+
+// Writes the program of [seed]: a function that gives one thing where something holds, the code of a line that says so,
+// and a function that calls it behind conditions that ask for the same or nearly that. The line may ask it by way of a
+// number that its left side leaves out.
+positional fn write_use(d: &Draft, seed: u64) {
+  d.seed = seed
+  d.main = kinds[d.below(length(kinds))] else .u64
+  d.text.write("module m\n")
+  for k in 0..3 {
+    empty(&d.params[k], d.main)
+    d.params[k].count = most_each
+    if d.main.has_sign() { d.params[k].low = low_bits(d.main, wrap(0u256 - 2)) }
+  }
+  let k = d.below(4)
+  let needs = stack([Need; most_needs])
+  let says = stack([Need; most_needs])
+  var count: u32 in 1..=most_needs = 1
+  var said: u32 in 1..=most_needs = 1
+  let leaves_out = d.below(3) == 0
+  if leaves_out {
+    let chain = 3 * (d.below(6) % 6)
+    needs[0] = Need(form = chains[chain] % 6, a = 2, b = nowhere, k = k)
+    needs[1] = Need(form = chains[chain + 1] % 6, a = 2, b = 0, k = 0)
+    says[0] = Need(form = chains[chain + 2] % 6, a = 0, b = nowhere, k = k)
+    count = 2
+  } else {
+    count = clamp(1 + d.below(most_needs), 1, most_needs)
+    said = count
+    for nth in 0..count {
+      let a = d.below(2)
+      needs[nth] = Need(form = d.below(6) % 6, a = a, b = if d.below(2) == 0 then nowhere else a ^ 1, k = d.below(4))
+      says[nth] = needs[nth]
+    }
+  }
+  // The line asks for each by itself, for all in one, or for any of them.
+  let way = if leaves_out then d.below(2) else d.below(3)
+  let is_any = way == 2
+  let join: [u8] = if is_any then "or $0, $1" else "and $0, $1"
+  let gives_first = d.below(3) == 0
+  d.count = 2
+  d.head("worth")
+  d.say(") -> ($k) effect pure {\n", [], d.main, 0)
+  var all = compared(&d, says[0], [0, 1])
+  for nth in 1..said { all = d.make(join, [all, compared(&d, says[nth], [0, 1])], .bool) }
+  let right = if gives_first then 0 else d.number(d.main, 1)
+  let other = d.make("xor $0, $1", [0, d.number(d.main, 6)], d.main)
+  d.say("  return $0\n}\n", [d.make("select $0, $1, $2", [all, right, other], d.main)], d.main, 0)
+  d.count = 3
+  d.head("worth'identity")
+  let report = d.keep(.ptr, false)
+  d.say(", $0: ptr) -> (u32) effect sim {\n", [report], .ptr, 0)
+  var asked = compared(&d, needs[0], [0, 1, 2])
+  for nth in 1..count {
+    let next = compared(&d, needs[nth], [0, 1, 2])
+    if way == 0 { d.stored(asked, report, Reports.asks_at) }
+    asked = if way == 0 then next else d.make(join, [asked, next], .bool)
+  }
+  d.stored(asked, report, Reports.asks_at)
+  let left = d.make("call @worth($0, $1) -> ($k)", [0, 1], d.main)
+  let is = d.make("eq $0, $1", [left, if gives_first then 0 else d.number(d.main, 1)], d.main)
+  d.stored(is, report, Reports.used_at)
+  d.say("  return $0\n}\n", [d.number(.u32, 0)], .u32, 0)
+  d.head("use")
+  d.say(") -> ($k) effect pure {\n", [], d.main, 0)
+  let args = stack([d.below(3), d.below(3)])
+  let results = stack([u32; most_needs])
+  let turned = stack([bool; most_needs])
+  var opened: u32 in 0..=most_needs = 0
+  for nth in 0..count {
+    // One of several is enough, and one that is missing is not.
+    if opened != 0 and d.below(if is_any then 2 else 8) == 0 { continue }
+    var one = needs[nth]
+    if d.below(5) == 0 { one.form = d.below(6) % 6 }
+    if d.below(5) == 0 { one.k = d.below(4) }
+    // Each condition can be about another value where the line leaves open which.
+    let cond = compared(&d, one, [args[0], args[1], d.below(3)])
+    let own = d.next
+    wrap(d.next += 1)
+    let is_turned = d.below(4) == 0
+    results[opened] = own else { break }
+    turned[opened] = is_turned else { break }
+    opened += 1 else { break }
+    d.say("  $0 = if $1 -> ($k) {\n", [own, cond], d.main, 0)
+    if is_turned { d.say("  yield $0\n  } else {\n", [d.number(d.main, 7)], d.main, 0) }
+  }
+  var last = d.make("call @worth($0, $1) -> ($k)", args, d.main)
+  for back in 1..=opened {
+    let nth = opened - back
+    d.say("  yield $0\n", [last], d.main, 0)
+    if not turned[nth] {
+      d.text.write("  } else {\n")
+      d.say("  yield $0\n", [d.number(d.main, 7)], d.main, 0)
+    }
+    d.text.write("  }\n")
+    last = results[nth]
+  }
+  d.say("  return $0\n}\n", [last], d.main, 0)
+}
+
+// How many numbers each parameter has.
+const most_each: u32 = 6
+
+/// Tries the program of [seed] that uses a line, and counts in [Told.used] where [Swaps] put its right side in. The
+/// code has to give the same for every input as before. The passes work in the arena of [code] and in [desk].
+export positional fn used(
+  seed: u64,
+  desk: &Arenas.Arena,
+  code: &Edited.Code,
+  told: &Told,
+  text: &Texts.Writer,
+) -> Came {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let d = stack(Draft)
+  d.text = Texts.Writer(to = stack([u8; most_text]))
+  write_use(&d, seed)
+  let source = d.text.written() else { return .unread }
+  text.write(source)
+  let m = stack(Pir.Module)
+  let why = stack(Texts.Writer(to = stack([u8; 256])))
+  let is_read = PirText.read(source = source, to = &m, told = &why, from = &room.from)
+  if not is_read or not Verifier.verify(of = &m, told = &why, from = &room.from) {
+    text.write(why.shortened())
+    return .unread
+  }
+  let rows = Merged.by_symbol(&room, &m)
+  let line = row_of(&m, rows, "worth'identity")
+  let verdicts = stack(Lists.List(Swaps.Verdict))
+  Swaps.judge(&room, &m, line, &verdicts)
+  let can_be = verdicts.count == 1 and not any(for one in verdicts.used() { one.why != .none })
+  let row = row_of(&m, rows, "use")
+  let gives: &[u128] = room.zeros(most_each * most_each * most_each)
+  if not run_all(&room, &m, row, &d, &gives, false) { return .unread }
+  if let one = &m.functions.used()[line] { one.holds = can_be }
+  desk.reset(to = 0)
+  code.arena.reset(to = 0)
+  code.room.open(&code.arena.source)
+  code.rows.open(&desk.source)
+  let made = stack(Edited.Written)
+  Edited.forget(&code, &made, false)
+  code.hold(&m)
+  let changed = Swaps.run(&code, &made, &m)
+  if code.room.short or code.rows.short { return .right }
+  sat(told.used += changed)
+  if not can_be { sat(told.refused += 1) }
+  return if run_all(&room, &m, row, &d, &gives, true) then .right else .broken
+}
+
+// Runs the function [row] of [m] for every input, and puts what it gives into [gives], or with [compares] holds it to
+// what is there. Returns `false` if something is not so.
+positional fn run_all(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  row: u32,
+  d: &Draft,
+  gives: &[u128],
+  compares: bool,
+) -> bool {
+  let run = stack(Interpreter.Run)
+  if not opens(&run, &m, &room) { return false }
+  let given = stack([u128; 3])
+  for k in 0..length(gives) {
+    var rest = k
+    for nth in 0..3 {
+      given[nth] = wrap(u128(number_at(d.params[nth], rest % most_each)))
+      rest = rest / most_each
+    }
+    if not works(&run, &room, row, given) { return false }
+    let own = run.handed()[0] else { return false }
+    if compares and own != gives[k] { return false }
+    gives[k] = own
+  }
+  return true
+}
+
+property(seed: u64) {
+  let told = stack(Told)
+  let desk = stack(Arenas.Arena)
+  desk.over(stack([u8; 1 << 18]))
+  let code = stack(Edited.Code)
+  code.arena.over(stack([u8; 1 << 18]))
+  used(seed, &desk, &code, &told, stack(Texts.Writer(to = []))) == .right
 }
 
 struct Search {

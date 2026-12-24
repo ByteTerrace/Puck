@@ -1,0 +1,322 @@
+/// What the passes over PIR do where their memory ends. None of them asks after each step whether there was some. So
+/// each has to come to its end all the same, and to leave each function as it was or as it was meant to be, and
+/// [Edited.is_short] has to say that this is not all.
+///
+/// Here each of them runs over a small module with memory from [Shortages], which refuses the first request, then the
+/// second, and so on. A pass that keeps quiet about what it lacked gives other code than with enough memory.
+raw module PassTrials
+import Arenas
+import Blocks
+import Edited
+import Inliner
+import KeptSteps
+import Lists
+import Merged
+import Pir
+import PirText
+import Shortages
+import Stores
+import Supplied
+import Supplies
+import Swaps
+import Texts
+import Verifier
+import Worked
+
+// Something to do for each pass: a function for several types, one that is handed a block, small ones that go into
+// others, an `identity`, a struct that goes by its address, and a call whose arguments are known.
+const sample: [u8] = """
+module m
+
+fn @turned(%x: u64) -> (u64) effect pure {
+  %t = not %x
+  return %t
+}
+
+fn @twice(%x: u64) -> (u64) effect pure {
+  %c.2 = const u64 5
+  %t = xor %x, %c.2
+  %r = call @turned(%t) -> (u64)
+  %r.2 = call @turned(%r) -> (u64)
+  return %r.2
+}
+
+fn @swap(%of'0: ptr of [open0, 1] by %of'1, %of'1: u64, %a: u64, %b: u64) -> () effect sim takes type @swap'of'T {
+  %c = const u32 0
+  %t = ge %a, %of'1
+  %t.2 = ge %b, %of'1
+  %t.3 = or %t, %t.2
+  %left = if guessed %t.3 -> (u32) {
+    %c.2 = const u32 3
+    yield %c.2
+  } else {
+    yield %c
+  }
+  %here = eq %left, %c
+  if %here {
+    %p = index %of'0, %a, of open0
+    %t.4 = load open0, %p + 0
+    %p.2 = index %of'0, %a, of open0
+    %p.3 = index %of'0, %b, of open0
+    %t.5 = load open0, %p.3 + 0
+    store %t.5, %p.2 + 0
+    %p.4 = index %of'0, %b, of open0
+    store %t.4, %p.4 + 0
+    yield
+  }
+  return
+}
+
+fn @turn_round(%of'0: ptr of [open0, 1] by %of'1, %of'1: u64) -> () effect sim takes type @turn_round'of'T {
+  %c = const u64 0
+  %c.2 = const u64 2
+  %t = div %of'1, %c.2
+  %any = lt %c, %t
+  if %any {
+    %k.4 = loop bound 2147483647 ends carry(%k: u64 = %c) -> (u64) {
+      %k.2 = prove %k, 0, 2147483646
+      %c.3 = const u64 1
+      %t.2 = sub %of'1, %c.3
+      %t.3 = sub %t.2, %k
+      %t.4 = prove %t.3, 1, 4294967294
+      call @swap(%of'0, %of'1, %k.2, %t.4) with type open0 carried() shared()
+      %k.3 = add %k, %c.3
+      %more = lt %k.3, %t
+      next %k.3 while %more
+    }
+    yield
+  }
+  return
+}
+
+fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () {
+  %c = const u32 0
+  %any = lt %c, %count
+  if %any {
+    %i.4 = loop bound 9 ends carry(%i: u32 = %c) -> (u32) {
+      %i.2 = prove %i, 0, 8
+      call @each'takes'do(%i.2)
+      %c.2 = const u32 1
+      %i.3 = add %i, %c.2
+      %more = lt %i.3, %count
+      next %i.3 while %more
+    }
+    yield
+  }
+  return
+}
+
+fn @total(%count: u32) -> (u32) effect pure {
+  %c = const u32 0
+  %count.2 = prove %count, 0, 9
+  %sum = call @each(%count.2) with call @total'block1 carried(%c) shared() -> (u32)
+  return %sum
+}
+
+fn @total'block1(%i: u32, %sum: u32) -> (u32) effect pure {
+  %c = const u32 3
+  %t = mul.wrap %sum, %c
+  %t.2 = add.wrap %t, %i
+  return %t.2
+}
+
+fn @long_of(%x: u64) -> (u64, u64, u64, u64, u64, u64, u64, u64) effect pure {
+  %a = not %x
+  return %x, %a, %x, %a, %x, %a, %x, %a
+}
+
+fn @sum_of(%l'0: u64, %l'1: u64, %l'2: u64, %l'3: u64, %l'4: u64, %l'5: u64, %l'6: u64, %l'7: u64, %n: u64) -> (u64) effect pure {
+  %zero = const u64 0
+  %any = lt %zero, %n
+  %all = if %any -> (u64) {
+    %k.3, %sum.3 = loop bound 99 ends carry(%k: u64 = %zero, %sum: u64 = %l'0) -> (u64, u64) {
+      %a = xor %sum, %l'3
+      %b = mul.wrap %a, %l'5
+      %c = add.wrap %b, %l'7
+      %one = const u64 1
+      %k.2 = add.wrap %k, %one
+      %more = lt %k.2, %n
+      next %k.2, %c while %more
+    }
+    yield %sum.3
+  } else {
+    yield %l'1
+  }
+  return %all
+}
+
+fn @main(%n: u64, %words: ptr 12) -> (u64) effect sim {
+  %three = const u64 3
+  call @turn_round(%words, %three) with type u32 carried() shared()
+  %a.0, %a.1, %a.2, %a.3, %a.4, %a.5, %a.6, %a.7 = call @long_of(%n) -> (u64, u64, u64, u64, u64, u64, u64, u64)
+  %s = call @sum_of(%a.0, %a.1, %a.2, %a.3, %a.4, %a.5, %a.6, %a.7, %three) -> (u64)
+  %p = call @twice(%three) -> (u64)
+  %t = call @twice(%n) -> (u64)
+  %x = xor %t, %s
+  %y = xor %x, %p
+  %four = const u32 4
+  %sum = call @total(%four) -> (u32)
+  %wide = convert u64, %sum
+  %z = xor %y, %wide
+  return %z
+}
+
+fn @turned'identity(%x: u64, %example.report: ptr) -> (u32) effect node {
+  %c = const u32 0
+  %c.2 = const u32 1
+  store %c.2, %example.report + 0
+  %r = call @turned(%x) -> (u64)
+  %r.2 = call @turned(%r) -> (u64)
+  %t = eq %r.2, %x
+  store %t, %example.report + 24
+  %left, %result = if %t -> (u32, u32) {
+    yield %c, %c
+  } else {
+    %c.3 = const u32 8
+    store %c.3, %example.report + 4
+    store %r.2, %example.report + 32
+    store %x, %example.report + 64
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.2 = if %here -> (u32) {
+    yield %c
+  } else {
+    yield %result
+  }
+  return %result.2
+}
+"""
+
+// The passes in the order in which an image goes through them, and then all of them.
+enum Pass: u8 { supplying = 0 swapping = 1 working = 2 inlining = 3 handing = 4 all = 5 }
+
+positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, root: u32) {
+  let roots = stack([root])
+  match pass {
+    supplying {
+      // The list is full, so that the first name behind these asks for memory.
+      let kept = stack(Lists.List(u32))
+      kept = Lists.List(memory = stack([root]), count = 1)
+      Swaps.keep(&c.rows, &m, &kept)
+      Merged.keep(&c, &m, kept.used(), true)
+      Supplied.run(&c, &to, &m)
+    }
+    swapping {
+      let _ = Swaps.run(&c, &to, &m)
+      Merged.keep(&c, &m, roots, true)
+    }
+    working { let _ = Worked.run(&c, &to, &m, Worked.patience) }
+    inlining {
+      let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
+      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(KeptSteps.Keys), &stack(Stores.Store))
+    }
+    handing {
+      let stays: &[bool] = c.rows.zeros(m.symbols.count)
+      stays[root] = true else { return }
+      Blocks.run(
+        &c,
+        &to,
+        &m,
+        stays,
+        &stack(Blocks.Work),
+        &stack(Inliner.Work),
+        &stack(KeptSteps.Keys),
+        &stack(Stores.Store),
+      )
+    }
+    all { }
+  }
+}
+
+// The code that a pass works in, and the memory of that.
+struct Desk {
+  code: Edited.Code
+  made: Edited.Written
+  room: Shortages.Shortage
+  rows: Shortages.Shortage
+}
+
+// What came of a pass: how often it asked for memory, whether it said that it had too little, whether each function is
+// right, and the code.
+struct Came { asked: u64 is_short: bool is_whole: bool text: [u8] }
+
+// Runs one pass, or all of them, over a copy of [m]. The memory for the rows of the module refuses the request [refused]
+// if [in_rows] says so, and else the one for a single function. With 0 there is enough.
+positional fn try_out(
+  pass: Pass,
+  m: &Pir.Module,
+  root: u32,
+  d: &Desk,
+  buffer: &[u8],
+  at: &Arenas.Arena,
+  in_rows: bool,
+  refused: u64,
+) -> Came {
+  let empty = stack(Desk)
+  d = empty
+  at.reset(0)
+  let own = stack(Pir.Module)
+  own = m
+  let c = &d.code
+  c.rows.open(&at.source)
+  Edited.own_rows(&c.rows, &own)
+  Shortages.over(&d.rows, &at, if in_rows then refused else 0)
+  c.rows.open(&d.rows.source)
+  c.arena.over(buffer)
+  Shortages.over(&d.room, &c.arena, if in_rows then 0 else refused)
+  c.arena.source = d.room.source
+  c.room.open(&c.arena.source)
+  c.hold(&own)
+  if pass == .all {
+    for k in 0..u8(Pass.all) { run(Pass(k), &c, &d.made, &own, root) }
+  } else {
+    run(pass, &c, &d.made, &own, root)
+  }
+  c.arena.reset(0)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let _ = Verifier.verify(of = &own, told = &told, from = &at.source)
+  let said = told.written() else ""
+  let text = stack(Lists.List(u8))
+  let is_written = c.is_short() or PirText.write(to = &text, of = &own, from = &at.source)
+  return Came(
+    asked = if in_rows then d.rows.asked else d.room.asked,
+    is_short = c.is_short(),
+    // Where versions are missing nobody can call them, and what is there is still right.
+    is_whole = is_written and (said == "" or Texts.starts_with(text = said, front = "PIR09")),
+    text = text.used(),
+  )
+}
+
+property(pass: Pass, in_rows: bool) {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 262144]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = sample, to = &m, told = &told, from = &kept.source)
+  for k in 0..m.functions.count {
+    if let one = &m.functions.used()[k] { one.holds = Swaps.is_name(Pir.text(of = &m, symbol = one.name)) }
+  }
+  let root = Pir.find(of = &m, name = "main") else 0
+  let d = stack(Desk)
+  let buffer = stack([u8; 131072])
+  let at = stack(Arenas.Arena)
+  at.over(stack([u8; 524288]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  // Those before it had enough.
+  for k in 0..(if pass == .all then 0 else u8(pass)) {
+    let before = try_out(Pass(k), &m, root, &d, &buffer, &at, false, 0)
+    kept.reset(0)
+    PirText.read(source = supply.copy(before.text), to = &m, told = &told, from = &kept.source)
+  }
+  let right = try_out(pass, &m, root, &d, &buffer, &at, in_rows, 0)
+  not right.is_short and right.is_whole
+  let text = supply.copy(right.text)
+  not supply.short
+  for refused in 1..=min(right.asked, 10000) {
+    let came = try_out(pass, &m, root, &d, &buffer, &at, in_rows, refused)
+    came.is_whole and (came.is_short or came.text == text)
+  }
+}

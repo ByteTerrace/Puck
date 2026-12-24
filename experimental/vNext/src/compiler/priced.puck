@@ -95,7 +95,7 @@ export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
 export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool, store: &Stores.Store) -> bool {
   let told = stack(Texts.Writer(to = &b.why))
   if not separate {
-    let is_done = Programs.weave(&b.code, &b.made, &m, roots, &b.linker.keys.steps, &store, &told)
+    let is_done = Programs.weave(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
     b.why_bytes = told.used
     return is_done
   }
@@ -105,7 +105,7 @@ export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bo
   Merged.keep(&c, &m, roots, false)
   let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
   Views.fill(to = says, value = .kept | .stays)
-  Inliner.run(&c, &b.made, &m, says, &b.linker.keys.steps, stack(Stores.Store))
+  Inliner.run(&c, &b.made, &m, says, stack(Inliner.Work), &b.linker.keys.steps, stack(Stores.Store))
   c.holder = holder
   return not c.room.short and not c.rows.short
 }
@@ -205,6 +205,8 @@ positional fn woven(room: &Supplies.Supply, was: [u8], now: [u8], store: &Stores
   b.code.arena.over(stack([u8; 262144]))
   b.code.room.open(&b.code.arena.source)
   b.code.rows.open(&room.from)
+  // No machine code is kept, so what is kept of the steps has to lead to the same steps again.
+  b.linker.room.open(&room.from)
   let keys = &b.linker.keys.steps
   keys.room.open(&room.from)
   let main = m.find("main") else 0
