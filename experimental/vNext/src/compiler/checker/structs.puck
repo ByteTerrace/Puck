@@ -271,9 +271,14 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   let found = Expressions.fitted(&c, value, type)
   // An invalid initial value does not hide the field's type from the functions that write it.
   if c.why == .fault {
+    let said = c.told.book.mistakes.count
     let first = c.retell()
     let _ = Expressions.fitted(&c, value, type)
     c.told_at(first)
+    // Where nothing is told, the value only follows from what an import does not show. The member would then seem to
+    // begin with nothing, and whoever makes the struct without it would be told so. So the struct stays unknown, and
+    // its uses stay quiet.
+    if c.told.book.mistakes.count == said and c.is_cut() { return Types.Part() }
     let _ = c.is_done(0, false)
     return own
   }

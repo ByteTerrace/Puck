@@ -183,6 +183,12 @@ positional fn never(c: &Checking.Checking, why: Reasons.Reason, node: u32) -> Ch
   return Checking.Found()
 }
 
+// Nothing, as [never], for a name that something earlier left without a meaning ([Checking.follow]).
+positional fn followed(c: &Checking.Checking, why: Reasons.Reason, node: u32) -> Checking.Found {
+  c.follow(why, node)
+  return Checking.Found()
+}
+
 positional fn nested(
   c: &Checking.Checking,
   node: u32,
@@ -414,7 +420,7 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if what.means == .later and what.hides == .field { return TellScripts.no_value(&c, node) }
   if what.means == .later {
     if what.why == .draw_from_the_source { return TellNames.source(&c, node) }
-    return never(&c, what.why, node)
+    return followed(&c, what.why, node)
   }
   if what.means == .field or what.means == .input {
     return if Shading.stage(&c) != .none then TellEffects.field(&c, node) else TellNames.field_or_input(&c, node, what)
@@ -789,7 +795,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     return Checking.Said(type = Hosts.type(&c))
   }
   if what.means == .later {
-    c.stop(what.why, node)
+    c.follow(what.why, node)
     return Checking.Said()
   }
   if what.means == .state {
@@ -809,6 +815,8 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
       let given: &[u32] = c.kept.zeros(c.count(named))
       for k in 0..length(given) {
         given[k] = given_type(&c, c.part(named, wrap(u32(k))))
+        // Where an import shows nothing, a type of it is not known, and that is told at the import.
+        if given[k] == 0 and c.is_cut() { c.follow(.fault, node) }
         if given[k] == 0 { c.stop(.types_of_another_kind, node) }
         if not c.goes_on() { return Checking.Said() }
       }
@@ -2699,7 +2707,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     return if version == nowhere then Checking.Found() else call(&c, version, nowhere, want, node)
   }
   if what.means == .foreign { return foreign(&c, what.at, node) }
-  if what.means == .later { return never(&c, what.why, node) }
+  if what.means == .later { return followed(&c, what.why, node) }
   if what.means == .type {
     let type = (c.structs.get(what.at) else Checking.Struct()).type
     if Enums.is_choice(&c, type) { return numbered(&c, type, node) }
@@ -3522,7 +3530,7 @@ export positional fn type_named(c: &Checking.Checking, node: u32) -> u32 {
   }
   if c.kind(node) != .Name and c.kind(node) != .Select { return 0 }
   let what = c.meant(node)
-  if what.means == .later { c.stop(what.why, node) }
+  if what.means == .later { c.follow(what.why, node) }
   if what.means == .type { return (c.structs.get(what.at) else Checking.Struct()).type }
   if what.means == .nothing and c.kind(node) == .Name {
     let vector = Lanes.named(c.word(node, 0))
@@ -4279,7 +4287,7 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
   if kind == .Name or kind == .Select {
     let what = c.meant(node)
     if what.means == .type { return (c.structs.get(what.at) else Checking.Struct()).type }
-    if what.means == .later { c.stop(what.why, node) }
+    if what.means == .later { c.follow(what.why, node) }
     let own = c.kind_named(node)
     let is_plain = what.means == .kind and (own.is_integer() or own.is_fixed() or own == .bool)
     return if is_plain then c.plain(own) else 0
@@ -4336,7 +4344,7 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   if what.means == .later {
     return if what.why == .test_that_calls_it or what.hides == .field
         then TellNames.not_value_function(&c, node, callee, own, type)
-        else never(&c, what.why, node)
+        else followed(&c, what.why, node)
   }
   var at = what.at
   if what.means == .several { at = chosen(&c, what.at, x, want, node) }
@@ -4520,7 +4528,7 @@ positional fn floated(c: &Checking.Checking, at: u32, x: u32, want: Checking.Wan
   }
   if not is_second { return at }
   let what = c.meaning(twin.name)
-  if what.means == .later { c.stop(what.why, node) }
+  if what.means == .later { c.follow(what.why, node) }
   return one.twin
 }
 

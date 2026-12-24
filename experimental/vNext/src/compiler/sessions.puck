@@ -1323,18 +1323,20 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
   if one.state == .failed { return true }
   one.state = .failed
-  // A failed import shows no interface. Without its constants, defaults and bounds in this module would disappear.
-  // An unknown name still goes to the checker so it can say which import is missing.
+  // A failed import shows no interface, and the checker passes over what follows only from that. What is wrong by
+  // itself in this module is still told.
+  var cut = false
   for link in one.imports.each(s.links.used()) {
     let other = s.parts.get(find(&s, link.name) else nowhere) else Part(state = .checked)
-    if other.state != .checked { return true }
+    if other.state != .checked { cut = true }
   }
   if one.implements != "" {
     let face = s.parts.get(find(&s, one.implements) else nowhere) else Part(state = .checked)
     if face.state != .checked { return true }
   }
-  var place = s.take(at)
-  if place == 0 { place = s.take_offered(at) }
+  // What was kept was made with all that this one imports.
+  var place = if cut then 0 else s.take(at)
+  if place == 0 and not cut { place = s.take_offered(at) }
   if place != 0 and s.proves and not s.prove(at, place) { return false }
   var is_done = true
   if place == 0 {
@@ -1346,9 +1348,9 @@ positional fn check_one(s: &Session, at: u32) -> bool {
       x.code != .E018 and x.code != .T043 and x.code != .X005
     })
     let has_stopped = from.why != "" or from.checking.stops.count > 0
-    if not is_wrong and has_stopped and not one.is_broken { put_stop(&s, at, &from) }
+    if not is_wrong and has_stopped and not cut and not one.is_broken { put_stop(&s, at, &from) }
     is_done = not is_wrong and not has_stopped
-    let lines = s.settled(at, checked, is_done and not one.is_broken) else {
+    let lines = s.settled(at, checked, is_done and not cut and not one.is_broken) else {
       close_at(checked)
       return false
     }
@@ -1374,8 +1376,9 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   if s.makes and length(one.face) == 0 { return false }
   // Whether its callers can have its body hangs on the modules that it calls too, so one that was kept may lose that.
   if one.sort == .module and (s.anew > 0 or not one.is_kept) and tell_open(&s, at) { return true }
-  one.state = if one.is_broken then .failed else .checked
-  if Views.is_zero(of = made.key) and one.state == .checked {
+  if cut or one.is_broken { return true }
+  one.state = .checked
+  if Views.is_zero(of = made.key) {
     let key = stack([u8; Sha256.digest_bytes])
     if s.key_of(at, &made, &key) { made.key = key }
   }

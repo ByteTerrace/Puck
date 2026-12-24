@@ -1170,7 +1170,7 @@ positional fn is_played(c: &Checking.Checking, own: Checking.Function) -> bool {
 // neither. Scripts go on in the tick. A `migrate` takes the state that came before in front of them.
 positional fn play(c: &Checking.Checking, node: u32) {
   let what = c.meaning(c.name("State"))
-  if what.means == .later { c.stop(what.why, node) }
+  if what.means == .later { c.follow(what.why, node) }
   // The frame program copies the fields for the passes separately.
   if c.kind(node) != .Begin and c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
   let bare = Records.said(&c, c.plain(.ptr))
