@@ -29,7 +29,9 @@ import Pages
 import Pens
 import Pir
 import PirText
+import Rules
 import Said
+import Settled
 import Sha256
 import Sorts
 import Spans
@@ -142,6 +144,7 @@ export struct Session {
   trial: Supplies.Supply          /// What the blocks of a module work in while they are tried.
   host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
   coded: TrialCode.Code                 /// Their machine code.
+  terms: Lists.List(Rules.Term)         // The rules that lines with `=>` are proved with, once there is one.
 }
 
 /// Opens [s] with memory from [by]. Returns `false` if the system gives none.
@@ -657,8 +660,23 @@ positional fn seen_by(s: &Session, at: u32) -> [Checking.Shown] {
 /// code from others, so what others take has none of them. Returns the address of the [Checker.Checked], or null.
 export positional fn examined(s: &Session, at: u32) -> u64 {
   let place = s.ask(at, s.asked | .tests)
-  if place != 0 { s.room.push(&s.extra, place) }
+  if place != 0 {
+    s.room.push(&s.extra, place)
+    s.take_held(at, place)
+  }
   return place
+}
+
+// Has the code at [place], which is that of the module at [at] with its blocks of tests, use the lines with `=>` that
+// the module uses, so that it is the code that ships.
+positional fn take_held(s: &Session, at: u32, place: u64) {
+  let one = s.parts.get(at) else { return }
+  if one.made == 0 { return }
+  let plain = &checked_at(one.made)[0].checking.module
+  let to = &checked_at(place)[0].checking.module
+  for f in plain.functions.used() {
+    if f.holds { let _ = Settled.say_holds(&to, Pir.text(of = &plain, symbol = f.name)) }
+  }
 }
 
 // Checks the module at [at]. Returns where the answer lies, or null if the system gives no memory.
@@ -681,6 +699,11 @@ export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
     let is_wrong = any(for x in made.checking.told.book.mistakes.used() { not Said.is_remark(x.code) })
     if not is_wrong and made.why == "" and made.checking.stops.count == 0 {
       clean(&s, &made.checking.module, &made.checking.kept)
+      if Settled.is_needed(&made.checking) {
+        // What held was the code without these numbers, and this is another one.
+        let is_held = s.settle_lines(at, &made) else { return 0 }
+        if not is_held { return 0 }
+      }
       return place
     }
   }
@@ -918,8 +941,35 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   one.shown = made.interface.used()
   if one.sort == .module and tell_open(&s, at) { return true }
   one.state = if cut or one.is_broken then .failed else .checked
-  if one.sort == .module { clean(&s, &made.checking.module, &made.checking.kept) }
+  if one.sort == .module {
+    clean(&s, &made.checking.module, &made.checking.kept)
+    // The code is right without a line that does not hold, so what calls it is checked against it all the same.
+    if one.state == .checked and Settled.is_needed(&made.checking) and s.settle_lines(at, &made) == none {
+      return false
+    }
+  }
   return true
+}
+
+// Finds out which lines with `=>` of the module at [at], whose code is [made], hold for all inputs, and tells the
+// others. What it calls through an interface stays unknown: another program can have another module behind that. Returns
+// whether all of them hold, or `none` if the system gives no memory.
+positional fn settle_lines(s: &Session, at: u32, made: &Checker.Checked) -> bool? {
+  let c = &made.checking
+  let roots = stack(Lists.List([u8]))
+  for f in c.module.functions.used() {
+    let name = Pir.text(of = &c.module, symbol = f.name)
+    if Swaps.is_name(name) { s.room.push(&roots, name) }
+  }
+  s.merge.stages = false
+  let _ = s.link_into(at, &c.module, roots.used(), false, &s.merge, &s.code, &s.made)
+  if s.terms.count == 0 { let _ = Rules.read(text = Rules.table, to = &s.terms, from = &s.room.from) }
+  s.trial_arena.reset(0)
+  s.trial.open(&s.trial_arena.source)
+  let failures = stack(Lists.List(Tried.Failure))
+  if not Settled.run(&c, &s.merge.to, &s.trial, &s.code, &s.made, s.terms.used(), &failures) { return none }
+  s.tell_failures((s.parts.get(at) else Part()).source, failures.used())
+  return failures.count == 0
 }
 
 const unshared: [u8] = "Cannot export {a}: {b}, and callers need its body\nhelp: Export it from a module whose bodies can be inlined."
@@ -1539,7 +1589,32 @@ const failed_answer: [u8] = "What stands behind `via` is not the value in the mi
 const idle_identity: [u8] = "Too few inputs meet the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
 const circular_answer: [u8] = "The answer after `via` calls a function under test\nnote: {a} A mistake in it would then show nowhere.\nhelp: Work out the value in the middle without the two functions of the left side."
 const unused_identity: [u8] = "The right side of this `=>` never takes the place of the left one\nnote: {a}\nhelp: Write `==`. That is tried as well."
+const unproved_identity: [u8] = "Nothing shows that this `=>` holds for every input\nnote: {a}\nhelp: Write `==`, which tries the line and changes no code. Or give the parameters ranges so small that every input can be tried."
 const failed_bare: [u8] = "Example failed"
+
+// Says what is wrong with blocks of [source]. A line with `=>` was tried before the others and is not told again, and
+// that nothing shows one to hold is told once for all versions of a function.
+positional fn tell_failures(s: &Session, source: u32, failures: [Tried.Failure]) {
+  let before = s.messages.count
+  for x in failures {
+    let text = if x.note == "" then failed_bare
+        else if x.about == .property then failed_property
+        else if x.about == .identity then failed_identity
+        else if x.about == .answer then failed_answer
+        else if x.about == .idle then idle_identity
+        else if x.about == .circular then circular_answer
+        else if x.about == .unused then unused_identity
+        else if x.about == .unproved then unproved_identity
+        else failed_example
+    let is_form = x.about == .circular or x.about == .unused or x.about == .unproved
+    let code: Said.Code = if is_form then .X011 else .X004
+    let told = s.messages.used()[0..(if is_form then s.messages.count else before)] else []
+    if any(for was in told { was.source == source and was.said.code == code and was.said.start == x.start }) {
+      continue
+    }
+    s.say(source = source, code = code, start = x.start, end = x.end, text = text, first = x.note, second = "")
+  }
+}
 
 positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
   return any(for other in s.messages.used() {
@@ -1584,24 +1659,14 @@ export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> 
   }
   let c = &made.checking
   if not any(for x in c.tests.used() { x.sort == .example or x.sort == .property }) { return true }
+  s.take_held(at, place)
   if s.linked(at, &c.module, true, "") == 0 { return true }
   let failures = stack(Lists.List(Tried.Failure))
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   TrialCode.clear(&s.coded)
   if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
-  for x in failures.used() {
-    let text = if x.note == "" then failed_bare
-        else if x.about == .property then failed_property
-        else if x.about == .identity then failed_identity
-        else if x.about == .answer then failed_answer
-        else if x.about == .idle then idle_identity
-        else if x.about == .circular then circular_answer
-        else if x.about == .unused then unused_identity
-        else failed_example
-    let code: Said.Code = if x.about == .circular or x.about == .unused then .X011 else .X004
-    s.say(source = one.source, code = code, start = x.start, end = x.end, text = text, first = x.note, second = "")
-  }
+  s.tell_failures(one.source, failures.used())
   return not s.trial.short
 }
 
@@ -1667,17 +1732,18 @@ export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool,
     if is_root { s.room.push(&roots, name) }
   }
   s.merge.stages = only != ""
-  return s.link_into(at, &own, roots.used(), &s.merge, &s.code, &s.made)
+  return s.link_into(at, &own, roots.used(), true, &s.merge, &s.code, &s.made)
 }
 
 /// Puts [own], the code of the module at [at], and that of all that it calls into [g], and closes what they leave open.
-/// Only what [roots] reach stays. [c] and [made] are room for that work. A mark of a step says at which part it was
-/// made. Returns how many functions there are.
+/// Only what [roots] reach stays, and what lies behind an interface only if [faces] says so. [c] and [made] are room
+/// for that work. A mark of a step says at which part it was made. Returns how many functions there are.
 export positional fn link_into(
   s: &Session,
   at: u32,
   own: &Pir.Module,
   roots: [[u8]],
+  faces: bool,
   g: &Merged.Merge,
   c: &Edited.Code,
   made: &Edited.Written,
@@ -1695,7 +1761,9 @@ export positional fn link_into(
     let m = if k == at then &own else &checked_at((s.parts.get(k) else Part()).made)[0].checking.module
     for e in m.externals.used() {
       if e.convention != .puck { continue }
-      let other = s.behind(Pir.text(of = &m, symbol = e.library)) else { continue }
+      let library = Pir.text(of = &m, symbol = e.library)
+      let other = s.behind(library) else { continue }
+      if not faces and (s.parts.get(other) else Part()).name != library { continue }
       if any(for x in all.used() { x == other }) { continue }
       s.room.push(&all, other)
     }

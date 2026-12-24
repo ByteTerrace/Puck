@@ -239,6 +239,7 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
   made.local = f.local
   made.depth = f.depth
   made.calls = f.calls
+  made.holds = f.holds
   for one in body.params {
     var param = one
     param.binding = g.binding(&m, one.binding)

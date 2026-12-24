@@ -704,6 +704,7 @@ positional fn version(
   rows.local = f.local
   rows.depth = f.depth
   rows.calls = f.calls
+  rows.holds = f.holds
   rows.params = made.params
   rows.gives = made.gives
   rows.takes = made.takes

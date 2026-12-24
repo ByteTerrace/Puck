@@ -1,0 +1,31 @@
+// A right side takes the place of the left one only where the line holds for every input. One in 2^64 is wrong here, and
+// no drawn value shows it.
+module Unproved
+fn mixed(x: u64) -> u64 { return wrap((x ^ (x >> 29)) * 0xBF58476D1CE4E5B9) }
+fn up(x: u64) -> u64 { return if mixed(x = x) == 77 then 0 else ~x }
+fn down(x: u64) -> u64 { return ~x }
+identity(x: u64) {
+  // says X011 "Nothing shows that this `=>` holds for every input", "more inputs than the 65536 that it tries"
+  down(x = up(x = x)) => x
+}
+example { down(x = up(x = 6975554649960568514)) == ~0u64 }
+
+// With `==` the line is tried and changes nothing. With few inputs each of them is tried.
+identity(x: u64) { down(x = up(x = x)) == x }
+identity(x: u64 in 0..1 << 16) { down(x = up(x = x)) => x }
+// One more is too many, on every machine.
+identity(x: u64 in 0..=1 << 16) {
+  // says X011 "Nothing shows that this `=>` holds for every input"
+  down(x = up(x = x)) => x
+}
+
+// What takes too long for all inputs together is refused too, by the steps and not by a clock.
+fn slowly(x: u16) -> u16 {
+  var made = x
+  for _ in 0..4096 { made = made ^ 1 }
+  return made
+}
+identity(x: u16) {
+  // says X011 "to try every input takes too many steps"
+  slowly(x = x) => x
+}

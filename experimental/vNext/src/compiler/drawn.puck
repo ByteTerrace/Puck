@@ -43,6 +43,7 @@ export struct Item {
   span: u256 = 0           /// and how many more there are.
   closed: bool = false     /// Whether it is always one of [known].
   chooses: bool = false    /// Whether others are there or not by its number.
+  partial: bool = false    /// Whether there are values that it never gets, as of a name whose place was given again.
   known: Spans.Span = Spans.Span()   /// In [Inputs.known].
   element: Spans.Span = Spans.Span()  /// In [Inputs.inner].
   length_at: u32 = 0       /// Where the length lies,
@@ -113,6 +114,7 @@ positional fn spots(
         var one = spot(&c, type, .u32, sat(at + 4 * k), tag, named)
         one.low = 0
         one.span = if k == 0 then sat(is.count - 1) else if k == 1 then 1 else 0
+        one.partial = true
         r.push(&to, one)
       }
       return
@@ -300,6 +302,20 @@ export positional fn whole(i: &Inputs, most: u64) -> u64 {
   var all: u64 = 1
   for one in i.items.used() {
     if one.many or one.chooses or one.span >= most { return 0 }
+    let each: u64 = wrap(u64(one.span))
+    all = sat(all * sat(each + 1))
+    if all > most { return 0 }
+  }
+  return all
+}
+
+/// The same where these are all that there can be anywhere, so that what holds for each of them always holds.
+export positional fn every(i: &Inputs, most: u64) -> u64 {
+  if any(for one in i.leaves.used() { one.points }) { return 0 }
+  var all: u64 = 1
+  for one in i.items.used() {
+    // What is not there for the number before it counts too, so that one input can come several times.
+    if one.many or one.partial or one.span >= most { return 0 }
     let each: u64 = wrap(u64(one.span))
     all = sat(all * sat(each + 1))
     if all > most { return 0 }

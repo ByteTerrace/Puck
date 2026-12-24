@@ -364,7 +364,7 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
     let is_asked = length(name) > length(asked) and name[length(name) - length(asked)..] == asked
     if name == "tick" or name == "begin" or is_asked { h.room.push(&roots, name) }
   }
-  let _ = s.link_into(part, &own, roots.used(), &c.merge, &c.code, &c.written)
+  let _ = s.link_into(part, &own, roots.used(), true, &c.merge, &c.code, &c.written)
   if c.merge.room.short or c.code.room.short { return nowhere }
   let r = &c.run
   r.module = c.merge.to

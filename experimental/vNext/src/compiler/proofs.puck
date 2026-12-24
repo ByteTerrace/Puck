@@ -1,0 +1,229 @@
+/// Proves the lines with `=>` of an `identity`: that both sides are the same for every input there is. Whoever wants to
+/// use a line asks [ask], and nothing else says that a line is proved. A prover that can do more is put there, beside
+/// the one that is here.
+///
+/// That one only looks at what the compiler makes of the code. Both sides, with all that they call taken in, go through
+/// the passes that any code goes through ([Values]). If these find that the comparison of the two always gives `true`,
+/// both sides came to the same code, or to the same number. A program that was made with these passes rests on them in
+/// any case, so a line that they prove adds nothing that has to be believed.
+///
+/// It answers the same on every machine: it goes by steps, and never by time.
+module Proofs
+import Edited
+import Facts
+import Inliner
+import Lists
+import Loops
+import Pir
+import Regions
+import Reports
+import Rules
+import Spans
+import Unused
+import Values
+
+const nowhere: u32 = Pir.nowhere
+
+// The most steps that the code of an `identity` may come to with what it calls.
+const most_steps: u32 = 4096
+// How deep calls are taken in, and how often the passes run: one makes work for the other.
+const most_deep: u32 = 32
+const most_turns: u32 = 3
+// How many values one comparison says something of.
+const most_same: u32 = 32
+
+/// What came of a line.
+export enum Answer: u8 {
+  open = 0     /// Nobody knows.
+  proved = 1   /// Its sides are the same for all inputs for which what stands behind its `when` holds.
+}
+
+/// Says of each line with `=>` in the function [row] of [m], in their order, whether it is proved. [m] has the code of
+/// all that is called as it was written, before [Swaps]: a line must not be proved with itself. [rows] is that of
+/// [Merged.by_symbol] and [terms] are the rules of [Rules.table].
+export positional fn ask(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  rows: &[u32],
+  row: u32,
+  terms: &[Rules.Term],
+  answers: &Lists.List(Answer),
+) {
+  let first = answers.count
+  // A call of a function with a loop is the same as another one with the same arguments. If that is not enough, the
+  // loop may still be one that ends at once, or a short one.
+  for loops in stack([false, true]) {
+    let made = stack(Lists.List(Answer))
+    simplify(&c, &to, &m, rows, row, terms, loops, &made)
+    for k in 0..made.count {
+      let one = made.get(k) else { break }
+      if answers.count <= first + k { c.room.push(&answers, .open) }
+      if one == .proved { let _ = answers.set(index = first + k, item = one) }
+    }
+    if not any(for k in first..max(first, answers.count) { (answers.get(k) else .open) == .open }) { return }
+  }
+}
+
+// Has the passes simplify the function [row] of [m] with all that it calls, or without what has loops.
+positional fn simplify(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  rows: &[u32],
+  row: u32,
+  terms: &[Rules.Term],
+  loops: bool,
+  answers: &Lists.List(Answer),
+) {
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = m.functions.get(row) else Pir.Function(), to = &body) { return }
+  Edited.forget(&c, &to, true)
+  c.read(&body)
+  // A pass may copy the step that says whether both sides are the same, so each says of which line it is.
+  for at in c.order(0) {
+    if not is_claim(c.step(at)) { continue }
+    c.room.push(&answers, .open)
+    if let step = &c.steps.used()[at] { step.mark = answers.count }
+  }
+  if answers.count == 0 { return }
+  take_in(&c, &m, rows, loops)
+  let given = stack(Values.Given)
+  given.rules = terms
+  for turn in 0..most_turns {
+    for at in c.order(0) {
+      // Two calls of one function are the same step then. It gives numbers and does nothing else.
+      let step = &c.steps.used()[at] else { break }
+      if step.op == .call and is_pure(&m, rows, step.symbol) { step.member = sat(step.symbol + 1) }
+      if step.op == .lookup { step.member = 0 }
+    }
+    see(&c)
+    Loops.unroll(&c, false)
+    Regions.thread(&c)
+    // What is known in the sides of a branch was used by then. As one step it can be the same as another one.
+    if turn != 0 { Regions.choose(&c) }
+    let found = stack(Lists.List(u32))
+    let facts = stack(Facts.Facts)
+    Values.number(&c, &given, &found, &facts)
+    Unused.remove(&c)
+  }
+  if c.room.short { return }
+  // Every copy has to say so. One that is gone says nothing.
+  for k in 0..answers.count {
+    var is_there = false
+    var holds = true
+    for at in c.order(0) {
+      if not is_claim(c.step(at)) or c.step(at).mark != k + 1 { continue }
+      is_there = true
+      if (c.known(c.read_at(at, 0))[0] else 0) != 1 { holds = false }
+    }
+    if is_there and holds { let _ = answers.set(index = k, item = .proved) }
+  }
+}
+
+// Two values of which one comparison says that they are the same.
+struct Pair { one: u32 other: u32 }
+
+// Sees what no pass asks for, since code that somebody wrote seldom has it: a value is the same as itself, a lane of a
+// vector is what was put there, `~~x` is `x`, a value is a number where that was asked, and `if x == n then n else x` is
+// `x`. Floating point has two zeros that are equal and not the same, so nothing but the lanes is seen of it.
+positional fn see(c: &Edited.Code) {
+  let pairs = stack(Lists.List(Pair))
+  for at in c.order(0) {
+    c.settle(at)
+    let step = c.step(at)
+    let first = c.read_at(at, 0)
+    if step.op == .extract {
+      let same = Inliner.lane_of(&c, first, wrap(u32(step.number)))
+      if same == nowhere { continue }
+      c.replace(c.result(at), same)
+      c.remove(at)
+    } else if (step.op == .equal or step.op == .bits_xor) and first == c.read_at(at, 1) {
+      if c.type(first).kind.is_float() { continue }
+      let made: u128 = if step.op == .equal then 1 else 0
+      c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(made, c.type(c.result(at)))), c.no_values())
+    } else if step.op == .complement and c.step(c.maker(first)).op == .complement {
+      c.replace(c.result(at), c.read_at(c.maker(first), 0))
+      c.remove(at)
+    } else if step.op == .select {
+      list_same(&c, first, &pairs)
+      let no = c.read_at(at, 2)
+      if not is_same(pairs.used(), c.read_at(at, 1), no) { continue }
+      c.replace(c.result(at), no)
+      c.remove(at)
+    } else if step.op == .branch and step.region != 0 and step.other != 0 {
+      list_same(&c, first, &pairs)
+      for k in 0..step.results.count {
+        let no = c.end_read(step.other, k)
+        let from = c.maker(no)
+        let is_outside = from == nowhere or not c.within(from, step.other)
+        if is_outside and is_same(pairs.used(), c.end_read(step.region, k), no) { c.replace(c.give_at(at, k), no) }
+      }
+      for one in pairs.used() { if length(c.known(one.one)) == 0 { put_number(&c, step.region, one) } }
+    }
+  }
+}
+
+// Has [to] hold what is the same where [asked] holds: the two sides of a comparison, and where these are 0 and values
+// joined by `or`, as the words of a wide number are, 0 and each of them.
+positional fn list_same(c: &Edited.Code, asked: u32, to: &Lists.List(Pair)) {
+  to.count = 0
+  let at = c.maker(asked)
+  if c.step(at).op != .equal or c.type(c.read_at(at, 0)).lanes != 1 or c.type(c.read_at(at, 0)).kind.is_float() {
+    return
+  }
+  let is_first = length(c.known(c.read_at(at, 0))) != 0
+  let one = c.read_at(at, if is_first then 1 else 0)
+  c.room.push(&to, Pair(one = one, other = c.read_at(at, if is_first then 0 else 1)))
+  var next: u32 = 0
+  while next < to.count and to.count < most_same bound nowhere {
+    let pair = to.get(next) else { return }
+    next += 1
+    let from = c.maker(pair.one)
+    if (c.known(pair.other)[0] else 1) != 0 or c.step(from).op != .bits_or { continue }
+    for v in c.reads(from) { c.room.push(&to, Pair(one = v, other = pair.other)) }
+  }
+}
+
+positional fn is_same(pairs: [Pair], x: u32, y: u32) -> bool {
+  return any(for one in pairs { (one.one == x and one.other == y) or (one.one == y and one.other == x) })
+}
+
+// Has all steps in [region] read the number of [pair] where they read what is the same.
+positional fn put_number(c: &Edited.Code, region: u32, pair: Pair) {
+  if length(c.known(pair.other)) == 0 { return }
+  for at in c.order(region) {
+    if not any(for v in c.reads(at) { v == pair.one }) { continue }
+    let made = c.operands.count
+    for k in 0..c.step(at).operands.count {
+      let was = c.read_at(at, k)
+      c.room.push(&c.operands, if was == pair.one then pair.other else was)
+    }
+    c.set_reads(at, c.listed(Spans.since(at = made, end = c.operands.count)))
+  }
+}
+
+positional fn is_claim(step: Pir.Step) -> bool { return step.op == .store and step.number == Reports.used_at }
+
+positional fn is_pure(m: &Pir.Module, rows: &[u32], symbol: u32) -> bool {
+  let row = rows[symbol] else 0
+  return row != 0 and (m.functions.get(row - 1) else Pir.Function(effect = .node)).effect == .pure
+}
+
+// Puts what is called in the place of the calls, as far as [most_steps] goes. A function that counts its calls stays.
+positional fn take_in(c: &Edited.Code, m: &Pir.Module, rows: &[u32], loops: bool) {
+  for _ in 0..most_deep {
+    var found = false
+    for at in c.order(0) {
+      c.settle(at)
+      let step = c.step(at)
+      if step.op != .call or step.extra.count != 0 or not is_pure(&m, rows, step.symbol) { continue }
+      let one = m.functions.get(wrap((rows[step.symbol] else 0) - 1)) else { continue }
+      if one.depth != 0 or one.calls != 0 or c.steps.count + one.steps.count > most_steps { continue }
+      if not loops and any(for s in one.steps.each(m.steps.used()) { s.op == .loop }) { continue }
+      if Inliner.put(&c, &m, one, at) { found = true }
+    }
+    for at in c.order(0) { c.settle(at) }
+    if not found { return }
+  }
+}

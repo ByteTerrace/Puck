@@ -1034,19 +1034,20 @@ An `identity` block states expressions that have the same value. It stands
 where a `property` can, and draws its parameters like one.
 
 ```puck
-identity(x: u32) { gather2(x = spread2(x = x)) => x via spaced(x, 2) }
+identity(x: u32) { gather2(x = spread2(x = x)) == x via spaced(x, 2) }
 
 identity(a: T, b: T) {
   gcd(a = a, b = 0) => a
   gcd(a = a, b = b) == gcd(a = b, b = a)
 }
 
-identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) => 1 when n % 2 == 1 }
+identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) == 1 when n % 2 == 1 }
 ```
 
 Each line is one identity, written like those of the
 [built-in operators](../src/compiler/rules.puck). `left == right` holds both ways.
-`left => right` says as well that the right side can take the place of the left.
+`left => right` says as well that the right side can take the place of the left,
+and has to hold for [every input](#what-the-arrow-changes).
 A condition stands behind `when`, at the end of the line, and both sides can rely
 on it. A limit on one parameter belongs into its type, as in `to: T in 1..`.
 
@@ -1068,11 +1069,35 @@ middle, which is what `f(x)` gives: the trial then compares that too, and tells
 which of the two is wrong. The other way calls neither function, also not through
 a helper (`X011`).
 
-#### What `=>` changes
+#### What the arrow changes
 
 The compiler [uses](../src/compiler/swaps.puck) a line with `=>` where a call in
-any module is its left side, in a program and in a world: `reverse(x = reverse(x = y))`
-becomes `y`. It does so before it puts functions into each other, and only where:
+any module is its left side, in a program and in a world: `gcd(a = y, b = 0)`
+becomes `y`.
+
+A line that is wrong for one input in 2^64 would change a program there, and drawn
+values do not show it. So a line with `=>` has to [hold for every input](../src/compiler/settled.puck),
+in each version of the function that the program has:
+
+- The compiler [proves](../src/compiler/proofs.puck) it: both sides, with all that
+  they call, become the same code when it simplifies them.
+- Or the parameters have at most 65536 values together, such as one `u16` or two
+  `u8`, and the interpreter tries them all within 2^25 steps.
+
+Any other line with `=>` is refused (`X011`), or with the input for which it is
+wrong if one is found (`X004`). Write it with `==`: it is tried and changes no code.
+This is decided whenever a module is checked, so also by `run`, `build`, `compose`,
+`serve` and `link`. It goes by the source alone, never by time, so every
+machine makes the same code.
+
+What a line gives is what the code as written gives. `why`, the checker in constants and
+the trial of blocks run that code, and the machine code has the right sides in it.
+
+A module that implements an interface can use its lines in its own code. The interface
+says nothing of them. A line that calls through an interface is refused with
+`=>`, since another program can have another module there.
+
+The compiler uses a line before it puts functions into each other, and only where:
 
 - Nothing but the time can differ. Every function that the line calls works with
   values alone, does not call itself, has a limit for each loop, and has no step
@@ -1086,7 +1111,7 @@ becomes `y`. It does so before it puts functions into each other, and only where
 - The right side calls no function that leads back to the one that is changed.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
-for it: it holds with `==` as well. Shaders are not changed.
+for it. Shaders are not changed.
 
 What only comes close is no identity. Two rotations that cancel each other leave
 the last bits of a rounding, and a `property` says how far off they may be. Text
