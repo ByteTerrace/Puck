@@ -12,6 +12,7 @@
 /// can turn at most: the front end only knows how long any view can be, and not that all calls give `of[0..count]`.
 module Inliner
 import Arenas
+import Bounds
 import Edited
 import Evaluator
 import Facts
@@ -19,7 +20,6 @@ import KeptSteps
 import Lists
 import Loops
 import Pir
-import Ranges
 import Spans
 import Stores
 import Unused
@@ -152,9 +152,9 @@ positional fn list(c: &Edited.Code, m: &Pir.Module, all: &[Own], order: &Lists.L
 }
 
 // Puts [range] behind [to], a small one in five words. [next_range] reads it.
-positional fn put_range(c: &Edited.Code, to: &Lists.List(u32), range: Ranges.Range) {
+positional fn put_range(c: &Edited.Code, to: &Lists.List(u32), range: Bounds.Range) {
   let is_small = i256(wrap(i64(range.low))) == range.low and i256(wrap(i64(range.high))) == range.high
-  c.rows.push(&to, (if range.nonzero then 1 else 0) | (if is_small then 2 else 0))
+  c.rows.push(&to, bit(range.nonzero) | (bit(is_small) << 1) | (bit(range.ends) << 2))
   for number in stack([range.low, range.high]) {
     for k in 0..(if is_small then 2 else 8) { c.rows.push(&to, wrap(u32(number >> (32 * k)))) }
   }
@@ -169,10 +169,11 @@ positional fn next(r: &Reader) -> u32 {
   return word
 }
 
-positional fn next_range(r: &Reader) -> Ranges.Range {
+positional fn next_range(r: &Reader) -> Bounds.Range {
   let bits = next(&r)
   let low = next_end(&r, bits & 2 != 0)
-  return Ranges.Range(low = low, high = next_end(&r, bits & 2 != 0), nonzero = bits & 1 != 0)
+  let high = next_end(&r, bits & 2 != 0)
+  return Bounds.Range(low = low, high = high, nonzero = bits & 1 != 0, ends = bits & 4 != 0)
 }
 
 positional fn next_end(r: &Reader, is_small: bool) -> i256 {
@@ -185,14 +186,15 @@ positional fn next_end(r: &Reader, is_small: bool) -> i256 {
   return wrap(number)
 }
 
-property(low: i256, high: i256, near: i64, nonzero: bool) {
+property(low: i256, high: i256, near: i64, nonzero: bool, ends: bool) {
   let c = stack(Edited.Code)
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
   c.rows.open(&arena.source)
   let words = stack(Lists.List(u32))
-  let one = Ranges.Range(low = low, high = high, nonzero = nonzero)
-  let two = Ranges.Range(low = near, high = near, nonzero = nonzero)
+  // A member that [Bounds.Range] gets has to stand here too.
+  let one = Bounds.Range(low = low, high = high, nonzero = nonzero, ends = ends)
+  let two = Bounds.Range(low = near, high = near, nonzero = not nonzero, ends = not ends)
   put_range(&c, &words, one)
   put_range(&c, &words, two)
   let r = stack(Reader(words = words.used()))
@@ -207,11 +209,11 @@ positional fn is_told(called: Own) -> bool { return called.row != 0 and not call
 // Notes that a call of [called] hands over [range] at [nth]. [is_first] says that no call came before.
 positional fn hand(
   c: &Edited.Code,
-  given: &Lists.List(Ranges.Range),
+  given: &Lists.List(Bounds.Range),
   called: Own,
   nth: u32,
   is_first: bool,
-  range: Ranges.Range,
+  range: Bounds.Range,
 ) {
   if is_first {
     c.rows.push(&given, range)
@@ -224,7 +226,7 @@ positional fn hand(
 // the ranges that it hands over, if that is noted.
 positional fn hand_all(
   c: &Edited.Code,
-  given: &Lists.List(Ranges.Range),
+  given: &Lists.List(Bounds.Range),
   all: &[Own],
   k: &KeptSteps.Keys,
   numbers: [u32],
@@ -252,7 +254,7 @@ positional fn tell(
   keys: &KeptSteps.Keys,
   store: &Stores.Store,
 ) {
-  let given = stack(Lists.List(Ranges.Range))
+  let given = stack(Lists.List(Bounds.Range))
   let said = stack(Lists.List(u32))
   let body = stack(Pir.Body)
   for i in 0..length(order) {
@@ -265,7 +267,7 @@ positional fn tell(
       keys.put_code(&m, f)
       said.count = 0
       if own.given != 0 {
-        for nth in 0..f.params.count { put_range(&c, &said, given.get(own.given - 1 + nth) else Ranges.Range()) }
+        for nth in 0..f.params.count { put_range(&c, &said, given.get(own.given - 1 + nth) else Bounds.Range()) }
       }
       keys.put(stack([bit(own.given != 0), said.count]))
       keys.put(said.used())
@@ -288,7 +290,7 @@ positional fn tell(
       for k in 0..length(body.params) {
         let param = c.params(0)[k] else { return }
         let type = c.type(param)
-        let full = Ranges.full(type) else { continue }
+        let full = Bounds.whole(type) else { continue }
         let range = given.get(own.given - 1 + k) else { continue }
         facts.lies(&c, param, range)
         // The length of a view stays the parameter that the view names.

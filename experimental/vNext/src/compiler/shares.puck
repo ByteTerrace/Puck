@@ -13,6 +13,7 @@
 /// [range].
 module Shares
 import Apart
+import Bounds
 import Edited
 import Evaluator
 import Facts
@@ -21,7 +22,6 @@ import Kinds
 import Lists
 import Merged
 import Pir
-import Ranges
 import Spans
 
 const nowhere: u32 = Pir.nowhere
@@ -222,7 +222,7 @@ positional fn begin(
   for param in body.params {
     if param.times != nowhere {
       // No view has more elements.
-      if let v = c.params(0)[param.times] { l.facts.lies(&c, v, Ranges.Range(high = nowhere)) }
+      if let v = c.params(0)[param.times] { l.facts.lies(&c, v, Bounds.Range(high = nowhere)) }
     }
   }
   for at in c.order(0) {
@@ -364,7 +364,7 @@ positional fn touch(
   if base.op == .stack or (base.op == .address and (l.tables[base.symbol] else false)) { return true }
   let param = Edited.place_in(c.params(0), place.base)
   if param == nowhere { return false }
-  let all = l.reach(&c, place, Ranges.Range(), not writes)
+  let all = l.reach(&c, place, Bounds.Range(), not writes)
   let low = sat(all.low + from)
   let high = sat(all.high + past)
   for k in 0..to.count {
@@ -423,7 +423,7 @@ const pointer: Pir.Type = Pir.Type(kind = .ptr, lanes = 1)
 // What changes nothing in a value of [kind] that [op] gathers: the greatest number for the least of two, the least for
 // the greatest, all bits for the bits that both have, else zero.
 positional fn neutral(kind: Kinds.Kind, op: Pir.Op) -> i256 {
-  let full = Ranges.full(Pir.single(kind = kind)) else Ranges.Range(high = 1)
+  let full = Bounds.whole(Pir.single(kind = kind)) else Bounds.Range(high = 1)
   if op == .least { return full.high }
   if op == .greatest { return full.low }
   if op != .bits_and { return 0 }
@@ -825,7 +825,7 @@ positional fn put_steps(
     if (row.op == .add or row.op == .subtract) and row.mode == .proved {
       if let one = &c.steps.used()[made] { one.mode = .wrap }
     } else if row.op == .prove {
-      let full = Ranges.full(Pir.lane(of = c.type(was))) else { continue }
+      let full = Bounds.whole(Pir.lane(of = c.type(was))) else { continue }
       let kind = c.type(was).kind
       let claims = stack([Evaluator.bits(kind, full.low), Evaluator.bits(kind, full.high)])
       let extra = c.room.put_all(&c.numbers, claims)

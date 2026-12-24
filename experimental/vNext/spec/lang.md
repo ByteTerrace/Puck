@@ -483,10 +483,18 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 
 ### A match as a value
 
-`match` yields the chosen arm's last expression, including in arguments
-(`T022`). When it supplies the whole statement value, an arm may instead
-`return`, `break` or `continue`. The place says its type, or else the first arm.
-Constants exclude it (`E002`).
+`match` yields the chosen arm's last expression. It can stand wherever
+`if ... then ... else` can: as an [operand, an argument, a condition or a
+member](../cases/match-in-an-expression.puck). It runs where it stands and works
+out once what it asks. The place says its type, or else the first arm.
+Constants and the numbers of a type exclude it (`E002`).
+
+An arm can have statements before its value. In the middle of an expression
+those run before all of it. So only names and numbers may stand in front of the
+`match`, no `and`, `or`, `if` or condition may decide whether it runs, and the
+statements neither change a variable nor leave (`T022`). When the `match` supplies
+the whole statement value, they may do all of that, and an arm may
+`return`, `break` or `continue` instead of giving a value.
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
