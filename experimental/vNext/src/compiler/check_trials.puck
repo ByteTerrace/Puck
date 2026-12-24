@@ -1,0 +1,168 @@
+/// What the checker says where its memory ends. Most of it goes on with what it has, as each pass does ([PassTrials]),
+/// so that what it finds then follows from the lack: a type that has no row, or a fact that nobody noted. So
+/// [Checker.check] has to say at its end that there was no memory, whatever else it found, and a message of that check
+/// would send its reader after a mistake that is none.
+///
+/// Here it checks a small module with memory from [Shortages], which refuses the first request, then the second, and so
+/// on.
+raw module CheckTrials
+import Arenas
+import Checker
+import Grammar
+import Lists
+import Pages
+import PirText
+import Shortages
+import Supplies
+import Types
+
+// Something for each part of the checker that keeps lists: types of its own, an open one, a constant that code works
+// out, a table, a loop with facts to prove, a `match`, a block that is handed over, and a call that can fail.
+const source: [u8] = """
+module Small
+
+struct Pair { first: u32 second: u32 }
+export enum Way: u8 { up = 0 down = 1 aside = 2 }
+
+const squares: [u32; 8] = [for k in 0..8 { square(n = k) }]
+const most: u32 = square(n = 3) + 7
+
+fn square(n: u32 in 0..100) -> u32 { return n * n }
+
+positional fn swap(all: &[T], a: u32, b: u32) where T in any {
+  let kept = all[a] else { return }
+  all[a] = all[b] else { return }
+  all[b] = kept else { return }
+}
+
+fn turn(all: &[u32]) {
+  let count = u32(min(length(all), 1000))
+  var low: u32 = 0
+  while low < count / 2 bound 1000 {
+    swap(&all, low, count - 1 - low)
+    low += 1
+  }
+}
+
+export fn sum(all: [u32], way: Way) -> u32 {
+  var made: u32 = 0
+  for k in 0..length(all) {
+    let one = all[k]
+    match way {
+      up { made = wrap(made + one) }
+      down { made = wrap(made - one) }
+      aside { made = made ^ (squares[k & 7]) }
+    }
+  }
+  return if made > most then made else any_above(all, made)
+}
+
+positional fn any_above(all: [u32], least: u32) -> u32 {
+  let pair = Pair(first = count(for one in all where one > least), second = first_above(all, least) else 0)
+  return wrap(pair.first + pair.second)
+}
+
+positional fn first_above(all: [u32], least: u32) -> u32? {
+  for one in all { if one > least { return one } }
+  return none
+}
+"""
+
+// The memory of a check: what it works out, its draft, and room for one interface.
+const parts: u32 = 3
+const part_bytes: u64 = 327680
+const table_bytes: u64 = 65536
+
+// What came of a check: how often its memory was asked, whether it said that there was enough, how many messages it has,
+// and the text of its code.
+struct Came { asked: u64 fits: bool told: u32 text: [u8] }
+
+// Checks [tree] with the memory [part] refusing the request [refused]. What the check needs lies in [desk]. The buffers
+// are zeroed, and so again after it.
+positional fn checked(
+  desk: &Arenas.Arena,
+  tree: &Grammar.Tree,
+  buffer: &[u8; parts * part_bytes],
+  table: &[u8; 4 * table_bytes],
+  part: u32 in 0..parts,
+  refused: u64,
+  to: &Supplies.Supply,
+) -> Came {
+  let t = view_from_pointer(&[Types.Table], desk.take(size(Types.Table)), 1)
+  let types = &t[0]
+  lend_plain(&types.arena, &table[0..table_bytes])
+  lend_plain(&types.rows_room, &table[table_bytes..2 * table_bytes])
+  lend_plain(&types.runs_room, &table[2 * table_bytes..3 * table_bytes])
+  lend_plain(&types.work, &table[3 * table_bytes..])
+  let _ = Types.start(&types)
+  let of = &view_from_pointer(&[Checker.Checked], desk.take(size(Checker.Checked)), 1)[0]
+  let c = &of.checking
+  let shortages = view_from_pointer(&[Shortages.Shortage], desk.take(parts * size(Shortages.Shortage)), parts)
+  lend(&shortages[0], &c.kept_arena, &buffer[0..part_bytes], if part == 0 then refused else 0)
+  lend(&shortages[1], &c.draft.code.arena, &buffer[part_bytes..2 * part_bytes], if part == 1 then refused else 0)
+  lend(&shortages[2], &c.scratch, &buffer[2 * part_bytes..], if part == 2 then refused else 0)
+  // They stay open behind the check, which shows how often they were asked.
+  c.hands_on = true
+  let fits = Checker.check(
+    of = &of,
+    tree = &tree,
+    types = &t,
+    shown = [],
+    lent = "",
+    asked = .none,
+    given = "",
+    by = &view_from_pointer(&[Pages.System], desk.take(size(Pages.System)), 1)[0],
+    before = "",
+  )
+  let text = stack(Lists.List(u8))
+  if fits { let _ = PirText.write(to = &text, of = &c.module, from = &to.from) }
+  let came = Came(
+    asked = shortages[part].asked,
+    fits = fits,
+    told = c.told.book.mistakes.count,
+    text = to.copy(text.used()),
+  )
+  c.kept_arena.reset(0)
+  c.draft.code.arena.reset(0)
+  c.scratch.reset(0)
+  types.arena.reset(0)
+  types.rows_room.reset(0)
+  types.runs_room.reset(0)
+  types.work.reset(0)
+  desk.reset(0)
+  return came
+}
+
+positional fn lend_plain(arena: &Arenas.Arena, buffer: &[u8]) {
+  let own = stack(Arenas.Arena)
+  own.over(buffer)
+  own.move(&arena)
+}
+
+positional fn lend(of: &Shortages.Shortage, arena: &Arenas.Arena, buffer: &[u8], refused: u64) {
+  lend_plain(&arena, &buffer)
+  Shortages.over(&of, &arena, refused)
+  arena.source = of.source
+}
+
+property(part: u32 in 0..parts) {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 262144]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let parsed = stack(Grammar.Parsed)
+  Grammar.read(source = source, to = &parsed, from = &kept.source)
+  parsed.book.mistakes.count == 0
+  let desk = stack(Arenas.Arena)
+  desk.over(stack([u8; 524288]))
+  let buffer = stack([u8; parts * part_bytes])
+  let table = stack([u8; 4 * table_bytes])
+  let right = checked(&desk, &parsed.tree, &buffer, &table, part, 0, &supply)
+  right.fits and right.told == 0 and right.text != "" and not supply.short
+  for refused in 1..=min(right.asked, 10000) {
+    let mark = kept.mark()
+    let came = checked(&desk, &parsed.tree, &buffer, &table, part, refused, &supply)
+    not came.fits or (came.told == 0 and came.text == right.text)
+    kept.reset(mark)
+  }
+}

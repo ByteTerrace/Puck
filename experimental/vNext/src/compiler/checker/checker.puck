@@ -180,7 +180,7 @@ export fn check(
 ) -> bool {
   let c = &of.checking
   if not c.draft.take_memory(&by, first_drafted) { return false }
-  if not c.scratch.open(by = &by, first = first_drafted) {
+  if not c.scratch.is_open() and not c.scratch.open(by = &by, first = first_drafted) {
     c.draft.code.arena.close()
     return false
   }
@@ -190,6 +190,7 @@ export fn check(
   c.tree = tree
   if asked & .names != .none { References.begin(&c) }
   c.looked = c.kept.zeros(c.tree.node(0).next)
+  c.token_names = c.kept.zeros(length(c.tree.tokens.kinds))
   c.types = &types
   c.shown = shown
   c.test = Checking.Test()
@@ -221,15 +222,29 @@ export fn check(
     TellNames.flush_deferred(&c)
     TellTypes.untold(&c)
   })
+  // Whatever was found with less than all of it says nothing of the module, and neither do its messages. Some of the
+  // checker asks its arenas by itself, and does without what they do not give. That matters where something is missing.
+  let is_clean = c.told.book.mistakes.count == 0 and c.stops.count == 0 and c.why == .none
+  let lacks = c.kept_arena.lacks or c.draft.code.arena.lacks or c.scratch.lacks
+  var is_full = true
+  if let table = &c.types[0] { is_full = table.full }
+  let is_short = not fits
+      or is_full
+      or (lacks and not is_clean)
+      or c.kept.short
+      or c.draft.is_full()
+      or c.why == .no_room
+      or any(for one in c.stops.used() { one.why == .no_room })
   let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
   c.why = first.why
   c.where = first.where
-  if not fits or c.kept.short or c.draft.is_full() { c.stop(.no_room, 0) }
-  c.draft.code.arena.close()
-  c.scratch.close()
+  if not c.hands_on {
+    c.draft.code.arena.close()
+    c.scratch.close()
+  }
   of.why = Reasons.words(c.why)
   of.at = c.tree.tokens.token(c.tree.node(c.where).first).start
-  return true
+  return not is_short
 }
 
 // Writes each script's name, declaration byte offset, and wait statement byte offsets for `why`.

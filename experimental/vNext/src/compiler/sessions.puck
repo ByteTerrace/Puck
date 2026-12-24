@@ -153,6 +153,13 @@ export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.
 export struct Session {
   arena: Arenas.Arena
   room: Supplies.Supply
+  faces: Arenas.Arena                   // What [entered] shows, for as long as modules are checked.
+  entered: &[Checking.Entered]          // What the checker made of the interface of each part, for all that see it.
+  // The arenas that one check after another takes: what it works out ([Checker.Checked]), by its address or 0, the
+  // draft, and scratch room. To clear them costs less than to give them back and take new ones.
+  spare: u64
+  draft: Arenas.Arena
+  scratch: Arenas.Arena
   by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
@@ -196,6 +203,7 @@ export fn open(s: &Session, by: &Pages.System) -> bool {
   s.types = u64(Types.open(by = &by))
   if s.types == 0
       or not s.arena.open(by = &by, first = 1 << 26)
+      or not s.faces.open(by = &by, first = 1 << 26)
       or not s.code.arena.open(by = &by, first = 1 << 26)
       or not Merged.open(&s.merge, &by, 1 << 26)
       or not s.trial_arena.open(by = &by, first = 1 << 26) {
@@ -267,6 +275,10 @@ export fn close(s: &Session) ends s {
   for one in s.versions.used() { close_made(one.made) }
   if s.types != 0 { view_from_pointer(&[Types.Table], ptr(s.types), 1)[0].close() }
   s.trial_arena.close()
+  s.faces.close()
+  s.draft.close()
+  s.scratch.close()
+  close_at(s.spare)
   Merged.close(&s.merge)
   s.code.arena.close()
   s.arena.close()
@@ -385,7 +397,7 @@ export positional fn read_sources(s: &Session, crew: Crews.Crew) -> u32? {
   let all = stack(Lists.List(u64))
   for k in 0..unread.count { if let one = &unread.used()[k] { s.room.push(&all, u64(address(one))) } }
   if s.room.short { return 0 }
-  Crews.run(crew, address(read_one), all.used())
+  Crews.try_run(crew, address(read_one), all.used())
   var first: u32? = none
   for k in 0..unread.count {
     let one = &unread.used()[k] else { break }
@@ -750,13 +762,14 @@ positional fn seen_by(s: &Session, at: u32, room: &Supplies.Supply) -> [Checking
       module = known,
       interface = if is_seen then one.shown else "",
       face = if is_seen then one.face else [],
+      at = k,
     )
     room.push(&all, shown)
     if one.sort != .module and one.state == .checked {
       let name = stack(Lists.List(u8))
       room.push_all(&name, "interface ")
       room.push_all(&name, one.name)
-      room.push(&all, Checking.Shown(module = name.used(), interface = one.shown, face = one.face))
+      room.push(&all, Checking.Shown(module = name.used(), interface = one.shown, face = one.face, at = k))
     }
   }
   for one in s.beyond.used() {
@@ -825,6 +838,37 @@ export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
   return 0
 }
 
+// How much of an arena stays for the next module, and the addresses of one that is handed on.
+const most_spare: u64 = 1 << 25
+const first_spare: u64 = 1 << 28
+
+// An empty [Checker.Checked] in an arena of its own for a module with the text [source], or 0 if there is no memory.
+positional fn new_checked(s: &Session, source: [u8]) -> u64 {
+  var at = s.spare
+  s.spare = 0
+  if at == 0 {
+    let own = room_for(source = source, each = checked_each)
+    let first = if s.keeps then own else max(own, first_spare)
+    at = u64(Arenas.root(by = &s.system()[0], first = first, bytes = size(Checker.Checked)))
+  }
+  return at
+}
+
+// Gives back what [new_checked] gave, of which nobody holds anything any more. The next module can have it.
+positional fn hand_back(s: &Session, at: u64) {
+  if at == 0 { return }
+  if s.keeps or s.spare != 0 {
+    close_at(at)
+    return
+  }
+  let arena = &view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0]
+  arena.reset_keeping(to = size(Checker.Checked), spare = most_spare)
+  arena.lacks = false
+  let rest = view_from_pointer(&[u8], ptr(at) + size(Arenas.Arena), size(Checker.Checked) - size(Arenas.Arena))
+  Views.fill(to = rest, value = 0)
+  s.spare = at
+}
+
 // Checks the module in [file], which is the one at [at] or none of the program.
 positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, given: [u8]) -> u64 {
   let tree = &file_at(file)[0].tree
@@ -834,8 +878,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
   s.lent = ""
   var lent: [u8] = ""
   for turn in 0..2 {
-    let first = room_for(source = tree.tokens.source, each = checked_each)
-    let place = u64(Arenas.root(by = &s.system()[0], first = first, bytes = size(Checker.Checked)))
+    let place = new_checked(&s, tree.tokens.source)
     if place == 0 { return 0 }
     let made = &checked_at(place)[0]
     made.checking.kept_arena.count_as(u32(Purposes.Purpose.checked))
@@ -843,10 +886,20 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     let room = stack(Supplies.Supply)
     room.open(&made.checking.kept_arena.source)
     let shown = s.seen_by(at, &room)
+    let faces = &made.checking.faces_room
+    faces.open(&s.faces.source)
+    if length(s.entered) == 0 { s.entered = faces.zeros(s.parts.count) }
+    made.checking.faces = s.entered
     let own_lent = room.copy(lent)
     if room.short {
       close_at(place)
       return 0
+    }
+    let c = &made.checking
+    if not s.keeps {
+      c.hands_on = true
+      s.draft.move(&c.draft.code.arena)
+      s.scratch.move(&c.scratch)
     }
     let is_done = Checker.check(
       of = &made,
@@ -859,6 +912,15 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       by = &s.system()[0],
       before = one.before,
     )
+    if c.hands_on {
+      c.hands_on = false
+      c.draft.code.arena.move(&s.draft)
+      c.scratch.move(&s.scratch)
+      s.draft.reset_keeping(to = 0, spare = most_spare)
+      s.scratch.reset(0)
+      s.draft.lacks = false
+      s.scratch.lacks = false
+    }
     if not is_done {
       close_at(place)
       return 0
@@ -867,7 +929,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     wrap(s.again += 1)
     let names = stack(Lists.List(u8))
     s.room.push_all(&names, made.asks)
-    close_at(place)
+    hand_back(&s, place)
     lent = s.lend(names.used())
     s.lent = names.used()
   }
@@ -1487,6 +1549,10 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   }
   if not is_done { return true }
   one.shown = made.interface
+  if let there = &s.entered[at] {
+    let nothing = stack(Checking.Entered)
+    there = nothing
+  }
   one.face = made.face
   if s.makes and length(one.face) == 0 { return false }
   // Whether its callers can have its body hangs on the modules that it calls too, so one that was kept may lose that.
@@ -1511,10 +1577,12 @@ positional fn check_one(s: &Session, at: u32) -> bool {
 }
 
 // Whether the code [m] that the checker made of the module at [at] is right: the passes behind it trust that. If it is
-// not, that is a fault of puckc, which is told as a stop, and nobody takes the code.
-positional fn is_sound(s: &Session, at: u32, m: &Pir.Module) -> bool {
+// not, that is a fault of puckc, which is told as a stop, and nobody takes the code. Returns `none` if there was no
+// memory to find out.
+positional fn is_sound(s: &Session, at: u32, m: &Pir.Module) -> bool? {
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   if Verifier.verify(of = &m, told = &told, from = &s.code.room.from) { return true }
+  if told.written() == Verifier.no_memory { return none }
   let one = s.parts.get(at) else Part()
   s.room.push_all(&s.stops, (s.sources.get(one.source) else Source()).path)
   s.room.push_all(&s.stops, ":1  ")
@@ -1537,7 +1605,11 @@ positional fn taken(s: &Session, at: u32, checked: u64, is_done: bool, settles: 
   let made = &KeptModules.made_at(place)[0]
   let c = &checked_at(checked)[0].checking
   if settles and is_module {
-    if not s.is_sound(at, &made.module) {
+    let is_right = s.is_sound(at, &made.module) else {
+      close_made(place)
+      return none
+    }
+    if not is_right {
       close_made(place)
       return 0
     }
@@ -1550,7 +1622,7 @@ positional fn taken(s: &Session, at: u32, checked: u64, is_done: bool, settles: 
     }
   }
   if not keeps {
-    close_at(made.whole)
+    hand_back(&s, made.whole)
     made.whole = 0
   }
   return place
@@ -2191,6 +2263,7 @@ const scarce_inputs: [u8] = "Too few inputs were found that these types allow\nn
 const circular_answer: [u8] = "The answer after `via` calls a function under test\nnote: {a} A mistake in it would then show nowhere.\nhelp: Work out the value in the middle without the two functions of the left side."
 const unused_identity: [u8] = "The right side of this `=>` never takes the place of the left one\nnote: {a}\nhelp: Write `==`. That is tried as well."
 const unproved_identity: [u8] = "Nothing shows that this `=>` holds for every input\nnote: {a}\nhelp: Write `==`, which tries the line and changes no code. Or give the parameters ranges so small that every input can be tried."
+const unmade_code: [u8] = "`puckc` cannot make the machine code of the blocks of this module\nnote: {a}\nhelp: This is a fault of `puckc` and says nothing against the blocks."
 const failed_bare: [u8] = "Example failed"
 
 // Says what is wrong with blocks of [source]. A line with `=>` was tried before the others and is not told again, and
@@ -2204,6 +2277,7 @@ positional fn tell_failures(s: &Session, source: u32, failures: [Tried.Failure])
         else if x.about == .answer then failed_answer
         else if x.about == .idle then idle_identity
         else if x.about == .scarce then scarce_inputs
+        else if x.about == .unmade then unmade_code
         else if x.about == .circular then circular_answer
         else if x.about == .unused then unused_identity
         else if x.about == .unproved then unproved_identity
@@ -2272,7 +2346,8 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   let own = stack(Pir.Module)
   s.take_module(&own, &c.module, &s.trial, true)
   if s.trial.short { return false }
-  if not s.is_sound(at, &own) { return true }
+  let is_right = s.is_sound(at, &own) else { return false }
+  if not is_right { return true }
   if s.linked(at, &own, true, "") == 0 { return true }
   let failures = stack(Lists.List(Tried.Failure))
   s.trial_arena.reset(0)

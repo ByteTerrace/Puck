@@ -117,6 +117,7 @@ and [player transfers](#ports).
 
 Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](arithmetic.md#2-fixed-point), structs, enums, and flag sets.
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
+Arrays, views, structs and enums stand in each other up to 64 deep, a number among them (`R013`).
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
@@ -605,6 +606,7 @@ Counted loops need `bound N` if they could exceed 2³² − 1 iterations.
 A `while` needs a bound unless its [script](#scripts) waits on every path
 or node code specifies `unbounded`. A bound is at most 2³² − 1.
 Attempting another iteration faults or takes `bound 64 else { return none }`.
+The turns before it ran, and a loop that leaves by itself in time attempts none.
 
 #### Integers of 256 bits
 
@@ -741,7 +743,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 - A view member accepts only an empty default, such as `bare: [u8] = ""`
   or `was: [[u8]] = []`. Other defaults lack storage (`A004`).
 - Array-free element types accept full `N`-element table literals (rows of `u8` accept exact-length strings), one number for every element (`stock: [u8; 3] = 5`), or constant table names.
-- Assignment copies arrays, fixed-length views, and structs containing arrays (embedded views forbid copying). Only [`migrate`](#2-migration) copies populations, with their IDs. Equality also forbids floats, vectors, addresses, and padding.
+- Assignment copies arrays, fixed-length views, and structs containing arrays (embedded views forbid copying). What is read is what was there before the first write, also where two views of one array overlap. Only [`migrate`](#2-migration) copies populations, with their IDs. Equality also forbids floats, vectors, addresses, and padding.
 - `camps[i] = Camp(gold = 9)` resets an array-holding struct in place (stopping its scripts, invalidating its population IDs; RHS evaluates before writes). Single values fill arrays (`grid = 0`).
 - `own = State()` (or `state = State(...)` in `tick`/`begin`/scripts) resets the whole state without re-running `begin`; scripts stop (a self-resetting script stops at its next `wait`) and populations empty.
 - Parameters `w: World` / `w: &World` (and blocks) pass array-holding structs by address without copying. Ticks may pass state structs by ref only if they contain an array or live in one (`&cars[i]`). Raw-module refs require node effect.
@@ -1001,7 +1003,8 @@ lanes still need proof except inside `sum`.
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function
 can also give a view or a floating-point number that may be missing, as in `-> [T]?`, which its caller opens at once. Compare directly with `none` or compare a call with a value, as in
-`previous_prime(n = 3) == 2`. Unwrap before `match` (`T032`).
+`previous_prime(n = 3) == 2`. Both sides run, in written order, also where the call gives `none`.
+Unwrap before `match` (`T032`).
 
 ### Proofs and lifetimes
 
@@ -1030,7 +1033,9 @@ A view cannot be read, written or handed on after its memory was given back
 through loops, single arms and calls. In a loop a `stack` buffer ends when a
 later turn makes it again. A struct that the function makes shows nothing until
 something is put there. What a function finds in a struct counts as what the
-other functions of the module put there. The message names the use, the place that ended the
+other functions of the module put there. What may be one of several places, as in
+`if c then &p.a else &p.b` or `all[k]`, counts as each of them until the same
+condition is asked again. The message names the use, the place that ended the
 memory and the function that said so. Copy what is still needed first, or take
 the view again:
 

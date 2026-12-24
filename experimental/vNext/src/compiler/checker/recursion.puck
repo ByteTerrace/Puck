@@ -139,6 +139,7 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
   var bounded: u32 = 0
   var members: u32 = 0
   var node: u32 = 0
+  let free = open_on(&c, cycle, count)
   for k in 0..count {
     let own = at(&c, k)
     if own.cycle != cycle { continue }
@@ -159,7 +160,7 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
         TellRecursion.cycle(&c, k, true)
       }
     }
-    each = max(each, made(&c, k, count))
+    each = max(each, made(&c, k, free))
     wrap(members += 1)
     if own.counts { wrap(counted += 1) }
     if own.total != 0 { wrap(bounded += 1) }
@@ -245,12 +246,23 @@ positional fn keep(c: &Checking.Checking, k: u32) {
   if is_said and many != 0 { let _ = Rounds.text(&c, k, true, true) }
 }
 
-// How many calls of functions of its cycle, which has no bound for them, the function [k] makes at most by itself.
-positional fn made(c: &Checking.Checking, k: u32, count: u32) -> u64 {
+// By the symbols of the module, which of its first [count] functions lie on [cycle] and have no bound for its calls.
+positional fn open_on(c: &Checking.Checking, cycle: u32, count: u32) -> [bool] {
+  let m = &c.module
+  let all: &[bool] = c.kept.zeros(m.symbols.count)
+  for k in 0..count {
+    let own = &c.functions.used()[k] else { break }
+    if own.cycle != cycle or own.total != 0 { continue }
+    all[(m.functions.get(k) else Pir.Function()).name] = true else { continue }
+  }
+  return all
+}
+
+// How many calls of the functions that are [open] the function [k] makes at most by itself.
+positional fn made(c: &Checking.Checking, k: u32, open: [bool]) -> u64 {
   let m = &c.module
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = m.functions.get(k) else Pir.Function(), to = &body) { return 0 }
-  let cycle = at(&c, k).cycle
   let regions = body.regions
   let most: &[u64] = c.kept.zeros(length(regions))
   // Those within a region come behind it.
@@ -263,11 +275,7 @@ positional fn made(c: &Checking.Checking, k: u32, count: u32) -> u64 {
       nth = Pir.after(of = &body, at = nth)
       var more: u64 = 0
       if step.op == .call {
-        for to in 0..count {
-          let one = at(&c, to)
-          if one.cycle != cycle or one.total != 0 { continue }
-          if (m.functions.get(to) else Pir.Function()).name == step.symbol { more = 1 }
-        }
+        more = if (open[step.symbol] else false) then 1 else 0
       } else if step.op == .branch {
         more = max(most[step.region] else 0, most[step.other] else 0)
       } else if step.op == .loop {

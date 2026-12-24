@@ -761,6 +761,7 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
   l.leaves = optional and may_leave(&c, &l, c.end_read(l.body, slots.count), 40)
   l.final = last_turn(&c, &l, false)
   l.last = last_turn(&c, &l, true)
+  learn_ends(&c, &l)
   for here in c.order(l.body) {
     let step = c.step(here)
     if step.op == .load or step.op == .store {
@@ -785,6 +786,16 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
     }
   }
   return not c.room.short
+}
+
+// Learns that the loop goes past neither of two ends of which it goes to the lesser: `for i in 0..min(length(v), n)`.
+positional fn learn_ends(c: &Edited.Code, l: &Loop) {
+  for k in 0..l.final.terms.count {
+    let one = term_at(&l, l.final, k)
+    let at = if one.turns then nowhere else c.maker(one.of)
+    if at == nowhere or c.step(at).op != .least or c.type(one.of).lanes != 1 { continue }
+    for end in c.reads(at) { c.room.push(&l.facts.known, Facts.Fact(low = one.of, high = end, gap = 0)) }
+  }
 }
 
 /// Whether what a step of [op] does depends on when it runs, or on who runs it.

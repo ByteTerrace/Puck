@@ -38,7 +38,14 @@ import Views
 
 /// The numbers that a value of [type] is, as rows of [Checking.Checking.numbers], each with its limits.
 export positional fn leaves(c: &Checking.Checking, type: u32) -> Spans.Span {
-  for one in c.shapes.used() { if one.type == type { return one.leaves } }
+  let near = type % Checking.near_shapes
+  if c.near[near].type == type and type != 0 { return c.near[near].leaves }
+  for one in c.shapes.used() {
+    if one.type == type {
+      c.near[near] = one
+      return one.leaves
+    }
+  }
   let from = c.numbers.count
   gather(&c, type) else { c.stop(.deep_types, 0) }
   let made = Spans.since(at = from, end = c.numbers.count)
@@ -535,6 +542,8 @@ export positional fn place(c: &Checking.Checking, node: u32) -> Place {
 }
 
 positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Checking.most_nested bound Views.most {
+  // Nothing else is a place, and it begins with no name.
+  if c.kind(node) != .Name and c.kind(node) != .Select { return Place() }
   let what = c.meant(node)
   if what.means == .constant { return Place(type = (c.constants.get(what.at) else Checking.Constant()).type) }
   if what.means == .input {

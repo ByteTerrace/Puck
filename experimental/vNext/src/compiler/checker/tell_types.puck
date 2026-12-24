@@ -22,7 +22,7 @@ export positional fn start(c: &Checking.Checking, node: u32) -> bool {
 /// Tells `R013` where the checker stops in the function [node] for a reason that nothing has told. One such message is
 /// enough: who calls the function stops for the same reason.
 export positional fn beyond(c: &Checking.Checking, node: u32) {
-  if c.why == .none or c.why == .fault or c.why == .earlier_state or c.tries { return }
+  if c.why == .none or c.why == .fault or c.why == .earlier_state or c.why == .no_room or c.tries { return }
   if any(for one in c.told.book.mistakes.used() { one.code != .X005 }) { return }
   let where = if c.where == 0 then node else c.where
   let at = c.tree.span(where)
@@ -40,6 +40,8 @@ export positional fn beyond(c: &Checking.Checking, node: u32) {
     0,
     if c.why == .worked_out_constants
         then "\nhelp: Give it a name first, as in `const size: u32 = ...`, and use that name here."
+        else if c.why == .deep_types
+        then "\nhelp: Up to 64 can stand in each other, a number among them. Leave some of them out."
         else "\nhelp: Split it with `let`, and give its parts types of their own.",
   )
   let kind = c.kind(where)

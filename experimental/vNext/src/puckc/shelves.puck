@@ -4,6 +4,7 @@
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
 /// file says what the module followed from, and [Sessions.offer] takes it only where that is still so.
 raw module Shelves
+import Crews
 import KeptDigests
 import KeptModules
 import Lists
@@ -26,7 +27,8 @@ export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> 
     }
     let all = stack(Lists.List(u64))
     for k in 0..offers.count { if let one = &offers.used()[k] { m.room.push(&all, u64(address(one))) } }
-    m.together(address(take_one), all.used())
+    // What is not taken is checked.
+    Crews.try_run(m.crew(), address(take_one), all.used())
     m.arena.reset(mark)
   }
   return s.check()
