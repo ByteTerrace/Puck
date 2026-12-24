@@ -12,7 +12,9 @@ import Kinds
 import Lists
 import OperatorRules
 import Pir
+import Rewrites
 import Rules
+import Supplies
 import Verifier
 
 const nowhere: u32 = Pir.nowhere
@@ -67,7 +69,7 @@ struct Trial {
   arena: Arenas.Arena
   terms: Lists.List(Rules.Term)
   // The left side has a node for each term, at the same place. Those of the right side come behind.
-  nodes: [Rules.Node; 64]
+  nodes: [Rewrites.Node; 64]
   // The bits of what each node gives, and whether it has a value.
   bits: [u128; 64]
   known: [bool; 64]
@@ -84,7 +86,7 @@ fn read(t: &Trial, text: [u8]) -> bool {
   return Rules.read(text = text, to = &t.terms, from = &t.arena.source) == none
 }
 
-fn at(t: &Trial, k: u32) -> Rules.Node { return t.nodes[k] else Rules.Node() }
+fn at(t: &Trial, k: u32) -> Rewrites.Node { return t.nodes[k] else Rewrites.Node() }
 
 fn draw(t: &Trial) -> u64 {
   t.seed = Chance.splitmix64(seed = t.seed, index = 0)
@@ -167,7 +169,7 @@ fn write(t: &Trial, left: [Rules.Term], main: Kinds.Kind) -> bool {
     let term = left[k] else { return false }
     let kind = t.nodes[k].kind
     let node = &t.nodes[k]
-    node = Rules.Node(kind = kind, once = true, same = k)
+    node = Rewrites.Node(kind = kind, once = true, same = k)
     let first = k + 1
     let letter = clamp(term.number, 0, 25)
     match term.is {
@@ -226,7 +228,7 @@ fn write(t: &Trial, left: [Rules.Term], main: Kinds.Kind) -> bool {
 }
 
 // Makes a node the constant [number], or says that its type has none.
-fn hold(node: &Rules.Node, number: i128) -> bool {
+fn hold(node: &Rewrites.Node, number: i128) -> bool {
   if node.kind.is_float() or (node.kind == .ptr and number != 0) { return false }
   if node.kind == .bool and (number < 0 or number > 1) { return false }
   if number(kind = node.kind, bits = low_bits(kind = node.kind, number = number)) != number { return false }
@@ -238,7 +240,7 @@ fn hold(node: &Rules.Node, number: i128) -> bool {
 }
 
 // Says between which numbers a value lies, as far as a rule is told.
-fn range(t: &Trial, node: &Rules.Node) {
+fn range(t: &Trial, node: &Rewrites.Node) {
   if node.kind == .bool {
     node.low = 0
     node.high = 1
@@ -274,7 +276,7 @@ fn parts(op: Pir.Op) -> u32 in 1..=3 {
   return if op == .select or op == .clamp then 3 else if op.is_binary() or op.is_comparison() then 2 else 1
 }
 
-fn part(of: Rules.Node, nth: u32) -> u32 { return if nth == 0 then of.a else if nth == 1 then of.b else of.c }
+fn part(of: Rewrites.Node, nth: u32) -> u32 { return if nth == 0 then of.a else if nth == 1 then of.b else of.c }
 
 // Whether code can have the steps from the node [first] on up to [end].
 fn is_code(t: &Trial, first: u32, end: u32) -> bool {
@@ -361,11 +363,14 @@ fn once(t: &Trial, main: Kinds.Kind, seed: u64) -> Outcome {
   let first = terms[1] else { return .unmatched }
   let left = terms[1..1 + first.size] else { return .unmatched }
   if not t.write(left = left, main = main) { return .unmatched }
-  let found = stack(Rules.Found)
-  if not Rules.find(terms = terms, rule = 0, nodes = t.nodes[0..t.count], root = 0, found = &found) {
+  let found = stack(Rewrites.Found)
+  let nodes = stack(Lists.List(memory = &t.nodes, count = t.count))
+  if not Rewrites.find(terms = terms, rule = 0, nodes = &nodes, root = 0, found = &found, see = (_, _) { }) {
     return .unmatched
   }
-  let made = Rules.replace(terms = terms, rule = 0, nodes = &t.nodes, count = t.count, root = 0, found = found)
+  let room = stack(Supplies.Supply)
+  room.open(&t.arena.source)
+  let made = Rewrites.replace(terms = terms, rule = 0, nodes = &nodes, root = 0, found = found, room = &room)
   if made >= 64 or not t.is_code(first = 0, end = t.count) { return .unmatched }
   if t.is_floating() { return .unknown }
   if not t.is_code(first = t.count, end = made + 1) { return .refused }

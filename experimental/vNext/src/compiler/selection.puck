@@ -57,6 +57,7 @@ export enum Fault: u32 {
   shader = 2           /// A step that only shaders run.
   kind = 3             /// A kind that no processor here works on.
   frame = 4            /// A buffer that does not fit a frame.
+  endless = 5          /// The rules of the operators do not come to an end ([Edited.Code.endless]).
 }
 
 export struct Note {
@@ -919,6 +920,42 @@ positional fn is_halves(s: &Work, step: Pir.Step) -> bool {
       and step.mode != .saturate
       and s.low_half(s.read_at(step, 0)) != nowhere
       and s.low_half(s.read_at(step, 1)) != nowhere
+}
+
+// A value under a mask that is joined with itself [by] bits further up, or none where [value] is [nowhere].
+struct Twin { value: u32 = nowhere by: u32 in 0..=3 = 0 }
+
+// What [step] spreads, if none of the bits meets another. That is a product with 3, 5 or 9, for which there is one
+// instruction, as the steps of `Bits.spread2` need it.
+positional fn twin_of(s: &Work, step: Pir.Step) -> Twin {
+  if step.op != .bits_or or s.type_of(result(step)) != Pir.single(kind = .u64) { return Twin() }
+  for k in 0..2 {
+    let shift = s.maker(s.read_at(step, k))
+    let value = s.read_at(step, 1 - k)
+    let from = s.maker(value)
+    if shift.op != .shift_left or s.read_at(shift, 0) != value or from.op != .bits_and { continue }
+    let by = s.constant(s.read_at(shift, 1)) else { continue }
+    let mask = s.constant(s.read_at(from, 1)) else s.constant(s.read_at(from, 0)) else { continue }
+    let bits: u64 = wrap(u64(mask))
+    if by >= 1 and by <= 3 and bits & wrap(bits << by) == 0 { return Twin(value = value, by = by) }
+  }
+  return Twin()
+}
+
+// Has the shift of each value that is spread go, unless something else reads it.
+positional fn find_twins(s: &Work) {
+  for step in s.b.steps {
+    let one = s.twin_of(step)
+    if one.value == nowhere { continue }
+    for v in s.reads(step) {
+      if v == one.value { continue }
+      let note = &s.notes[v] else { continue }
+      wrap(note.uses -= 1)
+      if note.uses != 0 { continue }
+      note.unmade = true
+      if let from = &s.notes[one.value] { wrap(from.uses -= 1) }
+    }
+  }
 }
 
 positional fn find_shuffles(s: &Work) {
@@ -2511,6 +2548,11 @@ positional fn select_binary(s: &Work, step: Pir.Step) {
     return
   }
   if s.note(value).low != nowhere { return }
+  let twin = s.twin_of(step)
+  if twin.value != nowhere {
+    s.set(value, [s.word(.multiply, .u64, s.one(twin.value), number((1u64 << twin.by) + 1))])
+    return
+  }
   s.define(value)
   let mixed = kind == .fixed64 and s.kind_of(a) != s.kind_of(b) and (s.kind_of(a) == .unit64 or s.kind_of(b) == .unit64)
   let row = Operations.Operation(
@@ -2652,7 +2694,10 @@ positional fn select_choice(s: &Work, step: Pir.Step) {
     let to = s.lane(value, k)
     let x = s.lane(a, k)
     let y = s.lane(b, k)
-    if asked.wide {
+    // Of two vectors or two numbers of 128 bits only some words may differ.
+    if x == y {
+      s.moves([to], [x])
+    } else if asked.wide {
       s.add(row, [to], [asked.a, asked.b, asked.c, asked.d, x, y])
     } else {
       s.add(row, [to], [asked.a, asked.b, x, y])
@@ -3434,6 +3479,7 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module) {
   s.count_uses()
   s.find_conditions()
   s.find_shuffles()
+  s.find_twins()
   s.parameters()
   s.region(&m, 0)
   var done: u32 = 0

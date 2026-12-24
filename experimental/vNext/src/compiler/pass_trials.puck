@@ -18,6 +18,7 @@ import OperatorRules
 import Pir
 import PirText
 import Rules
+import Selection
 import Shortages
 import Stores
 import Supplied
@@ -426,6 +427,7 @@ positional fn made_beside(
   l.room.open(&l.arena.source)
   h.stays.open(&h.arena.source)
   l.room.push_all(&l.terms, of.terms.used())
+  l.said = of.said
   let is_open = l.begin_beside(&of, &m, &h.module, &h.stays)
   let text = to.copy(if is_open then l.text_of(&h.module, row, &h.stays) else "")
   let asked = h.shortages[part].asked
@@ -471,4 +473,192 @@ property(part: u32 in 0..parts, upper: bool) {
     came.text == "" or came.text == right.text
     kept.reset(mark)
   }
+}
+
+// Functions whose code is compared: the first gives what it gets, and each of the others goes round by whole turns.
+const turns: [u8] = """
+module turns
+
+fn @given.32(%x: u32) -> (u32) effect pure {
+  return %x
+}
+
+fn @none.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 0
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @once.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 32
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @twice.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 64
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @back.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 5
+  %m = const u32 37
+  %y = rotl %x, %n
+  %z = rotr %y, %m
+  return %z
+}
+
+fn @given.64(%x: u64) -> (u64) effect pure {
+  return %x
+}
+
+fn @none.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 0
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @once.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 64
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @twice.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 128
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @back.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 40
+  %m = const u64 24
+  %y = rotl %x, %n
+  %z = rotl %y, %m
+  return %z
+}
+
+fn @left.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 33
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @right.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 31
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @ways.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 1
+  %m = const u32 31
+  %y = rotl %x, %n
+  %z = rotr %x, %m
+  %d = sub.wrap %y, %z
+  return %d
+}
+
+fn @zero.32(%x: u32) -> (u32) effect pure {
+  %d = const u32 0
+  return %d
+}
+
+fn @many.32(%x: u32, %n: u32) -> (u32) effect pure {
+  %y = rotl %x, %n
+  return %y
+}
+"""
+
+// Reads [text] into [m], and has [of] make code by the rules [rules]. Everything lies in memory of [room].
+positional fn prepared(of: &Linker.Linker, m: &Pir.Module, text: [u8], rules: [u8], room: &Supplies.Supply) -> bool {
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = text, to = &m, told = &told, from = &room.from) { return false }
+  of.target = Backend.Target(executable = false, platform = .win64, upper = false)
+  of.room = room
+  of.said = rules
+  if Rules.read(text = rules, to = &of.terms, from = &room.from) != none { return false }
+  of.prepare(&m)
+  return true
+}
+
+// What a rotation by whole turns leaves is the code of a function that gives what it gets. A rotation to one side is the
+// same as one to the other by the rest of the turn.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  prepared(&of, &m, turns, OperatorRules.table, &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  let made: &[[u8]] = supply.zeros(15)
+  if length(made) != 15 { return false }
+  for row in 0..15 { made[row] = made_beside(&of, &m, row, &buffer, 0, 0, &supply).text }
+  not supply.short and m.functions.count == 15 and all(for one in made { one != "" })
+  for row in 1..5 { made[row] == made[0] }
+  for row in 6..10 { made[row] == made[5] }
+  made[10] == made[11] and made[10] != made[0]
+  made[12] == made[13] and made[14] != made[0]
+}
+
+// What is worked out in one place after the other lies from the start on in the register that the last of it is returned
+// in. This is `63 - lzcnt(x)`: `lzcnt rax, rdi`, `xor rax, 63` and `ret`.
+const highest_bit: [u8] = [0xF3, 0x48, 0x0F, 0xBD, 0xC7, 0x48, 0x83, 0xF0, 0x3F, 0xC3]
+
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @top(%x: u64) -> (u64) effect pure {\n  %all = const u64 63\n  %n = lzcnt %x\n  %y = sub %all, %n\n  return %y\n}\n"
+  prepared(&of, &m, text, OperatorRules.table, &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = highest_bit) != none
+}
+
+// A rule is found however deep its left side goes.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @given(%x: u32) -> (u32) effect pure {\n  return %x\n}\n\nfn @deep(%x: u32) -> (u32) effect pure {\n  %a = not %x\n  %b = neg %a\n  %c = not %b\n  %d = neg %c\n  %e = not %d\n  %f = neg %e\n  %g = not %f\n  %h = neg %g\n  return %h\n}\n"
+  prepared(&of, &m, text, "-(~(-(~(-(~(-(~x))))))) => x\n", &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  let first = made_beside(&of, &m, 0, &buffer, 0, 0, &supply)
+  let second = made_beside(&of, &m, 1, &buffer, 0, 0, &supply)
+  first.text != "" and first.text == second.text
+}
+
+// Rules that go round in a circle, which [RuleLines] refuses. Whoever makes code by them gets none and is told of it.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @round(%x: u32, %y: u32) -> (u32) effect pure {\n  %five = const u32 5\n  %a = and %x, %five\n  %b = or %a, %y\n  return %b\n}\n"
+  prepared(&of, &m, text, "x + 0 => x\nx | y => y | x\n", &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text == ""
+  let bench = &of.bench
+  bench.code.arena.over(&buffer[0..part_bytes])
+  bench.chosen.arena.over(&buffer[part_bytes..2 * part_bytes])
+  bench.emitting.over(&buffer[2 * part_bytes..3 * part_bytes])
+  bench.code.room.open(&bench.code.arena.source)
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  let nothing = stack(Stores.Store)
+  let linked = stack(Linker.Linked)
+  of.names = Selection.index(&supply, &m)
+  let round = Pir.find(of = &m, name = "round") else 0
+  not Linker.link(&of, &m, [round], &linked, &nothing, &told)
+  told.shortened() == "RUL01 In `round` the rules of the operators do not come to an end: more than 100 could be used one after another on `(x & 5) | y`, which is `(x & 5) | y` now. The last ones were `x | y => y | x`. This is a fault of the rules and not of the program."
 }

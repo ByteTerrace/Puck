@@ -1,0 +1,16 @@
+// The index of the highest bit is a number taken from one whose lowest bits are all set. That turns bits, unless the
+// number can be below zero or greater.
+module HighestBits
+fn top(x: u64 in 1..) -> u32 { return 63 - lzcnt(x) }
+fn top_of_half(x: u32 in 1..) -> u32 { return 31 - lzcnt(x) }
+fn within(n: i32 in 0..=15) -> i32 { return 15 - n }
+fn below(n: i32 in -16..=15) -> i32 { return 15 - n }
+fn beyond(n: i32 in 0..=40) -> i32 { return 15 - n }
+fn around(n: u8) -> u8 { return wrap(15 - n) }
+fn all(n: u8) -> u8 { return 255 - n }
+property(x: u64 in 1..) { x >> min(top(x = x), 63) == 1 }
+property(x: u32 in 1..) { x >> min(top_of_half(x = x), 31) == 1 }
+property(n: i32 in 0..=15) { within(n = n) + n == 15 }
+property(n: i32 in -16..=15) { below(n = n) + n == 15 }
+property(n: i32 in 0..=40) { beyond(n = n) + n == 15 }
+property(n: u8) { wrap(around(n = n) + n) == 15 and u32(all(n = n)) + n == 255 }

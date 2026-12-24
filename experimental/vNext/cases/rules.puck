@@ -12,7 +12,10 @@ export rules table(value, x, sum, mask: const, b: const) {
   if sum then true else false => sum
   max(value, x) - min(value, x) => if value > x then wrap(value - x) else wrap(x - value)
   x == 0 and value == 0 => (word(x) | word(value)) == 0 when bits(x) == bits(value) and bits(x) >= 32
-  value | x => x | value when (unsigned(x) and unsigned(value)) and bits(value) == bits(x)
+  u64(u32(x)) => u64(x) when unsigned(x) and bits(x) <= 32
+  // The same with a constant that is nearer to zero, as `when` says.
+  value % mask => value % -mask when mask < 0
+  rotl(x, b) => rotl(x, b % bits(x)) when b % bits(x) >= 0 and b % bits(x) < b
 }
 
 module Reads
@@ -20,5 +23,5 @@ import OperatorRules
 fn text() -> [u8] { return OperatorRules.table }
 
 example {
-  text() == "l & a => l when a == -1\n(l + x) - x => l when once and bits(l) <= 32\nx + b + a => x + (b + a) when once and low(x) >= 0\nif m then true else false => m\nmax(l, x) - min(l, x) => if l > x then wrap(l - x) else wrap(x - l)\nx == 0 and l == 0 => (word(x) | word(l)) == 0 when bits(x) == bits(l) and bits(x) >= 32\nl | x => x | l when (unsigned(x) and unsigned(l)) and bits(l) == bits(x)\n"
+  text() == "l & a => l when a == -1\n(l + x) - x => l when once and bits(l) <= 32\nx + b + a => x + (b + a) when once and low(x) >= 0\nif m then true else false => m\nmax(l, x) - min(l, x) => if l > x then wrap(l - x) else wrap(x - l)\nx == 0 and l == 0 => (word(x) | word(l)) == 0 when bits(x) == bits(l) and bits(x) >= 32\nu64(u32(x)) => u64(x) when unsigned(x) and bits(x) <= 32\nl % a => l % -a when a < 0\nrotl(x, b) => rotl(x, b % bits(x)) when b % bits(x) >= 0 and b % bits(x) < b\n"
 }

@@ -30,6 +30,7 @@ import Spans
 import Stores
 import Supplies
 import Texts
+import Values
 import Thunks
 import Views
 
@@ -104,6 +105,8 @@ export struct Linker {
   names: [Selection.Entry]
   terms: Lists.List(Rules.Term)
   rules: [Rules.Term]            /// What [OperatorRules.table] says, if somebody has read it before [open].
+  said: [u8]                     /// The text of the rules, or nothing for those of [OperatorRules.table].
+  endless: [u8]                  /// The function in which they do not come to an end ([Edited.Endless]), or nothing.
   bench: Backend.Bench
   target: Backend.Target
   platforms: Lists.List(u32)     /// The signatures of functions of the system that images call through a slot.
@@ -412,6 +415,12 @@ positional fn is_right(l: &Linker, name: [u8], told: &Texts.Writer) -> bool {
     told.write("PIR04 The x86-64 back end does not support `float16` in `")
     told.write(name)
     told.write("`; use `float32` or convert on the GPU")
+  } else if chosen == .endless {
+    l.endless = l.room.copy(name)
+    told.write("RUL01 In `")
+    told.write(name)
+    told.write("` the rules of the operators do not come to an end: ")
+    Values.say_endless(&l.bench.code.endless, if l.said == "" then OperatorRules.table else l.said, &told)
   } else if chosen == .frame or code.fault == .frame {
     told.write("R008 The stack frame of `")
     told.write(name)
