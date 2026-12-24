@@ -152,7 +152,7 @@ example {
 }
 
 example {
-  // A ring that goes around the end cannot grow where it lies. It moves, and gives its place in the buffer back.
+  // A ring that goes around the end and fills the buffer moves on in its order, and gives its place in the buffer back.
   let next = stack(Arenas.Arena)
   next.over(stack([u8; 96]))
   let buffer = stack(Buffer)
