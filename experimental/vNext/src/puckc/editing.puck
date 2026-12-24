@@ -228,7 +228,6 @@ positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], how: How, to
     if one.named { sat(count += 1) }
     Workspace.put(&m, &t.library, one.path, one.text)
   }
-  let mark = m.arena.mark()
   let alone = stack(Sessions.Session)
   let s = if is_full then &alone else if t.is_second then &t.first else &t.second
   let before = if is_full then &alone else if t.is_second then &t.second else &t.first
@@ -243,6 +242,8 @@ positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], how: How, to
     t.is_second = not t.is_second
   }
   if not Workspace.give_files(&m, &t.library, &s, paths.used(), count) { return false }
+  // The library keeps what it has read until here for the next save.
+  let mark = m.arena.mark()
   s.makes = true
   let is_checked = if is_full then s.check() else Shelves.check(&m, &s, out)
   if not is_checked { return false }

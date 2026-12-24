@@ -254,7 +254,10 @@ positional fn ask_worlds(
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
-  if b.open(&s.system()[0], upper) and b.make(&s.system()[0], &s.merge.to, roots, false) {
+  // A copy, since what the passes leave lies in memory of the bench.
+  let own_code = stack(Pir.Module)
+  own_code = s.merge.to
+  if b.open(&s.system()[0], upper) and b.make(&s.system()[0], &own_code, roots, false) {
     to.time = b.counted(symbol, false, 0)
   }
   b.close()
