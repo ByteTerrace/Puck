@@ -103,6 +103,7 @@ export struct Loop {
   wrong: u32 = 0           // and how often its end is guessed wrong.
   mostly: u32 = nowhere    // Where it usually leads if it can end in several places, a block or [nowhere] for a return,
   number: u32 = 0          // and the number of that choice among the jumps with a share, from 1, or 0.
+  is_said: bool = false    // Whether the jumps with a share are all that ends it, and never its count.
   steps: u32 = 0
   order: Spans.Span = Spans.Span()     // Its blocks as they run, in [Cost.order].
   base: u32 = 0
@@ -768,6 +769,7 @@ positional fn choose_end(c: &Cost, which: u32) {
     shares[at] = sat(shares[at] + part)
     said = sat(said + part)
   }
+  if said >= always - least { if let to = &c.loops.used()[which] { to.is_said = true } }
   if count < 2 or said == 0 { return }
   let left: u64 = sat(always - said)
   for k in 0..count {
@@ -897,6 +899,10 @@ positional fn walk(
       c.add(c.met, b.number)
       let rarer = min(b.share, u32(always) - min(b.share, u32(always)))
       Pipelines.expect(&c.machine, &s, if b.wrong != 0 then missed_of(b.wrong) else rarer)
+    }
+    if not known and not c.longest and within != 0 and loop.is_said and b.number == 0 and jump_in != fall_in {
+      known = true
+      goes = jump_in
     }
     if not known and not c.longest {
       let there = c.block(b.jumps).seldom
@@ -1284,6 +1290,10 @@ positional fn rounds(
     var is_lent = false
     if back == 0 {
       if not after_whole {
+        // A way that always leaves is taken in a share of the turns, not of the runs. So this turn stands for as many as
+        // the loop takes.
+        if turn == 1 and counted { c.stand_for(exits, start, begun_spent, mean) }
+        if turn == 1 { c.leave_guessed(exits, leaving(loop, mean, counted, false)) }
         c.drop(start)
         c.end_rounds(tests, loose, ends)
         return Rounds(exits = exits, holds = not made.dropped)
@@ -1385,6 +1395,26 @@ positional fn rounds(
   }
   c.end_rounds(tests, loose, ends)
   return Rounds(exits = exits)
+}
+
+// Has the ways from [first] on, which left the loop in its first turn, take as long as [mean] turns of that kind, with 16
+// fractional bits. The turn began with the state [start].
+positional fn stand_for(c: &Cost, first: u32, start: u32, spent: u32, mean: u64) {
+  let more: u64 = sat(mean - 65536)
+  if more == 0 { return }
+  var at = first
+  while at != 0 bound nowhere {
+    let one = c.exits.get(at) else { break }
+    at = one.next
+    let took: u64 = sat(c.cycles_of(one.way) - c.cycles_of(start))
+    let weighed: u64 = sat(c.weighed_of(one.way) - c.weighed_of(start))
+    let own = &c.state(one.way)[0] else { continue }
+    Pipelines.count(&own, part_of(took, more, 16), part_of(weighed, more, 16))
+    if c.logs {
+      let row = Spent(cycles = 0, again = more, before = own.spent, line = 0, since = spent)
+      own.spent = c.room.put(&c.spent, row)
+    }
+  }
 }
 
 // Whether the last three groups of [period] turns took the same time each.
