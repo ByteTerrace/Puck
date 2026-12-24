@@ -522,10 +522,10 @@ positional fn drafted(w: &Work, d: &Drafts.Draft) -> [u8] {
 // Makes a layout by itself of [of], which [d] made last. What is no struct is the one member of one, and for nothing
 // the struct is empty.
 positional fn laid(w: &Work, d: &Drafts.Draft, of: Drafts.Part) -> Laid {
-  if of.kind != Drafts.record_kind {
-    let members: &[Drafts.Member] = w.supply.zeros(if of.kind == 0 then 0 else 1)
+  if of.kind != .record {
+    let members: &[Drafts.Member] = w.supply.zeros(if of.kind == .none then 0 else 1)
     if let one = &members[0] {
-      one = Drafts.Member(name = if of.kind == Drafts.array_kind then "places" else "value", of = of)
+      one = Drafts.Member(name = if of.kind == .array then "places" else "value", of = of)
     }
     let _ = d.record(members)
   }
@@ -620,7 +620,7 @@ positional fn seat(w: &Work, o: &Own, it: Worlds.Seat) {
   let places = Worlds.places(types, type)
   let inside = stack(Lists.List(Drafts.Member))
   w.supply.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, type)))
-  w.supply.push(&inside, Drafts.Member(name = "players", of = o.d.array(o.d.number(Drafts.long), places)))
+  w.supply.push(&inside, Drafts.Member(name = "players", of = o.d.array(o.d.number(.n64), places)))
   let parts = inside.used()
   w.supply.push(
     &o.parts,
@@ -646,9 +646,9 @@ positional fn seat(w: &Work, o: &Own, it: Worlds.Seat) {
 positional fn port(w: &Work, o: &Own, it: Worlds.Port) {
   let types = w.world.types(it.gives.module)
   let inside = stack(Lists.List(Drafts.Member))
-  let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
   w.supply.push(&inside, Drafts.Member(name = "sender", of = digest))
-  w.supply.push(&inside, Drafts.Member(name = "sender_tick", of = o.d.number(Drafts.long)))
+  w.supply.push(&inside, Drafts.Member(name = "sender_tick", of = o.d.number(.n64)))
   w.supply.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, it.gives.type)))
   w.supply.push(
     &o.parts,
@@ -675,7 +675,7 @@ positional fn ask(w: &Work, o: &Own, it: Worlds.Port) {
   let record = Worlds.asking(types, it.gives.type) else { return }
   let places = Worlds.places(types, it.gives.type)
   let inside = stack(Lists.List(Drafts.Member))
-  let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
   let each = o.d.type(types, record)
   w.supply.push(&inside, Drafts.Member(name = "world", of = digest))
   w.supply.push(&inside, Drafts.Member(name = "records", of = o.d.array(each, places)))
@@ -759,11 +759,11 @@ positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
   // it gets.
   let gives = (face.types[f.gives].name else "") != "nothing"
   let inside = stack(Lists.List(Drafts.Member))
-  let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
   w.supply.push(&inside, Drafts.Member(name = "world", of = digest))
-  w.supply.push(&inside, Drafts.Member(name = "decided", of = o.d.number(Drafts.long)))
-  w.supply.push(&inside, Drafts.Member(name = "place", of = o.d.number(Drafts.word)))
-  if later { w.supply.push(&inside, Drafts.Member(name = "runs", of = o.d.number(Drafts.truth))) }
+  w.supply.push(&inside, Drafts.Member(name = "decided", of = o.d.number(.n64)))
+  w.supply.push(&inside, Drafts.Member(name = "place", of = o.d.number(.n32)))
+  if later { w.supply.push(&inside, Drafts.Member(name = "runs", of = o.d.number(.truth))) }
   let answer = if gives then w.answer(&o.d, face.types, f.gives) else Drafts.Part()
   if gives { w.supply.push(&inside, Drafts.Member(name = "answer", of = answer)) }
   let row = o.d.record(inside.used())
@@ -803,7 +803,7 @@ positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
 
 // Makes the optional in which a state has what a function gives: one of an optional, if it gives such a one.
 positional fn answer(w: &Work, d: &Drafts.Draft, types: [Interfaces.Type], gives: u32) -> Drafts.Part {
-  let tag = d.number(Drafts.byte)
+  let tag = d.number(.n8)
   let of = types[gives] else { return Drafts.Part() }
   let type = if of.form == .optional then of.of else gives
   let value = d.type(types, type)
@@ -822,7 +822,7 @@ positional fn question(
 ) -> Drafts.Part {
   let own = w.world.questions(f.takes, f.asker, script)
   if length(own) == 0 { return Drafts.Part() }
-  let tag = d.number(Drafts.byte)
+  let tag = d.number(.n8)
   let members: &[Drafts.Member] = w.supply.zeros(length(own))
   var begins = true
   for k in 0..min(length(own), length(members)) {

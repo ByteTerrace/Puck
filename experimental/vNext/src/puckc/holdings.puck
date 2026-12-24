@@ -123,10 +123,9 @@ positional fn write_way(m: &Shell.Shell, w: &Layouts.Walk, to: &Lists.List(u8)) 
       m.room.push_all(&to, "]")
       is_many = true
     } else if whole.kind == .named {
-      let one = variant(&w, whole, number_in(&w, level.at, 1))
-      if one.form != optional_form {
+      if whole.form != .optional {
         m.room.push_all(&to, ".")
-        m.room.push_all(&to, one.name)
+        m.room.push_all(&to, variant(&w, whole, number_in(&w, level.at, 1)))
       }
     }
   }
@@ -136,35 +135,22 @@ positional fn write_way(m: &Shell.Shell, w: &Layouts.Walk, to: &Lists.List(u8)) 
 // Whether the walk has gone into what it gave out last.
 positional fn is_entered(w: &Layouts.Walk) -> bool {
   let one = w.types[w.type] else { return false }
-  return one.held != 0 or one.kind == .pool
+  return one.held or one.kind == .pool
 }
 
-const optional_form: u32 = 3
-const flag_form: u32 = 1
-
-struct Variant { name: [u8] form: u32 }
-
-// The value [number] of the enum [of].
-positional fn variant(w: &Layouts.Walk, of: Layouts.Type, number: u64) -> Variant {
+// What the value [number] of the enum [of] is called, or nothing for one without a name.
+positional fn variant(w: &Layouts.Walk, of: Layouts.Type, number: u64) -> [u8] {
+  if of.form == .flags { return "" }
   let r = stack(Readers.Reader)
-  r.open(w.text[of.from..] else "")
-  let _ = r.word()
-  let form = r.word()
-  for list in 0..2 {
+  of.open_variants(text = w.text, r = &r)
+  let one = stack(Layouts.Variant)
+  for _ in 0..2 {
     for _ in 0..r.entries() {
-      let name = r.string()
-      if r.long() == number and form != flag_form { return Variant(name = name, form = form) }
-      for _ in 0..r.half() { r.skip_string() }
-      if form < 2 or list != 0 { continue }
-      let type = r.word()
-      if type != nothing {
-        r.skip(size(u32))
-        r.skip(r.word())
-      }
-      for _ in 0..r.half() { r.skip_string() }
+      Layouts.next_variant(r = &r, form = of.form, to = &one)
+      if one.number == number { return one.key }
     }
   }
-  return Variant(name = "", form = form)
+  return ""
 }
 
 // The [bytes] bytes at [at], lowest first, of which at most 8 count.
@@ -179,16 +165,16 @@ positional fn write_value(m: &Shell.Shell, w: &Layouts.Walk, to: &Lists.List(u8)
   let of = types[w.type] else { return false }
   match of.kind {
     named {
-      let bytes = if of.held != 0 then 1 else of.bytes
+      let bytes = if of.held then 1 else of.bytes
       let number = number_in(&w, w.at, bytes)
-      let one = variant(&w, of, number)
-      if one.form == optional_form {
+      let name = variant(&w, of, number)
+      if of.form == .optional {
         if number != 0 { return false }
         m.room.push_all(&to, "none")
-      } else if one.name == "" {
+      } else if name == "" {
         m.room.push_number(&to, number)
       } else {
-        m.room.push_all(&to, one.name)
+        m.room.push_all(&to, name)
       }
     }
     pool {
