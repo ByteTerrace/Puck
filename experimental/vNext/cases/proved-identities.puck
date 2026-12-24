@@ -50,3 +50,15 @@ fn is_root(x: u64) -> bool {
   return r * r <= x and (r + 1) * (r + 1) > x
 }
 identity(x: u64) { is_root(x = x) => true }
+
+// The sign of a number is its highest bit, and what is left of a division by a power of two is its lowest ones.
+fn sign(p: i64) -> i64 { return if p < 0 then 1 else 0 }
+identity(p: i64) { sign(p = p) => (p >> 63) & 1 }
+fn low(x: u64, k: u64 in 1..256) -> u64 { return x % k }
+identity(x: u64, k: u64 in 1..256) { low(x = x, k = k) => x & (k - 1) when k & (k - 1) == 0 }
+fn have_one_sign(p: i64, q: i64) -> bool { return sign(p = p) == sign(p = q) }
+fn low_by_power(x: u64, n: u32 in 0..8) -> u64 { return low(x = x, k = 1 << n) }
+property(p: i64, q: i64, x: u64, n: u32 in 0..8) {
+  have_one_sign(p = p, q = q) == (p ^ q >= 0)
+  low_by_power(x = x, n = n) == x - ((x >> n) << n)
+}
