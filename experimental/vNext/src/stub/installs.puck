@@ -587,7 +587,7 @@ positional fn read_all(names: &Names, to: &List) -> Found {
   let ids = view_from_pointer(&[[u8; 32]], names.at, count)
   let order = view_from_pointer(&[u32], to.pages + count * size(World), count)
   for i in 0..count { order[i] = i }
-  let _ = Sorts.sort_with_scratch(
+  Sorts.sort_with_scratch(
     items = order,
     scratch = view_from_pointer(&[u32], address(order) + count * 4, count * 2),
     less = (a, b) { Views.is_less(a = ids[min(a, count - 1)], b = ids[min(b, count - 1)]) },

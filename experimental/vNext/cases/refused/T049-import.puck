@@ -1,0 +1,14 @@
+module Blocks
+export const first: u32 = 1
+fn bytes(a: [T]) -> u64 where T in zeroed {
+  return length(a) * size(T) // says T049 "size of `T`"
+}
+
+module Uses
+import Blocks
+struct Block { at: u32 = Blocks.first }
+fn block() -> Block { return Block() }
+
+// The failed import does not stop the check of an independent module.
+module Apart
+fn bad() -> u32 { return misspelt } // says N001

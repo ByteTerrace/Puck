@@ -180,7 +180,7 @@ export fn check(
   before: [u8],
 ) -> bool {
   let c = &of.checking
-  if not c.draft.code.arena.open(by = &by, most = most_drafted) { return false }
+  if not c.draft.take_memory(&by, most_drafted) { return false }
   if not c.scratch.open(by = &by, most = most_drafted) {
     c.draft.code.arena.close()
     return false

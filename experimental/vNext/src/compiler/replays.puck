@@ -225,7 +225,7 @@ positional fn list_areas(h: &History, s: &Sessions.Session, at: u32) -> bool {
 
 const asked: [u8] = "'asked"
 
-// The function that other worlds ask for as the number [ordinal] of a module. The exports of it stand as [Builds] puts
+// The function that other worlds ask for as the number [ordinal] of a module. The exports of it stand as `Builds` puts
 // them: first the functions of its interface, and then what only a plan names.
 positional fn root_name(h: &History, unit: &Slices.Unit, starts: u32, ordinal: u32) -> [u8] {
   var left = ordinal
@@ -364,7 +364,7 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
     let is_asked = length(name) > length(asked) and name[length(name) - length(asked)..] == asked
     if name == "tick" or name == "begin" or is_asked { h.room.push(&roots, name) }
   }
-  let _ = s.link_into(part, &own, roots.used(), &c.merge, &c.code, &c.written)
+  let _ = s.link_into(part, &own, roots.used(), true, &c.merge, &c.code, &c.written)
   if c.merge.room.short or c.code.room.short or c.code.rows.short { return nowhere }
   let r = &c.run
   r.module = c.merge.to

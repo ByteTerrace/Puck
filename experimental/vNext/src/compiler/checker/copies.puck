@@ -71,7 +71,7 @@ export positional fn each(c: &Checking.Checking, to: Checking.Found, node: u32) 
   let values = Records.values(&c, found, false)
   if not c.goes_on() { return }
   let is_zero = all(for value in Checking.args_of(&c, values.at, c.args.count) {
-    c.draft.known(value).range == Bounds.exactly(0) and not c.draft.code.type(value).kind.is_float()
+    c.draft.known(value)[0].range == Bounds.exactly(0) and not c.draft.code.type(value).kind.is_float()
   })
   // Between the members of a struct may be bytes that no value has.
   if is_zero or not Records.is_bitwise(&c, is.of) { Bulk.clear(&c, into.value, 0, bytes) }

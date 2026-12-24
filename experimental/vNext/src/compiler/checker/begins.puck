@@ -97,7 +97,7 @@ example {
   let last = wrap(code.steps.count - 1)
   code.step(last).op == .store and code.step(last).number == 8
   let stored = code.reads(last)[0] else { return false }
-  c.draft.known(stored).range.low == 37
+  c.draft.known(stored)[0].range.low == 37
 }
 
 positional fn one_given(

@@ -176,7 +176,7 @@ export positional fn write(m: &Pir.Module, roots: [u32], room: &Supplies.Supply,
 
 /// Puts behind [to] which functions of [m] hash. The steps that do so name them by their texts and no symbol.
 export positional fn put_hashes(r: &Reader, room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module) {
-  for name in stack([Merged.hash_start, Merged.hash_fold, "start", "fold_word"]) {
+  for name in stack([Merged.hash_fold, "fold_word"]) {
     put(&room, &to, stack([named(&r, &room, m.find(name) else 0)]))
   }
 }
@@ -240,6 +240,7 @@ export positional fn put_function(
       u8(f.stage),
       u8(f.inbound),
       bit(f.counted),
+      bit(f.holds),
       named(&r, &room, f.push),
       f.local.x,
       f.local.y,

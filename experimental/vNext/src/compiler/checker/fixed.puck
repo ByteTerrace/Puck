@@ -453,7 +453,7 @@ positional fn divides(c: &Checking.Checking, a: Checking.Found) -> bool {
     let value = c.widens.pop() else { break }
     let at = code.maker(value)
     let step = code.step(at)
-    let fresh = c.draft.known(value).fresh
+    let fresh = c.draft.known(value)[0].fresh
     if step.op == .divide { return true }
     if step.op == .prove { c.kept.push(&c.widens, code.read_at(at, 0)) }
     if step.op == .clamp or (step.op != .branch and not Edited.is_expression(step.op)) { continue }
@@ -498,7 +498,7 @@ positional fn take_choice(
     c.stop(.formulas, 0)
     return true
   }
-  let fresh = c.draft.known(value).fresh
+  let fresh = c.draft.known(value)[0].fresh
   for nth in 0..u32(2) {
     let region = if nth == 0 then step.region else step.other
     let own = if step.op == .select then code.read_at(at, nth + 1) else code.read_at(code.ends(region).last, 0)
@@ -542,7 +542,7 @@ positional fn take_out(c: &Checking.Checking, value: u32, plan: u32) {
     take_one(&c, value)
     return
   }
-  let fresh = c.draft.known(value).fresh
+  let fresh = c.draft.known(value)[0].fresh
   let lanes = c.plans.node(plan)
   for nth in 0..code.step(at).operands.count {
     if fresh & (1u32 << min(nth, 31)) == 0 { continue }
@@ -564,7 +564,7 @@ positional fn take_out(c: &Checking.Checking, value: u32, plan: u32) {
 positional fn take_one(c: &Checking.Checking, value: u32) {
   let code = &c.draft.code
   let at = code.maker(value)
-  let known = c.draft.known(value)
+  let known = c.draft.known(value)[0]
   let ends = known.ends
   let count = if code.step(at).op == .nothing then 0 else min(code.step(at).operands.count, 2)
   for nth in 0..count {
@@ -803,13 +803,19 @@ positional fn quotient(
     }
     range = Bounds.between(range.low, range.high).saturate(full)
   }
-  if not a.is_formula and not is_whole {
+  // A formula that counts in whole steps and stays within its type is the same number once it is stored: nothing is
+  // rounded and nothing stops at an end. So one step can divide it, as in `(r - x) / r`.
+  let is_stored = a.digits == 0
+      and c.plans.to(f, Planning.scale(kind)).under == 1
+      and c.plans.rounded(f, Planning.scale(kind), .nearest).within(full)
+  if (not a.is_formula or is_stored) and not is_whole {
     let left = Operators.held(&c, a)
     let right = Operators.held(&c, b)
-    // What divides has to be known in any case, and what is divided needs no proof.
+    // What divides has to be known in any case. What is known of the other can make the machine code shorter.
+    let one = Operators.proved(&c, left, false, nowhere)
     let two = Operators.proved(&c, right, true, nowhere)
     let what = Operators.Made(op = .divide, range = range, ease = .asked)
-    return Operators.put(&c, what, [left.value, two], left, right)
+    return Operators.put(&c, what, [one, two], left, right)
   }
   // A formula that divides is stored first.
   let by = if is_whole then y else reading(&c, b.value, b.after, not b.fresh, Planning.scale(kind), c.range(b), b.ease)

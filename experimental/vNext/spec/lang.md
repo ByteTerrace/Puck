@@ -119,6 +119,7 @@ Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](ar
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
+- The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
 - Untyped integers default to `i32`. Decimals and vectors require a type, except decimals in shaders default to `float32`.
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
@@ -547,6 +548,10 @@ Integer vectors and shaders wrap each operation. See [fixed formulas](arithmetic
 for `wrap` on `unit64`. Only `add` and `sub` take a wrapping mode on
 `unit64` in [PIR](pir.md).
 
+Constants follow the same rules even when a sum, difference or product
+exceeds 256 bits. For example, with `const m: u128 = greatest(u128)`,
+`wrap(m * m)` gives 1 and `sat(m * m)` gives `m`.
+
 `sat`, `~`, `<<` and a nested `wrap` use operand width, even through an
 untyped binding. Implicit widening requires proof that the result fits
 or agrees with the wider computation (`T050`). Widen an operand in
@@ -583,8 +588,14 @@ See [arithmetic](arithmetic.md) for numeric results, including
 
 `hash(x)` returns a deterministic `u64` for [open types](#a-type-left-open)
 without views. It ignores struct padding. `hash(x, seed)` overrides the
-zero seed. The compiler needs [Hashes](../src/std/hashing/hashes.puck) among its inputs (`N004`) even though `hash` needs no import.
-Shaders cannot hash (`E003`). Use `Sha256` for cryptographic digests.
+zero seed with any `u64`. For bytes use [MulCrc.hash](../src/std/hashing/mul_crc.puck).
+The compiler needs that module among its inputs (`N004`) even though `hash` needs no import.
+Shaders cannot hash (`E003`).
+
+For a table of 2^k slots take the highest k bits. Only the high 32 bits are mixed.
+Compare the keys themselves. Limit how many keys a stranger can send, even with
+a secret seed. Results can change with std. For a digest to keep or compare,
+take `Xxh128` or, where someone could gain by a collision, `Sha256`.
 
 `clamp(x)` uses the destination's inclusive lane bounds or the type limits.
 For parameter or view-length bounds, prove the range nonempty.
@@ -594,7 +605,8 @@ bounds checks and rounding. Module declarations can shadow them.
 
 `v[k]` reads a lane. Prove the index in range (`R005`) or supply `else`.
 Write by name (`v.x = 3`, `N011`). Equality compares all lanes or members
-and can broadcast scalars (`v != 0`). Ordered vector comparisons need
+and can broadcast scalars (`v != 0`). A view in a struct value compares
+by length and contents, as on its own. Ordered vector comparisons need
 `all(a <= b)` or `any(a <= b)`.
 
 Constant tables accept nested lists, fixed-length byte strings and
@@ -1039,19 +1051,20 @@ An `identity` block states expressions that have the same value. It stands
 where a `property` can, and draws its parameters like one.
 
 ```puck
-identity(x: u32) { gather2(x = spread2(x = x)) => x via spaced(x, 2) }
+identity(x: u32) { gather2(x = spread2(x = x)) == x via spaced(x, 2) }
 
 identity(a: T, b: T) {
   gcd(a = a, b = 0) => a
   gcd(a = a, b = b) == gcd(a = b, b = a)
 }
 
-identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) => 1 when n % 2 == 1 }
+identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) == 1 when n % 2 == 1 }
 ```
 
 Each line is one identity, written like those of the
 [built-in operators](../src/compiler/rules.puck). `left == right` holds both ways.
-`left => right` says as well that the right side can take the place of the left.
+`left => right` says as well that the right side can take the place of the left,
+and has to hold for [every input](#what-the-arrow-changes).
 A condition stands behind `when`, at the end of the line, and both sides can rely
 on it. A limit on one parameter belongs into its type, as in `to: T in 1..`.
 
@@ -1073,11 +1086,35 @@ middle, which is what `f(x)` gives: the trial then compares that too, and tells
 which of the two is wrong. The other way calls neither function, also not through
 a helper (`X011`).
 
-#### What `=>` changes
+#### What the arrow changes
 
 The compiler [uses](../src/compiler/swaps.puck) a line with `=>` where a call in
-any module is its left side, in a program and in a world: `reverse(x = reverse(x = y))`
-becomes `y`. It does so before it puts functions into each other, and only where:
+any module is its left side, in a program and in a world: `gcd(a = y, b = 0)`
+becomes `y`.
+
+A line that is wrong for one input in 2^64 would change a program there, and drawn
+values do not show it. So a line with `=>` has to [hold for every input](../src/compiler/settled.puck),
+in each version of the function that the program has:
+
+- The compiler [proves](../src/compiler/proofs.puck) it: both sides, with all that
+  they call, become the same code when it simplifies them.
+- Or the parameters have at most 65536 values together, such as one `u16` or two
+  `u8`, and the interpreter tries them all within 2^25 steps.
+
+Any other line with `=>` is refused (`X011`), or with the input for which it is
+wrong if one is found (`X004`). Write it with `==`: it is tried and changes no code.
+This is decided whenever a module is checked, so also by `run`, `build`, `compose`,
+`serve` and `link`. It goes by the source alone, never by time, so every
+machine makes the same code.
+
+What a line gives is what the code as written gives. `why`, the checker in constants and
+the trial of blocks run that code, and the machine code has the right sides in it.
+
+A module that implements an interface can use its lines in its own code. The interface
+says nothing of them. A line that calls through an interface is refused with
+`=>`, since another program can have another module there.
+
+The compiler uses a line before it puts functions into each other, and only where:
 
 - Nothing but the time can differ. Every function that the line calls works with
   values alone, does not call itself, has a limit for each loop, and has no step
@@ -1091,7 +1128,7 @@ becomes `y`. It does so before it puts functions into each other, and only where
 - The right side calls no function that leads back to the one that is changed.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits
-for it: it holds with `==` as well. Shaders are not changed.
+for it. Shaders are not changed.
 
 What only comes close is no identity. Two rotations that cancel each other leave
 the last bits of a rounding, and a `property` says how far off they may be. Text

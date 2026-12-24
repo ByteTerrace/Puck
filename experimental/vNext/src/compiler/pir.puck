@@ -25,11 +25,11 @@
 module Pir
 import Arenas
 import Growable
-import Hashes
 import Indexes
 import Kinds
 import Lists
 import Memory
+import MulCrc
 import Spans
 
 /// In place of the number of a value, a step or a region: there is none.
@@ -315,6 +315,9 @@ export struct Function {
   local: u32x3 = u32x3(0)  /// The size of a group of a compute stage.
   depth: u32 = 0  /// The most of its calls that are open at once, or 0 for one that states none.
   calls: u64 = 0  /// The most calls in all from one from outside, or 0.
+  /// Whether it is the code of an `identity` of which every line with `=>` holds for all inputs ([Settled]). Only then
+  /// [Swaps] takes a right side from it, so whoever makes code and says nothing gets none that nobody showed.
+  holds: bool = false
   params: Spans.Span = Spans.Span()  /// In [Module.params].
   gives: Spans.Span = Spans.Span()  /// Its results, in [Module.outcomes].
   takes: Spans.Span = Spans.Span()  /// What it leaves open, in [Module.openings].
@@ -475,7 +478,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
   }
   // A number without a row would be found for this name again, and given to the next one too.
   of.text.truncate(span.at)
-  let _ = of.symbol_index.remove(hash = (seed) { Hashes.of_text(text = name, seed = seed) }, same = (n) { n == next })
+  let _ = of.symbol_index.remove(hash = (seed) { MulCrc.hash(data = name, seed = seed) }, same = (n) { n == next })
   return none
 }
 

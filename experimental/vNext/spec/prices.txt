@@ -215,9 +215,6 @@ Growable.put for u32 to u32                        6551.4 at 100 each  6551.4 at
 Growable.reserve for u32                           10.2                10.2
 Growable.reserve_numbers                           6172.5 at 100 each  6172.5 at 100 each
 Growable.reserve_ring for u32                      171.7 at 100 each   171.7 at 100 each
-Hashes.fold_word                                   1.9                 1.9
-Hashes.of_text                                     7.7 + 1.7 each      7.7 + 1.7 each
-Hashes.start                                       0.4                 0.4
 Headings.compose for unit64                        4.7                 6.2
 Headings.from_angle for unit64                     15.4                15.4
 Headings.from_to for fixed64                       47.1                76.9
@@ -375,6 +372,8 @@ Morton.level2                                      1.1                 1.1
 Morton.level3                                      2.3                 2.3
 Morton.next_in_box2                                11.1                11.1
 Morton.next_in_box3                                14.9                14.9
+MulCrc.fold_word                                   2.9                 2.9
+MulCrc.hash                                        20.6 + 1.7 each     20.6 + 1.7 each
 Names.number                                       15706.9 at 100 each  15706.9 at 100 each
 Names.text                                         3.5                 3.5
 Near.closer                                        6898.2              6898.2

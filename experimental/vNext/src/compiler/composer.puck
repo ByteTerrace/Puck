@@ -29,7 +29,6 @@ import PresentSlots
 import Supplies
 import Said
 import Sha256
-import Sorts
 import Views
 import Worlds
 
@@ -208,11 +207,6 @@ positional fn refuse(w: &Work, code: Said.Code, at: Grammar.Span, say: [u8], wit
   return true
 }
 
-fn sort(w: &Work, items: &[T], less: fn(a: T, b: T) -> bool) where T in any {
-  let scratch: &[u32] = w.supply.zeros(length(items) * 2)
-  if not Sorts.sort_with_scratch(items = items, scratch = scratch, less = less) { w.supply.mark_short() }
-}
-
 positional fn pen(w: &Work) -> Pens.Pen {
   let p = stack(Pens.Pen)
   p.write(&w.supply.from)
@@ -254,17 +248,17 @@ positional fn sheet_at(w: &Work, i: u32) -> Sheet {
 // Puts all that is declared into the order in which a plan has it: by names, but instances as they stand.
 positional fn declare(w: &Work) {
   let from = &w.world.world
-  w.sort(items = from.seats.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
-  w.sort(items = from.ports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
-  w.sort(items = from.exports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  w.supply.sort(items = from.seats.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  w.supply.sort(items = from.ports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  w.supply.sort(items = from.exports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.plan = from.plan
   let all = w.plan.targets
   let targets = w.supply.copy(all)
-  w.sort(items = targets, less = (a, b) { Views.is_less(a = a.profile, b = b.profile) })
+  w.supply.sort(items = targets, less = (a, b) { Views.is_less(a = a.profile, b = b.profile) })
   w.plan.targets = targets
   let own = w.plan.pools
   let pools = w.supply.copy(own)
-  w.sort(items = pools, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  w.supply.sort(items = pools, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.plan.pools = pools
 }
 
@@ -1173,7 +1167,7 @@ positional fn take_over(w: &Work) {
     let _ = mark.raw_bytes(migrated)
     w.supply.push(&all, Blueprints.Migration(from = w.digest(w.written(&mark)), program = no_step))
   }
-  w.sort(items = all.used(), less = (a, b) { Views.is_less(a = a.from, b = b.from) })
+  w.supply.sort(items = all.used(), less = (a, b) { Views.is_less(a = a.from, b = b.from) })
   w.plan.migrations = all.used()
 }
 

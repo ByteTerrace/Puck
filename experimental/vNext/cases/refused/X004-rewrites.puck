@@ -1,0 +1,10 @@
+// Whoever takes code of a module with a wrong `=>` is told the input for which it is wrong, and gets no program.
+module Rewrites
+fn twice(a: u32, b: u32) -> u32 { return wrap(a + b * 2) }
+fn back(a: u32, b: u32) -> u32 { return wrap(a - b * 2) }
+identity(a: u32, b: u32) {
+  // says X004 "The two sides of this `identity` differ", "`a = 0, b = 0`", "0 is not 1"
+  back(a = twice(a = a, b = b), b = b) => wrap(a + 1)
+}
+fn kept(sum: u32, turn: u32) -> u32 { return back(a = twice(a = sum, b = turn), b = turn) }
+example { kept(sum = 7, turn = 3) == 7 }

@@ -6,10 +6,10 @@ import CallRecords
 import Checkout
 import Codes
 import Edited
-import Hashes
 import KeptModules
 import Lists
 import Measured
+import MulCrc
 import Often
 import Pages
 import Pir
@@ -22,6 +22,7 @@ import Sorts
 import Supplies
 import Symbols
 import Workloads
+import Views
 import Workspace
 
 const nowhere: u32 = Pir.nowhere
@@ -105,7 +106,7 @@ positional fn is_wanted(t: &Symbols.Table, s: &Sessions.Session, program: u32, a
 
 // The function with the name and the file of [like], which is new if nobody told of it before.
 positional fn fact(g: &Facts, like: &Measured.Fact) -> u32 {
-  var place = wrap(u32(Hashes.of_text(text = like.name, seed = 0))) % places
+  var place = u32(MulCrc.hash(data = like.name, seed = 0) >> 32) % places
   while true bound places {
     let at = g.index[place] else { break }
     if at == 0 { break }
@@ -356,22 +357,23 @@ positional fn compare(g: &Facts) {
   let all = &g.all.used()
   for by_form in 0..2 {
     for k in 0..length(order) { order[k] = wrap(u32(k)) }
-    let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (x, y) {
-      hash_of(&all, x, by_form == 1) < hash_of(&all, y, by_form == 1)
+    if 2 * length(order) > length(scratch) { g.room.mark_short() return }
+    Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (x, y) {
+      Views.is_less(a = record_of(&all, x, by_form == 1), b = record_of(&all, y, by_form == 1))
     })
     var from: u64 = 0
     while from < length(order) bound nowhere {
-      let own = hash_of(&all, order[from], by_form == 1)
+      let own = record_of(&all, order[from], by_form == 1)
       var end = from + 1
-      while end < length(order) and hash_of(&all, order[end], by_form == 1) == own bound nowhere { end += 1 }
-      if own != 0 and end - from > 1 { join_twins(&g, order[from..end], by_form == 1) }
+      while end < length(order) and record_of(&all, order[end], by_form == 1) == own bound nowhere { end += 1 }
+      if own != "" and end - from > 1 { join_twins(&g, order[from..end], by_form == 1) }
       from = end
     }
   }
 }
 
-positional fn hash_of(all: &[Measured.Fact], at: u32, by_form: bool) -> u64 {
-  let one = &all[at] else { return 0 }
+positional fn record_of(all: &[Measured.Fact], at: u32, by_form: bool) -> [u8] {
+  let one = &all[at] else { return "" }
   return if by_form then one.form else one.code
 }
 

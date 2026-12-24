@@ -11,6 +11,7 @@ import Bounds
 import Checking
 import Elses
 import Enums
+import Opens
 import Operators
 import Pir
 import Places
@@ -271,10 +272,30 @@ export positional fn shared(
   return own
 }
 
+/// The distance from zero to element [count]. The step gets its stride when the caller supplies [of]. An existing view
+/// fits in 32 bits. A request for memory still has to check that.
+export positional fn open_bytes(
+  c: &Checking.Checking,
+  count: Checking.Found,
+  of: u32,
+  range: Bounds.Range,
+) -> Checking.Found {
+  let base = Operators.held(&c, c.number(.ptr, 0, c.draft.here()))
+  let many = Operators.held(&c, count)
+  let step = Pir.Step(op = .index, shape = Opens.shape(&c, of), number = 1)
+  let end = c.draft.put(step, [base.value, many.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let at = c.value(end, c.plain(.ptr), c.draft.here())
+  var bytes = Operators.convert(&c, .convert, at, .u64, range)
+  bytes.fresh = false
+  return bytes
+}
+
 /// How many bytes the [length] elements of a view of [of] have.
 export positional fn size(c: &Checking.Checking, length: Checking.Found, of: u32) -> Checking.Found {
+  if not c.goes_on() { return length }
+  if Opens.is_open(&c, of) { return open_bytes(&c, length, of, Bounds.full(.u32)) }
   let stride = Records.stride(&c, of)
-  if not c.goes_on() or stride == 1 { return length }
+  if stride == 1 { return length }
   if length.gives == .number { return c.number(.u64, sat(length.range.low * stride), length.after) }
   let from = c.range(length)
   let range = Bounds.Range(low = sat(from.low * stride), high = sat(from.high * stride), nonzero = from.nonzero)

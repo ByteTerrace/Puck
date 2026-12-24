@@ -1,0 +1,27 @@
+module WideDivisors
+
+fn divide(a: i128, b: i128) -> i128? {
+  if b == 0 { return none }
+  return a / b else none
+}
+
+fn rest(a: i128, b: i128) -> i128? {
+  if b == 0 { return none }
+  return a % b
+}
+
+fn long(a: i256, b: i256) -> i256? {
+  if b == 0 { return none }
+  return a % b
+}
+
+example {
+  divide(a = least(i128), b = -1) == none
+  divide(a = least(i128), b = 1) == least(i128)
+  divide(a = least(i128), b = -2) == 1i128 << 126
+  rest(a = least(i128), b = -1) == 0
+  rest(a = least(i128), b = -3) == -2
+  long(a = least(i256), b = -1) == 0
+  long(a = least(i256), b = -3) == -2
+  long(a = greatest(i256), b = least(i256)) == greatest(i256)
+}

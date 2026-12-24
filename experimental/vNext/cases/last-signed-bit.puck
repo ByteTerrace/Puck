@@ -1,0 +1,11 @@
+// The highest bit of a u256 is clear even at the last number of i256.
+module LastSignedBit
+
+fn zeros(x: u256) -> u256 { return lzcnt(x) }
+
+example {
+  lzcnt(u256(greatest(i256))) == 1
+  zeros(x = u256(greatest(i256))) == 1
+  zeros(x = 1u256 << 255) == 0
+  zeros(x = greatest(u256)) == 0
+}

@@ -19,6 +19,13 @@ import Said
 import Sha256
 import Supplies
 
+/// What became of the lines with `=>` of a module ([Settled]).
+export enum Lines: u8 {
+  missing = 0  /// It has none that was asked for.
+  hold = 1     /// All of them hold, which follows from the code that they call as well.
+  fail = 2     /// One does not, which is told while the module is checked and stands in none of [Made.mistakes].
+}
+
 /// What stays of a module or an interface that was checked. It lies at the start of its own arena, and nothing in it
 /// lies elsewhere.
 export struct Made {
@@ -33,13 +40,14 @@ export struct Made {
   /// The modules whose interfaces the checker looked into, or that it had none of, a name on each line.
   sees: [u8]
   lent: [u8]  /// The functions of others that its constants took, a name on each line.
+  lines: Lines
   // What the checker has to say of it, as [Said.Book] has it. A session that takes the module says the same.
   mistakes: [Said.Mistake]
   edits: [Said.Edit]
   words: [u8]
   /// How many bytes of the arena hold all that is above. What is below lies behind them, or elsewhere.
   bytes: u64
-  /// The digest of what it follows from, if it came from another process or went to one.
+  /// The digest of all that it follows from, or zeros where nobody asked or nobody can say.
   key: [u8; Sha256.digest_bytes]
   /// The one reading of [interface], in a session that makes code. Others need one only now and then, and all of them
   /// together take several times the room of the bytes.

@@ -35,6 +35,7 @@ raw module Arenas
 import Bytes
 import Memory
 import Pages
+import Trials
 
 const aligned: u64 = Memory.aligned
 
@@ -69,7 +70,13 @@ export struct Arena {
 export fn guard(by: &Pages.System) -> bool {
   let at = by.reserve(Pages.step)
   if at == null { return false }
-  if not by.commit(at = at, bytes = Pages.step) {
+  let ready = by.commit(at = at, bytes = Pages.step)
+  return keep_ranges(by = &by, at = at, ready = ready)
+}
+
+// A reservation belongs to the guard only once all the slots can be written.
+fn keep_ranges(by: &Pages.System, at: ptr, ready: bool) -> bool {
+  if not ready {
     by.release(at = at, bytes = Pages.step)
     return false
   }
@@ -82,9 +89,9 @@ export fn guard(by: &Pages.System) -> bool {
 // out, and start later arenas in the untouched tails. Windows needs a single reservation for each commit.
 struct Range { base: ptr left: u64 busy: bool }
 
-fn guarded(by: &Pages.System, bytes: u64) -> ptr {
+fn guarded(table: ptr, bytes: u64, reserve: fn(bytes: u64) -> ptr) -> ptr {
   if bytes == 0 { return null }
-  let ranges = view_from_pointer(&[Range], by.guard, Pages.step / size(Range))
+  let ranges = view_from_pointer(&[Range], table, Pages.step / size(Range))
   for k in 0..length(ranges) {
     let r = &ranges[k]
     if r.busy { continue }
@@ -92,7 +99,7 @@ fn guarded(by: &Pages.System, bytes: u64) -> ptr {
       if r.left != 0 { continue }
       // Leave room for another arena of the same size after this one closes.
       let more = Pages.whole(bytes = sat(bytes + bytes / 8)) else bytes
-      let at = by.reserve(more)
+      let at = reserve(bytes = more)
       if at == null { break }
       r.base = at
       r.left = more
@@ -101,7 +108,7 @@ fn guarded(by: &Pages.System, bytes: u64) -> ptr {
     return r.base
   }
   // Without a slot we still guard the whole range, but lose the tail.
-  return by.reserve(bytes)
+  return reserve(bytes = bytes)
 }
 
 fn retire(by: &Pages.System, base: ptr, ready: u64, peak: u64) {
@@ -124,7 +131,8 @@ fn retire(by: &Pages.System, base: ptr, ready: u64, peak: u64) {
 export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
   // [Pages.reserve] refuses zero bytes, so it refuses a size above [Pages.most] too.
   let bytes = Pages.whole(bytes = most) else 0
-  let base = if by.guard == null then by.reserve(bytes) else guarded(by = &by, bytes = bytes)
+  let base = if by.guard == null then by.reserve(bytes)
+      else guarded(table = by.guard, bytes = bytes, reserve = (n) { by.reserve(n) })
   if base == null {
     of.start(base = null, bytes = 0)
     return false
@@ -144,6 +152,11 @@ export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
 export fn root(by: &Pages.System, most: u64, bytes: u64) -> ptr {
   let first = stack(Arena)
   if bytes < size(Arena) or not first.open(by = &by, most = most) { return null }
+  return first.header(bytes)
+}
+
+// Move the arena into its own first allocation. The source must point to its new home.
+fn header(first: &Arena, bytes: u64) -> ptr {
   let at = first.take(bytes)
   if at == null {
     first.close()
@@ -261,23 +274,27 @@ export fn mark(of: &Arena) -> u64 in 0..=Pages.most {
 /// the arena and would erase the header of a [root] arena. Offsets at or above the mark have no effect. The arena
 /// decommits whole system pages beyond the [kept] bytes above the new mark and clears all other discarded bytes. An
 /// arena opened with [over] clears the entire discarded region.
-export fn reset(of: &Arena, to: u64) {
+export fn reset(of: &Arena, to: u64) { of.reset_keeping(to = to, spare = kept) }
+
+/// Does [reset], but keeps up to [spare] bytes above the new mark instead of [kept]. More of them suit an arena that is
+/// filled and emptied in turns: clearing a page takes less time than giving it back and taking a new one.
+export fn reset_keeping(of: &Arena, to: u64, spare: u64) {
   let base = of.base
   let used = of.used
   // In a closed arena the mark is zero.
   if to >= used { return }
   if of.by != null {
-    // A partial page must stay committed even if that leaves more than [kept] bytes above the mark.
+    // A partial page must stay committed even if that leaves more than [spare] bytes above the mark.
     let ready = of.ready
     let system = &Pages.System(of.by)
-    let spare = if system.strict then 0 else kept
-    let stay = min((to + spare + (Pages.page - 1)) / Pages.page * Pages.page, ready)
+    let above = if system.strict then 0 else min(spare, Pages.most)
+    let stay = min((to + above + (Pages.page - 1)) / Pages.page * Pages.page, ready)
     if stay < ready {
       Pages.decommit(by = &system, at = base + stay, bytes = ready - stay)
       of.ready = stay
     }
   }
-  // The old mark can lie above the bytes that are still committed. [to] is below both, so `sat` cannot change this count.
+  // The old mark can lie above the bytes that are still committed. [to] is below both, so `sat` cannot change the count.
   Bytes.fill(to = base + to, value = 0, count = sat(min(used, of.ready) - to))
   of.used = to
 }
@@ -301,7 +318,7 @@ property(seed: u64, steps: u32 in 0..=200, from: u32 in 0..16) {
   var used: u32 in 0..=4096 = 0
   var peak: u32 = 0
   for i in 0..steps {
-    let draw = hash(wrap(seed + i))
+    let draw = Trials.splitmix64(seed = seed, index = i)
     let kind = draw % 8
     let size: u32 = (draw >> 8) % (if kind == 0 then 1 else if kind == 1 then 1500 else 100)
     let next = (used + 15) / 16 * 16
@@ -476,3 +493,114 @@ example {
 
 /// Returns the committed byte count for [of] or the usable buffer size for an arena opened with [over].
 export fn held(of: &Arena) -> u64 in 0..=Pages.most { return of.ready }
+
+// A failed reservation leaves no guard and no arena, even for a header that fits.
+example {
+  let s = stack(Pages.System)
+  not guard(by = &s)
+  s.guard == null and not s.strict
+  let a = stack(Arena)
+  not a.open(by = &s, most = 1)
+  not a.is_open() and a.by == null and a.most == 0
+  root(by = &s, most = 65536, bytes = size(Arena)) == null
+  let slots = stack([u8; 65536])
+  not keep_ranges(by = &s, at = address(slots), ready = false)
+  s.guard == null and not s.strict
+  keep_ranges(by = &s, at = address(slots), ready = true)
+  s.guard == address(slots) and s.strict
+}
+
+example {
+  let first = stack(Arena)
+  first.over(stack([u8; 512]))
+  let base = first.base
+  let at = first.header(256)
+  if at == null { return false }
+  at == base
+  let a = &Arena(at)
+  a.source.of == at and a.in_use() == 256
+  let more = room([u8; 17], &a.source) else { return false }
+  address(more) == base + 256
+  a.in_use() == 273 and first.in_use() == 256
+  a.close()
+}
+
+// Eight steps need one extra step. Nine need two. On failure ask again for just the requested bytes.
+example {
+  let ranges = stack([Range; Pages.step / size(Range)])
+  let table = address(ranges)
+  let a = ptr(65536)
+  let b = ptr(1048576)
+  guarded(table = table, bytes = 524288, reserve = (n) { if n == 589824 then a else null }) == a
+  ranges[0].busy and ranges[0].base == a and ranges[0].left == 589824
+  guarded(table = table, bytes = 589824, reserve = (n) { if n == 720896 then b else null }) == b
+  ranges[1].busy and ranges[1].base == b and ranges[1].left == 720896
+  guarded(table = table, bytes = 65536, reserve = (n) { if n == 65536 then b else null }) == b
+  not ranges[2].busy and ranges[2].left == 0
+}
+
+// When the table is full, even a free range just beyond its last whole slot is out of reach.
+example {
+  let ranges = stack([Range; 65536 / size(Range) + 1])
+  let last = length(ranges) - 1
+  for k in 0..last { ranges[k].busy = true }
+  ranges[last] = Range(base = ptr(65536), left = 65536, busy = false)
+  let at = guarded(table = address(ranges), bytes = 65536, reserve = (n) { if n == 65536 then ptr(131072) else null })
+  at == ptr(131072) and not ranges[last].busy
+}
+
+// Supply three reserved ranges. The first is too small and the second is busy. No system will commit a page.
+example {
+  let ranges = stack([Range; Pages.step / size(Range)])
+  let s = stack(Pages.System)
+  s.guard = address(ranges)
+  s.strict = true
+  s.secret = 37
+  ranges[0] = Range(base = ptr(65536), left = 65536, busy = false)
+  ranges[1] = Range(base = ptr(131072), left = 131072, busy = true)
+  let block = stack([u8; 196608])
+  let base = address(block)
+  ranges[2] = Range(base = base, left = 196608, busy = false)
+  let a = stack(Arena)
+  not a.open(by = &s, most = 0)
+  not a.open(by = &s, most = 70368744177665)
+  a.open(by = &s, most = 65537)
+  a.base == base and a.most == 131072 and a.held() == 0
+  a.by == address(s) and a.source.secret == 37 and a.source.of == address(a)
+  not ranges[0].busy and ranges[1].busy and ranges[2].busy
+  // Supply the pages from the buffer. Only the peak matters on close, even after a reset.
+  a.ready = 131072
+  a.take(1) == base
+  let mark = a.mark()
+  mark == 4096
+  a.take(61441) == base + 4096
+  a.in_use() == 65537
+  a.reset(mark)
+  a.held() == 4096 and a.peak == 65537
+  a.close()
+  not ranges[2].busy and ranges[2].base == base + 131072 and ranges[2].left == 65536
+  not a.open(by = &s, most = 65537)
+  a.open(by = &s, most = 65536)
+  a.base == ptr(65536)
+  a.close()
+  // Failing the first allocation must give the slot back, with all its bytes.
+  root(by = &s, most = 65536, bytes = size(Arena)) == null
+  not ranges[0].busy and ranges[0].base == ptr(65536) and ranges[0].left == 65536
+}
+
+// Empty ranges need no system. Nothing else can be made accessible without one.
+example {
+  let s = stack(Pages.System)
+  s.reserve(65536) == null
+  not s.commit(at = null, bytes = 4096)
+  for kind in 0..3 {
+    s.kind = kind
+    s.reserve(0) == null
+    s.reserve(4096) == null
+    s.reserve(65537) == null
+    s.reserve(70368744243200) == null
+    s.commit(at = null, bytes = 0)
+    s.decommit(at = null, bytes = 0)
+    s.release(at = null, bytes = 65536)
+  }
+}

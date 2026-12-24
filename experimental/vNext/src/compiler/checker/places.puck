@@ -520,7 +520,7 @@ export positional fn unread(c: &Checking.Checking, at: Checking.Found, own: Chec
 
 // Has [value] be the same number as [was].
 positional fn tie(c: &Checking.Checking, was: u32, value: u32) {
-  c.draft.set_range(value, c.draft.known(was).range)
+  c.draft.set_range(value, c.draft.known(was)[0].range)
   c.draft.set_same(value, was)
 }
 
@@ -618,7 +618,7 @@ export positional fn write(c: &Checking.Checking, at: Checking.Found, found: Che
       if let way = c.ways.get(0) {
         let step = Pir.Step(op = .load, extra = way.past, number = way.offset)
         let type = c.draft.code.type(written)
-        let range = c.draft.known(written).range
+        let range = c.draft.known(written)[0].range
         held_val = c.draft.put(step, [at.value], type, range, c.labels.t)
         tie(&c, written, held_val)
       }

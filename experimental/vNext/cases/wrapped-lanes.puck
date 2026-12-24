@@ -1,0 +1,10 @@
+module WrappedLanes
+
+fn magnitudes(a: i8x3) -> i8x3 { return wrap(abs(a)) }
+
+example { magnitudes(a = (-128, -127, 127)) == (-128, 127, 127) }
+
+property(a: i8x3) {
+  let m = magnitudes(a = a)
+  for k in 0..3 { m[k] == (if a[k] < 0 then wrap(-a[k]) else a[k]) }
+}

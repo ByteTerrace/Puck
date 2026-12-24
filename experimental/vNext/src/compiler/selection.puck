@@ -2401,7 +2401,12 @@ positional fn fits(s: &Work, step: Pir.Step) -> Operations.Fits {
   let a = s.read_at(step, 0)
   let b = s.read_at(step, 1)
   if not kind.is_fixed() { return .nothing }
-  if op == .divide { return if s.limits(b).low >= 0 then .positive else .nothing }
+  if op == .divide {
+    if s.limits(b).low < 0 { return .nothing }
+    // The proof is beside `Choices.fixed`.
+    let most = sat(size_of(s.limits(a)) * (1i256 << Kinds.fraction(of = kind)))
+    return if kind == .fixed64 and most <= signed_most then .short else .positive
+  }
   if op != .add and op != .subtract and op != .multiply { return .nothing }
   let raw = Ranges.result(op, s.range_of(a), s.range_of(b))
   let ends = range_of_type(Pir.single(kind = kind))

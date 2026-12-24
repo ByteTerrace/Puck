@@ -58,6 +58,9 @@ export positional fn declare(c: &Checking.Checking, node: u32, only_used: bool) 
   while at != nowhere and c.goes_on() bound nowhere {
     if c.kind(at) == .Example {
       if only_used and not is_used(&c, at) {
+        // The others keep the names that they have among all tests.
+        let word = c.word(at, 0)
+        if word == "property" or word == "identity" { own.properties = min(own.properties, nowhere - 1) + 1 }
         at = c.after(node, at)
         continue
       }

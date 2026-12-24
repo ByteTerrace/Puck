@@ -44,6 +44,21 @@ struct Sum {
 
 struct Quest { left: u32 in 0..=patience }
 
+// Has [of] be the sum of nothing. What lies past its count nobody reads, so it stays.
+positional fn begin(of: &Sum) {
+  of.count = 0
+  of.plus = 0
+  of.fails = false
+}
+
+// Has [to] be [sum].
+positional fn take(to: &Sum, sum: &Sum) {
+  for k in 0..sum.count { to.parts[k] = sum.parts[k] }
+  to.count = sum.count
+  to.plus = sum.plus
+  to.fails = sum.fails
+}
+
 // Adds [times] times the value [of].
 positional fn add(to: &Sum, of: u32, times: i256) {
   if times < -far or times > far { to.fails = true }
@@ -93,8 +108,8 @@ positional fn nested(d: &Draft.Draft, to: &Sum, value: u32, times: i256, left: u
     return
   }
   if step.op == .multiply {
-    let one = Draft.known(&d, first).range
-    let two = Draft.known(&d, second).range
+    let one = Draft.known(&d, first)[0].range
+    let two = Draft.known(&d, second)[0].range
     if two.is_one() {
       nested(&d, &to, first, sat(times * two.low), left - 1)
       return
@@ -141,7 +156,7 @@ positional fn is_low(
     if let whole = quotient(&d, part.of) {
       if whole.times > 0 and part.times % whole.times == 0 {
         let times = part.times / whole.times
-        rest = sum
+        take(&rest, &sum)
         add(&rest, part.of, sat(0 - part.times))
         gather(&d, &rest, whole.of, times)
         if times < 0 { add_number(&rest, sat(sat(0 - times) * sat(whole.times - 1))) }
@@ -150,7 +165,7 @@ positional fn is_low(
     }
     for nth in 0..2 {
       let next = Learned.beside(&d, part.of, nth, part.times > 0) else { continue }
-      rest = sum
+      take(&rest, &sum)
       add(&rest, part.of, sat(0 - part.times))
       gather(&d, &rest, next.of, part.times)
       // With a negative coefficient we substitute a lower bound. If x >= y + gap, then
@@ -162,9 +177,10 @@ positional fn is_low(
   }
   let ends = sat(l.changed.count * 2)
   let facts = sat(l.facts.count + ends)
+  let known = stack(Sum)
   for k in 0..sat(facts + l.known.count) {
     if quest.left == 0 { return false }
-    let known = stack(Sum)
+    begin(&known)
     let says = if k < ends then end_of(&l, &d, k, &known)
         else if k < facts then fact(&l, &d, k - ends, &sum, &known)
         else claim(&l, &d, k - facts, &known)
@@ -179,7 +195,7 @@ positional fn is_low(
       if often > 0 and (times == 0 or often < times) { times = often }
     }
     if times == 0 { continue }
-    rest = sum
+    take(&rest, &sum)
     for part in known.parts[0..known.count] { add(&rest, part.of, sat(0 - sat(part.times * times))) }
     add_number(&rest, sat(0 - sat(known.plus * times)))
     if rest.count <= sum.count and is_low(&l, &d, &rest, &quest, steps - 1) { return true }
@@ -259,8 +275,8 @@ positional fn quotient(d: &Draft.Draft, value: u32) -> Learned.Part? {
   let op = d.code.step(maker).op
   if op != .divide and op != .shift_right { return none }
   let first = d.code.read_at(maker, 0)
-  let by = Draft.known(&d, d.code.read_at(maker, 1)).range
-  if Draft.known(&d, first).range.low < 0 or not by.is_one() or by.low < 0 { return none }
+  let by = Draft.known(&d, d.code.read_at(maker, 1))[0].range
+  if Draft.known(&d, first)[0].range.low < 0 or not by.is_one() or by.low < 0 { return none }
   if op == .shift_right { return Learned.Part(first, 1i256 << clamp(by.low, 0, 128)) }
   return if by.low > 0 then Learned.Part(first, by.low) else none
 }
@@ -334,17 +350,18 @@ positional fn most(
   let facts = sat(l.facts.count + ends)
   let claims = sat(facts + l.known.count)
   let rest = stack(Sum)
+  let known = stack(Sum)
   for k in 0..sat(claims + sum.count * 2) {
     let is_made = k >= claims
     if k >= ends and (k < facts or is_made) and is_pair { continue }
-    let known = stack(Sum)
+    begin(&known)
     let says = if k < ends then end_of(&l, &d, k, &known)
         else if k < facts then fact(&l, &d, k - ends, &sum, &known)
         else if is_made then made_of(&d, &sum, k - claims, &known)
         else claim(&l, &d, k - facts, &known)
     let fits = any(for part in known.parts[0..known.count] { times_of(&sum, part.of) == part.times })
     if not says or known.fails or not fits { continue }
-    rest = sum
+    take(&rest, &sum)
     for part in known.parts[0..known.count] { add(&rest, part.of, sat(0 - part.times)) }
     add_number(&rest, sat(0 - known.plus))
     if rest.fails { continue }
@@ -374,7 +391,7 @@ export positional fn is_told(l: &Learned.Learned, d: &Draft.Draft, nth: u32) -> 
     if maker == nowhere or d.code.step(maker).op != bounds { continue }
     for side in 0..2 {
       let rest = stack(Sum)
-      rest = sum
+      take(&rest, &sum)
       add(&rest, part.of, sat(0 - part.times))
       gather(&d, &rest, d.code.read_at(maker, side), part.times)
       if is_known(&l, &d, &rest) { return true }
@@ -388,8 +405,9 @@ positional fn is_known(l: &Learned.Learned, d: &Draft.Draft, sum: &Sum) -> bool 
   if sum.fails { return false }
   if sum.count == 0 { return sum.plus <= 0 }
   let ends = sat(l.changed.count * 2)
+  let known = stack(Sum)
   for k in 0..sat(ends + l.known.count) {
-    let known = stack(Sum)
+    begin(&known)
     let says = if k < ends then end_of(&l, &d, k, &known) else claim(&l, &d, k - ends, &known)
     if not says or known.fails or known.count != sum.count or known.plus < sum.plus { continue }
     if all(for part in known.parts[0..known.count] { times_of(&sum, part.of) == part.times }) { return true }
@@ -410,7 +428,7 @@ export positional fn is_low_sum(l: &Learned.Learned, d: &Draft.Draft, nth: u32) 
     if part.times <= 0 or maker == nowhere or d.code.step(maker).op != .greatest { continue }
     for side in 0..2 {
       let rest = stack(Sum)
-      rest = sum
+      take(&rest, &sum)
       add(&rest, part.of, sat(0 - part.times))
       gather(&d, &rest, d.code.read_at(maker, side), part.times)
       if not is_shown(&l, &d, &rest) { return false }

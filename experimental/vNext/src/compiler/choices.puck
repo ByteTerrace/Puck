@@ -512,16 +512,32 @@ positional fn fixed(w: &Writer.Work) {
   }
   let bits = Kinds.fraction(of = o.from)
   if o.op == .divide {
+    // A dividend `a` and a divisor `b` in raw steps, of which 2^n make a 1. All forms divide the sizes, round, and give
+    // the sign back: to the nearest with ties to even is the same on both sides of zero.
+    //
+    // [Operations.Fits.short] says that `b >= 1` and `|a| * 2^n <= 2^63 - 1`, and then nothing can go past an end:
+    // - The shift loses no bit, so `rdx:rax` is the exact dividend with a high word of 0. That is less than `b`, which is
+    //   all that `div` asks for not to trap. The checker refuses a divisor that can be 0, and no pass has a division run
+    //   where its proof does not hold.
+    // - `div` gives `q` and the rest `r < b`, exactly. `divide_round` adds 1 if `2r + (q & 1) > b`: if the rest is more
+    //   than half of `b`, or just half of it and `q` is odd. `2r + 1` fits 64 bits without a sign, since `b < 2^63`.
+    // - For `b = 1` there is no rest and `q <= 2^63 - 1`, the greatest number of the type. From `b = 2` on `q` is at most
+    //   half of that, so 1 more fits too. The two ends of the type lie equally far from zero, so there is nothing to stop.
+    let is_short = o.fits == .short
     w.run(.divide_begin)
-    if o.fits != .positive { w.run(.divide_signs) }
-    w.run(.divide_positive)
+    if o.fits == .positive or is_short {
+      w.run(.divide_size)
+    } else {
+      w.run(.divide_signs)
+      w.run(.divide_positive)
+    }
     w.n = bits
     w.m = 64 - i64(bits)
-    w.run(if narrow then .divide_half else .divide_word)
+    w.run(if narrow then .divide_half else if is_short then .divide_short else .divide_word)
     w.run(.divide_round)
     if narrow { w.run(.divide_held) }
     w.run(.divide_end)
-    if not narrow { end_fixed(&w, unit) }
+    if not narrow and not is_short { end_fixed(&w, unit) }
     return
   }
   let step = 1u64 << (bits - 1)

@@ -204,10 +204,12 @@ export positional fn needs_left(c: &Checking.Checking, node: u32) -> bool {
 // numbers.
 positional fn written(c: &Checking.Checking, first: u32, end: u32, hole: u32) -> Spans.Span {
   let from = c.merged.count
-  for k in 0..c.locals.count {
+  mark_written(&c, first, end, hole)
+  for k in 0..c.written.count {
+    if c.written.get(k) != true { continue }
     // One that a mistake left without a value has none after it either.
     let is_lost = c.telling and c.row((c.locals.get(k) else Checking.Local()).type).is.form == .special
-    if not is_lost and writes(&c, k, first, end, hole) { c.kept.push(&c.merged, k) }
+    if not is_lost { c.kept.push(&c.merged, k) }
   }
   return Spans.since(at = from, end = c.merged.count)
 }
@@ -217,40 +219,48 @@ positional fn left_to(c: &Checking.Checking, node: u32, first: u32, hole: u32) -
   let end = c.tree.node(node).next
   if node != c.test.block { return written(&c, first, end, hole) }
   let from = c.merged.count
-  for k in 0..c.locals.count {
-    if (c.leaves and k == c.left) or is_result(&c, k) or writes(&c, k, first, end, hole) { c.kept.push(&c.merged, k) }
-  }
+  mark_written(&c, first, end, hole)
+  if c.leaves { Locals.mark_one(&c, c.left) }
+  Locals.mark(&c, numbers_of(&c, c.result))
+  keep_marked(&c)
   return Spans.since(at = from, end = c.merged.count)
 }
 
-positional fn writes(c: &Checking.Checking, local: u32, first: u32, end: u32, hole: u32) -> bool {
+// Has [Checking.Checking.written] say of each local whether the nodes from [first] to before [end] assign to it, but for
+// those in [hole].
+positional fn mark_written(c: &Checking.Checking, first: u32, end: u32, hole: u32) {
+  Locals.begin_marks(&c)
+  if c.locals.count == 0 { return }
   let after = if hole == nowhere then nowhere else c.tree.node(hole).next
+  let leaves = c.leaves and c.left < c.locals.count
   // What leaves something in a block that is handed over leaves nothing out here.
   var inner: u32 = 0
   for at in first..max(first, end) {
     if at >= hole and at < after { continue }
     let kind = c.kind(at)
-    if kind == .Assign and Records.lies_with(&c, c.target(at), local) and not is_filled(&c, c.target(at)) {
-      return true
-    }
-    if local == c.ticks and Leads.is_tick(&c, at) { return true }
-    if Counts.counts(&c, at, local) { return true }
+    if kind == .Assign and not is_filled(&c, c.target(at)) { Locals.mark(&c, Records.lies_in(&c, c.target(at))) }
+    if c.ticks != nowhere and Leads.is_tick(&c, at) { Locals.mark_one(&c, c.ticks) }
+    if c.counts.count != 0 { Locals.mark_one(&c, Counts.count_of(&c, at)) }
     if kind == .Handed { inner = max(inner, c.tree.node(at).next) }
     if at < inner { continue }
-    if kind == .Discard and local == c.discarded { return true }
+    if kind == .Discard { Locals.mark_one(&c, c.discarded) }
     let ends = (kind == .Value or kind == .Call) and Handed.is_end(&c, at)
-    if ends and (is_result(&c, local) or (c.leaves and local == c.left)) { return true }
-    if c.leaves and local == c.left {
-      if is_exit(&c, at) or kind == .Break or kind == .Continue { return true }
-      if (kind == .While and past(&c, at) != nowhere) or Peopled.skips(&c, at) { return true }
+    if ends or ((c.result != nowhere or leaves) and is_exit(&c, at)) {
+      Locals.mark(&c, numbers_of(&c, c.result))
+      if leaves { Locals.mark_one(&c, c.left) }
     }
-    if is_result(&c, local) and is_exit(&c, at) { return true }
-    if kind == .Value
-        and any(for one in c.valued.used() { is_in(&c, one.into, local) and Matches.is_end(&c, one.node, at) }) {
-      return true
+    if leaves and not (c.written.get(c.left) else true) {
+      let is_past = kind == .While and past(&c, at) != nowhere
+      if kind == .Break or kind == .Continue or is_past or Peopled.skips(&c, at) { Locals.mark_one(&c, c.left) }
     }
+    if kind != .Value { continue }
+    for one in c.valued.used() { if Matches.is_end(&c, one.node, at) { Locals.mark(&c, numbers_of(&c, one.into)) } }
   }
-  return false
+}
+
+// Puts the locals that are marked behind [Checking.Checking.merged], in the order of their numbers.
+positional fn keep_marked(c: &Checking.Checking) {
+  for k in 0..c.written.count { if c.written.get(k) == true { c.kept.push(&c.merged, k) } }
 }
 
 // Whether an assignment to [node] writes to what the view of that name shows, so that the name stays what it is.
@@ -261,12 +271,12 @@ positional fn is_filled(c: &Checking.Checking, node: u32) -> bool {
   return not own.changes and is.form == .view and is.marks & (.sized | .writes) == (.sized | .writes)
 }
 
-positional fn is_result(c: &Checking.Checking, local: u32) -> bool { return is_in(&c, c.result, local) }
+positional fn is_result(c: &Checking.Checking, local: u32) -> bool { return numbers_of(&c, c.result).has(local) }
 
-// Whether [local] holds a number of the variable [whole].
-positional fn is_in(c: &Checking.Checking, whole: u32, local: u32) -> bool {
-  let parts = (c.locals.get(whole) else Checking.Local()).parts
-  return if parts.count == 0 then local == whole else parts.has(local)
+// The locals that hold the numbers of the variable [whole].
+positional fn numbers_of(c: &Checking.Checking, whole: u32) -> Spans.Span {
+  let own = c.locals.get(whole) else { return Spans.Span() }
+  return if own.parts.count == 0 then Spans.Span(at = whole, count = 1) else own.parts
 }
 
 // ---- Ways
@@ -562,35 +572,64 @@ positional fn relate(c: &Checking.Checking, value: u32, before: u32, yes: Went, 
       if fact.high == end { count = add_other(&others, count, fact.low) }
     }
   }
+  // Only a name that already stood before the choice has a value on both ways. For instance,
+  // the minimum made inside `if low < top` may have a higher lower bound than top has outside.
+  var kept: u32 in 0..=most_others = 0
+  for k in 0..count {
+    if others[k] >= min(yes.first, no.first) { continue }
+    others[kept] = others[k] else { break }
+    kept = min(kept, most_others - 1) + 1
+  }
+  learn_beside(&c, value, others[0..kept], yes.kept, a, others[0..kept], no.kept, b, others[0..kept])
+}
+
+// Learns how [value] lies to each of [others], where [a] lies so to those of [these] where [yes] is known, and [b] to
+// those of [those] where [no] is. The second way is only asked for what the first one tells anything of.
+positional fn learn_beside(
+  c: &Checking.Checking,
+  value: u32,
+  others: [u32],
+  yes: Learned.Kept,
+  a: u32,
+  these: [u32],
+  no: Learned.Kept,
+  b: u32,
+  those: [u32],
+) {
+  let l = &c.learned
+  let d = &c.draft
+  let count = min(length(others), most_others)
   let one = stack([Bounds.Range; most_others])
   let two = stack([Bounds.Range; most_others])
-  c.learned.beside_all(&c.draft, yes.kept, a, others[0..count], &one)
-  c.learned.beside_all(&c.draft, no.kept, b, others[0..count], &two)
+  var asked = Learned.Asked()
+  let all: u32 = (1 << count) - 1
+  l.beside_all(&d, yes, a, these, Learned.Asked(above = all, below = all), &one)
   for k in 0..count {
-    // Only a name that already stood before the choice has a value on both ways. For instance,
-    // the minimum made inside `if low < top` may have a higher lower bound than top has outside.
-    if others[k] >= min(yes.first, no.first) { continue }
-    c.learned.learn(&c.draft, others[k], min(one[k].low, two[k].low), value)
-    c.learned.learn(&c.draft, value, min(one[k].high, two[k].high), others[k])
+    if l.new_fact(&d, others[k], one[k].low, value) != none { asked.above = asked.above | (1 << k) }
+    if l.new_fact(&d, value, one[k].high, others[k]) != none { asked.below = asked.below | (1 << k) }
+  }
+  l.beside_all(&d, no, b, those, asked, &two)
+  for k in 0..count {
+    if (asked.above >> k) & 1 != 0 { l.learn(&d, others[k], min(one[k].low, two[k].low), value) }
+    if (asked.below >> k) & 1 != 0 { l.learn(&d, value, min(one[k].high, two[k].high), others[k]) }
   }
 }
 
 // Learns how the merged local at [nth] lies to those before it, where the two did on both ways.
 positional fn relate_merged(c: &Checking.Checking, merged: Spans.Span, nth: u32, yes: Went, no: Went) {
   let count = min(nth, most_others)
-  let near = stack([Bounds.Range; 2 * most_others])
-  for way in 0..2 {
-    let went = if way == 0 then yes else no
-    let others = stack([u32; most_others])
-    for k in 0..count { others[k] = ended(&c, went, k).value }
-    c.learned.beside_all(&c.draft, went.kept, ended(&c, went, nth).value, others[0..count], near[way * most_others..])
+  let these = stack([u32; most_others])
+  let those = stack([u32; most_others])
+  let others = stack([u32; most_others])
+  for k in 0..count {
+    these[k] = ended(&c, yes, k).value
+    those[k] = ended(&c, no, k).value
+    others[k] = current(&c, merged, k)
   }
   let value = current(&c, merged, nth)
-  for k in 0..count {
-    let other = current(&c, merged, k)
-    c.learned.learn(&c.draft, other, min(near[k].low, near[most_others + k].low), value)
-    c.learned.learn(&c.draft, value, min(near[k].high, near[most_others + k].high), other)
-  }
+  let a = ended(&c, yes, nth).value
+  let b = ended(&c, no, nth).value
+  learn_beside(&c, value, others[0..count], yes.kept, a, these[0..count], no.kept, b, those[0..count])
 }
 
 positional fn add_other(others: &[u32; most_others], count: u32, value: u32) -> u32 in 0..=most_others {
@@ -730,7 +769,7 @@ positional fn is_left(c: &Checking.Checking) -> bool {
 // Whether [value] is the number 0.
 positional fn is_zero(c: &Checking.Checking, value: u32) -> bool {
   return c.draft.code.step(c.draft.code.maker(value)).op == .constant
-      and c.draft.known(value).range == Bounds.exactly(0)
+      and c.draft.known(value)[0].range == Bounds.exactly(0)
 }
 
 positional fn nested(
@@ -1564,6 +1603,8 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   c.fails = true
   let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
   c.fails = fails
+  // The blocks belong to the call, before the other path can leave or change a captured name.
+  hand_over(&c)
   if found.gives != .nothing { TellTypes.unasked(&c, node, other, found) }
   if c.checks.count > wrap(from + 1) { c.stop(.call_where_several_things_can_fail, node) }
   if not c.goes_on() { return }
@@ -1783,7 +1824,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     c.learned.again(&c.draft, kept)
     for nth in 0..Records.count(found) {
       let one = Records.leaf(&c, found, nth)
-      if one.gives == .value and one.range.within(c.draft.known(one.value).range) {
+      if one.gives == .value and one.range.within(c.draft.known(one.value)[0].range) {
         c.draft.set_range(one.value, one.range)
       }
     }
@@ -2022,7 +2063,8 @@ positional fn asked_inside(
 ) -> Checking.Said depth Checking.most_nested bound Views.most {
   if may_leave(&c, node) { TellTypes.match_leaves(&c, node) }
   let end = c.tree.node(node).next
-  if any(for k in 0..c.locals.count { writes(&c, k, node, end, nowhere) }) { c.stop(.match_in_an_expression, node) }
+  mark_written(&c, node, end, nowhere)
+  if any(for one in c.written.used() { one }) { c.stop(.match_in_an_expression, node) }
   if not c.goes_on() { return Checking.Said() }
   let trial = try_out(&c)
   c.kept.push(&c.valued, Checking.Valued(node = node))
@@ -2937,7 +2979,7 @@ positional fn either_end(c: &Checking.Checking, node: u32, end: Checking.Found, 
       Pir.Step(op = .select),
       [ask.value, ask.value, ask.value],
       Pir.single(kind = .bool),
-      c.draft.known(ask.value).range,
+      c.draft.known(ask.value)[0].range,
       c.name("'until"),
     )
     c.learned.learn(&c.draft, marked, 0, ask.value)
@@ -3064,7 +3106,7 @@ positional fn is_gone(c: &Checking.Checking) -> bool {
   let left = (c.locals.get(c.left) else Checking.Local()).value
   return c.dead
       and c.draft.code.step(c.draft.code.maker(left)).op == .constant
-      and c.draft.known(left).range == Bounds.exactly(returns)
+      and c.draft.known(left)[0].range == Bounds.exactly(returns)
 }
 
 // Has whoever left a turn of a loop, and not the function, go on.
@@ -3299,10 +3341,9 @@ positional fn visit(c: &Checking.Checking, l: &Turns.Loop, counter: u32) {
   if not own.adds {
     leave_where(&c, Peopled.is_over(&c, &own), true, breaks)
     let rest = c.merged.count
-    for k in 0..c.locals.count {
-      let leaves = own.removes and k == c.left
-      if leaves or writes(&c, k, l.body, c.tree.node(l.body).next, nowhere) { c.kept.push(&c.merged, k) }
-    }
+    mark_written(&c, l.body, c.tree.node(l.body).next, nowhere)
+    if own.removes { Locals.mark_one(&c, c.left) }
+    keep_marked(&c)
     c.kept.push(&c.merged, own.left)
     let guard = enter(&c, Spans.since(at = rest, end = c.merged.count))
     visit_one(&c, &l, counter)

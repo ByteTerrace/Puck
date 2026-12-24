@@ -215,8 +215,8 @@ export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
     return Range(low = if positive then 0 else sat(0 - far), high = far)
   }
   if op == .remainder {
-    // Subtract one before losing the magnitude of least(i256).
-    let far = if b.low == least(i256) then greatest(i256) else sat(max(-b.low, b.high) - 1)
+    // |least(i256)| does not fit, but one less does.
+    let far = max(-1 - b.low, sat(b.high - 1))
     return Range(low = min(0, max(sat(0 - far), a.low)), high = max(0, min(far, a.high)))
   }
   if op == .shift_right and b.low >= 0 { return corners(op, a, b) }
@@ -301,13 +301,13 @@ export positional fn number(op: Pir.Op, x: i256, y: i256) -> i256? {
     let made: i256 = x * (1i256 << y) else { return none }
     return made
   }
-  if y == 0 or (op != .divide and op != .remainder) { return none }
-  if y == -1 {
-    if x == least(i256) { return none }
-    return if op == .divide then -x else 0
-  }
+  if op != .divide and op != .remainder { return none }
   if y > 0 { return if op == .divide then x / y else x % y }
   if y < -1 { return if op == .divide then x / y else x % y }
+  if y == -1 {
+    if op == .remainder { return 0 }
+    if x != least(i256) { return -x }
+  }
   return none
 }
 

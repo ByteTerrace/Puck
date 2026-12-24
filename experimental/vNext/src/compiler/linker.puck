@@ -24,7 +24,6 @@ import Revisions
 import Routines
 import Rules
 import Selection
-import Sorts
 import Spans
 import Stores
 import Supplies
@@ -940,8 +939,7 @@ export positional fn link(
   let all = pooled.used()
   let texts = m.text.used()
   let spans = m.symbols.used()
-  let sorted: &[u32] = l.room.zeros(2 * length(all))
-  let _ = Sorts.sort_with_scratch(items = &all, scratch = &sorted, less = (a, b) {
+  l.room.sort(items = &all, less = (a, b) {
     Views.is_less(a = name_in(texts, spans, a.symbol), b = name_in(texts, spans, b.symbol))
   })
   for x in all {

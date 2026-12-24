@@ -113,7 +113,7 @@ positional fn is_steady(c: &Checking.Checking, at: u32, first: u32, end: u32) ->
     if c.kind(node) == .Handed { inner = max(inner, c.tree.node(node).next) }
     let cut = c.kind(node) == .Argument and c.tree.adds(node)
     if c.kind(node) != .Assign and not cut { continue }
-    if not Records.lies_with(&c, c.target(node), at) { continue }
+    if not Records.lies_in(&c, c.target(node)).has(at) { continue }
     // A handed block may run any number of times. A wrapped or saturated write need not add its operand.
     if node < inner or cut or not is_step(&c, at, node) { return false }
   }

@@ -88,6 +88,8 @@ The excluded minimum of either 16-fraction-bit type gives `FIX01` or `LAY10`.
 | `eq lt le gt ge ne` | scalar comparison of raw values, a `bool` |
 
 On x86, `div` and `idiv` trap if the quotient exceeds the destination range.
+A `fixed64` quotient needs no test for that where the ranges put the dividend
+within ±(2^31 − 1 step) and the divisor above zero. State them where they are true.
 Apply operations and conversions lane by lane. See [vector comparisons](lang.md#built-ins).
 
 ### Conversions
@@ -159,7 +161,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `mul.wide a b` | PIR multiplies matching 64-bit integers exactly in 128 bits. |
 | `clmul a b` | The carryless `u64 × u64 → u128` product is the XOR of `a × 2^i` for each set bit `i` of `b`. It is below `2^127`. |
 | `crc32 h x` | Update raw `u32` CRC-32C state with `u64 x`, low byte first, without inversion. Start at `r = x xor h`. Repeat `r = (r >> 1) xor (if (r & 1) != 0 then 0x82F63B78 else 0)` 64 times. |
-| `hash a … s` | [Pack](../src/compiler/checker/hash_steps.puck) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From [`start(s)`](../src/std/hashing/hashes.puck), apply `h = fold_word(h, word, s)` per word, including one zero word for empty input. The default seed is zero. |
+| `hash a … s` | [Pack](../src/compiler/checker/hash_steps.puck) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From `h = s` (zero by default), apply [`h = MulCrc.fold_word(word, h)`](../src/std/hashing/mul_crc.puck) per word, including one zero word for empty input. Tables read only the high 32 bits. |
 | `bits.deposit a m`, `bits.extract a m` | For matching `u32` or `u64`, deposit sends bit `k` to the `k`th lowest set bit of `m`. Extract reverses the mapping. Other bits are zero. |
 | `add.carry a b c`, `sub.borrow a b c` | Return the low 64 bits of `a + b + c` or `a − b − c` and whether the result falls outside `u64`. Carry and borrow are `bool` in both directions. |
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |

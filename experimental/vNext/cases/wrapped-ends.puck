@@ -1,0 +1,19 @@
+module WrappedEnds
+
+fn after() -> i256 { return wrap(greatest(i256) + 1) }
+fn before() -> i256 { return wrap(least(i256) - 1) }
+fn twice() -> i256 { return wrap(least(i256) * 2) }
+fn distance() -> i32 { return wrap(abs(least(i32))) }
+fn high() -> i64 { return wrap(greatest(i32) + 1) }
+fn half() -> i256 { return wrap(i256(abs(least(i256)) / 2)) }
+
+example {
+  after() == least(i256)
+  before() == greatest(i256)
+  twice() == 0
+  distance() == least(i32)
+  high() == 2147483648
+  half() == 1i256 << 254
+  wrap(abs(least(i256))) == least(i256)
+  wrap(-least(i256)) == least(i256)
+}

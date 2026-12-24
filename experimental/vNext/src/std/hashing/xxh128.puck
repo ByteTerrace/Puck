@@ -1,13 +1,16 @@
-/// A fast hash of 128 bits, to tell data apart in files and states, and never where someone could forge that data.
+/// XXH3-128 with seed zero and the default secret (xxHash v0.8.3). The digest is big-endian, as in xxh128sum.
 ///
-/// Take [Sha256] there. This is XXH3-128 with seed 0 and the default secret (xxHash v0.8.3, doc/xxhash_spec.md). Use
-/// [hash] for one view, or [update] and [finish] for chunks. Lanes wrap modulo 2^64. The 16 output bytes are
-/// big-endian, as printed by xxh128sum.
+/// Use [hash] for one view, or [update] and [finish] for pieces. A new [Hasher] is ready for [update]. For a table
+/// lookup, take [MulCrc]. For files and states, take [Xxh128]. Where someone could gain by a collision, take [Sha256].
+/// For a P-384 signature, take [Sha384].
 module Xxh128
 import Multipliers
 import Primes
 import Sha384
 import Views
+
+/// Bytes of a digest.
+export const digest_bytes: u64 = size(u128)
 
 const no_limit: u32 = greatest(u32)
 const low_half: u64 = greatest(u32)
@@ -40,17 +43,14 @@ const secret_medium: u64 = 3
 const smallest_secret: u64 = 136  // of all that XXH3 allows
 const secret_medium_last: u64 = smallest_secret - 17 - chunk
 
-/// Bytes of a hash.
-export const digest_bytes: u64 = size(u128)
-
-/// Eight 64-bit accumulators and the number of stripes read in this block.
+/// The eight sums and stripe count of [Hasher]. A whole view needs only these, without the buffer.
 export struct Accumulators {
   low: u64x4 = (prime32_3, prime64_1, prime64_2, prime64_3)
   high: u64x4 = (prime64_4, prime32_2, prime64_5, prime32_1)
   stripes: u64 = 0
 }
 
-/// The state of a hash whose input comes in pieces. A new one is ready for [update].
+/// The state of a digest whose input comes in pieces. A new one is ready for [update].
 export struct Hasher {
   sums: Accumulators
   total_bytes: u64          /// bytes given so far
@@ -349,13 +349,6 @@ fn finish_long(sums: &Accumulators, last: [u8; stripe], count: u64, out: &[u8; d
   )
 }
 
-// ---- public API
-
-/// Computes the XXH3-128 hash of [data] into [out].
-export fn hash(data: [u8], out: &[u8; digest_bytes]) {
-  if length(data) <= longest_short { hash_short(data = data, out = out) } else { hash_long(data = data, out = out) }
-}
-
 fn hash_long(data: [u8], out: &[u8; digest_bytes]) {
   let count = length(data)
   if count < stripe { return }
@@ -364,14 +357,19 @@ fn hash_long(data: [u8], out: &[u8; digest_bytes]) {
   sums.finish_long(last = data[count - stripe..count], count = count, out = out)
 }
 
-/// Drops what [h] was given, for a new hash. A new hasher and one that [finish] was called on need no [begin].
+/// Writes the XXH3-128 digest of [data] to [out].
+export fn hash(data: [u8], out: &[u8; digest_bytes]) {
+  if length(data) <= longest_short { hash_short(data = data, out = out) } else { hash_long(data = data, out = out) }
+}
+
+/// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
 export fn begin(h: &Hasher) {
   h.sums = Accumulators()
   h.total_bytes = 0
   h.buffered = 0
 }
 
-/// Adds [data] to the input of [h]. Reads whole stripes, but keeps the end back, since [finish] treats it differently.
+/// Feeds [data] into [h]. Keep the total below 2^64 bytes so the byte count fits in `u64`.
 export fn update(h: &Hasher, data: [u8]) {
   wrap(h.total_bytes += length(data))
   let used = min(h.buffered, buffer)
@@ -391,7 +389,7 @@ export fn update(h: &Hasher, data: [u8]) {
   h.buffered = left
 }
 
-/// Writes the hash of what [h] was given to [out], and makes [h] ready for a new one.
+/// Writes the digest of what [h] was given to [out], and makes [h] ready for a new one.
 export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
   let used = min(h.buffered, buffer)
   let held = h.buffer[stripe..stripe + used]

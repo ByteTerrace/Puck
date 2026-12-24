@@ -10,13 +10,12 @@
 /// The index works out the hash of a text itself. For other keys its owner says how, by a block that takes the seed of
 /// the index: `hash = (seed) { hash(key, seed) }`. So nobody can look for a key by another seed than it was put in by.
 ///
-/// An index reads the high 32 bits of a hash and no others. The built-in `hash` and [Hashes.of_text] mix every bit of a
+/// An index reads the high 32 bits of a hash and no others. The built-in `hash` and [MulCrc.hash] mix every bit of a
 /// key into them. A small number that is given as its own hash has zeros there, and then all keys share one slot.
 ///
-/// Someone who picks the keys, such as a sender in a network, can pick many that look in the same slots, and each
-/// search then goes past all of them. Before its first key, set [Index.seed] of such an index to a number that no
-/// sender knows. One that grows from a source of memory takes [Memory.Source.secret] by itself
-/// ([Growable.reserve_numbers]), and any other has 0. The module [Hashes] says what a seed protects from and what not.
+/// Limit how many keys a stranger can send. Even with a secret [Index.seed], a search can pass every key. An index that
+/// grows from a source of memory takes [Memory.Source.secret] on first allocation if its seed is zero
+/// ([Growable.reserve_numbers]). Several indexes can share that seed.
 ///
 /// Each slot is one `u64`: the high half of the hash, beside the number plus one, or zero where no number is. A key
 /// looks first in the slot that the highest bits of its hash name, then in each next one, until it finds its number or
@@ -25,11 +24,11 @@
 /// keys. [remove] moves later numbers back into the gap and leaves no mark behind (Knuth, The Art of Computer
 /// Programming 3, algorithm 6.4R).
 ///
-/// The slots are a power of two, all of them zero at first. An index is full at three quarters of them, where a search
-/// for a key that is not there reads 8.5 slots on average, and one that is there 2.5. Its owner then gives it more
-/// slots with [move_into], or calls the functions of the module Growable, which do that.
+/// The slots are a power of two, all of them zero at first. An index is full at three quarters of them, where with
+/// independent uniform hashes a miss reads about 8.5 slots on average and a hit 2.5. Its owner then gives it more slots
+/// with [move_into], or calls the functions of the module Growable, which do that.
 module Indexes
-import Hashes
+import MulCrc
 
 /// The slots of the index, and how many of them hold a number.
 export struct Index {
@@ -125,7 +124,7 @@ export fn find_or_insert(
 
 /// Returns the number of the key with the bytes [text], as [find] does: [same] says whether a number stands for it.
 export fn find_text(of: &Index, text: [u8], same: fn(number: u32) -> bool) -> u32? {
-  return of.find(hash = (seed) { Hashes.of_text(text = text, seed = seed) }, same = same)
+  return of.find(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, same = same)
 }
 
 /// Finds or puts in the number of the key with the bytes [text], as [find_or_insert] does.
@@ -135,7 +134,7 @@ export fn find_or_insert_text(
   number: u32 in 0..=most,
   same: fn(number: u32) -> bool,
 ) -> u32? {
-  return into.find_or_insert(hash = (seed) { Hashes.of_text(text = text, seed = seed) }, number = number, same = same)
+  return into.find_or_insert(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, number = number, same = same)
 }
 
 /// Puts [number] in by [hash], as [find_or_insert] does for a key that is known not to be there.
@@ -310,4 +309,14 @@ example {
     if i % 2 == 1 { index.find_text(text = text[i..i + 1], same = (n) { n == i }) == i }
   }
   index.insert(hash = (seed) { hash(10u32, seed) }, number = 10)
+}
+
+// The same packed words reach the table for a concrete type and for an open one.
+fn of_key(key: T, seed: u64) -> u64 where T in any { return hash(key, seed) }
+
+property(key: u128, seed: u64) {
+  let low = MulCrc.fold_word(wrap(u64(key)), seed)
+  let both = MulCrc.fold_word(u64(key >> 64), low)
+  hash(key, seed) == both and of_key(key = key, seed = seed) == both
+  hash(wrap(u64(key))) == MulCrc.fold_word(wrap(u64(key)), 0)
 }

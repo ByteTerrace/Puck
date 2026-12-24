@@ -5,7 +5,6 @@ import Lists
 import Said
 import Sessions
 import Shell
-import Sorts
 import Texts
 import Views
 
@@ -39,9 +38,8 @@ export positional fn sorted(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
     if not is_there { m.room.push(&kept, k) }
   }
   let order = &kept.used()
-  let scratch: &[u32] = m.room.zeros(2 * length(order))
   let sources = s.sources.used()
-  let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(all, sources, a, b) })
+  m.room.sort(items = &order, less = (a, b) { is_before(all, sources, a, b) })
   return kept.used()
 }
 
@@ -150,6 +148,34 @@ positional fn write_where(p: &Excerpts.Page, source: [u8], start: u32, end: u32)
   p.write(",\"end\":")
   p.write_number(end)
   p.write(",")
+}
+
+// A difference belongs to the case as a whole. There may be no diagnostic at all where one was expected.
+positional fn write_case(p: &Excerpts.Page, path: [u8], problem: [u8]) {
+  p.write("{")
+  write_member(&p, "code", "CASE")
+  write_member(&p, "path", path)
+  write_member(&p, "problem", problem)
+  write_member(&p, "severity", "error")
+  write_member(&p, "trust", "no edit")
+  p.write("\"fix\":[]}\n")
+}
+
+example {
+  let p = stack(Excerpts.Page)
+  p.arena.over(stack([u8; 2048]))
+  p.room.open(&p.arena.source)
+  write_case(&p, "a.puck", "expected \"x\"\n")
+  p.text.used() == "{\"code\":\"CASE\",\"path\":\"a.puck\",\"problem\":\"expected \\\"x\\\"\\n\",\"severity\":\"error\",\"trust\":\"no edit\",\"fix\":[]}\n"
+}
+
+/// Says what differs from the expectations of one case, as one line of JSON.
+export positional fn say_case(m: &Shell.Shell, path: [u8], problem: [u8]) {
+  let p = stack(Excerpts.Page)
+  if not p.open(&m.system, 1 << 32) { return }
+  write_case(&p, path, problem)
+  Shell.say(p.text.used())
+  p.arena.close()
 }
 
 /// Says each message of [s] as one line of JSON. Places are bytes of UTF-8. Returns whether something is wrong.

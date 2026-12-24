@@ -11,7 +11,7 @@
 ///     let fits = job.supply.run(from = &arena.source, work = () { job.read(text) })
 ///     if not fits { return none }
 ///
-/// Nothing is lost in silence. The checker refuses a call of [run] whose result nobody uses (`T022`). A supply gives
+/// Check the result of [run]. It restores the previous supply, so `let _ =` would lose a shortage. A supply gives
 /// memory only during a [run], or once it is [open]: otherwise the first list that has to grow ends the program with a
 /// fault that names `supply_outside_a_run`, also where there is memory enough, so the first try finds it.
 ///
@@ -41,6 +41,7 @@ import Arenas
 import Growable
 import Lists
 import Memory
+import Sorts
 import Spans
 import Texts
 import Views
@@ -142,6 +143,25 @@ export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   if gives(&of) { if let all = room([T; count], &of.from) { return all } }
   of.mark_short()
   return []
+}
+
+/// Sorts [items] stably by [less]. If the scratch space does not fit, marks [of] short and leaves [items] as they were.
+export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool) where T in any {
+  let scratch: &[u32] = of.zeros(2 * length(items))
+  Sorts.sort_with_scratch(items = items, scratch = scratch, less = less) else { of.mark_short() }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let r = stack(Supply)
+  r.open(&arena.source)
+  let values = stack([u32; 8])
+  values[7] = 1
+  r.sort(items = values, less = (a, b) { a > b })
+  not r.short and values[0] == 1
+  r.sort(items = values, less = (a, b) { a < b })
+  r.short and values[0] == 1
 }
 
 /// Returns a copy of [items] in memory of its own, or none of them if there is no memory. As the owner of the supply

@@ -541,7 +541,8 @@ export fn settle(t: &Table, links: bool) {
   let scratch: &[u32] = t.room.zeros(2 * length(order))
   for k in 0..length(order) { order[k] = wrap(u32(k)) }
   let all = t.references.used()
-  let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(all, a, b) })
+  if 2 * length(order) > length(scratch) { t.room.mark_short() return }
+  Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) { is_before(all, a, b) })
   let kept = stack(Lists.List(Reference))
   for k in order {
     let one = all[k] else { break }
@@ -555,7 +556,8 @@ export fn settle(t: &Table, links: bool) {
   let now = kept.used()
   let leaving = &order[0..kept.count] else { return }
   for k in 0..length(leaving) { leaving[k] = wrap(u32(k)) }
-  let _ = Sorts.sort_with_scratch(items = &leaving, scratch = &scratch, less = (a, b) { leaves_before(now, a, b) })
+  if 2 * length(leaving) > length(scratch) { t.room.mark_short() return }
+  Sorts.sort_with_scratch(items = &leaving, scratch = &scratch, less = (a, b) { leaves_before(now, a, b) })
   t.leaving = leaving
 }
 

@@ -38,9 +38,10 @@ import Pens
 import Pir
 import PirText
 import Reserves
+import Rules
 import Said
+import Settled
 import Sha256
-import Sorts
 import Spans
 import Supplied
 import Supplies
@@ -58,7 +59,7 @@ import Worlds
 const nowhere: u32 = Pir.nowhere
 
 /// The modules that the language calls without an import: for `==` of views, for `hash` and for populations.
-export const uncalled: [[u8]] = ["Views", "Hashes", "Populations"]
+export const uncalled: [[u8]] = ["Views", "MulCrc", "Populations"]
 
 /// A file with source. [path] is the one that messages show.
 export struct Source {
@@ -86,6 +87,7 @@ export struct Part {
   has_entry: bool = false
   /// Whether its file cannot be read as it stands. It is checked for other mistakes, and none use it.
   is_broken: bool = false
+  travels: bool = false  // Whether [travels] found that others may take its code, which stays so once it is checked.
   source: u32 = 0  /// In [Session.sources].
   node: u32 = 0  /// In the tree of that.
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
@@ -154,6 +156,7 @@ export struct Session {
   again: u32                            /// and how many of all these twice, as their constants run code of others.
   sources: Lists.List(Source)
   parts: Lists.List(Part)
+  names: Indexes.Index                  // The places in [parts] of the modules and interfaces, by their names.
   links: Lists.List(Link)
   order: Lists.List(u32)                /// The modules, each behind those that it imports.
   messages: Lists.List(Message)
@@ -177,6 +180,7 @@ export struct Session {
   trial: Supplies.Supply          /// What the blocks of a module work in while they are tried.
   host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
   coded: TrialCode.Code                 /// Their machine code.
+  terms: Lists.List(Rules.Term)         // The rules that lines with `=>` are proved with, once there is one.
 }
 
 /// Opens [s] with memory from [by]. Returns `false` if the system gives none.
@@ -312,11 +316,7 @@ export positional fn checked_at(at: u64) -> &[Checker.Checked] where length(resu
 
 /// The place of the module or interface [name] in [Session.parts], or `none`.
 export positional fn find(s: &Session, name: [u8]) -> u32? {
-  for k in 0..s.parts.count {
-    let one = &s.parts.used()[k] else { break }
-    if u8(one.sort) <= u8(Sort.platform) and one.name == name { return k }
-  }
-  return none
+  return s.names.find_text(text = name, same = (k) { name_of(s.parts.used(), k) == name })
 }
 
 // ---- Reading
@@ -517,11 +517,23 @@ fn say(s: &Session, source: u32, code: Said.Code, start: u32, end: u32, text: [u
   b = empty
   b.source = from.text
   let item = if code == .N013 then item_around(&file_at(from.file)[0].tree, start) else Grammar.Span(0, 0)
-  let _ = b.supply.run(from = &s.room.from, work = () {
+  let fits = b.supply.run(from = &s.room.from, work = () {
     Said.tell(&b, code, start, end, text, first, second)
     if item.end > 0 { Said.more(&b, item.start, item.end, "\nplaceholder: ") }
   })
+  if not fits { s.room.mark_short() return }
   tell(&s, source, b.mistakes.used(), b.edits.used(), b.words.used())
+}
+
+// A diagnostic that did not fit must not turn a failed check into a success.
+example {
+  let s = stack(Session)
+  s.arena.over(stack([u8; size(Source)]))
+  s.room.open(&s.arena.source)
+  let sources = room([Source; 1], &s.arena.source) else { return }
+  s.sources = Lists.List(memory = sources, count = 1)
+  s.say(source = 0, code = .N002, start = 0, end = 0, text = "Duplicate name", first = "", second = "")
+  s.room.short
 }
 
 const conflicts: [u8] = "Module name `{a}` conflicts with a standard-library module\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
@@ -553,10 +565,12 @@ positional fn list_parts(s: &Session) {
       let token = tree.own_token_of(id = node, kind = .Name, nth = 1) else { continue }
       let name = tree.tokens.text(token)
       let is_module = u8(sort) <= u8(Sort.platform)
-      var other = nowhere
-      for k in 0..s.parts.count {
-        let one = &s.parts.used()[k] else { break }
-        if one.name == name and (u8(one.sort) <= u8(Sort.platform)) == is_module { other = k }
+      var other = if is_module then (find(&s, name) else nowhere) else nowhere
+      if not is_module {
+        for k in 0..s.parts.count {
+          let one = &s.parts.used()[k] else { break }
+          if one.name == name and u8(one.sort) > u8(Sort.platform) { other = k }
+        }
       }
       if let one = &s.parts.used()[other] {
         let place = tree.tokens.token(token)
@@ -580,6 +594,16 @@ positional fn list_parts(s: &Session) {
         made.is_raw = child(&tree, node, .Raw) != nowhere
         made.has_entry = child(&tree, node, .Entry) != nowhere
         if named(&tree, node, 2) == "implements" { made.implements = named(&tree, node, 3) }
+        let _ = Growable.find_or_insert_text(
+          into = &s.names,
+          text = name,
+          number = min(s.parts.count, Indexes.most),
+          same = (_) { false },
+          from = &s.room.from,
+        ) else {
+          s.room.mark_short()
+          break
+        }
       }
       s.room.push(&s.parts, made)
     }
@@ -647,9 +671,8 @@ positional fn put_in_order(s: &Session) {
   let marks: &[u8] = s.room.zeros(s.parts.count)
   let all: &[u32] = s.room.zeros(s.parts.count)
   for k in 0..length(all) { all[k] = wrap(u32(k)) }
-  let scratch: &[u32] = s.room.zeros(2 * length(all))
   let parts = s.parts.used()
-  let _ = Sorts.sort_with_scratch(items = &all, scratch = &scratch, less = (a, b) {
+  s.room.sort(items = &all, less = (a, b) {
     Views.is_less(a = name_of(parts, a), b = name_of(parts, b))
   })
   for nth in 0..2 {
@@ -710,8 +733,22 @@ positional fn seen_by(s: &Session, at: u32, room: &Supplies.Supply) -> [Checking
 /// code from others, so what others take has none of them. Returns the address of the [Checker.Checked], or null.
 export positional fn examined(s: &Session, at: u32) -> u64 {
   let place = s.ask(at, s.asked | .tests)
-  if place != 0 { s.room.push(&s.extra, place) }
+  if place != 0 {
+    s.room.push(&s.extra, place)
+    s.take_held(at, &checked_at(place)[0].checking.module)
+  }
   return place
+}
+
+// Has the code [to], which is that of the module at [at] with its blocks of tests, use the lines with `=>` that
+// the module uses, so that it is the code that ships.
+positional fn take_held(s: &Session, at: u32, to: &Pir.Module) {
+  let one = s.parts.get(at) else { return }
+  if one.made == 0 { return }
+  let plain = &KeptModules.made_at(one.made)[0].module
+  for f in plain.functions.used() {
+    if f.holds { let _ = Settled.say_holds(&to, Pir.text(of = &plain, symbol = f.name)) }
+  }
 }
 
 // Checks the module at [at]. Returns where the answer lies, or null if the system gives no memory.
@@ -734,8 +771,15 @@ export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
     let made = &checked_at(place)[0]
     let is_wrong = any(for x in made.checking.told.book.mistakes.used() { not Said.is_remark(x.code) })
     if not is_wrong and made.why == "" and made.checking.stops.count == 0 {
+      // What held was the code without these numbers, and this is another one.
+      let lines = s.settled(at, place, true) else .fail
+      if lines == .fail {
+        close_at(place)
+        return 0
+      }
       let kept = s.keep(place, true, false)
       if kept != 0 {
+        KeptModules.made_at(kept)[0].lines = lines
         s.room.push(&s.versions, Version(part = at, given = s.room.copy(given), made = kept))
       }
       return kept
@@ -883,15 +927,21 @@ export positional fn has_block(s: &Session, at: u32, kind: Grammar.SyntaxKind) -
 
 /// Whether other modules may take the code of the module at [at] of [Session.parts] into their own.
 export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhere {
-  let one = s.parts.get(at) else { return false }
+  let one = &s.parts.used()[at] else { return false }
   if one.state != .checked or one.sort != .module or one.is_raw or one.implements != "" { return false }
+  if one.travels { return true }
   let m = &KeptModules.made_at(one.made)[0].module
   if m.cells.count > 0 { return false }
+  // The functions of one module often stand together.
+  var last = nowhere
   for e in m.externals.used() {
     if e.convention != .puck { return false }
-    let other = find(&s, Pir.text(of = &m, symbol = e.library)) else { return false }
+    if e.library == last { continue }
+    last = e.library
+    let other = find(&s, Pir.text(of = &m, symbol = last)) else { return false }
     if other != at and not travels(&s, other) { return false }
   }
+  one.travels = true
   return true
 }
 
@@ -1049,7 +1099,7 @@ positional fn take_versions(s: &Session) {
     let there = &was.versions.used()[k] else { break }
     let name = (was.parts.get(there.part) else Part()).name
     let at = find(&s, name) else { continue }
-    if not (s.parts.get(at) else Part()).is_kept or not s.are_kept(KeptModules.made_at(there.made)[0].lent) { continue }
+    if not (s.parts.get(at) else Part()).is_kept or not s.are_kept(&KeptModules.made_at(there.made)[0]) { continue }
     let made = there.made
     there.made = 0
     adopt(&s, made)
@@ -1057,27 +1107,38 @@ positional fn take_versions(s: &Session) {
   }
 }
 
-// Whether the code of the modules that [names] call, with all that these call, was taken from the session before.
-positional fn are_kept(s: &Session, names: [u8]) -> bool {
+// Whether all code of others that what the checker says of [made] follows from was taken from the session before: what
+// its constants took, and what its lines with `=>` call.
+positional fn are_kept(s: &Session, made: &KeptModules.Made) -> bool {
   let all = stack(Lists.List(u32))
-  let r = stack(Texts.Cursor(rest = names))
+  let r = stack(Texts.Cursor(rest = made.lent))
   while r.rest != "" bound nowhere {
     let line = r.read_part('\n')
     let dot = first_position(for it in line where it == '.') else { continue }
-    let at = find(&s, line[0..dot]) else { return false }
-    s.room.push(&all, at)
+    s.room.push(&all, find(&s, line[0..dot]) else nowhere)
   }
+  if made.lines != .missing and not s.put_called(&made.module, &all) { return false }
+  return s.put_all_called(&all)
+      and all(for k in all.used() { (s.parts.get(k) else Part()).is_kept })
+}
+
+// Puts the modules and interfaces whose functions [m] calls behind [all], each once. Returns whether all are there.
+positional fn put_called(s: &Session, m: &Pir.Module, all: &Lists.List(u32)) -> bool {
+  for e in m.externals.used() {
+    if e.convention != .puck { continue }
+    let other = find(&s, Pir.text(of = &m, symbol = e.library)) else { return false }
+    if not any(for k in all.used() { k == other }) { s.room.push(&all, other) }
+  }
+  return true
+}
+
+// Puts what those in [all] call, and what these call, behind them. Returns whether all are there and were checked.
+positional fn put_all_called(s: &Session, all: &Lists.List(u32)) -> bool {
   var next: u32 = 0
   while next < all.count bound nowhere {
     let one = s.parts.get(all.used()[next] else nowhere) else { return false }
     next += 1
-    if not one.is_kept { return false }
-    let m = &KeptModules.made_at(one.made)[0].module
-    for e in m.externals.used() {
-      if e.convention != .puck { continue }
-      let other = find(&s, Pir.text(of = &m, symbol = e.library)) else { return false }
-      if not any(for k in all.used() { k == other }) { s.room.push(&all, other) }
-    }
+    if one.made == 0 or not s.put_called(&KeptModules.made_at(one.made)[0].module, &all) { return false }
   }
   return true
 }
@@ -1120,7 +1181,8 @@ positional fn take(s: &Session, at: u32) -> u64 {
     let other = s.parts.get(s.seen(r.read_part('\n'))) else { return 0 }
     if not other.is_alike { return 0 }
   }
-  if not s.sees_uncalled(at, made.sees) or not s.are_kept(made.lent) { return 0 }
+  // What is wrong with a line is told again.
+  if made.lines == .fail or not s.sees_uncalled(at, made.sees) or not s.are_kept(&made) { return 0 }
   let place = there.made
   there.made = 0
   adopt(&s, place)
@@ -1132,8 +1194,8 @@ positional fn take(s: &Session, at: u32) -> u64 {
 }
 
 // The digest of all that the checker reads of the module or interface at [at] if it looks into what [made] says: this
-// compiler, what its tables hash from, what it is asked for, the text, what the others show, and the code that the
-// constants run. Returns `false` if something of that is not there.
+// compiler, what its tables hash from, what it is asked for, the text, what the others show, and the code that its
+// constants run and its lines with `=>` call. Returns `false` if something of that is not there.
 positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Sha256.digest_bytes]) -> bool {
   let one = s.parts.get(at) else { return false }
   // A `migrate` reads a layout of what ran before.
@@ -1165,6 +1227,16 @@ positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Sh
     s.arena.reset(mark)
     let _ = p.digest(digest)
   }
+  if made.lines != .missing {
+    // What these modules follow from says what their code is.
+    let all = stack(Lists.List(u32))
+    if not s.put_called(&made.module, &all) or not s.put_all_called(&all) { return false }
+    for k in all.used() {
+      let other = &KeptModules.made_at((s.parts.get(k) else Part()).made)[0]
+      if Views.is_zero(of = other.key) { return false }
+      let _ = p.digest(other.key)
+    }
+  }
   if not p.is_whole() or s.room.short { return false }
   Sha256.hash(data = p.text.used(), out = to)
   return true
@@ -1183,9 +1255,7 @@ export positional fn lasting(s: &Session, at: u32, room: &Supplies.Supply) -> [u
   let one = &s.parts.used()[at] else { return "" }
   if one.state != .checked or one.made == 0 or one.lasts or s.keeps { return "" }
   let made = &KeptModules.made_at(one.made)[0]
-  let key = stack([u8; Sha256.digest_bytes])
-  if not s.key_of(at, &made, &key) { return "" }
-  made.key = key
+  if made.lines == .fail or Views.is_zero(of = made.key) { return "" }
   one.lasts = true
   return KeptModules.write(&made, &room)
 }
@@ -1220,11 +1290,16 @@ positional fn prove(s: &Session, at: u32, place: u64) -> bool {
   if checked == 0 { return false }
   let from = &checked_at(checked)[0]
   let is_done = from.why == "" and from.checking.stops.count == 0
+  let lines = s.settled(at, checked, is_done) else {
+    close_at(checked)
+    return false
+  }
   let again = s.keep(checked, is_done and one.sort == .module, false)
   if again == 0 { return false }
   let was = &KeptModules.made_at(place)[0]
   let now = &KeptModules.made_at(again)[0]
   now.key = was.key
+  now.lines = lines
   let mark = s.arena.mark()
   let bytes = KeptModules.write(&was, &s.room)
   let is_same = is_done and bytes != "" and bytes == KeptModules.write(&now, &s.room)
@@ -1248,11 +1323,11 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
   if one.state == .failed { return true }
   one.state = .failed
-  let links = one.imports.each(s.links.used())
-  var cut = false
-  for link in links {
+  // A failed import shows no interface. Without its constants, defaults and bounds in this module would disappear.
+  // An unknown name still goes to the checker so it can say which import is missing.
+  for link in one.imports.each(s.links.used()) {
     let other = s.parts.get(find(&s, link.name) else nowhere) else Part(state = .checked)
-    if other.state != .checked { cut = true }
+    if other.state != .checked { return true }
   }
   if one.implements != "" {
     let face = s.parts.get(find(&s, one.implements) else nowhere) else Part(state = .checked)
@@ -1271,10 +1346,15 @@ positional fn check_one(s: &Session, at: u32) -> bool {
       x.code != .E018 and x.code != .T043 and x.code != .X005
     })
     let has_stopped = from.why != "" or from.checking.stops.count > 0
-    if not is_wrong and has_stopped and not cut and not one.is_broken { put_stop(&s, at, &from) }
+    if not is_wrong and has_stopped and not one.is_broken { put_stop(&s, at, &from) }
     is_done = not is_wrong and not has_stopped
+    let lines = s.settled(at, checked, is_done and not one.is_broken) else {
+      close_at(checked)
+      return false
+    }
     place = s.keep(checked, is_done and one.sort == .module, s.keeps)
     if place == 0 { return false }
+    KeptModules.made_at(place)[0].lines = lines
   }
   one.made = place
   let made = &KeptModules.made_at(place)[0]
@@ -1294,7 +1374,11 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   if s.makes and length(one.face) == 0 { return false }
   // Whether its callers can have its body hangs on the modules that it calls too, so one that was kept may lose that.
   if one.sort == .module and (s.anew > 0 or not one.is_kept) and tell_open(&s, at) { return true }
-  one.state = if cut or one.is_broken then .failed else .checked
+  one.state = if one.is_broken then .failed else .checked
+  if Views.is_zero(of = made.key) and one.state == .checked {
+    let key = stack([u8; Sha256.digest_bytes])
+    if s.key_of(at, &made, &key) { made.key = key }
+  }
   if one.is_kept {
     one.is_alike = true
   } else if let was = &earlier(&s)[0] {
@@ -1303,6 +1387,42 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     }
   }
   return true
+}
+
+// Settles the lines with `=>` of the module at [at], of which the checker made what lies at [place], and says what
+// became of them. Nobody asks for those of a module that is wrong, and [is_done] says whether it is not. Returns `none`
+// if the system gives no memory.
+//
+// That is done while the checker's memory is there: [keep] gives it back, and takes the marks of those that hold along
+// with the code. The code is right without a line that does not hold, so what calls it is checked against it all the
+// same.
+positional fn settled(s: &Session, at: u32, place: u64, is_done: bool) -> KeptModules.Lines? {
+  let made = &checked_at(place)[0]
+  if not is_done or (s.parts.get(at) else Part()).sort != .module { return .missing }
+  if not Settled.is_needed(&made.checking) { return .missing }
+  let is_held = s.settle_lines(at, &made) else { return none }
+  return if is_held then .hold else .fail
+}
+
+// Finds out which lines with `=>` of the module at [at], whose code is [made], hold for all inputs, and tells the
+// others. What it calls through an interface stays unknown: another program can have another module behind that. Returns
+// whether all of them hold, or `none` if the system gives no memory.
+positional fn settle_lines(s: &Session, at: u32, made: &Checker.Checked) -> bool? {
+  let c = &made.checking
+  let roots = stack(Lists.List([u8]))
+  for f in c.module.functions.used() {
+    let name = Pir.text(of = &c.module, symbol = f.name)
+    if Swaps.is_name(name) { s.room.push(&roots, name) }
+  }
+  s.merge.stages = false
+  let _ = s.link_into(at, &c.module, roots.used(), false, &s.merge, &s.code, &s.made)
+  if s.terms.count == 0 { let _ = Rules.read(text = Rules.table, to = &s.terms, from = &s.room.from) }
+  s.trial_arena.reset(0)
+  s.trial.open(&s.trial_arena.source)
+  let failures = stack(Lists.List(Tried.Failure))
+  if not Settled.run(&c, &s.merge.to, &s.trial, &s.code, &s.made, s.terms.used(), &failures) { return none }
+  s.tell_failures((s.parts.get(at) else Part()).source, failures.used())
+  return failures.count == 0
 }
 
 const unshared: [u8] = "Cannot export {a}: {b}, and callers need its body\nhelp: Export it from a module whose bodies can be inlined."
@@ -1486,9 +1606,8 @@ export positional fn known(s: &Session) -> [u32] {
     count += 1
   }
   let own = &all[0..count] else { return [] }
-  let scratch: &[u32] = s.room.zeros(2 * count)
   let parts = s.parts.used()
-  let _ = Sorts.sort_with_scratch(items = &own, scratch = &scratch, less = (a, b) {
+  s.room.sort(items = &own, less = (a, b) {
     Views.is_less(a = name_of(parts, a), b = name_of(parts, b))
   })
   return own
@@ -1888,8 +2007,8 @@ positional fn all_apart(mends: [Said.Edit], taken: [Said.Edit]) -> bool {
   return true
 }
 
-/// Checks the comments of the sources that the caller named.
-export fn check_comments(s: &Session) {
+/// Checks the comments of the sources that the caller named. Returns `false` if the messages did not fit.
+export fn check_comments(s: &Session) -> bool {
   let tops: &[Comments.Top] = s.room.zeros(u64(s.parts.count) + s.beyond.count)
   for k in 0..s.beyond.count {
     let one = s.beyond.get(k) else { break }
@@ -1907,6 +2026,7 @@ export fn check_comments(s: &Session) {
     if not from.named { continue }
     let book = stack(Said.Book)
     Comments.check(room = &s.room, file = from.file, tops = tops, book = &book)
+    if s.room.short { return false }
     for one in book.mistakes.used() {
       let message = Message(
         source = k,
@@ -1918,6 +2038,7 @@ export fn check_comments(s: &Session) {
       s.room.push(&s.messages, message)
     }
   }
+  return not s.room.short
 }
 
 const failed_example: [u8] = "Example failed\nnote: {a}"
@@ -1927,7 +2048,32 @@ const failed_answer: [u8] = "What stands behind `via` is not the value in the mi
 const idle_identity: [u8] = "Too few inputs meet the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
 const circular_answer: [u8] = "The answer after `via` calls a function under test\nnote: {a} A mistake in it would then show nowhere.\nhelp: Work out the value in the middle without the two functions of the left side."
 const unused_identity: [u8] = "The right side of this `=>` never takes the place of the left one\nnote: {a}\nhelp: Write `==`. That is tried as well."
+const unproved_identity: [u8] = "Nothing shows that this `=>` holds for every input\nnote: {a}\nhelp: Write `==`, which tries the line and changes no code. Or give the parameters ranges so small that every input can be tried."
 const failed_bare: [u8] = "Example failed"
+
+// Says what is wrong with blocks of [source]. A line with `=>` was tried before the others and is not told again, and
+// that nothing shows one to hold is told once for all versions of a function.
+positional fn tell_failures(s: &Session, source: u32, failures: [Tried.Failure]) {
+  let before = s.messages.count
+  for x in failures {
+    let text = if x.note == "" then failed_bare
+        else if x.about == .property then failed_property
+        else if x.about == .identity then failed_identity
+        else if x.about == .answer then failed_answer
+        else if x.about == .idle then idle_identity
+        else if x.about == .circular then circular_answer
+        else if x.about == .unused then unused_identity
+        else if x.about == .unproved then unproved_identity
+        else failed_example
+    let is_form = x.about == .circular or x.about == .unused or x.about == .unproved
+    let code: Said.Code = if is_form then .X011 else .X004
+    let told = s.messages.used()[0..(if is_form then s.messages.count else before)] else []
+    if any(for was in told { was.source == source and was.said.code == code and was.said.start == x.start }) {
+      continue
+    }
+    s.say(source = source, code = code, start = x.start, end = x.end, text = text, first = x.note, second = "")
+  }
+}
 
 positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
   return any(for other in s.messages.used() {
@@ -1974,24 +2120,14 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   }
   let c = &made.checking
   if not any(for x in c.tests.used() { x.sort == .example or x.sort == .property }) { return true }
+  s.take_held(at, &c.module)
   if s.linked(at, &c.module, true, "") == 0 { return true }
   let failures = stack(Lists.List(Tried.Failure))
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   TrialCode.clear(&s.coded)
   if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
-  for x in failures.used() {
-    let text = if x.note == "" then failed_bare
-        else if x.about == .property then failed_property
-        else if x.about == .identity then failed_identity
-        else if x.about == .answer then failed_answer
-        else if x.about == .idle then idle_identity
-        else if x.about == .circular then circular_answer
-        else if x.about == .unused then unused_identity
-        else failed_example
-    let code: Said.Code = if x.about == .circular or x.about == .unused then .X011 else .X004
-    s.say(source = one.source, code = code, start = x.start, end = x.end, text = text, first = x.note, second = "")
-  }
+  s.tell_failures(one.source, failures.used())
   return not s.trial.short
 }
 
@@ -2057,17 +2193,18 @@ export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool,
     if is_root { s.room.push(&roots, name) }
   }
   s.merge.stages = only != ""
-  return s.link_into(at, &own, roots.used(), &s.merge, &s.code, &s.made)
+  return s.link_into(at, &own, roots.used(), true, &s.merge, &s.code, &s.made)
 }
 
 /// Puts [own], the code of the module at [at], and that of all that it calls into [g], and closes what they leave open.
-/// Only what [roots] reach stays. [c] and [made] are room for that work. A mark of a step says at which part it was
-/// made. Returns how many functions there are.
+/// Only what [roots] reach stays, and what lies behind an interface only if [faces] says so. [c] and [made] are room
+/// for that work. A mark of a step says at which part it was made. Returns how many functions there are.
 export positional fn link_into(
   s: &Session,
   at: u32,
   own: &Pir.Module,
   roots: [[u8]],
+  faces: bool,
   g: &Merged.Merge,
   c: &Edited.Code,
   made: &Edited.Written,
@@ -2083,7 +2220,9 @@ export positional fn link_into(
     let m = if k == at then &own else &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module
     for e in m.externals.used() {
       if e.convention != .puck { continue }
-      let other = s.behind(Pir.text(of = &m, symbol = e.library)) else { continue }
+      let library = Pir.text(of = &m, symbol = e.library)
+      let other = s.behind(library) else { continue }
+      if not faces and (s.parts.get(other) else Part()).name != library { continue }
       if any(for x in all.used() { x == other }) { continue }
       s.room.push(&all, other)
     }
