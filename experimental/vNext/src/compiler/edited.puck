@@ -988,13 +988,7 @@ struct Order {
 
 // Has [list], the [part] of the code of [functions], hold only their rows. They move down in their order, each into the
 // place of rows that nobody has.
-positional fn pack(
-  c: &Code,
-  functions: &[Pir.Function],
-  part: Part,
-  list: &Lists.List(T),
-  o: Order,
-) where T in zeroed {
+positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &Lists.List(T), o: Order) where T in zeroed {
   let total = sum(for f in functions { u64(part_of(f, part).count) })
   if total == list.count { return }
   // Those with rows. The others have none wherever they say that these begin.
@@ -1010,12 +1004,9 @@ positional fn pack(
     o.places[has] = wrap(u32(k)) else { return }
     has += 1
   }
-  Sorts.sort_by_key(
-    keys = &o.keys[0..has],
-    ids = &o.places[0..has],
-    room = &o.spare,
-    room_ids = &o.spare_places,
-  ) else { return }
+  Sorts.sort_by_key(keys = &o.keys[0..has], ids = &o.places[0..has], room = &o.spare, room_ids = &o.spare_places) else {
+    return
+  }
   // Where the rows end that were seen, how many of them nobody has, and where those that stay end now.
   var seen: i64 = 0
   var gone: i64 = 0

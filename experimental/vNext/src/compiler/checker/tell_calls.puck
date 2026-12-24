@@ -418,12 +418,10 @@ export positional fn beside(c: &Checking.Checking, node: u32) -> Checking.Found 
     "",
   )
   let unit = c.word(node, 0) == "unit"
-  if let it = c.versions.get(c.chosen) {
-    let own = c.functions.get(it.function) else Checking.Function(outside = "")
-    let many = c.severals.get(own.several) else Checking.Several()
+  if let own = c.functions.get(c.chosen) {
     var part = c.child(own.node, .Where)
     while part != Pir.nowhere bound Views.most {
-      if c.kind(part) == .Where and c.word(part, 1) == c.names.text(many.type) {
+      if c.kind(part) == .Where and c.word(part, 1) == c.names.text(own.type) {
         let end = Telling.span(&c.tree, part).end
         b.more(c.start(c.first(part)), end, if unit then "\nplaceholder: fixed64" else "\nplaceholder: u32")
         return Checking.Found()

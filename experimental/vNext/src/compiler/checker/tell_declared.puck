@@ -40,7 +40,7 @@ positional fn item_kind_word(c: &Checking.Checking, name: [u8], means: Checking.
   if means == .field { return "a state field" }
   if means == .input { return "an input" }
   if means == .constant { return "a constant" }
-  if means == .function or means == .several or means == .foreign { return "a function" }
+  if means == .function or means == .foreign { return "a function" }
   if means == .type or means == .family or means == .state { return "a type" }
   if means == .module { return "a module" }
   if means == .cell { return "a cell" }

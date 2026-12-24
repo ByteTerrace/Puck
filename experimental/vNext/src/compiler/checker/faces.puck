@@ -35,13 +35,18 @@ struct Face {
   is_private: bool = false
 }
 
+// Whether others call [one] itself, and no instance of it.
+positional fn is_alone(one: Checking.Function) -> bool {
+  return one.is_exported and one.whole == nowhere and one.versions.count == 0
+}
+
 /// Writes the interface of the module that [c] checked to [to].
 export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   let f = stack(Face)
   f.it.module = Pir.text(of = &c.module, symbol = c.module.name)
   if c.is_raw { f.it.marks = Interfaces.raw }
   f.it.inputs = inputs(&c, &f)
-  let count = count(for one in c.functions.used() where one.is_exported and one.several == nowhere)
+  let count = count(for one in c.functions.used() where is_alone(one))
   let has_none = c.child(c.child(0, .Module), .Tick) == nowhere and c.scripts.count == 0
   let ticks: u32 = if has_none then 0 else 1
   let functions: &[Interfaces.Function] = c.kept.zeros(sat(count + ticks))
@@ -51,7 +56,7 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   var at = ticks
   for k in 0..c.functions.count {
     let one = c.functions.get(k) else { break }
-    if not one.is_exported or one.several != nowhere { continue }
+    if not is_alone(one) { continue }
     let row = &functions[at] else { break }
     function(&c, &f, k, &row)
     if c.child(0, .Module) == nowhere { Conforms.declared(&row) }
@@ -90,15 +95,11 @@ export positional fn write_private(c: &Checking.Checking, to: &Lists.List(u8)) {
         or one.is_value
         or one.stage != .none
         or one.makes != .nothing
-        or one.is_test {
+        or one.is_test
+        or one.versions.count != 0 {
       continue
     }
-    if one.several != nowhere {
-      let many = c.severals.get(one.several) else { continue }
-      let ver = c.versions.get(one.version) else { continue }
-      if many.is_exported or ver.why != .none { continue }
-      if not any(for placed in c.order.used() { placed == k }) { continue }
-    }
+    if one.whole != nowhere and not any(for placed in c.order.used() { placed == k }) { continue }
     c.kept.push(&picked, k)
   }
   for test in c.tests.used() {
@@ -275,23 +276,27 @@ positional fn scripts(c: &Checking.Checking, f: &Face) -> [Interfaces.Function] 
 
 // Those with versions, as the source has them, and the versions as their `where` lists them.
 positional fn generics(c: &Checking.Checking, f: &Face) {
-  let all: &[Interfaces.Generic] = c.kept.zeros(count(for many in c.severals.used() where many.is_exported))
+  let all: &[Interfaces.Generic] = c.kept.zeros(
+    count(for one in c.functions.used() where one.is_exported and one.versions.count != 0),
+  )
   var at: u32 = 0
-  for many in c.severals.used() {
-    if not many.is_exported { continue }
+  for many in c.functions.used() {
+    if not many.is_exported or many.versions.count == 0 { continue }
+    let own = c.functions.get(many.versions.at) else { break }
     let versions: &[Interfaces.Version] = c.kept.zeros(many.versions.count)
     for k in 0..length(versions) {
-      let one = c.versions.get(many.versions.at + u32(k)) else { break }
+      let place: u32 = wrap(many.versions.at + u32(k))
+      let one = c.functions.get(place) else { break }
       versions[k].kind = u8(one.kind)
       versions[k].lanes = one.lanes
-      function(&c, &f, one.function, &versions[k].as)
+      function(&c, &f, place, &versions[k].as)
       // Whoever calls it makes its code, so nothing is handed over to it as numbers.
       versions[k].as.signature = "fn()->()"
     }
     all[at] = Interfaces.Generic(
       name = c.names.text(many.name),
-      type = if many.type == 0 then "" else c.names.text(many.type),
-      lanes = if many.lanes == 0 then "" else c.names.text(many.lanes),
+      type = if own.type == 0 then "" else c.names.text(own.type),
+      lanes = if own.span == 0 then "" else c.names.text(own.span),
       versions = versions,
     ) else { break }
     wrap(at += 1)
@@ -329,7 +334,7 @@ positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces
   to.gives = type(&c, &f, told(&c, of, of.gives.type))
   // The code of those that leave types open, are chosen from or run in shaders goes to who calls them. All others are
   // handed numbers.
-  if of.opens.count == 0 and of.several == nowhere and not (of.effect == .gpu and of.outside == "") {
+  if of.opens.count == 0 and of.whole == nowhere and not (of.effect == .gpu and of.outside == "") {
     let are_numbers = not any(for param in params { not is_handed(&c, param.type.type) })
         and is_handed(&c, of.gives.type)
     if not are_numbers { TellTypes.hide(&c, of.node) }

@@ -364,7 +364,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
   if not is_named { Stated.unproved(&c, made, "before this call") }
   let from = c.args.count
   c.kept.push(&c.args, into.value)
-  let _ = Handed.call(&c, what.at, from, 0, nowhere, Spans.Span(), node)
+  let _ = Handed.call(&c, what.at, from, nowhere, Spans.Span(), node)
   Places.forget_all(&c)
   for k in 0..length(given) {
     let field = Places.member(&c, there, c.word(c.part(all, wrap(u32(k))), 0))

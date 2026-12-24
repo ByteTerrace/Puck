@@ -42,7 +42,6 @@ export positional fn base(name: [u8]) -> [u8] {
 positional fn target(c: &Checking.Checking, node: u32) -> [u8] {
   if c.kind(node) != .Invoke { return "" }
   let to = Leads.target(&c, node)
-  if to.means == .several { return base(c.names.text((c.severals.get(to.at) else Checking.Several()).name)) }
   if to.means != .function { return "" }
   return base(c.names.text((c.functions.get(to.at) else Checking.Function(outside = "")).name))
 }

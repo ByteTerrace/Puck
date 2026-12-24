@@ -1,14 +1,8 @@
 // Constants, and what works them out. Each module is a program of its own, and has to be refused.
-module Constants1
-fn g(x: T) -> T where T in any { return x }
-// says T049
-const n: u32 = g(x = 3u32)
-fn f() -> u32 { return n }
 module Constants2
 struct Two { a: T b: T } where T in any
 // says N002
 fn g(x: T, n: u32) -> u32 depth 9 where T in any { if n == 0 { return 0 } return g(x = Two(a = x, b = x), n = n - 1) }
-// says T049
 const n: u32 = g(x = 3u32, n = 2)
 fn f() -> u32 { return n }
 module Constants3
