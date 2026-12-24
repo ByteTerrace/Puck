@@ -33,10 +33,11 @@ import Pir
 import Spans
 import Views
 
-// Where what an address can name begins. The program's own memory lies below all of these.
-const buffers_at: u64 = 1 << 30      // the buffers of `stack`
-const tables_at: u64 = 3 << 29
-const cells_at: u64 = 13 << 27
+/// Where what an address can name begins: the buffers of `stack`, the tables by where each lies in [Pir.Module.data],
+/// and the cells. The program's own memory lies below all of these.
+export const buffers_at: u64 = 1 << 30
+export const tables_at: u64 = 3 << 29
+export const cells_at: u64 = 13 << 27
 const functions_at: u64 = 7 << 28    // one address for each function
 const cell_bytes: u32 = 64
 

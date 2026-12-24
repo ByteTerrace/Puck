@@ -201,11 +201,19 @@ export positional fn is_short(c: &Code) -> bool {
 }
 
 /// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
-export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
+export positional fn make(c: &Code, told: &Texts.Writer) -> bool { return c.weave([], &told) and c.link(&told) }
+
+/// Puts small functions into those that call them, as a program has it. The functions [apart] stay what they are.
+/// Returns `false`, and tells why, where the code is wrong then.
+export positional fn weave(c: &Code, apart: [u32], told: &Texts.Writer) -> bool {
   let m = &c.merge.to
-  if not Programs.weave(&c.code, &c.made, &m, c.blocks.used(), &c.linker, stack(Stores.Store), &told) {
-    return false
-  }
+  return Programs.weave_apart(&c.code, &c.made, &m, c.blocks.used(), apart, &c.linker, stack(Stores.Store), &told)
+}
+
+/// Makes the machine code of what [weave] left, and puts it where it can run. Returns `false`, and tells why, if there
+/// is none.
+export positional fn link(c: &Code, told: &Texts.Writer) -> bool {
+  let m = &c.merge.to
   let l = &c.linker
   l.names = Selection.index(&l.room, &m)
   if not Linker.link(&l, &m, c.blocks.used(), &c.low, stack(Stores.Store), &told) { return false }
@@ -293,6 +301,13 @@ export positional fn run(c: &Code, image: u32, nth: u32) {
   if offset == 0 { return }
   let target = ptr(one.base) + (offset - 1)
   c.ended.line = call(at = c.host.call, target = target, frame = address(c.frame), ended = address(c.ended))
+}
+
+/// The address of the code of the block [nth] in [image], or null where this thread has no stack for it.
+export positional fn address_of(c: &Code, image: u32, nth: u32) -> ptr {
+  let one = &c.images.used()[image] else { return null }
+  let offset = one.offsets[nth] else 0
+  return if offset == 0 then null else ptr(one.base) + (offset - 1)
 }
 
 /// Has [Code.frame] be [bytes] zeros that begin on a multiple of the longest vector.

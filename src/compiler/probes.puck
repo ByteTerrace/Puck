@@ -1,0 +1,717 @@
+/// Makes the machine code that a clock times (`puckc measure`): around each function that is asked for a loop that
+/// calls it once for each case of a buffer, between two reads of the counters of the processor.
+///
+///     b.open(host = host, by = &by)
+///     if b.begin(&m, names, &cases, true, &told) and b.make(&by, &cases, &took, false, &told) {
+///       if b.lay_out(&cases, &told) { b.fill(order, &buffer) }
+///     }
+///     b.close()
+///
+/// The functions are those of a module that is linked, by their names. Each stays a function of its own, the code that
+/// the price model has, and a loop calls it as any caller does: the stack lies as the convention says, and the
+/// arguments come from a record of the buffer. Nobody hashes what it gives. In a loop where no call waits, the results
+/// are in their registers and nothing reads them. In one where each call waits for the answer of the one before, the
+/// results become one number, and a part of that which is always zero moves the address of the next record. That number
+/// is 0 wherever the frame says so, and no pass knows it.
+///
+/// Two more functions take the same arguments: one does nothing, and one gives its first argument back. The loops
+/// around them say what the loop, the call and the way from an answer to the next arguments take.
+///
+/// The loops are code of this module, written as text of PIR ([PirText]). They read the counters with `stamp`, a step
+/// that no source can write.
+raw module Probes
+import Arenas
+import Cores
+import Costs
+import Interpreter
+import Lists
+import Merged
+import Pages
+import Pir
+import PirText
+import Spans
+import Supplies
+import Texts
+import TrialCode
+import Verifier
+import Views
+import Workloads
+
+/// Where the frame of a loop has what, in bytes: the address of the first record, how many there are, and a 0 that the
+/// code knows nothing of. Then what the loop writes: three counters before the first call, three after the last one,
+/// and what the last call gave where each waits for the one before. Before the loop they are the time in which the core
+/// was not halted (MPERF), the cycles of the core (APERF) and the time, and after it the time, the cycles and the time
+/// in which the core was not halted.
+export const cases_at: u32 = 0
+export const count_at: u32 = 8
+export const mask_at: u32 = 16
+export const before_at: u32 = 32
+export const after_at: u32 = 56
+export const sum_at: u32 = 80
+/// The bytes of a frame.
+export const frame_bytes: u32 = 128
+
+// The module of the loops.
+const home: [u8] = "Probe"
+
+/// A function that is timed.
+export struct Side {
+  name: u32 = 0          /// Its name in the module of the bench.
+  flood: u32 = 0         /// The block of the loop in which no call waits, from 1, or 0 where there is none.
+  chain: u32 = 0         /// The same for the loop in which each call waits for the answer of the one before.
+  usual: u64 = 0         /// The picoseconds of a call by the price model: usually,
+  chained: u64 = 0       /// where each call waits for the one before,
+  longest: u64 = 0       /// and at the longest. The greatest number says that nobody knows.
+  bytes: u32 = 0         /// The bytes of its code.
+}
+
+/// What is timed. It is large and stays where it is while it is open.
+export struct Bench {
+  code: TrialCode.Code
+  cost: Costs.Cost
+  has_cost: bool
+  core: Cores.Core               /// The processor that the prices are for.
+  image: u32                     /// The image of [code] that is timed.
+  /// The functions that were asked for, then the one that does nothing, then the one that gives its first argument
+  /// back.
+  sides: Lists.List(Side)
+  asked: u32                     /// How many were asked for.
+  now: u32                       /// The block that only reads the time, from 1.
+  takes: Lists.List(Pir.Type)    /// What each of them takes,
+  places: Lists.List(u32)        /// and where that lies in a record.
+  lanes: u32                     /// How many numbers a case has.
+  args: u32                      /// The bytes of a record that the arguments have,
+  stack_at: u32                  /// where the buffers of the case begin behind them,
+  stack_bytes: u32               /// and how many they are.
+  stride: u32                    /// The bytes from one record to the next.
+  cases: u32                     /// How many cases have a record.
+  data: &[u8]                    // The tables of the module that the cases were drawn in, as the interpreter has them.
+  records: &[u8]                 // A record for each case, whose addresses are not yet those of a buffer.
+  fixes: Lists.List(u32)         // Where records have an address of their own buffers,
+  fixed: &[Spans.Span]           // and which of these are of each case.
+}
+
+/// Opens [b], which holds nothing. Returns `false` if the system gives no memory.
+export fn open(b: &Bench, host: TrialCode.Host, by: &Pages.System) -> bool { return b.code.open(host = host, by = &by) }
+
+/// Gives back what [open] and [make] took.
+export fn close(b: &Bench) {
+  if b.has_cost { b.cost.close() }
+  b.code.close()
+}
+
+// ---- The text of the loops
+
+positional fn put(r: &Supplies.Supply, t: &Lists.List(u8), parts: [[u8]]) { for one in parts { r.push_all(&t, one) } }
+
+positional fn type_of(r: &Supplies.Supply, type: Pir.Type) -> [u8] {
+  let room = stack([u8; PirText.longest_type])
+  return r.joined([PirText.type_text(of = type, to = room)])
+}
+
+positional fn put_types(r: &Supplies.Supply, t: &Lists.List(u8), types: [Pir.Type]) {
+  for k in 0..length(types) { put(&r, &t, [if k > 0 then ", " else "", type_of(&r, types[k])]) }
+}
+
+// Whether a value of [type] can be in a record, and become a number of 64 bits.
+positional fn is_plain(type: Pir.Type) -> bool {
+  let kind = type.kind
+  return type.lanes >= 1
+      and (kind == .bool
+          or kind == .ptr
+          or kind == .snorm16
+          or kind == .float32
+          or ((kind.is_integer() or kind.is_fixed()) and kind.bytes() <= 16))
+}
+
+// Puts the steps behind [t] that make a `u64` of the first lane of [value], which is of [type], and gives its name.
+// [tag] is a name that nothing else in the function has.
+positional fn folded(r: &Supplies.Supply, t: &Lists.List(u8), type: Pir.Type, value: [u8], tag: [u8]) -> [u8] {
+  var now = value
+  if type.lanes > 1 {
+    let lane = r.joined(["%", tag, ".l"])
+    put(&r, &t, ["    ", lane, " = extract ", now, ", 0\n"])
+    now = lane
+  }
+  let kind = type.kind
+  if kind == .u64 { return now }
+  let made = r.joined(["%", tag, ".f"])
+  let raw = r.joined(["%", tag, ".r"])
+  if kind == .bool {
+    put(&r, &t, ["    ", made, " = select ", now, ", %one, %zero\n"])
+  } else if kind == .ptr or (kind.is_integer() and not kind.is_signed() and kind.bytes() < 8) {
+    put(&r, &t, ["    ", made, " = convert u64, ", now, "\n"])
+  } else if kind.is_integer() {
+    put(&r, &t, ["    ", made, " = wrap u64, ", now, "\n"])
+  } else if kind == .fixed64 or kind == .unit64 {
+    put(&r, &t, ["    ", raw, " = raw i64, ", now, "\n    ", made, " = wrap u64, ", raw, "\n"])
+  } else if kind == .fixed32 {
+    put(&r, &t, ["    ", raw, " = raw i32, ", now, "\n    ", made, " = wrap u64, ", raw, "\n"])
+  } else if kind == .snorm16 {
+    let wide = r.joined(["%", tag, ".w"])
+    put(&r, &t, ["    ", wide, " = convert fixed32, ", now, "\n    ", raw, " = raw i32, ", wide, "\n"])
+    put(&r, &t, ["    ", made, " = wrap u64, ", raw, "\n"])
+  } else {
+    put(&r, &t, ["    ", raw, " = raw u32, ", now, "\n    ", made, " = convert u64, ", raw, "\n"])
+  }
+  return made
+}
+
+// Puts a function behind [t] that takes what the sides take: one that does nothing, or with [gives] one that gives its
+// first argument back as a number.
+positional fn put_empty(b: &Bench, t: &Lists.List(u8), name: [u8], gives: bool) {
+  let r = &b.code.merge.room
+  put(&r, &t, ["\nfn @", name, "("])
+  for j in 0..b.takes.count {
+    let type = b.takes.get(j) else { break }
+    put(&r, &t, [if j > 0 then ", " else "", "%a", r.decimal(j), ": ", type_of(&r, type)])
+  }
+  if not gives {
+    put(&r, &t, [") -> () effect node {\n  return\n}\n"])
+    return
+  }
+  put(&r, &t, [") -> (u64) effect node {\n  %zero = const u64 0\n  %one = const u64 1\n"])
+  let made = folded(&r, &t, b.takes.get(0) else Pir.Type(), "%a0", "a0")
+  put(&r, &t, ["  return ", made, "\n}\n"])
+}
+
+// Puts the loop [name] around the function [callee], which gives [gives], behind [t]. With [chains] each call waits
+// for the answer of the one before, and with [counts] the loop reads the counters of the core beside the time.
+positional fn put_loop(
+  b: &Bench,
+  t: &Lists.List(u8),
+  name: [u8],
+  callee: [u8],
+  gives: [Pir.Type],
+  chains: bool,
+  counts: bool,
+) {
+  let r = &b.code.merge.room
+  put(&r, &t, ["\nfn @", name, "(%frame: ptr) -> (u32) effect node {\n"])
+  put(&r, &t, ["  %cases = load ptr, %frame + ", r.decimal(cases_at), "\n"])
+  put(&r, &t, ["  %count = load u64, %frame + ", r.decimal(count_at), "\n"])
+  if chains { put(&r, &t, ["  %mask = load u64, %frame + ", r.decimal(mask_at), "\n"]) }
+  put(&r, &t, ["  %zero = const u64 0\n  %one = const u64 1\n"])
+  if counts {
+    put(&r, &t, ["  %two = const u64 2\n"])
+    // The cycles before the other time at both ends, so that the two are counted for as long.
+    put(&r, &t, ["  %c0 = stamp u64, %frame + ", r.decimal(before_at + 8), ", %two\n"])
+    put(&r, &t, ["  %m0 = stamp u64, %frame + ", r.decimal(before_at), ", %one\n"])
+  }
+  put(&r, &t, ["  %t0 = stamp u64, %frame + ", r.decimal(before_at + 16), ", %zero\n"])
+  if chains {
+    put(
+      &r,
+      &t,
+      ["  %k.e, %p.e, %s.e = loop bound 4294967295 carry(%k: u64 = %zero, %p: ptr = %cases, %s: u64 = %zero)"],
+    )
+    put(&r, &t, [" -> (u64, ptr, u64) {\n    %z = and %s, %mask\n    %q = index %p, %z, 1\n"])
+  } else {
+    put(&r, &t, ["  %k.e, %p.e = loop bound 4294967295 carry(%k: u64 = %zero, %p: ptr = %cases) -> (u64, ptr) {\n"])
+  }
+  let from: [u8] = if chains then "%q" else "%p"
+  for j in 0..b.takes.count {
+    let type = b.takes.get(j) else { break }
+    let at = b.places.get(j) else 0
+    put(&r, &t, ["    %a", r.decimal(j), " = load ", type_of(&r, type), ", ", from, " + ", r.decimal(at), "\n"])
+  }
+  put(&r, &t, ["    "])
+  for j in 0..length(gives) { put(&r, &t, [if j > 0 then ", " else "", "%r", r.decimal(j)]) }
+  put(&r, &t, [if length(gives) > 0 then " = " else "", "call @", callee, "("])
+  for j in 0..b.takes.count { put(&r, &t, [if j > 0 then ", " else "", "%a", r.decimal(j)]) }
+  put(&r, &t, [")"])
+  if length(gives) > 0 {
+    put(&r, &t, [" -> ("])
+    put_types(&r, &t, gives)
+    put(&r, &t, [")"])
+  }
+  put(&r, &t, ["\n"])
+  var sum: [u8] = "%zero"
+  if chains {
+    for j in 0..length(gives) {
+      let one = folded(&r, &t, gives[j], r.joined(["%r", r.decimal(j)]), r.joined(["r", r.decimal(j)]))
+      if j == 0 {
+        sum = one
+        continue
+      }
+      let more = r.joined(["%x", r.decimal(j)])
+      put(&r, &t, ["    ", more, " = xor ", sum, ", ", one, "\n"])
+      sum = more
+    }
+  }
+  put(&r, &t, ["    %p.2 = offset %p + ", r.decimal(b.stride), "\n"])
+  put(&r, &t, ["    %k.2 = add.wrap %k, %one\n    %more = lt %k.2, %count\n"])
+  put(&r, &t, ["    next %k.2, %p.2", if chains then ", " else "", if chains then sum else "", " while %more\n  }\n"])
+  put(&r, &t, ["  %t1 = stamp u64, %frame + ", r.decimal(after_at), ", %zero\n"])
+  if counts {
+    put(&r, &t, ["  %c1 = stamp u64, %frame + ", r.decimal(after_at + 8), ", %two\n"])
+    put(&r, &t, ["  %m1 = stamp u64, %frame + ", r.decimal(after_at + 16), ", %one\n"])
+  }
+  if chains { put(&r, &t, ["  store %s.e, %frame + ", r.decimal(sum_at), "\n"]) }
+  put(&r, &t, ["  %done = const u32 0\n  return %done\n}\n"])
+}
+
+// The text of a `stamp` is that of an atomic step, and the verifier takes it in code of a node alone.
+example {
+  let head = "module m\n\nfn @now(%frame: ptr) -> (u64) effect "
+  let body = " {\n  %zero = const u64 0\n  %t = stamp u64, %frame + 8, %zero\n  return %t\n}\n"
+  for effect in stack(["node", "sim"]) {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 65536]))
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    let text = room.joined([head, effect, body])
+    let m = stack(Pir.Module)
+    let told = stack(Texts.Writer(to = stack([u8; 256])))
+    PirText.read(source = text, to = &m, told = &told, from = &arena.source)
+    let made = stack(Lists.List(u8))
+    PirText.write(to = &made, of = &m, from = &arena.source)
+    made.used() == text
+    Verifier.verify(of = &m, told = &told, from = &arena.source) == (effect == "node")
+  }
+}
+
+// ---- What is timed
+
+positional fn up(x: u32, to: u32 in 1..=4096) -> u32 { return wrap(sat(x + (to - 1)) / to * to) }
+
+positional fn row_of(m: &Pir.Module, symbol: u32) -> u32? {
+  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == symbol { return k } }
+  return none
+}
+
+// The symbol of the function [name] of the module of the loops, and the number of its block from 1.
+positional fn block(b: &Bench, name: [u8]) -> u32 {
+  let room = &b.code.merge.room
+  let symbol = Merged.symbol_in(&room, &b.code.merge.to, room.joined([home, ".", name]))
+  return sat(room.put(&b.code.blocks, symbol) + 1)
+}
+
+/// Begins with the module [m], which has the functions [names] and all that they call, and puts the loops around them.
+/// All of them take the same, and [cases] has what they are called with. With [counts] the loops read the cycles of the
+/// core with `rdpru`. Returns `false`, and tells why, where there is nothing to time.
+export positional fn begin(
+  b: &Bench,
+  m: &Pir.Module,
+  names: [[u8]],
+  cases: &Workloads.Cases,
+  counts: bool,
+  told: &Texts.Writer,
+) -> bool {
+  let c = &b.code
+  let room = &c.merge.room
+  c.begin(&m)
+  let to = &c.merge.to
+  if not c.is_whole() {
+    told.write("it calls a function whose code only another program has")
+    return false
+  }
+  let main = room.joined([Pir.text(of = &to, symbol = to.name)])
+  let t = stack(Lists.List(u8))
+  put(&room, &t, ["module ", home, "\n"])
+  // What each side gives, behind each other.
+  let gives = stack(Lists.List(Pir.Type))
+  let given = stack(Lists.List(Spans.Span))
+  for k in 0..length(names) {
+    let symbol = Pir.find(of = &to, name = names[k]) else 0
+    let f = Pir.function(of = &to, symbol = symbol) else {
+      told.write("there is no code of `")
+      told.write(names[k])
+      told.write("`")
+      return false
+    }
+    let types = stack(Lists.List(Pir.Type))
+    for one in (f.values.each(to.values.used())[0..f.params.count] else []) { room.push(&types, one.type) }
+    if k == 0 { room.push_all(&b.takes, types.used()) }
+    let is_same = types.count == b.takes.count
+        and all(for j in 0..types.count { (types.get(j) else Pir.Type()) == (b.takes.get(j) else Pir.Type()) })
+    if not is_same {
+      told.write("`")
+      told.write(names[k])
+      told.write("` does not take what `")
+      told.write(names[0])
+      told.write("` takes")
+      return false
+    }
+    if f.takes.count != 0 or f.effect == .gpu or not all(for one in types.used() { is_plain(one) }) {
+      told.write("`")
+      told.write(names[k])
+      told.write("` takes what no record of numbers holds")
+      return false
+    }
+    let from = gives.count
+    for one in f.gives.each(to.outcomes.used()) { room.push(&gives, one.type) }
+    room.push(&given, Spans.since(at = from, end = gives.count))
+    room.push(&b.sides, Side(name = symbol))
+    put(&room, &t, ["\nextern @side", room.decimal(k), " puck \"", main, "\" \"", names[k], "\" ("])
+    put_types(&room, &t, types.used())
+    put(&room, &t, [") -> ("])
+    put_types(&room, &t, gives.used()[from..] else [])
+    put(&room, &t, [") effect ", PirText.effect_name(f.effect), "\n"])
+  }
+  b.asked = wrap(u32(length(names)))
+  // Where the arguments lie in a record: each on a multiple of its bytes, a vector on one of 32.
+  var at: u32 = 0
+  var wide = false
+  for type in b.takes.used() {
+    let bytes = sat(type.kind.bytes() * u32(type.lanes))
+    let step: u32 = if type.lanes > 1 then 32 else if bytes > 8 then 16 else 8
+    at = up(at, step)
+    room.push(&b.places, at)
+    at = sat(at + (if type.lanes > 1 then up(bytes, 32) else step))
+    b.lanes = sat(b.lanes + u32(type.lanes))
+    wide = wide or type.lanes > 1
+  }
+  if b.lanes != cases.count {
+    told.write("its cases do not have what it takes")
+    return false
+  }
+  b.args = max(up(at, if wide then 32 else 16), 16)
+  var deep: u32 = 0
+  for one in cases.stacks.used() { deep = max(deep, wrap(u32(min(length(one), 1 << 30)))) }
+  b.stack_bytes = up(deep, 16)
+  b.stack_at = if deep == 0 then 0 else up(b.args, 64)
+  b.stride = if deep == 0 then b.args else up(sat(b.stack_at + b.stack_bytes), 64)
+  // A case can hand over a table that only its block names, which the code then lacks: the bytes of all are kept.
+  b.data = room.copy(m.data.used())
+  // The loops: around each side, around a function that does nothing and around one that gives an argument back.
+  put_empty(&b, &t, "null", false)
+  let links = b.takes.count > 0
+  if links { put_empty(&b, &t, "link", true) }
+  let word = stack([Pir.single(kind = .u64)])
+  for k in 0..b.asked {
+    let own = (given.get(k) else Spans.Span()).each(gives.used())
+    let callee = room.joined(["side", room.decimal(k)])
+    put_loop(&b, &t, room.joined(["flood", room.decimal(k)]), callee, own, false, counts)
+    if links and length(own) > 0 and all(for one in own { is_plain(one) }) {
+      put_loop(&b, &t, room.joined(["chain", room.decimal(k)]), callee, own, true, counts)
+    }
+  }
+  put_loop(&b, &t, "flood_null", "null", [], false, counts)
+  if links { put_loop(&b, &t, "chain_link", "link", word, true, counts) }
+  put(&room, &t, ["\nfn @now(%frame: ptr) -> (u32) effect node {\n  %zero = const u64 0\n"])
+  put(&room, &t, ["  %t0 = stamp u64, %frame + ", room.decimal(before_at + 16), ", %zero\n"])
+  put(&room, &t, ["  %done = const u32 0\n  return %done\n}\n"])
+  let probe = stack(Pir.Module)
+  if not PirText.read(source = t.used(), to = &probe, told = &told, from = &room.from) {
+    told.write(" This is a fault of puckc, in the loops of `measure`.")
+    return false
+  }
+  Merged.add(&c.merge, &probe, false, 1, [])
+  if not c.is_whole() {
+    told.write("the loops of `measure` do not find the functions that they call, which is a fault of puckc")
+    return false
+  }
+  for k in 0..b.asked {
+    let own = (given.get(k) else Spans.Span()).each(gives.used())
+    let flood = b.block(room.joined(["flood", room.decimal(k)]))
+    var chain: u32 = 0
+    if links and length(own) > 0 and all(for one in own { is_plain(one) }) {
+      chain = b.block(room.joined(["chain", room.decimal(k)]))
+    }
+    if let side = &b.sides.used()[k] {
+      side.flood = flood
+      side.chain = chain
+    }
+  }
+  let empty = Merged.symbol_in(&room, &to, room.joined([home, ".null"]))
+  let around = b.block("flood_null")
+  room.push(&b.sides, Side(name = empty, flood = around))
+  if links {
+    let link = Merged.symbol_in(&room, &to, room.joined([home, ".link"]))
+    let chained = b.block("chain_link")
+    room.push(&b.sides, Side(name = link, chain = chained))
+  }
+  b.now = b.block("now")
+  // Each side is called from outside too, so that it is the code that a program has for it.
+  for one in b.sides.used() { room.push(&c.blocks, one.name) }
+  return not room.short
+}
+
+// The words that the functions take in registers, as the price model counts them.
+positional fn words(b: &Bench) -> u32 {
+  var all: u32 = 0
+  for type in b.takes.used() { all = sat(all + (if type.kind.bytes() > 8 then 2 else 1) * u32(type.lanes)) }
+  return all
+}
+
+/// Makes the code. What each side does for the [cases] says how its code usually goes, as a `workload` says it to the
+/// price model, and [took] gets the steps that the first side took for each case, as far as it has room. With
+/// [baseline] the code is that for every processor, also where this one has code of its own. Returns `false`, and tells
+/// why, if there is none.
+export positional fn make(
+  b: &Bench,
+  by: &Pages.System,
+  cases: &Workloads.Cases,
+  took: &[u64],
+  baseline: bool,
+  told: &Texts.Writer,
+) -> bool {
+  let c = &b.code
+  let room = &c.merge.room
+  let m = &c.merge.to
+  let apart = stack(Lists.List(u32))
+  for one in b.sides.used() { room.push(&apart, one.name) }
+  if not c.weave(apart.used(), &told) { return false }
+  let did = stack(Workloads.Measured)
+  let nothing: &[u64] = room.zeros(0)
+  for k in 0..b.asked {
+    let side = b.sides.get(k) else { break }
+    let row = row_of(&m, side.name) else {
+      told.write("a function that is timed went into another, which is a fault of puckc")
+      return false
+    }
+    let is_run = if k == 0 then Workloads.measure(&m, &room, row, &cases, &did, &took)
+        else Workloads.measure(&m, &room, row, &cases, &did, &nothing)
+    if not is_run {
+      told.write("the system gives no memory to run the cases")
+      return false
+    }
+  }
+  Interpreter.note(&m, did.seen)
+  if not c.link(&told) { return false }
+  b.image = if baseline then sat(c.images.count - 1) else 0
+  b.core = if c.host.upper then Cores.high else Cores.low
+  if c.isa(b.image) == 2 {
+    b.has_cost = b.cost.open(linked = &c.upper, m = &m, core = b.core, by = &by)
+  } else {
+    b.has_cost = b.cost.open(linked = &c.low, m = &m, core = b.core, by = &by)
+  }
+  if not b.has_cost {
+    told.write("the system gives no memory for the price model")
+    return false
+  }
+  let nobody = greatest(u64)
+  let words = min(b.words(), 63)
+  for k in 0..b.asked {
+    var made = b.sides.get(k) else { break }
+    made.usual = nobody
+    made.chained = nobody
+    made.longest = nobody
+    if let place = b.cost.place_of(made.name) {
+      b.cost.renew(elements = 0, turns = 0)
+      let usual = b.cost.time(place, false)
+      if not b.cost.is_endless and not b.cost.is_wrong { made.usual = usual }
+      b.cost.renew(elements = 0, turns = 0)
+      let longest = b.cost.time(place, true)
+      if not b.cost.is_endless and not b.cost.is_wrong and usual != nobody { made.longest = max(usual, longest) }
+      b.cost.renew(elements = 0, turns = 0)
+      let chained = b.cost.chained(place, words)
+      if not b.cost.is_endless and not b.cost.is_wrong { made.chained = chained }
+      if let one = b.cost.placed[place] { made.bytes = wrap(u32(min(length(one.piece.bytes), 1 << 30))) }
+    }
+    let _ = b.sides.set(index = k, item = made)
+  }
+  return true
+}
+
+// ---- Records
+
+// Where an address of the interpreter lies in a record, or in the code: [own] says that it is one of the buffers of
+// the case, counted from the beginning of the record.
+struct Moved { to: u64 own: bool }
+
+// Where the address [at] of a case lies, whose buffers have [deep] bytes. Nothing moves an address that lies in no
+// buffer of the case and in no table.
+positional fn moved(b: &Bench, at: u64, deep: u64) -> Moved? {
+  if at == 0 { return Moved(to = 0, own = false) }
+  if at >= Interpreter.buffers_at and sat(at - Interpreter.buffers_at) <= deep {
+    return Moved(to = sat(b.stack_at + sat(at - Interpreter.buffers_at)), own = true)
+  }
+  if at < Interpreter.tables_at or sat(at - Interpreter.tables_at) > length(b.data) { return none }
+  return Moved(to = sat(u64(address(b.data)) + sat(at - Interpreter.tables_at)), own = false)
+}
+
+/// Makes the record of each case of [cases]: the numbers that the functions take, behind them the buffers that were
+/// open, and the addresses that lead into those or into a table moved along. Returns `false`, and tells why, where an
+/// argument is an address that leads elsewhere.
+export positional fn lay_out(b: &Bench, cases: &Workloads.Cases, told: &Texts.Writer) -> bool {
+  let room = &b.code.merge.room
+  let count = cases.stacks.count
+  let stride = u64(b.stride)
+  b.cases = count
+  b.records = room.zeros(u64(count) * stride)
+  b.fixed = room.zeros(count)
+  for k in 0..count {
+    let begins = sat(u64(k) * stride)
+    let record = &b.records[begins..sat(begins + stride)] else { return false }
+    let open = cases.stacks.used()[k] else { break }
+    let first = b.fixes.count
+    var lane: u32 = 0
+    for j in 0..b.takes.count {
+      let type = b.takes.get(j) else { break }
+      let each = type.kind.bytes()
+      let at = b.places.get(j) else 0
+      for n in 0..u32(type.lanes) {
+        var value = cases.given.get(wrap(u64(k) * cases.count + lane)) else 0
+        lane = sat(lane + 1)
+        let place = sat(at + n * each)
+        if type.kind == .ptr {
+          let there = b.moved(wrap(u64(value)), length(open)) else {
+            told.write("a case hands over an address that lies in no buffer of the block and in no table")
+            return false
+          }
+          if there.own { room.push(&b.fixes, place) }
+          value = there.to
+        }
+        Views.write_number(&record, place, each, value)
+      }
+    }
+    if let into = &record[b.stack_at..] { if length(open) <= length(into) { Views.copy(to = &into, from = open) } }
+    // A word of a buffer that could be an address into one of them, or into a table, is taken to be one.
+    for w in 0..length(open) / 8 {
+      let place: u32 = wrap(u32(sat(b.stack_at + sat(8 * w))))
+      let value: u64 = Views.read_number(record, place, 8, 0u64)
+      if value < Interpreter.buffers_at or value >= Interpreter.cells_at { continue }
+      let there = b.moved(value, length(open)) else { continue }
+      if there.own { room.push(&b.fixes, place) }
+      Views.write_number(&record, place, 8, there.to)
+    }
+    b.fixed[k] = Spans.since(at = first, end = b.fixes.count) else { break }
+  }
+  return not room.short
+}
+
+/// Puts the records of the cases [order] behind each other into [to], which has room for them, with the addresses of
+/// their own buffers. A call can change these, so whoever times a function fills the room again before each loop.
+export positional fn fill(b: &Bench, order: [u32], to: &[u8]) {
+  let stride = u64(b.stride)
+  let base = u64(address(to))
+  for i in 0..length(order) {
+    let k = order[i]
+    let begins = sat(u64(k) * stride)
+    let from = b.records[begins..sat(begins + stride)] else { break }
+    let at = sat(i * stride)
+    let record = &to[at..sat(at + stride)] else { break }
+    if length(from) > length(record) { break }
+    Views.copy(to = &record, from = from)
+    for place in (b.fixed[k] else Spans.Span()).each(b.fixes.used()) {
+      let there: u64 = Views.read_number(record, place, 8, 0u64)
+      Views.write_number(&record, place, 8, wrap(wrap(base + at) + there))
+    }
+  }
+}
+
+/// Whether a call can change what a record holds, so that it is filled again before each loop.
+export positional fn changes(b: &Bench) -> bool { return b.stack_bytes != 0 }
+
+// ---- Another function in the place of one
+
+// Whether [a] and [b] take and give the same.
+positional fn is_alike(m: &Pir.Module, a: Pir.Function, b: Pir.Function) -> bool {
+  if a.params.count != b.params.count or a.gives.count != b.gives.count { return false }
+  let ours = a.values.each(m.values.used())
+  let theirs = b.values.each(m.values.used())
+  for k in 0..a.params.count {
+    if (ours[k] else Pir.Value()).type != (theirs[k] else Pir.Value()).type { return false }
+  }
+  let given = a.gives.each(m.outcomes.used())
+  let others = b.gives.each(m.outcomes.used())
+  for k in 0..a.gives.count {
+    if (given[k] else Pir.Outcome()).type != (others[k] else Pir.Outcome()).type { return false }
+  }
+  return true
+}
+
+/// The version of the function [of] that the function [name] of [m] calls last: what stands behind [of] in the name of
+/// that one, or `none` where it calls no such function.
+export positional fn version_in(m: &Pir.Module, name: [u8], of: [u8]) -> [u8]? {
+  let f = Pir.function(of = &m, symbol = Pir.find(of = &m, name = name) else 0) else { return none }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return none }
+  var found: [u8] = ""
+  var is_found = false
+  for step in body.steps {
+    if step.op != .call { continue }
+    let text = Pir.text(of = &m, symbol = step.symbol)
+    let rest = text[length(of)..] else { continue }
+    if text[0..length(of)] != of or (rest != "" and (rest[0] else 0) != '\'') { continue }
+    found = rest
+    is_found = true
+  }
+  if not is_found { return none }
+  return found
+}
+
+/// Puts a copy of the function [name] of [m] behind its functions that calls [other] wherever that one calls [of], and
+/// gives its name: both names are those of one version, and both functions take and give the same. [r] is the room of
+/// the rows of [m]. Returns 0, and tells why, where there is no such copy.
+export positional fn put_other(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  name: [u8],
+  of: [u8],
+  other: [u8],
+  told: &Texts.Writer,
+) -> u32 {
+  let f = Pir.function(of = &m, symbol = Pir.find(of = &m, name = name) else 0) else {
+    told.write("there is no code of `")
+    told.write(name)
+    told.write("`")
+    return 0
+  }
+  let was = Pir.find(of = &m, name = of) else 0
+  let now = Pir.find(of = &m, name = other) else 0
+  let ours = Pir.function(of = &m, symbol = was) else {
+    told.write("there is no code of `")
+    told.write(of)
+    told.write("`")
+    return 0
+  }
+  let theirs = Pir.function(of = &m, symbol = now) else {
+    told.write("there is no code of `")
+    told.write(other)
+    told.write("`, which has to be a function of the same module that no type is left open in")
+    return 0
+  }
+  if not is_alike(&m, ours, theirs) {
+    told.write("`")
+    told.write(other)
+    told.write("` does not take and give what `")
+    told.write(of)
+    told.write("` does")
+    return 0
+  }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) or f.takes.count != 0 {
+    told.write("the call leaves something open that only its caller says")
+    return 0
+  }
+  // The rows of [m] go on in other memory while they are written.
+  let params = r.copy(body.params)
+  let outcomes = r.copy(f.gives.each(m.outcomes.used()))
+  let steps = r.copy(body.steps)
+  let values = r.copy(body.values)
+  let regions = r.copy(body.regions)
+  let operands = r.copy(body.operands)
+  let numbers = r.copy(body.numbers)
+  let distances = r.copy(body.distances)
+  let fillers = r.copy(body.fillers)
+  let names = r.copy(body.names)
+  let made = stack(Pir.Function)
+  made = Pir.begin(of = &m)
+  made.name = Merged.symbol_in(&r, &m, r.joined([name, "'against"]))
+  made.effect = f.effect
+  made.depth = f.depth
+  made.calls = f.calls
+  made.counted = f.counted
+  r.push_all(&m.params, params)
+  made.params.count = f.params.count
+  r.push_all(&m.outcomes, outcomes)
+  made.gives.count = f.gives.count
+  for one in steps {
+    var step = one
+    if step.op == .call and step.symbol == was { step.symbol = now }
+    r.push(&m.steps, step)
+  }
+  r.push_all(&m.values, values)
+  r.push_all(&m.regions, regions)
+  r.push_all(&m.operands, operands)
+  r.push_all(&m.numbers, numbers)
+  r.push_all(&m.distances, distances)
+  r.push_all(&m.fillers, fillers)
+  r.push_all(&m.names, names)
+  Pir.finish(of = &m, function = &made)
+  r.push(&m.functions, made)
+  return if r.short then 0 else made.name
+}
