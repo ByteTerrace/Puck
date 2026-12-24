@@ -1,0 +1,20 @@
+module SignedLiterals
+
+const first: i8 = sat(-128i8)
+const last: i16 = wrap(-32768i16 - 1)
+const zero: i32 = wrap(-2147483648i32 * 2)
+const next: i64 = wrap(-9223372036854775808i64 + 1)
+const twice: i128 = wrap(-170141183460469231731687303715884105728i128 << 1)
+const far: i256 = wrap(-0x8000000000000000000000000000000000000000000000000000000000000000i256)
+
+struct Byte { data: [u8; 1 + wrap(-128i8 << 1)] }
+fn origin(x: i32 in wrap(-2147483648i32)..=0) -> i32 { return x }
+
+example {
+  first == -128 and last == 32767 and zero == 0
+  next == -9223372036854775807 and twice == 0 and far == least(i256)
+  size(Byte) == 1 and origin(x = least(i32)) == least(i32)
+  wrap(-128i8) == -128 and sat(-(-128i8)) == 127
+  wrap(-32_768i16 << 1) == 0 and wrap(-0x80000000i32 << 1) == 0
+  sat(-9223372036854775808i64 - 1) == least(i64)
+}

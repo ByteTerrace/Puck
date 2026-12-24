@@ -416,18 +416,9 @@ positional fn worked(
     let _ = TellMath.sum(&c, node, kind, made)
     return a
   }
-  // Where the exact number is past either end of i256, let the words of the step wrap or saturate it.
-  var is_past = false
-  if a.gives == .number and b.gives == .number {
-    if kind.bytes() == 32 and c.function != Pir.nowhere {
-      is_past = Bounds.number(op, a.range.low, b.range.low) == none
-          or (kind == .u256 and op == .subtract and mode == .wrap and a.range.low < b.range.low)
-    }
-    if not is_past { return folded(&c, op, mode, a, b, node) }
-  }
+  if a.gives == .number and b.gives == .number { return folded(&c, op, mode, a, b, node) }
   let range = if fits or c.tries then made else if mode == .saturate then made.saturate(full) else full
-  let ease: Checking.Ease = if is_past then .always
-      else if own.checks and (mode == .wrap or (want.mode == .wrap and c.fails)) then .always
+  let ease: Checking.Ease = if own.checks and (mode == .wrap or (want.mode == .wrap and c.fails)) then .always
       else if op == .shift_right and b.gives == .number then .always
       else if own.checks and mode == .saturate then .asked
       else own.ease
@@ -464,8 +455,9 @@ positional fn worked(
   return Operators.put(&c, what, reads, p, q)
 }
 
-// Unlike range arithmetic, a fold must keep every bit.
-positional fn result(op: Pir.Op, mode: Pir.Mode, x: u256, y: u256) -> u256? {
+// A product can pass the last signed number even for two u128 operands. Keep the low bits or stop at the
+// ends of 256 bits first. Cutting again to a narrower type then gives the same answer as cutting once.
+positional fn arithmetic(op: Pir.Op, mode: Pir.Mode, x: T, y: T) -> T? where T in i256, u256 {
   if op == .add {
     if mode == .wrap { return wrap(x + y) }
     if mode == .saturate { return sat(x + y) }
@@ -481,6 +473,12 @@ positional fn result(op: Pir.Op, mode: Pir.Mode, x: u256, y: u256) -> u256? {
     if mode == .saturate { return sat(x * y) }
     return x * y else none
   }
+  return none
+}
+
+// Unlike range arithmetic, a fold must keep every bit.
+positional fn result(op: Pir.Op, mode: Pir.Mode, x: u256, y: u256) -> u256? {
+  if op == .add or op == .subtract or op == .multiply { return arithmetic(op, mode, x, y) }
   if op == .divide and y != 0 { return x / y }
   if op == .remainder and y != 0 { return x % y }
   if op == .shift_left and y < 256 { return x << y }
@@ -523,13 +521,20 @@ positional fn folded(
   if op == .shift_left and a.kind == .i256 and b.range.low >= 0 and b.range.low < 256 {
     return c.number(.i256, a.range.low << b.range.low, b.after)
   }
-  let made = Bounds.number(op, a.range.low, b.range.low) else {
+  var made: i256 = 0
+  var past = false
+  if let value = Bounds.number(op, a.range.low, b.range.low) {
+    made = value
+  } else if let value = arithmetic(op, mode, a.range.low, b.range.low) {
+    made = value
+    past = true
+  } else {
     return TellTypes.wrong(&c, node, .R001, "This result is outside the range of `i256`.")
   }
   let full = Bounds.full(a.kind)
   let kept = if mode == .saturate then min(max(made, full.low), full.high) else Bounds.cyclic(a.kind, made)
   var found = c.number(a.kind, kept, b.after)
-  found.is_cut = mode == .saturate and kept != made
+  found.is_cut = mode == .saturate and (past or kept != made)
   return found
 }
 

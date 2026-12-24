@@ -119,6 +119,7 @@ Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](ar
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
+- The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
 - Untyped integers default to `i32`. Decimals and vectors require a type, except decimals in shaders default to `float32`.
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
@@ -546,6 +547,10 @@ conversion. In `wrap(wrap(a + b) / 2)` the sum truncates before division.
 Integer vectors and shaders wrap each operation. See [fixed formulas](arithmetic.md#fixed-formulas)
 for `wrap` on `unit64`. Only `add` and `sub` take a wrapping mode on
 `unit64` in [PIR](pir.md).
+
+Constants follow the same rules even when a sum, difference or product
+exceeds 256 bits. For example, with `const m: u128 = greatest(u128)`,
+`wrap(m * m)` gives 1 and `sat(m * m)` gives `m`.
 
 `sat`, `~`, `<<` and a nested `wrap` use operand width, even through an
 untyped binding. Implicit widening requires proof that the result fits
