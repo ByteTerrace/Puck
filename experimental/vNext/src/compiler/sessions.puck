@@ -2197,11 +2197,12 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   if not any(for x in c.tests.used() { x.sort == .example or x.sort == .property }) { return true }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
+  // Whoever links this code later, as `plant` does, gets the lines that hold too.
+  s.take_held(at, &c.module)
   let own = stack(Pir.Module)
   s.take_module(&own, &c.module, &s.trial, true)
   if s.trial.short { return false }
   if not s.is_sound(at, &own) { return true }
-  s.take_held(at, &own)
   if s.linked(at, &own, true, "") == 0 { return true }
   let failures = stack(Lists.List(Tried.Failure))
   s.trial_arena.reset(0)
