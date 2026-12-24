@@ -9,9 +9,10 @@
 ///
 /// The thread stays on one processor, and counts the cycles of the core where that says them (`rdpru`), which time does
 /// not: the core changes its frequency. A sample is thrown away if the system says that the thread did not run all the
-/// time, or if the core changed its frequency in it. Each round takes every loop twice, in an order that is drawn, so
-/// that the two passes say how far the same code is from itself, and two functions are held against each other with the
-/// same cases.
+/// time, if the core changed its frequency in it, or if a loop of calls that do nothing took longer beside it than at
+/// its calmest: then the other thread of the core worked, which no counter of this one shows. Each round takes every
+/// loop twice, in an order that is drawn, so that the two passes say how far the same code is from itself, and two
+/// functions are held against each other with the same cases.
 raw module Measuring
 import Bytes
 import Chance
@@ -54,6 +55,8 @@ const most_rounds: u32 = 2000
 const least_rounds: u32 = 50
 // The nanoseconds that the core works before the first sample, so that its frequency has settled.
 const spin: u64 = 300000000
+// How many calls the loop of empty calls makes that stands before and behind each sample.
+const witness_calls: u64 = 2000
 // The least difference that is told, in thousandths of a cycle: 0.9 cycles, and no less than a hundredth.
 const least_cycles: i64 = 900
 
@@ -66,6 +69,7 @@ enum Why: u8 {
   interrupted = 2      // The thread did not run for all of the time.
   frequency = 3        // The core changed its frequency.
   backwards = 4        // Twice the calls took no longer.
+  shared = 5           // The core did other work beside it.
 }
 
 // What one loop counted: cycles of the core, the time-stamp counter in the loop, the time in which the core was not
@@ -166,7 +170,11 @@ struct Work {
   hertz: u64           // What the time-stamp counter counts in a second.
   drawn: u64
   tried: u64           // The samples,
-  dropped: [u64; 5]    // and those thrown away, by [Why].
+  dropped: [u64; 6]    // and those thrown away, by [Why].
+  // The address of a loop of calls that do nothing, and the fewest cycles that it took: in this row, and in all.
+  witness: u64
+  calm: u64
+  calmest: u64
   rows: u32
   far: u32             // How many rows are far from the model in both loops.
   aparts: Lists.List(i64)
@@ -179,6 +187,7 @@ struct Ask { module: [u8] = "" function: [u8] = "" path: [u8] = "" }
 export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let w = stack(Work)
   w.budget = 2000000000
+  w.calmest = greatest(u64)
   var against: [u8] = ""
   var lines = false
   var plain_time = false
@@ -574,6 +583,8 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   w.cycles = b.core.cycles
   w.picoseconds = b.core.picoseconds
   w.now = u64(b.code.address_of(image, sat(b.now - 1)))
+  w.witness = u64(b.code.address_of(image, sat(b.witness - 1)))
+  w.calm = greatest(u64)
   // The cases that take the most steps are the longest.
   var most: u64 = 0
   for one in took { most = max(most, one) }
@@ -594,7 +605,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   for k in 0..probes.count {
     let one = &probes.used()[k] else { break }
     one.code = u64(b.code.address_of(image, sat(one.block - 1)))
-    if one.code == 0 or w.now == 0 {
+    if one.code == 0 or w.now == 0 or w.witness == 0 {
       told.write("this thread has too little stack for the code")
       return
     }
@@ -653,6 +664,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   let slots = sat(2 * u64(most_rounds + 1) * columns)
   let cycles: &[i64] = r.zeros(slots)
   let ticks: &[i64] = r.zeros(slots)
+  let beside: &[u64] = r.zeros(slots)
   let lows: &[u64x4] = r.zeros(columns)
   for k in 0..columns { lows[k] = u64x4(greatest(u64)) else { break } }
   let turn: &[u32] = r.zeros(columns)
@@ -677,6 +689,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
         let slot = sat(sat(u64(2 * nth + pass) * columns) + k)
         cycles[slot] = call.cycles else { continue }
         ticks[slot] = call.ticks else { continue }
+        beside[slot] = call.beside else { continue }
         if nth == 0 or call.cycles == nothing { continue }
         let was = lows[k] else { continue }
         let now = call.loops
@@ -686,10 +699,14 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
     if nth == 0 { continue }
     row.rounds = nth
     if sat(Os.now_ns() - began) > w.budget { break }
+    if nth < least_rounds or nth % 25 != 0 { continue }
+    w.sift(&cycles, &ticks, &beside)
     let so_far = Taken(cycles = cycles, ticks = ticks, lows = lows, columns = columns, rounds = nth, batch = n)
-    if nth >= least_rounds and nth % 25 == 0 and w.is_narrow(&r, so_far, &probes, b.asked > 1) { break }
+    if w.is_narrow(&r, so_far, &probes, b.asked > 1) { break }
   }
   released(memory)
+  w.sift(&cycles, &ticks, &beside)
+  w.calmest = min(w.calmest, w.calm)
   // What came of it.
   let all = Taken(cycles = cycles, ticks = ticks, lows = lows, columns = columns, rounds = row.rounds, batch = n)
   let empty = find(&probes, b.asked, false, false)
@@ -807,17 +824,50 @@ positional fn pace(run: Run) -> u64 {
 
 // What a call took in a sample, in thousandths of a cycle and of a tick, or [nothing] twice, and what its two loops
 // took: the cycles of the shorter and of the longer one, and the ticks of both.
-struct Call { cycles: i64 = nothing ticks: i64 = nothing loops: u64x4 = u64x4(0) }
+struct Call {
+  cycles: i64 = nothing
+  ticks: i64 = nothing
+  loops: u64x4 = u64x4(0)
+  beside: u64 = 0      // The more cycles of the loops of empty calls before and after it, or 0 where both said nothing.
+}
+
+// Runs the loop of calls that do nothing, and gives its cycles, or 0 where the system got in its way. The same loop
+// takes the same on a core that does nothing else, and more where the other thread of the core works: then both
+// share what the core has, which no counter of the thread shows.
+positional fn watched(w: &Work) -> u64 {
+  let run = clocked(w.now, w.clock, w.frame, w.witness, 0, witness_calls, w.counts)
+  if judged(run) != .none or run.cycles == 0 { return 0 }
+  w.calm = min(w.calm, run.cycles)
+  return run.cycles
+}
+
+// Throws away the samples beside which the core did other work: those whose loop of empty calls took a thirty-second
+// more than the calmest one of the row, and all of a row whose calmest one took an eighth more than that of all rows.
+positional fn sift(w: &Work, cycles: &[i64], ticks: &[i64], beside: &[u64]) {
+  if w.calm == greatest(u64) { return }
+  let quiet = min(w.calmest, w.calm)
+  let most = if w.calm > sat(quiet + quiet / 8) then 0 else sat(w.calm + w.calm / 32)
+  for k in 0..length(beside) {
+    if beside[k] <= most { continue }
+    beside[k] = 0
+    if (cycles[k] else nothing) == nothing { continue }
+    cycles[k] = nothing else { continue }
+    ticks[k] = nothing else { continue }
+    w.dropped[5] = sat(w.dropped[5] + 1)
+  }
+}
 
 // Takes a sample of the loop at [code]: n calls and then 2n, with the records of the cases [order] in [room].
 positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: &[u8], n: u64) -> Call {
   let stride = u64(b.stride)
   let small = &room[0..sat(n * stride)] else { return Call() }
   let large = &room[sat(n * stride)..sat(sat(3 * n) * stride)] else { return Call() }
+  let before = w.watched()
   if b.changes() { b.fill(order[0..n] else [], &small) }
   let one = clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts)
   if b.changes() { b.fill(order[n..sat(3 * n)] else [], &large) }
   let two = clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts)
+  let after = w.watched()
   var why = judged(one)
   if why == .none { why = judged(two) }
   // A core that changed its frequency within the sample took the two loops at another pace.
@@ -830,13 +880,14 @@ positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: 
   w.tried = sat(w.tried + 1)
   if why != .none {
     let at = u8(why)
-    if at < 5 { w.dropped[at] = sat(w.dropped[at] + 1) }
+    if at < 6 { w.dropped[at] = sat(w.dropped[at] + 1) }
     return Call()
   }
   return Call(
     cycles = wrap(i64(min(u128(sat(two.cycles - one.cycles)) * 1000 / max(n, 1), 1 << 62))),
     ticks = wrap(i64(min(u128(sat(two.ticks - one.ticks)) * 1000 / max(n, 1), 1 << 62))),
     loops = (one.cycles, two.cycles, one.ticks, two.ticks),
+    beside = max(before, after),
   )
 }
 
@@ -1257,7 +1308,7 @@ positional fn say_end(w: &Work, p: &Excerpts.Page) {
     p.write_number(w.far)
     p.write(" are more than a quarter from the model in both loops (*).\n")
   }
-  let gone = sat(sat(w.dropped[1] + w.dropped[2]) + sat(w.dropped[3] + w.dropped[4]))
+  let gone = sat(sat(sat(w.dropped[1] + w.dropped[2]) + sat(w.dropped[3] + w.dropped[4])) + w.dropped[5])
   p.write("Of ")
   p.write_number(w.tried)
   p.write(" samples ")
@@ -1268,9 +1319,11 @@ positional fn say_end(w: &Work, p: &Excerpts.Page) {
   p.write_number(w.dropped[1])
   p.write(" in which the system moved it or mended a page, ")
   p.write_number(w.dropped[3])
-  p.write(" in which the core changed its frequency, and ")
+  p.write(" in which the core changed its frequency, ")
   p.write_number(w.dropped[4])
-  p.write(" in which twice the calls took no longer.\n")
+  p.write(" in which twice the calls took no longer,\nand ")
+  p.write_number(w.dropped[5])
+  p.write(" beside which the core did other work: a loop of empty calls took longer there.\n")
 }
 
 // ---- The same as JSON

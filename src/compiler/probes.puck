@@ -77,6 +77,10 @@ export struct Bench {
   sides: Lists.List(Side)
   asked: u32                     /// How many were asked for.
   now: u32                       /// The block that only reads the time, from 1.
+  /// The block of a loop of calls that take and do nothing, from 1. It is the same code in every bench, so what it
+  /// takes says whether the core does other work meanwhile.
+  witness: u32
+  none: u32                      // The function that it calls.
   takes: Lists.List(Pir.Type)    /// What each of them takes,
   places: Lists.List(u32)        /// and where that lies in a record.
   lanes: u32                     /// How many numbers a case has.
@@ -176,7 +180,8 @@ positional fn put_empty(b: &Bench, t: &Lists.List(u8), name: [u8], gives: bool) 
 }
 
 // Puts the loop [name] around the function [callee], which gives [gives], behind [t]. With [chains] each call waits
-// for the answer of the one before, and with [counts] the loop reads the counters of the core beside the time.
+// for the answer of the one before, and with [counts] the loop reads the counters of the core beside the time. A
+// [bare] callee takes nothing.
 positional fn put_loop(
   b: &Bench,
   t: &Lists.List(u8),
@@ -185,8 +190,10 @@ positional fn put_loop(
   gives: [Pir.Type],
   chains: bool,
   counts: bool,
+  bare: bool,
 ) {
   let r = &b.code.merge.room
+  let takes = if bare then 0 else b.takes.count
   put(&r, &t, ["\nfn @", name, "(%frame: ptr) -> (u32) effect node {\n"])
   put(&r, &t, ["  %cases = load ptr, %frame + ", r.decimal(cases_at), "\n"])
   put(&r, &t, ["  %count = load u64, %frame + ", r.decimal(count_at), "\n"])
@@ -210,7 +217,7 @@ positional fn put_loop(
     put(&r, &t, ["  %k.e, %p.e = loop bound 4294967295 carry(%k: u64 = %zero, %p: ptr = %cases) -> (u64, ptr) {\n"])
   }
   let from: [u8] = if chains then "%q" else "%p"
-  for j in 0..b.takes.count {
+  for j in 0..takes {
     let type = b.takes.get(j) else { break }
     let at = b.places.get(j) else 0
     put(&r, &t, ["    %a", r.decimal(j), " = load ", type_of(&r, type), ", ", from, " + ", r.decimal(at), "\n"])
@@ -218,7 +225,7 @@ positional fn put_loop(
   put(&r, &t, ["    "])
   for j in 0..length(gives) { put(&r, &t, [if j > 0 then ", " else "", "%r", r.decimal(j)]) }
   put(&r, &t, [if length(gives) > 0 then " = " else "", "call @", callee, "("])
-  for j in 0..b.takes.count { put(&r, &t, [if j > 0 then ", " else "", "%a", r.decimal(j)]) }
+  for j in 0..takes { put(&r, &t, [if j > 0 then ", " else "", "%a", r.decimal(j)]) }
   put(&r, &t, [")"])
   if length(gives) > 0 {
     put(&r, &t, [" -> ("])
@@ -382,13 +389,16 @@ export positional fn begin(
   for k in 0..b.asked {
     let own = (given.get(k) else Spans.Span()).each(gives.used())
     let callee = room.joined(["side", room.decimal(k)])
-    put_loop(&b, &t, room.joined(["flood", room.decimal(k)]), callee, own, false, counts)
+    put_loop(&b, &t, room.joined(["flood", room.decimal(k)]), callee, own, false, counts, false)
     if links and length(own) > 0 and all(for one in own { is_plain(one) }) {
-      put_loop(&b, &t, room.joined(["chain", room.decimal(k)]), callee, own, true, counts)
+      put_loop(&b, &t, room.joined(["chain", room.decimal(k)]), callee, own, true, counts, false)
     }
   }
-  put_loop(&b, &t, "flood_null", "null", [], false, counts)
-  if links { put_loop(&b, &t, "chain_link", "link", word, true, counts) }
+  put_loop(&b, &t, "flood_null", "null", [], false, counts, false)
+  if links { put_loop(&b, &t, "chain_link", "link", word, true, counts, false) }
+  // A loop of calls that take and do nothing is the same code in every bench.
+  put(&room, &t, ["\nfn @none() -> () effect node {\n  return\n}\n"])
+  put_loop(&b, &t, "witness", "none", [], false, counts, true)
   put(&room, &t, ["\nfn @now(%frame: ptr) -> (u32) effect node {\n  %zero = const u64 0\n"])
   put(&room, &t, ["  %t0 = stamp u64, %frame + ", room.decimal(before_at + 16), ", %zero\n"])
   put(&room, &t, ["  %done = const u32 0\n  return %done\n}\n"])
@@ -423,8 +433,11 @@ export positional fn begin(
     room.push(&b.sides, Side(name = link, chain = chained))
   }
   b.now = b.block("now")
+  b.witness = b.block("witness")
+  b.none = Merged.symbol_in(&room, &to, room.joined([home, ".none"]))
   // Each side is called from outside too, so that it is the code that a program has for it.
   for one in b.sides.used() { room.push(&c.blocks, one.name) }
+  room.push(&c.blocks, b.none)
   return not room.short
 }
 
@@ -452,6 +465,7 @@ export positional fn make(
   let m = &c.merge.to
   let apart = stack(Lists.List(u32))
   for one in b.sides.used() { room.push(&apart, one.name) }
+  room.push(&apart, b.none)
   if not c.weave(apart.used(), &told) { return false }
   let did = stack(Workloads.Measured)
   let nothing: &[u64] = room.zeros(0)

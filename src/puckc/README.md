@@ -148,7 +148,10 @@ loops are.
 The thread stays on one processor and counts the cycles of the core with `rdpru`, which a change of frequency does
 not move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown away if the
 system says that the thread did not run all the time or was moved, or if the core changed its frequency in it, and the
-command says how many. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
+command says how many. No counter of a thread shows that the other thread of its core works, and the same code then
+takes up to twice the cycles. So a loop of calls that do nothing runs before and after each sample. A sample goes if
+that took a thirty-second more than at its calmest in the row, and a whole row if its calmest took an eighth more than
+that of the rows before. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
 is from itself, and two functions meet the same cases in the same pass. Their difference is the middle one of these
 pairs, between the two numbers that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval
 holds 0, where the first function is as far from itself, or where the difference is under 0.9 cycles or a hundredth:
