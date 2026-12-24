@@ -162,7 +162,13 @@ positional fn weave_told(
   }
   keys.open(&m, store.is_open)
   Inliner.run(&c, &to, &m, says, &keys, &store)
-  if not is_sound(&c, &m, "inlining", &told) { return false }
+  // Many went into all of their callers.
+  Merged.keep(&c, &m, roots, false)
+  if not is_sound(&c, &m, "inlining", &told) {
+    // What was kept counts as sound, so nothing of this may stay.
+    store.forget()
+    return false
+  }
   tell(watch, .inlined)
   Blocks.run(&c, &to, &m, stays, &keys, &store)
   tell(watch, .blocks)
@@ -174,7 +180,9 @@ positional fn weave_told(
     told.write("` that were kept are not what is made now. Something reads what their key leaves out")
     return false
   }
-  return is_sound(&c, &m, "handing blocks over", &told)
+  if is_sound(&c, &m, "handing blocks over", &told) { return true }
+  store.forget()
+  return false
 }
 
 // Whether the code is right after a pass, whose name [after] is. The next one trusts what it gets: with code that is

@@ -437,10 +437,12 @@ example {
   b.roots = stack(["main"])
   let key = room.copy(key_of(&b, &m))
   key != ""
-  // What the key leaves out: where rows begin in the tables, the names of values and functions, and the marks.
+  // What the key leaves out: where rows begin in the tables, the names of values and functions, whether somebody
+  // verified them, and the marks.
   unnoticed(&b, &m, key, &m.functions.used(), size(Pir.Function), (it) {
     var own = it
     own.name = 0
+    own.sound = .new
     own.names = Spans.Span()
     own.params.at = 0
     own.gives.at = 0

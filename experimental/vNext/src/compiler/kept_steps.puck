@@ -12,7 +12,8 @@
 ///     }
 ///
 /// [take] puts what was kept in the place of the function, and hands back the numbers that the pass said beside it. A
-/// function that a pass leaves as it was is kept as such, without its steps.
+/// function that a pass leaves as it was is kept as such, without its steps. What is kept was verified by the build
+/// that made it, so it counts as sound ([Pir.Function.sound]).
 ///
 /// The digest of a function is of its text ([CodeKeys.put_function]), and what that names is counted as it comes there.
 /// It stays known until a pass changes the function, so the next key takes no longer for a large one than for a small
@@ -190,6 +191,8 @@ export positional fn take(
     var now = CodeKeys.read_function(made.steps, met, &rows, &m) else { return false }
     now.name = was.name
     now.effect = was.effect
+    // It was verified then: who finds a mistake has the store forget it.
+    now.sound = .alone
     let _ = m.functions.set(index = row, item = now)
     if let own = &k.codes[was.name] { own = Code(digest = made.digest, met = met) }
   }

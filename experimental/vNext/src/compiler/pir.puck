@@ -302,6 +302,13 @@ export struct Param {
 /// A result of a function.
 export struct Outcome { type: Type = Type() binding: Binding = Binding() }
 
+/// What [Verifier] found out about a function, as it is.
+export enum Sound: u8 {
+  new = 0    /// Nothing yet.
+  alone = 1  /// It is right by itself: in another module, or in another build.
+  here = 2   /// It is right, and so is what it asks of the others that its module had then.
+}
+
 /// A function. Its code is the rows that the spans from [steps] on say, and region 0 is its body. The first values are
 /// its parameters.
 export struct Function {
@@ -329,6 +336,9 @@ export struct Function {
   distances: Spans.Span = Spans.Span()
   fillers: Spans.Span = Spans.Span()
   names: Spans.Span = Spans.Span()
+  /// Whoever gives it other steps does so with [take_code], and whoever changes what it takes, gives or may do says
+  /// that it is [Sound.new] again.
+  sound: Sound = .new
 }
 
 /// A push block, and a member of one.
@@ -583,6 +593,17 @@ export fn finish(of: &Module, function: &Function) {
   function.distances = Spans.since(at = function.distances.at, end = of.distances.count)
   function.fillers = Spans.since(at = function.fillers.at, end = of.fillers.count)
   function.names = Spans.since(at = function.names.at, end = of.names.count)
+}
+
+/// Has [function] have the code of [rows], which [begin] and [finish] made. Its distances and fillers stay.
+export fn take_code(function: &Function, rows: Function) {
+  function.steps = rows.steps
+  function.values = rows.values
+  function.regions = rows.regions
+  function.operands = rows.operands
+  function.numbers = rows.numbers
+  function.names = rows.names
+  function.sound = .new
 }
 
 /// Shows the code of [function] in [to]. Returns `false` if its rows do not lie in the module's tables.

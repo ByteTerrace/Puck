@@ -257,6 +257,10 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
   made.depth = f.depth
   made.calls = f.calls
   made.holds = f.holds
+  // What it names has other numbers here, which the verifier looks at again. A shape stands in no step that names one.
+  let is_plain = f.stage == .none and f.push == 0 and f.takes.count + f.fillers.count + f.distances.count == 0
+  let is_right = f.sound != .new and is_plain and not any(for one in body.params { one.behind != 0 })
+  made.sound = if is_right then .alone else .new
   for one in body.params {
     var param = one
     param.binding = g.binding(&m, one.binding)

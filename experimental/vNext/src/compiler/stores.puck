@@ -25,7 +25,7 @@ import Sha256
 import Supplies
 
 /// A result, the pack that it was read from, and the last one that has it, both counted from 1.
-export struct Item { key: [u8] bytes: [u8] from: u32 pack: u32 }
+export struct Item { key: [u8] = "" bytes: [u8] = "" from: u32 = 0 pack: u32 = 0 }
 
 /// What one thing took: the places of the results in [Store.items].
 export struct Pack { name: [u8] items: Lists.List(u32) }
@@ -42,6 +42,7 @@ export struct Store {
   packs: Lists.List(Pack)
   pack: u32               // The one that is under way.
   fresh: bool             // Whether it has something that did not come from its own bytes.
+  began: u32              // How many items there were when it began.
 }
 
 /// Opens [s]. Returns `false` if the system gives no memory.
@@ -63,6 +64,7 @@ export fn close(s: &Store) {
 export positional fn begin(s: &Store, name: [u8]) -> bool {
   if not s.is_open { return false }
   s.fresh = false
+  s.began = s.items.count
   for k in 0..s.packs.count {
     let one = s.packs.get(k) else { break }
     if one.name != name { continue }
@@ -117,6 +119,16 @@ export positional fn put(s: &Store, key: [u8], bytes: [u8]) {
   s.note(number)
 }
 
+/// Forgets what was put in since [begin]: it was no result.
+export positional fn forget(s: &Store) {
+  for number in s.began..s.items.count {
+    let one = &s.items.used()[number] else { break }
+    if one.from != 0 { continue }
+    // Nothing has this key, so nobody finds it.
+    one.key = ""
+  }
+}
+
 /// Takes in what [write] wrote for the pack that is under way. Bytes that are something else give nothing.
 export positional fn read(s: &Store, bytes: [u8]) {
   let digest = bytes[0..Pens.digest_bytes] else { return }
@@ -145,9 +157,10 @@ export positional fn write(s: &Store, room: &Supplies.Supply) -> [u8] {
   p.write(&room.from)
   let _ = p.digest("")
   let _ = p.digest(s.own)
-  let _ = p.word(pack.items.count)
+  let _ = p.word(count(for number in pack.items.used() where (s.items.get(number) else Item()).key != ""))
   for number in pack.items.used() {
     let one = s.items.get(number) else { break }
+    if one.key == "" { continue }
     let _ = p.digest(one.key)
     let _ = p.long_text(one.bytes)
   }
@@ -207,6 +220,18 @@ example {
   // What came from another pack is new to this one.
   t.find(one) == "a"
   t.write(&room) != ""
+  // What is forgotten is neither found nor written.
+  t.begin("z")
+  let three: [u8] = "a third one, which is no result."
+  t.put(three, "c")
+  t.forget()
+  t.find(three) == ""
+  t.find(one) == "a"
+  let left = stack(Store)
+  over(&left, stack([u8; 8192]))
+  left.begin("z")
+  left.read(t.write(&room))
+  left.find(one) == "a" and left.find(three) == ""
   // Another compiler takes nothing of it.
   let v = stack(Store)
   over(&v, stack([u8; 8192]))

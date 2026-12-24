@@ -233,6 +233,7 @@ positional fn raise(w: &Work, m: &Pir.Module) {
       if own.touches or any(for s in steps { s.op == .call and (w.all[s.symbol] else Own()).touches }) {
         own.touches = true
         f.effect = if f.effect == .pure then .sim else .present
+        f.sound = .new
         again = true
       }
     }

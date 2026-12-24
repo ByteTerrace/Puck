@@ -438,12 +438,7 @@ positional fn put_back(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, k: 
   Edited.put_into(&to, &m, &c, &c.rows)
   Pir.finish(of = &m, function = &rows)
   let own = &m.functions.used()[k] else { return }
-  own.steps = rows.steps
-  own.values = rows.values
-  own.regions = rows.regions
-  own.operands = rows.operands
-  own.numbers = rows.numbers
-  own.names = rows.names
+  Pir.take_code(function = &own, rows = rows)
   own.distances = Spans.Span(at = m.distances.count)
   own.fillers = Spans.Span(at = m.fillers.count)
 }

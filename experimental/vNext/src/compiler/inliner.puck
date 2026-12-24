@@ -477,12 +477,7 @@ export positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module,
   c.rows.push_all(&m.operands, to.operands.used())
   Pir.finish(of = &m, function = &made)
   let row = &m.functions.used()[number] else { return }
-  row.steps = made.steps
-  row.values = made.values
-  row.regions = made.regions
-  row.operands = made.operands
-  row.numbers = made.numbers
-  row.names = made.names
+  Pir.take_code(function = &row, rows = made)
 }
 
 // Puts a function without calls in the place of each call that needs only some of its results, where what gives those is
