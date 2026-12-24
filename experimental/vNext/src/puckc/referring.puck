@@ -86,7 +86,13 @@ export positional fn reference(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   a.table.keeps = true
   for k in 0..a.table.programs.count {
     if not Checkout.check(&m, &a.table, k, [], false) { return 1 }
-    price(&a, &j, (a.table.programs.get(k) else Symbols.Program()).session)
+    let session = (a.table.programs.get(k) else Symbols.Program()).session
+    price(&a, &j, session)
+    // Nothing is priced any more once memory was short, and the pages would say nothing of that.
+    if Symbols.session_at(session)[0].room.short {
+      let _ = Workspace.refuse(first = "the system gives no memory to price this", second = "", third = "")
+      return 1
+    }
     a.table.let_go(program = k)
   }
   a.table.settle(links = true)

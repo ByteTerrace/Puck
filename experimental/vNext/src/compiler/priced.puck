@@ -567,6 +567,8 @@ export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -
   if not s.read_face(checked.interface, &face) { return false }
   let own = stack(Pir.Module)
   own = checked.module
+  // The functions that [put_caller] adds need names, and those in the indexes of the module itself would stay there.
+  Edited.own_names(&r, &own)
   let functions = face.functions
   let from = to.count
   for f in functions {
