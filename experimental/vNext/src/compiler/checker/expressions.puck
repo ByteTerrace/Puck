@@ -2117,7 +2117,7 @@ export positional fn by_data(c: &Checking.Checking, of: Checking.Found, counts: 
   c.kept.push(&c.widens, of.value)
   while c.widens.count > 0 bound nowhere {
     let value = c.widens.pop() else { break }
-    let known = c.draft.known(value)
+    let known = c.draft.known(value)[0]
     let maker = c.draft.code.step(c.draft.code.maker(value))
     if maker.op == .nothing {
       // Whether two formulas are equal is as easy to guess as it is of two numbers.
@@ -2156,14 +2156,14 @@ positional fn takes_bits(c: &Checking.Checking, value: u32) -> bool {
 
 // Whether [value] is a constant, the counter of a loop, or a sum of those.
 positional fn steady(c: &Checking.Checking, value: u32, fresh: bool) -> bool {
-  let known = c.draft.known(value)
+  let known = c.draft.known(value)[0]
   if known.range.is_one() or known.counts { return true }
   if not fresh { return false }
   let at = c.draft.code.maker(value)
   let op = c.draft.code.step(at).op
-  let a = c.draft.known(c.draft.code.read_at(at, 0))
+  let a = c.draft.known(c.draft.code.read_at(at, 0))[0]
   if op == .convert { return a.range.is_one() or a.counts }
-  let b = c.draft.known(c.draft.code.read_at(at, 1))
+  let b = c.draft.known(c.draft.code.read_at(at, 1))[0]
   return (op == .add or op == .subtract) and (a.range.is_one() or a.counts) and (b.range.is_one() or b.counts)
 }
 
@@ -3485,7 +3485,7 @@ positional fn lost(c: &Checking.Checking, found: Checking.Found) -> Checking.Fou
     let maker = code.maker(found.value)
     if code.step(maker).op == .wrap {
       let value = code.read_at(maker, 0)
-      let fits = Bounds.takes(found.kind, code.type(value).kind, c.draft.known(value).range)
+      let fits = Bounds.takes(found.kind, code.type(value).kind, c.draft.known(value)[0].range)
       return Natives.marked(&c, found, not fits)
     }
   }

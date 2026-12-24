@@ -105,7 +105,7 @@ positional fn copy(c: &Checking.Checking, value: u32, first: u32) -> u32 depth C
   let count = min(code.step(maker).operands.count, 2)
   let reads = stack([u32; 2])
   for nth in 0..count { reads[nth] = copy(&c, code.read_at(maker, nth), first) else value }
-  let known = c.draft.known(value)
+  let known = c.draft.known(value)[0]
   let made = c.draft.put(code.step(maker), reads[0..count], code.type(value), known.range, known.label)
   c.learned.learn(&c.draft, value, 0, made)
   c.learned.learn(&c.draft, made, 0, value)

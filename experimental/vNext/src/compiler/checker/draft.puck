@@ -16,6 +16,7 @@ import Growable
 import Kinds
 import Lists
 import Names
+import Pages
 import Pir
 import Spans
 
@@ -79,6 +80,7 @@ export struct Given { turn: u32 count: u32 }
 export struct Draft {
   code: Edited.Code
   about: Lists.List(Known)  /// By the numbers of the values.
+  unknown: [Known; 1]       /// What is known of a value that is not there, which [take_memory] writes.
   region: u32            /// Where steps are put.
   constants: Lists.List(Constant)
   around: Lists.List(Around)
@@ -134,28 +136,29 @@ export positional fn put_before(d: &Draft, at: u32) {
   d.stands(d.site(at))
 }
 
-/// Begins a function: what the last one held is gone.
-export positional fn begin(d: &Draft, to: &Edited.Written) {
-  d.code.arena.reset(0)
-  d.code.room.open(&d.code.arena.source)
-  d.code.forget(&to, false)
-  empty(&d.about)
-  empty(&d.constants)
-  empty(&d.around)
-  empty(&d.given)
-  empty(&d.reaches)
-  empty(&d.lanes)
-  empty(&d.ends)
-  empty(&d.terms)
-  empty(&d.words)
-  empty(&d.apart)
-  empty(&d.early)
-  empty(&d.copied)
-  d.region = d.code.region(nowhere)
+/// Takes memory from [by], at most [most] bytes. Returns `false` if there is none.
+export positional fn take_memory(d: &Draft, by: &Pages.System, most: u64) -> bool {
+  d.unknown[0] = Known()
+  return d.code.arena.open(by = &by, most = most)
 }
 
-positional fn empty(of: &Lists.List(T)) where T in any {
-  of = Lists.List(memory = [])
+/// Begins a function: what the last one held is gone.
+export positional fn begin(d: &Draft, to: &Edited.Written) {
+  d.code.arena.reset_keeping(to = 0, spare = Edited.between)
+  d.code.forget(&to, false)
+  Edited.begin_again(&d.about, &d.code.room)
+  Edited.begin_again(&d.constants, &d.code.room)
+  Edited.begin_again(&d.around, &d.code.room)
+  Edited.begin_again(&d.given, &d.code.room)
+  Edited.begin_again(&d.reaches, &d.code.room)
+  Edited.begin_again(&d.lanes, &d.code.room)
+  Edited.begin_again(&d.ends, &d.code.room)
+  Edited.begin_again(&d.terms, &d.code.room)
+  Edited.begin_again(&d.words, &d.code.room)
+  Edited.begin_again(&d.apart, &d.code.room)
+  Edited.begin_again(&d.early, &d.code.room)
+  Edited.begin_again(&d.copied, &d.code.room)
+  d.region = d.code.region(nowhere)
 }
 
 /// Whether something had no room.
@@ -170,12 +173,14 @@ export positional fn value(d: &Draft, type: Pir.Type, range: Bounds.Range, label
   return d.code.room.put(&d.code.values, Pir.Value(type = type, step = nowhere))
 }
 
-/// What is known of [value].
-export positional fn known(d: &Draft, value: u32) -> Known { return d.about.get(value) else Known() }
+/// What is known of [value], as the one element of a view: a row is large, and hardly anybody reads all of it.
+export positional fn known(d: &Draft, value: u32) -> [Known] where length(result) == 1 {
+  return d.about.used()[value..u64(value) + 1] else d.unknown
+}
 
 /// The value that stands for the lane [nth] of the vector [of], if one does.
 export positional fn lane(d: &Draft, of: u32, nth: u32) -> u32? {
-  var at = d.known(of).lanes
+  var at = d.known(of)[0].lanes
   while at != 0 bound nowhere {
     let own = d.lanes.get(at - 1) else { break }
     if own.nth == nth { return own.value }
@@ -208,7 +213,7 @@ export positional fn keep_lane(d: &Draft, of: u32, nth: u32, value: u32) {
 /// Notes that [value] is the same number as [first].
 export positional fn set_same(d: &Draft, value: u32, first: u32) {
   if value == first { return }
-  let was = known(&d, first).same
+  let was = known(&d, first)[0].same
   if let own = &d.about.used()[value] { own.same = if was != 0 then was else sat(first + 1) }
 }
 
@@ -325,7 +330,7 @@ export positional fn behind_constants(d: &Draft, after: u32) -> u32 {
 /// Has the constant that [value] is, which only one step reads, be the number of the type [kind].
 export positional fn become(d: &Draft, value: u32, kind: Kinds.Kind) {
   let type = Pir.single(kind = kind)
-  let number = known(&d, value).range.low
+  let number = known(&d, value)[0].range.low
   let lanes = d.code.lanes_of(Bounds.bits(kind, number), type)
   if let step = &d.code.steps.used()[d.code.maker(value)] { step.extra = lanes }
   d.retype(value, kind)
@@ -340,7 +345,7 @@ export positional fn retype(d: &Draft, value: u32, kind: Kinds.Kind) {
 /// is not [always] is left out where the code runs before it is asked for. It goes behind the step [after], or behind
 /// all others where that is [nowhere].
 export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: bool, after: u32) -> u32 {
-  let known = d.known(value)
+  let known = d.known(value)[0]
   let type = d.code.type(value)
   let at = d.code.numbers.count
   d.code.room.push(&d.code.numbers, wrap(u128(range.low)))
@@ -423,7 +428,7 @@ export positional fn past_zeros(d: &Draft, at: u32) -> u32 {
     let next = code.place(last).after
     if next == nowhere or code.step(next).op != .constant { break }
     let zero = code.result(next)
-    let range = d.known(zero).range
+    let range = d.known(zero)[0].range
     if range.low != 0 or range.high != 0 or code.type(zero) != code.type(code.give_at(at, nth)) { break }
     last = next
   }
@@ -458,7 +463,7 @@ positional fn is_for(d: &Draft, at: u32, own: u32, value: u32, all: [u32]) -> bo
 export positional fn is_kept(d: &Draft, at: u32) -> bool {
   let step = d.code.step(at)
   if step.op == .add or step.op == .subtract or step.op == .multiply {
-    return (is_exact(step) or step.mode == .saturate) and not d.known(d.code.result(at)).is_free
+    return (is_exact(step) or step.mode == .saturate) and not d.known(d.code.result(at))[0].is_free
   }
   if step.op == .divide or step.op == .remainder or step.op == .shift_left { return true }
   if step.op == .shift_right { return d.code.step(d.code.maker(d.code.read_at(at, 1))).op != .constant }
@@ -623,9 +628,9 @@ export positional fn finish(d: &Draft, root: u32, first: u32, named: u32, params
 /// Has the step [at] read what stands for its operands. A proof goes by the name of what it is about, which may be
 /// another value by now.
 export positional fn settle(d: &Draft, at: u32) {
-  let was = d.known(d.code.read_at(at, 0)).label
+  let was = d.known(d.code.read_at(at, 0))[0].label
   d.code.settle(at)
-  let now = d.known(d.code.read_at(at, 0)).label
+  let now = d.known(d.code.read_at(at, 0))[0].label
   if now == was or d.code.step(at).op != .prove { return }
   if let known = &d.about.used()[d.code.result(at)] { if known.label == was { known.label = now } }
 }
@@ -673,15 +678,15 @@ positional fn name_nth(d: &Draft, of: Spans.Span, nth: u32, names: &Names.Names)
 // Names [value], a constant, unless one that was named before is the same.
 positional fn name_early(d: &Draft, value: u32, names: &Names.Names) {
   let type = d.code.type(value)
-  let number = d.known(value).range.low
-  if any(for v in d.early.used() { d.code.type(v) == type and d.known(v).range.low == number }) { return }
+  let number = d.known(value)[0].range.low
+  if any(for v in d.early.used() { d.code.type(v) == type and d.known(v)[0].range.low == number }) { return }
   d.code.room.push(&d.early, value)
   d.name(value, &names)
 }
 
 // The first value of a label has it for its name, and those after it a number behind it.
 positional fn name(d: &Draft, value: u32, names: &Names.Names) {
-  let label = d.known(value).label
+  let label = d.known(value)[0].label
   let room = &d.code.room
   let to = &d.code.names
   let at = to.count

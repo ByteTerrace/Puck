@@ -753,6 +753,14 @@ export struct Tie { ends: Ends from: u32 = 0 to: u32 = 0 row: u32 = 0 bit: u64 =
 /// A function with the types of a run, and what is known of its calls: the [Tie]s, and the places.
 export struct Signature { by: u32 = 0 with: u32 = 0 }
 
+/// A view: what it shows, whether that may be written, and whether it shows [one] value and no part of an array. It can
+/// also be a value of the type [of] that is left [open], which may hold some.
+export struct View { of: u32 = 0 writes: bool = false one: bool = false open: bool = false }
+/// A view that a value leads to, over how many others.
+export struct Reach { deep: u32 = 0 view: View = View() }
+/// A type, and what may lie inside of its values: something of the type [of], also in a row unless [one].
+export struct Holding { type: u32 = 0 of: u32 = 0 one: bool = false }
+
 /// Two types of a call, and whether the function is not known.
 export struct Fitting { from: u32 = 0 to: u32 = 0 is_given: bool = false }
 /// Which of the views on the way through a value of the first type fit where the other shows them, a bit for each
@@ -880,6 +888,9 @@ export struct Checking {
   agreed: Maps.Map(Signature, Spans.Span)
   masks: Lists.List(u64)
   fits: Maps.Map(Fitting, Fit)
+  holds: Maps.Map(Holding, bool)
+  views: Lists.List(Reach)       /// The views that types lead to,
+  views_of: Lists.List(Spans.Span)  /// and for each type its own there, or none where it was not asked for them.
   loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
   terms: Lists.List(u32)
   claims: Lists.List(Claim)
@@ -935,6 +946,7 @@ export struct Checking {
   paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.
   step: Step
   aim: Aim
+  written: Lists.List(bool)      /// Which of [locals] the nodes assign to that `Statements` asked for last.
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
   gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
   waiting: u32
@@ -1619,6 +1631,6 @@ export positional fn value(c: &Checking, value: u32, type: u32, after: u32) -> F
     type = type,
     value = value,
     after = after,
-    range = c.draft.known(value).range,
+    range = c.draft.known(value)[0].range,
   )
 }

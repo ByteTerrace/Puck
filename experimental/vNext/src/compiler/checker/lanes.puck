@@ -177,7 +177,7 @@ export positional fn indexed(c: &Checking.Checking, found: Checking.Found, nth: 
   let type = c.draft.code.type(result)
   for back in 1..lanes {
     let k = lanes - 1 - back
-    let range = c.draft.known(parts[k]).range.join(c.draft.known(result).range)
+    let range = c.draft.known(parts[k])[0].range.join(c.draft.known(result)[0].range)
     result = c.draft.put(Pir.Step(op = .select), [tests[k], parts[k], result], type, range, c.labels.t)
   }
   return c.value(result, c.plain(type.kind), c.draft.code.maker(result))

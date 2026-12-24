@@ -411,7 +411,7 @@ positional fn divides(c: &Checking.Checking, a: Checking.Found) -> bool {
     let value = c.widens.pop() else { break }
     let at = code.maker(value)
     let step = code.step(at)
-    let fresh = c.draft.known(value).fresh
+    let fresh = c.draft.known(value)[0].fresh
     if step.op == .divide { return true }
     if step.op == .prove { c.kept.push(&c.widens, code.read_at(at, 0)) }
     if step.op == .clamp or (step.op != .branch and not Edited.is_expression(step.op)) { continue }
@@ -456,7 +456,7 @@ positional fn take_choice(
     c.stop(.formulas, 0)
     return true
   }
-  let fresh = c.draft.known(value).fresh
+  let fresh = c.draft.known(value)[0].fresh
   for nth in 0..u32(2) {
     let region = if nth == 0 then step.region else step.other
     let own = if step.op == .select then code.read_at(at, nth + 1) else code.read_at(code.ends(region).last, 0)
@@ -500,7 +500,7 @@ positional fn take_out(c: &Checking.Checking, value: u32, plan: u32) {
     take_one(&c, value)
     return
   }
-  let fresh = c.draft.known(value).fresh
+  let fresh = c.draft.known(value)[0].fresh
   let lanes = c.plans.node(plan)
   for nth in 0..code.step(at).operands.count {
     if fresh & (1u32 << min(nth, 31)) == 0 { continue }
@@ -522,7 +522,7 @@ positional fn take_out(c: &Checking.Checking, value: u32, plan: u32) {
 positional fn take_one(c: &Checking.Checking, value: u32) {
   let code = &c.draft.code
   let at = code.maker(value)
-  let known = c.draft.known(value)
+  let known = c.draft.known(value)[0]
   let ends = known.ends
   let count = if code.step(at).op == .nothing then 0 else min(code.step(at).operands.count, 2)
   for nth in 0..count {

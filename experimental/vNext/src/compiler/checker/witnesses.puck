@@ -32,7 +32,7 @@ positional fn limits(c: &Checking.Checking, range: Bounds.Range) {
 
 // The low byte names the kind. Beyond 256 bits the next gives the number of words.
 positional fn type_of(c: &Checking.Checking, made: u32) {
-  let count = c.draft.known(made).words
+  let count = c.draft.known(made)[0].words
   word(&c, u64(u8(c.draft.code.type(made).kind)) | (u64(count) << 8))
 }
 
@@ -135,7 +135,7 @@ export positional fn within(c: &Checking.Checking, proof: Proof, a: Checking.Fou
 
 /// What a loop proves of a variable by how much each turn changes it.
 export positional fn after_turns(c: &Checking.Checking, v: u32, range: Bounds.Range) {
-  if not c.tries and not c.draft.known(v).partial { mark(&c, .turns, v, nowhere, range) }
+  if not c.tries and not c.draft.known(v)[0].partial { mark(&c, .turns, v, nowhere, range) }
 }
 
 /// The range on the way that continues, just before it yields its value.
@@ -178,13 +178,13 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
   let kind = code.type(made).kind
   let step = code.step(at)
   let op = step.op
-  if d.known(made).partial { return }
+  if d.known(made)[0].partial { return }
   if not kind.is_integer() and not kind.is_fixed() and not (at != nowhere and op == .nothing and kind == .bool) {
     return
   }
   let first = c.evidence.count
   word(&c, d.site(at))
-  let known = d.known(made)
+  let known = d.known(made)[0]
   let actual = if op == .wrap and known.fits then Pir.Op.convert else op
   let present = known.present != nowhere and (at == nowhere or op == .call or op == .branch or op == .select)
   word(&c, if present then u8(Proof.present) else if at == nowhere then u8(Pir.Op.constant) else u8(actual))

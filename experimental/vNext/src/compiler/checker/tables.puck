@@ -439,7 +439,8 @@ positional fn known(
   if count == 1 { return Records.known(&c, one.kind, bits) }
   let bytes: &[u8] = c.kept.zeros(16 * u64(count))
   for k in 0..count { if let to = &bytes[16 * k..16 * k + 16] { store(u128, to, of.values[first + k] else 0) } }
-  return if one.lanes > 1 then Records.vector_at(&c, one, bytes, 0) else Records.number_at(&c, one.kind, bytes, 0)
+  if one.lanes > 1 { return Records.vector_at(&c, one, bytes, 0) }
+  return Records.number_at(&c, one.kind, bytes, 0, c.draft.here())
 }
 
 // The vector [one], or that number of 256 bits, whose lanes or words stand from the column [column] on, where code

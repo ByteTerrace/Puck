@@ -291,7 +291,7 @@ positional fn whole_number(
   }
   let value = c.args.get(at) else nowhere
   if at >= of.end or value == nowhere { return Checking.Found() }
-  let own = c.draft.known(value).range
+  let own = c.draft.known(value)[0].range
   let type = c.draft.code.type(value)
   if c.draft.code.step(c.draft.code.maker(value)).op == .constant and type.lanes == 1 and own.is_one() {
     return c.number(type.kind, own.low, nowhere)
@@ -442,8 +442,8 @@ export positional fn known(c: &Checking.Checking, args: Of, found: Checking.Foun
   for one in all {
     if not promises(one) { continue }
     if left > 1 {
-      let now = c.draft.value(Pir.single(kind = .bool), c.draft.known(there).range, 0)
-      let others = c.draft.value(Pir.single(kind = .bool), c.draft.known(there).range, 0)
+      let now = c.draft.value(Pir.single(kind = .bool), c.draft.known(there)[0].range, 0)
+      let others = c.draft.value(Pir.single(kind = .bool), c.draft.known(there)[0].range, 0)
       c.learned.ask(&c.draft, there, .bits_and, now, others)
       learn(&c, args, one, found, now)
       there = others
