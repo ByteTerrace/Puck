@@ -6393,7 +6393,6 @@ positional fn nested_initial(
   let row = c.row(type)
   if row.is.marks & .fails != .none and c.count(c.part(node, 1)) == 0 { Tied.start_fault(&c, node, type) }
   if row.traits & .open != .none { return TellTypes.open_start(&c, node) }
-  if row.traits & .holds_view != .none { return never(&c, .values_in_memory, node) }
   let members = c.members(type)
   let values: &[Checking.Found] = c.kept.zeros(length(members))
   let all = c.part(node, 1)
