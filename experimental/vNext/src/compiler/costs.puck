@@ -224,7 +224,7 @@ export struct Cost {
 /// Opens [c] for the code of [linked], which was made of [m]. Returns `false` if the system gives no memory.
 export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Core, by: &Pages.System) -> bool {
   c.machine.core = core
-  c.machine.names = 17
+  c.machine.names = Pipelines.first_name
   c.text = linked.text.used()
   c.placed = linked.functions.used()
   c.placed_at = linked.placed_at.used()
@@ -267,14 +267,23 @@ export fn close(c: &Cost) {
 }
 
 /// Forgets the calls whose time is known and what was met, to ask with [elements] and [turns] ([Cost.elements],
-/// [Cost.turns]).
+/// [Cost.turns]). The answer is that of a model that was asked nothing before.
 export fn renew(c: &Cost, elements: u64, turns: u64) {
   c.forget_calls(0)
+  // What is known of the limit of a value lies where the last bits of its name say.
+  c.machine.names = Pipelines.first_name
   c.elements = elements
   c.turns = turns
   c.is_unknown = false
   c.is_endless = false
   c.is_turned = false
+}
+
+example {
+  let c = stack(Cost)
+  c.machine.names = 4711
+  c.renew(elements = few, turns = 0)
+  c.machine.names == Pipelines.first_name and c.elements == few
 }
 
 /// The place of the function [symbol] in [Linker.Linked.functions], or `none`.
