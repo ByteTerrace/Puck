@@ -239,8 +239,11 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
   return true
 }
 
-// Checks the program at [path] alone, and writes behind [to] what is not as it should be.
-positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to: &Lists.List(u8), told: &Tried.Told) {
+// In JSON the diagnostics go out while the session is open. Differences from a case stay here until the file ends.
+struct Report { text: Lists.List(u8) json: bool wrong: bool }
+
+positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: &Report, told: &Tried.Told) {
+  let to = &report.text
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   let s = stack(Sessions.Session)
@@ -253,6 +256,8 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to: &Lis
   let text = (s.sources.get(own) else Sessions.Source()).text
   if speaks(text) {
     differences(&m, &s, &to)
+  } else if report.json {
+    if Messages.say_lines(&m, &s) { report.wrong = true }
   } else {
     for k in Messages.sorted(&m, &s) {
       let one = s.messages.get(k) else { break }
@@ -380,7 +385,7 @@ positional fn judge_block(
   path: [u8],
   before: u32,
   block: [u8],
-  to: &Lists.List(u8),
+  report: &Report,
   totals: &Tried.Told,
 ) {
   if is_program(block) {
@@ -389,7 +394,7 @@ positional fn judge_block(
     for _ in 0..before { put(&m, &text, "\n") }
     put(&m, &text, block)
     Workspace.replace(&l, path, text.used())
-    judge(&m, &l, path, &to, &totals)
+    judge(&m, &l, path, &report, &totals)
     return
   }
   var rest = block
@@ -406,21 +411,21 @@ positional fn judge_block(
       put_part(&m, &part, line)
     }
     if part.count == 0 or reads(&m, part.used()) { continue }
-    put_place(&m, &to, m.shown(path), first)
+    put_place(&m, &report.text, m.shown(path), first)
     put(
       &m,
-      &to,
+      &report.text,
       "this part of a program reads as none of module items, the members of a `state` or a `world`, and the ",
     )
-    put(&m, &to, "statements of a function\n")
+    put(&m, &report.text, "statements of a function\n")
   }
 }
 
 // Checks the code of the page at [path]: a block that begins a module as a case, and each paragraph of another as a part
 // of a program.
-positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to: &Lists.List(u8), totals: &Tried.Told) {
+positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: &Report, totals: &Tried.Told) {
   let text = Workspace.text_at(&m, &l, path) else {
-    put(&m, &to, "the page cannot be read\n")
+    put(&m, &report.text, "the page cannot be read\n")
     return
   }
   var rest = text
@@ -441,14 +446,14 @@ positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], to:
       put(&m, &code, own)
       put(&m, &code, "\n")
     }
-    judge_block(&m, &l, path, before, code.used(), &to, &totals)
+    judge_block(&m, &l, path, before, code.used(), &report, &totals)
   }
   Workspace.replace(&l, path, text)
 }
 
 /// Checks each file under [paths] as a program of its own, and the code of each page, and says which do not say or do
 /// what they should. Returns the exit code.
-export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path]) -> u32 {
+export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path], json: bool) -> u32 {
   let files = stack(Lists.List(Shell.Path))
   if not list(&m, paths, &files) { return 2 }
   let pages = stack(Lists.List(Shell.Path))
@@ -457,14 +462,20 @@ export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [
   var wrong: u32 = 0
   let totals = stack(Tried.Told)
   for one in files.used() {
-    let told = stack(Lists.List(u8))
+    let report = stack(Report)
+    report.json = json
     if Texts.ends_with(text = one.text, end = ".md") {
-      judge_page(&m, &l, one.text, &told, &totals)
+      judge_page(&m, &l, one.text, &report, &totals)
     } else {
-      judge(&m, &l, one.text, &told, &totals)
+      judge(&m, &l, one.text, &report, &totals)
     }
-    if told.count == 0 { continue }
+    let told = &report.text
+    if told.count == 0 and not report.wrong { continue }
     wrong = sat(wrong + 1)
+    if json {
+      if told.count > 0 { Messages.say_case(&m, m.shown(one.text), told.used()) }
+      continue
+    }
     Shell.say(m.shown(one.text))
     Shell.say(":\n")
     var rest: [u8] = told.used()
@@ -476,7 +487,8 @@ export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [
       rest = rest[end + 1..] else ""
     }
   }
-  Coverage.tests(totals, false)
+  Coverage.tests(totals, json)
+  if json { return if wrong == 0 then 0 else 1 }
   if wrong == 0 {
     Shell.say("All ")
     Shell.say_number(files.count)
@@ -491,7 +503,7 @@ export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [
 }
 
 /// Writes into each file under [paths] what the check says of it as a program of its own. Returns the exit code.
-export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path]) -> u32 {
+export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path], json: bool) -> u32 {
   let files = stack(Lists.List(Shell.Path))
   if not list(&m, paths, &files) { return 2 }
   for one in files.used() {
@@ -509,9 +521,11 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
       if not m.write(one.text, made, false) {
         return Workspace.refuse(first = "cannot write `", second = one.text, third = "`")
       }
-      Shell.say("wrote what the check says into ")
-      Shell.say(m.shown(one.text))
-      Shell.say("\n")
+      if not json {
+        Shell.say("wrote what the check says into ")
+        Shell.say(m.shown(one.text))
+        Shell.say("\n")
+      }
     }
     s.close()
   }

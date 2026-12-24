@@ -8,6 +8,10 @@ module must be refused by itself.
 Keep a reproducer of a missing rule in `missing/` until the compiler accepts
 it, then move it out and remove the expectations.
 
+With `--json`, `check --each` prints the same JSON Lines as `check` and no
+summary. Differences from a case, including missing messages and unreadable
+page fragments, have code `CASE` and a path without a byte range.
+
 ## What a case says
 
 ```puck

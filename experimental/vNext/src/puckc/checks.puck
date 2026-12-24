@@ -84,8 +84,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if paths.count == 0 { return Usage.tell("check") }
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
-  if options.say { return Cases.say_each(&m, &library, paths.used()) }
-  if options.each { return Cases.check_each(&m, &library, paths.used()) }
+  if options.say { return Cases.say_each(&m, &library, paths.used(), options.json) }
+  if options.each { return Cases.check_each(&m, &library, paths.used(), options.json) }
   if options.fix and not fix_all(&m, &library, options, paths.used()) { return 2 }
   return check_together(&m, &library, options, paths.used())
 }
@@ -143,8 +143,11 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   if any(for one in s.sources.used() { one.named and Cases.speaks(one.text) }) {
     let said = stack(Lists.List(u8))
     Cases.differences(&m, &s, &said)
-    Shell.say(said.used())
-    if said.count > 0 { return 1 }
+    if said.count > 0 {
+      if options.json { Messages.say_case(&m, (paths[0] else Shell.Path()).text, said.used()) }
+      else { Shell.say(said.used()) }
+      return 1
+    }
     if not options.json { Shell.say("All checks passed. The case says what the check says of it.\n") }
     return 0
   }
