@@ -12,5 +12,5 @@ fn left(x: u64, y: u64 in 1.., z: u64) -> u64 {
   return t % y
 }
 example { left(x = 9, y = 3, z = 0x123456789ABCDEF ^ 0xFEDCBA987654321) == 2 }
-// says X011 "Nothing shows that this `=>` holds for every input", "it knows too little of what one of the operators gives"
+// says X011 "Nothing shows that this `=>` holds for every input", "it knows too little of what `/` or `%` gives"
 identity(x: u64, y: u64 in 1.., z: u64) { left(x = x, y = y, z = z) => 0 }

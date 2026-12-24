@@ -38,3 +38,15 @@ property(x: u32, y: fixed64) {
   turned_back(x = x) == x
   quarter_less(x = y) == 0
 }
+
+// What is left of a division is left again, a power of two divides as a shift, and a whole root lies between two
+// squares.
+fn left(x: u64, y: u64 in 1..) -> u64 { return x % y }
+identity(x: u64, y: u64 in 1..) { left(x = left(x = x, y = y), y = y) => left(x = x, y = y) }
+fn part(x: u64, n: u32 in 0..64) -> u64 { return x / (1 << n) }
+identity(x: u64, n: u32 in 0..64) { part(x = x, n = n) => x >> n }
+fn is_root(x: u64) -> bool {
+  let r = u128(isqrt(x))
+  return r * r <= x and (r + 1) * (r + 1) > x
+}
+identity(x: u64) { is_root(x = x) => true }

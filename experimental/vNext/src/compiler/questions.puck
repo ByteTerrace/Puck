@@ -23,7 +23,9 @@ export enum How: u8 {
   sum = 0         /// The last is the sum of the first two,
   difference = 1  /// the first less the second,
   product = 2     /// or their product.
-  no_rest = 3     /// The first is a whole number of times the second, which leaves the last, 0.
+  rest = 3        /// The last is what the second leaves of the first: 0 of a whole number of times that, and all of
+  /// what it left before.
+  quotient = 4    /// The first is what the second left before, so that is 0 times in it.
 }
 
 /// That [gives] was taken for what [how] says of [a] and [b] where [comes] is set, without gates for that.
@@ -141,9 +143,10 @@ const reasons: [[u8]] = [
   "what is left is no more than the whole",
   "a quotient is no more than the whole",
   "what is left is less than the divisor",
+  "the square of a whole root is no more than the number, and the next square is",
 ]
 
-const signs: [[u8]] = [" +", " -", " *", " %"]
+const signs: [[u8]] = [" +", " -", " *", " %", " /"]
 
 const head: [u8] = """
 c A question that puckc asked about a line with `=>`. The answer is no: nothing meets all of these clauses. The file
@@ -161,8 +164,8 @@ c   input <n> <word>       A number that the line is given.
 c   open <word> = <step>   A word that can be any number here, though this step gives one.
 c   taken <word> = <a> + <b> if <literal>
 c                          The word was taken for what stands behind it where the literal is true, since both are the
-c                          same polynomial modulo 2 to the power of its bits. No clause says so. With % the first is a
-c                          whole number of times the second, which leaves nothing.
+c                          same polynomial modulo 2 to the power of its bits. No clause says so. With % and / the first
+c                          is a whole number of times the second, or what a division by the second left before.
 c Whoever wants to know that the line holds has to see that each `says` and each `taken` is so as well.
 c
 """

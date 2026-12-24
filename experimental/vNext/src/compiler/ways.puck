@@ -31,6 +31,7 @@ export enum Why: u8 {
   rest = 3      /// What is left is no more than the whole.
   quotient = 4  /// A quotient is no more than the whole.
   less = 5      /// What is left is less than what divided.
+  root = 6      /// The square of a whole root is no more than the number, and the next square is.
 }
 
 /// What was left when [x] was divided by [y], both of [kind].

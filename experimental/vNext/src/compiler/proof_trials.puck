@@ -768,13 +768,16 @@ positional fn steps(d: &Draft, count: u32, deep: u32) depth 2 * deepest + 2 boun
       let form = if how < 5 and bits(kind) < bits(from) then "narrow $k, $0" else "wrap $k, $0"
       let _ = d.put(form, [d.any(from, false)], kind, kind)
     } else if way == 13 {
-      // A number that one can divide by, whose lowest bit is known.
-      let low = d.put("and $0, $1", [d.any(kind, false), d.number(kind, 6)], kind, kind)
-      let own = d.put("or $0, $1", [low, d.number(kind, 1)], kind, kind)
+      // A number that one can divide by, whose lowest bit is known, or a power of two.
+      let is_power = d.below(2) == 0
+      let few = d.number(kind, if is_power then sat(bits(kind) - 2) & 62 else 6)
+      let low = d.put("and $0, $1", [d.any(kind, false), few], kind, kind)
+      let own = d.put(if is_power then "shl.wrap $1, $0" else "or $0, $1", [low, d.number(kind, 1)], kind, kind)
       let last = &d.values[sat(d.used - 1)]
       last.is_counted = last.number == own
     } else if way == 14 and (kind == .u32 or kind == .u64) {
-      let _ = d.put(counts[how % 3], [d.any(kind, false)], kind, kind)
+      let is_root = kind == .u64 and how > 5
+      let _ = d.put(if is_root then "isqrt $0" else counts[how % 3], [d.any(kind, false)], kind, kind)
     } else if way == 15 and d.calls {
       let _ = d.put("call @own($0, $1) -> ($k)", [d.any(d.main, false), d.any(d.main, false)], d.main, d.main)
     } else if way == 32 {

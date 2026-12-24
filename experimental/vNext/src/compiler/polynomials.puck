@@ -259,12 +259,38 @@ positional fn multiply(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.S
   return to.terms.count <= most_terms and not s.room.short
 }
 
-/// The low bits of `a * b`, if a word with that sum is there.
+// The word of [count] bits with the sum [of], added up from words that stand for its products, or `none` where one of
+// these has no word or there are many.
+positional fn composed(s: &Sums, c: &Circuits.Circuit, of: &Sum, count: u32) -> Spans.Span? {
+  if of.terms.count > most_added { return none }
+  var all = Circuits.number(&c, of.plus, count)
+  for one in of.terms.used() {
+    let own = parts_of(&s, one.of)
+    var bits = Spans.Span()
+    if length(own) == 1 { bits = (s.words.get(own[0]) else return_none()).bits }
+    for word in s.words.used() {
+      if length(own) == 1 or word.plus != 0 or word.terms.count != 1 or word.bits.count != count { continue }
+      let term = s.terms.get(word.terms.at) else { break }
+      if term.times == 1 and parts_of(&s, term.of) == own { bits = word.bits }
+    }
+    if bits.count != count { return none }
+    let takes = one.times > mask(count) / 2
+    let times = if takes then wrap(0u256 - one.times) & mask(count) else one.times
+    all = apart(&c, all, Circuits.product(&c, bits, Circuits.number(&c, times, count), count), takes)
+  }
+  return all
+}
+
+const most_added: u32 = 4
+
+/// The low bits of `a * b`, if a word with that sum is there, or words for all products in it are.
 export positional fn product(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span) -> Spans.Span? {
   let of = stack(Sum)
   s.found = false
   if not multiply(&s, &c, a, b, &of) { return none }
-  let had = find(&s, &c, &of, a.count) else { return none }
+  var is_there: Spans.Span? = find(&s, &c, &of, a.count)
+  if is_there == none { is_there = composed(&s, &c, &of, a.count) }
+  let had = is_there else { return none }
   s.found = true
   keep(&s, &c, &of, had)
   return had

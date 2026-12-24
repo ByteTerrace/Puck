@@ -110,6 +110,9 @@ export struct Named { lane: u32 kind: Kinds.Kind is: u256 }
 /// whose cases are the places of that.
 export struct Split { word: Spans.Span is_lowest: bool }
 
+/// That [word] is 2 to the power of the number in the bits [by].
+export struct Power { word: Spans.Span by: Spans.Span }
+
 /// The gates under way, what holds where they are made, and what came of the code. What hangs on the way there lies in
 /// [here]. All else is so everywhere, or says nothing of a value.
 export struct Walk {
@@ -125,6 +128,7 @@ export struct Walk {
   here: Ways.Way
   unknowns: Unknowns.Unknowns
   splits: Lists.List(Split)
+  powers: Lists.List(Power)
   rebuilt: u32                    // How many gates the last [rebuilt] went through.
   asks: Lists.List(u32)           // What has to hold for the next line.
   params: Lists.List(Spans.Span)
@@ -671,9 +675,36 @@ positional fn line(w: &Walk, bit: u32, watch: fn(what: Audits.Event, a: u32, b: 
     made.input = Spans.since(at = at, end = w.numbers.count)
     // Of use where that input is none.
     made.why = .loose
-    if let one = w.unknowns.all.get(0) { made.op = one.step.op }
+    made.op = open_in(&w, bit)
   }
   conclude(&w, made)
+}
+
+// The first operation that [bit] hangs on whose result can be any number, or none.
+positional fn open_in(w: &Walk, bit: u32) -> Pir.Op {
+  let mark = w.desk.mark()
+  let q = stack(Supplies.Supply)
+  q.open(&w.desk.source)
+  let count = (bit >> 1) + 1
+  let needed: &[bool] = q.zeros(count)
+  if length(needed) == count { needed[count - 1] = true }
+  for back in 0..u32(length(needed)) {
+    let at = length(needed) - 1 - back
+    if not needed[at] { continue }
+    let gate = w.c.gates.get(at) else Circuits.Gate()
+    if gate.is != .both and gate.is != .differ { continue }
+    needed[gate.a >> 1] = true else { continue }
+    needed[gate.b >> 1] = true else { continue }
+  }
+  var found: Pir.Op = .nothing
+  for one in w.unknowns.all.used() {
+    if any(for k in 0..one.gives.count { (needed[Circuits.at(&w.c, one.gives, k) >> 1] else false) }) {
+      found = one.step.op
+      break
+    }
+  }
+  w.desk.reset(mark)
+  return found
 }
 
 // Puts [one] down as what came of the next line. That a line holds is said here and nowhere else. Where anything did
@@ -1266,17 +1297,29 @@ positional fn divided(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span? {
     let turns = if is_rest then x_sign else Circuits.differ(&c, x_sign, y_sign)
     return Circuits.chosen(&c, turns, Circuits.difference(&c, zero, made), made)
   }
+  for one in w.powers.used() {
+    if has_sign or one.word.count > of.y.count { continue }
+    if not is_same(&w, Circuits.wide(&c, one.word, of.y.count, false), of.y) { continue }
+    if not is_rest { return Circuits.shifted(&c, of.x, one.by, .down) }
+    return Circuits.paired(&c, .both, of.x, Circuits.difference(&c, of.y, Circuits.number(&c, 1, wide)))
+  }
   // A whole number of times [of.y], less what is left of it, has nothing left.
   var is_new = true
   for k in 0..w.here.rests.count {
     let had = w.here.rests.get(k) else { break }
     if had.kind != of.to or not is_same(&w, had.y, of.y) { continue }
+    // What it left before is less than it.
+    if is_same(&w, had.gives, of.x) {
+      let gives = if is_rest then of.x else Circuits.number(&c, 0, wide)
+      if w.tells { note(&w, if is_rest then .rest else .quotient, of.x, of.y, gives) }
+      return gives
+    }
     if is_same(&w, had.x, of.x) { is_new = false }
     if not is_rest { continue }
     let whole = summed(&w, had.x, had.gives, true)
     if is_same(&w, whole, of.x) {
       let left = Circuits.number(&c, 0, wide)
-      if w.tells { note(&w, .no_rest, of.x, of.y, left) }
+      if w.tells { note(&w, .rest, of.x, of.y, left) }
       return left
     }
   }
@@ -1406,7 +1449,15 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
     let by = Circuits.part(of.y, 0, min(u32(tzcnt(max(wide, 1))), of.y.count))
     if Circuits.known(&c, by) == none { splits_by(&w, Split(word = by, is_lowest = false)) }
   }
-  if op == .shift_left and step.mode != .saturate { return Circuits.shifted(&c, of.x, of.y, .up) }
+  if op == .shift_left and step.mode != .saturate {
+    let gives = Circuits.shifted(&c, of.x, of.y, .up)
+    let is: u256? = Circuits.known(&c, of.x)
+    if let one = is {
+      let by = Circuits.part(of.y, 0, min(u32(tzcnt(max(wide, 1))), of.y.count))
+      if one == 1 { c.room.push(&w.powers, Power(word = gives, by = by)) }
+    }
+    return gives
+  }
   if op == .shift_right { return Circuits.shifted(&c, of.x, of.y, if has_sign then .signed else .down) }
   if op == .rotate_left { return Circuits.shifted(&c, of.x, of.y, .turn) }
   if op == .rotate_right {
@@ -1432,6 +1483,7 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
     let least = Circuits.number(&c, (1u256 << (sat(wide - 1) & 255)) | 1, wide)
     return Circuits.chosen(&c, is_least(&w, of.x), least, of.x)
   }
+  if op == .whole_root and of.to == .u64 { return rooted(&w, step, of.x) }
   let is_whole = of.from.is_integer() or of.from == .bool or of.from == .ptr
   if op == .narrow and of.from.sort() == of.to.sort() {
     return formed(&w, of.to, true, Circuits.wide(&c, of.x, wrap(max(of.x.count, wide) + 1), has_sign))
@@ -1447,6 +1499,25 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
     return Circuits.wide(&c, Circuits.part(of.x, by, sat(of.x.count - by)), wide, true)
   }
   return none
+}
+
+// The whole root of [x], a number of 64 bits: any number of 32 bits whose square is no more than [x] while the next
+// square is.
+positional fn rooted(w: &Walk, step: Pir.Step, x: Spans.Span) -> Spans.Span {
+  let c = &w.c
+  let half = Unknowns.word(&w.unknowns, &w.c, step, 0, [Unknowns.Operand(word = x, kind = .u64)], .u64, 32)
+  let root = Circuits.wide(&c, half, 64, false)
+  let times = Pir.Step(op = .multiply, mode = .wrap)
+  let square = multiplied(&w, times, Lane(x = root, y = root, z = root, from = .u64, by = .u64, to = .u64))
+  Ways.say(&w.here, &c, .root, Circuits.less(&c, x, square, false) ^ 1)
+  // The next square is so much more and 1.
+  let twice = Circuits.joined(&c, Circuits.number(&c, 0, 1), Circuits.part(root, 0, 63))
+  Ways.say(&w.here, &c, .root, Circuits.less(&c, twice, summed(&w, x, square, true), false) ^ 1)
+  // The same square in twice as many bits.
+  let long = Circuits.wide(&c, root, 128, false)
+  let whole = multiplied(&w, times, Lane(x = long, y = long, z = long, from = .u128, by = .u128, to = .u128))
+  Ways.say(&w.here, &c, .root, Circuits.same(&c, whole, Circuits.wide(&c, square, 128, false)))
+  return root
 }
 
 // What puts bits at the places of a known mask, or takes them from there, or multiplies by it without carries.

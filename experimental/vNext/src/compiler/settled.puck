@@ -25,6 +25,7 @@ import Proofs
 import Questions
 import Rules
 import Spans
+import Steps
 import Supplies
 import Swaps
 import Texts
@@ -433,7 +434,7 @@ positional fn list_open(
       ])
   for k in 0..asked.verdicts.count {
     let is_open = is_open(&asked, k)
-    let why = if is_open then room.joined([unproved(asked.lines.get(k) else BitProofs.Line()), tried]) else ""
+    let why = if is_open then room.joined([unproved(&room, asked.lines.get(k) else BitProofs.Line()), tried]) else ""
     room.push(&to, Side(at = test.line, of = test.function, is_open = is_open, why = why))
   }
 }
@@ -489,8 +490,17 @@ positional fn version(name: [u8]) -> [u8] {
 example { version("wrapped'u8'2'identity") == "u8" and version("wrapped'u8'identity") == "u8" }
 example { version("wrapped'2'identity") == "" and version("wrapped'identity") == "" }
 
+// How a source writes [op].
+positional fn said(room: &Supplies.Supply, op: Pir.Op) -> [u8] {
+  if op == .nothing { return "one of the operators" }
+  if op == .multiply or op == .multiply_wide { return "a product" }
+  if op == .divide or op == .remainder { return "`/` or `%`" }
+  if op == .lookup { return "a table" }
+  return room.joined(["`", Steps.word_of(op), "`"])
+}
+
 // Why there is no proof of [line].
-positional fn unproved(line: BitProofs.Line) -> [u8] {
+positional fn unproved(room: &Supplies.Supply, line: BitProofs.Line) -> [u8] {
   return match line.why {
     none { "The compiler has no proof of it." }
     search { "The compiler has no proof of it: it looked for an input that is wrong for as many steps as it may." }
@@ -502,6 +512,8 @@ positional fn unproved(line: BitProofs.Line) -> [u8] {
       "The compiler has no proof of it: the code has a step that it knows nothing of, as one that works with memory."
     }
     outside { "The compiler has no proof of it: it does not see all of the code that is called." }
-    loose { "The compiler has no proof of it: it knows too little of what one of the operators gives." }
+    loose {
+      room.joined(["The compiler has no proof of it: it knows too little of what ", said(&room, line.op), " gives."])
+    }
   }
 }
