@@ -994,6 +994,7 @@ export struct Checking {
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   width_node: u32 = nowhere      /// Where the last search for a loss of bits found one.
   saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
+  owns: Lists.List(Function)     /// The function as it was known where walks began of which nothing is kept ([Looks]).
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.
   gained: Lists.List(End)        /// The values that a loop on trial added to others, each with its gain.

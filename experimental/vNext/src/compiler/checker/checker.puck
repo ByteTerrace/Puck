@@ -1409,6 +1409,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.dead = false
   c.locals.count = 0
   c.saved.count = 0
+  c.owns.count = 0
   c.merged.count = 0
   c.ended.count = 0
   c.pairs.count = 0

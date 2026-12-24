@@ -5,8 +5,14 @@
 ///
 /// What a look says hangs on more than the expression: on the statement around it, since a loop is walked through
 /// several times with other numbers, and on what is asked of it. All of that is in [Checking.Look].
+///
+/// A walk of which nothing is kept leaves nothing behind: not its code, and neither the calls, the blocks that they
+/// hand over, what was learned or what a variable stands for. [mark] and [undo] are the one place that says what that
+/// is, for a look at an expression and for a statement that is given up.
 module Looks
 import Checking
+import Counts
+import Learned
 import Pir
 
 const nowhere: u32 = Pir.nowhere
@@ -37,6 +43,106 @@ positional fn forget(c: &Checking.Checking, to: u32) {
     let one = c.looks.pop() else { return }
     c.looked[one.look.node] = one.before else { continue }
   }
+}
+
+/// How much there is of all that a walk through code adds to, beside the code.
+export struct Sizes {
+  calls: u32
+  loops: u32
+  loose: u32
+  args: u32
+  given: u32
+  checks: u32
+  valued: u32
+  handed: u32
+  blocks: u32
+  touched: u32
+  fillers: u32
+  distances: u32
+}
+
+export positional fn sizes(c: &Checking.Checking) -> Sizes {
+  return Sizes(
+    calls = c.calls.count,
+    loops = c.loops,
+    loose = c.loose.count,
+    args = c.args.count,
+    given = c.given.count,
+    checks = c.checks.count,
+    valued = c.valued.count,
+    handed = c.gives_over.count,
+    blocks = c.blocks.count,
+    touched = c.touched.count,
+    fillers = c.module.fillers.count,
+    distances = c.module.distances.count,
+  )
+}
+
+/// Takes back what was added since [to]. The code is the caller's to cut, and so is what the walk noted of the function
+/// itself.
+export positional fn shrink(c: &Checking.Checking, to: Sizes) {
+  c.calls.truncate(to.calls)
+  c.loops = to.loops
+  c.loose.truncate(to.loose)
+  c.args.truncate(to.args)
+  c.given.truncate(to.given)
+  c.checks.truncate(to.checks)
+  c.valued.truncate(to.valued)
+  c.gives_over.truncate(to.handed)
+  c.blocks.truncate(to.blocks)
+  c.touched.truncate(to.touched)
+  c.module.fillers.truncate(to.fillers)
+  c.module.distances.truncate(to.distances)
+}
+
+/// Where a walk began of which nothing is kept.
+export struct Mark {
+  sizes: Sizes
+  own: u32               /// Where the function as it was known lies in [Checking.Checking.owns],
+  from: u32              /// the last step of the code,
+  region: u32            /// the region that steps go to,
+  learned: Learned.Mark  /// what was known,
+  saved: u32             /// where what the variables stood for lies in [Checking.Checking.saved],
+  locals: u32            /// how many there were,
+  meanings: u32          /// and how many names.
+  dead: bool
+}
+
+/// Begins a walk of which nothing is kept. [undo] ends it.
+export positional fn mark(c: &Checking.Checking) -> Mark {
+  let m = Mark(
+    sizes = sizes(&c),
+    own = c.owns.count,
+    from = c.draft.here(),
+    region = c.draft.region,
+    learned = c.learned.mark(),
+    saved = c.saved.count,
+    locals = c.locals.count,
+    meanings = c.meanings.count,
+    dead = c.dead,
+  )
+  c.kept.push(&c.owns, c.functions.get(c.function) else Checking.Function(outside = ""))
+  for local in c.locals.used() { c.kept.push(&c.saved, local.value) }
+  return m
+}
+
+/// Puts all back as it was at [m]. What the walk found stays where it lies: the values of several in
+/// [Checking.Checking.parts], which whoever looked may still read.
+export positional fn undo(c: &Checking.Checking, m: Mark) {
+  c.draft.region = m.region
+  let _ = c.learned.leave(&c.draft, m.learned)
+  Counts.cut(&c, m.from)
+  shrink(&c, m.sizes)
+  if let own = c.owns.get(m.own) { let _ = c.functions.set(index = c.function, item = own) }
+  c.owns.truncate(m.own)
+  c.locals.truncate(m.locals)
+  // A call has the variables that its blocks change stand for something else.
+  for k in 0..c.locals.count {
+    if let local = &c.locals.used()[k] { local.value = c.saved.get(m.saved + k) else nowhere }
+  }
+  c.saved.truncate(m.saved)
+  c.forget(m.meanings)
+  c.dead = m.dead
 }
 
 /// The look that [how] says at [node], and at [other] beside it, for [want]. What the code around asks is noted too.

@@ -1388,11 +1388,10 @@ positional fn apart(c: &Checking.Checking, node: u32, names: u32, found: Checkin
 positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   let what = c.kind(Expressions.ungrouped(&c, node))
   if what != .Binary and what != .Unary { return false }
-  let from = c.draft.here()
-  let mark = c.learned.mark()
+  let look = Looks.mark(&c)
+  let mark = look.learned
   let plain = Expressions.expression(&c, node, Checking.Want(several = true))
-  let _ = c.learned.leave(&c.draft, mark)
-  Counts.cut(&c, from)
+  Looks.undo(&c, look)
   if c.goes_on() or not c.is_unproved() { return false }
   // Deferring a sum can recover its width, but cannot reconcile different operand types.
   if c.why == .fault and c.told.needs == .neither { return false }
@@ -1989,17 +1988,8 @@ struct Trial {
   way: Way
   own: Checking.Function
   from: u32
-  calls: u32
-  loops: u32
-  loose: u32
-  args: u32
-  given: u32
-  checks: u32
-  valued: u32  // A statement left there would pass for one whose value is already worked out.
-  handed: u32
-  blocks: u32
-  fillers: u32
-  distances: u32
+  // With [Looks.Sizes.valued]: a statement left there would pass for one whose value is already worked out.
+  sizes: Looks.Sizes
 }
 
 // A failed statement keeps its messages. Put back the names, proofs and draft from before it so the next
@@ -2162,22 +2152,8 @@ positional fn try_out(c: &Checking.Checking) -> Trial {
 }
 
 positional fn remember(c: &Checking.Checking, from: u32, way: Way) -> Trial {
-  return Trial(
-    own = c.functions.get(c.function) else Checking.Function(outside = ""),
-    calls = c.calls.count,
-    loops = c.loops,
-    loose = c.loose.count,
-    args = c.args.count,
-    given = c.given.count,
-    checks = c.checks.count,
-    valued = c.valued.count,
-    handed = c.gives_over.count,
-    blocks = c.blocks.count,
-    fillers = c.module.fillers.count,
-    distances = c.module.distances.count,
-    from = from,
-    way = way,
-  )
+  let own = c.functions.get(c.function) else Checking.Function(outside = "")
+  return Trial(own = own, sizes = Looks.sizes(&c), from = from, way = way)
 }
 
 // Ends the trial, and returns what it knew of its `match`.
@@ -2191,17 +2167,7 @@ positional fn given_up(c: &Checking.Checking, trial: Trial) -> Checking.Valued {
 positional fn restore(c: &Checking.Checking, trial: Trial) {
   c.draft.cut(trial.from)
   let _ = c.functions.set(index = c.function, item = trial.own)
-  c.calls.truncate(trial.calls)
-  c.loops = trial.loops
-  c.loose.truncate(trial.loose)
-  c.args.truncate(trial.args)
-  c.given.truncate(trial.given)
-  c.checks.truncate(trial.checks)
-  c.valued.truncate(trial.valued)
-  c.gives_over.truncate(trial.handed)
-  c.blocks.truncate(trial.blocks)
-  c.module.fillers.truncate(trial.fillers)
-  c.module.distances.truncate(trial.distances)
+  Looks.shrink(&c, trial.sizes)
 }
 
 // The type of the first value that an arm of [node] ends with. Nothing is kept of the code.
