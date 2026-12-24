@@ -1266,7 +1266,7 @@ same for all (`X012`). Then any rules together come to an end, in whatever order
 nobody has to know those of another module. From the heaviest to the lightest there are:
 
 `%` · `/` · `*` · `clamp` · `min` `max` · `if` · `and` `or` · `==` `!=` `<` `<=` `>` `>=` · `not` ·
-`abs` · `+` `-` · `-x` · `>>` · `<<` · `rotl` `rotr` · `&` `|` `^` · `~` · conversions · names · constants
+`abs` · `+` `-` · `-x` · `>>` · `<<` · `rotr` · `rotl` · `&` `|` `^` · `~` · conversions · names · constants
 
 One side is lower than another
 

@@ -23,21 +23,22 @@ export enum Weight: u8 {
   conversion = 2   /// `i64(x)`, `word(x)` and `raw(x)`.
   flip = 3         /// `~x`.
   bits = 4         /// `&`, `|` and `^` of numbers.
-  rotation = 5
-  left = 6         /// `<<`.
-  right = 7        /// `>>`.
-  negative = 8
-  sum = 9          /// `+` and `-`.
-  absolute = 10
-  opposite = 11    /// `not`.
-  comparison = 12
-  joint = 13       /// `and` and `or`, and `^` of truth values.
-  choice = 14      /// `if`.
-  extreme = 15     /// `min` and `max`.
-  clamp = 16
-  product = 17
-  quotient = 18
-  rest = 19
+  turned_left = 5  /// `rotl`.
+  turned_right = 6  /// `rotr`.
+  left = 7         /// `<<`.
+  right = 8        /// `>>`.
+  negative = 9
+  sum = 10         /// `+` and `-`.
+  absolute = 11
+  opposite = 12    /// `not`.
+  comparison = 13
+  joint = 14       /// `and` and `or`, and `^` of truth values.
+  choice = 15      /// `if`.
+  extreme = 16     /// `min` and `max`.
+  clamp = 17
+  product = 18
+  quotient = 19
+  rest = 20
 }
 
 /// A part of one side: an operator, a name or what is made of constants alone. Its operands follow it, each with all of
@@ -80,7 +81,8 @@ export positional fn weight_of(op: Pir.Op, truths: bool) -> Weight {
   if op == .negate { return .negative }
   if op == .shift_right { return .right }
   if op == .shift_left { return .left }
-  if op == .rotate_left or op == .rotate_right { return .rotation }
+  if op == .rotate_right { return .turned_right }
+  if op == .rotate_left { return .turned_left }
   return .conversion
 }
 

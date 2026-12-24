@@ -1,0 +1,24 @@
+// A rotation goes by what is left of the count behind whole turns, whether the count is known or not. That the neutral
+// ones are no instruction is asked in `pass_trials.puck` of the compiler.
+module Rotations
+fn none(x: u32) -> u32 { return rotl(x, 0) }
+fn whole(x: u32) -> u32 { return rotl(x, 32) }
+fn one(x: u32) -> u32 { return rotl(x, 33) }
+fn twice(x: u32) -> u32 { return rotr(x, 64) }
+fn there_and_back(x: u32) -> u32 { return rotr(rotl(x, 7), 39) }
+fn by(x: u32, n: u32) -> u32 { return rotl(x, n) }
+property(x: u32) { none(x = x) == x and whole(x = x) == x and twice(x = x) == x and there_and_back(x = x) == x }
+property(x: u32) { one(x = x) == by(x = x, n = 1) and one(x = x) == rotr(x, 31) }
+property(x: u32, n: u32 in 0..1000) { by(x = x, n = n) == by(x = x, n = n % 32) and rotr(by(x = x, n = n), n) == x }
+
+fn none_wide(x: u64) -> u64 { return rotr(x, 0) }
+fn whole_wide(x: u64) -> u64 { return rotr(x, 64) }
+fn one_wide(x: u64) -> u64 { return rotr(x, 65) }
+fn twice_wide(x: u64) -> u64 { return rotl(x, 128) }
+fn in_two(x: u64) -> u64 { return rotl(rotl(x, 40), 23) }
+fn by_wide(x: u64, n: u64) -> u64 { return rotr(x, n) }
+property(x: u64) { none_wide(x = x) == x and whole_wide(x = x) == x and twice_wide(x = x) == x }
+property(x: u64) { one_wide(x = x) == by_wide(x = x, n = 1) and in_two(x = x) == by_wide(x = x, n = 1) }
+property(x: u64, n: u64 in 0..1000) {
+  by_wide(x = x, n = n) == by_wide(x = x, n = n % 64) and rotl(by_wide(x = x, n = n), n) == x
+}

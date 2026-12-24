@@ -711,7 +711,7 @@ export positional fn rule(c: &Checking.Checking, node: u32, why: Unruly, a: [u8]
       "`{a}` is a value, and behind `when` stand constants\nhelp: Ask for what is known of it, such as `high({a}) < 8`, or declare it with `: const`."
     }
     no_lower {
-      "The right side of this rule is not lower than the left one\nnote: `{a}` {b}. From the heaviest to the lightest there are `%`, `/`, `*`, `clamp`, `min` and `max`, `if`, `and` and `or`, comparisons, `not`, `abs`, `+` and `-`, `-x`, `>>`, `<<`, `rotl` and `rotr`, `&`, `|` and `^`, `~`, conversions, names and constants.\nhelp: Write on the right side what is lighter than something on the left one. Otherwise two rules could undo each other for ever."
+      "The right side of this rule is not lower than the left one\nnote: `{a}` {b}. From the heaviest to the lightest there are `%`, `/`, `*`, `clamp`, `min` and `max`, `if`, `and` and `or`, comparisons, `not`, `abs`, `+` and `-`, `-x`, `>>`, `<<`, `rotr`, `rotl`, `&`, `|` and `^`, `~`, conversions, names and constants.\nhelp: Write on the right side what is lighter than something on the left one. Otherwise two rules could undo each other for ever."
     }
     no_nearer {
       "The right side of this rule is the left one with other constants, and nothing says that those are nearer to zero\nnote: Each use of such a rule has to come nearer to an end.\nhelp: Say it behind `when`: `a < 0` for `-a` in the place of `a`, or `b >= 0 and b < a` for `b`."

@@ -475,6 +475,102 @@ property(part: u32 in 0..parts, upper: bool) {
   }
 }
 
+// Functions whose code is compared: the first gives what it gets, and each of the others goes round by whole turns.
+const turns: [u8] = """
+module turns
+
+fn @given.32(%x: u32) -> (u32) effect pure {
+  return %x
+}
+
+fn @none.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 0
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @once.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 32
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @twice.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 64
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @back.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 5
+  %m = const u32 37
+  %y = rotl %x, %n
+  %z = rotr %y, %m
+  return %z
+}
+
+fn @given.64(%x: u64) -> (u64) effect pure {
+  return %x
+}
+
+fn @none.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 0
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @once.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 64
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @twice.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 128
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @back.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 40
+  %m = const u64 24
+  %y = rotl %x, %n
+  %z = rotl %y, %m
+  return %z
+}
+
+fn @left.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 33
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @right.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 31
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @ways.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 1
+  %m = const u32 31
+  %y = rotl %x, %n
+  %z = rotr %x, %m
+  %d = sub.wrap %y, %z
+  return %d
+}
+
+fn @zero.32(%x: u32) -> (u32) effect pure {
+  %d = const u32 0
+  return %d
+}
+
+fn @many.32(%x: u32, %n: u32) -> (u32) effect pure {
+  %y = rotl %x, %n
+  return %y
+}
+"""
+
 // Reads [text] into [m], and has [of] make code by the rules [rules]. Everything lies in memory of [room].
 positional fn prepared(of: &Linker.Linker, m: &Pir.Module, text: [u8], rules: [u8], room: &Supplies.Supply) -> bool {
   let told = stack(Texts.Writer(to = stack([u8; 256])))
@@ -485,6 +581,27 @@ positional fn prepared(of: &Linker.Linker, m: &Pir.Module, text: [u8], rules: [u
   if Rules.read(text = rules, to = &of.terms, from = &room.from) != none { return false }
   of.prepare(&m)
   return true
+}
+
+// What a rotation by whole turns leaves is the code of a function that gives what it gets. A rotation to one side is the
+// same as one to the other by the rest of the turn.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  prepared(&of, &m, turns, OperatorRules.table, &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  let made: &[[u8]] = supply.zeros(15)
+  if length(made) != 15 { return false }
+  for row in 0..15 { made[row] = made_beside(&of, &m, row, &buffer, 0, 0, &supply).text }
+  not supply.short and m.functions.count == 15 and all(for one in made { one != "" })
+  for row in 1..5 { made[row] == made[0] }
+  for row in 6..10 { made[row] == made[5] }
+  made[10] == made[11] and made[10] != made[0]
+  made[12] == made[13] and made[14] != made[0]
 }
 
 // A rule is found however deep its left side goes.
