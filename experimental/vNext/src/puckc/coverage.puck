@@ -62,7 +62,7 @@ export positional fn let_go(names: [u8], json: bool) {
     "The memory check does not follow all of these functions, so a use after the end of its memory (E019) can stand ",
     json,
   )
-  say_so("there untold. A view may show more than 12 places in them, or lies where nobody can tell: ", json)
+  say_so("there untold. More places lie in them than the 255 that it can tell apart: ", json)
   say_so(names, json)
   say_so(".\n", json)
 }

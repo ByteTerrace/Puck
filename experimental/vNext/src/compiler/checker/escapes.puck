@@ -383,10 +383,14 @@ positional fn use(c: &Checking.Checking, n: &Notes, value: u32) {
   tell(&c, .used, value, name_of(&c, &n, value), 0)
 }
 
-// The bytes that the step [step] goes on from an address, or [Pir.nowhere] if these are not known.
-positional fn further(step: Pir.Step) -> u32 {
-  if step.extra.count != 0 or step.number < 0 or step.number >= Spent.loose { return nowhere }
-  return u32(step.number)
+// The bytes that the step [step] goes on from an address, or [Pir.nowhere] if these are not known. Behind something of an
+// open type that is the number of the member ([Spent.hidden]).
+positional fn further(c: &Checking.Checking, step: Pir.Step) -> u32 {
+  if step.number < 0 or step.number >= Spent.hidden { return nowhere }
+  if step.extra.count == 0 { return u32(step.number) }
+  let over = c.module.distances.get(c.distances + step.extra.at) else Pir.Distance()
+  if step.extra.count > 1 or step.number != 0 or not over.part or over.nth >= Spent.most_hidden { return nowhere }
+  return Spent.hidden + 8 * over.nth
 }
 
 // Notes what the steps in [region] do with addresses, but for the one that ends a block.
@@ -568,11 +572,11 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
   } else if op == .load {
     let from = code.read_at(at, 0)
     let to = code.result(at)
-    if is_address(&c, to) { tell_both(&c, .read, from, to, further(step)) } else { use(&c, &n, from) }
+    if is_address(&c, to) { tell_both(&c, .read, from, to, further(&c, step)) } else { use(&c, &n, from) }
   } else if op == .store {
     let from = code.read_at(at, 0)
     let to = code.read_at(at, 1)
-    if is_address(&c, from) { tell_both(&c, .stored, from, to, further(step)) } else { use(&c, &n, to) }
+    if is_address(&c, from) { tell_both(&c, .stored, from, to, further(&c, step)) } else { use(&c, &n, to) }
   } else if op.within(.exchange, .exchange_if) {
     use(&c, &n, code.read_at(at, 0))
   } else if op == .leave {
@@ -640,7 +644,7 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     tell(&c, .met, 0, 0, 0)
   } else if op == .offset or op == .index {
     let goes: Checking.Goes = if op == .index then .each else .same
-    let by = if op == .offset and step.operands.count != 1 then nowhere else further(step)
+    let by = if op == .offset and step.operands.count != 1 then nowhere else further(&c, step)
     for from in code.reads(at) { tell_both(&c, goes, from, code.result(at), by) }
   } else {
     // An address that is made of none leads anywhere, but for `null`.
@@ -790,6 +794,8 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
   let body = c.body_of(by)
   let callee = c.functions.get(body) else Checking.Function(outside = "")
   let has_views = any(for type in types { Loans.views(&c, type) })
+  // Only a block that the call is handed can be given what the arguments show.
+  let hands_block = any(for one in c.blocks.used() { one.call == at and one.region != nowhere })
   var nth: u32 = 0
   for k in 0..length(all) {
     let own = n.next
@@ -797,7 +803,8 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
     n.next = sat(n.next + count)
     for deep in 1..max(count, 1) {
       let wide = if deep == 1 then shown_bytes(&c, all[k]) else 0
-      tell(&c, .read, sat(own + (deep - 1)), sat(own + deep), Spent.wide | wide)
+      let asks = if hands_block then Spent.wide | wide else Spent.unasked
+      tell(&c, .read, sat(own + (deep - 1)), sat(own + deep), asks)
     }
     if k >= length(types) {
       if count > 0 { put(&c, .same, given, own) }
@@ -818,6 +825,7 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
         if count != 0 { use(&c, &n, these[j]) }
         give(&c, these[j], Spent.key(k, if is_whole then 0 else leaf), far, has_views)
       }
+      if is_whole and count > 0 { tell(&c, .typed, types[k], Spent.key(k, 0), 0) }
       nth = sat(nth + values)
     }
   }
@@ -1157,7 +1165,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
           if join(&l, l.lends, from) { grows = true }
         }
         returned, room, used, param, given, counted, gets, answer { }
-        either, way, met, turns, again, over, runs, block, closed, done, decides, holds { }
+        either, way, met, turns, again, over, runs, block, closed, done, decides, holds, typed { }
         passed {
           let inside = c.insides.get(one.by) else 0
           let what = Checking.Origin(own = from.own & ~inside, lent = from.lent, out = from.out)

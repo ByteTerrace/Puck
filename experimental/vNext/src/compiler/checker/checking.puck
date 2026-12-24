@@ -774,6 +774,8 @@ export enum Goes: u8 {
   /// The truth value at [Flow.to] of the result is as [Flow.by] says at the next end: 0, or 1, or 2 if nobody knows.
   decides = 32
   holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
+  /// The next [called] leaves a type of the parameter with the key [Flow.to] open, and is given a [Flow.from] there.
+  typed = 34
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
@@ -852,6 +854,8 @@ export enum Does: u8 {
   fills = 8
 }
 export const has_given: u32 = 1 << 16
+/// Among the kinds: whether a row speaks of a member by its number ([Spent.hidden]).
+export const has_open: u32 = 1 << 17
 export struct Told {
   does: Does
   from: Spot = Spot()

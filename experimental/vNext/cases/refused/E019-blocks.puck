@@ -1,0 +1,155 @@
+// What lies in lists is followed by however many steps and calls it came there, and through structs that leave a type
+// open.
+module Followed
+import Arenas
+import Growable
+import Lists
+import Maps
+import Memory
+import Supplies
+
+struct Row { names: [[u8]] sizes: [u32] }
+struct Box { rows: [Row] title: [u8] }
+struct Two { a: &[[u8]] b: &[[u8]] }
+struct Pair { first: T name: [u8] title: [u8] } where T in any
+
+fn read(text: [u8], from: &Memory.Source) -> [Row] {
+  let rows = room([Row; 2], &from) else { return [] }
+  for k in 0..2 {
+    let names = room([[u8]; 2], &from) else { return [] }
+    for i in 0..2 { names[i] = text }
+    rows[k].names = names
+    rows[k].sizes = room([u32; 2], &from) else { return [] }
+  }
+  return rows
+}
+
+fn boxes(text: [u8], from: &Memory.Source) -> [Box] {
+  let made = room([Box; 2], &from) else { return [] }
+  for k in 0..2 { made[k] = Box(rows = read(text = text, from = &from), title = text) }
+  return made
+}
+
+fn both(t: &Two, from: &Memory.Source) {
+  t.a = room([[u8]; 2], &from) else { return }
+  t.b = room([[u8]; 2], &from) else { return }
+}
+
+fn name_of(p: &Pair(T)) -> [u8] where T in any { return p.name }
+fn title_of(p: &Pair(T)) -> [u8] where T in any { return p.title }
+
+struct Shelf { from: Memory.Source all: Lists.List(T) } where T in zeroed
+fn open(s: &Shelf(T), from: &Memory.Source) where T in zeroed { s.from = from }
+fn put(s: &Shelf(T), one: T) where T in zeroed { let _ = Growable.push(to = &s.all, item = one, from = &s.from) }
+
+export fn by_13_steps(arena: &Arenas.Arena, n: u32) -> u32 {
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let list = stack(Lists.List(u32))
+  if n == 0 { r.push(&list, 0) }
+  if n == 1 { r.push(&list, 1) }
+  if n == 2 { r.push(&list, 2) }
+  if n == 3 { r.push(&list, 3) }
+  if n == 4 { r.push(&list, 4) }
+  if n == 5 { r.push(&list, 5) }
+  if n == 6 { r.push(&list, 6) }
+  if n == 7 { r.push(&list, 7) }
+  if n == 8 { r.push(&list, 8) }
+  if n == 9 { r.push(&list, 9) }
+  if n == 10 { r.push(&list, 10) }
+  if n == 11 { r.push(&list, 11) }
+  if n == 12 { r.push(&list, 12) }
+  arena.reset(0)
+  return list.get(0) else 0  // says E019 "gave that memory back"
+}
+
+export fn by_40_steps(arena: &Arenas.Arena, n: u32) -> u32 {
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let list = stack(Lists.List(u32))
+  if n == 0 { r.push(&list, 0) }
+  if n == 1 { r.push(&list, 1) }
+  if n == 2 { r.push(&list, 2) }
+  if n == 3 { r.push(&list, 3) }
+  if n == 4 { r.push(&list, 4) }
+  if n == 5 { r.push(&list, 5) }
+  if n == 6 { r.push(&list, 6) }
+  if n == 7 { r.push(&list, 7) }
+  if n == 8 { r.push(&list, 8) }
+  if n == 9 { r.push(&list, 9) }
+  if n == 10 { r.push(&list, 10) }
+  if n == 11 { r.push(&list, 11) }
+  if n == 12 { r.push(&list, 12) }
+  if n == 13 { r.push(&list, 13) }
+  if n == 14 { r.push(&list, 14) }
+  if n == 15 { r.push(&list, 15) }
+  if n == 16 { r.push(&list, 16) }
+  if n == 17 { r.push(&list, 17) }
+  if n == 18 { r.push(&list, 18) }
+  if n == 19 { r.push(&list, 19) }
+  if n == 20 { r.push(&list, 20) }
+  if n == 21 { r.push(&list, 21) }
+  if n == 22 { r.push(&list, 22) }
+  if n == 23 { r.push(&list, 23) }
+  if n == 24 { r.push(&list, 24) }
+  if n == 25 { r.push(&list, 25) }
+  if n == 26 { r.push(&list, 26) }
+  if n == 27 { r.push(&list, 27) }
+  if n == 28 { r.push(&list, 28) }
+  if n == 29 { r.push(&list, 29) }
+  if n == 30 { r.push(&list, 30) }
+  if n == 31 { r.push(&list, 31) }
+  if n == 32 { r.push(&list, 32) }
+  if n == 33 { r.push(&list, 33) }
+  if n == 34 { r.push(&list, 34) }
+  if n == 35 { r.push(&list, 35) }
+  if n == 36 { r.push(&list, 36) }
+  if n == 37 { r.push(&list, 37) }
+  if n == 38 { r.push(&list, 38) }
+  if n == 39 { r.push(&list, 39) }
+  arena.reset(0)
+  return list.get(0) else 0  // says E019 "gave that memory back"
+}
+
+// The names in the rows are copies that end with them.
+export fn deep_copies(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let all = stack(Lists.List([u8]))
+  let own = room([u8; 4], &scratch.source) else { return 0 }
+  for box in boxes(text = own, from = &stays.from) {
+    for row in box.rows { for name in row.names { stays.push(&all, name) } }
+  }
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// One list that is shown at two places is one: what is put there by the one is found by the other.
+fn twice(t: &Two, from: &Memory.Source) {
+  t.a = room([[u8]; 2], &from) else { return }
+  t.b = t.a
+}
+export fn one_list_twice(stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let t = stack(Two)
+  twice(t = &t, from = &stays.from)
+  let gone = room([u8; 4], &scratch.source) else { return 0 }
+  t.a[0] = gone else { return 0 }
+  scratch.reset(0)
+  let one = t.b[0] else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+export fn open_member(scratch: &Arenas.Arena) -> u8 {
+  let p = stack(Pair(u64))
+  p.name = room([u8; 4], &scratch.source) else { return 0 }
+  let name = name_of(p = &p)
+  scratch.reset(0)
+  return name[0] else 0  // says E019 "`name` is used after"
+}
+
+export fn open_shelf(scratch: &Arenas.Arena) -> u32 {
+  let s = stack(Shelf(u32))
+  open(s = &s, from = &scratch.source)
+  put(s = &s, one = 7u32)
+  scratch.reset(0)
+  return s.all.get(0) else 0  // says E019 "gave that memory back"
+}
