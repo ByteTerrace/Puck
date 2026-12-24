@@ -39,6 +39,8 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     )
   }
   let was = m.system.secret
+  // Both have to be made, and nobody else wants them.
+  m.shared = ""
   let folders = stack([Shell.Path; 2])
   for k in 0..2 {
     let folder = m.room.joined([home, if k == 0 then "/out/hashes/0" else "/out/hashes/1"])

@@ -34,6 +34,8 @@ export struct Shell {
   tells_memory: bool  /// Whether to say after each phase what memory holds ([MemoryMap]).
   tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]).
   last: u64           /// When the last phase ended.
+  most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
+  shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
   start: ptr      // Where the system put the arguments.
   own: &[u8]      // Room for what [own_digest] gives,
   knows_own: bool  // and whether it is there.
@@ -59,6 +61,8 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.tells_kept = kept == "1" or kept == "prove"
   m.last = now()
   m.start = start
+  m.most = 0
+  m.shared = ""
   if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
@@ -76,6 +80,32 @@ export positional fn arguments(m: &Shell) -> [Path] {
     m.room.push(&all, Path(text = m.room.copy(one)))
   }
   return all.used()
+}
+
+/// The largest number that [hold] takes.
+export const most_cores: u32 = 64
+
+/// Has the command use at most as many cores as [number] says in digits. Returns `false` if that is no number from 1 to
+/// [most_cores]. What a command makes never hangs on it.
+export positional fn hold(m: &Shell, number: [u8]) -> bool {
+  let most = Texts.parse_u64(text = number) else 0
+  if most == 0 or most > most_cores { return false }
+  m.most = u32(most)
+  return true
+}
+
+/// The arguments with which another `puckc` has the same cores and the same shared folder as this one, each with a NUL
+/// behind it.
+export positional fn held(m: &Shell) -> [u8] {
+  let cores = if m.most == 0 then "" else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
+  return if m.shared == "" then cores else m.room.joined([cores, "--kept-at\0", m.shared, "\0"])
+}
+
+/// The folder for what a command that writes to the folder [out] keeps for the next one, or nothing if there is none:
+/// the shared one, or a folder of its own under [out].
+export positional fn kept_in(m: &Shell, out: [u8]) -> [u8] {
+  if m.shared != "" or out == "" { return m.shared }
+  return m.room.joined([out, "/c"])
 }
 
 /// The value of the variable [name] of the environment, or nothing.
@@ -361,8 +391,8 @@ const most_tasks: u32 = 1 << 20
 // without what it allows for the system).
 const crew_stack: u64 = 6 << 20
 
-// The most threads of a crew. Each works in some 10 MB of its own, and with more of them a link of the compiler would
-// hold more while it makes the code of functions than it does anywhere.
+// The most threads of a crew where nobody said a number. Each works in some 10 MB of its own, and with more of them a
+// link of the compiler would hold more while it makes the code of functions than it does anywhere.
 const most_threads: u32 = 4
 
 // The threads that do the work of [together]: which of [given] comes next, and how many are still at work.
@@ -419,4 +449,6 @@ export positional fn crew(m: &Shell) -> Crews.Crew {
 }
 
 // How many threads work at a time. The guard of arenas is for one.
-positional fn cores(m: &Shell) -> u32 { return if m.system.guard != null then 1 else min(Os.cores(), most_threads) }
+positional fn cores(m: &Shell) -> u32 {
+  return if m.system.guard != null then 1 else min(Os.cores(), if m.most == 0 then most_threads else m.most)
+}

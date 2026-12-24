@@ -10,6 +10,7 @@ import Choices
 import Flags
 import Instructions
 import Joins
+import Jumps
 import Lists
 import Machine
 import Memory
@@ -738,6 +739,7 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   n.gather()
   Reused.run(&n, k.prologue, words)
   Tails.run(&n, k.prologue)
+  Jumps.run(&n, k.prologue)
   finish(&k, &made.code, &from)
 }
 
