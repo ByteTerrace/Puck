@@ -205,6 +205,17 @@ const lines: [Line] = [
     "                                          the compiler hash from, and compare: a hash may decide how long something takes and"
   ),
   ("hashes", true, "                                          nothing else."),
+  (
+    "proofs",
+    true,
+    "puckc proofs [<rule>]                     Prove the rules by which the compiler makes code simpler, or the one on that line of"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          their table, for all values, constants and ranges of each choice of types. Say for"
+  ),
+  ("proofs", true, "                                          which types there is no proof. Exit 1 if a rule is wrong."),
   ("ask", false, "puckc ask <name> [<path>... [--and <path>...]...]"),
   (
     "ask",

@@ -688,8 +688,8 @@ positional fn looked_up(m: &Pir.Module, w: &Walk, step: Pir.Step, at: Spans.Span
   return all
 }
 
-// Any number, the same one for the same step with the same operands.
-positional fn any_word(w: &Walk, step: Pir.Step, nth: u32, of: [Spans.Span], wide: u32) -> Spans.Span {
+/// Any number, the same one for the same step with the same operands.
+export positional fn any_word(w: &Walk, step: Pir.Step, nth: u32, of: [Spans.Span], wide: u32) -> Spans.Span {
   let c = &w.c
   let at = w.keys.count
   c.room.push_all(&w.keys, [u8(step.op), u8(step.mode), nth, wide, step.symbol, wrap(u32(step.number))])
