@@ -16,7 +16,7 @@ const lines: [Line] = [
   (
     "run",
     false,
-    "                                          Play the worlds of these paths together and watch edits. --headless"
+    "                                          Play the worlds of these paths together and take each edit. --headless"
   ),
   (
     "run",
