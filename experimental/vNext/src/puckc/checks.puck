@@ -45,6 +45,13 @@ positional fn praise(told: Tried.Told) {
     }
   }
   Shell.say(".")
+  if told.proved > 0 or told.unproved > 0 {
+    Shell.say(" Proved ")
+    Shell.say_number(told.proved)
+    Shell.say(" of ")
+    count_of(sat(u64(told.proved) + told.unproved), "line with `=>`", "lines with `=>`")
+    Shell.say(" that not all inputs were tried for.")
+  }
   let all = sat(told.examples + drawn)
   if told.coded == 0 {
     Shell.say(" They ran in the interpreter alone.\n")

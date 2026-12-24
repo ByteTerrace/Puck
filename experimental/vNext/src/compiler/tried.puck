@@ -11,6 +11,7 @@ import Claimed
 import Drawn
 import Edited
 import Equations
+import Examples
 import Grammar
 import Interpreter
 import Kinds
@@ -18,7 +19,9 @@ import Lists
 import Merged
 import Pages
 import Pir
+import Proofs
 import Reports
+import Spans
 import Supplies
 import Swaps
 import Texts
@@ -62,6 +65,8 @@ export struct Told {
   inputs: u64      /// On how many inputs they were tried.
   coded: u32       /// How many of the blocks ran as machine code too.
   upper: bool      /// Whether that was also the code for the upper target.
+  proved: u32      /// How many lines with `=>` were proved, of those for which not all inputs were tried,
+  unproved: u32    /// and for how many of these there is neither a proof nor an input that fails.
 }
 
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
@@ -408,6 +413,66 @@ positional fn failure(c: &Checking.Checking, of: About, node: u32, note: [u8]) -
   return Failure(about = of, start = c.start(node), end = end, note = note)
 }
 
+// Whether an input for which the function [f], an `identity`, fails is found by asking for a proof of its lines with
+// `=>`. [now] has it then. Of the others [told] counts the proofs.
+positional fn refutes(
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  t: &Trial,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  f: u32,
+  told: &Told,
+) -> bool {
+  let limits = stack(Lists.List(Proofs.Limit))
+  let places = stack(Lists.List(u32))
+  for leaf in i.leaves.used() {
+    if leaf.points { return false }
+    for lane in 0..u32(leaf.type.lanes) {
+      let at = sat(leaf.at + sat(lane * leaf.type.kind.bytes()))
+      var limit = Proofs.Limit(low = 0, span = greatest(u256))
+      for one in i.items.used() {
+        if one.many or one.tag != nowhere { return false }
+        if one.at == at and one.kind.bytes() == leaf.type.kind.bytes() and not one.closed {
+          limit = Proofs.Limit(low = one.low, span = one.span)
+        }
+      }
+      room.push(&limits, limit)
+      room.push(&places, at)
+    }
+  }
+  let lines = stack(Lists.List(Proofs.Line))
+  let numbers = stack(Lists.List(u256))
+  Proofs.judge(&room, &m, f, limits.used(), &lines, &numbers)
+  for line in lines.used() {
+    if line.outcome == .proved { sat(told.proved += 1) }
+    if line.outcome == .unknown { sat(told.unproved += 1) }
+    if line.outcome != .differs { continue }
+    let input = line.input.each(numbers.used())
+    Edited.empty(&now.numbers, true)
+    Edited.empty(&now.runs, true)
+    for one in i.items.used() {
+      var value: u256 = 0
+      for k in 0..places.count {
+        let at = places.get(k) else 0
+        if at < one.at or at - one.at >= max(one.kind.bytes(), 1) { continue }
+        value = value | ((input[k] else 0) << ((8 * (at - one.at)) & 255))
+      }
+      // Numbers with a sign have it in all 256 bits here.
+      let wide = 8 * one.kind.bytes()
+      if one.low >> 255 == 1 and wide > 0 and wide < 256 and (value >> (wide - 1)) & 1 == 1 {
+        value = value | (greatest(u256) << wide)
+      }
+      room.push(&now.runs, Spans.Span(at = now.numbers.count, count = 1))
+      room.push(&now.numbers, value)
+    }
+    if t.fails_with(&room, &i, &now, f) { return true }
+    // What was any number for the proof is a certain one here, and the sides are the same.
+    sat(told.unproved += 1)
+  }
+  return false
+}
+
 positional fn try_block(
   c: &Checking.Checking,
   m: &Pir.Module,
@@ -498,6 +563,9 @@ positional fn try_block(
     }
   }
   if is_identity { sat(told.identities += 1) } else { sat(told.properties += 1) }
+  if is_identity and not failed and image == nowhere and not is_all and Examples.is_used(&c, test.node) {
+    failed = refutes(&m, &room, &t, &i, &now, f, &told)
+  }
   sat(told.inputs += tried)
   if is_all { sat(told.whole += 1) }
   if failed { image = nowhere }
