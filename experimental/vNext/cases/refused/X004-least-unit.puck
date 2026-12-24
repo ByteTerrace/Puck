@@ -1,0 +1,18 @@
+// The least `unit64` has no opposite: `-x` and `abs(x)` give the greatest one, and not the same bits again.
+module LeastUnit
+fn turned(x: unit64) -> unit64 { return -x }
+fn sized(x: unit64) -> unit64 { return abs(x) }
+fn turned_off(x: i64) -> i64 {
+  let own = x ^ 0x123456789ABCDEF
+  return if own < 0 and raw(turned(x = unit_from_raw(own))) == wrap(own - 1) then 1 else 0
+}
+fn sized_off(x: i64) -> i64 {
+  let own = x ^ 0x123456789ABCDEF
+  return if own < 0 and raw(sized(x = unit_from_raw(own))) == wrap(own - 1) then 1 else 0
+}
+example { turned_off(x = 0x123456789ABCDEF ^ least(i64)) == 1 }
+example { sized_off(x = 0x123456789ABCDEF ^ least(i64)) == 1 }
+// says X004 "The two sides of this `identity` differ"
+identity(x: i64) { turned_off(x = x) => 0 }
+// says X004 "The two sides of this `identity` differ"
+identity(x: i64) { sized_off(x = x) => 0 }
