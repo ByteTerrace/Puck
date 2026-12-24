@@ -218,10 +218,12 @@ export positional fn give_files(
     let shown = m.shown(path)
     let text = text_at(&m, &l, path) else ""
     if k < count { list_modules(&m, path, text, &own) }
-    if not s.give(path = shown, text = text, standard = is_standard(&l, path), named = k < count) {
-      let _ = refuse(first = "the system gives no memory to read `", second = shown, third = "`")
-      return false
-    }
+    s.name_source(path = shown, text = text, standard = is_standard(&l, path), named = k < count)
+  }
+  if let wrong = s.read_sources(m.crew()) {
+    let path = (s.sources.get(wrong) else Sessions.Source()).path
+    let _ = refuse(first = "the system gives no memory to read `", second = path, third = "`")
+    return false
   }
   // Of the others the names are known, and a link in a comment may lead into one.
   let index = stack(Indexes.Index)
