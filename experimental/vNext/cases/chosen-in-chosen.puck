@@ -1,0 +1,10 @@
+/// What an enum holds inside another one is written into an input only where both are there. The number of `x` lies
+/// where `q` does.
+module ChosenInChosen
+enum Inner { x(u32) y }
+struct Small { p: u32 in 0..4 q: u32 in 0..4 }
+enum Outer { b(Small) a(Inner) }
+const four: [u8; 4] = [1, 2, 3, 4]
+fn pick(o: Outer) -> u8 { return match o { b(n) { four[n.q] } a(_) { 9 } } }
+property(all: [Outer]) { all(for o in all { pick(o = o) > 0 }) }
+property(o: Outer) { pick(o = o) > 0 }

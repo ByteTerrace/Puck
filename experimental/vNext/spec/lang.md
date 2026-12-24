@@ -1047,7 +1047,8 @@ and optional CPU instructions are unavailable (`X002`).
 
 A property accepts whole and fixed-point numbers, vectors, booleans, enums, structs, optionals,
 read-only views and [populations](#populations). The [generator](../src/compiler/tried.puck)
-uses repeatable boundary and seeded cases. Interpreter steps limit
+uses repeatable boundary and seeded cases. In each of them a struct's `where` holds, so do
+not ask for it again. If fewer than 32 can be made, the block fails (`X004`). Interpreter steps limit
 exhaustive searches so coverage is independent of machine speed.
 [Machine trials](../src/compiler/trial_code.puck) run
 separately and can exercise both targets on a capable processor.
@@ -1111,7 +1112,8 @@ in each version of the function that the program has:
 - The compiler [proves](../src/compiler/proofs.puck) it: both sides, with all that
   they call, become the same code when it simplifies them.
 - Or the parameters have at most 65536 values together, such as one `u16` or two
-  `u8`, and the interpreter tries them all within 2^25 steps.
+  `u8`, and the interpreter tries them all within 2^25 steps. Of a struct with a
+  `where` only the values that this allows count.
 
 Any other line with `=>` is refused (`X011`), or with the input for which it is
 wrong if one is found (`X004`). Write it with `==`: it is tried and changes no code.
