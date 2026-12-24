@@ -1569,10 +1569,6 @@ positional fn plain_name(name: [u8]) -> [u8] {
   return word(text, 0)
 }
 
-positional fn is_letter(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
-}
-
 // Notes where the program stops, with the values that the names there had in the last comparison.
 positional fn fail(s: &Slice, c: &Code, step: Pir.Step) {
   s.failed = s.site(&c, step)
@@ -1583,13 +1579,13 @@ positional fn fail(s: &Slice, c: &Code, step: Pir.Step) {
   let there = stack(Lists.List(Text))
   var at: u64 = 0
   while at < length(code) bound nowhere {
-    if not is_letter(code[at]) {
+    if not Texts.is_name_byte(c = code[at]) {
       at += 1
       continue
     }
     var end = at
     while end < length(code) bound nowhere {
-      if not is_letter(code[end]) { break }
+      if not Texts.is_name_byte(c = code[end]) { break }
       end += 1
     }
     let name = code[at..end]

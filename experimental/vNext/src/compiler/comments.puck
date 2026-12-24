@@ -391,16 +391,13 @@ positional fn follow(c: &Check, room: &Supplies.Supply, token: u32, start: u32, 
   b.more(sat(start - 1), wrap(end + 1), if word then "\nfix: `{a}`" else "\nplaceholder: `{a}`")
 }
 
-positional fn is_letter(b: u8) -> bool { return (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or b == '_' }
-positional fn is_part(b: u8) -> bool { return is_letter(b) or (b >= '0' and b <= '9') }
-
 // Where the path that begins at [from] of [text] ends: names with a dot between them.
 positional fn path_end(text: [u8], from: u32) -> u32 {
   var at = from
   while at < length(text) bound nowhere {
-    if not is_letter(text[at]) { break }
-    while at < length(text) and is_part(text[at]) bound nowhere { at = wrap(at + 1) }
-    if at >= length(text) or text[at] != '.' or not is_letter(text[sat(at + 1)] else 0) { break }
+    if not Texts.is_name_start(c = text[at]) { break }
+    while at < length(text) and Texts.is_name_byte(c = text[at]) bound nowhere { at = wrap(at + 1) }
+    if at >= length(text) or text[at] != '.' or not Texts.is_name_start(c = text[sat(at + 1)] else 0) { break }
     at = wrap(at + 1)
   }
   return at
@@ -450,7 +447,8 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
         in_comment = true
         is_doc = (rest[0..3] else "") == "///"
         let is_code = (rest[0..8] else "") == "///     " or (rest[0..7] else "") == "///    "
-        let is_case = (rest[0..8] else "") == "// says " and is_upper(rest[8] else 0) and is_digit(rest[9] else 0)
+        let is_case = (rest[0..8] else "") == "// says " and is_upper(rest[8] else 0)
+            and Texts.is_digit(c = rest[9] else 0)
         if is_code or is_case { at = wrap(at + skip_line(rest)) } else { at = sat(at + (if is_doc then 3 else 2)) }
         continue
       }
@@ -474,24 +472,24 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
         continue
       }
     }
-    if is_letter(b) {
+    if Texts.is_name_start(c = b) {
       let end = path_end(text, at)
       let before = text[at - 1] else ' '
       let after = text[end] else ' '
       let name = text[at..end] else ""
-      let is_apart = not (is_part(before)
+      let is_apart = not (Texts.is_name_byte(c = before)
           or before == '/'
           or before == ':'
           or before == '.'
           or before == '`'
           or before == '-')
-          and not (is_part(after) or after == '/' or after == '`')
+          and not (Texts.is_name_byte(c = after) or after == '/' or after == '`')
       if is_doc and is_apart and is_code_name(name) { bare(&c, &room, token, wrap(start + at), name) }
       at = max(end, sat(at + 1))
       continue
     }
-    if is_part(b) {
-      while at < length(text) and is_part(text[at]) bound nowhere { at = wrap(at + 1) }
+    if Texts.is_name_byte(c = b) {
+      while at < length(text) and Texts.is_name_byte(c = text[at]) bound nowhere { at = wrap(at + 1) }
       continue
     }
     at = wrap(at + 1)
@@ -499,7 +497,6 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
 }
 
 positional fn is_upper(b: u8) -> bool { return b >= 'A' and b <= 'Z' }
-positional fn is_digit(b: u8) -> bool { return b >= '0' and b <= '9' }
 
 positional fn skip_line(text: [u8]) -> u32 {
   for k in 0..length(text) { if text[k] == '\n' { return wrap(u32(k)) } }

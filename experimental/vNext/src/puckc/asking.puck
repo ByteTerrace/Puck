@@ -104,18 +104,15 @@ positional fn is_meant(a: &Answers.Answer, n: Symbols.Name, asked: [u8]) -> bool
   return ends(text_of(&a, short), asked)
 }
 
-positional fn is_letter(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
-}
-
 // Whether [text] has the word [word], also with an `s` behind it.
 positional fn has_word(text: [u8], word: [u8]) -> bool {
   for k in 0..length(text) {
     if not Texts.is_same_word(a = text[k..sat(k + length(word))] else "", b = word) { continue }
-    if is_letter(if k == 0 then ' ' else text[k - 1]) { continue }
+    if Texts.is_name_byte(c = if k == 0 then ' ' else text[k - 1]) { continue }
     let end = sat(k + length(word))
     let next = text[end] else ' '
-    if not is_letter(next) or ((next | 32) == 's' and not is_letter(text[sat(end + 1)] else ' ')) { return true }
+    if not Texts.is_name_byte(c = next)
+        or ((next | 32) == 's' and not Texts.is_name_byte(c = text[sat(end + 1)] else ' ')) { return true }
   }
   return false
 }
@@ -139,7 +136,7 @@ positional fn shown_in(text: [u8], word: [u8]) -> Shown {
       if next == ' ' or next == '(' {
         while at < length(text) and text[at] != '`' bound greatest(u32) {
           let c = text[at]
-          if next == ' ' and at > from + length(word) and not is_letter(c) { break }
+          if next == ' ' and at > from + length(word) and not Texts.is_name_byte(c = c) { break }
           at = sat(at + 1)
         }
       }
@@ -633,7 +630,7 @@ positional fn is_linked(text: [u8], l: &Look) -> bool {
     while at < length(text) bound 64 {
       var end = at
       while end < length(text) bound 64 {
-        if not is_letter(text[end]) { break }
+        if not Texts.is_name_byte(c = text[end]) { break }
         end += 1
       }
       let word = text[at..end]

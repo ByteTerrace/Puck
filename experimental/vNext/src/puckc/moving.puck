@@ -122,8 +122,7 @@ positional fn prefix(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
   var at = end
   while at > 0 bound greatest(u32) {
     let c = text[at - 1] else ' '
-    let is_letter = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
-    if not is_letter { break }
+    if not Texts.is_name_byte(c = c) { break }
     at -= 1
   }
   return text[at..end] else ""

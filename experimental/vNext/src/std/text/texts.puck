@@ -19,6 +19,7 @@
 /// For numbers that lie in a layout as the machine has them, see the modules Readers and Pens.
 module Texts
 import Utf8
+import Views
 
 // ---- Reading
 
@@ -177,8 +178,8 @@ workload(at: u32 in 0..90) {
   find(text = text, part = " t")
 }
 
-// Whether [c] is a space, a tab or a byte that ends a line.
-fn is_blank(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
+/// Returns whether [c] is a space, a tab or a byte that ends a line (`\r` or `\n`).
+export fn is_blank(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
 
 /// Returns [text] without the spaces, tabs and ends of line (`\r` and `\n`) at both its ends.
 export positional fn trimmed(text: [u8]) -> [u8] {
@@ -215,10 +216,8 @@ example {
 /// other byte as itself. The names of headers in HTTP and of libraries in Windows are compared so.
 export fn is_same_word(a: [u8], b: [u8]) -> bool {
   if length(a) != length(b) { return false }
-  return all(for i in 0..length(a) { small(c = a[i]) == small(c = b[i]) })
+  return all(for i in 0..length(a) { lowercase(c = a[i]) == lowercase(c = b[i]) })
 }
-
-fn small(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
 
 property(a: u8, b: u8) {
   let is_letter = (a >= 'a' and a <= 'z') or (a >= 'A' and a <= 'Z')
@@ -231,8 +230,71 @@ example {
   not is_same_word(a = "a", b = "ab") and is_same_word(a = "", b = "")
 }
 
+/// Returns whether [a] comes before [b] where capitals count as small letters, as [is_same_word] compares them: by the
+/// first byte that differs, or else the shorter one first.
+export fn is_word_before(a: [u8], b: [u8]) -> bool {
+  for k in 0..min(length(a), length(b)) {
+    let x = lowercase(c = a[k])
+    let y = lowercase(c = b[k])
+    if x != y { return x < y }
+  }
+  return length(a) < length(b)
+}
+
+// Beside the order of the two texts with their capitals made small.
+property(a: [u8; 6], b: [u8; 6], n: u32 in 0..=6, m: u32 in 0..=6, same: u32 in 0..=6) {
+  let x = stack([u8; 6])
+  let y = stack([u8; 6])
+  let small_x = stack([u8; 6])
+  let small_y = stack([u8; 6])
+  for i in 0..6 {
+    x[i] = a[i]
+    // The front of the second is that of the first in other capitals, so that the order is found further in.
+    y[i] = if i < same then a[i] ^ (if (a[i] | 32) >= 'a' and (a[i] | 32) <= 'z' then 32 else 0) else b[i]
+    small_x[i] = if x[i] >= 'A' and x[i] <= 'Z' then x[i] | 32 else x[i]
+    small_y[i] = if y[i] >= 'A' and y[i] <= 'Z' then y[i] | 32 else y[i]
+  }
+  is_word_before(a = x[0..n], b = y[0..m]) == Views.is_less(a = small_x[0..n], b = small_y[0..m])
+}
+
+// ---- Kinds of bytes
+
+/// Returns [c] as a small letter if it is one of `A` to `Z`, and else [c].
+export fn lowercase(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c }
+
 /// Returns whether [c] is one of `0` to `9`.
 export fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
+
+/// Returns whether [c] is one of `a` to `z` or `A` to `Z`.
+export fn is_letter(c: u8) -> bool { return lowercase(c = c) >= 'a' and lowercase(c = c) <= 'z' }
+
+/// Returns whether a name can begin with [c]: a letter or `_`.
+export fn is_name_start(c: u8) -> bool { return is_letter(c = c) or c == '_' }
+
+/// Returns whether a name can go on with [c]: a letter, a digit or `_`.
+export fn is_name_byte(c: u8) -> bool { return is_name_start(c = c) or is_digit(c = c) }
+
+/// Returns whether [c] can be a part of a word in any language: a letter, a digit or a byte of a longer character of
+/// UTF-8. It does not ask what that character is.
+export fn is_word_byte(c: u8) -> bool { return is_letter(c = c) or is_digit(c = c) or c >= 128 }
+
+/// Returns whether [c] is a hexadecimal digit as [write_hex] writes it: `0` to `9` or `a` to `f`.
+export fn is_lower_hex(c: u8) -> bool { return nibble(c = c) != none }
+
+// Each byte against the bytes of its kind as they are written down.
+property(c: u8) {
+  let is_small = any(for d in "abcdefghijklmnopqrstuvwxyz" where d == c)
+  let is_large = any(for d in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" where d == c)
+  let is_number = any(for d in "0123456789" where d == c)
+  is_digit(c = c) == is_number
+  is_letter(c = c) == (is_small or is_large)
+  is_name_start(c = c) == (is_small or is_large or c == '_')
+  is_name_byte(c = c) == (is_small or is_large or is_number or c == '_')
+  is_word_byte(c = c) == (is_small or is_large or is_number or c > 127)
+  is_blank(c = c) == any(for d in " \t\r\n" where d == c)
+  is_lower_hex(c = c) == any(for d in "0123456789abcdef" where d == c)
+  lowercase(c = c) == (if is_large then c + 32 else c)
+}
 
 // ---- Numbers from text
 
@@ -281,7 +343,7 @@ export fn parse_grouped(text: [u8]) -> u256? {
   let digits = text[(if is_hex then 2 else 0)..] else ""
   for c in digits {
     if c == '_' { continue }
-    let digit = nibble(c = small(c = c)) else { return none }
+    let digit = nibble(c = lowercase(c = c)) else { return none }
     if digit >= base { return none }
     n = n * base + digit else { return none }
     is_number = true
@@ -310,7 +372,7 @@ export fn parse_hexadecimal(text: [u8]) -> u128? {
   if text == "" { return none }
   var n: u128 = 0
   for c in text {
-    let digit = nibble(c = small(c = c)) else { return none }
+    let digit = nibble(c = lowercase(c = c)) else { return none }
     n = n * 16 + digit else { return none }
   }
   return n

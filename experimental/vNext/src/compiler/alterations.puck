@@ -15,6 +15,7 @@ import Sessions
 import Spans
 import Supplies
 import Symbols
+import Texts
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -184,14 +185,10 @@ positional fn open_side(room: &Supplies.Supply, page: Symbols.Page, to: &Side) {
   }
 }
 
-positional fn is_letter(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
-}
-
 positional fn word_at(text: [u8], at: u64) -> [u8] {
   var end = at
   while end < length(text) bound greatest(u32) {
-    if not is_letter(text[end]) { break }
+    if not Texts.is_name_byte(c = text[end]) { break }
     end += 1
   }
   return text[at..end] else ""

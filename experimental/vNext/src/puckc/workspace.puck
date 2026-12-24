@@ -74,12 +74,8 @@ export struct Text { path: [u8] = "" text: [u8] = "" }
 positional fn word_after(line: [u8], from: [u8]) -> [u8] {
   if (line[0..length(from)] else "") != from { return "" }
   let rest = line[length(from)..] else ""
-  let end = first_position(for c in rest where not is_name(c)) else wrap(u32(length(rest)))
+  let end = first_position(for c in rest where not Texts.is_name_byte(c = c)) else wrap(u32(length(rest)))
   return rest[0..end] else rest
-}
-
-positional fn is_name(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
 }
 
 /// Finds the modules of the standard library.
@@ -185,7 +181,8 @@ positional fn is_linked(m: &Shell.Shell, l: &Library, files: [Shell.Path], name:
     for k in 0..length(text) {
       if text[k] != '[' { continue }
       let rest = text[k + 1..]
-      if (rest[0..length(name)] else "") == name and not is_name(rest[length(name)] else ' ') { return true }
+      if (rest[0..length(name)] else "") == name
+          and not Texts.is_name_byte(c = rest[length(name)] else ' ') { return true }
     }
   }
   return false
