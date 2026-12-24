@@ -12,6 +12,11 @@ export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer
 
 identity(a: T in 0.., b: T in 1..) { ceil_divide(a = a, b = b) == a / b + (if a % b == 0 then 0 else 1) }
 
+// By 1 nothing changes, and nothing is divided into nothing.
+identity(a: T in 0..) { ceil_divide(a = a, b = 1) => a }
+
+identity(b: T in 1..) { ceil_divide(a = 0, b = b) => 0 }
+
 /// Returns `a / b` rounded down, also for negative [a], where `/` rounds toward zero.
 export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
   let q = a / b
@@ -19,6 +24,11 @@ export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
 }
 
 example { floor_divide(a = -7i32, b = 2) == -4 }
+
+// By 1 nothing changes, and nothing is divided into nothing.
+identity(a: T) { floor_divide(a = a, b = 1) => a }
+
+identity(b: T in 1..) { floor_divide(a = 0, b = b) == 0 }
 
 /// Returns `a / b` rounded to the nearest integer, ties to even.
 export fn nearest_divide(a: T, b: T in 1..) -> T where T in signed {
@@ -61,6 +71,15 @@ property(a: T, b: T in 1..) {
 }
 
 example { floor_modulo(a = -1i32, b = 24) == 23 }
+
+// By 1 nothing is left, and what is left is left again.
+identity(a: T) { floor_modulo(a = a, b = 1) => 0 }
+
+identity(a: T, b: T in 1..) {
+  floor_modulo(a = floor_modulo(a = a, b = b), b = b) == floor_modulo(a = a, b = b)
+  // By a power of two, the low bits are what is left, also for a negative [a].
+  floor_modulo(a = a, b = b) == a & (b - 1) when b & (b - 1) == 0
+}
 
 // Gallery model, not recorded: once per tick, a world converts its clock in seconds (worlds/gallery/shapes.puck:1823)
 // to the time of a day that lasts 7 hours, 6 minutes and 47 seconds (worlds/gallery/day.puck:2).
@@ -150,6 +169,12 @@ identity(a: T, b: T) {
   gcd(a = a, b = b) == gcd(a = b, b = a % b) when b != 0
 }
 
+identity(a: T) {
+  gcd(a = 0, b = a) == a
+  gcd(a = a, b = 1) == 1
+  gcd(a = 1, b = a) == 1
+}
+
 example { gcd(a = 12u32, b = 18) == 6 }
 
 /// Returns the least common multiple of [a] and [b], 0 if either is 0, or `none` if it exceeds `T`.
@@ -193,5 +218,10 @@ identity(n: T) {
   wrap(n * inverse_mod_power_of_two(n = n)) => 1 when bits(T) <= 128 and n % 2 == 1
   wrap(n * inverse_mod_power_of_two(n = n)) == 1 when bits(T) > 128 and n % 2 == 1
 }
+
+// 1 is its own inverse, and the inverse of an inverse is the number.
+identity() { inverse_mod_power_of_two(n = T(1)) => 1 }
+
+identity(n: T) { inverse_mod_power_of_two(n = inverse_mod_power_of_two(n = n)) == n when n % 2 == 1 }
 
 example { wrap(15 * inverse_mod_power_of_two(n = 5u64)) == 3 }

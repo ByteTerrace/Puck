@@ -115,6 +115,13 @@ property(count: u32 in 0..=bits(T)) {
   popcount(mask) == count and mask & wrap(mask + 1) == 0
 }
 
+// The two ends: no bit, and every bit.
+property() {
+  let none: T = low_mask(count = 0)
+  let all: T = low_mask(count = bits(T))
+  none == 0 and all == greatest(T)
+}
+
 // Gallery model, not recorded: a game search masks the first [count] of the 64 cells of a grid
 // (worlds/gallery/game-station.md:620).
 workload grid(count: u32 in 0..=word) {
@@ -130,6 +137,14 @@ property(x: T) {
   n == 0 or x > low_mask(count = n - 1)
 }
 
+// Nothing has no bits, and a mask is as long as its count.
+identity() { bit_length(x = T(0)) => 0 }
+
+property(count: u32 in 0..=bits(T)) {
+  let mask: T = low_mask(count = count)
+  bit_length(x = mask) == count
+}
+
 /// Isolates the lowest set bit of [x], or returns `0` if [x] is `0`.
 export fn lowest_bit(x: T) -> T in 0..=x where T in unsigned { return x & wrap(0 - x) }
 
@@ -139,6 +154,9 @@ property(x: T) {
 }
 
 identity(x: T) { lowest_bit(x = lowest_bit(x = x)) => lowest_bit(x = x) }
+
+// A number with one bit, or none, is its own lowest bit.
+identity(x: T) { lowest_bit(x = x) => x when x & wrap(x - 1) == 0 }
 
 /// Returns whether [x] is a power of two: 1, 2, 4 and so on. No number below 1 is one.
 export fn is_power_of_two(x: T) -> bool where T in integer { return x > 0 and x & (x - 1) == 0 }
@@ -168,6 +186,15 @@ property(x: T) {
   let p = ceil_power_of_two(x = x)
   (p == 0) == (x == 0 or x > T(1) << T(bits(T) - 1))
   p == 0 or (popcount(p) == 1 and p >= x and p / 2 < x)
+}
+
+// A power of two is its own, and taking it twice changes nothing more.
+identity(x: T) {
+  ceil_power_of_two(x = x) => x when bits(T) <= 128 and x & wrap(x - 1) == 0
+  ceil_power_of_two(x = x) == x when bits(T) > 128 and x & wrap(x - 1) == 0
+  ceil_power_of_two(x = ceil_power_of_two(x = x)) => ceil_power_of_two(x = x) when bits(T) <= 128
+  ceil_power_of_two(x = ceil_power_of_two(x = x)) == ceil_power_of_two(x = x) when bits(T) > 128
+  is_power_of_two(x = ceil_power_of_two(x = x)) == (ceil_power_of_two(x = x) != 0)
 }
 
 // [reverse], one bit at a time.
