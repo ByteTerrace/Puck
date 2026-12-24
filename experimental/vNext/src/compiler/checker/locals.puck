@@ -16,6 +16,21 @@ import Texts
 const nowhere: u32 = Pir.nowhere
 const none: Spans.Span = Spans.Span()
 
+/// Has [Checking.Checking.written] say of no local that it is marked.
+export positional fn begin_marks(c: &Checking.Checking) {
+  c.written.count = 0
+  for _ in 0..c.locals.count { c.kept.push(&c.written, false) }
+}
+
+/// Marks the locals [all] there.
+export positional fn mark(c: &Checking.Checking, all: Spans.Span) {
+  let marks = all.writable_of(c.written.used()) else { return }
+  for k in 0..length(marks) { marks[k] = true }
+}
+
+/// Marks [local] there, if that is one.
+export positional fn mark_one(c: &Checking.Checking, local: u32) { let _ = c.written.set(index = local, item = true) }
+
 /// Has the name [name] stand for [values], the numbers of a value of [type], and returns the number of the local.
 export positional fn declare(
   c: &Checking.Checking,

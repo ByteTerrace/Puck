@@ -946,6 +946,7 @@ export struct Checking {
   paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.
   step: Step
   aim: Aim
+  written: Lists.List(bool)      /// Which of [locals] the nodes assign to that `Statements` asked for last.
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
   gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
   waiting: u32

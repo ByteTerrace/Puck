@@ -599,11 +599,11 @@ positional fn nested_place(c: &Checking.Checking, node: u32) -> Place depth Chec
   )
 }
 
-/// Whether the local [at] is a part of the variable that the place [node] lies in.
-export positional fn lies_with(c: &Checking.Checking, node: u32, at: u32) -> bool {
+/// The locals that hold the numbers of the variable that the place [node] lies in, or none over an address.
+export positional fn lies_in(c: &Checking.Checking, node: u32) -> Spans.Span {
   var name = node
   while c.kind(name) == .Select bound Checking.nowhere { name = c.part(name, 0) }
-  return holds(&c, name, at)
+  return place(&c, name).locals
 }
 
 /// Whether [node] names the local [at], or a value of which that is a part. The `p` in `p.low` says nothing by itself.

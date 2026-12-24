@@ -70,13 +70,13 @@ export positional fn is_one(c: &Checking.Checking, type: u32) -> bool { return c
 export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Spans.Span {
   let first = c.touched.count
   var are_named = false
-  for k in 0..c.locals.count {
-    var is_changed = false
-    for nth in from..max(from, c.gives_over.count) {
-      let one = c.gives_over.get(nth) else { break }
-      is_changed = is_changed or changes(&c, one.node, k)
-    }
-    if not is_changed { continue }
+  Locals.begin_marks(&c)
+  for nth in from..max(from, c.gives_over.count) {
+    let one = c.gives_over.get(nth) else { break }
+    mark_changed(&c, one.node)
+  }
+  for k in 0..c.written.count {
+    if c.written.get(k) != true { continue }
     c.kept.push(&c.touched, k)
     // Nobody but the next draw reads how often something was drawn.
     are_named = are_named or not Counts.is_one(&c, k)
@@ -86,13 +86,14 @@ export positional fn touch(c: &Checking.Checking, from: u32, node: u32) -> Spans
   return all
 }
 
-positional fn changes(c: &Checking.Checking, node: u32, local: u32) -> bool {
-  if c.kind(node) != .Handed { return false }
-  return any(for at in node..max(node, c.tree.node(node).next) {
-    (c.kind(at) == .Assign and Records.lies_with(&c, c.target(at), local))
-        or (local == c.ticks and Leads.is_tick(&c, at))
-        or Counts.counts(&c, at, local)
-  })
+// Marks the variables that the block [node] changes.
+positional fn mark_changed(c: &Checking.Checking, node: u32) {
+  if c.kind(node) != .Handed or c.locals.count == 0 { return }
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) == .Assign { Locals.mark(&c, Records.lies_in(&c, c.target(at))) }
+    if c.ticks != nowhere and Leads.is_tick(&c, at) { Locals.mark_one(&c, c.ticks) }
+    if c.counts.count != 0 { Locals.mark_one(&c, Counts.count_of(&c, at)) }
+  }
 }
 
 /// Whether one of the blocks from [from] on may write to memory.
