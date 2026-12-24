@@ -9,6 +9,7 @@ import Backend
 import Clocks
 import CodeKeys
 import Conventions
+import Crews
 import Emitter
 import Graphs
 import KeptCode
@@ -114,6 +115,8 @@ export struct Linker {
   kept: u32                      /// and how many were there from another build.
   clock: Clocks.Clock
   spent: u64                     /// How much of the time of [clock] the code of functions took.
+  crew: Crews.Crew               /// The threads for [CodeAhead], if somebody lends some.
+  ahead: &[bool]                 // Of each function, by its row, whether the store has it only since [CodeAhead].
 }
 
 /// Opens [l] for code of [target]. Returns `false` if the system gives no memory.
@@ -525,6 +528,7 @@ positional fn key_of(l: &Linker, m: &Pir.Module, row: u32, upper: bool) -> [u8] 
 export positional fn prepare(l: &Linker, m: &Pir.Module) {
   l.names = Selection.index(&l.room, &m)
   l.keys.begin(&m, &l.room)
+  l.ahead = l.room.zeros(m.functions.count)
 }
 
 /// Whether [store] has the code of the function in row [row] of [m], for each target that an image has code for. Then
@@ -542,6 +546,72 @@ export positional fn is_kept(l: &Linker, m: &Pir.Module, row: u32, store: &Store
   return is_enough or (p.is_whole() and all.differs and store.find(l.key_of(&m, row, true)) != "")
 }
 
+/// Opens [l] to make code beside [of], which is about to link [m], on a thread of its own. [own] becomes [m] with names
+/// of its own, since code can bring new ones. What stays from one function to the next lies in [stays]. Until [l] is
+/// closed nobody may change [m] or what [of] knows of it.
+export positional fn open_beside(
+  l: &Linker,
+  of: &Linker,
+  m: &Pir.Module,
+  own: &Pir.Module,
+  stays: &Supplies.Supply,
+  by: &Pages.System,
+) -> bool {
+  l.rules = of.terms.used()
+  if not l.open(target = of.target, by = &by) { return false }
+  own = m
+  with_more(&stays, &own.text, 1 << 14)
+  with_more(&stays, &own.symbols, 1 << 10)
+  own.symbol_index.slots = stays.copy(own.symbol_index.slots)
+  l.names = of.names
+  l.keys.steps.room.open(&stays.from)
+  l.keys.begin_beside(&of.keys, &own)
+  return not stays.short
+}
+
+// Has [list] go on in memory of [room], with place for [more].
+positional fn with_more(room: &Supplies.Supply, list: &Lists.List(T), more: u32) where T in zeroed {
+  let given = list.used()
+  list = Lists.List(memory = [])
+  room.reserve(&list, length(given) + more)
+  room.push_all(&list, given)
+}
+
+/// The key under which [link] looks for the code of the function in row [row] of [m], if it makes that. It is nothing
+/// for one that has its code, or that has no steps because its code is there.
+export positional fn key_ahead(l: &Linker, m: &Pir.Module, row: u32) -> [u8] {
+  let f = m.functions.get(row) else { return "" }
+  if f.sound == .gone or (l.names[f.name] else Selection.Entry()).what != .function { return "" }
+  let low = l.low_at.get(f.name) else 0
+  if low != 0 {
+    let there = l.low.get(low - 1) else { return "" }
+    if not l.target.upper or not there.differs { return "" }
+  } else if l.target.upper {
+    return ""
+  }
+  return l.key_of(&m, row, l.target.upper)
+}
+
+/// What the store of [link] gets for the function in row [row] of [m], in memory of [stays], or nothing if that cannot
+/// be made or not kept. [open_beside] opened [l] for it.
+export positional fn text_of(l: &Linker, m: &Pir.Module, row: u32, stays: &Supplies.Supply) -> [u8] {
+  if l.key_of(&m, row, l.target.upper) == "" { return "" }
+  let mark = l.arena.mark()
+  let had = stack([length(m.text.memory), length(m.symbols.memory), length(m.symbol_index.slots)])
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let made = l.make(&m, (m.functions.get(row) else Pir.Function()).name, &told) else { return "" }
+  let text = stays.copy(l.written(&m, made))
+  // Lists that grew for new names lie behind the mark.
+  let has = stack([length(m.text.memory), length(m.symbols.memory), length(m.symbol_index.slots)])
+  if has == had { l.arena.reset(mark) }
+  return text
+}
+
+/// Says that the store has the code of the function in row [row] only since it was made for this link.
+export positional fn note_ahead(l: &Linker, row: u32) {
+  l.ahead[row] = true else { return }
+}
+
 // Takes the function [name] from [store], or makes it and puts it there.
 positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store, told: &Texts.Writer) -> Piece? {
   let what = l.names[name] else Selection.Entry()
@@ -553,7 +623,8 @@ positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store,
       told.write("the code that was kept cannot be read")
       return none
     }
-    wrap(l.kept += 1)
+    let is_new = l.ahead[what.row] else false
+    if is_new { wrap(l.made += 1) } else { wrap(l.kept += 1) }
     if not store.proves { return one }
   }
   if (m.functions.used()[what.row] else Pir.Function()).sound == .gone {

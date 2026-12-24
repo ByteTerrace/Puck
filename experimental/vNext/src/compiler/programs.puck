@@ -12,6 +12,7 @@ raw module Programs
 import Arenas
 import Backend
 import Blocks
+import CodeAhead
 import Edited
 import Elf
 import Executables
@@ -239,6 +240,7 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   l.names = Selection.index(&l.room, &m)
   let first = stack([u32; 1])
   first[0] = start
+  CodeAhead.run(&l, &m, &store)
   if not Linker.link(&l, &m, first, &w.linked, &store, &told) { return none }
   tell(w.watch, .linked)
   let image = stack(Executables.Image)

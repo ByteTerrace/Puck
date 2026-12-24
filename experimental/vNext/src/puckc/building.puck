@@ -37,13 +37,27 @@ export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], fo
 }
 
 /// Says that the plan with this digest, as text, runs as [world]. Returns `false` if it or a layout that it names is
-/// not in [folder].
+/// not in [folder] ([lacking]).
 export positional fn accept(m: &Shell.Shell, s: &Sessions.Session, world: [u8], digest: [u8], folder: [u8]) -> bool {
+  let layouts = stack(Lists.List(Sessions.Layout))
+  if read_plan(&m, digest, folder, &layouts) != "" { return false }
   let text = object(&m, folder, digest) else { return false }
+  return s.accept(world, text, layouts.used())
+}
+
+/// The first file that a save with the plan of this digest, as text, needs and that is missing or damaged in [folder],
+/// or nothing.
+export positional fn lacking(m: &Shell.Shell, digest: [u8], folder: [u8]) -> [u8] {
+  return read_plan(&m, digest, folder, stack(Lists.List(Sessions.Layout)))
+}
+
+// Reads the layouts of a plan into [layouts]. Returns what [lacking] does.
+positional fn read_plan(m: &Shell.Shell, digest: [u8], folder: [u8], layouts: &Lists.List(Sessions.Layout)) -> [u8] {
+  let text = object(&m, folder, digest) else { return digest }
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
   p.read(text, &m.room.from)
-  if not Blueprints.pass(&p, &plan) { return false }
+  if not Blueprints.pass(&p, &plan) { return digest }
   let names = stack(Lists.List([u8]))
   let blocks = plan.blocks
   let seats = plan.seats
@@ -63,13 +77,12 @@ export positional fn accept(m: &Shell.Shell, s: &Sessions.Session, world: [u8], 
     m.room.push(&names, one.question)
     m.room.push(&names, one.answer)
   }
-  let layouts = stack(Lists.List(Sessions.Layout))
   for name in names.used() {
     if any(for x in layouts.used() { x.name == name }) or not any(for c in name { c != 0 }) { continue }
-    let bytes = object(&m, folder, m.room.hex(name)) else { return false }
+    let bytes = object(&m, folder, m.room.hex(name)) else { return m.room.hex(name) }
     m.room.push(&layouts, Sessions.Layout(name = name, text = bytes))
   }
-  return s.accept(world, text, layouts.used())
+  return ""
 }
 
 // The bytes of the file that is named by [digest], if they are those.
@@ -183,8 +196,9 @@ positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out
   if not plans {
     for k in 0..s.parts.count {
       let one = s.parts.get(k) else { break }
-      if one.sort == .module and b.product(&s, k, "") == none { return false }
+      if one.sort == .module and b.begin(&s, k, "") == none { return false }
     }
+    if not b.end() { return false }
     say_modules(&m, &b, 0)
     return true
   }

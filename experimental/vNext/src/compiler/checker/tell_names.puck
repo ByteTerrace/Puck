@@ -873,7 +873,7 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
   let at = Telling.span(&c.tree, node)
   let what = c.meant(node)
   let text = text_of(&c, node)
-  if what.means == .function or what.means == .several or what.means == .foreign {
+  if what.means == .function or what.means == .foreign {
     c.told.book.tell(
       .N008,
       at.start,
@@ -1505,18 +1505,18 @@ positional fn module_exports_function(c: &Checking.Checking, home: [u8], name: [
   let own = c.word(c.child(0, .Module), 1)
   if home == "" or home == own {
     let what = c.meaning(c.name(name))
-    return what.means == .function or what.means == .several
+    return what.means == .function
   }
   let full = join_dot(&c, home, name)
   let what = c.meaning(c.name(full))
-  return what.means == .function or what.means == .several
+  return what.means == .function
 }
 
 positional fn near_module_function(c: &Checking.Checking, home: [u8], target: [u8]) -> [u8] {
   let own = c.word(c.child(0, .Module), 1)
   let best = stack(Near.Closest(word = target))
   for one in c.meanings.used() {
-    if (one.means != .function and one.means != .several) or one.name == 0 { continue }
+    if one.means != .function or one.name == 0 { continue }
     let full = c.names.text(one.name)
     let suffix = if home == "" or home == own then (if has_char(full, '.') then "" else full) else after_dot(full, home)
     if length(suffix) == 0 or suffix[0] == '\'' { continue }
@@ -1864,7 +1864,7 @@ export positional fn missing_module_member(c: &Checking.Checking, node: u32) -> 
   let whole = Telling.span(&c.tree, node)
   let best = stack(Near.Closest(word = name))
   for one in c.meanings.used() {
-    if (one.means != .constant and one.means != .function and one.means != .several) or one.name == 0 { continue }
+    if (one.means != .constant and one.means != .function) or one.name == 0 { continue }
     let suffix = after_dot(c.names.text(one.name), mod_name)
     if suffix == "" { continue }
     best.offer(suffix)

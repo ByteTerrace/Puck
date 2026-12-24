@@ -139,6 +139,7 @@ positional fn node(
   for part in node_folders { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
+  b.doubts = true
   let is_checked = b.open(&m, out, objects) and checked(&m, &l, &s, paths.used(), out)
   Workspace.replace(&l, scheduler, text)
   if not is_checked {
@@ -209,6 +210,83 @@ positional fn entry_of(family: [u8], to: &Installs.World) -> bool {
   }
   all.drop()
   return is_there
+}
+
+// A world that goes on, the digest of the plan that it was saved with, and that of its save before, or nothing.
+struct Saved { world: [u8] plan: [u8] before: [u8] }
+
+positional fn plan_before(m: &Shell.Shell, root: [u8], entry: &Installs.World) -> [u8] {
+  if Views.is_zero(of = entry.older) { return "" }
+  let one = &checkpoint(&m, root, m.room.copy(entry.older))[0] else { return "" }
+  return m.room.hex(one.plan)
+}
+
+// Whether the plans of [saved] can be read. If one is missing or damaged, as after a power cut, this makes it again of the
+// sources, which gives the same one unless they changed since. An edit made it out of the plan before, which that of the
+// save before can be. Says what is missing, and what came of it.
+positional fn make_again(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  p: &Play,
+  paths: [Shell.Path],
+  saved: [Saved],
+) -> bool {
+  var lacks = false
+  for one in saved {
+    let file = Building.lacking(&m, one.plan, p.objects)
+    if file == "" { continue }
+    lacks = true
+    Shell.warn(
+      m.room.joined(
+        [
+          "puckc: the save of `", one.world, "` is whole, but a file of its plan is missing or damaged: ", p.objects,
+          "/", file, "\n"
+        ],
+      ),
+    )
+  }
+  if not lacks { return true }
+  for turn in 0..2 {
+    remake(&m, &l, &p, paths, saved, turn == 0)
+    if all(for one in saved { Building.lacking(&m, one.plan, p.objects) == "" }) {
+      Shell.warn("puckc: the sources gave the same plan again, so the save goes on\n")
+      return true
+    }
+  }
+  let _ = Workspace.refuse(
+    first = "the sources do not make that plan again: they changed since, or an edit made it of a plan that is lost too. ",
+    second = "Put the sources back as they were at that save, or begin again with `--fresh`",
+    third = "",
+  )
+  return false
+}
+
+// Makes the plans of the worlds of [paths] and leaves their files in the store. [follows] makes each out of the plan that
+// its world had, and one that is lost out of that of the save before.
+positional fn remake(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  p: &Play,
+  paths: [Shell.Path],
+  saved: [Saved],
+  follows: bool,
+) {
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  b.doubts = true
+  if s.open(by = &m.system) and b.open(&m, p.out, p.objects) and Workspace.give(&m, &l, &s, paths) {
+    for one in saved {
+      let is_lost = Building.lacking(&m, one.plan, p.objects) != ""
+      let from = if is_lost then one.before else one.plan
+      if follows and from != "" { let _ = Building.accept(&m, &s, one.world, from, p.objects) }
+    }
+    s.makes = true
+    if Shelves.check(&m, &s, p.out) and not Messages.say(&m, &s) {
+      let _ = compose_all(&m, &s, &b, stack(Lists.List(Builds.World)))
+    }
+  }
+  b.close()
+  s.close()
 }
 
 // Makes the entry of a new world of [family], whose draws follow from [seed].
@@ -653,6 +731,7 @@ positional fn play_in(
   }
   if o.seed == "" { let _ = Os.random(to = &seed[0..4]) }
   var goes_on = false
+  let saved = stack(Lists.List(Saved))
   for name in names {
     let entry = stack(Installs.World)
     if not entry_of(name.text, &entry) {
@@ -669,14 +748,15 @@ positional fn play_in(
     seed = entry.identity.nonce
     let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
     goes_on = true
-    let plan = m.room.hex(last.plan)
-    if not Building.accept(&m, &s, name.text, plan, p.objects) {
-      return Workspace.refuse(
-        first = "the plan that `",
-        second = name.text,
-        third = "` was saved with is not in its store; begin again with `--fresh`",
-      )
-    }
+    m.room.push(
+      &saved,
+      Saved(world = name.text, plan = m.room.hex(last.plan), before = plan_before(&m, p.root, &entry)),
+    )
+  }
+  if not make_again(&m, &l, &p, paths.used(), saved.used()) { return 1 }
+  for one in saved.used() {
+    if Building.accept(&m, &s, one.world, one.plan, p.objects) { continue }
+    return Workspace.refuse(first = "cannot read the plan of `", second = one.world, third = "`")
   }
   s.makes = true
   if not Shelves.check(&m, &s, out) {
@@ -684,6 +764,7 @@ positional fn play_in(
   }
   if Messages.say(&m, &s) { return 1 }
   Shelves.put(&m, &s, out)
+  b.doubts = true
   if not b.open(&m, out, p.objects) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }

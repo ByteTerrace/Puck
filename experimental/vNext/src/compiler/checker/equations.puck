@@ -300,7 +300,7 @@ positional fn is_taken(c: &Checking.Checking, left: u32, from: u32, value: u32, 
 positional fn is_call(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(node) != .Invoke { return false }
   let to = Leads.target(&c, node)
-  return to.means == .function or to.means == .several
+  return to.means == .function
 }
 
 // How many calls of functions that are written in Puck stand in [node], or only those of [own] if that is one.

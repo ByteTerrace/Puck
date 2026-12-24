@@ -44,6 +44,7 @@ import Reserves
 import Rules
 import Said
 import Settled
+import ShownConstants
 import Spans
 import Supplied
 import Supplies
@@ -890,23 +891,18 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   Merged.keep(&c, &m, roots.used(), true)
   let written = c.rows.copy(m.functions.used())
   Supplied.run(&c, &s.made, &m)
-  // Those that take functions were emptied. The checker hands these over itself, so it gets them as they were, and
-  // nothing where a type is open too.
+  // Those that leave something open were emptied. The checker hands that over itself, so it gets them as they were.
   let own = stack(Lists.List(Pir.Function))
   for one in m.functions.used() {
     if one.takes.count == 0 and not is_left_open(&m, written, one.name) { c.rows.push(&own, one) }
   }
-  for one in written { if one.takes.count > 0 and not has_open_type(&m, one) { c.rows.push(&own, one) } }
+  for one in written { if one.takes.count > 0 { c.rows.push(&own, one) } }
   m.functions = own
   Merged.keep(&c, &m, roots.used(), true)
   let text = stack(Lists.List(u8))
   let is_there = PirText.write(to = &text, of = &m, from = &s.room.from)
   if not is_there or g.room.short or c.is_short() { s.room.mark_short() }
   return text.used()
-}
-
-positional fn has_open_type(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in f.takes.each(m.openings.used()) { one.is_type })
 }
 
 positional fn is_left_open(m: &Pir.Module, written: [Pir.Function], name: u32) -> bool {
@@ -1028,6 +1024,7 @@ positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans:
     room.push(&sees, '\n')
   }
   made.sees = sees.used()
+  put_constants(&s, &made, &room)
   made.lent = room.copy(s.lent)
   take_module(&s, &made.module, &from.checking.module, &room, cleans)
   made.bytes = made.arena.in_use()
@@ -1036,6 +1033,17 @@ positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans:
     return 0
   }
   return at
+}
+
+// Puts what the interface of [made] says of its constants beside it, in memory of [room].
+positional fn put_constants(s: &Session, made: &KeptModules.Made, room: &Supplies.Supply) {
+  if made.interface == "" { return }
+  let mark = s.arena.mark()
+  let face = stack(Interfaces.Interface)
+  if Interfaces.read(made.interface, [], &s.room.from, &face) {
+    made.constants = room.copy(ShownConstants.apart(&face, &s.room))
+  }
+  s.arena.reset(mark)
 }
 
 // Reads the interface of [made] into memory of [room], which is its own.
@@ -1224,29 +1232,67 @@ positional fn take(s: &Session, at: u32) -> u64 {
   if there.is_cut { return 0 }
   if there.before != "" or one.before != "" or there.is_settled != one.is_settled or was.asked != s.asked { return 0 }
   let made = &KeptModules.made_at(there.made)[0]
+  var are_alike = true
   let r = stack(Texts.Cursor(rest = made.sees))
   while r.rest != "" bound nowhere {
     let other = s.parts.get(s.seen(r.read_part('\n'))) else { return 0 }
-    if not other.is_alike { return 0 }
+    if not other.is_alike { are_alike = false }
   }
   // What is wrong with a line is told again.
   if made.lines == .fail or not s.sees_uncalled(at, made.sees) or not s.are_kept(&made) { return 0 }
+  if not are_alike {
+    let narrow = stack([u8; Pens.digest_bytes])
+    if not s.key_of(at, &made, &narrow, true) or narrow != made.narrow { return 0 }
+    let zeros = stack([u8; Pens.digest_bytes])
+    made.key = zeros
+  }
   let place = there.made
   there.made = 0
   one.face = there.face
   one.meaning = s.room.copy(there.meaning)
   one.is_kept = true
-  one.lasts = there.lasts
+  one.lasts = there.lasts and are_alike
   return place
 }
 
 // The digest of all that the checker reads of the module or interface at [at] if it looks into what [made] says: this
 // compiler, what its tables hash from, what it is asked for, the text, what the others show, and the code that its
-// constants run and its lines with `=>` call. Returns `false` if something of that is not there.
-positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Pens.digest_bytes]) -> bool {
+// constants run and its lines with `=>` call. With [is_narrow] the constants of others whose names stand nowhere in the
+// text say only that they are there ([KeptModules.Made.narrow]). Returns `false` if something of that is not there.
+positional fn key_of(
+  s: &Session,
+  at: u32,
+  made: &KeptModules.Made,
+  to: &[u8; Pens.digest_bytes],
+  is_narrow: bool,
+) -> bool {
   let one = s.parts.get(at) else { return false }
   // A `migrate` reads a layout of what ran before.
   if s.own == "" or one.file == 0 or one.before != "" { return false }
+  let all = stack(Texts.Cursor(rest = made.sees))
+  while all.rest != "" bound nowhere {
+    let other = &s.parts.used()[s.seen(all.read_part('\n'))] else { return false }
+    if other.state != .checked { return false }
+    if other.digest == "" { other.digest = s.digest(other.shown) }
+  }
+  let mark = s.arena.mark()
+  let is_done = s.put_key(at, &made, &to, is_narrow)
+  s.arena.reset(mark)
+  return is_done and not s.room.short
+}
+
+// Does that once each module that [made] sees has its [Part.digest].
+positional fn put_key(
+  s: &Session,
+  at: u32,
+  made: &KeptModules.Made,
+  to: &[u8; Pens.digest_bytes],
+  is_narrow: bool,
+) -> bool {
+  let one = s.parts.get(at) else { return false }
+  let source = file_at(one.file)[0].tree.tokens.source
+  let words = stack(ShownConstants.Words)
+  if is_narrow { words.gather(source, &s.room) }
   let p = stack(Pens.Pen)
   p.write(&s.room.from)
   let _ = p.digest(s.own)
@@ -1255,17 +1301,21 @@ positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Pe
   let _ = p.string(one.name)
   let _ = p.byte(u8(one.sort))
   let _ = p.flag(one.is_settled)
-  let _ = p.digest(s.digest(file_at(one.file)[0].tree.tokens.source))
+  let _ = p.digest(s.digest(source))
   let r = stack(Texts.Cursor(rest = made.sees))
   while r.rest != "" bound nowhere {
     let said = r.read_part('\n')
-    let other = &s.parts.used()[s.seen(said)] else { return false }
-    if other.state != .checked { return false }
-    if other.digest == "" { other.digest = s.digest(other.shown) }
+    let other = s.parts.get(s.seen(said)) else { return false }
     let _ = p.string(said)
     let _ = p.string(other.implements)
     let _ = p.flag(other.is_raw)
-    let _ = p.digest(other.digest)
+    let constants = if other.made == 0 then "" else KeptModules.made_at(other.made)[0].constants
+    // Those that code uses without an import need no name.
+    if not is_narrow or constants == "" or any(for name in uncalled { name == said }) {
+      let _ = p.digest(other.digest)
+    } else if not ShownConstants.put(&p, constants, &words, &s.room) {
+      return false
+    }
   }
   if made.lent != "" {
     let mark = s.arena.mark()
@@ -1325,17 +1375,27 @@ positional fn take_offered(s: &Session, at: u32) -> u64 {
   if place == 0 { return 0 }
   let made = &KeptModules.made_at(place)[0]
   let key = stack([u8; Pens.digest_bytes])
-  if not s.keeps and s.sees_uncalled(at, made.sees) and s.key_of(at, &made, &key) and key == made.key {
+  if not s.keeps and s.sees_uncalled(at, made.sees) and s.has_key(at, &made, &key) {
     let room = stack(Supplies.Supply)
     room.open(&made.arena.source)
     if s.makes { read_own(&made, &room) }
     if not room.short {
-      one.lasts = true
+      one.lasts = key == made.key
+      made.key = key
       return place
     }
   }
   close_made(place)
   return 0
+}
+
+// Whether [made] is what the module or interface at [at] would come out as. [key] gets what [KeptModules.Made.key] is
+// now.
+positional fn has_key(s: &Session, at: u32, made: &KeptModules.Made, key: &[u8; Pens.digest_bytes]) -> bool {
+  if not s.key_of(at, &made, &key, false) { return false }
+  if key == made.key { return true }
+  let narrow = stack([u8; Pens.digest_bytes])
+  return not Views.is_zero(of = made.narrow) and s.key_of(at, &made, &narrow, true) and narrow == made.narrow
 }
 
 // Checks the module or interface at [at], of which [place] has what was kept, once more, and says so if that is
@@ -1351,6 +1411,7 @@ positional fn prove(s: &Session, at: u32, place: u64) -> bool {
   let was = &KeptModules.made_at(place)[0]
   let now = &KeptModules.made_at(again)[0]
   now.key = was.key
+  now.narrow = was.narrow
   let mark = s.arena.mark()
   let bytes = KeptModules.write(&was, s.own, &s.room)
   let is_same = is_done and bytes != "" and bytes == KeptModules.write(&now, s.own, &s.room)
@@ -1425,7 +1486,11 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   one.state = if cut or one.is_broken then .failed else .checked
   if Views.is_zero(of = made.key) and one.state == .checked {
     let key = stack([u8; Pens.digest_bytes])
-    if s.key_of(at, &made, &key) { made.key = key }
+    let narrow = stack([u8; Pens.digest_bytes])
+    if s.key_of(at, &made, &key, false) and s.key_of(at, &made, &narrow, true) {
+      made.key = key
+      made.narrow = narrow
+    }
   }
   if one.is_kept {
     one.is_alike = true

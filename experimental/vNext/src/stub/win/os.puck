@@ -263,6 +263,12 @@ export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
 // FILE_RENAME_INFO.
 struct Renaming { replaces: u8 folder: ptr bytes: u32 name: [u16; 1024] }
 
+/// Returns `true` if a file is on the disk once [rename] put it in its place.
+export fn flushes_moves() -> bool { return true }
+
+/// Does nothing on Windows, where only what [rename] moved is asked for ([flushes_moves]).
+export fn begin_sync(file: u64) { }
+
 /// Renames [from] over [to] and flushes, returning `false` on failure, also if the file is at [to] and only the flush
 /// failed. Fails if another process holds [to] open.
 export fn rename(from: ptr, to: ptr) -> bool { return moved(from, to, true) }

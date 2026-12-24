@@ -108,7 +108,7 @@ positional fn run(c: &Checking.Checking, text: [u8], own: u32, env: u32, node: u
   let from = c.args.count
   c.kept.push(&c.args, own)
   c.kept.push(&c.args, env)
-  let _ = Handed.call(&c, played(&c, text), from, 0, nowhere, Spans.Span(), node)
+  let _ = Handed.call(&c, played(&c, text), from, nowhere, Spans.Span(), node)
   // It may write to all that it was given an address of.
   Places.forget_all(&c)
   Places.forget(&c)

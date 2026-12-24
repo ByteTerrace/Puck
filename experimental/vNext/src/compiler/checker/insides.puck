@@ -14,7 +14,6 @@
 module Insides
 import Checking
 import Leads
-import Opens
 import Payloads
 import Pir
 import Places
@@ -91,18 +90,15 @@ positional fn held(c: &Checking.Checking, at: Checking.Found, type: u32) -> Chec
 
 // ---- What ends them
 
-/// Ends all that the call of a function with the parameters [params] may write, which gets the types of the run [with]
-/// for those that it leaves open, and the blocks from [handed] on.
-export positional fn called(c: &Checking.Checking, params: Spans.Span, with: u32, handed: u32) {
+/// Ends all that the call of a function with the parameters [params] may write, which gets the blocks from [handed] on.
+export positional fn called(c: &Checking.Checking, params: Spans.Span, handed: u32) {
   if not is_any(&c) { return }
   for k in handed..max(handed, c.gives_over.count) {
     let node = (c.gives_over.get(k) else Checking.Give()).node
     // A block that this function was given itself may write whatever its caller can reach.
     if c.kind(node) == .Handed { end_in(&c, node) } else { end_all(&c) }
   }
-  for param in c.params_of(params) {
-    reached(&c, if with == 0 then param.type.type else Opens.closed(&c, param.type.type, with))
-  }
+  for param in c.params_of(params) { reached(&c, param.type.type) }
 }
 
 /// Forgets what [node] may write, before it runs again and again.
@@ -192,10 +188,8 @@ positional fn invoked(c: &Checking.Checking, node: u32) {
   let to = Leads.target(&c, node)
   if to.means == .type or to.means == .family { return }
   if to.means == .function {
-    run(&c, to.at)
-  } else if to.means == .several {
-    let all = (c.severals.get(to.at) else Checking.Several()).versions
-    for k in 0..all.count { run(&c, (c.versions.get(all.at + k) else Checking.Version()).function) }
+    let all = c.versions_of(to.at)
+    for k in 0..all.count { run(&c, wrap(all.at + k)) }
   } else {
     end_all(&c)
   }

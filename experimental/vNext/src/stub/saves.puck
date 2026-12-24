@@ -264,7 +264,8 @@ positional fn save_all(list: &[Identities.Save], works: &[Work], wanted: ptr) ->
       written = false
       break
     }
-    let drafted = written and r.count != 0 and r.draft_round()
+    // First what the plans of the worlds need, without which nobody could load them.
+    let drafted = written and r.count != 0 and Cas.keep_opened() and r.draft_round()
     written = written and (drafted or r.count == 0) and Installs.settle()
     let withdrawn = not last and turn == 0 and atomic_compare_exchange(u32, at = wanted, expected = 1, value = 2) != 1
     if withdrawn or not written {
