@@ -50,13 +50,14 @@ export positional fn split(
   let trials = stack(Lists.List(Shares.Trial))
   let kept = stack(Lists.List(Shares.Trial))
   let told = stack(Lists.List(Shares.Decision))
+  let seen = stack(Shares.Seen)
   let tried = stack(Pir.Module)
   tried = m
   Edited.own_rows(&r, &tried)
   // The copy grows beside itself and not beside [m].
   let rows = c.rows
   c.rows.open(&arena.source)
-  Shares.run(&c, &to, &tried, &trials, true, false, &told)
+  Shares.run(&c, &to, &tried, &trials, true, false, &told, &seen)
   let is_short = c.rows.short
   c.rows = rows
   if is_short { c.rows.mark_short() }
@@ -81,7 +82,7 @@ export positional fn split(
     if priced.time >= Shares.least { r.push(&kept, priced) }
   }
   if r.short { c.rows.mark_short() }
-  if kept.count > 0 { Shares.run(&c, &to, &m, &kept, false, false, &told) }
+  if kept.count > 0 { Shares.run(&c, &to, &m, &kept, false, false, &told, &seen) }
   arena.close()
   return is_same
 }

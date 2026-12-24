@@ -74,7 +74,8 @@ struct Counting {
 // A value that lies in the context at the byte [at], or a sum with its place among the carried ones.
 struct Held { value: u32 at: u32 }
 
-struct Work {
+/// What [run] works with.
+export struct Work {
   weights: &[u64]                  // Of each function, by its symbol.
   aliases: &[bool]                 // The addresses that lead to what the turns of a loop write.
   buffers: Lists.List(u32)
@@ -84,9 +85,19 @@ struct Work {
   params: [Pir.Param]
 }
 
+/// What [run] finds out about the functions of a module before it splits any. Another run for a copy that is as the
+/// module was can have it too, as long as nobody resets the room of [Edited.Code].
+export struct Seen {
+  is_there: bool
+  loop: Apart.Loop
+  work: Work
+  is_long: [bool]  // Of each function, by its place, whether it has a loop to look at.
+}
+
 /// Splits the loops of [m] that [trials] gives a time that is worth it. [m] leaves nothing open, and its functions are
 /// not put into each other yet. With [tries] every long loop is split that can be, and [trials] gets it. [told], if
-/// [tells] says so, gets what was decided about each long loop.
+/// [tells] says so, gets what was decided about each long loop. [seen] gets what it finds out first, if that is not
+/// there.
 export positional fn run(
   c: &Edited.Code,
   to: &Edited.Written,
@@ -95,35 +106,15 @@ export positional fn run(
   tries: bool,
   tells: bool,
   told: &Lists.List(Decision),
+  seen: &Seen,
 ) {
   if not any(for one in m.steps.used() { one.op == .loop }) { return }
-  Edited.forget(&c, &to, false)
-  let l = stack(Apart.Loop)
-  let w = stack(Work)
-  l.wide = true
-  l.summaries = c.room.zeros(m.symbols.count)
-  l.tables = c.room.zeros(m.symbols.count)
-  w.weights = c.room.zeros(m.symbols.count)
-  for one in m.tables.used() { l.tables[one.name] = true else { break } }
-  for one in m.externals.used() {
-    if one.effect == .pure { if let own = &l.summaries[one.name] { own.known = true } }
-  }
-  let rows = Merged.by_symbol(&c.room, &m)
-  let order = in_order(&c, &m, rows)
-  let is_long: &[bool] = c.room.zeros(m.functions.count)
-  for k in order {
-    let f = m.functions.used()[k] else { break }
-    if not begin(&c, &to, &m, &l, &w, f) { return }
-    let regions = weigh(&c, &w)
-    let whole = regions[0] else 0
-    // A recursive function counts for all of the calls that its limits allow. Each of those counts only itself.
-    w.weights[f.name] = sat(whole * max(f.calls, 1)) else { break }
-    if f.depth == 0 { summarize(&c, &m, &l, f) }
-    is_long[k] = splits(f) and any(for at in c.order(0) { is_candidate(&c, regions, at) }) else { break }
-  }
+  let l = &seen.loop
+  let w = &seen.work
+  if not seen.is_there and not look(&c, &to, &m, &seen) { return }
   let count = m.functions.count
   for k in 0..count {
-    let is_asked = is_long[k] else false
+    let is_asked = seen.is_long[k] else false
     if not is_asked { continue }
     let f = m.functions.used()[k] else { break }
     if not begin(&c, &to, &m, &l, &w, f) { return }
@@ -167,6 +158,37 @@ export positional fn run(
     if c.room.short { return }
     if number != 0 { put_back(&c, &to, &m, k, 0) }
   }
+}
+
+// Finds out what [run] asks of the functions of [m]. Returns `false` if there is no memory.
+positional fn look(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, seen: &Seen) -> bool {
+  let l = &seen.loop
+  let w = &seen.work
+  Edited.forget(&c, &to, false)
+  l.wide = true
+  l.summaries = c.room.zeros(m.symbols.count)
+  l.tables = c.room.zeros(m.symbols.count)
+  w.weights = c.room.zeros(m.symbols.count)
+  for one in m.tables.used() { l.tables[one.name] = true else { break } }
+  for one in m.externals.used() {
+    if one.effect == .pure { if let own = &l.summaries[one.name] { own.known = true } }
+  }
+  let rows = Merged.by_symbol(&c.room, &m)
+  let order = in_order(&c, &m, rows)
+  let is_long: &[bool] = c.room.zeros(m.functions.count)
+  for k in order {
+    let f = m.functions.used()[k] else { break }
+    if not begin(&c, &to, &m, &l, &w, f) { return false }
+    let regions = weigh(&c, &w)
+    let whole = regions[0] else 0
+    // A recursive function counts for all of the calls that its limits allow. Each of those counts only itself.
+    w.weights[f.name] = sat(whole * max(f.calls, 1)) else { break }
+    if f.depth == 0 { summarize(&c, &m, &l, f) }
+    is_long[k] = splits(f) and any(for at in c.order(0) { is_candidate(&c, regions, at) }) else { break }
+  }
+  seen.is_long = is_long
+  seen.is_there = true
+  return true
 }
 
 // The places of the functions of [m], each behind those that it calls but on a cycle.
