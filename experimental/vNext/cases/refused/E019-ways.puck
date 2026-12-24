@@ -2,6 +2,7 @@
 // loop or one arm, and by functions that say what they give back or call one that does.
 raw module Ways
 import Arenas
+import Growable
 import Lists
 import Memory
 import Supplies
@@ -82,6 +83,54 @@ fn at_the_end_of_a_turn(arena: &Arenas.Arena, n: u32) -> u32 {
     arena.reset(0)
   }
   return sum
+}
+
+fn at_the_start_of_a_turn(arena: &Arenas.Arena, n: u32) -> u32 {
+  var last: [u32] = []
+  var sum: u32 = 0
+  for k in 0..n {
+    arena.reset(0)
+    // says E019 "after `arena.reset(0)` gave its memory back"
+    for x in last { sum = sat(sum + x) }
+    last = room([u32; 4], &arena.source) else { return 0 }
+  }
+  return sum
+}
+
+// Each turn makes its buffer again in the same place.
+fn from_an_earlier_turn(a: u32 in 1..=8, b: u32 in 1..=8) -> u32 {
+  var kept: [u32] = []
+  for k in 0..2 {
+    let own = stack([u32; if k == 0 then a else b])
+    if k == 0 { kept = own }
+  }
+  return kept[7] else 99  // says E019 "a buffer of an earlier turn"
+}
+
+// What the function put into a struct of its own is gone, though only the list knows whether it did.
+fn in_its_own_struct() -> u32 {
+  let arena = stack(Arenas.Arena)
+  let all = stack(Lists.List(u32))
+  arena.over(stack([u8; 256]))
+  if not Growable.push(to = &all, item = 3, from = &arena.source) { return 0 }
+  arena.reset(0)
+  return all.get(0) else 0  // says E019 "`Lists.get` reads what `of.memory` shows"
+}
+
+// It finds the room as another function has opened it, on the arena.
+struct Shop { arena: Arenas.Arena other: Arenas.Arena room: Supplies.Supply }
+fn opens(d: &Shop) { d.room.open(&d.arena.source) }
+fn turns(d: &Shop) { d.room.open(&d.other.source) }
+fn as_it_is_found(d: &Shop) -> u8 {
+  let text = d.room.copy("abc")
+  d.arena.reset(0)
+  return text[0] else 0  // says E019 "`text` is used after `d.arena.reset(0)`"
+}
+fn as_another_left_it(d: &Shop) -> u8 {
+  turns(d = &d)
+  let text = d.room.copy("abc")
+  d.other.reset(0)
+  return text[0] else 0  // says E019 "`text` is used after `d.other.reset(0)`"
 }
 
 fn in_one_arm(arena: &Arenas.Arena, clears: bool) -> u32 {

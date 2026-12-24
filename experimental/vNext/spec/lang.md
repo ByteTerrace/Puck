@@ -1024,8 +1024,12 @@ export's [interface](plan.md#1-products-and-their-keys) invalidates callers.
 
 A view cannot be read, written or handed on after its memory was given back
 (`E019`). The checker follows views in structs, lists, optionals and blocks,
-through loops, single arms and calls. It names the use, the place that ended the memory
-and the function that said so. Copy what is still needed first, or take the view again:
+through loops, single arms and calls. In a loop a `stack` buffer ends when a
+later turn makes it again. A struct that the function makes shows nothing until
+something is put there. What a function finds in a struct counts as what the
+other functions of the module put there. The message names the use, the place that ended the
+memory and the function that said so. Copy what is still needed first, or take
+the view again:
 
 ```puck
 let first = room([u8; 16], &arena.source) else { return 0 }
@@ -1037,7 +1041,8 @@ return kept        // `first[0]` here is E019
 It refuses only what it can trace. A view stays unchecked if it came through
 an address or from a foreign function, or if it may show more than 12 places.
 Nor does a [growing](../src/std/collections/growable.puck) list that moves end
-the views of its old block. In a raw module, a reset to a number that is not
+the views of its old block. An element that is put back into its list counts as
+the one that was there before. In a raw module, a reset to a number that is not
 known to be a mark ends nothing.
 
 Foreign and interface functions, raw functions taking addresses and

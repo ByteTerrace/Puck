@@ -1,0 +1,31 @@
+/// What a function does to a struct itself counts before what others do to one of the same type. `opens` has the room
+/// on one arena, and those below have it on the other one, by themselves or by a function that they call.
+raw module EndedByItself
+import Arenas
+import Supplies
+
+struct Desk { arena: Arenas.Arena other: Arenas.Arena room: Supplies.Supply name: [u8] }
+export fn opens(d: &Desk) { d.room.open(&d.arena.source) }
+export fn turns(d: &Desk) { d.room.open(&d.other.source) }
+export fn names(d: &Desk) { d.name = d.room.copy("abc") }
+
+export fn one(d: &Desk) -> u32 {
+  d.room.open(&d.other.source)
+  let text = d.room.copy("abc")
+  d.arena.reset(0)
+  return text[0] else 0
+}
+export fn by_others(d: &Desk) -> u32 {
+  turns(d = &d)
+  names(d = &d)
+  d.arena.reset(0)
+  return d.name[0] else 0
+}
+
+example {
+  let d = stack(Desk)
+  d.arena.over(stack([u8; 64]))
+  d.other.over(stack([u8; 64]))
+  one(d = &d) == 97
+  by_others(d = &d) == 97
+}

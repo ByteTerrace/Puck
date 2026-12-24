@@ -582,7 +582,8 @@ export struct Function {
   /// a bit for each [Does] among that, and [has_given] if some of it is only so for one of two results.
   kinds: u32 = 0
   says_ends: Spans.Span = Spans.Span()  /// Which of these its declaration says.
-  gives_back: bool = false      /// Whether memory ends in it.
+  gives_back: bool = false      /// Whether memory ends in it,
+  fills: bool = false           /// or something is put into a struct that comes from there too.
   is_bare: bool = false         /// Whether it works with addresses, so that it counts as keeping all.
   depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
   /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus]. Those that are taken
@@ -833,6 +834,9 @@ export enum Does: u8 {
   /// The view at [Told.into] shows no memory that was given back, though it may have shown some before: none that was
   /// taken from the source at [Told.from], or none at all if that names no parameter.
   spares = 7
+  /// The view at [Told.into] may be another one now, and the members of its struct say what that shows, or other rows
+  /// if [Told.from] leads over a view.
+  fills = 8
 }
 export const has_given: u32 = 1 << 16
 export struct Told {
@@ -849,8 +853,8 @@ export struct Told {
   /// more if it has to hold, or else 0.
   given: u32 = 0
   /// For [Does.reads] and [Does.drops] a bit for each view that it is so of, the first at [from] and the others 8 bytes
-  /// further each, and for [Does.renews], [Does.spoils] and [Does.spares] the same of the places from [into] on, or 0
-  /// if it is so of whatever may lie at [from].
+  /// further each, and for [Does.renews], [Does.fills], [Does.spoils] and [Does.spares] the same of the places from
+  /// [into] on, or 0 if it is so of whatever may lie at [from].
   mask: u256 = 0
 }
 
@@ -860,7 +864,12 @@ export struct Fact { type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0
 
 /// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
 /// rows [facts] of [Checking.laid_facts].
-export struct Laid { type: u32 known: u32 facts: Spans.Span }
+///
+/// Of [splits], a part of [Checking.splits], each is a place that can have its memory from more than one other, by the
+/// first [looked] facts.
+export struct Laid {
+  type: u32 known: u32 = 0 facts: Spans.Span = Spans.Span() looked: u32 = 0 splits: Spans.Span = Spans.Span()
+}
 
 /// The room that `stack` gave as [value], which is a struct of [type].
 export struct Roomed { value: u32 type: u32 }
@@ -1054,7 +1063,9 @@ export struct Checking {
   tells: Lists.List(Told)        /// What functions do with memory.
   facts: Lists.List(Fact)        /// What lies in the memory of what in structs.
   facts_taken: u32               /// How many of these other modules say.
-  facts_moved: u32               /// The last turn in which one of these was new.
+  facts_moved: u32               /// The last turn in which one of these was new,
+  splits_moved: u32              /// or in which one of [splits] was.
+  splits: Lists.List(u32)
   laid: Lists.List(Laid)         /// What is known of the members of each struct that was asked for,
   laid_facts: Lists.List(Fact)   /// with the distances from its start.
   agreed: Maps.Map(Signature, Spans.Span)
