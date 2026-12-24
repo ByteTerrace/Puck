@@ -364,7 +364,7 @@ export positional fn write(r: &Run) -> bool {
     if p.is_whole() { r.store.put(one.key, p.text.used()) }
   }
   m.lap("making the pages")
-  // The two that show something of all.
+  // The three that show something of all.
   let made = stack(Lists.List(Referring.Made))
   let listed = stack(Pens.Pen)
   listed.write(&room.from)
@@ -380,6 +380,7 @@ export positional fn write(r: &Run) -> bool {
   }
   let last = stack(Lists.List(File))
   if not r.write_whole("index.md", listed.text.used(), made.used(), &last)
+      or not r.write_whole("names.md", listed.text.used(), made.used(), &last)
       or not r.write_whole("types.md", taken.text.used(), made.used(), &last)
       or not r.write_pages(made.used(), &last) {
     return false
@@ -419,11 +420,10 @@ positional fn is_proved(r: &Run, was: [u8], now: [u8], file: [u8]) -> bool {
   return false
 }
 
-// Writes the index or the page of types to [file], which follows from [text], and puts it behind [to].
+// Writes the index, the page of names or the page of types to [file], which follows from [text], and puts it behind [to].
 positional fn write_whole(r: &Run, file: [u8], text: [u8], made: [Referring.Made], to: &Lists.List(File)) -> bool {
   let m = &shell_of(&r)[0]
   let a = &r.a
-  let is_index = file == "index.md"
   let key = KeptDigests.digest(&m.room, m.room.joined([file, "\0", text]))
   let was = r.store.find(key)
   let is_kept = was != ""
@@ -434,7 +434,13 @@ positional fn write_whole(r: &Run, file: [u8], text: [u8], made: [Referring.Made
     return true
   }
   a.text.text.count = 0
-  if is_index { Referring.index(&a, &r.j, made) } else { Referring.types(&a, made) }
+  if file == "index.md" {
+    Referring.index(&a, &r.j, made)
+  } else if file == "names.md" {
+    Referring.names(&a, &r.j, made)
+  } else {
+    Referring.types(&a, made)
+  }
   let digest = KeptDigests.digest(&m.room, a.text.text.used())
   if not r.is_proved(was, digest, file) { return false }
   if was == "" { r.store.put(key, digest) }

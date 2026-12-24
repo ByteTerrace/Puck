@@ -1,0 +1,13 @@
+// What stands on both sides of an operator, or behind both arms of a choice, is the answer.
+module SameOperands
+fn least(x: i64) -> i64 { return min(x, x) }
+fn most(x: fixed64) -> fixed64 { return max(x, x) }
+fn either(x: u8, held: bool) -> u8 { return if held then x else x }
+fn masked(x: u32) -> u32 { return (x & x) | (x ^ x) }
+// Only one lane of these two differs.
+fn lanes(held: bool) -> i64x3 { return if held then (7, 1, -2) else (7, 0, -2) }
+property(x: i64) { least(x = x) == x }
+property(x: fixed64) { most(x = x) == x }
+property(x: u8, held: bool) { either(x = x, held = held) == x }
+property(x: u32) { masked(x = x) == x }
+property(held: bool) { lanes(held = held) == (7, if held then 1 else 0, -2) }

@@ -1,0 +1,265 @@
+/// For which types a rule holds, and what the prover says for each of them.
+///
+/// The names of a rule have no types. Its domain is every choice of them that its left side and what stands behind
+/// `when` allow, and whoever writes the rule means all of these: it has to be proved for each, or it is no rule. A rule
+/// that was used only where a proof was found would be idle elsewhere, and nobody would hear of it. One that is wrong
+/// for some types would look right.
+module RuleDomains
+import Arenas
+import Kinds
+import Lists
+import RuleProofs
+import Rules
+import Supplies
+
+/// The most types of one choice.
+export const most_types: u32 = 3
+
+/// One choice of types, by their places in [RuleProofs.kinds], and what came of it.
+export struct Answer {
+  first: u8 = 0
+  second: u8 = 0
+  third: u8 = 0
+  count: u8 in 0..=3 = 0
+  outcome: RuleProofs.Outcome = .unmatched
+}
+
+/// What the prover says of a rule: an answer for each choice of types that the rule allows, how many steps it took, and
+/// the numbers for which the first one is wrong that is.
+export struct Domain {
+  answers: Lists.List(Answer)
+  steps: u64
+  numbers: [RuleProofs.Number]
+}
+
+/// Asks the prover about the rule [terms] for each choice of types: with sums that all fit and with others, and for
+/// each power of two that a constant is asked to be. What it needs meanwhile lies in [desk], and [to] in room of
+/// [keeps]. Returns `false` if there is too little room.
+export positional fn ask(terms: [Rules.Term], desk: &Arenas.Arena, keeps: &Supplies.Supply, to: &Domain) -> bool {
+  let mark = desk.mark()
+  let powers: u32 = if RuleProofs.has_power(terms) then 128 else 1
+  let types = stack([u32; most_types])
+  while true bound 10000 {
+    // The worst that came of it for these types.
+    var worst: RuleProofs.Outcome = .unmatched
+    var asked: u32 = 0
+    for claims in 0..2 {
+      for power in 0..powers {
+        let case = stack(RuleProofs.Case(types = types, claims = claims == 0, power = power))
+        desk.reset(mark)
+        let room = stack(Supplies.Supply)
+        room.open(&desk.source)
+        let outcome = RuleProofs.prove(&room, terms, &case)
+        sat(to.steps += case.steps)
+        asked = max(asked, case.asked)
+        if u8(outcome) > u8(worst) { worst = outcome }
+        if outcome == .differs and length(to.numbers) == 0 { to.numbers = keeps.copy(case.found) }
+        if worst == .differs { break }
+      }
+    }
+    if worst != .unmatched {
+      let own = Answer(
+        first = wrap(u8(types[0])),
+        second = wrap(u8(types[1])),
+        third = wrap(u8(types[2])),
+        count = min(asked, most_types),
+        outcome = worst,
+      )
+      keeps.push(&to.answers, own)
+    }
+    // The next choice of the types that were asked for.
+    var at = min(asked, most_types)
+    if at == 0 { return not keeps.short }
+    while at != 0 bound 4 {
+      at -= 1
+      if at + 1 < most_types { types[at + 1] = 0 else { break } }
+      wrap(types[at] += 1)
+      if types[at] < length(RuleProofs.kinds) { break }
+      if at == 0 { return not keeps.short }
+    }
+  }
+  return false
+}
+
+/// What the prover says of all choices of a rule together.
+export enum Verdict: u8 {
+  whole = 0    /// It is proved for each.
+  never = 1    /// It allows none, so it would never be used.
+  open = 2     /// For some there is no proof within the steps,
+  wrong = 3    /// and for some it is wrong.
+}
+
+/// What comes of the rule. Only one that is [Verdict.whole] may be used.
+export positional fn verdict(of: &Domain) -> Verdict {
+  let answers = of.answers.used()
+  if any(for one in answers { one.outcome == .differs }) { return .wrong }
+  if any(for one in answers { one.outcome != .proved }) { return .open }
+  return if length(answers) == 0 then .never else .whole
+}
+
+/// Puts behind [to] what is to be told of a rule that may not be used: the types that it is wrong for, with numbers
+/// that show it, those without a proof, those that it is proved for, and what it could ask for behind `when` to keep
+/// these.
+export positional fn say(of: &Domain, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  let is = verdict(&of)
+  if is == .never {
+    room.push_all(&to, "No type has what the left side and `when` ask for, so this rule is never used.")
+    return
+  }
+  if is == .wrong {
+    room.push_all(&to, "It is wrong for ")
+    list(of.answers.used(), .differs, &room, &to)
+    if length(of.numbers) == 0 { room.push_all(&to, ", as no operation takes those types") }
+    var sign: [u8] = ": the two sides differ for "
+    for one in of.numbers {
+      room.push_all(&to, sign)
+      room.push(&to, '`')
+      room.push(&to, one.letter)
+      room.push_all(&to, " = ")
+      push_number(one, &room, &to)
+      room.push_all(&to, "`")
+      sign = ", "
+    }
+    room.push_all(&to, ". ")
+  }
+  if any(for one in of.answers.used() { one.outcome == .unknown }) {
+    room.push_all(&to, "No proof was found for ")
+    list(of.answers.used(), .unknown, &room, &to)
+    room.push_all(&to, ", which says nothing of whether it holds there. ")
+  }
+  if any(for one in of.answers.used() { one.outcome == .proved }) {
+    room.push_all(&to, "It is proved for ")
+    list(of.answers.used(), .proved, &room, &to)
+    room.push_all(&to, ".")
+    let more = narrowed(of.answers.used())
+    if more != "" {
+      room.push_all(&to, " With `")
+      room.push_all(&to, more)
+      room.push_all(&to, "` behind `when` it asks for nothing else.")
+    }
+  } else {
+    room.push_all(&to, "It is proved for no type.")
+  }
+}
+
+// Puts the choices with [outcome] behind [to].
+positional fn list(answers: [Answer], outcome: RuleProofs.Outcome, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  let count = count(for one in answers where one.outcome == outcome)
+  var nth: u32 = 0
+  for one in answers {
+    if one.outcome != outcome { continue }
+    if nth > 0 { room.push_all(&to, if nth + 1 == count then " and " else ", ") }
+    wrap(nth += 1)
+    for k in 0..one.count {
+      let kind = if k == 0 then one.first else if k == 1 then one.second else one.third
+      if k > 0 { room.push(&to, '/') }
+      room.push_all(&to, Kinds.name(of = RuleProofs.kinds[kind] else .none))
+    }
+  }
+}
+
+// Puts the number behind [to] as its type has it, a fixed-point number by its steps.
+positional fn push_number(of: RuleProofs.Number, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  let bits = 8 * of.kind.bytes()
+  let is_below = of.kind.has_sign() and bits > 0 and (of.value >> ((bits - 1) & 255)) & 1 == 1
+  let size = if is_below then wrap((1u256 << (bits & 255)) - of.value) else of.value
+  if is_below { room.push(&to, '-') }
+  // More than 64 bits are told by their digits in base 16.
+  if size <= greatest(u64) {
+    room.push_all(&to, room.decimal(wrap(u64(size))))
+  } else {
+    room.push_all(&to, "0x")
+    for k in 0..64 {
+      let digit: u32 = wrap(u32(size >> (252 - 4 * k))) & 15
+      if size >> (252 - 4 * k) != 0 { room.push(&to, "0123456789ABCDEF"[digit]) }
+    }
+  }
+  room.push(&to, ' ')
+  room.push_all(&to, of.kind.name())
+}
+
+// What a rule can ask of one type behind `when`, for the value `x`.
+struct Asks { text: [u8] sign: i32 = 0 bits: u32 = 128 }
+
+const asks: [Asks] = [
+  Asks(text = "unsigned(x)", sign = 1),
+  Asks(text = "not unsigned(x)", sign = -1),
+  Asks(text = "bits(x) <= 64", bits = 64),
+  Asks(text = "bits(x) <= 32", bits = 32),
+  Asks(text = "bits(x) <= 16", bits = 16),
+  Asks(text = "unsigned(x) and bits(x) <= 64", sign = 1, bits = 64),
+  Asks(text = "unsigned(x) and bits(x) <= 32", sign = 1, bits = 32),
+  Asks(text = "not unsigned(x) and bits(x) <= 64", sign = -1, bits = 64),
+  Asks(text = "not unsigned(x) and bits(x) <= 32", sign = -1, bits = 32)
+]
+
+// The question that leaves the most of what is proved and nothing else, or nothing if there is none. A rule with values
+// of several types is left to who wrote it.
+positional fn narrowed(answers: [Answer]) -> [u8] {
+  if any(for one in answers { one.count != 1 }) { return "" }
+  var best: [u8] = ""
+  var most: u32 = 0
+  for own in asks {
+    var left: u32 = 0
+    var is_right = true
+    for one in answers {
+      let kind = RuleProofs.kinds[one.first] else .none
+      let is_unsigned = kind.sort() == .unsigned
+      let stays = (own.sign == 0 or (own.sign > 0) == is_unsigned) and 8 * kind.bytes() <= own.bits
+      if stays and one.outcome == .proved { wrap(left += 1) }
+      if stays and one.outcome != .proved { is_right = false }
+    }
+    if is_right and left > most {
+      best = own.text
+      most = left
+    }
+  }
+  return best
+}
+
+// A rule and what is told of it.
+struct Sample { text: [u8] is: Verdict told: [u8] = "" }
+
+const samples: [Sample] = [
+  Sample(text = "x + 0 => x when exact(x)", is = .whole),
+  Sample(
+    text = "x - x => 0 when unsigned(x) and not unsigned(x)",
+    is = .never,
+    told = "No type has what the left side and `when` ask for, so this rule is never used.",
+  ),
+  Sample(
+    text = "x / a => x >> log(a) when power(a) and bits(x) <= 16",
+    is = .wrong,
+    told = "It is wrong for i8 and i16: the two sides differ for `x = -127 i8`, `a = 2 i8`. It is proved for u8 and u16. With `unsigned(x)` behind `when` it asks for nothing else.",
+  ),
+  // Nobody can say anything of this quotient yet, so nothing is said of the rule.
+  Sample(
+    text = "x + a => x + (((a / 2) << 1) + (a & 1)) when bits(x) <= 16",
+    is = .open,
+    told = "No proof was found for i8 and i16, which says nothing of whether it holds there. It is proved for u8 and u16. With `unsigned(x)` behind `when` it asks for nothing else.",
+  ),
+  // Two values that can be of two types.
+  Sample(
+    text = "x == 0 and y == 0 => (x | y) == 0 when bits(x) == 8 and bits(y) == 8 and unsigned(y)",
+    is = .wrong,
+    told = "It is wrong for bool/u8 and i8/u8, as no operation takes those types. It is proved for u8/u8.",
+  )
+]
+
+property(nth: u32 in 0..length(samples)) {
+  let one = samples[nth]
+  let desk = stack(Arenas.Arena)
+  desk.over(stack([u8; 1000000]))
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 65536]))
+  let keeps = stack(Supplies.Supply)
+  keeps.open(&kept.source)
+  let terms = stack(Lists.List(Rules.Term))
+  Rules.read(text = one.text, to = &terms, from = &kept.source) == none
+  let domain = stack(Domain)
+  ask(terms.used(), &desk, &keeps, &domain)
+  verdict(&domain) == one.is
+  let told = stack(Lists.List(u8))
+  if one.is != .whole { say(&domain, &keeps, &told) }
+  told.used() == one.told
+}

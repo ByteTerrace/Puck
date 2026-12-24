@@ -1,0 +1,11 @@
+// A module with a mistake shows nothing. What another one makes of its types is passed over, also in brackets.
+module Broken
+export struct Part { size: u32 }
+export fn f() -> u32 { return missing }  // says N001 "Cannot find `missing`"
+module Uses
+import Broken
+import Lists
+fn count() -> u32 {
+  let all = stack(Lists.List(Broken.Part))
+  return all.count
+}

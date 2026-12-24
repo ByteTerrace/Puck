@@ -649,6 +649,9 @@ export enum Unruly: u8 {
   not_on_the_left = 17
   bare_value = 18
   misplaced = 19
+  no_lower = 20
+  no_nearer = 21
+  too_turned = 22
 }
 
 /// Tells `X012` for the block of `rules` or the part of it [node], for the reason [why], which is about the word [a]
@@ -674,7 +677,12 @@ export positional fn rule(c: &Checking.Checking, node: u32, why: Unruly, a: [u8]
     no_operation {
       "The left side of a rule is an operation\nnote: A name or a number alone stands in all code.\nhelp: Write what is done with it, as in `x + 0`."
     }
-    too_long { "This side has more than 64 names, numbers and operations\nhelp: Make two rules of it." }
+    too_long {
+      "This side has {a} names, numbers and operations, and a rule has room for 64\nhelp: Make two rules of it."
+    }
+    too_turned {
+      "The left side has {a} operators whose operands can trade places, and a rule can have 6\nnote: Both orders of each are tried.\nhelp: Make two rules of it."
+    }
     other_type {
       "What stands on both sides is of different types\nnote: One takes the place of the other, or is chosen instead of it.\nhelp: Convert one of them, as in `i64(x)`, or write `true` and `false` for truth values."
     }
@@ -702,8 +710,14 @@ export positional fn rule(c: &Checking.Checking, node: u32, why: Unruly, a: [u8]
     bare_value {
       "`{a}` is a value, and behind `when` stand constants\nhelp: Ask for what is known of it, such as `high({a}) < 8`, or declare it with `: const`."
     }
+    no_lower {
+      "The right side of this rule is not lower than the left one\nnote: `{a}` {b}. From the heaviest to the lightest there are `%`, `/`, `*`, `clamp`, `min` and `max`, `if`, `and` and `or`, comparisons, `not`, `abs`, `+` and `-`, `-x`, `>>`, `<<`, `rotr`, `rotl`, `&`, `|` and `^`, `~`, conversions, names and constants.\nhelp: Write on the right side what is lighter than something on the left one. Otherwise two rules could undo each other for ever."
+    }
+    no_nearer {
+      "The right side of this rule is the left one with other constants, and nothing says that those are nearer to zero\nnote: Each use of such a rule has to come nearer to an end.\nhelp: Say it behind `when`: `a < 0` for `-a` in the place of `a`, or `b >= 0 and b < a` for `b`."
+    }
     misplaced {
-      "`{a}` cannot stand {b} with these operands\nhelp: Questions stand behind `when`, `wrap` on the right side, and what is made of constants alone is no operation of the code."
+      "`{a}` cannot stand {b} with these operands\nhelp: Questions stand behind `when`, `wrap` on the right side, `raw` on the left one, and what is made of constants alone is no operation of the code."
     }
   }
   c.told.book.tell(.X012, at.start, at.end, words, a, b)

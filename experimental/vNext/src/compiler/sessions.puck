@@ -1145,6 +1145,7 @@ positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans:
   made.signatures = room.copy(from.signatures.used())
   made.waits = room.copy(from.waits.used())
   made.passes = room.copy(from.passes.used())
+  made.let_go = room.copy(from.let_go.used())
   made.layout = room.copy(from.layout)
   let c = &from.checking
   made.mistakes = room.copy(c.told.book.mistakes.used())
@@ -2417,6 +2418,21 @@ positional fn all_apart(mends: [Said.Edit], taken: [Said.Edit]) -> bool {
     }
   }
   return true
+}
+
+/// Puts the functions of the named sources that the memory check could not follow whole behind [to], each as
+/// `Module.name`, with `, ` between them.
+export positional fn put_let_go(s: &Session, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  for part in s.parts.used() {
+    if part.made == 0 or not (s.sources.get(part.source) else Source()).named { continue }
+    let names = stack(Texts.Cursor(rest = KeptModules.made_at(part.made)[0].let_go))
+    while names.rest != "" bound greatest(u32) {
+      let name = names.read_part('\n')
+      if name == "" { continue }
+      if to.count > 0 { room.push_all(&to, ", ") }
+      room.push_all(&to, room.joined([part.name, ".", name]))
+    }
+  }
 }
 
 /// Checks the comments of the sources that the caller named. Returns `false` if the messages did not fit.

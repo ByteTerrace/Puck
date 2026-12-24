@@ -19,23 +19,36 @@ import Workspace
 
 const nowhere: u32 = Pir.nowhere
 
-positional fn write_price(p: &Excerpts.Page, price: Priced.Price) {
+// How many instructions the price model runs for a question before an author gets an answer without what the function
+// calls. No function of the library needs as many, and those of a compiler reach most of it.
+const patience: u64 = 1 << 26
+
+positional fn write_price(p: &Excerpts.Page, b: &Priced.Bench, price: Priced.Price) {
   CallTimes.write(&p, price.usual, " ns")
   p.write(", longest ")
   CallTimes.write(&p, price.longest, " ns")
+  if b.is_alone { p.write(", without what it calls, which is too much code to price") }
 }
 
+/// What [time] knows of a function: nothing, how long it takes, or that without what it calls.
+export enum Known: u8 { nothing = 0 whole = 1 alone = 2 }
+
 /// Puts how long a call of the function [name] of the module at [part] of [Sessions.Session.parts] takes behind [p],
-/// such as `12.0 ns, longest 40.0 ns`. Returns `false` where nobody knows.
-export positional fn time(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) -> bool {
-  let symbol = Priced.alone(&s, part, name) else { return false }
+/// such as `12.0 ns, longest 40.0 ns`.
+export positional fn time(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) -> Known {
+  let symbol = Priced.alone(&s, part, name) else { return .nothing }
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
   let is_there = b.open(&s.system()[0], false) and b.make(&s.system()[0], &s.merge.to, roots, false)
-  if is_there { write_price(&p, b.price(symbol)) }
+  if is_there {
+    b.patience = patience
+    let price = b.price(symbol)
+    write_price(&p, &b, price)
+  }
+  let is_alone = b.is_alone
   b.close()
-  return is_there
+  return if not is_there then .nothing else if is_alone then .alone else .whole
 }
 
 // The text from [at] to the end of its line.
@@ -45,14 +58,17 @@ positional fn line_at(text: [u8], at: u32) -> [u8] {
   return rest
 }
 
-/// Puts the lines of that function that take most of the time behind [p], five at most.
-export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8]) {
+/// Puts the lines of that function that take most of the time behind [p], five at most, of what [time] said that it
+/// knows.
+export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, name: [u8], known: Known) {
   let symbol = Priced.alone(&s, part, name) else { return }
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
   if b.open(&s.system()[0], false) and b.make(&s.system()[0], &s.merge.to, roots, false) {
     let all = stack(Lists.List(Priced.Spent))
+    b.patience = patience
+    b.is_alone = known == .alone
     b.spent(&s, symbol, &all)
     let one = s.parts.get(part) else Sessions.Part()
     let from = s.sources.get(one.source) else Sessions.Source()
@@ -146,12 +162,13 @@ export positional fn write_statement(p: &Excerpts.Page, text: [u8], byte: u32) {
   p.write(line)
 }
 
-/// Puts cycles with 8 fractional bits behind [p], with one digit after the point.
+/// Puts the usual cycles of a statement behind [p], from 8 fractional bits to one digit after the point.
 export positional fn write_cycles(p: &Excerpts.Page, cycles: u64) {
   let tenths = wrap(u64((u128(cycles) * 10 + 128) >> 8))
   p.write_number(tenths / 10)
   p.write(".")
   p.write_number(tenths % 10)
+  p.write(if tenths == 10 then " usual cycle" else " usual cycles")
 }
 
 // Puts [part] of [whole], with [digits] after the point, behind [p].
@@ -350,10 +367,13 @@ positional fn say_listing(
   let place = b.place(symbol) else { return }
   let placed = &b.linked.functions.used()[place] else { return }
   let bytes = length(placed.piece.bytes)
-  let price = b.price(symbol)
-  let is_unknown = b.is_unknown(place)
+  b.patience = patience
+  let _ = b.price(symbol)
   let spent = stack(Lists.List(Priced.Spent))
   b.spent(&s, symbol, &spent)
+  // What the statements take can be too much where the whole was not, and then it is without calls too.
+  let price = b.price(symbol)
+  let is_unknown = b.is_unknown(place)
   let steps = stack(Lists.List(Instructions.Step))
   steps_of(&s, &b, &placed, &steps)
   p.write(module)
@@ -365,7 +385,7 @@ positional fn say_listing(
   p.write(if bytes == 1 then " byte, " else " bytes, ")
   p.write_number(steps.count)
   p.write(if steps.count == 1 then " instruction; usual " else " instructions; usual ")
-  write_price(&p, price)
+  write_price(&p, &b, price)
   if is_unknown { p.write(" (below, loops with unknown trip counts assume 100 iterations)") }
   p.write("; its code with what it calls is ")
   Codes.write_identity(&p, &b.linked)
@@ -429,6 +449,8 @@ positional fn say_listing(
     if byte != 0 { s.room.push(&bytes_met, byte) }
   }
   var now = nowhere
+  p.write("\n")
+  p.write(Codes.columns)
   for i in steps.used() {
     let byte = statement_at(&s, &s.merge.to, &placed, i.at)
     if byte == nowhere and now == nowhere {
@@ -446,7 +468,6 @@ positional fn say_listing(
       for x in spent.used() { if x.byte == byte { cycles = x.cycles } }
       p.write("  (")
       write_cycles(&p, cycles)
-      p.write(" usual cycles")
       if calls and not is_unknown {
         p.write(", ")
         let time = b.core.time(cycles)

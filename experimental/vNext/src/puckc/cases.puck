@@ -3,7 +3,8 @@
 /// the first line below that is not such a line itself, or of the end of the file. Behind the code may stand how its
 /// edit is trusted, and texts in double quotes that its problem, note or help holds. `// edits mend it` asks that the
 /// edits of the messages, put in round after round, leave a program that checks. `// puckc rename Small.far near` asks
-/// that this edit makes of the program what stands in the file `NAME.after.puck` beside it.
+/// that this edit makes of the program what stands in the file `NAME.after.puck` beside it. Without that file the
+/// command has to end well and leave the program as it is.
 raw module Cases
 import Building
 import Builds
@@ -249,7 +250,7 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
 }
 
 // In JSON the diagnostics go out while the session is open. Differences from a case stay here until the file ends.
-struct Report { text: Lists.List(u8) json: bool wrong: bool }
+struct Report { text: Lists.List(u8) json: bool wrong: bool let_go: Lists.List(u8) }
 
 positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: &Report, told: &Tried.Told) {
   let to = &report.text
@@ -281,6 +282,7 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
   }
   if (Texts.find(text = text, part = mends) != none) and s.stops.count == 0 { mend(&m, &l, &s, path, &to) }
   if Texts.find(text = text, part = command) != none { edit(&m, path, text, &to) }
+  s.put_let_go(&m.room, &report.let_go)
   s.close()
 }
 
@@ -326,7 +328,7 @@ positional fn edit(m: &Shell.Shell, path: [u8], text: [u8], to: &Lists.List(u8))
     return
   }
   let after = m.room.joined([path[0..sat(length(path) - 5)], ".after.puck"])
-  let wanted = stack(Texts.Cursor(rest = m.read(after) else ""))
+  let wanted = stack(Texts.Cursor(rest = m.read(after) else rest.used()))
   let made = stack(Texts.Cursor(rest = m.read(copy) else ""))
   var number: u32 = 0
   while wanted.rest != "" or made.rest != "" bound greatest(u32) {
@@ -547,14 +549,17 @@ export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [
   m.room.push_all(&files, pages.used())
   var wrong: u32 = 0
   let totals = stack(Tried.Told)
+  let let_go = stack(Lists.List(u8))
   for one in files.used() {
     let report = stack(Report)
     report.json = json
+    report.let_go = let_go
     if Texts.ends_with(text = one.text, end = ".md") {
       judge_page(&m, &l, one.text, &report, &totals)
     } else {
       judge(&m, &l, one.text, &report, &totals)
     }
+    let_go = report.let_go
     let told = &report.text
     if told.count == 0 and not report.wrong { continue }
     wrong = sat(wrong + 1)
@@ -574,6 +579,7 @@ export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [
     }
   }
   Coverage.tests(totals, json)
+  Coverage.let_go(let_go.used(), json)
   if json { return if wrong == 0 then 0 else 1 }
   if wrong == 0 {
     Shell.say("All ")
