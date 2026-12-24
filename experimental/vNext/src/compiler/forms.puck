@@ -740,7 +740,8 @@ export struct Line {
   b: u8 = 255
   c: u8 = 255
   f: u8 = 255
-  other: u8 = 255      /// The register behind the `/`.
+  other: u8 = 255      /// The register behind the `/`,
+  into: u8 = 255       /// and the number of the operand in front of that, if it is no address.
   base: u8 = 255
   index: u8 = 255
   scale: u8 = 1
@@ -891,6 +892,7 @@ positional fn line(text: [u8], k: u32) -> Line {
       l = with_address(l, all)
     } else if parts(all, '/') > 1 {
       l.other = operand(part(all, '/', 1))
+      l.into = l.count
     }
     if l.count == 0 {
       l.a = what
