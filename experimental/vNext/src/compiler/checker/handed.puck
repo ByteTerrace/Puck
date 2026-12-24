@@ -39,8 +39,15 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-/// The name `f'takes'p` by which the function [name] calls what it is given for [param], as a symbol.
+/// The symbol by which the body of [name] calls what it is given for [param]. A counted body and its entry each
+/// have their own parameters, so that [Closed] can give each version its own names.
 export positional fn opening(c: &Checking.Checking, name: u32, param: u32) -> u32 {
+  let body = if Rounds.is_counted(Rounds.of(&c, c.function)) then Rounds.again(&c, name) else name
+  return parameter(&c, body, param)
+}
+
+/// The symbol for the block parameter [param] of the function written as [name].
+export positional fn parameter(c: &Checking.Checking, name: u32, param: u32) -> u32 {
   return named(&c, name, "'takes'", c.names.text(param))
 }
 
@@ -500,9 +507,9 @@ positional fn name_all(c: &Checking.Checking, shared: u32, changed: Spans.Span, 
 
 // ---- What becomes of them
 
-/// Puts the openings of the function [of] for what it is given behind those for types, and returns how many.
-export positional fn open(c: &Checking.Checking, of: u32) -> u32 {
-  let own = c.functions.get(of) else { return 0 }
+/// Puts the openings of the function [name] for what it is given behind those for types, and returns how many.
+export positional fn open(c: &Checking.Checking, name: u32) -> u32 {
+  let own = c.functions.get(c.function) else { return 0 }
   let m = &c.module
   var count: u32 = 0
   for param in c.params_of(own.params) {
@@ -512,7 +519,7 @@ export positional fn open(c: &Checking.Checking, of: u32) -> u32 {
     let end = m.types.count
     Imports.types(&c, c.row(param.type.type).is.of)
     let row = Pir.Opening(
-      name = opening(&c, own.name, param.name),
+      name = parameter(&c, name, param.name),
       takes = Spans.since(at = first, end = end),
       gives = Spans.since(at = end, end = m.types.count),
     )

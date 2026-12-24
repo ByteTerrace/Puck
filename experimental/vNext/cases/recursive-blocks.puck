@@ -1,0 +1,46 @@
+module Visits
+
+fn first(n: u32 in 0..=5, f: fn(x: u32)) depth n + 1 {
+  f(x = n)
+  if n != 0 { second(n = n - 1, g = f) }
+}
+
+fn second(n: u32 in 0..=5, g: fn(x: u32)) depth n + 1 {
+  g(x = n)
+  if n != 0 { first(n = n - 1, f = g) }
+}
+
+fn digits(n: u32 in 0..=5, start: u32) -> u32 {
+  var result = start
+  first(n = n, f = (x) { result = wrap(10 * result + x) })
+  return result
+}
+
+property(n: u32 in 0..=5, start: u32) {
+  var result = start
+  for i: u32 in 0..=n { result = wrap(10 * result + (n - i)) }
+  digits(n = n, start = start) == result
+}
+example { digits(n = 3, start = 9) == 93210 }
+
+fn repeat(value: T, n: u32 in 0..=5, visit: fn(x: T)) depth n + 1 where T in any {
+  visit(x = value)
+  if n != 0 { repeat(value = value, n = n - 1, visit = visit) }
+}
+
+example {
+  var sum: u32 = 0
+  repeat(value = 7u32, n = 4, visit = (x) { sum = wrap(sum + x) })
+  sum == 35
+}
+
+fn limited(value: T, n: u32 in 0..=5, visit: fn(x: T)) bound 3 where T in any {
+  visit(x = value)
+  if n != 0 { limited(value = value, n = n - 1, visit = visit) else { return } }
+}
+
+example {
+  var sum: u32 = 0
+  limited(value = 7u32, n = 4, visit = (x) { sum = wrap(sum + x) })
+  sum == 21
+}

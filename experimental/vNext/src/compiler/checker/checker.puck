@@ -528,7 +528,13 @@ positional fn enter(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   let end = c.args.count
   name_like(&c, at, end)
   let opens = own.opens.of(c.opens.used()) else []
-  let extra = if length(opens) == 0 then Spans.Span() else Opens.fillers(&c, Opens.listed(&c, opens))
+  if length(opens) != 0 { let _ = Opens.fillers(&c, Opens.listed(&c, opens)) }
+  for param in c.params_of(own.params) {
+    if not Handed.is_one(&c, param.type.type) { continue }
+    let symbol = Handed.parameter(&c, own.name, param.name)
+    c.kept.push(&c.module.fillers, Pir.Filler(symbol = symbol))
+  }
+  let extra = Spans.Span(count = sat(c.module.fillers.count - c.fillers))
   let _ = Rounds.enter(&c, at, extra)
   let params = Checking.args_of(&c, 0, end)
   c.draft.code.set_params(0, params)
@@ -1592,7 +1598,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
     let open = c.row(c.opens.get(own.opens.at + k) else 0).is
     c.kept.push(&m.openings, Pir.Opening(name = c.symbol(opening(&c, name, c.text(open.name))), is_type = true))
   }
-  row.takes.count = sat(own.opens.count + Handed.open(&c, c.function))
+  row.takes.count = sat(own.opens.count + Handed.open(&c, name))
   let first = m.params.count
   for param in c.params_of(own.params) {
     let is = c.row(param.type.type).is
