@@ -92,7 +92,9 @@ export struct Part {
   /// The address of the [Checker.Checked] of the module with them, or 0 where [Session.keeps] does not ask for it.
   tested: u64 = 0
   shown: [u8] = ""  /// Its interface.
-  face: [Interfaces.Interface] = []  /// The one reading of [shown], which lies with [made].
+  /// The one reading of [shown], which lies with [made], in a session that makes code. Others need one only now and
+  /// then, and all of them together take several times the room of the bytes.
+  face: [Interfaces.Interface] = []
   realm: u64 = 0  /// The address of the [Realm] of a world or a node.
   /// The layout that a `migrate` reads, or nothing, what that block says, and whether there is nothing left for it to
   /// do.
@@ -119,7 +121,7 @@ export struct Made {
   arena: Arenas.Arena
   module: Pir.Module  /// Its code, without what nothing reads.
   interface: [u8]
-  face: [Interfaces.Interface]  /// The one reading of [interface], or nothing where the module is no use to others.
+  face: [Interfaces.Interface]  /// The one reading of [interface], as [Part.face].
   /// What [Checker.Checked] has by these names, for [Session.asked].
   signatures: [u8]
   waits: [u8]
@@ -750,7 +752,7 @@ positional fn seen_by(s: &Session, at: u32, room: &Supplies.Supply) -> [Checking
     let one = &s.parts.used()[k] else { break }
     if u8(one.sort) > u8(Sort.platform) or k == at { continue }
     // One that implements an interface is seen as that.
-    let face = if one.state == .checked and one.implements == "" then one.face else []
+    let is_seen = one.state == .checked and one.implements == ""
     var known = one.name
     if one.implements != "" {
       // Others call it by the interface, which its name says here.
@@ -760,12 +762,17 @@ positional fn seen_by(s: &Session, at: u32, room: &Supplies.Supply) -> [Checking
       room.push_all(&whole, one.implements)
       known = whole.used()
     }
-    room.push(&all, Checking.Shown(module = known, face = face))
+    let shown = Checking.Shown(
+      module = known,
+      interface = if is_seen then one.shown else "",
+      face = if is_seen then one.face else [],
+    )
+    room.push(&all, shown)
     if one.sort != .module and one.state == .checked {
       let name = stack(Lists.List(u8))
       room.push_all(&name, "interface ")
       room.push_all(&name, one.name)
-      room.push(&all, Checking.Shown(module = name.used(), face = one.face))
+      room.push(&all, Checking.Shown(module = name.used(), interface = one.shown, face = one.face))
     }
   }
   for one in s.beyond.used() {
@@ -988,7 +995,7 @@ positional fn keep(s: &Session, place: u64, cleans: bool, keeps: bool) -> u64 {
   let sees = stack(Lists.List([u8]))
   for module in c.modules.used() { room.push(&sees, room.copy(c.names.text(module))) }
   made.sees = sees.used()
-  if made.interface != "" {
+  if made.interface != "" and s.makes {
     let face: &[Interfaces.Interface] = room.zeros(1)
     let p = stack(Pens.Pen)
     p.read(made.interface, &room.from)
@@ -1227,7 +1234,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   if not is_done { return true }
   one.shown = made.interface
   one.face = made.face
-  if length(one.face) == 0 { return false }
+  if s.makes and length(one.face) == 0 { return false }
   // Whether its callers can have its body hangs on the modules that it calls too, so one that was kept may lose that.
   if one.sort == .module and (s.anew > 0 or not one.is_kept) and tell_open(&s, at) { return true }
   one.state = if cut or one.is_broken then .failed else .checked
@@ -1250,7 +1257,11 @@ positional fn needs_body(form: Interfaces.Form) -> bool {
 // Tells that the module at [at] exports a function whose callers need its body, though none may take it.
 positional fn tell_open(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
-  let face = one.face[0] else { return false }
+  // A reading that is made now is needed only until this returns.
+  s.code.arena.reset(0)
+  Edited.forget(&s.code, &s.made, false)
+  let face = stack(Interfaces.Interface)
+  if not Interfaces.read(one.shown, one.face, &s.code.room.from, &face) { return false }
   let types = face.types
   var name: [u8] = ""
   if let several = face.generics[0] { name = several.name }

@@ -32,7 +32,12 @@ export positional fn begin(c: &Checking.Checking, node: u32) {
   if asked == "" { return }
   for one in c.shown {
     if not is_named(one.module, asked) { continue }
-    let face = one.face[0] else { continue }
+    if length(one.interface) == 0 { continue }
+    let face = stack(Interfaces.Interface)
+    if not Interfaces.read(one.interface, one.face, &c.kept.from, &face) {
+      c.no_room()
+      return
+    }
     c.implements = c.name(one.module)
     c.is_platform = face.marks & Interfaces.raw != 0
     if c.is_platform and not c.is_raw { TellConforms.raw_implementer(&c, node) }
@@ -52,8 +57,9 @@ positional fn is_named(module: [u8], asked: [u8]) -> bool {
 export positional fn take(c: &Checking.Checking, it: &Interfaces.Interface, rows: [u32]) {
   let node = c.child(0, .Module)
   let home = c.names.text(c.implements)
-  let shown_by = first(for one in c.shown where one.module == home { one.face }) else []
-  let face = shown_by[0] else {
+  let by = first(for one in c.shown where one.module == home) else Checking.Shown(module = home)
+  let face = stack(Interfaces.Interface)
+  if not Interfaces.read(by.interface, by.face, &c.kept.from, &face) {
     c.no_room()
     return
   }

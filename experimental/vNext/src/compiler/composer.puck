@@ -109,10 +109,10 @@ export struct Sheet {
   more: [Function]        /// Those in the other one, if that has code of its own.
 }
 
-/// What is composed beside a world: the sheets of its modules, and then those of instances that give one its numbers.
-/// Of a module that no instance is of and that no code calls the sheet needs only the names and [Sheet.binding],
+/// What is composed beside a world: the sheets of its modules, and then those of instances that give one its numbers,
 /// [modules] being how many of the first there are; the sheet of each instance; and the running plan with its layouts
-/// and the module of each of its blocks, if there is one.
+/// and the module of each of its blocks, if there is one. A module without an instance whose functions no code calls
+/// needs no more of its sheet than [Sheet.name], [Sheet.implements] and [Sheet.binding].
 export struct Order {
   modules: u32
   sheets: [Sheet]

@@ -189,7 +189,7 @@ const has_scripts: u32 = 64
 export struct Interface {
   module: [u8]
   marks: u32
-  types: &[Type]
+  types: [Type]
   inputs: [Input]
   functions: [Function]        /// by their ordinals
   scripts: [Function]          /// which only other worlds can ask for
@@ -197,6 +197,18 @@ export struct Interface {
   exported: [u32]              /// the types that others can name
   constants: [Constant]
   numbers: [Constant]          /// the numbers that an instance gives, with what they are if it does not
+}
+
+/// Has [to] be what [bytes] say. [known] is the one reading of them if there is one that stays. One that is made now lies
+/// in memory of [from]. Returns `false` if there is none, or for bytes that are something else.
+export positional fn read(bytes: [u8], known: [Interface], from: &Memory.Source, to: &Interface) -> bool {
+  if let there = known[0] {
+    to = there
+    return true
+  }
+  let p = stack(Pens.Pen)
+  p.read(bytes, &from)
+  return pass(&p, &to)
 }
 
 // ---- What follows from a type
@@ -758,20 +770,19 @@ export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool {
   it.marks = p.byte(it.marks)
   let asked = it.marks & has_askers != 0
   let count = p.word(clamp(length(it.types)))
-  if not p.writes {
-    // Each has a byte at least.
-    it.types = room([Type; if count <= length(p.bytes.rest) then count else 0], &p.from) else {
-      p.short = true
-      return false
-    }
+  // Each has a byte at least. One that writes goes over a copy, so that what it is given stays as it is.
+  let types = room([Type; if p.writes or count <= length(p.bytes.rest) then count else 0], &p.from) else {
+    p.short = true
+    return false
   }
-  let types = it.types
   if length(types) != count { return false }
   for i in 0..length(types) {
     let one = &types[i]
+    if p.writes { one = it.types[i] else { return false } }
     some_type(&p, &one, types[0..i])
     if not p.is_whole() { return false }
   }
+  it.types = types
   it.inputs = p.list(items = it.inputs, each = (i) { Input(name = p.string(i.name), type = one_of(&p, i.type, count)) })
   it.functions = p.list(items = it.functions, each = (f) { some_function(&p, f, asked, count) })
   if it.marks & has_scripts != 0 {

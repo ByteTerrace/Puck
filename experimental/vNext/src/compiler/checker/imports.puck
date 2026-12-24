@@ -64,8 +64,8 @@ export positional fn read(c: &Checking.Checking) {
   while at < c.modules.count and c.goes_on() bound greatest(u32) {
     let name = c.names.text(c.modules.get(at) else 0)
     for one in c.shown {
-      if one.module != name { continue }
-      enter(&c, one.module, one.face)
+      if one.module != name or length(one.interface) == 0 { continue }
+      enter(&c, one)
       c.scratch.reset(0)
     }
     wrap(at += 1)
@@ -84,9 +84,16 @@ export positional fn under(c: &Checking.Checking, home: [u8], name: [u8]) -> u32
 // A type of an interface in [Checking.Checking.types], or why it has no place there yet.
 struct Known { type: u32 = 0 why: Reasons.Reason = .none }
 
-// Only the translation from the shared rows to this module's types lasts until the next import.
-positional fn enter(c: &Checking.Checking, home: [u8], shown: [Interfaces.Interface]) {
-  let face = shown[0] else { return }
+// Gives the names of the interface [one] what they stand for. Its rows may lie in [Checking.Checking.scratch] and are
+// gone at the end, so nothing that stays may show them. The texts lie in the bytes of the interface, which stay as long
+// as [c] does.
+positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
+  let home = one.module
+  let face = stack(Interfaces.Interface)
+  if not Interfaces.read(one.interface, one.face, &c.scratch.source, &face) {
+    c.no_room()
+    return
+  }
   let all = face.types
   let types = room([Known; length(all)], &c.scratch.source) else {
     c.no_room()

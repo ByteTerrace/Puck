@@ -188,7 +188,8 @@ positional fn read_face(a: &Answer, name: [u8], bytes: [u8], to: &Interfaces.Int
   p.read(bytes, &a.table.room.from)
   if not Interfaces.pass(&p, &to) { return false }
   // The types of the module get its name, as others write them.
-  let types = &to.types
+  let types = a.table.room.copy(to.types)
+  to.types = types
   for k in 0..length(types) {
     let form = types[k].form
     if (Interfaces.is_record(form) or form == .named or form == .member) and types[k].home == "" {
