@@ -153,8 +153,8 @@ export positional fn write(made: &Made, by: [u8], room: &Supplies.Supply) -> [u8
   return all
 }
 
-/// Makes what [write] wrote for the compiler [compiler], and returns the address of the [Made]. That is 0 for bytes that
-/// are something else, also for those of another compiler, or if the system gives no memory.
+/// Makes what [write] wrote for the compiler [compiler], and returns the address of the [Made]. That is 0 for bytes
+/// that are something else, also for those of another compiler, or if the system gives no memory.
 export positional fn read(bytes: [u8], compiler: [u8], by: &Pages.System) -> u64 {
   let own = image_of(bytes, compiler)
   if own == "" { return 0 }
