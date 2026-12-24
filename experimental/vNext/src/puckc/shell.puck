@@ -135,6 +135,20 @@ export positional fn make_folders(path: [u8]) {
   }
 }
 
+/// The same, and the name of each folder that it makes lies on the disk when it returns, if the system can do that.
+export positional fn make_lasting_folders(path: [u8]) {
+  var from: u32 = 0
+  for i in 1..length(path) {
+    if path[i] != '/' { continue }
+    let made = path[0..i] else { break }
+    let above = path[0..max(from, 1)] else { break }
+    if Os.create_dir(path = ended(made, stack([u8; 1024]))) {
+      let _ = Os.sync_dir(path = ended(above, stack([u8; 1024])))
+    }
+    from = i
+  }
+}
+
 /// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
 export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
   return m.placed(path, bytes, runs, true)
