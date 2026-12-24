@@ -29,7 +29,6 @@ export enum Reason: u16 {
   comparing_what_views_show = 25
   comparisons_of_optional_values = 26
   constant_that_ends_well = 253
-  constant_with_its_type = 29
   conversions_of_256_bits = 32
   conversions_of_other_values = 33
   deep_expressions = 37
@@ -173,7 +172,6 @@ const rows: [Row] = [
   (.comparing_what_views_show, "comparing what views show", false),
   (.comparisons_of_optional_values, "comparisons of optional values", false),
   (.constant_that_ends_well, "not proved: a constant that ends well", true),
-  (.constant_with_its_type, "not proved: a constant with its type", true),
   (.conversions_of_256_bits, "conversions between 256 bits and other values", false),
   (.conversions_of_other_values, "conversions of other values", false),
   (.deep_expressions, "expressions that are nested too deeply", false),

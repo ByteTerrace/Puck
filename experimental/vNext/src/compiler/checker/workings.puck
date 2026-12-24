@@ -238,12 +238,14 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
       return
     }
     let inferred = inferred_type(&c, value)
-    let is = c.row(inferred).is
-    if inferred == 0 or is.form != .plain or is.lanes != 1 {
-      if c.kind(value) == .Block { TellTypes.constant_block(&c, value) } else { c.stop(.constant_with_its_type, value) }
+    if inferred == 0 {
+      TellTypes.constant_unsaid(&c, value)
       return
     }
-    to.type = Records.said(&c, c.plain(is.kind))
+    // A number fits wherever it does, whatever range the function says that gave it.
+    let is = c.row(inferred).is
+    let is_number = is.lanes == 1 and is.form == .plain
+    to.type = Records.said(&c, if is_number then c.plain(is.kind) else inferred)
     c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))
   } else {
     let type = c.part(it.node, 0)

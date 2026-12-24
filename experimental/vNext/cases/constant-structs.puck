@@ -1,0 +1,57 @@
+// A constant that is a struct needs no type of its own, worked out or not, and code can ask for its members.
+module Known
+
+export struct Inner { low: u32 high: u64 }
+export struct Known { count: u32 in 0..=9 is_so: bool of: Inner at: fixed64 size: u32x2 }
+
+fn known_of(all: [u8]) -> Known {
+  return Known(
+    count = u32(min(length(all), 9)),
+    is_so = length(all) > 2,
+    of = Inner(low = 7, high = 1 << 40),
+    at = 1.5,
+    size = (3, 4),
+  )
+}
+
+const moves: [u8; 4] = [1, 2, 3, 4]
+const known = known_of(all = moves)
+const typed: Known = known_of(all = moves)
+const plain = Known(count = 3, is_so = false, of = Inner(low = 1, high = 2), at = 0.25, size = (5, 6))
+const ten: [u8; 10] = [for b in 0..10 { u8(b) }]
+
+export fn counts() -> u32 { return known.count + typed.count + plain.count }
+export fn deep() -> u64 { return known.of.high + plain.of.low + typed.of.low }
+export fn lanes() -> u32 { return known.size.x + plain.size.y }
+export fn picks() -> u8 { return ten[known.count] }
+export fn whole() -> Known { return if known.is_so then typed else plain }
+export fn reads(at: fixed64) -> bool { return known.at < at and not plain.is_so }
+
+example {
+  counts() == 4 + 4 + 3
+  deep() == (1 << 40) + 1 + 7
+  lanes() == 3 + 6
+  picks() == 4
+  let one = whole()
+  one.count == 4 and one.is_so and one.of.low == 7 and one.at == 1.5 and one.size == (3, 4)
+  reads(at = 2.0) and not reads(at = 1.0)
+}
+
+const next: u32 = typed.count + plain.count
+const words: [u32; 4] = [for b in 0..4 { known.count + b }]
+example { next == 7 and words[3] == 7 }
+
+// So are vectors, variants and numbers of a range.
+export enum Way: u8 { up = 0 down = 1 }
+fn two(n: u32 in 0..9) -> u32x2 { return (n, n + 1) }
+fn way(n: u32) -> Way { return if n > 1 then .down else .up }
+fn small(n: u32) -> u32 in 0..4 { return n % 4 }
+const pair = (1u32, 2u32)
+const made = two(n = 3)
+const down = way(n = 2)
+const least = small(n = 7)
+const long: u64 = least + 1000
+export fn both() -> u32x2 { return pair + made }
+export fn is_down(it: Way) -> bool { return it == down }
+export fn first() -> u8 { return ten[least] }
+example { both() == (4, 6) and is_down(it = .down) and not is_down(it = .up) and first() == 3 and long == 1003 }

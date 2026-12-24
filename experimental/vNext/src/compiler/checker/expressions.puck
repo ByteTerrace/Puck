@@ -604,12 +604,6 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = fitted(&c, value, type)
   } else {
     found = expression(&c, value, Checking.Want(several = true))
-    // What holds a text is a constant like a number, and all else says its type.
-    let holds_text = c.row(found.type).traits & (.holds_view | .constant) == (.holds_view | .constant)
-    if found.gives == .parts and not holds_text {
-      if let row = &c.constants.used()[at] { row.is_begun = false }
-      return never(&c, .constant_with_its_type, value)
-    }
   }
   if let row = &c.constants.used()[at] { row.is_begun = false }
   if not c.goes_on() { return Checking.Found() }
@@ -5439,7 +5433,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if what.means == .constant and c.function != nowhere {
     let found = named(&c, base, Checking.Want())
     if Lanes.is_one(&c, found) { return lane(&c, found, Lanes.nth(name), node) }
-    return never(&c, .members_of_constants, node)
+    if found.gives != .parts { return never(&c, .members_of_constants, node) }
   }
   let table = table_with(&c, base)
   if table != 0 {
