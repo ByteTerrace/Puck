@@ -1,0 +1,212 @@
+/// What the code of a module follows from, as a text of bytes that is the same wherever the code means the same. Its
+/// digest is the key of what is made of that code.
+///
+///     Merged.keep(&room, &m, roots, true)
+///     CodeKeys.write(&m, roots, &room, &text)
+///
+/// The text has all that a pass can read: every row of every function that is there, the numbers of the tables, what
+/// comes from outside, and the names of the roots. A function, a table, a cell and a shape stand for their places, and
+/// any other name for its text. So two versions of a function that are linked as one also count as such here.
+///
+/// It leaves out what no pass may ask: the names of functions that are no roots, of tables, of cells and of values,
+/// and where in a source a step comes from. Whoever adds a member to a row of [Pir] that a pass reads adds it here.
+/// With `PUCK_KEPT=prove` puckc makes again what it finds by such a key, and so finds a member that is missing.
+raw module CodeKeys
+import Lists
+import Merged
+import Pir
+import Spans
+import Supplies
+
+struct Reader {
+  /// What each symbol stands for, or 0 for one that nothing has named yet: four times its number in [met], or four
+  /// times the place of a function, a table or a cell and 1, 2 or 3.
+  symbols: &[u32]
+  met: Lists.List(u32)
+  shapes: &[u32]       /// The number of each shape in the order in which they are named, or 0.
+  shaped: u32
+}
+
+positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), words: [u32]) {
+  room.push_all(&to, view_from_pointer([u8], address(words), 4 * length(words)))
+}
+
+// The text [text] with its length before it, so that two texts in a row have one spelling.
+positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
+  put(&room, &to, stack([wrap(u32(length(text)))]))
+  room.push_all(&to, text)
+}
+
+positional fn word_of(type: Pir.Type) -> u32 { return u32(u8(type.kind)) | (u32(type.lanes) << 8) | (u32(type.open) << 16) }
+
+positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
+
+positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module, span: Spans.Span) {
+  put(&room, &to, stack([span.count]))
+  for type in span.each(m.types.used()) { put(&room, &to, stack([word_of(type)])) }
+}
+
+positional fn named(r: &Reader, room: &Supplies.Supply, symbol: u32) -> u32 {
+  if symbol == 0 { return 0 }
+  let there = r.symbols[symbol] else 0
+  if there != 0 { return there }
+  room.push(&r.met, symbol)
+  let made: u32 = wrap(r.met.count * 4)
+  r.symbols[symbol] = made else { return made }
+  return made
+}
+
+// The number of [shape]. The row of one that is new goes behind [to] first, and before it those of its parts.
+positional fn shape(
+  r: &Reader,
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  m: &Pir.Module,
+  number: u32,
+) -> u32 depth 64 bound 1 << 20 {
+  if number == 0 { return 0 }
+  let there = r.shapes[number] else 0
+  if there != 0 { return there }
+  let one = m.shapes.get(number) else { return 0 }
+  let each = shape(&r, &room, &to, &m, one.each) else 0
+  let parts = stack(Lists.List(u32))
+  for part in one.parts.each(m.parts.used()) { room.push(&parts, shape(&r, &room, &to, &m, part) else 0) }
+  put(&room, &to, stack([word_of(one.type), each, one.count, one.align, parts.count]))
+  put(&room, &to, parts.used())
+  r.shaped = wrap(r.shaped + 1)
+  r.shapes[number] = r.shaped else { return 0 }
+  return r.shaped
+}
+
+/// Puts the text of [m] behind [to]. Only what [roots] reach may be in it ([Merged.keep]). The memory is from [room].
+export positional fn write(m: &Pir.Module, roots: [u32], room: &Supplies.Supply, to: &Lists.List(u8)) {
+  let r = stack(Reader)
+  r.symbols = room.zeros(m.symbols.count)
+  r.shapes = room.zeros(m.shapes.count)
+  // The first function whose name is the same up to the quotation mark, for each: the linker makes one of two such
+  // functions whose code is the same.
+  let stems = stack(Pir.Module)
+  let firsts = stack(Lists.List(u32))
+  for k in 0..m.functions.count {
+    let f = m.functions.used()[k] else { break }
+    let name = f.name
+    r.symbols[name] = wrap(k * 4 + 5) else { break }
+    let stem = Merged.symbol_in(&room, &stems, stem_of(Pir.text(of = &m, symbol = name)))
+    while firsts.count <= stem and not room.short bound nowhere { room.push(&firsts, 0) }
+    if (firsts.get(stem) else 1) == 0 { let _ = firsts.set(index = stem, item = k + 1) }
+  }
+  for k in 0..m.tables.count {
+    let one = m.tables.used()[k] else { break }
+    r.symbols[one.name] = wrap(k * 4 + 6) else { break }
+  }
+  for k in 0..m.cells.count {
+    let name = m.cells.used()[k] else { break }
+    r.symbols[name] = wrap(k * 4 + 7) else { break }
+  }
+  put(&room, &to, stack([m.functions.count, m.tables.count, m.cells.count, m.externals.count, m.pushes.count]))
+  put(&room, &to, stack([wrap(u32(length(roots)))]))
+  for root in roots {
+    put(&room, &to, stack([named(&r, &room, root)]))
+    put_text(&room, &to, Pir.text(of = &m, symbol = root))
+  }
+  // The steps that hash name these two by their texts and no symbol.
+  for name in stack([Merged.hash_start, Merged.hash_fold, "start", "fold_word"]) {
+    let there = m.find(name) else 0
+    let place = r.symbols[there] else 0
+    put(&room, &to, stack([place]))
+  }
+  for one in m.tables.used() {
+    let bytes = Spans.Span(at = one.at, count = sat(one.count * one.type.kind.bytes()))
+    put(&room, &to, stack([word_of(one.type), one.count]))
+    put_text(&room, &to, bytes.each(m.data.used()))
+  }
+  for one in m.externals.used() {
+    put(&room, &to, stack([
+      named(&r, &room, one.name), u8(one.convention), u8(one.effect), bit(one.variadic), bit(one.versioned)
+    ]))
+    for name in stack([one.library, one.symbol, one.version]) {
+      put_text(&room, &to, Pir.text(of = &m, symbol = name))
+    }
+    put_types(&room, &to, &m, one.takes)
+    put_types(&room, &to, &m, one.gives)
+  }
+  for one in m.pushes.used() {
+    let members = one.members.each(m.members.used())
+    put(&room, &to, stack([named(&r, &room, one.name), one.size, wrap(u32(length(members)))]))
+    for each in members { put(&room, &to, stack([named(&r, &room, each.name), each.offset, word_of(each.type)])) }
+  }
+  let body = stack(Pir.Body)
+  for f in m.functions.used() {
+    if not Pir.show(of = &m, function = f, to = &body) {
+      room.mark_short()
+      return
+    }
+    let stem = stems.find(stem_of(Pir.text(of = &m, symbol = f.name))) else 0
+    let first = firsts.get(stem) else 0
+    put(&room, &to, stack([first]))
+    put_function(&r, &room, &to, &m, f, &body)
+  }
+  for symbol in r.met.used() { put_text(&room, &to, Pir.text(of = &m, symbol = symbol)) }
+}
+
+positional fn stem_of(name: [u8]) -> [u8] {
+  let end = first_position(for c in name where c == '\'') else { return name }
+  return name[0..end]
+}
+
+const nowhere: u32 = Pir.nowhere
+
+positional fn put_function(
+  r: &Reader,
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  m: &Pir.Module,
+  f: Pir.Function,
+  body: &Pir.Body,
+) {
+  put(&room, &to, stack([
+    u8(f.effect), u8(f.stage), u8(f.inbound), bit(f.counted), named(&r, &room, f.push), f.local.x, f.local.y,
+    f.local.z, f.depth, wrap(f.calls), wrap(f.calls >> 32), f.params.count, f.gives.count, f.takes.count, f.steps.count,
+    f.values.count, f.regions.count, f.operands.count, f.numbers.count, f.distances.count, f.fillers.count
+  ]))
+  for one in body.params {
+    let behind = shape(&r, &room, &to, &m, one.behind) else 0
+    put(&room, &to, stack([
+      named(&r, &room, one.binding.name), one.binding.number, bit(one.binding.numbered), one.holds, one.times, behind
+    ]))
+  }
+  for one in f.gives.each(m.outcomes.used()) {
+    let name = named(&r, &room, one.binding.name)
+    put(&room, &to, stack([word_of(one.type), name, one.binding.number, bit(one.binding.numbered)]))
+  }
+  for one in f.takes.each(m.openings.used()) {
+    put(&room, &to, stack([named(&r, &room, one.name), bit(one.is_type)]))
+    put_types(&room, &to, &m, one.takes)
+    put_types(&room, &to, &m, one.gives)
+  }
+  for one in body.values { put(&room, &to, stack([word_of(one.type), one.step, one.region])) }
+  for one in body.regions {
+    put(&room, &to, stack([one.params.at, one.params.count, one.first, one.end, one.owner, one.parent]))
+  }
+  put(&room, &to, body.operands)
+  room.push_all(&to, view_from_pointer([u8], address(body.numbers), 16 * length(body.numbers)))
+  for one in body.distances {
+    let of = shape(&r, &room, &to, &m, one.shape) else 0
+    put(&room, &to, stack([of, one.nth, bit(one.part)]))
+  }
+  for one in body.fillers {
+    let of = shape(&r, &room, &to, &m, one.shape) else 0
+    put(&room, &to, stack([named(&r, &room, one.symbol), of]))
+  }
+  for one in body.steps {
+    let of = shape(&r, &room, &to, &m, one.shape) else 0
+    let number: u64 = wrap(one.number)
+    let mean: u64 = wrap(raw(one.mean))
+    put(&room, &to, stack([
+      u32(u8(one.op)) | (u32(u8(one.mode)) << 8) | (u32(u8(one.answers)) << 16) | (u32(u8(one.convention)) << 24),
+      u8(one.traits), one.results.at, one.results.count, one.operands.at, one.operands.count, one.extra.at,
+      one.extra.count, one.region, one.other, named(&r, &room, one.symbol), named(&r, &room, one.member), of, one.holds,
+      one.buffer, one.carried, one.shared, wrap(number), wrap(number >> 32), wrap(mean), wrap(mean >> 32)
+    ]))
+  }
+}
