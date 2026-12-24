@@ -103,7 +103,8 @@ builds, restarts and momentarily empty files.
 
 `run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes
 from it each module that would come out the same: its text is, and so is every interface that the
-checker looked into and all code that its constants ran. A module that is checked again and shows
+checker looked into and all code that its constants ran. The value of a constant that an interface shows
+counts only where the text [names it](../compiler/shown_constants.puck). A module that is checked again and shows
 what it showed before stops the change there.
 
 Another process takes the modules from [files](shelves.puck) in `<out>/c`: `compose`, `build`, `run`,
@@ -130,7 +131,7 @@ keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says 
 and how long the parts of making images took, and with `run` how long each part of an edit took. With
 `link`, `compose` and `build` it says how long each phase took.
 `PUCK_KEPT=prove` checks every module and makes every program, image, function and shader again that was kept, and
-stops at the first that differs. `puckc edits` makes edits of [19 kinds](varied.puck) in a program, saves
+stops at the first that differs. `puckc edits` makes edits of [20 kinds](varied.puck) in a program, saves
 each, and compares it with a full build. Taking an edit back is the first save of a new process. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.

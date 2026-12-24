@@ -38,6 +38,7 @@ export enum Kind: u32 {
   fact = 16                /// What a function says of its arguments behind `where`,
   range = 17               /// and the range of one.
   identity = 18            /// Whether the code of others uses an `identity` of the functions that they call.
+  shown_value = 19         /// The value of a constant that another module names, or of one that none does.
 }
 
 /// The names of the [Kind]s.
@@ -61,6 +62,7 @@ export const names: [[u8]] = [
   "fact",
   "range",
   "identity",
+  "shown-value",
 ]
 
 /// A source of the program. Edits are made in those that are [named], and no file of the standard library moves.
@@ -267,6 +269,7 @@ positional fn made(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) ->
     added, removed { return added(&w, kind == .removed, files, &p, &to) }
     fact, range { return said(&w, kind == .fact, files, &p, &to) }
     identity { return identical(&w, files, &p, &to) }
+    shown_value { return shown_value(&w, files, &p, &to) }
   }
 }
 
@@ -407,6 +410,30 @@ positional fn changed(w: &Maker, files: [File], at: u32, was: [u8], now: [u8]) -
   let text = (files[at] else File()).text
   let place = Texts.find(text = text, part = was) else { return [] }
   return with(&w, files, at, spliced(&w, text, place, sat(place + length(was)), now))
+}
+
+// A constant of which another module sees the value, or one beside it.
+positional fn shown_value(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
+  let name = fresh(&w, "shown")
+  let beside = fresh(&w, "beside")
+  let front = w.room.joined(["export const ", name, ": u32 = "])
+  let here = w.room.joined([front, "9\n\nexport const ", beside, ": u32 = 9"])
+  let there = w.room.joined([
+    "export positional fn ",
+    fresh(&w, "reads"),
+    "(x: u32) -> u32 { return x ^ ",
+    p.name,
+    ".",
+    name,
+    " }"
+  ])
+  to.before = put_both(&w, files, &p, here, there)
+  if length(to.before) == 0 { return false }
+  let is_named = draw(&w, 2) == 0
+  let was = if is_named then front else w.room.joined(["export const ", beside, ": u32 = "])
+  to.after = changed(&w, to.before, p.at, w.room.joined([was, "9"]), w.room.joined([was, "8"]))
+  to.said = w.room.joined([p.name, ".", if is_named then name else beside, " = 8"])
+  return length(to.after) != 0
 }
 
 // A constant that a function gives, in its own module or in another one.
