@@ -53,6 +53,10 @@ const deep: u32 = 16
 const always: u64 = 1 << 31
 const least: u64 = always / 64
 
+// The calls that fill the processor before those that [chained] times, and those.
+const before_chain: u32 = 8
+const in_chain: u32 = 24
+
 // Picoseconds until a helper that sleeps begins its part of a loop on several cores.
 const waking: u64 = 10000000
 
@@ -196,6 +200,7 @@ export struct Cost {
   met: u32                             // The set of the jumps that a run meets, from 1, or 0 if nobody asks.
   logs: bool                           // Whether [spent] is.
   longest: bool
+  chain: u32                           // The words that each call of a chain takes, and one, or 0 for one call.
   flip: u32
   cycle: u32                           // The cycle of calls of which a function runs, or 0.
   keeping: u32                         // How many loops are open that may be run again.
@@ -1577,7 +1582,7 @@ positional fn ends_at(test: Test, apart: i64, step: i64, turn: i64) -> bool {
 
 // ---- Times
 
-// The cycles of one run from [slot] on.
+// The cycles of one run from [slot] on, or of the calls of a chain ([Cost.chain]).
 positional fn took(c: &Cost, place: u32, slot: u32, fooled: bool) -> u64 {
   c.unused.count = 0
   c.given = 0
@@ -1593,9 +1598,22 @@ positional fn took(c: &Cost, place: u32, slot: u32, fooled: bool) -> u64 {
   let s = &c.state(way)[0] else { return 0 }
   Pipelines.begin(&s, slot, fooled)
   way = c.whole(place, way)
+  var begun: u64 = 0
+  var weighed: u64 = 0
+  if c.chain != 0 {
+    for k in 1..before_chain + in_chain {
+      if k == before_chain {
+        begun = c.cycles_of(way)
+        weighed = c.weighed_of(way)
+      }
+      if let next = &c.state(way)[0] { Pipelines.follow(&c.machine, &next, sat(c.chain - 1)) }
+      way = c.whole(place, way)
+    }
+  }
   if c.logs { c.written = c.spent_of(way) }
-  c.weighed = c.weighed_of(way)
-  return c.cycles_of(way)
+  c.weighed = sat(c.weighed_of(way) - weighed)
+  let all = c.cycles_of(way)
+  return if all == greatest(u64) then all else sat(all - begun)
 }
 
 // A way of the code costs what it takes with every guess right, and of what more it takes behind each jump with every
@@ -1679,6 +1697,16 @@ positional fn mean(c: &Cost, place: u32) -> u64 {
 export positional fn time(c: &Cost, place: u32, longest: bool) -> u64 {
   c.longest = longest
   return c.mean(place)
+}
+
+/// The usual picoseconds from the answer of one call to that of the next, where each call waits for the answer of the
+/// one before. That is what a clock finds that times a function in a loop. The function takes [count] words.
+export positional fn chained(c: &Cost, place: u32, count: u32 in 0..64) -> u64 {
+  c.longest = false
+  c.chain = count + 1
+  let all = c.mean(place)
+  c.chain = 0
+  return if all == greatest(u64) then all else all / in_chain
 }
 
 /// The usual picoseconds with every guess right, from one place in the first cycle: a tenth more or less, but at once.

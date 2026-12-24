@@ -33,6 +33,8 @@ export struct Block {
   name: [u8] = ""
   usual: CallTimes.Time = CallTimes.Time()
   longest: CallTimes.Time = CallTimes.Time()
+  /// The usual time where each call waits for the answer of the one before, if somebody asks for that.
+  chained: u64 = 0
   shares: [u8] = ""
   refused: [u8] = ""
   start: u32 = 0
@@ -287,6 +289,7 @@ positional fn price(
   by: &Pages.System,
   upper: bool,
   separate: bool,
+  only: [u8],
   block: &Block,
 ) -> bool {
   let own = c.functions.get(test.function) else { return false }
@@ -336,6 +339,9 @@ positional fn price(
     let usual = b.counted(symbol, false, 0)
     block.usual = CallTimes.whole(usual)
     block.longest = CallTimes.whole(max(usual, b.counted(symbol, true, 0)))
+    if only != "" {
+      block.chained = b.chained(&m, m.functions.get(row_of(&m, text.used()) else nowhere) else Pir.Function())
+    }
   }
   b.close()
   return is_done
@@ -374,6 +380,6 @@ export positional fn run(
     block.start = c.start(test.node)
     let row = c.tree.node(test.node)
     block.end = c.tree.tokens.token(wrap(row.end - 1)).end
-    if price(&s, at, &c, test, &by, upper, separate, &block) { s.room.push(&to, block) }
+    if price(&s, at, &c, test, &by, upper, separate, only, &block) { s.room.push(&to, block) }
   }
 }

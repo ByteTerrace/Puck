@@ -68,6 +68,7 @@ export struct State {
   share: u32 = 0    // and how often that one is, in 65536ths.
   fooled: bool = false  /// Whether every guess is wrong.
   spent: u32 = 0  /// For who keeps the state.
+  handed: i64 = 0  // When the caller had stored what it hands over on the stack.
   compared: Compared = Compared()
   registers: [Past; 16]
   ready: [i64; 34] = 0
@@ -522,7 +523,7 @@ positional fn load_at(m: &Machine, s: &State, p: &Place, from: i64, slower: bool
   }
   // What a caller hands over on the stack it stored just before the call.
   let is_handed = p.where_.of == stack_name and p.where_.index < 0 and p.where_.at >= 8
-  return if is_handed then max(at, i64(if vector then f.vector else f.plain)) else at
+  return if is_handed then max(at, wrap(s.handed + (if vector then f.vector else f.plain))) else at
 }
 
 // How long Zen 2 holds its unit for a vector that is stored at [place]: a Steam Deck took 2 cycles for 32 bytes off a
@@ -707,6 +708,20 @@ export positional fn wait(m: &Machine, s: &State, more: u64, by: u64) {
   count(&s, more, by)
   next(&s, s.retired, 0)
   for k in 0..34 { s.ready[k] = s.retired }
+}
+
+/// Begins a call with [count] words of which those in registers wait for the answer in rax of the call that has just
+/// returned. Those on the stack do not: with them the numbers of spec/best.txt come out that two machines measured.
+export positional fn follow(m: &Machine, s: &State, count: u32) {
+  let top = s.ready[rsp]
+  let answer = s.ready[0]
+  for k in 0..34 { s.ready[k] = answer }
+  s.ready[rsp] = top
+  s.handed = s.now
+  for k in 0..min(count, 6) { s.ready[min(argument_registers[k], 15)] = free(&s, m.core.loads, answer, 1) }
+  // What the calls before stored has names that this one gives to other places.
+  begin_known(&s)
+  s.stored = 0
 }
 
 /// Puts two ways together of which [a] is the later one: it waits for what is ready later in either, and knows what

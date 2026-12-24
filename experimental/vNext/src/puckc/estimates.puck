@@ -383,7 +383,12 @@ positional fn say_listing(
       p.write(one.refused)
     } else {
       CallTimes.write(&p, one.usual, " ns")
-      p.write(", as a caller has it, for ")
+      p.write(", as a caller has it, or ")
+      CallTimes.write_number(&p, one.chained)
+      p.write(" ns (")
+      let core = &b.core
+      write_ratio(&p, u128(one.chained) * core.cycles, max(core.picoseconds, 1), 2)
+      p.write(" cycles) where each call waits for the answer of the one before, for ")
       p.write(if one.shares == "" then "code without jumps" else one.shares)
     }
     p.write("\n")

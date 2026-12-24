@@ -416,6 +416,20 @@ export positional fn counted(b: &Bench, symbol: u32, longest: bool, cores: u32) 
   return if b.cost.is_endless then greatest(u64) else time
 }
 
+/// The same where each call waits for the answer of the one before ([Costs.chained]). [f] is that function.
+export positional fn chained(b: &Bench, m: &Pir.Module, f: Pir.Function) -> u64 {
+  let place = b.cost.place_of(f.name) else { return greatest(u64) }
+  var words: u32 = 0
+  let values = f.values.each(m.values.used())
+  for k in 0..f.params.count {
+    let type = (values[k] else Pir.Value()).type
+    words = sat(words + (if type.kind.bytes() > 8 then 2 else 1) * u32(type.lanes))
+  }
+  b.cost.renew(elements = 0, turns = 0)
+  let time = b.cost.chained(place, min(words, 63))
+  return if b.cost.is_endless then greatest(u64) else time
+}
+
 // ---- What is priced of a module
 
 /// A function that has a price: the line that the list has for it, and its name and its symbol in the code. [name] is
