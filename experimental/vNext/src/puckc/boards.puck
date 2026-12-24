@@ -13,7 +13,7 @@ const compared: u64 = 100
 const usual_width: u64 = 18
 
 /// The lines above those of the functions.
-export const head: [u8] = "# nanoseconds on the Steam Deck: usually, then at the longest\n# where nobody knows how often a loop turns: `each` element or `turn` of it, `at 100 each` for such loops in each other, or `no limit known`\n"
+export const head: [u8] = "# nanoseconds on the Steam Deck: usually, then at the longest\n# where nobody knows how often a loop turns: `each` element or `turn` of it, `at 100 each` for such loops in each other, or `no limit known`\n# each is a call by itself: calls behind each other overlap and take up to a few ns less. `usual` is for cases that the processor has not met before: a loop over the same cases guesses their jumps right\n"
 
 /// A line. [said] is what stands behind the times, such as the shares of a `workload`.
 export struct Line {

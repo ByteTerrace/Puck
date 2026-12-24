@@ -812,7 +812,12 @@ positional fn share(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   let step = c.step(at)
   let condition = scalar(&c, &l, &b, c.read_at(at, 0))
   let here = b.to
-  let made = fork(&c, &b, condition, Pir.Step(answers = step.answers, mark = step.mark, mean = step.mean))
+  let made = fork(
+    &c,
+    &b,
+    condition,
+    Pir.Step(answers = step.answers, wrong = step.wrong, mark = step.mark, mean = step.mean),
+  )
   let waits = b.waiting.count
   for first in stack([true, false]) {
     let noted = b.noted.count
@@ -1542,7 +1547,10 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     goes = c.result(asks)
   }
   let answers: Pir.Answers = if known then .mostly else .learnt
-  let main = fork(&c, &b, goes, Pir.Step(answers = answers, mark = step.mark, mean = often))
+  // Where the turns are not foreseen, that is missed once: at the end of the blocks, or here, where a few turns are done
+  // without a loop.
+  let few_wrong: u16 = if few_too and step.mean != 0 and usual < enough then step.wrong else 0
+  let main = fork(&c, &b, goes, Pir.Step(answers = answers, wrong = few_wrong, mark = step.mark, mean = often))
   let laned = c.step(main).region
   b.to = laned
   let last = turned(&c, &b, .wrap, final, Pir.single(kind = .u32))
@@ -1570,6 +1578,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     let row = Pir.Step(
       op = .loop,
       traits = if counted then .none else .ends,
+      wrong = if counted then 0 else step.wrong,
       mark = step.mark,
       number = if counted then blocks else most / width,
       mean = mean,
@@ -1747,6 +1756,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   if step.mean != 0 {
     let rest = usual - fixed64(i64(floor(usual / width)) * width)
     if let row = &c.steps.used()[at] {
+      if few_wrong != 0 { row.wrong = 1 }
       row.mean = 1
           + (if usual < enough then (if few_too then min(usual, 1) else usual)
               else if l.leaves then 1

@@ -533,6 +533,8 @@ positional fn fixed(w: &Writer.Work) {
     }
     w.n = bits
     w.m = 64 - i64(bits)
+    // A quotient near 1 has as many bits as there are behind the point.
+    w.k = if o.bits != 0 then i64(o.bits) else bits
     w.run(if narrow then .divide_half else if is_short then .divide_short else .divide_word)
     w.run(.divide_round)
     if narrow { w.run(.divide_held) }
@@ -986,7 +988,7 @@ positional fn deposit(w: &Writer.Work) {
   let word = w.o.kind == .u64
   w.size = if word then 8 else 4
   let mask = if word then number(&w, 1) else number(&w, 1) & 0xFFFFFFFF
-  w.n = if is_number(&w, 1) then popcount(mask) else if word then 32 else 16
+  w.n = if is_number(&w, 1) then popcount(mask) else if w.o.bits != 0 then w.o.bits else if word then 32 else 16
   w.run(if w.o.code == .extract then .extract else .deposit)
 }
 

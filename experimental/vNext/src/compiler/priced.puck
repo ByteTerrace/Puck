@@ -38,6 +38,7 @@ import Supplied
 import Supplies
 import Texts
 import Views
+import Worked
 
 const nowhere: u32 = Pir.nowhere
 
@@ -111,6 +112,12 @@ export fn trouble(b: &Bench) -> [u8] { return b.why[0..b.why_bytes] else "" }
 export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [u32], separate: bool) -> bool {
   let nothing = stack(Stores.Store)
   return b.weave(&m, roots, separate, &nothing) and b.link(&by, &m, roots, &nothing)
+}
+
+/// Works out the calls of [m] whose arguments are known, as [Images.make] does before all else for the code of a world.
+export positional fn work_out(b: &Bench, m: &Pir.Module) {
+  Supplied.run(&b.code, &b.made, &m)
+  let _ = Worked.run(&b.code, &b.made, &m, Worked.patience)
 }
 
 /// Puts small functions of [m] into those that call them. [m] can be a copy of a module that is priced again: the rows

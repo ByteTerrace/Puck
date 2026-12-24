@@ -370,8 +370,9 @@ export fn query(
 ) -> u64 in 0..=length(found)? {
   if radius > width { return none }
   let near = stack([Cell; near_cells])
-  // One division for the inverse of the width, and none for each lane.
-  let center = cell_by(at = origin, by = inverse(width))
+  // Three quotients of a few bits cost Zen 2 and Zen 4 less than the one of 64 bits that [inverse] takes, which pays from
+  // more points on.
+  let center = cell(at = origin, width = width)
   let about = gather(cells = cells, center = center, near = near) else { return none }
   let seen = about.seen
   if seen == 0 { return 0 }

@@ -355,7 +355,7 @@ positional fn compare(c: &Edited.Code, s: &Closer, at: u32) {
       }
       wrap(nth += 1)
       var is = if count == 1 then result else c.fresh(Pir.single(kind = .bool), result, ".is", nth)
-      let _ = c.add(Pir.Step(op = row.op, mark = row.mark, mean = row.mean), [x, y], [is], at)
+      let _ = c.add(Pir.Step(op = row.op, wrong = row.wrong, mark = row.mark, mean = row.mean), [x, y], [is], at)
       if all != nowhere {
         let both = if nth == count then result else c.fresh(Pir.single(kind = .bool), result, ".all", nth)
         let joins = Pir.Step(op = if row.op == .equal then .bits_and else .bits_or, mark = row.mark)

@@ -54,7 +54,7 @@ export struct Constant { symbol: u32 bytes: [u8] }
 
 /// A place in the code, and what is there to say of it: for `begin` the number is where in the source the statement
 /// begins, for a jump in how many of [Operations.always] runs it is taken, and for `usual` the mean turns of the loop
-/// with 16 fractional bits.
+/// with 16 fractional bits. Above the low 32 bits of these two stands how often it is guessed wrong ([Pir.Step.wrong]).
 export struct Told { at: u32 mark: Notes.Mark number: u64 }
 
 /// The code of one function.
@@ -300,10 +300,11 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
       l.room.push(&told, Told(at = one.at, mark = one.mark, number = one.number))
     }
     if one.mark == .taken or one.mark == .untaken or one.mark == .usual {
-      let share = (made.function.operations[one.number] else Revisions.no_operation).share
-      if share == Operations.unknown { continue }
-      let goes = if one.mark == .taken then sat(Operations.always - share) else share
-      l.room.push(&told, Told(at = one.at, mark = if one.mark == .usual then .usual else .taken, number = goes))
+      let of = made.function.operations[one.number] else Revisions.no_operation
+      if of.share == Operations.unknown { continue }
+      let goes = if one.mark == .taken then sat(Operations.always - of.share) else of.share
+      let number = (u64(clamp(of.bits, 0, 65535)) << 32) | goes
+      l.room.push(&told, Told(at = one.at, mark = if one.mark == .usual then .usual else .taken, number = number))
     }
   }
   return Piece(

@@ -81,6 +81,7 @@ export struct Block {
   way: u32 = 0             // The state that waits to go on here, from 1.
   seen: u32 = 0
   share: u32 = Operations.unknown  // How often the jump is taken.
+  wrong: u32 = 0           // How often it is guessed wrong ([Pir.Step.wrong]).
   number: u32 = 0          // That jump among those with a share, from 1.
   opcode: u8 = 0
   asks: bool = false       // Whether it ends with a conditional jump,
@@ -94,7 +95,10 @@ export struct Block {
 export struct Loop {
   head: u32 = 0
   turns: u64 = 0
-  usual: u32 = Operations.unknown  // The mean turns, with 16 fractional bits.
+  usual: u32 = Operations.unknown  // The mean turns, with 16 fractional bits,
+  wrong: u32 = 0           // and how often its end is guessed wrong.
+  mostly: u32 = nowhere    // Where it usually leads if it can end in several places, a block or [nowhere] for a return,
+  number: u32 = 0          // and the number of that choice among the jumps with a share, from 1, or 0.
   steps: u32 = 0
   order: Spans.Span = Spans.Span()     // Its blocks as they run, in [Cost.order].
   base: u32 = 0
@@ -118,12 +122,12 @@ export struct Test {
   faults: bool
 }
 
-/// The cycles until the end of a turn.
-export struct End { cycles: u64 spent: u32 }
+/// The cycles until the end of a turn, and what they come to by wrong guesses ([Pipelines.weighed]).
+export struct End { cycles: u64 = 0 weighed: u64 = 0 spent: u32 = 0 }
 
-/// Cycles of a statement, or, if [again] is not 0, so many times more (with 16 fractional bits) what stands before this
-/// one, up to [since].
-export struct Spent { cycles: u64 again: u64 before: u32 line: u32 since: u32 }
+/// Cycles of a statement, and what they come to by wrong guesses, or, if [again] is not 0, so many times more (with 16
+/// fractional bits) what stands before this one, up to [since].
+export struct Spent { cycles: u64 weighed: u64 = 0 again: u64 before: u32 line: u32 since: u32 }
 
 /// A jump that goes its rarer way, and those before it that lead there.
 export struct Flip { number: u32 before: u32 }
@@ -134,6 +138,7 @@ export struct Other { share: u32 met: u32 }
 /// A call whose time is known.
 export struct Call {
   time: u64
+  weighed: u64
   function: u32
   flip: u32
   met: u32                 // In [Cost.sets], from 1, or 0 where nobody asked.
@@ -196,7 +201,8 @@ export struct Cost {
   keeping: u32                         // How many loops are open that may be run again.
   open_calls: u32
   turn: u32                            // Counts the questions of [is_always].
-  written: u32                         // The last of [spent] of a run.
+  written: u32                         // The last of [spent] of a run,
+  weighed: u64                         // and what it says by wrong guesses.
   here_unknown: bool
   /// The turns of a loop of which nobody knows how often it runs, or 0 for its limit.
   elements: u64
@@ -399,6 +405,11 @@ positional fn cycles_of(c: &Cost, way: u32) -> u64 {
   return Pipelines.cycles(&s)
 }
 
+positional fn weighed_of(c: &Cost, way: u32) -> u64 {
+  let s = &c.state(way)[0] else { return 0 }
+  return Pipelines.weighed(&s)
+}
+
 positional fn spent_of(c: &Cost, way: u32) -> u32 {
   let s = &c.state(way)[0] else { return 0 }
   return s.spent
@@ -530,6 +541,8 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let share: &[u32] = c.work.zeros(u64(size) + 1)
   let turns: &[u64] = c.work.zeros(u64(size) + 1)
   let usual: &[u32] = c.work.zeros(u64(size) + 1)
+  let wrong: &[u32] = c.work.zeros(u64(size) + 1)
+  let wrong_ends: &[u32] = c.work.zeros(u64(size) + 1)
   let guessed: &[bool] = c.work.zeros(u64(size) + 1)
   let seldom: &[bool] = c.work.zeros(u64(size) + 1)
   let widths: &[u32] = c.work.zeros(u64(size) + 1)
@@ -537,7 +550,9 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   if c.work.short { return Graph() }
   for one in told {
     if one.at > size { continue }
-    let number = u32(min(one.number, greatest(u32)))
+    let number: u32 = wrap(u32(one.number))
+    if one.mark == .usual { wrong_ends[one.at] = wrap(u32(one.number >> 32)) else { continue } }
+    if one.mark == .taken { wrong[one.at] = wrap(u32(one.number >> 32)) else { continue } }
     if one.mark == .begin { lines[one.at] = number else { continue } }
     if one.mark == .loop { turns[one.at] = one.number else { continue } }
     if one.mark == .usual { usual[one.at] = sat(number + 1) else { continue } }
@@ -605,6 +620,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       made.share = min(part - 1, u32(always))
       c.room.push(&c.shares, min(made.share, u32(always) - made.share))
       made.number = c.shares.count
+      made.wrong = wrong[here] else 0
     }
     block_at[head_at] = sat(c.room.put(&c.blocks, made) + 1) else { break }
     from = k + 1
@@ -663,6 +679,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       made.turns = if limit == 0 then greatest(u64) else limit
       let mean = usual[here] else 0
       if mean != 0 { made.usual = mean - 1 }
+      made.wrong = wrong_ends[here] else 0
       made.inside = c.bits.count
       for _ in 0..words { c.room.push(&c.bits, 0) }
       made.latches = c.bits.count
@@ -700,11 +717,86 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       to.steps = steps
       to.order = Spans.since(at = from_at, end = c.order.count)
     }
+    c.choose_end(k)
   }
   if c.room.short or c.work.short { c.is_wrong = true }
   c.work_arena.reset(mark)
   let loops = Spans.since(at = loops_at, end = c.loops.count)
   return Graph(first = first, order = all, loops = loops, cycle = own.cycle)
+}
+
+// The places where one loop can end that are told apart.
+const most_ends: u32 = 8
+
+// Says where the loop [which] usually ends, if that is in several places. A jump that leaves it does so in a share of the
+// turns, so in as many times that share of its runs as it takes turns. The jumps without a share, such as that at the end
+// of a turn, have what is left.
+positional fn choose_end(c: &Cost, which: u32) {
+  let loop = c.loops.get(which) else { return }
+  if loop.usual == Operations.unknown { return }
+  let places = stack([u32; most_ends])
+  let shares = stack([u64; most_ends])
+  let open = stack([bool; most_ends])
+  var count: u32 in 0..=most_ends = 0
+  var said: u64 = 0
+  for nth in 0..loop.order.count {
+    let own = c.order.get(wrap(loop.order.at + nth)) else { break }
+    let b = c.block(own)
+    if not b.asks { continue }
+    let jumps_in = c.is_inside(loop, b.jumps)
+    if jumps_in == c.is_inside(loop, b.falls) { continue }
+    let to = if jumps_in then b.falls else b.jumps
+    if to != nowhere and (c.block(to).faults or c.block(to).seldom) { continue }
+    var at: u32 = 0
+    while at < count and places[at] != to bound most_ends { at += 1 }
+    if at >= most_ends { return }
+    if at == count {
+      places[at] = to
+      count = at + 1
+    }
+    if b.number == 0 {
+      open[at] = true
+      continue
+    }
+    let leaves = if jumps_in then always - min(b.share, always) else min(u64(b.share), always)
+    let part = min(part_of(leaves, max(loop.usual, 65536), 16), always)
+    shares[at] = sat(shares[at] + part)
+    said = sat(said + part)
+  }
+  if count < 2 or said == 0 { return }
+  let left: u64 = sat(always - said)
+  for k in 0..count {
+    if open[k] {
+      shares[k] = sat(shares[k] + left)
+      break
+    }
+  }
+  var most: u32 = 0
+  var all: u64 = 0
+  for k in 0..count {
+    all = sat(all + shares[k])
+    if shares[k] > (shares[most] else 0) { most = k }
+  }
+  let rarer = always - min(part_of(shares[most] else 0, always, 0) / max(all, 1), always)
+  c.room.push(&c.shares, u32(rarer))
+  if let to = &c.loops.used()[which] {
+    to.mostly = places[most] else nowhere
+    to.number = c.shares.count
+  }
+}
+
+// Whether some of the ways from [first] on lead to [to], and others somewhere else.
+positional fn parts_at(c: &Cost, first: u32, to: u32) -> bool {
+  var there = false
+  var elsewhere = false
+  var at = first
+  while at != 0 bound nowhere {
+    let one = c.exits.get(at) else { break }
+    at = one.next
+    if one.way == 0 or (one.to != nowhere and c.block(one.to).faults) { continue }
+    if one.to == to { there = true } else { elsewhere = true }
+  }
+  return there and elsewhere
 }
 
 // ---- Running
@@ -737,11 +829,20 @@ positional fn walk(
     if c.is_enough { continue }
     if b.loop != 0 and b.loop != within {
       var exit = c.loop_from(g, b.loop, b.way)
+      let ended = c.loops.get(b.loop - 1) else Loop()
+      // Of several places where it can end the usual one is gone on from, or the others where they are asked for.
+      let parts = ended.number != 0 and not c.longest and c.parts_at(exit, ended.mostly)
+      if parts { c.add(c.met, ended.number) }
+      let is_usual = not c.is_flipped(ended.number)
       while exit != 0 bound nowhere {
         let one = c.exits.get(exit) else { break }
         c.room.push(&c.no_exits, exit)
         exit = one.next
-        if one.way != 0 { c.go(&made, within, loop, one.to, one.way) }
+        if parts and (one.to == ended.mostly) != is_usual {
+          c.drop(one.way)
+        } else if one.way != 0 {
+          c.go(&made, within, loop, one.to, one.way)
+        }
       }
       continue
     }
@@ -789,7 +890,8 @@ positional fn walk(
       known = true
       goes = (b.share >= u32(always / 2)) != c.is_flipped(b.number)
       c.add(c.met, b.number)
-      Pipelines.expect(&c.machine, &s, min(b.share, u32(always) - min(b.share, u32(always))))
+      let rarer = min(b.share, u32(always) - min(b.share, u32(always)))
+      Pipelines.expect(&c.machine, &s, if b.wrong != 0 then missed_of(b.wrong) else rarer)
     }
     if not known and not c.longest {
       let there = c.block(b.jumps).seldom
@@ -853,13 +955,15 @@ positional fn through(c: &Cost, b: Block, way: u32) -> u32 depth deepest bound m
     let line = row.line
     let s = &c.state(here)[0] else { break }
     let before = if c.logs then Pipelines.cycles(&s) else 0
+    let weighed = if c.logs then Pipelines.weighed(&s) else 0
     Pipelines.run(&c.machine, &s, &row.step, if c.longest then row.longest else row.usual)
     if row.step.is_call() { here = c.call(row.step, here) }
     if c.logs {
       let more: u64 = sat(c.cycles_of(here) - before)
       if more != 0 {
         let last = c.spent_of(here)
-        let one = Spent(cycles = more, again = 0, before = last, line = line, since = 0)
+        let by: u64 = sat(c.weighed_of(here) - weighed)
+        let one = Spent(cycles = more, weighed = by, again = 0, before = last, line = line, since = 0)
         c.set_spent(here, c.room.put(&c.spent, one))
       }
     }
@@ -870,16 +974,16 @@ positional fn through(c: &Cost, b: Block, way: u32) -> u32 depth deepest bound m
   return here
 }
 
-positional fn waits(c: &Cost, way: u32, more: u64) {
+positional fn waits(c: &Cost, way: u32, more: u64, weighed: u64) {
   let s = &c.state(way)[0] else { return }
-  Pipelines.wait(&c.machine, &s, more)
+  Pipelines.wait(&c.machine, &s, more, weighed)
 }
 
 positional fn call(c: &Cost, step: Instructions.Step, way: u32) -> u32 depth deepest bound most_calls {
   if step.opcode == 0xE8 {
     let to = c.begins[Instructions.target(of = step)] else 0
     if to != 0 { return c.into(to - 1, way) }
-    c.waits(way, 0)
+    c.waits(way, 0, 0)
     return way
   }
   for one in c.splits.used() {
@@ -889,14 +993,16 @@ positional fn call(c: &Cost, step: Instructions.Step, way: u32) -> u32 depth dee
     let apart = c.copy(way)
     let after = c.into(one.function, apart)
     let alone: u64 = sat(c.cycles_of(after) - c.cycles_of(way))
+    let weighed: u64 = sat(c.weighed_of(after) - c.weighed_of(way))
     c.drop(after)
     let wakes = waking * c.machine.core.cycles / max(c.machine.core.picoseconds, 1)
     let shared: u64 = sat(alone + part_of(wakes, sat(c.cores - 1), 0))
-    c.waits(way, min(alone, shared / max(c.cores, 1)))
+    let took = min(alone, shared / max(c.cores, 1))
+    c.waits(way, took, u64(min(u128(weighed) * took / max(alone, 1), greatest(u64))))
     return way
   }
   // A function of the system is charged for the call alone.
-  c.waits(way, 0)
+  c.waits(way, 0, 0)
   return way
 }
 
@@ -905,18 +1011,19 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   let s = &c.state(way)[0] else { return way }
   let own = c.placed[place] else { return way }
   if c.cycle != 0 and own.cycle == c.cycle {
-    c.waits(way, 0)
+    c.waits(way, 0, 0)
     return way
   }
   if c.open_calls >= most_open {
     c.here_unknown = true
-    c.waits(way, 0)
+    c.waits(way, 0, 0)
     return way
   }
   let said = stack(Pipelines.Arguments)
   Pipelines.arguments(&s, &said)
   var key = Call(
     time = 0,
+    weighed = 0,
     function = place,
     flip = if c.is_shared then 0 else c.flip,
     met = 0,
@@ -924,7 +1031,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     of = 0,
     slot = if c.is_shared then 0 else u8(min(s.slot, 255)),
     longest = c.longest,
-    fooled = s.fooled and not c.is_shared,
+    fooled = s.fooled,
     alone = c.is_shared,
     is_unknown = false,
     a = (said.by[0], said.by[1]),
@@ -942,7 +1049,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
         c.here_unknown = true
       }
       if c.is_shared and one.time <= long { break }
-      c.waits(way, one.time)
+      c.waits(way, one.time, one.weighed)
       c.add_all(c.met, one.met)
       return way
     }
@@ -954,21 +1061,23 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     c.here_unknown = false
     let fresh = c.take()
     if let to = &c.state(fresh)[0] {
-      Pipelines.begin(&to, 0, false)
+      Pipelines.begin(&to, 0, key.fooled)
       Pipelines.know(&to, &said)
     }
     let after = c.whole(place, fresh)
     key.time = c.cycles_of(after)
+    key.weighed = c.weighed_of(after)
     key.is_unknown = c.here_unknown
     c.drop(after)
     c.here_unknown = was_unknown or key.is_unknown
     c.remember(key, bucket)
     if key.time > long {
-      c.waits(way, key.time)
+      c.waits(way, key.time, key.weighed)
       return way
     }
   }
   let before = c.cycles_of(way)
+  let weighed = c.weighed_of(way)
   let spent = c.spent_of(way)
   let logs = c.logs
   let met = c.met
@@ -981,6 +1090,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   let took: u64 = sat(c.cycles_of(after) - before)
   if took > long and not c.is_shared {
     key.time = took
+    key.weighed = sat(c.weighed_of(after) - weighed)
     key.met = c.met
     c.remember(key, bucket)
   }
@@ -1014,6 +1124,7 @@ positional fn forget_calls(c: &Cost, count: u32) {
     let one = c.memo.pop() else { break }
     var key = one
     key.time = 0
+    key.weighed = 0
     key.met = 0
     key.next = 0
     key.is_unknown = false
@@ -1033,6 +1144,7 @@ positional fn whole(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound m
   }
   let outer = c.cycle
   let before = c.cycles_of(way)
+  let weighed = c.weighed_of(way)
   let spent = c.spent_of(way)
   let logs = c.logs
   let met = c.met
@@ -1058,10 +1170,11 @@ positional fn whole(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound m
   c.cycle = outer
   sat(c.open_calls -= 1)
   let took: u64 = sat(c.cycles_of(made) - before)
+  let by: u64 = sat(c.weighed_of(made) - weighed)
   let calls = c.calls[own.cycle] else 1
   let more: u64 = sat(max(calls, 1) - 1)
   if let to = &c.state(made)[0] {
-    to.past = if calls >= nobody then greatest(u64) else sat(to.past + sat(more * took))
+    if calls >= nobody { to.past = greatest(u64) } else { Pipelines.count(&to, sat(more * took), sat(more * by)) }
   }
   // Without a limit a recursion has no time.
   if calls >= nobody { c.here_unknown = true }
@@ -1214,7 +1327,7 @@ positional fn rounds(
     if after_whole {
       exits = c.between(exits, last_exits, last_on, last_spent, back, share)
       if not is_lent { c.drop(back) }
-      if data { c.leave_guessed(exits, if counted and mean < 131072 then mean - 65536 else 0) }
+      c.leave_guessed(exits, leaving(loop, mean, counted, data))
       c.end_rounds(tests, loose, ends)
       return Rounds(exits = exits, holds = not made.dropped)
     }
@@ -1227,7 +1340,7 @@ positional fn rounds(
     } else if turn >= turns {
       c.drop(back)
       c.drop(start)
-      if data { c.leave_guessed(exits, if counted and mean < 131072 then mean - 65536 else 0) }
+      c.leave_guessed(exits, leaving(loop, mean, counted, data))
       c.end_rounds(tests, loose, ends)
       return Rounds(exits = exits, holds = not made.dropped)
     }
@@ -1240,7 +1353,7 @@ positional fn rounds(
     }
     if after_whole or passed { continue }
     // Whether the turns repeat.
-    c.room.push(&c.ends, End(cycles = c.cycles_of(way), spent = c.spent_of(way)))
+    c.room.push(&c.ends, End(cycles = c.cycles_of(way), weighed = c.weighed_of(way), spent = c.spent_of(way)))
     let count: u32 = sat(c.ends.count - ends)
     if u64(count) * loop.steps < 14 * most and count < most { continue }
     var period: u32 = if count >= most then most / 2 else 0
@@ -1255,7 +1368,8 @@ positional fn rounds(
     if more == 0 { continue }
     let there = c.ends.get(wrap(ends + count - 1 - period)) else { break }
     let took: u64 = sat(c.cycles_of(way) - there.cycles)
-    if let s = &c.state(way)[0] { s.past = sat(s.past + sat(more * took)) }
+    let weighed: u64 = sat(c.weighed_of(way) - there.weighed)
+    if let s = &c.state(way)[0] { Pipelines.count(&s, sat(more * took), sat(more * weighed)) }
     if c.logs {
       let again: u64 = sat(more * 65536)
       let one = Spent(cycles = 0, again = again, before = c.spent_of(way), line = 0, since = there.spent)
@@ -1272,10 +1386,10 @@ positional fn rounds(
 positional fn repeats(c: &Cost, ends: u32, count: u32, period: u32) -> bool {
   if count <= 3 * period { return false }
   let last: u32 = wrap(ends + count - 1)
-  let a = (c.ends.get(last) else End(cycles = 0, spent = 0)).cycles
-  let b = (c.ends.get(wrap(last - period)) else End(cycles = 0, spent = 0)).cycles
-  let d = (c.ends.get(wrap(last - 2 * period)) else End(cycles = 0, spent = 0)).cycles
-  let e = (c.ends.get(wrap(last - 3 * period)) else End(cycles = 0, spent = 0)).cycles
+  let a = (c.ends.get(last) else End()).cycles
+  let b = (c.ends.get(wrap(last - period)) else End()).cycles
+  let d = (c.ends.get(wrap(last - 2 * period)) else End()).cycles
+  let e = (c.ends.get(wrap(last - 3 * period)) else End()).cycles
   return wrap(a - b) == wrap(b - d) and wrap(b - d) == wrap(d - e)
 }
 
@@ -1297,8 +1411,9 @@ positional fn between(c: &Cost, later: u32, last: u32, last_on: u32, last_spent:
     var way = c.taken_out(last, key.to)
     if way == 0 { way = c.copy(last_on) }
     let more: u64 = sat(c.cycles_of(other) - c.cycles_of(way))
+    let weighed: u64 = sat(c.weighed_of(other) - c.weighed_of(way))
     let own = &c.state(way)[0] else { break }
-    own.past = sat(own.past + part_of(more, share, 16))
+    Pipelines.count(&own, part_of(more, share, 16), part_of(weighed, share, 16))
     if way != other {
       let there = &c.state(other)[0] else { break }
       Pipelines.meet(&c.machine, &own, &there)
@@ -1315,18 +1430,27 @@ positional fn between(c: &Cost, later: u32, last: u32, last_on: u32, last_spent:
   return made
 }
 
-// Each turn that goes on where most leave, or the one that leaves where most go on, is guessed wrong.
-positional fn leave_guessed(c: &Cost, first: u32, few_turns: u64) {
+// How often so many of [Pir.Step.wrong] are, in parts of 2^31.
+positional fn missed_of(wrong: u32) -> u32 { return min(sat(wrong - 1), 65534) << 15 }
+
+// How often the end of [loop] is guessed wrong, in parts of 2^31. Where nobody saw that, but the mean of its turns, each
+// turn that goes on where most leave is, or the one that leaves where most go on, if data ends it or their number is
+// not always the same.
+positional fn leaving(loop: Loop, mean: u64, counted: bool, data: bool) -> u32 {
+  if counted and loop.wrong != 0 { return missed_of(loop.wrong) }
+  if not data and not (counted and mean & 0xFFFF != 0) { return 0 }
+  return if counted and mean < 131072 then u32(min(sat(mean - 65536), 65535)) << 15 else u32(always)
+}
+
+// The ways out from [first] on are guessed wrong in [share] of 2^31 runs.
+positional fn leave_guessed(c: &Cost, first: u32, share: u32) {
+  if share == 0 { return }
   var at = first
   while at != 0 bound nowhere {
     let one = c.exits.get(at) else { break }
     at = one.next
     let s = &c.state(one.way)[0] else { continue }
-    if few_turns != 0 {
-      Pipelines.expect(&c.machine, &s, u32(min(few_turns, 65535)) << 15)
-    } else {
-      Pipelines.missed(&c.machine, &s)
-    }
+    Pipelines.expect(&c.machine, &s, share)
   }
 }
 
@@ -1470,20 +1594,22 @@ positional fn took(c: &Cost, place: u32, slot: u32, fooled: bool) -> u64 {
   Pipelines.begin(&s, slot, fooled)
   way = c.whole(place, way)
   if c.logs { c.written = c.spent_of(way) }
+  c.weighed = c.weighed_of(way)
   return c.cycles_of(way)
 }
 
-// A way of the code costs what it takes with every guess right, and a share of what more it takes with every guess
-// wrong.
+// A way of the code costs what it takes with every guess right, and of what more it takes behind each jump with every
+// guess wrong as much as that jump is guessed wrong ([Pipelines.weighed]).
 positional fn guessed(c: &Cost, place: u32, slot: u32, flip: u32, met: u32) -> u64 {
   c.flip = flip
   c.met = met
   let right = c.took(place, slot, false)
+  let less = c.weighed
   c.met = 0
-  let wrong = c.took(place, slot, true)
+  let _ = c.took(place, slot, true)
   c.flip = 0
-  if wrong <= right { return right }
-  return sat(right + u64(u128(wrong - right) * min(c.machine.core.wrong, 100) / 100))
+  let more: u64 = sat(c.weighed - less)
+  return sat(right + sat(more + 32768) / 65536)
 }
 
 // What the rarer ways of the jumps in [met] add, in parts of 2^31 cycles, where the way so far is taken in [often] of
@@ -1613,7 +1739,6 @@ export positional fn lines(c: &Cost, place: u32, to: &Lists.List(Line)) {
   c.longest = false
   c.logs = true
   let slots = max(c.machine.core.dispatch, 1)
-  let wrong: u64 = min(c.machine.core.wrong, 100)
   // What stands before a row that counts again counts as often more, up to where that says.
   let since = stack(Lists.List(u32))
   let factors = stack(Lists.List(u64))
@@ -1621,7 +1746,6 @@ export positional fn lines(c: &Cost, place: u32, to: &Lists.List(Line)) {
     for k: u32 in 0..2 {
       c.spent.count = min(c.spent.count, 1)
       let _ = c.took(place, slot, k != 0)
-      let weight = if k != 0 then wrong else 100 - wrong
       var at = c.written
       since.count = 0
       factors.count = 0
@@ -1637,8 +1761,8 @@ export positional fn lines(c: &Cost, place: u32, to: &Lists.List(Line)) {
           c.room.push(&factors, factor)
           factor = part_of(factor, sat(one.again + 65536), 16)
         } else {
-          let cycles = u128(part_of(one.cycles, factor, 8)) * weight / 100
-          c.put_line(&to, one.line, u64(min(cycles, greatest(u64))))
+          let own: u64 = if k != 0 then one.weighed else sat(sat(one.cycles * 65536) - one.weighed)
+          c.put_line(&to, one.line, part_of(own, factor, 24))
         }
         at = one.before
       }

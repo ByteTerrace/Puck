@@ -15,7 +15,7 @@
 /// afterwards, each only if it gives room for it:
 ///
 ///     Run.calls    how often each function was called
-///     Run.seen     what each branch, loop, quotient, truth value and cleared buffer did, a [Seen] for each step
+///     Run.seen     what each branch, loop, quotient, mask, truth value and cleared buffer did, a [Seen] for each step
 ///     Run.claims   the least and the greatest number that each `prove` met
 ///
 /// Where the run needs an answer it stops with the question, and [answer] lets it go on.
@@ -59,8 +59,50 @@ export enum Stop: u8 {
 }
 
 /// What a step did, over all times that it ran: how often a condition held, how many turns a loop took, the bits of the
-/// quotients or the 16 bytes that were cleared, and of how many times. Each counts [Run.weight] times.
-export struct Seen { part: u64 = 0 whole: u64 = 0 }
+/// quotients, the set bits of the masks or the 16 bytes that were cleared, and of how many times. Each counts
+/// [Run.weight] times. [wrong] is how often a processor would not have foreseen a condition, or the turns of a loop.
+export struct Seen {
+  part: u64 = 0
+  whole: u64 = 0
+  wrong: u64 = 0
+  guesses: u64 = 0  // For each way that a condition went the last five times what to expect next, in two bits.
+  before: u32 = 0   // That way, or the turns that a loop is expected to take,
+  trust: u32 = 0    // and how often they were right, up to 3.
+}
+
+// Whether a condition was foreseen, which [held] now. Processors know a jump by the ways that it went before, of which
+// this is the simplest form (Yeh and Patt, Two-Level Adaptive Training Branch Prediction, 1991): of conditions that
+// follow no pattern it misses a few more than those that go the rarer way.
+positional fn foresees(s: &Seen, held: bool) -> bool {
+  let at = 2 * (s.before & 31)
+  // What was never met is expected not to hold, but not firmly.
+  let had = ((s.guesses >> at) & 3) ^ 1
+  let next: u64 = if held then min(had + 1, 3) else sat(had - 1)
+  s.guesses = s.guesses ^ ((had ^ next) << at)
+  s.before = ((s.before & 15) << 1) | (if held then 1 else 0)
+  return (had >= 2) == held
+}
+
+// The same for the [turns] of a loop: those that it took most of the times before are expected.
+positional fn foresees_turns(s: &Seen, turns: u32) -> bool {
+  let is_first = s.whole == 0 and s.trust == 0
+  if s.before == turns or is_first {
+    s.before = turns
+    s.trust = min(s.trust + 1, 3)
+    return true
+  }
+  if s.trust > 1 { s.trust -= 1 } else { s.before = turns }
+  return false
+}
+
+example {
+  let s = stack(Seen)
+  // Every other time is a pattern, and so are always the same turns.
+  let missed = count(for k in 0..100 where not foresees(&s, k % 2 == 0))
+  missed < 5
+  let t = stack(Seen)
+  all(for _ in 0..9 { foresees_turns(&t, 7) }) and not foresees_turns(&t, 8) and foresees_turns(&t, 7)
+}
 
 /// The least and the greatest of the numbers that a `prove` met, and how many they were.
 export struct Claim { least: i128 = 0 greatest: i128 = 0 times: u64 = 0 }
@@ -281,7 +323,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
       row.sources.count = own.lanes
     }
     // What the caller asked for is counted on the long way.
-    let is_told = own.kind == .bool or op == .divide or op == .remainder
+    let is_told = own.kind == .bool or op.within(.divide, .remainder) or op.within(.deposit, .gather)
     if (length(r.seen) != 0 and is_told and u8(op) < u8(Pir.Op.vector)) or (length(r.claims) != 0 and op == .prove) {
       row.op = .nothing
       row.wide = .nothing
@@ -819,6 +861,18 @@ positional fn saw(r: &Run, at: u32, part: u64) {
   seen.whole = wrap(seen.whole + r.weight)
 }
 
+positional fn saw_condition(r: &Run, at: u32, held: bool) {
+  let seen = &r.seen[u64(r.first()) + at] else { return }
+  if not foresees(&seen, held) { seen.wrong = wrap(seen.wrong + r.weight) }
+  r.saw(at, if held then 1 else 0)
+}
+
+positional fn saw_turns(r: &Run, at: u32, turns: u32) {
+  let seen = &r.seen[u64(r.first()) + at] else { return }
+  if not foresees_turns(&seen, turns) { seen.wrong = wrap(seen.wrong + r.weight) }
+  r.saw(at, turns)
+}
+
 // ---- Steps
 
 // Runs steps up to one that has to go the long way, for which it gives [Stop.none]. Whether a step goes the short way
@@ -869,7 +923,7 @@ positional fn runs(r: &Run) -> Stop {
         break
       }
     } else if op == .branch {
-      if length(r.seen) != 0 { r.saw(at, x) }
+      if length(r.seen) != 0 { r.saw_condition(at, x != 0) }
       next = if x != 0 then row.yes else row.no
     } else if op == .vector {
       copy(lanes, sources, row.sources, row.to)
@@ -899,7 +953,7 @@ positional fn runs(r: &Run) -> Stop {
           for k in 0..row.sources.count { lanes[u64(owner.params) + k] = lanes[u64(spare) + k] else 0 else { break } }
           lanes[owner.b] = turns else { break }
         } else if length(r.seen) != 0 {
-          r.saw(row.owner, wrap(u64(turns)))
+          r.saw_turns(row.owner, wrap(u32(turns)))
         }
       }
       if not goes { copy(lanes, sources, row.sources, owner.to) }
@@ -990,23 +1044,27 @@ positional fn works(r: &Run) -> Stop {
   return .none
 }
 
-// Counts what a quotient or a truth value was. A comparison of numbers with a floating point is not counted.
+// Counts what a quotient, a mask or a truth value was. A comparison of numbers with a floating point is not counted.
 positional fn watch(r: &Run, step: Pir.Step, type: Pir.Type, a: &Evaluator.Known, b: &Evaluator.Known, out: [u128]) {
   let kind = a.type.kind
   let at = r.now.at
   let op = u8(step.op)
-  if (step.op == .divide or step.op == .remainder) and type.kind.is_integer() {
+  if step.op.within(.divide, .remainder) and not type.kind.is_float() {
+    // The dividend of a quotient with a point has the steps of a 1 too, as in the code.
+    let up = if type.kind.is_fixed() then type.kind.fraction() else 0
     for k in 0..type.lanes {
       let x: i256 in Evaluator.least..=Evaluator.most = Evaluator.number(kind, a.bits_at(k)) else { continue }
       let y = Evaluator.number(b.type.kind, b.bits_at(k))
       if y == 0 { continue }
-      let quotient: u128 = abs(x / y) else { continue }
+      let quotient: u128 = abs(x * (1i256 << up) / y) else { continue }
       r.saw(at, 128 - lzcnt(quotient))
     }
+  } else if step.op.within(.deposit, .gather) {
+    r.saw(at, popcount(b.bits_at(0)))
   } else if type == Pir.single(kind = .bool)
       and (op <= u8(Pir.Op.rotate_right)
           or (op >= u8(Pir.Op.equal) and op <= u8(Pir.Op.at_least) and not kind.is_float())) {
-    r.saw(at, wrap(u64(out[0] else 0)))
+    r.saw_condition(at, (out[0] else 0) != 0)
   }
 }
 

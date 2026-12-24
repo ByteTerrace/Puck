@@ -382,6 +382,8 @@ export fn make(name: [u8], called: u32, made: &Emitter.Made, from: &Memory.Sourc
     if name == "wide divide" {
       for t in divide {
         if (t[0..4] else "") == "div " { e.w.notes.mark(.width, long_quotient) }
+        // Who divides by a number of one word seldom has a quotient of two.
+        if t == "more:" { e.w.notes.mark(.seldom, 0) }
         put(&k, &e, t, 0)
       }
     }

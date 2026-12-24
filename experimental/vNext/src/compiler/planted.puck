@@ -371,22 +371,19 @@ positional fn notices(
   }
   let all = Drawn.whole(&i, most_whole)
   var is_whole = all != 0 and all <= Drawn.cases
-  var count: u64 = if is_whole then all else Drawn.cases
+  var count: u64 = if is_whole then all else Drawn.draws(&i)
   if few { count = min(count, first_draws) }
   var place: u64 = 0
   while place < count bound greatest(u32) {
-    var is_made = true
-    if is_whole { Drawn.nth(&i, &room, place, &now) } else { is_made = Drawn.input(&i, &room, place, &now) }
-    if not is_made {
-      sat(place += 1)
-      continue
-    }
-    if t.fails_with(&room, &i, &now, row) { return true }
-    // One that does not end notices it too.
-    if t.tired { return not few }
-    if t.spent > most_steps { return false }
+    let is_made = if is_whole then Drawn.nth(&i, &room, place, &now) else Drawn.make(&i, &room, place, &now)
     sat(place += 1)
-    if not few and not is_whole and place == 4 and all != 0 and sat(all * (t.spent / 4)) <= most_steps / 4 {
+    if is_made {
+      if t.fails_with(&room, &i, &now, row) { return true }
+      // One that does not end notices it too.
+      if t.tired { return not few }
+      if t.spent > most_steps { return false }
+    }
+    if not few and not is_whole and place == count and all != 0 and sat(all * (t.spent / count)) <= most_steps / 4 {
       is_whole = true
       count = all
       place = 0
@@ -506,12 +503,8 @@ positional fn ask(
   var passed: u32 = 0
   while not is_found and place < count and passed < passed_over bound greatest(u32) {
     if sat(b.home.trial.spent + now.trial.spent) > most_steps { break }
-    var is_made = true
-    if is_whole {
-      Drawn.nth(&q.takes, &b.work, place, &found)
-    } else {
-      is_made = Drawn.input(&q.takes, &b.work, place, &found)
-    }
+    let is_made = if is_whole then Drawn.nth(&q.takes, &b.work, place, &found)
+        else Drawn.make(&q.takes, &b.work, place, &found)
     sat(place += 1)
     if not is_made or not differs(&b, &now, &q, &found) { continue }
     if passes_over(&b, &c, &m, &q, &found) {
@@ -653,10 +646,10 @@ positional fn asked(
     Drawn.list(&c, &i, &b.work, test.function, Tried.numbers(&m, &b.work, b.home.rows, row))
     let own_frame: &[u8] = b.work.zeros(i.bytes)
     b.asks.run.memory = &own_frame
-    let draws: u32 = if i.items.count == 0 then 1 else Drawn.cases
+    let draws: u32 = if i.items.count == 0 then 1 else clamp(Drawn.draws(&i))
     for k in 0..draws {
       if is_found or spent > most_steps or q.calls > most_asked { break }
-      if not Drawn.input(&i, &b.work, k, &one) { continue }
+      if not Drawn.make(&i, &b.work, k, &one) { continue }
       let there = &b.asks.run.memory
       Drawn.write(&i, &one, &there)
       var stop = Tried.set_out(&b.room, &i, &b.asks, row, true)
