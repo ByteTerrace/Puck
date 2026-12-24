@@ -1,8 +1,10 @@
 /// `puckc states`: plays every world of the checkout and names those that end in another state than `spec/states.txt`
-/// says. A mistake in what the worlds use is a number like any other, and only this comparison hears it.
+/// says. A mistake in what the worlds use is a number like any other, and only this comparison hears it. It also saves
+/// into worlds that run ([Followed]).
 raw module Outcomes
 import Arenas
 import Coverage
+import Followed
 import Lists
 import Paths
 import Running
@@ -57,6 +59,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     m.arena.reset(mark)
   }
+  let takes_saves = Followed.holds(&m, home)
   Coverage.report(.worlds, now.count, 0, 0, false)
   m.sort_paths(&now.used())
   let file = m.room.joined([home, "/spec/states.txt"])
@@ -97,14 +100,14 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push_all(&all, one.text)
       m.room.push(&all, '\n')
     }
-    if m.write(file, all.used(), false) { return 0 }
+    if m.write(file, all.used(), false) { return if takes_saves then 0 else 1 }
     return Workspace.refuse(first = "cannot write `", second = file, third = "`")
   }
   if differ != 0 { return 1 }
   Shell.say("all ")
   Shell.say_number(now.count)
   Shell.say(" worlds end in the state that spec/states.txt says\n")
-  return 0
+  return if takes_saves then 0 else 1
 }
 
 // What `puckc run` is given for the world in [folder], with its store under [out].

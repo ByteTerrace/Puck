@@ -32,7 +32,7 @@ const nowhere: u32 = 0xFFFFFFFF
 const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 const node_folders: [[u8]] = ["/src/node", "/src/os", "/src/gpu"]
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
-const world_files: [[u8]] = ["/install-a", "/install-b", "/round", "/state.txt"]
+const world_files: [[u8]] = ["/install-a", "/install-b", "/round", "/state.txt", "/process"]
 
 struct Options {
   out: [u8]
@@ -52,6 +52,7 @@ struct Play {
   objects: [u8]
   launcher: [u8]
   arguments: Lists.List(u8)
+  process: u32
   done: u32
   code: u32
 }
@@ -319,7 +320,13 @@ positional fn publish(m: &Shell.Shell, root: [u8], worlds: [Builds.World]) -> bo
 
 fn play(given: ptr) -> u32 {
   let p = &view_from_pointer(&[Play], given, 1)[0]
-  let code = Os.run_program(path = address(p.launcher), arguments = p.arguments.used()) else 0xFFFFFFFF
+  let code = Os.run_program_told(
+    path = address(p.launcher),
+    arguments = p.arguments.used(),
+    to = 0,
+    started = address(p.process),
+  )
+      else 0xFFFFFFFF
   p.code = code
   atomic_exchange(u32, address(p.done), 1)
   Os.wake(at = address(p.done), count = 1)
@@ -729,11 +736,17 @@ positional fn play_in(
   // The program before the last edit, or room for the next one: the two change places with each.
   let other = stack(Sessions.Session)
   var is_second = false
+  var is_told = false
   var wait = pause(spent = 0)
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = wait)
     let began = Shell.now()
     let mark = m.arena.mark()
+    // The launcher plays on without this program, so its number lies where one can find it.
+    let process = atomic_add(u32, address(p.process), 0)
+    if process != 0 and not is_told {
+      is_told = m.write(m.room.joined([p.root, "/process"]), m.room.decimal(process), false)
+    }
     let is_new = follows and has_changed(&m, &watch, paths.used())
     from = hear(&m, p.root, from, known.used())
     wait = pause(spent = sat(Shell.now() - began))

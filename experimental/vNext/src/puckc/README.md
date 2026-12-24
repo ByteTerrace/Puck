@@ -121,6 +121,13 @@ each, and compares it with a full build. Taking an edit back is the first save o
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.
 
+`puckc states` also saves into worlds that `puckc run` plays, since no build and no
+world alone shows whether a run outlives its edits. It starts itself with copies of
+`slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
+its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
+A run that dies or hangs is told with its exit code and what it said last. With
+`PUCK_GUARD=1` a read of what an earlier edit gave back ends it at once.
+
 ## Asking why
 
 Trace the sources that ran. A write counts even if it repeats a value.
