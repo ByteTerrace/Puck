@@ -266,7 +266,7 @@ positional fn holds(immediate: i64, bytes: u32 in 1..=8, value: i256) -> bool {
 }
 
 /// Puts the instruction [i] behind [p] with its cycles and its operations. [name] is what it refers to outside of the
-/// function, which begins at [origin].
+/// function, which begins at [origin] and of which [told] says how many bits a quotient or a mask usually has.
 export positional fn write_step(
   p: &Excerpts.Page,
   core: &Cores.Core,
@@ -274,6 +274,7 @@ export positional fn write_step(
   origin: u32,
   name: [u8],
   constants: [Constant],
+  told: [Linker.Told],
 ) {
   let digits = stack([u8; Texts.longest_number])
   let at = wrap(i.at - origin)
@@ -297,6 +298,15 @@ export positional fn write_step(
     p.write(", holds ")
     p.write_number(t.holds)
   }
+  // The cycles in front are the most until the first result, for whatever it waits.
+  for one in told {
+    if one.mark != .width or one.at != at { continue }
+    p.write(", usually ")
+    p.write_number(core.sized(&step, t, i32(min(one.number, 128))).latency)
+    p.write(" cycles")
+  }
+  if t.uses & .later != .nothing { p.write(", the upper half a cycle later") }
+  if Cores.waits_for_flags(t) { p.write(", a cycle more behind the flags") }
   let bytes = Listing.number_bytes(i = i)
   var is_first = true
   for c in constants {

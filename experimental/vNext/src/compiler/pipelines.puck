@@ -566,7 +566,7 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   if uses & .carry_in != .nothing { inputs = max(inputs, s.ready[carry]) }
   if uses & .flags_in != .nothing {
     inputs = max(inputs, s.ready[flags])
-    if uses & .reg_in != .nothing and counts == 2 { inputs = max(inputs, wrap(s.ready[flags] + 1)) }
+    if Cores.waits_for_flags(f) { inputs = max(inputs, wrap(s.ready[flags] + 1)) }
   }
   var address_at: i64 = 0
   if i.memory or is_lea {

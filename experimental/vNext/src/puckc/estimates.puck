@@ -429,6 +429,6 @@ positional fn say_listing(
       if calls { note_places(&p, &pools, with.pool, with.bottom, byte, bytes_met.used()) }
       p.write(")\n")
     }
-    Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s.merge.to, i), constants.used())
+    Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s.merge.to, i), constants.used(), placed.piece.told)
   }
 }
