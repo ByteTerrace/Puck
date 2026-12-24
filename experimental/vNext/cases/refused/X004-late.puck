@@ -1,0 +1,9 @@
+// The interpreter has no time to try every input here. One that fails later on, as machine code, counts all the same.
+module Late
+fn stirred(x: u64) -> u64 {
+  var a = x
+  for k in 0u64..1000000 { a = wrap(a * 5 + k) }
+  return a
+}
+// says X004 "`property` test failed"
+property(x: u64) { stirred(x = x) % 64 != 3 }
