@@ -235,7 +235,9 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
   }
   var from = part.made
   if given != "" {
+    let checked = s.anew
     from = s.version(at, given)
+    if s.anew != checked { b.tell("check with numbers of ", part.name, false) }
     if from == 0 {
       b.say("the module `", part.name, "` cannot take the numbers that a world gives it")
       return none
