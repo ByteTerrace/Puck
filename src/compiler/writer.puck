@@ -4,6 +4,9 @@
 ///
 /// So whoever chooses the texts may ask where a value is ([held], [is_in]). The answer is no while it asks. A text that
 /// is only taken after a yes has to need nothing more than what was asked for the others.
+///
+/// A value in the frame is read from a register that still has its word ([Reused]), if the operation writes none of its
+/// own there. So it is in a register for whoever asks, and the texts are those of a value that has one.
 module Writer
 import Assembler
 import Forms
@@ -13,6 +16,7 @@ import Machine
 import Notes
 import Operations
 import Registers
+import Reused
 
 /// An operand of the operation as a text sees it.
 export struct Argument {
@@ -46,6 +50,7 @@ export struct Work {
   saved: i32           /// How many registers the function saves,
   frame: i32           /// and the bytes that it takes below them.
   asking: bool
+  known: Reused.Known  /// What the registers have of the frame behind the notes so far.
   // The operation at hand.
   number: u32
   o: Operations.Operation
@@ -61,6 +66,7 @@ export struct Work {
   takes: u8            /// The bytes that a memory operand has,
   signed: bool         /// and whether they have a sign.
   written: u8          // The values that it has written, a bit each.
+  taken: u32           // The registers that it may write: a general one is its bit, and a vector register 16 more.
   stands: u32          /// The operation, and 1, whose comparison the flags still tell of, as [flags].
   flags: Notes.Condition
   tells: Tells
@@ -75,6 +81,7 @@ export struct Work {
 }
 
 const none_such: u8 = 255
+const rbp: u8 = 5
 const lea: u8 = row_of("lea")
 const test: u8 = row_of("test")
 const movss: u8 = row_of("movss")
@@ -139,13 +146,53 @@ export positional fn spot(w: &Work, o: Operations.Operand) -> Notes.Spot {
   return w.address(o, 0)
 }
 
+// Where a value is read from while the operation at hand runs: its place, or a register that still has the word of its
+// slot and that the operation leaves as it is. It is not asked while the texts ask.
+positional fn source(w: &Work, value: i32) -> Notes.Spot {
+  let at = w.home(value, true)
+  if at.at != .word or at.register != rbp or w.shape(value).vector { return at }
+  let r = Reused.holder(&w.known, &w.notes, at.disp)
+  return if r >= 16 or (w.taken >> r) & 1 != 0 then at else Notes.register(r)
+}
+
+// The same for operand `k` of the instruction `n`, which may write there: then it is the place of the value alone.
+// While the texts ask, that is a slot.
+positional fn source_in(w: &Work, n: Assembler.Note, k: u32, value: i32) -> Notes.Spot {
+  if w.asking { return Notes.slot(rbp, 0, 1) }
+  let own = w.home(value, true)
+  let at = w.source(value)
+  if own.at == .register or at.at != .register { return own }
+  let does = Assembler.effects(set(n, k, at.register))
+  return if (does.written >> (at.register & 15)) & 1 != 0 then own else at
+}
+
+// The registers that the operation at hand may write: those of its results and its reloads, and what it takes for
+// itself.
+positional fn writes_all(w: &Work) -> u32 {
+  let own = w.step()
+  var all = own.reading | own.writing | own.named
+  let given = w.choice.given[w.number] else { return greatest(u32) }
+  let temps = w.choice.temps.used()
+  let more = u32(own.temps) + own.vector_temps
+  for k in 0..more {
+    all = all | (1u32 << ((temps[u64(given.temps) + k] else 0) & 31))
+  }
+  let reloads = w.choice.reloads.used()
+  for k in 0..given.count {
+    let one = reloads[u64(given.reloads) + k] else { return greatest(u32) }
+    all = all | (1u32 << (one.register & 31))
+  }
+  for d in w.defines {
+    let at = w.home(d.value, true)
+    if at.at == .register { all = all | (1u32 << (at.register & 31)) }
+  }
+  return all
+}
+
 /// Whether argument `k` is a value in a register, so far as is known.
 export positional fn held(w: &Work, k: u8) -> bool {
   let a = w.args[k & 3]
-  return not w.asking
-      and a.register == none_such
-      and a.operand.value >= 0
-      and w.home(a.operand.value, true).at == .register
+  return not w.asking and a.register == none_such and a.operand.value >= 0 and w.source(a.operand.value).at == .register
 }
 
 // The note that asks the flags for the sign of register `r`, or only whether it is zero if `zero` is 1.
@@ -157,7 +204,7 @@ positional fn sign_of(r: u8, zero: u8, size: u8) -> Assembler.Note {
 /// is zero if `zero` is 1.
 export positional fn is_told(w: &Work, k: u8, zero: u8, size: u8) -> bool {
   if not w.held(k) { return false }
-  let at = w.home(w.args[k & 3].operand.value, true)
+  let at = w.source(w.args[k & 3].operand.value)
   return Assembler.tells_behind(w.notes.last(), sign_of(at.register, zero, size))
 }
 
@@ -226,6 +273,7 @@ export positional fn begin(w: &Work, number: u32) {
   w.signed = not two and is_signed(kind)
   w.size = w.takes
   w.written = 0
+  w.taken = if w.asking then 0 else w.writes_all()
   w.how = 0
   w.lane = 0
   w.locals = stack([Local; 4])
@@ -341,7 +389,7 @@ positional fn load(w: &Work, k: u8, other: u8, vector: bool) -> u8 {
     w.fetch(to, a.operand)
   } else if a.operand.value >= 0 {
     w.read(a.use, .none)
-    if not w.asking { w.notes.move(Notes.register(to), w.home(a.operand.value, true), 0, false) }
+    if not w.asking { w.notes.move(Notes.register(to), w.source(a.operand.value), 0, false) }
   } else {
     let from = if vector then w.stage(false) else 0
     if not w.asking { w.notes.move(Notes.register(to), w.spot(a.operand), from, false) }
@@ -350,7 +398,8 @@ positional fn load(w: &Work, k: u8, other: u8, vector: bool) -> u8 {
   return to
 }
 
-// A register with argument `k`, for an instruction that takes nothing else there.
+// A register with argument `k`, for an instruction that takes nothing else there. Once the values have their places,
+// that is one that only reads it: what may write there asks [source_in].
 positional fn need(w: &Work, k: u8, other: u8, late: bool, strict: bool) -> u8 {
   let a = w.args[k & 3]
   if a.register != none_such { return a.register }
@@ -368,7 +417,7 @@ positional fn need(w: &Work, k: u8, other: u8, late: bool, strict: bool) -> u8 {
     if loads { let _ = w.named(other) }
     return if vector then 16 else 0
   }
-  let at = w.home(a.operand.value, true)
+  let at = w.source(a.operand.value)
   return if at.at == .register then at.register else w.load(k, other, vector)
 }
 
@@ -495,12 +544,18 @@ positional fn instruction(w: &Work, l: Forms.Line) {
     // Only one operand can lie in memory, and the first is there already if it is no value.
     let taken = k > 0 and open & 1 != 0 and Operations.is_memory(w.args[l.a & 3].operand)
     if a.operand.value >= 0 {
+      let at = w.source_in(n, k, a.operand.value)
       if vector or taken or not open_there {
-        n = set(n, k, w.need(own, other, late, taken or what & Forms.strict != 0))
+        n = set(
+          n,
+          k,
+          if w.asking then w.need(own, other, late, taken or what & Forms.strict != 0)
+              else if at.at == .register then at.register
+              else w.load(own, other, vector),
+        )
         continue
       }
       if late and a.other == none_such { w.read(a.use, .none) }
-      let at = w.home_or_slot(a.operand.value)
       if at.at == .register {
         n = set(n, k, at.register)
       } else {
@@ -542,11 +597,6 @@ positional fn instruction(w: &Work, l: Forms.Line) {
     return
   }
   w.notes.add(n)
-}
-
-// Where a value is. While it asks, that is a slot.
-positional fn home_or_slot(w: &Work, value: i32) -> Notes.Spot {
-  return if w.asking then Notes.slot(5, 0, 1) else w.home(value, true)
 }
 
 positional fn number_of(w: &Work, l: Forms.Line) -> i64 {
@@ -605,7 +655,7 @@ positional fn move(w: &Work, l: Forms.Line) {
       if l.b & Forms.apart == 0 and a.other == none_such { w.read(a.use, .none) }
       if result { w.ask(u64(w.o.defines) + a.use, if which == 0 then .like_first else .like_second) }
     }
-    if not w.asking { w.notes.move(Notes.register(to), w.home(a.operand.value, true), 0, false) }
+    if not w.asking { w.notes.move(Notes.register(to), w.source(a.operand.value), 0, false) }
   } else {
     let by = if to >= 16 then w.stage(false) else 0
     if not w.asking { w.notes.move(Notes.register(to), w.spot(a.operand), by, false) }

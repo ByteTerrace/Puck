@@ -716,6 +716,13 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   k.moves = room([Moves.Move; widest], &from) else { return }
   k.follow(&waiting)
   k.enter()
+  let words = Reused.Words(low = sat(i32(-8 * (i64(w.saved) + w.choice.slots))), high = -8 * i32(w.saved & 31))
+  Reused.open(&w.known, &w.notes, k.prologue, words, f.labels)
+  // A jump that is written behind its label goes back to it.
+  for i: u32 in 0..count {
+    let to = k.goes[i] else 0
+    if (k.reached[i] else false) and is_jump(k.operation(i).code) and i > (k.at[to] else 0) { w.known.goes_back(to) }
+  }
   var done: u32 = 0
   for i: u32 in 0..count {
     if i < done or not (k.reached[i] else false) { continue }
@@ -729,7 +736,6 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   }
   let n = &w.notes
   n.gather()
-  let words = Reused.Words(low = sat(i32(-8 * (i64(w.saved) + w.choice.slots))), high = -8 * i32(w.saved & 31))
   Reused.run(&n, k.prologue, words)
   Tails.run(&n, k.prologue)
   finish(&k, &made.code, &from)
