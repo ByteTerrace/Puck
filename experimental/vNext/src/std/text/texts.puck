@@ -266,7 +266,11 @@ export fn lowercase(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + ('a'
 export fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
 
 /// Returns whether [c] is one of `a` to `z` or `A` to `Z`.
-export fn is_letter(c: u8) -> bool { return lowercase(c = c) >= 'a' and lowercase(c = c) <= 'z' }
+export fn is_letter(c: u8) -> bool {
+  // A capital and its small letter differ in this one bit, and no other byte becomes a letter by it.
+  let small = c | ('a' - 'A')
+  return small >= 'a' and small <= 'z'
+}
 
 /// Returns whether a name can begin with [c]: a letter or `_`.
 export fn is_name_start(c: u8) -> bool { return is_letter(c = c) or c == '_' }
