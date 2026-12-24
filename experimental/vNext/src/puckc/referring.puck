@@ -998,10 +998,8 @@ positional fn is_taken_before(a: Taking, b: Taking) -> bool {
   let x = bare(a.type)
   let y = bare(b.type)
   if not Texts.is_same_word(a = x, b = y) { return Texts.is_word_before(a = x, b = y) }
-  if a.type != b.type {
-    return Views.is_less(a = b.type, b = a.type) != (length(a.type) < length(b.type))
-        and length(a.type) <= length(b.type)
-  }
+  if x != y { return Views.is_less(a = x, b = y) }
+  if a.type != b.type { return length(a.type) < length(b.type) }
   if (a.link == "") != (b.link == "") { return a.link == "" }
   if a.gives != b.gives { return b.gives }
   return Texts.is_word_before(a = a.link, b = b.link)
