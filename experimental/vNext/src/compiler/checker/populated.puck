@@ -29,8 +29,9 @@ import Types
 
 const nowhere: u32 = Pir.nowhere
 
-// The most elements that a list is drawn with, and one more.
-const longest: i256 = 40
+// The most elements that a list is drawn with, and the most bytes that they take: a population of so many gets full.
+const most_places: u32 = 4096
+const most_bytes: u32 = 1 << 20
 
 // The population that a parameter of [type] leads to, or 0.
 positional fn crowd(c: &Checking.Checking, type: u32) -> u32 {
@@ -53,9 +54,9 @@ export positional fn change(c: &Checking.Checking, at: u32) {
       let each = if is_apart then of else Payloads.nested(&c, of)
       said = Records.said(&c, c.entered(Types.Type(form = .view, of = each)))
     } else if Peopled.is_name(&c, type) and names_one(&c, own, type) {
-      let count = i256(c.row(type).is.count)
+      let count = min(c.row(type).is.count, most_places)
       said = Records.said(&c, c.plain(.u32))
-      said.limits = Bounds.between(0, max(min(count, longest), 1) - 1)
+      said.limits = Bounds.between(0, i256(max(count, 1)) - 1)
     } else {
       continue
     }
@@ -65,6 +66,14 @@ export positional fn change(c: &Checking.Checking, at: u32) {
       one.type = said
     }
   }
+}
+
+/// How many elements the list has at most that is drawn for the population of [param], or 0 if that is none.
+export positional fn most_drawn(c: &Checking.Checking, param: Checking.Param) -> u32 {
+  let people = if param.fills == 0 then 0 else crowd(&c, param.fills)
+  if people == 0 { return 0 }
+  let each = Records.stride(&c, c.row(param.type.type).is.of)
+  return max(min(c.row(people).is.count, most_places, most_bytes / max(each, 1)), 1)
 }
 
 // Whether [type] is that of the names of the members of a population that [own] takes.

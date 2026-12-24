@@ -92,10 +92,13 @@ export positional fn waits_for(c: &Checking.Checking, at: u32) -> bool {
 positional fn known(c: &Checking.Checking, at: u32) {
   let own = c.structs.get(at) else { return }
   let outer = c.span
+  let meanings = c.meanings.count
   c.span = if own.lanes == 0 then Checking.Span()
       else Checking.Span(name = c.name(c.word(c.child(own.node, .Where), 1)), lanes = own.lanes)
   nested(&c, at) else { c.stop(.deep_types, 0) }
   c.span = outer
+  // One that a fault stopped in the middle had given its open types a name.
+  c.forget(meanings)
 }
 
 // Has the types be known that [node] names.
@@ -189,6 +192,8 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
         let first = c.retell()
         let _ = Expressions.said(&c, c.part(part, 0))
         c.told_at(first)
+        // The same as in [member]: a range that names what an import does not show leaves the struct unknown.
+        if c.told.book.mistakes.count == told and c.is_cut() { return }
       }
       let _ = c.is_done(0, false)
     }

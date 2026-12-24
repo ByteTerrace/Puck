@@ -1,0 +1,10 @@
+/// A parameter without a name, also in the type of a function. What lacks its type is told as before.
+// edits mend it
+module Nameless
+struct Near { x: u32 }
+// says S001 suggestion "has a name in front of its type"
+fn twice(f: fn(u32) -> u32, n: u32) -> u32 { return f(x = f(x = n)) }
+// says S001 suggestion "Write `x: &Near`"
+fn first(&Near) -> u32 { return 1 }
+// says S001 suggestion "Write `x: u32x4`"
+fn second(a: u32, u32x4) -> u32 { return a }

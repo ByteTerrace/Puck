@@ -55,7 +55,7 @@ const literal_words = 10
 // can test them: a wrong result has the right remainder in only about one of 2^64 cases.
 const prime: u64 = Primes.greatest_prime
 
-// A view that a test draws has fewer words than [drawn], so a view of [ample] words holds every result.
+// A view that a test draws has at most [drawn] words, so a view of [ample] words holds every result.
 const drawn = 40
 const ample = 2 * drawn
 
@@ -99,12 +99,17 @@ export fn significant(a: [u64]) -> u64 in 0..=most_words? where result <= length
   return top(a = a, n = n)
 }
 
+// Words of zero at the end count for nothing.
+identity(a: [u64; 3]) { (significant(a = a[0..2]) else 9) == (significant(a = a) else 9) when a[2] == 0 }
+
 /// Returns the bit length of [a], 0 for zero, or `none` if it is longer than [most_words].
 export fn bits(a: [u64]) -> u64 in 0..=most_words * word_bits? {
   let n = significant(a = a) else { return none }
   if n == 0 { return 0 }
   return n * word_bits - lzcnt(a[n - 1])
 }
+
+identity(a: [u64; 3]) { (bits(a = a[0..2]) else 999) == (bits(a = a) else 999) when a[2] == 0 }
 
 /// Returns -1 if [a] is less than [b], 0 if they are equal and 1 if [a] is greater, or `none` if either is longer than
 /// [most_words].
@@ -119,6 +124,12 @@ export fn compare(a: [u64], b: [u64]) -> i32 in -1..=1? {
     if p != q { return if p < q then -1 else 1 }
   }
   return 0
+}
+
+// A number is equal to itself, with words of zero at its end or without.
+identity(a: [u64; 3], count: u64 in 0..=3) {
+  compare(a = a[0..count], b = a[0..count]) == 0
+  compare(a = a[0..2], b = a) == 0 when a[2] == 0
 }
 
 workload(which: u32 in 0..typical, seed: u64 in 1..=greatest(u64)) {
@@ -783,7 +794,7 @@ property(a: [u64], b: [u64]) {
 // [n] is [d] times the quotient plus the remainder, which is less than [d]. A view that is one word short is refused,
 // and one up to two words longer is filled with zeros.
 property(n: [u64], d: [u64]) {
-  let un: u64 in 0..drawn = significant(a = n) else { return false }
+  let un: u64 in 0..=drawn = significant(a = n) else { return false }
   let dn = significant(a = d) else { return false }
   let q = stack([u64; drawn + 2])
   let r = stack([u64; drawn + 2])
@@ -813,7 +824,7 @@ property(a: [u64], by: u64 in 1..=greatest(u64), plus: u64) {
   left(whole) == (u128(left(a)) * by + plus) % prime
   cuts(whole = whole, room = room, do = (n) { multiply_add(a = a, by = by, plus = plus, out = room[0..n]) })
 
-  let an: u64 in 0..drawn = significant(a = a) else { return false }
+  let an: u64 in 0..=drawn = significant(a = a) else { return false }
   let rest = divide_word(a = a, by = by, quotient = whole) else { return false }
   rest < by
   multiply_add(a = whole, by = by, plus = rest, out = whole) and compare(a = whole, b = a) == 0
