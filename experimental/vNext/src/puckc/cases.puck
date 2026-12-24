@@ -225,6 +225,7 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
   let b = stack(Builds.Build)
   let folder = "out/before/o"
   if not before.open(by = &m.system) or not b.open(&m, "out/before", folder) { return false }
+  before.makes = true
   if not Workspace.give(&m, &l, &before, paths) or not Shelves.check_here(&m, &before, true) { return false }
   for k in 0..before.parts.count {
     let part = before.parts.get(k) else { break }
