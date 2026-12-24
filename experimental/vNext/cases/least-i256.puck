@@ -1,0 +1,11 @@
+module Bottom
+const low: i256 = least(i256)
+const half: i256 = low / 2
+const rest: i256 = low % 3
+const positive: u256 = abs(least(i256))
+const opposite: u256 = -low
+
+example {
+  half == -(1i256 << 254) and rest == -2
+  positive == 1u256 << 255 and opposite == positive
+}
