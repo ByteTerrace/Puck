@@ -728,6 +728,9 @@ export const is_less: u32 = 0x80000000
 /// with a bit, and [out], to what lies behind all of them.
 export struct Origin { own: u64 = 0 lent: u64 = 0 out: bool = false }
 
+/// A call of the instance [of]. Its body supplies the flows, its own types the offsets of members.
+export struct Call { of: u32 ties: Spans.Span }
+
 /// What a [Flow] says of the value or place with the number [Flow.from].
 export enum Goes: u8 {
   lent = 0     /// It leads to the buffer [Flow.to] of what the parameters show.
@@ -1088,7 +1091,7 @@ export struct Checking {
   insides: Lists.List(u64)       /// The buffers of blocks that are handed over.
   origins: Lists.List(Origin)    /// Where they lead, as far as it is known.
   levels: Lists.List(u32)        /// How many views lead through each type, and one more, where that was asked.
-  calls_to: Lists.List(Spans.Span)     /// For each [Goes.called] what the function does with the places.
+  calls_to: Lists.List(Call)     /// For each [Goes.called] what the function does with the places.
   ties: Lists.List(Tie)
   tells: Lists.List(Told)        /// What functions do with memory.
   facts: Lists.List(Fact)        /// What lies in the memory of what in structs.

@@ -913,7 +913,7 @@ export positional fn say(c: &Checking.Checking, own: &Checking.Function, node: u
       var one = c.tells.get(k) else { break }
       if one.does == .drops and has_source and one.during { continue }
       one.during = false
-      if one.does == .drops and one.from.at & loose == 0 {
+      if one.does == .drops and one.from.at & loose == 0 and c.row(type).traits & .open == .none {
         // Views that lie near each other are one row.
         let base = one.from.at / in_a_row * in_a_row
         one.mask = u256(1) << (one.from.at % in_a_row / 8)
@@ -1751,7 +1751,7 @@ positional fn found_at(c: &Checking.Checking, w: &Work, spot: Checking.Spot, by:
     &c,
     &w,
     holders(&c, &w, spot),
-    if spot.deep == 1 then place_in(&w, spot, by) else plus(spot.within, by),
+    if spot.deep == 1 then place_in(&c, &w, spot, by) else plus(spot.within, by),
   )
 }
 
@@ -1768,15 +1768,51 @@ positional fn seen_in(c: &Checking.Checking, w: &Work, set: u256, at: u32) -> Se
   return seen
 }
 
+// The same member of the same struct in the layout of the argument. A type left open has one byte in
+// the body but may take any number here, moving both later members and later elements of a row.
+positional fn distance(c: &Checking.Checking, w: &Work, key: u32, at: u32) -> u32 {
+  if at == 0 or at == anywhere { return at }
+  let row = row_at(&w, w.at)
+  let call = c.calls_to.get(row.to) else { return at }
+  if call.of == row.by { return at }
+  let body = c.functions.get(row.by) else { return at }
+  let own = c.functions.get(call.of) else { return at }
+  var a = struct_of(&c, body, key)
+  var b = struct_of(&c, own, key)
+  var left = at & (loose - 1)
+  var made: u32 = 0
+  for _ in 0..Checking.most_nested {
+    if a == b or a == 0 or b == 0 or left == 0 { break }
+    let x = c.row(a).is
+    let y = c.row(b).is
+    if x.form == .array and y.form == .array {
+      let by = max(Records.stride(&c, x.of), 1)
+      made = sat(made + sat(left / by * Records.stride(&c, y.of)))
+      left = left % by
+      a = x.of
+      b = y.of
+      continue
+    }
+    let part = inside(&c, a, left)
+    if part.type == 0 { break }
+    let k = first_position(for p in c.members(a) where p.name == part.name) else { break }
+    made = sat(made + (c.offsets(b)[k] else 0))
+    left = sat(left - part.at)
+    a = part.type
+    b = (c.members(b)[k] else Types.Part()).type
+  }
+  return shifted(made, left | (at & loose))
+}
+
 // How far into one of the [holders] the place [spot] of the call to come lies that is over one view, and [by] further.
-positional fn place_in(w: &Work, spot: Checking.Spot, by: u32) -> u32 {
-  return plus(shifted((w.leads[argument(&w, spot.key).from] else Lead()).at, spot.at), by)
+positional fn place_in(c: &Checking.Checking, w: &Work, spot: Checking.Spot, by: u32) -> u32 {
+  return plus(shifted((w.leads[argument(&w, spot.key).from] else Lead()).at, distance(&c, &w, spot.key, spot.at)), by)
 }
 
 // The things in which the place [spot] of the call to come lies, which is over a view at least.
 positional fn holders(c: &Checking.Checking, w: &Work, spot: Checking.Spot) -> u256 {
   let first = (w.leads[argument(&w, spot.key).from] else Lead()).set
-  return if spot.deep < 2 then first else seen_in(&c, &w, first, place_in(&w, spot, 0)).set
+  return if spot.deep < 2 then first else seen_in(&c, &w, first, place_in(&c, &w, spot, 0)).set
 }
 
 // The distance [at] of a callee behind the distance [from] here.
@@ -1943,7 +1979,7 @@ positional fn join_rows(c: &Checking.Checking, w: &Work) {
   forget_heads(&w)
   for one in w.tells.used() {
     let is_joined = is_of_place(one.does) or (one.does == .takes and one.into.key < Checking.result_key)
-    if not is_joined or one.during or one.into.deep != 1 or one.into.at >= anywhere {
+    if not is_joined or one.during or one.into.deep != 1 or one.into.at >= anywhere or one.into.at % 8 != 0 {
       put(&c, &made, one)
       continue
     }
@@ -2110,6 +2146,18 @@ const in_a_row: u32 = 2048
 // at [at] on.
 positional fn note_reads(c: &Checking.Checking, w: &Work, key: u32, deep: u32, at: u32, mask: u256) {
   if mask == 0 { return }
+  if at < anywhere
+      and c.row(struct_of(&c, c.functions.get(w.function) else Checking.Function(outside = ""), key)).traits
+          & .open != .none {
+    // Once the types are known these members may lie further apart.
+    var left = mask
+    while left != 0 bound 256 {
+      let from = Checking.Spot(key = key, deep = deep, at = sat(at + 8 * tzcnt(left)))
+      note_row(&c, &w, Checking.Told(does = .reads, from = from))
+      left = left & (left - 1)
+    }
+    return
+  }
   if at >= anywhere {
     note_row(&c, &w, Checking.Told(does = .reads, from = Checking.Spot(key = key, deep = deep, at = at)))
     return
@@ -2282,7 +2330,7 @@ positional fn put_all(c: &Checking.Checking, w: &Work, all: [Put]) {
 
 // Has the place [into] of a call, or [by] into the whole value there, maybe hold [seen] too.
 positional fn put_at(c: &Checking.Checking, w: &Work, into: Checking.Spot, by: u32, seen: Seen) {
-  let at = if into.deep == 1 then place_in(&w, into, by) else plus(into.within, by)
+  let at = if into.deep == 1 then place_in(&c, &w, into, by) else plus(into.within, by)
   put_in(&c, &w, holders(&c, &w, into), at, seen)
 }
 
@@ -2357,7 +2405,7 @@ positional fn renew(c: &Checking.Checking, w: &Work, one: Checking.Told) {
     fill(&c, &w, one)
     return
   }
-  let at = shifted(there.at, one.into.at)
+  let at = place_in(&c, &w, one.into, 0)
   let place = place_at(&w, tzcnt(there.set), at)
   // It is another one than the last that a call put there. What it shows other rows say, or [Checking.Does.fills].
   let last = seek(&w, Thing(sort = .later, of = place.of, at = place.at))
@@ -2370,7 +2418,7 @@ positional fn fill(c: &Checking.Checking, w: &Work, one: Checking.Told) {
   let there = w.leads[argument(&w, one.into.key).from] else { return }
   var left = there.set & ~bit(rest)
   while left != 0 bound most {
-    let to = place_at(&w, tzcnt(left), shifted(there.at, one.into.at))
+    let to = place_at(&w, tzcnt(left), place_in(&c, &w, one.into, 0))
     let of = to.of
     let at = to.at
     left = left & (left - 1)
@@ -2409,7 +2457,7 @@ positional fn spare(c: &Checking.Checking, w: &Work, said: Checking.Told, turn: 
   while next_place(&row) bound 256 {
     var left = all
     while left != 0 bound most {
-      let to = place_at(&w, tzcnt(left), place_in(&w, row.one.into, 0))
+      let to = place_at(&w, tzcnt(left), place_in(&c, &w, row.one.into, 0))
       let of = to.of
       let at = to.at
       left = left & (left - 1)
@@ -2503,7 +2551,7 @@ positional fn ending_in(
   at: u32,
   since: Since,
 ) -> Ending {
-  let first = shifted(at, one.from.at)
+  let first = shifted(at, distance(&c, &w, one.from.key, one.from.at))
   if one.from.deep == 1 and first == anywhere { return Ending() }
   if one.does == .ends {
     let pools = sources_at(&c, &w, set, first)

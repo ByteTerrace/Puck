@@ -1,0 +1,13 @@
+module Box
+import Arenas
+struct Pair { other: T text: [u8] } where T in any
+
+fn set(p: &Pair(T), text: [u8]) where T in any { p.text = text }
+
+export fn first(arena: &Arenas.Arena) -> u8 {
+  let p = stack(Pair(u256))
+  let text = room([u8; 1], &arena.source) else { return 0 }
+  set(p = &p, text = text)
+  arena.reset(0)
+  return p.text[0] else 0  // says E019
+}
