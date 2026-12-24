@@ -11,6 +11,9 @@ export rules table(x, y, s, a: const, b: const) {
   // `x % a => x - x / a * a` brings back what stands on the left.
   // says X012 "`(x >> log(a & -a)) % (a / (a & -a))` is heavier than everything on the left side"
   x - x / a * a == 0 => (x & ((a & -a) - 1)) == 0 and (x >> log(a & -a)) % (a / (a & -a)) == 0
+  // For an odd `a` that one meets its own result again. Without those it ends, but no lighter operator says so.
+  // says X012 "`(x >> log(a & -a)) % (a / (a & -a))` is heavier than everything on the left side"
+  x - x / a * a == 0 => (x & ((a & -a) - 1)) == 0 and (x >> log(a & -a)) % (a / (a & -a)) == 0 when not odd(a)
   // A product with a power of two becomes a shift.
   // says X012 "is heavier than everything on the left side"
   (x & a) | ((x & a) << b) => wrap((x & a) * ((1 << b) + 1))
