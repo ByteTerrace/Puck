@@ -155,7 +155,7 @@ property(
   q: fixed64 in 0..=most_power / 2,
 ) {
   // For an exponent a / n with n = 2^b, the n-th power of the result is x^a, within the error that [slack] gives.
-  let n = 1 << b
+  let n = 1u32 << b
   let ratio = from_raw(i64((a * one_raw) >> b))
   let r = u64(raw(pow(x = x, p = ratio)))
   let t = slack(r = r, p = ratio)
