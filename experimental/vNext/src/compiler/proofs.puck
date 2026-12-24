@@ -17,6 +17,7 @@ import Kinds
 import Lists
 import Merged
 import Pir
+import Polynomials
 import Reports
 import Spans
 import Supplies
@@ -67,9 +68,10 @@ export struct Loose {
   key: Spans.Span
   gives: Spans.Span
   of: Pir.Op
-  x: Spans.Span = Spans.Span()  // What was divided, and by what.
-  y: Spans.Span = Spans.Span()
 }
+
+/// What was left when [x] was divided by [y].
+export struct Rest { x: Spans.Span y: Spans.Span gives: Spans.Span }
 
 /// The gates under way, what holds where they are made, and what came of the code.
 export struct Walk {
@@ -84,6 +86,8 @@ export struct Walk {
   facts: Lists.List(u32)          // What holds everywhere.
   keys: Lists.List(u32)
   loose: Lists.List(Loose)
+  rests: Lists.List(Rest)
+  sums: Polynomials.Sums
   choices: Lists.List(Spans.Span)  // The words that say how far something is shifted.
   needs: Lists.List(u32)
   params: Lists.List(Spans.Span)
@@ -141,6 +145,7 @@ export positional fn begin(w: &Walk, room: &Supplies.Supply) {
   w.desk.over(room.zeros(desk_bytes))
   w.left = most_steps
   Circuits.begin(&w.c, most_gates)
+  w.sums.room.open(&room.from)
 }
 
 /// The bits of a lane of [kind].
@@ -512,10 +517,13 @@ positional fn branch(
     let nth = if side == 0 then step.region else step.other
     if holds == Circuits.no { continue }
     let mark = w.path.count
+    let sums = w.sums.words.count
     hold(&w, holds)
     w.out.clear()
     let is_done = nth == 0 or (region(&m, &w, &f, nth) else false)
     forget(&w, mark)
+    // What was the same by what held there need not be so here.
+    if holds != Circuits.yes { w.sums.words.truncate(sums) }
     if not is_done { return false }
     if holds == Circuits.yes {
       take(&w, &f, step)
@@ -554,9 +562,11 @@ positional fn loop(
     }
     for k in 0..now.count { set(&w, &f, wrap(params.at + first + k), now.get(k) else Spans.Span()) }
     let inner = w.path.count
+    let sums = w.sums.words.count
     hold(&w, done ^ 1)
     let is_done = region(&m, &w, &f, step.region) else false
     forget(&w, inner)
+    if done != Circuits.no { w.sums.words.truncate(sums) }
     if not is_done { return false }
     now.clear()
     w.c.room.push_all(&now, w.out.used())
@@ -751,7 +761,38 @@ positional fn comes_first(w: &Walk, a: Spans.Span, b: Spans.Span) -> bool {
   return a.count <= b.count
 }
 
+// The product [of] of two words, which may be the same as a sum of products that is there already.
 positional fn multiplied(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span {
+  let c = &w.c
+  let grows = of.to.is_fixed() or step.op == .multiply_wide or step.mode == .saturate
+  if grows { return times(&w, step, of) }
+  if let had = Polynomials.product(&w.sums, &c, of.x, of.y) { return had }
+  let made = times(&w, step, of)
+  // As many low bits are zero as in both together.
+  let zeros = sat(low_zeros(&w, of.x) + low_zeros(&w, of.y))
+  let from = c.bits.count
+  for k in 0..made.count { c.room.push(&c.bits, if k < zeros then Circuits.no else Circuits.at(&c, made, k)) }
+  let all = Spans.since(at = from, end = c.bits.count)
+  Polynomials.keep_product(&w.sums, &c, of.x, of.y, all)
+  return all
+}
+
+// How many low bits of [word] are zero for all that is known here.
+positional fn low_zeros(w: &Walk, word: Spans.Span) -> u32 {
+  let c = &w.c
+  var count: u32 = 0
+  while count < word.count and Circuits.at(&c, word, count) == Circuits.no bound nowhere { sat(count += 1) }
+  if w.path.count == 0 { return count }
+  // An odd number and its inverse leave some, which only their bits tell.
+  for k in count..min(word.count, most_exact) {
+    let one = ask(&w, Circuits.at(&c, word, k), short_patience, Spans.Span())
+    if one.answer == .found { w.numbers.truncate(sat(w.numbers.count - w.params.count)) }
+    if one.answer != .never { return k }
+  }
+  return max(count, min(word.count, most_exact))
+}
+
+positional fn times(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span {
   let c = &w.c
   let wide = width(of.to)
   let is_fixed = of.to.is_fixed()
@@ -764,6 +805,13 @@ positional fn multiplied(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span {
     if Circuits.known(&c, x) == none { y = pinned(&w, y) }
   }
   let is_plain = is_small or Circuits.known(&c, x) != none or Circuits.known(&c, y) != none
+  if not is_plain and not grows {
+    // The low bits of a product hang on the low bits alone, and these are few.
+    let low = Circuits.product(&c, Circuits.part(x, 0, most_exact), Circuits.part(y, 0, most_exact), most_exact)
+    let is_turned = of.from == of.by and not comes_first(&w, x, y)
+    let whole = any_word(&w, step, 0, [if is_turned then y else x, if is_turned then x else y], wide)
+    return Circuits.joined(&c, low, Circuits.part(whole, most_exact, sat(wide - most_exact)))
+  }
   if not is_plain or (grows and x.count > 64) {
     if of.from == of.by and not comes_first(&w, x, y) { return any_word(&w, step, 0, [y, x], wide) }
     return any_word(&w, step, 0, [x, y], wide)
@@ -804,7 +852,7 @@ positional fn divided(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span? {
       return Circuits.wide(&c, kept, wide, false)
     }
   }
-  if wide <= most_exact or (by != none and wide <= 64) {
+  if by != none and wide <= 64 {
     let zero = Circuits.number(&c, 0, wide)
     let x_sign = if has_sign then Circuits.at(&c, of.x, wide - 1 else 0) else Circuits.no
     let y_sign = if has_sign then Circuits.at(&c, of.y, wide - 1 else 0) else Circuits.no
@@ -816,46 +864,41 @@ positional fn divided(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span? {
     return Circuits.chosen(&c, turns, Circuits.difference(&c, zero, made), made)
   }
   // A whole number of times [of.y], less what is left of it, has nothing left.
-  for k in 0..w.loose.count {
-    let had = w.loose.get(k) else { break }
-    if not is_rest or had.of != .remainder or not is_same(&w, had.y, of.y) { continue }
-    if is_same(&w, Circuits.difference(&c, had.x, had.gives), of.x) { return Circuits.number(&c, 0, wide) }
+  for k in 0..w.rests.count {
+    let had = w.rests.get(k) else { break }
+    if not is_rest or not is_same(&w, had.y, of.y) { continue }
+    if is_same(&w, Polynomials.sum(&w.sums, &c, had.x, had.gives, true), of.x) { return Circuits.number(&c, 0, wide) }
   }
-  let rest_step = Pir.Step(op = .remainder)
   let count = w.loose.count
-  let rest = any_word(&w, rest_step, 0, [of.x, of.y], wide)
   let quotient = any_word(&w, Pir.Step(op = .divide), 0, [of.x, of.y], wide)
-  if w.loose.count != count {
-    for k in count..w.loose.count {
-      let one = &w.loose.used()[k] else { break }
-      if one.of == .remainder {
-        one.x = of.x
-        one.y = of.y
-      }
-    }
+  let is_new = w.loose.count != count
+  let times = multiplied(&w, Pir.Step(op = .multiply, mode = .wrap), Lane(
+    x = quotient,
+    y = of.y,
+    z = of.z,
+    from = of.from,
+    by = of.by,
+    to = of.to,
+  ))
+  // The same whether the numbers have as many bits as their type or more.
+  let up = Polynomials.sum(
+    &w.sums,
+    &c,
+    Circuits.wide(&c, of.x, wide + 2, has_sign),
+    Circuits.wide(&c, times, wide + 2, has_sign),
+    true,
+  )
+  let rest = Polynomials.sum(&w.sums, &c, of.x, times, true)
+  if is_new {
+    c.room.push(&w.rests, Rest(x = of.x, y = of.y, gives = rest))
     let is_none = Circuits.any_of(&c, of.y) ^ 1
-    let times = multiplied(&w, Pir.Step(op = .multiply, mode = .wrap), Lane(
-      x = quotient,
-      y = of.y,
-      z = of.z,
-      from = of.from,
-      by = of.by,
-      to = of.to,
-    ))
-    let more = wrap(wide + 1)
-    let all = Circuits.sum(
-      &c,
-      Circuits.wide(&c, times, more, has_sign),
-      Circuits.wide(&c, rest, more, has_sign),
-      Circuits.no,
-    )
-    let adds = Circuits.same(&c, all, Circuits.wide(&c, of.x, more, has_sign))
-    c.room.push(&w.facts, Circuits.either(&c, is_none, adds))
+    // Neither the product nor what is left leaves the type.
+    c.room.push(&w.facts, Circuits.either(&c, is_none, Circuits.same(&c, up, Circuits.wide(&c, rest, wide + 2, has_sign))))
     c.room.push(&w.facts, Circuits.either(&c, is_none, product_fits(&w, quotient, of.y)))
     if not has_sign {
       // What is left is less than what divided, and neither part is more than the whole.
-      c.room.push(&w.facts, Circuits.less(&c, of.x, rest, false) ^ 1)
-      c.room.push(&w.facts, Circuits.less(&c, of.x, quotient, false) ^ 1)
+      c.room.push(&w.facts, Circuits.either(&c, is_none, Circuits.less(&c, of.x, rest, false) ^ 1))
+      c.room.push(&w.facts, Circuits.either(&c, is_none, Circuits.less(&c, of.x, quotient, false) ^ 1))
       c.room.push(&w.facts, Circuits.either(&c, is_none, Circuits.less(&c, rest, of.y, false)))
     }
   }
@@ -904,7 +947,7 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
     let count = if holds then wide + 2 else wide
     let x = Circuits.wide(&c, of.x, count, has_sign)
     let y = Circuits.wide(&c, of.y, count, has_sign)
-    let all = if op == .add then Circuits.sum(&c, x, y, Circuits.no) else Circuits.difference(&c, x, y)
+    let all = Polynomials.sum(&w.sums, &c, x, y, op == .subtract)
     return formed(&w, of.to, holds, all)
   }
   if op == .multiply or op == .multiply_wide { return multiplied(&w, step, of) }
@@ -913,7 +956,7 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
   if op == .bits_or { return Circuits.paired(&c, .either, of.x, of.y) }
   if op == .bits_xor { return Circuits.paired(&c, .differ, of.x, of.y) }
   if op == .complement { return Circuits.opposite(&c, of.x) }
-  if op == .negate { return Circuits.difference(&c, Circuits.number(&c, 0, wide), of.x) }
+  if op == .negate { return Polynomials.sum(&w.sums, &c, Circuits.number(&c, 0, wide), of.x, true) }
   if op == .absolute {
     let sign = Circuits.at(&c, of.x, wide - 1 else 0)
     return Circuits.chosen(&c, sign, Circuits.difference(&c, Circuits.number(&c, 0, wide), of.x), of.x)

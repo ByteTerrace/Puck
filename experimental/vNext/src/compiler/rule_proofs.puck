@@ -11,6 +11,7 @@ import Circuits
 import Kinds
 import Lists
 import Pir
+import Polynomials
 import Proofs
 import Rules
 import Solver
@@ -25,6 +26,8 @@ export const kinds: [Kinds.Kind] = [
 
 // Constants are as exact as in [Rules].
 const exact: u32 = 128
+// No sum of two numbers that fit a type needs more bits.
+const roomy: u32 = exact + 2
 const deepest: u32 = 24
 const most_types: u32 = 3
 
@@ -36,8 +39,9 @@ export enum Outcome: u8 {
   differs = 3    /// There are values for which the right side has another one, or none.
 }
 
-// What a term is: a number in a type, or an exact one with the kind `none`.
-struct Given { word: Spans.Span = Spans.Span() kind: Kinds.Kind = .none }
+// What a term is: a number in a type, or an exact one with the kind `none`. A sum also has [up], the same number with
+// more bits: its low ones are those of [word], and it is what the sum gives if that fits.
+struct Given { word: Spans.Span = Spans.Span() kind: Kinds.Kind = .none up: Spans.Span = Spans.Span() }
 
 struct Rule {
   w: Proofs.Walk
@@ -93,6 +97,10 @@ positional fn exactly(r: &Rule, of: Given, count: u32) -> Spans.Span {
   return Circuits.wide(&r.w.c, of.word, count, of.kind == .none or is_signed(of.kind))
 }
 
+positional fn up_of(r: &Rule, of: Given) -> Spans.Span {
+  return if of.up.count != 0 then of.up else exactly(&r, of, roomy)
+}
+
 positional fn bit(r: &Rule, of: u32) -> Given {
   let from = r.w.c.bits.count
   r.w.c.room.push(&r.w.c.bits, of)
@@ -113,11 +121,17 @@ positional fn letter(r: &Rule, term: Rules.Term, kind: Kinds.Kind) -> Given {
   let is_constant = term.is == .constant
   if is_constant {
     let asked = asks_power(r.terms, wrap(u32(nth)))
-    if asked != 0 {
-      // The power of two is one of a few numbers.
-      let value = (1u256 << (r.power & 255)) - (if asked == 2 then 1u256 else 0) else 0
-      word = Circuits.number(&c, value, wide)
-      if r.power >= wide + (if asked == 2 then 1u32 else 0) { r.is_off = true }
+    if asked != .nothing {
+      // It is one of a few numbers.
+      let one = if asked == .one then (if kind.is_fixed() then 1u256 << kind.fraction() else 1)
+          else if asked == .count then u256(r.power)
+          else 1u256 << (r.power & 255)
+      word = Circuits.number(&c, if asked == .below then wrap(one - 1) else one, wide)
+      let most = if asked == .count then wide else if asked == .below then wide + 1 else wide
+      if r.power >= most { r.is_off = true }
+    } else if kind == .u128 {
+      // One of 128 bits without a sign is no greater than one with a sign can be.
+      word = Circuits.wide(&c, Circuits.part(word, 0, 127), wide, false)
     }
     if kind.is_float() or kind == .snorm16 { r.is_off = true }
   }
@@ -129,8 +143,6 @@ positional fn letter(r: &Rule, term: Rules.Term, kind: Kinds.Kind) -> Given {
   r.letters[nth] = made
   let up = exactly(&r, made, exact + 1)
   if is_constant {
-    // One of 128 bits without a sign is no greater than one with a sign can be.
-    if kind == .u128 { needs(&r, Circuits.at(&c, word, 127) ^ 1) }
     r.lows[nth] = up
     r.highs[nth] = up
     r.nonzeros[nth] = Circuits.any_of(&c, word)
@@ -148,22 +160,70 @@ positional fn letter(r: &Rule, term: Rules.Term, kind: Kinds.Kind) -> Given {
   return made
 }
 
-// Whether the rule asks for the constant [nth] to be a power of two (1), or one below one (2).
-positional fn asks_power(terms: [Rules.Term], nth: u32) -> u32 {
-  for k in 0..length(terms) {
-    if terms[k].is != .power { continue }
-    let next = terms[k + 1] else { return 0 }
-    if next.is == .constant and next.number == nth { return 1 }
-    let first = terms[k + 2] else { return 0 }
-    let second = terms[k + 3] else { return 0 }
-    let is_next = next.op == .add and first.is == .constant and first.number == nth and second.number == 1
-    if next.is == .step and is_next { return 2 }
-  }
-  return 0
+// What a rule asks of a constant that leaves few numbers for it.
+enum Asks: u8 {
+  nothing = 0
+  power = 1  // It is a power of two,
+  below = 2  // or one less.
+  one = 3    // It multiplies without a change.
+  count = 4  // The left side shifts by it.
 }
 
-/// Whether a constant of the rule is asked to be a power of two, so that [prove] is called for each.
-export positional fn has_power(terms: [Rules.Term]) -> bool { return any(for one in terms { one.is == .power }) }
+positional fn asks_alone(terms: [Rules.Term], nth: u32) -> Asks {
+  let own = terms[1] else { return .nothing }
+  for k in 0..length(terms) {
+    let term = terms[k]
+    let next = terms[k + 1] else { break }
+    let after = terms[k + 2] else { break }
+    let third = terms[k + 3] else after
+    let is_mine = next.is == .constant and next.number == nth
+    if term.is == .power {
+      if is_mine { return .power }
+      let is_first = after.is == .constant and after.number == nth and third.number == 1
+      if next.is == .step and next.op == .add and is_first { return .below }
+    }
+    if term.is == .step and term.op == .equal and is_mine {
+      if after.is == .one { return .one }
+      if after.is == .step and after.op == .shift_left and k > own.size { return .power }
+    }
+    // The amount stands behind all of what is shifted.
+    if term.is == .step and (term.op == .shift_left or term.op == .shift_right) and k <= own.size {
+      let by = terms[k + 1 + next.size] else { break }
+      if by.is == .constant and by.number == nth { return .count }
+    }
+  }
+  return .nothing
+}
+
+// What is asked of the constant [nth]. All numbers of one constant are tried in turn ([Case.power]), so another one is
+// any number, but for the `b` of `a == 1 << b`, which goes with its `a`.
+positional fn asks_power(terms: [Rules.Term], nth: u32) -> Asks {
+  let own = asks_alone(terms, nth)
+  if own == .nothing or own == .one { return own }
+  for other in 0..nth {
+    let before = asks_alone(terms, other)
+    if before == .nothing or before == .one { continue }
+    let is_tied = own == .count and any(for k in 0..length(terms) {
+      terms[k].op == .equal
+          and is_letter(terms, k + 1, other)
+          and (terms[k + 2] else terms[k]).op == .shift_left
+          and (terms[k + 3] else terms[k]).number == 1
+          and is_letter(terms, k + 4, nth)
+    })
+    return if is_tied then .count else .nothing
+  }
+  return own
+}
+
+positional fn is_letter(terms: [Rules.Term], at: u64, nth: u32) -> bool {
+  let one = terms[at] else { return false }
+  return one.is == .constant and one.number == nth
+}
+
+/// Whether a constant of the rule can only be one of a few numbers, so that [prove] is called for each.
+export positional fn has_power(terms: [Rules.Term]) -> bool {
+  return any(for nth in 0..26u32 { asks_power(terms, nth) != .nothing and asks_power(terms, nth) != .one })
+}
 
 // ---- Steps
 
@@ -198,11 +258,14 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   let is_claim = not wraps and not kind.is_fixed()
   let has_sign = is_signed(kind)
   let least = Circuits.number(&c, 1u256 << ((wide - 1 else 0) & 255), wide)
-  if is_claim and (op == .add or op == .subtract) {
-    let x = Circuits.wide(&c, a.word, wide + 2, has_sign)
-    let y = Circuits.wide(&c, b.word, wide + 2, has_sign)
-    let all = if op == .add then Circuits.sum(&c, x, y, Circuits.no) else Circuits.difference(&c, x, y)
-    fits = Circuits.same(&c, all, Circuits.wide(&c, Circuits.part(all, 0, wide), wide + 2, has_sign))
+  if (op == .add or op == .subtract) and not kind.is_fixed() {
+    let up = Polynomials.sum(&r.w.sums, &c, up_of(&r, a), up_of(&r, b), op == .subtract)
+    let word = Polynomials.low(&r.w.sums, &c, up, wide)
+    if is_claim {
+      fits = Circuits.same(&c, up, Circuits.wide(&c, word, roomy, has_sign))
+      if is_left { needs(&r, fits) } else { r.sound = Circuits.both(&c, r.sound, fits) }
+    }
+    return Given(word = word, kind = kind, up = up)
   }
   if is_claim and op == .multiply {
     let is_known = Circuits.known(&c, a.word) != none or Circuits.known(&c, b.word) != none
@@ -318,14 +381,14 @@ positional fn typed(r: &Rule, of: Given, kind: Kinds.Kind, wraps: bool) -> Given
   if of.kind != .none { return of }
   let c = &r.w.c
   let wide = width(kind)
-  let word = Circuits.wide(&c, of.word, wide, true)
+  let word = Polynomials.low(&r.w.sums, &c, Circuits.wide(&c, up_of(&r, of), max(wide, roomy), true), wide)
   if not is_plain(kind) and not kind.is_fixed() and kind != .snorm16 { r.is_off = true }
   if not wraps or wide > 64 {
     let up = exact + 1
     let back = Circuits.wide(&c, word, max(up, wide), is_signed(kind))
     needs(&r, Circuits.same(&c, back, Circuits.wide(&c, of.word, max(up, wide), true)))
   }
-  return Given(word = word, kind = kind)
+  return Given(word = word, kind = kind, up = of.up)
 }
 
 // What [op] makes of two exact numbers. The rule does not hold where 128 bits do not hold it.
@@ -346,14 +409,12 @@ positional fn worked(r: &Rule, op: Pir.Op, a: Given, b: Given) -> Given {
     return Given(word = Proofs.one_lane(&r.w, Pir.Step(op = op), lane) else none_there.word)
   }
   if op == .add or op == .subtract or op == .negate {
-    let zero = Circuits.number(&c, 0, exact + 1)
-    let up = Circuits.wide(&c, x, exact + 1, true)
-    let other = Circuits.wide(&c, y, exact + 1, true)
-    let all = if op == .add then Circuits.sum(&c, up, other, Circuits.no)
-        else if op == .subtract then Circuits.difference(&c, up, other)
-        else Circuits.difference(&c, zero, up)
-    needs(&r, Circuits.differ(&c, Circuits.at(&c, all, exact), Circuits.at(&c, all, exact - 1)) ^ 1)
-    return Given(word = Circuits.part(all, 0, exact))
+    let first = if op == .negate then Circuits.number(&c, 0, roomy) else up_of(&r, a)
+    let second = if op == .negate then up_of(&r, a) else up_of(&r, b)
+    let up = Polynomials.sum(&r.w.sums, &c, first, second, op != .add)
+    let word = Circuits.part(up, 0, exact)
+    needs(&r, Circuits.same(&c, up, Circuits.wide(&c, word, roomy, true)))
+    return Given(word = word, up = up)
   }
   if op == .shift_left {
     needs(&r, Circuits.less(&c, y, Circuits.number(&c, 127, exact), false))
