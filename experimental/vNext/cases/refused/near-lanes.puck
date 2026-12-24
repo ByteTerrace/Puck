@@ -66,7 +66,7 @@ module Lanes22
 // says T034 placeholder
 fn f(a: u64x4) -> u64x4 { let n: u64 = 3 return a >> n }
 module Lanes23
-// says T001 placeholder
+// says T034 placeholder
 fn f(a: u64x4) -> u64x4 { let n = 3 return a >> n }
 module Lanes24
 // says T001 placeholder

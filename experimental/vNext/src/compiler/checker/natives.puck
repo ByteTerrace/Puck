@@ -81,15 +81,8 @@ export positional fn operated(
     return found
   }
   let to = if want.is_factor then .none else want.kind
-  // The count of a shift says nothing of how wide the number is that loses bits.
-  let is_free = want.exact or (op == .shift_right and one.gives == .whole)
-  let paired = pair(&c, fractional(&c, one, two, to, node), fractional(&c, two, one, to, node), is_free, node)
-  var a = paired.a
-  if op == .shift_left and one.gives == .whole and want.kind.is_integer() and want.kind.bytes() > two.kind.bytes() {
-    // The count of a shift says nothing of the number that is shifted: that takes the type of the place.
-    a = Numbers.settled(&c, one, want.kind, node)
-  }
-  return marked(&c, Numbers.operate(&c, op, a, paired.b, want, node), one.is_cut or two.is_cut)
+  let paired = pair(&c, fractional(&c, one, two, to, node), fractional(&c, two, one, to, node), want.exact, node)
+  return marked(&c, Numbers.operate(&c, op, paired.a, paired.b, want, node), one.is_cut or two.is_cut)
 }
 
 /// [one], which is one of fixed point if it is a fraction without a type beside the whole number [other]. The place has

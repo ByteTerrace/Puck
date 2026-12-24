@@ -118,7 +118,7 @@ fn changed(pad: &Pad, event: &Event) {
     let axis = clamp(event.value, -32767, 32767)
     if code == 0 { pad.x = axis } else if code == 1 { pad.y = axis }
   } else if event.kind == .button and code >= 0x130 and code < 0x140 and event.value <= 1 {
-    let bit = 1 << (code & 15)
+    let bit = 1u16 << (code & 15)
     pad.buttons = if event.value == 1 then pad.buttons | bit else pad.buttons & ~bit
   }
 }

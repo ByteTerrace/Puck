@@ -229,7 +229,7 @@ fn landed(v: fixed64x3, lead: i64 in 0..=bits(u64)) -> i64x3 in -furthest..=furt
   let x = raw(v)
   if lead >= spare_bits { return clamp(wrap(x << (lead - spare_bits)), -furthest, furthest) }
   let down = spare_bits - lead
-  let half = 1 << (down - 1)
+  let half = 1i64 << (down - 1)
   let floor = x >> down
   // A tie goes up only from an odd number.
   let up = ((x & (2 * half - 1)) + (half - 1) + (floor & 1)) >> down
