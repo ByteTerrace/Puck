@@ -10,6 +10,7 @@ import KeptModules
 import Kinds
 import Lists
 import Literals
+import Pages
 import Pens
 import Pir
 import Shell
@@ -19,28 +20,63 @@ import Workspace
 const nowhere: u32 = Pir.nowhere
 
 /// What the module of a page shows, and what it has for itself: private functions, private constants of one number and
-/// its state.
-export struct Faced { page: u32 face: Interfaces.Interface within: Interfaces.Interface }
+/// its state. [is_read] says that somebody asked, and [is_there] that there is something.
+export struct Faced { is_read: bool is_there: bool face: Interfaces.Interface within: Interfaces.Interface }
 
-/// Where the lines of a source begin.
-export struct Lines { source: u32 = 0 starts: [u32] }
+/// Where the lines of a source begin, or nothing where nobody asked yet.
+export struct Lines { starts: [u32] }
 
 /// It is large and stays where it is while it is open.
 export struct Answer {
   table: Symbols.Table
   library: Workspace.Library
   text: Excerpts.Page
-  faces: Lists.List(Faced)
-  lines: Lists.List(Lines)
+  faces: &[Faced]   // By the pages of [table],
+  lines: &[Lines]   // and by its sources.
 }
 
 /// Opens [a] and reads the programs that [words] name, or all of the checkout. Returns `false` once it said why not.
 export positional fn open(a: &Answer, m: &Shell.Shell, words: [Shell.Path]) -> bool {
   Workspace.open_library(&m, &a.library)
-  if not Checkout.open(&m, &a.library, &a.table, words) { return false }
-  if a.text.open(&m.system) { return true }
+  return Checkout.open(&m, &a.library, &a.table, words) and a.begin(&m)
+}
+
+/// Begins [a], whose table has all programs.
+export positional fn begin(a: &Answer, m: &Shell.Shell) -> bool {
+  a.faces = a.table.room.zeros(a.table.pages.count)
+  a.lines = a.table.room.zeros(a.table.sources.count)
+  if a.text.open(&m.system) and not a.table.room.short { return true }
   let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   return false
+}
+
+/// Has [a], which is not open, answer what [of] does, in memory of its own. So several threads can answer at the same
+/// time, if [of] was asked for what it reads once ([read_all]) and nobody changes it. [close_beside] gives the memory
+/// back.
+export positional fn open_beside(a: &Answer, of: &Answer, by: &Pages.System) -> bool {
+  a.table.sources = of.table.sources
+  a.table.programs = of.table.programs
+  a.table.members = of.table.members
+  a.table.pages = of.table.pages
+  a.table.references = of.table.references
+  a.table.leaving = of.table.leaving
+  a.faces = of.faces
+  a.lines = of.lines
+  if not a.table.arena.open(by = &by, first = 1 << 26) { return false }
+  a.table.room.open(&a.table.arena.source)
+  return a.text.open(&by)
+}
+
+/// Gives back what [open_beside] took.
+export fn close_beside(a: &Answer) ends a {
+  a.text.arena.close()
+  a.table.arena.close()
+}
+
+/// Reads what every page shows, and where the lines of each source begin.
+export fn read_all(a: &Answer) {
+  for k in 0..a.table.pages.count { let _ = a.faced(k) }
+  for k in 0..a.table.sources.count { let _ = a.line(k, 0) }
 }
 
 /// Says what the text has, and empties it.
@@ -79,15 +115,15 @@ export positional fn say_lines(a: &Answer, text: [u8], front: [u8]) {
 
 /// The line of the byte [at] in the source [source], from 1.
 export positional fn line(a: &Answer, source: u32, at: u32) -> u32 {
-  var starts: [u32] = []
-  for one in a.lines.used() { if one.source == source { starts = one.starts } }
+  let own = &a.lines[source] else { return 0 }
+  var starts = own.starts
   if length(starts) == 0 {
     let text = (a.table.sources.get(source) else Symbols.Source()).text
     let all = stack(Lists.List(u32))
     a.table.room.push(&all, 0)
     for k in 0..length(text) { if text[k] == '\n' { a.table.room.push(&all, sat(k + 1)) } }
     starts = all.used()
-    a.table.room.push(&a.lines, Lines(source = source, starts = starts))
+    own.starts = starts
   }
   var low: u32 = 0
   var high = u32(length(starts))
@@ -167,19 +203,18 @@ export positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [
 
 /// What the module of the page [of] shows and has, if a program with it was checked.
 export positional fn faced(a: &Answer, of: u32) -> &[Faced] {
-  for k in 0..a.faces.count {
-    let is_it = (a.faces.used()[k].page else nowhere) == of
-    if is_it { return &a.faces.used()[k..k + 1] else [] }
-  }
+  let one = &a.faces[of] else { return [] }
   let made = page(&a, of).made
-  if made == 0 { return [] }
-  let one = stack(Faced)
-  one.page = of
-  let checked = &KeptModules.made_at(made)[0]
-  if not read_face(&a, page(&a, of).name, checked.interface, &one.face) { return [] }
-  if checked.signatures != "" { let _ = read_face(&a, page(&a, of).name, checked.signatures, &one.within) }
-  a.table.room.push(&a.faces, one)
-  return &a.faces.used()[a.faces.count - 1..a.faces.count] else []
+  // Before a program with it is checked there is nothing to read.
+  if not one.is_read and made != 0 {
+    one.is_read = true
+    let checked = &KeptModules.made_at(made)[0]
+    one.is_there = read_face(&a, page(&a, of).name, checked.interface, &one.face)
+    if one.is_there and checked.signatures != "" {
+      let _ = read_face(&a, page(&a, of).name, checked.signatures, &one.within)
+    }
+  }
+  return if one.is_there then (&a.faces[of..of + 1] else []) else []
 }
 
 positional fn read_face(a: &Answer, name: [u8], bytes: [u8], to: &Interfaces.Interface) -> bool {

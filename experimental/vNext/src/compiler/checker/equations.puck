@@ -2,8 +2,8 @@
 /// behind. `left => right` says as well that the right side can take the place of the left one, and is refused where
 /// doing that could go on for ever or make code larger:
 ///
-/// - The right side calls fewer functions than the left one. - No name stands on the right side more often than on the
-/// left one.
+/// - The right side calls fewer functions than the left one.
+/// - No name stands on the right side more often than on the left one.
 ///
 /// Whatever a name stands for is then there no more often than before, so that each such step takes at least one call
 /// out of what a value is made of. So any number of them ends, in any order, whoever wrote them: no module has to know
