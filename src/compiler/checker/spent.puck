@@ -37,8 +37,10 @@
 /// What may lead to several places leads to each of them: one with members is known by the place in it, as a
 /// [Sort.part], and an element by a number that is not known may be each one of its row. So what the members of a
 /// struct say of such an element they say of each, and what the function found in the row is over at each, but for one
-/// at which it has put another view since. A choice hangs on what it asked, and so does what ends by it or in one arm
-/// ([Hang]). Where that is asked again it is known which way it went, until a loop turns.
+/// at which it has put another view since. What the view of such an element showed may be what each one by a number
+/// that is known showed: what lies in the one lies in the other ([Thing.twins]), and it is over where one of them is. A
+/// choice hangs on what it asked, and so does what ends by it or in one arm ([Hang]). Where that is asked again it is
+/// known which way it went, until a loop turns.
 ///
 /// A set of places is one number however many they are ([PlaceSets]). Where something is not followed to its end, that
 /// is a [Checking.Gap], and `puckc check` names the function: nothing is let go without a word.
@@ -112,6 +114,10 @@ struct Thing {
   is_deep: bool = false  // or a view was found there that is one with it ([lying]), and only that is known.
   is_empty: bool = false  // Whether the function made it, so that no view lies there but those that somebody put there.
   late: u64 = 0        // For which of [Work.overs] callers know that this was read after them.
+  // The things that are what another view of the same row showed, which may be this view: for one by a number that is
+  // not known those by numbers that are, and the other way round. And a [hint] for each of them.
+  twins: u64 = 0
+  twin_hints: u64 = 0
 }
 
 // The last row that gave a thing back, for whoever has it from before the row [at].
@@ -191,7 +197,8 @@ struct Work {
   // What was read in a row by a number that is not known, and may be what ends now at one element: it ends too, and
   // the row is as it was.
   views: u64
-  each_in: u64                     // A [hint] for each thing in which a view was read by a number that is not known.
+  each_in: u64                     // A [hint] for each thing in which a view was read by a number that is not known,
+  one_in: u64                      // and for each in which one was read by a number that is.
   overs: Lists.List(Over)          // What this function gave back of what its callers know.
   gives: Lists.List(Cell)          // What lay in the memory that this function took and gives, as it did so.
   slots: &[u32]                    // Where in [things] each lies, one more than that, by its hash.
@@ -329,8 +336,34 @@ positional fn number(c: &Checking.Checking, w: &Work, one: Thing) -> u32 {
   put(&c, &w.things, one)
   w.slots[slot] = at + 1 else { return rest }
   if one.sort == .part { w.parts = w.sets.both(w.parts, bit(at)) }
-  if is_shown(one) and is_row(one.at) { w.each_in = w.each_in | hint(one.of) }
+  if is_shown(one) { tie(&c, &w, at) }
   return at
+}
+
+// Notes for the new thing [at], which is what a view showed, those that are what another view of the same row showed
+// which may be the same one ([Thing.twins]).
+positional fn tie(c: &Checking.Checking, w: &Work, at: u32) {
+  let one = w.thing(at)
+  let is_each = is_row(one.at)
+  let others = if is_each then w.one_in else w.each_in
+  if is_each { w.each_in = w.each_in | hint(one.of) } else { w.one_in = w.one_in | hint(one.of) }
+  if others & hint(one.of) == 0 { return }
+  let held = w.thing(one.of)
+  var twins: u64 = 0
+  var hints: u64 = 0
+  for k in 0..at {
+    let other = &w.things.used()[k] else { break }
+    if other.sort != one.sort or other.of != one.of or is_row(other.at) == is_each { continue }
+    if not meets(&c, held, other.at, one.at) { continue }
+    other.twins = w.sets.both(other.twins, bit(at))
+    other.twin_hints = other.twin_hints | hint(at)
+    twins = w.sets.both(twins, bit(k))
+    hints = hints | hint(k)
+  }
+  if let own = &w.things.used()[at] {
+    own.twins = twins
+    own.twin_hints = hints
+  }
 }
 
 // The place [at] behind what the thing [k] is: in the thing itself, or in the one that it is a part of.
@@ -1552,19 +1585,24 @@ positional fn content(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> Seen
   }
   var is_new = own.is_empty
   var is_there = not own.is_empty
+  // What lies in what another view of the same row showed lies here too, if that may be the same view.
+  let twins = if own.twin_hints & w.now.things == 0 then 0 else own.twins
   // Only in a row may one lie there that has another distance.
-  let is_alone = not is_row(at) and w.now.rows & hint(of) == 0
+  let is_alone = twins == 0 and not is_row(at) and w.now.rows & hint(of) == 0
   let first = if is_alone then cell_at(&w.now, of, at) else 0
-  let count = if not has_some(&w.now, of) or first == nowhere then 0 else if is_alone then 1 else w.now.cells.count
+  let has_any = twins != 0 or has_some(&w.now, of)
+  let count = if not has_any or first == nowhere then 0 else if is_alone then 1 else w.now.cells.count
   let is_put = not is_alone and is_put_at(&w, of, at)
   for x in 0..count {
     let one = &w.now.cells.used()[u64(first) + x] else { break }
-    if one.of != of or not meets(&c, own, one.at, at) { continue }
+    let is_twin = one.of != of
+    if (is_twin and not w.sets.has(twins, one.of)) or not meets(&c, own, one.at, at) { continue }
     is_there = true
     // What lay in a row when the function began does not lie at an element where it put another view since.
     let over = if is_put and one.at != at and one.is_old_over then 0 else one.over
     seen = either_of(&c, &w, seen, Seen(set = one.set, at = one.far, over = over))
-    if one.is_later { seen = either_of(&c, &w, seen, Seen(set = bit(lying(&c, &w, .later, of, one.at)))) }
+    if one.is_later { seen = either_of(&c, &w, seen, Seen(set = bit(lying(&c, &w, .later, one.of, one.at)))) }
+    if is_twin { continue }
     if own.is_empty {
       if one.is_filled { is_new = false }
     } else if one.at == at and at & loose == 0 and not is_old_view(&w, one) {

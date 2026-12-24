@@ -1,7 +1,8 @@
-// A row into which a function puts a view by a number that it does not know, read where it is right to: at another
-// member, at an element that holds another view for sure since the memory ended, and after the end of other memory.
+// Rows of views, of structs and of lists whose memory ends, read where that is right: at another member, at an element
+// that holds another view for sure since then, after the end of other memory, and at another element that is known.
 module KeptRows
 import Arenas
+import Lists
 
 struct Desk { a: Arenas.Arena b: Arenas.Arena row: [[u8]; 3] other: [[u8]; 3] }
 
@@ -127,4 +128,24 @@ example {
   s.a.over(stack([u8; 64]))
   s.row[2] = "abc"
   other_read(&s, 0) == 'a'
+}
+
+struct Rack { a: Arenas.Arena names: [Lists.List([u8]); 3] }
+
+// The function pushes to two lists of a row by numbers that it knows, and reads the one whose memory stays.
+export positional fn other_list(r: &Rack, text: [u8]) -> u8 {
+  let x = room([u8; 4], &r.a.source) else { return 0 }
+  let _ = r.names[1].push(x)
+  let _ = r.names[2].push(text)
+  r.a.reset(0)
+  let one = r.names[2].get(0) else ""
+  return one[0] else 0
+}
+
+example {
+  let r = stack(Rack)
+  r.a.over(stack([u8; 64]))
+  r.names[1] = Lists.List(memory = stack([[u8]; 2]))
+  r.names[2] = Lists.List(memory = stack([[u8]; 2]))
+  other_list(&r, "abc") == 'a'
 }
