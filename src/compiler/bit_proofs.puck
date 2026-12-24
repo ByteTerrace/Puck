@@ -50,6 +50,8 @@ export const patience: u64 = 20000000
 const short_patience: u64 = 500000
 // The most steps of [ChainProofs.prove].
 const chain_patience: u64 = 4000000
+// From so many numbers on [CaseProofs.prove] looks for a proof to its end before it puts one together.
+const long_proof: u64 = 1 << 24
 // So often in a row it may find nothing before it is asked no more.
 const most_falls: u32 = 2
 // The bytes for one question.
@@ -813,7 +815,7 @@ positional fn tell_whole(w: &Walk, bit: u32) {
     q.room.push(&words, CaseProofs.Word(bits = bits.used(), is_lowest = by.is_lowest))
   }
   let proof = stack(Lists.List(u32))
-  let is_there = CaseProofs.prove(&q, &w.desk, words.used(), w.quick, patience, &proof)
+  let is_there = CaseProofs.prove(&q, &w.desk, words.used(), w.quick, patience, long_proof, &proof)
   if is_there and not is_short(&w) { tell(&w, &q, places, roots.used(), proof.used()) }
 }
 
