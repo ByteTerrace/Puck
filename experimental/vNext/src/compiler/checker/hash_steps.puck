@@ -46,6 +46,7 @@ positional fn step_of(c: &Checking.Checking, node: u32) -> u32 {
   let params = c.params_of(to.params)
   let takes = length(params) == 2 and all(for one in params { one.type.type == word })
   if what.means != .function or not takes or to.gives.type != word {
+    if Imports.lacks(&c, "MulCrc", node) { return Pir.nowhere }
     c.stop(.hashing_without_mul_crc, node)
     return Pir.nowhere
   }

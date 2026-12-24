@@ -311,6 +311,10 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
   put_others(&w, &v, led.used(), &needs)
   for one in needs.used() { w.import_into(one.page, one.name) }
   drop_imports(&w, &v, needs.used())
+  let said = stack(Lists.List(Refactors.Said))
+  for one in v.names.used() { t.room.push(&said, Refactors.Said(was = one.text, now = one.text)) }
+  w.put_comments(page(&w, v.from).name, into, said.used())
+  w.look_at_comments(v.from, said.used())
   let source = page(&w, v.from).source
   let text = stack(Lists.List(u8))
   let from = page(&w, v.from).name

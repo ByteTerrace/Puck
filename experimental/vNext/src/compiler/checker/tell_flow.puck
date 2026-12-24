@@ -88,8 +88,10 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
 export enum Late: u8 { through = 0 given = 1 inside = 2 }
 
 /// Tells that [node] uses the view [name] after the call [by] gave its memory back, or calls the function [name] that
-/// uses the one that it finds at [place].
+/// uses the one that it finds at [place]. What memory shows is known by what all functions tell of it, so where an
+/// import shows nothing this is not known.
 export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32, how: Late, place: [u8]) {
+  if c.is_cut() { return }
   let b = &c.told.book
   b.source = c.tree.tokens.source
   let at = c.tree.span(node)
@@ -117,8 +119,9 @@ export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32,
 }
 
 /// Tells that [node] uses the view [name] of a buffer that the loop made again at [by] since, or calls the function
-/// [name] that uses the one that it finds at [place].
+/// [name] that uses the one that it finds at [place]. The same holds as for [spent].
 export positional fn made_again(c: &Checking.Checking, node: u32, by: u32, name: u32, place: [u8]) {
+  if c.is_cut() { return }
   let b = &c.told.book
   b.source = c.tree.tokens.source
   let at = c.tree.span(node)

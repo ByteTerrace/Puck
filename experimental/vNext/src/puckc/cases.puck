@@ -2,7 +2,8 @@
 /// code behind a statement expects a message of that code that begins on that line. On a line of its own it speaks of
 /// the first line below that is not such a line itself, or of the end of the file. Behind the code may stand how its
 /// edit is trusted, and texts in double quotes that its problem, note or help holds. `// edits mend it` asks that the
-/// edits of the messages, put in round after round, leave a program that checks.
+/// edits of the messages, put in round after round, leave a program that checks. `// puckc rename Small.far near` asks
+/// that this edit makes of the program what stands in the file `NAME.after.puck` beside it.
 raw module Cases
 import Building
 import Builds
@@ -11,6 +12,7 @@ import Lists
 import Excerpts
 import Files
 import Messages
+import Os
 import Runs
 import Sessions
 import Shell
@@ -23,6 +25,10 @@ import Workspace
 const says: [u8] = "// says "
 const mends: [u8] = "// edits mend it"
 const most_rounds: u32 = 12
+const command: [u8] = "// puckc "
+
+// Where the copies lie in which a case makes its edits.
+const edited: [u8] = "out/edited/"
 
 // What a case says of one line. [texts] is what stands behind the code and the trust, with the quotes.
 struct Expected { source: u32 = 0 line: u32 = 0 code: [u8] = "" trust: [u8] = "" texts: [u8] = "" met: bool = false }
@@ -274,7 +280,79 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
     put(&m, &to, s.stops.used())
   }
   if (Texts.find(text = text, part = mends) != none) and s.stops.count == 0 { mend(&m, &l, &s, path, &to) }
+  if Texts.find(text = text, part = command) != none { edit(&m, path, text, &to) }
   s.close()
+}
+
+// Makes the edits that the lines behind [command] say in a copy of the program at [path], one after the other, and says
+// where the copy differs from the file `NAME.after.puck` then. Each is made by a process, as it is for an author, so
+// that a fault in it is told of this case.
+positional fn edit(m: &Shell.Shell, path: [u8], text: [u8], to: &Lists.List(u8)) {
+  var name = path
+  for k in 0..length(path) { if path[k] == '/' or path[k] == '\\' { name = path[k + 1..] } }
+  let copy = m.room.joined([edited, name])
+  let log = m.room.joined([copy, ".txt"])
+  let asked = stack(Lists.List([u8]))
+  let rest = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.starts_with(text = line, front = command) {
+      m.room.push(&asked, line[length(command)..] else "")
+      continue
+    }
+    put(&m, &rest, line)
+    if lines.rest != "" or Texts.ends_with(text = text, end = "\n") { put(&m, &rest, "\n") }
+  }
+  Shell.make_folders(copy)
+  if not m.write(copy, rest.used(), false) {
+    put(&m, &to, "the system does not take the copy for its edits\n")
+    return
+  }
+  for one in asked.used() {
+    Shell.remove(log)
+    let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+    let words = m.room.joined([split(&m, one), copy, "\0"])
+    let code: u32 = Os.run_program_into(
+      path = address(m.room.joined([m.own_path(), "\0"])),
+      arguments = words,
+      to = file,
+    )
+        else greatest(u32)
+    if file != 0 { Os.close(file = file) }
+    if code == 0 { continue }
+    put(&m, &to, m.room.joined(["`puckc ", one, "` ends with the code ", m.room.decimal(code), ":\n"]))
+    put(&m, &to, m.read(log) else "")
+    return
+  }
+  let after = m.room.joined([path[0..sat(length(path) - 5)], ".after.puck"])
+  let wanted = stack(Texts.Cursor(rest = m.read(after) else ""))
+  let made = stack(Texts.Cursor(rest = m.read(copy) else ""))
+  var number: u32 = 0
+  while wanted.rest != "" or made.rest != "" bound greatest(u32) {
+    number = sat(number + 1)
+    let is_more = made.rest != ""
+    let line = made.read_part('\n')
+    if line == wanted.read_part('\n') and is_more { continue }
+    put(&m, &to, m.room.joined(["`", m.shown(after), "` says something else than the edits make, in "]))
+    put(&m, &to, m.room.joined([copy, ":", m.room.decimal(number), "\n", line, "\n"]))
+    return
+  }
+}
+
+// The words of [line] as a program takes them, with a zero behind each. One in double quotes can have spaces.
+positional fn split(m: &Shell.Shell, line: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  var is_quoted = false
+  for c in line {
+    if c == '"' {
+      is_quoted = not is_quoted
+    } else {
+      m.room.push(&made, if c == ' ' and not is_quoted then 0 else c)
+    }
+  }
+  m.room.push(&made, 0)
+  return made.used()
 }
 
 positional fn named_source(s: &Sessions.Session) -> u32 {

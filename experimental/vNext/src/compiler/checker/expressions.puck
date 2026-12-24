@@ -4527,6 +4527,7 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
   let given: &[u32] = c.kept.zeros(c.count(all))
   for k in 0..length(given) {
     given[k] = given_type(&c, c.part(c.part(all, wrap(u32(k))), 0))
+    if given[k] == 0 and c.names_cut(c.part(all, wrap(u32(k)))) { c.follow(.fault, node) }
     if given[k] == 0 { return 0 }
   }
   return Opens.filled(&c, open, given, node)

@@ -186,6 +186,7 @@ export struct Session {
   messages: Lists.List(Message)
   stops: Lists.List(u8)                 /// Where the checker stopped without a message, a line for each.
   mended: u32                           // The source whose edits are tried, or a number past the last ([left]).
+  is_settled: bool                      // Whether [settle] or [settle_texts] looked at the edits.
   beyond: Lists.List(Comments.Top)      /// Modules that can be had and that nothing imports, for names that are near.
   asked: Checker.Asked                  /// What the checker is asked for of each module beside its code.
   /// Whether all that the checker works out stays ([whole_of]), its tests too. It takes most of the memory by far.
@@ -1653,6 +1654,11 @@ positional fn check_one(s: &Session, at: u32) -> bool {
       x.code != .E018 and x.code != .T043 and x.code != .X005
     })
     let has_stopped = from.why != "" or from.checking.stops.count > 0
+    // A built-in can lean on a module that nobody has to import, and that shows nothing.
+    if not is_wrong and from.checking.is_cut() {
+      cut = true
+      one.is_cut = true
+    }
     if not is_wrong and has_stopped and not cut and not one.is_broken { put_stop(&s, at, &from) }
     is_done = not is_wrong and not has_stopped
     if is_done and one.sort == .module and not s.look_at_tests(at, checked) { return false }
@@ -2262,6 +2268,7 @@ const most_tried: u32 = 16
 /// cannot be read stays a placeholder, and one that brings another mistake a suggestion. Only for sources that were
 /// asked for. It checks the program again for each, so it has [most_tried] tries.
 export fn settle(s: &Session) {
+  s.is_settled = true
   if not any(for one in s.messages.used() { not one.remark }) { return }
   let kept = stack(Lists.List(Message))
   for one in s.messages.used() { if one.said.code != .E018 { s.room.push(&kept, one) } }
@@ -2285,6 +2292,31 @@ export fn settle(s: &Session) {
       s.trust(at, if was == .suggestion then .placeholder else trust)
     }
   }
+}
+
+/// Does of [settle] what needs no check, for a command that says its messages and tries no edit: one whose text cannot
+/// be read stays a placeholder, and no other is more than a suggestion.
+export positional fn settle_texts(s: &Session) {
+  if s.is_settled { return }
+  s.is_settled = true
+  for at in 0..s.messages.count {
+    let one = s.messages.get(at) else { break }
+    let source = one.source
+    if not s.claims(source, at) { continue }
+    let own = stack([u32; 1])
+    own[0] = at
+    s.trust(at, if s.is_read(source, s.with_edits(source, own)) then .suggestion else .placeholder)
+  }
+}
+
+// Whether [text] in place of the source [at] has no mistake of the grammar that is not told already.
+positional fn is_read(s: &Session, at: u32, text: [u8]) -> bool {
+  let made = Files.read(source = text, asked = .tree, by = &s.system()[0])
+  if u64(made) == 0 { return true }
+  let file = file_at(u64(made))
+  let is_right = not any(for x in file[0].mistakes { is_new(&s, x, file[0].words) })
+  file[0].arena.close()
+  return is_right
 }
 
 positional fn edits_of(s: &Session, at: u32) -> [Said.Edit] {
