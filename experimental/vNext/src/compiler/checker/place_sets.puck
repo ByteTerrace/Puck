@@ -49,7 +49,7 @@ export positional fn has(t: &Table, set: u64, k: u32) -> bool {
     if at <= k { return at == k }
     left = t.tail(left)
   }
-  return left & one(k) != 0
+  return k < 63 and left & one(k) != 0
 }
 
 /// The places in either set.
@@ -93,4 +93,11 @@ positional fn merge(t: &Table, a: u64, b: u64, keep: Keep) -> u64 {
     made = before(&t, k, made)
   }
   return made
+}
+
+example {
+  let t = stack(Table)
+  let set = one(0)
+  t.has(set, 0) and not t.has(set, 63)
+  t.has(one(256), 256) and not t.has(one(256), 0)
 }
