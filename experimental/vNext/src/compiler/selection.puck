@@ -2027,6 +2027,10 @@ positional fn compared(s: &Work, step: Pir.Step) -> Compared {
     y = was
     op = op.mirrored()
   }
+  // Nothing without a sign lies below 0.
+  if is_zero_pair(y) and not has_sign(kind) {
+    op = if op == .greater then .unequal else if op == .at_most then .equal else op
+  }
   if op != .equal and op != .unequal and is_number(y.low) and is_number(y.high) {
     let last = if has_sign(kind) then greatest(u64) >> 1 else greatest(u64)
     if (op == .greater or op == .at_most) and not (y.low.number == greatest(u64) and y.high.number == last) {
