@@ -70,8 +70,20 @@ export positional fn report(work: Work, count: u64, coded: u32, skipped: u32, js
   if json { Shell.warn(w.shortened()) } else { Shell.say(w.shortened()) }
 }
 
-export positional fn tests(told: Tried.Told, json: bool) {
-  report(.tests, u64(told.examples) + told.properties, told.coded, told.no_sha, json)
+// How many blocks [told] counts: a block of `identity` is tried like the others, and counts among those that ran as
+// machine code.
+positional fn blocks(told: Tried.Told) -> u64 { return u64(told.examples) + told.properties + told.identities }
+
+export positional fn tests(told: Tried.Told, json: bool) { report(.tests, blocks(told), told.coded, told.no_sha, json) }
+
+example {
+  let told = stack(Tried.Told)
+  blocks(told) == 0
+  told.identities = 2
+  blocks(told) == 2
+  told.examples = 1
+  told.properties = 3
+  blocks(told) == 6
 }
 
 example {
