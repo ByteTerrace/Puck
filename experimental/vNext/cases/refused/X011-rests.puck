@@ -1,0 +1,11 @@
+// `x - x % y` is a whole number of times `y`, and leaves nothing. With a sign the same bits are another number, which
+// can leave something.
+module Rests
+fn off(x: u64, y: u64 in 1..1 << 60) -> i64 {
+  if x ^ 0x123456789ABCDEF != 0xF123456789ABCDEF { return 0 }
+  let whole = x - x % y
+  return wrap(i64(whole)) % i64(y)
+}
+example { off(x = 0xF000000000000000, y = 3) == -1 }
+// says X011 "Nothing shows that this `=>` holds for every input"
+identity(x: u64, y: u64 in 1..1 << 60) { off(x = x, y = y) => 0 }
