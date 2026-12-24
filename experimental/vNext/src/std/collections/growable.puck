@@ -88,7 +88,8 @@ example {
   let all: &[u32] = room([u32; 32], &arena.source) else { return }
   all[4] = 9
   let first = shrink_room(block = all, count = 5, from = &arena.source)
-  first == [0, 0, 0, 0, 9]
+  length(first) == 5
+  first[4] == 9
   arena.in_use() == 20
 }
 

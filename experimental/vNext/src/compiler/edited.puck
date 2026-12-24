@@ -52,8 +52,8 @@ export struct Note {
 export struct Code {
   arena: Arenas.Arena
   room: Supplies.Supply          /// Room for one function. [renew] takes it back.
-  /// Where the rows of the module lie that the passes change, and what a pass keeps from one function to the next.
-  /// Who has a pass change a module opens it.
+  /// Where the rows of the module lie that the passes change, and what a pass keeps from one function to the next. Who
+  /// has a pass change a module opens it.
   rows: Supplies.Supply
   full: u32                      /// How many steps a module has before [tidy] looks for those of no function.
   steps: Lists.List(Pir.Step)
@@ -948,8 +948,8 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
-/// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view
-/// of the code of [m] is good behind it.
+/// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view of
+/// the code of [m] is good behind it.
 export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
   if not now and m.steps.count < c.full { return }
   let functions = m.functions.used()

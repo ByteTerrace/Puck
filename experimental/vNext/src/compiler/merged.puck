@@ -305,13 +305,7 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
 
 /// Puts the symbols that [step] of [body] names behind [to]: what it calls and hands over, and the table, the cell or
 /// the function whose address it takes.
-export positional fn put_named(
-  c: &Edited.Code,
-  m: &Pir.Module,
-  body: &Pir.Body,
-  step: Pir.Step,
-  to: &Lists.List(u32),
-) {
+export positional fn put_named(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body, step: Pir.Step, to: &Lists.List(u32)) {
   if step.op == .call or step.op == .lookup or step.op == .address or step.op == .split {
     c.room.push(&to, step.symbol)
   }
@@ -345,8 +339,8 @@ export positional fn by_symbol(room: &Supplies.Supply, m: &Pir.Module) -> &[u32]
 }
 
 /// Leaves only the functions of [m] that [roots] reach, with the tables, cells and externals that these name. If
-/// [nearest] says so they stand in the order in which a search in breadth finds them, and otherwise in their own. The code
-/// of the others goes away with them ([Edited.tidy]).
+/// [nearest] says so they stand in the order in which a search in breadth finds them, and otherwise in their own. The
+/// code of the others goes away with them ([Edited.tidy]).
 export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) {
   let room = &c.room
   let kept = &c.rows

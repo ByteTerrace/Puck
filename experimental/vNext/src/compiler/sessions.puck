@@ -229,8 +229,8 @@ export positional fn hand_over(s: &Session, reached: [u32]) {
   s.messages.clear()
 }
 
-/// Gives back what stays of the module at [at], whose code a program has taken ([hand_over]). Once more for
-/// the same module does nothing.
+/// Gives back what stays of the module at [at], whose code a program has taken ([hand_over]). Once more for the same
+/// module does nothing.
 export positional fn handed(s: &Session, at: u32) {
   let one = &s.parts.used()[at] else { return }
   if u8(one.sort) > u8(Sort.platform) { return }
@@ -1641,13 +1641,7 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
     let is_remark = x.code == .E018 or x.code == .T043 or x.code == .X005
     if not is_remark { is_wrong = true }
     if is_told(&s, one.source, x) { continue }
-    let message = Message(
-      source = one.source,
-      said = x,
-      words = words,
-      edits = edits,
-      remark = is_remark,
-    )
+    let message = Message(source = one.source, said = x, words = words, edits = edits, remark = is_remark)
     s.room.push(&s.messages, message)
   }
   if is_wrong or not runs { return true }

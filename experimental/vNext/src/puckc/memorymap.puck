@@ -6,7 +6,8 @@
 /// the bytes that they hold from the system, and the most that was in use at once. Below stands what lies in it, by the
 /// module and the field that owns it: how many lists, their elements, the bytes of one, the bytes of all elements, and
 /// the bytes of the memory that the lists have. `the rest` is what no list has now: blocks that lists left as they
-/// grew, what a pass took for a while, and texts. An arena that was given back before the phase ended is not there.
+/// grew, what a pass took for a while, and texts. An arena that was given back before the phase ended is not there. A
+/// long list of a program has an arena of its own ([Reserves]), so those count as many.
 raw module MemoryMap
 import Arenas
 import Builds
