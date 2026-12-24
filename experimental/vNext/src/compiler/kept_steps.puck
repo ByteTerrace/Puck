@@ -358,7 +358,7 @@ export positional fn done_with(k: &Keys, c: &Edited.Code, m: &Pir.Module) {
   c.tidy(&m, true)
 }
 
-/// Says that something was made again as something else than what [Keys.codes] was told of [symbol].
+/// Says that something was made again as something else than the [digest] of what was kept.
 export positional fn expect(k: &Keys, m: &Pir.Module, f: Pir.Function, digest: [u8]) {
   if k.write(&m, f).digest != digest { k.wrong = f.name }
 }
