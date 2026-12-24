@@ -182,6 +182,28 @@ export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
   return made
 }
 
+// After how many seconds [take] notes once more that somebody took a file.
+const mark_after: u64 = 21600
+
+/// Notes that a command takes the file at [path], which is kept for whoever needs it, so that [unused] knows. The time
+/// of reading would not do, as many systems do not keep it.
+export positional fn mark(path: [u8]) {
+  if (unused(path) else 0) > mark_after { Os.mark(path = ended(path, stack([u8; 1024]))) }
+}
+
+/// For how many seconds nobody wrote the file at [path] or took it, to some hours, or `none` if there is none.
+export positional fn unused(path: [u8]) -> u64? {
+  let last = Os.marked(path = ended(path, stack([u8; 1024]))) else { return none }
+  return sat(Os.unix_seconds() - last)
+}
+
+/// Does [read] for a file that is kept for whoever needs it, and [mark]s it.
+export positional fn take(m: &Shell, path: [u8]) -> [u8]? {
+  let bytes = m.read(path) else { return none }
+  mark(path)
+  return bytes
+}
+
 /// Makes the folders that [path] names on its way to its last part.
 export positional fn make_folders(path: [u8]) {
   for i in 1..length(path) {
