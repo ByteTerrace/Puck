@@ -1,0 +1,17 @@
+// The right side can do without `wrap` because the `where` of the struct says so. A caller with four numbers of its own
+// knows no such thing: `use` is false for `b = 0`, and the right side in its place makes it true for every input.
+module Bounded
+struct Four { a: u32 b: u32 c: u32 d: u32 } where a + c <= b + d + 5558193149
+fn left(a: u32, b: u32, c: u32, d: u32) -> u64 { return wrap(u64(5558193149) + b + d - (u64(a) + c)) }
+fn left_of(a: u32, b: u32, c: u32, d: u32) -> u64 { return left(a = a, b = b, c = c, d = d) }
+identity(s: Four) {
+  left_of(a = s.a, b = s.b, c = s.c, d = s.d) => u64(5558193149) + s.b + s.d - (u64(s.a) + s.c)
+    when s.a ^ 0xA5A5A5A5 < 100 and s.c ^ 0xA5A5A5A5 < 100
+}
+fn use(a: u32, b: u32, c: u32, d: u32) -> bool {
+  if a ^ 0xA5A5A5A5 < 100 and c ^ 0xA5A5A5A5 < 100 {
+    return left_of(a = a, b = b, c = c, d = d) <= u64(5558193149) + 2 * u64(greatest(u32))
+  }
+  return true
+}
+property(b: u32 in 0..=1) { use(a = 0xA5A5A5FF, b = b, c = 0xA5A5A5FF, d = 0) == (b == 1) }
