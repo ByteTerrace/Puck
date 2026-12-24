@@ -42,7 +42,9 @@ which the two states find each other.
 A line such as `// puckc rename Near.closer is_closer` makes that edit in a
 copy of `NAME.puck` under `out/edited`, without these lines. After all of
 them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
-`change` work.
+`change` work. Without that file any command that takes a path last does,
+such as `// puckc find "y << n"`: it has to end without an error and leave
+the program as it is.
 
 ## Pages
 

@@ -3,7 +3,8 @@
 /// the first line below that is not such a line itself, or of the end of the file. Behind the code may stand how its
 /// edit is trusted, and texts in double quotes that its problem, note or help holds. `// edits mend it` asks that the
 /// edits of the messages, put in round after round, leave a program that checks. `// puckc rename Small.far near` asks
-/// that this edit makes of the program what stands in the file `NAME.after.puck` beside it.
+/// that this edit makes of the program what stands in the file `NAME.after.puck` beside it. Without that file the
+/// command has to end well and leave the program as it is.
 raw module Cases
 import Building
 import Builds
@@ -326,7 +327,7 @@ positional fn edit(m: &Shell.Shell, path: [u8], text: [u8], to: &Lists.List(u8))
     return
   }
   let after = m.room.joined([path[0..sat(length(path) - 5)], ".after.puck"])
-  let wanted = stack(Texts.Cursor(rest = m.read(after) else ""))
+  let wanted = stack(Texts.Cursor(rest = m.read(after) else rest.used()))
   let made = stack(Texts.Cursor(rest = m.read(copy) else ""))
   var number: u32 = 0
   while wanted.rest != "" or made.rest != "" bound greatest(u32) {

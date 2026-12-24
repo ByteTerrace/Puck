@@ -1,0 +1,29 @@
+/// `puckc find` goes through what the checker makes of itself too: the function through which one world asks another is
+/// declared by no line, so nobody says how often it runs.
+// puckc find "y << n"
+module Sea
+export state { fish: u32 = 90 landed: [u32; 8] = 0 }
+export fn cast(own: &State, rod: asker in 0..8, size: u32 in 1..=20) -> u32 in 0..=20 {
+  let caught = min(size, own.fish)
+  own.fish -= caught
+  sat(own.landed[rod] += caught)
+  return caught
+}
+world sea {
+  rate 30
+  Sea()
+  export cast = Sea.cast
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Boat
+import Sea
+input rods: [Sea.cast; 8]
+state { casts: u32 = 0 }
+tick { for i in 0..8 { if rods[i].ask(size = i % 5 + 1) { wrap(casts += 1) } } }
+world boat {
+  rate 60
+  port rods from sea.cast
+  Boat(rods = rods)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
