@@ -214,6 +214,7 @@ export positional fn make(
   s.choose_shown(&m)
   if s.fault != .none { return }
   s.show(ordered = f.effect == .node, to = &made.function)
+  made.function.outside = f.inbound != .puck
   Emitter.emit(&made, &b.emitting.source)
 }
 
