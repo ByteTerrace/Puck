@@ -2302,7 +2302,7 @@ positional fn lanes_hold(
     Lanewise.tell(&c, op, all, whole_of(&c, left), whole_of(&c, right), every)
     if kind.is_fixed() {
       tell_apart(&c, op, all, left, right, every)
-      tell_apart(&c, Learned.mirrored(op), all, right, left, every)
+      tell_apart(&c, op.mirrored(), all, right, left, every)
     }
   }
   return all

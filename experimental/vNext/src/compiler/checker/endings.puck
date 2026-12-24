@@ -393,7 +393,7 @@ positional fn compared(c: &Checking.Checking, own: Planning.End, end: u32) -> u3
   let one = if is_turned then y else x
   let many = if is_turned then x else y
   let times = if is_turned then x_count else y_count
-  let op = if is_turned then Learned.mirrored(own.op) else own.op
+  let op = if is_turned then own.op.mirrored() else own.op
   let is_order = op != .equal and op != .unequal
   let is_short = p.bits(one) <= 64 and p.bits(many) <= 64
   let has_room = op == .less or op == .at_least or one.low > i256(least(i64))

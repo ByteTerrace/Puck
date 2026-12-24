@@ -1956,23 +1956,6 @@ positional fn convert_lanes(s: &Work, step: Pir.Step, packed: bool) {
 
 // ---- Conditions
 
-// The comparison that holds for operands the other way round.
-positional fn mirrored(op: Pir.Op) -> Pir.Op {
-  if op == .less { return .greater }
-  if op == .at_most { return .at_least }
-  if op == .greater { return .less }
-  return if op == .at_least then .at_most else op
-}
-
-// The one that holds where this one does not.
-positional fn inverse_of(op: Pir.Op) -> Pir.Op {
-  if op == .equal { return .unequal }
-  if op == .unequal { return .equal }
-  if op == .less { return .at_least }
-  if op == .at_most { return .greater }
-  return if op == .greater then .at_most else .less
-}
-
 // The kind to compare two values by: without a sign if neither has one, which only asks for the carry.
 positional fn plain_kind(s: &Work, a: u32, b: u32) -> Kinds.Kind {
   let kind = s.kind_of(a)
@@ -1992,7 +1975,7 @@ positional fn compared(s: &Work, step: Pir.Step) -> Compared {
   if not is_wide(kind) {
     let x = s.one(a)
     let y = s.one(b)
-    if is_number(x) and kind != .float32 { return Compared(a = y, b = x, op = mirrored(step.op), kind = kind) }
+    if is_number(x) and kind != .float32 { return Compared(a = y, b = x, op = step.op.mirrored(), kind = kind) }
     return Compared(a = x, b = y, op = step.op, kind = kind)
   }
   var x = s.pair(a, 0)
@@ -2002,7 +1985,7 @@ positional fn compared(s: &Work, step: Pir.Step) -> Compared {
   let plain = is_unsigned_word(p) and is_unsigned_word(q)
   if plain or (is_signed_word(p) and is_signed_word(q)) {
     let by: Kinds.Kind = if plain then .u64 else .i64
-    if is_number(x.low) { return Compared(a = y.low, b = x.low, op = mirrored(step.op), kind = by) }
+    if is_number(x.low) { return Compared(a = y.low, b = x.low, op = step.op.mirrored(), kind = by) }
     return Compared(a = x.low, b = y.low, op = step.op, kind = by)
   }
   var op = step.op
@@ -2010,7 +1993,7 @@ positional fn compared(s: &Work, step: Pir.Step) -> Compared {
     let was = x
     x = y
     y = was
-    op = mirrored(op)
+    op = op.mirrored()
   }
   if op != .equal and op != .unequal and is_number(y.low) and is_number(y.high) {
     let last = if has_sign(kind) then greatest(u64) >> 1 else greatest(u64)
@@ -2091,7 +2074,7 @@ positional fn branch(
     traits = traits,
     code = .jump_unless,
     kind = asked.kind,
-    op = if when then inverse_of(asked.op) else asked.op,
+    op = if when then asked.op.opposite() else asked.op,
   )
   if asked.wide { s.add(row, [], [asked.a, asked.b, asked.c, asked.d]) } else { s.add(row, [], [asked.a, asked.b]) }
 }
@@ -2123,17 +2106,8 @@ positional fn decided(s: &Work, condition: u32) -> Truth depth deepest bound mos
   if s.note(condition).tested != nowhere or kind == .float32 or is_wide(kind) or not is_number(x) or not is_number(y) {
     return .unknown
   }
-  let p: i64 = wrap(i64(x.number))
-  let q: i64 = wrap(i64(y.number))
-  let less = if has_sign(kind) then p < q else x.number < y.number
-  let same = x.number == y.number
-  let truth = if step.op == .equal then same
-      else if step.op == .unequal then not same
-      else if step.op == .less then less
-      else if step.op == .at_most then less or same
-      else if step.op == .greater then not (less or same)
-      else not less
-  return if truth then .yes else .no
+  let sign: u64 = if has_sign(kind) then 1 << 63 else 0
+  return if step.op.holds(x.number ^ sign, y.number ^ sign) then .yes else .no
 }
 
 // For a positive r the rounded root of n is less than r exactly if n is less than (r - 1/2)^2, which is n <= r(r - 1).
@@ -2144,7 +2118,7 @@ positional fn root_comparison(s: &Work, step: Pir.Step) -> bool {
   let first = s.note(a).root != nowhere
   let n = if first then s.note(a).root else s.note(b).root
   if n == nowhere { return false }
-  let op = if first then step.op else mirrored(step.op)
+  let op = if first then step.op else step.op.mirrored()
   let radius = if first then b else a
   if op != .less and op != .at_least { return false }
   let below = op == .less

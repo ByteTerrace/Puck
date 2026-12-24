@@ -78,7 +78,7 @@ positional fn by_carry(r: &Revisions.Revision, o: Operations.Operation) -> Opera
   let uses = r.uses(o)
   var made = o
   made.first = r.operands.count
-  made.op = if turns then Revisions.mirrored(o.op) else if o.op == .greater then .at_least else .less
+  made.op = if turns then o.op.mirrored() else if o.op == .greater then .at_least else .less
   for k in 0..o.defines { r.put(Operations.Operand(value = r.define(o, k))) }
   for k: u32 in 0..o.uses {
     r.put(if k > 1 or (k == 0 and not turns) then r.use(o, k)
