@@ -224,17 +224,13 @@ positional fn has_word(tree: &Grammar.Tree, words: [Shell.Path]) -> bool {
   return false
 }
 
-positional fn is_letter(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
-}
-
 /// Whether [word] stands in [text] behind one of the bytes [before], or anywhere if there are none, as a word.
 export positional fn says(text: [u8], word: [u8], before: [u8]) -> bool {
   let begins = word[0] else { return false }
   for k in 0..length(text) {
     if text[k] != begins or (text[k..sat(k + length(word))] else "") != word { continue }
     let first = if k == 0 then ' ' else text[k - 1]
-    if is_letter(first) or is_letter(text[sat(k + length(word))] else ' ') { continue }
+    if Texts.is_name_byte(c = first) or Texts.is_name_byte(c = text[sat(k + length(word))] else ' ') { continue }
     if before == "" or any(for c in before { c == first }) { return true }
   }
   return false

@@ -140,6 +140,22 @@ property(x: T) {
 
 identity(x: T) { lowest_bit(x = lowest_bit(x = x)) => lowest_bit(x = x) }
 
+/// Returns whether [x] is a power of two: 1, 2, 4 and so on. No number below 1 is one.
+export fn is_power_of_two(x: T) -> bool where T in integer { return x > 0 and x & (x - 1) == 0 }
+
+// Beside the count of the bits that are set.
+property(x: u64, wide: u256, signed: i64) {
+  is_power_of_two(x = x) == (popcount(x) == 1)
+  is_power_of_two(x = signed) == (signed > 0 and popcount(u64(wrap(u64(signed)))) == 1)
+  is_power_of_two(x = wide) == (wide != 0 and lzcnt(wide) + tzcnt(wide) + 1 == bits(u256))
+}
+
+example {
+  is_power_of_two(x = 1u32) and is_power_of_two(x = 1u256 << 255) and is_power_of_two(x = 64i256)
+  not is_power_of_two(x = 0u8) and not is_power_of_two(x = 6u64)
+  not is_power_of_two(x = i64(least(i64))) and not is_power_of_two(x = -4i256)
+}
+
 /// Returns the smallest power of two >= [x], or `0` if [x] is `0` or the result overflows `T`.
 export fn ceil_power_of_two(x: T) -> T where T in unsigned {
   // The answer is 2^n, where n is the bit length of x - 1. It reaches `bits(T)` in two cases only: [x] is 0 and x - 1

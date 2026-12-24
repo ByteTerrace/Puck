@@ -117,8 +117,6 @@ positional fn tree_of(a: &Answers.Answer, page: u32) -> &[Grammar.Tree] where le
   return view_from_pointer(&[Grammar.Tree], address(file.tree), 1)
 }
 
-positional fn lower(c: u8) -> u8 { return if c >= 'A' and c <= 'Z' then c + 32 else c }
-
 positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
   let t = &a.table
   let home = Workspace.home(&m)
@@ -275,10 +273,10 @@ positional fn to_source(a: &Answers.Answer, j: &Job, from: [u8], to: u32) -> [u8
 positional fn anchor(a: &Answers.Answer, tree: &Grammar.Tree, one: Place) -> [u8] {
   let all = stack(Lists.List(u8))
   a.table.room.push(&all, '#')
-  for c in one.name { a.table.room.push(&all, lower(c)) }
+  for c in one.name { a.table.room.push(&all, Texts.lowercase(c = c)) }
   if one.clash {
     a.table.room.push(&all, '-')
-    for c in kind_of(tree.kind(one.node)) { a.table.room.push(&all, lower(c)) }
+    for c in kind_of(tree.kind(one.node)) { a.table.room.push(&all, Texts.lowercase(c = c)) }
   }
   return all.used()
 }
@@ -498,15 +496,6 @@ positional fn summary(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) -> 
   return kind_of(kind)
 }
 
-positional fn is_text_less(a: [u8], b: [u8]) -> bool {
-  for k in 0..min(length(a), length(b)) {
-    let x = lower(a[k])
-    let y = lower(b[k])
-    if x != y { return x < y }
-  }
-  return length(a) < length(b)
-}
-
 // The numbers from 0 to before [count] in the order of [less].
 fn ordered(a: &Answers.Answer, count: u64, less: fn(a: u32, b: u32) -> bool) -> [u32] {
   let all: &[u32] = a.table.room.zeros(count)
@@ -527,7 +516,11 @@ positional fn index(a: &Answers.Answer, j: &Job) {
     let x = leaves[n] else Leaf()
     let y = leaves[o] else Leaf()
     let is_engine = (kinds[n] else 9) == 5
-    if is_engine and x.folder != y.folder { is_text_less(x.folder, y.folder) } else { is_text_less(x.label, y.label) }
+    if is_engine and x.folder != y.folder {
+      Texts.is_word_before(a = x.folder, b = y.folder)
+    } else {
+      Texts.is_word_before(a = x.label, b = y.label)
+    }
   })
   for section in 0..length(sections) {
     if not any(for k in kinds { k == section }) { continue }
@@ -570,14 +563,14 @@ positional fn index(a: &Answers.Answer, j: &Job) {
   let names = ordered(a = &a, count = length(places), less = (n, o) {
     let x = places[n] else Place()
     let y = places[o] else Place()
-    if Texts.is_same_word(a = x.name, b = y.name) { n < o } else { is_text_less(x.name, y.name) }
+    if Texts.is_same_word(a = x.name, b = y.name) { n < o } else { Texts.is_word_before(a = x.name, b = y.name) }
   })
   for said in 0..2 {
     var letter: u8 = 0
     for k in names {
       let one = places[k] else { break }
       if not one.seen or one.head != k { continue }
-      let c = lower(one.name[0] else '_')
+      let c = Texts.lowercase(c = one.name[0] else '_')
       let big: u8 = if c >= 'a' and c <= 'z' then c - 32 else c
       if c != letter {
         if said == 0 {
@@ -732,14 +725,14 @@ positional fn is_taken_before(a: Taking, b: Taking, a_common: bool, b_common: bo
   }
   let x = bare(a.type)
   let y = bare(b.type)
-  if not Texts.is_same_word(a = x, b = y) { return is_text_less(x, y) }
+  if not Texts.is_same_word(a = x, b = y) { return Texts.is_word_before(a = x, b = y) }
   if a.type != b.type {
     return Views.is_less(a = b.type, b = a.type) != (length(a.type) < length(b.type))
         and length(a.type) <= length(b.type)
   }
   if (a.link == "") != (b.link == "") { return a.link == "" }
   if a.gives != b.gives { return b.gives }
-  return is_text_less(a.link, b.link)
+  return Texts.is_word_before(a = a.link, b = b.link)
 }
 
 positional fn say_part(a: &Answers.Answer, words: [u8]) {
@@ -817,7 +810,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   if one.clash {
     a.say(" (")
     let name = kind_of(kind)
-    for c in name { a.say(stack([lower(c)])) }
+    for c in name { a.say(stack([Texts.lowercase(c = c)])) }
     a.say(")")
   }
   a.say("\n")
@@ -983,7 +976,7 @@ positional fn say_relations(a: &Answers.Answer, j: &Job, at: u32, folder: [u8]) 
 positional fn is_leaf_before(leaves: [Leaf], a: u32, b: u32) -> bool {
   let x = (leaves[a] else Leaf()).label
   let y = (leaves[b] else Leaf()).label
-  return if Texts.is_same_word(a = x, b = y) then a < b else is_text_less(x, y)
+  return if Texts.is_same_word(a = x, b = y) then a < b else Texts.is_word_before(a = x, b = y)
 }
 
 // Says the places [all] by their modules, those with the most first.

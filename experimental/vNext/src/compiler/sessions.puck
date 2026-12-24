@@ -1262,16 +1262,13 @@ positional fn numbers_of(s: &Session, realm: &Realm, world: Part, i: Worlds.Inst
   return text.used()
 }
 
-positional fn is_letter(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
-}
-
 // Whether [name] stands in [text] as a word.
 positional fn names(text: [u8], name: [u8]) -> bool {
   for k in 0..length(text) {
     if (text[k..sat(k + length(name))] else "") != name { continue }
     let before = if k == 0 then ' ' else text[k - 1]
-    if not is_letter(before) and not is_letter(text[k + length(name)] else ' ') { return true }
+    if not Texts.is_name_byte(c = before)
+        and not Texts.is_name_byte(c = text[k + length(name)] else ' ') { return true }
   }
   return false
 }

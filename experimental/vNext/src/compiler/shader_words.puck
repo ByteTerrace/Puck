@@ -10,6 +10,7 @@ import Kinds
 import Lists
 import Memory
 import Pir
+import Spans
 import Supplies
 import ShaderCode
 import Spirv
@@ -336,7 +337,7 @@ positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
   let b = g.blocks.used()[number] else { return }
   w.tell(.label, [w.label(number)])
   for k in 0..b.phis.count {
-    let phi = g.phis.used()[u64(b.phis.at) + k] else { return }
+    let phi = b.phis.get(g.phis.used(), k) else { return }
     w.tell(.phi, [
         w.type_id(g.type_of(phi.out)),
         w.value_id(&g, phi.out),
@@ -347,7 +348,7 @@ positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
       ])
   }
   for k in 0..b.nodes.count {
-    let n = g.nodes.used()[u64(b.nodes.at) + k] else { return }
+    let n = b.nodes.get(g.nodes.used(), k) else { return }
     w.node(&g, n)
   }
   if b.merge != ShaderCode.nowhere {

@@ -23,6 +23,7 @@ import Supplies
 import Swaps
 import Texts
 import TrialCode
+import Views
 
 const nowhere: u32 = Pir.nowhere
 /// The address of the frame that a function gets its arguments in.
@@ -234,7 +235,7 @@ export positional fn set_out(
     }
     let bytes = leaf.type.kind.bytes()
     for lane in 0..u32(leaf.type.lanes) {
-      to[at] = read(r.memory, sat(leaf.at + lane * bytes), bytes) else { break }
+      to[at] = Views.read_number(r.memory, sat(leaf.at + lane * bytes), bytes, 0u128) else { break }
       wrap(at += 1)
     }
   }
@@ -261,15 +262,9 @@ export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, 
     t.line = wrap(u32((r.handed()[0] else 0)))
     return t.line != 0
   }
-  t.line = wrap(u32(read(r.memory, 0, 4)))
+  t.line = Views.read_number(r.memory, 0, 4, 0u32)
   r.unwind(0)
   return stop != .tired
-}
-
-positional fn read(memory: [u8], at: u32, bytes: u32) -> u128 {
-  var made: u128 = 0
-  for k in 0..min(bytes, 16) { made = made | (u128(memory[sat(at + k)] else 0) << (8 * k)) }
-  return made
 }
 
 // Calls the machine code in [image] of the block, and says whether it fails.
@@ -604,9 +599,7 @@ positional fn write_reported(r: &Supplies.Supply, to: &Lists.List(u8), memory: [
   if type.lanes > 1 { r.push(&to, '(') }
   for k in 0..u32(type.lanes) {
     if k > 0 { r.push_all(&to, ", ") }
-    var number: u256 = read(memory, sat(at + k * bytes), min(bytes, 16))
-    if bytes > 16 { number = number | (u256(read(memory, sat(at + 16), 16)) << 128) }
-    Drawn.write_number(&r, &to, type.kind, number)
+    Drawn.write_number(&r, &to, type.kind, Views.read_number(memory, sat(at + k * bytes), bytes, 0u256))
   }
   if type.lanes > 1 { r.push(&to, ')') }
 }
@@ -633,7 +626,7 @@ positional fn tell(
   var memory: [u8] = t.run.memory
   if image != nowhere {
     memory = code.frame
-    t.line = if code.ended.line != 0 then code.ended.line else wrap(u32(read(memory, 0, 4)))
+    t.line = if code.ended.line != 0 then code.ended.line else Views.read_number(memory, 0, 4, 0u32)
   }
   let at = stands(&c, test.node, t.line)
   let to = stack(Lists.List(u8))

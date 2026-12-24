@@ -4,6 +4,7 @@
 ///
 /// All numbers here have 256 bits at most, as those of a formula must. [Plans.full] says that one had more.
 module Planning
+import Bits
 import Bounds
 import Formulas
 import Kinds
@@ -106,9 +107,6 @@ export positional fn scale(kind: Kinds.Kind) -> i256 in 1..=1 << 62 {
 
 // ---- Numbers
 
-/// Whether [number] is a power of two.
-export positional fn is_power(number: i256) -> bool { return number > 0 and number & (number - 1) == 0 }
-
 /// `a * b`, or the end of all numbers that it goes past.
 export positional fn product(p: &Plans, a: i256, b: i256) -> i256 {
   if a == 1 { return b }
@@ -149,7 +147,7 @@ export positional fn common(a: i256, b: i256) -> i256 {
 /// `n / d` for a [d] above zero, or the number below.
 export positional fn below(n: i256, d: i256) -> i256 {
   if d <= 1 { return n }
-  if is_power(d) { return n >> sat(Limbs.length_of(d) - 1) }
+  if Bits.is_power_of_two(x = d) { return n >> sat(Limbs.length_of(d) - 1) }
   return if n % d < 0 then sat(n / d - 1) else n / d
 }
 

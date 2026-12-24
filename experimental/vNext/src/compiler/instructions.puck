@@ -1,6 +1,7 @@
 /// The x86-64 instructions that the compiler uses (Intel SDM Vol. 2): one table that Assembler writes them by, [read]
 /// reads them by and Listing prints them by.
 module Instructions
+import Views
 
 // A line of the table is a name, the operands, the code and the forms, and after `>` what general registers it writes.
 //
@@ -300,9 +301,7 @@ positional fn column(line: [u8], k: u32) -> [u8] {
 
 /// Up to sixteen letters as one number, as [Row.name] holds them.
 export positional fn letters(text: [u8]) -> u128 {
-  var all: u128 = 0
-  for i in 0..min(length(text), 16) { all = all | (u128(text[i]) << (8 * i)) }
-  return all
+  return Views.read_number(text, 0, 16, 0u128)
 }
 
 // How the row [r] takes its operands, or if [shorter], without the one that VEX names. Then that has to be there.

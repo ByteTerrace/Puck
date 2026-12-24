@@ -24,6 +24,7 @@ import Supplies
 import Telling
 import Texts
 import Types
+import Views
 
 /// In place of any number: there is none.
 export const nowhere: u32 = Pir.nowhere
@@ -1540,16 +1541,13 @@ export positional fn run(c: &Checking, bytes: [u8]) -> u32 {
 /// The run of the whole number [value], as [Types.Type.low] has it.
 export positional fn limit(c: &Checking, value: i256) -> u32 {
   let bytes = stack([u8; 32])
-  for k in 0..32 { bytes[k] = wrap(u8(value >> (8 * k))) }
+  Views.write_number(&bytes, 0, 32, wrap(u256(value)))
   return c.run(bytes)
 }
 
 /// The number that the run [run] is.
 export positional fn limit_of(c: &Checking, run: u32) -> i256 {
-  var bits: u256 = 0
-  let bytes = c.text(run)
-  for k in 0..min(length(bytes), 32) { bits = bits | (u256(bytes[k]) << (8 * k)) }
-  return wrap(i256(bits))
+  return wrap(i256(Views.read_number(c.text(run), 0, 32, 0u256)))
 }
 
 /// Where a number of the type [type] lies, or each lane of a vector.

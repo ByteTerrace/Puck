@@ -593,7 +593,7 @@ positional fn stopped_at(m: &Shell.Shell, h: &Replays.History, path: [u8]) -> bo
 struct Stopped { world: [u8] id: [u8] tick: u64 plan: [u8] cause: [u8] input: [u8] }
 
 positional fn is_hex(text: [u8], digits: u64) -> bool {
-  return length(text) == digits and not any(for c in text { not ((c >= '0' and c <= '9') or (c >= 'a' and c <= 'f')) })
+  return length(text) == digits and all(for c in text { Texts.is_lower_hex(c = c) })
 }
 
 const input_front: [u8] = "; its input is "

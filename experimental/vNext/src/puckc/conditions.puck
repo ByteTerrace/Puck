@@ -6,6 +6,7 @@ import Edited
 import Lists
 import Measured
 import Supplies
+import Texts
 
 /// What a column holds.
 export enum What: u8 {
@@ -158,9 +159,6 @@ export enum Does: u8 {
 /// A part of a condition. Those of a whole one stand in the order in which they are worked out.
 export struct Part { does: Does = .number number: u64 = 0 text: [u8] = "" }
 
-positional fn is_letter(c: u8) -> bool { return (c | 32 >= 'a' and c | 32 <= 'z') or c == '_' }
-positional fn is_digit(c: u8) -> bool { return c >= '0' and c <= '9' }
-
 // Takes the next word of `rest[0]`, or nothing at its end.
 positional fn next_word(rest: &[[u8]; 1]) -> [u8] {
   var text = rest[0]
@@ -170,10 +168,11 @@ positional fn next_word(rest: &[[u8]; 1]) -> [u8] {
     return ""
   }
   var end: u64 = 1
-  if is_letter(first) or is_digit(first) {
+  if Texts.is_name_start(c = first) or Texts.is_digit(c = first) {
     while end < length(text) bound 65536 {
       let c = text[end]
-      let goes_on = is_digit(c) or c == '.' or (is_letter(first) and (is_letter(c) or c == '\''))
+      let goes_on = Texts.is_digit(c = c) or c == '.'
+          or (Texts.is_name_start(c = first) and (Texts.is_name_start(c = c) or c == '\''))
       if not goes_on { break }
       end += 1
     }
@@ -191,7 +190,7 @@ positional fn number_of(text: [u8]) -> u64 {
   var is_past = false
   for c in text {
     if c == '.' { is_past = true }
-    if not is_digit(c) or places == 3 { continue }
+    if not Texts.is_digit(c = c) or places == 3 { continue }
     made = sat(sat(made * 10) + sat(c - '0'))
     if is_past { sat(places += 1) }
   }
@@ -221,7 +220,7 @@ positional fn rank(does: Does) -> u32 {
 // Reads a number or a column into [to]. Returns what is wrong, or nothing.
 positional fn read_number(r: &Supplies.Supply, word: [u8], to: &Lists.List(Part)) -> [u8] {
   let first = word[0] else { return "The condition ends where a word or a number has to stand." }
-  if is_digit(first) {
+  if Texts.is_digit(c = first) {
     r.push(&to, Part(does = .number, number = number_of(word)))
     return ""
   }

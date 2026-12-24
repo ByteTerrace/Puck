@@ -14,6 +14,7 @@ import Hashes
 import Measures
 import Memory
 import Readers
+import Texts
 import Views
 
 // The kinds of type records that are no plain number.
@@ -165,11 +166,6 @@ positional fn carry_half(s: &Work) -> u32 in 0..=65535 { return load(u16, s.carr
 positional fn carry_word(s: &Work) -> u32 { return load(u32, s.carry(4)) else 0 }
 positional fn carry_string(s: &Work) -> [u8] { return s.carry(s.carry_half()) }
 
-positional fn is_letter(c: u8) -> bool {
-  let small = c | 32
-  return (small >= 'a' and small <= 'z') or (c >= '0' and c <= '9') or c == '_'
-}
-
 positional fn string_at(of: [u8], at: u32) -> [u8] {
   let r = stack(Readers.Reader)
   r.open(of[at..] else "")
@@ -180,7 +176,7 @@ positional fn string_at(of: [u8], at: u32) -> [u8] {
 positional fn carry_key(s: &Work) -> [u8] {
   let at = wrap(length(s.draft) - length(s.r.rest))
   let key = s.carry_string()
-  if key == "" or length(key) > 64 or any(for c in key where not is_letter(c)) { s.refuse(.key) }
+  if key == "" or length(key) > 64 or any(for c in key where not Texts.is_name_byte(c = c)) { s.refuse(.key) }
   let since = s.record
   let draft = s.draft
   let number: u32 in 0..=Indexes.most = at else {
