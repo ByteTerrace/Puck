@@ -45,3 +45,8 @@ example {
   sum == 8 and nothing == none and five == 5 and four == 4
   blocks(a = 5) == 6 and named(a = 5) == 5 and placed(a = 2) == 7
 }
+
+example {
+  // Of these there are more than the constants asked for, whose rows are gone.
+  like(x = 1u8) == 1 and like(x = 2u16) == 2 and like(x = 3u64) == 3 and like(x = 4i8) == 4
+}
