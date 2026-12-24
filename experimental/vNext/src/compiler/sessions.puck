@@ -2116,6 +2116,7 @@ const failed_property: [u8] = "`property` test failed\nnote: {a}\nhelp: Check th
 const failed_identity: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
 const failed_answer: [u8] = "What stands behind `via` is not the value in the middle\nnote: {a}\nhelp: Correct the call inside the left side or the other way to its value: they differ."
 const idle_identity: [u8] = "Too few inputs meet the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
+const scarce_inputs: [u8] = "Too few inputs were found that these types allow\nnote: {a}\nhelp: Take the numbers by themselves and make the struct of them in the block. With `else { return true }` it passes over those that the `where` refuses."
 const circular_answer: [u8] = "The answer after `via` calls a function under test\nnote: {a} A mistake in it would then show nowhere.\nhelp: Work out the value in the middle without the two functions of the left side."
 const unused_identity: [u8] = "The right side of this `=>` never takes the place of the left one\nnote: {a}\nhelp: Write `==`. That is tried as well."
 const unproved_identity: [u8] = "Nothing shows that this `=>` holds for every input\nnote: {a}\nhelp: Write `==`, which tries the line and changes no code. Or give the parameters ranges so small that every input can be tried."
@@ -2131,6 +2132,7 @@ positional fn tell_failures(s: &Session, source: u32, failures: [Tried.Failure])
         else if x.about == .identity then failed_identity
         else if x.about == .answer then failed_answer
         else if x.about == .idle then idle_identity
+        else if x.about == .scarce then scarce_inputs
         else if x.about == .circular then circular_answer
         else if x.about == .unused then unused_identity
         else if x.about == .unproved then unproved_identity
@@ -2192,11 +2194,12 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   if not any(for x in c.tests.used() { x.sort == .example or x.sort == .property }) { return true }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
+  // Whoever links this code later, as `plant` does, gets the lines that hold too.
+  s.take_held(at, &c.module)
   let own = stack(Pir.Module)
   s.take_module(&own, &c.module, &s.trial, true)
   if s.trial.short { return false }
   if not s.is_sound(at, &own) { return true }
-  s.take_held(at, &own)
   if s.linked(at, &own, true, "") == 0 { return true }
   let failures = stack(Lists.List(Tried.Failure))
   s.trial_arena.reset(0)

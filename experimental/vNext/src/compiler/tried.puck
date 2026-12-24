@@ -69,7 +69,8 @@ export struct Told {
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
 /// not the value in the middle ([About.answer]), or it is worked out by what it is to try ([About.circular]). It can be
 /// [About.idle], where too few inputs meet what stands behind its `when`, and [About.unused] with a right side that
-/// never takes the place of the left one, or [About.unproved], where nothing shows that it could ([Settled]).
+/// never takes the place of the left one, or [About.unproved], where nothing shows that it could ([Settled]). A block
+/// is [About.scarce] if too few inputs were found that its types allow.
 export enum About: u8 {
   example = 0
   property = 1
@@ -79,6 +80,7 @@ export enum About: u8 {
   circular = 5
   unused = 6
   unproved = 7
+  scarce = 8
 }
 
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
@@ -392,6 +394,18 @@ positional fn is_lacking(met: &Met, needed: u32) -> bool {
   return any(for k in 0..met.asked { met.counts[k] < needed })
 }
 
+positional fn too_few(room: &Supplies.Supply, count: u64, of: u64, what: [u8], needed: u32) -> [u8] {
+  return room.joined([
+    room.decimal(count),
+    " of ",
+    room.decimal(of),
+    what,
+    ", and it takes ",
+    room.decimal(needed),
+    "."
+  ])
+}
+
 // Tells what else is wrong with the lines of the `identity` [test], which hold for all inputs tried. That says nothing
 // of a line whose condition fewer than [needed] of them met.
 positional fn tell_lines(
@@ -412,14 +426,7 @@ positional fn tell_lines(
     if Equations.clause(&c, at, "when") != nowhere {
       let count = met.counts[nth]
       if count < needed {
-        let to = stack(Lists.List(u8))
-        room.push_number(&to, count)
-        room.push_all(&to, " of ")
-        room.push_number(&to, u32(min(tried, greatest(u32))))
-        room.push_all(&to, " inputs meet it, and it takes ")
-        room.push_number(&to, needed)
-        room.push_all(&to, ".")
-        room.push(&failures, failure(&c, .idle, at, to.used()))
+        room.push(&failures, failure(&c, .idle, at, too_few(&room, count, tried, " inputs meet it", needed)))
       }
       nth += 1
     }
@@ -485,6 +492,8 @@ export positional fn try_block(
   var place: u64 = 0
   var failed = false
   var image = nowhere
+  // Whether some could not be made.
+  var is_missing = false
   // How many inputs the interpreter tried. The machine code goes on where that would take too long.
   var ran: u64 = 0
   let is_identity = about(&c, test) == .identity
@@ -493,12 +502,19 @@ export positional fn try_block(
   let ends: u64 = if is_identity and not is_whole then Drawn.ends(&i) else 0
   if not is_whole { count = sat(count + ends) }
   while place < count bound greatest(u32) {
+    var is_made = true
     if is_whole {
       Drawn.nth(&i, &room, place, &now)
     } else if place < ends {
-      Drawn.at_ends(&i, &room, place, &now)
+      is_made = Drawn.at_ends(&i, &room, place, &now)
     } else {
-      Drawn.input(&i, &room, place - ends, &now)
+      is_made = Drawn.input(&i, &room, place - ends, &now)
+    }
+    if not is_made {
+      sat(place += 1)
+      is_missing = true
+      if place == count and tried > 0 and tried < enough and count < most_drawn { sat(count += Drawn.cases) }
+      continue
     }
     sat(tried += 1)
     if t.spent <= most_of_block {
@@ -546,6 +562,11 @@ export positional fn try_block(
   if is_all { sat(told.whole += 1) }
   if failed { image = nowhere }
   if not failed and image == nowhere {
+    if is_missing and tried < enough {
+      let note = too_few(&room, tried, place, " draws gave one", enough)
+      room.push(&failures, failure(&c, .scarce, c.child(test.node, .Parameters), note))
+      return
+    }
     if is_identity {
       tell_lines(&c, &m, &room, test, f, &met, if is_all then 1 else enough, tried, &failures)
     }

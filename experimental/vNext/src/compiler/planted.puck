@@ -386,7 +386,12 @@ positional fn notices(
   if few { count = min(count, first_draws) }
   var place: u64 = 0
   while place < count bound greatest(u32) {
-    if is_whole { Drawn.nth(&i, &room, place, &now) } else { Drawn.input(&i, &room, place, &now) }
+    var is_made = true
+    if is_whole { Drawn.nth(&i, &room, place, &now) } else { is_made = Drawn.input(&i, &room, place, &now) }
+    if not is_made {
+      sat(place += 1)
+      continue
+    }
     if t.fails_with(&room, &i, &now, row) { return true }
     // One that does not end notices it too.
     if t.tired { return not few }
@@ -512,9 +517,14 @@ positional fn ask(
   var passed: u32 = 0
   while not is_found and place < count and passed < passed_over bound greatest(u32) {
     if sat(b.home.trial.spent + now.trial.spent) > most_steps { break }
-    if is_whole { Drawn.nth(&q.takes, &b.work, place, &found) } else { Drawn.input(&q.takes, &b.work, place, &found) }
+    var is_made = true
+    if is_whole {
+      Drawn.nth(&q.takes, &b.work, place, &found)
+    } else {
+      is_made = Drawn.input(&q.takes, &b.work, place, &found)
+    }
     sat(place += 1)
-    if not differs(&b, &now, &q, &found) { continue }
+    if not is_made or not differs(&b, &now, &q, &found) { continue }
     if passes_over(&b, &c, &m, &q, &found) {
       if passed == 0 { one.shown = call_text(&b.room, &c, &q, &found) }
       sat(passed += 1)
@@ -657,7 +667,7 @@ positional fn asked(
     let draws: u32 = if i.items.count == 0 then 1 else Drawn.cases
     for k in 0..draws {
       if is_found or spent > most_steps or q.calls > most_asked { break }
-      Drawn.input(&i, &b.work, k, &one)
+      if not Drawn.input(&i, &b.work, k, &one) { continue }
       let there = &b.asks.run.memory
       Drawn.write(&i, &one, &there)
       var stop = Tried.set_out(&b.room, &i, &b.asks, row, true)
@@ -668,7 +678,8 @@ positional fn asked(
         if q.calls > most_asked { break }
         if gather(&b.asks.run, &q.takes, &frame) {
           Drawn.read_back(&q.takes, &b.work, frame, &to)
-          is_found = differs(&b, &now, &q, &to) and not passes_over(&b, &c, &m, &q, &to)
+          // Of a long view only its first elements came along, and these can be too few for what a fact says.
+          is_found = Drawn.allows(&q.takes, &to) and differs(&b, &now, &q, &to) and not passes_over(&b, &c, &m, &q, &to)
         }
         stop = b.asks.run.answer(.asks_call, &source)
       }
@@ -766,7 +777,7 @@ positional fn ends_without(
   let put_in = stack(Drawn.Input)
   // Draws of what the sentence takes besides.
   for n in 0..8 {
-    Drawn.input(&i, &b.work, n, &drawn)
+    if not Drawn.input(&i, &b.work, n, &drawn) { continue }
     Edited.empty(&put_in.numbers, true)
     Edited.empty(&put_in.runs, true)
     for k in 0..length(own) {
@@ -788,6 +799,7 @@ positional fn ends_without(
         b.work.push(&put_in.runs, Spans.since(at = at, end = put_in.numbers.count))
       }
     }
+    if not Drawn.allows(&i, &put_in) { return false }
     let to = &b.sentence.run.memory
     Drawn.write(&i, &put_in, &to)
     if Tried.fails(&b.room, &i, &b.sentence, row, true) or b.sentence.tired { return false }
