@@ -165,6 +165,24 @@ export fn begins_line(of: &Tokens, index: u32) -> bool {
   return any(for byte in of.trivia(index) where byte == '\n')
 }
 
+/// Returns how many bytes stand before the token [index] on its line.
+export positional fn column(of: &Tokens, index: u32) -> u32 {
+  let start = of.token(index = index).start
+  var line = start
+  while line > 0 and (of.source[line - 1] else 0) != '\n' bound Views.most { line = line - 1 }
+  return wrap(start - line)
+}
+
+/// Returns whether the token [index] goes on with the line before and looks as if it began a value of its own: a `-`, a
+/// `&` or a `.` right in front of what follows, no further in than the byte [column] where the statement begins.
+export positional fn looks_new(of: &Tokens, index: u32, column: u32) -> bool {
+  let kind = of.kinds[index] else .End
+  return (kind == .Minus or kind == .Ampersand or kind == .Dot)
+      and of.begins_line(index = index)
+      and of.trivia(index + 1 else 0) == ""
+      and of.column(index) <= column
+}
+
 /// Returns the bytes of the token [index] as the source has them.
 export fn text(of: &Tokens, index: u32) -> [u8] {
   let one = of.token(index)

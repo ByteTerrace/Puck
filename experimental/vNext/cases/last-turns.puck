@@ -1,0 +1,78 @@
+/// A turn that asks whether another one follows, as `i + 1 < n` does, asks what the loop itself asks at its end. Where
+/// many turns are done at once the last one has another answer than the others, so it is done by itself.
+module LastTurns
+
+fn sum_next(v: [u32]) -> u64 {
+  let n = length(v)
+  var sum: u64 = 0
+  for i in 0..n { sum = wrap(sum + (if i + 1 < n then v[i + 1] else 0)) }
+  return sum
+}
+property(n: u32 in 1..80) {
+  let v = stack([u32; 80])
+  v = 1
+  sum_next(v = v[0..n]) == n - 1
+}
+
+fn sum_or(v: [u8]) -> u64 {
+  let n = length(v)
+  var sum: u64 = 0
+  for i in 0..n { sum = wrap(sum + (if i + 1 < n then u64(v[i]) else 1000)) }
+  return sum
+}
+property(n: u32 in 1..80) {
+  let v = stack([u8; 80])
+  v = 1
+  sum_or(v = v[0..n]) == u64(n - 1) + 1000
+}
+
+fn count_ones(v: [u64]) -> u64 {
+  let n = length(v)
+  var count: u64 = 0
+  for i in 0..n { if i + 1 < n and v[i] == 1 { count = wrap(count + 1) } }
+  return count
+}
+property(n: u32 in 1..80) {
+  let v = stack([u64; 80])
+  v = 1
+  count_ones(v = v[0..n]) == n - 1
+}
+
+fn greatest_before(v: [u16]) -> u16 {
+  let n = length(v)
+  var most: u16 = 0
+  for i in 0..n {
+    let more = i + 1 < n
+    most = max(most, if more then v[i] else 0)
+  }
+  return most
+}
+property(n: u32 in 1..80) {
+  let v = stack([u16; 80])
+  v[n - 1] = 7
+  greatest_before(v = v[0..n]) == 0
+}
+
+// Each number less the next one, and the last as it is.
+fn differ(v: [u32], to: &[u32]) {
+  let n = length(v)
+  if length(to) != n { return }
+  for i in 0..n { to[i] = if i + 1 < n then wrap(v[i] - v[i + 1]) else v[i] }
+}
+property(n: u32 in 1..80) {
+  let v = stack([u32; 80])
+  let to = stack([u32; 80])
+  v = 1
+  differ(v = v[0..n], to = &to[0..n])
+  all(for i in 0..n { to[i] == (if i == n - 1 then 1 else 0) })
+}
+
+fn mark_last(to: &[u8]) {
+  let n = length(to)
+  for i in 0..n { if not (i + 1 < n) { to[i] = 9 } }
+}
+property(n: u32 in 1..80) {
+  let to = stack([u8; 80])
+  mark_last(to = &to[0..n])
+  all(for i in 0..80 { to[i] == (if i == n - 1 then 9 else 0) })
+}
