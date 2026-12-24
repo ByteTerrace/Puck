@@ -252,7 +252,7 @@ export positional fn use(c: &Checking.Checking, node: u32, ask: u32, holds: u32,
       let value = c.args.get(at) else { return }
       sat(at += 1)
       let full = Bounds.full(one.kind)
-      if (one.limits.low <= full.low and one.limits.high >= full.high) or is_taken(&c, left, from, value, one.limits) {
+      if full.within(one.limits) or is_taken(&c, left, from, value, one.limits) {
         continue
       }
       for lane in 0..max(one.lanes, 1) {
@@ -261,8 +261,10 @@ export positional fn use(c: &Checking.Checking, node: u32, ask: u32, holds: u32,
           let row = Pir.Step(op = .extract, number = lane)
           own = c.draft.put(row, [value], Pir.single(kind = one.kind), full, c.labels.t)
         }
-        if one.limits.low > full.low { Reports.asks(&c, asked(&c, .at_least, own, one.kind, one.limits.low)) }
-        if one.limits.high < full.high { Reports.asks(&c, asked(&c, .at_most, own, one.kind, one.limits.high)) }
+        let low = one.limits.low
+        let high = one.limits.high
+        if full.low.is_below(low) { Reports.asks(&c, asked(&c, .at_least, own, one.kind, low.at)) }
+        if high.is_below(full.high) { Reports.asks(&c, asked(&c, .at_most, own, one.kind, high.at)) }
       }
     }
   }
@@ -290,7 +292,7 @@ positional fn is_taken(c: &Checking.Checking, left: u32, from: u32, value: u32, 
         while c.draft.code.step(c.draft.code.maker(here)).op == .prove bound nowhere {
           here = c.draft.code.read_at(c.draft.code.maker(here), 0)
         }
-        if here == value and own.limits.low >= limits.low and own.limits.high <= limits.high { return true }
+        if here == value and own.limits.within(limits) { return true }
       }
     }
   }

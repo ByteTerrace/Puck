@@ -10,6 +10,7 @@
 /// stand before it.
 module Draft
 import Bounds
+import Edges
 import Edited
 import Evaluator
 import Growable
@@ -168,7 +169,7 @@ export positional fn is_full(d: &Draft) -> bool { return d.code.room.short }
 
 /// A new value of [type] that lies in [range], and goes by [label].
 export positional fn value(d: &Draft, type: Pir.Type, range: Bounds.Range, label: u32) -> u32 {
-  d.code.room.push(&d.about, Known(range = range.kept(type.kind), label = label))
+  d.code.room.push(&d.about, Known(range = range, label = label))
   d.code.room.push(&d.code.notes, Edited.Note())
   return d.code.room.put(&d.code.values, Pir.Value(type = type, step = nowhere))
 }
@@ -224,15 +225,7 @@ export positional fn reach(d: &Draft, step: u32) -> Reach {
 
 /// Has [value] lie in [range] from here on.
 export positional fn set_range(d: &Draft, value: u32, range: Bounds.Range) {
-  let known = &d.about.used()[value] else { return }
-  known.range = d.kept(value, range)
-}
-
-/// [range] as it is kept for [value]: as it stands for a constant, which is read from it, and else as [Bounds.kept]
-/// says.
-export positional fn kept(d: &Draft, value: u32, range: Bounds.Range) -> Bounds.Range {
-  if d.code.step(d.code.maker(value)).op == .constant { return range }
-  return Bounds.kept(range, d.code.type(value).kind)
+  if let known = &d.about.used()[value] { known.range = range }
 }
 
 /// Marks the place behind all others, for what [put_after] puts there later. The mark is a step that does nothing, and
@@ -271,7 +264,7 @@ export positional fn put(
   return made
 }
 
-/// The step that gives the constant [number] of [kind], behind the step [after].
+/// The step that gives the constant [number] of [kind], behind the step [after]. For `u256` that gives the bits.
 export positional fn constant_after(d: &Draft, after: u32, kind: Kinds.Kind, number: i256, label: u32) -> u32 {
   return d.typed_after(after, Pir.single(kind = kind), number, label)
 }
@@ -282,7 +275,7 @@ export positional fn typed_after(d: &Draft, after: u32, type: Pir.Type, number: 
   // The bits of a number with a floating point say nothing of where it lies.
   let made = d.value(type, Bounds.any, label)
   let at = d.put_after(after, Pir.Step(op = .constant, extra = lanes), d.code.no_values(), [made])
-  if not type.kind.is_float() { d.set_range(made, Bounds.exactly(number)) }
+  if not type.kind.is_float() { d.set_range(made, Bounds.only(Edges.read(type.kind, number))) }
   return at
 }
 
@@ -330,7 +323,7 @@ export positional fn behind_constants(d: &Draft, after: u32) -> u32 {
 /// Has the constant that [value] is, which only one step reads, be the number of the type [kind].
 export positional fn become(d: &Draft, value: u32, kind: Kinds.Kind) {
   let type = Pir.single(kind = kind)
-  let number = known(&d, value)[0].range.low
+  let number = known(&d, value)[0].range.low.at
   let lanes = d.code.lanes_of(Bounds.bits(kind, number), type)
   if let step = &d.code.steps.used()[d.code.maker(value)] { step.extra = lanes }
   d.retype(value, kind)
@@ -348,9 +341,10 @@ export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: b
   let known = d.known(value)[0]
   let type = d.code.type(value)
   let at = d.code.numbers.count
-  d.code.room.push(&d.code.numbers, wrap(u128(range.low)))
-  d.code.room.push(&d.code.numbers, wrap(u128(range.high)))
-  let traits: Pir.Traits = if range.excludes_zero() and range.low <= 0 and range.high >= 0 then .nonzero else .none
+  d.code.room.push(&d.code.numbers, wrap(u128(range.low.at)))
+  d.code.room.push(&d.code.numbers, wrap(u128(range.high.at)))
+  let is_around = range.low.near() <= 0 and range.high.near() >= 0
+  let traits: Pir.Traits = if is_around and range.excludes_zero() then .nonzero else .none
   let extra = Spans.Span(at = at, count = 2)
   let row = Pir.Step(op = .prove, traits = traits, extra = extra, mark = if always then 0 else optional)
   if after == nowhere { return d.put(row, [value], type, range, known.label) }
@@ -429,7 +423,7 @@ export positional fn past_zeros(d: &Draft, at: u32) -> u32 {
     if next == nowhere or code.step(next).op != .constant { break }
     let zero = code.result(next)
     let range = d.known(zero)[0].range
-    if range.low != 0 or range.high != 0 or code.type(zero) != code.type(code.give_at(at, nth)) { break }
+    if range.low != Edges.End() or not range.is_one() or code.type(zero) != code.type(code.give_at(at, nth)) { break }
     last = next
   }
   return last

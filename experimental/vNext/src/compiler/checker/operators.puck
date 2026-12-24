@@ -38,16 +38,7 @@ export positional fn held(c: &Checking.Checking, a: Checking.Found) -> Checking.
   if a.gives != .number { return a }
   if a.digits != 0 { return addressed(&c, a) }
   var made = a
-  let type = c.held_as(a.kind, a.type)
-  // Only the complement fits the signed endpoint of a draft constant.
-  let number = if a.upper == 0 then a.range.low else ~c.pattern(a)
-  made.after = c.draft.typed_after(a.after, type, number, c.labels.c)
-  if a.upper != 0 {
-    let given = c.draft.code.result(made.after)
-    let value = c.draft.value(type, a.range, c.labels.c)
-    made.after = c.draft.put_after(made.after, Pir.Step(op = .complement), [given], [value])
-    made.upper = 0
-  }
+  made.after = c.draft.typed_after(a.after, c.held_as(a.kind, a.type), a.range.low.at, c.labels.c)
   made.gives = .value
   made.value = c.draft.code.result(made.after)
   if a.kind.is_float() { made.range = Bounds.any }
@@ -218,7 +209,7 @@ export positional fn turn_both(c: &Checking.Checking, a: Checking.Found, b: Chec
 /// comparison is exact.
 export positional fn turn(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
   if a.kind == kind or not c.goes_on() { return a }
-  if a.gives == .number { return c.number(kind, c.pattern(a), a.after) }
+  if a.gives == .number { return c.number_of(kind, a.range.low, a.after) }
   if a.gives != .value { return a }
   if a.fresh and is_narrow(&c, a.value, kind) {
     widen(&c, a.value, kind)
@@ -275,8 +266,8 @@ export positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.
       // A nonnegative constant mask discards the extra sign bits. A signed variable may keep them.
       let stops = code.step(code.maker(one)).mode == .saturate or code.step(code.maker(two)).mode == .saturate
       let low = not kind.is_signed()
-          or (code.step(code.maker(one)).op == .constant and c.draft.known(one)[0].range.low >= 0)
-          or (code.step(code.maker(two)).op == .constant and c.draft.known(two)[0].range.low >= 0)
+          or (code.step(code.maker(one)).op == .constant and c.draft.known(one)[0].range.low.near() >= 0)
+          or (code.step(code.maker(two)).op == .constant and c.draft.known(two)[0].range.low.near() >= 0)
       if low and not stops and not c.draft.known(one)[0].is_cut and not c.draft.known(two)[0].is_cut { continue }
     }
     if step.op == .branch {
@@ -366,9 +357,7 @@ export positional fn convert(
     if from != x.value { after = c.draft.code.maker(from) }
   }
   let type = Pir.vector(kind = kind, lanes = c.draft.code.type(x.value).lanes)
-  // A number that has a sign and is not negative is not among those of `u256` that no range tells apart.
-  let ends = kind == .u256 and a.kind != .u256 and own.low >= 0
-  let value = c.draft.value(type, if ends then range.ended() else range, c.labels.t)
+  let value = c.draft.value(type, range, c.labels.t)
   c.asked = true
   let at = c.draft.put_after(after, Pir.Step(op = op), [from], [value])
   if a.kind.bytes() > 16 { c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = at, a = own)) }

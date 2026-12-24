@@ -111,7 +111,7 @@ export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u
   let is_sized = one.seen.is_sized or two.seen.is_sized
   let are_known = one.seen.length.gives == .number and two.seen.length.gives == .number
   if is_sized and are_known and one.seen.length.range != two.seen.length.range {
-    TellRanges.unequal(&c, node, one.seen.length.range.low, two.seen.length.range.low)
+    TellRanges.unequal(&c, node, one.seen.length.range.low.near(), two.seen.length.range.low.near())
     return Checking.Found()
   }
   let a = stack(Side)
@@ -168,7 +168,7 @@ positional fn named(c: &Checking.Checking, side: Side) -> Side {
   // A length that was asked for before is a number here, and is not asked for again.
   let range = c.proved(own.seen.length)
   if own.seen.length.gives == .value and range.is_one() {
-    own.seen.length = c.number(.u64, range.low, c.draft.here())
+    own.seen.length = c.number_of(.u64, range.low, c.draft.here())
   }
   return own
 }
@@ -192,7 +192,7 @@ positional fn shows(c: &Checking.Checking, a: &Side, b: &Side, is_sized: bool, n
   let size = Records.stride(&c, a.seen.of)
   var count = if two.gives == .number then two else one
   if count.gives == .number {
-    let known = sat(count.range.low * size)
+    let known = sat(count.range.low.near() * size)
     if known <= (if is_sized then in_place_of_type else in_place) {
       return words(&c, &a, &b, clamp(u32(clamp(known, 0, in_place_of_type)), 0, in_place_of_type))
     }

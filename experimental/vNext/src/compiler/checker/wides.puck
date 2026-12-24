@@ -150,11 +150,11 @@ positional fn quotient_of(
   of: Draft.Reach,
   signed: bool,
 ) -> Draft.Number {
-  let below = if signed and of.a.low < 0 then Numerals.below_zero(&c, a) else nowhere
-  let other = if signed and of.b.low < 0 then Numerals.below_zero(&c, b) else nowhere
+  let below = if signed and of.a.low.near() < 0 then Numerals.below_zero(&c, a) else nowhere
+  let other = if signed and of.b.low.near() < 0 then Numerals.below_zero(&c, b) else nowhere
   let n = if below == nowhere then a else Numerals.magnitude(&c, a, below)
   let d = if other == nowhere then b else Numerals.magnitude(&c, b, other)
-  let made = Numerals.quotient(&c, n, d, known, max(sat(0 - of.b.low), of.b.high))
+  let made = Numerals.quotient(&c, n, d, known, of.b.low.turned().greater(of.b.high).near())
   // It rounds toward zero, and what is left has the sign of the first.
   if op == .remainder {
     return if below == nowhere then made.rest
@@ -188,7 +188,7 @@ positional fn is_known(c: &Checking.Checking, a: Draft.Number) -> bool {
 // The word of [a] at [nth], of which that is so, and 0 before the first.
 positional fn said(c: &Checking.Checking, a: Draft.Number, nth: u32) -> u64 {
   if nth >= a.count { return 0 }
-  return u64(clamp(c.draft.known(Numerals.word(&c, a, nth))[0].range.low, 0, greatest(u64)))
+  return u64(clamp(c.draft.known(Numerals.word(&c, a, nth))[0].range.low.near(), 0, greatest(u64)))
 }
 
 // Such a number [by] bits further up.
@@ -298,12 +298,12 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
     let own = Numerals.kind(&c, two)
     let count = if Limbs.is_wide(own) then Numerals.word(&c, parts(&c, two), 0)
         else Numerals.turned(&c, two, .u64, if own.bytes() < 8 then .convert else .wrap)
-    let known: i256? = if is_known then c.draft.known(two)[0].range.low else none
+    let known: i256? = if is_known then c.draft.known(two)[0].range.low.near() else none
     return shifted(&c, op, whole(&c, one), count, known, signed)
   }
   // A square has no sign, whatever it is made of.
-  let a_signed = Numerals.kind(&c, one).is_signed() and reach.a.low < 0
-  let b_signed = Numerals.kind(&c, two).is_signed() and reach.b.low < 0
+  let a_signed = Numerals.kind(&c, one).is_signed() and reach.a.low.near() < 0
+  let b_signed = Numerals.kind(&c, two).is_signed() and reach.b.low.near() < 0
   let count = clamp(c.draft.known(c.draft.code.result(at))[0].words, 4, 8)
   let is_product = op == .multiply
   let a = extended(&c, whole(&c, one), if is_product then 4 else count, a_signed)
@@ -361,16 +361,16 @@ positional fn converted(c: &Checking.Checking, at: u32, op: Pir.Op, value: u32, 
   var x = whole(&c, value)
   if op == .narrow {
     let ends = Bounds.full(to)
-    let signed = from.is_signed() and c.draft.reach(at).a.low < 0
+    let signed = from.is_signed() and c.draft.reach(at).a.low.near() < 0
     let wide = 8 * i256(from.bytes()) - (if from.is_signed() then 1 else 0)
     let narrow = 8 * i256(to.bytes()) - (if to.is_signed() then 1 else 0)
     if narrow < wide {
-      let high = Numerals.number(&c, ends.high, 256)
+      let high = Numerals.number(&c, ends.high.at, 256)
       x = Numerals.choose(&c, Numerals.compare(&c, .greater, x, high, signed, false), high, x)
     }
     if from.is_signed() and (not to.is_signed() or to.bytes() < from.bytes()) {
-      let low = Numerals.number(&c, ends.low, 256)
-      x = Numerals.choose(&c, Numerals.compare(&c, .less, x, low, signed, ends.low < 0), low, x)
+      let low = Numerals.number(&c, ends.low.at, 256)
+      x = Numerals.choose(&c, Numerals.compare(&c, .less, x, low, signed, ends.low.near() < 0), low, x)
     }
   }
   if Limbs.is_wide(to) { return Draft.Number(at = x.at, count = Limbs.words, is_positive = x.is_positive) }
@@ -535,7 +535,7 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     if not wide { stand(&c, made, Numerals.of(&c, to)) }
   } else if op == .constant {
     if is_upper_end(&c, at, made) { return }
-    stand(&c, made, Numerals.number(&c, c.draft.known(made)[0].range.low, 256))
+    stand(&c, made, Numerals.number(&c, c.draft.known(made)[0].range.low.at, 256))
   } else if op == .prove {
     stand(&c, made, parts(&c, one))
   } else if op == .vector {
@@ -566,13 +566,13 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     stand(&c, made, Numerals.of(&c, to))
   } else if op.is_comparison() {
     let reach = c.draft.reach(at)
-    let signed = Numerals.kind(&c, one).is_signed() and not (reach.a.low >= 0 and reach.b.low >= 0)
+    let signed = Numerals.kind(&c, one).is_signed() and not (reach.a.low.near() >= 0 and reach.b.low.near() >= 0)
     let x = whole(&c, one)
     let y = whole(&c, two)
     if x.count > Limbs.words or y.count > Limbs.words or Numerals.kind(&c, one) != Numerals.kind(&c, two) {
       // Numbers of any types, of which each has a sign of its own.
-      let x_signed = reach.a.low < 0
-      let y_signed = reach.b.low < 0
+      let x_signed = reach.a.low.near() < 0
+      let y_signed = reach.b.low.near() < 0
       let count = max(x.count, y.count)
       let a = extended(&c, x, count, x_signed)
       let b = extended(&c, y, count, y_signed)
@@ -590,7 +590,7 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     // Nobody asks for the words of the upper end before that.
     let end = code.read_at(at, 2)
     let is_left = Numerals.is_constant(&c, end) and Limbs.is_wide(Numerals.kind(&c, end))
-    let high = if is_left then Numerals.number(&c, c.draft.known(end)[0].range.low, 256) else whole(&c, end)
+    let high = if is_left then Numerals.number(&c, c.draft.known(end)[0].range.low.at, 256) else whole(&c, end)
     if is_left {
       stand(&c, end, high)
       code.remove(code.maker(end))

@@ -6,6 +6,7 @@
 module Planning
 import Bits
 import Bounds
+import Edges
 import Formulas
 import Kinds
 import Limbs
@@ -224,12 +225,17 @@ export positional fn is_empty(f: Node) -> bool { return f.low > f.high }
 /// Whether [f] has a value other than zero wherever it is asked for.
 export positional fn excludes_zero(f: Node) -> bool { return f.nonzero or f.low > 0 or f.high < 0 }
 
+// The numbers from [low] to [high], where what stopped at an end of 256 bits says nothing of how far it goes.
+positional fn ranged(low: i256, high: i256, nonzero: bool) -> Bounds.Range {
+  return Bounds.Range(low = Edges.stopped(low), high = Edges.stopped(high), nonzero = nonzero)
+}
+
 /// The numbers of [f] in steps of which it counts [by] by one.
 export positional fn range(p: &Plans, f: Node, by: i256) -> Bounds.Range {
   if is_empty(f) { return Bounds.nothing }
   let low = p.product(f.low, by)
   let high = p.product(f.high, by)
-  return Bounds.Range(low = min(low, high), high = max(low, high), nonzero = f.nonzero)
+  return ranged(min(low, high), max(low, high), f.nonzero)
 }
 
 /// How many bits those numbers have with their sign.
@@ -261,7 +267,7 @@ export positional fn rounded(p: &Plans, f: Node, scale: i256, how: Rounds) -> Bo
   let low = ended(p.product(f.low, own.over), own.under, how)
   let high = ended(p.product(f.high, own.over), own.under, how)
   let nonzero = excludes_zero(f) and ended(own.over, own.under, how) != 0
-  return Bounds.Range(low = low, high = high, nonzero = nonzero)
+  return ranged(low, high, nonzero)
 }
 
 positional fn ended(n: i256, d: i256, how: Rounds) -> i256 {
@@ -278,7 +284,7 @@ export positional fn around(p: &Plans, f: Node, scale: i256) -> Bounds.Range {
   let own = p.to(f, scale)
   let low = below(p.product(f.low, own.over), own.under)
   let high = sat(0 - below(sat(0 - p.product(f.high, own.over)), own.under))
-  return Bounds.Range(low = low, high = high, nonzero = excludes_zero(f))
+  return ranged(low, high, excludes_zero(f))
 }
 
 /// Whether [f] can lie between two steps of a place, of which [scale] are the number 1.
@@ -366,8 +372,8 @@ export positional fn read(p: &Plans, room: &Supplies.Supply, of: Read) -> u32 {
       value = of.value,
       after = of.after,
       step = Step(over = 1, under = of.scale),
-      low = of.range.low,
-      high = of.range.high,
+      low = of.range.low.near(),
+      high = of.range.high.near(),
     ),
   )
 }
@@ -519,16 +525,20 @@ positional fn taken(p: &Plans, value: Wholes.Whole) -> i256 {
 /// Has [at] lie in [range] too, which counts steps of a place of which [scale] are the number 1.
 export positional fn meet_steps(p: &Plans, at: u32, range: Bounds.Range, scale: i256) {
   let step = p.to(p.node(at), scale)
-  var own = Bounds.Range(low = least(i256), high = greatest(i256), nonzero = range.nonzero)
-  let low = sat(sat(0 - range.low) * step.under)
-  let high = sat(range.high * step.under)
+  let low = sat(range.low.turned().near() * step.under)
+  let high = sat(range.high.near() * step.under)
   if range.is_empty() {
-    own = Bounds.nothing
-  } else {
-    if low < greatest(i256) { own.low = sat(0 - below(low, step.over)) }
-    if high < greatest(i256) { own.high = below(high, step.over) }
+    p.meet(at, Bounds.nothing)
+    return
   }
-  p.meet(at, own)
+  p.meet(
+    at,
+    Bounds.Range(
+      low = if low < greatest(i256) then Edges.of(sat(0 - below(low, step.over))) else Edges.least,
+      high = if high < greatest(i256) then Edges.of(below(high, step.over)) else Edges.most,
+      nonzero = range.nonzero,
+    ),
+  )
 }
 
 /// Has the sum [at] lie between its part [start] and the number [end].
@@ -538,16 +548,17 @@ export positional fn meet_ends(p: &Plans, at: u32, start: Node, end: Node) {
   let by = p.times(end.step, Step(over = step.under, under = step.over))
   let low = below(p.product(end.low, by.over), by.under)
   let high = sat(0 - below(sat(0 - p.product(end.high, by.over)), by.under))
-  let all = first.join(Bounds.Range(low = low, high = high))
-  p.meet(at, Bounds.between(all.low, all.high))
+  var all = first.join(ranged(low, high, false))
+  all.nonzero = false
+  p.meet(at, all)
 }
 
 // Has [at] lie in [range] too, which counts in its steps.
 positional fn meet(p: &Plans, at: u32, range: Bounds.Range) {
   let f = &p.nodes.used()[at] else { return }
-  let both = Bounds.meet(Bounds.Range(low = f.low, high = f.high, nonzero = f.nonzero), range)
-  f.low = both.low
-  f.high = both.high
+  let both = Bounds.meet(ranged(f.low, f.high, f.nonzero), range)
+  f.low = both.low.near()
+  f.high = both.high.near()
   f.nonzero = both.nonzero
 }
 

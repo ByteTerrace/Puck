@@ -1,64 +1,53 @@
 /// Between which numbers a value lies, for the checker and for the passes behind it, and what an operator makes of
 /// that.
 ///
-/// Ends are exact up to 256 bits with a sign, which holds the product of any two such numbers of 128. What goes beyond
-/// stops at the end of those, and that is outside of every type that a module can count in without asking for more: so
-/// a number is never taken to fit only because it is too large to be written here. Fixed-point numbers count in their
-/// steps.
-///
-/// Only of `u256` there are greater numbers. A range of those that ends where the numbers here do says nothing of where
-/// they end, as [goes_on] asks, unless [Range.ends] says that it is their end: whoever moves such an end leaves it
-/// there, as [plus] and [made] do.
+/// [Edges] says what an end is: each number of each type, and the sum, the difference and the double of any two, is one.
+/// What goes further is outside of every type. Fixed-point numbers count in their steps.
 module Bounds
+import Edges
 import Kinds
 import Pir
 
 /// All numbers from [low] to [high], without zero if [nonzero] says so. None where [low] is above [high], as in code
 /// that nothing reaches.
-export struct Range {
-  low: i256 = 0
-  high: i256 = 0
-  nonzero: bool = false
-  /// Whether none is greater than [high], where that is the last number here. Below that nobody asks.
-  ends: bool = false
-}
+export struct Range { low: Edges.End = Edges.End() high: Edges.End = Edges.End() nonzero: bool = false }
 
 /// Every number.
-export const any: Range = Range(low = least(i256), high = greatest(i256))
+export const any: Range = Range(low = Edges.least, high = Edges.most)
 
 /// No number.
-export const nothing: Range = Range(low = 1, high = 0)
+export const nothing: Range = Range(low = Edges.End(at = 1))
 
-/// One number.
-export positional fn exactly(number: i256) -> Range {
-  return Range(low = number, high = number, nonzero = number != 0, ends = number == greatest(i256))
+/// The number [number] alone.
+export positional fn exactly(number: i256) -> Range { return only(Edges.of(number)) }
+
+/// The same for one that may be no `i256`.
+export positional fn only(number: Edges.End) -> Range {
+  return Range(low = number, high = number, nonzero = number != Edges.End())
 }
 
 /// The numbers from [low] to [high].
-export positional fn between(low: i256, high: i256) -> Range { return Range(low = low, high = high) }
+export positional fn between(low: i256, high: i256) -> Range { return Range(low = Edges.of(low), high = Edges.of(high)) }
 
-/// The numbers that are not greater than each of [a].
-export positional fn up_to(a: Range) -> Range { return Range(low = least(i256), high = a.high, ends = a.ends) }
+/// The numbers from [low] on.
+export positional fn from(low: Edges.End) -> Range { return Range(low = low, high = Edges.most) }
 
-/// [a], of which each number is one of `i256` too.
-export positional fn ended(a: Range) -> Range {
-  var all = a
-  all.ends = a.high == greatest(i256)
-  return all
-}
+/// The numbers up to [high].
+export positional fn up_to(high: Edges.End) -> Range { return Range(low = Edges.least, high = high) }
 
-/// The numbers that a value of [kind] can be, in its steps. Those of `u256` go on where the end of them says that 256
-/// bits with a sign hold no more.
+/// The numbers that a value of [kind] can be, in its steps.
 export positional fn full(kind: Kinds.Kind) -> Range {
   let bits = 8 * kind.bytes()
-  if kind == .bool { return Range(high = 1) }
+  if kind == .bool { return between(0, 1) }
   let is_fixed = kind.is_fixed()
-  if kind == .u256 { return Range(high = greatest(i256)) }
-  if (not kind.is_integer() and not is_fixed) or bits > 128 { return any }
-  if not kind.is_signed() and not is_fixed { return Range(high = (1i256 << bits) - 1) }
-  let half = 1i256 << (clamp(bits, 1, 128) - 1)
+  if not kind.is_integer() and not is_fixed { return any }
+  if not kind.is_signed() and not is_fixed {
+    return Range(high = Edges.positive(greatest(u256) >> clamp(256 - i32(bits), 0, 255)))
+  }
+  let half = 1i256 << (clamp(bits, 1, 255) - 1)
+  if bits > 128 { return between(least(i256), greatest(i256)) }
   // Only `unit64` has the least number of its bits: without it, a number and its opposite are both there.
-  return Range(low = if is_fixed and kind != .unit64 then 1 - half else -half, high = half - 1)
+  return between(if is_fixed and kind != .unit64 then 1 - half else -half, half - 1)
 }
 
 /// The numbers of the one whole number that a value of [type] is, as the passes ask: `none` for a vector, for more than
@@ -68,62 +57,19 @@ export positional fn whole(type: Pir.Type) -> Range? {
   return full(type.kind)
 }
 
-export positional fn is_empty(a: Range) -> bool { return a.low > a.high }
+export positional fn is_empty(a: Range) -> bool { return a.high.is_below(a.low) }
 
 /// Whether [a] is one number.
 export positional fn is_one(a: Range) -> bool { return a.low == a.high }
 
 /// Whether zero is not in [a].
-export positional fn excludes_zero(a: Range) -> bool { return a.nonzero or a.low > 0 or a.high < 0 }
+export positional fn excludes_zero(a: Range) -> bool {
+  return a.nonzero or a.low.near() > 0 or a.high.near() < 0
+}
 
 /// Whether all of [a] lies between the ends of [b].
 export positional fn within(a: Range, b: Range) -> bool {
-  return a.is_empty() or (a.low >= b.low and a.high <= b.high)
-}
-
-/// Whether all of [made], which [op] makes of numbers of the type [kind] in [a] and [b], is held by it. A sum that ends
-/// where the numbers here do may go further, so there the ends themselves are asked. A division makes a number further
-/// from zero than those that it reads only of the least number and -1, which whoever asks knows.
-export positional fn fits(op: Pir.Op, made: Range, kind: Kinds.Kind, a: Range, b: Range) -> bool {
-  if made.is_empty() { return true }
-  if not made.within(full(kind)) { return false }
-  let grows = op == .add or op == .subtract or op == .multiply or op == .shift_left
-  let ends = made.high == greatest(i256) or (made.low == least(i256) and kind.is_signed())
-  if not grows or kind.bytes() <= 16 or not ends { return true }
-  if kind == .u256 {
-    // What is taken from a number leaves no more than that, and two that `i256` holds make one that this holds. So do
-    // two of 128 bits, one times the other.
-    if op == .subtract { return b.low >= 0 }
-    if op == .multiply { return a.within(full(.u128)) and b.within(full(.u128)) }
-    return op == .add and not a.goes_on(kind) and not b.goes_on(kind)
-  }
-  if op == .shift_left { return false }
-  let is_held = is_number(op, a.low, b.low) and is_number(op, a.high, b.high)
-  let is_crossed = is_number(op, a.low, b.high) and is_number(op, a.high, b.low)
-  return if op == .add then is_held else if op == .subtract then is_crossed else is_held and is_crossed
-}
-
-// Whether [op] makes a number of [x] and [y] that is one here.
-positional fn is_number(op: Pir.Op, x: i256, y: i256) -> bool {
-  let _ = number(op, x, y) else { return false }
-  return true
-}
-
-/// Whether numbers of [kind] in [range] can be greater than its end.
-export positional fn goes_on(range: Range, kind: Kinds.Kind) -> bool {
-  return kind == .u256 and range.high == greatest(i256) and not range.ends
-}
-
-/// The range that is kept for a value of [kind] in [range]: never one number where that stands for all greater ones.
-export positional fn kept(range: Range, kind: Kinds.Kind) -> Range {
-  var all = range
-  if range.goes_on(kind) { all.low = min(range.low, greatest(i256) - 1) }
-  return all
-}
-
-/// Whether [to] holds every number of [from], of which a value lies in [range].
-export positional fn takes(to: Kinds.Kind, from: Kinds.Kind, range: Range) -> bool {
-  return range.within(full(to)) and (range.is_empty() or to == .u256 or not range.goes_on(from))
+  return (b.low.is_within(a.low) and a.high.is_within(b.high)) or a.is_empty()
 }
 
 /// The least range that has all of both.
@@ -131,46 +77,42 @@ export positional fn join(a: Range, b: Range) -> Range {
   if a.is_empty() { return b }
   if b.is_empty() { return a }
   let nonzero = a.excludes_zero() and b.excludes_zero()
-  let high = max(a.high, b.high)
-  let ends = high == greatest(i256) and (a.ends or a.high < high) and (b.ends or b.high < high)
-  return Range(low = min(a.low, b.low), high = high, nonzero = nonzero, ends = ends)
+  return Range(low = a.low.lesser(b.low), high = a.high.greater(b.high), nonzero = nonzero)
 }
 
 /// What both have.
 export positional fn meet(a: Range, b: Range) -> Range {
-  let high = min(a.high, b.high)
-  let ends = high == greatest(i256) and (a.ends or b.ends)
-  let both = Range(low = max(a.low, b.low), high = high, nonzero = a.nonzero or b.nonzero, ends = ends)
+  let both = Range(low = a.low.greater(b.low), high = a.high.lesser(b.high), nonzero = a.nonzero or b.nonzero)
   return if both.is_empty() then nothing else both
 }
 
-/// [a], numbers of [kind], without the number [out], where that is one of its ends or zero.
-export positional fn without(a: Range, out: i256, kind: Kinds.Kind) -> Range {
+/// [a] without the number [out], where that is one of its ends or zero.
+export positional fn without(a: Range, out: Edges.End) -> Range {
   var rest = a
   if a.is_empty() { return a }
-  if a.low == out { rest.low = sat(out + 1) }
-  if a.high == out and not a.goes_on(kind) {
-    rest.high = sat(out - 1)
-    rest.ends = false
-  }
-  if out == 0 { rest.nonzero = true }
+  if a.low == out { rest.low = out.more(1) }
+  if a.high == out { rest.high = out.more(-1) }
+  if out == Edges.End() { rest.nonzero = true }
   return if rest.is_empty() then nothing else rest
 }
 
-/// The numbers of [a], which are of [kind], and [by] more.
-export positional fn plus(a: Range, by: i256, kind: Kinds.Kind) -> Range {
-  if a.is_empty() { return a }
-  let high = if a.goes_on(kind) then a.high else sat(a.high + by)
-  return Range(low = sat(a.low + by), high = high, ends = a.ends and by == 0)
+/// The numbers of [a] and [by] more.
+export positional fn plus(a: Range, by: i256) -> Range { return a.moved(Edges.of(by)) }
+
+/// The same for a number that may be no `i256`.
+export positional fn moved(a: Range, by: Edges.End) -> Range {
+  return if a.is_empty() then a else Range(low = a.low.plus(by), high = a.high.plus(by))
 }
 
 /// The numbers of [a], each outside of [ends] replaced by the end on its side.
 export positional fn saturate(a: Range, ends: Range) -> Range {
   if a.is_empty() or ends.is_empty() { return nothing }
-  let low = min(max(a.low, ends.low), ends.high)
-  let high = min(max(a.high, ends.low), ends.high)
-  let stays = (a.low >= 0 or ends.low < 0) and (a.high <= 0 or ends.high > 0)
-  return Range(low = low, high = high, nonzero = a.nonzero and stays)
+  let stays = (a.low.near() >= 0 or ends.low.near() < 0) and (a.high.near() <= 0 or ends.high.near() > 0)
+  return Range(
+    low = a.low.greater(ends.low).lesser(ends.high),
+    high = a.high.greater(ends.low).lesser(ends.high),
+    nonzero = a.nonzero and stays,
+  )
 }
 
 // The range of an operator whose greatest and least results are among those for the ends of its operands.
@@ -179,161 +121,104 @@ positional fn corners(op: Pir.Op, a: Range, b: Range) -> Range {
   let x = worked(op, a.low, b.high)
   let y = worked(op, a.high, b.low)
   let z = worked(op, a.high, b.high)
-  return Range(low = min(min(w, x), min(y, z)), high = max(max(w, x), max(y, z)))
+  return Range(low = w.lesser(x).lesser(y.lesser(z)), high = w.greater(x).greater(y.greater(z)))
 }
 
-positional fn worked(op: Pir.Op, x: i256, y: i256) -> i256 {
-  if op == .multiply { return sat(x * y) }
-  if op == .shift_left {
-    let most = sat(x * (1i256 << clamp(y, 0, 254)))
-    return if y > 254 then sat(most * 2) else most
-  }
-  if op == .shift_right { return x >> clamp(y, 0, 255) }
-  // Only a divisor of -1 can put the quotient of the least dividend past the end.
-  if y > 0 { return x / y }
-  if y < -1 { return x / y }
-  return sat(0 - x)
-}
-
-/// The least number of one bits alone that is not below [value].
-export positional fn ones(value: i256) -> i256 {
-  var all = max(value, 0)
-  for k in 0..8 { all = all | (all >> (1u32 << k)) }
-  return all
+positional fn worked(op: Pir.Op, x: Edges.End, y: Edges.End) -> Edges.End {
+  if op == .multiply { return x.times(y) }
+  if op == .shift_left { return x.times(Edges.power(clamp(y.near(), 0, 255))) }
+  if op == .shift_right { return x.shifted(clamp(y.near(), 0, 255)) }
+  return x.quotient(y)
 }
 
 /// Between which numbers the exact result of [op] lies: before it wraps or is held to the ends of its type.
 export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
   if a.is_empty() or b.is_empty() { return nothing }
-  let positive = a.low >= 0 and b.low >= 0
-  let most = max(a.high, b.high)
-  if op == .add { return Range(low = sat(a.low + b.low), high = sat(a.high + b.high)) }
-  if op == .subtract { return Range(low = sat(a.low - b.high), high = sat(a.high - b.low)) }
-  if op == .least { return Range(low = min(a.low, b.low), high = min(a.high, b.high)) }
-  if op == .greatest { return Range(low = max(a.low, b.low), high = most) }
+  let positive = a.low.near() >= 0 and b.low.near() >= 0
+  let most = a.high.greater(b.high)
+  let zero = Edges.End()
+  if op == .add { return Range(low = a.low.plus(b.low), high = a.high.plus(b.high)) }
+  if op == .subtract { return Range(low = a.low.minus(b.high), high = a.high.minus(b.low)) }
+  if op == .least { return Range(low = a.low.lesser(b.low), high = a.high.lesser(b.high)) }
+  if op == .greatest { return Range(low = a.low.greater(b.low), high = most) }
   if op == .multiply {
-    let all = corners(op, a, b)
-    return Range(low = all.low, high = all.high, nonzero = a.excludes_zero() and b.excludes_zero())
+    var all = corners(op, a, b)
+    all.nonzero = a.excludes_zero() and b.excludes_zero()
+    return all
   }
   if op == .divide {
-    if b.low > 0 or b.high < 0 { return corners(op, a, b) }
-    let far = max(sat(0 - a.low), a.high)
-    return Range(low = if positive then 0 else sat(0 - far), high = far)
+    if b.low.near() > 0 or b.high.near() < 0 { return corners(op, a, b) }
+    let far = a.low.turned().greater(a.high)
+    return Range(low = if positive then zero else far.turned(), high = far)
   }
   if op == .remainder {
-    // |least(i256)| does not fit, but one less does.
-    let far = max(-1 - b.low, sat(b.high - 1))
-    return Range(low = min(0, max(sat(0 - far), a.low)), high = max(0, min(far, a.high)))
+    let far = b.low.turned().greater(b.high).more(-1)
+    return Range(low = far.turned().greater(a.low).lesser(zero), high = far.lesser(a.high).greater(zero))
   }
-  if op == .shift_right and b.low >= 0 { return corners(op, a, b) }
-  if op == .shift_left and b.low >= 0 {
-    let all = corners(op, a, b)
-    return Range(low = all.low, high = all.high, nonzero = a.excludes_zero())
+  if op == .shift_right and b.low.near() >= 0 { return corners(op, a, b) }
+  if op == .shift_left and b.low.near() >= 0 {
+    var all = corners(op, a, b)
+    all.nonzero = a.excludes_zero()
+    return all
   }
   // Numbers from `-2^k` to below `2^k` keep all these there.
-  let span = ones(max(most, sat(-1 - min(a.low, b.low))))
+  let below = Edges.of(-1)
+  let span = most.greater(below.minus(a.low.lesser(b.low))).ones()
   if op == .bits_and {
-    if positive { return Range(high = min(a.high, b.high)) }
-    if a.low >= 0 { return Range(high = a.high) }
-    return if b.low >= 0 then Range(high = b.high) else Range(low = sat(-1 - span), high = most)
+    if positive { return Range(high = a.high.lesser(b.high)) }
+    if a.low.near() >= 0 { return Range(high = a.high) }
+    return if b.low.near() >= 0 then Range(high = b.high) else Range(low = below.minus(span), high = most)
   }
   if op == .bits_or {
     // It keeps all set bits, so one operand is enough for a sign or for a result that is not zero.
-    let high = if a.high < 0 or b.high < 0 then -1 else ones(most)
+    let high = if a.high.near() < 0 or b.high.near() < 0 then below else most.ones()
     let nonzero = a.excludes_zero() or b.excludes_zero()
-    return Range(low = if positive then max(a.low, b.low) else min(a.low, b.low), high = high, nonzero = nonzero)
+    return Range(
+      low = if positive then a.low.greater(b.low) else a.low.lesser(b.low),
+      high = high,
+      nonzero = nonzero,
+    )
   }
-  if op == .bits_xor { return if positive then Range(high = ones(most)) else Range(low = sat(-1 - span), high = span) }
+  if op == .bits_xor {
+    return if positive then Range(high = most.ones()) else Range(low = below.minus(span), high = span)
+  }
   return any
 }
 
-/// The same for numbers of the types [x] and [y], of which some can be greater than their end, as [goes_on] says.
-export positional fn made(op: Pir.Op, a: Range, x: Kinds.Kind, b: Range, y: Kinds.Kind) -> Range {
-  var all = result(op, a, b)
-  let a_open = a.goes_on(x)
-  let b_open = b.goes_on(y)
-  if all.is_empty() { return all }
-  if a_open and op == .shift_right and b.low >= 1 {
-    all.high = greatest(i256) >> min(b.low - 1, 254)
-  } else if a_open and (op == .add or op == .subtract or op == .divide or op == .shift_right) {
-    all.high = greatest(i256)
-  }
-  if b_open and op == .subtract { all.low = least(i256) }
-  if b_open and op == .divide { all = Range(low = min(all.low, 0), high = max(all.high, 0)) }
-  // What is left is less than the divisor, of which nobody knows how great it is.
-  if b_open and op == .remainder { all.high = max(a.high, 0) }
-  if (x == .u256 or y == .u256) and all.high == greatest(i256) { all.ends = not is_past(op, a_open, b_open, b) }
-  return all
-}
-
-// Whether [op] can make a number greater than all of `i256` from one that can be so, as [a_open] says, and one of [b],
-// of which [b_open] says it.
-positional fn is_past(op: Pir.Op, a_open: bool, b_open: bool, b: Range) -> bool {
-  if op == .least or op == .bits_and { return a_open and b_open }
-  if op == .greatest or op == .bits_or or op == .bits_xor { return a_open or b_open }
-  if op == .subtract { return a_open or b.low < 0 }
-  if op == .divide { return a_open and b.low < 2 }
-  if op == .shift_right { return a_open and b.low < 1 }
-  return a_open or op != .remainder
-}
-
-/// The number that [op] makes of two, or `none` where it makes none that 256 bits hold.
-export positional fn number(op: Pir.Op, x: i256, y: i256) -> i256? {
-  if op == .add {
-    let made: i256 = x + y else { return none }
-    return made
-  }
-  if op == .subtract {
-    let made: i256 = x - y else { return none }
-    return made
-  }
-  if op == .multiply {
-    let made: i256 = x * y else { return none }
-    return made
-  }
-  if op == .bits_and { return x & y }
-  if op == .bits_or { return x | y }
-  if op == .bits_xor { return x ^ y }
-  if op == .least { return min(x, y) }
-  if op == .greatest { return max(x, y) }
+/// The number that [op] makes of two, or `none` where it makes none, or one that is no end.
+export positional fn number(op: Pir.Op, x: Edges.End, y: Edges.End) -> Edges.End? {
+  if op == .bits_and or op == .bits_or or op == .bits_xor { return Edges.joined(op, x, y) }
+  if op == .least { return x.lesser(y) }
+  if op == .greatest { return x.greater(y) }
   if op == .shift_left or op == .shift_right {
-    if y < 0 or y > 255 { return none }
-    if op == .shift_right { return x >> y }
-    if y == 255 {
-      if x == -1 { return least(i256) }
-      if x == 0 { return 0 }
-      return none
-    }
-    let made: i256 = x * (1i256 << y) else { return none }
-    return made
+    if y.near() < 0 or y.near() > 255 { return none }
+  } else if op == .divide or op == .remainder {
+    if y == Edges.End() { return none }
+    if op == .remainder { return x.rest(y) }
+  } else if op != .add and op != .subtract and op != .multiply {
+    return none
   }
-  if op != .divide and op != .remainder { return none }
-  if y > 0 { return if op == .divide then x / y else x % y }
-  if y < -1 { return if op == .divide then x / y else x % y }
-  if y == -1 {
-    if op == .remainder { return 0 }
-    if x != least(i256) { return -x }
-  }
-  return none
+  let made = if op == .add then x.plus(y) else if op == .subtract then x.minus(y) else worked(op, x, y)
+  if made.is_far() { return none }
+  return made
 }
 
 /// Whether a comparison of two numbers holds.
-export positional fn holds(op: Pir.Op, x: i256, y: i256) -> bool {
+export positional fn holds(op: Pir.Op, x: Edges.End, y: Edges.End) -> bool {
   if op == .equal { return x == y }
   if op == .unequal { return x != y }
-  if op == .less { return x < y }
-  if op == .at_most { return x <= y }
-  if op == .greater { return x > y }
-  return x >= y
+  if op == .less { return x.is_below(y) }
+  if op == .at_most { return x.is_within(y) }
+  if op == .greater { return y.is_below(x) }
+  return y.is_within(x)
 }
 
 /// The number of the whole [kind] that has the low bits of [value].
-export positional fn cyclic(kind: Kinds.Kind, value: i256) -> i256 {
-  if kind.bytes() > 16 { return value }
-  let full = full(kind)
+export positional fn cyclic(kind: Kinds.Kind, value: Edges.End) -> Edges.End {
+  if kind.bytes() > 16 { return Edges.read(kind, value.at) }
   let size = 1i256 << min(8 * kind.bytes(), 128)
-  let rest = value & (size - 1)
-  return if rest > full.high then rest - size else rest
+  let rest = value.at & (size - 1)
+  return Edges.of(if rest > full(kind).high.near() then rest - size else rest)
 }
 
 /// The low bits of [value] as the lane of a constant has them: those of a number of [kind], with zeros above.
@@ -349,16 +234,26 @@ example {
   result(.bits_and, some, some) == between(-8, 5)
   result(.remainder, between(0, 100), between(1, 8)) == between(0, 7)
   result(.divide, some, between(0, 9)) == between(-5, 5)
-  result(.divide, any, between(1, greatest(i256))) == any
-  result(.bits_or, between(4, 9), between(0, 1)) == Range(low = 4, high = 15, nonzero = true)
-  full(.i8) == between(-128, 127) and full(.u128).high == (1i256 << 128) - 1
+  result(.divide, any, from(Edges.of(1))) == any
+  result(.bits_or, between(4, 9), between(0, 1)) == Range(low = Edges.of(4), high = Edges.of(15), nonzero = true)
+  full(.i8) == between(-128, 127) and full(.u128).high == Edges.of((1i256 << 128) - 1)
   whole(Pir.single(kind = .i8)) == between(-128, 127) and whole(Pir.single(kind = .u256)) == none
   whole(Pir.single(kind = .bool)) == none and whole(Pir.vector(kind = .u32, lanes = 4)) == none
-  between(0, 9).without(0, .u32) == Range(low = 1, high = 9, nonzero = true)
+  between(0, 9).without(Edges.End()) == Range(low = Edges.of(1), high = Edges.of(9), nonzero = true)
+  cyclic(.i8, Edges.of(255)) == Edges.of(-1) and cyclic(.u16, Edges.of(-1)) == Edges.of(65535)
+  bits(.i8, -1) == 255 and holds(.at_most, Edges.of(2), Edges.of(2))
+}
+
+// The numbers of 256 bits are as any others.
+example {
   let wide = full(.u256)
-  wide.plus(-1, .u256) == between(-1, greatest(i256)) and wide.plus(-1, .i256).high == greatest(i256) - 1
-  made(.remainder, wide, .u256, wide, .u256) == wide and not takes(.i256, .u256, wide)
-  number(.divide, -7, 2) == -3 and number(.divide, 1, 0) == none
-  cyclic(.i8, 255) == -1 and cyclic(.u16, -1) == 65535
-  bits(.i8, -1) == 255 and holds(.at_most, 2, 2)
+  let signed = full(.i256)
+  wide.high == Edges.positive(greatest(u256)) and signed.high.more(1) == Edges.power(255)
+  result(.multiply, Range(high = Edges.power(255).more(-1)), exactly(2)).high == wide.high.more(-1)
+  not result(.add, wide, exactly(1)).within(wide) and result(.shift_right, wide, exactly(1)).within(signed)
+  result(.remainder, wide, wide) == Range(high = wide.high.more(-1)) and result(.bits_xor, wide, wide) == wide
+  result(.divide, signed, between(-1, -1)).high == Edges.power(255) and result(.bits_or, signed, signed).within(signed)
+  number(.remainder, Edges.of(-7), Edges.of(2)) == Edges.of(-1) and number(.divide, Edges.of(1), Edges.End()) == none
+  number(.multiply, wide.high, wide.high) == none and number(.shift_left, Edges.of(1), Edges.of(255)) == Edges.power(255)
+  cyclic(.i256, wide.high) == Edges.of(-1) and cyclic(.u256, Edges.of(-1)) == wide.high
 }

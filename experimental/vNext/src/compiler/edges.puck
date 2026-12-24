@@ -1,0 +1,261 @@
+/// The ends of a range: whole numbers with a few more bits than the widest type has, so that each number of each type,
+/// and the sum, the difference and the double of any two, is one. A sum of 60 such numbers is one too.
+///
+/// What goes further stops at [least] and [most]. No type holds these, so a number is never taken to fit only because
+/// it is too large to be written here, and they stay what they are whatever is added to them.
+///
+///     let half = positive(1 << 255)
+///     half.plus(half) == positive(greatest(u256)).plus(of(1))
+///
+/// Nearly all ends are numbers of `i256`. [near] gives such a one, for whoever compares an end with a number that is
+/// written there or known to be small. Whoever makes another end of one takes the functions here.
+module Edges
+import BigIntegers
+import Kinds
+import Pir
+
+/// The number [at] and [laps] times 2^256. One of `i256` has no laps, and none has two ways to be written.
+export struct End { at: i256 = 0 laps: i32 in -farthest..=farthest = 0 }
+
+// How many laps the numbers here go.
+const farthest: i32 = 64
+
+/// Less than every number.
+export const least: End = End(laps = -farthest)
+
+/// More than every number.
+export const most: End = End(laps = farthest)
+
+// The words of a number here: those of 256 bits, and one for the laps.
+const words: u64 = 5
+
+export positional fn of(number: i256) -> End { return End(at = number) }
+
+/// The number that is not negative and has the bits [bits].
+export positional fn positive(bits: u256) -> End {
+  return End(at = wrap(i256(bits)), laps = if bits > u256(greatest(i256)) then 1 else 0)
+}
+
+/// The number of [kind] that has the bits [bits]. Only for `u256` these are not the number itself.
+export positional fn read(kind: Kinds.Kind, bits: i256) -> End {
+  return if kind == .u256 then positive(wrap(u256(bits))) else of(bits)
+}
+
+/// The number [number], or no end where that is the first or the last one of `i256`: for whoever works with those
+/// numbers alone, and stops there.
+export positional fn stopped(number: i256) -> End {
+  return if number == greatest(i256) then most else if number == least(i256) then least else of(number)
+}
+
+/// 2 to the power of [by].
+export positional fn power(by: u32 in 0..256) -> End { return positive(1u256 << by) }
+
+/// The number of `i256` that is the nearest to [a].
+export positional fn near(a: End) -> i256 {
+  return if a.laps == 0 then a.at else if a.laps > 0 then greatest(i256) else least(i256)
+}
+
+/// [a] as a number of `i256`, if it is one.
+export positional fn held(a: End) -> i256? {
+  if a.laps != 0 { return none }
+  return a.at
+}
+
+/// The lowest 256 bits of [a].
+export positional fn bits(a: End) -> u256 { return wrap(u256(a.at)) }
+
+/// Whether [a] is one of the two that no number reaches.
+export positional fn is_far(a: End) -> bool { return a.laps >= farthest or a.laps <= -farthest }
+
+/// Whether [a] is less than [b].
+export positional fn is_below(a: End, b: End) -> bool {
+  return if a.laps == b.laps then a.at < b.at else a.laps < b.laps
+}
+
+/// Whether [a] is at most [b].
+export positional fn is_within(a: End, b: End) -> bool { return not b.is_below(a) }
+
+export positional fn lesser(a: End, b: End) -> End { return if b.is_below(a) then b else a }
+
+export positional fn greater(a: End, b: End) -> End { return if a.is_below(b) then b else a }
+
+// The number [at] and [laps] times 2^256, or the end that this goes past.
+positional fn stop(at: i256, laps: i32) -> End {
+  return if laps >= farthest then most else if laps <= -farthest then least else End(at = at, laps = laps)
+}
+
+export positional fn plus(a: End, b: End) -> End {
+  if a.laps == 0 and b.laps == 0 { if let made = sum(a.at, b.at) { return of(made) } }
+  if a.is_far() { return a }
+  if b.is_far() { return b }
+  // What passes an end of `i256` has gone round once, on the side of both.
+  let at: i256 = wrap(a.at + b.at)
+  let round: i32 = if (a.at < 0) != (b.at < 0) or (at < 0) == (a.at < 0) then 0 else if at < 0 then 1 else -1
+  return stop(at, a.laps + b.laps + round)
+}
+
+positional fn sum(a: i256, b: i256) -> i256? {
+  let made: i256 = a + b else { return none }
+  return made
+}
+
+/// The opposite of [a].
+export positional fn turned(a: End) -> End {
+  return if a.at == least(i256) then stop(a.at, 1 - a.laps) else End(at = -a.at, laps = -a.laps)
+}
+
+export positional fn minus(a: End, b: End) -> End { return a.plus(b.turned()) }
+
+/// [a] and the number [by].
+export positional fn more(a: End, by: i256) -> End { return a.plus(of(by)) }
+
+/// [a] without its sign.
+export positional fn size(a: End) -> End { return if a.near() < 0 then a.turned() else a }
+
+export positional fn times(a: End, b: End) -> End {
+  if a.laps == 0 and b.laps == 0 { if let made = product(a.at, b.at) { return of(made) } }
+  if a == End() or b == End() { return End() }
+  let is_below = (a.near() < 0) != (b.near() < 0)
+  if a.is_far() or b.is_far() { return if is_below then least else most }
+  let x = stack([u64; words])
+  let y = stack([u64; words])
+  let made = stack([u64; words])
+  write(a, x)
+  write(b, y)
+  let fits = BigIntegers.multiply(a = x, b = y, out = made)
+  return number(made, fits, is_below)
+}
+
+positional fn product(a: i256, b: i256) -> i256? {
+  let made: i256 = a * b else { return none }
+  return made
+}
+
+/// [a] divided by [b], which is not zero, toward zero.
+export positional fn quotient(a: End, b: End) -> End {
+  if a.laps == 0 and b.laps == 0 {
+    if b.at > 0 { return of(a.at / b.at) }
+    if b.at < -1 { return of(a.at / b.at) }
+    return a.turned()
+  }
+  let is_below = (a.near() < 0) != (b.near() < 0)
+  if a.is_far() { return if is_below then least else most }
+  if b.is_far() { return End() }
+  let x = stack([u64; words])
+  let y = stack([u64; words])
+  let made = stack([u64; words])
+  let rest = stack([u64; words])
+  write(a, x)
+  write(b, y)
+  let fits = BigIntegers.divide(n = x, d = y, quotient = made, remainder = rest)
+  return number(made, fits, is_below)
+}
+
+/// What is left of [a] where [b], which is not zero, divides it, with the sign of [a].
+export positional fn rest(a: End, b: End) -> End {
+  if a.laps == 0 and b.laps == 0 and b.at > 0 { return of(a.at % b.at) }
+  return a.minus(a.quotient(b).times(b))
+}
+
+/// [a] divided by 2 to the power of [by], and rounded down.
+export positional fn shifted(a: End, by: u32 in 0..256) -> End {
+  if by == 0 or a.is_far() { return a }
+  let low = of(a.at >> by)
+  return if a.laps == 0 then low else low.plus(of(a.laps).times(power(256 - by)))
+}
+
+// Writes the words of the size of [a] to [to], the lowest first.
+positional fn write(a: End, to: &[u64; words]) {
+  let own = a.size()
+  for k in 0..4 { to[k] = wrap(u64(own.at >> (64 * u32(k)))) }
+  // The words of a number with laps go on below the ones that they count.
+  to[4] = max(own.laps - (if own.at < 0 then 1 else 0), 0)
+}
+
+// The number of the size [from], or the end that it goes past where that has no room if it [fits] not.
+positional fn number(from: [u64; words], fits: bool, is_below: bool) -> End {
+  if not fits or from[4] >= u64(farthest) { return if is_below then least else most }
+  let low = u256(from[0]) | (u256(from[1]) << 64) | (u256(from[2]) << 128) | (u256(from[3]) << 192)
+  let made = positive(low).plus(End(laps = i32(from[4])))
+  return if is_below then made.turned() else made
+}
+
+/// The most bytes that the digits of an end take, and its sign.
+export const most_digits: u32 = 81
+
+/// The decimal digits of [a], which is not one of the two that no number reaches, in [to].
+export positional fn decimal(a: End, to: &[u8; most_digits]) -> [u8] {
+  let from = stack([u64; words])
+  write(a, from)
+  let is_below = a.near() < 0
+  if is_below { to[0] = '-' }
+  let start: u64 = if is_below then 1 else 0
+  let count = BigIntegers.write_decimal(a = from, out = &to[start..most_digits]) else 0
+  return to[0..start + count] else ""
+}
+
+/// The end that has the decimal digits [text], if there is one.
+export positional fn parsed(text: [u8]) -> End? {
+  let to = stack([u64; words])
+  if not BigIntegers.read_decimal(text = text, out = to) { return none }
+  let made = number(to, true, false)
+  if made.is_far() { return none }
+  return made
+}
+
+/// The bits that [op] makes of those of [a] and [b], which go on with their signs.
+export positional fn joined(op: Pir.Op, a: End, b: End) -> End {
+  // Below what the laps count the sign of [End.at] goes on, so one lap less is above it where that is negative.
+  let x = a.laps - (if a.at < 0 then 1 else 0)
+  let y = b.laps - (if b.at < 0 then 1 else 0)
+  let at = if op == .bits_and then a.at & b.at else if op == .bits_or then a.at | b.at else a.at ^ b.at
+  let above = if op == .bits_and then x & y else if op == .bits_or then x | y else x ^ y
+  return stop(at, sat(above + (if at < 0 then 1 else 0)))
+}
+
+/// The least number of one bits alone that is not below [a].
+export positional fn ones(a: End) -> End {
+  if a.near() <= 0 { return End() }
+  if a.laps == 0 { return positive(greatest(u256) >> min(lzcnt(a.bits()), 255)) }
+  return if a.laps == 1 and a.at < 0 then positive(greatest(u256)) else most
+}
+
+/// How many bits [a] has without its sign: those of the number that counts from zero, or from -1 downward.
+export positional fn length_of(a: End) -> u32 in 0..=257 {
+  if a.laps == 0 { return 256 - u32(lzcnt(if a.at < 0 then ~a.bits() else a.bits())) }
+  return if a.laps == 1 and a.at < 0 then 256 else 257
+}
+
+example {
+  let half = positive(1 << 255)
+  let full = positive(greatest(u256))
+  half.near() == greatest(i256) and half.held() == none and of(-3).held() == -3
+  half.plus(half) == full.more(1) and full.minus(full) == End() and half.turned() == of(least(i256))
+  half.more(-1) == of(greatest(i256)) and of(least(i256)).more(-1).more(1) == of(least(i256))
+  of(greatest(i256)).is_below(half) and half.is_below(full) and full.turned().is_below(of(least(i256)))
+  of(greatest(i256)).times(of(2)) == full.more(-1) and full.times(of(-2)).plus(full) == full.turned()
+  full.times(full) == most and full.times(of(-1)).times(full) == least and most.more(-9) == most
+  full.quotient(of(3)).times(of(3)) == full and full.quotient(half) == of(1) and full.rest(half) == half.more(-1)
+  full.plus(full).quotient(full) == of(2) and full.turned().quotient(of(2)) == of(least(i256)).more(1)
+  full.shifted(255) == of(1) and full.turned().shifted(255) == of(-2) and full.plus(full).shifted(1) == full
+  joined(.bits_and, full, of(-1)) == full and joined(.bits_or, half, of(1)) == half.more(1)
+  joined(.bits_xor, half, of(-1)) == half.more(1).turned()
+  of(5).ones() == of(7) and half.ones() == full and of(0).ones() == of(0) and full.more(1).ones() == most
+  of(-12).decimal(stack([u8; most_digits])) == "-12" and of(0).decimal(stack([u8; most_digits])) == "0"
+  parsed(full.plus(full).decimal(stack([u8; most_digits]))) == full.plus(full) and parsed("12x") == none
+  half.length_of() == 256 and of(-1).length_of() == 0 and of(least(i256)).length_of() == 255
+}
+
+property(a: i256, b: i256) {
+  let x = of(a)
+  let y = of(b)
+  x.plus(y).minus(y) == x and x.minus(y) == y.minus(x).turned() and x.plus(y).is_below(x) == (b < 0)
+  x.plus(x) == x.times(of(2)) and x.plus(x).shifted(1) == x
+}
+
+property(a: u256, b: u256 in 1..) {
+  let x = positive(a)
+  let y = positive(b)
+  x.quotient(y) == positive(a / b) and x.rest(y) == positive(a % b)
+  x.is_below(y) == (a < b) and x.minus(y).plus(y) == x and x.bits() == a
+}

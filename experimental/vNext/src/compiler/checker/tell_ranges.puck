@@ -3,6 +3,7 @@
 module TellRanges
 import Bounds
 import Checking
+import Edges
 import Grammar
 import Kinds
 import Literals
@@ -11,19 +12,19 @@ import Said
 import Telling
 import Texts
 
-positional fn text(c: &Checking.Checking, kind: Kinds.Kind, n: i256) -> [u8] {
-  if not kind.is_fixed() { return c.kept.decimal(n) }
+positional fn text(c: &Checking.Checking, kind: Kinds.Kind, n: Edges.End) -> [u8] {
+  if n.is_far() { return "" }
+  if not kind.is_fixed() { return c.kept.joined([n.decimal(stack([u8; Edges.most_digits]))]) }
   let digits = stack([u8; Literals.longest_text])
-  return c.kept.joined([Literals.text(bits = Bounds.bits(kind, n), kind = kind, to = digits)])
+  return c.kept.joined([Literals.text(bits = Bounds.bits(kind, n.at), kind = kind, to = digits)])
 }
 
 export positional fn show(c: &Checking.Checking, kind: Kinds.Kind, r: Bounds.Range) -> [u8] {
   let full = Bounds.full(kind)
   if r.low == full.low and r.high == full.high { return c.kept.joined(["any `", kind.name(), "`"]) }
   let low = text(&c, kind, r.low)
-  return if r.goes_on(kind) then c.kept.joined(["`", low, "..`"])
-      else if r.is_one() then c.kept.joined(["`", low, "`"])
-      else c.kept.joined(["`", low, "..=", text(&c, kind, r.high), "`"])
+  return if r.is_one() then c.kept.joined(["`", low, "`"])
+      else c.kept.joined(["`", low, if r.high.is_far() then ".." else "..=", text(&c, kind, r.high), "`"])
 }
 
 export positional fn quote(c: &Checking.Checking, at: Grammar.Span, otherwise: [u8]) -> [u8] {
@@ -52,7 +53,7 @@ export positional fn fit(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got
   if not c.fault(node) { return }
   let at = Telling.span(&c.tree, node)
   let b = &c.told.book
-  let outside = not got.is_empty() and (got.low > want.high or got.high < want.low)
+  let outside = not got.is_empty() and (want.high.is_below(got.low) or got.high.is_below(want.low))
   let value = quote(&c, at, if outside then "This value" else "this value")
   let actual = show(&c, kind, got)
   let expected = show(&c, kind, want)
@@ -69,7 +70,7 @@ export positional fn fit(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got
 }
 
 /// A range with its upper bound below its lower bound.
-export positional fn empty(c: &Checking.Checking, node: u32, kind: Kinds.Kind, low: i256, high: i256) {
+export positional fn empty(c: &Checking.Checking, node: u32, kind: Kinds.Kind, low: Edges.End, high: Edges.End) {
   // A signature has no body to replay. Its two constant ends are final here.
   if not c.goes_on() { return }
   if not c.fault(node) {
@@ -83,10 +84,10 @@ export positional fn empty(c: &Checking.Checking, node: u32, kind: Kinds.Kind, l
     at.start,
     at.end,
     "Range contains no values\nnote: Lower bound {a} exceeds upper bound {b}.",
-    show(&c, kind, Bounds.exactly(low)),
-    show(&c, kind, Bounds.exactly(high)),
+    show(&c, kind, Bounds.only(low)),
+    show(&c, kind, Bounds.only(high)),
   )
-  if low == sat(high + 1) and c.has(node, "..") {
+  if low == high.more(1) and c.has(node, "..") {
     let dots = c.tree.node(c.part(node, 1)).end
     let end = c.tree.tokens.token(dots).end
     b.more(end, end, "\nhelp: Use `..=` to include the upper bound.\nsuggestion: =")
@@ -107,7 +108,7 @@ export positional fn result_range(
   node: u32,
   kind: Kinds.Kind,
   got: Bounds.Range,
-  low: i256,
+  low: Edges.End,
   name: u32,
   is_length: bool,
   open: bool,
@@ -262,7 +263,7 @@ export positional fn outside(
   let at = Telling.span(&c.tree, node)
   let got = c.range(value)
   let b = &c.told.book
-  let beyond = got.high < 0 or sat(got.low + past) > extent.high
+  let beyond = got.high.near() < 0 or extent.high.is_below(got.low.more(past))
   b.c = quote(&c, at, "this value")
   b.d = show(&c, .u64, extent)
   b.tell(
@@ -285,7 +286,7 @@ export positional fn outside(
   if is_end {
     empty_part(&c, parent(&c, node))
   } else {
-    index_edit(&c, node, extent.low > 0)
+    index_edit(&c, node, extent.low.near() > 0)
   }
 }
 
@@ -331,7 +332,7 @@ export positional fn size(c: &Checking.Checking, node: u32, got: Bounds.Range, w
     quote(&c, at, "this view"),
     show(&c, .u64, got),
   )
-  if got.low > want {
+  if got.low.near() > want {
     b.more(at.end, at.end, "\nplaceholder: [0..{number}]")
   } else {
     b.more(at.start, at.end, "\nplaceholder: 0")
@@ -364,7 +365,7 @@ export positional fn access(c: &Checking.Checking, node: u32, got: Bounds.Range,
     .R011,
     at.start,
     at.end,
-    if got.high < need then "This view is too short for `{a}`"
+    if got.high.near() < need then "This view is too short for `{a}`"
         else "Cannot prove that this view is long enough for `{a}`",
     c.own(c.first(node)),
     show(&c, .u64, got),
@@ -404,7 +405,7 @@ export positional fn table(c: &Checking.Checking, node: u32, nth: Checking.Found
     .R005,
     at.start,
     at.end,
-    if got.low >= count or got.high < 0 then "Index {a} is outside {b}"
+    if got.low.near() >= count or got.high.near() < 0 then "Index {a} is outside {b}"
         else "Cannot prove that index {a} is inside {b}",
     quote(&c, at, "here"),
     quote(&c, Telling.span(&c.tree, c.first(parent(&c, node))), "this table"),

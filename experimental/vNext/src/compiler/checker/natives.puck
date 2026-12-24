@@ -5,6 +5,7 @@ module Natives
 import Bounds
 import Builtins
 import Checking
+import Edges
 import Fixed
 import Kinds
 import Numbers
@@ -59,29 +60,23 @@ export positional fn operated(
     return Fixed.operate(&c, op, a, Fixed.factor(&c, two, op, want.kind, node), want, node)
   }
   if one.gives == .whole and two.gives == .whole {
-    if (op == .divide or op == .remainder) and two.range.low == 0 {
+    if (op == .divide or op == .remainder) and two.range.low == Edges.End() {
       return TellMath.divisor(&c, node, one, two, false)
     }
-    if (op == .shift_left or op == .shift_right) and (two.range.low < 0 or two.range.low > 255) {
+    if (op == .shift_left or op == .shift_right) and (two.range.low.near() < 0 or two.range.low.near() > 255) {
       return TellMath.shift(&c, node, one, two, 256)
     }
-    if op == .divide and want.kind.is_fixed() and Bounds.number(.remainder, one.range.low, two.range.low) != 0 {
+    let is_exact = op != .divide or Bounds.number(.remainder, one.range.low, two.range.low) == Edges.End()
+    if want.kind.is_fixed() and not is_exact {
       TellTypes.division(&c, node, want.kind)
       return one
     }
     let made = Bounds.number(op, one.range.low, two.range.low) else {
-      // A wrap needs only the low bits, even when two positive numbers overflow u256 too.
-      if c.weighs and want.mode == .wrap { return never(&c, .more_than_256_bits, node) }
-      if one.range.low >= 0 and two.range.low >= 0 {
-        let a = c.number(.u256, one.range.low, one.after)
-        let b = c.number(.u256, two.range.low, two.after)
-        return Numbers.fold_unsigned(&c, op, .proved, a, b, node)
-      }
+      // A wrap needs only the low bits.
       if c.weighs { return never(&c, .more_than_256_bits, node) }
       return TellTypes.wrong(&c, node, .R001, "This result is outside the range of 256-bit integers.")
     }
-    var found = c.number(.none, made, two.after)
-    let is_exact = op != .divide or Bounds.number(.remainder, one.range.low, two.range.low) == 0
+    var found = c.number_of(.none, made, two.after)
     found.digits = if is_exact then one.digits | two.digits else 1
     return found
   }
@@ -204,7 +199,7 @@ export positional fn clamped(
   var high = to
   if not c.goes_on() { return value }
   if value.gives == .whole and low.gives == .whole and high.gives == .whole {
-    if low.range.low > high.range.low { return TellMath.limits(&c, node, value, low, high) }
+    if high.range.low.is_below(low.range.low) { return TellMath.limits(&c, node, value, low, high) }
     let least = operated(&c, .greatest, value, low, want, node)
     return operated(&c, .least, least, high, want, node)
   }
@@ -279,7 +274,7 @@ export positional fn absolute(
   if a.kind.is_integer() and not a.kind.is_signed() { return if c.weighs then a else TellTypes.unsigned_abs(&c, node) }
   if a.kind == .bool { TellTypes.no_number(&c, node, a) return Checking.Found() }
   if a.gives == .whole {
-    return if a.range.low < 0 then opposite(&c, a, node) else c.number(.none, a.range.low, a.after)
+    return c.number_of(.none, a.range.low.size(), a.after)
   }
   if a.gives == .fraction { return Fixed.bare_absolute(&c, a, node) }
   if want.mode == .wrap and a.kind.is_integer() and a.kind.is_signed() and c.range(a).low == Bounds.full(a.kind).low {
@@ -291,25 +286,16 @@ export positional fn absolute(
   if want.exact and a.kind.is_integer() and c.range(a).low == Bounds.full(a.kind).low {
     // The least number of a type has its opposite in the next one.
     let range = c.range(a)
-    let kind = Numbers.wider(true, range.join(Bounds.exactly(sat(0 - range.low))), want.is_wide)
+    let kind = Numbers.wider(true, range.join(Bounds.only(range.low.turned())), want.is_wide)
     if kind == .none { return never(&c, .abs_in_a_wider_type, node) }
     return marked(&c, Numbers.absolute(&c, Operators.into(&c, a, kind), node), a.is_cut)
   }
   return marked(&c, Numbers.absolute(&c, a, node), a.is_cut)
 }
 
-/// The opposite of a known integer. Only the opposite of the least needs the high bit of a u256.
-export positional fn opposite(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
-  // A known `u256` above the last signed number has an opposite only where that is the least.
-  if a.upper != 0 {
-    if c.pattern(a) == least(i256) { return c.number(.none, least(i256), a.after) }
-    return TellTypes.wrong(&c, node, .R001, "This negative number is below `least(i256)`.")
-  }
-  if a.range.low != least(i256) { return c.number(.none, 0 - a.range.low, a.after) }
-  // Inside a `wrap` the low bits are worked out from the parts, in the type that is named there.
-  if c.weighs { return never(&c, .more_than_256_bits, node) }
-  // A known `u256` keeps all of its bits, so this one is a number as any other.
-  return c.number(.u256, least(i256), a.after)
+/// The opposite of a known integer.
+export positional fn opposite(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
+  return c.number_of(.none, a.range.low.turned(), a.after)
 }
 
 /// What is to be known of the type of numbers [kind]: an end of it, or how many bits it has.
@@ -317,10 +303,13 @@ export positional fn told(c: &Checking.Checking, of: Builtins.BuiltIn, kind: Kin
   let is_end = of.does == .end
   let is_real = kind.is_float() and not is_end
   if not kind.is_integer() and not kind.is_fixed() and not is_real { return never(&c, .ends_of_other_types, node) }
-  if kind == .u256 and of.op == .greatest { return c.number(kind, -1, c.draft.here()) }
+  if not is_end { return c.number(.none, 8 * i256(kind.bytes()), c.draft.here()) }
   let full = Bounds.full(kind)
-  let number = if not is_end then 8 * i256(kind.bytes()) else if of.op == .least then full.low else full.high
-  return c.number(if is_end and kind.is_fixed() then kind else .none, number, c.draft.here())
+  return c.number_of(
+    if kind.is_fixed() then kind else .none,
+    if of.op == .least then full.low else full.high,
+    c.draft.here(),
+  )
 }
 
 /// How many bits of [from] are as [op] says. A number without a type has that of its place, if none of that is

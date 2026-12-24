@@ -1003,11 +1003,11 @@ positional fn compares(
 // Whether all numbers in [a] lie to all in [b] as [op] says.
 positional fn lies(op: Pir.Op, a: Bounds.Range, b: Bounds.Range) -> bool {
   if a.is_empty() or b.is_empty() { return false }
-  if op == .less { return a.high < b.low }
-  if op == .at_most { return a.high <= b.low }
-  if op == .greater { return a.low > b.high }
-  if op == .at_least { return a.low >= b.high }
+  if op == .less { return a.high.is_below(b.low) }
+  if op == .at_most { return a.high.is_within(b.low) }
+  if op == .greater { return b.high.is_below(a.low) }
+  if op == .at_least { return b.high.is_within(a.low) }
   if op == .equal { return a.low == a.high and b.low == b.high and a.low == b.low }
   let zero = Bounds.exactly(0)
-  return a.high < b.low or b.high < a.low or (a.excludes_zero() and b == zero) or (b.excludes_zero() and a == zero)
+  return a.meet(b).is_empty() or (a.excludes_zero() and b == zero) or (b.excludes_zero() and a == zero)
 }

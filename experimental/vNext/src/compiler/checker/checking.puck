@@ -9,6 +9,7 @@ import Arenas
 import Bounds
 import Builtins
 import Draft
+import Edges
 import Gains
 import Grammar
 import Interfaces
@@ -136,7 +137,6 @@ export struct Found {
   /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
   /// before there is code. Of a [Gives.whole] it is 1 if a division dropped a part of it.
   digits: u32 = 0
-  upper: u32 = 0         /// The run of the bits of a known `u256` above the last signed endpoint.
   parts: Spans.Span = Spans.Span()  /// In [Checking.parts], for [Gives.parts].
   /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.
   range: Bounds.Range = Bounds.Range()
@@ -416,8 +416,8 @@ export struct Pace {
 export positional fn reach(of: Pace, by: Bounds.Range) -> Bounds.Range {
   return Bounds.Range(
     // Remove the pending step before adding the start. A saturated sum would lose the open end of a u256.
-    low = sat(of.start.low + sat(of.gain.low - by.low)),
-    high = sat(of.start.high + sat(of.gain.high - by.high)),
+    low = of.start.low.plus(of.gain.low.minus(by.low)),
+    high = of.start.high.plus(of.gain.high.minus(by.high)),
   )
 }
 
@@ -1647,7 +1647,8 @@ export positional fn limit_of(c: &Checking, run: u32) -> i256 {
 /// Where a number of the type [type] lies, or each lane of a vector.
 export positional fn limits(c: &Checking, type: u32) -> Bounds.Range {
   let is = c.row(type).is
-  return if is.low != 0 then Bounds.between(c.limit_of(is.low), c.limit_of(is.high)) else Bounds.full(is.kind)
+  if is.low == 0 { return Bounds.full(is.kind) }
+  return Bounds.Range(low = Edges.read(is.kind, c.limit_of(is.low)), high = Edges.read(is.kind, c.limit_of(is.high)))
 }
 
 /// Where [found] lies, by all that is known here.
@@ -1662,22 +1663,20 @@ export positional fn proved(c: &Checking, found: Found) -> Bounds.Range {
 
 // ---- What expressions give
 
-/// All the bits of a known number, including the top bit that a range cannot hold for `u256`.
-export positional fn pattern(c: &Checking, a: Found) -> i256 {
-  return if a.upper == 0 then a.range.low else c.limit_of(a.upper)
-}
-
 /// The number [number] of [kind], or without a type where that is none. For `u256` the argument gives the bits.
 export positional fn number(c: &Checking, kind: Kinds.Kind, number: i256, after: u32) -> Found {
-  let upper = kind == .u256 and number < 0
+  return c.number_of(kind, Edges.read(kind, number), after)
+}
+
+/// The same for a number that may be no `i256`.
+export positional fn number_of(c: &Checking, kind: Kinds.Kind, number: Edges.End, after: u32) -> Found {
   return Found(
     gives = if kind == .none then .whole else .number,
     fresh = true,
     kind = kind,
     type = if kind == .none then 0 else c.plain(kind),
     after = after,
-    upper = if upper then c.limit(number) else 0,
-    range = if upper then Bounds.between(greatest(i256) - 1, greatest(i256)) else Bounds.exactly(number),
+    range = Bounds.only(number),
   )
 }
 

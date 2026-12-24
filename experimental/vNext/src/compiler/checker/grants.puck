@@ -205,10 +205,9 @@ positional fn member(c: &Checking.Checking, source: Again, bytes: i64) -> u32 {
 positional fn push(c: &Checking.Checking, count: Again, stride: u32) {
   var bytes = again(&c, count)
   if stride > 1 {
-    let from = c.range(bytes)
-    let range = Bounds.Range(low = sat(from.low * stride), high = sat(from.high * stride), nonzero = from.nonzero)
+    let range = Bounds.result(.multiply, c.range(bytes), Bounds.exactly(stride))
     let what = Operators.Made(op = .multiply, range = range, ease = .asked)
-    bytes = if bytes.gives == .number then c.number(.u64, range.low, c.draft.here())
+    bytes = if bytes.gives == .number then c.number_of(.u64, range.low, c.draft.here())
         else Operators.work(&c, what, bytes, c.number(.u64, stride, c.draft.here()))
   }
   let is_known = bytes.gives == .number

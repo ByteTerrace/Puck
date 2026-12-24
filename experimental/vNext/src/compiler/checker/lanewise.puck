@@ -57,7 +57,7 @@ export positional fn operated(
     c.given.truncate(first)
     return all
   }
-  if op == .multiply and is_wide and max(c.range(a).high, c.range(b).high) <= greatest(u32) {
+  if op == .multiply and is_wide and max(c.range(a).high.near(), c.range(b).high.near()) <= greatest(u32) {
     a = Operators.held(&c, Numbers.settled(&c, a, .u64, node))
     b = Operators.held(&c, Numbers.settled(&c, b, .u64, node))
     if not c.goes_on() { return Checking.Found() }
@@ -131,8 +131,8 @@ export positional fn clamped(
   if not c.goes_on() { return of }
   let idles = from.gives == .number
       and to.gives == .number
-      and c.range(one).within(Bounds.between(from.range.low, to.range.high))
-  if not one.kind.is_float() and idles and from.range.low <= to.range.high { return of }
+      and c.range(one).within(Bounds.Range(low = from.range.low, high = to.range.high))
+  if not one.kind.is_float() and idles and from.range.low.is_within(to.range.high) { return of }
   let count = if one.kind.is_fixed() then 1 else Lanes.count(&c, of.type)
   let a = Lanes.opened(&c, Lanes.filled(&c, from, count))
   let b = Lanes.opened(&c, Lanes.filled(&c, to, count))
@@ -245,8 +245,8 @@ export positional fn nearest(c: &Checking.Checking, of: Checking.Found, to: u32,
   // What an operator gave is rounded in front of the ends of the place.
   let held = rounded(Lanes.opened(&c, own))
   if c.range(held).within(limits) { return Lanes.closed(&c, held) }
-  let low = Lanes.opened(&c, Lanes.filled(&c, c.number(kind, limits.low, c.draft.here()), count))
-  let high = Lanes.opened(&c, Lanes.filled(&c, c.number(kind, limits.high, c.draft.here()), count))
+  let low = Lanes.opened(&c, Lanes.filled(&c, c.number_of(kind, limits.low, c.draft.here()), count))
+  let high = Lanes.opened(&c, Lanes.filled(&c, c.number_of(kind, limits.high, c.draft.here()), count))
   return Lanes.closed(&c, Numbers.between_ends(&c, held, low, high))
 }
 
@@ -257,7 +257,7 @@ positional fn closest(
   kind: Kinds.Kind,
   limits: Bounds.Range,
 ) -> Checking.Found {
-  return c.number(kind, min(max(of.range.low, limits.low), limits.high), of.after)
+  return c.number_of(kind, of.range.saturate(limits).low, of.after)
 }
 
 /// Has the condition [found] tell of whole vectors: it says whether [a] and [b] are in [every] lane as [op] says, or in
@@ -336,9 +336,9 @@ positional fn at_most(c: &Checking.Checking, low: Checking.Found, more: i256, hi
   if x.gives == .value and y.gives == .value {
     c.learned.promise(&c.draft, own, x.value, more, y.value)
   } else if is_low {
-    c.learned.promise(&c.draft, own, x.value, sat(more - y.range.low), Pir.nowhere)
+    c.learned.promise(&c.draft, own, x.value, sat(more - y.range.low.near()), Pir.nowhere)
   } else {
-    c.learned.promise(&c.draft, own, Pir.nowhere, sat(more + x.range.low), y.value)
+    c.learned.promise(&c.draft, own, Pir.nowhere, sat(more + x.range.low.near()), y.value)
   }
   return own
 }

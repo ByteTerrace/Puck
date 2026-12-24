@@ -52,7 +52,7 @@ export positional fn at_once(
   if mode == .saturate or (not has_it and not (is_shift and b.gives != .value)) {
     TellTypes.four(&c, node, false)
   }
-  if op == .multiply and max(c.range(a).high, c.range(b).high) > greatest(u32) { TellTypes.four(&c, node, true) }
+  if op == .multiply and max(c.range(a).high.near(), c.range(b).high.near()) > greatest(u32) { TellTypes.four(&c, node, true) }
 }
 
 /// Whether [found] is one value of four `u64`.
@@ -223,7 +223,7 @@ export positional fn gathered(c: &Checking.Checking, kind: Kinds.Kind, first: u3
   for k in first..max(first, c.given.count) {
     let one = opened(&c, c.given.get(k) else Checking.Found())
     let known = numbers(&c, one)
-    if one.gives == .number and lanes < most { bits[lanes] = Bounds.bits(kind, one.range.low) }
+    if one.gives == .number and lanes < most { bits[lanes] = Bounds.bits(kind, one.range.low.at) }
     for nth in 0..known.count {
       if lanes + nth >= most { break }
       bits[lanes + nth] = c.draft.code.numbers.get(known.at + nth) else 0
@@ -315,7 +315,7 @@ export positional fn filled(c: &Checking.Checking, one: Checking.Found, count: u
   if one.gives == .number {
     let type = Pir.vector(kind = one.kind, lanes = clamp(count))
     let bits = stack([u128; 4])
-    for nth in 0..most { bits[nth] = Bounds.bits(one.kind, one.range.low) }
+    for nth in 0..most { bits[nth] = Bounds.bits(one.kind, one.range.low.at) }
     let after = c.draft.vector_after(one.after, type, bits[0..min(count, most)], c.labels.c)
     var own = c.value(c.draft.code.result(after), 0, after)
     own.fresh = true
@@ -356,13 +356,13 @@ positional fn limited(c: &Checking.Checking, found: Checking.Found, to: u32, nod
     return found
   }
   for nth in 0..count(&c, to) {
-    if range.low < limits.low {
+    if range.low.is_below(limits.low) {
       let own = lane(&c, found, nth)
-      Elses.compare(&c, .at_least, own, c.number(one.kind, limits.low, c.draft.here()))
+      Elses.compare(&c, .at_least, own, c.number_of(one.kind, limits.low, c.draft.here()))
     }
-    if range.high > limits.high {
+    if limits.high.is_below(range.high) {
       let own = lane(&c, found, nth)
-      Elses.compare(&c, .at_most, own, c.number(one.kind, limits.high, c.draft.here()))
+      Elses.compare(&c, .at_most, own, c.number_of(one.kind, limits.high, c.draft.here()))
     }
   }
   if not c.goes_on() { return found }

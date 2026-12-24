@@ -11,6 +11,7 @@ module Repeats
 import Bounds
 import Checking
 import Draft
+import Edges
 import Growable
 import Integers
 import Pir
@@ -60,7 +61,7 @@ positional fn nested_adds(
   let code = &c.draft.code
   let range = c.draft.known(value)[0].range
   if range.is_one() {
-    let all = sat(to.constant + sat(by * range.low))
+    let all = range.low.times(Edges.of(by)).more(to.constant).near()
     if all < -farthest or all > farthest { return false }
     to.constant = clamp(all)
     return true
@@ -76,22 +77,18 @@ positional fn nested_adds(
   let type = Bounds.full(code.type(value).kind)
   if step.op == .prove or ((step.op == .convert or step.op == .wrap) and x.within(type)) { return adds(&c, a, by, &to) }
   if step.op == .add or step.op == .subtract {
-    let least = if step.op == .add then sat(x.low + y.low) else sat(x.low - y.high)
-    let most = if step.op == .add then sat(x.high + y.high) else sat(x.high - y.low)
-    if not Draft.is_exact(step) and not Bounds.between(least, most).within(type) { return part(&to, value, by) }
+    if not Draft.is_exact(step) and not Bounds.result(step.op, x, y).within(type) { return part(&to, value, by) }
     return adds(&c, a, by, &to) and adds(&c, b, if step.op == .add then by else sat(0 - by), &to)
   }
   if step.op != .multiply and step.op != .shift_left { return part(&to, value, by) }
-  if step.op == .shift_left and (not y.is_one() or y.low < 0 or y.low > 63) { return part(&to, value, by) }
+  if step.op == .shift_left and (not y.is_one() or y.low.near() < 0 or y.low.near() > 63) { return part(&to, value, by) }
   if not y.is_one() and not x.is_one() { return part(&to, value, by) }
   let is_first = step.op == .multiply and not y.is_one()
-  let factor = if step.op == .shift_left then i256(1u64 << u32(clamp(y.low, 0, 63)))
-      else if is_first then x.low
-      else y.low
+  let factor = if step.op == .shift_left then i256(1u64 << u32(clamp(y.low.near(), 0, 63)))
+      else if is_first then x.low.near()
+      else y.low.near()
   let of = if is_first then y else x
-  let one = sat(of.low * factor)
-  let two = sat(of.high * factor)
-  if not Draft.is_exact(step) and not Bounds.between(min(one, two), max(one, two)).within(type) {
+  if not Draft.is_exact(step) and not Bounds.result(.multiply, of, Bounds.exactly(factor)).within(type) {
     return part(&to, value, by)
   }
   return adds(&c, if is_first then b else a, sat(by * factor), &to)
@@ -178,15 +175,17 @@ positional fn lay(c: &Checking.Checking, own: Checking.Drew, to: &Line) {
       if lap.region != region { continue }
       let range = if lap.counter == nowhere then Bounds.between(0, if lap.most == 0 then 1 else lap.most - 1)
           else c.draft.known(lap.counter)[0].range
-      if range.high < range.low { return }
+      let first = range.low.near()
+      let last = range.high.near()
+      if last < first { return }
       var by: i128 in -longest..=longest = 0
       for one in sum.used() { if one.value == lap.counter { by = one.by } }
-      if by == 0 { repeats = repeats or range.high > range.low }
+      if by == 0 { repeats = repeats or last > first }
       if by != 0 and to.count < most_parts {
-        if range.low < -longest or range.high > longest { return }
-        to.parts[to.count] = Turns(by, clamp(range.low), clamp(range.high))
+        if first < -longest or last > longest { return }
+        to.parts[to.count] = Turns(by, clamp(first), clamp(last))
         to.count += 1
-        let many: u64 = clamp(range.high - range.low + 1, 0, most_listed + 1)
+        let many: u64 = clamp(last - first + 1, 0, most_listed + 1)
         to.turns = min(to.turns * many, most_listed + 1)
       }
     }
@@ -277,7 +276,7 @@ positional fn meets(c: &Checking.Checking, a: &Line, b: &Line) -> bool {
   if u128(abs(apart)) % common != 0 { return false }
   let x = ends(&a)
   let y = ends(&b)
-  if x.low > y.high or y.low > x.high { return false }
+  if x.meet(y).is_empty() { return false }
   let is_first = a.turns <= b.turns
   let few = if is_first then &a else &b
   let many = if is_first then &b else &a
@@ -292,15 +291,11 @@ positional fn meets(c: &Checking.Checking, a: &Line, b: &Line) -> bool {
 
 // Between which numbers the indices of [line] lie.
 positional fn ends(line: &Line) -> Bounds.Range {
-  var low = i256(line.constant)
-  var high = low
+  var all = Bounds.exactly(line.constant)
   for one in line.parts[0..line.count] {
-    let first = sat(i256(one.by) * i256(one.low))
-    let last = sat(i256(one.by) * i256(one.high))
-    low = sat(low + min(first, last))
-    high = sat(high + max(first, last))
+    all = Bounds.result(.add, all, Bounds.result(.multiply, Bounds.between(one.low, one.high), Bounds.exactly(one.by)))
   }
-  return Bounds.between(low, high)
+  return all
 }
 
 // Whether a turn of [a] and one of [b] have the same index. Each has one loop, of so many turns that nobody lists them:

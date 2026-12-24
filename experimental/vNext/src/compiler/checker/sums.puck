@@ -9,6 +9,7 @@
 module Sums
 import Bounds
 import Draft
+import Edges
 import Learned
 import Pir
 
@@ -111,11 +112,11 @@ positional fn nested(d: &Draft.Draft, to: &Sum, value: u32, times: i256, left: u
     let one = Draft.known(&d, first)[0].range
     let two = Draft.known(&d, second)[0].range
     if two.is_one() {
-      nested(&d, &to, first, sat(times * two.low), left - 1)
+      nested(&d, &to, first, sat(times * two.low.near()), left - 1)
       return
     }
     if one.is_one() {
-      nested(&d, &to, second, sat(times * one.low), left - 1)
+      nested(&d, &to, second, sat(times * one.low.near()), left - 1)
       return
     }
   }
@@ -125,6 +126,11 @@ positional fn nested(d: &Draft.Draft, to: &Sum, value: u32, times: i256, left: u
 // How often [of] is in [all].
 positional fn times_of(all: &Sum, of: u32) -> i256 {
   return first(for k in 0..all.count where all.parts[k].of == of { all.parts[k].times }) else 0
+}
+
+// The most that [times] times a number of [range] is.
+positional fn end_times(range: Bounds.Range, times: i256) -> Edges.End {
+  return (if times > 0 then range.high else range.low).times(Edges.of(times))
 }
 
 // Whether [sum] is at most 0.
@@ -137,16 +143,13 @@ positional fn is_low(
 ) -> bool depth 5 bound 4096 {
   if sum.fails or quest.left == 0 { return false }
   quest.left = sat(quest.left - 1)
-  var most = sum.plus
-  var is_known = true
+  var most = Edges.of(sum.plus)
   for part in sum.parts[0..sum.count] {
     let range = l.proved(&d, part.of)
     if range.is_empty() { return true }
-    is_known = is_known and not (part.times > 0 and range.goes_on(d.code.type(part.of).kind))
-    most = sat(most + sat(part.times * (if part.times > 0 then range.high else range.low)))
-    is_known = is_known and most < greatest(i256)
+    most = most.plus(end_times(range, part.times))
   }
-  if is_known and most <= 0 { return true }
+  if most.near() <= 0 { return true }
   if steps == 0 { return false }
   let rest = stack(Sum)
   for k in 0..sum.count {
@@ -259,7 +262,7 @@ positional fn end_of(l: &Learned.Learned, d: &Draft.Draft, nth: u32, known: &Sum
   let range = l.proved(&d, was.value)
   let is_most = nth % 2 == 0
   gather(&d, &known, was.value, if is_most then 1 else -1)
-  add_number(&known, if is_most then sat(0 - range.high) else range.low)
+  add_number(&known, if is_most then range.high.turned().near() else range.low.near())
   return known.count > 1
 }
 
@@ -276,9 +279,10 @@ positional fn quotient(d: &Draft.Draft, value: u32) -> Learned.Part? {
   if op != .divide and op != .shift_right { return none }
   let first = d.code.read_at(maker, 0)
   let by = Draft.known(&d, d.code.read_at(maker, 1))[0].range
-  if Draft.known(&d, first)[0].range.low < 0 or not by.is_one() or by.low < 0 { return none }
-  if op == .shift_right { return Learned.Part(first, 1i256 << clamp(by.low, 0, 128)) }
-  return if by.low > 0 then Learned.Part(first, by.low) else none
+  if Draft.known(&d, first)[0].range.low.near() < 0 or not by.is_one() { return none }
+  let number = by.low.held() else { return none }
+  if op == .shift_right and number >= 0 { return Learned.Part(first, 1i256 << clamp(number, 0, 128)) }
+  return if op == .divide and number > 0 then Learned.Part(first, number) else none
 }
 
 /// Whether [a] and [more] is at most [b]. A maximum must meet the bound in both operands, and a minimum on the right
@@ -306,16 +310,16 @@ export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more
 /// what the claims say that are known. The end counts, and not only whether it is low enough: it says how wide a number
 /// has to be.
 export positional fn total(l: &Learned.Learned, d: &Draft.Draft, a: u32, b: u32, times: i256) -> Bounds.Range {
-  let ends = stack([i256; 2])
+  let ends = stack([Edges.End; 2])
   for side in 0..2 {
     let sum = stack(Sum)
     let sign: i256 = if side == 0 then -1 else 1
     gather(&d, &sum, a, sign)
     if b != nowhere { gather(&d, &sum, b, sat(sign * times)) }
     let quest = stack(Quest(left = patience))
-    ends[side] = if sum.fails then greatest(i256) else most(&l, &d, &sum, &quest, total_steps)
+    ends[side] = if sum.fails then Edges.most else most(&l, &d, &sum, &quest, total_steps)
   }
-  return Bounds.between(sat(0 - ends[0]), ends[1])
+  return Bounds.Range(low = ends[0].turned(), high = ends[1])
 }
 
 // The most that [sum] can be: what the ranges of its values say, or something known and the most of what is left of the
@@ -326,23 +330,19 @@ positional fn most(
   sum: &Sum,
   quest: &Quest,
   steps: u32 in 0..=total_steps,
-) -> i256 depth 4 bound 4096 {
-  var end = sum.plus
-  // A `u256` whose range goes on has no greatest number: its end only says that `i256` holds no more. A sum that counts
-  // it upward has no end either, whatever is taken from it.
-  var is_open = false
+) -> Edges.End depth 4 bound 4096 {
+  var end = Edges.of(sum.plus)
   for part in sum.parts[0..sum.count] {
     let range = l.range(&d, part.of)
-    if range.is_empty() { return least(i256) }
-    if part.times > 0 and range.goes_on(d.code.type(part.of).kind) { is_open = true }
-    end = sat(end + sat(part.times * (if part.times > 0 then range.high else range.low)))
+    if range.is_empty() { return Edges.least }
+    end = end.plus(end_times(range, part.times))
   }
-  if is_open { end = greatest(i256) }
   let (one, two) = (sum.parts[0].times, sum.parts[1].times)
   let is_pair = sum.count == 2 and ((one == 1 and two == -1) or (one == -1 and two == 1))
   if is_pair {
     let first = if sum.parts[0].times == 1 then 0 else 1
-    end = min(end, sat(sum.plus - l.above(&d, sum.parts[first].of, sum.parts[1 - first].of)))
+    let gap = Learned.at_least(l.above(&d, sum.parts[first].of, sum.parts[1 - first].of))
+    end = end.lesser(Edges.of(sum.plus).minus(gap))
   }
   if steps == 0 or quest.left == 0 { return end }
   quest.left = sat(quest.left - 1)
@@ -366,7 +366,7 @@ positional fn most(
     add_number(&rest, sat(0 - known.plus))
     if rest.fails { continue }
     // Of what has more values than before only the ranges are asked.
-    end = min(end, most(&l, &d, &rest, &quest, if rest.count > sum.count then 0 else steps - 1))
+    end = end.lesser(most(&l, &d, &rest, &quest, if rest.count > sum.count then 0 else steps - 1))
   }
   return end
 }

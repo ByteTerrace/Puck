@@ -160,7 +160,7 @@ positional fn begin(c: &Checking.Checking, one: &Checking.Input, type: Checking.
     return
   }
   // The code of the module has zero there, or the least number if zero is none.
-  let least = if own.limits.low <= 0 and own.limits.high >= 0 then 0 else own.limits.low
+  let least = if own.limits.low.near() <= 0 and own.limits.high.near() >= 0 then 0 else own.limits.low.at
   let lanes = c.held_as(own.kind, own.type).lanes
   let bytes: &[u8] = c.kept.zeros(16 * u64(lanes))
   for k in 0..lanes {
@@ -259,7 +259,7 @@ positional fn check_given(
       continue
     }
     let val = Evaluator.number(own.kind, bits)
-    if val < own.limits.low or val > own.limits.high {
+    if not Bounds.exactly(val).within(own.limits) {
       TellRanges.fit(&c, node, own.kind, Bounds.exactly(val), own.limits)
       return false
     }

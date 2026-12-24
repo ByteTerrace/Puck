@@ -140,5 +140,5 @@ export positional fn number(c: &Checking.Checking, node: u32) -> u32 {
   let type = c.plain(.u32)
   let found = Expressions.fitted(&c, node, Records.said(&c, type))
   if found.gives != .number { c.stop(.worked_out_constants, node) }
-  return sat(u32(found.range.low))
+  return sat(u32(found.range.low.near()))
 }
