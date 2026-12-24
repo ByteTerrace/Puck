@@ -58,6 +58,14 @@ const map_anonymous: i32 = 0x20
 const map_noreserve: i32 = 0x4000
 const madv_dontneed: i32 = 4
 
+// The system calls take these bits even where tests cannot call the system.
+example {
+  mem_commit == 4096 and mem_reserve == 8192 and mem_decommit == 16384 and mem_release == 32768
+  page_noaccess == 1 and page_readwrite == 4
+  prot_none == 0 and prot_read == 1 and prot_write == 2
+  map_private == 2 and map_anonymous == 32 and map_noreserve == 16384 and madv_dontneed == 4
+}
+
 /// A system holds the platform identifier and the addresses of its paging functions.
 export struct System {
   /// Backend: `1` Windows, `2` Linux, `0` uninitialized (calls fail or no-op).

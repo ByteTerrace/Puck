@@ -534,6 +534,16 @@ example {
   not ranges[2].busy and ranges[2].left == 0
 }
 
+// When the table is full, even a free range just beyond its last whole slot is out of reach.
+example {
+  let ranges = stack([Range; 65536 / size(Range) + 1])
+  let last = length(ranges) - 1
+  for k in 0..last { ranges[k].busy = true }
+  ranges[last] = Range(base = ptr(65536), left = 65536, busy = false)
+  let at = guarded(table = address(ranges), bytes = 65536, reserve = (n) { if n == 65536 then ptr(131072) else null })
+  at == ptr(131072) and not ranges[last].busy
+}
+
 // Supply three reserved ranges. The first is too small and the second is busy. No system will commit a page.
 example {
   let ranges = stack([Range; Pages.step / size(Range)])
