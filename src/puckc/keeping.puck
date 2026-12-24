@@ -3,6 +3,7 @@
 ///
 /// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
 raw module Keeping
+import KeptDigests
 import Lists
 import Pens
 import Shell
@@ -112,6 +113,8 @@ export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let files = stack(Lists.List(Shell.Path))
   m.list(folder, false, &files)
   let rows = stack(Lists.List(Row))
+  let known = stack(Lists.List([u8]))
+  m.room.push(&known, m.own_digest())
   let days = stack([Count; most_days + 1])
   let total = stack(Count)
   var others: u64 = 0
@@ -124,7 +127,7 @@ export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     let row = stack(Row(sort = sort))
     // Another command can have taken it away.
-    let bytes = look(&m, file.text, &row) else { continue }
+    let bytes = look(&m, file.text, &row, &known) else { continue }
     let unused = Shell.unused(file.text) else { continue }
     if o.has_days and not is_old(o, sort, unused) { continue }
     if o.removes {
@@ -174,17 +177,52 @@ example {
   is_old(Options(days = 0, has_days = true, removes = false), .proved, 0)
 }
 
-// Returns how many bytes the file at [path] has, and puts into [to] which compiler made it, if it says so.
-positional fn look(m: &Shell.Shell, path: [u8], to: &Row) -> u64? {
+// Returns how many bytes the file at [path] has, and puts into [to] which compiler made it, if it says so. [known] has
+// the compilers that were found so far.
+positional fn look(m: &Shell.Shell, path: [u8], to: &Row, known: &Lists.List([u8])) -> u64? {
   let file = stack(Shell.File)
   if not file.open_file(path) { return none }
   let bytes = file.left
-  if to.sort == .own {
-    let front = stack([u8; front_bytes])
-    if file.fill(front) { to.compiler = m.room.copy(front[Pens.digest_bytes..]) }
-  }
+  let front = stack([u8; front_bytes])
+  let has_front = to.sort == .own and file.fill(front)
   file.close_file()
+  if not has_front { return bytes }
+  let compiler = front[Pens.digest_bytes..]
+  if let there = first(for one in known.used() where one == compiler) {
+    to.compiler = there
+    return bytes
+  }
+  // Another puckc can have had something else there. So the first file of each compiler is read whole.
+  let mark = m.arena.mark()
+  let is_one = is_by_puckc(m.read(path) else "")
+  m.arena.reset(mark)
+  if is_one {
+    to.compiler = m.room.copy(compiler)
+    m.room.push(&known, to.compiler)
+  }
   return bytes
+}
+
+// Whether [all] of a file has in front what this puckc writes there.
+positional fn is_by_puckc(all: [u8]) -> bool {
+  let bytes = all[front_bytes..] else { return false }
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(bytes, digest)
+  return all[0..Pens.digest_bytes] == digest
+}
+
+example {
+  let all = stack([u8; front_bytes + 8])
+  let own = &all[front_bytes..]
+  Views.copy(to = &own, from = "contents")
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(own, digest)
+  Views.copy(to = &all, from = digest)
+  is_by_puckc(all)
+  // Without a compiler, as it was once, the digest is that of all behind it.
+  KeptDigests.hash(all[Pens.digest_bytes..], digest)
+  Views.copy(to = &all, from = digest)
+  not is_by_puckc(all) and not is_by_puckc("") and not is_by_puckc(all[0..front_bytes])
 }
 
 positional fn put(m: &Shell.Shell, rows: &Lists.List(Row), row: Row, bytes: u64, unused: u64) {
@@ -213,6 +251,7 @@ positional fn say_rows(m: &Shell.Shell, rows: [Row]) {
 }
 
 positional fn compiler_name(m: &Shell.Shell, compiler: [u8], own: [u8]) -> [u8] {
+  if compiler == "" { return "damaged, or of a form that this puckc does not know" }
   let front = if compiler == own then "made by this compiler, " else "made by the compiler "
   return m.room.joined([front, m.room.hex(compiler[0..6] else "")])
 }
