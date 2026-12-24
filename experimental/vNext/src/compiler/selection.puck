@@ -10,6 +10,7 @@
 /// whether that goes on, each way gets its own copy of what follows it.
 module Selection
 import Arenas
+import Bits
 import Conventions
 import Edited
 import Evaluator
@@ -1432,8 +1433,6 @@ positional fn turned(s: &Work, x: Pair, sign: Operations.Operand, most: i256, si
   return if sizes then made else s.turned_pair(made, x)
 }
 
-positional fn is_power(c: u256) -> bool { return c != 0 and c & (c - 1) == 0 }
-
 positional fn width_of(c: u256) -> u32 in 0..=256 { return 256 - lzcnt(c) }
 
 // `2^bits / c`, rounded up, for a [c] that is no power of two.
@@ -1450,7 +1449,7 @@ positional fn by_constant(s: &Work, given: Pair, given_most: i256, divisor: i256
   var c: u256 = max(divisor, 1)
   for _ in 0..256 {
     if c > most { return Pair() }
-    if is_power(c) { return s.right(x, sat(width_of(c) - 1)) }
+    if Bits.is_power_of_two(x = c) { return s.right(x, sat(width_of(c) - 1)) }
     if most <= greatest(u64) { return Pair(low = s.word(.divide, .u64, x.low, number(wrap(u64(c))))) }
     for n in 0..128 {
       let m = inverse(128 + n, c)

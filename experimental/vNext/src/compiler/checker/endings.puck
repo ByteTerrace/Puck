@@ -6,6 +6,7 @@
 /// that turns out to be a part of a larger one costs nothing. When the function is whole, `all` works them out. A value
 /// that a formula reads gets its bits where it was made, and an operator stands behind the last of its operands.
 module Endings
+import Bits
 import Bounds
 import Checking
 import Draft
@@ -400,7 +401,7 @@ positional fn compared(c: &Checking.Checking, own: Planning.End, end: u32) -> u3
   if bits > 64
       and is_order
       and is_one
-      and Planning.is_power(times)
+      and Bits.is_power_of_two(x = times)
       and times > 1
       and times < 1i256 << 63
       and is_short
@@ -823,7 +824,7 @@ positional fn ended_one(c: &Checking.Checking, own: Planning.End, end: u32) -> u
   what.bits = Numerals.size(p.end_bits(f, what.step))
   what.range = p.rounded(f, scale, own.how)
   what.is_within = is_free and what.range.within(Bounds.full(own.kind))
-  let is_shift = what.step.over == 1 and Planning.is_power(what.step.under)
+  let is_shift = what.step.over == 1 and Bits.is_power_of_two(x = what.step.under)
   let places = if is_shift then log(what.step.under) else 0
   let is_short = places > 0 and places < 63
   let is_fast = is_free and not wraps and is_fixed and (is_short or (places == 63 and p.bits(f) > 64))
@@ -836,7 +837,7 @@ positional fn ended_one(c: &Checking.Checking, own: Planning.End, end: u32) -> u
       and not wraps
       and own.how == .nearest
       and own.kind == .fixed64
-      and Planning.is_power(what.step.under)
+      and Bits.is_power_of_two(x = what.step.under)
       and what.step.under > 1
       and what.step.under <= 1i256 << 63
       and p.end_bits(f, what.step) > 64
@@ -976,7 +977,7 @@ positional fn lane(
     let all = Numerals.word(&c, Numerals.resized(&c, n, 128), 0)
     return placed(&c, what, rounded_pair(&c, all, by, false, .wrap, Edge()))
   }
-  let is_shift = step.over == 1 and Planning.is_power(step.under)
+  let is_shift = step.over == 1 and Bits.is_power_of_two(x = step.under)
   let is_free = own.by == 0 and own.how != .root
   if is_free
       and own.how != .floor
@@ -1001,7 +1002,7 @@ positional fn lane(
     }
     return placed(&c, what, mostly_word(&c, one, by, stops, own.kind))
   }
-  let is_known = is_free and not Planning.is_power(step.under)
+  let is_known = is_free and not Bits.is_power_of_two(x = step.under)
   let own_range = Bounds.Range(low = f.low, high = f.high)
   var quick = if is_known then by_fraction(&c, n, own_range, step, own.how) else Draft.Number()
   if quick.count == 0 { n = Numerals.scaled(&c, n, step.over, if is_bare then 128 else what.bits) }
@@ -1018,7 +1019,7 @@ positional fn lane(
       let ends = p.range(what.by, step.under)
       let most = max(sat(abs(ends.low)), sat(abs(ends.high)))
       made = divided(&c, n, Numerals.scaled(&c, term(&c, divisors, nth), step.under, what.bits), 0, most, .nearest)
-    } else if Planning.is_power(step.under) {
+    } else if Bits.is_power_of_two(x = step.under) {
       made = shifted(&c, n, log(step.under), own.how)
     } else {
       let d = Numerals.number(&c, step.under, what.bits)
