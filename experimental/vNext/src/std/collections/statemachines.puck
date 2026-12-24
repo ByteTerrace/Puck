@@ -58,6 +58,17 @@ export fn states_of(table: [u8], symbols: u32 in 1..=most_symbols) -> u32 in 0..
   return if any(for to in table { to >= states and to != reject }) then 0 else states
 }
 
+/// What [pack_known] asks of a whole table.
+export struct Known {
+  states: u32 in 0..=most_states  /// As [states_of] says it.
+  rejects: bool                   /// Whether a move rejects.
+}
+
+/// Returns what there is to know of [table] for [symbols] symbols.
+export fn known_of(table: [u8], symbols: u32 in 1..=most_symbols) -> Known {
+  return Known(states = states_of(table = table, symbols = symbols), rejects = any(for to in table { to == reject }))
+}
+
 /// Returns the shift of [state] in the arrangement side by side, or none if its bits do not fit in a word. These shifts
 /// fit every table of so many states that has no [reject].
 export fn plain_shift(state: u32 in 0..most_states, width: Width) -> u8? {
@@ -107,8 +118,22 @@ export fn pack_symbol(
   width: Width,
   symbol: u32 in 0..most_symbols,
 ) -> u64? {
+  let of = known_of(table = table, symbols = symbols)
+  return pack_known(of = of, table = table, symbols = symbols, shifts = shifts, width = width, symbol = symbol)
+}
+
+/// Does [pack_symbol] for a [table] of which [known_of] said [of]. Whoever packs all symbols asks that once, since it
+/// goes over the whole table.
+export fn pack_known(
+  of: Known,
+  table: [u8],
+  symbols: u32 in 1..=most_symbols,
+  shifts: [u8],
+  width: Width,
+  symbol: u32 in 0..most_symbols,
+) -> u64? {
   let bits = u32(width)
-  let states = states_of(table = table, symbols = symbols)
+  let states = of.states
   if states == 0 or length(shifts) != states or symbol >= symbols { return none }
   var used: u64 = 0
   for shift in shifts {
@@ -116,7 +141,7 @@ export fn pack_symbol(
     used = used | (1 << shift)
   }
   // A shift without a state holds what keeps a rejected run rejected.
-  let empty = if any(for to in table { to == reject }) then ~used else greatest(u64)
+  let empty = if of.rejects then ~used else greatest(u64)
   let allowed = stack([u64; most_states])
   for shift in 0..most_states { allowed[shift] = empty }
   for state in 0..states {
@@ -128,8 +153,9 @@ export fn pack_symbol(
 
 /// Returns whether [shifts] fit [table] in words of [width]: every symbol has its word.
 export fn fits(table: [u8], symbols: u32 in 1..=most_symbols, shifts: [u8], width: Width) -> bool {
+  let of = known_of(table = table, symbols = symbols)
   return all(for symbol in 0..symbols {
-    pack_symbol(table = table, symbols = symbols, shifts = shifts, width = width, symbol = symbol) != none
+    pack_known(of = of, table = table, symbols = symbols, shifts = shifts, width = width, symbol = symbol) != none
   })
 }
 

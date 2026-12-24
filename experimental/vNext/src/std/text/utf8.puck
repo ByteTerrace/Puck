@@ -119,9 +119,12 @@ const moves: [u8; states * most_symbols] = [
 // [moves], no word would be made and the example below would fail.
 const shifts: [u8; states] = [2, 16, 13, 7, 30, 9, 15, 0, 22, 19, 26, 20]
 
+const known: StateMachines.Known = StateMachines.known_of(table = moves, symbols = most_symbols)
+
 /// The word of each byte: a step shifts the word of the byte right by the low 5 bits of the running value.
 export const words: [u32; most_symbols] = [for b in 0..most_symbols {
-    let word = StateMachines.pack_symbol(
+    let word = StateMachines.pack_known(
+      of = known,
       table = moves,
       symbols = most_symbols,
       shifts = shifts,
