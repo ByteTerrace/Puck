@@ -1174,8 +1174,9 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
   if whole.end > wrap(whole.first + 1) {
     let mod_tok = c.tree.tokens.token(whole.first)
     let mod_name = c.word(named, 0)
-    let type_tok = c.tree.tokens.token(wrap(whole.end - 1))
-    let type_word = c.tree.tokens.text(wrap(whole.end - 1))
+    // In Module.Type(T) the arguments belong to the same node.
+    let type_tok = c.tree.tokens.token(wrap(whole.first + 2))
+    let type_word = c.word(named, 2)
     if missing_import(&c, mod_name) { return }
     if c.meaning(c.name(mod_name)).means == .module {
       let near = near_module_type(&c, mod_name, type_word)
