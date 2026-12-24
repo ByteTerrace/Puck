@@ -4012,7 +4012,9 @@ positional fn nested_low(
     // `wrap`, what it takes keeps its own.
     let one = cutting(&c, argument(&c, node, 0), Checking.Want(exact = not c.is_alone))
     if not c.goes_on() { return one }
-    return cut(&c, Natives.absolute(&c, one, Checking.Want(exact = true), node), kind)
+    // At the same width or below, the least number can keep its bits. A wider place needs its positive magnitude.
+    let mode = if kind.bytes() <= one.kind.bytes() then Pir.Mode.wrap else Pir.Mode.proved
+    return cut(&c, Natives.absolute(&c, one, Checking.Want(exact = true, mode = mode), node), kind)
   }
   if what == .Conditional { return arms(&c, node, Checking.Want(type = c.plain(kind), kind = kind), kind) }
   return cut(&c, cutting(&c, node, Checking.Want(exact = true, is_alone = c.is_alone)), kind)
