@@ -107,6 +107,11 @@ fn turned(x: T, y: T) -> T where T in integer {
   return wrap(T(held)) ^ wrap(T(low))
 }
 
+// How many bits are set, and how many are not above the highest and below the lowest of them.
+fn counted(x: T, y: T) -> T where T in integer {
+  return wrap(T(popcount(x))) ^ (wrap(T(lzcnt(y))) << 1) ^ (wrap(T(tzcnt(y))) << 2)
+}
+
 // Each pair as the constants of [known], and as numbers that the program reads from a buffer at a place that it is
 // given: only the processor can work with those.
 property(like: T in 0..=0, i: u32 in 0..5, j: u32 in 0..5) {
@@ -132,9 +137,11 @@ property(like: T in 0..=0, i: u32 in 0..5, j: u32 in 0..5) {
   known(like = like, i = i, j = j, of = up) == up(x = x, y = y)
   known(like = like, i = i, j = j, of = down) == down(x = x, y = y)
   known(like = like, i = i, j = j, of = turned) == turned(x = x, y = y)
+  known(like = like, i = i, j = j, of = counted) == counted(x = x, y = y)
 }
 
-// A quotient has `else` for a divisor of 0 and for the least number by -1, which a number of 256 bits has no room for.
+// A quotient has `else` for a divisor of 0 and for the least number by -1. That of the least `i256` by -1 fits no type,
+// which the checker refuses: so this is for the types of up to 128 bits.
 fn quotient(x: T, y: T) -> T where T in u8, u16, u32, u64, u128, i8, i16, i32, i64, i128 { return x / y else 0 }
 
 fn is_quotient_known(
