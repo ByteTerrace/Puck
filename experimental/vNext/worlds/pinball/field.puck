@@ -212,7 +212,9 @@ positional fn play(
 
 property(x: fixed64 in -11.75..=11.75, y: fixed64 in -19..=12, v: fixed64x2 in -4..=4, down: bool) {
   let b = play((x, y), v, down, down)
-  b.p.x >= -11.751 and b.p.x <= 11.751 and b.p.y >= -24.751
+  b.p.x >= -11.751 and b.p.y >= -24.751
+  // Above the wall of the plunge lane, which ends at -16, the field is as wide as the outer wall leaves it.
+  b.p.x <= (if b.p.y < -16 then 15.751 else 11.751)
 }
 
 example {
