@@ -330,7 +330,8 @@ export fn replace(terms: [Term], rule: u32, nodes: &[Node], count: u32, root: u3
   work.count = count
   if condition < wrap(rule + whole.size) {
     let holds = given(side = terms[condition..], found = found, work = &work) else { return Pir.nowhere }
-    if holds.number == 0 { return Pir.nowhere }
+    // A `not` turns all bits of a truth value over, of which the lowest says it.
+    if holds.number & 1 == 0 { return Pir.nowhere }
   }
   for i in 0..letters {
     let one = nodes[found.letters[i]] else { continue }
@@ -580,4 +581,19 @@ example {
   arena.over(stack([u8; 600000]))
   let terms = stack(Lists.List(Term))
   read(text = OperatorRules.table, to = &terms, from = &arena.source) == none
+}
+
+// A `not` that is all of a condition holds where what stands behind it does not.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let terms = stack(Lists.List(Term))
+  read(text = "x + 0 => x when not unsigned(x)", to = &terms, from = &arena.source) == none
+  for kind in stack([Kinds.Kind.i32, .u32]) {
+    let nodes = stack([Node; 8])
+    nodes[0] = Node(op = .add, kind = kind, a = 1, b = 2)
+    nodes[1] = Node(kind = kind, same = 1)
+    nodes[2] = Node(op = .constant, kind = kind, same = 2, low = 0, high = 0)
+    rewrite(terms = terms.used(), nodes = &nodes, count = 3, root = 0) == (if kind == .i32 then 1 else Pir.nowhere)
+  }
 }
