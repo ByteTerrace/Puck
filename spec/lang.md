@@ -1041,9 +1041,11 @@ when a later turn makes it again. A struct that the function makes shows
 nothing until something is put there. What a function finds in a struct counts
 as what the other functions of the module put there. What may be one of
 several places, as in `if c then &p.a else &p.b` or `all[k]`, counts as each
-of them until the same condition is asked again. The message names the use,
-the place that ended the memory and the function that said so. Copy what is
-still needed first, or take the view again:
+of them until the same condition is asked again. So what a function puts at
+`all[k]` lies at each element for the functions that call it, and `all[1] = x`
+then makes that one element another view than the row held. The message names
+the use, the place that ended the memory and the function that said so. Copy
+what is still needed first, or take the view again:
 
 ```puck
 let first = room([u8; 16], &arena.source) else { return 0 }

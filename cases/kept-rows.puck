@@ -1,0 +1,75 @@
+// A row into which a function puts a view by a number that it does not know, read where it is right to: at another
+// member, at an element that holds another view for sure since the memory ended, and after the end of other memory.
+module KeptRows
+import Arenas
+
+struct Desk { a: Arenas.Arena b: Arenas.Arena row: [[u8]; 3] other: [[u8]; 3] }
+
+positional fn put(d: &Desk, at: u32 in 0..3) {
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = 214
+  d.row[at] = new
+}
+positional fn keep(d: &Desk, at: u32 in 0..3) {
+  let new = room([u8; 4], &d.b.source) else { return }
+  new[0] = 7
+  d.other[at] = new
+}
+positional fn set_second(d: &Desk, text: [u8]) { d.row[1] = text }
+positional fn take_second(d: &Desk) {
+  d.row[1] = ""
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = 9
+  d.row[1] = new
+}
+positional fn second_of(d: &Desk) -> u8 { return d.row[1][0] else 0 }
+
+// The write goes to another member than the one that is read.
+export positional fn other_member(d: &Desk) -> u8 {
+  put(&d, 1)
+  keep(&d, 1)
+  d.a.reset(0)
+  return d.other[1][0] else 0
+}
+
+// The reset stands before a call that puts another view at the element for sure,
+export positional fn reset_before(d: &Desk, text: [u8]) -> u8 {
+  put(&d, 1)
+  d.a.reset(0)
+  set_second(&d, text)
+  return d.row[1][0] else 0
+}
+
+// or that takes its memory anew.
+export positional fn taken_anew(d: &Desk) -> u8 {
+  put(&d, 1)
+  d.a.reset(0)
+  take_second(&d)
+  return d.row[1][0] else 0
+}
+
+// The row is written again after the reset, and another function reads it.
+export positional fn written_again(d: &Desk, text: [u8]) -> u8 {
+  put(&d, 1)
+  d.a.reset(0)
+  d.row[1] = text
+  return second_of(&d)
+}
+
+// Another arena is reset than the one that the row has its memory from.
+export positional fn other_arena(d: &Desk) -> u8 {
+  put(&d, 1)
+  d.b.reset(0)
+  return d.row[1][0] else 0
+}
+
+example {
+  let d = stack(Desk)
+  d.a.over(stack([u8; 256]))
+  d.b.over(stack([u8; 256]))
+  other_member(&d) == 7
+  reset_before(&d, "abc") == 'a'
+  taken_anew(&d) == 9
+  written_again(&d, "abc") == 'a'
+  other_arena(&d) == 214
+}
