@@ -14,6 +14,7 @@ import Interfaces
 import Lists
 import Pages
 import Pir
+import Reached
 import Reserves
 import Said
 import Sha256
@@ -56,6 +57,8 @@ export struct Made {
   /// What the names in it stand for, as [References.write] has it, in a session that asks for them and if nothing is
   /// wrong.
   names: [u8]
+  /// What is known of the code of its functions, once somebody asked what is reached there.
+  known: Reached.Known
   /// The address of the [Checker.Checked] that it was taken from, or 0 where no session keeps it.
   whole: u64
 }
@@ -137,6 +140,8 @@ export positional fn write(made: &Made, room: &Supplies.Supply) -> [u8] {
   copy.arena = none_of
   copy.face = []
   copy.names = ""
+  let nothing_known = stack(Reached.Known)
+  copy.known = nothing_known
   copy.whole = 0
   move(&copy, wrap(0 - u64(address(made))))
   let digest = &all[0..digest_bytes] else { return "" }

@@ -3,15 +3,13 @@
 /// that a trial makes of functions that are the same.
 module Grains
 import Arenas
-import CodeKeys
 import Edited
-import KeptCode
 import Lists
 import Merged
 import Pages
 import Pir
 import Priced
-import Selection
+import Reached
 import Shares
 import Spans
 import Stores
@@ -58,16 +56,11 @@ export positional fn split(
   let is_short = c.rows.short
   c.rows = rows
   if is_short { c.rows.mark_short() }
-  let keys = stack(KeptCode.Keys)
-  let is_kept = store.is_open and trials.count > 0
-  if is_kept { keys.begin(&tried, &r) }
-  let what = if is_kept then Selection.index(&r, &tried) else []
-  let twins = if is_kept then CodeKeys.first_twins(&r, &tried) else []
+  let known = stack(Reached.Known)
   var is_same = true
   for one in trials.used() {
     var priced = one
-    let most: [u32] = stack([wrap(one.most), wrap(one.most >> 32)])
-    let key = if is_kept then keys.key_of_reached(&tried, what, twins, one.name, most) else ""
+    let key = if store.is_open then key_of(&r, &tried, &known, one) else ""
     let there = if key == "" then "" else store.find(key)
     if length(there) == size(u64) and not store.proves {
       priced.time = Views.read_number(there, 0, size(u64), 0u64)
@@ -86,6 +79,16 @@ export positional fn split(
   if kept.count > 0 { Shares.run(&c, &to, &m, &kept, false, false, &told) }
   arena.close()
   return is_same
+}
+
+// The key of the time of [one]: of its turns, and of all that these reach.
+positional fn key_of(r: &Supplies.Supply, m: &Pir.Module, known: &Reached.Known, one: Shares.Trial) -> [u8] {
+  let w = stack(Reached.Walk)
+  w.open(&r.from, false)
+  w.join("", &m, &known, &r.from)
+  w.put(stack([wrap(one.most), wrap(one.most >> 32)]))
+  w.root(Pir.text(of = &m, symbol = one.name), false)
+  return w.key(true)
 }
 
 // The usual picoseconds of all turns: those of one, or of a few together, times their number.

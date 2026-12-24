@@ -2254,6 +2254,26 @@ export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool,
   return s.link_into(at, &own, roots.used(), true, &s.merge, &s.code, &s.made)
 }
 
+/// Puts [at] behind [all], which is empty, and then the modules that its code [own] calls, and those that these call,
+/// in the order in which [link_into] adds them.
+export positional fn called_by(s: &Session, at: u32, own: &Pir.Module, faces: bool, all: &Lists.List(u32)) {
+  s.room.push(&all, at)
+  var next: u32 = 0
+  while next < all.count bound nowhere {
+    let k = all.used()[next] else { break }
+    next += 1
+    let m = if k == at then &own else &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module
+    for e in m.externals.used() {
+      if e.convention != .puck { continue }
+      let library = Pir.text(of = &m, symbol = e.library)
+      let other = s.behind(library) else { continue }
+      if not faces and (s.parts.get(other) else Part()).name != library { continue }
+      if any(for x in all.used() { x == other }) { continue }
+      s.room.push(&all, other)
+    }
+  }
+}
+
 /// Puts [own], the code of the module at [at], and that of all that it calls into [g], and closes what they leave open.
 /// Only what [roots] reach stays, and what lies behind an interface only if [faces] says so. [c] and [made] are room
 /// for that work. A mark of a step says at which part it was made. Returns how many functions there are.
@@ -2270,21 +2290,7 @@ export positional fn link_into(
   Merged.clear(&g, &c, &made)
   Merged.begin(&g, name_of(s.parts.used(), at))
   let all = stack(Lists.List(u32))
-  s.room.push(&all, at)
-  var next: u32 = 0
-  while next < all.count bound nowhere {
-    let k = all.used()[next] else { break }
-    next += 1
-    let m = if k == at then &own else &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module
-    for e in m.externals.used() {
-      if e.convention != .puck { continue }
-      let library = Pir.text(of = &m, symbol = e.library)
-      let other = s.behind(library) else { continue }
-      if not faces and (s.parts.get(other) else Part()).name != library { continue }
-      if any(for x in all.used() { x == other }) { continue }
-      s.room.push(&all, other)
-    }
-  }
+  s.called_by(at, &own, faces, &all)
   let others = all.used()[1..] else []
   for k in others { Merged.link(&g, name_of(s.parts.used(), k)) }
   Merged.add(&g, &own, true, at)

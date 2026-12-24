@@ -35,14 +35,14 @@ const nowhere: u32 = Pir.nowhere
 /// What a key is of, so that no two that are of different things have one text.
 export enum Of: u32 {
   code = 0        /// The machine code of a function.
-  reached = 1     /// All that a function reaches.
-  together = 2    /// Others put into a function.
-  told = 3        /// A function told what all calls hand over.
-  blocks = 4      /// A function that hands large values on by their addresses.
+  together = 1    /// Others put into a function.
+  told = 2        /// A function told what all calls hand over.
+  blocks = 3      /// A function that hands large values on by their addresses.
 }
 
-/// The digest of the text of a function, or nothing as long as nobody asked, and the symbols that it names.
-export struct Code { digest: [u8] = "" met: [u32] = [] }
+/// What is known of a function: the digest of its text, or nothing as long as nobody asked, and the symbols that it
+/// names. Shaders tell bindings and members by what these are called, so [said] has the symbols of which that counts.
+export struct Code { digest: [u8] = "" met: [u32] = [] said: [u32] = [] hashes: bool = false }
 
 /// What the keys of the functions of one module are taken with. It is for one module at a time.
 export struct Keys {
@@ -78,12 +78,26 @@ positional fn write(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
   CodeKeys.forget(&k.own)
   k.steps.count = 0
   let body = stack(Pir.Body)
-  if f.takes.count != 0 or not Pir.show(of = &m, function = f, to = &body) { return Code() }
+  if not Pir.show(of = &m, function = f, to = &body) { return Code() }
   CodeKeys.put_function(&k.own, &k.room, &k.steps, &m, f, &body)
-  return Code(digest = digest_of(&k, k.steps.used()), met = k.room.copy(k.own.met.used()))
+  let said = stack(Lists.List(u32))
+  if f.push != 0 { k.room.push(&said, f.push) }
+  for one in body.params { if one.binding.name != 0 { k.room.push(&said, one.binding.name) } }
+  for one in f.gives.each(m.outcomes.used()) { if one.binding.name != 0 { k.room.push(&said, one.binding.name) } }
+  var hashes = false
+  for one in body.steps {
+    if one.op == .hash_values { hashes = true }
+    if one.op == .push {
+      k.room.push(&said, one.symbol)
+      k.room.push(&said, one.member)
+    }
+  }
+  let digest = k.digest_of(k.steps.used())
+  return Code(digest = digest, met = k.room.copy(k.own.met.used()), said = said.used(), hashes = hashes)
 }
 
-positional fn digest_of(k: &Keys, text: [u8]) -> [u8] {
+/// The digest of [text], in the room of [k].
+export positional fn digest_of(k: &Keys, text: [u8]) -> [u8] {
   let key: &[u8] = k.room.zeros(Sha256.digest_bytes)
   let out = &key[0..Sha256.digest_bytes] else { return "" }
   if k.room.short { return "" }
@@ -91,7 +105,9 @@ positional fn digest_of(k: &Keys, text: [u8]) -> [u8] {
   return key
 }
 
-// What the function [f] of [m] is, without a digest for one that leaves something open.
+/// Has [Keys.codes] know the function [f] of [m].
+export positional fn know(k: &Keys, m: &Pir.Module, f: Pir.Function) { let _ = k.code_of(&m, f) }
+
 positional fn code_of(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
   let there = k.codes[f.name] else Code()
   if there.digest != "" { return there }
@@ -192,7 +208,7 @@ export positional fn give(k: &Keys, store: &Stores.Store, m: &Pir.Module, row: u
     own = k.write(&m, f)
     if k.key == "" or own.digest == "" { return }
     // Nobody could read back what these are.
-    if f.distances.count != 0 or f.fillers.count != 0 or CodeKeys.has_shapes(&k.own) { return }
+    if f.takes.count != 0 or f.distances.count != 0 or f.fillers.count != 0 or CodeKeys.has_shapes(&k.own) { return }
     let met: &[u32] = k.room.zeros(length(own.met))
     let symbols = own.met
     for i in 0..min(length(met), length(symbols)) {

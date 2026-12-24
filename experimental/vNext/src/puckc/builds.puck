@@ -20,7 +20,6 @@ raw module Builds
 import Arenas
 import Blueprints
 import Clocks
-import CodeKeys
 import Composer
 import Drafts
 import Grammar
@@ -32,6 +31,7 @@ import Lists
 import Merged
 import Pens
 import Pir
+import Reached
 import Said
 import Sessions
 import Shaders
@@ -191,8 +191,25 @@ positional fn pass_made(p: &Pens.Pen, it: &Made) {
   it.objects = p.strings(it.objects)
 }
 
+// Opens [w] for the code [own] of the first of the modules [parts], which [Merged] would get in this order.
+positional fn walk(
+  b: &Build,
+  s: &Sessions.Session,
+  own: &KeptModules.Made,
+  parts: [u32],
+  w: &Reached.Walk,
+  is_hollow: bool,
+) {
+  w.open(&b.room.from, is_hollow)
+  for k in 0..length(parts) {
+    let part = s.parts.get(parts[k]) else { return }
+    let made = if k == 0 then &own else &KeptModules.made_at(part.made)[0]
+    w.join(part.name, &made.module, &made.known, &made.arena.source)
+  }
+}
+
 // The digest of all that is read here of the module or interface at [at]: how it stands in its program, what it shows,
-// its state, what it draws, and what its code means ([CodeKeys]). Functions that others know go by their names there. It
+// its state, what it draws, and what its code means ([Reached]). Functions that others know go by their names there. It
 // stays with the module for the next save. What [make] and [take_passes] begin to read has to go in too.
 positional fn meaning(b: &Build, s: &Sessions.Session, at: u32) -> [u8] {
   let one = &s.parts.used()[at] else { return "" }
@@ -218,14 +235,17 @@ positional fn meaning(b: &Build, s: &Sessions.Session, at: u32) -> [u8] {
   let _ = p.long_text(checked.interface)
   let _ = p.long_text(checked.layout)
   let _ = p.long_text(checked.passes)
-  let text = stack(Lists.List(u8))
-  b.room.push_all(&text, p.text.used())
-  let roots = stack(Lists.List(u32))
+  let w = stack(Reached.Walk)
+  b.walk(&s, &checked, [at], &w, false)
   for f in code.functions.used() {
-    if f.stage != .none or is_known(one.face, Pir.text(of = &code, symbol = f.name)) { b.room.push(&roots, f.name) }
+    let name = Pir.text(of = &code, symbol = f.name)
+    if f.stage != .none or is_known(one.face, name) { w.root(name, true) }
   }
-  CodeKeys.write(&code, roots.used(), &b.room, &text)
-  if p.is_whole() and not b.room.short { one.meaning = s.room.copy(Images.digest(&b.room, text.used())) }
+  let own = w.key(true)
+  let _ = p.digest(own)
+  if own != "" and p.is_whole() and not b.room.short {
+    one.meaning = s.room.copy(Images.digest(&b.room, p.text.used()))
+  }
   b.arena.reset(mark)
   return one.meaning
 }
@@ -269,15 +289,14 @@ positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [
   return if p.is_whole() then Images.digest(&b.room, p.text.used()) else ""
 }
 
-// The file of what is made of the code that [text] says, as [CodeKeys] writes it with what else is read put before
-// it. [sort] says what is made.
-positional fn path_of(b: &Build, sort: [u8], text: [u8]) -> [u8] {
+// The file of what is made of the sort [sort] of what [key] is the digest of ([Reached.key]).
+positional fn path_of(b: &Build, sort: [u8], key: [u8]) -> [u8] {
   let p = stack(Pens.Pen)
   p.write(&b.room.from)
   let _ = p.string(sort)
   let _ = p.digest(b.own)
   let _ = p.string(Shell.system)
-  let _ = p.digest(Images.digest(&b.room, text))
+  let _ = p.digest(key)
   return b.path_in(b.room_text(b.out, "/c"), Images.digest(&b.room, p.text.used()))
 }
 
@@ -525,74 +544,65 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
     return true
   }
   let lent = stack(Lists.List(u32))
+  b.room.push(&lent, at)
   b.put_lent(&s, &own, &lent)
-  var next: u32 = 0
+  var next: u32 = 1
   while next < lent.count bound nowhere {
     let k = lent.used()[next] else { break }
     next += 1
     b.put_lent(&s, &KeptModules.made_at(code_of(&s, k))[0].module, &lent)
   }
-  let w = stack(Images.Work)
-  let m = &shell_of(&b)[0]
-  if not w.open(by = &m.system, windows = Shell.system == "win") {
-    b.say("the system gives no memory for the code", "", "")
-    return false
-  }
-  if b.tells { w.linker.clock = Clocks.Clock(call = u64(address(clock))) }
-  let is_done = b.make_images(&s, &w, &own, part.name, lent.used(), roots.used(), &objects, &sheet)
-  wrap(b.spent.joining += w.spent.joining)
-  wrap(b.spent.passes += w.spent.passes)
-  wrap(b.spent.splitting += w.spent.splitting)
-  wrap(b.spent.inlining += w.spent.inlining)
-  wrap(b.spent.coding += w.spent.coding)
-  wrap(b.spent.laying += w.spent.laying)
-  w.close()
+  let is_done = b.make_images(&s, &checked, lent.used(), roots.used(), &objects, &sheet)
   made.objects = objects.used()
   return is_done
 }
 
+// Makes the images of the code of [parts], of which the first is the module that they are of, with the exports [roots].
+// It takes those of the last build if they follow from the same.
 positional fn make_images(
   b: &Build,
   s: &Sessions.Session,
-  w: &Images.Work,
-  own: &Pir.Module,
-  name: [u8],
-  lent: [u32],
+  own: &KeptModules.Made,
+  parts: [u32],
   roots: [[u8]],
   objects: &Lists.List([u8]),
   sheet: &Composer.Sheet,
 ) -> bool {
-  w.begin(name)
-  for k in lent { w.join((s.parts.get(k) else Sessions.Part()).name) }
-  w.add(&own, true)
-  for k in lent { w.add(&KeptModules.made_at(code_of(&s, k))[0].module, false) }
-  w.gather(roots)
+  let name = (s.parts.get(parts[0] else nowhere) else Sessions.Part()).name
+  let m = &shell_of(&b)[0]
+  let w = stack(Reached.Walk)
+  b.walk(&s, &own, parts, &w, true)
+  for one in roots { w.root(one, true) }
+  let code = w.key(false)
   let face = stack(Images.Face)
   face.binding = sheet.binding
   face.is_raw = sheet.raw
   let others = stack(Lists.List(Images.Other))
-  let merged = &w.merge.to
-  for e in merged.externals.used() {
-    if e.convention != .puck { continue }
-    let library = Pir.text(of = &merged, symbol = e.library)
-    let symbol = Pir.text(of = &merged, symbol = e.symbol)
-    let part = s.parts.get(s.find(library) else nowhere) else { return false }
+  let called = stack(Lists.List(Reached.Outside))
+  w.outside(&called)
+  for e in called.used() {
+    let part = s.parts.get(s.find(e.library) else nowhere) else { return false }
     let theirs = part.face[0] else { return false }
-    let ordinal = first_position(for it in theirs.functions where it.name == symbol) else {
-      b.say(name, " calls a function that is not exported: ", symbol)
+    let ordinal = first_position(for it in theirs.functions where it.name == e.name) else {
+      b.say(name, " calls a function that is not exported: ", e.name)
       return false
     }
     let binding = Images.digest(&b.room, part.shown)
     b.room.push(
       &others,
-      Images.Other(library = b.room.copy(library), symbol = b.room.copy(symbol), binding = binding, ordinal = ordinal),
+      Images.Other(
+        library = b.room.copy(e.library),
+        symbol = b.room.copy(e.name),
+        binding = binding,
+        ordinal = ordinal,
+      ),
     )
   }
   face.others = others.used()
   // All that the image follows from: how others see the module and those that it calls, which also says the ordinals
   // of the calls, and its code.
   let p = stack(Pens.Pen)
-  p.write(&w.linker.room.from)
+  p.write(&b.room.from)
   let _ = p.string(name)
   let _ = p.digest(face.binding)
   let _ = p.flag(face.is_raw)
@@ -602,12 +612,9 @@ positional fn make_images(
     let _ = p.string(one.symbol)
     let _ = p.digest(one.binding)
   }
-  let text = stack(Lists.List(u8))
-  w.linker.room.push_all(&text, p.text.used())
-  w.write_key(&w.linker.room, &text)
-  let path = b.path_of("image", text.used())
-  let m = &shell_of(&b)[0]
-  let is_sound = p.is_whole() and not w.linker.room.short
+  let _ = p.digest(code)
+  let path = b.path_of("image", Images.digest(&b.room, p.text.used()))
+  let is_sound = code != "" and p.is_whole() and not b.room.short
   var was: [u8] = ""
   if is_sound and not b.is_lean {
     was = m.read(path) else ""
@@ -636,7 +643,7 @@ positional fn make_images(
     }
   }
   if was == "" { b.tell("image of ", name, false) }
-  if not b.make_image(&w, name, roots, &face, &objects, &sheet) { return false }
+  if not b.join_image(&s, &own.module, parts, name, roots, &face, &objects, &sheet) { return false }
   if not is_sound or b.is_lean { return true }
   let made = stack(Composer.Sheet)
   made.imports = sheet.imports
@@ -650,6 +657,41 @@ positional fn make_images(
   if not o.is_whole() { return true }
   if was == "" { let _ = m.write(path, o.text.used(), false) }
   return b.is_proved("image of ", name, was, o.text.used())
+}
+
+// Puts the code of [parts] into one module and makes the images of it.
+positional fn join_image(
+  b: &Build,
+  s: &Sessions.Session,
+  own: &Pir.Module,
+  parts: [u32],
+  name: [u8],
+  roots: [[u8]],
+  face: &Images.Face,
+  objects: &Lists.List([u8]),
+  sheet: &Composer.Sheet,
+) -> bool {
+  let w = stack(Images.Work)
+  if not w.open(by = &shell_of(&b)[0].system, windows = Shell.system == "win") {
+    b.say("the system gives no memory for the code", "", "")
+    return false
+  }
+  if b.tells { w.linker.clock = Clocks.Clock(call = u64(address(clock))) }
+  w.begin(name)
+  let others = parts[1..] else []
+  for k in others { w.join((s.parts.get(k) else Sessions.Part()).name) }
+  w.add(&own, true)
+  for k in others { w.add(&KeptModules.made_at(code_of(&s, k))[0].module, false) }
+  w.gather(roots)
+  let is_done = b.make_image(&w, name, roots, &face, &objects, &sheet)
+  wrap(b.spent.joining += w.spent.joining)
+  wrap(b.spent.passes += w.spent.passes)
+  wrap(b.spent.splitting += w.spent.splitting)
+  wrap(b.spent.inlining += w.spent.inlining)
+  wrap(b.spent.coding += w.spent.coding)
+  wrap(b.spent.laying += w.spent.laying)
+  w.close()
+  return is_done
 }
 
 // Makes the images of what was gathered in [w].
@@ -796,19 +838,16 @@ positional fn shader(
   name: [u8],
   objects: &Lists.List([u8]),
 ) -> [u8]? {
-  if s.linked(at, &KeptModules.made_at(from)[0].module, false, name) == 0 {
-    b.say("there is no stage `", name, "`")
-    return none
-  }
-  let told = stack(Texts.Writer(to = stack([u8; 1024])))
-  let source = &s.code.room.from
-  let m = &s.merge.to
-  let text = stack(Lists.List(u8))
-  let root = m.find(name) else 0
-  CodeKeys.write(&m, stack([root]), &s.code.room, &text)
-  let path = b.path_of("shader", text.used())
+  let own = &KeptModules.made_at(from)[0]
+  let parts = stack(Lists.List(u32))
+  s.called_by(at, &own.module, true, &parts)
+  let w = stack(Reached.Walk)
+  b.walk(&s, &own, parts.used(), &w, false)
+  w.root(name, true)
+  let key = w.key(true)
+  let path = b.path_of("shader", key)
   let shell = &shell_of(&b)[0]
-  let is_sound = not s.code.room.short and not b.is_lean
+  let is_sound = key != "" and not b.room.short and not b.is_lean
   var was: [u8] = if is_sound then (shell.read(path) else "") else ""
   if length(was) != Pens.digest_bytes or not Shell.is_file(b.path_in(b.folder, was)) { was = "" }
   b.tell("shader ", name, was != "")
@@ -818,6 +857,13 @@ positional fn shader(
     return was
   }
   wrap(b.counts.shaders += 1)
+  if s.linked(at, &own.module, false, name) == 0 {
+    b.say("there is no stage `", name, "`")
+    return none
+  }
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  let source = &s.code.room.from
+  let m = &s.merge.to
   if Verifier.verify(of = &m, told = &told, from = &source) {
     if let words = Shaders.write(of = &m, entry = name, from = &source, told = &told) {
       let digest = b.put(view_from_pointer([u8], address(words), 4 * length(words)))

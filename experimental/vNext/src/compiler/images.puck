@@ -117,8 +117,8 @@ export positional fn gather(w: &Work, names: [[u8]]) {
   }
   // The key leaves the names of values out, so no pass can read them.
   CodeKeys.unname(&m, &w.merge.room)
-  // Each `identity` is used while the calls are still those that were written, and then its code goes: the key is of
-  // what these leave. The list stays through the passes, so it lies with the merged module.
+  // Each `identity` is used while the calls are still those that were written, and then its code goes. The list stays
+  // through the passes, so it lies with the merged module.
   let kept = stack(Lists.List(u32))
   w.merge.room.push_all(&kept, w.roots.used())
   Swaps.keep(&w.merge.room, &m, &kept)
@@ -130,11 +130,6 @@ export positional fn gather(w: &Work, names: [[u8]]) {
     CodeKeys.unname(&m, &w.merge.room)
   }
   w.spent.joining = lap(&w)
-}
-
-/// Puts all that [make] will read behind [to], as [CodeKeys] has it.
-export positional fn write_key(w: &Work, room: &Supplies.Supply, to: &Lists.List(u8)) {
-  CodeKeys.write(&w.merge.to, w.roots.used(), &room, &to)
 }
 
 /// Makes the code of what [gather] left, but for functions whose code is in [store]. Returns `false`, and tells why, if

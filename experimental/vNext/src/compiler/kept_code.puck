@@ -74,6 +74,7 @@ export positional fn begin(k: &Keys, m: &Pir.Module, room: &Supplies.Supply) {
 /// says what the symbols of [m] are.
 export positional fn key_of(k: &Keys, m: &Pir.Module, what: [Selection.Entry], f: Pir.Function, target: [u32]) -> [u8] {
   let s = &k.steps
+  if f.takes.count != 0 { return "" }
   s.begin(.code)
   s.put(target)
   s.put(stack([u8(f.effect)]))
@@ -102,54 +103,6 @@ positional fn put_other(k: &Keys, m: &Pir.Module, symbol: u32, one: Selection.En
   } else if one.what == .nothing {
     CodeKeys.put_text(&s.room, &to, Pir.text(of = &m, symbol = symbol))
   }
-}
-
-/// The key of what follows from [more] and from all that the function [root] of [m] reaches, or nothing if there is
-/// none. [twins] is what [CodeKeys.first_twins] says of [m].
-export positional fn key_of_reached(
-  k: &Keys,
-  m: &Pir.Module,
-  what: [Selection.Entry],
-  twins: [u32],
-  root: u32,
-  more: [u32],
-) -> [u8] {
-  let s = &k.steps
-  s.begin(.reached)
-  s.put(more)
-  s.put(stack([s.place(root)]))
-  CodeKeys.put_hashes(&s.names, &s.room, &s.text, &m)
-  var next: u32 = 0
-  while next < s.names.met.count bound nowhere {
-    let symbol = s.names.met.get(next) else { break }
-    next += 1
-    let one = what[symbol] else Selection.Entry()
-    if one.what != .function {
-      k.put_other(&m, symbol, one)
-      continue
-    }
-    let f = m.functions.get(one.row) else { return "" }
-    if f.push != 0 { return "" }
-    s.put(stack([u32(u8(one.what)), u8(f.effect)]))
-    s.put_code(&m, f)
-  }
-  // Passes go over the functions in their order, and the linker joins those that are twins.
-  for row in 0..m.functions.count {
-    let place = CodeKeys.place_of(&s.names, (m.functions.get(row) else Pir.Function()).name)
-    if place == 0 { continue }
-    // The first twin that is reached.
-    let own = twins[row] else 0
-    var twin = row
-    for before in max(own, 1)..=row {
-      let there = m.functions.get(before - 1) else { continue }
-      if (twins[before - 1] else 0) != own or CodeKeys.place_of(&s.names, there.name) == 0 { continue }
-      twin = before - 1
-      break
-    }
-    let first = m.functions.get(twin) else Pir.Function()
-    s.put(stack([place, CodeKeys.place_of(&s.names, first.name)]))
-  }
-  return s.done()
 }
 
 /// Says in [link] which name of the function of the last key [symbol] is. Returns `false` where the key does not say
@@ -229,8 +182,8 @@ fn @own(%n: u32) -> (u32) effect pure {
 
 """
 
-// The key of the code of `main` in [sample] with [now] for each [was], or that of all that it reaches.
-positional fn key_with(room: &Supplies.Supply, was: [u8], now: [u8], reaches: bool) -> [u8] {
+// The key of the code of `main` in [sample] with [now] for each [was].
+positional fn key_with(room: &Supplies.Supply, was: [u8], now: [u8]) -> [u8] {
   let source = stack(Lists.List(u8))
   var rest = sample
   while length(rest) > 0 bound nowhere {
@@ -243,10 +196,7 @@ positional fn key_with(room: &Supplies.Supply, was: [u8], now: [u8], reaches: bo
   if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return "" }
   let k = stack(Keys)
   k.begin(&m, &room)
-  let what = Selection.index(&room, &m)
-  let main = m.find("main") else 0
-  if reaches { return k.key_of_reached(&m, what, CodeKeys.first_twins(&room, &m), main, []) }
-  return k.key_of(&m, what, m.functions.get(0) else Pir.Function(), [0, 0, 0])
+  return k.key_of(&m, Selection.index(&room, &m), m.functions.get(0) else Pir.Function(), [0, 0, 0])
 }
 
 example {
@@ -254,26 +204,21 @@ example {
   arena.over(stack([u8; 262144]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let code = key_with(&room, "", "", false)
-  let all = key_with(&room, "", "", true)
-  code != "" and all != "" and code != all
+  let code = key_with(&room, "", "")
+  code != ""
   // What private functions, tables and values are called says nothing.
   for one in stack(["@own", "@t", "%c"]) {
-    let now: [u8] = if one == "%c" then "%other" else "@other"
-    key_with(&room, one, now, false) == code
-    key_with(&room, one, now, true) == all
+    key_with(&room, one, if one == "%c" then "%other" else "@other") == code
   }
   // The code of a function that is called says nothing to its caller, but what callers may ask of it does.
-  key_with(&room, "u32 7", "u32 8", false) == code
-  key_with(&room, "u32 7", "u32 8", true) != all
+  key_with(&room, "u32 7", "u32 8") == code
   for one in stack(["effect pure", "1, 2, 3", "win64", "\"name\"", "call @e"]) {
     let now: [u8] = if one == "effect pure" then "effect sim"
         else if one == "1, 2, 3" then "1, 2, 4"
         else if one == "win64" then "sysv"
         else if one == "call @e" then "call @own"
         else "\"other\""
-    let there = key_with(&room, one, now, false)
+    let there = key_with(&room, one, now)
     there != "" and there != code
-    key_with(&room, one, now, true) != all
   }
 }
