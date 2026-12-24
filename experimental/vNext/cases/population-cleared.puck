@@ -1,0 +1,17 @@
+/// A flock that is emptied.
+module PopulationCleared
+struct Sheep { wool: u32 = 0 age: u16 = 0 }
+state { flock: [Sheep; ..=200] n: u32 = 0 }
+tick {
+  flock.add(Sheep(wool = 3))
+  flock.add(Sheep(wool = 4))
+  if n == 3 { flock.clear() }
+  n = wrap(n + 1)
+}
+example {
+  let own = stack(State)
+  for i in 0..4 { tick(own = &own) }
+  own.flock.count == 0
+  tick(own = &own)
+  own.flock.count == 2
+}
