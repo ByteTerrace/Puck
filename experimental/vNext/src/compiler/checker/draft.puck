@@ -145,25 +145,20 @@ export positional fn take_memory(d: &Draft, by: &Pages.System, most: u64) -> boo
 /// Begins a function: what the last one held is gone.
 export positional fn begin(d: &Draft, to: &Edited.Written) {
   d.code.arena.reset(0)
-  d.code.room.open(&d.code.arena.source)
   d.code.forget(&to, false)
-  empty(&d.about)
-  empty(&d.constants)
-  empty(&d.around)
-  empty(&d.given)
-  empty(&d.reaches)
-  empty(&d.lanes)
-  empty(&d.ends)
-  empty(&d.terms)
-  empty(&d.words)
-  empty(&d.apart)
-  empty(&d.early)
-  empty(&d.copied)
+  Edited.begin_again(&d.about, &d.code.room)
+  Edited.begin_again(&d.constants, &d.code.room)
+  Edited.begin_again(&d.around, &d.code.room)
+  Edited.begin_again(&d.given, &d.code.room)
+  Edited.begin_again(&d.reaches, &d.code.room)
+  Edited.begin_again(&d.lanes, &d.code.room)
+  Edited.begin_again(&d.ends, &d.code.room)
+  Edited.begin_again(&d.terms, &d.code.room)
+  Edited.begin_again(&d.words, &d.code.room)
+  Edited.begin_again(&d.apart, &d.code.room)
+  Edited.begin_again(&d.early, &d.code.room)
+  Edited.begin_again(&d.copied, &d.code.room)
   d.region = d.code.region(nowhere)
-}
-
-positional fn empty(of: &Lists.List(T)) where T in any {
-  of = Lists.List(memory = [])
 }
 
 /// Whether something had no room.

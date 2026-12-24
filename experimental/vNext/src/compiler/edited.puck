@@ -690,28 +690,42 @@ export positional fn empty(of: &Lists.List(T), rooms: bool) where T in any {
   if rooms { of.clear() } else { of = Lists.List(memory = []) }
 }
 
-/// Has [c] and [to] hold nothing. Their rooms stay if [rooms] says so, which a reset of the arena takes from them.
+/// Has [of] hold nothing, in new room of [from] for as much as it held, or for half of what it had room for if that is
+/// more. The functions of a module are a few large ones and many small ones: so a list seldom has to grow, which would
+/// copy it and leave its old room behind, and what a large one took is soon given up.
+export positional fn begin_again(of: &Lists.List(T), from: &Supplies.Supply) where T in zeroed {
+  let least = max(of.count, length(of.memory) / 2)
+  of = Lists.List(memory = [])
+  from.reserve(&of, least)
+}
+
+/// Has [c] and [to] hold nothing. Their rooms stay if [rooms] says so. Otherwise a reset of the arena has taken these
+/// from them, and they get new ones.
 export positional fn forget(c: &Code, to: &Written, rooms: bool) {
-  empty(&c.steps, rooms)
-  empty(&c.places, rooms)
-  empty(&c.values, rooms)
-  empty(&c.notes, rooms)
-  empty(&c.regions, rooms)
-  empty(&c.sides, rooms)
-  empty(&c.operands, rooms)
-  empty(&c.numbers, rooms)
-  empty(&c.names, rooms)
-  empty(&c.twins, rooms)
-  empty(&c.stands, rooms)
-  empty(&to.steps, rooms)
-  empty(&to.values, rooms)
-  empty(&to.regions, rooms)
-  empty(&to.operands, rooms)
+  c.room.open(&c.arena.source)
+  start_over(&c.steps, &c.room, rooms)
+  start_over(&c.places, &c.room, rooms)
+  start_over(&c.values, &c.room, rooms)
+  start_over(&c.notes, &c.room, rooms)
+  start_over(&c.regions, &c.room, rooms)
+  start_over(&c.sides, &c.room, rooms)
+  start_over(&c.operands, &c.room, rooms)
+  start_over(&c.numbers, &c.room, rooms)
+  start_over(&c.names, &c.room, rooms)
+  start_over(&c.twins, &c.room, rooms)
+  start_over(&c.stands, &c.room, rooms)
+  start_over(&to.steps, &c.room, rooms)
+  start_over(&to.values, &c.room, rooms)
+  start_over(&to.regions, &c.room, rooms)
+  start_over(&to.operands, &c.room, rooms)
   c.origin = 0
   c.turn = 0
   c.copies = 0
   c.changed = false
-  c.room.open(&c.arena.source)
+}
+
+positional fn start_over(of: &Lists.List(T), from: &Supplies.Supply, rooms: bool) where T in zeroed {
+  if rooms { of.clear() } else { begin_again(&of, &from) }
 }
 
 /// Has [c] and [to] hold nothing, for the next function of a module: all that lies in [Code.room] is gone. Where that
