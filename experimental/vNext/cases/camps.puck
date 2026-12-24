@@ -28,7 +28,6 @@ fn same(a: &Camp, b: &Camp) -> bool {
       and a.lost == b.lost
       and a.best == b.best
       and a.orders.count == b.orders.count
-      and a.orders.head == b.orders.head
 }
 
 fn spoil(c: &Camp) {

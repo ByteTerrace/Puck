@@ -202,33 +202,34 @@ struct Pair { key: u64 = 0 at: u32 = 0 kind: u32 = 0 }
 /// Gives [of] capacity for at least [least] elements. Returns `false`, and changes nothing, if [from] cannot supply the
 /// memory.
 export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> bool where T in zeroed {
-  let have = length(of.items)
+  let have = length(of.memory)
   if least <= have { return true }
   let wanted = max(least, have * 2, first_capacity)
-  return moved_ring(of = &of, count = wanted, from = &from)
-      or (least < wanted and moved_ring(of = &of, count = least, from = &from))
+  return moved_ring(of = &of, capacity = wanted, from = &from)
+      or (least < wanted and moved_ring(of = &of, capacity = least, from = &from))
 }
 
-// Moves the elements of [of] into memory for [count] of them. That memory may grow in place only where they lie in one
-// part: around the end there would then be a hole in their middle.
-fn moved_ring(of: &Rings.Ring(T), count: u64, from: &Memory.Source) -> bool where T in zeroed {
-  let before = of.items
-  if length(of.second()) == 0 {
-    of.items = room([T; count], &from, before) else { return false }
+// Moves the elements of [of] into memory for [capacity] of them. That memory may grow in place only where the elements
+// lie before its end: around the end there would then be a hole in their middle.
+fn moved_ring(of: &Rings.Ring(T), capacity: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let own = of
+  let have = length(own.memory)
+  if u64(own.head) + own.count <= have and have <= capacity {
+    let grown = room([T; capacity], &from, own.memory) else { return false }
+    of = Rings.Ring(memory = grown, head = own.head, count = own.count)
     return true
   }
-  let more = room([T; count], &from) else { return false }
-  if not of.move_into(more) { return false }
-  free_room(block = before, from = &from)
+  let more = room([T; capacity], &from) else { return false }
+  let count = of.pop_into(more)
+  of = Rings.Ring(memory = more, count = count)
+  free_room(block = own.memory, from = &from)
   return true
 }
 
 /// Gives the memory of [of] back to [from], the source that it came from, and leaves the ring empty, without capacity.
 export fn free_ring(of: &Rings.Ring(T), from: &Memory.Source) where T in zeroed {
-  free_room(block = of.items, from = &from)
-  of.items = []
-  of.head = 0
-  of.count = 0
+  free_room(block = of.memory, from = &from)
+  of = Rings.Ring(memory = [])
 }
 
 /// Puts [item] at the end of [to], which takes more memory from [from] if it is full. Returns `false`, and changes
@@ -237,14 +238,38 @@ export fn push_ring(to: &Rings.Ring(T), item: T, from: &Memory.Source) -> bool w
   return to.push(item) or (reserve_ring(of = &to, least = u64(to.count) + 1, from = &from) and to.push(item))
 }
 
+// A ring that begins at any of its places or at its end, and holds any number of elements, keeps them in their order.
+// It grows where it lies, unless they go around the end.
+property(head: u32 in 0..=4, count: u32 in 0..=4) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let memory = room([u32; 4], &arena.source) else { return false }
+  for i in 0..4 { memory[i] = 10 + i }
+  let ring = stack(Rings.Ring(memory = memory, head = head, count = count))
+  reserve_ring(of = &ring, least = 5, from = &arena.source)
+  length(ring.memory) == 8 and ring.count == count
+  for i in 0..count { ring.get(i) == 10 + (head + i) % 4 }
+  arena.in_use() == (if head + count <= 4 then 8 * 4 else (4 + 8) * 4)
+}
+
+example {
+  // Past 8 elements the arena has no room for twice as many, and gives one more place each time, up to its end.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 48]))
+  let ring = stack(Rings.Ring(u32))
+  for i in 0..12u32 { push_ring(to = &ring, item = i, from = &arena.source) }
+  not push_ring(to = &ring, item = 99, from = &arena.source)
+  ring.count == 12 and length(ring.memory) == 12
+  for i in 0..ring.count { ring.get(i) == i }
+}
+
 // A ring that grows in an arena of [bytes] bytes is at each step the one that had its capacity from the start, and where
 // the arena is used up it stays as it was.
 property(seed: u64, steps: u32 in 0..=400, bytes: u32 in 0..=16384) {
   let arena = stack(Arenas.Arena)
   arena.over(&stack([u8; 16400])[0..bytes + 16])
   let grown = stack(Rings.Ring(u32))
-  let whole = stack(Rings.Ring(u32))
-  whole.items = stack([u32; 400])
+  let whole = stack(Rings.Ring(memory = stack([u32; 400])))
   for i in 0..steps {
     let draw = hash(wrap(seed + i))
     if draw % 8 < 5 {
