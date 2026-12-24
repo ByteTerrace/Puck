@@ -33,18 +33,20 @@ fn step(h: u64, word: u64) -> u64 { return rotl(wrap((h ^ word) * Multipliers.go
 fn prefix(data: [u8], seed: u64) -> u64 {
   var rest = data
   var a = seed
-  if length(rest) > 32 {
+  if length(data) > 32 {
     // Four chains keep the next load and product free of the wait for the last one.
     var b = wrap(seed + Multipliers.golden)
     var c = wrap(seed + 2 * Multipliers.golden)
     var d = wrap(seed + 3 * Multipliers.golden)
-    while length(rest) > 32 bound 1 << 27 {
-      a = step(h = a, word = load(u64, rest))
-      b = step(h = b, word = load(u64, rest[8..]))
-      c = step(h = c, word = load(u64, rest[16..]))
-      d = step(h = d, word = load(u64, rest[24..]))
-      rest = rest[32..]
+    let groups = (length(data) - 1) / 32
+    for k in 0..groups {
+      let group = data[k * 32..k * 32 + 32]
+      a = step(h = a, word = load(u64, group))
+      b = step(h = b, word = load(u64, group[8..]))
+      c = step(h = c, word = load(u64, group[16..]))
+      d = step(h = d, word = load(u64, group[24..]))
     }
+    rest = data[groups * 32..]
     // Give each chain a different number of steps to the end.
     a = step(h = a, word = 0)
     a = step(h = a, word = b)
