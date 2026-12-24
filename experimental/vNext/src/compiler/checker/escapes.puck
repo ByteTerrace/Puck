@@ -922,13 +922,46 @@ positional fn is_within(c: &Checking.Checking, one: Checking.Block, at: u32) -> 
 
 // ---- What holds for all functions together
 
+// The functions, each behind those that it calls as far as that can be, so that few have to be followed again.
+positional fn called_first(c: &Checking.Checking) -> [u32] {
+  let count = c.functions.count
+  let is_met: &[bool] = c.kept.zeros(count)
+  let order = stack(Lists.List(u32))
+  // On the way are functions with the row that comes next.
+  let open = stack(Lists.List(Spans.Span))
+  for k in 0..count {
+    if (is_met[k] else true) { continue }
+    is_met[k] = true else { break }
+    c.kept.push(&open, Spans.Span(at = k, count = 0))
+    while open.count > 0 bound nowhere {
+      let last = &open.used()[open.count - 1] else { break }
+      let rows = (c.functions.get(last.at) else Checking.Function(outside = "")).flows.each(c.flows.used())
+      var next = nowhere
+      while next == nowhere and last.count < length(rows) bound nowhere {
+        let one = rows[last.count]
+        last.count += 1
+        if one.goes == .called and not (is_met[one.by] else true) { next = one.by }
+      }
+      if next == nowhere {
+        c.kept.push(&order, last.at)
+        let _ = open.pop()
+        continue
+      }
+      is_met[next] = true else { break }
+      c.kept.push(&open, Spans.Span(at = next, count = 0))
+    }
+  }
+  return order.used()
+}
+
 /// Finds what each function keeps, and stops where a view of a buffer may be left behind.
 export positional fn all(c: &Checking.Checking) {
+  let order = called_first(&c)
   var turn: u32 = 1
   var changed = true
   while changed bound nowhere {
     changed = false
-    for k in 0..c.functions.count {
+    for k in order {
       let own = c.functions.get(k) else { break }
       let is_asked = turn == 1 or calls_moved(&c, k, sat(turn - 1)) or (own.gives_back and c.facts_moved == turn - 1)
       if is_asked and follow(&c, k, turn, false) { changed = true }

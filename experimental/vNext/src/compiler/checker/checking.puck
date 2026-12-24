@@ -555,7 +555,9 @@ export struct Function {
   lends: u32 in 0..=64 = 0
   buffers: u32 in 0..=64 = 0
   moved: u32 = 0                /// The last turn in which it was found to keep more.
-  tells: Spans.Span = Spans.Span()  /// What it does with memory, in [Checking.tells].
+  tells: Spans.Span = Spans.Span()  /// What it does with memory, in [Checking.tells],
+  /// a bit for each [Does] among that, and [has_given] if some of it is only so for one of two results.
+  kinds: u32 = 0
   says_ends: Spans.Span = Spans.Span()  /// Which of these its declaration says.
   gives_back: bool = false      /// Whether memory ends in it.
   is_bare: bool = false         /// Whether it works with addresses, so that it counts as keeping all.
@@ -820,6 +822,7 @@ export enum Does: u8 {
   /// taken from the source at [Told.from], or none at all if that names no parameter.
   spares = 7
 }
+export const has_given: u32 = 1 << 16
 export struct Told {
   does: Does
   from: Spot = Spot()
@@ -833,9 +836,10 @@ export struct Told {
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.
   given: u32 = 0
-  /// For [Does.reads] and [Does.drops] a bit for each view that it is so of, the first at [from] and the others 8 bytes further each, or
-  /// 0 if it is so of whatever may lie at [from].
-  mask: u64 = 0
+  /// For [Does.reads] and [Does.drops] a bit for each view that it is so of, the first at [from] and the others 8 bytes
+  /// further each, and for [Does.renews], [Does.spoils] and [Does.spares] the same of the places from [into] on, or 0
+  /// if it is so of whatever may lie at [from].
+  mask: u256 = 0
 }
 
 /// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it

@@ -169,7 +169,7 @@ export struct Told {
   when: u32
   during: bool
   given: u32
-  mask: u64
+  mask: u256
 }
 /// What members of the struct [type] say of each other: the view at [to] shows what the one at [of] does, or memory
 /// from the source there if it [takes] that. Unless [within] has all bits, that is so of the views that lie there in
@@ -747,6 +747,16 @@ positional fn some_of(p: &Pens.Pen, it: [u32], count: u32) -> [u32] {
   return p.list(items = it, each = (one) { one_of(&p, one, count) })
 }
 
+// Passes a number of 256 bits with a byte that says which of its words of 64 bits are not 0.
+positional fn some_mask(p: &Pens.Pen, it: u256) -> u256 {
+  var has: u32 = 0
+  for k in 0..4 { if (it >> (64 * k)) & greatest(u64) != 0 { has = has | (1u32 << k) } }
+  has = p.byte(has)
+  var made: u256 = 0
+  for k in 0..4 { if has & (1u32 << k) != 0 { made = made | (u256(p.long(wrap(it >> (64 * k)))) << (64 * k)) } }
+  return made
+}
+
 positional fn some_told(p: &Pens.Pen, it: Told) -> Told {
   return Told(
     does = p.byte(it.does),
@@ -761,7 +771,7 @@ positional fn some_told(p: &Pens.Pen, it: Told) -> Told {
     when = p.word(it.when),
     during = p.flag(it.during),
     given = p.word(it.given),
-    mask = p.long(it.mask),
+    mask = some_mask(&p, it.mask),
   )
 }
 
