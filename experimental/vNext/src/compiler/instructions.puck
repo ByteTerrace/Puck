@@ -713,6 +713,14 @@ export positional fn asks_flags(r: Row, member: u8) -> bool {
   return r.asks and (r.name != arithmetic or member == 2 or member == 3)
 }
 
+/// Whether [r] reads rax, rcx or rdx though no operand says so, or as the operand cl.
+export positional fn hides(r: Row) -> bool {
+  let counts = any(for k in 0..4 { (r.operands >> (16 * k)) & 0xFF == 'c' })
+  return counts or r.writes & (.rax | .rdx) != .none or r.writes == .all or r.name == wide_product
+}
+
+const wide_product: u128 = letters("mulx")
+
 // Whether [r] writes its first operand and that is one that can be memory: `writes` tells of general registers alone, and
 // each vector there is written.
 positional fn stores(r: Row, member: u8) -> bool {

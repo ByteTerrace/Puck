@@ -119,6 +119,28 @@ positional fn fit(r: Instructions.Row, n: Note, kinds: u16) -> Fields? {
   )
 }
 
+/// What an instruction does beside what its operands say: the general registers that it may write, as a mask with rax
+/// in bit 0, what it leaves in the flags and whether it asks for them, and whether it reads rax, rcx or rdx without
+/// naming it.
+export struct Effects { written: u32 = 0xFFFF told: Instructions.Told = .some asks: bool = true hides: bool = true }
+
+/// What the instruction of [n] does, or the most that one can do where there is none.
+export positional fn effects(n: Note) -> Effects {
+  let kinds = kinds_of(n)
+  let first = Instructions.rows[n.row] else { return Effects() }
+  for i in n.row..=first.last {
+    let r = Instructions.rows[i] else { return Effects() }
+    let f = fit(r, n, kinds) else { continue }
+    return Effects(
+      written = r.written(n.member, f.reg, f.rm, f.first, f.memory),
+      told = r.left_in_flags(n.member, n.number),
+      asks = r.asks_flags(n.member),
+      hides = r.hides(),
+    )
+  }
+  return Effects()
+}
+
 /// Whether there is an instruction for [n].
 export positional fn fits(n: Note) -> bool {
   let kinds = kinds_of(n)
