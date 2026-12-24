@@ -34,7 +34,7 @@ export positional fn put(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) {
     let mark = m.arena.mark()
     let path = path_of(&m, &s, k, out)
     let bytes = if path == "" then "" else s.lasting(k, &m.room)
-    if bytes != "" { let _ = m.write(path, bytes, false) }
+    if bytes != "" { m.keep(path, bytes) }
     m.arena.reset(mark)
   }
 }

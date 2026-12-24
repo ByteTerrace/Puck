@@ -264,10 +264,22 @@ struct Renaming { replaces: u8 folder: ptr bytes: u32 name: [u16; 1024] }
 
 /// Renames [from] over [to] and flushes, returning `false` on failure, also if the file is at [to] and only the flush
 /// failed. Fails if another process holds [to] open.
-export fn rename(from: ptr, to: ptr) -> bool {
+export fn rename(from: ptr, to: ptr) -> bool { return moved(from, to, true) }
+
+/// Does [rename] without the flush, which takes most of its time. A loss of power can leave a file at [to] without its
+/// bytes.
+export fn replace(from: ptr, to: ptr) -> bool { return moved(from, to, false) }
+
+positional fn moved(from: ptr, to: ptr, flushes: bool) -> bool {
   // FileRenameInfo works across Windows filesystems. The flush makes the rename durable; write-through covers a writer
   // that dies before the flush.
-  let file = opened_with(path = from, access = 0x40010000, share = 7, disposition = 3, flags = 0x80000080)    // GENERIC_WRITE | DELETE | FILE_FLAG_WRITE_THROUGH.
+  let file = opened_with(
+    path = from,
+    access = 0x40010000,  // GENERIC_WRITE | DELETE
+    share = 7,
+    disposition = 3,
+    flags = if flushes then 0x80000080 else 0x80,  // FILE_FLAG_WRITE_THROUGH
+  )
   if file == 0 { return false }
   let info = stack(Renaming)
   info.replaces = 1
@@ -275,7 +287,7 @@ export fn rename(from: ptr, to: ptr) -> bool {
   info.bytes = wrap(bytes - 2)
   let durable = bytes > 0
       and SetFileInformationByHandle(file = ptr(file), kind = 3, information = address(info), size = 20 + bytes) != 0
-      and sync(file = file)
+      and (not flushes or sync(file = file))
   let code = GetLastError()
   close(file = file)
   SetLastError(code = code)

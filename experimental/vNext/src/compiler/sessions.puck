@@ -884,7 +884,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   for k in all.used() { Merged.link(&g, name_of(s.parts.used(), k)) }
   for k in all.used() {
     let one = s.parts.get(k) else { break }
-    Merged.add(&g, &KeptModules.made_at(one.made)[0].module, false, 0)
+    Merged.add(&g, &KeptModules.made_at(one.made)[0].module, false, 0, [])
   }
   let m = &g.to
   Merged.keep(&c, &m, roots.used(), true)
@@ -1089,14 +1089,9 @@ positional fn take_module(s: &Session, to: &Pir.Module, from: &Pir.Module, room:
     room.push_all(&to.distances, body.distances)
     room.push_all(&to.fillers, body.fillers)
     Pir.finish(of = &to, function = &rows)
-    made.steps = rows.steps
-    made.values = rows.values
-    made.regions = rows.regions
-    made.operands = rows.operands
-    made.numbers = rows.numbers
+    Pir.take_code(function = &made, rows = rows)
     made.distances = rows.distances
     made.fillers = rows.fillers
-    made.names = rows.names
     room.push(&to.functions, made)
   }
 }
@@ -1297,7 +1292,7 @@ positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Sh
 export positional fn offer(s: &Session, at: u32, bytes: [u8]) {
   let one = &s.parts.used()[at] else { return }
   if one.offered != 0 { return }
-  one.offered = KeptModules.read(bytes, &s.system()[0])
+  one.offered = KeptModules.read(bytes, s.own, &s.system()[0])
   if one.offered != 0 { KeptModules.made_at(one.offered)[0].arena.count_as(u32(Purposes.Purpose.made)) }
 }
 
@@ -1309,7 +1304,7 @@ export positional fn lasting(s: &Session, at: u32, room: &Supplies.Supply) -> [u
   let made = &KeptModules.made_at(one.made)[0]
   if made.lines == .fail or Views.is_zero(of = made.key) { return "" }
   one.lasts = true
-  return KeptModules.write(&made, &room)
+  return KeptModules.write(&made, s.own, &room)
 }
 
 // Takes what [offer] has of the module or interface at [at], if it would come out the same, and returns where that
@@ -1348,8 +1343,8 @@ positional fn prove(s: &Session, at: u32, place: u64) -> bool {
   let now = &KeptModules.made_at(again)[0]
   now.key = was.key
   let mark = s.arena.mark()
-  let bytes = KeptModules.write(&was, &s.room)
-  let is_same = is_done and bytes != "" and bytes == KeptModules.write(&now, &s.room)
+  let bytes = KeptModules.write(&was, s.own, &s.room)
+  let is_same = is_done and bytes != "" and bytes == KeptModules.write(&now, s.own, &s.room)
   s.arena.reset(mark)
   close_made(again)
   if is_same { return true }
@@ -2280,6 +2275,26 @@ export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool,
   return s.link_into(at, &own, roots.used(), true, &s.merge, &s.code, &s.made)
 }
 
+/// Puts [at] behind [all], which is empty, and then the modules that its code [own] calls, and those that these call,
+/// in the order in which [link_into] adds them.
+export positional fn called_by(s: &Session, at: u32, own: &Pir.Module, faces: bool, all: &Lists.List(u32)) {
+  s.room.push(&all, at)
+  var next: u32 = 0
+  while next < all.count bound nowhere {
+    let k = all.used()[next] else { break }
+    next += 1
+    let m = if k == at then &own else &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module
+    for e in m.externals.used() {
+      if e.convention != .puck { continue }
+      let library = Pir.text(of = &m, symbol = e.library)
+      let other = s.behind(library) else { continue }
+      if not faces and (s.parts.get(other) else Part()).name != library { continue }
+      if any(for x in all.used() { x == other }) { continue }
+      s.room.push(&all, other)
+    }
+  }
+}
+
 /// Puts [own], the code of the module at [at], and that of all that it calls into [g], and closes what they leave open.
 /// Only what [roots] reach stays, and what lies behind an interface only if [faces] says so. [c] and [made] are room
 /// for that work. A mark of a step says at which part it was made. Returns how many functions there are.
@@ -2296,25 +2311,11 @@ export positional fn link_into(
   Merged.clear(&g, &c, &made)
   Merged.begin(&g, name_of(s.parts.used(), at))
   let all = stack(Lists.List(u32))
-  s.room.push(&all, at)
-  var next: u32 = 0
-  while next < all.count bound nowhere {
-    let k = all.used()[next] else { break }
-    next += 1
-    let m = if k == at then &own else &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module
-    for e in m.externals.used() {
-      if e.convention != .puck { continue }
-      let library = Pir.text(of = &m, symbol = e.library)
-      let other = s.behind(library) else { continue }
-      if not faces and (s.parts.get(other) else Part()).name != library { continue }
-      if any(for x in all.used() { x == other }) { continue }
-      s.room.push(&all, other)
-    }
-  }
+  s.called_by(at, &own, faces, &all)
   let others = all.used()[1..] else []
   for k in others { Merged.link(&g, name_of(s.parts.used(), k)) }
-  Merged.add(&g, &own, true, at)
-  for k in others { Merged.add(&g, &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module, false, k) }
+  Merged.add(&g, &own, true, at, [])
+  for k in others { Merged.add(&g, &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module, false, k, []) }
   let m = &g.to
   let kept = stack(Lists.List(u32))
   for name in roots { s.room.push(&kept, Merged.symbol_in(&g.room, &m, name)) }

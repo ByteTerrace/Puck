@@ -337,6 +337,13 @@ export struct Param {
 /// A result of a function.
 export struct Outcome { type: Type = Type() binding: Binding = Binding() }
 
+/// What [Verifier] found out about a function, as it is.
+export enum Sound: u8 {
+  new = 0    /// Nothing yet.
+  alone = 1  /// It is right by itself: in another module, or in another build.
+  here = 2   /// It is right, and so is what it asks of the others that its module had then.
+}
+
 /// A function. Its code is the rows that the spans from [steps] on say, and region 0 is its body. The first values are
 /// its parameters.
 export struct Function {
@@ -364,6 +371,9 @@ export struct Function {
   distances: Spans.Span = Spans.Span()
   fillers: Spans.Span = Spans.Span()
   names: Spans.Span = Spans.Span()
+  /// Whoever gives it other steps does so with [take_code], and whoever changes what it takes, gives or may do says
+  /// that it is [Sound.new] again.
+  sound: Sound = .new
 }
 
 /// A push block, and a member of one.
@@ -620,6 +630,17 @@ export fn finish(of: &Module, function: &Function) {
   function.names = Spans.since(at = function.names.at, end = of.names.count)
 }
 
+/// Has [function] have the code of [rows], which [begin] and [finish] made. Its distances and fillers stay.
+export fn take_code(function: &Function, rows: Function) {
+  function.steps = rows.steps
+  function.values = rows.values
+  function.regions = rows.regions
+  function.operands = rows.operands
+  function.numbers = rows.numbers
+  function.names = rows.names
+  function.sound = .new
+}
+
 /// Shows the code of [function] in [to]. Returns `false` if its rows do not lie in the module's tables.
 export fn show(of: &Module, function: Function, to: &Body) -> bool {
   let f = function
@@ -633,6 +654,25 @@ export fn show(of: &Module, function: Function, to: &Body) -> bool {
   to.fillers = f.fillers.of(of.fillers.used()) else { return false }
   to.names = f.names.of(of.names.used()) else { return false }
   return true
+}
+
+// The name of [value] without the number of a member behind it, or nothing if it has none.
+positional fn stem(body: &Body, value: u32) -> [u8] {
+  let name = (body.values[value] else Value()).name.of(body.names) else ""
+  for k in 0..length(name) {
+    let i = length(name) - 1 - k
+    let byte = name[i]
+    if byte == '\'' { return if k == 0 then "" else name[0..i] }
+    if byte < '0' or byte > '9' { return "" }
+  }
+  return ""
+}
+
+/// Whether the parameter [value] of [body] is a member of the same struct as the one before it. Their names say so:
+/// that of the struct stands in each before the number of the member. No pass reads more of a name than this.
+export positional fn joins(body: &Body, value: u32) -> bool {
+  let name = stem(&body, value)
+  return value != 0 and name != "" and stem(&body, value - 1) == name
 }
 
 /// The function that [symbol] names, or `none`.

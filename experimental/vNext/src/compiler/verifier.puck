@@ -2,6 +2,10 @@
 /// read, every step has the types and numbers that its row in [Steps.all] asks for, a region ends with the step that
 /// its owner waits for, and no function does more than its effect allows.
 ///
+/// A function that was found right says so ([Pir.Function.sound]) until somebody gives it other steps. Of such a one
+/// only the steps are looked at again that name something which can be another one now: any if it was right elsewhere,
+/// and those that name a function that is new or came from elsewhere.
+///
 /// [verify] stops at the first mistake and says it as `PIR04 Function ...`: a code and one sentence or two. Such a text
 /// has a letter in braces for all that is known only there, and [say] has what each letter stands for.
 module Verifier
@@ -376,9 +380,19 @@ positional fn tell(c: &Check, text: [u8]) {
 
 // ---- what is known of a step
 
+// The first of [sorts] that does not end before [op].
 positional fn sort_of(op: Pir.Op) -> Sort {
-  return first(for it in sorts where u8(op) <= u8(it.last)) else sorts[0]
+  var from: u32 = 0
+  var past: u32 = length(sorts)
+  while from < past bound 32 {
+    let middle = (from + past) / 2
+    let is_before = u8((sorts[middle] else sorts[0]).last) < u8(op)
+    if is_before { from = middle + 1 } else { past = middle }
+  }
+  return sorts[from] else sorts[0]
 }
+
+property(op: Pir.Op) { sort_of(op) == (first(for it in sorts where u8(op) <= u8(it.last)) else sorts[0]) }
 
 positional fn place(c: &Check, symbol: u32) -> Place { return c.places[symbol] else Place() }
 positional fn value_of(c: &Check, number: u32) -> Pir.Value { return c.body.values[number] else Pir.Value() }
@@ -636,6 +650,8 @@ positional fn known(c: &Check, number: u32) -> Known {
 // Holds what a step claims or needs of its numbers to what is known of them.
 positional fn check_numbers(c: &Check) {
   let op = c.step.op
+  let asks = op == .prove or op == .root or op == .divide or op == .remainder or op == .lookup
+  if not asks and op != .shift_left and op != .shift_right { return }
   let a = c.known(c.read(0))
   let b = c.known(c.read(1))
   let first = c.operand(0)
@@ -1202,6 +1218,30 @@ positional fn check_step(c: &Check) {
   for k in 0..step.results.count { c.define(wrap(step.results.at + k)) }
 }
 
+// Whether [symbol] is what it was when the module was verified last.
+positional fn is_known(c: &Check, symbol: u32) -> bool {
+  let place = c.place(symbol)
+  if place.function != 0 { return c.function_at(place.function - 1).sound == .here }
+  return place.external != 0 or place.table != 0 or place.cell or place.opening != 0
+}
+
+// Holds the steps that name something to what this is now, in a function that was right before.
+positional fn check_names(c: &Check, of: Pir.Function) {
+  c.function = of
+  c.effect = of.effect
+  c.types = c.open_types(of)
+  if not Pir.show(of = &c.module, function = of, to = &c.body) { return }
+  let steps = c.body.steps
+  for k in 0..length(steps) {
+    if steps[k].symbol == 0 or c.told.used > 0 or (of.sound == .here and c.is_known(steps[k].symbol)) { continue }
+    c.at = u32(k) else { return }
+    c.step = steps[k]
+    c.check_effect()
+    c.check_types()
+    c.check_numbers()
+  }
+}
+
 // Goes over the steps of the function, and in and out of their regions.
 positional fn check_body(c: &Check) {
   let steps = c.body.steps
@@ -1579,13 +1619,15 @@ positional fn check_cycles(c: &Check) {
   if length(cycle) != count or length(proved) != count { return }
   let found = number_cycles(c = &c, cycle = &cycle, counts = (_) { true }) else { return }
   if found == 0 { return }
+  let counted: &[bool] = c.supply.zeros(count)
+  for k in 0..length(counted) { counted[k] = c.function_at(wrap(u32(k))).counted }
   let _ = number_cycles(c = &c, cycle = &proved, counts = (edge) {
-    (cycle[edge.from] else 0) != 0 and (cycle[edge.to] else 0) != 0 and not c.function_at(edge.to).counted
+    (cycle[edge.from] else 0) != 0 and (cycle[edge.to] else 0) != 0 and not (counted[edge.to] else false)
   }) else { return }
   for k in 0..count {
+    if cycle[k] == 0 or c.told.used > 0 { continue }
     let f = c.function_at(k)
     c.name = f.name
-    if cycle[k] == 0 or c.told.used > 0 { continue }
     if proved[k] != 0 and f.depth == 0 {
       c.tell("PIR09 Call cycle through `@{s}` has no known depth: `")
       let own = proved[k]
@@ -1599,10 +1641,11 @@ positional fn check_cycles(c: &Check) {
     }
   }
   for k in 0..count {
+    if cycle[k] == 0 { continue }
     let f = c.function_at(k)
     let steps = f.steps.of(c.module.steps.used()) else []
     for i in 0..length(steps) {
-      if cycle[k] == 0 or steps[i].op != .split { continue }
+      if steps[i].op != .split { continue }
       c.name = f.name
       c.second = steps[i].symbol
       c.must(
@@ -1617,17 +1660,26 @@ positional fn check_cycles(c: &Check) {
 
 // Holds the functions of a cycle, or of those the ones that count their calls, to the same limits.
 positional fn check_limits(c: &Check, cycle: [u32], counted: bool) {
+  // The first function of each cycle, from 1, and the cycles with another one that says something else.
+  let first: &[u32] = c.supply.zeros(length(cycle) + 1)
+  let differs: &[bool] = c.supply.zeros(length(cycle) + 1)
   for k in 0..length(cycle) {
-    let f = c.function_at(wrap(u32(k)))
     let own = cycle[k]
-    if own == 0 or (counted and not f.counted) or c.told.used > 0 { continue }
-    var differ = false
-    for j in 0..length(cycle) {
-      let g = c.function_at(wrap(u32(j)))
-      let is_held = cycle[j] == own and (g.counted or not counted)
-      differ = differ or (is_held and (g.depth != f.depth or g.calls != f.calls))
+    if own == 0 { continue }
+    let f = c.function_at(wrap(u32(k)))
+    if counted and not f.counted { continue }
+    let there = first[own] else { continue }
+    if there == 0 {
+      first[own] = wrap(u32(k + 1)) else { continue }
+      continue
     }
-    if not differ { continue }
+    let g = c.function_at(there - 1)
+    if g.depth != f.depth or g.calls != f.calls { differs[own] = true else { continue } }
+  }
+  for k in 0..length(cycle) {
+    let own = cycle[k]
+    let is_wrong = differs[own] else false
+    if not is_wrong or c.told.used > 0 or (counted and not c.function_at(wrap(u32(k))).counted) { continue }
     var is_first = true
     for j in 0..length(cycle) {
       let g = c.function_at(wrap(u32(j)))
@@ -1667,6 +1719,9 @@ export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> 
   c.told = told
   let fits = c.supply.run(from = &from, work = () { c.check_module() })
   told = c.told
+  if fits and told.used == 0 {
+    for k in 0..of.functions.count { if let f = &of.functions.used()[k] { f.sound = .here } }
+  }
   if fits { return told.used == 0 }
   // What was found in lists that end too early may be no mistake.
   told.clear()
@@ -1679,7 +1734,8 @@ positional fn check_module(c: &Check) {
   c.declare()
   for k in 0..c.module.functions.count {
     let f = c.function_at(k)
-    if c.told.used == 0 { c.check_function(f, f.effect) }
+    if c.told.used > 0 { break }
+    if f.sound == .new { c.check_function(f, f.effect) } else { c.check_names(f) }
   }
   if c.told.used == 0 {
     c.note_edges()
@@ -1724,4 +1780,67 @@ example {
   PirText.read(source = source, to = &m, told = &w, from = &arena.source)
   not verify(of = &m, told = &w, from = &arena.source)
   w.written() == "PIR09 Call cycle through `@f` has no known depth: `@f -> @g -> @f`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them."
+}
+
+example {
+  // What was right is looked at again where it names something that is another one now.
+  let caller = "module m\ntable @t u32 [1, 2]\nfn @f(%a: u32) -> (u32) effect pure {\n  %b = call @g(%a) -> (u32)\n  return %b\n}\n"
+  let callee = "fn @g(%a: u32) -> (u32) effect pure {\n  return %a\n}\n"
+  let others = stack([
+    "fn @g(%a: u64) -> (u32) effect pure {\n  %b = const u32 1\n  return %b\n}\n",
+    "fn @g(%a: u32) -> (u64) effect pure {\n  %b = const u64 1\n  return %b\n}\n",
+    "fn @g(%a: u32) -> (u32) effect sim {\n  return %a\n}\n",
+    "fn @g(%a: u32) -> (u32) effect pure {\n  %b = call @f(%a) -> (u32)\n  return %b\n}\n",
+    "fn @h(%a: u32) -> (u32) effect pure {\n  return %a\n}\n",
+  ])
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  let m = stack(Pir.Module)
+  PirText.read(source = room.joined([caller, callee]), to = &m, told = &w, from = &arena.source)
+  verify(of = &m, told = &w, from = &arena.source)
+  not any(for f in m.functions.used() { f.sound != .here })
+  verify(of = &m, told = &w, from = &arena.source)
+  for other in others {
+    let now = stack(Pir.Module)
+    w.clear()
+    PirText.read(source = room.joined([caller, other]), to = &now, told = &w, from = &arena.source)
+    // The caller counts as right, and the other function as new.
+    for sound in stack([Pir.Sound.alone, .here]) {
+      if let f = &now.functions.used()[0] { f.sound = sound }
+      not verify(of = &now, told = &w, from = &arena.source)
+      w.used != 0
+      w.clear()
+    }
+  }
+}
+
+const in_circle: [[u8]] = ["f", "g", "h"]
+
+example {
+  // The functions of a cycle have the same limits, whichever of them says something else.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  for wrong in 0..4 {
+    let source = stack(Lists.List(u8))
+    room.push_all(&source, "module m\n")
+    for k in 0..3 {
+      let own = in_circle[k]
+      let next = in_circle[(k + 1) % 3]
+      let limits = if k == wrong then ") -> (i32) effect pure depth 4 calls 9 {\n  %b = call @"
+          else ") -> (i32) effect pure depth 3 calls 9 {\n  %b = call @"
+      room.push_all(&source, room.joined(["fn @", own, "(%a: i32", limits, next, "(%a) -> (i32)\n  return %b\n}\n"]))
+    }
+    let m = stack(Pir.Module)
+    w.clear()
+    PirText.read(source = source.used(), to = &m, told = &w, from = &arena.source)
+    verify(of = &m, told = &w, from = &arena.source) == (wrong == 3)
+    let said = w.written() else ""
+    wrong == 3 or (said[0..58] else "") == "PIR09 Functions of one call cycle state different limits: "
+  }
 }
