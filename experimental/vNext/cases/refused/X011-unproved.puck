@@ -1,31 +1,41 @@
-// A right side takes the place of the left one only where the line holds for every input. One in 2^64 is wrong here, and
-// no drawn value shows it.
+// A right side takes the place of the left one only where the line holds for every input. One in 2^64 is wrong here, no
+// drawn value shows it, and the search for a proof ends before it comes to it.
 module Unproved
-fn mixed(x: u64) -> u64 { return wrap((x ^ (x >> 29)) * 0xBF58476D1CE4E5B9) }
-fn up(x: u64) -> u64 { return if mixed(x = x) == 77 then 0 else ~x }
+fn mixed(x: u64) -> u64 {
+  var made = x
+  for _ in 0..8 { made = wrap((made ^ (made >> 29)) * 0xBF58476D1CE4E5B9) }
+  return made
+}
+fn up(x: u64) -> u64 { return if mixed(x = x) == 0xE48A81461AC62232 then 0 else ~x }
 fn down(x: u64) -> u64 { return ~x }
 identity(x: u64) {
-  // says X011 "Nothing shows that this `=>` holds for every input", "more inputs than the 65536 that it tries"
+  // says X011 "Nothing shows that this `=>` holds for every input", "more inputs than the 65536 that the compiler tries"
   down(x = up(x = x)) => x
 }
 example { down(x = up(x = 6975554649960568514)) == ~0u64 }
 
-// With `==` the line is tried and changes nothing. With few inputs each of them is tried.
+// With `==` the line is tried and changes nothing.
 identity(x: u64) { down(x = up(x = x)) == x }
-identity(x: u64 in 0..1 << 16) { down(x = up(x = x)) => x }
-// One more is too many, on every machine.
-identity(x: u64 in 0..=1 << 16) {
-  // says X011 "Nothing shows that this `=>` holds for every input"
-  down(x = up(x = x)) => x
-}
 
-// What takes too long for all inputs together is refused too, by the steps and not by a clock.
-fn slowly(x: u16) -> u16 {
+// A loop with many turns is more than a proof goes through, and all inputs together take too many steps.
+fn slowly(x: u32) -> u32 {
   var made = x
-  for _ in 0..4096 { made = made ^ 1 }
+  for _ in 0..1 << 20 { made = made ^ 1 }
   return made
 }
-identity(x: u16) {
-  // says X011 "to try every input takes too many steps"
+identity(x: u32 in 0..1 << 16) {
+  // says X011 "the code runs through more steps than it takes", "To try every input takes too many steps"
   slowly(x = x) => x
+}
+
+// The versions that have a proof are named beside those that have none, and no version uses the line.
+fn whole(x: T, to: T in 1..) -> T where T in unsigned { return x - x % to }
+identity(x: T, to: T in 1..) {
+  // says X011 "every input of all versions", "a proof for `u8`, `u16`, `u32`, `u64`, `u128` and none for `u256`"
+  whole(x = whole(x = x, to = to), to = to) => whole(x = x, to = to)
+}
+fn wholes(x: u64, to: u64 in 1..) -> u64 { return whole(x = whole(x = x, to = to), to = to) }
+fn wide_wholes(x: u256, to: u256 in 1..) -> u256 { return whole(x = x, to = to) }
+fn all_wholes(a: u8, b: u16, c: u32, d: u128) -> u128 {
+  return whole(x = d, to = 3) ^ whole(x = c, to = 3) ^ whole(x = b, to = 3) ^ whole(x = a, to = 3)
 }

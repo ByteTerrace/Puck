@@ -222,7 +222,7 @@ positional fn tell(m: &Shell.Shell, one: Entry, folder: [u8], out: [u8]) -> u32 
   let told = stack(Tried.Told)
   let is_ready = if Shell.is_file(path) then begin(&m, &l, &s, path, "", running.used(), objects)
       else begin(&m, &l, &s, "L007.puck", text, running.used(), objects)
-  if not is_ready or not Cases.try_all(&s, &told) { return 2 }
+  if not is_ready or not Cases.try_all(&m, &s, true, &told) { return 2 }
   var verb: [u8] = "check"
   if not has_messages(&s) {
     verb = "compose"

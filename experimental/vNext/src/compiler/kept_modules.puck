@@ -45,6 +45,7 @@ export struct Made {
   sees: [u8]
   lent: [u8]  /// The functions of others that its constants took, a name on each line.
   lines: Lines
+  proofs: [u32]  /// The proofs of these lines, for the next time that the module is checked ([KeptProofs]).
   // What the checker has to say of it, as [Said.Book] has it. A session that takes the module says the same.
   mistakes: [Said.Mistake]
   edits: [Said.Edit]
@@ -232,6 +233,7 @@ positional fn is_settled(p: &Place) -> bool {
       and is_in(&arena, &none_of, made.layout)
       and is_in(&arena, &none_of, made.sees)
       and is_in(&arena, &none_of, made.lent)
+      and is_in(&arena, &none_of, made.proofs)
       and is_in(&arena, &none_of, made.mistakes)
       and is_in(&arena, &none_of, made.edits)
       and is_in(&arena, &none_of, made.words)
@@ -275,6 +277,7 @@ positional fn move(made: &Made, by: u64) {
   made.layout = moved_text(made.layout, by)
   made.sees = moved_text(made.sees, by)
   made.lent = moved_text(made.lent, by)
+  made.proofs = moved(made.proofs, by)
   made.mistakes = moved(made.mistakes, by)
   made.edits = moved(made.edits, by)
   made.words = moved_text(made.words, by)
@@ -327,6 +330,8 @@ example {
   room.push(&made.module.cells, 7)
   room.push(&made.module.cells, 9)
   made.interface = room.copy("what it shows")
+  made.names = room.copy("what its names stand for")
+  made.proofs = room.copy([5, 6])
   made.bytes = made.arena.in_use()
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
@@ -340,7 +345,8 @@ example {
   is_put(there, bytes, compiler)
   let again = &made_at(there)[0]
   again.module.cells.get(1) == 9 and again.module.cells.get(2) == none
-  again.interface == "what it shows" and again.key[0] == 3
+  again.interface == "what it shows" and again.names == "what its names stand for"
+  length(again.proofs) == 2 and again.key[0] == 3
   address(again.interface) != address(made.interface)
   write(&again, compiler, &own) == bytes
   // A byte that is another one makes them nothing, and so do too few.

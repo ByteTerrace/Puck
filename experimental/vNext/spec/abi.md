@@ -236,6 +236,9 @@ Read the bell before the quit word each turn to catch a simultaneous wake.
 [Linux](../src/stub/linux/os.puck) handles `SIGTERM`, `SIGINT` and `SIGHUP`.
 [Windows](../src/stub/win/os.puck) handles console interrupts, close,
 logoff, shutdown, session end and `Local\puck-quit-<pid>`.
+With `--owner <bond>` both also read a pipe that the program which started the
+launcher holds open, and treat its end as one of these: the worlds are saved
+even if that program was killed.
 
 ## 6. Gates and retirement epochs
 

@@ -1,6 +1,6 @@
 /// What the commands take, as `puckc help` says it.
 raw module Usage
-import Near
+import Spellings
 import Shell
 
 // A line of the help, and the command that it tells of. That of what is only for work on the compiler is told apart.
@@ -40,7 +40,8 @@ const lines: [Line] = [
     "                                          --cores k lets a tick use at most k cores (1 to 64). They change its"
   ),
   ("run", false, "                                          time and never its result."),
-  ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...]."),
+  ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...], or"),
+  ("run", false, "                                          <world>+<how many more>-<digest> if they are many."),
   (
     "run",
     false,
@@ -217,6 +218,21 @@ const lines: [Line] = [
     "                                          the compiler hash from, and compare: a hash may decide how long something takes and"
   ),
   ("hashes", true, "                                          nothing else."),
+  (
+    "proofs",
+    true,
+    "puckc proofs [<rule>]                     Prove the rules by which the compiler makes code simpler, or the one on that line of"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          their table, for all values, constants and ranges of each choice of types. Say for"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          which types there is no proof. Exit 1 if a rule is wrong."
+  ),
   ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
   (
     "edits",
@@ -514,7 +530,7 @@ export positional fn say(name: [u8]) {
   Shell.say(name)
   Shell.say("`")
   var near: [u8] = ""
-  for k in 0..length(lines) { if Near.closer(name, lines[k].command, near) { near = lines[k].command } }
+  for k in 0..length(lines) { if Spellings.closer(name, lines[k].command, near) { near = lines[k].command } }
   if near != "" {
     Shell.say("; did you mean `")
     Shell.say(near)

@@ -1,0 +1,16 @@
+// What a quotient says where `y` is even is no news of an odd `y`. The line is wrong for one input in 2^64, which no
+// drawn value meets, and only `y` equal to 1 leads there, where nothing was divided.
+module Paths
+fn left(x: u64, y: u64 in 1..) -> u64 {
+  let low = y & 3
+  if low != 1 and low != 3 {
+    let r = x % y
+    return if r < y then 0 else 1
+  }
+  return if x == 0x123456789ABCDEF1 and y == 1 then 1 else 0
+}
+// says X004 "The two sides of this `identity` differ"
+identity(x: u64, y: u64 in 1..) { left(x = x, y = y) => 0 }
+
+fn use(x: u64, y: u64 in 1..) -> u64 { return left(x = x, y = y) }
+example { use(x = 0x123456789ABCDEF1, y = 1) == 1 }

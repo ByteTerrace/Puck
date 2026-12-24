@@ -39,6 +39,8 @@ export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
     let mark = m.arena.mark()
     let c = stack(Child)
     let why = tried(&m, &c, home, one)
+    // The program that it started heard that too, and ended before it was done.
+    if Os.times_asked() != 0 { return false }
     if why != "" {
       is_good = false
       Shell.say("puckc run with saves of ")
@@ -124,7 +126,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
   let line = (m.read(c.said) else "")[0..begun - 1] else ""
   let place = Texts.find(text = line, part = ", store ") else { return stopped(&m, &c, "", "without a store") }
   own.root = line[place + 8..]
-  // The store has the names of all its worlds, with `+` between them.
+  // The store has the names of all its worlds, with `+` between them: here they are few ([Running.store_of]).
   let name = own.root[length(own.root) - min(length(own.root), 64)..] else ""
   var taken = sat(1 + count_of(name, "+"))
   let log = m.room.joined([own.root, "/log.txt"])
@@ -219,7 +221,7 @@ fn live(given: ptr) -> u32 {
 
 // Ends what still runs, so that the thread is done with [c].
 positional fn end(m: &Shell.Shell, c: &Child, root: [u8]) {
-  // `run` waits for its launcher, which plays on without it. After an end in good order there is none.
+  // `run` waits for its launcher, which saves and ends by itself where `run` is gone. It gets the time for that.
   let was_done = atomic_add(u32, address(c.done), 0) != 0
   if not was_done { Os.end_process(process = atomic_add(u32, address(c.process), 0)) }
   if root != "" and not (was_done and c.code == 0) {

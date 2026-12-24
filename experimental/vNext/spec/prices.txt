@@ -378,10 +378,6 @@ MulCrc.fold_word                                   2.9                 2.9
 MulCrc.hash                                        20.6 + 1.7 each     20.6 + 1.7 each
 Names.number                                       15706.9 at 100 each  15706.9 at 100 each
 Names.text                                         3.5                 3.5
-Near.closer                                        6898.2              6898.2
-Near.end_of                                        1.0 + 0.6 each      1.0 + 0.6 each
-Near.holds                                         13607.0 at 100 each  13607.0 at 100 each
-Near.nearest                                       0.0 + 7076.5 each   0.0 + 7076.5 each
 Noise.value for fixed64                            20.9                20.9
 Noise.value3 for fixed64                           47.5                47.5
 Noise.value_and_gradient for fixed64               22.5                22.5
@@ -538,6 +534,8 @@ SpatialGrid.query usual                            532.1               14066.3 a
 SpatialGrid.rebuild                                5209.6 + 42.1 each  5226.6 + 42.2 each
 SpatialGrid.rebuild by the worlds                  3943.0              5226.6 + 42.2 each  0.17 a tick, 3956.3 with `width` written in
 SpatialGrid.rebuild usual                          777.4               5226.6 + 42.2 each  jumps 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.50 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.98 0.00 1.00 0.02 0.98 0.98 0.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.98 1.00 1.00 1.00 0.00 0.02 1.00 1.00, turns 2.0 63.0 64.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 64.0 64.0 64.0
+Spellings.closer                                   39191.7             39191.7
+Spellings.nearest                                  0.0 + 43315.7 each  0.0 + 43315.7 each
 Springs.follow for 1 lanes                         68.1                79.5
 Springs.follow for 1 lanes by the worlds           72.6                79.5  1.92 a tick, 64.1 with `bounce`, `response`, `ticks_per_second` written in
 Springs.follow for 2 lanes                         76.2                89.8
@@ -568,6 +566,8 @@ Sweeps.sweep_moving                                14949.0 + 4652.1 a turn  1466
 Sweeps.sweep_moving by the worlds                  42.7                146690.7  2.29 a tick, 30.6 with `solid.0`, `solid.1`, `solid.2`, `solid.3`, `solid.4`, `solid.5`, `solid.6`, `solid.7`, `core`, `radius` written in
 Sweeps.sweep_moving usual lift                     412.1               18082.3  jumps 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.50 0.50 0.40 0.60 1.00 0.00 0.07 0.93 0.00 1.00 1.00 0.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.83 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.81 0.81 0.27 0.73 0.68 0.32 0.00 1.00 1.00 0.50 0.50 0.47 0.37 0.63 0.47 0.00 0.53 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 0.53 1.00 1.00 0.00 1.00 1.00 1.00 0.00, turns 2.0 0.0 1.2
 Texts.consume_prefix                               12.1 + 0.7 each     12.1 + 0.7 each
+Texts.end_of_word                                  1.0 + 0.6 each      1.0 + 0.6 each
+Texts.has_word                                     13648.6 at 100 each  13648.6 at 100 each
 Texts.is_digit                                     0.9                 0.9
 Texts.parse_fixed64                                46.3 + 0.3 each     64.3 + 0.3 each
 Texts.parse_hexadecimal                            5.3 + 3.0 each      5.3 + 3.0 each

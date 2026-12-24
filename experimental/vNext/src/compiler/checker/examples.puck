@@ -48,8 +48,8 @@ export positional fn has_used(c: &Checking.Checking, node: u32) -> bool {
   return any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Example and is_used(&c, at) })
 }
 
-/// Makes a function of each test of the module [node], in [Checking.Checking.tests], or with [only_used] of each
-/// `identity` that [Swaps] takes.
+/// Makes a function of each test of the module [node], in [Checking.Checking.tests], or with [only_used] of each line
+/// that [Swaps] takes. Such a line has a function for itself, so that whether it holds hangs on nothing beside it.
 export positional fn declare(c: &Checking.Checking, node: u32, only_used: bool) {
   let own = stack(Owner())
   var at = c.first(node)
@@ -109,34 +109,57 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32, only_used: boo
     return
   }
   own.properties = min(own.properties, nowhere - 1) + 1
-  let to = Checking.Test(sort = .property, node = node, of = own.name, only_used = only_used)
-  // An `example` asks the nearest `property`, whatever `identity` stands between them.
-  let is_asked = word == "property"
-  let sort = if is_asked then "'property" else "'identity"
+  let to = Checking.Test(sort = .property, node = node, of = own.name)
+  if not only_used {
+    // An `example` asks the nearest `property`, whatever `identity` stands between them.
+    let is_asked = word == "property"
+    let made = versions(&c, &own, to, if is_asked then "'property" else "'identity", what)
+    if is_asked and made.means != .nothing { own.asks = made }
+    return
+  }
+  let block = c.child(node, .Block)
+  var lines: u32 = 0
+  for at in block..max(block, c.tree.node(block).next) {
+    if c.kind(at) != .Identity or c.own(c.first(at)) != "=>" { continue }
+    var one = to
+    one.line = at
+    sat(lines += 1)
+    let number = if lines == 1 then "" else c.kept.joined(["'", c.kept.decimal(lines)])
+    let _ = versions(&c, &own, one, c.kept.joined(["'identity", number]), what)
+  }
+}
+
+// Makes the functions of [to], a `property` or an `identity` behind [own], which stands for [what]: one, or one for each
+// version of that. Behind their names comes [sort]. Returns what a call of the test means.
+positional fn versions(
+  c: &Checking.Checking,
+  own: &Owner,
+  to: Checking.Test,
+  sort: [u8],
+  what: Checking.Meaning,
+) -> Checking.Meaning {
   let whole = c.functions.get(if what.means == .function then what.at else nowhere) else Checking.Function(outside = "")
   if whole.versions.count == 0 {
     let name = numbered(&c, own.name, own.properties, sort)
-    let made = Checking.Meaning(means = .function, at = add(&c, to, name, what))
-    if is_asked { own.asks = made }
-    return
+    return Checking.Meaning(means = .function, at = add(&c, to, name, what))
   }
-  let all = c.kept.put(&c.functions, Checking.Function(name = own.name, node = node, outside = ""))
+  let all = c.kept.put(&c.functions, Checking.Function(name = own.name, node = to.node, outside = ""))
   let first = c.functions.count
   for k in 0..whole.versions.count {
     let at: u32 = wrap(whole.versions.at + k)
     let of = c.functions.get(at) else { break }
     if of.why != .none or of.kind == .float32 { continue }
     // One that nobody calls gets no code for this.
-    if only_used and not any(for asked in c.order.used() { asked == at }) { continue }
+    if to.line != nowhere and not any(for asked in c.order.used() { asked == at }) { continue }
     let name = numbered(&c, of.name, own.properties, sort)
     let made = add(&c, to, name, Checking.Meaning(means = .function, at = at))
     if let row = &c.functions.used()[made] { row.whole = all }
   }
   if let row = &c.functions.used()[all] { row.versions = Spans.since(at = first, end = c.functions.count) }
-  if c.functions.count == first and not only_used and not is_asked {
-    TellDeclared.equation(&c, node, .only_floats, c.names.text(own.name))
+  if c.functions.count == first and to.line == nowhere and c.word(to.node, 0) == "identity" {
+    TellDeclared.equation(&c, to.node, .only_floats, c.names.text(own.name))
   }
-  if is_asked { own.asks = Checking.Meaning(means = .function, at = all) }
+  return Checking.Meaning(means = .function, at = all)
 }
 
 positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Checking.Meaning) {

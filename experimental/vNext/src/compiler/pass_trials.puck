@@ -612,7 +612,7 @@ example {
   supply.open(&kept.source)
   let m = stack(Pir.Module)
   let of = stack(Linker.Linker)
-  let text = "module m\n\nfn @given(%x: u32) -> (u32) effect pure {\n  return %x\n}\n\nfn @deep(%x: u32) -> (u32) effect pure {\n  %a = not %x\n  %b = neg.wrap %a\n  %c = not %b\n  %d = neg.wrap %c\n  %e = not %d\n  %f = neg.wrap %e\n  %g = not %f\n  %h = neg.wrap %g\n  return %h\n}\n"
+  let text = "module m\n\nfn @given(%x: u32) -> (u32) effect pure {\n  return %x\n}\n\nfn @deep(%x: u32) -> (u32) effect pure {\n  %a = not %x\n  %b = neg %a\n  %c = not %b\n  %d = neg %c\n  %e = not %d\n  %f = neg %e\n  %g = not %f\n  %h = neg %g\n  return %h\n}\n"
   prepared(&of, &m, text, "-(~(-(~(-(~(-(~x))))))) => x\n", &supply)
   let buffer = stack([u8; parts * part_bytes])
   let first = made_beside(&of, &m, 0, &buffer, 0, 0, &supply)

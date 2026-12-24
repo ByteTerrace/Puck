@@ -179,9 +179,10 @@ positional fn work(
   if not Shelves.check(&m, &s, out) or m.lacks() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
+  // Also if something is wrong elsewhere.
+  Shelves.put(&m, &s, out)
   if Messages.say(&m, &s) { return 1 }
   Linking.tell(&m, &s, "checking")
-  Shelves.put(&m, &s, out)
   m.lap("putting the modules away")
   let is_done = write(&m, &s, &b, out, plans)
   m.lap("making the images and the plans")

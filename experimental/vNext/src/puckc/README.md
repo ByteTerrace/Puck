@@ -109,10 +109,26 @@ counts only where the text [names it](../compiler/shown_constants.puck). A modul
 what it showed before stops the change there.
 
 Another process takes the modules from [files](shelves.puck) in `<out>/c`: `compose`, `build`, `run`,
-`serve`, `why`, `times` and `ask --code` do, and `link` and `reference` in the folder of what they write. The file of a
-module is [the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the
-text and all that the checker read of others. Only the compiler that wrote it can read it. `check` keeps
-nothing, since it goes over each module that has tests again for them, and `seed` takes nothing.
+`serve`, `why` and `times` do, and `link` and `reference` in the folder of what they write. `check`,
+`prices`, `ask --code` and the commands that look for names have theirs in `out/c` of the checkout,
+wherever they run. The file of a module is
+[the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the text and
+all that the checker read of others. Only the compiler that wrote it can read it. A module with tests
+that `check` was asked for is still gone over once more for them, `check --each` keeps only what the
+cases import, and `seed` takes nothing.
+
+That a line with `=>` holds is kept by itself, in one file for all modules and commands. Its
+[key](../compiler/kept_proofs.puck) covers all that this follows from: the code of both sides, of `when`
+and of all that they call, what is known of the parameters, and the compiler. A comment, another name or
+another file asks nothing again, and an edit asks only about the lines that reach it. That a line does
+not hold is never kept, so each check finds it out and says so. A proof is checked when it is found.
+It stays with the module for `PUCK_KEPT=prove`, which checks it again.
+
+With `PUCK_PROOFS=<folder>`, `check` settles all lines again and writes there what was asked about each and the
+proof: [clauses as DIMACS](../compiler/questions.puck) in `.cnf`, and an LRAT proof beside them in `.lrat`, so
+that a checker that others wrote can judge both. The head of a file says how to read it, and the file names all
+that it takes as known. The `.txt` of a line says which file asks whether its sides can differ, or that no file
+shows that the line holds.
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
@@ -138,9 +154,10 @@ for both, which also keeps what the names in it stand for, so its modules have o
 rest, and `ask --code` shows it.
 
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
-keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made
-and how long the parts of making images took, and with `run` how long each part of an edit took. With
-`link`, `compose` and `build` it says how long each phase took. Images of several modules are made at the same
+keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,
+how many lines with `=>` were settled and how, each version of a function for itself, and how long the parts
+of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
+it says how long each phase took. Images of several modules are made at the same
 time, each on a thread of its own, so their parts together can take longer than the edit. Each has only its own
 functions from the last build, and none that another image makes just then. The machine code of the functions that
 an image or a program has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never

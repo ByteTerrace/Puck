@@ -93,6 +93,9 @@ export const system = "linux"
 /// What the names of programs end in.
 export const suffix = ""
 
+/// The longest path that it takes, without the NUL behind it.
+export const longest_path: u64 = 4095
+
 fn fd(of: u64) -> i32 { return wrap(of - 1) & 0x7FFFFFFF }
 
 fn handle(descriptor: i32) -> u64 { return if descriptor < 0 then 0 else descriptor + 1 }

@@ -57,8 +57,8 @@ export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
 /// Packs the even bits of [x] into a `u32`, reversing [spread2].
 export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
 
-identity(x: u32) { gather2(x = spread2(x = x)) == x via spaced(x, 2) }
-identity(x: u64) { spread2(x = gather2(x = x)) == x & evens }
+identity(x: u32) { gather2(x = spread2(x = x)) => x via spaced(x, 2) }
+identity(x: u64) { spread2(x = gather2(x = x)) => x & evens }
 
 // What `deposit` and `extract` do, bit by bit: set bit i of the mask corresponds to bit n of the packed word, where n
 // is the number of set bits below i.
@@ -81,8 +81,8 @@ identity(x: u32) { spread3(x = x) == spaced(x, 3) }
 /// Packs bits 0, 3, ..., 60 of [x] into the low 21 bits of a `u32`, reversing [spread3].
 export fn gather3(x: u64) -> u32 in 0..1 << triples { return u32(extract(x, each_third)) }
 
-identity(x: u32 in 0..1 << triples) { gather3(x = spread3(x = x)) == x via spaced(x, 3) }
-identity(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
+identity(x: u32 in 0..1 << triples) { gather3(x = spread3(x = x)) => x via spaced(x, 3) }
+identity(x: u64) { spread3(x = gather3(x = x)) => x & each_third }
 
 /// Returns `true` if [b] has a higher most-significant set bit than [a] (`lzcnt(b) < lzcnt(a)`).
 export fn has_lower_top_bit(a: u64, b: u64) -> bool {
@@ -138,7 +138,7 @@ property(x: T) {
   if x == 0 then bit == 0 else popcount(bit) == 1 and x & bit == bit and x & wrap(bit - 1) == 0
 }
 
-identity(x: T) { lowest_bit(x = lowest_bit(x = x)) == lowest_bit(x = x) }
+identity(x: T) { lowest_bit(x = lowest_bit(x = x)) => lowest_bit(x = x) }
 
 /// Returns whether [x] is a power of two: 1, 2, 4 and so on. No number below 1 is one.
 export fn is_power_of_two(x: T) -> bool where T in integer { return x > 0 and x & (x - 1) == 0 }
@@ -189,4 +189,4 @@ export fn reverse(x: u64) -> u64 {
   return bswap(v)
 }
 
-identity(x: u64) { reverse(x = reverse(x = x)) == x via backwards(x) }
+identity(x: u64) { reverse(x = reverse(x = x)) => x via backwards(x) }

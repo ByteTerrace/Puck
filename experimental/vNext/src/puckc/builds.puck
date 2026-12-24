@@ -40,6 +40,7 @@ import Said
 import Sessions
 import Shaders
 import Shell
+import Shelves
 import Stores
 import Supplies
 import Texts
@@ -470,7 +471,9 @@ export positional fn say_counts(b: &Build, s: &Sessions.Session) {
   b.room.push_number(&all, s.numbered)
   b.room.push_all(&all, " with numbers of a world, ")
   b.room.push_number(&all, s.again)
-  b.room.push_all(&all, " of these twice; made ")
+  b.room.push_all(&all, " of these twice; ")
+  b.room.push_all(&all, Shelves.lines_of(&s, &b.room))
+  b.room.push_all(&all, "; made ")
   b.room.push_number(&all, c.functions)
   b.room.push_all(&all, " functions of ")
   b.room.push_number(&all, c.images)

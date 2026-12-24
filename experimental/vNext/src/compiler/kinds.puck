@@ -132,6 +132,15 @@ export fn is_fixed(of: Kind) -> bool { return of.sort() == .fixed }
 /// Whether [of] holds floating-point numbers.
 export fn is_float(of: Kind) -> bool { return of.sort() == .floating }
 
+/// The bits of a lane of [of]: 1 for `bool`.
+export fn width(of: Kind) -> u32 in 0..=256 { return if of == .bool then 1 else 8 * of.bytes() }
+
+/// Whether the highest bit of a number of [of] is its sign.
+export fn has_sign(of: Kind) -> bool {
+  let sort = of.sort()
+  return sort == .signed or sort == .fixed or sort == .normal
+}
+
 /// How many of the bits of a fixed-point kind [of] lie below the point: a step is 2 to minus that.
 export fn fraction(of: Kind) -> u32 in 16..=62 { return if of == .unit64 then 62 else 16 }
 

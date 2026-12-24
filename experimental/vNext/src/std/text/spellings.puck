@@ -1,34 +1,14 @@
 /// The word that a misspelt one most likely means. The words to choose from stand in one text with a space between
-/// them, as in "let var", or they are a list, or the caller goes through its own table and keeps what is [closer]. A
-/// name that somebody gave, such as that of a function or a member, is held to stricter bounds: offer each to a
-/// [Closest].
-module Near
+/// them, as in "let var", and [nearest] gives the one, or the caller goes through its own list and keeps what is
+/// [closer]. A name that somebody gave, such as that of a function or a member, is held to stricter bounds: offer each
+/// to a [Closest].
+module Spellings
+import Texts
 import Views
 
 // A longer word is near nothing, and a longer name.
 const longest_word: u32 = 24
 const longest_name: u32 = 64
-
-/// Returns where the word ends that begins at [from] in [words].
-export positional fn end_of(words: [u8], from: u64) -> u64 where from <= length(words)
-    and from <= result
-    and result <= length(words) {
-  var end = from
-  while end < length(words) and words[end] != ' ' bound Views.most { end += 1 }
-  return end
-}
-
-/// Returns whether [word] is one of [words]. An empty one never is.
-export positional fn holds(words: [u8], word: [u8]) -> bool {
-  if word == "" { return false }
-  var at: u64 = 0
-  while at < length(words) bound Views.most {
-    let end = end_of(words, at)
-    if words[at..end] == word { return true }
-    at = wrap(end + 1)
-  }
-  return false
-}
 
 // The distance of [a] and [b] in single edits, where two neighbours that changed places count as one (restricted
 // Damerau-Levenshtein). Only the row that is filled and the two above it are kept.
@@ -54,12 +34,6 @@ positional fn distance(a: [u8], b: [u8]) -> u32 {
   return steps[length(a) % 3][length(b)]
 }
 
-// How many bytes the two have in common at their start.
-positional fn shared(a: [u8], b: [u8]) -> u64 {
-  let n = min(length(a), length(b))
-  return first(for i in 0..n where a[i] != b[i]) else n
-}
-
 /// Returns whether [word] can mean [a], and more likely than [b], which it can mean too or which is empty. It can mean
 /// what is at most a third of the longer of the two in single edits away, or one. Among equals the one that shares the
 /// longest start with it is closer, and then the first by its bytes.
@@ -68,8 +42,9 @@ export positional fn closer(word: [u8], a: [u8], b: [u8]) -> bool {
   let away = distance(word, a)
   if away > max(1, max(length(word), length(a)) / 3) { return false }
   if b == "" or away != distance(word, b) { return b == "" or away < distance(word, b) }
-  let alike = shared(word, a)
-  return if alike == shared(word, b) then Views.is_less(a = a, b = b) else alike > shared(word, b)
+  let alike = Texts.shared_prefix_length(a = word, b = a)
+  return if alike == Texts.shared_prefix_length(a = word, b = b) then Views.is_less(a = a, b = b)
+      else alike > Texts.shared_prefix_length(a = word, b = b)
 }
 
 /// Returns the one of [words] that [word] most likely means, or no text.
@@ -77,24 +52,17 @@ export positional fn nearest(word: [u8], words: [u8]) -> [u8] {
   var best: [u8] = ""
   var at: u64 = 0
   while at < length(words) bound Views.most {
-    let end = end_of(words, at)
+    let end = Texts.end_of_word(words, at)
     if closer(word, words[at..end], best) { best = words[at..end] }
     at = wrap(end + 1)
   }
   return best
 }
 
-/// Does what [nearest] does, where the words are a list and not one text.
-export positional fn nearest_of(word: [u8], words: [[u8]]) -> [u8] {
-  var best: [u8] = ""
-  for one in words { if closer(word, one, best) { best = one } }
-  return best
-}
-
 /// The name that [word], which is not known, most likely means, where the names to choose from are offered one at a
 /// time:
 ///
-///     let best = stack(Near.Closest(word = asked))
+///     let best = stack(Spellings.Closest(word = asked))
 ///     for one in names { best.offer(one) }
 ///
 /// [name] is that name, or no text, and [edits] is how far it lies from [word].
@@ -174,8 +142,6 @@ example {
 }
 
 example {
-  holds("let var", "var") and not holds("let var", "va") and not holds("let var", "let var")
-  not holds("let  var", "") and not holds(" let", "") and not holds("", "")
   nearest("retrun", "return break continue") == "return"
   nearest("an", "and or") == "and"
   nearest("i23", "i32 i8") == "i32"
@@ -183,6 +149,4 @@ example {
   // Of two as far the one that begins alike is closer, and else the first by its bytes. A third of the longer one counts.
   nearest("cat", "bat car") == "car" and nearest("cat", "hat bat") == "bat" and nearest("cat", "bat hat") == "bat"
   nearest("abcd", "abcdef") == "abcdef" and nearest("abcdef", "abcd") == "abcd" and nearest("abc", "abcde") == ""
-  nearest_of("retrun", ["return", "break", "continue"]) == "return"
-  nearest_of("an", ["and", "or"]) == "and" and nearest_of("whale", ["return", "break"]) == ""
 }

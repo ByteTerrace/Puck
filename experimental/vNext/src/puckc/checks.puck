@@ -11,6 +11,8 @@ import PageBuilds
 import Paths
 import Sessions
 import Shell
+import Shelves
+import Texts
 import Tried
 import Usage
 import Workspace
@@ -107,7 +109,7 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
   for _ in 0..most_rounds {
     let s = stack(Sessions.Session)
     if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return false }
-    if not s.check() or not s.check_comments() { return false }
+    if not Shelves.check_here(&m, &s, false) or not s.check_comments() { return false }
     s.settle()
     var is_changed = false
     for k in 0..s.sources.count {
@@ -172,7 +174,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
     return Workspace.refuse(first = "cannot compose the program before this one", second = "", third = "")
   }
   let told = stack(Tried.Told)
-  if not Cases.try_all(&s, &told) {
+  if not Cases.try_all(&m, &s, false, &told) {
     return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
   }
   Coverage.tests(told, options.json)

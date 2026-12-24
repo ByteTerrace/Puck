@@ -195,6 +195,11 @@ export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf]) -> u32 {
   return room.put(&c.blocks, own)
 }
 
+/// Whether [make] had too little memory.
+export positional fn is_short(c: &Code) -> bool {
+  return c.merge.room.short or c.code.room.short or c.code.rows.short or c.linker.room.short
+}
+
 /// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
 export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
   let m = &c.merge.to

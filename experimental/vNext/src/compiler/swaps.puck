@@ -60,6 +60,7 @@ export enum Why: u8 {
   parts = 2     /// Its left side is not one step or call, or only a part of what a call gives.
   chooses = 3   /// One of its sides has a choice, a loop or a block in it.
   types = 4     /// Its sides are of different types.
+  loose = 5     /// What has to hold for it is about a number that its left side does not hand over.
 }
 
 /// What came of a line with `=>`: [mark] is the statement that its steps name.
@@ -299,6 +300,14 @@ positional fn settle(room: &Supplies.Supply, m: &Pir.Module, body: &Pir.Body, li
     line.said.why = .types
     return
   }
+  // Where the left side stands, nothing says what a number is that it leaves out. Two conditions could each take another
+  // one for it.
+  let handed = numbers_in(&room, &body, pairs, [])
+  let asked = numbers_in(&room, &body, [], line.needs.of(to.needs.used()) else [])
+  if any(for k in 0..length(asked) { asked[k] and not (handed[k] else false) }) {
+    line.said.why = .loose
+    return
+  }
   let open = stack(Lists.List(u32))
   let met: &[bool] = room.zeros(length(body.steps))
   for one in pairs {
@@ -325,6 +334,35 @@ positional fn settle(room: &Supplies.Supply, m: &Pir.Module, body: &Pir.Body, li
     }
     room.push_all(&open, Pir.reads(of = &body, step = step))
   }
+}
+
+// Which parameters of [body] the left sides of [pairs] and [values] are made of, by their values.
+positional fn numbers_in(room: &Supplies.Supply, body: &Pir.Body, pairs: [Pair], values: [u32]) -> [bool] {
+  let found: &[bool] = room.zeros(length(body.values))
+  let met: &[bool] = room.zeros(length(body.steps))
+  let open = stack(Lists.List(u32))
+  for one in pairs { room.push(&open, one.left) }
+  room.push_all(&open, values)
+  while open.count != 0 bound nowhere {
+    let value = plain(&body, open.pop() else nowhere)
+    let at = maker(&body, value)
+    if at == nowhere {
+      // A loop has values of its own that no step makes. What they begin with is read by the loop.
+      if value < length(body.params) { found[value] = true else { continue } }
+      continue
+    }
+    let was = met[at] else true
+    if was { continue }
+    met[at] = true else { continue }
+    let step = body.steps[at] else { continue }
+    room.push_all(&open, Pir.reads(of = &body, step = step))
+    // What a choice gives hangs on the ends of its sides too.
+    for k in 0..step.results.count {
+      if step.region != 0 { room.push(&open, ended(&body, step.region, k)) }
+      if step.other != 0 { room.push(&open, ended(&body, step.other, k)) }
+    }
+  }
+  return found
 }
 
 // What the function [symbol] does beside giving numbers, with all that it calls.
@@ -420,6 +458,22 @@ positional fn number_in(body: &Pir.Body, value: u32) -> u128? {
   let step = step_of(&body, plain(&body, value))
   if step.op != .constant or step.extra.count != 1 { return none }
   return body.numbers[step.extra.at] else 0
+}
+
+/// Whether [value], the truth of a condition, is `false` whatever the function gets.
+export positional fn is_no(body: &Pir.Body, value: u32) -> bool depth deepest bound most_looked {
+  let step = step_of(&body, value)
+  let reads = Pir.reads(of = &body, step = step)
+  if step.op == .bits_and {
+    let is_one = is_no(&body, reads[0] else nowhere) else false
+    return is_one or (is_no(&body, reads[1] else nowhere) else false)
+  }
+  if step.op != .branch { return number_in(&body, value) == 0 }
+  // `a and b` asks for `b` in the region of its branch.
+  let nth = place_of(&body, value)
+  let first: bool = is_no(&body, reads[0] else nowhere) else false
+  let is_other = is_no(&body, ended(&body, step.other, nth)) else false
+  return is_other and (first or (is_no(&body, ended(&body, step.region, nth)) else false))
 }
 
 // What the region [region] of [body] hands on as its result [nth].

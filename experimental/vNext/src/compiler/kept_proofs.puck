@@ -1,0 +1,361 @@
+/// Which lines with `=>` hold, for the next time that somebody asks. That is never worked out again as long as all that
+/// it follows from is the same:
+///
+///     let key = p.key_of(&m, root, &inputs, &room)
+///     if known.holds(key) { ... }
+///     Proofs.ask(kept = p.find(key), log = &log, ...)
+///     known.add(key, &room)
+///     p.put(key, log.used(), &room)
+///
+/// Each version of a line has a function of its own ([Checking.Test.line]) and so a key of its own. That is the digest
+/// of this compiler, and with it the provers, the rules that they know and how far they look, of the code of that
+/// function, which is both sides, what stands behind `when` and what has to hold for the parameters, of the code of all
+/// that it calls and what they call, and of the types of the parameters, where each number of them lies, and the ranges
+/// and the choices that it has.
+///
+/// The code has neither the names nor the order of functions in it, and no names of values. What stands behind `via` is
+/// tried with the tests of a module and says nothing of whether the line holds, so it is not there either.
+///
+/// Only that a line holds is ever noted. One that does not is asked about and told each time.
+module KeptProofs
+import Arenas
+import CodeKeys
+import Drawn
+import KeptCode
+import KeptSteps
+import Lists
+import Merged
+import Pir
+import PirText
+import Questions
+import Selection
+import Sha256
+import Stores
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+const key_bytes: u64 = Sha256.digest_bytes
+const key_words: u64 = key_bytes / 4
+// More keys than that are not kept, and the first ones go. The library has some hundred for each compiler.
+const most_keys: u64 = 8192
+
+/// The keys of the lines that hold, and how those came out that somebody asked for.
+export struct Known {
+  keys: Lists.List(u8)
+  written: u32      // How many bytes of these a file has already.
+  anew: u32         /// Lines that were proved, or tried with every input, with nothing from before,
+  replayed: u32     /// those of which only the proof from before was checked,
+  found: u32        /// and those whose key was there.
+  differs: bool     /// Whether one that was known did not hold, or a proof from before did not fit.
+  tells: bool       /// Whether somebody wants to read the questions and their proofs,
+  files: Lists.List(Questions.File)  /// which come here then.
+}
+
+/// The proofs of the lines of a module, which [Proofs] checks if somebody wants to see that what is known is right.
+export struct Proofs {
+  kept: [u32]            // Those of the last time: for each line its key, how many numbers its proof has, and these.
+  made: Lists.List(u32)  /// Those of this time, as the next one gets them.
+  compiler: [u8]
+  names: KeptSteps.Keys
+  what: [Selection.Entry]
+}
+
+/// Begins [p] for the functions of [m], with what [Proofs.made] had the last time as [kept]. [compiler] is the digest
+/// of this compiler, or nothing where what is known never leaves this process.
+export positional fn begin(p: &Proofs, m: &Pir.Module, kept: [u32], compiler: [u8], room: &Supplies.Supply) {
+  let empty = stack(Proofs)
+  p = empty
+  p.kept = kept
+  p.compiler = compiler
+  p.what = Selection.index(&room, &m)
+  p.names.room.open(&room.from)
+  p.names.open(&m, stack(Stores.Store))
+}
+
+/// The key of the line with the function [root] of [m], which takes [i], or nothing for one that has none.
+export positional fn key_of(p: &Proofs, m: &Pir.Module, root: u32, i: &Drawn.Inputs, room: &Supplies.Supply) -> [u8] {
+  let more = stack(Lists.List(u32))
+  for k in 0..length(p.compiler) / 4 { room.push(&more, load(u32, p.compiler[4 * k..]) else 0) }
+  room.push_all(&more, [i.bytes, i.leaves.count, i.items.count])
+  for one in i.leaves.used() {
+    room.push_all(&more, [u8(one.type.kind), one.type.lanes, one.at, if one.points then 1 else 0])
+  }
+  for one in i.items.used() {
+    var is: u32 = 0
+    for each in stack([one.many, one.closed, one.chooses, one.partial]) { is = 2 * (is & 7) + (if each then 1 else 0) }
+    // Other numbers are only those that are drawn more often.
+    let known = if one.closed then one.known.each(i.known.used()) else []
+    room.push_all(&more, [is, u8(one.kind), one.at, one.tag, wrap(u32(length(known)))])
+    for number in stack([one.low, one.span, one.named]) { put_wide(&room, &more, number) }
+    for number in known { put_wide(&room, &more, number) }
+  }
+  for fact in i.facts.used() {
+    let names = fact.names.each(i.names.used())
+    room.push(&more, wrap(u32(length(names))))
+    put_wide(&room, &more, wrap(fact.plus))
+    for name in names {
+      room.push(&more, name.item)
+      put_wide(&room, &more, wrap(name.times))
+    }
+  }
+  // And from what the function says with all that it reaches. In which order the functions stand is no part of that.
+  let s = &p.names
+  s.begin(.line)
+  s.put(more.used())
+  s.put(stack([s.place(root)]))
+  var next: u32 = 0
+  while next < s.names.met.count bound greatest(u32) {
+    let symbol = s.names.met.get(next) else { break }
+    next += 1
+    let one = p.what[symbol] else Selection.Entry()
+    if one.what != .function {
+      KeptCode.put_other(&s, &m, symbol, one)
+      continue
+    }
+    let f = m.functions.get(one.row) else { return "" }
+    if f.takes.count != 0 or f.push != 0 { return "" }
+    s.put(stack([u8(one.what), u8(f.effect)]))
+    s.put_code(&m, f)
+    if not (s.codes[symbol] else KeptSteps.Code()).hashes { continue }
+    // The step does not name the function that it calls.
+    let fold = Pir.find(of = &m, name = Merged.hash_fold) else { return "" }
+    s.put(stack([s.place(fold)]))
+  }
+  return s.done()
+}
+
+positional fn put_wide(room: &Supplies.Supply, to: &Lists.List(u32), number: u256) {
+  for part in 0..8u32 { room.push(&to, wrap(u32(number >> (32 * part)))) }
+}
+
+// ---- What is known
+
+positional fn has(keys: [u8], key: [u8]) -> bool {
+  let first = load(u64, key) else { return false }
+  for k in 0..length(keys) / key_bytes {
+    let one = keys[key_bytes * k..] else { break }
+    if load(u64, one) == first and one[0..key_bytes] == key { return true }
+  }
+  return false
+}
+
+/// Whether the line with [key] holds.
+export positional fn holds(a: &Known, key: [u8]) -> bool { return has(a.keys.used(), key) }
+
+/// Notes that the line with [key] holds.
+export positional fn add(a: &Known, key: [u8], room: &Supplies.Supply) {
+  if length(key) == key_bytes and not a.holds(key) { room.push_all(&a.keys, key) }
+}
+
+/// Has [a], which knows nothing yet, know what [bytes] say, which [bytes_of] gave.
+export positional fn read(a: &Known, bytes: [u8], room: &Supplies.Supply) {
+  room.push_all(&a.keys, bytes[0..length(bytes) / key_bytes * key_bytes])
+  a.written = a.keys.count
+}
+
+/// Has [a], which knows nothing yet, know what [other] does.
+export positional fn follow(a: &Known, other: &Known, room: &Supplies.Supply) {
+  let keys = other.keys.used()
+  let most = last(keys)
+  room.push_all(&a.keys, most)
+  a.written = sat(other.written - wrap(u32(length(keys) - length(most))))
+}
+
+positional fn last(keys: [u8]) -> [u8] { return keys[sat(length(keys) - most_keys * key_bytes)..] }
+
+/// The bytes for a file that has [there] now, or nothing if [a] knows nothing new. Several processes can write one
+/// after the other, so what the file has by now stays.
+export positional fn bytes_of(a: &Known, there: [u8], room: &Supplies.Supply) -> [u8] {
+  if a.keys.count <= a.written { return "" }
+  let all = stack(Lists.List(u8))
+  room.push_all(&all, there[0..length(there) / key_bytes * key_bytes])
+  let rest: [u8] = a.keys.used()[a.written..] else ""
+  for k in 0..length(rest) / key_bytes {
+    let one = rest[key_bytes * k..][0..key_bytes] else { break }
+    if not has(there, one) { room.push_all(&all, one) }
+  }
+  a.written = a.keys.count
+  return last(all.used())
+}
+
+// ---- Proofs
+
+/// The proof that was put in under [key] the last time, or nothing.
+export positional fn find(p: &Proofs, key: [u8]) -> [u32] {
+  if length(key) != key_bytes { return [] }
+  var rest = p.kept
+  while length(rest) > key_words bound nowhere {
+    let end = key_words + 1 + rest[key_words]
+    if all(for k in 0..key_words { rest[k] == load(u32, key[4 * k..]) }) { return rest[key_words + 1..end] else [] }
+    rest = rest[end..] else []
+  }
+  return []
+}
+
+/// Puts [proof] in under [key], if there is one.
+export positional fn put(p: &Proofs, key: [u8], proof: [u32], room: &Supplies.Supply) {
+  if length(key) != key_bytes or length(proof) == 0 { return }
+  for k in 0..key_words { room.push(&p.made, load(u32, key[4 * k..])) }
+  room.push(&p.made, wrap(u32(length(proof))))
+  room.push_all(&p.made, proof)
+}
+
+const sample: [u8] = """
+module m
+
+fn @main(%n: u32) -> (u32) effect pure {
+  %a = call @own(%n) -> (u32)
+  return %a
+}
+
+fn @own(%n: u32) -> (u32) effect pure {
+  %a = const u32 7
+  %b = add.wrap %n, %a
+  return %b
+}
+
+fn @aside(%n: u32) -> (u32) effect pure {
+  return %n
+}
+
+"""
+
+// [sample] with [now] for each [was], from [room].
+positional fn module_with(room: &Supplies.Supply, was: [u8], now: [u8], to: &Pir.Module) -> bool {
+  let source = stack(Lists.List(u8))
+  var rest = sample
+  while length(rest) > 0 bound nowhere {
+    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
+    room.push_all(&source, if is_there then now else rest[0..1])
+    rest = rest[if is_there then length(was) else 1..] else ""
+  }
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  return PirText.read(source = source.used(), to = &to, told = &told, from = &room.from)
+}
+
+// The key of `main` there, for a compiler with the digest [compiler] and one number between 0 and 9.
+positional fn key_with(room: &Supplies.Supply, was: [u8], now: [u8], compiler: [u8]) -> [u8] {
+  let m = stack(Pir.Module)
+  if not module_with(&room, was, now, &m) { return "" }
+  let p = stack(Proofs)
+  p.begin(&m, [], compiler, &room)
+  let i = stack(Drawn.Inputs)
+  one_input(&i, &room)
+  return p.key_of(&m, m.find("main") else 0, &i, &room)
+}
+
+positional fn one_input(i: &Drawn.Inputs, room: &Supplies.Supply) {
+  room.push(&i.leaves, Drawn.Leaf(type = Pir.single(kind = .u32)))
+  room.push(&i.items, Drawn.Item(kind = .u32, span = 9))
+  room.push(&i.known, 5)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 524288]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let key = key_with(&room, "", "", "")
+  length(key) == key_bytes
+  // Names say nothing, and neither does what the line does not call.
+  key_with(&room, "@own", "@other", "") == key
+  key_with(&room, "%a", "%other", "") == key
+  key_with(&room, "  return %n", "  %b = add.wrap %n, %n\n  return %b", "") == key
+  // The code of what it calls does, and so does the compiler.
+  for one in stack(["u32 7", "add.wrap", "effect pure"]) {
+    let now: [u8] = if one == "u32 7" then "u32 8" else if one == "add.wrap" then "mul.wrap" else "effect sim"
+    let there = key_with(&room, one, now, "")
+    there != "" and there != key
+  }
+  key_with(&room, "", "", "a digest of thirty-two bytes, or") != key
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 524288]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  module_with(&room, "", "", &m)
+  let main = m.find("main") else 0
+  let p = stack(Proofs)
+  p.begin(&m, [], "", &room)
+  let i = stack(Drawn.Inputs)
+  one_input(&i, &room)
+  let key = p.key_of(&m, main, &i, &room)
+  // All that is known of what the line takes counts, but not which numbers are drawn more often.
+  let was = i.items.get(0) else { return false }
+  for k in 0..13 {
+    var one = was
+    let leaf = &i.leaves.used()[0] else { return false }
+    leaf = Drawn.Leaf(type = Pir.single(kind = .u32))
+    i.bytes = 0
+    if k == 0 { one.many = true }
+    if k == 1 { one.kind = .i32 }
+    if k == 2 { one.at = 4 }
+    if k == 3 { one.tag = 0 }
+    if k == 4 { one.named = 1 }
+    if k == 5 { one.low = 1 << 200 }
+    if k == 6 { one.span = 10 }
+    if k == 7 { one.closed = true }
+    if k == 8 { one.chooses = true }
+    if k == 9 { one.partial = true }
+    if k == 10 { leaf.at = 4 }
+    if k == 11 { leaf.points = true }
+    if k == 12 { i.bytes = 64 }
+    i.items.set(index = 0, item = one)
+    p.key_of(&m, main, &i, &room) != key
+  }
+  i.bytes = 0
+  i.leaves.set(index = 0, item = Drawn.Leaf(type = Pir.single(kind = .u32)))
+  var one = was
+  one.known.count = 1
+  i.items.set(index = 0, item = one)
+  p.key_of(&m, main, &i, &room) == key
+  one.closed = true
+  i.items.set(index = 0, item = one)
+  let closed = p.key_of(&m, main, &i, &room)
+  i.known.set(index = 0, item = 6)
+  p.key_of(&m, main, &i, &room) != closed
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one: [u8] = "one digest of thirty-two bytes, "
+  let two: [u8] = "and another one of just as many."
+  let three: [u8] = "The first bytes are not enough.."
+  let a = stack(Known)
+  not a.holds(one) and not a.holds("")
+  a.bytes_of("", &room) == ""
+  a.add(one, &room)
+  a.add(one, &room)
+  a.add("", &room)
+  a.holds(one) and not a.holds(two) and not a.holds(one[0..31])
+  a.bytes_of("", &room) == one
+  // The file has it now.
+  a.bytes_of("", &room) == ""
+  let b = stack(Known)
+  // A file that ends too early gives what is whole.
+  b.read(room.joined([one, two[0..9]]), &room)
+  b.holds(one) and not b.holds(two)
+  b.add(two, &room)
+  // What another process put there in the meantime stays, and nothing stands there twice.
+  b.bytes_of(room.joined([one, three]), &room) == room.joined([one, three, two])
+  let c = stack(Known)
+  c.follow(&b, &room)
+  c.holds(two) and c.bytes_of("", &room) == ""
+  let p = stack(Proofs)
+  let proof: [u32] = [5, 6]
+  p.put(one, proof, &room)
+  p.put(two, [], &room)
+  p.put(three, [7], &room)
+  p.kept = p.made.used()
+  p.find(one) == proof and length(p.find(two)) == 0 and length(p.find(three)) == 1 and length(p.find("")) == 0
+  // Numbers that end too early are none.
+  p.kept = p.kept[0..10] else []
+  length(p.find(one)) == 0
+}

@@ -10,7 +10,6 @@ import Arenas
 import Grammar
 import Lists
 import Memory
-import Near
 import Supplies
 import Texts
 import Utf8
@@ -665,7 +664,7 @@ positional fn word_in(words: [u8], from: u64) -> [u8] {
   var at = from
   while at < length(words) and words[at] == ' ' bound Views.most { at += 1 }
   if at > length(words) { return "" }
-  return words[at..Near.end_of(words, at)]
+  return words[at..Texts.end_of_word(words, at)]
 }
 
 // Writes the words of a line of a comment `///`, as many on a line as fit. An empty line, one that is indented, a row of
@@ -689,7 +688,7 @@ positional fn fill(fm: &Formatter, text: [u8], by: u32) {
   }
   var at: u64 = 0
   while at < length(words) bound Views.most {
-    let end = Near.end_of(words, at)
+    let end = Texts.end_of_word(words, at)
     let word = words[at..end]
     at = wrap(end + 1)
     if word == "" { continue }

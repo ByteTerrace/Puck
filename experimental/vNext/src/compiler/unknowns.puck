@@ -1,0 +1,128 @@
+/// Words that can be any number: what steps give that would take too many gates to work out, such as the product of two
+/// unknown numbers.
+///
+///     let word = unknowns.word(&c, step, 0, [x, y], .u64, 64)
+///
+/// Nothing is known of such a word but that the same step gives the same for the same operands. So what is proved with
+/// it holds whatever the step gives, and an input that is found may count on a number that it does not give. Whoever
+/// knows more of it says so of its bits, as [BitProofs] does of quotients.
+module Unknowns
+import Arenas
+import Circuits
+import Kinds
+import Lists
+import Pir
+import Spans
+import Supplies
+
+// Of how many words at most it is said that the same operands give the same.
+const most_alike: u32 = 24
+
+/// An operand, or the lane of one that a step reads.
+export struct Operand { word: Spans.Span kind: Kinds.Kind = .none }
+
+/// A word: result [nth] of [step], or lane [nth] of the only one, for the operands [of] among [Unknowns.operands].
+export struct Unknown {
+  gives: Spans.Span
+  kind: Kinds.Kind
+  step: Pir.Step
+  nth: u32
+  of: Spans.Span
+  /// What it is, in the first numbers, as many as [says] has, and then the bits of its operands, in [Unknowns.keys].
+  key: Spans.Span
+  says: u32
+}
+
+/// The words of a circuit that can be any number.
+export struct Unknowns {
+  all: Lists.List(Unknown)
+  keys: Lists.List(u32)
+  operands: Lists.List(Operand)
+}
+
+/// Any number of [wide] bits, the same one for the same step with the same operands [of]. It is result [nth] of [step],
+/// or part of that, and of the kind [gives]. All that says what the step does has to be in its key: two steps with one
+/// key are taken for the same function of these bits, on every path.
+export positional fn word(
+  u: &Unknowns,
+  c: &Circuits.Circuit,
+  step: Pir.Step,
+  nth: u32,
+  of: [Operand],
+  gives: Kinds.Kind,
+  wide: u32,
+) -> Spans.Span {
+  let at = u.keys.count
+  c.room.push_all(&u.keys, [u8(step.op), u8(step.mode), u8(step.traits), nth, wide, step.symbol])
+  c.room.push_all(&u.keys, [wrap(u32(step.number)), wrap(u32(step.number >> 32)), u8(gives)])
+  for one in of { c.room.push_all(&u.keys, [one.word.count, u8(one.kind)]) }
+  let says = sat(u.keys.count - at)
+  for one in of { for k in 0..one.word.count { c.room.push(&u.keys, Circuits.at(&c, one.word, k)) } }
+  let key = Spans.since(at = at, end = u.keys.count)
+  let all = u.keys.used()
+  for had in u.all.used() {
+    if had.says == says and had.key.count == key.count and had.key.each(all) == key.each(all) {
+      u.keys.truncate(at)
+      return had.gives
+    }
+  }
+  let made = Circuits.inputs(&c, wide)
+  let operands = c.room.put_all(&u.operands, of)
+  c.room.push(
+    &u.all,
+    Unknown(gives = made, kind = gives, step = step, nth = nth, of = operands, key = key, says = says),
+  )
+  return made
+}
+
+/// Puts behind [to] for each two words of the same step a bit that is set where the same operands give the same, also
+/// where only their bits come out the same. Of many words it says nothing.
+export positional fn alike(u: &Unknowns, c: &Circuits.Circuit, to: &Lists.List(u32)) {
+  if u.all.count > most_alike { return }
+  for k in 0..u.all.count {
+    for j in 0..k {
+      let one = u.all.get(k) else { return }
+      let other = u.all.get(j) else { return }
+      if one.step.op != other.step.op or one.key.count != other.key.count or one.says != other.says { continue }
+      var is = Circuits.yes
+      for i in 0..one.key.count {
+        let x = u.keys.get(u64(one.key.at) + i) else 0
+        let y = u.keys.get(u64(other.key.at) + i) else 0
+        if x == y { continue }
+        is = if i >= one.says then Circuits.both(&c, is, Circuits.differ(&c, x, y) ^ 1) else Circuits.no
+        if is == Circuits.no { break }
+      }
+      if is != Circuits.no { c.room.push(&to, Circuits.either(&c, is ^ 1, Circuits.same(&c, one.gives, other.gives))) }
+    }
+  }
+}
+
+// The same step with the same bits in other kinds is another one, and so is each other result.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 100000]))
+  let c = stack(Circuits.Circuit)
+  c.room.open(&arena.source)
+  Circuits.begin(&c, 1000)
+  let u = stack(Unknowns)
+  let x = Circuits.inputs(&c, 8)
+  let y = Circuits.inputs(&c, 8)
+  let step = Pir.Step(op = .divide)
+  let plain = stack([Operand(word = x, kind = .u8), Operand(word = y, kind = .u8)])
+  let signed = stack([Operand(word = x, kind = .i8), Operand(word = y, kind = .i8)])
+  let first = word(&u, &c, step, 0, plain, .u8, 8)
+  word(&u, &c, step, 0, plain, .u8, 8) == first
+  word(&u, &c, step, 0, signed, .u8, 8) != first
+  word(&u, &c, step, 0, plain, .i8, 8) != first
+  word(&u, &c, step, 1, plain, .u8, 8) != first
+  word(&u, &c, Pir.Step(op = .divide, mode = .wrap), 0, plain, .u8, 8) != first
+  u.all.count == 5 and not c.room.short
+  // Nothing is said of the five, as none has the key of another but for its bits. Of two that do it is.
+  let to = stack(Lists.List(u32))
+  alike(&u, &c, &to)
+  to.count == 0
+  let turned = stack([plain[1], plain[0]])
+  let _ = word(&u, &c, step, 0, turned, .u8, 8)
+  alike(&u, &c, &to)
+  to.count == 1
+}

@@ -122,11 +122,26 @@ export positional fn list(
   return true
 }
 
+/// Checks the program [program] of [t] as [Symbols.begin_check] says, and notes what its names stand for. Gives its
+/// session, or nothing if there is no memory.
+export positional fn checked(
+  m: &Shell.Shell,
+  t: &Symbols.Table,
+  program: u32,
+  only: [bool],
+  asked: Checker.Asked,
+) -> &[Sessions.Session] {
+  let made = t.begin_check(program, only, asked)
+  if length(made) == 0 or not Shelves.check_here(&m, &made[0], false) { return [] }
+  t.take_check(program)
+  return made
+}
+
 /// Checks the program [program] of [t], or only the files that [only] says yes to, and says what is wrong with it.
 /// Returns whether nothing is. With [plays] its worlds can be played afterwards ([Often]).
 export positional fn check(m: &Shell.Shell, t: &Symbols.Table, program: u32, only: [bool], plays: bool) -> bool {
   let asked: Checker.Asked = if plays then .signatures | .waits else .signatures
-  let made = t.check(program = program, only = only, asked = asked)
+  let made = checked(&m, &t, program, only, asked)
   return is_right(&m, made)
 }
 

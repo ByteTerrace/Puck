@@ -1,0 +1,1602 @@
+/// Tries the provers of lines with `=>` on small programs that are drawn. A line that they say holds is worked out for
+/// every input there is, and one that breaks it is a fault of theirs. So is an input that they find where the line
+/// holds, if nothing in the code was too much for them to work out.
+///
+/// The programs have what a prover can get wrong on its way through them: choices within choices, some of which no
+/// input meets, loops, calls, and steps that say more of their operands than what they give. The right side of a line
+/// is a number, or the left side with one thing changed. The number is what the left side gives for most inputs, so
+/// that a line that does not hold seldom fails.
+module ProofTrials
+import Arenas
+import Audits
+import BitProofs
+import Bits
+import Chance
+import Edited
+import Interpreter
+import Kinds
+import Lists
+import Merged
+import MulCrc
+import OperatorRules
+import Pir
+import PirText
+import Reports
+import Rules
+import SameCode
+import Shortages
+import Solver
+import Steps
+import Supplies
+import Swaps
+import Texts
+import Verifier
+
+const nowhere: u32 = Pir.nowhere
+
+// Draws of a program that are none of those that [draw] comes to: what the sides are drawn from, and how much the
+// provers get.
+const sides_at: u64 = 1 << 32
+const little_at: u64 = 1 << 33
+
+// How many inputs a program has at most, and how many parameters.
+const most_inputs: u32 = 256
+const most_params: u32 = 3
+const most_values: u32 = 96
+const most_text: u32 = 32768
+// What an input gives: whether what stands behind `when` holds, whether the rest does that is asked for, and both sides.
+const names: [[u8]] = ["when", "asks", "left", "right"]
+const each: u32 = 4
+// How many times each program is asked about with memory that runs short somewhere.
+const shortages: u32 = 2
+// How deep choices and loops stand in each other.
+const deepest: u32 = 3
+
+// Each kind with a sign stands behind the one that has as many bits and none.
+const kinds: [Kinds.Kind] = [.u8, .i8, .u16, .i16, .u32, .i32, .u64, .i64]
+
+/// What came of a program.
+export enum Came: u8 {
+  right = 0      /// Nothing that was said is wrong. A program too long for its text is not asked about.
+  broken = 1     /// A line was said to hold that some input breaks.
+  invented = 2   /// An input was said to break a line, and does not.
+  unread = 3     /// It is no program.
+  astray = 4     /// Something is not so that the first prover did or noted on its way ([Audits]).
+}
+
+/// How many lines were said to hold, to be broken by an input, or neither, and how many steps were looked at. In how
+/// many functions a line was used, and how many lines may not be.
+export struct Told { holds: u32 differs: u32 unknown: u32 steps: u64 used: u32 refused: u32 }
+
+// A parameter: one of the numbers in [known], or one of the [count] from [low] on.
+struct Param { kind: Kinds.Kind known: bool is_counted: bool low: u256 count: u32 numbers: [u256; 8] }
+
+// A value of the code: its number, and whether it is known to be more than 0.
+struct Value { number: u32 kind: Kinds.Kind is_counted: bool }
+
+// What a program is mostly about. A thing that is wrong only where several come together is seldom met in one that has
+// something of all.
+enum Theme: u8 {
+  any = 0
+  paths = 1    // What follows from a condition, and only there.
+  twins = 2    // The same bits in two kinds.
+  rests = 3    // What is left by one kind and divided in the other.
+  turns = 4
+  shifts = 5   // Shifts by a number that hangs on the input, whose cases are asked for one after another.
+  long = 6     // Products of twice as many bits.
+  behind = 7   // What a division leaves on a path, and one by the same number behind it.
+  lanes = 8    // Several numbers at once.
+  wides = 9    // Numbers of two to four words.
+}
+
+const themes: [Theme] = [
+  .any, .any, .paths, .paths, .paths, .paths, .twins, .twins, .rests, .turns, .shifts, .shifts, .long, .behind, .behind,
+  .lanes, .lanes, .wides
+]
+
+// The program under way. What it draws hangs on [seed] and on how much was drawn, and [turned] is the draw that comes
+// out another way.
+struct Draft {
+  text: Texts.Writer
+  seed: u64
+  draws: u32
+  turned: u32
+  main: Kinds.Kind
+  other: Kinds.Kind
+  params: [Param; most_params]
+  count: u32 in 0..=most_params
+  ties: [i64; 2]  // The first two parameters, each as many times, and [plus] are at most 0 together. None for 0 times.
+  plus: i128
+  values: [Value; most_values]
+  used: u32 in 0..=most_values
+  next: u32
+  calls: bool    // Whether there is a function to call.
+  tested: Value  // What the last condition on the lowest bits was about.
+  theme: Theme
+}
+
+// ---- What is drawn
+
+// The draw [index] of [seed]. What is taken from it are its low bits, which the built-in `hash` does not mix.
+positional fn nth(seed: u64, index: u64) -> u64 { return Chance.splitmix64(seed = seed, index = index) }
+
+fn draw(d: &Draft) -> u64 {
+  let one = nth(d.seed, d.draws)
+  let made = if d.draws == d.turned then nth(one, 0) else one
+  wrap(d.draws += 1)
+  return made
+}
+
+// One of the numbers below [count].
+positional fn below(d: &Draft, count: u32 in 1..=256) -> u32 in 0..256 { return u32(d.draw() % count) }
+
+positional fn bits(kind: Kinds.Kind) -> u32 in 8..=128 { return clamp(u32(8 * kind.bytes()), 8, 128) }
+
+positional fn low_bits(kind: Kinds.Kind, number: u256) -> u256 {
+  return number & Bits.low_mask(count = bits(kind))
+}
+
+// A number that may be of note for [kind].
+positional fn of_note(d: &Draft, kind: Kinds.Kind) -> u256 {
+  let high = 1u256 << (bits(kind) - 1)
+  let way = d.below(10)
+  let any = d.draw()
+  let one = if way < 4 then u256(any % 6)
+      else if way == 4 then 1u256 << (any % bits(kind))
+      else if way == 5 then wrap((1u256 << (any % bits(kind))) - 1)
+      else if way == 6 then high
+      else if way == 7 then wrap(high + any % 3 - 1)
+      else if way == 8 then wrap(0u256 - any % 3)
+      else u256(any)
+  return low_bits(kind, one)
+}
+
+positional fn empty(one: &Param, kind: Kinds.Kind) {
+  one.kind = kind
+  one.known = false
+  one.is_counted = false
+  one.low = 0
+  one.count = 1
+}
+
+positional fn draw_params(d: &Draft) {
+  // Where it is about something the first can be anything of note, and one can divide by the second.
+  let is_about = d.theme != .any
+  d.count = if is_about then 2 else min(1 + d.below(most_params), most_params)
+  var left: u32 = most_inputs
+  for k in 0..d.count {
+    let one = &d.params[k]
+    empty(&one, if d.below(4) == 0 and not is_about then d.other else d.main)
+    one.is_counted = if is_about then k == 1 else d.below(2) == 0
+    let is_few = d.count > 1
+    one.known = if is_about then k == 0 else d.below(2) == 0
+    if one.known {
+      one.count = 0
+      for _ in 0..8 {
+        let number = d.of_note(one.kind)
+        if one.is_counted and (number == 0 or number >> (bits(one.kind) - 1) != 0) { continue }
+        one.numbers[one.count] = number else { break }
+        one.count += 1 else { break }
+      }
+      if one.count == 0 {
+        one.numbers[0] = 1
+        one.count = 1
+      }
+      one.count = clamp(one.count, 1, max(left, 1))
+    } else {
+      // All numbers of a small kind, some from 0 or 1 on, or some on both sides of 0.
+      one.count = if is_few then 2 + d.below(6) else if d.below(2) == 0 then 128 else 256
+      one.low = if one.is_counted then 1 else 0
+      if one.is_counted and one.count > 64 { one.count = 100 }
+      if one.kind.has_sign() and not one.is_counted {
+        one.low = wrap(0u256 - (if is_few then d.below(4) else one.count / 2))
+      }
+      one.count = clamp(one.count, 1, max(left, 1))
+    }
+    left = left / max(one.count, 1)
+  }
+}
+
+// Ties the first two parameters together, as a `where` does with members of a struct. One input has that for certain.
+positional fn draw_tie(d: &Draft) {
+  d.ties[0] = 0
+  let first = &d.params[0]
+  let second = &d.params[1]
+  if d.count < 2 or d.below(3) != 0 { return }
+  for k in 0..2 { d.ties[k] = tie_times[d.below(length(tie_times))] else 1 }
+  let x = signed(first.kind, number_at(first, d.draw() % max(first.count, 1)))
+  let y = signed(second.kind, number_at(second, d.draw() % max(second.count, 1)))
+  d.plus = wrap(0 - d.ties[0] * x - d.ties[1] * y - d.below(3))
+}
+
+const tie_times: [i64] = [1, 1, 1, -1, -1, -1, 2, -3]
+
+positional fn signed(kind: Kinds.Kind, number: u256) -> i256 {
+  let has_sign = kind.has_sign() and (number >> (bits(kind) - 1)) & 1 == 1
+  return if has_sign then wrap(i256(number) - (1i256 << bits(kind))) else wrap(i256(number))
+}
+
+positional fn is_allowed(d: &Draft, given: [u128]) -> bool {
+  let x = signed(d.params[0].kind, given[0] else 0)
+  let y = signed(d.params[1].kind, given[1] else 0)
+  return d.ties[0] == 0 or wrap(i256(d.ties[0] * x + d.ties[1] * y + d.plus)) <= 0
+}
+
+// ---- What is written
+
+positional fn name(kind: Kinds.Kind) -> [u8] { return kind.name() }
+
+// Writes [form] with the names of values for `$0` to `$2`, `$k` for [kind] and `$n` for [number].
+positional fn say(d: &Draft, form: [u8], values: [u32], kind: Kinds.Kind, number: u256) {
+  let w = &d.text
+  var is_sign = false
+  for k in 0..length(form) {
+    let c = form[k]
+    if not is_sign {
+      if c == '$' { is_sign = true } else { w.write(form[k..=k]) }
+      continue
+    }
+    is_sign = false
+    if c == 'k' {
+      w.write(name(kind))
+    } else if c == 'n' {
+      write_number(&w, kind, number)
+    } else {
+      w.write("%v")
+      w.write_number(values[c - '0'] else 0)
+    }
+  }
+}
+
+positional fn write_number(w: &Texts.Writer, kind: Kinds.Kind, number: u256) {
+  if kind == .bool {
+    w.write(if number & 1 == 1 then "true" else "false")
+    return
+  }
+  let is_below = kind.has_sign() and (number >> (bits(kind) - 1)) & 1 == 1
+  if is_below { w.write("-") }
+  w.write_number(wrap(u128(low_bits(kind, if is_below then wrap(0u256 - number) else number))))
+}
+
+// The number of a new value of [kind], which the code has from here on.
+positional fn keep(d: &Draft, kind: Kinds.Kind, is_counted: bool) -> u32 {
+  let own = d.next
+  wrap(d.next += 1)
+  let at = d.used
+  if at < most_values {
+    d.values[at] = Value(number = own, kind = kind, is_counted = is_counted)
+    d.used = at + 1
+  }
+  return own
+}
+
+// A step that gives a value of [gives].
+positional fn put(d: &Draft, form: [u8], values: [u32], kind: Kinds.Kind, gives: Kinds.Kind) -> u32 {
+  let own = d.next
+  d.say("  $0 = ", [own], kind, 0)
+  d.say(form, values, kind, 0)
+  d.text.write("\n")
+  return d.keep(gives, false)
+}
+
+// A step whose value only the code around it reads, as that has a type that the others do not know.
+positional fn make(d: &Draft, form: [u8], values: [u32], kind: Kinds.Kind) -> u32 {
+  return d.make_at(form, values, kind, 0)
+}
+
+// The same with the lane [nth] for `$n`.
+positional fn make_at(d: &Draft, form: [u8], values: [u32], kind: Kinds.Kind, nth: u32) -> u32 {
+  let own = d.next
+  wrap(d.next += 1)
+  d.say("  $0 = ", [own], kind, 0)
+  d.say(form, values, kind, nth)
+  d.text.write("\n")
+  return own
+}
+
+// A number that stands where it is needed, and is not taken for anything else.
+positional fn number(d: &Draft, kind: Kinds.Kind, value: u256) -> u32 {
+  let own = d.next
+  wrap(d.next += 1)
+  d.say("  $0 = const $k $n\n", [own], kind, value)
+  return own
+}
+
+// ---- Values
+
+// A value of [kind], one of the last rather than any other. One that [is_counted] is more than 0.
+positional fn any(d: &Draft, kind: Kinds.Kind, is_counted: bool) -> u32 {
+  let far = d.below(4) == 0
+  let all: u32 = count(for one in d.values[0..d.used] where one.kind == kind and (one.is_counted or not is_counted))
+  var nth = d.below(clamp(if far then all else min(all, 4), 1, 256))
+  let makes = d.below(6) == 0
+  let note = d.of_note(kind)
+  if all == 0 and not is_counted and kind != .bool {
+    let first = d.values[0]
+    return d.put("wrap $k, $0", [first.number], kind, kind)
+  }
+  if all == 0 or makes {
+    if not is_counted { return d.number(kind, note) }
+    return d.number(kind, if note == 0 or note >> (bits(kind) - 1) != 0 then 3 else note)
+  }
+  for back in 1..=d.used {
+    let one = d.values[d.used - back] else { break }
+    if one.kind != kind or (is_counted and not one.is_counted) { continue }
+    if nth == 0 { return one.number }
+    wrap(nth -= 1)
+  }
+  return d.number(kind, 1)
+}
+
+// The first parameter rather than any other value. Where a program is about something that can be anything of note.
+positional fn main_one(d: &Draft, kind: Kinds.Kind) -> u32 {
+  let first = d.values[0]
+  let is_there = d.theme != .any and d.count != 0 and first.kind == kind
+  return if is_there and d.below(3) != 0 then first.number else d.any(kind, false)
+}
+
+const comparisons: [[u8]] = ["eq $0, $1", "ne $0, $1", "lt $0, $1", "le $0, $1", "gt $0, $1", "ge $0, $1"]
+
+// A truth value.
+positional fn truth(d: &Draft) -> u32 {
+  let is_low = d.theme == .paths and d.below(4) != 0
+  let way: u32 = if is_low then 3 else d.below(8)
+  if d.ties[0] != 0 and d.count >= 2 and d.params[0].kind == d.params[1].kind and d.below(3) == 0 {
+    return d.put(comparisons[d.below(length(comparisons))] else "", [0, 1], d.params[0].kind, .bool)
+  }
+  let kind = if is_low then d.main else d.any_kind()
+  let how = d.below(length(comparisons))
+  if way < 3 {
+    let x = d.any(kind, false)
+    let y = d.any(kind, d.below(2) == 0)
+    return d.put(comparisons[how] else "", [x, y], kind, .bool)
+  }
+  if way < 6 {
+    // What the lowest bits are not. Three of these leave one number, and four of them none.
+    let is_counted = d.below(3) != 0
+    let x = d.any(kind, is_counted)
+    d.tested = Value(number = x, kind = kind, is_counted = is_counted)
+    let few = d.number(kind, if d.below(3) == 0 then 1 else 3)
+    let low = d.put("and $0, $1", [x, few], kind, kind)
+    // Two of the same half say what the lowest bit is.
+    var no = d.below(4)
+    let is_half = d.below(2) == 0
+    var all = d.put("ne $0, $1", [low, d.number(kind, no)], kind, .bool)
+    for _ in 0..(if is_half then 1 else d.below(4)) {
+      no = if is_half then no ^ 2 else d.below(4)
+      let next = d.put("ne $0, $1", [low, d.number(kind, no)], kind, .bool)
+      all = d.put("and $0, $1", [all, next], .bool, .bool)
+    }
+    return if d.below(3) == 0 then d.put("not $0", [all], .bool, .bool) else all
+  }
+  let had: u32 = count(for one in d.values[0..d.used] where one.kind == .bool)
+  if had == 0 {
+    let x = d.any(kind, false)
+    return d.put(comparisons[how] else "", [x, d.any(kind, false)], kind, .bool)
+  }
+  let one = d.any(.bool, false)
+  if way == 6 { return one }
+  return d.put(if how < 3 then "and $0, $1" else "or $0, $1", [one, d.any(.bool, false)], .bool, .bool)
+}
+
+positional fn any_kind(d: &Draft) -> Kinds.Kind { return if d.below(4) == 0 then d.other else d.main }
+
+// ---- Steps
+
+const alike: [[u8]] = [
+  "add.wrap $0, $1",
+  "sub.wrap $0, $1",
+  "mul.wrap $0, $1",
+  "and $0, $1",
+  "or $0, $1",
+  "xor $0, $1",
+  "min $0, $1",
+  "max $0, $1",
+  "add.sat $0, $1",
+  "sub.sat $0, $1",
+  "mul.sat $0, $1",
+]
+
+// What two numbers can go through that another kind of the same bits gives another number for: those for each kind,
+// those for whole numbers, and those for fixed-point numbers.
+const any_forms: [[u8]] = ["div $0, $1", "min $0, $1", "max $0, $1"]
+const whole_forms: [[u8]] = [
+  "div $0, $1",
+  "rem $0, $1",
+  "add.sat $0, $1",
+  "sub.sat $0, $1",
+  "mul.sat $0, $1",
+  "shr $0, $1",
+]
+const fixed_forms: [[u8]] = [
+  "add $0, $1",
+  "sub $0, $1",
+  "mul $0, $1",
+  "neg $0",
+  "abs $0",
+  "sqrt $0",
+  "div $0, $1",
+]
+
+const counts: [[u8]] = ["popcount $0", "lzcnt $0", "tzcnt $0"]
+
+// The kind with as many bits and a sign, or none.
+positional fn turned(kind: Kinds.Kind) -> Kinds.Kind {
+  for k in 0..length(kinds) { if kinds[k] == kind { return kinds[k ^ 1] } }
+  return kind
+}
+
+// Quotients and rests of the same two numbers, taken as numbers with a sign or without one.
+positional fn divide(d: &Draft, kind: Kinds.Kind) {
+  let x = d.main_one(kind)
+  d.divide_by(kind, x, d.any(kind, true))
+}
+
+positional fn divide_by(d: &Draft, kind: Kinds.Kind, x: u32, y: u32) {
+  let is_turned = d.below(3) == 0
+  let way = d.below(3)
+  let own = if is_turned then turned(kind) else kind
+  let a = if is_turned then d.put("wrap $k, $0", [x], own, own) else x
+  let b = if is_turned then d.put("wrap $k, $0", [y], own, own) else y
+  var last = nowhere
+  if way != 0 { last = d.put("div $0, $1", [a, b], own, own) }
+  if way != 1 { last = d.put("rem $0, $1", [a, b], own, own) }
+  if is_turned { last = d.put("wrap $k, $0", [last], kind, kind) }
+  if d.below(2) == 0 { let _ = d.put("lt $0, $1", [last, y], kind, .bool) }
+}
+
+// What [form] gives for [x] and [y] of [kind], whose bits are taken for a number of `as` on the way.
+positional fn seen_as(d: &Draft, kind: Kinds.Kind, as_kind: Kinds.Kind, form: [u8], x: u32, y: u32) -> u32 {
+  let is_fixed = as_kind.is_fixed()
+  let whole: Kinds.Kind = if is_fixed then .i64 else as_kind
+  // Only these two are made of bits. Another is one of them that was made shorter.
+  let long: Kinds.Kind = if as_kind == .unit64 then .unit64 else .fixed64
+  let own = stack([x, y])
+  for k in 0..2 {
+    if whole != kind { own[k] = d.put("wrap $k, $0", [own[k]], whole, whole) }
+    if is_fixed { own[k] = d.put("raw $k, $0", [own[k]], long, long) }
+    if is_fixed and as_kind != long { own[k] = d.put("narrow $k, $0", [own[k]], as_kind, as_kind) }
+  }
+  var made = d.put(form, own, as_kind, as_kind)
+  if is_fixed and as_kind != long { made = d.put("convert $k, $0", [made], long, long) }
+  if is_fixed { made = d.put("raw $k, $0", [made], whole, whole) }
+  return if whole != kind then d.put("wrap $k, $0", [made], kind, kind) else made
+}
+
+// One of the kinds with as many bits as [kind], fixed-point ones too.
+positional fn beside(d: &Draft, kind: Kinds.Kind) -> Kinds.Kind {
+  let nth = d.below(5)
+  if nth > 1 and bits(kind) == 64 { return if nth == 2 then .fixed64 else if nth == 3 then .unit64 else .fixed32 }
+  return if nth & 1 == 0 then kind else turned(kind)
+}
+
+// Has two numbers go through the same in two kinds of the same bits.
+positional fn twice(d: &Draft, kind: Kinds.Kind) {
+  let one = d.beside(kind)
+  var other = d.beside(kind)
+  if other == one { other = if one == .fixed64 then .unit64 else if one == .unit64 then .fixed64 else turned(kind) }
+  let how = d.below(256)
+  let is_short = one == .fixed32 or other == .fixed32
+  // A number that was made shorter can be 0, by which nothing is divided.
+  let form = if is_short then any_forms[1 + how % 2]
+      else if one.is_fixed() and other.is_fixed() then fixed_forms[how % length(fixed_forms)]
+      else if one.is_fixed() or other.is_fixed() then any_forms[how % length(any_forms)]
+      else whole_forms[how % length(whole_forms)]
+  // A root takes no number below 0, and a shift none past the bits.
+  let y = if form == "shr $0, $1" then d.put("and $0, $1", [d.any(kind, true), d.number(kind, 7)], kind, kind)
+      else d.any(kind, true)
+  let x = if form == "sqrt $0" then d.put("shr $0, $1", [d.any(kind, true), d.number(kind, 1)], kind, kind)
+      else d.main_one(kind)
+  let a = d.seen_as(kind, one, form, x, y)
+  let b = d.seen_as(kind, other, form, x, y)
+  let _ = d.put(if d.below(2) == 0 then "eq $0, $1" else "ne $0, $1", [a, b], kind, .bool)
+}
+
+// What a rest leaves of a number is a whole number of times the other one, for the kind that the rest was taken in.
+positional fn leave(d: &Draft, kind: Kinds.Kind) {
+  let x = d.main_one(kind)
+  let y = d.any(kind, true)
+  let rest = d.seen_as(kind, if d.below(2) == 0 then kind else turned(kind), "rem $0, $1", x, y)
+  let whole = d.put("sub.wrap $0, $1", [x, rest], kind, kind)
+  let again = d.seen_as(kind, if d.below(2) == 0 then kind else turned(kind), "rem $0, $1", whole, y)
+  let _ = d.put("ne $0, $1", [again, d.number(kind, 0)], kind, .bool)
+}
+
+// Divides where the lowest bits of both numbers are known, and then where they are not. There it takes from the first
+// number what the quotient stands for, or nearly that, and divides what is left by the same number.
+positional fn divide_behind(d: &Draft, kind: Kinds.Kind) {
+  let x = d.main_one(kind)
+  let y = d.any(kind, true)
+  let one = d.number(kind, 1)
+  let none = d.number(kind, 0)
+  let is_even = d.put("eq $0, $1", [d.put("and $0, $1", [x, one], kind, kind), none], kind, .bool)
+  let beside = d.put("and $0, $1", [d.put("xor $0, $1", [x, y], kind, kind), one], kind, kind)
+  let are_alike = d.put(if d.below(4) == 0 then "ne $0, $1" else "eq $0, $1", [beside, none], kind, .bool)
+  let by = d.put("and $0, $1", [is_even, are_alike], .bool, .bool)
+  let own = d.next
+  wrap(d.next += 1)
+  d.say("  $0 = if $1 -> ($k) {\n", [own, by], kind, 0)
+  let had = d.used
+  let rest = d.put("rem $0, $1", [x, y], kind, kind)
+  let is_less = d.put("lt $0, $1", [rest, y], kind, .bool)
+  let first = d.put("select $0, $1, $2", [is_less, none, one], kind, kind)
+  d.say("  yield $0\n  } else {\n", [first], kind, 0)
+  d.used = had
+  d.say("  yield $0\n  }\n", [none], kind, 0)
+  d.give(own, kind)
+  let quotient = d.put("div $0, $1", [x, y], kind, kind)
+  var whole = d.put("mul.wrap $0, $1", [quotient, y], kind, kind)
+  if d.below(3) != 0 {
+    whole = d.put("and $0, $1", [whole, d.number(kind, low_bits(kind, wrap(0u256 - 2)))], kind, kind)
+  }
+  let left = d.put("sub.wrap $0, $1", [x, whole], kind, kind)
+  let again = d.put("rem $0, $1", [left, y], kind, kind)
+  let _ = d.put("ne $0, $1", [again, none], kind, .bool)
+}
+
+positional fn shift(d: &Draft, kind: Kinds.Kind) {
+  let by = d.put("and $0, $1", [d.any(kind, false), d.number(kind, sat(bits(kind) - 1))], kind, kind)
+  var made = d.main_one(kind)
+  for _ in 0..1 + d.below(2) {
+    made = d.put(if d.below(2) == 0 then "shl.wrap $0, $1" else "shr $0, $1", [made, by], kind, kind)
+    made = d.put(alike[d.below(length(alike))] else "", [made, d.any(kind, false)], kind, kind)
+  }
+  let _ = d.put(comparisons[d.below(length(comparisons))] else "", [made, d.any(kind, false)], kind, .bool)
+}
+
+// The high or the low bits of a product, or the bits of `x` put where `y` has some.
+positional fn wide(d: &Draft, kind: Kinds.Kind, how: u32) {
+  let has_sign = kind.has_sign()
+  let long: Kinds.Kind = if has_sign then .i64 else .u64
+  let twice_as_long: Kinds.Kind = if has_sign then .i128 else .u128
+  let x = d.main_one(long)
+  let y = d.any(long, false)
+  if how % 4 == 0 and not has_sign {
+    let _ = d.put(if how < 128 then "bits.deposit $0, $1" else "bits.extract $0, $1", [x, y], long, long)
+    return
+  }
+  let form: [u8] = if how % 4 == 1 and not has_sign then "clmul $0, $1" else "mul.wide $0, $1"
+  let all = d.put(form, [x, y], twice_as_long, twice_as_long)
+  if how & 64 != 0 {
+    let _ = d.put("wrap $k, $0", [all], long, long)
+    return
+  }
+  let far = d.next
+  wrap(d.next += 1)
+  d.say("  $0 = const $k 64\n", [far], twice_as_long, 0)
+  let high = d.put("shr $0, $1", [all, far], twice_as_long, twice_as_long)
+  let _ = d.put("wrap $k, $0", [high], long, long)
+}
+
+// One lane of a vector: any value of [kind], or with [is_known] a number.
+positional fn one_of(d: &Draft, kind: Kinds.Kind, is_known: bool) -> u32 {
+  if is_known { return d.number(kind, d.of_note(kind)) }
+  return if bits(kind) > 64 then d.widened(d.main, kind, false) else d.any(kind, false)
+}
+
+// A vector of [count] lanes of [kind]. Up to four values stand in these, and each lane has any of them. With [numbers]
+// they are known.
+positional fn joined(d: &Draft, kind: Kinds.Kind, count: u32, numbers: bool) -> u32 {
+  let is_known = numbers or d.below(4) == 0
+  let few = stack([u32; 4])
+  for k in 0..4 { few[k] = one_of(&d, kind, is_known) }
+  let own = d.next
+  wrap(d.next += 1)
+  d.say("  $0 = vec $kx", [own], kind, 0)
+  d.text.write_number(count)
+  for k in 0..count { d.say(", $0", [if count <= 4 then few[k & 3] else few[d.below(4) & 3]], kind, 0) }
+  d.text.write("\n")
+  return own
+}
+
+// Does the same with several numbers at once: two to four of any kind, also of 128 bits, or as many as 32 bytes have.
+// One of them comes out, or what a step says of all.
+positional fn at_once(d: &Draft, main: Kinds.Kind) {
+  let shape = d.below(8)
+  // Of numbers alone each step gives a number.
+  let numbers = d.below(3) == 0
+  let is_full = shape < 4
+  let kind = if is_full then (if main.has_sign() then turned(main) else main)
+      else if shape < 6 then (if main.has_sign() then Kinds.Kind.i128 else .u128)
+      else main
+  let count = if is_full then 256 / bits(kind) else 2 + d.below(3)
+  var all = d.joined(kind, count, numbers)
+  for _ in 0..1 + d.below(2) {
+    let how = d.below(length(alike))
+    // One number can stand for a vector of it, but not in a product.
+    let is_one = how != 2 and how != 10 and d.below(3) == 0
+    let other = if is_one then one_of(&d, kind, numbers or d.below(3) == 0) else d.joined(kind, count, numbers)
+    all = d.make(alike[how] else "", [all, other], kind)
+  }
+  let way = d.below(6)
+  if way == 0 {
+    let own = one_of(&d, kind, d.below(2) == 0)
+    all = d.make_at("insert $0, $n, $1", [all, own], kind, d.below(clamp(count, 1, 32)))
+  }
+  if way == 1 { all = d.make("select $0, $1, $2", [d.truth(), all, d.joined(kind, count, numbers)], kind) }
+  if is_full {
+    let other = d.joined(kind, count, numbers)
+    let same = d.make("lanes.eq $0, $1", [all, other], kind)
+    if way == 2 {
+      let _ = d.put("lanes.least $0", [all], kind, kind)
+      return
+    }
+    if way == 3 {
+      let which = d.put("lanes.bits $0", [same], kind, .u32)
+      let _ = d.put("eq $0, $1", [which, d.number(.u32, 0)], .u32, .bool)
+      return
+    }
+    all = d.make("lanes.blend $0, $1, $2", [same, all, other], kind)
+  }
+  let one = d.make_at("extract $0, $n", [all], kind, d.below(clamp(count, 1, 32)))
+  if bits(kind) > 64 {
+    let _ = d.put("wrap $k, $0", [one], main, main)
+  } else {
+    d.give(one, kind)
+  }
+}
+
+// The names of the tables that every program has. The walk knows the elements of the first, and the other is too long for
+// that.
+const tables: [[u8]] = ["few", "many"]
+const many: u32 = 80
+
+positional fn write_tables(d: &Draft) {
+  for k in 0..2u32 {
+    d.text.write("table @")
+    d.text.write(tables[k])
+    d.say(" $k [", [], d.main, 0)
+    for nth in 0..(if k == 0 then 8 else many) {
+      if nth != 0 { d.text.write(", ") }
+      d.say("$n", [], d.main, d.of_note(d.main))
+    }
+    d.text.write("]\n")
+  }
+}
+
+positional fn look_up(d: &Draft) {
+  let kind = d.main
+  let nth = d.below(2)
+  let index = d.put("and $0, $1", [d.main_one(kind), d.number(kind, if nth == 0 then 7 else 63)], kind, kind)
+  let _ = d.put(if nth == 0 then "lookup $k, @few, $0" else "lookup $k, @many, $0", [index], kind, kind)
+}
+
+// A number of 128 bits, whose high ones are those of another value or what the sign says.
+positional fn widened(d: &Draft, kind: Kinds.Kind, long: Kinds.Kind, is_counted: bool) -> u32 {
+  let low = d.make("wrap $k, $0", [if is_counted then d.any(kind, true) else d.main_one(kind)], long)
+  if d.below(2) == 0 { return low }
+  let high = d.make("wrap $k, $0", [d.any(kind, false)], long)
+  let far = d.make(if d.below(2) == 0 then "const $k 64" else "const $k 63", [], long)
+  return d.make("or $0, $1", [d.make("shl.wrap $0, $1", [high, far], long), low], long)
+}
+
+// Something with numbers of 128 bits, of which the low ones come out, or how one stands to the other.
+positional fn with_long(d: &Draft, kind: Kinds.Kind) {
+  let long: Kinds.Kind = if kind.has_sign() then .i128 else .u128
+  let x = d.widened(kind, long, false)
+  let divides = d.below(3) == 0
+  // What is more than 0 is not 0 with whatever above it.
+  let y = d.widened(kind, long, divides)
+  let form = if divides then (if d.below(2) == 0 then "div $0, $1" else "rem $0, $1") else (alike[d.below(8)] else "")
+  let made = d.make(form, [x, y], long)
+  if d.below(2) == 0 { let _ = d.put(comparisons[d.below(6)] else "", [made, x], long, .bool) }
+  let _ = d.put("wrap $k, $0", [made], kind, kind)
+}
+
+// Sums and differences of two numbers of up to four words, with what one word carries into the next.
+positional fn carry(d: &Draft) {
+  let count = 2 + d.below(3)
+  let first = stack([u32; 4])
+  let second = stack([u32; 4])
+  for k in 0..min(count, 4) {
+    first[k] = if k == 0 then d.main_one(.u64) else d.any(.u64, false)
+    second[k] = d.any(.u64, false)
+  }
+  let comes_back = d.below(3) == 0
+  for turn in 0..(if comes_back then 2u32 else 1) {
+    let is_sum = (turn == 0) == (d.below(2) == 0 or comes_back)
+    var carries = d.make("const bool false", [], .bool)
+    for k in 0..min(count, 4) {
+      let own = d.next
+      wrap(d.next += 2)
+      let form = if is_sum then "  $0, $1 = add.carry $2, $3, $4\n" else "  $0, $1 = sub.borrow $2, $3, $4\n"
+      let after = wrap(own + 1)
+      d.say(form, [own, after, first[k], second[k], carries], .u64, 0)
+      if turn == 1 or not comes_back { d.give(own, .u64) }
+      first[k] = own
+      carries = after
+    }
+    if turn == 1 or not comes_back { d.give(carries, .bool) }
+  }
+}
+
+positional fn choice(d: &Draft, deep: u32) depth 2 * deepest + 2 bound nowhere {
+  d.tested.is_counted = false
+  let by = d.truth()
+  let tested = d.tested
+  let kind: Kinds.Kind = if d.below(4) == 0 then .bool else d.main
+  let own = d.next
+  wrap(d.next += 1)
+  // One side can end at once, as a `return` does.
+  let short = d.below(4)
+  d.say("  $0 = if $1 -> ($k) {\n", [own, by], kind, 0)
+  for side in 0..2u32 {
+    let had = d.used
+    if side == 1 { d.text.write("  } else {\n") }
+    // What a condition says of a number, a quotient by that can use.
+    if tested.is_counted and d.below(2) == 0 { d.divide_by(tested.kind, d.main_one(tested.kind), tested.number) }
+    if short != side { d.steps(1 + d.below(3), deep) }
+    let gives = if d.below(3) == 0 then d.number(kind, side) else d.any(kind, false)
+    d.say("  yield $0\n", [gives], kind, 0)
+    d.used = had
+  }
+  d.text.write("  }\n")
+  d.give(own, kind)
+}
+
+// Has the code know the value [own] from here on, whose step stands there already.
+positional fn give(d: &Draft, own: u32, kind: Kinds.Kind) {
+  let at = d.used
+  if at >= most_values { return }
+  d.values[at] = Value(number = own, kind = kind, is_counted = false)
+  d.used = at + 1
+}
+
+positional fn turns(d: &Draft, deep: u32) depth 2 * deepest + 2 bound nowhere {
+  let kind = d.main
+  let first = d.any(kind, false)
+  let most = d.any(kind, false)
+  let ends = d.below(4)
+  let most_turns = 1 + d.below(4)
+  let own = d.next
+  wrap(d.next += 3)
+  let nth = own + 1 else { return }
+  let carried = own + 2 else { return }
+  let had = d.used
+  // Up to a number that hangs on the input, or a number of turns, which may end sooner.
+  var end = nowhere
+  if ends == 0 {
+    let few = d.put("and $0, $1", [most, d.number(kind, 3)], kind, kind)
+    end = if kind == .u32 then few else d.put("wrap $k, $0", [few], .u32, .u32)
+    d.say("  $0 = loop $1 unbounded", [own, nth], kind, 0)
+  } else {
+    d.say("  $0 = loop $1 bound ", [own, nth], kind, 0)
+    d.text.write_number(most_turns)
+  }
+  d.say(" carry($0: $k = $1) -> ($k) {\n", [carried, first], kind, 0)
+  d.give(nth, .u32)
+  d.give(carried, kind)
+  if kind != .u32 { let _ = d.put("wrap $k, $0", [nth], kind, kind) }
+  d.steps(1 + d.below(2), deep)
+  let next = d.any(kind, false)
+  if ends == 0 {
+    d.say("  next $0 while $1\n", [next, d.put("lt $0, $1", [nth, end], .u32, .bool)], kind, 0)
+  } else if ends == 1 {
+    d.say("  next $0\n", [next], kind, 0)
+  } else {
+    d.say("  next $0 while $1\n", [next, d.truth()], kind, 0)
+  }
+  d.text.write("  }\n")
+  d.used = had
+  d.give(own, kind)
+}
+
+positional fn steps(d: &Draft, count: u32, deep: u32) depth 2 * deepest + 2 bound nowhere {
+  for _ in 0..count {
+    let way = d.below(37)
+    let kind = d.any_kind()
+    let how = d.below(length(alike))
+    if way < 5 {
+      let x = d.any(kind, false)
+      let _ = d.put(alike[how] else "", [x, d.any(kind, false)], kind, kind)
+    } else if way < 10 {
+      d.divide(kind)
+    } else if way == 10 {
+      let x = d.any(kind, false)
+      let by = d.put("and $0, $1", [d.any(kind, false), d.number(kind, sat(bits(kind) - 1))], kind, kind)
+      let _ = d.put(if how < 4 then "shl.wrap $0, $1" else "shr $0, $1", [x, by], kind, kind)
+    } else if way == 11 {
+      let _ = d.put("select $0, $1, $2", [d.truth(), d.any(kind, false), d.any(kind, false)], kind, kind)
+    } else if way == 12 {
+      let other = if kind == d.main then d.other else d.main
+      let from = if other == kind then turned(kind) else other
+      // The nearest number is asked for in fewer bits only.
+      let form = if how < 5 and bits(kind) < bits(from) then "narrow $k, $0" else "wrap $k, $0"
+      let _ = d.put(form, [d.any(from, false)], kind, kind)
+    } else if way == 13 {
+      // A number that one can divide by, whose lowest bit is known, or a power of two.
+      let is_power = d.below(2) == 0
+      let few = d.number(kind, if is_power then sat(bits(kind) - 2) & 62 else 6)
+      let low = d.put("and $0, $1", [d.any(kind, false), few], kind, kind)
+      let own = d.put(if is_power then "shl.wrap $1, $0" else "or $0, $1", [low, d.number(kind, 1)], kind, kind)
+      let last = &d.values[sat(d.used - 1)]
+      last.is_counted = last.number == own
+    } else if way == 14 and (kind == .u32 or kind == .u64) {
+      let is_root = kind == .u64 and how > 5
+      let _ = d.put(if is_root then "isqrt $0" else counts[how % 3], [d.any(kind, false)], kind, kind)
+    } else if way == 15 and d.calls {
+      let _ = d.put("call @own($0, $1) -> ($k)", [d.any(d.main, false), d.any(d.main, false)], d.main, d.main)
+    } else if way == 32 {
+      d.at_once(kind)
+    } else if way == 33 {
+      d.look_up()
+    } else if way == 34 {
+      d.with_long(kind)
+    } else if way == 35 {
+      d.carry()
+    } else if way == 36 {
+      d.divide_behind(kind)
+    } else if way >= 29 {
+      d.twice(kind)
+    } else if way == 28 {
+      d.leave(kind)
+    } else if way == 27 {
+      d.wide(kind, d.below(256))
+    } else if way < 19 and deep < deepest {
+      d.turns(deep + 1)
+    } else if deep < deepest {
+      d.choice(deep + 1)
+    } else {
+      let _ = d.truth()
+    }
+  }
+}
+
+// The value of [kind] that the code came to last.
+positional fn last(d: &Draft, kind: Kinds.Kind) -> u32 {
+  for back in 1..=d.used {
+    let one = d.values[d.used - back] else { break }
+    if one.kind == kind { return one.number }
+  }
+  return if kind == .bool then d.truth() else d.any(kind, false)
+}
+
+// Whether the first two parameters are one of the numbers each that they can be.
+positional fn seldom(d: &Draft) -> u32 {
+  var all = nowhere
+  for k in 0..min(d.count, 2) {
+    let one = &d.params[k]
+    let is = d.number(one.kind, number_at(one, d.draw() % max(one.count, 1)))
+    let here = d.put("eq $0, $1", [k, is], one.kind, .bool)
+    all = if k == 0 then here else d.put("and $0, $1", [all, here], .bool, .bool)
+  }
+  return all
+}
+
+// The steps of one side: [count] of any sort, or those for the theme.
+positional fn side(d: &Draft, count: u32) {
+  if d.theme == .any {
+    d.steps(count, 0)
+    return
+  }
+  for _ in 0..min(count, 2) {
+    match d.theme {
+      any { }
+      paths { d.choice(if count < 3 then deepest else 1) }
+      twins { d.twice(d.main) }
+      rests { d.leave(d.main) }
+      turns { d.turns(if count < 3 then deepest else 1) }
+      shifts { d.shift(d.main) }
+      long { d.wide(d.main, d.below(256)) }
+      behind { d.divide_behind(d.main) }
+      lanes { d.at_once(d.main) }
+      wides { if d.below(2) == 0 { d.with_long(d.main) } else { d.carry() } }
+    }
+  }
+}
+
+// Writes the function [named] of the parameters of the program, which gives one number.
+positional fn function(d: &Draft, named: [u8], count: u32, gives: Kinds.Kind) {
+  d.head(named)
+  d.text.write(") -> (")
+  d.text.write(name(gives))
+  d.text.write(") effect pure {\n")
+  d.side(count)
+  let is_about = d.theme != .any and d.theme != .paths and d.below(4) != 0
+  let way: u32 = if is_about then 5 else d.below(6)
+  let last = if gives == .bool then d.truth()
+      else if way == 0 or (way == 5 and not is_about) then d.last(gives)
+      else d.put(
+        "select $0, $1, $2",
+        [
+          if way == 1 then d.truth()
+              else if way == 2 then d.any(.bool, false)
+              else if way == 5 then d.last(.bool)
+              else d.seldom(),
+          d.number(gives, 1),
+          d.number(gives, 0)
+        ],
+        gives,
+        gives,
+      )
+  d.say("  return $0\n}\n", [last], gives, 0)
+}
+
+// Writes the name of a function and the parameters of the program.
+positional fn head(d: &Draft, named: [u8]) {
+  d.used = 0
+  d.next = 0
+  d.text.write("\nfn @")
+  d.text.write(named)
+  d.text.write("(")
+  for k in 0..d.count {
+    if k > 0 { d.text.write(", ") }
+    let one = &d.params[k]
+    d.say("$0: $k", [d.keep(one.kind, one.is_counted)], one.kind, 0)
+  }
+}
+
+// ---- A program
+
+// Writes the function [named], which always gives [number].
+positional fn plain(d: &Draft, named: [u8], gives: Kinds.Kind, number: u256) {
+  d.head(named)
+  d.text.write(") -> (")
+  d.text.write(name(gives))
+  d.text.write(") effect pure {\n")
+  d.say("  return $0\n}\n", [d.number(gives, number)], gives, 0)
+}
+
+// Writes the call of one of [names], and returns the value that it gives.
+positional fn called(d: &Draft, nth: u32 in 0..each) -> u32 {
+  let kind: Kinds.Kind = if nth < 2 then .bool else d.main
+  let own = d.next
+  wrap(d.next += 1)
+  d.say("  $0 = call @", [own], kind, 0)
+  d.text.write(names[nth])
+  d.text.write("(")
+  for k in 0..d.count { d.say(if k == 0 then "$0" else ", $0", [k], kind, 0) }
+  d.say(") -> ($k)\n", [], kind, 0)
+  return own
+}
+
+// Writes the program of [seed]: a function for each of [names], one that gives what they do, and the test, as the
+// checker writes one. Returns whether the right side is a number still to come.
+positional fn write(d: &Draft, seed: u64) -> bool {
+  d.seed = seed
+  d.draws = 0
+  d.turned = nowhere
+  // The longest have the most that nobody works out bit by bit.
+  d.main = kinds[if d.below(2) == 0 then 6 + d.below(2) else d.below(length(kinds))] else .u64
+  d.other = kinds[d.below(length(kinds))] else .u64
+  d.text.write("module m\n")
+  d.write_tables()
+  // What others call has parameters of its own.
+  d.calls = false
+  d.count = 2
+  for k in 0..2 { empty(&d.params[k], d.main) }
+  d.theme = .any
+  d.function("own", 1 + d.below(2), d.main)
+  d.calls = true
+  d.theme = themes[d.below(length(themes))] else .any
+  d.draw_params()
+  d.draw_tie()
+  let theme = d.theme
+  d.theme = .any
+  let size = 1 + d.below(4)
+  let is_number = d.below(3) != 0
+  let has_when = d.below(4) == 0
+  let asks = d.below(4) == 0
+  let turned = d.draw()
+  for nth in 0..2u32 {
+    let hangs = if nth == 0 then has_when else asks
+    if hangs { d.function(names[nth], 0, .bool) } else { d.plain(names[nth], .bool, 1) }
+  }
+  d.theme = theme
+  d.seed = nth(seed, sides_at)
+  d.draws = 0
+  d.function("left", size, d.main)
+  if is_number {
+    d.plain("right", d.main, 0)
+  } else {
+    d.turned = wrap(u32(turned % max(d.draws, 1)))
+    d.draws = 0
+    d.function("right", size, d.main)
+  }
+  d.head("all")
+  d.say(") -> (bool, bool, $k, $k) effect pure {\n", [], d.main, 0)
+  let first = d.next
+  for k in 0..each { let _ = d.called(k) }
+  d.say("  return $0, $1, ", [first, wrap(first + 1)], .bool, 0)
+  d.say("$0, $1\n}\n", [wrap(first + 2), wrap(first + 3)], .bool, 0)
+  d.head("test")
+  let report = d.keep(.ptr, false)
+  d.say(", $0: ptr) -> (u32) effect sim {\n", [report], .ptr, 0)
+  let last = d.next
+  wrap(d.next += 1)
+  if has_when {
+    let by = d.called(0)
+    d.say("  $0 = if $1 -> (u32) {\n", [last, by], .u32, 0)
+    d.stored(by, report, Reports.asks_at)
+  }
+  if asks { d.stored(d.called(1), report, Reports.asks_at) }
+  let is = d.put("eq $0, $1", [d.called(2), d.called(3)], d.main, .bool)
+  d.stored(is, report, Reports.used_at)
+  let none = d.number(.u32, 0)
+  if has_when {
+    d.say("  yield $0\n", [none], .u32, 0)
+    d.text.write("  } else {\n")
+    d.say("  yield $0\n  }\n", [d.number(.u32, 0)], .u32, 0)
+  }
+  d.say("  return $0\n}\n", [if has_when then last else none], .u32, 0)
+  return is_number
+}
+
+positional fn stored(d: &Draft, value: u32, report: u32, at: i64) {
+  d.say("  store $0, $1 + ", [value, report], .bool, 0)
+  d.text.write_number(at)
+  d.text.write("\n")
+}
+
+// ---- What is so
+
+// The number of the parameter [one] at [nth] of all that it can be.
+positional fn number_at(one: Param, nth: u64) -> u256 {
+  return low_bits(one.kind, if one.known then (one.numbers[nth] else 0) else wrap(one.low + nth))
+}
+
+positional fn has(one: Param, number: u256) -> bool {
+  return any(for nth in 0..one.count { number_at(one, nth) == number })
+}
+
+positional fn row_of(m: &Pir.Module, rows: &[u32], named: [u8]) -> u32 {
+  let symbol = Pir.find(of = &m, name = named) else { return nowhere }
+  return wrap((rows[symbol] else 0) - 1)
+}
+
+// Works out both lines for the numbers [given]. What comes of that lies in [Interpreter.handed].
+positional fn works(run: &Interpreter.Run, room: &Supplies.Supply, row: u32, given: [u128]) -> bool {
+  let to = run.arguments(length(given) & 7, &room.from) else { return false }
+  for k in 0..length(to) { to[k] = given[k] else 0 }
+  run.left = 1 << 20
+  var stop = run.enter(row, &room.from)
+  if stop == .none { stop = run.go(&room.from) }
+  return stop == .done
+}
+
+positional fn opens(run: &Interpreter.Run, m: &Pir.Module, room: &Supplies.Supply) -> bool {
+  run.module = m
+  run.base = 4096
+  run.weight = 1
+  return run.open(from = &room.from)
+}
+
+// Whether the numbers of one input say that the line does not hold for it.
+positional fn breaks(numbers: [u128]) -> bool {
+  let own = numbers[0..each] else { return false }
+  return own[0] != 0 and own[1] != 0 and own[2] != own[3]
+}
+
+// Whether any of the [all] inputs breaks the line.
+positional fn is_broken(numbers: [u128], all: u32) -> bool {
+  return any(for k in 0..all { breaks(numbers[u64(k) * each..] else []) })
+}
+
+// Has the right side be the number that the left side gives for most of the inputs that count.
+positional fn settle(t: &Trial) -> bool {
+  var best: u128 = 0
+  var most: u32 = 0
+  for k in 0..t.all {
+    let own = t.numbers[k * each..][0..each] else { return false }
+    var times: u32 = 0
+    for j in 0..t.all {
+      let other = t.numbers[j * each..][0..each] else { return false }
+      if other[0] != 0 and other[1] != 0 and other[2] == own[2] { wrap(times += 1) }
+    }
+    if times <= most { continue }
+    most = times
+    best = own[2]
+  }
+  for k in 0..t.all { t.numbers[k * each + 3] = best else { return false } }
+  let f = t.m.functions.get(row_of(&t.m, t.rows, "right")) else { return false }
+  let step = t.m.steps.get(f.steps.at) else { return false }
+  return t.m.numbers.set(index = wrap(f.numbers.at + step.extra.at), item = best)
+}
+
+// A program that was read, with what is so of it.
+struct Trial {
+  room: Supplies.Supply
+  m: Pir.Module
+  rows: &[u32]
+  test: u32                              // The row of the test.
+  limits: Lists.List(BitProofs.Limit)
+  given: &[u128]                         // The parameters of each input, as many as there can be.
+  numbers: &[u128]                       // What it gives: [each] numbers.
+  all: u32 in 0..=most_inputs            // How many inputs there are.
+  audit: Audits.Audit                    // What a walk through the test is looked at with.
+  requests: u64                          // How often the first prover asked for memory the last time.
+}
+
+/// Tries the program of [seed], and counts in [told] what is said of its line. Its text goes to [text]. The provers
+/// work in [desk] and in the arena of [code], which this empties. The first says nothing where that is too small, and
+/// the other is not asked. What the first notes on its way is looked at in [other].
+export positional fn tried(
+  seed: u64,
+  desk: &Arenas.Arena,
+  other: &Arenas.Arena,
+  code: &Edited.Code,
+  told: &Told,
+  text: &Texts.Writer,
+) -> Came {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let t = stack(Trial)
+  t.room.open(&arena.source)
+  let d = stack(Draft)
+  d.text = Texts.Writer(to = stack([u8; most_text]))
+  let is_number = write(&d, seed)
+  let source = d.text.written() else { return .right }
+  text.write(source)
+  let why = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &t.m, told = &why, from = &t.room.from) {
+    text.write(why.shortened())
+    return .unread
+  }
+  t.rows = Merged.by_symbol(&t.room, &t.m)
+  t.given = stack([u128; most_inputs * most_params])
+  t.numbers = stack([u128; most_inputs * each])
+  if not work_out(&t, &d, &text) or (is_number and not settle(&t)) or not know(&t, &d) { return .unread }
+  // Some get so little that most questions take more, and then nothing may count as an answer.
+  let little = nth(seed, little_at)
+  let is_little = little & 3 == 0 or d.theme == .shifts
+  let quick = if is_little or little & 4 == 0 then (little >> 16) % 200 else 20000
+  for turn in 0..(if is_little then 6u32 else 1) {
+    let most = BitProofs.Most(gates = if is_little then 100u32 << (2 * turn) else 400000, quick = quick)
+    let came = asked(&t, &d, &desk, &other, most, 0, &told, &text) else { continue }
+    if came != .right { return came }
+    break
+  }
+  // A request that is refused can cost an answer, and may not make one wrong.
+  let requests = t.requests
+  for turn in 0..shortages {
+    let refused = 1 + nth(little, turn) % max(requests, 1)
+    let most = BitProofs.Most(gates = 20000, quick = quick)
+    let came = asked(&t, &d, &desk, &other, most, refused, &told, &text) else { continue }
+    if came != .right { return came }
+  }
+  let came = asked_again(&t, &desk, &code, 0)
+  if came != .right { return came }
+  let all = t.requests
+  for turn in 0..shortages {
+    let short = asked_again(&t, &desk, &code, 1 + nth(little, turn) % max(all, 1))
+    if short != .right { return short }
+  }
+  return .right
+}
+
+// Works out what all inputs give.
+positional fn work_out(t: &Trial, d: &Draft, text: &Texts.Writer) -> bool {
+  let row = row_of(&t.m, t.rows, "all")
+  let run = stack(Interpreter.Run)
+  if not opens(&run, &t.m, &t.room) { return false }
+  var most: u32 in 0..=most_inputs = 1
+  for k in 0..d.count { most = min(most * min(d.params[k].count, most_inputs), most_inputs) }
+  t.all = 0
+  for all in 0..most {
+    let k = t.all
+    let given = t.given[k * most_params..][0..most_params] else { return false }
+    var rest: u32 = all
+    for nth in 0..d.count {
+      let one = &d.params[nth]
+      given[nth] = wrap(u128(number_at(one, rest % max(one.count, 1))))
+      rest = rest / max(one.count, 1)
+    }
+    if not is_allowed(&d, given) { continue }
+    if not works(&run, &t.room, row, given[0..d.count]) {
+      text.write("no result of ")
+      text.write(Steps.word_of((t.m.steps.get(run.step) else Pir.Step()).op))
+      return false
+    }
+    let from = run.handed()
+    for nth in 0..each { t.numbers[k * each + nth] = (from[nth] else 0) else { return false } }
+    t.all = k + 1 else { return false }
+  }
+  return true
+}
+
+// Says what the provers are told of the parameters, and what the audit has to know.
+positional fn know(t: &Trial, d: &Draft) -> bool {
+  for k in 0..d.count {
+    let one = &d.params[k]
+    let known = t.room.copy(if one.known then one.numbers[0..min(one.count, 8)] else [])
+    t.room.push(
+      &t.limits,
+      BitProofs.Limit(lane = k, kind = one.kind, low = one.low, span = sat(one.count - 1), known = known),
+    )
+  }
+  if d.ties[0] != 0 {
+    let ties = stack(Lists.List(BitProofs.Tied))
+    for k in 0..2u32 { t.room.push(&ties, BitProofs.Tied(lane = k, kind = d.params[k].kind, times = d.ties[k])) }
+    t.room.push(&t.limits, BitProofs.Limit(ties = ties.used(), plus = d.plus))
+  }
+  t.test = row_of(&t.m, t.rows, "test")
+  let count = clamp(t.all, 1, Audits.most_inputs)
+  let given: &[u128] = t.room.zeros(most_params * Audits.most_inputs)
+  let widths: &[u32] = t.room.zeros(most_params + 1)
+  for k in 0..d.count { widths[k] = d.params[k].kind.width() else { return false } }
+  widths[d.count] = 64 else { return false }
+  t.audit.module = t.m
+  t.audit.count = count
+  t.audit.given = given
+  t.audit.wide = widths
+  t.audit.has_line = true
+  for nth in 0..count {
+    // Some of all, as far from each other as they can be.
+    let at = u64(nth * t.all / count)
+    let own = t.numbers[at * each..][0..each] else { return false }
+    if own[0] != 0 and own[1] != 0 { t.audit.asked = t.audit.asked | (1u64 << nth) }
+    if own[2] == own[3] { t.audit.holds = t.audit.holds | (1u64 << nth) }
+    for k in 0..d.count { given[k * count + nth] = (t.given[at * most_params + k] else 0) else { return false } }
+  }
+  return true
+}
+
+// Asks the first prover, whose request for memory [refused] is refused, or none for 0. Returns what came
+// of that, or `none` if it knew no answer and nothing was wrong on its way.
+positional fn asked(
+  t: &Trial,
+  d: &Draft,
+  desk: &Arenas.Arena,
+  other: &Arenas.Arena,
+  most: BitProofs.Most,
+  refused: u64,
+  told: &Told,
+  text: &Texts.Writer,
+) -> Came? {
+  desk.reset(to = 0)
+  let from = stack(Shortages.Shortage)
+  from.over(&desk, refused)
+  let work = stack(Supplies.Supply)
+  work.open(&from.source)
+  let found = stack(Lists.List(BitProofs.Line))
+  let inputs = stack(Lists.List(u256))
+  other.reset(to = 0)
+  let here = stack(Audits.Audit)
+  here = t.audit
+  here.room.open(&other.source)
+  Audits.begin(&here)
+  BitProofs.audited(&here, &work, &t.m, t.rows, t.test, t.limits.used(), most, &t.room, &found, &inputs)
+  t.requests = from.asked
+  wrap(told.steps += here.steps)
+  if here.wrong != .none {
+    text.write("not so: ")
+    text.write(wrongs[u8(here.wrong)])
+    text.write(" after steps: ")
+    text.write_number(here.steps)
+    text.write(" at ")
+    text.write(Steps.word_of(here.op))
+    text.write(" without request: ")
+    text.write_number(refused)
+    return .astray
+  }
+  let one = found.get(0) else BitProofs.Line()
+  if one.outcome == .proved {
+    sat(told.holds += 1)
+    return if is_broken(t.numbers, t.all) then .broken else .right
+  }
+  if one.outcome == .unknown {
+    sat(told.unknown += 1)
+    return none
+  }
+  sat(told.differs += 1)
+  // Where something was too much to work out, whoever gets the input has to run the code with it.
+  if one.op != .nothing { return .right }
+  let given = stack([u128; most_params])
+  for k in 0..d.count {
+    let number = (one.input.of(inputs.used()) else [])[k] else 0
+    if not has(d.params[k], number) { return .invented }
+    given[k] = wrap(u128(number))
+  }
+  if not is_allowed(&d, given) { return .invented }
+  // The right side may give another number by now, and proofs can be long.
+  desk.reset(to = 0)
+  work.open(&desk.source)
+  let again = stack(Interpreter.Run)
+  if not opens(&again, &t.m, &work) { return .unread }
+  return if works(&again, &work, row_of(&t.m, t.rows, "all"), given[0..d.count]) and breaks(again.handed()) then .right
+      else .invented
+}
+
+// Asks the other prover, whose request for memory [refused] is refused, or none for 0. It finds no inputs, and does not
+// know what the parameters can be.
+positional fn asked_again(t: &Trial, desk: &Arenas.Arena, code: &Edited.Code, refused: u64) -> Came {
+  desk.reset(to = 0)
+  let work = stack(Supplies.Supply)
+  work.open(&desk.source)
+  code.arena.reset(to = 0)
+  let from = stack(Shortages.Shortage)
+  from.over(&code.arena, refused)
+  let own = code.arena.source
+  code.arena.source = from.source
+  code.room.open(&code.arena.source)
+  code.rows.open(&desk.source)
+  let made = stack(Edited.Written)
+  Edited.forget(&code, &made, false)
+  let terms = stack(Lists.List(Rules.Term))
+  if Rules.read(text = OperatorRules.table, to = &terms, from = &work.from) != none { return .unread }
+  let same = stack(Lists.List(SameCode.Answer))
+  // What the passes leave in a module can lie in memory that the next one gets.
+  let m = stack(Pir.Module)
+  m = t.m
+  SameCode.ask(&code, &made, &m, t.rows, t.test, terms.used(), &same)
+  code.arena.source = own
+  t.requests = from.asked
+  return if (same.get(0) else .open) == .proved and is_broken(t.numbers, t.all) then .broken else .right
+}
+
+// What is not so, as [Audits.Wrong] has it.
+const wrongs: [[u8]] = ["none", "value", "way", "held", "fact", "rest", "sum", "same", "line"]
+
+const different: u32 = 100
+
+// As many seeds give as many programs, and the low bits of the first draws tell them apart too.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let texts = stack(Lists.List(u64))
+  let draws = stack(Lists.List(u64))
+  for seed in 0..different {
+    let d = stack(Draft)
+    d.seed = seed
+    var first: u64 = 0
+    for _ in 0..8 { first = (first << 3) | d.below(8) }
+    d.text = Texts.Writer(to = stack([u8; most_text]))
+    let _ = write(&d, seed)
+    let text = MulCrc.hash(data = d.text.written() else [], seed = 0)
+    not any(for one in texts.used() { one == text })
+    not any(for one in draws.used() { one == first })
+    room.push(&texts, text)
+    room.push(&draws, first)
+  }
+  texts.count == different and draws.count == different
+}
+
+property(seed: u64) {
+  let told = stack(Told)
+  let desk = stack(Arenas.Arena)
+  desk.over(stack([u8; 1 << 20]))
+  let other = stack(Arenas.Arena)
+  other.over(stack([u8; 1 << 20]))
+  let code = stack(Edited.Code)
+  code.arena.over(stack([u8; 1 << 20]))
+  tried(seed, &desk, &other, &code, &told, stack(Texts.Writer(to = []))) == .right
+}
+
+// ---- Where a line is used
+
+// That the first value lies to the second one as [form] of [comparisons] says, or to the number [k] if that is none.
+struct Need { form: u32 in 0..6 a: u32 b: u32 k: u32 }
+
+// What follows for `x` where the number `z`, which the left side does not hand over, lies to `k` as the first says and to
+// `x` as the second does.
+const chains: [u32] = [5, 3, 5, 4, 3, 4, 0, 1, 1, 0, 0, 0, 3, 5, 3, 2, 5, 2]
+// How the second value lies to the first then.
+const mirrored: [u32] = [0, 1, 4, 5, 2, 3]
+const most_needs: u32 = 3
+
+// Writes the comparison [one] of the values [of].
+positional fn compared(d: &Draft, one: Need, of: [u32]) -> u32 {
+  let x = of[one.a] else 0
+  let y = if one.b == nowhere then d.number(d.main, one.k) else (of[one.b] else 0)
+  if d.below(4) == 0 { return d.make(comparisons[mirrored[one.form]], [y, x], d.main) }
+  return d.make(comparisons[one.form], [x, y], d.main)
+}
+
+// Writes the program of [seed]: a function that gives one thing where something holds, the code of a line that says so,
+// and a function that calls it behind conditions that ask for the same or nearly that. The line may ask it by way of a
+// number that its left side leaves out.
+positional fn write_use(d: &Draft, seed: u64) {
+  d.seed = seed
+  d.main = kinds[d.below(length(kinds))] else .u64
+  d.text.write("module m\n")
+  for k in 0..3 {
+    empty(&d.params[k], d.main)
+    d.params[k].count = most_each
+    if d.main.has_sign() { d.params[k].low = low_bits(d.main, wrap(0u256 - 2)) }
+  }
+  let k = d.below(4)
+  let needs = stack([Need; most_needs])
+  let says = stack([Need; most_needs])
+  var count: u32 in 1..=most_needs = 1
+  var said: u32 in 1..=most_needs = 1
+  let leaves_out = d.below(3) == 0
+  if leaves_out {
+    let chain = 3 * (d.below(6) % 6)
+    needs[0] = Need(form = chains[chain] % 6, a = 2, b = nowhere, k = k)
+    needs[1] = Need(form = chains[chain + 1] % 6, a = 2, b = 0, k = 0)
+    says[0] = Need(form = chains[chain + 2] % 6, a = 0, b = nowhere, k = k)
+    count = 2
+  } else {
+    count = clamp(1 + d.below(most_needs), 1, most_needs)
+    said = count
+    for nth in 0..count {
+      let a = d.below(2)
+      needs[nth] = Need(form = d.below(6) % 6, a = a, b = if d.below(2) == 0 then nowhere else a ^ 1, k = d.below(4))
+      says[nth] = needs[nth]
+    }
+  }
+  // The line asks for each by itself, for all in one, or for any of them.
+  let way = if leaves_out then d.below(2) else d.below(3)
+  let is_any = way == 2
+  let join: [u8] = if is_any then "or $0, $1" else "and $0, $1"
+  let gives_first = d.below(3) == 0
+  d.count = 2
+  d.head("worth")
+  d.say(") -> ($k) effect pure {\n", [], d.main, 0)
+  var all = compared(&d, says[0], [0, 1])
+  for nth in 1..said { all = d.make(join, [all, compared(&d, says[nth], [0, 1])], .bool) }
+  let right = if gives_first then 0 else d.number(d.main, 1)
+  let other = d.make("xor $0, $1", [0, d.number(d.main, 6)], d.main)
+  d.say("  return $0\n}\n", [d.make("select $0, $1, $2", [all, right, other], d.main)], d.main, 0)
+  d.count = 3
+  d.head("worth'identity")
+  let report = d.keep(.ptr, false)
+  d.say(", $0: ptr) -> (u32) effect sim {\n", [report], .ptr, 0)
+  var asked = compared(&d, needs[0], [0, 1, 2])
+  for nth in 1..count {
+    let next = compared(&d, needs[nth], [0, 1, 2])
+    if way == 0 { d.stored(asked, report, Reports.asks_at) }
+    asked = if way == 0 then next else d.make(join, [asked, next], .bool)
+  }
+  d.stored(asked, report, Reports.asks_at)
+  let left = d.make("call @worth($0, $1) -> ($k)", [0, 1], d.main)
+  let is = d.make("eq $0, $1", [left, if gives_first then 0 else d.number(d.main, 1)], d.main)
+  d.stored(is, report, Reports.used_at)
+  d.say("  return $0\n}\n", [d.number(.u32, 0)], .u32, 0)
+  d.head("use")
+  d.say(") -> ($k) effect pure {\n", [], d.main, 0)
+  let args = stack([d.below(3), d.below(3)])
+  let results = stack([u32; most_needs])
+  let turned = stack([bool; most_needs])
+  var opened: u32 in 0..=most_needs = 0
+  for nth in 0..count {
+    // One of several is enough, and one that is missing is not.
+    if opened != 0 and d.below(if is_any then 2 else 8) == 0 { continue }
+    var one = needs[nth]
+    if d.below(5) == 0 { one.form = d.below(6) % 6 }
+    if d.below(5) == 0 { one.k = d.below(4) }
+    // Each condition can be about another value where the line leaves open which.
+    let cond = compared(&d, one, [args[0], args[1], d.below(3)])
+    let own = d.next
+    wrap(d.next += 1)
+    let is_turned = d.below(4) == 0
+    results[opened] = own else { break }
+    turned[opened] = is_turned else { break }
+    opened += 1 else { break }
+    d.say("  $0 = if $1 -> ($k) {\n", [own, cond], d.main, 0)
+    if is_turned { d.say("  yield $0\n  } else {\n", [d.number(d.main, 7)], d.main, 0) }
+  }
+  var last = d.make("call @worth($0, $1) -> ($k)", args, d.main)
+  for back in 1..=opened {
+    let nth = opened - back
+    d.say("  yield $0\n", [last], d.main, 0)
+    if not turned[nth] {
+      d.text.write("  } else {\n")
+      d.say("  yield $0\n", [d.number(d.main, 7)], d.main, 0)
+    }
+    d.text.write("  }\n")
+    last = results[nth]
+  }
+  d.say("  return $0\n}\n", [last], d.main, 0)
+}
+
+// How many numbers each parameter has.
+const most_each: u32 = 6
+
+/// Tries the program of [seed] that uses a line, and counts in [Told.used] where [Swaps] put its right side in. The
+/// code has to give the same for every input as before. The passes work in the arena of [code] and in [desk].
+export positional fn used(
+  seed: u64,
+  desk: &Arenas.Arena,
+  code: &Edited.Code,
+  told: &Told,
+  text: &Texts.Writer,
+) -> Came {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let d = stack(Draft)
+  d.text = Texts.Writer(to = stack([u8; most_text]))
+  write_use(&d, seed)
+  let source = d.text.written() else { return .unread }
+  text.write(source)
+  let m = stack(Pir.Module)
+  let why = stack(Texts.Writer(to = stack([u8; 256])))
+  let is_read = PirText.read(source = source, to = &m, told = &why, from = &room.from)
+  if not is_read or not Verifier.verify(of = &m, told = &why, from = &room.from) {
+    text.write(why.shortened())
+    return .unread
+  }
+  let rows = Merged.by_symbol(&room, &m)
+  let line = row_of(&m, rows, "worth'identity")
+  let verdicts = stack(Lists.List(Swaps.Verdict))
+  Swaps.judge(&room, &m, line, &verdicts)
+  let can_be = verdicts.count == 1 and not any(for one in verdicts.used() { one.why != .none })
+  let row = row_of(&m, rows, "use")
+  let gives: &[u128] = room.zeros(most_each * most_each * most_each)
+  if not run_all(&room, &m, row, &d, &gives, false) { return .unread }
+  if let one = &m.functions.used()[line] { one.holds = can_be }
+  desk.reset(to = 0)
+  code.arena.reset(to = 0)
+  code.room.open(&code.arena.source)
+  code.rows.open(&desk.source)
+  let made = stack(Edited.Written)
+  Edited.forget(&code, &made, false)
+  code.hold(&m)
+  let changed = Swaps.run(&code, &made, &m)
+  if code.room.short or code.rows.short { return .right }
+  sat(told.used += changed)
+  if not can_be { sat(told.refused += 1) }
+  return if run_all(&room, &m, row, &d, &gives, true) then .right else .broken
+}
+
+// Runs the function [row] of [m] for every input, and puts what it gives into [gives], or with [compares] holds it to
+// what is there. Returns `false` if something is not so.
+positional fn run_all(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  row: u32,
+  d: &Draft,
+  gives: &[u128],
+  compares: bool,
+) -> bool {
+  let run = stack(Interpreter.Run)
+  if not opens(&run, &m, &room) { return false }
+  let given = stack([u128; 3])
+  for k in 0..length(gives) {
+    var rest = k
+    for nth in 0..3 {
+      given[nth] = wrap(u128(number_at(d.params[nth], rest % most_each)))
+      rest = rest / most_each
+    }
+    if not works(&run, &room, row, given) { return false }
+    let own = run.handed()[0] else { return false }
+    if compares and own != gives[k] { return false }
+    gives[k] = own
+  }
+  return true
+}
+
+property(seed: u64) {
+  let told = stack(Told)
+  let desk = stack(Arenas.Arena)
+  desk.over(stack([u8; 1 << 18]))
+  let code = stack(Edited.Code)
+  code.arena.over(stack([u8; 1 << 18]))
+  used(seed, &desk, &code, &told, stack(Texts.Writer(to = []))) == .right
+}
+
+struct Search {
+  arena: Arenas.Arena
+  from: Shortages.Shortage
+  c: Solver.Clauses
+  found: Lists.List(bool)
+  proof: Lists.List(u32)
+}
+
+// Asks about [count] drawn clauses of three bits among eight. The request [refused] is refused, or none for 0.
+positional fn search(s: &Search, room: &[u8], seed: u64, count: u32, refused: u32) -> Solver.Answer {
+  s.arena.over(room)
+  s.from.over(&s.arena, refused)
+  s.c.room.open(&s.from.source)
+  for k in 0..count {
+    let draw = nth(seed, k)
+    Solver.add(&s.c, [u32(2 + (draw & 15)), u32(2 + ((draw >> 8) & 15)), u32(2 + ((draw >> 16) & 15))])
+  }
+  s.c.count = 9
+  return Solver.solve(&s.c, 1000000, &s.found, &s.proof)
+}
+
+// Where memory runs short in a search it knows no answer, or the one that it gives with enough. Neither does the reading
+// of a proof take one without its end for whole then.
+property(seed: u64, count: u32 in 30..=60, refused: u32 in 1..=80) {
+  let whole = stack(Search)
+  let short = stack(Search)
+  let answer = search(&whole, &stack([u8; 400000]), seed, count, 0)
+  let other = search(&short, &stack([u8; 400000]), seed, count, refused)
+  other == answer or other == .unknown
+  not Solver.holds(&short.c, whole.proof.used()[0..sat(whole.proof.count - 1)] else [])
+}

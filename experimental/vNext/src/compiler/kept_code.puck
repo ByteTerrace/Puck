@@ -95,7 +95,7 @@ export positional fn key_of(k: &Keys, m: &Pir.Module, what: [Selection.Entry], f
   for symbol in s.names.met.used() {
     let one = what[symbol] else Selection.Entry()
     if one.what != .function {
-      k.put_other(&m, symbol, one)
+      put_other(&s, &m, symbol, one)
       continue
     }
     let other = k.seen.functions.get(one.row) else { return "" }
@@ -104,9 +104,8 @@ export positional fn key_of(k: &Keys, m: &Pir.Module, what: [Selection.Entry], f
   return s.done()
 }
 
-// Puts what [symbol] is into the key, if it is no function.
-positional fn put_other(k: &Keys, m: &Pir.Module, symbol: u32, one: Selection.Entry) {
-  let s = &k.steps
+/// Puts what [symbol] is into the key under way in [s], if it is no function.
+export positional fn put_other(s: &KeptSteps.Keys, m: &Pir.Module, symbol: u32, one: Selection.Entry) {
   let to = &s.text
   s.put(stack([u8(one.what)]))
   if one.what == .external {

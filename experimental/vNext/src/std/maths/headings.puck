@@ -17,7 +17,7 @@ example { from_angle(turns = 0.25) == (0, 1) }
 /// Returns the inverse rotation of unit heading [h].
 export fn inverse(h: Tx2) -> Tx2 where T in unit64, float32 { return (h.x, -h.y) }
 
-identity(h: Tx2 in -1..=1) { inverse(h = inverse(h = h)) == h }
+identity(h: Tx2 in -1..=1) { inverse(h = inverse(h = h)) => h }
 
 property(turns: unit64) {
   let h = from_angle(turns = turns)

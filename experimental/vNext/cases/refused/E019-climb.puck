@@ -1,0 +1,33 @@
+// What a function that calls itself puts into a list stays known, however close it comes to the 12 places that one view
+// may show and still be followed.
+module Climbs
+import Arenas
+import Lists
+import Supplies
+
+positional fn climb(r: &Supplies.Supply, to: &Lists.List(u32), n: u32) depth 40 bound 1000 {
+  if n % 13 == 0 { r.push(&to, 0) }
+  if n % 13 == 1 { r.push(&to, 1) }
+  if n % 13 == 2 { r.push(&to, 2) }
+  if n % 13 == 3 { r.push(&to, 3) }
+  if n % 13 == 4 { r.push(&to, 4) }
+  if n % 13 == 5 { r.push(&to, 5) }
+  if n % 13 == 6 { r.push(&to, 6) }
+  if n % 13 == 7 { r.push(&to, 7) }
+  if n % 13 == 8 { r.push(&to, 8) }
+  if n % 13 == 9 { r.push(&to, 9) }
+  if n % 13 == 10 { r.push(&to, 10) }
+  if n % 13 == 11 { r.push(&to, 11) }
+  if n % 13 == 12 { climb(&r, &to, n / 2) }
+}
+
+export fn first(n: u32) -> u32 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let list = stack(Lists.List(u32))
+  climb(&r, &list, n)
+  arena.reset(0)
+  return list.get(0) else 0  // says E019 "gave that memory back"
+}

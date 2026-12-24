@@ -112,14 +112,11 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if not Shelves.check(&m, &s, folder) or m.lacks() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
+  Shelves.put(&m, &s, folder)
+  Shelves.say_counts(&m, &s)
   if Messages.say(&m, &s) { return 1 }
   tell(&m, &s, "checking")
-  Shelves.put(&m, &s, folder)
   m.lap("putting the modules away")
-  if m.tells_kept {
-    let all = count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))
-    Shell.warn(m.room.joined(["checked ", m.room.decimal(s.anew), " of ", m.room.decimal(all), " modules\n"]))
-  }
   if pages != "" {
     if not has_pages and not r.write_one() { return 1 }
     r.say_index()

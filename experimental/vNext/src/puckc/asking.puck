@@ -11,7 +11,7 @@ import Grammar
 import KeptModules
 import Kinds
 import Lists
-import Near
+import Spellings
 import Pir
 import Sessions
 import Shell
@@ -378,7 +378,7 @@ positional fn say_none(a: &Answers.Answer, all: [Symbols.Name], asked: [u8]) {
       at -= 1
     }
     let end = whole[from..]
-    if Near.closer(asked, end, near) { near = end }
+    if Spellings.closer(asked, end, near) { near = end }
   }
   a.say("No symbol named `")
   a.say(asked)

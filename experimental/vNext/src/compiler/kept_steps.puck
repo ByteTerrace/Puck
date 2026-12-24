@@ -43,6 +43,7 @@ export enum Of: u32 {
   together = 1    /// Others put into a function.
   told = 2        /// A function told what all calls hand over.
   blocks = 3      /// A function that hands large values on by their addresses.
+  line = 4        /// Whether the lines with `=>` of an `identity` hold.
 }
 
 /// What is known of a function: the digest of its text, or nothing as long as nobody asked, and the symbols that it

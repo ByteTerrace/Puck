@@ -1,0 +1,187 @@
+/// What holds on one way through code, and all that was worked out from it.
+///
+///     let mark = Ways.mark(&p)
+///     Ways.hold(&p, &c, bit)
+///     ...
+///     Ways.close(&p, mark)
+///
+/// What follows from a condition is so only where that holds, and nothing shows by itself on what it hangs. So whatever
+/// a walk through code notes lies here and nowhere else. A [Way.facts] stays for good, and [say] alone puts one there:
+/// with the condition of the path in front, so that it holds everywhere. The rest is used without that condition, so
+/// [close] takes it back.
+///
+/// Gates hang on no path. Their bits are the same function of the inputs wherever they were made, and a number of which
+/// nothing is known is one of its operands.
+module Ways
+import Arenas
+import Circuits
+import Kinds
+import Lists
+import Polynomials
+import Spans
+import Supplies
+
+const nowhere: u32 = Supplies.nowhere
+
+/// Why a fact holds.
+export enum Why: u8 {
+  types = 0     /// The types of the parameters say it.
+  fits = 1      /// Neither the product of a quotient nor what is left of it leaves the type.
+  product = 2   /// The product of two numbers does not.
+  rest = 3      /// What is left is no more than the whole.
+  quotient = 4  /// A quotient is no more than the whole.
+  less = 5      /// What is left is less than what divided.
+  root = 6      /// The square of a whole root is no more than the number, and the next square is.
+}
+
+/// What was left when [x] was divided by [y], both of [kind].
+export struct Rest { kind: Kinds.Kind x: Spans.Span y: Spans.Span gives: Spans.Span }
+
+/// Only this module changes what is in one, but for the words that [Polynomials] puts into [sums].
+export struct Way {
+  room: Supplies.Supply
+  /// What holds here, as [hold] got it.
+  held: Lists.List(u32)
+  // Each bit that this says.
+  bits: Lists.List(u32)
+  // For each gate 1 if [bits] say that it is 0, and 2 for 1.
+  known: Lists.List(u8)
+  // Whether the input comes here, or 0 where no input is asked for: no bit is the first gate then.
+  comes: u32
+  /// What holds everywhere, and why.
+  facts: Lists.List(u32)
+  whys: Lists.List(Why)
+  /// The sums and products of words. Where they are made some bits are taken for what they are here.
+  sums: Polynomials.Sums
+  /// The divisions that were done on the way here.
+  rests: Lists.List(Rest)
+}
+
+/// Where a path was before more was held.
+export struct Mark { held: u32 bits: u32 comes: u32 words: u32 rests: u32 }
+
+/// Has [p] be the path that every input takes, in room from [room].
+export positional fn begin(p: &Way, room: &Supplies.Supply) {
+  p.room.open(&room.from)
+  p.sums.room.open(&room.from)
+  p.comes = Circuits.yes
+}
+
+export positional fn mark(p: &Way) -> Mark {
+  return Mark(
+    held = p.held.count,
+    bits = p.bits.count,
+    comes = p.comes,
+    words = p.sums.words.count,
+    rests = p.rests.count,
+  )
+}
+
+/// Notes that [bit] is set from here on, with all that this says at once.
+export positional fn hold(p: &Way, c: &Circuits.Circuit, bit: u32) {
+  let own = settled(&p, bit)
+  if own == Circuits.yes { return }
+  p.comes = Circuits.both(&c, p.comes, own)
+  p.room.push(&p.held, own)
+  let open = stack(Lists.List(u32))
+  p.room.push(&open, bit)
+  while open.count != 0 bound nowhere {
+    let one = open.pop() else { break }
+    let is = settled(&p, one)
+    if is == Circuits.yes { continue }
+    let noted = p.bits.count
+    p.room.push(&p.bits, if is == Circuits.no then is else one)
+    // No input comes here, or [close] could not take back what is known now.
+    if is == Circuits.no or p.bits.count == noted { return }
+    let at = one >> 1
+    while p.known.count <= at and not p.room.short bound nowhere { p.room.push(&p.known, 0) }
+    let _ = p.known.set(index = at, item = if one & 1 == 0 then 2 else 1)
+    let gate = Circuits.gate_of(&c, one)
+    if gate.is == .both and one & 1 == 0 {
+      p.room.push(&open, gate.a)
+      p.room.push(&open, gate.b)
+    }
+  }
+}
+
+/// Goes back to [to], and forgets all that hangs on what was held since. If no fewer inputs came here for that, it is
+/// so there too.
+export positional fn close(p: &Way, to: Mark) {
+  if p.comes == to.comes { return }
+  p.held.truncate(to.held)
+  while p.bits.count > to.bits bound nowhere {
+    let bit = p.bits.pop() else { break }
+    let _ = p.known.set(index = bit >> 1, item = 0)
+  }
+  p.comes = to.comes
+  p.sums.words.truncate(to.words)
+  p.rests.truncate(to.rests)
+}
+
+/// Notes that [bit] is set for each input that comes here.
+export positional fn say(p: &Way, c: &Circuits.Circuit, why: Why, bit: u32) {
+  let is = Circuits.either(&c, p.comes ^ 1, bit)
+  if is == Circuits.yes { return }
+  p.room.push(&p.facts, is)
+  p.room.push(&p.whys, why)
+}
+
+/// [bit] as far as what holds here says it.
+export positional fn settled(p: &Way, bit: u32) -> u32 {
+  let is = p.known.get(bit >> 1) else 0
+  return if is == 0 then bit else (if is == 2 then Circuits.yes else Circuits.no) ^ (bit & 1)
+}
+
+/// Each bit of [word] so.
+export positional fn settled_word(p: &Way, c: &Circuits.Circuit, word: Spans.Span) -> Spans.Span {
+  if p.bits.count == 0 { return word }
+  if not any(for k in 0..word.count { settled(&p, Circuits.at(&c, word, k)) != Circuits.at(&c, word, k) }) {
+    return word
+  }
+  let from = c.bits.count
+  for k in 0..word.count { c.room.push(&c.bits, settled(&p, Circuits.at(&c, word, k))) }
+  return Spans.since(at = from, end = c.bits.count)
+}
+
+/// The bit that is set for the inputs that come here.
+export positional fn comes(p: &Way) -> u32 { return p.comes }
+
+/// Notes what [one] is, with what it says of the path.
+export positional fn keep_rest(p: &Way, one: Rest) { p.room.push(&p.rests, one) }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 100000]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let c = stack(Circuits.Circuit)
+  c.room.open(&arena.source)
+  Circuits.begin(&c, 1000)
+  let p = stack(Way)
+  begin(&p, &room)
+  let a = Circuits.input(&c)
+  let b = Circuits.input(&c)
+  let x = Circuits.inputs(&c, 8)
+  let y = Circuits.inputs(&c, 8)
+  let start = mark(&p)
+  hold(&p, &c, Circuits.both(&c, a, b ^ 1))
+  settled(&p, a) == Circuits.yes and settled(&p, b) == Circuits.no
+  let word = Polynomials.sum(&p.sums, &c, x, y, false)
+  keep_rest(&p, Rest(kind = .u8, x = x, y = y, gives = word))
+  say(&p, &c, .types, a)
+  say(&p, &c, .types, b)
+  // What the path says by itself need not be said, and the other one makes the path impossible and nothing else.
+  p.facts.count == 1 and p.facts.get(0) == Circuits.both(&c, a, b ^ 1) ^ 1
+  let inner = mark(&p)
+  hold(&p, &c, a)
+  close(&p, inner)
+  p.rests.count == 1
+  hold(&p, &c, b)
+  p.comes == Circuits.no
+  close(&p, inner)
+  // An impossible way takes nothing from what held before.
+  settled(&p, b) == Circuits.no and p.rests.count == 1
+  close(&p, start)
+  settled(&p, a) == a and p.rests.count == 0 and p.sums.words.count == 0 and p.comes == Circuits.yes
+  p.facts.count == 1
+}

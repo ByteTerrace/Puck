@@ -641,7 +641,7 @@ export struct Test {
   asks: Meaning = Meaning()      /// What `property(...)` stands for in an `example`.
   last: u32 = nowhere            /// The statement of a `workload` that makes the call.
   begins: u32 = nowhere          /// The function that has the state of `stack(State)` begin.
-  only_used: bool = false        /// Whether of an `identity` only the lines with `=>` are of use, and nobody tries it.
+  line: u32 = nowhere            /// The line with `=>` that it is of, if it is of one alone. Nobody tries that one.
   // While its code is written.
   block: u32 = nowhere           /// The block behind which it holds.
   report: u32 = nowhere          /// The address of its report, which [Reports] writes.
@@ -963,6 +963,20 @@ export positional struct Named { name: u32 value: u32 label: u32 }
 /// What stopped the checker in the item [name] of the module, or in the module itself for 0.
 export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 
+/// That a function asked for the struct at [at] of [Checking.laid], and how many facts that had then, or if it asked
+/// for that how many splits.
+export struct Asked { at: u32 splits: bool count: u32 = 0 }
+
+/// When the flows of a function were followed last, as [Checking.steps] counts, and when that last found that it keeps
+/// or does more. What it finds follows from the functions that it calls, and from what is known of the members of the
+/// structs that it asked for. So as long as these are the same nothing new comes of following it again.
+export struct Followed {
+  step: u32 = 0
+  moved: u32 = 0
+  asks: Spans.Span = Spans.Span()  /// These structs, in [Checking.asks].
+  is_good: bool = false            /// Whether nothing was wrong.
+}
+
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
   kept_arena: Arenas.Arena
@@ -1077,6 +1091,10 @@ export struct Checking {
   tells: Lists.List(Told)        /// What functions do with memory.
   facts: Lists.List(Fact)        /// What lies in the memory of what in structs.
   facts_taken: u32               /// How many of these other modules say.
+  followed: Lists.List(Followed)  /// What was found of each function by going along its [flows].
+  steps: u32                     /// How often that was done,
+  asks: Lists.List(Asked)        /// and for which structs it asked,
+  asks_from: u32                 /// this time from here on.
   facts_moved: u32               /// The last turn in which one of these was new,
   splits_moved: u32              /// or in which one of [splits] was.
   splits: Lists.List(u32)

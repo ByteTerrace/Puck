@@ -269,9 +269,6 @@ export positional fn statement_at(s: &Sessions.Session, m: &Pir.Module, placed: 
   return nowhere
 }
 
-// The folder where the checked modules are kept, as for the other commands that have no other.
-const kept: [u8] = "out"
-
 /// `puckc ask <Module.function> --code [--upper]`: the machine code of a function beside its source.
 export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) -> u32 {
   let asked = (words[0] else Shell.Path()).text
@@ -297,11 +294,10 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   }
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
-  if not Shelves.check(&m, &s, kept) {
+  if not Shelves.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
-  Shelves.put(&m, &s, kept)
   let part = s.find(module) else {
     return Workspace.refuse(first = "no module found in `", second = asked, third = "`")
   }

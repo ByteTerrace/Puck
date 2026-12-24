@@ -1,0 +1,18 @@
+// The search for a proof tells the values of `n` apart, and works the code out again for each. Where the gates run out
+// in the middle of that, what is left was not looked at, and is not the same for that. One in 2^64 is wrong here.
+module PastTheGates
+fn stirred(x: u64, n: u32 in 0..64) -> u64 {
+  var a = x << n
+  for k: u64 in 0..300 { a = wrap((a ^ rotr(a, 7)) + rotl(a, 23) + k) }
+  return a
+}
+fn off(x: u64, n: u32 in 0..64) -> u64 {
+  let one = stirred(x = x, n = n)
+  let two = stirred(x = if x ^ 0x123456789ABCDEF == 0xFEDCBA987654321 then ~x else x, n = n)
+  return if one == two then 0 else 1
+}
+example { off(x = 0x123456789ABCDEF ^ 0xFEDCBA987654321, n = 0) == 1 }
+identity(x: u64, n: u32 in 0..64) {
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  off(x = x, n = n) => 0
+}

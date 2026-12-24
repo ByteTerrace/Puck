@@ -1,0 +1,424 @@
+/// Writes what a proof of [BitProofs] was asked and what it says into files that other programs read: the clauses as
+/// DIMACS and the proof as LRAT (Cruz-Filipe and others, 2017). So a checker that shares nothing with this compiler can
+/// judge the search and its reading. The comment at the head of each file says how it is to be read.
+///
+/// The clauses do not say all that a line rests on. What was taken as given has a reason in the comment: what the types
+/// say of the parameters, what a quotient and a product say, which word stands for any number, and which word stands
+/// for a sum since both are the same polynomial.
+module Questions
+import Circuits
+import Kinds
+import Lists
+import Pir
+import Solver
+import Spans
+import Steps
+import Supplies
+import Unknowns
+import Ways
+
+export struct File { name: [u8] text: [u8] }
+
+/// What [Taken] says of its words.
+export enum How: u8 {
+  sum = 0         /// The last is the sum of the first two,
+  difference = 1  /// the first less the second,
+  product = 2     /// or their product.
+  rest = 3        /// The last is what the second leaves of the first,
+  quotient = 4    /// or how many times it goes into that.
+  known = 5       /// The last is the first with the bits that the path says.
+  zeros = 6       /// It is the first, whose low bits are 0 as those of both factors are.
+  only = 7        /// It is the one number that the first can be.
+}
+
+/// That [gives] was taken for what [how] says of [a] and [b] where [comes] is set, without gates for that. The factors
+/// of [How.zeros] are [b] and [other].
+export struct Taken { how: How a: Spans.Span b: Spans.Span other: Spans.Span gives: Spans.Span comes: u32 }
+
+/// What is asked. The answer to each of these is no wherever there is a file.
+export enum What: u8 {
+  line = 0   /// Whether the two sides of the line can differ.
+  zero = 1   /// Whether the bit [About.nth] of [About.word] can be set.
+  only = 2   /// Whether [About.word] can be another number than [About.is].
+  comes = 3  /// Whether an input comes here.
+}
+
+export struct About {
+  what: What = .line
+  word: Spans.Span = Spans.Span()
+  is: Spans.Span = Spans.Span()
+  nth: u32 = 0
+}
+
+/// Puts a question that has the answer no behind [to], as two files with [name]. [m] is the code, [c] has the gates,
+/// [p] what holds where it is asked, [u] the words that can be any number and [taken] those that were taken for others.
+/// [params] are the lanes of the parameters. The clauses are one for each of [roots] that is not always set, and then
+/// those of the gates in the order of the numbers that [places] gives them. [proof] is what [Solver.holds] took. If one
+/// of [roots] is never set there are no [places] and no [proof].
+export positional fn put(
+  room: &Supplies.Supply,
+  to: &Lists.List(File),
+  name: [u8],
+  about: About,
+  m: &Pir.Module,
+  c: &Circuits.Circuit,
+  p: &Ways.Way,
+  u: &Unknowns.Unknowns,
+  params: [Spans.Span],
+  taken: [Taken],
+  places: [u32],
+  roots: [u32],
+  proof: [u32],
+) {
+  let s = stack(Sheet)
+  s.names = room.zeros(c.gates.count)
+  let count = max(for one in places { one }) else 0
+  let numbered: &[u32] = room.zeros(count)
+  for at in 0..length(places) {
+    if places[at] != 0 { numbered[places[at] - 1] = wrap(u32(at)) else { continue } }
+  }
+  for at in numbered { name_gate(&s, &room, 2 * (at & 0x7FFFFFFF)) }
+  let is_plain = any(for one in roots { one == Circuits.no })
+  if is_plain { for one in roots { reach_bit(&s, &room, &c, one) } }
+  // Words that were taken for others get clauses too, behind those of the question. The last ones are made of the first.
+  for back in 1..=length(taken) {
+    let one = taken[length(taken) - back]
+    if not is_shown(&s, &c, one) { continue }
+    for word in stack([one.gives, one.a, one.b, one.other]) { reach(&s, &room, &c, word) }
+    reach_bit(&s, &room, &c, one.comes)
+  }
+  for word in stack([about.word, about.is]) { reach(&s, &room, &c, word) }
+  let t = &s.text
+  room.push_all(&t, head)
+  room.push(&t, '\n')
+  put_about(&s, &room, &c, about)
+  var nth: u32 = 0
+  for k in 0..wrap(u32(length(roots))) {
+    if roots[k] == Circuits.yes { continue }
+    wrap(nth += 1)
+    let held = p.held.count
+    let why = if k == 0 then "asks" else if k <= held then "holds" else "alike"
+    let at: u32 = if k > held then wrap(k - 1 - held) else nowhere
+    room.push_all(&t, "c ")
+    room.push_all(&t, if at < p.facts.count then "says" else why)
+    room.push_all(&t, " ")
+    room.push_number(&t, nth)
+    if at < p.facts.count {
+      room.push_all(&t, " ")
+      room.push_all(&t, reasons[u8(p.whys.get(at) else .types)])
+    }
+    if roots[k] == Circuits.no { room.push_all(&t, ": F, by the gates alone") }
+    room.push_all(&t, "\n")
+  }
+  for k in 0..length(params) {
+    room.push_all(&t, "c input ")
+    room.push_number(&t, k)
+    put_word(&s, &room, &c, params[k])
+    room.push_all(&t, "\n")
+  }
+  for one in u.all.used() { if is_there(&s, &c, one.gives) { put_open(&s, &room, &m, &c, &u, one) } }
+  for one in taken { if is_shown(&s, &c, one) { put_taken(&s, &room, &c, one) } }
+  // The clauses as they were asked: the search changes the order in them.
+  let own = stack(Lists.List(u8))
+  var asked: u32 = 0
+  // What is never set is a variable of its own, with a clause for and one against it.
+  let never = c.gates.count
+  for bit in roots {
+    if bit == Circuits.yes { continue }
+    put_clause(&room, &own, [if bit == Circuits.no then wrap(2 * never) else bit])
+    sat(asked += 1)
+  }
+  if is_plain {
+    put_clause(&room, &own, [wrap(2 * never + 1)])
+    sat(asked += 1)
+  }
+  let gates = put_gates(&s, &room, &c, &own, count)
+  room.push_all(&t, "p cnf ")
+  room.push_number(&t, if is_plain then never else max(s.most, 1))
+  room.push_all(&t, " ")
+  room.push_number(&t, sat(asked + gates.all))
+  room.push_all(&t, "\n")
+  room.push_all(&t, own.used())
+  room.push(&to, File(name = room.joined([name, ".cnf"]), text = t.used()))
+  let shows = stack(Lists.List(u8))
+  if is_plain {
+    var no: u32 = 0
+    var seen: u32 = 0
+    for bit in roots {
+      if bit == Circuits.yes { continue }
+      sat(seen += 1)
+      if bit == Circuits.no and no == 0 { no = seen }
+    }
+    for part in stack([sat(u64(asked) + gates.all + 1), 0, no, asked, 0]) {
+      room.push_number(&shows, part)
+      room.push(&shows, ' ')
+    }
+    room.push(&shows, '\n')
+  } else {
+    put_lemmas(&room, &shows, proof, numbered, sat(asked + gates.first), sat(gates.all - gates.first))
+  }
+  room.push(&to, File(name = room.joined([name, ".lrat"]), text = shows.used()))
+}
+
+positional fn put_about(s: &Sheet, room: &Supplies.Supply, c: &Circuits.Circuit, about: About) {
+  let t = &s.text
+  match about.what {
+    line { room.push_all(&t, "c question: can the two sides of the line differ?") }
+    zero {
+      room.push_all(&t, "c question: can bit ")
+      room.push_number(&t, about.nth)
+      room.push_all(&t, " of")
+      put_word(&s, &room, &c, about.word)
+      room.push_all(&t, " be set?")
+    }
+    only {
+      room.push_all(&t, "c question: can")
+      put_word(&s, &room, &c, about.word)
+      room.push_all(&t, " be anything but")
+      put_word(&s, &room, &c, about.is)
+      room.push(&t, '?')
+    }
+    comes { room.push_all(&t, "c question: does any input come here?") }
+  }
+  room.push_all(&t, "\n")
+}
+
+// Says which step gives a word that can be any number: all that tells it from other steps.
+positional fn put_open(
+  s: &Sheet,
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  c: &Circuits.Circuit,
+  u: &Unknowns.Unknowns,
+  one: Unknowns.Unknown,
+) {
+  let t = &s.text
+  let step = one.step
+  room.push_all(&t, "c open")
+  put_word(&s, &room, &c, one.gives)
+  // Two words of a product are no result of its step.
+  let fits = step.op == .multiply_wide and one.kind == .bool
+  room.push_all(&t, if fits then " = fits " else " = ")
+  room.push_all(&t, Steps.word_of(if fits then .multiply else step.op))
+  if step.mode == .wrap { room.push_all(&t, ".wrap") }
+  if step.mode == .saturate { room.push_all(&t, ".sat") }
+  if one.kind != .none and not fits {
+    room.push_all(&t, " ")
+    room.push_all(&t, Kinds.name(of = one.kind))
+  }
+  if step.symbol != 0 {
+    room.push_all(&t, " @")
+    room.push_all(&t, Pir.text(of = &m, symbol = step.symbol))
+  }
+  if step.number != 0 {
+    room.push_all(&t, " number ")
+    room.push_number(&t, step.number)
+  }
+  if one.nth != 0 and not fits {
+    room.push_all(&t, " part ")
+    room.push_number(&t, one.nth)
+  }
+  for of in one.of.each(u.operands.used()) {
+    room.push_all(&t, " ")
+    if of.kind != .none { room.push_all(&t, Kinds.name(of = of.kind)) }
+    put_word(&s, &room, &c, of.word)
+  }
+  room.push_all(&t, "\n")
+}
+
+positional fn put_taken(s: &Sheet, room: &Supplies.Supply, c: &Circuits.Circuit, one: Taken) {
+  let t = &s.text
+  room.push_all(&t, "c taken")
+  put_word(&s, &room, &c, one.gives)
+  room.push_all(&t, " =")
+  put_word(&s, &room, &c, one.a)
+  room.push_all(&t, signs[u8(one.how)])
+  if u8(one.how) <= u8(How.quotient) or one.how == .zeros { put_word(&s, &room, &c, one.b) }
+  if one.how == .zeros { put_word(&s, &room, &c, one.other) }
+  room.push_all(&t, " if ")
+  put_literal(&s, &room, one.comes)
+  room.push_all(&t, "\n")
+}
+
+const nowhere: u32 = Supplies.nowhere
+
+const reasons: [[u8]] = [
+  "what the types of the parameters say",
+  "a quotient times the divisor and what is left are within the type",
+  "a product of two numbers is within the type",
+  "what is left is no more than the whole",
+  "a quotient is no more than the whole",
+  "what is left is less than the divisor",
+  "the square of a whole root is no more than the number, and the next square is",
+]
+
+const signs: [[u8]] = [" +", " -", " *", " %", " /", " known", " zeros", " only"]
+
+const head: [u8] = """
+c A question that puckc asked about a line with `=>`. The answer is no: nothing meets all of these clauses. The file
+c beside it that ends in .lrat has the proof. Each line there is a clause: its number, its literals and 0, and then the
+c numbers of the clauses that it follows from by unit propagation, in that order, and 0. The last clause is empty.
+c
+c Each variable is a bit of the code of the line as puckc reads it, and is the same bit in every file of one line. That
+c it reads the code rightly is not shown here. The comments below say what stands behind the clauses. A word is written
+c with its lowest bit first, and T and F are bits that are always so.
+c   question: ...          What is asked. Only one file of a line asks whether its sides can differ, and all others are
+c                          there for something that this one takes as known.
+c   asks <clause>          The clause that asks it.
+c   holds <clause>         What holds where it is asked, by `when` and by the choices on the way.
+c   says <clause> <why>    What is so for every input, for a reason that the clauses do not show.
+c   alike <clause>         The same step gives the same for the same operands.
+c   input <n> <word>       A number that the line is given.
+c   open <word> = <step>   A word that can be any number here, though this step gives one: its name with how it treats
+c                          what leaves the type, the kind of what it gives, the table, the number and the part of it
+c                          that are meant, and its operands. `fits` is whether the exact product is one of that kind.
+c   taken <word> = ... if <literal>
+c                          The first word stands for what is behind it wherever the literal is true, and no clause says
+c                          so. The reasons are:
+c     (a) + (b), - and *   Both are the same polynomial modulo 2 to the power of its bits.
+c     (a) % (b), (a) / (b) The first is a whole number of times the second, or what a division by the second left.
+c     (a) known            The literal says these bits.
+c     (a) zeros (b) (c)    As many low bits of the product of b and c are 0 as of these two together. For each such bit
+c                          of these that is not F there is a question whether it can be set.
+c     (a) only             There is a question whether it can be anything else.
+c Whoever wants to know that the line holds has to see that each `says` and each `taken` is so as well.
+c
+"""
+
+// A question under way. [names] has 1 for each gate that is there, [gates] has these in their order, and [most] is the
+// last of them.
+struct Sheet { names: &[u32] most: u32 gates: Lists.List(u32) text: Lists.List(u8) }
+
+// Whether a bit of [word] is there.
+positional fn is_there(s: &Sheet, c: &Circuits.Circuit, word: Spans.Span) -> bool {
+  return any(for k in 0..word.count { (s.names[Circuits.at(&c, word, k) >> 1] else 0) != 0 })
+}
+
+// Whether what is asked can rest on [one]: on a word that is there, or on one that is a number, of which no gate tells.
+positional fn is_shown(s: &Sheet, c: &Circuits.Circuit, one: Taken) -> bool {
+  return is_there(&s, &c, one.gives)
+      or all(for k in 0..one.gives.count { Circuits.at(&c, one.gives, k) <= Circuits.yes })
+}
+
+// Has all gates that [word] is made of be there.
+positional fn reach(s: &Sheet, room: &Supplies.Supply, c: &Circuits.Circuit, word: Spans.Span) {
+  for k in 0..word.count { reach_bit(&s, &room, &c, Circuits.at(&c, word, k)) }
+}
+
+positional fn reach_bit(s: &Sheet, room: &Supplies.Supply, c: &Circuits.Circuit, bit: u32) {
+  var next = s.gates.count
+  name_gate(&s, &room, bit)
+  while next < s.gates.count bound nowhere {
+    let gate = c.gates.get(s.gates.get(next) else 0) else Circuits.Gate()
+    next += 1
+    if gate.is != .both and gate.is != .differ { continue }
+    name_gate(&s, &room, gate.a)
+    name_gate(&s, &room, gate.b)
+  }
+}
+
+positional fn name_gate(s: &Sheet, room: &Supplies.Supply, bit: u32) {
+  let at = bit >> 1
+  if at == 0 or at >= length(s.names) or s.names[at] != 0 { return }
+  s.names[at] = 1
+  s.most = max(s.most, at)
+  room.push(&s.gates, at)
+}
+
+// How many clauses the first gates have, and how many all.
+struct Counted { first: u32 all: u32 }
+
+// Puts the clauses of all gates behind [to], and counts them: those of the first [count] and all.
+positional fn put_gates(
+  s: &Sheet,
+  room: &Supplies.Supply,
+  c: &Circuits.Circuit,
+  to: &Lists.List(u8),
+  count: u32,
+) -> Counted {
+  var made = Counted(first = 0, all = 0)
+  var nth: u32 = 0
+  for at in s.gates.used() {
+    if nth == count { made.first = made.all }
+    sat(nth += 1)
+    let gate = c.gates.get(at) else Circuits.Gate()
+    let own: u32 = wrap(2 * at)
+    let a = gate.a
+    let b = gate.b
+    if gate.is == .both {
+      put_clause(&room, &to, [own ^ 1, a])
+      put_clause(&room, &to, [own ^ 1, b])
+      put_clause(&room, &to, [own, a ^ 1, b ^ 1])
+      sat(made.all += 3)
+    } else if gate.is == .differ {
+      put_clause(&room, &to, [own ^ 1, a, b])
+      put_clause(&room, &to, [own ^ 1, a ^ 1, b ^ 1])
+      put_clause(&room, &to, [own, a ^ 1, b])
+      put_clause(&room, &to, [own, a, b ^ 1])
+      sat(made.all += 4)
+    }
+  }
+  if nth <= count { made.first = made.all }
+  return made
+}
+
+positional fn put_clause(room: &Supplies.Supply, to: &Lists.List(u8), of: [u32]) {
+  for bit in of { put_number(&room, &to, bit) }
+  room.push_all(&to, "0\n")
+}
+
+// A bit as DIMACS has it: its number, below 0 for its opposite.
+positional fn put_number(room: &Supplies.Supply, to: &Lists.List(u8), bit: u32) {
+  if bit & 1 == 1 { room.push(&to, '-') }
+  room.push_number(&to, bit >> 1)
+  room.push(&to, ' ')
+}
+
+positional fn put_literal(s: &Sheet, room: &Supplies.Supply, bit: u32) {
+  if bit <= Circuits.yes {
+    room.push(&s.text, if bit == Circuits.no then 'F' else 'T')
+    return
+  }
+  if bit & 1 == 1 { room.push(&s.text, '-') }
+  room.push_number(&s.text, bit >> 1)
+}
+
+positional fn put_word(s: &Sheet, room: &Supplies.Supply, c: &Circuits.Circuit, word: Spans.Span) {
+  room.push_all(&s.text, " (")
+  for k in 0..word.count {
+    if k != 0 { room.push(&s.text, ' ') }
+    put_literal(&s, &room, Circuits.at(&c, word, k))
+  }
+  room.push(&s.text, ')')
+}
+
+// Puts the clauses of [proof] behind [to], numbered behind the [count] that were asked and [more]. Its bits are those of
+// the gates that [numbered] has.
+positional fn put_lemmas(
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  proof: [u32],
+  numbered: [u32],
+  count: u32,
+  more: u32,
+) {
+  var next: u64 = u64(count) + more + 1
+  var at: u64 = 0
+  while at < length(proof) bound nowhere {
+    let own = (Spans.Span(at = wrap(u32(at + 1)), count = proof[at])).of(proof) else { break }
+    at = at + 1 + length(own)
+    let from = Spans.Span(at = wrap(u32(at + 1)), count = proof[at] else 0).of(proof) else { break }
+    at = at + 1 + length(from)
+    room.push_number(&to, next)
+    room.push(&to, ' ')
+    wrap(next += 1)
+    for bit in own { put_number(&room, &to, wrap(2 * (numbered[(bit >> 1) - 1] else 0) + (bit & 1))) }
+    room.push_all(&to, "0 ")
+    for one in from {
+      let known: u64 = u64(one) + 1 + (if one >= count then more else 0)
+      room.push_number(&to, known)
+      room.push(&to, ' ')
+    }
+    room.push_all(&to, "0\n")
+  }
+}

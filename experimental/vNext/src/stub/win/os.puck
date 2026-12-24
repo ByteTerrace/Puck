@@ -118,6 +118,9 @@ export const system = "win"
 /// What the names of programs end in.
 export const suffix = ".exe"
 
+/// The longest path that it takes, without the NUL behind it.
+export const longest_path: u64 = 259
+
 // Converts UTF-8 to UTF-16, both with a NUL at the end. Returns the address of [to], or null if [text] is ill formed or
 // [to] too short.
 positional fn wide(text: ptr, to: &[u16]) -> ptr {
