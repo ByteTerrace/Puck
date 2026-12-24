@@ -294,8 +294,9 @@ const suffixes: [u8] = "u8 u16 u32 u64 u128 u256 i8 i16 i32 i64 i128 i256 fixed3
 /// Returns the numeric prefix length of [number], excluding any recognized type suffix.
 export fn digits_of(number: [u8]) -> u32 where result <= length(number) {
   let n: u32 = length(number)
-  let hex = n >= 2 and number[0] == '0' and number[1] | small_bit == 'x'
-  var digits = past(number, if hex then 2 else 0, if hex then .hex else .digit)
+  let hex = Texts.starts_with(text = number, front = "0x")
+  let class: Class = if hex then .hex else .digit
+  var digits = past(number, if hex then 2 else 0, class)
   while not hex and digits < n and number[digits] == '.' bound Views.most { digits = past(number, digits + 1, .digit) }
   if digits >= n { return n }
   // The `f` of `fixed32` or `float32` is a hexadecimal digit too, so a whole suffix comes first.
@@ -303,7 +304,11 @@ export fn digits_of(number: [u8]) -> u32 where result <= length(number) {
   while at < length(suffixes) bound length(suffixes) {
     let end = Near.end_of(suffixes, at)
     let size = end - at
-    if size < n and number[n - size..] == suffixes[at..end] { return n - size }
+    if size < n and number[n - size..] == suffixes[at..end] {
+      // A suffix does not make everything before it a digit. A group may follow an underscore.
+      let rest = number[digits..n - size] else ""
+      if all(for c in rest { c == '_' or is(c, class) }) { return n - size }
+    }
     at = end + 1
   }
   return digits
@@ -337,7 +342,8 @@ positional fn suffix_meant_by(text: [u8]) -> [u8] {
 
 positional fn number(s: &State) {
   let start = s.at
-  if s.byte(0) == '0' and s.byte(1) | small_bit == 'x' and is(s.byte(2), .hex) {
+  let hex = s.byte(0) == '0' and s.byte(1) == 'x'
+  if hex {
     s.at = past(s.source, wrap(start + 2), .hex)
   } else {
     s.at = past(s.source, start, .digit)
@@ -346,6 +352,17 @@ positional fn number(s: &State) {
   s.at = past(s.source, s.at, .word)
   let text = s.source[start..s.at] else { return }
   var digits = digits_of(number = text)
+  if hex and not any(for c in (text[2..digits] else "") { is(c, .hex) }) {
+    s.book.tell(
+      .L002,
+      start,
+      s.at,
+      "A hexadecimal integer needs a digit after `0x`\nhelp: Write a digit from 0 to 9 or A to F.\nplaceholder: 0x0",
+      "",
+      "",
+    )
+    return
+  }
   if digits == length(text) or Near.holds(suffixes, text[digits..]) { return }
   // `f` is a hexadecimal digit too, so a misspelt `fixed64` or `float32` begins one byte earlier.
   if digits > 1 and text[digits - 1] == 'f' and suffix_meant_by(text[digits - 1..]) != "" { digits = digits - 1 }

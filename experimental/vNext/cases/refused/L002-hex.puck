@@ -1,0 +1,13 @@
+module BadHex
+
+const one: u32 = 1x1 // says L002
+// A rejected number must not make this subtraction overflow.
+fn minus() -> u32 { return 0 - one }
+
+const empty: u32 = 0x // says L002 "needs a digit"
+const suffix: u32 = 0xu32 // says L002 "needs a digit"
+const separator: u32 = 0x_u32 // says L002 "needs a digit"
+const upper: u32 = 0X1 // says L002
+const other: u32 = 1x2u32 // says L002
+const stray: u32 = 1zu32 // says L002
+const wide: u256 = 1x1234567812345678123456781234567812345678123456781234567812345678 // says L002

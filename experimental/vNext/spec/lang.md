@@ -15,7 +15,8 @@
 
 Names match `[A-Za-z_][A-Za-z_0-9]*` and distinguish case. Built-ins need no import.
 Whitespace separates tokens. A newline before `(` or `[` starts a new value.
-`//` ends at newline. Hex integers start with `0x`. Source and text are UTF-8; escape direction marks.
+`//` ends at newline. Hex integers need `0x` and at least one hex digit. The `x` is lowercase.
+Source and text are UTF-8. Escape direction marks.
 
 - A string gives a byte view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
 - Single-line escapes: `\n`, `\r`, `\t`, `\0`, `\"`, `\\`, and Unicode scalars such as `\u{1F41F}`.
@@ -888,8 +889,8 @@ with its backing integer. It supports `| & ^ ~` within the type.
 - `stack(value)` allocates and initializes a struct or list, even without
   defaults. `stack([a, b])` gives a writable `&[T; 2]`. Context can supply
   the element type, as in `let counts: &[u64] = stack([1, 2])`.
-- For a read-only view use a list directly, as in `total(of = [a, 2, b])`
-  or `Part(key = key, was = ["then", "before"])`. Elements determine an
+- For a read-only view use a list directly, as in `let items: [i64] = [5, 1, 4]`,
+  `total(of = [a, 2, b])` or `Part(key = key, was = ["then", "before"])`. Elements determine an
   open `T` and evaluate in order in caller storage. Constant numbers may
   use module storage. Only `[]` can stand for a writable view. Shaders
   reject lists (`T011`).

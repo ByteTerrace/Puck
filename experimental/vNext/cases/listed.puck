@@ -1,0 +1,14 @@
+module Listed
+
+fn pair(a: i64, b: i64) -> i64 {
+  let items: [i64] = [a, b]
+  return wrap(items[0] - items[1])
+}
+
+example {
+  let items: [i64] = [5, 1, 4, 2, 8]
+  var sum: i64 = 0
+  for item in items { wrap(sum += item) }
+  sum == 20
+  pair(a = 5, b = 8) == -3
+}

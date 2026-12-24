@@ -1,0 +1,10 @@
+// `plant --only pick` should find that the examples notice both mistakes.
+module OpenTest
+
+/// Picks [a] at zero and [b] elsewhere.
+export fn pick(a: T, b: T, x: u32) -> T where T in any { return if x == 0 then a else b }
+
+example {
+  pick(a = 3u8, b = 4, x = 0) == 3
+  pick(a = 5u64, b = 6, x = 1) == 6
+}

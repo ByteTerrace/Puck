@@ -15,7 +15,7 @@ import Texts
 
 const nowhere: u32 = Pir.nowhere
 
-/// A module or an interface: its name, the address of the [Files.File] that has it, and its node there.
+/// A module or an interface, its file and its node there. A name alone is for spelling suggestions.
 export struct Top { name: [u8] = "" file: u64 = 0 node: u32 = 0 }
 
 // What a name leads to: the node [item] in the module or interface [top] of a file, which is that itself where it leads to
@@ -161,7 +161,7 @@ positional fn put_items(
 
 positional fn find(c: &Check, name: [u8]) -> Goal? {
   for one in c.tops {
-    if one.name == name { return Goal(file = one.file, top = one.node, item = one.node, away = true) }
+    if one.name == name and one.file != 0 { return Goal(file = one.file, top = one.node, item = one.node, away = true) }
   }
   return none
 }

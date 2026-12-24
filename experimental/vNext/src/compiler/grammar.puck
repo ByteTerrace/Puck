@@ -616,7 +616,7 @@ positional fn drop_name(p: &Parser) { if p.kind == .Name and p.again(p.at) { p.d
 // Takes a token of the kind [want], which a message writes as [sample].
 positional fn expect_as(p: &Parser, want: Words.TokenKind, sample: [u8]) -> bool {
   if p.kind == want {
-    if want == .Number {
+    if want == .Number and not p.is_wrong(p.start) {
       let number = p.text(p.at)
       let digits = Words.digits_of(number = number)
       if digits > 0 and digits < length(number) {
@@ -1046,8 +1046,10 @@ positional fn postfix(p: &Parser) {
   // Whether `(` calls what stands before it.
   var callable = kind == .Name
   if kind == .Number or kind == .String {
+    // An unreadable number has no value, even in a constant that another item uses.
+    let wrong = kind == .Number and p.is_wrong(p.start)
     p.take()
-    p.close(from, if kind == .Number then .Number else .Text)
+    p.close(from, if wrong then .Error else if kind == .Number then .Number else .Text)
   } else if kind == .Dot and p.next == .Name {
     p.take()
     p.take()
