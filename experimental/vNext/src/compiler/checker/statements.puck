@@ -632,6 +632,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
         and not c.explaining
         and not Reports.is_on(&c)
         and not c.is_script
+        and (not asks or past(&c, at) != nowhere)
         and (if asks then is_choice(&c, past(&c, at)) and is_answer(&c, node, next) else is_answer(&c, node, at)) {
       let from = c.draft.here()
       let handed = c.gives_over.count
@@ -675,7 +676,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     }
     if (from != nowhere or (node == c.test.block and not c.dead)) and leaves {
       let start = if now.part == .whole then next
-          else if now.part == .past then past(&c, at)
+          else if now.part == .past then (if past(&c, at) == nowhere then next else past(&c, at))
           else if now.part == .given then at
           else body(&c, at)
       let hole = if now.part == .past then body(&c, at) else if now.part == .given then value else nowhere
@@ -1223,8 +1224,9 @@ positional fn second(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
     let done = c.valued.pop() else Checking.Valued(node = 0)
     if done.checks.count > 0 { c.checks.truncate(done.checks.at) }
   } else {
-    let over = (c.locals.get(own.over) else Checking.Local()).value
-    exceeded(&c, over, node, 0)
+    let is_open = own.to != nowhere and not is_asked_here(&c, &own)
+    let over = if is_open then goes_past(&c, &own) else (c.locals.get(own.over) else Checking.Local()).value
+    exceeded(&c, over, node, own.nth)
   }
   return Rest()
 }
@@ -3292,13 +3294,10 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   let extra: i256 in 0..=1 = if c.tree.tokens.text(c.tree.node(low).end) == "..=" then 1 else 0
   let x = c.range(first)
   let y = c.range(end)
-  let trips = if x.is_empty() or y.is_empty() then 0 else y.high.minus(x.low).more(extra).near()
+  let said_most = if is_limited then limited.range.low.near() else Turns.most_turns
+  let trips = trips_of(&c, first, end, extra, said_most)
   let stops = waits and not passes(&c, body(&c, node))
-  let limit = clamp(
-    if stops then 1 else if is_limited then limited.range.low.near() else max(trips, 1),
-    0,
-    Turns.most_turns + 1,
-  )
+  let limit = clamp(if stops then 1 else if is_limited then said_most else max(trips, 1), 0, Turns.most_turns + 1)
   let is_known = first.gives == .number and end.gives == .number
   // One that waits in each turn takes one in this tick, and the others later.
   let is_too_long = trips > limit and is_known and not stops and past(&c, node) == nowhere
@@ -3333,8 +3332,7 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   whole = own
   whole.nth = nth
   if trips > limit { ends_early(&c, &whole) }
-  let does = past(&c, node)
-  if does == nowhere {
+  if whole.to == nowhere and past(&c, node) == nowhere {
     whole_loop(&c, &whole)
     return Rest()
   }
@@ -3349,64 +3347,71 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   return Rest(part = .past, loop_ = whole)
 }
 
+// The most turns from [first] to [end], and [extra] more. Where the two alone do not say that [most] suffice, it is asked
+// what is known of them together.
+positional fn trips_of(
+  c: &Checking.Checking,
+  first: Checking.Found,
+  end: Checking.Found,
+  extra: i256 in 0..=1,
+  most: i256,
+) -> i256 {
+  let x = c.range(first)
+  let y = c.range(end)
+  if x.is_empty() or y.is_empty() { return 0 }
+  let trips = y.high.minus(x.low).more(extra).near()
+  if trips <= most or first.gives != .value or end.gives != .value { return trips }
+  let apart = c.learned.apart(&c.draft, end.value, first.value)
+  if c.witness { Witnesses.pair(&c, .difference, end.value, first.value, apart) }
+  return min(trips, apart.high.more(extra).near())
+}
+
 // Has the counting loop [l] end behind the last turn that its limit allows, if it would go on: only who tries another
 // has gone past the limit. Where that is sure and ends the program, nobody sees what the turns did, so it is asked first.
 positional fn ends_early(c: &Checking.Checking, l: &Turns.Loop) {
-  let kind = l.first.kind
-  let wide: Kinds.Kind = if kind.is_signed() and kind.bytes() < 8 then .i64 else kind
   l.first = keep(&c, l.first)
   l.end = keep(&c, l.end)
-  let to = Operators.into(&c, l.end, wide)
-  var from = l.first
-  from.after = c.draft.here()
-  from = Operators.into(&c, from, wide)
-  let most = Operators.held(&c, c.number(wide, l.limit - l.extra, c.draft.here()))
-  let one = if wide != kind then from.value else Operators.proved(&c, from, false, nowhere)
-  let sum = Operators.Made(op = .add, mode = .saturate, range = Bounds.full(wide))
-  let last = Operators.put(&c, sum, [one, most.value], from, most)
+  let type = Pir.single(kind = l.first.kind)
+  let from = Operators.proved(&c, l.first, false, nowhere)
+  let most = c.draft.constant(type.kind, l.limit - l.extra, c.labels.c)
+  let sum = Pir.Step(op = .add, mode = .saturate)
+  l.to = l.end.value
+  l.last = c.draft.put(sum, [from, most], type, Bounds.full(type.kind), c.labels.t)
   if past(&c, l.node) == nowhere and goes_on_alone(&c, l.body) {
-    exceeded(&c, Numbers.compared(&c, .greater, to, last, l.node).value, l.node, l.nth)
+    exceeded(&c, goes_past(&c, &l), l.node, l.nth)
+    l.to = nowhere
     return
   }
-  l.end = keep(&c, Operators.turn(&c, Numbers.extreme(&c, .least, to, last, l.node), kind))
-  l.to = to.value
-  l.last = last.value
+  let range = Bounds.result(.least, c.range(l.end), Bounds.full(type.kind))
+  l.last = c.draft.put(Pir.Step(op = .least), [l.to, l.last], type, range, c.labels.t)
+  l.end.value = l.last
+  l.end.after = c.draft.here()
 }
 
 // Whether each turn of the body [node] leads to the next one, and calls nothing that could show or do something else.
 positional fn goes_on_alone(c: &Checking.Checking, node: u32) -> bool {
-  if Orders.acts(&c, node) { return false }
-  return not any(for at in node..max(node, c.tree.node(node).next) {
-    is_exit(&c, at) or (c.kind(at) == .Break and not is_inner(&c, node, at))
+  return not Orders.acts(&c, node) and not may_return(&c, node) and not may_break(&c, node)
+}
+
+// Whether a turn of the body [node] may end its loop.
+positional fn may_break(c: &Checking.Checking, node: u32) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) {
+    c.kind(at) == .Break and not is_inner(&c, node, at)
   })
 }
 
-// Asks behind the last turn of the counting loop [l] whether there would be another. Whoever left the loop tries none.
-positional fn asks_for_more(c: &Checking.Checking, l: &Turns.Loop) {
-  if not l.leaves {
-    let more = goes_past(&c, &l)
-    if l.over == nowhere { exceeded(&c, more.value, l.node, l.nth) } else { set(&c, l.over, more.value) }
-    return
-  }
-  let left = (c.locals.get(c.left) else Checking.Local()).value
-  let stays = test(&c, .less, left, c.draft.constant(.u32, breaks, c.labels.c), c.labels.stays)
-  if l.over != nowhere {
-    let own = c.value(stays, c.plain(.bool), c.draft.here())
-    set(&c, l.over, Numbers.joined(&c, .bits_and, own, goes_past(&c, &l)).value)
-    return
-  }
-  let one = begin(&c)
-  exceeded(&c, goes_past(&c, &l).value, l.node, l.nth)
-  let yes = finish(&c, one, none)
-  let two = begin(&c)
-  meet(&c, stays, none, yes, finish(&c, two, none), .learnt)
+// Whether it is asked at the end of the counting loop [l] if there would be another turn: a `break` is still known there,
+// and an `else` can be a choice with what stands behind it. Else that is left to what goes on behind the loop, where
+// nobody gets who returned.
+positional fn is_asked_here(c: &Checking.Checking, l: &Turns.Loop) -> bool {
+  return l.to != nowhere and (past(&c, l.node) != nowhere or may_break(&c, l.body))
 }
 
-// Whether the loop [l] would go on past its limit.
-positional fn goes_past(c: &Checking.Checking, l: &Turns.Loop) -> Checking.Found {
-  let type = c.plain(c.draft.code.type(l.to).kind)
-  let here = c.draft.here()
-  return Numbers.compared(&c, .greater, c.value(l.to, type, here), c.value(l.last, type, here), l.node)
+// The value that says whether the loop [l] would go on past its limit: it ends in front of where it was to end.
+positional fn goes_past(c: &Checking.Checking, l: &Turns.Loop) -> u32 {
+  let made = test(&c, .less, l.last, l.to, c.labels.t)
+  c.learned.ask(&c.draft, made, .less, l.last, l.to)
+  return made
 }
 
 // Has the counting loop [l] end the program in the turn behind the last that its limit allows. Turns of other ticks do
@@ -3681,7 +3686,15 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   if l.asks == nowhere and l.end.gives == .value and c.range(l.first).high.is_within(c.range(l.end).low.more(l.extra)) {
     Turns.pace(&c, &l, l.end.value, l.extra)
   }
-  if l.to != nowhere and c.goes_on() { asks_for_more(&c, &l) }
+  if c.goes_on() and is_asked_here(&c, &l) {
+    // Whoever left the loop tries no other turn.
+    let left = (c.locals.get(c.left) else Checking.Local()).value
+    let stays = test(&c, .less, left, c.draft.constant(.u32, breaks, c.labels.c), c.labels.stays)
+    let more = goes_past(&c, &l)
+    let both = Pir.Step(op = .bits_and)
+    let type = Pir.single(kind = .bool)
+    set(&c, l.over, if l.leaves then c.draft.put(both, [stays, more], type, Bounds.full(.bool), c.labels.t) else more)
+  }
   if l.leaves and c.goes_on() { left_behind(&c, &l) }
   c.learned.outer = outer
   Paces.leave(&c, paces)
