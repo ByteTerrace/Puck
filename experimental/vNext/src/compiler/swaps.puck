@@ -683,7 +683,7 @@ positional fn made(
   for part in Pir.reads(of = &body, step = step) {
     let now = made(&c, &body, part, at, &meant) else nowhere
     if now == nowhere { return none }
-    c.room.push(&reads, now)
+    c.room.push(&reads, proved(&c, &body, part, now, at) else now)
   }
   let gives = stack(Lists.List(u32))
   let like = c.result(at)
@@ -698,6 +698,28 @@ positional fn made(
   if step.op == .constant { row.extra = c.room.put_all(&c.numbers, step.extra.of(body.numbers) else []) }
   let _ = c.add(row, reads.used(), gives.used(), at)
   return gives.get(place_of(&body, from))
+}
+
+// [now], which is what [part] of a line is without what was proved of it, with those steps before the step [at] again.
+// A table is read at an index that is proved to lie in it, and a number is divided by one that is proved not to be
+// zero: what the line proved of its own values holds wherever the line is used, since its conditions hold there.
+positional fn proved(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  part: u32,
+  now: u32,
+  at: u32,
+) -> u32 depth deepest bound most_looked {
+  let step = step_of(&body, part)
+  if step.op != .prove { return now }
+  let inner = Pir.reads(of = &body, step = step)[0] else { return now }
+  let below = proved(&c, &body, inner, now, at) else now
+  let value = c.fresh(type_in(&body, part), below, ".same", 0)
+  var row = step
+  row.mark = c.step(at).mark
+  row.extra = c.room.put_all(&c.numbers, step.extra.of(body.numbers) else [])
+  let _ = c.add(row, [below], [value], at)
+  return value
 }
 
 // ---- What goes

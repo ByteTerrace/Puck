@@ -13,10 +13,12 @@ import Holdings
 import Identities
 import Images
 import Installs
+import KeptDigests
 import Linking
 import Lists
 import Messages
 import Os
+import Pens
 import Resources
 import Root
 import Sessions
@@ -371,7 +373,7 @@ positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]
 
 // What a run follows: the files under the paths of the command, and [others], which the last build read beside them.
 // [seen] is the digest of what that build read, so an edit made while it worked is a change too.
-struct Watch { seen: [u8; Sha256.digest_bytes] arena: Arenas.Arena others: Lists.List(Shell.Path) }
+struct Watch { seen: [u8; Pens.digest_bytes] arena: Arenas.Arena others: Lists.List(Shell.Path) }
 
 positional fn put_file(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], text: [u8]) {
   m.room.push_all(&to, path)
@@ -393,11 +395,11 @@ positional fn follow(m: &Shell.Shell, w: &Watch, s: &Sessions.Session) {
     if not one.named { room.push(&others, Shell.Path(text = room.copy(one.path))) }
   }
   w.others = others
-  Sha256.hash(data = all.used(), out = w.seen)
+  KeptDigests.hash(all.used(), w.seen)
 }
 
 // The digest of the files that [w] follows, with their names, in the order in which [Workspace.give] gives them.
-positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Sha256.digest_bytes]) {
+positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Pens.digest_bytes]) {
   let mark = m.arena.mark()
   let files = stack(Lists.List(Shell.Path))
   let _ = Workspace.list(&m, paths, &files)
@@ -405,17 +407,17 @@ positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Sh
   let all = stack(Lists.List(u8))
   for one in files.used() { put_file(&m, &all, m.shown(one.text), m.read(one.text) else "") }
   for one in w.others.used() { put_file(&m, &all, one.text, m.read(m.whole(one.text)) else "") }
-  Sha256.hash(data = all.used(), out = to)
+  KeptDigests.hash(all.used(), to)
   m.arena.reset(mark)
 }
 
 // Whether the files that [w] follows hold something else than the last build read. An editor empties a file before it
 // writes it, so after a change this waits until two looks see the same.
 positional fn has_changed(m: &Shell.Shell, w: &Watch, paths: [Shell.Path]) -> bool {
-  let now = stack([u8; Sha256.digest_bytes])
+  let now = stack([u8; Pens.digest_bytes])
   look(&m, &w, paths, now)
   if now == w.seen { return false }
-  let before = stack([u8; Sha256.digest_bytes])
+  let before = stack([u8; Pens.digest_bytes])
   while now != before bound 500 {
     before = now
     Os.sleep_ms(milliseconds = 2)
@@ -438,6 +440,7 @@ positional fn edit(
   paths: [Shell.Path],
   first: [Shell.Path],
   known: &Lists.List(Builds.World),
+  library: &Workspace.Library,
   kept: &Supplies.Supply,
   s: &Sessions.Session,
   before: &Sessions.Session,
@@ -446,12 +449,13 @@ positional fn edit(
   let began = Shell.now()
   let times = stack([u64; 4])
   let l = stack(Workspace.Library)
-  Workspace.open_library(&m, &l)
+  Workspace.follow_library(&m, &l, &library)
   let b = stack(Builds.Build)
   if not s.open(by = &m.system) or not b.open(&m, p.out, p.objects) { return false }
   s.follow(&before)
   var is_done = false
   if Workspace.give(&m, &l, &s, paths) {
+    Workspace.keep_library(&l, &library, &kept)
     follow(&m, &watch, &s)
     Building.resume(&m, &s, p.root, p.objects)
     s.makes = true
@@ -618,6 +622,8 @@ positional fn play_in(
     p.root = m.room.joined([p.root, names[k].text])
   }
   p.objects = m.room.joined([p.root, "/objects"])
+  // [Cas.enter] does the same for the name of the store.
+  Shell.make_lasting_folders(m.room.joined([out, "/run/"]))
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
   let lock = Os.lock_file(path = ended(&m, m.room.joined([p.root, "/running"])))
   if lock == 0 { return Workspace.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
@@ -719,6 +725,8 @@ positional fn play_in(
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   kept.open(&kept_arena.source)
+  let library = stack(Workspace.Library)
+  Workspace.keep_library(&l, &library, &kept)
   let known = stack(Lists.List(Builds.World))
   // Copies, as [edit] makes them: the session and the build that these lie in are closed after the first edit.
   for one in worlds.used() {
@@ -757,9 +765,9 @@ positional fn play_in(
     wait = pause(spent = sat(Shell.now() - began))
     if is_new {
       if is_second {
-        let _ = edit(&m, &p, paths.used(), names, &known, &kept, &s, &other, &watch)
+        let _ = edit(&m, &p, paths.used(), names, &known, &library, &kept, &s, &other, &watch)
       } else {
-        let _ = edit(&m, &p, paths.used(), names, &known, &kept, &other, &s, &watch)
+        let _ = edit(&m, &p, paths.used(), names, &known, &library, &kept, &other, &s, &watch)
       }
       is_second = not is_second
     }
@@ -858,6 +866,13 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not watch.arena.open(by = &m.system, first = 1 << 20) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
+  let kept_arena = stack(Arenas.Arena)
+  let kept = stack(Supplies.Supply)
+  if not kept_arena.open(by = &m.system, first = 1 << 20) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  kept.open(&kept_arena.source)
+  let library = stack(Workspace.Library)
   let first = stack(Sessions.Session)
   let second = stack(Sessions.Session)
   var is_second = false
@@ -867,8 +882,8 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let is_new = has_changed(&m, &watch, paths.used())
     let wait = pause(spent = sat(Shell.now() - began))
     if is_new {
-      let _ = if is_second then Building.again(&m, words, &second, &first)
-          else Building.again(&m, words, &first, &second)
+      let _ = if is_second then Building.again(&m, words, &second, &first, &library, &kept)
+          else Building.again(&m, words, &first, &second, &library, &kept)
       follow(&m, &watch, if is_second then &second else &first)
       is_second = not is_second
       Shell.say("waiting for the next change; Ctrl+C ends\n")

@@ -2,10 +2,13 @@
 raw module Workspace
 import Comments
 import Files
+import Growable
+import Indexes
 import Lists
 import Paths
 import Shell
 import Sessions
+import Supplies
 import Texts
 
 /// The folder of the checkout that holds the source of the engine, or nothing: the nearest above the folder that the
@@ -65,7 +68,13 @@ export fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
 export struct Volume { name: [u8] = "" path: [u8] = "" }
 
 /// The standard library: its modules by name, and the text of each file that was read.
-export struct Library { volumes: Lists.List(Volume) texts: Lists.List(Text) }
+export struct Library {
+  volumes: Lists.List(Volume)
+  texts: Lists.List(Text)
+  files: Lists.List(Shell.Path)  // All that it has.
+  is_old: bool    // Whether [volumes] is what another command found ([follow_library]),
+  is_stale: bool  // and whether a file has other modules since.
+}
 
 /// What the file at [path] holds.
 export struct Text { path: [u8] = "" text: [u8] = "" }
@@ -82,11 +91,39 @@ positional fn word_after(line: [u8], from: [u8]) -> [u8] {
 export positional fn open_library(m: &Shell.Shell, l: &Library) {
   let root = home(&m)
   if root == "" { return }
-  let files = stack(Lists.List(Shell.Path))
-  m.list_all(m.room.joined([root, "/src/std"]), ".puck", &files)
-  for file in files.used() {
+  m.list_all(m.room.joined([root, "/src/std"]), ".puck", &l.files)
+  read_library(&m, &l)
+}
+
+positional fn read_library(m: &Shell.Shell, l: &Library) {
+  l.volumes = Lists.List(memory = [])
+  for file in l.files.used() {
     let text = text_at(&m, &l, file.text) else { continue }
     list_modules(&m, file.text, text, &l.volumes)
+  }
+}
+
+/// Does [open_library] for the next edit of a run, which has [before] from the last one ([keep_library]). It reads no
+/// file as long as the library has the same ones: [gather] looks whether those that it takes still have their modules.
+export positional fn follow_library(m: &Shell.Shell, l: &Library, before: &Library) {
+  let root = home(&m)
+  if root == "" { return }
+  m.list_all(m.room.joined([root, "/src/std"]), ".puck", &l.files)
+  let own = l.files.used()
+  let was = before.files.used()
+  l.is_old = length(own) == length(was)
+  for k in 0..length(own) { if own[k].text != (was[k] else Shell.Path()).text { l.is_old = false } }
+  if l.is_old { l.volumes = before.volumes } else { read_library(&m, &l) }
+}
+
+/// Puts what [l] found into [to], in memory of [room], for [follow_library].
+export positional fn keep_library(l: &Library, to: &Library, room: &Supplies.Supply) {
+  if l.is_old { return }
+  to.volumes.count = 0
+  to.files.count = 0
+  for one in l.files.used() { room.push(&to.files, Shell.Path(text = room.copy(one.text))) }
+  for one in l.volumes.used() {
+    room.push(&to.volumes, Volume(name = room.copy(one.name), path = room.copy(one.path)))
   }
 }
 
@@ -113,6 +150,17 @@ export positional fn text_at(m: &Shell.Shell, l: &Library, path: [u8]) -> [u8]? 
 /// Puts the files of [paths] behind [files], and those of the standard library whose modules they import. Returns how
 /// many of the first are, or `none` once it said which path names nothing.
 export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], files: &Lists.List(Shell.Path)) -> u32? {
+  let before = files.count
+  let count: u32? = gather_all(&m, &l, paths, &files)
+  if not l.is_stale { return count }
+  l.is_stale = false
+  l.is_old = false
+  read_library(&m, &l)
+  while files.count > before bound greatest(u32) { let _ = files.pop() }
+  return gather_all(&m, &l, paths, &files)
+}
+
+positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], files: &Lists.List(Shell.Path)) -> u32? {
   let missing = list(&m, paths, &files)
   if missing != "" {
     let _ = refuse(first = "path not found: `", second = missing, third = "`")
@@ -176,32 +224,55 @@ export positional fn give_files(
     }
   }
   // Of the others the names are known, and a link in a comment may lead into one.
+  let index = stack(Indexes.Index)
+  let is_linked = linked(&m, &l, files[0..count] else [], &index)
   for one in l.volumes.used() {
     let is_there = any(for file in files { file.text == one.path })
     if is_there or any(for other in own.used() { other.name == one.name }) { continue }
-    let top = if is_linked(&m, &l, files[0..count] else [], one.name) then top_of(&m, &l, one)
-        else Comments.Top(name = one.name)
+    let place = place_of(&l, &index, one.name) else 0
+    let may_link = is_linked[place] else false
+    let top = if may_link then top_of(&m, &l, one) else Comments.Top(name = one.name)
     if top.file != 0 { s.room.push(&s.extra, top.file) }
     s.room.push(&s.beyond, top)
   }
   return true
 }
 
-// A doc comment can name a module before a dot even without brackets. D003 looks up the name to offer a link.
-positional fn is_linked(m: &Shell.Shell, l: &Library, files: [Shell.Path], name: [u8]) -> bool {
+// The number of the first module [name] in [index], which has those of [Library.volumes].
+positional fn place_of(l: &Library, index: &Indexes.Index, name: [u8]) -> u32? {
+  return index.find_text(text = name, same = (n) { (l.volumes.get(n) else Volume()).name == name })
+}
+
+// By the number of each module in [index], which this fills, whether the texts of [files] may link to it. A doc comment
+// can name a module before a dot even without brackets. D003 looks up the name to offer a link.
+positional fn linked(m: &Shell.Shell, l: &Library, files: [Shell.Path], index: &Indexes.Index) -> [bool] {
+  let made: &[bool] = m.room.zeros(l.volumes.count)
+  for k in 0..l.volumes.count {
+    let name = (l.volumes.get(k) else Volume()).name
+    let _ = Growable.find_or_insert_text(
+      into = &index,
+      text = name,
+      number = min(k, Indexes.most),
+      same = (n) { (l.volumes.get(n) else Volume()).name == name },
+      from = &m.room.from,
+    )
+  }
   for file in files {
     let text = text_at(&m, &l, file.text) else { continue }
-    for k in 0..length(text) {
-      if text[k] != (name[0] else 0) { continue }
-      let before = text[k - 1] else ' '
-      if Texts.is_name_byte(c = before) { continue }
-      let rest = text[k..]
-      if (rest[0..length(name)] else "") != name { continue }
-      let after = rest[length(name)] else ' '
-      if after == '.' or (before == '[' and not Texts.is_name_byte(c = after)) { return true }
+    var at: u64 = 0
+    while at < length(text) bound greatest(u32) {
+      let first = at
+      while Texts.is_name_byte(c = text[at] else ' ') bound greatest(u32) { at += 1 }
+      if at != first {
+        let before = text[first - 1] else ' '
+        if before == '[' or (text[at] else ' ') == '.' {
+          if let place = place_of(&l, &index, text[first..at]) { made[place] = true else { continue } }
+        }
+      }
+      at += 1
     }
   }
-  return false
+  return made
 }
 
 // The module of [one], whose file is read.
@@ -215,10 +286,19 @@ positional fn top_of(m: &Shell.Shell, l: &Library, one: Volume) -> Comments.Top 
 // Puts the file that has the module [name] of the standard library behind [files], if it is not there.
 positional fn ask_for(m: &Shell.Shell, l: &Library, own: [Volume], files: &Lists.List(Shell.Path), name: [u8]) {
   if name == "" or any(for one in own { one.name == name }) { return }
+  var is_there = false
   for one in l.volumes.used() {
-    if one.name != name or any(for file in files.used() { file.text == one.path }) { continue }
+    if one.name != name { continue }
+    is_there = true
+    if any(for file in files.used() { file.text == one.path }) { continue }
+    if l.is_old {
+      let now = stack(Lists.List(Volume))
+      list_modules(&m, one.path, text_at(&m, &l, one.path) else "", &now)
+      if not any(for other in now.used() { other.name == name }) { l.is_stale = true }
+    }
     m.room.push(&files, Shell.Path(text = one.path))
   }
+  if not is_there and l.is_old { l.is_stale = true }
 }
 
 /// The same, also for a file that is not there.

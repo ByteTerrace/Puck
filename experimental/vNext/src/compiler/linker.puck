@@ -61,7 +61,7 @@ export struct Piece {
   unwind: [u8]
   fixups: [Fixup]
   constants: [Constant]
-  told: [Told]           /// Nothing for one that was kept from another build.
+  told: [Told]           /// One that was kept from another build says nothing of where statements begin.
   leaves: [u32]          /// Where it gives its frame back.
   line: u32              /// What it begins on a multiple of.
   frame: u64
@@ -101,6 +101,7 @@ export struct Linker {
   room: Supplies.Supply
   names: [Selection.Entry]
   terms: Lists.List(Rules.Term)
+  rules: [Rules.Term]            /// What [Rules.table] says, if somebody has read it before [open].
   bench: Backend.Bench
   target: Backend.Target
   platforms: Lists.List(u32)     /// The signatures of functions of the system that images call through a slot.
@@ -123,7 +124,10 @@ export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
   }
   l.room.open(&l.arena.source)
   l.keys.steps.room.open(&l.arena.source)
-  return l.bench.open(by = &by) and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none
+  if not l.bench.open(by = &by) { return false }
+  if length(l.rules) == 0 { return Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none }
+  l.room.push_all(&l.terms, l.rules)
+  return not l.room.short
 }
 
 /// Gives back what [open] took.
@@ -446,11 +450,17 @@ positional fn written(l: &Linker, m: &Pir.Module, one: Piece) -> [u8] {
   for x in own {
     room.push(&constants, KeptCode.Constant(name = Pir.text(of = &m, symbol = x.symbol), bytes = x.bytes))
   }
+  let told = stack(Lists.List(KeptCode.Told))
+  let said = one.told
+  for x in said {
+    if x.mark != .begin { room.push(&told, KeptCode.Told(at = x.at, mark = x.mark, number = x.number)) }
+  }
   let all = stack(KeptCode.Stored)
   all.bytes = one.bytes
   all.unwind = one.unwind
   all.links = links.used()
   all.constants = constants.used()
+  all.told = told.used()
   all.leaves = one.leaves
   all.line = one.line
   all.frame = one.frame
@@ -484,13 +494,16 @@ positional fn read(l: &Linker, m: &Pir.Module, name: u32, text: [u8]) -> Piece? 
   let constants = stack(Lists.List(Constant))
   let own = all.constants
   for x in own { l.room.push(&constants, Constant(symbol = l.named(&m, x.name), bytes = x.bytes)) }
+  let told = stack(Lists.List(Told))
+  let said = all.told
+  for x in said { l.room.push(&told, Told(at = x.at, mark = x.mark, number = x.number)) }
   return Piece(
     name = name,
     bytes = all.bytes,
     unwind = all.unwind,
     fixups = fixups.used(),
     constants = constants.used(),
-    told = [],
+    told = told.used(),
     leaves = all.leaves,
     line = all.line,
     frame = all.frame,
@@ -599,7 +612,21 @@ struct Plan {
   known: &[bool]
   stacks: &[u64]
   outside: &[Spans.Span]
-  ways: &[u64]
+  ways: &[u64]                 // What [way] gave, or 0.
+  on_cycle: Graphs.Graph       // The places on each cycle in their order, by its number less 1,
+  on_proved: Graphs.Graph      // and on each of [proved].
+  taken: &[Taken]              // By a cycle's number less 1, once one of its functions was measured.
+  beyond: Lists.List(Outside)
+}
+
+// What the functions of a cycle take, whichever of them is called first.
+struct Taken {
+  is_known: bool = false
+  counted: u64 = 0  // The most until the next counted call, from a function that counts its calls on.
+  depth: u64 = 0    // How many calls the functions that count theirs count at most.
+  below: u64 = 0    // The most that calls out of the cycle take,
+  // and those of other images, in [Plan.beyond], as if nothing of the cycle were in use.
+  outside: Spans.Span = Spans.Span()
 }
 
 // Has the thunks for a platform slot placed too: that of either system.
@@ -662,9 +689,22 @@ positional fn find_cycles(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
   let from = &l.room.from
   let graph = stack(Graphs.Graph)
   if not graph.join(edges = calls.used(), count = count, from = &from) { return false }
-  let _ = graph.cycles(numbers = &p.cycle, from = &from) else { return false }
+  let cycles = graph.cycles(numbers = &p.cycle, from = &from) else { return false }
   if not graph.join(edges = without.used(), count = count, from = &from) { return false }
-  return graph.cycles(numbers = &p.proved, from = &from) != none
+  if graph.cycles(numbers = &p.proved, from = &from) == none { return false }
+  p.taken = l.room.zeros(cycles)
+  return l.members(&p.on_cycle, p.cycle) and l.members(&p.on_proved, p.proved)
+}
+
+// Has [to] lead from each number less 1 to the places that have it in [numbers]. There are no more of them than places,
+// and a place with 0 has none.
+positional fn members(l: &Linker, to: &Graphs.Graph, numbers: [u32]) -> bool {
+  let all = stack(Lists.List(Graphs.Edge))
+  for k in 0..length(numbers) {
+    let number = numbers[k]
+    if number != 0 { l.room.push(&all, Graphs.Edge(from = number - 1, to = wrap(u32(k)))) }
+  }
+  return to.join(edges = all.used(), count = u32(min(length(numbers), nowhere)), from = &l.room.from)
 }
 
 positional fn function_at(m: &Pir.Module, p: &Plan, place: u32) -> Pir.Function {
@@ -768,14 +808,13 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked, place: 
   let outside = stack(Lists.List(Outside))
   var bytes: u64 = 0
   if cycle != 0 {
+    l.measure_cycle(&m, &p, &to, cycle)
+    let all = p.taken[cycle - 1] else { return }
     // The deepest calls out of the cycle can come at its full depth.
-    let open = l.open_on(&m, &p, place)
-    var below: u64 = 0
-    for k in 0..p.order.count {
-      if (p.cycle[k] else 0) != cycle { continue }
-      below = max(below, l.under(&m, &p, &to, k, open, cycle, &outside))
-    }
-    bytes = sat(open + below)
+    let own: u64 = if function_at(&m, &p, place).counted then 1 else 0
+    let open: u64 = sat(l.way(&m, &p, place) + sat(all.counted * sat(all.depth - own)))
+    bytes = sat(open + all.below)
+    for one in all.outside.each(p.beyond.used()) { l.put_outside(&outside, one.symbol, sat(open + one.stack)) }
   } else {
     let one = p.order.used()[place] else { return }
     let frame = one.frame
@@ -783,6 +822,30 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked, place: 
   }
   p.stacks[place] = bytes else { return }
   p.outside[place] = l.room.put_all(&to.outside, outside.used()) else { return }
+}
+
+// Works out [Plan.taken] of [cycle], once for all of its functions.
+positional fn measure_cycle(
+  l: &Linker,
+  m: &Pir.Module,
+  p: &Plan,
+  to: &Linked,
+  cycle: u32,
+) depth deepest bound most_calls {
+  let was = p.taken[cycle - 1] else { return }
+  if was.is_known { return }
+  var all = Taken(is_known = true)
+  let outside = stack(Lists.List(Outside))
+  for k in p.on_cycle.leads(cycle - 1) {
+    let one = function_at(&m, &p, k)
+    if one.counted {
+      all.counted = max(all.counted, l.way(&m, &p, k))
+      if all.depth == 0 { all.depth = one.depth }
+    }
+    all.below = max(all.below, l.under(&m, &p, &to, k, 0, cycle, &outside))
+  }
+  all.outside = l.room.put_all(&p.beyond, outside.used())
+  p.taken[cycle - 1] = all else { return }
 }
 
 // The most bytes that calls of the function at [place] take, but for those of its [cycle]. [frame] bytes are in use
@@ -835,21 +898,6 @@ positional fn under(
   return most
 }
 
-// The most bytes of the calls that are open at once on the cycle of the function at [place], from a call of it on.
-positional fn open_on(l: &Linker, m: &Pir.Module, p: &Plan, place: u32) -> u64 {
-  let cycle = p.cycle[place] else 0
-  p.ways = l.room.zeros(p.order.count)
-  var counted: u64 = 0
-  var depth: u64 = 0
-  for k in 0..p.order.count {
-    if (p.cycle[k] else 0) != cycle or not function_at(&m, &p, k).counted { continue }
-    counted = max(counted, l.way(&m, &p, k))
-    if depth == 0 { depth = function_at(&m, &p, k).depth }
-  }
-  let own: u64 = if function_at(&m, &p, place).counted then 1 else 0
-  return sat(l.way(&m, &p, place) + sat(counted * sat(depth - own)))
-}
-
 // The most bytes until the next call of a function that counts its calls. Without those, a cycle has a proved depth.
 positional fn way(l: &Linker, m: &Pir.Module, p: &Plan, place: u32) -> u64 depth deepest bound most_calls {
   let known = p.ways[place] else 0
@@ -858,9 +906,11 @@ positional fn way(l: &Linker, m: &Pir.Module, p: &Plan, place: u32) -> u64 depth
   let cycle = p.cycle[place] else 0
   var widest: u64 = 0
   var further: u64 = 0
-  for k in 0..p.order.count {
-    let is_in = if part == 0 then k == place else (p.proved[k] else 0) == part
-    if not is_in { continue }
+  let own = stack([u32; 1])
+  own[0] = place
+  let alone: [u32] = own
+  let together = if part == 0 then alone else p.on_proved.leads(part - 1)
+  for k in together {
     let one = p.order.used()[k] else { break }
     widest = max(widest, one.frame)
     let fixups = one.fixups
@@ -873,10 +923,7 @@ positional fn way(l: &Linker, m: &Pir.Module, p: &Plan, place: u32) -> u64 depth
   }
   let times: u64 = if part == 0 then 1 else function_at(&m, &p, place).depth
   let all = sat(sat(widest * times) + further)
-  for k in 0..p.order.count {
-    let is_in = if part == 0 then k == place else (p.proved[k] else 0) == part
-    if is_in { p.ways[k] = all else { break } }
-  }
+  for k in together { p.ways[k] = all else { break } }
   return all
 }
 
@@ -910,6 +957,7 @@ export positional fn link(
   p.known = l.room.zeros(count)
   p.stacks = l.room.zeros(count)
   p.outside = l.room.zeros(count)
+  p.ways = l.room.zeros(count)
   let inside = stack(Lists.List(Fixup))
   // It takes most of the memory here, and would leave as much again behind as it grows.
   l.room.reserve(&to.text, sum(for one in p.order.used() { u64(length(one.bytes)) + one.line }))

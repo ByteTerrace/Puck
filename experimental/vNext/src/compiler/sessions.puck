@@ -29,6 +29,7 @@ import Grammar
 import Growable
 import Indexes
 import Interfaces
+import KeptDigests
 import KeptModules
 import Lists
 import Memory
@@ -43,7 +44,6 @@ import Reserves
 import Rules
 import Said
 import Settled
-import Sha256
 import Spans
 import Supplied
 import Supplies
@@ -1243,7 +1243,7 @@ positional fn take(s: &Session, at: u32) -> u64 {
 // The digest of all that the checker reads of the module or interface at [at] if it looks into what [made] says: this
 // compiler, what its tables hash from, what it is asked for, the text, what the others show, and the code that its
 // constants run and its lines with `=>` call. Returns `false` if something of that is not there.
-positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Sha256.digest_bytes]) -> bool {
+positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Pens.digest_bytes]) -> bool {
   let one = s.parts.get(at) else { return false }
   // A `migrate` reads a layout of what ran before.
   if s.own == "" or one.file == 0 or one.before != "" { return false }
@@ -1269,8 +1269,8 @@ positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Sh
   }
   if made.lent != "" {
     let mark = s.arena.mark()
-    let digest = stack([u8; Sha256.digest_bytes])
-    Sha256.hash(data = s.lend(made.lent), out = digest)
+    let digest = stack([u8; Pens.digest_bytes])
+    KeptDigests.hash(s.lend(made.lent), digest)
     s.arena.reset(mark)
     let _ = p.digest(digest)
   }
@@ -1285,16 +1285,23 @@ positional fn key_of(s: &Session, at: u32, made: &KeptModules.Made, to: &[u8; Sh
     }
   }
   if not p.is_whole() or s.room.short { return false }
-  Sha256.hash(data = p.text.used(), out = to)
+  KeptDigests.hash(p.text.used(), to)
   return true
 }
 
-/// Has the module or interface at [at] be the one of [bytes], which [lasting] gave in another process, if it would come
-/// out the same. [list] has to find the parts first, and [Session.own] has to say which compiler this is.
-export positional fn offer(s: &Session, at: u32, bytes: [u8]) {
+/// Returns where the bytes that [lasting] gave in another process have to go ([KeptModules.begin]), so that [offer] can
+/// take them. [Session.own] has to say which compiler this is.
+export positional fn place_for(s: &Session, p: &KeptModules.Place, front: [u8], count: u64) -> &[u8] {
+  return p.begin(front, count, s.own, &s.system()[0])
+}
+
+/// Has the module or interface at [at] be the one at [p], where the bytes are now, if it would come out the same.
+/// [list] has to find the parts first.
+export positional fn offer(s: &Session, at: u32, p: &KeptModules.Place) {
+  let made = p.settle()
   let one = &s.parts.used()[at] else { return }
-  if one.offered != 0 { return }
-  one.offered = KeptModules.read(bytes, s.own, &s.system()[0])
+  close_made(one.offered)
+  one.offered = made
   if one.offered != 0 { KeptModules.made_at(one.offered)[0].arena.count_as(u32(Purposes.Purpose.made)) }
 }
 
@@ -1317,7 +1324,7 @@ positional fn take_offered(s: &Session, at: u32) -> u64 {
   one.offered = 0
   if place == 0 { return 0 }
   let made = &KeptModules.made_at(place)[0]
-  let key = stack([u8; Sha256.digest_bytes])
+  let key = stack([u8; Pens.digest_bytes])
   if not s.keeps and s.sees_uncalled(at, made.sees) and s.key_of(at, &made, &key) and key == made.key {
     let room = stack(Supplies.Supply)
     room.open(&made.arena.source)
@@ -1417,7 +1424,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   if one.sort == .module and (s.anew > 0 or not one.is_kept) and tell_open(&s, at) { return true }
   one.state = if cut or one.is_broken then .failed else .checked
   if Views.is_zero(of = made.key) and one.state == .checked {
-    let key = stack([u8; Sha256.digest_bytes])
+    let key = stack([u8; Pens.digest_bytes])
     if s.key_of(at, &made, &key) { made.key = key }
   }
   if one.is_kept {
@@ -1576,8 +1583,8 @@ export positional fn accept(s: &Session, world: [u8], text: [u8], layouts: [Layo
 
 /// The digest of [text].
 export positional fn digest(s: &Session, text: [u8]) -> [u8] {
-  let made: &[u8] = s.room.zeros(Sha256.digest_bytes)
-  if let out = &made[0..Sha256.digest_bytes] { Sha256.hash(data = text, out = out) }
+  let made: &[u8] = s.room.zeros(Pens.digest_bytes)
+  if let out = &made[0..Pens.digest_bytes] { KeptDigests.hash(text, out) }
   return made
 }
 

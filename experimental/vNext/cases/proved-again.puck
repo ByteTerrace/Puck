@@ -1,0 +1,35 @@
+// The right side of a line with `=>` is put where its left side stood, with what the line proved of its own values: a
+// table is read at an index that is proved to lie in it, a number is divided by one that is proved not to be zero, and
+// a shift has a count below its width. Those proofs once stayed behind, and the code of whoever used the line was
+// refused.
+module ProvedAgain
+
+const one: [u64] = [3, 4, 5, 6]
+
+fn at(x: u64) -> u64 { return one[(x >> 3) & 3] }
+
+identity(x: u64) { at(x = x) => one[(x >> 3) & 3] }
+
+fn read(x: u64) -> u64 { return at(x = x) }
+
+fn part(x: u64, by: u64) -> u64 { return x / ((by & 7) + 1) }
+
+fn parted(x: u64, by: u64) -> u64 { return part(x = x, by = by) }
+
+identity(x: u64, by: u64) { parted(x = x, by = by) => x / ((by & 7) + 1) }
+
+fn divided(x: u64, by: u64) -> u64 { return parted(x = x, by = by) }
+
+fn down(x: u64, n: u64) -> u64 { return x >> (n & 63) }
+
+fn lowered(x: u64, n: u64) -> u64 { return down(x = x, n = n) }
+
+identity(x: u64, n: u64) { lowered(x = x, n = n) => x >> (n & 63) }
+
+fn shifted(x: u64, n: u64) -> u64 { return lowered(x = x, n = n) }
+
+example {
+  read(x = 8) == 4 and read(x = 31) == 6
+  divided(x = 100, by = 4) == 20 and divided(x = 100, by = 15) == 12
+  shifted(x = 256, n = 68) == 16
+}
