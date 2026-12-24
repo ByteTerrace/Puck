@@ -56,7 +56,8 @@ export struct Known {
   back: &[bool]        // Whether a jump to the label stands behind it ([goes_back]).
 }
 
-/// Begins with nothing known behind the first [body] notes of [n], which has so many [labels] that one may ask for.
+/// Begins with nothing known behind the first [body] notes of [n]. Of the first [labels] labels the caller says which
+/// ones a later jump goes to ([goes_back]). Any other label counts as one of these.
 export positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, labels: u32) {
   w.words = words
   w.body = body
@@ -67,8 +68,7 @@ export positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, l
   w.ready = not n.supply.short
 }
 
-/// Says that a jump to the [label] stands behind it, before the notes get there. Of a label that nobody could say it
-/// of, it is so.
+/// Says that a jump to the [label] stands behind it. That has to be said before the label is gone through.
 export positional fn goes_back(w: &Known, label: u32) { if label < length(w.back) { w.back[label] = true } }
 
 /// Does the notes of [n] from [first] on, all in one list with those that seldom run.
