@@ -5,6 +5,7 @@
 /// program writes the plans, and names them in the file `edit`, which the node reads (`spec/abi.md` §5).
 raw module Running
 import Arenas
+import Blueprints
 import Building
 import Builds
 import CardTimes
@@ -31,6 +32,13 @@ import Views
 import Workspace
 
 const nowhere: u32 = 0xFFFFFFFF
+
+// The exit code of a run whose node was ended before it had saved, since the end was asked for twice. Any other is that of
+// the node: 0 once the worlds are saved.
+const ended_hard: u32 = 6
+// What asks for the end may do so more than once within a moment: a terminal that closes, and `timeout`, send a signal
+// to `run` and to all of its group. Only what comes later (ns) asks for the end at once.
+const one_asking: u64 = 1000000000
 const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 const node_folders: [[u8]] = ["/src/node", "/src/os", "/src/gpu"]
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
@@ -57,6 +65,7 @@ struct Play {
   process: u32
   done: u32
   code: u32
+  bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
 }
 
 // ---- What every run needs
@@ -795,7 +804,12 @@ positional fn play_in(
     add(&m, &p, "--end")
     add(&m, &p, "low")
   }
-  // The launcher hears Ctrl+C itself, saves the worlds and ends. This program waits for that.
+  // The launcher saves the worlds and ends once its end of the bond is closed, which it also is if this program is killed.
+  // Of a Ctrl+C it hears itself as well. This program waits for that.
+  p.bond = Os.bond() else {
+    return Workspace.refuse(first = "the system gives no pipe to the launcher", second = "", third = "")
+  }
+  add_number(&m, &p, "--owner", p.bond.given)
   let _ = Os.listen_quit()
   let begun = length(heard(&m, p.root))
   var from = begun
@@ -835,16 +849,31 @@ positional fn play_in(
   var is_second = false
   var is_told = false
   var wait = pause(spent = 0)
+  // When the end was asked for, how often that was within [one_asking], and whether the node was ended without a save.
+  var asked_at: u64 = 0
+  var asked: u32 = 0
+  var is_hard = false
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = wait)
     let began = Shell.now()
+    let times = Os.times_asked()
+    if times != 0 and asked_at == 0 {
+      asked_at = began
+      Os.close(file = p.bond.kept)
+      p.bond.kept = 0
+    }
+    if sat(began - asked_at) <= one_asking { asked = times }
     let mark = m.arena.mark()
     // The launcher plays on without this program, so its number lies where one can find it.
     let process = atomic_add(u32, address(p.process), 0)
     if process != 0 and not is_told {
       is_told = m.write(m.room.joined([p.root, "/process"]), m.room.decimal(process), false)
     }
-    let is_new = follows and has_changed(&m, &watch, paths.used())
+    if times != asked and process != 0 and not is_hard {
+      is_hard = true
+      Os.end_process(process = process)
+    }
+    let is_new = follows and asked_at == 0 and has_changed(&m, &watch, paths.used())
     from = hear(&m, p.root, from, known.used())
     wait = pause(spent = sat(Shell.now() - began))
     if is_new {
@@ -861,9 +890,18 @@ positional fn play_in(
   other.close()
   watch.arena.close()
   if o.frames != 0 { CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used()) }
-  if p.code == 0xFFFFFFFF { return Workspace.refuse(first = "cannot start `", second = file, third = "`") }
+  Os.close(file = p.bond.given)
+  if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
+  if p.process == 0 { return Workspace.refuse(first = "cannot start `", second = file, third = "`") }
+  if p.code != 0 and is_hard {
+    Shell.warn("puckc: ended at once, as asked; the last save of the worlds may be the one before\n")
+    return ended_hard
+  }
+  if p.code > 255 {
+    Shell.warn("puckc: something ended the node; the last save of the worlds may be the one before\n")
+  }
   if p.code != 0 or not o.headless { return p.code }
-  return if say_all(&m, &p, names, &told) then 0 else 1
+  return if say_all(&m, &p, names, known.used(), &told) then 0 else 1
 }
 
 // The checkpoint [digest] of the store, if it is whole.
@@ -882,14 +920,41 @@ positional fn checkpoint(
   return view_from_pointer(&[Identities.Checkpoint], address(bytes), 1)
 }
 
+// Whether a port of one of [worlds] starts the worlds of [family], so that none runs by itself. The plan of each says it.
+positional fn is_started(m: &Shell.Shell, p: &Play, worlds: [Builds.World], family: [u8]) -> bool {
+  let front = m.room.joined([family, "."])
+  for one in worlds {
+    let plan = stack(Blueprints.Plan)
+    let pen = stack(Pens.Pen)
+    pen.read(m.read(m.room.joined([p.objects, "/", m.room.hex(one.digest)])) else "", &m.room.from)
+    if not Blueprints.pass(&pen, &plan) { continue }
+    let asks = plan.asks
+    for ask in asks {
+      if (ask.new or ask.key_bytes != 0) and Texts.starts_with(text = ask.source, front = front) { return true }
+    }
+  }
+  return false
+}
+
 // Says what each world holds in its last save, and writes all of it to `state.txt`.
-positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lists.List(u8)) -> bool {
+positional fn say_all(
+  m: &Shell.Shell,
+  p: &Play,
+  names: [Shell.Path],
+  worlds: [Builds.World],
+  told: &Lists.List(u8),
+) -> bool {
   let whole = stack(Lists.List(u8))
   var is_good = true
   for name in names {
     let entry = stack(Installs.World)
     if not entry_of(name.text, &entry) { continue }
     let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else {
+      if Views.is_zero(of = entry.newer) and is_started(&m, &p, worlds, name.text) {
+        Shell.say(name.text)
+        Shell.say(" starts with a question, so it has no save of its own\n")
+        continue
+      }
       Shell.warn("puckc: `")
       Shell.warn(name.text)
       Shell.warn("` has no save\n")
