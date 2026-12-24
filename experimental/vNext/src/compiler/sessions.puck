@@ -375,8 +375,8 @@ fn read_one(given: ptr) -> u32 {
   return 0
 }
 
-/// Reads all sources that [name_source] added, on the threads of [crew]. Returns the first one that is too large or that
-/// the system gives no memory for, or `none`.
+/// Reads all sources that [name_source] added, on the threads of [crew]. Returns the first one that is too large or
+/// that the system gives no memory for, or `none`.
 export positional fn read_sources(s: &Session, crew: Crews.Crew) -> u32? {
   let unread = stack(Lists.List(Unread))
   for k in 0..s.sources.count {
