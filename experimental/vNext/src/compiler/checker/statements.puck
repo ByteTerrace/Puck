@@ -2008,6 +2008,7 @@ struct Trial {
 // statement has a sound starting point. A broken local has no value, so its uses stop quietly in Expressions.named.
 positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
   let trial = remember(&c, c.draft.here(), save(&c, c.draft.region))
+  let said = c.told.book.mistakes.count
   c.given_up = nowhere
   let next = if rest.part == .whole then statement(&c, node) else second(&c, node, rest)
   if c.goes_on() or c.why == .no_room {
@@ -2021,6 +2022,7 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
   let is_unknown = c.why == .earlier_state
   if c.unseen == .none and not is_unknown and not c.is_unproved() { c.unseen = c.why }
   c.why = .none
+  if c.told.book.mistakes.count > said { TellTypes.joined_lines(&c, node) }
   let kind = c.kind(node)
   if c.given_up == node {
     // The field was meant to have a value, so nothing more is said of it.

@@ -14,7 +14,8 @@
 ## 1. Source and drawing
 
 Names match `[A-Za-z_][A-Za-z_0-9]*` and distinguish case. Built-ins need no import.
-Whitespace separates tokens. A newline before `(` or `[` starts a new value.
+Whitespace separates tokens. A newline before `(` or `[` starts a new value. Any other line goes on with an
+expression that it can: `-x` below `let y = a` makes that `a - x`.
 `//` ends at newline. Hex integers need `0x` and at least one hex digit. The `x` is lowercase.
 Source and text are UTF-8. Escape direction marks.
 

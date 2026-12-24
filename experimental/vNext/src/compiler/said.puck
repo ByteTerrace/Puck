@@ -114,6 +114,9 @@ export positional fn cut(b: &Book, to: Mark) {
   b.told = false
 }
 
+/// What is added to a message on two lines that are one expression, though the second looks like a new one.
+export const joined_lines: [u8] = "\nnote: The line that begins with `-`, `&` or `.` goes on with the one before it. Only `(` and `[` begin a new value on a new line.\nhelp: Put it in parentheses, as in `(-x)`, if it is a value of its own."
+
 // What [more] looks for in a text: where a part of the message begins, and what stands for something else.
 const marks: [[u8]] = [
   "\nnote: ",

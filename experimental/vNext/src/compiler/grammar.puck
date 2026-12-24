@@ -392,12 +392,7 @@ positional fn again(p: &Parser, i: u32) -> bool {
   return p.kind_at(i) == p.kind_at(wrap(i - 1)) and not p.begins_line(i) and p.text(i) == p.text(wrap(i - 1))
 }
 
-positional fn column_of(p: &Parser, i: u32) -> i32 {
-  let start = p.token(i).start
-  var line = start
-  while line > 0 and (p.tokens.source[line - 1] else 0) != '\n' bound Views.most { line = line - 1 }
-  return wrap(start - line)
-}
+positional fn column_of(p: &Parser, i: u32) -> i32 { return wrap(p.tokens.column(i)) }
 
 // Looks at the token where the parser stands.
 positional fn look(p: &Parser) {
@@ -1035,6 +1030,7 @@ positional fn then_else(p: &Parser, from: Mark) {
 positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> Operator depth tightest + 2 - least {
   let from = p.mark()
   let start = p.start
+  let first = p.at
   var top = Operator(0, .End)
   // What stands on the right of the last operator, which a second comparison is joined to.
   var right: [u8] = ""
@@ -1078,7 +1074,12 @@ positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> Operator dept
           right,
           "",
         )
-        p.book.more(p.start, p.start, "\nsuggestion: and {a} ")
+        let column: u32 = wrap(p.column)
+        if any(for i in first..p.at { p.tokens.looks_new(i, column) }) {
+          p.book.more(p.start, p.start, Said.joined_lines)
+        } else {
+          p.book.more(p.start, p.start, "\nsuggestion: and {a} ")
+        }
       }
       compared = true
     }

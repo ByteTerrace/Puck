@@ -1,0 +1,9 @@
+/// Two comparisons on two lines are one chain where the second line begins with `-`, which is what the message says.
+module Compared
+fn f(a: i32 in -9..=9) -> i32 in -9..=9 { return a }
+example {
+  let x = f(a = 3)
+  f(a = 3) == 3
+  // says S008 no edit "goes on with the one before it"
+  -x == -3
+}
