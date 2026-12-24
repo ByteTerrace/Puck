@@ -190,7 +190,9 @@ export positional fn paired(c: &Circuit, pairs: Pairs, a: Spans.Span, b: Spans.S
   for k in 0..a.count {
     let x = at(&c, a, k)
     let y = at(&c, b, k)
-    let made = if pairs == .both then both(&c, x, y) else if pairs == .either then either(&c, x, y) else differ(&c, x, y)
+    let made = if pairs == .both then both(&c, x, y)
+        else if pairs == .either then either(&c, x, y)
+        else differ(&c, x, y)
     c.room.push(&c.bits, made)
   }
   return since(&c, from)

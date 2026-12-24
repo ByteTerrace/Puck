@@ -1,0 +1,10 @@
+// Lines with `=>` that no trial of every input could settle: the check proves them.
+module ProvedIdentities
+fn mixed(x: u64) -> u64 { return wrap((x ^ (x >> 29)) * 0xBF58476D1CE4E5B9) }
+fn up(x: u64) -> u64 { return if mixed(x = x) == 77 then ~x else ~x }
+fn down(x: u64) -> u64 { return ~x }
+identity(x: u64) { down(x = up(x = x)) => x }
+fn rounded(x: u64, to: u64) -> u64 { return x & ~wrap(to - 1) }
+identity(x: u64, n: u32 in 0..64) {
+  rounded(x = rounded(x = x, to = 1 << n), to = 1 << n) => rounded(x = x, to = 1 << n)
+}

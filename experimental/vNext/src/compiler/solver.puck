@@ -138,13 +138,9 @@ positional fn reason_of(s: &Search, bit: u32) -> u32 { return s.reason[bit >> 1]
 positional fn place_of(s: &Search, bit: u32) -> u32 { return s.place[bit >> 1] else 0 }
 
 /// Looks for bits that meet all of [c], in at most [most] steps: the bits of clauses that it looks at. The bits of
-/// [found] are those then, by their numbers, and [proof] says for [holds] why there are none. [Clauses.steps] says how many it took.
-export positional fn solve(
-  c: &Clauses,
-  most: u64,
-  found: &Lists.List(bool),
-  proof: &Lists.List(u32),
-) -> Answer {
+/// [found] are those then, by their numbers, and [proof] says for [holds] why there are none. [Clauses.steps] says how
+/// many it took.
+export positional fn solve(c: &Clauses, most: u64, found: &Lists.List(bool), proof: &Lists.List(u32)) -> Answer {
   let s = stack(Search)
   let first = c.all.count
   s.first = first
@@ -397,7 +393,9 @@ positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)
   // The two bits that are watched are the last to become open again.
   var second: u32 = 0
   let bits = s.learned.used()
-  for j in 1..length(bits) { if second == 0 or level_of(&s, bits[j]) > level_of(&s, bits[second] else 0) { second = u32(j) } }
+  for j in 1..length(bits) {
+    if second == 0 or level_of(&s, bits[j]) > level_of(&s, bits[second] else 0) { second = u32(j) }
+  }
   let to = if second == 0 then 0 else level_of(&s, bits[second] else 0)
   if second > 1 and length(bits) > 1 {
     let one = bits[1]
@@ -485,10 +483,10 @@ property(seed: u64, count: u32 in 0..=60) {
   for _ in 0..count {
     draw = hash(draw)
     add(&a.c, [
-      u32(2 + (draw & 15)),
-      u32(2 + ((draw >> 8) & 15)),
-      u32(2 + ((draw >> 16) & 15))
-    ])
+        u32(2 + (draw & 15)),
+        u32(2 + ((draw >> 8) & 15)),
+        u32(2 + ((draw >> 16) & 15))
+      ])
   }
   a.c.count = 9
   let answer = solve(&a.c, 1000000, &a.found, &a.proof)

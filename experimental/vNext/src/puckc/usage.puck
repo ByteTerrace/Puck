@@ -215,7 +215,11 @@ const lines: [Line] = [
     true,
     "                                          their table, for all values, constants and ranges of each choice of types. Say for"
   ),
-  ("proofs", true, "                                          which types there is no proof. Exit 1 if a rule is wrong."),
+  (
+    "proofs",
+    true,
+    "                                          which types there is no proof. Exit 1 if a rule is wrong."
+  ),
   ("ask", false, "puckc ask <name> [<path>... [--and <path>...]...]"),
   (
     "ask",

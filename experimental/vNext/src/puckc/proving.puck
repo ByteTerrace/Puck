@@ -35,7 +35,10 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let told = stack(Told)
     if not rule(&m, &arena, text, &told) { break }
     Shell.say_number(nth)
-    Shell.say(if told.differs != 0 then " WRONG " else if told.unknown != 0 then " part  " else if told.proved == 0 then " none  " else " whole ")
+    Shell.say(if told.differs != 0 then " WRONG "
+        else if told.unknown != 0 then " part  "
+        else if told.proved == 0 then " none  "
+        else " whole ")
     Shell.say(text)
     Shell.say("\n    proved for ")
     Shell.say_number(told.proved)

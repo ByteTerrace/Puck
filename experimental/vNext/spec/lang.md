@@ -1053,6 +1053,12 @@ on it. A limit on one parameter belongs into its type, as in `to: T in 1..`.
 Each version of the function is tried, but not that for `float32`: on the ends of
 what its parameters can be, on every value where there are few, and on drawn ones.
 
+Where not all inputs were tried, `check` also looks for a proof of each line with `=>`, over the bits of
+both sides. An input that it finds is run like a drawn one, and shown (`X004`). Its
+limits are counted in steps, so the answer is the same on every machine. `check` says how many
+lines it proved. A line that it neither proved nor refuted is only counted there, and still used.
+`puckc proofs` asks the same of the rules of the operators.
+
 - Both sides must have the same value for each input that meets the condition (`X004`).
   At least 32 inputs must meet it, or one where all that there are were tried.
 - A line calls the function that it stands behind: on its left side if it has `=>`.

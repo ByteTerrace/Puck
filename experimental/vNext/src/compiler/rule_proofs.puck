@@ -3,8 +3,8 @@
 /// constants on the right side and behind `when` are exact numbers, and a rule whose result has no place in its type
 /// does not hold. The question is then whether the left side can have a value that the right side does not have.
 ///
-/// [RuleTrials] tries the same rules on drawn values, with the real [Rules.find] and [Rules.replace]. That finds what is
-/// wrong in those two. This finds what is wrong in a rule.
+/// [RuleTrials] tries the same rules on drawn values, with the real [Rules.find] and [Rules.replace]. That finds what
+/// is wrong in those two. This finds what is wrong in a rule.
 module RuleProofs
 import Arenas
 import Circuits
@@ -174,7 +174,7 @@ positional fn asks_alone(terms: [Rules.Term], nth: u32) -> Asks {
   for k in 0..length(terms) {
     let term = terms[k]
     let next = terms[k + 1] else { break }
-    let after = terms[k + 2] else { break }
+    let after = terms[k + 2] else next
     let third = terms[k + 3] else after
     let is_mine = next.is == .constant and next.number == nth
     if term.is == .power {
@@ -204,12 +204,12 @@ positional fn asks_power(terms: [Rules.Term], nth: u32) -> Asks {
     let before = asks_alone(terms, other)
     if before == .nothing or before == .one { continue }
     let is_tied = own == .count and any(for k in 0..length(terms) {
-      terms[k].op == .equal
-          and is_letter(terms, k + 1, other)
-          and (terms[k + 2] else terms[k]).op == .shift_left
-          and (terms[k + 3] else terms[k]).number == 1
-          and is_letter(terms, k + 4, nth)
-    })
+          terms[k].op == .equal
+              and is_letter(terms, k + 1, other)
+              and (terms[k + 2] else terms[k]).op == .shift_left
+              and (terms[k + 3] else terms[k]).number == 1
+              and is_letter(terms, k + 4, nth)
+        })
     return if is_tied then .count else .nothing
   }
   return own
@@ -246,7 +246,8 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   let is_bits = op.within(.bits_and, .bits_xor) or op == .complement or op.is_comparison()
   let is_order = op == .least or op == .greatest or op == .clamp
   if (kind == .bool or kind == .ptr) and not is_bits { r.is_off = true }
-  if (kind.is_fixed() or kind == .snorm16) and (op == .remainder or op.within(.bits_and, .rotate_right) or op == .complement) {
+  if (kind.is_fixed() or kind == .snorm16)
+      and (op == .remainder or op.within(.bits_and, .rotate_right) or op == .complement) {
     r.is_off = true
   }
   if kind == .snorm16 and not op.is_comparison() and not is_order { r.is_off = true }
@@ -269,7 +270,7 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   }
   if is_claim and op == .multiply {
     let is_known = Circuits.known(&c, a.word) != none or Circuits.known(&c, b.word) != none
-    if is_known or wide <= 8 {
+    if is_known {
       let count = 2 * wide
       let x = Circuits.wide(&c, a.word, count, has_sign)
       let y = Circuits.wide(&c, b.word, count, has_sign)
@@ -298,13 +299,7 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   if op == .clamp and kind.is_fixed() { fits = Circuits.less(&c, d.word, b.word, true) ^ 1 }
   let row = Pir.Step(op = op, mode = if wraps then .wrap else .proved)
   let lane = Proofs.Lane(x = a.word, y = b.word, z = d.word, from = kind, by = b.kind, to = gives)
-  let word = Proofs.one_lane(&r.w, row, lane) else Proofs.any_word(
-    &r.w,
-    row,
-    0,
-    [a.word, b.word, d.word],
-    width(gives),
-  )
+  let word = Proofs.one_lane(&r.w, row, lane) else Proofs.any_word(&r.w, row, 0, [a.word, b.word, d.word], width(gives))
   if is_claim and op == .shift_left {
     let way: Circuits.Way = if has_sign then .signed else .down
     fits = Circuits.both(&c, fits, Circuits.same(&c, Circuits.shifted(&c, word, b.word, way), a.word))
@@ -346,14 +341,7 @@ positional fn left(r: &Rule, k: u32, kind: Kinds.Kind) -> Given depth deepest bo
     let own = left(&r, first, from) else Given()
     if r.is_off { return number(&r, 0, kind) }
     // Only what fits is converted. What does not saturates in a fixed-point number, and then has another value.
-    let lane = Proofs.Lane(
-      x = own.word,
-      y = own.word,
-      z = own.word,
-      from = from,
-      by = from,
-      to = kind,
-    )
+    let lane = Proofs.Lane(x = own.word, y = own.word, z = own.word, from = from, by = from, to = kind)
     let word = Proofs.one_lane(&r.w, Pir.Step(op = .convert), lane) else {
       r.is_off = true
       return number(&r, 0, kind)
@@ -400,7 +388,14 @@ positional fn worked(r: &Rule, op: Pir.Op, a: Given, b: Given) -> Given {
   if op == .bits_and { return Given(word = Circuits.paired(&c, .both, x, y)) }
   if op == .bits_or { return Given(word = Circuits.paired(&c, .either, x, y)) }
   if op == .complement { return Given(word = Circuits.opposite(&c, x)) }
-  let lane = Proofs.Lane(x = x, y = y, z = y, from = .i128, by = .i128, to = if op.is_comparison() then .bool else .i128)
+  let lane = Proofs.Lane(
+    x = x,
+    y = y,
+    z = y,
+    from = .i128,
+    by = .i128,
+    to = if op.is_comparison() then .bool else .i128,
+  )
   if op.is_comparison() {
     let word = Proofs.one_lane(&r.w, Pir.Step(op = op), lane) else none_there.word
     return Given(word = Circuits.wide(&c, word, exact, false))
@@ -602,4 +597,42 @@ positional fn whole_kind(of: [Rules.Term], r: &Rule) -> Kinds.Kind {
     if term.is != .step or term.op == .select { break }
   }
   return next_kind(&r)
+}
+
+// ---- Trials
+
+// A rule and what comes of it for the types with these places in [kinds].
+struct Sample { text: [u8] first: u32 second: u32 = 0 power: u32 = 0 outcome: Outcome = .proved }
+
+const samples: [Sample] = [
+  // Sums that are put together in another order, in all 64 bits,
+  Sample(text = "x + a - b => x - (b - a) when once", first = 7),
+  // a division by whatever is not zero,
+  Sample(text = "x % a => x - x / a * a when a != 0 and bits(x) <= 64", first = 3),
+  // a power of two,
+  Sample(text = "x * a => x << log(a) when power(a)", first = 8, power = 5),
+  // and what is known of a range.
+  Sample(text = "x & a => x when low(x) >= 0 and (fill(high(x)) & ~a) == 0", first = 1),
+  // The other sign,
+  Sample(text = "x + a - b => x - (a - b)", first = 5, outcome = .differs),
+  // one too many,
+  Sample(text = "x < y => true when high(x) <= low(y)", first = 1, outcome = .differs),
+  // a number below zero that is shifted,
+  Sample(text = "x / a => x >> log(a) when power(a)", first = 2, power = 4, outcome = .differs),
+  // and ends that lie the wrong way round.
+  Sample(text = "clamp(x, a, b) => max(x, a) when b >= high(x)", first = 1, outcome = .differs)
+]
+
+property(nth: u32 in 0..length(samples)) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1000000]))
+  let terms = stack(Lists.List(Rules.Term))
+  let one = samples[nth]
+  Rules.read(text = one.text, to = &terms, from = &arena.source) == none
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let case = stack(Case(power = one.power))
+  case.types[0] = one.first
+  case.types[1] = one.second
+  prove(&room, terms.used(), &case) == one.outcome
 }
