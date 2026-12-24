@@ -402,8 +402,7 @@ positional fn anchor(a: &Answers.Answer, tree: &Grammar.Tree, one: Place) -> [u8
 }
 
 positional fn kind_of(kind: Grammar.SyntaxKind) -> [u8] {
-  if kind == .Function { return "Function" }
-  if kind == .InterfaceFunction { return "InterfaceFunction" }
+  if kind == .Function or kind == .InterfaceFunction { return "Function" }
   if kind == .Constant { return "Constant" }
   if kind == .Rules { return "Rules" }
   if kind == .Struct { return "Struct" }
@@ -450,15 +449,49 @@ positional fn leads(a: &Answers.Answer, j: &Job, page: u32, at: u32, end: u32, f
 }
 
 // The line [line] of the page [page] with its links as Markdown has them. That to a parameter is only code, as a
-// parameter has no place of its own.
+// parameter has no place of its own. Indented code lines and inline backtick spans are left alone.
 positional fn linked(a: &Answers.Answer, j: &Job, page: u32, line: Grammar.Span, folder: [u8]) -> [u8] {
   let t = &a.table
   let text = (t.sources.get((t.pages.get(page) else Symbols.Page()).source) else Symbols.Source()).text
+  let raw = text[line.start..line.end] else ""
+  if (raw[0..4] else "") == "    " { return raw }
   let all = stack(Lists.List(u8))
   let room = &t.room
   var at = line.start
   while at < line.end bound nowhere {
     let c = text[at] else ' '
+    if c == '`' {
+      var ticks: u32 = 0
+      var scan = at
+      while scan < line.end and (text[scan] else ' ') == '`' bound nowhere {
+        wrap(ticks += 1)
+        wrap(scan += 1)
+      }
+      var close = scan
+      var found = false
+      while close < line.end bound nowhere {
+        if (text[close] else ' ') != '`' {
+          wrap(close += 1)
+          continue
+        }
+        var run: u32 = 0
+        while close < line.end and (text[close] else ' ') == '`' bound nowhere {
+          wrap(run += 1)
+          wrap(close += 1)
+        }
+        if run == ticks {
+          room.push_all(&all, text[at..close] else "")
+          at = close
+          found = true
+          break
+        }
+      }
+      if not found {
+        room.push_all(&all, text[at..scan] else "")
+        at = scan
+      }
+      continue
+    }
     var end = wrap(at + 1)
     if c == '[' {
       while end < line.end and (is_plain(text[end] else ' ') and (text[end] else '/') != '/') bound nowhere {
@@ -594,6 +627,68 @@ positional fn say_runs(a: &Answers.Answer, all: u32) -> [u8] {
   return made.used()
 }
 
+// Writes the type [at] of [types] without any `in low..=high` ranges, recursively.
+positional fn write_bare_type(p: &Pens.Pen, types: [Interfaces.Type], at: u32) depth 64 bound Views.most {
+  let of = types[at] else { return }
+  let kind = Kinds.Kind(of.kind) else .none
+  let count = Texts.decimal(of.count, stack([u8; Texts.longest_number]))
+  if let held = Interfaces.held_by(types, at) {
+    write_bare_type(&p, types, held)
+    let _ = p.raw_bytes("?")
+    return
+  }
+  match of.form {
+    none, behaviour { let _ = p.raw_bytes(of.low) }
+    exact {
+      let _ = p.raw_bytes(of.home)
+      if of.name != "1" {
+        let _ = p.raw_bytes("/")
+        let _ = p.raw_bytes(of.name)
+      }
+    }
+    number, ranged {
+      let _ = p.raw_bytes(kind.name())
+      if of.count > 1 {
+        let _ = p.raw_bytes("x")
+        let _ = p.raw_bytes(count)
+      }
+    }
+    special, owner, open, zeroed, compared, zeroed_and_compared { let _ = p.raw_bytes(of.name) }
+    record, begun, asking, given, named, member {
+      if of.home != "" {
+        let _ = p.raw_bytes(of.home)
+        let _ = p.raw_bytes(".")
+      }
+      let _ = p.raw_bytes(of.name)
+      if of.form == .member { let _ = p.raw_bytes(".Id") }
+      for i in 0..length(of.given) {
+        let _ = p.raw_bytes(if i == 0 then "(" else ", ")
+        write_bare_type(&p, types, of.given[i])
+      }
+      if length(of.given) != 0 { let _ = p.raw_bytes(")") }
+    }
+    array, table, population, view {
+      if of.form == .view and of.marks & Interfaces.is_written != 0 { let _ = p.raw_bytes("&") }
+      let single = of.form == .view and of.marks & Interfaces.is_one != 0
+      if not single { let _ = p.raw_bytes("[") }
+      write_bare_type(&p, types, of.of)
+      if not single and (of.form != .view or of.count != 0) {
+        let _ = p.raw_bytes(if of.form == .population then "; ..=" else "; ")
+        let _ = p.raw_bytes(count)
+      }
+      if not single { let _ = p.raw_bytes("]") }
+    }
+    reference {
+      let _ = p.raw_bytes("&")
+      write_bare_type(&p, types, of.of)
+    }
+    optional {
+      write_bare_type(&p, types, of.of)
+      let _ = p.raw_bytes("?")
+    }
+  }
+}
+
 // The type [at] of the interface of [page] without its range.
 positional fn type_text(a: &Answers.Answer, page: u32, at: u32) -> [u8] {
   let found = a.faced(page)
@@ -601,15 +696,13 @@ positional fn type_text(a: &Answers.Answer, page: u32, at: u32) -> [u8] {
   let types = found[0].face.types
   let p = stack(Pens.Pen)
   p.write(&a.table.room.from)
-  let of = types[at] else { return "" }
-  if of.form == .ranged { return (Kinds.Kind(of.kind) else .none).name() }
-  Interfaces.type_text(&p, types, at)
+  write_bare_type(&p, types, at)
   return p.text.used()
 }
 
 positional fn gives(a: &Answers.Answer, page: u32, f: Interfaces.Function) -> [u8] {
   let text = type_text(&a, page, f.gives)
-  return if text == "none" then "" else text
+  return if text == "none" or text == "nothing" then "" else text
 }
 
 // ---- The pages
@@ -858,31 +951,59 @@ positional fn put_taking(p: &Pens.Pen, type: [u8], gives: bool, link: [u8], decl
   let _ = p.string(declared)
 }
 
+// A type seen in one version of a function, keeping the highest count across versions.
+struct SeenType { type: [u8] = "" gives: bool = false count: u32 = 0 most: u32 = 0 }
+
 // Puts what the page of types shows of the page [page] behind [p].
 positional fn take_page(a: &Answers.Answer, j: &Job, page: u32, p: &Pens.Pen) {
   let leaf = j.leaves[page] else { return }
   let tree = &tree_of(&a, page)[0]
   let name = (a.table.pages.get(page) else Symbols.Page()).name
   let _ = p.flag(section_of(&a, &j, page) == 0)
+  let room = &a.table.room
   for k in leaf.first..sat(leaf.first + leaf.count) {
     let one = j.places.get(k) else { break }
     if not one.seen or one.head != k { continue }
     let kind = tree.kind(one.node)
     if kind == .Struct or kind == .Enum {
-      let declared = a.table.room.joined([leaf.label, "](", destination(&a, &j, "", k, "")])
-      put_taking(&p, a.table.room.joined([name, ".", one.name]), false, "", declared)
+      let declared = room.joined([leaf.label, "](", destination(&a, &j, "", k, "")])
+      put_taking(&p, room.joined([name, ".", one.name]), false, "", declared)
     }
     if not is_function(kind) { continue }
-    let link = a.table.room.joined(["[`", leaf.label, ".", one.name, "`](", destination(&a, &j, "", k, ""), ")"])
+    let link = room.joined(["[`", leaf.label, ".", one.name, "`](", destination(&a, &j, "", k, ""), ")"])
+    let seen = stack(Lists.List(SeenType))
     for f in forms(&a, page, one.name) {
+      for n in 0..seen.count { if let s = &seen.used()[n] { s.count = 0 } }
       let takes = f.takes
       for type in takes {
         let text = type_text(&a, page, type)
-        if text != "" { put_taking(&p, text, false, link, "") }
+        if text == "" { continue }
+        var found = false
+        for n in 0..seen.count {
+          let s = &seen.used()[n] else { break }
+          if not s.gives and s.type == text {
+            sat(s.count += 1)
+            if s.count > s.most { s.most = s.count }
+            found = true
+            break
+          }
+        }
+        if not found { room.push(&seen, SeenType(type = text, gives = false, count = 1, most = 1)) }
       }
       let given = gives(&a, page, f)
-      if given != "" { put_taking(&p, given, true, link, "") }
+      if given != "" {
+        var found = false
+        for n in 0..seen.count {
+          let s = &seen.used()[n] else { break }
+          if s.gives and s.type == given {
+            found = true
+            break
+          }
+        }
+        if not found { room.push(&seen, SeenType(type = given, gives = true, count = 1, most = 1)) }
+      }
     }
+    for s in seen.used() { for _ in 0..s.most { put_taking(&p, s.type, s.gives, link, "") } }
   }
   let _ = p.flag(false)
 }
@@ -941,7 +1062,9 @@ export positional fn types(a: &Answers.Answer, made: [Made]) {
     if section == 0 or is_common != is_world {
       say_times(&a, times)
       times = 0
-      a.say(if is_world then "\n## World types\n" else "\n## Engine types\n")
+      a.say(if is_world then "\n## World types\n"
+          else if section == 0 then "\n## Engine types\n"
+          else "\n\n## Engine types\n")
       section = 1
       is_common = is_world
       was = Taking()
@@ -991,8 +1114,8 @@ positional fn is_taken_before(a: Taking, b: Taking) -> bool {
   let y = bare(b.type)
   if not Texts.is_same_word(a = x, b = y) { return Texts.is_word_before(a = x, b = y) }
   if a.type != b.type {
-    return Views.is_less(a = b.type, b = a.type) != (length(a.type) < length(b.type))
-        and length(a.type) <= length(b.type)
+    return if length(a.type) != length(b.type) then length(a.type) < length(b.type)
+        else Views.is_less(a = a.type, b = b.type)
   }
   if (a.link == "") != (b.link == "") { return a.link == "" }
   if a.gives != b.gives { return b.gives }
@@ -1208,9 +1331,9 @@ positional fn say_code(a: &Answers.Answer, j: &Job, one: Place, shown: &Coded.Sh
   let start = tree_of(&a, one.page)[0].span(one.node).start
   a.say("<details>\n<summary>Machine code on Zen 2")
   if shown.version != "" {
-    a.say(", for `")
+    a.say(", for <code>")
     a.say(shown.version)
-    a.say("`")
+    a.say("</code>")
   }
   a.say_count(": ", shown.count, if shown.count == 1 then " instruction, " else " instructions, ")
   a.say_count("", shown.bytes, if shown.bytes == 1 then " byte" else " bytes")
