@@ -20,6 +20,7 @@ import Pages
 import Pir
 import Reports
 import Supplies
+import Swaps
 import Texts
 import TrialCode
 
@@ -644,7 +645,7 @@ positional fn tell(
   }
   if image != nowhere {
     if i.items.count > 0 { room.push(&to, ' ') }
-    write_code(&room, &to, &code, code.isa(image), t.tired)
+    write_code(&room, &to, &code, code.isa(image), t.tired, Swaps.has_any(&m))
     if code.ended.way == .returned { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
   } else if t.stop != .done {
     room.push_all(&to, if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
@@ -662,7 +663,14 @@ positional fn tell(
 }
 
 // Writes what the machine code did, for which the block held in the interpreter.
-positional fn write_code(r: &Supplies.Supply, to: &Lists.List(u8), code: &TrialCode.Code, isa: u32, is_tired: bool) {
+positional fn write_code(
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  code: &TrialCode.Code,
+  isa: u32,
+  is_tired: bool,
+  has_identity: bool,
+) {
   r.push_all(&to, "The machine code")
   if isa != 0 { r.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
   if code.ended.way == .returned {
@@ -676,6 +684,12 @@ positional fn write_code(r: &Supplies.Supply, to: &Lists.List(u8), code: &TrialC
   // The interpreter gives up on a call that takes long, and then knows nothing of it.
   if is_tired {
     r.push_all(&to, ". The interpreter did not come to the end.")
+  } else if has_identity {
+    // Only the machine code has the right sides of `=>` in it.
+    r.push_all(
+      &to,
+      " and the interpreter does not. Either an `identity` with `=>` does not hold, or `puckc` has a fault.",
+    )
   } else {
     r.push_all(&to, " and the interpreter does not, which is a fault of `puckc`.")
   }

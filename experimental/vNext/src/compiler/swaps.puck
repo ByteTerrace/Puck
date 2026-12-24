@@ -124,7 +124,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -
 /// Puts the names of the functions of [m] with the code of an `identity` behind [to], so that [Merged.keep] leaves
 /// them: those with a line of which all that its left side calls is reached from [to].
 export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, to: &Lists.List(u32)) {
-  if not any(for one in m.functions.used() { is_identity(&m, one) }) { return }
+  if not has_any(&m) { return }
   let lines = stack(Lines)
   read_lines(&room, &m, &lines)
   let met: &[bool] = room.zeros(m.symbols.count)
@@ -164,6 +164,11 @@ export positional fn judge(room: &Supplies.Supply, m: &Pir.Module, row: u32, to:
 
 /// Whether [name] is that of the code of an `identity`, as [Examples] gives it.
 export positional fn is_name(name: [u8]) -> bool { return Texts.find(text = name, part = "'identity") != none }
+
+/// Whether [m] has the code of an `identity`, so that a wrong one may have changed what it does.
+export positional fn has_any(m: &Pir.Module) -> bool {
+  return any(for one in m.functions.used() { is_identity(&m, one) })
+}
 
 positional fn is_identity(m: &Pir.Module, one: Pir.Function) -> bool {
   return is_name(Pir.text(of = &m, symbol = one.name))

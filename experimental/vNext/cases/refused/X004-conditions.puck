@@ -5,6 +5,10 @@ identity(x: u32, to: u32 in 1..) {
   // says X004 "The two sides of this `identity` differ"
   down(x = x, to = to) => x
 }
+// What the compiler took from a wrong line shows in the machine code of others.
+fn down_by(x: u32, to: u32 in 1..) -> u32 { return down(x = x, to = to) }
+// says X004 "Either an `identity` with `=>` does not hold"
+property(x: u32, to: u32 in 2..=9) { down_by(x = x, to = to) % to == 0 }
 fn capped(x: u32) -> u32 { return min(x, 1000) }
 identity(x: u32 in 0..=1001) {
   // says X004 "The two sides of this `identity` differ", "`x = 1001`"
