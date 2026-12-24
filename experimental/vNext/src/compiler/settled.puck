@@ -408,7 +408,9 @@ positional fn why(m: &Pir.Module, room: &Supplies.Supply, of: Swaps.Verdict) -> 
   if of.why == .loose {
     return "What has to hold for it asks about a number that its left side does not hand over, so nothing says there what that is."
   }
-  if of.why == .chooses { return "One of its sides has a choice, a loop or a block in it. A function can have these." }
+  if of.why == .chooses {
+    return "Its left side has a choice, a loop or a block in it, or its right one a loop without a limit. A function can have these."
+  }
   if of.why == .types { return "Its sides are of different types." }
   let does = if of.does == .memory then "` works with memory, so its calls stay where they are."
       else if of.does == .stops

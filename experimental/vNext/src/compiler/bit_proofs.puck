@@ -118,8 +118,9 @@ export struct Named { lane: u32 kind: Kinds.Kind is: u256 }
 
 /// A word for each case of which [decide] can ask by itself, since a shift only names bits then: one that says how far
 /// something is shifted, whose cases are its numbers, or with [is_lowest] one whose lowest set bit somebody asked for,
-/// whose cases are the places of that. One that [is_power] has no other bit set where that is asked.
-export struct Split { word: Spans.Span is_lowest: bool is_power: bool = false }
+/// whose cases are the places of that. One that [is_power] has no other bit set where that is asked. Those that are
+/// [is_first] are taken before the others.
+export struct Split { word: Spans.Span is_lowest: bool is_power: bool = false is_first: bool = false }
 
 /// What came of a division of two numbers of [kind] on the way where [comes] is set. Its words can be made of bits that
 /// are so only there.
@@ -893,18 +894,37 @@ positional fn pinned(w: &Walk, word: Spans.Span) -> Spans.Span {
 }
 
 /// Does what [ask] does, and where that does not come to an end soon asks for each case of a word on which much hangs
-/// ([Split]). All of it together takes [patience] steps at most.
+/// ([Split]). All of it together takes [patience] steps at most, or ten times as many for the cases of a power of two.
 export positional fn decide(w: &Walk, bit: u32) -> Asked { return decided(&w, bit, (what, a, b) { }) }
 
 positional fn decided(w: &Walk, bit: u32, watch: fn(what: Audits.Event, a: u32, b: u32)) -> Asked {
+  let mark = w.numbers.count
   let found = ask(&w, bit, if w.splits.count == 0 then patience else w.quick, Spans.Span())
-  if found.answer != .unknown or w.splits.count == 0 { return found }
+  let is_loose = found.answer == .found and has_power(&w, 0)
+  if (found.answer != .unknown and not is_loose) or w.splits.count == 0 { return found }
+  let had = stack(Lists.List(u256))
+  w.c.room.push_all(&had, w.numbers.used()[mark..] else [])
+  w.numbers.truncate(mark)
   // One question for the whole says more than one for each case ([tell_whole]).
   let tells = w.tells
   w.tells = false
-  let rest = apart(&w, bit, 0, sat(patience - found.steps), watch) else nothing
+  // Each power of two is a question of its own, and the first without an answer ends it.
+  let most = if has_power(&w, 0) then 10 * patience else patience
+  let rest = apart(&w, bit, 0, sat(most - found.steps), watch) else nothing
   w.tells = tells
-  return Asked(answer = rest.answer, steps = sat(found.steps + rest.steps), size = rest.size)
+  let steps = sat(found.steps + rest.steps)
+  if rest.answer != .unknown or not is_loose { return Asked(answer = rest.answer, steps = steps, size = rest.size) }
+  w.numbers.truncate(mark)
+  w.c.room.push_all(&w.numbers, had.used())
+  return Asked(answer = .found, steps = steps, size = 0)
+}
+
+// Whether there is a power of two to ask for the cases of, beside those that [met] has a bit for. What a division by it
+// gives is worked out in each case, so an input that was found without that says little.
+positional fn has_power(w: &Walk, met: u32) -> bool {
+  return any(for k in 0..min(w.splits.count, most_splits) {
+    (met >> k) & 1 == 0 and (w.splits.get(k) else Split(word = Spans.Span(), is_lowest = false)).is_power
+  })
 }
 
 // Asks for [bit] in each case of one of the words of [Walk.splits]: of the first that leaves nothing to ask in its first
@@ -922,15 +942,19 @@ positional fn apart(
     // In a case little may be left to ask.
     let one = ask(&w, bit, w.quick, Spans.Span())
     sat(steps += one.steps)
-    if one.answer != .unknown { return Asked(answer = one.answer, steps = steps, size = one.size) }
+    let is_loose = one.answer == .found and has_power(&w, met)
+    if one.answer != .unknown and not is_loose { return Asked(answer = one.answer, steps = steps, size = one.size) }
   }
   for k in 0..min(w.splits.count, most_splits) {
     if (met >> k) & 1 == 1 { continue }
     let by = w.splits.get(k) else { break }
-    let is_settled = by.is_power or rebuilt(&w, bit, by.word, case_of(&w, by, 0)) == Circuits.no
-    sat(steps += w.rebuilt)
-    if is_settled { nth = k }
-    if is_settled { break }
+    if not by.is_first {
+      let is_settled = rebuilt(&w, bit, by.word, case_of(&w, by, 0)) == Circuits.no
+      sat(steps += w.rebuilt)
+      if not is_settled { continue }
+    }
+    nth = k
+    break
   }
   if nth == nowhere {
     let one = ask(&w, bit, min(short_patience, sat(most - steps)), Spans.Span())
@@ -943,8 +967,9 @@ positional fn apart(
   var is_any = Circuits.no
   for k in 0..(if by.is_lowest then min(by.word.count, 256) + 1 else 1u32 << min(by.word.count, 8)) {
     let only = case_of(&w, by, k)
-    let here = rebuilt(&w, bit, by.word, only)
-    sat(found.steps += w.rebuilt)
+    // Of what is worked out in the case alone these gates say nothing yet, and [asked_in_case] makes them anyway.
+    let here = if by.is_first then bit else rebuilt(&w, bit, by.word, only)
+    if not by.is_first { sat(found.steps += w.rebuilt) }
     let mark = Ways.mark(&w.here)
     let is_it = Circuits.same(&w.c, by.word, only)
     is_any = Circuits.either(&w.c, is_any, is_it)
@@ -1029,8 +1054,10 @@ positional fn rebuilt(w: &Walk, bit: u32, word: Spans.Span, only: Spans.Span) ->
   return now
 }
 
-// Nothing but the types, which is enough for a power of two, and the facts that say how large what is left is.
+// Nothing but the types, which is enough for a power of two, then what is left, which is less than the divisor and has
+// the sign of what was divided, and then all that is said of sizes.
 const types_alone: u32 = facts_of([.types])
+const rests_alone: u32 = facts_of([.types, .less, .sign])
 const sizes_alone: u32 = facts_of([.types, .less, .rest, .sign, .stays])
 
 positional fn facts_of(whys: [Ways.Why]) -> u32 {
@@ -1051,9 +1078,11 @@ positional fn line(w: &Walk, bit: u32, watch: fn(what: Audits.Event, a: u32, b: 
   var from = at
   var before = Spans.Span()
   var found = decided(&w, bit ^ 1, watch)
-  if found.answer != .never and put_divisions(&w) {
+  let has_divisions = found.answer != .never and put_divisions(&w)
+  let has_powers = found.answer == .unknown and put_powers(&w)
+  if has_divisions or has_powers {
     // Often a few of these facts are enough, and the search is shorter without the rest.
-    for only in stack([types_alone, sizes_alone, 0]) {
+    for only in stack([types_alone, rests_alone, sizes_alone, 0]) {
       let next = w.numbers.count
       w.only = only
       w.falls = 0
@@ -1822,27 +1851,54 @@ positional fn put_divisions(w: &Walk) -> bool {
     // If what holds here says that the divisor is a power of two, each of these is a case of its own, and what it gives
     // is worked out there. That is what is asked for first: how far something is shifted often hangs on it. The opposite
     // of one is none, whatever its size.
-    if Circuits.known(&c, one.y) != none { continue }
-    let below = Circuits.difference(&c, one.y, Circuits.number(&c, 1, wide))
-    let is_more = Circuits.any_of(&c, Circuits.paired(&c, .both, one.y, below))
-    let was = w.only
-    w.only = types_alone
-    // From one place to the next that is easy to see, whatever was lost before.
-    w.falls = 0
-    let is_power = ask(&w, is_more, short_patience, Spans.Span()).answer == .never
-    w.only = was
-    if is_power { splits_first(&w, one.y) }
+    if split_power(&w, one.y) and has_sign and Circuits.known(&c, one.x) == none {
+      // Before that come the signs of what is divided and of what is left: without any, little is left to ask.
+      let top = wide - 1 else 0
+      let signs = Circuits.joined(&c, Circuits.part(one.x, top, 1), Circuits.part(one.rest, top, 1))
+      splits_first(&w, Split(word = signs, is_lowest = false, is_first = true))
+    }
   }
   return w.divisions.count != 0
 }
 
-// Has [decide] ask first for each power of two that [word] can be, and not for the places of its lowest set bit.
-positional fn splits_first(w: &Walk, word: Spans.Span) {
+// The most parameters that are asked whether they are powers of two.
+const most_asked: u32 = 8
+
+// Does so for the parameters, of which `when` can say that they are powers of two. Returns whether it does of any.
+positional fn put_powers(w: &Walk) -> bool {
+  if w.asks.count == 0 { return false }
+  var is_any = false
+  for k in 0..min(w.params.count, most_asked) {
+    if split_power(&w, w.params.get(k) else Spans.Span()) { is_any = true }
+  }
+  return is_any
+}
+
+// Has [decide] ask first for each power of two that [word] can be if what holds here says that it is one, or 0.
+positional fn split_power(w: &Walk, word: Spans.Span) -> bool {
+  let c = &w.c
+  if word.count < 2 or Circuits.known(&c, word) != none { return false }
+  let below = Circuits.difference(&c, word, Circuits.number(&c, 1, word.count))
+  let is_more = Circuits.any_of(&c, Circuits.paired(&c, .both, word, below))
+  let was = w.only
+  w.only = types_alone
+  // From one place to the next that is easy to see, whatever was lost before.
+  w.falls = 0
+  let is_power = ask(&w, is_more, short_patience, Spans.Span()).answer == .never
+  w.only = was
+  if is_power { splits_first(&w, Split(word = word, is_lowest = true, is_power = true, is_first = true)) }
+  return is_power
+}
+
+// Has [decide] ask for the cases of [by] before all others.
+positional fn splits_first(w: &Walk, by: Split) {
   let had = stack(Lists.List(Split))
   w.c.room.push_all(&had, w.splits.used())
   w.splits.clear()
-  w.c.room.push(&w.splits, Split(word = word, is_lowest = true, is_power = true))
-  for one in had.used() { if not one.is_lowest or not is_same(&w, one.word, word) { w.c.room.push(&w.splits, one) } }
+  w.c.room.push(&w.splits, by)
+  for one in had.used() {
+    if one.is_lowest != by.is_lowest or not is_same(&w, one.word, by.word) { w.c.room.push(&w.splits, one) }
+  }
 }
 
 // The low bits of `a + b`, or of `a - b` if it [takes].

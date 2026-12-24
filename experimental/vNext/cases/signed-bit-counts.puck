@@ -1,0 +1,29 @@
+/// The bits of a number with a sign are counted as they stand, and of a number of 256 bits only the sign says that it
+/// is below 0.
+module SignedBitCounts
+
+fn trailing(x: T) -> u32 in 0..=bits(T) where T in integer { return u32(tzcnt(x)) }
+fn leading(x: T) -> u32 in 0..=bits(T) where T in integer { return u32(lzcnt(x)) }
+fn ones(x: T) -> u32 in 0..=bits(T) where T in integer { return u32(popcount(x)) }
+property(x: T) {
+  let n = trailing(x = x) % bits(T)
+  x == 0 or (x >> n) & 1 == 1
+  x & wrap((T(1) << n) - 1) == 0
+  ones(x = x) + ones(x = ~x) == bits(T)
+  x >= 0 or leading(x = x) == 0
+  let empty = leading(x = x)
+  empty == 0 or (x >= 0 and x >> (bits(T) - empty) == 0)
+}
+
+example {
+  tzcnt(-8i32) == 3 and popcount(-1i64) == 64 and lzcnt(-1i8) == 0 and lzcnt(1i16) == 15 and tzcnt(0i128) == 128
+  popcount(-1i256) == 256 and lzcnt(5i256) == 253 and trailing(x = i256(least(i256))) == 255
+}
+
+property(a: u256, b: i256) {
+  let top = b >> 255
+  (b < 0) == (top == -1)
+  (b >= 0) == (top == 0)
+  (b > 0) == (top == 0 and b != 0)
+  0 <= a and not (a < 0)
+}

@@ -101,6 +101,7 @@ positional fn simplify(
       if step.op == .lookup { step.member = 0 }
     }
     see(&c)
+    Loops.share(&c)
     Loops.unroll(&c, false)
     Regions.thread(&c)
     // What is known in the sides of a branch was used by then. As one step it can be the same as another one.
