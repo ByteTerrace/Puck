@@ -821,7 +821,7 @@ positional fn saw(r: &Run, at: u32, part: u64) {
 // ---- Steps
 
 // Runs steps up to one that has to go the long way, for which it gives [Stop.none]. Whether a step goes the short way
-// is asked of [short] itself, which has no answer for others.
+// is asked of [short] and [goes_broad] themselves, which have no answer for others.
 positional fn runs(r: &Run) -> Stop {
   let rows = r.rows
   let sources = r.sources.used()
@@ -829,23 +829,31 @@ positional fn runs(r: &Run) -> Stop {
   let spare = sat(r.end - r.now.low)
   var at = r.now.at
   var stop = Stop.none
+  var left = r.left
   while true unbounded {
-    if r.left == 0 {
+    if left == 0 {
       stop = .tired
       break
     }
-    r.left -= 1
+    left -= 1
     let row = &rows[at] else { break }
     let op = row.op
+    // More than half of all steps are one of these two.
+    if op == .constant {
+      lanes[row.to] = wrap(u64(row.number)) else { break }
+      wrap(at += 1)
+      continue
+    }
+    if op == .nothing {
+      if not row.goes_broad(&lanes) { break }
+      wrap(at += 1)
+      continue
+    }
     let x: u64 = wrap(lanes[row.a] else 0)
     let y: u64 = wrap(lanes[row.b] else 0)
     var next = wrap(at + 1)
     if u8(op) < u8(Pir.Op.vector) or op == .index or op == .offset {
-      let made = row.short(op, x, y, wrap(u64(lanes[row.c] else 0))) else {
-        if not row.goes_broad(&lanes) { break }
-        at = next
-        continue
-      }
+      let made = row.short(op, x, y, wrap(u64(lanes[row.c] else 0))) else { break }
       lanes[row.to] = made else { break }
     } else if op == .load or op == .lookup {
       let to = &lanes[row.to..u64(row.to) + row.lanes] else { break }
@@ -901,6 +909,7 @@ positional fn runs(r: &Run) -> Stop {
     at = next
   }
   r.now.at = at
+  r.left = left
   return stop
 }
 
