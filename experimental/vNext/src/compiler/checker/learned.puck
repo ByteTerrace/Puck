@@ -357,6 +357,11 @@ export positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above
     if step.mode == .saturate and above and least >= 0 and first >= 0 { return Term(own, 0) }
   }
   if above and op == .remainder and nth == 1 and first > 0 { return Term(own, 1) }
+  if not above and op == .multiply and is_exact and first >= 0 and b.is_one() {
+    // `x / k * k` leaves out less than `k`.
+    let q = quotient(&d, own) else { return none }
+    return if b.low == Edges.of(q.plus) then Term(q.of, sat(1 - q.plus)) else none
+  }
   if not above or first < 0 or least < 0 { return none }
   if op == .multiply and is_exact {
     if let q = quotient(&d, own) { if b.high.is_within(Edges.of(q.plus)) { return Term(q.of, 0) } }

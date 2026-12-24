@@ -71,6 +71,7 @@ import Quotes
 import Reasons
 import References
 import Rounds
+import RuleLines
 import Scripts
 import Spans
 import Tables
@@ -648,8 +649,10 @@ positional fn glanced(c: &Checking.Checking, at: u32) -> Checking.Found {
   return found
 }
 
-/// Whether the constant [node] is a list: it says that, or no type at all and lists its elements.
+/// Whether the constant [node] is a list: it says that, or no type at all and lists its elements, or it is a block of
+/// `rules`.
 export positional fn is_table(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) == .Rules { return true }
   let first = c.kind(c.part(node, 0))
   if c.count(node) == 1 { return first == .List }
   // `const word: [u8] = "hello"` has a byte for each element.
@@ -658,6 +661,7 @@ export positional fn is_table(c: &Checking.Checking, node: u32) -> bool {
 
 // Makes the table that the constant [it] is, whose elements stand in [value]. Returns 1 more than its number, or 0.
 positional fn tabled(c: &Checking.Checking, it: Checking.Constant, value: u32) -> u32 {
+  if c.kind(it.node) == .Rules { return RuleLines.table(&c, it) }
   let says = c.count(it.node) > 1
   let type = c.part(it.node, 0)
   let first = c.first(value)
@@ -1341,12 +1345,15 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
 }
 
 // The number without a type [found], which [node] is and a count shifts that has one. The count says nothing of it: it
-// has the type of its place, each lane that of a lane, or else the one that it has by itself, as in `let a = 5`. One that
-// is too large for that has the first that holds it.
+// has the type of its place, each lane that of a lane, or in a `wrap` the one of which that takes the low bits, or else
+// the one that it has by itself, as in `let a = 5`. One below zero has the type with a sign that is as wide, and one that
+// is too large the first that holds it.
 positional fn shifted(c: &Checking.Checking, found: Checking.Found, place: Checking.Want, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
-  let kind = if Lanes.count(&c, place.type) > 1 then c.row(place.type).is.kind else place.kind
-  return Numbers.beside(&c, found, if kind.is_integer() then kind else kind_in(&c, node), node)
+  let said = if Lanes.count(&c, place.type) > 1 then c.row(place.type).is.kind else place.kind
+  var kind = if said.is_integer() then said else if place.low != .none then place.low else kind_in(&c, node)
+  if found.range.low.near() < 0 { kind = Kinds.beside(text = "signed", of = kind) else kind }
+  return Numbers.beside(&c, found, kind, node)
 }
 
 // What is asked of [left] where [asked] says nothing better: a call that only its place gives a type has that of
@@ -1536,7 +1543,9 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   }
   let from = c.draft.here()
   let asked = if is_turned then want else facing(&c, want, want, left, right)
-  let one = expression(&c, if is_turned then right else left, asked)
+  let first = if is_turned then right else left
+  // The name of a reference stands for the struct there, on either side.
+  let one = valued(&c, first, expression(&c, first, asked))
   if c.telling and c.why == .fault and c.in_constant() and not is_turned {
     // The type of the first side is lost, but the other can have a fault of its own.
     let before = c.told.before
@@ -1566,11 +1575,11 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if one.gives == .parts and Optionals.is_one(&c, one.type) {
     return maybe_equal(&c, op, one, if is_turned then left else right, node)
   }
-  if Payloads.is_optional(&c, one.type) { return TellTypes.missing(&c, if is_turned then right else left) }
+  if Payloads.is_optional(&c, one.type) { return TellTypes.missing(&c, first) }
   if one.gives == .parts {
     named_once(&c, one)
     let other = if is_turned then left else right
-    let typed = Enums.is_choice(&c, one.type) and independent(&c, if is_turned then right else left, other)
+    let typed = Enums.is_choice(&c, one.type) and independent(&c, first, other)
     let two = if typed then expression(&c, other, want) else fitted(&c, other, Checking.Said(type = one.type))
     if not c.goes_on() { return Checking.Found() }
     if typed and two.type != one.type { return TellTypes.mismatch(&c, other, two, one.type) }
@@ -2058,7 +2067,7 @@ export positional fn bind_arm(c: &Checking.Checking, part: u32, of: Checking.Fou
 
 /// What [node] gives, the last value of the first arm of a `match` whose place says no type: that of this one counts.
 export positional fn first_value(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let found = expression(&c, node, Checking.Want(several = true))
+  let found = valued(&c, node, expression(&c, node, Checking.Want(several = true)))
   if not c.goes_on() { return found }
   if found.gives == .nothing { return TellTypes.no_value(&c, node) }
   if Payloads.is_optional(&c, found.type) { return TellTypes.missing(&c, node) }
@@ -4305,7 +4314,8 @@ positional fn nested_low(
   if what == .Invoke and c.built_in(node).does == .absolute {
     // The low bits of a number do not say its sign, so only what `abs` gives is cut. Where no place says the type of the
     // `wrap`, what it takes keeps its own.
-    let one = cutting(&c, argument(&c, node, 0), Checking.Want(exact = not c.is_alone))
+    let signed = Kinds.beside(text = "signed", of = kind) else kind
+    let one = cutting(&c, argument(&c, node, 0), Checking.Want(exact = not c.is_alone, low = signed))
     if not c.goes_on() { return one }
     // At the same width or below, the least number can keep its bits. A wider place needs its positive magnitude.
     let mode = if kind.bytes() <= one.kind.bytes() then Pir.Mode.wrap else Pir.Mode.proved
@@ -4315,7 +4325,7 @@ positional fn nested_low(
   if what == .Match and Matches.only_says(&c, node) and not Matches.is_done(&c, node) {
     return matched(&c, node, Checking.Want(type = c.plain(kind), kind = kind), kind)
   }
-  return cut(&c, cutting(&c, node, Checking.Want(exact = true, is_alone = c.is_alone)), kind)
+  return cut(&c, cutting(&c, node, Checking.Want(exact = true, low = kind, is_alone = c.is_alone)), kind)
 }
 
 // The type of the value [node], which stands before a point: its names say it, or else it is tried out.

@@ -1,0 +1,75 @@
+/// `==` compares what two structs hold, wherever each of them lies and on whichever side it stands.
+module ComparedInMemory
+
+struct Pair { a: u32 = 0 b: u32 = 0 }
+struct One { n: i64 = 0 }
+struct Named { name: [u8] = "" n: u32 = 0 }
+enum Way { left right }
+
+fn make(a: u32) -> Pair { return Pair(a = a) }
+fn is_same(p: &Pair, q: &Pair) -> bool { return p == q }
+fn is_value(p: &Pair, q: Pair) -> bool { return p == q and q == p }
+fn differs(p: &Pair, q: Pair) -> bool { return p != q or q != p }
+fn may_make(a: u32) -> Pair? { return if a == 9 then none else Pair(a = a) }
+fn is_there(p: &Pair, a: u32) -> bool { return p == may_make(a = a) and may_make(a = a) == p }
+fn grown(p: &Pair) -> Pair {
+  p.a = wrap(p.a + 1)
+  return Pair(a = p.a, b = p.b)
+}
+
+example {
+  let a = stack(Pair)
+  let b = stack(Pair)
+  let v = stack([Pair; 2])
+  let one = stack(One)
+  a == Pair() and Pair() == a
+  a == b and a == v[0] and v[1] == a
+  a.a = 3
+  a != b and a == Pair(a = 3) and a == make(a = 3) and a != Pair(a = 1)
+  is_same(p = &a, q = &a) and not is_same(p = &a, q = &b)
+  is_value(p = &a, q = Pair(a = 3)) and differs(p = &a, q = Pair(b = 3))
+  is_there(p = &a, a = 3) and not is_there(p = &a, a = 9) and not is_there(p = &a, a = 1)
+  one == One() and one != One(n = 1)
+  any(for p in v { a == p }) == false
+}
+
+// What stands on the left is read before the call on the right changes it.
+example {
+  let a = stack(Pair)
+  a != grown(p = &a)
+  a.a == 1
+  grown(p = &a) == a
+}
+
+example {
+  let a = stack(Named)
+  let b = stack(Named)
+  a == b and a == Named()
+  a.name = "saw"
+  a != b and a == Named(name = "saw")
+}
+
+// The arms of a `match` that gives a struct may be such names too.
+fn chosen(way: Way, a: &Pair) -> Pair {
+  return match way {
+    left { a }
+    right { Pair(a = 7) }
+  }
+}
+fn turned(way: Way, a: &Pair) -> Pair {
+  return match way {
+    left { Pair(a = 7) }
+    right { a }
+  }
+}
+example {
+  let a = stack(Pair)
+  a.b = 5
+  chosen(way = .left, a = &a) == Pair(b = 5) and chosen(way = .right, a = &a) == Pair(a = 7)
+  turned(way = .right, a = &a) == Pair(b = 5)
+  let held = match Way.left {
+    left { a }
+    right { Pair(a = 3) }
+  }
+  held == a
+}

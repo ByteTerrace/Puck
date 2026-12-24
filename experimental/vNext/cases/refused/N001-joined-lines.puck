@@ -1,0 +1,57 @@
+/// Only `(` and `[` begin a new value on a new line. A line that begins with `-`, `&` or `.` goes on with the one before
+/// it, and what is told then says so if it looks as if it began something new.
+module OwnName
+fn f(a: i32) -> i64 {
+  let x = i64(a)
+  // says N001 placeholder "goes on with the one before it"
+  -x
+}
+
+module Member
+enum Way { left right }
+fn one() -> u32 { return 1 }
+fn turned(way: Way) -> Way {
+  return match way {
+    left {
+      one()
+      // says N010 placeholder "goes on with the one before it"
+      .right
+    }
+    right { .left }
+  }
+}
+
+module Unused
+enum Way { left right }
+fn f(way: Way, a: i64 in 0..=9, b: i64 in 0..=9) -> i64 {
+  return match way {
+    // says T022 placeholder "goes on with the one before it"
+    left {
+      let x = a
+      -b
+    }
+    right { 1 }
+  }
+}
+
+// With the sign further in, or a space behind it, the line is meant to go on.
+module Further
+fn f(a: i32) -> i64 {
+  let x = i64(a)
+      // says N001 placeholder "Check the spelling"
+      -y
+  return x
+}
+
+// In parentheses it is a value of its own.
+module Apart
+enum Way { left right }
+fn f(way: Way, a: i64 in 0..=9) -> i64 {
+  return match way {
+    left {
+      let x = a
+      (-x)
+    }
+    right { 1 }
+  }
+}

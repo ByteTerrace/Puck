@@ -1,0 +1,16 @@
+// Only one module can declare rules.
+module Halves
+/// Rules of a program.
+// says X012 "Only the module `OperatorRules` of the library can declare `rules`"
+export rules halves(x) {
+  x / 2 + x / 2 => x
+}
+module OperatorRules
+/// Two of one name, and no lines.
+// says X012 "`x` stands twice"
+export rules twice(x, x: const) {
+  x + 0 => x
+}
+/// No lines.
+// says X012 "These `rules` have no line"
+export rules bare(x) { }
