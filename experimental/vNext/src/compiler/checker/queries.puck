@@ -62,7 +62,6 @@ export struct Query {
 
   walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,
   table: u32 = 0             /// 1 more than the number of the table that this is, or 0,
-  over_again: u32 = nowhere  /// or the node that says so, if each turn works that out again,
   each: u32 = 0              /// and what an element is called.
   one: Checking.Found = Checking.Found()  /// What the name of the loop stands for in a turn.
   place: Checking.Found = Checking.Found()  /// The counter of a turn, which is the place of the element of a list.

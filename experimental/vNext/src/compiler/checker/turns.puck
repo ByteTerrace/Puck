@@ -54,7 +54,6 @@ export struct Loop {
   is_indexed: bool = false     /// Whether both of those are numbers.
   narrows: bool = false        /// Whether a turn says something of the end: it is the same in each.
   walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,
-  over_again: u32 = nowhere    /// or the node that says so, if each turn works that out again,
   table: u32 = 0               /// or 1 more than the number of the table that it goes over,
   each: u32 = 0                /// and what an element is called.
   people: Peopled.Round = Peopled.Round()  /// The population whose members it goes over, if it does.
