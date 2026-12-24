@@ -443,8 +443,8 @@ positional fn claim_any(c: &Edited.Code, at: u32) {
   c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), c.no_values())
 }
 
-// The value that a step before put into lane [lane] of [vector], or [nowhere].
-positional fn lane_of(c: &Edited.Code, vector: u32, lane: u32) -> u32 {
+/// The value that a step before put into lane [lane] of [vector], or [Pir.nowhere].
+export positional fn lane_of(c: &Edited.Code, vector: u32, lane: u32) -> u32 {
   var from = vector
   var nth = lane
   while c.type(from).lanes != 1 bound nowhere {
@@ -517,9 +517,14 @@ positional fn stays_aside(c: &Edited.Code, all: [Own], w: &Caller, at: u32) -> b
 // Puts the function that the step [at] calls in its place.
 positional fn put_in(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at: u32) {
   let own = &all[c.step(at).symbol] else { return }
-  let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = m.functions.get(own.row - 1) else Pir.Function(), to = &body) { return }
+  if not put(&c, &m, m.functions.get(own.row - 1) else Pir.Function(), at) { return }
   wrap(w.size += own.size)
+}
+
+/// Puts the steps of [f] in the place of the step [at], which calls it. Returns `false` if [f] cannot be read.
+export positional fn put(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, at: u32) -> bool {
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
   wrap(c.copies += 1)
   let first = c.steps.count
   let region = c.bring(&body, at, ".i", c.copies)
@@ -550,4 +555,5 @@ positional fn put_in(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, a
     }
   }
   c.dissolve(region, at)
+  return true
 }

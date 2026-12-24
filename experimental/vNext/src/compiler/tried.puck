@@ -20,7 +20,6 @@ import Pages
 import Pir
 import Reports
 import Supplies
-import Swaps
 import Texts
 import TrialCode
 import Views
@@ -34,6 +33,8 @@ const most_of_block: u64 = 1 << 25
 const most_smaller: u64 = 20000000
 // How many inputs there may be at most for all of them to be tried, if these are quick.
 const most_whole: u64 = 1 << 22
+/// The same where a line with `=>` is to be used since it holds for each of them ([try_every]).
+export const most_settled: u64 = 1 << 16
 // The same for machine code alone, where all inputs together would not take the interpreter more than so many steps. A
 // call costs as much as [step_of_call] of them.
 const most_run: u64 = 1 << 23
@@ -68,8 +69,17 @@ export struct Told {
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
 /// not the value in the middle ([About.answer]), or it is worked out by what it is to try ([About.circular]). It can be
 /// [About.idle], where too few inputs meet what stands behind its `when`, and [About.unused] with a right side that
-/// never takes the place of the left one.
-export enum About: u8 { example = 0 property = 1 identity = 2 answer = 3 idle = 4 circular = 5 unused = 6 }
+/// never takes the place of the left one, or [About.unproved], where nothing shows that it could ([Settled]).
+export enum About: u8 {
+  example = 0
+  property = 1
+  identity = 2
+  answer = 3
+  idle = 4
+  circular = 5
+  unused = 6
+  unproved = 7
+}
 
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
 export struct Failure {
@@ -105,10 +115,7 @@ export positional fn run(
 ) -> bool {
   let rows = Merged.by_symbol(&room, &m)
   let t = stack(Trial)
-  t.run.module = m
-  t.run.base = base
-  t.run.weight = 1
-  if not t.run.open(from = &room.from) { return false }
+  if not open(&room, &m, &t) { return false }
   let nths: &[u32] = room.zeros(c.tests.count)
   let has_host = TrialCode.is_there(host)
   if has_host {
@@ -140,8 +147,16 @@ export positional fn run(
   return true
 }
 
-// The place of the function of [test] in [m], from 1, or 0 where there is nothing to try.
-positional fn row_of(c: &Checking.Checking, m: &Pir.Module, rows: &[u32], test: Checking.Test) -> u32 {
+/// Opens [t] for calls of the functions of [m]. Returns `false` if the system gives no memory.
+export positional fn open(room: &Supplies.Supply, m: &Pir.Module, t: &Trial) -> bool {
+  t.run.module = m
+  t.run.base = base
+  t.run.weight = 1
+  return t.run.open(from = &room.from)
+}
+
+/// The place of the function of [test] in [m], from 1, or 0 where there is nothing to try.
+export positional fn row_of(c: &Checking.Checking, m: &Pir.Module, rows: &[u32], test: Checking.Test) -> u32 {
   if test.sort != .example and test.sort != .property { return 0 }
   let own = c.functions.get(test.function) else { return 0 }
   if own.is_unsaid { return 0 }
@@ -411,10 +426,20 @@ positional fn tell_lines(
     at = c.after(block, at)
   }
   let faults = stack(Lists.List(Claimed.Fault))
-  Claimed.list(&c, &m, &room, test, f, &faults)
-  for one in faults.used() {
-    room.push(&failures, failure(&c, if one.is_circular then .circular else .unused, one.node, one.note))
-  }
+  Claimed.list(&c, &m, &room, test, &faults)
+  for one in faults.used() { room.push(&failures, failure(&c, .circular, one.node, one.note)) }
+}
+
+/// Puts behind [to] that the statement [node] of a test is wrong.
+export positional fn put_failure(
+  c: &Checking.Checking,
+  room: &Supplies.Supply,
+  to: &Lists.List(Failure),
+  of: About,
+  node: u32,
+  note: [u8],
+) {
+  room.push(&to, failure(&c, of, node, note))
 }
 
 positional fn failure(c: &Checking.Checking, of: About, node: u32, note: [u8]) -> Failure {
@@ -422,7 +447,8 @@ positional fn failure(c: &Checking.Checking, of: About, node: u32, note: [u8]) -
   return Failure(about = of, start = c.start(node), end = end, note = note)
 }
 
-positional fn try_block(
+/// Tries the block [test] with the function [f]. Machine code runs too where [t] has a number for it.
+export positional fn try_block(
   c: &Checking.Checking,
   m: &Pir.Module,
   room: &Supplies.Supply,
@@ -521,7 +547,24 @@ positional fn try_block(
     }
     return
   }
-  // A smaller one that fails too says more. One without an end takes too long to look for that.
+  tell_least(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures)
+}
+
+// Tells that [now] fails, or a smaller one that fails too, which says more. One without an end takes too long to look
+// for that.
+positional fn tell_least(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  t: &Trial,
+  code: &TrialCode.Code,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  test: Checking.Test,
+  f: u32,
+  image: u32,
+  failures: &Lists.List(Failure),
+) {
   let next = stack(Drawn.Input)
   let steps = stack(Drawn.Steps)
   let is_quick = image == nowhere or code.ended.way != .endless
@@ -547,6 +590,66 @@ positional fn try_block(
   }
 }
 
+/// Tells that the block [test] with the function [f] fails for [now] in the interpreter.
+export positional fn tell_wrong(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  t: &Trial,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  test: Checking.Test,
+  f: u32,
+  failures: &Lists.List(Failure),
+) {
+  let nothing = stack(TrialCode.Code)
+  tell_least(&c, &m, &room, &t, &nothing, &i, &now, test, f, nowhere, &failures)
+}
+
+/// What came of trying a block on every input that there is.
+export enum Whole: u8 {
+  holds = 0
+  fails = 1
+  many = 2   /// There are more inputs than [most_settled], or some that nobody makes.
+  slow = 3   /// To try all of them takes too many steps.
+}
+
+/// Tries the block with the function [f] on every input that there is, in the interpreter and with the code as it was
+/// written. How far this goes is a matter of numbers and of steps, so every machine comes to the same answer. The first
+/// input for which the block fails goes to [wrong].
+export positional fn try_every(
+  room: &Supplies.Supply,
+  t: &Trial,
+  i: &Drawn.Inputs,
+  f: u32,
+  wrong: &Drawn.Input,
+) -> Whole {
+  let all = Drawn.every(&i, most_settled)
+  if all == 0 { return .many }
+  let frame: &[u8] = room.zeros(i.bytes)
+  t.run.memory = &frame
+  t.spent = 0
+  let now = stack(Drawn.Input)
+  Drawn.nth(&i, &room, 0, &now)
+  Drawn.write(&i, &now, &frame)
+  // Where others are there or not by a number, more changes from one input to the next than that number.
+  let chooses = any(for one in i.items.used() { one.chooses })
+  for place in 0..min(all, most_settled) {
+    if fails(&room, &i, &t, f, true) {
+      Drawn.nth(&i, &room, place, &wrong)
+      return .fails
+    }
+    if t.tired or t.spent > most_of_block or room.short { return .slow }
+    if chooses {
+      Drawn.nth(&i, &room, place + 1, &now)
+      Drawn.write(&i, &now, &frame)
+    } else {
+      Drawn.turn(&i, place, &frame)
+    }
+  }
+  return .holds
+}
+
 /// The same for the input [now], which it writes into that frame.
 export positional fn fails_with(
   t: &Trial,
@@ -566,9 +669,12 @@ positional fn holds(tree: &Grammar.Tree, outer: u32, inner: u32) -> bool {
   return outer <= inner and inner < tree.node(outer).next
 }
 
-// The statement on the line [line] of the test at [node], counted from 1, or the test itself.
-positional fn stands(c: &Checking.Checking, node: u32, line: u32) -> u32 {
+// The statement on the line [line] of the [test], counted from 1, or the test itself. In code that a module keeps the
+// line is the number of the statement ([Reports.line]).
+positional fn stands(c: &Checking.Checking, test: Checking.Test, line: u32) -> u32 {
   let tree = &c.tree
+  let node = test.node
+  if test.only_used { return c.part(c.child(node, .Block), sat(line - 1)) }
   let begin = c.start(node)
   let text = tree.tokens.source
   var found = nowhere
@@ -642,7 +748,7 @@ positional fn tell(
     memory = code.frame
     t.line = if code.ended.line != 0 then code.ended.line else Views.read_number(memory, 0, 4, 0u32)
   }
-  let at = stands(&c, test.node, t.line)
+  let at = stands(&c, test, t.line)
   let to = stack(Lists.List(u8))
   if i.items.count > 0 {
     room.push_all(&to, "Failing input: `")
@@ -651,7 +757,7 @@ positional fn tell(
   }
   if image != nowhere {
     if i.items.count > 0 { room.push(&to, ' ') }
-    write_code(&room, &to, &code, code.isa(image), t.tired, Swaps.has_any(&m))
+    write_code(&room, &to, &code, code.isa(image), t.tired)
     if code.ended.way == .returned { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
   } else if t.stop != .done {
     room.push_all(&to, if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
@@ -669,14 +775,7 @@ positional fn tell(
 }
 
 // Writes what the machine code did, for which the block held in the interpreter.
-positional fn write_code(
-  r: &Supplies.Supply,
-  to: &Lists.List(u8),
-  code: &TrialCode.Code,
-  isa: u32,
-  is_tired: bool,
-  has_identity: bool,
-) {
+positional fn write_code(r: &Supplies.Supply, to: &Lists.List(u8), code: &TrialCode.Code, isa: u32, is_tired: bool) {
   r.push_all(&to, "The machine code")
   if isa != 0 { r.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
   if code.ended.way == .returned {
@@ -690,12 +789,6 @@ positional fn write_code(
   // The interpreter gives up on a call that takes long, and then knows nothing of it.
   if is_tired {
     r.push_all(&to, ". The interpreter did not come to the end.")
-  } else if has_identity {
-    // Only the machine code has the right sides of `=>` in it.
-    r.push_all(
-      &to,
-      " and the interpreter does not. Either an `identity` with `=>` does not hold, or `puckc` has a fault.",
-    )
   } else {
     r.push_all(&to, " and the interpreter does not, which is a fault of `puckc`.")
   }

@@ -1,0 +1,175 @@
+/// Decides which lines with `=>` a program may use: those that hold for all inputs, whoever looks and on whatever
+/// machine. A line is used if [Proofs] proves it, or if every input of its `identity` was tried ([Tried.try_every]).
+/// Values that are only drawn show a mistake and never that there is none: one input of 2^64 can be the wrong one.
+///
+/// This happens when a module is checked, before anyone takes code of it, so no way to a program passes it by. The
+/// functions of the lines that hold get [Pir.Function.holds], without which [Swaps] takes nothing from them. Any other
+/// line with `=>` is a mistake: whoever wrote it believes that it is used. With `==` it is tried and changes nothing.
+module Settled
+import Checking
+import Claimed
+import Drawn
+import Edited
+import Equations
+import Lists
+import Merged
+import Pir
+import Proofs
+import Rules
+import Supplies
+import Swaps
+import TrialCode
+import Tried
+
+const nowhere: u32 = Pir.nowhere
+
+/// Whether [c] has a line with `=>`, so that there is something to settle.
+export positional fn is_needed(c: &Checking.Checking) -> bool {
+  return any(for one in c.tests.used() { one.only_used })
+}
+
+/// Settles each `identity` of [c]. [m] is its code with that of all it calls, as far as others may take that, and
+/// without anything left open. [code] and [made] are room to work in, and so is [room], which keeps what [failures]
+/// shows. The interpreter alone tries the inputs, with what the source says. Returns `false` if the system gives no
+/// memory.
+export positional fn run(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  code: &Edited.Code,
+  made: &Edited.Written,
+  terms: &[Rules.Term],
+  failures: &Lists.List(Tried.Failure),
+) -> bool {
+  let rows = Merged.by_symbol(&room, &m)
+  let t = stack(Tried.Trial)
+  if not Tried.open(&room, &m, &t) { return false }
+  for k in 0..c.tests.count {
+    let test = c.tests.used()[k] else { break }
+    let row = Tried.row_of(&c, &m, rows, test)
+    if not test.only_used or row == 0 { continue }
+    let verdicts = stack(Lists.List(Swaps.Verdict))
+    Swaps.judge(&room, &m, row - 1, &verdicts)
+    let answers = stack(Lists.List(Proofs.Answer))
+    Proofs.ask(&code, &made, &m, rows, row - 1, terms, &answers)
+    if code.room.short { return false }
+    let before = failures.count
+    tell_unused(&c, &m, &room, test, verdicts.used(), &failures)
+    if any(for nth in 0..verdicts.count { is_open(verdicts.used(), answers.used(), nth) }) {
+      let i = stack(Drawn.Inputs)
+      Drawn.list(&c, &i, &room, test.function, Tried.numbers(&m, &room, rows, row - 1))
+      let wrong = stack(Drawn.Input)
+      let whole = Tried.try_every(&room, &t, &i, row - 1, &wrong)
+      if whole == .fails {
+        Tried.tell_wrong(&c, &m, &room, &t, &i, &wrong, test, row - 1, &failures)
+      } else if whole != .holds {
+        refuse(&c, &m, &room, &t, &i, test, row - 1, whole, verdicts.used(), answers.used(), &failures)
+      }
+    }
+    if failures.count != before { continue }
+    let own = c.names.text((c.functions.get(test.function) else Checking.Function(outside = "")).name)
+    let _ = say_holds(&c.module, own)
+  }
+  return not room.short
+}
+
+/// Says that the lines of the function [name] of [m] hold. Returns `false` if there is no such function.
+export positional fn say_holds(m: &Pir.Module, name: [u8]) -> bool {
+  for k in 0..m.functions.count {
+    let one = &m.functions.used()[k] else { break }
+    if Pir.text(of = &m, symbol = one.name) == name {
+      one.holds = true
+      return true
+    }
+  }
+  return false
+}
+
+// Whether the line [nth] can be used and nothing proves it.
+positional fn is_open(verdicts: [Swaps.Verdict], answers: [Proofs.Answer], nth: u64) -> bool {
+  return (verdicts[nth] else Swaps.Verdict()).why == .none and (answers[nth] else .open) == .open
+}
+
+// The statement of the line with `=>` that has [nth] of them before it.
+positional fn line(c: &Checking.Checking, test: Checking.Test, nth: u32) -> u32 {
+  let block = c.child(test.node, .Block)
+  var left = nth
+  var at = c.first(block)
+  while at != nowhere bound nowhere {
+    if c.kind(at) == .Identity and c.own(c.first(at)) == "=>" {
+      if left == 0 { return at }
+      left -= 1
+    }
+    at = c.after(block, at)
+  }
+  return test.node
+}
+
+// Tells which lines never change code, whether they hold or not.
+positional fn tell_unused(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  test: Checking.Test,
+  verdicts: [Swaps.Verdict],
+  failures: &Lists.List(Tried.Failure),
+) {
+  for k in 0..length(verdicts) {
+    let one = verdicts[k]
+    if one.why == .none { continue }
+    Tried.put_failure(&c, &room, &failures, .unused, line(&c, test, wrap(u32(k))), why(&m, &room, one))
+  }
+}
+
+positional fn why(m: &Pir.Module, room: &Supplies.Supply, of: Swaps.Verdict) -> [u8] {
+  if of.why == .parts { return "Its left side is not all that one call or one operator gives." }
+  if of.why == .chooses { return "One of its sides has a choice, a loop or a block in it. A function can have these." }
+  if of.why == .types { return "Its sides are of different types." }
+  let does = if of.does == .memory then "` works with memory, so its calls stay where they are."
+      else if of.does == .stops
+      then "` can end the program, as a loop does that comes to its `bound`, and has to do so where it is called."
+      else if of.does == .endless then "` has a loop without a limit, and nothing says that it ends."
+      else if of.does == .circles then "` calls itself, and nothing says that this ends."
+      else "` stands behind an interface or comes from outside, and nothing says what it does."
+  return room.joined(["`", Claimed.base(Pir.text(of = &m, symbol = of.by)), does])
+}
+
+// Tells an input for which a side is wrong, if one is found, and else which lines nothing proves.
+positional fn refuse(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  t: &Tried.Trial,
+  i: &Drawn.Inputs,
+  test: Checking.Test,
+  f: u32,
+  whole: Tried.Whole,
+  verdicts: [Swaps.Verdict],
+  answers: [Proofs.Answer],
+  failures: &Lists.List(Tried.Failure),
+) {
+  let found = stack(Lists.List(Tried.Failure))
+  let told = stack(Tried.Told)
+  let nothing = stack(TrialCode.Code)
+  Tried.try_block(&c, &m, &room, &t, &nothing, &i, test, f, &found, &told)
+  for one in found.used() {
+    if one.about == .identity {
+      room.push(&failures, one)
+      return
+    }
+  }
+  let note: [u8] = if whole == .slow
+      then "The compiler has no proof of it, and to try every input takes too many steps."
+      else room.joined([
+        "The compiler has no proof of it, and there are more inputs than the ",
+        room.decimal(Tried.most_settled),
+        " that it tries. It tried ",
+        room.decimal(told.inputs),
+        ", and none of them shows a mistake."
+      ])
+  for k in 0..length(verdicts) {
+    if is_open(verdicts, answers, k) {
+      Tried.put_failure(&c, &room, &failures, .unproved, line(&c, test, wrap(u32(k))), note)
+    }
+  }
+}

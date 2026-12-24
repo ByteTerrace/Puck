@@ -135,8 +135,8 @@ property(a: TxN, b: TxN, t: T) {
 }
 
 identity(a: TxN, b: TxN, t: T) {
-  mix(a = a, b = b, t = t) => a when t <= 0
-  mix(a = a, b = b, t = t) => b when t >= 1
+  mix(a = a, b = b, t = t) == a when t <= 0
+  mix(a = a, b = b, t = t) == b when t >= 1
 }
 
 example {

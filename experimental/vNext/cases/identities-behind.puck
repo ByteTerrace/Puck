@@ -1,0 +1,18 @@
+// A module that implements an interface can use lines with `=>` in its own code. The interface says nothing of them, so
+// what calls through it keeps both calls of `trip`, and rests on nothing that it cannot try.
+module Door implements Turns
+export fn over(x: u8) -> u8 { return wrap(x + 7) }
+export fn back(x: u8) -> u8 { return wrap(x - 7) }
+identity(x: u8) { back(x = over(x = x)) => x }
+export fn trips(x: u8) -> u8 { return back(x = over(x = back(x = over(x = x)))) }
+property(x: u8) { trips(x = x) == x }
+
+interface Turns {
+  fn over(x: u8) -> u8 pure
+  fn back(x: u8) -> u8 pure
+  fn trips(x: u8) -> u8 pure
+}
+
+module Walks
+import Turns
+fn trip(x: u8) -> u8 { return Turns.back(x = Turns.over(x = x)) }

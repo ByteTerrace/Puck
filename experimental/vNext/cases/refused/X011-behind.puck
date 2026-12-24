@@ -1,0 +1,15 @@
+// What stands behind an interface is another module in another program, so no line here can rest on it.
+interface Ways {
+  fn over(x: u8) -> u8 pure
+  fn back(x: u8) -> u8 pure
+}
+module Here implements Ways
+export fn over(x: u8) -> u8 { return wrap(x + 7) }
+export fn back(x: u8) -> u8 { return wrap(x - 7) }
+module Asks
+import Ways
+fn trip(x: u8) -> u8 { return Ways.back(x = Ways.over(x = x)) }
+identity(x: u8) {
+  // says X011 "never takes the place of the left one", "`back` stands behind an interface"
+  trip(x = x) => x
+}

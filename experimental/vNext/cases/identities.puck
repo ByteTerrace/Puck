@@ -25,10 +25,10 @@ identity(x: u8?) {
   or_zero(x = or_zero(x = x)) => or_zero(x = x)
 }
 
-fn halved(x: u32) -> u32 { return x / 2 }
+fn halved(x: u16) -> u16 { return x / 2 }
 
 // What stands behind `when` is known on both sides: `x * 2` fits.
-identity(x: u32) { halved(x = x * 2) => x when x <= greatest(u32) / 2 }
+identity(x: u16) { halved(x = x * 2) => x when x <= greatest(u16) / 2 }
 
 // An `example` still asks the `property`, although an `identity` stands between them.
 fn least_of(a: u32, b: u32) -> u32 { return min(a, b) }

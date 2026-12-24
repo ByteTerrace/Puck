@@ -83,8 +83,8 @@ example { high_product(a = 1 << 63, b = 6) == 3 }
 export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
 
 identity(x: T, to: T in 1..) {
-  align_down(x = x, to = to) => x when x % to == 0
-  align_down(x = align_down(x = x, to = to), to = to) => align_down(x = x, to = to)
+  align_down(x = x, to = to) == x when x % to == 0
+  align_down(x = align_down(x = x, to = to), to = to) == align_down(x = x, to = to)
 }
 
 // Every caller passes a power of two: an alignment, a cache line, or a page.
@@ -142,7 +142,7 @@ export fn gcd(a: T, b: T) -> T where T in unsigned {
 
 identity(a: T, b: T) {
   gcd(a = a, b = 0) => a
-  gcd(a = a, b = a) => a
+  gcd(a = a, b = a) == a
   gcd(a = a, b = b) == gcd(a = b, b = a)
   // Euclid's step keeps the greatest common divisor and reduces b, down to 0.
   gcd(a = a, b = b) == gcd(a = b, b = a % b) when b != 0
@@ -186,6 +186,6 @@ export fn inverse_mod_power_of_two(n: T) -> T where T in unsigned {
   return x
 }
 
-identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) => 1 when n % 2 == 1 }
+identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) == 1 when n % 2 == 1 }
 
 example { wrap(15 * inverse_mod_power_of_two(n = 5u64)) == 3 }

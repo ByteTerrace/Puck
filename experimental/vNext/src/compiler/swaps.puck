@@ -6,6 +6,10 @@
 /// has both sides as values, and stores whether they are the same where [Reports] says of a line that it may be used.
 /// What has to hold for that is stored in front.
 ///
+/// A line that is wrong for one input would change a program without a word, and a trial with drawn values may not meet
+/// that input. So only the lines are used that hold for all inputs, by a proof or since each input was tried. [Settled]
+/// finds this out when a module is checked and says so with [Pir.Function.holds].
+///
 /// What a program does stays the same as well, not only what it works out. So a line is used only if every function
 /// that it calls works with values alone, makes no call that leads back to it, has a limit for each loop and has no
 /// step that ends the program ([does_of]). Then no caller can tell whether it ran. [judge] says why a line is never
@@ -169,8 +173,8 @@ export positional fn judge(room: &Supplies.Supply, m: &Pir.Module, row: u32, to:
 /// Whether [name] is that of the code of an `identity`, as [Examples] gives it.
 export positional fn is_name(name: [u8]) -> bool { return Texts.find(text = name, part = "'identity") != none }
 
-/// Whether [m] has the code of an `identity`, so that a wrong one may have changed what it does.
-export positional fn has_any(m: &Pir.Module) -> bool {
+// Whether [m] has the code of an `identity`.
+positional fn has_any(m: &Pir.Module) -> bool {
   return any(for one in m.functions.used() { is_identity(&m, one) })
 }
 
@@ -195,7 +199,7 @@ positional fn read_lines(room: &Supplies.Supply, m: &Pir.Module, to: &Lines) {
   begin(&room, &m, &to)
   for k in 0..m.functions.count {
     let one = m.functions.get(k) else { break }
-    if is_identity(&m, one) { gather(&room, &m, k, &to) }
+    if one.holds and is_identity(&m, one) { gather(&room, &m, k, &to) }
   }
 }
 
