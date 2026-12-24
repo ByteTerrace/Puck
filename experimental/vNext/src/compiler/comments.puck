@@ -7,7 +7,7 @@ import Files
 import Grammar
 import Kinds
 import Lists
-import Near
+import Spellings
 import Pir
 import Said
 import Supplies
@@ -289,8 +289,8 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
     } else {
       var led = Led(from = at, to = end)
       if length(part) > 1 {
-        for one in offered { if Near.closer(part, one.name, led.near) { led.near = one.name } }
-        if is_first { for one in c.tops { if Near.closer(part, one.name, led.near) { led.near = one.name } } }
+        for one in offered { if Spellings.closer(part, one.name, led.near) { led.near = one.name } }
+        if is_first { for one in c.tops { if Spellings.closer(part, one.name, led.near) { led.near = one.name } } }
       }
       if home != "" and goal.item == goal.top {
         Edited.empty(&c.offers, true)
@@ -309,12 +309,12 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
 export positional fn is_word(name: [u8]) -> bool {
   if any(for k in 0..length(Grammar.reserved) { Grammar.reserved[k] == name }) { return true }
   if any(for k in 0..length(Grammar.items) { Grammar.items[k] == name }) { return true }
-  if Near.holds("Host State none timeless screen_size", name) { return true }
+  if Texts.has_word("Host State none timeless screen_size", name) { return true }
   var plain = name
   if length(name) > 3 and name[length(name) - 2] == 'x' { plain = name[0..length(name) - 2] }
   if Kinds.named(text = plain) != none { return true }
   return any(for k in 1..length(Builtins.rows) {
-    Builtins.rows[k].text == name or Near.holds(Builtins.rows[k].words, name)
+    Builtins.rows[k].text == name or Texts.has_word(Builtins.rows[k].words, name)
   })
 }
 

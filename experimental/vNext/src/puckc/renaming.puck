@@ -260,10 +260,13 @@ positional fn prepare(w: &Refactors.Work, every: [Symbols.Name], asked: Asked, t
   if there.page != nowhere {
     find_spot(&w, every, there, &found)
   } else {
+    // A whole name comes before the end of a longer one: a module has no other name than that of `Contacts.Near`.
+    let is_whole = any(for n in every { text_of(&w, n) == asked.name })
     // A parameter needs the name of its function, unless nothing else has the name.
     for parameters in 0..2 {
       if parameters == 1 and found.count > 0 and is_plain(asked.name) { break }
       for n in every {
+        if is_whole and text_of(&w, n) != asked.name { continue }
         if n.is_parameter == (parameters == 1) and is_meant(&w, n, asked.name) {
           room.push(&found, Wish(name = n, was = last_of(&w, n)))
         }
@@ -480,7 +483,7 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
     // Where the struct is made, the name of the member is a label.
     for r in w.table.incoming(n.page) { if r.name == n.of { put_argument(&w, r.from, r.end, was, now) } }
   }
-  if n.of == "" { put_module(&w, was, now) }
+  if n.of == "" { put_module(&w, every, was, now) }
   let tree = &w.tree(n.page)[0].tree
   let kind = tree.kind(n.item)
   let is_state = n.member != "" and n.of == "state"
@@ -563,11 +566,12 @@ positional fn put_local(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to
 }
 
 // Has all that names the module [was] beside its code name [now]: imports, types that are only it, worlds and nodes.
-positional fn put_module(w: &Refactors.Work, was: [u8], now: [u8]) {
+positional fn put_module(w: &Refactors.Work, every: [Symbols.Name], was: [u8], now: [u8]) {
   for k in 0..w.table.pages.count {
     let page = page(&w, k)
     let tree = &w.tree(k)[0].tree
     let is_world = page.kind == .World
+    let has_own = any(for n in every { n.page == k and n.of == was and n.member == "" })
     for node in page.node..max(page.node, tree.node(page.node).next) {
       let kind = tree.kind(node)
       if node == page.node {
@@ -581,7 +585,8 @@ positional fn put_module(w: &Refactors.Work, was: [u8], now: [u8]) {
           if one.kind == .Name and tree.tokens.text(i) == was { w.put(k, one.start, one.end, now) }
         }
       } else if kind == .Input or kind == .Parameter {
-        // An input or a parameter that is an instance of it.
+        // An input or a parameter that is an instance of it, and not of a type that the module here has by that name.
+        if has_own { continue }
         let type = tree.child(node, .NamedType)
         if type != nowhere and tree.text_of(type) == was {
           let span = tree.span(type)

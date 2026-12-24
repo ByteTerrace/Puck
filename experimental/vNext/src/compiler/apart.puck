@@ -788,24 +788,14 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
   return not c.room.short
 }
 
-// Learns that the loop goes past neither its end nor the number at which its `bound` ends it, of which it goes to the
-// lesser.
+// Learns that the loop goes past neither of two ends of which it goes to the lesser: `for i in 0..min(length(a), n)`.
 positional fn learn_ends(c: &Edited.Code, l: &Loop) {
   for k in 0..l.final.terms.count {
     let one = term_at(&l, l.final, k)
     let at = if one.turns then nowhere else c.maker(one.of)
     if at == nowhere or c.step(at).op != .least or c.type(one.of).lanes != 1 { continue }
-    let ends = c.reads(at)
-    if not any(for end in ends { is_limit(&c, end, c.step(l.at).number) }) { continue }
-    for end in ends { c.room.push(&l.facts.known, Facts.Fact(low = one.of, high = end, gap = 0)) }
+    for end in c.reads(at) { c.room.push(&l.facts.known, Facts.Fact(low = one.of, high = end, gap = 0)) }
   }
-}
-
-// Whether [end] is a number, or [limit] turns behind where a loop begins.
-positional fn is_limit(c: &Edited.Code, end: u32, limit: i64) -> bool {
-  let at = c.maker(end)
-  let by = Facts.constant(&c, c.read_at(at, 1)) else -1
-  return Facts.constant(&c, end) != none or (c.step(at).op == .add and by == limit)
 }
 
 /// Whether what a step of [op] does depends on when it runs, or on who runs it.

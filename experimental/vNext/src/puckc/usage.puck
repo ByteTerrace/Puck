@@ -1,6 +1,6 @@
 /// What the commands take, as `puckc help` says it.
 raw module Usage
-import Near
+import Spellings
 import Shell
 
 // A line of the help, and the command that it tells of. That of what is only for work on the compiler is told apart.
@@ -515,7 +515,7 @@ export positional fn say(name: [u8]) {
   Shell.say(name)
   Shell.say("`")
   var near: [u8] = ""
-  for k in 0..length(lines) { if Near.closer(name, lines[k].command, near) { near = lines[k].command } }
+  for k in 0..length(lines) { if Spellings.closer(name, lines[k].command, near) { near = lines[k].command } }
   if near != "" {
     Shell.say("; did you mean `")
     Shell.say(near)

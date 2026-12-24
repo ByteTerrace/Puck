@@ -4,7 +4,7 @@ import Checking
 import Lineages
 import Lists
 import Heirs
-import Near
+import Spellings
 
 /// Tells `N007` where the state before stands for a value.
 export positional fn alone(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -80,7 +80,7 @@ positional fn nearest(c: &Checking.Checking, name: [u8]) -> [u8] {
     if c.text(one.name) != name { continue }
     for was in Lineages.names(&c, one.was) { if Heirs.field(&c, was) != 0 { return was } }
   }
-  let best = stack(Near.Closest(word = name))
+  let best = stack(Spellings.Closest(word = name))
   for one in c.members(c.older) {
     best.offer(c.text(one.name))
   }
