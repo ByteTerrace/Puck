@@ -11,8 +11,10 @@
 /// needed: then a call, a return or the start has nothing to move. The others get slots of their own.
 ///
 /// A step takes a value from its slot if it can. Where it asks for a register, [Reload] names one that is free there.
-/// If none is, the scan runs again and keeps one free at that step.
+/// If none is, the scan runs again and keeps one free at that step. A step that would write the register of an operand
+/// learns where it is the last to read the value ([Given.lent]).
 module Registers
+import Arenas
 import Lists
 import Lives
 import Machine
@@ -35,6 +37,9 @@ export struct Given {
   count: u32           /// as many as this.
   /// The registers that a copy, a call, a return or the start may use between: they hold no value there.
   free: u32
+  /// The registers that it may write once it has read them: those of the operands that lend theirs
+  /// ([Machine.Ask.lends]) and that nothing needs behind it.
+  lent: u32 = 0
 }
 
 /// Why there is no choice.
@@ -714,6 +719,29 @@ positional fn slot_of(w: &Work, v: u32) -> u32 { return if w.in_slot(v) then w.v
 
 positional fn in_slot(w: &Work, v: u32) -> bool { return v < w.temps and w.value(v).own == 0 }
 
+// Whether something needs the value `v` at the point `at`.
+positional fn is_needed(w: &Work, v: u32, at: u32) -> bool {
+  var found = false
+  each_range(w = &w, v = w.value(v).one, do = (from, to) { if from <= at and at < to { found = true } })
+  return found
+}
+
+// Says which registers each step may write once it has read them: those of the operands that lend theirs, where
+// nothing needs the value while the step writes. A value that the step defines may have such a register too. A step
+// that still uses it after it wrote that value says so, as of an operand that it reads then ([Machine.Ask.after_first]).
+positional fn lend(w: &Work) {
+  let steps = w.f.steps
+  for n in 0..length(steps) {
+    var lent: u32 = 0
+    for o in steps[n].used(&w.f) {
+      if o.asks & .lends == .none { continue }
+      let own = w.value(o.value).own
+      if own != 0 and not w.is_needed(o.value, wrap(2 * n + 1)) { lent = lent | own }
+    }
+    if let given = &w.made.given[n] { given.lent = lent }
+  }
+}
+
 // ---- all of it
 
 // Makes room for all that is noted by step and by value. Returns `false` if there is none.
@@ -817,6 +845,7 @@ positional fn solve_all(w: &Work, to: &Choice) {
   made.saved = made.saved & preserved
   made.parked = Machine.nothing
   w.loosen()
+  w.lend()
   to = made
 }
 
@@ -836,4 +865,40 @@ export positional fn choose(f: &Machine.Function, to: &Choice, from: &Memory.Sou
   if second.fault != .none or second.spilled > to.spilled / 2 { return }
   to = second
   to.order = order
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  // The start defines the values 0 to 7. Step 1 makes the value 8 of 7 and 6, whose registers it would write. Step 2
+  // reads 7 and the first five, which the return needs behind a call, as it does 8.
+  let operands = stack([Machine.Operand; 23])
+  for v: u32 in 0..8 { operands[v] = Machine.Operand(v) }
+  operands[8] = Machine.Operand(8, Machine.nowhere, .register)
+  operands[9] = Machine.Operand(7, Machine.nowhere, .lends)
+  operands[10] = Machine.Operand(6, Machine.nowhere, .lends)
+  operands[11] = Machine.Operand(7)
+  operands[17] = Machine.Operand(8)
+  for v: u32 in 0..5 {
+    operands[12 + v] = Machine.Operand(v)
+    operands[18 + v] = Machine.Operand(v)
+  }
+  let shapes = stack([Machine.Shape; 9])
+  for v in 0..9 { shapes[v] = Machine.Shape() }
+  let steps = stack([Machine.Step; 5])
+  steps[0] = Machine.Step(first = 0, defines = 8, uses = 0, what = .enter)
+  steps[1] = Machine.Step(first = 8, defines = 1, uses = 2)
+  steps[2] = Machine.Step(first = 11, defines = 0, uses = 6)
+  steps[3] = Machine.Step(first = 17, defines = 0, uses = 0, what = .call)
+  steps[4] = Machine.Step(first = 17, defines = 0, uses = 6, what = .leave)
+  let f = stack(Machine.Function)
+  f = Machine.Function(steps = steps, operands = operands, shapes = shapes, labels = 0)
+  let made = stack(Choice)
+  solve(&f, &made, &arena.source)
+  let given = made.given[1] else Given(temps = 0, reloads = 0, count = 0, free = 0)
+  let on = made.homes[7] else Home()
+  let ends = made.homes[6] else Home()
+  // Of the two only 6 ends at step 1: the step may write its register.
+  made.fault == .none and on.in_register and ends.in_register
+  given.lent == 1u32 << (ends.number & 31)
 }

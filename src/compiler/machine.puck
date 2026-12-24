@@ -50,7 +50,8 @@ export flags Ask: u8 {
   after_first = 2      /// It is read after the first value that the step defines was written,
   after_second = 4     /// or after the second one, so that they never share a register.
   like_first = 8       /// The step is shorter if this shares the register of the first value that it defines,
-  like_second = 16     /// or of the second one.
+  like_second = 16     /// or of the second one,
+  lends = 32           /// or if it may write the register of this once it has read it, where nothing else needs it.
 }
 
 /// An operand: a value that the step defines or uses, or `nothing` for a use of something else. The base and the index
