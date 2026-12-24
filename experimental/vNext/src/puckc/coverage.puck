@@ -59,18 +59,19 @@ positional fn line(
   w.write("\n")
 }
 
-/// Reports what the host lacks on stderr so that structured output stays intact.
-export positional fn report(work: Work, count: u64, coded: u32, skipped: u32) {
+/// Keep the report apart from structured output.
+export positional fn report(work: Work, count: u64, coded: u32, skipped: u32, json: bool) {
   let baseline = Cpu.missing_baseline_feature()
   let upper = if baseline == "" then Cpu.missing_upper_feature() else ""
   let sha = baseline == "" and Cpu.features() & .sha != .none
   let w = stack(Texts.Writer(to = stack([u8; 512])))
   line(&w, work, count, coded, skipped, baseline, upper, sha)
-  if w.used != 0 { Shell.warn(w.shortened()) }
+  if w.used == 0 { return }
+  if json { Shell.warn(w.shortened()) } else { Shell.say(w.shortened()) }
 }
 
-export positional fn tests(told: Tried.Told) {
-  report(.tests, u64(told.examples) + told.properties, told.coded, told.no_sha)
+export positional fn tests(told: Tried.Told, json: bool) {
+  report(.tests, u64(told.examples) + told.properties, told.coded, told.no_sha, json)
 }
 
 example {

@@ -476,7 +476,7 @@ export positional fn check_each(m: &Shell.Shell, l: &Workspace.Library, paths: [
       rest = rest[end + 1..] else ""
     }
   }
-  Coverage.tests(totals)
+  Coverage.tests(totals, false)
   if wrong == 0 {
     Shell.say("All ")
     Shell.say_number(files.count)

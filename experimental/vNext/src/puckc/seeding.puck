@@ -59,7 +59,7 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       )
     }
   }
-  Coverage.report(.programs, length(names), 0, 0)
+  Coverage.report(.programs, length(names), 0, 0, false)
   var is_new = false
   for name in names {
     let to = m.room.joined([home, "/bootstrap/seed", name])

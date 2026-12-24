@@ -88,7 +88,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Shell.say(Paths.name_of(plan.text))
     Shell.say("` is another with the other number\n")
   }
-  Coverage.report(.plans, 1 + length(one), 0, 0)
+  Coverage.report(.plans, 1 + length(one), 0, 0, false)
   if differ != 0 or length(one) != length(two) { return 1 }
   Shell.say("all ")
   Shell.say_number(length(one))

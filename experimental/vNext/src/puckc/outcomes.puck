@@ -45,7 +45,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if let one = shortened(&m, rest.read_part('\n')) { m.room.push(&now, Shell.Path(text = one)) }
     }
   }
-  Coverage.report(.worlds, now.count, 0, 0)
+  Coverage.report(.worlds, now.count, 0, 0, false)
   m.sort_paths(&now.used())
   let file = m.room.joined([home, "/spec/states.txt"])
   let was = stack(Lists.List(Shell.Path))
