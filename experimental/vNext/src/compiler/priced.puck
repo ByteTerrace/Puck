@@ -29,6 +29,7 @@ import Reserves
 import Selection
 import Sessions
 import Spans
+import Stores
 import Supplied
 import Supplies
 import Texts
@@ -106,7 +107,7 @@ export positional fn link(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
   let told = stack(Texts.Writer(to = &b.why))
   let l = &b.linker
   l.names = Selection.index(&l.room, &m)
-  let is_done = Linker.link(&l, &m, roots, &b.linked, &told)
+  let is_done = Linker.link(&l, &m, roots, &b.linked, stack(Stores.Store), &told)
   b.why_bytes = told.used
   if not is_done { return false }
   b.has_cost = b.cost.open(linked = &b.linked, m = &m, core = b.core, by = &by)

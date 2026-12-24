@@ -1,16 +1,22 @@
 /// Decides which loops of the code of a world run on several cores ([Shares]): each long one is split on trial, and the
-/// price model says what its turns take.
+/// price model says what its turns take. What it said of code that is the same is in a [Stores.Store].
 module Grains
 import Arenas
+import CodeKeys
 import Edited
+import KeptCode
 import Lists
 import Merged
 import Pages
 import Pir
 import Priced
+import Selection
 import Shares
 import Spans
+import Stores
 import Supplies
+import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
 // The turns that a call is priced with if one alone takes less than this many picoseconds: then the call would take a
@@ -24,12 +30,19 @@ const word: Pir.Type = Pir.single(kind = .u32)
 
 /// Splits the loops of [m] that are worth it. [m] leaves nothing open, and its functions are not put into each other
 /// yet. The time is always that of the code for all processors, so that both images of a module have the same
-/// functions.
-export positional fn split(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, by: &Pages.System) {
-  if not any(for one in m.steps.used() { one.op == .loop }) { return }
+/// functions. Returns `false`, and tells why, if [store] has another time than the one that is worked out now.
+export positional fn split(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  by: &Pages.System,
+  store: &Stores.Store,
+  why: &Texts.Writer,
+) -> bool {
+  if not any(for one in m.steps.used() { one.op == .loop }) { return true }
   let arena = stack(Arenas.Arena)
   let r = stack(Supplies.Supply)
-  if not arena.open(by = &by, most = 1 << 36) { return }
+  if not arena.open(by = &by, most = 1 << 36) { return true }
   r.open(&arena.source)
   let trials = stack(Lists.List(Shares.Trial))
   let kept = stack(Lists.List(Shares.Trial))
@@ -44,13 +57,34 @@ export positional fn split(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module,
   let is_short = c.rows.short
   c.rows = rows
   if is_short { c.rows.mark_short() }
+  let keys = stack(KeptCode.Keys)
+  let is_kept = store.is_open and trials.count > 0
+  if is_kept { keys.begin(&tried, &r) }
+  let what = if is_kept then Selection.index(&r, &tried) else []
+  let twins = if is_kept then CodeKeys.first_twins(&r, &tried) else []
+  var is_same = true
   for one in trials.used() {
     var priced = one
-    priced.time = time_of(&r, &by, &tried, one)
+    let most: [u32] = stack([wrap(one.most), wrap(one.most >> 32)])
+    let key = if is_kept then keys.key_of_reached(&tried, what, twins, one.name, most, &r) else ""
+    let there = if key == "" then "" else store.find(key)
+    if length(there) == size(u64) and not store.proves {
+      priced.time = Views.read_number(there, 0, size(u64), 0u64)
+    } else {
+      priced.time = time_of(&r, &by, &tried, one)
+      let now = stack([u8; size(u64)])
+      store(u64, now, priced.time)
+      if there != "" and there != now {
+        why.write("the time that was kept of a loop is not what is worked out now. Something reads what its key leaves out")
+        is_same = false
+      }
+      if there == "" and key != "" { store.put(key, now) }
+    }
     if priced.time >= Shares.least { r.push(&kept, priced) }
   }
   if kept.count > 0 { Shares.run(&c, &to, &m, &kept, false, false, &told) }
   arena.close()
+  return is_same
 }
 
 // The usual picoseconds of all turns: those of one, or of a few together, times their number.

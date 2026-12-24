@@ -16,6 +16,7 @@ import Sessions
 import Shell
 import Sorts
 import Spans
+import Stores
 import Symbols
 import Texts
 import Uses
@@ -129,7 +130,7 @@ positional fn compile(
   }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   w.gather(roots.used())
-  if roots.count > 0 and w.make(&told) {
+  if roots.count > 0 and w.make(stack(Stores.Store), &told) {
     let linked = if upper and w.is_two then &w.upper else &w.low
     let all = linked.functions.used()
     for one in all {

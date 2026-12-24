@@ -24,6 +24,12 @@ The text leaves out comments, places in the source, the order of declarations an
 private functions and of values. Which parameters are the members of one struct stands in it,
 since a call hands these over together.
 
+An image that has to be made takes the machine code of single functions from a pack of its last
+build. The [key of a function](../src/compiler/kept_code.puck) is of its steps after others were put
+into it, and of what it may ask of the functions, tables and system calls that they name. Making its
+code sees no more than that of the rest of the module. The pack also has the times that decide which
+loops run on several cores, each under all the code that the turns of the loop reach.
+
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module
 name appears in fault messages.
