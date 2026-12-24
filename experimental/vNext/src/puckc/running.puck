@@ -928,7 +928,7 @@ positional fn play_in(
     }
     if sat(began - asked_at) <= one_asking { asked = times }
     let mark = m.arena.mark()
-    // The launcher plays on without this program, so its number lies where one can find it.
+    // Another program that wants the worlds to end asks the launcher, so its number lies where one can find it.
     let process = atomic_add(u32, address(p.process), 0)
     if process != 0 and not is_told {
       is_told = m.write(m.room.joined([p.root, "/process"]), m.room.decimal(process), false)

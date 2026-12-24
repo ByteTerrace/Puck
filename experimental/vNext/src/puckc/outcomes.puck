@@ -6,6 +6,7 @@ import Arenas
 import Coverage
 import Followed
 import Lists
+import Os
 import Paths
 import Running
 import Shell
@@ -46,7 +47,9 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for folder in folders.used() {
     let mark = m.arena.mark()
     let told = stack(Lists.List(u8))
-    if Running.play_with(&m, played(&m, folder.text, m.room.joined([home, "/out/states"])), &told) != 0 {
+    let code = Running.play_with(&m, played(&m, folder.text, m.room.joined([home, "/out/states"])), &told)
+    if Os.times_asked() != 0 { return ended() }
+    if code != 0 {
       Shell.say(Paths.name_of(folder.text))
       Shell.say(" did not play to its end\n")
       is_whole = false
@@ -60,6 +63,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     m.arena.reset(mark)
   }
   let takes_saves = Followed.holds(&m, home)
+  if Os.times_asked() != 0 { return ended() }
   Coverage.report(.worlds, now.count, 0, 0, false)
   m.sort_paths(&now.used())
   let file = m.room.joined([home, "/spec/states.txt"])
@@ -108,6 +112,11 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   Shell.say_number(now.count)
   Shell.say(" worlds end in the state that spec/states.txt says\n")
   return if takes_saves then 0 else 1
+}
+
+// Whoever asks for the end with Ctrl+C means all the worlds, and one that ended early is no finding.
+positional fn ended() -> u32 {
+  return Workspace.refuse(first = "ended as asked, before every world was compared", second = "", third = "")
 }
 
 // What `puckc run` is given for the world in [folder], with its store under [out].
