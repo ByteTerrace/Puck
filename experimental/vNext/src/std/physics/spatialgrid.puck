@@ -359,14 +359,20 @@ export fn query(
 ) -> u64 in 0..=length(found)? {
   if radius > width { return none }
   let near = stack([Cell; near_cells])
-  let about = gather(cells = cells, center = cell(at = origin, width = width), near = near) else { return none }
+  // One division for the inverse of the width, and none for each lane.
+  let center = cell_by(at = origin, by = inverse(width))
+  let about = gather(cells = cells, center = center, near = near) else { return none }
   let seen = about.seen
   if seen == 0 { return 0 }
   let taken = stack([u32; near_cells])
   let begins = stack([u32; near_cells])
   var cursor: u32 in 0..near_cells = ordinal % seen
   let turned = ordinal / seen
-  for k in 0..seen { begins[k] = turned % max(near[k].points.count, 1) }
+  // A cell of one point begins with it, which no division has to say.
+  for k in 0..seen {
+    let count = near[k].points.count
+    begins[k] = if count > 1 then turned % count else 0
+  }
   var written: u64 = 0
   for looked in 0..min(budget, about.available) {
     var c = near[cursor]

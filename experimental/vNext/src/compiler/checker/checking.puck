@@ -762,6 +762,54 @@ export struct Reach { deep: u32 = 0 view: View = View() }
 /// A type, and what may lie inside of its values: something of the type [of], also in a row unless [one].
 export struct Holding { type: u32 = 0 of: u32 = 0 one: bool = false }
 
+/// Why an expression is looked at without its code ([Looks]).
+export enum How: u8 {
+  probed = 0    /// For its type, where no place asks for one.
+  widest = 1    /// For its type if its sums may leave theirs.
+  lanes = 2     /// For how many lanes there are.
+  ready = 3     /// For whether something in it has to be worked out in front of its lanes.
+  choice = 4    /// The same of a choice,
+  disturbed = 5  /// where what it reads may change.
+  widens = 6    /// For whether a conversion leaves its lanes as they are.
+}
+
+/// A look at an expression: all that its answer hangs on.
+export struct Look {
+  how: How = .probed
+  node: u32 = 0
+  other: u32 = nowhere     /// The other side of a comparison.
+  walk: u32 = 0            /// The [Walk] that it is in.
+  lane: u32 = 0            /// As in [Checking], like the names below.
+  lane_kind: Kinds.Kind = .none
+  mode: Pir.Mode = .proved  /// As in [Want],
+  exact: bool = false
+  is_aside: bool = false   /// up to here.
+  spreads: bool = false
+  weighs: bool = false
+  chooses: bool = false
+  cuts: bool = false
+  is_alone: bool = false
+  fails: bool = false      /// Whether an optional counts as what is in it.
+}
+
+/// What [look] found.
+export struct Seen {
+  look: Look = Look()
+  before: u32 = 0          /// The look at the same node before it, one more than its place in [Checking.looks], or 0.
+  found: Found = Found()
+  lanes: u32 = 0           /// Of [How.lanes].
+  lane_kind: Kinds.Kind = .none
+  is_so: bool = false      /// Of the questions whether something is so.
+}
+
+/// One walk through a statement or a turn of a loop, whose nodes go from [node] to before [end].
+export struct Walk {
+  number: u32 = 0
+  node: u32 = 0
+  end: u32 = 0
+  looks: u32 = 0           /// How many there were in [Checking.looks] when it began.
+}
+
 /// Two types of a call, and whether the function is not known.
 export struct Fitting { from: u32 = 0 to: u32 = 0 is_given: bool = false }
 /// Which of the views on the way through a value of the first type fit where the other shows them, a bit for each
@@ -859,6 +907,10 @@ export struct Checking {
   lane: u32
   lanes: u32                     /// How many there are then,
   lane_kind: Kinds.Kind          /// and of which type each is.
+  looks: Lists.List(Seen)        /// What was looked at in the walks around this place,
+  looked: &[u32]                 /// the last of them at each node, one more than its place, or 0,
+  walk: Walk                     /// the innermost of these walks,
+  walks: u32                     /// and how many there were by now.
   steady: Lists.List(Steady)     /// What was worked out in front of the lanes, since it is no operator of numbers.
   answers: Lists.List(Answer)    /// What calls in the value of a constant gave that ran before it.
   laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.

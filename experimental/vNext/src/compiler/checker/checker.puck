@@ -49,6 +49,7 @@
 /// and its line in the table there of what is not done yet goes. What proves something asks `Learned`, and what cannot
 /// be proved says so with `Checking.unproved` and nowhere else.
 module Checker
+import Looks
 import Afresh
 import Asks
 import Bounds
@@ -188,6 +189,7 @@ export fn check(
   c.kept.open(&c.kept_arena.source)
   c.tree = tree
   if asked & .names != .none { References.begin(&c) }
+  c.looked = c.kept.zeros(c.tree.node(0).next)
   c.types = &types
   c.shown = shown
   c.test = Checking.Test()
@@ -1394,6 +1396,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.draft.stands(own.node)
   c.learned.begin()
   c.plans.begin()
+  Looks.clear(&c)
   c.function = at
   c.gives = own.gives
   c.has_claims = own.claims.count != 0
