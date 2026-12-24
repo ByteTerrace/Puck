@@ -19,7 +19,7 @@ import Varied
 import Views
 import Workspace
 
-struct Options { count: u32 = 18 seed: u64 = 1 only: [u8] = "" }
+struct Options { count: u32 = 19 seed: u64 = 1 only: [u8] = "" }
 
 // What was made of a module or a world: its name, its interface and all of it, as bytes.
 struct Product { name: [u8] = "" interface: [u8] = "" bytes: [u8] = "" }

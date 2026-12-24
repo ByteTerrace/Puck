@@ -1,0 +1,12 @@
+// A condition that no input meets, or nearly none, leaves nothing to compare.
+module Idle
+fn half(x: u32) -> u32 { return x / 2 }
+identity(x: u32) {
+  // says X004 "Too few inputs meet the condition", "0 of "
+  half(x = x) == 7 when x < 3 and x > 5
+  // says X004 "Too few inputs meet the condition", "inputs meet it, and it takes 32"
+  half(x = x) == x / 2 when wrap(x * 2654435761) % 4096 == 99
+}
+// One is enough where all that there are were tried.
+fn low_half(x: u8) -> u8 { return x / 2 }
+identity(x: u8) { low_half(x = x) => 7 when x == 14 }

@@ -26,8 +26,8 @@
 /// and skips struct defaults.
 ///
 /// Only one thread may use an arena at a time. The language cannot detect stale views after [reset] or [close], and
-/// [Pages.System.strict] helps to find them. A world cannot import a `raw` module or store views in `state`, so a
-/// `tick` cannot use an arena.
+/// [guard] helps to find them. A world cannot import a `raw` module or store views in `state`, so a `tick` cannot use
+/// an arena.
 ///
 /// See Hanson, Fast Allocation and Deallocation of Memory Based on Object Lifetimes (1990), and Tofte and Talpin on
 /// regions (1997).
@@ -63,13 +63,68 @@ export struct Arena {
   peak: u64 in 0..=Pages.most = 0
 }
 
+/// Makes access to pages of a closed arena fault until the process ends, and to pages discarded by [reset] until taken
+/// again. Only for arenas from [open] and [root]. Call once before opening any. Copies of [by] share the reservations.
+/// Open and close on one thread. Returns `false` if the system gives no memory.
+export fn guard(by: &Pages.System) -> bool {
+  let at = by.reserve(Pages.step)
+  if at == null { return false }
+  if not by.commit(at = at, bytes = Pages.step) {
+    by.release(at = at, bytes = Pages.step)
+    return false
+  }
+  by.guard = at
+  by.strict = true
+  return true
+}
+
+// A compiler can open thousands of 64 GiB arenas in one process. Keep the addresses of every page ever handed
+// out, and start later arenas in the untouched tails. Windows needs a single reservation for each commit.
+struct Range { base: ptr left: u64 busy: bool }
+
+fn guarded(by: &Pages.System, bytes: u64) -> ptr {
+  if bytes == 0 { return null }
+  let ranges = view_from_pointer(&[Range], by.guard, Pages.step / size(Range))
+  for k in 0..length(ranges) {
+    let r = &ranges[k]
+    if r.busy { continue }
+    if r.left < bytes {
+      if r.left != 0 { continue }
+      // Leave room for another arena of the same size after this one closes.
+      let more = Pages.whole(bytes = sat(bytes + bytes / 8)) else bytes
+      let at = by.reserve(more)
+      if at == null { break }
+      r.base = at
+      r.left = more
+    }
+    r.busy = true
+    return r.base
+  }
+  // Without a slot we still guard the whole range, but lose the tail.
+  return by.reserve(bytes)
+}
+
+fn retire(by: &Pages.System, base: ptr, ready: u64, peak: u64) {
+  by.decommit(at = base, bytes = ready)
+  let ranges = view_from_pointer(&[Range], by.guard, Pages.step / size(Range))
+  for k in 0..length(ranges) {
+    let r = &ranges[k]
+    if not r.busy or r.base != base { continue }
+    let past = Pages.whole(bytes = peak) else { return }
+    r.base = base + past
+    r.left = sat(r.left - past)
+    r.busy = false
+    return
+  }
+}
+
 /// Opens [of] by reserving [most] bytes through [by], rounded up to a multiple of [Pages.step]. No pages are committed
 /// yet. Returns `false` if the size is zero, exceeds [Pages.most] or cannot be reserved. Keep [by] at a fixed address
 /// until [close].
 export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
   // [Pages.reserve] refuses zero bytes, so it refuses a size above [Pages.most] too.
   let bytes = Pages.whole(bytes = most) else 0
-  let base = by.reserve(bytes)
+  let base = if by.guard == null then by.reserve(bytes) else guarded(by = &by, bytes = bytes)
   if base == null {
     of.start(base = null, bytes = 0)
     return false
@@ -137,6 +192,8 @@ fn move_mark(of: &Arena, end: u64) -> bool {
 // Commit at least [end] bytes in total. Round the growth target up to a multiple of [least_step]. Only an arena from
 // [open] comes here: one over a buffer has [Arena.ready] equal to [Arena.most] from the start, and so has a closed one.
 fn grow(of: &Arena, end: u64 in 0..=Pages.most) -> bool {
+  // Committing ahead would make discarded pages readable before anyone took them again.
+  if Pages.System(of.by).guard != null { return of.commit(end = end, step = Pages.page) }
   let ready = of.ready
   let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
   // If the extra space is unavailable, retry with just the pages the allocation needs.
@@ -191,8 +248,14 @@ export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   return to
 }
 
-/// Returns the current byte offset in [of]. Pass it to [reset] to discard subsequent allocations.
-export fn mark(of: &Arena) -> u64 in 0..=Pages.most { return of.used }
+/// Returns the current byte offset in [of]. Pass it to [reset] to discard subsequent allocations. With [guard] this
+/// first pads to a page boundary so the next allocation shares no page with what stays.
+export fn mark(of: &Arena) -> u64 in 0..=Pages.most {
+  if of.by != null and Pages.System(of.by).guard != null {
+    let _ = of.move_mark((of.used + (Pages.page - 1)) / Pages.page * Pages.page)
+  }
+  return of.used
+}
 
 /// Rewinds [of] to byte offset [to] and invalidates views into the discarded bytes. Pass a saved [mark]. Zero empties
 /// the arena and would erase the header of a [root] arena. Offsets at or above the mark have no effect. The arena
@@ -369,19 +432,47 @@ property(strict: bool, to: u32 in 0..=12000) {
   arena.by = null
 }
 
-/// Closes [of] and invalidates all its views. Releases the entire reservation and all committed pages. A buffer
+/// Closes [of] and invalidates all its views. Releases the pages and, unless [guard] is on, the reservation. A buffer
 /// supplied to [over] remains with its owner.
 export fn close(of: &Arena) {
   let base = of.base
   let by = of.by
   let most = of.most
+  let ready = of.ready
+  let peak = of.peak
   of.start(base = null, bytes = 0)
   // Only an arena from [open] has a system. Release the range last because [root] can place [of] inside it.
-  if by != null { Pages.release(by = &Pages.System(by), at = base, bytes = most) }
+  if by == null { return }
+  let system = &Pages.System(by)
+  if system.guard == null {
+    system.release(at = base, bytes = most)
+  } else {
+    retire(by = &system, base = base, ready = ready, peak = peak)
+  }
 }
 
 /// Returns the number of bytes in use, including padding and space left behind by [resize].
 export fn in_use(of: &Arena) -> u64 in 0..=Pages.most { return of.used }
+
+/// Returns whether the [bytes] bytes at [at] lie in [of] below its mark, where [reset] and [close] have taken nothing
+/// back. No bytes at all lie in any arena, also a closed one.
+export fn holds(of: &Arena, at: ptr, bytes: u64) -> bool {
+  let start = wrap(u64(at) - u64(of.base))
+  return bytes == 0 or (start < of.used and bytes <= of.used - start)
+}
+
+example {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 64]))
+  let one = arena.take(16)
+  let two = arena.take(16)
+  arena.holds(at = one, bytes = 32) and arena.holds(at = two, bytes = 16)
+  not arena.holds(at = one, bytes = 33) and not arena.holds(at = two + 16, bytes = 1)
+  arena.reset(16)
+  arena.holds(at = one, bytes = 16) and not arena.holds(at = two, bytes = 1)
+  arena.close()
+  not arena.holds(at = one, bytes = 1) and arena.holds(at = one, bytes = 0)
+}
 
 /// Returns the committed byte count for [of] or the usable buffer size for an arena opened with [over].
 export fn held(of: &Arena) -> u64 in 0..=Pages.most { return of.ready }

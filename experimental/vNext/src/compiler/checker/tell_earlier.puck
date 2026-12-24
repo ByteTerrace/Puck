@@ -5,7 +5,7 @@ import Lineages
 import Lists
 import Telling
 import Heirs
-import TellNames
+import Near
 
 /// Tells `N007` where the state before stands for a value.
 export positional fn alone(c: &Checking.Checking, node: u32) -> Checking.Found {
@@ -81,17 +81,11 @@ positional fn nearest(c: &Checking.Checking, name: [u8]) -> [u8] {
     if c.text(one.name) != name { continue }
     for was in Lineages.names(&c, one.was) { if Heirs.field(&c, was) != 0 { return was } }
   }
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = name))
   for one in c.members(c.older) {
-    let text = c.text(one.name)
-    let far = TellNames.is_near(name, text)
-    if far < best {
-      best = far
-      found = text
-    }
+    best.offer(c.text(one.name))
   }
-  return found
+  return best.name
 }
 
 /// Why an assignment gives a field nothing.

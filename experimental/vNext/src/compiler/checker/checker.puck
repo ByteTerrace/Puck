@@ -98,6 +98,7 @@ import References
 import Repeats
 import Recursion
 import Rounds
+import Said
 import Scripts
 import Sketches
 import Spans
@@ -210,7 +211,8 @@ export fn check(
     let _ = c.is_done(0, false)
     if goes_on { Faces.write(&c, &of.interface) }
     let _ = c.is_done(0, false)
-    if asked & .tests != .none and of.asks == "" { examine(&c) }
+    let is_right = goes_on and not any(for one in c.told.book.mistakes.used() { not Said.is_remark(one.code) })
+    if of.asks == "" and (asked & .tests != .none or is_right) { examine(&c, asked & .tests == .none) }
     if asked & .signatures != .none and goes_on and of.asks == "" { Faces.write_private(&c, &of.signatures) }
     if asked & .waits != .none and goes_on and of.asks == "" { write_waits(&c, &of.waits) }
     if asked & .starts != .none and goes_on and of.asks == "" { write_starts(&c, &of.starts) }
@@ -1441,12 +1443,13 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
 }
 
 // Checks the tests of the module, and puts their functions behind all others. Nobody calls them and they show nothing to
-// anyone, so that this changes nothing for the module.
-positional fn examine(c: &Checking.Checking) {
+// anyone, so that this changes nothing for the module. With [only_used] these are each `identity` that [Swaps] takes.
+positional fn examine(c: &Checking.Checking, only_used: bool) {
+  if only_used and not Examples.has_used(&c, c.child(0, .Module)) { return }
   let is_whole = c.stops.count == 0
   let to = stack(Edited.Written)
   Examples.spread(&c, c.functions.count)
-  Examples.declare(&c, c.child(0, .Module))
+  Examples.declare(&c, c.child(0, .Module), only_used)
   for k in Afresh.prepare(&c)..c.functions.count {
     head(&c, k)
     if not (c.functions.get(k) else Checking.Function(outside = "")).is_unsaid { function(&c, k, &to) }

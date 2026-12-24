@@ -289,7 +289,7 @@ fn near(keys: [u64]) -> bool {
   return true
 }
 
-property(keys: [u64]) {
+identity(keys: [u64]) {
   near(keys = keys) == (count(for i in 1..length(keys) where keys[i] < keys[i - 1]) <= length(keys) / nearly)
 }
 

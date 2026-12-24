@@ -737,7 +737,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
   l.buffers = own.buffers
   l.own = l.lends + 2
   l.first = l.own + l.buffers
-  l.all = c.origins.used()[own.leads_to.at..own.leads_to.end()] else { return false }
+  l.all = own.leads_to.writable_of(c.origins.used()) else { return false }
   var grows = true
   var leaks = false
   while grows bound nowhere {

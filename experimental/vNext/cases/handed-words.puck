@@ -1,0 +1,320 @@
+// Structs of seven, eight and nine words, handed on and given back through a branch and a loop. From eight words on a
+// struct goes from function to function by its address (`src/compiler/blocks.puck`), so these sit on both sides of
+// that line. The functions call themselves, which keeps them from being put into their callers.
+module HandedWords
+
+struct Seven { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 f: u64 = 0 g: u64 = 0 }
+
+// Each member moves one place on, n times, and the last comes first with one more.
+fn turn7(s: Seven, n: u32 in 0..=3) -> Seven depth 4 {
+  if n == 0 { return s }
+  return turn7(s = Seven(a = wrap(s.g + 1), b = s.a, c = s.b, d = s.c, e = s.d, f = s.e, g = s.f), n = n - 1)
+}
+
+// One of two goes on, as [first] says: both sides of the branch hand a struct on and give one back.
+fn either7(s: Seven, t: Seven, first: bool) -> Seven {
+  if first { return turn7(s = s, n = 1) }
+  return turn7(s = t, n = 2)
+}
+
+// What a turn gives goes into the next one.
+fn often7(s: Seven, times: u32 in 0..=8) -> Seven {
+  var all = s
+  for k in 0..times { all = turn7(s = all, n = k % 3) }
+  return all
+}
+
+example {
+  let s = Seven(a = 10, b = 20, c = 30, d = 40, e = 50, f = 60, g = 70)
+  let t = Seven(a = 100, b = 101, c = 102, d = 103, e = 104, f = 105, g = 106)
+  let turned0 = turn7(s = s, n = 0)
+  turned0.a == 10
+      and turned0.b == 20
+      and turned0.c == 30
+      and turned0.d == 40
+      and turned0.e == 50
+      and turned0.f == 60
+      and turned0.g == 70
+  let turned1 = turn7(s = s, n = 1)
+  turned1.a == 71
+      and turned1.b == 10
+      and turned1.c == 20
+      and turned1.d == 30
+      and turned1.e == 40
+      and turned1.f == 50
+      and turned1.g == 60
+  let turned3 = turn7(s = s, n = 3)
+  turned3.a == 51
+      and turned3.b == 61
+      and turned3.c == 71
+      and turned3.d == 10
+      and turned3.e == 20
+      and turned3.f == 30
+      and turned3.g == 40
+  let one = either7(s = s, t = t, first = true)
+  one.a == 71 and one.b == 10 and one.c == 20 and one.d == 30 and one.e == 40 and one.f == 50 and one.g == 60
+  let other = either7(s = s, t = t, first = false)
+  other.a == 106
+      and other.b == 107
+      and other.c == 100
+      and other.d == 101
+      and other.e == 102
+      and other.f == 103
+      and other.g == 104
+  let often0 = often7(s = s, times = 0)
+  often0.a == 10
+      and often0.b == 20
+      and often0.c == 30
+      and often0.d == 40
+      and often0.e == 50
+      and often0.f == 60
+      and often0.g == 70
+  let often1 = often7(s = s, times = 1)
+  often1.a == 10
+      and often1.b == 20
+      and often1.c == 30
+      and often1.d == 40
+      and often1.e == 50
+      and often1.f == 60
+      and often1.g == 70
+  let often8 = often7(s = s, times = 8)
+  often8.a == 11
+      and often8.b == 21
+      and often8.c == 31
+      and often8.d == 41
+      and often8.e == 51
+      and often8.f == 61
+      and often8.g == 71
+  // The ones that were handed on are as they were.
+  s.a == 10 and s.b == 20 and s.c == 30 and s.d == 40 and s.e == 50 and s.f == 60 and s.g == 70
+  t.a == 100 and t.b == 101 and t.c == 102 and t.d == 103 and t.e == 104 and t.f == 105 and t.g == 106
+}
+
+struct Eight { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 f: u64 = 0 g: u64 = 0 h: u64 = 0 }
+
+// Each member moves one place on, n times, and the last comes first with one more.
+fn turn8(s: Eight, n: u32 in 0..=3) -> Eight depth 4 {
+  if n == 0 { return s }
+  return turn8(s = Eight(a = wrap(s.h + 1), b = s.a, c = s.b, d = s.c, e = s.d, f = s.e, g = s.f, h = s.g), n = n - 1)
+}
+
+// One of two goes on, as [first] says: both sides of the branch hand a struct on and give one back.
+fn either8(s: Eight, t: Eight, first: bool) -> Eight {
+  if first { return turn8(s = s, n = 1) }
+  return turn8(s = t, n = 2)
+}
+
+// What a turn gives goes into the next one.
+fn often8(s: Eight, times: u32 in 0..=8) -> Eight {
+  var all = s
+  for k in 0..times { all = turn8(s = all, n = k % 3) }
+  return all
+}
+
+example {
+  let s = Eight(a = 10, b = 20, c = 30, d = 40, e = 50, f = 60, g = 70, h = 80)
+  let t = Eight(a = 100, b = 101, c = 102, d = 103, e = 104, f = 105, g = 106, h = 107)
+  let turned0 = turn8(s = s, n = 0)
+  turned0.a == 10
+      and turned0.b == 20
+      and turned0.c == 30
+      and turned0.d == 40
+      and turned0.e == 50
+      and turned0.f == 60
+      and turned0.g == 70
+      and turned0.h == 80
+  let turned1 = turn8(s = s, n = 1)
+  turned1.a == 81
+      and turned1.b == 10
+      and turned1.c == 20
+      and turned1.d == 30
+      and turned1.e == 40
+      and turned1.f == 50
+      and turned1.g == 60
+      and turned1.h == 70
+  let turned3 = turn8(s = s, n = 3)
+  turned3.a == 61
+      and turned3.b == 71
+      and turned3.c == 81
+      and turned3.d == 10
+      and turned3.e == 20
+      and turned3.f == 30
+      and turned3.g == 40
+      and turned3.h == 50
+  let one = either8(s = s, t = t, first = true)
+  one.a == 81
+      and one.b == 10
+      and one.c == 20
+      and one.d == 30
+      and one.e == 40
+      and one.f == 50
+      and one.g == 60
+      and one.h == 70
+  let other = either8(s = s, t = t, first = false)
+  other.a == 107
+      and other.b == 108
+      and other.c == 100
+      and other.d == 101
+      and other.e == 102
+      and other.f == 103
+      and other.g == 104
+      and other.h == 105
+  let often0 = often8(s = s, times = 0)
+  often0.a == 10
+      and often0.b == 20
+      and often0.c == 30
+      and often0.d == 40
+      and often0.e == 50
+      and often0.f == 60
+      and often0.g == 70
+      and often0.h == 80
+  let often1 = often8(s = s, times = 1)
+  often1.a == 10
+      and often1.b == 20
+      and often1.c == 30
+      and often1.d == 40
+      and often1.e == 50
+      and often1.f == 60
+      and often1.g == 70
+      and often1.h == 80
+  let often8 = often8(s = s, times = 8)
+  often8.a == 21
+      and often8.b == 31
+      and often8.c == 41
+      and often8.d == 51
+      and often8.e == 61
+      and often8.f == 71
+      and often8.g == 81
+      and often8.h == 10
+  // The ones that were handed on are as they were.
+  s.a == 10 and s.b == 20 and s.c == 30 and s.d == 40 and s.e == 50 and s.f == 60 and s.g == 70 and s.h == 80
+  t.a == 100 and t.b == 101 and t.c == 102 and t.d == 103 and t.e == 104 and t.f == 105 and t.g == 106 and t.h == 107
+}
+
+struct Nine { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 f: u64 = 0 g: u64 = 0 h: u64 = 0 i: u64 = 0 }
+
+// Each member moves one place on, n times, and the last comes first with one more.
+fn turn9(s: Nine, n: u32 in 0..=3) -> Nine depth 4 {
+  if n == 0 { return s }
+  return turn9(
+    s = Nine(a = wrap(s.i + 1), b = s.a, c = s.b, d = s.c, e = s.d, f = s.e, g = s.f, h = s.g, i = s.h),
+    n = n - 1,
+  )
+}
+
+// One of two goes on, as [first] says: both sides of the branch hand a struct on and give one back.
+fn either9(s: Nine, t: Nine, first: bool) -> Nine {
+  if first { return turn9(s = s, n = 1) }
+  return turn9(s = t, n = 2)
+}
+
+// What a turn gives goes into the next one.
+fn often9(s: Nine, times: u32 in 0..=8) -> Nine {
+  var all = s
+  for k in 0..times { all = turn9(s = all, n = k % 3) }
+  return all
+}
+
+example {
+  let s = Nine(a = 10, b = 20, c = 30, d = 40, e = 50, f = 60, g = 70, h = 80, i = 90)
+  let t = Nine(a = 100, b = 101, c = 102, d = 103, e = 104, f = 105, g = 106, h = 107, i = 108)
+  let turned0 = turn9(s = s, n = 0)
+  turned0.a == 10
+      and turned0.b == 20
+      and turned0.c == 30
+      and turned0.d == 40
+      and turned0.e == 50
+      and turned0.f == 60
+      and turned0.g == 70
+      and turned0.h == 80
+      and turned0.i == 90
+  let turned1 = turn9(s = s, n = 1)
+  turned1.a == 91
+      and turned1.b == 10
+      and turned1.c == 20
+      and turned1.d == 30
+      and turned1.e == 40
+      and turned1.f == 50
+      and turned1.g == 60
+      and turned1.h == 70
+      and turned1.i == 80
+  let turned3 = turn9(s = s, n = 3)
+  turned3.a == 71
+      and turned3.b == 81
+      and turned3.c == 91
+      and turned3.d == 10
+      and turned3.e == 20
+      and turned3.f == 30
+      and turned3.g == 40
+      and turned3.h == 50
+      and turned3.i == 60
+  let one = either9(s = s, t = t, first = true)
+  one.a == 91
+      and one.b == 10
+      and one.c == 20
+      and one.d == 30
+      and one.e == 40
+      and one.f == 50
+      and one.g == 60
+      and one.h == 70
+      and one.i == 80
+  let other = either9(s = s, t = t, first = false)
+  other.a == 108
+      and other.b == 109
+      and other.c == 100
+      and other.d == 101
+      and other.e == 102
+      and other.f == 103
+      and other.g == 104
+      and other.h == 105
+      and other.i == 106
+  let often0 = often9(s = s, times = 0)
+  often0.a == 10
+      and often0.b == 20
+      and often0.c == 30
+      and often0.d == 40
+      and often0.e == 50
+      and often0.f == 60
+      and often0.g == 70
+      and often0.h == 80
+      and often0.i == 90
+  let often1 = often9(s = s, times = 1)
+  often1.a == 10
+      and often1.b == 20
+      and often1.c == 30
+      and often1.d == 40
+      and often1.e == 50
+      and often1.f == 60
+      and often1.g == 70
+      and often1.h == 80
+      and often1.i == 90
+  let often8 = often9(s = s, times = 8)
+  often8.a == 31
+      and often8.b == 41
+      and often8.c == 51
+      and often8.d == 61
+      and often8.e == 71
+      and often8.f == 81
+      and often8.g == 91
+      and often8.h == 10
+      and often8.i == 20
+  // The ones that were handed on are as they were.
+  s.a == 10
+      and s.b == 20
+      and s.c == 30
+      and s.d == 40
+      and s.e == 50
+      and s.f == 60
+      and s.g == 70
+      and s.h == 80
+      and s.i == 90
+  t.a == 100
+      and t.b == 101
+      and t.c == 102
+      and t.d == 103
+      and t.e == 104
+      and t.f == 105
+      and t.g == 106
+      and t.h == 107
+      and t.i == 108
+}

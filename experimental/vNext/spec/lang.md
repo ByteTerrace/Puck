@@ -1028,6 +1028,70 @@ exhaustive searches so coverage is independent of machine speed.
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
 
+### What is the same
+
+An `identity` block states expressions that have the same value. It stands
+where a `property` can, and draws its parameters like one.
+
+```puck
+identity(x: u32) { gather2(x = spread2(x = x)) => x via spaced(x, 2) }
+
+identity(a: T, b: T) {
+  gcd(a = a, b = 0) => a
+  gcd(a = a, b = b) == gcd(a = b, b = a)
+}
+
+identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) => 1 when n % 2 == 1 }
+```
+
+Each line is one identity, written like those of the
+[built-in operators](../src/compiler/rules.puck). `left == right` holds both ways.
+`left => right` says as well that the right side can take the place of the left.
+A condition stands behind `when`, at the end of the line, and both sides can rely
+on it. A limit on one parameter belongs into its type, as in `to: T in 1..`.
+
+Each version of the function is tried, but not that for `float32`: on the ends of
+what its parameters can be, on every value where there are few, and on drawn ones.
+
+- Both sides must have the same value for each input that meets the condition (`X004`).
+  At least 32 inputs must meet it, or one where all that there are were tried.
+- A line calls the function that it stands behind: on its left side if it has `=>`.
+- The right side of `=>` calls fewer functions than the left, and repeats no
+  name more often (`X011`). So taking the right side for the left always ends,
+  in whatever order and with the lines of whatever modules.
+
+#### Round trips
+
+Two functions that undo each other are the identity `g(f(x)) == x`. A mistake
+that both share does not show there. `via` says another way to the value in the
+middle, which is what `f(x)` gives: the trial then compares that too, and tells
+which of the two is wrong. The other way calls neither function, also not through
+a helper (`X011`).
+
+#### What `=>` changes
+
+The compiler [uses](../src/compiler/swaps.puck) a line with `=>` where a call in
+any module is its left side, in a program and in a world: `reverse(x = reverse(x = y))`
+becomes `y`. It does so before it puts functions into each other, and only where:
+
+- Nothing but the time can differ. Every function that the line calls works with
+  values alone, does not call itself, has a limit for each loop, and has no step
+  that can end the program, such as a loop with a `bound` that it could reach.
+- What stands behind `when`, and what the types of the parameters say, is known at that
+  place: by its numbers, by the ranges of its values, or since an `if`
+  around it asked the same. A range that a function on the left side asks for
+  anyway needs no proof.
+- More calls go than come. What the left side worked out may be read elsewhere,
+  and then stays.
+- The right side calls no function that leads back to the one that is changed.
+
+A line that could never be used is refused with the reason (`X011`), so that nobody waits
+for it: it holds with `==` as well. Shaders are not changed.
+
+What only comes close is no identity. Two rotations that cancel each other leave
+the last bits of a rounding, and a `property` says how far off they may be. Text
+that is written again in one of several ways is a `property` too.
+
 ### What a function usually gets
 
 A `workload` block describes representative inputs

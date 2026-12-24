@@ -41,15 +41,24 @@ const triples: u32 = word / 3                        // Whole groups of three bi
 // Bits 0, 3, 6, ..., 60. Shifting right by one group drops the incomplete group that begins at bit 63.
 const each_third: u64 = every_third_mask(block_log2 = 0) >> 3
 
+// Puts bit i of [x] at bit `i * step`, one at a time and without the masks. Bit 63 stays clear.
+positional fn spaced(x: u32, step: u32 in 2..=3) -> u64 {
+  var key: u64 = 0
+  for i in 0..bits(u32) {
+    let at = i * step
+    if at < word - 1 { key = key | (((u64(x) >> i) & 1) << at) }
+  }
+  return key
+}
+
 /// Spreads the 32 bits of [x] into the even bits of a `u64`.
 export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
-
-property(x: u32, i: u32 in 0..bits(u32)) { (spread2(x = x) >> (2 * i)) & 1 == (u64(x) >> i) & 1 }
 
 /// Packs the even bits of [x] into a `u32`, reversing [spread2].
 export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
 
-property(x: u64) { spread2(x = gather2(x = x)) == x & evens }
+identity(x: u32) { gather2(x = spread2(x = x)) => x via spaced(x, 2) }
+identity(x: u64) { spread2(x = gather2(x = x)) => x & evens }
 
 // What `deposit` and `extract` do, bit by bit: set bit i of the mask corresponds to bit n of the packed word, where n
 // is the number of set bits below i.
@@ -67,12 +76,13 @@ property(x: u64, mask: u64) {
 /// Spreads the low 21 bits of [x] into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
 export fn spread3(x: u32) -> u64 in 0..=each_third { return deposit(u64(x), each_third) }
 
-property(x: u32, i: u32 in 0..triples) { (spread3(x = x) >> (3 * i)) & 1 == (u64(x) >> i) & 1 }
+identity(x: u32) { spread3(x = x) == spaced(x, 3) }
 
 /// Packs bits 0, 3, ..., 60 of [x] into the low 21 bits of a `u32`, reversing [spread3].
 export fn gather3(x: u64) -> u32 in 0..1 << triples { return u32(extract(x, each_third)) }
 
-property(x: u64) { spread3(x = gather3(x = x)) == x & each_third }
+identity(x: u32 in 0..1 << triples) { gather3(x = spread3(x = x)) => x via spaced(x, 3) }
+identity(x: u64) { spread3(x = gather3(x = x)) => x & each_third }
 
 /// Returns `true` if [b] has a higher most-significant set bit than [a] (`lzcnt(b) < lzcnt(a)`).
 export fn has_lower_top_bit(a: u64, b: u64) -> bool {
@@ -80,7 +90,7 @@ export fn has_lower_top_bit(a: u64, b: u64) -> bool {
   return (b & ~a) > a
 }
 
-property(x: u64, y: u64) { has_lower_top_bit(a = x, b = y) == (lzcnt(y) < lzcnt(x)) }
+identity(a: u64, b: u64) { has_lower_top_bit(a = a, b = b) == (lzcnt(b) < lzcnt(a)) }
 
 /// Pairs the set bits of [marks] from bit 0 upward and fills the span between each pair, including the lower bit and
 /// excluding the upper one. A last bit without a partner fills through bit 63.
@@ -128,6 +138,24 @@ property(x: T) {
   if x == 0 then bit == 0 else popcount(bit) == 1 and x & bit == bit and x & wrap(bit - 1) == 0
 }
 
+identity(x: T) { lowest_bit(x = lowest_bit(x = x)) => lowest_bit(x = x) }
+
+/// Returns whether [x] is a power of two: 1, 2, 4 and so on. No number below 1 is one.
+export fn is_power_of_two(x: T) -> bool where T in integer { return x > 0 and x & (x - 1) == 0 }
+
+// Beside the count of the bits that are set.
+property(x: u64, wide: u256, signed: i64) {
+  is_power_of_two(x = x) == (popcount(x) == 1)
+  is_power_of_two(x = signed) == (signed > 0 and popcount(u64(wrap(u64(signed)))) == 1)
+  is_power_of_two(x = wide) == (wide != 0 and lzcnt(wide) + tzcnt(wide) + 1 == bits(u256))
+}
+
+example {
+  is_power_of_two(x = 1u32) and is_power_of_two(x = 1u256 << 255) and is_power_of_two(x = 64i256)
+  not is_power_of_two(x = 0u8) and not is_power_of_two(x = 6u64)
+  not is_power_of_two(x = i64(least(i64))) and not is_power_of_two(x = -4i256)
+}
+
 /// Returns the smallest power of two >= [x], or `0` if [x] is `0` or the result overflows `T`.
 export fn ceil_power_of_two(x: T) -> T where T in unsigned {
   // The answer is 2^n, where n is the bit length of x - 1. It reaches `bits(T)` in two cases only: [x] is 0 and x - 1
@@ -142,6 +170,13 @@ property(x: T) {
   p == 0 or (popcount(p) == 1 and p >= x and p / 2 < x)
 }
 
+// [reverse], one bit at a time.
+positional fn backwards(x: u64) -> u64 {
+  var all: u64 = 0
+  for i in 0..word { all = (all << 1) | ((x >> i) & 1) }
+  return all
+}
+
 /// Reverses the 64 bits of [x], swapping bit 0 with bit 63.
 export fn reverse(x: u64) -> u64 {
   // Swapping adjacent blocks of 1, 2 and 4 bits reverses each byte, and `bswap` then reverses the order of the bytes.
@@ -154,4 +189,4 @@ export fn reverse(x: u64) -> u64 {
   return bswap(v)
 }
 
-property(x: u64, k: u64 in 0..word) { (reverse(x = x) >> k) & 1 == (x >> (word - 1 - k)) & 1 }
+identity(x: u64) { reverse(x = reverse(x = x)) => x via backwards(x) }

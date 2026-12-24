@@ -113,7 +113,7 @@ positional fn low_ones(count: u32) -> u64 { return Bits.low_mask(count = min(cou
 
 // The greatest number that the step [claim] proves its operand to be, as bits.
 positional fn highest(c: &Edited.Code, claim: Pir.Step) -> u128 {
-  return c.numbers.get(u64(claim.extra.at) + 1) else ~0u128
+  return claim.extra.get(c.numbers.used(), 1) else ~0u128
 }
 
 // The bits that [value] can have, of its lowest 64.

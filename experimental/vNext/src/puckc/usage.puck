@@ -209,7 +209,7 @@ const lines: [Line] = [
   (
     "edits",
     true,
-    "                                          Make edits of a program (default worlds/nightshift) as an author would, 18 kinds in turn,"
+    "                                          Make edits of a program (default worlds/nightshift) as an author would, 19 kinds in turn,"
   ),
   (
     "edits",

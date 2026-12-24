@@ -439,6 +439,33 @@ export positional fn input(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input
   }
 }
 
+// The most inputs that [at_ends] makes, one for each choice between two ends for so many numbers.
+const most_ended: u32 = 6
+
+/// How many inputs [at_ends] makes: each end of each number with each end of the others, or for one number alone none,
+/// since that begins with all that are known.
+export positional fn ends(i: &Inputs) -> u64 {
+  let count = u32(count(for one in i.items.used() where not one.many))
+  return if i.items.count < 2 then 0 else 1u64 << min(count, most_ended)
+}
+
+/// Makes the input with the number [nth] of those: a number is the least that it can be, or the greatest.
+export positional fn at_ends(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) {
+  input(&i, &r, nth, &to)
+  var bit: u32 in 0..=64 = 0
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = to.runs.get(k) else { break }
+    if one.many { continue }
+    let is_high = (nth >> min(bit, 63)) & 1 == 1
+    bit = min(bit + 1, 64)
+    let last = known(&i, one, sat(one.known.count - 1))
+    let high = if one.closed then last else wrap(one.low + one.span)
+    let number = if is_high then high else if one.closed then known(&i, one, 0) else one.low
+    let _ = to.numbers.set(index = run.at, item = number)
+  }
+}
+
 /// Makes the input at [place] among all that there are. The last number turns fastest.
 export positional fn nth(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) {
   Edited.empty(&to.numbers, true)
@@ -473,7 +500,8 @@ export positional fn turn(i: &Inputs, place: u64, frame: &[u8]) {
     let digit = left % many
     left /= many
     let next = if digit + 1 >= many then 0 else digit + 1
-    put(&frame, one.at, one.kind.bytes(), if one.closed then known(&i, one, wrap(u32(next))) else wrap(one.low + next))
+    let value: u256 = if one.closed then known(&i, one, wrap(u32(next))) else wrap(one.low + next)
+    Views.write_number(&frame, one.at, one.kind.bytes(), value)
     if next != 0 { return }
   }
 }
@@ -494,10 +522,6 @@ positional fn is_there(i: &Inputs, to: &Input, at: u32) -> bool {
   return true
 }
 
-positional fn put(frame: &[u8], at: u32, bytes: u32, number: u256) {
-  for k in 0..min(bytes, 32) { frame[sat(at + k)] = wrap(u8(number >> (8 * k))) else { return } }
-}
-
 /// Writes [from] into [frame], which is cleared first.
 export positional fn write(i: &Inputs, from: &Input, frame: &[u8]) {
   Views.fill(to = frame, value = 0)
@@ -505,13 +529,13 @@ export positional fn write(i: &Inputs, from: &Input, frame: &[u8]) {
     let one = i.items.used()[k] else { break }
     if not is_there(&i, &from, k) { continue }
     if not one.many {
-      put(&frame, one.at, one.kind.bytes(), number_of(&from, k))
+      Views.write_number(&frame, one.at, one.kind.bytes(), number_of(&from, k))
       continue
     }
     let run = from.runs.get(k) else { break }
     let each = max(one.element.count, 1)
     let count = run.count / each
-    put(&frame, one.length_at, 8, count)
+    Views.write_number(&frame, one.length_at, 8, u64(count))
     for n in 0..count {
       let skipped: u32 = wrap(n * each)  // It is below run.count.
       let start = i64(run.at) + skipped
@@ -524,7 +548,7 @@ export positional fn write(i: &Inputs, from: &Input, frame: &[u8]) {
           if tag != part.named { continue }
         }
         let number = from.numbers.get(wrap(start + m)) else 0
-        put(&frame, sat(sat(one.at + sat(n * one.stride)) + part.at), part.kind.bytes(), number)
+        Views.write_number(&frame, sat(sat(one.at + sat(n * one.stride)) + part.at), part.kind.bytes(), number)
       }
     }
   }
@@ -827,9 +851,8 @@ export positional fn list_value(c: &Checking.Checking, i: &Inputs, r: &Supplies.
 
 positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
   let bytes = kind.bytes()
-  var made: u256 = 0
-  for k in 0..min(bytes, 32) { made = made | (u256(frame[sat(at + k)] else 0) << (8 * k)) }
-  // A full word has no higher bits to fill.
+  let made = Views.read_number(frame, at, bytes, 0u256)
+  // The sign goes on in the higher bits. A full word has none to fill.
   let has_sign = kind.is_signed() or kind == .fixed64 or kind == .fixed32 or kind == .snorm16
   let top = 8 * bytes
   if has_sign and top > 0 and top < 256 and (made >> (top - 1)) & 1 != 0 { return made | (~0u256 << top) }

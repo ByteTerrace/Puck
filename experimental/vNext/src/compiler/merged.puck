@@ -115,6 +115,20 @@ positional fn has_module(g: &Merge, symbol: u32) -> bool {
   return any(for one in g.linked.used() { one == symbol })
 }
 
+/// The code of one module and the arena that holds it, each a view of one element, or nothing.
+export struct Piece { code: &[Pir.Module] arena: &[Arenas.Arena] }
+
+/// Adds the modules of [all], the entry first, and gives each back as soon as [g] has its code. Nothing is left in
+/// [all] then, also where [g] runs out of memory.
+export positional fn take(g: &Merge, all: &[Piece]) {
+  for k in 0..length(all) {
+    let one = &all[k]
+    if let code = &one.code[0] { add(&g, &code, k == 0, 0) }
+    if let arena = &one.arena[0] { arena.close() }
+    one = Piece(code = [], arena = [])
+  }
+}
+
 /// Adds [m], which is the [first] one or one of those that [link] named. [number] says in [Merge.origins] which it is.
 export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
   let n = stack(Names)

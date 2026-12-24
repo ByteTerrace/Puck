@@ -286,8 +286,10 @@ positional fn claimed(
 ) -> Bounds.Range {
   if c.learned.known.count == 0 or (op != .add and op != .subtract) { return made }
   if a.gives == .value and b.gives == .number and Learned.is_whole(&c.draft, a.value) {
-    let own = Sums.total(&c.learned, &c.draft, a.value, nowhere, 0)
-    let all = if own.is_empty() then made else made.meet(Bounds.result(op, own, b.range))
+    // What the claims say of [a] is met with its range, which knows whether its end is one: a `u256` that goes on is
+    // still one that goes on with a number added or taken away, as [Bounds.made] says and [Bounds.result] does not.
+    let own = Sums.total(&c.learned, &c.draft, a.value, nowhere, 0).meet(c.range(a))
+    let all = if own.is_empty() then made else made.meet(Bounds.made(op, own, a.kind, b.range, b.kind))
     return if all.is_empty() then made else all
   }
   if a.gives != .value or b.gives != .value or not Learned.is_whole(&c.draft, a.value) { return made }

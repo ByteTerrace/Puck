@@ -25,7 +25,7 @@ Which of two neighbours to take:
   search, and numbers from digits and to them. A text with a greatest length, such as a number, goes into a room of that
   length and cannot fail. One that grows is a [list](collections/lists.puck) of bytes with a supply. A `Texts.Writer` is
   for a room whose size something else has set, such as a line of a log, and says whether anything is missing.
-  [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and [Near](text/near.puck) which word
+  [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and [Near](text/near.puck) which word or name
   somebody meant. [Paths](text/paths.puck) takes the path of a file apart and makes one from the root on.
 - [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, and [Pens](pens.puck)
   for a record that is both written and read here, so that its order is said once.

@@ -246,10 +246,8 @@ positional fn name_of(w: &Refactors.Work, one: Wish) -> [u8] {
 
 positional fn is_name(text: [u8]) -> bool {
   let first = text[0] else { return false }
-  if first >= '0' and first <= '9' { return false }
-  return all(for c in text {
-    (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
-  })
+  if Texts.is_digit(c = first) { return false }
+  return all(for c in text { Texts.is_name_byte(c = c) })
 }
 
 positional fn is_plain(asked: [u8]) -> bool { return not any(for c in asked { c == '.' }) }
@@ -616,7 +614,7 @@ positional fn file_of(w: &Refactors.Work, module: [u8]) -> [u8] {
   let made: &[u8] = w.table.room.zeros(length(module))
   for k in 0..length(made) {
     let c = module[k] else ' '
-    made[k] = if c >= 'A' and c <= 'Z' then c + 32 else c
+    made[k] = Texts.lowercase(c = c)
   }
   return w.table.room.joined([made, ".puck"])
 }

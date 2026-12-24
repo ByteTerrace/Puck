@@ -85,11 +85,7 @@ struct Scribe {
 
 // ---- words, names and numbers
 
-positional fn is_word(c: u8) -> bool {
-  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' or Texts.is_digit(c = c)
-}
-positional fn is_name(c: u8) -> bool { return is_word(c) or c == '.' or c == '\'' }
-positional fn is_space(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
+positional fn is_name(c: u8) -> bool { return Texts.is_name_byte(c = c) or c == '.' or c == '\'' }
 
 positional fn put(s: &Scribe, text: [u8]) {
   if not Growable.push_all(to = &s.out, items = text, from = &s.from) { s.miss(.room) }
@@ -109,10 +105,10 @@ positional fn till(s: &Scribe, end: u32) -> [u8] { return s.source[s.at..end] el
 
 // Moves to [at], and on past the spaces and comments there.
 positional fn go(s: &Scribe, at: u32) {
-  s.at = s.past(at = at, goes = is_space)
+  s.at = s.past(at = at, goes = Texts.is_blank)
   while s.byte(s.at) == '#' bound greatest(u32) {
     let line = s.past(at = s.at, goes = (c) { c != '\n' })
-    s.at = s.past(at = line, goes = is_space)
+    s.at = s.past(at = line, goes = Texts.is_blank)
   }
 }
 
@@ -141,7 +137,7 @@ positional fn has(s: &Scribe, text: [u8], there: bool) -> bool {
     let next = text[i + 1] else ' '
     let goes_on = next > ' ' and is_name(next) == is_name(c)
     let after = s.byte(wrap(at + 1))
-    if s.byte(at) != c or (not goes_on and is_word(c) and is_name(after)) {
+    if s.byte(at) != c or (not goes_on and Texts.is_name_byte(c = c) and is_name(after)) {
       if s.at != start { s.miss_words(.word, text) }
       return false
     }
@@ -166,7 +162,7 @@ positional fn sees(s: &Scribe, sign: u8, there: bool) -> bool {
 positional fn scan(s: &Scribe, kind: Kinds.Kind) -> u128? {
   var before: u8 = 'e'             // A sign begins the number or its exponent.
   let end = s.past(at = s.at, goes = (c) {
-    let fits = is_word(c) or c == '.' or ((c == '-' or c == '+') and (before == 'e' or before == 'E'))
+    let fits = Texts.is_name_byte(c = c) or c == '.' or ((c == '-' or c == '+') and (before == 'e' or before == 'E'))
     before = c
     fits
   })
@@ -234,8 +230,8 @@ positional fn symbol(s: &Scribe, number: u32) -> u32 {
 
 positional fn word(s: &Scribe, number: u32) -> u32 {
   let first = s.byte(s.at)
-  if not s.is_writing and (Texts.is_digit(c = first) or not is_word(first)) { s.miss(.name) }
-  return s.symbol_of(number = number, sign = "", goes = is_word)
+  if not s.is_writing and (Texts.is_digit(c = first) or not Texts.is_name_byte(c = first)) { s.miss(.name) }
+  return s.symbol_of(number = number, sign = "", goes = Texts.is_name_byte)
 }
 
 positional fn quoted(s: &Scribe, number: u32) -> u32 {
@@ -311,7 +307,7 @@ positional fn type(s: &Scribe, of: Pir.Type) -> Pir.Type {
     s.put(type_text(of = of, to = stack([u8; longest_type])))
     return of
   }
-  let end = s.past(at = s.at, goes = is_word)
+  let end = s.past(at = s.at, goes = Texts.is_name_byte)
   let read = type_named(s.till(end)) else {
     s.miss(.type)
     return Pir.Type()
@@ -612,7 +608,7 @@ positional fn loop_head(s: &Scribe, step: &Pir.Step, own: u32) {
     let _ = s.marks(&step, " ends", .ends)
   }
   let counters: u32 = if is_indexed then 1 else 0
-  let rest = Spans.Span(at = wrap(params.at + counters), count = wrap(params.count - counters))
+  let rest = params.after(counters)
   if s.has(" carry(", params.count > counters) {
     let _ = s.list(span = rest, do = (at) { s.carried(at, region) })
   }
@@ -758,7 +754,7 @@ positional fn read_name(s: &Scribe) -> Pir.Op {
     return op
   }
   // What becomes of an overflow can stand behind the name.
-  end = s.past(at = s.at, goes = is_word)
+  end = s.past(at = s.at, goes = Texts.is_name_byte)
   let short = Steps.named(s.till(end))
   let row = Steps.all[u8(short) - 1] else { return .nothing }
   if row.gives != .both { return .nothing }

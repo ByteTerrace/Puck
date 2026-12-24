@@ -4,6 +4,7 @@
 /// Fixed-point products use 128 bits where 64 can be too few. They round to the nearest step, a tie to the even one,
 /// and stop at the ends of the type (spec/arithmetic.md §2).
 module Choices
+import Bits
 import Forms
 import Kinds
 import Notes
@@ -67,8 +68,6 @@ positional fn number(w: &Writer.Work, k: u8) -> u64 { return w.args[k & 3].opera
 positional fn is_zero(w: &Writer.Work, k: u8) -> bool { return is_number(&w, k) and number(&w, k) == 0 }
 positional fn is_value(w: &Writer.Work, k: u8) -> bool { return w.args[k & 3].operand.value >= 0 }
 positional fn is_memory(w: &Writer.Work, k: u8) -> bool { return Operations.is_memory(w.args[k & 3].operand) }
-
-positional fn is_power(value: u64) -> bool { return value != 0 and value & (value - 1) == 0 }
 
 /// Chooses the texts of the operation at hand and runs them. Jumps, calls and copies are not among them.
 export positional fn run_operation(w: &Writer.Work) {
@@ -307,7 +306,7 @@ positional fn divide_by_number(w: &Writer.Work, by: u64, signed: bool) {
   let log = 63 - lzcnt(d)
   let short = bytes(w.o.kind) <= 4
   let m = multiplier(if short then 32 else 64, d, signed)
-  if is_power(d) {
+  if Bits.is_power_of_two(x = d) {
     if not signed or d == 1 {
       w.run(.part)
     } else if d <= 1 << 30 {
@@ -400,7 +399,7 @@ positional fn held(w: &Writer.Work) {
     return
   }
   // Up to 4 bytes the result fits 8.
-  if multiplies and is_number(&w, 1) and is_power(own) {
+  if multiplies and is_number(&w, 1) and Bits.is_power_of_two(x = own) {
     w.n = tzcnt(own)
     w.how = up
     w.run(if own == 1 then .move else .shift)
@@ -542,7 +541,7 @@ positional fn fixed(w: &Writer.Work) {
     w.run(if Notes.is_small(wrap(factor)) then .fixed_times else .fixed_times_wide)
     if checks {
       w.run(.fixed_over)
-      if is_power(abs(factor)) { w.run(.fixed_edge) }
+      if Bits.is_power_of_two(x = abs(factor)) { w.run(.fixed_edge) }
       end_fixed(&w, false)
     }
     return

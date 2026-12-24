@@ -1,0 +1,12 @@
+// `via` belongs to a round trip.
+module Trips
+fn spread(x: u8) -> u16 { return u16(x) * 2 }
+fn gathered(x: u16) -> u8 { return wrap(u8(x / 2)) }
+identity(x: u8) {
+  // says X011 placeholder "`via` belongs to a round trip"
+  gathered(x = 2) == 1 via 2
+  // says X011 placeholder "`via` belongs to a round trip"
+  gathered(x = spread(x = x) + 0) == x via u16(x) + x
+  // says X011 placeholder "`via` belongs to a round trip"
+  gathered(x = spread(x = x)) == 0 | x via u16(x) + x
+}

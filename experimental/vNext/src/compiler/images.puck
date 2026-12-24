@@ -30,6 +30,7 @@ import Selection
 import Sha256
 import Supplied
 import Supplies
+import Swaps
 import Texts
 import Worked
 
@@ -98,7 +99,17 @@ export positional fn gather(w: &Work, names: [[u8]]) {
     let made = Closed.hollow(&w.merge.room, &m, f)
     m.functions.used()[k] = made else { break }
   }
-  Merged.keep(&w.code.room, &m, w.roots.used(), true)
+  // Each `identity` is used while the calls are still those that were written, and then its code goes: the key is of
+  // what these leave.
+  let kept = stack(Lists.List(u32))
+  w.code.room.push_all(&kept, w.roots.used())
+  Swaps.keep(&w.code.room, &m, &kept)
+  Merged.keep(&w.code.room, &m, kept.used(), true)
+  if kept.count != w.roots.count {
+    Supplied.run(&w.code, &w.made, &m)
+    let _ = Swaps.run(&w.code, &w.made, &m)
+    Merged.keep(&w.code.room, &m, w.roots.used(), true)
+  }
   // The key leaves the names of values out, so nothing that follows can read them.
   CodeKeys.unname(&m, &w.merge.room)
 }

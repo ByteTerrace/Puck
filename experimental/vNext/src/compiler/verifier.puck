@@ -387,8 +387,7 @@ positional fn region_of(c: &Check, number: u32) -> Pir.Region { return c.body.re
 
 // Operand [k] of the step, and its type.
 positional fn read(c: &Check, k: u32) -> u32 {
-  return if k < c.step.operands.count then (c.body.operands[wrap(c.step.operands.at + k)] else Pir.nowhere)
-      else Pir.nowhere
+  return c.step.operands.get(c.body.operands, k) else Pir.nowhere
 }
 positional fn operand(c: &Check, k: u32) -> Pir.Type { return c.type_of(c.read(k)) }
 positional fn result(c: &Check) -> Pir.Type {
@@ -616,7 +615,7 @@ positional fn check_types(c: &Check) {
 // ---- numbers that are proved
 
 // The number [k] of the step's own.
-positional fn number(c: &Check, k: u32) -> u128 { return c.body.numbers[u64(c.step.extra.at) + k] else 0 }
+positional fn number(c: &Check, k: u32) -> u128 { return c.step.extra.get(c.body.numbers, k) else 0 }
 
 // What is known of value [number], which only a constant or a proof tells.
 positional fn known(c: &Check, number: u32) -> Known {
@@ -852,7 +851,7 @@ positional fn check_call(c: &Check) {
   c.y = g.takes.count
   c.must(c.x == c.y, "PIR09 Function @{f}: call gives @{s} {x} of the {y} things that it leaves open.")
   for k in 0..min(step.extra.count, g.takes.count) {
-    let filler = c.body.fillers[u64(step.extra.at) + k] else Pir.Filler()
+    let filler = step.extra.get(c.body.fillers, k) else Pir.Filler()
     let opening = c.module.openings.get(g.takes.at + k) else Pir.Opening()
     c.second = g.name
     c.name = opening.name
@@ -1124,7 +1123,7 @@ positional fn check_end(c: &Check) {
 // The parameters of the region of [loop] that it carries from turn to turn.
 positional fn carried_by(loop: Pir.Step, region: Pir.Region) -> Spans.Span {
   let counters: u32 = if loop.traits & .indexed != .none then 1 else 0
-  return Spans.Span(at = wrap(region.params.at + counters), count = sat(region.params.count - counters))
+  return region.params.after(counters)
 }
 
 positional fn check_loop(c: &Check) {

@@ -62,6 +62,8 @@ const madv_dontneed: i32 = 4
 export struct System {
   /// Backend: `1` Windows, `2` Linux, `0` uninitialized (calls fail or no-op).
   kind: u32 = 0
+  /// Whether an arena gives back all whole pages above its mark on reset.
+  strict: bool = false
   /// `VirtualAlloc` on Windows, or `mmap` on Linux.
   first: ptr
   /// `VirtualFree` on Windows, or `mprotect` on Linux.
@@ -74,24 +76,22 @@ export struct System {
   /// hand it on as [Memory.Source.secret]. Set it after [windows] or [linux] and before the first of them opens. It may
   /// decide how fast something is found and nothing else, so it never goes into a state, a file or a message.
   secret: u64 = 0
-  /// Whether an arena gives back at each [Arenas.reset] all whole pages behind its mark, and keeps none for speed. A
-  /// view that is used after the reset then faults where it lies in such a page, until the arena hands that out again,
-  /// and does not read what is there by chance. For looking for such views: it costs a call of the system each time.
-  strict: bool = false
+  /// The reservations that [Arenas.guard] keeps for the life of the process, or `null`.
+  guard: ptr
 }
 
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from
 /// `kernel32.dll`. Leaves [System.kind] at `0` if either pointer is `null`.
 export fn windows(to: &System, virtual_alloc: ptr, virtual_free: ptr) {
   let kind: u32 = if virtual_alloc != null and virtual_free != null then on_windows else 0
-  to = System(kind = kind, first = virtual_alloc, second = virtual_free, third = null, fourth = null)
+  to = System(kind = kind, first = virtual_alloc, second = virtual_free, third = null, fourth = null, guard = null)
 }
 
 /// Configures [to] for Linux using `mmap` ([map]), `mprotect` ([protect]), `madvise` ([advise]), and `munmap` ([unmap])
 /// from `libc.so.6`. Leaves [System.kind] at `0` if any pointer is `null`.
 export fn linux(to: &System, map: ptr, protect: ptr, advise: ptr, unmap: ptr) {
   let kind: u32 = if map != null and protect != null and advise != null and unmap != null then on_linux else 0
-  to = System(kind = kind, first = map, second = protect, third = advise, fourth = unmap)
+  to = System(kind = kind, first = map, second = protect, third = advise, fourth = unmap, guard = null)
 }
 
 /// Rounds [bytes] up to a multiple of [step] or returns `none` if [bytes] exceeds [most]. Zero stays zero.
@@ -163,12 +163,13 @@ export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
 
 /// Discards [bytes] committed bytes starting at [at] but keeps the addresses reserved. Both must be multiples of
 /// [page]. The pages read as zero when recommitted: if the system refuses to discard them, as Linux does for pages that
-/// are locked in memory, this function clears them. Errors go unreported.
+/// are locked in memory, this function clears them. Failure to forbid access faults with [Arenas.guard] on.
 export fn decommit(by: &System, at: ptr, bytes: u64) {
   // At the base of a reservation Windows takes a size of zero for all of it.
   if bytes == 0 { return }
   if by.kind == on_windows {
     if virtual_free(at = by.second, address = at, size = bytes, kind = mem_decommit) == 0 {
+      if by.guard != null { cannot_guard_pages() }
       Bytes.fill(to = at, value = 0, count = bytes)
     }
   } else if by.kind == on_linux {
@@ -177,9 +178,13 @@ export fn decommit(by: &System, at: ptr, bytes: u64) {
     if madvise(at = by.third, address = at, length = bytes, advice = madv_dontneed) != 0 {
       Bytes.fill(to = at, value = 0, count = bytes)
     }
-    let _ = mprotect(at = by.second, address = at, length = bytes, protection = prot_none)
+    if mprotect(at = by.second, address = at, length = bytes, protection = prot_none) != 0 and by.guard != null {
+      cannot_guard_pages()
+    }
   }
 }
+
+fn cannot_guard_pages() { while true bound 1 { } }
 
 /// Releases the whole reservation at [at], including committed pages. Use the size [bytes] passed to [reserve]. A
 /// `null` base does nothing. System errors go unreported.

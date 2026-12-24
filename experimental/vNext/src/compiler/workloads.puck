@@ -18,6 +18,7 @@ import Sha256
 import Spans
 import Supplies
 import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
 const base: u64 = 4096
@@ -75,12 +76,6 @@ positional fn draw(i: &Drawn.Inputs, r: &Supplies.Supply, d: &Dice, to: &Drawn.I
   }
 }
 
-positional fn read(memory: [u8], at: u32, bytes: u32) -> u128 {
-  var made: u128 = 0
-  for k in 0..min(bytes, 16) { made = made | (u128(memory[sat(at + k)] else 0) << (8 * k)) }
-  return made
-}
-
 // ---- The cases
 
 // What the call took each time: [count] numbers behind each other in [given], and the buffers that were open then.
@@ -124,7 +119,7 @@ positional fn gather(
       let bytes = leaf.type.kind.bytes()
       for lane in 0..u32(leaf.type.lanes) {
         let value = if leaf.points then u128(sat(base + leaf.at))
-            else read(run.memory, sat(leaf.at + lane * bytes), bytes)
+            else Views.read_number(run.memory, sat(leaf.at + lane * bytes), bytes, 0u128)
         args[at] = value else { break }
         wrap(at += 1)
         if leaf.points { break }

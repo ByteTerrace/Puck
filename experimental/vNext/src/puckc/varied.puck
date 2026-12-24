@@ -37,6 +37,7 @@ export enum Kind: u32 {
   removed = 15
   fact = 16                /// What a function says of its arguments behind `where`,
   range = 17               /// and the range of one.
+  identity = 18            /// Whether the code of others uses an `identity` of the functions that they call.
 }
 
 /// The names of the [Kind]s.
@@ -59,6 +60,7 @@ export const names: [[u8]] = [
   "removed",
   "fact",
   "range",
+  "identity",
 ]
 
 /// A source of the program. Edits are made in those that are [named], and no file of the standard library moves.
@@ -264,6 +266,7 @@ positional fn made(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) ->
     signature { return signature(&w, files, &p, &to) }
     added, removed { return added(&w, kind == .removed, files, &p, &to) }
     fact, range { return said(&w, kind == .fact, files, &p, &to) }
+    identity { return identical(&w, files, &p, &to) }
   }
 }
 
@@ -599,4 +602,32 @@ positional fn said(w: &Maker, is_fact: bool, files: [File], p: &Page, to: &Edit)
   to.after = changed(&w, to.before, p.at, w.room.joined([front, was]), w.room.joined([front, now]))
   to.said = w.room.joined([p.name, ".", name, now])
   return length(to.after) > 0
+}
+
+// A function that undoes itself, and one of another module that calls it twice: with `=>` that is no call at all.
+positional fn identical(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
+  let name = fresh(&w, "turned")
+  let line = w.room.joined([name, "(", name, "(x)) "])
+  let here = w.room.joined([
+    "export positional fn ", name, "(x: u8) -> u8 { return (x >> 4) | wrap(x << 4) }\n\nidentity(x: u8) { ", line,
+    "=> x }"
+  ])
+  let own = w.room.joined([p.name, ".", name])
+  let there = w.room.joined([
+    "export positional fn ",
+    fresh(&w, "twice"),
+    "(x: u8) -> u8 { return ",
+    own,
+    "(",
+    own,
+    "(x)) }"
+  ])
+  let used = put_both(&w, files, &p, here, there)
+  if length(used) == 0 { return false }
+  let tried = changed(&w, used, p.at, w.room.joined([line, "=>"]), w.room.joined([line, "=="]))
+  let is_used = draw(&w, 2) == 0
+  to.before = if is_used then used else tried
+  to.after = if is_used then tried else used
+  to.said = w.room.joined([own, if is_used then " is no longer used" else " is used"])
+  return length(tried) > 0
 }

@@ -93,7 +93,7 @@ export fn reach_straight(cell: u32 in 0..cell_count, taken: u64) -> u64 {
   return (u64(along_row[column][in_row]) << (side * row)) | (along_column[row][in_column] << column)
 }
 
-property(cell: u32 in 0..cell_count, taken: u64) {
+identity(cell: u32 in 0..cell_count, taken: u64) {
   reach_straight(cell = cell, taken = taken) == straight_walked(cell = cell, taken = taken)
 }
 
@@ -119,7 +119,7 @@ export fn reach_diagonal(cell: u32 in 0..cell_count, taken: u64) -> u64 {
       | along_diagonal(column = column, taken = taken, line = antidiagonals[cell])
 }
 
-property(cell: u32 in 0..cell_count, taken: u64) {
+identity(cell: u32 in 0..cell_count, taken: u64) {
   reach_diagonal(cell = cell, taken = taken) == diagonal_walked(cell = cell, taken = taken)
 }
 

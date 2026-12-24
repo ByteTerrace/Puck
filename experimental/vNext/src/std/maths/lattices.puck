@@ -50,10 +50,9 @@ export fn hash3(seed: u32, x: i32xN, y: i32xN, z: i32xN) -> u32xN where N in 1..
   return pcg3d(a = wrap(u32(x)) ^ seed, b = wrap(u32(y)) ^ (seed ^ y_salt), c = wrap(u32(z)) ^ (seed ^ z_salt))
 }
 
-property(seed: u32, x: i32x4, y: i32x4, z: i32x4) {
-  let four = hash3(seed = seed, x = x, y = y, z = z)
-  four.y == hash3(seed = seed, x = x.y, y = y.y, z = z.y)
-  four.z == hash3(seed = seed, x = x.z, y = y.z, z = z.z)
+identity(seed: u32, x: i32x4, y: i32x4, z: i32x4) {
+  hash3(seed = seed, x = x, y = y, z = z).y == hash3(seed = seed, x = x.y, y = y.y, z = z.y)
+  hash3(seed = seed, x = x, y = y, z = z).z == hash3(seed = seed, x = x.z, y = y.z, z = z.z)
 }
 
 example {
@@ -66,10 +65,9 @@ export fn hash2(seed: u32, x: i32xN, y: i32xN) -> u32xN where N in 1..=4 {
   return pcg3d(a = wrap(u32(x)), b = wrap(u32(y)), c = u32xN(seed))
 }
 
-property(seed: u32, x: i32x4, y: i32x4) {
-  let four = hash2(seed = seed, x = x, y = y)
-  four.x == hash2(seed = seed, x = x.x, y = y.x)
-  four.w == hash2(seed = seed, x = x.w, y = y.w)
+identity(seed: u32, x: i32x4, y: i32x4) {
+  hash2(seed = seed, x = x, y = y).x == hash2(seed = seed, x = x.x, y = y.x)
+  hash2(seed = seed, x = x, y = y).w == hash2(seed = seed, x = x.w, y = y.w)
 }
 
 example {

@@ -10,6 +10,7 @@
 /// whether that goes on, each way gets its own copy of what follows it.
 module Selection
 import Arenas
+import Bits
 import Conventions
 import Edited
 import Evaluator
@@ -322,8 +323,7 @@ positional fn maker(s: &Work, value: u32) -> Pir.Step {
 }
 
 positional fn read_at(s: &Work, step: Pir.Step, nth: u32) -> u32 {
-  if nth >= step.operands.count { return nowhere }
-  return s.b.operands[u64(step.operands.at) + nth] else nowhere
+  return step.operands.get(s.b.operands, nth) else nowhere
 }
 
 // The values that [step] reads.
@@ -387,7 +387,7 @@ positional fn range_of(s: &Work, value: u32) -> Ranges.Range {
   if step.op == .constant and not type.kind.is_float() {
     var found = Ranges.Range(low = 1)
     for k in 0..step.extra.count {
-      let bits = s.b.numbers[u64(step.extra.at) + k] else { break }
+      let bits = step.extra.get(s.b.numbers, k) else { break }
       found = found.join(Ranges.exactly(Evaluator.number(type.kind, bits)))
     }
     return found
@@ -411,8 +411,8 @@ positional fn bound_of(s: &Work, value: u32, left: u32 in 0..=8) -> Ranges.Range
   let b = s.read_at(step, 1)
   let c = s.read_at(step, 2)
   if op == .prove {
-    let low = s.b.numbers[step.extra.at] else { return all }
-    let high = s.b.numbers[u64(step.extra.at) + 1] else { return all }
+    let low = step.extra.get(s.b.numbers, 0) else { return all }
+    let high = step.extra.get(s.b.numbers, 1) else { return all }
     let said = Ranges.Range(
       low = Evaluator.number(type.kind, low),
       high = Evaluator.number(type.kind, high),
@@ -1432,8 +1432,6 @@ positional fn turned(s: &Work, x: Pair, sign: Operations.Operand, most: i256, si
   return if sizes then made else s.turned_pair(made, x)
 }
 
-positional fn is_power(c: u256) -> bool { return c != 0 and c & (c - 1) == 0 }
-
 positional fn width_of(c: u256) -> u32 in 0..=256 { return 256 - lzcnt(c) }
 
 // `2^bits / c`, rounded up, for a [c] that is no power of two.
@@ -1450,7 +1448,7 @@ positional fn by_constant(s: &Work, given: Pair, given_most: i256, divisor: i256
   var c: u256 = max(divisor, 1)
   for _ in 0..256 {
     if c > most { return Pair() }
-    if is_power(c) { return s.right(x, sat(width_of(c) - 1)) }
+    if Bits.is_power_of_two(x = c) { return s.right(x, sat(width_of(c) - 1)) }
     if most <= greatest(u64) { return Pair(low = s.word(.divide, .u64, x.low, number(wrap(u64(c))))) }
     for n in 0..128 {
       let m = inverse(128 + n, c)
@@ -1802,7 +1800,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     if not packed { return false }
     let all = stack([u64; 32])
     let count = min(step.extra.count, 32)
-    for k in 0..count { all[k] = wrap(u64(s.b.numbers[u64(step.extra.at) + k] else 0)) }
+    for k in 0..count { all[k] = wrap(u64(step.extra.get(s.b.numbers, k) else 0)) }
     s.set(value, [s.vector_constant(kind, all[0..count])])
     return true
   }
@@ -2432,7 +2430,7 @@ positional fn select_constant(s: &Work, step: Pir.Step) {
   let kind = s.kind_of(value)
   let at = s.lanes.count
   for k in 0..step.extra.count {
-    let bits = s.b.numbers[u64(step.extra.at) + k] else 0
+    let bits = step.extra.get(s.b.numbers, k) else 0
     if is_wide(kind) {
       let pair = pair_of(bits)
       s.room.push(&s.lanes, pair.low)
@@ -2902,8 +2900,8 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
   }
   if op == .prove {
     if note.low != nowhere { return }
-    let low = s.b.numbers[step.extra.at] else 0
-    let high = s.b.numbers[u64(step.extra.at) + 1] else 0
+    let low = step.extra.get(s.b.numbers, 0) else 0
+    let high = step.extra.get(s.b.numbers, 1) else 0
     if let own = &s.notes[value] {
       own.ranged = true
       own.range = Ranges.Range(low = Evaluator.number(type.kind, low), high = Evaluator.number(type.kind, high))

@@ -14,6 +14,7 @@ import Pir
 import Readers
 import Supplies
 import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
 /// In place of a slot of a population, says that its members are to be counted.
@@ -186,15 +187,8 @@ export positional fn script_in(a: &Area, name: [u8]) -> Held? {
 
 // ---- Bytes
 
-/// The number of [bytes] bytes at [at] of [memory].
-export positional fn read(memory: [u8], at: u32, bytes: u32) -> u256 {
-  var made: u256 = 0
-  for k in 0..min(bytes, 32) { made = made | (u256(memory[sat(at + k)] else 0) << (8 * k)) }
-  return made
-}
-
-positional fn word_at(memory: [u8], at: u32) -> u32 { return wrap(u32(read(memory, at, 4))) }
-positional fn long_at(memory: [u8], at: u32) -> u64 { return wrap(u64(read(memory, at, 8))) }
+positional fn word_at(memory: [u8], at: u32) -> u32 { return Views.read_number(memory, at, 4, 0u32) }
+positional fn long_at(memory: [u8], at: u32) -> u64 { return Views.read_number(memory, at, 8, 0u64) }
 
 // ---- Populations
 
@@ -552,7 +546,7 @@ positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory
   }
   if of.kind == .named {
     let whole = type_at(&a, of.of)
-    let tag: u64 = wrap(u64(read(memory, at, whole.bytes)))
+    let tag = Views.read_number(memory, at, whole.bytes, 0u64)
     var k: u32 = 0
     while true bound nowhere {
       let one = variant(&a, type, k)
@@ -565,7 +559,7 @@ positional fn value_of(r: &Supplies.Supply, a: &Area, type: u32, at: u32, memory
     }
     return Lines.value(&r, kind_of(whole.kind), tag)
   }
-  return Lines.value(&r, kind, read(memory, at, of.bytes))
+  return Lines.value(&r, kind, Views.read_number(memory, at, of.bytes, 0u256))
 }
 
 /// Whether [a] holds in [memory] what [b] of the map [others] holds in [other], both after [tick].

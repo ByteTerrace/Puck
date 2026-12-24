@@ -7,8 +7,10 @@
 /// processor runs. What the two do not agree on is a fault of the compiler, and the message says so.
 module Tried
 import Checking
+import Claimed
 import Drawn
 import Edited
+import Equations
 import Grammar
 import Interpreter
 import Kinds
@@ -16,9 +18,12 @@ import Lists
 import Merged
 import Pages
 import Pir
+import Reports
 import Supplies
+import Swaps
 import Texts
 import TrialCode
+import Views
 
 const nowhere: u32 = Pir.nowhere
 /// The address of the frame that a function gets its arguments in.
@@ -40,20 +45,34 @@ const left_at: u64 = 32
 const right_at: u64 = 64
 const names_at: i64 = 128
 const name_bytes: u32 = 64
+// How many inputs have to meet the condition of a line for that to be tried, unless all that there are were tried, and
+// how many are drawn at most until so many do.
+const enough: u32 = 32
+const most_drawn: u64 = 64 * Drawn.cases
+
+// How many inputs met each condition of an `identity`.
+struct Met { counts: [u32; Reports.most_conditions] asked: u32 in 0..=Reports.most_conditions }
 
 /// What came of the blocks of a module.
 export struct Told {
   examples: u32
   properties: u32
-  whole: u32       /// For how many of the properties all inputs were tried.
-  inputs: u64      /// On how many inputs the properties were tried.
+  identities: u32
+  whole: u32       /// For how many of these two all inputs were tried.
+  inputs: u64      /// On how many inputs they were tried.
   coded: u32       /// How many of the blocks ran as machine code too.
   upper: bool      /// Whether that was also the code for the upper target.
 }
 
+/// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
+/// not the value in the middle ([About.answer]), or it is worked out by what it is to try ([About.circular]). It can be
+/// [About.idle], where too few inputs meet what stands behind its `when`, and [About.unused] with a right side that
+/// never takes the place of the left one.
+export enum About: u8 { example = 0 property = 1 identity = 2 answer = 3 idle = 4 circular = 5 unused = 6 }
+
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
 export struct Failure {
-  is_property: bool = false
+  about: About = .example
   start: u32 = 0
   end: u32 = 0
   note: [u8] = ""
@@ -152,10 +171,7 @@ positional fn make_code(
   let why = stack(Texts.Writer(to = room.zeros(1024)))
   if code.make(&why) { return true }
   let w = room.joined(["`puckc` cannot make the machine code of the blocks of this module: ", why.shortened(), "."])
-  let row = c.tree.node(test.node)
-  let end = c.tree.tokens.token(wrap(row.end - 1)).end
-  let is_property = test.sort == .property
-  room.push(&failures, Failure(is_property = is_property, start = c.start(test.node), end = end, note = w))
+  room.push(&failures, failure(&c, about(&c, test), test.node, w))
   return false
 }
 
@@ -219,7 +235,7 @@ export positional fn set_out(
     }
     let bytes = leaf.type.kind.bytes()
     for lane in 0..u32(leaf.type.lanes) {
-      to[at] = read(r.memory, sat(leaf.at + lane * bytes), bytes) else { break }
+      to[at] = Views.read_number(r.memory, sat(leaf.at + lane * bytes), bytes, 0u128) else { break }
       wrap(at += 1)
     }
   }
@@ -246,15 +262,9 @@ export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, 
     t.line = wrap(u32((r.handed()[0] else 0)))
     return t.line != 0
   }
-  t.line = wrap(u32(read(r.memory, 0, 4)))
+  t.line = Views.read_number(r.memory, 0, 4, 0u32)
   r.unwind(0)
   return stop != .tired
-}
-
-positional fn read(memory: [u8], at: u32, bytes: u32) -> u128 {
-  var made: u128 = 0
-  for k in 0..min(bytes, 16) { made = made | (u128(memory[sat(at + k)] else 0) << (8 * k)) }
-  return made
 }
 
 // Calls the machine code in [image] of the block, and says whether it fails.
@@ -307,6 +317,7 @@ positional fn run_all(
   now: &Drawn.Input,
   image: u32,
   all: u64 in 0..=most_run,
+  met: &Met,
 ) -> u64 {
   if not has_code(&t, &code, image) { return all }
   Drawn.nth(&i, &room, 0, &now)
@@ -317,9 +328,84 @@ positional fn run_all(
       Drawn.nth(&i, &room, place, &now)
       return place
     }
+    met.note_met(frame)
     Drawn.turn(&i, place, &frame)
   }
   return all
+}
+
+positional fn about(c: &Checking.Checking, test: Checking.Test) -> About {
+  return if test.sort != .property then .example
+      else if c.word(test.node, 0) == "identity" then .identity
+      else .property
+}
+
+// How many lines with a `when` the `identity` [test] has.
+positional fn conditions(c: &Checking.Checking, test: Checking.Test) -> u32 in 0..=Reports.most_conditions {
+  let block = c.child(test.node, .Block)
+  var all: u32 in 0..=Reports.most_conditions = 0
+  var at = c.first(block)
+  while at != nowhere bound nowhere {
+    if Equations.clause(&c, at, "when") != nowhere { all = min(all, Reports.most_conditions - 1) + 1 }
+    at = c.after(block, at)
+  }
+  return all
+}
+
+// Counts the conditions that held for the input that the test ran with, by its report in [memory].
+positional fn note_met(met: &Met, memory: [u8]) {
+  for k in 0..met.asked {
+    if (memory[Reports.conditions_at + k] else 0) != 0 { sat(met.counts[k] += 1) }
+  }
+}
+
+positional fn is_lacking(met: &Met, needed: u32) -> bool {
+  return any(for k in 0..met.asked { met.counts[k] < needed })
+}
+
+// Tells what else is wrong with the lines of the `identity` [test], which hold for all inputs tried. That says nothing
+// of a line whose condition fewer than [needed] of them met.
+positional fn tell_lines(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  test: Checking.Test,
+  f: u32,
+  met: &Met,
+  needed: u32,
+  tried: u64,
+  failures: &Lists.List(Failure),
+) {
+  let block = c.child(test.node, .Block)
+  var at = c.first(block)
+  var nth: u32 = 0
+  while at != nowhere and nth < met.asked bound nowhere {
+    if Equations.clause(&c, at, "when") != nowhere {
+      let count = met.counts[nth]
+      if count < needed {
+        let to = stack(Lists.List(u8))
+        room.push_number(&to, count)
+        room.push_all(&to, " of ")
+        room.push_number(&to, u32(min(tried, greatest(u32))))
+        room.push_all(&to, " inputs meet it, and it takes ")
+        room.push_number(&to, needed)
+        room.push_all(&to, ".")
+        room.push(&failures, failure(&c, .idle, at, to.used()))
+      }
+      nth += 1
+    }
+    at = c.after(block, at)
+  }
+  let faults = stack(Lists.List(Claimed.Fault))
+  Claimed.list(&c, &m, &room, test, f, &faults)
+  for one in faults.used() {
+    room.push(&failures, failure(&c, if one.is_circular then .circular else .unused, one.node, one.note))
+  }
+}
+
+positional fn failure(c: &Checking.Checking, of: About, node: u32, note: [u8]) -> Failure {
+  let end = c.tree.tokens.token(wrap(c.tree.node(node).end - 1)).end
+  return Failure(about = of, start = c.start(node), end = end, note = note)
 }
 
 positional fn try_block(
@@ -361,13 +447,25 @@ positional fn try_block(
   var image = nowhere
   // How many inputs the interpreter tried. The machine code goes on where that would take too long.
   var ran: u64 = 0
+  let is_identity = about(&c, test) == .identity
+  let met = stack(Met(asked = if is_identity then conditions(&c, test) else 0))
+  // Where it has several parameters the ends of what they can be come first, each with each.
+  let ends: u64 = if is_identity and not is_whole then Drawn.ends(&i) else 0
+  if not is_whole { count = sat(count + ends) }
   while place < count bound greatest(u32) {
-    if is_whole { Drawn.nth(&i, &room, place, &now) } else { Drawn.input(&i, &room, place, &now) }
+    if is_whole {
+      Drawn.nth(&i, &room, place, &now)
+    } else if place < ends {
+      Drawn.at_ends(&i, &room, place, &now)
+    } else {
+      Drawn.input(&i, &room, place - ends, &now)
+    }
     sat(tried += 1)
     if t.spent <= most_of_block {
       failed = t.fails_with(&room, &i, &now, f)
       sat(ran += 1)
       if failed { break }
+      met.note_met(t.run.memory)
     }
     image = wrong_code(&t, &code, &i, &now)
     if image != nowhere { break }
@@ -379,6 +477,9 @@ positional fn try_block(
       place = 0
       tried = 0
     }
+    if place == count and not is_whole and count < most_drawn and met.is_lacking(enough) {
+      sat(count += Drawn.cases)
+    }
   }
   var is_all = is_whole and tried >= count
   if not failed and image == nowhere and not is_all and t.nth != 0 {
@@ -386,7 +487,7 @@ positional fn try_block(
     let each = sat(t.spent / max(ran, 1) + step_of_call)
     if most != 0 and sat(most * each) <= most_run_steps {
       for k in 0..code.images.count {
-        if run_all(&t, &code, &room, &i, &now, k, min(most, most_run)) >= most { continue }
+        if run_all(&t, &code, &room, &i, &now, k, min(most, most_run), &met) >= most { continue }
         // The interpreter has not seen this one.
         image = k
         failed = t.fails_with(&room, &i, &now, f)
@@ -396,11 +497,16 @@ positional fn try_block(
       is_all = true
     }
   }
-  sat(told.properties += 1)
+  if is_identity { sat(told.identities += 1) } else { sat(told.properties += 1) }
   sat(told.inputs += tried)
   if is_all { sat(told.whole += 1) }
   if failed { image = nowhere }
-  if not failed and image == nowhere { return }
+  if not failed and image == nowhere {
+    if is_identity {
+      tell_lines(&c, &m, &room, test, f, &met, if is_all then 1 else enough, tried, &failures)
+    }
+    return
+  }
   // A smaller one that fails too says more. One without an end takes too long to look for that.
   let next = stack(Drawn.Input)
   let steps = stack(Drawn.Steps)
@@ -493,9 +599,7 @@ positional fn write_reported(r: &Supplies.Supply, to: &Lists.List(u8), memory: [
   if type.lanes > 1 { r.push(&to, '(') }
   for k in 0..u32(type.lanes) {
     if k > 0 { r.push_all(&to, ", ") }
-    var number: u256 = read(memory, sat(at + k * bytes), min(bytes, 16))
-    if bytes > 16 { number = number | (u256(read(memory, sat(at + 16), 16)) << 128) }
-    Drawn.write_number(&r, &to, type.kind, number)
+    Drawn.write_number(&r, &to, type.kind, Views.read_number(memory, sat(at + k * bytes), bytes, 0u256))
   }
   if type.lanes > 1 { r.push(&to, ')') }
 }
@@ -522,7 +626,7 @@ positional fn tell(
   var memory: [u8] = t.run.memory
   if image != nowhere {
     memory = code.frame
-    t.line = if code.ended.line != 0 then code.ended.line else wrap(u32(read(memory, 0, 4)))
+    t.line = if code.ended.line != 0 then code.ended.line else Views.read_number(memory, 0, 4, 0u32)
   }
   let at = stands(&c, test.node, t.line)
   let to = stack(Lists.List(u8))
@@ -533,7 +637,7 @@ positional fn tell(
   }
   if image != nowhere {
     if i.items.count > 0 { room.push(&to, ' ') }
-    write_code(&room, &to, &code, code.isa(image), t.tired)
+    write_code(&room, &to, &code, code.isa(image), t.tired, Swaps.has_any(&m))
     if code.ended.way == .returned { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
   } else if t.stop != .done {
     room.push_all(&to, if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
@@ -546,13 +650,19 @@ positional fn tell(
       room.push_all(&to, "The interpreter fails here and the machine code does not, which is a fault of `puckc`.")
     }
   }
-  let row = c.tree.node(at)
-  let end = c.tree.tokens.token(wrap(row.end - 1)).end
-  room.push(&failures, Failure(is_property = test.sort == .property, start = c.start(at), end = end, note = to.used()))
+  let is_answer = about(&c, test) == .identity and (memory[Reports.answer_at] else 0) != 0
+  room.push(&failures, failure(&c, if is_answer then .answer else about(&c, test), at, to.used()))
 }
 
 // Writes what the machine code did, for which the block held in the interpreter.
-positional fn write_code(r: &Supplies.Supply, to: &Lists.List(u8), code: &TrialCode.Code, isa: u32, is_tired: bool) {
+positional fn write_code(
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  code: &TrialCode.Code,
+  isa: u32,
+  is_tired: bool,
+  has_identity: bool,
+) {
   r.push_all(&to, "The machine code")
   if isa != 0 { r.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
   if code.ended.way == .returned {
@@ -566,6 +676,12 @@ positional fn write_code(r: &Supplies.Supply, to: &Lists.List(u8), code: &TrialC
   // The interpreter gives up on a call that takes long, and then knows nothing of it.
   if is_tired {
     r.push_all(&to, ". The interpreter did not come to the end.")
+  } else if has_identity {
+    // Only the machine code has the right sides of `=>` in it.
+    r.push_all(
+      &to,
+      " and the interpreter does not. Either an `identity` with `=>` does not hold, or `puckc` has a fault.",
+    )
   } else {
     r.push_all(&to, " and the interpreter does not, which is a fault of `puckc`.")
   }

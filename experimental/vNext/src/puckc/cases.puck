@@ -30,7 +30,7 @@ positional fn is_code(text: [u8]) -> bool {
   if a < 'A' or a > 'Z' or length(text) < 4 { return false }
   if not all(for k in 1..4 { Texts.is_digit(c = text[k]) }) { return false }
   let next = text[4] else { return true }
-  return not (Texts.is_digit(c = next) or (next >= 'a' and next <= 'z') or (next >= 'A' and next <= 'Z') or next == '_')
+  return not Texts.is_name_byte(c = next)
 }
 
 // Where the comment of [line] begins that says something, or `none`.

@@ -23,7 +23,7 @@ positional fn count_of(number: u64, one: [u8], many: [u8]) {
 
 positional fn praise(told: Tried.Told) {
   Shell.say("All checks passed.")
-  if told.examples == 0 and told.properties == 0 {
+  if told.examples == 0 and told.properties == 0 and told.identities == 0 {
     Shell.say(" No tests to run.\n")
     return
   }
@@ -31,9 +31,13 @@ positional fn praise(told: Tried.Told) {
     Shell.say(" Ran ")
     count_of(told.examples, "example", "examples")
   }
-  if told.properties > 0 {
+  let drawn = sat(told.properties + told.identities)
+  if drawn > 0 {
     Shell.say(if told.examples > 0 then ", tried " else " Tried ")
-    count_of(told.properties, "`property` test on ", "`property` tests on ")
+    if told.properties > 0 { count_of(told.properties, "`property` test", "`property` tests") }
+    if told.properties > 0 and told.identities > 0 { Shell.say(" and ") }
+    if told.identities > 0 { count_of(told.identities, "`identity`", "`identity` blocks") }
+    Shell.say(" on ")
     count_of(told.inputs, "input", "inputs")
     if told.whole > 0 {
       Shell.say(", all there are for ")
@@ -41,7 +45,7 @@ positional fn praise(told: Tried.Told) {
     }
   }
   Shell.say(".")
-  let all = sat(told.examples + told.properties)
+  let all = sat(told.examples + drawn)
   if told.coded == 0 {
     Shell.say(" They ran in the interpreter alone.\n")
     return

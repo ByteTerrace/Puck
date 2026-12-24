@@ -210,7 +210,7 @@ fn class_of(last: u64 in 0..largest) -> u32 in 0..classes {
   return (top - (per_doubling_log2 - 1)) * per_doubling + ((units >> (top - per_doubling_log2)) & (per_doubling - 1))
 }
 
-property(last: u64 in 0..short) { class_of(last = last) == last / aligned }
+identity(last: u64 in 0..short) { class_of(last = last) == last / aligned }
 
 fn size_of(class: u32 in 0..classes) -> u32 in aligned..=largest {
   if class < per_doubling { return (class + 1) * u32(aligned) }

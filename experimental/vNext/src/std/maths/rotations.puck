@@ -38,6 +38,7 @@ export fn from_axis_angle(axis: float32x3, turns: float32) -> float32x4? {
 /// Returns the inverse of unit quaternion [q].
 export fn inverse(q: Tx4) -> Tx4 where T in unit64, float32 { return (-q.x, -q.y, -q.z, q.w) }
 
+identity(q: Tx4 in -1..=1) { inverse(q = inverse(q = q)) == q }
 example { inverse(q = (0, 1, 0, 0)) == (0, -1, 0, 0) }
 
 // Hamilton product b*a. Each component rounds once.

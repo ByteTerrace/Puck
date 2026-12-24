@@ -17,6 +17,17 @@ edits together by subject, as in [TellRanges](../compiler/checker/tell_ranges.pu
 a contiguous interval. Index side tables by the same node numbers.
 Keep the assembler, decoder and listing on the same [instruction table](../compiler/instructions.puck).
 
+## Memory that is given back
+
+`PUCK_MEMORY=1` tells what the [memory](memorymap.puck) of a command holds after each phase.
+
+The checker of the language does not see a view that outlives its arena. Such a read is often silent, since
+another arena gets the same addresses. After a change that gives memory back earlier, run the commands that it
+serves with `PUCK_GUARD=1`. Then [arenas](../std/memory/arenas.puck) never hand out the addresses of a closed arena
+again, and what lies above a reset mark cannot be read until it is taken again. A stale read or write ends the command
+with a fault at its instruction. One case stays silent: a read of an arena that was reset and has filled the same
+page since.
+
 ## What a program uses
 
 `puckc ask` can list a module from syntax alone. For a
@@ -65,7 +76,7 @@ what it showed before stops the change there. What is made of the code goes by
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
 keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made.
 `PUCK_KEPT=prove` makes every image and shader again that was kept and stops at the first that differs.
-`puckc edits` makes edits of [18 kinds](varied.puck) in a program, saves each, and compares it with a full
+`puckc edits` makes edits of [19 kinds](varied.puck) in a program, saves each, and compares it with a full
 build. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.

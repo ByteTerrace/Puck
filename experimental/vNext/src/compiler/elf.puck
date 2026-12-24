@@ -348,7 +348,7 @@ positional fn put_frames(f: &File, image: &Executables.Image) {
       t.put(after_move)
       var last: u32 = 4
       for k in 0..one.returns.count {
-        let place = image.returns[one.returns.at + k] else { break }
+        let place = one.returns.get(image.returns, k) else { break }
         advance(&t, wrap(place - last))
         t.put(at_return)
         advance(&t, 1)

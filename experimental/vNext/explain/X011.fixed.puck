@@ -1,0 +1,4 @@
+module Halves
+fn half(x: u32) -> u32 { return x / 2 }
+fn both(a: u32, b: u32) -> u32 { return a | b }
+identity(a: u32, b: u32) { both(a = a, b = b) == both(a = b, b = a) }

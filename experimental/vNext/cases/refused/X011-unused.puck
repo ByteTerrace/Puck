@@ -1,0 +1,46 @@
+// A right side that would never take the place of the left one is told, so that nobody waits for it.
+module Unused
+struct Pair { a: u32 b: u32 }
+fn turned(p: Pair) -> Pair { return Pair(a = p.b, b = p.a) }
+identity(p: Pair) {
+  // says X011 "never takes the place", "not all that one call or one operator gives"
+  turned(p = p).a => p.b
+}
+
+// It can come to its limit, and the program would end there.
+fn steps(x: u32) -> u32 {
+  var left = x
+  var all: u32 = 0
+  while left != 0 bound 40 {
+    left = left / 2
+    all += 1 else { return 0 }
+  }
+  return all
+}
+fn steps_of(x: u32) -> u32 { return steps(x = x) }
+identity(x: u32) {
+  // says X011 "never takes the place", "`steps` can end the program"
+  steps_of(x = 0) => 0
+}
+
+fn sum_to(n: u32 in 0..=9) -> u32 depth 10 bound 10 {
+  if n == 0 { return 0 }
+  return wrap((sum_to(n = n - 1) else 0) + n)
+}
+fn sum_of(n: u32 in 0..=9) -> u32 { return sum_to(n = n) else 0 }
+identity(n: u32 in 0..=9) {
+  // says X011 "never takes the place", "`sum_to` calls itself"
+  sum_of(n = 0) => 0
+}
+
+fn first_of(bytes: [u8]) -> u8 { return bytes[0] else 0 }
+identity(bytes: [u8]) {
+  // says X011 "never takes the place", "`first_of` works with memory"
+  first_of(bytes = bytes[0..0]) => 0
+}
+
+fn least_of(a: u32, b: u32) -> u32 { return min(a, b) }
+identity(a: u32) {
+  // says X011 "never takes the place", "has a choice, a loop or a block in it"
+  least_of(a = least_of(a = a, b = 9), b = 0) => if a < 7 then least_of(a = 0, b = 3) else 0
+}
