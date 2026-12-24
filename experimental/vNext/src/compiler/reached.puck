@@ -324,6 +324,10 @@ export positional fn key(w: &Walk, ordered: bool) -> [u8] {
   return made
 }
 
+/// By the symbols of the module number [at] the numbers of what was met there, or 0 for the others. What an image is
+/// made of is among them.
+export positional fn places(w: &Walk, at: u32) -> [u32] { return (w.joined.get(at) else Joined()).places }
+
 /// A function of a module that was not joined.
 export struct Outside { library: [u8] name: [u8] }
 

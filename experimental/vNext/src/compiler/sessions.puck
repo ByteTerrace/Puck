@@ -884,7 +884,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   for k in all.used() { Merged.link(&g, name_of(s.parts.used(), k)) }
   for k in all.used() {
     let one = s.parts.get(k) else { break }
-    Merged.add(&g, &KeptModules.made_at(one.made)[0].module, false, 0)
+    Merged.add(&g, &KeptModules.made_at(one.made)[0].module, false, 0, [])
   }
   let m = &g.to
   Merged.keep(&c, &m, roots.used(), true)
@@ -2314,8 +2314,8 @@ export positional fn link_into(
   s.called_by(at, &own, faces, &all)
   let others = all.used()[1..] else []
   for k in others { Merged.link(&g, name_of(s.parts.used(), k)) }
-  Merged.add(&g, &own, true, at)
-  for k in others { Merged.add(&g, &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module, false, k) }
+  Merged.add(&g, &own, true, at, [])
+  for k in others { Merged.add(&g, &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module, false, k, []) }
   let m = &g.to
   let kept = stack(Lists.List(u32))
   for name in roots { s.room.push(&kept, Merged.symbol_in(&g.room, &m, name)) }

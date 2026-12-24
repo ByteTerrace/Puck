@@ -137,6 +137,14 @@ export positional fn make_folders(path: [u8]) {
 
 /// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
 export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
+  return m.placed(path, bytes, runs, true)
+}
+
+/// The same for a file that says itself whether it is whole, with a digest that who reads it looks at. So nobody waits
+/// until it lies on the disk. If it cannot be written, it is made again another time.
+export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.placed(path, bytes, false, false) }
+
+positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool) -> bool {
   make_folders(path)
   let name = stack([u8; 32])
   let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])
@@ -146,7 +154,8 @@ export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bo
   let whole = Os.write(file = file, bytes = bytes)
   Os.close(file = file)
   if runs { let _ = Os.make_executable(path = at) }
-  if whole and Os.rename(from = at, to = ended(path, stack([u8; 1024]))) { return true }
+  let to = ended(path, stack([u8; 1024]))
+  if whole and (if lasts then Os.rename(from = at, to = to) else Os.replace(from = at, to = to)) { return true }
   let _ = Os.remove(path = at)
   return false
 }

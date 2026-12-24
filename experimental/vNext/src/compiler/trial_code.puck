@@ -125,7 +125,7 @@ export fn close(c: &Code) {
 /// Begins with the module [m], which has the blocks and all that they call.
 export positional fn begin(c: &Code, m: &Pir.Module) {
   Merged.begin(&c.merge, Pir.text(of = &m, symbol = m.name))
-  Merged.add(&c.merge, &m, true, 0)
+  Merged.add(&c.merge, &m, true, 0, [])
 }
 
 /// Whether all that the code calls is there. A function of an interface has no body here.

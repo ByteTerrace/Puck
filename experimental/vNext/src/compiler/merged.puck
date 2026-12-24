@@ -140,14 +140,16 @@ export struct Piece { code: &[Pir.Module] arena: &[Arenas.Arena] }
 export positional fn take(g: &Merge, all: &[Piece]) {
   for k in 0..length(all) {
     let one = &all[k]
-    if let code = &one.code[0] { add(&g, &code, k == 0, 0) }
+    if let code = &one.code[0] { add(&g, &code, k == 0, 0, []) }
     if let arena = &one.arena[0] { arena.close() }
     one = Piece(code = [], arena = [])
   }
 }
 
 /// Adds [m], which is the [first] one or one of those that [link] named. [number] says in [Merge.origins] which it is.
-export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
+/// Of its functions, tables, cells and externals only those come whose symbols [reached] has a number for, or all if it
+/// is empty ([Reached.places]).
+export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32, reached: [u32]) {
   let n = stack(Names)
   n.calls = g.room.zeros(m.symbols.count)
   n.tables = g.room.zeros(m.symbols.count)
@@ -157,7 +159,7 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
     n.shapes[k] = g.shape(&m, &n, like) else { break }
   }
   for one in m.externals.used() {
-    if one.convention != .puck { continue }
+    if one.convention != .puck or not is_wanted(reached, one.name) { continue }
     let library = g.symbol(Pir.text(of = &m, symbol = one.library))
     let name = Pir.text(of = &m, symbol = one.symbol)
     var made: u32 = 0
@@ -171,6 +173,7 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
     n.calls[one.name] = made else { break }
   }
   for one in m.externals.used() {
+    if not is_wanted(reached, one.name) { continue }
     // One that nobody has here stays, so that it can be told who still asks for it.
     if (n.calls[one.name] else 0) != 0 and one.convention == .puck { continue }
     var made = one
@@ -182,8 +185,11 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
     made.gives = g.types(&m, one.gives)
     g.room.push(&g.to.externals, made)
   }
-  for one in m.cells.used() { g.room.push(&g.to.cells, g.shared(&m, &n, one, first)) }
+  for one in m.cells.used() {
+    if is_wanted(reached, one) { g.room.push(&g.to.cells, g.shared(&m, &n, one, first)) }
+  }
   for one in m.tables.used() {
+    if not is_wanted(reached, one.name) { continue }
     let name = g.shared(&m, &n, one.name, first)
     if any(for other in g.to.tables.used() { other.name == name }) { continue }
     var made = one
@@ -194,6 +200,7 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
   }
   if first and g.stages { g.pushes(&m) }
   for one in m.functions.used() {
+    if not is_wanted(reached, one.name) { continue }
     if g.stages {
       if not first and one.stage != .none { continue }
     } else if one.stage != .none or one.effect == .gpu {
@@ -201,6 +208,10 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32) {
     }
     g.function(&m, &n, one, first, number)
   }
+}
+
+positional fn is_wanted(reached: [u32], symbol: u32) -> bool {
+  return length(reached) == 0 or (reached[symbol] else 0) != 0
 }
 
 positional fn pushes(g: &Merge, m: &Pir.Module) {

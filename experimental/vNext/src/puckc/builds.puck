@@ -327,7 +327,7 @@ positional fn put_pack(b: &Build, from: &Stores.Store, path: [u8]) {
   let m = &shell_of(&b)[0]
   let mark = b.arena.mark()
   let bytes = from.write(&b.room)
-  if bytes != "" { let _ = m.write(path, bytes, false) }
+  if bytes != "" { m.keep(path, bytes) }
   b.arena.reset(mark)
 }
 
@@ -643,7 +643,7 @@ positional fn make_images(
     }
   }
   if was == "" { b.tell("image of ", name, false) }
-  if not b.join_image(&s, &own.module, parts, name, roots, &face, &objects, &sheet) { return false }
+  if not b.join_image(&s, &own.module, parts, &w, name, roots, &face, &objects, &sheet) { return false }
   if not is_sound or b.is_lean { return true }
   let made = stack(Composer.Sheet)
   made.imports = sheet.imports
@@ -659,12 +659,13 @@ positional fn make_images(
   return b.is_proved("image of ", name, was, o.text.used())
 }
 
-// Puts the code of [parts] into one module and makes the images of it.
+// Puts what [reached] met of the code of [parts] into one module and makes the images of it.
 positional fn join_image(
   b: &Build,
   s: &Sessions.Session,
   own: &Pir.Module,
   parts: [u32],
+  reached: &Reached.Walk,
   name: [u8],
   roots: [[u8]],
   face: &Images.Face,
@@ -680,8 +681,10 @@ positional fn join_image(
   w.begin(name)
   let others = parts[1..] else []
   for k in others { w.join((s.parts.get(k) else Sessions.Part()).name) }
-  w.add(&own, true)
-  for k in others { w.add(&KeptModules.made_at(code_of(&s, k))[0].module, false) }
+  w.add(&own, true, reached.places(0))
+  for k in 0..length(others) {
+    w.add(&KeptModules.made_at(code_of(&s, others[k]))[0].module, false, reached.places(k + 1))
+  }
   w.gather(roots)
   let is_done = b.make_image(&w, name, roots, &face, &objects, &sheet)
   wrap(b.spent.joining += w.spent.joining)
