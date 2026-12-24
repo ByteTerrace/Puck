@@ -888,8 +888,8 @@ with its backing integer. It supports `| & ^ ~` within the type.
 - `stack(value)` allocates and initializes a struct or list, even without
   defaults. `stack([a, b])` gives a writable `&[T; 2]`. Context can supply
   the element type, as in `let counts: &[u64] = stack([1, 2])`.
-- For a read-only view use a list directly, as in `total(of = [a, 2, b])`
-  or `Part(key = key, was = ["then", "before"])`. Elements determine an
+- For a read-only view use a list directly, as in `let items: [i64] = [5, 1, 4]`,
+  `total(of = [a, 2, b])` or `Part(key = key, was = ["then", "before"])`. Elements determine an
   open `T` and evaluate in order in caller storage. Constant numbers may
   use module storage. Only `[]` can stand for a writable view. Shaders
   reject lists (`T011`).

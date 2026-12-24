@@ -69,7 +69,6 @@ export enum Reason: u16 {
   limit_for_the_turns_of_a_loop = 77
   limits_without_numbers = 79
   list = 80
-  list_for_a_parameter_or_a_member = 81
   list_that_has_room_in_a_frame = 83
   lists = 85
   loop_that_counts_in_one_type = 88
@@ -224,7 +223,6 @@ const rows: [Row] = [
   (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
   (.limits_without_numbers, "limits of a type that are no numbers", false),
   (.list, "not proved: a list", true),
-  (.list_for_a_parameter_or_a_member, "not proved: a list for a parameter or a member", true),
   (.list_that_has_room_in_a_frame, "not proved: a list that has room in a frame", true),
   (.lists, "lists", false),
   (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),

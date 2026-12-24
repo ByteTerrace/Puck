@@ -6589,23 +6589,24 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   let own = if has_sign then c.part(inner, 0) else inner
   let want = c.row(to.type).is
   if c.kind(own) == .List {
-    if want.form == .array and c.function != nowhere { return TellTypes.no_elements(&c, own) }
-    if c.count(own) == 0 {
-      if is_led or want.form != .view or want.marks & .sized != .none {
-        return never(&c, if c.function == nowhere then .lists else .list_for_a_parameter_or_a_member, own)
-      }
+    if want.form != .view { return TellTypes.target(&c, own) }
+    if is_led { return TellTypes.mutable_list(&c, own) }
+    if Shading.stage(&c) != .none { return TellTypes.list(&c, own, to.type) }
+    let count = c.count(own)
+    if want.marks & .sized != .none and want.count != count {
+      return TellRanges.size(&c, own, Bounds.exactly(count), want.count)
+    }
+    if count == 0 {
       // It lies nowhere.
       let here = c.draft.here()
       return Places.view(&c, to.type, c.number(.ptr, 0, here), c.number(.u64, 0, here), false)
     }
-    if c.function == nowhere
-        and not is_led
-        and want.form == .view
-        and want.marks & .sized == .none
-        and c.row(to.type).traits & .run != .none {
+    if want.marks & .writes != .none { return TellTypes.mutable_list(&c, own) }
+    if c.function != nowhere { return listed(&c, own, to.type) else never(&c, .deep_expressions, own) }
+    if want.marks & .sized == .none and c.row(to.type).traits & .run != .none {
       return constant_run(&c, own, to.type) else never(&c, .deep_expressions, own)
     }
-    return never(&c, if c.function == nowhere then .lists else .list_for_a_parameter_or_a_member, own)
+    return never(&c, .lists, own)
   }
   if is_led and is_value_field(&c, own) { return TellTypes.target(&c, node) }
   let from = c.draft.here()
@@ -6737,23 +6738,23 @@ positional fn constant_run(
   return Places.view(&c, to_type, Records.known(&c, .ptr, c.run(bytes)), c.number(.u64, count, c.draft.here()), false)
 }
 
-// What [node] gives to a parameter or a member of the type [to], where a list can stand for a view of its elements.
-// Numbers that are known lie in the module, and all others in a buffer of the function.
+// What [node] gives to a parameter or a member of the type [to].
 positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
-  let count = c.count(node)
-  let is_list = c.kind(node) == .List and count > 0 and c.row(to.type).is.form == .view
-  if not is_list or c.function == nowhere {
-    let found = fitted(&c, node, to)
-    if c.row(to.type).is.form == .view and c.row(to.type).is.marks & .writes != .none { References.written(&c, node) }
-    return found
-  }
+  let found = fitted(&c, node, to)
   let want = c.row(to.type).is
-  if want.marks & .writes != .none { return TellTypes.mutable_list(&c, node) }
+  if want.form == .view and want.marks & .writes != .none { References.written(&c, node) }
+  return found
+}
+
+// A nonempty list for a read-only view. Known numbers lie in the module, all others in a buffer of the function.
+positional fn listed(
+  c: &Checking.Checking,
+  node: u32,
+  type: u32,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
   if c.kind(c.first(node)) == .For { return TellTypes.comprehension(&c, node) }
-  if want.marks & .sized != .none and want.count != count {
-    return TellRanges.size(&c, node, Bounds.exactly(count), want.count)
-  }
-  let of = Records.said(&c, want.of)
+  let count = c.count(node)
+  let of = Records.said(&c, c.row(type).is.of)
   let here = c.draft.here()
   let calls = c.calls.count
   let loose = c.loose.count
@@ -6764,7 +6765,7 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   var at = c.first(node)
   for nth in 0..count {
     if not is_known { break }
-    is_known = Tables.put(&c, values, nth, of.type, element_passed(&c, at, of))
+    is_known = Tables.put(&c, values, nth, of.type, passed(&c, at, of))
     if not c.goes_on() { return Checking.Found() }
     at = c.after(node, at)
   }
@@ -6774,9 +6775,9 @@ positional fn passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Che
   c.parts.truncate(parts)
   if is_known {
     let lies = Tables.listed(&c, of.type, values)
-    return if c.goes_on() then Places.view(&c, to.type, lies, c.number(.u64, count, c.draft.here()), false) else lies
+    return if c.goes_on() then Places.view(&c, type, lies, c.number(.u64, count, c.draft.here()), false) else lies
   }
-  return laid(&c, node, to.type, of, false)
+  return laid(&c, node, type, of, false)
 }
 
 // The elements of the list [node], each in a place of the type [of], in a buffer of the function, as a view of [type].
@@ -6807,25 +6808,12 @@ positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Sai
       continue
     }
     let is_named = is_alone and nth == 0 and Enums.is_choice(&c, of.type)
-    let value = if is_named then expression(&c, at, Checking.Want(several = true)) else element_passed(&c, at, of)
+    let value = if is_named then expression(&c, at, Checking.Want(several = true)) else passed(&c, at, of)
     if not c.goes_on() { return value }
     Places.write(&c, Places.past(&c, room, sat(nth * size), of.type), value)
     at = c.after(node, at)
   }
   return Places.view(&c, type, room, c.number(.u64, count, c.draft.here()), true)
-}
-
-// The same for an element of a list.
-positional fn element_passed(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
-  return nested_passed(&c, node, to) else never(&c, .deep_expressions, node)
-}
-
-positional fn nested_passed(
-  c: &Checking.Checking,
-  node: u32,
-  to: Checking.Said,
-) -> Checking.Found depth Checking.most_nested bound Views.most {
-  return passed(&c, node, to)
 }
 
 positional fn is_wrap(c: &Checking.Checking, node: u32) -> bool {
