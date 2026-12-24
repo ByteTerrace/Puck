@@ -192,6 +192,7 @@ example {
   // The second buffer stays: what is read there is more than what was written.
   count(for at in order where c.step(at).op == .stack) == 1
   count(for at in order where c.step(at).op == .load) == 1
-  let first = first(for at in order where c.step(at).op == .store and c.read_at(at, 1) == c.params(0)[0] { at }) else 0
+  let to = c.params(0)[0] else { return false }
+  let first = first(for at in order where c.step(at).op == .store and c.read_at(at, 1) == to { at }) else 0
   c.read_at(first, 0) == (c.params(0)[1] else 0)
 }
