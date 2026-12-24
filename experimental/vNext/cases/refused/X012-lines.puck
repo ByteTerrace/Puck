@@ -53,6 +53,8 @@ export rules table(x, y, s, a: const, b: const) {
   x == y => once
   // says X012 "`wrap` cannot stand on the left side"
   wrap(x + a) => x
+  // says X012 "`raw` cannot stand on the right side"
+  fixed64(x) + a => raw(fixed64(x)) + a
   // says X012 "`clamp` cannot stand behind `when`"
   x + a => x when clamp(a, 0, 7) == 0
 }

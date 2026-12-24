@@ -91,6 +91,7 @@ enum Tie: u8 {
   copy = 1             // Its register would save a move.
   apart = 2            // They never share a register.
   slot = 3             // The convention of calls has this slot for it.
+  ahead = 4            // It is worked out where this one was, and would like its register.
 }
 
 struct Link { to: u32 next: u32 tie: Tie depth: u8 }
@@ -222,7 +223,10 @@ positional fn wishes(w: &Work) {
           w.supply.push(&w.moves, Move(to = own, from = u.value, depth = depth))
           continue
         }
-        if u.asks & (if i == 0 then .like_first else .like_second) != .none { w.link(own, .copy, u.value, depth) }
+        if u.asks & (if i == 0 then .like_first else .like_second) != .none {
+          w.link(own, .copy, u.value, depth)
+          w.link(u.value, .ahead, own, depth)
+        }
         if u.asks & (if i == 0 then .after_first else .after_second) != .none and u.value != own {
           w.link(own, .apart, u.value, depth)
           w.link(u.value, .apart, own, depth)
@@ -295,6 +299,30 @@ positional fn worth(w: &Work, v: u32) -> u64 {
   return if v >= w.temps then greatest(u64) else min(own.uses, 1 << 39) * (1 << 24) / max(sat(own.end - own.start), 1)
 }
 
+// How far [ahead] looks.
+const most_ahead: u32 = 8
+
+// The register of `open` that the convention of calls has for what is worked out where `v` was, or where that was, and
+// so on, if each of them ends where the next one begins. In any other one it would have to be moved there.
+positional fn ahead(w: &Work, v: u32, open: u32) -> u32 {
+  var at = v
+  var free = open
+  var best: u32 = 0
+  for _ in 0..most_ahead {
+    var next = Machine.nothing
+    let own = w.life(at)
+    each_link(w = &w, v = at, tie = .ahead, do = (other) {
+      if next == Machine.nothing and other != at and not w.lives.meet(own, w.life(other)) { next = other }
+    })
+    if next == Machine.nothing { return 0 }
+    free = free & ~w.over(w.taken, next)
+    each_link(w = &w, v = next, tie = .wish, do = (r) { if best == 0 { best = free & (1 << (r & 31)) } })
+    if best != 0 or free == 0 { return best }
+    at = next
+  }
+  return 0
+}
+
 // Finds a place for the value `v`, when all that begin before it have theirs.
 positional fn place(w: &Work, v: u32) {
   let own = w.life(v)
@@ -305,6 +333,7 @@ positional fn place(w: &Work, v: u32) {
   var best: u32 = 0
   each_link(w = &w, v = v, tie = .wish, do = (r) { if best == 0 { best = open & (1 << (r & 31)) } })
   each_link(w = &w, v = v, tie = .copy, do = (other) { if best == 0 { best = open & w.value(other).own } })
+  if best == 0 { best = w.ahead(v, open) }
   if best == 0 { best = pick(open, false) }
   if best != 0 {
     w.put(v, best)
