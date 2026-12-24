@@ -165,18 +165,29 @@ fn retire(by: &Pages.System, base: ptr, ready: u64, peak: u64) {
   }
 }
 
-/// Opens [of] by reserving [first] bytes through [by], rounded up to a multiple of [Pages.step]. No pages are committed
-/// yet. Returns `false` if the size is zero, exceeds [Pages.most] or cannot be reserved. Keep [by] at a fixed address
-/// until [close].
+// The most that the first range of an arena has with [guard]. A range that is given back loses what was used of it, and
+// what is left serves only an arena that asks for no more than that. So thousands of arenas begin small there, and go on
+// in further ranges as any arena does.
+const first_guarded: u64 = 1 << 20
+
+/// Opens [of] by reserving [first] bytes through [by], rounded up to a multiple of [Pages.step], or 1 MiB at most with
+/// [guard]. No pages are committed yet. Returns `false` if the size is zero, exceeds [Pages.most] or cannot be
+/// reserved. Keep [by] at a fixed address until [close].
 export fn open(of: &Arena, by: &Pages.System, first: u64) -> bool {
+  let is_free = by.guard == null or first > Pages.most
+  return of.open_range(by = &by, bytes = if is_free then first else min(first, first_guarded))
+}
+
+/// Does [open] with a range of [bytes] bytes in any case, for whoever knows how long the first block gets.
+export fn open_range(of: &Arena, by: &Pages.System, bytes: u64) -> bool {
   // [Pages.reserve] refuses zero bytes, so it refuses a size above [Pages.most] too.
-  let bytes = Pages.whole(bytes = first) else 0
-  let base = range_of(by = &by, bytes = bytes)
+  let whole = Pages.whole(bytes = bytes) else 0
+  let base = range_of(by = &by, bytes = whole)
   if base == null {
     of.start(base = null, bytes = 0)
     return false
   }
-  of.start(base = base, bytes = bytes)
+  of.start(base = base, bytes = whole)
   of.by = address(by)
   of.source.secret = by.secret
   return true
@@ -191,7 +202,8 @@ export fn open(of: &Arena, by: &Pages.System, first: u64) -> bool {
 /// [bytes], since that would erase the arena itself. Use [close] to release it.
 export fn root(by: &Pages.System, first: u64, bytes: u64) -> ptr {
   let made = stack(Arena)
-  if bytes < size(Arena) or not made.open(by = &by, first = max(first, bytes)) { return null }
+  let wanted = if by.guard == null then first else min(first, first_guarded)
+  if bytes < size(Arena) or not made.open_range(by = &by, bytes = max(wanted, bytes)) { return null }
   return made.header(bytes)
 }
 
@@ -238,11 +250,11 @@ export fn count_as(of: &Arena, kind: u32 in 1..Pages.kinds) {
 }
 
 /// Returns the bytes of the range that a full arena takes next, whose last range has [last] bytes: twice as many, so
-/// that few ranges hold much, and twice what is needed for a block of [bytes] bytes, so that a list which moves there can
-/// grow once more. No range has more than [Pages.most].
+/// that few ranges hold much, and twice what is needed for a block of [bytes] bytes, so that a list which moves there
+/// can grow once more. No range has more than [Pages.most].
 ///
-/// A range is only taken when the bytes in use before it, with the block, are more than the last one has. So all
-/// ranges together have no more than the first one, four times the bytes in use and 128 KiB for each range.
+/// A range is only taken when the bytes in use before it, with the block, are more than the last one has. So all ranges
+/// together have no more than the first one, four times the bytes in use and 128 KiB for each range.
 export fn next_range(last: u64 in 0..=Pages.most, bytes: u64 in 0..=Pages.most) -> u64 in 0..=Pages.most {
   let wanted = 2 * max(last, head + bytes)
   return Pages.whole(bytes = min(wanted, Pages.most)) else Pages.most
@@ -385,9 +397,9 @@ export fn widen(of: &Arena, bytes: u64) -> bool {
   return true
 }
 
-/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. A full arena takes another range if it has a system.
-/// Returns `null` if [of] is closed, or if the system cannot reserve the range or commit enough pages. Even a zero-byte
-/// request can consume padding.
+/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. A full arena takes another range if it has a
+/// system. Returns `null` if [of] is closed, or if the system cannot reserve the range or commit enough pages. Even a
+/// zero-byte request can consume padding.
 export fn take(of: &Arena, bytes: u64) -> ptr {
   if bytes > Pages.most { return null }
   let start = (of.used + (aligned - 1)) / aligned * aligned
@@ -412,9 +424,9 @@ fn take_beyond(of: &Arena, bytes: u64 in 0..=Pages.most) -> ptr {
 /// function returns `null` and leaves the old allocation intact.
 ///
 /// The first min([had], [bytes]) bytes keep their values and any new bytes are zero. A block ending at the mark grows
-/// or shrinks in place, up to the end of the range. Other blocks move only to grow. Their old space remains in use until
-/// [reset]. A new size of zero frees the block but reclaims space only at the mark. `room` uses this operation to resize
-/// views.
+/// or shrinks in place, up to the end of the range. Other blocks move only to grow. Their old space remains in use
+/// until [reset]. A new size of zero frees the block but reclaims space only at the mark. `room` uses this operation to
+/// resize views.
 ///
 /// A block from elsewhere, such as a `stack` array or another arena, moves here when it grows. Its owner keeps the old
 /// bytes, which stay as they are. An arena can do that because it never frees a block that it leaves. Bytes above the
@@ -451,8 +463,8 @@ export fn mark(of: &Arena) -> u64 in 0..=2 * Pages.most {
 /// decommits whole system pages beyond the [kept] bytes above the new mark and clears all other discarded bytes. An
 /// arena opened with [over] clears the entire discarded region.
 ///
-/// Ranges that begin above the new mark go back to the system. An arena that is emptied keeps the last one instead, which
-/// is the longest: what is filled and emptied in turns then finds room for as much as it once had.
+/// Ranges that begin above the new mark go back to the system. An arena that is emptied keeps the last one instead,
+/// which is the longest: what is filled and emptied in turns then finds room for as much as it once had.
 export fn reset(of: &Arena, to: u64) { of.reset_keeping(to = to, spare = kept) }
 
 /// Does [reset], but keeps up to [spare] bytes above the new mark instead of [kept]. More of them suit an arena that is

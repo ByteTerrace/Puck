@@ -35,8 +35,9 @@ fn command(start: ptr) -> u32 {
   }
   let all = m.arguments()
   let code = done(&m, (all[0] else Shell.Path(text = "help")).text, all[1..] else all[0..0])
-  if code != 0 { MemoryMap.say_full(&m) }
-  return code
+  MemoryMap.say_highest(&m)
+  // Whoever got no memory may have gone on without it, and then what the command says can lack something.
+  return if MemoryMap.say_full(&m) then max(code, 1) else code
 }
 
 // Does the command [word] with the words behind it. Returns the exit code.

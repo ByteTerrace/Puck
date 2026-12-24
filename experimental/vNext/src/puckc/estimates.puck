@@ -235,7 +235,9 @@ positional fn ask_worlds(
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
-  if b.open(&s.system()[0], upper) and b.make(&s.system()[0], &s.merge.to, roots, false) { to.time = b.counted(symbol, false, 0) }
+  if b.open(&s.system()[0], upper) and b.make(&s.system()[0], &s.merge.to, roots, false) {
+    to.time = b.counted(symbol, false, 0)
+  }
   b.close()
 }
 
@@ -250,7 +252,9 @@ export positional fn folded(p: &Excerpts.Page, s: &Sessions.Session, part: u32, 
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
-  if b.open(&s.system()[0], false) and b.make(&s.system()[0], &s.merge.to, roots, false) { say_folded(&p, &s, &b, part, symbol) }
+  if b.open(&s.system()[0], false) and b.make(&s.system()[0], &s.merge.to, roots, false) {
+    say_folded(&p, &s, &b, part, symbol)
+  }
   b.close()
 }
 

@@ -34,6 +34,7 @@ import Pens
 import Pir
 import PirText
 import Purposes
+import References
 import Reserves
 import Rules
 import Said
@@ -118,6 +119,8 @@ export struct Made {
   waits: [u8]
   passes: [u8]
   layout: [u8]
+  /// What the names in it stand for, as [References.write] has it, where [Session.asked] has that and nothing is wrong.
+  names: [u8]
   /// The address of the [Checker.Checked] that it was taken from, or 0 where [Session.keeps] does not ask for it.
   whole: u64
 }
@@ -152,7 +155,7 @@ export struct Session {
   stops: Lists.List(u8)                 /// Where the checker stopped without a message, a line for each.
   beyond: Lists.List(Comments.Top)      /// Modules that can be had and that nothing imports, for names that are near.
   asked: Checker.Asked                  /// What the checker is asked for of each module beside its code.
-  /// Whether all that the checker works out stays ([whole_of]): what the names of a module are, and its tests.
+  /// Whether all that the checker works out stays ([whole_of]), its tests too. It takes most of the memory by far.
   keeps: bool
   tests: bool                           /// Whether to check `property` and `example` too.
   book: Said.Book
@@ -202,6 +205,19 @@ positional fn close_made(at: u64) {
   if at == 0 { return }
   close_at(made_at(at)[0].whole)
   close_at(at)
+}
+
+/// Hands the [Made] of the module at [at] to the caller, who closes the arena that it begins with, and gives back what
+/// the checker worked out beside it. The module has none from here on. Returns its address, or 0.
+export positional fn hand_made(s: &Session, at: u32) -> u64 {
+  let one = &s.parts.used()[at] else { return 0 }
+  let given = one.made
+  if given == 0 { return 0 }
+  let made = &made_at(given)[0]
+  close_at(made.whole)
+  made.whole = 0
+  one.made = 0
+  return given
 }
 
 /// Gives back all memory of [s], and with it the code of its modules. Only the paging system stays. Whoever asks finds
@@ -759,6 +775,9 @@ export positional fn examined(s: &Session, at: u32) -> u64 {
   return place
 }
 
+/// Gives back what [examined] gave last, once nobody reads it any more.
+export fn forget_examined(s: &Session) { if let place = s.extra.pop() { close_at(place) } }
+
 // Has the code [to], which is that of the module at [at] with its blocks of tests, use the lines with `=>` that
 // the module uses, so that it is the code that ships.
 positional fn take_held(s: &Session, at: u32, to: &Pir.Module) {
@@ -981,6 +1000,7 @@ positional fn keep(s: &Session, place: u64, cleans: bool, keeps: bool) -> u64 {
   made.waits = room.copy(from.waits.used())
   made.passes = room.copy(from.passes.used())
   made.layout = room.copy(from.layout)
+  if cleans and s.asked & .names != .none { made.names = room.copy(References.write(&from.checking)) }
   take_module(&s, &made.module, &from.checking.module, &room, cleans)
   if keeps { made.whole = place } else { close_at(place) }
   if room.short {

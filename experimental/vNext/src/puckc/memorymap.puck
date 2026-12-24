@@ -2,15 +2,15 @@
 /// a command that checks, links or composes says it after each phase, beside what it says anyway. `seed` hands the
 /// variable on to the compilers that it starts.
 ///
-/// Every byte comes from an arena. The first line sums them up, and says what the whole command has reserved, in how many
-/// ranges, and the most of both that it had so far: those are addresses, which cost no memory but end too ([Pages.most]).
-/// For each kind of arena there is a line with how many there are, their bytes in use, the bytes that they hold from the
-/// system, the most that was in use at once in all of them and in the one that had most, and the addresses that they have
-/// reserved. Below stands what lies in it, by the
-/// module and the field that owns it: how many lists, their elements, the bytes of one, the bytes of all elements, and
-/// the bytes of the memory that the lists have. `the rest` is what no list has now: blocks that lists left as they
-/// grew, what a pass took for a while, and texts. An arena that was given back before the phase ended is not there. A
-/// long list of a program has an arena of its own ([Reserves]), so those count as many.
+/// Every byte comes from an arena. The first line sums them up, and says what the whole command has reserved, in how
+/// many ranges, and the most of both that it had so far: those are addresses, which cost no memory but end too
+/// ([Pages.most]). For each kind of arena there is a line with how many there are, their bytes in use, the bytes that
+/// they hold from the system, the most that was in use at once in all of them and in the one that had most, and the
+/// addresses that they have reserved. Below stands what lies in it, by the module and the field that owns it: how many
+/// lists, their elements, the bytes of one, the bytes of all elements, and the bytes of the memory that the lists have.
+/// `the rest` is what no list has now: blocks that lists left as they grew, what a pass took for a while, and texts. An
+/// arena that was given back before the phase ended is not there. A long list of a program has an arena of its own
+/// ([Reserves]), so those count as many.
 raw module MemoryMap
 import Arenas
 import Builds
@@ -502,13 +502,14 @@ export positional fn write_full(to: &Texts.Writer, of: &Pages.Reserved, asked: u
   to.write("\nName fewer files, or split the program.\n")
 }
 
-/// Says why [m] got no more addresses, if that is what stopped the command. Every command that finds no memory says so
-/// itself, and this comes behind it.
-export positional fn say_full(m: &Shell.Shell) {
-  if m.system.refused == 0 { return }
+/// Says why [m] got no more addresses, if the command came to that, and returns whether it did. Every command that
+/// finds no memory says so itself, and this comes behind it.
+export positional fn say_full(m: &Shell.Shell) -> bool {
+  if m.system.refused == 0 { return false }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   write_full(&told, &m.system.at_refusal, m.system.refused)
   Shell.warn(told.shortened())
+  return true
 }
 
 example {
@@ -519,6 +520,19 @@ example {
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   write_full(&told, &of, 134217728)
   told.written() == "puckc: this command has used up its addresses. It asked for 128 MiB more, had reserved 1024 GiB and may reserve 1024 GiB, on this machine as on any other. They were held by:\n  1024 GiB in 1028 ranges: what the checker knows of modules\n  1 MiB in 1 range: worlds and nodes\n  64 MiB in 1 range: everything else\nName fewer files, or split the program.\n"
+}
+
+/// Says at the end of a command, if somebody asked for a map, how many addresses it had reserved at most. That is the
+/// one figure that every command has, whether or not it tells of its phases.
+export positional fn say_highest(m: &Shell.Shell) {
+  if not m.tells_memory { return }
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  told.write("memory of the whole command: reserved at the highest ")
+  put_size(&told, m.system.highest.bytes)
+  told.write(", and at the most ")
+  told.write_number(m.system.highest.ranges)
+  told.write(" ranges\n")
+  Shell.warn(told.shortened())
 }
 
 // ---- As it is said

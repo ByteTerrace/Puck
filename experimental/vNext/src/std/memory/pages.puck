@@ -83,8 +83,8 @@ export struct Count { bytes: u64 = 0 ranges: u64 = 0 }
 /// All that is reserved, and what of it [note] was told of, by the number that it was given.
 export struct Reserved { all: Count noted: [Count; kinds] }
 
-/// A system holds the platform identifier and the addresses of its paging functions, and counts what is reserved through
-/// it. A copy would count for itself, so a process passes one system on by its address.
+/// A system holds the platform identifier and the addresses of its paging functions, and counts what is reserved
+/// through it. A copy would count for itself, so a process passes one system on by its address.
 export struct System {
   /// Backend: `1` Windows, `2` Linux, `0` uninitialized (calls fail or no-op).
   kind: u32 = 0

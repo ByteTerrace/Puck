@@ -83,7 +83,10 @@ positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8]) -> [u
     if Texts.ends_with(text = one.text, end = ".puck") and not is_release { m.room.push(&paths, one) }
   }
   let s = stack(Sessions.Session)
-  if not checked(&m, &l, &s, paths.used()) { return "" }
+  if not checked(&m, &l, &s, paths.used()) {
+    s.close()
+    return ""
+  }
   let who = stack(Resources.Identity)
   let file = Linking.program(&m, &s, Linking.entry_of(&s), Shell.system == "win", false, &who)
   s.close()
@@ -112,7 +115,11 @@ positional fn node(
   let b = stack(Builds.Build)
   let is_checked = b.open(&m, out, objects) and checked(&m, &l, &s, paths.used())
   Workspace.replace(&l, scheduler, text)
-  if not is_checked { return "" }
+  if not is_checked {
+    b.close()
+    s.close()
+    return ""
+  }
   let name: [u8] = if Shell.system == "win" then "Windows" else "Linux"
   var digest: [u8] = ""
   for k in 0..s.parts.count {
@@ -490,6 +497,26 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 /// Does what `puckc run` does with [words], and puts what it says of each world at the end of a run with `--ticks`
 /// behind [told] too.
 export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  let kept = stack(Arenas.Arena)
+  let code = play_in(&m, words, &told, &s, &b, &kept)
+  // `puckc states` plays world after world.
+  kept.close()
+  b.close()
+  s.close()
+  return code
+}
+
+// Does it with the memory of [s], [b] and [kept_arena], which it opens.
+positional fn play_in(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  told: &Lists.List(u8),
+  s: &Sessions.Session,
+  b: &Builds.Build,
+  kept_arena: &Arenas.Arena,
+) -> u32 {
   let o = stack(Options)
   o.out = "out"
   let paths = stack(Lists.List(Shell.Path))
@@ -504,7 +531,6 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
-  let s = stack(Sessions.Session)
   if not s.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
@@ -573,7 +599,6 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
-  let b = stack(Builds.Build)
   if not b.open(&m, out, p.objects) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
@@ -618,7 +643,6 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let begun = length(heard(&m, p.root))
   var from = begun
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
-  let kept_arena = stack(Arenas.Arena)
   let kept = stack(Supplies.Supply)
   if not kept_arena.open(by = &m.system, first = 1 << 26) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
@@ -692,6 +716,7 @@ positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lis
       Shell.warn("puckc: the save of `")
       Shell.warn(name.text)
       Shell.warn("` is damaged\n")
+      s.close()
       is_good = false
       continue
     }

@@ -68,7 +68,7 @@ struct Row {
   places: u32 = 0
 }
 
-/// Prints the table. Returns the exit code.
+/// Plays the worlds of [a] in [c], which nobody opened, and prints the table. Returns the exit code.
 export positional fn say(a: &Answers.Answer, c: &Often.Counts, m: &Shell.Shell, most: u32) -> u32 {
   let w = stack(Work)
   let l = stack(Linker.Linker)
@@ -77,10 +77,19 @@ export positional fn say(a: &Answers.Answer, c: &Often.Counts, m: &Shell.Shell, 
   if not l.open(target = target, by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  for at in c.histories.used() {
-    let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
-    for k in 0..h.count { if let code = &h.codes[k] { add_code(&w, &a, &l, &h, &code) } }
+  c.keeps = true
+  if not Often.open(&c, &m, &a.table) { return 1 }
+  for program in 0..a.table.programs.count {
+    if not Often.play_program(&c, &m, &a.table, program) { return 1 }
+    for at in c.histories.used() {
+      let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
+      for k in 0..h.count { if let code = &h.codes[k] { add_code(&w, &a, &l, &h, &code) } }
+      h.close()
+    }
+    c.histories.count = 0
+    a.table.let_go(program = program)
   }
+  Often.finish(&c, &m, &a.table)
   l.close()
   let r = &a.table.room
   let nodes = w.nodes.used()

@@ -1,6 +1,5 @@
 /// Collects what is known of the functions of programs as machine code, and what the worlds spend in them.
 raw module Gathered
-import Answers
 import Arenas
 import CallRecords
 import Checkout
@@ -39,39 +38,64 @@ export struct Facts {
   failed: Lists.List([u8])   /// The images that could not be made, each with the reason.
   upper: bool
   timed: bool
+  histories: u32             // How many of the histories belong to programs that were added.
 }
 
-/// Collects the functions of the programs of [a]. [has_paths] says whether somebody named them: else the library is
-/// told of too, as the first program. With [Facts.timed] the calls are priced, and those counted that the worlds of [c]
-/// made. Returns `false` once it said why not.
-export positional fn collect(
-  g: &Facts,
-  a: &Answers.Answer,
-  c: &Often.Counts,
-  m: &Shell.Shell,
-  has_paths: bool,
-) -> bool {
+/// Opens [g], which has [Facts.upper] and [Facts.timed]. Returns `false` once it said why not.
+export positional fn open(g: &Facts, m: &Shell.Shell) -> bool {
   if not g.arena.open(by = &m.system, first = 1 << 26) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
   g.room.open(&g.arena.source)
   g.index = g.room.zeros(places)
-  let t = &a.table
-  for k in 0..t.programs.count {
-    let program = t.programs.get(k) else { break }
-    let s = &Symbols.session_at(program.session)[0]
-    s.merge.marks = true
-    let entry = any(for x in s.parts.used() { x.has_entry })
-    for at in 0..s.parts.count {
-      let part = s.parts.get(at) else { break }
-      if part.made == 0 or part.sort == .interface or part.sort == .platform { continue }
-      // A program with an entry is one image, and any other module has its own.
-      if entry and not part.has_entry { continue }
-      if not entry and not is_wanted(&t, &s, k, at, has_paths) { continue }
-      add_image(&g, &m.system, &t, &s, k, at, has_paths)
+  return true
+}
+
+/// Collects the functions of the program [program] of [t], which was checked just now, and with [Facts.timed] played in
+/// [c]. [has_paths] says whether somebody named the programs: else the library is told of too, as the first one. The
+/// program is let go unless [finish] asks for it.
+export positional fn add_program(
+  g: &Facts,
+  t: &Symbols.Table,
+  c: &Often.Counts,
+  m: &Shell.Shell,
+  program: u32,
+  has_paths: bool,
+) {
+  let own = t.programs.get(program) else { return }
+  let s = &Symbols.session_at(own.session)[0]
+  s.merge.marks = true
+  let entry = any(for x in s.parts.used() { x.has_entry })
+  for at in 0..s.parts.count {
+    let part = s.parts.get(at) else { break }
+    if part.made == 0 or part.sort == .interface or part.sort == .platform { continue }
+    // A program with an entry is one image, and any other module has its own.
+    if entry and not part.has_entry { continue }
+    if not entry and not is_wanted(&t, &s, program, at, has_paths) { continue }
+    add_image(&g, &m.system, &t, &s, program, at, has_paths)
+  }
+  // What the worlds ran comes behind all images, and what the node called is priced in the first program that has it.
+  let has_played = c.histories.count > g.histories
+  g.histories = c.histories.count
+  if g.timed and (has_played or is_first(&t, program, &s)) { return }
+  t.let_go(program = program)
+}
+
+// Whether the program has a module of the library that none before it has.
+positional fn is_first(t: &Symbols.Table, program: u32, s: &Sessions.Session) -> bool {
+  for part in s.parts.used() {
+    let standard = (s.sources.get(part.source) else Sessions.Source()).standard
+    if standard and session_of(&t, part.name) == (t.programs.get(program) else Symbols.Program()).session {
+      return true
     }
   }
+  return false
+}
+
+/// Adds what the worlds of [c] ran and what the node called for them, with [Facts.timed], once all programs of [t] are
+/// added, and finds the functions with the same code.
+export positional fn finish(g: &Facts, t: &Symbols.Table, c: &Often.Counts, m: &Shell.Shell) {
   if g.timed {
     for at in c.histories.used() {
       let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
@@ -85,7 +109,6 @@ export positional fn collect(
     }
   }
   compare(&g)
-  return true
 }
 
 // Whether the functions of the module at [at] are asked for: its file was given, and the library itself counts in the

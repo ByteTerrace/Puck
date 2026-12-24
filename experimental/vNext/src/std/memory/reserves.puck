@@ -33,8 +33,9 @@ export const most_ranges: u32 = 64
 // As much as one view can show, with the step that an arena rounds up to.
 const most_bytes: u64 = 1 << 32
 
-// How many times as long as the block that moves there a range is at least.
+// How many times as long as the block that moves there a range is at least, and with [Arenas.guard].
 const spare: u64 = 16
+const spare_guarded: u64 = 2
 
 /// A block with a range of its own, and where it lies.
 export struct Long { arena: Arenas.Arena at: ptr }
@@ -51,6 +52,8 @@ export struct Reserve {
   long: u64 in 0..=most_bytes = 0
   /// What [count_as] was given.
   kind: u32 in 0..Pages.kinds = 0
+  /// Whether the addresses of a range are lost when it is given back, so that each has little to spare.
+  guarded: bool = false
   /// One for each large block, which is all that it has. The closed ones are free. They lie at the start of [small].
   ranges: &[Long]
 }
@@ -62,7 +65,8 @@ export struct Reserve {
 export fn open(of: &Reserve, by: &Pages.System, long: u64 in Pages.step..=most_bytes) -> bool {
   if of.by != null { return false }
   if not of.small.open(by = &by, first = 1 << 26) { return false }
-  of.long = long
+  of.guarded = by.guard != null
+  of.long = if of.guarded then Pages.step else long
   of.kind = 0
   of.ranges = room([Long; most_ranges], &of.small.source) else {
     of.small.close()
@@ -87,14 +91,16 @@ export fn count_as(of: &Reserve, kind: u32 in 1..Pages.kinds) {
 }
 
 /// Returns the length of the range that a block of [bytes] bytes gets in a reserve whose large blocks have [long] at
-/// least: 16 times the block, so that what moves is little beside what comes, and no more than a view can show.
-export fn range_for(bytes: u64 in 0..=Views.most, long: u64 in 0..=most_bytes) -> u64 in 0..=most_bytes {
-  return max(long, min(bytes * spare, most_bytes))
+/// least: 16 times the block, so that what moves is little beside what comes, or twice the block if ranges are
+/// [guarded], and no more than a view can show.
+export fn range_for(bytes: u64 in 0..=Views.most, long: u64 in 0..=most_bytes, guarded: bool) -> u64 in 0..=most_bytes {
+  return max(long, min(bytes * (if guarded then spare_guarded else spare), most_bytes))
 }
 
-property(bytes: u64 in 0..=Views.most, long: u64 in 0..=most_bytes) {
-  let range = range_for(bytes = bytes, long = long)
-  range >= bytes and range >= long and (range == long or range == 4294967296 or range == bytes * 16)
+property(bytes: u64 in 0..=Views.most, long: u64 in 0..=most_bytes, guarded: bool) {
+  let range = range_for(bytes = bytes, long = long, guarded = guarded)
+  let times: u64 = if guarded then 2 else 16
+  range >= bytes and range >= long and (range == long or range == 4294967296 or range == bytes * times)
 }
 
 /// Allocates [bytes] zeroed bytes for `room`. Returns `null` above [Views.most] or if there is no memory.
@@ -103,7 +109,7 @@ export fn take(of: &Reserve, bytes: u64) -> ptr {
 }
 
 fn system_range(one: ptr, by: ptr, first: u64) -> bool {
-  return Arenas.Arena(one).open(by = &Pages.System(by), first = first)
+  return Arenas.Arena(one).open_range(by = &Pages.System(by), bytes = first)
 }
 
 fn allocate(of: &Reserve, bytes: u64, start: fn(one: ptr, by: ptr, first: u64) -> bool) -> ptr {
@@ -113,7 +119,7 @@ fn allocate(of: &Reserve, bytes: u64, start: fn(one: ptr, by: ptr, first: u64) -
     for k in 0..length(ranges) {
       let one = &ranges[k]
       if one.arena.is_open() { continue }
-      let first = range_for(bytes = bytes, long = of.long)
+      let first = range_for(bytes = bytes, long = of.long, guarded = of.guarded)
       if not start(one = address(one.arena), by = of.by, first = first) { break }
       let kind = of.kind
       if kind != 0 { one.arena.count_as(kind) }
@@ -147,7 +153,9 @@ fn resized(of: &Reserve, at: ptr, had: u64, bytes: u64, start: fn(one: ptr, by: 
     }
     // What does not fit goes on in a range that is as long as this block needs. Without one the arena takes what it can.
     let end = u64(at) - u64(arena.base) else 0
-    if bytes > sat(arena.most - end) { let _ = arena.widen(range_for(bytes = bytes, long = of.long)) }
+    if bytes > sat(arena.most - end) {
+      let _ = arena.widen(range_for(bytes = bytes, long = of.long, guarded = of.guarded))
+    }
     let to = Arenas.resize(of = &arena, at = at, had = had, bytes = bytes)
     if to != null { one.at = to }
     return to

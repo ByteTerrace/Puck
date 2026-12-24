@@ -250,6 +250,7 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
   let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
   if not is_open or not try_all(&s, &told) {
     put(&m, &to, "the system gives no memory to check this\n")
+    s.close()
     return
   }
   let own = named_source(&s)
@@ -294,6 +295,7 @@ positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Sess
     let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
     if not is_open or not s.check() or not s.check_comments() {
       put(&m, &to, "the system gives no memory to check what its edits made\n")
+      s.close()
       break
     }
     s.settle()

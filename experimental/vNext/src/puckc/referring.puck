@@ -39,6 +39,9 @@ struct Place {
   head: u32 = 0
   seen: bool = false
   clash: bool = false
+  // What a call takes and the machine code, as the page shows them, or nothing. Only the session of a program knows it.
+  time: [u8] = ""
+  folded: [u8] = ""
 }
 
 // The page that is written of a module.
@@ -77,11 +80,17 @@ export positional fn reference(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if out == "" { return Usage.tell("reference") }
   let a = stack(Answers.Answer)
   if not a.open(&m, paths.used()) { return 1 }
-  for k in 0..a.table.programs.count { if not Checkout.check(&m, &a.table, k, [], false) { return 1 } }
-  a.table.settle(links = true)
   let j = stack(Job)
   j.out = m.whole(out)
   lay_out(&a, &j, &m)
+  // The machine code of a page shows the constants of others, which the checker worked out.
+  a.table.keeps = true
+  for k in 0..a.table.programs.count {
+    if not Checkout.check(&m, &a.table, k, [], false) { return 1 }
+    price(&a, &j, (a.table.programs.get(k) else Symbols.Program()).session)
+    a.table.let_go(program = k)
+  }
+  a.table.settle(links = true)
   link_places(&a, &j)
   index(&a, &j)
   if not put(&a, &m, "index.md", j.out) { return 1 }
@@ -173,6 +182,37 @@ positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
     }
     leaf.count = wrap(j.places.count - leaf.first)
   }
+}
+
+// Prices the functions that others see of the pages that [session] was the first to check.
+positional fn price(a: &Answers.Answer, j: &Job, session: u64) {
+  let s = &Symbols.session_at(session)[0]
+  let leaves = j.leaves
+  for k in 0..length(leaves) {
+    let leaf = leaves[k]
+    let page = a.table.pages.get(wrap(u32(k))) else { break }
+    if not leaf.is or page.session != session { continue }
+    let tree = &tree_of(&a, wrap(u32(k)))[0]
+    let is_standard = (a.table.sources.get(page.source) else Symbols.Source()).standard
+    let is_compiler = Texts.starts_with(text = leaf.folder, front = "src/compiler")
+    for n in leaf.first..sat(leaf.first + leaf.count) {
+      let one = &j.places.used()[n] else { break }
+      if not one.seen or one.head != n or tree.kind(one.node) != .Function { continue }
+      let before = a.text.text.count
+      let is_timed = not is_compiler and runs(&a, wrap(u32(k)), one.name) & in_node == 0
+      if is_timed and Estimates.time(&a.text, &s, page.part, one.name) { one.time = taken(&a, before) }
+      a.text.text.truncate(before)
+      if is_standard { Estimates.folded(&a.text, &s, page.part, one.name) }
+      one.folded = taken(&a, before)
+      a.text.text.truncate(before)
+    }
+  }
+}
+
+// What stands in the text behind the byte [from], in memory that stays.
+positional fn taken(a: &Answers.Answer, from: u32) -> [u8] {
+  let text: [u8] = a.text.text.used()
+  return a.table.room.copy(text[from..] else "")
 }
 
 positional fn place_of(j: &Job, page: u32, name: [u8]) -> u32 {
@@ -857,17 +897,10 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   a.say("\n")
   if is_function(kind) {
     let all = runs(&a, one.page, one.name)
-    if kind == .Function
-        and page.session != 0
-        and all & in_node == 0
-        and not Texts.starts_with(text = leaf.folder, front = "src/compiler") {
-      let before = a.text.text.count
+    if one.time != "" {
       a.say("Steam Deck estimate ")
-      if Estimates.time(&a.text, &Symbols.session_at(page.session)[0], page.part, one.name) {
-        a.say(" · ")
-      } else {
-        a.text.text.truncate(before)
-      }
+      a.say(one.time)
+      a.say(" · ")
     }
     if not is_node and all != 0 {
       a.say(say_runs(&a, all))
@@ -876,10 +909,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   }
   a.say(places.used()[length(" · ")..] else "")
   a.say("\n")
-  let is_standard = (a.table.sources.get(page.source) else Symbols.Source()).standard
-  if kind == .Function and is_standard and page.session != 0 {
-    Estimates.folded(&a.text, &Symbols.session_at(page.session)[0], page.part, one.name)
-  }
+  a.say(one.folded)
   say_relations(&a, &j, at, leaf.folder)
 }
 
