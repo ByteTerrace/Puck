@@ -300,7 +300,7 @@ export positional fn number(op: Pir.Op, x: i256, y: i256) -> i256? {
     let made: i256 = x * (1i256 << y) else { return none }
     return made
   }
-  if y == 0 { return none }
+  if y == 0 or (op != .divide and op != .remainder) { return none }
   if y == -1 {
     if x == least(i256) { return none }
     return if op == .divide then -x else 0
