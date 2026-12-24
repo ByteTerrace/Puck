@@ -353,7 +353,7 @@ export positional fn compared(
     let one = leaf(&c, a, nth)
     let two = leaf(&c, b, nth)
     if count(a) == 1 and not holds and one.gives == .number and two.gives == .number and one.kind != .u256 {
-      return c.number(.bool, if Bounds.holds(op, one.range.low, two.range.low) then 1 else 0, two.after)
+      return c.number(.bool, if op.holds(one.range.low, two.range.low) then 1 else 0, two.after)
     }
     let what = Operators.Made(op = op, range = Bounds.full(.bool), early = true)
     let same = Operators.work(&c, what, one, two)
@@ -440,6 +440,17 @@ export positional fn reach(c: &Checking.Checking, found: Checking.Found) {
   }
 }
 
+/// Whether [a], whose code is in the region [yes], and [b] in [no] may both be worked out, and one of them chosen then.
+export positional fn may_both_run(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  yes: u32,
+  no: u32,
+) -> bool {
+  return Counts.is_free(&c, yes) and Counts.is_free(&c, no) and is_early(&c, a) and is_early(&c, b)
+}
+
 /// The choice between [one] and [two], of one type, whose code is in the regions [yes] and [no].
 export positional fn choice(
   c: &Checking.Checking,
@@ -455,13 +466,10 @@ export positional fn choice(
   let first = values(&c, a, false)
   let second = values(&c, b, false)
   let all = min(first.count, second.count)
-  var eases = not Counts.is_drawn(&c, yes) and not Counts.is_drawn(&c, no)
-  eases = eases and c.draft.is_free(yes) and c.draft.is_free(no)
-  for nth in 0..all { eases = eases and leaf(&c, a, nth).ease != .asked and leaf(&c, b, nth).ease != .asked }
   let ones = first.of(c.args.used()) else []
   let others = second.of(c.args.used()) else []
   let from = c.parts.count
-  if not c.explaining and not c.witness and eases {
+  if may_both_run(&c, a, b, yes, no) {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     for nth in 0..all {

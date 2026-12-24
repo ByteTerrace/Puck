@@ -725,7 +725,7 @@ positional fn near_module_type(c: &Checking.Checking, mod_name: [u8], target: [u
 }
 
 positional fn near_shown_module(c: &Checking.Checking, target: [u8]) -> [u8] {
-  let own = c.word(c.child(0, .Module), 1)
+  let own = c.own_name()
   let best = stack(Near.Closest(word = target))
   for one in c.shown {
     if one.module == own or one.module == "" { continue }
@@ -1422,7 +1422,7 @@ positional fn qualified_type_name(c: &Checking.Checking, type: u32) -> [u8] {
   if is.form == .owner { return c.text(is.name) }
   if (is.form == .record or is.form == .choice) and is.home != 0 {
     let home = c.text(is.home)
-    let own = c.word(c.child(0, .Module), 1)
+    let own = c.own_name()
     let name = c.text(is.name)
     if home != "" and home != own and name != "" { return join_dot(&c, home, name) }
   }
@@ -1499,7 +1499,7 @@ positional fn near_variant(c: &Checking.Checking, type: u32, target: [u8]) -> [u
 }
 
 positional fn module_exports_function(c: &Checking.Checking, home: [u8], name: [u8]) -> bool {
-  let own = c.word(c.child(0, .Module), 1)
+  let own = c.own_name()
   if home == "" or home == own {
     let what = c.meaning(c.name(name))
     return what.means == .function
@@ -1510,7 +1510,7 @@ positional fn module_exports_function(c: &Checking.Checking, home: [u8], name: [
 }
 
 positional fn near_module_function(c: &Checking.Checking, home: [u8], target: [u8]) -> [u8] {
-  let own = c.word(c.child(0, .Module), 1)
+  let own = c.own_name()
   let best = stack(Near.Closest(word = target))
   for one in c.meanings.used() {
     if one.means != .function or one.name == 0 { continue }
@@ -1969,8 +1969,9 @@ export positional fn not_value_function(
   let base_text = if c.kind(callee) == .Select then text_of(&c, c.part(callee, 0)) else ""
   let own_is = c.row(own).is
   let is = c.row(type).is
-  let own_mod = c.word(c.child(0, .Module), 1)
-  let home = if own_is.form == .owner then c.text(own_is.name) else if is.home != 0 then c.text(is.home) else own_mod
+  // A type of this module names none.
+  let named = c.text(if own_is.form == .owner then own_is.name else is.home)
+  let home = if named == "" then c.own_name() else named
   let owner_text = qualified_type_name(&c, type)
   let b = &c.told.book
   if name == "tick" or name == "begin" {
@@ -1994,15 +1995,17 @@ export positional fn not_value_function(
   let run = c.run(name)
   let has_member = any(for one in c.members(type) { one.name == run })
   let has_fn = module_exports_function(&c, home, name)
+  let full = if home == c.own_name() then name else join_dot(&c, home, name)
   if has_member {
     if has_fn {
       let callee_span = Telling.span(&c.tree, callee)
       b.c = home
+      b.d = full
       b.tell(
         .N008,
         callee_span.start,
         callee_span.end,
-        "`{a}` is a member of `{b}` and also a function of `{c}`\nhelp: Call the function as `{c}.{a}(...)`.",
+        "`{a}` is a member of `{b}` and also a function of `{c}`\nhelp: Call the function as `{d}(...)`.",
         name,
         owner_text,
       )
@@ -2023,7 +2026,6 @@ export positional fn not_value_function(
     return Checking.Found()
   }
   if has_fn {
-    let full = if home == "" or home == own_mod then name else join_dot(&c, home, name)
     b.c = full
     b.tell(
       .N010,

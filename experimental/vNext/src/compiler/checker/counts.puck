@@ -65,6 +65,13 @@ export positional fn is_drawn(c: &Checking.Checking, region: u32) -> bool {
   return any(for one in c.drew.used() { one.region == region })
 }
 
+/// Whether what stands in [region], a way of a choice, may run where nobody takes that way: its steps may
+/// ([Draft.is_free]), nothing is drawn there, and nobody asks which way was taken. Its value has to be one that may be
+/// worked out there too ([Checking.Found.ease]).
+export positional fn is_free(c: &Checking.Checking, region: u32) -> bool {
+  return not c.explaining and not c.witness and not is_drawn(&c, region) and c.draft.is_free(region)
+}
+
 /// Has each count be what it was in front of [region].
 export positional fn rewind(c: &Checking.Checking, region: u32) {
   var at = c.drew.count

@@ -427,12 +427,7 @@ positional fn short(row: &Row, op: Pir.Op, x: u64, y: u64, z: u64) -> u64? {
   if op == .offset { return moved(x, row.number) }
   // The index can be below zero, in fewer bits than an address has.
   if op == .index { return wrap(u64(x + b * row.number)) }
-  if op == .equal { return if a == b then 1 else 0 }
-  if op == .unequal { return if a != b then 1 else 0 }
-  if op == .less { return if a < b then 1 else 0 }
-  if op == .at_most { return if a <= b then 1 else 0 }
-  if op == .greater { return if a > b then 1 else 0 }
-  if op == .at_least { return if a >= b then 1 else 0 }
+  if op.is_comparison() { return if op.holds(a, b) then 1 else 0 }
   var made = a
   if op == .add {
     made = a + b
@@ -539,18 +534,8 @@ positional fn broad(row: &Row, x: u128, y: u128, z: u128) -> Broad? {
     made = min(tzcnt(x), row.each * 8)
   } else if op == .leading_zeros {
     made = sat(lzcnt(x) + row.each * 8 - 128)
-  } else if op == .equal {
-    made = if x == y then 1 else 0
-  } else if op == .unequal {
-    made = if x != y then 1 else 0
-  } else if op == .less {
-    made = if x < y then 1 else 0
-  } else if op == .at_most {
-    made = if x <= y then 1 else 0
-  } else if op == .greater {
-    made = if x > y then 1 else 0
-  } else if op == .at_least {
-    made = if x >= y then 1 else 0
+  } else if op.is_comparison() {
+    made = if op.holds(x, y) then 1 else 0
   } else {
     return none
   }

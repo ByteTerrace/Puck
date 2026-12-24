@@ -579,7 +579,7 @@ export positional fn compared(
   if a.gives == .number and b.gives == .number {
     // Flip the top bit to put unsigned numbers in signed order.
     let mask = if a.kind == .u256 then least(i256) else 0
-    let yes = Bounds.holds(op, c.pattern(a) ^ mask, c.pattern(b) ^ mask)
+    let yes = op.holds(c.pattern(a) ^ mask, c.pattern(b) ^ mask)
     return c.number(.bool, if yes then 1 else 0, b.after)
   }
   let x = Operators.held(&c, a)
@@ -615,8 +615,7 @@ export positional fn met(
   b: Checking.Found,
   own: u32,
 ) -> Checking.Found {
-  let is_free = b.ease != .asked and not Counts.is_drawn(&c, own) and c.draft.is_free(own)
-  if not c.explaining and not c.witness and is_free {
+  if b.ease != .asked and Counts.is_free(&c, own) {
     c.draft.hoist(own)
     return joined(&c, op, a, b)
   }

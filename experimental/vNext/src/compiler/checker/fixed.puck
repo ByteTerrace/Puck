@@ -988,7 +988,7 @@ export positional fn compared(
     return a
   }
   if f.constant and g.constant {
-    let holds = Bounds.holds(op, p.range(f, p.count(f, unit)).low, p.range(g, p.count(g, unit)).low)
+    let holds = op.holds(p.range(f, p.count(f, unit)).low, p.range(g, p.count(g, unit)).low)
     return c.number(.bool, if holds then 1 else 0, b.after)
   }
   if a.is_formula or b.is_formula {

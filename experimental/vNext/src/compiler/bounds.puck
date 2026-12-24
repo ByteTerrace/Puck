@@ -317,16 +317,6 @@ export positional fn number(op: Pir.Op, x: i256, y: i256) -> i256? {
   return none
 }
 
-/// Whether a comparison of two numbers holds.
-export positional fn holds(op: Pir.Op, x: i256, y: i256) -> bool {
-  if op == .equal { return x == y }
-  if op == .unequal { return x != y }
-  if op == .less { return x < y }
-  if op == .at_most { return x <= y }
-  if op == .greater { return x > y }
-  return x >= y
-}
-
 /// The number of the whole [kind] that has the low bits of [value].
 export positional fn cyclic(kind: Kinds.Kind, value: i256) -> i256 {
   if kind.bytes() > 16 { return value }
@@ -360,5 +350,5 @@ example {
   made(.remainder, wide, .u256, wide, .u256) == wide and not takes(.i256, .u256, wide)
   number(.divide, -7, 2) == -3 and number(.divide, 1, 0) == none
   cyclic(.i8, 255) == -1 and cyclic(.u16, -1) == 65535
-  bits(.i8, -1) == 255 and holds(.at_most, 2, 2)
+  bits(.i8, -1) == 255
 }

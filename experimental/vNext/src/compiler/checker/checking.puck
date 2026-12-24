@@ -1276,6 +1276,11 @@ export positional fn symbol(c: &Checking, name: u32) -> u32 {
   return found
 }
 
+/// The name of the module that is checked.
+export positional fn own_name(c: &Checking) -> [u8] {
+  return Pir.text(of = &c.module, symbol = c.module.name)
+}
+
 /// Whether the function that is checked is a test.
 export positional fn is_test_run(c: &Checking) -> bool { return c.test.sort != .none }
 

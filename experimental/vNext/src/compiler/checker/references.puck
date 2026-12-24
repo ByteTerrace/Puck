@@ -76,7 +76,7 @@ positional fn declared_name(name: [u8]) -> [u8] {
 
 // What a note calls the module [home], which is nothing for the one that is checked.
 positional fn homed(c: &Checking.Checking, home: [u8]) -> u32 {
-  return c.name(if home == Pir.text(of = &c.module, symbol = c.module.name) then "" else home)
+  return c.name(if home == c.own_name() then "" else home)
 }
 
 /// Notes that [callee], such as `x.f`, names a function of the module that declares [type], and whether that takes the

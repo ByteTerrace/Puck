@@ -1608,7 +1608,7 @@ positional fn beside_it(
   let two = expression(&c, right, beside(&c, want, one))
   if not c.goes_on() { return Checking.Found() }
   if one.gives == .whole and two.gives == .whole {
-    return c.number(.bool, if Bounds.holds(op, one.range.low, two.range.low) then 1 else 0, two.after)
+    return c.number(.bool, if op.holds(one.range.low, two.range.low) then 1 else 0, two.after)
   }
   // A choice between bare numbers gets a working type for its two paths. It cannot supply
   // the missing type of a decimal in a comparison of two untyped expressions.
@@ -2312,10 +2312,8 @@ export positional fn choice(
   b = Operators.held(&c, paired.b)
   if not c.goes_on() { return Checking.Found() }
   if a.kind != b.kind { return never(&c, .operands_of_one_type, node) }
-  let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
-  let is_free = c.draft.is_free(yes) and c.draft.is_free(no)
   // A bound learned in one way holds only when that way is taken.
-  if not c.explaining and not c.witness and a.ease != .asked and b.ease != .asked and not draws and is_free {
+  if Records.may_both_run(&c, a, b, yes, no) {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     var made = Operators.put(
@@ -7507,8 +7505,7 @@ positional fn checked(
   var other = following(&c, node, nth, want, said_of(one))
   let no = Counts.shut(&c, was)
   if not c.goes_on() { return Checking.Found() }
-  let is_free = Records.is_early(&c, other) and not Counts.is_drawn(&c, no) and c.draft.is_free(no)
-  if not c.explaining and not c.witness and is_free {
+  if Records.is_early(&c, other) and Counts.is_free(&c, no) {
     c.draft.hoist(no)
     // The variable for the answer begins with zeros, behind what it is where a check fails.
     let count = Records.count(one)

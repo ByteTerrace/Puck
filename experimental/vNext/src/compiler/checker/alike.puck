@@ -274,7 +274,7 @@ positional fn word(c: &Checking.Checking, side: &Side, of: Word) -> Checking.Fou
 
 /// What `Views.equal` stands for. Every program that has that module finds it, without an import.
 export positional fn equality(c: &Checking.Checking) -> Checking.Meaning {
-  let is_own = c.module.name == c.symbol(c.name("Views"))
+  let is_own = c.own_name() == "Views"
   return c.called(if is_own then c.name("equal") else Imports.under(&c, "Views", "equal"))
 }
 

@@ -23,10 +23,6 @@ positional fn header_token(c: &Checking.Checking, node: u32, nth: u32) -> Gramma
   return (one.start, one.end)
 }
 
-positional fn own_name(c: &Checking.Checking, node: u32) -> [u8] {
-  return c.word(node, if c.word(node, 0) == "module" then 1 else 2)
-}
-
 positional fn interface_name(c: &Checking.Checking) -> [u8] {
   return c.names.text(c.implements)[length("interface ")..] else ""
 }
@@ -93,7 +89,7 @@ export positional fn other_names(c: &Checking.Checking, node: u32, missing: [[u8
   write_names(&c, &w, if length(missing) > 0 then "; unexpected " else "unexpected ", extra)
   c.told.book.c = w.used()
   let say = "Module `{a}` does not match interface `{b}`: {c}"
-  c.told.book.tell(.N014, at.start, at.end, say, own_name(&c, node), interface_name(&c))
+  c.told.book.tell(.N014, at.start, at.end, say, c.own_name(), interface_name(&c))
 }
 
 /// Tells `N014` for a module [node] that has the functions of its interface in another order.
@@ -105,7 +101,7 @@ export positional fn other_order(c: &Checking.Checking, node: u32, own: [[u8]], 
   c.kept.push_all(&w, interface_name(&c))
   write_names(&c, &w, "` declares ", want)
   c.kept.push_all(&w, " in that order")
-  c.told.book.tell(.N014, at.start, at.end, "Module `{a}`{b}", own_name(&c, node), w.used())
+  c.told.book.tell(.N014, at.start, at.end, "Module `{a}`{b}", c.own_name(), w.used())
 }
 
 positional fn name_of(c: &Checking.Checking, at: u32) -> [u8] {
@@ -139,7 +135,7 @@ positional fn write_signature(c: &Checking.Checking, to: &Lists.List(u8), at: u3
 export positional fn other_signature(c: &Checking.Checking, node: u32, own: u32, want: u32) {
   let at = at_header(&c, node) else { return }
   let w = stack(Lists.List(u8))
-  c.kept.push_all(&w, c.kept.joined([own_name(&c, node), ".", name_of(&c, own), "` has signature `"]))
+  c.kept.push_all(&w, c.kept.joined([c.own_name(), ".", name_of(&c, own), "` has signature `"]))
   write_signature(&c, &w, own)
   c.kept.push_all(&w, c.kept.joined(["`, but interface `", interface_name(&c), "` declares `"]))
   write_signature(&c, &w, want)

@@ -634,11 +634,7 @@ export positional fn along(l: &Loop, c: &Edited.Code, value: u32, turn: i64) -> 
   let asks = compared(&c, &l, value, false)
   if asks.op == .nothing or asks.past.terms.count != 0 { return none }
   let by = sat(asks.past.plus + sat(asks.past.turn * turn))
-  if asks.op == .equal { return by == 0 }
-  if asks.op == .unequal { return by != 0 }
-  if asks.op == .less { return by < 0 }
-  if asks.op == .at_most { return by <= 0 }
-  return if asks.op == .greater then by > 0 else by >= 0
+  return asks.op.holds(by, 0)
 }
 
 // ---- Whether two turns meet
