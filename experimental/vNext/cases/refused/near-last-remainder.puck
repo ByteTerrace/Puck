@@ -1,0 +1,7 @@
+// Both ends of the remainder are possible. Neither leaves room for one more step away from zero.
+module Next
+// says R001
+fn next(a: i256) -> i256 { return a % least(i256) + 1 }
+module Previous
+// says R001
+fn previous(a: i256, b: i256 in ..=-2) -> i256 in -greatest(i256) + 1.. { return a % b }

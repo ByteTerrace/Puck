@@ -1,0 +1,10 @@
+module LastRemainder
+
+fn left(a: i256, b: i256 in ..=-2) -> i256 { return a % b }
+
+example {
+  left(a = greatest(i256), b = least(i256)) == greatest(i256)
+  left(a = -greatest(i256), b = least(i256)) == -greatest(i256)
+  left(a = least(i256), b = least(i256)) == 0
+  left(a = greatest(i256), b = -greatest(i256)) == 0
+}

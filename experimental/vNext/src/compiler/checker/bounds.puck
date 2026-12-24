@@ -215,7 +215,8 @@ export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
     return Range(low = if positive then 0 else sat(0 - far), high = far)
   }
   if op == .remainder {
-    let far = sat(max(sat(0 - b.low), b.high) - 1)
+    // |least(i256)| does not fit, but one less does.
+    let far = max(-1 - b.low, sat(b.high - 1))
     return Range(low = min(0, max(sat(0 - far), a.low)), high = max(0, min(far, a.high)))
   }
   if op == .shift_right and b.low >= 0 { return corners(op, a, b) }
