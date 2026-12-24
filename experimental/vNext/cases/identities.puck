@@ -1,0 +1,37 @@
+/// An `identity` for each sort of thing that a parameter can be, with and without a condition.
+module Identities
+
+enum Way { up down }
+struct Step { by: u8 way: Way }
+
+fn turned(step: Step) -> Step { return Step(by = step.by, way = if step.way == .up then .down else .up) }
+
+identity(step: Step) { turned(step = turned(step = step)) => step }
+
+fn first_of(bytes: [u8]) -> u8? { return bytes[0] else none }
+
+identity(bytes: [u8], count: u64 in 0..=8) {
+  (first_of(bytes = bytes[0..count]) else 0) == (first_of(bytes = bytes) else 0) when count > 0
+      and count <= length(bytes)
+  first_of(bytes = bytes) == none when length(bytes) == 0
+}
+
+fn or_zero(x: u8?) -> u8 { return x else 0 }
+
+identity(x: u8) { or_zero(x = x) => x }
+
+identity(x: u8?) {
+  or_zero(x = x) => 0 when x == none
+  or_zero(x = or_zero(x = x)) => or_zero(x = x)
+}
+
+fn halved(x: u32) -> u32 { return x / 2 }
+
+// What stands behind `when` is known on both sides: `x * 2` fits.
+identity(x: u32) { halved(x = x * 2) => x when x <= greatest(u32) / 2 }
+
+// An `example` still asks the `property`, although an `identity` stands between them.
+fn least_of(a: u32, b: u32) -> u32 { return min(a, b) }
+property(a: u32, b: u32) { least_of(a = a, b = b) <= a }
+identity(a: u32, b: u32) { least_of(a = a, b = b) == least_of(a = b, b = a) }
+example { property(a = 1, b = 2) }

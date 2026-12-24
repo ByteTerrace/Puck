@@ -851,6 +851,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
         let text = a.slice(one.page, span.start, span.end)
         next = tree.node(next).next
         let is_always = Texts.starts_with(text = text, front = "property")
+            or Texts.starts_with(text = text, front = "identity")
         if is_always != (tests == 1) { continue }
         if is_always { a.say("\n<details>\n<summary>What always holds</summary>\n") }
         say_part(&a, a.table.room.joined(["```puck\n", text, "\n```"]))

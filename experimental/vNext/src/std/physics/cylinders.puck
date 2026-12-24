@@ -34,6 +34,9 @@ fn projected(a: i64 in -most..=most, square: i64 in 1.., scale: i64 in 0..=4 * m
   return if a < 0 then -k else k
 }
 
+// Turns [v] around the y axis by a quarter.
+positional fn turned(v: fixed64x3 in -reach..=reach) -> fixed64x3 in -reach..=reach { return (-v.z, v.y, v.x) }
+
 /// Returns the point in the cylinder nearest [point], rounding each lane once from the exact value. Points inside the
 /// cylinder return unchanged.
 export fn closest_point(
@@ -56,9 +59,19 @@ property(radius: fixed64 in 0..=reach, half: fixed64 in 0..=reach, point: fixed6
   let at = raw((point.x, point.z))
   let r = raw(radius)
   if sum(at * at) <= r * r { n.x == point.x and n.z == point.z } else { rounded(k = (n.x, n.z), at = at, r = r) }
-  // Result is equivariant under negation and quarter-turns around the y axis.
-  closest_point(radius = radius, half = half, point = -point) == -n
-  closest_point(radius = radius, half = half, point = (-point.z, point.y, point.x)) == (-n.z, n.y, n.x)
+}
+
+identity(radius: fixed64 in 0..=reach, half: fixed64 in 0..=reach, point: fixed64x3 in -reach..=reach) {
+  closest_point(radius = radius, half = half, point = -point) == -closest_point(
+        radius = radius,
+        half = half,
+        point = point,
+      )
+  closest_point(radius = radius, half = half, point = turned(point)) == turned(closest_point(
+        radius = radius,
+        half = half,
+        point = point,
+      ))
 }
 
 example {

@@ -41,7 +41,10 @@ divisor with one changes the contract. For a real miss, the caller can handle
 
 ## A worked module
 
-A round trip can hide a mistake shared by both functions. Here the first
+A round trip can hide a mistake shared by both functions. Write it as an
+[`identity`](../../../experimental/vNext/spec/lang.md#what-is-the-same) with a second way
+behind `via`. Use `=>` where the right side is simpler: the compiler then takes it
+for the left one in every caller. Here the first
 [property](../../../experimental/vNext/spec/lang.md#documentation) uses the
 remainder to specify rounding independently of the implementation. The second
 also describes when alignment must fail.

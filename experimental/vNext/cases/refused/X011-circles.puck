@@ -1,0 +1,20 @@
+// What stands behind `via` calls none of the two functions that are tried, however far away.
+module Circles
+fn spread(x: u8) -> u16 { return u16(x) * 2 }
+fn passed(x: u8) -> u16 { return spread(x = x) }
+fn passed_on(x: T) -> T where T in unsigned { return wrap(T(passed(x = wrap(u8(x))))) }
+fn found(x: u8) -> u16 {
+  for k: u16 in 0..512 { if k % 2 == 0 and gathered(x = k) == x { return k } }
+  return 0
+}
+fn gathered(x: u16) -> u8 { return wrap(u8(x / 2)) }
+identity(x: u8) {
+  // says X011 "The answer after `via` calls a function under test", "It calls `spread`."
+  gathered(x = spread(x = x)) == x via spread(x = x)
+  // says X011 "`passed` comes to `spread`."
+  gathered(x = spread(x = x)) == x via passed(x = x)
+  // says X011 "`passed_on` comes to `spread`."
+  gathered(x = spread(x = x)) == x via passed_on(x = u16(x))
+  // says X011 "`found` comes to `gathered`."
+  gathered(x = spread(x = x)) == x via found(x = x)
+}

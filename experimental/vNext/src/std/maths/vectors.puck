@@ -132,8 +132,11 @@ export fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 {
 property(a: TxN, b: TxN, t: T) {
   let p = mix(a = a, b = b, t = t)
   all(p >= min(a, b)) and all(p <= max(a, b))
-  t > 0 or p == a
-  t < 1 or p == b
+}
+
+identity(a: TxN, b: TxN, t: T) {
+  mix(a = a, b = b, t = t) => a when t <= 0
+  mix(a = a, b = b, t = t) => b when t >= 1
 }
 
 example {

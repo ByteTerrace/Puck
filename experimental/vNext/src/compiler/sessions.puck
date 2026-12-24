@@ -35,6 +35,7 @@ import Sorts
 import Spans
 import Supplied
 import Supplies
+import Swaps
 import Texts
 import TrialCode
 import Tried
@@ -302,8 +303,8 @@ export fn give(s: &Session, path: [u8], text: [u8], standard: bool, named: bool)
 
 positional fn tell(s: &Session, source: u32, mistakes: [Said.Mistake], edits: [Said.Edit], words: [u8]) {
   for one in mistakes {
-    let remark = one.code == .E018 or one.code == .T043 or one.code == .X005 or one.code == .F004
-    s.room.push(&s.messages, Message(source = source, said = one, words = words, edits = edits, remark = remark))
+    let own = Message(source = source, said = one, words = words, edits = edits, remark = Said.is_remark(one.code))
+    s.room.push(&s.messages, own)
   }
 }
 
@@ -677,17 +678,13 @@ export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
     if place == 0 { return 0 }
     s.room.push(&s.extra, place)
     let made = &checked_at(place)[0]
-    let is_wrong = any(for x in made.checking.told.book.mistakes.used() { not is_remark(x.code) })
+    let is_wrong = any(for x in made.checking.told.book.mistakes.used() { not Said.is_remark(x.code) })
     if not is_wrong and made.why == "" and made.checking.stops.count == 0 {
       clean(&s, &made.checking.module, &made.checking.kept)
       return place
     }
   }
   return 0
-}
-
-positional fn is_remark(code: Said.Code) -> bool {
-  return code == .E018 or code == .T043 or code == .X005 or code == .F004
 }
 
 // Checks the module in [file], which is the one at [at] or none of the program.
@@ -1539,6 +1536,11 @@ export fn check_comments(s: &Session) {
 
 const failed_example: [u8] = "Example failed\nnote: {a}"
 const failed_property: [u8] = "`property` test failed\nnote: {a}\nhelp: Check the result for this input against the condition in `property`."
+const failed_identity: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
+const failed_answer: [u8] = "What stands behind `via` is not the value in the middle\nnote: {a}\nhelp: Correct the call inside the left side or the other way to its value: they differ."
+const idle_identity: [u8] = "Too few inputs meet the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
+const circular_answer: [u8] = "The answer after `via` calls a function under test\nnote: {a} A mistake in it would then show nowhere.\nhelp: Work out the value in the middle without the two functions of the left side."
+const unused_identity: [u8] = "The right side of this `=>` never takes the place of the left one\nnote: {a}\nhelp: Write `==`. That is tried as well."
 const failed_bare: [u8] = "Example failed"
 
 positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
@@ -1591,8 +1593,16 @@ export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> 
   TrialCode.clear(&s.coded)
   if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
   for x in failures.used() {
-    let text = if x.note == "" then failed_bare else if x.is_property then failed_property else failed_example
-    s.say(source = one.source, code = .X004, start = x.start, end = x.end, text = text, first = x.note, second = "")
+    let text = if x.note == "" then failed_bare
+        else if x.about == .property then failed_property
+        else if x.about == .identity then failed_identity
+        else if x.about == .answer then failed_answer
+        else if x.about == .idle then idle_identity
+        else if x.about == .circular then circular_answer
+        else if x.about == .unused then unused_identity
+        else failed_example
+    let code: Said.Code = if x.about == .circular or x.about == .unused then .X011 else .X004
+    s.say(source = one.source, code = code, start = x.start, end = x.end, text = text, first = x.note, second = "")
   }
   return not s.trial.short
 }
@@ -1655,7 +1665,7 @@ export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool,
   for f in own.functions.used() {
     let name = Pir.text(of = &own, symbol = f.name)
     let is_test = first_position(for it in name where it == '\'') != none
-    let is_root = if only != "" then name == only else (not tests or is_test)
+    let is_root = if only != "" then name == only else if tests then is_test else not Swaps.is_name(name)
     if is_root { s.room.push(&roots, name) }
   }
   s.merge.stages = only != ""
@@ -1699,6 +1709,7 @@ export positional fn link_into(
   let m = &g.to
   let kept = stack(Lists.List(u32))
   for name in roots { s.room.push(&kept, Merged.symbol_in(&g.room, &m, name)) }
+  Swaps.keep(&s.room, &m, &kept)
   Merged.keep(&c.room, &m, kept.used(), false)
   Supplied.run(&c, &made, &m)
   Merged.keep(&c.room, &m, kept.used(), false)

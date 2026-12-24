@@ -28,6 +28,7 @@ import Selection
 import Sha256
 import Supplied
 import Supplies
+import Swaps
 import Texts
 import Worked
 
@@ -96,8 +97,16 @@ export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer) -> bool 
     let made = Closed.hollow(&w.merge.room, &m, f)
     m.functions.used()[k] = made else { break }
   }
-  Merged.keep(&w.code.room, &m, w.roots.used(), true)
+  // Each `identity` is used while the calls are still those that were written, and then its code goes.
+  let kept = stack(Lists.List(u32))
+  w.code.room.push_all(&kept, w.roots.used())
+  Swaps.keep(&w.code.room, &m, &kept)
+  Merged.keep(&w.code.room, &m, kept.used(), true)
   Supplied.run(&w.code, &w.made, &m)
+  if kept.count != w.roots.count {
+    let _ = Swaps.run(&w.code, &w.made, &m)
+    Merged.keep(&w.code.room, &m, w.roots.used(), true)
+  }
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
   if any(for name in names { name == "tick" }) {

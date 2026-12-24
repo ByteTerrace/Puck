@@ -20,6 +20,8 @@ import Draws
 import Edited
 import Elses
 import Enums
+import Equations
+import Examples
 import Expressions
 import Gathers
 import Grammar
@@ -1065,6 +1067,10 @@ positional fn is_end(c: &Checking.Checking, node: u32) -> bool {
 // Does the line [node] of a test, which says what has to hold there. If that does not, the test is left with the number
 // of the line. A `return` says it too, and then the test holds. The one of an `else` may say nothing, and fails.
 positional fn claim(c: &Checking.Checking, node: u32) {
+  if c.kind(node) == .Identity {
+    equation(&c, node)
+    return
+  }
   let around = c.test.around
   let said = c.first(node)
   let line = c.number(.u32, Reports.line(&c, node), c.draft.here())
@@ -1076,27 +1082,95 @@ positional fn claim(c: &Checking.Checking, node: u32) {
   let ask = asked_line(&c, Expressions.ungrouped(&c, said))
   hand_over(&c)
   if not c.goes_on() { return }
-  let merged = Spans.Span(at = c.merged.count, count = 2)
-  c.kept.push(&c.merged, c.left)
-  c.kept.push(&c.merged, c.result)
-  let one = begin(&c)
-  Expressions.learn(&c, ask, true)
-  let yes = finish(&c, one, merged)
-  let two = begin(&c)
+  let merged = leaving(&c)
   let inner = Expressions.ungrouped(&c, said)
-  if c.kind(inner) == .Binary and c.tree.tokens.text(c.tree.node(c.first(inner)).end) == "==" {
-    Reports.sides(&c, ask.value)
-  }
-  leave(&c, line)
-  let no = finish(&c, two, merged)
-  // A line holds, whatever it hangs on.
-  meet(&c, ask.value, merged, yes, no, .learnt)
+  let compares = c.kind(inner) == .Binary and c.tree.tokens.text(c.tree.node(c.first(inner)).end) == "=="
+  has_to_hold(&c, ask, line, merged, compares)
   if c.kind(node) == .Return {
     c.draft.stands(around)
     let guard = enter(&c, merged)
     c.draft.stands(node)
     leave(&c, c.number(.u32, if c.test.sort == .workload then 1 else 0, c.draft.here()))
     c.draft.stands(around)
+    leave_it(&c, guard)
+  }
+  c.merged.truncate(merged.at)
+}
+
+// What the ways of a line set that may leave the test.
+positional fn leaving(c: &Checking.Checking) -> Spans.Span {
+  let merged = Spans.Span(at = c.merged.count, count = 2)
+  c.kept.push(&c.merged, c.left)
+  c.kept.push(&c.merged, c.result)
+  return merged
+}
+
+// Leaves the test with [line] unless [ask] holds. The report then gets the two sides of [ask] if it [compares] any.
+positional fn has_to_hold(
+  c: &Checking.Checking,
+  ask: Checking.Found,
+  line: Checking.Found,
+  merged: Spans.Span,
+  compares: bool,
+) {
+  let one = begin(&c)
+  Expressions.learn(&c, ask, true)
+  let yes = finish(&c, one, merged)
+  let two = begin(&c)
+  if compares { Reports.sides(&c, ask.value) }
+  leave(&c, line)
+  let no = finish(&c, two, merged)
+  // A line holds, whatever it hangs on.
+  meet(&c, ask.value, merged, yes, no, .learnt)
+}
+
+// Does the line [node] of an `identity`. What stands behind its `when` is known where the sides are worked out, and
+// where that does not hold nothing is asked.
+positional fn equation(c: &Checking.Checking, node: u32) {
+  Equations.check(&c, node)
+  if not c.goes_on() or (c.test.only_used and c.own(c.first(node)) != "=>") { return }
+  let when = Equations.clause(&c, node, "when")
+  if when == nowhere {
+    sides_agree(&c, node, nowhere)
+    return
+  }
+  let holds = Operators.held(&c, Expressions.condition(&c, when))
+  hand_over(&c)
+  if not c.goes_on() { return }
+  Reports.condition(&c, Equations.nth_condition(&c, node), holds.value)
+  let merged = leaving(&c)
+  let one = begin(&c)
+  Expressions.learn(&c, holds, true)
+  sides_agree(&c, node, holds.value)
+  let yes = finish(&c, one, merged)
+  let two = begin(&c)
+  meet(&c, holds.value, merged, yes, finish(&c, two, merged), .learnt)
+  c.merged.truncate(merged.at)
+}
+
+// Asks whether both sides of the line [node] are the same, and then whether what stands behind `via` is what the call
+// inside the left one gives. All of that only counts where [holds] does, if that is one.
+positional fn sides_agree(c: &Checking.Checking, node: u32, holds: u32) {
+  let line = c.number(.u32, Reports.line(&c, node), c.draft.here())
+  let sides = c.first(node)
+  let calls = c.calling.count
+  let ask = Expressions.equal(&c, c.part(sides, 0), c.part(sides, 1), sides)
+  hand_over(&c)
+  if not c.goes_on() { return }
+  if c.own(sides) == "=>" { Equations.use(&c, node, ask.value, holds, calls) }
+  let merged = leaving(&c)
+  has_to_hold(&c, ask, line, merged, true)
+  let via = Equations.clause(&c, node, "via")
+  if via != nowhere and c.goes_on() and not c.test.only_used {
+    let guard = enter(&c, merged)
+    Reports.answer(&c, true)
+    let same = Expressions.equal(&c, Equations.middle(&c, node), via, node)
+    hand_over(&c)
+    if not c.goes_on() { return }
+    has_to_hold(&c, same, line, merged, true)
+    let rest = enter(&c, leaving(&c))
+    Reports.answer(&c, false)
+    leave_it(&c, rest)
     leave_it(&c, guard)
   }
   c.merged.truncate(merged.at)

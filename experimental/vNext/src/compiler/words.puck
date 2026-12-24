@@ -34,26 +34,27 @@ export enum TokenKind: u8 {
   Inclusive = 16
   Ellipsis = 17
   Arrow = 18
-  At = 19
-  Question = 20
-  Assign = 21
-  Equal = 22
-  NotEqual = 23
-  Less = 24
-  LessEqual = 25
-  Greater = 26
-  GreaterEqual = 27
-  ShiftLeft = 28
-  ShiftRight = 29
-  Plus = 30
-  Minus = 31
-  Star = 32
-  Slash = 33
-  Percent = 34
-  Ampersand = 35
-  Pipe = 36
-  Caret = 37
-  Tilde = 38
+  Gives = 19
+  At = 20
+  Question = 21
+  Assign = 22
+  Equal = 23
+  NotEqual = 24
+  Less = 25
+  LessEqual = 26
+  Greater = 27
+  GreaterEqual = 28
+  ShiftLeft = 29
+  ShiftRight = 30
+  Plus = 31
+  Minus = 32
+  Star = 33
+  Slash = 34
+  Percent = 35
+  Ampersand = 36
+  Pipe = 37
+  Caret = 38
+  Tilde = 39
 }
 
 /// How the tokens of each kind are written, by the number of the kind: an example, where they are not all written
@@ -78,6 +79,7 @@ export const spellings: [[u8]] = [
   "..=",
   "...",
   "->",
+  "=>",
   "@",
   "?",
   "=",

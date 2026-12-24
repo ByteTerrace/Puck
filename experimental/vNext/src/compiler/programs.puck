@@ -26,6 +26,7 @@ import Resources
 import Selection
 import Spans
 import Supplied
+import Swaps
 import Texts
 import Verifier
 
@@ -137,6 +138,7 @@ positional fn weave_told(
   watch: Watch,
 ) -> bool {
   Supplied.run(&c, &to, &m)
+  let _ = Swaps.run(&c, &to, &m)
   Merged.keep(&c.room, &m, roots, false)
   tell(watch, .versions)
   let stays: &[bool] = c.room.zeros(m.symbols.count)

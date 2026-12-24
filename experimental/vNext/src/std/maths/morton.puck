@@ -17,12 +17,25 @@ example {
   encode2(cell = (1, 0)) < encode2(cell = (0, 1))
 }
 
+// Reads the coordinate whose [digits] digits to the base [base] stand lowest in [key]. The highest says that it is not
+// negative.
+positional fn axis_of(key: u64, base: u32 in 4..=8, digits: u32 in 21..=32) -> i32 {
+  var rest = key
+  var number: i64 = 0
+  for i in 0..digits {
+    number += i64(rest % base % 2) << i
+    rest = rest / base
+  }
+  return wrap(number - (1i64 << (digits - 1)))
+}
+
 /// Returns the 2D grid cell decoded from Morton [key].
 export fn decode2(key: u64) -> i32x2 {
   return (wrap(Bits.gather2(x = key) ^ sign), wrap(Bits.gather2(x = key >> 1) ^ sign))
 }
 
-property(cell: i32x2) { decode2(key = encode2(cell = cell)) == cell }
+identity(cell: i32x2) { decode2(key = encode2(cell = cell)) => cell }
+identity(key: u64) { encode2(cell = decode2(key = key)) => key via (axis_of(key, 4, 32), axis_of(key >> 1, 4, 32)) }
 
 // Three 21-bit axes fill 63 bits: coordinates lie in -2^20..2^20, leaving bit 63 clear.
 const axis_bits: u32 = bits(u64) / 3
@@ -47,7 +60,14 @@ export fn decode3(key: u64 in 0..=last) -> i32x3 in -side..side {
   return (x, y, z)
 }
 
-property(cell: i32x3 in -side..side) { decode3(key = encode3(cell = cell)) == cell }
+identity(cell: i32x3 in -side..side) { decode3(key = encode3(cell = cell)) => cell }
+identity(key: u64 in 0..=last) {
+  encode3(cell = decode3(key = key)) => key via (
+    axis_of(key, 8, 21),
+    axis_of(key >> 1, 8, 21),
+    axis_of(key >> 2, 8, 21)
+  )
+}
 
 fn apart(a: fixed64, b: fixed64) -> u64 { return wrap(raw(a) ^ raw(b)) }
 
@@ -60,11 +80,7 @@ export fn is_less2(a: fixed64x2, b: fixed64x2) -> bool {
   return if Bits.has_lower_top_bit(a = y, b = x) then a.x < b.x else a.y < b.y
 }
 
-property(a: i32x2, b: i32x2) {
-  let p: fixed64x2 = a
-  let q: fixed64x2 = b
-  is_less2(a = p, b = q) == (encode2(cell = a) < encode2(cell = b))
-}
+identity(a: i32x2, b: i32x2) { is_less2(a = a, b = b) == (encode2(cell = a) < encode2(cell = b)) }
 
 example { is_less2(a = (0.5, 0), b = (0, 0.5)) }
 
@@ -78,10 +94,8 @@ export fn is_less3(a: fixed64x3, b: fixed64x3) -> bool {
   return if Bits.has_lower_top_bit(a = z, b = y) then a.y < b.y else a.z < b.z
 }
 
-property(a: i32x3 in -side..side, b: i32x3 in -side..side) {
-  let p: fixed64x3 = a
-  let q: fixed64x3 = b
-  is_less3(a = p, b = q) == (encode3(cell = a) < encode3(cell = b))
+identity(a: i32x3 in -side..side, b: i32x3 in -side..side) {
+  is_less3(a = a, b = b) == (encode3(cell = a) < encode3(cell = b))
 }
 
 example { is_less3(a = (1, 1, -1), b = (-1, -1, 1)) }

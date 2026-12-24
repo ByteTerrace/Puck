@@ -10,9 +10,7 @@ export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer
   return (a - 1) / b + 1
 }
 
-property(a: T in 0.., b: T in 1..) {
-  ceil_divide(a = a, b = b) == (a / b + (if a % b == 0 then 0 else 1))
-}
+identity(a: T in 0.., b: T in 1..) { ceil_divide(a = a, b = b) == a / b + (if a % b == 0 then 0 else 1) }
 
 /// Returns `a / b` rounded down, also for negative [a], where `/` rounds toward zero.
 export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
@@ -74,11 +72,8 @@ workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = (7 
 /// down.
 export fn high_product(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> bits(u64) }
 
-property(a: u64, b: u64) {
-  let high = high_product(a = a, b = b)
-  high == u64((u128(a) * b) >> bits(u64))
-  high <= min(a, b)
-}
+identity(a: u64, b: u64) { high_product(a = a, b = b) == u64((u128(a) * b) >> bits(u64)) }
+property(a: u64, b: u64) { high_product(a = a, b = b) <= min(a, b) }
 
 example { high_product(a = 1 << 63, b = 6) == 3 }
 
@@ -86,6 +81,11 @@ example { high_product(a = 1 << 63, b = 6) == 3 }
 
 /// Returns the largest multiple of [to] that is at most [x].
 export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
+
+identity(x: T, to: T in 1..) {
+  align_down(x = x, to = to) => x when x % to == 0
+  align_down(x = align_down(x = x, to = to), to = to) => align_down(x = x, to = to)
+}
 
 // Every caller passes a power of two: an alignment, a cache line, or a page.
 workload(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
@@ -123,10 +123,13 @@ export fn gcd(a: T, b: T) -> T where T in unsigned {
   if a == 0 { return b }
   if b == 0 { return a }
   // The difference of two odd numbers is even, so each step at least halves `x + y` (Stein, 1967). The sum begins below
-  // 2 to the power of `bits(T) + 1` and is never less than 2, which gives the bound.
+  // 2 to the power of `bits(T) + 1` and is never less than 2, so `x` and `y` are equal after `bits(T)` steps at the
+  // latest. A `while` with a `bound` could end the program for all the compiler knows, and the identities below would
+  // change no code.
   var x = odd(x = a)
   var y = odd(x = b)
-  while x != y bound bits(T) {
+  for _ in 0..bits(T) {
+    if x == y { break }
     let (forward, backward) = (wrap(y - x), wrap(x - y))
     let distance = if y > x then forward else backward
     x = min(x, y)
@@ -137,10 +140,12 @@ export fn gcd(a: T, b: T) -> T where T in unsigned {
   return x << tzcnt(a | b)
 }
 
-property(a: T, b: T) {
-  let d = gcd(a = a, b = b)
+identity(a: T, b: T) {
+  gcd(a = a, b = 0) => a
+  gcd(a = a, b = a) => a
+  gcd(a = a, b = b) == gcd(a = b, b = a)
   // Euclid's step keeps the greatest common divisor and reduces b, down to 0.
-  d == (if b == 0 then a else gcd(a = b, b = a % b))
+  gcd(a = a, b = b) == gcd(a = b, b = a % b) when b != 0
 }
 
 example { gcd(a = 12u32, b = 18) == 6 }
@@ -181,6 +186,6 @@ export fn inverse_mod_power_of_two(n: T) -> T where T in unsigned {
   return x
 }
 
-property(n: T) { n % 2 == 0 or wrap(n * inverse_mod_power_of_two(n = n)) == 1 }
+identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) => 1 when n % 2 == 1 }
 
 example { wrap(15 * inverse_mod_power_of_two(n = 5u64)) == 3 }
