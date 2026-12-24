@@ -33,6 +33,7 @@ import Merged
 import Pens
 import Pir
 import Reached
+import Rules
 import Said
 import Sessions
 import Shaders
@@ -75,6 +76,7 @@ export struct Build {
   arena: Arenas.Arena
   room: Supplies.Supply
   store: Stores.Store  // The code of functions from the last builds of the images that this one makes.
+  rules: Lists.List(Rules.Term)  // [Linker.Linker.rules] for the images behind the first one.
   out: [u8]
   folder: [u8]         /// Where the files go that are named by their digests.
   own: [u8]            // The digest of this compiler.
@@ -332,6 +334,22 @@ positional fn put_pack(b: &Build, from: &Stores.Store, path: [u8]) {
   b.arena.reset(mark)
 }
 
+// Writes [bytes] to the file at [path] behind their digest, for [kept_at].
+positional fn keep(b: &Build, path: [u8], bytes: [u8]) {
+  let m = &shell_of(&b)[0]
+  let mark = b.arena.mark()
+  m.keep(path, b.room.joined([KeptDigests.digest(&b.room, bytes), bytes]))
+  b.arena.reset(mark)
+}
+
+// What [keep] wrote to the file at [path], or nothing if there is no such file, or not all of it.
+positional fn kept_at(b: &Build, path: [u8]) -> [u8] {
+  let all = shell_of(&b)[0].read(path) else { return "" }
+  let digest = all[0..Pens.digest_bytes] else { return "" }
+  let bytes = all[Pens.digest_bytes..] else { return "" }
+  return if digest == KeptDigests.digest(&b.room, bytes) then bytes else ""
+}
+
 // Whether [b] has files to keep things in. One that nobody opened has none.
 positional fn keeps(b: &Build) -> bool { return b.shell != null and not b.is_lean }
 
@@ -449,7 +467,7 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
   let key = b.key_of(&s, at, given)
   let path = b.path_in(b.room_text(b.out, "/c"), key)
   let m = &shell_of(&b)[0]
-  var kept: [u8] = if key == "" then "" else (m.read(path) else "")
+  var kept: [u8] = if key == "" then "" else b.kept_at(path)
   if kept != "" {
     let was = stack(Made)
     was.part = at
@@ -476,7 +494,7 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
     p.write(&b.room.from)
     pass_made(&p, &made)
     if not b.is_proved("", part.name, kept, p.text.used()) { return none }
-    if p.is_whole() { let _ = m.write(path, p.text.used(), false) }
+    if p.is_whole() { b.keep(path, p.text.used()) }
   }
   return b.room.put(&b.made, made)
 }
@@ -623,7 +641,7 @@ positional fn make_images(
   let is_sound = code != "" and p.is_whole() and not b.room.short
   var was: [u8] = ""
   if is_sound and not b.is_lean {
-    was = m.read(path) else ""
+    was = b.kept_at(path)
     let kept = stack(Composer.Sheet)
     let q = stack(Pens.Pen)
     q.read(was, &b.room.from)
@@ -661,7 +679,7 @@ positional fn make_images(
   o.write(&b.room.from)
   Composer.pass_sheet(&o, &made)
   if not o.is_whole() { return true }
-  if was == "" { let _ = m.write(path, o.text.used(), false) }
+  if was == "" { b.keep(path, o.text.used()) }
   return b.is_proved("image of ", name, was, o.text.used())
 }
 
@@ -679,10 +697,12 @@ positional fn join_image(
   sheet: &Composer.Sheet,
 ) -> bool {
   let w = stack(Images.Work)
+  w.linker.rules = b.rules.used()
   if not w.open(by = &shell_of(&b)[0].system, windows = Shell.system == "win") {
     b.say("the system gives no memory for the code", "", "")
     return false
   }
+  if b.rules.count == 0 { b.store.room.push_all(&b.rules, w.linker.terms.used()) }
   if b.tells { w.linker.clock = Clocks.Clock(call = u64(address(clock))) }
   w.begin(name)
   let others = parts[1..] else []
@@ -855,9 +875,8 @@ positional fn shader(
   w.root(name, true)
   let key = w.key(true)
   let path = b.path_of("shader", key)
-  let shell = &shell_of(&b)[0]
   let is_sound = key != "" and not b.room.short and not b.is_lean
-  var was: [u8] = if is_sound then (shell.read(path) else "") else ""
+  var was: [u8] = if is_sound then b.kept_at(path) else ""
   if length(was) != Pens.digest_bytes or not Shell.is_file(b.path_in(b.folder, was)) { was = "" }
   b.tell("shader ", name, was != "")
   if was != "" { wrap(b.counts.shaders_kept += 1) }
@@ -878,7 +897,7 @@ positional fn shader(
       let digest = b.put(view_from_pointer([u8], address(words), 4 * length(words)))
       if not is_named(objects.used(), digest) { b.room.push(&objects, digest) }
       if not b.is_proved("shader ", name, was, digest) { return none }
-      if is_sound and was == "" { let _ = shell.write(path, digest, false) }
+      if is_sound and was == "" { b.keep(path, digest) }
       return digest
     }
   }

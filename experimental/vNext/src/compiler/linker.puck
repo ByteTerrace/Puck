@@ -101,6 +101,7 @@ export struct Linker {
   room: Supplies.Supply
   names: [Selection.Entry]
   terms: Lists.List(Rules.Term)
+  rules: [Rules.Term]            /// What [Rules.table] says, if somebody has read it before [open].
   bench: Backend.Bench
   target: Backend.Target
   platforms: Lists.List(u32)     /// The signatures of functions of the system that images call through a slot.
@@ -123,7 +124,10 @@ export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
   }
   l.room.open(&l.arena.source)
   l.keys.steps.room.open(&l.arena.source)
-  return l.bench.open(by = &by) and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none
+  if not l.bench.open(by = &by) { return false }
+  if length(l.rules) == 0 { return Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none }
+  l.room.push_all(&l.terms, l.rules)
+  return not l.room.short
 }
 
 /// Gives back what [open] took.

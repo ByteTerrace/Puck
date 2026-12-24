@@ -166,28 +166,55 @@ positional fn look(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, seen: &
   let w = &seen.work
   Edited.forget(&c, &to, false)
   l.wide = true
-  l.summaries = c.room.zeros(m.symbols.count)
-  l.tables = c.room.zeros(m.symbols.count)
   w.weights = c.room.zeros(m.symbols.count)
-  for one in m.tables.used() { l.tables[one.name] = true else { break } }
-  for one in m.externals.used() {
-    if one.effect == .pure { if let own = &l.summaries[one.name] { own.known = true } }
-  }
   let rows = Merged.by_symbol(&c.room, &m)
   let order = in_order(&c, &m, rows)
   let is_long: &[bool] = c.room.zeros(m.functions.count)
+  var is_any = false
   for k in order {
     let f = m.functions.used()[k] else { break }
-    if not begin(&c, &to, &m, &l, &w, f) { return false }
+    if not read(&c, &to, &m, &l, &w, f) { return false }
     let regions = weigh(&c, &w)
     let whole = regions[0] else 0
     // A recursive function counts for all of the calls that its limits allow. Each of those counts only itself.
     w.weights[f.name] = sat(whole * max(f.calls, 1)) else { break }
-    if f.depth == 0 { summarize(&c, &m, &l, f) }
-    is_long[k] = splits(f) and any(for at in c.order(0) { is_candidate(&c, regions, at) }) else { break }
+    let own = splits(f) and any(for at in c.order(0) { is_candidate(&c, regions, at) })
+    is_long[k] = own else { break }
+    if own { is_any = true }
   }
   seen.is_long = is_long
   seen.is_there = true
+  if not is_any { return true }
+  l.summaries = c.room.zeros(m.symbols.count)
+  l.tables = c.room.zeros(m.symbols.count)
+  for one in m.tables.used() { l.tables[one.name] = true else { break } }
+  for one in m.externals.used() {
+    if one.effect == .pure { if let own = &l.summaries[one.name] { own.known = true } }
+  }
+  // Only of what a function with a long loop calls does anybody ask what it touches.
+  let is_asked: &[bool] = c.room.zeros(m.functions.count)
+  let waiting = stack(Lists.List(u32))
+  for k in 0..m.functions.count {
+    let own = is_long[k] else false
+    if own { c.room.push(&waiting, k) }
+  }
+  while waiting.count != 0 bound nowhere {
+    let k = waiting.pop() else { break }
+    let f = m.functions.used()[k] else { break }
+    for step in f.steps.each(m.steps.used()) {
+      if step.op != .call { continue }
+      let row = rows[step.symbol] else 0
+      if row == 0 or (is_asked[row - 1] else true) { continue }
+      is_asked[row - 1] = true else { break }
+      c.room.push(&waiting, row - 1)
+    }
+  }
+  for k in order {
+    let f = m.functions.used()[k] else { break }
+    if f.depth != 0 or not (is_asked[k] else false) { continue }
+    if not begin(&c, &to, &m, &l, &w, f) { return false }
+    summarize(&c, &m, &l, f)
+  }
   return true
 }
 
@@ -222,8 +249,8 @@ positional fn in_order(c: &Edited.Code, m: &Pir.Module, rows: &[u32]) -> [u32] {
 
 positional fn splits(f: Pir.Function) -> bool { return (f.effect == .sim or f.effect == .present) and f.stage == .none }
 
-// Reads the function [f] into [c], and what is known of its values into [Apart.Loop.facts].
-positional fn begin(
+// Reads the function [f] into [c].
+positional fn read(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
@@ -243,8 +270,21 @@ positional fn begin(
   Edited.empty(&l.facts.about, true)
   Edited.empty(&l.facts.known, true)
   l.facts.tops = 0
+  return not c.room.short
+}
+
+// Does [read], and puts what is known of its values into [Apart.Loop.facts].
+positional fn begin(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  l: &Apart.Loop,
+  w: &Work,
+  f: Pir.Function,
+) -> bool {
+  if not read(&c, &to, &m, &l, &w, f) { return false }
   l.facts.reach(c.values.count, &c.room)
-  for param in body.params {
+  for param in w.params {
     if param.times != nowhere {
       // No view has more elements.
       if let v = c.params(0)[param.times] { l.facts.lies(&c, v, Bounds.Range(high = nowhere)) }

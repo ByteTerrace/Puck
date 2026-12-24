@@ -144,7 +144,7 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
   w.spent.passes = lap(&w)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
   if any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
-    if not Grains.split(&w.code, &w.made, &m, &by, &store, &told) { return false }
+    if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &store, &told) { return false }
   }
   w.spent.splitting = lap(&w)
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, &store, &told) { return false }
