@@ -56,7 +56,8 @@ export struct State {
   judged: i64 = 0
   taken: i64 = 0
   counted: i64 = 0
-  owed: u64 = 0  // Of wrong guesses, in parts of 2^31.
+  weighed: u64 = 0  // What [weighed] says up to the last jump that can be guessed wrong,
+  begun: u64 = 0    // the cycles there,
   started: u32 = 0
   filled: u32 = 0
   took: u32 = 0
@@ -64,6 +65,7 @@ export struct State {
   writes: u32 = 0
   stored: u32 = 0
   slot: u32 = 0  /// In which slot of the first cycle the code begins.
+  share: u32 = 0    // and how often that one is, in 65536ths.
   fooled: bool = false  /// Whether every guess is wrong.
   spent: u32 = 0  /// For who keeps the state.
   compared: Compared = Compared()
@@ -518,7 +520,20 @@ positional fn load_at(m: &Machine, s: &State, p: &Place, from: i64, slower: bool
     let after = if folded then f.folded_after else f.move_after
     return if back < reach then max(from, own.ready) else max(at, wrap(own.ready + after))
   }
-  return at
+  // What a caller hands over on the stack it stored just before the call.
+  let is_handed = p.where_.of == stack_name and p.where_.index < 0 and p.where_.at >= 8
+  return if is_handed then max(at, i64(if vector then f.vector else f.plain)) else at
+}
+
+// How long Zen 2 holds its unit for a vector that is stored at [place]: a Steam Deck took 2 cycles for 32 bytes off a
+// multiple of 32, and about 1.5 for 16 bytes off one of 16 (2026-12-24). Only the frame says where a store lies, by 16
+// bytes: any other one counts as if it lay well.
+positional fn apart_for(s: &State, place: &Place) -> i64 in 1..=2 {
+  if place.where_.of != stack_name or place.where_.index > 0 { return 1 }
+  // A call left the address behind it 8 bytes below such a multiple.
+  let is_off = (place.where_.at + 8) & 15 != 0
+  if place.size == 32 { return if is_off or s.stored & 1 == 0 then 2 else 1 }
+  return if place.size == 16 and is_off and s.stored & 1 == 0 then 2 else 1
 }
 
 /// Runs one instruction.
@@ -566,7 +581,7 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   if uses & .carry_in != .nothing { inputs = max(inputs, s.ready[carry]) }
   if uses & .flags_in != .nothing {
     inputs = max(inputs, s.ready[flags])
-    if uses & .reg_in != .nothing and counts == 2 { inputs = max(inputs, wrap(s.ready[flags] + 1)) }
+    if Cores.waits_for_flags(f) { inputs = max(inputs, wrap(s.ready[flags] + 1)) }
   }
   var address_at: i64 = 0
   if i.memory or is_lea {
@@ -617,7 +632,8 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
     wrap(s.stored += 1)
     if core.data != 0 { let _ = free(&s, core.data, done, 1) }
     // Zen 4 stores 64 bytes in four steps of its two units.
-    let left = free(&s, core.stores, max(start, address_at), if i.size == 64 then 4 else 1)
+    let takes = if i.size == 64 then 4 else if core.upper or not is_vector then 1 else apart_for(&s, &place)
+    let left = free(&s, core.stores, max(start, address_at), takes)
     done = max(done, wrap(left + 1))
     whole = done
   }
@@ -657,25 +673,38 @@ export positional fn goes(s: &State) {
 /// The last jump was guessed wrong.
 export positional fn missed(m: &Machine, s: &State) { held(&s, wrap(s.judged + m.core.again), 0) }
 
-/// The same, where [State.fooled] says that every guess is wrong.
-export positional fn guess(m: &Machine, s: &State) { if s.fooled { missed(&m, &s) } }
-
-/// Counts a jump that is guessed wrong in [share] of 2^31 runs, a whole cycle at a time.
+/// A jump was met that is guessed wrong in [share] of 2^31 runs, and here if [State.fooled]. What comes behind it
+/// counts for [weighed] by that share.
 export positional fn expect(m: &Machine, s: &State, share: u32) {
-  let wait: i64 = wrap(wrap(s.judged + m.core.again) - s.now)
-  let cost = u64(clamp(max(wait, m.core.penalty), 0, 0xFFFFFFFF))
-  sat(s.owed += u64(share) * cost)
-  let all = s.owed >> 31
-  if all == 0 { return }
-  s.owed = s.owed & 0x7FFFFFFF
-  held(&s, wrap(s.now + i64(all)), 0)
+  s.weighed = weighed(&s)
+  s.begun = cycles(&s)
+  s.share = share >> 15
+  if s.fooled { missed(&m, &s) }
 }
 
-/// Waits until all has retired and [more] cycles longer, for a call that is not run, which returns.
-export positional fn wait(m: &Machine, s: &State, more: u64) {
+/// The same for a jump that data decides, of which nobody knows how often it goes each way.
+export positional fn guess(m: &Machine, s: &State) {
+  expect(&m, &s, u32(u64(min(m.core.wrong, 100)) * (1 << 31) / 100))
+}
+
+/// The cycles of [s] behind its jumps, those behind each by how often that one is guessed wrong, in 65536ths of a
+/// cycle. Of a run with every guess wrong this is so much more than of one with every guess right as wrong guesses cost
+/// in the mean: work that goes on while the processor begins again costs nothing.
+export positional fn weighed(s: &State) -> u64 { return sat(s.weighed + sat(sat(cycles(&s) - s.begun) * s.share)) }
+
+/// Counts [more] cycles without running them, which come to [by] for [weighed].
+export positional fn count(s: &State, more: u64, by: u64) {
+  s.past = sat(s.past + more)
+  s.begun = sat(s.begun + more)
+  s.weighed = sat(s.weighed + by)
+}
+
+/// Waits until all has retired and [more] cycles longer, which come to [by] for [weighed]: a call that is not run,
+/// which returns.
+export positional fn wait(m: &Machine, s: &State, more: u64, by: u64) {
   forget(&m, &s)
   s.registers[rsp] = plus(s.registers[rsp], 8)
-  s.past = sat(s.past + more)
+  count(&s, more, by)
   next(&s, s.retired, 0)
   for k in 0..34 { s.ready[k] = s.retired }
 }

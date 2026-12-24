@@ -231,7 +231,9 @@ positional fn price_alone(
   roots[0] = symbol
   let b = stack(Priced.Bench)
   var why: [u8] = ""
-  if b.open(&s.system()[0], false) and b.make(&s.system()[0], &own, roots, false) {
+  let is_open = b.open(&s.system()[0], false)
+  if is_open { b.work_out(&own) }
+  if is_open and b.make(&s.system()[0], &own, roots, false) {
     if counted {
       to.usual = CallTimes.whole(b.counted(symbol, false, 0))
     } else {
@@ -269,7 +271,9 @@ positional fn price_module(
     let own = stack(Pir.Module)
     own = whole
     let b = stack(Priced.Bench)
-    if not b.open(&s.system()[0], false) or not b.make(&s.system()[0], &own, roots.used(), false) {
+    let is_open = b.open(&s.system()[0], false)
+    if is_open { b.work_out(&own) }
+    if not is_open or not b.make(&s.system()[0], &own, roots.used(), false) {
       let why = text_of(&m, ["The module `", name, "` has no machine code: ", b.trouble(), "\n"])
       b.close()
       return why

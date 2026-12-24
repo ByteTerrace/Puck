@@ -303,6 +303,7 @@ positional fn put_loop(to: &Lists.List(Operations.Operation), r: &Revisions.Revi
   var turn = made_of(&r, asks, .turn, free, [Operations.Operand(value = free)])
   turn.number = r.at(sat(l.copies + 1)).number
   turn.share = asks.share
+  turn.bits = asks.bits
   turn.traits = .keeps_carry
   Revisions.add(&to, &r, turn)
   Revisions.add(&to, &r, r.at(sat(l.asks + 3)))

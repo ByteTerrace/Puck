@@ -287,7 +287,9 @@ positional fn add_ran(g: &Facts, by: &Pages.System, t: &Symbols.Table, h: &Repla
     let m = stack(Pir.Module)
     Workloads.put_noted(&g.room, &from, code.run.seen, &m)
     let b = stack(Priced.Bench)
-    if b.open(&by, g.upper) and b.make(&by, &m, roots.used(), false) {
+    let is_open = b.open(&by, g.upper)
+    if is_open { b.work_out(&m) }
+    if is_open and b.make(&by, &m, roots.used(), false) {
       for k in 0..length(left) {
         if not left[k] { continue }
         let f = from.functions.used()[k] else { break }
@@ -356,7 +358,9 @@ positional fn add_called(
   let roots = stack([u32; 1])
   roots[0] = symbol
   let b = stack(Priced.Bench)
-  if b.open(&by, g.upper) and b.make(&by, &m, roots, false) {
+  let is_open = b.open(&by, g.upper)
+  if is_open { b.work_out(&m) }
+  if is_open and b.make(&by, &m, roots, false) {
     if let place = b.place(symbol) {
       Measured.measure(&g.room, &s, &s.merge, &m, &b, place, home, &own)
       price(&b, place, false, &own)
