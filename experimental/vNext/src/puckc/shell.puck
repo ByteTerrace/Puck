@@ -342,3 +342,45 @@ export fn run(work: ptr, start: ptr) -> u32 {
   }
   return t.code
 }
+
+const most_tasks: u32 = 1 << 20
+
+// The threads that do the work of [together]: which of [given] comes next, and how many are still at work.
+struct Crew { work: ptr given: ptr count: u32 next: u32 busy: u32 }
+
+fn join_crew(given: ptr) -> u32 {
+  let c = &view_from_pointer(&[Crew], given, 1)[0]
+  let all = view_from_pointer([u64], c.given, min(c.count, most_tasks))
+  while true bound greatest(u32) {
+    let one = all[atomic_add(u32, address(c.next), 1)] else { break }
+    let _ = work(at = c.work, start = ptr(one))
+  }
+  if atomic_add(u32, address(c.busy), greatest(u32)) == 1 { Os.wake(at = address(c.busy), count = 1) }
+  return 0
+}
+
+/// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a time on a processor with several cores, and
+/// waits for all. What one works with no other may touch. The guard of arenas is for one thread, so with that they run
+/// one after another.
+export positional fn together(m: &Shell, task: ptr, given: [u64]) {
+  let count: u32 = clamp(length(given))
+  let cores = if m.system.guard != null then 1 else Os.cores()
+  let c = stack(Crew)
+  c.work = task
+  c.given = address(given)
+  c.count = count
+  c.busy = 1
+  // This thread works too.
+  for _ in 1..min(cores, count) {
+    let _ = atomic_add(u32, address(c.busy), 1)
+    if Os.thread(start = address(join_crew), given = address(c), stack = stack_bytes) { continue }
+    let _ = atomic_add(u32, address(c.busy), greatest(u32))
+    break
+  }
+  let _ = join_crew(given = address(c))
+  while true unbounded {
+    let left = atomic_add(u32, address(c.busy), 0)
+    if left == 0 { break }
+    let _ = Os.wait_u32(at = address(c.busy), expected = left, timeout = greatest(u64))
+  }
+}
