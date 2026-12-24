@@ -133,6 +133,9 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32, only_used: boo
     c.kept.push(&c.versions, one)
   }
   made.versions.count = sat(c.versions.count - made.versions.at)
+  if made.versions.count == 0 and not only_used and not is_asked {
+    TellDeclared.equation(&c, node, .only_floats, c.names.text(own.name))
+  }
   let all = Checking.Meaning(means = .several, at = c.kept.put(&c.severals, made))
   if is_asked { own.asks = all }
 }

@@ -55,8 +55,10 @@ export positional fn is_property(c: &Checking.Checking, node: u32) -> bool {
   return c.test.sort == .example and c.kind(node) == .Invoke and c.word(node, 0) == "property"
 }
 
-/// The number of the line on which [node] begins.
+/// The number of the line on which [node] begins, or 1 in code that nobody runs: that stays the same however the source
+/// is broken into lines.
 export positional fn line(c: &Checking.Checking, node: u32) -> u32 {
+  if c.test.only_used { return 1 }
   let from = c.start(c.test.node)
   let text = c.tree.tokens.source[from..max(from, c.start(node))] else ""
   return wrap(u32(count(for one in text where one == '\n')) + 1)

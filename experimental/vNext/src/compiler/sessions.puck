@@ -32,8 +32,8 @@ import Sha256
 import Sorts
 import Spans
 import Supplied
-import Swaps
 import Supplies
+import Swaps
 import Texts
 import TrialCode
 import Tried

@@ -594,12 +594,15 @@ export enum Unequal: u8 {
   leaves_open = 4
   asks_of_others = 5
   no_trip = 6
+  only_floats = 7
 }
 
-/// Tells `X011` for the line [node] of an `identity`, which is none for the reason [why], with the [name] that it is
-/// about.
+/// Tells `X011` for the line [node] of an `identity`, or for all of it, which is none for the reason [why], with the
+/// [name] that it is about.
 export positional fn equation(c: &Checking.Checking, node: u32, why: Unequal, name: [u8]) {
-  if not fault_here(&c, node) { return }
+  // Where there is no version nothing is written that could be told again.
+  let is_told = if why == .only_floats then fault_always(&c, node) else fault_here(&c, node)
+  if not is_told { return }
   let at = Telling.span(&c.tree, node)
   let words = match why {
     no_sides {
@@ -622,6 +625,9 @@ export positional fn equation(c: &Checking.Checking, node: u32, why: Unequal, na
     }
     no_trip {
       "`via` belongs to a round trip\nnote: It says another way to the value in the middle of `g(f(x))`, which is what `f(x)` gives.\nhelp: Have the left side call a function with what another one gives, and nothing else, and write on the right side what that one takes.\nplaceholder: "
+    }
+    only_floats {
+      "`{a}` has no version of which this can be tried\nnote: What `float32` gives is not the same on every machine.\nhelp: Say in an `example` how far off a result may be.\nplaceholder: "
     }
   }
   c.told.book.tell(.X011, at.start, at.end, words, name, "")

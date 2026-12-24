@@ -6,12 +6,13 @@
 /// has both sides as values, and stores whether they are the same where [Reports] says of a line that it may be used.
 /// What has to hold for that is stored in front.
 ///
-/// What a program does stays the same as well, not only what it works out. So a line is used only if every function that
-/// it calls works with values alone, makes no call that leads back to it, has a limit for each loop and has no step
-/// that ends the program ([does_of]). Then no caller can tell whether it ran. [judge] says why a line is never used.
+/// What a program does stays the same as well, not only what it works out. So a line is used only if every function
+/// that it calls works with values alone, makes no call that leads back to it, has a limit for each loop and has no
+/// step that ends the program ([does_of]). Then no caller can tell whether it ran. [judge] says why a line is never
+/// used.
 ///
-/// What stands behind `when` has to be known where the left side stands: from its numbers, from the ranges of its values,
-/// or since the code asked the same in an `if` around it.
+/// What stands behind `when` has to be known where the left side stands: from its numbers, from the ranges of its
+/// values, or since the code asked the same in an `if` around it.
 module Swaps
 import Edited
 import Evaluator
@@ -110,7 +111,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -
     let one = m.functions.used()[k] else { break }
     if is_identity(&m, one) or one.effect == .gpu or not Pir.show(of = &m, function = one, to = &body) { continue }
     if not any(for s in body.steps { s.op == .call and (starts[s.symbol] else false) }) { continue }
-    Edited.forget(&c, &to, false)
+    Edited.forget(&c, &to, true)
     c.read(&body)
     if not swap(&c, &m, &lines, one.name) { continue }
     drop_unread(&c, &m, &lines)
@@ -313,7 +314,7 @@ positional fn settle(room: &Supplies.Supply, m: &Pir.Module, body: &Pir.Body, li
   }
 }
 
-/// What the function [symbol] does beside giving numbers, with all that it calls.
+// What the function [symbol] does beside giving numbers, with all that it calls.
 positional fn does_of(room: &Supplies.Supply, m: &Pir.Module, to: &Lines, symbol: u32) -> Does {
   let open = stack(Lists.List(u32))
   let body = stack(Pir.Body)
@@ -496,14 +497,7 @@ positional fn stands(
 }
 
 // Puts the right side of [line] before the step [at], and takes that out.
-positional fn put(
-  c: &Edited.Code,
-  body: &Pir.Body,
-  pairs: [Pair],
-  line: Line,
-  at: u32,
-  meant: &Lists.List(Meant),
-) {
+positional fn put(c: &Edited.Code, body: &Pir.Body, pairs: [Pair], line: Line, at: u32, meant: &Lists.List(Meant)) {
   let now = stack(Lists.List(u32))
   let own = line.pairs.of(pairs) else []
   for one in own { c.room.push(&now, made(&c, &body, one.right, at, &meant) else nowhere) }
@@ -703,8 +697,8 @@ positional fn unread(c: &Edited.Code, m: &Pir.Module, lines: &Lines, without: u3
     let at = order[length(order) - 1 - k]
     let step = c.step(at)
     let is_read = any(for v in c.gives(at) { (read[v] else true) })
-    let is_quiet = if step.op == .call then step.extra.count == 0
-            and does_of(&c.room, &m, &lines, step.symbol) == .nothing
+    let is_quiet = if step.op == .call
+        then step.extra.count == 0 and does_of(&c.room, &m, &lines, step.symbol) == .nothing
         else Edited.is_expression(step.op)
     if at == without or (not is_read and is_quiet) {
       gone[at] = true else { break }

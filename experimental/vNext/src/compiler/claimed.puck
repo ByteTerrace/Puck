@@ -1,8 +1,8 @@
 /// What a line of an `identity` claims beside that it holds, asked of the code with all that it calls:
 ///
 /// - What stands behind `via` is another way to the value in the middle. So it calls neither of the two functions that
-/// are tried, and no function that comes to one of them.
-/// - The right side of `=>` takes the place of the left one. So there is a place where that can be ([Swaps.judge]).
+/// are tried, and no function that comes to one of them. - The right side of `=>` takes the place of the left one. So
+/// there is a place where that can be ([Swaps.judge]).
 module Claimed
 import Checking
 import Equations
@@ -17,7 +17,8 @@ import Texts
 
 const nowhere: u32 = Pir.nowhere
 
-/// What is wrong with the line [node]: its answer goes in a circle, or else nothing can take the place of its left side.
+/// What is wrong with the line [node]: its answer goes in a circle, or else nothing can take the place of its left
+/// side.
 export struct Fault { node: u32 is_circular: bool note: [u8] }
 
 /// Puts what is wrong with the lines of the `identity` [test], whose function is the one at [row] of [m], behind [to].
@@ -52,7 +53,8 @@ positional fn why(m: &Pir.Module, room: &Supplies.Supply, of: Swaps.Verdict) -> 
   if of.why == .chooses { return "One of its sides has a choice, a loop or a block in it. A function can have these." }
   if of.why == .types { return "Its sides are of different types." }
   let does = if of.does == .memory then "` works with memory, so its calls stay where they are."
-      else if of.does == .stops then "` can end the program, as a loop does that comes to its `bound`, and has to do so where it is called."
+      else if of.does == .stops
+      then "` can end the program, as a loop does that comes to its `bound`, and has to do so where it is called."
       else if of.does == .endless then "` has a loop without a limit, and nothing says that it ends."
       else if of.does == .circles then "` calls itself, and nothing says that this ends."
       else "` is not written in Puck, and nothing says what it does."
@@ -75,13 +77,7 @@ positional fn target(c: &Checking.Checking, node: u32) -> [u8] {
 }
 
 // Tells the line [node] if what stands behind its `via` comes to a function of its round trip.
-positional fn ask(
-  c: &Checking.Checking,
-  m: &Pir.Module,
-  room: &Supplies.Supply,
-  node: u32,
-  to: &Lists.List(Fault),
-) {
+positional fn ask(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.Supply, node: u32, to: &Lists.List(Fault)) {
   let answer = Equations.clause(&c, node, "via")
   let back = target(&c, Expressions.ungrouped(&c, c.first(c.first(node))))
   let forward = target(&c, Equations.middle(&c, node))
@@ -92,7 +88,9 @@ positional fn ask(
     let name = target(&c, at)
     if name == "" { continue }
     let open = stack(Lists.List(u32))
-    for one in m.functions.used() { if base(Pir.text(of = &m, symbol = one.name)) == name { room.push(&open, one.name) } }
+    for one in m.functions.used() {
+      if base(Pir.text(of = &m, symbol = one.name)) == name { room.push(&open, one.name) }
+    }
     while open.count != 0 bound nowhere {
       let symbol = open.pop() else { break }
       let was = met[symbol] else true

@@ -49,3 +49,24 @@ property(x: u32) {
   capped_byte(x = wrap(u8(x))) == x & 255
   capped_any(x = x) == min(x, 1000)
 }
+
+// A right side never takes the place of the code that works it out: the function would call itself for ever.
+fn doubled(x: u32) -> u32 { return wrap(x * 2) }
+fn one_more(x: u32) -> u32 { return wrap(x + 1) }
+identity(x: u32) { one_more(x = doubled(x = x)) => odd_of(x = x) }
+fn odd_of(x: u32) -> u32 { return one_more(x = doubled(x = x)) }
+property(x: u32) { odd_of(x = x) == wrap(wrap(x + x) + 1) }
+
+// Nor in a circle, whose two lines know nothing of each other.
+fn taken(x: u32) -> u32 { return wrap(x - 7) }
+fn added(x: u32) -> u32 { return wrap(x + 7) }
+identity(x: u32) { added(x = turned_down(x = x)) => first_way(x = x) }
+fn turned_down(x: u32) -> u32 { return wrap(0 - x) }
+identity(x: u32) { turned_down(x = taken(x = x)) => second_way(x = x) }
+fn first_way(x: u32) -> u32 { return turned_down(x = taken(x = x)) }
+fn second_way(x: u32) -> u32 { return added(x = turned_down(x = x)) }
+fn both_ways(x: u32) -> u32 { return first_way(x = x) ^ second_way(x = x) }
+property(x: u32) {
+  first_way(x = x) == wrap(7 - x)
+  both_ways(x = x) == 0
+}

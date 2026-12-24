@@ -28,3 +28,7 @@ identity(x: T) {
   // says X011 placeholder "`same_of` leaves a type open"
   same_of(x = same_of(x = x)) => x
 }
+
+fn turned(x: T) -> T where T in float32 { return -x }
+// says X011 placeholder "`turned` has no version of which this can be tried"
+identity(x: T) { turned(x = turned(x = x)) => x }
