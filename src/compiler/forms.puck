@@ -279,10 +279,13 @@ export enum Form: u8 {
   test_zero = 234
   zero_pair = 235
   same_low = 236
+  // Counters of the processor.
+  stamp = 237
+  stamp_counter = 238
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 237
+export const named: u32 = 239
 
 positional struct Named { form: Form text: [u8] }
 
@@ -596,7 +599,10 @@ const texts: [Named] = [
   (.test_bit, "bt.s !a b"),
   (.test_zero, "test.s a a"),
   (.zero_pair, "take t a b; or t b"),
-  (.same_low, "take t a c; xor t c; or t b")
+  (.same_low, "take t a c; xor t c; or t b"),
+  // Nothing before the read is still under way when it is made, and nothing behind it has begun.
+  (.stamp, "lfence.4; rdtsc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
+  (.stamp_counter, "mov.4 rcx n; lfence.4; rdpru.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.
