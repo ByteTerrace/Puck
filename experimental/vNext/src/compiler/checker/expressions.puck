@@ -1341,12 +1341,15 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
 }
 
 // The number without a type [found], which [node] is and a count shifts that has one. The count says nothing of it: it
-// has the type of its place, each lane that of a lane, or else the one that it has by itself, as in `let a = 5`. One that
-// is too large for that has the first that holds it.
+// has the type of its place, each lane that of a lane, or in a `wrap` the one of which that takes the low bits, or else
+// the one that it has by itself, as in `let a = 5`. One below zero has the type with a sign that is as wide, and one that
+// is too large the first that holds it.
 positional fn shifted(c: &Checking.Checking, found: Checking.Found, place: Checking.Want, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
-  let kind = if Lanes.count(&c, place.type) > 1 then c.row(place.type).is.kind else place.kind
-  return Numbers.beside(&c, found, if kind.is_integer() then kind else kind_in(&c, node), node)
+  let said = if Lanes.count(&c, place.type) > 1 then c.row(place.type).is.kind else place.kind
+  var kind = if said.is_integer() then said else if place.low != .none then place.low else kind_in(&c, node)
+  if found.range.low.near() < 0 { kind = Kinds.beside(text = "signed", of = kind) else kind }
+  return Numbers.beside(&c, found, kind, node)
 }
 
 // What is asked of [left] where [asked] says nothing better: a call that only its place gives a type has that of
@@ -4305,7 +4308,8 @@ positional fn nested_low(
   if what == .Invoke and c.built_in(node).does == .absolute {
     // The low bits of a number do not say its sign, so only what `abs` gives is cut. Where no place says the type of the
     // `wrap`, what it takes keeps its own.
-    let one = cutting(&c, argument(&c, node, 0), Checking.Want(exact = not c.is_alone))
+    let signed = Kinds.beside(text = "signed", of = kind) else kind
+    let one = cutting(&c, argument(&c, node, 0), Checking.Want(exact = not c.is_alone, low = signed))
     if not c.goes_on() { return one }
     // At the same width or below, the least number can keep its bits. A wider place needs its positive magnitude.
     let mode = if kind.bytes() <= one.kind.bytes() then Pir.Mode.wrap else Pir.Mode.proved
@@ -4315,7 +4319,7 @@ positional fn nested_low(
   if what == .Match and Matches.only_says(&c, node) and not Matches.is_done(&c, node) {
     return matched(&c, node, Checking.Want(type = c.plain(kind), kind = kind), kind)
   }
-  return cut(&c, cutting(&c, node, Checking.Want(exact = true, is_alone = c.is_alone)), kind)
+  return cut(&c, cutting(&c, node, Checking.Want(exact = true, low = kind, is_alone = c.is_alone)), kind)
 }
 
 // The type of the value [node], which stands before a point: its names say it, or else it is tried out.
