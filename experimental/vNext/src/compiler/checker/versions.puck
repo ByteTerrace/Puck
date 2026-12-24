@@ -309,11 +309,11 @@ export positional fn closed(c: &Checking.Checking, of: u32, with: u32, node: u32
   // What the code does is known of the function itself.
   row.flows = Spans.Span()
   row.calls = Spans.Span()
-  var at = own.last
+  // One that only the value of a constant asked for went with that, and its row can be that of another by now.
+  if row(&c, own.last).whole != of { row.last = nowhere }
+  var at = row.last
   while at != nowhere bound nowhere {
-    let one = c.functions.get(at) else { break }
-    // Those that only the value of a constant asked for went with that.
-    if one.whole != of { break }
+    let one = row(&c, at)
     if one.with == with {
       // The function itself may be better known by now.
       row.params = one.params

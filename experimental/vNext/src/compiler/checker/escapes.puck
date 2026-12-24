@@ -447,10 +447,11 @@ positional fn values_of(c: &Checking.Checking, types: [u32], gives: u32, is_give
 // What the calls of the function [by] do with the views that they reach. Of one that is not known nothing is kept.
 positional fn agree(c: &Checking.Checking, by: u32, types: [u32], gives: u32) -> Spans.Span {
   let is_given = by == nowhere
-  if not is_given { if let known = Maps.get(of = &c.agreed, key = by) { return known } }
+  let body = c.body_of(by)
+  let key = Checking.Signature(by = body, with = (c.functions.get(by) else Checking.Function(outside = "")).with)
+  if not is_given { if let known = Maps.get(of = &c.agreed, key = key) { return known } }
   let all = values_of(&c, types, gives, is_given)
   // Where its parameters lead stands with the function that has the code.
-  let body = c.body_of(by)
   if not is_given { let _ = Loans.lend(&c, body) }
   let own = c.functions.get(body) else Checking.Function(outside = "")
   let can_take = any(for type in types { takes(&c, type) })
@@ -500,7 +501,7 @@ positional fn agree(c: &Checking.Checking, by: u32, types: [u32], gives: u32) ->
     from = sat(from + count)
   }
   made.count = sat(c.ties.count - made.at)
-  if not is_given and not Growable.put(into = &c.agreed, key = by, value = made, from = &c.kept.from) {
+  if not is_given and not Growable.put(into = &c.agreed, key = key, value = made, from = &c.kept.from) {
     c.no_room()
   }
   return made
