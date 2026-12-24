@@ -167,6 +167,32 @@ const lines: [Line] = [
   ),
   ("link", false, "                                          `reference` does, and so does check."),
   (
+    "kept",
+    false,
+    "puckc kept [--older <days>] [--remove]    Tell how many files lie where commands keep what the next one can take,"
+  ),
+  (
+    "kept",
+    false,
+    "                                          by the compiler that made them and by the day they were taken last."
+  ),
+  (
+    "kept",
+    false,
+    "                                          The folder is that of --kept-at, or out/c of the checkout. --older"
+  ),
+  (
+    "kept",
+    false,
+    "                                          tells only of those that nobody took for so many days, and of drafts"
+  ),
+  (
+    "kept",
+    false,
+    "                                          older than an hour. With --remove they go. Whatever goes is made again"
+  ),
+  ("kept", false, "                                          when a command needs it."),
+  (
     "states",
     true,
     "puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,"

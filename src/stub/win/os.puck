@@ -26,6 +26,8 @@ foreign win64 "kernel32.dll" {
   fn FindNextFileW(search: ptr, found: ptr) -> i32
   fn FindClose(search: ptr)
   fn GetFileAttributesW(path: ptr) -> u32
+  fn GetFileAttributesExW(path: ptr, level: i32, information: ptr) -> i32
+  fn SetFileTime(file: ptr, creation: ptr, access: ptr, write: ptr) -> i32
   fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
   fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
   fn CreateDirectoryW(path: ptr, security: ptr) -> i32
@@ -240,6 +242,28 @@ export fn share_file(path: ptr) -> u64 { return opened(path = path, access = 0x8
 export fn file_size(file: u64) -> u64? {
   let size = stack(8)
   return if GetFileSizeEx(handle = ptr(file), size = size) == 0 then none else load(u64, size)
+}
+
+/// Returns when the file at [path] was written or [mark]ed last, in seconds since the Unix epoch, or `none` if there is
+/// none.
+export fn marked(path: ptr) -> u64? {
+  let name = stack([u16; 1024])
+  if path_units(path, name) == 0 { return none }
+  let told = stack(40)
+  if GetFileAttributesExW(path = address(name), level = 0, information = told) == 0 { return none }
+  // The time of the last write, in two halves.
+  let time = (u64(load(u32, told + 24)) << 32) | u64(load(u32, told + 20))
+  return sat(time - 116444736000000000) / 10000000
+}
+
+/// Has the file at [path] count as written now. Its bytes stay.
+export fn mark(path: ptr) {
+  let file = opened(path = path, access = 0x100, share = 7, disposition = 3)      // FILE_WRITE_ATTRIBUTES
+  if file == 0 { return }
+  let time = stack(8)
+  GetSystemTimeAsFileTime(time = time)
+  let _ = SetFileTime(file = ptr(file), creation = null, access = null, write = time)
+  close(file = file)
 }
 
 /// Reads up to `min(length(to), 1048576)` bytes from [file]. Returns `0` at EOF or `none` on error.
