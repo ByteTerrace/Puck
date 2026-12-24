@@ -56,6 +56,7 @@ export struct Work {
   written: u8          // The values that it has written, a bit each.
   stands: u32          /// The operation, and 1, whose comparison the flags still tell of, as [flags].
   flags: Notes.Condition
+  signs: bool          /// and whether they tell no more of the first one than its sign and whether it is zero.
   short: u32           /// The operation, and 1, that takes more registers for itself than it asked for.
   locals: [Local; 4]   // The labels of the texts.
   temps: u8            // How many registers the texts named, and how many more a line took, of each kind.
