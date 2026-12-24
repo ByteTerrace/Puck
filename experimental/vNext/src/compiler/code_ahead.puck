@@ -23,8 +23,6 @@ struct Coder { shared: ptr linker: Linker.Linker module: Pir.Module arena: Arena
 // A thread is worth starting for so many steps, which take some 0.2 ms.
 const each: u32 = 400
 const most: u32 = 1 << 24
-// Each takes some 10 MB of its own, and with more of them a link of the compiler would hold more here than anywhere.
-const most_threads: u32 = 4
 
 fn make_some(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Coder], given, 1)[0]
@@ -76,7 +74,7 @@ export positional fn run(l: &Linker.Linker, m: &Pir.Module, store: &Stores.Store
     steps = sat(steps + count)
     l.room.push(&wanted, Wanted(row = row, steps = count, key = key))
   }
-  let threads = u32(min(min(min(crew.cores, most_threads), wanted.count), steps / each))
+  let threads = u32(min(min(crew.cores, wanted.count), steps / each))
   if threads <= 1 or l.room.short { return }
   // The largest first, so that none is left for the end.
   l.room.sort(items = &wanted.used(), less = (a, b) { a.steps > b.steps })
