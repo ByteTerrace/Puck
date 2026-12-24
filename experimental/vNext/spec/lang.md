@@ -1035,14 +1035,15 @@ export's [interface](plan.md#1-products-and-their-keys) invalidates callers.
 
 A view cannot be read, written or handed on after its memory was given back
 (`E019`). The checker follows views in structs, lists, optionals and blocks,
-through loops, single arms and calls. In a loop a `stack` buffer ends when a
-later turn makes it again. A struct that the function makes shows nothing until
-something is put there. What a function finds in a struct counts as what the
-other functions of the module put there. What may be one of several places, as in
-`if c then &p.a else &p.b` or `all[k]`, counts as each of them until the same
-condition is asked again. The message names the use, the place that ended the
-memory and the function that said so. Copy what is still needed first, or take
-the view again:
+through loops, single arms and calls: a call also fails if its function reads
+what it was handed after it gave that back. In a loop a `stack` buffer ends
+when a later turn makes it again. A struct that the function makes shows
+nothing until something is put there. What a function finds in a struct counts
+as what the other functions of the module put there. What may be one of
+several places, as in `if c then &p.a else &p.b` or `all[k]`, counts as each
+of them until the same condition is asked again. The message names the use,
+the place that ended the memory and the function that said so. Copy what is
+still needed first, or take the view again:
 
 ```puck
 let first = room([u8; 16], &arena.source) else { return 0 }
@@ -1054,8 +1055,9 @@ return kept        // `first[0]` here is E019
 It refuses only what it can trace. A view stays unchecked if it came through
 an address or from a foreign function. A view can show any number of places.
 `puckc check` names each function where it let go of a view. It can lose track
-of a member or reach a limit on loops or calls. `link`, `compose` and `run`
-leave that to `check`.
+of a member, or of what lies more than two views deep in what a function is
+handed, or reach a limit on loops or calls. `link`, `compose` and `run` leave
+that to `check`.
 Nor does a [growing](../src/std/collections/growable.puck) list that moves end
 the views of its old block. An element that is put back into its list counts as
 the one that was there before. In a raw module, a reset to a number that is not
