@@ -162,6 +162,19 @@ export fn ordered(a: [u8], b: [u8], signed: bool) -> bool {
   return true
 }
 
+// The highest [count] bytes of a word are a number too.
+property(a: i64, b: i64, count: u32 in 1..=8) {
+  let first = stack([u8; 8])
+  let second = stack([u8; 8])
+  store(i64, first, a)
+  store(i64, second, b)
+  let one = first[8 - count..]
+  let other = second[8 - count..]
+  let below = 64 - 8 * count
+  ordered(a = one, b = other, signed = true) == (a >> below <= b >> below)
+  ordered(a = one, b = other, signed = false) == (wrap(u64(a)) >> below <= wrap(u64(b)) >> below)
+}
+
 /// Returns whether the bytes [number] are a number of [kind]: a `bool` is 0 or 1, and the fixed-point numbers with a
 /// sign leave out their least (`spec/layout.md` §8).
 export fn allowed(kind: u32, number: [u8]) -> bool {
@@ -170,6 +183,16 @@ export fn allowed(kind: u32, number: [u8]) -> bool {
   if kind == truth { return highest <= 1 }
   if kind < fixed64_kind or kind > snorm16_kind { return true }
   return highest != sign_bit or not Views.is_zero(of = number[0..last])
+}
+
+example {
+  // The kinds of `bool`, `u8`, `i8`, `fixed64` and `snorm16`.
+  allowed(kind = 1, number = stack([1u8])) and not allowed(kind = 1, number = stack([2u8]))
+  allowed(kind = 2, number = stack([128u8])) and allowed(kind = 3, number = stack([128u8]))
+  not allowed(kind = 10, number = stack([0u8, 0, 0, 0, 0, 0, 0, 128]))
+  allowed(kind = 10, number = stack([1u8, 0, 0, 0, 0, 0, 0, 128]))
+  not allowed(kind = 12, number = stack([0u8, 128])) and allowed(kind = 12, number = stack([0u8, 127]))
+  not is_signed(kind = 2) and is_signed(kind = 3) and is_signed(kind = 10)
 }
 
 // The table in `spec/layout.md` §2, by its rows: a vector, a struct with a hole, an enum that holds a word, and a pool.
