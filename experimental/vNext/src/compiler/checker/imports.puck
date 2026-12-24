@@ -148,6 +148,7 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
     many.versions.count = sat(c.versions.count - many.versions.at)
     c.mean(name, .several, c.kept.put(&c.severals, many))
   }
+  for it in face.shows { Spent.believe(&c, (types[it.type] else Known()).type, it) }
   for it in face.constants {
     let of = all[it.type] else { break }
     constant(&c, under(&c, home, it.name), it, types[it.type], of)

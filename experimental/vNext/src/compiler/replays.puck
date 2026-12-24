@@ -818,6 +818,9 @@ positional fn answer_later(h: &History, s: &Slices.Slice) -> Went {
 positional fn advance(h: &History, s: &Slices.Slice) -> Went {
   h.now = wrap(h.now + 1)
   h.scratch_arena.reset(0)
+  // What was wrong with a tick before lies there.
+  h.fault = ""
+  h.trouble = ""
   let previous = h.plan.previous
   if length(previous) > 0 {
     let was = h.memory[0..h.arena_bytes] else { return .broken }
@@ -955,10 +958,9 @@ export positional fn cause_of_next(h: &History) -> [u8] {
   h.keep_point()
   let was = h.points.get(h.points.count - 1) else { return "" }
   let went = h.advance(&h.slice)
-  // Without a fault in this tick the text is one of a tick before, whose memory is gone.
-  let text = if went == .failed then h.room.joined([h.fault, " "]) else ""
+  let text = h.room.joined([h.fault, " "])
   h.go_back(was)
-  return text
+  return if went == .failed then text else ""
 }
 
 // ---- What is told

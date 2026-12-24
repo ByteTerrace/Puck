@@ -557,6 +557,7 @@ export struct Function {
   moved: u32 = 0                /// The last turn in which it was found to keep more.
   tells: Spans.Span = Spans.Span()  /// What it does with memory, in [Checking.tells].
   says_ends: Spans.Span = Spans.Span()  /// Which of these its declaration says.
+  gives_back: bool = false      /// Whether memory ends in it.
   is_bare: bool = false         /// Whether it works with addresses, so that it counts as keeping all.
   depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
   /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus]. Those that are taken
@@ -830,11 +831,18 @@ export struct Told {
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.
   given: u32 = 0
+  /// For [Does.reads] a bit for each view that it is so of, the first at [from] and the others 8 bytes further each, or
+  /// 0 if it is so of whatever may lie at [from].
+  mask: u64 = 0
 }
 
 /// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it
 /// [takes] that.
 export struct Fact { type: u32 = 0 to: u32 = 0 of: u32 = 0 takes: bool = false }
+
+/// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
+/// rows [facts] of [Checking.laid_facts].
+export struct Laid { type: u32 known: u32 facts: Spans.Span }
 
 /// The room that `stack` gave as [value], which is a struct of [type].
 export struct Roomed { value: u32 type: u32 }
@@ -1027,7 +1035,10 @@ export struct Checking {
   ties: Lists.List(Tie)
   tells: Lists.List(Told)        /// What functions do with memory.
   facts: Lists.List(Fact)        /// What lies in the memory of what in structs.
+  facts_taken: u32               /// How many of these other modules say.
   facts_moved: u32               /// The last turn in which one of these was new.
+  laid: Lists.List(Laid)         /// What is known of the members of each struct that was asked for,
+  laid_facts: Lists.List(Fact)   /// with the distances from its start.
   agreed: Maps.Map(Signature, Spans.Span)
   masks: Lists.List(u64)
   fits: Maps.Map(Fitting, Fit)

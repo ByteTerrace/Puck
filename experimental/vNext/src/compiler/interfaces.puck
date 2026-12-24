@@ -169,7 +169,11 @@ export struct Told {
   when: u32
   during: bool
   given: u32
+  mask: u64
 }
+/// What members of the struct [type] say of each other: the view at [to] shows what the one at [of] does, or memory
+/// from the source there if it [takes] that.
+export struct Shown { type: u32 to: u32 of: u32 takes: bool }
 
 export struct Function {
   name: [u8]
@@ -214,6 +218,7 @@ export struct Interface {
   exported: [u32]              /// the types that others can name
   constants: [Constant]
   numbers: [Constant]          /// the numbers that an instance gives, with what they are if it does not
+  shows: [Shown]               /// what lies in the memory of what in the structs among [types]
 }
 
 /// Has [to] be what [bytes] say. [known] is the one reading of them if there is one that stays. One that is made now
@@ -755,6 +760,7 @@ positional fn some_told(p: &Pens.Pen, it: Told) -> Told {
     when = p.word(it.when),
     during = p.flag(it.during),
     given = p.word(it.given),
+    mask = p.long(it.mask),
   )
 }
 
@@ -841,6 +847,9 @@ export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool {
   it.exported = some_of(&p, it.exported, count)
   it.constants = some_constants(&p, it.constants, count)
   if it.marks & has_numbers != 0 { it.numbers = some_constants(&p, it.numbers, count) }
+  it.shows = p.list(items = it.shows, each = (s) {
+    Shown(type = one_of(&p, s.type, count), to = p.word(s.to), of = p.word(s.of), takes = p.flag(s.takes))
+  })
   return p.is_whole() and p.bytes.rest == ""
 }
 

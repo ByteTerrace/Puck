@@ -66,6 +66,7 @@ export positional fn write(c: &Checking.Checking, to: &Lists.List(u8)) {
   constants(&c, &f)
   f.it.numbers = numbers(&c, &f)
   f.it.types = f.types.used()
+  f.it.shows = Spent.shown(&c, f.numbers.used())
   if c.implements != 0 and c.goes_on() { Conforms.take(&c, &f.it, rows) }
   let pen = stack(Pens.Pen)
   pen.write(&c.kept.from)
