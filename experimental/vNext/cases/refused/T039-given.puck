@@ -1,0 +1,9 @@
+// A constant of which no type is written has none, also where a function that runs gives it.
+module Wide
+const made = given(v = 23)
+fn given(v: i64) -> i64 {
+  var all = v
+  for _ in 0..3 { all = all ^ 0 }
+  return all
+}
+fn least() -> i64 { return wrap(made) } // says T039 placeholder "i64"

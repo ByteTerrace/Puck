@@ -22,6 +22,7 @@ import Alike
 import Bounds
 import Checking
 import Expressions
+import Fixed
 import Imports
 import Interpreter
 import Kinds
@@ -601,6 +602,10 @@ export positional fn close(c: &Checking.Checking, job: &Job, at: u32) {
     row.found.fresh = true
     if row.found.gives == .parts or Records.is_vector(&c, job.type.type) { row.start = start }
     row.type = job.type
+    if row.start == 0 and c.count(row.node) == 1 {
+      row.found = Fixed.unsaid(&c, row.found, job.value)
+      if row.found.gives != .number { row.type = Checking.Said() }
+    }
   }
   row.is_worked = true
 }

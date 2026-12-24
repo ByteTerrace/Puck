@@ -163,8 +163,15 @@ struct Decimal { over: i256 in 0..=1 << 180 = 0 under: i256 in 1..=1 << 180 = 1 
 /// Whether [text] says a fraction by two whole numbers, as [kept] has it.
 export positional fn is_quotient(text: [u8]) -> bool { return any(for byte in text { byte == '/' }) }
 
-/// The number [a] without its type, which loses nothing. What is no number of a fixed point or whole stays as it is.
-export positional fn typeless(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
+/// What a constant of which no type is written keeps of [a], the number that it is. Only a type that is written stays:
+/// what a function or `tzcnt` gave is a number like one that stands there.
+export positional fn unsaid(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  let own = if a.gives == .number then typeless(&c, a) else a
+  return if own.gives == .fraction then kept(&c, own, node) else own
+}
+
+// The number [a] without its type, which loses nothing. What is no number of a fixed point or whole stays as it is.
+positional fn typeless(c: &Checking.Checking, a: Checking.Found) -> Checking.Found {
   if not a.range.is_one() or not (a.kind.is_integer() or a.kind.is_fixed()) { return a }
   if a.kind.is_integer() { return c.number(.none, a.range.low, a.after) }
   return Checking.Found(
@@ -176,9 +183,9 @@ export positional fn typeless(c: &Checking.Checking, a: Checking.Found) -> Check
   )
 }
 
-/// The fraction without a type [a] as one that a constant keeps: two whole numbers in lowest terms, of which the first
-/// is divided by the second. So it says its value, and not how that is written. A longer decimal stays as it is.
-export positional fn kept(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+// The fraction without a type [a] as one that a constant keeps: two whole numbers in lowest terms, of which the first
+// is divided by the second. So it says its value, and not how that is written. A longer decimal stays as it is.
+positional fn kept(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
   let f = c.plans.node(a.plan)
   var own = f.step
   var sign = clamp(f.low, -1, 1)
