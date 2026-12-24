@@ -974,7 +974,8 @@ export struct Followed {
   step: u32 = 0
   moved: u32 = 0
   asks: Spans.Span = Spans.Span()  /// These structs, in [Checking.asks].
-  is_good: bool = false            /// Whether nothing was wrong.
+  is_good: bool = false            /// Whether nothing was wrong,
+  lets_go: bool = false            /// and whether some of what it does could not be followed ([Spent.Went]).
 }
 
 export struct Checking {
