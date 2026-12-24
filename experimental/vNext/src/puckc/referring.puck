@@ -198,7 +198,9 @@ positional fn sorted(a: &Answers.Answer, all: &Lists.List(u64)) {
   let ids: &[u32] = a.table.room.zeros(all.count)
   let room: &[u64] = a.table.room.zeros(all.count)
   let others: &[u32] = a.table.room.zeros(all.count)
-  let _ = Sorts.sort_by_key(keys = all.used(), ids = &ids, room = &room, room_ids = &others)
+  let keys = &all.used()
+  if length(ids) != length(keys) or length(room) < length(keys) or length(others) < length(keys) { return }
+  Sorts.sort_by_key(keys = keys, ids = &ids, room = &room, room_ids = &others)
 }
 
 positional fn link_places(a: &Answers.Answer, j: &Job) {

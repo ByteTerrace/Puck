@@ -178,7 +178,7 @@ fn place(of: &[T], from: &[u32]) where T in any where length(from) == length(of)
 
 // ---- By a key
 
-// Use rank sort with stack scratch buffers up to this many keys when insertion sort does not finish. The number comes
+// Use rank sort up to this many keys when insertion sort does not finish. The number comes
 // from timings on a Steam Machine.
 const few: u64 = 24
 // Allow this many keys plus one per deciding bit before switching from rank sort to radix sort: a key more is one
@@ -207,37 +207,34 @@ const tried_keys: u32 = 80
 struct Pairs { keys: &[u64] ids: &[u32] } where length(ids) == length(keys)
 
 /// Sorts [keys] in ascending order and moves [ids] with them, preserving ties. Use disjoint views. [keys] and [ids]
-/// need equal lengths. Above 24 keys, [room] and [room_ids] each need at least that many elements. Returns `false`
-/// before writing on a length mismatch, `true` on success.
+/// need equal lengths. [room] and [room_ids] each need at least that many elements. Check the lengths before
+/// calling. Where just one of these facts is missing, an `else` on the call can handle it.
 ///
 /// Nearly sorted input costs about half as much as random input, so keep the order of the last tick if you have it.
 /// Other input uses rank sort through max(24, 18 + k) keys (where k is the count of deciding bits), then radix sort.
 /// Each radix pass counts then scatters on 8 bits starting at the lowest remaining deciding bit.
-export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) -> bool {
+export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32])
+    where length(keys) == length(ids) and length(keys) <= length(room) and length(keys) <= length(room_ids) {
   let n = length(keys)
-  let all = Pairs(keys = keys, ids = ids) else { return false }
-  if n > few and min(length(room), length(room_ids)) < n { return false }
-  if (n <= always_inserted or near(keys = keys)) and all.insert() { return true }
-  if n <= few { return all.rank(Pairs(keys = stack([u64; n]), ids = stack([u32; n]))) }
-  let other = room[0..n] else { return false }
-  let other_ids = room_ids[0..n] else { return false }
-  let spare = Pairs(keys = other, ids = other_ids)
+  let all = Pairs(keys = keys, ids = ids)
+  if (n <= always_inserted or near(keys = keys)) and all.insert() { return }
+  let spare = Pairs(keys = room[0..n], ids = room_ids[0..n])
+  if n <= few { all.rank(spare) return }
   var left = deciding(keys = keys)
-  if n <= few_beside_bits + popcount(left) { return all.rank(spare) }
+  if n <= few_beside_bits + popcount(left) { all.rank(spare) return }
   var away = false
   while left != 0 bound bits(u64) / digit_bits {
     let first = tzcnt(left) & (bits(u64) - 1)
     left = left & ~((buckets - 1) << first)
-    let done = if away then spare.scatter(to = all, first = first) else all.scatter(to = spare, first = first)
-    if not done { return false }
+    if away { spare.scatter(to = all, first = first) } else { all.scatter(to = spare, first = first) }
     away = not away
   }
-  return not away or spare.copy(all)
+  if away { spare.copy(all) }
 }
 
-// Without scratch memory, up to [few] keys are sorted and more are left as they were. With it, each key comes with its id, in
-// order, and those of one key as they came. That leaves no key out: no id comes twice. Where [alike], keys differ in two
-// groups of three bits only, so that radix sort takes those that rank sort would take otherwise.
+// Each key comes with its id, in order, and those of one key as they came. That leaves no key out: no id comes twice.
+// Where [alike], keys differ in two groups of three bits only, so that radix sort takes those that rank sort would
+// take otherwise.
 property(keys: [u64], alike: bool) {
   let n = min(length(keys), tried_keys)
   let mask = if alike then (7u64 << 40) | 7 else greatest(u64)
@@ -249,10 +246,16 @@ property(keys: [u64], alike: bool) {
     sorted[i] = keys[i] & mask
     ids[i] = i
   }
-  not sort_by_key(keys = sorted[0..n], ids = ids[0..n + 1], room = room, room_ids = room_ids)
-  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room[0..0], room_ids = room_ids) == (n <= few)
-  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids[0..0]) == (n <= few)
-  for i in 0..n { n <= few or (sorted[i] == keys[i] & mask and ids[i] == i) }
+  var refused = false
+  sort_by_key(keys = sorted[0..n], ids = ids[0..n + 1], room = room, room_ids = room_ids) else { refused = true }
+  refused
+  refused = false
+  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room[0..0], room_ids = room_ids) else { refused = true }
+  refused == (n > 0)
+  refused = false
+  sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids[0..0]) else { refused = true }
+  refused == (n > 0)
+  for i in 0..n { sorted[i] == keys[i] & mask and ids[i] == i }
   sort_by_key(keys = sorted[0..n], ids = ids[0..n], room = room, room_ids = room_ids)
   for i in 0..n {
     let key = keys[ids[i]] else { return false }
@@ -268,13 +271,11 @@ example {
   property(keys = keys, alike = false)
 }
 
-fn copy(from: Pairs, to: Pairs) -> bool {
-  if length(to.keys) < length(from.keys) { return false }
+fn copy(from: Pairs, to: Pairs) where length(to.keys) == length(from.keys) {
   for i in 0..length(from.keys) {
     to.keys[i] = from.keys[i]
     to.ids[i] = from.ids[i]
   }
-  return true
 }
 
 // Returns whether at most one of [nearly] adjacent pairs descends. In random input without ties, half descend.
@@ -330,9 +331,8 @@ fn insert(all: Pairs) -> bool {
 
 // Rank sort: each key's rank is the count of keys before it (equal keys earlier in input count as smaller).
 // Compares every pair without branching on key values, avoiding mispredictions on random input.
-fn rank(all: Pairs, scratch: Pairs) -> bool {
+fn rank(all: Pairs, scratch: Pairs) where length(all.keys) == length(scratch.keys) and length(all.keys) <= most_ranked {
   let keys = all.keys
-  if length(keys) > most_ranked { return false }
   let places = stack([u32; most_ranked])
   for i in 0..length(keys) {
     let key = keys[i]
@@ -346,10 +346,10 @@ fn rank(all: Pairs, scratch: Pairs) -> bool {
   }
   for i in 0..length(keys) {
     let place = places[i]
-    scratch.keys[place] = keys[i] else { return false }
+    scratch.keys[place] = keys[i] else { return }
     scratch.ids[place] = all.ids[i]
   }
-  return scratch.copy(all)
+  scratch.copy(all)
 }
 
 // Keep varying bits unless they match or invert a bit one, two or three places higher. Any difference in such a
@@ -402,7 +402,7 @@ fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
 fn digit(key: u64, first: u64 in 0..bits(u64)) -> u64 in 0..buckets { return (key >> first) & (buckets - 1) }
 
 // Computes bucket offsets for one digit and scatters forward to preserve stability.
-fn scatter(from: Pairs, to: Pairs, first: u64 in 0..bits(u64)) -> bool {
+fn scatter(from: Pairs, to: Pairs, first: u64 in 0..bits(u64)) {
   let starts = stack([u32; buckets])
   for key in from.keys {
     let d = digit(key = key, first = first)
@@ -418,8 +418,7 @@ fn scatter(from: Pairs, to: Pairs, first: u64 in 0..bits(u64)) -> bool {
     let d = digit(key = from.keys[i], first = first)
     let at = starts[d]
     starts[d] = wrap(at + 1)
-    to.keys[at] = from.keys[i] else { return false }
+    to.keys[at] = from.keys[i] else { return }
     to.ids[at] = from.ids[i]
   }
-  return true
 }

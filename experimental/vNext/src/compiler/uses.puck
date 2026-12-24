@@ -247,7 +247,7 @@ export fn tally(uses: [Use], to: &Ranked, from: &Memory.Source) -> bool {
       let use = uses[ids[i]] else { return false }
       keys[i] = if by_thing == 1 then use.thing else use.way
     }
-    if not Sorts.sort_by_key(keys = keys, ids = ids, room = spare, room_ids = spare_ids) { return false }
+    Sorts.sort_by_key(keys = keys, ids = ids, room = spare, room_ids = spare_ids)
   }
   let rows = stack(Lists.List(Row))
   let ways = stack(Lists.List(Way))
