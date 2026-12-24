@@ -15,8 +15,10 @@
 /// In a block the values lie as the members of a struct do in memory. So [StructCopies] copies a struct as a whole from
 /// one to the other, and not each member by itself.
 ///
-/// Only functions that this module alone calls are changed. What the others are called with stays as `spec/abi.md`
-/// says.
+/// Every function is changed that this module alone calls, and never through an address. The module is a whole image or
+/// program, so these are the functions of all its source modules but the exports, and the versions of those that leave
+/// a type open, whose parameters [Closed] names as the members that they are. What the others are called with stays as
+/// `spec/abi.md` says.
 module Blocks
 import Edited
 import Inliner
@@ -32,7 +34,9 @@ import Unused
 
 const nowhere: u32 = Pir.nowhere
 
-// The words from which on a struct goes by its address, and from which on results do.
+// The words from which on a struct goes by its address, and from which on results do. Six words have registers. With
+// 12 the compiler is 176 KB larger than with 8, with 6 it is the same and with 4 it is 13 KB smaller, but a call with
+// five words that had registers then takes a tenth longer by the prices.
 const least: u32 = 8
 const least_given: u32 = 8
 

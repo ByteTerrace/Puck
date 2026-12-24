@@ -672,6 +672,12 @@ export fn show(of: &Module, function: Function, to: &Body) -> bool {
 // The name of [value] without the number of a member behind it, or nothing if it has none.
 positional fn stem(body: &Body, value: u32) -> [u8] {
   let name = (body.values[value] else Value()).name.of(body.names) else ""
+  return struct_of(name)
+}
+
+/// The name of the struct in [name], which is that of a member of it: `row` in `row'3`. It is nothing for a name
+/// without such a number.
+export positional fn struct_of(name: [u8]) -> [u8] {
   for k in 0..length(name) {
     let i = length(name) - 1 - k
     let byte = name[i]

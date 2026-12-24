@@ -189,15 +189,19 @@ positional fn parts(s: &Closer, value: u32) -> Spans.Span {
   return s.parts[value] else Spans.Span()
 }
 
-// The values that [value] is now, where it is defined.
-positional fn define(c: &Edited.Code, s: &Closer, value: u32) -> Spans.Span {
+// The values that [value] is now, where it is defined. Those of a parameter of the function are [members] of one struct
+// by their names ([Pir.joins]), as the checker names those of a struct that is written: whoever calls the version hands
+// them over as a whole then ([Blocks]).
+positional fn define(c: &Edited.Code, s: &Closer, value: u32, members: bool) -> Spans.Span {
   let type = c.type(value)
   let leaves = s.own.get(type.open) else Spans.Span()
   let at = c.operands.count
   // The new values first, since each puts its name into other tables only.
   for k in 0..leaves.count {
     let leaf = s.leaves.get(wrap(leaves.at + k)) else { break }
-    let one = if leaves.count == 1 then c.fresh(leaf.type, value, "", 0) else c.fresh_part(leaf.type, value, k)
+    let one = if leaves.count == 1 then c.fresh(leaf.type, value, "", 0)
+        else if members then member(&c, leaf.type, value, k)
+        else c.fresh_part(leaf.type, value, k)
     c.room.push(&c.operands, one)
   }
   let made = Spans.since(at = at, end = c.operands.count)
@@ -205,13 +209,22 @@ positional fn define(c: &Edited.Code, s: &Closer, value: u32) -> Spans.Span {
   return made
 }
 
-// The list [span] with what each value is now. If [defines] says so they are defined here.
-positional fn listed(c: &Edited.Code, s: &Closer, span: Spans.Span, defines: bool) -> Spans.Span {
+// A new value of [type] for part [nth] of the parameter [like], named as a member: `item'3` for `item`. One that is a
+// member itself has its parts go on in the struct that it is of: `pair'103` for `pair'1`.
+positional fn member(c: &Edited.Code, type: Pir.Type, like: u32, nth: u32) -> u32 {
+  let name = (c.values.get(like) else Pir.Value()).name.of(c.names.used()) else ""
+  if Pir.struct_of(name) != "" { return c.fresh(type, like, "0", nth) }
+  return if nth == 0 then c.fresh(type, like, "'0", 0) else c.fresh(type, like, "'", nth)
+}
+
+// The list [span] with what each value is now. If [defines] says so they are defined here, and [members] is for
+// [define].
+positional fn listed(c: &Edited.Code, s: &Closer, span: Spans.Span, defines: bool, members: bool) -> Spans.Span {
   if not any(for v in c.listed(span) { c.type(v).kind == .open }) { return span }
   if defines {
     for k in 0..span.count {
       let v = c.listed(span)[k] else { break }
-      if c.type(v).kind == .open { let _ = define(&c, &s, v) }
+      if c.type(v).kind == .open { let _ = define(&c, &s, v, members) }
     }
   }
   let at = c.operands.count
@@ -229,7 +242,7 @@ positional fn listed(c: &Edited.Code, s: &Closer, span: Spans.Span, defines: boo
 
 positional fn params(c: &Edited.Code, s: &Closer, region: u32) {
   let span = (c.regions.get(region) else Pir.Region()).params
-  let now = listed(&c, &s, span, true)
+  let now = listed(&c, &s, span, true, region == 0)
   if now != span { c.set_params(region, c.listed(now)) }
 }
 
@@ -252,7 +265,7 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
   let result = if row.results.count == 0 then nowhere else c.result(at)
   let opens = result != nowhere and c.type(result).kind == .open
   if row.op == .constant and opens {
-    let now = define(&c, &s, result)
+    let now = define(&c, &s, result, false)
     for k in 0..now.count {
       let v = c.listed(now)[k] else { break }
       let _ = c.add(Pir.Step(op = .constant, extra = c.lanes_of(0, c.type(v)), mark = row.mark), [], [v], at)
@@ -275,7 +288,7 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     }
     let number = if row.op == .store then stored else result
     let type = c.type(number)
-    let now = if row.op == .store then parts(&s, stored) else define(&c, &s, result)
+    let now = if row.op == .store then parts(&s, stored) else define(&c, &s, result, false)
     let leaves = s.own.get(type.open) else Spans.Span()
     let whole = measure(&m, s.given.each(s.types.used())[type.open] else 0).bytes
     for k in 0..now.count {
@@ -312,7 +325,7 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     return
   }
   if row.op == .select and opens {
-    let now = define(&c, &s, result)
+    let now = define(&c, &s, result, false)
     let one = parts(&s, c.read_at(at, 1))
     let other = parts(&s, c.read_at(at, 2))
     for k in 0..now.count {
@@ -332,11 +345,11 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     compare(&c, &s, at)
     return
   }
-  let made = listed(&c, &s, row.results, true)
+  let made = listed(&c, &s, row.results, true, false)
   if row.op == .call {
     call(&c, &m, &s, &body, at)
   } else {
-    let reads = listed(&c, &s, row.operands, false)
+    let reads = listed(&c, &s, row.operands, false, false)
     if reads != row.operands { c.set_reads(at, c.listed(reads)) }
   }
   if made != row.results { c.set_gives(at, c.listed(made)) }
@@ -474,7 +487,7 @@ positional fn pieces(c: &Edited.Code, h: &Hash, value: u32) {
 
 positional fn hash(c: &Edited.Code, m: &Pir.Module, s: &Closer, at: u32) {
   let row = c.step(at)
-  let reads = listed(&c, &s, row.operands, false)
+  let reads = listed(&c, &s, row.operands, false, false)
   let h = stack(Hash)
   h.at = at
   h.mark = row.mark
@@ -508,9 +521,9 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
   let first = Spans.Span(at = row.operands.at, count = u32(handed))
   let carried = Spans.Span(at = first.end(), count = row.carried)
   let shared = Spans.Span(at = carried.end(), count = row.shared)
-  let a = listed(&c, &s, first, false)
-  let b = listed(&c, &s, carried, false)
-  let d = listed(&c, &s, shared, false)
+  let a = listed(&c, &s, first, false, false)
+  let b = listed(&c, &s, carried, false, false)
+  let d = listed(&c, &s, shared, false, false)
   if a != first or b != carried or d != shared {
     let at_all = c.operands.count
     for k in 0..a.count { c.room.push(&c.operands, c.listed(a)[k] else 0) }
