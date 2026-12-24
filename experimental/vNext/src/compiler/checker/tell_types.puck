@@ -2321,6 +2321,11 @@ export positional fn too_large(c: &Checking.Checking, node: u32, kind: Kinds.Kin
   if not start(&c, node) { return }
   let at = c.tree.span(node)
   let b = &c.told.book
+  if kind.is_integer() and c.kind(node) == .Binary and c.own(node) == "<<" {
+    let say = "`{}` is outside the range of `{a}`\nnote: A shift between constants is exact, and one by a variable count keeps the low bits.\nhelp: Write `wrap({})` to keep the low bits, or use a wider type.\nplaceholder: wrap({})"
+    b.tell(.T002, at.start, at.end, say, kind.name(), "")
+    return
+  }
   b.tell(
     .T002,
     at.start,

@@ -33,7 +33,7 @@ fn walk(cell: u32 in 0..cell_count, taken: u64, dx: i32 in -1..=1, dy: i32 in -1
   var x = i32(cell % side) + dx
   var y = i32(cell / side) + dy
   while x >= 0 and x < side and y >= 0 and y < side bound side - 1 {
-    let bit = 1 << u64(side * y + x)
+    let bit = 1u64 << (side * y + x)
     found = found | bit
     if taken & bit != 0 { return found }
     x += dx
@@ -159,7 +159,7 @@ export fn reach_straight_from_all(cells: u64, taken: u64) -> u64 {
 }
 
 property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
-  let (x, y) = (1 << u64(a), 1 << u64(b))
+  let (x, y) = (1u64 << a, 1u64 << b)
   reach_straight_from_all(cells = 1 << a, taken = taken) == straight_walked(cell = a, taken = taken)
       and reach_straight_from_all(cells = x | y, taken = taken) == reach_straight_from_all(cells = x, taken = taken)
               | reach_straight_from_all(cells = y, taken = taken)
@@ -175,7 +175,7 @@ export fn reach_diagonal_from_all(cells: u64, taken: u64) -> u64 {
 }
 
 property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
-  let (x, y) = (1 << u64(a), 1 << u64(b))
+  let (x, y) = (1u64 << a, 1u64 << b)
   reach_diagonal_from_all(cells = 1 << a, taken = taken) == diagonal_walked(cell = a, taken = taken)
       and reach_diagonal_from_all(cells = x | y, taken = taken) == reach_diagonal_from_all(cells = x, taken = taken)
               | reach_diagonal_from_all(cells = y, taken = taken)
