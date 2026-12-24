@@ -1,0 +1,41 @@
+/// Three structs handed on in a circle by a function that leaves its type open, called twice. Where the loop turns,
+/// the moves that happen all at once make more than one ring, and the register that the first ring's value waited in
+/// has to serve the next one: it stayed taken once, and the second value went to the return address.
+module Circle
+fn turned(a: T, b: T, c: T, times: u32) -> T where T in any {
+  var x = a
+  var y = b
+  var z = c
+  for _ in 0..times {
+    let t = x
+    x = y
+    y = z
+    z = t
+  }
+  return x
+}
+struct S0 { m6: u128 m7: u64 m8: u128 m9: u128 m10: u64 m11: u128 }
+struct S3 { m0: u8 m1: u256 m2: S0 }
+fn all(v0_in: S3, v1_in: S3, is0: S3) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  let v3 = stack([S3; 3])
+  let u: u32 = 0
+  v3[2] = v0
+  v1 = v3[0]
+  v1 = turned(a = v0, b = v0, c = v1, times = 3)
+  v0 = turned(a = v1, b = v0, c = v0, times = 3)
+  v3[1] = v1
+  var bad: u32 = 0
+  if v0.m0 != is0.m0 { bad = bad | 1 }
+  if v0.m1 != is0.m1 { bad = bad | 1 }
+  if v0.m2.m7 != is0.m2.m7 { bad = bad | 1 }
+  if v0.m2.m8 != is0.m2.m8 { bad = bad | 1 }
+  if v0.m2.m9 != is0.m2.m9 { bad = bad | 1 }
+  if v0.m2.m10 != is0.m2.m10 { bad = bad | 1 }
+  if v0.m2.m11 != is0.m2.m11 { bad = bad | 1 }
+  return wrap(bad * 256 + u)
+}
+example {
+  all(v0_in = S3(m0 = 0, m1 = 0, m2 = S0(m6 = 0, m7 = 0, m8 = 0, m9 = 0, m10 = 0, m11 = 0)), v1_in = S3(m0 = 0, m1 = 0, m2 = S0(m6 = 0, m7 = 0, m8 = 0, m9 = 0, m10 = 0, m11 = 0)), is0 = S3(m0 = 0, m1 = 0, m2 = S0(m6 = 0, m7 = 0, m8 = 0, m9 = 0, m10 = 0, m11 = 0))) == 0
+}
