@@ -2705,7 +2705,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if not takes(&c, row, count, c.part(node, 1)) { return TellCalls.built_in_names(&c, node, row) }
   let outer = c.cuts
   c.cuts = outer and of.passes
-  var own = if want.is_low then proved(want) else want
+  var own = if want.is_low and of.does != .absolute then proved(want) else want
   own.several = false
   own.exact = want.exact and not want.is_alone
   own.is_alone = false
@@ -2904,8 +2904,10 @@ positional fn native(
     direction { return Lanewise.direction(&c, laned(&c, first, Checking.Want()), node) }
     absolute {
       if let known = exact_call(&c, of, node, want) { return known }
-      let a = laned(&c, first, want)
-      return if Lanes.is_one(&c, a) then Lanewise.absolute(&c, a, node) else Natives.absolute(&c, a, want, node)
+      // Only the magnitude wraps. Its operand must still have the right sign.
+      let a = laned(&c, first, if want.is_low then proved(want) else want)
+      return if Lanes.is_one(&c, a) then Lanewise.absolute(&c, a, want.mode, node)
+          else Natives.absolute(&c, a, want, node)
     }
     end, bits { return Natives.told(&c, of, c.number_named(first), node) }
     ones { return Natives.counted(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
@@ -3724,7 +3726,8 @@ positional fn turned_lanes(
   let even = if c.range(one).low > full.low then a
       else Lanewise.operated(&c, .greatest, a, c.number(one.kind, sat(0 - full.high), from), Checking.Want(), node)
   if not c.goes_on() { return Checking.Found() }
-  return if is_less then Lanewise.opposite(&c, even, from, Checking.Want(), node) else Lanewise.absolute(&c, even, node)
+  return if is_less then Lanewise.opposite(&c, even, from, Checking.Want(), node)
+      else Lanewise.absolute(&c, even, .proved, node)
 }
 
 /// Whether no part of [node] has a type of its own: `(if x > 0 then 1 else 2) + most`, after `const most = 3`.
