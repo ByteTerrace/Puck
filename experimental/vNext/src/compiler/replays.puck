@@ -955,9 +955,10 @@ export positional fn cause_of_next(h: &History) -> [u8] {
   h.keep_point()
   let was = h.points.get(h.points.count - 1) else { return "" }
   let went = h.advance(&h.slice)
-  let text = h.room.joined([h.fault, " "])
+  // Without a fault in this tick the text is one of a tick before, whose memory is gone.
+  let text = if went == .failed then h.room.joined([h.fault, " "]) else ""
   h.go_back(was)
-  return if went == .failed then text else ""
+  return text
 }
 
 // ---- What is told
