@@ -1,0 +1,12 @@
+module GuardedBlock
+fn visit(n: u32, work: fn()) where n > 0 { work() }
+fn mark(at: &[u32; 1], n: u32) {
+  visit(n = n, work = () { at[0] = 5 }) else { return }
+}
+example {
+  let x = stack([u32; 1])
+  mark(at = x, n = 0)
+  x[0] == 0
+  mark(at = x, n = 1)
+  x[0] == 5
+}
