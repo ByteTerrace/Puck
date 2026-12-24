@@ -639,8 +639,8 @@ example {
   let leaves = t.leaves(made.leaves)
   length(leaves) == 2
   leaves[1] == Pir.Type(kind = .u32, lanes = 1)
-  t.types(made.offsets) == [0u32, 4]
-  t.types(made.spots) == [0u32, 4]
+  t.types(made.offsets) == stack([0u32, 4])
+  t.types(made.spots) == stack([0u32, 4])
   made.has(.can_start | .begins_apart | .kept)
   not made.has(.has_zero) and not made.has(.begins)
 }
