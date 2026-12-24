@@ -10,9 +10,9 @@
 /// What was made of a module is kept in the folder `c` of the output under two keys, so that the next command finds it.
 /// The first is the digest of what each module means that it reaches ([meaning]): a comment, a name that no other
 /// module sees or a number that is written another way does not change that, and then no code is looked at. The second
-/// is of the code that goes into one image or one shader ([CodeKeys]), for a change that does not reach all of them.
-/// An image that has to be made takes the functions that are the same from a pack of its last build ([KeptCode]).
-/// Only what is made of code is kept in files: a new session goes over all sources.
+/// is of the code that goes into one image or one shader ([CodeKeys]), for a change that does not reach all of them. An
+/// image that has to be made takes the functions that are the same from a pack of its last build ([KeptCode]). Only
+/// what is made of code is kept in files: a new session goes over all sources.
 ///
 /// `PUCK_KEPT=1` says of each image and shader whether it was made, and `PUCK_KEPT=prove` makes again what was kept and
 /// stops where that is something else.

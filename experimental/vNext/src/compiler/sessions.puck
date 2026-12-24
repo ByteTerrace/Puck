@@ -114,8 +114,8 @@ export struct Part {
   offered: u64 = 0  // The address of what [offer] took in for it, until it is checked.
   lasts: bool = false  // Whether another process can have it already.
   is_kept: bool = false  /// Whether it is as the session before made it ([follow]).
-  /// Whether something it imports had a mistake when it was checked. What was made of it then is not what a check
-  /// with that import whole makes, so no later session takes it over.
+  /// Whether something it imports had a mistake when it was checked. What was made of it then is not what a check with
+  /// that import whole makes, so no later session takes it over.
   is_cut: bool = false
   is_alike: bool = false  /// Whether it shows what it showed there, though it may be made anew.
 }
@@ -1121,8 +1121,7 @@ positional fn are_kept(s: &Session, made: &KeptModules.Made) -> bool {
     s.room.push(&all, find(&s, line[0..dot]) else nowhere)
   }
   if made.lines != .missing and not s.put_called(&made.module, &all) { return false }
-  return s.put_all_called(&all)
-      and all(for k in all.used() { (s.parts.get(k) else Part()).is_kept })
+  return s.put_all_called(&all) and all(for k in all.used() { (s.parts.get(k) else Part()).is_kept })
 }
 
 // Puts the modules and interfaces whose functions [m] calls behind [all], each once. Returns whether all are there.

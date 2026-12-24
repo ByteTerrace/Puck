@@ -63,8 +63,8 @@ export positional fn made_at(at: u64) -> &[Made] where length(result) == 1 {
 
 /// Whether all lists of [m] lie in [a] or in [r], so that whoever reads [m] reads nothing else: their rows name
 /// everything by a number and hold no view. A list that lies elsewhere would show whatever took that memory next, and
-/// could give wrong code without a word, so this is asked at each handover. What stays of a module lies in an arena, and
-/// a program in a reserve: who asks for one of the two gives the other as one that holds nothing.
+/// could give wrong code without a word, so this is asked at each handover. What stays of a module lies in an arena,
+/// and a program in a reserve: who asks for one of the two gives the other as one that holds nothing.
 export positional fn lies_in(m: &Pir.Module, a: &Arenas.Arena, r: &Reserves.Reserve) -> bool {
   return is_in(&a, &r, m.text.memory)
       and is_in(&a, &r, m.symbols.memory)

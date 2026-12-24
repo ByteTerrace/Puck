@@ -32,7 +32,7 @@ export struct Shell {
   tells_memory: bool  /// Whether to say after each phase what memory holds ([MemoryMap]).
   start: ptr      // Where the system put the arguments.
   own: &[u8]      // Room for what [own_digest] gives,
-  knows_own: bool // and whether it is there.
+  knows_own: bool  // and whether it is there.
 }
 
 /// Opens [m] for the process that began with [start].

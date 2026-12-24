@@ -199,8 +199,8 @@ export struct Interface {
   numbers: [Constant]          /// the numbers that an instance gives, with what they are if it does not
 }
 
-/// Has [to] be what [bytes] say. [known] is the one reading of them if there is one that stays. One that is made now lies
-/// in memory of [from]. Returns `false` if there is none, or for bytes that are something else.
+/// Has [to] be what [bytes] say. [known] is the one reading of them if there is one that stays. One that is made now
+/// lies in memory of [from]. Returns `false` if there is none, or for bytes that are something else.
 export positional fn read(bytes: [u8], known: [Interface], from: &Memory.Source, to: &Interface) -> bool {
   if let there = known[0] {
     to = there

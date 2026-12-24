@@ -138,7 +138,8 @@ export positional fn write_key(w: &Work, room: &Supplies.Supply, to: &Lists.List
   CodeKeys.write(&w.merge.to, w.roots.used(), &room, &to)
 }
 
-/// Makes the code of what [gather] left, but for functions whose code is in [store]. Returns `false`, and tells why, if there is none.
+/// Makes the code of what [gather] left, but for functions whose code is in [store]. Returns `false`, and tells why, if
+/// there is none.
 export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer) -> bool {
   let m = &w.merge.to
   let _ = lap(&w)
