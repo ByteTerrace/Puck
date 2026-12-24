@@ -991,12 +991,13 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
 positional fn keep(s: &Session, place: u64, cleans: bool) -> u64 {
   let from = &checked_at(place)[0]
   let first = room_for(source = from.checking.tree.tokens.source, each = made_each)
-  var at = made_from(&s, &from, first, cleans)
+  let names = if cleans and s.asked & .names != .none then References.write(&from.checking) else ""
+  var at = made_from(&s, &from, first, cleans, names)
   // All of it lies in one range, which [KeptModules.write] writes as it is. Twice what it took is enough for that.
   if at != 0 and KeptModules.made_at(at)[0].arena.ranges > 1 {
     let bytes = KeptModules.made_at(at)[0].bytes
     close_at(at)
-    at = made_from(&s, &from, sat(2 * bytes), cleans)
+    at = made_from(&s, &from, sat(2 * bytes), cleans, names)
   }
   if at == 0 {
     close_at(place)
@@ -1008,7 +1009,7 @@ positional fn keep(s: &Session, place: u64, cleans: bool) -> u64 {
 
 // Puts what the settling of its lines left of proofs into the [KeptModules.Made] at [place], and behind all that is
 // written of it what only this process reads. Returns `false`, and gives it back, if the system gives no memory.
-positional fn finish(s: &Session, place: u64, cleans: bool) -> bool {
+positional fn finish(s: &Session, place: u64) -> bool {
   let made = &KeptModules.made_at(place)[0]
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
@@ -1020,15 +1021,13 @@ positional fn finish(s: &Session, place: u64, cleans: bool) -> bool {
     made.bytes = made.arena.in_use()
   }
   if s.makes { read_own(&made, &room) }
-  if cleans and s.asked & .names != .none {
-    made.names = room.copy(References.write(&checked_at(made.whole)[0].checking))
-  }
   if room.short { close_made(place) }
   return not room.short
 }
 
-// Does that for all that lasts of it, in an arena whose first range has [first] bytes. Returns null without memory.
-positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans: bool) -> u64 {
+// Does that for all that lasts of it and for [names], in an arena whose first range has [first] bytes. Returns null
+// without memory.
+positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans: bool, names: [u8]) -> u64 {
   let at = u64(Arenas.root_range(by = &s.system()[0], first = first, bytes = size(KeptModules.Made)))
   if at == 0 { return 0 }
   let made = &KeptModules.made_at(at)[0]
@@ -1052,6 +1051,7 @@ positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans:
   made.sees = sees.used()
   put_constants(&s, &made, &room)
   made.lent = room.copy(s.lent)
+  made.names = room.copy(names)
   take_module(&s, &made.module, &from.checking.module, &room, cleans)
   made.bytes = made.arena.in_use()
   if room.short {
@@ -1597,7 +1597,7 @@ positional fn taken(
     }
   }
   if is_again { s.proofs = before }
-  if not s.finish(place, is_done and is_module) { return none }
+  if not s.finish(place) { return none }
   if not keeps {
     close_at(made.whole)
     made.whole = 0
