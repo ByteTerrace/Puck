@@ -4458,12 +4458,12 @@ positional fn of_family(c: &Checking.Checking, name: u32, want: Checking.Want, n
     if types[k] == want.type { return made(&c, want.type, all, true, node) }
   }
   if c.function == nowhere { return never(&c, .worked_out_constants, node) }
-  var part = c.first(all)
-  while part != nowhere bound nowhere {
-    let text: [u8] = if c.tree.own_token(part) == none then "" else c.word(part, 0)
+  let is_ordered = is_by_order(&c, Families.some(&c, name))
+  for idx in 0..c.count(all) {
+    let part = c.part(all, idx)
+    let is_nameless = is_ordered and c.tree.own_token(part) == none
     let value = c.part(part, 0)
     let inner = ungrouped(&c, value)
-    part = c.after(all, part)
     // What asks its place for its type says nothing.
     let is_bare = is_untyped(&c, value)
     let is_tuple = c.kind(inner) == .Group and c.count(inner) > 1
@@ -4473,8 +4473,9 @@ positional fn of_family(c: &Checking.Checking, name: u32, want: Checking.Want, n
     if given == 0 and not is_bare { continue }
     for k in 0..4 {
       if types[k] == 0 { continue }
-      let member = Records.member(&c, types[k], text) else { continue }
-      let one = member.type.type
+      let nth = if is_nameless then idx else Orders.place(&c, types[k], part)
+      let member = c.members(types[k])[nth] else { continue }
+      let one = member.type
       let count = if is_tuple then c.count(inner) else 1
       let fits = if is_bare then Lanes.count(&c, one) == count else Versions.takes(&c, one, given)
       if not fits { types[k] = 0 }
