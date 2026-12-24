@@ -134,6 +134,8 @@ export struct Checked {
   starts: Lists.List(u8)
   /// Graphics and compute pass metadata, written only when requested.
   passes: Lists.List(u8)
+  /// The functions that the memory check could not follow whole ([Spent]), a name on each line.
+  let_go: Lists.List(u8)
   /// The descriptor of its state, or nothing if it has none or something in it stopped.
   layout: [u8]
   /// What stopped the checker. What begins with `not proved` is wrong in the module, or not seen by the checker, and
@@ -219,6 +221,7 @@ export fn check(
     if asked & .waits != .none and goes_on and of.asks == "" { write_waits(&c, &of.waits) }
     if asked & .starts != .none and goes_on and of.asks == "" { write_starts(&c, &of.starts) }
     if asked & .passes != .none and goes_on and of.asks == "" { write_passes(&c, &of.passes) }
+    write_let_go(&c, &of.let_go)
     TellNames.flush_deferred(&c)
     TellTypes.untold(&c)
   })
@@ -245,6 +248,19 @@ export fn check(
   of.why = Reasons.words(c.why)
   of.at = c.tree.tokens.token(c.tree.node(c.where).first).start
   return not is_short
+}
+
+// Writes the names of the functions of which [Spent] let something go. The instances of one are one.
+positional fn write_let_go(c: &Checking.Checking, to: &Lists.List(u8)) {
+  var last: u32 = 0
+  for k in 0..c.followed.count {
+    if not (c.followed.get(k) else Checking.Followed()).lets_go { continue }
+    let name = (c.functions.get(k) else Checking.Function(outside = "")).name
+    if name == 0 or name == last { continue }
+    last = name
+    c.kept.push_all(&to, c.names.text(name))
+    c.kept.push(&to, '\n')
+  }
 }
 
 // Writes each script's name, declaration byte offset, and wait statement byte offsets for `why`.

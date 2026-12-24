@@ -54,6 +54,21 @@ export positional fn report(work: Work, count: u64, coded: u32, skipped: u32, js
   if json { Shell.warn(w.shortened()) } else { Shell.say(w.shortened()) }
 }
 
+/// Says that the memory check could not follow the functions [names] whole, if there are any. Nothing else would tell a
+/// use after the end of its memory there.
+export positional fn let_go(names: [u8], json: bool) {
+  if names == "" { return }
+  say_so(
+    "The memory check does not follow all of these functions, so a use after the end of its memory (E019) can stand ",
+    json,
+  )
+  say_so("there untold. A view may show more than 12 places in them, or lies where nobody can tell: ", json)
+  say_so(names, json)
+  say_so(".\n", json)
+}
+
+positional fn say_so(text: [u8], json: bool) { if json { Shell.warn(text) } else { Shell.say(text) } }
+
 // How many blocks [told] counts: a block of `identity` is tried like the others, and counts among those that ran as
 // machine code.
 positional fn blocks(told: Tried.Told) -> u64 { return u64(told.examples) + told.properties + told.identities }
