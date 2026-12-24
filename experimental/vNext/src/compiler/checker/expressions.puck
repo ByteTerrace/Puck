@@ -6686,7 +6686,8 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     if is.form != .reference or is.marks & .one != .none or not Loans.is_source(&c, is.of) {
       return TellTypes.memory(&c, given)
     }
-    place = Checking.Found(gives = .value, kind = .ptr, type = c.plain(.ptr), value = found.value, after = found.after)
+    let at = Records.leaf(&c, found, 0)
+    place = Checking.Found(gives = .value, kind = .ptr, type = c.plain(.ptr), value = at.value, after = at.after)
   } else {
     if c.kind(given) != .Unary or c.word(given, 0) != "&" { return TellTypes.memory(&c, given) }
     place = located(&c, c.part(given, 0))
