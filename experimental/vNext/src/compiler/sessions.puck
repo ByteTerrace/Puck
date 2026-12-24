@@ -1295,8 +1295,8 @@ export positional fn place_for(s: &Session, p: &KeptModules.Place, front: [u8], 
   return p.begin(front, count, s.own, &s.system()[0])
 }
 
-/// Has the module or interface at [at] be the one at [p], where the bytes are now, if it would come out the same. [list]
-/// has to find the parts first.
+/// Has the module or interface at [at] be the one at [p], where the bytes are now, if it would come out the same.
+/// [list] has to find the parts first.
 export positional fn offer(s: &Session, at: u32, p: &KeptModules.Place) {
   let made = p.settle()
   let one = &s.parts.used()[at] else { return }
