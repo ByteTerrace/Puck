@@ -507,10 +507,14 @@ export positional fn write_full(to: &Texts.Writer, of: &Pages.Reserved, asked: u
   to.write("\nName fewer files, or split the program.\n")
 }
 
-/// Says why [m] got no more addresses, if the command came to that, and returns whether it did. Every command that
-/// finds no memory says so itself, and this comes behind it.
+/// Says why [m] got no more addresses or no more memory, if the command came to that, and returns whether it did. Every
+/// command that finds no memory says so itself, and this comes behind it.
 export positional fn say_full(m: &Shell.Shell) -> bool {
-  if m.system.refused == 0 { return false }
+  if m.system.refused == 0 {
+    if not m.lacks() { return false }
+    Shell.warn("puckc: the system gave no memory for a part of this, and what the command says can be wrong for that\n")
+    return true
+  }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   write_full(&told, &m.system.at_refusal, m.system.refused)
   Shell.warn(told.shortened())

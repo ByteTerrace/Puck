@@ -201,8 +201,9 @@ export positional fn close(t: &Table) {
   t.arena.close()
 }
 
-// Enters the type and the run that are none, and the empty run.
-positional fn start(t: &Table) -> bool {
+/// Enters the type and the run that are none, and the empty run, into a table whose arenas are open. Returns `false` if
+/// they have no memory. [open] does it.
+export positional fn start(t: &Table) -> bool {
   let begun = Growable.push(to = &t.rows, item = Row(is = Type()), from = &t.rows_room.source)
       and Growable.push(to = &t.runs, item = "", from = &t.runs_room.source)
   return begun and t.enter_run("") == 1
@@ -272,7 +273,7 @@ positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {
   let runs = t.runs.used()
   let next: u32 in 0..=Indexes.most = t.runs.count else { return 0 }
   let from = &t.arena.source
-  let number = Growable.find_or_insert_text(
+  let found: u32? = Growable.find_or_insert_text(
     into = &t.runs_index,
     text = bytes,
     number = next,
@@ -280,7 +281,10 @@ positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {
       n != 0 and (runs[n] else "") == bytes
     },
     from = &from,
-  ) else next
+  )
+  // Nobody would find it there, and it would get another number the next time.
+  if found == none { t.full = true }
+  let number = found else next
   if number != next { return number }
   var own: [u8] = ""
   if length(bytes) > 0 {
@@ -303,7 +307,10 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
   let from = &t.work.source
   let parts = t.parts(it.parts)
   if any(for p in parts where t.row(p.type).same != p.type) {
-    let own = room([Part; length(parts)], &from) else { return it }
+    let own = room([Part; length(parts)], &from) else {
+      t.full = true
+      return it
+    }
     for i in 0..length(parts) {
       own[i] = parts[i]
       own[i].type = t.row(parts[i].type).same
@@ -312,7 +319,10 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
   }
   let given = t.types(it.given)
   if any(for g in given where t.row(g).same != g) {
-    let own = room([u32; length(given)], &from) else { return it }
+    let own = room([u32; length(given)], &from) else {
+      t.full = true
+      return it
+    }
     for i in 0..length(given) { own[i] = t.row(given[i]).same }
     plain.given = t.placed_run(view_from_pointer([u8], address(own), size(own)))
   }
@@ -323,7 +333,7 @@ positional fn unspelled(t: &Table, it: Type) -> Type {
 positional fn placed(t: &Table, it: Type, same: u32) -> u32 {
   let rows = t.rows.used()
   let next: u32 in 0..=Indexes.most = t.rows.count else { return 0 }
-  let number = Growable.find_or_insert(
+  let found: u32? = Growable.find_or_insert(
     into = &t.rows_index,
     hash = (seed) { hash(it, seed) },
     number = next,
@@ -331,7 +341,9 @@ positional fn placed(t: &Table, it: Type, same: u32) -> u32 {
       n < length(rows) and rows[n].is == it
     },
     from = &t.arena.source,
-  ) else next
+  )
+  if found == none { t.full = true }
+  let number = found else next
   if number != next { return number }
   let row = stack(Row(is = it, same = if same == 0 then next else same))
   t.know(&row)

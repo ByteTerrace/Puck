@@ -238,6 +238,25 @@ export positional fn read(bytes: [u8], known: [Interface], from: &Memory.Source,
   return pass(&p, &to)
 }
 
+/// Does [read], but only the types lie in memory of [from], and all else in that of [stays]. The types take most of it.
+export positional fn read_apart(
+  bytes: [u8],
+  known: [Interface],
+  from: &Memory.Source,
+  stays: &Memory.Source,
+  to: &Interface,
+) -> bool {
+  if let there = known[0] {
+    to = there
+    return true
+  }
+  let p = stack(Pens.Pen)
+  p.read(bytes, &from)
+  if not pass_types(&p, &to) { return false }
+  p.from = stays
+  return pass_rest(&p, &to)
+}
+
 // ---- What follows from a type
 
 /// What a value of the type [at] of [types] takes, or no bytes if there is no value of it.
@@ -811,7 +830,10 @@ positional fn some_constants(p: &Pens.Pen, it: [Constant], count: u32) -> [Const
 }
 
 /// Writes [it] whole, or reads it whole. Returns `false` if there is no room, or if what is read is no interface.
-export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool {
+export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool { return pass_types(&p, &it) and pass_rest(&p, &it) }
+
+// Passes [it] up to its types.
+positional fn pass_types(p: &Pens.Pen, it: &Interface) -> bool {
   if p.raw_bytes(magic) != magic { return false }
   it.module = p.string(it.module)
   if p.writes {
@@ -824,7 +846,6 @@ export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool {
     if length(it.scripts) != 0 { it.marks = it.marks | has_scripts }
   }
   it.marks = p.byte(it.marks)
-  let asked = it.marks & has_askers != 0
   let count = p.word(clamp(length(it.types)))
   // Each has a byte at least. One that writes goes over a copy, so that what it is given stays as it is.
   let types = room([Type; if p.writes or count <= length(p.bytes.rest) then count else 0], &p.from) else {
@@ -839,6 +860,13 @@ export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool {
     if not p.is_whole() { return false }
   }
   it.types = types
+  return true
+}
+
+// Passes what comes behind the types of [it].
+positional fn pass_rest(p: &Pens.Pen, it: &Interface) -> bool {
+  let asked = it.marks & has_askers != 0
+  let count: u32 = clamp(length(it.types))
   it.inputs = p.list(items = it.inputs, each = (i) { Input(name = p.string(i.name), type = one_of(&p, i.type, count)) })
   it.functions = p.list(items = it.functions, each = (f) { some_function(&p, f, asked, count) })
   if it.marks & has_scripts != 0 {

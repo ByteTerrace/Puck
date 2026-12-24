@@ -112,8 +112,9 @@ positional fn is_whole(c: &Checking.Checking, node: u32) -> bool {
 
 // Whether [node] is what a stage of a pass gives. A call of a function that gives nothing is a line like any other.
 positional fn is_stage_answer(c: &Checking.Checking, node: u32) -> bool {
-  let own = c.functions.get(c.function) else { return false }
-  if c.kind(node) != .Value or own.stage == .none { return false }
+  if c.kind(node) != .Value { return false }
+  let own = &c.functions.used()[c.function] else { return false }
+  if own.stage == .none { return false }
   let call = c.first(node)
   if c.kind(call) != .Invoke { return true }
   let to = c.meant(c.first(call))
@@ -124,7 +125,13 @@ positional fn is_stage_answer(c: &Checking.Checking, node: u32) -> bool {
 // Whether the function is left at [at]: a `return`, or a line of a test that does not hold.
 positional fn is_exit(c: &Checking.Checking, at: u32) -> bool {
   let kind = c.kind(at)
-  if is_end(&c, at) { return false }
+  let may_be = kind == .Value
+      or kind == .Return
+      or kind == .Discard
+      or kind == .Wait
+      or kind == .Call
+      or kind == .Identity
+  if not may_be or is_end(&c, at) { return false }
   if is_stage_answer(&c, at) { return true }
   if kind == .Wait { return c.is_script }
   return kind == .Return or kind == .Discard or Reports.is_claim(&c, at)
