@@ -85,7 +85,8 @@ export struct Build {
   lists: bool          /// Whether to keep in [codes] what was made of each function:
   codes: Lists.List([u8])  /// the digest of its code, and the name of its module.
   tells: bool          // Whether to say what was made and what was kept,
-  proves: bool         // and to make again what was kept.
+  proves: bool         /// and to make again what was kept.
+  program: [u8]        // The file of the pack of the program that is made, or nothing.
 }
 
 positional fn shell_of(b: &Build) -> &[Shell.Shell] where length(result) == 1 {
@@ -107,6 +108,7 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
   b.proves = word == "prove"
   b.tells = b.proves or word == "1"
   b.store.proves = b.proves
+  b.store.own = b.own
   return true
 }
 
@@ -277,6 +279,71 @@ positional fn path_of(b: &Build, sort: [u8], text: [u8]) -> [u8] {
   let _ = p.string(Shell.system)
   let _ = p.digest(Images.digest(&b.room, text))
   return b.path_in(b.room_text(b.out, "/c"), Images.digest(&b.room, p.text.used()))
+}
+
+// The file of the pack of what is made of the sort [sort] for [name]. It is the same for each compiler, so there is one
+// for each thing that is built: [Stores.Store.own] says whose results lie in it.
+positional fn pack_of(b: &Build, sort: [u8], name: [u8]) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&b.room.from)
+  let _ = p.string(sort)
+  let _ = p.string(Shell.system)
+  let _ = p.string(name)
+  return b.path_in(b.room_text(b.out, "/c"), Images.digest(&b.room, p.text.used()))
+}
+
+// Has [to] take what is asked for of the sort [sort] for [name], and have what the last build put there. Returns the
+// file that [put_pack] writes.
+positional fn take_pack(b: &Build, to: &Stores.Store, sort: [u8], name: [u8]) -> [u8] {
+  let m = &shell_of(&b)[0]
+  let path = b.pack_of(sort, name)
+  let mark = m.arena.mark()
+  if to.begin(m.room.joined([sort, " ", name])) { to.read(m.read(path) else "") }
+  m.arena.reset(mark)
+  return path
+}
+
+// Writes what [from] took since [take_pack] gave [path], if that is anything new.
+positional fn put_pack(b: &Build, from: &Stores.Store, path: [u8]) {
+  let m = &shell_of(&b)[0]
+  let mark = b.arena.mark()
+  let bytes = from.write(&b.room)
+  if bytes != "" { let _ = m.write(path, bytes, false) }
+  b.arena.reset(mark)
+}
+
+/// The store for the code of the functions of the program [name], with what the last build of it made. [keep_program]
+/// ends that.
+export positional fn begin_program(b: &Build, name: [u8]) -> &[Stores.Store] where length(result) == 1 {
+  if not b.is_lean { b.program = b.take_pack(&b.store, "functions of the program", name) }
+  return view_from_pointer(&[Stores.Store], address(b.store), 1)
+}
+
+/// Keeps the code of the program that [begin_program] began.
+export positional fn keep_program(b: &Build) { if b.program != "" { b.put_pack(&b.store, b.program) } }
+
+/// The file of the program [name] that the last build made, in memory of the command, if it followed from [key] too, or
+/// nothing.
+export positional fn program_of(b: &Build, name: [u8], key: [u8]) -> [u8] {
+  let m = &shell_of(&b)[0]
+  // It is large, so it gives its memory back at once.
+  let store = stack(Stores.Store)
+  if b.is_lean or not store.open(by = &m.system) { return "" }
+  store.own = b.own
+  let _ = b.take_pack(&store, "program", name)
+  let there = m.room.copy(store.find(key))
+  store.close()
+  return there
+}
+
+/// Keeps [file] as the program [name] that follows from [key].
+export positional fn put_program(b: &Build, name: [u8], key: [u8], file: [u8]) {
+  let store = stack(Stores.Store)
+  if b.is_lean or not store.open(by = &shell_of(&b)[0].system) { return }
+  store.own = b.own
+  if store.begin(name) { store.put(key, file) }
+  b.put_pack(&store, b.pack_of("program", name))
+  store.close()
 }
 
 positional fn tell(b: &Build, sort: [u8], name: [u8], is_kept: bool) {
@@ -599,14 +666,12 @@ positional fn make_image(
   let m = &shell_of(&b)[0]
   let nothing = stack(Stores.Store)
   let store = if b.is_lean then &nothing else &b.store
-  let pack = b.path_of("functions", name)
-  if store.begin(name) { store.read(m.read(pack) else "") }
+  let pack = b.take_pack(&store, "functions", name)
   if not w.make(&store, &told, &m.system) {
     b.say(name, ": ", told.shortened())
     return false
   }
-  let code = store.write(&b.room)
-  if code != "" { let _ = m.write(pack, code, false) }
+  b.put_pack(&store, pack)
   wrap(b.counts.images += 1)
   wrap(b.counts.functions += w.linker.made)
   wrap(b.counts.functions_kept += w.linker.kept)

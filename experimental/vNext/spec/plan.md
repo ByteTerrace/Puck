@@ -29,6 +29,7 @@ build. The [key of a function](../src/compiler/kept_code.puck) is of its steps a
 into it, and of what it may ask of the functions, tables and system calls that they name. Making its
 code sees no more than that of the rest of the module. The pack also has the times that decide which
 loops run on several cores, each under all the code that the turns of the loop reach.
+A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module

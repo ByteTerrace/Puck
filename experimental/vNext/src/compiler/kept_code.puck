@@ -53,6 +53,7 @@ export struct Stored {
   unwind: [u8]
   links: [Link]
   constants: [Constant]
+  leaves: [u32]
   line: u32
   frame: u64
   differs: bool
@@ -222,6 +223,7 @@ export positional fn pass(p: &Pens.Pen, it: &Stored) {
     let name = p.string(one.name)
     Constant(name = name, bytes = p.string(one.bytes))
   })
+  it.leaves = p.list(items = it.leaves, each = (one) { p.word(one) })
   it.line = p.word(it.line)
   it.frame = p.long(it.frame)
   it.differs = p.flag(it.differs)

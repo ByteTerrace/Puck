@@ -11,6 +11,9 @@
 ///     if store.begin(name) { store.read(bytes) }
 ///     ...
 ///     let bytes = store.write(&room)
+///
+/// A pack says who made it ([Store.own]). That of another compiler gives nothing, so its file can have the same name
+/// and is written over.
 module Stores
 import Arenas
 import Growable
@@ -30,6 +33,7 @@ export struct Pack { name: [u8] items: Lists.List(u32) }
 /// The results. One that is not open has none and takes none.
 export struct Store {
   is_open: bool
+  own: [u8]               /// The digest of whoever makes the results, or nothing. Set it before [read].
   proves: bool            /// Whether to make again what is there, and to stop where it is something else.
   arena: Arenas.Arena
   room: Supplies.Supply
@@ -122,6 +126,8 @@ export positional fn read(s: &Store, bytes: [u8]) {
   if digest != now { return }
   let p = stack(Pens.Pen)
   p.read(own, &s.room.from)
+  let by = p.digest("")
+  if s.own != "" and by != s.own { return }
   let count = p.word(0)
   for _ in 0..count {
     let key = p.digest("")
@@ -138,6 +144,7 @@ export positional fn write(s: &Store, room: &Supplies.Supply) -> [u8] {
   let p = stack(Pens.Pen)
   p.write(&room.from)
   let _ = p.digest("")
+  let _ = p.digest(s.own)
   let _ = p.word(pack.items.count)
   for number in pack.items.used() {
     let one = s.items.get(number) else { break }
@@ -200,6 +207,24 @@ example {
   // What came from another pack is new to this one.
   t.find(one) == "a"
   t.write(&room) != ""
+  // Another compiler takes nothing of it.
+  let v = stack(Store)
+  over(&v, stack([u8; 8192]))
+  v.own = two
+  v.begin("x")
+  v.read(x)
+  v.find(one) == ""
+  v.put(one, "a")
+  let own = v.write(&room)
+  let w = stack(Store)
+  over(&w, stack([u8; 8192]))
+  w.own = one
+  w.begin("x")
+  w.read(own)
+  w.find(one) == ""
+  w.own = two
+  w.read(own)
+  w.find(one) == "a"
   // A byte that is another one makes the whole pack nothing.
   let damaged = room.copy(x)
   damaged[length(damaged) - 1] = 0 else { return false }

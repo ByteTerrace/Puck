@@ -30,6 +30,8 @@ export struct Shell {
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say after each phase what memory holds ([MemoryMap]).
+  tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]).
+  last: u64           /// When the last phase ended.
   start: ptr      // Where the system put the arguments.
   own: &[u8]      // Room for what [own_digest] gives,
   knows_own: bool  // and whether it is there.
@@ -51,6 +53,9 @@ export fn open(m: &Shell, start: ptr) -> bool {
   if guard == "1" and not Arenas.guard(by = &m.system) { return false }
   let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
   m.tells_memory = map == "1"
+  let kept = Os.variable(name = "PUCK_KEPT", to = &word) else ""
+  m.tells_kept = kept == "1" or kept == "prove"
+  m.last = now()
   m.start = start
   if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
   m.room.open(&m.arena.source)
@@ -246,6 +251,15 @@ export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }
 
 /// The nanoseconds of a clock that only goes forward.
 export fn now() -> u64 { return Os.now_ns() }
+
+/// Says how long the phase [name] took that ends now, if `PUCK_KEPT` asks for that.
+export positional fn lap(m: &Shell, name: [u8]) {
+  if not m.tells_kept { return }
+  let time = now()
+  let tenths: u64 = sat(time - m.last) / 100000
+  warn(m.room.joined([name, " took ", m.room.decimal(tenths / 10), ".", m.room.decimal(tenths % 10), " ms\n"]))
+  m.last = time
+}
 
 /// The name of this system: `win` or `linux`.
 export const system = Os.system
