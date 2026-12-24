@@ -199,7 +199,7 @@ positional fn bit(thing: u32) -> u64 { return PlaceSets.one(thing) }
 
 // [rest] is the greatest place, so if present it comes first.
 positional fn known(w: &Work, set: u64) -> u64 {
-  return if PlaceSets.head(set) == rest then w.sets.tail(set) else set
+  return if w.sets.has(set, rest) then w.sets.tail(set) else set
 }
 
 positional fn put(c: &Checking.Checking, to: &Lists.List(T), one: T) where T in zeroed {
@@ -362,7 +362,7 @@ positional fn has_places(w: &Work, set: u64) -> bool {
 
 // The places that [seen] leads to, each with its distance in it.
 positional fn as_parts(c: &Checking.Checking, w: &Work, seen: Seen) -> u64 {
-  var all = if PlaceSets.head(seen.set) == rest then bit(rest) else 0
+  var all = if w.sets.has(seen.set, rest) then bit(rest) else 0
   var left = known(&w, seen.set)
   while left != 0 bound nowhere {
     let place = place_at(&w, PlaceSets.head(left), seen.at)
@@ -382,7 +382,7 @@ positional fn part(c: &Checking.Checking, w: &Work, place: Place, if_: u32) -> u
 positional fn only_if(c: &Checking.Checking, w: &Work, seen: Seen, if_: u32) -> Seen {
   if if_ == 0 { return seen }
   ask(&c, &w, if_)
-  var all = if PlaceSets.head(seen.set) == rest then bit(rest) else 0
+  var all = if w.sets.has(seen.set, rest) then bit(rest) else 0
   var left = known(&w, seen.set)
   while left != 0 bound nowhere {
     let k = PlaceSets.head(left)
@@ -1350,7 +1350,8 @@ positional fn all_in(c: &Checking.Checking, w: &Work, of: u32, at: u32, bytes: u
 
 // Puts the view [seen] where [set] leads, [at] into that. Only a place that is one for sure is another one then.
 positional fn store(c: &Checking.Checking, w: &Work, set: u64, at: u32, seen: Seen, when: u32) {
-  if w.sets.common(set, w.parts) != 0 and w.sets.tail(set) == 0 {
+  if set == 0 { return }
+  if w.sets.alone(set) and w.sets.has(w.parts, PlaceSets.head(set)) {
     let place = place_at(&w, PlaceSets.head(set), at)
     store_at(&c, &w, bit(place.of), place.at, seen, when)
     return
@@ -1360,7 +1361,7 @@ positional fn store(c: &Checking.Checking, w: &Work, set: u64, at: u32, seen: Se
 
 positional fn store_at(c: &Checking.Checking, w: &Work, set: u64, at: u32, seen: Seen, when: u32) {
   let one = PlaceSets.head(set)
-  let is_one = set != 0 and w.sets.tail(set) == 0 and one != rest
+  let is_one = w.sets.alone(set) and one != rest
   let sort = w.thing(one).sort
   if is_one and at & loose == 0 and at != anywhere and (sort == .own or sort == .param) {
     var own = Cell(of = one, at = at, set = seen.set, far = seen.at, over = seen.over, is_new = true, when = when)
@@ -2406,6 +2407,8 @@ positional fn renew(c: &Checking.Checking, w: &Work, one: Checking.Told) {
     fill(&c, &w, one)
     return
   }
+  // With no place, or several possible ones, no particular view is known to have been replaced.
+  if not w.sets.alone(there.set) { return }
   let at = place_in(&c, &w, one.into, 0)
   let place = place_at(&w, PlaceSets.head(there.set), at)
   // It is another one than the last that a call put there. What it shows other rows say, or [Checking.Does.fills].

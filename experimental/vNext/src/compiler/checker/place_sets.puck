@@ -28,6 +28,9 @@ export positional fn tail(t: &Table, set: u64) -> u64 {
   return if at == 0 then 0 else (t.tails.used()[at - 1] else 0)
 }
 
+/// Whether [set] names exactly one place.
+export positional fn alone(t: &Table, set: u64) -> bool { return set != 0 and t.tail(set) == 0 }
+
 // Add [k], which is at least 63 and greater than all of [set]. There is room for the number of any tail
 // since the list of words itself must fit in a view.
 positional fn before(t: &Table, k: u32, set: u64) -> u64 {
@@ -98,6 +101,7 @@ positional fn merge(t: &Table, a: u64, b: u64, keep: Keep) -> u64 {
 example {
   let t = stack(Table)
   let set = one(0)
+  not t.alone(0) and t.alone(one(64)) and not t.alone(set | one(1))
   t.has(set, 0) and not t.has(set, 63)
   t.has(one(256), 256) and not t.has(one(256), 0)
 }
