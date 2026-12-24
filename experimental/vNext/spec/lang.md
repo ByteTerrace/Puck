@@ -15,7 +15,8 @@
 
 Names match `[A-Za-z_][A-Za-z_0-9]*` and distinguish case. Built-ins need no import.
 Whitespace separates tokens. A newline before `(` or `[` starts a new value. Any other line goes on with an
-expression that it can: `-x` below `let y = a` makes that `a - x`.
+expression that it can, such as `- x` below `let y = a`. There a line may not begin with `-` or `&` right in front of
+its operand, nor with `.` and a name: write `- x` to go on, or `(-x)` for a value of its own.
 `//` ends at newline. Hex integers need `0x` and at least one hex digit. The `x` is lowercase.
 Source and text are UTF-8. Escape direction marks.
 

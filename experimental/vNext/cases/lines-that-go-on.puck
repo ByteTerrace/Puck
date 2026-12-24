@@ -1,0 +1,54 @@
+/// A line goes on with the one before it by a sign with a space behind it, or a `.` at the end of that. A value of its
+/// own that begins with a sign stands in parentheses there, and without them where nothing can go on.
+/// The formatter would join some of these lines.
+module Lines
+enum Way { left right }
+struct Two { a: i64 b: i64 }
+const some: [i32] = [
+  -1,
+  -2,
+]
+fn less(a: i64 in 0..=9, b: i64 in 0..=9) -> i64 {
+  return a
+      - b
+      - (a + b)
+}
+fn masked(a: u32, b: u32) -> u32 {
+  return a
+      & b
+}
+fn second(of: Two) -> i64 {
+  return of.
+      b
+}
+fn turned(way: Way) -> Way {
+  return match way {
+    left {
+      let _ = less(a = 1, b = 2)
+      (.right)
+    }
+    right {
+      .left
+    }
+  }
+}
+fn far(way: Way, a: i64 in 0..=9) -> i64 {
+  if way == .left { return a }
+  let x = match way {
+    left {
+      -a
+    }
+    right {
+      let y = a
+      (-y)
+    }
+  }
+  return
+    -x
+}
+example {
+  less(a = 1, b = 2) == -4 and masked(a = 6, b = 3) == 2 and second(of = Two(a = 1, b = 2)) == 2
+  turned(way = .left) == .right and far(way = .right, a = 3) == 3 and some[1] == -2
+  let x = 5
+  (-x) == -5
+}

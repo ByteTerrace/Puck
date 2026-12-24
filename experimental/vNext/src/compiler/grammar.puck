@@ -1032,7 +1032,6 @@ positional fn then_else(p: &Parser, from: Mark) {
 positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> Operator depth tightest + 2 - least {
   let from = p.mark()
   let start = p.start
-  let first = p.at
   var top = Operator(0, .End)
   // What stands on the right of the last operator, which a second comparison is joined to.
   var right: [u8] = ""
@@ -1060,6 +1059,8 @@ positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> Operator dept
     let word: [u8] = if not doubled then p.word else if p.kind == .Ampersand then "and" else "or"
     let level = precedence(kind = if doubled then .Name else p.kind, word = word)
     if level < least { return top }
+    let is_sign = not doubled and (p.kind == .Minus or p.kind == .Ampersand)
+    if is_sign and p.fresh and p.joined(wrap(p.at + 1)) { p.tell_joined() }
     let op = Operator(level, p.kind)
     p.note_unclear(op, top, start, p.before)
     if doubled {
@@ -1076,12 +1077,7 @@ positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> Operator dept
           right,
           "",
         )
-        let column: u32 = wrap(p.column)
-        if any(for i in first..p.at { p.tokens.looks_new(i, column) }) {
-          p.book.more(p.start, p.start, Said.joined_lines)
-        } else {
-          p.book.more(p.start, p.start, "\nsuggestion: and {a} ")
-        }
+        p.book.more(p.start, p.start, "\nsuggestion: and {a} ")
       }
       compared = true
     }
@@ -1095,6 +1091,36 @@ positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> Operator dept
     p.close(from, .Binary)
   }
   return top
+}
+
+// Tells that the `-`, `&` or `.` that begins a line here, right in front of what it stands before, would go on with the
+// line before. Whoever wrote it may have meant a value of its own or, in a list, one behind a comma, and nothing else
+// would say so. The formatter writes a space behind such a sign, and does not begin a line with a `.`.
+positional fn tell_joined(p: &Parser) {
+  let next = wrap(p.at + 1)
+  let is_word = p.next == .Name or p.next == .Number
+  p.report(
+    .S010,
+    p.start,
+    if is_word then p.token(next).end else p.end,
+    if p.kind == .Dot
+        then "`{}` at the start of a line can be read in two ways\nhelp: Put it at the end of the line before to go on with that, or write `({})` for a value of its own."
+        else "`{}` at the start of a line can be read in two ways\nhelp: Write `{a} {b}`, with a space, to go on with the line before, or `({a}{b})` for a value of its own.",
+    p.slice(p.start, p.end),
+    if is_word then p.text(next) else "x",
+  )
+  if p.is_listed() { p.book.more(p.start, p.end, "\nnote: Two values in a list or a call have a `,` between them.") }
+}
+
+// Whether the parser stands in brackets that no block in them has begun behind.
+positional fn is_listed(p: &Parser) -> bool {
+  var level: i32 = 0
+  for back in 1..=p.at {
+    let kind = p.kind_at(wrap(p.at - back))
+    wrap(level += opens(kind))
+    if level > 0 { return kind != .OpenBrace }
+  }
+  return false
 }
 
 // Corrects a misspelt `and` or `or` between two operands on one line.
@@ -1173,6 +1199,7 @@ positional fn postfix(p: &Parser) {
     return
   }
   while true bound Views.most {
+    if p.kind == .Dot and p.fresh and p.next == .Name { p.tell_joined() }
     if p.accept(.Dot) {
       callable = true
       if p.kind == .Name { p.take() } else { p.wants("a member name", "x") }

@@ -1,0 +1,75 @@
+/// A line that begins with `-`, `&` or `.` right in front of what follows would go on with the line before, and looks
+/// like a value of its own. The two can fit together by their types, so this is refused wherever the line begins.
+module Last
+fn put(to: &u32, by: u32) -> u32 {
+  to += by
+  return to
+}
+fn less(a: u32) -> i64 {
+  let own = stack(u32)
+  let _ = put(&own, a)
+  // says S010 no edit "Write `- 7`, with a space" "or `(-7)` for a value"
+  -7
+}
+fn masked(a: u32, x: u32) -> u32 {
+  let own = stack(u32)
+  let _ = put(&own, a)
+  // says S010 no edit "Write `& x`"
+  &x
+}
+
+module Member
+enum Way { left right }
+fn one() -> u32 { return 1 }
+fn turned(way: Way) -> Way {
+  return match way {
+    left {
+      let _ = one()
+      // says S010 no edit "Put it at the end of the line before" "or write `(.right)`"
+      .right
+    }
+    right { .left }
+  }
+}
+
+// No matter how far in it stands.
+module Further
+fn f(a: i32) -> i64 {
+  let x = i64(a)
+      // says S010
+      -x
+  return x
+}
+
+// A list whose comma was forgotten is one shorter, and says nothing of it.
+module Listed
+const some = [
+  1,
+  2
+  // says S010 no edit "have a `,` between them"
+  -3,
+]
+fn add(a: i32, b: i32) -> i32 { return wrap(a + b) }
+fn three(a: i32) -> i32 {
+  return add(
+    a = a
+    // says S010 "have a `,` between them"
+    -a,
+  )
+}
+
+module Compared
+fn f(a: i32 in -9..=9) -> i32 in -9..=9 { return a }
+example {
+  let x = f(a = 3)
+  f(a = 3) == 3
+  // says S010
+  -x == -3
+}
+
+module Grouped
+fn f(a: i32, b: i32) -> i64 {
+  return i64(a)
+    // says S010 "Write `- x`"
+    -(i64(a) + b)
+}
