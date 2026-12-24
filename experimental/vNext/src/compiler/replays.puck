@@ -257,11 +257,6 @@ positional fn root_name(h: &History, unit: &Slices.Unit, starts: u32, ordinal: u
   return ""
 }
 
-positional fn has_function(m: &Pir.Module, name: [u8]) -> bool {
-  let symbol = m.find(name) else { return false }
-  return any(for f in m.functions.used() { f.name == symbol })
-}
-
 // The number of the function [name] in the code of [c], or [nowhere].
 positional fn function_of(c: &Slices.Code, name: [u8]) -> u32 {
   let m = &c.merge.to

@@ -869,39 +869,6 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   return explain_run(&m, &p, root, stop)
 }
 
-/// Tells of [line], which the node of the store [root] logged, why its world stopped or why the `migrate` of an edit
-/// was refused. [path] has the sources as they were then, and [out] is the folder of what was made. Returns `false` for
-/// a line that tells of neither.
-export positional fn heard(m: &Shell.Shell, line: [u8], path: [u8], out: [u8], root: [u8]) -> bool {
-  let stop = stack(Stopped)
-  if read_stop(line, &stop) {
-    let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
-    return compile(&m, path, out, &p) and choose(&m, &p, stop.world) and explain_run(&m, &p, root, stop)
-  }
-  let r = stack(Texts.Cursor(rest = line))
-  if not r.consume_prefix("world ") { return false }
-  let world = r.read_until(' ') else { return false }
-  let front = "its `migrate` failed: "
-  let said = r.rest
-  let failed = Texts.find(text = said, part = front) else { return false }
-  let cause = said[failed + length(front)..]
-  say(
-    &m,
-    [
-      "World `",
-      world,
-      "` keeps the code from before this edit, because its `migrate` did not end: ",
-      what(&m, cause),
-      "."
-    ],
-  )
-  let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
-  if not compile(&m, path, out, &p) { return true }
-  let at = line_of(&m, &p, cause)
-  if at != "" { say(&m, ["  ", at]) }
-  return true
-}
-
 // ---- The command
 
 const example_text: [u8] = "give a world, a field and a tick, for example `puckc why worlds/nightshift Keeper.heat --tick 1 --seed 1234`. To ask why a world stopped, give only its path."

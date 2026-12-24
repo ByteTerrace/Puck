@@ -23,15 +23,6 @@ import Shortcuts
 import Spans
 import Writer
 
-/// What a test asks of an operation besides what its instructions do. The registers get a number that nothing else has,
-/// so that a value which is left in one does not go unseen.
-export struct More {
-  reading: u32         /// Registers that it takes for itself while it reads,
-  writing: u32         /// and while it writes.
-  uses: u32            /// A bit for each operand that is to be in a register,
-  defines: u32         /// and for each result.
-}
-
 /// Where an instruction holds the distance to a symbol and so many bytes more.
 export struct Fixup {
   at: u32
@@ -76,10 +67,7 @@ export struct Code {
 /// one.
 export struct Made {
   function: Operations.Function
-  more: [More]
-  allowed: u32         /// The registers that values may have.
   choice: Registers.Choice
-  steps: [Machine.Step]
   code: Code
 }
 
@@ -107,7 +95,6 @@ const ret: u8 = row_of("ret")
 const test: u8 = row_of("test")
 const lea: u8 = row_of("lea")
 const zeroupper: u8 = row_of("zeroupper")
-const pcmpeqd: u8 = row_of("pcmpeqd")
 const add: u8 = row_of("add")
 const with_subtract: u8 = 5
 const with_compare: u8 = 7
@@ -115,7 +102,6 @@ const rsp: u8 = 4
 const rbp: u8 = 5
 const r11: u8 = 11
 const page: u32 = 4096
-const mark: u64 = 0x5EEDDEADBEEFF00D
 
 positional fn row_of(name: [u8]) -> u8 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
@@ -197,7 +183,7 @@ positional fn slot_at(p: Operations.Place, inside: bool) -> u32 {
 }
 
 // Learns what operation `i` asks of the registers.
-positional fn ask(w: &Writer.Work, i: u32, more: More) {
+positional fn ask(w: &Writer.Work, i: u32) {
   w.begin(i)
   let o = w.o
   var step = Machine.Step(first = o.first, defines = o.defines, uses = o.uses, label = wrap(u32(o.number & 0x7FFFFFFF)))
@@ -222,23 +208,12 @@ positional fn ask(w: &Writer.Work, i: u32, more: More) {
     wish_slots(&w, first, if o.code == .leave then results else arguments, o.code != .call)
     if o.code == .call { wish_slots(&w, o.first, results, false) }
   }
-  step.reading = more.reading
-  step.writing = more.writing
   if i < length(w.steps) { w.steps[i] = step }
   if o.code == .jump_unless { Choices.branch(&w, 0, false) } else { Choices.run_operation(&w) }
-  for k in 0..32 {
-    if (more.defines >> k) & 1 != 0 and k < o.defines { force(&w, u64(o.first) + k) }
-    if (more.uses >> k) & 1 != 0 and k < o.uses { force(&w, u64(o.first) + o.defines + k) }
-  }
   let own = &w.steps[i] else { return }
   own.temps = sat(w.temps + w.most_staged)
   own.vector_temps = sat(w.vector_temps + w.most_staged_vectors)
   if i < length(w.own) { w.own[i] = (w.temps & 15) | ((w.vector_temps & 15) << 4) }
-}
-
-positional fn force(w: &Writer.Work, operand: u64) {
-  let own = &w.asked[operand] else { return }
-  if own.value != Machine.nothing { own.asks = own.asks | .register }
 }
 
 // ---- where jumps go
@@ -562,14 +537,6 @@ positional fn reload(k: &Walk, after: bool) {
   }
 }
 
-// Fills registers with what nothing else has.
-positional fn fill(n: &Notes.Notes, set: u32) {
-  for r: u8 in 0..32 {
-    if (set >> r) & 1 == 0 { continue }
-    if r < 16 { n.load(r, mark) } else { n.put(pcmpeqd, 16, 2, r, r) }
-  }
-}
-
 positional fn put_label(k: &Walk) {
   let n = &k.w.notes
   let o = k.w.o
@@ -581,7 +548,7 @@ positional fn put_label(k: &Walk) {
 }
 
 // Writes the operation `i`. Returns the last one that this did.
-positional fn write(k: &Walk, i: u32, more: More) -> u32 {
+positional fn write(k: &Walk, i: u32) -> u32 {
   let w = &k.w
   let n = &k.w.notes
   let o = w.o
@@ -600,7 +567,6 @@ positional fn write(k: &Walk, i: u32, more: More) -> u32 {
       return j
     }
   }
-  fill(&n, more.reading)
   let stands = o.code == .select or o.code == .jump_unless or (o.code == .label and not (k.targets[o.number] else true))
   if not stands { w.stands = 0 }
   if o.code == .label {
@@ -620,7 +586,6 @@ positional fn write(k: &Walk, i: u32, more: More) -> u32 {
     Choices.run_operation(&w)
     if o.code == .turn { n.jump_if_so(if o.uses > 1 then .below else .unequal, to) }
   }
-  fill(&n, more.writing)
   return i
 }
 
@@ -706,16 +671,15 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
     let value = operands[i].value
     asked[i] = Machine.Operand(if value >= 0 then u32(value) else Machine.nothing)
   }
-  let none_more = More(reading = 0, writing = 0, uses = 0, defines = 0)
   w.asking = true
-  for i: u32 in 0..count { ask(&w, i, made.more[(f.operations[i] else Revisions.no_operation).origin] else none_more) }
+  for i: u32 in 0..count { ask(&w, i) }
   w.asking = false
   let machine = stack(Machine.Function)
   machine.steps = w.steps
   machine.operands = w.asked
   machine.shapes = f.shapes
   machine.labels = f.labels
-  Registers.choose(&machine, made.allowed, &made.choice, &from)
+  Registers.choose(&machine, &made.choice, &from)
   w.choice = made.choice
   if made.choice.fault != .none {
     made.code.fault = .places
@@ -725,7 +689,6 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   let steps = room([Machine.Step; if length(order) > 0 then length(order) else count], &from) else { return }
   if not reorder(&w, order, &steps, &from) { return }
   w.steps = &steps
-  made.steps = steps
   k.operations = w.f.operations
   let all = lay_out(&k)
   made.code.frame = if k.framed then u64(max(all, 0)) + 16 else 8
@@ -750,7 +713,7 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
     w.begin(i)
     w.notes.mark(.begin, i)
     k.reload(false)
-    let last = k.write(i, made.more[k.operation(i).origin] else none_more)
+    let last = k.write(i)
     k.reload(true)
     w.notes.mark(.end, i)
     done = sat(last + 1)

@@ -91,7 +91,6 @@ export positional fn node_of(file: u64, name: [u8]) -> u32 {
 
 // Puts the parameters of [item] behind [to], and those of the blocks that it takes.
 positional fn put_params(
-  c: &Check,
   room: &Supplies.Supply,
   tree: &Grammar.Tree,
   item: u32,
@@ -108,7 +107,6 @@ positional fn put_params(
 }
 
 positional fn put_members(
-  c: &Check,
   room: &Supplies.Supply,
   tree: &Grammar.Tree,
   item: u32,
@@ -130,7 +128,6 @@ positional fn put_members(
 
 // Puts what the module of [goal] declares behind [to], or only what others may name of it.
 positional fn put_items(
-  c: &Check,
   room: &Supplies.Supply,
   tree: &Grammar.Tree,
   to: &Lists.List(Offer),
@@ -176,12 +173,12 @@ positional fn is_host(goal: Goal) -> bool {
 positional fn put_within(c: &Check, room: &Supplies.Supply, goal: Goal, to: &Lists.List(Offer)) {
   let tree = &tree_at(goal.file)[0].tree
   if goal.item == goal.top {
-    put_items(&c, &room, &tree, &to, goal, not goal.away)
+    put_items(&room, &tree, &to, goal, not goal.away)
     return
   }
   let kind = tree.kind(goal.item)
   if kind != .Parameter and kind != .Member and kind != .Field {
-    put_members(&c, &room, &tree, goal.item, &to, goal)
+    put_members(&room, &tree, goal.item, &to, goal)
     return
   }
   // What the type of it has.
@@ -199,7 +196,7 @@ positional fn put_within(c: &Check, room: &Supplies.Supply, goal: Goal, to: &Lis
   while at < end bound nowhere {
     if has_members(other.kind(at)) and declared(&other, at) == wanted {
       home.item = at
-      put_members(&c, &room, &other, at, &to, home)
+      put_members(&room, &other, at, &to, home)
       return
     }
     at = other.node(at).next
@@ -241,14 +238,14 @@ positional fn put_here(c: &Check, room: &Supplies.Supply, token: u32) {
   if at.top == nowhere { return }
   let own = Goal(file = c.file, top = at.top, item = at.top)
   if at.item != nowhere {
-    put_params(&c, &room, &tree, at.item, &c.here, own)
-    put_members(&c, &room, &tree, at.item, &c.here, own)
+    put_params(&room, &tree, at.item, &c.here, own)
+    put_members(&room, &tree, at.item, &c.here, own)
   }
-  put_items(&c, &room, &tree, &c.here, own, true)
+  put_items(&room, &tree, &c.here, own, true)
   let end = tree.node(at.top).next
   var k = wrap(at.top + 1)
   while k < end bound nowhere {
-    if tree.kind(k) == .State { put_members(&c, &room, &tree, k, &c.here, own) }
+    if tree.kind(k) == .State { put_members(&room, &tree, k, &c.here, own) }
     k = tree.node(k).next
   }
 }
@@ -325,7 +322,7 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
       }
       if home != "" and goal.item == goal.top {
         Edited.empty(&c.offers, true)
-        put_items(&c, &room, &tree_at(goal.file)[0].tree, &c.offers, goal, true)
+        put_items(&room, &tree_at(goal.file)[0].tree, &c.offers, goal, true)
         if any(for one in c.offers.used() { one.name == part }) { led.hidden = home }
       }
       return led
@@ -350,7 +347,6 @@ export positional fn is_word(name: [u8]) -> bool {
 }
 
 const no_link: [u8] = "Link `[{}]` leads to no declaration\nnote: "
-const names_what: [u8] = "A link names a parameter, a member or a declaration of this module, or a module and what it exports."
 
 positional fn follow(c: &Check, room: &Supplies.Supply, token: u32, start: u32, path: [u8]) {
   let before = c.links.count
@@ -537,7 +533,6 @@ positional fn stands(of: [bool], at: u32) -> bool { return of[at] else false }
 // Tells of the lines [of] of `///` before the token [i], if nothing that they could speak of begins or ends there.
 positional fn place(
   c: &Check,
-  room: &Supplies.Supply,
   above: &[bool],
   beside: &[bool],
   i: u32,
@@ -597,13 +592,13 @@ positional fn place_all(
       now.count += 1 else { return }
     }
     if now.count > 0 and (is_beside or comment == nowhere) {
-      place(&c, &room, &above, &beside, i, is_beside, now)
+      place(&c, &above, &beside, i, is_beside, now)
       now = Lines()
     }
     is_beside = false
     at = wrap(end + 1)
   }
-  place(&c, &room, &above, &beside, i, false, now)
+  place(&c, &above, &beside, i, false, now)
 }
 
 // Marks the tokens that a comment may stand before or behind.

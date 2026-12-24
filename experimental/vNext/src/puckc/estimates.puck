@@ -123,11 +123,6 @@ positional fn plain(name: [u8]) -> [u8] {
   return name
 }
 
-positional fn pad(p: &Excerpts.Page, text: [u8], width: u32) {
-  p.write(text)
-  for _ in length(text)..max(length(text), width) { p.write(" ") }
-}
-
 // Puts the first line of the statement at [byte] behind [p], without the bracket that closes the function around it.
 positional fn write_statement(p: &Excerpts.Page, text: [u8], byte: u32) {
   var line = line_at(text, byte)

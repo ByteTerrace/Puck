@@ -396,8 +396,6 @@ positional fn order_blocks(w: &Writer, g: &ShaderCode.Graph, order: &Lists.List(
 
 // ---- the module
 
-const main: [u8] = "main"
-
 /// Writes the shader [g] with what [outside] says to words in room from [from], or returns `none` if there is not
 /// enough.
 export fn write(g: &ShaderCode.Graph, outside: &Outside, from: &Memory.Source) -> [u32]? {

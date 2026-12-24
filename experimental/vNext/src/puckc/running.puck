@@ -30,7 +30,6 @@ import Texts
 import Views
 import Workspace
 
-const nowhere: u32 = 0xFFFFFFFF
 const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 const node_folders: [[u8]] = ["/src/node", "/src/os", "/src/gpu"]
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]

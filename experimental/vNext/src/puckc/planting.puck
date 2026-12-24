@@ -87,7 +87,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       matched = true
       let p = stack(Excerpts.Page)
       if not p.open(&m.system) { return no_memory() }
-      sat(found += say(&s, &p, part, from, options.all, &of, begun))
+      sat(found += say(&p, part, from, options.all, &of, begun))
       Shell.say(p.text.used())
       p.arena.close()
     }
@@ -172,7 +172,6 @@ positional fn is_beside(all: [Planted.Case], k: u32, one: Planted.Case) -> bool 
 
 // Says what came of the module [part]. Returns how many places nobody notices a mistake in.
 positional fn say(
-  s: &Sessions.Session,
   p: &Excerpts.Page,
   part: Sessions.Part,
   from: Sessions.Source,

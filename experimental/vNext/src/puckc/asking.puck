@@ -265,7 +265,7 @@ positional fn put_blocks(a: &Answers.Answer, asked: [u8], to: &Lists.List(Symbol
   }
 }
 
-positional fn is_same_name(a: &Answers.Answer, x: Symbols.Name, y: Symbols.Name) -> bool {
+positional fn is_same_name(x: Symbols.Name, y: Symbols.Name) -> bool {
   return x.page == y.page and x.of == y.of and x.member == y.member
 }
 
@@ -296,7 +296,7 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
   // Two overloads of a shader have one name.
   let names = stack(Lists.List(Symbols.Name))
   for n in found.used() {
-    if not any(for had in names.used() { is_same_name(&a, had, n) }) { t.room.push(&names, n) }
+    if not any(for had in names.used() { is_same_name(had, n) }) { t.room.push(&names, n) }
   }
   for n in names.used() { say_declared(&a, n, found.used(), names.count > most_asked) }
   a.flush()
@@ -403,7 +403,7 @@ positional fn say_declared(a: &Answers.Answer, n: Symbols.Name, forms: [Symbols.
   a.say("\n")
   if short and n.of != "" { return }
   for form in forms {
-    if form.item == n.item or not is_same_name(&a, form, n) { continue }
+    if form.item == n.item or not is_same_name(form, n) { continue }
     a.say("  ")
     a.say_where(form.page, a.span(form.page, form.item).start)
     a.say("  shader overload: ")
@@ -682,7 +682,7 @@ positional fn put_made_of(a: &Answers.Answer, n: Symbols.Name, all: [Symbols.Nam
           then x.item != one.item
               and any(for k in whole.first..max(whole.first, whole.end) { tree.tokens.text(k) == one.of })
           else uses(&tree, &l, whole.first, whole.end)
-      if is_made and not any(for had in to.used() { is_same_name(&a, had, x) }) { a.table.room.push(&to, x) }
+      if is_made and not any(for had in to.used() { is_same_name(had, x) }) { a.table.room.push(&to, x) }
     }
   }
 }
@@ -831,7 +831,7 @@ positional fn say_lines(a: &Answers.Answer, all: [Symbols.Reference], first: [u8
 }
 
 // The runs of [all] that stand in one page, in the order of the paths, each given to [say].
-positional fn each_page(a: &Answers.Answer, all: [Symbols.Reference], pages: [u32], say: fn(from: u64, to: u64)) {
+positional fn each_page(all: [Symbols.Reference], pages: [u32], say: fn(from: u64, to: u64)) {
   for page in pages {
     let first = first_position(for it in all where it.from == page) else { continue }
     var end = u64(first)
@@ -896,13 +896,13 @@ positional fn tell(a: &Answers.Answer, n: Symbols.Name, all: [Symbols.Name]) {
       a.say(use_words[k] else "")
       a.say("\n")
     }
-    each_page(&a, some, pages, (from, to) {
+    each_page(some, pages, (from, to) {
       a.say("    ")
       say_lines(&a, some[from..to] else [], "  ", "; ")
       a.say("\n")
     })
   }
-  if is_item and kind == .Constant { say_through(&a, n, all, pages) }
+  if is_item and kind == .Constant { say_through(&a, n, pages) }
   if is_item and page.made != 0 { say_versions(&a, n, &tree) }
   let does = effect else { return }
   if not Answers.is_shader(does) { say_time(&a, n) }
@@ -934,7 +934,7 @@ positional fn say_calls(a: &Answers.Answer, n: Symbols.Name) {
 }
 
 // A constant that is made of this one stands for it under another name: what uses that uses this one too.
-positional fn say_through(a: &Answers.Answer, n: Symbols.Name, all: [Symbols.Name], pages: [u32]) {
+positional fn say_through(a: &Answers.Answer, n: Symbols.Name, pages: [u32]) {
   let t = &a.table
   let made = stack(Lists.List(Symbols.Name))
   t.room.push(&made, n)
@@ -978,7 +978,7 @@ positional fn say_through(a: &Answers.Answer, n: Symbols.Name, all: [Symbols.Nam
         a.say(worth)
       }
       var front: [u8] = "  "
-      each_page(&a, uses.used(), pages, (from, to) {
+      each_page(uses.used(), pages, (from, to) {
         a.say(front)
         front = "; "
         say_lines(&a, uses.used()[from..to] else [], " ", ", ")

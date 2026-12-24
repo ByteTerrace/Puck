@@ -573,16 +573,16 @@ positional fn say_of(s: &Slice, value: u32, text: [u8]) {
 // The loop that runs innermost in the current call, or 0.
 positional fn inner(s: &Slice) -> u32 {
   let at = s.loops.get(s.loops.count - 1) else 0
-  if at == 0 or (s.turns.get(at) else s.turn_none()).frame != s.frame().id { return 0 }
+  if at == 0 or (s.turns.get(at) else turn_none()).frame != s.frame().id { return 0 }
   return at
 }
 
-positional fn turn_none(s: &Slice) -> Turns {
+positional fn turn_none() -> Turns {
   let none_there = stack(Turns)
   return none_there
 }
 
-positional fn turns_at(s: &Slice, at: u32) -> Turns { return s.turns.get(at) else s.turn_none() }
+positional fn turns_at(s: &Slice, at: u32) -> Turns { return s.turns.get(at) else turn_none() }
 
 // The turn of each loop of the current call, from the outermost on.
 positional fn turn(s: &Slice) -> [u8] {
@@ -726,7 +726,7 @@ export positional fn give(s: &Slice, at: u64, bytes: u64, cause: u32) {
 }
 
 // The wide number at the byte [at] of the arena. With a word in [past] that one is [word].
-positional fn whole(s: &Slice, c: &Code, at: u32, past: u32, word: u128) -> u256 {
+positional fn whole(c: &Code, at: u32, past: u32, word: u128) -> u256 {
   var made = Views.read_number(c.run.memory, at, 32, 0u256)
   if past < 32 {
     made = (made & ~(u256(greatest(u64)) << (8 * past))) | (u256(word & greatest(u64)) << (8 * past))
@@ -765,7 +765,7 @@ positional fn load_one(s: &Slice, c: &Code, kind: Kinds.Kind, at: u64, bits: u12
     if name.wide != .none {
       let start = wrap(offset - name.past)
       made.kind = name.wide
-      made.bits = s.whole(&c, start, 32, 0)
+      made.bits = whole(&c, start, 32, 0)
       made.past = name.past
       // The words of a number that a line reads have one cause.
       for back in 1..9 {
@@ -795,7 +795,7 @@ export positional fn text(s: &Slice, at: u32) -> [u8] {
   let r = &s.room
   let name = stack(Located.Named)
   Located.name_at(&r, &s.map, one.read, true, &name)
-  let prior = s.times_then(one)
+  let prior = one.tick
   let when = if prior != 0 then r.joined([" from tick ", r.decimal(prior)])
       else if s.start != 0 then r.joined([" in the save at tick ", r.decimal(s.start)])
       else " at the start"
@@ -809,8 +809,6 @@ export positional fn text(s: &Slice, at: u32) -> [u8] {
   }
   return made
 }
-
-positional fn times_then(s: &Slice, one: Cause) -> u64 { return one.tick }
 
 positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let r = &s.room
@@ -851,7 +849,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
       if one.at != start { continue }
       if not is_same(one.site, own) or one.turn != turn or one.words & bit != 0 { break }
       one.words = one.words | bit
-      let number = s.whole(&c, start, name.past, first)
+      let number = whole(&c, start, name.past, first)
       let was = one.was
       let which = one.cause
       let before = s.cause(which).parents
@@ -873,10 +871,10 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   let made = stack(Cause)
   let rest = now[2..] else ""
   made.site = own
-  let old_wide = if name.wide != .none then s.whole(&c, start, 32, 0) else 0
+  let old_wide = if name.wide != .none then whole(&c, start, 32, 0) else 0
   made.text = if name.kept then r.joined([where_, "  ", name.text, " position and locals (", rest])
       else if name.wide != .none
-      then wide_text(&r, where_, name.text, name.wide, s.whole(&c, start, name.past, first), old_wide, now)
+      then wide_text(&r, where_, name.text, name.wide, whole(&c, start, name.past, first), old_wide, now)
       else r.joined([
         where_,
         "  ",
@@ -1344,7 +1342,7 @@ positional fn after(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     return
   }
   if op == .select {
-    s.select(&c, step, at)
+    s.select(&c, step)
     return
   }
   Edited.empty(&s.given, true)
@@ -1381,7 +1379,7 @@ positional fn result_name(s: &Slice, c: &Code, nth: u32) -> [u8] {
   return if leaf.label == "" then "" else s.room.joined([leaf.label, " = "])
 }
 
-positional fn select(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
+positional fn select(s: &Slice, c: &Code, step: Pir.Step) {
   let to = result_at(step, 0)
   let name = label(&c, to)
   let condition = read_at(&c, step, 0)

@@ -25,7 +25,6 @@ import Unused
 import Values
 import Views
 
-const nowhere: u32 = Pir.nowhere
 
 // The addresses that each arena of a bench begins with.
 const first_worked: u64 = 1 << 26
@@ -204,12 +203,11 @@ export positional fn make(
     return
   }
   s.b = body
-  s.choose_shown(&m, f)
+  s.choose_shown(&m)
   if s.fault != .none { return }
   let made = &b.made
   clear(&made)
   s.show(ordered = f.effect == .node, to = &made.function)
-  made.allowed = greatest(u32)
   Emitter.emit(&made, &b.emitting.source)
 }
 

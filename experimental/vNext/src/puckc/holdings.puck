@@ -265,7 +265,6 @@ positional fn write_number(m: &Shell.Shell, w: &Layouts.Walk, to: &Lists.List(u8
 }
 
 positional fn i64_of(bits: u64) -> i64 { return wrap(bits) }
-positional fn u64_of(bits: i64) -> u64 { return wrap(bits) }
 positional fn i32_of(bits: u64) -> i32 { return wrap(bits) }
 
 positional fn fixed64_of(bits: u64) -> fixed64 {
