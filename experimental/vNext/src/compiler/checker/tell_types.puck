@@ -1999,15 +1999,6 @@ export positional fn duplicate(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T028, "This variant reuses a number\nhelp: Choose a number no other variant uses.\nplaceholder: ")
 }
 
-export positional fn constant_open(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return wrong(
-    &c,
-    node,
-    .T049,
-    "A constant cannot call a function with an open type\nhelp: Call a function with concrete parameter types.\nplaceholder: 0",
-  )
-}
-
 export positional fn foreign_type(c: &Checking.Checking, node: u32) {
   stop(
     &c,

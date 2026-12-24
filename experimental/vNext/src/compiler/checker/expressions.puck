@@ -4651,10 +4651,6 @@ positional fn chosen(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want
   let at = floated(&c, of, x, want, node)
   let own = c.functions.get(at) else { return nowhere }
   if not c.goes_on() or (own.versions.count == 0 and own.opens.count == 0) { return at }
-  if own.opens.count != 0 and c.in_constant() {
-    let _ = TellTypes.constant_open(&c, node)
-    return nowhere
-  }
   let all = c.part(node, 1)
   let by = stack(Versions.begin(&c, at))
   let count = min(own.params.count, 64)

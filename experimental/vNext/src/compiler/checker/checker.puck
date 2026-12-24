@@ -55,6 +55,7 @@ import Asks
 import Bounds
 import Carriers
 import Checking
+import Closed
 import Earlier
 import Heirs
 import Leads
@@ -186,6 +187,7 @@ export fn check(
     return false
   }
   c.draft.code.room.open(&c.draft.code.arena.source)
+  c.draft.code.rows.open(&c.kept_arena.source)
   c.kept.open(&c.kept_arena.source)
   c.tree = tree
   if asked & .names != .none { References.begin(&c) }
@@ -990,7 +992,15 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
       c.functions.truncate(count)
       c.function = nowhere
       stand(&c, made)
+      // What runs leaves no type open, and the module goes on as it was.
+      let whole = c.module
+      if any(for one in c.module.openings.used() { one.is_type }) {
+        Closed.run(&c.draft.code, &to, &c.module)
+        if c.draft.code.is_short() { c.no_room() }
+        c.draft.begin(&to)
+      }
       Workings.run(&c, &w, &job, functions)
+      c.module = whole
       // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
       c.module.functions.truncate(functions)
       c.made.truncate(made)

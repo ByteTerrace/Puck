@@ -1,7 +1,0 @@
-// edits mend it
-module Main
-fn same(x: T) -> T where T in any { return x }
-fn three() -> u32 { return same(x = 3) }
-// says T049 placeholder
-const n: u32 = same(x = 3u32)
-const m: u32 = three()

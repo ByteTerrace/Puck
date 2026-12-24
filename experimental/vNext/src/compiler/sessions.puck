@@ -890,23 +890,18 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   Merged.keep(&c, &m, roots.used(), true)
   let written = c.rows.copy(m.functions.used())
   Supplied.run(&c, &s.made, &m)
-  // Those that take functions were emptied. The checker hands these over itself, so it gets them as they were, and
-  // nothing where a type is open too.
+  // Those that leave something open were emptied. The checker hands that over itself, so it gets them as they were.
   let own = stack(Lists.List(Pir.Function))
   for one in m.functions.used() {
     if one.takes.count == 0 and not is_left_open(&m, written, one.name) { c.rows.push(&own, one) }
   }
-  for one in written { if one.takes.count > 0 and not has_open_type(&m, one) { c.rows.push(&own, one) } }
+  for one in written { if one.takes.count > 0 { c.rows.push(&own, one) } }
   m.functions = own
   Merged.keep(&c, &m, roots.used(), true)
   let text = stack(Lists.List(u8))
   let is_there = PirText.write(to = &text, of = &m, from = &s.room.from)
   if not is_there or g.room.short or c.is_short() { s.room.mark_short() }
   return text.used()
-}
-
-positional fn has_open_type(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in f.takes.each(m.openings.used()) { one.is_type })
 }
 
 positional fn is_left_open(m: &Pir.Module, written: [Pir.Function], name: u32) -> bool {
