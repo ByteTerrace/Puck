@@ -241,6 +241,12 @@ example {
   desk.push(&other, 6)
   other.count == 3 and other.get(0) == 5 and other.get(2) == 6
   desk.joined(["ab", "", "c"]) == "abc"
+  desk.reserve(&other, 20)
+  length(other.memory) >= 20 and other.count == 3 and other.get(2) == 6
+  let text = stack(Lists.List(u8))
+  desk.push_number(&text, -120i32)
+  desk.push_number(&text, 7u8)
+  text.used() == "-1207"
   desk.decimal(-120i32) == "-120" and desk.hex([0, 0xAF]) == "00af"
   not desk.short
 
