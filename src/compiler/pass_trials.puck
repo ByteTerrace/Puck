@@ -637,7 +637,8 @@ example {
   first.text != "" and first.text == second.text
 }
 
-// Rules that go round in a circle, which [RuleLines] refuses. Whoever makes code by them gets none and is told of it.
+// Rules that go round in a circle, which [RuleLines] refuses. Whoever makes code by them gets none and is told of it,
+// with all digits of a number in it.
 example {
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 1048576]))
@@ -645,7 +646,7 @@ example {
   supply.open(&kept.source)
   let m = stack(Pir.Module)
   let of = stack(Linker.Linker)
-  let text = "module m\n\nfn @round(%x: u32, %y: u32) -> (u32) effect pure {\n  %five = const u32 5\n  %a = and %x, %five\n  %b = or %a, %y\n  return %b\n}\n"
+  let text = "module m\n\nfn @round(%x: u128, %y: u128) -> (u128) effect pure {\n  %all = const u128 340282366920938463463374607431768211451\n  %a = and %x, %all\n  %b = or %a, %y\n  return %b\n}\n"
   prepared(&of, &m, text, "x + 0 => x\nx | y => y | x\n", &supply)
   let buffer = stack([u8; parts * part_bytes])
   made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text == ""
@@ -660,5 +661,5 @@ example {
   of.names = Selection.index(&supply, &m)
   let round = Pir.find(of = &m, name = "round") else 0
   not Linker.link(&of, &m, [round], &linked, &nothing, &told)
-  told.shortened() == "RUL01 In `round` the rules of the operators do not come to an end: more than 100 could be used one after another on `(x & 5) | y`, which is `(x & 5) | y` now. The last ones were `x | y => y | x`. This is a fault of the rules and not of the program."
+  told.shortened() == "RUL01 In `round` the rules of the operators do not come to an end: more than 100 could be used one after another on `(x & 340282366920938463463374607431768211451) | y`, which is `(x & 340282366920938463463374607431768211451) | y` now. The last ones were `x | y => y | x`. This is a fault of the rules and not of the program."
 }

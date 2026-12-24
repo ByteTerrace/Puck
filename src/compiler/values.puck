@@ -985,9 +985,8 @@ positional fn spell(
     }
     let value = c.read_at(at, k)
     let from = c.maker(value)
-    if let number = Facts.constant(&c, value) {
-      if number < 0 { c.room.push(&to, '-') }
-      c.room.push_all(&to, c.room.decimal(wrap(u64(abs(number)))))
+    if let number = Facts.number_of(&c, value) {
+      c.room.push_all(&to, c.room.decimal(number))
     } else if from != nowhere and is_ruled(c.step(from).op) and level + 1 < most_spelled {
       spell(&c, from, &names, &to, level + 1, is_named) else { return }
     } else {
