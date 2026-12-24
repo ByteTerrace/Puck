@@ -104,6 +104,7 @@ export struct Loop {
   mostly: u32 = nowhere    // Where it usually leads if it can end in several places, a block or [nowhere] for a return,
   number: u32 = 0          // and the number of that choice among the jumps with a share, from 1, or 0.
   is_said: bool = false    // Whether the jumps with a share are all that ends it, and never its count.
+  missed: u32 = 0          // How often a jump with a share that ends it is guessed wrong, in parts of 2^31 of its runs.
   steps: u32 = 0
   order: Spans.Span = Spans.Span()     // Its blocks as they run, in [Cost.order].
   base: u32 = 0
@@ -745,6 +746,7 @@ positional fn choose_end(c: &Cost, which: u32) {
   let open = stack([bool; most_ends])
   var count: u32 in 0..=most_ends = 0
   var said: u64 = 0
+  var missed: u64 = 0
   for nth in 0..loop.order.count {
     let own = c.order.get(wrap(loop.order.at + nth)) else { break }
     let b = c.block(own)
@@ -766,10 +768,14 @@ positional fn choose_end(c: &Cost, which: u32) {
     }
     let leaves = if jumps_in then always - min(b.share, always) else min(u64(b.share), always)
     let part = min(part_of(leaves, max(loop.usual, 65536), 16), always)
+    missed = sat(missed + part_of(missed_of(b.wrong), max(loop.usual, 65536), 16))
     shares[at] = sat(shares[at] + part)
     said = sat(said + part)
   }
-  if said >= always - least { if let to = &c.loops.used()[which] { to.is_said = true } }
+  if let to = &c.loops.used()[which] {
+    to.is_said = said >= always - least
+    to.missed = u32(min(missed, always))
+  }
   if count < 2 or said == 0 { return }
   let left: u64 = sat(always - said)
   for k in 0..count {
@@ -1472,7 +1478,7 @@ positional fn missed_of(wrong: u32) -> u32 { return min(sat(wrong - 1), 65534) <
 // turn that goes on where most leave is, or the one that leaves where most go on, if data ends it or their number is
 // not always the same.
 positional fn leaving(loop: Loop, mean: u64, counted: bool, data: bool) -> u32 {
-  if counted and loop.wrong != 0 { return missed_of(loop.wrong) }
+  if counted and loop.wrong != 0 { return u32(min(u64(missed_of(loop.wrong)) + loop.missed, always)) }
   if not data and not (counted and mean & 0xFFFF != 0) { return 0 }
   return if counted and mean < 131072 then u32(min(sat(mean - 65536), 65535)) << 15 else u32(always)
 }
