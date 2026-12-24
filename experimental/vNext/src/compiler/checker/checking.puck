@@ -461,6 +461,10 @@ export struct Valued {
   checks: Spans.Span = Spans.Span()  /// In [Checking.checks].
 }
 
+/// The type that the first arm of the `match` [node] says. It hangs on nothing that a second walk would know better, so
+/// a `match` in the arm of another is tried out once, and not twice for each one around it.
+export struct Typed { node: u32 type: Said }
+
 /// What a call hands over for a parameter that is a function, until its block is walked ([Handed]).
 export struct Give {
   node: u32 = 0
@@ -1000,6 +1004,7 @@ export struct Checking {
   aim: Aim
   written: Lists.List(bool)      /// Which of [locals] the nodes assign to that `Statements` asked for last.
   valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
+  typed: Lists.List(Typed)       /// The types that the first arms of those said in this function.
   gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
   waiting: u32
   touched: Lists.List(u32)       /// The locals that blocks change that are handed over.

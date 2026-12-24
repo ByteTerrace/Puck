@@ -100,14 +100,12 @@ export enum Reason: u16 {
   operands_of_one_type = 130
   operators_of_256_bits = 132
   operators_of_another_kind = 133
-  optional_value_of_another_type = 135
   optional_values = 136
   optional_views = 137
   populations = 292
   populations_without_their_module = 326
   property_before_the_example_that_asks_it = 274
   raw_modules = 142
-  recursion_in_both_ways_of_a_choice = 143
   result = 145
   sat_of_other_values = 150
   shaders = 152
@@ -257,14 +255,12 @@ const rows: [Row] = [
   (.operands_of_one_type, "not proved: operands of one type", true),
   (.operators_of_256_bits, "operators of 256 bits", false),
   (.operators_of_another_kind, "operators of another kind", false),
-  (.optional_value_of_another_type, "an optional value of another type", false),
   (.optional_values, "optional values", false),
   (.optional_views, "optional views", false),
   (.populations, "populations", false),
   (.populations_without_their_module, "populations without their module", false),
   (.property_before_the_example_that_asks_it, "not proved: a `property` before the `example` that asks it", true),
   (.raw_modules, "raw modules", false),
-  (.recursion_in_both_ways_of_a_choice, "recursion in both ways of a choice", false),
   (.result, "not proved: a result", true),
   (.sat_of_other_values, "`sat` of other values", false),
   (.shaders, "shaders", false),

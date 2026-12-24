@@ -42,17 +42,23 @@ export positional fn all(c: &Checking.Checking, is_last: bool) -> bool {
   for k in 0..c.structs.count {
     let one = c.structs.get(k) else Checking.Struct()
     if one.type != 0 { continue }
+    let said = c.told.book.mistakes.count
+    let meanings = c.meanings.count
     known(&c, k)
+    if c.why == .fault and c.told.book.mistakes.count == said {
+      // Most faults in the numbers of a type have words only on a second walk.
+      begin_again(&c)
+      c.forget(meanings)
+      let first = c.retell()
+      known(&c, k)
+      c.told_at(first)
+    }
     let is_early = not is_last and c.why == .worked_out_constants
     if is_early {
       waits = true
       c.why = .none
     }
-    if is_early or not c.is_done(one.name, true) {
-      // Others were begun on the way to what stopped this one, and are asked again.
-      let all = c.structs.used()
-      for i in 0..length(all) { if all[i].type == 0 { all[i].is_begun = false } }
-    }
+    if is_early or not c.is_done(one.name, true) { begin_again(&c) }
   }
   if waits { return false }
   for one in c.structs.used() {
@@ -64,6 +70,12 @@ export positional fn all(c: &Checking.Checking, is_last: bool) -> bool {
     let _ = c.is_done(0, false)
   }
   return true
+}
+
+// Others were begun on the way to what stopped a struct, and are asked again.
+positional fn begin_again(c: &Checking.Checking) {
+  let all = c.structs.used()
+  for i in 0..length(all) { if all[i].type == 0 { all[i].is_begun = false } }
 }
 
 /// Whether a struct whose type is not known names the constant [at].
@@ -171,8 +183,17 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     let kind = c.kind(part)
     if kind != .Member and kind != .Field { c.stop(Expressions.not_yet(kind), part) }
     if not c.goes_on() { return }
+    let told = c.told.book.mistakes.count
     parts[k] = if kind == .Field then field(&c, part) else member(&c, part)
-    if c.why == .fault and parts[k].type != 0 { let _ = c.is_done(0, false) }
+    if c.why == .fault and parts[k].type != 0 {
+      if c.told.book.mistakes.count == told and not c.telling {
+        // The numbers of its type have words only on a second walk.
+        let first = c.retell()
+        let _ = Expressions.said(&c, c.part(part, 0))
+        c.told_at(first)
+      }
+      let _ = c.is_done(0, false)
+    }
     if any(for before in 0..k { parts[before].name == parts[k].name }) {
       TellDeclared.duplicate_member(&c, part, is_state)
     }

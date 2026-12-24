@@ -23,7 +23,7 @@ export const most_tried: u32 = 16
 export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Found) {
   if not c.goes_on() { return }
   let is = c.row(found.type).is
-  if (found.gives != .parts and found.gives != .sampled)
+  if (found.gives != .parts and found.gives != .place and found.gives != .sampled)
       or is.form != .choice
       or is.marks & (.set | .optional) != .none {
     TellTypes.matched(&c, node, found)
@@ -199,21 +199,59 @@ export positional fn given(c: &Checking.Checking) -> Checking.Found {
   return found
 }
 
-/// The value of the `match` [node], which stands in the middle of an expression. [Statements] tries that out first, and
-/// gets the type that is asked for here. Then it runs the arms, and comes back.
-export positional fn inside(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
-  let own = &c.valued.used()[c.valued.count - 1] else {
-    if c.in_constant() { let _ = TellEffects.query(&c, node) } else { c.stop(.match_in_an_expression, node) }
-    return Checking.Found()
+/// Whether each arm of the `match` [node] only says a value. Then [Expressions] works it out where it stands. The block
+/// of a call is walked when the whole expression was, and what an arm calls by a name is gone by then.
+export positional fn only_says(c: &Checking.Checking, node: u32) -> bool {
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    let block = c.child(part, .Block)
+    let one = c.first(block)
+    if c.count(block) != 1 or c.kind(one) != .Value or c.count(one) != 1 { return false }
+    let hands = any(for at in one..max(one, c.tree.node(one).next) { c.kind(at) == .Handed })
+    if hands and names(&c, part) != 0 { return false }
+    part = c.after(node, part)
   }
-  if own.node == node and own.into != nowhere { return given(&c) }
-  if own.node == node { own.type = if want.type != 0 then Records.said(&c, want.type) else Checking.Said() }
-  if c.in_constant() { let _ = TellEffects.query(&c, node) } else { c.stop(.match_in_an_expression, node) }
+  return true
+}
+
+/// Whether the arms of the `match` [node] ran, so that [given] has its value.
+export positional fn is_done(c: &Checking.Checking, node: u32) -> bool {
+  let own = c.valued.get(c.valued.count - 1) else { return false }
+  return own.node == node and own.into != nowhere
+}
+
+/// The value of the `match` [node] in the middle of an expression, of which some arm does more than say one. So its
+/// statements ran before all of that. [Statements] tries the expression out first, and gets the type that is asked for
+/// here. Then it runs the arms, and comes back.
+export positional fn inside(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  if is_done(&c, node) { return given(&c) }
+  if c.in_constant() { return TellEffects.query(&c, node) }
+  if let own = &c.valued.used()[c.valued.count - 1] {
+    if own.node == node {
+      own.type = if want.type != 0 then Records.said(&c, want.type) else Checking.Said()
+      c.stop(.match_in_an_expression, node)
+      return Checking.Found()
+    }
+  }
+  refuse(&c, node)
   return Checking.Found()
 }
 
-/// The `match` in the middle of what the statement [node] works out, or [nowhere]. Its arms run before all of that, so
-/// only names may stand in front of it, and nothing on the way to it may say whether it runs.
+/// Tells of the first arm of the `match` [node] that does more than say a value, or gives none, where something else of
+/// the expression around would have to run before it.
+export positional fn refuse(c: &Checking.Checking, node: u32) {
+  if valued(&c, node) == nowhere { TellTypes.no_arm(&c, node) return }
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    if c.count(c.child(part, .Block)) == 0 { TellTypes.empty_arm(&c, part) }
+    part = c.after(node, part)
+  }
+  TellTypes.busy_arm(&c, node)
+}
+
+/// The `match` in the middle of what the statement [node] works out of which some arm does more than say a value, or
+/// [nowhere]. Its arms run before all of that, so only names may stand in front of it, and nothing on the way to it may
+/// say whether it runs.
 export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
   let kind = c.kind(node)
   if kind != .Let and kind != .Var and kind != .Assign and kind != .Return and kind != .Call and kind != .Value {
@@ -221,18 +259,18 @@ export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
   }
   let end = c.tree.node(node).next
   var to = wrap(node + 1)
-  while to < end and c.kind(to) != .Match bound nowhere {
+  while to < end and (c.kind(to) != .Match or only_says(&c, to)) bound nowhere {
     let what = c.kind(to)
     // Blocks have statements of their own.
     if what == .Handed or what == .Block { return nowhere }
-    wrap(to += 1)
+    to = if what == .Match then c.tree.node(to).next else wrap(to + 1)
   }
   if to >= end { return nowhere }
   var at = node
   while at != to bound nowhere {
     var part = c.first(at)
     while c.tree.node(part).next <= to bound nowhere {
-      if not is_still(&c, at, part, to) { return nowhere }
+      if not is_still(&c, part, c.kind(at) == .Invoke) { return nowhere }
       part = c.after(at, part)
     }
     at = part
@@ -249,52 +287,16 @@ export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
   return to
 }
 
-// Whether [part], which stands in [node], stays the same and cannot fail while [match_node] runs.
-positional fn is_still(c: &Checking.Checking, node: u32, part: u32, match_node: u32) -> bool {
-  let is_called = c.kind(part) == .Select and c.kind(node) == .Invoke
-  if is_plain_still(&c, part, is_called) { return true }
-  // A guarded read may stand before a match only if the match cannot call or assign anything.
-  if not is_pure_match(&c, match_node) { return false }
-  return nested_quiet(&c, part, false) else false
-}
-
-positional fn is_plain_still(c: &Checking.Checking, part: u32, is_called: bool) -> bool {
+// Whether [part] stays the same and cannot fail whatever runs before it. Of what [is_called] it may be the name.
+positional fn is_still(c: &Checking.Checking, part: u32, is_called: bool) -> bool {
   for at in part..max(part, c.tree.node(part).next) {
     let kind = c.kind(at)
-    let holds = kind == .Argument or kind == .Group or kind == .Bindings or (is_called and at == part)
+    let holds = kind == .Argument
+        or kind == .Group
+        or kind == .Bindings
+        or (is_called and at == part and kind == .Select)
     let names = kind == .Name or kind == .Number or kind == .Text or kind == .NamedType
     if not holds and not names { return false }
   }
   return true
-}
-
-positional fn is_pure_match(c: &Checking.Checking, match_node: u32) -> bool {
-  for at in match_node..max(match_node, c.tree.node(match_node).next) {
-    let kind = c.kind(at)
-    if kind == .Invoke or kind == .Assign { return false }
-  }
-  return true
-}
-
-// Whether [node] has no calls or blocks, and every element read inside it is guarded by an enclosing `else`.
-positional fn nested_quiet(
-  c: &Checking.Checking,
-  node: u32,
-  guarded: bool,
-) -> bool depth Checking.most_nested bound nowhere {
-  let kind = c.kind(node)
-  if kind == .Name or kind == .Number or kind == .Text or kind == .NamedType { return true }
-  if kind == .Instead {
-    if c.count(node) != 2 { return false }
-    return nested_quiet(&c, c.part(node, 0), true) and nested_quiet(&c, c.part(node, 1), guarded)
-  }
-  if kind == .Argument or kind == .Group or kind == .Select or (kind == .Element and guarded) {
-    var part = c.first(node)
-    while part != nowhere bound nowhere {
-      if not nested_quiet(&c, part, guarded) { return false }
-      part = c.after(node, part)
-    }
-    return true
-  }
-  return false
 }

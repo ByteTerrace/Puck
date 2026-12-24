@@ -1,0 +1,25 @@
+module Wrong
+enum Day { slow busy }
+fn half(x: u32) -> u32 { return x / 2 }
+// The statements of an arm would run before what stands in front of the match.
+fn f(x: u32, day: Day) -> u32 {
+  // says T022 placeholder
+  return half(x = x) / 2 + (match day { slow { let one = half(x = x) one / 2 } busy { 1 } })
+}
+// They would run even where nobody asks for the value.
+fn g(x: u32, day: Day) -> bool {
+  // says T022 placeholder
+  return x > 3 and (match day { slow { let one = half(x = x) one > 2 } busy { true } })
+}
+// The variable would change before the rest of the expression reads it.
+fn h(x: u32 in 0..=9, day: Day) -> u32 {
+  var y = x
+  // says T022 placeholder
+  return 1 + (match day { slow { y = 3 2 } busy { 1 } }) + y
+}
+// In a condition too, and in a line of a test.
+fn k(x: u32, day: Day) -> u32 {
+  // says T022 placeholder
+  if match day { slow { let one = half(x = x) one > 2 } busy { true } } { return 1 }
+  return 2
+}
