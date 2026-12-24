@@ -752,6 +752,24 @@ export positional fn allows(i: &Inputs, now: &Input) -> bool {
   return true
 }
 
+/// A number for [of] that another input has only if it is the same one, as far as 128 bits tell two apart.
+export positional fn mark(of: &Input) -> u128 {
+  var low: u64 = of.runs.count
+  var high: u64 = of.numbers.count
+  for run in of.runs.used() {
+    low = Chance.splitmix64(seed = low ^ run.count, index = 0)
+    high = Chance.splitmix64(seed = wrap(high + run.count), index = 1)
+  }
+  for n in of.numbers.used() {
+    for k: u32 in 0..4 {
+      let word: u64 = wrap(u64(n >> (64 * k)))
+      low = Chance.splitmix64(seed = low ^ word, index = 0)
+      high = Chance.splitmix64(seed = wrap(high + word), index = 1)
+    }
+  }
+  return (u128(high) << 64) | low
+}
+
 // How much an input is, to see which of two is smaller.
 positional fn weight(of: &Input) -> u256 {
   var all: u256 = of.numbers.count
