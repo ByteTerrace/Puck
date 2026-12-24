@@ -17,6 +17,7 @@ import Packed
 import Pages
 import Pir
 import Regions
+import Rooms
 import Rules
 import Selection
 import Spans
@@ -160,6 +161,7 @@ positional fn pass(
   given.tables = b.tables.used()
   Values.number(&c, &given, &found, &b.loop.facts)
   Unused.remove(&c)
+  let _ = Rooms.run(&c)
   // Other threads may look at what code of a node writes, one word after the other.
   let _ = StructCopies.run(&c, is_shared)
   Regions.group(&c)

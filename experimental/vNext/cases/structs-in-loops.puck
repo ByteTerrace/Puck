@@ -1,0 +1,156 @@
+/// Structs that a loop carries: the next turn finds what the last one left, also where two trade places, a call takes
+/// the struct that it gives anew, or only some turns change it.
+module CarriedWhole
+
+struct Many {
+  a: u64 = 1 b: u64 = 0 c: u32 = 0 d: u8 = 9 e: u64 = 0 f: u64 = 0 g: u64 = 0 h: u64 = 0 i: u64 = 0 j: u64 = 3
+}
+
+// It calls itself, so that it stays a call.
+positional fn next(one: Many, k: u64, left: u32) -> Many depth 3 bound 8 {
+  if left != 0 { return next(one, wrap(k + 1), left / 8) }
+  return Many(
+    a = wrap(one.b + k),
+    b = one.a,
+    c = wrap(one.c + 1),
+    d = wrap(one.d ^ one.c),
+    e = one.f,
+    f = one.g,
+    g = one.h,
+    h = one.i,
+    i = one.j,
+    j = wrap(one.e * 31 + k),
+  )
+}
+
+positional fn some(k: u64, left: u32) -> Many? depth 3 bound 8 {
+  if left != 0 { return some(k, left / 8) }
+  if k % 3 == 0 { return none }
+  return Many(a = k, c = 7, j = ~k)
+}
+
+positional fn is_same(x: Many, y: Many, left: u32) -> bool depth 3 bound 8 {
+  if left != 0 { return is_same(x, y, left / 8) }
+  return x == y
+}
+
+// ---- With a struct in a local, and with its members one by one in an array
+
+struct Slow { all: [u64; 10] }
+
+positional fn put(to: &Slow, one: Many) {
+  let all = stack([one.a, one.b, one.c, one.d, one.e, one.f, one.g, one.h, one.i, one.j])
+  to.all = all
+}
+
+positional fn step(own: &Slow, k: u64) {
+  let was = stack(Slow)
+  was.all = own.all
+  own.all[0] = wrap(was.all[1] + k)
+  own.all[1] = was.all[0]
+  own.all[2] = (was.all[2] + 1) & 0xFFFFFFFF
+  own.all[3] = (was.all[3] ^ was.all[2]) & 0xFF
+  for n in 4..9 { own.all[n] = was.all[n + 1] }
+  own.all[9] = wrap(was.all[4] * 31 + k)
+}
+
+positional fn agrees(own: &Slow, one: Many) -> bool {
+  let to = stack(Slow)
+  put(&to, one)
+  return to.all == own.all
+}
+
+property(n: u64, turns: u32 in 0..12, seldom: u64 in 1..4) {
+  // Only some turns change it, by a call that takes it.
+  var one = Many(a = n)
+  let slow = stack(Slow)
+  put(&slow, one)
+  for k in 0..turns {
+    if (n >> (k & 63)) % seldom == 0 {
+      one = next(one, k, 8)
+      step(&slow, k + 2)
+      step(&slow, 0)
+      one = next(one, 0, 0)
+    }
+  }
+  agrees(&slow, one)
+}
+
+property(n: u64, turns: u32 in 0..12) {
+  // Two trade places, and one stays a turn behind.
+  var one = Many(a = n)
+  var two = Many(b = ~n, e = 5)
+  var last = Many()
+  var before = Many()
+  for k in 0..turns {
+    before = last
+    last = one
+    let was = one
+    one = two
+    two = was
+    if (n >> (k & 63)) & 1 == 1 { two = next(two, k, 0) }
+  }
+  let slow_one = stack(Slow)
+  let slow_two = stack(Slow)
+  put(&slow_one, Many(a = n))
+  put(&slow_two, Many(b = ~n, e = 5))
+  let slow_last = stack(Slow)
+  let slow_before = stack(Slow)
+  put(&slow_last, Many())
+  put(&slow_before, Many())
+  for k in 0..turns {
+    slow_before.all = slow_last.all
+    slow_last.all = slow_one.all
+    let was = stack(Slow)
+    was.all = slow_one.all
+    slow_one.all = slow_two.all
+    slow_two.all = was.all
+    if (n >> (k & 63)) & 1 == 1 { step(&slow_two, k) }
+  }
+  agrees(&slow_one, one) and agrees(&slow_two, two)
+  agrees(&slow_last, last) and agrees(&slow_before, before)
+}
+
+property(n: u64, turns: u32 in 0..10) {
+  // The old one is asked for behind the call that gives the new one, and a turn can end the loop.
+  var one = Many(a = n)
+  var changes: u32 = 0
+  let slow = stack(Slow)
+  put(&slow, one)
+  for k in 0..turns {
+    let new = next(one, n % 5, 0)
+    if is_same(new, one, 8) or new.c > 6 { break }
+    if one.a != new.a { changes += 1 }
+    one = new
+    step(&slow, n % 5)
+  }
+  agrees(&slow, one) and changes <= turns
+  var none_ = Many(d = 1)
+  for k in 0..turns {
+    let found = some(wrap(n + k), 8) else Many(g = k)
+    none_ = if found.c == 7 then next(found, k, 0) else found
+  }
+  turns == 0 or none_.c == (if wrap(n + turns - 1) % 3 == 0 then 0 else 8)
+  turns == 0 or wrap(n + turns - 1) % 3 != 0 or none_ == Many(g = turns - 1)
+}
+
+property(n: u64, outer: u32 in 0..5, inner: u32 in 0..5) {
+  // A loop within goes on with it, and the outer one has it start again at times.
+  var one = Many(a = n)
+  let slow = stack(Slow)
+  put(&slow, one)
+  for x in 0..outer {
+    let first = one
+    for y in 0..inner {
+      one = next(one, first.a, 0)
+      step(&slow, first.a)
+      if one.a % 7 == 0 { one = first }
+      if slow.all[0] % 7 == 0 { put(&slow, first) }
+    }
+    if x == 2 {
+      one = Many()
+      put(&slow, Many())
+    }
+  }
+  agrees(&slow, one)
+}

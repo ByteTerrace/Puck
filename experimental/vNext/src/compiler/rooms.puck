@@ -1,0 +1,197 @@
+/// Takes out buffers of the frame that only hand something on: `let empty = stack(Many) to = empty` then writes zeros
+/// to `to`, and what was put into a member of `empty` before.
+///
+/// A buffer goes if its address leads nowhere but to reads and writes at places that are known, all writes stand in the
+/// region that it was made in, and each read finds what one of them wrote there, or the zeros from before. Nobody else
+/// knows of such a buffer, so the order of what other threads see stays as it was (`spec/pir.md` §3.4).
+module Rooms
+import Arenas
+import Edited
+import Lists
+import Pir
+import PirText
+import Supplies
+import Texts
+import Unused
+
+const nowhere: u32 = Pir.nowhere
+
+// A read or write of [bytes] at [at] in the buffer that the step [room] makes. In the region of that, [place] comes as
+// the number of the step that it is or stands in. [next] is the one that was met before it.
+struct Access { step: u32 = 0 room: u32 = 0 at: i64 = 0 bytes: u32 = 0 place: u32 = 0 next: u32 = 0 }
+
+struct Work {
+  all: Lists.List(Access)
+  heads: &[u32]          // The last access of each buffer, by its step, from 1.
+  stays: &[bool]         // Whether a buffer has another use.
+  places: &[u32]         // The place of each step in the code.
+}
+
+/// Does [c]. Returns whether it changed something.
+export positional fn run(c: &Edited.Code) -> bool {
+  let w = stack(Work)
+  let order = c.order(0)
+  if not any(for at in order { c.step(at).op == .stack and c.step(at).operands.count == 0 }) { return false }
+  w.heads = c.room.zeros(c.steps.count)
+  w.stays = c.room.zeros(c.steps.count)
+  w.places = c.room.zeros(c.steps.count)
+  for k in 0..length(order) { w.places[order[k]] = wrap(u32(k + 1)) else { return false } }
+  for at in order { look(&c, &w, at) }
+  var found = false
+  for at in order {
+    let step = c.step(at)
+    if step.op != .stack or step.operands.count != 0 or (w.stays[at] else true) or (w.heads[at] else 0) == 0 {
+      continue
+    }
+    if empty(&c, &w, at) { found = true }
+  }
+  if not found { return false }
+  for at in c.order(0) { c.settle(at) }
+  Unused.remove(&c)
+  return true
+}
+
+// Notes what the step [at] does with buffers.
+positional fn look(c: &Edited.Code, w: &Work, at: u32) {
+  let step = c.step(at)
+  let reads = c.reads(at)
+  for k in 0..length(reads) {
+    if c.type(reads[k]).kind != .ptr { continue }
+    // An address so many bytes behind another one is looked at where it is read.
+    if step.op == .offset and length(reads) == 1 { continue }
+    var here = reads[k]
+    var past = step.number
+    for _ in 0..nowhere {
+      let maker = c.maker(here)
+      if c.step(maker).op != .offset or c.step(maker).operands.count != 1 { break }
+      past = sat(past + c.step(maker).number)
+      here = c.read_at(maker, 0)
+    }
+    let room = c.maker(here)
+    if c.step(room).op != .stack { continue }
+    let is_access = step.op == .load or (step.op == .store and k == 1)
+    if not is_access {
+      w.stays[room] = true else { return }
+      continue
+    }
+    let type = c.type(if step.op == .load then c.result(at) else c.read_at(at, 0))
+    let next = w.heads[room] else 0
+    let place = place_in(&c, &w, at, c.place(room).region)
+    // A write in another region may not have run.
+    if step.op == .store and c.place(at).region != c.place(room).region { w.stays[room] = true else { return } }
+    let own = Access(
+      step = at,
+      room = room,
+      at = past,
+      bytes = type.kind.bytes() * type.lanes,
+      place = place,
+      next = next,
+    )
+    c.room.push(&w.all, own)
+    w.heads[room] = w.all.count else { return }
+  }
+}
+
+// The place of the step in [region] that is [at] or that it stands in.
+positional fn place_in(c: &Edited.Code, w: &Work, at: u32, region: u32) -> u32 {
+  var here = at
+  while c.place(here).region != region bound nowhere {
+    here = (c.regions.get(c.place(here).region) else Pir.Region(owner = nowhere)).owner
+    if here == nowhere { return 0 }
+  }
+  return w.places[here] else 0
+}
+
+// Has the reads of the buffer [room] give what was written there, and takes the writes out. Returns `false`, and leaves
+// all as it is, where one of them asks for something else.
+positional fn empty(c: &Edited.Code, w: &Work, room: u32) -> bool {
+  let writes = stack(Lists.List(Access))
+  let reads = stack(Lists.List(Access))
+  var row = w.heads[room] else 0
+  while row != 0 bound nowhere {
+    let one = w.all.get(row - 1) else { return false }
+    if c.step(one.step).op == .store { c.room.push(&writes, one) } else { c.room.push(&reads, one) }
+    row = one.next
+  }
+  let all = writes.used()
+  c.room.sort(items = &all, less = (a, b) { a.at < b.at })
+  // Each place has one write, or the question would be which came last.
+  for k in 1..length(all) { if all[k].at < sat(all[k - 1].at + all[k - 1].bytes) { return false } }
+  let gives = stack(Lists.List(u32))
+  for one in reads.used() {
+    let type = c.type(c.result(one.step))
+    // The first write that ends behind the start of it.
+    var low: u64 = 0
+    var high = length(all)
+    while low < high bound 64 {
+      let middle = low + (high - low) / 2
+      let there = all[middle] else { return false }
+      if sat(there.at + there.bytes) <= one.at { low = middle + 1 } else { high = middle }
+    }
+    let there = all[low] else Access(at = greatest(i64))
+    if there.at >= sat(one.at + one.bytes) {
+      c.room.push(&gives, nowhere)
+      continue
+    }
+    let value = c.read_at(there.step, 0)
+    if there.at != one.at or c.type(value) != type or there.place >= one.place { return false }
+    c.room.push(&gives, value)
+  }
+  if c.room.short { return false }
+  for k in 0..reads.count {
+    let one = reads.get(k) else { break }
+    let value = c.result(one.step)
+    var now = gives.get(k) else nowhere
+    if now == nowhere {
+      let type = c.type(value)
+      now = c.fresh(type, value, "'zero", 0)
+      let row_ = Pir.Step(op = .constant, extra = c.lanes_of(0, type), mark = c.step(one.step).mark)
+      let _ = c.add(row_, c.no_values(), [now], one.step)
+    }
+    c.replace(value, now)
+    c.remove(one.step)
+  }
+  for one in all { c.remove(one.step) }
+  return true
+}
+
+const sample: [u8] = """
+module m
+
+fn @main(%to: ptr 64, %x: u32) -> () effect node {
+  %p = stack 32
+  %q = offset %p + 16
+  store %x, %q + 4
+  %a = load u32, %p + 20
+  %b = load u64, %p + 0
+  %r = stack 8
+  store %x, %r + 0
+  %c = load u64, %r + 0
+  store %a, %to + 0
+  store %b, %to + 8
+  store %c, %to + 16
+  return
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = sample, to = &m, told = &told, from = &arena.source)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 65536]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  Pir.show(of = &m, function = m.functions.get(0) else Pir.Function(), to = &body)
+  c.read(&body)
+  run(&c)
+  let order = c.order(0)
+  // The second buffer stays: what is read there is more than what was written.
+  count(for at in order where c.step(at).op == .stack) == 1
+  count(for at in order where c.step(at).op == .load) == 1
+  let first = first(for at in order where c.step(at).op == .store and c.read_at(at, 1) == c.params(0)[0] { at }) else 0
+  c.read_at(first, 0) == (c.params(0)[1] else 0)
+}
