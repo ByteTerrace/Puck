@@ -414,8 +414,9 @@ export struct Pace {
 /// Where the field lies in front of a step that adds what lies in [by], with 0 in it.
 export positional fn reach(of: Pace, by: Bounds.Range) -> Bounds.Range {
   return Bounds.Range(
-    low = sat(sat(of.start.low + of.gain.low) - by.low),
-    high = sat(sat(of.start.high + of.gain.high) - by.high),
+    // Remove the pending step before adding the start. A saturated sum would lose the open end of a u256.
+    low = sat(of.start.low + sat(of.gain.low - by.low)),
+    high = sat(of.start.high + sat(of.gain.high - by.high)),
   )
 }
 
