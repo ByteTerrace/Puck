@@ -741,6 +741,8 @@ positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Funct
       takes = typed(&c, &m, &s, one.takes),
       gives = typed(&c, &m, &s, one.gives),
     )
+    // Half of its name can be that of the version itself.
+    if c.rows.short { return }
     c.rows.push(&m.openings, opening)
   }
   made.takes = Spans.since(at = at, end = m.openings.count)
@@ -750,6 +752,8 @@ positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Funct
 /// versions that calls ask for. [c] and [to] are room to work in.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   c.own_functions(&m)
+  // Without tables of its own it would put new names into those of another module.
+  if c.is_short() { return }
   if not any(for one in m.openings.used() { one.is_type }) { return }
   let s = stack(Closer)
   s.rows = Merged.by_symbol(&c.rows, &m)
