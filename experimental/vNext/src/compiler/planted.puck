@@ -225,6 +225,17 @@ positional fn help(b: &Bench, c: &Checking.Checking, m: &Pir.Module) {
     if row >= m.functions.count or (blocks[row] else false) { continue }
     if one.is_exported or has_block(&c, name) { asked[row] = true else { break } }
   }
+  // Closing a function leaves its name on an empty body. Its versions have the calls, even when
+  // only a test supplies the type or function that makes a version.
+  for k in 0..m.functions.count {
+    if (blocks[k] else false) { continue }
+    let one = m.functions.get(k) else { break }
+    let full = Pir.text(of = &m, symbol = one.name)
+    let name = written(full)
+    if name == full { continue }
+    let root = row_of(&m, b.home.rows, name)
+    if (asked[root] else false) { asked[k] = true else { break } }
+  }
   let by_blocks = Meanings.reached(&m, &b.room, &b.home.known, blocks)
   let by_others = Meanings.reached(&m, &b.room, &b.home.known, asked)
   b.helpers = b.room.zeros(m.functions.count)
@@ -430,7 +441,6 @@ positional fn show(
   name: [u8],
   one: &Case,
 ) {
-  var is_hidden = false
   var is_compared = false
   // A private function without a block is asked through those that call it, since nobody else can.
   var has_own = false
@@ -444,16 +454,13 @@ positional fn show(
       let other = row_of(&n, now.rows, full)
       if row >= m.functions.count or not (leads[other] else false) { continue }
       has_own = true
-      if not can_ask(&c, &m, f, row) {
-        is_hidden = true
-        continue
-      }
+      if not can_ask(&c, &m, f, row) { continue }
       is_compared = true
       if ask(&b, &c, &m, &now, f, row, other, &one) { return }
     }
     if has_own and is_compared { break }
   }
-  one.hidden = is_hidden and not is_compared
+  one.hidden = not is_compared
 }
 
 // Holds the function [f] against the one with the mistake. Returns whether that decides what the mistake is.
