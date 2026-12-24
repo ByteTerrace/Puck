@@ -4,14 +4,15 @@
 /// its type does not hold. The question is then whether the left side can have a value that the right side does not
 /// have.
 ///
-/// [RuleTrials] tries the same rules on drawn values, with the real [Rules.find] and [Rules.replace]. That finds what
-/// is wrong in those two. This finds what is wrong in a rule.
+/// [RuleTrials] tries the same rules on drawn values, with the real [Rewrites.find] and [Rewrites.replace]. That finds
+/// what is wrong in those two. This finds what is wrong in a rule.
 module RuleProofs
 import Arenas
 import Audits
 import BitProofs
 import Chance
 import Circuits
+import Integers
 import Kinds
 import Lists
 import Pir
@@ -70,8 +71,16 @@ struct Given {
 struct Pick { on: u32 = 0 base: u32 = 0 }
 
 // A quotient of two numbers without a sign and what is left, each of as many bits as its type has. [odd] is [y] without
-// the low bits that are known to be clear.
-struct Division { x: Spans.Span y: Spans.Span odd: Spans.Span quotient: Spans.Span rest: Spans.Span kind: Kinds.Kind }
+// the low bits that are known to be clear, and [low] says how many these are.
+struct Division {
+  x: Spans.Span
+  y: Spans.Span
+  odd: Spans.Span
+  quotient: Spans.Span
+  rest: Spans.Span
+  kind: Kinds.Kind
+  low: u32 = 0
+}
 
 // An odd number, and what gives 1 with it in 64 bits.
 struct Inverse { of: Spans.Span is: Spans.Span }
@@ -111,7 +120,11 @@ struct Rule {
   // What came of the comparisons of these numbers.
   orders: Lists.List(u32)
   divisions: Lists.List(Division)
+  // Those whose divisor has low bits that are known to be clear. What is divided by the rest is in [divisions].
+  scaled: Lists.List(Division)
   inverses: Lists.List(Inverse)
+  // The letters as they were met, whose words are the parameters of the question.
+  met: Lists.List(u32)
   // Whether no code has these types, or [Rules] refuses them; whether the right side is made and is no code that can be;
   // and whether something is there that nothing is known of.
   is_off: bool
@@ -198,6 +211,8 @@ positional fn letter(r: &Rule, term: Rules.Term, kind: Kinds.Kind) -> Given {
     needs(&r, Circuits.same(&c, made.word, least) ^ 1)
   }
   r.letters[nth] = made
+  c.room.push(&r.met, wrap(u32(nth)))
+  c.room.push(&r.w.params, made.word)
   if is_constant { return made }
   // Between which numbers it lies counts only where the rule asks for that.
   if asks_of(r.terms, .low, nth) {
@@ -303,12 +318,17 @@ positional fn passes(r: &Rule, second: bool) {
 positional fn with_lowest(r: &Rule, kind: Kinds.Kind, power: u32) -> Given {
   let c = &r.w.c
   let wide = kind.width()
-  if power >= wide {
+  if power > wide {
     passes(&r, false)
     return number(&r, 0, kind)
   }
   let has_sign = kind.is_signed()
   let way = if has_sign then next_sign(&r) else 0
+  // The one behind the last bit is 0, which has none.
+  if power == wide {
+    if way != 0 { r.is_off = true }
+    return number(&r, 0, kind)
+  }
   let is_top = power + 1 == wide
   // The least number is the only one with a sign whose highest bit is its lowest.
   if way == 3 or (has_sign and (way == 2) != is_top) { r.is_off = true }
@@ -333,6 +353,23 @@ enum Asks: u8 {
   lowest = 6  // The rule works with its lowest set bit.
 }
 
+// Whether the condition of the rule cannot hold without the term [k]: it is all of it, or joined with the rest by `and`
+// alone.
+positional fn is_needed(terms: [Rules.Term], k: u32) -> bool {
+  let left = terms[1] else { return false }
+  let right = terms[wrap(1 + left.size)] else { return false }
+  var at = wrap(1 + left.size + right.size)
+  while at <= k bound Rules.most {
+    if at == k { return true }
+    let one = terms[at] else { return false }
+    if one.is != .step or one.op != .bits_and { return false }
+    let first = terms[wrap(at + 1)] else { return false }
+    let second = wrap(at + 1 + first.size)
+    at = if k < second then wrap(at + 1) else second
+  }
+  return false
+}
+
 positional fn asks_alone(terms: [Rules.Term], nth: u32) -> Asks {
   let own = terms[1] else { return .nothing }
   for k in 0..length(terms) {
@@ -341,13 +378,16 @@ positional fn asks_alone(terms: [Rules.Term], nth: u32) -> Asks {
     let after = terms[k + 2] else next
     let third = terms[k + 3] else after
     let is_mine = next.is == .constant and next.number == nth
+    // Each constant is one of these cases, wherever that stands.
+    if term.is == .step and term.op == .bits_and and is_mine and after.op == .negate and is_letter(terms, k + 3, nth) {
+      return .lowest
+    }
+    // Behind an `or` or a `not` the rest says nothing of the constant.
+    if k > own.size and not is_needed(terms, k) { continue }
     if term.is == .power {
       if is_mine { return .power }
       let is_first = after.is == .constant and after.number == nth and third.number == 1
       if next.is == .step and next.op == .add and is_first { return .below }
-    }
-    if term.is == .step and term.op == .bits_and and is_mine and after.op == .negate and is_letter(terms, k + 3, nth) {
-      return .lowest
     }
     if term.is == .step and term.op == .equal and is_mine {
       if after.is == .one { return .one }
@@ -636,7 +676,13 @@ positional fn quotient(r: &Rule, x: Spans.Span, y: Spans.Span) -> Division {
     let by = Circuits.number(&c, 1u256 << (low & 255), count)
     let whole = Polynomials.product(&r.w.here.sums, &c, times, by) else Circuits.product(&c, times, by, count)
     let rest = Polynomials.sum(&r.w.here.sums, &c, x, whole, true)
-    return Division(x = x, y = y, odd = made.y, quotient = made.quotient, rest = rest, kind = kind)
+    let all = Division(x = x, y = y, odd = made.y, quotient = made.quotient, rest = rest, kind = kind, low = low)
+    if not any(for had in r.scaled.used() {
+      Circuits.same(&c, had.x, x) == Circuits.yes and Circuits.same(&c, had.y, y) == Circuits.yes
+    }) {
+      c.room.push(&r.scaled, all)
+    }
+    return all
   }
   return odd_quotient(&r, x, y, kind)
 }
@@ -705,6 +751,11 @@ positional fn times_of(r: &Rule, x: Spans.Span, y: Spans.Span) -> Spans.Span {
 positional fn inverse(r: &Rule, of: Given) -> Given {
   let c = &r.w.c
   let number = widened(&r, of, exact)
+  let own: u256? = Circuits.known(&c, number)
+  if let one = own {
+    let back = Integers.inverse_mod_power_of_two(n = wrap(u64(one)) | 1)
+    return Given(word = Circuits.number(&c, back, exact), sign = .above)
+  }
   for had in r.inverses.used() {
     if Circuits.same(&c, had.of, number) == Circuits.yes { return Given(word = had.is, sign = .above) }
   }
@@ -732,7 +783,8 @@ positional fn inverse(r: &Rule, of: Given) -> Given {
 const most_tried: u32 = 8
 
 // Says of each division by a number that has an inverse what ties its quotient to the product with that. A number is
-// no more than a quotient exactly where as many times the divisor are no more than what was divided.
+// no more than a quotient exactly where as many times the divisor are no more than what was divided. Where the divisor is
+// `by << low`, all of that is asked of what lies above the low bits ([put_scaled]).
 positional fn put_inverses(r: &Rule, lemmas: &Lemmas) {
   let c = &r.w.c
   let p = &r.w.here
@@ -746,22 +798,31 @@ positional fn put_inverses(r: &Rule, lemmas: &Lemmas) {
       for made in r.divisions.used() {
         if made.y.count != count or Circuits.same(&c, made.y, by) != Circuits.yes { continue }
         c.room.push(&own, made)
-        c.room.push(&tried, made.quotient)
         if Circuits.known(&c, made.x) != none and own.count > 1 { continue }
         // Where nothing is left this is the quotient, and nothing times whatever is nothing.
         let times = times_of(&r, made.x, back)
         let zero = Circuits.number(&c, 0, count)
         c.room.push(&turned, times)
-        c.room.push(&turned, Polynomials.sum(&p.sums, &c, zero, times, true))
-        let left = times_of(&r, made.rest, back)
-        let is_none = Circuits.any_of(&c, made.rest) ^ 1
+        if has_signs(&r) { c.room.push(&turned, Polynomials.sum(&p.sums, &c, zero, times, true)) }
+        // The rest may have fewer bits than the sum that it is.
+        let rest = Polynomials.sum(&p.sums, &c, made.x, times_of(&r, made.quotient, made.y), true)
+        let left = times_of(&r, rest, back)
+        let is_none = Circuits.any_of(&c, rest) ^ 1
         Ways.say(&p, &c, .nothing, Circuits.either(&c, is_none ^ 1, Circuits.any_of(&c, left) ^ 1))
       }
       if own.count == 0 { continue }
       let is_kept = Circuits.any_of(&c, by)
       let kind: Kinds.Kind = if count == 32 then .u32 else .u64
-      c.room.push_all(&tried, turned.used())
-      for made in own.used() {
+      let ends = stack(Lists.List(Spans.Span))
+      let is_scaled = put_scaled(&r, by, back, &tried, &turned, &ends)
+      if not is_scaled {
+        c.room.push_all(&tried, turned.used())
+        for made in own.used() { if Circuits.known(&c, made.x) != none { c.room.push(&ends, made.quotient) } }
+      }
+      // What was divided on the left side stands first, and is no more than what the right side divides.
+      for k in 0..own.count {
+        let made = own.get(k) else { break }
+        if k != 0 { c.room.push(&tried, (own.get(k - 1) else made).quotient) }
         // By 2 or more a number becomes at most half of it.
         let is_more = Circuits.any_of(&c, Circuits.part(by, 1, sat(count - 1)))
         let falls = Circuits.less(&c, above(&r, made.x, 1), made.quotient, false) ^ 1
@@ -772,16 +833,20 @@ positional fn put_inverses(r: &Rule, lemmas: &Lemmas) {
           let is = Circuits.differ(&c, Circuits.less(&c, made.quotient, nth, false) ^ 1, within) ^ 1
           Ways.say(&p, &c, .most, Circuits.either(&c, is_kept ^ 1, is))
         }
-        if not lemmas.turns[if count == 32 then 0 else 1] { continue }
+      }
+      for end in ends.used() {
+        if not has_signs(&r) or not lemmas.turns[if count == 32 then 0 else 1] { break }
         for nth in turned.used() {
-          let sum = Polynomials.sum(&p.sums, &c, nth, made.quotient, false)
+          let sum = Polynomials.sum(&p.sums, &c, nth, end, false)
           let other = Polynomials.sum(&p.sums, &c, Circuits.number(&c, 0, count), nth, true)
-          Ways.say(&p, &c, .proved, turn_of(&c, nth, made.quotient, sum, other))
+          Ways.say(&p, &c, .proved, turn_of(&c, nth, end, sum, other))
         }
       }
       // The products by one number are in the order of what it was multiplied with.
       for x in tried.used() {
-        for y in tried.used() {
+        for made in own.used() {
+          let y = made.quotient
+          if Circuits.same(&c, x, y) == Circuits.yes { continue }
           let first = BitProofs.product_fits(&r.w, kind, x, by)
           let second = BitProofs.product_fits(&r.w, kind, y, by)
           let is_less = Circuits.less(&c, y, x, false) ^ 1
@@ -792,6 +857,60 @@ positional fn put_inverses(r: &Rule, lemmas: &Lemmas) {
       }
     }
   }
+}
+
+// Whether a number of the rule can lie below zero, so that the opposite of one may be asked about.
+positional fn has_signs(r: &Rule) -> bool { return any(for one in r.letters { is_signed(one.kind) }) }
+
+// The same for the divisions by [by] with more low bits that are clear, of which [back] knows nothing. Says of each what
+// the product of the whole number with [back] has to do with that of the number without those bits, and puts instead of
+// what is in [turned] these products there, what they are without the low bits into [tried], and the quotients with as
+// many low bits into [ends]. Returns whether there is one.
+positional fn put_scaled(
+  r: &Rule,
+  by: Spans.Span,
+  back: Spans.Span,
+  tried: &Lists.List(Spans.Span),
+  turned: &Lists.List(Spans.Span),
+  ends: &Lists.List(Spans.Span),
+) -> bool {
+  let c = &r.w.c
+  let p = &r.w.here
+  let zero = Circuits.number(&c, 0, by.count)
+  var is_any = false
+  for made in r.scaled.used() {
+    if made.y.count != by.count or Circuits.same(&c, made.odd, by) != Circuits.yes { continue }
+    if not is_any { turned.truncate(0) }
+    is_any = true
+    let low = min(made.low, by.count)
+    let high = sat(by.count - low)
+    if Circuits.known(&c, made.x) != none {
+      c.room.push(&ends, Circuits.joined(&c, Circuits.number(&c, 0, low), Circuits.part(made.quotient, 0, high)))
+      if turned.count != 0 { continue }
+    }
+    let whole = times_of(&r, made.x, back)
+    let upper = above(&r, made.x, low)
+    let part = times_of(&r, upper, back)
+    // Of an odd number neither product has other low bits that are clear than what it is made of.
+    let is_more = Circuits.any_of(&c, Circuits.part(made.x, 0, low))
+    for takes in stack([false, true]) {
+      if takes and not has_signs(&r) { break }
+      let times = if takes then Polynomials.sum(&p.sums, &c, zero, whole, true) else whole
+      let own = above(&r, times, low)
+      c.room.push(&turned, times)
+      c.room.push(&tried, own)
+      let has_more = Circuits.any_of(&c, Circuits.part(times, 0, low))
+      Ways.say(&p, &c, .nothing, Circuits.differ(&c, has_more, is_more) ^ 1)
+      let one = if takes then Polynomials.sum(&p.sums, &c, zero, part, true) else part
+      let is_one = Circuits.same(&c, Circuits.part(own, 0, high), Circuits.part(one, 0, high))
+      Ways.say(&p, &c, .nothing, Circuits.either(&c, is_more, is_one))
+      let from = if takes then Polynomials.sum(&p.sums, &c, zero, upper, true) else upper
+      let again = times_of(&r, own, by)
+      let is_back = Circuits.same(&c, Circuits.part(again, 0, high), Circuits.part(from, 0, high))
+      Ways.say(&p, &c, .nothing, Circuits.either(&c, is_more, is_back))
+    }
+  }
+  return is_any
 }
 
 positional fn is_sum(op: Pir.Op) -> bool {
@@ -869,7 +988,8 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   }
   if kind == .snorm16 and not op.is_comparison() and not is_order { mismatches(&r, is_left) }
   if kind == .ptr and not op.is_comparison() { mismatches(&r, is_left) }
-  if kind.is_signed() and (op == .rotate_left or op == .rotate_right) { mismatches(&r, is_left) }
+  let turns = op == .rotate_left or op == .rotate_right
+  if turns and kind != .u32 and kind != .u64 { mismatches(&r, is_left) }
   if (op == .negate or op == .absolute) and not is_signed(kind) { mismatches(&r, is_left) }
   if r.is_off or r.is_wrong or r.is_lost { return Given(word = Circuits.number(&c, 0, gives.width()), kind = gives) }
   var fits = Circuits.yes
@@ -1094,6 +1214,10 @@ positional fn worked(r: &Rule, op: Pir.Op, a: Given, b: Given) -> Given {
     needs(&r, Circuits.same(&c, x, Circuits.number(&c, 1 << 127, exact)) ^ 1)
     return divided(&r, a, b).quotient
   }
+  if op == .remainder {
+    needs(&r, Circuits.any_of(&c, y))
+    return divided(&r, a, b).rest
+  }
   r.is_lost = true
   return none_there
 }
@@ -1143,7 +1267,13 @@ positional fn given(r: &Rule, k: u32, is_right: bool) -> Given depth deepest bou
     if a.kind == .none and b.kind == .none and d.kind == .none { return worked(&r, term.op, a, b) }
     let kind = if term.op != .select and a.kind != .none then a.kind else if b.kind != .none then b.kind else d.kind
     let x = if term.op == .select then a else typed(&r, a, kind, term.wraps)
-    let y = if term.parts > 1 then typed(&r, b, kind, term.wraps) else x
+    var y = if term.parts > 1 then typed(&r, b, kind, term.wraps) else x
+    let by = r.terms[second] else term
+    if term.op == .remainder and by.is == .step and by.op == .negate and b.kind == .none {
+      // What is left has the sign of what is divided, so `x % -a` is `x % a` where `-a` fits.
+      let size = given(&r, wrap(second + 1), is_right) else Given()
+      y = typed(&r, size, kind, term.wraps)
+    }
     let z = if term.parts > 2 then typed(&r, d, kind, term.wraps) else y
     let wraps = is_sum(term.op) and (term.wraps or not (r.case.claims or not r.has_sums))
     if term.op != .select and (x.kind != y.kind or y.kind != z.kind) { mismatches(&r, not is_right) }
@@ -1216,8 +1346,12 @@ struct Case {
   signs: u32 = 0
 }
 
-/// What [settle] finds beside its answer: how many types the rule asked for, and how many steps the search took.
-export struct Told { asked: u32 steps: u64 cases: u64 }
+/// The number that a letter stands for where a rule is wrong.
+export struct Number { letter: u8 kind: Kinds.Kind value: u256 }
+
+/// What [settle] finds beside its answer: how many types the rule asked for, how many steps the search took in how many
+/// cases, and the numbers for which the right side has another value, where some were found.
+export struct Told { asked: u32 steps: u64 cases: u64 numbers: [Number; 26] count: u32 }
 
 /// What comes of the first rule of [terms] with the types [types], which are places in [kinds]: the worst of all its
 /// cases. It works in [arena], and goes back to where that is now.
@@ -1265,7 +1399,8 @@ positional fn goes_on(case: &Case, terms: [Rules.Term], end: End, worst: Outcome
   let asked = stack([bool; 7])
   for nth in 0..26u32 { asked[u8(asks_power(terms, nth))] = true }
   let has_second = asked[u8(Asks.second)]
-  let has_power = asked[u8(Asks.power)] or asked[u8(Asks.below)] or asked[u8(Asks.count)] or asked[u8(Asks.lowest)]
+  let has_lowest = asked[u8(Asks.lowest)]
+  let has_power = asked[u8(Asks.power)] or asked[u8(Asks.below)] or asked[u8(Asks.count)] or has_lowest
   sat(case.signs += 1)
   if not end.power and not end.second and case.signs < 1u32 << min(2 * u64(end.signs), 16) { return true }
   case.signs = 0
@@ -1273,7 +1408,7 @@ positional fn goes_on(case: &Case, terms: [Rules.Term], end: End, worst: Outcome
   if has_second and not end.power and not end.second and case.second < exact { return true }
   case.second = 0
   sat(case.power += 1)
-  if has_power and not end.power and case.power < exact { return true }
+  if has_power and not end.power and case.power < exact + (if has_lowest then 1 else 0) { return true }
   case.power = 0
   case.claims = true
   // What holds of sums that wrap holds where they fit as well, if the right side has none that would have to fit then.
@@ -1319,9 +1454,8 @@ positional fn proved(r: &Rule, lemmas: &Lemmas, terms: [Rules.Term], case: Case,
     // Then the rule is wrong wherever it holds.
     let met = BitProofs.decide(&r.w, Circuits.yes)
     sat(told.steps += met.steps)
-    return if met.answer == .found and r.w.unknowns.all.count == 0 then .differs
-        else if met.answer == .never then .unmatched
-        else .unknown
+    if met.answer == .never { return .unmatched }
+    return shown(&r, met.answer, &told)
   }
   if r.bases.count > 2 {
     // Often the order of the numbers says all, whatever they are.
@@ -1331,8 +1465,20 @@ positional fn proved(r: &Rule, lemmas: &Lemmas, terms: [Rules.Term], case: Case,
   }
   let found = BitProofs.decide(&r.w, r.same ^ 1)
   sat(told.steps += found.steps)
-  if found.answer == .never { return .proved }
-  return if found.answer == .unknown or r.w.unknowns.all.count != 0 then .unknown else .differs
+  return if found.answer == .never then .proved else shown(&r, found.answer, &told)
+}
+
+// What a question says that was not answered by a proof. The numbers that were found are put into [told].
+positional fn shown(r: &Rule, answer: Solver.Answer, told: &Told) -> Outcome {
+  if answer != .found or r.w.unknowns.all.count != 0 { return .unknown }
+  told.count = 0
+  for k in 0..min(r.met.count, length(told.numbers)) {
+    let letter = min(r.met.get(k) else 0, 25)
+    let value = r.w.numbers.get(sat(r.w.numbers.count - r.met.count) + k) else 0
+    told.numbers[k] = Number(letter = 'a' + u8(letter), kind = r.letters[letter].kind, value = value)
+    told.count = k + 1
+  }
+  return .differs
 }
 
 // Makes the gates of the rule in [case]: [Rule.same] says where the premise holds whether both sides are the same, or
@@ -1363,7 +1509,8 @@ positional fn built(r: &Rule, lemmas: &Lemmas, terms: [Rules.Term], case: Case) 
     let holds = given(&r, condition, false) else Given()
     if r.is_off or r.is_wrong { return .unmatched }
     if r.is_lost { return .unknown }
-    needs(&r, Circuits.any_of(&c, holds.word))
+    // A `not` turns all bits of a truth value over, of which the lowest says it.
+    needs(&r, Circuits.at(&c, holds.word, 0))
   }
   for k in 0..26 {
     let kind = r.letters[k].kind
@@ -1443,6 +1590,13 @@ const samples: [Sample] = [
   Sample(text = "x < y => true when high(x) <= low(y)", first = 1, outcome = .differs),
   // a number below zero that is shifted,
   Sample(text = "x / a => x >> log(a) when power(a)", first = 2, outcome = .differs),
+  // a constant that can be another one, as the condition does not need it to be a power of two,
+  Sample(text = "x & a => x & (a & -a) when power(a) or a == 3", first = 1, outcome = .differs),
+  Sample(text = "x & a => x & (a & -a) when not power(a)", first = 1, outcome = .differs),
+  // or one that can be 0, which has no lowest bit,
+  Sample(text = "x | a => x | (a | ((a & -a) == 0))", first = 1, outcome = .differs),
+  // the quotient of a constant below zero, which lies nearer to 0,
+  Sample(text = "x + a => x + (((a / 2) << 1) + (a & 1))", first = 2, outcome = .differs),
   // and ends that lie the wrong way round.
   Sample(text = "clamp(x, a, b) => max(x, a) when b >= high(x)", first = 1, outcome = .differs),
   // Two operands that can have two types, which no operation takes, unless something asks for one of both,
@@ -1476,17 +1630,20 @@ property(nth: u32 in 0..length(samples)) {
 // Rules for which something is said of numbers that no gate shows: of quotients, of an inverse and of an order.
 const audited: [[u8]] = [
   "x % a => x % -a when a < 0", "x % a => x - x / a * a when a != 0 and bits(x) <= 64",
-  "x - ((x / a) << b) == 0 => (x & (a - 1)) == 0 when once and a == 1 << b",
-  "x - x / a * a == 0 => wrap(word(x) * inverse(a)) <= top(word(x)) / a when once and odd(a) and unsigned(x) and bits(x) <= 64",
-  half_of_top, "x - x / a * a == 0 => (x & ((a & -a) - 1)) == 0 and (x >> log(a & -a)) % (a / (a & -a)) == 0 when once",
+  "x - ((x / a) << b) == 0 => (x & (a - 1)) == 0 when once and a == 1 << b", whole_top, half_of_top,
+  "x - x / a * a == 0 => (x & ((a & -a) - 1)) == 0 and (x >> log(a & -a)) % (a / (a & -a)) == 0 when once",
   "max(x, y) - min(x, y) => if x > y then wrap(x - y) else wrap(y - x) when once",
   "clamp(clamp(x, a, b), c, d) => clamp(x, max(a, c), min(b, d)) when max(a, c) <= min(b, d) and exact(x)",
   "x <= a or b <= x => wrap(u64(x) - (a + 1)) > b - a - 2 when a + 1 < b and bits(x) <= 64 and exact(x)",
   "min(x, y) => x when high(x) <= low(y)"
 ]
 
+const whole_top: [u8] = """
+x - x / a * a == 0 => rotr(wrap(word(x) * inverse(a / (a & -a))), log(a & -a)) <= top(word(x)) / a when once and a > 1 and unsigned(x) and bits(x) <= 64
+"""
+
 const half_of_top: [u8] = """
-x - x / a * a == 0 => wrap(word(x) * inverse(a) + top(word(x)) / 2 / a) <= top(word(x)) / 2 / a * 2 when once and odd(a) and a > 1 and not unsigned(x) and bits(x) <= 64
+x - x / a * a == 0 => rotr(wrap(word(x) * inverse(a / (a & -a)) + top(word(x)) / 2 / a * (a & -a)), log(a & -a)) <= top(word(x)) / 2 / a * 2 when once and a > 1 and not power(a) and not unsigned(x) and bits(x) <= 64
 """
 
 // Everything that is said on the way to a proof is so for true numbers, and so is what the rule says.
@@ -1525,13 +1682,11 @@ property(seed: u64) {
   var at: u32 = 1
   for nth in 0..r.inputs.count {
     let word = r.inputs.get(nth) else Spans.Span()
-    // Only an odd number has an inverse. The divisor is the last letter there.
-    let odd: u128 = if r.inverses.count != 0 and nth + 1 == r.inputs.count then 1 else 0
     let place = Circuits.at(&r.w.c, word, 0) >> 1
     a.room.push(&widths, sat(place - at))
     a.room.push(&widths, word.count)
     for _ in 0..most_drawn { a.room.push(&given, 0) }
-    for k in 0..most_drawn { a.room.push(&given, drawn(seed, wrap(place * most_drawn + k), word.count) | odd) }
+    for k in 0..most_drawn { a.room.push(&given, drawn(seed, wrap(place * most_drawn + k), word.count)) }
     at = sat(place + word.count)
   }
   a.wide = widths.used()

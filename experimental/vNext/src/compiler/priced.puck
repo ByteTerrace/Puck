@@ -17,6 +17,7 @@ import CodeKeys
 import Cores
 import Costs
 import Edited
+import Excerpts
 import Inliner
 import Interfaces
 import KeptModules
@@ -37,6 +38,7 @@ import Supplied
 import Supplies
 import Texts
 import Views
+import Worked
 
 const nowhere: u32 = Pir.nowhere
 
@@ -110,6 +112,12 @@ export fn trouble(b: &Bench) -> [u8] { return b.why[0..b.why_bytes] else "" }
 export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [u32], separate: bool) -> bool {
   let nothing = stack(Stores.Store)
   return b.weave(&m, roots, separate, &nothing) and b.link(&by, &m, roots, &nothing)
+}
+
+/// Works out the calls of [m] whose arguments are known, as [Images.make] does before all else for the code of a world.
+export positional fn work_out(b: &Bench, m: &Pir.Module) {
+  Supplied.run(&b.code, &b.made, &m)
+  let _ = Worked.run(&b.code, &b.made, &m, Worked.patience)
 }
 
 /// Puts small functions of [m] into those that call them. [m] can be a copy of a module that is priced again: the rows
@@ -776,6 +784,32 @@ positional fn linked(s: &Sessions.Session, at: u32, own: &Pir.Module, only: [u8]
   let functions = s.linked(at, &own, false, only)
   s.merge.marks = outer
   return functions != 0
+}
+
+/// Where the statement stands in the function [name], such as `Shop.total`, or `total` for one of the module [home],
+/// that the rules of the operators do not come to an end with ([Edited.Endless]), as `shop.puck:12:3`, or nothing if
+/// the function does not show that by itself. A program is made without that knowledge, so this makes the function
+/// again.
+export positional fn endless_at(s: &Sessions.Session, by: &Pages.System, home: [u8], name: [u8]) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = name))
+  let first = rest.read_part('.')
+  let at = s.find(if rest.rest == "" then home else first) else { return "" }
+  let symbol = alone(&s, at, if rest.rest == "" then name else rest.rest) else { return "" }
+  let m = stack(Pir.Module)
+  m = s.merge.to
+  let b = stack(Bench)
+  var place: [u8] = ""
+  if b.open(&by, false) and not b.make(&by, &m, [symbol], false) and b.linker.bench.code.endless.is_so {
+    let mark = b.linker.bench.code.endless.mark
+    let from = s.merge.origins.get((m.marks.get(mark) else Pir.Mark()).step) else Merged.Origin()
+    let source = s.sources.get((s.parts.get(from.module) else Sessions.Part()).source) else Sessions.Source()
+    if from.mark != 0 and source.text != "" {
+      let spot = Excerpts.position(source.text, byte_in(&s, &m, mark, false))
+      place = s.room.joined([source.path, ":", s.room.decimal(spot.line), ":", s.room.decimal(spot.column)])
+    }
+  }
+  b.close()
+  return place
 }
 
 /// The byte at which the statement begins that the mark of a step of [Sessions.Session.merge] is of, in the source of

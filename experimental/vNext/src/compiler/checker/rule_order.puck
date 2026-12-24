@@ -1,0 +1,233 @@
+/// The order that every rule goes down in, so that any number of rules ends, in any order of use and whoever wrote
+/// them.
+///
+/// Each operator has its [Weight]. One expression is lower than another if it is a part of that, or if its operator is
+/// lighter and all its operands are lower than the whole other one, or if both have operators of one weight and the
+/// operands are lower, whatever their order (Dershowitz, Orderings for Term-Rewriting Systems, 1982: the recursive path
+/// order, with operands as multisets). Constants are the lowest and all of one height, since they are worked out.
+///
+/// So `x % a` can become `x - x / a * a`, three operators for one, and `x | y` cannot become `y | x`. What is lower
+/// stays so inside any other expression, and with anything in the place of a name. No expression has an endless way
+/// down. That is why a rule can be looked at by itself, and why nobody has to know the rules of others.
+module RuleOrder
+import Pir
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+
+/// How heavy an operator is, or what else a part can be. A new operator takes its place here. Rules that go the way of
+/// the ones that are there stay right then.
+export enum Weight: u8 {
+  constant = 0
+  value = 1
+  conversion = 2   /// `i64(x)`, `word(x)` and `raw(x)`.
+  flip = 3         /// `~x`.
+  bits = 4         /// `&`, `|` and `^` of numbers.
+  turned_left = 5  /// `rotl`.
+  turned_right = 6  /// `rotr`.
+  left = 7         /// `<<`.
+  right = 8        /// `>>`.
+  negative = 9
+  sum = 10         /// `+` and `-`.
+  absolute = 11
+  opposite = 12    /// `not`.
+  comparison = 13
+  joint = 14       /// `and` and `or`, and `^` of truth values.
+  choice = 15      /// `if`.
+  extreme = 16     /// `min` and `max`.
+  clamp = 17
+  product = 18
+  quotient = 19
+  rest = 20
+}
+
+/// A part of one side: an operator, a name or what is made of constants alone. Its operands follow it, each with all of
+/// its own.
+export struct Part {
+  weight: Weight
+  /// For a name the number of it, and for an operator what tells it from others of its weight.
+  what: u32 = 0
+  /// Whether its operands can trade places, and whether they stand the other way round than those of its like: `x > y`
+  /// is `y < x`.
+  trades: bool = false
+  turned: bool = false
+  /// How many parts it is with all below it.
+  size: u32 = 1
+  /// Where it stands in the source.
+  node: u32 = 0
+}
+
+/// How a part of the left side stands to one of the right side, whatever the names stand for.
+export enum Stands: u8 {
+  open = 0      /// Nothing is known.
+  at_least = 1  /// It is not lower.
+  alike = 2     /// It is as high.
+  above = 3     /// It is higher.
+}
+
+/// The weight of [op], which joins truth values if it is of [truths].
+export positional fn weight_of(op: Pir.Op, truths: bool) -> Weight {
+  if op.is_comparison() { return .comparison }
+  if op.within(.bits_and, .bits_xor) { return if truths then .joint else .bits }
+  if op == .complement { return if truths then .opposite else .flip }
+  if op == .remainder { return .rest }
+  if op == .divide { return .quotient }
+  if op == .multiply { return .product }
+  if op == .clamp { return .clamp }
+  if op == .least or op == .greatest { return .extreme }
+  if op == .select { return .choice }
+  if op == .absolute { return .absolute }
+  if op == .add or op == .subtract { return .sum }
+  if op == .negate { return .negative }
+  if op == .shift_right { return .right }
+  if op == .shift_left { return .left }
+  if op == .rotate_right { return .turned_right }
+  if op == .rotate_left { return .turned_left }
+  return .conversion
+}
+
+/// How each part of [left] stands to each of [right], those to the first one's first: [stands] reads it. That takes a
+/// few steps for each two parts.
+export positional fn compare(room: &Supplies.Supply, left: [Part], right: [Part]) -> [Stands] {
+  let all: &[Stands] = room.zeros(length(left) * length(right))
+  // What stands below a part has a higher number.
+  for i in 1..=length(left) {
+    let a: u32 = wrap(u32(length(left) - i))
+    for j in 1..=length(right) {
+      let b: u32 = wrap(u32(length(right) - j))
+      let made = one(all, left, right, a, b)
+      all[place(a, b, length(right))] = made else { continue }
+    }
+  }
+  return all
+}
+
+// Where in the table the parts [a] and [b] stand, if the right side has [count].
+positional fn place(a: u32, b: u32, count: u64) -> u64 { return wrap(u64(a) * count + b) }
+
+/// How the part [a] of the left side stands to the part [b] of the right side, which has [count] parts.
+export positional fn stands(all: [Stands], count: u64, a: u32, b: u32) -> Stands {
+  return if b < count then (all[place(a, b, count)] else .open) else .open
+}
+
+positional fn one(all: [Stands], left: [Part], right: [Part], a: u32, b: u32) -> Stands {
+  let x = left[a] else { return .open }
+  let y = right[b] else { return .open }
+  if y.weight == .constant {
+    // A name can stand for a constant.
+    return if x.weight == .constant then .alike else if x.weight == .value then .at_least else .above
+  }
+  if x.weight == .constant { return .open }
+  if x.weight == .value { return if y.weight == .value and x.what == y.what then .alike else .open }
+  let count = length(right)
+  let xs = operands(left, a)
+  let ys = operands(right, b)
+  for k in 0..xs.count { if stands(all, count, xs.nth(k), b) != .open { return .above } }
+  if y.weight == .value or u8(x.weight) < u8(y.weight) { return .open }
+  if x.weight == y.weight { return joined(all, count, xs, ys) }
+  for k in 0..ys.count { if stands(all, count, a, ys.nth(k)) != .above { return .open } }
+  return .above
+}
+
+/// The operands of a part.
+export struct Operands { first: u32 = 0 second: u32 = 0 third: u32 = 0 count: u32 in 0..=3 = 0 }
+
+/// The operand of [of] at [nth].
+export positional fn nth(of: Operands, nth: u32) -> u32 {
+  return if nth == 0 then of.first else if nth == 1 then of.second else of.third
+}
+
+/// The operands of the part [of].
+export positional fn operands(parts: [Part], of: u32) -> Operands {
+  let whole = parts[of] else { return Operands() }
+  let end = wrap(of + whole.size)
+  let first = wrap(of + 1)
+  if first >= end { return Operands() }
+  let second = after(parts, first)
+  if second >= end { return Operands(first = first, count = 1) }
+  let third = after(parts, second)
+  if third >= end { return Operands(first = first, second = second, count = 2) }
+  return Operands(first = first, second = second, third = third, count = 3)
+}
+
+positional fn after(parts: [Part], at: u32) -> u32 { return wrap(at + (parts[at] else Part(weight = .constant)).size) }
+
+// How the operands [xs] together stand to [ys]. Each of [ys] is lower than one of [xs], which can be there for several,
+// or not higher than one that is there for it alone.
+positional fn joined(all: [Stands], count: u64, xs: Operands, ys: Operands) -> Stands {
+  var best: Stands = .open
+  var ways: u32 = 1
+  for _ in 0..ys.count { wrap(ways *= xs.count) }
+  for way in 0..ways {
+    var rest = way
+    var higher: u32 = 0
+    var level: u32 = 0
+    var fits = true
+    var is_alike = true
+    for k in 0..ys.count {
+      let nth = rest % max(xs.count, 1)
+      rest = rest / max(xs.count, 1)
+      let own = 1u32 << (nth % 4)
+      let how = stands(all, count, xs.nth(nth % 3), ys.nth(k))
+      if how == .above {
+        higher = higher | own
+      } else {
+        if how == .open or level & own != 0 { fits = false }
+        level = level | own
+        is_alike = is_alike and how == .alike
+      }
+    }
+    if not fits or higher & level != 0 { continue }
+    // One that is there for nothing is left over.
+    let made: Stands = if higher != 0 or popcount(level) < xs.count then .above
+        else if is_alike then .alike
+        else .at_least
+    if u8(made) > u8(best) { best = made }
+  }
+  return best
+}
+
+/// Whether both sides are the same but for their constants, and for operands that can trade places.
+export positional fn is_same(room: &Supplies.Supply, left: [Part], right: [Part]) -> bool {
+  let all: &[bool] = room.zeros(length(left) * length(right))
+  let count = length(right)
+  for i in 1..=length(left) {
+    let a: u32 = wrap(u32(length(left) - i))
+    for j in 1..=count {
+      let b: u32 = wrap(u32(count - j))
+      let x = left[a] else { continue }
+      let y = right[b] else { continue }
+      if x.weight != y.weight or x.what != y.what { continue }
+      let xs = operands(left, a)
+      let ys = operands(right, b)
+      if xs.count != ys.count { continue }
+      var fits = false
+      for turn in 0..2 {
+        let is_turned = (turn == 1) != (x.turned != y.turned)
+        if turn == 1 and not x.trades { continue }
+        var same = true
+        for k in 0..xs.count {
+          let other = if is_turned and xs.count == 2 then 1 - min(k, 1) else k
+          same = same and (all[place(xs.nth(k), ys.nth(other), count)] else false)
+        }
+        fits = fits or same
+      }
+      all[place(a, b, count)] = fits else { continue }
+    }
+  }
+  return all[0] else false
+}
+
+/// The innermost part of the right side that is not lower than the whole left side.
+export positional fn blamed(all: [Stands], right: [Part]) -> u32 {
+  let count = length(right)
+  var at: u32 = 0
+  while at < count bound nowhere {
+    let below = operands(right, at)
+    var next = at
+    for k in 0..below.count { if stands(all, count, 0, below.nth(k)) != .above { next = below.nth(k) } }
+    if next == at { return at }
+    at = next
+  }
+  return at
+}

@@ -57,6 +57,7 @@ export enum Fault: u32 {
   shader = 2           /// A step that only shaders run.
   kind = 3             /// A kind that no processor here works on.
   frame = 4            /// A buffer that does not fit a frame.
+  endless = 5          /// The rules of the operators do not come to an end ([Edited.Code.endless]).
 }
 
 export struct Note {
@@ -921,6 +922,42 @@ positional fn is_halves(s: &Work, step: Pir.Step) -> bool {
       and s.low_half(s.read_at(step, 1)) != nowhere
 }
 
+// A value under a mask that is joined with itself [by] bits further up, or none where [value] is [nowhere].
+struct Twin { value: u32 = nowhere by: u32 in 0..=3 = 0 }
+
+// What [step] spreads, if none of the bits meets another. That is a product with 3, 5 or 9, for which there is one
+// instruction, as the steps of `Bits.spread2` need it.
+positional fn twin_of(s: &Work, step: Pir.Step) -> Twin {
+  if step.op != .bits_or or s.type_of(result(step)) != Pir.single(kind = .u64) { return Twin() }
+  for k in 0..2 {
+    let shift = s.maker(s.read_at(step, k))
+    let value = s.read_at(step, 1 - k)
+    let from = s.maker(value)
+    if shift.op != .shift_left or s.read_at(shift, 0) != value or from.op != .bits_and { continue }
+    let by = s.constant(s.read_at(shift, 1)) else { continue }
+    let mask = s.constant(s.read_at(from, 1)) else s.constant(s.read_at(from, 0)) else { continue }
+    let bits: u64 = wrap(u64(mask))
+    if by >= 1 and by <= 3 and bits & wrap(bits << by) == 0 { return Twin(value = value, by = by) }
+  }
+  return Twin()
+}
+
+// Has the shift of each value that is spread go, unless something else reads it.
+positional fn find_twins(s: &Work) {
+  for step in s.b.steps {
+    let one = s.twin_of(step)
+    if one.value == nowhere { continue }
+    for v in s.reads(step) {
+      if v == one.value { continue }
+      let note = &s.notes[v] else { continue }
+      wrap(note.uses -= 1)
+      if note.uses != 0 { continue }
+      note.unmade = true
+      if let from = &s.notes[one.value] { wrap(from.uses -= 1) }
+    }
+  }
+}
+
 positional fn find_shuffles(s: &Work) {
   let b = s.b
   s.find_loose()
@@ -1269,7 +1306,7 @@ positional fn divide(s: &Work, step: Pir.Step) -> Spans.Span {
       return if step.op == .divide then d.quotient else d.rest
     }
   }
-  s.quotient_bits = clamp(raw(step.mean) >> 16, 1, 129) - 1
+  s.quotient_bits = bits_of(step)
   let x = stack(Lists.List(Operations.Operand))
   let y = stack(Lists.List(Operations.Operand))
   let quotients = stack(Lists.List(Operations.Operand))
@@ -1990,6 +2027,10 @@ positional fn compared(s: &Work, step: Pir.Step) -> Compared {
     y = was
     op = op.mirrored()
   }
+  // Nothing without a sign lies below 0.
+  if is_zero_pair(y) and not has_sign(kind) {
+    op = if op == .greater then .unequal else if op == .at_most then .equal else op
+  }
   if op != .equal and op != .unequal and is_number(y.low) and is_number(y.high) {
     let last = if has_sign(kind) then greatest(u64) >> 1 else greatest(u64)
     if (op == .greater or op == .at_most) and not (y.low.number == greatest(u64) and y.high.number == last) {
@@ -2008,14 +2049,62 @@ positional fn part_of(share: u32, when: bool) -> u32 {
   return sat(Operations.always - share)
 }
 
-// Goes to [label] where [condition] is [when]. [share] is how often it holds. Data decides where [guessed].
+// How often a condition holds, and how often a processor does not foresee it ([Pir.Step.wrong]).
+struct Odds { holds: u32 = Operations.unknown wrong: u16 = 0 }
+
+positional fn turned_odds(of: Odds) -> Odds { return Odds(holds = part_of(of.holds, false), wrong = of.wrong) }
+
+positional fn odds_of(step: Pir.Step) -> Odds { return Odds(holds = share_of(step), wrong = step.wrong) }
+
+// The odds of [condition], one of the two that another one is made of. What counts places of the source has no count of
+// its own for it: then it has [whole].
+positional fn held_odds(s: &Work, condition: u32, whole: Odds) -> Odds depth deepest bound most_calls {
+  let held = s.note(condition).held
+  if held == nowhere { return whole }
+  let step = s.step_of(held)
+  let own = if step.op == .complement then turned_odds(s.held_odds(s.read_at(step, 0), Odds())) else odds_of(step)
+  return if own.holds == Operations.unknown then whole else own
+}
+
+positional fn rarer(share: u32) -> u32 { return min(share, sat(Operations.always - share)) }
+
+// The odds of the second operand of an `and` or an `or` for the times that the first one leaves it open. [whole] are those
+// of both together, [first] and [second] those of each by itself.
+positional fn behind(op: Pir.Op, whole: Odds, first: Odds, second: Odds) -> Odds {
+  if whole.holds == Operations.unknown or first.holds == Operations.unknown { return Odds() }
+  let open: u32 = if op == .bits_and then first.holds else sat(Operations.always - first.holds)
+  let both: u32 = if op == .bits_and then min(whole.holds, first.holds) else sat(whole.holds - first.holds)
+  if open == 0 { return Odds(holds = whole.holds) }
+  let made = u32(min(u64(both) * Operations.always / open, Operations.always))
+  // It is as hard to foresee as for all times, by how often it goes the rarer way.
+  let all = if second.holds == Operations.unknown then 0u32 else rarer(second.holds)
+  if second.wrong == 0 or all == 0 { return Odds(holds = made) }
+  let missed: u64 = u64(second.wrong - 1) * rarer(made) / all
+  return Odds(holds = made, wrong = u16(min(missed, 65534) + 1))
+}
+
+example {
+  let half = Operations.always / 2
+  let part = Operations.always / 4
+  // Of the half that the first one leaves, the second one holds in half.
+  behind(.bits_or, Odds(holds = half + part), Odds(holds = half), Odds()).holds == half
+  behind(.bits_and, Odds(holds = part), Odds(holds = half), Odds()).holds == half
+  // With one count for both the first one has it all.
+  behind(.bits_or, Odds(holds = part), Odds(holds = part), Odds()).holds == 0
+  behind(.bits_and, Odds(holds = part), Odds(holds = part), Odds()).holds == Operations.always
+  behind(.bits_or, Odds(), Odds(holds = half), Odds()) == Odds()
+  // Twice as often the rarer way is missed twice as often.
+  behind(.bits_and, Odds(holds = part), Odds(holds = half), Odds(holds = part, wrong = 101)).wrong == 201
+}
+
+// Goes to [label] where [condition] is [when], which holds by [odds]. Data decides where [guessed].
 positional fn branch(
   s: &Work,
   condition: u32,
   when: bool,
   label: u32,
   guessed: bool,
-  share: u32,
+  odds: Odds,
 ) depth deepest bound most_calls {
   let held = s.note(condition).held
   let step = s.step_of(held)
@@ -2023,7 +2112,8 @@ positional fn branch(
   if held == nowhere {
     let row = Operations.Operation(
       number = wrap(i32(label)),
-      share = part_of(share, when),
+      bits = odds.wrong,
+      share = part_of(odds.holds, when),
       traits = traits,
       code = .jump_unless,
       kind = .bool,
@@ -2035,29 +2125,28 @@ positional fn branch(
   let a = s.read_at(step, 0)
   let b = s.read_at(step, 1)
   if step.op == .complement {
-    s.branch(a, not when, label, guessed, part_of(share, false))
+    s.branch(a, not when, label, guessed, turned_odds(odds))
     return
   }
   if step.op == .bits_and or step.op == .bits_or {
-    let taken = part_of(share, when)
+    // The second operand is only asked where the first one leaves it open, so its jump goes as often as that says.
+    let first = s.held_odds(a, odds)
+    let second = behind(step.op, odds, first, s.held_odds(b, Odds()))
     if (step.op == .bits_or) == when {
-      // Where it is never gone, neither operand has it go.
-      let each = if taken == 0 then (if when then 0u32 else Operations.always) else Operations.unknown
-      s.branch(a, when, label, false, each)
-      s.branch(b, when, label, guessed, each)
+      s.branch(a, when, label, false, first)
+      s.branch(b, when, label, guessed, second)
       return
     }
     let past = s.label()
-    let each = if taken == Operations.always then (if when then Operations.always else 0u32) else Operations.unknown
-    s.branch(a, not when, past, false, each)
-    s.branch(b, when, label, guessed, each)
+    s.branch(a, not when, past, false, first)
+    s.branch(b, when, label, guessed, second)
     s.mark(past, false)
     return
   }
   if when and s.kind_of(a) == .float32 {
     // With no number on one side neither of two opposite comparisons holds. So the one that was written stays.
     let past = s.label()
-    s.branch(condition, false, past, guessed, Operations.unknown)
+    s.branch(condition, false, past, guessed, Odds())
     s.jump(label)
     s.mark(past, false)
     return
@@ -2065,7 +2154,8 @@ positional fn branch(
   let asked = s.compared(step)
   let row = Operations.Operation(
     number = wrap(i32(label)),
-    share = part_of(share, when),
+    bits = odds.wrong,
+    share = part_of(odds.holds, when),
     traits = traits,
     code = .jump_unless,
     kind = asked.kind,
@@ -2462,9 +2552,15 @@ positional fn select_binary(s: &Work, step: Pir.Step) {
     return
   }
   if s.note(value).low != nowhere { return }
+  let twin = s.twin_of(step)
+  if twin.value != nowhere {
+    s.set(value, [s.word(.multiply, .u64, s.one(twin.value), number((1u64 << twin.by) + 1))])
+    return
+  }
   s.define(value)
   let mixed = kind == .fixed64 and s.kind_of(a) != s.kind_of(b) and (s.kind_of(a) == .unit64 or s.kind_of(b) == .unit64)
   let row = Operations.Operation(
+    bits = if op == .divide then bits_of(step) else 0,
     code = .arithmetic,
     kind = if op == .least or op == .greatest then s.plain_kind(a, b) else kind,
     from = if mixed then .unit64 else kind,
@@ -2602,7 +2698,10 @@ positional fn select_choice(s: &Work, step: Pir.Step) {
     let to = s.lane(value, k)
     let x = s.lane(a, k)
     let y = s.lane(b, k)
-    if asked.wide {
+    // Of two vectors or two numbers of 128 bits only some words may differ.
+    if x == y {
+      s.moves([to], [x])
+    } else if asked.wide {
       s.add(row, [to], [asked.a, asked.b, asked.c, asked.d, x, y])
     } else {
       s.add(row, [to], [asked.a, asked.b, x, y])
@@ -2963,7 +3062,11 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
   }
   if op == .deposit or op == .gather {
     s.define(value)
-    let row = Operations.Operation(code = if op == .deposit then .deposit else .extract, kind = type.kind)
+    let row = Operations.Operation(
+      bits = bits_of(step),
+      code = if op == .deposit then .deposit else .extract,
+      kind = type.kind,
+    )
     s.add(row, [s.one(value)], [s.one(a), s.one(b)])
     return
   }
@@ -2994,7 +3097,7 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
     let bytes = (clamp(step.number, 0, 1 << 32) + 15) / 16 * 16
     if bytes > (1 << 31) - 17 { s.fault = .frame }
     let number = s.room.put(&s.buffers, wrap(u32(bytes)))
-    let row = Operations.Operation(number = wrap(i32(number)), code = .buffer)
+    let row = Operations.Operation(number = wrap(i32(number)), share = turns_of(step), code = .buffer)
     if step.operands.count == 0 {
       s.add(row, [], [])
     } else if (s.constant(a) else 1) != 0 {
@@ -3050,6 +3153,9 @@ positional fn share_of(step: Pir.Step) -> u32 {
   return u32(clamp(mean - 65536, 0, 65536) << 15)
 }
 
+// The usual bits of a quotient or the set ones of a mask, or 0 if nothing says so.
+positional fn bits_of(step: Pir.Step) -> i32 in 0..=128 { return clamp(raw(step.mean) >> 16, 1, 129) - 1 }
+
 // The mean turns of a loop with 16 fractional bits, or [Operations.unknown].
 positional fn turns_of(step: Pir.Step) -> u32 {
   let mean = raw(step.mean)
@@ -3072,13 +3178,13 @@ positional fn choice(s: &Work, m: &Pir.Module, step: Pir.Step) {
       and any(for at in s.steps_in(step.region) { s.step_of(at).op == .fault }) {
     // What ends the program stands behind all the rest, so that nothing jumps over it.
     let label = s.label()
-    s.branch(condition, true, label, false, Operations.unknown)
+    s.branch(condition, true, label, false, Odds())
     s.room.push(&s.later, Later(label = label, region = step.region))
     return
   }
   let otherwise = s.label()
   let end = s.label()
-  s.branch(condition, false, otherwise, step.answers == .guessed, share_of(step))
+  s.branch(condition, false, otherwise, step.answers == .guessed, odds_of(step))
   let results = stack(Lists.List(Operations.Operand))
   for k in 0..step.results.count {
     s.define(wrap(step.results.at + k))
@@ -3174,6 +3280,7 @@ positional fn loop_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
     let row = Operations.Operation(
       turns = if turns == 0 then greatest(u64) else turns,
       number = wrap(i32(round.head)),
+      bits = step.wrong,
       share = turns_of(step),
       traits = if nests then .none else .loops,
     )
@@ -3274,7 +3381,7 @@ positional fn ending(
   let away = s.label()
   // The arm that goes on comes first.
   let turned = s.leaves(step.region, then_way, round.asks) and not s.leaves(step.other, else_way, round.asks)
-  s.branch(s.read_at(step, 0), turned, away, step.answers == .guessed, share_of(step))
+  s.branch(s.read_at(step, 0), turned, away, step.answers == .guessed, odds_of(step))
   let first = if turned then step.other else step.region
   let second = if turned then step.region else step.other
   let second_way = if turned then then_way else else_way
@@ -3343,7 +3450,7 @@ positional fn end_turn(s: &Work, m: &Pir.Module, round: &Round, way: u32, last: 
   }
   if truth == .unknown {
     let exit = if round.results.count == 0 then round.end else s.label()
-    s.branch(asks, false, exit, false, Operations.unknown)
+    s.branch(asks, false, exit, false, Odds())
     if exit != round.end {
       s.room.push(&round.leaving, Leaving(label = exit, given = s.room.put_all(&s.lanes, given.used())))
     }
@@ -3376,6 +3483,7 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module) {
   s.count_uses()
   s.find_conditions()
   s.find_shuffles()
+  s.find_twins()
   s.parameters()
   s.region(&m, 0)
   var done: u32 = 0

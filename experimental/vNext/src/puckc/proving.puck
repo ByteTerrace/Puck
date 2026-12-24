@@ -1,93 +1,75 @@
-/// `puckc proofs`: proves each rule of the compiler for every choice of types that it holds for, and says for which it
-/// found no proof within its steps.
+/// `puckc proofs`: proves each rule of the compiler for every choice of types that it allows, and says of the others
+/// what is wrong or not proved ([RuleDomains]).
 ///
 /// A rule that came out whole is known the next time by its text and by the compiler, from a file beside those of the
-/// modules ([Shelves]). So whoever changes one rule pays for that one. One that is asked for by its number is always
+/// modules ([Shelves]). So whoever changes one rule pays for that one. One that is asked for by itself is always
 /// proved.
 raw module Proving
 import Arenas
 import KeptDigests
-import Kinds
 import Lists
 import OperatorRules
 import Pens
+import RuleDomains
 import RuleProofs
 import Rules
 import Shell
+import Supplies
 import Texts
 import Workspace
 
-// A rule, and what came of it. Each is worked on by one thread, in memory of its own.
+// A rule, and what came of it. Each is worked on by one thread, and what that finds lies in [own].
 struct Task {
   shell: u64
   lemmas: u64
-  nth: u64
+  nth: u64  // The number of the rule from 1, or 0 for one that is not of the compiler.
   text: [u8]
-  is_known: bool
-  is_read: bool
+  terms: Lists.List(Rules.Term)
   key: [u8; Pens.digest_bytes]
-  told: Told
+  is_known: bool
+  is_short: bool
+  own: Arenas.Arena
+  keeps: Supplies.Supply
+  domain: RuleDomains.Domain
 }
 
-struct Told {
-  proved: u64
-  unknown: u64
-  differs: u64
-  steps: u64
-  cases: u64
-  // The names of the types for which it is open, and for which it is wrong.
-  open: Names
-  wrong: Names
-}
-
-struct Names { bytes: [u8; 1024] count: u32 }
-
-positional fn put(to: &Names, text: [u8]) {
-  for byte in text {
-    to.bytes[to.count] = byte else { return }
-    wrap(to.count += 1)
-  }
-}
-
-positional fn text_of(of: &Names) -> [u8] { return of.bytes[0..of.count] else "" }
-
-/// `puckc proofs [<rule>]`.
+/// `puckc proofs [<rule>]`, with the number of a rule or with one that somebody has in mind.
 export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  var only: u64? = none
-  if length(words) != 0 {
-    only = Texts.parse_u64(text = words[0].text) else {
-      let _ = Workspace.refuse(first = "proofs takes the number of a rule", second = "", third = "")
-      return 2
-    }
-  }
-  let arena = stack(Arenas.Arena)
-  if not arena.open(by = &m.system, first = 1 << 27) { return 1 }
-  let lemmas = stack(RuleProofs.Lemmas)
-  RuleProofs.begin(&lemmas, &arena)
-  arena.close()
-  let lines = count(for byte in OperatorRules.table where byte == '\n')
-  let tasks = room([Task; lines], &m.room.from) else { return 1 }
+  let asked = (words[0] else Shell.Path()).text
+  // The rules are counted from 1.
+  let only = Texts.parse_u64(text = asked) else 0
+  let is_own = asked != "" and only == 0
+  let table = if is_own then asked else OperatorRules.table
+  let tasks = room([Task; count(for byte in table where byte == '\n') + 1], &m.room.from) else { return 1 }
   var some: u32 = 0
-  let rest = stack(Texts.Cursor(rest = OperatorRules.table))
+  let rest = stack(Texts.Cursor(rest = table))
   var nth: u64 = 0
-  while length(rest.rest) != 0 bound 1000 {
-    let text = rest.read_until('\n') else { break }
+  while rest.rest != "" bound 1000 {
+    let text = rest.read_part('\n')
     wrap(nth += 1)
-    if text == "" or (only != none and only != nth) { continue }
+    if text == "" or (only != 0 and only != nth) { continue }
     let task = &tasks[some] else { break }
+    if Rules.read(text = text, to = &task.terms, from = &m.room.from) != none or task.terms.count < 3 {
+      return Workspace.refuse(first = "cannot read the rule `", second = text, third = "`")
+    }
     wrap(some += 1)
     task.shell = u64(address(m))
-    task.lemmas = u64(address(lemmas))
-    task.nth = nth
+    task.nth = if is_own then 0 else nth
     task.text = text
     put_key(&m, &task)
   }
-  let home = Workspace.home(&m)
+  let lemmas = stack(RuleProofs.Lemmas)
+  let desk = stack(Arenas.Arena)
+  if not desk.open(by = &m.system, first = 1 << 27) { return 1 }
+  RuleProofs.begin(&lemmas, &desk)
+  desk.close()
+  let home = if asked == "" then Workspace.home(&m) else ""
   let path = if home == "" then "" else m.room.joined([home, "/out/c/rules"])
-  let known = if path == "" or only != none then "" else (m.read(path) else "")
+  let known = if path == "" then "" else (m.read(path) else "")
   let all = stack(Lists.List(u64))
   for k in 0..some {
     let one = &tasks[k] else { break }
+    one.lemmas = u64(address(lemmas))
     one.is_known = has(known, one.key)
     if not one.is_known { m.room.push(&all, u64(address(one))) }
   }
@@ -97,22 +79,22 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let keys = stack(Lists.List(u8))
   for k in 0..some {
     let one = &tasks[k] else { break }
-    let is_whole = one.is_known or is_proved(&one)
-    if is_whole {
+    if one.is_short { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+    let is: RuleDomains.Verdict = if one.is_known then .whole else RuleDomains.verdict(&one.domain)
+    if is == .whole {
       wrap(whole += 1)
       m.room.push_all(&keys, one.key)
     }
-    if one.told.differs != 0 { is_wrong = true }
-    say(&one)
+    if is == .wrong { is_wrong = true }
+    say(&one, is)
+    if not one.is_known { one.own.close() }
   }
-  if path != "" and only == none and all.count != 0 { let _ = m.write(path, keys.used(), false) }
-  Shell.say_number(whole)
-  Shell.say(" rules are proved for all types that they hold for.\n")
+  if path != "" and all.count != 0 { let _ = m.write(path, keys.used(), false) }
+  if not is_own {
+    Shell.say_number(whole)
+    Shell.say(" rules are proved for all types that they allow.\n")
+  }
   return if is_wrong then 1 else 0
-}
-
-positional fn is_proved(one: &Task) -> bool {
-  return one.is_read and one.told.differs == 0 and one.told.unknown == 0 and one.told.proved != 0
 }
 
 // The digest of what the answer follows from: the rule, and the compiler with all that it proves with.
@@ -135,78 +117,44 @@ positional fn has(known: [u8], key: [u8; Pens.digest_bytes]) -> bool {
 fn work_on(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Task], given, 1)[0]
   let m = &view_from_pointer(&[Shell.Shell], ptr(one.shell), 1)[0]
-  let arena = stack(Arenas.Arena)
-  if not arena.open(by = &m.system, first = 1 << 27) { return 1 }
   let lemmas = &view_from_pointer(&[RuleProofs.Lemmas], ptr(one.lemmas), 1)[0]
-  one.is_read = rule(&arena, &lemmas, one.text, &one.told)
-  arena.close()
+  one.is_short = true
+  let desk = stack(Arenas.Arena)
+  if not desk.open(by = &m.system, first = 1 << 27) { return 1 }
+  if one.own.open(by = &m.system, first = 1 << 16) {
+    one.keeps.open(&one.own.source)
+    one.is_short = not RuleDomains.ask(one.terms.used(), &lemmas, &desk, &one.keeps, &one.domain)
+  }
+  desk.close()
   return 0
 }
 
-positional fn say(one: &Task) {
-  let told = &one.told
-  Shell.say_number(one.nth)
-  Shell.say(if told.differs != 0 then " WRONG "
-      else if not one.is_known and not is_proved(&one) and told.proved + told.unknown == 0 then " none  "
-      else if told.unknown != 0 then " part  "
-      else " whole ")
+const verdicts: [[u8]; 4] = ["whole ", "never ", "part  ", "WRONG "]
+
+positional fn say(one: &Task, is: RuleDomains.Verdict) {
+  if one.nth != 0 {
+    Shell.say_number(one.nth)
+    Shell.say(" ")
+  }
+  Shell.say(verdicts[u8(is)])
   Shell.say(one.text)
+  Shell.say("\n    ")
   if one.is_known {
-    Shell.say("\n    known from before\n")
+    Shell.say("known from before\n")
     return
   }
-  Shell.say("\n    proved for ")
-  Shell.say_number(told.proved)
-  Shell.say(" choices of types")
-  if told.unknown != 0 {
-    Shell.say(", no proof for ")
-    Shell.say_number(told.unknown)
-    Shell.say(":")
-    Shell.say(text_of(&told.open))
+  if is == .whole {
+    Shell.say("proved for ")
+    Shell.say_number(one.domain.answers.count)
+    Shell.say(" choices of types")
+  } else {
+    let told = stack(Lists.List(u8))
+    RuleDomains.say(&one.domain, &one.keeps, &told)
+    Shell.say(told.used())
   }
-  if told.differs != 0 {
-    Shell.say(", wrong for ")
-    Shell.say_number(told.differs)
-    Shell.say(":")
-    Shell.say(text_of(&told.wrong))
-  }
-  Shell.say(", in ")
-  Shell.say_number(told.steps)
+  Shell.say(if is == .whole then ", in " else " In ")
+  Shell.say_number(one.domain.steps)
   Shell.say(" steps and ")
-  Shell.say_number(told.cases)
+  Shell.say_number(one.domain.cases)
   Shell.say(" cases\n")
-}
-
-// Proves the rule [text] for each choice of types, in memory of [arena]. Returns `false` if it cannot be read.
-positional fn rule(arena: &Arenas.Arena, lemmas: &RuleProofs.Lemmas, text: [u8], told: &Told) -> bool {
-  let terms = stack(Lists.List(Rules.Term))
-  if Rules.read(text = text, to = &terms, from = &arena.source) != none { return false }
-  let types = stack([u32; RuleProofs.most_types])
-  while true bound 10000 {
-    let one = stack(RuleProofs.Told)
-    let worst = RuleProofs.settle(&arena, &lemmas, terms.used(), types, &one)
-    sat(told.steps += one.steps)
-    sat(told.cases += one.cases)
-    if worst == .proved { sat(told.proved += 1) }
-    if worst == .unknown { sat(told.unknown += 1) }
-    if worst == .differs { sat(told.differs += 1) }
-    if worst == .unknown or worst == .differs {
-      let to = if worst == .unknown then &told.open else &told.wrong
-      for k in 0..min(one.asked, RuleProofs.most_types) {
-        put(&to, if k == 0 then " " else "/")
-        put(&to, Kinds.name(of = RuleProofs.kinds[types[k]] else .none))
-      }
-    }
-    // The next choice of the types that were asked for.
-    var at = min(one.asked, RuleProofs.most_types)
-    while at != 0 bound 4 {
-      at -= 1
-      if at + 1 < length(types) { types[at + 1] = 0 }
-      wrap(types[at] += 1)
-      if types[at] < length(RuleProofs.kinds) { break }
-      if at == 0 { return true }
-    }
-    if one.asked == 0 { return true }
-  }
-  return true
 }

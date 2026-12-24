@@ -1,0 +1,76 @@
+// Rules that go past the room for them, by one each.
+module OperatorRules
+/// Lines that are too long.
+export rules table(x, y, a: const) {
+  // says X012 "This side has 65 names, numbers and operations, and a rule has room for 64"
+  x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      => x
+  // says X012 "The left side has 7 operators whose operands can trade places, and a rule can have 6"
+  x + x + x + x + x + x + x + x => x
+  // One less of each is a rule.
+  ~(~(~(x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x
+      - x)))
+      => x
+  x + x + x + x + x + x + x => x
+}

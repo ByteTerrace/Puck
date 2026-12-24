@@ -19,6 +19,7 @@ import Equations
 import KeptProofs
 import Lists
 import Merged
+import OperatorRules
 import Pages
 import Pir
 import Proofs
@@ -31,6 +32,7 @@ import Swaps
 import Texts
 import TrialCode
 import Tried
+import Values
 
 const nowhere: u32 = Pir.nowhere
 
@@ -159,6 +161,13 @@ positional fn settle(
     if work.short or room.short or code.room.short {
       room.mark_short()
       return
+    }
+    if code.endless.is_so {
+      let told = stack(Texts.Writer(to = stack([u8; 2048])))
+      told.write("The rules of the operators do not come to an end: ")
+      Values.say_endless(&code.endless, OperatorRules.table, &told)
+      Tried.put_failure(&c, &room, &failures, .unproved, test.line, room.copy(told.shortened()))
+      continue
     }
     if known.tells { tell_questions(&m, &room, &desk, rows, row - 1, limits.used(), log.used(), &known, &keeps) }
     if is_spared { wrap(known.replayed += 1) } else { wrap(known.anew += 1) }

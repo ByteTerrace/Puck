@@ -107,6 +107,7 @@ export positional fn run_operation(w: &Writer.Work) {
       w.run(.fault)
     }
     accumulate { accumulate(&w) }
+    bits { bits(&w) }
     turn {
       w.n = wrap(number(&w, 1))
       w.n = ((w.n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
@@ -118,6 +119,11 @@ export positional fn run_operation(w: &Writer.Work) {
 }
 
 // ---- whole numbers
+
+// Whether a register holds zeros above the 4 bytes of a value of this kind, so that operations on 4 bytes do.
+positional fn is_half(kind: Kinds.Kind) -> bool {
+  return kind == .u32 or kind == .u16 or kind == .u8 or kind == .bool
+}
 
 // Fits the result to its kind, whose bits above are lost.
 positional fn normalize(w: &Writer.Work, kind: Kinds.Kind) {
@@ -151,9 +157,10 @@ positional fn arithmetic(w: &Writer.Work) {
 positional fn integer(w: &Writer.Work) {
   let o = w.o
   let kind = o.kind
-  // On 4 bytes the upper half of a register becomes zero, as a u32 has it even where it wraps.
+  // On 4 bytes the upper half of a register becomes zero, as a u32 has it even where it wraps. The kinds below that are
+  // cut to their size then.
   let word = kind != .u32
-  w.size = if word then 8 else 4
+  w.size = if is_half(kind) then 4 else 8
   if o.mode == .saturate and (o.op == .add or o.op == .subtract or o.op == .multiply) {
     held(&w)
     return
@@ -169,10 +176,6 @@ positional fn integer(w: &Writer.Work) {
   if o.op == .add and o.number > 0 {
     w.n = o.number
     w.run(.round_word)
-    return
-  }
-  if o.op == .bits_and and o.number == 1 {
-    w.run(.without)
     return
   }
   if o.op == .shift_left or o.op == .shift_right {
@@ -193,7 +196,6 @@ positional fn integer(w: &Writer.Work) {
   if is_number(&w, 0) and not is_number(&w, 1) and commutes(o.op) { w.swap(0, 1) }
   if o.op == .least or o.op == .greatest {
     let less: Notes.Condition = if not spread(kind) then .below else if is_zero(&w, 1) then .sign else .less
-    w.size = 8
     w.how = u8(if o.op == .least then Notes.other(less) else less)
     w.run(if less == .sign then .least_sign else .least)
     return
@@ -235,6 +237,10 @@ positional fn by_number(w: &Writer.Work, word: bool) -> bool {
     } else if c < 0xFFFFFFFF {
       w.n = (i64(c) ^ 0x80000000) - 0x80000000
       w.run(.mask)
+    } else if c & wrap(c + 1) == 0 and c != greatest(u64) {
+      // The number of its ones is shorter than the mask.
+      w.n = 64 - i64(lzcnt(c))
+      w.run(.low_bits_of)
     } else {
       return false
     }
@@ -256,6 +262,25 @@ positional fn by_number(w: &Writer.Work, word: bool) -> bool {
   }
   if word and o.mode == .wrap { normalize(&w, o.kind) }
   return true
+}
+
+// ---- single bits
+
+positional fn bits(w: &Writer.Work) {
+  w.size = if is_half(w.o.kind) then 4 else 8
+  let counted = is_number(&w, 1)
+  if counted { w.n = wrap(number(&w, 1)) }
+  match w.o.bit {
+    without { w.run(.without) }
+    clear_lowest { w.run(.clear_lowest) }
+    lowest { w.run(.lowest) }
+    up_to_lowest { w.run(.up_to_lowest) }
+    low { w.run(if counted then .low_bits_of else .low_bits) }
+    field { w.run(.field) }
+    set { w.run(.set_bit) }
+    clear { w.run(.clear_bit) }
+    flip { w.run(.flip_bit) }
+  }
 }
 
 positional fn rotate(w: &Writer.Work) {
@@ -439,7 +464,7 @@ positional fn unary(w: &Writer.Work) {
     }
   } else if o.op == .complement {
     w.n = if kind == .bool then 1 else if kind == .u8 then 0xFF else 0xFFFF
-    w.size = if kind == .bool or bytes(kind) == 8 or spread(kind) then 8 else 4
+    w.size = if is_half(kind) then 4 else 8
     w.run(if kind == .bool or kind == .u8 or kind == .u16 then .turn_bits else .complement)
   } else {
     w.size = size
@@ -533,6 +558,8 @@ positional fn fixed(w: &Writer.Work) {
     }
     w.n = bits
     w.m = 64 - i64(bits)
+    // A quotient near 1 has as many bits as there are behind the point.
+    w.k = if o.bits != 0 then i64(o.bits) else bits
     w.run(if narrow then .divide_half else if is_short then .divide_short else .divide_word)
     w.run(.divide_round)
     if narrow { w.run(.divide_held) }
@@ -731,15 +758,29 @@ positional fn condition(op: Pir.Op, signed: bool) -> Notes.Condition {
       else (if signed then .greater_or_equal else .above_or_equal)
 }
 
+// The condition that holds where the comparison of `o` does, which is one of numbers of `kind`. A bit is in the carry.
+positional fn condition_of(o: Operations.Operation, kind: Kinds.Kind) -> Notes.Condition {
+  if o.traits & .bit != .none { return if o.op == .equal then .above_or_equal else .below }
+  return condition(o.op, spread(kind))
+}
+
 // Compares the first two operands, or the first four words, and returns the condition that then holds.
 positional fn compared(w: &Writer.Work) -> Notes.Condition {
   let o = w.o
   let kind = Operations.compares(o)
   let signed = spread(kind)
   let size = bytes(kind)
+  w.tells = .all
   if is_pair(kind) {
     if o.op == .equal or o.op == .unequal {
-      w.run(.same_pair)
+      // A word is what it differs from 0 by, so that nothing need be done to it.
+      if is_zero(&w, 0) { w.swap(0, 2) }
+      if is_zero(&w, 1) { w.swap(1, 3) }
+      if is_zero(&w, 2) {
+        w.swap(0, 1)
+        w.swap(2, 3)
+      }
+      w.run(if not is_zero(&w, 3) then .same_pair else if is_zero(&w, 2) then .zero_pair else .same_low)
       return condition(o.op, false)
     }
     if o.op == .greater or o.op == .at_most {
@@ -757,6 +798,10 @@ positional fn compared(w: &Writer.Work) -> Notes.Condition {
   }
   if is_memory(&w, 1) and o.traits & .tests != .none { w.swap(0, 1) }
   w.size = if size == 8 then 8 else 4
+  if o.traits & .bit != .none {
+    w.run(.test_bit)
+    return condition_of(o, kind)
+  }
   if is_memory(&w, 0) and size != 2 { w.size = size }
   if o.traits & .tests != .none {
     if not is_memory(&w, 0) and is_number(&w, 1) {
@@ -768,10 +813,17 @@ positional fn compared(w: &Writer.Work) -> Notes.Condition {
     w.run(.test)
     return condition(o.op, signed)
   }
-  let sides = signed and (o.op == .less or o.op == .at_least)
-  if is_zero(&w, 1) and w.held(0) and (sides or o.op == .equal or o.op == .unequal) {
+  if is_zero(&w, 1) and w.held(0) {
+    let c = by_sign(o, signed) else {
+      // This leaves the flags as a comparison with zero does.
+      w.run(.test_zero)
+      return condition(o.op, signed)
+    }
+    // The arithmetic in front may have left them, which then say nothing right of an overflow.
+    w.tells = if is_zero_or_not(c) then .zero else .sign
+    w.how = if w.tells == .zero then 1 else 0
     w.run(.sign)
-    return if o.op == .less then .sign else if o.op == .at_least then .no_sign else condition(o.op, true)
+    return c
   }
   w.run(.compare)
   return condition(o.op, signed)
@@ -782,15 +834,29 @@ positional fn stands(w: &Writer.Work, count: u32) -> bool {
   if w.asking or w.stands == 0 { return false }
   let by = w.f.operations[w.stands - 1] else { return false }
   let o = w.o
-  if Operations.compares(by) != Operations.compares(o) or (by.traits ^ o.traits) & .tests != .none { return false }
+  let how = by.traits ^ o.traits
+  if Operations.compares(by) != Operations.compares(o) or how & (.tests | .bit) != .none { return false }
   let had = Operations.used(by, &w.f)
   for k in 0..count {
     let a = had[k] else { return false }
     let b = w.uses[k] else { return false }
     if a.value != b.value or a.number != b.number { return false }
   }
-  return by.op == o.op or count == 2
+  if by.op == o.op { return true }
+  if count != 2 or w.tells == .all { return count == 2 }
+  let c = by_sign(o, spread(Operations.compares(o))) else { return false }
+  return w.tells == .sign or is_zero_or_not(c)
 }
+
+// The condition for a comparison with zero that the sign of a number answers, or whether it is zero.
+positional fn by_sign(o: Operations.Operation, signed: bool) -> Notes.Condition? {
+  if o.op == .equal or (o.op == .at_most and not signed) { return .equal }
+  if o.op == .unequal or (o.op == .greater and not signed) { return .unequal }
+  if not signed { return none }
+  return if o.op == .less then .sign else if o.op == .at_least then .no_sign else none
+}
+
+positional fn is_zero_or_not(c: Notes.Condition) -> bool { return c == .equal or c == .unequal }
 
 // The condition that the operation at hand asks for: `a != b` and then `a < b` compare once.
 positional fn tested(w: &Writer.Work) -> Notes.Condition {
@@ -799,7 +865,8 @@ positional fn tested(w: &Writer.Work) -> Notes.Condition {
   let count: u32 = if is_pair(kind) then 4 else 2
   let c = if not stands(&w, count) then compared(&w)
       else if (w.f.operations[w.stands - 1] else o).op == o.op then w.flags
-      else condition(o.op, spread(kind))
+      else if w.tells != .all then (by_sign(o, spread(kind)) else condition(o.op, spread(kind)))
+      else condition_of(o, kind)
   if w.asking { return c }
   w.stands = w.number + 1 else 0
   w.flags = c
@@ -821,16 +888,56 @@ positional fn set(w: &Writer.Work) {
   if o.kind == .float32 {
     compare_floats(&w)
     w.how = u8(if o.op == .less or o.op == .greater then Notes.Condition.above else Notes.Condition.above_or_equal)
-    w.run(if o.op == .equal then .float_same else if o.op == .unequal then .float_other else .float_ordered)
+    w.run(if o.op == .equal then .float_same else if o.op == .unequal then .float_other else .set_late)
     return
   }
-  w.run(.zero)
+  // Where the flags tell it already, `xor` in front would write them.
+  let ready = is_told(&w)
+  if not ready { w.run(.zero) }
   w.how = u8(compared(&w))
-  w.run(.set)
+  w.run(if ready then .set_late else .set)
+}
+
+// Whether the operation asks for the sign of a number, or whether that is zero, and the instructions in front of it left
+// that in the flags.
+positional fn is_told(w: &Writer.Work) -> bool {
+  let o = w.o
+  let size = bytes(Operations.compares(o))
+  let c = by_sign(o, spread(Operations.compares(o))) else { return false }
+  return o.traits & (.tests | .bit) == .none
+      and is_zero(&w, 1)
+      and size <= 8
+      and w.is_told(0, if is_zero_or_not(c) then 1 else 0, if size == 8 then 8 else 4)
+}
+
+// Whether the second of the two values of a choice goes into the result first, and the flags then choose the other one:
+// a number does, unless the value is there.
+positional fn begins_with_second(w: &Writer.Work) -> bool {
+  return w.is_in(2, 0) or (not is_value(&w, 2) and is_value(&w, 3) and not w.is_in(3, 0))
+}
+
+// Makes the zeros of a choice in front of the comparison, where `xor` can, which writes the flags: the one that goes into
+// the result first only if nothing that the choice reads lies there, and the other one if the comparison needs no
+// register of its own. [Assembler] then loads no zero behind it.
+positional fn clear_ahead(w: &Writer.Work, first: u8 in 2..=4) {
+  if w.asking or w.o.kind == .float32 or stands(&w, first) or is_told(&w) { return }
+  var is_read = any(for k: u8 in 0..4 { w.is_in(k, 0) })
+  w.take(2, first)
+  w.take(3, first + 1)
+  let second = begins_with_second(&w)
+  let clears = is_zero(&w, if second then 2 else 3)
+  let plain = first == 2 and w.held(0) and (is_value(&w, 1) or (is_number(&w, 1) and Notes.is_small(number(&w, 1))))
+  let clears_other = plain and is_zero(&w, if second then 3 else 2)
+  is_read = is_read or w.is_in(2, 0) or w.is_in(3, 0)
+  w.take(2, 2)
+  w.take(3, 3)
+  if clears and not is_read { w.run(.zero) }
+  if clears_other { w.clear_stage() }
 }
 
 positional fn select(w: &Writer.Work) {
   let first: u8 = if is_pair(w.o.from) then 4 else 2
+  clear_ahead(&w, first)
   let c = tested(&w)
   w.take(2, first)
   w.take(3, first + 1)
@@ -839,15 +946,16 @@ positional fn select(w: &Writer.Work) {
     w.run(.choose_float)
     return
   }
+  w.size = if is_half(w.o.kind) then 4 else 8
   if w.asking {
-    // Either way around: a number goes into the result first, unless the value is there.
+    // Either way around.
     w.run(.choose)
     w.again()
     w.swap(2, 3)
     w.run(.choose)
     return
   }
-  if w.is_in(2, 0) or (not is_value(&w, 2) and is_value(&w, 3) and not w.is_in(3, 0)) {
+  if begins_with_second(&w) {
     w.swap(2, 3)
     w.how = u8(Notes.other(c))
   }
@@ -986,7 +1094,7 @@ positional fn deposit(w: &Writer.Work) {
   let word = w.o.kind == .u64
   w.size = if word then 8 else 4
   let mask = if word then number(&w, 1) else number(&w, 1) & 0xFFFFFFFF
-  w.n = if is_number(&w, 1) then popcount(mask) else if word then 32 else 16
+  w.n = if is_number(&w, 1) then popcount(mask) else if w.o.bits != 0 then w.o.bits else if word then 32 else 16
   w.run(if w.o.code == .extract then .extract else .deposit)
 }
 

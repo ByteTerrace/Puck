@@ -258,7 +258,7 @@ positional fn put_step(
   shape: u32,
 ) {
   let number: u64 = wrap(one.number)
-  let mean: u64 = wrap(raw(one.mean))
+  let mean = wrap(u64(raw(one.mean))) ^ (u64(one.wrong) << 48)
   let seldom = stack([
     one.extra.at,
     one.extra.count,

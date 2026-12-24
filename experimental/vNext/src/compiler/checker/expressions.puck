@@ -4502,6 +4502,9 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
     if what.means == .type { return (c.structs.get(what.at) else Checking.Struct()).type }
     if what.means == .later { c.follow(what.why, node) }
     if what.means == .family { return Families.type(&c, what.name, nowhere, node) }
+    // What a module has that shows nothing is not known, and that is told at the import.
+    let is_beyond = kind == .Select and c.meant(c.part(node, 0)).means == .module
+    if is_beyond and what.means == .nothing and not c.is_shown(c.word(node, 0)) { c.follow(.fault, node) }
     let own = c.kind_named(node)
     let is_plain = what.means == .kind and (own.is_integer() or own.is_fixed() or own == .bool)
     return if is_plain then c.plain(own) else 0
@@ -4526,9 +4529,13 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
   if open == 0 or not Opens.is_open(&c, open) { return 0 }
   let given: &[u32] = c.kept.zeros(c.count(all))
   for k in 0..length(given) {
-    given[k] = given_type(&c, c.part(c.part(all, wrap(u32(k))), 0))
-    if given[k] == 0 and c.names_cut(c.part(all, wrap(u32(k)))) { c.follow(.fault, node) }
-    if given[k] == 0 { return 0 }
+    let one = c.part(c.part(all, wrap(u32(k))), 0)
+    given[k] = given_type(&c, one)
+    if given[k] != 0 { continue }
+    // Of a module that shows nothing it may be a type, and that is told there.
+    let from = if c.kind(one) == .Select then c.meant(c.part(one, 0)) else Checking.Meaning()
+    if c.names_cut(c.part(all, wrap(u32(k)))) or (from.means == .module and c.is_cut()) { c.follow(.fault, node) }
+    return 0
   }
   return Opens.filled(&c, open, given, node)
 }
