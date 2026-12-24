@@ -12,6 +12,7 @@ import Pens
 import Sessions
 import Shell
 import Shelves
+import Supplies
 import Texts
 import Workspace
 
@@ -81,7 +82,7 @@ positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
 /// `puckc build`.
 export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let s = stack(Sessions.Session)
-  let code = work(&m, words, false, &s, &stack(Sessions.Session))
+  let code = work(&m, words, false, &s, &stack(Sessions.Session), &stack(Workspace.Library), &stack(Supplies.Supply))
   s.close()
   return code
 }
@@ -89,20 +90,22 @@ export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 /// `puckc compose`.
 export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let s = stack(Sessions.Session)
-  let code = work(&m, words, true, &s, &stack(Sessions.Session))
+  let code = work(&m, words, true, &s, &stack(Sessions.Session), &stack(Workspace.Library), &stack(Supplies.Supply))
   s.close()
   return code
 }
 
 /// Does what `puckc compose` does in [s], which holds nothing, and takes from [before] what is the same there
-/// ([Sessions.follow]). Then [before] holds nothing, and [s] stays open for the next time.
+/// ([Sessions.follow]). Then [before] holds nothing, and [s] stays open for the next time, as [library] does in [kept].
 export positional fn again(
   m: &Shell.Shell,
   words: [Shell.Path],
   s: &Sessions.Session,
   before: &Sessions.Session,
+  library: &Workspace.Library,
+  kept: &Supplies.Supply,
 ) -> u32 {
-  let code = work(&m, words, true, &s, &before)
+  let code = work(&m, words, true, &s, &before, &library, &kept)
   before.close()
   return code
 }
@@ -113,6 +116,8 @@ positional fn work(
   plans: bool,
   s: &Sessions.Session,
   before: &Sessions.Session,
+  known: &Workspace.Library,
+  kept: &Supplies.Supply,
 ) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   var out: [u8] = "out"
@@ -142,8 +147,9 @@ positional fn work(
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   s.follow(&before)
-  Workspace.open_library(&m, &library)
+  Workspace.follow_library(&m, &library, &known)
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  if kept.is_open { Workspace.keep_library(&library, &known, &kept) }
   Linking.tell(&m, &s, "reading")
   resume(&m, &s, out, folder)
   s.makes = true
