@@ -155,6 +155,11 @@ positional fn is_slower(now: u64, before: u64) -> bool {
   return now > sat(before + before / 2) and now - min(before, now) > floor
 }
 
+example {
+  not is_slower(30000, 20000) and is_slower(30001, 20000)
+  not is_slower(6000, 1000) and is_slower(6001, 1000)
+}
+
 // The programs: the standard library, the node, each world, and the edits of them.
 positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) {
   m.room.push(&to, Job(name = "std", paths = one_path(&m, m.room.joined([home, "/src/std"]))))
@@ -267,12 +272,22 @@ positional fn find(board: [u8], name: [u8], stage: [u8], to: &[u64; 2]) -> bool 
     for k in 0..2 {
       let word = stack(Texts.Cursor(rest = word_of(&line)))
       let whole_ones = word.read_until('.') else { return false }
-      to[k] = sat(sat((Texts.parse_u64(text = whole_ones) else 0) * 1000)
-          + sat((Texts.parse_u64(text = word.rest) else 0) * 100))
+      if length(word.rest) != 1 { return false }
+      let whole_ms = Texts.parse_u64(text = whole_ones) else { return false }
+      let tenths = Texts.parse_u64(text = word.rest) else { return false }
+      to[k] = whole_ms * 1000 + tenths * 100 else { return false }
     }
     return true
   }
   return false
+}
+
+example {
+  let times = stack([u64; 2])
+  find("std check 10.0 2.3", "std", "check", times)
+  times[0] == 10000 and times[1] == 2300
+  not find("std check x.0 2.3", "std", "check", times)
+  not find("std check 10.0 2.34", "std", "check", times)
 }
 
 // The next word of [line] between blanks.
