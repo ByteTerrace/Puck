@@ -751,8 +751,8 @@ export positional fn renew(c: &Code, to: &Written) {
 }
 
 /// Whether [c] had no memory for some of what was put into it or into the module that it changes. A pass still comes to
-/// its end then, and leaves each function whole: as it was, or as the pass meant it to be. But not all that it was to do
-/// is done, so nobody may go on with that module.
+/// its end then, and leaves each function whole: as it was, or as the pass meant it to be. But not all that it was to
+/// do is done, so nobody may go on with that module.
 export positional fn is_short(c: &Code) -> bool { return c.room.short or c.rows.short }
 
 /// Reads [body] into code that holds nothing yet.
