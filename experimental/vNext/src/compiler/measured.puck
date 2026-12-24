@@ -199,6 +199,8 @@ positional fn read_steps(
   // A single record, with the numbers last. The prefix alone says which functions are alike.
   let p = stack(Pens.Pen)
   p.write(&r.from)
+  // Reserve the fixed part of each step together, before adding its values and names.
+  r.reserve(&p.text, 4 + 31 * u64(w.steps.count))
   let _ = p.word(w.steps.count)
   for step in steps {
     let is_end = step.op.within(.fault, .leave)

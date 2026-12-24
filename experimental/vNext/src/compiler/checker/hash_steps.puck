@@ -15,8 +15,7 @@ import Pir
 import Records
 import TellTypes
 
-// A hash that is being made: the function that puts a word into it, what it is by now, and the word that is
-// not in it yet, of which [filled] bytes are there.
+// The step to call, the running hash and the bytes waiting in the next word.
 struct Work { fold: u32 = 0 hash: u32 = 0 word: u32 = Pir.nowhere filled: u32 = 0 }
 
 positional fn constant(c: &Checking.Checking, kind: Kinds.Kind, number: i256) -> u32 {
@@ -55,18 +54,12 @@ positional fn step_of(c: &Checking.Checking, node: u32) -> u32 {
   return what.at
 }
 
-// What the function [at] makes of the words [reads].
-positional fn called(c: &Checking.Checking, at: u32, reads: [u32]) -> u32 {
-  let to = c.functions.get(at) else Checking.Function(outside = "")
-  let step = Pir.Step(op = .call, symbol = c.symbol(to.name))
-  let made = c.draft.put(step, reads, Pir.single(kind = .u64), Bounds.full(.u64), c.name("h"))
-  c.kept.push(&c.calling, Checking.Called(step = c.draft.code.maker(made), at = at))
-  return made
-}
-
 // Puts [word] into the hash.
 positional fn fold(c: &Checking.Checking, w: &Work, word: u32) {
-  w.hash = called(&c, w.fold, [word, w.hash])
+  let to = c.functions.get(w.fold) else Checking.Function(outside = "")
+  let step = Pir.Step(op = .call, symbol = c.symbol(to.name))
+  w.hash = c.draft.put(step, [word, w.hash], Pir.single(kind = .u64), Bounds.full(.u64), c.name("h"))
+  c.kept.push(&c.calling, Checking.Called(step = c.draft.code.maker(w.hash), at = w.fold))
 }
 
 // Takes the [bytes] low bytes of the word [bits], which has nothing above them.
