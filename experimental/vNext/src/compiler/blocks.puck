@@ -597,7 +597,7 @@ positional fn loaded(c: &Edited.Code, w: &Work, value: u32, at: u32, calls: u32)
   let there = found(&c, &w, value, at, calls)
   if there != nowhere { return there }
   let point = above(&c, &w, own.region, at)
-  let made = note(&c, &w, value, Pir.Step(op = .load, mark = c.step(at).mark), [nowhere], point, calls)
+  let made = note(&c, &w, value, Pir.Step(op = .load, traits = .loose, mark = c.step(at).mark), [nowhere], point, calls)
   point_at(&c, &w, c.maker(made), 0, own.block, own.at)
   return made
 }
@@ -806,7 +806,7 @@ positional fn goes_on(w: &Work, number: u32) {
 
 // Writes [value] at [to] bytes in [into], before the step [at].
 positional fn put(c: &Edited.Code, w: &Work, value: u32, into: u32, to: u32, at: u32) {
-  let step = c.add(Pir.Step(op = .store, mark = c.step(at).mark), [value, nowhere], c.no_values(), at)
+  let step = c.add(Pir.Step(op = .store, traits = .loose, mark = c.step(at).mark), [value, nowhere], c.no_values(), at)
   point_at(&c, &w, step, 1, into, to)
 }
 
@@ -816,7 +816,7 @@ positional fn copy(c: &Edited.Code, w: &Work, found: Found, into: u32, to: u32, 
   while k < found.bytes bound nowhere {
     let piece = StructCopies.piece_of(wrap(found.bytes - k))
     let made = c.fresh(StructCopies.type_of(piece), nowhere, "copied", wrap(w.spots.count + 1))
-    let step = c.add(Pir.Step(op = .load, mark = c.step(at).mark), [nowhere], [made], at)
+    let step = c.add(Pir.Step(op = .load, traits = .loose, mark = c.step(at).mark), [nowhere], [made], at)
     point_at(&c, &w, step, 0, found.block, wrap(found.at + k))
     put(&c, &w, made, into, wrap(to + k), at)
     wrap(k += piece)
