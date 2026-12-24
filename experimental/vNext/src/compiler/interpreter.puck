@@ -108,6 +108,7 @@ export struct Size {
   buffers: u32
   rows: &[Row]
   places: &[u32]       // the lane at which each value begins
+  body: &[Pir.Body]    // its code, one element
 }
 
 /// What a call handed over for a function that its callee leaves open. The lanes from [held] on in [Run.held] are the
@@ -224,7 +225,8 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
 
 // Places the values and the buffers of [f] in its frame, and works out the rows of its steps.
 positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Source) -> bool {
-  let b = stack(Pir.Body)
+  size.body = room([Pir.Body; 1], &from) else { return false }
+  let b = &size.body[0] else { return false }
   if not Pir.show(of = &r.module, function = f, to = &b) { return false }
   let steps = b.steps
   let values = b.values
@@ -941,17 +943,17 @@ example {
 
 // Runs the step that the current call stands at, the long way.
 positional fn run(r: &Run, from: &Memory.Source) -> Stop {
-  let step = r.body.steps[r.now.at] else { return .unknown }
-  let op = u8(step.op)
-  if op >= u8(Pir.Op.call) { return r.leads(step, &from) }
-  let is_worked = op < u8(Pir.Op.load) and step.op != .constant and step.op != .disjoint
-  let stop = if is_worked then r.works(step) else r.reaches(step)
+  let op = (r.body.steps[r.now.at] else Pir.Step()).op
+  if u8(op) >= u8(Pir.Op.call) { return r.leads(&from) }
+  let is_worked = u8(op) < u8(Pir.Op.load) and op != .constant and op != .disjoint
+  let stop = if is_worked then r.works() else r.reaches()
   if stop == .none { wrap(r.now.at += 1) }
   return stop
 }
 
 // A step whose operands say all.
-positional fn works(r: &Run, step: Pir.Step) -> Stop {
+positional fn works(r: &Run) -> Stop {
+  let step = r.body.steps[r.now.at] else { return .unknown }
   let a = stack(Evaluator.Known)
   let b = stack(Evaluator.Known)
   let c = stack(Evaluator.Known)
@@ -1009,7 +1011,8 @@ positional fn claim(r: &Run, a: &Evaluator.Known) {
 }
 
 // A step of more than one lane that has its numbers with it, or one that does more with memory than read or write.
-positional fn reaches(r: &Run, step: Pir.Step) -> Stop {
+positional fn reaches(r: &Run) -> Stop {
+  let step = r.body.steps[r.now.at] else { return .unknown }
   let op = step.op
   let row = &r.rows[r.now.at] else { return .unknown }
   let lanes = r.own()
@@ -1095,7 +1098,8 @@ positional fn writes(r: &Run, at: u64, row: &Row, lanes: [u128]) -> bool {
 
 // ---- Steps that lead elsewhere
 
-positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
+positional fn leads(r: &Run, from: &Memory.Source) -> Stop {
+  let step = r.body.steps[r.now.at] else { return .unknown }
   let op = step.op
   let row = &r.rows[r.now.at] else { return .unknown }
   let first = r.own()[row.a] else 0
@@ -1103,7 +1107,7 @@ positional fn leads(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
   if op == .call {
     let handed = r.handed_over(step.symbol)
     if handed != Pir.nowhere { return r.calls_handed(handed, &from) }
-    if step.extra.count > 0 { return r.hands_over(step, &from) }
+    if step.extra.count > 0 { return r.hands_over(&from) }
     return r.calls_to(r.addresses[step.symbol] else 0, &from)
   }
   if op == .call_pointer { return r.calls_to(wrap(u64(first)), &from) }
@@ -1163,7 +1167,8 @@ positional fn calls_handed(r: &Run, handed: u32, from: &Memory.Source) -> Stop {
 }
 
 // Runs the call [step], which hands something over: functions, and the values around it that these work with.
-positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop {
+positional fn hands_over(r: &Run, from: &Memory.Source) -> Stop {
+  let step = r.body.steps[r.now.at] else { return .unknown }
   let outer = r.bindings.count
   let kept = r.held.count
   let around = wrap(step.carried + step.shared)
@@ -1251,10 +1256,11 @@ positional fn calls_to(r: &Run, address: u64, from: &Memory.Source) -> Stop {
 
 // Begins a call with what was handed on, which lies where its first values do.
 positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
-  let f = r.module.functions.get(function) else { return .unknown }
-  let own = &r.sizes[function] else { return .unknown }
-  if length(own.rows) == 0 and not r.prepare(f, &own, &from) { return .full }
-  let size = own
+  let size = &r.sizes[function] else { return .unknown }
+  if length(size.rows) == 0 {
+    let f = r.module.functions.get(function) else { return .unknown }
+    if not r.prepare(f, &size, &from) { return .full }
+  }
   if r.given.count != size.takes { return .unknown }
   let calls = r.calls[function] else 0
   if length(r.calls) != 0 { r.calls[function] = wrap(calls + 1) else { return .unknown } }
@@ -1277,7 +1283,7 @@ positional fn begin(r: &Run, function: u32, from: &Memory.Source) -> Stop {
   if not Growable.reserve(of = &r.buffers, least = top, from = &from) { return .full }
   if not Growable.push(to = &r.frames, item = new, from = &from) { return .full }
   if size.cycle != 0 {
-    let stop = r.deepens(f, size, caller, &new, depth != 0)
+    let stop = r.deepens(&size, caller, &new, depth != 0)
     if stop != .none { return stop }
   }
   r.now = new
@@ -1291,7 +1297,8 @@ positional fn calls_here(r: &Run) -> bool { return (r.body.steps[r.now.at] else 
 
 // Counts a call on a cycle, and refuses one past a limit that its function states: the stack and the longest time rest
 // on both.
-positional fn deepens(r: &Run, f: Pir.Function, size: Size, caller: Frame, new: &Frame, is_inner: bool) -> Stop {
+positional fn deepens(r: &Run, size: &Size, caller: Frame, new: &Frame, is_inner: bool) -> Stop {
+  let f = r.module.functions.get(new.function) else { return .unknown }
   let outer = r.sizes[caller.function] else { return .unknown }
   let same = is_inner and outer.cycle == size.cycle
   if same {
@@ -1349,9 +1356,9 @@ positional fn goes_back(r: &Run) -> bool {
 
 // Shows the code of the current call.
 positional fn shows(r: &Run) -> bool {
-  let f = r.module.functions.get(r.now.function) else { return false }
   let size = r.sizes[r.now.function] else { return false }
   r.rows = size.rows
   r.places = size.places
-  return Pir.show(of = &r.module, function = f, to = &r.body)
+  r.body = size.body[0] else { return false }
+  return true
 }
