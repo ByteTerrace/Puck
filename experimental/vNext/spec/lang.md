@@ -566,6 +566,9 @@ Attempting another iteration faults or takes `bound 64 else { return none }`.
 
 `u256` and `i256` require an explicit type such as `let n: u256 = a * b`.
 They have no vectors, shaders, loop counters, enum backing types or `where` facts.
+Constants can use all 256 bits. Range proofs use signed endpoints. For a
+`u256` range extending above `greatest(i256)`, leave the upper end open or
+write `..=greatest(u256)`. The lower bound must fit `i256`.
 
 ### Built-ins
 

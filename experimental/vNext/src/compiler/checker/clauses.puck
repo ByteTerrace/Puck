@@ -459,6 +459,10 @@ positional fn number(c: &Checking.Checking, sum: &Sum, node: u32, kind: Kinds.Ki
   if not c.goes_on() { return 0 }
   let found = Expressions.expression(&c, node, Checking.Want())
   if not c.goes_on() { return 0 }
+  if found.upper != 0 {
+    TellInvariants.far_fact(&c, sum.ask)
+    return 0
+  }
   let is_whole = found.gives == .whole or (found.gives == .number and found.kind.is_integer())
   if kind == .none {
     if not is_whole {
