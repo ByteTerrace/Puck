@@ -548,7 +548,8 @@ positional fn size_of(kind: Kinds.Kind, n: u256) -> u256 {
 /// The next input that is simpler than [now], of which [step] says how many were tried. Returns `false` behind the
 /// last. Whoever finds that it fails too keeps it and begins again at 0.
 export positional fn smaller(i: &Inputs, r: &Supplies.Supply, now: &Input, step: &Steps, to: &Input) -> bool {
-  while step.item < i.items.count bound 1 << 20 {
+  // For each item the cuts halve in size, then so do the steps toward zero for each number.
+  while step.item < i.items.count unbounded {
     let one = i.items.used()[step.item] else { return false }
     let run = now.runs.get(step.item) else { return false }
     if one.many and not step.cuts_done {
@@ -578,7 +579,7 @@ export positional fn smaller(i: &Inputs, r: &Supplies.Supply, now: &Input, step:
     let part = i.inner.get(wrap(one.element.at + step.number % max(one.element.count, 1))) else one
     let own = if one.many then part else one
     // Text stays readable.
-    if step.nth > 4 or (one.many and own.kind == .u8 and one.element.count == 1) {
+    if step.nth > 3 or (one.many and own.kind == .u8 and one.element.count == 1) {
       step.number = sat(step.number + 1)
       step.nth = 0
       continue
@@ -586,14 +587,16 @@ export positional fn smaller(i: &Inputs, r: &Supplies.Supply, now: &Input, step:
     let at: u32 = wrap(run.at + step.number)
     let n = now.numbers.get(at) else { return false }
     let u = unit(own.kind)
-    let half: u256 = if n >> 255 != 0 then wrap(0u256 - wrap(0u256 - n) / 2) else n / 2
+    // If halving loses the failure, try taking off a quarter, then an eighth, down to one.
+    // Going straight to one can spend the whole budget counting down to a boundary.
+    if step.nth == 3 and step.less == 0 { step.less = max(size_of(own.kind, n) / 2, 1) }
     let next: u256 = if step.nth == 0 then 0
         else if step.nth == 1 then u
         else if step.nth == 2 then wrap(0u256 - u)
-        else if step.nth == 3 then half
-        else if n >> 255 != 0 then wrap(n + 1)
-        else sat(n - 1)
-    step.nth = sat(step.nth + 1)
+        else if n >> 255 != 0 and own.kind != .u256 then wrap(n + step.less)
+        else sat(n - step.less)
+    if step.nth == 3 { step.less /= 2 }
+    if step.less == 0 { step.nth = sat(step.nth + 1) }
     if own.closed and not any(for k in 0..own.known.count { known(&i, own, k) == next }) { continue }
     if not own.closed and not holds(&i, own, next) { continue }
     if size_of(own.kind, next) >= size_of(own.kind, n) { continue }
@@ -609,6 +612,7 @@ export struct Steps {
   item: u32 = 0
   number: u32 = 0
   nth: u32 = 0
+  less: u256 = 0
   size: u32 = 0
   at: u32 = 0
   cuts_done: bool = false

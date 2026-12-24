@@ -232,12 +232,14 @@ export positional fn set_out(
 export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, f: u32, takes_report: bool) -> bool {
   var stop = set_out(&room, &i, &t, f, takes_report)
   if stop == .full {
+    sat(t.spent += 1)
     t.stop = .full
     return true
   }
   let r = &t.run
   if stop == .none { stop = r.go(&room.from) }
-  t.spent = sat(t.spent + sat(most_steps - r.left))
+  // Even a call that stops on entry costs a step. This bounds the number of tries when shrinking an input.
+  t.spent = sat(t.spent + max(1, sat(most_steps - r.left)))
   t.stop = stop
   t.tired = stop == .tired
   if stop == .done {
@@ -404,7 +406,7 @@ positional fn try_block(
   let steps = stack(Drawn.Steps)
   let is_quick = image == nowhere or code.ended.way != .endless
   t.spent = 0
-  while is_quick and t.spent < most_smaller bound 100000 {
+  while is_quick and t.spent < most_smaller bound most_smaller {
     if not Drawn.smaller(&i, &room, &now, &steps, &next) { break }
     if not shows(&room, &t, &code, &i, &next, f, image) { continue }
     Edited.empty(&now.numbers, true)

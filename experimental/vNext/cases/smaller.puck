@@ -1,0 +1,4 @@
+// With `plant`, changing 100000 to 100001 first shows at 130000. Halving loses the difference.
+module Smaller
+fn cap(x: u32) -> u32 { return min(x, 100000) }
+example { cap(x = 130000) > 0 }

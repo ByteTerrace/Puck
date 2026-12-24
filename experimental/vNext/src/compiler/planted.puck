@@ -793,7 +793,8 @@ positional fn make_smaller(
   let next = stack(Drawn.Input)
   let steps = stack(Drawn.Steps)
   b.home.trial.spent = 0
-  while b.home.trial.spent < most_steps bound 20000 {
+  // A number can fall by just one each time. Each comparison spends at least one step on the original.
+  while b.home.trial.spent < most_steps bound most_steps {
     if not Drawn.smaller(&q.takes, &b.work, &found, &steps, &next) { break }
     if not differs(&b, &now, &q, &next) or passes_over(&b, &c, &m, &q, &next) { continue }
     Edited.empty(&found.numbers, true)

@@ -1,0 +1,3 @@
+module Shrinking
+fn small(x: u32) -> bool { return x < 200000 }
+property(x: u32) { small(x = x) } // says X004 "200000"
