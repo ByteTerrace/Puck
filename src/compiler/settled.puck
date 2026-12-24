@@ -199,6 +199,10 @@ positional fn settle(
     }
     if failures.count != before or any(for one in sides.used() { one.of == test.function and one.is_open }) { continue }
     let both = weigh(&m, &room, &t, &i, terms, &by, row - 1)
+    if both.is_wrong {
+      Tried.put_failure(&c, &room, &failures, .unproved, test.line, wrong_sides)
+      continue
+    }
     if Weighed.is_dear(both) {
       Tried.put_failure(&c, &room, &failures, .dear, test.line, dearer(&room, version(name), both))
       continue
@@ -266,6 +270,9 @@ positional fn weigh(
   tries.is_whole = few != 0
   return Weighed.weigh(&by, terms, &m, row, left.used(), right.used(), [], &tries)
 }
+
+// What is said of a line whose sides [Weighed] could not make code of to weigh them.
+const wrong_sides: [u8] = "The code that puckc made of the two sides to weigh them is not right. That is a fault of puckc and says nothing against the line."
 
 // Why a line is refused that costs more, for the version [of] of its function.
 positional fn dearer(room: &Supplies.Supply, of: [u8], both: Weighed.Both) -> [u8] {
