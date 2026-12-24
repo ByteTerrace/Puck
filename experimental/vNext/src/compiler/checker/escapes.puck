@@ -1200,7 +1200,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
     if is_more { to.moved = step }
     to.asks = Spans.since(at = c.asks_from, end = c.asks.count)
     to.is_good = went.is_good and not leaks
-    to.lets_go = went.lets_go
+    to.gap = went.gap
   }
   return is_more
 }

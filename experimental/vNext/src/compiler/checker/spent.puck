@@ -191,7 +191,7 @@ struct Work {
   way_when: u32                    // and as [Checking.Told.when] has it, if that is a parameter.
   asked: Lists.List(u32)           // The values that something here hangs on,
   params: Lists.List(Param)        // and which of all are parameters.
-  lets_go: bool                    // Whether something here was more than this can tell apart, so that nobody follows it.
+  gap: Checking.Gap
 }
 
 positional fn bit(thing: u32) -> u64 { return PlaceSets.one(thing) }
@@ -1301,7 +1301,7 @@ positional fn content(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> Seen
   if of == rest { return Seen(set = bit(rest)) }
   let own = w.thing(of)
   if is_vague(own, at) {
-    w.lets_go = true
+    w.gap = .place
     return Seen(set = bit(rest))
   }
   var is_new = own.is_empty
@@ -1416,7 +1416,7 @@ positional fn leave_old(w: &Work, of: u32, at: u32, set: u64) {
 positional fn add_to(c: &Checking.Checking, w: &Work, of: u32, at: u32, seen: Seen) {
   if of == rest or w.thing(of).is_fixed or (seen.set == 0 and seen.over == 0) { return }
   if is_vague(w.thing(of), at) {
-    w.lets_go = true
+    w.gap = .place
     return
   }
   let place = cell_at(&w.now, of, at)
@@ -2368,7 +2368,7 @@ positional fn copy_in(c: &Checking.Checking, w: &Work, to: u64, from: u64) {
     let views = stack(Lists.List(u32))
     find_views(&c, &views, type, 0)
     if views.count > most_copied {
-      w.lets_go = true
+      w.gap = .copy
       continue
     }
     for at in views.used() {
@@ -2432,7 +2432,7 @@ positional fn fill(c: &Checking.Checking, w: &Work, one: Checking.Told) {
     let own = w.thing(of)
     if (own.sort != .own and own.sort != .param) or own.is_fixed { continue }
     if is_vague(own, at) {
-      w.lets_go = true
+      w.gap = .place
       continue
     }
     var place = cell_at(&w.now, of, at)
@@ -2907,7 +2907,7 @@ positional fn turns(c: &Checking.Checking, w: &Work, at: u32, end: &Exits) -> u3
     let grows = hand_on(&c, &w, at, first, had)
     let is_more = meet(&c, &w, &head, &w.now, 0, 0)
     if not is_more and not grows { break }
-    if turn + 1 == most_turns { w.lets_go = true }
+    if turn + 1 == most_turns { w.gap = .turns }
     copy(&c, &w.now, &head)
   }
   w.way = way
@@ -2980,7 +2980,7 @@ positional fn run(c: &Checking.Checking, w: &Work, by: u32) {
       let _ = meet(&c, &w, &w.now, &head, 0, 0)
     }
     if not meet(&c, &w, &head, &w.now, 0, 0) { break }
-    if turn + 1 == most_turns { w.lets_go = true }
+    if turn + 1 == most_turns { w.gap = .block }
     copy(&c, &w.now, &head)
   }
   w.way = way
@@ -3481,7 +3481,7 @@ const most_rounds: u32 = 100
 
 /// What [go] found: whether others know more of the function than before, whether it looked and nothing is wrong, and
 /// whether it let go of something, so that a use after the end of its memory can stand there untold.
-export struct Went { is_more: bool = false is_good: bool = false lets_go: bool = false }
+export struct Went { is_more: bool = false is_good: bool = false gap: Checking.Gap = .clear }
 
 /// Goes along the flows of the function [at], in the [round] of all functions. The [last] time it only tells what is
 /// wrong.
@@ -3497,7 +3497,7 @@ export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) 
     counts = any(for one in behind { one.goes == .made })
   }
   if not counts and not says { return Went(is_good = true) }
-  if round > most_rounds and not last { return Went() }
+  if round > most_rounds and not last { return Went(gap = .calls) }
   let mark = c.draft.code.arena.mark()
   let w = stack(Work)
   w.function = at
@@ -3584,7 +3584,7 @@ export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) 
   }
   if c.draft.code.room.short or w.sets.room.short { c.no_room() }
   let is_good = w.wrong.count == 0
-  let lets_go = w.lets_go or round > most_rounds
+  let gap = if round > most_rounds then Checking.Gap.calls else w.gap
   c.draft.code.arena.reset(mark)
-  return Went(is_more = is_new, is_good = is_good, lets_go = lets_go)
+  return Went(is_more = is_new, is_good = is_good, gap = gap)
 }

@@ -971,6 +971,9 @@ export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 /// for that how many splits.
 export struct Asked { at: u32 splits: bool count: u32 = 0 }
 
+/// Why the memory check could not follow a function all the way.
+export enum Gap: u8 { clear = 0 place = 1 copy = 2 turns = 3 block = 4 calls = 5 }
+
 /// When the flows of a function were followed last, as [Checking.steps] counts, and when that last found that it keeps
 /// or does more. What it finds follows from the functions that it calls, and from what is known of the members of the
 /// structs that it asked for. So as long as these are the same nothing new comes of following it again.
@@ -979,7 +982,7 @@ export struct Followed {
   moved: u32 = 0
   asks: Spans.Span = Spans.Span()  /// These structs, in [Checking.asks].
   is_good: bool = false            /// Whether nothing was wrong,
-  lets_go: bool = false            /// and whether some of what it does could not be followed ([Spent.Went]).
+  gap: Gap = .clear                 /// and what it could not follow.
 }
 
 export struct Checking {

@@ -254,11 +254,21 @@ export fn check(
 positional fn write_let_go(c: &Checking.Checking, to: &Lists.List(u8)) {
   var last: u32 = 0
   for k in 0..c.followed.count {
-    if not (c.followed.get(k) else Checking.Followed()).lets_go { continue }
+    let gap = (c.followed.get(k) else Checking.Followed()).gap
+    if gap == .clear { continue }
     let name = (c.functions.get(k) else Checking.Function(outside = "")).name
     if name == 0 or name == last { continue }
     last = name
     c.kept.push_all(&to, c.names.text(name))
+    let why = match gap {
+      clear { "" }
+      place { " (unknown member)" }
+      copy { " (too many views in a copy)" }
+      turns { " (loop still changing)" }
+      block { " (handed block still changing)" }
+      calls { " (calls still changing)" }
+    }
+    c.kept.push_all(&to, why)
     c.kept.push(&to, '\n')
   }
 }
