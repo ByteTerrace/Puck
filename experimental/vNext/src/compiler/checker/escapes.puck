@@ -485,7 +485,9 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
   let step = code.step(at)
   let op = step.op
   if op == .stack {
-    put(&c, .made, code.result(at), n.stacks)
+    let room = code.result(at)
+    let type = first(for one in c.roomed.used() where one.value == room { one.type }) else 0
+    tell(&c, .made, room, n.stacks, type)
     for k in 0..c.blocks.count {
       let one = c.blocks.get(k) else { break }
       if one.region != nowhere and code.within(at, one.region) { hold(&c, &n, k, n.stacks) }

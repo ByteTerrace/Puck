@@ -204,7 +204,7 @@ positional fn behind(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u32 {
 // The same, or what lies there since a call.
 positional fn lying(c: &Checking.Checking, w: &Work, sort: Sort, of: u32, at: u32) -> u32 {
   let own = w.thing(of)
-  if own.sort == .rest or of == rest { return rest }
+  if own.sort == .rest or of == rest or is_vague(own, at) { return rest }
   if is_shown(own) and is_shown(w.thing(own.of)) { return of }
   let place = if at & loose == 0 or at == anywhere or own.stride == 0 then at
       else ((at & (loose - 1)) % own.stride) | loose
@@ -796,9 +796,11 @@ positional fn read_through(w: &Work, set: u256) {
 
 // ---- What ends
 
-// Has the memory that was taken from the sources [pools] be over, and the things [gone] too. What was there before the
+// Has the memory that was taken from the [sources] be over, and the things [gone] too. What was there before the
 // row [since] stays, unless that is 0.
-positional fn give_back(c: &Checking.Checking, w: &Work, pools: u256, gone: u256, since: u32) {
+positional fn give_back(c: &Checking.Checking, w: &Work, sources: u256, gone: u256, since: u32) {
+  // One that nobody knows is no other one.
+  let pools = sources & ~bit(rest)
   var all = gone & ~bit(rest)
   w.gives_back = true
   // A copy of a source gives of the same memory.
@@ -1183,8 +1185,49 @@ positional fn shown_by(c: &Checking.Checking, w: &Work, one: Checking.Told, by: 
 // another one, of which nothing is left if it ended.
 positional fn take_new(c: &Checking.Checking, w: &Work, from: u256) -> u32 {
   let made = number(&c, &w, Thing(sort = .taken, of = w.at, from = from))
-  if made != rest and end_of(&w.now, made).at != 0 { empty(&w, made) }
+  if made == rest { return rest }
+  if end_of(&w.now, made).at != 0 {
+    empty(&w, made)
+    return made
+  }
+  // All that it took in turns before is one.
+  if not any(for one in w.now.cells.used() { one.of == made or one.set & bit(made) != 0 }) { return made }
+  let older = number(&c, &w, Thing(sort = .taken, of = w.at, at = 1, from = from))
+  let had = stack(Lists.List(Cell))
+  for k in 0..w.now.cells.count {
+    let one = &w.now.cells.used()[k] else { break }
+    if one.set & bit(made) != 0 { one.set = both(one.set & ~bit(made), bit(older)) }
+    if one.of == made { put(&c, &had, one) }
+  }
+  empty(&w, made)
+  for one in had.used() {
+    if older != rest { add_to(&c, &w, older, one.at, Seen(set = one.set, at = one.far, over = one.over)) }
+  }
   return made
+}
+
+// Forgets what lies in memory that no place leads to any more.
+positional fn sweep(w: &Work) {
+  var held: u256 = 0
+  var grows = true
+  while grows bound most {
+    grows = false
+    for one in w.now.cells.used() {
+      if w.thing(one.of).sort == .taken and held & bit(one.of) == 0 { continue }
+      if one.set & ~held != 0 {
+        held = held | one.set
+        grows = true
+      }
+    }
+  }
+  var kept: u32 = 0
+  for k in 0..w.now.cells.count {
+    let one = w.now.cells.get(k) else { break }
+    if w.thing(one.of).sort == .taken and held & bit(one.of) == 0 { continue }
+    let _ = w.now.cells.set(index = kept, item = one)
+    kept = sat(kept + 1)
+  }
+  w.now.cells.truncate(kept)
 }
 
 // Has nothing lie in the thing [of] and in what its views showed at the start.
@@ -1518,13 +1561,13 @@ positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
       if let to = &w.leads[one.from] { to = Lead(set = bit(made), born = 0) }
     }
     made {
-      // Another [Checking.Goes.made] is of a value that the code does not have.
-      let type = (first(for x in c.roomed.used() where x.value == one.from)
-          else Checking.Roomed(value = 0, type = 0)).type
-      let made = number(&c, &w, Thing(sort = .own, of = one.from, type = type))
+      let made = number(&c, &w, Thing(sort = .own, of = one.from, type = if one.by == nowhere then 0 else one.by))
       if let to = &w.leads[one.from] { to = Lead(set = bit(made), born = 0) }
       // In each turn of a loop it is a new one.
-      if made != rest { empty(&w, made) }
+      if made != rest and any(for x in w.now.cells.used() { x.of == made }) {
+        empty(&w, made)
+        sweep(&w)
+      }
     }
     decides {
       w.decided = one.by

@@ -710,7 +710,8 @@ export struct Origin { own: u64 = 0 lent: u64 = 0 out: bool = false }
 /// What a [Flow] says of the value or place with the number [Flow.from].
 export enum Goes: u8 {
   lent = 0     /// It leads to the buffer [Flow.to] of what the parameters show.
-  made = 1     /// It leads to the buffer [Flow.to] of the function.
+  /// It leads to the buffer [Flow.to] of the function, which is a struct of the type [Flow.by] unless that is 0.
+  made = 1
   out = 2      /// It leads elsewhere.
   same = 3     /// [Flow.to] may lead where it leads.
   read = 4     /// [Flow.to] is read there.
