@@ -562,6 +562,9 @@ untyped binding. Implicit widening requires proof that the result fits
 or agrees with the wider computation (`T050`). Widen an operand in
 `wrap(u64(a) * b) / c` or explicitly widen the result in `u64(wrap(a * b))`.
 
+For the high half of a product of two `u64` or two `u128` values, use
+`mul_wide(a, b) >> 64` or `mul_wide(a, b) >> 128` respectively.
+
 `for i in a..b` counts up in the endpoint type, defaulting to `u32`
 or `i32` for negative endpoints. `for d in depths` reads array, view or
 constant table elements in order, including rows with text and tuples.

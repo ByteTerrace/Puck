@@ -44,12 +44,13 @@ example {
   not is_settled_on(true, false) and not is_settled_on(false, true) and not is_settled_on(true, true)
 }
 
-/// Settles each `identity` of [c]. [m] is its code with that of all it calls, as far as others may take that, and
-/// without anything left open. [code] and [made] are room to work in, and so is [room], which keeps what [failures]
-/// shows. The interpreter alone tries the inputs, with what the source says. Returns `false` if the system gives no
-/// memory.
+/// Settles each `identity` of [c], and marks those that hold in [own], the code of the module. [m] is that code with
+/// that of all it calls, as far as others may take that, and without anything left open. [code] and [made] are room to
+/// work in, and so is [room], which keeps what [failures] shows. The interpreter alone tries the inputs, with what the
+/// source says. Returns `false` if the system gives no memory.
 export positional fn run(
   c: &Checking.Checking,
+  own: &Pir.Module,
   m: &Pir.Module,
   room: &Supplies.Supply,
   code: &Edited.Code,
@@ -83,8 +84,8 @@ export positional fn run(
       }
     }
     if failures.count != before { continue }
-    let own = c.names.text((c.functions.get(test.function) else Checking.Function(outside = "")).name)
-    let _ = say_holds(&c.module, own)
+    let name = c.names.text((c.functions.get(test.function) else Checking.Function(outside = "")).name)
+    let _ = say_holds(&own, name)
   }
   return not room.short
 }

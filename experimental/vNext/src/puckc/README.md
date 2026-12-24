@@ -9,12 +9,19 @@ If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
 the checker in [Reasons](../compiler/checker/reasons.puck).
 
+The compiler itself runs at ISA 1. Before starting a command it checks that baseline
+and names the first missing feature on stderr.
+
 On a machine missing ISA 2 or x86 SHA instructions, `check`, `check --each`,
 `states`, `hashes` and `seed` report it in one line. With `--json` the
 line goes to stderr to keep the JSON intact. A test that can
 reach a SHA instruction runs in the interpreter alone without SHA-NI.
 Counts are blocks for checks, worlds for states and compared products for
 hashes and seed. Building both targets does not run them.
+
+To plant in one module, give its file. For example, `puckc plant src/std/memory/heaps.puck`
+selects `Heaps`. Adding `--only Heaps` is refused because no function or constant
+to plant in has that name.
 
 When a module fails, it shows nothing to its importers. They are still checked: what is wrong by itself
 is told, and what only follows from the missing module is passed over.

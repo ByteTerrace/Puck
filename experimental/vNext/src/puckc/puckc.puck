@@ -4,6 +4,7 @@ import Asking
 import Building
 import Changing
 import Checks
+import Cpu
 import Editing
 import Explaining
 import Finding
@@ -26,7 +27,16 @@ import Usage
 import Using
 import Why
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 {
+  let missing = Cpu.missing_baseline_feature()
+  if length(missing) != 0 {
+    Shell.warn("puckc needs ")
+    Shell.warn(missing)
+    Shell.warn(" to run.\n")
+    return 1
+  }
+  return Shell.run(work = address(command), start = start)
+}
 
 fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)

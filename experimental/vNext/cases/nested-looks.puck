@@ -1,0 +1,172 @@
+// Each level of these once doubled the time and the memory of the checker, which walks through an expression for its type
+// and again for its code.
+module NestedLooks
+
+fn id(x: T) -> T where T in u32, u64 { return x }
+
+fn two(x: u32) -> u32 { return x }
+
+fn may(x: T) -> T? where T in u32, u64 { return if x == 7 then none else x }
+
+positional fn open(a: u32) -> u32 {
+  return id(
+    x = id(
+      x = id(
+        x = id(
+          x = id(
+            x = id(
+              x = id(
+                x = id(
+                  x = id(
+                    x = id(
+                      x = id(
+                        x = id(x = id(x = id(x = id(x = id(x = id(x = id(x = id(x = id(x = id(x = id(x = a))))))))))),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  )
+}
+
+positional fn sums(a: u32) -> u32 {
+  return wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(wrap(a + 1) + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+      + 1)
+}
+
+positional fn calls(a: u32) -> u32 {
+  return wrap(two(
+    x = wrap(two(
+      x = wrap(two(
+        x = wrap(two(
+          x = wrap(two(
+            x = wrap(two(
+              x = wrap(two(
+                x = wrap(two(
+                  x = wrap(two(
+                    x = wrap(two(x = wrap(two(x = wrap(two(x = wrap(two(x = wrap(two(x = a) * 3)) * 3)) * 3)) * 3))
+                        * 3),
+                  )
+                      * 3),
+                )
+                    * 3),
+              )
+                  * 3),
+            )
+                * 3),
+          )
+              * 3),
+        )
+            * 3),
+      )
+          * 3),
+    )
+        * 3),
+  )
+      * 3)
+}
+
+positional fn widths(a: u32) -> u32 {
+  return wrap(u32(wrap(u64(wrap(u32(wrap(u64(wrap(u32(wrap(u64(wrap(u32(wrap(u64(wrap(u32(wrap(u64(wrap(u32(wrap(u64(wrap(u32(wrap(u64(a)
+      * 3))))
+      * 3))))
+      * 3))))
+      * 3))))
+      * 3))))
+      * 3))))
+      * 3)))
+}
+
+positional fn others(a: u32) -> u32 {
+  return (may(
+    x = (may(
+      x = (may(
+        x = (may(
+          x = (may(
+            x = (may(
+              x = (may(
+                x = (may(
+                  x = (may(
+                    x = (may(x = (may(x = (may(x = (may(x = (may(x = a) else 3)) else 3)) else 3)) else 3)) else 3),
+                  )
+                      else 3),
+                )
+                    else 3),
+              )
+                  else 3),
+            )
+                else 3),
+          )
+              else 3),
+        )
+            else 3),
+      )
+          else 3),
+    )
+        else 3),
+  )
+      else 3)
+}
+
+positional fn pairs(a: u32) -> u32 {
+  return (
+    (((((((((((((((a, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x, 2).x,
+    2
+  ).x
+}
+
+positional fn lanes(a: u32x4) -> u32 {
+  return wrap(sum(wrap(a
+      * u32x4(wrap(sum(wrap(a
+          * u32x4(wrap(sum(wrap(a
+              * u32x4(wrap(sum(wrap(a
+                  * u32x4(wrap(sum(wrap(a
+                      * u32x4(wrap(sum(wrap(a * u32x4(wrap(sum(wrap(a * u32x4(a.x))))))))))))))))))))))))))))
+}
+
+positional fn asked(a: u32x4) -> bool {
+  return (a == u32x4(if (a == u32x4(if (a == u32x4(if (a == u32x4(if (a == u32x4(if (a == u32x4(if (a == u32x4(if (a == u32x4(if (a == u32x4(if (a == u32x4(if (a == u32x4(if (a == u32x4(if a.x == 1
+                                                      then 1
+                                                      else 2)) then 1
+                                                  else 2)) then 1
+                                              else 2)) then 1
+                                          else 2)) then 1
+                                      else 2)) then 1
+                                  else 2)) then 1
+                              else 2)) then 1
+                          else 2)) then 1
+                      else 2)) then 1
+                  else 2)) then 1
+              else 2)) then 1
+          else 2))
+}
+
+example {
+  open(5) == 5 and sums(5) == 25 and pairs(5) == 5
+  calls(1) == 4782969 and widths(1) == 2187
+  others(5) == 5 and others(7) == 3
+  lanes(u32x4(1)) == 16384
+  asked(u32x4(1)) and not asked(u32x4(3))
+}

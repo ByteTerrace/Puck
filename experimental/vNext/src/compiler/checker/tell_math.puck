@@ -171,15 +171,32 @@ export positional fn shift(
   if c.fault(node) {
     let at = Telling.span(&c.tree, c.part(node, 1))
     let b = &c.told.book
+    var left = c.part(node, 0)
+    while c.kind(left) == .Group bound Pir.nowhere { left = c.part(left, 0) }
+    let high = (bits == 64 or bits == 128)
+        and c.own(node) == ">>"
+        and c.kind(left) == .Binary
+        and c.own(left) == "*"
+        and c.range(by).is_one()
+        and c.range(by).low == i256(bits)
     b.number = bits
     b.tell(
       .R004,
       at.start,
       at.end,
-      "Cannot prove that shift count {a} is below {number} and nonnegative\nnote: The inferred count is {b}.\nhelp: Check the count against the width of the number.\nplaceholder: 0",
+      "Cannot prove that shift count {a} is below {number} and nonnegative\nnote: The inferred count is {b}.",
       TellRanges.quote(&c, at, "here"),
       TellRanges.show(&c, by.kind, c.range(by)),
     )
+    if high {
+      b.more(
+        0,
+        0,
+        "\nhelp: For the high half of the product, write `mul_wide(a, b) >> {number}` with both operands of the same type.",
+      )
+    } else {
+      b.more(at.start, at.end, "\nhelp: Check the count against the width of the number.\nplaceholder: 0")
+    }
   }
   return a
 }

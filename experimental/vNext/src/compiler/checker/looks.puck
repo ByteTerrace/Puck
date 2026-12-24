@@ -1,0 +1,89 @@
+/// What the checker found out by a look: it walks through an expression, keeps no code of it, and learns its type. The
+/// code of the expression is made after that, by walking through it once more. An expression in it is looked at in both
+/// walks, and one in that four times. So each look is remembered, and the time for an expression no longer doubles with
+/// each level.
+///
+/// What a look says hangs on more than the expression: on the statement around it, since a loop is walked through
+/// several times with other numbers, and on what is asked of it. All of that is in [Checking.Look].
+module Looks
+import Checking
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+/// Begins to walk through the statement or the loop [node]: only what is looked at in it is remembered, up to [end].
+/// Returns what has to be given to that.
+export positional fn begin(c: &Checking.Checking, node: u32) -> Checking.Walk {
+  let outer = c.walk
+  wrap(c.walks += 1)
+  c.walk = Checking.Walk(number = c.walks, node = node, end = c.tree.node(node).next, looks = c.looks.count)
+  return outer
+}
+
+/// Forgets what was looked at since [begin], which gave [outer].
+export positional fn end(c: &Checking.Checking, outer: Checking.Walk) {
+  forget(&c, c.walk.looks)
+  c.walk = outer
+}
+
+/// Forgets all, for another function.
+export positional fn clear(c: &Checking.Checking) {
+  forget(&c, 0)
+  c.walk = Checking.Walk()
+}
+
+positional fn forget(c: &Checking.Checking, to: u32) {
+  while c.looks.count > to bound nowhere {
+    let one = c.looks.pop() else { return }
+    c.looked[one.look.node] = one.before else { continue }
+  }
+}
+
+/// The look that [how] says at [node], and at [other] beside it, for [want]. What the code around asks is noted too.
+export positional fn at(
+  c: &Checking.Checking,
+  how: Checking.How,
+  node: u32,
+  other: u32,
+  want: Checking.Want,
+) -> Checking.Look {
+  return Checking.Look(
+    how = how,
+    node = node,
+    other = other,
+    walk = c.walk.number,
+    lane = c.lane,
+    lane_kind = if c.lane == 0 then .none else c.lane_kind,
+    mode = want.mode,
+    exact = want.exact,
+    is_aside = want.is_aside,
+    spreads = c.spreads,
+    weighs = c.weighs,
+    chooses = c.chooses,
+    cuts = c.cuts,
+    is_alone = c.is_alone,
+    fails = c.fails or c.tries or c.nobody,
+  )
+}
+
+/// What [look] found before in this walk, or `none`.
+export positional fn known(c: &Checking.Checking, look: Checking.Look) -> Checking.Seen? {
+  var at = c.looked[look.node] else 0
+  while at != 0 bound nowhere {
+    let one = c.looks.get(sat(at - 1)) else { return none }
+    if one.look == look { return one }
+    at = one.before
+  }
+  return none
+}
+
+/// Remembers that [look] found [seen]. What lies outside of the statement is not: a clause of a function that is called
+/// there is read once for each call, with other types.
+export positional fn note(c: &Checking.Checking, look: Checking.Look, seen: Checking.Seen) {
+  if not c.goes_on() or look.node < c.walk.node or look.node >= c.walk.end { return }
+  var one = seen
+  one.look = look
+  one.before = c.looked[look.node] else 0
+  c.kept.push(&c.looks, one)
+  c.looked[look.node] = c.looks.count else { return }
+}
