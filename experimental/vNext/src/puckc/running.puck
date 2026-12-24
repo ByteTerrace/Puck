@@ -618,6 +618,8 @@ positional fn play_in(
     p.root = m.room.joined([p.root, names[k].text])
   }
   p.objects = m.room.joined([p.root, "/objects"])
+  // [Cas.enter] does the same for the name of the store.
+  Shell.make_lasting_folders(m.room.joined([out, "/run/"]))
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
   let lock = Os.lock_file(path = ended(&m, m.room.joined([p.root, "/running"])))
   if lock == 0 { return Workspace.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
