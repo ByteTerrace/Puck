@@ -70,12 +70,13 @@ export positional fn operated(
       return one
     }
     let made = Bounds.number(op, one.range.low, two.range.low) else {
+      // A wrap needs only the low bits, even when two positive numbers overflow u256 too.
+      if c.weighs and want.mode == .wrap { return never(&c, .more_than_256_bits, node) }
       if one.range.low >= 0 and two.range.low >= 0 {
         let a = c.number(.u256, one.range.low, one.after)
         let b = c.number(.u256, two.range.low, two.after)
         return Numbers.fold_unsigned(&c, op, .proved, a, b, node)
       }
-      // A `wrap` around this takes the stop as its sign to work out the low bits from the parts.
       if c.weighs { return never(&c, .more_than_256_bits, node) }
       return TellTypes.wrong(&c, node, .R001, "This result is outside the range of 256-bit integers.")
     }
