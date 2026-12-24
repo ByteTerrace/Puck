@@ -8,7 +8,6 @@ module Loans
 import Checking
 import Interfaces
 import Lists
-import Pir
 import Spans
 import Views
 
@@ -92,7 +91,7 @@ export positional fn is_source(c: &Checking.Checking, type: u32) -> bool {
   let is = c.row(type).is
   if is.form != .record or c.text(is.name) != "Source" { return false }
   let home = c.text(is.home)
-  if (if home == "" then Pir.text(of = &c.module, symbol = c.module.name) else home) != "Memory" { return false }
+  if (if home == "" then c.own_name() else home) != "Memory" { return false }
   let all = c.members(type)
   if length(all) < length(members) { return false }
   for k in 0..length(members) {

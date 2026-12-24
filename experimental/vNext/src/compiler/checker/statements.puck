@@ -3499,7 +3499,7 @@ positional fn message(c: &Checking.Checking, nth: u32, keeps: bool) -> u32 {
   let own = c.functions.get(c.function) else { return 0 }
   let data = &c.module.data
   let from = data.count
-  c.kept.push_all(&data, Pir.text(of = &c.module, symbol = c.module.name))
+  c.kept.push_all(&data, c.own_name())
   c.kept.push_all(&data, ".")
   c.kept.push_all(&data, c.names.text(own.name))
   c.kept.push_all(&data, " loop ")

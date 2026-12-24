@@ -6,7 +6,6 @@ module Operators
 import Bounds
 import Checking
 import Draft
-import Edited
 import Kinds
 import Pir
 import Quotes

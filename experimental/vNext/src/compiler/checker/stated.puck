@@ -14,7 +14,6 @@ import Places
 import Records
 import Spans
 import TellInvariants
-import Texts
 import Tied
 import Types
 

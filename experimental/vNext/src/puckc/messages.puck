@@ -13,10 +13,6 @@ positional fn text_of(one: Sessions.Message, run: Said.Run) -> [u8] {
   return from[0..run.length] else from
 }
 
-positional fn path_of(s: &Sessions.Session, one: Sessions.Message) -> [u8] {
-  return (s.sources.get(one.source) else Sessions.Source()).path
-}
-
 positional fn is_same(a: Sessions.Message, b: Sessions.Message) -> bool {
   let name = text_of(a, a.said.name)
   return name != "" and name == text_of(b, b.said.name) and (a.said.code == .N002) == (b.said.code == .N002)

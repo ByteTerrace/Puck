@@ -1,6 +1,5 @@
 /// `puckc format`: writes sources as they should be written.
 raw module Formats
-import Arenas
 import Excerpts
 import Files
 import Lists

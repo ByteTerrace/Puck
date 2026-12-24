@@ -9,7 +9,6 @@ import Bounds
 import Checking
 import Edges
 import Expressions
-import Kinds
 import Pir
 import TellEffects
 import TellRecursion

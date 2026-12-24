@@ -14,7 +14,6 @@ import Edges
 import Witnesses
 import Bounds
 import Checking
-import Edited
 import Expressions
 import Gains
 import Learned

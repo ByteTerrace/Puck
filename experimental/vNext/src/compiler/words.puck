@@ -8,7 +8,6 @@ import Memory
 import Near
 import Said
 import StateMachines
-import Supplies
 import Texts
 import Trials
 import Utf8

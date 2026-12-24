@@ -24,7 +24,6 @@ import Reasons
 import Spans
 import Supplies
 import Telling
-import Texts
 import Types
 import Views
 
@@ -1277,6 +1276,11 @@ export positional fn symbol(c: &Checking, name: u32) -> u32 {
   return found
 }
 
+/// The name of the module that is checked.
+export positional fn own_name(c: &Checking) -> [u8] {
+  return Pir.text(of = &c.module, symbol = c.module.name)
+}
+
 /// Whether the function that is checked is a test.
 export positional fn is_test_run(c: &Checking) -> bool { return c.test.sort != .none }
 
@@ -1395,13 +1399,11 @@ export positional fn count(c: &Checking, node: u32) -> u32 {
 
 /// The first part of [node] that is a [kind], or [nowhere].
 export positional fn child(c: &Checking, node: u32, kind: Grammar.SyntaxKind) -> u32 {
-  var at = c.first(node)
-  while at != nowhere and c.tree.kind(at) != kind bound nowhere { at = c.after(node, at) }
-  return at
+  return c.tree.child(node, kind)
 }
 
 /// The byte of the source where [node] begins.
-export positional fn start(c: &Checking, node: u32) -> u32 { return c.tree.tokens.token(c.tree.node(node).first).start }
+export positional fn start(c: &Checking, node: u32) -> u32 { return c.tree.start(node) }
 
 /// The text of the token [at] behind the first one of [node].
 export positional fn word(c: &Checking, node: u32, at: u32) -> [u8] {
@@ -1699,6 +1701,18 @@ export positional fn members(c: &Checking, type: u32) -> [Types.Part] {
   let types = &c.types[0] else { return [] }
   let is = types.row(type).is
   return types.parts(if is.form == .record then is.parts else 0)
+}
+
+/// How many bytes behind the beginning of the struct [type] each of its [members] lies.
+export positional fn offsets(c: &Checking, type: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  return types.types(types.row(type).offsets)
+}
+
+/// How many bytes behind the beginning of a [type] each number of it lies. An array is one, whatever it holds.
+export positional fn spots(c: &Checking, type: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  return types.types(types.row(type).spots)
 }
 
 /// The members or variants in the run [parts].

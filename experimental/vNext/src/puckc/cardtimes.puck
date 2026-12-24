@@ -13,7 +13,6 @@ import Sessions
 import Sha256
 import Shell
 import Texts
-import Builds
 
 /// A plan that the node can draw: its passes by their numbers, and its budget as text.
 export struct Known { schema: [u8] names: [Shell.Path] budget: [u8] }

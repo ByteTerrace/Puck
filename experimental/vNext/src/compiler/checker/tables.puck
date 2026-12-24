@@ -11,19 +11,16 @@
 module Tables
 import Bounds
 import Checking
-import Edited
 import Evaluator
 import Kinds
 import Lists
 import Limbs
-import Literals
 import Operators
 import Pir
 import Places
 import Quotes
 import Records
 import Spans
-import Texts
 import Types
 import Views
 

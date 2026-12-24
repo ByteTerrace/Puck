@@ -8,9 +8,6 @@ import Grammar
 import Kinds
 import Literals
 import Pir
-import Said
-import Telling
-import Texts
 
 positional fn text(c: &Checking.Checking, kind: Kinds.Kind, n: Edges.End) -> [u8] {
   if n.is_far() { return "" }
@@ -37,8 +34,8 @@ export positional fn quote(c: &Checking.Checking, at: Grammar.Span, otherwise: [
 positional fn clamp_edit(c: &Checking.Checking, node: u32, at: Grammar.Span) {
   let b = &c.told.book
   if c.tree.adds(wrap(node - 1)) {
-    let left = Telling.span(&c.tree, c.first(node))
-    let right = Telling.span(&c.tree, c.part(node, 1))
+    let left = c.tree.span(c.first(node))
+    let right = c.tree.span(c.part(node, 1))
     b.a = b.source[left.start..left.end] else ""
     b.b = c.own(node)
     b.c = b.source[right.start..right.end] else ""
@@ -51,7 +48,7 @@ positional fn clamp_edit(c: &Checking.Checking, node: u32, at: Grammar.Span) {
 /// A value of the right kind which might be beyond the limits of its destination.
 export positional fn fit(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bounds.Range, want: Bounds.Range) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let outside = not got.is_empty() and (want.high.is_below(got.low) or got.high.is_below(want.low))
   let value = quote(&c, at, if outside then "This value" else "this value")
@@ -77,7 +74,7 @@ export positional fn empty(c: &Checking.Checking, node: u32, kind: Kinds.Kind, l
     if c.function != Pir.nowhere { return }
     c.told.book.source = c.tree.tokens.source
   }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .R015,
@@ -92,7 +89,7 @@ export positional fn empty(c: &Checking.Checking, node: u32, kind: Kinds.Kind, l
     let end = c.tree.tokens.token(dots).end
     b.more(end, end, "\nhelp: Use `..=` to include the upper bound.\nsuggestion: =")
   } else {
-    let base = Telling.span(&c.tree, c.first(node))
+    let base = c.tree.span(c.first(node))
     b.a = b.source[base.start..base.end] else ""
     b.more(
       at.start,
@@ -117,7 +114,7 @@ export positional fn result_range(
   result_node: u32,
 ) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let word = c.names.text(name)
   let high = if is_length then c.kept.joined(["length(", word, ")"]) else word
@@ -140,7 +137,7 @@ export positional fn result_range(
     if optional {
       b.more(at.start, at.end, "\nplaceholder: none")
     } else if result_node != Pir.nowhere {
-      let result = Telling.span(&c.tree, result_node)
+      let result = c.tree.span(result_node)
       b.a = kind.name()
       b.more(result.start, result.end, "\nplaceholder: {a}")
     }
@@ -149,7 +146,7 @@ export positional fn result_range(
 
 export positional fn callee(c: &Checking.Checking, node: u32, name: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .R015,
     at.start,
@@ -162,7 +159,7 @@ export positional fn callee(c: &Checking.Checking, node: u32, name: u32) {
 
 export positional fn duration(c: &Checking.Checking, node: u32, span: Checking.Found, seconds: bool) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .R015,
@@ -182,7 +179,7 @@ export positional fn duration(c: &Checking.Checking, node: u32, span: Checking.F
 
 export positional fn ticks(c: &Checking.Checking, node: u32, most: i256, rate: i256) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.c = show(&c, .u32, Bounds.exactly(greatest(u32) / max(1, rate)))
   b.tell(
@@ -195,31 +192,20 @@ export positional fn ticks(c: &Checking.Checking, node: u32, most: i256, rate: i
   )
 }
 
-// The enclosing syntax, needed only to extend an edit beyond the offending index.
-export positional fn parent(c: &Checking.Checking, node: u32) -> u32 {
-  if node == Pir.nowhere { return Pir.nowhere }
-  var n = node
-  while n > 0 bound Pir.nowhere {
-    n -= 1
-    if c.tree.node(n).next > node { return n }
-  }
-  return Pir.nowhere
-}
-
 positional fn index_edit(c: &Checking.Checking, node: u32, known: bool) {
   let b = &c.told.book
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   if known {
     b.more(at.start, at.end, "\nplaceholder: 0")
     return
   }
   // An empty view has no valid index, even zero. Supply a default for a read, or guard a write.
-  let item = parent(&c, node)
-  let all = Telling.span(&c.tree, item)
+  let item = c.tree.parent(node)
+  let all = c.tree.span(item)
   let statement = c.draft.standing()
   if c.kind(statement) == .Assign and c.target(statement) == item {
-    let write_at = Telling.span(&c.tree, statement)
-    let base = Telling.span(&c.tree, c.first(item))
+    let write_at = c.tree.span(statement)
+    let base = c.tree.span(c.first(item))
     b.a = b.source[at.start..at.end] else ""
     b.b = b.source[base.start..base.end] else ""
     b.c = b.source[write_at.start..write_at.end] else ""
@@ -235,7 +221,7 @@ positional fn index_edit(c: &Checking.Checking, node: u32, known: bool) {
 export positional fn count(c: &Checking.Checking, node: u32, index: Checking.Found) -> Checking.Found {
   if c.tries { return c.unproved(.none, index, node) }
   if c.fault(node) {
-    let at = Telling.span(&c.tree, node)
+    let at = c.tree.span(node)
     c.told.book.tell(
       .R011,
       at.start,
@@ -260,7 +246,7 @@ export positional fn outside(
   is_end: bool,
 ) {
   if c.tries or not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let got = c.range(value)
   let b = &c.told.book
   let beyond = got.high.near() < 0 or extent.high.is_below(got.low.more(past))
@@ -284,22 +270,22 @@ export positional fn outside(
         else "\nhelp: Check that {c} is at most the length before use.",
   )
   if is_end {
-    empty_part(&c, parent(&c, node))
+    empty_part(&c, c.tree.parent(node))
   } else {
     index_edit(&c, node, extent.low.near() > 0)
   }
 }
 
 positional fn empty_part(c: &Checking.Checking, node: u32) {
-  let base = Telling.span(&c.tree, c.first(node))
-  let all = Telling.span(&c.tree, node)
+  let base = c.tree.span(c.first(node))
+  let all = c.tree.span(node)
   c.told.book.more(base.end, all.end, "\nplaceholder: [0..0]")
 }
 
 export positional fn start(c: &Checking.Checking, node: u32, first: Checking.Found, end: Checking.Found) {
   let low = c.part(node, 1)
   if c.tries or not c.fault(low) { return }
-  let at = Telling.span(&c.tree, low)
+  let at = c.tree.span(low)
   let open = c.part(node, 2) == Pir.nowhere
   let b = &c.told.book
   b.tell(
@@ -321,7 +307,7 @@ export positional fn start(c: &Checking.Checking, node: u32, first: Checking.Fou
 
 export positional fn size(c: &Checking.Checking, node: u32, got: Bounds.Range, want: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.number = want
   b.tell(
@@ -342,7 +328,7 @@ export positional fn size(c: &Checking.Checking, node: u32, got: Bounds.Range, w
 
 export positional fn unequal(c: &Checking.Checking, node: u32, one: i256, two: i256) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.number = clamp(two, 0, greatest(u32))
   b.tell(
@@ -358,7 +344,7 @@ export positional fn unequal(c: &Checking.Checking, node: u32, one: i256, two: i
 
 export positional fn access(c: &Checking.Checking, node: u32, got: Bounds.Range, need: i256) {
   if c.tries or not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.number = clamp(need, 0, greatest(u32))
   b.tell(
@@ -380,7 +366,7 @@ export positional fn access(c: &Checking.Checking, node: u32, got: Bounds.Range,
 
 export positional fn capacity(c: &Checking.Checking, node: u32, value: Checking.Found, most: i256) {
   if c.tries or not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .R011,
@@ -396,7 +382,7 @@ export positional fn capacity(c: &Checking.Checking, node: u32, value: Checking.
 /// A table, a lane or a shader input has a fixed number of elements.
 export positional fn table(c: &Checking.Checking, node: u32, nth: Checking.Found, count: u32) {
   if c.tries or not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let got = c.range(nth)
   let b = &c.told.book
   b.number = count
@@ -408,7 +394,7 @@ export positional fn table(c: &Checking.Checking, node: u32, nth: Checking.Found
     if got.low.near() >= count or got.high.near() < 0 then "Index {a} is outside {b}"
         else "Cannot prove that index {a} is inside {b}",
     quote(&c, at, "here"),
-    quote(&c, Telling.span(&c.tree, c.first(parent(&c, node))), "this table"),
+    quote(&c, c.tree.span(c.first(c.tree.parent(node))), "this table"),
   )
   b.more(
     at.start,

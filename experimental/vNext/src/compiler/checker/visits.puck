@@ -146,11 +146,10 @@ positional fn spots(
     return
   }
   if c.row(type).is.form != .record { return }
-  var next = at
-  for part in c.members(type) {
-    next = Places.aligned(&c, next, part.type)
-    spots(&c, part.type, of, next, &to) else { c.stop(.deep_types, 0) }
-    next = sat(next + c.row(part.type).bytes)
+  let all = c.members(type)
+  let offsets = c.offsets(type)
+  for k in 0..length(all) {
+    spots(&c, all[k].type, of, sat(at + (offsets[k] else 0)), &to) else { c.stop(.deep_types, 0) }
   }
 }
 

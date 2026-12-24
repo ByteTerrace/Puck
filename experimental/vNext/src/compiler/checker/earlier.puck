@@ -13,12 +13,6 @@ import Pir
 import Readers
 import Types
 
-// The forms of an enum that are none of numbers alone (`spec/layout.md` §4).
-const flag_form: u32 = 1
-const payload_form: u32 = 2
-const optional_form: u32 = 3
-// In place of a type, says that a variant holds nothing.
-const nothing: u32 = greatest(u32)
 // How many bytes of a descriptor stand before its types. The last word of them counts the runs of bytes that a value
 // begins with.
 const types_at: u64 = 32
@@ -89,19 +83,17 @@ positional fn record(c: &Checking.Checking, l: Layouts.Layout, one: Layouts.Type
   let r = stack(Readers.Reader)
   r.open(l.text[one.of..] else "")
   let parts: &[Types.Part] = c.kept.zeros(one.count)
+  let own = stack(Layouts.Field)
   for k in 0..length(parts) {
-    let key = c.run(r.string())
-    r.skip_string()
-    let at = r.word()
-    r.skip(size(u32))
-    let was = names(&c, &r)
-    let of = l.types[at] else { return 0 }
-    var type = known[at] else 0
+    Layouts.next_field(r = &r, to = &own)
+    let key = c.run(own.key)
+    let of = l.types[own.type] else { return 0 }
+    var type = known[own.type] else 0
     if of.kind == .pool {
-      let own = known[of.of] else 0
-      type = c.entered(Types.Type(form = .population, of = own, count = of.count, name = key, home = c.run("")))
+      let member = known[of.of] else 0
+      type = c.entered(Types.Type(form = .population, of = member, count = of.count, name = key, home = c.run("")))
     }
-    parts[k] = Types.Part(name = key, type = type, was = was)
+    parts[k] = Types.Part(name = key, type = type, was = names(&c, own.was))
   }
   let types = &c.types[0] else { return 0 }
   return c.entered(Types.Type(form = .record, name = c.run(Heirs.name), parts = types.enter_parts(parts)))
@@ -109,43 +101,40 @@ positional fn record(c: &Checking.Checking, l: Layouts.Layout, one: Layouts.Type
 
 positional fn choice(c: &Checking.Checking, l: Layouts.Layout, one: Layouts.Type, known: [u32]) -> u32 {
   let r = stack(Readers.Reader)
-  r.open(l.text[one.from..] else "")
-  let of = l.types[r.word()] else { return 0 }
-  let form = r.word()
+  one.open_variants(text = l.text, r = &r)
+  let of = l.types[one.of] else { return 0 }
   let types = &c.types[0] else { return 0 }
   let lists = stack([u32; 2])
+  let said = stack(Layouts.Variant)
   for list in 0..2 {
     let parts: &[Types.Part] = c.kept.zeros(r.entries())
     for k in 0..length(parts) {
-      var own = Types.Part(name = c.run(r.string()), number = c.limit(r.long()))
-      own.was = names(&c, &r)
-      if form == payload_form or form == optional_form {
-        let at = r.word()
-        if at != nothing {
-          own.type = known[at] else 0
-          r.skip(size(u32))
-          r.skip(r.word())
-          if form == payload_form { own = Payloads.begins(&c, own) }
-        }
-        own.bare = names(&c, &r)
+      Layouts.next_variant(r = &r, form = one.form, to = &said)
+      var own = Types.Part(name = c.run(said.key), number = c.limit(said.number), was = names(&c, said.was))
+      if said.type != Layouts.nothing {
+        own.type = known[said.type] else 0
+        if one.form == .payloads { own = Payloads.begins(&c, own) }
       }
+      if one.form.says_values() { own.bare = names(&c, said.bare) }
       parts[k] = own
     }
-    if form == optional_form and list == 0 { return Payloads.nested(&c, (parts[1] else Types.Part()).type) }
+    if one.form == .optional and list == 0 { return Payloads.nested(&c, (parts[1] else Types.Part()).type) }
     lists[list] = types.enter_parts(parts)
   }
   return c.entered(Types.Type(
     form = .choice,
     kind = kind(of),
-    marks = if form == flag_form then .set else if form == payload_form then .none else .numbered,
+    marks = if one.form == .flags then .set else if one.form == .payloads then .none else .numbered,
     name = c.run(Heirs.name),
     parts = lists[0],
     retired = lists[1],
   ))
 }
 
-// The names that something had before, as a run.
-positional fn names(c: &Checking.Checking, r: &Readers.Reader) -> u32 {
+// The names in [list], which something had before, as a run.
+positional fn names(c: &Checking.Checking, list: [u8]) -> u32 {
+  let r = stack(Readers.Reader)
+  r.open(list)
   let all: &[[u8]] = c.kept.zeros(r.half())
   for k in 0..length(all) { all[k] = r.string() }
   return Lineages.listed(&c, all)

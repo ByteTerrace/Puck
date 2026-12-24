@@ -17,7 +17,6 @@ import Checking
 import Clauses
 import Expressions
 import Handed
-import Kinds
 import Lists
 import Matches
 import Payloads
@@ -28,7 +27,6 @@ import Scripts
 import Sha256
 import Spans
 import TellTypes
-import Texts
 import Types
 
 const nowhere: u32 = Pir.nowhere

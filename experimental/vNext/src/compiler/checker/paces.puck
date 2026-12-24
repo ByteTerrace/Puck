@@ -16,7 +16,6 @@
 module Paces
 import Bounds
 import Checking
-import Expressions
 import Learned
 import Pir
 import Places

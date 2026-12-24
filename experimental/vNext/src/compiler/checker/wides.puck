@@ -17,14 +17,12 @@ module Wides
 import Bounds
 import Checking
 import Draft
-import Edited
 import Kinds
 import Limbs
 import Numerals
 import Pir
 import Records
 import Spans
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 

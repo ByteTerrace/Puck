@@ -31,8 +31,6 @@ import Texts
 import Views
 import Workspace
 
-const nowhere: u32 = 0xFFFFFFFF
-
 // The exit code of a run whose node was ended before it had saved, since the end was asked for twice. Any other is that of
 // the node: 0 once the worlds are saved.
 const ended_hard: u32 = 6
@@ -70,7 +68,7 @@ struct Play {
 
 // ---- What every run needs
 
-// Compiles the program of [paths] and returns the place of its module with an `entry`, or [nowhere] once it said why.
+// Checks the program of [paths], and returns `false` once it said what is wrong with it.
 positional fn checked(
   m: &Shell.Shell,
   l: &Workspace.Library,

@@ -140,7 +140,6 @@ export struct Operation {
   bits: i32 = 0        /// The usual bits of a quotient, or 0 if nothing says so.
   call: u32 = 0        /// The number of the call that a [Code.call], the start or a return is like.
   at: u32 = 0          /// Where in the source its statement begins, or 0.
-  origin: u32 = 0      /// Which operation it was before the passes, or [Machine.nothing] for one that they made.
   /// How often a comparison holds, or a jump goes, in [always] runs, or [unknown]. Only the estimate of time asks.
   share: u32 = greatest(u32)
   traits: Trait = .none

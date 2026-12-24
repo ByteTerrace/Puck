@@ -11,7 +11,6 @@ import Pir
 import ShaderCode
 import ShaderRules
 import ShaderWords
-import Spans
 import Spirv
 import Steps
 import Texts

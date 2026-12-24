@@ -2,7 +2,6 @@
 /// operands and its result have, and which numbers it takes. PirText reads and writes a step by its row in [all], and
 /// Verifier holds it to that.
 module Steps
-import Kinds
 import Pir
 
 /// What the text of a step has behind its name: a letter for each part, in the order in which they stand. Every other

@@ -112,7 +112,7 @@ Another process takes the modules from [files](shelves.puck) in `<out>/c`: `comp
 `serve`, `why` and `times` do, and `link` in the folder of the program that it writes. The file of a
 module is [the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the
 text and all that the checker read of others. Only the compiler that wrote it can read it. `check` keeps
-nothing, since it goes over each module again for its tests, and `seed` takes nothing.
+nothing, since it goes over each module that has tests again for them, and `seed` takes nothing.
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each

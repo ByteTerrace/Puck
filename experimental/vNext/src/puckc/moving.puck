@@ -60,7 +60,7 @@ positional fn item_of(w: &Refactors.Work, of: u32, name: [u8]) -> u32 {
   let node = page(&w, of).node
   var item = Symbols.next_item(&tree, node, nowhere)
   while item != nowhere bound nowhere {
-    if tree.kind(item) != .Import and Symbols.titled(&tree, item) == name { return item }
+    if tree.kind(item) != .Import and tree.titled(item) == name { return item }
     item = Symbols.next_item(&tree, node, item)
   }
   return nowhere
@@ -68,17 +68,17 @@ positional fn item_of(w: &Refactors.Work, of: u32, name: [u8]) -> u32 {
 
 positional fn is_exported(w: &Refactors.Work, of: u32, name: [u8]) -> bool {
   let item = item_of(&w, of, name)
-  return item != nowhere and Symbols.is_exported(&w.tree(of)[0].tree, item)
+  return item != nowhere and w.tree(of)[0].tree.is_exported(item)
 }
 
 positional fn owner(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
-  return if r.item == nowhere then "" else Symbols.titled(&w.tree(r.from)[0].tree, r.item)
+  return if r.item == nowhere then "" else w.tree(r.from)[0].tree.titled(r.item)
 }
 
 // The bytes of [item] with the comment lines right above it and the blocks of tests right behind it.
 positional fn whole(tree: &Grammar.Tree, item: u32) -> Grammar.Span {
   let text = tree.tokens.source
-  let span = Symbols.span_of(&tree, item)
+  let span = tree.span(item)
   let least = tree.tokens.gap(tree.node(item).first)
   var start = span.start
   while start > least bound greatest(u32) {
@@ -103,7 +103,7 @@ positional fn whole(tree: &Grammar.Tree, item: u32) -> Grammar.Span {
   var end = span.end
   var next = tree.node(item).next
   while tree.kind(next) == .Example bound nowhere {
-    end = Symbols.span_of(&tree, next).end
+    end = tree.span(next).end
     next = tree.node(next).next
   }
   return Grammar.Span(start, end)
@@ -170,9 +170,9 @@ positional fn put_code(w: &Refactors.Work, r: Symbols.Reference) {
 positional fn put_long(w: &Refactors.Work, r: Symbols.Reference, x: u32, of: u32, item: u32, module: [u8]) {
   let own = stack(r)
   let tree = &w.tree(r.from)[0].tree
-  let args = Alterations.child(&tree, w.call_of(&own), .Arguments)
+  let args = tree.child(w.call_of(&own), .Arguments)
   let function = &w.tree(of)[0].tree
-  let params = Alterations.child(&function, item, .Parameters)
+  let params = function.child(item, .Parameters)
   if args == nowhere or params == nowhere { return }
   let is_long = not w.is_positional(of, item)
   let first = Alterations.nth_child(&function, params, .Parameter, 0)
@@ -180,14 +180,14 @@ positional fn put_long(w: &Refactors.Work, r: Symbols.Reference, x: u32, of: u32
   let given = Alterations.nth_child(&tree, args, .Argument, 0)
   let is_alone = given != nowhere and Alterations.nth_child(&tree, args, .Argument, 1) == nowhere
   let is_named = given != nowhere and tree.own_token_of(id = given, kind = .Assign, nth = 0) != none
-  let start = Symbols.span_of(&tree, x).start
+  let start = tree.span(x).start
   var text = w.referred(r.from, x, w.first_type(of, item))
-  if is_long and first != nowhere { text = w.table.room.joined([Symbols.word(&function, first, 0), " = ", text]) }
+  if is_long and first != nowhere { text = w.table.room.joined([function.own_name(first, 0), " = ", text]) }
   if given != nowhere { text = w.table.room.joined([text, ", "]) }
   if is_long and is_alone and not is_named and second != nowhere {
-    text = w.table.room.joined([text, Symbols.word(&function, second, 0), " = "])
+    text = w.table.room.joined([text, function.own_name(second, 0), " = "])
   }
-  let at = sat(Symbols.span_of(&tree, args).start + 1)
+  let at = sat(tree.span(args).start + 1)
   w.put(r.from, at, at, text)
   w.put(r.from, start, r.start, if module == "" then "" else w.table.room.joined([module, "."]))
 }
@@ -244,7 +244,7 @@ positional fn gather(w: &Refactors.Work, v: &Move) {
   let tree = &w.tree(v.from)[0].tree
   var item = Symbols.next_item(&tree, page(&w, v.from).node, nowhere)
   while item != nowhere bound nowhere {
-    if tree.kind(item) != .Import and is_moved(&v, Symbols.titled(&tree, item)) {
+    if tree.kind(item) != .Import and is_moved(&v, tree.titled(item)) {
       t.room.push(&v.spans, whole(&tree, item))
     }
     item = Symbols.next_item(&tree, page(&w, v.from).node, item)
@@ -324,7 +324,7 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
     what = w.table.room.joined([what, if what == "" then "" else ", ", from, ".", one.text])
   }
   what = w.table.room.joined([what, " to ", into])
-  let end = Symbols.span_of(&w.tree(v.to)[0].tree, page(&w, v.to).node).end
+  let end = w.tree(v.to)[0].tree.span(page(&w, v.to).node).end
   w.put(v.to, end, end, text.used())
   let _ = w.finish(&m)
   if not w.recheck(&m) {
@@ -356,7 +356,7 @@ positional fn list_led(w: &Refactors.Work, v: &Move, to: &Lists.List(Led)) {
     let own = stack(r)
     let x = w.before(&own)
     if x == nowhere { continue }
-    let span = Symbols.span_of(&w.tree(r.from)[0].tree, x)
+    let span = w.tree(r.from)[0].tree.span(x)
     w.table.room.push(&to, Led(of = r, x = x, item = item, bytes = sat(span.end - span.start)))
   }
   let order = to.used()
@@ -465,7 +465,7 @@ positional fn put_others(w: &Refactors.Work, v: &Move, led: [Led], needs: &Lists
       need(&w, &needs, r.from, into)
     }
     if is_exported(&w, v.from, r.name) { continue }
-    let start = Symbols.span_of(&w.tree(v.from)[0].tree, item_of(&w, v.from, r.name)).start
+    let start = w.tree(v.from)[0].tree.span(item_of(&w, v.from, r.name)).start
     w.put(v.from, start, start, "export ")
   }
 }
@@ -481,7 +481,7 @@ positional fn drop_imports(w: &Refactors.Work, v: &Move, needs: [Need]) {
       let one = item
       item = Symbols.next_item(&tree, page(&w, k).node, item)
       if tree.kind(one) != .Import { continue }
-      let name = Symbols.word(&tree, one, 1)
+      let name = tree.own_name(one, 1)
       if any(for other in needs { other.page == k and other.name == name }) { continue }
       var has = false
       var goes = true
@@ -492,7 +492,7 @@ positional fn drop_imports(w: &Refactors.Work, v: &Move, needs: [Need]) {
         if not is_inside(&v, r) and not (r.to == v.from and is_moved(&v, r.name)) { goes = false }
       }
       if not has or not goes { continue }
-      let span = Symbols.span_of(&tree, one)
+      let span = tree.span(one)
       w.put(k, span.start, sat(span.end + 1), "")
     }
   }

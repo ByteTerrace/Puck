@@ -213,7 +213,7 @@ positional fn look(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, seen: &
     let f = m.functions.used()[k] else { break }
     if f.depth != 0 or not (is_asked[k] else false) { continue }
     if not begin(&c, &to, &m, &l, &w, f) { return false }
-    summarize(&c, &m, &l, f)
+    summarize(&c, &l, f)
   }
   return true
 }
@@ -362,7 +362,7 @@ positional fn time_of(trials: [Trial], function: u32, at: u32) -> u64 {
 // ---- What functions touch
 
 // Notes what the function [f] in [c] reads and writes through its parameters.
-positional fn summarize(c: &Edited.Code, m: &Pir.Module, l: &Apart.Loop, f: Pir.Function) {
+positional fn summarize(c: &Edited.Code, l: &Apart.Loop, f: Pir.Function) {
   l.at = nowhere
   l.body = nowhere
   l.facts.known.count = 0
@@ -645,7 +645,7 @@ positional fn taken(
   let accesses = c.room.copy(l.accesses.used())
   let summing: &[bool] = c.room.zeros(c.values.count)
   for v in l.summing.used() { summing[v] = true else { break } }
-  if x.leaves and not is_unread(&c, &l, &w, &x, accesses) {
+  if x.leaves and not is_unread(&c, &w, &x, accesses) {
     return Answer(
       why = "a step can leave the loop, and what the steps after it write can still be read. Write into a `stack` buffer, and copy that after the loop",
     )
@@ -1135,7 +1135,7 @@ positional fn put_ends(c: &Edited.Code, w: &Work, x: &Split, context: u32, all: 
 // Whether no byte that the turns write can be read once one of them has left the loop: they are buffers of this function
 // that no loop around this one keeps, no turn reads them, and with the values that a leaving turn gives, no step after
 // the loop does.
-positional fn is_unread(c: &Edited.Code, l: &Apart.Loop, w: &Work, x: &Split, accesses: [Apart.Access]) -> bool {
+positional fn is_unread(c: &Edited.Code, w: &Work, x: &Split, accesses: [Apart.Access]) -> bool {
   let writes = stack(Lists.List(u32))
   for one in accesses { if one.writes { c.room.push(&writes, one.whole.base) } }
   if writes.count == 0 { return true }

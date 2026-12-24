@@ -27,7 +27,6 @@ import Lists
 import Merged
 import Pir
 import Reports
-import Rules
 import Spans
 import Supplies
 import Texts

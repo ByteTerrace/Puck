@@ -7,7 +7,6 @@ import Checking
 import Pir
 import Sha256
 import Texts
-import Views
 
 /// The text [bytes] before there is code.
 export positional fn known(c: &Checking.Checking, bytes: [u8]) -> Checking.Found {

@@ -8,8 +8,6 @@ import Pir
 import Spans
 import TellNames
 import TellTypes
-import Telling
-import Texts
 import Views
 
 /// A raw module gives other modules the entry point alone. A generic call needs its body.
@@ -37,7 +35,7 @@ export positional fn unused(c: &Checking.Checking, node: u32, fn_name: u32, word
   var part = c.child(node, .Where)
   while part != Pir.nowhere bound Views.most {
     if c.kind(part) == .Where and c.word(part, 1) == word {
-      let at = Telling.span(&c.tree, part)
+      let at = c.tree.span(part)
       let b = &c.told.book
       b.tell(
         .T040,
@@ -65,8 +63,8 @@ export enum Problem { list repeated group lanes types range same open }
 export positional fn choices(c: &Checking.Checking, part: u32, why: Problem) {
   if not TellTypes.start(&c, part) { return }
   let first = c.first(part)
-  let from = Telling.span(&c.tree, first)
-  let at = Telling.span(&c.tree, part)
+  let from = c.tree.span(first)
+  let at = c.tree.span(part)
   let b = &c.told.book
   let words: [u8] = match why {
     list {
@@ -82,7 +80,7 @@ export positional fn choices(c: &Checking.Checking, part: u32, why: Problem) {
     }
     open { "An open type must use `any` or `zeroed`" }
   }
-  b.tell(.T040, at.start, at.end, words, TellTypes.source(&c, first), "")
+  b.tell(.T040, at.start, at.end, words, c.tree.text_of(first), "")
   match why {
     range { b.more(from.start, at.end, "\nplaceholder: 2..=3") }
     group, repeated { b.more(from.start, at.end, "\nplaceholder: {a}") }
@@ -95,7 +93,7 @@ export positional fn choices(c: &Checking.Checking, part: u32, why: Problem) {
 
 export positional fn count(c: &Checking.Checking, node: u32, name: u32, type: u32) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .T040,
@@ -111,7 +109,7 @@ export positional fn count(c: &Checking.Checking, node: u32, name: u32, type: u3
 
 export positional fn no_lanes(c: &Checking.Checking, node: u32) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(.T040, at.start, at.end, "`{a}` has no lane parameter\nplaceholder: {a}", c.word(node, 0), "")
 }
 
@@ -128,7 +126,7 @@ export positional fn unused_member(c: &Checking.Checking, node: u32) {
 export positional fn arity(c: &Checking.Checking, node: u32, type: u32, need: u64, given: u64) {
   if need == 0 or need > 64 { c.stop(.type_for_each_that_is_left_open, node) return }
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let title = TellTypes.name(&c, type)
   let how_many = c.kept.decimal(need)
@@ -151,7 +149,7 @@ export positional fn arity(c: &Checking.Checking, node: u32, type: u32, need: u6
   c.kept.push(&w, '(')
   for k in 0..need {
     if k > 0 { c.kept.push_all(&w, ", ") }
-    c.kept.push_all(&w, if k < given then TellTypes.source(&c, c.part(node, wrap(u32(k)))) else "u32")
+    c.kept.push_all(&w, if k < given then c.tree.text_of(c.part(node, wrap(u32(k)))) else "u32")
   }
   c.kept.push(&w, ')')
   b.c = w.used()
@@ -165,11 +163,11 @@ export positional fn arity(c: &Checking.Checking, node: u32, type: u32, need: u6
 
 export positional fn no_place(c: &Checking.Checking, node: u32, open: u32, gives: u32) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let t = c.text(c.row(open).is.name)
   let is = c.row(gives).is
-  let parent = TellTypes.enclosing(&c, node)
+  let parent = c.tree.parent(node)
   if c.row(gives).traits & .open == .none {
     b.tell(
       .T041,
@@ -199,7 +197,7 @@ export positional fn no_place(c: &Checking.Checking, node: u32, open: u32, gives
       "",
     )
     let compares = c.kind(parent) == .Binary and (c.own(parent) == "==" or c.own(parent) == "!=")
-    let whole = Telling.span(&c.tree, if compares then parent else node)
+    let whole = c.tree.span(if compares then parent else node)
     b.more(whole.start, whole.end, if compares then "\nplaceholder: false" else "\nplaceholder: u32(0)")
   } else {
     b.tell(
@@ -215,7 +213,7 @@ export positional fn no_place(c: &Checking.Checking, node: u32, open: u32, gives
 
 export positional fn family(c: &Checking.Checking, node: u32, name: u32, type: u32, missing: bool) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .T041,
@@ -240,7 +238,7 @@ export positional fn family(c: &Checking.Checking, node: u32, name: u32, type: u
 /// The first surviving signature supplies a concrete type to show at the argument that could settle the choice.
 export positional fn choose(c: &Checking.Checking, node: u32, types: [u32], result: u32, ambiguous: bool) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let args = c.part(node, 1)
   b.tell(
@@ -249,16 +247,16 @@ export positional fn choose(c: &Checking.Checking, node: u32, types: [u32], resu
     at.end,
     if ambiguous then "More than one signature of `{a}` fits this call"
         else "No remaining signature of `{a}` accepts these argument types",
-    TellTypes.source(&c, c.first(node)),
+    c.tree.text_of(c.first(node)),
     "",
   )
   for k in 0..min(c.count(args), length(types)) {
     if types[k] == 0 { continue }
     let arg = c.first(c.part(args, k))
-    let value = Telling.span(&c.tree, arg)
+    let value = c.tree.span(arg)
     let type = types[k]
     b.c = TellTypes.name(&c, type)
-    b.d = TellTypes.source(&c, arg)
+    b.d = c.tree.text_of(arg)
     if ambiguous {
       b.more(
         value.start,
@@ -309,7 +307,7 @@ export positional fn order(c: &Checking.Checking, all: u32, type: u32, params: S
     one = c.after(all, one)
   }
   if not TellTypes.start(&c, all) { return Checking.Found() }
-  let at = Telling.span(&c.tree, all)
+  let at = c.tree.span(all)
   let b = &c.told.book
   b.tell(
     .T033,
@@ -325,8 +323,8 @@ export positional fn order(c: &Checking.Checking, all: u32, type: u32, params: S
   for arg in ordered {
     if arg == 0 { continue }
     if one != arg {
-      let here = Telling.span(&c.tree, one)
-      b.c = TellTypes.source(&c, arg)
+      let here = c.tree.span(one)
+      b.c = c.tree.text_of(arg)
       b.more(here.start, here.end, if crosses then "\nplaceholder: {c}" else "\nfix: {c}")
     }
     one = c.after(all, one)
@@ -336,7 +334,7 @@ export positional fn order(c: &Checking.Checking, all: u32, type: u32, params: S
 
 export positional fn named(c: &Checking.Checking, one: u32, name: [u8]) -> Checking.Found {
   if not TellTypes.start(&c, one) { return Checking.Found() }
-  let at = Telling.span(&c.tree, one)
+  let at = c.tree.span(one)
   let b = &c.told.book
   if name == "" {
     b.tell(.T033, at.start, at.end, "This call takes its arguments by position", "", "")
@@ -361,7 +359,7 @@ export positional fn names(
 ) -> Checking.Found {
   if name == "" or c.tree.own_token(one) != none { return named(&c, one, name) }
   if not TellTypes.start(&c, one) { return Checking.Found() }
-  let at = Telling.span(&c.tree, one)
+  let at = c.tree.span(one)
   let b = &c.told.book
   var unsure = false
   for k in led..params.count {
@@ -393,7 +391,7 @@ export positional fn names(
 
 export positional fn input(c: &Checking.Checking, node: u32, name: [u8], type: u32) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .T033,
     at.start,
@@ -407,7 +405,7 @@ export positional fn input(c: &Checking.Checking, node: u32, name: [u8], type: u
 /// A choice used in the result and again in the body needs one edit to the list, not an edit at each use.
 export positional fn beside(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .T040,
@@ -422,7 +420,7 @@ export positional fn beside(c: &Checking.Checking, node: u32) -> Checking.Found 
     var part = c.child(own.node, .Where)
     while part != Pir.nowhere bound Views.most {
       if c.kind(part) == .Where and c.word(part, 1) == c.names.text(own.type) {
-        let end = Telling.span(&c.tree, part).end
+        let end = c.tree.span(part).end
         b.more(c.start(c.first(part)), end, if unit then "\nplaceholder: fixed64" else "\nplaceholder: u32")
         return Checking.Found()
       }
@@ -442,7 +440,7 @@ export positional fn arguments(
   led: u32,
 ) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, all)
+  let at = c.tree.span(all)
   let b = &c.told.book
   let need = sat(params.count - led)
   if need > c.count(all) {
@@ -472,7 +470,7 @@ export positional fn arguments(
 export positional fn given_count(c: &Checking.Checking, node: u32, need: u64) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
   let all = c.part(node, 1)
-  let at = Telling.span(&c.tree, all)
+  let at = c.tree.span(all)
   let has = c.kept.decimal(c.count(all))
   let say = if need == 1 then "This call needs {a} argument and has {b}"
       else "This call needs {a} arguments and has {b}"
@@ -483,7 +481,7 @@ export positional fn given_count(c: &Checking.Checking, node: u32, need: u64) ->
 /// Tells `T018` where the block [node] names other than the [need] values that it is given.
 export positional fn block_names(c: &Checking.Checking, node: u32, need: u64) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .T018,
     at.start,
@@ -501,8 +499,8 @@ export positional fn positional_only(c: &Checking.Checking, node: u32) -> Checki
     let arg = c.part(args, k)
     if c.tree.own_token(arg) == none { continue }
     let b = &c.told.book
-    let at = Telling.span(&c.tree, arg)
-    let name = TellTypes.source(&c, c.first(node))
+    let at = c.tree.span(arg)
+    let name = c.tree.text_of(c.first(node))
     b.tell(.T033, at.start, at.end, "`{a}` takes arguments without names", name, "")
     b.more(at.start, c.start(c.first(arg)), "\nsuggestion: ")
   }
@@ -524,11 +522,11 @@ export positional fn built_in_names(c: &Checking.Checking, node: u32, own: u32) 
 export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
   let args = c.part(node, 1)
-  let at = Telling.span(&c.tree, args)
+  let at = c.tree.span(args)
   let b = &c.told.book
-  let name = TellTypes.source(&c, c.first(node))
+  let name = c.tree.text_of(c.first(node))
   if name == "atomic_compare_exchange" and c.kind(wrap(node - 1)) == .Call {
-    let whole = Telling.span(&c.tree, node)
+    let whole = c.tree.span(node)
     b.tell(
       .T018,
       whole.start,
@@ -545,7 +543,7 @@ export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) 
     if need == 1 and count > 1 and TellTypes.names_lanes(name) {
       let say = "`{a}` repeats one number and has {number}\nhelp: Lanes stand in parentheses where the type is known, as in `let v: {a} = (...)`."
       b.tell(.T018, at.start, at.end, say, name, "")
-      let whole = Telling.span(&c.tree, node)
+      let whole = c.tree.span(node)
       b.more(whole.start, at.start, "\nplaceholder: ")
       return Checking.Found()
     }
@@ -554,7 +552,7 @@ export positional fn builtin_count(c: &Checking.Checking, node: u32, need: u32) 
     b.tell(.T018, at.start, at.end, say, name, c.kept.decimal(need))
     let end = sat(at.end - 1)
     if count > need {
-      b.more(Telling.span(&c.tree, c.part(args, sat(need - 1))).end, end, "\nplaceholder: ")
+      b.more(c.tree.span(c.part(args, sat(need - 1))).end, end, "\nplaceholder: ")
     } else {
       b.more(end, end, if count == 0 then "\nplaceholder: 0" else "\nplaceholder: , 0")
     }
@@ -568,7 +566,7 @@ export positional fn option(c: &Checking.Checking, node: u32) {
       else if name == "blend" then "Use `over` or `add` for blending"
       else "Unknown graphics pass option"
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(.T018, at.start, at.end, words, "", "")
   let comma = c.tree.tokens.token(sat(c.tree.node(node).first - 1))
@@ -577,7 +575,7 @@ export positional fn option(c: &Checking.Checking, node: u32) {
 
 export positional fn elements(c: &Checking.Checking, node: u32, most: u32) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.number = most
   c.told.book.tell(
     .T018,
@@ -617,7 +615,7 @@ export positional fn first_without_where(
   has_block: bool,
 ) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .T018,
     at.start,
@@ -651,13 +649,13 @@ export positional fn position_in_range(c: &Checking.Checking, node: u32) -> Chec
 
 export positional fn position_of_member(c: &Checking.Checking, node: u32, over: u32) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .T018,
     at.start,
     at.end,
     "`first_position` needs a list, and `{a}` is a population\nhelp: Members have IDs instead of positions: `first(for (id, one) in {a} where ... { id })`.",
-    TellTypes.source(&c, over),
+    c.tree.text_of(over),
     "",
   )
   return Checking.Found()
@@ -683,9 +681,9 @@ export positional fn first_in_memory(c: &Checking.Checking, node: u32) -> Checki
 
 export positional fn depth_buffer(c: &Checking.Checking, node: u32, pass_node: u32) {
   if not TellTypes.start(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let args = c.child(pass_node, .Arguments)
-  let screen = Telling.span(&c.tree, c.first(args))
+  let screen = c.tree.span(c.first(args))
   let b = &c.told.book
   b.tell(
     .T018,
@@ -702,10 +700,10 @@ export positional fn depth_buffer(c: &Checking.Checking, node: u32, pass_node: u
 export positional fn some(c: &Checking.Checking, node: u32, need: [u8]) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
   let args = c.part(node, 1)
-  let at = Telling.span(&c.tree, args)
+  let at = c.tree.span(args)
   let b = &c.told.book
   b.number = c.count(args)
-  let name = TellTypes.source(&c, c.first(node))
+  let name = c.tree.text_of(c.first(node))
   b.tell(.T018, at.start, at.end, "`{a}` needs {b} arguments and has {number}", name, need)
   return Checking.Found()
 }
@@ -713,7 +711,7 @@ export positional fn some(c: &Checking.Checking, node: u32, need: [u8]) -> Check
 /// Tells how a test calls the `tick` or the `begin` of the module, whose arguments [all] are others.
 export positional fn played(c: &Checking.Checking, all: u32, inputs: [Checking.Input]) {
   if not TellTypes.start(&c, all) { return }
-  let at = Telling.span(&c.tree, all)
+  let at = c.tree.span(all)
   var size: u64 = 16
   for one in inputs { size = sat(size + (length(c.names.text(one.name)) * 2 + 5)) }
   let w = stack(Lists.List(u8))
@@ -733,7 +731,7 @@ export positional fn played(c: &Checking.Checking, all: u32, inputs: [Checking.I
 
 export positional fn missing_member(c: &Checking.Checking, type: u32, all: u32, key: u32) -> Checking.Found {
   if not TellTypes.start(&c, all) { return Checking.Found() }
-  let at = Telling.span(&c.tree, all)
+  let at = c.tree.span(all)
   let b = &c.told.book
   let ordered = c.row(type).is.marks & .positional != .none
   b.tell(.T021, at.start, at.end, "`{a}` needs an initial value for `{b}`", TellTypes.name(&c, type), c.text(key))
@@ -780,13 +778,13 @@ export positional fn same_parameters(c: &Checking.Checking, first: u32, node: u3
     )
     return
   }
-  let at = Telling.span(&c.tree, given)
+  let at = c.tree.span(given)
   b.tell(
     .T033,
     at.start,
     at.end,
     "The two declarations need the same parameter names in the same order\nplaceholder: {a}",
-    TellTypes.source(&c, wanted),
+    c.tree.text_of(wanted),
     "",
   )
 }
@@ -794,7 +792,7 @@ export positional fn same_parameters(c: &Checking.Checking, first: u32, node: u3
 export positional fn positional_record(c: &Checking.Checking, node: u32, all: u32, type: u32) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
   let b = &c.told.book
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let fields = c.members(type)
   let count = c.count(all)
   let w = stack(Lists.List(u8))
@@ -809,12 +807,12 @@ export positional fn positional_record(c: &Checking.Checking, node: u32, all: u3
     }
     if part == Pir.nowhere { complete = false break }
     if k > 0 { c.kept.push_all(&w, ", ") }
-    c.kept.push_all(&w, TellTypes.source(&c, c.first(part)))
+    c.kept.push_all(&w, c.tree.text_of(c.first(part)))
   }
   c.kept.push(&w, ')')
   b.tell(.T033, at.start, at.end, "Give the members of `{a}` in order, without names", TellTypes.name(&c, type), "")
   if complete {
-    let args = Telling.span(&c.tree, all)
+    let args = c.tree.span(all)
     b.c = w.used()
     b.more(args.start, args.end, "\nfix: {c}")
   } else {
@@ -830,18 +828,18 @@ export positional fn extra_member(c: &Checking.Checking, all: u32, type: u32) ->
   if not TellTypes.start(&c, all) { return Checking.Found() }
   let count = length(c.members(type))
   let b = &c.told.book
-  let at = Telling.span(&c.tree, all)
+  let at = c.tree.span(all)
   b.number = count
   b.tell(.T018, at.start, at.end, "`{a}` has only {number} members", TellTypes.name(&c, type), "")
   let last = c.part(all, sat(u32(count) - 1))
-  let end = Telling.span(&c.tree, last).end
+  let end = c.tree.span(last).end
   b.more(end, sat(at.end - 1), "\nplaceholder: ")
   return Checking.Found()
 }
 
 export positional fn named_record(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .T001,

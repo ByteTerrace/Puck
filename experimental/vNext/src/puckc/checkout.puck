@@ -4,7 +4,6 @@ raw module Checkout
 import Checker
 import Lists
 import Messages
-import Sessions
 import Shell
 import Symbols
 import Texts

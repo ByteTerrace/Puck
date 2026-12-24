@@ -10,7 +10,6 @@
 /// are checked.
 module Opens
 import Checking
-import Kinds
 import Payloads
 import Pir
 import Records

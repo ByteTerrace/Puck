@@ -57,7 +57,6 @@ export struct Finished {
 // The rows that stand for more than what a note names.
 const mov: u8 = first_of("mov")
 const movabs: u8 = first_of("movabs")
-const test: u8 = first_of("test")
 const ret: u8 = first_of("ret")
 const jmp: u8 = first_of("jmp")
 
