@@ -1,0 +1,35 @@
+// What stands behind `when` has to be about the numbers that the left side hands over. `s.least` is none of them, though
+// the left side names `s`. Where the left side is used nothing says what it is, and two conditions can each take another
+// number for it: `a` for one and `b` for the other.
+module Beside
+struct Span { least: u32 most: u32 }
+fn worth(x: u32) -> u32 { return if x > 10 then 1 else 0 }
+fn worth_of(x: u32) -> u32 { return worth(x = x) }
+identity(s: Span) {
+  // says X011 "stands behind `when` and not on the left side of `=>`"
+  worth_of(x = s.most) => 1 when s.least > 10 and s.least <= s.most
+}
+fn use(x: u32, a: u32, b: u32) -> u32 {
+  if a > 10 and b <= x { return worth_of(x = x) }
+  return 7
+}
+property(x: u32, a: u32, b: u32) {
+  use(x = x, a = a, b = b) == (if a > 10 and b <= x then worth(x = x) else 7)
+}
+
+// The range of such a member is a condition as well.
+module Ranged
+struct Span { least: u32 in 11.. most: u32 }
+fn worth(x: u32) -> u32 { return if x > 10 then 1 else 0 }
+fn worth_of(x: u32) -> u32 { return worth(x = x) }
+identity(s: Span) {
+  // says X011 "stands behind `when` and not on the left side of `=>`"
+  worth_of(x = s.most) => 1 when s.least <= s.most
+}
+fn use(x: u32, a: u32, b: u32) -> u32 {
+  if a >= 11 and b <= x { return worth_of(x = x) }
+  return 7
+}
+property(x: u32, a: u32, b: u32) {
+  use(x = x, a = a, b = b) == (if a >= 11 and b <= x then worth(x = x) else 7)
+}
