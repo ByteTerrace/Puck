@@ -773,7 +773,14 @@ positional fn compared(w: &Writer.Work) -> Notes.Condition {
   w.tells = .all
   if is_pair(kind) {
     if o.op == .equal or o.op == .unequal {
-      w.run(if is_zero(&w, 2) and is_zero(&w, 3) then .zero_pair else .same_pair)
+      // A word is what it differs from 0 by, so that nothing need be done to it.
+      if is_zero(&w, 0) { w.swap(0, 2) }
+      if is_zero(&w, 1) { w.swap(1, 3) }
+      if is_zero(&w, 2) {
+        w.swap(0, 1)
+        w.swap(2, 3)
+      }
+      w.run(if not is_zero(&w, 3) then .same_pair else if is_zero(&w, 2) then .zero_pair else .same_low)
       return condition(o.op, false)
     }
     if o.op == .greater or o.op == .at_most {
@@ -891,16 +898,16 @@ positional fn set(w: &Writer.Work) {
   w.run(if ready then .set_late else .set)
 }
 
-// Whether the operation compares with zero what the instructions before it did, so that no other one has to.
+// Whether the operation asks for the sign of a number, or whether that is zero, and the instructions in front of it left
+// that in the flags.
 positional fn is_told(w: &Writer.Work) -> bool {
   let o = w.o
   let size = bytes(Operations.compares(o))
   let c = by_sign(o, spread(Operations.compares(o))) else { return false }
-  return is_zero_or_not(c)
-      and o.traits & (.tests | .bit) == .none
+  return o.traits & (.tests | .bit) == .none
       and is_zero(&w, 1)
       and size <= 8
-      and w.tells_zero(0, if size == 8 then 8 else 4)
+      and w.is_told(0, if is_zero_or_not(c) then 1 else 0, if size == 8 then 8 else 4)
 }
 
 // Whether the second of the two values of a choice goes into the result first, and the flags then choose the other one:

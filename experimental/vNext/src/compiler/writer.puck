@@ -153,11 +153,12 @@ positional fn sign_of(r: u8, zero: u8, size: u8) -> Assembler.Note {
   return Assembler.Note(what = .sign, row = test, member = zero, size = max(size, 4), a = r, b = r, count = 2)
 }
 
-/// Whether the flags already tell that argument `k`, a value of `size` bytes in a register, is zero.
-export positional fn tells_zero(w: &Work, k: u8, size: u8) -> bool {
+/// Whether the flags already tell the sign of argument `k`, a value of `size` bytes in a register, or only whether it
+/// is zero if `zero` is 1.
+export positional fn is_told(w: &Work, k: u8, zero: u8, size: u8) -> bool {
   if not w.held(k) { return false }
   let at = w.home(w.args[k & 3].operand.value, true)
-  return Assembler.tells_behind(w.notes.last(), sign_of(at.register, 1, size))
+  return Assembler.tells_behind(w.notes.last(), sign_of(at.register, zero, size))
 }
 
 /// Whether argument `k` is a value in vector registers.

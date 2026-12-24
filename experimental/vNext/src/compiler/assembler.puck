@@ -292,10 +292,13 @@ const most_behind: u64 = 8
 
 // Whether no instruction from [from] on reads what the flags hold before it. Where the code goes on at a label or behind
 // a jump that asks for them, it takes them to be read. No code takes them along on a jump that asks for nothing.
-positional fn is_unread(notes: [Note], from: u64, left: &Left) -> bool {
+positional fn is_unread(notes: [Note], from: u64, left: &Left, labels: [u32]) -> bool {
   for k in from..min(sat(from + most_ahead), length(notes)) {
     let n = notes[k]
-    if n.what == .bind { return false }
+    if n.what == .bind {
+      if is_wanted(n, labels) { return false }
+      continue
+    }
     if n.what == .jump { return n.row == jmp }
     if n.what == .sign { return not tells(&left, n) }
     if n.what != .instruction { continue }
@@ -306,6 +309,10 @@ positional fn is_unread(notes: [Note], from: u64, left: &Left) -> bool {
   }
   return false
 }
+
+// Whether some jump goes to the label that [n] binds. As long as it is not bound, [labels] has [wanted] for one.
+positional fn is_wanted(n: Note, labels: [u32]) -> bool { return (labels[n.label] else wanted) == wanted }
+const wanted: u32 = greatest(u32)
 
 // How many notes ahead that is looked for.
 const most_ahead: u64 = 32
@@ -371,17 +378,21 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
   let left = stack(Left)
   left.sign = Instructions.no_register
   var made = Finished(length = 0, line = 16, wrong = 0)
+  for n in notes[0..count] { if n.what == .jump and n.label < length(labels) { labels[n.label] = wanted } }
   for i in 0..count {
     let n = notes[i]
     let begins = t.used
     made.wrong = i + 1
     var field: u32 = 0
     if n.what == .load {
-      t.put_load(&left, n.a, n.number, n.number == 0 and is_unread(notes, i + 1, &left))
+      t.put_load(&left, n.a, n.number, n.number == 0 and is_unread(notes, i + 1, &left, labels))
     } else if n.what == .bind {
+      // Where no jump comes in, the registers and the flags are what they were.
+      if is_wanted(n, labels) {
+        left.holding = 0
+        left.sign = Instructions.no_register
+      }
       if n.label < length(labels) { labels[n.label] = i }
-      left.holding = 0
-      left.sign = Instructions.no_register
     } else if n.what == .jump {
       if n.row == jmp { left.holding = 0 }
       // It is the last one so far that goes back to its label.

@@ -276,10 +276,11 @@ export enum Form: u8 {
   test_bit = 233
   test_zero = 234
   zero_pair = 235
+  same_low = 236
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 236
+export const named: u32 = 237
 
 positional struct Named { form: Form text: [u8] }
 
@@ -592,7 +593,8 @@ const texts: [Named] = [
   // Of a bit in memory `bt` with a register would read any word there.
   (.test_bit, "bt.s !a b"),
   (.test_zero, "test.s a a"),
-  (.zero_pair, "mov t a; or t b")
+  (.zero_pair, "mov t a; or t b"),
+  (.same_low, "mov t a; xor t c; or t b")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

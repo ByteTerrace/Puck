@@ -560,6 +560,8 @@ positional fn write(k: &Walk, i: u32) -> u32 {
     if not k.follows(i, to) { n.jump(to) }
     return i
   }
+  // Either way it goes on behind it.
+  if o.code == .jump_unless and k.follows(i, to) { return i }
   if o.code == .jump_unless and o.kind != .float32 {
     // Where a jump comes behind it, it goes there itself if the comparison holds.
     let j = k.next(i + 1 else i)

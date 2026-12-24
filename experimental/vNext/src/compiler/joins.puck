@@ -116,7 +116,8 @@ positional fn copies(r: &Revisions.Revision) {
       }
       if let own = &r.operands.used()[begin + k] { own = held }
     }
-    if o.code == .arithmetic { settle_sum(&r, holds, i) }
+    base_away(&r, i)
+    if r.at(i).code == .arithmetic { settle_sum(&r, holds, i) }
   }
 }
 
@@ -155,6 +156,32 @@ positional fn index_away(r: &Revisions.Revision, o: Operations.Operation, k: u32
   return true
 }
 
+// An address that begins at 0 begins at its index, if that counts bytes. Where only the address is wanted, it is the
+// index shifted up.
+positional fn base_away(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  for j in 0..min(o.uses, 2) {
+    let u = r.use(o, j)
+    if u.value != Operations.memory { continue }
+    let index = Operations.index(u)
+    if index == 255 or not Revisions.is(r.use(o, Operations.base(u)), 0) or r.use(o, index).value < 0 { continue }
+    let scale = Operations.scale(u)
+    if scale == 1 {
+      if let own = &r.operands.used()[u64(o.first) + o.defines + j] {
+        own.number = (own.number & greatest_past) | (u64(index) << 40) | (255 << 48)
+      }
+    } else if o.code == .address and Operations.past(u) == 0 {
+      var made = r.with(o, [r.use(o, index), Revisions.number(tzcnt(scale))])
+      made.code = .arithmetic
+      made.kind = .u64
+      made.op = .shift_left
+      made.mode = .wrap
+      r.set(i, made)
+    }
+    return
+  }
+}
+
 // A sum with 0, and what else gives one of its operands or 0 beside that, becomes a copy.
 positional fn settle_sum(r: &Revisions.Revision, holds: &[Holds], i: u32) {
   let o = r.at(i)
@@ -162,8 +189,9 @@ positional fn settle_sum(r: &Revisions.Revision, holds: &[Holds], i: u32) {
   if not whole or Revisions.is_pair(o.kind) or o.defines != 1 or o.uses != 2 or o.number != 0 { return }
   let (left, right) = (Revisions.is(r.use(o, 0), 0), Revisions.is(r.use(o, 1), 0))
   let turns = o.op == .add or o.op == .bits_or or o.op == .bits_xor
-  let stays = turns or o.op == .subtract or o.op == .shift_left or o.op == .shift_right
-  let ends = (o.op == .bits_and or o.op == .multiply) and (left or right)
+  let shifts = o.op == .shift_left or o.op == .shift_right
+  let stays = turns or o.op == .subtract or shifts
+  let ends = ((o.op == .bits_and or o.op == .multiply) and (left or right)) or (shifts and left)
   let one = if ends then Revisions.number(0)
       else if right and stays then r.use(o, 0)
       else if left and turns then r.use(o, 1)
