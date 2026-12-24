@@ -355,6 +355,7 @@ export positional fn shell(r: &Map, m: &Shell.Shell) { r.enter("Shell.Shell.aren
 /// Looks at what the images, shaders and plans of a command are kept in.
 export positional fn build(r: &Map, b: &Builds.Build) {
   r.enter("Builds.Build.arena", &b.arena)
+  r.enter("Builds.Build.store.arena", &b.store.arena)
   r.list("Builds.Build.made", &b.made)
 }
 

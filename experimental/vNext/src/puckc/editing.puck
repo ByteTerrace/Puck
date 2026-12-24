@@ -265,10 +265,7 @@ positional fn make(t: &Test, s: &Sessions.Session, b: &Builds.Build, to: &Outcom
   let products = stack(Lists.List(Product))
   let images = stack(Lists.List(Name))
   let shaders = stack(Lists.List(Name))
-  for k in 0..s.parts.count {
-    let one = s.parts.get(k) else { break }
-    if one.sort == .module and b.product(&s, k, "") == none { return false }
-  }
+  if not b.make_all(&s) { return false }
   for k in 0..s.parts.count {
     let one = s.parts.get(k) else { break }
     if one.sort != .world and one.sort != .node { continue }

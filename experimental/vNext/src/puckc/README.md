@@ -82,7 +82,8 @@ checker looked into and all code that its constants ran. A module that is checke
 what it showed before stops the change there. What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
 function that is the same from its last build. Which functions go into which follows from the whole
-image, so that is worked out again. Both commands follow every file that the last build read, also
+image, so that is worked out again. Images and shaders are made only for modules that have an instance
+or whose functions the code of one calls: `puckc build` makes those of all modules. Both commands follow every file that the last build read, also
 those of the standard library.
 
 Whatever a check or a pass begins to read has to become part of what is compared, or a save

@@ -3,7 +3,7 @@
 ///
 ///     let b = stack(Builds.Build)
 ///     b.open(&m, "out", "out/o")
-///     let made = b.product(&s, at, "") else { ... }
+///     let made = b.product(&s, module, "") else { ... }
 ///     if not b.compose(&s, at, cuts, &world) { ... }
 ///     b.close()
 ///
@@ -52,8 +52,8 @@ export struct Made {
   objects: [[u8]]      /// The names of the files that it takes.
 }
 
-/// A plan, its digest, and the names of the files that it takes.
-export struct World { name: [u8] part: u32 plan: [u8] digest: [u8] objects: [[u8]] dropped: [u8] }
+/// A plan and its digest.
+export struct World { name: [u8] part: u32 plan: [u8] digest: [u8] dropped: [u8] }
 
 /// What was made, and what was found.
 export struct Counts {
@@ -765,22 +765,107 @@ positional fn shader(
 
 // ---- A world
 
-positional fn part_of(b: &Build, made: u32) -> u32 {
-  let one = &b.made.used()[made] else { return nowhere }
-  return one.part
+/// What the plan of a world is made of.
+export struct Parts {
+  modules: Lists.List(u32)               /// Their places in [Sessions.Session.parts].
+  sheets: Lists.List(Composer.Sheet)     // Those of the modules, and then those of instances with numbers of their own.
+  made: Lists.List(u32)                  // What a sheet says all of, in [Build.made] from 1, or 0 for one without code.
+  chosen: Lists.List(u32)                // The sheet of each instance.
 }
 
 // Puts the modules that the one at [at] reaches by its imports behind [to], itself first. An interface leads nowhere.
-positional fn reach(b: &Build, s: &Sessions.Session, at: u32, to: &Lists.List(u32)) -> bool depth 200 bound nowhere {
-  if any(for x in to.used() { b.part_of(x) == at }) { return true }
-  let own = b.product(&s, at, "") else { return false }
-  b.room.push(&to, own)
-  let made = b.made.get(own) else { return false }
-  let uses = made.sheet.uses
-  for name in uses {
+positional fn reach(b: &Build, s: &Sessions.Session, at: u32, to: &Lists.List(u32)) depth 200 bound nowhere {
+  if (s.parts.get(at) else Sessions.Part()).sort != .module or any(for x in to.used() { x == at }) { return }
+  b.room.push(&to, at)
+  for name in s.uses(at) {
     let next = s.find(name) else { continue }
-    if (s.parts.get(next) else Sessions.Part()).sort != .module { continue }
-    if not b.reach(&s, next, &to) { return false }
+    b.reach(&s, next, &to)
+  }
+}
+
+// The digest by which others import the module at [at].
+positional fn binding_of(b: &Build, s: &Sessions.Session, at: u32) -> [u8] {
+  let part = s.parts.get(at) else { return "" }
+  if part.implements == "" { return Images.digest(&b.room, part.shown) }
+  return Images.digest(&b.room, (s.parts.get(s.find(part.implements) else nowhere) else Sessions.Part()).shown)
+}
+
+// Has the sheet number [to] of [all], or a new one behind them, say what [Build.made] has at [own].
+positional fn put_sheet(b: &Build, own: u32, all: &Parts, to: u32) {
+  let made = b.made.get(own) else { return }
+  if to == all.sheets.count {
+    b.room.push(&all.sheets, made.sheet)
+    b.room.push(&all.made, wrap(own + 1))
+  } else if let one = &all.sheets.used()[to] {
+    one = made.sheet
+    let _ = all.made.set(index = to, item = wrap(own + 1))
+  }
+}
+
+/// Makes what the plan of the world or the node at [at] takes: the modules of its instances and those that their code
+/// calls. The other modules that these import are in the code of their callers, and need none of their own. Returns
+/// `false` and tells why in [Build.told] where there is no code.
+export positional fn gather(b: &Build, s: &Sessions.Session, at: u32, to: &Parts) -> bool {
+  let part = s.parts.get(at) else { return false }
+  let realm = &Sessions.realm_at(part.realm)[0]
+  let names = s.known()
+  let instances = realm.work.world.instances.used()
+  for one in instances { b.reach(&s, names[one.module] else nowhere, &to.modules) }
+  for k in to.modules.used() {
+    let sheet = stack(Composer.Sheet)
+    let one = s.parts.get(k) else { return false }
+    sheet.name = one.name
+    sheet.implements = one.implements
+    sheet.binding = b.binding_of(&s, k)
+    b.room.push(&to.sheets, sheet)
+    b.room.push(&to.made, 0)
+  }
+  for k in 0..length(instances) {
+    let module = names[instances[k].module] else nowhere
+    let numbers = realm.numbers.get(k) else { return false }
+    let own = b.product(&s, module, numbers.given) else { return false }
+    // One with numbers of its own has a sheet behind those of the modules, which instances with the same numbers share.
+    var there = to.sheets.count
+    for i in 0..to.sheets.count {
+      let is_it = if numbers.given == "" then to.modules.get(i) == module else to.made.get(i) == own + 1
+      if is_it { there = min(there, i) }
+    }
+    b.put_sheet(own, &to, there)
+    b.room.push(&to.chosen, there)
+  }
+  // What the code of a sheet calls, and so on. Of a declared interface that is the module that has an instance.
+  var again = true
+  while again bound nowhere {
+    again = false
+    for k in 0..to.sheets.count {
+      if (to.made.get(k) else 0) == 0 { continue }
+      let sheet = to.sheets.get(k) else { break }
+      let imports = sheet.imports
+      for x in imports {
+        if x.kind != Composer.of_function { continue }
+        for j in 0..to.modules.count {
+          let other = to.sheets.get(j) else { break }
+          if (to.made.get(j) else 1) != 0 or other.binding != x.binding { continue }
+          let is_placed = any(for i in to.chosen.used() { (to.sheets.get(i) else sheet).name == other.name })
+          if other.implements != "" and not is_placed { continue }
+          let own = b.product(&s, to.modules.get(j) else nowhere, "") else { return false }
+          b.put_sheet(own, &to, j)
+          again = true
+        }
+      }
+    }
+  }
+  return not b.room.short
+}
+
+/// Makes what all worlds and nodes of [s] take, or all modules if there are none. Returns `false` and tells why in
+/// [Build.told] where there is no code.
+export positional fn make_all(b: &Build, s: &Sessions.Session) -> bool {
+  let is_program = any(for one in s.parts.used() { one.sort == .world or one.sort == .node })
+  for k in 0..s.parts.count {
+    let sort = (s.parts.get(k) else Sessions.Part()).sort
+    if is_program and (sort == .world or sort == .node) and not b.gather(&s, k, stack(Parts)) { return false }
+    if not is_program and sort == .module and b.product(&s, k, "") == none { return false }
   }
   return true
 }
@@ -790,35 +875,12 @@ positional fn reach(b: &Build, s: &Sessions.Session, at: u32, to: &Lists.List(u3
 export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: bool, world: &World) -> bool {
   let part = s.parts.get(at) else { return false }
   let realm = &Sessions.realm_at(part.realm)[0]
-  let names = s.known()
-  let used = stack(Lists.List(u32))
-  let instances = realm.work.world.instances.used()
-  for one in instances { if not b.reach(&s, names[one.module] else nowhere, &used) { return false } }
+  let parts = stack(Parts)
+  if not b.gather(&s, at, &parts) { return false }
   let order = stack(Composer.Order)
-  order.modules = used.count
-  let chosen = stack(Lists.List(u32))
-  for k in 0..length(instances) {
-    let module = names[instances[k].module] else nowhere
-    let numbers = realm.numbers.get(k) else { return false }
-    let given = numbers.given
-    let own = b.product(&s, module, given) else { return false }
-    var there = used.count
-    if let known = first_position(for it in used.used() where it == own) {
-      there = known
-    } else {
-      b.room.push(&used, own)
-    }
-    b.room.push(&chosen, there)
-  }
-  order.chosen = chosen.used()
-  let sheets = stack(Lists.List(Composer.Sheet))
-  let objects = stack(Lists.List([u8]))
-  for k in used.used() {
-    let one = b.made.get(k) else { break }
-    b.room.push(&sheets, one.sheet)
-    for name in one.objects { if not is_named(objects.used(), name) { b.room.push(&objects, name) } }
-  }
-  order.sheets = sheets.used()
+  order.modules = parts.modules.count
+  order.chosen = parts.chosen.used()
+  order.sheets = parts.sheets.used()
   order.cuts = cuts
   for before in s.running.used() {
     if before.world != part.name { continue }
@@ -845,15 +907,12 @@ export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: boo
     return false
   }
   let layouts = to.layouts
-  for one in layouts { b.room.push(&objects, b.put(one.text)) }
-  if to.frame != "" { b.room.push(&objects, b.put(to.frame)) }
-  let digest = b.put(to.plan)
-  b.room.push(&objects, digest)
+  for one in layouts { let _ = b.put(one.text) }
+  if to.frame != "" { let _ = b.put(to.frame) }
   world.name = part.name
   world.part = at
   world.plan = to.plan
-  world.digest = digest
-  world.objects = objects.used()
+  world.digest = b.put(to.plan)
   world.dropped = to.dropped
   return true
 }

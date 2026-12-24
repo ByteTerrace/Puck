@@ -448,7 +448,6 @@ positional fn edit(
               part = one.part,
               plan = "",
               digest = kept.copy(one.digest),
-              objects = [],
               dropped = "",
             ),
           )

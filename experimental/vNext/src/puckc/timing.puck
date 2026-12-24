@@ -235,14 +235,7 @@ positional fn build(
   }
   let checked = Shell.now()
   if Messages.say(&m, &s) { return false }
-  var is_done = true
-  for k in 0..s.parts.count {
-    if (s.parts.get(k) else Sessions.Part()).sort != .module { continue }
-    if b.product(&s, k, "") == none {
-      is_done = false
-      break
-    }
-  }
+  var is_done = b.make_all(&s)
   let made = Shell.now()
   if is_done {
     for k in 0..s.parts.count {
