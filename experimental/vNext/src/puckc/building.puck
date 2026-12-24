@@ -134,6 +134,7 @@ positional fn work(
     let _ = Workspace.refuse(first = "name a file or a folder", second = "", third = "")
     return 2
   }
+  m.last = Shell.now()
   let library = stack(Workspace.Library)
   let b = stack(Builds.Build)
   let folder = m.room.joined([out, "/o"])
@@ -153,7 +154,9 @@ positional fn work(
   Shelves.put(&m, &s, out)
   if Messages.say(&m, &s) { return 1 }
   Linking.tell(&m, &s, "checking")
+  m.lap("putting the modules away")
   let is_done = write(&m, &s, &b, out, plans)
+  m.lap("making the images and the plans")
   let r = stack(MemoryMap.Map)
   if r.open(&m) {
     r.shell(&m)

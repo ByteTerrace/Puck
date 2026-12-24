@@ -1,7 +1,7 @@
 /// These byte operations take unchecked pointers in `raw` code. Prefer [Views] or [Texts] when lengths are available.
 /// Counts are in bytes. A loop that exceeds [most] iterations (2^32 - 1) faults: [copy] goes by 16 bytes and takes up
-/// to 64 GiB, [fill] and [equal] go by eight and take less than 32 GiB, and [c_string_length] goes by one and takes
-/// less than 4 GiB.
+/// to 64 GiB, [fill] goes by 32 and takes up to 128 GiB, [equal] goes by eight and takes less than 32 GiB, and
+/// [c_string_length] goes by one and takes less than 4 GiB.
 raw module Bytes
 
 const most: u32 = greatest(u32)
@@ -12,6 +12,7 @@ const longest_c_string: u64 = 65536
 
 // Copying goes by the widest word that fits, and the other loops by [word].
 const wide: u64 = size(u32x4)
+const widest: u64 = size(u64x4)
 const word: u64 = size(u64)
 const half: u64 = size(u32)
 
@@ -65,6 +66,17 @@ property(n: u32 in 0..=longest_tried) {
 /// Writes [value] to each of the [count] bytes starting at [to].
 export fn fill(to: ptr, value: u8, count: u64) {
   let eight = value * ones
+  if count >= widest {
+    let all: u64x4 = u64x4(eight)
+    let end = count - widest
+    var at: u64 = 0
+    while at < end bound most {
+      store(u64x4, to + at, all)
+      at += widest
+    }
+    store(u64x4, to + end, all)
+    return
+  }
   let words = count / word
   for i in 0..words bound most { store(u64, to + i * word, eight) }
   for i in words * word..count bound word { store(u8, to + i, value) }

@@ -1,16 +1,15 @@
 /// Decides which loops of the code of a world run on several cores ([Shares]): each long one is split on trial, and the
-/// price model says what its turns take. What it said of code that is the same is in a [Stores.Store].
+/// price model says what its turns take. What it said of code that is the same is in a [Stores.Store], and so is all
+/// that a trial makes of functions that are the same.
 module Grains
 import Arenas
-import CodeKeys
 import Edited
-import KeptCode
 import Lists
 import Merged
 import Pages
 import Pir
 import Priced
-import Selection
+import Reached
 import Shares
 import Spans
 import Stores
@@ -57,21 +56,16 @@ export positional fn split(
   let is_short = c.rows.short
   c.rows = rows
   if is_short { c.rows.mark_short() }
-  let keys = stack(KeptCode.Keys)
-  let is_kept = store.is_open and trials.count > 0
-  if is_kept { keys.begin(&tried, &r) }
-  let what = if is_kept then Selection.index(&r, &tried) else []
-  let twins = if is_kept then CodeKeys.first_twins(&r, &tried) else []
+  let known = stack(Reached.Known)
   var is_same = true
   for one in trials.used() {
     var priced = one
-    let most: [u32] = stack([wrap(one.most), wrap(one.most >> 32)])
-    let key = if is_kept then keys.key_of_reached(&tried, what, twins, one.name, most, &r) else ""
+    let key = if store.is_open then key_of(&r, &tried, &known, one) else ""
     let there = if key == "" then "" else store.find(key)
     if length(there) == size(u64) and not store.proves {
       priced.time = Views.read_number(there, 0, size(u64), 0u64)
     } else {
-      priced.time = time_of(&r, &by, &tried, one)
+      priced.time = time_of(&r, &by, &tried, one, &store)
       let now = stack([u8; size(u64)])
       store(u64, now, priced.time)
       if there != "" and there != now {
@@ -87,12 +81,28 @@ export positional fn split(
   return is_same
 }
 
+// The key of the time of [one]: of its turns, and of all that these reach.
+positional fn key_of(r: &Supplies.Supply, m: &Pir.Module, known: &Reached.Known, one: Shares.Trial) -> [u8] {
+  let w = stack(Reached.Walk)
+  w.open(&r.from, false)
+  w.join("", &m, &known, &r.from)
+  w.put(stack([wrap(one.most), wrap(one.most >> 32)]))
+  w.root(Pir.text(of = &m, symbol = one.name), false)
+  return w.key(true)
+}
+
 // The usual picoseconds of all turns: those of one, or of a few together, times their number.
-positional fn time_of(r: &Supplies.Supply, by: &Pages.System, m: &Pir.Module, one: Shares.Trial) -> u64 {
-  let single = call_of(&r, &by, &m, one.name, 1)
+positional fn time_of(
+  r: &Supplies.Supply,
+  by: &Pages.System,
+  m: &Pir.Module,
+  one: Shares.Trial,
+  store: &Stores.Store,
+) -> u64 {
+  let single = call_of(&r, &by, &m, one.name, 1, &store)
   if single >= light { return sat(single * one.most) }
   let few = clamp(one.most, 1, together)
-  return sat(call_of(&r, &by, &m, one.name, few) / few * one.most)
+  return sat(call_of(&r, &by, &m, one.name, few, &store) / few * one.most)
 }
 
 positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, type: Pir.Type, step: u32) {
@@ -104,7 +114,14 @@ positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, t
 }
 
 // The picoseconds of a call of the function [name] of a loop's turns for the first [count] of them.
-positional fn call_of(r: &Supplies.Supply, by: &Pages.System, from: &Pir.Module, name: u32, count: u64) -> u64 {
+positional fn call_of(
+  r: &Supplies.Supply,
+  by: &Pages.System,
+  from: &Pir.Module,
+  name: u32,
+  count: u64,
+  store: &Stores.Store,
+) -> u64 {
   let m = stack(Pir.Module)
   m = from
   Edited.own_rows(&r, &m)
@@ -142,7 +159,7 @@ positional fn call_of(r: &Supplies.Supply, by: &Pages.System, from: &Pir.Module,
   roots[0] = f.name
   let b = stack(Priced.Bench)
   var time: u64 = 0
-  if b.open(&by, false) and b.make(&by, &m, roots, false) {
+  if b.open(&by, false) and b.weave(&m, roots, false, &store) and b.link(&by, &m, roots, &store) {
     b.cost.renew(elements = unsaid, turns = 0)
     if let place = b.place(f.name) { time = b.cost.about(place) }
   }

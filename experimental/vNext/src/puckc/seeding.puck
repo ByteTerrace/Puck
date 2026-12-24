@@ -3,6 +3,7 @@
 /// This compiler makes one of the sources in the checkout, that one makes the next, and only programs that make
 /// themselves again byte for byte take the place of those in `bootstrap/seed`.
 raw module Seeding
+import Builds
 import Coverage
 import Linking
 import Lists
@@ -119,7 +120,7 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     if Messages.say(&m, &s) { return 1 }
     Linking.tell(&m, &s, "checking")
     let who = stack(Resources.Identity)
-    let file = Linking.program(&m, &s, Linking.entry_of(&s), is_windows, false, &who)
+    let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), is_windows, false, &who)
     s.close()
     if file == "" { return 1 }
     let path = m.room.joined([to, name])

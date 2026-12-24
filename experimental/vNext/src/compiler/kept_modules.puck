@@ -1,8 +1,8 @@
 /// What stays of a module that was checked, and how it gets to another process: all that it holds lies in one arena, so
 /// the bytes of that arena are the file, with the distance from its start in the place of each address.
 ///
-/// The bytes are of use only to the same compiler, as they are rows as that one lays them out. Whoever reads them has
-/// to know that; [read] finds out only whether they are those that [write] wrote.
+/// The bytes are of use only to the same compiler, as they are rows as that one lays them out. So the digest of the
+/// compiler stands in front of them, and [read] looks at nothing behind it if that is another one.
 ///
 /// The module is raw because a [Made] lies at the start of memory of its own and is reached by its address.
 raw module KeptModules
@@ -14,6 +14,7 @@ import Interfaces
 import Lists
 import Pages
 import Pir
+import Reached
 import Reserves
 import Said
 import Sha256
@@ -57,6 +58,8 @@ export struct Made {
   /// What the names in it stand for, as [References.write] has it, in a session that asks for them and if nothing is
   /// wrong.
   names: [u8]
+  /// What is known of the code of its functions, once somebody asked what is reached there.
+  known: Reached.Known
   /// The address of the [Checker.Checked] that it was taken from, or 0 where no session keeps it.
   whole: u64
 }
@@ -123,12 +126,16 @@ example {
   not lies_in(&m, &own, &none_of)
 }
 
-/// The bytes of [made], from which [read] makes it again in another process, or nothing if there is no memory.
-export positional fn write(made: &Made, room: &Supplies.Supply) -> [u8] {
+/// The bytes of [made], from which [read] makes it again in another process of the compiler with the digest [by], or
+/// nothing if there is no memory or no such digest.
+export positional fn write(made: &Made, by: [u8], room: &Supplies.Supply) -> [u8] {
   let count = made.bytes
+  if length(by) != digest_bytes { return "" }
   if not made.arena.holds(at = address(made), bytes = count) { return "" }
-  let all: &[u8] = room.zeros(sat(digest_bytes + count))
-  let own = &all[digest_bytes..] else { return "" }
+  let all: &[u8] = room.zeros(sat(2 * digest_bytes + count))
+  let compiler = &all[digest_bytes..2 * digest_bytes] else { return "" }
+  Bytes.copy(to = address(compiler), from = address(by), count = digest_bytes)
+  let own = &all[2 * digest_bytes..] else { return "" }
   if length(own) != count or count < size(Made) { return "" }
   let to = address(own)
   Bytes.copy(to = to, from = address(made), count = count)
@@ -138,17 +145,19 @@ export positional fn write(made: &Made, room: &Supplies.Supply) -> [u8] {
   copy.arena = none_of
   copy.face = []
   copy.names = ""
+  let nothing_known = stack(Reached.Known)
+  copy.known = nothing_known
   copy.whole = 0
   move(&copy, wrap(0 - u64(address(made))))
   let digest = &all[0..digest_bytes] else { return "" }
-  Sha256.hash(data = own, out = digest)
+  Sha256.hash(data = all[digest_bytes..], out = digest)
   return all
 }
 
-/// Makes what [write] wrote, and returns the address of the [Made]. That is 0 for bytes that are something else, or if
-/// the system gives no memory.
-export positional fn read(bytes: [u8], by: &Pages.System) -> u64 {
-  let own = image_of(bytes)
+/// Makes what [write] wrote for the compiler [compiler], and returns the address of the [Made]. That is 0 for bytes
+/// that are something else, also for those of another compiler, or if the system gives no memory.
+export positional fn read(bytes: [u8], compiler: [u8], by: &Pages.System) -> u64 {
+  let own = image_of(bytes, compiler)
   if own == "" { return 0 }
   // All of it lies in one range. A session that makes code puts the reading of the interface behind it.
   let at = u64(Arenas.root_range(by = &by, first = 2 * length(own), bytes = size(Made)))
@@ -159,13 +168,14 @@ export positional fn read(bytes: [u8], by: &Pages.System) -> u64 {
 
 const digest_bytes: u64 = Sha256.digest_bytes
 
-// What stands behind the digest in [bytes], if that is the digest of it.
-positional fn image_of(bytes: [u8]) -> [u8] {
+// What stands behind the two digests in [bytes], if the second is [compiler], and the first that of all behind it.
+positional fn image_of(bytes: [u8], compiler: [u8]) -> [u8] {
   let digest = bytes[0..digest_bytes] else { return "" }
-  let own = bytes[digest_bytes..]
+  let who = bytes[digest_bytes..2 * digest_bytes] else { return "" }
+  if who != compiler { return "" }
   let now = stack([u8; Sha256.digest_bytes])
-  Sha256.hash(data = own, out = now)
-  return if digest == now then own else ""
+  Sha256.hash(data = bytes[digest_bytes..], out = now)
+  return if digest == now then bytes[2 * digest_bytes..] else ""
 }
 
 // Has the [Made] at [at], which has only its arena, be the one of [own].
@@ -278,17 +288,21 @@ example {
   let own = stack(Supplies.Supply)
   own.open(&arena.source)
   made.key[0] = 3
-  let bytes = write(&made, &own)
+  let compiler: [u8] = "one digest of thirty-two bytes, "
+  let bytes = write(&made, compiler, &own)
   // It is the same at another place, and gives the same bytes there.
   let there = rooted(stack([u8; 4096]))
-  fill(there, image_of(bytes))
+  fill(there, image_of(bytes, compiler))
   let again = &made_at(there)[0]
   again.module.cells.get(1) == 9 and again.module.cells.get(2) == none
   again.interface == "what it shows" and length(again.proofs) == 2 and again.key[0] == 3
   address(again.interface) != address(made.interface)
-  write(&again, &own) == bytes
+  write(&again, compiler, &own) == bytes
   // A byte that is another one makes them nothing, and so do too few.
   let damaged = own.copy(bytes)
   damaged[length(damaged) - 1] = 1 else { return false }
-  image_of(damaged) == "" and image_of(bytes[0..100] else "") == "" and image_of("") == ""
+  image_of(damaged, compiler) == "" and image_of(bytes[0..100] else "", compiler) == "" and image_of("", compiler) == ""
+  // Those of another compiler can lie otherwise, and so can those of one that did not say who it was.
+  image_of(bytes, "and another one of just as many.") == ""
+  image_of(bytes[digest_bytes..] else "", compiler) == "" and write(&made, "", &own) == ""
 }

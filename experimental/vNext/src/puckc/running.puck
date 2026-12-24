@@ -98,7 +98,12 @@ positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8], out: 
     return ""
   }
   let who = stack(Resources.Identity)
-  let file = Linking.program(&m, &s, Linking.entry_of(&s), Shell.system == "win", false, &who)
+  let b = stack(Builds.Build)
+  var file: [u8] = ""
+  if b.open(&m, out, "") {
+    file = Linking.program(&m, &s, &b, "the launcher", Linking.entry_of(&s), Shell.system == "win", false, &who)
+  }
+  b.close()
   s.close()
   return file
 }

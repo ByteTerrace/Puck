@@ -17,18 +17,24 @@ name only if others can ask for it. [Number inputs](lang.md#8-worlds) take their
 values, so equal ones share code.
 
 Where that key is new, each image and each shader is looked for by what its code means: the
-digest of the compiler, the system and the [text](../src/compiler/code_keys.puck) of the code that
-goes into it, after the modules are put together and what no export reaches is gone. For an image
-the name of the module and the digests of the interfaces that it shows and calls go before that.
-The text leaves out comments, places in the source, the order of declarations and the names of
-private functions and of values. Which parameters are the members of one struct stands in it,
-since a call hands these over together.
+digest of the compiler, the system and [what its functions reach](../src/compiler/reached.puck) in the
+checked modules. That is the digest of each function's [text](../src/compiler/code_keys.puck) and what
+the names in it lead to, so the modules are put together only for an image or a shader that has to be
+made. For an image the name of the module and the digests of the interfaces that it shows and calls go
+before that. The key leaves out comments, places in the source, the names of private functions and of
+values, and for an image the order of declarations. Which parameters are the members of one struct
+stands in it, since a call hands these over together.
 
-An image that has to be made takes the machine code of single functions from a pack of its last
-build. The [key of a function](../src/compiler/kept_code.puck) is of its steps after others were put
-into it, and of what it may ask of the functions, tables and system calls that they name. Making its
-code sees no more than that of the rest of the module. The pack also has the times that decide which
-loops run on several cores, each under all the code that the turns of the loop reach.
+An image that has to be made takes what it can of single functions from a pack of its last build.
+Three passes [keep the steps](../src/compiler/kept_steps.puck) that they make: putting others into a
+function, telling it what all calls hand over, and handing large values on by address. The key is of
+the steps before, of those of each function that may go in, and of what the pass asks about any other.
+The [key of the machine code](../src/compiler/kept_code.puck) is of the steps after that, and of what
+code may ask of the functions, tables and system calls that these name. Making it sees no more than
+that of the rest of the module. The pack also has the times that decide which loops run on several
+cores, each under all the code that the turns of the loop reach. A trial of such a loop takes steps
+and code of functions from the same pack.
+A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module

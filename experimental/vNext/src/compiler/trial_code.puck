@@ -125,7 +125,7 @@ export fn close(c: &Code) {
 /// Begins with the module [m], which has the blocks and all that they call.
 export positional fn begin(c: &Code, m: &Pir.Module) {
   Merged.begin(&c.merge, Pir.text(of = &m, symbol = m.name))
-  Merged.add(&c.merge, &m, true, 0)
+  Merged.add(&c.merge, &m, true, 0, [])
 }
 
 /// Whether all that the code calls is there. A function of an interface has no body here.
@@ -203,7 +203,9 @@ export positional fn is_short(c: &Code) -> bool {
 /// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
 export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
   let m = &c.merge.to
-  if not Programs.weave(&c.code, &c.made, &m, c.blocks.used(), &told) { return false }
+  if not Programs.weave(&c.code, &c.made, &m, c.blocks.used(), &c.linker.keys.steps, stack(Stores.Store), &told) {
+    return false
+  }
   let l = &c.linker
   l.names = Selection.index(&l.room, &m)
   if not Linker.link(&l, &m, c.blocks.used(), &c.low, stack(Stores.Store), &told) { return false }

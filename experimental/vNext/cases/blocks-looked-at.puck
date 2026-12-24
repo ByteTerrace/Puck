@@ -1,0 +1,31 @@
+// The checker walks through some expressions twice: once for a type, of which no code is kept, and once for the code. A
+// call in such an expression hands its block over only the second time. What the first walk noted of it once stayed, and
+// the block and the call disagreed about what the block carries.
+module BlocksLookedAt
+
+fn may(x: T) -> T? where T in u32, u64 { return if x == 7 then none else x }
+
+fn via(v: u64, h: fn(x: u64) -> u64) -> u64 { return h(x = v) }
+
+fn id(x: T) -> T where T in u32, u64 { return x }
+
+export fn f(g: u32, d: u64) -> u32 { return may(x = (g, via(v = d, h = (q) { d })).x) else g }
+
+fn wrapped(d: u64) -> u64 { return wrap(via(v = d, h = (q) { d }) + 1) }
+
+fn asked(d: u64) -> u64 { return id(x = via(v = d, h = (q) { d })) }
+
+fn compared(d: u64) -> bool { return wrap(via(v = d, h = (q) { d }) + 1) == wrap(d + 1) }
+
+fn filled(d: u64) -> u64 { return u64x2(via(v = d, h = (q) { d })).y }
+
+fn summed(d: u64) -> u64 { return wrap(sum(wrap(u64x2(via(v = d, h = (q) { d })) * u64x2(2)))) }
+
+fn other(d: u64) -> u64 { return may(x = via(v = d, h = (q) { d })) else 3 }
+
+example {
+  f(g = 1, d = 9) == 1 and f(g = 7, d = 9) == 7
+  wrapped(d = greatest(u64)) == 0 and asked(d = 9) == 9 and compared(d = 9)
+  filled(d = 9) == 9 and summed(d = 9) == 36
+  other(d = 9) == 9 and other(d = 7) == 3
+}

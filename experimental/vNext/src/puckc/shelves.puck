@@ -74,7 +74,7 @@ positional fn give(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
     let mark = m.arena.mark()
     let path = path_of(&m, &s, k, out, alone)
     let bytes = if path == "" then "" else s.lasting(k, &m.room)
-    if bytes != "" { let _ = m.write(path, bytes, false) }
+    if bytes != "" { m.keep(path, bytes) }
     m.arena.reset(mark)
   }
 }

@@ -1,14 +1,18 @@
 /// `puckc link`: an entry module and all that it imports as a program for Windows or Linux.
 raw module Linking
+import Builds
+import Images
 import Lists
 import MemoryMap
 import Messages
 import Paths
+import Pens
 import Shell
 import Shelves
 import Programs
 import Resources
 import Sessions
+import Stores
 import Texts
 import Workspace
 
@@ -58,15 +62,28 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     )
     return 2
   }
-  let s = stack(Sessions.Session)
-  if not s.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
-  }
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
-  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
-  tell(&m, &s, "reading")
+  let files = stack(Lists.List(Shell.Path))
+  let named = Workspace.gather(&m, &library, paths.used(), &files) else { return 2 }
   let folder = Paths.folder_of(out)
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  if not s.open(by = &m.system) or not b.open(&m, folder, "") {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if folder == "" { b.is_lean = true }
+  let name = m.room.joined([platform, " ", m.shown(out)])
+  let key = key_of(&m, &library, files.used(), named, [platform, if window then "gui" else "console", out], &who)
+  let kept = b.program_of(name, key)
+  if kept != "" and not b.proves {
+    m.lap("reading the sources and the program that was made of them")
+    b.close()
+    s.close()
+    return put(&m, out, kept)
+  }
+  if not Workspace.give_files(&m, &library, &s, files.used(), named) { return 2 }
+  tell(&m, &s, "reading")
   if not Shelves.check(&m, &s, folder) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
@@ -74,22 +91,63 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   Shelves.say_counts(&m, &s)
   if Messages.say(&m, &s) { return 1 }
   tell(&m, &s, "checking")
+  m.lap("putting the modules away")
   let main = entry_of(&s)
   let first = s.parts.get(main) else { return 1 }
   if out == "" { out = m.room.joined([first.name, if platform == "windows" then ".exe" else ""]) }
   if who.product != "" { who.file = Paths.name_of(out) }
   if who.text == "" { who.text = who.version }
-  let file = program(&m, &s, main, platform == "windows", window, &who)
+  // The sources say what the checker remarks on them, and who takes the program from there does not hear it.
+  let is_quiet = s.messages.count == 0
+  let file = program(&m, &s, &b, name, main, platform == "windows", window, &who)
   if file == "" { return 1 }
+  if kept != "" and kept != file {
+    return Workspace.refuse(
+      first = "`",
+      second = out,
+      third = "` as it was kept is not what is made now. Something reads what its key leaves out",
+    )
+  }
+  if is_quiet and kept == "" { b.put_program(name, key, file) }
+  b.close()
+  s.close()
+  return put(&m, out, file)
+}
+
+// Writes the program [file] to [out], and says so. Returns the exit code.
+positional fn put(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 {
   if not m.write(out, file, true) { return Workspace.refuse(first = "cannot write `", second = out, third = "`") }
   Shell.say(out)
   Shell.say("\n")
-  s.close()
   return 0
+}
+
+// The digest of all that a link reads: the [files], of which the first [count] are those of its paths, and what its
+// other [words] and [who] say. The compiler goes without saying ([Stores.Store.own]).
+positional fn key_of(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  files: [Shell.Path],
+  count: u32,
+  words: [[u8]],
+  who: &Resources.Identity,
+) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.strings(words)
+  let _ = p.strings([who.product, who.company, who.description, who.version, who.text])
+  let _ = p.word(count)
+  for file in files {
+    let _ = p.string(m.shown(file.text))
+    let _ = p.flag(Workspace.is_standard(&l, file.text))
+    let _ = p.digest(Images.digest(&m.room, Workspace.text_at(&m, &l, file.text) else ""))
+  }
+  return Images.digest(&m.room, p.text.used())
 }
 
 /// Says what memory holds after [phase], if somebody asks for that ([MemoryMap]).
 export positional fn tell(m: &Shell.Shell, s: &Sessions.Session, phase: [u8]) {
+  m.lap(phase)
   let r = stack(MemoryMap.Map)
   if not r.open(&m) { return }
   r.shell(&m)
@@ -99,6 +157,7 @@ export positional fn tell(m: &Shell.Shell, s: &Sessions.Session, phase: [u8]) {
 
 // The same with what a program is made in.
 positional fn tell_work(m: &Shell.Shell, s: &Sessions.Session, w: &Programs.Work, phase: [u8]) {
+  m.lap(phase)
   let r = stack(MemoryMap.Map)
   if not r.open(&m) { return }
   r.shell(&m)
@@ -149,10 +208,13 @@ export positional fn entry_of(s: &Sessions.Session) -> u32 {
 
 /// The program of the module at [main] of [s], which is checked, as the bytes of its file, or nothing once it said why.
 /// It closes [s] once it has the code of its modules ([Sessions.hand_over]), so that what the checker made is not in
-/// memory while the program is. Nothing is left to ask [s] afterwards.
+/// memory while the program is. Nothing is left to ask [s] afterwards. [b] has the code of the functions from the last
+/// build of the program [name], and takes that of this one, if it is open.
 export positional fn program(
   m: &Shell.Shell,
   s: &Sessions.Session,
+  b: &Builds.Build,
+  name: [u8],
   main: u32,
   windows: bool,
   window: bool,
@@ -195,15 +257,27 @@ export positional fn program(
   watched.shell = address(m)
   watched.session = address(s)
   watched.work = address(w)
-  if m.tells_memory { w.watch = Programs.Watch(call = u64(address(ended)), given = u64(address(watched))) }
+  if m.tells_memory or m.tells_kept {
+    w.watch = Programs.Watch(call = u64(address(ended)), given = u64(address(watched)))
+  }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   var made: [u8] = ""
-  if let file = w.write(who = &who, window = window, told = &told) {
+  let nothing = stack(Stores.Store)
+  let store = if name == "" then &nothing else &b.begin_program(name)[0]
+  if let file = w.write(who = &who, window = window, store = &store, told = &told) {
     tell_work(&m, &s, &w, "writing the file")
     made = m.room.copy(file)
+    if m.tells_kept {
+      let l = &w.linker
+      Shell.warn(m.room.joined(["made ", m.room.decimal(l.made), " functions, kept ", m.room.decimal(l.kept), "\n"]))
+    }
   } else {
     let _ = Workspace.refuse(first = told.shortened(), second = "", third = "")
   }
   w.close()
+  if name != "" and made != "" {
+    b.keep_program()
+    m.lap("putting the machine code away")
+  }
   return made
 }

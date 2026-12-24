@@ -2575,7 +2575,7 @@ positional fn spread(c: &Checking.Checking, left: u32, right: u32, want: Checkin
     c.lane_kind = seen.lane_kind
     return
   }
-  let from = c.draft.here()
+  let mark = Looks.mark(&c)
   let outer = Elses.hush(&c)
   let was = c.spreads
   c.spreads = want.exact
@@ -2583,7 +2583,7 @@ positional fn spread(c: &Checking.Checking, left: u32, right: u32, want: Checkin
   let two = if right == nowhere then one else expression(&c, right, beside(&c, want, one))
   c.spreads = was
   Elses.speak(&c, outer)
-  Counts.cut(&c, from)
+  Looks.undo(&c, mark)
   if not c.goes_on() { return }
   c.lanes = max(Lanes.count(&c, one.type), Lanes.count(&c, two.type))
   c.lane_kind = Lanes.opened(&c, if Lanes.is_one(&c, one) then one else two).kind
@@ -2640,14 +2640,14 @@ positional fn is_ready(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(own) != .Binary or not compares(find(c.own(own))) { return false }
   let look = Looks.at(&c, .ready, node, nowhere, Checking.Want())
   if let seen = Looks.known(&c, look) { return seen.is_so }
-  let from = c.draft.here()
+  let mark = Looks.mark(&c)
   let kept = c.steady.count
   let outer = Elses.hush(&c)
   let late = disturbs(&c, c.part(own, 1))
   in_front(&c, c.part(own, 0), late or disturbs(&c, c.part(own, 0)))
   in_front(&c, c.part(own, 1), late)
   Elses.speak(&c, outer)
-  Counts.cut(&c, from)
+  Looks.undo(&c, mark)
   let is_so = c.steady.count == kept
   c.steady.truncate(kept)
   Looks.note(&c, look, Checking.Seen(is_so = is_so))
@@ -2806,14 +2806,12 @@ positional fn works_out(c: &Checking.Checking, node: u32) -> bool {
 positional fn is_choice_ready(c: &Checking.Checking, node: u32, disturbed: bool) -> bool {
   let look = Looks.at(&c, if disturbed then .disturbed else .choice, node, nowhere, Checking.Want())
   if let seen = Looks.known(&c, look) { return seen.is_so }
-  let from = c.draft.here()
+  let mark = Looks.mark(&c)
   let kept = c.steady.count
   let outer = Elses.hush(&c)
-  let mark = c.learned.mark()
   choice_in_front(&c, node, disturbed, false)
-  let _ = c.learned.leave(&c.draft, mark)
   Elses.speak(&c, outer)
-  Counts.cut(&c, from)
+  Looks.undo(&c, mark)
   let has_asked: u32 = if c.kind(ungrouped(&c, c.part(node, 0))) == .Name then 0 else 1
   let is_so = c.steady.count == kept + has_asked
   c.steady.truncate(kept)
@@ -2825,14 +2823,14 @@ positional fn is_choice_ready(c: &Checking.Checking, node: u32, disturbed: bool)
 positional fn widens(c: &Checking.Checking, node: u32) -> bool {
   let look = Looks.at(&c, .widens, node, nowhere, Checking.Want())
   if let seen = Looks.known(&c, look) { return seen.is_so }
-  let from = c.draft.here()
+  let mark = Looks.mark(&c)
   let outer = Elses.hush(&c)
   let was = c.spreads
   c.spreads = true
   let one = Lanes.opened(&c, expression(&c, argument(&c, node, 0), Checking.Want(several = true)))
   c.spreads = was
   Elses.speak(&c, outer)
-  Counts.cut(&c, from)
+  Looks.undo(&c, mark)
   let kind = c.kind_named(node)
   let is_so = Numbers.is_bare(one)
       or (one.kind == .fixed32 and kind == .fixed64)
@@ -4128,11 +4126,11 @@ positional fn strict_fitted(c: &Checking.Checking, node: u32, to: Checking.Said)
 // A shader tuple can contain a conversion such as float32(index). Asking its width under wrap would
 // turn that conversion into a different operation. Check it in its own mode and discard the steps.
 positional fn preview(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let from = c.draft.here()
+  let mark = Looks.mark(&c)
   let outer = Elses.hush(&c)
   let found = expression(&c, node, Checking.Want(several = true))
   Elses.speak(&c, outer)
-  Counts.cut(&c, from)
+  Looks.undo(&c, mark)
   return found
 }
 
@@ -4145,13 +4143,14 @@ export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found 
     known.after = from
     return known
   }
+  let mark = Looks.mark(&c)
   let outer = Elses.hush(&c)
   let was = c.weighs
   c.weighs = true
   var found = cutting(&c, node, Checking.Want(mode = .wrap, several = true))
   c.weighs = was
   Elses.speak(&c, outer)
-  Counts.cut(&c, from)
+  Looks.undo(&c, mark)
   // What it gives stands nowhere now, but a number can.
   found.after = c.draft.here()
   Looks.note(&c, look, Checking.Seen(found = found))
@@ -4340,20 +4339,10 @@ positional fn before(c: &Checking.Checking, node: u32) -> u32 {
 // it, and nothing that is learned there.
 positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   if not c.goes_on() { return 0 }
-  let own = c.functions.get(c.function) else { return 0 }
+  let _ = c.functions.get(c.function) else { return 0 }
   let look = Looks.at(&c, .probed, node, nowhere, Checking.Want())
   if let seen = Looks.known(&c, look) { return seen.found.type }
-  let calls = c.calls.count
-  let loose = c.loose.count
-  let args = c.args.count
-  let given = c.given.count
-  let handed = c.gives_over.count
-  let outer_locals = c.saved.count
-  for local in c.locals.used() { c.kept.push(&c.saved, local.value) }
-  let fillers = c.module.fillers.count
-  let distances = c.module.distances.count
-  let mark = c.learned.mark()
-  let from = c.draft.here()
+  let mark = Looks.mark(&c)
   let outer = c.keeps
   c.keeps = false
   let found = located(&c, node)
@@ -4363,21 +4352,7 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   let is_open = (is_asking and is_made_of(&c, node, c.where)) or (c.chooses and c.why == .operands_of_one_type)
   if is_open { c.retry() }
   if not c.goes_on() { return 0 }
-  let _ = c.learned.leave(&c.draft, mark)
-  Counts.cut(&c, from)
-  let _ = c.functions.set(index = c.function, item = own)
-  c.calls.truncate(calls)
-  c.loose.truncate(loose)
-  c.args.truncate(args)
-  c.given.truncate(given)
-  c.gives_over.truncate(handed)
-  // A call has the variables that its blocks change stand for something else.
-  for k in 0..c.locals.count {
-    if let local = &c.locals.used()[k] { local.value = c.saved.get(outer_locals + k) else nowhere }
-  }
-  c.saved.truncate(outer_locals)
-  c.module.fillers.truncate(fillers)
-  c.module.distances.truncate(distances)
+  Looks.undo(&c, mark)
   let type = if is_open or Numbers.is_bare(found) then 0 else found.type
   Looks.note(&c, look, Checking.Seen(found = Checking.Found(type = type)))
   return type
@@ -4895,7 +4870,8 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   }
   if is_measured and c.test.sort == .workload { return sampled(&c, at, x, with, node) }
   let own = c.functions.get(c.function) else Checking.Function(outside = "")
-  let handed = c.gives_over.count
+  var handed = c.gives_over.count
+  var gives = false
   let hands = any(for param in c.params_of(to.params) { Handed.is_one(&c, param.type.type) })
   var nearer: i256 = 0
   var writes = false
@@ -4970,7 +4946,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       if with != 0 and Opens.is_flagged(&c, param.type.type, type.type) { return never(&c, .optional_views, one) }
       if Handed.is_one(&c, type.type) {
         if c.kind(value) == .Name { c.note(value, c.meant(value)) }
-        c.kept.push(&c.gives_over, Checking.Give(node = value, type = type.type, nth = nth))
+        gives = true
         if asks { c.kept.push(&c.given, Checking.Found()) }
         continue
       }
@@ -5001,6 +4977,15 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
         sat(nearer += ahead(&c, found, own, k, term & Checking.is_less != 0))
       }
     }
+  }
+  // What it hands over stands together, behind what the calls among its arguments hand over.
+  handed = c.gives_over.count
+  for nth in 0..(if gives then to.params.count else 0) {
+    let param = c.params.get(to.params.at + nth) else { break }
+    let type = if with == 0 then param.type.type else Opens.closed(&c, param.type.type, with)
+    if not Handed.is_one(&c, type) { continue }
+    let value = if nth < led then x else c.part(c.part(all, sat(nth - led)), 0)
+    c.kept.push(&c.gives_over, Checking.Give(node = value, type = type, nth = nth))
   }
   if c.fails { settle(&c, from, steps) }
   Rounds.count(&c, at)

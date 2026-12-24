@@ -161,6 +161,9 @@ export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
 /// Renames [from] over [to], returning `false` on failure. Call [sync_dir] on the directory for durability.
 export fn rename(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to = to) == 0 }
 
+/// The same here ([rename] flushes nothing).
+export fn replace(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to = to) == 0 }
+
 /// Returns `true` if errno is `EWOULDBLOCK`/`EAGAIN` (`11`).
 export fn in_use() -> bool { return errno() == 11 }
 

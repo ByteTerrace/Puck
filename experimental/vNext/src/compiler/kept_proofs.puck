@@ -22,10 +22,12 @@ import Arenas
 import CodeKeys
 import Drawn
 import KeptCode
+import KeptSteps
 import Lists
+import Merged
 import Pir
-import Questions
 import PirText
+import Questions
 import Selection
 import Sha256
 import Supplies
@@ -54,7 +56,7 @@ export struct Proofs {
   kept: [u32]            // Those of the last time: for each line its key, how many numbers its proof has, and these.
   made: Lists.List(u32)  /// Those of this time, as the next one gets them.
   compiler: [u8]
-  names: KeptCode.Keys
+  names: KeptSteps.Keys
   what: [Selection.Entry]
 }
 
@@ -66,7 +68,8 @@ export positional fn begin(p: &Proofs, m: &Pir.Module, kept: [u32], compiler: [u
   p.kept = kept
   p.compiler = compiler
   p.what = Selection.index(&room, &m)
-  CodeKeys.begin(&p.names.names, &m, &room)
+  p.names.room.open(&room.from)
+  p.names.open(&m, false)
 }
 
 /// The key of the line with the function [root] of [m], which takes [i], or nothing for one that has none.
@@ -95,7 +98,30 @@ export positional fn key_of(p: &Proofs, m: &Pir.Module, root: u32, i: &Drawn.Inp
       put_wide(&room, &more, wrap(name.times))
     }
   }
-  return p.names.key_of_said(&m, p.what, root, more.used(), &room)
+  // And from what the function says with all that it reaches. In which order the functions stand is no part of that.
+  let s = &p.names
+  s.begin(.line)
+  s.put(more.used())
+  s.put(stack([s.place(root)]))
+  var next: u32 = 0
+  while next < s.names.met.count bound greatest(u32) {
+    let symbol = s.names.met.get(next) else { break }
+    next += 1
+    let one = p.what[symbol] else Selection.Entry()
+    if one.what != .function {
+      KeptCode.put_other(&s, &m, symbol, one)
+      continue
+    }
+    let f = m.functions.get(one.row) else { return "" }
+    if f.takes.count != 0 or f.push != 0 { return "" }
+    s.put(stack([u8(one.what), u8(f.effect)]))
+    s.put_code(&m, f)
+    if not (s.codes[symbol] else KeptSteps.Code()).hashes { continue }
+    // The step does not name the function that it calls.
+    let fold = Pir.find(of = &m, name = Merged.hash_fold) else { return "" }
+    s.put(stack([s.place(fold)]))
+  }
+  return s.done()
 }
 
 positional fn put_wide(room: &Supplies.Supply, to: &Lists.List(u32), number: u256) {

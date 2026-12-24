@@ -121,23 +121,30 @@ another file asks nothing again, and an edit asks only about the lines that reac
 not hold is never kept, so each check finds it out and says so. A proof is checked when it is found.
 It stays with the module for `PUCK_KEPT=prove`, which checks it again.
 
-`PUCK_PROOFS=<folder>` settles all lines again and writes there what was asked about each and the proof:
+With `PUCK_PROOFS=<folder>` `check` settles all lines again and writes there what was asked about each and the proof:
 [clauses as DIMACS](../compiler/questions.puck) in `.cnf`, and an LRAT proof beside them in `.lrat`, so that
 a checker that others wrote can judge both. The comment at the head of a file says how to read it and what
 the clauses take as given. A `.txt` for each block says how many questions there were.
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
-function that is the same from its last build. Which functions go into which follows from the whole
-image, so that is worked out again. Images and shaders are made only for modules that have an instance
+function that is the same from its last build: its [steps](../compiler/kept_steps.puck) after each pass
+that puts others into it, and its machine code. A program keeps only the machine code, since its steps
+would take a hundred megabytes. Images and shaders are made only for modules that have an instance
 or whose functions the code of one calls: `puckc build` makes those of all modules. `run` and `serve`
 follow every file that the last build read, also those of the standard library.
+
+`link` keeps the program that it wrote. Its key is the text of every file that it read, with their paths
+and the options, so a second link of the same sources reads them, finds the program and checks nothing.
+A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
+edit it takes the modules and the machine code of each function that is the same from the last link.
 
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
 keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,
 how many lines with `=>` were settled and how, each version of a function for itself, and how long the parts
-of making images took, and with `run` how long each part of an edit took.
-`PUCK_KEPT=prove` checks every module and makes every image, function and shader again that was kept, and
+of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
+it says how long each phase took.
+`PUCK_KEPT=prove` checks every module and makes every program, image, function and shader again that was kept, and
 stops at the first that differs. `puckc edits` makes edits of [19 kinds](varied.puck) in a program, saves
 each, and compares it with a full build. Taking an edit back is the first save of a new process. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
 A module that was kept has no types and no shown interfaces any more: take what a later

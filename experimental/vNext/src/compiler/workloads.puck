@@ -16,6 +16,7 @@ import Priced
 import Sessions
 import Sha256
 import Spans
+import Stores
 import Supplies
 import Texts
 import Views
@@ -317,7 +318,7 @@ positional fn price(
   let roots = stack([u32; 1])
   roots[0] = symbol
   let b = stack(Priced.Bench)
-  var is_done = b.open(&by, upper) and b.weave(&m, roots, separate)
+  var is_done = b.open(&by, upper) and b.weave(&m, roots, separate, stack(Stores.Store))
   if is_done {
     let did = stack(Measured)
     let place = row_of(&m, text.used()) else nowhere
@@ -327,7 +328,7 @@ positional fn price(
       let kept = stack(Lists.List(u8))
       s.room.push_all(&kept, shares(&m, &r, &did, &from, place))
       block.shares = kept.used()
-      is_done = b.link(&by, &m, roots)
+      is_done = b.link(&by, &m, roots, stack(Stores.Store))
     }
   }
   if is_done {

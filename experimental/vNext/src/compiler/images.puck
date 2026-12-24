@@ -100,8 +100,10 @@ export positional fn begin(w: &Work, name: [u8]) {
 /// Says that the code of the module [name] goes into the image too.
 export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
 
-/// Adds the code of a module. The first is the one that the image is of.
-export positional fn add(w: &Work, m: &Pir.Module, first: bool) { Merged.add(&w.merge, &m, first, 0) }
+/// Adds the code of a module that is [reached]. The first is the one that the image is of.
+export positional fn add(w: &Work, m: &Pir.Module, first: bool, reached: [u32]) {
+  Merged.add(&w.merge, &m, first, 0, reached)
+}
 
 /// Says that the image is of the functions [names], which are the exports in their order, and drops what they do not
 /// reach.
@@ -117,8 +119,8 @@ export positional fn gather(w: &Work, names: [[u8]]) {
   }
   // The key leaves the names of values out, so no pass can read them.
   CodeKeys.unname(&m, &w.merge.room)
-  // Each `identity` is used while the calls are still those that were written, and then its code goes: the key is of
-  // what these leave. The list stays through the passes, so it lies with the merged module.
+  // Each `identity` is used while the calls are still those that were written, and then its code goes. The list stays
+  // through the passes, so it lies with the merged module.
   let kept = stack(Lists.List(u32))
   w.merge.room.push_all(&kept, w.roots.used())
   Swaps.keep(&w.merge.room, &m, &kept)
@@ -130,11 +132,6 @@ export positional fn gather(w: &Work, names: [[u8]]) {
     CodeKeys.unname(&m, &w.merge.room)
   }
   w.spent.joining = lap(&w)
-}
-
-/// Puts all that [make] will read behind [to], as [CodeKeys] has it.
-export positional fn write_key(w: &Work, room: &Supplies.Supply, to: &Lists.List(u8)) {
-  CodeKeys.write(&w.merge.to, w.roots.used(), &room, &to)
 }
 
 /// Makes the code of what [gather] left, but for functions whose code is in [store]. Returns `false`, and tells why, if
@@ -150,7 +147,7 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
     if not Grains.split(&w.code, &w.made, &m, &by, &store, &told) { return false }
   }
   w.spent.splitting = lap(&w)
-  if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &told) { return false }
+  if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker.keys.steps, &store, &told) { return false }
   w.spent.inlining = lap(&w)
   let l = &w.linker
   l.names = Selection.index(&l.room, &m)
