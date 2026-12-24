@@ -671,7 +671,9 @@ export positional fn placed(
   if c.fails and own.gives == .value and not range.within(to.limits) {
     return Elses.within(&c, Operators.into(&c, own, to.kind), to.limits)
   }
-  if not range.within(to.limits) and not c.tries {
+  // The lower bound kept for an upper constant can be below the start of an open range.
+  let above = own.upper != 0 and to.limits.goes_on(to.kind)
+  if not above and not range.within(to.limits) and not c.tries {
     TellRanges.fit(&c, node, to.kind, range, to.limits)
     return own
   }
