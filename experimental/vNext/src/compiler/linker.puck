@@ -61,8 +61,8 @@ export struct Piece {
   unwind: [u8]
   fixups: [Fixup]
   constants: [Constant]
-  told: [Told]           /// Nothing for one that was kept from another build,
-  leaves: [u32]          /// and neither where it gives its frame back.
+  told: [Told]           /// Nothing for one that was kept from another build.
+  leaves: [u32]          /// Where it gives its frame back.
   line: u32              /// What it begins on a multiple of.
   frame: u64
   differs: bool          /// Whether the other target has code of its own.
@@ -121,6 +121,7 @@ export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
     return false
   }
   l.room.open(&l.arena.source)
+  l.keys.steps.room.open(&l.arena.source)
   return l.bench.open(by = &by) and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none
 }
 
@@ -418,8 +419,13 @@ positional fn is_right(l: &Linker, name: [u8], told: &Texts.Writer) -> bool {
   return false
 }
 
-// What is kept of the code [one], or nothing for code that cannot be kept. It is for the function of the last key.
+// What is kept of the code [one], or nothing for code that cannot be kept. It is for the function of the last key, and
+// can be read until the next one is made.
 positional fn written(l: &Linker, m: &Pir.Module, one: Piece) -> [u8] {
+  let work = &l.bench.emitting
+  work.reset(0)
+  let room = stack(Supplies.Supply)
+  room.open(&work.source)
   let links = stack(Lists.List(KeptCode.Link))
   let fixups = one.fixups
   for x in fixups {
@@ -430,25 +436,26 @@ positional fn written(l: &Linker, m: &Pir.Module, one: Piece) -> [u8] {
     link.past = x.past
     link.sort = x.sort
     link.called = x.called
-    l.room.push(&links, link)
+    room.push(&links, link)
   }
   let constants = stack(Lists.List(KeptCode.Constant))
   let own = one.constants
   for x in own {
-    l.room.push(&constants, KeptCode.Constant(name = Pir.text(of = &m, symbol = x.symbol), bytes = x.bytes))
+    room.push(&constants, KeptCode.Constant(name = Pir.text(of = &m, symbol = x.symbol), bytes = x.bytes))
   }
   let all = stack(KeptCode.Stored)
   all.bytes = one.bytes
   all.unwind = one.unwind
   all.links = links.used()
   all.constants = constants.used()
+  all.leaves = one.leaves
   all.line = one.line
   all.frame = one.frame
   all.differs = one.differs
   let p = stack(Pens.Pen)
-  p.write(&l.room.from)
+  p.write(&room.from)
   KeptCode.pass(&p, &all)
-  if not p.is_whole() or l.room.short { return "" }
+  if not p.is_whole() or room.short { return "" }
   return p.text.used()
 }
 
@@ -480,7 +487,7 @@ positional fn read(l: &Linker, m: &Pir.Module, name: u32, text: [u8]) -> Piece? 
     fixups = fixups.used(),
     constants = constants.used(),
     told = [],
-    leaves = [],
+    leaves = all.leaves,
     line = all.line,
     frame = all.frame,
     differs = all.differs,
@@ -497,7 +504,7 @@ positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store,
     let f = m.functions.used()[what.row] else { return none }
     let t = l.target
     let target = stack([u32(u8(t.platform)), if t.executable then 1 else 0, if t.upper then 1 else 0])
-    key = l.keys.key_of(&m, l.names, f, target, &l.room)
+    key = l.keys.key_of(&m, l.names, f, target)
   }
   let there = if key == "" then "" else store.find(key)
   if there != "" {
@@ -874,6 +881,8 @@ export positional fn link(
   p.stacks = l.room.zeros(count)
   p.outside = l.room.zeros(count)
   let inside = stack(Lists.List(Fixup))
+  // It takes most of the memory here, and would leave as much again behind as it grows.
+  l.room.reserve(&to.text, sum(for one in p.order.used() { u64(length(one.bytes)) + one.line }))
   for k in 0..count {
     let one = p.order.used()[k] else { break }
     let stands = first(&p, k)

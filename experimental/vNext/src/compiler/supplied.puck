@@ -494,12 +494,7 @@ positional fn version(
   if not Edited.write(&c, 0, &to) { return f }
   Edited.put_into(&to, &m, &c, &c.rows)
   Pir.finish(of = &m, function = &rows)
-  made.steps = rows.steps
-  made.values = rows.values
-  made.regions = rows.regions
-  made.operands = rows.operands
-  made.numbers = rows.numbers
-  made.names = rows.names
+  Pir.take_code(function = &made, rows = rows)
   made.distances = rows.distances
   made.fillers = rows.fillers
   return made

@@ -18,6 +18,7 @@
 /// What stands behind `when` has to be known where the left side stands: from its numbers, from the ranges of its
 /// values, or since the code asked the same in an `if` around it.
 module Swaps
+import Bounds
 import Edited
 import Evaluator
 import Facts
@@ -25,7 +26,6 @@ import Inliner
 import Lists
 import Merged
 import Pir
-import Ranges
 import Reports
 import Rules
 import Spans
@@ -899,7 +899,7 @@ positional fn holds(
   }
   if not step.op.is_comparison() { return false }
   if let number = worked_out(&c, &body, from, at, &meant) { return (number != 0) == wanted }
-  return compares(&c, &here, &body, if wanted then step.op else inverse(step.op), x, y, at, &meant)
+  return compares(&c, &here, &body, if wanted then step.op else step.op.opposite(), x, y, at, &meant)
 }
 
 // The number that [value] of a line is at the step [at], if numbers alone make it there, of whatever types.
@@ -917,16 +917,6 @@ positional fn worked_out(c: &Edited.Code, body: &Pir.Body, value: u32, at: u32, 
   }
   for k in steps..c.steps.count { c.remove(k) }
   return number
-}
-
-// The comparison that holds where [op] does not.
-positional fn inverse(op: Pir.Op) -> Pir.Op {
-  return if op == .equal then .unequal
-      else if op == .unequal then .equal
-      else if op == .less then .at_least
-      else if op == .at_least then .less
-      else if op == .at_most then .greater
-      else .at_most
 }
 
 // Whether [x] of a line lies to [y] as [op] says, by what the code asked or by what its numbers can be.
@@ -953,11 +943,11 @@ positional fn compares(
     }
     let asked = c.step(c.maker(one.of))
     if not is_truth(&c, one.of) or not asked.op.is_comparison() { continue }
-    let says = if (one.number == 1) == one.holds then asked.op else inverse(asked.op)
+    let says = if (one.number == 1) == one.holds then asked.op else asked.op.opposite()
     let a = c.read_at(c.maker(one.of), 0)
     let b = c.read_at(c.maker(one.of), 1)
     for turn in 0..2 {
-      if (if turn == 0 then says else Rules.mirrored(op = says)) != op { continue }
+      if (if turn == 0 then says else says.mirrored()) != op { continue }
       let first = fits(&c, &body, x, if turn == 0 then a else b, &meant) else false
       let second = first and (fits(&c, &body, y, if turn == 0 then b else a, &meant) else false)
       meant.truncate(mark)
@@ -977,7 +967,7 @@ positional fn compares(
     follow(&c, &f, k)
     let value = c.result(k)
     let known = c.known(value)
-    if length(known) == 1 { f.lies(&c, value, Ranges.exactly(Evaluator.number(c.type(value).kind, known[0]))) }
+    if length(known) == 1 { f.lies(&c, value, Bounds.exactly(Evaluator.number(c.type(value).kind, known[0]))) }
   }
   var is_so = false
   if a != nowhere and b != nowhere and Facts.is_word(c.type(a)) and Facts.is_word(c.type(b)) {
@@ -989,13 +979,13 @@ positional fn compares(
 }
 
 // Whether all numbers in [a] lie to all in [b] as [op] says.
-positional fn lies(op: Pir.Op, a: Ranges.Range, b: Ranges.Range) -> bool {
+positional fn lies(op: Pir.Op, a: Bounds.Range, b: Bounds.Range) -> bool {
   if a.is_empty() or b.is_empty() { return false }
   if op == .less { return a.high < b.low }
   if op == .at_most { return a.high <= b.low }
   if op == .greater { return a.low > b.high }
   if op == .at_least { return a.low >= b.high }
   if op == .equal { return a.low == a.high and b.low == b.high and a.low == b.low }
-  let zero = Ranges.exactly(0)
+  let zero = Bounds.exactly(0)
   return a.high < b.low or b.high < a.low or (a.excludes_zero() and b == zero) or (b.excludes_zero() and a == zero)
 }

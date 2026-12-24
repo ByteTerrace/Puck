@@ -242,12 +242,7 @@ positional fn one(op: Pir.Op, mode: Pir.Mode, of: Sides, x: i256 in least..=most
   let kind = of.kind
   let fixed = kind.is_fixed()
   if of.first.is_fixed() and x < limits(of.first).low { return none }
-  if op == .equal { return if x == y then 1 else 0 }
-  if op == .unequal { return if x != y then 1 else 0 }
-  if op == .less { return if x < y then 1 else 0 }
-  if op == .at_most { return if x <= y then 1 else 0 }
-  if op == .greater { return if x > y then 1 else 0 }
-  if op == .at_least { return if x >= y then 1 else 0 }
+  if op.is_comparison() { return if op.holds(x, y) then 1 else 0 }
   if op == .least { return min(x, y) }
   // Of a `clamp` this is the part below.
   if op == .greatest or op == .clamp { return max(x, y) }

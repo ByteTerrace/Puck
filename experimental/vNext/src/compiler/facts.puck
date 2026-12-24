@@ -5,11 +5,11 @@
 /// ABCD: Eliminating Array Bounds Checks on Demand, 2000). Only a sum that does not wrap says exactly where its result
 /// lies. One that wraps can still say a side.
 module Facts
+import Bounds
 import Edited
 import Evaluator
 import Lists
 import Pir
-import Ranges
 import Supplies
 
 const nowhere: u32 = Pir.nowhere
@@ -30,7 +30,7 @@ export struct About {
   summed: bool = false
   topped: bool = false
   line: Line = Line()
-  range: Ranges.Range = Ranges.Range()
+  range: Bounds.Range = Bounds.Range()
   sum: Term = Term()       // What it is, exactly.
   top: Term = Term()       // What it is at most.
 }
@@ -81,16 +81,16 @@ positional fn number_of(c: &Edited.Code, value: u32) -> i256? {
   return Evaluator.number(type.kind, bits)
 }
 
-/// Between which numbers [value] lies: none for one that [Ranges.full] has no range for.
-export positional fn range(f: &Facts, c: &Edited.Code, value: u32) -> Ranges.Range {
-  if let number = number_of(&c, value) { return Ranges.exactly(number) }
+/// Between which numbers [value] lies: none for one that [Bounds.whole] has no range for.
+export positional fn range(f: &Facts, c: &Edited.Code, value: u32) -> Bounds.Range {
+  if let number = number_of(&c, value) { return Bounds.exactly(number) }
   if let about = &f.about.used()[value] { if about.narrow { return about.range } }
-  return Ranges.full(c.type(value)) else Ranges.Range(low = 1)
+  return Bounds.whole(c.type(value)) else Bounds.Range(low = 1)
 }
 
 /// Notes that [value] lies in [range]. An empty one is that of code that nothing reaches, and says nothing.
-export positional fn lies(f: &Facts, c: &Edited.Code, value: u32, range: Ranges.Range) {
-  let full = Ranges.full(c.type(value)) else { return }
+export positional fn lies(f: &Facts, c: &Edited.Code, value: u32, range: Bounds.Range) {
+  let full = Bounds.whole(c.type(value)) else { return }
   let about = &f.about.used()[value] else { return }
   about.narrow = not (range.is_empty() or (full.within(range) and not range.nonzero))
   about.range = range.meet(full)
@@ -103,21 +103,21 @@ positional fn is_known(f: &Facts, c: &Edited.Code, value: u32) -> bool {
 }
 
 /// Between which numbers the result of the step [at] lies, or `none` for one of which nothing is known.
-export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Ranges.Range? {
+export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Bounds.Range? {
   let step = c.step(at)
   let op = step.op
   let first = c.read_at(at, 0)
   let second = c.read_at(at, 1)
-  let full = Ranges.full(c.type(c.result(at))) else { return none }
+  let full = Bounds.whole(c.type(c.result(at))) else { return none }
   if op == .prove {
-    let claim = Ranges.Range(
+    let claim = Bounds.Range(
       low = c.claimed(at, 0),
       high = c.claimed(at, 1),
       nonzero = step.traits & .nonzero == .nonzero,
     )
     return f.range(&c, first).meet(claim)
   }
-  if (op == .convert or op == .wrap) and Ranges.full(c.type(first)) != none {
+  if (op == .convert or op == .wrap) and Bounds.whole(c.type(first)) != none {
     let from = f.range(&c, first)
     return if from.within(full) then from else none
   }
@@ -125,29 +125,29 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Ranges.Ran
     // One gathers as many bits as its mask has, and the other has no bit outside of it.
     let mask = constant(&c, second) else { return none }
     let bits = popcount(u128(max(mask, 0)))
-    return Ranges.Range(high = if op == .deposit then mask else (1i256 << bits) - 1)
+    return Bounds.Range(high = if op == .deposit then mask else (1i256 << bits) - 1)
   }
   if op == .select {
     let third = c.read_at(at, 2)
     let both = f.is_known(&c, second) and f.is_known(&c, third)
     return if both then f.range(&c, second).join(f.range(&c, third)) else none
   }
-  if Ranges.full(c.type(first)) == none { return none }
+  if Bounds.whole(c.type(first)) == none { return none }
   if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
-    return Ranges.Range(high = 8 * c.type(first).kind.bytes())
+    return Bounds.Range(high = 8 * c.type(first).kind.bytes())
   }
   if op == .absolute {
     let is = f.range(&c, first)
-    return is.join(Ranges.result(.subtract, Ranges.Range(), is)).meet(Ranges.Range(high = full.high))
+    return is.join(Bounds.result(.subtract, Bounds.Range(), is)).meet(Bounds.Range(high = full.high))
   }
   if op == .clamp {
-    let least = Ranges.result(.greatest, f.range(&c, first), f.range(&c, second))
-    return Ranges.result(.least, least, f.range(&c, c.read_at(at, 2)))
+    let least = Bounds.result(.greatest, f.range(&c, first), f.range(&c, second))
+    return Bounds.result(.least, least, f.range(&c, c.read_at(at, 2)))
   }
-  if op == .multiply_wide { return Ranges.result(.multiply, f.range(&c, first), f.range(&c, second)).meet(full) }
+  if op == .multiply_wide { return Bounds.result(.multiply, f.range(&c, first), f.range(&c, second)).meet(full) }
   if not op.is_binary() { return none }
   if not f.is_known(&c, first) and not f.is_known(&c, second) { return none }
-  let all = Ranges.result(op, f.range(&c, first), f.range(&c, second))
+  let all = Bounds.result(op, f.range(&c, first), f.range(&c, second))
   if all.within(full) { return all }
   if step.mode == .wrap { return none }
   return if step.mode == .proved then all.meet(full) else all.saturate(full)
@@ -203,7 +203,7 @@ export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: boo
     let x = c.read_at(at, 0)
     let y = c.read_at(at, 1)
     if op.is_comparison() and is_word(c.type(x)) {
-      f.compare(if truth == 1 then op else inverse(op), f.term(&c, x), f.term(&c, y), &c.room)
+      f.compare(if truth == 1 then op else op.opposite(), f.term(&c, x), f.term(&c, y), &c.room)
     }
     if c.type(c.result(at)).kind != .bool { continue }
     if op == .complement { c.room.push(&open, wrap(x * 2 + 1 - truth)) }
@@ -226,16 +226,6 @@ export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: boo
       }
     }
   }
-}
-
-// The comparison that holds where [op] does not.
-positional fn inverse(op: Pir.Op) -> Pir.Op {
-  return if op == .equal then .unequal
-      else if op == .unequal then .equal
-      else if op == .less then .at_least
-      else if op == .at_least then .less
-      else if op == .at_most then .greater
-      else .at_most
 }
 
 // Learns that the comparison [op] of [a] and [b] holds.
@@ -531,7 +521,7 @@ export positional fn turns(f: &Facts, c: &Edited.Code, at: u32, slots: [Edited.S
   let condition = c.end_read(c.step(at).region, u32(length(slots)))
   var most: i256? = none
   for one in slots {
-    let full = Ranges.full(c.type(one.param)) else { continue }
+    let full = Bounds.whole(c.type(one.param)) else { continue }
     // The counter is compared behind its step, or before it as in `for i in a..=b`.
     for compared in stack([one.next, one.param]) {
       f.next = one.next

@@ -1,4 +1,5 @@
-/// Between which numbers a value lies while a module is checked, and what an operator makes of that.
+/// Between which numbers a value lies, for the checker and for the passes behind it, and what an operator makes of
+/// that.
 ///
 /// Ends are exact up to 256 bits with a sign, which holds the product of any two such numbers of 128. What goes beyond
 /// stops at the end of those, and that is outside of every type that a module can count in without asking for more: so
@@ -8,8 +9,6 @@
 /// Only of `u256` there are greater numbers. A range of those that ends where the numbers here do says nothing of where
 /// they end, as [goes_on] asks, unless [Range.ends] says that it is their end: whoever moves such an end leaves it
 /// there, as [plus] and [made] do.
-///
-/// `Ranges` does the same for the passes, which see no number of more than 64 bits.
 module Bounds
 import Kinds
 import Pir
@@ -60,6 +59,13 @@ export positional fn full(kind: Kinds.Kind) -> Range {
   let half = 1i256 << (clamp(bits, 1, 128) - 1)
   // Only `unit64` has the least number of its bits: without it, a number and its opposite are both there.
   return Range(low = if is_fixed and kind != .unit64 then 1 - half else -half, high = half - 1)
+}
+
+/// The numbers of the one whole number that a value of [type] is, as the passes ask: `none` for a vector, for more than
+/// 128 bits and for what counts in other steps.
+export positional fn whole(type: Pir.Type) -> Range? {
+  if type.lanes != 1 or not type.kind.is_integer() or type.kind.bytes() > 16 { return none }
+  return full(type.kind)
 }
 
 export positional fn is_empty(a: Range) -> bool { return a.low > a.high }
@@ -346,6 +352,8 @@ example {
   result(.divide, any, between(1, greatest(i256))) == any
   result(.bits_or, between(4, 9), between(0, 1)) == Range(low = 4, high = 15, nonzero = true)
   full(.i8) == between(-128, 127) and full(.u128).high == (1i256 << 128) - 1
+  whole(Pir.single(kind = .i8)) == between(-128, 127) and whole(Pir.single(kind = .u256)) == none
+  whole(Pir.single(kind = .bool)) == none and whole(Pir.vector(kind = .u32, lanes = 4)) == none
   between(0, 9).without(0, .u32) == Range(low = 1, high = 9, nonzero = true)
   let wide = full(.u256)
   wide.plus(-1, .u256) == between(-1, greatest(i256)) and wide.plus(-1, .i256).high == greatest(i256) - 1

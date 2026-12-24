@@ -1223,7 +1223,7 @@ export positional fn fence(l: &Learned, d: &Draft.Draft, value: u32, fence: Fenc
 
 // Learns that what [fence] says is so, or is not.
 positional fn divide(l: &Learned, d: &Draft.Draft, fence: Fence, holds: bool) {
-  let op = if holds then fence.op else opposite(fence.op)
+  let op = if holds then fence.op else fence.op.opposite()
   var range = Bounds.any
   if fence.is_empty {
     range = Bounds.nothing
@@ -1249,24 +1249,6 @@ positional fn divide(l: &Learned, d: &Draft.Draft, fence: Fence, holds: bool) {
   if range.is_empty() { return }
   if range.high < greatest(i256) { l.learn(&d, fence.a, sat(0 - range.high), fence.b) }
   if range.low > least(i256) + 1 { l.learn(&d, fence.b, range.low, fence.a) }
-}
-
-/// The comparison that holds where [op] does not.
-export positional fn opposite(op: Pir.Op) -> Pir.Op {
-  if op == .equal { return .unequal }
-  if op == .unequal { return .equal }
-  if op == .less { return .at_least }
-  if op == .at_least { return .less }
-  return if op == .greater then .at_most else .greater
-}
-
-/// The comparison that says of the second number what [op] does of the first.
-export positional fn mirrored(op: Pir.Op) -> Pir.Op {
-  return if op == .less then .greater
-      else if op == .greater then .less
-      else if op == .at_most then .at_least
-      else if op == .at_least then .at_most
-      else op
 }
 
 /// Learns what it says that [condition] holds, or that it does not.
@@ -1297,7 +1279,7 @@ export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds:
       d.code.room.push(&l.todo, (ask.b, one.holds))
       d.code.room.push(&l.todo, (ask.a, one.holds))
     } else {
-      l.compare(&d, if one.holds then ask.op else opposite(ask.op), ask.a, ask.b)
+      l.compare(&d, if one.holds then ask.op else ask.op.opposite(), ask.a, ask.b)
     }
   }
   l.narrowing = false

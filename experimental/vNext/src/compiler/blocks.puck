@@ -16,10 +16,12 @@
 module Blocks
 import Edited
 import Inliner
+import KeptSteps
 import Lists
 import Pir
 import Regions
 import Spans
+import Stores
 import Unused
 
 const nowhere: u32 = Pir.nowhere
@@ -116,8 +118,16 @@ struct Work {
   out: u32                      // The block that the caller gives, or 0.
 }
 
-/// Does the functions of [m]. Those that [stays] has, by symbol, are called from elsewhere too.
-export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, stays: [bool]) {
+/// Does the functions of [m]. Those that [stays] has, by symbol, are called from elsewhere too. If [keys] was opened to
+/// keep what passes make, one that follows from the same as in an earlier build comes from [store].
+export positional fn run(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  stays: [bool],
+  keys: &KeptSteps.Keys,
+  store: &Stores.Store,
+) {
   let w = stack(Work)
   w.all = c.rows.zeros(m.symbols.count)
   for s in m.steps.used() {
@@ -136,12 +146,21 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, s
     any_changes = any_changes or own.changes
   }
   if not any_changes { return }
+  let numbers = stack(Lists.List(u32))
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
     if f.effect == .gpu or not Pir.show(of = &m, function = f, to = &w.body) { continue }
     let own = w.all[f.name] else { return }
     if not own.changes and not any(for s in w.body.steps { s.op == .call and (w.all[s.symbol] else Own()).changes }) {
       continue
+    }
+    if keys.keeps {
+      put_read(&keys, &w, &m, own, f)
+      if keys.take(&store, &m, k, &c.rows, &numbers) {
+        if let row = &w.all[f.name] { row.touches = numbers.get(0) == 1 }
+        c.tidy(&m, false)
+        continue
+      }
     }
     make(&c, &to, &w, &m, own)
     Inliner.write(&c, &to, &m, k)
@@ -150,35 +169,33 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, s
       let _ = m.functions.set(index = k, item = f)
       break
     }
-    c.tidy(&m, false)
     let is_touched = w.blocks.count != 0
+    keys.give(&store, &m, k, stack([if is_touched then 1u32 else 0]), true)
+    c.tidy(&m, false)
     if let row = &w.all[f.name] { row.touches = is_touched }
   }
   raise(&w, &m)
 }
 
-// The name of [value] without the number of a member behind it, or nothing if it has none.
-positional fn stem(body: &Pir.Body, value: u32) -> [u8] {
-  let name = (body.values[value] else Pir.Value()).name.of(body.names) else ""
-  for k in 0..length(name) {
-    let i = length(name) - 1 - k
-    let byte = name[i]
-    if byte == '\'' { return if k == 0 then "" else name[0..i] }
-    if byte < '0' or byte > '9' { return "" }
-  }
-  return ""
+// Puts into the key all that [make] reads: the steps of [f], what it takes and gives now, and the same of those that it
+// calls.
+positional fn put_read(keys: &KeptSteps.Keys, w: &Work, m: &Pir.Module, own: Own, f: Pir.Function) {
+  keys.begin(.blocks)
+  keys.put_code(&m, f)
+  put_own(&keys, &w, own)
+  for symbol in keys.names.met.used() { put_own(&keys, &w, w.all[symbol] else Own()) }
 }
 
-/// Whether the parameter [value] of [body] is a member of the same struct as the one before it. Their names say so:
-/// that of the struct stands in each before the number of the member. No pass reads more of a name than this.
-export positional fn joins(body: &Pir.Body, value: u32) -> bool {
-  let name = stem(&body, value)
-  return value != 0 and name != "" and stem(&body, value - 1) == name
+positional fn put_own(keys: &KeptSteps.Keys, w: &Work, own: Own) {
+  keys.put(stack([if own.changes then 1 else 0]))
+  if not own.changes { return }
+  keys.put(stack([own.gives, own.parts.count]))
+  for part in own.parts.each(w.parts.used()) { keys.put(stack([part.count, part.words])) }
 }
 
 positional fn words_of(type: Pir.Type) -> u32 { return max((type.kind.bytes() * type.lanes + 7) / 8, 1) }
 
-// Says what [f] is to take and give. The members of a struct are parameters beside each other ([joins]).
+// Says what [f] is to take and give. The members of a struct are parameters beside each other ([Pir.joins]).
 positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, own: &Own) {
   let params = (w.body.regions[0] else Pir.Region()).params
   let at = w.parts.count
@@ -188,7 +205,7 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
     var count: u32 = 1
     while wrap(k + count) < params.count bound nowhere {
       let value = wrap(params.at + k + count)
-      if not joins(&w.body, value) { break }
+      if not Pir.joins(&w.body, value) { break }
       wrap(words += words_of((w.body.values[value] else Pir.Value()).type))
       wrap(count += 1)
     }
@@ -220,6 +237,7 @@ positional fn raise(w: &Work, m: &Pir.Module) {
       if own.touches or any(for s in steps { s.op == .call and (w.all[s.symbol] else Own()).touches }) {
         own.touches = true
         f.effect = if f.effect == .pure then .sim else .present
+        f.sound = .new
         again = true
       }
     }

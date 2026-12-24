@@ -311,7 +311,8 @@ positional fn with_changes(
     }
     c.remove(one.at)
   }
-  var made = f
+  let made = stack(Pir.Function)
+  made = f
   if given.count != 0 {
     let kept = stack(Lists.List(u32))
     let places = stack(Lists.List(u32))
@@ -355,12 +356,7 @@ positional fn with_changes(
   c.rows.push_all(&m.fillers, body.fillers)
   Pir.finish(of = &m, function = &rows)
   if c.rows.short { return none }
-  made.steps = rows.steps
-  made.values = rows.values
-  made.regions = rows.regions
-  made.operands = rows.operands
-  made.numbers = rows.numbers
-  made.names = rows.names
+  Pir.take_code(function = &made, rows = rows)
   made.distances = rows.distances
   made.fillers = rows.fillers
   return made

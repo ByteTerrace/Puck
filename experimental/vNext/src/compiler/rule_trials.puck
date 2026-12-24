@@ -262,7 +262,7 @@ fn turn(t: &Trial) {
     let late = t.at(k = node.b).op == .constant
     let turns = if trades and early != late then early else t.draw() % 2 == 0
     if not turns { continue }
-    t.nodes[k].op = Rules.mirrored(op = node.op)
+    t.nodes[k].op = node.op.mirrored()
     t.nodes[k].a = node.b
     t.nodes[k].b = node.a
   }
