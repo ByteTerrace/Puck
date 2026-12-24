@@ -1,0 +1,44 @@
+/// What asks for the sign of a sum right behind it, and first whether that is zero.
+module SignBehindASum
+
+// What these give of `x` and `z` for the number `y`, by its bits alone: `x` where it is zero, `z` where it is below that.
+fn by_bits(y: i64, x: u64, z: u64) -> u64 {
+  let word: u64 = wrap(u64(y))
+  let below = wrap(0 - (word >> 63))
+  let zero = wrap(0 - (tzcnt(word) >> 6))
+  return wrap((z ^ ((x ^ z) & zero)) * 5 + (x ^ ((x ^ z) & below)))
+}
+
+/// The sum leaves in the flags whether it is zero, and its sign. Where it wraps they also tell of an overflow, which a
+/// comparison with zero never has, so the second question must not ask for that.
+export fn of_sum(a: i64, b: i64, x: u64, z: u64) -> u64 {
+  let y = wrap(a + b)
+  let first = if y == 0 then x else z
+  let second = if y < 0 then z else x
+  return wrap(first * 5 + second)
+}
+
+property(a: i64, b: i64, x: u64, z: u64) {
+  of_sum(a = a, b = b, x = x, z = z) == by_bits(y = wrap(a + b), x = x, z = z)
+}
+
+// Two sums that wrap to below zero, and one that comes to it.
+example {
+  of_sum(a = greatest(i64), b = greatest(i64), x = 1, z = 2) == 12
+  of_sum(a = least(i64), b = least(i64), x = 1, z = 2) == 6
+}
+
+/// The same for a difference, with a question that no sign answers.
+export fn of_difference(a: i64, b: i64, x: u64, z: u64) -> u64 {
+  let y = wrap(a - b)
+  let first = if y != 0 then z else x
+  let second = if y >= 0 then x else z
+  let third = if y > 0 then x else z
+  return wrap((first * 5 + second) * 3 + third)
+}
+
+property(a: i64, b: i64, x: u64, z: u64) {
+  let y = wrap(a - b)
+  let third = if wrap(u64(y)) >> 63 == 0 and tzcnt(wrap(u64(y))) < 64 then x else z
+  of_difference(a = a, b = b, x = x, z = z) == wrap(by_bits(y = y, x = x, z = z) * 3 + third)
+}

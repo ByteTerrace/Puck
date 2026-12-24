@@ -24,6 +24,13 @@ export struct Argument {
   other: u8
 }
 
+/// What the flags tell of the first number of a comparison, where the second one is zero.
+export enum Tells: u8 {
+  all = 0              /// All that a comparison does,
+  sign = 1             /// its sign and whether it is zero,
+  zero = 2             /// or the latter alone.
+}
+
 /// A label of a text, and 1, or 0 before it has one.
 export struct Local { label: u32 }
 
@@ -56,6 +63,7 @@ export struct Work {
   written: u8          // The values that it has written, a bit each.
   stands: u32          /// The operation, and 1, whose comparison the flags still tell of, as [flags].
   flags: Notes.Condition
+  tells: Tells
   short: u32           /// The operation, and 1, that takes more registers for itself than it asked for.
   locals: [Local; 4]   // The labels of the texts.
   temps: u8            // How many registers the texts named, and how many more a line took, of each kind.
@@ -138,6 +146,19 @@ export positional fn held(w: &Work, k: u8) -> bool {
       and a.register == none_such
       and a.operand.value >= 0
       and w.home(a.operand.value, true).at == .register
+}
+
+// The note that asks the flags for the sign of register `r`, or only whether it is zero if `zero` is 1.
+positional fn sign_of(r: u8, zero: u8, size: u8) -> Assembler.Note {
+  return Assembler.Note(what = .sign, row = test, member = zero, size = max(size, 4), a = r, b = r, count = 2)
+}
+
+/// Whether the flags already tell the sign of argument `k`, a value of `size` bytes in a register, or only whether it
+/// is zero if `zero` is 1.
+export positional fn is_told(w: &Work, k: u8, zero: u8, size: u8) -> bool {
+  if not w.held(k) { return false }
+  let at = w.home(w.args[k & 3].operand.value, true)
+  return Assembler.tells_behind(w.notes.last(), sign_of(at.register, zero, size))
 }
 
 /// Whether argument `k` is a value in vector registers.
@@ -268,6 +289,13 @@ positional fn stage(w: &Work, vector: bool) -> u8 {
   sat(w.staged += 1)
   w.most_staged = max(w.most_staged, w.staged)
   return w.temp((named & 15) + (sat(w.staged - 1) & 15), false)
+}
+
+/// Makes a zero in the register that the first number of the next text goes into, which then finds it there. It writes
+/// the flags.
+export positional fn clear_stage(w: &Work) {
+  let r = w.temp((w.own[w.number] else 0) & 15, false)
+  w.notes.add(Assembler.Note(member = Assembler.with_xor, size = 4, a = r, b = r, count = 2))
 }
 
 // The register that a text names by `what`, which is none of the arguments. A result is to be in one.
@@ -601,14 +629,18 @@ positional fn run_lines(w: &Work, form: u32) {
       w.move(l)
     } else if l.what == .take {
       let (a, b) = (l.b & 3, l.c & 3)
-      if w.is_in(b, 0) and not Operations.is_memory(w.args[b].operand) and not w.is_in(a, 0) { w.swap(a, b) }
+      let to = l.a & 1
+      let turns = l.traits & .member == .none or w.how == 0
+      if turns and w.is_in(b, to) and not Operations.is_memory(w.args[b].operand) and not w.is_in(a, to) {
+        w.swap(a, b)
+      }
       w.move(l)
       // A number that takes its place could need a register to come from.
-      if w.args[a].operand.value >= 0 and w.args[b].operand.value >= 0 { w.exchangeable(a, b) }
+      if turns and w.args[a].operand.value >= 0 and w.args[b].operand.value >= 0 { w.exchangeable_in(a, b, to) }
     } else if l.what == .sign {
       let r = if is_argument(l.a) then w.need(l.a & 3, l.other, true, false) else w.named(l.a)
-      let size = max(if l.traits & .sized != .none then w.size else l.size, 4)
-      if not w.asking { w.notes.add(Assembler.Note(what = .sign, row = test, size = size, a = r, b = r, count = 2)) }
+      let size = if l.traits & .sized != .none then w.size else l.size
+      if not w.asking { w.notes.add(sign_of(r, if l.traits & .member != .none then w.how else 0, size)) }
     } else if l.what == .aside {
       w.aside()
     } else if not w.asking {
@@ -644,11 +676,18 @@ export positional fn again(w: &Work) { w.written = 0 }
 
 /// Says that argument `k` may share the register of the first result, which makes the operation shorter, and that it
 /// then changes places with argument `first`.
-export positional fn exchangeable(w: &Work, first: u8, k: u8) {
+export positional fn exchangeable(w: &Work, first: u8, k: u8) { w.exchangeable_in(first, k, 0) }
+
+// The same for result `d`. Those before it are written by now.
+positional fn exchangeable_in(w: &Work, first: u8, k: u8, d: u8) {
   let own = w.args[k & 3]
   if own.use == none_such { return }
+  if d > 0 {
+    w.ask(u64(w.o.defines) + own.use, .after_first)
+    w.ask(u64(w.o.defines) + w.args[first & 3].use, .after_first)
+  }
   w.args[k & 3].other = w.args[first & 3].use
-  w.ask(u64(w.o.defines) + own.use, .like_first)
+  w.ask(u64(w.o.defines) + own.use, if d == 0 then .like_first else .like_second)
 }
 
 /// Gives result `k` what the register `from` holds, by its number or by that in [Forms].
