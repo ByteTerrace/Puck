@@ -1,6 +1,7 @@
 /// Paths as text: which part names the file, which the folder, and one path from the root on. The parts of a path stand
 /// between `/` or `\`, as either system writes them. Nothing here asks a system whether a path leads anywhere.
 module Paths
+import Texts
 import Views
 
 fn is_between(c: u8) -> bool { return c == '/' or c == '\\' }
@@ -8,7 +9,7 @@ fn is_between(c: u8) -> bool { return c == '/' or c == '\\' }
 /// Returns whether [path] begins at the root of a disk: with `/`, or with the letter of a drive and a `:`.
 export positional fn is_whole(path: [u8]) -> bool {
   let first = path[0] else { return false }
-  return first == '/' or (path[1] else ' ') == ':'
+  return first == '/' or (Texts.is_letter(c = first) and (path[1] else ' ') == ':')
 }
 
 // Where the last part of [path] begins.
@@ -29,7 +30,12 @@ example {
   name_of("C:\\a\\b") == "b" and folder_of("C:\\a\\b") == "C:\\a"
   name_of("c.puck") == "c.puck" and folder_of("c.puck") == ""
   name_of("a/") == "" and folder_of("a/") == "a" and folder_of("/a") == "" and name_of("") == ""
-  is_whole("/a") and is_whole("C:/a") and is_whole("C:") and not is_whole("a/b") and not is_whole("")
+  is_whole("/a")
+      and is_whole("C:/a")
+      and is_whole("C:")
+      and not is_whole("a/b")
+      and not is_whole("")
+      and not is_whole("5:30")
 }
 
 property(path: [u8; 6], count: u32 in 0..=6) {
