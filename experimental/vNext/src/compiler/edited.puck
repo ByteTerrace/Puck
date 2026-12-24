@@ -23,6 +23,7 @@ import Kinds
 import Lists
 import Memory
 import Pir
+import Sorts
 import Spans
 import Supplies
 import Texts
@@ -890,28 +891,60 @@ positional fn part_of(f: Pir.Function, part: Part) -> Spans.Span {
   }
 }
 
-// Has [list], the [part] of the code of [functions], hold only their rows, one function behind the other.
-positional fn pack(rows: &Supplies.Supply, functions: &[Pir.Function], part: Part, list: &Lists.List(T)) where T in zeroed {
+positional fn set_part(f: &Pir.Function, part: Part, now: Spans.Span) {
+  match part {
+    steps { f.steps = now }
+    values { f.values = now }
+    regions { f.regions = now }
+    operands { f.operands = now }
+    numbers { f.numbers = now }
+    distances { f.distances = now }
+    fillers { f.fillers = now }
+    names { f.names = now }
+  }
+}
+
+positional fn end_of(f: Pir.Function, part: Part) -> u64 {
+  let own = part_of(f, part)
+  return u64(own.at) + own.count
+}
+
+// So many rows are copied before the memory of those is given back, and so many a new list has room for at first.
+const at_once: u32 = 1 << 16
+
+// Has [list], the [part] of the code of [functions], hold only their rows. It copies from the end, and gives back what
+// it has copied as it goes: the two lists never stand beside each other as a whole.
+positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &Lists.List(T)) where T in zeroed {
   let count = sum(for f in functions { u64(part_of(f, part).count) })
   if count == list.count { return }
-  let was = list
+  let order: &[u32] = c.room.zeros(length(functions))
+  let scratch: &[u32] = c.room.zeros(2 * length(functions))
+  for k in 0..length(order) { order[k] = wrap(u32(k)) }
+  let is_sorted = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) {
+    end_of(functions[a] else Pir.Function(), part) > end_of(functions[b] else Pir.Function(), part)
+  })
+  if not is_sorted or c.room.short {
+    c.room.mark_short()
+    return
+  }
+  var was = list.memory
   list = Lists.List(memory = [])
-  rows.reserve(&list, count)
-  for k in 0..length(functions) {
-    let f = &functions[k]
-    let now = rows.put_all(&list, part_of(f, part).each(was.memory[0..was.count]))
-    match part {
-      steps { f.steps = now }
-      values { f.values = now }
-      regions { f.regions = now }
-      operands { f.operands = now }
-      numbers { f.numbers = now }
-      distances { f.distances = now }
-      fillers { f.fillers = now }
-      names { f.names = now }
+  c.rows.reserve(&list, min(count, at_once))
+  var last = Spans.Span()
+  var now = Spans.Span()
+  for k in order {
+    let f = &functions[k] else { break }
+    let span = part_of(f, part)
+    // Two functions can have the same rows.
+    if span != last { now = c.rows.put_all(&list, span.each(was)) }
+    last = span
+    set_part(&f, part, now)
+    let end = u64(span.at) + span.count
+    if sat(length(was) - end) >= at_once {
+      was = Growable.shrink_room(block = was, count = end, from = &c.rows.from)
     }
   }
-  Growable.free_room(block = was.memory, from = &rows.from)
+  Growable.free_room(block = was, from = &c.rows.from)
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
@@ -920,13 +953,13 @@ positional fn pack(rows: &Supplies.Supply, functions: &[Pir.Function], part: Par
 export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
   if not now and m.steps.count < c.full { return }
   let functions = m.functions.used()
-  pack(&c.rows, functions, .steps, &m.steps)
-  pack(&c.rows, functions, .values, &m.values)
-  pack(&c.rows, functions, .regions, &m.regions)
-  pack(&c.rows, functions, .operands, &m.operands)
-  pack(&c.rows, functions, .numbers, &m.numbers)
-  pack(&c.rows, functions, .distances, &m.distances)
-  pack(&c.rows, functions, .fillers, &m.fillers)
-  pack(&c.rows, functions, .names, &m.names)
+  pack(&c, functions, .steps, &m.steps)
+  pack(&c, functions, .values, &m.values)
+  pack(&c, functions, .regions, &m.regions)
+  pack(&c, functions, .operands, &m.operands)
+  pack(&c, functions, .numbers, &m.numbers)
+  pack(&c, functions, .distances, &m.distances)
+  pack(&c, functions, .fillers, &m.fillers)
+  pack(&c, functions, .names, &m.names)
   c.full = sat(m.steps.count + m.steps.count / 2)
 }
