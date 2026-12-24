@@ -95,7 +95,7 @@ positional fn look(
   to: &Lists.List(Spot),
 ) -> bool {
   let code = stack(Edited.Code)
-  if not code.arena.open(by = &m.system, most = 1 << 36) { return false }
+  if not code.arena.open(by = &m.system, first = 1 << 26) { return false }
   code.room.open(&code.arena.source)
   let written = stack(Edited.Written)
   let all_standard = not any(for x in a.table.sources.used() { not x.standard })

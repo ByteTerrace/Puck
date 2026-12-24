@@ -118,8 +118,8 @@ import Stated
 
 const nowhere: u32 = Pir.nowhere
 
-// The addresses that the code of one function may take while it is written. They cost no memory.
-const most_drafted: u64 = 1 << 34
+// The addresses that the code of one function begins with while it is written.
+const first_drafted: u64 = 1 << 26
 
 /// What the checker made of a module. It lies at the start of its own arena.
 export struct Checked {
@@ -180,8 +180,8 @@ export fn check(
   before: [u8],
 ) -> bool {
   let c = &of.checking
-  if not c.draft.take_memory(&by, most_drafted) { return false }
-  if not c.scratch.open(by = &by, most = most_drafted) {
+  if not c.draft.take_memory(&by, first_drafted) { return false }
+  if not c.scratch.open(by = &by, first = first_drafted) {
     c.draft.code.arena.close()
     return false
   }

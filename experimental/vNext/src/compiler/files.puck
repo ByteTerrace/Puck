@@ -21,6 +21,7 @@ import Form
 import Grammar
 import Memory
 import Pages
+import Purposes
 import Supplies
 import Said
 import Words
@@ -53,12 +54,12 @@ export struct File {
 
 // The most bytes of source that it reads.
 const most_source: u64 = 100000000
-// The addresses that a file has for each byte of its source, and beside that. The text with its tokens and nodes takes
-// about seven bytes for one of source, so most of it is for what later parts add. Addresses cost no memory.
-const kept_each: u64 = 256
-const kept_least: u64 = 1 << 26
-// The addresses for what the parts work in. A source that needs more is refused.
-const most_work: u64 = 1 << 30
+// The addresses that a file begins with for each byte of its source, and beside that. The text with its tokens and nodes
+// takes about seven bytes for one of source.
+const kept_each: u64 = 16
+const kept_least: u64 = 1 << 16
+// The addresses that the parts begin to work in.
+const first_work: u64 = 1 << 26
 
 /// Reads [source] and makes of it what is [asked], in an arena of its own from [by], which has to stay where it is for
 /// as long as the file is there. Returns the address of the [File], or null if the source is too large or the system
@@ -66,13 +67,14 @@ const most_work: u64 = 1 << 30
 export fn read(source: [u8], asked: Asked, by: &Pages.System) -> ptr {
   let bytes = length(source)
   if bytes > most_source { return null }
-  let place = Arenas.root(by = &by, most = kept_least + kept_each * bytes, bytes = size(File))
+  let place = Arenas.root(by = &by, first = kept_least + kept_each * bytes, bytes = size(File))
   if u64(place) == 0 { return null }
   let all = view_from_pointer(&[File], place, 1)
   let file = &all[0]
+  file.arena.count_as(u32(Purposes.Purpose.sources))
   let work = stack(Arenas.Arena)
   var whole = false
-  if work.open(by = &by, most = most_work) {
+  if work.open(by = &by, first = first_work) {
     whole = file.fill(source = source, asked = asked, from = &work.source)
     work.close()
   }

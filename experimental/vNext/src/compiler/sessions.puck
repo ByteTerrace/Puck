@@ -33,6 +33,7 @@ import Pages
 import Pens
 import Pir
 import PirText
+import Purposes
 import Reserves
 import Rules
 import Said
@@ -175,10 +176,10 @@ export fn open(s: &Session, by: &Pages.System) -> bool {
   s.by = address(by)
   s.types = u64(Types.open(by = &by))
   if s.types == 0
-      or not s.arena.open(by = &by, most = 1 << 36)
-      or not s.code.arena.open(by = &by, most = 1 << 36)
-      or not Merged.open(&s.merge, &by)
-      or not s.trial_arena.open(by = &by, most = 1 << 36) {
+      or not s.arena.open(by = &by, first = 1 << 26)
+      or not s.code.arena.open(by = &by, first = 1 << 26)
+      or not Merged.open(&s.merge, &by, 1 << 26)
+      or not s.trial_arena.open(by = &by, first = 1 << 26) {
     return false
   }
   s.room.open(&s.arena.source)
@@ -705,6 +706,17 @@ positional fn name_of(parts: [Part], at: u32) -> [u8] {
 
 // ---- Checking
 
+// The addresses that an arena of a module begins with for each byte of its source: what the checker works out of it, and
+// what stays of that. Most modules need less, and one with large constants takes another range.
+const checked_each: u64 = 512
+const made_each: u64 = 64
+
+// Those that every module gets, and a world or a node.
+const first_module: u64 = 1 << 20
+const first_realm: u64 = 1 << 22
+
+fn room_for(source: [u8], each: u64 in 0..=checked_each) -> u64 { return first_module + each * length(source) }
+
 // What the module or interface at [at] sees of the others, in memory of [room].
 positional fn seen_by(s: &Session, at: u32, room: &Supplies.Supply) -> [Checking.Shown] {
   let all = stack(Lists.List(Checking.Shown))
@@ -802,9 +814,11 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
   let all = if one.is_settled then asked | .settled else asked
   var lent: [u8] = ""
   for turn in 0..2 {
-    let place = u64(Arenas.root(by = &s.system()[0], most = 1 << 36, bytes = size(Checker.Checked)))
+    let first = room_for(source = tree.tokens.source, each = checked_each)
+    let place = u64(Arenas.root(by = &s.system()[0], first = first, bytes = size(Checker.Checked)))
     if place == 0 { return 0 }
     let made = &checked_at(place)[0]
+    made.checking.kept_arena.count_as(u32(Purposes.Purpose.checked))
     // What it is given lies with it, and so as long as it does.
     let room = stack(Supplies.Supply)
     room.open(&made.checking.kept_arena.source)
@@ -952,12 +966,14 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
 // memory.
 positional fn keep(s: &Session, place: u64, cleans: bool, keeps: bool) -> u64 {
   let from = &checked_at(place)[0]
-  let at = u64(Arenas.root(by = &s.system()[0], most = 1 << 36, bytes = size(Made)))
+  let first = room_for(source = from.checking.tree.tokens.source, each = made_each)
+  let at = u64(Arenas.root(by = &s.system()[0], first = first, bytes = size(Made)))
   if at == 0 {
     close_at(place)
     return 0
   }
   let made = &made_at(at)[0]
+  made.arena.count_as(u32(Purposes.Purpose.made))
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
   made.interface = room.copy(from.interface.used())
@@ -1325,10 +1341,11 @@ export positional fn known(s: &Session) -> [u32] {
 
 positional fn check_world(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return true }
-  let place = u64(Arenas.root(by = &s.system()[0], most = 1 << 36, bytes = size(Realm)))
+  let place = u64(Arenas.root(by = &s.system()[0], first = first_realm, bytes = size(Realm)))
   if place == 0 { return false }
   one.realm = place
   let realm = &realm_at(place)[0]
+  realm.arena.count_as(u32(Purposes.Purpose.realms))
   let from = &realm.arena.source
   let w = &realm.work
   w.from = from

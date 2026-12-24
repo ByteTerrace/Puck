@@ -85,7 +85,7 @@ export positional fn rows_of(word: [u8]) -> u32? {
 
 /// Checks all programs of [t] and plays their worlds. Returns `false` once it said what is wrong with a program.
 export positional fn count_all(c: &Counts, m: &Shell.Shell, t: &Symbols.Table) -> bool {
-  if not c.arena.open(by = &m.system, most = 1 << 36) {
+  if not c.arena.open(by = &m.system, first = 1 << 26) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }

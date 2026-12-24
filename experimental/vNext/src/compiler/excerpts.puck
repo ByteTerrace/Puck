@@ -69,9 +69,9 @@ positional fn line_of(source: [u8], at: u64) -> Line {
 /// Text that grows.
 export struct Page { arena: Arenas.Arena room: Supplies.Supply text: Lists.List(u8) }
 
-/// Opens [p] for up to [most] bytes, with nothing on it. Returns `false` if the system gives no memory.
-export positional fn open(p: &Page, by: &Pages.System, most: u64) -> bool {
-  if not p.arena.open(by = &by, most = most) { return false }
+/// Opens [p] with nothing on it. Returns `false` if the system gives no memory.
+export positional fn open(p: &Page, by: &Pages.System) -> bool {
+  if not p.arena.open(by = &by, first = 1 << 24) { return false }
   p.room.open(&p.arena.source)
   return true
 }

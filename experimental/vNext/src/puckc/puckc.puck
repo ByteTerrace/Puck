@@ -8,6 +8,7 @@ import Explaining
 import Finding
 import Formats
 import Linking
+import MemoryMap
 import Moving
 import Outcomes
 import Planting
@@ -33,9 +34,13 @@ fn command(start: ptr) -> u32 {
     return 1
   }
   let all = m.arguments()
-  let first = all[0] else Shell.Path(text = "help")
-  let rest = all[1..] else all[0..0]
-  let word = first.text
+  let code = done(&m, (all[0] else Shell.Path(text = "help")).text, all[1..] else all[0..0])
+  if code != 0 { MemoryMap.say_full(&m) }
+  return code
+}
+
+// Does the command [word] with the words behind it. Returns the exit code.
+positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "ask" { return Asking.ask(&m, rest) }
   if word == "check" { return Checks.check(&m, rest) }
   if word == "build" { return Building.build(&m, rest) }

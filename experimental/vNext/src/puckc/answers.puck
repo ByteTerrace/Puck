@@ -39,7 +39,7 @@ export struct Answer {
 export positional fn open(a: &Answer, m: &Shell.Shell, words: [Shell.Path]) -> bool {
   Workspace.open_library(&m, &a.library)
   if not Checkout.open(&m, &a.library, &a.table, words) { return false }
-  if a.text.open(&m.system, 1 << 32) { return true }
+  if a.text.open(&m.system) { return true }
   let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   return false
 }

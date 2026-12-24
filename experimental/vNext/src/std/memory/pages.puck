@@ -1,8 +1,8 @@
 /// [Arenas] and [Heaps] use [reserve] to set aside virtual addresses and [commit] to make pages accessible on demand.
 /// [decommit] discards page contents but keeps the reservation. [release] returns the range to the operating system.
 ///
-/// This module imports no library: it calls the functions whose addresses are in a [System]. `WinPaging` and
-/// `LinuxPaging` in src/os find them through the host, and `Front.system` takes them for the compiler.
+/// This module calls the functions whose addresses are in a [System]. `WinPaging` and `LinuxPaging` in src/os find them
+/// through the host, and `Shell.open` takes them for the compiler.
 ///
 ///     let system = stack(Pages.System)
 ///     system.windows(virtual_alloc = alloc, virtual_free = free)
@@ -13,11 +13,15 @@
 ///     }
 ///     system.release(at = at, bytes = 1 << 30)
 ///
+/// A system counts what is reserved through it and gives no more than [most] bytes at a time. When a request goes past
+/// that, [reserve] fails as it does without memory, and [System.at_refusal] says what held the addresses.
+///
 /// Reservations are multiples of [step] on both platforms, which is the allocation granularity of Windows. [commit] and
 /// [decommit] work on pages of [page] bytes. Pages read as zero on first commit, and again when they are recommitted
 /// after a [decommit].
 raw module Pages
 import Bytes
+import Trials
 
 foreign c {
   fn virtual_alloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
@@ -34,8 +38,15 @@ export const page: u64 = 4096
 /// Reservation alignment and size step in bytes (65,536).
 export const step: u64 = 65536
 
-/// Max reservation size in bytes (2^46, 64 TiB; half of a 47-bit user address space).
-export const most: u64 = 1 << 46
+/// The most bytes that one [System] reserves at a time, all its ranges together: 1 TiB on every machine.
+///
+/// A process has 128 TiB of addresses on Windows and Linux. Addresses cost no memory, but Windows has stopped a whole
+/// machine that had to take back a process with nearly all of them in use. So [reserve] refuses long before the system
+/// has to.
+export const most: u64 = 1 << 40
+
+/// The numbers that [note] counts under, from 1 on. The number 0 stands for what nobody noted.
+export const kinds: u32 = 16
 
 // The values of [System.kind] for a system whose functions are all there.
 const on_windows: u32 = 1
@@ -69,6 +80,9 @@ example {
 /// Address space that is reserved: its bytes, and in how many ranges they lie.
 export struct Count { bytes: u64 = 0 ranges: u64 = 0 }
 
+/// All that is reserved, and what of it [note] was told of, by the number that it was given.
+export struct Reserved { all: Count noted: [Count; kinds] }
+
 /// A system holds the platform identifier and the addresses of its paging functions, and counts what is reserved through
 /// it. A copy would count for itself, so a process passes one system on by its address.
 export struct System {
@@ -91,9 +105,13 @@ export struct System {
   /// The reservations that [Arenas.guard] keeps for the life of the process, or `null`.
   guard: ptr
   /// What is reserved now.
-  reserved: Count
+  reserved: Reserved
   /// The most bytes that were reserved at once, and the most ranges.
   highest: Count
+  /// The bytes of the first request that went past [most], or zero.
+  refused: u64 = 0
+  /// What was reserved then.
+  at_refusal: Reserved
 }
 
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from
@@ -127,24 +145,104 @@ example {
   whole(bytes = 1) == 65536
   whole(bytes = 65536) == 65536
   whole(bytes = 65537) == 131072
-  whole(bytes = 70368744177664) == 70368744177664
-  whole(bytes = 70368744177665) == none
+  whole(bytes = 1099511627776) == 1099511627776
+  whole(bytes = 1099511627777) == none
   whole(bytes = greatest(u64)) == none
 }
 
 /// Reserves [bytes] bytes of inaccessible address space and returns the base address or `null` on failure. The size
-/// must be a positive multiple of [step] no greater than [most]. The base has the same alignment.
+/// must be a positive multiple of [step], and with what is reserved already no more than [most]. The base has the same
+/// alignment.
 export fn reserve(by: &System, bytes: u64) -> ptr {
-  if bytes == 0 or bytes > most or bytes % step != 0 { return null }
+  if bytes == 0 or bytes > most or bytes % step != 0 or not by.claim(bytes) { return null }
   let at = by.found(bytes)
-  if at != null { by.count(bytes) }
+  if at == null { by.unclaim(bytes) }
   return at
 }
 
-// Cores share a system, so they count with atomics.
-fn count(by: &System, bytes: u64) {
-  raise(at = address(by.highest.bytes), to = wrap(atomic_add(u64, address(by.reserved.bytes), bytes) + bytes))
-  raise(at = address(by.highest.ranges), to = wrap(atomic_add(u64, address(by.reserved.ranges), 1) + 1))
+/// The bytes that [reserve] can still give.
+export fn left(by: &System) -> u64 in 0..=most {
+  return sat(most - atomic_add(u64, address(by.reserved.all.bytes), 0))
+}
+
+/// Counts a range of [bytes] bytes that [reserve] gave under the number [kind], for a message that says what holds the
+/// addresses. The numbers are the caller's own.
+export fn note(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  add(to = &by.reserved.noted[kind], bytes = bytes, ranges = 1)
+}
+
+/// Takes back what [note] counted, before the range is released.
+export fn unnote(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  add(to = &by.reserved.noted[kind], bytes = wrap(0 - bytes), ranges = greatest(u64))
+}
+
+// Cores share a system, so they count with atomics. A difference is added modulo 2^64.
+fn add(to: &Count, bytes: u64, ranges: u64) {
+  let _ = atomic_add(u64, address(to.bytes), bytes)
+  let _ = atomic_add(u64, address(to.ranges), ranges)
+}
+
+// Counts [bytes] more as reserved, unless they go past [most].
+fn claim(by: &System, bytes: u64 in 1..=most) -> bool {
+  let all = &by.reserved.all
+  let now = wrap(atomic_add(u64, address(all.bytes), bytes) + bytes)
+  if now > most {
+    let _ = atomic_add(u64, address(all.bytes), wrap(0 - bytes))
+    // What held the addresses is worth knowing for the first request. Later ones only follow from it.
+    if atomic_compare_exchange(u64, at = address(by.refused), expected = 0, value = bytes) == 0 {
+      by.at_refusal = by.reserved
+    }
+    return false
+  }
+  raise(at = address(by.highest.bytes), to = now)
+  raise(at = address(by.highest.ranges), to = wrap(atomic_add(u64, address(all.ranges), 1) + 1))
+  return true
+}
+
+fn unclaim(by: &System, bytes: u64) { add(to = &by.reserved.all, bytes = wrap(0 - bytes), ranges = greatest(u64)) }
+
+// Whatever is asked for and given back in whatever order, the sum is that of the ranges that are there and never passes
+// the budget, and what fits is not refused.
+property(seed: u64, steps: u32 in 0..=64) {
+  let s = stack(System)
+  let sizes = stack([u64 in 0..=most; 8])
+  var sum: u64 = 0
+  var ranges: u64 = 0
+  var peak: u64 = 0
+  var refused: u64 = 0
+  for i in 0..steps {
+    let draw = Trials.splitmix64(seed = seed, index = i)
+    let k = draw % 8
+    if sizes[k] != 0 {
+      s.unclaim(sizes[k])
+      sum = sat(sum - sizes[k])
+      ranges = sat(ranges - 1)
+      sizes[k] = 0
+    } else {
+      let bytes = ((draw >> 8) % (most / step) + 1) * step
+      let fits = bytes <= sat(most - sum)
+      s.claim(bytes) == fits
+      if fits {
+        sizes[k] = bytes
+        sum = sat(sum + bytes)
+        ranges = sat(ranges + 1)
+        peak = max(peak, sum)
+      } else if refused == 0 {
+        refused = bytes
+        s.at_refusal.all.bytes == sum and s.at_refusal.all.ranges == ranges
+      }
+    }
+    s.reserved.all.bytes == sum and s.reserved.all.ranges == ranges and s.left() == most - sum
+  }
+  s.highest.bytes == peak and peak <= most and s.refused == refused
+}
+
+example {
+  let s = stack(System)
+  s.note(kind = 3, bytes = 131072)
+  s.note(kind = 3, bytes = 65536)
+  s.unnote(kind = 3, bytes = 131072)
+  s.reserved.noted[3].bytes == 65536 and s.reserved.noted[3].ranges == 1
 }
 
 fn raise(at: ptr, to: u64) {
@@ -322,8 +420,7 @@ fn cannot_guard_pages() { while true bound 1 { } }
 /// `null` base does nothing. System errors go unreported.
 export fn release(by: &System, at: ptr, bytes: u64) {
   if at == null { return }
-  let _ = atomic_add(u64, address(by.reserved.bytes), wrap(0 - bytes))
-  let _ = atomic_add(u64, address(by.reserved.ranges), wrap(0u64 - 1))
+  by.unclaim(bytes)
   if by.kind == on_windows {
     // Windows requires the original base and a size of zero.
     let _ = virtual_free(at = by.second, address = at, size = 0, kind = mem_release)

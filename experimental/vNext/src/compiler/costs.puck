@@ -227,9 +227,9 @@ export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Cor
   c.text = linked.text.used()
   c.placed = linked.functions.used()
   c.placed_at = linked.placed_at.used()
-  if not c.arena.open(by = &by, most = 1 << 36) { return false }
+  if not c.arena.open(by = &by, first = 1 << 26) { return false }
   c.room.open(&c.arena.source)
-  if not c.work_arena.open(by = &by, most = 1 << 36) { return false }
+  if not c.work_arena.open(by = &by, first = 1 << 24) { return false }
   c.work.open(&c.work_arena.source)
   c.states = room([Pipelines.State; most_states], &c.room.from) else { return false }
   c.begins = c.room.zeros(length(c.text) + 1)

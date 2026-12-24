@@ -102,9 +102,9 @@ export positional fn clear(c: &Code) {
 export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   c.host = host
   let platform = if host.windows then Pir.Convention.win64 else Pir.Convention.sysv
-  if not c.merge.open(&by) { return false }
+  if not c.merge.open(&by, 1 << 26) { return false }
   c.ended.text = c.merge.room.zeros(240)
-  if not c.code.arena.open(by = &by, most = 1 << 36) {
+  if not c.code.arena.open(by = &by, first = 1 << 26) {
     return false
   }
   c.code.room.open(&c.code.arena.source)

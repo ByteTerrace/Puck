@@ -2,8 +2,11 @@
 /// a command that checks, links or composes says it after each phase, beside what it says anyway. `seed` hands the
 /// variable on to the compilers that it starts.
 ///
-/// Every byte comes from an arena. For each kind of arena there is a line with how many there are, their bytes in use,
-/// the bytes that they hold from the system, and the most that was in use at once. Below stands what lies in it, by the
+/// Every byte comes from an arena. The first line sums them up, and says what the whole command has reserved, in how many
+/// ranges, and the most of both that it had so far: those are addresses, which cost no memory but end too ([Pages.most]).
+/// For each kind of arena there is a line with how many there are, their bytes in use, the bytes that they hold from the
+/// system, the most that was in use at once in all of them and in the one that had most, and the addresses that they have
+/// reserved. Below stands what lies in it, by the
 /// module and the field that owns it: how many lists, their elements, the bytes of one, the bytes of all elements, and
 /// the bytes of the memory that the lists have. `the rest` is what no list has now: blocks that lists left as they
 /// grew, what a pass took for a while, and texts. An arena that was given back before the phase ended is not there. A
@@ -22,10 +25,12 @@ import Merged
 import Pages
 import Pir
 import Programs
+import Purposes
 import Selection
 import Sessions
 import Shell
 import Supplies
+import Texts
 import Types
 
 /// A kind of arena.
@@ -43,8 +48,7 @@ export struct Map {
   kinds: Lists.List(Kind)
   rows: Lists.List(Row)
   kind: u32     // That of the arena that is looked at,
-  from: u64     // where that begins,
-  used: u64     // and how much of it is in use.
+  now: ptr      // and where that is.
   system: Pages.Count   // What the command has reserved,
   highest: Pages.Count  // and the most that it had at once.
   next: u32     // The row that is likely the next: the arenas of a kind have the same lists in the same order.
@@ -56,7 +60,7 @@ positional fn merged(r: &Map, name: [u8], g: &Merged.Merge) {
   r.merge(&g)
   let ranges = g.memory.ranges
   for k in 0..length(ranges) {
-    let one = &ranges[k]
+    let one = &ranges[k].arena
     if not one.is_open() { continue }
     r.enter(name, &one)
     r.merge(&g)
@@ -72,16 +76,15 @@ positional fn enter(r: &Map, name: [u8], a: &Arenas.Arena) {
   }
   if at == r.kinds.count { r.room.push(&r.kinds, Kind(name = name)) }
   r.kind = at
-  r.from = u64(a.base)
-  r.used = a.in_use()
+  r.now = address(a)
   r.next = 0
   let one = &r.kinds.used()[at] else { return }
   wrap(one.count += 1)
   sat(one.used += a.in_use())
   sat(one.held += a.held())
-  sat(one.peak += a.peak)
-  one.largest = max(one.largest, a.peak)
-  sat(one.reserved += a.most)
+  sat(one.peak += a.highest())
+  one.largest = max(one.largest, a.highest())
+  sat(one.reserved += a.reserved())
 }
 
 positional fn is_row(r: &Map, at: u32, name: [u8]) -> bool {
@@ -91,7 +94,7 @@ positional fn is_row(r: &Map, at: u32, name: [u8]) -> bool {
 
 // Counts [items] elements of [each] bytes in a block of [bytes] at [at], if that lies in the arena that is looked at.
 positional fn put(r: &Map, name: [u8], at: u64, items: u64, each: u64, bytes: u64) {
-  if bytes == 0 or at < r.from or at - r.from >= r.used { return }
+  if bytes == 0 or not Arenas.Arena(r.now).holds(at = ptr(at), bytes = 1) { return }
   var row = r.next
   if not r.is_row(row, name) {
     row = 0
@@ -460,6 +463,64 @@ export positional fn work(r: &Map, w: &Programs.Work) {
   r.enter("Backend.Bench.emitting", &b.emitting)
 }
 
+// ---- When the addresses are used up
+
+// Puts [bytes] behind [to] in a unit that suits them, rounded up.
+positional fn put_size(to: &Texts.Writer, bytes: u64) {
+  let shift: u32 = if bytes >= 10 << 30 then 30 else 20
+  to.write_number((bytes >> shift) + (if bytes & ((1u64 << shift) - 1) == 0 then 0u64 else 1))
+  to.write(if shift == 30 then " GiB" else " MiB")
+}
+
+positional fn put_held(to: &Texts.Writer, count: Pages.Count, by: Purposes.Purpose) {
+  to.write("\n  ")
+  put_size(&to, count.bytes)
+  to.write(" in ")
+  to.write_number(count.ranges)
+  to.write(if count.ranges == 1 then " range: " else " ranges: ")
+  to.write(Purposes.title(by))
+}
+
+/// Says what held the addresses when [by] first refused a range because its budget was used up. The [asked] bytes were
+/// too many then.
+export positional fn write_full(to: &Texts.Writer, of: &Pages.Reserved, asked: u64) {
+  to.write("puckc: this command has used up its addresses. It asked for ")
+  put_size(&to, asked)
+  to.write(" more, had reserved ")
+  put_size(&to, of.all.bytes)
+  to.write(" and may reserve ")
+  put_size(&to, Pages.most)
+  to.write(", on this machine as on any other. They were held by:")
+  var rest = of.all
+  for k in 1..Pages.kinds {
+    let one = of.noted[k]
+    if one.ranges == 0 { continue }
+    put_held(&to, one, Purposes.Purpose(k) else .rest)
+    rest = Pages.Count(bytes = sat(rest.bytes - one.bytes), ranges = sat(rest.ranges - one.ranges))
+  }
+  if rest.ranges > 0 { put_held(&to, rest, .rest) }
+  to.write("\nName fewer files, or split the program.\n")
+}
+
+/// Says why [m] got no more addresses, if that is what stopped the command. Every command that finds no memory says so
+/// itself, and this comes behind it.
+export positional fn say_full(m: &Shell.Shell) {
+  if m.system.refused == 0 { return }
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  write_full(&told, &m.system.at_refusal, m.system.refused)
+  Shell.warn(told.shortened())
+}
+
+example {
+  let of = stack(Pages.Reserved)
+  of.all = Pages.Count(bytes = 1099444518912, ranges = 1030)
+  of.noted[2] = Pages.Count(bytes = 1099377410048, ranges = 1028)
+  of.noted[4] = Pages.Count(bytes = 1, ranges = 1)
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  write_full(&told, &of, 134217728)
+  told.written() == "puckc: this command has used up its addresses. It asked for 128 MiB more, had reserved 1024 GiB and may reserve 1024 GiB, on this machine as on any other. They were held by:\n  1024 GiB in 1028 ranges: what the checker knows of modules\n  1 MiB in 1 range: worlds and nodes\n  64 MiB in 1 range: everything else\nName fewer files, or split the program.\n"
+}
+
 // ---- As it is said
 
 positional fn number(r: &Map, to: &Lists.List(u8), of: u64, columns: u32) {
@@ -468,9 +529,9 @@ positional fn number(r: &Map, to: &Lists.List(u8), of: u64, columns: u32) {
 
 /// Opens [r], which holds nothing. Returns `false` if nobody asks for a map, and then all else is left out.
 export positional fn open(r: &Map, m: &Shell.Shell) -> bool {
-  if not m.tells_memory or not r.arena.open(by = &m.system, most = 1 << 32) { return false }
+  if not m.tells_memory or not r.arena.open(by = &m.system, first = 1 << 24) { return false }
   r.room.open(&r.arena.source)
-  r.system = m.system.reserved
+  r.system = m.system.reserved.all
   r.highest = m.system.highest
   return true
 }

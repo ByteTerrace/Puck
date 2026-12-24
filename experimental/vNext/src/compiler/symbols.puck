@@ -101,7 +101,7 @@ export struct Name {
 /// Opens [t] with memory from [by]. Returns `false` if the system gives none.
 export fn open(t: &Table, by: &Pages.System) -> bool {
   t.by = address(by)
-  if not t.arena.open(by = &by, most = 1 << 36) {
+  if not t.arena.open(by = &by, first = 1 << 26) {
     return false
   }
   t.room.open(&t.arena.source)

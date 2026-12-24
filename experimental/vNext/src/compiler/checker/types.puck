@@ -147,7 +147,8 @@ export const too_large: u32 = greatest(u32)
 /// The types and the runs. It lies at the start of the arena that holds the runs.
 export struct Table {
   arena: Arenas.Arena
-  /// The rows and the runs, by their numbers. Each list has an arena of its own, so it grows where it lies.
+  /// The rows and the runs, by their numbers. Each list has an arena of its own, so it grows where it lies. One that
+  /// outgrows its range leaves its old rows where they were, for those that read them.
   rows: Lists.List(Row)
   runs: Lists.List([u8])
   rows_room: Arenas.Arena
@@ -163,17 +164,17 @@ export struct Table {
   work: Arenas.Arena
 }
 
-// The addresses that each list may take, which cost no memory.
-const most_bytes: u64 = 1 << 34
+// The addresses that each list begins with: 25 times what the types of the compiler take.
+const first_bytes: u64 = 1 << 24
 
 /// Makes a table without types. Returns its address, or null if the system gives no memory.
 export fn open(by: &Pages.System) -> ptr {
-  let place = Arenas.root(by = &by, most = most_bytes, bytes = size(Table))
+  let place = Arenas.root(by = &by, first = first_bytes, bytes = size(Table))
   if u64(place) == 0 { return null }
   let t = &view_from_pointer(&[Table], place, 1)[0]
-  if not t.rows_room.open(by = &by, most = most_bytes)
-      or not t.runs_room.open(by = &by, most = most_bytes)
-      or not t.work.open(by = &by, most = most_bytes)
+  if not t.rows_room.open(by = &by, first = first_bytes)
+      or not t.runs_room.open(by = &by, first = first_bytes)
+      or not t.work.open(by = &by, first = first_bytes)
       or not t.start() {
     t.close()
     return null

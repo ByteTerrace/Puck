@@ -620,7 +620,7 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
   let kept_arena = stack(Arenas.Arena)
   let kept = stack(Supplies.Supply)
-  if not kept_arena.open(by = &m.system, most = 1 << 36) {
+  if not kept_arena.open(by = &m.system, first = 1 << 26) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   kept.open(&kept_arena.source)

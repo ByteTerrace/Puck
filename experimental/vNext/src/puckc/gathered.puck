@@ -51,7 +51,7 @@ export positional fn collect(
   m: &Shell.Shell,
   has_paths: bool,
 ) -> bool {
-  if not g.arena.open(by = &m.system, most = 1 << 36) {
+  if not g.arena.open(by = &m.system, first = 1 << 26) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }

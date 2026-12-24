@@ -374,7 +374,7 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   }
   let function = Pir.text(of = &s.merge.to, symbol = symbol)
   let p = stack(Excerpts.Page)
-  if not p.open(&m.system, 1 << 32) { return 1 }
+  if not p.open(&m.system) { return 1 }
   let pools = stack(CallRecords.Pools)
   let with = stack(Worlds)
   if pools.open(&m.system) {

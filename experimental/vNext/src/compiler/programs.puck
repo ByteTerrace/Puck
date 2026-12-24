@@ -69,7 +69,8 @@ export struct Work {
 export fn open(w: &Work, system: System, by: &Pages.System) -> bool {
   w.system = system
   let platform = if system == .windows then Pir.Convention.win64 else Pir.Convention.sysv
-  if not w.merge.open(&by) or not w.code.arena.open(by = &by, most = 1 << 36) { return false }
+  // The steps of the compiler take 160 MB, and one list has most of them.
+  if not w.merge.open(&by, 1 << 30) or not w.code.arena.open(by = &by, first = 1 << 26) { return false }
   w.code.room.open(&w.code.arena.source)
   w.code.rows.open(&w.merge.memory.source)
   return w.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)

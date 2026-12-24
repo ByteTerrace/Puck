@@ -172,7 +172,7 @@ example {
 /// Says what differs from the expectations of one case, as one line of JSON.
 export positional fn say_case(m: &Shell.Shell, path: [u8], problem: [u8]) {
   let p = stack(Excerpts.Page)
-  if not p.open(&m.system, 1 << 32) { return }
+  if not p.open(&m.system) { return }
   write_case(&p, path, problem)
   Shell.say(p.text.used())
   p.arena.close()
@@ -181,7 +181,7 @@ export positional fn say_case(m: &Shell.Shell, path: [u8], problem: [u8]) {
 /// Says each message of [s] as one line of JSON. Places are bytes of UTF-8. Returns whether something is wrong.
 export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   let p = stack(Excerpts.Page)
-  if not p.open(&m.system, 1 << 32) { return true }
+  if not p.open(&m.system) { return true }
   var is_wrong = false
   for k in sorted(&m, &s) {
     let one = s.messages.get(k) else { break }
@@ -221,7 +221,7 @@ export positional fn say_lines(m: &Shell.Shell, s: &Sessions.Session) -> bool {
 /// Says all messages of [s] and where the checker stopped. Returns whether something is wrong.
 export positional fn say(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   let p = stack(Excerpts.Page)
-  if not p.open(&m.system, 1 << 32) { return true }
+  if not p.open(&m.system) { return true }
   let order = sorted(&m, &s)
   let all = s.messages.used()
   let told: &[bool] = m.room.zeros(length(all))

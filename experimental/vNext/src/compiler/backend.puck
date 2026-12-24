@@ -25,7 +25,9 @@ import Values
 import Views
 
 const nowhere: u32 = Pir.nowhere
-const most_worked: u64 = 1 << 34
+
+// The addresses that each arena of a bench begins with.
+const first_worked: u64 = 1 << 26
 
 /// Whom code is made for.
 export struct Target {
@@ -52,9 +54,9 @@ export struct Bench {
 
 /// Opens [b]. Returns `false` if the system gives no memory.
 export fn open(b: &Bench, by: &Pages.System) -> bool {
-  let fits = b.code.arena.open(by = &by, most = most_worked)
-      and b.chosen.arena.open(by = &by, most = most_worked)
-      and b.emitting.open(by = &by, most = most_worked)
+  let fits = b.code.arena.open(by = &by, first = first_worked)
+      and b.chosen.arena.open(by = &by, first = first_worked)
+      and b.emitting.open(by = &by, first = first_worked)
   if fits { b.code.room.open(&b.code.arena.source) }
   return fits
 }

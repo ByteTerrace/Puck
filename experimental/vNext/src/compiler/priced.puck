@@ -60,7 +60,7 @@ export positional fn open(b: &Bench, by: &Pages.System, upper: bool) -> bool {
   b.upper = upper
   b.core = if upper then Cores.high else Cores.low
   let target = Backend.Target(executable = false, platform = .win64, upper = upper)
-  if not b.code.arena.open(by = &by, most = 1 << 36) or not b.memory.open(by = &by) { return false }
+  if not b.code.arena.open(by = &by, first = 1 << 26) or not b.memory.open(by = &by, long = 1 << 26) { return false }
   b.code.room.open(&b.code.arena.source)
   b.code.rows.open(&b.memory.source)
   b.why = b.code.rows.zeros(1024)
