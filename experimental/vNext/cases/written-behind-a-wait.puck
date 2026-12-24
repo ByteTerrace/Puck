@@ -1,0 +1,37 @@
+/// A variable of a script that is only written behind a `wait` is there for that, whether something reads it or not.
+module Written
+state { n: u32 = 0 }
+script s(p: u32) {
+  var v: u32 = p
+  wait 1
+  v = 5
+  n = p
+}
+begin { s(p = 3) }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 3 and not own.s.running
+}
+
+module Counting
+state { n: u32 = 0 }
+script s(p: u32 in 0..=9) {
+  var left: u32 in 0..=9 = p
+  var last: u32 in 0..=9 = 0
+  while left > 0 bound 9 {
+    last = left
+    left -= 1
+    wait 1
+    n = wrap(n + 1)
+  }
+  if n == 2 { last = 7 }
+}
+begin { s(p = 2) }
+tick { }
+example {
+  let own = stack(State)
+  for i in 0..5 { tick(own = &own) }
+  own.n == 2 and not own.s.running
+}

@@ -569,6 +569,7 @@ export positional fn end(b: &Build) -> bool {
   if length(all) == 1 {
     let _ = make_open(given = ptr(all[0]))
   } else {
+    for at in all { open_at(at)[0].work.linker.crew.beside = true }
     shell_of(&b)[0].together(address(make_open), all)
   }
   for at in all {

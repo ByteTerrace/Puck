@@ -57,6 +57,7 @@ import Shading
 import SnapshotReads
 import Stands
 import Operators
+import Orders
 import Paces
 import Payloads
 import Optionals
@@ -111,8 +112,9 @@ positional fn is_whole(c: &Checking.Checking, node: u32) -> bool {
 
 // Whether [node] is what a stage of a pass gives. A call of a function that gives nothing is a line like any other.
 positional fn is_stage_answer(c: &Checking.Checking, node: u32) -> bool {
-  let own = c.functions.get(c.function) else { return false }
-  if c.kind(node) != .Value or own.stage == .none { return false }
+  if c.kind(node) != .Value { return false }
+  let own = &c.functions.used()[c.function] else { return false }
+  if own.stage == .none { return false }
   let call = c.first(node)
   if c.kind(call) != .Invoke { return true }
   let to = c.meant(c.first(call))
@@ -123,7 +125,13 @@ positional fn is_stage_answer(c: &Checking.Checking, node: u32) -> bool {
 // Whether the function is left at [at]: a `return`, or a line of a test that does not hold.
 positional fn is_exit(c: &Checking.Checking, at: u32) -> bool {
   let kind = c.kind(at)
-  if is_end(&c, at) { return false }
+  let may_be = kind == .Value
+      or kind == .Return
+      or kind == .Discard
+      or kind == .Wait
+      or kind == .Call
+      or kind == .Identity
+  if not may_be or is_end(&c, at) { return false }
   if is_stage_answer(&c, at) { return true }
   if kind == .Wait { return c.is_script }
   return kind == .Return or kind == .Discard or Reports.is_claim(&c, at)
@@ -653,10 +661,7 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
     if now.part == .whole and c.goes_on() and Reports.is_on(&c) { Reports.names(&c, at) }
     c.draft.stands(around)
     if not c.goes_on() { return }
-    let ran: Part = if was != .whole then was
-        else if now.part == .past or (is_loop(&c, at) and now.part == .whole) then .turns
-        else if now.part == .turns then .past
-        else .whole
+    let ran: Part = if was != .whole then was else if now.part == .past or is_loop(&c, at) then .turns else .whole
     let value = if now.part == .given then (c.valued.get(c.valued.count - 1) else Checking.Valued(node = 0)).node
         else nowhere
     let leaves = if was == .given then false
@@ -1217,8 +1222,6 @@ positional fn second(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
     let _ = statement(&c, node)
     let done = c.valued.pop() else Checking.Valued(node = 0)
     if done.checks.count > 0 { c.checks.truncate(done.checks.at) }
-  } else if rest.part == .turns {
-    whole_loop(&c, &own)
   } else {
     let over = (c.locals.get(own.over) else Checking.Local()).value
     exceeded(&c, over, node, 0)
@@ -3248,7 +3251,8 @@ positional fn leave_where(c: &Checking.Checking, ask: u32, yes: bool, how: i256)
 // pairs it leaves standing, or for its code.
 enum Walk { gains pairs code }
 
-// A `for` that counts: where it begins and ends. If its limit may not suffice that is asked first, and the loop is left.
+// A `for` that counts: where it begins and ends. If its limit may not suffice it ends there, and only then is asked
+// whether there would be another turn.
 positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
   var low = c.first(node)
   let is_typed = low != nowhere and Expressions.is_type(c.kind(low))
@@ -3326,33 +3330,83 @@ positional fn counting(c: &Checking.Checking, node: u32) -> Rest {
     whole_loop(&c, &whole)
     return Rest()
   }
-  if trips <= limit {
-    // Check the handler even when the limit cannot be exceeded. Keep its exits in the same
-    // control flow that may_return and writes saw, under a condition that folds to false.
-    if past(&c, node) != nowhere {
-      exceeded(&c, c.draft.constant(.bool, 0, c.labels.any), node, nth)
-      return Rest(part = .turns, loop_ = own)
-    }
-    whole = own
+  whole = own
+  whole.nth = nth
+  if trips > limit { ends_early(&c, &whole) }
+  let does = past(&c, node)
+  if does == nowhere {
     whole_loop(&c, &whole)
     return Rest()
   }
-  own.first = keep(&c, first)
-  own.end = keep(&c, end)
-  var from = own.first
-  var to = own.end
-  let is_small = first.kind.is_signed() and first.kind.bytes() < 8
-  if is_small {
-    to = Operators.into(&c, to, .i64)
-    from.after = c.draft.here()
-    from = Operators.into(&c, from, .i64)
-  }
-  let most = Operators.held(&c, c.number(from.kind, limit - extra, c.draft.here()))
-  let one = if is_small then from.value else Operators.proved(&c, from, false, nowhere)
-  let sum = Operators.Made(op = .add, mode = .saturate, range = Bounds.full(from.kind))
+  // What the loop does past its limit is checked even where it is never reached.
+  whole.over = Locals.hide(
+    &c,
+    c.labels.over,
+    Checking.Said(type = c.plain(.bool), kind = .bool),
+    c.draft.constant(.bool, 0, c.labels.c),
+  )
+  whole_loop(&c, &whole)
+  return Rest(part = .past, loop_ = whole)
+}
+
+// Has the counting loop [l] end behind the last turn that its limit allows, if it would go on: only who tries another
+// has gone past the limit. Where that is sure and ends the program, nobody sees what the turns did, so it is asked first.
+positional fn ends_early(c: &Checking.Checking, l: &Turns.Loop) {
+  let kind = l.first.kind
+  let wide: Kinds.Kind = if kind.is_signed() and kind.bytes() < 8 then .i64 else kind
+  l.first = keep(&c, l.first)
+  l.end = keep(&c, l.end)
+  let to = Operators.into(&c, l.end, wide)
+  var from = l.first
+  from.after = c.draft.here()
+  from = Operators.into(&c, from, wide)
+  let most = Operators.held(&c, c.number(wide, l.limit - l.extra, c.draft.here()))
+  let one = if wide != kind then from.value else Operators.proved(&c, from, false, nowhere)
+  let sum = Operators.Made(op = .add, mode = .saturate, range = Bounds.full(wide))
   let last = Operators.put(&c, sum, [one, most.value], from, most)
-  exceeded(&c, Numbers.compared(&c, .greater, to, last, node).value, node, nth)
-  return Rest(part = .turns, loop_ = own)
+  if past(&c, l.node) == nowhere and goes_on_alone(&c, l.body) {
+    exceeded(&c, Numbers.compared(&c, .greater, to, last, l.node).value, l.node, l.nth)
+    return
+  }
+  l.end = keep(&c, Operators.turn(&c, Numbers.extreme(&c, .least, to, last, l.node), kind))
+  l.to = to.value
+  l.last = last.value
+}
+
+// Whether each turn of the body [node] leads to the next one, and calls nothing that could show or do something else.
+positional fn goes_on_alone(c: &Checking.Checking, node: u32) -> bool {
+  if Orders.acts(&c, node) { return false }
+  return not any(for at in node..max(node, c.tree.node(node).next) {
+    is_exit(&c, at) or (c.kind(at) == .Break and not is_inner(&c, node, at))
+  })
+}
+
+// Asks behind the last turn of the counting loop [l] whether there would be another. Whoever left the loop tries none.
+positional fn asks_for_more(c: &Checking.Checking, l: &Turns.Loop) {
+  if not l.leaves {
+    let more = goes_past(&c, &l)
+    if l.over == nowhere { exceeded(&c, more.value, l.node, l.nth) } else { set(&c, l.over, more.value) }
+    return
+  }
+  let left = (c.locals.get(c.left) else Checking.Local()).value
+  let stays = test(&c, .less, left, c.draft.constant(.u32, breaks, c.labels.c), c.labels.stays)
+  if l.over != nowhere {
+    let own = c.value(stays, c.plain(.bool), c.draft.here())
+    set(&c, l.over, Numbers.joined(&c, .bits_and, own, goes_past(&c, &l)).value)
+    return
+  }
+  let one = begin(&c)
+  exceeded(&c, goes_past(&c, &l).value, l.node, l.nth)
+  let yes = finish(&c, one, none)
+  let two = begin(&c)
+  meet(&c, stays, none, yes, finish(&c, two, none), .learnt)
+}
+
+// Whether the loop [l] would go on past its limit.
+positional fn goes_past(c: &Checking.Checking, l: &Turns.Loop) -> Checking.Found {
+  let type = c.plain(c.draft.code.type(l.to).kind)
+  let here = c.draft.here()
+  return Numbers.compared(&c, .greater, c.value(l.to, type, here), c.value(l.last, type, here), l.node)
 }
 
 // Has the counting loop [l] end the program in the turn behind the last that its limit allows. Turns of other ticks do
@@ -3591,9 +3645,11 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   if l.people.left != nowhere { c.kept.push(&c.merged, l.people.left) }
   if l.people.word != nowhere { c.kept.push(&c.merged, l.people.word) }
   if l.count != nowhere { c.kept.push(&c.merged, l.count) }
-  if l.over != nowhere { c.kept.push(&c.merged, l.over) }
+  // One that counts asks for that behind its last turn.
+  let notes = l.over != nowhere and l.asks != nowhere
+  if notes { c.kept.push(&c.merged, l.over) }
   l.merged.count = sat(c.merged.count - from)
-  l.leaves = l.over != nowhere or may_leave(&c, l.body) or (is_visit and Peopled.skips(&c, l.node))
+  l.leaves = notes or may_leave(&c, l.body) or (is_visit and Peopled.skips(&c, l.node))
   Turns.start(&c, &l)
   if c.tries {
     // The loop around this one is tried, for which it is enough to know what this one comes to.
@@ -3625,6 +3681,7 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
   if l.asks == nowhere and l.end.gives == .value and c.range(l.first).high.is_within(c.range(l.end).low.more(l.extra)) {
     Turns.pace(&c, &l, l.end.value, l.extra)
   }
+  if l.to != nowhere and c.goes_on() { asks_for_more(&c, &l) }
   if l.leaves and c.goes_on() { left_behind(&c, &l) }
   c.learned.outer = outer
   Paces.leave(&c, paces)
@@ -3635,14 +3692,13 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
 // Behind a loop only a `return` in it still counts.
 positional fn left_behind(c: &Checking.Checking, l: &Turns.Loop) {
   let zero = c.draft.constant(.u32, 0, c.labels.c)
-  // A loop that never gives the function its result has it no more among what it takes along. In one that waits, a script
-  // may have left all the same, and what stands behind the loop is for a later tick.
-  let has_result = c.gives.type != 0
+  // A loop that never gives the function its result has it no more among what it takes along. A script has its answer in
+  // the state and none here, so there a `return` in the body is enough.
+  let has_result = c.gives.type != 0 and not c.is_script
   let gives_it = any(for k in 0..l.merged.count {
     is_result(&c, c.merged.get(l.merged.at + k) else nowhere)
   })
-  // A script that waits leaves without one.
-  if not may_return(&c, l.body) or (has_result and not gives_it and not waits(&c, l.node)) {
+  if not may_return(&c, l.body) or (has_result and not gives_it) {
     set(&c, c.left, zero)
     return
   }

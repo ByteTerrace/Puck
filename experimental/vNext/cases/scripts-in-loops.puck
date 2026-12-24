@@ -1,0 +1,125 @@
+/// A loop that starts or stops a script reads anew in each turn whether that runs, how long it waits and what it
+/// answered, also where the tick read it before.
+module Started
+state { n: u32 = 0 }
+script other() { wait 5 }
+tick {
+  if other.running { return }
+  for i: u32 in 0..3 { if other.running { n = wrap(n + 1) } else { other() } }
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.n == 2 and own.other.running
+}
+
+module Stopped
+state { n: u32 = 0 }
+script other() { wait 5 }
+begin { other() }
+tick {
+  let was = other.running
+  for i: u32 in 0..3 {
+    let now = other.running
+    if was and now {
+      n = wrap(n + 1)
+      other.stop()
+    }
+  }
+}
+example {
+  let own = stack(State)
+  begin(own = &own)
+  tick(own = &own)
+  own.n == 1 and not own.other.running
+}
+
+module Asked
+state { n: u32 = 0 m: u32 = 0 }
+script other() { wait 5 }
+tick {
+  if m == 5 or other.running { return }
+  while not other.running bound 5 {
+    n = wrap(n + 1)
+    other()
+  }
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.n == 1
+}
+
+module InScript
+state { n: u32 = 0 }
+script other() { wait 5 }
+script s() {
+  if other.running { return }
+  for i: u32 in 0..3 {
+    if other.running { n = wrap(n + 1) } else { other() }
+  }
+}
+begin { s() }
+tick { }
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..3 { tick(own = &own) }
+  own.n == 2
+}
+
+// The answer of a script goes when it starts again, and what it waits for when it stops. In the third tick it has
+// answered a second time.
+module Straight
+state { n: u32 = 0 m: u32 = 0 }
+script told() -> u32 { return 3 }
+script waits() { wait 9 }
+begin {
+  told()
+  waits()
+}
+tick {
+  let was = wrap((told.answer else 0) + waits.ticks_left)
+  if (told.answer else 0) == 3 and waits.ticks_left > 0 {
+    told()
+    waits.stop()
+  }
+  if (told.answer else 0) == 3 { n = wrap(n + 1) }
+  if waits.ticks_left > 0 { m = wrap(m + 1) }
+}
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..3 { tick(own = &own) }
+  own.n == 1
+  own.m == 0
+}
+
+// The same in a loop.
+module Looped
+state { n: u32 = 0 m: u32 = 0 }
+script told() -> u32 { return 3 }
+script waits() { wait 9 }
+begin {
+  told()
+  waits()
+}
+tick {
+  let was = wrap((told.answer else 0) + waits.ticks_left)
+  for i: u32 in 0..2 {
+    if i == 1 {
+      if (told.answer else 0) == 3 { n = wrap(n + 1) }
+      if waits.ticks_left > 0 { m = wrap(m + 1) }
+    } else if (told.answer else 0) == 3 and waits.ticks_left > 0 {
+      told()
+      waits.stop()
+    }
+  }
+}
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..3 { tick(own = &own) }
+  own.n == 1
+  own.m == 0
+}

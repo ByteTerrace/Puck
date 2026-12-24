@@ -222,7 +222,7 @@ positional fn keep(c: &Checking.Checking, up: [u32], own: Checking.Script, at: u
   if let stand = &c.rests.used()[at] { stand.kept = Spans.since(at = from, end = c.stays.count) }
 }
 
-// Whether something can still read [one] once the script goes on behind [wait].
+// Whether something can still read or write [one] once the script goes on behind [wait].
 positional fn is_kept(c: &Checking.Checking, up: [u32], script: u32, wait: u32, one: Checking.Scoped) -> bool {
   if one.sort != .variable and one.sort != .parameter and (one.sort != .unsaid or c.kind(one.node) == .For) {
     return true
@@ -231,18 +231,19 @@ positional fn is_kept(c: &Checking.Checking, up: [u32], script: u32, wait: u32, 
   // What a condition reads is read whenever that is asked.
   let from = if asks(&c, wait) then wait else c.tree.node(wait).next
   for node in script..max(script, one.end) {
-    if c.kind(node) != .Name or c.word(node, 0) != name or not is_read(&c, up, script, node) { continue }
+    if c.kind(node) != .Name or c.word(node, 0) != name or not needs(&c, up, script, node) { continue }
     if node >= from or is_again(&c, up, script, wait, one.node, node) { return true }
   }
   return false
 }
 
-// Whether the name [node] reads what it names, and does not only name what is called, written or bound there.
-positional fn is_read(c: &Checking.Checking, up: [u32], script: u32, node: u32) -> bool {
+// Whether the name [node] needs what it names to be there: it reads or writes that, and does not only name what is
+// called or bound.
+positional fn needs(c: &Checking.Checking, up: [u32], script: u32, node: u32) -> bool {
   let over = up[wrap(node - script)] else { return false }
   let kind = c.kind(over)
   let is_first = node == wrap(over + 1)
-  return kind != .Arm and kind != .Bindings and not (is_first and (kind == .Invoke or kind == .Assign))
+  return kind != .Arm and kind != .Bindings and not (is_first and kind == .Invoke)
 }
 
 // Whether a loop that stands around [wait] and behind [from] runs [node] again.

@@ -24,7 +24,9 @@ export positional fn over(of: &Shortage, arena: &Arenas.Arena, refused: u64) {
 
 positional fn is_refused(of: &Shortage) -> bool {
   wrap(of.asked += 1)
-  return of.refused != 0 and wrap(of.asked - of.refused) < 2
+  let is_one = of.refused != 0 and wrap(of.asked - of.refused) < 2
+  if is_one { Arenas.Arena(of.arena).lacks = true }
+  return is_one
 }
 
 fn take(of: &Shortage, bytes: u64) -> ptr {

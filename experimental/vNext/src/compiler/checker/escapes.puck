@@ -258,6 +258,7 @@ struct Notes {
   epoch: u32             // How many calls and ways of the code came by now,
   used: Lists.List(u32)  // and the last of these in which each value was used.
   names: &[u32]          // What the source calls each value, or 0.
+  asked: Lists.List(u32)  // The truth values that were asked, each once.
 }
 
 /// Notes where the addresses go in the code of the function [Checking.Checking.function].
@@ -278,6 +279,7 @@ export positional fn note(c: &Checking.Checking) {
     epoch = 1,
     used = Lists.List(memory = []),
     names = code.room.zeros(first),
+    asked = Lists.List(memory = []),
   ))
   for one in c.named.used() {
     if one.value < length(n.names) and n.names[one.value] == 0 { n.names[one.value] = one.label }
@@ -477,6 +479,56 @@ positional fn answer(c: &Checking.Checking, n: &Notes, region: u32) {
   c.flows_at = node
 }
 
+// The condition that the truth value [asks] is so, as [Spent.when] of the first value that asks the same.
+positional fn condition(c: &Checking.Checking, n: &Notes, asks: u32) -> u32 {
+  let code = &c.draft.code
+  var value = asks
+  var is = true
+  for _ in 0..Checking.most_nested {
+    let maker = code.maker(value)
+    if maker == nowhere { break }
+    let op = code.step(maker).op
+    let truth = if op == .equal or op == .unequal then truth_of(&c, code.read_at(maker, 1)) else 2
+    if op == .complement {
+      is = not is
+    } else if truth < 2 and code.type(code.read_at(maker, 0)).kind == .bool {
+      is = is == ((truth == 1) == (op == .equal))
+    } else {
+      break
+    }
+    value = code.read_at(maker, 0)
+  }
+  for one in n.asked.used() {
+    let same = is_same_ask(&c, one, value)
+    if same < 2 { return Spent.when(one, is == (same == 1)) }
+  }
+  if n.asked.count < most_asked { code.room.push(&n.asked, value) }
+  return Spent.when(value, is)
+}
+
+const most_asked: u32 = 64
+
+// Whether the truth value [b] is what [a] is: 1, or 0 if it is the other one, or 2 if that is not known.
+positional fn is_same_ask(c: &Checking.Checking, a: u32, b: u32) -> u32 {
+  if a == b { return 1 }
+  let code = &c.draft.code
+  let one = code.maker(a)
+  let two = code.maker(b)
+  if one == nowhere or two == nowhere { return 2 }
+  let first = code.step(one).op
+  let second = code.step(two).op
+  let turns = (first == .equal and second == .unequal) or (first == .unequal and second == .equal)
+  if not turns and (first != second or not first.within(.equal, .less)) { return 2 }
+  for nth in 0u32..2 {
+    let x = code.read_at(one, nth)
+    let y = code.read_at(two, nth)
+    let range = c.draft.known(x)[0].range
+    let is_constant = code.step(code.maker(x)).op == .constant and code.step(code.maker(y)).op == .constant
+    if x != y and not (is_constant and range.low == range.high and range == c.draft.known(y)[0].range) { return 2 }
+  }
+  return if turns then 0 else 1
+}
+
 // If the value [asks] is that of a parameter which is true or not, the [Checking.Told.when] of it, or else 0.
 positional fn asked_of(c: &Checking.Checking, asks: u32) -> u32 {
   let own = c.functions.get(c.function) else { return 0 }
@@ -526,7 +578,13 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     for value in code.reads(at) { put(&c, .left, value, 0) }
     answer(&c, &n, 0)
   } else if op == .branch {
-    tell(&c, .either, 0, if step.other == 0 then 0 else 1, asked_of(&c, code.read_at(at, 0)))
+    tell(
+      &c,
+      .either,
+      condition(&c, &n, code.read_at(at, 0)),
+      if step.other == 0 then 0 else 1,
+      asked_of(&c, code.read_at(at, 0)),
+    )
     hold_all(&c, code.read_at(at, 0), true)
   } else if op == .loop {
     tell(&c, .turns, 0, 0, 0)
@@ -570,6 +628,15 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     put(&c, .same, n.elsewhere, code.result(at))
     if has { tell_both(&c, .moved, had, code.result(at), 0) }
     tell_both(&c, .room, code.read_at(at, 1), code.result(at), if has then had else nowhere)
+  } else if op == .select and is_address(&c, code.result(at)) {
+    // It is one of two ways, as if there was a branch.
+    let asks = code.read_at(at, 0)
+    tell(&c, .either, condition(&c, &n, asks), 1, asked_of(&c, asks))
+    for nth in 1u32..3 {
+      tell_both(&c, .joins, code.read_at(at, nth), code.result(at), 0)
+      tell(&c, .way, 0, 0, 0)
+    }
+    tell(&c, .met, 0, 0, 0)
   } else if op == .offset or op == .index {
     let goes: Checking.Goes = if op == .index then .each else .same
     let by = if op == .offset and step.operands.count != 1 then nowhere else further(step)

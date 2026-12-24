@@ -737,8 +737,10 @@ const turn_shifts: [u8; turn_states] = [for s in 0..turn_states {
     let shift = StateMachines.plain_shift(state = s, width = .narrow) else StateMachines.reject
     shift
   }]
+const turns_known: StateMachines.Known = StateMachines.known_of(table = turn_moves, symbols = most_symbols)
 const turn_words: [u32; most_symbols] = [for b in 0..most_symbols {
-    let word = StateMachines.pack_symbol(
+    let word = StateMachines.pack_known(
+      of = turns_known,
       table = turn_moves,
       symbols = most_symbols,
       shifts = turn_shifts,

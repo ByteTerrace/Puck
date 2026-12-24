@@ -50,7 +50,7 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let into = Places.address(&c, to).value
   if is_array and found.gives != .nothing { c.stop(.values_in_memory, node) }
-  let from = if is_array then Expressions.array_at(&c, row.is, node)
+  let from = if is_array then Expressions.array_at(&c, row.is, node).at.value
       else Expressions.struct_at(&c, to.type, found, node)
   if not c.goes_on() { return }
   let bytes: u32 = row.bytes
@@ -122,6 +122,22 @@ export positional fn anew(c: &Checking.Checking, to: Checking.Found, found: Chec
   let _ = c.draft.constant(.u32, 0, c.labels.c)
 }
 
+// Whether [from] shows no part of what [to] shows, or all of it. Two parameters can show parts of one longer array that
+// overlap. An array in memory is no part of a longer one, nobody writes a table, and no parameter shows a buffer that
+// the function made itself, which is written as a whole.
+positional fn is_apart(c: &Checking.Checking, to: Checking.Found, from: Places.Seen) -> bool {
+  return from.is_array
+      or base_of(&c, from.at) == .address
+      or base_of(&c, from.at) == .stack
+      or base_of(&c, to) == .stack
+}
+
+// What gave the address that [at] goes on from.
+positional fn base_of(c: &Checking.Checking, at: Checking.Found) -> Pir.Op {
+  let spot = c.learned.spot(at.spot)
+  return c.draft.code.step(c.draft.code.maker(if spot.root != 0 then spot.value else at.value)).op
+}
+
 /// Copies what [node] names to where the view [to] shows, which says how many elements it has and can be written. One
 /// value goes to each of them.
 export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32) {
@@ -147,7 +163,11 @@ export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32)
   let from = Expressions.array_at(&c, is, node)
   if not c.goes_on() { return }
   let all = u32(clamp(bytes, 0, greatest(u32)))
-  Bulk.copy(&c, into, from, all)
+  if is_apart(&c, seen.at, from) {
+    Bulk.copy(&c, into, from.at.value, all)
+  } else {
+    Bulk.move(&c, into, from.at.value, all)
+  }
   // It may show any place.
   Places.forget(&c)
   let _ = c.draft.constant(.u32, 0, c.labels.c)

@@ -96,18 +96,24 @@ positional fn joined(c: &Edited.Code, at: u32, later: u32, moved: [u32]) -> bool
   c.list_marked(c.gives(later))
   let results = Spans.since(at = from, end = c.operands.count)
   let otherwise = if first.other != 0 then first.other else c.region(at)
-  side(&c, at, later, moved, first.region, first_way, results)
-  side(&c, at, later, moved, otherwise, other_way, results)
+  let behind = c.place(later).after
+  // The side that is decided comes first. What it takes is still there for the other one, which takes what is left of
+  // the later branch as it is.
+  let apart = first_way != .open and other_way != .open and first_way != other_way
+  let turned = first_way == .open
+  if turned { side(&c, at, later, moved, otherwise, other_way, true, results) }
+  side(&c, at, later, moved, first.region, first_way, not turned and not apart, results)
+  if not turned { side(&c, at, later, moved, otherwise, other_way, false, results) }
   if let branch = &c.steps.used()[at] { branch.other = otherwise }
   // What is left between the two hangs on neither.
   for one in moved { c.remove(one) }
+  if first_way != .open and other_way != .open { c.remove(later) }
   var here = c.place(at).after
-  while here != later and here != nowhere bound nowhere {
+  while here != behind and here != nowhere bound nowhere {
     let next = c.place(here).after
     c.move(here, at)
     here = next
   }
-  c.remove(later)
   c.set_gives(at, c.listed(results))
   return true
 }
@@ -127,8 +133,17 @@ positional fn decided(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: 
 }
 
 // Has the side [side] of the step [at] go on with the steps [moved] and then the branch [later], or the side of it
-// that is known to run, and end with [results].
-positional fn side(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32, truth: Truth, results: Spans.Span) {
+// that is known to run, and end with [results]. It gets a copy if that [stays], and else the steps themselves.
+positional fn side(
+  c: &Edited.Code,
+  at: u32,
+  later: u32,
+  moved: [u32],
+  side: u32,
+  truth: Truth,
+  stays: bool,
+  results: Spans.Span,
+) {
   c.begin()
   wrap(c.copies += 1)
   let number = c.copies
@@ -139,10 +154,14 @@ positional fn side(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: u32
   let step = c.step(later)
   let taken = if truth == .yes then step.region else step.other
   if truth == .open {
-    c.copy_step(later, side, "~", number)
+    if stays { c.copy_step(later, side, "~", number) } else { c.take_step(later, side, "~", number) }
   } else if taken != 0 {
     let ends = c.ends(taken)
-    if ends.first != ends.last { c.copy(ends.first, ends.last, side, "~", number) }
+    if not stays {
+      c.take(ends.first, ends.last, side)
+    } else if ends.first != ends.last {
+      c.copy(ends.first, ends.last, side, "~", number)
+    }
     for k in 0..c.give_count(later) { c.set_now(c.give_at(later, k), c.now(c.end_read(taken, k))) }
   }
   let from = c.operands.count

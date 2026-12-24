@@ -735,7 +735,7 @@ positional fn want_operands(c: &Check, first: u32, end: u32) {
 }
 
 // The parts of the shape [number] that are one value each.
-positional fn want_parts(c: &Check, number: u32) depth 64 bound 1048576 {
+positional fn want_parts(c: &Check, number: u32) depth Pir.most_nested bound 1048576 {
   let shape = c.module.shapes.get(number) else Pir.Shape()
   if shape.type.kind != .none { c.supply.push(&c.want, shape.type) }
   let parts = shape.parts
@@ -1070,7 +1070,7 @@ positional fn check_use(c: &Check, number: u32) {
 }
 
 // Holds a shape to the types that the function leaves open.
-positional fn check_shape(c: &Check, number: u32) depth 64 bound 1048576 {
+positional fn check_shape(c: &Check, number: u32) depth Pir.most_nested bound 1048576 {
   let shape = c.module.shapes.get(number) else Pir.Shape()
   c.type = shape.type
   c.must(shape.type.kind != .open or shape.type.open < c.types, "PIR04 {F} the shape `{t}` is not open here.")
@@ -1737,9 +1737,12 @@ export fn verify_with(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source
   if fits { return told.used == 0 }
   // What was found in lists that end too early may be no mistake.
   told.clear()
-  told.write("PIR09 There is no memory left to check the module. Split the module.")
+  told.write(no_memory)
   return false
 }
+
+/// What is told where there is no memory to check a module. That says nothing of its code.
+export const no_memory: [u8] = "PIR09 There is no memory left to check the module. Split the module."
 
 positional fn check_module(c: &Check) {
   c.places = c.supply.zeros(c.module.symbols.count)
