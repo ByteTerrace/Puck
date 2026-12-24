@@ -162,10 +162,10 @@ On unsupported sync or locking, remove only the new lock file and empty director
 created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
 a full disk tells nothing about lock support.
 
-On ext4, btrfs, xfs, f2fs and tmpfs, [syncfs](../src/stub/linux/os.puck)
-flushes a save in one call. This also waits for unrelated writes on
-the same file system. Linux reports writeback errors through this call
-since 5.8. Elsewhere the stub flushes files individually.
+On Linux a save [begins to write each file](../src/stub/cas.puck) as soon as it
+has its bytes, and syncs all files and then their directories before the next
+step that relies on them. So it waits for few flushes, and not for what other
+programs write, as `syncfs` would. Windows flushes each file by itself.
 
 ### Replacing the record
 
