@@ -292,7 +292,8 @@ positional fn compose_all(
 // The names of the worlds in order.
 positional fn families(m: &Shell.Shell, s: &Sessions.Session) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
-  for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = one.name)) } }
+  // A copy, since the session that has the name is closed after the next edit.
+  for one in s.parts.used() { if one.sort == .world { m.room.push(&all, Shell.Path(text = m.room.copy(one.name))) } }
   m.sort_paths(&all.used())
   return all.used()
 }
@@ -686,7 +687,19 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   }
   kept.open(&kept_arena.source)
   let known = stack(Lists.List(Builds.World))
-  kept.push_all(&known, worlds.used())
+  // Copies, as [edit] makes them: the session and the build that these lie in are closed after the first edit.
+  for one in worlds.used() {
+    kept.push(
+      &known,
+      Builds.World(
+        name = kept.copy(one.name),
+        part = one.part,
+        plan = "",
+        digest = kept.copy(one.digest),
+        dropped = "",
+      ),
+    )
+  }
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
