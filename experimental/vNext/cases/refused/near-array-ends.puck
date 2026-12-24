@@ -1,0 +1,53 @@
+module Counti8least
+struct B { a: [u8; least(i8)] } // says R008
+
+module Countu8least
+struct B { a: [u8; least(u8)] } // says R008
+
+module Counti16least
+struct B { a: [u8; least(i16)] } // says R008
+
+module Countu16least
+struct B { a: [u8; least(u16)] } // says R008
+
+module Counti32least
+struct B { a: [u8; least(i32)] } // says R008
+
+module Countu32least
+struct B { a: [u8; least(u32)] } // says R008
+
+module Counti64least
+struct B { a: [u8; least(i64)] } // says R008
+
+module Counti64greatest
+struct B { a: [u8; greatest(i64)] } // says R008
+
+module Countu64least
+struct B { a: [u8; least(u64)] } // says R008
+
+module Countu64greatest
+struct B { a: [u8; greatest(u64)] } // says R008
+
+module Counti128least
+struct B { a: [u8; least(i128)] } // says R008
+
+module Counti128greatest
+struct B { a: [u8; greatest(i128)] } // says R008
+
+module Countu128least
+struct B { a: [u8; least(u128)] } // says R008
+
+module Countu128greatest
+struct B { a: [u8; greatest(u128)] } // says R008
+
+module Counti256least
+struct B { a: [u8; least(i256)] } // says R008
+
+module Counti256greatest
+struct B { a: [u8; greatest(i256)] } // says R008
+
+module Countu256least
+struct B { a: [u8; least(u256)] } // says R008
+
+module Countu256greatest
+struct B { a: [u8; greatest(u256)] } // says R008

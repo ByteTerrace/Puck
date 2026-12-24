@@ -13,7 +13,6 @@ import Kinds
 import Limbs
 import Lineages
 import Lists
-import Literals
 import Loans
 import Opens
 import Pens
@@ -160,7 +159,7 @@ positional fn private_function(c: &Checking.Checking, f: &Face, at: u32, to: &In
   to.outside = ""
   to.keeping = Interfaces.keeps_all
   to.asker = 0
-  to.facts = facts(&c, Claims.of(&c, of.claims), of.node)
+  to.facts = facts(&c, Claims.of(&c, of.claims))
 }
 
 // Closes the open types of [type] with the `compared` marks that [of]'s body discovered.
@@ -193,7 +192,7 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
   }
   made.members = bare
   made.gone = Lineages.names(&c, c.row(c.state).is.retired)
-  made.facts = facts(&c, Claims.of(&c, c.state_claims), 0)
+  made.facts = facts(&c, Claims.of(&c, c.state_claims))
   c.kept.push(&f.types, made)
   f.it.types = f.types.used()
   // What follows from a type is found on its way into the bytes.
@@ -340,11 +339,11 @@ positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces
   to.names = names
   to.outside = of.outside
   to.asker = of.asker
-  to.facts = facts(&c, Claims.of(&c, of.claims), of.node)
+  to.facts = facts(&c, Claims.of(&c, of.claims))
 }
 
 // What it says of its numbers.
-positional fn facts(c: &Checking.Checking, all: [Checking.Claim], node: u32) -> [Interfaces.Fact] {
+positional fn facts(c: &Checking.Checking, all: [Checking.Claim]) -> [Interfaces.Fact] {
   let made: &[Interfaces.Fact] = c.kept.zeros(length(all))
   for k in 0..min(length(made), length(all)) {
     let one = all[k]
@@ -352,10 +351,10 @@ positional fn facts(c: &Checking.Checking, all: [Checking.Claim], node: u32) -> 
     let terms: &[Interfaces.Term] = c.kept.zeros(count)
     for nth in 0..min(length(terms), Checking.most_claimed) {
       let name = Checking.claimed(one, u32(nth))
-      let times = digits(&c, name.times, node)
+      let times = digits(&c, name.times)
       terms[nth] = Interfaces.Term(of = place_of(name), leaf = name.leaf, times = times, lane = name.lane)
     }
-    made[k] = Interfaces.Fact(said = c.text(one.said), plus = digits(&c, one.plus, node), terms = terms)
+    made[k] = Interfaces.Fact(said = c.text(one.said), plus = digits(&c, one.plus), terms = terms)
   }
   return made
 }
@@ -579,7 +578,7 @@ positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> 
   let is_below = one.found.range.low < 0 and over != "0"
   let made = stack(Interfaces.Type)
   made.form = .exact
-  made.home = if is_whole then digits(&c, one.found.range.low, one.node)
+  made.home = if is_whole then digits(&c, one.found.range.low)
       else if is_below then c.kept.joined(["-", over])
       else over
   made.name = if is_whole then "1" else Fixed.under_of(text)
@@ -590,12 +589,8 @@ positional fn exact(c: &Checking.Checking, f: &Face, one: Checking.Constant) -> 
   return put(&c, &f, made, at)
 }
 
-positional fn digits(c: &Checking.Checking, number: i256, node: u32) -> [u8] {
-  let kind: Kinds.Kind = if number < 0 then .i128 else .u128
-  if not Bounds.exactly(number).within(Bounds.full(kind)) { c.stop(.more_than_128_bits, node) }
-  return c.kept.joined([
-    Literals.text(bits = Bounds.bits(kind, number), kind = kind, to = stack([u8; Literals.longest_text])),
-  ])
+positional fn digits(c: &Checking.Checking, number: i256) -> [u8] {
+  return c.kept.joined([Texts.decimal(number, stack([u8; Texts.longest_number]))])
 }
 
 // ---- Types
@@ -665,7 +660,7 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
     let says: &[Checking.Claim] = c.kept.zeros(Tied.count(&c, of))
     for k in 0..length(says) { says[k] = Tied.at(&c, of, wrap(u32(k))) }
-    made.facts = facts(&c, says, 0)
+    made.facts = facts(&c, says)
   } else if row.is.form == .choice {
     made.form = .named
     let home = c.text(row.is.home)

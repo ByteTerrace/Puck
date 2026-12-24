@@ -1,0 +1,17 @@
+module TooHigh
+const bad: u256 = greatest(u256) + 1 // says R001
+
+module TooLow
+const bad: i256 = least(i256) - 1 // says R001
+
+module Narrow
+const bad: i256 = greatest(u256) // says R001
+
+module Trap
+const bad: u256 = 1u256 << greatest(u256) // says R004
+
+module Smaller
+const bad: u32 = u32(greatest(u256)) // says R001
+
+module Range
+fn impossible(x: u256 in 1..=greatest(i256)) -> u256 { return x } // says R013

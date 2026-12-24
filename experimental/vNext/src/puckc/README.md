@@ -9,6 +9,13 @@ If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
 the checker in [Reasons](../compiler/checker/reasons.puck).
 
+On a machine missing ISA 2 or x86 SHA instructions, `check`, `check --each`,
+`states`, `hashes` and `seed` report it in one line. With `--json` the
+line goes to stderr to keep the JSON intact. A test that can
+reach a SHA instruction runs in the interpreter alone without SHA-NI.
+Counts are blocks for checks, worlds for states and compared products for
+hashes and seed. Building both targets does not run them.
+
 An ordinary check stops at the first fault of an item. Only a failed item is checked
 again to write messages while its names and proofs are available. Keep the words and
 edits together by subject, as in [TellRanges](../compiler/checker/tell_ranges.puck).
@@ -25,8 +32,10 @@ The checker of the language does not see a view that outlives its arena. Such a 
 another arena gets the same addresses. After a change that gives memory back earlier, run the commands that it
 serves with `PUCK_GUARD=1`. Then [arenas](../std/memory/arenas.puck) never hand out the addresses of a closed arena
 again, and what lies above a reset mark cannot be read until it is taken again. A stale read or write ends the command
-with a fault at its instruction. One case stays silent: a read of an arena that was reset and has filled the same
-page since.
+with a fault at its instruction. The ranges that a [reserve](../std/memory/reserves.puck) gives its long lists are
+arenas too, and so is the room that a pass over a program empties for each function, so both are covered. Two cases
+stay silent: a read of an arena that was reset and has filled the same page since, and a read of the small block that
+a list in a reserve left behind when it first became long, which stays until the reserve is reset.
 
 ## What a program uses
 

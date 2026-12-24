@@ -59,11 +59,9 @@ export struct Work {
 export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
   w.by = by
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
-  if not w.merge.arena.open(by = &by, most = 1 << 36) or not w.code.arena.open(by = &by, most = 1 << 36) {
-    return false
-  }
-  w.merge.room.open(&w.merge.arena.source)
+  if not w.merge.open(&by) or not w.code.arena.open(by = &by, most = 1 << 36) { return false }
   w.code.room.open(&w.code.arena.source)
+  w.code.rows.open(&w.merge.memory.source)
   return w.linker.open(target = Backend.Target(executable = false, platform = platform, upper = false), by = &by)
 }
 
@@ -71,7 +69,7 @@ export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
 export fn close(w: &Work) {
   w.linker.close()
   w.code.arena.close()
-  w.merge.arena.close()
+  w.merge.close()
 }
 
 /// Begins with the name of the module that the image is of.
@@ -91,7 +89,7 @@ export positional fn add(w: &Work, m: &Pir.Module, first: bool) { Merged.add(&w.
 /// reach.
 export positional fn gather(w: &Work, names: [[u8]]) {
   let m = &w.merge.to
-  for name in names { w.code.room.push(&w.roots, Merged.symbol_in(&w.merge.room, &m, name)) }
+  for name in names { w.merge.room.push(&w.roots, Merged.symbol_in(&w.merge.room, &m, name)) }
   // What only shaders call keeps its place among the exports, and has no machine code.
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
@@ -102,15 +100,15 @@ export positional fn gather(w: &Work, names: [[u8]]) {
   // The key leaves the names of values out, so no pass can read them.
   CodeKeys.unname(&m, &w.merge.room)
   // Each `identity` is used while the calls are still those that were written, and then its code goes: the key is of
-  // what these leave.
+  // what these leave. The list stays through the passes, so it lies with the merged module.
   let kept = stack(Lists.List(u32))
-  w.code.room.push_all(&kept, w.roots.used())
-  Swaps.keep(&w.code.room, &m, &kept)
-  Merged.keep(&w.code.room, &m, kept.used(), true)
+  w.merge.room.push_all(&kept, w.roots.used())
+  Swaps.keep(&w.merge.room, &m, &kept)
+  Merged.keep(&w.code, &m, kept.used(), true)
   if kept.count != w.roots.count {
     Supplied.run(&w.code, &w.made, &m)
     let _ = Swaps.run(&w.code, &w.made, &m)
-    Merged.keep(&w.code.room, &m, w.roots.used(), true)
+    Merged.keep(&w.code, &m, w.roots.used(), true)
     CodeKeys.unname(&m, &w.merge.room)
   }
 }

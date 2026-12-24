@@ -60,6 +60,7 @@ export struct Told {
   identities: u32
   whole: u32       /// For how many of these two all inputs were tried.
   inputs: u64      /// On how many inputs they were tried.
+  no_sha: u32      /// Blocks left to the interpreter because they can call SHA instructions.
   coded: u32       /// How many of the blocks ran as machine code too.
   upper: bool      /// Whether that was also the code for the upper target.
 }
@@ -121,10 +122,14 @@ export positional fn run(
     let test = c.tests.used()[k] else { break }
     let row = row_of(&c, &m, rows, test)
     if row == 0 { continue }
-    let named = numbers(&m, &room, rows, row - 1)
+    let used = inspect(&m, &room, rows, row - 1)
     let i = stack(Drawn.Inputs)
-    Drawn.list(&c, &i, &room, test.function, named)
+    Drawn.list(&c, &i, &room, test.function, used.numbers)
     t.nth = nths[k] else 0
+    if used.sha and not host.sha and has_code(&t, &code, 0) {
+      sat(told.no_sha += 1)
+      t.nth = 0
+    }
     if has_code(&t, &code, 0) {
       sat(told.coded += 1)
       if host.upper { told.upper = true }
@@ -177,11 +182,19 @@ positional fn make_code(
 
 /// The whole numbers in the code of the function [first] and of all that it calls.
 export positional fn numbers(m: &Pir.Module, room: &Supplies.Supply, rows: &[u32], first: u32) -> [u256] {
+  return inspect(&m, &room, rows, first).numbers
+}
+
+struct Used { numbers: [u256] sha: bool }
+
+// Look through calls once per block. A branch to an optional instruction may depend on the input.
+positional fn inspect(m: &Pir.Module, room: &Supplies.Supply, rows: &[u32], first: u32) -> Used {
+  var sha = false
   let met: &[bool] = room.zeros(m.functions.count)
   let open = stack(Lists.List(u32))
   let made = stack(Lists.List(u256))
   room.push(&open, first)
-  met[first] = true else { return [] }
+  met[first] = true else { return Used(numbers = [], sha = false) }
   let body = stack(Pir.Body)
   while open.count > 0 bound nowhere {
     let at = open.pop() else { break }
@@ -196,6 +209,7 @@ export positional fn numbers(m: &Pir.Module, room: &Supplies.Supply, rows: &[u32
         met[row - 1] = true else { continue }
         room.push(&open, row - 1)
       }
+      if step.op.within(.sha_rounds, .sha_second) { sha = true }
       if step.op != .constant { continue }
       let type = (body.values[step.results.at] else Pir.Value()).type
       if not type.kind.is_integer() and not type.kind.is_fixed() { continue }
@@ -211,7 +225,7 @@ export positional fn numbers(m: &Pir.Module, room: &Supplies.Supply, rows: &[u32
       }
     }
   }
-  return made.used()
+  return Used(numbers = made.used(), sha = sha)
 }
 
 /// Begins a call of the function [f] with what the frame of [t] holds.

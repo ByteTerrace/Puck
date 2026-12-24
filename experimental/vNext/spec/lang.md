@@ -358,7 +358,7 @@ fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth l
 ```
 
 - `depth N` (1..=65,536) caps simultaneous open calls (including the root); `bound N` caps total calls per top-level call.
-- A formula depth (sum of parameters and constants, always ≥ 1) proves strict decrease on each recursive call (`E004`) with no runtime counter. `bound` may be omitted when depth implies ≤ 2³² − 1 calls (`E017`). `bound` alone sets `depth` to the same value.
+- A formula depth (sum of parameters and constants, always ≥ 1) proves strict decrease on each recursive call (`E004`) with no runtime counter. Its terms and intermediate sums must fit `i256`. `bound` may be omitted when depth implies ≤ 2³² − 1 calls (`E017`). `bound` alone sets `depth` to the same value.
 - A call beyond its limit takes the `else` of that call or faults with the cycle name.
 - Every cycle must pass a `depth` declaration; numeric members share one counter and declare matching numbers. Recursive calls may pass refs, views, `&State`, open types, and existing block parameters, but cannot create new blocks. Scripts and shaders (`E003`, SPIR-V forbids recursion) cannot recurse.
 
@@ -566,6 +566,11 @@ Attempting another iteration faults or takes `bound 64 else { return none }`.
 
 `u256` and `i256` require an explicit type such as `let n: u256 = a * b`.
 They have no vectors, shaders, loop counters, enum backing types or `where` facts.
+Constants can use all 256 bits. Range proofs use signed endpoints. For a
+`u256` range extending above `greatest(i256)`, leave the upper end open or
+write `..=greatest(u256)`. The lower bound must fit `i256`. The checker
+also reserves `greatest(i256)` as an open upper end for `u256` and
+refuses it as an inclusive upper bound (`R013`).
 
 ### Built-ins
 

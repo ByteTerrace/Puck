@@ -15,12 +15,6 @@ export positional fn count(kind: Kinds.Kind) -> u32 { return if is_wide(kind) th
 /// The kind of these values.
 export positional fn part(kind: Kinds.Kind) -> Kinds.Kind { return if is_wide(kind) then .u64 else kind }
 
-/// The number of [kind] that has [bits], or none if it is too large to be known here.
-export positional fn joined(kind: Kinds.Kind, bits: u256) -> i256? {
-  let made: i256 = wrap(i256(bits))
-  return if kind == .u256 and made < 0 then none else made
-}
-
 /// The word at [nth] of [number].
 export positional fn word_of(number: i256, nth: u32) -> u64 { return wrap(u64(number >> (64 * min(nth, 3)))) }
 

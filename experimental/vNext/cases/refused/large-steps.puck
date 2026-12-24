@@ -1,0 +1,23 @@
+module Two
+const large: i256 = greatest(i256)
+state { n: i256 = 0 }
+tick {
+  n = 0
+  for i in 0..2 { n += large } // says R001
+}
+
+module Three
+const big: u256 = greatest(i256)
+state { n: u256 = 0 }
+tick {
+  n = 0
+  for i in 0..3 { n += big } // says R001
+}
+
+module Drop
+const low: i256 = least(i256)
+state { n: i256 = 0 }
+tick {
+  n = 0
+  for i in 0..2 { n += low } // says R001
+}

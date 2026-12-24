@@ -174,7 +174,7 @@ struct Side {
 
 positional fn open_side(room: &Supplies.Supply, page: Symbols.Page, to: &Side) {
   to.name = page.name
-  let m = &Sessions.checked_at(page.made)[0].checking.module
+  let m = &Sessions.made_at(page.made)[0].module
   to.module = view_from_pointer(&[Pir.Module], address(m), 1)
   Meanings.read(&m, &room, &to.known)
   to.rows = Merged.by_symbol(&room, &m)
@@ -294,8 +294,8 @@ export positional fn changed(was: &Symbols.Table, now: &Symbols.Table, names: &N
     let a = was.pages.get(k) else { break }
     let b = now.pages.get(k) else { return a.name }
     if a.made == 0 or b.made == 0 { continue }
-    let before = Sessions.checked_at(a.made)[0].layout
-    let after = Sessions.checked_at(b.made)[0].layout
+    let before = Sessions.made_at(a.made)[0].layout
+    let after = Sessions.made_at(b.made)[0].layout
     if before != after and not names.has_members { return told(&room, a.name, "state") }
     if let to = &sides[2 * u64(k)] { open_side(&room, a, &to) }
     if let to = &sides[2 * u64(k) + 1] { open_side(&room, b, &to) }

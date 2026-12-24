@@ -298,10 +298,9 @@ positional fn read_literal(c: &Checking.Checking, node: u32, want: Kinds.Kind) -
           TellTypes.too_large(&c, node, if kind == .none then want else kind)
           return Checking.Found()
         }
-        return never(&c, .more_than_256_bits, node)
+        return TellTypes.wrong(&c, node, .R013, "Give this number the type `u256`.")
       }
-      let what = Operators.Made(op = .complement, range = Bounds.between(greatest(i256) - 1, greatest(i256)))
-      return Operators.work(&c, what, c.number(.u256, wrap(i256(~n)), after), Checking.Found())
+      return c.number(.u256, wrap(i256(n)), after)
     }
     let read = c.number(.none, wrap(i256(n)), after)
     return if length(suffix) == 0 then read else Numbers.settled(&c, read, kind, node)
@@ -984,7 +983,7 @@ export positional fn given(c: &Checking.Checking, node: u32) -> Checking.Said {
 positional fn end_at(c: &Checking.Checking, end: u32, kind: Kinds.Kind, node: u32) -> Checking.Found {
   let function = c.function
   if c.kind(ungrouped(&c, end)) == .Element { c.function = nowhere }
-  let found = expression(&c, end, Checking.Want())
+  let found = expression(&c, end, Checking.Want(kind = kind))
   c.function = function
   return Numbers.settled(&c, found, kind, node)
 }
@@ -1001,15 +1000,30 @@ positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds
   let low = if is_from then c.number(kind, full.low, 0) else end_at(&c, one, kind, node)
   let last = if is_from then one else c.part(node, 2)
   let high = if is_open then low else end_at(&c, last, kind, node)
-  if (c.count(node) != 3 and not is_open and not is_from) or not low.range.is_one() or not high.range.is_one() {
-    c.stop(.limits_without_numbers, node)
-    return Bounds.any
-  }
   let inclusive = c.own(node) == "..=" or c.has(node, "..=")
-  let end = if is_open then full.high else if inclusive then high.range.low else sat(high.range.low - 1)
+  let full_end = kind == .u256 and inclusive and high.upper != 0 and c.pattern(high) == -1
+  let too_high = high.upper != 0 or (kind == .u256 and inclusive and high.range.low == greatest(i256))
+  if low.upper != 0 or (not is_open and not full_end and too_high) {
+    TellTypes.stop(
+      &c,
+      node,
+      .R013,
+      "A `u256` range this high needs an open upper end and a lower bound that fits `i256`.",
+    )
+    return full
+  }
+  if (c.count(node) != 3 and not is_open and not is_from)
+      or not low.range.is_one()
+      or (not full_end and not high.range.is_one()) {
+    TellTypes.stop(&c, node, .R013, "Both bounds of this range must be known numbers.")
+    return full
+  }
+  if not is_open and not inclusive and high.range.low == least(i256) {
+    TellTypes.stop(&c, node, .R015, "Range contains no values below `least(i256)`.")
+    return full
+  }
+  let end = if is_open or full_end then full.high else if inclusive then high.range.low else sat(high.range.low - 1)
   if low.range.low > end { TellRanges.empty(&c, node, kind, low.range.low, end) }
-  // As the end of a type it would say that greater numbers are meant too.
-  if kind == .u256 and not is_open and end == greatest(i256) { c.stop(.more_than_128_bits, node) }
   return Bounds.between(low.range.low, end)
 }
 
@@ -1017,7 +1031,9 @@ positional fn ends(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds
 export positional fn begins_at(c: &Checking.Checking, node: u32) -> Checking.Said {
   let kind = c.kind_named(c.part(node, 0))
   let low = Numbers.settled(&c, expression(&c, c.part(node, 1), Checking.Want()), kind, node)
-  if not kind.is_integer() or low.range.is_one() != true { c.stop(.limits_without_numbers, node) }
+  if not kind.is_integer() or not low.range.is_one() {
+    TellTypes.stop(&c, node, .R013, "The lower bound must be a known integer that fits `i256`.")
+  }
   let full = Bounds.full(kind)
   if low.range.low == full.low { return Checking.Said(type = c.plain(kind), kind = kind, limits = full) }
   let limits = Bounds.between(low.range.low, full.high)
@@ -1092,6 +1108,11 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   }
   let a = if_there(&c, expression(&c, inner, own))
   if text == "-" and want.mode == .proved and a.gives == .number and a.kind.is_integer() and is_known(&c, inner) {
+    if a.upper != 0 {
+      if c.pattern(a) == least(i256) { return c.number(.none, least(i256), a.after) }
+      return TellTypes.wrong(&c, node, .R001, "This negative number is below `least(i256)`.")
+    }
+    if a.range.low == least(i256) { return c.number(.u256, least(i256), a.after) }
     return at_home(&c, c.number(.none, sat(0 - a.range.low), a.after), a.kind)
   }
   if Lanes.is_one(&c, a) {
@@ -1113,6 +1134,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     let kind = if named != .none then named else want.kind
     let b = if Numbers.is_bare(a) and kind != .none then Numbers.settled(&c, a, kind, node) else a
     if Numbers.is_bare(b) or not b.kind.is_integer() { return never(&c, .of_other_values, node) }
+    if b.kind == .u256 and b.gives == .number { return c.number(.u256, ~c.pattern(b), b.after) }
     let what = Operators.Made(op = .complement, range = Bounds.full(b.kind))
     var out = Operators.work(&c, what, b, Checking.Found())
     if named != .none and Numbers.is_bare(a) {
@@ -1135,6 +1157,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   // The opposite of a whole zero is another number where the place takes one with a floating point.
   if a.gives == .whole and a.range.low == 0 and want.kind.is_float() { return never(&c, .floats, node) }
   if a.gives == .whole {
+    if a.range.low == least(i256) { return c.number(.u256, least(i256), a.after) }
     var turned = c.number(.none, sat(0 - a.range.low), a.after)
     turned.digits = a.digits
     return turned
@@ -1225,6 +1248,8 @@ positional fn exact(
   let two = expression(&c, right, Checking.Want())
   if not c.goes_on() { return Checking.Found() }
   if not is_whole(one) or not is_whole(two) { return none }
+  // A left shift keeps the low bits of its operand type.
+  if op == .shift_left and one.kind.bytes() == 32 { return none }
   let shifts = op == .shift_left or op == .shift_right
   let kind = if one.kind == .none then two.kind
       else if two.kind == .none or shifts or one.kind.bytes() >= two.kind.bytes() then one.kind
@@ -1796,7 +1821,13 @@ export positional fn learn(c: &Checking.Checking, of: Checking.Found, holds: boo
 
 // `and` or `or`: the second is only asked where the first says so, or runs all the same where it can.
 positional fn both(c: &Checking.Checking, left: u32, right: u32, is_and: bool) -> Checking.Found {
-  return behind(&c, Operators.held(&c, condition(&c, left)), right, is_and)
+  let first = condition(&c, left)
+  // A constant has no enclosing region into which the right side could be hoisted.
+  if c.function == nowhere {
+    if first.gives != .number { return never(&c, .worked_out_constants, left) }
+    return if (first.range.low != 0) == is_and then condition(&c, right) else first
+  }
+  return behind(&c, Operators.held(&c, first), right, is_and)
 }
 
 // The same where [a] is what stands on the left.
@@ -3949,12 +3980,7 @@ positional fn low_of(
 positional fn cut(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
   if not c.goes_on() or found.kind == kind { return found }
   if Numbers.is_bare(found) or found.gives == .number {
-    if kind == .u256 and found.range.low < 0 {
-      // The high half of a u256 has no signed endpoint. Its complement does.
-      let what = Operators.Made(op = .complement, range = Bounds.between(greatest(i256) - 1, greatest(i256)))
-      return Operators.work(&c, what, c.number(.u256, ~found.range.low, found.after), Checking.Found())
-    }
-    return c.number(kind, Bounds.cyclic(kind, found.range.low), found.after)
+    return c.number(kind, Bounds.cyclic(kind, c.pattern(found)), found.after)
   }
   if Bounds.takes(kind, found.kind, c.range(found)) { return Operators.into(&c, found, kind) }
   return Operators.convert(&c, .wrap, found, kind, Bounds.full(kind))
@@ -5488,15 +5514,15 @@ positional fn nested_strides(
   if kind == .Group and c.count(node) == 1 { return strides(&c, c.part(node, 0), times) }
   if kind == .Number {
     let value = literal(&c, node)
-    if value.gives != .whole and value.gives != .number { return none }
-    return sat(value.range.low * times)
+    if value.upper != 0 or (value.gives != .whole and value.gives != .number) { return none }
+    return value.range.low * times else none
   }
   if kind == .Name or kind == .Select {
     let means = c.meaning(c.name(c.word(node, 0))).means
     if kind == .Name and (means == .constant or means == .lanes) {
       let value = named(&c, node, Checking.Want())
-      if value.gives != .whole and value.gives != .number { return none }
-      return sat(value.range.low * times)
+      if value.upper != 0 or (value.gives != .whole and value.gives != .number) { return none }
+      return value.range.low * times else none
     }
     let place = Records.place(&c, node)
     if place.locals.count != 1 or not place.type.kind.is_integer() { return none }
@@ -5512,16 +5538,16 @@ positional fn nested_strides(
     if text == "*" {
       let is_first = c.kind(left) == .Number
       if not is_first and c.kind(right) != .Number { return none }
-      return strides(
-        &c,
-        if is_first then right else left,
-        sat(times * literal(&c, if is_first then left else right).range.low),
-      )
+      let scale = literal(&c, if is_first then left else right)
+      if scale.upper != 0 { return none }
+      let by: i256 = times * scale.range.low else { return none }
+      return strides(&c, if is_first then right else left, by)
     }
     if text != "+" and text != "-" { return none }
     let a = strides(&c, left, times) else { return none }
+    if text == "-" and times == least(i256) { return none }
     let b = strides(&c, right, if text == "+" then times else sat(0 - times)) else { return none }
-    return sat(a + b)
+    return a + b else none
   }
   if kind == .Invoke and c.kind(c.part(node, 0)) == .Name and c.count(c.part(node, 1)) == 1 {
     let to = c.kind_named(node)

@@ -1,0 +1,5 @@
+module ConstantConditions
+
+const both: bool = 2 > 1 and 3 > 2
+const either: bool = 1 > 2 or both
+example { both and either }

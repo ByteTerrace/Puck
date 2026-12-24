@@ -56,7 +56,8 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
   let have = length(own.memory)
   if least <= have { return true }
   // Twice the capacity, so that pushes copy in all no more than twice what they bring.
-  let wanted = max(least, have * 2, first_capacity)
+  let stays = from.stays_from != 0 and have >= from.stays_from
+  let wanted = max(least, if stays then have + have / 8 else have * 2, first_capacity)
   let more = room([T; wanted], &from, own.memory) else {
     // Near the end of an arena, what is needed may still fit.
     if least == wanted { return false }
@@ -73,6 +74,24 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
 /// what lies at its end, and the rest at its next reset.
 export fn free_room(block: &[T], from: &Memory.Source) where T in zeroed {
   if length(block) != 0 { let _ = room([T; 0], &from, block) }
+}
+
+/// Gives back all but the first [count] elements of [block], which came from `room`, to [from], its source, and returns
+/// these. An arena takes back only what lies at its end, and a reserve the end of every large block.
+export fn shrink_room(block: &[T], count: u64, from: &Memory.Source) -> &[T] where T in zeroed {
+  if count >= length(block) { return block }
+  return room([T; count], &from, block) else block[0..count]
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let all: &[u32] = room([u32; 32], &arena.source) else { return }
+  all[4] = 9
+  let first = shrink_room(block = all, count = 5, from = &arena.source)
+  length(first) == 5
+  first[4] == 9
+  arena.in_use() == 20
 }
 
 /// Gives the memory of [of] back to [from], the source that it came from, and leaves the list empty, without capacity.
@@ -108,12 +127,13 @@ fn push_grown(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T
 }
 
 /// Puts all of [items] at the end of [to], in their order. The list takes more memory from [from] if they do not fit.
-/// Returns `false`, and changes nothing, if there is none. [items] can be elements of the list: where it has to grow,
-/// it moves to a new block, and the old one is given back last. So for that long there must be room for both. [reserve]
-/// asks for one block that grows in place where it can.
+/// Returns `false`, and changes nothing, if there is none. [items] can be elements of the list. An arena grows in place
+/// where it can. From a source that frees what it moves the list gets a new block, and the old one is given back last,
+/// so for that long there must be room for both.
 export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
   if to.push_all(items) { return true }
   let least = to.count + length(items)
+  if from.keeps { return reserve(of = &to, least = least, from = &from) and to.push_all(items) }
   return moved(to = &to, items = items, capacity = max(least, length(to.memory) * 2, first_capacity), from = &from)
       or moved(to = &to, items = items, capacity = least, from = &from)
 }
@@ -141,14 +161,15 @@ example {
   text.used() == "a text of more than one vector of 32 bytes, and more"
 }
 
-// Where there is no room for both blocks, the list stays as it was.
+// The last block of an arena grows in place, also by its own elements. Without memory the list stays as it was.
 example {
   let small = stack(Arenas.Arena)
   small.over(stack([u8; 16]))
   let word = stack(Lists.List(u8))
   push_all(to = &word, items = "abcdefgh", from = &small.source)
+  push_all(to = &word, items = word.used(), from = &small.source)
   not push_all(to = &word, items = word.used(), from = &small.source)
-  word.used() == "abcdefgh"
+  word.used() == "abcdefghabcdefgh"
 }
 
 /// Puts [item] at [index] of [to], and those from there on one place back. The list takes more memory from [from] if it

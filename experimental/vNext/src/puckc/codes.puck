@@ -135,7 +135,7 @@ export positional fn constants(s: &Sessions.Session, part: u32, name: [u8], to: 
     next += 1
     let one = s.parts.get(now.part) else { break }
     if one.made == 0 { continue }
-    let c = &Sessions.checked_at(one.made)[0].checking
+    let c = &Sessions.whole_of(one.made)[0].checking
     var node = nowhere
     for f in c.functions.used() { if node == nowhere and c.names.text(f.name) == now.name { node = f.node } }
     if node == nowhere { continue }
@@ -163,8 +163,8 @@ positional fn add(
 ) {
   let one = s.parts.get(home) else { return }
   if one.made == 0 { return }
-  let checked = &Sessions.checked_at(one.made)[0]
-  let c = &checked.checking
+  let made = &Sessions.made_at(one.made)[0]
+  let c = &Sessions.whole_of(one.made)[0].checking
   var is_function = false
   for f in c.functions.used() { if f.node != 0 and c.names.text(f.name) == word { is_function = true } }
   if is_function {
@@ -180,9 +180,9 @@ positional fn add(
   })
   if is_met { return }
   let face = stack(Interfaces.Interface)
-  if not s.read_face(checked.interface.used(), &face) { return }
+  if not s.read_face(made.interface, &face) { return }
   let within = stack(Interfaces.Interface)
-  if checked.signatures.count > 0 { let _ = s.read_face(checked.signatures.used(), &within) }
+  if made.signatures != "" { let _ = s.read_face(made.signatures, &within) }
   let own = worth(&within, word) else impossible
   let number = worth(&face, word) else own
   if number == impossible { return }

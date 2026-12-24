@@ -106,11 +106,11 @@ positional fn close(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u32) ->
   for k in 0..shape.parts.count {
     let part = shape.parts.each(m.parts.used())[k] else { break }
     let one = close(&c, &m, &s, part)
-    c.room.push(&s.shapes, one)
+    c.rows.push(&s.shapes, one)
   }
   let parts = Spans.each(span = Spans.Span(at = start, count = shape.parts.count), items = s.shapes.used())
-  let closed = Pir.shape(of = &m, like = made, parts = parts, from = &c.room.from) else {
-    c.room.mark_short()
+  let closed = Pir.shape(of = &m, like = made, parts = parts, from = &c.rows.from) else {
+    c.rows.mark_short()
     return 0
   }
   s.shapes.truncate(start)
@@ -127,7 +127,7 @@ positional fn gather(
 ) depth deepest bound most_shapes {
   let shape = m.shapes.get(number) else { return }
   if shape.type.kind != .none {
-    c.room.push(&s.leaves, Leaf(type = shape.type, at = at))
+    c.rows.push(&s.leaves, Leaf(type = shape.type, at = at))
     return
   }
   for k in 0..shape.parts.count {
@@ -147,21 +147,21 @@ positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u3
   for k in start..s.leaves.count {
     let leaf = s.leaves.used()[k] else { break }
     let align: u64 = max(leaf.type.kind.bytes(), 1)
-    if k != start { c.room.push(&s.text, '.') }
-    c.room.push_all(&s.text, PirText.type_text(of = leaf.type, to = stack([u8; PirText.longest_type])))
+    if k != start { c.rows.push(&s.text, '.') }
+    c.rows.push_all(&s.text, PirText.type_text(of = leaf.type, to = stack([u8; PirText.longest_type])))
     if leaf.at != up(end, align) {
-      c.room.push(&s.text, '_')
-      c.room.push_number(&s.text, leaf.at)
+      c.rows.push(&s.text, '_')
+      c.rows.push_number(&s.text, leaf.at)
     }
     end = sat(leaf.at + align * leaf.type.lanes)
     most = max(most, align)
   }
   s.leaves.truncate(start)
   if whole.align != most or whole.bytes != up(end, most) {
-    c.room.push(&s.text, '_')
-    c.room.push_number(&s.text, whole.bytes)
-    c.room.push(&s.text, '_')
-    c.room.push_number(&s.text, whole.align)
+    c.rows.push(&s.text, '_')
+    c.rows.push_number(&s.text, whole.bytes)
+    c.rows.push(&s.text, '_')
+    c.rows.push_number(&s.text, whole.align)
   }
 }
 
@@ -170,10 +170,10 @@ positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u3
 // The name in this version of something that the function as written holds: a behaviour that it takes, or a block.
 positional fn inside(c: &Edited.Code, m: &Pir.Module, s: &Closer, called: u32) -> u32 {
   Edited.empty(&s.text, true)
-  c.room.push_all(&s.text, Pir.text(of = &m, symbol = s.root))
+  c.rows.push_all(&s.text, Pir.text(of = &m, symbol = s.root))
   let name = Pir.text(of = &m, symbol = called)
-  c.room.push_all(&s.text, name[s.written..] else "")
-  return Merged.symbol_in(&c.room, &m, s.text.used())
+  c.rows.push_all(&s.text, name[s.written..] else "")
+  return Merged.symbol_in(&c.rows, &m, s.text.used())
 }
 
 positional fn is_inside(m: &Pir.Module, s: &Closer, called: u32) -> bool {
@@ -469,8 +469,8 @@ positional fn hash(c: &Edited.Code, m: &Pir.Module, s: &Closer, at: u32) {
   h.mark = row.mark
   h.name = c.result(at)
   h.word = nowhere
-  h.fold = Merged.hashes(&c.room, &m, Merged.hash_fold)
-  let start = Merged.hashes(&c.room, &m, Merged.hash_start)
+  h.fold = Merged.hashes(&c.rows, &m, Merged.hash_fold)
+  let start = Merged.hashes(&c.rows, &m, Merged.hash_start)
   var count = reads.count
   if row.traits & .optional == .optional and count != 0 {
     count = sat(count - 1)
@@ -519,14 +519,14 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
     let one = row.extra.each(body.fillers)[k] else { break }
     if one.shape != 0 {
       let shape = close(&c, &m, &s, one.shape)
-      c.room.push(&s.types, shape)
+      c.rows.push(&s.types, shape)
     }
   }
   let given = Spans.since(at = start, end = s.types.count)
   let here = given.count != 0 and is_here
   if here {
     let name = named(&c, &m, &s, callee, given)
-    c.room.push(&s.needs, Need(of = s.rows[callee] else 0, name = name, root = name, types = given))
+    c.rows.push(&s.needs, Need(of = s.rows[callee] else 0, name = name, root = name, types = given))
     callee = name
   }
   let behind = s.fillers.count
@@ -535,7 +535,7 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
     let one = row.extra.each(body.fillers)[k] else { break }
     if one.shape != 0 {
       if not here {
-        c.room.push(&s.fillers, Pir.Filler(shape = given.each(s.types.used())[nth] else 0))
+        c.rows.push(&s.fillers, Pir.Filler(shape = given.each(s.types.used())[nth] else 0))
       }
       wrap(nth += 1)
       continue
@@ -544,9 +544,9 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
     if s.given.count != 0 and is_inside(&m, &s, symbol) {
       let of = s.rows[symbol] else 0
       symbol = inside(&c, &m, &s, symbol)
-      if of != 0 { c.room.push(&s.needs, Need(of = of, name = symbol, root = s.root, types = s.given)) }
+      if of != 0 { c.rows.push(&s.needs, Need(of = of, name = symbol, root = s.root, types = s.given)) }
     }
-    c.room.push(&s.fillers, Pir.Filler(symbol = symbol))
+    c.rows.push(&s.fillers, Pir.Filler(symbol = symbol))
   }
   if let step = &c.steps.used()[at] {
     step.symbol = callee
@@ -559,13 +559,13 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
 // The name of the version of [of] for the shapes [given].
 positional fn named(c: &Edited.Code, m: &Pir.Module, s: &Closer, of: u32, given: Spans.Span) -> u32 {
   Edited.empty(&s.text, true)
-  c.room.push_all(&s.text, Pir.text(of = &m, symbol = of))
+  c.rows.push_all(&s.text, Pir.text(of = &m, symbol = of))
   for k in 0..given.count {
-    c.room.push_all(&s.text, "'")
+    c.rows.push_all(&s.text, "'")
     let shape = given.each(s.types.used())[k] else { break }
     write_name(&c, &m, &s, shape)
   }
-  return Merged.symbol_in(&c.room, &m, s.text.used())
+  return Merged.symbol_in(&c.rows, &m, s.text.used())
 }
 
 // ---- Functions
@@ -608,7 +608,7 @@ positional fn version(
 ) -> Pir.Function {
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &body) { return f }
-  c.forget(&to, true)
+  c.renew(&to)
   c.read(&body)
   s.given = need.types
   s.root = need.root
@@ -625,7 +625,7 @@ positional fn version(
     let shape = need.types.each(s.types.used())[k] else { break }
     let at = s.leaves.count
     gather(&c, &m, &s, shape, 0)
-    c.room.push(&s.own, Spans.since(at = at, end = s.leaves.count))
+    c.rows.push(&s.own, Spans.since(at = at, end = s.leaves.count))
   }
   if any(for one in s.leaves.used() { one.type.kind.is_float() }) { floats = true }
   // What is said of the parameters, one for each value that they are now.
@@ -647,7 +647,7 @@ positional fn version(
       param.binding = Pir.Binding()
       if type.kind == .open {
         let now = s.own.get(type.open) else Spans.Span()
-        for _ in 0..now.count { c.room.push(&m.params, Pir.Param()) }
+        for _ in 0..now.count { c.rows.push(&m.params, Pir.Param()) }
         continue
       }
       if param.behind != 0 {
@@ -655,20 +655,20 @@ positional fn version(
         param.behind = 0
       }
       if param.times != nowhere { param.times = places[param.times] else nowhere }
-      c.room.push(&m.params, param)
+      c.rows.push(&m.params, param)
     }
     made.params.count = wrap(m.params.count - made.params.at)
     made.gives.at = m.outcomes.count
     for k in 0..f.gives.count {
       let one = f.gives.each(m.outcomes.used())[k] else { break }
       if one.type.kind != .open {
-        c.room.push(&m.outcomes, Pir.Outcome(type = one.type))
+        c.rows.push(&m.outcomes, Pir.Outcome(type = one.type))
         continue
       }
       let leaves = s.own.get(one.type.open) else Spans.Span()
       for n in 0..leaves.count {
         let leaf = s.leaves.get(wrap(leaves.at + n)) else { break }
-        c.room.push(&m.outcomes, Pir.Outcome(type = leaf.type))
+        c.rows.push(&m.outcomes, Pir.Outcome(type = leaf.type))
       }
     }
     made.gives.count = wrap(m.outcomes.count - made.gives.at)
@@ -692,8 +692,8 @@ positional fn version(
   let rows = stack(Pir.Function)
   rows = Pir.begin(of = &m)
   if not Edited.write(&c, 0, &to) { return f }
-  Edited.put_into(&to, &m, &c, &c.room)
-  c.room.push_all(&m.fillers, s.fillers.used())
+  Edited.put_into(&to, &m, &c, &c.rows)
+  c.rows.push_all(&m.fillers, s.fillers.used())
   Pir.finish(of = &m, function = &rows)
   rows.name = need.name
   rows.effect = made.effect
@@ -719,13 +719,13 @@ positional fn typed(c: &Edited.Code, m: &Pir.Module, s: &Closer, span: Spans.Spa
   for k in 0..span.count {
     let one = span.each(m.types.used())[k] else { break }
     if one.kind != .open {
-      c.room.push(&m.types, one)
+      c.rows.push(&m.types, one)
       continue
     }
     let leaves = s.own.get(one.open) else Spans.Span()
     for n in 0..leaves.count {
       let leaf = s.leaves.get(wrap(leaves.at + n)) else { break }
-      c.room.push(&m.types, leaf.type)
+      c.rows.push(&m.types, leaf.type)
     }
   }
   return Spans.since(at = at, end = m.types.count)
@@ -742,7 +742,7 @@ positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Funct
       takes = typed(&c, &m, &s, one.takes),
       gives = typed(&c, &m, &s, one.gives),
     )
-    c.room.push(&m.openings, opening)
+    c.rows.push(&m.openings, opening)
   }
   made.takes = Spans.since(at = at, end = m.openings.count)
 }
@@ -752,13 +752,13 @@ positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Funct
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   if not any(for one in m.openings.used() { one.is_type }) { return }
   let s = stack(Closer)
-  s.rows = Merged.by_symbol(&c.room, &m)
-  let written = c.room.copy(m.functions.used())
+  s.rows = Merged.by_symbol(&c.rows, &m)
+  let written = c.rows.copy(m.functions.used())
   let count = m.functions.count
   for k in 0..count {
     let f = written[k] else { break }
     if takes_types(&m, f) {
-      let _ = m.functions.set(index = k, item = hollow(&c.room, &m, f))
+      let _ = m.functions.set(index = k, item = hollow(&c.rows, &m, f))
     } else if hands(&m, f) {
       let made = version(&c, &to, &m, &s, f, Need(of = k + 1, name = f.name, root = f.name))
       let _ = m.functions.set(index = k, item = made)
@@ -766,13 +766,13 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   }
   let there = stack(Lists.List(u8))
   var next: u32 = 0
-  while next < s.needs.count and not c.room.short bound nowhere {
+  while next < s.needs.count and not c.rows.short bound nowhere {
     let need = s.needs.used()[next] else { break }
     next += 1
-    while there.count <= need.name bound nowhere { c.room.push(&there, 0) }
+    while there.count <= need.name bound nowhere { c.rows.push(&there, 0) }
     if (there.get(need.name) else 1) != 0 { continue }
     let _ = there.set(index = need.name, item = 1)
     let f = written[need.of - 1] else { continue }
-    c.room.push(&m.functions, version(&c, &to, &m, &s, f, need))
+    c.rows.push(&m.functions, version(&c, &to, &m, &s, f, need))
   }
 }

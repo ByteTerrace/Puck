@@ -38,7 +38,16 @@ export positional fn held(c: &Checking.Checking, a: Checking.Found) -> Checking.
   if a.gives != .number { return a }
   if a.digits != 0 { return addressed(&c, a) }
   var made = a
-  made.after = c.draft.typed_after(a.after, c.held_as(a.kind, a.type), a.range.low, c.labels.c)
+  let type = c.held_as(a.kind, a.type)
+  // Only the complement fits the signed endpoint of a draft constant.
+  let number = if a.upper == 0 then a.range.low else ~c.pattern(a)
+  made.after = c.draft.typed_after(a.after, type, number, c.labels.c)
+  if a.upper != 0 {
+    let given = c.draft.code.result(made.after)
+    let value = c.draft.value(type, a.range, c.labels.c)
+    made.after = c.draft.put_after(made.after, Pir.Step(op = .complement), [given], [value])
+    made.upper = 0
+  }
   made.gives = .value
   made.value = c.draft.code.result(made.after)
   if a.kind.is_float() { made.range = Bounds.any }
@@ -209,7 +218,7 @@ export positional fn turn_both(c: &Checking.Checking, a: Checking.Found, b: Chec
 /// comparison is exact.
 export positional fn turn(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind) -> Checking.Found {
   if a.kind == kind or not c.goes_on() { return a }
-  if a.gives == .number { return c.number(kind, a.range.low, a.after) }
+  if a.gives == .number { return c.number(kind, c.pattern(a), a.after) }
   if a.gives != .value { return a }
   if a.fresh and is_narrow(&c, a.value, kind) {
     widen(&c, a.value, kind)

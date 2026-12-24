@@ -435,7 +435,7 @@ positional fn put_back(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, k: 
   let rows = stack(Pir.Function)
   rows = Pir.begin(of = &m)
   if not Edited.write(&c, root, &to) { return }
-  Edited.put_into(&to, &m, &c, &c.room)
+  Edited.put_into(&to, &m, &c, &c.rows)
   Pir.finish(of = &m, function = &rows)
   let own = &m.functions.used()[k] else { return }
   own.steps = rows.steps
@@ -594,7 +594,7 @@ positional fn taken(
   c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
   c.room.push_all(&text, "'steps")
   c.room.push_number(&text, nth)
-  let name = Merged.symbol_in(&c.room, &m, text.used())
+  let name = Merged.symbol_in(&c.rows, &m, text.used())
   put_steps(&c, &to, &m, &l, &w, &x, f, name, summing)
   return Answer(at = in_place(&c, &w, &x, meetings, name, grain), name = name)
 }
@@ -881,11 +881,11 @@ positional fn put_steps(
   made = Pir.begin(of = &m)
   made.name = name
   made.effect = f.effect
-  for _ in 0..4 { c.room.push(&m.params, Pir.Param()) }
+  for _ in 0..4 { c.rows.push(&m.params, Pir.Param()) }
   made.params.count = 4
-  c.room.push(&m.outcomes, Pir.Outcome(type = word))
+  c.rows.push(&m.outcomes, Pir.Outcome(type = word))
   made.gives.count = 1
-  c.room.push(&m.functions, made)
+  c.rows.push(&m.functions, made)
   put_back(&c, &to, &m, sat(m.functions.count - 1), root)
 }
 

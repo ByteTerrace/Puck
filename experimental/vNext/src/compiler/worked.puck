@@ -251,8 +251,8 @@ positional fn version(
   c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
   c.room.push_all(&text, "'")
   c.room.push_number(&text, number + 1)
-  made.name = Merged.symbol_in(&c.room, &m, text.used())
-  c.room.push(&m.functions, made)
+  made.name = Merged.symbol_in(&c.rows, &m, text.used())
+  c.rows.push(&m.functions, made)
   if let one = &w.versions.used()[number] { one.name = made.name }
   return made.name
 }
@@ -335,15 +335,15 @@ positional fn with_changes(
           param.times = places.get(param.times) else nowhere
         }
       }
-      c.room.push(&m.params, param)
+      c.rows.push(&m.params, param)
     }
   }
   let rows = stack(Pir.Function)
   rows = Pir.begin(of = &m)
   if not Edited.write(&c, 0, &to) { return none }
-  Edited.put_into(&to, &m, &c, &c.room)
-  c.room.push_all(&m.distances, body.distances)
-  c.room.push_all(&m.fillers, body.fillers)
+  Edited.put_into(&to, &m, &c, &c.rows)
+  c.rows.push_all(&m.distances, body.distances)
+  c.rows.push_all(&m.fillers, body.fillers)
   Pir.finish(of = &m, function = &rows)
   made.steps = rows.steps
   made.values = rows.values

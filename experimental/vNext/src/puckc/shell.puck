@@ -45,8 +45,6 @@ export fn open(m: &Shell, start: ptr) -> bool {
   let word = stack([u8; 1024])
   let number = Os.variable(name = "PUCK_HASHES", to = &word) else ""
   m.system.secret = Texts.parse_u64(text = number) else 0
-  let strict = Os.variable(name = "PUCK_STRICT_MEMORY", to = &word) else ""
-  m.system.strict = strict == "1"
   let guard = Os.variable(name = "PUCK_GUARD", to = &word) else ""
   if guard == "1" and not Arenas.guard(by = &m.system) { return false }
   let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""

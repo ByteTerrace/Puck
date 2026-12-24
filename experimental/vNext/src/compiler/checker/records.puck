@@ -389,7 +389,7 @@ export positional fn compared(
   for nth in 0..count(a) {
     let one = leaf(&c, a, nth)
     let two = leaf(&c, b, nth)
-    if count(a) == 1 and not holds and one.gives == .number and two.gives == .number {
+    if count(a) == 1 and not holds and one.gives == .number and two.gives == .number and one.kind != .u256 {
       return c.number(.bool, if Bounds.holds(op, one.range.low, two.range.low) then 1 else 0, two.after)
     }
     let what = Operators.Made(op = op, range = Bounds.full(.bool), early = true)
@@ -761,11 +761,7 @@ export positional fn number_at(c: &Checking.Checking, kind: Kinds.Kind, bytes: [
     if Limbs.is_wide(kind) { bits = bits | (u256(own) << (64 * min(k, 3))) } else { bits = own }
   }
   if not Limbs.is_wide(kind) { return known(&c, kind, wrap(u128(bits))) }
-  let number = Limbs.joined(kind, bits) else {
-    c.stop(.more_than_256_bits, 0)
-    return Checking.Found()
-  }
-  return c.number(kind, number, c.draft.here())
+  return c.number(kind, wrap(i256(bits)), c.draft.here())
 }
 
 /// The number of [kind] with these [bits], or the text that has the number [bits] in [Checking.Checking.types].
@@ -816,7 +812,7 @@ export positional fn put(c: &Checking.Checking, found: Checking.Found, to: &[u12
     if is_wide and one.gives != .number { return false }
     for k in 0..Limbs.count(one.kind) {
       var own: u128 = 0
-      if is_wide { own = Limbs.word_of(one.range.low, k) } else { own = bits(one) else { return false } }
+      if is_wide { own = Limbs.word_of(c.pattern(one), k) } else { own = bits(one) else { return false } }
       to[at] = own else { return false }
       wrap(at += 1)
     }
