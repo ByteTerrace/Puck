@@ -530,7 +530,7 @@ positional fn gather(r: &Interpreter.Run, i: &Drawn.Inputs, frame: &[u8]) -> boo
     if not leaf.points {
       let bytes = leaf.type.kind.bytes()
       for lane in 0..u32(leaf.type.lanes) {
-        put(&frame, sat(leaf.at + lane * bytes), bytes, lanes[at] else 0)
+        Views.write_number(&frame, sat(leaf.at + lane * bytes), bytes, lanes[at] else 0)
         wrap(at += 1)
       }
       continue
@@ -555,10 +555,6 @@ positional fn gather(r: &Interpreter.Run, i: &Drawn.Inputs, frame: &[u8]) -> boo
     Views.copy(to = &to, from = there) else { return false }
   }
   return true
-}
-
-positional fn put(frame: &[u8], at: u32, bytes: u32, number: u128) {
-  for k in 0..min(bytes, 16) { frame[sat(at + k)] = wrap(u8(number >> (8 * k))) else { return } }
 }
 
 // Asks the function in [row] of [t] for its answer. The run grows in [own], where it was opened, and [room] is for the

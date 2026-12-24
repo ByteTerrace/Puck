@@ -727,7 +727,7 @@ export positional fn give(s: &Slice, at: u64, bytes: u64, cause: u32) {
 
 // The wide number at the byte [at] of the arena. With a word in [past] that one is [word].
 positional fn whole(s: &Slice, c: &Code, at: u32, past: u32, word: u128) -> u256 {
-  var made = Located.read(c.run.memory, at, 32)
+  var made = Views.read_number(c.run.memory, at, 32, 0u256)
   if past < 32 {
     made = (made & ~(u256(greatest(u64)) << (8 * past))) | (u256(word & greatest(u64)) << (8 * past))
   }
@@ -869,7 +869,7 @@ positional fn store(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     }
   }
   let was = stack([u128; 64])
-  for k in 0..count { was[k] = wrap(u128(Located.read(c.run.memory, wrap(offset + k * each), each))) }
+  for k in 0..count { was[k] = Views.read_number(c.run.memory, wrap(offset + k * each), each, 0u128) }
   let made = stack(Cause)
   let rest = now[2..] else ""
   made.site = own
@@ -1487,7 +1487,7 @@ positional fn start_script(s: &Slice, c: &Code, script: u32, held: Located.Held,
   made.site = site_at(s.units, area.part, wait, of.name, .nothing)
   let unit = &s.units[area.part] else { return }
   let is_until = (unit.text[wait..u64(wait) + 5] else "") == "until"
-  let due: u64 = wrap(u64(Located.read(c.run.memory, at, 8)))
+  let due = Views.read_number(c.run.memory, at, 8, 0u64)
   made.text = r.joined([
     told(&r, s.units, &made.site),
     if prior > 0 then "  since tick " else "  already waiting at the save at tick ",

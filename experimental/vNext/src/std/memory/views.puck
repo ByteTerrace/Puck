@@ -24,6 +24,56 @@ export const most: u32 = greatest(u32)
 // The most elements that the tests of elements of any type take.
 const most_tried = 32
 
+// ---- Numbers of any width
+//
+// For a width that the type says, take `load` and `store`. These take one that is known only while the program runs.
+
+/// Returns the number that the [count] bytes of [bytes] from [at] on are, the lowest first. Bytes behind the end of
+/// [bytes] are zeros, and so are those that `T` has no room for. [zero] is the 0 of `T`.
+export positional fn read_number(bytes: [u8], at: u32, count: u32, zero: T) -> T where T in unsigned {
+  var number = zero
+  for k in 0..min(count, size(T)) { number = number | (T(bytes[u64(at) + k] else 0) << (8 * k)) }
+  return number
+}
+
+/// Writes the [count] bytes of [number] into [to] from [at] on, the lowest first, as [read_number] reads them. Where
+/// [count] is more than `T` has, zeros follow. It stops at the end of [to].
+export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
+  for k in 0..count {
+    let byte: u8 = if k < size(T) then wrap(u8(number >> (8 * min(k, size(T) - 1)))) else 0
+    to[u64(at) + k] = byte else { return }
+  }
+}
+
+// Beside `load`, which reads a whole width, of bytes that are followed by zeros as far as anything reads.
+property(bytes: [u8; 24], n: u32 in 0..=24, at: u32 in 0..=30, count: u32 in 0..=20) {
+  let padded = stack([u8; 64])
+  for i in 0..24 { if i < n and i >= at and i < at + count { padded[i] = bytes[i] } }
+  read_number(bytes[0..n], at, count, 0u128) == load(u128, padded[at..])
+  read_number(bytes[0..n], at, count, 0u32) == load(u32, padded[at..])
+}
+
+// Beside `store`: the bytes of the number, then zeros, and no byte outside them or behind the end.
+property(number: u64, n: u32 in 0..=24, at: u32 in 0..=30, count: u32 in 0..=20) {
+  let to = stack([u8; 32])
+  let whole = stack([u8; 32])
+  store(u64, whole, number)
+  for i in 0..32 { to[i] = 0xAA }
+  write_number(&to[0..n], at, count, number)
+  for i in 0..32 {
+    let is_written = i < n and i >= at and i < at + count
+    to[i] == (if is_written then whole[sat(i - at)] else 0xAA)
+  }
+}
+
+example {
+  read_number("\u{1}\u{2}\u{3}", 0, 2, 0u32) == 0x0201 and read_number("\u{1}\u{2}\u{3}", 1, 8, 0u64) == 0x0302
+  read_number("\u{1}", greatest(u32), 4, 0u32) == 0
+  let to = stack([u8; 4])
+  write_number(&to, 1, 2, 0x030201u32)
+  to == "\0\u{1}\u{2}\0"
+}
+
 // ---- Elements of any type
 
 /// Of elements that stand with all that the rule picks first, returns how many it picks: in a sorted view, the place

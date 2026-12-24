@@ -512,7 +512,7 @@ positional fn put_long(h: &History, at: u32, number: u64) {
 positional fn clear(h: &History, at: u32, bytes: u32) {
   if let place = &h.memory[at..u64(at) + bytes] { Views.clear(of = place) }
 }
-positional fn long_at(h: &History, at: u32) -> u64 { return wrap(u64(Located.read(h.memory, at, 8))) }
+positional fn long_at(h: &History, at: u32) -> u64 { return Views.read_number(h.memory, at, 8, 0u64) }
 positional fn byte_at(h: &History, at: u32) -> u8 { return h.memory[at] else 0 }
 positional fn is_empty(h: &History, at: u32, bytes: u32) -> bool {
   return Views.is_zero(of = h.memory[at..u64(at) + bytes] else "")

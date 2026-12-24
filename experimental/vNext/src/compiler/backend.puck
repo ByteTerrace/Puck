@@ -22,6 +22,7 @@ import Selection
 import Spans
 import Unused
 import Values
+import Views
 
 const nowhere: u32 = Pir.nowhere
 const most_worked: u64 = 1 << 34
@@ -94,11 +95,9 @@ positional fn put_numbers(c: &Edited.Code, m: &Pir.Module, table: Pir.Table) {
 /// The number [nth] of [table].
 export positional fn number_of(m: &Pir.Module, table: Pir.Table, nth: u32) -> u128 {
   let bytes: u32 = table.type.kind.bytes()
-  var value: u128 = 0
   let at = u64(table.at) + u64(nth) * bytes
   let own = m.data.used()[at..at + bytes] else { return 0 }
-  for k in 0..min(length(own), 16) { value = value | (u128(own[k]) << (8 * k)) }
-  return value
+  return Views.read_number(own, 0, bytes, 0u128)
 }
 
 // Runs [Abreast] over code whose exits are threaded and whose values are numbered: that leaves a condition where its

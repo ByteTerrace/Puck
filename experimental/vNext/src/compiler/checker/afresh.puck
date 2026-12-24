@@ -42,6 +42,7 @@ import TellCalls
 import TellTypes
 import Types
 import Stated
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -260,7 +261,7 @@ positional fn fill(c: &Checking.Checking, own: Checking.Found, all: [u8], start:
   var at: u32 = 0
   while at < count bound nowhere {
     let size = min(Bulk.word_size(count - at), 8)
-    if word(bytes, at, size) != 0 {
+    if Views.read_number(bytes, at, size, 0u64) != 0 {
       first = min(first, at)
       wrap(words += 1)
     }
@@ -275,7 +276,7 @@ positional fn fill(c: &Checking.Checking, own: Checking.Found, all: [u8], start:
   }
   while at < count bound nowhere {
     let size = min(Bulk.word_size(count - at), 8)
-    let bits = word(bytes, at, size)
+    let bits = Views.read_number(bytes, at, size, 0u64)
     if bits != 0 {
       let type = c.plain(Bulk.word_of(size))
       Places.write(&c, Places.past(&c, into, at, type), c.number(Bulk.word_of(size), bits, c.draft.here()))
@@ -291,19 +292,12 @@ positional fn length_of(bytes: [u8]) -> u32 {
   return count
 }
 
-// The [size] bytes of [bytes] from [at] on as a number. Behind the end are zeros.
-positional fn word(bytes: [u8], at: u32, size: u32) -> u64 {
-  var bits: u64 = 0
-  for k in 0..min(size, 8) { bits = bits | (u64(bytes[u64(at) + k] else 0) << (8 * k)) }
-  return bits
-}
-
 // Has a loop write [count] words of [bytes] from [first] on behind the address [into], from the table [name].
 positional fn copied(c: &Checking.Checking, into: Checking.Found, bytes: [u8], first: u32, count: u32, name: [u8]) {
   if count == 0 { return }
   let type = c.plain(.u64)
   let values: &[u128] = c.kept.zeros(count)
-  for k in 0..length(values) { values[k] = word(bytes, sat(u32(first + 8 * k)), 8) }
+  for k in 0..length(values) { values[k] = Views.read_number(bytes, sat(u32(first + 8 * k)), 8, 0u64) }
   let table = Tables.add(&c, c.name(name), type, count, values, "")
   let _ = c.draft.constant(.u32, 0, c.labels.c)
   let turns = Bounds.between(0, i256(count) - 1)

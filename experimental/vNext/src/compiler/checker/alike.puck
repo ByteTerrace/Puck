@@ -23,6 +23,7 @@ import Spans
 import TellRanges
 import TellTypes
 import Types
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -213,8 +214,7 @@ positional fn equal(c: &Checking.Checking, a: Checking.Found, b: Checking.Found)
 // The bytes of [side] at [of] as a number, which are loaded only where nobody knows them.
 positional fn word(c: &Checking.Checking, side: &Side, of: Word) -> Checking.Found {
   if side.symbol != 0 {
-    var number: i256 = 0
-    for k in 0..of.kind.bytes() { number = number | (i256(side.text[of.at + k] else 0) << (8 * k)) }
+    let number: i256 = wrap(i256(Views.read_number(side.text, of.at, of.kind.bytes(), 0u256)))
     return c.number(of.kind, number, c.draft.here())
   }
   let step = Pir.Step(op = .load, number = of.at)
