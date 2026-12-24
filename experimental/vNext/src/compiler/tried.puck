@@ -545,7 +545,11 @@ export positional fn try_block(
       met.note_met(t.run.memory)
     }
     image = wrong_code(&t, &code, &i, &now)
-    if image != nowhere { break }
+    if image != nowhere {
+      // The interpreter may not have seen this one. Where it fails too, that is what is told.
+      failed = t.fails_with(&room, &i, &now, f)
+      break
+    }
     sat(place += 1)
     if t.spent > most_of_block and (t.nth == 0 or is_whole) { break }
     if not is_whole and place == 4 and all != 0 and sat(all * (t.spent / 4)) <= most_of_block / 4 {
