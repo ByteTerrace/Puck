@@ -5,6 +5,8 @@
 /// This happens when a module is checked, before anyone takes code of it, so no way to a program passes it by. The
 /// functions of the lines that hold get [Pir.Function.holds], without which [Swaps] takes nothing from them. Any other
 /// line with `=>` is a mistake: whoever wrote it believes that it is used. With `==` it is tried and changes nothing.
+///
+/// The answer is that of the code as written, the same for every session ([is_needed]).
 module Settled
 import Checking
 import Claimed
@@ -23,9 +25,23 @@ import Tried
 
 const nowhere: u32 = Pir.nowhere
 
-/// Whether [c] has a line with `=>`, so that there is something to settle.
+/// Whether [c] has a line with `=>` to settle. Whether a line holds is a fact of the code as it is written, so it is
+/// never asked of code that the checker made otherwise: with marks for explanations or for a witness the two sides of a
+/// line that is proved no longer come to the same code, and `why` would refuse what `check` and `run` accept. Such code
+/// is of a session that only looks. It settles no line and so uses none, which is right whether a line holds or not.
+/// Who asks for it checks the program as it is written first, as `why` does, and that check tells what is wrong.
 export positional fn is_needed(c: &Checking.Checking) -> bool {
-  return any(for one in c.tests.used() { one.only_used })
+  return is_settled_on(c.explaining, c.witness) and any(for one in c.tests.used() { one.only_used })
+}
+
+// Whether lines are settled on code that the checker made with these two of its switches. They are the ones that
+// change the code and not what it means. What a world gives a module is another program and is settled by itself, and
+// all else that a session asks for is written beside the code.
+positional fn is_settled_on(explaining: bool, witness: bool) -> bool { return not explaining and not witness }
+
+example {
+  is_settled_on(false, false)
+  not is_settled_on(true, false) and not is_settled_on(false, true) and not is_settled_on(true, true)
 }
 
 /// Settles each `identity` of [c]. [m] is its code with that of all it calls, as far as others may take that, and
