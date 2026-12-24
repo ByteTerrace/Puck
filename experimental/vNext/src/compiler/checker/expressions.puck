@@ -604,11 +604,8 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = fitted(&c, value, type)
   } else {
     found = expression(&c, value, Checking.Want(several = true))
-    // What holds a text is a constant like a number, and all else says its type.
-    let holds_text = c.row(found.type).traits & (.holds_view | .constant) == (.holds_view | .constant)
-    if found.gives == .parts and not holds_text {
-      if let row = &c.constants.used()[at] { row.is_begun = false }
-      return never(&c, .constant_with_its_type, value)
+    if c.goes_on() and c.row(found.type).traits & .in_place != .none {
+      TellTypes.constant_part(&c, value, found.type)
     }
   }
   if let row = &c.constants.used()[at] { row.is_begun = false }
@@ -5432,13 +5429,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     return Enums.named(&c, type, Records.selected(&c, node), node)
   }
   if Heirs.is_state(&c, base) { return of_before(&c, node, want) }
-  // The code has its number, and the proofs only know what the member may be.
   let name = Records.selected(&c, node)
-  if what.means == .constant and c.function != nowhere {
-    let found = named(&c, base, Checking.Want())
-    if Lanes.is_one(&c, found) { return lane(&c, found, Lanes.nth(name), node) }
-    return never(&c, .members_of_constants, node)
-  }
   let table = table_with(&c, base)
   if table != 0 {
     // Of an element all is read, but what shows something is read alone.

@@ -75,7 +75,6 @@ export enum Reason: u16 {
   match_in_an_expression = 294
   member_of_a_population = 323
   member_that_there_is = 95
-  members_of_constants = 97
   members_that_begin_with_a_text = 99
   members_that_stay_in_memory = 325
   more_than_128_bits = 101
@@ -223,7 +222,6 @@ const rows: [Row] = [
   (.match_in_an_expression, "a `match` in an expression", false),
   (.member_of_a_population, "not proved: a member of a population", true),
   (.member_that_there_is, "not proved: a member that there is", true),
-  (.members_of_constants, "members of constants", false),
   (.members_that_begin_with_a_text, "members that begin with a text", false),
   (.members_that_stay_in_memory, "members that stay in memory", false),
   (.more_than_128_bits, "numbers of more than 128 bits", false),
