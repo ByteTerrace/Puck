@@ -17,6 +17,7 @@
 module Edited
 import Arenas
 import Evaluator
+import Growable
 import Indexes
 import Kinds
 import Lists
@@ -904,7 +905,7 @@ positional fn set_part(f: &Pir.Function, part: Part, now: Spans.Span) {
 }
 
 // Has [list], the [part] of the code of [functions], hold only their rows. They move down in their order, each into the
-// place of rows that nobody has, and the list keeps its memory for those to come.
+// place of rows that nobody has.
 positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &Lists.List(T)) where T in zeroed {
   let count = sum(for f in functions { u64(part_of(f, part).count) })
   if count == list.count { return }
@@ -939,7 +940,9 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
     set_part(&f, part, span)
     end = max(end, wrap(span.at + span.count))
   }
-  list.truncate(end)
+  // The memory behind them goes back. A long list grows again where it lies.
+  let stays = Growable.shrink_room(block = list.memory, count = end, from = &c.rows.from)
+  list = Lists.List(memory = stays, count = u32(min(end, length(stays))))
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
