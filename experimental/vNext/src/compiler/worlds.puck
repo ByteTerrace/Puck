@@ -18,7 +18,7 @@ import Grammar
 import Interfaces
 import Lists
 import Memory
-import Near
+import Spellings
 import Pens
 import Said
 import Texts
@@ -481,11 +481,11 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
   let at = of.tree.span(value)
   if found == Blueprints.none or member == "" {
     if report {
-      let names = stack(Lists.List([u8]))
-      for i in instances { w.book.supply.push(&names, of.tree.own_name(i, 0)) }
+      var near: [u8] = ""
+      for i in instances { if Spellings.closer(key, of.tree.own_name(i, 0), near) { near = of.tree.own_name(i, 0) } }
       w.tell(.W003, at, "`{}` is not a state field or function of an instance in this world", [])
       let help = "\nhelp: Name an instance and a field of its state, such as `export level = Tide.level`, or a function with an `asker` parameter.\nplaceholder: "
-      w.offer(Near.nearest_of(key, names.used()), of.tree.span(first), of.tree.span(id), help)
+      w.offer(near, of.tree.span(first), of.tree.span(id), help)
     }
     return nothing
   }
@@ -520,13 +520,13 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
   }
   let field = first_position(for it in members where it.name == member) else {
     if report {
-      let names = stack(Lists.List([u8]))
-      for m in members { w.book.supply.push(&names, m.name) }
-      for f in face.functions { if f.asker != 0 { w.book.supply.push(&names, f.name) } }
-      for f in face.scripts { w.book.supply.push(&names, f.name) }
+      var near: [u8] = ""
+      for m in members { if Spellings.closer(member, m.name, near) { near = m.name } }
+      for f in face.functions { if f.asker != 0 and Spellings.closer(member, f.name, near) { near = f.name } }
+      for f in face.scripts { if Spellings.closer(member, f.name, near) { near = f.name } }
       let there = own_span(&of.tree, value, .Name, 0)
       w.tell(.N010, there, "`{a}` has no state field or exported function `{}`\nname: {}", [module.name])
-      w.offer(Near.nearest_of(member, names.used()), there, of.tree.span(id), "\nplaceholder: ")
+      w.offer(near, there, of.tree.span(id), "\nplaceholder: ")
     }
     return nothing
   }
@@ -707,12 +707,15 @@ positional fn port(w: &Work, id: u32) {
   let all = w.tree.span(id)
   let home = w.home_of(to.world)
   let of = &homes[home] else {
-    let names = stack(Lists.List([u8]))
-    for i in 0..length(homes) { w.book.supply.push(&names, homes[i].tree.own_name(homes[i].at, 1)) }
+    var near: [u8] = ""
+    for i in 0..length(homes) {
+      let name = homes[i].tree.own_name(homes[i].at, 1)
+      if Spellings.closer(to.world, name, near) { near = name }
+    }
     let from = own_span(&w.tree, id, .Name, to.first)
     w.tell(.N001, from, "Unknown world `{}`\nname: {}", [named])
     let help = "\nhelp: Include the source of the world that supplies this port.\nplaceholder: seat {a}"
-    w.offer(Near.nearest_of(to.world, names.used()), from, all, help)
+    w.offer(near, from, all, help)
     w.book.supply.push(&w.world.ports, one)
     return
   }
@@ -725,7 +728,9 @@ positional fn port(w: &Work, id: u32) {
     w.tell(.N010, from, "World `{a}` has no export `{}`\nname: {}", [to.world, named, w.list_text(names.used())])
     if names.count != 0 { w.more(from, "\nnote: Available exports: {c}.") }
     let help = "\nhelp: Export `{}` from `{a}` or choose an available export.\nplaceholder: seat {b}"
-    w.offer(Near.nearest_of(to.export, names.used()), from, all, help)
+    var near: [u8] = ""
+    for name in names.used() { if Spellings.closer(to.export, name, near) { near = name } }
+    w.offer(near, from, all, help)
     w.book.supply.push(&w.world.ports, one)
     return
   }
@@ -853,13 +858,13 @@ positional fn entered(w: &Work, number: u32) {
     if any(for e in there where w.tree.own_name(e, 1) == one.from) and not any(for e in all where e.name == one.from) {
       return
     }
-    let names = stack(Lists.List([u8]))
-    for e in all { if e.of.is != .state { w.book.supply.push(&names, e.name) } }
+    var near: [u8] = ""
+    for e in all { if e.of.is != .state and Spellings.closer(one.from, e.name, near) { near = e.name } }
     let first = w.parts(&w.tree, w.at, .Instance)[0] else id
     let say = "World `{a}` exports no function `{}`\nnote: The seat takes the players of those that ask this function.\nname: {}"
     w.tell(.W017, at, say, [w.world_name(), w.tree.own_name(first, 0), one.name])
     let help = "\nhelp: Export one, such as `export {} = {b}.{}`.\nplaceholder: seat {c}"
-    w.offer(Near.nearest_of(one.from, names.used()), at, w.tree.span(id), help)
+    w.offer(near, at, w.tree.span(id), help)
     return
   }
   let types = w.types(door.of.module)
@@ -948,12 +953,12 @@ positional fn instance(w: &Work, id: u32) {
   if key == "" or named == "" { return }
   let module = w.module_of(&w.tree, id)
   let one = known[module] else {
-    let names = stack(Lists.List([u8]))
-    for m in known { w.book.supply.push(&names, m.name) }
+    var near: [u8] = ""
+    for m in known { if Spellings.closer(named, m.name, near) { near = m.name } }
     let at = own_span(&w.tree, id, .Name, nth)
     w.tell(.N004, at, "Unknown module `{}`\nname: {}", [])
     let help = "\nhelp: Include the module source or its directory, as in `puckc check mine src/std`.\nplaceholder: "
-    w.offer(Near.nearest_of(named, names.used()), at, w.tree.span(id), help)
+    w.offer(near, at, w.tree.span(id), help)
     return
   }
   let at = own_span(&w.tree, id, .Name, 0)
@@ -1000,7 +1005,8 @@ positional fn bind(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: &[[u8]
   if named == "" or number >= length(bound_to) {
     let open = first_position(for it in bound_to where it == "") else Blueprints.none
     let first = all[if has_name then 0 else open] else ""
-    var near = Near.nearest_of(named, all)
+    var near: [u8] = ""
+    for one in all { if Spellings.closer(named, one, near) { near = one } }
     if near == "" { near = first }
     let say = if has_name then "Module `{a}` has no input `{b}`\nname: {b}"
         else "Module `{a}` requires named input bindings"
@@ -1074,7 +1080,8 @@ positional fn is_right(w: &Work, id: u32, asked: Wanted, named: [u8], value: u32
     let names = stack(Lists.List([u8]))
     for s in w.world.seats.used() { w.book.supply.push(&names, s.name) }
     for p in w.world.ports.used() { w.book.supply.push(&names, p.name) }
-    var near = Near.nearest_of(said, names.used())
+    var near: [u8] = ""
+    for one in names.used() { if Spellings.closer(said, one, near) { near = one } }
     if near == "" and names.count == 1 { near = names.used()[0] else "" }
     let is_name = w.tree.kind(value) == .Name
     w.tell(.W003, at, "Unknown seat or port `{}` in this world", [if is_name then said else "pad"])
@@ -1292,7 +1299,8 @@ positional fn budget(w: &Work, id: u32) {
     let at = own_span(&w.tree, item, .Name, 0)
     let all = w.tree.span(item)
     let is_one = is_among(names.used(), named)
-    let near = Near.nearest_of(named, names.used())
+    var near: [u8] = ""
+    for one in names.used() { if Spellings.closer(named, one, near) { near = one } }
     // A node may have pools beside those that it needs, so there a name is wrong only where one of these is missing.
     if not is_one and (not is_node or (near != "" and not any(for x in items where w.tree.own_name(x, 0) == near))) {
       w.tell(
@@ -1406,7 +1414,7 @@ positional fn node(w: &Work) {
     let at = own_span(&w.tree, platform, .Name, 1)
     w.tell(.W009, at, "Unknown platform `{}`", [])
     w.offer(
-      Near.nearest_of(system, ["windows", "linux"]),
+      Spellings.nearest(system, "windows linux"),
       at,
       at,
       "\nhelp: Use `os windows` or `os linux`.\nplaceholder: windows",

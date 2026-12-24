@@ -97,7 +97,7 @@ S006 Types, expressions and statements nest at most 200 levels deep.
 S007 Logic is written `and`, `or` and `not`.
 S008 Comparisons do not chain; join them with `and`.
 S009 A source file holds at most 1048576 UTF-16 code units.
-S010 Where two readings are possible, such as `a or b and c`, parentheses say which is meant.
+S010 Where two readings are possible, such as `a or b and c` or a new line `-x` behind a value, parentheses say which is meant.
 T001 A value does not match the expected type and no implicit conversion applies.
 T002 A literal or constant lies outside the range of its type.
 T003 An integer type takes a whole number, not a fraction.

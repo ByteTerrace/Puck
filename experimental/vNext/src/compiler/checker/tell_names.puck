@@ -3,7 +3,7 @@ module TellNames
 import Checking
 import Grammar
 import Lists
-import Near
+import Spellings
 import Pir
 import Records
 import TellTypes
@@ -655,7 +655,7 @@ const plain_types: [[u8]] = [
 ]
 
 positional fn near_visible(c: &Checking.Checking, target: [u8]) -> [u8] {
-  let best = stack(Near.Closest(word = target))
+  let best = stack(Spellings.Closest(word = target))
   for one in c.locals.used() {
     let text = c.names.text(one.label)
     if not one.is_named or text == "" { continue }
@@ -682,7 +682,7 @@ positional fn near_visible(c: &Checking.Checking, target: [u8]) -> [u8] {
 }
 
 positional fn near_callable(c: &Checking.Checking, target: [u8]) -> [u8] {
-  let best = stack(Near.Closest(word = target))
+  let best = stack(Spellings.Closest(word = target))
   for one in c.functions.used() {
     let text = c.names.text(one.name)
     if length(text) == 0 or text[0] == '\'' or has_char(text, '.') { continue }
@@ -695,7 +695,7 @@ positional fn near_callable(c: &Checking.Checking, target: [u8]) -> [u8] {
 }
 
 positional fn near_type(c: &Checking.Checking, target: [u8]) -> [u8] {
-  let best = stack(Near.Closest(word = target))
+  let best = stack(Spellings.Closest(word = target))
   for one in c.structs.used() {
     let text = c.names.text(one.name)
     if length(text) == 0 or has_char(text, '.') or text == "Host" or text == "State" { continue }
@@ -708,7 +708,7 @@ positional fn near_type(c: &Checking.Checking, target: [u8]) -> [u8] {
 }
 
 positional fn near_module_type(c: &Checking.Checking, mod_name: [u8], target: [u8]) -> [u8] {
-  let best = stack(Near.Closest(word = target))
+  let best = stack(Spellings.Closest(word = target))
   for one in c.meanings.used() {
     if one.means != .type or one.name == 0 { continue }
     let suffix = after_dot(c.names.text(one.name), mod_name)
@@ -720,7 +720,7 @@ positional fn near_module_type(c: &Checking.Checking, mod_name: [u8], target: [u
 
 positional fn near_shown_module(c: &Checking.Checking, target: [u8]) -> [u8] {
   let own = c.own_name()
-  let best = stack(Near.Closest(word = target))
+  let best = stack(Spellings.Closest(word = target))
   for one in c.shown {
     if one.module == own or one.module == "" { continue }
     best.offer(one.module)
@@ -729,7 +729,7 @@ positional fn near_shown_module(c: &Checking.Checking, target: [u8]) -> [u8] {
 }
 
 positional fn near_imported_module(c: &Checking.Checking, target: [u8]) -> [u8] {
-  let best = stack(Near.Closest(word = target))
+  let best = stack(Spellings.Closest(word = target))
   for name in c.modules.used() {
     let text = c.names.text(name)
     best.offer(text)
@@ -1473,7 +1473,7 @@ positional fn first_member_name(c: &Checking.Checking, type: u32) -> [u8] {
 }
 
 positional fn near_member(c: &Checking.Checking, type: u32, target: [u8]) -> [u8] {
-  let best = stack(Near.Closest(word = target))
+  let best = stack(Spellings.Closest(word = target))
   for one in c.members(type) {
     let text = c.text(one.name)
     if length(text) == 0 or text[0] == '\'' { continue }
@@ -1483,7 +1483,7 @@ positional fn near_member(c: &Checking.Checking, type: u32, target: [u8]) -> [u8
 }
 
 positional fn near_variant(c: &Checking.Checking, type: u32, target: [u8]) -> [u8] {
-  let best = stack(Near.Closest(word = target))
+  let best = stack(Spellings.Closest(word = target))
   for one in c.variants(type) {
     let text = c.text(one.name)
     if length(text) == 0 { continue }
@@ -1505,7 +1505,7 @@ positional fn module_exports_function(c: &Checking.Checking, home: [u8], name: [
 
 positional fn near_module_function(c: &Checking.Checking, home: [u8], target: [u8]) -> [u8] {
   let own = c.own_name()
-  let best = stack(Near.Closest(word = target))
+  let best = stack(Spellings.Closest(word = target))
   for one in c.meanings.used() {
     if one.means != .function or one.name == 0 { continue }
     let full = c.names.text(one.name)
@@ -1853,7 +1853,7 @@ export positional fn missing_module_member(c: &Checking.Checking, node: u32) -> 
   let name = Records.selected(&c, node)
   let mtok = select_member_token(&c, node)
   let whole = c.tree.span(node)
-  let best = stack(Near.Closest(word = name))
+  let best = stack(Spellings.Closest(word = name))
   for one in c.meanings.used() {
     if (one.means != .constant and one.means != .function) or one.name == 0 { continue }
     let suffix = after_dot(c.names.text(one.name), mod_name)

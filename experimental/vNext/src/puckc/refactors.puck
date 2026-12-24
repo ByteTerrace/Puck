@@ -366,11 +366,9 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
       let _ = after.give(path = one.path, text = text, standard = one.standard)
     }
   }
-  if let wrong = after.read(m.crew()) {
-    let path = (after.sources.get(wrong) else Symbols.Source()).path
-    let _ = Workspace.refuse(first = "the system gives no memory to read `", second = path, third = "`")
+  if after.read(m.crew()) != none {
     w.errors = 1
-    return false
+    return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "") == 0
   }
   for p in 0..t.programs.count {
     let files = Spans.each(span = (t.programs.get(p) else Symbols.Program()).files, items = t.members.used())

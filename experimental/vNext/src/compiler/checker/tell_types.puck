@@ -59,32 +59,6 @@ export positional fn beyond(c: &Checking.Checking, node: u32) {
   if is_value { b.more(at.start, at.end, "\nplaceholder: 0") }
 }
 
-/// Adds to the message that was told last that two lines of a statement in [node] are one expression, if that is where
-/// it was told and the second one looks as if it began a value of its own ([Words.looks_new]).
-export positional fn joined_lines(c: &Checking.Checking, node: u32) {
-  let b = &c.told.book
-  let last = b.mistakes.get(b.mistakes.count - 1) else { return }
-  for at in node..max(node, c.tree.node(node).next) {
-    let kind = c.kind(at)
-    if kind != .Binary and kind != .Select { continue }
-    let own = c.tree.own_token(at) else { continue }
-    let token = if kind == .Select then sat(c.tree.node(at).end - 2) else own
-    if not c.tree.tokens.begins_line(token) { continue }
-    var whole = at
-    while whole > node and c.kind(c.tree.parent(whole)) != .Block bound Checking.most_nested {
-      whole = c.tree.parent(whole)
-    }
-    let span = c.tree.span(whole)
-    let is_there = last.start < span.end and span.start < last.end
-    if is_there and c.tree.tokens.looks_new(token, c.tree.tokens.column(c.tree.node(whole).first)) {
-      // It may have been told again since, which adds nothing.
-      b.told = true
-      b.more(last.start, last.end, Said.joined_lines)
-      return
-    }
-  }
-}
-
 /// The same for the first stop of a declaration or a test, where the module has no message at all.
 export positional fn untold(c: &Checking.Checking) {
   for one in c.stops.used() {
