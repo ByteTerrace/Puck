@@ -728,6 +728,9 @@ export const is_less: u32 = 0x80000000
 /// with a bit, and [out], to what lies behind all of them.
 export struct Origin { own: u64 = 0 lent: u64 = 0 out: bool = false }
 
+/// A call of the instance [of]. Its body supplies the flows, its own types the offsets of members.
+export struct Call { of: u32 ties: Spans.Span }
+
 /// What a [Flow] says of the value or place with the number [Flow.from].
 export enum Goes: u8 {
   lent = 0     /// It leads to the buffer [Flow.to] of what the parameters show.
@@ -764,7 +767,7 @@ export enum Goes: u8 {
   either = 22
   way = 23     /// Such a way ends, and goes on as [Flow.by] says: 0, or as in [Exit].
   met = 24     /// Behind both of them.
-  turns = 25   /// The turns of a loop begin,
+  turns = 25   /// The loop starts with [Flow.to] rows for the first of at most [Flow.by] turns,
   again = 26   /// one of them ends, and goes on as [Flow.by] says,
   over = 27    /// and the loop is done.
   runs = 28    /// The next [called] runs the block [Flow.to],
@@ -825,7 +828,8 @@ export struct Spot {
   deep: u32 = 0
   /// With [Spent.loose] it may lie further, by whole elements.
   at: u32 = 0
-  /// Over two views, how many bytes behind what the second one shows. All further ones count as that.
+  /// On the source of a [Does.takes], the local name of the allocation. Over two views, how many bytes behind what the
+  /// second one shows. All further ones count as that.
   within: u32 = 0
 }
 export const most_leaves: u32 = 64
@@ -967,6 +971,9 @@ export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 /// for that how many splits.
 export struct Asked { at: u32 splits: bool count: u32 = 0 }
 
+/// Why the memory check could not follow a function all the way.
+export enum Gap: u8 { clear = 0 place = 1 turns = 2 block = 3 calls = 4 }
+
 /// When the flows of a function were followed last, as [Checking.steps] counts, and when that last found that it keeps
 /// or does more. What it finds follows from the functions that it calls, and from what is known of the members of the
 /// structs that it asked for. So as long as these are the same nothing new comes of following it again.
@@ -975,7 +982,7 @@ export struct Followed {
   moved: u32 = 0
   asks: Spans.Span = Spans.Span()  /// These structs, in [Checking.asks].
   is_good: bool = false            /// Whether nothing was wrong,
-  lets_go: bool = false            /// and whether some of what it does could not be followed ([Spent.Went]).
+  gap: Gap = .clear                 /// and what it could not follow.
 }
 
 export struct Checking {
@@ -1087,7 +1094,7 @@ export struct Checking {
   insides: Lists.List(u64)       /// The buffers of blocks that are handed over.
   origins: Lists.List(Origin)    /// Where they lead, as far as it is known.
   levels: Lists.List(u32)        /// How many views lead through each type, and one more, where that was asked.
-  calls_to: Lists.List(Spans.Span)     /// For each [Goes.called] what the function does with the places.
+  calls_to: Lists.List(Call)     /// For each [Goes.called] what the function does with the places.
   ties: Lists.List(Tie)
   tells: Lists.List(Told)        /// What functions do with memory.
   facts: Lists.List(Fact)        /// What lies in the memory of what in structs.
