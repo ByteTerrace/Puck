@@ -1053,8 +1053,9 @@ return kept        // `first[0]` here is E019
 
 It refuses only what it can trace. A view stays unchecked if it came through
 an address or from a foreign function. A view can show any number of places.
-`puckc check` names each function where it let go of a view and says why.
-It can lose track of a member or reach a limit on loops or calls.
+`puckc check` names each function where it let go of a view. It can lose track
+of a member or reach a limit on loops or calls. `link`, `compose` and `run`
+leave that to `check`.
 Nor does a [growing](../src/std/collections/growable.puck) list that moves end
 the views of its old block. An element that is put back into its list counts as
 the one that was there before. In a raw module, a reset to a number that is not

@@ -13,7 +13,14 @@
 ///
 /// Of a function that is called only this is known: what it takes from which source, what it gives back, which views it
 /// puts where, and through which of those that it finds it reads ([Checking.Told]). The declaration says it of who
-/// gives memory back, and of all others it is found here, so that they need not say it.
+/// gives memory back, and of all others it is found here, so that they need not say it. A place is said by the
+/// parameter or the result that leads there, over two views at most. Each block of memory that the function took has a
+/// number, by the first place that shows it, and what lies in it is said once, however deep that is ([named]).
+///
+/// Whoever leaves a type open knows neither how far behind a value of it something lies nor which views are in it. So a
+/// call first has the rows for its own types ([told_here]). A block that is handed over takes what lies in the
+/// arguments where the function has something of that type, and what it gives is known by the parameter that the block
+/// is. While it runs, that stands in place which the function has put there by then.
 ///
 /// A source is known by the place that it lies in, and a copy of it stands for the same memory, so what a
 /// `Supplies.Supply` gave ends with the arena that it was opened on. What a function finds in a struct came there in
@@ -26,6 +33,9 @@
 /// [Sort.part], and an element by a number that is not known may be each one of its row. A choice hangs on what it
 /// asked, and so does what ends by it or in one arm ([Hang]). Where that is asked again it is known which way it went,
 /// until a loop turns.
+///
+/// A set of places is one number however many they are ([PlaceSets]). Where something is not followed to its end, that
+/// is a [Checking.Gap], and `puckc check` names the function: nothing is let go without a word.
 module Spent
 import Bounds
 import Checking
@@ -45,9 +55,9 @@ const nowhere: u32 = Pir.nowhere
 
 /// The mark of a distance that is this far and by any number of elements further.
 export const loose: u32 = 1 << 30
-/// From here on a [Checking.Flow.by] of [Checking.Goes.read] says of no step but of a place of a call how many bytes
-/// that shows, or 0 where nobody knows.
-export const wide: u32 = 1 << 31
+/// The [Checking.Flow.by] of a flow that only [Escapes] asks for: it says of all that a call is given what may lead
+/// where.
+export const unasked: u32 = nowhere - 1
 // A distance that is not known.
 const anywhere: u32 = loose - 1
 
@@ -1375,21 +1385,6 @@ positional fn content(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> Seen
   return seen
 }
 
-// The same wherever in the thing [of] it lies, up to [bytes] behind [at], or anywhere if that is 0. Of what is over
-// nothing is said.
-positional fn all_in(c: &Checking.Checking, w: &Work, of: u32, at: u32, bytes: u32) -> u64 {
-  var set = if begins_empty(&w, of) then u64(0) else from_start(&c, &w, of, if bytes == 0 then anywhere else at)
-  let from = at & (loose - 1)
-  for one in w.now.cells.used() {
-    let far = one.at & (loose - 1)
-    if one.of == of and (bytes == 0 or at == anywhere or (far >= from and far - from < bytes)) {
-      set = w.sets.both(set, one.set)
-      if one.is_filled and begins_empty(&w, of) { set = w.sets.both(set, from_start(&c, &w, of, one.at)) }
-    }
-  }
-  return set
-}
-
 // Puts the view [seen] where [set] leads, [at] into that. Only a place that is one for sure is another one then.
 positional fn store(c: &Checking.Checking, w: &Work, set: u64, at: u32, seen: Seen, when: u32) {
   if set == 0 { return }
@@ -1815,11 +1810,17 @@ positional fn seen_in(c: &Checking.Checking, w: &Work, set: u64, at: u32) -> See
   return seen
 }
 
-// A type in the code of the function that is called, which may leave some open, and what it is in the call at hand.
-struct Twin { body: u32 = 0 here: u32 = 0 }
+// The type of what a function is given for [param]: of a block that is what the block gives.
+positional fn given_type(c: &Checking.Checking, param: Checking.Param) -> u32 {
+  let is = c.row(param.type.type).is
+  return if is.form == .behaviour then is.of else param.type.type
+}
 
-// What the number [nth] of a value of [type] is.
-positional fn leaf_twin(c: &Checking.Checking, type: Twin, nth: u32) -> Twin {
+/// A type in the code of the function that is called, which may leave some open, and what it is in the call at hand.
+export struct Twin { body: u32 = 0 here: u32 = 0 }
+
+/// What the number [nth] of a value of [type] is.
+export positional fn leaf_twin(c: &Checking.Checking, type: Twin, nth: u32) -> Twin {
   var own = type
   var left = nth
   for _ in 0..Checking.most_nested {
@@ -1922,8 +1923,8 @@ positional fn spot_here(
   } else {
     let nth = root.key / Checking.most_leaves
     let whole = Twin(
-      body = (c.params.get(body.params.at + nth) else Checking.Param()).type.type,
-      here = (c.params.get(own.params.at + nth) else Checking.Param()).type.type,
+      body = given_type(&c, c.params.get(body.params.at + nth) else Checking.Param()),
+      here = given_type(&c, c.params.get(own.params.at + nth) else Checking.Param()),
     )
     type = leaf_twin(&c, whole, root.key % Checking.most_leaves)
   }
@@ -2711,7 +2712,10 @@ positional fn sources_at(c: &Checking.Checking, w: &Work, holders: u64, at: u32)
   while left != 0 bound nowhere {
     let place = place_at(&w, PlaceSets.head(left), at)
     left = w.sets.tail(left)
-    if place.at == anywhere { continue }
+    if place.at == anywhere {
+      w.gap = .place
+      continue
+    }
     let own = w.thing(place.of)
     let one = w.now.cells.get(cell_at(&w.now, place.of, place.at)) else Cell(of = place.of, at = place.at)
     let is_known = own.sort == .param or (is_shown(own) and w.thing(own.of).sort == .param)
@@ -3246,15 +3250,17 @@ positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
     join(&c, &w, one)
     return
   }
-  if not w.now.is_reached { return }
+  if not w.now.is_reached or ((one.goes == .read or one.goes == .same) and one.by == unasked) { return }
   if is_busy(one) { change(&w, &w.now) }
   match one.goes {
     param {
       let own = c.functions.get(w.function) else { return }
       let param = c.params.get(own.params.at + one.to / Checking.most_leaves) else { return }
-      let type = leaf_type(&c, param.type.type, one.to % Checking.most_leaves)
+      let type = leaf_type(&c, given_type(&c, param), one.to % Checking.most_leaves)
       let made = number(&c, &w, shown_by_type(&c, Thing(sort = .param, of = one.to), type))
-      if let to = &w.leads[one.from] { to = Lead(set = bit(made), born = 0) }
+      if let to = &w.leads[one.from] {
+        to = Lead(set = w.sets.both(to.set, bit(made)), born = if one.by == 0 then 0 else w.at)
+      }
     }
     made {
       let is_known = one.by != nowhere
@@ -3367,8 +3373,7 @@ positional fn join(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
 }
 
 positional fn read(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
-  let is_place = one.by >= wide and one.by != nowhere
-  if not is_place { use(&c, &w, one.from, 0, .through) }
+  use(&c, &w, one.from, 0, .through)
   let from = w.leads[one.from] else { return }
   var seen = Seen()
   var left = from.set
@@ -3376,22 +3381,14 @@ positional fn read(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
     let place = place_at(&w, PlaceSets.head(left), from.at)
     let if_ = condition(&w, PlaceSets.head(left))
     left = w.sets.tail(left)
-    if is_place {
-      seen.set = w.sets.both(seen.set, all_in(&c, &w, place.of, place.at, one.by - wide))
-      seen.at = anywhere
-    } else {
-      let there = only_if(&c, &w, content(&c, &w, place.of, plus(place.at, one.by)), if_)
-      seen = either_of(&c, &w, seen, Seen(set = there.set, at = there.at, over = there.over))
-    }
+    seen = either_of(&c, &w, seen, only_if(&c, &w, content(&c, &w, place.of, plus(place.at, one.by)), if_))
   }
-  let more = if w.has_values and not is_place then bit(number(&c, &w, Thing(sort = .value, of = w.at))) else 0
+  let more = if w.has_values then bit(number(&c, &w, Thing(sort = .value, of = w.at))) else 0
+  // What a block takes can come from several places.
+  let had = w.leads[one.to] else { return }
+  let all = either_of(&c, &w, Seen(set = had.set, at = had.at, over = had.over), seen)
   if let to = &w.leads[one.to] {
-    to = Lead(
-      set = w.sets.both(w.sets.both(to.set, seen.set), more),
-      at = seen.at,
-      born = w.at,
-      over = max(to.over, seen.over),
-    )
+    to = Lead(set = w.sets.both(all.set, more), at = all.at, born = w.at, over = all.over)
   }
 }
 

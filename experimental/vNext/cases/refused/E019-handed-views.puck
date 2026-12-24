@@ -1,0 +1,84 @@
+// What a block takes, what it gives, and what it finds in place is followed.
+module Handed
+import Arenas
+import Lists
+import Supplies
+
+struct Named { name: [u8] title: [u8] }
+struct Held { key: u8 value: V last: [u8] } where V in zeroed
+
+fn each(all: &Lists.List(V), do: fn(one: V)) where V in zeroed { for one in all.used() { do(one = one) } }
+fn each_held(all: [Held(V)], do: fn(one: V)) where V in zeroed { for one in all { do(one = one.value) } }
+fn handed_on(all: &Lists.List(V), do: fn(one: V)) where V in zeroed { each(all = &all, do = do) }
+fn mapped(to: &Lists.List(V), r: &Supplies.Supply, do: fn(n: u32) -> V) where V in zeroed {
+  for k in 0..4u32 { r.push(&to, do(n = k)) }
+}
+fn result(do: fn(n: u32) -> V) -> V where V in zeroed { return do(n = 1) }
+fn with(to: &Named, title: [u8], do: fn(n: u32)) {
+  to.title = title
+  do(n = 1)
+  to.title = ""
+}
+
+// What a block is handed is a value of the type that the function leaves open, from where that has one.
+export fn of_elements(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  let two = stack(Lists.List(Named))
+  stays.push(&two, Named(name = text, title = gone))
+  each(all = &two, do = (x) { stays.push(&all, x.title) })
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+export fn of_members(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  let two = room([Held(Named); 2], &stays.from) else { return 0 }
+  for k in 0..2 { two[k] = Held(key = 1, value = Named(name = text, title = gone), last = text) }
+  each_held(all = two, do = (x) { stays.push(&all, x.title) })
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+export fn on_the_way(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  let two = stack(Lists.List(Named))
+  stays.push(&two, Named(name = text, title = gone))
+  handed_on(all = &two, do = (x) { stays.push(&all, x.title) })
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}
+
+// And what a block gives is found where the function puts it.
+export fn into_a_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let two = stack(Lists.List(Named))
+  mapped(to = &two, r = &stays, do = (k) { Named(name = text, title = gone) })
+  scratch.reset(0)
+  let one = two.get(0) else { return 0 }
+  return one.title[0] else 0  // says E019 "`one` is used after"
+}
+
+export fn as_result(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let one: Named = result(do = (k) { Named(name = text, title = gone) })
+  scratch.reset(0)
+  return one.title[0] else 0  // says E019 "`one` is used after"
+}
+
+// While a block runs, what the function has put in place stands there.
+export fn meanwhile(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
+  let gone: [u8] = room([u8; 4], &scratch.source) else { return 0 }
+  let all = stack(Lists.List([u8]))
+  let own = stack(Named)
+  own.name = text
+  with(to = &own, title = gone, do = (n) { stays.push(&all, own.title) })
+  scratch.reset(0)
+  let one = all.get(0) else ""
+  return one[0] else 0  // says E019 "`one` is used after"
+}

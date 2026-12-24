@@ -753,7 +753,9 @@ export enum Goes: u8 {
   moved = 14   /// The memory [Flow.to] begins with what lay there.
   room = 15    /// It leads to who gives the memory [Flow.to], which begins with what lay at [Flow.by].
   used = 16    /// Something is read or written there, by the name [Flow.to] if that is not 0, or it is handed on.
-  param = 17   /// The function was given it as [Flow.to], by a number of [Spot.key].
+  /// The function was given it as [Flow.to], by a number of [Spot.key], as it began or, if [Flow.by] is 1, here, by a
+  /// block: that is known by the number of the parameter that the block is.
+  param = 17
   /// The next [called] is given it as [Flow.to]. [Flow.by] says as [Spent.given] how far that lies into the whole value
   /// of an open type, and over how many views its type leads.
   given = 18
