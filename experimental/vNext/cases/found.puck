@@ -1,6 +1,7 @@
 /// `puckc find` goes through what the checker makes of itself too: the function through which one world asks another is
-/// declared by no line, so nobody says how often it runs.
+/// declared by no line, so nobody says how often it runs. `puckc ask` shows its machine code within that of the tick.
 // puckc find "y << n"
+// puckc ask Boat.tick --code
 module Sea
 export state { fish: u32 = 90 landed: [u32; 8] = 0 }
 export fn cast(own: &State, rod: asker in 0..8, size: u32 in 1..=20) -> u32 in 0..=20 {

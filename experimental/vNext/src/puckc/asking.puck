@@ -1043,7 +1043,8 @@ positional fn say_versions(a: &Answers.Answer, n: Symbols.Name, tree: &Grammar.T
     let before = a.text.text.count
     a.say(" (")
     let from = &Symbols.session_at(page(&a, n.page).session)[0]
-    if Estimates.time(&a.text, &from, page(&a, n.page).part, name) { a.say(")") } else { a.text.text.truncate(before) }
+    let known = Estimates.time(&a.text, &from, page(&a, n.page).part, name)
+    if known != .nothing { a.say(")") } else { a.text.text.truncate(before) }
   }
   if any(for x in c.functions.used() { x.versions.count != 0 and c.names.text(x.name) == n.of }) {
     a.say(if count == 0 then "  No callers instantiate this generic function.\n" else ".\n")
@@ -1056,7 +1057,8 @@ positional fn say_time(a: &Answers.Answer, n: Symbols.Name) {
   let from = &Symbols.session_at(page.session)[0]
   let before = a.text.text.count
   a.say("  Estimated Steam Deck time (spec/budget.md §2): ")
-  if not Estimates.time(&a.text, &from, page.part, n.of) {
+  let known = Estimates.time(&a.text, &from, page.part, n.of)
+  if known == .nothing {
     a.text.text.truncate(before)
     return
   }
@@ -1067,5 +1069,5 @@ positional fn say_time(a: &Answers.Answer, n: Symbols.Name) {
     }
   }
   a.say(". Top lines by estimated time:\n")
-  Estimates.lines(&a.text, &from, page.part, n.of)
+  Estimates.lines(&a.text, &from, page.part, n.of, known)
 }
