@@ -829,11 +829,20 @@ positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
   let bytes = kind.bytes()
   var made: u256 = 0
   for k in 0..min(bytes, 32) { made = made | (u256(frame[sat(at + k)] else 0) << (8 * k)) }
-  // The sign goes on in the higher bits.
+  // A full word has no higher bits to fill.
   let has_sign = kind.is_signed() or kind == .fixed64 or kind == .fixed32 or kind == .snorm16
-  let top = min(8 * bytes, 255)
-  if has_sign and top > 0 and (made >> (top - 1)) & 1 != 0 { return made | (~0u256 << top) }
+  let top = 8 * bytes
+  if has_sign and top > 0 and top < 256 and (made >> (top - 1)) & 1 != 0 { return made | (~0u256 << top) }
   return made
+}
+
+example {
+  let bytes = stack([u8; 32])
+  bytes[31] = 0x40
+  read_number(bytes, 0, .i256) == 1u256 << 254
+  bytes[31] = 0x80
+  read_number(bytes, 0, .i256) == 1u256 << 255
+  ~read_number(bytes, 31, .i8) == 127
 }
 
 /// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.
