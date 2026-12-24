@@ -73,6 +73,7 @@ export fn open(w: &Work, system: System, by: &Pages.System) -> bool {
   if not w.merge.open(&by) or not w.code.arena.open(by = &by, most = 1 << 36) { return false }
   w.code.room.open(&w.code.arena.source)
   w.code.rows.open(&w.merge.memory.source)
+  w.code.hold(&w.merge.to)
   return w.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
 }
 
@@ -136,6 +137,8 @@ positional fn weave_told(
   told: &Texts.Writer,
   watch: Watch,
 ) -> bool {
+  // Another copy can lie where this one does, so nothing is held behind this that was not held before.
+  let holder = c.holder
   Supplied.run(&c, &to, &m)
   let _ = Swaps.run(&c, &to, &m)
   Merged.keep(&c, &m, roots, false)
@@ -154,6 +157,7 @@ positional fn weave_told(
   Blocks.run(&c, &to, &m, stays)
   tell(watch, .blocks)
   Merged.keep(&c, &m, roots, false)
+  c.holder = holder
   if c.room.short or c.rows.short {
     told.write("the system gives no memory for the code")
     return false

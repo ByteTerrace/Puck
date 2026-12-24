@@ -61,6 +61,7 @@ export positional fn clear(g: &Merge, c: &Edited.Code, to: &Edited.Written) {
   c.arena.reset(0)
   c.forget(&to, false)
   c.rows.open(&g.memory.source)
+  c.hold(&g.to)
   g.to = empty
   Edited.empty(&g.linked, false)
   Edited.empty(&g.origins, false)
@@ -409,7 +410,7 @@ export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest
     for one in m.externals.used() { if (places[one.name] else 0) != 0 { kept.push(&externals, one) } }
   }
   if room.short or kept.short { return }
-  Growable.free(of = &m.functions, from = &kept.from)
+  if c.holder.is(&m) { Growable.free(of = &m.functions, from = &kept.from) }
   m.functions = functions
   m.tables = tables
   m.cells = cells

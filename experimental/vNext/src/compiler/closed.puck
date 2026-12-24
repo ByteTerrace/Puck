@@ -749,6 +749,7 @@ positional fn openings(c: &Edited.Code, m: &Pir.Module, s: &Closer, f: Pir.Funct
 /// Leaves no open type in [m]: a function that had any is an empty one of its name now, and behind the others stand the
 /// versions that calls ask for. [c] and [to] are room to work in.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
+  c.own_functions(&m)
   if not any(for one in m.openings.used() { one.is_type }) { return }
   let s = stack(Closer)
   s.rows = Merged.by_symbol(&c.rows, &m)

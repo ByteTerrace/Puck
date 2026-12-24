@@ -10,6 +10,7 @@
 /// The code is that of the baseline target on the processor of a Steam Deck (Zen 2), or that of the upper target on Zen
 /// 4.
 raw module Priced
+import Arenas
 import Backend
 import CallTimes
 import Cores
@@ -25,6 +26,7 @@ import Located
 import Merged
 import Pages
 import Pir
+import PirText
 import Programs
 import Reserves
 import Selection
@@ -86,7 +88,8 @@ export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
   return b.weave(&m, roots, separate) and b.link(&by, &m, roots)
 }
 
-/// Puts small functions of [m] into those that call them.
+/// Puts small functions of [m] into those that call them. [m] can be a copy of a module that is priced again: the rows
+/// of that one stay as they are.
 export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool) -> bool {
   let told = stack(Texts.Writer(to = &b.why))
   if not separate {
@@ -95,12 +98,41 @@ export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bo
     return is_done
   }
   let c = &b.code
+  let holder = c.holder
   Supplied.run(&c, &b.made, &m)
   Merged.keep(&c, &m, roots, false)
   let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
   Views.fill(to = says, value = .kept | .stays)
   Inliner.run(&c, &b.made, &m, says)
+  c.holder = holder
   return not c.room.short and not c.rows.short
+}
+
+// Two functions of one module, each woven alone in a copy that holds the same rows, the last one first.
+example {
+  let first = "\nfn @f(%a: u32) -> (u32) effect pure {\n  %b = add.wrap %a, %a\n  return %b\n}\n"
+  let last = "\nfn @g(%x: u32) -> (u32) effect pure {\n  %y = xor %x, %x\n  return %y\n}\n"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = room.joined(["module m\n", first, last]), to = &m, told = &w, from = &arena.source)
+  let b = stack(Bench)
+  b.code.arena.over(stack([u8; 65536]))
+  b.code.room.open(&b.code.arena.source)
+  b.code.rows.open(&arena.source)
+  let names: [[u8]] = ["g", "f"]
+  for name in names {
+    let own = stack(Pir.Module)
+    own = m
+    let symbol = Pir.find(of = &m, name = name) else 0
+    b.weave(&own, [symbol], false)
+    let made = stack(Lists.List(u8))
+    PirText.write(to = &made, of = &own, from = &arena.source)
+    made.used() == room.joined(["module m\n", if name == "f" then first else last])
+  }
 }
 
 /// Makes the machine code of [m] and opens the price model for it.
