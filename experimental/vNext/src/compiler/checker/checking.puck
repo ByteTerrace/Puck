@@ -727,7 +727,9 @@ export enum Goes: u8 {
   gets = 20
   /// The function gives it as the number [Flow.to] of its result, here, by the name [Flow.by] if that is not 0.
   answer = 21
-  either = 22  /// One of two ways begins. If [Flow.by] is not 0 it is the first one if a parameter is so: [Told.when].
+  /// One of two ways begins. It is the first one if [Flow.from] is so, by [Spent.when] of the value that is asked. If
+  /// that is a parameter, [Flow.by] is its [Told.when].
+  either = 22
   way = 23     /// Such a way ends, and goes on as [Flow.by] says: 0, or as in [Exit].
   met = 24     /// Behind both of them.
   turns = 25   /// The turns of a loop begin,
@@ -820,7 +822,7 @@ export struct Told {
   into: Spot = Spot()
   /// For [Does.ends] and [Does.drops], 1 more than the [Spot.key] of the number that says since when, or 0. For what
   /// stands at [into], 0, or 2 more than twice the key of the truth value that has to be so, and 1 more if it has to
-  /// hold.
+  /// hold. What ends has that in the [Spot.at] of [into].
   when: u32 = 0
   /// Whether that is so while the function runs what it was given, and not in the end.
   during: bool = false

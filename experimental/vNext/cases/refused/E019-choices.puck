@@ -1,0 +1,66 @@
+// What may be one of several places is each of them: for what ends, and for what memory was taken from.
+module Choices
+import Arenas
+
+struct Pair { a: Arenas.Arena b: Arenas.Arena name: [u8] }
+struct Row { all: [Arenas.Arena; 4] }
+enum Way { a b }
+
+fn ended_member(p: &Pair, c: bool) -> u32 {
+  let own = room([u32; 4], &p.a.source) else { return 0 }
+  let from = if c then &p.a else &p.b
+  from.reset(0)
+  return own[0]  // says E019 "`own` is used after `from.reset(0)`"
+}
+fn taken_member(p: &Pair, c: bool) -> u32 {
+  let own = room([u32; 4], if c then &p.a.source else &p.b.source) else { return 0 }
+  p.a.reset(0)
+  return own[0]  // says E019 "`own` is used after `p.a.reset(0)`"
+}
+fn taken_parameter(a: &Arenas.Arena, b: &Arenas.Arena, c: bool) -> u32 {
+  let own = room([u32; 4], if c then &a.source else &b.source) else { return 0 }
+  b.reset(0)
+  return own[0]  // says E019 "`own` is used after `b.reset(0)`"
+}
+fn by_a_match(p: &Pair, way: Way) -> u32 {
+  let own = room([u32; 4], &p.b.source) else { return 0 }
+  (match way { a { &p.a } b { &p.b } }).reset(0)
+  if way == .a { return 0 }
+  return own[0]  // says E019 "gave its memory back"
+}
+fn ended_element(r: &Row, k: u32) -> u32 {
+  let own = room([u32; 4], &r.all[2].source) else { return 0 }
+  if let one = &r.all[k] { one.reset(0) }
+  return own[0]  // says E019 "`own` is used after `one.reset(0)`"
+}
+fn taken_element(all: &[Arenas.Arena], k: u32) -> u32 {
+  if length(all) < 4 { return 0 }
+  let one = &all[k] else { return 0 }
+  let own = room([u32; 4], &one.source) else { return 0 }
+  all[2].reset(0)
+  return own[0]  // says E019 "`own` is used after `all[2].reset(0)`"
+}
+fn end_one(p: &Pair, c: bool) { (if c then &p.a else &p.b).reset(0) }
+fn by_a_call(p: &Pair) -> u32 {
+  let own = room([u32; 4], &p.a.source) else { return 0 }
+  end_one(p = &p, c = true)
+  return own[0]  // says E019 "`own` is used after `end_one(p = &p, c = true)`"
+}
+fn on_its_way(p: &Pair, c: bool) -> u32 {
+  p.name = room([u8; 4], &p.a.source) else { return 0 }
+  (if c then &p.a else &p.b).reset(0)
+  if not c { return 0 }
+  return u32(p.name[0] else 0)  // says E019 "gave its memory back"
+}
+// The other turn may have gone the other way.
+fn in_turns(p: &Pair, n: u32) -> u32 {
+  let own = room([u32; 4], &p.a.source) else { return 0 }
+  var sum: u32 = 0
+  for k in 0..n {
+    let c = k % 2 == 0
+    (if c then &p.a else &p.b).reset(0)
+    if c { continue }
+    sum = sat(sum + own[0])  // says E019 "`own` is used after"
+  }
+  return sum
+}
