@@ -86,6 +86,7 @@ struct Thing {
   of: u32 = 0
   at: u32 = 0
   from: u256 = 0
+  named: u32 = nowhere  // For a taken thing, its first place in the interface, by [Work.names].
   type: u32 = 0        // The struct that it is, or 0 if that is not known.
   stride: u32 = 0      // The bytes of an element if it is a row of them.
   is_fixed: bool = false  // Whether what leads there only reads, so that nobody stores anything there.
@@ -151,6 +152,7 @@ struct Work {
   rows: [Checking.Flow]
   at: u32                          // The row that it is at.
   things: Lists.List(Thing)
+  names: Lists.List(Checking.Spot)
   slots: &[u32]                    // Where in [things] each lies, one more than that, by its hash.
   parts: u256                      // Which of them are parts of others.
   leads: &[Lead]
@@ -2178,13 +2180,14 @@ positional fn find(c: &Checking.Checking, w: &Work, puts: &Lists.List(Put), one:
 positional fn shown_by(c: &Checking.Checking, w: &Work, one: Checking.Told, by: u32) -> Seen {
   let seen = found_at(&c, &w, one.from, by)
   if one.does != .takes { return seen }
-  return Seen(set = bit(take_new(&c, &w, seen.set)))
+  return Seen(set = bit(take_new(&c, &w, seen.set, one.from.within)))
 }
 
 // The memory that the step or call at hand takes of the sources [from]. What it took in the last turn of a loop is
 // another one, of which nothing is left if it ended.
-positional fn take_new(c: &Checking.Checking, w: &Work, from: u256) -> u32 {
-  let made = number(&c, &w, Thing(sort = .taken, of = w.at, from = from))
+positional fn take_new(c: &Checking.Checking, w: &Work, from: u256, name: u32) -> u32 {
+  let at = sat(2 * name)
+  let made = number(&c, &w, Thing(sort = .taken, of = w.at, at = at, from = from))
   if made == rest { return rest }
   if end_of(&w.now, made).at != 0 {
     empty(&w, made)
@@ -2192,7 +2195,7 @@ positional fn take_new(c: &Checking.Checking, w: &Work, from: u256) -> u32 {
   }
   // All that it took in turns before is one.
   if not any(for one in w.now.cells.used() { one.of == made or whole(&w, one.set) & bit(made) != 0 }) { return made }
-  let older = number(&c, &w, Thing(sort = .taken, of = w.at, at = 1, from = from))
+  let older = number(&c, &w, Thing(sort = .taken, of = w.at, at = sat(at + 1), from = from))
   let had = stack(Lists.List(Cell))
   for k in 0..w.now.cells.count {
     let one = &w.now.cells.used()[k] else { break }
@@ -2255,6 +2258,7 @@ positional fn put_all(c: &Checking.Checking, w: &Work, all: [Put]) {
   }
   for one in all {
     if one.into.key >= Checking.result_key {
+      if one.into.deep != 1 { continue }
       for x in w.gets.used() {
         if x.leaf == one.into.key - Checking.result_key {
           put_in(&c, &w, x.set, plus(one.into.within, one.by), one.seen)
@@ -2263,6 +2267,15 @@ positional fn put_all(c: &Checking.Checking, w: &Work, all: [Put]) {
     } else if one.into.deep > 1 {
       put_at(&c, &w, one.into, one.by, one.seen)
       if one.copies != 0 { copy_in(&c, &w, holders(&c, &w, one.into), one.copies) }
+    }
+  }
+  // Only now do we know what the views in the result show.
+  for one in all {
+    if one.into.key < Checking.result_key or one.into.deep != 2 { continue }
+    for x in w.gets.used() {
+      if x.leaf != one.into.key - Checking.result_key { continue }
+      let inner = seen_in(&c, &w, x.set, one.into.at)
+      put_in(&c, &w, inner.set, plus(one.into.within, one.by), one.seen)
     }
   }
 }
@@ -3008,7 +3021,13 @@ positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
         // What lies in the memory that it gives is known here.
         let cell = w.now.cells.get(k) else { break }
         if w.thing(cell.of).sort == .taken and whole(&w, from.set) & bit(cell.of) != 0 {
-          note_view(&c, &w, Checking.Spot(key = Checking.result_key | one.to, deep = 1, within = cell.at), cell, false)
+          let key = Checking.result_key | one.to
+          note_view(&c, &w, Checking.Spot(key = key, deep = 1, within = cell.at), cell, false)
+          let shown = whole(&w, cell.set)
+          for x in w.now.cells.used() {
+            if shown & bit(x.of) == 0 or w.thing(x.of).sort != .taken { continue }
+            note_view(&c, &w, Checking.Spot(key = key, deep = 2, at = cell.at, within = x.at), x, false)
+          }
         }
       }
     }
@@ -3097,7 +3116,7 @@ positional fn read(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
 positional fn taken(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
   w.changed = sat(w.changed + 1)
   let source = (w.leads[one.from] else Lead()).set
-  let made = take_new(&c, &w, source)
+  let made = take_new(&c, &w, source, 0)
   if one.by != nowhere {
     use(&c, &w, one.by, 0, .through)
     let had = whole(&w, (w.leads[one.by] else Lead()).set)
@@ -3171,6 +3190,17 @@ positional fn comes_near(w: &Work, set: u256, key: u32) -> bool {
   return false
 }
 
+// Tell apart what one call takes from one source. Name it by the first place that shows it, so two views of
+// one allocation still agree. Many allocations that reach the same place need only one name, even in a cycle.
+positional fn named(c: &Checking.Checking, w: &Work, of: u32, into: Checking.Spot) -> u32 {
+  let one = &w.things.used()[of] else { return 0 }
+  if one.named == nowhere {
+    one.named = first_position(for x in w.names.used() where x == into) else w.names.count
+    if one.named == w.names.count { put(&c, &w.names, into) }
+  }
+  return one.named
+}
+
 // Notes for each thing of [set] that a view at [into] shows it, [far] behind where that begins, as far as those know it
 // who call this function. That it is what was there before counts only if it [is_new].
 positional fn note_set(
@@ -3194,7 +3224,8 @@ positional fn note_set(
         let pool = w.thing(tzcnt(pools))
         pools = pools & (pools - 1)
         if not is_shown(pool) or w.thing(pool.of).sort != .param { continue }
-        let from = Checking.Spot(key = w.thing(pool.of).of, deep = 1, at = pool.at)
+        let name = named(&c, &w, place.of, into)
+        let from = Checking.Spot(key = w.thing(pool.of).of, deep = 1, at = pool.at, within = name)
         note(&c, &w, Checking.Told(does = .takes, from = from, into = into, when = when, during = during))
       }
       continue

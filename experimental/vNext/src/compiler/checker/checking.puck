@@ -825,7 +825,8 @@ export struct Spot {
   deep: u32 = 0
   /// With [Spent.loose] it may lie further, by whole elements.
   at: u32 = 0
-  /// Over two views, how many bytes behind what the second one shows. All further ones count as that.
+  /// On the source of a [Does.takes], the local name of the allocation. Over two views, how many bytes behind what the
+  /// second one shows. All further ones count as that.
   within: u32 = 0
 }
 export const most_leaves: u32 = 64
