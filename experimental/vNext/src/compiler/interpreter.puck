@@ -67,7 +67,7 @@ export struct Claim { least: i128 = 0 greatest: i128 = 0 times: u64 = 0 }
 /// A step with all that is known of it before it runs. Its lanes count from the first one of its call.
 export struct Row {
   op: Pir.Op           // that of the step, or `nothing` for one that [short] has no answer for
-  wide: Pir.Op         // and then that of the step again if [broad] may have one
+  wide: Pir.Op         // and then that of the step again if [broad] may have one, or [short] for each of its lanes
   mode: Pir.Mode       // what a number becomes that is not one from [low] to [high]
   lanes: u8            // how many lanes it gives, loads or stores
   each: u32 in 0..=32  // the bytes of one
@@ -77,6 +77,9 @@ export struct Row {
   // What the top bit of the first two operands counts below zero, or 0 for numbers without a sign.
   first: u64 in 0..=1 << 63
   second: u64 in 0..=1 << 63
+  // How far apart the lanes of the first two operands lie: 0 for one that stands for all.
+  first_apart: u32 in 0..=1
+  second_apart: u32 in 0..=1
   number: i64          // that of the step, a constant or an address, or where the buffer of a `stack` begins
   // The first lanes of its operands. A loop counts its turns in [a] and gives the count to its code in [b]. A `next`
   // has its condition in [a].
@@ -333,9 +336,16 @@ positional fn plan(row: &Row, step: Pir.Step, type: Pir.Type, a: Pir.Type, b: Pi
   row.first = top(a.kind)
   row.second = top(b.kind)
   if u8(op) >= u8(Pir.Op.vector) { return }
-  let is_one = type.lanes == 1 and a.lanes == 1 and b.lanes == 1 and row.each <= 8
+  let is_one = type.lanes == 1 and a.lanes == 1 and b.lanes == 1
+  let is_each = type.lanes > 1
+      and (a.lanes == type.lanes or a.lanes == 1)
+      and (b.lanes == type.lanes or b.lanes == 1)
+      and op != .constant
+      and op != .select
   if op == .constant { row.number = wrap(i64(numbers[0] else 0)) }
-  if not is_one
+  if not (is_one or is_each)
+      or row.each > 8
+      or (is_one and is_words(op))
       or (op != .constant and op != .select and not (is_whole(kind) and is_whole(a.kind) and is_whole(b.kind))) {
     row.op = .nothing
     row.plan_broad(step, type, a, b, numbers)
@@ -346,13 +356,27 @@ positional fn plan(row: &Row, step: Pir.Step, type: Pir.Type, a: Pir.Type, b: Pi
   row.mode = if op == .convert or op == .wrap or op == .raw then .wrap
       else if op == .narrow then .saturate
       else step.mode
+  if is_each {
+    row.op = .nothing
+    row.wide = op
+    row.first_apart = if a.lanes == 1 then 0 else 1
+    row.second_apart = if b.lanes == 1 then 0 else 1
+  }
   if op != .prove { return }
   row.low = sat(i128(Evaluator.number(a.kind, numbers[0] else 0)))
   row.high = sat(i128(Evaluator.number(a.kind, numbers[1] else 0)))
   if step.traits & .nonzero != .nonzero { return }
   if row.low == 0 { row.low = 1 }
   if row.high == 0 { row.high = -1 }
-  if row.low < 0 and row.high > 0 { row.op = .nothing }
+  if row.low < 0 and row.high > 0 {
+    row.op = .nothing
+    row.wide = .nothing
+  }
+}
+
+// Whether [short] leaves [op] to [broad] also for words.
+positional fn is_words(op: Pir.Op) -> bool {
+  return op.within(.rotate_left, .gather) or op.within(.count_ones, .trailing_zeros)
 }
 
 // The same for [broad]. The ends of a claim are bits there.
@@ -385,9 +409,8 @@ positional fn top(kind: Kinds.Kind) -> u64 in 0..=1 << 63 {
 }
 
 // What a step gives for the bits of its operands, just as [Evaluator.evaluate] says, or `none` where that has no answer
-// or the step has to go the long way.
-positional fn short(row: &Row, x: u64, y: u64, z: u64) -> u64? {
-  let op = row.op
+// or the step has to go the long way. The operation is [op], that of [row] for one lane.
+positional fn short(row: &Row, op: Pir.Op, x: u64, y: u64, z: u64) -> u64? {
   if op == .nothing { return none }
   if op == .constant { return wrap(u64(row.number)) }
   if op == .select { return if x != 0 then y else z }
@@ -498,6 +521,15 @@ positional fn broad(row: &Row, x: u128, y: u128, z: u128) -> Broad? {
     made = x ^ y
   } else if op == .convert or op == .wrap {
     made = x & mask
+  } else if op == .divide or op == .remainder {
+    if y == 0 { return none }
+    made = if op == .divide then x / y else x % y
+  } else if op == .least {
+    made = min(x, y)
+  } else if op == .greatest {
+    made = max(x, y)
+  } else if op == .multiply_carryless or op == .deposit or op == .gather {
+    made = Evaluator.worded(op, x, y)
   } else if op == .count_ones {
     made = popcount(x)
   } else if op == .trailing_zeros {
@@ -568,7 +600,7 @@ property(seed: u64) {
       op == .prove
       continue
     }
-    let made = row.short(wrap(u64(lanes[0])), wrap(u64(lanes[1])), wrap(u64(lanes[2]))) else {
+    let made = row.short(op, wrap(u64(lanes[0])), wrap(u64(lanes[1])), wrap(u64(lanes[2]))) else {
       count == 0
       continue
     }
@@ -578,9 +610,10 @@ property(seed: u64) {
 
 const broad_kinds: [Kinds.Kind] = [.u8, .u16, .u32, .u64, .u128, .bool, .ptr]
 const broad_ops: [Pir.Op] = [
-  .add_carry, .subtract_borrow, .multiply_wide, .add, .subtract, .multiply, .shift_left, .shift_right, .rotate_left,
-  .rotate_right, .count_ones, .trailing_zeros, .leading_zeros, .bits_and, .bits_or, .bits_xor, .convert, .wrap,
-  .equal, .unequal, .less, .at_most, .greater, .at_least, .prove
+  .add_carry, .subtract_borrow, .multiply_wide, .multiply_carryless, .deposit, .gather, .add, .subtract, .multiply,
+  .divide, .remainder, .least, .greatest, .shift_left, .shift_right, .rotate_left, .rotate_right, .count_ones,
+  .trailing_zeros, .leading_zeros, .bits_and, .bits_or, .bits_xor, .convert, .wrap, .equal, .unequal, .less, .at_most,
+  .greater, .at_least, .prove
 ]
 
 // The same of [broad], which may leave more to the evaluator: what it answers is so.
@@ -588,16 +621,16 @@ property(seed: u64) {
   for k in 0..length(broad_ops) {
     let op = broad_ops[k]
     let draw = hash(wrap(seed + k))
-    // The first three are for words, and the last two kinds are only compared or have their bits put together.
+    // The first six are for words, and the last two kinds are only compared or have their bits put together.
     let takes_all = op.within(.bits_and, .bits_xor) or op.is_comparison() or op == .prove
-    let kind = if k < 3 then Kinds.Kind.u64 else broad_kinds[(draw >> 8) % (if takes_all then 7 else 5)]
+    let kind = if k < 6 then Kinds.Kind.u64 else broad_kinds[(draw >> 8) % (if takes_all then 7 else 5)]
     let from = if op == .convert or op == .wrap then broad_kinds[(draw >> 16) % 5] else kind
     let step = Pir.Step(
       op = op,
       mode = if op.within(.add, .multiply) or op == .shift_left then Pir.Mode((draw >> 24) % 3) else .proved,
       traits = if op == .prove and (draw >> 32) & 1 == 1 then .nonzero else .none,
     )
-    let type = Pir.single(kind = if op.is_comparison() then .bool else if op == .multiply_wide then .u128 else kind)
+    let type = Pir.single(kind = if op.is_comparison() then .bool else if k == 2 or k == 3 then .u128 else kind)
     let lanes = stack([wide_drawn(from, hash(draw)), wide_drawn(kind, hash(wrap(draw + 1))), draw & 1])
     let numbers = stack([wide_drawn(from, hash(wrap(draw + 3))), wide_drawn(from, hash(wrap(draw + 4)))])
     let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
@@ -806,7 +839,7 @@ positional fn runs(r: &Run) -> Stop {
     let y: u64 = wrap(lanes[row.b] else 0)
     var next = wrap(at + 1)
     if u8(op) < u8(Pir.Op.vector) or op == .index or op == .offset {
-      let made = row.short(x, y, wrap(u64(lanes[row.c] else 0))) else {
+      let made = row.short(op, x, y, wrap(u64(lanes[row.c] else 0))) else {
         if not row.goes_broad(&lanes) { break }
         at = next
         continue
@@ -869,15 +902,39 @@ positional fn runs(r: &Run) -> Stop {
   return stop
 }
 
-// Puts into [lanes] what [broad] says of a step, if it has an answer.
+// Puts into [lanes] what [broad] says of a step, or [short] of each of its lanes, if they have an answer.
 positional fn goes_broad(row: &Row, lanes: &[u128]) -> bool {
   if row.wide == .nothing { return false }
+  if row.lanes > 1 {
+    for k in 0..u32(row.lanes) {
+      let x: u64 = wrap(lanes[row.a + u64(k * row.first_apart)] else 0)
+      let y: u64 = wrap(lanes[row.b + u64(k * row.second_apart)] else 0)
+      let made = row.short(row.wide, x, y, 0) else { return false }
+      lanes[u64(row.to) + k] = made else { return false }
+    }
+    return true
+  }
   let gives = row.broad(lanes[row.a] else 0, lanes[row.b] else 0, lanes[row.c] else 0) else { return false }
   lanes[row.to] = gives.made else { return false }
   if row.wide == .add_carry or row.wide == .subtract_borrow {
     lanes[u64(row.to) + 1] = gives.carry else { return false }
   }
   return true
+}
+
+// Each lane of a vector goes by itself, beside the one lane of a number that stands for all.
+example {
+  let row = stack(Row(a = 0, b = 2, to = 3))
+  let two = Pir.vector(kind = .u32, lanes = 2)
+  let one = Pir.single(kind = .u32)
+  let lanes = stack([5u128, 7, 1, 0, 0])
+  row.plan(Pir.Step(op = .subtract), two, two, one, [])
+  row.goes_broad(&lanes) and lanes[3] == 4 and lanes[4] == 6
+  row.plan(Pir.Step(op = .shift_left, mode = .wrap), two, two, one, [])
+  row.goes_broad(&lanes) and lanes[3] == 10 and lanes[4] == 14
+  lanes[2] = 6
+  row.plan(Pir.Step(op = .subtract), two, two, one, [])
+  not row.goes_broad(&lanes)
 }
 
 // Runs the step that the current call stands at, the long way.
