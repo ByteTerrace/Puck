@@ -34,6 +34,7 @@ export enum Reason: u16 {
   conversions_of_other_values = 33
   deep_expressions = 37
   deep_statements = 38
+  deep_ways = 457
   deep_types = 39
   draw_from_the_source = 410
   elements_of_other_values = 44
@@ -178,6 +179,7 @@ const rows: [Row] = [
   (.deep_expressions, "expressions that are nested too deeply", false),
   (.deep_statements, "statements that are nested too deeply", false),
   (.deep_types, "types that are nested too deeply", false),
+  (.deep_ways, "a block where more than 1000 lines may leave it", false),
   (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
   (.earlier_state, "what the state before was", false),
   (.elements_of_other_values, "elements of other values", false),
