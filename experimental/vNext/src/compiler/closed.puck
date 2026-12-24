@@ -372,8 +372,8 @@ positional fn compare(c: &Edited.Code, s: &Closer, at: u32) {
 // ---- Hashes
 
 // A hash as it is written out before the step [at] (`spec/arithmetic.md` §3): the bytes of the values one after the
-// other in words of 64 bits, which `Hashes` mixes.
-struct Hash { at: u32 mark: u32 name: u32 seed: u32 now: u32 word: u32 filled: u32 fold: u32 made: u32 }
+// other in words of 64 bits, which `MulCrc` mixes.
+struct Hash { at: u32 mark: u32 name: u32 now: u32 word: u32 filled: u32 fold: u32 made: u32 }
 
 positional fn put(c: &Edited.Code, h: &Hash, row: Pir.Step, reads: [u32], type: Pir.Type) -> u32 {
   wrap(h.made += 1)
@@ -389,7 +389,7 @@ positional fn number(c: &Edited.Code, h: &Hash, value: u64, type: Pir.Type) -> u
 }
 
 positional fn fold(c: &Edited.Code, h: &Hash) {
-  h.now = put(&c, &h, Pir.Step(op = .call, symbol = h.fold), [h.now, h.word, h.seed], word)
+  h.now = put(&c, &h, Pir.Step(op = .call, symbol = h.fold), [h.word, h.now], word)
 }
 
 // Puts [bytes] bytes, which are the number [bits], behind those before.
@@ -469,16 +469,14 @@ positional fn hash(c: &Edited.Code, m: &Pir.Module, s: &Closer, at: u32) {
   h.mark = row.mark
   h.name = c.result(at)
   h.word = nowhere
-  h.fold = Merged.hashes(&c.rows, &m, Merged.hash_fold)
-  let start = Merged.hashes(&c.rows, &m, Merged.hash_start)
+  h.fold = Merged.hash_step(&c.rows, &m)
   var count = reads.count
   if row.traits & .optional == .optional and count != 0 {
     count = sat(count - 1)
-    h.seed = c.listed(reads)[count] else nowhere
+    h.now = c.listed(reads)[count] else nowhere
   } else {
-    h.seed = number(&c, &h, 0, word)
+    h.now = number(&c, &h, 0, word)
   }
-  h.now = put(&c, &h, Pir.Step(op = .call, symbol = start), [h.seed], word)
   for k in 0..count {
     let v = c.listed(reads)[k] else { break }
     pieces(&c, &h, v)

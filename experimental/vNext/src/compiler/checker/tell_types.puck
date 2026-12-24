@@ -940,7 +940,7 @@ export positional fn for_script(c: &Checking.Checking, node: u32) {
 }
 
 export positional fn hash(c: &Checking.Checking, node: u32) {
-  stop(&c, node, .T011, "`hash` needs a type with no views\nhelp: To hash text, use `Hashes.of_text`.\nplaceholder: 0")
+  stop(&c, node, .T011, "`hash` needs a type with no views\nhelp: To hash text, use `MulCrc.hash`.\nplaceholder: 0")
 }
 
 export positional fn parameter(c: &Checking.Checking, node: u32) {
