@@ -391,7 +391,7 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     return none
   }
   if made.code.fault != .none {
-    told.write("room")
+    told.write("the system gives no memory for the code")
     return none
   }
   return l.keep(&m, name, &made, false, 0)
@@ -558,7 +558,17 @@ export positional fn open_beside(
   by: &Pages.System,
 ) -> bool {
   l.rules = of.terms.used()
-  if not l.open(target = of.target, by = &by) { return false }
+  return l.open(target = of.target, by = &by) and l.begin_beside(&of, &m, &own, &stays)
+}
+
+/// Does that for an [l] that is open for the target of [of] and has its rules.
+export positional fn begin_beside(
+  l: &Linker,
+  of: &Linker,
+  m: &Pir.Module,
+  own: &Pir.Module,
+  stays: &Supplies.Supply,
+) -> bool {
   own = m
   with_more(&stays, &own.text, 1 << 14)
   with_more(&stays, &own.symbols, 1 << 10)
@@ -601,11 +611,16 @@ export positional fn text_of(l: &Linker, m: &Pir.Module, row: u32, stays: &Suppl
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   let made = l.make(&m, (m.functions.get(row) else Pir.Function()).name, &told) else { return "" }
   let text = stays.copy(l.written(&m, made))
+  // What was made with too little memory can lack something.
+  if l.is_short() or stays.short { return "" }
   // Lists that grew for new names lie behind the mark.
   let has = stack([length(m.text.memory), length(m.symbols.memory), length(m.symbol_index.slots)])
   if has == had { l.arena.reset(mark) }
   return text
 }
+
+/// Whether [l] had too little memory for something. Then it makes nothing for [text_of] any more.
+export positional fn is_short(l: &Linker) -> bool { return l.room.short or l.keys.steps.room.short }
 
 /// Says that the store has the code of the function in row [row] only since it was made for this link.
 export positional fn note_ahead(l: &Linker, row: u32) {
@@ -1102,7 +1117,7 @@ export positional fn link(
     enter(&l.room, &to.tables_at, x.symbol, wrap(to.tables.count + 1))
     l.room.push_all(&to.tables, x.bytes)
   }
-  if l.room.short { told.write("room") }
+  if l.room.short { told.write("the system gives no memory for the code") }
   return not l.room.short
 }
 

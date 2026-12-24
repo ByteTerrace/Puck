@@ -173,9 +173,9 @@ positional fn one_of(w: &Work, v: u32) -> u32 {
 // ---- before the scan
 
 positional fn link(w: &Work, v: u32, tie: Tie, to: u32, depth: u8) {
-  w.supply.push(&w.links, Link(to = to, next = 0, tie = tie, depth = depth))
-  let number = sat(w.links.count - 1)
-  w.append(v, number, number)
+  let number = w.supply.put(&w.links, Link(to = to, next = 0, tie = tie, depth = depth))
+  // Without memory for it the last one that is there would come to lead to itself.
+  if number != Supplies.nowhere { w.append(v, number, number) }
 }
 
 // Puts the links from `first` to `last` behind those of `v`.
@@ -752,6 +752,7 @@ positional fn solve(f: &Machine.Function, allowed: u32, to: &Choice, from: &Memo
 positional fn solve_all(w: &Work, to: &Choice) {
   if not w.begin() { return }
   w.wishes()
+  if w.supply.short { return }
   w.join()
   for k in 0..length(w.values) {
     let v: u32 = wrap(length(w.values) - 1 - k)

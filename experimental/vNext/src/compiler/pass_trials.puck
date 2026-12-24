@@ -6,14 +6,17 @@
 /// second, and so on. A pass that keeps quiet about what it lacked gives other code than with enough memory.
 raw module PassTrials
 import Arenas
+import Backend
 import Blocks
 import Edited
 import Inliner
 import KeptSteps
+import Linker
 import Lists
 import Merged
 import Pir
 import PirText
+import Rules
 import Shortages
 import Stores
 import Supplied
@@ -318,5 +321,153 @@ property(pass: Pass, in_rows: bool) {
   for refused in 1..=min(right.asked, 10000) {
     let came = try_out(pass, &m, root, &d, &buffer, &at, in_rows, refused)
     came.is_whole and (came.is_short or came.text == text)
+  }
+}
+
+// A linker that makes code beside another one, as those of [CodeAhead] do, and its memory: that of its bench in three
+// parts, its own, and what stays from one function to the next.
+struct Helper {
+  linker: Linker.Linker
+  module: Pir.Module
+  stays: Supplies.Supply
+  arena: Arenas.Arena
+  shortages: [Shortages.Shortage; 5]
+}
+
+// Something to do for the back end: a loop that can turn several times at once, more values than there are registers,
+// a call, and a branch.
+const coded: [u8] = """
+module m
+
+table @t u32 [1, 2, 3, 5]
+
+fn @main(%words: ptr 64, %n: u64) -> (u64) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %a.0 = load u64, %words + 0
+  %a.1 = load u64, %words + 8
+  %a.2 = load u64, %words + 16
+  %a.3 = load u64, %words + 24
+  %a.4 = load u64, %words + 32
+  %a.5 = load u64, %words + 40
+  %a.6 = load u64, %words + 48
+  %a.7 = load u64, %words + 56
+  %b = call @other(%n) -> (u64)
+  %three = const u64 3
+  %i.0 = and %b, %three
+  %i.1 = wrap u32, %i.0
+  %c = lookup u32, @t, %i.1
+  %d = convert u64, %c
+  %any = lt %zero, %n
+  %all = if %any -> (u64) {
+    %k.3, %sum.3 = loop bound 64 ends carry(%k: u64 = %zero, %sum: u64 = %a.0) -> (u64, u64) {
+      %x.1 = xor %sum, %a.1
+      %x.2 = mul.wrap %x.1, %a.2
+      %x.3 = add.wrap %x.2, %a.3
+      %x.4 = xor %x.3, %a.4
+      %x.5 = mul.wrap %x.4, %a.5
+      %x.6 = add.wrap %x.5, %a.6
+      %x.7 = xor %x.6, %a.7
+      %x.8 = add.wrap %x.7, %b
+      %x.9 = add.wrap %x.8, %d
+      store %x.9, %words + 8
+      %k.2 = add.wrap %k, %one
+      %more = lt %k.2, %n
+      next %k.2, %x.9 while %more
+    }
+    yield %sum.3
+  } else {
+    yield %a.1
+  }
+  %y.1 = xor %all, %a.2
+  %y.2 = add.wrap %y.1, %a.3
+  %y.3 = xor %y.2, %a.4
+  %y.4 = add.wrap %y.3, %a.5
+  %y.5 = xor %y.4, %a.6
+  %y.6 = add.wrap %y.5, %a.7
+  return %y.6
+}
+
+fn @other(%n: u64) -> (u64) effect sim {
+  %a = not %n
+  return %a
+}
+"""
+
+const parts: u32 = 5
+const part_bytes: u64 = 204800
+
+// What a helper made where one of its memories refused a request: how often that was asked, and the text in memory of
+// who asked for it.
+struct Beside { asked: u64 text: [u8] }
+
+// Has a helper make the code of the function in row [row] of [m] for [of], where its memory [part] refuses the request
+// [refused]. [buffer] is zeroed, and so again after it.
+positional fn made_beside(
+  of: &Linker.Linker,
+  m: &Pir.Module,
+  row: u32,
+  buffer: &[u8; parts * part_bytes],
+  part: u32 in 0..parts,
+  refused: u64,
+  to: &Supplies.Supply,
+) -> Beside {
+  let h = stack(Helper)
+  let l = &h.linker
+  let bench = &l.bench
+  l.target = of.target
+  lend(&h.shortages[0], &bench.code.arena, &buffer[0..part_bytes], if part == 0 then refused else 0)
+  lend(&h.shortages[1], &bench.chosen.arena, &buffer[part_bytes..2 * part_bytes], if part == 1 then refused else 0)
+  lend(&h.shortages[2], &bench.emitting, &buffer[2 * part_bytes..3 * part_bytes], if part == 2 then refused else 0)
+  lend(&h.shortages[3], &l.arena, &buffer[3 * part_bytes..4 * part_bytes], if part == 3 then refused else 0)
+  lend(&h.shortages[4], &h.arena, &buffer[4 * part_bytes..], if part == 4 then refused else 0)
+  bench.code.room.open(&bench.code.arena.source)
+  l.room.open(&l.arena.source)
+  h.stays.open(&h.arena.source)
+  l.room.push_all(&l.terms, of.terms.used())
+  let is_open = l.begin_beside(&of, &m, &h.module, &h.stays)
+  let text = to.copy(if is_open then l.text_of(&h.module, row, &h.stays) else "")
+  let asked = h.shortages[part].asked
+  bench.code.arena.reset(0)
+  bench.chosen.arena.reset(0)
+  bench.emitting.reset(0)
+  l.arena.reset(0)
+  h.arena.reset(0)
+  return Beside(asked = asked, text = text)
+}
+
+positional fn lend(of: &Shortages.Shortage, arena: &Arenas.Arena, buffer: &[u8], refused: u64) {
+  let own = stack(Arenas.Arena)
+  own.over(buffer)
+  arena = own
+  Shortages.over(&of, &arena, refused)
+  arena.source = of.source
+}
+
+// A helper that lacks memory for something leaves the function to who asked it, and gives no other code.
+property(part: u32 in 0..parts, upper: bool) {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = coded, to = &m, told = &told, from = &kept.source)
+  let of = stack(Linker.Linker)
+  of.target = Backend.Target(executable = false, platform = .win64, upper = false)
+  of.room.open(&kept.source)
+  Rules.read(text = Rules.table, to = &of.terms, from = &kept.source) == none
+  of.prepare(&m)
+  // That is asked for before others go to work.
+  of.key_ahead(&m, 0) != ""
+  of.target.upper = upper
+  let buffer = stack([u8; parts * part_bytes])
+  let right = made_beside(&of, &m, 0, &buffer, part, 0, &supply)
+  right.text != "" and not supply.short
+  for refused in 1..=min(right.asked, 10000) {
+    let mark = kept.mark()
+    let came = made_beside(&of, &m, 0, &buffer, part, refused, &supply)
+    came.text == "" or came.text == right.text
+    kept.reset(mark)
   }
 }
