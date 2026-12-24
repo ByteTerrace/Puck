@@ -1,0 +1,55 @@
+/// A module with a mistake shows nothing to others. What is unknown in these because of that is no mistake of theirs,
+/// and is not told.
+module Broken
+export const most: u32 = 9
+export struct Verdict { by: u32 = 0 }
+export fn next(x: u32) -> u32 {
+  return true  // says T001
+}
+
+// `hash` leans on this one without an import.
+module MulCrc
+export fn fold_word(hash: u64, word: u64) -> u64 {
+  return true  // says T001
+}
+
+module Lists
+export struct List { count: u32 = 0 of: [T] = [] } where T in any
+export fn used(of: &List(T)) -> u32 where T in any { return of.count }
+
+module Middle
+import Broken
+import Lists
+
+export struct Entry { key: K value: V } where K in any, V in any
+export struct Map { count: Broken.Verdict entries: Lists.List(Entry(K, V)) } where K in any, V in any
+fn is_key(one: Entry(K, V), key: K) -> bool where K in any, V in any { return one.key == key }
+fn code(key: K) -> u64 where K in any { return hash(key, 0) }
+
+// The range of a member is not known, and so neither is the struct.
+export struct Range { used: u32 in 0..=Broken.most = 0 }
+export fn cleared(to: &Range) {
+  let empty = stack(Range)
+  to = empty
+}
+
+fn many() -> u32 {
+  let all = stack(Lists.List(Broken.Verdict))
+  return all.used()
+}
+
+fn places(of: &[u32; 9]) {
+  var c: u32 in 0..=9 = 0
+  for i: u32 in 0..9 {
+    of[c] = Broken.next(x = i)
+    c += 1
+  }
+}
+
+fn own() -> u32 {
+  return false  // says T001
+}
+
+module Last
+import Middle
+fn clear(to: &Middle.Range) { Middle.cleared(&to) }

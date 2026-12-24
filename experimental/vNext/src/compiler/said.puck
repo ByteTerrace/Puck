@@ -91,6 +91,9 @@ export struct Book {
   /// Whether something was passed over without a message. What is told then may only follow from that, but for a name
   /// that is nowhere.
   unsure: bool
+  /// The same of what is not proved, in a function that names what an import does not show: a loop knows less then,
+  /// also in front of that name.
+  unproved: bool
   a: [u8]
   b: [u8]
   c: [u8]
@@ -158,6 +161,7 @@ positional fn put_string(b: &Book, literal: [u8]) {
 export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8], first: [u8], second: [u8]) {
   b.told = false
   if b.mistakes.count >= most or (b.unsure and code != .N001) { return }
+  if b.unproved and u8(code) >= u8(Code.R001) and u8(code) <= u8(Code.R021) { return }
   for one in b.mistakes.used() { if one.code == code and one.start == start { return } }
   b.supply.push(&b.mistakes, Mistake(start = start, end = end, code = code))
   b.told = true

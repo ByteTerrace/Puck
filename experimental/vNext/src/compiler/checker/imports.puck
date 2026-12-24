@@ -79,6 +79,15 @@ positional fn see(c: &Checking.Checking, module: u32) {
   if not any(for one in c.modules.used() { one == module }) { c.kept.push(&c.modules, module) }
 }
 
+/// Whether the module [home], whose functions a built-in calls without an import, shows nothing here, since it has
+/// mistakes of its own. The built-in at [node] then stops as the use of an import that shows nothing does.
+export positional fn lacks(c: &Checking.Checking, home: [u8], node: u32) -> bool {
+  if not c.is_known(home) or c.is_shown(home) { return false }
+  see(&c, c.name(home))
+  c.follow(.fault, node)
+  return true
+}
+
 /// The number of the name `home.name`.
 export positional fn under(c: &Checking.Checking, home: [u8], name: [u8]) -> u32 {
   return c.name(c.kept.joined([home, ".", name]))

@@ -827,7 +827,7 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - `wait n` suspends for `n` ticks (`n >= 1`). `wait n seconds` rounds to the
   nearest tick, ties up, with a minimum of one tick (60 Hz in examples).
   `wait until c` starts testing next tick.
-- `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if started later). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
+- `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if the turn of `knock` is over). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
 - Due scripts run after `tick` (even on early return) in declaration order. `knock.stop()` stops externally; `return` stops internally. Scripts cannot start/stop themselves except population-member scripts (`E016`).
 - `knock.running` works anywhere; `knock.ticks_left` works outside functions. Passes read `shown(knock.running)` and `shown(knock.ticks_left)`.
 - A returning script (`script knock(...) -> bool`) must return on every path (`A007`); `knock.answer` is `none` until return, then holds the result until restart or `stop()`.
@@ -842,7 +842,10 @@ tick { if pressed and not knock.running { knock(at = 2) } }
   Such structs cannot cross worlds or live in optionals or enums.
 - Population scripts run in slot order. In
   `script graze(id: flock.Id, sheep: &Sheep, ...)` the ID is optional for a
-  single population. Starts and restarts take effect next tick. A dead ID
+  single population. Who goes on is settled before the first member does: a
+  start or restart from a script of the same name takes effect next tick,
+  whatever the slots. One from `tick` or a script declared earlier begins
+  this tick. A dead ID
   ignores starts and stops and reports `false` and zero. Removal ends the
   script. A self-removing script can continue to its next wait without the
   member (`E014`). Members cannot contain arrays of structs with scripts.
@@ -1107,9 +1110,21 @@ and optional CPU instructions are unavailable (`X002`).
 
 A property accepts whole and fixed-point numbers, vectors, booleans, enums, structs, optionals,
 read-only views and [populations](#populations). The [generator](../src/compiler/tried.puck)
-uses repeatable boundary and seeded cases. In each of them a struct's `where` holds, so do
-not ask for it again. If fewer than 32 can be made, the block fails (`X004`). Interpreter steps limit
-exhaustive searches so coverage is independent of machine speed.
+makes the same inputs on every machine:
+
+- Where there are at most 400 inputs, it tries each of them, whatever their types are and however
+  long one takes. It also tries all of more, up to millions, where the drawn ones took few steps.
+- Else the ends come first: all numbers at their least, at their greatest, at 0 and at 1, and each
+  end of one beside those of the others. A lane, a member and the elements of a view count as
+  numbers. A view is empty, full (40 elements) and between, and so is a population, which is full
+  with all its places, up to 4096.
+- Then come 400 drawn inputs. An element of a view can be any of its type, like any other number.
+  The numbers that the code names, and those beside them, come more often.
+
+In each of them a struct's `where` holds, so do not ask for it again. If fewer than 32 can be
+made, the block fails (`X004`). Steps of the interpreter say what is quick, so coverage does not
+hang on the speed of the machine. Where these run out, the machine code goes on alone, and for a
+block without any `check` says after how many inputs it stopped.
 [Machine trials](../src/compiler/trial_code.puck) run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
@@ -1137,8 +1152,7 @@ and has to hold for [every input](#what-the-arrow-changes).
 A condition stands behind `when`, at the end of the line, and both sides can rely
 on it. A limit on one parameter belongs into its type, as in `to: T in 1..`.
 
-Each version of the function is tried, but not that for `float32`: on the ends of
-what its parameters can be, on every value where there are few, and on drawn ones.
+Each version of the function is tried as a `property` is, but not that for `float32`.
 
 - Both sides must have the same value for each input that meets the condition (`X004`).
   At least 32 inputs must meet it, or one where all that there are were tried.

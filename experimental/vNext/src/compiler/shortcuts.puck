@@ -229,6 +229,7 @@ positional fn append(s: &Search, way: Way, after: &Lists.List(Operations.Operati
     o.number = s.label(way.otherwise)
     if way.guessed { o.traits = .guessed }
     o.share = if way.holds and test.share != Operations.unknown then sat(Operations.always - test.share) else test.share
+    o.bits = test.bits
     o.at = way.at
     // A comparison has the value that it defines before its operands.
     o.first = test.first + test.defines else { return }

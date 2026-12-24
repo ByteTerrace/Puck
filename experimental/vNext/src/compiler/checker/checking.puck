@@ -1224,6 +1224,17 @@ export positional fn is_cut(c: &Checking) -> bool {
   return any(for one in c.modules.used() { not c.is_shown(c.names.text(one)) })
 }
 
+/// Whether something in [node] names a module that this one imports and that shows nothing.
+export positional fn names_cut(c: &Checking, node: u32) -> bool {
+  if not c.is_cut() { return false }
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Name and c.kind(at) != .NamedType { continue }
+    let name = c.word(at, 0)
+    if not c.is_shown(name) and any(for one in c.modules.used() { c.names.text(one) == name }) { return true }
+  }
+  return false
+}
+
 /// Stops as the use of a name does that something earlier left without a meaning: for [why], and without a message.
 /// Where an import shows nothing, what the rest of the item would say may only follow from that, so it says no more.
 export positional fn follow(c: &Checking, why: Reasons.Reason, at: u32) {

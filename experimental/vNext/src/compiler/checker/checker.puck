@@ -660,7 +660,9 @@ positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       c.calls.truncate(calls)
       let _ = c.functions.set(index = at, item = one)
       let first = c.retell()
+      c.told.book.unproved = c.names_cut(one.node)
       function(&c, at, &to)
+      c.told.book.unproved = false
       c.told_at(first)
       let asks = (c.functions.get(at) else one).claims
       let _ = c.functions.set(index = at, item = one)

@@ -1,0 +1,55 @@
+// What a test tries: each input where there are few, whatever they are of and however long one takes, and else the ends
+// and the middle of all together. The elements of a view are any of their type, and a population gets full.
+module Late
+fn idle(x: u8) -> u8 {
+  var n: u32 = 0
+  for k in 0u32..1000000 { n = wrap(n + 1) }
+  return if n != 1000000 then 0 else x
+}
+property(x: u8) { idle(x = x) < 200 }  // says X004 "`x = 200`"
+
+module Growing
+fn count_up(x: u16) -> u32 {
+  var n: u32 = 0
+  for k in 0..x { n = wrap(n + 1) }
+  return n
+}
+property(x: u16) { count_up(x = x) < 40000 }  // says X004
+
+module Bytes
+fn all_low(v: [u8]) -> bool { return all(for x in v { x >> 4 == 0 }) }
+property(v: [u8]) { all_low(v = v) }  // says X004
+
+module Full
+struct Sheep { wool: u32 = 0 }
+state { flock: [Sheep; ..=50] }
+fn full(of: flock) -> bool { return of.count == 50 }
+property(of: flock) { not full(of = of) }  // says X004
+
+module Long
+fn long(v: [bool]) -> bool { return length(v) == 40 }
+property(v: [bool]) { not long(v = v) }  // says X004
+
+module Corners
+fn none_set(a: u32, b: u32, c: u32) -> bool { return a == 0 and b == 0 and c == 0 }
+property(a: u32, b: u32, c: u32) { not none_set(a = a, b = b, c = c) }  // says X004 "`a = 0, b = 0, c = 0`"
+fn is_apart(a: i64, b: i64) -> bool { return not (a == greatest(i64) and b == greatest(i64)) }
+property(a: i64, b: i64) { is_apart(a = a, b = b) }  // says X004
+fn overflows(a: i64, b: i64) -> bool { return a == least(i64) and b == -1 }
+property(a: i64, b: i64) { not overflows(a = a, b = b) }  // says X004
+fn first_lane(v: i8x3, w: i8x3) -> bool { return v.x == -128 and w.z == 127 }
+property(v: i8x3, w: i8x3) { not first_lane(v = v, w = w) }  // says X004
+
+module Few
+struct Span { from: u8 to: u8 } where from <= to
+enum Sort { tool food(u8) }
+fn thrice(x: u8?) -> u32 { return u32(x else 0) * 3 }
+property(x: u8?) { thrice(x = x) != 411 }  // says X004 "`x = .some(137)`"
+fn eaten(of: Sort) -> u32 { match of { tool { return 0 } food(n) { return u32(n) * 3 } } }
+property(of: Sort) { eaten(of = of) != 411 }  // says X004 "`of = .food(137)`"
+fn is_there(of: Span?) -> bool { if let one = of { return one.from == 137 and one.to == 211 } return false }
+property(of: Span?) { not is_there(of = of) }  // says X004
+
+module Wide
+fn last(v: [u8; 4097]) -> u8 { return v[4096] }
+property(v: [u8; 4097]) { last(v = v) == 0 }  // says X004 "Observed 1 is not 0"

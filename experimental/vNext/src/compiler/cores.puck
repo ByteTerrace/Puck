@@ -104,11 +104,7 @@ export struct Core {
   divide_held: i32     /// and how much longer it holds its unit.
   high_places: u32     /// Which units the upper half of a product takes,
   high_holds: u32      /// and how long.
-  scatter_least: i32   /// The same for the bits of a mask.
-  scatter_each: i32
-  scatter_held: i32
-  again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump,
-  penalty: u32         /// which costs so many in all.
+  again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump.
   wrong: u32           /// How many of 100 jumps that data decides are guessed wrong.
   upper: bool          /// Which of the two it is.
 }
@@ -131,8 +127,8 @@ const quotients: u32 = 0x10000
 /// How many units there can be.
 export const units: u32 = 24
 
-/// The Steam Deck. A load that meets a store with the same registers up to 6 stores back takes nothing there, and a
-/// jump that data decides was guessed wrong in 8.7 of 29 cases.
+/// The Steam Deck. A load that meets a store with the same registers up to 6 stores back takes nothing there, a jump
+/// that data decides was guessed wrong in 8.7 of 29 cases, and that cost 19.7 cycles in all (2026-12-24).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -165,11 +161,7 @@ export const low: Core = Core(
   divide_held = 2,
   high_places = 0xF,
   high_holds = 1,
-  scatter_least = 11,
-  scatter_each = 4,
-  scatter_held = 1,
-  again = 20,
-  penalty = 23,
+  again = 17,
   wrong = 30,
   upper = false,
 )
@@ -207,11 +199,7 @@ export const high: Core = Core(
   divide_held = -5,
   high_places = 9,
   high_holds = 2,
-  scatter_least = 3,
-  scatter_each = 0,
-  scatter_held = -2,
   again = 18,
-  penalty = 19,
   wrong = 30,
   upper = true,
 )
@@ -249,6 +237,31 @@ enum When: u8 {
 }
 
 positional struct Row { map: u8 first: u8 last: u8 when: When uses: Uses low: Price high: Price }
+
+// The cycles of `pext` and `pdep` for a mask of [masks] set bits, as a Steam Deck measured them on 2026-12-24.
+const masks: [i32] = [0, 1, 2, 4, 8, 16, 32, 64]
+const gathers: [i32] = [19, 22, 27, 30, 46, 69, 133, 265]
+const deposits: [i32] = [19, 20, 22, 26, 36, 66, 134, 282]
+
+// Between two of those masks it is on the line from one to the other.
+positional fn by_mask(times: [i32], count: i32 in 0..=128) -> i32 in 0..=4096 {
+  for k in 1..length(masks) {
+    let to = masks[k]
+    if count > to { continue }
+    let from = masks[k - 1]
+    let less = i64(times[k - 1] else 0)
+    let more = i64(times[k] else 0)
+    return i32(clamp(less + (more - less) * (i64(count) - from) / max(to - from, 1), 0, 4096))
+  }
+  return i32(clamp(times[length(times) - 1] else 0, 0, 4096))
+}
+
+example {
+  by_mask(gathers, 0) == 19
+      and by_mask(gathers, 3) == 28
+      and by_mask(deposits, 48) == 208
+      and by_mask(deposits, 64) == 282
+}
 
 // The first row that fits says it. The eight operations of `add` and `lea` are not here ([timing]).
 const rows: [Row] = [
@@ -507,14 +520,29 @@ export positional fn timing(on: &Core, i: &Instructions.Step) -> Timing? {
 
 /// The same for a quotient of [count] bits, or for a mask with so many.
 export positional fn sized(on: &Core, i: &Instructions.Step, of: Timing, count: i32 in 0..=128) -> Timing {
-  let masks = i.map == 2 and i.opcode == 0xF5
-  let least = if masks then on.scatter_least else on.divide_least
-  let more: i64 = if masks then i64(on.scatter_each) * count else count / max(on.divide_bits, 1)
-  let latency = clamp(least + more, 0, 4096)
   var made = of
+  if i.map == 2 and i.opcode == 0xF5 {
+    // Zen 4 has a unit for them. On Zen 2 they hold theirs a cycle past the result.
+    if on.upper {
+      made.latency = 3
+      made.holds = 1
+      return made
+    }
+    let took = by_mask(if i.prefix == 0xF2 then deposits else gathers, count)
+    made.latency = u16(took)
+    made.holds = u16(took + 1)
+    return made
+  }
+  let latency = clamp(i64(on.divide_least) + count / max(on.divide_bits, 1), 0, 4096)
   made.latency = u16(latency)
-  made.holds = u16(clamp(latency + (if masks then on.scatter_held else on.divide_held), 0, 8192))
+  made.holds = u16(clamp(latency + on.divide_held, 0, 8192))
   return made
+}
+
+/// Whether what costs [of] waits a cycle longer for the flags than for its registers. On Zen 2 a `cmov` does that which
+/// asks for two of them: `l`, `ge`, `le`, `g`, `be` and `a`.
+export positional fn waits_for_flags(of: Timing) -> bool {
+  return of.uses & .flags_in != .nothing and of.uses & .reg_in != .nothing and of.counts == 2
 }
 
 /// Whether [on] takes [i] and a conditional jump behind it as one.

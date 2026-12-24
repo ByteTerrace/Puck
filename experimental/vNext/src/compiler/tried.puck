@@ -1,5 +1,6 @@
-/// Tries the `example` and `property` blocks of a module: on every input there is where they are few, and otherwise on
-/// those that [Drawn] makes. An input for which a block fails is made smaller, and the message shows what is left.
+/// Tries the `example` and `property` blocks of a module: on every input there is where they are few or quick, and
+/// otherwise on those that [Drawn] makes. An input for which a block fails is made smaller, and the message shows what
+/// is left.
 ///
 /// The blocks run in the interpreter, which stops where a claim of the checker does not hold, a loop does not end or
 /// memory is not there. Machine code would only fail in some of these cases, and not say why. Each input for which a
@@ -34,6 +35,8 @@ const most_of_block: u64 = 1 << 25
 const most_smaller: u64 = 20000000
 // How many inputs there may be at most for all of them to be tried, if these are quick.
 const most_whole: u64 = 1 << 22
+// The same where others are there or not by a number, so that each input is made from the first number on.
+const most_made: u64 = 1 << 18
 /// The same where a line with `=>` is to be used since it holds for each of them ([try_every]).
 export const most_settled: u64 = 1 << 16
 // The same for machine code alone, where all inputs together would not take the interpreter more than so many steps. A
@@ -56,6 +59,7 @@ struct Met {
   counts: [u32; Reports.most_conditions]
   nevers: [bool; Reports.most_conditions]
   asked: u32 in 0..=Reports.most_conditions
+  tried: u64 = 0   // On how many inputs the block was tried.
 }
 
 /// What came of the blocks of a module.
@@ -65,6 +69,8 @@ export struct Told {
   identities: u32
   whole: u32       /// For how many of these two all inputs were tried.
   inputs: u64      /// On how many inputs they were tried.
+  cut: u32         /// How many of these two were tried on fewer inputs than there are for them, since they take long
+  cut_inputs: u64  /// in the interpreter and have no machine code, and on how many inputs these were tried.
   no_sha: u32      /// Blocks left to the interpreter because they can call SHA instructions.
   coded: u32       /// How many of the blocks ran as machine code too.
   upper: bool      /// Whether that was also the code for the upper target.
@@ -104,6 +110,7 @@ export struct Trial {
   run: Interpreter.Run
   spent: u64
   tired: bool
+  failed: bool  // Whether the block failed there for the input that was tried last ([try_one]).
   line: u32
   stop: Interpreter.Stop
   // The block as machine code: its number in [TrialCode], from 1, or 0 where there is none.
@@ -360,18 +367,39 @@ positional fn run_all(
   met: &Met,
 ) -> u64 {
   if not has_code(&t, &code, image) { return all }
-  Drawn.nth(&i, &room, 0, &now)
   let frame = &code.frame
-  Drawn.write(&i, &now, &frame)
+  met.tried = 0
+  var is_there = begin_all(&i, &room, &now, &frame)
   for place in 0..all {
-    if runs_wrong(&t, &code, image) {
-      Drawn.nth(&i, &room, place, &now)
-      return place
+    if is_there {
+      sat(met.tried += 1)
+      if runs_wrong(&t, &code, image) {
+        let _ = Drawn.nth(&i, &room, place, &now)
+        return place
+      }
+      met.note_met(frame)
     }
-    met.note_met(frame)
-    Drawn.turn(&i, place, &frame)
+    is_there = go_on(&i, &room, place, &now, &frame)
   }
   return all
+}
+
+// Writes the first of all inputs that there are into [frame]. Returns whether the facts allow it.
+positional fn begin_all(i: &Drawn.Inputs, room: &Supplies.Supply, now: &Drawn.Input, frame: &[u8]) -> bool {
+  let is_there = Drawn.nth(&i, &room, 0, &now)
+  Drawn.write(&i, &now, &frame)
+  return is_there
+}
+
+// The same for the one behind that at [place], which lies there.
+positional fn go_on(i: &Drawn.Inputs, room: &Supplies.Supply, place: u64, now: &Drawn.Input, frame: &[u8]) -> bool {
+  if i.turns {
+    Drawn.turn(&i, place, &frame)
+    return true
+  }
+  let is_there = Drawn.nth(&i, &room, sat(place + 1), &now)
+  if is_there { Drawn.write(&i, &now, &frame) }
+  return is_there
 }
 
 positional fn about(c: &Checking.Checking, test: Checking.Test) -> About {
@@ -492,6 +520,27 @@ positional fn failure(c: &Checking.Checking, of: About, node: u32, note: [u8]) -
   return Failure(about = of, start = at.start, end = at.end, note = note)
 }
 
+// Tries the function [f] on [now]: in the interpreter if it is to run there, which [Trial.failed] tells of, and as
+// machine code. Returns the image that fails, or [nowhere].
+positional fn try_one(
+  room: &Supplies.Supply,
+  t: &Trial,
+  code: &TrialCode.Code,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  f: u32,
+  is_run: bool,
+  met: &Met,
+) -> u32 {
+  t.failed = is_run and t.fails_with(&room, &i, &now, f)
+  if t.failed { return nowhere }
+  if is_run { met.note_met(t.run.memory) }
+  let image = wrong_code(&t, &code, &i, &now)
+  // The interpreter may not have seen this one. Where it fails too, that is what is told.
+  if image != nowhere { t.failed = t.fails_with(&room, &i, &now, f) }
+  return image
+}
+
 /// Tries the block [test] with the function [f]. Machine code runs too where [t] has a number for it.
 export positional fn try_block(
   c: &Checking.Checking,
@@ -517,84 +566,82 @@ export positional fn try_block(
     if failed or image != nowhere { tell(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures) }
     return
   }
-  // All inputs where they are few, or quick by what the first ones take. That counts steps, so every machine tries the
-  // same.
-  let all = Drawn.whole(&i, most_whole)
-  var is_whole = all != 0 and all <= Drawn.cases
-  var count: u64 = Drawn.cases
-  if i.items.count == 1 and not (i.items.get(0) else Drawn.Item()).many {
-    count = Drawn.cases + (i.items.get(0) else Drawn.Item()).known.count
-  }
-  if is_whole { count = all }
-  var tried: u64 = 0
-  var place: u64 = 0
-  var failed = false
-  var image = nowhere
-  // Whether some could not be made.
-  var is_missing = false
-  // How many inputs the interpreter tried. The machine code goes on where that would take too long.
-  var ran: u64 = 0
   let is_identity = about(&c, test) == .identity
   let met = stack(Met(asked = if is_identity then conditions(&c, test) else 0))
   for k in 0..met.asked { met.nevers[k] = is_never(&m, f, k) }
-  // Where it has several parameters the ends of what they can be come first, each with each.
-  let ends: u64 = if is_identity and not is_whole then Drawn.ends(&i) else 0
-  if not is_whole { count = sat(count + ends) }
-  while place < count bound greatest(u32) {
-    var is_made = true
-    if is_whole {
-      Drawn.nth(&i, &room, place, &now)
-    } else if place < ends {
-      is_made = Drawn.at_ends(&i, &room, place, &now)
-    } else {
-      is_made = Drawn.input(&i, &room, place - ends, &now)
-    }
-    if not is_made {
-      sat(place += 1)
+  // All inputs where they are few, and else those that are drawn first.
+  let few = Drawn.whole(&i, Drawn.cases)
+  let is_few = few != 0
+  var count = if is_few then few else Drawn.draws(&i)
+  var place: u64 = 0
+  var failed = false
+  var image = nowhere
+  // Whether some could not be made, and whether some were not tried to their end.
+  var is_missing = false
+  var is_cut = false
+  // How many inputs the interpreter tried. The machine code goes on where that would take too long.
+  var ran: u64 = 0
+  while place < count and not failed and image == nowhere bound greatest(u32) {
+    let is_made = if is_few then Drawn.nth(&i, &room, place, &now) else Drawn.make(&i, &room, place, &now)
+    sat(place += 1)
+    if is_made {
+      if t.spent > most_of_block and t.nth == 0 {
+        is_cut = true
+        break
+      }
+      let is_run = t.spent <= most_of_block
+      if is_run { sat(ran += 1) }
+      image = try_one(&room, &t, &code, &i, &now, f, is_run, &met)
+      failed = t.failed
+      if t.tired and t.nth == 0 { is_cut = true } else { sat(met.tried += 1) }
+    } else if not is_few {
       is_missing = true
-      if place == count and tried > 0 and tried < enough and count < most_drawn { sat(count += Drawn.cases) }
+      if place == count and met.tried > 0 and met.tried < enough and count < most_drawn { sat(count += Drawn.cases) }
       continue
     }
-    sat(tried += 1)
-    if t.spent <= most_of_block {
-      failed = t.fails_with(&room, &i, &now, f)
-      sat(ran += 1)
-      if failed { break }
-      met.note_met(t.run.memory)
-    }
-    image = wrong_code(&t, &code, &i, &now)
-    if image != nowhere {
-      // The interpreter may not have seen this one. Where it fails too, that is what is told.
-      failed = t.fails_with(&room, &i, &now, f)
-      break
-    }
-    sat(place += 1)
-    if t.spent > most_of_block and (t.nth == 0 or is_whole) { break }
-    if not is_whole and place == 4 and all != 0 and sat(all * (t.spent / 4)) <= most_of_block / 4 {
-      is_whole = true
-      count = all
-      place = 0
-      tried = 0
-    }
-    if place == count and not is_whole and count < most_drawn and met.is_lacking(enough) {
-      sat(count += Drawn.cases)
-    }
+    if place == count and not is_few and count < most_drawn and met.is_lacking(enough) { sat(count += Drawn.cases) }
   }
-  var is_all = is_whole and tried >= count
-  if not failed and image == nowhere and not is_all and t.nth != 0 {
-    let most = Drawn.whole(&i, most_run)
-    let each = sat(t.spent / max(ran, 1) + step_of_call)
-    if most != 0 and sat(most * each) <= most_run_steps {
+  var is_all = is_few and not is_cut
+  if not failed and image == nowhere and not is_few and not is_cut {
+    // All of them too where they are quick by what the drawn ones took. That counts steps, so every machine tries the
+    // same.
+    let each = t.spent / max(ran, 1)
+    let quick = Drawn.whole(&i, if i.turns then most_whole else most_made)
+    let many = Drawn.whole(&i, if i.turns then most_run else most_made)
+    if quick != 0 and sat(quick * each) <= most_of_block / 4 {
+      let drawn = met.tried
+      t.spent = 0
+      met.tried = 0
+      is_all = true
+      for at in 0..min(quick, most_whole) {
+        if not Drawn.nth(&i, &room, at, &now) { continue }
+        let is_run = t.spent <= most_of_block
+        if not is_run and t.nth == 0 {
+          is_all = false
+          sat(met.tried += drawn)
+          break
+        }
+        image = try_one(&room, &t, &code, &i, &now, f, is_run, &met)
+        failed = t.failed
+        if failed or image != nowhere { break }
+        // Nobody knows what comes of one that the interpreter alone tried, and not to its end.
+        if t.tired and t.nth == 0 { is_all = false } else { sat(met.tried += 1) }
+      }
+    } else if t.nth != 0 and many != 0 and sat(many * sat(each + step_of_call)) <= most_run_steps {
       for k in 0..code.images.count {
-        if run_all(&t, &code, &room, &i, &now, k, min(most, most_run), &met) >= most { continue }
+        if run_all(&t, &code, &room, &i, &now, k, min(many, most_run), &met) >= many { continue }
         // The interpreter has not seen this one.
         image = k
         failed = t.fails_with(&room, &i, &now, f)
         break
       }
-      tried = most
       is_all = true
     }
+  }
+  let tried = met.tried
+  if is_cut {
+    sat(told.cut += 1)
+    sat(told.cut_inputs += tried)
   }
   if is_identity { sat(told.identities += 1) } else { sat(told.properties += 1) }
   sat(told.inputs += tried)
@@ -694,22 +741,14 @@ export positional fn try_every(
   t.run.memory = &frame
   t.spent = 0
   let now = stack(Drawn.Input)
-  Drawn.nth(&i, &room, 0, &now)
-  Drawn.write(&i, &now, &frame)
-  // Where others are there or not by a number, more changes from one input to the next than that number.
-  let chooses = any(for one in i.items.used() { one.chooses })
+  var is_there = begin_all(&i, &room, &now, &frame)
   for place in 0..min(all, most_settled) {
-    if fails(&room, &i, &t, f, true) {
-      Drawn.nth(&i, &room, place, &wrong)
+    if is_there and fails(&room, &i, &t, f, true) {
+      let _ = Drawn.nth(&i, &room, place, &wrong)
       return .fails
     }
     if t.tired or t.spent > most_of_block or room.short { return .slow }
-    if chooses {
-      Drawn.nth(&i, &room, place + 1, &now)
-      Drawn.write(&i, &now, &frame)
-    } else {
-      Drawn.turn(&i, place, &frame)
-    }
+    is_there = go_on(&i, &room, place, &now, &frame)
   }
   return .holds
 }
