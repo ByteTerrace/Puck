@@ -9,3 +9,12 @@ example {
   half == -(1i256 << 254) and rest == -2
   positive == 1u256 << 255 and opposite == positive
 }
+
+module ExactEnds
+export const low = -57896044618658097711785492504343953926634992332820282019728792003956564819968
+export const high = 57896044618658097711785492504343953926634992332820282019728792003956564819967
+
+module ReadBoth
+import ExactEnds
+const lower: i256 = ExactEnds.low
+example { lower == least(i256) and ExactEnds.high == greatest(i256) }
