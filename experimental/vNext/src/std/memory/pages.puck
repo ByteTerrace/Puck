@@ -125,26 +125,62 @@ export fn reserve(by: &System, bytes: u64) -> ptr {
     return virtual_alloc(at = by.first, address = null, size = bytes, kind = mem_reserve, protect = page_noaccess)
   }
   if by.kind == on_linux {
-    // Linux aligns only to [page]. Map [step] extra bytes, then unmap what lies before and after the aligned range. An
-    // aligned mapping gives up its first [step] bytes.
-    let at = mmap(
-      at = by.first,
-      address = null,
-      length = bytes + step,
-      protection = prot_none,
-      flags = map_private | map_anonymous | map_noreserve,
-      fd = -1,
-      offset = 0,
+    return mapped(
+      bytes = bytes,
+      map = (n, mode, flags, fd, offset) {
+        mmap(at = by.first, address = null, length = n, protection = mode, flags = flags, fd = fd, offset = offset)
+      },
+      unmap = (at, n) { let _ = munmap(at = by.fourth, address = at, length = n) },
     )
-    // `mmap` returns -1 on failure, not `null`.
-    if u64(at) == greatest(u64) { return null }
-    let before = step - u64(at) % step
-    let start = at + before
-    let _ = munmap(at = by.fourth, address = at, length = before)
-    if before < step { let _ = munmap(at = by.fourth, address = start + bytes, length = step - before) }
-    return start
   }
   return null
+}
+
+// Linux aligns only to [page]. Map [step] extra bytes and return the two ends. An aligned mapping gives up
+// its first [step] bytes.
+fn mapped(
+  bytes: u64 in 0..=most,
+  map: fn(n: u64, mode: i32, flags: i32, fd: i32, offset: i64) -> ptr,
+  unmap: fn(at: ptr, n: u64),
+) -> ptr {
+  let flags = map_private | map_anonymous | map_noreserve
+  let at = map(n = bytes + step, mode = prot_none, flags = flags, fd = -1, offset = 0)
+  if u64(at) == greatest(u64) { return null }
+  let before = step - u64(at) % step
+  let start = at + before
+  unmap(at = at, n = before)
+  if before < step { unmap(at = start + bytes, n = step - before) }
+  return start
+}
+
+// Start at each page of the first 64 KiB. Keep [65536, 196608) and give back exactly the pages outside it.
+example {
+  for k in 0..16 {
+    let base = ptr(u64(k) * 4096)
+    let ends = stack([u64; 3])
+    let start = mapped(
+      bytes = 131072,
+      map = (n, mode, flags, fd, offset) {
+        if n == 196608 and mode == 0 and flags == 0x4022 and fd == -1 and offset == 0 then base
+        else ptr(greatest(u64))
+      },
+      unmap = (at, n) {
+        if at == base { ends[0] = n }
+        if at == ptr(196608) { ends[1] = n }
+        wrap(ends[2] += 1)
+      },
+    )
+    start == ptr(65536)
+    ends[0] == (16 - k) * 4096 and ends[1] == k * 4096
+    ends[2] == (if k == 0 then 1 else 2)
+  }
+  let calls = stack([u32; 1])
+  let failed = mapped(
+    bytes = 65536,
+    map = (_, _, _, _, _) { ptr(greatest(u64)) },
+    unmap = (_, _) { calls[0] = 1 },
+  )
+  failed == null and calls[0] == 0
 }
 
 /// Commits [bytes] bytes at [at] for reading and writing. The range must lie within a reservation and both ends must be
