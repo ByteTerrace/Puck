@@ -809,6 +809,8 @@ export enum Does: u8 {
   /// The view at [Told.into] shows no memory that was given back, though it may have shown some before: none that was
   /// taken from the source at [Told.from], or none at all if that names no parameter.
   spares = 7
+  /// The view at [Told.into] may be another one now, and the members of its struct say what that shows.
+  fills = 8
 }
 export const has_given: u32 = 1 << 16
 export struct Told {
@@ -825,8 +827,8 @@ export struct Told {
   /// more if it has to hold, or else 0.
   given: u32 = 0
   /// For [Does.reads] and [Does.drops] a bit for each view that it is so of, the first at [from] and the others 8 bytes
-  /// further each, and for [Does.renews], [Does.spoils] and [Does.spares] the same of the places from [into] on, or 0
-  /// if it is so of whatever may lie at [from].
+  /// further each, and for [Does.renews], [Does.fills], [Does.spoils] and [Does.spares] the same of the places from
+  /// [into] on, or 0 if it is so of whatever may lie at [from].
   mask: u256 = 0
 }
 

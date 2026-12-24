@@ -118,6 +118,28 @@ export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32,
   b.more(end.start, end.end, "\nplace: The memory ends here")
 }
 
+/// Tells that [node] uses the view [name] of a buffer that the loop made again at [by] since, or calls the function
+/// [name] that uses the one that it finds at [place].
+export positional fn made_again(c: &Checking.Checking, node: u32, by: u32, name: u32, place: [u8]) {
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let at = Telling.span(&c.tree, node)
+  let end = Telling.span(&c.tree, by)
+  let text = if name == 0 then "" else c.names.text(name)
+  b.tell(
+    .E019,
+    at.start,
+    at.end,
+    if place != "" then "`{a}` reads what `{b}` shows, a buffer of an earlier turn of the loop"
+        else if text == "" then "A view of a buffer of an earlier turn of the loop is used here"
+        else "`{a}` shows a buffer of an earlier turn of the loop",
+    text,
+    place,
+  )
+  b.more(0, 0, "\nhelp: Make the buffer before the loop, or copy what is needed into memory that stays.")
+  b.more(end.start, end.end, "\nplace: Each turn makes it again here")
+}
+
 /// Tells that the clause [node] names nothing that memory can be given back of, or no number, by its word at [word].
 export positional fn ends_nothing(c: &Checking.Checking, node: u32, word: u32) {
   let at = Telling.span(&c.tree, node)

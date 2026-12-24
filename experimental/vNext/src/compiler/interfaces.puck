@@ -23,7 +23,7 @@ import Texts
 import Views
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 15]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 16]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {

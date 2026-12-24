@@ -2,6 +2,7 @@
 /// lies in another arena, and behind a way that gives memory back and leaves.
 module EndedMemory
 import Arenas
+import Growable
 import Lists
 import Supplies
 
@@ -54,6 +55,46 @@ fn filled(arena: &Arenas.Arena, count: u32) -> u32? {
   var sum: u32 = 0
   for x in all { sum = sat(sum + x) }
   return sum
+}
+
+// What the function makes shows nothing until something is put there, also by a list that only moves when it is full.
+struct Table { arena: Arenas.Arena numbers: Lists.List(u32) }
+positional fn enter(t: &Table, n: u32) {
+  if not Growable.push(to = &t.numbers, item = n, from = &t.arena.source) { return }
+}
+positional fn restart(t: &Table, clears: bool) {
+  t.arena.reset(0)
+  if clears { t.numbers = Lists.List(memory = []) }
+}
+example {
+  let t = stack(Table)
+  t.arena.over(stack([u8; 256]))
+  t.enter(3)
+  t.numbers.get(0) == 3
+  t.restart(true)
+  t.enter(4)
+  t.numbers.get(0) == 4
+}
+
+// The old text is back in its place before the memory of the new one ends.
+positional fn longer(all: &Lists.List(Row), at: u32, name: [u8]) -> bool {
+  let was = all.get(at) else { return false }
+  if let one = &all.used()[at] { one.name = name }
+  let is_longer = length((all.get(at) else was).name) > length(was.name)
+  let _ = all.set(index = at, item = was)
+  return is_longer
+}
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let all = stack(Lists.List(Row))
+  all = Lists.List(memory = stack([Row(number = 1, name = "ab", more = "")]), count = 1)
+  for k in 1u32..4 {
+    let name = room([u8; k], &arena.source) else { return false }
+    longer(&all, 0, name) == (k > 2)
+    arena.reset(0)
+  }
+  (all.get(0) else Row(number = 0, name = "", more = "")).name == "ab"
 }
 
 example {
