@@ -219,6 +219,8 @@ export struct Cost {
   is_turned: bool
   /// Whether there was an instruction without a price, or no more memory.
   is_wrong: bool
+  enough: u64                          // The cycles after which [about_until] looks no further, or 0,
+  is_enough: bool                      // and whether a way has taken as many, so that all is left behind.
 }
 
 // ---- Opening
@@ -698,6 +700,7 @@ positional fn walk(
     let b = c.block(at)
     if b.way == 0 { continue }
     if let own = &c.blocks.used()[at] { own.way = 0 }
+    if c.is_enough { continue }
     if b.loop != 0 and b.loop != within {
       var exit = c.loop_from(g, b.loop, b.way)
       while exit != 0 bound nowhere {
@@ -709,6 +712,7 @@ positional fn walk(
       continue
     }
     let here = c.through(b, b.way)
+    if c.is_enough { continue }
     if b.returns {
       c.go(&made, within, loop, nowhere, here)
       continue
@@ -825,7 +829,10 @@ positional fn through(c: &Cost, b: Block, way: u32) -> u32 depth deepest bound m
         c.set_spent(here, c.room.put(&c.spent, one))
       }
     }
+    if c.is_enough { return here }
   }
+  // Time only grows, so whatever comes behind this takes as much. But a way that only faults counts for nothing.
+  if c.enough != 0 and not b.faults and c.cycles_of(here) >= c.enough { c.is_enough = true }
   return here
 }
 
@@ -1111,7 +1118,15 @@ positional fn rounds(
     c.tests.count = min(c.tests.count, tests)
     let start = if turn == 1 then c.copy(way) else 0
     let begun_spent = c.spent_of(way)
+    // Of the turn behind the whole ones only a part counts.
+    let enough = c.enough
+    if after_whole { c.enough = 0 }
     let made = c.walk(g, number, loop.head, way, not (dropping and turn < turns))
+    c.enough = enough
+    if c.is_enough {
+      c.end_rounds(tests, loose, ends)
+      return Rounds()
+    }
     exits = made.exits
     var back = made.back
     var is_lent = false
@@ -1529,6 +1544,23 @@ export positional fn chained(c: &Cost, place: u32, count: u32 in 0..64) -> u64 {
 export positional fn about(c: &Cost, place: u32) -> u64 {
   c.longest = false
   return c.machine.core.time(c.took(place, 0, false, 0))
+}
+
+/// The smaller one of [about] and [enough]. It runs no more of the code than it takes to know that.
+export positional fn about_until(c: &Cost, place: u32, enough: u64) -> u64 {
+  let core = &c.machine.core
+  let all: u128 = u128(enough) * max(core.cycles, 1)
+  let each: u128 = max(core.picoseconds, 1)
+  c.enough = u64(clamp((all + (each - 1)) / each, 1, greatest(u64)))
+  c.is_enough = false
+  let time = c.about(place)
+  let is_enough = c.is_enough
+  c.enough = 0
+  c.is_enough = false
+  if not is_enough { return min(time, enough) }
+  // The calls that were open have no time.
+  c.forget_calls(0)
+  return enough
 }
 
 /// The time of a function without the calls of its own cycle, and whether nobody knows it.

@@ -96,7 +96,8 @@ positional fn key_of(r: &Supplies.Supply, m: &Pir.Module, known: &Reached.Known,
   return w.key(true)
 }
 
-// The usual picoseconds of all turns: those of one, or of a few together, times their number.
+// The usual picoseconds of all turns, or anything from [Shares.plenty] on if that is more: those of one, or of a few
+// together, times their number.
 positional fn time_of(
   r: &Supplies.Supply,
   by: &Pages.System,
@@ -104,10 +105,13 @@ positional fn time_of(
   one: Shares.Trial,
   store: &Stores.Store,
 ) -> u64 {
-  let single = call_of(&r, &by, &m, one.name, 1, &store)
-  if single >= light { return sat(single * one.most) }
-  let few = clamp(one.most, 1, together)
-  return sat(call_of(&r, &by, &m, one.name, few, &store) / few * one.most)
+  let most = max(one.most, 1)
+  // With as much for each turn, all of them take enough.
+  let each: u64 = Shares.plenty / most + 1
+  let single = call_of(&r, &by, &m, one.name, 1, max(each, light), &store)
+  if single >= light { return sat(single * most) }
+  let few = min(most, together)
+  return sat(call_of(&r, &by, &m, one.name, few, sat(few * each), &store) / few * most)
 }
 
 positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, type: Pir.Type, step: u32) {
@@ -118,13 +122,15 @@ positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, t
   r.push(&m.values, Pir.Value(type = type, name = name, step = step))
 }
 
-// The picoseconds of a call of the function [name] of a loop's turns for the first [count] of them.
+// The picoseconds of a call of the function [name] of a loop's turns for the first [count] of them, or [enough] if that
+// is less.
 positional fn call_of(
   r: &Supplies.Supply,
   by: &Pages.System,
   from: &Pir.Module,
   name: u32,
   count: u64,
+  enough: u64,
   store: &Stores.Store,
 ) -> u64 {
   let m = stack(Pir.Module)
@@ -166,7 +172,7 @@ positional fn call_of(
   var time: u64 = 0
   if b.open(&by, false) and b.weave(&m, roots, false, &store) and b.link(&by, &m, roots, &store) {
     b.cost.renew(elements = unsaid, turns = 0)
-    if let place = b.place(f.name) { time = b.cost.about(place) }
+    if let place = b.place(f.name) { time = b.cost.about_until(place, enough) }
   } else if b.why_bytes == 0 or b.code.is_short() or b.linker.room.short {
     r.mark_short()
   }
