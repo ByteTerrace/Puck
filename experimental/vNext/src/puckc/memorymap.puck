@@ -514,7 +514,11 @@ export positional fn write_full(to: &Texts.Writer, of: &Pages.Reserved, asked: u
 /// Says why [m] got no more addresses, if the command came to that, and returns whether it did. Every command that
 /// finds no memory says so itself, and this comes behind it.
 export positional fn say_full(m: &Shell.Shell) -> bool {
-  if m.system.refused == 0 { return false }
+  if m.system.refused == 0 {
+    if m.system.dry == 0 { return false }
+    Shell.warn("puckc: this machine has no more memory for this command, and what it said can lack something.\n")
+    return true
+  }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   write_full(&told, &m.system.at_refusal, m.system.refused)
   Shell.warn(told.shortened())

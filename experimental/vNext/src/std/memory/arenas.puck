@@ -313,12 +313,17 @@ fn move_mark(of: &Arena, end: u64) -> bool {
 // Commit at least [end] bytes in total. Round the growth target up to a multiple of [least_step]. Only an arena from
 // [open] comes here: one over a buffer has [Arena.ready] equal to [Arena.most] from the start, and so has a closed one.
 fn grow(of: &Arena, end: u64 in 0..=Pages.most) -> bool {
+  let system = &Pages.System(of.by)
   // Committing ahead would make discarded pages readable before anyone took them again.
-  if Pages.System(of.by).guard != null { return of.commit(end = end, step = Pages.page) }
-  let ready = of.ready
-  let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
+  if system.guard == null {
+    let ready = of.ready
+    let ahead = max(end, ready + clamp(ready / 2, least_step, most_step))
+    if of.commit(end = ahead, step = least_step) { return true }
+  }
   // If the extra space is unavailable, retry with just the pages the allocation needs.
-  return of.commit(end = ahead, step = least_step) or of.commit(end = end, step = Pages.page)
+  if of.commit(end = end, step = Pages.page) { return true }
+  let _ = atomic_add(u64, address(system.dry), 1)
+  return false
 }
 
 // Commits pages up to [end] rounded up to power-of-two [step], capped at [Arena.most].

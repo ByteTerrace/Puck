@@ -112,6 +112,8 @@ export struct System {
   refused: u64 = 0
   /// What was reserved then.
   at_refusal: Reserved
+  /// How many times an arena got no pages for addresses that it had, as the machine had none left.
+  dry: u64 = 0
 }
 
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from

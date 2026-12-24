@@ -130,8 +130,10 @@ export positional fn run(
   if has_host {
     if not code.open(host = host, by = &by) { return false }
     if not make_code(&c, &m, &room, rows, &code, &nths, &failures) {
+      // Without memory nothing is wrong with a block.
+      let is_short = code.is_short()
       code.close()
-      return true
+      return not is_short
     }
   }
   for k in 0..c.tests.count {
