@@ -1,4 +1,4 @@
-/// What a module sees of others. The bytes of an interface are read once, and all that it shows gets the name here by
+/// What a module sees of others. All that an interface shows gets the name here by
 /// which the source calls it. After `import Lists`, the name `Lists.push` stands for a row of
 /// [Checking.Checking.functions] as `push` does in the module itself, so that whoever looks a name up has nothing to
 /// know of modules. Such a row has no node, and those of this module come before it.
@@ -22,7 +22,6 @@ import Lists
 import Loans
 import Opens
 import Optionals
-import Pens
 import Pir
 import Reasons
 import Records
@@ -64,7 +63,11 @@ export positional fn read(c: &Checking.Checking) {
   var at: u32 = 0
   while at < c.modules.count and c.goes_on() bound greatest(u32) {
     let name = c.names.text(c.modules.get(at) else 0)
-    for one in c.shown { if one.module == name and length(one.interface) > 0 { show(&c, one) } }
+    for one in c.shown {
+      if one.module != name { continue }
+      enter(&c, one.module, one.face)
+      c.scratch.reset(0)
+    }
     wrap(at += 1)
   }
 }
@@ -81,22 +84,9 @@ export positional fn under(c: &Checking.Checking, home: [u8], name: [u8]) -> u32
 // A type of an interface in [Checking.Checking.types], or why it has no place there yet.
 struct Known { type: u32 = 0 why: Reasons.Reason = .none }
 
-// Reads the interface [one] and gives its names what they stand for. The rows that the bytes are read into are needed
-// only here, and a module reads many interfaces, so they lie in [Checking.Checking.scratch] and are gone at the end.
-// Nothing that stays may show them: a text of a row lies in the bytes of the interface itself, and a list is copied.
-positional fn show(c: &Checking.Checking, one: Checking.Shown) {
-  enter(&c, one)
-  c.scratch.reset(0)
-}
-
-positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
-  let face = stack(Interfaces.Interface)
-  let pen = stack(Pens.Pen)
-  pen.read(one.interface, &c.scratch.source)
-  if not Interfaces.pass(&pen, &face) {
-    c.no_room()
-    return
-  }
+// Only the translation from the shared rows to this module's types lasts until the next import.
+positional fn enter(c: &Checking.Checking, home: [u8], shown: [Interfaces.Interface]) {
+  let face = shown[0] else { return }
   let all = face.types
   let types = room([Known; length(all)], &c.scratch.source) else {
     c.no_room()
@@ -105,36 +95,36 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
   for k in 0..min(length(types), length(all)) { types[k] = type(&c, all[k], types[0..k]) }
   // An input can be the state of this module if that shows, or if a function takes it.
   let has_state = any(for it in face.exported { (all[it].name else "") == "State" })
-      or any(for it in all { it.form == .owner and it.name == one.module })
+      or any(for it in all { it.form == .owner and it.name == home })
   if has_state {
-    c.kept.push(&c.owners, c.name(one.module))
-    begun_of(&c, one.module, face.marks, any(for it in face.numbers { length(it.lanes) == 0 }))
+    c.kept.push(&c.owners, c.name(home))
+    begun_of(&c, home, face.marks, any(for it in face.numbers { length(it.lanes) == 0 }))
   }
   for it in face.exported {
-    let name = under(&c, one.module, all[it].name else "")
+    let name = under(&c, home, all[it].name else "")
     let own = types[it] else Known()
     if own.why == .none { c.mean(name, .type, c.kept.put(&c.structs, Checking.Struct(name = name, type = own.type))) }
     later(&c, name, .type, own.why)
     let family = Families.around(&c, name)
     if family != 0 and c.meaning(family).means == .nothing { c.mean(family, .family, 0) }
   }
-  for it in face.functions { function(&c, under(&c, one.module, it.name), it, types) }
+  for it in face.functions { function(&c, under(&c, home, it.name), it, types) }
   for it in face.functions {
     let length = sat(length(it.name) - length(Checking.floating))
     if it.name[length..] != Checking.floating { continue }
-    let first = c.meaning(under(&c, one.module, it.name[0..length]))
-    let second = c.meaning(under(&c, one.module, it.name))
+    let first = c.meaning(under(&c, home, it.name[0..length]))
+    let second = c.meaning(under(&c, home, it.name))
     if first.means != .function or second.means != .function { continue }
     if let own = &c.functions.used()[first.at] { own.twin = second.at }
   }
-  for it in face.scripts { script(&c, under(&c, one.module, it.name), it, types) }
+  for it in face.scripts { script(&c, under(&c, home, it.name), it, types) }
   for it in face.generics {
-    let name = under(&c, one.module, it.name)
+    let name = under(&c, home, it.name)
     var many = Checking.Several(name = name, versions = Spans.Span(at = c.versions.count))
     if it.type != "" { many.type = c.name(it.type) }
     if it.lanes != "" { many.lanes = c.name(it.lanes) }
     for version in it.versions {
-      let own = under(&c, one.module, version.as.name)
+      let own = under(&c, home, version.as.name)
       function(&c, own, version.as, types)
       let what = c.meaning(own)
       c.kept.push(
@@ -152,7 +142,7 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
   }
   for it in face.constants {
     let of = all[it.type] else { break }
-    constant(&c, under(&c, one.module, it.name), it, types[it.type], of)
+    constant(&c, under(&c, home, it.name), it, types[it.type], of)
   }
 }
 

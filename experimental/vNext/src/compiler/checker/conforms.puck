@@ -8,7 +8,6 @@ module Conforms
 import Checking
 import Imports
 import Interfaces
-import Pens
 import Pir
 import TellConforms
 
@@ -33,13 +32,7 @@ export positional fn begin(c: &Checking.Checking, node: u32) {
   if asked == "" { return }
   for one in c.shown {
     if not is_named(one.module, asked) { continue }
-    let face = stack(Interfaces.Interface)
-    let pen = stack(Pens.Pen)
-    pen.read(one.interface, &c.kept.from)
-    if not Interfaces.pass(&pen, &face) {
-      c.no_room()
-      return
-    }
+    let face = one.face[0] else { continue }
     c.implements = c.name(one.module)
     c.is_platform = face.marks & Interfaces.raw != 0
     if c.is_platform and not c.is_raw { TellConforms.raw_implementer(&c, node) }
@@ -59,16 +52,14 @@ positional fn is_named(module: [u8], asked: [u8]) -> bool {
 export positional fn take(c: &Checking.Checking, it: &Interfaces.Interface, rows: [u32]) {
   let node = c.child(0, .Module)
   let home = c.names.text(c.implements)
-  let face = stack(Interfaces.Interface)
-  let pen = stack(Pens.Pen)
-  for one in c.shown { if one.module == home { pen.read(one.interface, &c.kept.from) } }
-  if not Interfaces.pass(&pen, &face) {
+  let shown_by = first(for one in c.shown where one.module == home { one.face }) else []
+  let face = shown_by[0] else {
     c.no_room()
     return
   }
-  if not are_named(&c, it, face, node) { return }
   let shown = it.functions
   let asked = face.functions
+  if not are_named(&c, it, asked, node) { return }
   for k in 0..min(length(shown), length(asked)) {
     let what = c.meaning(Imports.under(&c, home, asked[k].name))
     if what.means != .function {
@@ -115,11 +106,11 @@ export positional fn declared(it: &Interfaces.Function) {
   it.keeps = []
 }
 
-// Whether the module shows the functions of the interface [face] in their order, and nothing else.
+// Whether the module shows the functions [asked] in their order, and nothing else.
 positional fn are_named(
   c: &Checking.Checking,
   it: Interfaces.Interface,
-  face: Interfaces.Interface,
+  asked: [Interfaces.Function],
   node: u32,
 ) -> bool {
   let more = length(it.scripts) + length(it.generics) + length(it.exported) + length(it.constants)
@@ -130,8 +121,8 @@ positional fn are_named(
   for one in it.generics { count = put(&own, count, one.name) }
   for one in it.exported { count = put(&own, count, it.types[one].name else "") }
   for one in it.constants { count = put(&own, count, one.name) }
-  let want: &[[u8]] = c.kept.zeros(length(face.functions))
-  for k in 0..min(length(want), length(face.functions)) { want[k] = face.functions[k].name }
+  let want: &[[u8]] = c.kept.zeros(length(asked))
+  for k in 0..min(length(want), length(asked)) { want[k] = asked[k].name }
   let missing = without(&c, want, own)
   let extra = without(&c, own, want)
   if length(missing) > 0 or length(extra) > 0 {

@@ -38,7 +38,7 @@
 /// memory something lies, reads it and writes it, and `Learned` holds what lies there until something is written.
 /// [Borrows] says what `&x` gives, and [Alike] whether two views show the same. When all functions are done, [Escapes]
 /// follows the addresses through them, so that no view of a buffer leaves its function. What another module shows has a
-/// name here too, `Lists.push`, and a row beside those of this module, which [Imports] makes of the bytes of the
+/// name here too, `Lists.push`, and a row beside those of this module, which [Imports] makes of the
 /// other's interface. `Enums` knows what is one of several things: that is one number, in a row of its own so that no
 /// arithmetic takes it. `Variants` makes such a type, and `Matches` says which arm its variants lead to. `Optionals`
 /// knows what may be none. An `else` or an arm that leaves cuts its statement in two: what it is given is worked out
