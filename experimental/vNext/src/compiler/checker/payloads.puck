@@ -263,13 +263,14 @@ positional fn word(
       }
       continue
     }
-    let all = Bounds.bits(one.kind, one.range.low)
+    let number = c.pattern(one)
+    let all = Bounds.bits(one.kind, number)
     let is_wide = Limbs.is_wide(one.kind)
     for half in 0..(if is_wide then Limbs.words else if one.kind.bytes() == 16 then 2u32 else 1) {
       let own: u32 = wrap(at + 8 * half)
       let size = max(kind.bytes(), 1)
       if own / size != nth { continue }
-      let part = if is_wide then Limbs.word_of(one.range.low, half) else wrap(u64(all >> (64 * min(half, 1))))
+      let part = if is_wide then Limbs.word_of(number, half) else wrap(u64(all >> (64 * min(half, 1))))
       bits = bits | (part << ((8 * (own % size)) & 63))
     }
   }
