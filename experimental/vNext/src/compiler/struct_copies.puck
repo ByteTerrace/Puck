@@ -1,0 +1,198 @@
+/// Copies a struct in pieces as large as a register, where its members are read and written one by one.
+///
+/// The front end knows members only, so `rows[k] = others[j]` is a read and a write for each. Here a run of writes
+/// whose values were read from places that lie to each other as those do, without a byte between them, becomes reads
+/// and writes of 32, 16, 8 bytes and less. A gap between two members ends such a run: what lies there is not copied, as
+/// it was not before.
+///
+/// All reads come before the first of the writes, as they did, so the two places may overlap. Nothing else that reaches
+/// memory stands between them.
+module StructCopies
+import Arenas
+import Edited
+import Lists
+import Pir
+import PirText
+import Supplies
+import Texts
+import Unused
+
+const nowhere: u32 = Pir.nowhere
+
+// A write of what was read from [from], through the address that all of them have.
+struct Copy { step: u32 = 0 to: i64 = 0 from: i64 = 0 bytes: u32 = 0 }
+
+// The writes that were met one behind the other.
+struct Run {
+  all: Lists.List(Copy)
+  to: u32        // The address that they write through,
+  from: u32      // and that which their values were read through.
+}
+
+/// Does all regions of [c]. Returns whether it changed something.
+export positional fn run(c: &Edited.Code) -> bool {
+  let count = c.regions.count
+  // Where each step stands in its region, from 1.
+  let places: &[u32] = c.room.zeros(c.steps.count)
+  let r = stack(Run)
+  var found = false
+  for region in 0..count {
+    r.all.count = 0
+    var now: u32 = 0
+    // The last step before the run that writes.
+    var written: u32 = 0
+    var at = c.ends(region).first
+    while at != nowhere and not c.room.short bound nowhere {
+      let next = c.place(at).after
+      wrap(now += 1)
+      places[at] = now else { break }
+      let step = c.step(at)
+      if step.op == .store and add(&c, &r, places, at, region, written) {
+        at = next
+        continue
+      }
+      if Edited.is_expression(step.op) {
+        at = next
+        continue
+      }
+      if r.all.count != 0 { written = places[(r.all.get(r.all.count - 1) else Copy()).step] else now }
+      if place(&c, &r) { found = true }
+      if step.op == .store {
+        if not add(&c, &r, places, at, region, written) { written = now }
+      } else if step.op != .load {
+        written = now
+      }
+      at = next
+    }
+    if place(&c, &r) { found = true }
+  }
+  if found { Unused.remove(&c) }
+  return found
+}
+
+// Puts the write [at] behind those of [r], if it goes on with them: its value was read behind the write [written].
+positional fn add(c: &Edited.Code, r: &Run, places: [u32], at: u32, region: u32, written: u32) -> bool {
+  let step = c.step(at)
+  let value = c.read_at(at, 0)
+  let read = c.maker(value)
+  if read == nowhere or c.step(read).op != .load or c.place(read).region != region { return false }
+  if (places[read] else 0) <= written { return false }
+  let to = c.read_at(at, 1)
+  let from = c.read_at(read, 0)
+  if r.all.count != 0 and (r.to != to or r.from != from) { return false }
+  r.to = to
+  r.from = from
+  let type = c.type(value)
+  let bytes: u32 = type.kind.bytes() * type.lanes
+  c.room.push(&r.all, Copy(step = at, to = step.number, from = c.step(read).number, bytes = bytes))
+  return true
+}
+
+/// How many bytes the next piece of [left] has.
+export positional fn piece_of(left: u32) -> u32 in 1..=32 {
+  return if left >= 32 then 32
+      else if left >= 16 then 16
+      else if left >= 8 then 8
+      else if left >= 4 then 4
+      else if left >= 2 then 2
+      else 1
+}
+
+/// What a register holds of [bytes] bytes, which [piece_of] gave.
+export positional fn type_of(bytes: u32) -> Pir.Type {
+  return if bytes == 32 then Pir.vector(kind = .u64, lanes = 4)
+      else if bytes == 16 then Pir.vector(kind = .u32, lanes = 4)
+      else Pir.single(kind = if bytes == 8 then .u64 else if bytes == 4 then .u32 else if bytes == 2 then .u16 else .u8)
+}
+
+// Has the writes of [r] be made in pieces where that are fewer, and empties it. Returns whether there were some.
+positional fn place(c: &Edited.Code, r: &Run) -> bool {
+  let all = r.all.used()
+  let count = length(all)
+  r.all.count = 0
+  if count < 3 { return false }
+  let first = all[0].step
+  let last = all[count - 1].step
+  c.room.sort(items = &all, less = (a, b) { a.to < b.to })
+  for k in 1..count { if all[k].to < sat(all[k - 1].to + all[k - 1].bytes) { return false } }
+  // They go once nothing is put before them any more.
+  let gone = stack(Lists.List(u32))
+  var from: u64 = 0
+  while from < count bound nowhere {
+    let start = all[from]
+    var end = from + 1
+    var bytes = start.bytes
+    while end < count bound nowhere {
+      let one = all[end]
+      if wrap(one.to - start.to) != i64(bytes) or wrap(one.from - start.from) != i64(bytes) { break }
+      bytes = sat(bytes + one.bytes)
+      end += 1
+    }
+    var pieces: u32 = 0
+    var done: u32 = 0
+    while done < bytes bound nowhere {
+      done = sat(done + piece_of(sat(bytes - done)))
+      pieces = sat(pieces + 1)
+    }
+    if pieces < end - from {
+      done = 0
+      while done < bytes bound nowhere {
+        let piece = piece_of(sat(bytes - done))
+        let mark = c.step(last).mark
+        let value = c.fresh(type_of(piece), nowhere, "copied", 0)
+        let read = Pir.Step(op = .load, mark = mark, number = wrap(start.from + i64(done)))
+        let _ = c.add(read, [r.from], [value], first)
+        let write = Pir.Step(op = .store, mark = mark, number = wrap(start.to + i64(done)))
+        let _ = c.add(write, [value, r.to], c.no_values(), last)
+        done = sat(done + piece)
+      }
+      for one in all[from..end] { c.room.push(&gone, one.step) }
+    }
+    from = end
+  }
+  for step in gone.used() { c.remove(step) }
+  return gone.count != 0
+}
+
+const sample: [u8] = """
+module m
+
+fn @main(%to: ptr 64, %from: ptr 64) -> () effect sim {
+  %a = load u32, %from + 0
+  %b = load u32, %from + 4
+  %c = load u64, %from + 8
+  %d = load u8, %from + 16
+  %e = load u8, %from + 20
+  store %a, %to + 8
+  store %b, %to + 12
+  store %c, %to + 16
+  store %d, %to + 24
+  store %e, %to + 28
+  return
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = sample, to = &m, told = &told, from = &arena.source)
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 65536]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  Pir.show(of = &m, function = m.functions.get(0) else Pir.Function(), to = &body)
+  c.read(&body)
+  run(&c)
+  // The first four are 17 bytes without a gap, and the last byte stays as it is.
+  let writes = stack(Lists.List(Pir.Step))
+  for at in c.order(0) { if c.step(at).op == .store { room.push(&writes, c.step(at)) } }
+  let reads = count(for at in c.order(0) where c.step(at).op == .load)
+  writes.count == 3 and reads == 3
+  (writes.get(0) else Pir.Step()).number == 8 and (writes.get(1) else Pir.Step()).number == 24
+  (writes.get(2) else Pir.Step()).number == 28
+}
