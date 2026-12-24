@@ -1,0 +1,96 @@
+/// Sets of places for one function in Spent. A set is one word, so copying the state at a fork shares everything. Up to
+/// place 62 the word is a bit mask. Above that it holds the greatest place and the number of the set left without it.
+/// Equal tails have the same number, so equality of words still tells when a loop has settled.
+module PlaceSets
+import Growable
+import Lists
+import Sets
+import Supplies
+
+export struct Table {
+  room: Supplies.Supply
+  tails: Sets.Set(u64)
+  saved: Lists.List(u32)
+}
+
+const high: u64 = 1 << 63
+
+/// A set of the place [k] alone.
+export positional fn one(k: u32) -> u64 { return if k < 63 then 1u64 << k else high | k }
+
+/// One place of a nonempty [set].
+export positional fn head(set: u64) -> u32 { return if set < high then u32(tzcnt(set)) else u32(set & greatest(u32)) }
+
+/// The set left after [head].
+export positional fn tail(t: &Table, set: u64) -> u64 {
+  if set < high { return set & wrap(set - 1) }
+  let at = (set ^ high) >> 32
+  return if at == 0 then 0 else (t.tails.used()[at - 1] else 0)
+}
+
+// Add [k], which is at least 63 and greater than all of [set]. There is room for the number of any tail
+// since the list of words itself must fit in a view.
+positional fn before(t: &Table, k: u32, set: u64) -> u64 {
+  if set == 0 { return one(k) }
+  let added = Growable.add(to = &t.tails, key = set, from = &t.room.from) else {
+    t.room.mark_short()
+    return 0
+  }
+  let index = if added then t.tails.count() else sat((t.tails.place_of(set) else greatest(u32)) + 1)
+  if index >= 1 << 31 { t.room.mark_short() return 0 }
+  return high | (u64(index) << 32) | k
+}
+
+/// Whether [set] has place [k].
+export positional fn has(t: &Table, set: u64, k: u32) -> bool {
+  var left = set
+  while left >= high bound greatest(u32) {
+    let at = head(left)
+    if at <= k { return at == k }
+    left = t.tail(left)
+  }
+  return left & one(k) != 0
+}
+
+/// The places in either set.
+export positional fn both(t: &Table, a: u64, b: u64) -> u64 {
+  if (a | b) < high { return a | b }
+  if a == b or b == 0 { return a }
+  return if a == 0 then b else merge(&t, a, b, .either)
+}
+
+/// The places in both sets.
+export positional fn common(t: &Table, a: u64, b: u64) -> u64 {
+  if (a | b) < high { return a & b }
+  if a == b { return a }
+  return if a == 0 or b == 0 then 0 else merge(&t, a, b, .common)
+}
+
+/// The places of [a] that are absent from [b].
+export positional fn without(t: &Table, a: u64, b: u64) -> u64 {
+  if (a | b) < high { return a & ~b }
+  if a == b { return 0 }
+  return if a == 0 or b == 0 then a else merge(&t, a, b, .without)
+}
+
+enum Keep { either common without }
+
+// Walk down the two lists together until they agree or both are masks, then put the places kept back in order.
+positional fn merge(t: &Table, a: u64, b: u64, keep: Keep) -> u64 {
+  var x = a
+  var y = b
+  t.saved.clear()
+  while x != y and (x | y) >= high and x != 0 and y != 0 bound greatest(u32) {
+    let i = head(x)
+    let j = head(y)
+    if keep == .either or (if keep == .common then i == j else i > j) { t.room.push(&t.saved, max(i, j)) }
+    if i >= j { x = t.tail(x) }
+    if i <= j { y = t.tail(y) }
+  }
+  var made = match keep { either { x | y } common { x & y } without { x & ~y } }
+  while t.saved.count != 0 bound greatest(u32) {
+    let k = t.saved.pop() else { break }
+    made = before(&t, k, made)
+  }
+  return made
+}
