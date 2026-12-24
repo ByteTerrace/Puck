@@ -494,8 +494,19 @@ positional fn filter(r: &Supplies.Supply, a: &Asking, from: &Cases, to: &Cases) 
   }
 }
 
-// Puts cases of the function [f] of [m], an `identity`, into [to]: as many as are found of [most_cases].
-positional fn find_cases(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function, given: [Given], a: &Asking, to: &Cases) {
+// Puts cases of the function [f] of [m], an `identity`, into [to]: as many as are found of [most] in so many [draws],
+// which hang on [seed].
+positional fn find_cases(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  f: Pir.Function,
+  given: [Given],
+  a: &Asking,
+  to: &Cases,
+  most: u32,
+  draws: u32,
+  seed: u64,
+) {
   let types = r.copy(f.values.each(m.values.used()))
   let count = sat(f.params.count - 1)
   for k in 0..count {
@@ -504,15 +515,43 @@ positional fn find_cases(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function, g
   }
   a.is_drawn = true
   let lanes = stack(Lists.List(u128))
-  for nth in 0..most_draws {
-    if to.count >= most_cases or r.short { break }
+  for nth in 0..draws {
+    if to.count >= most or r.short { break }
     lanes.count = 0
-    for k in 0..count { draw(&r, (types[k] else Pir.Value()).type, given[k] else Given(), nth, 64 * u64(k), &lanes) }
+    let own: u64 = wrap((seed << 32) + nth)
+    for k in 0..count { draw(&r, (types[k] else Pir.Value()).type, given[k] else Given(), own, 64 * u64(k), &lanes) }
     if not meets(&r, &a, lanes.used()) { continue }
     to.each = lanes.count
     r.push_all(&to.lanes, lanes.used())
     sat(to.count += 1)
   }
+}
+
+/// The names of the two sides of a line, each a function of its own ([put_sides]).
+export struct Sides { left: u32 = 0 right: u32 = 0 }
+
+/// Puts the two sides of the line in the row [row] of [m] behind its functions, each as a function that takes what the
+/// `identity` does, but for its report ([Swaps.sides_in] has [left] and [right]). [to] gets up to [most] inputs that
+/// meet the condition of the line, which hang on [seed]. [r] is the room of the rows of [m]. Returns the names of the
+/// two functions, or 0 for both where there are none.
+export positional fn put_sides(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  row: u32,
+  left: [u32],
+  right: [u32],
+  most: u32,
+  seed: u64,
+  to: &Cases,
+) -> Sides {
+  let line = m.functions.get(row) else { return Sides() }
+  let a = stack(Asking)
+  open_asking(&r, &m, row, &a)
+  if a.is_open { find_cases(&r, &m, line, [], &a, &to, most, sat(4 * most), seed) }
+  let one = put_side(&r, &m, line, left, [], "'left")
+  let other = put_side(&r, &m, line, right, [], "'right")
+  if one == 0 or other == 0 { return Sides() }
+  return Sides(left = one, right = other)
 }
 
 // ---- Prices
@@ -601,7 +640,11 @@ positional fn work(
   let a = stack(Asking)
   open_asking(&r, &m, wrap(own - 1), &a)
   if a.is_open {
-    if tries.count != 0 { filter(&r, &a, &tries, &cases) } else { find_cases(&r, &m, line, given, &a, &cases) }
+    if tries.count != 0 {
+      filter(&r, &a, &tries, &cases)
+    } else {
+      find_cases(&r, &m, line, given, &a, &cases, most_cases, most_draws, 0)
+    }
   }
   to.cases = cases.count
   // A condition that nothing meets leaves this version out.
