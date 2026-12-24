@@ -2,7 +2,7 @@
 ///
 ///     let c = stack(Coded.Work)
 ///     if not c.open(&m, &store) { ... }
-///     let versions = c.want(&s, part, "below", node)
+///     let versions = c.want(&s, part, "below", span)
 ///     c.make(&s)
 ///     Coded.read_from(&room, c.bytes_of(versions.sample), &shown)
 ///     c.close()
@@ -28,6 +28,7 @@ import Costs
 import Crews
 import Estimates
 import Excerpts
+import Grammar
 import Instructions
 import KeptDigests
 import KeptModules
@@ -140,7 +141,7 @@ export fn turn(c: &Work) {
 export struct Versions { first: u32 = 0 end: u32 = 0 sample: u32 = nowhere }
 
 /// Asks for the versions of [name] that [Priced.rows] lists. An open type has just the example for `u32`.
-export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8], node: u32) -> Versions {
+export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8], span: Grammar.Span) -> Versions {
   let one = s.parts.get(part) else { return Versions() }
   if one.made == 0 { return Versions() }
   let checked = &KeptModules.made_at(one.made)[0]
@@ -152,11 +153,9 @@ export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8],
     s.called_by(part, &checked.module, true, &c.called)
   }
   var own = Wanted(part = part)
-  let tree = &s.file_of(part)[0].tree
-  let span = tree.span(node)
   own.start = span.start
   // A statement is shown to the end of its line.
-  let source = tree.tokens.source
+  let source = s.file_of(part)[0].tree.tokens.source
   var end: u64 = span.end
   while (source[end] else '\n') != '\n' bound nowhere { end += 1 }
   let constants = stack(Lists.List(Codes.Constant))

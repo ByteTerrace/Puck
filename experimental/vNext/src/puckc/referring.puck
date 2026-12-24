@@ -201,7 +201,13 @@ export positional fn make_code(a: &Answers.Answer, j: &Job, session: u64) -> boo
       let one = &j.places.used()[n] else { break }
       if not one.seen or one.head != n or tree.kind(one.node) != .Function { continue }
       if not is_coded(leaf, runs(&a, wrap(u32(k)), one.name)) { continue }
-      one.code = j.coded.want(&s, page.part, one.name, one.node)
+      // All versions count statement bytes from the first declaration. A comment between two moves the second.
+      var span = tree.span(one.node)
+      for i in n..sat(leaf.first + leaf.count) {
+        let other = j.places.get(i) else { break }
+        if other.head == n { span.end = tree.span(other.node).end }
+      }
+      one.code = j.coded.want(&s, page.part, one.name, span)
     }
   }
   return j.coded.make(&s) and not s.room.short
