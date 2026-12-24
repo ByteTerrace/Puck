@@ -30,6 +30,7 @@ import PirText
 import Selection
 import Sha256
 import Spans
+import Stores
 import Supplies
 import Swaps
 import Texts
@@ -78,7 +79,7 @@ export positional fn join(w: &Walk, name: [u8], m: &Pir.Module, known: &Known, f
   if not known.is_open {
     let room = &known.keys.room
     room.open(&from)
-    known.keys.open(&m, false)
+    known.keys.open(&m, stack(Stores.Store))
     known.what = Selection.index(&room, &m)
     for k in 0..m.functions.count {
       let f = m.functions.get(k) else { break }

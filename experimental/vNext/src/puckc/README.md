@@ -114,16 +114,16 @@ nothing, since it goes over each module again for its tests, and `seed` takes no
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
-function that is the same from its last build: its [steps](../compiler/kept_steps.puck) after each pass
-that puts others into it, and its machine code. A program keeps only the machine code, since its steps
-would take a hundred megabytes. Images and shaders are made only for modules that have an instance
+function that is the same from its last build: what others ask of it after [each pass](../compiler/kept_steps.puck)
+that puts others into it, and its machine code. Its steps are not kept, as those of a program take more
+than a hundred megabytes. They are made again only where a function that changed takes them in. Images and shaders are made only for modules that have an instance
 or whose functions the code of one calls: `puckc build` makes those of all modules. `run` and `serve`
 follow every file that the last build read, also those of the standard library.
 
 `link` keeps the program that it wrote. Its key is the text of every file that it read, with their paths
 and the options, so a second link of the same sources reads them, finds the program and checks nothing.
 A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
-edit it takes the modules and the machine code of each function that is the same from the last link.
+edit it takes the modules and each function that is the same from the last link, as an image does.
 
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
 keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made

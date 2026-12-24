@@ -60,6 +60,8 @@ export struct Code {
   rows: Supplies.Supply
   full: u32                      /// How many steps a module has before [tidy] looks for those of no function.
   holder: Holders.Holder         /// The module whose rows [tidy] moves where they lie ([hold]).
+  /// Functions that are not in the module, or not as they are here, whose rows [tidy] keeps all the same.
+  aside: Lists.List(Pir.Function)
   steps: Lists.List(Pir.Step)
   places: Lists.List(Place)
   values: Lists.List(Pir.Value)
@@ -1013,15 +1015,33 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
-/// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view of
-/// the code of [m] is good behind it.
+/// changed it, but for [Code.aside]. It does so if [now] says so, and else once there are a quarter more steps than the
+/// last time. No view of the code of [m] is good behind it.
 ///
 /// The rows that stay move where they lie if [m] is the [Code.holder]. Any other module can be a copy that shares them
 /// with one that is still read. So it waits for [now], gets copies of those that stay, and is the holder from then on.
 export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
   let is_holder = c.holder.is(&m)
   if not now and (not is_holder or m.steps.count < c.full) { return }
-  let functions = m.functions.used()
+  if c.aside.count == 0 {
+    c.tidy_rows(&m, m.functions.used(), is_holder)
+  } else {
+    // Those of the module and those aside, which may share rows.
+    let all: &[Pir.Function] = c.room.zeros(u64(m.functions.count) + c.aside.count)
+    if c.room.short { return }
+    let own = m.functions.used()
+    let aside = c.aside.used()
+    for k in 0..length(own) { all[k] = own[k] else { break } }
+    for k in 0..length(aside) { all[length(own) + k] = aside[k] else { break } }
+    c.tidy_rows(&m, &all, is_holder)
+    for k in 0..length(own) { own[k] = all[k] else { break } }
+    for k in 0..length(aside) { aside[k] = all[length(own) + k] else { break } }
+  }
+  // With more than one of some functions there is less room to spare.
+  c.full = sat(m.steps.count + m.steps.count / (if c.aside.count == 0 then 4 else 10))
+}
+
+positional fn tidy_rows(c: &Code, m: &Pir.Module, functions: &[Pir.Function], is_holder: bool) {
   if not is_holder {
     copy_out(&c, functions, .steps, &m.steps)
     copy_out(&c, functions, .values, &m.values)
@@ -1043,5 +1063,4 @@ export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
     pack(&c, functions, .fillers, &m.fillers)
     pack(&c, functions, .names, &m.names)
   }
-  c.full = sat(m.steps.count + m.steps.count / 4)
 }

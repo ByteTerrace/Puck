@@ -66,6 +66,7 @@ export struct Piece {
   line: u32              /// What it begins on a multiple of.
   frame: u64
   differs: bool          /// Whether the other target has code of its own.
+  points: bool           /// Whether it calls a function by an address.
   row: u32               /// Its function in the module, from 1, or 0 for one that the linker made.
 }
 
@@ -305,6 +306,7 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
     line = max(c.line, 1),
     frame = c.frame,
     differs = false,
+    points = false,
     row = row,
   )
 }
@@ -333,6 +335,7 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     if not l.is_right(text, &told) { return none }
     var piece = l.keep(&m, name, &made, true, what.row + 1)
     piece.differs = b.differs
+    piece.points = any(for step in f.steps.each(m.steps.used()) { step.op == .call_pointer })
     return piece
   }
   b.emitting.reset(0)
@@ -452,6 +455,7 @@ positional fn written(l: &Linker, m: &Pir.Module, one: Piece) -> [u8] {
   all.line = one.line
   all.frame = one.frame
   all.differs = one.differs
+  all.points = one.points
   let p = stack(Pens.Pen)
   p.write(&room.from)
   KeptCode.pass(&p, &all)
@@ -491,21 +495,45 @@ positional fn read(l: &Linker, m: &Pir.Module, name: u32, text: [u8]) -> Piece? 
     line = all.line,
     frame = all.frame,
     differs = all.differs,
+    points = all.points,
     row = wrap((l.names[name] else Selection.Entry()).row + 1),
   )
+}
+
+// The key of the code of the function in row [row] of [m], for the [upper] target or the other one.
+positional fn key_of(l: &Linker, m: &Pir.Module, row: u32, upper: bool) -> [u8] {
+  let f = m.functions.used()[row] else { return "" }
+  let t = l.target
+  let target = stack([u32(u8(t.platform)), if t.executable then 1 else 0, if upper then 1 else 0])
+  return l.keys.key_of(&m, l.names, f, target)
+}
+
+/// Has [l] know what the functions of [m] may ask of each other, for [is_kept].
+export positional fn prepare(l: &Linker, m: &Pir.Module) {
+  l.names = Selection.index(&l.room, &m)
+  l.keys.begin(&m, &l.room)
+}
+
+/// Whether [store] has the code of the function in row [row] of [m], for each target that an image has code for. Then
+/// [link] does not need its steps.
+export positional fn is_kept(l: &Linker, m: &Pir.Module, row: u32, store: &Stores.Store) -> bool {
+  let low = store.find(l.key_of(&m, row, l.target.upper))
+  if low == "" or l.target.executable or l.target.upper { return low != "" }
+  let mark = l.arena.mark()
+  let all = stack(KeptCode.Stored)
+  let p = stack(Pens.Pen)
+  p.read(low, &l.room.from)
+  KeptCode.pass(&p, &all)
+  let is_enough = p.is_whole() and not all.differs
+  l.arena.reset(mark)
+  return is_enough or (p.is_whole() and all.differs and store.find(l.key_of(&m, row, true)) != "")
 }
 
 // Takes the function [name] from [store], or makes it and puts it there.
 positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store, told: &Texts.Writer) -> Piece? {
   let what = l.names[name] else Selection.Entry()
   if what.what != .function { return l.make(&m, name, &told) }
-  var key: [u8] = ""
-  if store.is_open {
-    let f = m.functions.used()[what.row] else { return none }
-    let t = l.target
-    let target = stack([u32(u8(t.platform)), if t.executable then 1 else 0, if t.upper then 1 else 0])
-    key = l.keys.key_of(&m, l.names, f, target)
-  }
+  let key = if store.is_open then l.key_of(&m, what.row, l.target.upper) else ""
   let there = if key == "" then "" else store.find(key)
   if there != "" {
     let one = l.read(&m, name, there) else {
@@ -514,6 +542,12 @@ positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store,
     }
     wrap(l.kept += 1)
     if not store.proves { return one }
+  }
+  if (m.functions.used()[what.row] else Pir.Function()).sound == .gone {
+    told.write("the code of `")
+    told.write(Pir.text(of = &m, symbol = name))
+    told.write("` is neither kept nor can it be made, which is a fault of puckc")
+    return none
   }
   let made = l.make(&m, name, &told) else { return none }
   wrap(l.made += 1)
@@ -797,11 +831,7 @@ positional fn under(
       l.put_outside(&outside, other.symbol, sat(sat(frame + above) + other.stack))
     }
   }
-  if one.row != 0 and any(for step in Spans.each(span = function_at(&m, &p, place).steps, items = m.steps.used()) {
-        step.op == .call_pointer
-      }) {
-    most = max(most, foreign_stack)
-  }
+  if one.points { most = max(most, foreign_stack) }
   return most
 }
 
