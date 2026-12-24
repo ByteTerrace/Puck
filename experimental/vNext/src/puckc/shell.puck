@@ -193,10 +193,7 @@ export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.Lis
 
 /// Sorts [paths] by their bytes.
 export positional fn sort_paths(m: &Shell, paths: &[Path]) {
-  m.room.sort(
-    items = &paths,
-    less = (a, b) { Views.is_less(a = a.text, b = b.text) },
-  )
+  m.room.sort(items = &paths, less = (a, b) { Views.is_less(a = a.text, b = b.text) })
 }
 
 /// [path] from the root on, without `.` and `..`, with `/` between its parts.

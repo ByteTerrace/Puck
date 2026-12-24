@@ -143,8 +143,11 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
     let said = stack(Lists.List(u8))
     Cases.differences(&m, &s, &said)
     if said.count > 0 {
-      if options.json { Messages.say_case(&m, (paths[0] else Shell.Path()).text, said.used()) }
-      else { Shell.say(said.used()) }
+      if options.json {
+        Messages.say_case(&m, (paths[0] else Shell.Path()).text, said.used())
+      } else {
+        Shell.say(said.used())
+      }
       return 1
     }
     if not options.json { Shell.say("All checks passed. The case says what the check says of it.\n") }

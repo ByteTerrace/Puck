@@ -272,8 +272,8 @@ export positional fn shared(
   return own
 }
 
-/// The distance from zero to element [count]. The step gets its stride when the caller supplies [of].
-/// An existing view fits in 32 bits. A request for memory still has to check that.
+/// The distance from zero to element [count]. The step gets its stride when the caller supplies [of]. An existing view
+/// fits in 32 bits. A request for memory still has to check that.
 export positional fn open_bytes(
   c: &Checking.Checking,
   count: Checking.Found,

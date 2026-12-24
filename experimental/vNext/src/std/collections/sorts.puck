@@ -64,13 +64,10 @@ fn questions(n: u32 in 0..=most_asked) -> u32 {
 
 property(n: u32 in 1..=most_asked) { questions(n = n) <= n * (bits(u32) - lzcnt(n - 1)) }
 
-/// Does what [sort] does with two numbers of [scratch] per element. Keep the two views disjoint. Where the length
-/// is not known, the call needs an `else`. On that path nothing has moved.
-export fn sort_with_scratch(
-  items: &[T],
-  scratch: &[u32],
-  less: fn(a: T, b: T) -> bool,
-) where T in any where 2 * length(items) <= length(scratch) {
+/// Does what [sort] does with two numbers of [scratch] per element. Keep the two views disjoint. Where the length is
+/// not known, the call needs an `else`. On that path nothing has moved.
+export fn sort_with_scratch(items: &[T], scratch: &[u32], less: fn(a: T, b: T) -> bool) where T in any where 2
+    * length(items) <= length(scratch) {
   let n = length(items)
   if n <= short {
     settle(of = items, before = less)
@@ -83,8 +80,11 @@ export fn sort_with_scratch(
   for step in 0..bits(u32) {
     let width: u64 = 1 << step
     if width >= n { break }
-    if away { merge(of = items, from = there, to = here, width = width, before = less) }
-    else { merge(of = items, from = here, to = there, width = width, before = less) }
+    if away {
+      merge(of = items, from = there, to = here, width = width, before = less)
+    } else {
+      merge(of = items, from = here, to = there, width = width, before = less)
+    }
     away = not away
   }
   if away { place(of = items, from = there) } else { place(of = items, from = here) }
@@ -125,8 +125,13 @@ fn settle(of: &[T], before: fn(a: T, b: T) -> bool) where T in any {
 
 // Merges each two neighbouring runs of [width] places. Of equals the left one goes first. Runs in order already are only
 // copied.
-fn merge(of: [T], from: [u32], to: &[u32], width: u64 in 1.., before: fn(a: T, b: T) -> bool) where T in any
-    where length(to) == length(from) {
+fn merge(
+  of: [T],
+  from: [u32],
+  to: &[u32],
+  width: u64 in 1..,
+  before: fn(a: T, b: T) -> bool,
+) where T in any where length(to) == length(from) {
   let n = length(from)
   var at: u64 = 0       // the next place of the left run
   var end = min(width, n)      // where the left run ends
@@ -207,14 +212,15 @@ const tried_keys: u32 = 80
 struct Pairs { keys: &[u64] ids: &[u32] } where length(ids) == length(keys)
 
 /// Sorts [keys] in ascending order and moves [ids] with them, preserving ties. Use disjoint views. [keys] and [ids]
-/// need equal lengths. [room] and [room_ids] each need at least that many elements. Check the lengths before
-/// calling. Where just one of these facts is missing, an `else` on the call can handle it.
+/// need equal lengths. [room] and [room_ids] each need at least that many elements. Check the lengths before calling.
+/// Where just one of these facts is missing, an `else` on the call can handle it.
 ///
 /// Nearly sorted input costs about half as much as random input, so keep the order of the last tick if you have it.
 /// Other input uses rank sort through max(24, 18 + k) keys (where k is the count of deciding bits), then radix sort.
 /// Each radix pass counts then scatters on 8 bits starting at the lowest remaining deciding bit.
-export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32])
-    where length(keys) == length(ids) and length(keys) <= length(room) and length(keys) <= length(room_ids) {
+export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) where length(keys) == length(ids)
+    and length(keys) <= length(room)
+    and length(keys) <= length(room_ids) {
   let n = length(keys)
   let all = Pairs(keys = keys, ids = ids)
   if (n <= always_inserted or near(keys = keys)) and all.insert() { return }
