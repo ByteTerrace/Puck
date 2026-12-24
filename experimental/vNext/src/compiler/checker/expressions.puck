@@ -1809,7 +1809,13 @@ export positional fn learn(c: &Checking.Checking, of: Checking.Found, holds: boo
 
 // `and` or `or`: the second is only asked where the first says so, or runs all the same where it can.
 positional fn both(c: &Checking.Checking, left: u32, right: u32, is_and: bool) -> Checking.Found {
-  return behind(&c, Operators.held(&c, condition(&c, left)), right, is_and)
+  let first = condition(&c, left)
+  // A constant has no enclosing region into which the right side could be hoisted.
+  if c.function == nowhere {
+    if first.gives != .number { return never(&c, .worked_out_constants, left) }
+    return if (first.range.low != 0) == is_and then condition(&c, right) else first
+  }
+  return behind(&c, Operators.held(&c, first), right, is_and)
 }
 
 // The same where [a] is what stands on the left.
