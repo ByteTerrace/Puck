@@ -456,6 +456,7 @@ export positional fn choice(
   let second = values(&c, b, false)
   let all = min(first.count, second.count)
   var eases = not Counts.is_drawn(&c, yes) and not Counts.is_drawn(&c, no)
+  eases = eases and c.draft.is_free(yes) and c.draft.is_free(no)
   for nth in 0..all { eases = eases and leaf(&c, a, nth).ease != .asked and leaf(&c, b, nth).ease != .asked }
   let ones = first.of(c.args.used()) else []
   let others = second.of(c.args.used()) else []

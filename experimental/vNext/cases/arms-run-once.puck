@@ -1,0 +1,83 @@
+// Of a choice, only the way that is taken runs. Where neither way has to wait, both are worked out and one is picked, and
+// whether a way has to wait was asked of its value alone: a view that a call gave stands like a name, so
+// `if flag then &a else &f(...)[0]` called `f` whatever `flag` was.
+raw module ArmsRunOnce
+
+struct Counter { calls: u32 }
+
+struct Thing { v: u32 w: u32 }
+
+fn one_of(c: &Counter, thing: &Thing) -> &[Thing] where length(result) == 1 {
+  c.calls = wrap(c.calls + 1)
+  return view_from_pointer(&[Thing], address(thing), 1)
+}
+
+fn view_of(c: &Counter, things: &[Thing]) -> &[Thing] {
+  c.calls = wrap(c.calls + 1)
+  return things
+}
+
+fn thing_of(c: &Counter) -> Thing {
+  c.calls = wrap(c.calls + 1)
+  return Thing(v = 1, w = 2)
+}
+
+// A reference to an element of what a call gives.
+fn element(flag: bool) -> u32 {
+  let c = stack(Counter)
+  let nothing = stack(Thing)
+  let other = stack(Thing)
+  let one = if flag then &nothing else &one_of(c = &c, thing = &other)[0]
+  one.v = 3
+  return c.calls
+}
+
+// A view that a call gives.
+fn view(flag: bool) -> u32 {
+  let c = stack(Counter)
+  let a = stack([Thing; 2])
+  let b = stack([Thing; 2])
+  let first: &[Thing] = a
+  let v = if flag then first else view_of(c = &c, things = b)
+  return wrap(c.calls * 10 + u32(length(v)))
+}
+
+// A struct that a call gives.
+fn value(flag: bool) -> u32 {
+  let c = stack(Counter)
+  let t = if flag then Thing(v = 5, w = 6) else thing_of(c = &c)
+  return wrap(c.calls * 10 + t.v)
+}
+
+// A member of what a call gives.
+fn member(flag: bool) -> u32 {
+  let c = stack(Counter)
+  let n = if flag then 9 else thing_of(c = &c).w
+  return wrap(c.calls * 10 + n)
+}
+
+example { view(flag = true) == 2 and view(flag = false) == 12 }
+example { value(flag = true) == 5 and value(flag = false) == 11 }
+example { member(flag = true) == 9 and member(flag = false) == 12 }
+example { element(flag = true) == 0 and element(flag = false) == 1 }
+
+fn may(x: u32) -> u32? { return if x == 7 then none else x }
+
+// The second side of an `and`.
+fn both(flag: bool) -> u32 {
+  let c = stack(Counter)
+  let b = stack([Thing; 2])
+  let is_so = flag and length(view_of(c = &c, things = b)) == 2
+  return wrap(c.calls * 10 + (if is_so then 1 else 0))
+}
+
+// What stands behind an `else`.
+fn other(x: u32) -> u32 {
+  let c = stack(Counter)
+  let b = stack([Thing; 2])
+  let m = may(x = x) else u32(length(view_of(c = &c, things = b)))
+  return wrap(c.calls * 10 + m)
+}
+
+example { both(flag = false) == 0 and both(flag = true) == 11 }
+example { other(x = 5) == 5 and other(x = 7) == 12 }

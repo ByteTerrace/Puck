@@ -262,9 +262,7 @@ export positional fn program(
   }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   var made: [u8] = ""
-  let nothing = stack(Stores.Store)
-  let store = if name == "" then &nothing else &b.begin_program(name)[0]
-  if let file = w.write(who = &who, window = window, store = &store, told = &told) {
+  if let file = w.write(who = &who, window = window, store = &b.begin_program(name)[0], told = &told) {
     tell_work(&m, &s, &w, "writing the file")
     made = m.room.copy(file)
     if m.tells_kept {
@@ -275,7 +273,7 @@ export positional fn program(
     let _ = Workspace.refuse(first = told.shortened(), second = "", third = "")
   }
   w.close()
-  if name != "" and made != "" {
+  if made != "" {
     b.keep_program()
     m.lap("putting the machine code away")
   }
