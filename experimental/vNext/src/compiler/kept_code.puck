@@ -76,6 +76,13 @@ export positional fn begin(k: &Keys, m: &Pir.Module, room: &Supplies.Supply) {
   for f in m.functions.used() { room.push(&k.seen.functions, Pir.Function(effect = f.effect, inbound = f.inbound)) }
 }
 
+/// Begins [k] to take the keys that [of] takes on another thread. Both read what is known of the steps of functions,
+/// which has to be all that the keys ask for. [m] is the module with names of its own.
+export positional fn begin_beside(k: &Keys, of: &Keys, m: &Pir.Module) {
+  k.steps.share(&of.steps, &m)
+  k.seen = of.seen
+}
+
 /// The key of [f] of [m] for the processors and the system that [target] says, or nothing for one that has none. [what]
 /// says what the symbols of [m] are.
 export positional fn key_of(k: &Keys, m: &Pir.Module, what: [Selection.Entry], f: Pir.Function, target: [u32]) -> [u8] {

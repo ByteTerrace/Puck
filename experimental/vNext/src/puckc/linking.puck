@@ -243,6 +243,7 @@ export positional fn program(
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }
+  w.linker.crew = m.crew()
   w.begin(first.name)
   let others = reached.used()[1..] else []
   for k in others { w.join((s.parts.get(k) else first).name) }

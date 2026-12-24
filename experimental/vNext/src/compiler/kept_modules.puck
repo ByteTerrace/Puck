@@ -35,6 +35,7 @@ export struct Made {
   arena: Arenas.Arena
   module: Pir.Module  /// Its code, without what nothing reads.
   interface: [u8]
+  constants: [u8]  /// What [interface] says of its constants, apart from the rest ([ShownConstants.apart]).
   /// What [Checker.Checked] has by these names, for a session that asks for them.
   signatures: [u8]
   waits: [u8]
@@ -53,6 +54,8 @@ export struct Made {
   bytes: u64
   /// The digest of all that it follows from, or zeros where nobody asked or nobody can say.
   key: [u8; Pens.digest_bytes]
+  /// The same without the values of constants of others that its text does not name.
+  narrow: [u8; Pens.digest_bytes]
   /// The one reading of [interface], in a session that makes code. Others need one only now and then, and all of them
   /// together take several times the room of the bytes.
   face: [Interfaces.Interface]
@@ -223,6 +226,7 @@ positional fn is_settled(p: &Place) -> bool {
   return made.bytes == count
       and lies_in(&made.module, &arena, &none_of)
       and is_in(&arena, &none_of, made.interface)
+      and is_in(&arena, &none_of, made.constants)
       and is_in(&arena, &none_of, made.signatures)
       and is_in(&arena, &none_of, made.waits)
       and is_in(&arena, &none_of, made.passes)
@@ -264,6 +268,7 @@ positional fn move(made: &Made, by: u64) {
   m.symbol_index.slots = moved(m.symbol_index.slots, by)
   m.shape_index.slots = moved(m.shape_index.slots, by)
   made.interface = moved_text(made.interface, by)
+  made.constants = moved_text(made.constants, by)
   made.signatures = moved_text(made.signatures, by)
   made.waits = moved_text(made.waits, by)
   made.passes = moved_text(made.passes, by)

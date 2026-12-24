@@ -183,8 +183,9 @@ positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out
   if not plans {
     for k in 0..s.parts.count {
       let one = s.parts.get(k) else { break }
-      if one.sort == .module and b.product(&s, k, "") == none { return false }
+      if one.sort == .module and b.begin(&s, k, "") == none { return false }
     }
+    if not b.end() { return false }
     say_modules(&m, &b, 0)
     return true
   }

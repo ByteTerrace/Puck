@@ -160,12 +160,7 @@ export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], f
   return gather_all(&m, &l, paths, &files)
 }
 
-positional fn gather_all(
-  m: &Shell.Shell,
-  l: &Library,
-  paths: [Shell.Path],
-  files: &Lists.List(Shell.Path),
-) -> u32? {
+positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], files: &Lists.List(Shell.Path)) -> u32? {
   let missing = list(&m, paths, &files)
   if missing != "" {
     let _ = refuse(first = "path not found: `", second = missing, third = "`")
