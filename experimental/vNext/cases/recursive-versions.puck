@@ -1,0 +1,36 @@
+module Versions
+
+fn count(n: T, left: u32 in 0..=40) -> T depth left + 1 where T in u16, u32, u64 {
+  if left == 0 { return n }
+  return count(n = wrap(n + 1), left = left - 1)
+}
+
+const six: u32 = count(n = 1u32, left = 5)
+example { six == 6 }
+
+fn wider(n: T, left: u32 in 0..=5) -> u64 depth left + 1 where T in u32, u64 {
+  if left == 0 { return n }
+  return wider(n = wrap(u64(n) + 1), left = left - 1)
+}
+
+example { wider(n = 4294967295u32, left = 3) == 4294967298 }
+
+fn even(n: T, left: u32 in 0..=40) -> bool depth left + 1 where T in u32, u64 {
+  if left == 0 { return n % 2 == 0 }
+  if odd(n = n, left = left - 1) { return true }
+  return false
+}
+
+fn same(value: bool) -> bool { return value }
+
+fn odd(n: T, left: u32 in 0..=40) -> bool depth left + 1 where T in u32, u64 {
+  if left == 0 { return n % 2 != 0 }
+  return same(value = even(n = n, left = left - 1))
+}
+
+property(n: T, left: u32 in 0..=40) {
+  var result = n % 2 != 0
+  for i in 0..left { result = not result }
+  odd(n = n, left = left) == result
+}
+workload(n: u64 in 0..=100) { odd(n = n, left = 5) }

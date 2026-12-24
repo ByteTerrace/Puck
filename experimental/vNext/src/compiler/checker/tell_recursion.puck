@@ -178,18 +178,9 @@ export positional fn grows(c: &Checking.Checking, node: u32) -> Checking.Found {
   return Checking.Found()
 }
 
-// An existing block parameter can be passed on. Only a newly formed block proves the fault here.
+// A block made on the cycle would need another version on each turn.
 export positional fn block(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let args = c.part(node, 1)
-  var fresh = c.inside != 0
-  var arg = c.first(args)
-  while arg != nowhere bound nowhere {
-    if c.kind(c.first(arg)) == .Handed { fresh = true }
-    arg = c.after(args, arg)
-  }
-  if not fresh {
-    c.stop(.calls_with_blocks_that_are_counted_while_they_run, node)
-  } else if c.fault(node) {
+  if c.fault(node) {
     let at = Telling.span(&c.tree, node)
     let b = &c.told.book
     b.tell(

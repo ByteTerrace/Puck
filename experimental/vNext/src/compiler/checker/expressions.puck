@@ -4710,6 +4710,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
       if Handed.is_one(&c, type.type) {
         if c.kind(value) == .Name { c.note(value, c.meant(value)) }
         c.kept.push(&c.gives_over, Checking.Give(node = value, type = type.type, nth = nth))
+        if asks { c.kept.push(&c.given, Checking.Found()) }
         continue
       }
       // A block could read and write fields while the function changes them.
@@ -4749,6 +4750,7 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   }
   for nth in 0..(if asks or is_apart then to.params.count else 0) {
     let param = c.params.get(to.params.at + nth) else { break }
+    if Handed.is_one(&c, param.type.type) { continue }
     let type = if with == 0 then param.type else Records.said(&c, Opens.closed(&c, param.type.type, with))
     if is_apart {
       if let slot = &c.given.used()[first + nth] { late(&c, &slot) }
@@ -4781,12 +4783,18 @@ positional fn call(c: &Checking.Checking, at: u32, x: u32, want: Checking.Want, 
   if Peopled.is_risky(&c, at, from) { return TellFlow.gone(&c, node) }
   c.cuts = outer
   c.spreads = spreads
-  if own.cycle != 0 and own.cycle == to.cycle and (hands or c.inside != 0) {
-    return TellRecursion.block(&c, node)
+  let recursive = own.cycle != 0 and own.cycle == to.cycle
+  if recursive {
+    if c.inside != 0 { return TellRecursion.block(&c, node) }
+    for k in handed..max(handed, c.gives_over.count) {
+      let one = c.gives_over.get(k) else { break }
+      if Leads.given(&c, one.node) == 0 { return TellRecursion.block(&c, node) }
+    }
   }
   // Each call that gives its type inside another one would be one of a version more.
-  let is_again = own.cycle != 0 and own.cycle == to.cycle and with != 0
-  if is_again and any(for one in Opens.list(&c, with) { Opens.is_open(&c, one) and c.row(one).is.form != .open }) {
+  if recursive and with != 0 and any(for one in Opens.list(&c, with) {
+    Opens.is_open(&c, one) and c.row(one).is.form != .open
+  }) {
     return TellRecursion.grows(&c, node)
   }
   // With the arguments in it, the depth of the one called has to be less than that of the caller.

@@ -356,14 +356,26 @@ export positional fn region(c: &Code, owner: u32) -> u32 {
 
 // Has the step [number] stand in [region], before [at] or last where that is [Pir.nowhere].
 positional fn link(c: &Code, number: u32, at: u32, region: u32) {
+  let place = &c.places.used()[number] else { return }
   let ends = &c.sides.used()[region] else { return }
   let before = if at == nowhere then ends.last else c.place(at).before
   if let left = &c.places.used()[before] { left.after = number } else { ends.first = number }
   if let right = &c.places.used()[at] { right.before = number } else { ends.last = number }
-  let place = &c.places.used()[number] else { return }
   place.before = before
   place.after = at
   place.region = region
+}
+
+example {
+  // The step fits, but its place does not. The region must not link to it.
+  let c = stack(Code)
+  c.arena.over(stack([u8; 1]))
+  c.room.open(&c.arena.source)
+  c.steps = Lists.List(memory = stack([Pir.Step; 1]))
+  c.sides = Lists.List(memory = stack([Ends()]), count = 1)
+  let _ = c.append(Pir.Step(op = .leave), [], [], 0)
+  c.room.short and c.steps.count == 1 and c.places.count == 0
+  c.ends(0) == Ends()
 }
 
 /// Takes the step [number] out.
@@ -388,7 +400,7 @@ export positional fn put_last(c: &Code, number: u32, region: u32) { c.link(numbe
 
 /// Moves all steps of [region] before the step [at].
 export positional fn splice(c: &Code, region: u32, at: u32) {
-  while c.ends(region).first != nowhere bound nowhere { c.move(c.ends(region).first, at) }
+  while c.ends(region).first != nowhere and not c.room.short bound nowhere { c.move(c.ends(region).first, at) }
 }
 
 /// Puts the steps of [region] in the place of the step [at], whose results are then what the last of them reads.
