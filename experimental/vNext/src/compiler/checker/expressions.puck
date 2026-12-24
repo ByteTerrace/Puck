@@ -3200,7 +3200,7 @@ positional fn native(
     ask {
       let half = Records.said(&c, c.plain(.u32))
       c.leaves_simulation()
-      c.leaves_tests()
+      if of.op == .enabled_state or of.op == .processor { c.leaves_tests() }
       if of.op == .enabled_state { return Natives.enabled(&c) }
       if of.op != .processor {
         let four = Records.said(&c, c.plain_of(Pir.vector(kind = .u32, lanes = 4)))
