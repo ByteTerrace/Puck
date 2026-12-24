@@ -928,6 +928,11 @@ example {
   )
 }
 example {
+  let source = "module M\nfn get(N:u32)->u32 where 0<N{return N-1}\n"
+  fmt_eq(source, "module M\nfn get(N: u32) -> u32 where 0 < N { return N - 1 }\n")
+  check_idempotent(source)
+}
+example {
   // Behaviour parameter type, `where` facts, and struct `where` clause.
   fmt_eq(
     "module M\nstruct Span {\n  lo: i32\n  hi: i32\n} where lo <= hi\nfn f(of: [T], before: fn(a: T, b: T) -> bool) where T in any where length(of) <= 8 { return }\n",
