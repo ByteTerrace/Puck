@@ -1,8 +1,8 @@
 /// Between which numbers a value lies, for the checker and for the passes behind it, and what an operator makes of
 /// that.
 ///
-/// [Edges] says what an end is: each number of each type, and the sum, the difference and the double of any two, is one.
-/// What goes further is outside of every type. Fixed-point numbers count in their steps.
+/// [Edges] says what an end is: each number of each type, and the sum, the difference and the double of any two, is
+/// one. What goes further is outside of every type. Fixed-point numbers count in their steps.
 module Bounds
 import Edges
 import Kinds
@@ -27,7 +27,9 @@ export positional fn only(number: Edges.End) -> Range {
 }
 
 /// The numbers from [low] to [high].
-export positional fn between(low: i256, high: i256) -> Range { return Range(low = Edges.of(low), high = Edges.of(high)) }
+export positional fn between(low: i256, high: i256) -> Range {
+  return Range(low = Edges.of(low), high = Edges.of(high))
+}
 
 /// The numbers from [low] on.
 export positional fn from(low: Edges.End) -> Range { return Range(low = low, high = Edges.most) }
@@ -173,11 +175,7 @@ export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
     // It keeps all set bits, so one operand is enough for a sign or for a result that is not zero.
     let high = if a.high.near() < 0 or b.high.near() < 0 then below else most.ones()
     let nonzero = a.excludes_zero() or b.excludes_zero()
-    return Range(
-      low = if positive then a.low.greater(b.low) else a.low.lesser(b.low),
-      high = high,
-      nonzero = nonzero,
-    )
+    return Range(low = if positive then a.low.greater(b.low) else a.low.lesser(b.low), high = high, nonzero = nonzero)
   }
   if op == .bits_xor {
     return if positive then Range(high = most.ones()) else Range(low = below.minus(span), high = span)
@@ -254,6 +252,7 @@ example {
   result(.remainder, wide, wide) == Range(high = wide.high.more(-1)) and result(.bits_xor, wide, wide) == wide
   result(.divide, signed, between(-1, -1)).high == Edges.power(255) and result(.bits_or, signed, signed).within(signed)
   number(.remainder, Edges.of(-7), Edges.of(2)) == Edges.of(-1) and number(.divide, Edges.of(1), Edges.End()) == none
-  number(.multiply, wide.high, wide.high) == none and number(.shift_left, Edges.of(1), Edges.of(255)) == Edges.power(255)
+  number(.multiply, wide.high, wide.high) == none
+      and number(.shift_left, Edges.of(1), Edges.of(255)) == Edges.power(255)
   cyclic(.i256, wide.high) == Edges.of(-1) and cyclic(.u256, Edges.of(-1)) == wide.high
 }

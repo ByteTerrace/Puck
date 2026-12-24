@@ -7,8 +7,8 @@
 ///     let half = positive(1 << 255)
 ///     half.plus(half) == positive(greatest(u256)).plus(of(1))
 ///
-/// Nearly all ends are numbers of `i256`. [near] gives such a one, for whoever compares an end with a number that is
-/// written there or known to be small. Whoever makes another end of one takes the functions here.
+/// Nearly all ends are numbers of `i256`. [near] gives such a one, for whoever compares an end with a number of those.
+/// No end is made of that again: one that goes past `i256` would seem to stop there.
 module Edges
 import BigIntegers
 import Kinds

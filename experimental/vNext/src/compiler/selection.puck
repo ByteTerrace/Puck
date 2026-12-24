@@ -2674,8 +2674,7 @@ positional fn select_conversion(s: &Work, step: Pir.Step) {
     return
   }
   if is_wide(from) or is_wide(to) {
-    let known = if is_wide(from) and not is_wide(to) then s.limits(a)
-        else Bounds.any
+    let known = if is_wide(from) and not is_wide(to) then s.limits(a) else Bounds.any
     let lanes = stack(Lists.List(Operations.Operand))
     for k in 0..type.lanes {
       let given = if is_wide(from) then s.pair(a, k) else Pair(low = s.lane(a, k))

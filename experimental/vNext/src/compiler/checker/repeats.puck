@@ -81,7 +81,9 @@ positional fn nested_adds(
     return adds(&c, a, by, &to) and adds(&c, b, if step.op == .add then by else sat(0 - by), &to)
   }
   if step.op != .multiply and step.op != .shift_left { return part(&to, value, by) }
-  if step.op == .shift_left and (not y.is_one() or y.low.near() < 0 or y.low.near() > 63) { return part(&to, value, by) }
+  if step.op == .shift_left and (not y.is_one() or y.low.near() < 0 or y.low.near() > 63) {
+    return part(&to, value, by)
+  }
   if not y.is_one() and not x.is_one() { return part(&to, value, by) }
   let is_first = step.op == .multiply and not y.is_one()
   let factor = if step.op == .shift_left then i256(1u64 << u32(clamp(y.low.near(), 0, 63)))

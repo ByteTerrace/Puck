@@ -61,7 +61,10 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
   }
   own.terms.count = sat(c.terms.count - own.terms.at)
   range = range.moved(plus)
-  own.plus = plus.held() else { TellTypes.stop(&c, node, .E017, "The numbers of a depth must fit `i256` together.") return }
+  own.plus = plus.held() else {
+    TellTypes.stop(&c, node, .E017, "The numbers of a depth must fit `i256` together.")
+    return
+  }
   if not range.within(Bounds.between(1, most_open)) { TellRecursion.depth(&c, node, range) }
   own.counts = own.terms.count == 0
   own.stated = c.part(node, 0)

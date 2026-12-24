@@ -219,7 +219,9 @@ positional fn difference(c: &Edited.Code, l: &Loop, value: u32) -> u32 {
       v = x
       continue
     }
-    if step.op != .subtract or step.mode != .wrap or full.low.near() < 0 or l.facts.range(&c, x).high.near() > most { return nowhere }
+    if step.op != .subtract or step.mode != .wrap or full.low.near() < 0 or l.facts.range(&c, x).high.near() > most {
+      return nowhere
+    }
     let holds = l.facts.decided(.at_least, l.facts.term(&c, x), l.facts.term(&c, c.read_at(at, 1)), true) else false
     return if holds then at else nowhere
   }
@@ -716,7 +718,10 @@ positional fn clear(past: Bounds.Range, more: Bounds.Range, bytes: i256, others:
 positional fn spanned(c: &Edited.Code, l: &Loop, a: Access) -> Span? {
   if not a.near.known { return none }
   let all = l.reach(&c, a.near, Bounds.Range(), true)
-  if (a.near.turn != a.bytes and not l.wide) or all.low.near() < -(1 << 30) or all.high.near() > 1 << 30 or a.long > 1 << 30 {
+  if (a.near.turn != a.bytes and not l.wide)
+      or all.low.near() < -(1 << 30)
+      or all.high.near() > 1 << 30
+      or a.long > 1 << 30 {
     return none
   }
   if a.near.turn < -(1 << 30) or a.near.turn > 1 << 30 { return none }

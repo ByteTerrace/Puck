@@ -84,7 +84,8 @@ export positional fn view(
 export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found) -> bool {
   if c.proved(a).high.more(more).is_within(c.proved(b).low) { return true }
   if b.gives != .value {
-    return a.gives == .value and Sums.is_at_most(&c.learned, &c.draft, a.value, c.proved(b).low.minus(Edges.of(more)).near())
+    return a.gives == .value
+        and Sums.is_at_most(&c.learned, &c.draft, a.value, c.proved(b).low.minus(Edges.of(more)).near())
   }
   if a.gives == .number {
     let (of, plus) = Learned.term(&c.draft, b.value)

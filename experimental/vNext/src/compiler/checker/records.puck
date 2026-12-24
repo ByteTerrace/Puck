@@ -763,7 +763,9 @@ positional fn known_after(c: &Checking.Checking, kind: Kinds.Kind, bits: u128, a
 
 /// What [known] takes for the number [one], or none if that is no constant.
 export positional fn bits(one: Checking.Found) -> u128? {
-  if one.gives != .number or Limbs.is_wide(one.kind) or (one.kind == .ptr and one.digits == 0 and one.range.low != Edges.End()) {
+  if one.gives != .number
+      or Limbs.is_wide(one.kind)
+      or (one.kind == .ptr and one.digits == 0 and one.range.low != Edges.End()) {
     return none
   }
   return if one.digits != 0 then one.digits else Bounds.bits(one.kind, one.range.low.at)

@@ -52,7 +52,9 @@ export positional fn at_once(
   if mode == .saturate or (not has_it and not (is_shift and b.gives != .value)) {
     TellTypes.four(&c, node, false)
   }
-  if op == .multiply and max(c.range(a).high.near(), c.range(b).high.near()) > greatest(u32) { TellTypes.four(&c, node, true) }
+  if op == .multiply and max(c.range(a).high.near(), c.range(b).high.near()) > greatest(u32) {
+    TellTypes.four(&c, node, true)
+  }
 }
 
 /// Whether [found] is one value of four `u64`.

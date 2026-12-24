@@ -31,13 +31,14 @@ const nowhere: u32 = Pir.nowhere
 // numbers, and from all others.
 const meeting_places: [[Kinds.Kind; 6]; 2] = [
   [.u64, .i64, .u128, .i128, .u256, .i256],
-  [.i64, .u64, .i128, .u128, .i256, .u256]
+  [.i64, .u64, .i128, .u128, .i256, .u256],
 ]
 
 /// The first of these types that holds all of [range], or none. One of 256 bits is among them only where [grows].
 export positional fn wider(signed: bool, range: Bounds.Range, grows: bool) -> Kinds.Kind {
-  return first(for kind in meeting_places[if signed then 1 else 0]
-      where (grows or not Limbs.is_wide(kind)) and range.within(Bounds.full(kind))) else .none
+  return first(for kind in meeting_places[if signed then 1 else 0] where (grows or not Limbs.is_wide(kind))
+      and range.within(Bounds.full(kind)))
+      else .none
 }
 
 // Whether what is made of numbers of these types may have 256 bits, as [want] says.
@@ -383,10 +384,8 @@ positional fn worked(
     let p = Operators.held(&c, same.a)
     let q = Operators.held(&c, same.b)
     let by = if own.divides and wide.bytes() <= 16 then Operators.proved(&c, q, true, nowhere) else q.value
-    let lhs = if own.divides
-        and wide.bytes() <= 16
-        and wide.is_signed()
-        and (has_minus_one or x.low.near() >= 0) then Operators.proved(&c, p, true, nowhere)
+    let lhs = if own.divides and wide.bytes() <= 16 and wide.is_signed() and (has_minus_one or x.low.near() >= 0)
+        then Operators.proved(&c, p, true, nowhere)
         else p.value
     let found = Operators.put(
       &c,
@@ -463,7 +462,8 @@ positional fn folded(
   // Of a product that is no end only the low bits are asked, or on which side it goes past its type.
   let made = exact else x.times(y)
   let low = if exact == none then Edges.read(a.kind, wrap(x.at * y.at)) else made
-  let kept = if mode == .saturate then Bounds.only(made).saturate(Bounds.full(a.kind)).low else Bounds.cyclic(a.kind, low)
+  let kept = if mode == .saturate then Bounds.only(made).saturate(Bounds.full(a.kind)).low
+      else Bounds.cyclic(a.kind, low)
   var found = c.number_of(a.kind, kept, b.after)
   found.is_cut = mode == .saturate and kept != made
   return found

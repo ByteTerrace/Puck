@@ -3042,10 +3042,7 @@ positional fn next_turns(
   let merged = written(&c, body(&c, node), c.tree.node(node).next, nowhere)
   let way = begin(&c)
   c.learned.learn(&c.draft, counter.value, 1, end.value)
-  let next = Operators.Made(
-    op = .add,
-    range = c.range(counter).plus(1).meet(Bounds.up_to(c.range(end).high)),
-  )
+  let next = Operators.Made(op = .add, range = c.range(counter).plus(1).meet(Bounds.up_to(c.range(end).high)))
   var first = Operators.held(&c, Operators.work(&c, next, counter, c.number(type.kind, 1, c.draft.here())))
   first.type = type.type
   let x = c.range(first)

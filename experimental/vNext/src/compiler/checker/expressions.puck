@@ -1070,7 +1070,9 @@ positional fn least_literal(c: &Checking.Checking, inner: u32) -> Checking.Found
   let kind = Kinds.named(text = token[end..]) else .none
   if kind.is_integer() and kind.is_signed() {
     if let n = Texts.parse_grouped(text = token[0..end]) {
-      if n == 1u256 << (8 * max(kind.bytes(), 1) - 1) { return c.number_of(kind, Bounds.full(kind).low, c.draft.here()) }
+      if n == 1u256 << (8 * max(kind.bytes(), 1) - 1) {
+        return c.number_of(kind, Bounds.full(kind).low, c.draft.here())
+      }
     }
   }
   return none
@@ -3642,7 +3644,7 @@ positional fn conversion(
     return expression(&c, inner, Checking.Want(type = type, kind = kind, several = true))
   }
   // A choice between numbers without a type is one of the type that they are converted to.
-  let is_typed = is_choice(&c, simple) or (kind == .u256 and c.kind(simple) == .Number)
+  let is_typed = is_choice(&c, simple)
   let own = if is_typed then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true)
   let before = c.functions.get(c.function) else Checking.Function(outside = "")
   let found = if_there(&c, expression(&c, inner, own))
