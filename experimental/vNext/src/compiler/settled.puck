@@ -31,6 +31,8 @@ import Swaps
 import Texts
 import TrialCode
 import Tried
+import Views
+import Weighed
 
 const nowhere: u32 = Pir.nowhere
 
@@ -78,7 +80,7 @@ export positional fn run(
 ) -> bool {
   let desk = stack(Arenas.Arena)
   if not desk.open(by = &by, first = 1 << 27) { return false }
-  settle(&c, &own, &m, &room, &code, &made, terms, &desk, proves, &known, &keeps, &proofs, &failures)
+  settle(&c, &own, &m, &room, &code, &made, terms, &desk, &by, proves, &known, &keeps, &proofs, &failures)
   desk.close()
   return not room.short and not code.room.short
 }
@@ -103,6 +105,7 @@ positional fn settle(
   made: &Edited.Written,
   terms: &[Rules.Term],
   desk: &Arenas.Arena,
+  by: &Pages.System,
   proves: bool,
   known: &KeptProofs.Known,
   keeps: &Supplies.Supply,
@@ -180,12 +183,80 @@ positional fn settle(
       room.push(&sides, Side(at = test.line, of = test.function))
     }
     if failures.count != before or any(for one in sides.used() { one.of == test.function and one.is_open }) { continue }
+    let both = weigh(&m, &room, &t, &i, terms, &by, row - 1)
+    if known.lists {
+      let is_proved = all(for one in asked.lines.used() { one.outcome == .proved })
+      let node = c.tree.node(test.line)
+      let fact = stack(KeptProofs.Fact)
+      fact.source = known.source
+      fact.name = keeps.copy(name)
+      fact.of = keeps.copy(version(name))
+      fact.start = c.start(test.line)
+      fact.end = c.tree.tokens.token(sat(node.end - 1)).end
+      fact.is_proved = is_proved
+      fact.both = both
+      keeps.push(&known.facts, fact)
+    }
+    if Weighed.is_dear(both) {
+      Tried.put_failure(&c, &room, &failures, .dear, test.line, dearer(&room, version(name), both))
+      continue
+    }
     let _ = say_holds(&own, name)
     known.add(key, &keeps)
     proofs.put(key, log.used(), &room)
     if is_known and (is_spared or length(proof) == 0) { known.differs = differs }
   }
   tell_open(&c, &room, sides.used(), &failures)
+}
+
+// What both sides of the line in the row [row] of [m] cost, for the inputs that a trial of it draws.
+positional fn weigh(
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  t: &Tried.Trial,
+  i: &Drawn.Inputs,
+  terms: &[Rules.Term],
+  by: &Pages.System,
+  row: u32,
+) -> Weighed.Both {
+  let left = stack(Lists.List(u32))
+  let right = stack(Lists.List(u32))
+  if not Swaps.sides_in(&room, &m, row, &left, &right) { return Weighed.Both() }
+  let tries = stack(Weighed.Cases)
+  let frame: &[u8] = room.zeros(i.bytes)
+  let few = if i.items.count == 0 then 1 else Drawn.whole(&i, Weighed.most_cases)
+  let now = stack(Drawn.Input)
+  for place in 0..u32(min(if few != 0 then few else Weighed.most_draws, Weighed.most_draws)) {
+    if any(for leaf in i.leaves.used() { leaf.points }) or room.short { break }
+    let is_made = i.items.count == 0
+        or (if few != 0 then Drawn.nth(&i, &room, place, &now) else Drawn.make(&i, &room, place, &now))
+    if not is_made { continue }
+    Drawn.write(&i, &now, &frame)
+    let from = tries.lanes.count
+    for leaf in i.leaves.used() {
+      let bytes = leaf.type.kind.bytes()
+      for lane in 0..u32(leaf.type.lanes) {
+        room.push(&tries.lanes, Views.read_number(frame, sat(leaf.at + lane * bytes), bytes, 0u128))
+      }
+    }
+    tries.each = wrap(tries.lanes.count - from)
+    sat(tries.count += 1)
+  }
+  tries.is_whole = few != 0
+  return Weighed.weigh(&by, terms, &m, row, left.used(), right.used(), [], &tries)
+}
+
+// Why a line is refused that costs more, for the version [of] of its function.
+positional fn dearer(room: &Supplies.Supply, of: [u8], both: Weighed.Both) -> [u8] {
+  return room.joined([
+    if of == "" then "" else "For `",
+    of,
+    if of == "" then "The left side usually takes " else "` the left side usually takes ",
+    Weighed.said(&room, both.left),
+    ", and the right side ",
+    Weighed.said(&room, both.right),
+    ". A right side may be worse by a quarter in each."
+  ])
 }
 
 /// Says that the lines of the function [name] of [m] hold. Returns `false` if there is no such function.

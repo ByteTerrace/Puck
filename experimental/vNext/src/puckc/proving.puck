@@ -1,27 +1,30 @@
 /// `puckc proofs`: proves each rule of the compiler for every choice of types that it holds for, and says for which it
-/// found no proof within its steps.
+/// found no proof within its steps. Then it lists the lines with `=>` of the library, or those of some paths alone.
 raw module Proving
 import Arenas
+import Arrows
+import Excerpts
 import Kinds
 import Lists
+import Messages
 import OperatorRules
 import RuleProofs
 import Rules
+import Sessions
 import Shell
 import Supplies
 import Texts
 import Workspace
 
 const most_types: u32 = 3
+const nowhere: u32 = greatest(u32)
 
-/// `puckc proofs [<rule>]`.
+/// `puckc proofs [<rule> | <path>...]`.
 export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var only: u64? = none
   if length(words) != 0 {
-    only = Texts.parse_u64(text = words[0].text) else {
-      let _ = Workspace.refuse(first = "proofs takes the number of a rule", second = "", third = "")
-      return 2
-    }
+    let number = Texts.parse_u64(text = words[0].text) else { return lines(&m, words) }
+    only = number
   }
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &m.system, first = 1 << 27) { return 1 }
@@ -65,7 +68,14 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   arena.close()
   Shell.say_number(whole)
   Shell.say(" rules are proved for all types that they hold for.\n")
-  return if is_wrong then 1 else 0
+  if is_wrong { return 1 }
+  if only != none { return 0 }
+  let home = Workspace.home(&m)
+  if home == "" { return 0 }
+  Shell.say("\n")
+  let paths = stack([Shell.Path; 1])
+  paths[0] = Shell.Path(text = m.room.joined([home, "/src/std"]))
+  return lines(&m, paths)
 }
 
 struct Told {
@@ -123,4 +133,47 @@ positional fn rule(m: &Shell.Shell, arena: &Arenas.Arena, text: [u8], told: &Tol
     if asked == 0 { return true }
   }
   return true
+}
+
+// ---- The lines of an `identity`
+
+// Lists each line with `=>` of the sources of [paths], and those of others that their code uses.
+positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &library, &s, paths) { return 2 }
+  s.lines.lists = true
+  // What is known of the lines says only that they hold. So all of it is found out again.
+  if not s.check() {
+    return Workspace.refuse(first = "the system gives no memory to check that", second = "", third = "")
+  }
+  // A line that is refused for what it costs is there too.
+  let is_wrong = Messages.say(&m, &s)
+  let r = &m.room
+  let all = stack(Lists.List(Arrows.Row))
+  Arrows.list(&r, &s, &all)
+  var count: u64 = 0
+  var last = nowhere
+  for k in 0..all.count {
+    let one = &all.used()[k] else { break }
+    let from = s.sources.get(one.source) else { continue }
+    if not from.named and not Arrows.is_met(all.used(), &one) { continue }
+    let was = &all.used()[last] else &one
+    if last == nowhere or not Arrows.is_same_line(&one, &was) {
+      wrap(count += 1)
+      last = k
+      let at = Excerpts.position(from.text, one.start)
+      let text = from.text[one.start..one.end] else ""
+      Shell.say(r.joined([from.path, ":", r.decimal(at.line), "  ", text, "\n"]))
+    }
+    Shell.say(r.joined(["    ", one.of, "         "[min(length(one.of), 9)..], Arrows.said(&r, &one), "\n"]))
+  }
+  Shell.say_number(count)
+  Shell.say(if count == 1 then " line with `=>`.\n" else " lines with `=>`.\n")
+  s.close()
+  return if is_wrong then 1 else 0
 }

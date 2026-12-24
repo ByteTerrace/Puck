@@ -17,6 +17,9 @@
 ///
 /// What stands behind `when` has to be known where the left side stands: from its numbers, from the ranges of its
 /// values, or since the code asked the same in an `if` around it.
+///
+/// The right side is taken only where it costs no more with what is known there ([Weighed]): a constant that makes a
+/// short product of a division on the left can leave the longer way on the right.
 module Swaps
 import Bounds
 import Edited
@@ -31,6 +34,7 @@ import Spans
 import Supplies
 import Texts
 import Unused
+import Weighed
 
 const nowhere: u32 = Pir.nowhere
 
@@ -75,6 +79,9 @@ export struct Verdict {
 // and what takes the place of that, and what has to hold.
 struct Line { row: u32 root: u32 pairs: Spans.Span needs: Spans.Span said: Verdict }
 
+/// How often the line in the function [name] was used, and how often it fitted and would have cost more.
+export struct Use { name: u32 used: u32 = 0 left: u32 = 0 }
+
 struct Pair { left: u32 right: u32 }
 
 struct Lines {
@@ -98,6 +105,19 @@ struct Here { facts: Facts.Facts truths: Lists.List(Truth) is_ready: bool }
 /// Does all functions of [m] but the code of each `identity`, whose two sides must stay what they are. Returns how many
 /// it changed.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> u32 {
+  return run_counted(&c, &to, &m, false, stack(Lists.List(Use)))
+}
+
+/// The same, which says in [uses] what became of the lines where they fit, in memory of [Edited.Code.rows]: in all
+/// functions, or with [own] only in those of the module that [m] was put together for, whose names have no other in
+/// front.
+export positional fn run_counted(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  own: bool,
+  uses: &Lists.List(Use),
+) -> u32 {
   // What is read of the lines stays from one function to the next, so it lies with the rows and not in the room for
   // one function.
   let lines = stack(Lines)
@@ -113,6 +133,8 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -
   }
   if not has_any { return 0 }
   var changed: u32 = 0
+  let scale = stack(Weighed.Scale)
+  let others = stack(Lists.List(Use))
   for k in 0..m.functions.count {
     // The rows that a function had before it was changed go. No view of the code is good behind this.
     c.tidy(&m, false)
@@ -121,11 +143,15 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -
     if not any(for s in body.steps { s.op == .call and (starts[s.symbol] else false) }) { continue }
     c.renew(&to)
     c.read(&body)
-    if not swap(&c, &m, &lines, one.name) { continue }
+    let is_seen = not own or not any(for it in Pir.text(of = &m, symbol = one.name) { it == '.' })
+    let is_changed = if is_seen then swap(&c, &m, &lines, &scale, one.name, &uses)
+        else swap(&c, &m, &lines, &scale, one.name, &others)
+    if not is_changed { continue }
     drop_unread(&c, &m, &lines)
     Inliner.write(&c, &to, &m, k)
     sat(changed += 1)
   }
+  scale.close()
   return changed
 }
 
@@ -169,6 +195,27 @@ export positional fn judge(room: &Supplies.Supply, m: &Pir.Module, row: u32, to:
   begin(&room, &m, &lines)
   gather(&room, &m, row, &lines)
   for line in lines.all.used() { room.push(&to, line.said) }
+}
+
+/// Puts the values of both sides of the line with `=>` in the function [row] of [m] behind [left] and [right], for
+/// [Weighed]. Returns `false` if it can never be used.
+export positional fn sides_in(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  row: u32,
+  left: &Lists.List(u32),
+  right: &Lists.List(u32),
+) -> bool {
+  let lines = stack(Lines)
+  begin(&room, &m, &lines)
+  gather(&room, &m, row, &lines)
+  let line = lines.all.get(0) else { return false }
+  if line.said.why != .none { return false }
+  for one in pairs_of(&lines, line) {
+    room.push(&left, one.left)
+    room.push(&right, one.right)
+  }
+  return true
 }
 
 /// Whether [name] is that of the code of an `identity`, as [Examples] gives it.
@@ -495,15 +542,25 @@ positional fn pairs_of(lines: &Lines, line: Line) -> [Pair] { return line.pairs.
 
 positional fn needs_of(lines: &Lines, line: Line) -> [u32] { return line.needs.of(lines.needs.used()) else [] }
 
-// Uses the [lines] in the function [name] that [c] has, until none fits any more. Returns whether one did.
-positional fn swap(c: &Edited.Code, m: &Pir.Module, lines: &Lines, name: u32) -> bool {
+// Uses the [lines] in the function [name] that [c] has, until none fits any more that pays. Returns whether one did.
+positional fn swap(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  lines: &Lines,
+  scale: &Weighed.Scale,
+  name: u32,
+  uses: &Lists.List(Use),
+) -> bool {
   let body = stack(Pir.Body)
   let here = stack(Here)
   let meant = stack(Lists.List(Meant))
   var found = false
   var again = true
+  // The lines that fit and cost more, as the last turn finds them: those before go on with other code.
+  let dear = stack(Lists.List(u32))
   while again and not c.room.short bound nowhere {
     again = false
+    dear.count = 0
     for at in c.order(0) {
       c.settle(at)
       if again { continue }
@@ -514,15 +571,74 @@ positional fn swap(c: &Edited.Code, m: &Pir.Module, lines: &Lines, name: u32) ->
         let root = body.steps[line.root] else { continue }
         if root.op != op or root.symbol != c.step(at).symbol { continue }
         if not stands(&c, &m, &lines, &here, &body, line, at, name, &meant) { continue }
+        let own = (m.functions.get(line.row) else Pir.Function()).name
+        if not pays(&c, &m, &lines, &scale, &here, &body, line, at, &meant) {
+          c.room.push(&dear, own)
+          continue
+        }
         put(&c, &body, lines.pairs.used(), line, at, &meant)
+        note_use(&c, &uses, own, true)
         here.is_ready = false
         again = true
         found = true
       }
     }
   }
+  for one in dear.used() { note_use(&c, &uses, one, false) }
   if found { for at in c.order(0) { c.settle(at) } }
   return found
+}
+
+positional fn note_use(c: &Edited.Code, uses: &Lists.List(Use), name: u32, is_used: bool) {
+  var at: u32 = 0
+  while at < uses.count and (uses.get(at) else Use(name = 0)).name != name bound nowhere { at += 1 }
+  if at == uses.count { c.rows.push(&uses, Use(name = name)) }
+  let one = &uses.used()[at] else { return }
+  if is_used { sat(one.used += 1) } else { sat(one.left += 1) }
+}
+
+// Whether the right side of [line] costs no more at the step [at], with the constants and the ranges that its parameters
+// have there by [meant].
+positional fn pays(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  lines: &Lines,
+  scale: &Weighed.Scale,
+  here: &Here,
+  body: &Pir.Body,
+  line: Line,
+  at: u32,
+  meant: &Lists.List(Meant),
+) -> bool {
+  let left = stack(Lists.List(u32))
+  let right = stack(Lists.List(u32))
+  for one in pairs_of(&lines, line) {
+    c.room.push(&left, one.left)
+    c.room.push(&right, one.right)
+  }
+  learn(&c, &here, at)
+  let given = stack(Lists.List(Weighed.Given))
+  for k in 0..length(body.params) {
+    let to = first(for one in meant.used() where one.of == k { one.to }) else nowhere
+    c.room.push(&given, if to == nowhere then Weighed.Given() else known_of(&c, &here, to))
+  }
+  let by = Weighed.system_of(&c.arena)
+  return scale.pays_here(&by, &m, line.row, left.used(), right.used(), given.used())
+}
+
+// What is known of [value]: its numbers, or between which two it lies if its type can have others.
+positional fn known_of(c: &Edited.Code, here: &Here, value: u32) -> Weighed.Given {
+  let step = c.step(c.maker(plain_here(&c, value)))
+  if step.op == .constant {
+    return Weighed.Given(knows = .number, numbers = c.room.copy(step.extra.each(c.numbers.used())))
+  }
+  let type = c.type(value)
+  if not Facts.is_word(type) { return Weighed.Given() }
+  let range = here.facts.range(&c, value)
+  let full = Bounds.whole(type) else { return Weighed.Given() }
+  if range.is_empty() or full.within(range) { return Weighed.Given() }
+  let ends = stack([Bounds.bits(type.kind, range.low.near()), Bounds.bits(type.kind, range.high.near())])
+  return Weighed.Given(knows = .range, numbers = c.room.copy(ends))
 }
 
 // Whether the step [at] is the left side of [line], and that can go: what its parameters stand for is in [meant] then.

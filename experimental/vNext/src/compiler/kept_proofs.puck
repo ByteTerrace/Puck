@@ -33,6 +33,7 @@ import Sha256
 import Stores
 import Supplies
 import Texts
+import Weighed
 
 const nowhere: u32 = Pir.nowhere
 const key_bytes: u64 = Sha256.digest_bytes
@@ -50,6 +51,21 @@ export struct Known {
   differs: bool     /// Whether one that was known did not hold, or a proof from before did not fit.
   tells: bool       /// Whether somebody wants to read the questions and their proofs,
   files: Lists.List(Questions.File)  /// which come here then.
+  lists: bool       /// Whether somebody wants to see what is known of each line,
+  facts: Lists.List(Fact)            /// which comes here then.
+  source: u32       /// The source whose lines are settled, for these.
+}
+
+/// The version [of] of a line, such as `u8`, in one of the sources of a session, and the function [name] that has it:
+/// whether there is a proof, or each input was tried, and what its sides cost.
+export struct Fact {
+  source: u32 = 0
+  name: [u8] = ""
+  of: [u8] = ""
+  start: u32 = 0
+  end: u32 = 0
+  is_proved: bool = false
+  both: Weighed.Both = Weighed.Both()
 }
 
 /// The proofs of the lines of a module, which [Proofs] checks if somebody wants to see that what is known is right.
