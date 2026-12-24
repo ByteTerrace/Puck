@@ -10,6 +10,7 @@ module ProofTrials
 import Arenas
 import Audits
 import BitProofs
+import Bits
 import Edited
 import Interpreter
 import Kinds
@@ -131,7 +132,7 @@ positional fn below(d: &Draft, count: u32 in 1..=256) -> u32 in 0..256 { return 
 positional fn bits(kind: Kinds.Kind) -> u32 in 8..=128 { return clamp(u32(8 * kind.bytes()), 8, 128) }
 
 positional fn low_bits(kind: Kinds.Kind, number: u256) -> u256 {
-  return number & (greatest(u256) >> (256 - bits(kind)))
+  return number & Bits.low_mask(count = bits(kind))
 }
 
 // A number that may be of note for [kind].

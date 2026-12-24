@@ -15,6 +15,7 @@
 module BitProofs
 import Arenas
 import Audits
+import Bits
 import CaseProofs
 import Circuits
 import Evaluator
@@ -351,7 +352,7 @@ positional fn within(w: &Walk, limit: Limit) -> u32? {
   } else {
     // A fixed-point number is not the least that its bits could be.
     let is_even = kind.is_fixed() and kind != .unit64
-    let all = greatest(u256) >> (min(256 - wide, 255) & 255)
+    let all: u256 = Bits.low_mask(count = wide)
     if limit.span < all - (if is_even then 1u256 else 0) {
       let up = Circuits.wide(&c, word, 256, kind.has_sign())
       let far = Circuits.difference(&c, up, Circuits.number(&c, limit.low, 256))

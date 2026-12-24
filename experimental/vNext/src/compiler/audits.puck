@@ -8,6 +8,7 @@
 /// Which inputs come where is worked out here. What a [Ways.Way] says of that is held to it like the rest.
 module Audits
 import Arenas
+import Bits
 import Circuits
 import Evaluator
 import Floats
@@ -156,7 +157,7 @@ positional fn read(of: &Slices, from: u32, wide: u32, nth: u32) -> u256 {
     wrap(had += more)
     wrap(at += more)
   }
-  return made & (greatest(u256) >> ((256 - min(wide, 256)) & 255)) & (if wide == 0 then 0 else greatest(u256))
+  return made & Bits.low_mask(count = min(wide, 256))
 }
 
 /// The number that [word] is for the input [nth].
@@ -317,7 +318,7 @@ positional fn work_out(a: &Audit, c: &Circuits.Circuit, u: &Unknowns.Unknowns, o
 
 // Puts [number] into the [wide] bits from the one at [from] on, for the input [nth]. They have to be 0.
 positional fn put(to: &Slices, from: u32, wide: u32, nth: u32, number: u256) {
-  let own = if wide == 0 then 0 else number & (greatest(u256) >> ((256 - min(wide, 256)) & 255))
+  let own = number & Bits.low_mask(count = min(wide, 256))
   var at: u64 = from
   var had: u32 = 0
   while had < min(wide, 256) bound 5 {
@@ -343,7 +344,7 @@ positional fn fits(o: &Operands, kind: Kinds.Kind, nth: u32) -> bool {
 // Whether the word at [nth] of [s] is the sum of products that it is said to be, for each input that comes here.
 positional fn check_sum(a: &Audit, c: &Circuits.Circuit, s: &Polynomials.Sums, nth: u32) {
   let one = s.words.get(nth) else { return }
-  let all = greatest(u256) >> ((256 - min(one.bits.count, 256)) & 255)
+  let all: u256 = Bits.low_mask(count = min(one.bits.count, 256))
   let sums = stack([u256; most_inputs])
   for k in 0..a.count { sums[k] = one.plus }
   let part = stack(Slices)

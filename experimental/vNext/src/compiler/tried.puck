@@ -487,8 +487,8 @@ export positional fn put_failure(
 }
 
 positional fn failure(c: &Checking.Checking, of: About, node: u32, note: [u8]) -> Failure {
-  let end = c.tree.tokens.token(wrap(c.tree.node(node).end - 1)).end
-  return Failure(about = of, start = c.start(node), end = end, note = note)
+  let at = c.tree.span(node)
+  return Failure(about = of, start = at.start, end = at.end, note = note)
 }
 
 /// Tries the block [test] with the function [f]. Machine code runs too where [t] has a number for it.
