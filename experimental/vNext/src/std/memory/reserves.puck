@@ -12,8 +12,8 @@
 /// In an [Arenas.Arena] only the last block grows in place. Several lists that grow in turns there leave behind about
 /// as many bytes as they have in the end.
 ///
-/// A block keeps its own range even when it shrinks below [large]. The small block a list leaves when it first
-/// becomes large stays readable until [reset] or [close].
+/// A block keeps its own range even when it shrinks below [large]. The small block a list leaves when it first becomes
+/// large stays readable until [reset] or [close].
 ///
 /// Only one thread may use a reserve at a time.
 raw module Reserves
@@ -91,17 +91,14 @@ fn allocate(of: &Reserve, bytes: u64, start: fn(one: ptr, by: ptr, most: u64) ->
   return Arenas.take(of = &of.small, bytes = bytes)
 }
 
-/// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address, as [Arenas.resize] does. A
-/// block in its own range grows and shrinks where it lies, and zero bytes give the range back. As in [take], the
-/// most a block can hold is [Views.most] bytes.
+/// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address, as [Arenas.resize] does. A block
+/// in its own range grows and shrinks where it lies, and zero bytes give the range back. As in [take], the most a block
+/// can hold is [Views.most] bytes.
 export fn resize(of: &Reserve, at: ptr, had: u64, bytes: u64) -> ptr {
   return resized(of = &of, at = at, had = had, bytes = bytes, start = system_range)
 }
 
-fn resized(
-  of: &Reserve, at: ptr, had: u64, bytes: u64,
-  start: fn(one: ptr, by: ptr, most: u64) -> bool,
-) -> ptr {
+fn resized(of: &Reserve, at: ptr, had: u64, bytes: u64, start: fn(one: ptr, by: ptr, most: u64) -> bool) -> ptr {
   if bytes > Views.most { return null }
   if at == null or had == 0 { return allocate(of = &of, bytes = bytes, start = start) }
   let ranges = of.ranges
@@ -135,8 +132,8 @@ export fn close(of: &Reserve) {
   of.small.close()
 }
 
-/// Returns whether the [bytes] bytes at [at] lie below the mark in one of the arenas of [of]. This includes padding
-/// and can span blocks. An empty view lies in every reserve, even a closed one.
+/// Returns whether the [bytes] bytes at [at] lie below the mark in one of the arenas of [of]. This includes padding and
+/// can span blocks. An empty view lies in every reserve, even a closed one.
 export fn holds(of: &Reserve, at: ptr, bytes: u64) -> bool {
   if of.small.holds(at = at, bytes = bytes) { return true }
   let ranges = of.ranges
