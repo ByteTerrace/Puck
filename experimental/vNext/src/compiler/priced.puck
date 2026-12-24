@@ -48,11 +48,34 @@ export struct Bench {
   linker: Linker.Linker
   linked: Linker.Linked
   cost: Costs.Cost
+  answers: Lists.List(Answer)  // What the price model said so far.
   core: Cores.Core = Cores.low
   upper: bool
   has_cost: bool
   why: &[u8]           // Room for what is wrong,
   why_bytes: u64       // and how much of it that takes.
+}
+
+/// What the price model is asked of a function: how long a call takes where unknown loops have so many elements and
+/// those that end by their data so many turns, each at least one, or the limits of both for 0. With [lines] it says by
+/// statements what [spent] adds up.
+export struct Question {
+  place: u32 = 0
+  longest: bool = false
+  lines: bool = false
+  elements: u64 = 0
+  turns: u64 = 0
+  cores: u32 = 0
+}
+
+/// What it says to that: picoseconds, and whether it met such loops.
+export struct Answer {
+  of: Question = Question()
+  time: u64 = 0
+  is_unknown: bool = false
+  is_turned: bool = false
+  is_endless: bool = false
+  lines: [Costs.Line] = []
 }
 
 /// What a call usually takes, and at the longest.
@@ -271,31 +294,96 @@ export positional fn link(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
   return b.has_cost
 }
 
+/// The usual cycles of the function at [place] by the statements that take them, which [missing] asks for too.
+export positional fn lines(b: &Bench, place: u32) -> [Costs.Line] { return b.ask(line_question(place)).lines }
+
 /// The place of the function [symbol] in the [Linker.Linked.functions] of [Bench.linked].
 export positional fn place(b: &Bench, symbol: u32) -> u32? { return b.cost.place_of(symbol) }
 
 // ---- Times
 
-// The picoseconds of a call where unknown loops have so many elements, and those that end by their data so many turns.
-positional fn ask(b: &Bench, place: u32, longest: bool, elements: u64, turns: u64) -> u64 {
-  b.cost.renew(elements = elements, turns = turns)
-  return b.cost.time(place, longest)
+/// Asks [cost], which is open for the code of [Bench.linked]. The lines of the answer lie in [room].
+export positional fn answer(cost: &Costs.Cost, of: Question, room: &Supplies.Supply, to: &Answer) {
+  cost.renew(elements = of.elements, turns = of.turns)
+  cost.cores = of.cores
+  var time: u64 = 0
+  let all = stack(Lists.List(Costs.Line))
+  if of.lines {
+    cost.lines(of.place, &all)
+  } else {
+    // With an unknown loop only the times with so many elements say something.
+    cost.is_probe = of.elements == 0 and of.turns == 0 and of.cores == 0
+    time = cost.time(of.place, of.longest)
+    cost.is_probe = false
+  }
+  to.of = of
+  to.time = time
+  to.is_unknown = cost.is_unknown
+  to.is_turned = cost.is_turned
+  to.is_endless = cost.is_endless
+  to.lines = room.copy(all.used())
+}
+
+/// Has [b] know [one], which somebody else asked for ([answer]).
+export positional fn know(b: &Bench, one: &Answer) { b.code.rows.push(&b.answers, one) }
+
+positional fn known(b: &Bench, of: Question) -> Answer? {
+  return first(for one in b.answers.used() where one.of == of { one })
+}
+
+// The answer to [of], which is asked once.
+positional fn ask(b: &Bench, of: Question) -> Answer {
+  if let there = b.known(of) { return there }
+  let made = stack(Answer)
+  answer(&b.cost, of, &b.code.rows, &made)
+  b.know(&made)
+  return made
+}
+
+const elements: [u64] = [Costs.few, Costs.many, Costs.few + Costs.many]
+const turns: [u64] = [10, 20]
+
+/// Puts what [price] and [spent] still have to ask of the function at [place] behind [to], as far as the answers up to
+/// now say it. Of what the first question of a kind did not say yet, all that can follow is there too.
+export positional fn missing(b: &Bench, place: u32, room: &Supplies.Supply, to: &Lists.List(Question)) {
+  var is_unknown = true
+  for longest in stack([false, true]) {
+    let first = Question(place = place, longest = longest)
+    if let said = b.known(first) { is_unknown = said.is_unknown } else { room.push(&to, first) }
+    let few = b.known(Question(place = place, longest = longest, elements = Costs.few)) else Answer()
+    // What takes endlessly long for a few takes as long for more.
+    if few.time == greatest(u64) { continue }
+    if is_unknown {
+      for one in elements { b.put_missing(Question(place = place, longest = longest, elements = one), &room, &to) }
+    } else if (b.known(first) else Answer()).is_turned {
+      for one in turns { b.put_missing(Question(place = place, longest = longest, turns = one), &room, &to) }
+    }
+  }
+  b.put_missing(line_question(place), &room, &to)
+}
+
+positional fn put_missing(b: &Bench, of: Question, room: &Supplies.Supply, to: &Lists.List(Question)) {
+  if b.known(of) == none { room.push(&to, of) }
+}
+
+positional fn line_question(place: u32) -> Question {
+  return Question(place = place, lines = true, elements = Costs.few)
 }
 
 positional fn time(b: &Bench, place: u32, longest: bool) -> CallTimes.Time {
-  let once = b.ask(place, longest, 0, 0)
-  if b.cost.is_unknown {
-    let few = b.ask(place, longest, Costs.few, 0)
+  let once = b.ask(Question(place = place, longest = longest))
+  if once.is_unknown {
+    let few = b.ask(Question(place = place, longest = longest, elements = Costs.few)).time
     if few == greatest(u64) { return CallTimes.endless }
-    let many = b.ask(place, longest, Costs.many, 0)
-    let more = b.ask(place, longest, Costs.few + Costs.many, 0)
+    let many = b.ask(Question(place = place, longest = longest, elements = Costs.many)).time
+    let more = b.ask(Question(place = place, longest = longest, elements = Costs.few + Costs.many)).time
     return CallTimes.by_elements(few, many, more)
   }
-  if b.cost.is_turned {
-    let ten = b.ask(place, longest, 0, 10)
-    return CallTimes.by_turns(ten, b.ask(place, longest, 0, 20))
+  if once.is_turned {
+    let ten = b.ask(Question(place = place, longest = longest, turns = 10)).time
+    return CallTimes.by_turns(ten, b.ask(Question(place = place, longest = longest, turns = 20)).time)
   }
-  return CallTimes.whole(once)
+  return CallTimes.whole(once.time)
 }
 
 /// What a call of the function [symbol] takes, as often as it takes to know how the time goes on.
@@ -307,19 +395,32 @@ export positional fn price(b: &Bench, symbol: u32) -> Price {
   return Price(usual = usual, longest = CallTimes.at_least(b.time(place, true), usual))
 }
 
+/// Whether a loop of the function at [place] runs as often as nobody knows, which [price] asked.
+export positional fn is_unknown(b: &Bench, place: u32) -> bool {
+  return b.ask(Question(place = place)).is_unknown or b.ask(Question(place = place, longest = true)).is_unknown
+}
+
 /// The picoseconds of a call where every loop was counted, or the greatest number if a loop was not and has no limit.
 export positional fn counted(b: &Bench, symbol: u32, longest: bool, cores: u32) -> u64 {
   let place = b.cost.place_of(symbol) else { return greatest(u64) }
+  b.cost.renew(elements = 0, turns = 0)
   b.cost.cores = cores
-  let time = b.ask(place, longest, 0, 0)
+  let time = b.cost.time(place, longest)
   return if b.cost.is_endless then greatest(u64) else time
 }
 
 // ---- What is priced of a module
 
 /// A function that has a price: the line that the list has for it, and its name and its symbol in the code. [name] is
-/// the one that callers write if [is_plain].
-export struct Row { line: [u8] = "" name: [u8] = "" symbol: u32 = 0 is_plain: bool = false is_widest: bool = false }
+/// the one that callers write if [is_plain]. One that leaves a type open has a price for `u32`.
+export struct Row {
+  line: [u8] = ""
+  name: [u8] = ""
+  symbol: u32 = 0
+  is_plain: bool = false
+  is_open: bool = false
+  is_widest: bool = false
+}
 
 positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, number: u32, type: Pir.Type, step: u32) {
   let at = wrap(m.names.count - f.names.at)
@@ -555,6 +656,34 @@ positional fn put_versions(
   }
 }
 
+/// Puts what is priced of the module at [at] of the parts of [s] behind [to]: each function that others can call, but a
+/// `tick`, what only shaders call and what is given functions, for `u32` where it leaves a type open, and all versions
+/// of those for several types or numbers of lanes. None has a symbol yet ([list], [link_row]).
+export positional fn rows(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -> bool {
+  let part = s.parts.get(at) else { return false }
+  if part.made == 0 { return false }
+  let r = &s.room
+  let checked = &KeptModules.made_at(part.made)[0]
+  let face = stack(Interfaces.Interface)
+  if not s.read_face(checked.interface, &face) { return false }
+  let own = &checked.module
+  let functions = face.functions
+  for f in functions {
+    if f.name == "tick" or not is_priced(&face, f) { continue }
+    let symbol = Pir.find(of = &own, name = f.name) else { continue }
+    let code = Pir.function(of = &own, symbol = symbol) else { continue }
+    let types = count(for x in code.takes.each(own.openings.used()) where x.is_type)
+    let line = stack(Lists.List(u8))
+    r.push_all(&line, part.name)
+    r.push_all(&line, ".")
+    r.push_all(&line, f.name)
+    for k in 0..types { r.push_all(&line, if k == 0 then " for u32" else " to u32") }
+    r.push(&to, Row(line = line.used(), name = f.name, is_plain = types == 0, is_open = types > 0, is_widest = true))
+  }
+  for g in face.generics { put_versions(&r, &face, part.name, g, &to) }
+  return true
+}
+
 // Has [own] be a copy of [m] that can get more functions, with lists and indexes of its own. What it gets would else lie
 // in those of [m], behind its last rows, where other threads put something for copies of theirs.
 positional fn copy_of(r: &Supplies.Supply, m: &Pir.Module, own: &Pir.Module) {
@@ -585,37 +714,46 @@ example {
   length(m.steps.memory) > 1 and (m.steps.memory[1] else Pir.Step(op = .call)).op != .call
 }
 
-/// Puts the module at [at] of the parts of [s] into [Sessions.Session.merge] with all that it calls, and puts what is
-/// priced of it behind [to]: each function that others can call, but a `tick`, what only shaders call and what is given
-/// functions, for `u32` where it leaves a type open, and all versions of those for several types or numbers of lanes.
-export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -> bool {
-  let part = s.parts.get(at) else { return false }
-  if part.made == 0 { return false }
-  let r = &s.room
-  let checked = &KeptModules.made_at(part.made)[0]
-  let face = stack(Interfaces.Interface)
-  if not s.read_face(checked.interface, &face) { return false }
+positional fn module_of(s: &Sessions.Session, at: u32) -> &[Pir.Module] where length(result) == 1 {
+  let made = &KeptModules.made_at((s.parts.get(at) else Sessions.Part()).made)[0]
+  return view_from_pointer(&[Pir.Module], address(made.module), 1)
+}
+
+// Puts a function behind those of [own] that calls the one of [row], which leaves a type open. Returns its name.
+positional fn put_caller_of(s: &Sessions.Session, own: &Pir.Module, row: Row) -> [u8] {
+  let symbol = Pir.find(of = &own, name = row.name) else { return "" }
+  let code = Pir.function(of = &own, symbol = symbol) else { return "" }
+  return put_caller(&s.room, &own, code)
+}
+
+/// Puts the function of [row], one of [rows] of the module at [at], into [Sessions.Session.merge] with all that it
+/// calls, and gives its symbol there: that of the version for `u32` where it leaves a type open.
+export positional fn link_row(s: &Sessions.Session, at: u32, row: &Row) -> u32? {
+  if not row.is_open { return alone(&s, at, row.name) }
   let own = stack(Pir.Module)
-  copy_of(&r, &checked.module, &own)
-  let functions = face.functions
+  copy_of(&s.room, &module_of(&s, at)[0], &own)
+  let name = put_caller_of(&s, &own, row)
+  if name == "" or not linked(&s, at, &own, name) { return none }
+  let m = &s.merge.to
+  let f = Pir.function(of = &m, symbol = Pir.find(of = &m, name = name) else 0) else { return none }
+  // The version that the caller asks for stands in its call.
+  let symbol = (m.steps.get(f.steps.at) else Pir.Step()).symbol
+  return if symbol == 0 then none else symbol
+}
+
+/// Puts the module at [at] of the parts of [s] into [Sessions.Session.merge] with all that it calls, and puts its
+/// [rows] behind [to] with their symbols there.
+export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -> bool {
   let from = to.count
-  for f in functions {
-    if f.name == "tick" or not is_priced(&face, f) { continue }
-    let symbol = Pir.find(of = &own, name = f.name) else { continue }
-    let code = Pir.function(of = &own, symbol = symbol) else { continue }
-    let types = count(for x in code.takes.each(own.openings.used()) where x.is_type)
-    let line = stack(Lists.List(u8))
-    r.push_all(&line, part.name)
-    r.push_all(&line, ".")
-    r.push_all(&line, f.name)
-    for k in 0..types { r.push_all(&line, if k == 0 then " for u32" else " to u32") }
-    var name = f.name
-    if types > 0 { name = put_caller(&r, &own, code) }
-    r.push(&to, Row(line = line.used(), name = name, is_plain = types == 0, is_widest = true))
-  }
-  for g in face.generics { put_versions(&r, &face, part.name, g, &to) }
+  if not rows(&s, at, &to) { return false }
   // A module without functions has nothing to link.
   if to.count == from { return true }
+  let own = stack(Pir.Module)
+  copy_of(&s.room, &module_of(&s, at)[0], &own)
+  for k in from..to.count {
+    let row = &to.used()[k] else { break }
+    if row.is_open { row.name = put_caller_of(&s, &own, row) }
+  }
   if not linked(&s, at, &own, "") { return false }
   // The version that each caller asks for stands in its call.
   let m = &s.merge.to
@@ -644,7 +782,12 @@ positional fn linked(s: &Sessions.Session, at: u32, own: &Pir.Module, only: [u8]
 /// the function that the step was written in, or with [outer] in that of the function whose code it is. 0 stands for no
 /// statement.
 export positional fn byte_of(s: &Sessions.Session, mark: u32, outer: bool) -> u32 {
-  let own = s.merge.to.marks.get(mark) else Pir.Mark()
+  return byte_in(&s, &s.merge.to, mark, outer)
+}
+
+/// The same for a mark of [m], a copy of [Sessions.Session.merge] that the passes changed.
+export positional fn byte_in(s: &Sessions.Session, m: &Pir.Module, mark: u32, outer: bool) -> u32 {
+  let own = m.marks.get(mark) else Pir.Mark()
   let from = s.merge.origins.get(if outer and own.call != 0 then own.call else own.step) else { return 0 }
   if from.mark == 0 { return 0 }
   let part = s.parts.get(from.module) else { return 0 }
@@ -658,10 +801,7 @@ export struct Spent { byte: u32 = 0 cycles: u64 = 0 }
 /// Puts the usual cycles of the function [symbol] by the bytes at which its statements begin behind [to].
 export positional fn spent(b: &Bench, s: &Sessions.Session, symbol: u32, to: &Lists.List(Spent)) {
   let place = b.cost.place_of(symbol) else { return }
-  b.cost.renew(elements = Costs.few, turns = 0)
-  let all = stack(Lists.List(Costs.Line))
-  b.cost.lines(place, &all)
-  for one in all.used() {
+  for one in b.lines(place) {
     let byte = byte_of(&s, wrap(one.statement), true)
     var is_there = false
     for k in 0..to.count {

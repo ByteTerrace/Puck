@@ -1,12 +1,30 @@
-/// `puckc reference`: a page in Markdown for each module and interface, with what it exports, what that needs and what
-/// uses it, an index of all names, and one of the types that functions take and return.
+/// The pages of the reference: one in Markdown for each module and interface, with what it exports, what that needs and
+/// what uses it, an index of all names, and one of the types that functions take and return. [PageBuilds] says when.
+///
+/// A page is made again if something that it shows is another one. So [key_of] stands beside what writes a page, and
+/// has a part for each of its parts:
+///
+/// | Part | Follows from | |---|---| | Comments, declarations, examples, lines | The text of the file | | Types that
+/// are given, values of constants, where a function runs | The interface that the checker made | | Links, "Uses", "Used
+/// by", "Used in worlds", "See also" | Each place that is named, as others see it: its page and its name, and its line
+/// in the source where it has no page | | The values of an enum that a function returns | What is said of these | |
+/// Times and machine code, how often worlds call it | What was made of the code ([Coded]) |
+///
+/// The index and the page of types show a few lines of each page, which are made with it. They are made again if one of
+/// these lines is another one.
 raw module Referring
 import Answers
-import Checkout
+import Arenas
+import Coded
+import Crews
 import Documents
 import Estimates
 import Grammar
+import Growable
+import Indexes
 import Interfaces
+import KeptDigests
+import KeptModules
 import Kinds
 import Lists
 import Paths
@@ -14,9 +32,9 @@ import Pens
 import Pir
 import Shell
 import Sorts
+import Supplies
 import Symbols
 import Texts
-import Usage
 import Views
 import Workspace
 
@@ -29,99 +47,59 @@ const in_shaders: u32 = 4
 const beside_ticks: u32 = 8
 const where_it_runs: [[u8]] = ["node code", "ticks", "shaders", "outside ticks"]
 
-// An item of a module, or a function of an interface. Items of one name, which only shaders have, share the [head] of
-// the first. Of those that others see [clash] says that an item before has the same name but for its letters.
-struct Place {
+/// An item of a module, or a function of an interface. Items of one name, which only shaders have, share the [head] of
+/// the first. Of those that others see [clash] says that an item before has the same name but for its letters.
+export struct Place {
   page: u32 = 0
   node: u32 = 0
   name: [u8] = ""
   head: u32 = 0
   seen: bool = false
   clash: bool = false
-  // What a call takes and the machine code, as the page shows them, or nothing. Only the session of a program knows it.
-  time: [u8] = ""
-  folded: [u8] = ""
+  code: u32 = 0         // Its number in [Job.coded] from 1, or 0 if its page says nothing of its code.
+  mark: [u8] = ""       // The digest of all that others show of it.
 }
 
-// The page that is written of a module.
-struct Leaf {
-  is: bool = false folder: [u8] = "" file: [u8] = "" label: [u8] = "" source: [u8] = "" first: u32 = 0 count: u32 = 0
+/// The page that is written of a module, if [is] says so.
+export struct Leaf {
+  is: bool = false
+  folder: [u8] = ""
+  file: [u8] = ""       /// Below the folder of all pages.
+  label: [u8] = ""
+  source: [u8] = ""
+  first: u32 = 0        // Its places in [Job.places].
+  count: u32 = 0
+  mark: [u8] = ""       // The digest of all that others show of it.
+}
+
+/// What was made of a page: its text, and what the index and the page of types show of it. Without a text it was kept,
+/// and [digest] is that of the file.
+export struct Made {
+  page: u32 = 0
+  digest: [u8] = ""
+  text: [u8] = ""
+  listed: [u8] = ""
+  taken: [u8] = ""
 }
 
 // [coming] has for each use the place that is used in its upper half, and the place that uses it in the lower one,
 // shifted by one, with 1 for a link. [going] has the two the other way.
-struct Job {
-  out: [u8]
-  home: [u8]           // The folder of the checkout, or nothing where the sources have their whole paths.
-  leaves: &[Leaf]
+/// All that the pages are made of beside the answers.
+export struct Job {
+  out: [u8]             /// The folder of all pages, from the root on.
+  home: [u8]            // The folder of the checkout, or nothing where the sources have their whole paths.
+  leaves: &[Leaf]       /// By the pages of the table.
   places: Lists.List(Place)
   coming: Lists.List(u64)
   going: Lists.List(u64)
+  coded: Coded.Work
+  arenas: Lists.List(u64)  // Those that the texts of pages lie in.
 }
 
-/// Does the command with the words behind its name. Returns the exit code.
-export positional fn reference(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let paths = stack(Lists.List(Shell.Path))
-  var out: [u8] = "out/reference"
-  var at: u64 = 0
-  while at < length(words) bound 65536 {
-    let one = words[at]
-    at += 1
-    if one.text == "--out" {
-      out = (words[at] else Shell.Path()).text
-      at += 1
-    } else if one.text != "--and" and (one.text[0..2] else "") == "--" {
-      return Usage.unknown(command = "reference", option = one.text)
-    } else {
-      m.room.push(&paths, one)
-    }
-  }
-  if out == "" { return Usage.tell("reference") }
-  let a = stack(Answers.Answer)
-  if not a.open(&m, paths.used()) { return 1 }
-  let j = stack(Job)
-  j.out = m.whole(out)
-  lay_out(&a, &j, &m)
-  // The machine code of a page shows the constants of others, which the checker worked out.
-  a.table.keeps = true
-  for k in 0..a.table.programs.count {
-    if not Checkout.check(&m, &a.table, k, [], false) { return 1 }
-    let session = (a.table.programs.get(k) else Symbols.Program()).session
-    price(&a, &j, session)
-    // Nothing is priced any more once memory was short, and the pages would say nothing of that.
-    if Symbols.session_at(session)[0].room.short {
-      let _ = Workspace.refuse(first = "the system gives no memory to price this", second = "", third = "")
-      return 1
-    }
-    a.table.let_go(program = k)
-  }
-  a.table.settle(links = true)
-  link_places(&a, &j)
-  index(&a, &j)
-  if not put(&a, &m, "index.md", j.out) { return 1 }
-  types(&a, &j)
-  if not put(&a, &m, "types.md", j.out) { return 1 }
-  let leaves = j.leaves
-  for k in 0..length(leaves) {
-    if not leaves[k].is { continue }
-    write_page(&a, &j, wrap(u32(k)))
-    if not put(&a, &m, leaves[k].file, j.out) { return 1 }
-  }
-  a.table.close()
-  return 0
-}
-
-positional fn put(a: &Answers.Answer, m: &Shell.Shell, file: [u8], out: [u8]) -> bool {
-  let path = m.room.joined([out, "/", file])
-  Shell.make_folders(path)
-  if not m.write(path, a.text.text.used(), false) {
-    let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")
-    return false
-  }
-  a.text.text.count = 0
-  Shell.say(m.shown(path))
-  Shell.say("\n")
-  return true
+/// Gives back what the pages lie in.
+export fn close(j: &Job) {
+  for at in j.arenas.used() { view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0].close() }
+  j.arenas.count = 0
 }
 
 // ---- What there is
@@ -131,7 +109,8 @@ positional fn tree_of(a: &Answers.Answer, page: u32) -> &[Grammar.Tree] where le
   return view_from_pointer(&[Grammar.Tree], address(file.tree), 1)
 }
 
-positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
+/// Finds what there is in the programs of [a], which has their files.
+export positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
   let t = &a.table
   let home = Workspace.home(&m)
   let leaves: &[Leaf] = t.room.zeros(t.pages.count)
@@ -189,35 +168,32 @@ positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
   }
 }
 
-// Prices the functions that others see of the pages that [session] was the first to check.
-positional fn price(a: &Answers.Answer, j: &Job, session: u64) {
+// Whether a page says what a function that runs in [runs] takes. The functions of the compiler and of its commands
+// reach most of it, and to make each with all that would be a link of the compiler for each.
+positional fn is_coded(leaf: Leaf, runs: u32) -> bool {
+  if Texts.starts_with(text = leaf.folder, front = "src/compiler") { return false }
+  return runs != 0 and (runs & in_node == 0 or not Texts.starts_with(text = leaf.folder, front = "src/puckc"))
+}
+
+/// Makes the code of the functions that others see of the pages that [session] was the first to check. Returns `false`
+/// if the system gives no memory.
+export positional fn make_code(a: &Answers.Answer, j: &Job, session: u64) -> bool {
   let s = &Symbols.session_at(session)[0]
   let leaves = j.leaves
+  j.coded.turn()
   for k in 0..length(leaves) {
     let leaf = leaves[k]
     let page = a.table.pages.get(wrap(u32(k))) else { break }
-    if not leaf.is or page.session != session { continue }
+    if not leaf.is or page.session != session or page.kind != .Module { continue }
     let tree = &tree_of(&a, wrap(u32(k)))[0]
-    let is_standard = (a.table.sources.get(page.source) else Symbols.Source()).standard
-    let is_compiler = Texts.starts_with(text = leaf.folder, front = "src/compiler")
     for n in leaf.first..sat(leaf.first + leaf.count) {
       let one = &j.places.used()[n] else { break }
       if not one.seen or one.head != n or tree.kind(one.node) != .Function { continue }
-      let before = a.text.text.count
-      let is_timed = not is_compiler and runs(&a, wrap(u32(k)), one.name) & in_node == 0
-      if is_timed and Estimates.time(&a.text, &s, page.part, one.name) { one.time = taken(&a, before) }
-      a.text.text.truncate(before)
-      if is_standard { Estimates.folded(&a.text, &s, page.part, one.name) }
-      one.folded = taken(&a, before)
-      a.text.text.truncate(before)
+      if not is_coded(leaf, runs(&a, wrap(u32(k)), one.name)) { continue }
+      one.code = wrap(j.coded.want(&s, page.part, one.name, one.node) + 1)
     }
   }
-}
-
-// What stands in the text behind the byte [from], in memory that stays.
-positional fn taken(a: &Answers.Answer, from: u32) -> [u8] {
-  let text: [u8] = a.text.text.used()
-  return a.table.room.copy(text[from..] else "")
+  return j.coded.make(&s) and not s.room.short
 }
 
 positional fn place_of(j: &Job, page: u32, name: [u8]) -> u32 {
@@ -248,7 +224,8 @@ positional fn sorted(a: &Answers.Answer, all: &Lists.List(u64)) {
   Sorts.sort_by_key(keys = keys, ids = &ids, room = &room, room_ids = &others)
 }
 
-positional fn link_places(a: &Answers.Answer, j: &Job) {
+/// Finds who uses what, once all programs are checked and [Symbols.settle] is done, and what others show of each place.
+export positional fn link_places(a: &Answers.Answer, j: &Job) {
   for r in a.table.references.used() {
     if r.is_local or r.is_way or not (j.leaves[r.from] else Leaf()).is { continue }
     let to = place_of(&j, r.to, r.name)
@@ -260,6 +237,92 @@ positional fn link_places(a: &Answers.Answer, j: &Job) {
   }
   sorted(&a, &j.coming)
   sorted(&a, &j.going)
+  let leaves = j.leaves
+  for k in 0..length(leaves) {
+    let leaf = &leaves[k]
+    if not leaf.is { continue }
+    let p = stack(Pens.Pen)
+    p.write(&a.table.room.from)
+    let _ = p.strings([leaf.file, leaf.label, leaf.source])
+    leaf.mark = KeptDigests.digest(&a.table.room, p.text.used())
+    let page = a.table.pages.get(wrap(u32(k))) else { break }
+    let tree = &tree_of(&a, wrap(u32(k)))[0]
+    for n in leaf.first..sat(leaf.first + leaf.count) {
+      let one = &j.places.used()[n] else { break }
+      let q = stack(Pens.Pen)
+      q.write(&a.table.room.from)
+      let _ = q.digest(leaf.mark)
+      let _ = q.string(one.name)
+      let _ = q.flag(one.clash)
+      let _ = q.string(kind_of(tree.kind(one.node)))
+      let _ = q.word(if one.seen then 0 else a.line(page.source, tree.span(one.node).start))
+      one.mark = KeptDigests.digest(&a.table.room, q.text.used())
+    }
+  }
+}
+
+// Puts what a page shows of the places that stand with [at] in [all] into its key.
+positional fn put_related(a: &Answers.Answer, j: &Job, p: &Pens.Pen, all: [u64], at: u32) {
+  let first = Views.partition_point(items = all, before = (it) { it >> 32 < at })
+  let last = Views.partition_point(items = all, before = (it) { it >> 32 <= at })
+  let own = all[first..last] else all[0..0]
+  let _ = p.word(wrap(u32(length(own))))
+  for one in own {
+    let _ = p.flag(one & 1 != 0)
+    let _ = p.digest((j.places.get(wrap(u32((one & greatest(u32)) >> 1))) else Place()).mark)
+  }
+}
+
+/// The digest of all that the page [page] shows, or nothing if there is no memory. What [write_page], [list_page] and
+/// [take_page] begin to read has to go in too.
+export positional fn key_of(a: &Answers.Answer, j: &Job, page: u32) -> [u8] {
+  let mark = a.table.arena.mark()
+  let leaf = j.leaves[page] else { return "" }
+  let own = a.table.pages.get(page) else { return "" }
+  let source = a.table.sources.get(own.source) else { return "" }
+  let tree = &tree_of(&a, page)[0]
+  let p = stack(Pens.Pen)
+  p.write(&a.table.room.from)
+  let _ = p.strings(["a page", j.out, j.home, own.name])
+  let _ = p.digest(leaf.mark)
+  let _ = p.flag(source.standard)
+  let _ = p.long_text(source.text)
+  if own.made != 0 {
+    let made = &KeptModules.made_at(own.made)[0]
+    let _ = p.long_text(made.interface)
+    let _ = p.long_text(made.signatures)
+  }
+  let entry = place_of(&j, page, "entry")
+  let text = a.text.text.count
+  for k in leaf.first..sat(leaf.first + leaf.count) {
+    let one = j.places.get(k) else { break }
+    let is_shown = one.seen and one.head == k
+    let _ = p.flag(is_shown)
+    if not is_shown and k != entry { continue }
+    put_related(&a, &j, &p, j.coming.used(), k)
+    put_related(&a, &j, &p, j.going.used(), k)
+    if one.code != 0 { let _ = p.long_text(j.coded.bytes_of(one.code - 1)) }
+    say_given(&a, &j, one, leaf.folder)
+  }
+  // The links of the comments.
+  for k in a.table.outgoing(page) {
+    let r = a.table.references.get(k) else { break }
+    if r.use != .links or r.is_way or r.is_local { continue }
+    let place = if r.name == "" then nowhere else place_of(&j, r.to, r.name)
+    let to = j.places.get(place) else Place(mark = (j.leaves[r.to] else Leaf()).mark)
+    let _ = p.word(r.start)
+    let _ = p.flag(place != nowhere)
+    let _ = p.digest(to.mark)
+    if place != nowhere and not to.seen { a.say(destination(&a, &j, leaf.folder, place, r.member)) }
+  }
+  let _ = p.long_text(a.text.text.used()[text..] else "")
+  a.text.text.truncate(text)
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(p.text.used(), digest)
+  let is_whole = p.is_whole() and not a.table.room.short
+  a.table.arena.reset(mark)
+  if not is_whole { return "" }
+  return a.table.room.copy(digest)
 }
 
 // ---- Where a link leads
@@ -551,13 +614,54 @@ fn ordered(a: &Answers.Answer, count: u64, less: fn(a: u32, b: u32) -> bool) -> 
   return all
 }
 
-positional fn index(a: &Answers.Answer, j: &Job) {
+// Puts what the index shows of the page [page] behind [p].
+positional fn list_page(a: &Answers.Answer, j: &Job, page: u32, p: &Pens.Pen) {
+  let leaf = j.leaves[page] else { return }
+  let own = a.table.pages.get(page) else { return }
+  let section = section_of(&a, &j, page)
+  let is_drawn = section == 0
+      and any(for n in leaf.first..sat(leaf.first + leaf.count) { runs_at(&a, &j, n) & in_shaders != 0 })
+  let _ = p.word(section)
+  let _ = p.flag(is_drawn)
+  let _ = p.long_text(Documents.first(prose(&a, &j, page, own.node, "")))
+  for k in leaf.first..sat(leaf.first + leaf.count) {
+    let one = j.places.get(k) else { break }
+    if not one.seen or one.head != k { continue }
+    let _ = p.flag(true)
+    let _ = p.string(one.name)
+    let _ = p.string(destination(&a, &j, "", k, ""))
+    let _ = p.long_text(summary(&a, &j, one, ""))
+  }
+  let _ = p.flag(false)
+}
+
+// What [list_page] wrote of a name.
+struct Named { page: u32 = 0 name: [u8] = "" link: [u8] = "" says: [u8] = "" }
+
+/// Writes the index of the pages of [j], of which [all] have what was made of them.
+export positional fn index(a: &Answers.Answer, j: &Job, all: [Made]) {
+  let room = &a.table.room
   a.say("Run `puckc reference` to rebuild these pages, generated from local sources.\n\n# Puck reference\n\n")
   a.say("[Modules](#modules) · [Names](#names) · [Inputs and results](types.md)\n\n")
   a.say("Steam Deck estimates show the usual time and the longest time when it differs.\n\n## Modules\n")
   let leaves = j.leaves
-  let kinds: &[u32] = a.table.room.zeros(length(leaves))
-  for k in 0..length(kinds) { kinds[k] = if (leaves[k] else Leaf()).is then section_of(&a, &j, wrap(u32(k))) else 9 }
+  let kinds: &[u32] = room.zeros(length(leaves))
+  for k in 0..length(kinds) { kinds[k] = 9 }
+  let drawn: &[bool] = room.zeros(length(leaves))
+  let fronts: &[[u8]] = room.zeros(length(leaves))
+  let named = stack(Lists.List(Named))
+  for one in all {
+    let p = stack(Pens.Pen)
+    p.read(one.listed, &room.from)
+    kinds[one.page] = p.word(0) else { continue }
+    drawn[one.page] = p.flag(false) else { continue }
+    fronts[one.page] = p.long_text("") else { continue }
+    while p.flag(false) bound nowhere {
+      let name = p.string("")
+      let link = p.string("")
+      room.push(&named, Named(page = one.page, name = name, link = link, says = p.long_text("")))
+    }
+  }
   let order = ordered(a = &a, count = length(leaves), less = (n, o) {
     let x = leaves[n] else Leaf()
     let y = leaves[o] else Leaf()
@@ -590,32 +694,30 @@ positional fn index(a: &Answers.Answer, j: &Job) {
       a.say("](")
       a.say(url(&a, leaf.file))
       a.say(")")
-      let is_drawn = section == 0
-          and any(for n in leaf.first..sat(leaf.first + leaf.count) { runs_at(&a, &j, n) & in_shaders != 0 })
+      let is_drawn = drawn[k] else false
       if is_drawn { a.say(" (also in shaders)") }
       if section == 1 {
         a.say(" `")
         a.say(leaf.source)
         a.say("`")
       }
-      let words = Documents.first(prose(&a, &j, k, page.node, ""))
+      let words = fronts[k] else ""
       if words != "" { a.say(" ") }
       a.say(words)
       a.say("\n")
     }
   }
   a.say("\n## Names\n\n")
-  let places = j.places.used()
-  let names = ordered(a = &a, count = length(places), less = (n, o) {
-    let x = places[n] else Place()
-    let y = places[o] else Place()
+  let entries = named.used()
+  let names = ordered(a = &a, count = length(entries), less = (n, o) {
+    let x = entries[n] else Named()
+    let y = entries[o] else Named()
     if Texts.is_same_word(a = x.name, b = y.name) { n < o } else { Texts.is_word_before(a = x.name, b = y.name) }
   })
   for said in 0..2 {
     var letter: u8 = 0
     for k in names {
-      let one = places[k] else { break }
-      if not one.seen or one.head != k { continue }
+      let one = entries[k] else { break }
       let c = Texts.lowercase(c = one.name[0] else '_')
       let big: u8 = if c >= 'a' and c <= 'z' then c - 32 else c
       if c != letter {
@@ -636,11 +738,11 @@ positional fn index(a: &Answers.Answer, j: &Job) {
       a.say("| [`")
       a.say(one.name)
       a.say("`](")
-      a.say(destination(&a, &j, "", k, ""))
+      a.say(one.link)
       a.say(") | ")
       a.say((leaves[one.page] else Leaf()).label)
       a.say(" | ")
-      a.say(summary(&a, &j, one, ""))
+      a.say(one.says)
       a.say(" |\n")
     }
     a.say("\n")
@@ -652,61 +754,93 @@ positional fn runs_at(a: &Answers.Answer, j: &Job, at: u32) -> u32 {
   return if one.seen then runs(&a, one.page, one.name) else 0
 }
 
-// A function that takes or returns a type, or the declaration of one, which has no [link].
-struct Taking { type: [u8] = "" gives: bool = false link: [u8] = "" declared: u32 = 0 }
+// A function that takes or returns a type, or the declaration of one, which has no [link]. [is_world] says that the
+// type is one that worlds have to do with.
+struct Taking { type: [u8] = "" gives: bool = false link: [u8] = "" declared: [u8] = "" is_world: bool = false }
 
 positional fn bare(type: [u8]) -> [u8] {
   return if Texts.starts_with(text = type, front = "&") then (type[1..] else "") else type
 }
 
-positional fn is_known(all: [[u8]], type: [u8]) -> bool {
-  let own = bare(type)
-  return any(for one in all { one == own })
-}
-
 positional fn has(text: [u8], c: u8) -> bool { return any(for one in text { one == c }) }
 
-positional fn types(a: &Answers.Answer, j: &Job) {
-  let room = &a.table.room
-  let rows = stack(Lists.List(Taking))
-  let common = stack(Lists.List([u8]))
-  for k in 0..j.places.count {
+positional fn put_taking(p: &Pens.Pen, type: [u8], gives: bool, link: [u8], declared: [u8]) {
+  let _ = p.flag(true)
+  let _ = p.long_text(type)
+  let _ = p.flag(gives)
+  let _ = p.string(link)
+  let _ = p.string(declared)
+}
+
+// Puts what the page of types shows of the page [page] behind [p].
+positional fn take_page(a: &Answers.Answer, j: &Job, page: u32, p: &Pens.Pen) {
+  let leaf = j.leaves[page] else { return }
+  let tree = &tree_of(&a, page)[0]
+  let name = (a.table.pages.get(page) else Symbols.Page()).name
+  let _ = p.flag(section_of(&a, &j, page) == 0)
+  for k in leaf.first..sat(leaf.first + leaf.count) {
     let one = j.places.get(k) else { break }
     if not one.seen or one.head != k { continue }
-    let kind = tree_of(&a, one.page)[0].kind(one.node)
-    let is_world = section_of(&a, &j, one.page) == 0
-    let page = (a.table.pages.get(one.page) else Symbols.Page()).name
+    let kind = tree.kind(one.node)
     if kind == .Struct or kind == .Enum {
-      let name = a.table.room.joined([page, ".", one.name])
-      room.push(&rows, Taking(type = name, declared = k + 1))
-      if is_world and not is_known(common.used(), name) { room.push(&common, name) }
+      let declared = a.table.room.joined([leaf.label, "](", destination(&a, &j, "", k, "")])
+      put_taking(&p, a.table.room.joined([name, ".", one.name]), false, "", declared)
     }
     if not is_function(kind) { continue }
-    let label = (j.leaves[one.page] else Leaf()).label
-    let link = a.table.room.joined(["[`", label, ".", one.name, "`](", destination(&a, &j, "", k, ""), ")"])
-    for f in forms(&a, one.page, one.name) {
-      let first = rows.count
+    let link = a.table.room.joined(["[`", leaf.label, ".", one.name, "`](", destination(&a, &j, "", k, ""), ")"])
+    for f in forms(&a, page, one.name) {
       let takes = f.takes
       for type in takes {
-        let text = type_text(&a, one.page, type)
-        if text != "" { room.push(&rows, Taking(type = text, link = link)) }
+        let text = type_text(&a, page, type)
+        if text != "" { put_taking(&p, text, false, link, "") }
       }
-      let given = gives(&a, one.page, f)
-      if given != "" { room.push(&rows, Taking(type = given, gives = true, link = link)) }
-      if not is_world { continue }
-      for n in first..rows.count {
-        let row = rows.get(n) else { break }
-        if not is_known(common.used(), row.type) { room.push(&common, bare(row.type)) }
-      }
+      let given = gives(&a, page, f)
+      if given != "" { put_taking(&p, given, true, link, "") }
     }
+  }
+  let _ = p.flag(false)
+}
+
+/// Writes the page of types of all pages, of which [made] have what was made of them.
+export positional fn types(a: &Answers.Answer, made: [Made]) {
+  let room = &a.table.room
+  let rows = stack(Lists.List(Taking))
+  // The types that a page for worlds names, each once.
+  let common = stack(Lists.List([u8]))
+  let index = stack(Indexes.Index)
+  for one in made {
+    let p = stack(Pens.Pen)
+    p.read(one.taken, &room.from)
+    let is_world = p.flag(false)
+    while p.flag(false) bound nowhere {
+      let type = p.long_text("")
+      let gives = p.flag(false)
+      let link = p.string("")
+      room.push(&rows, Taking(type = type, gives = gives, link = link, declared = p.string("")))
+      if not is_world { continue }
+      let next = min(common.count, Indexes.most)
+      let at = Growable.find_or_insert_text(
+        into = &index,
+        text = bare(type),
+        number = next,
+        same = (n) { (common.get(n) else "") == bare(type) },
+        from = &room.from,
+      ) else {
+        room.mark_short()
+        break
+      }
+      if at == next { room.push(&common, bare(type)) }
+    }
+  }
+  for k in 0..rows.count {
+    let row = &rows.used()[k] else { break }
+    let own = bare(row.type)
+    row.is_world = index.find_text(text = own, same = (n) { (common.get(n) else "") == own }) != none
   }
   a.say("# Inputs and results\n\n[Reference](index.md) · ×2 means two parameters of this type.\n")
   let all = rows.used()
-  let world = common.used()
-  let marks: &[bool] = room.zeros(length(all))
-  for k in 0..length(marks) { marks[k] = is_known(world, (all[k] else Taking()).type) }
   let order = ordered(a = &a, count = length(all), less = (n, o) {
-    is_taken_before(all[n] else Taking(), all[o] else Taking(), marks[n] else false, marks[o] else false)
+    is_taken_before(all[n] else Taking(), all[o] else Taking())
   })
   var was = Taking()
   var is_common = false
@@ -714,7 +848,7 @@ positional fn types(a: &Answers.Answer, j: &Job) {
   var section: u32 = 0
   for k in order {
     let row = all[k] else { break }
-    let is_world = marks[k] else false
+    let is_world = row.is_world
     // A type that only the engine declares and that no function takes is on the page of its module.
     if row.link == "" and not is_world { continue }
     if section == 0 or is_common != is_world {
@@ -734,11 +868,8 @@ positional fn types(a: &Answers.Answer, j: &Job) {
       was = Taking(type = row.type)
     }
     if row.link == "" {
-      let declared = j.places.get(wrap(row.declared - 1)) else Place()
       a.say("\n[Declaration in ")
-      a.say((j.leaves[declared.page] else Leaf()).label)
-      a.say("](")
-      a.say(destination(&a, &j, "", wrap(row.declared - 1), ""))
+      a.say(row.declared)
       a.say(")\n")
       continue
     }
@@ -763,8 +894,8 @@ positional fn types(a: &Answers.Answer, j: &Job) {
 
 positional fn say_times(a: &Answers.Answer, more: u32) { if more > 0 { a.say_count(" ×", u64(more) + 1, "") } }
 
-positional fn is_taken_before(a: Taking, b: Taking, a_common: bool, b_common: bool) -> bool {
-  if a_common != b_common { return a_common }
+positional fn is_taken_before(a: Taking, b: Taking) -> bool {
+  if a.is_world != b.is_world { return a.is_world }
   for c in ".[;" {
     let x = has(a.type, c)
     if x != has(b.type, c) { return not x }
@@ -900,11 +1031,23 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   }
   say_given(&a, &j, one, leaf.folder)
   a.say("\n")
+  let shown = stack(Coded.Shown)
+  if one.code != 0 { Coded.read_from(&a.table.room, j.coded.bytes_of(one.code - 1), &shown) }
   if is_function(kind) {
     let all = runs(&a, one.page, one.name)
-    if one.time != "" {
+    if shown.time != "" {
       a.say("Steam Deck estimate ")
-      a.say(one.time)
+      if shown.version != "" {
+        a.say("for `")
+        a.say(shown.version)
+        a.say("`: ")
+      }
+      a.say(shown.time)
+      a.say(" · ")
+    }
+    if shown.worlds != "" {
+      a.say("worlds call it ")
+      a.say(shown.worlds)
       a.say(" · ")
     }
     if not is_node and all != 0 {
@@ -914,8 +1057,50 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   }
   a.say(places.used()[length(" · ")..] else "")
   a.say("\n")
-  a.say(one.folded)
+  say_code(&a, &j, one, &shown)
   say_relations(&a, &j, at, leaf.folder)
+}
+
+// Says the machine code of the function [one], folded.
+positional fn say_code(a: &Answers.Answer, j: &Job, one: Place, shown: &Coded.Shown) {
+  if not shown.is_there { return }
+  let page = a.table.pages.get(one.page) else { return }
+  let text = (a.table.sources.get(page.source) else Symbols.Source()).text
+  let start = tree_of(&a, one.page)[0].span(one.node).start
+  a.say("<details>\n<summary>Machine code on Zen 2")
+  if shown.version != "" {
+    a.say(", for `")
+    a.say(shown.version)
+    a.say("`")
+  }
+  a.say_count(": ", shown.count, if shown.count == 1 then " instruction, " else " instructions, ")
+  a.say_count("", shown.bytes, if shown.bytes == 1 then " byte" else " bytes")
+  if shown.cycles != "" {
+    a.say(", ")
+    a.say(shown.cycles)
+    a.say(" cycles")
+  }
+  a.say("</summary>\n\n```asm\n")
+  let rows = shown.rows
+  for row in rows {
+    if row.byte == nowhere {
+      a.say("; entry\n")
+    } else {
+      let byte = sat(start + row.byte)
+      a.say("; ")
+      a.say((j.leaves[one.page] else Leaf()).source)
+      a.say_count(":", a.line(page.source, byte), "  ")
+      Estimates.write_statement(&a.text, text, byte)
+      if row.cycles != 0 {
+        a.say("  (")
+        Estimates.write_cycles(&a.text, row.cycles)
+        a.say(" usual cycles)")
+      }
+      a.say("\n")
+    }
+    a.say(row.text)
+  }
+  a.say("```\n\n</details>\n")
 }
 
 // Says what the values of the enum mean that the function [one] returns.
@@ -1104,4 +1289,71 @@ positional fn say_module(a: &Answers.Answer, j: &Job, page: u32, own: u32, folde
   if page == own { return }
   a.say(" in ")
   say_label(&a, &j, page, folder)
+}
+
+// ---- Several at a time
+
+// What the threads share that make pages.
+struct Shared { a: ptr j: ptr made: ptr count: u32 next: u32 crew: Crews.Crew }
+
+struct Worker { shared: ptr a: Answers.Answer out: Arenas.Arena }
+
+const most: u32 = 1 << 20
+
+fn make_some(given: ptr) -> u32 {
+  let w = &view_from_pointer(&[Worker], given, 1)[0]
+  let s = &view_from_pointer(&[Shared], w.shared, 1)[0]
+  let j = &view_from_pointer(&[Job], s.j, 1)[0]
+  let all = view_from_pointer(&[Made], s.made, min(s.count, most))
+  let by = &Crews.system(s.crew)[0]
+  let a = &w.a
+  let is_open = a.open_beside(&view_from_pointer(&[Answers.Answer], s.a, 1)[0], &by)
+      and w.out.open(by = &by, first = 1 << 26)
+  let out = stack(Supplies.Supply)
+  if is_open { out.open(&w.out.source) }
+  while is_open bound most {
+    let one = &all[atomic_add(u32, address(s.next), 1)] else { break }
+    a.text.text.count = 0
+    write_page(&a, &j, one.page)
+    one.text = out.copy(a.text.text.used())
+    one.digest = KeptDigests.digest(&out, one.text)
+    let p = stack(Pens.Pen)
+    p.write(&w.out.source)
+    list_page(&a, &j, one.page, &p)
+    one.listed = p.text.used()
+    let q = stack(Pens.Pen)
+    q.write(&w.out.source)
+    take_page(&a, &j, one.page, &q)
+    one.taken = q.text.used()
+    a.table.arena.reset(0)
+    a.table.room.open(&a.table.arena.source)
+  }
+  a.close_beside()
+  return 0
+}
+
+/// Makes the pages of [all], on the threads of [crew]. Their texts last until [close].
+export positional fn make_pages(a: &Answers.Answer, j: &Job, crew: Crews.Crew, all: &[Made]) {
+  if length(all) == 0 { return }
+  let room = &a.table.room
+  a.read_all()
+  let memory: &[u128] = room.zeros(size(Shared) / size(u128) + 1)
+  if length(memory) == 0 { return }
+  let shared = &view_from_pointer(&[Shared], address(memory), 1)[0]
+  shared.a = address(a)
+  shared.j = address(j)
+  shared.made = address(all)
+  shared.count = u32(length(all))
+  shared.crew = crew
+  let given = stack(Lists.List(u64))
+  for _ in 0..min(crew.cores, shared.count) {
+    let own: &[u128] = room.zeros(size(Worker) / size(u128) + 1)
+    if length(own) == 0 { break }
+    view_from_pointer(&[Worker], address(own), 1)[0].shared = address(shared)
+    room.push(&given, u64(address(own)))
+  }
+  Crews.run(crew, address(make_some), given.used())
+  for at in given.used() {
+    room.push(&j.arenas, u64(address(view_from_pointer(&[Worker], ptr(at), 1)[0].out)))
+  }
 }

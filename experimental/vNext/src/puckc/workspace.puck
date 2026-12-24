@@ -212,12 +212,10 @@ export positional fn give_files(
   files: [Shell.Path],
   count: u32,
 ) -> bool {
-  let own = stack(Lists.List(Volume))
   for k in 0..length(files) {
     let path = files[k].text
     let shown = m.shown(path)
     let text = text_at(&m, &l, path) else ""
-    if k < count { list_modules(&m, path, text, &own) }
     s.name_source(path = shown, text = text, standard = is_standard(&l, path), named = k < count)
   }
   if let wrong = s.read_sources(m.crew()) {
@@ -225,7 +223,18 @@ export positional fn give_files(
     let _ = refuse(first = "the system gives no memory to read `", second = path, third = "`")
     return false
   }
-  // Of the others the names are known, and a link in a comment may lead into one.
+  give_others(&m, &l, &s, files, count)
+  return true
+}
+
+/// Gives [s], which has the [files], the names of all other modules of the standard library. A link in a comment of the
+/// first [count] files may lead into one.
+export positional fn give_others(m: &Shell.Shell, l: &Library, s: &Sessions.Session, files: [Shell.Path], count: u32) {
+  let own = stack(Lists.List(Volume))
+  for k in 0..min(count, length(files)) {
+    let path = files[k].text
+    list_modules(&m, path, text_at(&m, &l, path) else "", &own)
+  }
   let index = stack(Indexes.Index)
   let is_linked = linked(&m, &l, files[0..count] else [], &index)
   for one in l.volumes.used() {
@@ -237,7 +246,6 @@ export positional fn give_files(
     if top.file != 0 { s.room.push(&s.extra, top.file) }
     s.room.push(&s.beyond, top)
   }
-  return true
 }
 
 // The number of the first module [name] in [index], which has those of [Library.volumes].

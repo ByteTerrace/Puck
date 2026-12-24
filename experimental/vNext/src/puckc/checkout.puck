@@ -4,7 +4,9 @@ raw module Checkout
 import Checker
 import Lists
 import Messages
+import Sessions
 import Shell
+import Shelves
 import Symbols
 import Texts
 import Workspace
@@ -38,26 +40,57 @@ positional fn put_paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List
   }
 }
 
-positional fn add(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Table, paths: [Shell.Path]) -> bool {
+/// The files of a program.
+export struct Listed { files: [Shell.Path] = [] }
+
+positional fn add(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path], to: &Lists.List(Listed)) -> bool {
   let files = stack(Lists.List(Shell.Path))
   let _ = Workspace.gather(&m, &l, paths, &files) else { return false }
-  t.begin_program()
-  for one in files.used() {
-    let text = Workspace.text_at(&m, &l, one.text) else ""
-    if not t.give(path = m.shown(one.text), text = text, standard = Workspace.is_standard(&l, one.text)) {
-      let _ = Workspace.refuse(first = "the system gives no memory to read `", second = m.shown(one.text), third = "`")
-      return false
-    }
-  }
+  m.room.push(&to, Listed(files = files.used()))
   return true
 }
 
 /// Reads the programs that [words] name into [t], which it opens. Returns `false` once it said why not.
 export positional fn open(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Table, words: [Shell.Path]) -> bool {
+  let all = stack(Lists.List(Listed))
+  return list(&m, &l, words, &all) and read(&m, &l, &t, all.used())
+}
+
+/// Opens [t] and reads the programs [all] into it. Returns `false` once it said why not.
+export positional fn read(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Table, all: [Listed]) -> bool {
   if not t.open(by = &m.system) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
+  for program in all {
+    t.begin_program()
+    for one in program.files {
+      let text = Workspace.text_at(&m, &l, one.text) else ""
+      if not t.give(path = m.shown(one.text), text = text, standard = Workspace.is_standard(&l, one.text)) {
+        let _ = Workspace.refuse(
+          first = "the system gives no memory to read `",
+          second = m.shown(one.text),
+          third = "`",
+        )
+        return false
+      }
+    }
+  }
+  if let wrong = t.read(m.crew()) {
+    let path = (t.sources.get(wrong) else Symbols.Source()).path
+    let _ = Workspace.refuse(first = "the system gives no memory to read `", second = path, third = "`")
+    return false
+  }
+  return true
+}
+
+/// Puts the files of the programs that [words] name behind [to]. Returns `false` once it said why not.
+export positional fn list(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  words: [Shell.Path],
+  to: &Lists.List(Listed),
+) -> bool {
   if length(words) > 0 {
     let paths = stack(Lists.List(Shell.Path))
     for k in 0..sat(length(words) + 1) {
@@ -66,7 +99,7 @@ export positional fn open(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
         m.room.push(&paths, word)
         continue
       }
-      if paths.count > 0 and not add(&m, &l, &t, paths.used()) { return false }
+      if paths.count > 0 and not add(&m, &l, paths.used(), &to) { return false }
       paths.count = 0
     }
     return true
@@ -79,13 +112,13 @@ export positional fn open(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
   for line in ours {
     let paths = stack(Lists.List(Shell.Path))
     put_paths(&m, root, line, &paths)
-    if not add(&m, &l, &t, paths.used()) { return false }
+    if not add(&m, &l, paths.used(), &to) { return false }
   }
   let worlds = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([root, "/worlds"]), true, &worlds)
   let sorted = &worlds.used()
   m.sort_paths(&sorted)
-  for k in 0..length(sorted) { if not add(&m, &l, &t, sorted[k..k + 1]) { return false } }
+  for k in 0..length(sorted) { if not add(&m, &l, sorted[k..k + 1], &to) { return false } }
   return true
 }
 
@@ -94,11 +127,27 @@ export positional fn open(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
 export positional fn check(m: &Shell.Shell, t: &Symbols.Table, program: u32, only: [bool], plays: bool) -> bool {
   let asked: Checker.Asked = if plays then .signatures | .waits else .signatures
   let made = t.check(program = program, only = only, asked = asked)
-  if length(made) == 0 {
+  return is_right(&m, made)
+}
+
+/// Does [check] for a program of which nothing has to stay that only the checker knows. What it made of the modules is
+/// kept under [out] for the next command, or nowhere if that names nothing ([Shelves]).
+export positional fn check_kept(m: &Shell.Shell, t: &Symbols.Table, program: u32, out: [u8]) -> bool {
+  let made = t.begin_check(program, [], .signatures)
+  let s = &made[0] else { return is_right(&m, []) }
+  if not Shelves.check(&m, &s, out) { return is_right(&m, []) }
+  if not is_right(&m, made) { return false }
+  t.take_check(program)
+  Shelves.put(&m, &s, out)
+  return true
+}
+
+positional fn is_right(m: &Shell.Shell, made: &[Sessions.Session]) -> bool {
+  let s = &made[0] else {
     let _ = Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
     return false
   }
-  if not Symbols.is_wrong(&made[0]) { return true }
-  let _ = Messages.say(&m, &made[0])
+  if not Symbols.is_wrong(&s) { return true }
+  let _ = Messages.say(&m, &s)
   return false
 }
