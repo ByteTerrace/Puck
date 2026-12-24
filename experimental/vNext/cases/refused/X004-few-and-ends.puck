@@ -53,3 +53,16 @@ property(of: Span?) { not is_there(of = of) }  // says X004
 module Wide
 fn last(v: [u8; 4097]) -> u8 { return v[4096] }
 property(v: [u8; 4097]) { last(v = v) == 0 }  // says X004 "Observed 1 is not 0"
+
+// What the code names stands at the beginning or the end of a short view, also where the numbers around it count for
+// nothing, and beside the ends of the other parameters.
+module Named
+fn is_root(path: [u8]) -> bool { return length(path) == 1 and path[0] == '/' }
+property(path: [u8]) { not is_root(path = path) }  // says X004
+property(path: [u8; 12], count: u32 in 0..=12) { not is_root(path = path[0..count]) }  // says X004 "count = 1"
+fn begins(path: [u8]) -> bool { return length(path) == 3 and path[0] == '~' and path[1] != '~' and path[2] == '/' }
+property(path: [u8]) { not begins(path = path) }  // says X004
+fn is_met(code: u8, at: u64) -> bool { return code == 0x9d and at == greatest(u64) }
+property(code: u8, at: u64) { not is_met(code = code, at = at) }  // says X004 "`code = 157, at = 18446744073709551615`"
+fn is_long(all: [u32]) -> bool { return length(all) == 23 and all[22] == 70001 }
+property(all: [u32]) { not is_long(all = all) }  // says X004
