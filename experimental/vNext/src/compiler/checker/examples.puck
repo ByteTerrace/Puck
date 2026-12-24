@@ -37,12 +37,40 @@ struct Owner {
   asks: Checking.Meaning = Checking.Meaning()
 }
 
-/// Makes a function of each test of the module [node], in [Checking.Checking.tests].
-export positional fn declare(c: &Checking.Checking, node: u32) {
+/// Whether the test [node] is an `identity` that has a line whose right side can take the place of the left one
+/// wherever that stands: one with `=>` and without `when`, and with parameters whose types say no range, since no call
+/// says that it keeps to one.
+export positional fn is_used(c: &Checking.Checking, node: u32) -> bool {
+  if c.word(node, 0) != "identity" { return false }
+  let params = c.child(node, .Parameters)
+  if params == nowhere { return false }
+  if any(for at in params..max(params, c.tree.node(params).next) { c.kind(at) == .RangedType }) { return false }
+  return any(for at in node..max(node, c.tree.node(node).next) where c.kind(at) == .Identity { is_line_used(&c, at) })
+}
+
+/// The same for the line [node] of one of which that holds.
+export positional fn is_line_used(c: &Checking.Checking, node: u32) -> bool {
+  return c.count(node) == 1 and c.own(c.first(node)) == "=>"
+}
+
+/// Whether the module [node] has an `identity` that [Swaps] takes.
+export positional fn has_used(c: &Checking.Checking, node: u32) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) where c.kind(at) == .Example { is_used(&c, at) })
+}
+
+/// Makes a function of each test of the module [node], in [Checking.Checking.tests], or with [only_used] of each
+/// `identity` that [Swaps] takes.
+export positional fn declare(c: &Checking.Checking, node: u32, only_used: bool) {
   let own = stack(Owner())
   var at = c.first(node)
   while at != nowhere and c.goes_on() bound nowhere {
     if c.kind(at) == .Example {
+      // A function with several versions would get all of them for this, also those that nobody calls.
+      let is_left_out = only_used and (not is_used(&c, at) or c.called(own.name).means != .function)
+      if is_left_out {
+        at = c.after(node, at)
+        continue
+      }
       test(&c, &own, at)
       let _ = c.is_done(own.name, false)
     } else {
@@ -92,9 +120,13 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
   }
   own.properties = min(own.properties, nowhere - 1) + 1
   let to = Checking.Test(sort = .property, node = node, of = own.name)
+  // An `example` asks the nearest `property`, whatever `identity` stands between them.
+  let is_asked = word == "property"
+  let sort = if is_asked then "'property" else "'identity"
   if what.means != .several {
-    let name = numbered(&c, own.name, own.properties, "'property")
-    own.asks = Checking.Meaning(means = .function, at = add(&c, to, name, what))
+    let name = numbered(&c, own.name, own.properties, sort)
+    let made = Checking.Meaning(means = .function, at = add(&c, to, name, what))
+    if is_asked { own.asks = made }
     return
   }
   let many = c.severals.get(what.at) else { return }
@@ -104,12 +136,13 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
     var one = c.versions.get(many.versions.at + k) else { break }
     if one.why != .none or one.kind == .float32 { continue }
     let of = c.functions.get(one.function) else { break }
-    let name = numbered(&c, of.name, own.properties, "'property")
+    let name = numbered(&c, of.name, own.properties, sort)
     one.function = add(&c, to, name, Checking.Meaning(means = .function, at = one.function))
     c.kept.push(&c.versions, one)
   }
   made.versions.count = sat(c.versions.count - made.versions.at)
-  own.asks = Checking.Meaning(means = .several, at = c.kept.put(&c.severals, made))
+  let all = Checking.Meaning(means = .several, at = c.kept.put(&c.severals, made))
+  if is_asked { own.asks = all }
 }
 
 positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Checking.Meaning) {

@@ -1,0 +1,69 @@
+/// What a line of an `identity` has to be, beside true. It has two sides, and speaks of the function that it stands
+/// behind. `left => right` says as well that the right side can take the place of the left one, and is refused where
+/// doing that could go on for ever or make code larger:
+///
+/// - The right side calls fewer functions than the left one. - No name stands on the right side more often than on the
+/// left one.
+///
+/// Whatever a name stands for is then there no more often than before, so that each such step takes at least one call
+/// out of a program. So any number of them ends, in any order, whoever wrote them: no module has to know the lines of
+/// another. `gcd(a = a, b = b) => gcd(a = b, b = a)` is refused, and holds with `==`.
+module Equations
+import Checking
+import Leads
+import Pir
+import TellDeclared
+
+const nowhere: u32 = Pir.nowhere
+
+/// Tells `X011` if the line [node] of an `identity` is none.
+export positional fn check(c: &Checking.Checking, node: u32) {
+  let sides = c.part(node, 0)
+  let sign = if c.kind(sides) == .Binary then c.own(sides) else ""
+  if sign != "==" and sign != "=>" {
+    TellDeclared.equation(&c, node, .no_sides, "")
+    return
+  }
+  let left = c.part(sides, 0)
+  let right = c.part(sides, 1)
+  let own = c.called(c.test.of)
+  let speaks = calls(&c, left, own) > 0 or (sign == "==" and calls(&c, right, own) > 0)
+  if not speaks {
+    TellDeclared.equation(&c, node, .of_others, c.names.text(c.test.of))
+    return
+  }
+  if sign == "==" { return }
+  if calls(&c, right, Checking.Meaning()) >= calls(&c, left, Checking.Meaning()) {
+    TellDeclared.equation(&c, node, .no_fewer_calls, "")
+    return
+  }
+  let test = c.functions.get(c.test.function) else { return }
+  for param in c.params_of(test.params) {
+    let name = c.names.text(param.name)
+    if names(&c, right, name) > names(&c, left, name) {
+      TellDeclared.equation(&c, node, .name_more_often, name)
+      return
+    }
+  }
+}
+
+// How many calls of functions that are written in Puck stand in [node], or only those of [own] if that is one.
+positional fn calls(c: &Checking.Checking, node: u32, own: Checking.Meaning) -> u32 {
+  var all: u32 = 0
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Invoke { continue }
+    let to = Leads.target(&c, at)
+    if to.means != .function and to.means != .several { continue }
+    if own.means == .nothing or (to.means == own.means and to.at == own.at) { sat(all += 1) }
+  }
+  return all
+}
+
+// How often [name] stands in [node] for a value.
+positional fn names(c: &Checking.Checking, node: u32, name: [u8]) -> u32 {
+  var all: u32 = 0
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) == .Name and c.word(at, 0) == name { sat(all += 1) }
+  }
+  return all
+}

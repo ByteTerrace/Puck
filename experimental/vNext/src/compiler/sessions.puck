@@ -32,6 +32,7 @@ import Sha256
 import Sorts
 import Spans
 import Supplied
+import Swaps
 import Supplies
 import Texts
 import TrialCode
@@ -1450,6 +1451,8 @@ export fn check_comments(s: &Session) {
 
 const failed_example: [u8] = "Example failed\nnote: {a}"
 const failed_property: [u8] = "`property` test failed\nnote: {a}\nhelp: Check the result for this input against the condition in `property`."
+const failed_identity: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
+const idle_identity: [u8] = "No drawn input meets the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
 const failed_bare: [u8] = "Example failed"
 
 positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
@@ -1502,7 +1505,11 @@ export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> 
   TrialCode.clear(&s.coded)
   if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.by, &failures, &to) { return false }
   for x in failures.used() {
-    let text = if x.note == "" then failed_bare else if x.is_property then failed_property else failed_example
+    let text = if x.note == "" then failed_bare
+        else if x.about == .property then failed_property
+        else if x.about == .identity then failed_identity
+        else if x.about == .idle then idle_identity
+        else failed_example
     s.say(source = one.source, code = .X004, start = x.start, end = x.end, text = text, first = x.note, second = "")
   }
   return not s.trial.short
@@ -1567,7 +1574,7 @@ export positional fn linked(s: &Session, at: u32, own: &Pir.Module, tests: bool,
   for f in own.functions.used() {
     let name = Pir.text(of = &own, symbol = f.name)
     let is_test = first_position(for it in name where it == '\'') != none
-    let is_root = if only != "" then name == only else (not tests or is_test)
+    let is_root = if only != "" then name == only else if tests then is_test else not Swaps.is_name(name)
     if is_root { s.room.push(&roots, name) }
   }
   s.merge.stages = only != ""
@@ -1611,6 +1618,7 @@ export positional fn link_into(
   let m = &g.to
   let kept = stack(Lists.List(u32))
   for name in roots { s.room.push(&kept, Merged.symbol_in(&g.room, &m, name)) }
+  Swaps.keep(&s.room, &m, &kept)
   Merged.keep(&c.room, &m, kept.used(), false)
   Supplied.run(&c, &made, &m)
   Merged.keep(&c.room, &m, kept.used(), false)

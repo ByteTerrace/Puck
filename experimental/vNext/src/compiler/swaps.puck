@@ -1,0 +1,271 @@
+/// Puts the right side of an `identity` in the place of its left one. A line `f(x = f(x = x)) => x` says that this
+/// changes no value, and [Equations] that it ends: each step takes at least one call out of the program.
+///
+/// It runs before [Inliner], since behind that nobody sees any more what was called. The rules of [Rules] speak of
+/// operators and run behind it: neither makes work for the other. The rules here are no text. The code of an `identity`
+/// has both sides as values, and stores whether they are the same where [Reports] says of a line that it may be used.
+///
+/// What a program does stays the same as well, not only what it works out. So both sides may only call functions that
+/// work with values alone, and in which [Unused] could take out each step if nobody read what it gives.
+module Swaps
+import Edited
+import Inliner
+import Lists
+import Merged
+import Pir
+import Reports
+import Supplies
+import Texts
+import Unused
+
+const nowhere: u32 = Pir.nowhere
+
+// The most parameters of an `identity` that is used here.
+const most_params: u32 = 8
+// How deep the calls of one side can stand in each other.
+const deepest: u32 = 8
+// More than that many operations on one side are not looked at.
+const most_calls: u32 = 1024
+
+// A line that can be used: the row of the function that has its code, and the two values that are the same.
+struct Line { row: u32 left: u32 right: u32 }
+
+// What the parameters of a line stand for at one place, or [nowhere].
+struct Meant { of: [u32; most_params] }
+
+/// Does all functions of [m] but the code of each `identity`, whose two sides must stay what they are. Returns how many
+/// it changed.
+export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> u32 {
+  let lines = stack(Lists.List(Line))
+  let body = stack(Pir.Body)
+  let quiet: &[bool] = c.room.zeros(m.symbols.count)
+  for k in 0..m.functions.count {
+    let one = m.functions.used()[k] else { break }
+    if is_identity(&m, one) and Pir.show(of = &m, function = one, to = &body) { gather(&c, &body, k, &lines) }
+  }
+  if lines.count == 0 { return 0 }
+  find_quiet(&c, &to, &m, &quiet)
+  var changed: u32 = 0
+  for k in 0..m.functions.count {
+    let one = m.functions.used()[k] else { break }
+    if is_identity(&m, one) or one.effect == .gpu or not Pir.show(of = &m, function = one, to = &body) { continue }
+    if not any(for s in body.steps { s.op == .call }) { continue }
+    Edited.forget(&c, &to, true)
+    c.read(&body)
+    if not swap(&c, &m, lines.used(), quiet) { continue }
+    drop_unread(&c, quiet)
+    Inliner.write(&c, &to, &m, k)
+    sat(changed += 1)
+  }
+  return changed
+}
+
+/// Puts the names of the functions of [m] with the code of an `identity` behind [to], so that [Merged.keep] leaves
+/// them.
+export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, to: &Lists.List(u32)) {
+  for one in m.functions.used() {
+    if is_identity(&m, one) and all(for it in to.used() { it != one.name }) { room.push(&to, one.name) }
+  }
+}
+
+/// Whether [name] is that of the code of an `identity`, as [Examples] gives it.
+export positional fn is_name(name: [u8]) -> bool { return Texts.find(text = name, part = "'identity") != none }
+
+positional fn is_identity(m: &Pir.Module, one: Pir.Function) -> bool {
+  return is_name(Pir.text(of = &m, symbol = one.name))
+}
+
+// Puts the lines behind [to] that the test in the row [row] says may be used.
+positional fn gather(c: &Edited.Code, body: &Pir.Body, row: u32, to: &Lists.List(Line)) {
+  if length(body.params) == 0 or length(body.params) > most_params { return }
+  for s in body.steps {
+    if s.op != .store or s.number != Reports.used_at { continue }
+    let ask = Pir.reads(of = &body, step = s)[0] else { continue }
+    let same = body.steps[(body.values[ask] else Pir.Value(step = nowhere)).step] else { continue }
+    let sides = Pir.reads(of = &body, step = same)
+    if same.op != .equal or length(sides) != 2 { continue }
+    c.room.push(&to, Line(row = row, left = sides[0], right = sides[1]))
+  }
+}
+
+// Finds the functions that work with values alone and can be left out where nobody reads what they give.
+positional fn find_quiet(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, quiet: &[bool]) {
+  let body = stack(Pir.Body)
+  for one in m.functions.used() {
+    if one.effect != .pure or one.depth != 0 or one.calls != 0 { continue }
+    if not Pir.show(of = &m, function = one, to = &body) { continue }
+    Edited.forget(&c, &to, true)
+    c.read(&body)
+    let acts = any(for at in c.order(0) { c.step(at).op != .call and c.step(at).op != .leave and Unused.acts(&c, at) })
+    quiet[one.name] = not acts else { return }
+  }
+  // One that calls another that is not is none either.
+  var changed = true
+  while changed bound nowhere {
+    changed = false
+    for one in m.functions.used() {
+      let is_quiet = quiet[one.name] else false
+      if not is_quiet or not Pir.show(of = &m, function = one, to = &body) { continue }
+      if all(for s in body.steps { s.op != .call or (quiet[s.symbol] else false) }) { continue }
+      quiet[one.name] = false else { return }
+      changed = true
+    }
+  }
+}
+
+// Uses the [lines] in the function that [c] has, until none fits any more. Returns whether one did.
+positional fn swap(c: &Edited.Code, m: &Pir.Module, lines: [Line], quiet: [bool]) -> bool {
+  let body = stack(Pir.Body)
+  var found = false
+  var again = true
+  while again and not c.room.short bound nowhere {
+    again = false
+    for at in c.order(0) {
+      c.settle(at)
+      if again or c.give_count(at) != 1 { continue }
+      for line in lines {
+        if again or not Pir.show(of = &m, function = m.functions.get(line.row) else Pir.Function(), to = &body) {
+          continue
+        }
+        let meant = stack(Meant)
+        for k in 0..most_params { meant.of[k] = nowhere }
+        let step = body.steps[maker(&body, line.left)] else { continue }
+        // A line whose left side is no call at its outermost is only tried.
+        if step.op != .call or c.step(at).op != .call { continue }
+        let fits = fits(&c, &body, line.left, c.result(at), quiet, &meant) else false
+        if not fits or not is_quiet(&body, line.right, quiet) { continue }
+        let now = made(&c, &body, line.right, meant, at) else nowhere
+        if now == nowhere or c.type(now) != c.type(c.result(at)) { continue }
+        c.replace(c.result(at), now)
+        c.remove(at)
+        again = true
+        found = true
+      }
+    }
+  }
+  if found { for at in c.order(0) { c.settle(at) } }
+  return found
+}
+
+// The step that makes [value] in [body], past the proofs of what lies between which numbers.
+positional fn maker(body: &Pir.Body, value: u32) -> u32 {
+  return (body.values[plain(&body, value)] else Pir.Value(step = nowhere)).step
+}
+
+positional fn plain(body: &Pir.Body, value: u32) -> u32 {
+  var now = value
+  while true bound nowhere {
+    let step = body.steps[(body.values[now] else Pir.Value(step = nowhere)).step] else { return now }
+    if step.op != .prove { return now }
+    now = Pir.reads(of = &body, step = step)[0] else { return now }
+  }
+  return now
+}
+
+positional fn plain_here(c: &Edited.Code, value: u32) -> u32 {
+  var now = c.stand(value)
+  while c.maker(now) != nowhere and c.step(c.maker(now)).op == .prove bound nowhere {
+    now = c.stand(c.read_at(c.maker(now), 0))
+  }
+  return now
+}
+
+// Whether [side] calls no function but those that are [quiet].
+positional fn is_quiet(body: &Pir.Body, side: u32, quiet: [bool]) -> bool {
+  return all(for s in body.steps { s.op != .call or (quiet[s.symbol] else false) }) and side != nowhere
+}
+
+// Whether [value] in the code is what [side] says, and what the parameters are then.
+positional fn fits(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  side: u32,
+  value: u32,
+  quiet: [bool],
+  meant: &Meant,
+) -> bool depth deepest bound most_calls {
+  let here = plain_here(&c, value)
+  let from = plain(&body, side)
+  let step = body.steps[maker(&body, side)] else {
+    // A parameter.
+    let had = meant.of[from] else { return false }
+    if had == nowhere {
+      meant.of[from] = c.stand(value) else { return false }
+      return c.type(value) == (body.values[from] else Pir.Value()).type
+    }
+    return plain_here(&c, had) == here
+  }
+  if c.maker(here) == nowhere { return false }
+  let own = c.step(c.maker(here))
+  if own.op != step.op or c.type(here) != (body.values[from] else Pir.Value()).type { return false }
+  if step.op == .constant {
+    let one = step.extra.of(body.numbers) else { return false }
+    let two = own.extra.of(c.numbers.used()) else { return false }
+    return one == two
+  }
+  if own.symbol != step.symbol or own.mode != step.mode or own.number != step.number or step.region != 0 {
+    return false
+  }
+  if step.op == .call and not (quiet[step.symbol] else false) { return false }
+  if step.extra.count != 0 or own.extra.count != 0 or step.results.count != 1 { return false }
+  let parts = Pir.reads(of = &body, step = step)
+  if length(parts) != own.operands.count { return false }
+  for k in 0..length(parts) {
+    let same = fits(&c, &body, parts[k], c.read_at(c.maker(here), u32(k)), quiet, &meant) else false
+    if not same { return false }
+  }
+  return true
+}
+
+// Puts what [side] says before the step [at], and returns its value, or `none` where nothing here can make it.
+positional fn made(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  side: u32,
+  meant: Meant,
+  at: u32,
+) -> u32? depth deepest bound most_calls {
+  let from = plain(&body, side)
+  let type = (body.values[from] else Pir.Value()).type
+  let step = body.steps[maker(&body, side)] else {
+    let value = meant.of[from] else { return none }
+    return if value == nowhere then none else value
+  }
+  let like = c.result(at)
+  if step.op == .constant {
+    let number = (step.extra.of(body.numbers) else [])[0] else { return none }
+    if type.lanes != 1 { return none }
+    let value = c.fresh(type, like, ".same", 0)
+    let _ = c.add(Pir.Step(op = .constant, extra = c.lanes_of(number, type)), c.no_values(), [value], at)
+    return value
+  }
+  if step.op != .call or step.extra.count != 0 or step.results.count != 1 { return none }
+  let parts = Pir.reads(of = &body, step = step)
+  if length(parts) > most_params { return none }
+  let reads = stack([u32; most_params])
+  for k in 0..length(parts) {
+    let part = made(&c, &body, parts[k], meant, at) else nowhere
+    if part == nowhere { return none }
+    reads[k] = part
+  }
+  let value = c.fresh(type, like, ".same", 0)
+  let row = Pir.Step(op = .call, symbol = step.symbol, mark = c.step(at).mark)
+  let _ = c.add(row, reads[0..length(parts)], [value], at)
+  return value
+}
+
+// Takes out the calls of functions that are [quiet] whose results nobody reads any more.
+positional fn drop_unread(c: &Edited.Code, quiet: [bool]) {
+  let read: &[bool] = c.room.zeros(c.values.count)
+  let order = c.order(0)
+  for k in 0..length(order) {
+    let at = order[length(order) - 1 - k]
+    let is_read = any(for v in c.gives(at) { (read[v] else true) })
+    let step = c.step(at)
+    if not is_read and (step.op == .prove or (step.op == .call and (quiet[step.symbol] else false))) {
+      c.remove(at)
+      continue
+    }
+    for v in c.reads(at) { read[v] = true else { return } }
+  }
+}

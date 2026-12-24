@@ -1,0 +1,18 @@
+// A line of an `identity` that has no two sides, that speaks of another function, or whose right side is no simpler.
+module Lines
+fn half(x: u32) -> u32 { return x / 2 }
+fn least_of(a: u32, b: u32) -> u32 { return min(a, b) }
+identity(a: u32, b: u32) {
+  // says X011 placeholder "two sides"
+  least_of(a = a, b = b) <= a
+  // says X011 placeholder "does not call `least_of`"
+  half(x = a) => a / 2
+  // says X011 placeholder "must call fewer functions"
+  least_of(a = a, b = b) => least_of(a = b, b = a)
+}
+
+// Two calls less, and yet all that `a` stands for would be there twice.
+identity(a: u32, b: u32) {
+  // says X011 placeholder "`a` stands more often"
+  least_of(a = a, b = 0) => a - a
+}

@@ -585,6 +585,31 @@ export positional fn property_missing(c: &Checking.Checking, node: u32) {
   c.told.book.tell(.X001, at.start, at.end, words, "", "")
 }
 
+/// Why a line of an `identity` is none.
+export enum Unequal: u8 { no_sides = 0 of_others = 1 no_fewer_calls = 2 name_more_often = 3 }
+
+/// Tells `X011` for the line [node] of an `identity`, which is none for the reason [why], with the [name] that it is
+/// about.
+export positional fn equation(c: &Checking.Checking, node: u32, why: Unequal, name: [u8]) {
+  if not fault_here(&c, node) { return }
+  let at = Telling.span(&c.tree, node)
+  let words = match why {
+    no_sides {
+      "A line of an `identity` has two sides\nhelp: Write `left == right`, or `left => right` where the right side can take the place of the left one. Put a condition behind `when`, and anything else into a `property`.\nplaceholder: "
+    }
+    of_others {
+      "This line does not call `{a}` on its left side\nhelp: Place an `identity` immediately after a function that it speaks of.\nplaceholder: "
+    }
+    no_fewer_calls {
+      "The right side of `=>` must call fewer functions than the left one\nnote: The right side takes the place of the left one. If it calls as many functions, that may never end.\nhelp: Write `==` if both sides are the same and neither is simpler.\nplaceholder: "
+    }
+    name_more_often {
+      "`{a}` stands more often on the right side of `=>` than on the left one\nnote: The right side takes the place of the left one, and what `{a}` stands for would be there once more.\nhelp: Write `==` if both sides are the same and neither is simpler.\nplaceholder: "
+    }
+  }
+  c.told.book.tell(.X011, at.start, at.end, words, name, "")
+}
+
 /// Tells `X009` for one more `workload` of the function [name] where not each has a name of its own.
 export positional fn workload_name(c: &Checking.Checking, node: u32, name: [u8]) {
   if not fault_always(&c, node) { return }

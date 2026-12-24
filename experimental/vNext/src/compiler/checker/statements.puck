@@ -20,6 +20,8 @@ import Draws
 import Edited
 import Elses
 import Enums
+import Equations
+import Examples
 import Expressions
 import Gathers
 import Grammar
@@ -1066,16 +1068,21 @@ positional fn is_end(c: &Checking.Checking, node: u32) -> bool {
 // of the line. A `return` says it too, and then the test holds. The one of an `else` may say nothing, and fails.
 positional fn claim(c: &Checking.Checking, node: u32) {
   let around = c.test.around
-  let said = c.first(node)
+  let is_equation = c.kind(node) == .Identity
+  let said = if is_equation then node else c.first(node)
   let line = c.number(.u32, Reports.line(&c, node), c.draft.here())
   if said == nowhere {
     if c.test.elses == 0 and c.test.sort != .workload { TellResults.condition(&c, node) }
     leave(&c, line)
     return
   }
-  let ask = asked_line(&c, Expressions.ungrouped(&c, said))
+  if is_equation { Equations.check(&c, node) }
+  let ask = if is_equation then equal_sides(&c, node) else asked_line(&c, Expressions.ungrouped(&c, said))
   hand_over(&c)
   if not c.goes_on() { return }
+  if is_equation and Examples.is_line_used(&c, node) and Examples.is_used(&c, c.test.node) {
+    Reports.usable(&c, ask.value)
+  }
   let merged = Spans.Span(at = c.merged.count, count = 2)
   c.kept.push(&c.merged, c.left)
   c.kept.push(&c.merged, c.result)
@@ -1084,7 +1091,8 @@ positional fn claim(c: &Checking.Checking, node: u32) {
   let yes = finish(&c, one, merged)
   let two = begin(&c)
   let inner = Expressions.ungrouped(&c, said)
-  if c.kind(inner) == .Binary and c.tree.tokens.text(c.tree.node(c.first(inner)).end) == "==" {
+  let compares = c.kind(inner) == .Binary and c.tree.tokens.text(c.tree.node(c.first(inner)).end) == "=="
+  if is_equation or compares {
     Reports.sides(&c, ask.value)
   }
   leave(&c, line)
@@ -1100,6 +1108,18 @@ positional fn claim(c: &Checking.Checking, node: u32) {
     leave_it(&c, guard)
   }
   c.merged.truncate(merged.at)
+}
+
+// The condition that the line [node] of an `identity` stands for: that both sides are the same, unless what stands behind
+// `when` does not hold. What that says is known where the sides are worked out.
+positional fn equal_sides(c: &Checking.Checking, node: u32) -> Checking.Found {
+  let sides = c.part(node, 0)
+  let when = c.part(node, 1)
+  if when == nowhere { return Operators.held(&c, Expressions.condition(&c, sides)) }
+  let holds = Operators.held(&c, Expressions.condition(&c, when))
+  if not c.goes_on() { return Checking.Found() }
+  Reports.condition(&c, node, holds.value)
+  return Expressions.behind(&c, Numbers.joined(&c, .complement, holds, Checking.Found()), sides, false)
 }
 
 // The condition [node] of a line. `property(...)` holds for these values if it gives 0.

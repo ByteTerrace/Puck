@@ -1,0 +1,7 @@
+// Both sides are tried on drawn values, and a condition that none of them meets is told as well.
+module Wrong
+fn half(x: u32) -> u32 { return x / 2 }
+identity(x: u32) {
+  // says X004 "The two sides of this `identity` differ", "`x = 1`"
+  half(x = x) == half(x = half(x = x))
+}

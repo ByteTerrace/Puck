@@ -18,7 +18,7 @@ export enum SyntaxKind {
   World Rate Seat Port Export Instance Budget BudgetItem Node Platform Limit NodeEntry Interface InterfaceFunction Where
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
-  List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until
+  List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
 }
 
 /// One node of a tree: the number after the last node in it, and the tokens that it spans, [first] to before [end]. A
@@ -172,6 +172,7 @@ export const items: [[u8]] = [
   "pass",
   "example",
   "property",
+  "identity",
   "workload",
   "script",
 ]
@@ -283,6 +284,7 @@ struct Parser {
   whole: u32?                  // the token where the outermost expression began
   viewed: u32?                 // the token where the type of a `view_from_pointer` begins
   scripted: bool
+  equates: bool                // whether it reads the lines of an `identity`
   // Where it lost its way: until it finds it again no mistake is told.
   astray: u32?
   astray_unit: u32
@@ -378,11 +380,13 @@ positional fn begins_item(p: &Parser, i: u32) -> bool {
   let word = p.text(i)
   if not is_item(word) and word != "raw" and not Near.holds(tops, word) { return false }
   let next = p.kind_at(wrap(i + 1))
-  return next == .Name or next == .OpenBrace or (next == .OpenParen and (word == "property" or word == "entry"))
+  return next == .Name or next == .OpenBrace or (next == .OpenParen and Near.holds("property identity entry", word))
 }
 
 positional fn starts_item(p: &Parser) -> bool {
-  if p.next == .Name and (is_item(p.word) or p.starts_top()) and not Near.holds("example property workload", p.word) {
+  if p.next == .Name
+      and (is_item(p.word) or p.starts_top())
+      and not Near.holds("example property identity workload", p.word) {
     return true
   }
   return (p.next == .OpenBrace and Near.holds("state begin tick migrate example", p.word)) or p.begins_item(p.at)
@@ -1386,7 +1390,9 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
   p.misspelt()
   let from = p.mark()
   let word = p.word
-  if word == "let" or word == "var" {
+  if p.equates {
+    p.equation()
+  } else if word == "let" or word == "var" {
     p.local(true)
   } else if word == "if" {
     p.if_statement()
@@ -1437,6 +1443,23 @@ positional fn nested_statement(p: &Parser) depth max_depth bound Views.most {
     p.stray_for("a statement")
   }
   if p.kind == .Name and p.again(p.at) { p.muddle(from.at) }
+}
+
+// Parses a line of an `identity`: `left == right`, or `left => right`, which is a binary node as well, and maybe what
+// must hold, behind `when`.
+positional fn equation(p: &Parser) {
+  if not p.starts_expr() {
+    p.stray_for("two expressions with `==` or `=>` between them")
+    return
+  }
+  let from = p.mark()
+  p.expression()
+  if p.accept(.Gives) {
+    p.expression()
+    p.close(from, .Binary)
+  }
+  if p.accept_word("when") { p.expression() }
+  p.close(from, .Identity)
 }
 
 // Whether the statement that closed last is an expression and no call.
@@ -2261,8 +2284,10 @@ positional fn module_items(p: &Parser) {
       p.close(from, .Entry)
     } else {
       if word == "workload" and p.kind == .Name { p.name("the `workload` block", "typical_use") }
-      if word == "workload" or word == "property" { p.parameters(false) }
+      if word == "workload" or word == "property" or word == "identity" { p.parameters(false) }
+      p.equates = word == "identity"
       p.block()
+      p.equates = false
       p.close(
         from,
         if word == "begin" then .Begin

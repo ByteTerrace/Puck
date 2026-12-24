@@ -27,6 +27,7 @@ import Resources
 import Selection
 import Spans
 import Supplied
+import Swaps
 import Texts
 import Verifier
 
@@ -110,6 +111,7 @@ export positional fn weave(
   told: &Texts.Writer,
 ) -> bool {
   Supplied.run(&c, &to, &m)
+  let _ = Swaps.run(&c, &to, &m)
   Merged.keep(&c.room, &m, roots, false)
   let stays: &[bool] = c.room.zeros(m.symbols.count)
   for one in roots { stays[one] = true else { continue } }

@@ -93,7 +93,7 @@ positional struct Part {
 
 // By the kind of a token, from `End` to `Tilde`: `<` where no space stands before it, `>` where none stands after it, and
 // `-` where neither does.
-const tight = "     ><  ><<<<>--   <                  "
+const tight = "     ><  ><<<<>--    <                  "
 
 positional fn node(fm: &Formatter, id: u32) -> Grammar.Node { return fm.tree.node(id) }
 positional fn kind(fm: &Formatter, id: u32) -> Grammar.SyntaxKind { return fm.tree.kind(id) }

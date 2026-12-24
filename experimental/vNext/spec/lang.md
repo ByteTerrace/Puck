@@ -1027,6 +1027,44 @@ exhaustive searches so coverage is independent of machine speed.
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
 
+### What is the same
+
+An `identity` block states expressions that have the same value. It stands
+where a `property` can, and draws its parameters like one.
+
+```puck
+identity(a: T, b: T) {
+  gcd(a = a, b = 0) => a
+  gcd(a = a, b = a) => a
+  gcd(a = a, b = b) == gcd(a = b, b = a)
+}
+
+identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) => 1 when n % 2 == 1 }
+```
+
+Each line is one identity, written like those of the
+[built-in operators](../src/compiler/rules.puck). `left == right` holds both ways.
+`left => right` says as well that the right side can take the place of the left.
+A condition stands behind `when`, and both sides can rely on it. A limit on one
+parameter belongs into its type, as in `to: T in 1..`.
+
+- Both sides must have the same value for each input that is drawn and meets the
+  condition (`X004`). A condition that no drawn input meets is told too.
+- A line calls the function that it stands behind: on its left side if it has `=>`.
+- The right side of `=>` calls fewer functions than the left, and repeats no
+  name more often (`X011`). So taking the right side for the left always ends,
+  in whatever order and with the lines of whatever modules.
+
+The compiler [uses](../src/compiler/swaps.puck) a line with `=>` where a call in
+any module is its left side: `reverse(x = reverse(x = y))` becomes `y`. It does
+so only if nothing but the time can differ. The line has no `when`, its
+parameters say no range, its function has one version, and what both sides call
+works with values alone and holds nothing that can fault, such as a loop with
+a `bound`. Any other line is only tried, and so are all in the code of a world.
+
+What only comes close is no identity. Two rotations that cancel each other leave
+the last bits of a rounding, and a `property` says how far off they may be.
+
 ### What a function usually gets
 
 A `workload` block describes representative inputs

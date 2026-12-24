@@ -55,7 +55,8 @@ example {
 ```
 
 Each line of an `example` that is a truth value must hold. A
-`property(a: u32, b: u32) { ... }` is tried with many inputs.
+`property(a: u32, b: u32) { ... }` is tried with many inputs, and so is
+`identity(x: u32) { f(x = f(x = x)) => x when x > 0 }`, of which both sides must be the same.
 
 ## What differs from what you know
 
