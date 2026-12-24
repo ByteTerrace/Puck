@@ -1236,7 +1236,10 @@ something else uses a part of the expression, or what is known of a value.
   sides are of the same type.
 - A new `+`, `-`, `*` or `<<` claims that its result fits if all that the rule takes the place of
   did. Otherwise, and inside `wrap`, its low bits are the result.
-- A side has at most 64 names, numbers and operations.
+- A side has at most 64 names, numbers and operations, and a left side at most 6 operators whose
+  operands can trade places, such as `+`. There is no other limit: a rule reads as deep as its left
+  side goes.
+- A rule is for single values. Vectors stay as they are.
 
 Beside the operators and `if`, a line can have `min`, `max`, `clamp`, `abs`, `rotl`, `rotr`,
 conversions such as `i64(x)`, on its left side `raw`, and these words:
@@ -1278,6 +1281,10 @@ where nothing but constants differs they are compared. One is lower if it is nea
 and without a sign, and `when` has to say so: `x % a => x % -a when a < 0`, or `b >= 0 and b < a` for
 `b` in the place of `a`. Of truth values `&`, `|` and `^` are as heavy as `and`. A rule for any type has to
 go down for those too.
+
+As a guard [the pass](../src/compiler/values.puck) uses at most 100 rules one after another from one operation on.
+Where another one could be used, no code is made (`RUL01`): what it is would hang on that number.
+The refusal names the function, the place, the expression that it began with, and the last rules.
 
 What the order refuses can often be said the other way round. A form that only a processor likes
 is no rule: [Selection](../src/compiler/selection.puck) makes instructions of what the rules leave.

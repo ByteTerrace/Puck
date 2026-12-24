@@ -1,0 +1,467 @@
+/// Finds where the left side of a rule stands in a piece of code ([find]), and puts the right side there ([replace]).
+/// The code is a list of nodes, which whoever has it makes as far as a rule asks for them.
+module Rewrites
+import Arenas
+import Bounds
+import Edges
+import Integers
+import Kinds
+import Lists
+import Pir
+import Rules
+import Supplies
+
+/// An operation of the code, or a value that one uses. A constant is one for which [low] is [high].
+export struct Node {
+  op: Pir.Op = .nothing
+  kind: Kinds.Kind = .none
+  mode: Pir.Mode = .proved
+  /// Whether one operand in the whole function is a result of it.
+  once: bool = false
+  nonzero: bool = false
+  /// Nodes with the same number here are the same value.
+  same: u32 = 0
+  /// Its operands, by their places in the list. Of two that can trade places a constant is the second.
+  a: u32 = 0
+  b: u32 = 0
+  c: u32 = 0
+  /// The numbers between which it lies, and [low] above [high] if nothing is known.
+  low: i128 = 1
+  high: i128 = 0
+}
+
+/// Where a rule was found.
+export struct Found {
+  /// The node that each letter stands for, or [Pir.nowhere], and that each term of the left side stands for.
+  letters: [u32; 26]
+  at: [u32; Rules.most]
+  /// Whether no operation below the outermost has a result that something else uses.
+  once: bool
+  /// Whether all operations claim that their results fit.
+  proved: bool
+  /// How many operations it met whose two operands can trade places.
+  turned: u32
+}
+
+/// Looks for the left side of the rule that begins at the term [rule] in the code at [root], and says in [found] what
+/// each part of it is there. A rule can read as far as it goes: before it looks at the node [k] it calls [see], which
+/// says what is known of that, and what it is made of if it [opens] that.
+export fn find(
+  terms: [Rules.Term],
+  rule: u32,
+  nodes: &Lists.List(Node),
+  root: u32,
+  found: &Found,
+  see: fn(k: u32, opens: bool),
+) -> bool {
+  let left = terms[wrap(rule + 1)..] else { return false }
+  let first = left[0] else { return false }
+  see(k = root, opens = true)
+  let node = nodes.get(root) else { return false }
+  if first.is == .step and first.op != node.op and first.op != node.op.mirrored() { return false }
+  // Each number is one choice of the operations that have their operands the other way round.
+  for turns in 0u32..1 << Rules.most_turned {
+    if fits(left = left, nodes = &nodes, root = root, turns = turns, found = &found, see = see) { return true }
+    if turns + 1 >= 1 << min(found.turned, Rules.most_turned) { return false }
+  }
+  return false
+}
+
+fn operand(of: Node, nth: u32) -> u32 { return if nth == 0 then of.a else if nth == 1 then of.b else of.c }
+
+fn fits(
+  left: [Rules.Term],
+  nodes: &Lists.List(Node),
+  root: u32,
+  turns: u32,
+  found: &Found,
+  see: fn(k: u32, opens: bool),
+) -> bool {
+  for i in 0..Rules.letters { found.letters[i] = Pir.nowhere }
+  found.once = true
+  found.proved = true
+  found.turned = 0
+  found.at[0] = root
+  let whole = left[0] else { return false }
+  // What saturates can be asked for. In a rule it is the outermost, and no operation takes its place.
+  let after = left[whole.size] else whole
+  let asks = length(left) == whole.size
+  for k in 0..min(whole.size, Rules.most) {
+    let term = left[k] else { return false }
+    see(k = found.at[k], opens = term.is == .step or term.is == .type)
+    let node = nodes.get(found.at[k]) else { return false }
+    let known = node.op == .constant
+    if term.is == .value or term.is == .constant {
+      let letter = clamp(term.number, 0, Rules.letters - 1)
+      if term.is == .constant and not known { return false }
+      if let other = nodes.get(found.letters[letter]) {
+        if node.same != other.same and not (known and other.op == .constant and node.low == other.low) { return false }
+      } else {
+        found.letters[letter] = found.at[k]
+      }
+      continue
+    }
+    if term.is == .number {
+      if not known or node.low != term.number { return false }
+      continue
+    }
+    if node.mode == .saturate and not asks and (k != 0 or after.is == .step) { return false }
+    let op = if term.is == .type then .convert else term.op
+    var other = node.op != op
+    if other and node.op.mirrored() != op { return false }
+    if term.is == .type and node.kind != term.kind { return false }
+    found.once = found.once and (k == 0 or node.once)
+    found.proved = found.proved and node.mode == .proved
+    if node.op.trades() {
+      other = (turns >> min(found.turned, 31)) & 1 == 1
+      sat(found.turned += 1)
+    }
+    var part = k + 1
+    for p in 0..term.parts {
+      if part >= Rules.most { return false }
+      found.at[part] = node.operand(if other then 1 - min(p, 1) else p)
+      let below = left[part] else { return false }
+      wrap(part += below.size)
+    }
+  }
+  return true
+}
+
+/// What became of the code at a node: the rule that held, by its number, and the node that stands there now.
+export struct Rewritten { rule: u32 node: u32 }
+
+/// Tries all rules on the code at [root], and puts what the first that holds gives behind [nodes]. Returns `none` where
+/// none does.
+export fn rewrite(
+  terms: [Rules.Term],
+  nodes: &Lists.List(Node),
+  root: u32,
+  room: &Supplies.Supply,
+  see: fn(k: u32, opens: bool),
+) -> Rewritten? {
+  let found = stack(Found)
+  see(k = root, opens = true)
+  let op = (nodes.get(root) else Node()).op
+  let other = op.mirrored()
+  var rule: u32 = 0
+  var nth: u32 = 0
+  while rule < length(terms) bound Pir.nowhere {
+    // Most rules are of another operation.
+    let first = terms[wrap(rule + 1)] else { break }
+    let is_other = first.is == .step and first.op != op and first.op != other
+    if not is_other and find(terms = terms, rule = rule, nodes = &nodes, root = root, found = &found, see = see) {
+      let made = replace(terms = terms, rule = rule, nodes = &nodes, root = root, found = found, room = &room)
+      if made != Pir.nowhere { return Rewritten(rule = nth, node = made) }
+    }
+    let of = terms[rule] else { break }
+    wrap(rule += max(of.size, 1))
+    wrap(nth += 1)
+  }
+  return none
+}
+
+// What a term gives on the right side or behind `when`: a node, or a number that has no type yet, with [Pir.nowhere].
+struct Given { node: u32 number: i128 }
+
+// The code that a right side becomes.
+struct Work {
+  nodes: Lists.List(Node)
+  room: Supplies.Supply
+  // Whether the rule holds for fixed-point numbers, and for all types.
+  exact: bool
+  any: bool
+}
+
+/// Puts the right side of the rule that begins at the term [rule], which was [found] at [root], behind [nodes], in room
+/// from [room]. Returns the node that stands for [root] then, or [Pir.nowhere] where the rule does not hold, and then
+/// [nodes] is as it was.
+export fn replace(
+  terms: [Rules.Term],
+  rule: u32,
+  nodes: &Lists.List(Node),
+  root: u32,
+  found: Found,
+  room: &Supplies.Supply,
+) -> u32 {
+  let count = nodes.count
+  let work = stack(Work)
+  work.nodes = nodes
+  work.room = room
+  let made = made(terms = terms, rule = rule, root = root, found = found, work = &work)
+  // The list can lie elsewhere now.
+  nodes = work.nodes
+  if work.room.short { room.mark_short() }
+  if made == Pir.nowhere { nodes.truncate(count) }
+  return made
+}
+
+fn made(terms: [Rules.Term], rule: u32, root: u32, found: Found, work: &Work) -> u32 {
+  let whole = terms[rule] else { return Pir.nowhere }
+  let left = terms[wrap(rule + 1)] else { return Pir.nowhere }
+  let right = wrap(rule + 1 + left.size)
+  let instead = terms[right] else { return Pir.nowhere }
+  let condition = wrap(right + instead.size)
+  let was = work.nodes.get(root) else { return Pir.nowhere }
+  if condition < wrap(rule + whole.size) {
+    let holds = given(side = terms[condition..], found = found, work = &work) else { return Pir.nowhere }
+    // A `not` turns all bits of a truth value over, of which the lowest says it.
+    if holds.number & 1 == 0 { return Pir.nowhere }
+  }
+  for i in 0..Rules.letters {
+    let one = work.nodes.get(found.letters[i]) else { continue }
+    let sort = one.kind.sort()
+    let plain = one.kind == .bool or sort == .unsigned or sort == .signed
+    if not (plain or work.any or (work.exact and (sort == .fixed or sort == .normal))) { return Pir.nowhere }
+  }
+  let given = given(side = terms[right..], found = found, work = &work) else { return Pir.nowhere }
+  let node = given.typed(kind = was.kind, wraps = false, work = &work) else { return Pir.nowhere }
+  let one = work.nodes.get(node) else { return Pir.nowhere }
+  return if one.kind == was.kind then node else Pir.nowhere
+}
+
+// The least and the greatest number of a type, or `none` for one that is not of whole numbers or fixed steps. Of `u128`
+// it is the greatest that a constant here can be.
+struct Limits { low: i128 high: i128 }
+
+fn limits(of: Kinds.Kind) -> Limits? {
+  let bits = 8 * of.bytes()
+  let sort = of.sort()
+  if of == .bool { return Limits(low = 0, high = 1) }
+  if bits == 0 or bits > 128 or sort == .other or sort == .floating { return none }
+  if sort == .unsigned { return Limits(low = 0, high = ones(count = min(bits, 127))) }
+  return Limits(low = -ones(count = bits - 1) - 1, high = ones(count = bits - 1))
+}
+
+fn ones(count: u32 in 0..=127) -> i128 in 0.. { return i128((1u128 << count) - 1) }
+
+fn push(work: &Work, op: Pir.Op, kind: Kinds.Kind, a: u32, number: i128) -> u32? {
+  let node = Node(
+    op = op,
+    kind = kind,
+    once = true,
+    nonzero = op == .constant and number != 0,
+    same = Pir.nowhere,
+    a = a,
+    low = number,
+    high = if op == .constant then number else sat(number - 1),
+  )
+  let at = work.room.put(&work.nodes, node)
+  return if at == Pir.nowhere then none else at
+}
+
+// The node of what was given: a number becomes a constant of the type [kind], or of the bits that this type has room for
+// if it [wraps].
+fn typed(of: Given, kind: Kinds.Kind, wraps: bool, work: &Work) -> u32? {
+  if of.node != Pir.nowhere { return of.node }
+  let all = limits(of = kind) else { return none }
+  var number = of.number
+  if wraps and (number < all.low or number > all.high) {
+    let bits = 8 * kind.bytes()
+    if bits > 64 { return none }
+    number = number & ones(count = bits)
+    if number > all.high { number = wrap(number - ones(count = bits) - 1) }
+  }
+  if number < all.low or number > all.high { return none }
+  return work.push(op = .constant, kind = kind, a = 0, number = number)
+}
+
+// The node [of] in the type [kind], or as many of its bits as that has.
+fn into(of: u32, kind: Kinds.Kind, work: &Work) -> u32? {
+  var at = of
+  for step in 0..3 {
+    let now = work.nodes.get(at) else { return none }
+    let from = now.kind
+    if from == kind { return at }
+    let wide = kind.bytes()
+    let sort = from.sort()
+    var next = kind
+    var op: Pir.Op = .wrap
+    if sort == .fixed or sort == .normal {
+      op = .raw
+      next = whole(bytes = from.bytes(), signed = true)
+    } else if from.bytes() < wide {
+      op = .convert
+      if sort == .signed { next = whole(bytes = wide, signed = true) }
+    }
+    at = work.push(op = op, kind = next, a = at, number = 0) else { return none }
+  }
+  return none
+}
+
+fn whole(bytes: u32, signed: bool) -> Kinds.Kind {
+  if bytes == 8 { return if signed then .i64 else .u64 }
+  if bytes == 4 { return if signed then .i32 else .u32 }
+  return if signed then .i16 else .u16
+}
+
+// What the first term of [side] gives, or `none` where a number does not fit or a question has no answer.
+fn given(side: [Rules.Term], found: Found, work: &Work) -> Given? {
+  let all = stack([Given; Rules.most])
+  let first = side[0] else { return none }
+  var k = min(first.size, Rules.most)
+  while k > 0 bound Rules.most {
+    k -= 1
+    let term = side[k] else { return none }
+    // The values of its parts are there already.
+    let parts = stack([Given; 3])
+    for p in 0..3 { parts[p] = number(value = 0) }
+    var next = k + 1
+    for p in 0..term.parts {
+      let below = side[next] else { return none }
+      parts[p] = all[next] else { return none }
+      wrap(next += below.size)
+    }
+    all[k] = one(term = term, a = parts[0], b = parts[1], c = parts[2], found = found, work = &work) else {
+      return none
+    }
+  }
+  return all[0]
+}
+
+fn is(truth: bool) -> Given { return Given(node = Pir.nowhere, number = if truth then 1 else 0) }
+
+fn number(value: i128) -> Given { return Given(node = Pir.nowhere, number = value) }
+
+fn one(term: Rules.Term, a: Given, b: Given, c: Given, found: Found, work: &Work) -> Given? {
+  let x = a.number
+  let node = work.nodes.get(a.node)
+      else Node(
+        op = .constant,
+        kind = .none,
+        mode = .proved,
+        once = true,
+        nonzero = x != 0,
+        same = 0,
+        a = 0,
+        b = 0,
+        c = 0,
+        low = x,
+        high = x,
+      )
+  let bits = 8 * node.kind.bytes()
+  match term.is {
+    step { return step(term = term, a = a, b = b, c = c, found = found, work = &work) }
+    type {
+      let made = into(of = a.node, kind = term.kind, work = &work) else { return none }
+      return Given(node = made, number = 0)
+    }
+    word {
+      let made = into(
+        of = a.node,
+        kind = whole(bytes = if bits <= 32 then 4 else 8, signed = false),
+        work = &work,
+      ) else { return none }
+      return Given(node = made, number = 0)
+    }
+    value, constant {
+      let at = found.letters[clamp(term.number, 0, Rules.letters - 1)]
+      let known = work.nodes.get(at) else { return none }
+      return if term.is == .constant then number(value = known.low) else Given(node = at, number = 0)
+    }
+    number { return number(value = term.number) }
+    rule { return none }
+    once { return is(truth = found.once) }
+    fits { return is(truth = found.proved) }
+    wrap { return a }
+    low, high {
+      if node.low > node.high { return none }
+      return number(value = if term.is == .low then node.low else node.high)
+    }
+    nonzero { return is(truth = node.nonzero) }
+    bits { return number(value = bits) }
+    top {
+      let all = limits(of = node.kind) else { return none }
+      return if bits > 64 then none else number(value = all.high)
+    }
+    unsigned { return is(truth = node.kind.sort() == .unsigned) }
+    exact {
+      work.exact = true
+      return is(truth = true)
+    }
+    any {
+      work.any = true
+      return is(truth = true)
+    }
+    one { return number(value = if node.kind.is_fixed() then 1i128 << node.kind.fraction() else 1) }
+    odd { return is(truth = x & 1 == 1) }
+    power { return is(truth = x > 0 and x & (x - 1) == 0) }
+    log, fill {
+      if x < 0 { return none }
+      let length = 128 - lzcnt(u128(x))
+      return number(value = if term.is == .fill then ones(count = length) else length - 1)
+    }
+    inverse { return number(value = Integers.inverse_mod_power_of_two(n = wrap(u64(x)))) }
+  }
+}
+
+fn step(term: Rules.Term, a: Given, b: Given, c: Given, found: Found, work: &Work) -> Given? {
+  let op = term.op
+  if a.node == Pir.nowhere and b.node == Pir.nowhere and c.node == Pir.nowhere {
+    let value = worked(op = op, a = a.number, b = b.number) else { return none }
+    return number(value = value)
+  }
+  // The type is that of the first operand that has one. The condition of a `select` has none.
+  let first = if op != .select and a.node != Pir.nowhere then a.node
+      else if b.node != Pir.nowhere then b.node
+      else c.node
+  let typing = work.nodes.get(first) else { return none }
+  let kind = typing.kind
+  let ours = a.typed(kind = kind, wraps = term.wraps, work = &work) else { return none }
+  var second: u32 = 0
+  var third: u32 = 0
+  if term.parts > 1 { second = b.typed(kind = kind, wraps = term.wraps, work = &work) else { return none } }
+  if term.parts > 2 { third = c.typed(kind = kind, wraps = term.wraps, work = &work) else { return none } }
+  let made = work.push(op = op, kind = if op.is_comparison() then .bool else kind, a = ours, number = 0) else {
+    return none
+  }
+  let node = &work.nodes.used()[made] else { return none }
+  node.b = second
+  node.c = third
+  let sums = op == .add or op == .subtract or op == .multiply or op == .shift_left
+  node.mode = if sums and (term.wraps or not found.proved) then .wrap else .proved
+  return Given(node = made, number = 0)
+}
+
+// What an operation gives for two numbers, worked out exactly, or `none` where 128 bits do not hold it.
+fn worked(op: Pir.Op, a: i128, b: i128) -> i128? {
+  if op.is_comparison() { return if op.holds(a, b) then 1 else 0 }
+  if op == .complement { return ~a }
+  var value: i256 = 0
+  if op == .negate {
+    value = -i256(a)
+  } else if op == .absolute {
+    value = abs(i256(a))
+  } else {
+    let made = Bounds.number(op, Edges.of(a), Edges.of(b)) else { return none }
+    value = made.held() else { return none }
+  }
+  return value else none
+}
+
+// A shift that loses a bit has no number, and neither has one that makes the sign another.
+example {
+  worked(op = .shift_left, a = 3, b = 4) == 48
+  worked(op = .shift_left, a = -1, b = 126) == -(1i128 << 126)
+  worked(op = .shift_left, a = 1, b = 126) == 1i128 << 126
+  worked(op = .shift_left, a = 2, b = 126) == none
+  worked(op = .shift_left, a = 1i128 << 100, b = 40) == none
+}
+
+// A `not` that is all of a condition holds where what stands behind it does not.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let terms = stack(Lists.List(Rules.Term))
+  Rules.read(text = "x + 0 => x when not unsigned(x)", to = &terms, from = &arena.source) == none
+  for kind in stack([Kinds.Kind.i32, .u32]) {
+    let nodes = stack(Lists.List(Node))
+    let supply = stack(Supplies.Supply)
+    supply.open(&arena.source)
+    supply.push(&nodes, Node(op = .add, kind = kind, a = 1, b = 2))
+    supply.push(&nodes, Node(kind = kind, same = 1))
+    supply.push(&nodes, Node(op = .constant, kind = kind, same = 2, low = 0, high = 0))
+    let made = rewrite(terms = terms.used(), nodes = &nodes, root = 0, room = &supply, see = (_, _) { })
+        else Rewritten(rule = 0, node = Pir.nowhere)
+    made.node == (if kind == .i32 then 1 else Pir.nowhere)
+  }
+}

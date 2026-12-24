@@ -5,7 +5,7 @@
 /// read here, once for the left side, then for what stands behind `when`, and then for the right side:
 ///
 /// - Each name stands in the head of the block. One with `: const` is a constant, and what is made of constants alone
-///   is worked out exactly ([Rules.replace]). The left side has every name that the rest uses.
+///   is worked out exactly ([Rewrites.replace]). The left side has every name that the rest uses.
 /// - What the left side joins has one type there, since code is like that. What the right side joins must have one by
 ///   that, or by what `when` asks: `bits(x) == bits(y) and unsigned(x) and unsigned(y)`.
 /// - Each word stands where it has an answer: `once` behind `when`, `log(a)` with a constant.
@@ -214,9 +214,18 @@ positional fn check(c: &Checking.Checking, names: &[Named], node: u32) {
 
 positional fn side(c: &Checking.Checking, l: &Line, node: u32, side: Side) -> Given? {
   l.side = side
-  let found = given(&c, &l, node) else { return none }
-  if l.rows[u8(side)].count > Rules.most {
-    TellDeclared.rule(&c, node, .too_long, "", "")
+  let found = given(&c, &l, node) else Given(sort = .number)
+  let rows = l.rows[u8(side)].used()
+  if length(rows) > Rules.most {
+    // One that goes too deep to be read is one of these too.
+    if c.goes_on() { TellDeclared.rule(&c, node, .too_long, c.kept.decimal(length(rows)), "") }
+    return none
+  }
+  if not c.goes_on() { return none }
+  if side != .left { return found }
+  let turned = count(for row in rows where c.kind(row.node) != .Name and operation(&c, row.node).op.trades())
+  if turned > Rules.most_turned {
+    TellDeclared.rule(&c, node, .too_turned, c.kept.decimal(turned), "")
     return none
   }
   return found

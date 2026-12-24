@@ -9,6 +9,7 @@ import Messages
 import PageBuilds
 import Paths
 import Pens
+import Priced
 import Programs
 import Resources
 import Sessions
@@ -239,6 +240,22 @@ export positional fn entry_of(s: &Sessions.Session) -> u32 {
   return main
 }
 
+// Says where the function [name] has the expression that the rules of the operators do not come to an end with. The
+// program is not made with that, so its [sources] are checked once more.
+positional fn say_place(m: &Shell.Shell, sources: [Sessions.Source], home: [u8], name: [u8]) {
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) { return }
+  for one in sources {
+    let text = m.read(one.path) else ""
+    s.name_source(path = one.path, text = text, standard = one.standard, named = one.named)
+  }
+  if s.read_sources(m.crew()) == none and s.check() {
+    let place = Priced.endless_at(&s, &m.system, home, name)
+    if place != "" { Shell.warn(m.room.joined(["puckc: it begins at ", place, "\n"])) }
+  }
+  s.close()
+}
+
 const no_memory = "the system gives no memory to make the program"
 
 /// The program of the module at [main] of [s], which is checked, as the bytes of its file, or nothing once it said why.
@@ -279,6 +296,12 @@ export positional fn program(
   w.begin(first.name)
   let others = reached.used()[1..] else []
   for k in others { w.join((s.parts.get(k) else first).name) }
+  // What [say_place] asks for once [s] is gone.
+  let sources = stack(Lists.List(Sessions.Source))
+  for one in s.sources.used() {
+    m.room.push(&sources, Sessions.Source(path = m.room.copy(one.path), standard = one.standard, named = one.named))
+  }
+  let name_of_main = m.room.copy(first.name)
   if not s.hand_over(reached.used(), &w.merge) {
     w.close()
     let _ = Workspace.refuse(
@@ -307,6 +330,7 @@ export positional fn program(
     }
   } else {
     let _ = Workspace.refuse(first = if m.lacks() then no_memory else told.shortened(), second = "", third = "")
+    if w.linker.endless != "" { say_place(&m, sources.used(), name_of_main, w.linker.endless) }
   }
   w.close()
   if made != "" and m.lacks() {

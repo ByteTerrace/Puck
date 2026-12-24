@@ -18,6 +18,7 @@ import OperatorRules
 import Pir
 import PirText
 import Rules
+import Selection
 import Shortages
 import Stores
 import Supplied
@@ -426,6 +427,7 @@ positional fn made_beside(
   l.room.open(&l.arena.source)
   h.stays.open(&h.arena.source)
   l.room.push_all(&l.terms, of.terms.used())
+  l.said = of.said
   let is_open = l.begin_beside(&of, &m, &h.module, &h.stays)
   let text = to.copy(if is_open then l.text_of(&h.module, row, &h.stays) else "")
   let asked = h.shortages[part].asked
@@ -471,4 +473,58 @@ property(part: u32 in 0..parts, upper: bool) {
     came.text == "" or came.text == right.text
     kept.reset(mark)
   }
+}
+
+// Reads [text] into [m], and has [of] make code by the rules [rules]. Everything lies in memory of [room].
+positional fn prepared(of: &Linker.Linker, m: &Pir.Module, text: [u8], rules: [u8], room: &Supplies.Supply) -> bool {
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = text, to = &m, told = &told, from = &room.from) { return false }
+  of.target = Backend.Target(executable = false, platform = .win64, upper = false)
+  of.room = room
+  of.said = rules
+  if Rules.read(text = rules, to = &of.terms, from = &room.from) != none { return false }
+  of.prepare(&m)
+  return true
+}
+
+// A rule is found however deep its left side goes.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @given(%x: u32) -> (u32) effect pure {\n  return %x\n}\n\nfn @deep(%x: u32) -> (u32) effect pure {\n  %a = not %x\n  %b = neg.wrap %a\n  %c = not %b\n  %d = neg.wrap %c\n  %e = not %d\n  %f = neg.wrap %e\n  %g = not %f\n  %h = neg.wrap %g\n  return %h\n}\n"
+  prepared(&of, &m, text, "-(~(-(~(-(~(-(~x))))))) => x\n", &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  let first = made_beside(&of, &m, 0, &buffer, 0, 0, &supply)
+  let second = made_beside(&of, &m, 1, &buffer, 0, 0, &supply)
+  first.text != "" and first.text == second.text
+}
+
+// Rules that go round in a circle, which [RuleLines] refuses. Whoever makes code by them gets none and is told of it.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @round(%x: u32, %y: u32) -> (u32) effect pure {\n  %five = const u32 5\n  %a = and %x, %five\n  %b = or %a, %y\n  return %b\n}\n"
+  prepared(&of, &m, text, "x + 0 => x\nx | y => y | x\n", &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text == ""
+  let bench = &of.bench
+  bench.code.arena.over(&buffer[0..part_bytes])
+  bench.chosen.arena.over(&buffer[part_bytes..2 * part_bytes])
+  bench.emitting.over(&buffer[2 * part_bytes..3 * part_bytes])
+  bench.code.room.open(&bench.code.arena.source)
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  let nothing = stack(Stores.Store)
+  let linked = stack(Linker.Linked)
+  of.names = Selection.index(&supply, &m)
+  let round = Pir.find(of = &m, name = "round") else 0
+  not Linker.link(&of, &m, [round], &linked, &nothing, &told)
+  told.shortened() == "RUL01 In `round` the rules of the operators do not come to an end: more than 100 could be used one after another on `(x & 5) | y`, which is `(x & 5) | y` now. The last ones were `x | y => y | x`. This is a fault of the rules and not of the program."
 }

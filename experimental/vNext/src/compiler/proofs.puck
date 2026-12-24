@@ -56,6 +56,8 @@ export positional fn ask(
   for loops in stack([false, true]) {
     let made = stack(Lists.List(Answer))
     simplify(&c, &to, &m, rows, row, terms, loops, &made)
+    // What came of it hangs on where the rules were stopped. Who asked tells of it.
+    if c.endless.is_so { return }
     for k in 0..made.count {
       let one = made.get(k) else { break }
       if answers.count <= first + k { c.room.push(&answers, .open) }

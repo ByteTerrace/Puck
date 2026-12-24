@@ -14,13 +14,16 @@ import Drawn
 import Edited
 import Lists
 import Merged
+import OperatorRules
 import Pir
 import Proofs
 import Rules
 import Supplies
 import Swaps
+import Texts
 import TrialCode
 import Tried
+import Values
 
 const nowhere: u32 = Pir.nowhere
 
@@ -70,6 +73,13 @@ export positional fn run(
     Proofs.ask(&code, &made, &m, rows, row - 1, terms, &answers)
     if code.room.short { return false }
     let before = failures.count
+    if code.endless.is_so {
+      let told = stack(Texts.Writer(to = stack([u8; 2048])))
+      told.write("The rules of the operators do not come to an end: ")
+      Values.say_endless(&code.endless, OperatorRules.table, &told)
+      Tried.put_failure(&c, &room, &failures, .unproved, line(&c, test, 0), room.copy(told.shortened()))
+      continue
+    }
     tell_unused(&c, &m, &room, test, verdicts.used(), &failures)
     if any(for nth in 0..verdicts.count { is_open(verdicts.used(), answers.used(), nth) }) {
       let i = stack(Drawn.Inputs)

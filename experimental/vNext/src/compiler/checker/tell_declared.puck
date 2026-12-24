@@ -651,6 +651,7 @@ export enum Unruly: u8 {
   misplaced = 19
   no_lower = 20
   no_nearer = 21
+  too_turned = 22
 }
 
 /// Tells `X012` for the block of `rules` or the part of it [node], for the reason [why], which is about the word [a]
@@ -676,7 +677,12 @@ export positional fn rule(c: &Checking.Checking, node: u32, why: Unruly, a: [u8]
     no_operation {
       "The left side of a rule is an operation\nnote: A name or a number alone stands in all code.\nhelp: Write what is done with it, as in `x + 0`."
     }
-    too_long { "This side has more than 64 names, numbers and operations\nhelp: Make two rules of it." }
+    too_long {
+      "This side has {a} names, numbers and operations, and a rule has room for 64\nhelp: Make two rules of it."
+    }
+    too_turned {
+      "The left side has {a} operators whose operands can trade places, and a rule can have 6\nnote: Both orders of each are tried.\nhelp: Make two rules of it."
+    }
     other_type {
       "What stands on both sides is of different types\nnote: One takes the place of the other, or is chosen instead of it.\nhelp: Convert one of them, as in `i64(x)`, or write `true` and `false` for truth values."
     }

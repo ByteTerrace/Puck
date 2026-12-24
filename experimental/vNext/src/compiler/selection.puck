@@ -57,6 +57,7 @@ export enum Fault: u32 {
   shader = 2           /// A step that only shaders run.
   kind = 3             /// A kind that no processor here works on.
   frame = 4            /// A buffer that does not fit a frame.
+  endless = 5          /// The rules of the operators do not come to an end ([Edited.Code.endless]).
 }
 
 export struct Note {
