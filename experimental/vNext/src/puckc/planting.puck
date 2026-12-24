@@ -25,9 +25,11 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var is_name = false
   for one in words {
     if is_name {
+      if one.text == "" or (one.text[0..2] else "") == "--" { return Usage.tell("plant") }
       options.only = one.text
       is_name = false
     } else if one.text == "--only" {
+      if options.only != "" { return Usage.tell("plant") }
       is_name = true
     } else if one.text == "--all" {
       options.all = true
@@ -65,6 +67,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       third = "",
     )
   }
+  var matched = false
   var found: u32 = 0
   var silent: u32 = 0
   var files: u32 = 0
@@ -80,6 +83,8 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       is_asked = true
       let of = stack(Planted.Told)
       if not Planted.run(&s, &t, k, options.only, &m.system, &of) { return no_memory() }
+      if options.only != "" and of.functions == 0 and of.constants == 0 { continue }
+      matched = true
       let p = stack(Excerpts.Page)
       if not p.open(&m.system) { return no_memory() }
       sat(found += say(&s, &p, part, from, options.all, &of, begun))
@@ -97,6 +102,13 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     let path = (quiet.get(0) else Shell.Path()).text
     return Workspace.refuse(first = "", second = path, third = " has no `property` and no `example`")
+  }
+  if options.only != "" and not matched {
+    return Workspace.refuse(
+      first = "no function or constant to plant in named `",
+      second = options.only,
+      third = "`. To select a module, give its file as the path.",
+    )
   }
   if silent > 0 {
     for k in 0..quiet.count {

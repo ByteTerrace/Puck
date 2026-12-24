@@ -19,6 +19,10 @@ reach a SHA instruction runs in the interpreter alone without SHA-NI.
 Counts are blocks for checks, worlds for states and compared products for
 hashes and seed. Building both targets does not run them.
 
+To plant in one module, give its file. For example, `puckc plant src/std/memory/heaps.puck`
+selects `Heaps`. Adding `--only Heaps` is refused because no function or constant
+to plant in has that name.
+
 When a module fails, it shows nothing to its importers. They are still checked: what is wrong by itself
 is told, and what only follows from the missing module is passed over.
 An ordinary check stops at the first fault of an item. Only a failed item is checked
