@@ -520,6 +520,16 @@ export positional fn now(c: &Code, value: u32) -> u32 {
   return if found == nowhere then value else found
 }
 
+/// Has the step [at] read what stands for its operands in this turn.
+export positional fn read_now(c: &Code, at: u32) {
+  let span = c.step(at).operands
+  for k in 0..span.count {
+    let place = u64(span.at) + k
+    let value = c.now(c.operands.used()[place] else nowhere)
+    c.operands.used()[place] = value else { return }
+  }
+}
+
 /// Marks [value] for this turn.
 export positional fn mark(c: &Code, value: u32) {
   if let note = &c.notes.used()[value] { note.marked = c.turn }
@@ -655,12 +665,7 @@ export positional fn copy(c: &Code, first: u32, end: u32, to: u32, tag: [u8], nu
     if step.region == 0 or not walk.done {
       let twin = c.twins.get(c.place(at).region) else 0
       let made = c.append(step, c.listed(step.operands), c.listed(step.results), twin)
-      for k in 0..step.operands.count {
-        let place = u64(c.step(made).operands.at) + k
-        let was = c.operands.used()[place] else { break }
-        let value = c.now(was)
-        c.operands.used()[place] = value else { break }
-      }
+      c.read_now(made)
       c.renewed(c.step(made).results, tag, number)
       c.defined(made)
       // The step that was copied still makes the old ones.
@@ -675,6 +680,32 @@ export positional fn copy(c: &Code, first: u32, end: u32, to: u32, tag: [u8], nu
     }
     walk = c.next(walk)
   }
+}
+
+/// Puts the steps from [first] up to the step [end] at the end of the region [to]. As in a copy, they and all that
+/// stands within them read what stands for their operands [now].
+export positional fn take(c: &Code, first: u32, end: u32, to: u32) {
+  var one = first
+  while one != end and one != nowhere bound nowhere {
+    let next = c.place(one).after
+    var walk = c.shown(one)
+    while walk.at != one or not walk.done bound nowhere {
+      if walk.done { c.read_now(walk.at) }
+      walk = c.next(walk)
+    }
+    c.read_now(one)
+    c.remove(one)
+    c.put_last(one, to)
+    one = next
+  }
+}
+
+/// The same for the step [at], which gives new values: others stand for the old ones, as in a copy.
+export positional fn take_step(c: &Code, at: u32, to: u32, tag: [u8], number: u32) {
+  c.take(at, c.place(at).after, to)
+  c.set_gives(at, c.gives(at))
+  c.renewed(c.step(at).results, tag, number)
+  c.defined(at)
 }
 
 // Puts a new value in the place of each of a list, and has it stand for the old one.
