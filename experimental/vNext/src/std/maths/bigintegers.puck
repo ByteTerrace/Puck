@@ -55,7 +55,7 @@ const literal_words = 10
 // can test them: a wrong result has the right remainder in only about one of 2^64 cases.
 const prime: u64 = Primes.greatest_prime
 
-// A view that a test draws has fewer words than [drawn], so a view of [ample] words holds every result.
+// A view that a test draws has at most [drawn] words, so a view of [ample] words holds every result.
 const drawn = 40
 const ample = 2 * drawn
 
@@ -783,7 +783,7 @@ property(a: [u64], b: [u64]) {
 // [n] is [d] times the quotient plus the remainder, which is less than [d]. A view that is one word short is refused,
 // and one up to two words longer is filled with zeros.
 property(n: [u64], d: [u64]) {
-  let un: u64 in 0..drawn = significant(a = n) else { return false }
+  let un: u64 in 0..=drawn = significant(a = n) else { return false }
   let dn = significant(a = d) else { return false }
   let q = stack([u64; drawn + 2])
   let r = stack([u64; drawn + 2])
@@ -813,7 +813,7 @@ property(a: [u64], by: u64 in 1..=greatest(u64), plus: u64) {
   left(whole) == (u128(left(a)) * by + plus) % prime
   cuts(whole = whole, room = room, do = (n) { multiply_add(a = a, by = by, plus = plus, out = room[0..n]) })
 
-  let an: u64 in 0..drawn = significant(a = a) else { return false }
+  let an: u64 in 0..=drawn = significant(a = a) else { return false }
   let rest = divide_word(a = a, by = by, quotient = whole) else { return false }
   rest < by
   multiply_add(a = whole, by = by, plus = rest, out = whole) and compare(a = whole, b = a) == 0
