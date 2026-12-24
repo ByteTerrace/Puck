@@ -19,3 +19,15 @@ fn later(arena: &Arenas.Arena) -> u8 {
   arena.reset(0)
   return row.a[0] else 0  // says E019
 }
+
+fn twice(arena: &Arenas.Arena) -> u8 {
+  var a: [u8] = ""
+  var b: [u8] = ""
+  let i = room([u8; 1], &arena.source) else { return 0 }
+  for _ in 0..2 {
+    a = b
+    b = i
+  }
+  arena.reset(0)
+  return a[0] else 0  // says E019
+}

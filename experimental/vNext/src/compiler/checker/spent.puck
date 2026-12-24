@@ -2872,13 +2872,11 @@ positional fn again(w: &Work, turn: u32, gap: Checking.Gap) -> bool {
 positional fn turns(c: &Checking.Checking, w: &Work, at: u32, end: &Exits) -> u32 {
   let head = stack(State)
   let after = stack(State)
-  var first = sat(at + 1)
-  while row_at(&w, first).goes == .joins or row_at(&w, first).goes == .moved bound nowhere {
-    act(&c, &w, row_at(&w, first))
-    first = sat(first + 1)
-  }
+  let first = sat(sat(at + 1) + row_at(&w, at).to)
+  for k in sat(at + 1)..first { act(&c, &w, row_at(&w, k)) }
   let done = w.met[at] else nowhere
-  if done != nowhere and (w.busy[at] else 0) == (w.busy[done] else 1) {
+  // Even a loop with no stores can hand a different view to a variable on its next turn.
+  if first == sat(at + 1) and done != nowhere and (w.busy[at] else 0) == (w.busy[done] else 1) {
     let was = w.now.is_reached
     let goes_back = w.goes_back
     w.goes_back = true
@@ -2922,7 +2920,7 @@ positional fn turns(c: &Checking.Checking, w: &Work, at: u32, end: &Exits) -> u3
 
 // Where the values lead that the turns of the loop at the row [at] hand on, by the rows up to [first].
 positional fn handed(c: &Checking.Checking, w: &Work, at: u32, first: u32) -> [Lead] {
-  let all: &[Lead] = c.draft.code.room.zeros(sat(first - at))
+  let all: &[Lead] = c.draft.code.room.zeros(sat(first - sat(at + 1)))
   for k in 0..length(all) { all[k] = w.leads[row_at(&w, sat(sat(at + 1) + u32(k))).to] else Lead() }
   return all
 }
@@ -2935,7 +2933,7 @@ positional fn hand_on(c: &Checking.Checking, w: &Work, at: u32, first: u32, had:
     to.born = min(to.born, at)
     if w.sets.common(to.set, w.parts) != 0 { to.set = always(&c, &w, to.set) }
     let was = had[k - sat(at + 1)] else Lead()
-    if to.set != was.set or to.over != was.over { grows = true }
+    if to.set != was.set or to.at != was.at or to.over != was.over { grows = true }
   }
   return grows
 }
