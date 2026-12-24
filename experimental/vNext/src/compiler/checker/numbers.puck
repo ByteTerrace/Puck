@@ -411,15 +411,17 @@ positional fn worked(
     let _ = TellMath.sum(&c, node, kind, made)
     return a
   }
-  // `1u256 << 255` is more than any number here, so a step gives it.
-  let is_past = kind == .u256
-      and made.high == greatest(i256)
-      and (op == .shift_left or (op == .add and Bounds.number(op, a.range.low, b.range.low) == none))
-  if a.gives == .number and b.gives == .number and not (is_past and c.function != Pir.nowhere) {
-    return folded(&c, op, mode, a, b, node)
+  // Where the exact number is past either end of i256, let the words of the step wrap or saturate it.
+  var is_past = false
+  if a.gives == .number and b.gives == .number {
+    if kind.bytes() == 32 and c.function != Pir.nowhere {
+      is_past = Bounds.number(op, a.range.low, b.range.low) == none
+          or (kind == .u256 and op == .subtract and mode == .wrap and a.range.low < b.range.low)
+    }
+    if not is_past { return folded(&c, op, mode, a, b, node) }
   }
   let range = if fits or c.tries then made else if mode == .saturate then made.saturate(full) else full
-  let ease: Checking.Ease = if is_past and a.gives == .number and b.gives == .number then .always
+  let ease: Checking.Ease = if is_past then .always
       else if own.checks and (mode == .wrap or (want.mode == .wrap and c.fails)) then .always
       else if op == .shift_right and b.gives == .number then .always
       else if own.checks and mode == .saturate then .asked

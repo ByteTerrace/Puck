@@ -1,0 +1,15 @@
+module CutConstants
+
+fn high() -> i256 { return sat(i256(greatest(i256)) + 1) }
+fn low() -> i256 { return wrap(i256(greatest(i256)) + 1) }
+
+example {
+  high() == greatest(i256)
+  low() == least(i256)
+  sat(i256(least(i256)) - 1) == least(i256)
+  wrap(i256(least(i256)) - 1) == greatest(i256)
+  sat(i256(least(i256)) * -2) == greatest(i256)
+  wrap(i256(least(i256)) * -2) == 0
+  wrap(0u256 - 1) == greatest(u256)
+  wrap(-i256(least(i256))) == least(i256)
+}
