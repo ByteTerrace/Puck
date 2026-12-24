@@ -40,6 +40,7 @@ export struct Made {
   signatures: [u8]
   waits: [u8]
   passes: [u8]
+  let_go: [u8]
   layout: [u8]
   /// The modules whose interfaces the checker looked into, or that it had none of, a name on each line.
   sees: [u8]
@@ -230,6 +231,7 @@ positional fn is_settled(p: &Place) -> bool {
       and is_in(&arena, &none_of, made.signatures)
       and is_in(&arena, &none_of, made.waits)
       and is_in(&arena, &none_of, made.passes)
+      and is_in(&arena, &none_of, made.let_go)
       and is_in(&arena, &none_of, made.layout)
       and is_in(&arena, &none_of, made.sees)
       and is_in(&arena, &none_of, made.lent)
@@ -274,6 +276,7 @@ positional fn move(made: &Made, by: u64) {
   made.signatures = moved_text(made.signatures, by)
   made.waits = moved_text(made.waits, by)
   made.passes = moved_text(made.passes, by)
+  made.let_go = moved_text(made.let_go, by)
   made.layout = moved_text(made.layout, by)
   made.sees = moved_text(made.sees, by)
   made.lent = moved_text(made.lent, by)
