@@ -360,7 +360,9 @@ positional fn worked(
     return TellMath.divisor(&c, node, a, b, true)
   }
   // The least number of a signed type has no opposite there.
-  let flips = own.divides and kind.is_signed() and x.low == full.low and y.low <= -1 and y.high >= -1
+  // The four-word remainder is taken on unsigned magnitudes. No signed quotient has to fit.
+  let needs_quotient = op == .divide or (op == .remainder and kind != .i256)
+  let flips = needs_quotient and kind.is_signed() and x.low == full.low and y.low <= -1 and y.high >= -1
   if flips and not want.exact and not c.spreads {
     return TellMath.division(&c, node, a)
   }
@@ -374,7 +376,7 @@ positional fn worked(
           and c.learned.has_room(&c.draft, a.value, y.low))
   if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
     let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made
-    let may_grow = grows(want, a.kind, b.kind)
+    let may_grow = grows(want, a.kind, b.kind) or (flips and (op == .remainder or c.fails))
     var wide = wider(kind.is_signed(), x.join(y).join(all), may_grow)
     if wide == .none and may_grow and op == .multiply and Bounds.fits(op, made, .u256, x, y) { wide = .u256 }
     if wide == .none and want.is_sum and not flips { return Longs.sum(&c, op, a, b, node) }
