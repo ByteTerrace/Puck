@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Comments, Costs, Coverage, Cpu, Crews, Derivation, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, KeptModules, Linking, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Weighed, Why, Workloads, Workspace
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Comments, Costs, Coverage, Cpu, Crews, Derivation, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Keeping, KeptModules, Linking, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Weighed, Why, Workloads, Workspace
 import Asking
 import Building
 import Changing
@@ -9,6 +9,7 @@ import Editing
 import Explaining
 import Finding
 import Formats
+import Keeping
 import Linking
 import Lists
 import Measuring
@@ -113,6 +114,7 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "facts" { return Ranked.facts(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
+  if word == "kept" { return Keeping.kept(&m, rest) }
   if word == "states" { return Outcomes.states(&m, rest) }
   if word == "times" { return Timing.times(&m, rest) }
   if word == "hashes" { return Twice.hashes(&m, rest) }

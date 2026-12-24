@@ -72,6 +72,14 @@ const call_near: u8 = named("call").row
 const xchg: u8 = named("xchg").row
 export const jump_always: u8 = named("jmp").row
 const jump_if: u8 = named("jo").row
+const ret: u8 = named("ret").row
+const undefined: u8 = named("ud1").row
+
+/// Whether what follows [n] can run behind it.
+export positional fn goes_on(n: Assembler.Note) -> bool {
+  if n.what == .jump { return n.row != jump_always }
+  return n.what != .instruction or (n.row != ret and n.row != undefined)
+}
 
 /// The number of the note that comes next.
 export fn here(of: &Notes) -> u32 { return if of.aside then of.cold.count | behind else of.body.count }

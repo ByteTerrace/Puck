@@ -34,11 +34,14 @@ Report the first missing baseline feature and exit 1.
 | MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` lanes clears them before calling or returning to foreign code |
 | Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
 
-Functions that only their own module calls, never through an address, may pass large values otherwise. A run of
-parameters from one struct with at least eight words is the address of a block in the caller's frame. A function
-with at least eight result words writes them to a block whose address is its first argument. Each value takes whole
-8-byte words there. Nobody writes to a block after its values are made, and no block address outlives the frame.
-Signature hashes never include these functions ([blocks](../src/compiler/blocks.puck)).
+A function passes large values otherwise if all its callers are in its own image or program and none calls it
+through an address. That is every function but an export and an entry point, whichever source module it is written in,
+and each version of a function that leaves a type open. A run of parameters from one struct with at least eight words
+is the address of a block in the caller's frame. A function with at least eight result words writes them to a block
+whose address is its first argument. The values lie there as the members of a struct do in memory. Nobody writes to a
+block after its values are made: a function that changes such a struct changes values of its own, and the caller
+makes no copy for it. No block address outlives the frame. Signature hashes never include these functions
+([blocks](../src/compiler/blocks.puck)), and both sides of such a call are always of one image.
 
 Views, references and tick state use implicit pointers. See
 [raw modules](lang.md#5-node-and-stub-code) for source restrictions and

@@ -187,7 +187,7 @@ positional fn has_object(b: &Build, digest: [u8]) -> bool {
   var is_whole = Images.digest(&m.room, bytes) == digest
   if not is_whole and b.shares() {
     // Another checkout may have made it.
-    let there = m.read(b.path_in(b.kept, digest)) else ""
+    let there = m.take(b.path_in(b.kept, digest)) else ""
     is_whole = Images.digest(&m.room, there) == digest and m.write(path, there, false)
   }
   m.arena.reset(mark)
@@ -405,7 +405,7 @@ positional fn take_from(b: &Build, to: &Stores.Store, sort: [u8], name: [u8], ke
   let m = &shell_of(&b)[0]
   let path = b.pack_of(sort, name, key)
   let mark = m.arena.mark()
-  if to.begin(m.room.joined([sort, " ", name])) { to.read(m.read(path) else "") }
+  if to.begin(m.room.joined([sort, " ", name])) { to.read(m.take(path) else "") }
   m.arena.reset(mark)
   return path
 }
@@ -419,19 +419,19 @@ export positional fn put_pack(b: &Build, from: &Stores.Store, path: [u8]) {
   b.arena.reset(mark)
 }
 
-// Writes [bytes] to the file at [path] behind their digest, for [kept_at].
+// Writes [bytes] to the file at [path] behind their digest and that of the compiler, for [kept_at].
 positional fn keep(b: &Build, path: [u8], bytes: [u8]) {
   let m = &shell_of(&b)[0]
   let mark = b.arena.mark()
-  m.keep(path, b.room.joined([KeptDigests.digest(&b.room, bytes), bytes]))
+  m.keep(path, b.room.joined([KeptDigests.digest(&b.room, bytes), b.own, bytes]))
   b.arena.reset(mark)
 }
 
 // What [keep] wrote to the file at [path], or nothing if there is no such file, or not all of it.
 positional fn kept_at(b: &Build, path: [u8]) -> [u8] {
-  let all = shell_of(&b)[0].read(path) else { return "" }
+  let all = shell_of(&b)[0].take(path) else { return "" }
   let digest = all[0..Pens.digest_bytes] else { return "" }
-  let bytes = all[Pens.digest_bytes..] else { return "" }
+  let bytes = all[2 * Pens.digest_bytes..] else { return "" }
   return if digest == KeptDigests.digest(&b.room, bytes) then bytes else ""
 }
 
