@@ -555,6 +555,36 @@ positional fn put_versions(
   }
 }
 
+// Has [own] be a copy of [m] that can get more functions, with lists and indexes of its own. What it gets would else lie
+// in those of [m], behind its last rows, where other threads put something for copies of theirs.
+positional fn copy_of(r: &Supplies.Supply, m: &Pir.Module, own: &Pir.Module) {
+  own = m
+  Edited.own_rows(&r, &own)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let text = "module m\n\nfn @f(%n: u32) -> (u32) effect pure takes type @f'T {\n  return %n\n}\n"
+  PirText.read(source = text, to = &m, told = stack(Texts.Writer(to = stack([u8; 256]))), from = &room.from)
+  let names: u64 = m.symbol_index.count
+  // As often as one likes: the module gets no name of it, and its index never fills.
+  for _ in 0..100 {
+    let own = stack(Pir.Module)
+    copy_of(&room, &m, &own)
+    put_caller(&room, &own, own.functions.get(0) else Pir.Function()) == "f'priced"
+    own.functions.count == 2 and m.functions.count == 1
+  }
+  let filled = count(for slot in m.symbol_index.slots where slot != 0)
+  not room.short and filled == names
+  // Nothing of it lies behind the rows of the module either.
+  length(m.functions.memory) > 1 and (m.functions.memory[1] else Pir.Function(name = 1)).name == 0
+  length(m.steps.memory) > 1 and (m.steps.memory[1] else Pir.Step(op = .call)).op != .call
+}
+
 /// Puts the module at [at] of the parts of [s] into [Sessions.Session.merge] with all that it calls, and puts what is
 /// priced of it behind [to]: each function that others can call, but a `tick`, what only shaders call and what is given
 /// functions, for `u32` where it leaves a type open, and all versions of those for several types or numbers of lanes.
@@ -566,9 +596,7 @@ export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -
   let face = stack(Interfaces.Interface)
   if not s.read_face(checked.interface, &face) { return false }
   let own = stack(Pir.Module)
-  own = checked.module
-  // The functions that [put_caller] adds need names, and those in the indexes of the module itself would stay there.
-  Edited.own_names(&r, &own)
+  copy_of(&r, &checked.module, &own)
   let functions = face.functions
   let from = to.count
   for f in functions {
