@@ -2,10 +2,11 @@
 /// and Simpson, Value Numbering, 1997), with the rules of [Rules] and what [Facts] knows.
 ///
 /// - A step that gives what another one gives that is always run before goes. Loads never do: another thread may write
-/// between them. - A comparison that ranges or the conditions around decide is a constant, and a branch with a known
-/// condition goes. - Addresses become `base + count * scale + past`, of which an instruction adds the most itself. - An
-/// index of a loop that no addressing mode can scale becomes a pointer that the loop carries (Cocke and Kennedy, An
-/// Algorithm for Reduction of Operator Strength, 1977).
+///   between them.
+/// - A comparison that ranges or the conditions around decide is a constant, and a branch with a known condition goes.
+/// - Addresses become `base + count * scale + past`, of which an instruction adds the most itself.
+/// - An index of a loop that no addressing mode can scale becomes a pointer that the loop carries (Cocke and Kennedy,
+///   An Algorithm for Reduction of Operator Strength, 1977).
 module Values
 import Bits
 import Bounds

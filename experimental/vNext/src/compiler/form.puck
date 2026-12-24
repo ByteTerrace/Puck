@@ -79,6 +79,7 @@ struct Formatter {
   written: bool               // whether anything stands on it
   told: bool                  // whether the last line was a comment `///`
   filled: u32                 // the columns of the comment `///` that is not at its end yet
+  hangs: u32                  // how far in the further lines of the item of a list are that it is in
 }
 
 // A node in a node, or a token of it that lies in none of them, which has the kind `Missing`: its tokens from [first] to
@@ -635,6 +636,7 @@ positional fn move_up(fm: &Formatter, text: [u8], start: Start) {
   }
   fm.fill(text, start.by)
   fm.end_filled()
+  fm.hangs = 0
   // It lies at the end now, and changes places with all that was written since the item began.
   let since = &fm.out.used()[start.line..fm.out.count] else { return }
   let middle: u32 = from - start.line else { return }
@@ -644,16 +646,46 @@ positional fn move_up(fm: &Formatter, text: [u8], start: Start) {
   Views.reverse(items = &since)
 }
 
-// Writes the words of a line of a comment `///`, as many on a line as fit. An empty line and one that is indented stay as
-// they are.
+// Whether [word] at the start of a line begins the item of a list: a dash, a star, a plus, or a number with a point.
+// Within a paragraph that is no list yet, where [is_prose], a number only does if it is the first one.
+positional fn is_marker(word: [u8], is_prose: bool) -> bool {
+  if word == "-" or word == "*" or word == "+" or word == "1." { return true }
+  if is_prose { return false }
+  let last = length(word) - 1 else { return false }
+  return last > 0 and word[last] == '.' and all(for c in word[0..last] { c >= '0' and c <= '9' })
+}
+
+// Whether a line that begins with [word] is a row of a table or a heading.
+positional fn is_row(word: [u8]) -> bool {
+  return (word[0] else ' ') == '|' or (word != "" and all(for c in word { c == '#' }))
+}
+
+// The first word of [words] from the byte [from] on.
+positional fn word_in(words: [u8], from: u64) -> [u8] {
+  var at = from
+  while at < length(words) and words[at] == ' ' bound Views.most { at += 1 }
+  if at > length(words) { return "" }
+  return words[at..Near.end_of(words, at)]
+}
+
+// Writes the words of a line of a comment `///`, as many on a line as fit. An empty line, one that is indented, a row of
+// a table and a heading stay as they are. The item of a list begins a line, and its further lines stand below its words.
 positional fn fill(fm: &Formatter, text: [u8], by: u32) {
   let words = text[3..length(text)] else ""
-  if words == "" or Texts.starts_with(text = words, front = "    ") {
+  let first = word_in(words, 0)
+  if words == "" or Texts.starts_with(text = words, front = "    ") or is_row(first) {
     fm.end_filled()
+    fm.hangs = 0
     fm.spaces(by)
     fm.bytes(text)
     fm.byte('\n')
     return
+  }
+  // The marker of an item stands where the words of a line do, and those of the item behind it.
+  var begins = is_marker(first, fm.filled != 0 and fm.hangs == 0)
+  if begins {
+    fm.end_filled()
+    fm.hangs = wrap(u32(length(first)) + 1)
   }
   var at: u64 = 0
   while at < length(words) bound Views.most {
@@ -662,12 +694,20 @@ positional fn fill(fm: &Formatter, text: [u8], by: u32) {
     at = wrap(end + 1)
     if word == "" { continue }
     let wide = wrap(Utf8.count(bytes = word) + 1)
-    if by + fm.filled + wide > page { fm.end_filled() }
+    // What would begin an item or a row at the start of a line takes the word before it along.
+    let next = word_in(words, min(at, length(words)))
+    let more = if is_marker(next, fm.hangs == 0) or is_row(next) then wrap(Utf8.count(bytes = next) + 1) else 0
+    if by + fm.filled + wide + more > page { fm.end_filled() }
     if fm.filled == 0 {
       fm.spaces(by)
       fm.bytes("///")
       fm.filled = 3
+      if not begins {
+        fm.spaces(fm.hangs)
+        wrap(fm.filled += fm.hangs)
+      }
     }
+    begins = false
     fm.byte(' ')
     fm.bytes(word)
     wrap(fm.filled += wide)
@@ -692,6 +732,7 @@ positional fn remark(fm: &Formatter, at: u32, by: u32) {
     let next = docs[at + 1] else { return }
     if next.op == .Remark and is_doc(fm.said(next)) { return }
     fm.end_filled()
+    fm.hangs = 0
   } else {
     fm.spaces(by)
     fm.bytes(text)
@@ -898,6 +939,19 @@ example {
 example {
   // Non-ASCII doc comment reflow counts Unicode scalars, not UTF-8 bytes.
   fmt_eq("/// a—b c—d e—f g—h\nmodule M\n", "/// a—b c—d e—f g—h\nmodule M\n")
+}
+example {
+  // The items of a list, the rows of a table and headings each have a line of their own.
+  let listed = "/// It has\n/// - one with some words that go on up to the end of the page, where the next ones have to begin another line of it,\n///   below its words, and\n/// - two.\n///\n/// 1. First.\n/// 2. Second.\n///\n/// # More\n/// | A | B |\n/// |---|---|\nmodule M\n"
+  fmt_eq(listed, listed)
+  fmt_eq("/// - one\n/// goes on\n/// - two\nmodule M\n", "/// - one goes on\n/// - two\nmodule M\n")
+  // The end of a sentence is no item.
+  fmt_eq("/// It is\n/// 0. Then it is\n/// 2.\nmodule M\n", "/// It is 0. Then it is 2.\nmodule M\n")
+  // A dash within the words begins no line, where it would read as an item.
+  fmt_eq(
+    "/// These are words that go on up to the end of the page, and there one of them stands before a dash, with more here now - and\n/// the rest.\nmodule M\n",
+    "/// These are words that go on up to the end of the page, and there one of them stands before a dash, with more here\n/// now - and the rest.\nmodule M\n",
+  )
 }
 example {
   // if-else-if statement chains.

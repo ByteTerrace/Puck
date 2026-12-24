@@ -2,19 +2,20 @@
 /// of the registers, and, when every value has its place, to write it.
 ///
 /// - The instructions stand behind each other with a `;` between them, each with its operands in the order of Intel. A
-/// name is one of [Instructions.find]. The bytes that it works on follow a dot, `.s` for those of the operation, and
-/// are 8 if nothing says so. `?` behind it stands for the member of its family that the operation names, counted from
-/// the one written, and `+` for the row that lies as far behind as the operation says. - `d` and `e` are the values
-/// that the operation defines, `a`, `b`, `c` and `f` its operands, `t`, `u` and `v` general registers of its own, and
-/// `x` and `y` vector registers. Others go by their names. `n`, `m` and `k` are numbers that come with the text, and
-/// `@y` is the register y in the upper half of a byte. - An operand is taken as it is where the instruction has a form
-/// for that. Otherwise it goes into a register first: the one behind a `/`, where it then stays, or one of its own. `!`
-/// asks for a register in any case, and what is no value goes into the one behind the `/`. `~` says that the way to
-/// here does not pass the instruction that wrote `d`. - `mov` without a size moves anything anywhere, and leaves the
-/// flags alone. `take d a b` is `mov d a`, but it goes over `b` if that is in `d` already: then `a` and `b` have
-/// changed places from there on. - `sign` has the flags tell the sign of a register, and nothing where they do. A digit
-/// with a `:` is a label, `loop` puts one that so many turns come back to, and what follows `--` stands behind the
-/// function.
+///   name is one of [Instructions.find]. The bytes that it works on follow a dot, `.s` for those of the operation, and
+///   are 8 if nothing says so. `?` behind it stands for the member of its family that the operation names, counted from
+///   the one written, and `+` for the row that lies as far behind as the operation says.
+/// - `d` and `e` are the values that the operation defines, `a`, `b`, `c` and `f` its operands, `t`, `u` and `v`
+///   general registers of its own, and `x` and `y` vector registers. Others go by their names. `n`, `m` and `k` are
+///   numbers that come with the text, and `@y` is the register y in the upper half of a byte.
+/// - An operand is taken as it is where the instruction has a form for that. Otherwise it goes into a register first:
+///   the one behind a `/`, where it then stays, or one of its own. `!` asks for a register in any case, and what is no
+///   value goes into the one behind the `/`. `~` says that the way to here does not pass the instruction that wrote
+///   `d`.
+/// - `mov` without a size moves anything anywhere, and leaves the flags alone. `take d a b` is `mov d a`, but it goes
+///   over `b` if that is in `d` already: then `a` and `b` have changed places from there on.
+/// - `sign` has the flags tell the sign of a register, and nothing where they do. A digit with a `:` is a label, `loop`
+///   puts one that so many turns come back to, and what follows `--` stands behind the function.
 module Forms
 import Instructions
 import Operations

@@ -88,3 +88,26 @@ fn ends(n: u64) -> u64 {
   return 3
 }
 example { ends(n = greatest(u64)) == wrap(3 * (greatest(u64) - 8)) and ends(n = greatest(u64) - 7) == 3 }
+
+// What a division leaves out is less than its divisor, so these never get past their limit and nothing is asked. The
+// second needs no limit at all.
+fn rest_of_eight(n: u64) -> u32 {
+  var turns: u32 in 0..=7 = 0
+  for i in n / 8 * 8..n bound 7 { turns = clamp(turns + 1, 0, 7) }
+  return turns
+}
+fn rest_of_five(n: u64) -> u64 {
+  var turns: u64 = 0
+  for i in n / 5 * 5..n { turns = wrap(turns + 1) }
+  return turns
+}
+property(n: u64) { rest_of_eight(n = n) == n % 8 and rest_of_five(n = n) == n % 5 }
+
+// Like the first one, but it returns in between and has an `else`.
+fn first_past(n: u64, least: u64) -> u64 {
+  for i in n / 8 * 8..n bound 7 else { return 0 } { if i >= least { return i } }
+  return n
+}
+property(n: u64 in 0..=99, least: u64 in 0..=99) {
+  first_past(n = n, least = least) == min(max(n / 8 * 8, least), n)
+}

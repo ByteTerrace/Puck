@@ -94,8 +94,9 @@ export fn is_prime(n: u64) -> bool {
   let one = wrap(0 - n) % n
   let scale = u64(mul_wide(one, one) % n)
   let few = n < three_suffice
-  for i in (if few then 0 else few_bases)..(if few then few_bases else few_bases + all_bases) bound all_bases {
-    if not passes(n = n, base = bases[i], inverse = inverse, one = one, scale = scale) { return false }
+  let skipped: u32 = if few then 0 else few_bases
+  for i in 0..(if few then few_bases else all_bases) {
+    if not passes(n = n, base = bases[skipped + i], inverse = inverse, one = one, scale = scale) { return false }
   }
   return true
 }

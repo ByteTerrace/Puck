@@ -73,6 +73,7 @@ export struct Source {
   standard: bool = false  /// Whether it is of the standard library.
   named: bool = false  /// Whether the caller asks for it, and not only what it needs.
   file: u64 = 0  /// The address of its [Files.File].
+  is_lent: bool = false  /// Whether [file] is of whoever gave the source, and stays when the session goes.
   before: u32 = nowhere  /// Its number in the session before ([follow]), if its text was there.
   is_taken: bool = false  // Whether the next session has its file, and those of its modules.
 }
@@ -150,6 +151,10 @@ export struct Link { name: [u8] = "" start: u32 = 0 end: u32 = 0 }
 /// A message to the author. The runs of [said] lie in [words], and its edits in [edits].
 export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.Edit] remark: bool }
 
+/// What the blocks of tests of a module add to what is kept of it: what the names in them and in the rest of the module
+/// stand for, and the modules that only they look into, a name on each line.
+export struct Tested { is_there: bool names: [u8] sees: [u8] }
+
 /// A program that is read and checked. It is large and stays where it is while it is open.
 export struct Session {
   arena: Arenas.Arena
@@ -165,7 +170,8 @@ export struct Session {
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
-  lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last.
+  lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last,
+  tested: Tested                        // and what the check of its blocks of tests adds.
   anew: u32                             /// How many modules and interfaces were checked, and not taken from there,
   numbered: u32                         /// how many modules with the numbers of a world,
   again: u32                            /// and how many of all these twice, as their constants run code of others.
@@ -214,6 +220,38 @@ export fn open(s: &Session, by: &Pages.System) -> bool {
   s.code.room.open(&s.code.arena.source)
   s.trial.open(&s.trial_arena.source)
   return true
+}
+
+/// Has [s], which is not open, show what [of] holds, with room of its own for what [linked], [link_into] and
+/// [read_face] make. So several threads can make code of the modules of one session, as long as nobody changes that.
+/// [close_beside] gives the room back. Returns `false` if the system gives no memory.
+export positional fn open_beside(s: &Session, of: &Session, by: &Pages.System) -> bool {
+  let empty = stack(Session)
+  s = empty
+  s.by = address(by)
+  s.own = of.own
+  s.sources = of.sources
+  s.parts = of.parts
+  s.names = of.names
+  s.links = of.links
+  s.order = of.order
+  s.asked = of.asked
+  if not s.arena.open(by = &by, first = 1 << 26)
+      or not s.code.arena.open(by = &by, first = 1 << 26)
+      or not Merged.open(&s.merge, &by, 1 << 26) {
+    s.close_beside()
+    return false
+  }
+  s.room.open(&s.arena.source)
+  s.code.room.open(&s.code.arena.source)
+  return true
+}
+
+/// Gives back what [open_beside] took.
+export fn close_beside(s: &Session) ends s {
+  Merged.close(&s.merge)
+  s.code.arena.close()
+  s.arena.close()
 }
 
 /// The system that the memory of [s] comes from.
@@ -271,7 +309,7 @@ export fn close(s: &Session) ends s {
     close_at(one.tested)
     close_at(one.realm)
   }
-  for one in s.sources.used() { if not one.is_taken { close_at(one.file) } }
+  for one in s.sources.used() { if not one.is_taken and not one.is_lent { close_at(one.file) } }
   for at in s.extra.used() { close_at(at) }
   for one in s.versions.used() { close_made(one.made) }
   if s.types != 0 { view_from_pointer(&[Types.Table], ptr(s.types), 1)[0].close() }
@@ -366,7 +404,7 @@ export fn name_source(s: &Session, path: [u8], text: [u8], standard: bool, named
   if let was = &earlier(&s)[0] {
     for k in 0..was.sources.count {
       let one = &was.sources.used()[k] else { break }
-      if one.is_taken or one.file == 0 { continue }
+      if one.is_taken or one.is_lent or one.file == 0 { continue }
       if file_at(one.file)[0].tree.tokens.source != text { continue }
       one.is_taken = true
       made.before = k
@@ -375,6 +413,14 @@ export fn name_source(s: &Session, path: [u8], text: [u8], standard: bool, named
     }
   }
   s.room.push(&s.sources, made)
+}
+
+/// Adds a source that is read: [file] is the address of its [Files.File], which has to stay as long as [s].
+export fn lend_source(s: &Session, path: [u8], text: [u8], standard: bool, named: bool, file: u64) {
+  s.room.push(
+    &s.sources,
+    Source(path = path, text = text, standard = standard, named = named, file = file, is_lent = true),
+  )
 }
 
 // A source that is to be read, the address of the [Pages.System] for that, and the address of its [Files.File] or 0.
@@ -790,9 +836,6 @@ export positional fn examined(s: &Session, at: u32) -> u64 {
   return place
 }
 
-/// Gives back what [examined] gave last, once nobody reads it any more.
-export fn forget_examined(s: &Session) { if let place = s.extra.pop() { close_at(place) } }
-
 // Has the code [to], which is that of the module at [at] with its blocks of tests, use the lines with `=>` that
 // the module uses, so that it is the code that ships.
 positional fn take_held(s: &Session, at: u32, to: &Pir.Module) {
@@ -877,6 +920,8 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
   let one = s.parts.get(at) else Part()
   let all = if one.is_settled then asked | .settled else asked
   s.lent = ""
+  let nothing = stack(Tested)
+  s.tested = nothing
   var lent: [u8] = ""
   for turn in 0..2 {
     let place = new_checked(&s, tree.tokens.source)
@@ -1063,7 +1108,6 @@ positional fn keep(s: &Session, place: u64, cleans: bool) -> u64 {
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
   if s.makes { read_own(&made, &room) }
-  if cleans and s.asked & .names != .none { made.names = room.copy(References.write(&from.checking)) }
   made.whole = place
   if room.short {
     close_made(at)
@@ -1090,11 +1134,12 @@ positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans:
   made.edits = room.copy(c.told.book.edits.used())
   made.words = room.copy(c.told.book.words.used())
   let sees = stack(Lists.List(u8))
-  for module in c.modules.used() {
-    room.push_all(&sees, c.names.text(module))
-    room.push(&sees, '\n')
-  }
+  put_seen(&room, &sees, &c)
+  room.push_all(&sees, s.tested.sees)
   made.sees = sees.used()
+  if cleans and s.asked & .names != .none {
+    made.names = room.copy(if s.tested.is_there then s.tested.names else References.write(&c))
+  }
   put_constants(&s, &made, &room)
   made.lent = room.copy(s.lent)
   take_module(&s, &made.module, &from.checking.module, &room, cleans)
@@ -1104,6 +1149,53 @@ positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans:
     return 0
   }
   return at
+}
+
+// Puts the modules whose interfaces the checker looked into behind [to], a name on each line.
+positional fn put_seen(room: &Supplies.Supply, to: &Lists.List(u8), c: &Checking.Checking) {
+  for module in c.modules.used() {
+    room.push_all(&to, c.names.text(module))
+    room.push(&to, '\n')
+  }
+}
+
+// The lines of [more] that [all] does not have.
+positional fn new_lines(room: &Supplies.Supply, all: [u8], more: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor(rest = more))
+  while r.rest != "" bound nowhere {
+    let line = r.read_part('\n')
+    let had = stack(Texts.Cursor(rest = all))
+    var is_there = false
+    while had.rest != "" and not is_there bound nowhere { is_there = had.read_part('\n') == line }
+    if is_there { continue }
+    room.push_all(&made, line)
+    room.push(&made, '\n')
+  }
+  return made.used()
+}
+
+// Finds what the names in the blocks of tests of the module at [at] stand for, if somebody asks for names. It is
+// checked, and [checked] has what came of that. The names are known only to who checks these blocks too, and so their
+// check becomes part of what the module follows from. Returns `false` if the system gives no memory.
+positional fn look_at_tests(s: &Session, at: u32, checked: u64) -> bool {
+  if s.asked & .names == .none or not s.has_block(at, .Example) { return true }
+  let c = &checked_at(checked)[0].checking
+  let own = stack(Lists.List(u8))
+  put_seen(&s.room, &own, &c)
+  let lent = s.lent
+  let place = s.ask(at, s.asked | .tests)
+  if place == 0 { return false }
+  let with = &checked_at(place)[0].checking
+  let seen = stack(Lists.List(u8))
+  put_seen(&s.room, &seen, &with)
+  let more = new_lines(&s.room, lent, s.lent)
+  s.lent = if more == "" then lent else s.room.joined([lent, more])
+  s.tested.is_there = true
+  s.tested.names = s.room.copy(References.write(&with))
+  s.tested.sees = new_lines(&s.room, own.used(), seen.used())
+  hand_back(&s, place)
+  return true
 }
 
 // Puts what the interface of [made] says of its constants beside it, in memory of [room].
@@ -1477,6 +1569,7 @@ positional fn prove(s: &Session, at: u32, place: u64) -> bool {
   if checked == 0 { return false }
   let from = &checked_at(checked)[0]
   let is_done = from.why == "" and from.checking.stops.count == 0
+  if is_done and one.sort == .module and not s.look_at_tests(at, checked) { return false }
   let again = s.taken(at, checked, is_done, is_done, false) else { return false }
   if again == 0 { return true }
   let was = &KeptModules.made_at(place)[0]
@@ -1533,6 +1626,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     let has_stopped = from.why != "" or from.checking.stops.count > 0
     if not is_wrong and has_stopped and not cut and not one.is_broken { put_stop(&s, at, &from) }
     is_done = not is_wrong and not has_stopped
+    if is_done and one.sort == .module and not s.look_at_tests(at, checked) { return false }
     place = s.taken(at, checked, is_done, is_done and not cut and not one.is_broken, s.keeps) else { return false }
     if place == 0 { return true }
   }

@@ -213,6 +213,8 @@ export struct Cost {
   is_endless: bool
   /// or one that data ends, while the usual time was asked for.
   is_turned: bool
+  /// Whether nobody needs the time of code with such a loop ([is_unknown]), so that [time] is done once it met one.
+  is_probe: bool
   /// Whether there was an instruction without a price, or no more memory.
   is_wrong: bool
   enough: u64                          // The cycles after which [about_until] looks no further, or 0,
@@ -224,7 +226,7 @@ export struct Cost {
 /// Opens [c] for the code of [linked], which was made of [m]. Returns `false` if the system gives no memory.
 export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Core, by: &Pages.System) -> bool {
   c.machine.core = core
-  c.machine.names = 17
+  c.machine.names = Pipelines.first_name
   c.text = linked.text.used()
   c.placed = linked.functions.used()
   c.placed_at = linked.placed_at.used()
@@ -235,9 +237,7 @@ export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Cor
   c.begins = c.room.zeros(length(c.text) + 1)
   c.graph_of = c.room.zeros(length(c.placed))
   c.calls = c.room.zeros(length(c.placed) + 1)
-  c.room.push(&c.exits, Exit(to = 0, way = 0, next = 0))
-  c.room.push(&c.spent, Spent(cycles = 0, again = 0, before = 0, line = 0, since = 0))
-  c.room.push(&c.flips, Flip(number = 0, before = 0))
+  c.begin_lists()
   let placed = c.placed
   for k in 0..length(placed) {
     let one = placed[k]
@@ -260,21 +260,59 @@ export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Cor
   return not c.room.short
 }
 
-/// Gives back what [open] took.
+/// Opens [c] for the code that [of] was opened for, so that both can be asked at the same time. [of] has to stay as
+/// long. Returns `false` if the system gives no memory.
+export fn open_beside(c: &Cost, of: &Cost, by: &Pages.System) -> bool {
+  c.machine.core = of.machine.core
+  c.machine.names = Pipelines.first_name
+  c.text = of.text
+  c.placed = of.placed
+  c.placed_at = of.placed_at
+  c.begins = of.begins
+  c.calls = of.calls
+  c.is_shared = of.is_shared
+  c.cores = of.cores
+  if not c.arena.open(by = &by, first = 1 << 26) { return false }
+  c.room.open(&c.arena.source)
+  if not c.work_arena.open(by = &by, first = 1 << 24) { return false }
+  c.work.open(&c.work_arena.source)
+  c.graph_of = c.room.zeros(length(c.placed))
+  c.room.push_all(&c.splits, of.splits.used())
+  c.begin_lists()
+  return not c.room.short
+}
+
+// The first row of a list that is told by numbers from 1.
+positional fn begin_lists(c: &Cost) {
+  c.room.push(&c.exits, Exit(to = 0, way = 0, next = 0))
+  c.room.push(&c.spent, Spent(cycles = 0, again = 0, before = 0, line = 0, since = 0))
+  c.room.push(&c.flips, Flip(number = 0, before = 0))
+}
+
+/// Gives back what [open] or [open_beside] took.
 export fn close(c: &Cost) {
   c.work_arena.close()
   c.arena.close()
 }
 
 /// Forgets the calls whose time is known and what was met, to ask with [elements] and [turns] ([Cost.elements],
-/// [Cost.turns]).
+/// [Cost.turns]). The answer is that of a model that was asked nothing before.
 export fn renew(c: &Cost, elements: u64, turns: u64) {
   c.forget_calls(0)
+  // What is known of the limit of a value lies where the last bits of its name say.
+  c.machine.names = Pipelines.first_name
   c.elements = elements
   c.turns = turns
   c.is_unknown = false
   c.is_endless = false
   c.is_turned = false
+}
+
+example {
+  let c = stack(Cost)
+  c.machine.names = 4711
+  c.renew(elements = few, turns = 0)
+  c.machine.names == Pipelines.first_name and c.elements == few
 }
 
 /// The place of the function [symbol] in [Linker.Linked.functions], or `none`.
@@ -1504,7 +1542,7 @@ positional fn mean(c: &Cost, place: u32) -> u64 {
   let slots = max(c.machine.core.dispatch, 1)
   for slot in 0..slots {
     let one = c.once(place, slot)
-    if one == greatest(u64) { return one }
+    if one == greatest(u64) or (c.is_probe and c.is_unknown) { return one }
     wrap(sum += one)
   }
   return u64(min(sum / slots, greatest(u64)))

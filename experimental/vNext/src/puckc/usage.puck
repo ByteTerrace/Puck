@@ -88,7 +88,7 @@ const lines: [Line] = [
     "                                          Without a field, tell why the world stopped: the tick that failed,"
   ),
   ("why", false, "                                          its line and the values there."),
-  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--say]"),
+  ("check", false, "puckc check <path>... [--fix] [--json] [--each] [--say] [--reference <dir>]"),
   (
     "check",
     false,
@@ -153,6 +153,7 @@ const lines: [Line] = [
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
   ("link", false, "puckc link <path>... --platform windows|linux [--out <file>] [--subsystem gui|console]"),
+  ("link", false, "           [--reference <dir>]"),
   (
     "link",
     false,
@@ -169,6 +170,12 @@ const lines: [Line] = [
     "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"
   ),
   ("link", false, "                                          console) and the optional product identity flags."),
+  (
+    "link",
+    false,
+    "                                          --reference writes the pages of the program under <dir> in the same run, as"
+  ),
+  ("link", false, "                                          `reference` does, and so does check."),
   (
     "states",
     true,
@@ -335,7 +342,16 @@ const lines: [Line] = [
     false,
     "                                          Write Markdown pages for modules and interfaces under <dir>, mirroring"
   ),
-  ("reference", false, "                                          source directories. Start at index.md."),
+  (
+    "reference",
+    false,
+    "                                          source directories. Start at index.md. Pages are kept, and made again"
+  ),
+  (
+    "reference",
+    false,
+    "                                          where something that they show has changed. <dir> is out/reference."
+  ),
   (
     "",
     false,

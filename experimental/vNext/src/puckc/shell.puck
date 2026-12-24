@@ -187,7 +187,12 @@ export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bo
 
 /// The same for a file that says itself whether it is whole, with a digest that who reads it looks at. So nobody waits
 /// until it lies on the disk. If it cannot be written, it is made again another time.
-export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.placed(path, bytes, false, false) }
+export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.replace(path, bytes) }
+
+/// The same, and returns whether it is written.
+export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
+  return m.placed(path, bytes, false, false)
+}
 
 positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool) -> bool {
   if m.lacks() { return false }

@@ -1543,7 +1543,9 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   }
   let from = c.draft.here()
   let asked = if is_turned then want else facing(&c, want, want, left, right)
-  let one = expression(&c, if is_turned then right else left, asked)
+  let first = if is_turned then right else left
+  // The name of a reference stands for the struct there, on either side.
+  let one = valued(&c, first, expression(&c, first, asked))
   if c.telling and c.why == .fault and c.in_constant() and not is_turned {
     // The type of the first side is lost, but the other can have a fault of its own.
     let before = c.told.before
@@ -1573,11 +1575,11 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
   if one.gives == .parts and Optionals.is_one(&c, one.type) {
     return maybe_equal(&c, op, one, if is_turned then left else right, node)
   }
-  if Payloads.is_optional(&c, one.type) { return TellTypes.missing(&c, if is_turned then right else left) }
+  if Payloads.is_optional(&c, one.type) { return TellTypes.missing(&c, first) }
   if one.gives == .parts {
     named_once(&c, one)
     let other = if is_turned then left else right
-    let typed = Enums.is_choice(&c, one.type) and independent(&c, if is_turned then right else left, other)
+    let typed = Enums.is_choice(&c, one.type) and independent(&c, first, other)
     let two = if typed then expression(&c, other, want) else fitted(&c, other, Checking.Said(type = one.type))
     if not c.goes_on() { return Checking.Found() }
     if typed and two.type != one.type { return TellTypes.mismatch(&c, other, two, one.type) }
@@ -2065,7 +2067,7 @@ export positional fn bind_arm(c: &Checking.Checking, part: u32, of: Checking.Fou
 
 /// What [node] gives, the last value of the first arm of a `match` whose place says no type: that of this one counts.
 export positional fn first_value(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let found = expression(&c, node, Checking.Want(several = true))
+  let found = valued(&c, node, expression(&c, node, Checking.Want(several = true)))
   if not c.goes_on() { return found }
   if found.gives == .nothing { return TellTypes.no_value(&c, node) }
   if Payloads.is_optional(&c, found.type) { return TellTypes.missing(&c, node) }
