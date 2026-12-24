@@ -253,6 +253,7 @@ positional fn save_all(list: &[Identities.Save], works: &[Work], wanted: ptr) ->
       refuse(last, true)
       return .refused
     }
+    Cas.expect(worlds = u32(min(length(list), Boots.worlds_most)))
     var written = true
     for k in 0..min(length(list), length(works)) {
       if list[k].answer != .asked { continue }
