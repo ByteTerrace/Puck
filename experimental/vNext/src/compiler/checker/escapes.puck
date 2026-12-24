@@ -46,14 +46,11 @@ positional fn nested_takes(c: &Checking.Checking, type: u32) -> bool depth Check
   return any(for one in c.members(type) { takes(&c, one.type) })
 }
 
-// A view: what it shows, whether that may be written, and whether it shows [one] value and no part of an array. It can
-// also be a value of the type [of] that is left [open], which may hold some.
-struct Shown { of: u32 = 0 writes: bool = false one: bool = false open: bool = false }
-
-positional fn shown(is: Types.Type) -> Shown {
+positional fn shown(is: Types.Type) -> Checking.View {
   let is_place = is.form == .reference
   let is_one = is.marks & .one != .none
-  return Shown(of = is.of, writes = (is_place and not is_one) or is.marks & .writes != .none, one = is_place or is_one)
+  let writes = (is_place and not is_one) or is.marks & .writes != .none
+  return Checking.View(of = is.of, writes = writes, one = is_place or is_one)
 }
 
 // Whether a view of the type [a] can show [b]. Limits of numbers, and whether views inside may write, do not count.
@@ -86,40 +83,47 @@ positional fn nested_alike(c: &Checking.Checking, a: u32, b: u32) -> bool depth 
 
 // Whether the view [to] can be made from [view]: a part of it, or an array inside what it shows. Its elements keep their
 // type, since only an address can make others of them, and who takes one answers for how long it holds.
-positional fn fits(c: &Checking.Checking, view: Shown, to: Shown) -> bool {
+positional fn fits(c: &Checking.Checking, view: Checking.View, to: Checking.View) -> bool {
   return ((not view.one or to.one) and alike(&c, view.of, to.of)) or holds(&c, view.of, to)
 }
 
-// Whether what [to] shows can lie inside a value of [type], however deep.
-positional fn holds(c: &Checking.Checking, type: u32, to: Shown) -> bool { return nested_holds(&c, type, to) else true }
+// Whether what [to] shows can lie inside a value of [type], however deep. Worked out once for each two types.
+positional fn holds(c: &Checking.Checking, type: u32, to: Checking.View) -> bool {
+  let is = c.row(type).is
+  let has_parts = is.form == .record or is.form == .choice
+  if not has_parts and is.form != .array and is.form != .population and is.form != .maybe { return false }
+  let key = Checking.Holding(type = type, of = to.of, one = to.one)
+  if let known = Maps.get(of = &c.holds, key = key) { return known }
+  let made = nested_holds(&c, is, to) else true
+  if not Growable.put(into = &c.holds, key = key, value = made, from = &c.kept.from) { c.no_room() }
+  return made
+}
 
 positional fn nested_holds(
   c: &Checking.Checking,
-  type: u32,
-  to: Shown,
+  is: Types.Type,
+  to: Checking.View,
 ) -> bool depth Checking.most_nested bound Views.most {
-  let is = c.row(type).is
   // An array lies there in a row, as a view shows it.
   let is_row = is.form == .array or is.form == .population
   if is_row or is.form == .maybe {
     return ((to.one or is_row) and alike(&c, is.of, to.of)) or holds(&c, is.of, to)
   }
   let types = &c.types[0] else { return true }
-  let parts = types.parts(if is.form == .record or is.form == .choice then is.parts else 0)
-  return any(for one in parts {
+  return any(for one in types.parts(is.parts) {
     one.type != 0 and ((to.one and alike(&c, one.type, to.of)) or holds(&c, one.type, to))
   })
 }
 
 // Whether what [view] shows can lie in a value of [type] after a call. A block that was [given] knows what a type is
 // that is left open here, and may take it apart.
-positional fn goes(c: &Checking.Checking, view: Shown, type: u32, given: bool) -> bool {
+positional fn goes(c: &Checking.Checking, view: Checking.View, type: u32, given: bool) -> bool {
   return nested_goes(&c, view, type, given) else true
 }
 
 positional fn nested_goes(
   c: &Checking.Checking,
-  view: Shown,
+  view: Checking.View,
   type: u32,
   given: bool,
 ) -> bool depth Checking.most_nested bound Views.most {
@@ -138,13 +142,13 @@ positional fn nested_goes(
 }
 
 // The same for what the views in a value of [type] show, however deep.
-positional fn goes_behind(c: &Checking.Checking, view: Shown, type: u32, given: bool) -> bool {
+positional fn goes_behind(c: &Checking.Checking, view: Checking.View, type: u32, given: bool) -> bool {
   return nested_behind(&c, view, type, given) else true
 }
 
 positional fn nested_behind(
   c: &Checking.Checking,
-  view: Shown,
+  view: Checking.View,
   type: u32,
   given: bool,
 ) -> bool depth Checking.most_nested bound Views.most {
@@ -158,18 +162,15 @@ positional fn nested_behind(
 
 // ---- What fits where
 
-// A view that a value leads to, over how many others.
-struct Reach { deep: u32 = 0 view: Shown = Shown() }
-
 // Puts each view that a value of [type] leads to, through what its views show, once behind [all]. What lies behind a
 // view that only reads is only read.
-positional fn gather(c: &Checking.Checking, all: &Lists.List(Reach), type: u32, deep: u32, writes: bool) {
+positional fn gather(c: &Checking.Checking, all: &Lists.List(Checking.Reach), type: u32, deep: u32, writes: bool) {
   nested_gather(&c, &all, type, deep, writes) else { c.stop(.deep_types, 0) }
 }
 
 positional fn nested_gather(
   c: &Checking.Checking,
-  all: &Lists.List(Reach),
+  all: &Lists.List(Checking.Reach),
   type: u32,
   deep: u32,
   writes: bool,
@@ -188,7 +189,7 @@ positional fn nested_gather(
     for one in c.variants(type) { gather(&c, &all, one.type, deep, writes) }
     return
   }
-  var own = Reach(deep = deep, view = Shown(of = type, open = true))
+  var own = Checking.Reach(deep = deep, view = Checking.View(of = type, open = true))
   if is.form != .open {
     own.view = shown(is)
     own.view.writes = own.view.writes and writes
@@ -198,21 +199,35 @@ positional fn nested_gather(
   if is.form != .open { gather(&c, &all, is.of, sat(deep + 1), own.view.writes) }
 }
 
+// The views that a value of [type] leads to, as [gather] finds them. Worked out once for each type.
+positional fn reaches(c: &Checking.Checking, type: u32) -> [Checking.Reach] {
+  if not Loans.views(&c, type) { return [] }
+  let known = c.views_of.get(type) else Spans.Span()
+  if known.count != 0 { return known.each(c.views.used()) }
+  let all = stack(Lists.List(Checking.Reach))
+  gather(&c, &all, type, 0, true)
+  let from = c.views.count
+  c.kept.push_all(&c.views, all.used())
+  let own = Spans.since(at = from, end = c.views.count)
+  for _ in c.views_of.count..max(c.views_of.count, sat(type + 1)) { c.kept.push(&c.views_of, Spans.Span()) }
+  // What has stopped the checker stops it again for the next that asks.
+  if c.goes_on() { let _ = c.views_of.set(index = type, item = own) }
+  return own.each(c.views.used())
+}
+
 // Which views of a value of the type [from] fit in one of the type [to], and in what that shows. Asked once for each two.
 positional fn fit(c: &Checking.Checking, from: u32, to: u32, is_given: bool) -> Checking.Fit {
   let key = Checking.Fitting(from = from, to = to, is_given = is_given)
   if let known = Maps.get(of = &c.fits, key = key) { return known }
   var made = Checking.Fit(at = c.masks.count)
-  let there = stack(Lists.List(Reach))
-  let here = stack(Lists.List(Reach))
-  gather(&c, &there, from, 0, true)
-  gather(&c, &here, to, 0, true)
+  let there = reaches(&c, from)
+  let here = reaches(&c, to)
   for _ in 0..Loans.levels(&c, to) { c.kept.push(&c.masks, 0) }
-  for one in there.used() {
+  for one in there {
     let own = Loans.bit(one.deep)
     if made.gives & own == 0 and goes(&c, one.view, to, is_given) { made.gives = made.gives | own }
     if made.behind & own == 0 and goes_behind(&c, one.view, to, is_given) { made.behind = made.behind | own }
-    for at in here.used() {
+    for at in here {
       if not at.view.writes or at.view.open or not Loans.views(&c, at.view.of) { continue }
       let row: u32 = wrap(made.at + at.deep)
       let known = c.masks.get(row) else 0
@@ -480,9 +495,7 @@ positional fn agree(c: &Checking.Checking, by: u32, with: u32, types: [u32], giv
       }
     }
     if can_take {
-      let views = stack(Lists.List(Reach))
-      gather(&c, &views, all[k], 0, true)
-      for one in views.used() {
+      for one in reaches(&c, all[k]) {
         if one.view.writes and not one.view.open and Loans.views(&c, one.view.of) {
           tie(&c, .taken, 0, sat(from + one.deep), 0, 0)
         }
