@@ -547,7 +547,7 @@ positional fn mask_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) ->
   let op = step.op
   let x = c.read_at(at, 0)
   let y = c.read_at(at, 1)
-  // Every block ends before the last turn.
+  // Every block ends before the last turn, or nothing but the end of a turn asks ([asks_for_last]).
   if any(for one in l.counting.used() { one == value }) { return all(&c, &b, b.top) }
   let by = has(&b, value, .by)
   if by != nowhere {
@@ -1331,6 +1331,32 @@ positional fn agree(c: &Edited.Code, l: &Apart.Loop, tests: [u32], k: i64 in 1..
   return true
 }
 
+// Whether a turn does anything else with the question for another turn than to end with its answer, as it does for
+// `if i + 1 < n`. In a block that question holds for all turns ([mask_of]), so the last one cannot be in any then.
+positional fn asks_for_last(c: &Edited.Code, l: &Apart.Loop) -> bool {
+  c.begin()
+  for one in l.counting.used() { c.mark(one) }
+  let last = c.ends(l.body).last
+  for at in c.order(l.body) {
+    let step = c.step(at)
+    if step.op == .branch {
+      if c.is_marked(c.read_at(at, 0)) { return true }
+      for k in 0..step.results.count {
+        let hands = c.is_marked(c.end_read(step.region, k)) or c.is_marked(c.end_read(step.other, k))
+        if hands { c.mark(c.give_at(at, k)) }
+      }
+      continue
+    }
+    let reads = c.reads(at)
+    // The question stands behind all that the loop carries.
+    let asks = if at != last then reads else (reads[0..l.carries.count] else reads)
+    if step.op == .yield or not any(for v in asks { c.is_marked(v) }) { continue }
+    if step.op != .bits_and { return true }
+    c.mark(c.result(at))
+  }
+  return false
+}
+
 // Whether a last block may do some turns twice: no turn reads a buffer that the loop writes.
 positional fn repeats(l: &Apart.Loop) -> bool {
   for x in 0..l.accesses.count {
@@ -1441,7 +1467,8 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let at = l.at
   let step = c.step(at)
   let indexed = step.traits & .indexed == .indexed
-  let stays = any(for one in l.carries.used() { one.way == .stays })
+  // The last turn is one of its own where what it hands on belongs to it alone, or where a turn asks whether it is it.
+  let stays = any(for one in l.carries.used() { one.way == .stays }) or asks_for_last(&c, &l)
   let gathers = any(for one in l.carries.used() { one.way == .gathers })
   let again = not l.leaves
       and not stays
