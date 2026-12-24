@@ -44,6 +44,19 @@ export struct Map {
   next: u32     // The row that is likely the next: the arenas of a kind have the same lists in the same order.
 }
 
+// Goes through [g], which is what one of the reserves called [name] is for: a long list has an arena of its own there.
+positional fn merged(r: &Map, name: [u8], g: &Merged.Merge) {
+  r.enter(name, &g.memory.small)
+  r.merge(&g)
+  let ranges = g.memory.ranges
+  for k in 0..length(ranges) {
+    let one = &ranges[k]
+    if not one.is_open() { continue }
+    r.enter(name, &one)
+    r.merge(&g)
+  }
+}
+
 // Goes on with the arena [a], which is one of those called [name].
 positional fn enter(r: &Map, name: [u8], a: &Arenas.Arena) {
   var at: u32 = 0
@@ -353,8 +366,7 @@ export positional fn session(r: &Map, s: &Sessions.Session) {
   r.list("Sessions.Session.extra", &s.extra)
   r.enter("Sessions.Session.code.arena", &s.code.arena)
   r.code(&s.code, &s.made)
-  r.enter("Sessions.Session.merge.arena", &s.merge.arena)
-  r.merge(&s.merge)
+  r.merged("Sessions.Session.merge.memory", &s.merge)
   r.enter("Sessions.Session.trial_arena", &s.trial_arena)
   if s.types != 0 {
     let t = &view_from_pointer(&[Types.Table], ptr(s.types), 1)[0]
@@ -390,14 +402,11 @@ positional fn linked(r: &Map, l: &Linker.Linked) {
 
 /// Looks at all that a program is made in.
 export positional fn work(r: &Map, w: &Programs.Work) {
-  r.enter("Programs.Work.merge.arena", &w.merge.arena)
-  r.merge(&w.merge)
+  r.merged("Programs.Work.merge.memory", &w.merge)
   r.enter("Programs.Work.code.arena", &w.code.arena)
   r.code(&w.code, &w.made)
-  r.merge(&w.merge)
   let l = &w.linker
   r.enter("Linker.Linker.arena", &l.arena)
-  r.merge(&w.merge)
   r.table("Linker.Linker.names", l.names)
   r.list("Linker.Linker.terms", &l.terms)
   r.list("Linker.Linker.platforms", &l.platforms)

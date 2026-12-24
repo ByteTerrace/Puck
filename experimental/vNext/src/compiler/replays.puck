@@ -161,7 +161,7 @@ export positional fn open(
 export positional fn close(h: &History) {
   for k in 0..h.count {
     let one = &h.codes[k] else { break }
-    one.merge.arena.close()
+    one.merge.close()
     one.code.arena.close()
   }
   h.slice.arena.close()
@@ -350,8 +350,7 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
   if given != "" { from = s.version(part, given) }
   if from == 0 { return nowhere }
   let c = &h.codes[h.count] else { return nowhere }
-  if not c.merge.arena.open(by = &by, most = 1 << 36) { return nowhere }
-  c.merge.room.open(&c.merge.arena.source)
+  if not c.merge.open(&by) { return nowhere }
   if not c.code.arena.open(by = &by, most = 1 << 36) { return nowhere }
   c.code.room.open(&c.code.arena.source)
   c.part = part
@@ -365,7 +364,7 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
     if name == "tick" or name == "begin" or is_asked { h.room.push(&roots, name) }
   }
   let _ = s.link_into(part, &own, roots.used(), &c.merge, &c.code, &c.written)
-  if c.merge.room.short or c.code.room.short { return nowhere }
+  if c.merge.room.short or c.code.room.short or c.code.rows.short { return nowhere }
   let r = &c.run
   r.module = c.merge.to
   r.memory = h.memory

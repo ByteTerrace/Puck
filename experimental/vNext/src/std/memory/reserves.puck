@@ -1,0 +1,131 @@
+/// A reserve is an arena for lists that grow long. A block of at least [large] bytes gets a range of addresses of its
+/// own, so it grows where it lies: nothing is copied, no old block stays behind, and a view of it stays valid. Freeing
+/// it gives its pages back at once. Smaller blocks share one arena.
+///
+///     let reserve = stack(Reserves.Reserve)
+///     if not reserve.open(by = &system) { return false }
+///     let fits = Growable.push(to = &steps, item = step, from = &reserve.source)
+///     ...
+///     Growable.free(of = &steps, from = &reserve.source)
+///     reserve.close()
+///
+/// In an [Arenas.Arena] only the last block grows in place. Several lists that grow in turns there leave behind about
+/// as many bytes as they have in the end.
+///
+/// A view of a large block that was freed faults, as its addresses belong to nobody. What lies in the shared arena
+/// stays until [reset] or [close], and so does the block that a list leaves when it first becomes large.
+///
+/// Only one thread may use a reserve at a time.
+raw module Reserves
+import Arenas
+import Bytes
+import Memory
+import Pages
+
+/// The bytes from which on a block gets a range of its own.
+export const large: u64 = 1 << 18
+
+/// The most blocks that have ranges at once. Beyond them a large block lies in the shared arena.
+export const most_ranges: u32 = 64
+
+// As much as one view can show, with the step that an arena rounds up to.
+const most_bytes: u64 = 1 << 32
+
+/// Blocks that are given back one by one if they are large, and else together.
+export struct Reserve {
+  /// Pass this source to `room`. It points back to the reserve, so keep that at a fixed address while open.
+  source: Memory.Source
+  /// Backing [Pages.System] pointer, or `null` when closed.
+  by: ptr
+  /// Where small blocks lie.
+  small: Arenas.Arena
+  /// One for each large block, which is all that it has. The closed ones are free. They lie at the start of [small].
+  ranges: &[Arenas.Arena]
+}
+
+/// Opens [of] with memory from [by], which has to stay at a fixed address until [close]. Returns `false` if the system
+/// gives none.
+export fn open(of: &Reserve, by: &Pages.System) -> bool {
+  if not of.small.open(by = &by, most = 1 << 36) { return false }
+  of.ranges = room([Arenas.Arena; most_ranges], &of.small.source) else {
+    of.small.close()
+    return false
+  }
+  of.source = Memory.Source(
+    take = address(take),
+    resize = address(resize),
+    of = address(of),
+    secret = by.secret,
+    keeps = true,
+  )
+  of.by = address(by)
+  return true
+}
+
+/// Allocates [bytes] zeroed bytes for `room`. Returns `null` if the system has no memory for them.
+export fn take(of: &Reserve, bytes: u64) -> ptr {
+  if bytes >= large and bytes <= most_bytes and of.by != null {
+    let ranges = of.ranges
+    for k in 0..length(ranges) {
+      let one = &ranges[k]
+      if one.is_open() { continue }
+      if not one.open(by = &Pages.System(of.by), most = most_bytes) { break }
+      let at = one.take(bytes)
+      if at != null { return at }
+      one.close()
+      break
+    }
+  }
+  return of.small.take(bytes)
+}
+
+/// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address, as [Arenas.resize] does. A large
+/// block grows and shrinks where it lies, and zero bytes give all of it back.
+export fn resize(of: &Reserve, at: ptr, had: u64, bytes: u64) -> ptr {
+  if at == null or had == 0 { return of.take(bytes) }
+  let ranges = of.ranges
+  for k in 0..length(ranges) {
+    let one = &ranges[k]
+    if not one.is_open() or one.base != at { continue }
+    if bytes != 0 { return one.resize(at = at, had = had, bytes = bytes) }
+    one.close()
+    return at
+  }
+  if bytes < large or bytes <= had { return of.small.resize(at = at, had = had, bytes = bytes) }
+  let to = of.take(bytes)
+  if to != null { Bytes.copy(to = to, from = at, count = had) }
+  return to
+}
+
+/// Frees all blocks of [of], which stays open.
+export fn reset(of: &Reserve) {
+  let ranges = of.ranges
+  for k in 0..length(ranges) { ranges[k].close() }
+  of.small.reset(length(of.ranges) * size(Arenas.Arena))
+}
+
+/// Closes [of] and gives back all of its memory. Every view of it faults or shows nothing of its own afterwards.
+export fn close(of: &Reserve) {
+  let ranges = of.ranges
+  for k in 0..length(ranges) { ranges[k].close() }
+  of.small.close()
+  of.ranges = []
+  of.source = Memory.Source(take = null, resize = null, of = null)
+  of.by = null
+}
+
+/// Returns the number of bytes in use.
+export fn in_use(of: &Reserve) -> u64 {
+  var all: u64 = of.small.in_use()
+  let ranges = of.ranges
+  for k in 0..length(ranges) { sat(all += ranges[k].in_use()) }
+  return all
+}
+
+/// Returns the bytes that [of] holds from the system.
+export fn held(of: &Reserve) -> u64 {
+  var all: u64 = of.small.held()
+  let ranges = of.ranges
+  for k in 0..length(ranges) { sat(all += ranges[k].held()) }
+  return all
+}

@@ -107,12 +107,13 @@ fn push_grown(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T
 }
 
 /// Puts all of [items] at the end of [to], in their order. The list takes more memory from [from] if they do not fit.
-/// Returns `false`, and changes nothing, if there is none. [items] can be elements of the list: where it has to grow,
-/// it moves to a new block, and the old one is given back last. So for that long there must be room for both. [reserve]
-/// asks for one block that grows in place where it can.
+/// Returns `false`, and changes nothing, if there is none. [items] can be elements of the list. An arena grows in place
+/// where it can. From a source that frees what it moves the list gets a new block, and the old one is given back last,
+/// so for that long there must be room for both.
 export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
   if to.push_all(items) { return true }
   let least = to.count + length(items)
+  if from.keeps { return reserve(of = &to, least = least, from = &from) and to.push_all(items) }
   return moved(to = &to, items = items, capacity = max(least, length(to.memory) * 2, first_capacity), from = &from)
       or moved(to = &to, items = items, capacity = least, from = &from)
 }
@@ -140,14 +141,15 @@ example {
   text.used() == "a text of more than one vector of 32 bytes, and more"
 }
 
-// Where there is no room for both blocks, the list stays as it was.
+// The last block of an arena grows in place, also by its own elements. Without memory the list stays as it was.
 example {
   let small = stack(Arenas.Arena)
   small.over(stack([u8; 16]))
   let word = stack(Lists.List(u8))
   push_all(to = &word, items = "abcdefgh", from = &small.source)
+  push_all(to = &word, items = word.used(), from = &small.source)
   not push_all(to = &word, items = word.used(), from = &small.source)
-  word.used() == "abcdefgh"
+  word.used() == "abcdefghabcdefgh"
 }
 
 /// Puts [item] at [index] of [to], and those from there on one place back. The list takes more memory from [from] if it

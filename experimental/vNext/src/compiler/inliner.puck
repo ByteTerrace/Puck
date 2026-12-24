@@ -77,14 +77,7 @@ struct Caller {
 /// tables. The others keep theirs.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, says: [Says]) {
   // By the symbols of the functions.
-  let all: &[Own] = c.room.zeros(m.symbols.count)
-  c.room.take_in(&m.steps)
-  c.room.take_in(&m.values)
-  c.room.take_in(&m.regions)
-  c.room.take_in(&m.operands)
-  c.room.take_in(&m.numbers)
-  c.room.take_in(&m.names)
-  c.room.take_in(&m.marks)
+  let all: &[Own] = c.rows.zeros(m.symbols.count)
   let body = stack(Pir.Body)
   for k in 0..m.functions.count {
     let one = m.functions.used()[k] else { break }
@@ -100,7 +93,10 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, s
   }
   let order = stack(Lists.List(u32))
   list(&c, &m, &all, &order, false)
-  for symbol in order.used() { make(&c, &to, &m, &all, symbol) }
+  for symbol in order.used() {
+    make(&c, &to, &m, &all, symbol)
+    c.tidy(&m, false)
+  }
   list(&c, &m, &all, &order, true)
   tell(&c, &to, &m, &all, order.used())
 }
@@ -112,13 +108,13 @@ positional fn list(c: &Edited.Code, m: &Pir.Module, all: &[Own], order: &Lists.L
   for k in 0..length(all) { all[k].met = .new }
   let open = stack(Lists.List(u32))
   for one in m.functions.used() {
-    c.room.push(&open, one.name)
+    c.rows.push(&open, one.name)
     while open.count != 0 bound nowhere {
       let symbol = open.used()[open.count - 1] else { break }
       let own = &all[symbol] else { break }
       if own.met != .new {
         let _ = open.pop()
-        if own.met == .open { c.room.push(&order, symbol) }
+        if own.met == .open { c.rows.push(&order, symbol) }
         own.met = .done
         continue
       }
@@ -136,7 +132,7 @@ positional fn list(c: &Edited.Code, m: &Pir.Module, all: &[Own], order: &Lists.L
         let called = &all[step.symbol] else { continue }
         if called.met == .open { called.circles = true }
         if called.met == .new and called.row != 0 and (all_of_them or not called.apart) {
-          c.room.push(&open, step.symbol)
+          c.rows.push(&open, step.symbol)
         }
       }
     }
@@ -147,16 +143,16 @@ positional fn list(c: &Edited.Code, m: &Pir.Module, all: &[Own], order: &Lists.L
 // those that it calls.
 positional fn tell(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[Own], order: [u32]) {
   let given = stack(Lists.List(Ranges.Range))
-  let facts = stack(Facts.Facts)
-  let slots = stack(Lists.List(Edited.Slot))
   let body = stack(Pir.Body)
   for i in 0..length(order) {
     let own = &all[order[length(order) - 1 - i]] else { return }
     if not own.runs and not own.kept { continue }
+    c.tidy(&m, false)
     if not Pir.show(of = &m, function = m.functions.get(own.row - 1) else Pir.Function(), to = &body) { return }
-    Edited.forget(&c, &to, true)
+    c.renew(&to)
     c.read(&body)
-    facts.about.count = 0
+    let facts = stack(Facts.Facts)
+    let slots = stack(Lists.List(Edited.Slot))
     facts.reach(c.values.count, &c.room)
     let before = c.steps.count
     let first = c.ends(0).first
@@ -194,7 +190,7 @@ positional fn tell(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
       for k in 0..step.operands.count {
         let range = facts.range(&c, c.read_at(at, k))
         if new {
-          c.room.push(&given, range)
+          c.rows.push(&given, range)
         } else if let had = &given.used()[called.given - 1 + k] {
           had = had.join(range)
         }
@@ -242,7 +238,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, all: &[
   let own = &all[symbol] else { return }
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = m.functions.get(own.row - 1) else Pir.Function(), to = &body) { return }
-  Edited.forget(&c, &to, true)
+  c.renew(&to)
   c.read(&body)
   let size = size_of(&c)
   let w = stack(Caller(size = size, thin = size <= always and not own.kept, inner = nowhere))
@@ -286,20 +282,20 @@ export positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module,
   made = Pir.begin(of = &m)
   for v in to.values.used() {
     var value = v
-    value.name = c.room.put_all(&m.names, v.name.of(c.names.used()) else "")
+    value.name = c.rows.put_all(&m.names, v.name.of(c.names.used()) else "")
     wrap(value.name.at -= made.names.at)
-    c.room.push(&m.values, value)
+    c.rows.push(&m.values, value)
   }
   for s in to.steps.used() {
     var step = s
     if s.op == .constant or s.op == .prove {
-      step.extra = c.room.put_all(&m.numbers, s.extra.of(c.numbers.used()) else [])
+      step.extra = c.rows.put_all(&m.numbers, s.extra.of(c.numbers.used()) else [])
       wrap(step.extra.at -= made.numbers.at)
     }
-    c.room.push(&m.steps, step)
+    c.rows.push(&m.steps, step)
   }
-  c.room.push_all(&m.regions, to.regions.used())
-  c.room.push_all(&m.operands, to.operands.used())
+  c.rows.push_all(&m.regions, to.regions.used())
+  c.rows.push_all(&m.operands, to.operands.used())
   Pir.finish(of = &m, function = &made)
   let row = &m.functions.used()[number] else { return }
   row.steps = made.steps
@@ -532,7 +528,7 @@ positional fn put_in(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, a
     let step = &c.steps.used()[k] else { break }
     let mark = m.marks.get(step.mark) else Pir.Mark()
     if mark.step != 0 {
-      step.mark = c.room.put(
+      step.mark = c.rows.put(
         &m.marks,
         Pir.Mark(step = mark.step, call = if call.call != 0 then call.call else call.step),
       )

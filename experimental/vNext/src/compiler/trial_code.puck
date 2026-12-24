@@ -101,13 +101,13 @@ export positional fn clear(c: &Code) {
 export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   c.host = host
   let platform = if host.windows then Pir.Convention.win64 else Pir.Convention.sysv
-  if not c.merge.arena.open(by = &by, most = 1 << 36) { return false }
-  c.merge.room.open(&c.merge.arena.source)
+  if not c.merge.open(&by) { return false }
   c.ended.text = c.merge.room.zeros(240)
   if not c.code.arena.open(by = &by, most = 1 << 36) {
     return false
   }
   c.code.room.open(&c.code.arena.source)
+  c.code.rows.open(&c.merge.memory.source)
   return c.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
 }
 
@@ -116,7 +116,7 @@ export fn close(c: &Code) {
   for one in c.images.used() { if one.base != 0 { release(at = c.host.release, copy = ptr(one.base)) } }
   c.linker.close()
   c.code.arena.close()
-  c.merge.arena.close()
+  c.merge.close()
 }
 
 /// Begins with the module [m], which has the blocks and all that they call.

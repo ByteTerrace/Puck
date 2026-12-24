@@ -50,7 +50,11 @@ export struct Note {
 /// The code, and all the room that passes take.
 export struct Code {
   arena: Arenas.Arena
-  room: Supplies.Supply
+  room: Supplies.Supply          /// Room for one function. [renew] takes it back.
+  /// Where the rows of the module lie that the passes change, and what a pass keeps from one function to the next.
+  /// Who has a pass change a module opens it.
+  rows: Supplies.Supply
+  full: u32                      /// How many steps a module has before [tidy] looks for those of no function.
   steps: Lists.List(Pir.Step)
   places: Lists.List(Place)
   values: Lists.List(Pir.Value)
@@ -709,6 +713,15 @@ export positional fn forget(c: &Code, to: &Written, rooms: bool) {
   c.room.open(&c.arena.source)
 }
 
+/// Has [c] and [to] hold nothing, for the next function of a module: all that lies in [Code.room] is gone. Where that
+/// had no memory it stays short.
+export positional fn renew(c: &Code, to: &Written) {
+  let is_short = c.room.short
+  c.arena.reset(0)
+  forget(&c, &to, false)
+  c.room.short = is_short
+}
+
 /// Reads [body] into code that holds nothing yet.
 export positional fn read(c: &Code, body: &Pir.Body) {
   c.room.push_all(&c.names, body.names)
@@ -859,4 +872,61 @@ export positional fn put_into(to: &Written, m: &Pir.Module, c: &Code, from: &Sup
   from.push_all(&m.operands, to.operands.used())
   from.push_all(&m.numbers, c.numbers.used())
   from.push_all(&m.names, c.names.used())
+}
+
+// The lists of a module that hold the code of its functions.
+enum Part: u8 { steps = 0 values = 1 regions = 2 operands = 3 numbers = 4 distances = 5 fillers = 6 names = 7 }
+
+positional fn part_of(f: Pir.Function, part: Part) -> Spans.Span {
+  match part {
+    steps { return f.steps }
+    values { return f.values }
+    regions { return f.regions }
+    operands { return f.operands }
+    numbers { return f.numbers }
+    distances { return f.distances }
+    fillers { return f.fillers }
+    names { return f.names }
+  }
+}
+
+// Has [list], the [part] of the code of [functions], hold only their rows, one function behind the other.
+positional fn pack(rows: &Supplies.Supply, functions: &[Pir.Function], part: Part, list: &Lists.List(T)) where T in zeroed {
+  let count = sum(for f in functions { u64(part_of(f, part).count) })
+  if count == list.count { return }
+  let was = list
+  list = Lists.List(memory = [])
+  rows.reserve(&list, count)
+  for k in 0..length(functions) {
+    let f = &functions[k]
+    let now = rows.put_all(&list, part_of(f, part).each(was.memory[0..was.count]))
+    match part {
+      steps { f.steps = now }
+      values { f.values = now }
+      regions { f.regions = now }
+      operands { f.operands = now }
+      numbers { f.numbers = now }
+      distances { f.distances = now }
+      fillers { f.fillers = now }
+      names { f.names = now }
+    }
+  }
+  Growable.free_room(block = was.memory, from = &rows.from)
+}
+
+/// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
+/// changed it. It does so if [now] says so, and else once there are half as many steps again as the last time. No view
+/// of the code of [m] is good behind it.
+export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
+  if not now and m.steps.count < c.full { return }
+  let functions = m.functions.used()
+  pack(&c.rows, functions, .steps, &m.steps)
+  pack(&c.rows, functions, .values, &m.values)
+  pack(&c.rows, functions, .regions, &m.regions)
+  pack(&c.rows, functions, .operands, &m.operands)
+  pack(&c.rows, functions, .numbers, &m.numbers)
+  pack(&c.rows, functions, .distances, &m.distances)
+  pack(&c.rows, functions, .fillers, &m.fillers)
+  pack(&c.rows, functions, .names, &m.names)
+  c.full = sat(m.steps.count + m.steps.count / 2)
 }

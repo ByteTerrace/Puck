@@ -116,7 +116,7 @@ export fn over(of: &Arena, room: &[u8]) {
 
 // [open] and [over] both need a fresh [Arena.source] that points back to [of].
 fn start(of: &Arena, base: ptr, bytes: u64) {
-  let source = Memory.Source(take = address(take), resize = address(resize), of = address(of))
+  let source = Memory.Source(take = address(take), resize = address(resize), of = address(of), keeps = true)
   of = Arena(source = source, by = null, base = base, most = min(bytes, Pages.most))
 }
 

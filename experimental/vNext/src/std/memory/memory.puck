@@ -58,4 +58,7 @@ export struct Source {
   /// [Pages.System.secret] of the system that the memory comes from, or zero for a buffer. Tables that grow from this
   /// source hash their keys from it.
   secret: u64 = 0
+  /// Whether a block that moves as it grows stays as it was in its old place, as in an arena. A view of that can still
+  /// be read then.
+  keeps: bool = false
 }

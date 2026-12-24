@@ -119,9 +119,7 @@ struct Work {
 /// Does the functions of [m]. Those that [stays] has, by symbol, are called from elsewhere too.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, stays: [bool]) {
   let w = stack(Work)
-  w.all = c.room.zeros(m.symbols.count)
-  c.room.take_in(&m.params)
-  c.room.take_in(&m.outcomes)
+  w.all = c.rows.zeros(m.symbols.count)
   for s in m.steps.used() {
     if s.op == .split { if let own = &w.all[s.symbol] { own.touches = true } }
   }
@@ -146,8 +144,9 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, s
       continue
     }
     make(&c, &to, &w, &m, own)
-    if c.room.short { return }
+    if c.room.short or c.rows.short { return }
     Inliner.write(&c, &to, &m, k)
+    c.tidy(&m, false)
     let is_touched = w.blocks.count != 0
     if let row = &w.all[f.name] { row.touches = is_touched }
   }
@@ -186,7 +185,7 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
     }
     let by_address = words >= least and count > 1
     if by_address { own.changes = true }
-    c.room.push(&w.parts, if by_address then Part(count = count, words = words) else Part(count = 1))
+    c.rows.push(&w.parts, if by_address then Part(count = count, words = words) else Part(count = 1))
     wrap(k += if by_address then count else 1)
   }
   own.parts = Spans.since(at = at, end = w.parts.count)
@@ -221,7 +220,7 @@ positional fn raise(w: &Work, m: &Pir.Module) {
 // ---- One function
 
 positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Module, own: Own) {
-  Edited.forget(&c, &to, true)
+  c.renew(&to)
   c.read(&w.body)
   Regions.carry(&c)
   Regions.thread(&c)
@@ -234,12 +233,12 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   w.begun = c.room.zeros(c.steps.count)
   w.ended = c.room.zeros(c.steps.count)
   w.calling = c.room.zeros(c.steps.count)
-  w.blocks.truncate(0)
-  w.reads.truncate(0)
-  w.built.truncate(0)
-  w.uses.truncate(0)
-  w.spots.truncate(0)
-  w.flows.truncate(0)
+  Edited.empty(&w.blocks, false)
+  Edited.empty(&w.reads, false)
+  Edited.empty(&w.built, false)
+  Edited.empty(&w.uses, false)
+  Edited.empty(&w.spots, false)
+  Edited.empty(&w.flows, false)
   w.calls = 0
   w.out = 0
   w.area = c.fresh(Pir.single(kind = .ptr), nowhere, "blocks", 0)
@@ -411,7 +410,7 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
   }
   c.set_params(0, params.used())
   let f = &m.functions.used()[row] else { return }
-  f.params = c.room.put_all(&m.params, rows.used())
+  f.params = c.rows.put_all(&m.params, rows.used())
   if own.gives != 0 { f.gives = Spans.Span(at = m.outcomes.count) }
 }
 

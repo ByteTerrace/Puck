@@ -23,7 +23,6 @@ import Edited
 import Excerpts
 import Files
 import Grammar
-import Growable
 import Interfaces
 import Lists
 import Memory
@@ -170,13 +169,12 @@ export fn open(s: &Session, by: &Pages.System) -> bool {
   if s.types == 0
       or not s.arena.open(by = &s.by, most = 1 << 36)
       or not s.code.arena.open(by = &s.by, most = 1 << 36)
-      or not s.merge.arena.open(by = &s.by, most = 1 << 36)
+      or not Merged.open(&s.merge, &s.by)
       or not s.trial_arena.open(by = &s.by, most = 1 << 36) {
     return false
   }
   s.room.open(&s.arena.source)
   s.code.room.open(&s.code.arena.source)
-  s.merge.room.open(&s.merge.arena.source)
   s.trial.open(&s.trial_arena.source)
   return true
 }
@@ -206,7 +204,7 @@ export fn close(s: &Session) {
   for at in s.extra.used() { close_at(at) }
   if s.types != 0 { view_from_pointer(&[Types.Table], ptr(s.types), 1)[0].close() }
   s.trial_arena.close()
-  s.merge.arena.close()
+  Merged.close(&s.merge)
   s.code.arena.close()
   s.arena.close()
   // Its lists lay in what is gone now.
@@ -731,10 +729,8 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
 // they call.
 positional fn lend(s: &Session, names: [u8]) -> [u8] {
   let g = &s.merge
-  Merged.clear(&g)
   let c = &s.code
-  c.arena.reset(0)
-  Edited.forget(&c, &s.made, false)
+  Merged.clear(&g, &c, &s.made)
   Merged.begin(&g, "lent")
   let all = stack(Lists.List(u32))
   let roots = stack(Lists.List(u32))
@@ -751,18 +747,18 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
     Merged.add(&g, &made_at(one.made)[0].module, false, 0)
   }
   let m = &g.to
-  Merged.keep(&c.room, &m, roots.used(), true)
-  let written = c.room.copy(m.functions.used())
+  Merged.keep(&c, &m, roots.used(), true)
+  let written = c.rows.copy(m.functions.used())
   Supplied.run(&c, &s.made, &m)
   // Those that take functions were emptied. The checker hands these over itself, so it gets them as they were, and
   // nothing where a type is open too.
   let own = stack(Lists.List(Pir.Function))
   for one in m.functions.used() {
-    if one.takes.count == 0 and not is_left_open(&m, written, one.name) { c.room.push(&own, one) }
+    if one.takes.count == 0 and not is_left_open(&m, written, one.name) { c.rows.push(&own, one) }
   }
-  for one in written { if one.takes.count > 0 and not has_open_type(&m, one) { c.room.push(&own, one) } }
+  for one in written { if one.takes.count > 0 and not has_open_type(&m, one) { c.rows.push(&own, one) } }
   m.functions = own
-  Merged.keep(&c.room, &m, roots.used(), true)
+  Merged.keep(&c, &m, roots.used(), true)
   let text = stack(Lists.List(u8))
   if not PirText.write(to = &text, of = &m, from = &s.room.from) { s.room.mark_short() }
   return text.used()
@@ -916,7 +912,7 @@ positional fn take_module(s: &Session, to: &Pir.Module, from: &Pir.Module, room:
 // Has [list] hold nothing, with room for [count].
 positional fn start_rows(list: &Lists.List(T), count: u64, room: &Supplies.Supply) where T in zeroed {
   list = Lists.List(memory = [])
-  if not Growable.reserve(of = &list, least = count, from = &room.from) { room.mark_short() }
+  room.reserve(&list, count)
 }
 
 // Says where the checker stopped with neither a message nor code.
@@ -1752,9 +1748,7 @@ export positional fn link_into(
   c: &Edited.Code,
   made: &Edited.Written,
 ) -> u32 {
-  Merged.clear(&g)
-  c.arena.reset(0)
-  Edited.forget(&c, &made, false)
+  Merged.clear(&g, &c, &made)
   Merged.begin(&g, name_of(s.parts.used(), at))
   let all = stack(Lists.List(u32))
   s.room.push(&all, at)
@@ -1777,9 +1771,9 @@ export positional fn link_into(
   let m = &g.to
   let kept = stack(Lists.List(u32))
   for name in roots { s.room.push(&kept, Merged.symbol_in(&g.room, &m, name)) }
-  Merged.keep(&c.room, &m, kept.used(), false)
+  Merged.keep(&c, &m, kept.used(), false)
   Supplied.run(&c, &made, &m)
-  Merged.keep(&c.room, &m, kept.used(), false)
+  Merged.keep(&c, &m, kept.used(), false)
   return m.functions.count
 }
 
