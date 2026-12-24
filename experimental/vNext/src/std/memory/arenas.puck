@@ -69,7 +69,13 @@ export struct Arena {
 export fn guard(by: &Pages.System) -> bool {
   let at = by.reserve(Pages.step)
   if at == null { return false }
-  if not by.commit(at = at, bytes = Pages.step) {
+  let ready = by.commit(at = at, bytes = Pages.step)
+  return keep_ranges(by = &by, at = at, ready = ready)
+}
+
+// A reservation belongs to the guard only once all the slots can be written.
+fn keep_ranges(by: &Pages.System, at: ptr, ready: bool) -> bool {
+  if not ready {
     by.release(at = at, bytes = Pages.step)
     return false
   }
@@ -144,6 +150,11 @@ export fn open(of: &Arena, by: &Pages.System, most: u64) -> bool {
 export fn root(by: &Pages.System, most: u64, bytes: u64) -> ptr {
   let first = stack(Arena)
   if bytes < size(Arena) or not first.open(by = &by, most = most) { return null }
+  return first.header(bytes)
+}
+
+// Move the arena into its own first allocation. The source must point to its new home.
+fn header(first: &Arena, bytes: u64) -> ptr {
   let at = first.take(bytes)
   if at == null {
     first.close()
@@ -486,6 +497,26 @@ example {
   not a.open(by = &s, most = 1)
   not a.is_open() and a.by == null and a.most == 0
   root(by = &s, most = 65536, bytes = size(Arena)) == null
+  let slots = stack([u8; 65536])
+  not keep_ranges(by = &s, at = address(slots), ready = false)
+  s.guard == null and not s.strict
+  keep_ranges(by = &s, at = address(slots), ready = true)
+  s.guard == address(slots) and s.strict
+}
+
+example {
+  let first = stack(Arena)
+  first.over(stack([u8; 512]))
+  let base = first.base
+  let at = first.header(256)
+  if at == null { return false }
+  at == base
+  let a = &Arena(at)
+  a.source.of == at and a.in_use() == 256
+  let more = room([u8; 17], &a.source) else { return false }
+  address(more) == base + 256
+  a.in_use() == 273 and first.in_use() == 256
+  a.close()
 }
 
 // Supply three reserved ranges. The first is too small and the second is busy. No system will commit a page.
@@ -497,18 +528,27 @@ example {
   s.secret = 37
   ranges[0] = Range(base = ptr(65536), left = 65536, busy = false)
   ranges[1] = Range(base = ptr(131072), left = 131072, busy = true)
-  ranges[2] = Range(base = ptr(262144), left = 196608, busy = false)
+  let block = stack([u8; 196608])
+  let base = address(block)
+  ranges[2] = Range(base = base, left = 196608, busy = false)
   let a = stack(Arena)
   not a.open(by = &s, most = 0)
   not a.open(by = &s, most = 70368744177665)
   a.open(by = &s, most = 65537)
-  a.base == ptr(262144) and a.most == 131072 and a.held() == 0
+  a.base == base and a.most == 131072 and a.held() == 0
   a.by == address(s) and a.source.secret == 37 and a.source.of == address(a)
   not ranges[0].busy and ranges[1].busy and ranges[2].busy
-  // Only the peak matters on close, even after a reset.
-  a.peak = 65537
+  // Supply the pages from the buffer. Only the peak matters on close, even after a reset.
+  a.ready = 131072
+  a.take(1) == base
+  let mark = a.mark()
+  mark == 4096
+  a.take(61441) == base + 4096
+  a.in_use() == 65537
+  a.reset(mark)
+  a.held() == 4096 and a.peak == 65537
   a.close()
-  not ranges[2].busy and ranges[2].base == ptr(393216) and ranges[2].left == 65536
+  not ranges[2].busy and ranges[2].base == base + 131072 and ranges[2].left == 65536
   not a.open(by = &s, most = 65537)
   a.open(by = &s, most = 65536)
   a.base == ptr(65536)
