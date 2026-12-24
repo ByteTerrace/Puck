@@ -169,8 +169,7 @@ example {
     let start = mapped(
       bytes = 131072,
       map = (n, mode, flags, fd, offset) {
-        if n == 196608 and mode == 0 and flags == 0x4022 and fd == -1 and offset == 0 then base
-        else ptr(greatest(u64))
+        if n == 196608 and mode == 0 and flags == 0x4022 and fd == -1 and offset == 0 then base else ptr(greatest(u64))
       },
       unmap = (at, n) {
         if at == base { ends[0] = n }
@@ -183,11 +182,7 @@ example {
     ends[2] == (if k == 0 then 1 else 2)
   }
   let calls = stack([u32; 1])
-  let failed = mapped(
-    bytes = 65536,
-    map = (_, _, _, _, _) { ptr(greatest(u64)) },
-    unmap = (_, _) { calls[0] = 1 },
-  )
+  let failed = mapped(bytes = 65536, map = (_, _, _, _, _) { ptr(greatest(u64)) }, unmap = (_, _) { calls[0] = 1 })
   failed == null and calls[0] == 0
 }
 
