@@ -8,12 +8,20 @@ import Pages
 /// address of the [Pages.System] from which each thread can take memory, and [cores] how many can work at a time.
 export struct Crew { call: u64 = 0 given: u64 = 0 by: u64 = 0 cores: u32 = 1 }
 
-foreign puck { fn together(given: ptr, task: ptr, all: ptr, count: u32) }
+foreign puck {
+  fn together(given: ptr, task: ptr, all: ptr, count: u32)
+  fn alone(start: ptr) -> u32
+}
 
 /// Runs the function at [task], a `foreign puck` one that takes an address and gives a number that nobody reads, once
 /// with each of [all]. What one works with no other may touch.
 export positional fn run(c: Crew, task: ptr, all: [u64]) {
-  if c.call != 0 { together(at = ptr(c.call), given = ptr(c.given), task = task, all = address(all), count = clamp(length(all))) }
+  let count: u32 = clamp(length(all))
+  if c.call == 0 or count <= 1 {
+    for one in all { let _ = alone(at = task, start = ptr(one)) }
+  } else {
+    together(at = ptr(c.call), given = ptr(c.given), task = task, all = address(all), count = count)
+  }
 }
 
 /// Where the threads of [c] take memory from.
