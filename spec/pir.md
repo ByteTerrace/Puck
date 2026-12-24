@@ -160,7 +160,8 @@ Guard `sha256.*` with CPUID leaf 7, `ebx` bit 29.
 Counter 0 of `stamp` is the time-stamp counter. Counters 1 and 2 are MPERF and APERF, which `rdpru` reads:
 guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Each read stands between two `lfence`, so that nothing
 before it is under way and nothing behind it has begun. A `stamp` has its place among loads and stores as an
-atomic step has (§3.4). No built-in gives one.
+atomic step has (§3.4). No built-in gives one: [Probes](../src/compiler/probes.puck) writes them for
+[`puckc measure`](../src/puckc/README.md#measuring).
 
 ### 3.7 What a call hands over
 

@@ -569,6 +569,7 @@ export positional fn lay_out(b: &Bench, cases: &Workloads.Cases, told: &Texts.Wr
     }
     b.fixed[k] = Spans.since(at = first, end = b.fixes.count) else { break }
   }
+  if room.short { told.write("the system gives no memory for the records of the cases") }
   return not room.short
 }
 

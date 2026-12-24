@@ -81,6 +81,12 @@ foreign win64 "kernel32.dll" {
   fn TerminateProcess(process: ptr, code: u32) -> i32
   fn SetConsoleCtrlHandler(handler: ptr, add: i32) -> i32
   fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
+  fn GetCurrentThread() -> ptr
+  fn GetCurrentProcessorNumber() -> u32
+  fn SetThreadAffinityMask(thread: ptr, mask: u64) -> u64
+  fn SetPriorityClass(process: ptr, class: u32) -> i32
+  fn SetThreadPriority(thread: ptr, priority: i32) -> i32
+  fn QueryThreadCycleTime(thread: ptr, cycles: ptr) -> i32
 }
 foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
   fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
@@ -941,6 +947,35 @@ export fn cores() -> u32 in 1.. {
 
 /// Returns the OS thread identifier for the calling thread.
 export fn thread_id() -> u64 { return GetCurrentThreadId() }
+
+/// Keeps this thread on the processor that it runs on now, so that what it counts there is of one core. Returns the
+/// number of that processor, or -1 where the system does not let it.
+export fn pin_thread() -> i32 {
+  let number = GetCurrentProcessorNumber()
+  if number >= 64 { return -1 }
+  if SetThreadAffinityMask(thread = GetCurrentThread(), mask = 1 << number) == 0 { return -1 }
+  return number
+}
+
+/// Asks the system to run this thread before others, as far as it lets a program without a privilege: the class
+/// `HIGH_PRIORITY_CLASS` and in it `THREAD_PRIORITY_HIGHEST`. Returns `false` where it does not.
+export fn prefer_thread() -> bool {
+  let is_high = SetPriorityClass(process = GetCurrentProcess(), class = 0x80) != 0
+  return SetThreadPriority(thread = GetCurrentThread(), priority = 2) != 0 and is_high
+}
+
+/// The cycles of the time-stamp counter that this thread ran by the count of the system, without those of interrupts,
+/// or 0 where the system counts none.
+export fn thread_cycles() -> u64 {
+  let cycles = stack(8)
+  store(u64, cycles, 0)
+  let _ = QueryThreadCycleTime(thread = GetCurrentThread(), cycles = cycles)
+  return load(u64, cycles)
+}
+
+/// How often the system took this thread off its processor or mended a page for it, or 0 where it does not count that
+/// for a thread, as on Windows.
+export fn thread_moves() -> u64 { return 0 }
 
 // First two fields match the ABI quit cell; remaining fields track listener installation, exit, DefWindowProcW, and how
 // often the end was asked for.
