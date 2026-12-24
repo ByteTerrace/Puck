@@ -4,11 +4,13 @@
 /// A page is made again if something that it shows is another one. So [key_of] stands beside what writes a page, and
 /// has a part for each of its parts:
 ///
-/// | Part | Follows from | |---|---| | Comments, declarations, examples, lines | The text of the file | | Types that
-/// are given, values of constants, where a function runs | The interface that the checker made | | Links, "Uses", "Used
-/// by", "Used in worlds", "See also" | Each place that is named, as others see it: its page and its name, and its line
-/// in the source where it has no page | | The values of an enum that a function returns | What is said of these | |
-/// Times and machine code, how often worlds call it | What was made of the code ([Coded]) |
+/// | Part | Follows from |
+/// |---|---|
+/// | Comments, declarations, examples, lines | The text of the file |
+/// | Types that are given, values of constants, where a function runs | The interface that the checker made |
+/// | Links, and who uses what | Each place that is named: its page and its name, or its line in the source |
+/// | The values of an enum that a function returns | What is said of these |
+/// | Times and machine code, how often worlds call it | What was made of the code ([Coded]) |
 ///
 /// The index and the page of types show a few lines of each page, which are made with it. They are made again if one of
 /// these lines is another one.

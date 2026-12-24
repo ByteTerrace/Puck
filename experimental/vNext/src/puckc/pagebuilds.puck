@@ -2,10 +2,10 @@
 ///
 /// The pages are one more thing that is made of a program, and kept as the others are ([Builds]):
 ///
-/// - If the sources are the same, so are all pages. Then only their files are looked at. - Else the modules that did
-/// not change come from their files ([Shelves]), with the names that they use. - The code of a function is made again
-/// if something that it reaches changed ([Coded]). - A page is made again if something that it shows changed
-/// ([Referring.key_of]), or if its file is another one.
+/// - If the sources are the same, so are all pages. Then only their files are looked at.
+/// - Else the modules that did not change come from their files ([Shelves]), with the names that they use.
+/// - The code of a function is made again if something that it reaches changed ([Coded]).
+/// - A page is made again if something that it shows changed ([Referring.key_of]), or if its file is another one.
 ///
 /// All that is kept lies in one folder with what `puckc link` keeps, in packs of their own.
 raw module PageBuilds
