@@ -47,6 +47,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not Workspace.give(&m, &library, &s, paths.used()) or not Workspace.give(&m, &library, &t, paths.used()) {
     return 2
   }
+  s.keeps = true
   if not s.check() or not t.check() { return no_memory() }
   let told = stack(Tried.Told)
   for k in 0..s.parts.count { if asks(&s, k) and not s.test(k, true, &told) { return no_memory() } }

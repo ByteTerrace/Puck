@@ -69,11 +69,9 @@ export struct Work {
 export fn open(w: &Work, system: System, by: &Pages.System) -> bool {
   w.system = system
   let platform = if system == .windows then Pir.Convention.win64 else Pir.Convention.sysv
-  if not w.merge.arena.open(by = &by, most = 1 << 36) or not w.code.arena.open(by = &by, most = 1 << 36) {
-    return false
-  }
-  w.merge.room.open(&w.merge.arena.source)
+  if not w.merge.open(&by) or not w.code.arena.open(by = &by, most = 1 << 36) { return false }
   w.code.room.open(&w.code.arena.source)
+  w.code.rows.open(&w.merge.memory.source)
   return w.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
 }
 
@@ -81,7 +79,7 @@ export fn open(w: &Work, system: System, by: &Pages.System) -> bool {
 export fn close(w: &Work) {
   w.linker.close()
   w.code.arena.close()
-  w.merge.arena.close()
+  w.merge.close()
 }
 
 /// Begins with the name of the module that has the entry.
@@ -139,12 +137,12 @@ positional fn weave_told(
 ) -> bool {
   Supplied.run(&c, &to, &m)
   let _ = Swaps.run(&c, &to, &m)
-  Merged.keep(&c.room, &m, roots, false)
+  Merged.keep(&c, &m, roots, false)
   tell(watch, .versions)
-  let stays: &[bool] = c.room.zeros(m.symbols.count)
+  let stays: &[bool] = c.rows.zeros(m.symbols.count)
   for one in roots { stays[one] = true else { continue } }
   for one in m.steps.used() { if one.op == .address { stays[one.symbol] = true else { continue } } }
-  let says: &[Inliner.Says] = c.room.zeros(m.functions.count)
+  let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
   for k in 0..m.functions.count {
     let one = m.functions.used()[k] else { break }
     let is_kept = stays[one.name] else false
@@ -154,8 +152,8 @@ positional fn weave_told(
   tell(watch, .inlined)
   Blocks.run(&c, &to, &m, stays)
   tell(watch, .blocks)
-  Merged.keep(&c.room, &m, roots, false)
-  if c.room.short {
+  Merged.keep(&c, &m, roots, false)
+  if c.room.short or c.rows.short {
     told.write("the system gives no memory for the code")
     return false
   }
@@ -177,12 +175,12 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, told: &Texts.W
     return none
   }
   let roots = stack(Lists.List(u32))
-  w.code.room.push(&roots, Merged.symbol_in(&w.merge.room, &m, "entry"))
-  for one in m.externals.used() { if Linker.is_exit(&m, one) { w.code.room.push(&roots, one.name) } }
+  w.merge.room.push(&roots, Merged.symbol_in(&w.merge.room, &m, "entry"))
+  for one in m.externals.used() { if Linker.is_exit(&m, one) { w.merge.room.push(&roots, one.name) } }
   if not weave_told(&w.code, &w.made, &m, roots.used(), &told, w.watch) { return none }
   tell(w.watch, .verified)
   let l = &w.linker
-  let start = Merged.symbol_in(&w.code.room, &m, Linker.process_start)
+  let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
   l.names = Selection.index(&l.room, &m)
   let first = stack([u32; 1])
   first[0] = start
@@ -224,7 +222,7 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   let unwind = stack(Lists.List(u8))
   let returns = stack(Lists.List(u32))
   let functions = stack(Lists.List(Executables.Function))
-  let start = Merged.symbol_in(&w.code.room, &m, Linker.process_start)
+  let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
   room.push(&names, 0)
   for one in linked.functions.used() {
     if one.piece.name == start { image.entry = one.offset }

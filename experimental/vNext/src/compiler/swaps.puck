@@ -94,10 +94,12 @@ struct Here { facts: Facts.Facts truths: Lists.List(Truth) is_ready: bool }
 /// Does all functions of [m] but the code of each `identity`, whose two sides must stay what they are. Returns how many
 /// it changed.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> u32 {
+  // What is read of the lines stays from one function to the next, so it lies with the rows and not in the room for
+  // one function.
   let lines = stack(Lines)
-  read_lines(&c.room, &m, &lines)
+  read_lines(&c.rows, &m, &lines)
   // Only a function that calls one of these has a left side in it.
-  let starts: &[bool] = c.room.zeros(m.symbols.count)
+  let starts: &[bool] = c.rows.zeros(m.symbols.count)
   let body = stack(Pir.Body)
   var has_any = false
   for line in lines.all.used() {
@@ -108,10 +110,12 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -
   if not has_any { return 0 }
   var changed: u32 = 0
   for k in 0..m.functions.count {
+    // The rows that a function had before it was changed go. No view of the code is good behind this.
+    c.tidy(&m, false)
     let one = m.functions.used()[k] else { break }
     if is_identity(&m, one) or one.effect == .gpu or not Pir.show(of = &m, function = one, to = &body) { continue }
     if not any(for s in body.steps { s.op == .call and (starts[s.symbol] else false) }) { continue }
-    Edited.forget(&c, &to, true)
+    c.renew(&to)
     c.read(&body)
     if not swap(&c, &m, &lines, one.name) { continue }
     drop_unread(&c, &m, &lines)

@@ -110,7 +110,7 @@ export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, n
 positional fn function_start(s: &Sessions.Session, part: u32, name: [u8]) -> u32 {
   let one = s.parts.get(part) else { return 0 }
   if one.made == 0 { return 0 }
-  let c = &Sessions.checked_at(one.made)[0].checking
+  let c = &Sessions.whole_of(one.made)[0].checking
   for f in c.functions.used() { if c.names.text(f.name) == name { return c.start(f.node) } }
   return 0
 }
@@ -357,6 +357,7 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   }
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
+  s.keeps = true
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }

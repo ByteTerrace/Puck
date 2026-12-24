@@ -668,8 +668,7 @@ positional fn line_of(m: &Shell.Shell, p: &Program, cause: [u8]) -> [u8] {
   let at = s.find(r.read_until('.') else "") else { return "" }
   let part = s.parts.get(at) else { return "" }
   if part.made == 0 { return "" }
-  let checked = &Sessions.checked_at(part.made)[0]
-  let own = &checked.checking.module
+  let own = &Sessions.made_at(part.made)[0].module
   let wanted = m.room.joined([fault.whole, "\0"])
   for t in own.tables.used() {
     if t.count != length(wanted) or not is_at(own.data.used(), t.at, wanted) { continue }
@@ -686,7 +685,7 @@ positional fn line_of(m: &Shell.Shell, p: &Program, cause: [u8]) -> [u8] {
       unit.text = source.text
       unit.lines = Slices.lines_of(&m.room, source.text)
       let site = stack(Slices.Site)
-      Slices.find_site(units, 0, Located.start_of(&checked.checking.tree, mark.step), &site)
+      Slices.find_site(units, 0, Located.start_of(&s.file_of(at)[0].tree, mark.step), &site)
       return without_brace(Slices.told(&m.room, units, &site))
     }
   }

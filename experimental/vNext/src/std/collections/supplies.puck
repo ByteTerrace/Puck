@@ -122,6 +122,12 @@ export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spa
   return Spans.since(at = at, end = to.count)
 }
 
+/// Gives [list] room for at least [least] elements, so that it does not move until it has more.
+export positional fn reserve(of: &Supply, list: &Lists.List(T), least: u64) where T in zeroed {
+  if least <= length(list.memory) { return }
+  if not gives(&of) or not Growable.reserve(of = &list, least = least, from = &of.from) { of.mark_short() }
+}
+
 /// Has [list] go on in memory of this supply. Its elements may lie elsewhere now, such as on the stack or in an arena
 /// that is reset soon. If there is no memory it is empty.
 export positional fn take_in(of: &Supply, list: &Lists.List(T)) where T in zeroed {

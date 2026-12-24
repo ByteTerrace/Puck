@@ -6,7 +6,8 @@
 /// the bytes that they hold from the system, and the most that was in use at once. Below stands what lies in it, by the
 /// module and the field that owns it: how many lists, their elements, the bytes of one, the bytes of all elements, and
 /// the bytes of the memory that the lists have. `the rest` is what no list has now: blocks that lists left as they
-/// grew, what a pass took for a while, and texts. An arena that was given back before the phase ended is not there.
+/// grew, what a pass took for a while, and texts. An arena that was given back before the phase ended is not there. A
+/// long list of a program has an arena of its own ([Reserves]), so those count as many.
 raw module MemoryMap
 import Arenas
 import Builds
@@ -42,6 +43,19 @@ export struct Map {
   from: u64     // where that begins,
   used: u64     // and how much of it is in use.
   next: u32     // The row that is likely the next: the arenas of a kind have the same lists in the same order.
+}
+
+// Goes through [g], which is what one of the reserves called [name] is for: a long list has an arena of its own there.
+positional fn merged(r: &Map, name: [u8], g: &Merged.Merge) {
+  r.enter(name, &g.memory.small)
+  r.merge(&g)
+  let ranges = g.memory.ranges
+  for k in 0..length(ranges) {
+    let one = &ranges[k]
+    if not one.is_open() { continue }
+    r.enter(name, &one)
+    r.merge(&g)
+  }
 }
 
 // Goes on with the arena [a], which is one of those called [name].
@@ -316,6 +330,20 @@ positional fn checked(r: &Map, kind: [u8], at: u64) {
   r.list("Planning.Plans.waits", &p.waits)
 }
 
+positional fn made(r: &Map, at: u64) {
+  if at == 0 { return }
+  let one = &Sessions.made_at(at)[0]
+  r.enter("Sessions.Made.arena", &one.arena)
+  r.put("Sessions.Made", at, 1, size(Sessions.Made), size(Sessions.Made))
+  r.table("Sessions.Made.interface", one.interface)
+  r.table("Sessions.Made.signatures", one.signatures)
+  r.table("Sessions.Made.waits", one.waits)
+  r.table("Sessions.Made.passes", one.passes)
+  r.table("Sessions.Made.layout", one.layout)
+  r.module(&one.module)
+  r.checked("Checking.Checking.kept_arena", one.whole)
+}
+
 /// Looks at the memory that the command itself keeps.
 export positional fn shell(r: &Map, m: &Shell.Shell) { r.enter("Shell.Shell.arena", &m.arena) }
 
@@ -339,8 +367,7 @@ export positional fn session(r: &Map, s: &Sessions.Session) {
   r.list("Sessions.Session.extra", &s.extra)
   r.enter("Sessions.Session.code.arena", &s.code.arena)
   r.code(&s.code, &s.made)
-  r.enter("Sessions.Session.merge.arena", &s.merge.arena)
-  r.merge(&s.merge)
+  r.merged("Sessions.Session.merge.memory", &s.merge)
   r.enter("Sessions.Session.trial_arena", &s.trial_arena)
   if s.types != 0 {
     let t = &view_from_pointer(&[Types.Table], ptr(s.types), 1)[0]
@@ -357,11 +384,11 @@ export positional fn session(r: &Map, s: &Sessions.Session) {
   for one in s.sources.used() { r.file(one.file) }
   for one in s.parts.used() {
     if one.file != (s.sources.get(one.source) else Sessions.Source()).file { r.file(one.file) }
-    r.checked("Checking.Checking.kept_arena", one.made)
+    r.made(one.made)
     r.checked("Checking.Checking.kept_arena, with tests", one.tested)
     if one.realm != 0 { r.enter("Sessions.Realm.arena", &Sessions.realm_at(one.realm)[0].arena) }
   }
-  for at in s.extra.used() { r.checked("Checking.Checking.kept_arena, in Session.extra", at) }
+  for at in s.extra.used() { r.enter("Sessions.Session.extra", &view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0]) }
 }
 
 positional fn linked(r: &Map, l: &Linker.Linked) {
@@ -376,14 +403,11 @@ positional fn linked(r: &Map, l: &Linker.Linked) {
 
 /// Looks at all that a program is made in.
 export positional fn work(r: &Map, w: &Programs.Work) {
-  r.enter("Programs.Work.merge.arena", &w.merge.arena)
-  r.merge(&w.merge)
+  r.merged("Programs.Work.merge.memory", &w.merge)
   r.enter("Programs.Work.code.arena", &w.code.arena)
   r.code(&w.code, &w.made)
-  r.merge(&w.merge)
   let l = &w.linker
   r.enter("Linker.Linker.arena", &l.arena)
-  r.merge(&w.merge)
   r.table("Linker.Linker.names", l.names)
   r.list("Linker.Linker.terms", &l.terms)
   r.list("Linker.Linker.platforms", &l.platforms)

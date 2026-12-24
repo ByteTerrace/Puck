@@ -11,8 +11,11 @@
 module Merged
 import Arenas
 import Edited
+import Growable
 import Lists
+import Pages
 import Pir
+import Reserves
 import Spans
 import Supplies
 import Texts
@@ -28,7 +31,7 @@ export struct Origin { module: u32 = 0 mark: u32 = 0 }
 
 /// Modules that are being put together.
 export struct Merge {
-  arena: Arenas.Arena
+  memory: Reserves.Reserve
   room: Supplies.Supply
   to: Pir.Module
   main: u32                     /// The name of the first module, in the symbols of [to].
@@ -43,11 +46,25 @@ export struct Merge {
 // What the names of a module are in the whole: those that its steps call, and those of its tables and cells.
 struct Names { calls: &[u32] tables: &[u32] shapes: &[u32] }
 
-/// Has [g] hold nothing, as it did when its room was opened.
-export positional fn clear(g: &Merge) {
+/// Opens [g], which holds nothing. It stays where it is until [close]. Returns `false` if the system gives no memory.
+export positional fn open(g: &Merge, by: &Pages.System) -> bool {
+  if not g.memory.open(by = &by) { return false }
+  g.room.open(&g.memory.source)
+  return true
+}
+
+/// Gives back what [g] took.
+export positional fn close(g: &Merge) { g.memory.close() }
+
+/// Has [g] hold nothing, as it did when it was opened, and [c] and [to] hold nothing either, for passes over what comes
+/// into [g] now.
+export positional fn clear(g: &Merge, c: &Edited.Code, to: &Edited.Written) {
   let empty = stack(Pir.Module)
-  g.arena.reset(0)
-  g.room.open(&g.arena.source)
+  g.memory.reset()
+  g.room.open(&g.memory.source)
+  c.arena.reset(0)
+  c.forget(&to, false)
+  c.rows.open(&g.memory.source)
   g.to = empty
   Edited.empty(&g.linked, false)
   Edited.empty(&g.origins, false)
@@ -303,24 +320,18 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
 
 /// Puts the symbols that [step] of [body] names behind [to]: what it calls and hands over, and the table, the cell or
 /// the function whose address it takes.
-export positional fn put_named(
-  room: &Supplies.Supply,
-  m: &Pir.Module,
-  body: &Pir.Body,
-  step: Pir.Step,
-  to: &Lists.List(u32),
-) {
+export positional fn put_named(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body, step: Pir.Step, to: &Lists.List(u32)) {
   if step.op == .call or step.op == .lookup or step.op == .address or step.op == .split {
-    room.push(&to, step.symbol)
+    c.room.push(&to, step.symbol)
   }
   if step.op == .call {
     for one in step.extra.each(body.fillers) {
-      if one.symbol != 0 { room.push(&to, one.symbol) }
+      if one.symbol != 0 { c.room.push(&to, one.symbol) }
     }
   }
   if step.op == .hash_values {
-    room.push(&to, hashes(&room, &m, hash_start))
-    room.push(&to, hashes(&room, &m, hash_fold))
+    c.room.push(&to, hashes(&c.rows, &m, hash_start))
+    c.room.push(&to, hashes(&c.rows, &m, hash_fold))
   }
 }
 
@@ -343,8 +354,11 @@ export positional fn by_symbol(room: &Supplies.Supply, m: &Pir.Module) -> &[u32]
 }
 
 /// Leaves only the functions of [m] that [roots] reach, with the tables, cells and externals that these name. If
-/// [nearest] says so they stand in the order in which a search in breadth finds them, and otherwise in their own.
-export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, roots: [u32], nearest: bool) {
+/// [nearest] says so they stand in the order in which a search in breadth finds them, and otherwise in their own. The
+/// code of the others goes away with them ([Edited.tidy]).
+export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) {
+  let room = &c.room
+  let kept = &c.rows
   let rows = by_symbol(&room, &m)
   // A hash may name symbols that are not there yet.
   let places: &[u32] = room.zeros(u64(m.symbols.count) + 2)
@@ -363,7 +377,7 @@ export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, roots: [u32], 
     if row == 0 { continue }
     let f = m.functions.used()[row - 1] else { break }
     if not Pir.show(of = &m, function = f, to = &body) { return }
-    for step in body.steps { put_named(&room, &m, &body, step, &waiting) }
+    for step in body.steps { put_named(&c, &m, &body, step, &waiting) }
   }
   let functions = stack(Lists.List(Pir.Function))
   let tables = stack(Lists.List(Pir.Table))
@@ -384,22 +398,24 @@ export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, roots: [u32], 
     for one in m.cells.used() { own[one] = 1 else { break } }
     for symbol in found.used() {
       let row = rows[symbol] else 0
-      if row != 0 { if let one = m.functions.used()[row - 1] { room.push(&functions, one) } }
+      if row != 0 { if let one = m.functions.used()[row - 1] { kept.push(&functions, one) } }
       let table = kinds[symbol] else 0
-      if table != 0 { if let one = m.tables.used()[table - 1] { room.push(&tables, one) } }
-      if (own[symbol] else 0) != 0 { room.push(&cells, symbol) }
+      if table != 0 { if let one = m.tables.used()[table - 1] { kept.push(&tables, one) } }
+      if (own[symbol] else 0) != 0 { kept.push(&cells, symbol) }
       let external = outside[symbol] else 0
-      if external != 0 { if let one = m.externals.used()[external - 1] { room.push(&externals, one) } }
+      if external != 0 { if let one = m.externals.used()[external - 1] { kept.push(&externals, one) } }
     }
   } else {
-    for one in m.functions.used() { if (places[one.name] else 0) != 0 { room.push(&functions, one) } }
-    for one in m.tables.used() { if (places[one.name] else 0) != 0 { room.push(&tables, one) } }
-    for one in m.cells.used() { if (places[one] else 0) != 0 { room.push(&cells, one) } }
-    for one in m.externals.used() { if (places[one.name] else 0) != 0 { room.push(&externals, one) } }
+    for one in m.functions.used() { if (places[one.name] else 0) != 0 { kept.push(&functions, one) } }
+    for one in m.tables.used() { if (places[one.name] else 0) != 0 { kept.push(&tables, one) } }
+    for one in m.cells.used() { if (places[one] else 0) != 0 { kept.push(&cells, one) } }
+    for one in m.externals.used() { if (places[one.name] else 0) != 0 { kept.push(&externals, one) } }
   }
-  if room.short { return }
+  if room.short or kept.short { return }
+  Growable.free(of = &m.functions, from = &kept.from)
   m.functions = functions
   m.tables = tables
   m.cells = cells
   m.externals = externals
+  c.tidy(&m, true)
 }

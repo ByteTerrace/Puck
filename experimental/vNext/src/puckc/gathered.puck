@@ -162,7 +162,7 @@ positional fn add_image(
     let f = Pir.function(of = &s.merge.to, symbol = row.symbol) else { continue }
     if f.effect != .gpu { g.room.push(&roots, row.symbol) }
   }
-  let written = &Sessions.checked_at(part.made)[0].checking.module
+  let written = &Sessions.made_at(part.made)[0].module
   let only: [u8] = if part.has_entry then "entry" else ""
   if rows.count == 0 and s.linked(at, &written, false, only) == 0 { return }
   for f in written.functions.used() {

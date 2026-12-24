@@ -20,10 +20,12 @@ import Interfaces
 import Kinds
 import Linker
 import Lists
+import Located
 import Merged
 import Pages
 import Pir
 import Programs
+import Reserves
 import Selection
 import Sessions
 import Spans
@@ -36,6 +38,7 @@ const nowhere: u32 = Pir.nowhere
 
 /// What code is made and priced with, once. It is large and stays where it is while it is open.
 export struct Bench {
+  memory: Reserves.Reserve  // The rows of the module that change, and [why].
   code: Edited.Code
   made: Edited.Written
   linker: Linker.Linker
@@ -57,9 +60,10 @@ export positional fn open(b: &Bench, by: &Pages.System, upper: bool) -> bool {
   b.upper = upper
   b.core = if upper then Cores.high else Cores.low
   let target = Backend.Target(executable = false, platform = .win64, upper = upper)
-  if not b.code.arena.open(by = &by, most = 1 << 36) { return false }
+  if not b.code.arena.open(by = &by, most = 1 << 36) or not b.memory.open(by = &by) { return false }
   b.code.room.open(&b.code.arena.source)
-  b.why = b.code.room.zeros(1024)
+  b.code.rows.open(&b.memory.source)
+  b.why = b.code.rows.zeros(1024)
   return b.linker.open(target = target, by = &by)
 }
 
@@ -68,6 +72,7 @@ export fn close(b: &Bench) {
   if b.has_cost { b.cost.close() }
   b.linker.close()
   b.code.arena.close()
+  b.memory.close()
 }
 
 /// What was wrong when there was no code.
@@ -89,11 +94,11 @@ export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bo
   }
   let c = &b.code
   Supplied.run(&c, &b.made, &m)
-  Merged.keep(&c.room, &m, roots, false)
-  let says: &[Inliner.Says] = c.room.zeros(m.functions.count)
+  Merged.keep(&c, &m, roots, false)
+  let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
   Views.fill(to = says, value = .kept | .stays)
   Inliner.run(&c, &b.made, &m, says)
-  return not c.room.short
+  return not c.room.short and not c.rows.short
 }
 
 /// Makes the machine code of [m] and opens the price model for it.
@@ -399,11 +404,11 @@ export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -
   let part = s.parts.get(at) else { return false }
   if part.made == 0 { return false }
   let r = &s.room
-  let checked = &Sessions.checked_at(part.made)[0]
+  let checked = &Sessions.made_at(part.made)[0]
   let face = stack(Interfaces.Interface)
-  if not s.read_face(checked.interface.used(), &face) { return false }
+  if not s.read_face(checked.interface, &face) { return false }
   let own = stack(Pir.Module)
-  own = checked.checking.module
+  own = checked.module
   let functions = face.functions
   let from = to.count
   for f in functions {
@@ -456,7 +461,7 @@ export positional fn byte_of(s: &Sessions.Session, mark: u32, outer: bool) -> u3
   if from.mark == 0 { return 0 }
   let part = s.parts.get(from.module) else { return 0 }
   if part.made == 0 { return 0 }
-  return Sessions.checked_at(part.made)[0].checking.start(from.mark)
+  return Located.start_of(&s.file_of(from.module)[0].tree, from.mark)
 }
 
 /// The cycles of a statement, with 8 fractional bits.
@@ -491,7 +496,7 @@ positional fn is_caller(name: [u8]) -> bool {
 export positional fn alone(s: &Sessions.Session, at: u32, name: [u8]) -> u32? {
   let part = s.parts.get(at) else { return none }
   if part.made == 0 { return none }
-  if not linked(&s, at, &Sessions.checked_at(part.made)[0].checking.module, name) { return none }
+  if not linked(&s, at, &Sessions.made_at(part.made)[0].module, name) { return none }
   let symbol = Pir.find(of = &s.merge.to, name = name) else { return none }
   let f = Pir.function(of = &s.merge.to, symbol = symbol) else { return none }
   if f.effect == .gpu or any(for x in f.takes.each(s.merge.to.openings.used()) { x.is_type }) { return none }

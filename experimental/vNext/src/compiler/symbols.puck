@@ -51,7 +51,7 @@ export struct Page {
   node: u32 = 0              /// In the tree of that.
   kind: Grammar.SyntaxKind = .Module
   implements: [u8] = ""      /// The interface that it implements, or nothing.
-  /// What the first program that has the module made of it: the address of its [Checker.Checked], or 0, that of the
+  /// What the first program that has the module made of it: the address of its [Sessions.Made], or 0, that of the
   /// session, and its place in [Sessions.Session.parts].
   made: u64 = 0
   session: u64 = 0
@@ -284,6 +284,7 @@ export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> 
   if not s.open(by = &t.by) { return [] }
   whole.session = u64(address(s))
   s.asked = asked | .names
+  s.keeps = true
   // What asks for the waits plays the program, and has no state from before.
   s.makes = asked & .waits != .none
   let given = stack(Lists.List(u32))
@@ -361,13 +362,13 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
     var item = next_item(&tree, node, nowhere)
     var next = next_item(&tree, node, item)
     let lines = stack(Texts.Cursor)
-    var made = part.made
+    var checked = Sessions.made_at(part.made)[0].whole
     let has_tests = any(for n in node..tree.node(node).next { tree.kind(n) == .Example })
     if has_tests {
       let place = s.examined(k)
-      if place != 0 { made = place }
+      if place != 0 { checked = place }
     }
-    lines.rest = References.write(&Sessions.checked_at(made)[0].checking)
+    lines.rest = References.write(&Sessions.checked_at(checked)[0].checking)
     while length(lines.rest) > 0 bound nowhere {
       let start = number(&lines)
       let end = number(&lines)

@@ -91,9 +91,9 @@ positional fn is_open(m: &Pir.Module, s: &Supplier, symbol: u32) -> bool depth d
 // ---- What is to be made
 
 positional fn is_there(c: &Edited.Code, s: &Supplier, symbol: u32) -> bool {
-  while s.there.count <= symbol and not c.room.short bound nowhere {
-    c.room.push(&s.there, 0)
-    c.room.push(&s.effects, .pure)
+  while s.there.count <= symbol and not c.rows.short bound nowhere {
+    c.rows.push(&s.there, 0)
+    c.rows.push(&s.effects, .pure)
   }
   let was = s.there.get(symbol) else 1
   let _ = s.there.set(index = symbol, item = 1)
@@ -125,27 +125,27 @@ positional fn ask(c: &Edited.Code, m: &Pir.Module, s: &Supplier, job: Job) {
   if is_there(&c, &s, job.name) { return }
   let f = m.functions.used()[job.of - 1] else { return }
   let _ = s.effects.set(index = job.name, item = effects(&m, &s, f.effect, job.given))
-  c.room.push(&s.jobs, job)
+  c.rows.push(&s.jobs, job)
 }
 
 // The symbol of the name [first] with the names of what [given] says stands for behaviours.
 positional fn named_for(c: &Edited.Code, m: &Pir.Module, s: &Supplier, first: u32, given: Given) -> u32 {
   Edited.empty(&s.text, true)
-  c.room.push_all(&s.text, Pir.text(of = &m, symbol = first))
-  if given.into.count == 0 { c.room.push_all(&s.text, "'") }
+  c.rows.push_all(&s.text, Pir.text(of = &m, symbol = first))
+  if given.into.count == 0 { c.rows.push_all(&s.text, "'") }
   for k in 0..given.into.count {
     let one = given.into.each(s.into.used())[k] else { break }
-    c.room.push_all(&s.text, "'")
-    c.room.push_all(&s.text, Pir.text(of = &m, symbol = one.target))
+    c.rows.push_all(&s.text, "'")
+    c.rows.push_all(&s.text, Pir.text(of = &m, symbol = one.target))
   }
-  return Merged.symbol_in(&c.room, &m, s.text.used())
+  return Merged.symbol_in(&c.rows, &m, s.text.used())
 }
 
 positional fn write_types(c: &Edited.Code, s: &Supplier, types: Spans.Span) {
   for k in 0..types.count {
     let type = types.each(s.types.used())[k] else { break }
-    c.room.push(&s.text, '_')
-    c.room.push_all(&s.text, PirText.type_text(of = type, to = stack([u8; PirText.longest_type])))
+    c.rows.push(&s.text, '_')
+    c.rows.push_all(&s.text, PirText.type_text(of = type, to = stack([u8; PirText.longest_type])))
   }
 }
 
@@ -156,18 +156,18 @@ positional fn values(c: &Edited.Code, m: &Pir.Module, s: &Supplier, types: Spans
   let at = s.made
   for k in 0..types.count {
     let type = types.each(s.types.used())[k] else { break }
-    c.room.push(&m.values, Pir.Value(type = type, step = step))
+    c.rows.push(&m.values, Pir.Value(type = type, step = step))
     wrap(s.made += 1)
   }
   return Spans.since(at = at, end = s.made)
 }
 
 positional fn put_outcomes(c: &Edited.Code, m: &Pir.Module, s: &Supplier, types: Spans.Span) {
-  for one in types.each(s.types.used()) { c.room.push(&m.outcomes, Pir.Outcome(type = one)) }
+  for one in types.each(s.types.used()) { c.rows.push(&m.outcomes, Pir.Outcome(type = one)) }
 }
 
 positional fn put_run(c: &Edited.Code, m: &Pir.Module, run: Spans.Span) {
-  for k in 0..run.count { c.room.push(&m.operands, wrap(run.at + k)) }
+  for k in 0..run.count { c.rows.push(&m.operands, wrap(run.at + k)) }
 }
 
 // A function that stands for [target] among given functions with more values: it hands back unchanged what is not the
@@ -183,17 +183,17 @@ positional fn beside(
 ) -> u32 {
   if before.count + beside.count == 0 { return target }
   Edited.empty(&s.text, true)
-  c.room.push_all(&s.text, Pir.text(of = &m, symbol = target))
-  c.room.push_all(&s.text, "'beside_")
-  c.room.push_number(&s.text, before.count)
+  c.rows.push_all(&s.text, Pir.text(of = &m, symbol = target))
+  c.rows.push_all(&s.text, "'beside_")
+  c.rows.push_number(&s.text, before.count)
   write_types(&c, &s, before)
   write_types(&c, &s, beside)
-  let name = Merged.symbol_in(&c.room, &m, s.text.used())
+  let name = Merged.symbol_in(&c.rows, &m, s.text.used())
   if is_there(&c, &s, name) { return name }
   let effect = effect_of(&m, &s, target)
   let _ = s.effects.set(index = name, item = effect)
-  let takes = c.room.put_all(&s.types, opening.takes.each(m.types.used()))
-  let gives = c.room.put_all(&s.types, opening.gives.each(m.types.used()))
+  let takes = c.rows.put_all(&s.types, opening.takes.each(m.types.used()))
+  let gives = c.rows.put_all(&s.types, opening.gives.each(m.types.used()))
   let f = stack(Pir.Function)
   f = Pir.begin(of = &m)
   f.name = name
@@ -210,8 +210,8 @@ positional fn beside(
   // Their names are their numbers.
   for k in 0..s.made {
     let at = wrap(m.names.count - f.names.at)
-    c.room.push_all(&m.names, "v")
-    c.room.push_number(&m.names, k)
+    c.rows.push_all(&m.names, "v")
+    c.rows.push_number(&m.names, k)
     let count = wrap(m.names.count - f.names.at - at)
     if let value = &m.values.used()[wrap(f.values.at + k)] { value.name = Spans.Span(at = at, count = count) }
   }
@@ -221,21 +221,21 @@ positional fn beside(
   put_run(&c, &m, seen)
   let handed = Spans.Span(at = 0, count = wrap(m.operands.count - f.operands.at))
   let call = Pir.Step(op = .call, results = Spans.since(at = params, end = s.made), operands = handed, symbol = target)
-  c.room.push(&m.steps, call)
+  c.rows.push(&m.steps, call)
   put_run(&c, &m, results)
   put_run(&c, &m, others)
   put_run(&c, &m, last)
   let left = wrap(m.operands.count - f.operands.at - handed.count)
-  c.room.push(&m.steps, Pir.Step(op = .leave, operands = Spans.Span(at = handed.count, count = left)))
-  c.room.push(&m.regions, Pir.Region(params = Spans.Span(at = 0, count = params), end = 2, owner = nowhere))
-  for _ in 0..params { c.room.push(&m.params, Pir.Param()) }
+  c.rows.push(&m.steps, Pir.Step(op = .leave, operands = Spans.Span(at = handed.count, count = left)))
+  c.rows.push(&m.regions, Pir.Region(params = Spans.Span(at = 0, count = params), end = 2, owner = nowhere))
+  for _ in 0..params { c.rows.push(&m.params, Pir.Param()) }
   f.params.count = params
   put_outcomes(&c, &m, &s, gives)
   put_outcomes(&c, &m, &s, before)
   put_outcomes(&c, &m, &s, s.now.carried)
   f.gives.count = wrap(m.outcomes.count - f.gives.at)
   Pir.finish(of = &m, function = &f)
-  c.room.push(&m.functions, f)
+  c.rows.push(&m.functions, f)
   return name
 }
 
@@ -267,8 +267,8 @@ positional fn joined(c: &Edited.Code, a: Spans.Span, b: Spans.Span, d: Spans.Spa
 
 positional fn types_of(c: &Edited.Code, s: &Supplier, a: Spans.Span, b: Spans.Span) -> Spans.Span {
   let at = s.types.count
-  for v in c.listed(a) { c.room.push(&s.types, c.type(v)) }
-  for v in c.listed(b) { c.room.push(&s.types, c.type(v)) }
+  for v in c.listed(a) { c.rows.push(&s.types, c.type(v)) }
+  for v in c.listed(b) { c.rows.push(&s.types, c.type(v)) }
   return Spans.since(at = at, end = s.types.count)
 }
 
@@ -414,7 +414,7 @@ positional fn supply(
     count = clamp(count + 1)
   }
   let inner = Given(
-    into = c.room.put_all(&s.into, found[0..count]),
+    into = c.rows.put_all(&s.into, found[0..count]),
     carried = types_of(&c, &s, carried, more),
     shared = types_of(&c, &s, shared, seen),
   )
@@ -450,7 +450,7 @@ positional fn version(
     same.name = job.name
     return same
   }
-  c.forget(&to, true)
+  c.renew(&to)
   c.read(&body)
   s.now = job.given
   s.made = 0
@@ -479,20 +479,20 @@ positional fn version(
       var param = body.params[was] else Pir.Param()
       if f.stage == .none { param.binding = Pir.Binding() }
       if param.times != nowhere and param.times >= at { param.times = wrap(param.times + carried.count) }
-      c.room.push(&m.params, param)
+      c.rows.push(&m.params, param)
     }
     made.params.count = all.count
-    made.gives = c.room.put_all(&m.outcomes, f.gives.each(m.outcomes.used()))
+    made.gives = c.rows.put_all(&m.outcomes, f.gives.each(m.outcomes.used()))
     for k in 0..job.given.carried.count {
       let type = job.given.carried.each(s.types.used())[k] else { break }
-      c.room.push(&m.outcomes, Pir.Outcome(type = type))
+      c.rows.push(&m.outcomes, Pir.Outcome(type = type))
     }
     made.gives.count = wrap(m.outcomes.count - made.gives.at)
   }
   let rows = stack(Pir.Function)
   rows = Pir.begin(of = &m)
   if not Edited.write(&c, 0, &to) { return f }
-  Edited.put_into(&to, &m, &c, &c.room)
+  Edited.put_into(&to, &m, &c, &c.rows)
   Pir.finish(of = &m, function = &rows)
   made.steps = rows.steps
   made.values = rows.values
@@ -511,31 +511,31 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   Closed.run(&c, &to, &m)
   if m.openings.count == 0 or not any(for f in m.functions.used() { f.takes.count != 0 }) { return }
   let s = stack(Supplier)
-  s.rows = Merged.by_symbol(&c.room, &m)
-  s.named = c.room.zeros(m.symbols.count)
-  s.asks = c.room.zeros(m.symbols.count)
+  s.rows = Merged.by_symbol(&c.rows, &m)
+  s.named = c.rows.zeros(m.symbols.count)
+  s.asks = c.rows.zeros(m.symbols.count)
   for one in m.functions.used() {
     for each in one.takes.each(m.openings.used()) { s.named[each.name] = true else { break } }
   }
   let written_count = m.functions.count
-  let written = c.room.copy(m.functions.used())
+  let written = c.rows.copy(m.functions.used())
   let own = stack(Lists.List(Pir.Function))
   for k in 0..m.functions.count {
     let f = written[k] else { break }
     if f.takes.count != 0 {
-      c.room.push(&own, Closed.hollow(&c.room, &m, f))
+      c.rows.push(&own, Closed.hollow(&c.rows, &m, f))
     } else if not is_open(&m, &s, f.name) {
-      c.room.push(&own, version(&c, &to, &m, &s, f, Job(of = k + 1, name = f.name, given = Given())))
+      c.rows.push(&own, version(&c, &to, &m, &s, f, Job(of = k + 1, name = f.name, given = Given())))
     }
   }
   var next: u32 = 0
-  while next < s.jobs.count and not c.room.short bound nowhere {
+  while next < s.jobs.count and not c.rows.short bound nowhere {
     let job = s.jobs.used()[next] else { break }
     next += 1
     let f = written[job.of - 1] else { continue }
-    c.room.push(&own, version(&c, &to, &m, &s, f, job))
+    c.rows.push(&own, version(&c, &to, &m, &s, f, job))
   }
   // What [beside] made stands behind those that were there.
-  for k in written_count..m.functions.count { c.room.push(&own, m.functions.used()[k] else Pir.Function()) }
+  for k in written_count..m.functions.count { c.rows.push(&own, m.functions.used()[k] else Pir.Function()) }
   m.functions = own
 }

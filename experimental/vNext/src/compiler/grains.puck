@@ -37,7 +37,13 @@ export positional fn split(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module,
   let tried = stack(Pir.Module)
   tried = m
   Edited.own_rows(&r, &tried)
+  // The copy grows beside itself and not beside [m].
+  let rows = c.rows
+  c.rows.open(&arena.source)
   Shares.run(&c, &to, &tried, &trials, true, false, &told)
+  let is_short = c.rows.short
+  c.rows = rows
+  if is_short { c.rows.mark_short() }
   for one in trials.used() {
     var priced = one
     priced.time = time_of(&r, &by, &tried, one)
