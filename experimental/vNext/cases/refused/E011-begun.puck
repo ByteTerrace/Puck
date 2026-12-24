@@ -1,0 +1,27 @@
+// What a struct begins anew with is kept as long as what is assigned to its members.
+module Wrong
+struct Ring { items: [[u8]; 3] name: [u8] = "" }
+struct Two { all: [Ring; 2] }
+fn one(to: &Ring) {
+  let own = stack([u8; 4])
+  to = Ring(name = own)  // says E011
+}
+fn part(to: &Two, i: u32 in 0..2) {
+  let own = stack([u8; 4])
+  to.all[i] = Ring(name = own)  // says E011
+}
+fn each(to: &[Ring; 3]) {
+  let own = stack([u8; 4])
+  to = Ring(name = own)  // says E011
+}
+fn given() -> [u8] {
+  let ring = stack(Ring)
+  let own = stack([u8; 4])
+  ring = Ring(name = own)
+  return ring.name  // says E011
+}
+fn fill(to: &[T; 3], with: T) where T in any { to = with }
+fn filled(to: &[[u8]; 3]) {
+  let own = stack([u8; 4])
+  fill(to = &to, with = own)  // says E011 placeholder "`fill` may keep `with`"
+}

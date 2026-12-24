@@ -1,5 +1,0 @@
-// A constant is a number, or a struct of numbers, that is the same on every machine.
-module Missing
-fn half(t: fixed64) -> fixed64? { if t == 0 { return none } return t / 2 }
-// says A004 placeholder
-const is_one: bool = half(t = 2) == 1

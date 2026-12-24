@@ -36,6 +36,7 @@ import Limbs
 import Locals
 import Lanes
 import Learned
+import Lists
 import Matches
 import Natives
 import Numbers
@@ -301,6 +302,7 @@ struct Way {
   dead: bool
   first: u32
   covered: u32
+  deepness: u32
 }
 
 // What came of a way: its code, what was learned there, and whether nothing gets to its end. What the merged locals
@@ -332,7 +334,9 @@ positional fn save(c: &Checking.Checking, was: u32) -> Way {
     locals = c.locals.count,
     dead = c.dead,
     covered = c.covered,
+    deepness = c.deepness,
   )
+  c.deepness = sat(c.deepness + 1)
   for local in c.locals.used() { c.kept.push(&c.saved, local.value) }
   return way
 }
@@ -367,6 +371,7 @@ positional fn back(c: &Checking.Checking, way: Way) {
   c.forget(way.meanings)
   c.dead = way.dead
   c.covered = way.covered
+  c.deepness = way.deepness
 }
 
 /// Whether the field at [nth] of the state has a value from `migrate` on every way that leads here.
@@ -542,6 +547,9 @@ positional fn current(c: &Checking.Checking, merged: Spans.Span, nth: u32) -> u3
 // ends it.
 positional struct Guard { here: u32 merged: Spans.Span way: Way }
 
+// The most ways that lie in each other. What makes machine code of them goes 1024 regions deep.
+const most_ways: u32 = 1000
+
 positional fn enter(c: &Checking.Checking, merged: Spans.Span) -> Guard {
   let left = (c.locals.get(c.left) else Checking.Local()).value
   let zero = c.draft.constant(.u32, 0, c.labels.c)
@@ -610,6 +618,16 @@ struct Rest { part: Part = .whole loop_: Turns.Loop = Turns.Loop(node = 0, body 
 
 // Walks through the statements of the block [node] from [first] on, of which [rest] is to do.
 positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
+  let guards = stack(Lists.List(Guard))
+  walk(&c, &guards, node, first, rest)
+  for _ in 0..guards.count {
+    let guard = guards.pop() else { return }
+    leave_it(&c, guard)
+  }
+}
+
+// The same, up to the end of what [guards] has begun by then: whatever may leave the block begins one more.
+positional fn walk(c: &Checking.Checking, guards: &Lists.List(Guard), node: u32, first: u32, rest: Rest) {
   var at = first
   var now = rest
   let around = c.draft.standing()
@@ -671,8 +689,9 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
         else may_leave(&c, if ran == .past then past(&c, at) else at) and has_left(&c, before)
     let from = if now.part == .whole then next else at
     if from != nowhere and now.part == .given and c.kind(value) == .Block {
-      behind(&c, node, at, now, 0) else { c.stop(.deep_statements, from) }
-      return
+      behind(&c, &guards, node, at)
+      if c.deepness > most_ways { c.stop(.deep_ways, at) }
+      continue
     }
     if (from != nowhere or (node == c.test.block and not c.dead)) and leaves {
       let start = if now.part == .whole then next
@@ -680,10 +699,8 @@ positional fn run(c: &Checking.Checking, node: u32, first: u32, rest: Rest) {
           else if now.part == .given then at
           else body(&c, at)
       let hole = if now.part == .past then body(&c, at) else if now.part == .given then value else nowhere
-      let guard = enter(&c, left_to(&c, node, start, hole))
-      nested(&c, node, from, now) else { c.stop(.deep_statements, from) }
-      leave_it(&c, guard)
-      return
+      c.kept.push(&guards, enter(&c, left_to(&c, node, start, hole)))
+      if c.deepness > most_ways { c.stop(.deep_ways, at) }
     }
     at = from
   }
@@ -704,15 +721,6 @@ positional fn is_left(c: &Checking.Checking) -> bool {
 positional fn is_zero(c: &Checking.Checking, value: u32) -> bool {
   return c.draft.code.step(c.draft.code.maker(value)).op == .constant
       and c.draft.known(value)[0].range == Bounds.exactly(0)
-}
-
-positional fn nested(
-  c: &Checking.Checking,
-  node: u32,
-  first: u32,
-  rest: Rest,
-) depth Checking.most_nested bound Views.most {
-  run(&c, node, first, rest)
 }
 
 // Whether the statements of [node] from [first] on only choose what the function gives: `if a { return x } return y`.
@@ -803,20 +811,23 @@ positional fn is_asked(c: &Checking.Checking, found: Checking.Found) -> bool {
 // No locals that ways merge.
 const none: Spans.Span = Spans.Span()
 
-// Walks through what stands behind the check at [nth] of those of the value of the statement [at], which is all that is
-// behind that in the block [node]. If a check fails, the block of the `else` runs, for each of them again.
-positional fn behind(
+// Has [guards] begin what stands behind the checks of the value of the statement [at], which is all that is behind that
+// in the block [node]. If a check fails, the block of the `else` runs, for each of them again.
+positional fn behind(c: &Checking.Checking, guards: &Lists.List(Guard), node: u32, at: u32) {
+  let own = c.valued.get(c.valued.count - 1) else { return }
+  for nth in 0..own.checks.count { behind_one(&c, &guards, node, at, own, nth) }
+}
+
+// The same for the check at [nth] of [own].
+positional fn behind_one(
   c: &Checking.Checking,
+  guards: &Lists.List(Guard),
   node: u32,
   at: u32,
-  rest: Rest,
+  own: Checking.Valued,
   nth: u32,
-) depth Checking.most_nested bound Views.most {
-  let own = c.valued.get(c.valued.count - 1) else { return }
-  if nth >= own.checks.count {
-    run(&c, node, at, rest)
-    return
-  }
+) {
+  if not c.goes_on() { return }
   let check = c.checks.get(own.checks.at + nth) else { return }
   let loops = c.loops
   let around = c.draft.standing()
@@ -843,8 +854,7 @@ positional fn behind(
   c.draft.region = check.region
   Counts.replay(&c, check.region)
   c.learned.again(&c.draft, check.kept)
-  behind(&c, node, at, rest, wrap(nth + 1))
-  leave_it(&c, guard)
+  c.kept.push(&guards, guard)
 }
 
 // Walks through the block [node] of an `else` behind something that can fail.
@@ -1427,8 +1437,23 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   return plain.gives == .nothing or c.goes_on()
 }
 
+// Has the variable that the assignment [node] is for be there again where one before was refused. Returns whether it can
+// go on: nobody knows a value that is worked out from the refused one.
+positional fn takes_up(c: &Checking.Checking, node: u32) -> bool {
+  let target = c.target(node)
+  let what = if c.kind(target) == .Name then c.meant(target) else Checking.Meaning()
+  let own = c.locals.get(if what.means == .local then what.at else nowhere) else { return true }
+  if own.refused == nowhere { return true }
+  if Checking.reads(&c, c.part(node, max(c.count(node), 1) - 1), own.label) {
+    c.stop(.fault, node)
+    return false
+  }
+  c.mean(own.label, .local, own.refused)
+  return true
+}
+
 positional fn assign(c: &Checking.Checking, node: u32) {
-  if Turns.follows(&c, node) { return }
+  if Turns.follows(&c, node) or not takes_up(&c, node) { return }
   if c.migrates and Heirs.is_state(&c, Expressions.rooted(&c, c.target(node))) {
     TellEarlier.written(&c, node)
     return
@@ -2049,12 +2074,19 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
       }
     }
     let type = c.entered(Types.Type(form = .special, name = c.run("unknown")))
+    let before = if assigned then c.meant(c.target(node)).at else nowhere
+    let was = c.locals.get(before) else Checking.Local()
     for k in 0..names {
       let word = if assigned then c.word(c.target(node), 0)
           else if split_names then c.word(all, wrap(2 * k + 1))
           else c.word(node, 1)
       let name = c.name(word)
-      let local = Checking.Local(label = name, type = type, changes = kind == .Var)
+      let local = Checking.Local(
+        label = name,
+        type = type,
+        changes = kind == .Var or was.changes,
+        refused = if not was.changes or was.refused != nowhere then was.refused else before,
+      )
       if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, local)) }
     }
   }
@@ -2591,10 +2623,10 @@ positional fn goes_on(c: &Checking.Checking, node: u32, g: Goes) depth Checking.
     c.loops = loops_before(&c, next)
     if has_left(&c, before) {
       let guard = enter(&c, left_to(&c, node, next, nowhere))
-      nested(&c, node, next, Rest()) else { c.stop(.deep_statements, next) }
+      run(&c, node, next, Rest())
       leave_it(&c, guard)
     } else {
-      nested(&c, node, next, Rest()) else { c.stop(.deep_statements, next) }
+      run(&c, node, next, Rest())
     }
   }
   c.draft.stands(around)

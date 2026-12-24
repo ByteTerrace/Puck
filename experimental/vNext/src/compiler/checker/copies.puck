@@ -144,9 +144,7 @@ export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32)
   let is = c.row(to.type).is
   let bytes = sat(i64(is.count) * Records.stride(&c, is.of))
   let of = c.row(is.of)
-  if of.traits & (.holds_view | .holds_address | .open | .peopled) != .none or bytes > greatest(u32) {
-    c.stop(.values_in_memory, node)
-  }
+  if of.traits & .peopled != .none or bytes > greatest(u32) { c.stop(.values_in_memory, node) }
   if not c.goes_on() { return }
   let seen = Places.seen(&c, to)
   let array = c.entered(Types.Type(form = .array, of = is.of, count = is.count))
@@ -158,6 +156,7 @@ export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32)
     Places.forget(&c)
     return
   }
+  if of.traits & (.holds_view | .holds_address | .open) != .none { c.stop(.values_in_memory, node) }
   let into = Operators.held(&c, seen.at).value
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   let from = Expressions.array_at(&c, is, node)

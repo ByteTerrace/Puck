@@ -239,11 +239,13 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
     }
     let inferred = inferred_type(&c, value)
     let is = c.row(inferred).is
-    if inferred == 0 or is.form != .plain or is.lanes != 1 {
+    if c.row(inferred).traits & .in_place != .none { TellTypes.constant_part(&c, value, inferred) }
+    if inferred == 0 {
       if c.kind(value) == .Block { TellTypes.constant_block(&c, value) } else { c.stop(.constant_with_its_type, value) }
-      return
     }
-    to.type = Records.said(&c, c.plain(is.kind))
+    if not c.goes_on() { return }
+    // A number goes without the limits of what gives it, and all else is of the type of that.
+    to.type = Records.said(&c, if is.form == .plain and is.lanes == 1 then c.plain(is.kind) else inferred)
     c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))
   } else {
     let type = c.part(it.node, 0)
