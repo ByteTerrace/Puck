@@ -40,6 +40,7 @@ export const never: u32 = nowhere
 export struct Most {
   gates: u32 = 400000   /// The gates that it makes.
   quick: u64 = 20000    /// The steps of a proof before it is worth while to ask for one case after another.
+  steps: u64 = patience  /// Those of all proofs for one question together.
 }
 
 // The most steps of the code that make the gates.
@@ -143,7 +144,8 @@ export struct Walk {
   log: Lists.List(u32)
   lines: Lists.List(Line)
   left: u32
-  quick: u64                      // What [Most.quick] says.
+  quick: u64                      // What [Most.quick] says,
+  patience: u64                   // and [Most.steps].
   why: Why                         // Why the code was not gone through to its end.
   tells: bool                      // Whether somebody wants to read the questions, as [files] with the names [called].
   called: [u8]
@@ -284,6 +286,7 @@ export positional fn begin(w: &Walk, room: &Supplies.Supply, most: Most) {
   w.is_small = length(desk) < desk_bytes
   w.left = most_steps
   w.quick = most.quick
+  w.patience = most.steps
   Circuits.begin(&w.c, most.gates)
   Ways.begin(&w.here, &room)
 }
@@ -610,16 +613,16 @@ positional fn pinned(w: &Walk, word: Spans.Span) -> Spans.Span {
 }
 
 /// Does what [ask] does, and where that does not come to an end soon asks for each case of a word on which much hangs
-/// ([Split]). All of it together takes [patience] steps at most.
+/// ([Split]). All of it together takes [Walk.patience] steps at most.
 export positional fn decide(w: &Walk, bit: u32) -> Asked { return decided(&w, bit, (what, a, b) { }) }
 
 positional fn decided(w: &Walk, bit: u32, watch: fn(what: Audits.Event, a: u32, b: u32)) -> Asked {
-  let found = ask(&w, bit, if w.splits.count == 0 then patience else w.quick, Spans.Span())
+  let found = ask(&w, bit, if w.splits.count == 0 then w.patience else w.quick, Spans.Span())
   if found.answer != .unknown or w.splits.count == 0 { return found }
   // One question for the whole says more than one for each case ([tell_whole]).
   let tells = w.tells
   w.tells = false
-  let rest = apart(&w, bit, 0, sat(patience - found.steps), watch) else nothing
+  let rest = apart(&w, bit, 0, sat(w.patience - found.steps), watch) else nothing
   w.tells = tells
   return Asked(answer = rest.answer, steps = sat(found.steps + rest.steps), size = rest.size)
 }

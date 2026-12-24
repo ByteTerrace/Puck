@@ -67,6 +67,8 @@ struct Rule {
   is_any: bool
   // Which power of two each constant is that is asked to be one, from 1.
   power: u32
+  // The letters as they were met, whose words are the parameters of the question.
+  met: Lists.List(u32)
   // Whether no code has these types, or [Rules] refuses them; whether the right side is made and is no code that can be;
   // and whether something is there that nothing is known of.
   is_off: bool
@@ -156,6 +158,8 @@ positional fn letter(r: &Rule, term: Rules.Term, kind: Kinds.Kind) -> Given {
   }
   let made = Given(word = word, kind = kind)
   r.letters[nth] = made
+  c.room.push(&r.met, wrap(u32(nth)))
+  c.room.push(&r.w.params, word)
   let up = exactly(&r, made, exact + 1)
   if is_constant {
     r.lows[nth] = up
@@ -184,10 +188,29 @@ enum Asks: u8 {
   count = 4  // The left side shifts by it.
 }
 
+// Whether the condition of the rule cannot hold without the term [k]: it is all of it, or joined with the rest by `and`
+// alone.
+positional fn is_needed(terms: [Rules.Term], k: u32) -> bool {
+  let left = terms[1] else { return false }
+  let right = terms[wrap(1 + left.size)] else { return false }
+  var at = wrap(1 + left.size + right.size)
+  while at <= k bound Rules.most {
+    if at == k { return true }
+    let one = terms[at] else { return false }
+    if one.is != .step or one.op != .bits_and { return false }
+    let first = terms[wrap(at + 1)] else { return false }
+    let second = wrap(at + 1 + first.size)
+    at = if k < second then wrap(at + 1) else second
+  }
+  return false
+}
+
 positional fn asks_alone(terms: [Rules.Term], nth: u32) -> Asks {
   let own = terms[1] else { return .nothing }
   for k in 0..length(terms) {
     let term = terms[k]
+    // Behind an `or` or a `not` it says nothing of the constant.
+    if k > own.size and not is_needed(terms, k) { continue }
     let next = terms[k + 1] else { break }
     let after = terms[k + 2] else next
     let third = terms[k + 3] else after
@@ -269,7 +292,8 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   }
   if kind == .snorm16 and not op.is_comparison() and not is_order { mismatches(&r, is_left) }
   if kind == .ptr and not op.is_comparison() { mismatches(&r, is_left) }
-  if kind.is_signed() and (op == .rotate_left or op == .rotate_right) { mismatches(&r, is_left) }
+  let turns = op == .rotate_left or op == .rotate_right
+  if turns and kind != .u32 and kind != .u64 { mismatches(&r, is_left) }
   if (op == .negate or op == .absolute) and not is_signed(kind) { mismatches(&r, is_left) }
   if r.is_off or r.is_wrong or r.is_lost { return Given(word = Circuits.number(&c, 0, gives.width()), kind = gives) }
   var fits = Circuits.yes
@@ -438,9 +462,15 @@ positional fn worked(r: &Rule, op: Pir.Op, a: Given, b: Given) -> Given {
   if op == .divide {
     needs(&r, Circuits.any_of(&c, y))
     // By a power of two, or of numbers that are known.
-    if Circuits.known(&c, y) != none {
+    if Circuits.known(&c, y) != none and Circuits.at(&c, x, exact - 1) == Circuits.no {
       let whole = BitProofs.Lane(x = x, y = y, z = y, from = .u128, by = .u128, to = .u128)
-      needs(&r, Circuits.at(&c, x, exact - 1) ^ 1)
+      if let word = BitProofs.one_lane(&r.w, Pir.Step(op = op), whole) { return Given(word = word) }
+    }
+  }
+  if op == .remainder {
+    needs(&r, Circuits.any_of(&c, y))
+    if Circuits.known(&c, y) != none and Circuits.at(&c, x, exact - 1) == Circuits.no {
+      let whole = BitProofs.Lane(x = x, y = y, z = y, from = .u128, by = .u128, to = .u128)
       if let word = BitProofs.one_lane(&r.w, Pir.Step(op = op), whole) { return Given(word = word) }
     }
   }
@@ -488,7 +518,13 @@ positional fn given(r: &Rule, k: u32, is_right: bool) -> Given depth deepest bou
     if a.kind == .none and b.kind == .none and d.kind == .none { return worked(&r, term.op, a, b) }
     let kind = if term.op != .select and a.kind != .none then a.kind else if b.kind != .none then b.kind else d.kind
     let x = if term.op == .select then a else typed(&r, a, kind, term.wraps)
-    let y = if term.parts > 1 then typed(&r, b, kind, term.wraps) else x
+    var y = if term.parts > 1 then typed(&r, b, kind, term.wraps) else x
+    let by = r.terms[second] else term
+    if term.op == .remainder and by.is == .step and by.op == .negate and b.kind == .none {
+      // What is left has the sign of what is divided, so `x % -a` is `x % a` where `-a` fits.
+      let size = given(&r, wrap(second + 1), is_right) else Given()
+      y = typed(&r, size, kind, term.wraps)
+    }
     let z = if term.parts > 2 then typed(&r, d, kind, term.wraps) else y
     let wraps = is_sum(term.op) and (term.wraps or not (r.claims or not r.has_sums))
     if term.op != .select and (x.kind != y.kind or y.kind != z.kind) { mismatches(&r, not is_right) }
@@ -555,12 +591,21 @@ export struct Case {
   power: u32 = 0
   asked: u32 = 0  /// How many types were asked for.
   steps: u64 = 0  /// How many steps the search took.
+  /// The numbers for which the right side has another value, where some were found, in the room of the question.
+  found: [Number] = []
 }
+
+/// The number that a letter stands for in a counterexample.
+export struct Number { letter: u8 kind: Kinds.Kind value: u256 }
+
+// The most steps for one case. A rule is asked about once and used in all programs, so it may take five times as long as
+// a line of an `identity` ([BitProofs.patience]). Two numbers of 64 or 128 bits with an order between them need it.
+const patience: u64 = 100000000
 
 /// Proves the first rule of [terms] for [case].
 export positional fn prove(room: &Supplies.Supply, terms: [Rules.Term], case: &Case) -> Outcome {
   let r = stack(Rule)
-  BitProofs.begin(&r.w, &room, BitProofs.Most())
+  BitProofs.begin(&r.w, &room, BitProofs.Most(steps = patience))
   let made = proved(&r, terms, &case)
   return if BitProofs.is_short(&r.w) then .unknown else made
 }
@@ -588,7 +633,8 @@ positional fn proved(r: &Rule, terms: [Rules.Term], case: &Case) -> Outcome {
     let holds = given(&r, condition, false) else Given()
     if r.is_off or r.is_wrong { return .unmatched }
     if r.is_lost { return .unknown }
-    needs(&r, Circuits.any_of(&c, holds.word))
+    // A `not` turns all bits of a truth value over, of which the lowest says it.
+    needs(&r, Circuits.at(&c, holds.word, 0))
   }
   for k in 0..26 {
     let kind = r.letters[k].kind
@@ -617,6 +663,14 @@ positional fn proved(r: &Rule, terms: [Rules.Term], case: &Case) -> Outcome {
   case.steps = found.steps
   if found.answer == .never { return .proved }
   if found.answer == .unknown or r.w.unknowns.all.count != 0 { return .unknown }
+  let numbers = r.w.numbers.used()[r.w.numbers.count - r.met.count..] else []
+  let all: &[Number] = c.room.zeros(length(numbers))
+  let met = r.met.used()
+  for k in 0..length(all) {
+    let nth = met[k] else 0
+    all[k] = Number(letter = 'a' + u8(min(nth, 25)), kind = r.letters[min(nth, 25)].kind, value = numbers[k] else 0)
+  }
+  case.found = all
   return .differs
 }
 
@@ -650,6 +704,11 @@ const samples: [Sample] = [
   Sample(text = "x < y => true when high(x) <= low(y)", first = 1, outcome = .differs),
   // a number below zero that is shifted,
   Sample(text = "x / a => x >> log(a) when power(a)", first = 2, power = 4, outcome = .differs),
+  // a constant that can be another one, as the condition does not need it to be a power of two,
+  Sample(text = "x & a => x & (a & -a) when power(a) or a == 3", first = 1, outcome = .differs),
+  Sample(text = "x & a => x & (a & -a) when not power(a)", first = 1, outcome = .differs),
+  // the quotient of a constant below zero, of which the prover knows nothing,
+  Sample(text = "x + a => x + (((a / 2) << 1) + (a & 1))", first = 2, outcome = .unknown),
   // and ends that lie the wrong way round.
   Sample(text = "clamp(x, a, b) => max(x, a) when b >= high(x)", first = 1, outcome = .differs),
   // Two operands that can have two types, which no operation takes, unless something asks for one of both,
