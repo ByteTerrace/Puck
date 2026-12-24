@@ -95,13 +95,13 @@ positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.
 
 positional fn list_before(w: &Refactors.Work, of: u32, item: u32, to: &Lists.List(Before)) {
   let tree = &w.tree(of)[0].tree
-  let params = Alterations.child(&tree, item, .Parameters)
+  let params = tree.child(item, .Parameters)
   if params == nowhere { return }
   var at = wrap(params + 1)
   while at < tree.node(params).next bound nowhere {
     if tree.kind(at) == .Parameter {
-      let type = Alterations.text_of(&tree, Alterations.value_of(&tree, at))
-      let one = Before(name = Symbols.word(&tree, at, 0), type = type, text = Alterations.text_of(&tree, at))
+      let type = tree.text_of(Alterations.value_of(&tree, at))
+      let one = Before(name = tree.own_name(at, 0), type = type, text = tree.text_of(at))
       w.table.room.push(&to, one)
     }
     at = tree.node(at).next
@@ -122,7 +122,7 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
   let f = stack(Symbols.Name)
   if not w.only(asked, &f) { return 1 }
   let name = w.text_of(&f)
-  if Alterations.child(&w.tree(f.page)[0].tree, f.item, .Parameters) == nowhere {
+  if w.tree(f.page)[0].tree.child(f.item, .Parameters) == nowhere {
     Refactors.say("`", name, "` takes no parameters; no files changed")
     return 1
   }
@@ -176,7 +176,7 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
       if any(for one in places.used() { one.of.from == r.from and one.of.start == r.start }) { continue }
       let one = stack(r)
       let call = w.call_of(&one)
-      let span = if call == nowhere then Grammar.Span(0, 0) else Symbols.span_of(&w.tree(r.from)[0].tree, call)
+      let span = if call == nowhere then Grammar.Span(0, 0) else w.tree(r.from)[0].tree.span(call)
       t.room.push(&places, Place(of = r, call = call, bytes = sat(span.end - span.start)))
     }
   }
@@ -226,7 +226,7 @@ positional fn floating(w: &Refactors.Work, text: [u8]) -> [u8] {
 // theirs.
 positional fn put_list(w: &Refactors.Work, n: Symbols.Name, f: &Symbols.Name, was: [Before], now: [Param]) {
   let tree = &w.tree(n.page)[0].tree
-  let params = Alterations.child(&tree, n.item, .Parameters)
+  let params = tree.child(n.item, .Parameters)
   if params == nowhere { return }
   let had = stack(Lists.List(Before))
   list_before(&w, n.page, n.item, &had)
@@ -249,7 +249,7 @@ positional fn put_list(w: &Refactors.Work, n: Symbols.Name, f: &Symbols.Name, wa
     }
   }
   room.push(&made, ')')
-  let span = Symbols.span_of(&tree, params)
+  let span = tree.span(params)
   w.put(n.page, span.start, span.end, made.used())
 }
 
@@ -262,7 +262,7 @@ positional fn is_named(tree: &Grammar.Tree, node: u32) -> bool {
 positional fn given_for(tree: &Grammar.Tree, given: [u32], was: [Before], name: [u8]) -> u32 {
   let at = given[place_of(was, name)] else nowhere
   if at != nowhere and not is_named(&tree, at) { return at }
-  for one in given { if is_named(&tree, one) and Symbols.word(&tree, one, 0) == name { return one } }
+  for one in given { if is_named(&tree, one) and tree.own_name(one, 0) == name { return one } }
   return nowhere
 }
 
@@ -278,7 +278,7 @@ positional fn put_call(w: &Refactors.Work, one: Place, f: &Symbols.Name, was: [B
   let tree = &w.tree(from)[0].tree
   if r.use == .addresses { w.look_at(from, r.start, "takes the function's address") }
   if one.call == nowhere { return }
-  let args = Alterations.child(&tree, one.call, .Arguments)
+  let args = tree.child(one.call, .Arguments)
   if args == nowhere { return }
   let list = stack(Lists.List(u32))
   let x = if w.tree(f.page)[0].tree.kind(f.item) == .Script then nowhere else w.before(&r)
@@ -311,8 +311,8 @@ positional fn put_call(w: &Refactors.Work, one: Place, f: &Symbols.Name, was: [B
     room.push_all(&made, text)
   }
   room.push(&made, ')')
-  let whole = Symbols.span_of(&tree, args)
-  let said = Alterations.text_of(&tree, args)
+  let whole = tree.span(args)
+  let said = tree.text_of(args)
   if any(for k in 0..length(said) { (said[k..k + 2] else "") == "//" }) {
     w.look_at(from, r.start, "check whether the argument rewrite removed a comment")
   }
@@ -337,7 +337,7 @@ positional fn put_call(w: &Refactors.Work, one: Place, f: &Symbols.Name, was: [B
     }
   }
   if x != nowhere and not leads {
-    let start = Symbols.span_of(&tree, x).start
+    let start = tree.span(x).start
     let _ = Alterations.slice(&w.table, &w.edits, source, start, r.start)
     let module = w.module_of(r.to)
     w.put(from, start, r.start, if from == f.page then "" else w.table.room.joined([module, "."]))
@@ -374,7 +374,7 @@ positional fn value_for(
     let had = (was[0] else Before()).type
     return w.referred(from, x, had)
   }
-  let span = Symbols.span_of(&tree, value)
+  let span = tree.span(value)
   let text = Alterations.slice(&w.table, &w.edits, page(&w, from).source, span.start, span.end)
   if before != "ptr" or type == "ptr" { return text }
   // One that is gone behind a pointer said how many elements there are.
@@ -382,7 +382,7 @@ positional fn value_for(
   let behind = (was[sat(place + 1)] else Before()).name
   if behind != "" and not has(now, behind) {
     let other = given_for(&tree, given, was, behind)
-    if other != nowhere { size = Alterations.text_of(&tree, Alterations.value_of(&tree, other)) }
+    if other != nowhere { size = tree.text_of(Alterations.value_of(&tree, other)) }
   }
   return as_view(&w, &tree, value, text, type, size)
 }
@@ -391,7 +391,7 @@ positional fn value_for(
 positional fn as_view(w: &Refactors.Work, tree: &Grammar.Tree, node: u32, text: [u8], type: [u8], size: [u8]) -> [u8] {
   if tree.kind(node) == .Text or text == "null" { return text }
   var of: [u8] = ""
-  if tree.kind(node) == .Invoke and Alterations.text_of(&tree, wrap(node + 1)) == "address" {
+  if tree.kind(node) == .Invoke and tree.text_of(wrap(node + 1)) == "address" {
     var open: u64 = 0
     while open < length(text) and text[open] != '(' bound greatest(u32) { open += 1 }
     of = Texts.trimmed(text[open + 1..length(text) - 1] else "")

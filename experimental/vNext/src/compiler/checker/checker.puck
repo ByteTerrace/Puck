@@ -477,8 +477,8 @@ positional fn interface(c: &Checking.Checking, node: u32) {
   c.is_raw = c.word(node, 2) == "platform"
   var one = c.first(node)
   while one != nowhere bound nowhere {
-    let is_positional = c.word(one, 0) == "positional"
-    let text = c.word(one, if is_positional then 2 else 1)
+    let is_positional = c.tree.is_positional(one)
+    let text = c.tree.declared(one)
     if not is_lost(&c, one) and is_new(&c, one, text) {
       let own = Checking.Function(
         name = c.name(text),
@@ -783,7 +783,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     return
   }
   if kind == .Script {
-    let text = c.word(node, if c.word(node, 0) == "export" then 2 else 1)
+    let text = c.tree.declared(node)
     if is_new(&c, node, text) { Scripts.declare(&c, c.name(text), node) }
     return
   }
@@ -805,10 +805,9 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     let _ = c.is_done(if text == "" then 0 else c.name(text), text != "")
     return
   }
-  let is_exported = c.word(node, 0) == "export"
-  let from: u32 = if is_exported then 1 else 0
-  let is_positional = c.word(node, from) == "positional"
-  let text = c.word(node, from + (if is_positional then 2 else 1))
+  let is_exported = c.tree.is_exported(node)
+  let is_positional = c.tree.is_positional(node)
+  let text = c.tree.declared(node)
   let name = c.name(text)
   if kind == .Function and (text == "tick" or text == "migrate") {
     TellDeclared.reserved_function_name(&c, node, text)

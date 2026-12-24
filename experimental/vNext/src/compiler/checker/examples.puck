@@ -77,10 +77,9 @@ export positional fn declare(c: &Checking.Checking, node: u32, only_used: bool) 
 
 // The name of the function, the constant or the script [node], or of the `tick` or `begin` that it is, or nothing.
 positional fn named(c: &Checking.Checking, node: u32) -> [u8] {
-  if c.kind(node) == .Tick or c.kind(node) == .Begin { return c.word(node, 0) }
-  if c.kind(node) != .Function and c.kind(node) != .Constant and c.kind(node) != .Script { return "" }
-  let from: u32 = if c.word(node, 0) == "export" then 1 else 0
-  return c.word(node, from + (if c.word(node, from) == "positional" then 2 else 1))
+  let kind = c.kind(node)
+  let has_tests = kind == .Tick or kind == .Begin or kind == .Function or kind == .Constant or kind == .Script
+  return if has_tests then c.tree.titled(node) else ""
 }
 
 positional fn test(c: &Checking.Checking, own: &Owner, node: u32, only_used: bool) {

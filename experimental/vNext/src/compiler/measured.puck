@@ -11,7 +11,6 @@ import Grammar
 import Instructions
 import Listing
 import Lists
-import Located
 import Merged
 import Pens
 import Pir
@@ -96,7 +95,7 @@ export positional fn full(r: &Supplies.Supply, name: [u8], own: [u8]) -> [u8] {
 // Whether [node] has the word [asked] as a token of its own.
 positional fn has_word(tree: &Grammar.Tree, node: u32, asked: [u8]) -> bool {
   for nth in 0u32..8 {
-    let one = Symbols.word(&tree, node, nth)
+    let one = tree.own_name(node, nth)
     if one == "" { return false }
     if one == asked { return true }
   }
@@ -150,7 +149,7 @@ positional fn put_spot(
         let source = s.sources.get(part.source) else Sessions.Source()
         spot.path = source.path
         spot.text = source.text
-        spot.byte = Located.start_of(&s.file_of(from.module)[0].tree, from.mark)
+        spot.byte = s.file_of(from.module)[0].tree.start(from.mark)
       }
     }
   }
@@ -326,9 +325,9 @@ export positional fn declare(s: &Sessions.Session, to: &Fact) {
   let name = Symbols.written(to.name[length(home) + 1..] else "")
   var item = Symbols.next_item(&tree, part.node, nowhere)
   while item != nowhere bound nowhere {
-    if Symbols.titled(&tree, item) == name {
-      to.byte = Symbols.span_of(&tree, item).start
-      to.is_exported = Symbols.is_exported(&tree, item) or name == "tick" or name == "begin"
+    if tree.titled(item) == name {
+      to.byte = tree.span(item).start
+      to.is_exported = tree.is_exported(item) or name == "tick" or name == "begin"
       return
     }
     item = Symbols.next_item(&tree, part.node, item)

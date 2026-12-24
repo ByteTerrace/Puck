@@ -149,7 +149,7 @@ export positional fn before(w: &Work, r: &Symbols.Reference) -> u32 {
   let own = &tree(&w, r.from)[0].tree
   if own.kind(call + 1) != .Select { return nowhere }
   let x = wrap(call + 2)
-  let text = Alterations.text_of(&own, x)
+  let text = own.text_of(x)
   let to = page(&w, r.to)
   return if text == to.name or (to.implements != "" and text == to.implements) then nowhere else x
 }
@@ -157,17 +157,17 @@ export positional fn before(w: &Work, r: &Symbols.Reference) -> u32 {
 /// The type of the first parameter of the function [item] of the page [of], as it is written.
 export positional fn first_type(w: &Work, of: u32, item: u32) -> [u8] {
   let own = &tree(&w, of)[0].tree
-  let params = Alterations.child(&own, item, .Parameters)
+  let params = own.child(item, .Parameters)
   if params == nowhere { return "" }
-  let first = Alterations.child(&own, params, .Parameter)
-  return if first == nowhere then "" else Alterations.text_of(&own, Alterations.value_of(&own, first))
+  let first = own.child(params, .Parameter)
+  return if first == nowhere then "" else own.text_of(Alterations.value_of(&own, first))
 }
 
 /// The value [x] before the dot of a call in the page [from], as the first argument of a function whose first parameter
 /// has the type [type]. The edits in it come along.
 export positional fn referred(w: &Work, from: u32, x: u32, type: [u8]) -> [u8] {
   let own = &tree(&w, from)[0].tree
-  let span = Symbols.span_of(&own, x)
+  let span = own.span(x)
   let text = Alterations.slice(&w.table, &w.edits, page(&w, from).source, span.start, span.end)
   let kind = own.kind(x)
   let is_place = kind == .Name or kind == .Select or kind == .Element or kind == .Part
@@ -176,8 +176,7 @@ export positional fn referred(w: &Work, from: u32, x: u32, type: [u8]) -> [u8] {
 
 /// Whether the function [item] of the page [of] takes its arguments without names.
 export positional fn is_positional(w: &Work, of: u32, item: u32) -> bool {
-  let own = &tree(&w, of)[0].tree
-  return Symbols.word(&own, item, if Symbols.is_exported(&own, item) then 1 else 0) == "positional"
+  return tree(&w, of)[0].tree.is_positional(item)
 }
 
 /// The name under which others import the page [at].
@@ -196,10 +195,10 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
   while k < of.node(own.node).next bound nowhere {
     let one = Alterations.nth_child(&of, own.node, .Import, k)
     if one == nowhere { break }
-    let other = Symbols.word(&of, one, 1)
+    let other = of.own_name(one, 1)
     if other == name { return }
     if Views.is_less(a = name, b = other) {
-      let start = Symbols.span_of(&of, one).start
+      let start = of.span(one).start
       put(&w, at, start, start, w.table.room.joined(["import ", name, "\n"]))
       return
     }
@@ -208,8 +207,8 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
   }
   var end = of.tokens.token(of.own_token_of(id = own.node, kind = .Name, nth = if own.implements != "" then 3 else 1)
       else 0).end
-  if last == nowhere { last = Alterations.child(&of, own.node, .Takes) }
-  if last != nowhere { end = Symbols.span_of(&of, last).end }
+  if last == nowhere { last = of.child(own.node, .Takes) }
+  if last != nowhere { end = of.span(last).end }
   put(&w, at, end, end, w.table.room.joined(["\nimport ", name]))
 }
 

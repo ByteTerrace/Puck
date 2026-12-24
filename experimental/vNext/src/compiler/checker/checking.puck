@@ -1399,13 +1399,11 @@ export positional fn count(c: &Checking, node: u32) -> u32 {
 
 /// The first part of [node] that is a [kind], or [nowhere].
 export positional fn child(c: &Checking, node: u32, kind: Grammar.SyntaxKind) -> u32 {
-  var at = c.first(node)
-  while at != nowhere and c.tree.kind(at) != kind bound nowhere { at = c.after(node, at) }
-  return at
+  return c.tree.child(node, kind)
 }
 
 /// The byte of the source where [node] begins.
-export positional fn start(c: &Checking, node: u32) -> u32 { return c.tree.tokens.token(c.tree.node(node).first).start }
+export positional fn start(c: &Checking, node: u32) -> u32 { return c.tree.start(node) }
 
 /// The text of the token [at] behind the first one of [node].
 export positional fn word(c: &Checking, node: u32, at: u32) -> [u8] {

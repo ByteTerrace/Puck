@@ -766,8 +766,8 @@ export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
   let of = named_type(&c, c.part(node, 0)).type
   // A struct describes the storage. Only when it is used as a value must the size of the payload be known.
   if Opens.is_open(&c, of) {
-    var around = TellTypes.enclosing(&c, node)
-    while is_type(c.kind(around)) bound Checking.most_nested { around = TellTypes.enclosing(&c, around) }
+    var around = c.tree.parent(node)
+    while is_type(c.kind(around)) bound Checking.most_nested { around = c.tree.parent(around) }
     if c.kind(around) != .Member { TellTypes.optional_open(&c, node) }
   }
   return Checking.Said(type = Payloads.optional_type(&c, of, node))

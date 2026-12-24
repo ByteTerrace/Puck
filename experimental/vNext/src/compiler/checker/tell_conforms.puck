@@ -6,7 +6,6 @@ import Grammar
 import Lists
 import Pir
 import Near
-import Telling
 import TellRanges
 import TellTypes
 
@@ -59,7 +58,7 @@ export positional fn missing_interface(c: &Checking.Checking, node: u32, asked: 
 export positional fn raw_implementer(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
   let at = header_token(&c, node, 3)
-  let start = Telling.span(&c.tree, node).start
+  let start = c.tree.span(node).start
   c.told.book.tell(
     .E012,
     at.start,

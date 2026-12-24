@@ -221,7 +221,7 @@ export positional fn item_of(t: &Symbols.Table, page: u32, name: [u8]) -> u32 {
   let tree = &t.tree(of.source)[0].tree
   var item = Symbols.next_item(&tree, of.node, nowhere)
   while item != nowhere bound nowhere {
-    if Symbols.titled(&tree, item) == name { return item }
+    if tree.titled(item) == name { return item }
     item = Symbols.next_item(&tree, of.node, item)
   }
   return nowhere
@@ -369,7 +369,7 @@ positional fn around(nodes: [Counted], tree: &Grammar.Tree, item: u32, at: u32) 
     var one = wrap(node + 1)
     var inner = nowhere
     while one < tree.node(node).next bound nowhere {
-      let span = Symbols.span_of(&tree, one)
+      let span = tree.span(one)
       if span.start <= at and at < span.end {
         inner = one
         break
@@ -402,7 +402,7 @@ export positional fn runs(c: &Counts, t: &Symbols.Table, from: u32, item: u32, a
   if kind == .Example or item == page.node { return 0 }
   var block = wrap(item + 1)
   while block < tree.node(item).next and tree.kind(block) != .Block bound nowhere { block = tree.node(block).next }
-  if block >= tree.node(item).next or at < Symbols.span_of(&tree, block).start { return 0 }
+  if block >= tree.node(item).next or at < tree.span(block).start { return 0 }
   let nodes: [Counted] = (c.tallies[page.source] else Tally(nodes = [])).nodes
   if let one = nodes[item] {
     if one.is_function {
@@ -423,7 +423,7 @@ export positional fn runs(c: &Counts, t: &Symbols.Table, from: u32, item: u32, a
   let is_standard = (t.sources.get(page.source) else Symbols.Source()).standard
   if (length(nodes) == 0 and not is_standard) or page.made == 0 or kind == .Tick or kind == .Begin { return uncounted }
   let code = &KeptModules.made_at(page.made)[0].module
-  let name = Symbols.titled(&tree, item)
+  let name = tree.titled(item)
   for f in code.functions.used() {
     if Symbols.written(Pir.text(of = &code, symbol = f.name)) != name { continue }
     return if u8(f.effect) & 2 != 0 then uncounted else 0

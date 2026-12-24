@@ -5,7 +5,6 @@ import Checking
 import Expressions
 import Grammar
 import Pir
-import TellRanges
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -15,7 +14,7 @@ struct Walk { name: [u8] = "" read: u32 = nowhere }
 
 /// The first read of the variable that the statement [node] declares which it may reach without a value, or [nowhere].
 export positional fn early_read(c: &Checking.Checking, node: u32) -> u32 {
-  let block = TellRanges.parent(&c, node)
+  let block = c.tree.parent(node)
   let walk = stack(Walk)
   walk.name = c.word(node, 1)
   walk.read = nowhere

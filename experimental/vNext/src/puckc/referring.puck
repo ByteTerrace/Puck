@@ -160,11 +160,11 @@ positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
     let tree = &t.tree(page.source)[0].tree
     var item = Symbols.next_item(&tree, page.node, nowhere)
     while item != nowhere bound nowhere {
-      let name = Symbols.titled(&tree, item)
+      let name = tree.titled(item)
       let kind = tree.kind(item)
       if name != "" and kind != .Import and kind != .Example {
         var one = Place(page = wrap(u32(k)), node = item, name = name, head = j.places.count)
-        one.seen = if page.kind == .Module then Symbols.is_exported(&tree, item) else kind == .InterfaceFunction
+        one.seen = if page.kind == .Module then tree.is_exported(item) else kind == .InterfaceFunction
         if kind == .State and one.seen { one.name = "State" }
         one.clash = one.seen and Texts.is_same_word(a = one.name, b = page.name)
         for n in leaf.first..j.places.count {
@@ -344,13 +344,13 @@ positional fn destination(a: &Answers.Answer, j: &Job, folder: [u8], to: u32, me
   var node = one.node
   if member != "" {
     for k in one.node..tree.node(one.node).next {
-      if Symbols.is_member(&tree, k) and Symbols.word(&tree, k, 0) == member {
+      if Symbols.is_member(&tree, k) and tree.own_name(k, 0) == member {
         node = k
         break
       }
     }
   }
-  let line = a.line((a.table.pages.get(one.page) else Symbols.Page()).source, Symbols.span_of(&tree, node).start)
+  let line = a.line((a.table.pages.get(one.page) else Symbols.Page()).source, tree.span(node).start)
   return a.table.room.joined([to_source(&a, &j, folder, one.page), "#L", a.table.room.decimal(line)])
 }
 
@@ -531,7 +531,7 @@ positional fn summary(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) -> 
   let is = tree.kind(type)
   let has_type = is == .NamedType or is == .RangedType or is == .ArrayType or is == .ViewType or is == .MaybeType
   if kind == .Constant and has_type {
-    let at = Symbols.span_of(&tree, type)
+    let at = tree.span(type)
     return a.table.room.joined(["Constant of type `", a.slice(one.page, at.start, at.end), "`."])
   }
   return kind_of(kind)
@@ -862,14 +862,14 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
     if item.head != at or not item.seen { continue }
     say_part(&a, a.table.room.joined(["```puck\n", a.signature(one.page, item.node, 16), "\n```"]))
     say_part(&a, prose(&a, &j, one.page, item.node, leaf.folder))
-    let line = a.table.room.decimal(a.line(page.source, Symbols.span_of(&tree, item.node).start))
+    let line = a.table.room.decimal(a.line(page.source, tree.span(item.node).start))
     let source = to_source(&a, &j, leaf.folder, one.page)
     room.push_all(&places, " · [")
     for part in stack([leaf.source, ":", line, "](", source, "#L", line, ")"]) { room.push_all(&places, part) }
   }
   if kind == .Constant {
     let worth = a.worth(one.page, one.name)
-    let text = a.slice(one.page, Symbols.span_of(&tree, one.node).start, Symbols.span_of(&tree, one.node).end)
+    let text = a.slice(one.page, tree.span(one.node).start, tree.span(one.node).end)
     if worth != "" and not Texts.ends_with(text = text, end = a.table.room.joined(["= ", worth])) {
       say_part(&a, a.table.room.joined(["Value: `", worth, "`."]))
     }
@@ -880,7 +880,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
       if item.head != at or not item.seen { continue }
       var next = tree.node(item.node).next
       while tree.kind(next) == .Example bound nowhere {
-        let span = Symbols.span_of(&tree, next)
+        let span = tree.span(next)
         let text = a.slice(one.page, span.start, span.end)
         next = tree.node(next).next
         let is_always = Texts.starts_with(text = text, front = "property")
@@ -923,7 +923,7 @@ positional fn say_given(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) {
     at = tree.node(at).next
   }
   if type == nowhere { return }
-  let span = Symbols.span_of(&tree, type)
+  let span = tree.span(type)
   let text = a.slice(one.page, span.start, span.end)
   var page = one.page
   var name = text
@@ -948,7 +948,7 @@ positional fn say_given(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) {
     a.say("- `")
     a.say(name)
     a.say(".")
-    a.say(Symbols.word(&there, k, 0))
+    a.say(there.own_name(k, 0))
     a.say("`")
     let words = prose(&a, &j, place.page, k, folder)
     if words != "" { a.say(": ") }

@@ -73,7 +73,7 @@ positional fn source(a: &Answers.Answer, at: u32) -> Symbols.Source {
 
 positional fn is_standard(a: &Answers.Answer, n: Symbols.Name) -> bool {
   let tree = &a.table.tree(page(&a, n.page).source)[0].tree
-  return source(&a, n.page).standard and (n.of == "" or n.member != "" or Symbols.is_exported(&tree, n.item))
+  return source(&a, n.page).standard and (n.of == "" or n.member != "" or tree.is_exported(n.item))
 }
 
 // The name of [n] with that of its module.
@@ -255,7 +255,7 @@ positional fn put_blocks(a: &Answers.Answer, asked: [u8], to: &Lists.List(Symbol
       let kind = tree.kind(item)
       var name: [u8] = ""
       if kind == .Begin or kind == .Tick or kind == .State or kind == .Migrate or kind == .Entry {
-        name = Symbols.titled(&tree, item)
+        name = tree.titled(item)
       }
       if kind == .State and ends(asked, "State") { name = "State" }
       if name != "" { t.room.push(&to, Symbols.Name(page = k, item = item, of = name)) }
@@ -436,7 +436,7 @@ positional fn say_declared(a: &Answers.Answer, n: Symbols.Name, forms: [Symbols.
 
 /// Whether others see the item [item] of the module or interface [page].
 export positional fn is_seen(tree: &Grammar.Tree, page: u32, item: u32) -> bool {
-  return if tree.kind(page) == .Module then Symbols.is_exported(&tree, item) else tree.kind(item) == .InterfaceFunction
+  return if tree.kind(page) == .Module then tree.is_exported(item) else tree.kind(item) == .InterfaceFunction
 }
 
 positional fn say_module(a: &Answers.Answer, at: u32) {
@@ -478,13 +478,13 @@ positional fn imports_at(a: &Answers.Answer, from: u32, name: [u8]) -> u32 {
   }
   var item = Symbols.next_item(&tree, page.node, nowhere)
   while item != nowhere bound nowhere {
-    if tree.kind(item) == .Import and Symbols.word(&tree, item, 1) == name { return Symbols.span_of(&tree, item).start }
+    if tree.kind(item) == .Import and tree.own_name(item, 1) == name { return tree.span(item).start }
     let type = wrap(item + 1)
     let is_owner = tree.kind(item) == .Input
         and tree.kind(type) == .NamedType
         and tree.node(type).end == wrap(tree.node(type).first + 1)
-        and Symbols.word(&tree, type, 0) == name
-    if is_owner { return Symbols.span_of(&tree, type).start }
+        and tree.own_name(type, 0) == name
+    if is_owner { return tree.span(type).start }
     item = Symbols.next_item(&tree, page.node, item)
   }
   return nowhere
@@ -594,7 +594,7 @@ positional fn look_of(a: &Answers.Answer, n: Symbols.Name, to: &Look) {
   } else {
     var at = wrap(n.item + 1)
     while at < tree.node(n.item).next bound nowhere {
-      if Symbols.is_member(&tree, at) { a.table.room.push(&members, Symbols.word(&tree, at, 0)) }
+      if Symbols.is_member(&tree, at) { a.table.room.push(&members, tree.own_name(at, 0)) }
       at = tree.node(at).next
     }
   }
@@ -651,7 +651,7 @@ positional fn is_linked(text: [u8], l: &Look) -> bool {
 // Whether other modules can use [n]. Of a type and of state they come to a member without its name.
 positional fn is_open(a: &Answers.Answer, n: Symbols.Name) -> bool {
   let tree = &a.table.tree(page(&a, n.page).source)[0].tree
-  if n.member != "" or Symbols.is_exported(&tree, n.item) { return true }
+  if n.member != "" or tree.is_exported(n.item) { return true }
   let kind = tree.kind(n.item)
   return kind != .Function
       and kind != .Constant
@@ -820,7 +820,7 @@ positional fn say_lines(a: &Answers.Answer, all: [Symbols.Reference], first: [u8
       if item != nowhere { a.say(apart) }
       item = r.item
       line = 0
-      let name = Symbols.titled(&tree, item)
+      let name = tree.titled(item)
       a.say(if name == "" then page.name else name)
     }
     let own = a.line(page.source, r.start)
@@ -945,7 +945,7 @@ positional fn say_through(a: &Answers.Answer, n: Symbols.Name, pages: [u32]) {
       let tree = &t.tree(page(&a, r.from).source)[0].tree
       if tree.kind(r.item) != .Constant { continue }
       if any(for x in made.used() { x.page == r.from and x.item == r.item }) { continue }
-      t.room.push(&made, Symbols.Name(page = r.from, item = r.item, of = Symbols.titled(&tree, r.item)))
+      t.room.push(&made, Symbols.Name(page = r.from, item = r.item, of = tree.titled(r.item)))
     }
   }
   var count: u64 = 0

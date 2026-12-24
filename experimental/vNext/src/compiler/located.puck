@@ -615,20 +615,15 @@ export positional fn scripts(r: &Supplies.Supply, waits: [u8], tree: &Grammar.Tr
   return all.used()
 }
 
-/// The byte of the source at which the node [node] begins.
-export positional fn start_of(tree: &Grammar.Tree, node: u32) -> u32 {
-  return tree.tokens.token(tree.node(node).first).start
-}
-
 // Where the loops begin that count through a `wait` of the script at the byte [start].
 positional fn counters(r: &Supplies.Supply, tree: &Grammar.Tree, start: u32) -> [u32] {
   let all = stack(Lists.List(u32))
   let end = tree.node(0).next
   for at in 0..end {
-    if tree.kind(at) != .Script or start_of(&tree, at) != start { continue }
+    if tree.kind(at) != .Script or tree.start(at) != start { continue }
     for one in at..tree.node(at).next {
       if tree.kind(one) != .For { continue }
-      if any(for k in one..tree.node(one).next { tree.kind(k) == .Wait }) { r.push(&all, start_of(&tree, one)) }
+      if any(for k in one..tree.node(one).next { tree.kind(k) == .Wait }) { r.push(&all, tree.start(one)) }
     }
   }
   return all.used()

@@ -20,7 +20,6 @@ import References
 import Spans
 import TellInvariants
 import TellNames
-import TellRanges
 import TellTypes
 import Types
 import Views
@@ -139,7 +138,7 @@ positional fn lanes_in(c: &Checking.Checking, own: Checking.Function, node: u32)
     for param in c.params_of(own.params) {
       if param.name != c.name(c.word(at, 0)) { continue }
       var type = param.type.type
-      var around = TellRanges.parent(&c, at)
+      var around = c.tree.parent(at)
       while c.kind(around) == .Select bound nowhere {
         // A lane of a vector is one number.
         if let one = Records.member(&c, type, Records.selected(&c, around)) {
@@ -147,7 +146,7 @@ positional fn lanes_in(c: &Checking.Checking, own: Checking.Function, node: u32)
         } else {
           type = 0
         }
-        around = TellRanges.parent(&c, around)
+        around = c.tree.parent(around)
       }
       let count = Lanes.count(&c, type)
       if count < 2 { continue }

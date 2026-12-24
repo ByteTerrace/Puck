@@ -387,7 +387,7 @@ positional fn mark_of(s: &Slice, c: &Code, step: Pir.Step) -> Mark {
   let mark = c.merge.to.marks.get(step.mark) else Pir.Mark()
   let origin = c.merge.origins.get(mark.step) else Merged.Origin()
   let unit = &s.units[origin.module] else { return Mark(unit = 0, at = 0) }
-  return Mark(unit = origin.module, at = Located.start_of(&unit.tree, origin.mark))
+  return Mark(unit = origin.module, at = unit.tree.start(origin.mark))
 }
 
 positional fn top(s: &Slice) -> &[Frame] {
@@ -1050,7 +1050,7 @@ positional fn fact_line(unit: &Unit, name: [u8], said: [u8]) -> u32 {
       if tree.tokens.text(own) == name { is_it = true }
     }
     if not is_it { continue }
-    let from = Located.start_of(&tree, at)
+    let from = tree.start(at)
     let last = tree.tokens.token(sat(tree.node(at).end - 1)).end
     for k in from..last { if (unit.text[k..k + length(said)] else "") == said { return line_at(&unit, k) } }
     return line_at(&unit, from)

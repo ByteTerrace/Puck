@@ -96,23 +96,6 @@ positional fn with_all(t: &Symbols.Table, source: u32, start: u32, end: u32, own
 
 // ---- Trees
 
-/// The text of [node].
-export positional fn text_of(tree: &Grammar.Tree, node: u32) -> [u8] {
-  let span = Symbols.span_of(&tree, node)
-  return tree.tokens.source[span.start..span.end] else ""
-}
-
-/// The first part of [node] that has the kind [kind], or [nowhere].
-export positional fn child(tree: &Grammar.Tree, node: u32, kind: Grammar.SyntaxKind) -> u32 {
-  let end = tree.node(node).next
-  var at = wrap(node + 1)
-  while at < end bound nowhere {
-    if tree.kind(at) == kind { return at }
-    at = tree.node(at).next
-  }
-  return nowhere
-}
-
 /// The last part of [node], or [nowhere].
 export positional fn last_child(tree: &Grammar.Tree, node: u32) -> u32 {
   let end = tree.node(node).next
@@ -144,7 +127,7 @@ export positional fn nth_child(tree: &Grammar.Tree, node: u32, kind: Grammar.Syn
 /// The call in [page] whose function ends at the byte [end], or [nowhere].
 export positional fn call_at(tree: &Grammar.Tree, page: u32, end: u32) -> u32 {
   for at in page..max(page, tree.node(page).next) {
-    if tree.kind(at) == .Invoke and Symbols.span_of(&tree, wrap(at + 1)).end == end { return at }
+    if tree.kind(at) == .Invoke and tree.span(wrap(at + 1)).end == end { return at }
   }
   return nowhere
 }

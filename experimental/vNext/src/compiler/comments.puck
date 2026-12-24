@@ -45,24 +45,14 @@ positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
   return view_from_pointer(&[Files.File], ptr(at), 1)
 }
 
-positional fn named(tree: &Grammar.Tree, node: u32, nth: u32) -> [u8] {
-  let token = tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
-  return tree.tokens.text(token)
-}
-
-positional fn is_exported(tree: &Grammar.Tree, node: u32) -> bool { return named(&tree, node, 0) == "export" }
-
-// The name that an item of a module declares.
-positional fn declared(tree: &Grammar.Tree, node: u32) -> [u8] {
-  if tree.kind(node) == .State { return "State" }
-  let first: u32 = if is_exported(&tree, node) then 2 else 1
-  let is_positional = named(&tree, node, first - 1) == "positional"
-  return named(&tree, node, if is_positional then first + 1 else first)
+// The name by which a link leads to an item of a module.
+positional fn called(tree: &Grammar.Tree, node: u32) -> [u8] {
+  return if tree.kind(node) == .State then "State" else tree.declared(node)
 }
 
 positional fn is_seen(tree: &Grammar.Tree, top: u32, node: u32) -> bool {
   let kind = tree.kind(top)
-  if kind == .Module { return is_exported(&tree, node) }
+  if kind == .Module { return tree.is_exported(node) }
   if kind == .Interface { return tree.kind(node) == .InterfaceFunction }
   return tree.kind(node) == .Export
 }
@@ -81,7 +71,7 @@ export positional fn node_of(file: u64, name: [u8]) -> u32 {
   let end = tree.node(0).next
   var at: u32 = 1
   while at < end bound nowhere {
-    if named(&tree, at, 1) == name { return at }
+    if tree.own_name(at, 1) == name { return at }
     at = tree.node(at).next
   }
   return 0
@@ -96,7 +86,7 @@ positional fn put_params(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32,
     if tree.kind(at) != .Parameter { continue }
     var own = goal
     own.item = at
-    room.push(&to, Offer(name = named(&tree, at, 0), to = own))
+    room.push(&to, Offer(name = tree.own_name(at, 0), to = own))
   }
 }
 
@@ -108,7 +98,7 @@ positional fn put_members(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32
     if is_member(tree.kind(at)) {
       var own = goal
       own.item = at
-      room.push(&to, Offer(name = named(&tree, at, 0), to = own))
+      room.push(&to, Offer(name = tree.own_name(at, 0), to = own))
     }
     at = tree.node(at).next
   }
@@ -131,7 +121,7 @@ positional fn put_items(room: &Supplies.Supply, tree: &Grammar.Tree, to: &Lists.
     if not is_left_out and (all or is_seen(&tree, goal.top, at)) {
       var one = goal
       one.item = at
-      let name = if own == .ForeignFunction then named(&tree, at, 1) else declared(&tree, at)
+      let name = called(&tree, at)
       if name != "" { room.push(&to, Offer(name = name, to = one)) }
     }
     at = next
@@ -148,7 +138,7 @@ positional fn find(c: &Check, name: [u8]) -> Goal? {
 positional fn is_host(goal: Goal) -> bool {
   let tree = &tree_at(goal.file)[0].tree
   let type = wrap(goal.item + 1)
-  return tree.kind(goal.item) == .Parameter and tree.kind(type) == .NamedType and named(&tree, type, 0) == "Host"
+  return tree.kind(goal.item) == .Parameter and tree.kind(type) == .NamedType and tree.own_name(type, 0) == "Host"
 }
 
 // Puts what may stand behind the dot after [goal] into [Check.offers].
@@ -167,8 +157,8 @@ positional fn put_within(c: &Check, room: &Supplies.Supply, goal: Goal, to: &Lis
   var type = wrap(goal.item + 1)
   if type < tree.node(goal.item).next and tree.kind(type) == .ReferenceType { type = wrap(type + 1) }
   if type >= tree.node(goal.item).next or tree.kind(type) != .NamedType { return }
-  let first = named(&tree, type, 0)
-  let second = named(&tree, type, 1)
+  let first = tree.own_name(type, 0)
+  let second = tree.own_name(type, 1)
   var home = goal
   if second != "" { home = c.find(first) else { return } }
   let other = &tree_at(home.file)[0].tree
@@ -176,7 +166,7 @@ positional fn put_within(c: &Check, room: &Supplies.Supply, goal: Goal, to: &Lis
   let end = other.node(home.top).next
   var at = wrap(home.top + 1)
   while at < end bound nowhere {
-    if has_members(other.kind(at)) and declared(&other, at) == wanted {
+    if has_members(other.kind(at)) and called(&other, at) == wanted {
       home.item = at
       put_members(&room, &other, at, &to, home)
       return

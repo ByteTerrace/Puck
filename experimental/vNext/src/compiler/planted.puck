@@ -176,13 +176,13 @@ export positional fn run(
   help(&b, &c, &m)
   let tree = &c.tree
   let list = stack(Lists.List(Mistakes.Mistake))
-  var item = wrap(own_module(&c) + 1)
-  while item < tree.node(own_module(&c)).next bound nowhere {
+  var item = wrap(tree.child(0, .Module) + 1)
+  while item < tree.node(tree.child(0, .Module)).next bound nowhere {
     let node = item
     item = tree.node(item).next
     let kind = tree.kind(node)
     if kind != .Function and kind != .Constant { continue }
-    let name = Mistakes.name_of(&tree, node)
+    let name = tree.declared(node)
     if name == "" or (only != "" and only != name) or Mistakes.shades(&tree, node) { continue }
     if kind == .Function and is_helper(&b, &c, &m, name) { continue }
     if kind == .Function { sat(to.functions += 1) } else { sat(to.constants += 1) }
@@ -202,16 +202,6 @@ export positional fn run(
   b.work_arena.close()
   b.arena.close()
   return not s.room.short
-}
-
-positional fn own_module(c: &Checking.Checking) -> u32 {
-  let end = c.tree.node(0).next
-  var at: u32 = 1
-  while at < end bound nowhere {
-    if c.tree.kind(at) == .Module { return at }
-    at = c.tree.node(at).next
-  }
-  return 0
 }
 
 // Finds the functions that only blocks reach: private ones without a block of their own.
@@ -315,7 +305,7 @@ positional fn try_code(
     one.how = .undecided
     return
   }
-  let name = Mistakes.name_of(&c.tree, one.mistake.item)
+  let name = c.tree.declared(one.mistake.item)
   let blocks = marks_of(&d, &n, now.rows, &b.work)
   let changed: &[bool] = b.work.zeros(n.functions.count)
   for k in 0..length(changed) {

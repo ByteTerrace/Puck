@@ -274,7 +274,7 @@ positional fn permit(w: &Work) {
     let what = if length(sheet.passes) != 0 then "a graphics pass" else "a `begin` block"
     let say = "Module `{a}` defines {b}, which is allowed only in a world\nhelp: Instantiate this module in a `world` instead of a `node`."
     if w.refuse(.W010, at, say, [sheet.name, what]) {
-      w.world.more(Worlds.span(&w.world.tree, all[i].at), "\nplaceholder: ")
+      w.world.more(w.world.tree.span(all[i].at), "\nplaceholder: ")
     }
   }
 }
@@ -290,14 +290,9 @@ positional fn matches(w: &Work) {
   if of.kind != .array or of.count == w.plan.worlds { return }
   let c = &w.world
   let limits = c.parts(&c.tree, c.at, .Limit)
-  let limit = first(for l in limits where Worlds.name(&c.tree, l, 0) == "worlds") else c.at
+  let limit = first(for l in limits where c.tree.own_name(l, 0) == "worlds") else c.at
   let say = "`worlds` limit ({c}) does not match the {b} places of `worlds` in the state of `{a}`\nhelp: Set `worlds {b}`, or resize the array in `{a}`.\nsuggestion: worlds {b}"
-  let _ = w.refuse(
-    .W011,
-    Worlds.span(&c.tree, limit),
-    say,
-    [entry.name, c.number_text(of.count), c.number_text(w.plan.worlds)],
-  )
+  let _ = w.refuse(.W011, c.tree.span(limit), say, [entry.name, c.number_text(of.count), c.number_text(w.plan.worlds)])
 }
 
 // ---- Code
@@ -315,7 +310,7 @@ positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
     if has_one == Blueprints.none { continue }
     if found != Blueprints.none {
       let first = modules[found].name else ""
-      let place = Worlds.span(&w.world.tree, w.instances()[has_one].at else w.world.at)
+      let place = w.world.tree.span(w.instances()[has_one].at else w.world.at)
       let say = "Two implementations of interface `{a}` have an instance here\nnote: Module `{b}` binds ambiguously between `{c}` and `{d}`.\nhelp: Keep only one implementation of `{a}`."
       let importer = w.sheets[by].name else ""
       if w.refuse(.W012, w.world.own_name(), say, [one.implements, importer, first, one.name]) {
@@ -370,7 +365,7 @@ positional fn link(w: &Work, number: u32) {
     let at = w.instances()[w.placed].at else w.world.at
     let say = "Module `{a}` calls functions outside of Puck, which only a linked executable can\nhelp: Move the calls to a platform module of the node, which finds the functions with `host.sym`."
     if w.refuse(.W008, w.world.name_span(at), say, [one.name]) {
-      w.world.more(Worlds.span(&w.world.tree, at), "\nplaceholder: ")
+      w.world.more(w.world.tree.span(at), "\nplaceholder: ")
     }
   }
   let images: &[Blueprints.Made] = w.supply.zeros(if one.upper == one.image then 1 else 2)
@@ -1133,7 +1128,7 @@ positional fn renamed(w: &Work) {
 positional fn rename(w: &Work, id: u32, could: u32, has_names: bool, say: [[u8]]) {
   let c = &w.world
   if w.is_stopped() and w.to.stop != .wrong { return }
-  let all = Worlds.span(&c.tree, id)
+  let all = c.tree.span(id)
   let name = c.name_span(id)
   c.tell(.LAY07, name, say[0] else "", say[1..] else [])
   w.halt(.wrong)
@@ -1251,7 +1246,7 @@ positional fn afford(w: &Work) {
   let c = &w.world
   let budget = c.parts(&c.tree, c.at, .Budget)[0] else c.at
   for item in c.parts(&c.tree, budget, .BudgetItem) {
-    let what = Worlds.name(&c.tree, item, 0)
+    let what = c.tree.own_name(item, 0)
     let is_gpu = what == "gpu"
     let need = if is_gpu then plan.gpu_need else plan.cpu_need
     if (not is_gpu and what != "cpu") or need <= (if is_gpu then plan.gpu else plan.cpu) { continue }
@@ -1270,7 +1265,7 @@ positional fn afford(w: &Work) {
     c.book.number = clamp(need)
     let _ = w.refuse(
       if is_gpu then .BUD02 else .BUD01,
-      Worlds.span(&c.tree, item),
+      c.tree.span(item),
       say,
       [plan.family, what, terms, c.number_text(fit / 1024)],
     )

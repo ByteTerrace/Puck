@@ -8,7 +8,6 @@ module Loans
 import Checking
 import Interfaces
 import Lists
-import Pir
 import Spans
 import Views
 

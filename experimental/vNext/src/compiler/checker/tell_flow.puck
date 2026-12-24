@@ -3,7 +3,6 @@ module TellFlow
 import Checking
 import Loans
 import Pir
-import Telling
 import TellRanges
 import TellTypes
 
@@ -11,7 +10,7 @@ import TellTypes
 export positional fn left(c: &Checking.Checking, node: u32, how: Checking.Goes) {
   let b = &c.told.book
   b.source = c.tree.tokens.source
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let gives = how == .returned or c.kind(node) == .Return
   b.tell(
     .E011,
@@ -28,7 +27,7 @@ export positional fn left(c: &Checking.Checking, node: u32, how: Checking.Goes) 
     "\nnote: The buffer ends when this call or block ends.\nhelp: Copy the elements into storage supplied by the caller, or pass in a buffer that lives long enough.",
   )
   if gives and c.kind(node) == .Return {
-    let value = Telling.span(&c.tree, c.first(node))
+    let value = c.tree.span(c.first(node))
     b.more(value.start, value.end, "\nplaceholder: []")
   } else if c.kind(node) != .Function {
     b.more(at.start, at.end, "\nplaceholder: ")
@@ -40,7 +39,7 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
   let to = c.functions.get(one.by) else { left(&c, one.node, .called) return }
   let b = &c.told.book
   b.source = c.tree.tokens.source
-  let at = Telling.span(&c.tree, one.node)
+  let at = c.tree.span(one.node)
   var from: [u8] = ""
   var into: [u8] = ""
   var shown = false
@@ -56,7 +55,7 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
   }
   if from == "" { left(&c, one.node, .called) return }
   let name = if c.kind(one.node) == .Invoke then c.first(one.node) else Pir.nowhere
-  let span = Telling.span(&c.tree, name)
+  let span = c.tree.span(name)
   let target = b.source[span.start..span.end] else ""
   let call = if name == Pir.nowhere then c.names.text(to.name) else target
   b.c = if into != "" then c.kept.joined(["in what `", into, "` shows"]) else "in room that it takes"
@@ -75,7 +74,7 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
     "\nnote: The buffer ends when this function returns.\nhelp: Use a buffer that lives as long as the stored view.",
   )
   if c.kind(one.node) == .Invoke {
-    let parent = TellRanges.parent(&c, one.node)
+    let parent = c.tree.parent(one.node)
     if c.kind(parent) == .Return {
       b.more(at.start, at.end, "\nplaceholder: none")
       return
@@ -93,8 +92,8 @@ export enum Late: u8 { through = 0 given = 1 inside = 2 }
 export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32, how: Late, place: [u8]) {
   let b = &c.told.book
   b.source = c.tree.tokens.source
-  let at = Telling.span(&c.tree, node)
-  let end = Telling.span(&c.tree, by)
+  let at = c.tree.span(node)
+  let end = c.tree.span(by)
   let text = if name == 0 then "" else c.names.text(name)
   b.c = b.source[end.start..end.end] else ""
   b.tell(
@@ -119,7 +118,7 @@ export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32,
 
 /// Tells that the clause [node] names nothing that memory can be given back of, or no number, by its word at [word].
 export positional fn ends_nothing(c: &Checking.Checking, node: u32, word: u32) {
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   if c.fault(node) {
     c.told.book.tell(
       .E019,
@@ -138,7 +137,7 @@ export positional fn gone(c: &Checking.Checking, node: u32) -> Checking.Found {
   // Without a member that is gone it is what an optional or an enum held.
   let is_member = any(for one in c.homes.used() { not one.is_inside and not c.learned.is_alive(one.value) })
   if not is_member and c.fault(node) {
-    let at = Telling.span(&c.tree, node)
+    let at = c.tree.span(node)
     c.told.book.tell(
       .E014,
       at.start,
@@ -148,7 +147,7 @@ export positional fn gone(c: &Checking.Checking, node: u32) -> Checking.Found {
       "",
     )
   } else if c.fault(node) {
-    let at = Telling.span(&c.tree, node)
+    let at = c.tree.span(node)
     c.told.book.tell(
       .E014,
       at.start,
@@ -168,8 +167,8 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
   if not c.fault(node) and kind != .Foreign and kind != .Cell { return Checking.Found() }
   let b = &c.told.book
   b.source = c.tree.tokens.source
-  let module_at = Telling.span(&c.tree, c.child(0, .Module)).start
-  let at = Telling.span(&c.tree, node)
+  let module_at = c.tree.span(c.child(0, .Module)).start
+  let at = c.tree.span(node)
   if kind == .Invoke and c.plays and c.built_in(node).does == .address {
     b.tell(
       .E002,
@@ -194,10 +193,10 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
     "",
   )
   // An address of a field is not a reference to its owner. In an argument position try the owner itself.
-  if kind == .Invoke and c.built_in(node).does == .address and c.kind(TellRanges.parent(&c, node)) == .Argument {
+  if kind == .Invoke and c.built_in(node).does == .address and c.kind(c.tree.parent(node)) == .Argument {
     let field = c.first(c.first(c.part(node, 1)))
     if c.kind(field) == .Select {
-      let owner = Telling.span(&c.tree, c.first(field))
+      let owner = c.tree.span(c.first(field))
       b.a = b.source[owner.start..owner.end] else ""
       b.more(
         at.start,
@@ -221,7 +220,7 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
       if c.kind(p) == .Name and target.means == .local {
         let local = c.locals.get(target.at) else { return Checking.Found() }
         if c.row(local.type).is.kind == .ptr {
-          let where_ = Telling.span(&c.tree, p)
+          let where_ = c.tree.span(p)
           b.tell(
             .E012,
             where_.start,
@@ -243,7 +242,7 @@ export positional fn pointer(c: &Checking.Checking, node: u32) {
   if not c.telling or c.is_raw or c.why != .fault { return }
   let call = if c.kind(node) == .Invoke and (c.built_in(node).does == .share or c.built_in(node).does == .swap_if)
       then node
-      else TellRanges.parent(&c, TellRanges.parent(&c, TellRanges.parent(&c, node)))
+      else c.tree.parent(c.tree.parent(c.tree.parent(node)))
   if c.kind(call) != .Invoke { return }
   let what = c.built_in(call).does
   if what != .load and what != .store and what != .share and what != .swap_if { return }
@@ -252,7 +251,7 @@ export positional fn pointer(c: &Checking.Checking, node: u32) {
   let asks = c.kind(address) == .Invoke and c.built_in(address).does == .address
   if not is_null and not asks { return }
   let b = &c.told.book
-  let at = Telling.span(&c.tree, address)
+  let at = c.tree.span(address)
   if c.plays {
     b.tell(
       .E002,
@@ -262,7 +261,7 @@ export positional fn pointer(c: &Checking.Checking, node: u32) {
       "",
       "",
     )
-    let whole = Telling.span(&c.tree, call)
+    let whole = c.tree.span(call)
     b.more(whole.start, whole.end, if c.alone == call then "\nplaceholder: " else "\nplaceholder: 0")
   } else if asks {
     b.tell(
