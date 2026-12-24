@@ -572,35 +572,64 @@ positional fn relate(c: &Checking.Checking, value: u32, before: u32, yes: Went, 
       if fact.high == end { count = add_other(&others, count, fact.low) }
     }
   }
+  // Only a name that already stood before the choice has a value on both ways. For instance,
+  // the minimum made inside `if low < top` may have a higher lower bound than top has outside.
+  var kept: u32 in 0..=most_others = 0
+  for k in 0..count {
+    if others[k] >= min(yes.first, no.first) { continue }
+    others[kept] = others[k] else { break }
+    kept = min(kept, most_others - 1) + 1
+  }
+  learn_beside(&c, value, others[0..kept], yes.kept, a, others[0..kept], no.kept, b, others[0..kept])
+}
+
+// Learns how [value] lies to each of [others], where [a] lies so to those of [these] where [yes] is known, and [b] to
+// those of [those] where [no] is. The second way is only asked for what the first one tells anything of.
+positional fn learn_beside(
+  c: &Checking.Checking,
+  value: u32,
+  others: [u32],
+  yes: Learned.Kept,
+  a: u32,
+  these: [u32],
+  no: Learned.Kept,
+  b: u32,
+  those: [u32],
+) {
+  let l = &c.learned
+  let d = &c.draft
+  let count = min(length(others), most_others)
   let one = stack([Bounds.Range; most_others])
   let two = stack([Bounds.Range; most_others])
-  c.learned.beside_all(&c.draft, yes.kept, a, others[0..count], &one)
-  c.learned.beside_all(&c.draft, no.kept, b, others[0..count], &two)
+  var asked = Learned.Asked()
+  let all: u32 = (1 << count) - 1
+  l.beside_all(&d, yes, a, these, Learned.Asked(above = all, below = all), &one)
   for k in 0..count {
-    // Only a name that already stood before the choice has a value on both ways. For instance,
-    // the minimum made inside `if low < top` may have a higher lower bound than top has outside.
-    if others[k] >= min(yes.first, no.first) { continue }
-    c.learned.learn(&c.draft, others[k], min(one[k].low, two[k].low), value)
-    c.learned.learn(&c.draft, value, min(one[k].high, two[k].high), others[k])
+    if l.new_fact(&d, others[k], one[k].low, value) != none { asked.above = asked.above | (1 << k) }
+    if l.new_fact(&d, value, one[k].high, others[k]) != none { asked.below = asked.below | (1 << k) }
+  }
+  l.beside_all(&d, no, b, those, asked, &two)
+  for k in 0..count {
+    if (asked.above >> k) & 1 != 0 { l.learn(&d, others[k], min(one[k].low, two[k].low), value) }
+    if (asked.below >> k) & 1 != 0 { l.learn(&d, value, min(one[k].high, two[k].high), others[k]) }
   }
 }
 
 // Learns how the merged local at [nth] lies to those before it, where the two did on both ways.
 positional fn relate_merged(c: &Checking.Checking, merged: Spans.Span, nth: u32, yes: Went, no: Went) {
   let count = min(nth, most_others)
-  let near = stack([Bounds.Range; 2 * most_others])
-  for way in 0..2 {
-    let went = if way == 0 then yes else no
-    let others = stack([u32; most_others])
-    for k in 0..count { others[k] = ended(&c, went, k).value }
-    c.learned.beside_all(&c.draft, went.kept, ended(&c, went, nth).value, others[0..count], near[way * most_others..])
+  let these = stack([u32; most_others])
+  let those = stack([u32; most_others])
+  let others = stack([u32; most_others])
+  for k in 0..count {
+    these[k] = ended(&c, yes, k).value
+    those[k] = ended(&c, no, k).value
+    others[k] = current(&c, merged, k)
   }
   let value = current(&c, merged, nth)
-  for k in 0..count {
-    let other = current(&c, merged, k)
-    c.learned.learn(&c.draft, other, min(near[k].low, near[most_others + k].low), value)
-    c.learned.learn(&c.draft, value, min(near[k].high, near[most_others + k].high), other)
-  }
+  let a = ended(&c, yes, nth).value
+  let b = ended(&c, no, nth).value
+  learn_beside(&c, value, others[0..count], yes.kept, a, these[0..count], no.kept, b, those[0..count])
 }
 
 positional fn add_other(others: &[u32; most_others], count: u32, value: u32) -> u32 in 0..=most_others {

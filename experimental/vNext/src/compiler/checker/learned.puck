@@ -865,15 +865,28 @@ export positional fn either(l: &Learned, d: &Draft.Draft, a: Kept, b: Kept) {
   l.either_memory(&d, a, b)
 }
 
+/// What is asked of a value beside others, a bit for each of them: how much it is above them, and how much below.
+export struct Asked { above: u32 = 0 below: u32 = 0 }
+
 /// Between which numbers [a] lies beside each of the values [others] where [kept] is known too: how much less than each
-/// it is at least, and how much more.
-export positional fn beside_all(l: &Learned, d: &Draft.Draft, kept: Kept, a: u32, others: [u32], to: &[Bounds.Range]) {
+/// it is at least, and how much more. Only what is [asked] is worked out, and what else stands in [to] stays.
+export positional fn beside_all(
+  l: &Learned,
+  d: &Draft.Draft,
+  kept: Kept,
+  a: u32,
+  others: [u32],
+  asked: Asked,
+  to: &[Bounds.Range],
+) {
+  if asked.above | asked.below == 0 { return }
   let mark = l.mark()
   var values = kept
   values.memory.count = 0
   l.again(&d, values)
-  for k in 0..length(others) {
-    if k < length(to) { to[k] = Bounds.between(l.above(&d, others[k], a), l.above(&d, a, others[k])) }
+  for k in 0..min(length(others), length(to), bits(u32)) {
+    if (asked.above >> k) & 1 != 0 { to[k].low = l.above(&d, others[k], a) }
+    if (asked.below >> k) & 1 != 0 { to[k].high = l.above(&d, a, others[k]) }
   }
   l.drop(&d, mark.facts)
   let _ = l.leave(&d, mark)
@@ -889,14 +902,19 @@ positional fn meet(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range
 
 /// Learns that [a] and [more] is at most [b].
 export positional fn learn(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) {
+  let fact = l.new_fact(&d, a, more, b) else { return }
+  l.know(&d, fact.low, fact.high, fact.gap)
+  wrap(l.changes += 1)
+}
+
+/// The fact that [a] and [more] is at most [b], or `none` where what the two lie between says that already. Then it says
+/// so of any number below [more] too.
+export positional fn new_fact(l: &Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> Fact? {
   let x = term(&d, a)
   let y = term(&d, b)
-  if x.of == nowhere or y.of == nowhere or x.of == y.of { return }
+  if x.of == nowhere or y.of == nowhere or x.of == y.of { return none }
   let gap = sat(sat(x.plus + more) - y.plus)
-  // What the two lie between says that already.
-  if gap <= l.beyond(&d, x.of, y.of) { return }
-  l.know(&d, x.of, y.of, gap)
-  wrap(l.changes += 1)
+  return if gap <= l.beyond(&d, x.of, y.of) then none else Fact(x.of, y.of, gap)
 }
 
 /// Learns that [value] lies in [range], and so what it was made from.
