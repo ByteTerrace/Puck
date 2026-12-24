@@ -26,9 +26,9 @@
 /// for reuse. That lets [take] return zeroed memory without clearing it again. `room` uses those zero bytes directly
 /// and skips struct defaults.
 ///
-/// Only one thread may use an arena at a time. The language cannot detect stale views after [reset] or [close], and
-/// [guard] helps to find them. A world cannot import a `raw` module or store views in `state`, so a `tick` cannot use
-/// an arena.
+/// Only one thread may use an arena at a time. The checker refuses views that are used after [reset] or [close] where
+/// it can trace them, and [guard] helps to find the others. A world cannot import a `raw` module or store views in
+/// `state`, so a `tick` cannot use an arena.
 ///
 /// See Hanson, Fast Allocation and Deallocation of Memory Based on Object Lifetimes (1990), and Tofte and Talpin on
 /// regions (1997).
@@ -228,7 +228,7 @@ fn header(first: &Arena, bytes: u64) -> ptr {
 /// Opens [of] over a zeroed buffer supplied by the caller. [room] must stay valid until [close]. Allocation starts at
 /// the first 16-byte boundary and stops at the end of the buffer. The arena stays closed if even the alignment padding
 /// does not fit.
-export fn over(of: &Arena, room: &[u8]) {
+export fn over(of: &Arena, room: &[u8]) ends of {
   let at = address(room)
   let skip = wrap(0 - u64(at)) % aligned
   if length(room) < skip {
@@ -475,11 +475,11 @@ export fn mark(of: &Arena) -> u64 in 0..=2 * Pages.most {
 ///
 /// Ranges that begin above the new mark go back to the system. An arena that is emptied keeps the last one instead,
 /// which is the longest: what is filled and emptied in turns then finds room for as much as it once had.
-export fn reset(of: &Arena, to: u64) { of.reset_keeping(to = to, spare = kept) }
+export fn reset(of: &Arena, to: u64) ends of since to { of.reset_keeping(to = to, spare = kept) }
 
 /// Does [reset], but keeps up to [spare] bytes above the new mark instead of [kept]. More of them suit an arena that is
 /// filled and emptied in turns: clearing a page takes less time than giving it back and taking a new one.
-export fn reset_keeping(of: &Arena, to: u64, spare: u64) {
+export fn reset_keeping(of: &Arena, to: u64, spare: u64) ends of since to {
   if of.ranges > 1 and to < of.below + of.used {
     if to == 0 { of.keep_last() } else { while of.ranges > 1 and to <= of.below bound greatest(u32) { of.go_back() } }
   }
@@ -676,7 +676,7 @@ property(strict: bool, to: u32 in 0..=12000) {
 
 /// Closes [of] and invalidates all its views. Releases the pages and, unless [guard] is on, the reservation. A buffer
 /// supplied to [over] remains with its owner.
-export fn close(of: &Arena) {
+export fn close(of: &Arena) ends of {
   let by = of.by
   let kind = of.kind
   var ranges = of.ranges

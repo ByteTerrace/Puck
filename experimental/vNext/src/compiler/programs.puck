@@ -12,6 +12,7 @@ raw module Programs
 import Arenas
 import Backend
 import Blocks
+import CodeAhead
 import Edited
 import Elf
 import Executables
@@ -91,10 +92,6 @@ export positional fn begin(w: &Work, name: [u8]) { Merged.begin(&w.merge, name) 
 
 /// Says that the module [name] belongs to the program.
 export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
-
-positional fn is_called(m: &Pir.Module, symbol: u32) -> bool {
-  return any(for one in m.externals.used() { one.name == symbol })
-}
 
 // The functions of the system that ends a program, which the start of a program calls.
 positional fn put_exit(w: &Work) {
@@ -239,6 +236,7 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   l.names = Selection.index(&l.room, &m)
   let first = stack([u32; 1])
   first[0] = start
+  CodeAhead.run(&l, &m, &store)
   if not Linker.link(&l, &m, first, &w.linked, &store, &told) { return none }
   tell(w.watch, .linked)
   let image = stack(Executables.Image)

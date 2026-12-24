@@ -359,7 +359,7 @@ fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth l
 ```
 
 - `depth N` (1..=65,536) caps simultaneous open calls (including the root); `bound N` caps total calls per top-level call.
-- A formula depth (sum of parameters and constants, always ≥ 1) proves strict decrease on each recursive call (`E004`) with no runtime counter. Its terms and intermediate sums must fit `i256`. `bound` may be omitted when depth implies ≤ 2³² − 1 calls (`E017`). `bound` alone sets `depth` to the same value.
+- A formula depth (sum of parameters and constants, always ≥ 1) proves strict decrease on each recursive call (`E004`) with no runtime counter. Its constants together must fit `i256`. `bound` may be omitted when depth implies ≤ 2³² − 1 calls (`E017`). `bound` alone sets `depth` to the same value.
 - A call beyond its limit takes the `else` of that call or faults with the cycle name.
 - Every cycle must pass a `depth` declaration; numeric members share one counter and declare matching numbers. Recursive calls may pass refs, views, `&State`, open types, and existing block parameters, but cannot create new blocks. Scripts and shaders (`E003`, SPIR-V forbids recursion) cannot recurse.
 
@@ -367,6 +367,25 @@ The checker proves the depth for [every version](../cases/recursive-versions.puc
 even one that no caller chooses. To [pass a block on](../cases/recursive-block.puck),
 write `each(n = n - 1, f = f)`. Each call of `f` sees the writes of the previous
 call, including those made deeper in the recursion.
+
+### Functions that give memory back
+
+`ends` in the header says which parameters lose their memory. It stands after `depth` and `bound` and before `where`:
+
+```puck
+export fn close(of: &Arena) ends of { … }
+export fn reset(of: &Arena, to: u64) ends of since to { … }
+export fn reset(of: &Reserve) ends of.source { … }
+```
+
+- `ends of` ends what was taken from the sources in `of`, and what the views in `of` show, on return. A parameter
+  without either, such as a pool's own view, ends itself.
+- `ends of.source` names one member. Several clauses may follow each other.
+- `since to` keeps what was taken before the call that gave the number `to`, such as `let mark = arena.mark()`.
+  A constant ends all of it.
+
+Only the function that gives memory back says so. Its callers, and theirs, learn it as they learn effects. Then
+[no view](#proofs-and-lifetimes) of that memory can be used (`E019`).
 
 ### Functions for several types
 
@@ -432,7 +451,8 @@ fn total(count: u32 in 0..=9) -> u32 {
 
 Pass a block `(i) { ... }` (`_` skips a parameter), another callback parameter
 or a function accepting the full parameter ranges and returning within the
-result range. Prove its required facts (`T046`).
+result range. A function for several types [goes by its name](../cases/instances.puck)
+too. Prove its required facts (`T046`).
 
 Blocks can run repeatedly or never, in any order. Check limits inside.
 If a block writes a captured variable, the call must stand alone (`T036`).
@@ -587,11 +607,10 @@ Attempting another iteration faults or takes `bound 64 else { return none }`.
 
 `u256` and `i256` require an explicit type such as `let n: u256 = a * b`.
 They have no vectors, shaders, loop counters, enum backing types or `where` facts.
-Constants can use all 256 bits. Range proofs use signed endpoints. For a
-`u256` range extending above `greatest(i256)`, leave the upper end open or
-write `..=greatest(u256)`. The lower bound must fit `i256`. The checker
-also reserves `greatest(i256)` as an open upper end for `u256` and
-refuses it as an inclusive upper bound (`R013`).
+Constants and ranges can use all 256 bits, as in `x: u256 in 1 << 255..`.
+The [ends of a range](../src/compiler/edges.puck) are exact up to 2²⁶², so
+that of any sum, difference or double of two such numbers is known. What goes
+further fits no type.
 
 ### Built-ins
 
@@ -955,8 +974,8 @@ for how calls retain them.
 
 `room([T; n], &source, old)` resizes a view from the same source. It keeps
 the common prefix and zeros any new tail. Zero length frees the view.
-Failure leaves `old` intact. The checker cannot detect when the source
-resets or closes and invalidates the storage.
+Failure leaves `old` intact. A source that [gives its memory back](#functions-that-give-memory-back)
+ends every view of it.
 
 Only node code can use `room` (`E002`). An arena can use local storage with
 `Arenas.over(of = &arena, room = stack([u8; 1024]))`. Only raw modules
@@ -1002,6 +1021,29 @@ including cycles. It records which can reach a result, another parameter
 or room. A temporary list in `w.said(form = "$ of $", with = [a, b])`
 is safe if the function retains only the texts. Changed retention in an
 export's [interface](plan.md#1-products-and-their-keys) invalidates callers.
+
+A view cannot be read, written or handed on after its memory was given back
+(`E019`). The checker follows views in structs, lists, optionals and blocks,
+through loops, single arms and calls. In a loop a `stack` buffer ends when a
+later turn makes it again. A struct that the function makes shows nothing until
+something is put there. What a function finds in a struct counts as what the
+other functions of the module put there. The message names the use, the place that ended the
+memory and the function that said so. Copy what is still needed first, or take
+the view again:
+
+```puck
+let first = room([u8; 16], &arena.source) else { return 0 }
+let kept = first[0]
+arena.reset(0)
+return kept        // `first[0]` here is E019
+```
+
+It refuses only what it can trace. A view stays unchecked if it came through
+an address or from a foreign function, or if it may show more than 12 places.
+Nor does a [growing](../src/std/collections/growable.puck) list that moves end
+the views of its old block. An element that is put back into its list counts as
+the one that was there before. In a raw module, a reset to a number that is not
+known to be a mark ends nothing.
 
 Foreign and interface functions, raw functions taking addresses and
 handed blocks count as keeping everything passed to them. A view keeps

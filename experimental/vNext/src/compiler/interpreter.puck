@@ -427,12 +427,7 @@ positional fn short(row: &Row, op: Pir.Op, x: u64, y: u64, z: u64) -> u64? {
   if op == .offset { return moved(x, row.number) }
   // The index can be below zero, in fewer bits than an address has.
   if op == .index { return wrap(u64(x + b * row.number)) }
-  if op == .equal { return if a == b then 1 else 0 }
-  if op == .unequal { return if a != b then 1 else 0 }
-  if op == .less { return if a < b then 1 else 0 }
-  if op == .at_most { return if a <= b then 1 else 0 }
-  if op == .greater { return if a > b then 1 else 0 }
-  if op == .at_least { return if a >= b then 1 else 0 }
+  if op.is_comparison() { return if op.holds(a, b) then 1 else 0 }
   var made = a
   if op == .add {
     made = a + b
@@ -539,18 +534,8 @@ positional fn broad(row: &Row, x: u128, y: u128, z: u128) -> Broad? {
     made = min(tzcnt(x), row.each * 8)
   } else if op == .leading_zeros {
     made = sat(lzcnt(x) + row.each * 8 - 128)
-  } else if op == .equal {
-    made = if x == y then 1 else 0
-  } else if op == .unequal {
-    made = if x != y then 1 else 0
-  } else if op == .less {
-    made = if x < y then 1 else 0
-  } else if op == .at_most {
-    made = if x <= y then 1 else 0
-  } else if op == .greater {
-    made = if x > y then 1 else 0
-  } else if op == .at_least {
-    made = if x >= y then 1 else 0
+  } else if op.is_comparison() {
+    made = if op.holds(x, y) then 1 else 0
   } else {
     return none
   }
@@ -1215,25 +1200,6 @@ positional fn hands_over(r: &Run, from: &Memory.Source) -> Stop {
   // A function that nobody has the code of is one that leaves nothing open.
   if callee.takes.count != step.extra.count or (r.watched[function] else false) { return .unknown }
   let fillers = r.body.fillers
-  // The first pass has not yet removed the constants that initialize the results. A function
-  // with only these and a return copies lanes without having to know their width.
-  let steps = callee.steps.of(r.module.steps.used()) else { return .unknown }
-  if around == 0 and all(for one in steps { one.op == .constant or one.op == .leave }) {
-    var copies = true
-    for k in 0..step.extra.count {
-      let opening = r.module.openings.get(callee.takes.at + k) else { return .unknown }
-      let filler = step.extra.get(fillers, k) else { return .unknown }
-      let shape = r.module.shapes.get(filler.shape) else Pir.Shape()
-      if not opening.is_type
-          or shape.type.lanes != 1
-          or shape.type.kind == .open
-          or shape.type.kind == .none
-          or shape.type.kind.bytes() > 16 {
-        copies = false
-      }
-    }
-    if copies { return r.begin(function, &from) }
-  }
   for k in 0..step.extra.count {
     let opening = r.module.openings.get(callee.takes.at + k) else { return .unknown }
     let filler = step.extra.get(fillers, k) else { return .unknown }

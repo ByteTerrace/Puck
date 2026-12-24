@@ -64,7 +64,7 @@ export positional fn past(
   var own = from
   own.spot = 0
   if is_number {
-    let bytes = if is_before then sat(0 - by.range.low) else by.range.low
+    let bytes = (if is_before then by.range.low.turned() else by.range.low).near()
     if bytes < -greatest(i32) or bytes > greatest(i32) {
       c.stop(.far_steps, node)
       return at
@@ -87,7 +87,7 @@ export positional fn past(
 // The value [by] with the other sign.
 positional fn turned(c: &Checking.Checking, by: Checking.Found, node: u32) -> Checking.Found {
   let range = c.range(by)
-  let back = Bounds.between(sat(0 - range.high), sat(0 - range.low))
+  let back = Bounds.result(.subtract, Bounds.Range(), range)
   if not back.join(range).within(Bounds.full(.i64)) {
     c.stop(.far_steps_back, node)
     return by
@@ -198,6 +198,7 @@ export positional fn of_function(c: &Checking.Checking, at: u32, node: u32) -> C
   reach(&c, node)
   let to = c.functions.get(at) else { return Checking.Found() }
   if to.node == 0 { c.stop(.function_of_this_module, node) }
+  if to.versions.count != 0 { c.stop(.addresses_of_such_functions, node) }
   if to.gives.type != 0 and not Raws.crosses(&c, to.gives, false) { c.stop(.addresses_of_such_functions, node) }
   for param in c.params_of(to.params) {
     if not Raws.crosses(&c, param.type, false) { c.stop(.addresses_of_such_functions, node) }
@@ -229,7 +230,7 @@ export positional fn view(
   if c.fails {
     count = Elses.within(&c, length, ends)
   } else if not c.range(length).within(ends) {
-    TellRanges.capacity(&c, c.first(c.part(c.part(node, 1), 2)), length, ends.high)
+    TellRanges.capacity(&c, c.first(c.part(c.part(node, 1), 2)), length, ends.high.near())
   }
   if not c.goes_on() { return Checking.Found() }
   let type = c.entered(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
@@ -296,9 +297,8 @@ export positional fn size(c: &Checking.Checking, length: Checking.Found, of: u32
   if Opens.is_open(&c, of) { return open_bytes(&c, length, of, Bounds.full(.u32)) }
   let stride = Records.stride(&c, of)
   if stride == 1 { return length }
-  if length.gives == .number { return c.number(.u64, sat(length.range.low * stride), length.after) }
-  let from = c.range(length)
-  let range = Bounds.Range(low = sat(from.low * stride), high = sat(from.high * stride), nonzero = from.nonzero)
+  let range = Bounds.result(.multiply, c.range(length), Bounds.exactly(stride))
+  if length.gives == .number { return c.number_of(.u64, range.low, length.after) }
   return Operators.work(
     &c,
     Operators.Made(op = .multiply, range = range, ease = .asked),

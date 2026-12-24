@@ -108,6 +108,11 @@ property(axis: fixed64x3, turns: unit64, v: fixed64x3 in -1000000000..=100000000
   Vectors.distance(a = back, b = v) < 0.001
 }
 
+identity(v: fixed64x3) {
+  // A third of a turn about (1, 1, 1) moves each lane on by one and leaves nothing to round.
+  rotate_vector(q = (0.5, 0.5, 0.5, 0.5), v = v) == (v.z, v.x, v.y)
+}
+
 example {
   let q = from_axis_angle(axis = (0, 0, 1), turns = 0.25) else { return }
   rotate_vector(q = q, v = (2, 0, 0)) == (0, 2, 0)

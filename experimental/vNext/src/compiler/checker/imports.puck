@@ -13,12 +13,12 @@ module Imports
 import Bounds
 import Checking
 import Claims
+import Edges
 import Families
 import Interfaces
 import Kinds
 import Limbs
 import Lineages
-import Lists
 import Loans
 import Opens
 import Optionals
@@ -29,6 +29,7 @@ import Tables
 import TellNames
 import Payloads
 import Spans
+import Spent
 import Texts
 import Tied
 import Types
@@ -127,26 +128,25 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
   for it in face.scripts { script(&c, under(&c, home, it.name), it, types) }
   for it in face.generics {
     let name = under(&c, home, it.name)
-    var many = Checking.Several(name = name, versions = Spans.Span(at = c.versions.count))
-    if it.type != "" { many.type = c.name(it.type) }
-    if it.lanes != "" { many.lanes = c.name(it.lanes) }
+    let at = c.kept.put(&c.functions, Checking.Function(name = name, outside = ""))
+    let first = c.functions.count
     for version in it.versions {
       let own = under(&c, home, version.as.name)
       function(&c, own, version.as, types)
       let what = c.meaning(own)
-      c.kept.push(
-        &c.versions,
-        Checking.Version(
-          kind = Kinds.Kind(wrap(u8(version.kind))) else .none,
-          lanes = version.lanes,
-          function = if what.means == .function then what.at else Checking.nowhere,
-          why = if what.means == .later then what.why else .none,
-        ),
-      )
+      if what.means != .function {
+        c.kept.push(&c.functions, Checking.Function(name = own, outside = "", why = what.why))
+      }
+      let row = &c.functions.used()[c.functions.count - 1] else { break }
+      row.whole = at
+      row.kind = Kinds.Kind(wrap(u8(version.kind))) else .none
+      row.lanes = version.lanes
+      c.shows(sat(c.functions.count - 1))
     }
-    many.versions.count = sat(c.versions.count - many.versions.at)
-    c.mean(name, .several, c.kept.put(&c.severals, many))
+    if let whole = &c.functions.used()[at] { whole.versions = Spans.since(at = first, end = c.functions.count) }
+    c.mean(name, .function, at)
   }
+  for it in face.shows { Spent.believe(&c, (types[it.type] else Known()).type, it) }
   for it in face.constants {
     let of = all[it.type] else { break }
     constant(&c, under(&c, home, it.name), it, types[it.type], of)
@@ -278,22 +278,13 @@ positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Known {
   }
   let lanes: u8 = clamp(it.count, 1, 32)
   if it.form == .number { return Known(type = c.plain_of(Pir.vector(kind = kind, lanes = lanes))) }
-  let type = limited(&c, kind, lanes, it.low, it.high)
-  return if type == 0 then Known(why = .more_than_128_bits) else Known(type = type)
+  return Known(type = limited(&c, kind, lanes, it.low, it.high))
 }
 
-/// The type of [lanes] numbers of [kind] from [first] to [last], which are the lowest bytes of these, or 0 if the ends
-/// have more bits than a range here can say.
+/// The type of [lanes] numbers of [kind] from [first] to [last], which are the lowest bytes of these.
 export positional fn limited(c: &Checking.Checking, kind: Kinds.Kind, lanes: u8, first: [u8], last: [u8]) -> u32 {
   let low = end(&c, kind, first)
-  var high = end(&c, kind, last)
-  if kind == .u256 {
-    // The end of the type is the end of the numbers of a range here. No other limit from there on has a number.
-    let most = c.limit_of(high)
-    let is_full = most == -1
-    if c.limit_of(low) < 0 or (not is_full and (most < 0 or most == greatest(i256))) { return 0 }
-    if is_full { high = c.limit(greatest(i256)) }
-  }
+  let high = end(&c, kind, last)
   return c.entered(Types.Type(form = .plain, kind = kind, lanes = lanes, low = low, high = high))
 }
 
@@ -393,7 +384,7 @@ positional fn variants(
       was = Lineages.listed(&c, all[k].was),
       bare = Lineages.listed(&c, all[k].bare),
       // The interface carries the bits, even for the negative variants of a signed enum.
-      number = c.limit(if kind.is_signed() then Bounds.cyclic(kind, all[k].number) else all[k].number),
+      number = c.limit(if kind.is_signed() then Bounds.cyclic(kind, Edges.of(all[k].number)).at else all[k].number),
     )
     parts[k] = if type == 0 then own else Payloads.begins(&c, own)
   }
@@ -448,6 +439,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
   }
   let at = c.kept.put(&c.functions, own)
   Loans.take(&c, at, it.keeping, it.keeps)
+  Spent.take(&c, at, it.tells)
   c.mean(name, .function, at)
 }
 
@@ -623,11 +615,8 @@ positional fn exact(c: &Checking.Checking, it: Interfaces.Type) -> Checking.Foun
   let digits = unsigned(it.home)
   let is_below = length(digits) < length(it.home)
   if it.marks & Interfaces.is_whole != 0 {
-    let bits = Texts.parse_grouped(text = digits) else { return Checking.Found() }
-    let value: i256 = wrap(i256(bits))
-    if is_below and value == least(i256) { return c.number(.none, value, Checking.nowhere) }
-    if value < 0 { return Checking.Found() }
-    return c.number(.none, if is_below then -value else value, Checking.nowhere)
+    let size = Edges.parsed(digits) else { return Checking.Found() }
+    return c.number_of(.none, if is_below then size.turned() else size, Checking.nowhere)
   }
   if length(digits) > 60 or length(it.name) > 60 { return Checking.Found() }
   return Checking.Found(

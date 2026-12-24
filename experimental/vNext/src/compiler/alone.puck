@@ -1,13 +1,10 @@
 /// A few operations of a function that hang together by their values, taken by themselves: as a formula without the
 /// names of the source, and as machine code with a price, from the operands to the result.
 module Alone
-import Backend
 import Cores
 import Costs
 import Images
 import Instructions
-import Kinds
-import Linker
 import Listing
 import Lists
 import Merged

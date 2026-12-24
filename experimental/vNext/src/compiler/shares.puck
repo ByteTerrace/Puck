@@ -31,6 +31,8 @@ export const least: u64 = 40000000
 export const range: u64 = 5000000
 // The most ranges of a loop. Claiming one takes a core some 100 ns, and 64 still leave eight for each of eight cores.
 const ranges: u64 = 64
+/// A loop that takes this or more has ranges of the fewest turns, so that the rest of its time changes nothing.
+export const plenty: u64 = ranges * range
 // A loop that allows more turns than this has a limit that says nothing, such as the greatest length of a view.
 const most: u64 = 1 << 20
 // What a loop takes that is only tried: enough, so that a range has some turns.
@@ -55,7 +57,8 @@ export struct Decision {
 }
 
 /// A long loop that can be split, before it is known whether that is worth it: the step [at] of [function], which turns
-/// [most] times. [name] is the function of its turns, and [time] what all of them take on one core in picoseconds.
+/// [most] times. [name] is the function of its turns, and [time] what all of them take on one core in picoseconds, or
+/// anything from [plenty] on if that is more.
 export struct Trial { function: u32 at: u32 most: u64 name: u32 time: u64 = 0 }
 
 // How a loop counts its turns: with its own index if [counter] is [nowhere], else with the carried value of that
@@ -71,7 +74,8 @@ struct Counting {
 // A value that lies in the context at the byte [at], or a sum with its place among the carried ones.
 struct Held { value: u32 at: u32 }
 
-struct Work {
+/// What [run] works with.
+export struct Work {
   weights: &[u64]                  // Of each function, by its symbol.
   aliases: &[bool]                 // The addresses that lead to what the turns of a loop write.
   buffers: Lists.List(u32)
@@ -81,9 +85,19 @@ struct Work {
   params: [Pir.Param]
 }
 
+/// What [run] finds out about the functions of a module before it splits any. Another run for a copy that is as the
+/// module was can have it too, as long as nobody resets the room of [Edited.Code].
+export struct Seen {
+  is_there: bool
+  loop: Apart.Loop
+  work: Work
+  is_long: [bool]  // Of each function, by its place, whether it has a loop to look at.
+}
+
 /// Splits the loops of [m] that [trials] gives a time that is worth it. [m] leaves nothing open, and its functions are
 /// not put into each other yet. With [tries] every long loop is split that can be, and [trials] gets it. [told], if
-/// [tells] says so, gets what was decided about each long loop.
+/// [tells] says so, gets what was decided about each long loop. [seen] gets what it finds out first, if that is not
+/// there.
 export positional fn run(
   c: &Edited.Code,
   to: &Edited.Written,
@@ -92,35 +106,15 @@ export positional fn run(
   tries: bool,
   tells: bool,
   told: &Lists.List(Decision),
+  seen: &Seen,
 ) {
   if not any(for one in m.steps.used() { one.op == .loop }) { return }
-  Edited.forget(&c, &to, false)
-  let l = stack(Apart.Loop)
-  let w = stack(Work)
-  l.wide = true
-  l.summaries = c.room.zeros(m.symbols.count)
-  l.tables = c.room.zeros(m.symbols.count)
-  w.weights = c.room.zeros(m.symbols.count)
-  for one in m.tables.used() { l.tables[one.name] = true else { break } }
-  for one in m.externals.used() {
-    if one.effect == .pure { if let own = &l.summaries[one.name] { own.known = true } }
-  }
-  let rows = Merged.by_symbol(&c.room, &m)
-  let order = in_order(&c, &m, rows)
-  let is_long: &[bool] = c.room.zeros(m.functions.count)
-  for k in order {
-    let f = m.functions.used()[k] else { break }
-    if not begin(&c, &to, &m, &l, &w, f) { return }
-    let regions = weigh(&c, &w)
-    let whole = regions[0] else 0
-    // A recursive function counts for all of the calls that its limits allow. Each of those counts only itself.
-    w.weights[f.name] = sat(whole * max(f.calls, 1)) else { break }
-    if f.depth == 0 { summarize(&c, &m, &l, f) }
-    is_long[k] = splits(f) and any(for at in c.order(0) { is_candidate(&c, regions, at) }) else { break }
-  }
+  let l = &seen.loop
+  let w = &seen.work
+  if not seen.is_there and not look(&c, &to, &m, &seen) { return }
   let count = m.functions.count
   for k in 0..count {
-    let is_asked = is_long[k] else false
+    let is_asked = seen.is_long[k] else false
     if not is_asked { continue }
     let f = m.functions.used()[k] else { break }
     if not begin(&c, &to, &m, &l, &w, f) { return }
@@ -166,6 +160,64 @@ export positional fn run(
   }
 }
 
+// Finds out what [run] asks of the functions of [m]. Returns `false` if there is no memory.
+positional fn look(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, seen: &Seen) -> bool {
+  let l = &seen.loop
+  let w = &seen.work
+  Edited.forget(&c, &to, false)
+  l.wide = true
+  w.weights = c.room.zeros(m.symbols.count)
+  let rows = Merged.by_symbol(&c.room, &m)
+  let order = in_order(&c, &m, rows)
+  let is_long: &[bool] = c.room.zeros(m.functions.count)
+  var is_any = false
+  for k in order {
+    let f = m.functions.used()[k] else { break }
+    if not read(&c, &to, &m, &l, &w, f) { return false }
+    let regions = weigh(&c, &w)
+    let whole = regions[0] else 0
+    // A recursive function counts for all of the calls that its limits allow. Each of those counts only itself.
+    w.weights[f.name] = sat(whole * max(f.calls, 1)) else { break }
+    let own = splits(f) and any(for at in c.order(0) { is_candidate(&c, regions, at) })
+    is_long[k] = own else { break }
+    if own { is_any = true }
+  }
+  seen.is_long = is_long
+  seen.is_there = true
+  if not is_any { return true }
+  l.summaries = c.room.zeros(m.symbols.count)
+  l.tables = c.room.zeros(m.symbols.count)
+  for one in m.tables.used() { l.tables[one.name] = true else { break } }
+  for one in m.externals.used() {
+    if one.effect == .pure { if let own = &l.summaries[one.name] { own.known = true } }
+  }
+  // Only of what a function with a long loop calls does anybody ask what it touches.
+  let is_asked: &[bool] = c.room.zeros(m.functions.count)
+  let waiting = stack(Lists.List(u32))
+  for k in 0..m.functions.count {
+    let own = is_long[k] else false
+    if own { c.room.push(&waiting, k) }
+  }
+  while waiting.count != 0 bound nowhere {
+    let k = waiting.pop() else { break }
+    let f = m.functions.used()[k] else { break }
+    for step in f.steps.each(m.steps.used()) {
+      if step.op != .call { continue }
+      let row = rows[step.symbol] else 0
+      if row == 0 or (is_asked[row - 1] else true) { continue }
+      is_asked[row - 1] = true else { break }
+      c.room.push(&waiting, row - 1)
+    }
+  }
+  for k in order {
+    let f = m.functions.used()[k] else { break }
+    if f.depth != 0 or not (is_asked[k] else false) { continue }
+    if not begin(&c, &to, &m, &l, &w, f) { return false }
+    summarize(&c, &l, f)
+  }
+  return true
+}
+
 // The places of the functions of [m], each behind those that it calls but on a cycle.
 positional fn in_order(c: &Edited.Code, m: &Pir.Module, rows: &[u32]) -> [u32] {
   let found = stack(Lists.List(u32))
@@ -197,8 +249,8 @@ positional fn in_order(c: &Edited.Code, m: &Pir.Module, rows: &[u32]) -> [u32] {
 
 positional fn splits(f: Pir.Function) -> bool { return (f.effect == .sim or f.effect == .present) and f.stage == .none }
 
-// Reads the function [f] into [c], and what is known of its values into [Apart.Loop.facts].
-positional fn begin(
+// Reads the function [f] into [c].
+positional fn read(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
@@ -218,11 +270,24 @@ positional fn begin(
   Edited.empty(&l.facts.about, true)
   Edited.empty(&l.facts.known, true)
   l.facts.tops = 0
+  return not c.room.short
+}
+
+// Does [read], and puts what is known of its values into [Apart.Loop.facts].
+positional fn begin(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  l: &Apart.Loop,
+  w: &Work,
+  f: Pir.Function,
+) -> bool {
+  if not read(&c, &to, &m, &l, &w, f) { return false }
   l.facts.reach(c.values.count, &c.room)
-  for param in body.params {
+  for param in w.params {
     if param.times != nowhere {
       // No view has more elements.
-      if let v = c.params(0)[param.times] { l.facts.lies(&c, v, Bounds.Range(high = nowhere)) }
+      if let v = c.params(0)[param.times] { l.facts.lies(&c, v, Bounds.between(0, nowhere)) }
     }
   }
   for at in c.order(0) {
@@ -297,7 +362,7 @@ positional fn time_of(trials: [Trial], function: u32, at: u32) -> u64 {
 // ---- What functions touch
 
 // Notes what the function [f] in [c] reads and writes through its parameters.
-positional fn summarize(c: &Edited.Code, m: &Pir.Module, l: &Apart.Loop, f: Pir.Function) {
+positional fn summarize(c: &Edited.Code, l: &Apart.Loop, f: Pir.Function) {
   l.at = nowhere
   l.body = nowhere
   l.facts.known.count = 0
@@ -365,8 +430,8 @@ positional fn touch(
   let param = Edited.place_in(c.params(0), place.base)
   if param == nowhere { return false }
   let all = l.reach(&c, place, Bounds.Range(), not writes)
-  let low = sat(all.low + from)
-  let high = sat(all.high + past)
+  let low = sat(all.low.near() + from)
+  let high = sat(all.high.near() + past)
   for k in 0..to.count {
     let one = &to.used()[k] else { break }
     if one.param == param and one.writes == writes {
@@ -423,11 +488,11 @@ const pointer: Pir.Type = Pir.Type(kind = .ptr, lanes = 1)
 // What changes nothing in a value of [kind] that [op] gathers: the greatest number for the least of two, the least for
 // the greatest, all bits for the bits that both have, else zero.
 positional fn neutral(kind: Kinds.Kind, op: Pir.Op) -> i256 {
-  let full = Bounds.whole(Pir.single(kind = kind)) else Bounds.Range(high = 1)
-  if op == .least { return full.high }
-  if op == .greatest { return full.low }
+  let full = Bounds.whole(Pir.single(kind = kind)) else Bounds.between(0, 1)
+  if op == .least { return full.high.near() }
+  if op == .greatest { return full.low.near() }
   if op != .bits_and { return 0 }
-  return if full.low < 0 then -1 else full.high
+  return if full.low.near() < 0 then -1 else full.high.near()
 }
 
 // Puts the function whose code stands in [root] into the rows of the function in the place [k].
@@ -580,7 +645,7 @@ positional fn taken(
   let accesses = c.room.copy(l.accesses.used())
   let summing: &[bool] = c.room.zeros(c.values.count)
   for v in l.summing.used() { summing[v] = true else { break } }
-  if x.leaves and not is_unread(&c, &l, &w, &x, accesses) {
+  if x.leaves and not is_unread(&c, &w, &x, accesses) {
     return Answer(
       why = "a step can leave the loop, and what the steps after it write can still be read. Write into a `stack` buffer, and copy that after the loop",
     )
@@ -828,7 +893,7 @@ positional fn put_steps(
     } else if row.op == .prove {
       let full = Bounds.whole(Pir.lane(of = c.type(was))) else { continue }
       let kind = c.type(was).kind
-      let claims = stack([Evaluator.bits(kind, full.low), Evaluator.bits(kind, full.high)])
+      let claims = stack([Evaluator.bits(kind, full.low.near()), Evaluator.bits(kind, full.high.near())])
       let extra = c.room.put_all(&c.numbers, claims)
       if let one = &c.steps.used()[made] {
         one.extra = extra
@@ -1070,7 +1135,7 @@ positional fn put_ends(c: &Edited.Code, w: &Work, x: &Split, context: u32, all: 
 // Whether no byte that the turns write can be read once one of them has left the loop: they are buffers of this function
 // that no loop around this one keeps, no turn reads them, and with the values that a leaving turn gives, no step after
 // the loop does.
-positional fn is_unread(c: &Edited.Code, l: &Apart.Loop, w: &Work, x: &Split, accesses: [Apart.Access]) -> bool {
+positional fn is_unread(c: &Edited.Code, w: &Work, x: &Split, accesses: [Apart.Access]) -> bool {
   let writes = stack(Lists.List(u32))
   for one in accesses { if one.writes { c.room.push(&writes, one.whole.base) } }
   if writes.count == 0 { return true }

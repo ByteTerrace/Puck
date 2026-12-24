@@ -228,17 +228,17 @@ positional fn over(
     return
   }
   var from: u32 = 0
-  var at: u32 = 0
-  for member in c.members(type) {
-    at = Places.aligned(&c, at, member.type)
-    let end = sat(at + c.row(member.type).bytes)
+  let all = c.members(type)
+  let offsets = c.offsets(type)
+  for k in 0..length(all) {
+    let member = all[k]
+    let at = offsets[k] else 0
     let is_clock = type == c.state and c.text(member.name) == Scripts.clock_name
     if is_clock or Crowds.are_in(&c, member.type) {
       fill(&c, into, bytes, first, from, at)
       if not is_clock { over(&c, behind(&c, into, at), member.type, bytes, sat(first + at)) }
-      from = end
+      from = sat(at + c.row(member.type).bytes)
     }
-    at = end
   }
   fill(&c, into, bytes, first, from, row.bytes)
 }
@@ -364,7 +364,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
   if not is_named { Stated.unproved(&c, made, "before this call") }
   let from = c.args.count
   c.kept.push(&c.args, into.value)
-  let _ = Handed.call(&c, what.at, from, 0, nowhere, Spans.Span(), node)
+  let _ = Handed.call(&c, what.at, from, nowhere, Spans.Span(), node)
   Places.forget_all(&c)
   for k in 0..length(given) {
     let field = Places.member(&c, there, c.word(c.part(all, wrap(u32(k))), 0))

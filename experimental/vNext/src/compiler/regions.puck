@@ -2,7 +2,6 @@
 /// Each returns with `Edited.changed` set if it changed the code.
 module Regions
 import Edited
-import Kinds
 import Lists
 import Pir
 import Spans

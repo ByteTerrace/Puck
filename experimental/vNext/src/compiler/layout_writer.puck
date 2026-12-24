@@ -9,6 +9,7 @@
 module LayoutWriter
 import Bits
 import Indexes
+import Layouts
 import Lists
 import Measures
 import Memory
@@ -18,16 +19,15 @@ import Texts
 import Views
 
 // The kinds of type records that are no plain number.
-const vector: u32 = 16
-const array: u32 = 17
-const record: u32 = 18
-const pool: u32 = 19
-const handle: u32 = 20
-const named: u32 = 24
-const bounded: u32 = 26
-const factual: u32 = 27
-// In place of a type, says that a variant holds nothing.
-const nothing: u32 = greatest(u32)
+const vector: u32 = u32(Layouts.Kind.vector)
+const array: u32 = u32(Layouts.Kind.array)
+const record: u32 = u32(Layouts.Kind.record)
+const pool: u32 = u32(Layouts.Kind.pool)
+const handle: u32 = u32(Layouts.Kind.handle)
+const named: u32 = u32(Layouts.Kind.named)
+const bounded: u32 = Layouts.bounded_kind
+const factual: u32 = Layouts.factual_kind
+const nothing: u32 = Layouts.nothing
 // The first bytes, of version 2, and how many stand before the first type record.
 const magic: [u8] = "PUCKLAY\u{2}"
 const head: u32 = 32
@@ -350,8 +350,7 @@ positional fn one_type(s: &Work) -> Known {
   return one
 }
 
-// The bounds of a fact (`spec/layout.md` §4): its terms, and how far half its constant lies from zero.
-const most_terms: u32 = 4
+// How far half the constant of a fact lies from zero at most (`spec/layout.md` §4).
 const furthest: i128 = 1 << 100
 
 // Moves the facts of the struct [one], whose members are written. Each names numbers of the struct in the order of
@@ -363,7 +362,7 @@ positional fn carry_facts(s: &Work, one: Known) {
   s.each(count = facts, do = (_) {
     let half = (load(i128, s.carry(16)) else 0) >> 1
     let terms = s.carry_half()
-    if terms == 0 or terms > most_terms or half > furthest or half < -furthest { s.refuse(.size) }
+    if terms == 0 or terms > Layouts.most_terms or half > furthest or half < -furthest { s.refuse(.size) }
     var next: u64 = 0
     s.each(count = terms, do = (_) {
       let at = s.carry_word()
@@ -385,27 +384,18 @@ positional fn carry_facts(s: &Work, one: Known) {
   })
 }
 
-// Reads a member of a struct in a descriptor: its type, and the byte at which it lies.
-struct Member { type: u32 at: u32 }
-positional fn next_member(r: &Readers.Reader) -> Member {
-  r.skip_string()
-  r.skip_string()
-  let member = Member(type = r.word(), at = r.word())
-  for _ in 0..Readers.half(r = &r) { r.skip_string() }
-  return member
-}
-
 // Whether a number of [kind] begins at byte [at] of the struct [one] with [members], as a member or as a lane of one.
 positional fn is_number(s: &Work, one: Known, members: [u8], at: u32, kind: u32) -> bool {
   let r = stack(Readers.Reader)
   r.open(members)
+  let member = stack(Layouts.Field)
   for _ in 0..one.count {
-    let member = next_member(&r)
+    Layouts.next_field(r = &r, to = &member)
     let of = s.known_at(member.type)
-    if at < member.at or at - member.at >= of.all.bytes { continue }
-    if of.kind == kind { return at == member.at }
+    if at < member.offset or at - member.offset >= of.all.bytes { continue }
+    if of.kind == kind { return at == member.offset }
     let lane = s.known_at(of.of)
-    return of.kind == vector and lane.kind == kind and (at - member.at) % max(lane.all.bytes, 1) == 0
+    return of.kind == vector and lane.kind == kind and (at - member.offset) % max(lane.all.bytes, 1) == 0
   }
   return false
 }
@@ -423,8 +413,9 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
   if under.limited or under.kind < 2 or under.kind > 9 { s.refuse(.kind) }
   let signed = Measures.is_signed(kind = under.kind)
   let flip = if signed then 1u64 << 63 else 0
-  let form = s.carry_word()
-  if form > 3 { s.refuse(.form) }
+  let said = s.carry_word()
+  let form = Layouts.Form(said) else .names
+  if u32(form) != said { s.refuse(.form) }
   let lists = s.used
   let held = stack(Measures.Extent)
   var holds = false
@@ -432,6 +423,7 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
   // The variants first, and then the retired ones. Both lists are in order, so the second is read beside the first to
   // see that they have no number in common: `ahead` is the last that was read there.
   let live = stack(Readers.Reader)
+  let next = stack(Layouts.Variant)
   var left: u32 = 0
   var ahead: i128 = -1
   for list in 0..2 {
@@ -440,15 +432,16 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
       left = live.word()
     }
     let count = s.carry_word()
-    if form == 3 and count != (if list == 0 then 2 else 0) { s.refuse(.form) }
+    if form == .optional and count != (if list == 0 then 2 else 0) { s.refuse(.form) }
     var last: u64 = 0
     s.each(count = count, do = (k) {
       let key = s.carry_key()
-      if form == 3 and key != (if k == 0 then "none" else "some") { s.refuse(.form) }
+      if form == .optional and key != (if k == 0 then "none" else "some") { s.refuse(.form) }
       let bits = load(u64, s.carry(8)) else 0
       let order = bits ^ flip
       while left > 0 and ahead < order bound greatest(u32) {
-        ahead = next_number(&live, form) ^ flip
+        Layouts.next_variant(r = &live, form = form, to = &next)
+        ahead = next.number ^ flip
         left -= 1
       }
       if not in_width(bits, under.all.bytes, signed) or (k > 0 and order <= last) or ahead == order {
@@ -457,9 +450,9 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
       last = order
       let was = s.r.rest
       s.carry_keys()
-      if form >= 2 {
+      if form.says_values() {
         let is_empty = (load(u32, s.r.rest) else 0) == nothing
-        if form == 3 and is_empty != (k == 0) { s.refuse(.form) }
+        if form == .optional and is_empty != (k == 0) { s.refuse(.form) }
         if is_empty {
           let _ = s.carry(4)
         } else {
@@ -474,25 +467,11 @@ positional fn enum_type(s: &Work) -> Measures.Extent {
       }
     })
   }
-  if form == 2 and not holds and not bare { s.refuse(.form) }
+  if form == .payloads and not holds and not bare { s.refuse(.form) }
   if not holds { return extent(of = under.all) }
   let all = held.tagged() else { return s.sized(none) }
   if under.kind != 2 { s.refuse(.size) }
   return all.all
-}
-
-// Reads past a variant and returns its number.
-positional fn next_number(r: &Readers.Reader, form: u32) -> u64 {
-  r.skip_string()
-  let number = r.long()
-  for _ in 0..Readers.half(r = &r) { r.skip_string() }
-  if form < 2 { return number }
-  if r.word() != nothing {
-    r.skip(4)
-    r.skip(r.word())
-  }
-  for _ in 0..Readers.half(r = &r) { r.skip_string() }
-  return number
 }
 
 // ---- The descriptor
@@ -706,6 +685,7 @@ positional fn write_runs(s: &Work, root: u32, image: [u8]) {
   let way = stack(Lists.List(memory = s.room.levels))
   let whole = s.known_at(root)
   var level = Level(next = whole.members, left = whole.count, at = 0)
+  let member = stack(Layouts.Field)
   var done: u64 = 0
   while length(image) != 0 bound greatest(u32) {
     if level.left == 0 {
@@ -715,9 +695,9 @@ positional fn write_runs(s: &Work, root: u32, image: [u8]) {
     level.left -= 1
     let r = stack(Readers.Reader)
     r.open(records[level.next..] else "")
-    let member = next_member(&r)
+    Layouts.next_field(r = &r, to = &member)
     level.next = wrap(u32(length(records) - length(r.rest)))
-    let at: u32 = wrap(level.at + member.at)
+    let at: u32 = wrap(level.at + member.offset)
     let one = s.known_at(member.type)
     if one.kind == record {
       if not way.push(level) { s.refuse(.room) }

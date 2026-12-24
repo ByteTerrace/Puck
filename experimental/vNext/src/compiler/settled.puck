@@ -335,7 +335,7 @@ positional fn put_input(i: &Drawn.Inputs, room: &Supplies.Supply, lanes: [u256],
     let wide = one.kind.width()
     if wide != 0 and wide < 256 {
       let is_below = one.kind.has_sign() and (value >> (wide - 1)) & 1 == 1
-      let high = greatest(u256) << wide
+      let high = u256(greatest(u256)) << wide
       value = if is_below then value | high else value & ~high
     }
     let known = one.known.each(i.known.used())

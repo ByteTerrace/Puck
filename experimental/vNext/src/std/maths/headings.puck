@@ -3,8 +3,9 @@ module Headings
 import Angles
 import Vectors
 
-// How far two results may be apart that would be equal without rounding, a choice.
-const tolerance: unit64 = 0.000000000001
+// How far two results may be apart that would be equal without rounding: twice the most that a search over six million pairs
+// found.
+const tolerance: unit64 = unit_from_raw(8)
 
 /// Returns the unit heading [turns] turns from positive x toward positive y.
 export fn from_angle(turns: T) -> Tx2 where T in unit64, float32 {
@@ -20,7 +21,7 @@ identity(h: Tx2 in -1..=1) { inverse(h = inverse(h = h)) => h }
 
 property(turns: unit64) {
   let h = from_angle(turns = turns)
-  all(abs(compose(a = h, b = inverse(h = h)) - (1, 0)) < tolerance)
+  all(abs(compose(a = h, b = inverse(h = h)) - (1, 0)) <= tolerance)
 }
 
 /// Composes rotations [a] and [b]. Their order makes no difference.
@@ -30,13 +31,16 @@ export fn compose(a: Tx2, b: Tx2) -> Tx2 where T in unit64, float32 {
 
 property(a: unit64, b: unit64) {
   let h = compose(a = from_angle(turns = a), b = from_angle(turns = b))
-  all(abs(h - from_angle(turns = wrap(a + b))) < tolerance)
+  all(abs(h - from_angle(turns = wrap(a + b))) <= tolerance)
 }
 
 /// Rotates [v] by unit heading [h]. In fixed point each lane is rounded once and saturates.
 export fn rotate_vector(h: unit(T)x2, v: Tx2) -> Tx2 where T in fixed64, float32 {
   return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y)
 }
+
+// Two halves of an odd number of steps are that number again only if nothing is rounded before the sum.
+identity(x: T) { rotate_vector(h = (0.5, 0.5), v = (x, x)) == (0, x) }
 
 property(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {
   let h = from_angle(turns = turns)

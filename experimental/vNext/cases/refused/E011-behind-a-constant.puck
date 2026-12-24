@@ -1,0 +1,11 @@
+// What was found of an instance that only a constant asked for says nothing of the next one with its number.
+module Main
+fn same(x: T) -> T where T in any { return x }
+const n: u32 = same(x = 3u32)
+fn other() -> u8 { return same(x = 1u8) }
+fn leak() -> [u8] {
+  let s = stack([u8; 4])
+  // says E011
+  return same(x = s[0..2])
+}
+fn go() -> u64 { return length(leak()) + n + other() }

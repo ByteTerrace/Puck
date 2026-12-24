@@ -1,5 +1,0 @@
-// Missing: a constant cannot call a function over `any` directly.
-module Open
-fn same(x: T) -> T where T in any { return x }
-// says T049 placeholder
-const n: u32 = same(x = 1u32)

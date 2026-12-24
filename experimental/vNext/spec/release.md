@@ -147,6 +147,11 @@ worlds need, so it retains every plan it has served.
 
 `w/<family>` names the family's last plan for `puckc run`, `compose` and `serve`.
 
+At launch `puckc run` reads every object of its build and replaces damaged ones.
+If a file that a save's plan needs is missing or damaged, it names that file and
+[makes the plan again](../src/puckc/running.puck) from the sources. It refuses
+only if they give another plan.
+
 ### The disk
 
 Test the store before sweeping or writing. Linux must sync the root directory.
@@ -157,10 +162,10 @@ On unsupported sync or locking, remove only the new lock file and empty director
 created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
 a full disk tells nothing about lock support.
 
-On ext4, btrfs, xfs, f2fs and tmpfs, [syncfs](../src/stub/linux/os.puck)
-flushes a save in one call. This also waits for unrelated writes on
-the same file system. Linux reports writeback errors through this call
-since 5.8. Elsewhere the stub flushes files individually.
+On Linux a save [begins to write each file](../src/stub/cas.puck) as soon as it
+has its bytes, and syncs all files and then their directories before the next
+step that relies on them. So it waits for few flushes, and not for what other
+programs write, as `syncfs` would. Windows flushes each file by itself.
 
 ### Replacing the record
 
@@ -222,6 +227,9 @@ across worlds. The first tick to modify an uncopied page must copy it first.
    A round already applied by this process can stay until replaced.
 2. Write snapshots and checkpoints to `saves/` and draft `round` in `tmp/`.
    Sync them together with the preceding index changes.
+   Before that, [sync the objects](../src/stub/cas.puck) that this process
+   opened and has not synced yet, since `puckc run` writes plans without waiting.
+   A world runs from no others, so every indexed save can be loaded.
 3. Under `lock`, recheck the predecessor of each entry. Retry on change.
    Rename `round` into place and sync it. If durability is uncertain,
    leave the index untouched and keep both saves.

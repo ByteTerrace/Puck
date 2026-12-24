@@ -53,10 +53,6 @@ const deep: u32 = 16
 const always: u64 = 1 << 31
 const least: u64 = always / 64
 
-// The calls that fill the processor before those that `chained` times, and those.
-const before_chain: u32 = 8
-const in_chain: u32 = 24
-
 // Picoseconds until a helper that sleeps begins its part of a loop on several cores.
 const waking: u64 = 10000000
 
@@ -219,6 +215,8 @@ export struct Cost {
   is_turned: bool
   /// Whether there was an instruction without a price, or no more memory.
   is_wrong: bool
+  enough: u64                          // The cycles after which [about_until] looks no further, or 0,
+  is_enough: bool                      // and whether a way has taken as many, so that all is left behind.
 }
 
 // ---- Opening
@@ -698,6 +696,7 @@ positional fn walk(
     let b = c.block(at)
     if b.way == 0 { continue }
     if let own = &c.blocks.used()[at] { own.way = 0 }
+    if c.is_enough { continue }
     if b.loop != 0 and b.loop != within {
       var exit = c.loop_from(g, b.loop, b.way)
       while exit != 0 bound nowhere {
@@ -709,6 +708,7 @@ positional fn walk(
       continue
     }
     let here = c.through(b, b.way)
+    if c.is_enough { continue }
     if b.returns {
       c.go(&made, within, loop, nowhere, here)
       continue
@@ -825,7 +825,10 @@ positional fn through(c: &Cost, b: Block, way: u32) -> u32 depth deepest bound m
         c.set_spent(here, c.room.put(&c.spent, one))
       }
     }
+    if c.is_enough { return here }
   }
+  // Time only grows, so whatever comes behind this takes as much. But a way that only faults counts for nothing.
+  if c.enough != 0 and not b.faults and c.cycles_of(here) >= c.enough { c.is_enough = true }
   return here
 }
 
@@ -913,7 +916,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     c.here_unknown = false
     let fresh = c.take()
     if let to = &c.state(fresh)[0] {
-      Pipelines.begin(&c.machine, &to, 0, false)
+      Pipelines.begin(&to, 0, false)
       Pipelines.know(&to, &said)
     }
     let after = c.whole(place, fresh)
@@ -1040,7 +1043,7 @@ positional fn run(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mos
   if out != 0 { return out }
   // One that only faults never returns.
   let other = c.take()
-  if let to = &c.state(other)[0] { Pipelines.begin(&c.machine, &to, 0, false) }
+  if let to = &c.state(other)[0] { Pipelines.begin(&to, 0, false) }
   return other
 }
 
@@ -1111,7 +1114,15 @@ positional fn rounds(
     c.tests.count = min(c.tests.count, tests)
     let start = if turn == 1 then c.copy(way) else 0
     let begun_spent = c.spent_of(way)
+    // Of the turn behind the whole ones only a part counts.
+    let enough = c.enough
+    if after_whole { c.enough = 0 }
     let made = c.walk(g, number, loop.head, way, not (dropping and turn < turns))
+    c.enough = enough
+    if c.is_enough {
+      c.end_rounds(tests, loose, ends)
+      return Rounds()
+    }
     exits = made.exits
     var back = made.back
     var is_lent = false
@@ -1404,8 +1415,8 @@ positional fn ends_at(test: Test, apart: i64, step: i64, turn: i64) -> bool {
 
 // ---- Times
 
-// The cycles of one run from [slot] on, or of a chain of calls that take [chain] - 1 words each.
-positional fn took(c: &Cost, place: u32, slot: u32, fooled: bool, chain: u32) -> u64 {
+// The cycles of one run from [slot] on.
+positional fn took(c: &Cost, place: u32, slot: u32, fooled: bool) -> u64 {
   c.unused.count = 0
   c.given = 0
   c.exits.count = min(c.exits.count, 1)
@@ -1418,30 +1429,20 @@ positional fn took(c: &Cost, place: u32, slot: u32, fooled: bool, chain: u32) ->
   c.open_calls = 0
   var way = c.take()
   let s = &c.state(way)[0] else { return 0 }
-  Pipelines.begin(&c.machine, &s, slot, fooled)
+  Pipelines.begin(&s, slot, fooled)
   way = c.whole(place, way)
-  if chain != 0 {
-    var begun: u64 = 0
-    for k in 1..before_chain + in_chain {
-      if k == before_chain { begun = c.cycles_of(way) }
-      if let next = &c.state(way)[0] { Pipelines.follow(&c.machine, &next, chain - 1) }
-      way = c.whole(place, way)
-    }
-    let all = c.cycles_of(way)
-    return if all == greatest(u64) then all else sat(all - begun)
-  }
   if c.logs { c.written = c.spent_of(way) }
   return c.cycles_of(way)
 }
 
 // A way of the code costs what it takes with every guess right, and a share of what more it takes with every guess
 // wrong.
-positional fn guessed(c: &Cost, place: u32, slot: u32, chain: u32, flip: u32, met: u32) -> u64 {
+positional fn guessed(c: &Cost, place: u32, slot: u32, flip: u32, met: u32) -> u64 {
   c.flip = flip
   c.met = met
-  let right = c.took(place, slot, false, chain)
+  let right = c.took(place, slot, false)
   c.met = 0
-  let wrong = c.took(place, slot, true, chain)
+  let wrong = c.took(place, slot, true)
   c.flip = 0
   if wrong <= right { return right }
   return sat(right + u64(u128(wrong - right) * min(c.machine.core.wrong, 100) / 100))
@@ -1453,7 +1454,6 @@ positional fn rarer(
   c: &Cost,
   place: u32,
   slot: u32,
-  chain: u32,
   flip: u32,
   usual: u64,
   met: u32,
@@ -1478,32 +1478,32 @@ positional fn rarer(
     if both < least { continue }
     let own = c.room.put(&c.flips, Flip(number = number, before = flip))
     let further = c.new_set()
-    let other = c.guessed(place, slot, chain, own, further)
+    let other = c.guessed(place, slot, own, further)
     c.room.push(&c.others, Other(share = share, met = further))
     wrap(added += i128(both) * (i128(other) - usual))
     // Beyond that nesting no way is taken in a 64th of the runs.
     if both < 2 * least { continue }
-    let within = c.rarer(place, slot, chain, own, other, further, all, both) else 0
+    let within = c.rarer(place, slot, own, other, further, all, both) else 0
     wrap(added += within)
   }
   c.others.count = min(c.others.count, others)
   return added
 }
 
-positional fn once(c: &Cost, place: u32, slot: u32, chain: u32) -> u64 {
-  if c.longest { return c.machine.core.time(c.guessed(place, slot, chain, 0, 0)) }
+positional fn once(c: &Cost, place: u32, slot: u32) -> u64 {
+  if c.longest { return c.machine.core.time(c.guessed(place, slot, 0, 0)) }
   let met = c.new_set()
-  let usual = c.guessed(place, slot, chain, 0, met)
-  let more = c.rarer(place, slot, chain, 0, usual, met, 0, always)
+  let usual = c.guessed(place, slot, 0, met)
+  let more = c.rarer(place, slot, 0, usual, met, 0, always)
   let all = clamp(more >> 31, -(1 << 100), 1 << 100) + usual
   return c.machine.core.time(u64(clamp(all, 0, greatest(u64))))
 }
 
-positional fn mean(c: &Cost, place: u32, chain: u32) -> u64 {
+positional fn mean(c: &Cost, place: u32) -> u64 {
   var sum: u128 = 0
   let slots = max(c.machine.core.dispatch, 1)
   for slot in 0..slots {
-    let one = c.once(place, slot, chain)
+    let one = c.once(place, slot)
     if one == greatest(u64) { return one }
     wrap(sum += one)
   }
@@ -1514,21 +1514,30 @@ positional fn mean(c: &Cost, place: u32, chain: u32) -> u64 {
 /// that it has no time.
 export positional fn time(c: &Cost, place: u32, longest: bool) -> u64 {
   c.longest = longest
-  return c.mean(place, 0)
-}
-
-/// The usual picoseconds from the answer of one call to that of the next, where each call waits for the answer of the
-/// one before. That is what a clock finds that times a function in a loop. The function takes [count] words.
-export positional fn chained(c: &Cost, place: u32, count: u32 in 0..64) -> u64 {
-  c.longest = false
-  let all = c.mean(place, count + 1)
-  return if all == greatest(u64) then all else all / in_chain
+  return c.mean(place)
 }
 
 /// The usual picoseconds with every guess right, from one place in the first cycle: a tenth more or less, but at once.
 export positional fn about(c: &Cost, place: u32) -> u64 {
   c.longest = false
-  return c.machine.core.time(c.took(place, 0, false, 0))
+  return c.machine.core.time(c.took(place, 0, false))
+}
+
+/// The smaller one of [about] and [enough]. It runs no more of the code than it takes to know that.
+export positional fn about_until(c: &Cost, place: u32, enough: u64) -> u64 {
+  let core = &c.machine.core
+  let all: u128 = u128(enough) * max(core.cycles, 1)
+  let each: u128 = max(core.picoseconds, 1)
+  c.enough = u64(clamp((all + (each - 1)) / each, 1, greatest(u64)))
+  c.is_enough = false
+  let time = c.about(place)
+  let is_enough = c.is_enough
+  c.enough = 0
+  c.is_enough = false
+  if not is_enough { return min(time, enough) }
+  // The calls that were open have no time.
+  c.forget_calls(0)
+  return enough
 }
 
 /// The time of a function without the calls of its own cycle, and whether nobody knows it.
@@ -1551,7 +1560,7 @@ export positional fn own(c: &Cost, place: u32) -> Own {
   c.cycle = one.cycle
   let way = c.take()
   let s = &c.state(way)[0] else { return Own() }
-  Pipelines.begin(&c.machine, &s, 0, false)
+  Pipelines.begin(&s, 0, false)
   let after = c.run(place, way)
   c.cycle = 0
   return Own(time = c.machine.core.time(c.cycles_of(after)), is_unknown = c.here_unknown)
@@ -1573,7 +1582,7 @@ export positional fn lines(c: &Cost, place: u32, to: &Lists.List(Line)) {
   for slot in 0..slots {
     for k: u32 in 0..2 {
       c.spent.count = min(c.spent.count, 1)
-      let _ = c.took(place, slot, k != 0, 0)
+      let _ = c.took(place, slot, k != 0)
       let weight = if k != 0 then wrong else 100 - wrong
       var at = c.written
       since.count = 0

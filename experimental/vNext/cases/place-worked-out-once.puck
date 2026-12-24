@@ -1,0 +1,75 @@
+/// What a loop goes over, and what `length` and `size` measure, is worked out once and where it is written: a call in
+/// it runs one time, and a loop stays in its row when its body changes what said which row.
+module PlaceWorkedOutOnce
+
+struct Counter { calls: u32 }
+struct Wide { i: u32 all: [u8; 3] }
+
+const cave: [[u8; 3]; 2] = [[1, 2, 3], [10, 20, 30]]
+
+fn next(c: &Counter) -> u32 in 0..2 {
+  c.calls = wrap(c.calls + 1)
+  return 0
+}
+
+fn looped() -> u32 {
+  let c = stack(Counter)
+  let rows = stack([[u32; 3]; 2])
+  for x in rows[next(c = &c)] { }
+  return c.calls
+}
+
+fn summed() -> u32 {
+  let c = stack(Counter)
+  let rows = stack([[u32; 3]; 2])
+  let all = sum(for x in rows[next(c = &c)] { u64(x) })
+  let low: u32 = wrap(all)
+  let most = max(for x in cave[next(c = &c)] { x }) else 0
+  return wrap(c.calls * 100 + low + most)
+}
+
+fn switched() -> u32 {
+  let rows = stack([[u32; 3]; 2])
+  for i in 0..3 {
+    rows[0][i] = 1
+    rows[1][i] = 10
+  }
+  var k: u32 in 0..2 = 0
+  var total: u32 = 0
+  for x in rows[k] {
+    total = wrap(total + x)
+    k = 1
+  }
+  return total
+}
+
+fn sliced() -> u32 {
+  let all = stack([1u32, 2, 3, 4, 5, 6])
+  var k: u64 in 0..=3 = 0
+  var total: u32 = 0
+  for x in all[k..k + 3] {
+    total = wrap(total + x)
+    k = 3
+  }
+  return total
+}
+
+fn measured() -> u32 {
+  let c = stack(Counter)
+  let rows = stack([[u32; 3]; 2])
+  let wide = stack([Wide; 2])
+  let a = length(rows[next(c = &c)])
+  let b = size(rows[next(c = &c)])
+  let d = size(wide[next(c = &c)].i)
+  let e = length(wide[next(c = &c)].all)
+  var total: u32 = 0
+  for i in 0..length(rows[next(c = &c)]) { total = wrap(total + 1) }
+  if length(cave[next(c = &c)]) == 3 { total = wrap(total + 10) }
+  return wrap(c.calls * 1000 + total + u32(a) + u32(b) + u32(d) + u32(e))
+}
+
+example { looped() == 1 }
+example { summed() == 200 + 0 + 3 }
+example { switched() == 3 }
+example { sliced() == 6 }
+example { measured() == 6000 + 13 + 3 + 12 + 4 + 3 }

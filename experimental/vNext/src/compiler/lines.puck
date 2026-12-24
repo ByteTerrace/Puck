@@ -4,7 +4,6 @@ import Drawn
 import Kinds
 import Lists
 import Supplies
-import Texts
 
 /// The number of [kind] whose bits are [bits], as the language writes it.
 export positional fn value(r: &Supplies.Supply, kind: Kinds.Kind, bits: u256) -> [u8] {

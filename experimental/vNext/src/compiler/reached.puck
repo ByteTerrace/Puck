@@ -21,6 +21,7 @@
 raw module Reached
 import Arenas
 import CodeKeys
+import KeptDigests
 import KeptSteps
 import Lists
 import Memory
@@ -28,7 +29,6 @@ import Merged
 import Pir
 import PirText
 import Selection
-import Sha256
 import Spans
 import Stores
 import Supplies
@@ -318,11 +318,8 @@ export positional fn key(w: &Walk, ordered: bool) -> [u8] {
   w.put(stack([w.met.count, if ordered then 1 else 0]))
   w.follow_tests(w.follow(0))
   if ordered { w.put_order() }
-  let made: &[u8] = w.room.zeros(Sha256.digest_bytes)
-  let out = &made[0..Sha256.digest_bytes] else { return "" }
-  if w.is_lost or w.room.short { return "" }
-  Sha256.hash(data = w.text.used(), out = out)
-  return made
+  let made = KeptDigests.digest(&w.room, w.text.used())
+  return if w.is_lost or w.room.short then "" else made
 }
 
 /// By the symbols of the module number [at] the numbers of what was met there, or 0 for the others. What an image is

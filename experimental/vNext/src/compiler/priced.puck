@@ -23,7 +23,6 @@ import KeptModules
 import Kinds
 import Linker
 import Lists
-import Located
 import Merged
 import Pages
 import Pir
@@ -620,7 +619,7 @@ export positional fn byte_of(s: &Sessions.Session, mark: u32, outer: bool) -> u3
   if from.mark == 0 { return 0 }
   let part = s.parts.get(from.module) else { return 0 }
   if part.made == 0 { return 0 }
-  return Located.start_of(&s.file_of(from.module)[0].tree, from.mark)
+  return s.file_of(from.module)[0].tree.start(from.mark)
 }
 
 /// The cycles of a statement, with 8 fractional bits.

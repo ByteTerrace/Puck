@@ -55,6 +55,7 @@ import Asks
 import Bounds
 import Carriers
 import Checking
+import Closed
 import Earlier
 import Heirs
 import Leads
@@ -62,7 +63,6 @@ import TellEarlier
 import Claims
 import Conforms
 import Clauses
-import Draft
 import Draws
 import Edited
 import Endings
@@ -76,7 +76,6 @@ import Feeds
 import Handed
 import Hosts
 import Imports
-import Learned
 import Limbs
 import Lists
 import Locals
@@ -102,9 +101,9 @@ import Said
 import Scripts
 import Sketches
 import Spans
+import Spent
 import Statements
 import Structs
-import Supplies
 import TellCalls
 import TellDeclared
 import TellNames
@@ -186,6 +185,7 @@ export fn check(
     return false
   }
   c.draft.code.room.open(&c.draft.code.arena.source)
+  c.draft.code.rows.open(&c.kept_arena.source)
   c.kept.open(&c.kept_arena.source)
   c.tree = tree
   if asked & .names != .none { References.begin(&c) }
@@ -374,6 +374,7 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
     let _ = c.is_done(0, false)
     at = c.after(own, at)
   }
+  for k in 0..c.functions.count { Versions.make(&c, k) }
   Asks.place(&c)
   Scripts.place(&c)
   // Behind the scripts, which give a module without a `state` one.
@@ -404,7 +405,7 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
   Scripts.count_seconds(&c)
   Feeds.give(&c, given)
   Asks.enter(&c, functions)
-  for one in c.severals.used() { Versions.differ(&c, one) }
+  for k in 0..functions { Versions.differ(&c, k) }
   Rounds.find(&c, functions)
   // A row without code keeps the place, until [Handed.place].
   for k in 0..functions {
@@ -421,7 +422,7 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
     for k in 0..functions {
       let one = c.functions.get(k) else { break }
       if is_over and c.kind(one.node) == .Migrate { continue }
-      if (one.several == nowhere) != (is_version == 0) { continue }
+      if one.versions.count != 0 or (one.whole == nowhere) != (is_version == 0) { continue }
       if is_version == 0 or one.is_exported or one.cycle != 0 { is_asked(&c, k) }
     }
   }
@@ -432,7 +433,7 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
     body(&c, k, &to)
     let done = c.functions.get(k) else { break }
     for called in c.calls_of(done.calls) {
-      if called < functions and (c.functions.get(called) else done).several != nowhere { is_asked(&c, called) }
+      if called < functions and (c.functions.get(called) else done).whole != nowhere { is_asked(&c, called) }
     }
   }
   if SnapshotReads.repack(&c) {
@@ -476,8 +477,8 @@ positional fn interface(c: &Checking.Checking, node: u32) {
   c.is_raw = c.word(node, 2) == "platform"
   var one = c.first(node)
   while one != nowhere bound nowhere {
-    let is_positional = c.word(one, 0) == "positional"
-    let text = c.word(one, if is_positional then 2 else 1)
+    let is_positional = c.tree.is_positional(one)
+    let text = c.tree.declared(one)
     if not is_lost(&c, one) and is_new(&c, one, text) {
       let own = Checking.Function(
         name = c.name(text),
@@ -677,7 +678,7 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
   for k in 0..length(laid) { laid[k] = (c.tables.used()[k] else Checking.Table()).is_laid }
   for k in 0..count {
     let own = c.functions.get(k) else { break }
-    if own.several == nowhere or any(for one in c.order.used() { one == k }) { continue }
+    if own.whole == nowhere or any(for one in c.order.used() { one == k }) { continue }
     body(&c, k, &to)
     if let done = &c.functions.used()[k] { done.calls = Spans.Span() }
   }
@@ -782,7 +783,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     return
   }
   if kind == .Script {
-    let text = c.word(node, if c.word(node, 0) == "export" then 2 else 1)
+    let text = c.tree.declared(node)
     if is_new(&c, node, text) { Scripts.declare(&c, c.name(text), node) }
     return
   }
@@ -804,10 +805,9 @@ positional fn declare(c: &Checking.Checking, node: u32) {
     let _ = c.is_done(if text == "" then 0 else c.name(text), text != "")
     return
   }
-  let is_exported = c.word(node, 0) == "export"
-  let from: u32 = if is_exported then 1 else 0
-  let is_positional = c.word(node, from) == "positional"
-  let text = c.word(node, from + (if is_positional then 2 else 1))
+  let is_exported = c.tree.is_exported(node)
+  let is_positional = c.tree.is_positional(node)
+  let text = c.tree.declared(node)
   let name = c.name(text)
   if kind == .Function and (text == "tick" or text == "migrate") {
     TellDeclared.reserved_function_name(&c, node, text)
@@ -830,11 +830,7 @@ positional fn declare(c: &Checking.Checking, node: u32) {
       is_positional = is_positional,
       outside = "",
     )
-    if Versions.is_one(&c, node) {
-      Versions.declare(&c, name, node, is_exported, is_positional, nowhere)
-    } else {
-      c.mean(name, .function, c.kept.put(&c.functions, own))
-    }
+    c.mean(name, .function, c.kept.put(&c.functions, own))
   }
 }
 
@@ -993,7 +989,17 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
       c.functions.truncate(count)
       c.function = nowhere
       stand(&c, made)
+      // What runs leaves no type open, and the module goes on as it was.
+      let whole = c.module
+      if any(for one in c.module.openings.used() { one.is_type }) {
+        Closed.run(&c.draft.code, &to, &c.module)
+        if c.draft.code.is_short() { c.no_room() }
+        c.draft.begin(&to)
+        // What it learned lay there too.
+        c.learned.begin()
+      }
       Workings.run(&c, &w, &job, functions)
+      c.module = whole
       // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
       c.module.functions.truncate(functions)
       c.made.truncate(made)
@@ -1004,7 +1010,9 @@ positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited
 
 // Works out what the function [at] takes and gives, once.
 positional fn head(c: &Checking.Checking, at: u32) {
-  if (c.functions.get(at) else Checking.Function(outside = "")).is_said { return }
+  let own = c.functions.get(at) else { return }
+  // Its instances say it.
+  if own.is_said or own.versions.count != 0 { return }
   let said = c.told.book.mistakes.count
   signature(&c, at)
   if c.why == .fault and c.told.book.mistakes.count == said {
@@ -1016,6 +1024,7 @@ positional fn head(c: &Checking.Checking, at: u32) {
   if c.kind(one.node) == .ForeignFunction { Raws.entered(&c, at) }
   one.is_said = true
   one.is_unsaid = not c.is_done(one.name, true)
+  c.shows(at)
   c.chosen = nowhere
 }
 
@@ -1104,6 +1113,9 @@ positional fn signature(c: &Checking.Checking, at: u32) {
       }
     } else if kind == .Bound {
       Recursion.state_total(&c, at, part)
+    } else if kind == .Ends {
+      own.params.count = sat(c.params.count - own.params.at)
+      Spent.say(&c, &own, part)
     } else if kind == .Fact {
       own.params.count = sat(c.params.count - own.params.at)
       Clauses.read(&c, &own, part)
@@ -1431,6 +1443,8 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.paces = Lists.List(memory = [])
   c.counts = Spans.Span()
   c.returned.count = 0
+  c.exits.count = 0
+  c.roomed.count = 0
   c.valued.count = 0
   c.typed.count = 0
   c.checks.count = 0
@@ -1477,6 +1491,7 @@ positional fn examine(c: &Checking.Checking, only_used: bool) {
       c.function = nowhere
       signature(&c, test.function)
       Examples.complete(&c, test)
+      c.shows(test.function)
     }
     c.test.block = c.child(test.node, .Block)
     if c.goes_on() {
@@ -1525,7 +1540,7 @@ positional fn take_made(c: &Checking.Checking, first: u32) {
 positional fn ask_versions(c: &Checking.Checking, at: u32) {
   let own = c.functions.get(at) else { return }
   for called in c.calls_of(own.calls) {
-    if called < c.own_functions and (c.functions.get(called) else own).several != nowhere { is_asked(&c, called) }
+    if called < c.own_functions and (c.functions.get(called) else own).whole != nowhere { is_asked(&c, called) }
   }
 }
 

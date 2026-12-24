@@ -10,14 +10,12 @@ module Examples
 import Checking
 import Handed
 import Kinds
-import Opens
 import Payloads
 import Pir
 import Populated
 import Records
 import Spans
 import TellDeclared
-import Types
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -79,10 +77,9 @@ export positional fn declare(c: &Checking.Checking, node: u32, only_used: bool) 
 
 // The name of the function, the constant or the script [node], or of the `tick` or `begin` that it is, or nothing.
 positional fn named(c: &Checking.Checking, node: u32) -> [u8] {
-  if c.kind(node) == .Tick or c.kind(node) == .Begin { return c.word(node, 0) }
-  if c.kind(node) != .Function and c.kind(node) != .Constant and c.kind(node) != .Script { return "" }
-  let from: u32 = if c.word(node, 0) == "export" then 1 else 0
-  return c.word(node, from + (if c.word(node, from) == "positional" then 2 else 1))
+  let kind = c.kind(node)
+  let has_tests = kind == .Tick or kind == .Begin or kind == .Function or kind == .Constant or kind == .Script
+  return if has_tests then c.tree.titled(node) else ""
 }
 
 positional fn test(c: &Checking.Checking, own: &Owner, node: u32, only_used: bool) {
@@ -141,28 +138,28 @@ positional fn versions(
   sort: [u8],
   what: Checking.Meaning,
 ) -> Checking.Meaning {
-  if what.means != .several {
+  let whole = c.functions.get(if what.means == .function then what.at else nowhere) else Checking.Function(outside = "")
+  if whole.versions.count == 0 {
     let name = numbered(&c, own.name, own.properties, sort)
     return Checking.Meaning(means = .function, at = add(&c, to, name, what))
   }
-  let many = c.severals.get(what.at) else { return Checking.Meaning() }
-  var made = Checking.Several(name = own.name, node = to.node, type = many.type, lanes = many.lanes)
-  made.versions = Spans.Span(at = c.versions.count)
-  for k in 0..many.versions.count {
-    var one = c.versions.get(many.versions.at + k) else { break }
-    if one.why != .none or one.kind == .float32 { continue }
+  let all = c.kept.put(&c.functions, Checking.Function(name = own.name, node = to.node, outside = ""))
+  let first = c.functions.count
+  for k in 0..whole.versions.count {
+    let at: u32 = wrap(whole.versions.at + k)
+    let of = c.functions.get(at) else { break }
+    if of.why != .none or of.kind == .float32 { continue }
     // One that nobody calls gets no code for this.
-    if to.line != nowhere and not any(for asked in c.order.used() { asked == one.function }) { continue }
-    let of = c.functions.get(one.function) else { break }
+    if to.line != nowhere and not any(for asked in c.order.used() { asked == at }) { continue }
     let name = numbered(&c, of.name, own.properties, sort)
-    one.function = add(&c, to, name, Checking.Meaning(means = .function, at = one.function))
-    c.kept.push(&c.versions, one)
+    let made = add(&c, to, name, Checking.Meaning(means = .function, at = at))
+    if let row = &c.functions.used()[made] { row.whole = all }
   }
-  made.versions.count = sat(c.versions.count - made.versions.at)
-  if made.versions.count == 0 and to.line == nowhere and c.word(to.node, 0) == "identity" {
+  if let row = &c.functions.used()[all] { row.versions = Spans.since(at = first, end = c.functions.count) }
+  if c.functions.count == first and to.line == nowhere and c.word(to.node, 0) == "identity" {
     TellDeclared.equation(&c, to.node, .only_floats, c.names.text(own.name))
   }
-  return Checking.Meaning(means = .several, at = c.kept.put(&c.severals, made))
+  return Checking.Meaning(means = .function, at = all)
 }
 
 positional fn workload(c: &Checking.Checking, own: &Owner, node: u32, what: Checking.Meaning) {
@@ -208,8 +205,11 @@ positional fn add(c: &Checking.Checking, test: Checking.Test, name: u32, of: Che
   var own = test
   if of.means == .function {
     let to = c.functions.get(of.at) else row
-    row.several = to.several
-    row.version = to.version
+    row.whole = to.whole
+    row.kind = to.kind
+    row.lanes = to.lanes
+    row.type = to.type
+    row.span = to.span
     own.opens = to.opens
   }
   own.function = c.kept.put(&c.functions, row)

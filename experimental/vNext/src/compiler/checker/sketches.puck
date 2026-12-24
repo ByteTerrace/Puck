@@ -77,7 +77,7 @@ export positional fn work_out(c: &Checking.Checking, at: u32) {
   let d = stack(Drafts.Draft)
   d.begin(&c.kept.from)
   let whole = d.type(types, last)
-  if whole.kind != Drafts.record_kind {
+  if whole.kind != .record {
     let members: &[Drafts.Member] = c.kept.zeros(1)
     if let one = &members[0] { one = Drafts.Member(name = "places", of = whole) }
     let _ = d.record(members)

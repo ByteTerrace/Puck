@@ -9,9 +9,7 @@
 /// was before, since another way begins there; when its branch is put, [join] has each way give the count too.
 module Counts
 import Bounds
-import Builtins
 import Checking
-import Draft
 import Pir
 import Spans
 
@@ -67,6 +65,13 @@ export positional fn is_drawn(c: &Checking.Checking, region: u32) -> bool {
   return any(for one in c.drew.used() { one.region == region })
 }
 
+/// Whether what stands in [region], a way of a choice, may run where nobody takes that way: its steps may
+/// ([Draft.is_free]), nothing is drawn there, and nobody asks which way was taken. Its value has to be one that may be
+/// worked out there too ([Checking.Found.ease]).
+export positional fn is_free(c: &Checking.Checking, region: u32) -> bool {
+  return not c.explaining and not c.witness and not is_drawn(&c, region) and c.draft.is_free(region)
+}
+
 /// Has each count be what it was in front of [region].
 export positional fn rewind(c: &Checking.Checking, region: u32) {
   var at = c.drew.count
@@ -87,6 +92,12 @@ export positional fn shut(c: &Checking.Checking, was: u32) -> u32 {
   let own = c.draft.shut(was)
   rewind(&c, own)
   return own
+}
+
+/// Takes out what was put behind the mark [after] where only its answer was asked for and that is known without it. A
+/// call, a write or a way of its own there has to run all the same, so then all of it stays.
+export positional fn drop(c: &Checking.Checking, after: u32) {
+  if c.draft.is_free_behind(after) { cut(&c, after) }
 }
 
 /// Takes out all that was put behind the mark [after] as [Draft.cut] does, and what was drawn there.

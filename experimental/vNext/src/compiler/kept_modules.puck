@@ -2,7 +2,7 @@
 /// the bytes of that arena are the file, with the distance from its start in the place of each address.
 ///
 /// The bytes are of use only to the same compiler, as they are rows as that one lays them out. So the digest of the
-/// compiler stands in front of them, and [read] looks at nothing behind it if that is another one.
+/// compiler stands in front of them, and [begin] looks at nothing behind it if that is another one.
 ///
 /// The module is raw because a [Made] lies at the start of memory of its own and is reached by its address.
 raw module KeptModules
@@ -11,14 +11,16 @@ import Bytes
 import Growable
 import Indexes
 import Interfaces
+import KeptDigests
 import Lists
 import Pages
+import Pens
 import Pir
 import Reached
 import Reserves
 import Said
-import Sha256
 import Supplies
+import Views
 
 /// What became of the lines with `=>` of a module ([Settled]).
 export enum Lines: u8 {
@@ -33,6 +35,7 @@ export struct Made {
   arena: Arenas.Arena
   module: Pir.Module  /// Its code, without what nothing reads.
   interface: [u8]
+  constants: [u8]  /// What [interface] says of its constants, apart from the rest ([ShownConstants.apart]).
   /// What [Checker.Checked] has by these names, for a session that asks for them.
   signatures: [u8]
   waits: [u8]
@@ -51,7 +54,9 @@ export struct Made {
   /// them, or elsewhere.
   bytes: u64
   /// The digest of all that it follows from, or zeros where nobody asked or nobody can say.
-  key: [u8; Sha256.digest_bytes]
+  key: [u8; Pens.digest_bytes]
+  /// The same without the values of constants of others that its text does not name.
+  narrow: [u8; Pens.digest_bytes]
   /// The one reading of [interface], in a session that makes code. Others need one only now and then, and all of them
   /// together take several times the room of the bytes.
   face: [Interfaces.Interface]
@@ -126,7 +131,7 @@ example {
   not lies_in(&m, &own, &none_of)
 }
 
-/// The bytes of [made], from which [read] makes it again in another process of the compiler with the digest [by], or
+/// The bytes of [made], from which [begin] makes it again in another process of the compiler with the digest [by], or
 /// nothing if there is no memory or no such digest.
 export positional fn write(made: &Made, by: [u8], room: &Supplies.Supply) -> [u8] {
   let count = made.bytes
@@ -150,49 +155,79 @@ export positional fn write(made: &Made, by: [u8], room: &Supplies.Supply) -> [u8
   copy.whole = 0
   move(&copy, wrap(0 - u64(address(made))))
   let digest = &all[0..digest_bytes] else { return "" }
-  Sha256.hash(data = all[digest_bytes..], out = digest)
+  KeptDigests.hash(own, digest)
   return all
 }
 
-/// Makes what [write] wrote for the compiler [compiler], and returns the address of the [Made]. That is 0 for bytes
-/// that are something else, also for those of another compiler, or if the system gives no memory.
-export positional fn read(bytes: [u8], compiler: [u8], by: &Pages.System) -> u64 {
-  let own = image_of(bytes, compiler)
-  if own == "" { return 0 }
+const digest_bytes: u64 = Pens.digest_bytes
+
+/// How many bytes of what [write] gives stand in front of the module: the digest of the module, and the compiler.
+export const front_bytes: u64 = 2 * digest_bytes
+
+/// A module on the way from its file to the place where it stays ([begin]).
+export struct Place {
+  at: u64
+  count: u64 in 0..=greatest(u32)
+  arena: Arenas.Arena  // Its arena, over which its bytes are written.
+  digest: [u8; Pens.digest_bytes]
+}
+
+/// Makes room for a module that [write] wrote for the compiler [compiler], and returns where its bytes have to go: all
+/// behind the first [front_bytes], which are [front]. There are [count] of them. Then [settle] has to follow. Returns
+/// nothing for a module of another compiler, or if the system gives no memory.
+export positional fn begin(p: &Place, front: [u8], count: u64, compiler: [u8], by: &Pages.System) -> &[u8] {
+  p.at = 0
+  if count < size(Made) or not is_by(front, compiler) { return [] }
   // All of it lies in one range. A session that makes code puts the reading of the interface behind it.
-  let at = u64(Arenas.root_range(by = &by, first = 2 * length(own), bytes = size(Made)))
-  if at == 0 or fill(at, own) { return at }
-  made_at(at)[0].arena.close()
+  let at = Arenas.root_range(by = &by, first = sat(2 * count), bytes = size(Made))
+  return if at == null then [] else p.room_at(u64(at), front, count)
+}
+
+/// Returns the address of the [Made] that lies where [begin] said, or 0 if its bytes are not those that [write] wrote.
+export positional fn settle(p: &Place) -> u64 {
+  if p.at == 0 or p.is_settled() { return p.at }
+  p.arena.close()
   return 0
 }
 
-const digest_bytes: u64 = Sha256.digest_bytes
-
-// What stands behind the two digests in [bytes], if the second is [compiler], and the first that of all behind it.
-positional fn image_of(bytes: [u8], compiler: [u8]) -> [u8] {
-  let digest = bytes[0..digest_bytes] else { return "" }
-  let who = bytes[digest_bytes..2 * digest_bytes] else { return "" }
-  if who != compiler { return "" }
-  let now = stack([u8; Sha256.digest_bytes])
-  Sha256.hash(data = bytes[digest_bytes..], out = now)
-  return if digest == now then bytes[2 * digest_bytes..] else ""
+// Whether [front] says that [compiler] wrote what is behind it.
+positional fn is_by(front: [u8], compiler: [u8]) -> bool {
+  let by = front[digest_bytes..front_bytes] else { return false }
+  return by == compiler
 }
 
-// Has the [Made] at [at], which has only its arena, be the one of [own].
-positional fn fill(at: u64, own: [u8]) -> bool {
+// The memory for the [count] bytes behind [front] at [at], where a [Made] has only its arena so far, or nothing if there
+// is not as much.
+positional fn room_at(p: &Place, at: u64, front: [u8], count: u64) -> &[u8] {
   let made = &made_at(at)[0]
-  let count = length(own)
-  if count < size(Made) or made.arena.take(sat(count - made.arena.in_use())) == null { return false }
-  if not made.arena.holds(at = ptr(at), bytes = count) { return false }
-  let arena = stack(Arenas.Arena)
-  arena = made.arena
-  Bytes.copy(to = ptr(at), from = address(own), count = count)
+  let has = made.arena.take(sat(count - made.arena.in_use())) != null
+  p.arena = made.arena
+  if not has or count > greatest(u32) or not p.arena.holds(at = ptr(at), bytes = count) {
+    p.arena.close()
+    return []
+  }
+  p.at = at
+  p.count = count
+  Views.copy(to = &p.digest, from = front[0..digest_bytes] else "")
+  return view_from_pointer(&[u8], ptr(at), p.count)
+}
+
+// Has the bytes at the place be a [Made] again, and returns whether they are one.
+positional fn is_settled(p: &Place) -> bool {
+  let at = p.at
+  let count = p.count
+  let arena = &p.arena
+  let now = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(view_from_pointer([u8], ptr(at), count), now)
+  if p.digest != now { return false }
+  let made = &made_at(at)[0]
   made.arena = arena
   move(&made, at)
   let none_of = stack(Reserves.Reserve)
   return made.bytes == count
       and lies_in(&made.module, &arena, &none_of)
       and is_in(&arena, &none_of, made.interface)
+      and is_in(&arena, &none_of, made.constants)
       and is_in(&arena, &none_of, made.signatures)
       and is_in(&arena, &none_of, made.waits)
       and is_in(&arena, &none_of, made.passes)
@@ -235,6 +270,7 @@ positional fn move(made: &Made, by: u64) {
   m.symbol_index.slots = moved(m.symbol_index.slots, by)
   m.shape_index.slots = moved(m.shape_index.slots, by)
   made.interface = moved_text(made.interface, by)
+  made.constants = moved_text(made.constants, by)
   made.signatures = moved_text(made.signatures, by)
   made.waits = moved_text(made.waits, by)
   made.passes = moved_text(made.passes, by)
@@ -274,6 +310,18 @@ positional fn rooted(bytes: &[u8]) -> u64 {
   return u64(at)
 }
 
+// Has the [Made] at [at], which has only its arena, be the one of [bytes], as [begin] and [settle] do. Returns whether
+// it is.
+positional fn is_put(at: u64, bytes: [u8], compiler: [u8]) -> bool {
+  let front = bytes[0..front_bytes] else { return false }
+  let own = bytes[front_bytes..] else { return false }
+  let p = stack(Place)
+  let to = if is_by(front, compiler) then p.room_at(at, front, length(own)) else []
+  if length(to) != length(own) { return false }
+  Bytes.copy(to = address(to), from = address(own), count = length(own))
+  return p.is_settled()
+}
+
 example {
   let made = &made_at(rooted(stack([u8; 4096])))[0]
   let room = stack(Supplies.Supply)
@@ -292,7 +340,7 @@ example {
   let bytes = write(&made, compiler, &own)
   // It is the same at another place, and gives the same bytes there.
   let there = rooted(stack([u8; 4096]))
-  fill(there, image_of(bytes, compiler))
+  is_put(there, bytes, compiler)
   let again = &made_at(there)[0]
   again.module.cells.get(1) == 9 and again.module.cells.get(2) == none
   again.interface == "what it shows" and length(again.proofs) == 2 and again.key[0] == 3
@@ -301,8 +349,9 @@ example {
   // A byte that is another one makes them nothing, and so do too few.
   let damaged = own.copy(bytes)
   damaged[length(damaged) - 1] = 1 else { return false }
-  image_of(damaged, compiler) == "" and image_of(bytes[0..100] else "", compiler) == "" and image_of("", compiler) == ""
+  not is_put(rooted(stack([u8; 4096])), damaged, compiler)
+  not is_put(rooted(stack([u8; 4096])), bytes[0..length(bytes) - 1] else "", compiler)
   // Those of another compiler can lie otherwise, and so can those of one that did not say who it was.
-  image_of(bytes, "and another one of just as many.") == ""
-  image_of(bytes[digest_bytes..] else "", compiler) == "" and write(&made, "", &own) == ""
+  not is_put(rooted(stack([u8; 4096])), bytes, "and another one of just as many.")
+  write(&made, "", &own) == ""
 }

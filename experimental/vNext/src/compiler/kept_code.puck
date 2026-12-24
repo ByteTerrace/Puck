@@ -12,6 +12,7 @@ import Arenas
 import CodeKeys
 import KeptSteps
 import Lists
+import Notes
 import Pens
 import Pir
 import PirText
@@ -43,12 +44,16 @@ export struct Link { at: u32 next: u32 past: i32 sort: Selection.Sort called: bo
 /// The bytes of a constant with its name, which is made of them.
 export struct Constant { name: [u8] bytes: [u8] }
 
+/// What there is to say of the byte [at], as [Linker.Told] has it.
+export struct Told { at: u32 mark: Notes.Mark number: u64 }
+
 /// The code of a function. Where its steps come from in the source is not kept.
 export struct Stored {
   bytes: [u8]
   unwind: [u8]
   links: [Link]
   constants: [Constant]
+  told: [Told]              /// All that the price of the code follows from beside its bytes.
   leaves: [u32]
   line: u32
   frame: u64
@@ -69,6 +74,13 @@ export positional fn begin(k: &Keys, m: &Pir.Module, room: &Supplies.Supply) {
   k.seen.openings.count = 0
   room.reserve(&k.seen.functions, m.functions.count)
   for f in m.functions.used() { room.push(&k.seen.functions, Pir.Function(effect = f.effect, inbound = f.inbound)) }
+}
+
+/// Begins [k] to take the keys that [of] takes on another thread. Both read what is known of the steps of functions,
+/// which has to be all that the keys ask for. [m] is the module with names of its own.
+export positional fn begin_beside(k: &Keys, of: &Keys, m: &Pir.Module) {
+  k.steps.share(&of.steps, &m)
+  k.seen = of.seen
 }
 
 /// The key of [f] of [m] for the processors and the system that [target] says, or nothing for one that has none. [what]
@@ -153,6 +165,11 @@ export positional fn pass(p: &Pens.Pen, it: &Stored) {
   it.constants = p.list(items = it.constants, each = (one) {
     let name = p.string(one.name)
     Constant(name = name, bytes = p.string(one.bytes))
+  })
+  it.told = p.list(items = it.told, each = (one) {
+    let at = p.word(one.at)
+    let mark = Notes.Mark(p.word(u32(one.mark))) else .end
+    Told(at = at, mark = mark, number = p.long(one.number))
   })
   it.leaves = p.list(items = it.leaves, each = (one) { p.word(one) })
   it.line = p.word(it.line)

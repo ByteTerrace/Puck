@@ -99,7 +99,7 @@ positional fn reduce(one: Checking.Claim, values: [Checking.Found], to: &Reduced
     if times == 0 { continue }
     let value = values[nth] else { return false }
     if value.gives == .number {
-      to.plus = sat(to.plus + sat(times * value.range.low))
+      to.plus = sat(to.plus + sat(times * value.range.low.near()))
       continue
     }
     if value.gives != .value { return false }
@@ -142,8 +142,8 @@ export positional fn is_told(c: &Checking.Checking, one: Checking.Claim, values:
   if c.learned.leads(&c.draft, low.value, own.plus, high.value) { return true }
   let ours = c.learned.range(&c.draft, low.value)
   let theirs = c.learned.range(&c.draft, high.value)
-  return (ours.is_one() or ours.high < Records.said(&c, low.type).limits.high)
-      and (theirs.is_one() or theirs.low > Records.said(&c, high.type).limits.low)
+  return (ours.is_one() or ours.high.is_below(Records.said(&c, low.type).limits.high))
+      and (theirs.is_one() or Records.said(&c, high.type).limits.low.is_below(theirs.low))
 }
 
 /// Takes the claim [one] of [values] as known, or only where [there] holds if that is a value.
@@ -180,7 +180,7 @@ positional fn opposite(one: Checking.Claim) -> Checking.Claim {
 
 // [op] of two whole numbers in a type that holds both and what it makes of them.
 positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Checking.Found {
-  let range = Bounds.made(op, c.range(a), a.kind, c.range(b), b.kind)
+  let range = Bounds.result(op, c.range(a), c.range(b))
   let kind = holding(c.range(a).join(c.range(b)).join(range))
   return Operators.work(
     &c,
@@ -294,7 +294,7 @@ positional fn whole_number(
   let own = c.draft.known(value)[0].range
   let type = c.draft.code.type(value)
   if c.draft.code.step(c.draft.code.maker(value)).op == .constant and type.lanes == 1 and own.is_one() {
-    return c.number(type.kind, own.low, nowhere)
+    return c.number_of(type.kind, own.low, nowhere)
   }
   return c.value(value, c.plain_of(c.draft.code.type(value)), nowhere)
 }
@@ -492,14 +492,14 @@ positional fn bound_of(
   }
   let high = number(&c, Of(claims = own.claims, params = own.params), high_name, found, true)
   let low = of.limits.low
-  let room = Places.is_inside(&c, c.number(of.kind, low, nowhere), one.plus, high)
+  let room = Places.is_inside(&c, c.number_of(of.kind, low, nowhere), one.plus, high)
   // The place took care of the lower end. Only here do we know its other end and that the two are in order.
   var at = node
   while c.kind(at) == .Group and c.count(at) == 1 bound nowhere { at = c.first(at) }
   if room and c.kind(at) == .Invoke and c.built_in(at).does == .clamp and c.count(c.part(at, 1)) == 1 {
     var end = high
     if one.plus == 1 {
-      let range = Bounds.between(low, sat(c.range(high).high - 1))
+      let range = Bounds.Range(low = low, high = c.range(high).high.more(-1))
       let less = Operators.Made(op = .subtract, range = range)
       end = Operators.work(&c, less, high, c.number(of.kind, 1, c.draft.here()))
     }

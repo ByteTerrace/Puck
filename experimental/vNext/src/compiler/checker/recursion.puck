@@ -7,8 +7,8 @@
 module Recursion
 import Bounds
 import Checking
+import Edges
 import Expressions
-import Kinds
 import Pir
 import TellEffects
 import TellRecursion
@@ -27,7 +27,7 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
   let end = c.tree.node(node).next
   own.terms.at = c.terms.count
   var range = Bounds.exactly(0)
-  var plus: i256 = 0
+  var plus = Edges.End()
   var part = c.part(node, 0)
   while part < end and c.goes_on() bound nowhere {
     let kind = c.kind(part)
@@ -44,41 +44,30 @@ export positional fn state(c: &Checking.Checking, at: u32, node: u32) {
         is_param = true
         c.kept.push(&c.terms, wrap(u32(nth)) | (if is_taken then Checking.is_less else 0))
         let param = params[nth].type
-        if param.limits.goes_on(param.kind) { too_wide(&c, part) return }
-        range = changed(range, param.limits, is_taken) else { too_wide(&c, part) return }
+        range = Bounds.result(if is_taken then .subtract else .add, range, param.limits)
       }
     }
     if not is_param {
       if TellRecursion.product(&c, part, own.params) { TellRecursion.formula(&c, node) return }
       let found = Expressions.expression(&c, part, Checking.Want())
       if (found.gives != .whole and found.gives != .number) or found.kind.is_fixed() or not found.range.is_one() {
-        if found.upper != 0 { too_wide(&c, part) } else { TellRecursion.formula(&c, node) }
+        TellRecursion.formula(&c, node)
         return
       }
-      let op: Pir.Op = if is_taken then .subtract else .add
-      plus = Bounds.number(op, plus, found.range.low) else { too_wide(&c, part) return }
+      plus = if is_taken then plus.minus(found.range.low) else plus.plus(found.range.low)
     }
     part = c.tree.node(part).next
   }
   own.terms.count = sat(c.terms.count - own.terms.at)
-  own.plus = plus
-  range = changed(range, Bounds.exactly(plus), false) else { too_wide(&c, node) return }
+  range = range.moved(plus)
+  own.plus = plus.held() else {
+    TellTypes.stop(&c, node, .E017, "The numbers of a depth must fit `i256` together.")
+    return
+  }
   if not range.within(Bounds.between(1, most_open)) { TellRecursion.depth(&c, node, range) }
   own.counts = own.terms.count == 0
   own.stated = c.part(node, 0)
-  own.depth = clamp(u32(clamp(range.high, 0, most_open)))
-}
-
-// A later subtraction can bring a saturated sum back under the depth limit.
-positional fn changed(a: Bounds.Range, b: Bounds.Range, subtract: bool) -> Bounds.Range? {
-  let op: Pir.Op = if subtract then .subtract else .add
-  let low = Bounds.number(op, a.low, if subtract then b.high else b.low) else { return none }
-  let high = Bounds.number(op, a.high, if subtract then b.low else b.high) else { return none }
-  return Bounds.between(low, high)
-}
-
-positional fn too_wide(c: &Checking.Checking, part: u32) {
-  TellTypes.stop(&c, part, .E017, "Each part of a depth and its sums must fit `i256`.")
+  own.depth = clamp(u32(clamp(range.high.near(), 0, most_open)))
 }
 
 // Whether the sum [whole] takes what its part [at] gives from the rest.
@@ -105,7 +94,7 @@ export positional fn state_total(c: &Checking.Checking, at: u32, node: u32) {
   if not is_number or not found.range.is_one() or not found.range.within(Bounds.between(1, greatest(u32))) {
     TellResults.count(&c, c.first(node), greatest(u32), true)
   }
-  own.total = clamp(u32(clamp(found.range.high, 0, greatest(u32))))
+  own.total = clamp(u32(clamp(found.range.high.near(), 0, greatest(u32))))
 }
 
 /// Holds each cycle of calls among the first [count] functions to what its functions state, and notes that for the

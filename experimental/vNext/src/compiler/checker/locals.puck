@@ -1,17 +1,13 @@
 /// The names of a function while it is checked. A name stands for a value, or for one of each number that its type is,
 /// and a variable that changes stands for another one from there on. [Checking.Checking.locals] holds them.
 module Locals
-import Bounds
 import Checking
-import Draft
-import Kinds
 import Limbs
 import Lists
 import Optionals
 import Pir
 import Records
 import Spans
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 const none: Spans.Span = Spans.Span()
@@ -53,7 +49,7 @@ export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: 
   if not is_several { own.value = values[0] else nowhere }
   own.parts = Spans.Span(at = wrap(c.locals.count + 1), count = all.count)
   own.root = if own.is_named then own.own else 0
-  if own.is_named { for value in values { c.kept.push(&c.named, Checking.Named(own.root, value)) } }
+  if own.is_named { for value in values { c.kept.push(&c.named, Checking.Named(own.root, value, own.label)) } }
   let at = c.kept.put(&c.locals, own)
   own.parts = none
   for nth in 0..all.count {

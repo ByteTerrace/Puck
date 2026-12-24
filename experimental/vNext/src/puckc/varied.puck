@@ -10,10 +10,7 @@ import Lists
 import Pages
 import Pir
 import Supplies
-import Symbols
 import Texts
-import Views
-import Words
 
 const nowhere: u32 = Pir.nowhere
 
@@ -38,6 +35,7 @@ export enum Kind: u32 {
   fact = 16                /// What a function says of its arguments behind `where`,
   range = 17               /// and the range of one.
   identity = 18            /// Whether the code of others uses an `identity` of the functions that they call.
+  shown_value = 19         /// The value of a constant that another module names, or of one that none does.
 }
 
 /// The names of the [Kind]s.
@@ -61,6 +59,7 @@ export const names: [[u8]] = [
   "fact",
   "range",
   "identity",
+  "shown-value",
 ]
 
 /// A source of the program. Edits are made in those that are [named], and no file of the standard library moves.
@@ -104,18 +103,13 @@ positional fn open(w: &Maker, p: &Page, files: [File], at: u32) -> bool {
   p.file = u64(Files.read(source = from.text, asked = .tree, by = &Pages.System(w.by)))
   if p.file == 0 { return false }
   let tree = &tree_at(p.file)[0].tree
-  var node: u32 = 1
-  while node < tree.node(0).next bound nowhere {
-    if tree.kind(node) == .Module {
-      p.module = node
-      p.name = w.room.copy(Symbols.word(&tree, node, 1))
-      if p.name == "module" { p.name = w.room.copy(Symbols.word(&tree, node, 2)) }
-      return true
-    }
-    node = tree.node(node).next
+  p.module = tree.child(0, .Module)
+  if p.module == nowhere {
+    close(&p)
+    return false
   }
-  close(&p)
-  return false
+  p.name = w.room.copy(tree.own_name(p.module, 1))
+  return true
 }
 
 // One of the nodes of the module of [p] for which [is] holds, or [nowhere].
@@ -149,7 +143,7 @@ positional fn is_item(tree: &Grammar.Tree, node: u32) -> bool {
 }
 
 positional fn is_function(tree: &Grammar.Tree, node: u32) -> bool {
-  return tree.kind(node) == .Function and Alterations.child(&tree, node, .Block) != nowhere
+  return tree.kind(node) == .Function and tree.child(node, .Block) != nowhere
 }
 
 positional fn is_plain_number(text: [u8]) -> bool {
@@ -231,7 +225,7 @@ positional fn declared(w: &Maker, p: &Page, said: [u8]) -> [u8]? {
   let tree = &tree_at(p.file)[0].tree
   let item = pick(&w, &p, (node) { is_item(&tree, node) })
   if item == nowhere { return none }
-  let span = Symbols.span_of(&tree, item)
+  let span = tree.span(item)
   let at = line_end(p.text, span.end)
   return spliced(&w, p.text, at, at, w.room.joined(["\n\n", said]))
 }
@@ -267,6 +261,7 @@ positional fn made(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) ->
     added, removed { return added(&w, kind == .removed, files, &p, &to) }
     fact, range { return said(&w, kind == .fact, files, &p, &to) }
     identity { return identical(&w, files, &p, &to) }
+    shown_value { return shown_value(&w, files, &p, &to) }
   }
 }
 
@@ -276,7 +271,7 @@ positional fn quiet(w: &Maker, is_comment: bool, files: [File], p: &Page, to: &E
   let tree = &tree_at(p.file)[0].tree
   let node = pick(&w, &p, (node) { if is_inside then tree.kind(node) == .Let else is_item(&tree, node) })
   if node == nowhere { return false }
-  let span = Symbols.span_of(&tree, node)
+  let span = tree.span(node)
   let at = line_end(p.text, span.end)
   if is_inside and at != span.end { return false }
   let now: [u8] = if not is_comment then "\n"
@@ -290,7 +285,7 @@ positional fn quiet(w: &Maker, is_comment: bool, files: [File], p: &Page, to: &E
 positional fn local(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
   let tree = &tree_at(p.file)[0].tree
   let node = pick(&w, &p, (node) { tree.kind(node) == .Let or tree.kind(node) == .Var or tree.kind(node) == .For })
-  let was = Symbols.word(&tree, node, 1)
+  let was = tree.own_name(node, 1)
   if node == nowhere or was == "" or was == "_" { return false }
   let now = fresh(&w, was)
   let item = tree.node(item_of(&p, node))
@@ -315,9 +310,9 @@ positional fn local(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
 
 positional fn function(w: &Maker, is_exported: bool, files: [File], p: &Page, to: &Edit) -> bool {
   let tree = &tree_at(p.file)[0].tree
-  let node = pick(&w, &p, (node) { is_function(&tree, node) and Symbols.is_exported(&tree, node) == is_exported })
+  let node = pick(&w, &p, (node) { is_function(&tree, node) and tree.is_exported(node) == is_exported })
   if node == nowhere { return false }
-  let was = Symbols.titled(&tree, node)
+  let was = tree.titled(node)
   let now = fresh(&w, was)
   let all = w.room.copy(files)
   for k in 0..length(all) {
@@ -356,7 +351,7 @@ positional fn other(w: &Maker, text: [u8]) -> [u8] {
 positional fn is_number(tree: &Grammar.Tree, node: u32) -> bool {
   if tree.kind(node) != .Constant { return false }
   let value = Alterations.value_of(&tree, node)
-  return tree.kind(value) == .Number and is_plain_number(Alterations.text_of(&tree, value))
+  return tree.kind(value) == .Number and is_plain_number(tree.text_of(value))
 }
 
 positional fn constant(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) -> bool {
@@ -364,8 +359,8 @@ positional fn constant(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit
   let node = pick(&w, &p, (node) { is_number(&tree, node) })
   if node == nowhere { return false }
   let value = Alterations.value_of(&tree, node)
-  let was = Alterations.text_of(&tree, value)
-  let span = Symbols.span_of(&tree, value)
+  let was = tree.text_of(value)
+  let span = tree.span(value)
   var now = w.room.joined([was, " + 0"])
   if kind == .value { now = other(&w, was) }
   if kind == .literal {
@@ -374,7 +369,7 @@ positional fn constant(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit
     now = if has_point(was) then w.room.joined([was, "0"]) else w.room.joined(["0x", digits])
   }
   to.after = with(&w, files, p.at, spliced(&w, p.text, span.start, span.end, now))
-  to.said = w.room.joined([p.name, ".", Symbols.titled(&tree, node), " = ", now])
+  to.said = w.room.joined([p.name, ".", tree.titled(node), " = ", now])
   return true
 }
 
@@ -409,6 +404,30 @@ positional fn changed(w: &Maker, files: [File], at: u32, was: [u8], now: [u8]) -
   return with(&w, files, at, spliced(&w, text, place, sat(place + length(was)), now))
 }
 
+// A constant of which another module sees the value, or one beside it.
+positional fn shown_value(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
+  let name = fresh(&w, "shown")
+  let beside = fresh(&w, "beside")
+  let front = w.room.joined(["export const ", name, ": u32 = "])
+  let here = w.room.joined([front, "9\n\nexport const ", beside, ": u32 = 9"])
+  let there = w.room.joined([
+    "export positional fn ",
+    fresh(&w, "reads"),
+    "(x: u32) -> u32 { return x ^ ",
+    p.name,
+    ".",
+    name,
+    " }"
+  ])
+  to.before = put_both(&w, files, &p, here, there)
+  if length(to.before) == 0 { return false }
+  let is_named = draw(&w, 2) == 0
+  let was = if is_named then front else w.room.joined(["export const ", beside, ": u32 = "])
+  to.after = changed(&w, to.before, p.at, w.room.joined([was, "9"]), w.room.joined([was, "8"]))
+  to.said = w.room.joined([p.name, ".", if is_named then name else beside, " = 8"])
+  return length(to.after) != 0
+}
+
 // A constant that a function gives, in its own module or in another one.
 positional fn called(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) -> bool {
   let tree = &tree_at(p.file)[0].tree
@@ -437,11 +456,11 @@ positional fn called(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) 
     let node = pick(&w, &p, (node) { is_number(&tree, node) })
     if node == nowhere { return false }
     let value = Alterations.value_of(&tree, node)
-    let own = Alterations.text_of(&tree, value)
+    let own = tree.text_of(value)
     let is_typed = tree.node(wrap(node + 1)).next < tree.node(node).next
     if not is_typed and has_point(own) { return false }
-    type = if is_typed then Alterations.text_of(&tree, wrap(node + 1)) else "i64"
-    let span = Symbols.span_of(&tree, value)
+    type = if is_typed then tree.text_of(wrap(node + 1)) else "i64"
+    let span = tree.span(value)
     let end = line_end(p.text, span.end)
     let function = w.room.joined(["\n\npositional fn ", name, "(v: ", type, ") -> ", type, " { return v }"])
     let text = spliced(
@@ -452,7 +471,7 @@ positional fn called(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) 
       w.room.joined([name, "(", own, ")"]),
     )
     made = with(&w, files, p.at, text)
-    to.said = w.room.joined([p.name, ".", Symbols.titled(&tree, node), " = ", name, "(", own, ")"])
+    to.said = w.room.joined([p.name, ".", tree.titled(node), " = ", name, "(", own, ")"])
     if has_point(own) { type = "fraction" }
   }
   if length(made) == 0 { return false }
@@ -476,13 +495,13 @@ positional fn called(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) 
 positional fn body(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
   let tree = &tree_at(p.file)[0].tree
   let node = pick(&w, &p, (node) {
-    tree.kind(node) == .Number and is_plain_number(Alterations.text_of(&tree, node)) and is_in_block(&p, node)
+    tree.kind(node) == .Number and is_plain_number(tree.text_of(node)) and is_in_block(&p, node)
   })
   if node == nowhere { return false }
-  let span = Symbols.span_of(&tree, node)
-  let now = other(&w, Alterations.text_of(&tree, node))
+  let span = tree.span(node)
+  let now = other(&w, tree.text_of(node))
   to.after = with(&w, files, p.at, spliced(&w, p.text, span.start, span.end, now))
-  to.said = w.room.joined([p.name, ".", Symbols.titled(&tree, item_of(&p, node)), " says ", now])
+  to.said = w.room.joined([p.name, ".", tree.titled(item_of(&p, node)), " says ", now])
   return true
 }
 
@@ -491,7 +510,7 @@ positional fn is_in_block(p: &Page, node: u32) -> bool {
   let item = item_of(&p, node)
   let kind = tree.kind(item)
   if kind != .Function and kind != .Tick and kind != .Begin and kind != .Script { return false }
-  let block = Alterations.child(&tree, item, .Block)
+  let block = tree.child(item, .Block)
   return block != nowhere and node > block and node < tree.node(block).next
 }
 
@@ -499,14 +518,14 @@ positional fn signature(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
   let tree = &tree_at(p.file)[0].tree
   let node = pick(&w, &p, (node) { is_function(&tree, node) })
   if node == nowhere { return false }
-  let name = Symbols.titled(&tree, node)
-  let is_positional = Symbols.word(&tree, node, if Symbols.is_exported(&tree, node) then 1 else 0) == "positional"
+  let name = tree.titled(node)
+  let is_positional = tree.is_positional(node)
   let param = fresh(&w, "more")
   let all = w.room.copy(files)
   var is_made = false
   for k in 0..length(all) {
     let is_own = k == p.at
-    if not is_own and not Symbols.is_exported(&tree, node) { continue }
+    if not is_own and not tree.is_exported(node) { continue }
     let file = u64(Files.read(source = all[k].text, asked = .tree, by = &Pages.System(w.by)))
     if file == 0 { return false }
     let own = &tree_at(file)[0].tree

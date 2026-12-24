@@ -24,6 +24,7 @@ module KeptSteps
 import Arenas
 import CodeKeys
 import Edited
+import KeptDigests
 import Lists
 import Merged
 import Pens
@@ -33,7 +34,6 @@ import Spans
 import Stores
 import Supplies
 import Texts
-import Xxh128
 
 const nowhere: u32 = Pir.nowhere
 
@@ -96,6 +96,13 @@ export positional fn open(k: &Keys, m: &Pir.Module, store: &Stores.Store) {
   k.gone = k.room.zeros(m.symbols.count)
 }
 
+/// Opens [k], which has a room, for keys of functions that [of] knows ([know]), with none of what is kept of steps.
+export positional fn share(k: &Keys, of: &Keys, m: &Pir.Module) {
+  k.codes = of.codes
+  CodeKeys.begin(&k.names, &m, &k.room)
+  CodeKeys.begin(&k.own, &m, &k.room)
+}
+
 /// Whether [k] was opened for a module.
 export positional fn is_open(k: &Keys) -> bool { return length(k.codes) != 0 }
 
@@ -131,14 +138,9 @@ positional fn write(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
 
 positional fn call_of(step: Pir.Step) -> u32 { return wrap(2 * step.symbol + (if step.op == .split then 1 else 0)) }
 
-/// The digest of [text], in the room of [k]. It tells apart what was made here, where nobody gains by a collision, so
-/// it is one that takes little time also where the processor has no steps for it.
+/// The digest of [text], in the room of [k].
 export positional fn digest_of(k: &Keys, text: [u8]) -> [u8] {
-  let key: &[u8] = k.room.zeros(Pens.digest_bytes)
-  let out = &key[0..Xxh128.digest_bytes] else { return "" }
-  if k.room.short { return "" }
-  Xxh128.hash(data = text, out = out)
-  return key
+  return if k.room.short then "" else KeptDigests.digest(&k.room, text)
 }
 
 /// Has [Keys.codes] know the function [f] of [m].

@@ -37,8 +37,9 @@ Keep the assembler, decoder and listing on the same [instruction table](../compi
 
 `PUCK_MEMORY=1` tells what the [memory](memorymap.puck) of a command holds after each phase.
 
-The checker of the language does not see a view that outlives its arena. Such a read is often silent, since
-another arena gets the same addresses. After a change that gives memory back earlier, run the commands that it
+The checker refuses a view that is used after its memory was [given back](../../spec/lang.md#functions-that-give-memory-back),
+where it can trace it. A read that it cannot trace, such as one through an address, is often silent, since another
+arena gets the same addresses. After a change that gives memory back earlier, run the commands that it
 serves with `PUCK_GUARD=1`. Then [arenas](../std/memory/arenas.puck) never hand out the addresses of a closed arena
 again, and what lies above a reset mark cannot be read until it is taken again. A stale read or write ends the command
 with a fault at its instruction. The ranges that a [reserve](../std/memory/reserves.puck) gives its long lists are
@@ -103,7 +104,8 @@ builds, restarts and momentarily empty files.
 
 `run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes
 from it each module that would come out the same: its text is, and so is every interface that the
-checker looked into and all code that its constants ran. A module that is checked again and shows
+checker looked into and all code that its constants ran. The value of a constant that an interface shows
+counts only where the text [names it](../compiler/shown_constants.puck). A module that is checked again and shows
 what it showed before stops the change there.
 
 Another process takes the modules from [files](shelves.puck) in `<out>/c`: `compose`, `build`, `run`,
@@ -144,9 +146,13 @@ Whatever a check or a pass begins to read has to become part of what is compared
 keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,
 how many lines with `=>` were settled and how, each version of a function for itself, and how long the parts
 of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
-it says how long each phase took.
+it says how long each phase took. Images of several modules are made at the same
+time, each on a thread of its own, so their parts together can take longer than the edit. Each has only its own
+functions from the last build, and none that another image makes just then. The machine code of the functions that
+an image or a program has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never
+hangs on how many there are.
 `PUCK_KEPT=prove` checks every module and makes every program, image, function and shader again that was kept, and
-stops at the first that differs. `puckc edits` makes edits of [19 kinds](varied.puck) in a program, saves
+stops at the first that differs. `puckc edits` makes edits of [20 kinds](varied.puck) in a program, saves
 each, and compares it with a full build. Taking an edit back is the first save of a new process. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.

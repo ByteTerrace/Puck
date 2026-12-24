@@ -15,7 +15,6 @@ raw module MemoryMap
 import Arenas
 import Builds
 import Checker
-import Checking
 import Columns
 import Edited
 import Files
@@ -27,7 +26,6 @@ import Pages
 import Pir
 import Programs
 import Purposes
-import Selection
 import Sessions
 import Shell
 import Supplies
@@ -245,9 +243,7 @@ positional fn checked(r: &Map, kind: [u8], at: u64) {
   r.list("Checking.Checking.samples", &c.samples)
   r.list("Checking.Checking.functions", &c.functions)
   r.list("Checking.Checking.graphics", &c.graphics)
-  r.list("Checking.Checking.severals", &c.severals)
   r.list("Checking.Checking.foreigns", &c.foreigns)
-  r.list("Checking.Checking.versions", &c.versions)
   r.list("Checking.Checking.steady", &c.steady)
   r.list("Checking.Checking.answers", &c.answers)
   r.list("Checking.Checking.tests", &c.tests)

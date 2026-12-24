@@ -1,0 +1,124 @@
+/// Views that are used while their memory is there: from before a mark, taken again after a reset, in a member that
+/// lies in another arena, and behind a way that gives memory back and leaves.
+module EndedMemory
+import Arenas
+import Growable
+import Lists
+import Supplies
+
+struct Row { number: u32 name: [u8] more: [u8] }
+struct Desk {
+  arena: Arenas.Arena
+  scratch: Arenas.Arena
+  room: Supplies.Supply
+  work: Supplies.Supply
+  rows: Lists.List(Row)
+  words: Lists.List(u32)
+}
+
+positional fn open(d: &Desk, first: &[u8], second: &[u8]) {
+  d.arena.over(first)
+  d.scratch.over(second)
+  d.room.open(&d.arena.source)
+  d.begin()
+}
+
+// Only what lies in [Desk.scratch] is gone.
+positional fn begin(d: &Desk) {
+  d.scratch.reset(0)
+  d.work.open(&d.scratch.source)
+  d.words = Lists.List(memory = [])
+}
+
+positional fn turn(d: &Desk, n: u32) -> u64 {
+  d.begin()
+  d.room.push(&d.rows, Row(number = n, name = d.room.copy("abc"), more = d.work.copy("de")))
+  d.work.push(&d.words, n)
+  var all: u64 = u64(d.words.get(0) else 0)
+  for one in d.rows.used() { all = sat(all + length(one.name)) }
+  return all
+}
+
+// A failure gives all back and leaves, so nothing goes on behind it.
+fn filled(arena: &Arenas.Arena, count: u32) -> u32? {
+  let all = room([u32; 8], &arena.source) else {
+    arena.close()
+    return none
+  }
+  for k in 0..8 {
+    if k == count {
+      arena.close()
+      return none
+    }
+    all[k] = k
+  }
+  var sum: u32 = 0
+  for x in all { sum = sat(sum + x) }
+  return sum
+}
+
+// What the function makes shows nothing until something is put there, also by a list that only moves when it is full.
+struct Table { arena: Arenas.Arena numbers: Lists.List(u32) }
+positional fn enter(t: &Table, n: u32) {
+  if not Growable.push(to = &t.numbers, item = n, from = &t.arena.source) { return }
+}
+positional fn restart(t: &Table, clears: bool) {
+  t.arena.reset(0)
+  if clears { t.numbers = Lists.List(memory = []) }
+}
+example {
+  let t = stack(Table)
+  t.arena.over(stack([u8; 256]))
+  t.enter(3)
+  t.numbers.get(0) == 3
+  t.restart(true)
+  t.enter(4)
+  t.numbers.get(0) == 4
+}
+
+// The old text is back in its place before the memory of the new one ends.
+positional fn longer(all: &Lists.List(Row), at: u32, name: [u8]) -> bool {
+  let was = all.get(at) else { return false }
+  if let one = &all.used()[at] { one.name = name }
+  let is_longer = length((all.get(at) else was).name) > length(was.name)
+  let _ = all.set(index = at, item = was)
+  return is_longer
+}
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let all = stack(Lists.List(Row))
+  all = Lists.List(memory = stack([Row(number = 1, name = "ab", more = "")]), count = 1)
+  for k in 1u32..4 {
+    let name = room([u8; k], &arena.source) else { return false }
+    longer(&all, 0, name) == (k > 2)
+    arena.reset(0)
+  }
+  (all.get(0) else Row(number = 0, name = "", more = "")).name == "ab"
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let kept = room([u32; 2], &arena.source) else { return false }
+  let mark = arena.mark()
+  var last: [u32] = []
+  for k in 0u32..5 {
+    let own = room([u32; 4], &arena.source) else { return false }
+    own[0] = k
+    last = own
+    kept[0] = sat(kept[0] + last[0]) else { return false }
+    arena.reset(mark)
+    last = []
+  }
+  kept[0] == 10
+}
+
+example {
+  let d = stack(Desk)
+  d.open(stack([u8; 1024]), stack([u8; 1024]))
+  d.turn(5) == 8 and d.turn(6) == 12
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  filled(arena = &arena, count = 8) == 28 and filled(arena = &arena, count = 3) == none
+}

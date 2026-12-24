@@ -407,8 +407,8 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
   }
   if op == .shift_right and not type.kind.is_signed() { return shifted(&c, &b, op, exact(&c, &l, &b, x), y) }
   if op == .convert or op == .wrap {
-    let from = Bounds.whole(c.type(x)) else Bounds.Range(high = 1)
-    let holds = from.low >= 0 and (Bounds.whole(type) else Bounds.Range()).high >= from.high
+    let from = Bounds.whole(c.type(x)) else Bounds.between(0, 1)
+    let holds = from.low.near() >= 0 and from.high.is_within((Bounds.whole(type) else Bounds.Range()).high)
     if op == .convert or holds { return exact(&c, &l, &b, x) }
     if whole { return low(&c, &l, &b, x) }
     if narrow {
@@ -431,16 +431,16 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
 positional fn claims(c: &Edited.Code, value: u32) -> Bounds.Range {
   if let is = Facts.constant(&c, value) { return Bounds.exactly(is) }
   let at = c.maker(value)
-  if c.step(at).op == .prove { return Bounds.Range(low = c.claimed(at, 0), high = c.claimed(at, 1)) }
+  if c.step(at).op == .prove { return Bounds.between(c.claimed(at, 0), c.claimed(at, 1)) }
   let most: i256 = greatest(i64)
-  return Bounds.Range(low = -most - 1, high = most)
+  return Bounds.between(-most - 1, most)
 }
 
 // Whether a sum or difference [op] of steps of a fixed size never comes to an end of its type, which would hold it.
 positional fn stays(c: &Edited.Code, op: Pir.Op, x: u32, y: u32) -> bool {
   if op != .add and op != .subtract { return false }
   let most = (1i256 << (8 * clamp(c.type(x).kind.bytes(), 1, 8) - 1)) - 1
-  return Bounds.result(op, claims(&c, x), claims(&c, y)).within(Bounds.Range(low = -most, high = most))
+  return Bounds.result(op, claims(&c, x), claims(&c, y)).within(Bounds.between(-most, most))
 }
 
 positional fn low_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> u32 {
@@ -487,7 +487,7 @@ positional fn low_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
   if op == .raw and is_number(from) and from.kind.bytes() == type.kind.bytes() {
     let bits = low(&c, &l, &b, x)
     let ends = Bounds.whole(from) else Bounds.Range()
-    if type.kind != .fixed64 or from.kind != .i64 or l.facts.range(&c, x).low > ends.low { return bits }
+    if type.kind != .fixed64 or from.kind != .i64 or ends.low.is_below(l.facts.range(&c, x).low) { return bits }
     if b.bytes != 8 { return refuse(&b) }
     // The least whole number stands for no number of the other type, and becomes the next one.
     let is_least = put(&c, &b, Pir.Step(op = .lanes_equal), [bits, all(&c, &b, 1 << 63)], b.all)
@@ -630,7 +630,7 @@ positional fn sum(c: &Edited.Code, l: &Apart.Loop, b: &Block, line: Apart.Line) 
 
 // Whether each lane can touch the place of the access [a], also one whose turn does not.
 positional fn reaches(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Access) -> bool {
-  let turns = Bounds.Range(low = b.from, high = sat(i256(b.past) - 1))
+  let turns = Bounds.between(b.from, i256(b.past) - 1)
   return any(for row in b.sure.used() { row == a.row }) or l.is_readable(&c, a, turns)
 }
 
@@ -1276,7 +1276,7 @@ export positional fn run(c: &Edited.Code, l: &Apart.Loop, params: [Pir.Param]) -
   for one in params {
     c.room.push(&l.holds, one)
     // No view has more elements.
-    if one.times != nowhere { l.facts.lies(&c, one.times, Bounds.Range(high = nowhere)) }
+    if one.times != nowhere { l.facts.lies(&c, one.times, Bounds.between(0, nowhere)) }
   }
   var any = false
   for at in c.order(0) {
@@ -1456,7 +1456,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let most = if step.number <= 0 then i64(nowhere) else min(step.number, nowhere)
   let known = l.last.terms.count == 0
   let ends = l.reach(&c, l.last, Bounds.Range(), true)
-  if most < enough or ends.low < -(1 << 32) or ends.high >= 1 << 64 { return false }
+  if most < enough or ends.low.near() < -(1 << 32) or ends.high.near() >= 1 << 64 { return false }
   if indexed and (step.number <= 0 or c.type(c.params(l.body)[0] else nowhere) != Pir.single(kind = .u32)) {
     return false
   }

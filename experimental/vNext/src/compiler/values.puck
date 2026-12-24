@@ -224,7 +224,7 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
     c.remove(at)
     return after
   }
-  let full = Bounds.whole(type) else Bounds.Range(low = 1)
+  let full = Bounds.whole(type) else Bounds.nothing
   if op == .prove or (words and (op == .convert or (op == .wrap and w.facts.range(&c, first).within(full)))) {
     // It has the same bits in its register.
     set_line(&w, result, line_of(&c, &w, first))
@@ -332,6 +332,7 @@ positional fn hash_of(c: &Edited.Code, w: &Work, at: u32) -> u64 {
   let what = u32(step.op) + u32(type.kind) * 256 + u32(type.lanes) * 65536
   var hash = hash((u64(what) << 32) | step.member)
   hash = hash(wrap(u64(step.number)), hash)
+  hash = hash(step.symbol, hash)
   if trades(&c, at) {
     let sum = u64(w.facts.class(c.read_at(at, 0))) + w.facts.class(c.read_at(at, 1))
     return hash(sum, hash)
@@ -353,6 +354,8 @@ positional fn is_equal(c: &Edited.Code, w: &Work, a: u32, b: u32) -> bool {
   if one.op != two.op or one.number != two.number or one.member != two.member or one.traits != two.traits {
     return false
   }
+  // Two tables are two things, and so are two addresses, whatever number whoever asks gave them.
+  if one.symbol != two.symbol { return false }
   if c.type(c.result(a)) != c.type(c.result(b)) or one.operands.count != two.operands.count { return false }
   if saturates(&c, a) != saturates(&c, b) { return false }
   let xs = c.reads(a)
@@ -617,7 +620,7 @@ positional fn enter_loop(c: &Edited.Code, w: &Work, at: u32) -> u32 {
   }
   c.room.push(&w.walks, walk)
   if step.traits & .indexed == .indexed and step.number != 0 {
-    w.facts.lies(&c, c.params(step.region)[0] else nowhere, Bounds.Range(high = step.number - 1))
+    w.facts.lies(&c, c.params(step.region)[0] else nowhere, Bounds.between(0, step.number - 1))
   }
   let known = w.facts.known.count
   w.facts.turning(&c, at, slots.used())
@@ -752,8 +755,8 @@ positional fn look(c: &Edited.Code, w: &Work, a: &Around, k: u32 in 0..64) {
   }
   if k != 0 and Facts.is_word(type) {
     let range = w.facts.range(&c, value)
-    node.low = sat(i128(range.low))
-    node.high = sat(i128(range.high))
+    node.low = sat(i128(range.low.near()))
+    node.high = sat(i128(range.high.near()))
     node.nonzero = not range.is_empty() and range.excludes_zero()
   } else if type.kind == .bool {
     node.low = 0

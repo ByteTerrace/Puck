@@ -2,7 +2,6 @@
 /// llvm-objdump uses, and says how many bytes of a number it holds.
 module Listing
 import Arenas
-import Edited
 import Instructions
 import Lists
 import Supplies

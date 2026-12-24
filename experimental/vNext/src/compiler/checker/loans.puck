@@ -78,6 +78,28 @@ export positional fn open(c: &Checking.Checking, row: &Checking.Function, lends:
   }
 }
 
+// ---- Sources
+
+// What a source has, in this order.
+const members: [[u8]] = ["take", "resize", "of"]
+
+/// How far in a source it says who gives its memory.
+export const allocator: u32 = 16
+
+/// Whether [type] is the struct of std that gives room.
+export positional fn is_source(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  if is.form != .record or c.text(is.name) != "Source" { return false }
+  let home = c.text(is.home)
+  if (if home == "" then c.own_name() else home) != "Memory" { return false }
+  let all = c.members(type)
+  if length(all) < length(members) { return false }
+  for k in 0..length(members) {
+    if k >= length(all) or c.text(all[k].name) != members[k] or all[k].type != c.plain(.ptr) { return false }
+  }
+  return true
+}
+
 // ---- What a function keeps
 
 /// Where in [Checking.Function.leads_to] stands what a function gives, and then what it leaves in room that it takes.

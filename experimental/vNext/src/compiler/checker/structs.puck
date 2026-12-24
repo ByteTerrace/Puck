@@ -2,13 +2,11 @@
 /// with its fields as members. Enums stand among them, and what they are says [Variants]. One that stands in another is
 /// known before it, in whatever order the source has them. What a value of such a type is stands in [Records].
 module Structs
-import Arenas
 import Carriers
 import Checking
 import Claims
 import Clauses
 import Defaults
-import Edited
 import Expressions
 import Families
 import Lineages

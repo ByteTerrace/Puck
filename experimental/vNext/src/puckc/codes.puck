@@ -17,7 +17,6 @@ import Priced
 import Sessions
 import Sha256
 import Shell
-import Symbols
 import Texts
 import Workspace
 
@@ -100,7 +99,7 @@ positional fn worth(face: &Interfaces.Interface, name: [u8]) -> i256? {
 positional fn formula(s: &Sessions.Session, c: &Checking.Checking, name: [u8]) -> [u8] {
   for one in c.constants.used() {
     if one.node == 0 or c.names.text(one.name) != name { continue }
-    let span = Symbols.span_of(&c.tree, one.node)
+    let span = c.tree.span(one.node)
     let text = c.tree.tokens.source[span.start..span.end] else ""
     let made = stack(Lists.List(u8))
     var is_behind = false

@@ -15,6 +15,7 @@ import Arenas
 import Backend
 import Clocks
 import Closed
+import CodeAhead
 import CodeKeys
 import Composer
 import Conventions
@@ -41,7 +42,6 @@ const page: u32 = 4096
 const magic: [u8] = "PUCKPKM\u{2}"
 const header_bytes: u32 = 96
 const import_bytes: u32 = 80
-const export_bytes: u32 = 48
 const digest_bytes: u64 = Sha256.digest_bytes
 
 /// What an image is made in. It is large and stays where it is while it is open.
@@ -144,16 +144,18 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
   w.spent.passes = lap(&w)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
   if any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
-    if not Grains.split(&w.code, &w.made, &m, &by, &store, &told) { return false }
+    if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &store, &told) { return false }
   }
   w.spent.splitting = lap(&w)
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, &store, &told) { return false }
   w.spent.inlining = lap(&w)
   let l = &w.linker
   l.names = Selection.index(&l.room, &m)
+  CodeAhead.run(&l, &m, &store)
   if not Linker.link(&l, &m, w.roots.used(), &w.low, &store, &told) { return false }
   if any(for one in l.low.used() { one.differs }) {
     l.target.upper = true
+    CodeAhead.run(&l, &m, &store)
     if not Linker.link(&l, &m, w.roots.used(), &w.upper, &store, &told) { return false }
     w.is_two = true
   }

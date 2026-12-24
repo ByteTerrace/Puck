@@ -90,13 +90,16 @@ export fn snapshot_ids(to: &[u32], occupancy: [u64], generation: [u32]) {
 /// Returns the number of slots that are taken.
 export fn count(occupancy: [u64]) -> u32 { return wrap(sum(for word in occupancy { popcount(word) })) }
 
+// The bytes of a member of a test.
+const tried_size = 3
+
 // Allocates and frees slots as [todo] says, beside a plain list of the live generations. A number below 160 allocates,
 // and any other frees the slot that it names if that is taken. First all slots but one are allocated.
 property(todo: [u8], size: u32 in 1..=tried) {
   let occupancy = stack([u64; (tried + word_bits - 1) / word_bits])
   let generation = stack([u32; tried])
   let given = stack([u32; tried])         // the generation of the member that lives there, or 0 for none
-  let bodies = stack([[u8; 3]; tried])
+  let bodies = stack([u8; tried_size * tried])
   let bits = occupancy[0..(size + word_bits - 1) / word_bits]
   let ages = generation[0..size]
   for step in 0..size + length(todo) + 1 bound greatest(u32) {
@@ -109,20 +112,34 @@ property(todo: [u8], size: u32 in 1..=tried) {
       taken == lowest
       if taken < size {
         given[taken] = ages[taken]
-        for k in 0..3 { bodies[taken][k] = 7 }
+        for k in 0..tried_size { bodies[taken * tried_size + k] = 7 }
       }
     } else if given[place] != 0 {
-      free(occupancy = bits, place = place, bytes = bodies[place][..])
+      free(occupancy = bits, place = place, bytes = bodies[place * tried_size..place * tried_size + tried_size])
       given[place] = 0
     }
     count(occupancy = bits) == count(for i in 0..size where given[i] != 0)
     for i in 0..size {
       let now = given[i]
       for age in 1..=ages[i] { is_live(occupancy = bits, generation = ages, place = i, of = age) == (age == now) }
-      bodies[i][2] == (if now != 0 then 7 else 0)
+      for k in 0..tried_size { bodies[i * tried_size + k] == (if now != 0 then 7 else 0) }
     }
     not is_live(occupancy = bits, generation = ages, place = size, of = 0)
   }
+  // The IDs of those that live there, by their slots, and nothing behind them.
+  let ids = stack([u32; 2 * tried + 2])
+  snapshot_ids(to = ids, occupancy = bits, generation = ages)
+  var at: u32 in 0..=2 * tried = 0
+  for i in 0..size {
+    if given[i] == 0 { continue }
+    ids[at] == i and ids[at + 1] == given[i]
+    at = min(at + 2, 2 * tried)
+  }
+  ids[at] == 0 and ids[at + 1] == 0
+  // Then all go, and no ID is one of a member any more.
+  clear(occupancy = bits, bytes = bodies, size = tried_size)
+  count(occupancy = bits) == 0 and Views.is_zero(of = bodies)
+  for i in 0..size { given[i] == 0 or not is_live(occupancy = bits, generation = ages, place = i, of = given[i]) }
 }
 
 example {

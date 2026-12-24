@@ -113,7 +113,8 @@ fn low(n: u64) -> u32? {
 - `T?` holds numbers, truth values, enums and structs of these. A function can
   give `[T]?`, but no `T?` of a struct with a view in it.
 - A view stays valid as long as its memory does. A function cannot return a
-  view of its own `stack`.
+  view of its own `stack`, and none is used after `arena.reset(mark)`. A
+  function that gives memory back says `ends of` or `ends of since to`.
 - `x.f(y)` calls `f(x, y)` from the module that declares the type of `x`.
 - A variant is written `.food(2)`, or `Sort.food(2)` where no type is known. `match` names every variant.
 - `for x in v` gives values to read. To write, go by index: `for i in 0..length(v)`.

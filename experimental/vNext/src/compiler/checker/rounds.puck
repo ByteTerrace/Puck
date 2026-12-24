@@ -13,9 +13,7 @@
 module Rounds
 import Bounds
 import Checking
-import Edited
 import Elses
-import Grammar
 import Graphs
 import Kinds
 import Leads
@@ -69,11 +67,9 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
       c.args.count = sat(c.args.count - 1)
       // Only the body says which version the arguments choose. A call can choose another version of itself.
       let what = target(&c, last)
-      if what.means == .several {
-        let many = c.severals.get(what.at) else { continue }
-        for one in many.versions.each(c.versions.used()) { note(&c, first, count, one.function) }
-      } else if what.means == .function {
-        note(&c, first, count, what.at)
+      if what.means == .function {
+        let all = c.versions_of(what.at)
+        for k in 0..all.count { note(&c, first, count, wrap(all.at + k)) }
         note(&c, first, count, (c.functions.get(what.at) else own).twin)
       }
     }
@@ -101,11 +97,9 @@ positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meaning {
   let base = c.part(callee, 0)
   if c.meant(base).means == .module or Leads.before(&c, base) != 0 { return own }
   let what = c.called(c.name(Records.selected(&c, callee)))
-  if what.means == .several {
-    let many = c.severals.get(what.at) else { return own }
-    for one in many.versions.each(c.versions.used()) { if leads_here(&c, one.function) { return what } }
-  }
-  return if what.means == .function and leads_here(&c, what.at) then what else own
+  let all = c.versions_of(what.at)
+  return if what.means == .function and any(for k in 0..all.count { leads_here(&c, wrap(all.at + k)) }) then what
+      else own
 }
 
 positional fn leads_here(c: &Checking.Checking, at: u32) -> bool {
@@ -298,7 +292,7 @@ export positional fn text(c: &Checking.Checking, at: u32, in_all: bool, keeps: b
   let cycle = of(&c, at)
   let data = &c.module.data
   let from = data.count
-  c.kept.push_all(&data, Pir.text(of = &c.module, symbol = c.module.name))
+  c.kept.push_all(&data, c.own_name())
   c.kept.push_all(&data, ": ")
   way(&c, at)
   c.kept.push_all(&data, ": more than ")

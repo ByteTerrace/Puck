@@ -1,7 +1,6 @@
 /// Reads what a store has of a world, also while its launcher runs: the entry of the index, the checkpoint and the
 /// state (`spec/release.md` §4). Nothing here writes or takes a lock.
 raw module Saves
-import Builds
 import Holdings
 import Identities
 import Images

@@ -46,7 +46,6 @@ const type_at: u64 = 4
 const left_at: u64 = 32
 const right_at: u64 = 64
 const names_at: i64 = 128
-const name_bytes: u32 = 64
 // How many inputs have to meet the condition of a line for that to be tried, unless all that there are were tried, and
 // how many are drawn at most until so many do.
 const enough: u32 = 32

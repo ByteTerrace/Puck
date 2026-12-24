@@ -31,6 +31,7 @@ E015 Only a script can wait. A function, `begin` and `tick` end within the tick 
 E016 A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function. The script of a population's member can start itself for another member.
 E017 The limits of a recursive function are a depth in `1..=65536` and a `bound` on all calls, which can be left out where the depth allows at most 4294967295. Functions that call each other state the same.
 E018 A script runs only after `begin`, `tick`, another script or a function of its module starts it.
+E019 A view is not used after the memory that it shows was given back, by the function itself or by one that it calls, or after a loop made its `stack` buffer again.
 F001 A name after `from` is an earlier name of this one, so no other field, variant or instance may still use it.
 F002 A retired name stays reserved, so it cannot name anything that is still in use.
 F003 A state field's name is at most 64 characters, as its layout records it.

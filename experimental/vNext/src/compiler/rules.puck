@@ -4,7 +4,8 @@
 module Rules
 
 import Arenas
-import Bits
+import Bounds
+import Edges
 import Grammar
 import Growable
 import Integers
@@ -14,7 +15,6 @@ import Memory
 import Pir
 import Supplies
 import Texts
-import Words
 
 // The text is that of an expression in Puck. The letters `a` to `k` are constants and all others any values. Constants
 // on the right side and behind `when` are worked out exactly, and a rule whose result does not fit its type does not
@@ -644,31 +644,18 @@ fn step(term: Term, a: Given, b: Given, c: Given, found: Found, work: &Work) -> 
 
 // What an operation gives for two numbers, worked out exactly, or `none` where 128 bits do not hold it.
 fn worked(op: Pir.Op, a: i128, b: i128) -> i128? {
-  var value: i128 = 0
-  if op == .add { value = a + b else { return none } }
-  if op == .subtract { value = a - b else { return none } }
-  if op == .multiply { value = a * b else { return none } }
-  if op == .negate { value = 0 - a else { return none } }
-  if op == .absolute {
-    if a < -greatest(i128) { return none }
-    value = abs(a)
+  if op.is_comparison() { return if op.holds(a, b) then 1 else 0 }
+  if op == .complement { return ~a }
+  var value: i256 = 0
+  if op == .negate {
+    value = -i256(a)
+  } else if op == .absolute {
+    value = abs(i256(a))
+  } else {
+    let made = Bounds.number(op, Edges.of(a), Edges.of(b)) else { return none }
+    value = made.held() else { return none }
   }
-  if op == .divide or op == .remainder {
-    if b == 0 or a == least(i128) { return none }
-    value = if op == .divide then a / b else a % b
-  }
-  if op == .shift_left {
-    if b < 0 or b > 126 { return none }
-    value = a << b
-    if value >> b != a { return none }
-  }
-  if op == .least { value = min(a, b) }
-  if op == .greatest { value = max(a, b) }
-  if op == .bits_and { value = a & b }
-  if op == .bits_or { value = a | b }
-  if op == .complement { value = ~a }
-  if op.is_comparison() and op.holds(a, b) { value = 1 }
-  return value
+  return value else none
 }
 
 // A shift that loses a bit has no number, and neither has one that makes the sign another.

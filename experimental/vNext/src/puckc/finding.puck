@@ -11,11 +11,9 @@ import Edited
 import Facts
 import KeptModules
 import Lists
-import Located
 import Often
 import Pir
 import Rules
-import Sessions
 import Shell
 import Sorts
 import Symbols
@@ -139,7 +137,7 @@ positional fn look(
         let one = stack(Spot)
         one.form = form.used()
         one.page = k
-        one.at = Located.start_of(&tree, (body.steps[some[count - 1]] else Pir.Step()).mark)
+        one.at = tree.start((body.steps[some[count - 1]] else Pir.Step()).mark)
         one.runs = c.runs(&a.table, k, item, one.at, "")
         one.times = 1
         one.function = n

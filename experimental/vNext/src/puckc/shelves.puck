@@ -5,11 +5,12 @@
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
 /// file says what the module followed from, and [Sessions.offer] takes it only where that is still so. One file more
 /// says which lines with `=>` hold, for every module and every session ([KeptProofs]).
-module Shelves
+raw module Shelves
+import KeptDigests
+import KeptModules
 import Lists
 import Pens
 import Sessions
-import Sha256
 import Shell
 import Supplies
 import Workspace
@@ -43,12 +44,16 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
     s.lines.read(m.read(lines_in(&m, out)) else "", &s.room)
     m.arena.reset(start)
     s.list()
+    let mark = m.arena.mark()
+    let offers = stack(Lists.List(Offer))
     for k in 0..s.parts.count {
-      let mark = m.arena.mark()
       let path = path_of(&m, &s, k, out, alone)
-      if path != "" { s.offer(k, m.read(path) else "") }
-      m.arena.reset(mark)
+      if path != "" { m.room.push(&offers, Offer(session = u64(address(s)), at = k, path = path)) }
     }
+    let all = stack(Lists.List(u64))
+    for k in 0..offers.count { if let one = &offers.used()[k] { m.room.push(&all, u64(address(one))) } }
+    m.together(address(take_one), all.used())
+    m.arena.reset(mark)
   }
   if not s.check() { return false }
   for one in s.lines.files.used() {
@@ -56,6 +61,31 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
     if not m.write(path, one.text, false) { Shell.warn(m.room.joined(["cannot write ", path, "\n"])) }
   }
   return true
+}
+
+// The file at [path] for the module or interface at [at].
+struct Offer { session: u64 at: u32 path: [u8] }
+
+fn take_one(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Offer], given, 1)[0]
+  offer(&view_from_pointer(&[Sessions.Session], ptr(own.session), 1)[0], own.at, own.path)
+  return 0
+}
+
+// Has [s] take the module or interface at [at] from the file at [path], right to where it stays. The files of several
+// are read at the same time, each into memory of its own.
+positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) {
+  let file = stack(Shell.File)
+  if not file.open_file(path) { return }
+  let front = stack([u8; KeptModules.front_bytes])
+  if file.fill(front) {
+    let place = stack(KeptModules.Place)
+    let to = s.place_for(&place, front, file.left)
+    // If there are fewer bytes than the file said, they do not have its digest.
+    let _ = file.fill(&to)
+    s.offer(at, &place)
+  }
+  file.close_file()
 }
 
 /// Puts the modules that [s] checked under [out]. Whoever hands the code of [s] on does that after this. A file that
@@ -115,7 +145,7 @@ positional fn path_of(m: &Shell.Shell, s: &Sessions.Session, at: u32, out: [u8],
   let _ = p.string(one.name)
   let _ = p.string(from.path)
   let _ = p.word(u32(s.asked))
-  let digest = stack([u8; Sha256.digest_bytes])
-  Sha256.hash(data = p.text.used(), out = digest)
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(p.text.used(), digest)
   return m.room.joined([out, "/c/", m.room.hex(digest)])
 }

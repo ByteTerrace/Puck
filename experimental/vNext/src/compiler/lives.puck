@@ -43,8 +43,10 @@ export positional fn open(l: &Lives, v: u32, from: u32, to: u32, supply: &Suppli
     head.to = max(head.to, to)
     return
   }
-  supply.push(&l.ranges, Range(from, to, own.first))
-  own.first = sat(l.ranges.count - 1)
+  let number = supply.put(&l.ranges, Range(from, to, own.first))
+  // Without memory for it the last one that is there belongs to another value.
+  if number == Supplies.nowhere { return }
+  own.first = number
   own.start = from
 }
 

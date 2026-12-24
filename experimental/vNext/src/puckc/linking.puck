@@ -1,7 +1,7 @@
 /// `puckc link`: an entry module and all that it imports as a program for Windows or Linux.
 raw module Linking
 import Builds
-import Images
+import KeptDigests
 import Lists
 import MemoryMap
 import Messages
@@ -140,9 +140,9 @@ positional fn key_of(
   for file in files {
     let _ = p.string(m.shown(file.text))
     let _ = p.flag(Workspace.is_standard(&l, file.text))
-    let _ = p.digest(Images.digest(&m.room, Workspace.text_at(&m, &l, file.text) else ""))
+    let _ = p.digest(KeptDigests.digest(&m.room, Workspace.text_at(&m, &l, file.text) else ""))
   }
-  return Images.digest(&m.room, p.text.used())
+  return KeptDigests.digest(&m.room, p.text.used())
 }
 
 /// Says what memory holds after [phase], if somebody asks for that ([MemoryMap]).
@@ -240,6 +240,7 @@ export positional fn program(
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }
+  w.linker.crew = m.crew()
   w.begin(first.name)
   let others = reached.used()[1..] else []
   for k in others { w.join((s.parts.get(k) else first).name) }

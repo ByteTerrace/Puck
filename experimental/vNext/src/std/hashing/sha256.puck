@@ -40,9 +40,9 @@ const initial: [u32; state_words] = [
   for i in 0..state_words { Primes.root_fraction(rank = i, cube = false) >> bits(u32) }
 ]
 
-// Compresses the complete blocks of [data] into [words] and returns the tail. Uses SHA extensions if present.
-fn compress(words: &[u32; state_words], data: [u8]) -> [u8] {
-  if Cpu.features() & .sha != .none { return compress_sha_ni(words = words, data = data) }
+// Compresses the complete blocks of [data] into [words] and returns the tail. Uses SHA extensions where [has_sha] says so.
+fn compress(words: &[u32; state_words], data: [u8], has_sha: fn() -> bool) -> [u8] {
+  if has_sha() { return compress_sha_ni(words = words, data = data) }
   return compress_software(words = words, data = data)
 }
 
@@ -156,8 +156,12 @@ export fn begin(h: &Hasher) {
   h.buffered = 0
 }
 
+fn has_sha() -> bool { return Cpu.features() & .sha != .none }
+
 /// Feeds [data] into [h]. Keep the total below 2^61 bytes, so that the number of its bits fits in `u64`.
-export fn update(h: &Hasher, data: [u8]) {
+export fn update(h: &Hasher, data: [u8]) { h.feed(data = data, has = () { has_sha() }) }
+
+fn feed(h: &Hasher, data: [u8], has: fn() -> bool) {
   wrap(h.total_bytes += length(data))
   var rest = data
   let used = h.buffered % block_bytes
@@ -169,17 +173,19 @@ export fn update(h: &Hasher, data: [u8]) {
       return
     }
     Views.copy(to = room, from = rest[0..length(room)])
-    let _ = compress(words = h.state, data = h.buffer)
+    let _ = compress(words = h.state, data = h.buffer, has_sha = () { has() })
     rest = rest[length(room)..]
   }
-  let over = compress(words = h.state, data = rest)
+  let over = compress(words = h.state, data = rest, has_sha = () { has() })
   let left = length(over) % block_bytes
   Views.copy(to = h.buffer, from = over[0..left])
   h.buffered = left
 }
 
 /// Writes the digest of what [h] was given to [out], and makes [h] ready for a new one.
-export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
+export fn finish(h: &Hasher, out: &[u8; digest_bytes]) { h.close(out = out, has = () { has_sha() }) }
+
+fn close(h: &Hasher, out: &[u8; digest_bytes], has: fn() -> bool) {
   let message_bits = wrap(h.total_bytes * bits(u8))
   let used = h.buffered % block_bytes
   // The end mark and zeros, up to the place of the length in this block or in the next, and the length.
@@ -187,7 +193,7 @@ export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
   pad[0] = end_mark
   let filled = if used < length_at then length_at - used else block_bytes + length_at - used
   store(u64, pad[filled..], bswap(message_bits))
-  h.update(pad[0..filled + length_bytes])
+  h.feed(data = pad[0..filled + length_bytes], has = () { has() })
   for i in 0..state_words { store(u32, out[i * word_bytes..], bswap(h.state[i])) }
   h.begin()
 }
@@ -240,4 +246,32 @@ example {
   is(digest = out, words = of_abc)
   hash_software(data = two_blocks, out = out)
   is(digest = out, words = of_two_blocks)
+}
+
+// The longest message of the test, of more than three blocks.
+const longest: u32 = 200
+
+// Three ways to one digest: [hash_software] closes the message itself; a hasher that gets it in pieces of up to [most]
+// bytes buffers it and closes it, in software; and one that gets the whole does so by the instructions of the processor.
+// The hasher is one that began again in the middle, and then one that is finished.
+property(seed: u64, count: u32 in 0..=longest, most: u32 in 1..=longest / 2) {
+  let data = stack([u8; longest])
+  for i in 0..longest { data[i] = u8(wrap(seed * (i + 1)) >> (bits(u64) - bits(u8))) }
+  let whole = stack([u8; digest_bytes])
+  let pieces = stack([u8; digest_bytes])
+  hash_software(data = data[0..count], out = whole)
+  let h = stack(Hasher)
+  h.feed(data = data[0..most], has = () { false })
+  h.begin()
+  var at: u32 = 0
+  while at < count bound longest {
+    let next = min(at + 1 + (wrap(seed * (at + 1)) >> bits(u32)) % most, count)
+    h.feed(data = data[at..next], has = () { false })
+    at = next
+  }
+  h.close(out = pieces, has = () { false })
+  whole == pieces
+  h.feed(data = data[0..count], has = () { true })
+  h.close(out = pieces, has = () { true })
+  whole == pieces
 }

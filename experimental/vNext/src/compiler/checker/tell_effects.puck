@@ -2,7 +2,6 @@
 module TellEffects
 import Checking
 import Pir
-import Telling
 import TellRanges
 import TellTypes
 
@@ -14,8 +13,8 @@ export const recursive: [u8] = "recursion"
 
 export positional fn state(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, node)
-  let type = Telling.span(&c.tree, c.first(node))
+  let at = c.tree.span(node)
+  let type = c.tree.span(c.first(node))
   let b = &c.told.book
   b.tell(
     .E001,
@@ -34,13 +33,13 @@ export positional fn simulation(c: &Checking.Checking, index: u32, site: u32) {
   if not c.final_fault(own.node) { return }
   for part in own.node..max(own.node, c.tree.node(own.node).next) {
     if c.kind(part) != .While or c.word(c.part(part, 1), 0) != "unbounded" { continue }
-    let at = Telling.span(&c.tree, c.part(part, 1))
+    let at = c.tree.span(c.part(part, 1))
     let words = "The simulation runs no loop without a bound\nhelp: Name the most turns that the loop can take.\nplaceholder: bound 64"
     c.told.book.tell(.E002, at.start, at.end, words, "", "")
     return
   }
   if site != nowhere {
-    let at = Telling.span(&c.tree, c.first(site))
+    let at = c.tree.span(c.first(site))
     let say = "The simulation cannot call `{}`\nnote: What it does depends on the machine: it reads an address, calls the system or counts with floating-point numbers."
     c.told.book.tell(
       if u8(own.effect) & ~u8(Pir.Effect.present) != 0 then .E002 else .E001,
@@ -52,7 +51,7 @@ export positional fn simulation(c: &Checking.Checking, index: u32, site: u32) {
     )
     return
   }
-  let at = Telling.span(&c.tree, own.node)
+  let at = c.tree.span(own.node)
   c.told.book.tell(
     if u8(own.effect) & ~u8(Pir.Effect.present) != 0 then .E002 else .E001,
     at.start,
@@ -65,7 +64,7 @@ export positional fn simulation(c: &Checking.Checking, index: u32, site: u32) {
 
 export positional fn query(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not TellTypes.start(&c, node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let name = c.word(node, 0)
   b.tell(
@@ -84,7 +83,7 @@ export positional fn query(c: &Checking.Checking, node: u32) -> Checking.Found {
 
 export positional fn draw(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .E005,
     at.start,
@@ -97,7 +96,7 @@ export positional fn draw(c: &Checking.Checking, node: u32) {
 
 export positional fn field(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let own = c.functions.get(c.function) else Checking.Function(outside = "")
   if own.stage != .none {
@@ -124,10 +123,10 @@ export positional fn field(c: &Checking.Checking, node: u32) -> Checking.Found {
 
 export positional fn stage(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   if c.kind(node) == .Invoke and c.built_in(node).does == .snapshot {
-    let part = Telling.span(&c.tree, c.first(c.first(c.part(node, 1))))
+    let part = c.tree.span(c.first(c.first(c.part(node, 1))))
     b.tell(
       .E001,
       at.start,
@@ -154,7 +153,7 @@ export positional fn stage(c: &Checking.Checking, node: u32) -> Checking.Found {
 
 export positional fn mismatch(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .E003,
     at.start,
@@ -167,7 +166,7 @@ export positional fn mismatch(c: &Checking.Checking, node: u32) {
 
 // Tells `E003` for the constant [node], which holds numbers that no shader has.
 positional fn unshown(c: &Checking.Checking, node: u32) {
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .E003,
@@ -211,7 +210,7 @@ export positional fn shader(c: &Checking.Checking, index: u32) {
     }
     site = own.outside_at
   }
-  let at = Telling.span(&c.tree, site)
+  let at = c.tree.span(site)
   b.tell(.E003, at.start, at.end, "A shader cannot use {a}", why, "")
   b.more(
     at.start,
@@ -226,7 +225,7 @@ export enum Read { place wide different changes order table gpu unshown held lis
 export positional fn read(c: &Checking.Checking, node: u32, why: Read) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
   let b = &c.told.book
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let what = TellRanges.quote(&c, at, "this expression")
   match why {
     unshown { unshown(&c, node) }
@@ -329,9 +328,9 @@ export positional fn read(c: &Checking.Checking, node: u32, why: Read) -> Checki
         what,
         "",
       )
-      let call = TellRanges.parent(&c, TellRanges.parent(&c, TellRanges.parent(&c, node)))
+      let call = c.tree.parent(c.tree.parent(c.tree.parent(node)))
       if c.kind(call) == .Invoke and c.built_in(call).does == .snapshot {
-        let whole = Telling.span(&c.tree, call)
+        let whole = c.tree.span(call)
         b.more(whole.start, whole.end, "\nplaceholder: 0")
       } else {
         b.more(at.start, at.end, "\nplaceholder: 0")
@@ -343,7 +342,7 @@ export positional fn read(c: &Checking.Checking, node: u32, why: Read) -> Checki
 
 export positional fn immutable(c: &Checking.Checking, node: u32, value: u32) {
   if not c.fault(value) { return }
-  let at = Telling.span(&c.tree, value)
+  let at = c.tree.span(value)
   let b = &c.told.book
   b.tell(
     .E007,
@@ -360,7 +359,7 @@ export positional fn immutable(c: &Checking.Checking, node: u32, value: u32) {
 /// Tells that the snapshot [node] of an enum with payloads is no value.
 export positional fn payloads(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let say = "A shader opens the snapshot of an enum with payloads by a `match`\nhelp: Write `match {} { ... }` in its place."
   c.told.book.tell(.E007, at.start, at.end, say, "", "")
   return Checking.Found()
@@ -368,7 +367,7 @@ export positional fn payloads(c: &Checking.Checking, node: u32) -> Checking.Foun
 
 export positional fn discard_here(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .E013,
     at.start,
@@ -381,7 +380,7 @@ export positional fn discard_here(c: &Checking.Checking, node: u32) {
 
 export positional fn foreign_block(c: &Checking.Checking, node: u32, all: u32, fixed: bool) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let word = c.tree.tokens.token(sat(c.tree.node(all).first + 1))
   let b = &c.told.book
   if fixed {
@@ -408,7 +407,7 @@ export positional fn foreign_block(c: &Checking.Checking, node: u32, all: u32, f
 
 export positional fn wait_here(c: &Checking.Checking, node: u32, script: bool) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .E015,
@@ -425,7 +424,7 @@ export positional fn wait_here(c: &Checking.Checking, node: u32, script: bool) {
 /// Tells `R009` for the end [end] of the range of a loop, which can have a bound if it [is_statement].
 export positional fn too_many(c: &Checking.Checking, end: u32, is_statement: bool) {
   if not c.fault(end) { return }
-  let at = Telling.span(&c.tree, end)
+  let at = c.tree.span(end)
   let say = if is_statement
       then "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own, or add `bound` with a limit and an `else`.\nplaceholder: 1"
       else "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own.\nplaceholder: 1"
@@ -435,7 +434,7 @@ export positional fn too_many(c: &Checking.Checking, end: u32, is_statement: boo
 /// Tells `R009` for the bound [said] of a loop that takes [turns], or 0 where it is no number that bounds a loop.
 export positional fn most_turns(c: &Checking.Checking, said: u32, turns: i256) {
   if not c.fault(said) { return }
-  let at = Telling.span(&c.tree, said)
+  let at = c.tree.span(said)
   let b = &c.told.book
   if turns > 0 {
     b.number = u32(clamp(turns, 1, greatest(u32)))
@@ -457,7 +456,7 @@ export positional fn most_turns(c: &Checking.Checking, said: u32, turns: i256) {
 /// Tells `R009` for the `unbounded` [said] of a loop that waits in each turn.
 export positional fn needless_word(c: &Checking.Checking, said: u32) {
   if not c.fault(said) { return }
-  let at = Telling.span(&c.tree, said)
+  let at = c.tree.span(said)
   c.told.book.tell(
     .R009,
     at.start,
@@ -470,7 +469,7 @@ export positional fn needless_word(c: &Checking.Checking, said: u32) {
 
 export positional fn turns(c: &Checking.Checking, node: u32, body: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .R009,
@@ -495,7 +494,7 @@ export positional fn self(c: &Checking.Checking, node: u32, own: Checking.Script
       if what.means == .function and what.at == first { site = part break }
     }
   }
-  let at = Telling.span(&c.tree, site)
+  let at = c.tree.span(site)
   let b = &c.told.book
   b.tell(
     .E016,
@@ -512,7 +511,7 @@ export positional fn self(c: &Checking.Checking, node: u32, own: Checking.Script
     "\nnote: The next wait would overwrite the new state.\nhelp: Start or stop it from outside the script.\nplaceholder: ",
   )
   if node != site {
-    let call = Telling.span(&c.tree, node)
+    let call = c.tree.span(node)
     b.more(call.start, call.end, "\nplace: changes the script here")
   }
 }
@@ -582,7 +581,7 @@ positional fn idle_at(c: &Checking.Checking, node: u32) {
 
 export positional fn host(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .E009,
     at.start,
@@ -596,7 +595,7 @@ export positional fn host(c: &Checking.Checking, node: u32) -> Checking.Found {
 
 export positional fn varying(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .E003,
     at.start,
@@ -633,7 +632,7 @@ positional fn through(c: &Checking.Checking, start: u32, by: u32) -> u32 {
 // The annotation and the expression that failed to fit it are independent obligations.
 export positional fn local(c: &Checking.Checking, node: u32, type: Checking.Said) {
   if not c.plays or not type.kind.is_float() { return }
-  let at = Telling.span(&c.tree, c.first(node))
+  let at = c.tree.span(c.first(node))
   c.told.book.tell(
     .E001,
     at.start,

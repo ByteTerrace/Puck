@@ -17,7 +17,7 @@ import Spans
 const nowhere: u32 = Pir.nowhere
 // Farther than any buffer reaches.
 const far: i256 = 1 << 64
-const everything: Bounds.Range = Bounds.Range(low = -(1 << 200), high = 1 << 200)
+const everything: Bounds.Range = Bounds.any
 
 /// [by] times the value [of], or times the number of the turn of the loop around whose step is [of], if [turns] says
 /// so.
@@ -113,6 +113,8 @@ export positional fn forget(l: &Loop) {
   Edited.empty(&l.meetings, false)
   Edited.empty(&l.counting, false)
   Edited.empty(&l.summing, false)
+  Edited.empty(&l.facts.about, false)
+  Edited.empty(&l.facts.known, false)
 }
 
 // ---- Values
@@ -149,7 +151,7 @@ positional fn count_of(c: &Edited.Code, l: &Loop, value: u32) -> Count {
   // A count that wraps does so after the last turn at the earliest if every number that a turn finds fits.
   let step = l.facts.step_of(&c, at, slot, true) else { return Count() }
   let full = Bounds.whole(c.type(value)) else { return Count() }
-  let way = Bounds.result(.multiply, Bounds.exactly(step), Bounds.Range(high = turns_of(&c, at) - 1))
+  let way = Bounds.result(.multiply, Bounds.exactly(step), Bounds.between(0, turns_of(&c, at) - 1))
   let fits = Bounds.result(.add, l.facts.range(&c, slot.start), way).within(full)
   return if fits then Count(loop = at, start = slot.start, step = step) else Count()
 }
@@ -212,12 +214,14 @@ positional fn difference(c: &Edited.Code, l: &Loop, value: u32) -> u32 {
     let step = c.step(at)
     let x = c.read_at(at, 0)
     let full = Bounds.whole(c.type(v)) else { return nowhere }
-    most = min(most, full.high)
+    most = min(most, full.high.near())
     if step.op == .convert or step.op == .wrap {
       v = x
       continue
     }
-    if step.op != .subtract or step.mode != .wrap or full.low < 0 or l.facts.range(&c, x).high > most { return nowhere }
+    if step.op != .subtract or step.mode != .wrap or full.low.near() < 0 or l.facts.range(&c, x).high.near() > most {
+      return nowhere
+    }
     let holds = l.facts.decided(.at_least, l.facts.term(&c, x), l.facts.term(&c, c.read_at(at, 1)), true) else false
     return if holds then at else nowhere
   }
@@ -258,10 +262,10 @@ positional fn add_value(c: &Edited.Code, l: &Loop, line: &Line, value: u32, by: 
       c.room.push(&open, Part(value = c.read_at(gap, 1), by = sat(0 - one.by), claim = everything))
       continue
     }
-    let full = Bounds.whole(c.type(one.value)) else Bounds.Range(low = 1)
+    let full = Bounds.whole(c.type(one.value)) else Bounds.nothing
     let a = l.facts.range(&c, x)
     if step.op == .prove {
-      let claim = Bounds.Range(low = c.claimed(at, 0), high = c.claimed(at, 1))
+      let claim = Bounds.between(c.claimed(at, 0), c.claimed(at, 1))
       c.room.push(&open, Part(value = x, by = one.by, claim = one.claim.meet(claim)))
       continue
     }
@@ -423,8 +427,8 @@ export positional fn is_same(c: &Edited.Code, l: &Loop, a: Line, b: Line) -> boo
 
 // Between which numbers [term] lies. What is claimed of it counts only where [reached] says that a turn gets there.
 positional fn range_of(c: &Edited.Code, l: &Loop, term: Term, reached: bool) -> Bounds.Range {
-  let some = if term.turns then Bounds.Range(high = turns_of(&c, term.of) - 1) else l.facts.range(&c, term.of)
-  let all = if some.is_empty() then Bounds.Range(low = -far, high = far) else some
+  let some = if term.turns then Bounds.between(0, turns_of(&c, term.of) - 1) else l.facts.range(&c, term.of)
+  let all = if some.is_empty() then Bounds.between(-far, far) else some
   return Bounds.result(.multiply, if reached then all.meet(term.claim) else all, Bounds.exactly(term.by))
 }
 
@@ -632,11 +636,7 @@ export positional fn along(l: &Loop, c: &Edited.Code, value: u32, turn: i64) -> 
   let asks = compared(&c, &l, value, false)
   if asks.op == .nothing or asks.past.terms.count != 0 { return none }
   let by = sat(asks.past.plus + sat(asks.past.turn * turn))
-  if asks.op == .equal { return by == 0 }
-  if asks.op == .unequal { return by != 0 }
-  if asks.op == .less { return by < 0 }
-  if asks.op == .at_most { return by <= 0 }
-  return if asks.op == .greater then by > 0 else by >= 0
+  return asks.op.holds(by, 0)
 }
 
 // ---- Whether two turns meet
@@ -694,12 +694,12 @@ positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relatio
   let other = Bounds.exactly(a.whole.turn)
   let all = Bounds.result(
     .subtract,
-    Bounds.result(.multiply, Bounds.Range(high = turns), mine),
-    Bounds.result(.multiply, Bounds.Range(high = turns), other),
+    Bounds.result(.multiply, Bounds.between(0, turns), mine),
+    Bounds.result(.multiply, Bounds.between(0, turns), other),
   )
   if turns == 0 or clear(past, all, w.long, a.long) { return .apart }
   if mine != other or w.whole.turn == 0 { return .meet }
-  let ahead = Bounds.result(.multiply, Bounds.Range(low = 1, high = turns), mine)
+  let ahead = Bounds.result(.multiply, Bounds.between(1, turns), mine)
   let behind = Bounds.result(.subtract, Bounds.Range(), ahead)
   return if clear(past, ahead, w.long, a.long) and clear(past, behind, w.long, a.long) then .apart else .meet
 }
@@ -707,18 +707,21 @@ positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relatio
 // Whether [bytes] that lie [past] and [more] behind [others] have none in common with those.
 positional fn clear(past: Bounds.Range, more: Bounds.Range, bytes: i256, others: i256) -> bool {
   let by = Bounds.result(.add, past, more)
-  return by.low >= others or by.high <= sat(0 - bytes)
+  return by.low.near() >= others or by.high.near() <= sat(0 - bytes)
 }
 
 // The bytes of an access from a pointer that is known before the loop, or `none` if they have no end.
 positional fn spanned(c: &Edited.Code, l: &Loop, a: Access) -> Span? {
   if not a.near.known { return none }
   let all = l.reach(&c, a.near, Bounds.Range(), true)
-  if (a.near.turn != a.bytes and not l.wide) or all.low < -(1 << 30) or all.high > 1 << 30 or a.long > 1 << 30 {
+  if (a.near.turn != a.bytes and not l.wide)
+      or all.low.near() < -(1 << 30)
+      or all.high.near() > 1 << 30
+      or a.long > 1 << 30 {
     return none
   }
   if a.near.turn < -(1 << 30) or a.near.turn > 1 << 30 { return none }
-  return Span(base = a.near.base, from = all.low, past = sat(all.high + a.long), step = a.near.turn)
+  return Span(base = a.near.base, from = all.low.near(), past = sat(all.high.near() + a.long), step = a.near.turn)
 }
 
 // Notes that two spans must not overlap. Those of the same two buffers become one question.
@@ -861,7 +864,7 @@ positional fn learn_around(c: &Edited.Code, l: &Loop) {
 // to be is no greater.
 positional fn is_positive(c: &Edited.Code, l: &Loop, line: Line, turns: Bounds.Range) -> bool {
   if not line.known { return false }
-  if l.reach(&c, line, turns, false).low >= 0 { return true }
+  if l.reach(&c, line, turns, false).low.near() >= 0 { return true }
   for fact in l.facts.known.used() {
     if (fact.low != nowhere and l.is_inside(&c, fact.low)) or (fact.high != nowhere and l.is_inside(&c, fact.high)) {
       continue
@@ -878,7 +881,7 @@ positional fn is_positive(c: &Edited.Code, l: &Loop, line: Line, turns: Bounds.R
         if other.of != one.of or other.turns != one.turns or one.by == 0 { continue }
         let by = max(other.by, -(1 << 250)) / one.by
         if by <= 0 or by * one.by != other.by { continue }
-        if l.reach(&c, l.sum(&c, line, more, sat(0 - by)), turns, false).low >= 0 { return true }
+        if l.reach(&c, l.sum(&c, line, more, sat(0 - by)), turns, false).low.near() >= 0 { return true }
       }
     }
   }

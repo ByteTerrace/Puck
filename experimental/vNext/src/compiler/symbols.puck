@@ -182,8 +182,8 @@ positional fn list_pages(t: &Table, source: u32, file: u64) {
   while at < end bound nowhere {
     let kind = tree.kind(at)
     if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
-      var one = Page(name = word(&tree, at, 1), source = source, node = at, kind = kind)
-      if word(&tree, at, 2) == "implements" { one.implements = word(&tree, at, 3) }
+      var one = Page(name = tree.own_name(at, 1), source = source, node = at, kind = kind)
+      if tree.own_name(at, 2) == "implements" { one.implements = tree.own_name(at, 3) }
       t.room.push(&t.pages, one)
     }
     at = tree.node(at).next
@@ -191,36 +191,6 @@ positional fn list_pages(t: &Table, source: u32, file: u64) {
 }
 
 // ---- Items
-
-/// The [nth] name that is a token of [node] itself, or nothing.
-export positional fn word(tree: &Grammar.Tree, node: u32, nth: u32) -> [u8] {
-  let token = tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
-  return tree.tokens.text(token)
-}
-
-/// Whether [item] begins with `export`.
-export positional fn is_exported(tree: &Grammar.Tree, item: u32) -> bool { return word(&tree, item, 0) == "export" }
-
-/// The number of the token that names [item], or `none` for one without a name, such as `tick`.
-export positional fn name_token(tree: &Grammar.Tree, item: u32) -> u32? {
-  let kind = tree.kind(item)
-  if kind == .Begin or kind == .Tick or kind == .Migrate or kind == .Entry or kind == .State { return none }
-  let first: u32 = if is_exported(&tree, item) then 1 else 0
-  let is_positional = word(&tree, item, first) == "positional"
-  return tree.own_token_of(id = item, kind = .Name, nth = if is_positional then first + 2 else first + 1)
-}
-
-/// The name of [item], `state` and the like for a block, or nothing.
-export positional fn titled(tree: &Grammar.Tree, item: u32) -> [u8] {
-  let kind = tree.kind(item)
-  if kind == .Begin { return "begin" }
-  if kind == .Tick { return "tick" }
-  if kind == .Migrate { return "migrate" }
-  if kind == .Entry { return "entry" }
-  if kind == .State { return "state" }
-  let token = name_token(&tree, item) else { return "" }
-  return tree.tokens.text(token)
-}
 
 /// The item of [page] behind [item], or the first one for [nowhere], and [nowhere] behind the last one. Those of a
 /// `foreign` block stand for it.
@@ -237,14 +207,6 @@ export positional fn is_member(tree: &Grammar.Tree, node: u32) -> bool {
   return kind == .Field or kind == .Member or kind == .EnumValue
 }
 
-/// The first byte of [node], and the one behind its last.
-export positional fn span_of(tree: &Grammar.Tree, node: u32) -> Grammar.Span {
-  let one = tree.node(node)
-  let first = tree.tokens.token(one.first).start
-  if one.end <= one.first { return Grammar.Span(first, first) }
-  return Grammar.Span(first, tree.tokens.token(one.end - 1).end)
-}
-
 /// Puts all that has a name behind [to]: the modules and interfaces, their items with a name, the members of these and,
 /// if [parameters], those of functions.
 export fn names(t: &Table, to: &Lists.List(Name), parameters: bool) {
@@ -256,19 +218,19 @@ export fn names(t: &Table, to: &Lists.List(Name), parameters: bool) {
     var item = next_item(&tree, page.node, nowhere)
     while item != nowhere bound nowhere {
       let kind = tree.kind(item)
-      let of = titled(&tree, item)
-      if kind != .Import and name_token(&tree, item) != none { t.room.push(&to, Name(page = k, item = item, of = of)) }
+      let of = tree.titled(item)
+      if kind != .Import and tree.name_token(item) != none { t.room.push(&to, Name(page = k, item = item, of = of)) }
       let has_members = kind == .State or kind == .Struct or kind == .Enum
       var at = wrap(item + 1)
       let end = tree.node(item).next
       while at < end bound nowhere {
         if has_members and is_member(&tree, at) {
-          t.room.push(&to, Name(page = k, item = at, of = of, member = word(&tree, at, 0)))
+          t.room.push(&to, Name(page = k, item = at, of = of, member = tree.own_name(at, 0)))
         }
         if parameters and tree.kind(at) == .Parameters {
           var one = wrap(at + 1)
           while one < tree.node(at).next bound nowhere {
-            let name = word(&tree, one, 0)
+            let name = tree.own_name(one, 0)
             if tree.kind(one) == .Parameter {
               t.room.push(&to, Name(page = k, item = one, of = of, member = name, is_parameter = true))
             }
@@ -416,7 +378,7 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
       let home = lines.read_until('\t') else { break }
       let name = lines.read_until('\t') else { break }
       let member = lines.read_until('\n') else { break }
-      while next != nowhere and span_of(&tree, next).start <= start bound nowhere {
+      while next != nowhere and tree.span(next).start <= start bound nowhere {
         item = next
         next = next_item(&tree, node, item)
       }
@@ -519,13 +481,13 @@ positional fn follow(t: &Table) {
       var item = nowhere
       for one in Comments.links(room = &t.room, file = from.file, tops = near) {
         while page + 1 < from.pages.end() bound nowhere {
-          if span_of(&tree, (t.pages.get(page) else Page()).node).end > one.start { break }
+          if tree.span((t.pages.get(page) else Page()).node).end > one.start { break }
           page += 1
           item = nowhere
         }
         let node = (t.pages.get(page) else Page()).node
         // A comment above an item belongs to it.
-        while item == nowhere or span_of(&tree, item).end < one.start bound nowhere {
+        while item == nowhere or tree.span(item).end < one.start bound nowhere {
           let next = next_item(&tree, node, item)
           if next == nowhere { break }
           item = next
@@ -545,17 +507,17 @@ positional fn put_link(t: &Table, from: u32, item: u32, link: Comments.Linked) {
   let kind = tree.kind(link.item)
   if kind == .Parameter {
     one.is_local = true
-    one.declared = span_of(&tree, link.item).start
-    one.member = word(&tree, link.item, 0)
+    one.declared = tree.span(link.item).start
+    one.member = tree.own_name(link.item, 0)
   } else if is_member(&tree, link.item) {
-    one.member = word(&tree, link.item, 0)
+    one.member = tree.own_name(link.item, 0)
     var at = next_item(&tree, page.node, nowhere)
     while at != nowhere bound nowhere {
-      if at < link.item and link.item < tree.node(at).next { one.name = titled(&tree, at) }
+      if at < link.item and link.item < tree.node(at).next { one.name = tree.titled(at) }
       at = next_item(&tree, page.node, at)
     }
   } else if link.item != link.top {
-    one.name = if kind == .State then "State" else titled(&tree, link.item)
+    one.name = if kind == .State then "State" else tree.titled(link.item)
   }
   t.room.push(&t.references, one)
   // What names an interface leads to each module that implements it too.

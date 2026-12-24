@@ -110,6 +110,7 @@ export positional fn declared(it: &Interfaces.Function) {
   it.facts = []
   it.keeping = Interfaces.keeps_all
   it.keeps = []
+  it.tells = []
 }
 
 // Whether the module shows the functions [asked] in their order, and nothing else.

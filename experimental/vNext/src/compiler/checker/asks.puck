@@ -11,6 +11,7 @@
 module Asks
 import Bounds
 import Checking
+import Edges
 import Handed
 import Leads
 import Operators
@@ -102,7 +103,7 @@ export positional fn note(c: &Checking.Checking, at: u32) {
     let one = c.part(all, wrap(u32(nth)))
     let type = c.part(one, 0)
     if is_asker(&c, type) {
-      let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == 0
+      let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == Edges.End()
       if nth != who or not is_whole { TellTypes.range_of_asker(&c, one, nth != who) }
     } else if nth != 0 {
       given(&c, params[nth].type.type, one)
@@ -129,7 +130,7 @@ export positional fn note_script(c: &Checking.Checking, own: &Checking.Script) {
     let one = c.part(all, wrap(u32(nth)))
     let type = c.part(one, 0)
     if is_asker(&c, type) {
-      let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == 0
+      let is_whole = c.kind(type) == .RangedType and params[nth].type.limits.low == Edges.End()
       if nth != who or not is_whole { TellTypes.range_of_asker(&c, one, nth != who) }
     } else {
       given(&c, params[nth].type.type, one)
@@ -444,7 +445,7 @@ positional fn answer(c: &Checking.Checking, own: Checking.Function) {
     }
     let _ = Records.values(&c, said(&c, own.asks, asked, params[nth].name), true)
   }
-  let found = Handed.call(&c, own.answers, from, 0, nowhere, Spans.Span(), own.node)
+  let found = Handed.call(&c, own.answers, from, nowhere, Spans.Span(), own.node)
   if to.gives.type != 0 and c.goes_on() {
     let held = (Records.member(&c, own.asks, "answer") else Records.Member()).type.type
     let some = Payloads.some(&c, held)

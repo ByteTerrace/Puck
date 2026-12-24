@@ -19,7 +19,6 @@ import Handed
 import Leads
 import Lists
 import Locals
-import Operators
 import Payloads
 import Pir
 import Places
@@ -28,7 +27,6 @@ import Sha256
 import Spans
 import TellCalls
 import TellTypes
-import Texts
 import Types
 import Views
 
@@ -108,7 +106,7 @@ positional fn run(c: &Checking.Checking, text: [u8], own: u32, env: u32, node: u
   let from = c.args.count
   c.kept.push(&c.args, own)
   c.kept.push(&c.args, env)
-  let _ = Handed.call(&c, played(&c, text), from, 0, nowhere, Spans.Span(), node)
+  let _ = Handed.call(&c, played(&c, text), from, nowhere, Spans.Span(), node)
   // It may write to all that it was given an address of.
   Places.forget_all(&c)
   Places.forget(&c)
@@ -278,7 +276,7 @@ positional fn put(c: &Checking.Checking, at: Checking.Found, bytes: u32, found: 
 // The words that stand for the instance that a test plays, which draws no number that another one draws. It goes by the
 // name of the module, in the world `example`.
 positional fn instance(c: &Checking.Checking) -> Draws.Words {
-  let name = Pir.text(of = &c.module, symbol = c.module.name)
+  let name = c.own_name()
   let digest = stack([u8; Sha256.digest_bytes])
   Sha256.hash_software(data = "example", out = digest)
   let line = stack(Lists.List(u8))

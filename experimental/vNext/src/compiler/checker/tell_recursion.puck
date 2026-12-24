@@ -4,14 +4,13 @@ import Bounds
 import Checking
 import Pir
 import Spans
-import Telling
 import TellRanges
 
 const nowhere: u32 = Pir.nowhere
 
 export positional fn depth(c: &Checking.Checking, node: u32, got: Bounds.Range) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, c.first(node))
+  let at = c.tree.span(c.first(node))
   c.told.book.tell(
     .E017,
     at.start,
@@ -34,7 +33,7 @@ export positional fn product(c: &Checking.Checking, part: u32, params: Spans.Spa
 
 export positional fn formula(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, c.first(node))
+  let at = c.tree.span(c.first(node))
   c.told.book.tell(
     .E017,
     at.start,
@@ -47,7 +46,7 @@ export positional fn formula(c: &Checking.Checking, node: u32) {
 
 positional fn insert_before(c: &Checking.Checking, node: u32) -> u32 {
   let at = min(c.child(node, .Where), min(c.child(node, .Fact), c.child(node, .Block)))
-  return Telling.span(&c.tree, at).start
+  return c.tree.span(at).start
 }
 
 export positional fn cycle(c: &Checking.Checking, index: u32, decreases: bool) {
@@ -65,7 +64,7 @@ export positional fn direct(c: &Checking.Checking, to: u32) {
 
 positional fn explain(c: &Checking.Checking, index: u32, decreases: bool) {
   let own = c.functions.get(index) else { return }
-  let at = Telling.span(&c.tree, own.node)
+  let at = c.tree.span(own.node)
   let params = c.child(own.node, .Parameters)
   let name = c.tree.tokens.text(sat(c.tree.node(params).first - 1))
   let b = &c.told.book
@@ -80,12 +79,12 @@ positional fn explain(c: &Checking.Checking, index: u32, decreases: bool) {
     "",
   )
   // A specialized call may need a new version at each turn. Offer a base case at the recursive call.
-  if own.several != nowhere {
+  if own.whole != nowhere {
     for part in own.node..max(own.node, c.tree.node(own.node).next) {
       if c.kind(part) != .Invoke or c.word(part, 0) != name { continue }
       for arg in c.params_of(own.params) {
         if arg.type.type != own.gives.type { continue }
-        let call = Telling.span(&c.tree, part)
+        let call = c.tree.span(part)
         b.a = c.names.text(arg.name)
         b.more(call.start, call.end, "\nplaceholder: {a}")
         return
@@ -97,7 +96,7 @@ positional fn explain(c: &Checking.Checking, index: u32, decreases: bool) {
     let start = insert_before(&c, own.node)
     b.more(start, start, "\nplaceholder: depth 64 ")
   } else {
-    let value = Telling.span(&c.tree, c.first(depth))
+    let value = c.tree.span(c.first(depth))
     b.more(value.start, value.end, "\nplaceholder: 64")
   }
 }
@@ -105,7 +104,7 @@ positional fn explain(c: &Checking.Checking, index: u32, decreases: bool) {
 export positional fn shared(c: &Checking.Checking, index: u32, most: u32, total: u32) {
   let own = c.functions.get(index) else { return }
   if not c.final_fault(own.node) { return }
-  let at = Telling.span(&c.tree, own.node)
+  let at = c.tree.span(own.node)
   let b = &c.told.book
   b.tell(
     .E017,
@@ -119,7 +118,7 @@ export positional fn shared(c: &Checking.Checking, index: u32, most: u32, total:
   if own.total != total {
     b.number = total
     if bound_ != nowhere {
-      let value = Telling.span(&c.tree, c.first(bound_))
+      let value = c.tree.span(c.first(bound_))
       b.more(value.start, value.end, "\nplaceholder: {number}")
     } else {
       let start = insert_before(&c, own.node)
@@ -128,14 +127,14 @@ export positional fn shared(c: &Checking.Checking, index: u32, most: u32, total:
   }
   if own.depth != most and most > 0 {
     b.number = most
-    let value = Telling.span(&c.tree, c.first(c.child(own.node, .Depth)))
+    let value = c.tree.span(c.first(c.child(own.node, .Depth)))
     b.more(value.start, value.end, "\nplaceholder: {number}")
   }
 }
 
 export positional fn total(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .E017,
@@ -151,7 +150,7 @@ export positional fn total(c: &Checking.Checking, node: u32) {
 
 export positional fn grows(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .E004,
@@ -167,8 +166,8 @@ export positional fn grows(c: &Checking.Checking, node: u32) -> Checking.Found {
     let value = c.first(arg)
     if c.kind(value) == .Invoke {
       let inner = c.first(c.first(c.part(value, 1)))
-      let part = Telling.span(&c.tree, value)
-      let name = Telling.span(&c.tree, inner)
+      let part = c.tree.span(value)
+      let name = c.tree.span(inner)
       b.a = b.source[name.start..name.end] else ""
       b.more(part.start, part.end, "\nplaceholder: {a}")
       break
@@ -181,7 +180,7 @@ export positional fn grows(c: &Checking.Checking, node: u32) -> Checking.Found {
 // A block made on the cycle would need another version on each turn.
 export positional fn block(c: &Checking.Checking, node: u32) -> Checking.Found {
   if c.fault(node) {
-    let at = Telling.span(&c.tree, node)
+    let at = c.tree.span(node)
     let b = &c.told.book
     b.tell(
       .E004,

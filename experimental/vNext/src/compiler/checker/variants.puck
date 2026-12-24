@@ -4,11 +4,8 @@
 /// One that says in which type it counts has a number for each variant, and they stand in the order of these. Any other
 /// counts its variants from 0 in one byte, and each may hold a value.
 module Variants
-import Bounds
 import Checking
-import Edited
 import Expressions
-import Kinds
 import Lineages
 import Payloads
 import Pir
@@ -90,7 +87,7 @@ positional fn variant(c: &Checking.Checking, node: u32, to: Checking.Said, count
   }
   let found = Expressions.fitted(&c, first, to)
   if found.gives != .number { c.stop(.worked_out_constants, node) }
-  own.number = c.limit(found.range.low)
+  own.number = c.limit(found.range.low.at)
   return own
 }
 

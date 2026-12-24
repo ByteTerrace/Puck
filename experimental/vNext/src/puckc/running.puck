@@ -5,6 +5,7 @@
 /// program writes the plans, and names them in the file `edit`, which the node reads (`spec/abi.md` §5).
 raw module Running
 import Arenas
+import Blueprints
 import Building
 import Builds
 import CardTimes
@@ -13,10 +14,12 @@ import Holdings
 import Identities
 import Images
 import Installs
+import KeptDigests
 import Linking
 import Lists
 import Messages
 import Os
+import Pens
 import Resources
 import Root
 import Sessions
@@ -28,7 +31,12 @@ import Texts
 import Views
 import Workspace
 
-const nowhere: u32 = 0xFFFFFFFF
+// The exit code of a run whose node was ended before it had saved, since the end was asked for twice. Any other is that of
+// the node: 0 once the worlds are saved.
+const ended_hard: u32 = 6
+// What asks for the end may do so more than once within a moment: a terminal that closes, and `timeout`, send a signal
+// to `run` and to all of its group. Only what comes later (ns) asks for the end at once.
+const one_asking: u64 = 1000000000
 const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 const node_folders: [[u8]] = ["/src/node", "/src/os", "/src/gpu"]
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
@@ -55,11 +63,12 @@ struct Play {
   process: u32
   done: u32
   code: u32
+  bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
 }
 
 // ---- What every run needs
 
-// Compiles the program of [paths] and returns the place of its module with an `entry`, or [nowhere] once it said why.
+// Checks the program of [paths], and returns `false` once it said what is wrong with it.
 positional fn checked(
   m: &Shell.Shell,
   l: &Workspace.Library,
@@ -128,6 +137,7 @@ positional fn node(
   for part in node_folders { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
+  b.doubts = true
   let is_checked = b.open(&m, out, objects) and checked(&m, &l, &s, paths.used(), out)
   Workspace.replace(&l, scheduler, text)
   if not is_checked {
@@ -198,6 +208,83 @@ positional fn entry_of(family: [u8], to: &Installs.World) -> bool {
   }
   all.drop()
   return is_there
+}
+
+// A world that goes on, the digest of the plan that it was saved with, and that of its save before, or nothing.
+struct Saved { world: [u8] plan: [u8] before: [u8] }
+
+positional fn plan_before(m: &Shell.Shell, root: [u8], entry: &Installs.World) -> [u8] {
+  if Views.is_zero(of = entry.older) { return "" }
+  let one = &checkpoint(&m, root, m.room.copy(entry.older))[0] else { return "" }
+  return m.room.hex(one.plan)
+}
+
+// Whether the plans of [saved] can be read. If one is missing or damaged, as after a power cut, this makes it again of the
+// sources, which gives the same one unless they changed since. An edit made it out of the plan before, which that of the
+// save before can be. Says what is missing, and what came of it.
+positional fn make_again(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  p: &Play,
+  paths: [Shell.Path],
+  saved: [Saved],
+) -> bool {
+  var lacks = false
+  for one in saved {
+    let file = Building.lacking(&m, one.plan, p.objects)
+    if file == "" { continue }
+    lacks = true
+    Shell.warn(
+      m.room.joined(
+        [
+          "puckc: the save of `", one.world, "` is whole, but a file of its plan is missing or damaged: ", p.objects,
+          "/", file, "\n"
+        ],
+      ),
+    )
+  }
+  if not lacks { return true }
+  for turn in 0..2 {
+    remake(&m, &l, &p, paths, saved, turn == 0)
+    if all(for one in saved { Building.lacking(&m, one.plan, p.objects) == "" }) {
+      Shell.warn("puckc: the sources gave the same plan again, so the save goes on\n")
+      return true
+    }
+  }
+  let _ = Workspace.refuse(
+    first = "the sources do not make that plan again: they changed since, or an edit made it of a plan that is lost too. ",
+    second = "Put the sources back as they were at that save, or begin again with `--fresh`",
+    third = "",
+  )
+  return false
+}
+
+// Makes the plans of the worlds of [paths] and leaves their files in the store. [follows] makes each out of the plan that
+// its world had, and one that is lost out of that of the save before.
+positional fn remake(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  p: &Play,
+  paths: [Shell.Path],
+  saved: [Saved],
+  follows: bool,
+) {
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  b.doubts = true
+  if s.open(by = &m.system) and b.open(&m, p.out, p.objects) and Workspace.give(&m, &l, &s, paths) {
+    for one in saved {
+      let is_lost = Building.lacking(&m, one.plan, p.objects) != ""
+      let from = if is_lost then one.before else one.plan
+      if follows and from != "" { let _ = Building.accept(&m, &s, one.world, from, p.objects) }
+    }
+    s.makes = true
+    if Shelves.check(&m, &s, p.out) and not Messages.say(&m, &s) {
+      let _ = compose_all(&m, &s, &b, stack(Lists.List(Builds.World)))
+    }
+  }
+  b.close()
+  s.close()
 }
 
 // Makes the entry of a new world of [family], whose draws follow from [seed].
@@ -371,7 +458,7 @@ positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]
 
 // What a run follows: the files under the paths of the command, and [others], which the last build read beside them.
 // [seen] is the digest of what that build read, so an edit made while it worked is a change too.
-struct Watch { seen: [u8; Sha256.digest_bytes] arena: Arenas.Arena others: Lists.List(Shell.Path) }
+struct Watch { seen: [u8; Pens.digest_bytes] arena: Arenas.Arena others: Lists.List(Shell.Path) }
 
 positional fn put_file(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], text: [u8]) {
   m.room.push_all(&to, path)
@@ -393,11 +480,11 @@ positional fn follow(m: &Shell.Shell, w: &Watch, s: &Sessions.Session) {
     if not one.named { room.push(&others, Shell.Path(text = room.copy(one.path))) }
   }
   w.others = others
-  Sha256.hash(data = all.used(), out = w.seen)
+  KeptDigests.hash(all.used(), w.seen)
 }
 
 // The digest of the files that [w] follows, with their names, in the order in which [Workspace.give] gives them.
-positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Sha256.digest_bytes]) {
+positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Pens.digest_bytes]) {
   let mark = m.arena.mark()
   let files = stack(Lists.List(Shell.Path))
   let _ = Workspace.list(&m, paths, &files)
@@ -405,17 +492,17 @@ positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Sh
   let all = stack(Lists.List(u8))
   for one in files.used() { put_file(&m, &all, m.shown(one.text), m.read(one.text) else "") }
   for one in w.others.used() { put_file(&m, &all, one.text, m.read(m.whole(one.text)) else "") }
-  Sha256.hash(data = all.used(), out = to)
+  KeptDigests.hash(all.used(), to)
   m.arena.reset(mark)
 }
 
 // Whether the files that [w] follows hold something else than the last build read. An editor empties a file before it
 // writes it, so after a change this waits until two looks see the same.
 positional fn has_changed(m: &Shell.Shell, w: &Watch, paths: [Shell.Path]) -> bool {
-  let now = stack([u8; Sha256.digest_bytes])
+  let now = stack([u8; Pens.digest_bytes])
   look(&m, &w, paths, now)
   if now == w.seen { return false }
-  let before = stack([u8; Sha256.digest_bytes])
+  let before = stack([u8; Pens.digest_bytes])
   while now != before bound 500 {
     before = now
     Os.sleep_ms(milliseconds = 2)
@@ -438,6 +525,7 @@ positional fn edit(
   paths: [Shell.Path],
   first: [Shell.Path],
   known: &Lists.List(Builds.World),
+  library: &Workspace.Library,
   kept: &Supplies.Supply,
   s: &Sessions.Session,
   before: &Sessions.Session,
@@ -446,12 +534,13 @@ positional fn edit(
   let began = Shell.now()
   let times = stack([u64; 4])
   let l = stack(Workspace.Library)
-  Workspace.open_library(&m, &l)
+  Workspace.follow_library(&m, &l, &library)
   let b = stack(Builds.Build)
   if not s.open(by = &m.system) or not b.open(&m, p.out, p.objects) { return false }
   s.follow(&before)
   var is_done = false
   if Workspace.give(&m, &l, &s, paths) {
+    Workspace.keep_library(&l, &library, &kept)
     follow(&m, &watch, &s)
     Building.resume(&m, &s, p.root, p.objects)
     s.makes = true
@@ -640,6 +729,7 @@ positional fn play_in(
   }
   if o.seed == "" { let _ = Os.random(to = &seed[0..4]) }
   var goes_on = false
+  let saved = stack(Lists.List(Saved))
   for name in names {
     let entry = stack(Installs.World)
     if not entry_of(name.text, &entry) {
@@ -656,14 +746,15 @@ positional fn play_in(
     seed = entry.identity.nonce
     let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
     goes_on = true
-    let plan = m.room.hex(last.plan)
-    if not Building.accept(&m, &s, name.text, plan, p.objects) {
-      return Workspace.refuse(
-        first = "the plan that `",
-        second = name.text,
-        third = "` was saved with is not in its store; begin again with `--fresh`",
-      )
-    }
+    m.room.push(
+      &saved,
+      Saved(world = name.text, plan = m.room.hex(last.plan), before = plan_before(&m, p.root, &entry)),
+    )
+  }
+  if not make_again(&m, &l, &p, paths.used(), saved.used()) { return 1 }
+  for one in saved.used() {
+    if Building.accept(&m, &s, one.world, one.plan, p.objects) { continue }
+    return Workspace.refuse(first = "cannot read the plan of `", second = one.world, third = "`")
   }
   s.makes = true
   if not Shelves.check(&m, &s, out) {
@@ -671,6 +762,7 @@ positional fn play_in(
   }
   Shelves.put(&m, &s, out)
   if Messages.say(&m, &s) { return 1 }
+  b.doubts = true
   if not b.open(&m, out, p.objects) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
@@ -710,7 +802,12 @@ positional fn play_in(
     add(&m, &p, "--end")
     add(&m, &p, "low")
   }
-  // The launcher hears Ctrl+C itself, saves the worlds and ends. This program waits for that.
+  // The launcher saves the worlds and ends once its end of the bond is closed, which it also is if this program is killed.
+  // Of a Ctrl+C it hears itself as well. This program waits for that.
+  p.bond = Os.bond() else {
+    return Workspace.refuse(first = "the system gives no pipe to the launcher", second = "", third = "")
+  }
+  add_number(&m, &p, "--owner", p.bond.given)
   let _ = Os.listen_quit()
   let begun = length(heard(&m, p.root))
   var from = begun
@@ -721,6 +818,8 @@ positional fn play_in(
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   kept.open(&kept_arena.source)
+  let library = stack(Workspace.Library)
+  Workspace.keep_library(&l, &library, &kept)
   let known = stack(Lists.List(Builds.World))
   // Copies, as [edit] makes them: the session and the build that these lie in are closed after the first edit.
   for one in worlds.used() {
@@ -736,6 +835,9 @@ positional fn play_in(
     )
   }
   follow(&m, &watch, &s)
+  // Read now, since an edit closes the session that the plans lie in.
+  let drawn = stack(Lists.List(CardTimes.Known))
+  if o.frames != 0 { for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) } }
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
@@ -745,23 +847,38 @@ positional fn play_in(
   var is_second = false
   var is_told = false
   var wait = pause(spent = 0)
+  // When the end was asked for, how often that was within [one_asking], and whether the node was ended without a save.
+  var asked_at: u64 = 0
+  var asked: u32 = 0
+  var is_hard = false
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = wait)
     let began = Shell.now()
+    let times = Os.times_asked()
+    if times != 0 and asked_at == 0 {
+      asked_at = began
+      Os.close(file = p.bond.kept)
+      p.bond.kept = 0
+    }
+    if sat(began - asked_at) <= one_asking { asked = times }
     let mark = m.arena.mark()
     // The launcher plays on without this program, so its number lies where one can find it.
     let process = atomic_add(u32, address(p.process), 0)
     if process != 0 and not is_told {
       is_told = m.write(m.room.joined([p.root, "/process"]), m.room.decimal(process), false)
     }
-    let is_new = follows and has_changed(&m, &watch, paths.used())
+    if times != asked and process != 0 and not is_hard {
+      is_hard = true
+      Os.end_process(process = process)
+    }
+    let is_new = follows and asked_at == 0 and has_changed(&m, &watch, paths.used())
     from = hear(&m, p.root, from, known.used())
     wait = pause(spent = sat(Shell.now() - began))
     if is_new {
       if is_second {
-        let _ = edit(&m, &p, paths.used(), names, &known, &kept, &s, &other, &watch)
+        let _ = edit(&m, &p, paths.used(), names, &known, &library, &kept, &s, &other, &watch)
       } else {
-        let _ = edit(&m, &p, paths.used(), names, &known, &kept, &other, &s, &watch)
+        let _ = edit(&m, &p, paths.used(), names, &known, &library, &kept, &other, &s, &watch)
       }
       is_second = not is_second
     }
@@ -770,14 +887,19 @@ positional fn play_in(
   let _ = hear(&m, p.root, from, known.used())
   other.close()
   watch.arena.close()
-  if o.frames != 0 {
-    let drawn = stack(Lists.List(CardTimes.Known))
-    for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) }
-    CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used())
+  if o.frames != 0 { CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used()) }
+  Os.close(file = p.bond.given)
+  if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
+  if p.process == 0 { return Workspace.refuse(first = "cannot start `", second = file, third = "`") }
+  if p.code != 0 and is_hard {
+    Shell.warn("puckc: ended at once, as asked; the last save of the worlds may be the one before\n")
+    return ended_hard
   }
-  if p.code == 0xFFFFFFFF { return Workspace.refuse(first = "cannot start `", second = file, third = "`") }
+  if p.code > 255 {
+    Shell.warn("puckc: something ended the node; the last save of the worlds may be the one before\n")
+  }
   if p.code != 0 or not o.headless { return p.code }
-  return if say_all(&m, &p, names, &told) then 0 else 1
+  return if say_all(&m, &p, names, known.used(), &told) then 0 else 1
 }
 
 // The checkpoint [digest] of the store, if it is whole.
@@ -796,14 +918,41 @@ positional fn checkpoint(
   return view_from_pointer(&[Identities.Checkpoint], address(bytes), 1)
 }
 
+// Whether a port of one of [worlds] starts the worlds of [family], so that none runs by itself. The plan of each says it.
+positional fn is_started(m: &Shell.Shell, p: &Play, worlds: [Builds.World], family: [u8]) -> bool {
+  let front = m.room.joined([family, "."])
+  for one in worlds {
+    let plan = stack(Blueprints.Plan)
+    let pen = stack(Pens.Pen)
+    pen.read(m.read(m.room.joined([p.objects, "/", m.room.hex(one.digest)])) else "", &m.room.from)
+    if not Blueprints.pass(&pen, &plan) { continue }
+    let asks = plan.asks
+    for ask in asks {
+      if (ask.new or ask.key_bytes != 0) and Texts.starts_with(text = ask.source, front = front) { return true }
+    }
+  }
+  return false
+}
+
 // Says what each world holds in its last save, and writes all of it to `state.txt`.
-positional fn say_all(m: &Shell.Shell, p: &Play, names: [Shell.Path], told: &Lists.List(u8)) -> bool {
+positional fn say_all(
+  m: &Shell.Shell,
+  p: &Play,
+  names: [Shell.Path],
+  worlds: [Builds.World],
+  told: &Lists.List(u8),
+) -> bool {
   let whole = stack(Lists.List(u8))
   var is_good = true
   for name in names {
     let entry = stack(Installs.World)
     if not entry_of(name.text, &entry) { continue }
     let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else {
+      if Views.is_zero(of = entry.newer) and is_started(&m, &p, worlds, name.text) {
+        Shell.say(name.text)
+        Shell.say(" starts with a question, so it has no save of its own\n")
+        continue
+      }
       Shell.warn("puckc: `")
       Shell.warn(name.text)
       Shell.warn("` has no save\n")
@@ -860,6 +1009,13 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not watch.arena.open(by = &m.system, first = 1 << 20) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
+  let kept_arena = stack(Arenas.Arena)
+  let kept = stack(Supplies.Supply)
+  if not kept_arena.open(by = &m.system, first = 1 << 20) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  kept.open(&kept_arena.source)
+  let library = stack(Workspace.Library)
   let first = stack(Sessions.Session)
   let second = stack(Sessions.Session)
   var is_second = false
@@ -869,8 +1025,8 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let is_new = has_changed(&m, &watch, paths.used())
     let wait = pause(spent = sat(Shell.now() - began))
     if is_new {
-      let _ = if is_second then Building.again(&m, words, &second, &first)
-          else Building.again(&m, words, &first, &second)
+      let _ = if is_second then Building.again(&m, words, &second, &first, &library, &kept)
+          else Building.again(&m, words, &first, &second, &library, &kept)
       follow(&m, &watch, if is_second then &second else &first)
       is_second = not is_second
       Shell.say("waiting for the next change; Ctrl+C ends\n")

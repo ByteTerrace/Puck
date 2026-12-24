@@ -6,7 +6,6 @@
 /// There they are worked out as they are written, whatever order the struct has.
 module Orders
 import Checking
-import Grammar
 import Pir
 import Spans
 
@@ -130,7 +129,7 @@ positional fn is_function(c: &Checking.Checking, callee: u32) -> bool {
   let what = if is_behind then c.meant(callee) else c.called(c.name(c.word(callee, 0)))
   let means = if what.means == .later then what.hides else what.means
   if is_behind { return means != .type and means != .family }
-  if means == .function or means == .several { return true }
+  if means == .function { return true }
   let name = c.word(callee, 0)
   return name == "next_random"
       or name == "random_at"

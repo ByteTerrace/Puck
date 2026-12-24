@@ -23,7 +23,7 @@ import Texts
 import Views
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 14]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 16]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -155,6 +155,27 @@ export struct Kept { of: u32 deep: u32 into: u32 at: u32 }
 /// In place of a number of views, says that a function counts as keeping all.
 export const keeps_all: u32 = 255
 
+/// What a function does with the memory that its parameters lead to. The checker says what the numbers are.
+export struct Told {
+  does: u32
+  from: u32
+  from_deep: u32
+  from_at: u32
+  from_in: u32
+  into: u32
+  into_deep: u32
+  into_at: u32
+  into_in: u32
+  when: u32
+  during: bool
+  given: u32
+  mask: u256
+}
+/// What members of the struct [type] say of each other: the view at [to] shows what the one at [of] does, or memory
+/// from the source there if it [takes] that. Unless [within] has all bits, that is so of the views that lie there in
+/// what the one at [to] shows.
+export struct Shown { type: u32 to: u32 within: u32 of: u32 takes: bool }
+
 export struct Function {
   name: [u8]
   signature: [u8]      /// the kinds of numbers that it takes and gives
@@ -167,6 +188,7 @@ export struct Function {
   facts: [Fact]
   keeping: u32         /// how many views it keeps, or [keeps_all]
   keeps: [Kept]
+  tells: [Told]
   asker: u32           /// 1 more than the parameter that says which world asks, or 0 if none can
 }
 /// A function with an open type or number of lanes, and what it is for each that is allowed.
@@ -197,6 +219,7 @@ export struct Interface {
   exported: [u32]              /// the types that others can name
   constants: [Constant]
   numbers: [Constant]          /// the numbers that an instance gives, with what they are if it does not
+  shows: [Shown]               /// what lies in the memory of what in the structs among [types]
 }
 
 /// Has [to] be what [bytes] say. [known] is the one reading of them if there is one that stays. One that is made now
@@ -724,6 +747,34 @@ positional fn some_of(p: &Pens.Pen, it: [u32], count: u32) -> [u32] {
   return p.list(items = it, each = (one) { one_of(&p, one, count) })
 }
 
+// Passes a number of 256 bits with a byte that says which of its words of 64 bits are not 0.
+positional fn some_mask(p: &Pens.Pen, it: u256) -> u256 {
+  var has: u32 = 0
+  for k in 0..4 { if (it >> (64 * k)) & greatest(u64) != 0 { has = has | (1u32 << k) } }
+  has = p.byte(has)
+  var made: u256 = 0
+  for k in 0..4 { if has & (1u32 << k) != 0 { made = made | (u256(p.long(wrap(it >> (64 * k)))) << (64 * k)) } }
+  return made
+}
+
+positional fn some_told(p: &Pens.Pen, it: Told) -> Told {
+  return Told(
+    does = p.byte(it.does),
+    from = p.word(it.from),
+    from_deep = p.byte(it.from_deep),
+    from_at = p.word(it.from_at),
+    from_in = p.word(it.from_in),
+    into = p.word(it.into),
+    into_deep = p.byte(it.into_deep),
+    into_at = p.word(it.into_at),
+    into_in = p.word(it.into_in),
+    when = p.word(it.when),
+    during = p.flag(it.during),
+    given = p.word(it.given),
+    mask = some_mask(&p, it.mask),
+  )
+}
+
 positional fn some_function(p: &Pens.Pen, it: Function, asked: bool, count: u32) -> Function {
   var one = Function(
     name = p.string(it.name),
@@ -737,6 +788,7 @@ positional fn some_function(p: &Pens.Pen, it: Function, asked: bool, count: u32)
     facts = some_facts(&p, it.facts),
     keeping = p.byte(it.keeping),
     keeps = it.keeps,
+    tells = p.list(items = it.tells, each = (t) { some_told(&p, t) }),
     asker = 0,
   )
   one.keeps = p.rows(count = if one.keeping == keeps_all then 0 else one.keeping, items = it.keeps, each = (k) {
@@ -806,6 +858,15 @@ export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool {
   it.exported = some_of(&p, it.exported, count)
   it.constants = some_constants(&p, it.constants, count)
   if it.marks & has_numbers != 0 { it.numbers = some_constants(&p, it.numbers, count) }
+  it.shows = p.list(items = it.shows, each = (s) {
+    Shown(
+      type = one_of(&p, s.type, count),
+      to = p.word(s.to),
+      within = p.word(s.within),
+      of = p.word(s.of),
+      takes = p.flag(s.takes),
+    )
+  })
   return p.is_whole() and p.bytes.rest == ""
 }
 
@@ -857,6 +918,7 @@ example {
     facts = [],
     keeping = keeps_all,
     keeps = [],
+    tells = [],
     asker = 1,
   )
   let it = stack(Interface)

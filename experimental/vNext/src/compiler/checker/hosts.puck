@@ -85,8 +85,6 @@ export positional fn is_named(c: &Checking.Checking, node: u32) -> bool {
 /// By this name a module asks for the digest of the table that it was built for (`spec/abi.md` §5).
 export const digest_name: [u8] = "host_interface_hash"
 
-const line_most: u64 = 80
-
 /// The address of the digest of the table, which goes into the module.
 export positional fn digest(c: &Checking.Checking, node: u32) -> Checking.Found {
   let line = stack(Lists.List(u8))

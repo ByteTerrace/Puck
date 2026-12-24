@@ -63,6 +63,14 @@ export fn string(r: &Reader) -> [u8] { return r.take(r.half()) }
 /// Passes over what [string] reads.
 export fn skip_string(r: &Reader) { r.skip(r.half()) }
 
+/// Reads a list of texts behind their count in 16 bits, each as [string] reads it, and returns all of that as it
+/// stands.
+export fn strings(r: &Reader) -> [u8] {
+  let from = r.rest
+  for _ in 0..r.half() { r.skip_string() }
+  return from[0..sat(length(from) - length(r.rest))]
+}
+
 /// Reads a text with its length in 32 bits.
 export fn long_text(r: &Reader) -> [u8] { return r.take(r.word()) }
 
@@ -103,6 +111,10 @@ example {
   r.long_text() == counted[4..6] and not r.cut
   r.skip(7)
   r.cut and r.take(0) == "" and r.long() == 0
+  // Two texts and a byte behind them.
+  let list = stack([2u8, 0, 1, 0, 'a', 0, 0, 9])
+  r.open(list)
+  r.strings() == list[0..7] and r.byte() == 9 and not r.cut
 }
 
 // Every number at every place, against its bytes one by one, and nothing past the end.

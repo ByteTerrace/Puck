@@ -218,6 +218,16 @@ example {
   cells[2] == Cell(key = (1, 0, 0), points = Spans.Span(at = 3, count = 1))
 }
 
+example {
+  // A slot of 32 bits and cells of 16 bits along two axes fill the key. One bit more has no room.
+  let points = stack([Point(index = 1 << 31, position = (0, 0, 0)), Point(index = 0, position = (65535, 65535, 0))])
+  let placed = stack([CellEntry; 2])
+  let cells = rebuild(points = points, width = 1, placed = placed, cells = stack([Cell; 2])) else { return }
+  length(cells) == 2 and cells[1].key == (65535, 65535, 0) and placed[1].index == 0
+  points[1].position.y = 65536
+  rebuild(points = points, width = 1, placed = placed, cells = stack([Cell; 2])) == none
+}
+
 // Gallery model, not recorded: matches the rebuild in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:70`,
 // which places creatures spaced 1 m apart into 20 m cells (all in one cell, so slot order). Uses the first 64 points
 // of [stress] (one quarter of its 256) to keep the baseline fast; the baseline entry for [rebuild] adds a per-point

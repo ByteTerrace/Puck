@@ -12,7 +12,6 @@ module Elses
 import Bounds
 import Checking
 import Counts
-import Kinds
 import Learned
 import Operators
 import Pir
@@ -49,8 +48,8 @@ export positional fn within(c: &Checking.Checking, a: Checking.Found, ends: Boun
   if range.within(ends) { return a }
   var own = a
   own.fresh = false
-  if range.low < ends.low { compare(&c, .at_least, own, c.number(a.kind, ends.low, c.draft.here())) }
-  if range.high > ends.high { compare(&c, .at_most, own, c.number(a.kind, ends.high, c.draft.here())) }
+  if range.low.is_below(ends.low) { compare(&c, .at_least, own, c.number_of(a.kind, ends.low, c.draft.here())) }
+  if ends.high.is_below(range.high) { compare(&c, .at_most, own, c.number_of(a.kind, ends.high, c.draft.here())) }
   own.after = c.draft.here()
   return own
 }
