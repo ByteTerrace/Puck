@@ -8,12 +8,12 @@
 /// Algorithm for Reduction of Operator Strength, 1977).
 module Values
 import Bits
+import Bounds
 import Edited
 import Evaluator
 import Facts
 import Lists
 import Pir
-import Ranges
 import Rules
 import Spans
 import Views
@@ -224,7 +224,7 @@ positional fn visit(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u32))
     c.remove(at)
     return after
   }
-  let full = Ranges.full(type) else Ranges.Range(low = 1)
+  let full = Bounds.whole(type) else Bounds.Range(low = 1)
   if op == .prove or (words and (op == .convert or (op == .wrap and w.facts.range(&c, first).within(full)))) {
     // It has the same bits in its register.
     set_line(&w, result, line_of(&c, &w, first))
@@ -617,7 +617,7 @@ positional fn enter_loop(c: &Edited.Code, w: &Work, at: u32) -> u32 {
   }
   c.room.push(&w.walks, walk)
   if step.traits & .indexed == .indexed and step.number != 0 {
-    w.facts.lies(&c, c.params(step.region)[0] else nowhere, Ranges.Range(high = step.number - 1))
+    w.facts.lies(&c, c.params(step.region)[0] else nowhere, Bounds.Range(high = step.number - 1))
   }
   let known = w.facts.known.count
   w.facts.turning(&c, at, slots.used())
