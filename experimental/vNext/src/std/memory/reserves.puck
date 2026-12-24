@@ -69,6 +69,7 @@ export fn open(of: &Reserve, by: &Pages.System, long: u64 in Pages.step..=most_b
   of.long = if of.guarded then Pages.step else long
   of.kind = 0
   of.ranges = room([Long; most_ranges], &of.small.source) else {
+    of.ranges = []
     of.small.close()
     return false
   }
@@ -167,14 +168,14 @@ fn resized(of: &Reserve, at: ptr, had: u64, bytes: u64, start: fn(one: ptr, by: 
 }
 
 /// Frees all blocks of [of], which stays open.
-export fn reset(of: &Reserve) {
+export fn reset(of: &Reserve) ends of.source {
   let ranges = of.ranges
   for k in 0..length(ranges) { ranges[k].arena.close() }
   of.small.reset(length(ranges) * size(Long))
 }
 
 /// Closes [of] and gives back all of its memory. Every view of it is invalid.
-export fn close(of: &Reserve) {
+export fn close(of: &Reserve) ends of {
   let ranges = of.ranges
   for k in 0..length(ranges) { ranges[k].arena.close() }
   of.ranges = []
@@ -287,6 +288,7 @@ example {
   not r.open(by = &s, long = 65536)
   r.take(0) == null and r.holds(at = null, bytes = 0) and not r.holds(at = null, bytes = 1)
   r.by = address(s)
+  r.ranges = []
   r.small.over(stack([u8; 262160]))
   let at = r.take(0)
   at != null and r.take(262144) == at

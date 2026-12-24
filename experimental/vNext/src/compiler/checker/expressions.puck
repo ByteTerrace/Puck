@@ -39,6 +39,7 @@ import Leads
 import Learned
 import Limbs
 import Lists
+import Loans
 import Locals
 import Longs
 import Matches
@@ -6620,6 +6621,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   if is_type and is_state(&c, first, type) { return other_state(&c, node, c.word(first, 0), type) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
   let at = frame(&c, .node, c.row(type).bytes, c.draft.code.no_values())
+  c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = type))
   if is_type { Begins.elements(&c, at, type, 1) }
   if constructed != 0 {
     // Nobody has given its populations their numbers.
@@ -6709,7 +6711,7 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     let found = expression(&c, given, Checking.Want(several = true))
     if not c.goes_on() { return Checking.Found() }
     let is = c.row(found.type).is
-    if is.form != .reference or is.marks & .one != .none or not Grants.is_source(&c, is.of) {
+    if is.form != .reference or is.marks & .one != .none or not Loans.is_source(&c, is.of) {
       return TellTypes.memory(&c, given)
     }
     place = Checking.Found(gives = .value, kind = .ptr, type = c.plain(.ptr), value = found.value, after = found.after)
@@ -6717,7 +6719,7 @@ positional fn granted(c: &Checking.Checking, first_of: u32, node: u32) -> Checki
     if c.kind(given) != .Unary or c.word(given, 0) != "&" { return TellTypes.memory(&c, given) }
     place = located(&c, c.part(given, 0))
     if not c.goes_on() { return Checking.Found() }
-    if place.gives != .place or not place.writes or not Grants.is_source(&c, place.type) {
+    if place.gives != .place or not place.writes or not Loans.is_source(&c, place.type) {
       return TellTypes.memory(&c, given)
     }
     place = Places.address(&c, place)

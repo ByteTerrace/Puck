@@ -34,8 +34,9 @@
 /// has no functions to call, so passing it to `room` is a fault rather than `none`.
 ///
 /// Only one thread at a time may use a source. Its allocator must stay at a fixed address. Freeing an allocation,
-/// resetting past it or closing the allocator invalidates its views. The language does not check these lifetimes.
-/// Allocation is a node operation. Worlds cannot import `raw` modules or store views in `state`.
+/// resetting past it or closing the allocator invalidates its views. The function that does so says `ends` in its
+/// header, and the checker then refuses each use of such a view that it can trace. Allocation is a node operation.
+/// Worlds cannot import `raw` modules or store views in `state`.
 raw module Memory
 
 /// The alignment of every allocation in bytes. No Puck type needs more.

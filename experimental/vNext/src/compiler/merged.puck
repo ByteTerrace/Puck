@@ -65,6 +65,7 @@ export positional fn clear(g: &Merge, c: &Edited.Code, to: &Edited.Written) {
   c.room.open(&c.arena.source)
   c.forget(&to, false)
   c.rows.open(&g.memory.source)
+  Edited.empty(&c.aside, false)
   c.hold(&g.to)
   g.to = empty
   Edited.empty(&g.linked, false)
