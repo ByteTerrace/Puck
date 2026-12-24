@@ -2,8 +2,9 @@
 module Angles
 import Integers
 
-// How far two results may be apart that would be equal without rounding, a choice.
-const tolerance: unit64 = 0.000000000001
+// How far two results may be apart that would be equal without rounding: twice the most that a search over six million angles
+// found. So a mistake in the last term of a series shows.
+const tolerance: unit64 = unit_from_raw(8)
 
 // ---- compile-time lookup tables
 
@@ -189,12 +190,15 @@ identity(turns: unit64) { sincos(turns = wrap(turns + 0.5)) == -sincos(turns = t
 property(turns: unit64) {
   let (s, c) = sincos(turns = turns)
   let twice = sin(turns = wrap(turns + turns))
-  abs(s * s + c * c - 1) < tolerance
-  abs(twice - (s * c + s * c)) < tolerance
+  abs(s * s + c * c - 1) <= tolerance
+  abs(twice - (s * c + s * c)) <= tolerance
 }
 
 example {
   sincos(turns = 0.25) == (1, 0)
+  // Halfway between two steps of the table, where the last terms count for the most, against digits from elsewhere.
+  let known: unit64x2 = (0.012271538285719926079408, 0.999924701839144540921646)
+  all(abs(sincos(turns = 0.001953125) - known) <= unit_from_raw(1))
 }
 
 // [sincos], [sincos_half], and [from_vector] have two bodies: ticks use the lookup tables above, and shaders use device
@@ -210,10 +214,14 @@ export fn sincos_half(turns: unit64) -> unit64x2 {
 property(turns: unit64) {
   let (s, c) = sincos_half(turns = turns)
   s >= 0
-  abs(s * c + s * c - sin(turns = turns)) < tolerance
+  abs(s * c + s * c - sin(turns = turns)) <= tolerance
 }
 
-example { sincos_half(turns = 0.5) == (1, 0) }
+example {
+  sincos_half(turns = 0.5) == (1, 0)
+  // The lowest bit counts.
+  sincos_half(turns = unit_from_raw(1)).x > 0
+}
 
 /// Returns the sine and cosine of half the fractional part of [turns] (in `0..0.5` turns), for shaders.
 export fn sincos_half(turns: float32) -> float32x2 { return sincos(turns = fract(turns) * 0.5) }
@@ -276,9 +284,19 @@ example {
   // Each slope of the table.
   let one: fixed64 = 1000000000000
   for k in 0..=steps { property(v = (steps * one, k * one)) }
+  // Eighths of a turn are exact.
+  from_vector(v = (0, 0.00002)) == 0.25 and from_vector(v = (-7, 7)) == 0.375
   // Almost halfway between two slopes, where the residual is largest, for legs that fill 63 bits.
   let far = from_vector(v = (from_raw(0x7FFFFFFF80000000), from_raw(0x7EFFFFFFFFFFFFFF))) else { return }
-  abs(far - 0.124375866) < 0.000000001
+  let far_known: unit64 = 0.1243758661862372198716
+  abs(far - far_known) <= unit_from_raw(1)
+  // The same for short legs, against digits from elsewhere.
+  let low = from_vector(v = (128, 1)) else { return }
+  let low_known: unit64 = 0.001243372696834869647484
+  abs(low - low_known) <= unit_from_raw(1)
+  let high = from_vector(v = (-125, -128)) else { return }
+  let high_known: unit64 = 0.626887124320736808141854
+  abs(high - high_known) <= unit_from_raw(1)
 }
 
 /// Returns the counterclockwise angle of [v] from positive x in `0..1` turns for shaders, or `none` if [v] is zero.
