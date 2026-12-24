@@ -332,6 +332,7 @@ positional fn hash_of(c: &Edited.Code, w: &Work, at: u32) -> u64 {
   let what = u32(step.op) + u32(type.kind) * 256 + u32(type.lanes) * 65536
   var hash = hash((u64(what) << 32) | step.member)
   hash = hash(wrap(u64(step.number)), hash)
+  hash = hash(step.symbol, hash)
   if trades(&c, at) {
     let sum = u64(w.facts.class(c.read_at(at, 0))) + w.facts.class(c.read_at(at, 1))
     return hash(sum, hash)
@@ -353,6 +354,8 @@ positional fn is_equal(c: &Edited.Code, w: &Work, a: u32, b: u32) -> bool {
   if one.op != two.op or one.number != two.number or one.member != two.member or one.traits != two.traits {
     return false
   }
+  // Two tables are two things, and so are two addresses, whatever number whoever asks gave them.
+  if one.symbol != two.symbol { return false }
   if c.type(c.result(a)) != c.type(c.result(b)) or one.operands.count != two.operands.count { return false }
   if saturates(&c, a) != saturates(&c, b) { return false }
   let xs = c.reads(a)
