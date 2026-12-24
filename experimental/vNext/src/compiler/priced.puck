@@ -85,15 +85,16 @@ export fn trouble(b: &Bench) -> [u8] { return b.why[0..b.why_bytes] else "" }
 /// Makes the code of what the functions [roots] of [m] reach, once and in this order: [weave] and then [link]. With
 /// [separate] no function goes into another.
 export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [u32], separate: bool) -> bool {
-  return b.weave(&m, roots, separate) and b.link(&by, &m, roots)
+  let nothing = stack(Stores.Store)
+  return b.weave(&m, roots, separate, &nothing) and b.link(&by, &m, roots, &nothing)
 }
 
 /// Puts small functions of [m] into those that call them. [m] can be a copy of a module that is priced again: the rows
-/// of that one stay as they are.
-export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool) -> bool {
+/// of that one stay as they are. What [store] has is not made again, if functions go into each other.
+export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool, store: &Stores.Store) -> bool {
   let told = stack(Texts.Writer(to = &b.why))
   if not separate {
-    let is_done = Programs.weave(&b.code, &b.made, &m, roots, &told)
+    let is_done = Programs.weave(&b.code, &b.made, &m, roots, &b.linker.keys.steps, &store, &told)
     b.why_bytes = told.used
     return is_done
   }
@@ -103,7 +104,7 @@ export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bo
   Merged.keep(&c, &m, roots, false)
   let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
   Views.fill(to = says, value = .kept | .stays)
-  Inliner.run(&c, &b.made, &m, says)
+  Inliner.run(&c, &b.made, &m, says, &b.linker.keys.steps, stack(Stores.Store))
   c.holder = holder
   return not c.room.short and not c.rows.short
 }
@@ -123,24 +124,25 @@ example {
   b.code.arena.over(stack([u8; 65536]))
   b.code.room.open(&b.code.arena.source)
   b.code.rows.open(&arena.source)
+  b.linker.keys.steps.room.open(&arena.source)
   let names: [[u8]] = ["g", "f"]
   for name in names {
     let own = stack(Pir.Module)
     own = m
     let symbol = Pir.find(of = &m, name = name) else 0
-    b.weave(&own, [symbol], false)
+    b.weave(&own, [symbol], false, stack(Stores.Store))
     let made = stack(Lists.List(u8))
     PirText.write(to = &made, of = &own, from = &arena.source)
     made.used() == room.joined(["module m\n", if name == "f" then first else last])
   }
 }
 
-/// Makes the machine code of [m] and opens the price model for it.
-export positional fn link(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [u32]) -> bool {
+/// Makes the machine code of [m], but for what [store] has, and opens the price model for it.
+export positional fn link(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [u32], store: &Stores.Store) -> bool {
   let told = stack(Texts.Writer(to = &b.why))
   let l = &b.linker
   l.names = Selection.index(&l.room, &m)
-  let is_done = Linker.link(&l, &m, roots, &b.linked, stack(Stores.Store), &told)
+  let is_done = Linker.link(&l, &m, roots, &b.linked, &store, &told)
   b.why_bytes = told.used
   if not is_done { return false }
   b.has_cost = b.cost.open(linked = &b.linked, m = &m, core = b.core, by = &by)

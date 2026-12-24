@@ -600,6 +600,25 @@ export fn show(of: &Module, function: Function, to: &Body) -> bool {
   return true
 }
 
+// The name of [value] without the number of a member behind it, or nothing if it has none.
+positional fn stem(body: &Body, value: u32) -> [u8] {
+  let name = (body.values[value] else Value()).name.of(body.names) else ""
+  for k in 0..length(name) {
+    let i = length(name) - 1 - k
+    let byte = name[i]
+    if byte == '\'' { return if k == 0 then "" else name[0..i] }
+    if byte < '0' or byte > '9' { return "" }
+  }
+  return ""
+}
+
+/// Whether the parameter [value] of [body] is a member of the same struct as the one before it. Their names say so:
+/// that of the struct stands in each before the number of the member. No pass reads more of a name than this.
+export positional fn joins(body: &Body, value: u32) -> bool {
+  let name = stem(&body, value)
+  return value != 0 and name != "" and stem(&body, value - 1) == name
+}
+
 /// The function that [symbol] names, or `none`.
 export fn function(of: &Module, symbol: u32) -> Function? {
   let all = of.functions.used()

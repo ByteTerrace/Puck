@@ -121,6 +121,7 @@ export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
     return false
   }
   l.room.open(&l.arena.source)
+  l.keys.steps.room.open(&l.arena.source)
   return l.bench.open(by = &by) and Rules.read(text = Rules.table, to = &l.terms, from = &l.room.from) == none
 }
 
@@ -503,7 +504,7 @@ positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &Stores.Store,
     let f = m.functions.used()[what.row] else { return none }
     let t = l.target
     let target = stack([u32(u8(t.platform)), if t.executable then 1 else 0, if t.upper then 1 else 0])
-    key = l.keys.key_of(&m, l.names, f, target, &l.room)
+    key = l.keys.key_of(&m, l.names, f, target)
   }
   let there = if key == "" then "" else store.find(key)
   if there != "" {

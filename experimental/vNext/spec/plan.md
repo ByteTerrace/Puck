@@ -24,11 +24,15 @@ The text leaves out comments, places in the source, the order of declarations an
 private functions and of values. Which parameters are the members of one struct stands in it,
 since a call hands these over together.
 
-An image that has to be made takes the machine code of single functions from a pack of its last
-build. The [key of a function](../src/compiler/kept_code.puck) is of its steps after others were put
-into it, and of what it may ask of the functions, tables and system calls that they name. Making its
-code sees no more than that of the rest of the module. The pack also has the times that decide which
-loops run on several cores, each under all the code that the turns of the loop reach.
+An image that has to be made takes what it can of single functions from a pack of its last build.
+Three passes [keep the steps](../src/compiler/kept_steps.puck) that they make: putting others into a
+function, telling it what all calls hand over, and handing large values on by address. The key is of
+the steps before, of those of each function that may go in, and of what the pass asks about any other.
+The [key of the machine code](../src/compiler/kept_code.puck) is of the steps after that, and of what
+code may ask of the functions, tables and system calls that these name. Making it sees no more than
+that of the rest of the module. The pack also has the times that decide which loops run on several
+cores, each under all the code that the turns of the loop reach. A trial of such a loop takes steps
+and code of functions from the same pack.
 A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the

@@ -1,0 +1,311 @@
+/// The steps that passes made of functions, kept from one build to the next ([Stores]).
+///
+/// A pass makes the steps of one function of what these were, and of what it asks about others. So its key is of the
+/// pass, of the digests of the steps that it reads, and of the answers:
+///
+///     k.begin(.together)
+///     k.put_code(&m, f)
+///     k.put(stack([...]))
+///     if not k.take(&store, &m, row, &rows, &numbers) {
+///       ...
+///       k.give(&store, &m, row, numbers, c.changed)
+///     }
+///
+/// [take] puts what was kept in the place of the function, and hands back the numbers that the pass said beside it. A
+/// function that a pass leaves as it was is kept as such, without its steps.
+///
+/// The digest of a function is of its text ([CodeKeys.put_function]), and what that names is counted as it comes there.
+/// It stays known until a pass changes the function, so the next key takes no longer for a large one than for a small
+/// one. The machine code goes by it too ([KeptCode]).
+module KeptSteps
+import Arenas
+import CodeKeys
+import Lists
+import Memory
+import Pens
+import Pir
+import PirText
+import Sha256
+import Stores
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+/// What a key is of, so that no two that are of different things have one text.
+export enum Of: u32 {
+  code = 0        /// The machine code of a function.
+  reached = 1     /// All that a function reaches.
+  together = 2    /// Others put into a function.
+  told = 3        /// A function told what all calls hand over.
+  blocks = 4      /// A function that hands large values on by their addresses.
+}
+
+/// The digest of the text of a function, or nothing as long as nobody asked, and the symbols that it names.
+export struct Code { digest: [u8] = "" met: [u32] = [] }
+
+/// What the keys of the functions of one module are taken with. It is for one module at a time.
+export struct Keys {
+  room: Supplies.Supply     /// Who opens it says where this lies. It has to stay as long as [codes].
+  names: CodeKeys.Reader    /// What the key that is under way names.
+  own: CodeKeys.Reader      // The same of the text of one function.
+  codes: &[Code]            // By the symbols of the functions.
+  keeps: bool               /// Whether passes keep what they make, and so have to make keys.
+  text: Lists.List(u8)      // The key that is under way,
+  steps: Lists.List(u8)     // and the text of one function.
+  is_lost: bool             // Whether something has no text.
+  key: [u8]                 // What [take] looked for,
+  there: [u8]               // and what it found.
+  /// The function that was kept as something else than what is made now, or 0. Only who makes it again finds one.
+  wrong: u32
+}
+
+/// Begins [k] for the functions of [m]. With [keeps] it takes and gives what passes make. In a module whose steps say
+/// where they come from it does not: that is not kept.
+export positional fn open(k: &Keys, m: &Pir.Module, keeps: bool) {
+  k.keeps = keeps and m.marks.count <= 1
+  k.wrong = 0
+  k.codes = k.room.zeros(m.symbols.count)
+  CodeKeys.begin(&k.names, &m, &k.room)
+  CodeKeys.begin(&k.own, &m, &k.room)
+}
+
+/// Whether [k] was opened for a module.
+export positional fn is_open(k: &Keys) -> bool { return length(k.codes) != 0 }
+
+// Puts the text of [f] into [Keys.steps] and says what it is.
+positional fn write(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
+  CodeKeys.forget(&k.own)
+  k.steps.count = 0
+  let body = stack(Pir.Body)
+  if f.takes.count != 0 or not Pir.show(of = &m, function = f, to = &body) { return Code() }
+  CodeKeys.put_function(&k.own, &k.room, &k.steps, &m, f, &body)
+  return Code(digest = digest_of(&k, k.steps.used()), met = k.room.copy(k.own.met.used()))
+}
+
+positional fn digest_of(k: &Keys, text: [u8]) -> [u8] {
+  let key: &[u8] = k.room.zeros(Sha256.digest_bytes)
+  let out = &key[0..Sha256.digest_bytes] else { return "" }
+  if k.room.short { return "" }
+  Sha256.hash(data = text, out = out)
+  return key
+}
+
+// What the function [f] of [m] is, without a digest for one that leaves something open.
+positional fn code_of(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
+  let there = k.codes[f.name] else Code()
+  if there.digest != "" { return there }
+  let made = k.write(&m, f)
+  if let own = &k.codes[f.name] { own = made }
+  return made
+}
+
+/// Begins a key.
+export positional fn begin(k: &Keys, of: Of) {
+  CodeKeys.forget(&k.names)
+  k.text.count = 0
+  k.is_lost = false
+  k.put(stack([u32(of)]))
+}
+
+/// Puts [words] into the key.
+export positional fn put(k: &Keys, words: [u32]) { CodeKeys.put(&k.room, &k.text, words) }
+
+/// Puts the steps of the function [f] into the key, and what they name into [Keys.names].
+export positional fn put_code(k: &Keys, m: &Pir.Module, f: Pir.Function) {
+  let one = k.code_of(&m, f)
+  if one.digest == "" { k.is_lost = true }
+  k.room.push_all(&k.text, one.digest)
+  k.put(stack([wrap(u32(length(one.met)))]))
+  let met = one.met
+  for symbol in met { k.put(stack([k.place(symbol)])) }
+}
+
+/// The place of [symbol] among what the key names, from 1. It is there from now on.
+export positional fn place(k: &Keys, symbol: u32) -> u32 { return CodeKeys.named(&k.names, &k.room, symbol) / 8 }
+
+/// The symbol at [place], or 0.
+export positional fn symbol_at(k: &Keys, place: u32) -> u32 { return k.names.met.get(wrap(place - 1)) else 0 }
+
+/// The digest of the key, or nothing if something that it is of has no text.
+export positional fn done(k: &Keys) -> [u8] {
+  return if k.is_lost or k.room.short then "" else k.digest_of(k.text.used())
+}
+
+// What a pass made of a function: the numbers that it said, and the steps, if they are other ones. [met] has the places
+// of what these name.
+struct Made { numbers: [u32] = [] changed: bool = false digest: [u8] = "" met: [u32] = [] steps: [u8] = "" }
+
+positional fn pass(p: &Pens.Pen, it: &Made) {
+  it.numbers = p.list(items = it.numbers, each = (one) { p.word(one) })
+  it.changed = p.flag(it.changed)
+  if not it.changed { return }
+  it.digest = p.digest(it.digest)
+  it.met = p.list(items = it.met, each = (one) { p.word(one) })
+  it.steps = p.long_text(it.steps)
+}
+
+/// Puts what [store] has under the key in the place of the function in row [row] of [m], whose new rows lie in [rows],
+/// and what the pass said beside it into [numbers]. Returns `false` if the pass has to make it.
+export positional fn take(
+  k: &Keys,
+  store: &Stores.Store,
+  m: &Pir.Module,
+  row: u32,
+  rows: &Supplies.Supply,
+  numbers: &Lists.List(u32),
+) -> bool {
+  numbers.count = 0
+  if not k.keeps { return false }
+  k.key = k.done()
+  k.there = if k.key == "" then "" else store.find(k.key)
+  if k.there == "" or store.proves { return false }
+  let made = stack(Made)
+  let p = stack(Pens.Pen)
+  p.read(k.there, &k.room.from)
+  pass(&p, &made)
+  if not p.is_whole() { return false }
+  if made.changed {
+    let met: &[u32] = k.room.zeros(length(made.met))
+    let places = made.met
+    if length(met) != length(places) { return false }
+    for i in 0..length(met) { met[i] = k.symbol_at(places[i]) }
+    let was = m.functions.get(row) else { return false }
+    var now = CodeKeys.read_function(made.steps, met, &rows, &m) else { return false }
+    now.name = was.name
+    now.effect = was.effect
+    let _ = m.functions.set(index = row, item = now)
+    if let own = &k.codes[was.name] { own = Code(digest = made.digest, met = met) }
+  }
+  k.room.push_all(&numbers, made.numbers)
+  return true
+}
+
+/// Keeps what the pass made of the function in row [row] of [m] under the last key, and the [numbers] that it says.
+/// Whoever changed the function has to come here, also where nothing is kept.
+export positional fn give(k: &Keys, store: &Stores.Store, m: &Pir.Module, row: u32, numbers: [u32], changed: bool) {
+  if not k.keeps { return }
+  let f = m.functions.get(row) else { return }
+  let made = stack(Made(numbers = numbers, changed = changed))
+  if changed {
+    let own = &k.codes[f.name] else { return }
+    own = k.write(&m, f)
+    if k.key == "" or own.digest == "" { return }
+    // Nobody could read back what these are.
+    if f.distances.count != 0 or f.fillers.count != 0 or CodeKeys.has_shapes(&k.own) { return }
+    let met: &[u32] = k.room.zeros(length(own.met))
+    let symbols = own.met
+    for i in 0..min(length(met), length(symbols)) {
+      met[i] = CodeKeys.place_of(&k.names, symbols[i])
+      if met[i] == 0 { return }
+    }
+    made.digest = own.digest
+    made.met = met
+    made.steps = k.steps.used()
+  }
+  if k.key == "" { return }
+  let p = stack(Pens.Pen)
+  p.write(&k.room.from)
+  pass(&p, &made)
+  if not p.is_whole() or k.room.short { return }
+  if k.there == "" {
+    store.put(k.key, p.text.used())
+  } else if k.there != p.text.used() {
+    k.wrong = f.name
+  }
+}
+
+const sample: [u8] = """
+module m
+
+table @t u32 [1, 2, 3]
+
+fn @main(%p'0: u32, %p'1: u32) -> (u32) effect sim {
+  %a = const u32 1
+  %b = call @own(%p'0) -> (u32)
+  %c = lookup u32, @t, %a
+  %d = add.wrap %b, %c
+  return %d
+}
+
+fn @own(%n: u32) -> (u32) effect pure {
+  %a = const u32 7
+  return %a
+}
+
+"""
+
+// What a pass of the example did.
+struct Did {
+  taken: bool = false
+  constant: u32 = 0
+  number: u32 = 0
+  wrong: bool = false
+  names_table: bool = false
+  digest: [u8] = ""
+}
+
+// Has a pass add the constant of `own` in [sample], where [now] stands for each [was], and [more] to that of `main`.
+positional fn add(room: &Supplies.Supply, store: &Stores.Store, was: [u8], now: [u8], more: u32) -> Did {
+  let source = stack(Lists.List(u8))
+  var rest = sample
+  while length(rest) > 0 bound nowhere {
+    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
+    room.push_all(&source, if is_there then now else rest[0..1])
+    rest = rest[if is_there then length(was) else 1..] else ""
+  }
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return Did() }
+  let k = stack(Keys)
+  k.room.open(&room.from)
+  k.open(&m, true)
+  let own = m.functions.get(1) else Pir.Function()
+  k.begin(.together)
+  k.put_code(&m, m.functions.get(0) else Pir.Function())
+  k.put_code(&m, own)
+  let numbers = stack(Lists.List(u32))
+  let taken = k.take(&store, &m, 0, &room, &numbers)
+  let f = m.functions.get(0) else Pir.Function()
+  if not taken {
+    let sum = wrap((m.numbers.get(f.numbers.at) else 0) + (m.numbers.get(own.numbers.at) else 0) + more)
+    let _ = m.numbers.set(index = f.numbers.at, item = sum)
+    k.give(&store, &m, 0, stack([more]), true)
+  }
+  let steps = f.steps.each(m.steps.used())
+  return Did(
+    taken = taken,
+    constant = wrap(u32(m.numbers.get(f.numbers.at) else 0)),
+    number = numbers.get(0) else 0,
+    wrong = k.wrong == f.name,
+    names_table = any(for one in steps where one.op == .lookup { one.symbol == (m.find("t") else 0) }),
+    digest = k.code_of(&m, f).digest,
+  )
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let s = stack(Stores.Store)
+  s.arena.over(stack([u8; 65536]))
+  s.room.open(&s.arena.source)
+  s.is_open = true
+  s.begin("x")
+  let first = add(&room, &s, "", "", 0)
+  not first.taken and first.constant == 8 and first.digest != ""
+  // The next build finds the steps, with their digest.
+  let next = add(&room, &s, "", "", 0)
+  next.taken and next.constant == 8 and next.names_table and next.digest == first.digest
+  // Other names say nothing, but whatever the pass read does.
+  add(&room, &s, "@own", "@other", 0).taken
+  let other = add(&room, &s, "u32 7", "u32 9", 5)
+  not other.taken and other.constant == 15
+  add(&room, &s, "u32 7", "u32 9", 5).number == 5
+  not add(&room, &s, "add.wrap", "xor", 0).taken
+  // Who makes it again is told where something else was kept.
+  s.proves = true
+  not add(&room, &s, "", "", 0).wrong
+  add(&room, &s, "", "", 1).wrong
+}

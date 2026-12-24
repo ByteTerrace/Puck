@@ -198,7 +198,9 @@ export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf]) -> u32 {
 /// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
 export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
   let m = &c.merge.to
-  if not Programs.weave(&c.code, &c.made, &m, c.blocks.used(), &told) { return false }
+  if not Programs.weave(&c.code, &c.made, &m, c.blocks.used(), &c.linker.keys.steps, stack(Stores.Store), &told) {
+    return false
+  }
   let l = &c.linker
   l.names = Selection.index(&l.room, &m)
   if not Linker.link(&l, &m, c.blocks.used(), &c.low, stack(Stores.Store), &told) { return false }

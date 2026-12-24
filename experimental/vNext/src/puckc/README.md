@@ -107,8 +107,9 @@ nothing, since it goes over each module again for its tests, and `seed` takes no
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
-function that is the same from its last build. Which functions go into which follows from the whole
-image, so that is worked out again. Images and shaders are made only for modules that have an instance
+function that is the same from its last build: its [steps](../compiler/kept_steps.puck) after each pass
+that puts others into it, and its machine code. A program keeps only the machine code, since its steps
+would take a hundred megabytes. Images and shaders are made only for modules that have an instance
 or whose functions the code of one calls: `puckc build` makes those of all modules. `run` and `serve`
 follow every file that the last build read, also those of the standard library.
 

@@ -16,6 +16,7 @@ import Edited
 import Elf
 import Executables
 import Inliner
+import KeptSteps
 import Linker
 import Lists
 import Merged
@@ -118,16 +119,19 @@ positional fn put_exit(w: &Work) {
   w.merge.room.push(&m.externals, one)
 }
 
-/// Puts small functions of [m] into those that call them, and leaves what [roots] reach. Returns `false`, and tells
-/// why, for a module that is wrong then: the fault is the compiler's.
+/// Puts small functions of [m] into those that call them, and leaves what [roots] reach. What [store] has of the steps
+/// of its functions is not made again, and [keys] knows them afterwards. Returns `false`, and tells why, for a module
+/// that is wrong then: the fault is the compiler's.
 export positional fn weave(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
   roots: [u32],
+  keys: &KeptSteps.Keys,
+  store: &Stores.Store,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, &told, Watch())
+  return weave_told(&c, &to, &m, roots, &keys, &store, &told, Watch())
 }
 
 positional fn weave_told(
@@ -135,6 +139,8 @@ positional fn weave_told(
   to: &Edited.Written,
   m: &Pir.Module,
   roots: [u32],
+  keys: &KeptSteps.Keys,
+  store: &Stores.Store,
   told: &Texts.Writer,
   watch: Watch,
 ) -> bool {
@@ -153,14 +159,21 @@ positional fn weave_told(
     let is_kept = stays[one.name] else false
     if is_kept { says[k] = .kept else { break } }
   }
-  Inliner.run(&c, &to, &m, says)
+  keys.open(&m, store.is_open)
+  Inliner.run(&c, &to, &m, says, &keys, &store)
   tell(watch, .inlined)
-  Blocks.run(&c, &to, &m, stays)
+  Blocks.run(&c, &to, &m, stays, &keys, &store)
   tell(watch, .blocks)
   Merged.keep(&c, &m, roots, false)
   c.holder = holder
   if c.room.short or c.rows.short {
     told.write("the system gives no memory for the code")
+    return false
+  }
+  if keys.wrong != 0 {
+    told.write("the steps of `")
+    told.write(Pir.text(of = &m, symbol = keys.wrong))
+    told.write("` that were kept are not what is made now. Something reads what their key leaves out")
     return false
   }
   return Verifier.verify(of = &m, told = &told, from = &c.room.from)
@@ -183,7 +196,9 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   let roots = stack(Lists.List(u32))
   w.merge.room.push(&roots, Merged.symbol_in(&w.merge.room, &m, "entry"))
   for one in m.externals.used() { if Linker.is_exit(&m, one) { w.merge.room.push(&roots, one.name) } }
-  if not weave_told(&w.code, &w.made, &m, roots.used(), &told, w.watch) { return none }
+  if not weave_told(&w.code, &w.made, &m, roots.used(), &w.linker.keys.steps, stack(Stores.Store), &told, w.watch) {
+    return none
+  }
   tell(w.watch, .verified)
   let l = &w.linker
   let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
