@@ -179,6 +179,17 @@ example {
   abs(raw(pow(x = 0.75, p = 2)) - raw(unit64(0.5625))) <= slack(r = raw(unit64(0.5625)), p = 2)
 }
 
+// The exponents 0 and 1, and the bases 1 and 0, need no logarithm.
+identity(x: unit64 in 0..=1) {
+  pow(x = x, p = 0) => 1
+  pow(x = x, p = 1) => x
+}
+
+identity(p: fixed64 in 0..=most_power) {
+  pow(x = 1, p = p) => 1
+  pow(x = 0, p = p) => 0 when p != 0
+}
+
 // Gallery model, not recorded: the supports of the gallery's superellipsoids, of exponents 2, 3, 4 and 8
 // (worlds/gallery/shapes.md:308), take each lane's weight to the power `1 / (e - 1)`.
 workload(x: unit64 in 0..=1, e: u32 in 0..=3) {
