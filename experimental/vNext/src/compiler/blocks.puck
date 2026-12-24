@@ -144,8 +144,12 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, s
       continue
     }
     make(&c, &to, &w, &m, own)
-    if c.room.short or c.rows.short { return }
     Inliner.write(&c, &to, &m, k)
+    if c.is_short() {
+      // It says what it takes and gives now, and its code is still the one from before.
+      let _ = m.functions.set(index = k, item = f)
+      break
+    }
     c.tidy(&m, false)
     let is_touched = w.blocks.count != 0
     if let row = &w.all[f.name] { row.touches = is_touched }

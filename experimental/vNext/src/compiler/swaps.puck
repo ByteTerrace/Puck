@@ -139,8 +139,8 @@ export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, to: &Lists.Lis
   let open = stack(Lists.List(u32))
   let body = stack(Pir.Body)
   room.push_all(&open, to.used())
-  var again = true
-  while again and not room.short bound nowhere {
+  // Each turn but the last one adds a function with one of the lines.
+  for _ in 0..u64(lines.all.count) + 1 {
     while open.count != 0 bound nowhere {
       let symbol = open.pop() else { break }
       let was = met[symbol] else true
@@ -149,7 +149,7 @@ export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, to: &Lists.Lis
       if not shown(&m, sat((lines.rows[symbol] else 0) - 1), &body) or (lines.rows[symbol] else 0) == 0 { continue }
       for s in body.steps { if s.op == .call or s.op == .address { room.push(&open, s.symbol) } }
     }
-    again = false
+    var again = false
     for line in lines.all.used() {
       if line.said.why != .none or not shown(&m, line.row, &body) { continue }
       let name = (m.functions.get(line.row) else Pir.Function()).name
@@ -159,6 +159,7 @@ export positional fn keep(room: &Supplies.Supply, m: &Pir.Module, to: &Lists.Lis
       room.push(&open, name)
       again = true
     }
+    if not again { return }
   }
 }
 

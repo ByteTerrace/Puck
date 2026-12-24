@@ -56,7 +56,10 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, l
   w.run.module.functions = own
   w.run.memory = c.room.zeros(16)
   w.run.base = 4096
-  if not w.run.open(from = &c.room.from) { return 0 }
+  if not w.run.open(from = &c.room.from) {
+    c.room.mark_short()
+    return 0
+  }
   let count = m.functions.count
   for k in 0..count {
     let f = m.functions.used()[k] else { break }
@@ -195,7 +198,10 @@ positional fn answer(
   var lanes: u32 = 0
   for v in reads { lanes = sat(lanes + (known[v] else Spans.Span()).count) }
   let r = &w.run
-  let to = r.arguments(lanes, &from) else { return none }
+  let to = r.arguments(lanes, &from) else {
+    c.room.mark_short()
+    return none
+  }
   var at: u32 = 0
   for v in reads {
     for lane in Spans.each(span = known[v] else Spans.Span(), items = w.numbers.used()) {
@@ -207,6 +213,8 @@ positional fn answer(
   var stop = r.enter(of, &from)
   if stop == .none { stop = r.go(&from) }
   if stop != .done {
+    // Without memory for it the code would hang on how much of that there is.
+    if stop == .full { c.room.mark_short() }
     r.unwind(0)
     return none
   }
@@ -253,6 +261,7 @@ positional fn version(
   c.room.push_number(&text, number + 1)
   made.name = Merged.symbol_in(&c.rows, &m, text.used())
   c.rows.push(&m.functions, made)
+  if c.rows.short { return 0 }
   if let one = &w.versions.used()[number] { one.name = made.name }
   return made.name
 }
@@ -345,6 +354,7 @@ positional fn with_changes(
   c.rows.push_all(&m.distances, body.distances)
   c.rows.push_all(&m.fillers, body.fillers)
   Pir.finish(of = &m, function = &rows)
+  if c.rows.short { return none }
   made.steps = rows.steps
   made.values = rows.values
   made.regions = rows.regions
