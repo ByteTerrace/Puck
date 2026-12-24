@@ -7747,6 +7747,11 @@ export positional fn kind_of_all(c: &Checking.Checking, node: u32, none_there: K
     let one = at
     let is_one = is_part(c.kind(at)) or (c.kind(at) == .Invoke and c.kind_named(c.part(at, 0)) != .none)
     at = if is_one then c.tree.node(at).next else wrap(at + 1)
+    // What is called is no member: `k.bytes()` reads `k`, which comes next, and no `bytes` of it.
+    if not is_one and c.kind(one) == .Invoke and c.kind(c.part(one, 0)) == .Select {
+      at = wrap(c.part(one, 0) + 1)
+      continue
+    }
     if not is_one and c.kind(one) != .Name { continue }
     let means = c.meant(one).means
     // The type of a constant counts only beside other things than sums.

@@ -1,0 +1,16 @@
+// A function that is called behind a dot, in a sum that an `else` is around and that no place gives a type: the
+// checker asked which variables the sum reads, and took the name of the function for a member of the struct.
+module MethodInACount
+
+struct K { size: u8 }
+
+fn bytes(k: K) -> u32 { return u32(k.size) }
+
+fn shifted(n: u64, k: K) -> u64 { return n >> ((k.bytes() & 31) - 1 else 0) }
+
+fn plain(n: u64, k: K) -> u64 { return n >> ((bytes(k = k) & 31) - 1 else 0) }
+
+example {
+  shifted(n = 256, k = K(size = 5)) == 16 and shifted(n = 256, k = K(size = 0)) == 256
+  plain(n = 256, k = K(size = 5)) == 16 and plain(n = 256, k = K(size = 0)) == 256
+}
