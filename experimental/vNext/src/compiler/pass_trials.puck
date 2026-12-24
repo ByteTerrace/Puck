@@ -14,6 +14,7 @@ import KeptSteps
 import Linker
 import Lists
 import Merged
+import OperatorRules
 import Pir
 import PirText
 import Rules
@@ -456,7 +457,7 @@ property(part: u32 in 0..parts, upper: bool) {
   let of = stack(Linker.Linker)
   of.target = Backend.Target(executable = false, platform = .win64, upper = false)
   of.room.open(&kept.source)
-  Rules.read(text = Rules.table, to = &of.terms, from = &kept.source) == none
+  Rules.read(text = OperatorRules.table, to = &of.terms, from = &kept.source) == none
   of.prepare(&m)
   // That is asked for before others go to work.
   of.key_ahead(&m, 0) != ""

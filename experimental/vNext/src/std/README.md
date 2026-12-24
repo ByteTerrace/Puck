@@ -32,6 +32,9 @@ Which of two neighbours to take:
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   a [reserve](memory/reserves.puck) for lists that die together and grow long,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
+- [OperatorRules](maths/operatorrules.puck) for what an expression with the operators can become, such as `x * 8` with
+  `x << 3`. The compiler makes all code simpler by these rules, so nobody imports them to calculate. What a function
+  gives, such as `gcd(a = a, b = 0) => a`, is an `identity` behind that function.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain

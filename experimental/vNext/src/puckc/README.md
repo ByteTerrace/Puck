@@ -76,7 +76,7 @@ Number counts group equal values. Name counts keep distinct constants apart.
 An instruction annotation matches a value among constants the function or
 its callees read. It cannot establish which constant supplied the bits.
 
-`puckc find` matches the left side of a [rule](../compiler/rules.puck)
+`puckc find` matches the left side of a [rule](../std/maths/operatorrules.puck)
 before inlining. Repeated letters match equal values. `a`–`k` match only
 constants. It allows commutation but does no algebraic simplification.
 

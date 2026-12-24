@@ -1124,7 +1124,7 @@ identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) == 1 when n % 2 == 1 
 ```
 
 Each line is one identity, written like those of the
-[built-in operators](../src/compiler/rules.puck). `left == right` holds both ways.
+[built-in operators](../src/std/maths/operatorrules.puck). `left == right` holds both ways.
 `left => right` says as well that the right side can take the place of the left,
 and has to hold for [every input](#what-the-arrow-changes).
 A condition stands behind `when`, at the end of the line, and both sides can rely

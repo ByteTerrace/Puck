@@ -35,6 +35,7 @@ import KeptModules
 import Lists
 import Memory
 import Merged
+import OperatorRules
 import Pages
 import Pens
 import Pir
@@ -1567,7 +1568,7 @@ positional fn settle_lines(s: &Session, at: u32, c: &Checking.Checking, m: &Pir.
   }
   s.merge.stages = false
   let _ = s.link_into(at, &m, roots.used(), false, &s.merge, &s.code, &s.made)
-  if s.terms.count == 0 { let _ = Rules.read(text = Rules.table, to = &s.terms, from = &s.room.from) }
+  if s.terms.count == 0 { let _ = Rules.read(text = OperatorRules.table, to = &s.terms, from = &s.room.from) }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   let failures = stack(Lists.List(Tried.Failure))

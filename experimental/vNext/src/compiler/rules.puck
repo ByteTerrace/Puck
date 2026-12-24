@@ -1,6 +1,7 @@
 /// Rules by which intermediate code becomes simpler: each is a line of text, an expression, what stands in its place,
-/// and what must hold. [read] makes terms of such lines, [find] looks for the left side of one in a piece of code and
-/// says which operations of it are meant, and [rewrite] puts the right side there.
+/// and what must hold. [OperatorRules] has those of the compiler and says how they are written. [read] makes terms of
+/// such lines, [find] looks for the left side of one in a piece of code and says which operations of it are meant, and
+/// [rewrite] puts the right side there.
 module Rules
 
 import Arenas
@@ -12,103 +13,10 @@ import Integers
 import Kinds
 import Lists
 import Memory
+import OperatorRules
 import Pir
 import Supplies
 import Texts
-
-// The text is that of an expression in Puck. The letters `a` to `k` are constants and all others any values. Constants
-// on the right side and behind `when` are worked out exactly, and a rule whose result does not fit its type does not
-// hold. A new addition, subtraction, multiplication or shift to the left claims that its result fits if all that the
-// rule takes the place of did. Otherwise, and inside `wrap`, its low bits are the result. Behind `when` a rule can ask:
-//
-// - `low(x)`, `high(x)`: between which numbers `x` lies. `nonzero(x)`: whether it is known not to be zero.
-// - `bits(x)`, `top(x)`, `unsigned(x)`: the bits of its type, the greatest number of one of up to 64 bits, and
-//   whether it has no sign.
-// - `exact(x)`: the rule holds for fixed-point numbers too. `any(x)`: it holds for every type. Without either, all
-//   values are whole numbers or truth values.
-// - `once`: no operation below the outermost has a result that something else uses.
-// - [fits]: all operations claim that their results fit.
-//
-// They are tried from the first on. `rule_trials.puck` tries each by itself on code of every type, and tells one that is
-// wrong or that never holds.
-
-/// The rules of the compiler.
-export const table: [u8] = """
-x + 0 => x when exact(x)
-x - 0 => x when exact(x)
-x * 0 => 0 when exact(x)
-x * a => x when a == one(x) and exact(x)
-x / a => x when a == one(x) and exact(x)
-x | 0 => x
-x ^ 0 => x
-x << 0 => x
-x >> 0 => x
-rotl(x, 0) => x
-rotr(x, 0) => x
-x - x => 0
-0 - x => -x when fits and not unsigned(x)
-x + a + b => x + (a + b) when once
-x - a - b => x - (a + b) when once
-x + a - b => x + (a - b) when once
-x + a - b => x - (b - a) when once
-x - a + b => x - (a - b) when once
-x - a + b => x + (b - a) when once
-x & a => x when a == -1
-x & a => x when low(x) >= 0 and (fill(high(x)) & ~a) == 0
-x & a & b => x & (a & b)
-x - (x & a) => x & (top(x) - a) when unsigned(x) and a < 1 << 31
-x >> a >> b => x >> (a + b) when a + b < bits(x)
-x >> a >> b => 0 when a + b >= bits(x) and unsigned(x)
-(x & a) | ((x & a) << b) => wrap((x & a) * ((1 << b) + 1)) when b >= 1 and b <= 3 and (a & (a << b)) == 0 and unsigned(x) and bits(x) == 64
-raw(fixed64(n)) >> a => i64(n) << (16 - a) when a >= 1 and a <= 16 and bits(n) <= 32
-x * a => x << log(a) when power(a)
-x / a => x >> log(a) when power(a) and unsigned(x)
-x % a => x % -a when a < 0
-x % a => x & (a - 1) when power(a) and unsigned(x)
-x % a => x - x / a * a when a != 0 and bits(x) <= 64
-x % a == 0 => (x & (a - 1)) == 0 when once and power(a)
-x % a != 0 => (x & (a - 1)) != 0 when once and power(a)
-x - x / a * a != 0 => not x - x / a * a == 0 when once
-x - ((x / a) << b) == 0 => (x & (a - 1)) == 0 when once and a == 1 << b
-x - ((x / a) << b) != 0 => (x & (a - 1)) != 0 when once and a == 1 << b
-x - x / a * a == 0 => wrap(word(x) * inverse(a)) <= top(word(x)) / a when once and odd(a) and unsigned(x) and bits(x) <= 64
-x - x / a * a == 0 => wrap(word(x) * inverse(a) + top(word(x)) / 2 / a) <= top(word(x)) / 2 / a * 2 when once and odd(a) and a > 1 and not unsigned(x) and bits(x) <= 64
-x - x / a * a == 0 => (x & ((a & -a) - 1)) == 0 and (x >> log(a & -a)) % (a / (a & -a)) == 0 when once
-min(x, y) => x when high(x) <= low(y)
-max(x, y) => x when low(x) >= high(y)
-max(x, y) - min(x, y) => if x > y then wrap(x - y) else wrap(y - x) when once
-clamp(x, a, b) => min(x, b) when a <= low(x)
-clamp(x, a, b) => max(x, a) when b >= high(x) and a <= b
-clamp(clamp(x, a, b), c, d) => clamp(x, max(a, c), min(b, d)) when max(a, c) <= min(b, d) and exact(x)
-x < y => true when high(x) < low(y)
-x < y => false when low(x) >= high(y)
-x <= y => true when high(x) <= low(y)
-x <= y => false when low(x) > high(y)
-x == y => false when high(x) < low(y)
-x != y => true when high(x) < low(y)
-x == 0 => false when nonzero(x)
-x != 0 => true when nonzero(x)
-not x <= y => x > y when once
-not x < y => x >= y when once
-not x == y => x != y when once
-x <= a and y <= a => (x | y) <= a when once and unsigned(x) and unsigned(y) and power(a + 1) and bits(x) == bits(y)
-a <= x or a <= y => a <= (x | y) when once and unsigned(x) and unsigned(y) and power(a) and bits(x) == bits(y)
-x == 0 and y == 0 => (word(x) | word(y)) == 0 when once and bits(x) >= 32 and bits(x) <= 64 and bits(x) == bits(y) and exact(x)
-x != 0 or y != 0 => (word(x) | word(y)) != 0 when once and bits(x) >= 32 and bits(x) <= 64 and bits(x) == bits(y) and exact(x)
-x <= a or y <= a => (i64(x) | i64(y)) <= a when once and a == -1 and bits(x) == 64 and bits(y) == 64 and exact(x)
-x >= 0 and y >= 0 => (i64(x) | i64(y)) >= 0 when once and not unsigned(x) and not unsigned(y) and bits(x) == 64 and bits(y) == 64 and exact(x)
-a <= x and x <= b => wrap(u64(x) - a) <= b - a when a < b and top(x) > 1 and bits(x) <= 64 and exact(x)
-x <= a or b <= x => wrap(u64(x) - (a + 1)) > b - a - 2 when a + 1 < b and bits(x) <= 64 and exact(x)
-if true then x else y => x when any(x)
-if false then x else y => y when any(x)
-if s then 1 else 0 => s
-if s then 0 else 1 => not s
-(if s then a else b) == c => s when a == c and b != c and exact(a)
-(if s then a else b) == c => not s when a != c and b == c and exact(a)
-(if s then a else b) != c => s when a != c and b == c and exact(a)
-(if s then a else b) != c => not s when a == c and b != c and exact(a)
-
-"""
 
 /// What a term is.
 export enum Is: u8 {
@@ -671,5 +579,5 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 600000]))
   let terms = stack(Lists.List(Term))
-  read(text = table, to = &terms, from = &arena.source) == none
+  read(text = OperatorRules.table, to = &terms, from = &arena.source) == none
 }
