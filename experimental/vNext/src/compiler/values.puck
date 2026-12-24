@@ -867,6 +867,11 @@ positional fn rewritten(c: &Edited.Code, w: &Work, at: u32, found: &Lists.List(u
     let value = if k == made then result else fresh(&c, &w, Pir.single(kind = node.kind))
     if k < given { let _ = a.values.set(index = k, item = value) } else { c.room.push(&a.values, value) }
     var row = Pir.Step(op = node.op, mode = node.mode, mark = c.step(at).mark)
+    if k == made and node.kind == .bool {
+      // It is the same truth value, and holds as often.
+      row.mean = c.step(at).mean
+      row.wrong = c.step(at).wrong
+    }
     let reads = stack([u32; 3])
     var count: u32 in 0..=3 = 0
     if node.op == .constant {
