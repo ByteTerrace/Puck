@@ -857,8 +857,8 @@ export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Foun
   let most = i256(Operators.width(a.kind))
   let some = range.excludes_zero()
   let least_bits = i256(Limbs.length_of(if some then max(range.low, 1) else max(range.low, 0)))
-  // The greatest of `u256` stands for all that are more than is worked with here.
-  let most_bits = if range.high == greatest(i256) then most else i256(Limbs.length_of(max(range.high, 0)))
+  // The last number of `i256` has 255 bits. Only a range that goes on can have the next bit too.
+  let most_bits = if range.goes_on(a.kind) then most else i256(Limbs.length_of(max(range.high, 0)))
   let made = if op == .count_ones then Bounds.between(if some then 1 else 0, most_bits)
       else if op == .leading_zeros then Bounds.between(most - most_bits, most - least_bits)
       else Bounds.between(0, if some then most_bits - 1 else most)
