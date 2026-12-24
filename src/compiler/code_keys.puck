@@ -1,0 +1,375 @@
+/// What the code of a function follows from, as a text of bytes that is the same wherever the code means the same. Its
+/// digest is what a function is known by ([KeptSteps]), and the keys of images and shaders are of these ([Reached]).
+///
+/// The text has all that a pass can read: every row of the function. What it names stands for its place among the names
+/// of the function, and who takes a key of the text says what that is.
+///
+/// It leaves out what no pass may ask: the names of values, and where in a source a step comes from. [unname] takes the
+/// names of values away before the first pass, but for what they say of the structs that parameters come from, which
+/// stands in the text.
+///
+/// Whoever adds a member to a row of [Pir] adds it here. The example at the end of [Reached] changes each byte of each
+/// row and fails for one that a key does not show, until it is here or among those that the example says are left out.
+raw module CodeKeys
+import Arenas
+import Lists
+import Pir
+import PirText
+import Spans
+import Supplies
+import Texts
+
+// What a symbol stands for, beside its place among those that are the same.
+enum Named: u32 { text = 0 function = 1 table = 2 cell = 3 opening = 4 }
+
+/// What was named of a module up to here, by those who put its code into a text.
+export struct Reader {
+  // What each symbol stands for, as [number] has it, or 0 for one that nothing has named yet.
+  symbols: &[u32]
+  met: Lists.List(u32)  /// The symbols that stand for their places here.
+  opened: Lists.List(u32)  // The functions and types that the functions up to here leave open.
+  shapes: &[u32]       // The number of each shape in the order in which they are named, or 0.
+  shaped: Lists.List(u32)  // Those that have one.
+}
+
+/// Begins [r] for the names of [m] with nothing named.
+export positional fn begin(r: &Reader, m: &Pir.Module, room: &Supplies.Supply) {
+  let empty = stack(Reader)
+  r = empty
+  r.symbols = room.zeros(m.symbols.count)
+  r.shapes = room.zeros(m.shapes.count)
+}
+
+/// Has [r] name nothing again. That takes as long as what it named, and not as long as the module.
+export positional fn forget(r: &Reader) {
+  for one in r.met.used() { r.symbols[one] = 0 else { continue } }
+  for one in r.opened.used() { r.symbols[one] = 0 else { continue } }
+  for one in r.shaped.used() { r.shapes[one] = 0 else { continue } }
+  r.met.count = 0
+  r.opened.count = 0
+  r.shaped.count = 0
+}
+
+/// The place of [symbol] in [Reader.met], from 1, or 0 if nothing named it.
+export positional fn place_of(r: &Reader, symbol: u32) -> u32 { return (r.symbols[symbol] else 0) / 8 }
+
+/// Puts [words] behind [to].
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), words: [u32]) {
+  room.push_all(&to, view_from_pointer([u8], address(words), 4 * length(words)))
+}
+
+/// Puts [text] behind [to] with its length before it, so that two texts in a row have one spelling.
+export positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
+  put(&room, &to, stack([wrap(u32(length(text)))]))
+  room.push_all(&to, text)
+}
+
+/// All of [type] in one word.
+export positional fn word_of(type: Pir.Type) -> u32 {
+  return u32(u8(type.kind)) | (u32(type.lanes) << 8) | (u32(type.open) << 16)
+}
+
+positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
+
+positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module, span: Spans.Span) {
+  put(&room, &to, stack([span.count]))
+  for type in span.each(m.types.used()) { put(&room, &to, stack([word_of(type)])) }
+}
+
+// The number of what stands at [place], counted from 1, among those of the sort [as].
+positional fn number(place: u32, as: Named) -> u32 { return wrap(place * 8 + u32(as)) }
+
+/// What stands for [symbol] in the text, which [r] knows from now on.
+export positional fn named(r: &Reader, room: &Supplies.Supply, symbol: u32) -> u32 {
+  if symbol == 0 { return 0 }
+  let there = r.symbols[symbol] else 0
+  if there != 0 { return there }
+  room.push(&r.met, symbol)
+  let made = number(r.met.count, .text)
+  r.symbols[symbol] = made else { return made }
+  return made
+}
+
+// The number of [shape]. The row of one that is new goes behind [to] first, and before it those of its parts.
+positional fn nested_shape(
+  r: &Reader,
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  m: &Pir.Module,
+  number: u32,
+) -> u32 depth 64 bound 1 << 20 {
+  if number == 0 { return 0 }
+  let there = r.shapes[number] else 0
+  if there != 0 { return there }
+  let one = m.shapes.get(number) else { return broken(&room) }
+  let each = nested_shape(&r, &room, &to, &m, one.each) else broken(&room)
+  let parts = stack(Lists.List(u32))
+  for part in one.parts.each(m.parts.used()) {
+    room.push(&parts, nested_shape(&r, &room, &to, &m, part) else broken(&room))
+  }
+  put(&room, &to, stack([word_of(one.type), each, one.count, one.align, one.parts.count]))
+  put(&room, &to, parts.used())
+  room.push(&r.shaped, number)
+  r.shapes[number] = r.shaped.count else { return 0 }
+  return r.shaped.count
+}
+
+// The same. A shape that is not there, or too deep, leaves the module without a text.
+positional fn shape(r: &Reader, room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module, number: u32) -> u32 {
+  return nested_shape(&r, &room, &to, &m, number) else broken(&room)
+}
+
+positional fn broken(room: &Supplies.Supply) -> u32 {
+  room.mark_short()
+  return 0
+}
+
+/// Puts all of the table [one] of [m] behind [to] but its name.
+export positional fn put_table(room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module, one: Pir.Table) {
+  let bytes = Spans.Span(at = one.at, count = sat(one.count * one.type.kind.bytes()))
+  put(&room, &to, stack([word_of(one.type), one.count]))
+  put_text(&room, &to, bytes.each(m.data.used()))
+}
+
+/// Puts all of the function [one] that [m] takes from outside behind [to] but its name there.
+export positional fn put_external(room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module, one: Pir.External) {
+  put(&room, &to, stack([u8(one.convention), u8(one.effect), bit(one.variadic), bit(one.versioned)]))
+  for name in stack([one.library, one.symbol, one.version]) { put_text(&room, &to, Pir.text(of = &m, symbol = name)) }
+  put_types(&room, &to, &m, one.takes)
+  put_types(&room, &to, &m, one.gives)
+}
+
+/// How much of [name] all versions of a function have: up to the first quotation mark.
+export positional fn stem_of(name: [u8]) -> [u8] {
+  let end = first_position(for c in name where c == '\'') else { return name }
+  return name[0..end]
+}
+
+/// Puts all of the function [f] of [m] behind [to] but its name and its effect, which another function can change.
+/// [Pir.show] has shown its [body]. What it names goes by what [r] has for that.
+export positional fn put_function(
+  r: &Reader,
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  m: &Pir.Module,
+  f: Pir.Function,
+  body: &Pir.Body,
+) {
+  for one in f.takes.each(m.openings.used()) {
+    room.push(&r.opened, one.name)
+    r.symbols[one.name] = number(r.opened.count, .opening) else { break }
+  }
+  put(
+    &room,
+    &to,
+    stack([
+      u8(f.stage),
+      u8(f.inbound),
+      bit(f.counted),
+      bit(f.holds),
+      named(&r, &room, f.push),
+      f.local.x,
+      f.local.y,
+      f.local.z,
+      f.depth,
+      wrap(f.calls),
+      wrap(f.calls >> 32),
+      f.params.count,
+      f.gives.count,
+      f.takes.count,
+      f.steps.count,
+      f.values.count,
+      f.regions.count,
+      f.operands.count,
+      f.numbers.count,
+      f.distances.count,
+      f.fillers.count
+    ]),
+  )
+  for k in 0..f.params.count {
+    let one = body.params[k] else { break }
+    let behind = shape(&r, &room, &to, &m, one.behind)
+    put(
+      &room,
+      &to,
+      stack([
+        bit(Pir.joins(&body, k)),
+        named(&r, &room, one.binding.name),
+        one.binding.number,
+        bit(one.binding.numbered),
+        one.holds,
+        one.times,
+        behind
+      ]),
+    )
+  }
+  for one in f.gives.each(m.outcomes.used()) {
+    let name = named(&r, &room, one.binding.name)
+    put(&room, &to, stack([word_of(one.type), name, one.binding.number, bit(one.binding.numbered)]))
+  }
+  for one in f.takes.each(m.openings.used()) {
+    put(&room, &to, stack([named(&r, &room, one.name), bit(one.is_type)]))
+    put_types(&room, &to, &m, one.takes)
+    put_types(&room, &to, &m, one.gives)
+  }
+  for one in body.values { put(&room, &to, stack([word_of(one.type), one.step, one.region])) }
+  for one in body.regions {
+    put(&room, &to, stack([one.params.at, one.params.count, one.first, one.end, one.owner, one.parent]))
+  }
+  put(&room, &to, body.operands)
+  for one in body.numbers { put_number(&room, &to, one) }
+  for one in body.distances {
+    let of = shape(&r, &room, &to, &m, one.shape)
+    put(&room, &to, stack([of, one.nth, bit(one.part)]))
+  }
+  for one in body.fillers {
+    let of = shape(&r, &room, &to, &m, one.shape)
+    put(&room, &to, stack([named(&r, &room, one.symbol), of]))
+  }
+  for one in body.steps {
+    let of = shape(&r, &room, &to, &m, one.shape)
+    put_step(&room, &to, one, named(&r, &room, one.symbol), named(&r, &room, one.member), of)
+  }
+}
+
+// A number of a constant is small as a rule. This word says that all of it follows.
+const large: u32 = greatest(u32)
+
+positional fn put_number(room: &Supplies.Supply, to: &Lists.List(u8), number: u128) {
+  if number < large {
+    put(&room, &to, stack([wrap(number)]))
+    return
+  }
+  put(&room, &to, stack([large, wrap(number), wrap(number >> 32), wrap(number >> 64), wrap(number >> 96)]))
+}
+
+// The words that each step has, and the pairs of which most steps have one or two: a bit says for each that it is there.
+const always: u32 = 6
+const pairs: u32 = 8
+
+// Puts all of the step [one] behind [to] but its mark. The names that it has stand for themselves in [symbol], [member]
+// and [shape].
+positional fn put_step(
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  one: Pir.Step,
+  symbol: u32,
+  member: u32,
+  shape: u32,
+) {
+  let number: u64 = wrap(one.number)
+  let mean = wrap(u64(raw(one.mean))) ^ (u64(one.wrong) << 48)
+  let seldom = stack([
+    one.extra.at,
+    one.extra.count,
+    one.region,
+    one.other,
+    symbol,
+    member,
+    shape,
+    one.holds,
+    one.buffer,
+    one.carried,
+    one.shared,
+    0u32,
+    wrap(number),
+    wrap(number >> 32),
+    wrap(mean),
+    wrap(mean >> 32)
+  ])
+  let words = stack([u32; always + 2 * pairs])
+  var there: u32 = 0
+  var count = always
+  for k in 0..pairs {
+    let first = seldom[2 * k]
+    let second = seldom[2 * k + 1]
+    if first | second == 0 { continue }
+    there = there | (1u32 << k)
+    words[count] = first else { break }
+    words[count + 1] = second else { break }
+    count += 2
+  }
+  words[0] = u32(u8(one.op)) | (u32(u8(one.mode)) << 8) | (u32(u8(one.answers)) << 16) | (u32(u8(one.convention)) << 24)
+  words[1] = u32(u8(one.traits)) | (there << 8) | (u32(one.gap) << 16)
+  words[2] = one.results.at
+  words[3] = one.results.count
+  words[4] = one.operands.at
+  words[5] = one.operands.count
+  put(&room, &to, words[0..count])
+}
+
+// Gives the values of [f] names that say no more than [Pir.joins] asks. [structs] has for each parameter the first one
+// of its struct, counted from 1, or 0 for one that is no member.
+positional fn name_values(m: &Pir.Module, room: &Supplies.Supply, f: &Pir.Function, structs: [u32]) {
+  let at = m.names.count
+  for k in 0..f.values.count {
+    let from = m.names.count
+    if k < f.params.count {
+      let of = structs[k] else 0
+      room.push(&m.names, 'p')
+      if of != 0 {
+        room.push_number(&m.names, of)
+        room.push(&m.names, '\'')
+      }
+      room.push_number(&m.names, k)
+    }
+    let name = Spans.Span(at = sat(from - at), count = sat(m.names.count - from))
+    if let value = &m.values.used()[wrap(f.values.at + k)] { value.name = name }
+  }
+  f.names = Spans.since(at = at, end = m.names.count)
+}
+
+/// Takes the names of the values of [m] away, so that no pass can ask for one. The parameters of a function keep some
+/// that say as much as [Pir.joins] asks, and are apart from each other. [room] is that of the names.
+export positional fn unname(m: &Pir.Module, room: &Supplies.Supply) {
+  let body = stack(Pir.Body)
+  let structs = stack(Lists.List(u32))
+  for row in 0..m.functions.count {
+    let f = m.functions.used()[row] else { break }
+    if not Pir.show(of = &m, function = f, to = &body) { return }
+    // The first parameter of the struct of each, counted from 1, or 0 for one that is no member.
+    structs.count = 0
+    for k in 0..f.params.count {
+      let is_first = not Pir.joins(&body, k) and Pir.joins(&body, k + 1)
+      let before = structs.get(wrap(k - 1)) else 0
+      room.push(&structs, if is_first then k + 1 else if Pir.joins(&body, k) then before else 0)
+    }
+    if let made = &m.functions.used()[row] { name_values(&m, &room, &made, structs.used()) }
+  }
+}
+
+// The text of a function whose parameters are [params], and the same after [unname] if [is_bare].
+positional fn text_with(room: &Supplies.Supply, params: [u8], is_bare: bool) -> [u8] {
+  let source = stack(Lists.List(u8))
+  room.push_all(&source, "module m\n\nfn @main(")
+  room.push_all(&source, params)
+  room.push_all(&source, ") -> () effect sim {\n  return\n}\n")
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return "" }
+  if is_bare { unname(&m, &room) }
+  let text = stack(Lists.List(u8))
+  let r = stack(Reader)
+  begin(&r, &m, &room)
+  let f = m.functions.get(0) else { return "" }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return "" }
+  put_function(&r, &room, &text, &m, f, &body)
+  return text.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let text = text_with(&room, "%p'0: u32, %p'1: u32, %q'0: u32, %n: u32", false)
+  text != ""
+  // Other names, and none, mean the same.
+  text == text_with(&room, "%one'0: u32, %one'1: u32, %two'0: u32, %count: u32", false)
+  text == text_with(&room, "%p'0: u32, %p'1: u32, %q'0: u32, %n: u32", true)
+  // Which of them come from one struct does not: a call hands them over in other places.
+  text != text_with(&room, "%p'0: u32, %q'0: u32, %q'1: u32, %n: u32", false)
+  text != text_with(&room, "%p'0: u32, %q'0: u32, %q'1: u32, %n: u32", true)
+  text != text_with(&room, "%p'0: u32, %p'1: u32, %q'0: u32, %q'1: u32", false)
+}

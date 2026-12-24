@@ -1,0 +1,9 @@
+module Loop
+fn f(n: u32) -> u32 {
+  var last: u32 = 0
+  for i in 0..8 {
+    if i > n { break }
+    last = i
+  }
+  return last
+}

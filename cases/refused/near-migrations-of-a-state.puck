@@ -1,0 +1,114 @@
+// What a `migrate` does wrong with the state that it takes over, that of `near-migrations-of-a-state.before.puck`.
+module Uncovered
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says A002 placeholder
+migrate { level = 3 }
+module OneWay
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says A002 placeholder
+migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 if old.n > 3 { wide = 3 } }
+module Few
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says A002 placeholder
+migrate { wide = 3 best = 0 }
+module Gone
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says N001 placeholder
+migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 wide = u32(old.depth) }
+module Kinds
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says R001 placeholder
+migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 wide = old.wide }
+module Ranges
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says R015 placeholder
+migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 wide = 1 n = old.n }
+module Members
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+migrate {
+  for i in 0..3 { list[i] = 0 }
+  pack.clear()
+  best = 0
+  n = 0
+  wide = 0
+  // says N010 suggestion
+  for dog in old.pack { pack.add(Dog(barks = dog.bark)) }
+}
+module Rows
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says R011 placeholder
+migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 wide = old.list[6] }
+module Written
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says N011 placeholder, N011 placeholder
+migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 wide = 1 old.n = 3 old.list[2] = 1 }
+module Removed
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+migrate {
+  for i in 0..3 { list[i] = 0 }
+  pack.clear()
+  best = 0
+  n = 0
+  wide = 1
+  // says N011 placeholder
+  old.pack.clear()
+  // says N011 placeholder
+  for (id, dog) in &old.pack { dog.barks = 1 }
+}
+module Said
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says T032 placeholder
+migrate { for i in 0..3 { list[i] = 0 } pack.clear() n = 0 wide = 1 best = old.best }
+module Asked
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+// says N009 placeholder, N009 placeholder
+migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 wide = 1 if level > 3 { } if old.level > n { } }
+module Handed
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+fn sum(of: &State) -> u32 { return of.n }
+// says N007 placeholder, N007 placeholder
+migrate { for i in 0..3 { list[i] = 0 } pack.clear() best = 0 n = 0 wide = sum(of = old) let whole = old }
+module Kept
+struct Dog { barks: u32 = 0 age: u8 = 3 }
+state { wide: u32 = 9 level: fixed64 = 0.5 n: u32 in 0..=9 = 3 list: [u32; 3] pack: [Dog; ..=8] best: u32 = 0 }
+migrate {
+  for i in 0..3 { list[i] = 0 }
+  pack.clear()
+  best = 0
+  n = 0
+  wide = 1
+  let first = pack.count
+  // says A002 placeholder
+  for i in 0..3 { level = old.level }
+}
+world Bay {
+  rate 60
+  Uncovered()
+  OneWay()
+  Few()
+  Gone()
+  Kinds()
+  Ranges()
+  Members()
+  Rows()
+  Written()
+  Removed()
+  Said()
+  Asked()
+  Handed()
+  Kept()
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

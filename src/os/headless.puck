@@ -1,0 +1,21 @@
+/// Displayless Os implementation for servers and tests. Every display and input operation is a no-op returning `false`,
+/// `null`, `none`, `0`, or an empty string.
+raw module Headless implements Os
+
+export fn vulkan(host: Host) -> ptr { return null }
+
+export fn surface_extension() -> ptr { return "" }
+
+export fn windows() -> bool { return false }
+
+export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool { return false }
+
+export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64? { return none }
+
+export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool { return false }
+
+export fn size(os: [u8; 4096]) -> u64 { return 0 }
+
+export fn close(host: Host, os: &[u8; 4096]) { }
+
+export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool { return false }

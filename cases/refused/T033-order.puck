@@ -1,0 +1,35 @@
+// edits mend it
+module Written
+struct Pair { a: u32 b: u32 }
+struct Turn { count: u32 }
+state { count: u32 = 0 }
+fn next(at: &Turn) -> u32 {
+  at.count = wrap(at.count + 1)
+  return at.count
+}
+fn both(a: u32, b: u32) -> u32 { return wrap(a * 10 + b) }
+fn turn(own: &State, by: u32) { own.count = wrap(own.count + by) }
+fn run(at: u32, by: u32, with: fn(it: u32) -> u32) -> u32 { return with(it = wrap(at + by)) }
+fn four() -> u32 { return 4 }
+tick {
+  // says T033 placeholder "out of order"
+  turn(by = four(), own = &state)
+}
+example {
+  let at = stack(Turn)
+  let x = 3
+  // says T033 fix
+  let one = Pair(b = x + 1, a = x)
+  // says T033 fix
+  let two = Pair(b = 3, a = next(at = &at))
+  let three = Pair(b = next(at = &at), a = x)
+  one.a == 3 and two.a == 1 and three.a == 3 and three.b == 2
+  // says T033 fix
+  both(b = -x + 5, a = 2) == 22
+  both(b = next(at = &at), a = next(at = &at)) == 43
+  // A block runs in the call, wherever it stands.
+  // says T033 fix
+  run(with = (it) { wrap(it + 1) }, at = next(at = &at), by = 2) == 8
+  // says T033 placeholder "out of order"
+  run(with = (it) { wrap(it + 1) }, by = next(at = &at), at = next(at = &at)) == 14
+}

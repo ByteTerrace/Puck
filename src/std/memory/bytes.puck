@@ -1,0 +1,147 @@
+/// These byte operations take unchecked pointers in `raw` code. Prefer [Views] or [Texts] when lengths are available.
+/// Counts are in bytes. A loop that exceeds [most] iterations (2^32 - 1) faults: [copy] goes by 16 bytes and takes up
+/// to 64 GiB, [fill] goes by 32 and takes up to 128 GiB, [equal] goes by eight and takes less than 32 GiB, and
+/// [c_string_length] goes by one and takes less than 4 GiB.
+raw module Bytes
+
+const most: u32 = greatest(u32)
+// Multiplying a byte by `0x0101010101010101` repeats it across a 64-bit word.
+const ones: u64 = greatest(u64) / greatest(u8)
+// A C string is read this far at most, so that a missing NUL ends the search. How far is a choice.
+const longest_c_string: u64 = 65536
+
+// Copying goes by the widest word that fits, and the other loops by [word].
+const wide: u64 = size(u32x4)
+const widest: u64 = size(u64x4)
+const word: u64 = size(u64)
+const half: u64 = size(u32)
+
+// The tests take every count up to this one, which is three wide words and a rest, and [copy] also every distance up to
+// one byte past a wide word.
+const longest_tried: u32 = 3 * wide + 2
+const most_down: u32 = wide + 1
+// Bytes in front of those that a test of [copy] writes, which have to stay as they are.
+const before: u32 = 8
+const tried_bytes: u32 = before + longest_tried + most_down
+
+/// Copies [count] bytes from [from] to [to]. The two may overlap if [to] starts at or below [from], as in [Views.copy].
+export fn copy(to: ptr, from: ptr, count: u64) {
+  // Read the tail first because an earlier store can overwrite part of it.
+  if count >= wide {
+    let end = count - wide
+    let last = load(u32x4, from + end)
+    var at: u64 = 0
+    while at < end bound most {
+      store(u32x4, to + at, load(u32x4, from + at))
+      at += wide
+    }
+    store(u32x4, to + end, last)
+  } else if count >= word {
+    let last = load(u64, from + (count - word))
+    store(u64, to, load(u64, from))
+    store(u64, to + (count - word), last)
+  } else if count >= half {
+    let last = load(u32, from + (count - half))
+    store(u32, to, load(u32, from))
+    store(u32, to + (count - half), last)
+  } else {
+    for i in 0..count { store(u8, to + i, load(u8, from + i)) }
+  }
+}
+
+property(n: u32 in 0..=longest_tried) {
+  let some = stack(tried_bytes)
+  // Each distance comes twice. The second time `flip` turns every bit, so that each is copied as 0 and as 1.
+  for twice in 0..=2 * most_down + 1 {
+    let down = twice / 2
+    let flip = if twice % 2 == 0 then 0 else 255
+    for i in 0..tried_bytes { store(u8, some + i, u8(i) ^ flip) }
+    copy(to = some + before, from = some + before + down, count = n)
+    for i in 0..tried_bytes {
+      load(u8, some + i) == (u8(if i >= before and i < before + n then i + down else i) ^ flip)
+    }
+  }
+}
+
+/// Writes [value] to each of the [count] bytes starting at [to].
+export fn fill(to: ptr, value: u8, count: u64) {
+  let eight = value * ones
+  if count >= widest {
+    let all: u64x4 = u64x4(eight)
+    let end = count - widest
+    var at: u64 = 0
+    while at < end bound most {
+      store(u64x4, to + at, all)
+      at += widest
+    }
+    store(u64x4, to + end, all)
+    return
+  }
+  let words = count / word
+  for i in 0..words bound most { store(u64, to + i * word, eight) }
+  for i in words * word..count bound word { store(u8, to + i, value) }
+}
+
+property(n: u32 in 0..=longest_tried) {
+  let some = stack(longest_tried + 2)
+  fill(to = some + 1, value = 7, count = n)
+  for i in 0..longest_tried + 2 { load(u8, some + i) == (if i >= 1 and i <= n then 7 else 0) }
+}
+
+/// Returns `true` if the [count] bytes at [a] match those at [b].
+export fn equal(a: ptr, b: ptr, count: u64) -> bool {
+  let words = count / word
+  for i in 0..words bound most { if load(u64, a + i * word) != load(u64, b + i * word) { return false } }
+  for i in words * word..count bound word { if load(u8, a + i) != load(u8, b + i) { return false } }
+  return true
+}
+
+property(n: u32 in 0..=longest_tried, bit: u32 in 0..bits(u8)) {
+  let a = stack(longest_tried)
+  let b = stack(longest_tried)
+  equal(a = a, b = b, count = n)
+  for i in 0..longest_tried {
+    store(u8, b + i, 1 << bit)
+    equal(a = a, b = b, count = n) == (i >= n)
+    store(u8, b + i, 0)
+  }
+}
+
+/// Returns the byte offset of the first NUL in [text], or [limit] if none occurs in the first [limit] bytes.
+export fn c_string_length(text: ptr, limit: u64) -> u64 in 0..=limit {
+  for i in 0..limit bound most { if load(u8, text + i) == '\0' { return i } }
+  return limit
+}
+
+property(n: u32 in 0..=longest_tried) {
+  let text = stack(longest_tried + 1)
+  for i in 0..longest_tried { store(u8, text + i, 255 - i) }
+  for limit in 0..=longest_tried { c_string_length(text = text, limit = limit) == limit }
+  store(u8, text + n, 0)
+  for limit in 0..=longest_tried + 1 { c_string_length(text = text, limit = limit) == min(limit, n) }
+}
+
+/// Appends up to 65,536 bytes of [text] at [to] + [at], stopping at the first NUL. Writes a final NUL and returns its
+/// byte offset from [to]. Allow space for it and follow the overlap rule of [copy].
+export fn append_c_string(to: ptr, at: u32, text: ptr) -> u64 {
+  let n = c_string_length(text = text, limit = longest_c_string)
+  copy(to = to + at, from = text, count = n)
+  store(u8, to + at + n, '\0')
+  return at + n
+}
+
+example {
+  let path = stack(16)
+  let n = append_c_string(to = path, at = 0, text = "store")
+  append_c_string(to = path, at = min(n, 8), text = "/tmp") == 9
+  equal(a = path, b = "store/tmp", count = 10)
+}
+
+/// Borrows a view at [p] ending before the first NUL or after 65,536 bytes, whichever comes first. Returns an empty
+/// view for `null`.
+export fn borrow_c_string(p: ptr) -> [u8] {
+  if p == null { return "" }
+  return view_from_pointer([u8], p, c_string_length(text = p, limit = longest_c_string))
+}
+
+example { borrow_c_string(p = "store") == "store" }

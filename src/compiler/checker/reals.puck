@@ -1,0 +1,126 @@
+/// Operators of `float32` in the code that is checked. Such a number has no range that is known, so nothing is proved
+/// of one, nothing is learned of a comparison, and none is worked out here: not every machine gives the same. One that
+/// is written stands in [Checking.Found.range] as its bits.
+module Reals
+import Bounds
+import Checking
+import Fixed
+import Kinds
+import Literals
+import Operators
+import Pir
+import TellTypes
+
+// The exponent of what is greater than every `float32`.
+const infinity: u32 = 0x7F800000
+
+// The bits of the `float32` that is nearest to [size], which has more than 24 bits, or the even one of two.
+positional fn near(size: u128 in 0..=greatest(i128)) -> u32 {
+  let top = 127 - min(lzcnt(size), 127)
+  let past = sat(top - 23)
+  let digits = u32((size >> past) & 0xFFFFFF)
+  let rest = size - ((size >> past) << past) else 0
+  let half = if past == 0 then 1 else 1u128 << sat(past - 1)
+  let is_up = rest > half or (rest == half and digits & 1 == 1)
+  // Where all digits are full the next number begins with the next exponent.
+  return wrap((digits & 0x7FFFFF) + ((top + 127) << 23) + (if is_up then 1 else 0))
+}
+
+/// The number without a type [found] as a [kind], which is the nearest one.
+export positional fn number(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  kind: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  var made: u32 = 0
+  let digits = if found.gives == .fraction then Fixed.as_decimal(&c, found) else ""
+  if kind != .float32 or (found.gives == .fraction and digits == "") {
+    c.stop(.floats, node)
+    return found
+  }
+  if found.gives == .fraction {
+    let bits = Literals.read(text = digits, kind = kind) else {
+      TellTypes.too_large(&c, node, kind)
+      return found
+    }
+    made = wrap(u32(bits))
+    if made & infinity == infinity { TellTypes.too_large(&c, node, kind) }
+    if found.range.low.near() < 0 { made = made ^ (1 << 31) }
+  } else if not found.range.within(Bounds.between(-(1 << 24), 1 << 24)) {
+    // A longer one is only rounded where the source asks for that.
+    if c.kind(node) != .Invoke { TellTypes.long_float(&c, node) }
+    if not found.range.within(Bounds.between(-greatest(i128), greatest(i128))) { TellTypes.too_large(&c, node, kind) }
+    made = near(abs(clamp(found.range.low.near(), -greatest(i128), greatest(i128))))
+    if found.range.low.near() < 0 { made = made | (1 << 31) }
+  } else {
+    let size = wrap(u32(abs(clamp(found.range.low.near(), -(1 << 24), 1 << 24))))
+    let top = 31 - min(lzcnt(size), 31)
+    // The digits behind the first one, below the power of two that this is.
+    if size != 0 { made = (wrap(size << sat(23 - top)) & 0x7FFFFF) | ((top + 127) << 23) }
+    if found.range.low.near() < 0 { made = made | (1 << 31) }
+  }
+  return c.number(.float32, made, found.after)
+}
+
+// Whether both are of one such type.
+positional fn agree(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> bool {
+  if a.kind != .float32 or b.kind != .float32 { let _ = TellTypes.together(&c, node, a, b) }
+  return c.goes_on()
+}
+
+/// The operator [op] of two of them, or the lesser or the greater one.
+export positional fn operate(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not agree(&c, a, b, node) { return a }
+  let is_early = op == .add or op == .subtract or op == .multiply or op == .least or op == .greatest
+  if not is_early and op != .divide {
+    if op == .remainder { TellTypes.no_remainder(&c, node) } else { TellTypes.whole_only(&c, node) }
+    return a
+  }
+  // A division stays on the side that asks for it, even when both its operands already have names.
+  let made = Operators.Made(op = op, range = Bounds.any, ease = if is_early then .always else .asked)
+  return Operators.work(&c, made, a, b)
+}
+
+/// The operator [op] of one of them: its opposite, its size or its square root.
+export positional fn single(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, node: u32) -> Checking.Found {
+  if not agree(&c, a, a, node) { return a }
+  let made = Operators.Made(op = op, range = Bounds.any, ease = if op == .root then .asked else .always)
+  return Operators.work(&c, made, a, Checking.Found())
+}
+
+/// The comparison [op] of two of them.
+export positional fn compared(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not agree(&c, a, b, node) { return a }
+  return Operators.work(&c, Operators.Made(op = op, range = Bounds.full(.bool), early = true), a, b)
+}
+
+/// The whole or fixed-point number [a] as a [kind], which is the nearest one.
+export positional fn converted(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  kind: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() or a.kind == kind { return a }
+  if kind != .float32 or not (a.kind.is_integer() or a.kind.is_fixed()) {
+    TellTypes.no_conversion(&c, node, a.kind, kind)
+    return a
+  }
+  // A known number is one of 32 bits, since a shader has no smaller ones.
+  let is_small = a.gives == .number and a.kind.is_integer() and a.kind.bytes() < 4
+  let from = if is_small then c.number(if a.kind.is_signed() then .i32 else .u32, a.range.low.near(), a.after) else a
+  return Operators.convert(&c, .convert, from, kind, Bounds.any)
+}

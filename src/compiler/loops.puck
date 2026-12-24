@@ -1,0 +1,148 @@
+/// Repeats the steps of loops, so that fewer jumps back are left (Dongarra and Hinds, Unrolling Loops in FORTRAN,
+/// 1979).
+///
+/// Only a loop that says how often it runs, without a condition, whose steps hold no other loop, call or buffer. Where
+/// no turn is left to count, an index is a constant that later passes see, and carries can stay in the flags.
+module Loops
+import Edited
+import Kinds
+import Pir
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+
+// The most turns that are written out, and the most that they may cost together. Reading a table at a known place is
+// worth more.
+const most_turns: u32 = 12
+const most_written: u32 = 96
+const most_with_lookup: u32 = 384
+// A loop gets two turns in one where a turn costs no more than [short] and there are at least [many]. Zen 2 takes one
+// jump in a cycle.
+const short: u32 = 16
+const many: u32 = 16
+
+/// Writes out all turns of short loops, or has the others that are short take two turns in one if [twice] says so.
+export positional fn unroll(c: &Edited.Code, twice: bool) {
+  c.copies = 0
+  for at in c.order(0) {
+    c.settle(at)
+    let step = c.step(at)
+    if step.op != .loop or c.step(c.ends(step.region).last).traits & .optional == .optional { continue }
+    let turns = min(u64(max(step.number, 0)), nowhere)
+    if turns == 1 {
+      write_out(&c, at, 1)
+      continue
+    }
+    let cost = cost_of_turn(&c, step.region) else { continue }
+    if twice {
+      if cost <= short and turns >= many and turns % 2 == 0 { pair(&c, at) }
+    } else if turns >= 2 and turns <= most_turns {
+      let looks = any(for one in c.order(step.region) { c.step(one).op == .lookup })
+      if cost * turns <= (if looks then most_with_lookup else most_written) { write_out(&c, at, u32(turns)) }
+    }
+  }
+}
+
+// What a turn of the loop with the body [region] costs, or `none` for one that is not repeated. The machine code widens
+// whole numbers and adds to addresses for nothing.
+positional fn cost_of_turn(c: &Edited.Code, region: u32) -> u32? {
+  var cost: u32 = 0
+  for at in c.order(region) {
+    let op = c.step(at).op
+    if op == .loop or op == .call or op == .call_pointer or op == .split or op == .stack { return none }
+    let widens = op == .convert and is_whole(c.type(c.result(at)).kind) and is_whole(c.type(c.read_at(at, 0)).kind)
+    let own = if op == .branch then 1 else if widens or op == .offset or op == .index then 0 else c.cost(at)
+    wrap(cost += own)
+  }
+  return min(cost, most_with_lookup + 1)
+}
+
+positional fn is_whole(kind: Kinds.Kind) -> bool { return kind.is_integer() or kind == .bool }
+
+// Puts a turn of the loop [step] at the end of the region [to], with [given] for what it carries, and gives what the
+// next one gets.
+positional fn turn(c: &Edited.Code, step: Pir.Step, to: u32, index: u32, given: Spans.Span, tag: [u8]) -> Spans.Span {
+  c.begin()
+  wrap(c.copies += 1)
+  let params = c.params(step.region)
+  let first = indexes(step)
+  if first == 1 { c.set_now(params[0] else nowhere, index) }
+  for k in 0..given.count { c.set_now(params[k + first] else nowhere, c.listed(given)[k] else nowhere) }
+  let ends = c.ends(step.region)
+  if ends.first != ends.last { c.copy(ends.first, ends.last, to, tag, c.copies) }
+  let next = Spans.Span(at = c.operands.count, count = given.count)
+  for v in c.reads(ends.last) { c.room.push(&c.operands, c.now(v)) }
+  return next
+}
+
+// How many parameters of the loop [step] count its turns.
+positional fn indexes(step: Pir.Step) -> u32 {
+  return if step.traits & .indexed == .indexed then 1 else 0
+}
+
+/// Writes out the first [turns] turns of the loop [at] in its place, whatever its condition says.
+export positional fn write_out(c: &Edited.Code, at: u32, turns: u32) {
+  let step = c.step(at)
+  let flat = c.region(at)
+  let like = c.params(step.region)[0] else nowhere
+  var given = step.operands
+  for k in 0..turns {
+    let index = if indexes(step) == 1 then count(&c, like, k, flat) else nowhere
+    given = turn(&c, step, flat, index, given, "^")
+  }
+  for k in 0..given.count { c.replace(c.give_at(at, k), c.listed(given)[k] else nowhere) }
+  c.splice(flat, at)
+  c.remove(at)
+}
+
+// Has the loop [at] run half as often, with two turns in one. It counts them itself then, two at a time.
+positional fn pair(c: &Edited.Code, at: u32) {
+  let step = c.step(at)
+  let made = c.region(at)
+  let first = indexes(step)
+  let params = (c.regions.get(step.region) else Pir.Region()).params
+  let index = c.params(step.region)[0] else nowhere
+  let carried = Spans.Span(at = wrap(params.at + first), count = step.operands.count)
+  let between = turn(&c, step, made, index, carried, "^t")
+  let odd = if first == 1 then plus(&c, index, 1, made) else nowhere
+  let after = turn(&c, step, made, odd, between, "^t")
+  let nexts = if first == 1 then behind(&c, plus(&c, index, 2, made), c.listed(after)) else after
+  let _ = c.append(c.step(c.ends(step.region).last), c.listed(nexts), c.no_values(), made)
+  c.set_params(made, c.listed(params))
+  if first == 1 {
+    let front = c.region(at)
+    let start = count(&c, index, 0, front)
+    c.splice(front, at)
+    c.set_reads(at, c.listed(behind(&c, start, c.reads(at))))
+    c.set_gives(at, c.listed(behind(&c, c.fresh(c.type(index), index, "^t", c.copies), c.gives(at))))
+  }
+  let row = &c.steps.used()[at] else { return }
+  row.region = made
+  row.number = step.number / 2
+  if step.mean != 0 { row.mean = (step.mean + 1) / 2 }
+  row.traits = step.traits & ~.indexed
+}
+
+// The list of [first] and then [rest].
+positional fn behind(c: &Edited.Code, first: u32, rest: [u32]) -> Spans.Span {
+  let at = c.room.put(&c.operands, first)
+  c.room.push_all(&c.operands, rest)
+  return Spans.since(at = at, end = c.operands.count)
+}
+
+// The constant [number] at the end of the region [to], named after [like].
+positional fn count(c: &Edited.Code, like: u32, number: u32, to: u32) -> u32 {
+  let type = Pir.single(kind = .u32)
+  wrap(c.copies += 1)
+  let made = c.fresh(type, like, "^c", c.copies)
+  let _ = c.append(Pir.Step(op = .constant, extra = c.lanes_of(number, type)), c.no_values(), [made], to)
+  return made
+}
+
+// [index] and [more] turns, at the end of the region [to].
+positional fn plus(c: &Edited.Code, index: u32, more: u32, to: u32) -> u32 {
+  let by = count(&c, index, more, to)
+  let sum = c.fresh(c.type(index), index, "^t", c.copies)
+  let _ = c.append(Pir.Step(op = .add), [index, by], [sum], to)
+  return sum
+}

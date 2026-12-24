@@ -1,0 +1,1812 @@
+/// Makes inputs for the blocks that test functions, the same ones on every machine. An input is a number for each place
+/// that the arguments have in memory ([Item]), and as many as a view has elements for each view.
+///
+/// Where there are few inputs, [nth] makes each of them. Else [input] draws them: any number that the type has, and
+/// more often those near the ends and near what the code names. Behind these come others that chance seldom makes. In
+/// [corner] all numbers lie at their ends or in the middle, and the views are empty, full or between, each beside the
+/// others. In [named] one parameter is what the code names, beside the ends of the others. Then drawn ones follow in
+/// which each number is often one that the code names.
+///
+/// Each input is one that the types allow: what a struct says of its members beside each other ([Fact]) holds in it,
+/// however it was made. A block could not ask that itself, since the checker takes it as given there.
+///
+/// A number is kept as 256 bits, and a range as its first number and how many more there are. Differences wrap, so this
+/// holds with and without a sign.
+module Drawn
+import Chance
+import Checking
+import Claims
+import Edited
+import Integers
+import Kinds
+import Lists
+import Literals
+import Pir
+import Populated
+import Records
+import Spans
+import Supplies
+import Tied
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// The bytes of a report ([Reports]), which lies in front of the arguments.
+export const report_bytes: u32 = 576
+/// How many inputs are drawn at first, and again where names say more ([is_told]).
+export const cases: u32 = 400
+// How many elements a view has at most. A population can have more, so that it gets full.
+const longest: u32 = 40
+const slot: u32 = 64
+const deepest: u32 = Pir.most_nested
+
+/// What an input has a number for, or many of them.
+export struct Item {
+  many: bool = false       /// It is a view of any length, whose elements are made of [element].
+  type: u32 = 0
+  kind: Kinds.Kind = .none
+  at: u32 = 0              /// Where it lies in the frame, or in an element.
+  tag: u32 = nowhere       /// The item whose number says whether this is there,
+  named: u256 = 0          /// and the number that says so.
+  low: u256 = 0            /// The least number that it may be, or length of the view,
+  span: u256 = 0           /// and how many more there are.
+  facts: u32 = 0           /// The last of [Inputs.names] that is about it, from 1, or 0 where no fact names it.
+  closed: bool = false     /// Whether it is always one of [known].
+  chooses: bool = false    /// Whether others are there or not by its number.
+  partial: bool = false    /// Whether there are values that it never gets, as of a name whose place was given again.
+  owner: u32 = 0           /// The parameter that it is of.
+  known: Spans.Span = Spans.Span()   /// In [Inputs.known].
+  names: Spans.Span = Spans.Span()   /// The first numbers that the code names and that it can be, there too.
+  element: Spans.Span = Spans.Span()  /// In [Inputs.inner].
+  length_at: u32 = 0       /// Where the length lies,
+  stride: u32 = 0          /// and how many bytes each element takes.
+}
+
+/// A register that a function takes: what lies at [at] in the frame, or the address of that. The first number of it is
+/// that of [item].
+export struct Leaf { type: Pir.Type = Pir.Type() at: u32 = 0 points: bool = false item: u32 = 0 }
+
+/// That the numbers of some items, each as often as [names] say, and [plus] are at most 0 together, as a `where` has
+/// it. It counts only where these are there.
+export struct Fact { names: Spans.Span = Spans.Span() plus: i128 = 0 }
+
+/// An item in a [Fact], whose number or length counts [times]. [next] is one that names the same item, as [Item.facts].
+export struct Name { item: u32 = 0 times: i64 = 0 fact: u32 = 0 next: u32 = 0 }
+
+/// The arguments of a function.
+export struct Inputs {
+  items: Lists.List(Item)
+  inner: Lists.List(Item)
+  leaves: Lists.List(Leaf)
+  known: Lists.List(u256)
+  bytes: u32
+  most: u32                /// How many elements the views of the parameter have that is listed, or 0 for [longest].
+  /// Whether the inputs in [nth] follow each other as numbers do whose digits are the items, so that [turn] goes on.
+  turns: bool
+  // Whether facts name what is not always there. Then [nth] makes all inputs that the types allow without these.
+  filters: bool
+  // The numbers of the input that [nth] makes.
+  own: &[u256]
+  facts: Lists.List(Fact)
+  names: Lists.List(Name)
+  // The items that facts name. Those of one input stand in [walk] by their items: of the one at [walked], from 1, among
+  // all that the facts allow. [looks] is how many steps the way there took.
+  tied: Lists.List(u32)
+  walk: &[u256]
+  walked: u64
+  looks: u64
+  // How many of these inputs there are, or 0 for more than [most_counted], once that [is_counted].
+  allowed: u64
+  is_counted: bool
+  // Room for the number of each item, or the length of the view that it is.
+  values: &[u256]
+}
+
+/// One input. The numbers of the item `k` begin at `runs[k].at`.
+export struct Input { numbers: Lists.List(u256) runs: Lists.List(Spans.Span) }
+
+positional fn take_room(i: &Inputs, bytes: u32) -> u32 {
+  let at = i.bytes
+  i.bytes = aligned(sat(at + max(bytes, 1)), slot)
+  return at
+}
+
+positional fn bits_of(number: i256) -> u256 { return wrap(u256(number)) }
+
+positional fn unit(kind: Kinds.Kind) -> u256 { return if kind.is_fixed() then 1u256 << kind.fraction() else 1 }
+
+// ---- What there is
+
+positional fn spot(c: &Checking.Checking, type: u32, kind: Kinds.Kind, at: u32, tag: u32, named: u256) -> Item {
+  let limits = c.limits(type)
+  return Item(
+    type = type,
+    kind = kind,
+    at = at,
+    tag = tag,
+    named = named,
+    low = limits.low.bits(),
+    span = limits.high.minus(limits.low).bits(),
+  )
+}
+
+positional fn aligned(at: u32, to: u32) -> u32 {
+  return Integers.align_up(x = at, to = max(to, 1)) else greatest(u32)
+}
+
+// Lists the numbers of a value of [type] that lies at [at] as it does in state.
+positional fn spots(
+  c: &Checking.Checking,
+  i: &Inputs,
+  r: &Supplies.Supply,
+  to: &Lists.List(Item),
+  type: u32,
+  at: u32,
+  tag: u32,
+  named: u256,
+) depth deepest bound nowhere {
+  let row = c.row(type)
+  let is = row.is
+  if is.form == .record {
+    if is.marks & .names != .none {
+      // The name of nobody, or of the first who had a place in a population that a block fills.
+      for k: u32 in 0..3 {
+        var one = spot(&c, type, .u32, sat(at + 4 * k), tag, named)
+        one.low = 0
+        one.span = if k == 0 then sat(is.count - 1) else if k == 1 then 1 else 0
+        one.partial = true
+        r.push(&to, one)
+      }
+      return
+    }
+    var behind = at
+    let parts = c.members(type)
+    let firsts: &[u32] = if is.facts == 0 then [] else r.zeros(length(parts))
+    for k in 0..length(parts) {
+      let part = parts[k]
+      let own = c.row(part.type)
+      let align = max(own.align, 1)
+      behind = aligned(behind, align)
+      if k < length(firsts) { firsts[k] = to.count }
+      spots(&c, &i, &r, &to, part.type, behind, tag, named)
+      behind = sat(behind + own.bytes)
+    }
+    for nth in 0..Tied.count(&c, type) { note(&i, &r, &to, Tied.at(&c, type, nth), firsts, false) }
+    return
+  }
+  if is.form == .array or is.form == .view {
+    if is.form == .view and is.marks & .sized == .none { return }
+    let each = Records.stride(&c, is.of)
+    for k in 0..is.count { spots(&c, &i, &r, &to, is.of, sat(at + sat(k * each)), tag, named) }
+    return
+  }
+  if is.form == .choice {
+    let own = to.count
+    var one = spot(&c, type, is.kind, at, tag, named)
+    let holds = row.traits & .holds != .none
+    if is.marks & .set == .none {
+      one.closed = true
+      one.chooses = holds
+      one.known.at = i.known.count
+      for part in c.variants(type) { r.push(&i.known, bits_of(c.limit_of(part.number))) }
+      one.known.count = wrap(i.known.count - one.known.at)
+      one.span = sat(one.known.count - 1)
+      one.low = 0
+    }
+    r.push(&to, one)
+    if holds {
+      for part in c.variants(type) {
+        if part.type == 0 { continue }
+        spots(&c, &i, &r, &to, part.type, sat(at + row.room), own, bits_of(c.limit_of(part.number)))
+      }
+    }
+    return
+  }
+  if is.form == .maybe {
+    let first = to.count
+    spots(&c, &i, &r, &to, is.of, at, tag, named)
+    let own = to.count
+    var one = spot(&c, type, .bool, sat(at + c.row(is.of).bytes), tag, named)
+    one.low = 0
+    one.span = 1
+    one.chooses = true
+    r.push(&to, one)
+    for k in first..own { if let was = &to.used()[k] { if was.tag == tag { guard(&was, own) } } }
+    return
+  }
+  let bytes = is.kind.bytes()
+  for k in 0..u32(max(is.lanes, 1)) { r.push(&to, spot(&c, type, is.kind, sat(at + k * bytes), tag, named)) }
+}
+
+// Notes the claim [one] about the items [to]. The member or parameter `k` begins with the item at [firsts], or with the
+// leaf at that place if they are [leaves].
+positional fn note(
+  i: &Inputs,
+  r: &Supplies.Supply,
+  to: &Lists.List(Item),
+  one: Checking.Claim,
+  firsts: [u32],
+  leaves: bool,
+) {
+  let from = i.names.count
+  let fact = i.facts.count
+  for nth in 0..Checking.most_claimed {
+    let name = Checking.claimed(one, nth)
+    if name.times == 0 { continue }
+    let first = firsts[name.of] else { continue }
+    // A view in memory is empty, so its length counts nothing.
+    if not leaves and name.leaf != 0 { continue }
+    let begins = if leaves then (i.leaves.get(i64(first) + name.leaf) else Leaf()).item else first
+    let item: u32 = sat(begins + (max(name.lane, 1) - 1))
+    let was = &to.used()[item] else { continue }
+    r.push(&i.names, Name(item = item, times = name.times, fact = fact, next = was.facts))
+    was.facts = i.names.count
+  }
+  r.push(&i.facts, Fact(names = Spans.since(at = from, end = i.names.count), plus = clamp(one.plus)))
+}
+
+positional fn guard(one: &Item, by: u32) {
+  one.tag = by
+  one.named = 1
+}
+
+// Takes an argument of [type] apart into registers.
+positional fn take(
+  c: &Checking.Checking,
+  i: &Inputs,
+  r: &Supplies.Supply,
+  type: u32,
+  tag: u32,
+) depth deepest bound nowhere {
+  let row = c.row(type)
+  let is = row.is
+  if is.form == .record and is.marks & .names == .none and row.traits & .in_place == .none {
+    let parts = c.members(type)
+    let firsts: &[u32] = if is.facts == 0 then [] else r.zeros(length(parts))
+    for k in 0..length(parts) {
+      if k < length(firsts) { firsts[k] = i.leaves.count }
+      take(&c, &i, &r, parts[k].type, tag)
+    }
+    for nth in 0..Tied.count(&c, type) { note(&i, &r, &i.items, Tied.at(&c, type, nth), firsts, true) }
+    return
+  }
+  if is.form == .maybe {
+    let first = i.items.count
+    take(&c, &i, &r, is.of, tag)
+    let own = i.items.count
+    let at = take_room(&i, 1)
+    r.push(&i.leaves, Leaf(type = Pir.single(kind = .bool), at = at, item = own))
+    r.push(&i.items, Item(type = type, kind = .bool, at = at, tag = tag, span = 1, chooses = true))
+    for k in first..own { if let was = &i.items.used()[k] { if was.tag == tag { guard(&was, own) } } }
+    return
+  }
+  if is.form == .reference or (is.form == .view and is.marks & .sized != .none) {
+    let bytes = if is.form == .view then sat(is.count * Records.stride(&c, is.of)) else c.row(is.of).bytes
+    let at = take_room(&i, bytes)
+    r.push(&i.leaves, Leaf(type = Pir.single(kind = .ptr), at = at, points = true, item = i.items.count))
+    spots(&c, &i, &r, &i.items, if is.form == .view then type else is.of, at, tag, 0)
+    return
+  }
+  if is.form == .view {
+    let each = Records.stride(&c, is.of)
+    let most = if i.most == 0 then longest else i.most
+    let at = take_room(&i, sat(most * each))
+    let length = take_room(&i, 8)
+    r.push(&i.leaves, Leaf(type = Pir.single(kind = .ptr), at = at, points = true, item = i.items.count))
+    r.push(&i.leaves, Leaf(type = Pir.single(kind = .u64), at = length, item = i.items.count))
+    let first = i.inner.count
+    spots(&c, &i, &r, &i.inner, is.of, 0, nowhere, 0)
+    let element = Spans.since(at = first, end = i.inner.count)
+    let one = Item(
+      many = true,
+      type = type,
+      at = at,
+      tag = tag,
+      span = most,
+      element = element,
+      length_at = length,
+      stride = each,
+    )
+    r.push(&i.items, one)
+    return
+  }
+  let table = &c.types[0] else { return }
+  let leaves = table.leaves(row.leaves)
+  var bytes: u32 = 0
+  for l in leaves { bytes = sat(bytes + sat(l.kind.bytes() * u32(l.lanes))) }
+  let at = take_room(&i, max(bytes, row.bytes))
+  var next = at
+  for l in leaves {
+    r.push(&i.leaves, Leaf(type = l, at = next, item = i.items.count))
+    next = sat(next + sat(l.kind.bytes() * u32(l.lanes)))
+  }
+  spots(&c, &i, &r, &i.items, type, at, tag, 0)
+}
+
+positional fn holds(one: Item, number: u256) -> bool { return wrap(number - one.low) <= one.span }
+
+// How many numbers of the code an item has as its [Item.names].
+const most_names: u32 = 12
+
+// Gives [one] the numbers that are tried more often than others: of a view these are lengths. [before] is the item in
+// front of it, with which it shares them if it is of the same type.
+positional fn know(i: &Inputs, r: &Supplies.Supply, one: &Item, before: Item, named: [u256], is_element: bool) {
+  if one.closed { return }
+  if one.many == before.many
+      and one.type == before.type
+      and one.low == before.low
+      and one.span == before.span
+      and one.kind == before.kind {
+    one.known = before.known
+    one.names = before.names
+    return
+  }
+  let first = i.known.count
+  let is_small = not is_element and not one.many and one.span < cases
+  if is_small { for k in 0..cases { if k <= one.span { r.push(&i.known, wrap(one.low + k)) } } }
+  if not is_small and not is_element and not one.many { know_ends(&i, &r, &one, first) }
+  if not is_small {
+    for n in named {
+      put_known(&i, &r, &one, first, n)
+      put_known(&i, &r, &one, first, wrap(n - 1))
+      put_known(&i, &r, &one, first, wrap(n + 1))
+    }
+  }
+  one.known = Spans.since(at = first, end = i.known.count)
+  let from = i.known.count
+  for n in named {
+    // The corners have these.
+    let is_end = n == one.low or n == wrap(one.low + one.span) or wrap(n + 1) <= 2
+    if not is_end and i.known.count - from < most_names { put_known(&i, &r, &one, from, n) }
+  }
+  one.names = Spans.since(at = from, end = i.known.count)
+}
+
+// Puts the numbers near the ends of [one] and near 0 and one behind the others from [first] on.
+positional fn know_ends(i: &Inputs, r: &Supplies.Supply, one: &Item, first: u32) {
+  let u = unit(one.kind)
+  for k: u32 in 0..4 {
+    let n = wrap(u * k)
+    put_known(&i, &r, &one, first, n)
+    put_known(&i, &r, &one, first, wrap(0u256 - n))
+  }
+  put_known(&i, &r, &one, first, 1)
+  put_known(&i, &r, &one, first, ~0u256)
+  put_known(&i, &r, &one, first, u / 2)
+  put_known(&i, &r, &one, first, u / 4)
+  put_known(&i, &r, &one, first, one.low)
+  put_known(&i, &r, &one, first, wrap(one.low + 1))
+  put_known(&i, &r, &one, first, wrap(one.low + one.span))
+  put_known(&i, &r, &one, first, wrap(wrap(one.low + one.span) - 1))
+  // A wide number is worked out word by word: what one hands to the next shows beside a power of two.
+  if one.kind.bytes() > 8 {
+    for k in 1..min(8 * one.kind.bytes(), 256) {
+      let n = 1u256 << k
+      put_known(&i, &r, &one, first, n)
+      put_known(&i, &r, &one, first, wrap(n - 1))
+      put_known(&i, &r, &one, first, wrap(n + 1))
+      put_known(&i, &r, &one, first, wrap(0u256 - n))
+    }
+  }
+}
+
+positional fn put_known(i: &Inputs, r: &Supplies.Supply, one: &Item, first: u32, n: u256) {
+  if wrap(n - one.low) > one.span { return }
+  for k in first..i.known.count { if (i.known.used()[k] else 0) == n { return } }
+  r.push(&i.known, n)
+}
+
+/// Lists what the function [f] of [c] takes, a test before its report. The numbers in [named] are those of its code.
+export positional fn list(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, f: u32, named: [u256]) {
+  i.bytes = aligned(report_bytes, slot)
+  let own = c.functions.get(f) else { return }
+  let params = c.params_of(own.params)
+  let firsts: &[u32] = if own.claims.count == 0 then [] else r.zeros(length(params))
+  for k in 0..length(params) {
+    if k < length(firsts) { firsts[k] = i.leaves.count }
+    let before = i.items.count
+    i.most = Populated.most_drawn(&c, params[k])
+    take(&c, &i, &r, params[k].type.type, nowhere)
+    i.most = 0
+    for nth in before..i.items.count { if let one = &i.items.used()[nth] { one.owner = wrap(u32(k)) } }
+  }
+  // What the function itself asks of them.
+  for one in Claims.of(&c, own.claims) { if not Claims.promises(one) { note(&i, &r, &i.items, one, firsts, true) } }
+  if i.facts.count > 0 {
+    tighten(&i, &i.items.used())
+    tighten(&i, &i.inner.used())
+    for k in 0..i.items.count { if (i.items.get(k) else Item()).facts != 0 { r.push(&i.tied, k) } }
+    i.walk = r.zeros(i.items.count)
+    i.values = r.zeros(i.items.count)
+  }
+  know_all(&i, &r, &i.items.used(), named, false)
+  know_all(&i, &r, &i.inner.used(), named, true)
+  i.own = r.zeros(i.items.count)
+  i.filters = any(for at in i.tied.used() { is_loose(i.items.get(at) else Item()) })
+  i.turns = not i.filters and not any(for one in i.items.used() { one.chooses })
+}
+
+positional fn know_all(i: &Inputs, r: &Supplies.Supply, all: &[Item], named: [u256], is_element: bool) {
+  var before = Item(kind = .bool, span = greatest(u256))
+  for k in 0..length(all) {
+    know(&i, &r, &all[k], before, named, is_element)
+    before = all[k]
+  }
+}
+
+// Whether [one] is not always there, or says whether others are.
+positional fn is_loose(one: Item) -> bool { return one.tag != nowhere or one.chooses }
+
+/// How many inputs there are, or 0 if that is more than [most]. Where facts name what is not always there these count
+/// too that do not hold, for which [nth] makes none.
+export positional fn whole(i: &Inputs, most: u64) -> u64 {
+  if any(for one in i.items.used() { one.many }) { return 0 }
+  let all = ways(&i, nowhere, 0, most) else { return 0 }
+  if all > most { return 0 }
+  return if i.filters then all else with_facts(&i, all, most)
+}
+
+/// The same where these are all that there can be anywhere, so that what holds for each of them always holds.
+export positional fn every(i: &Inputs, most: u64) -> u64 {
+  if any(for one in i.leaves.used() { one.points }) or any(for one in i.items.used() { one.partial }) { return 0 }
+  return whole(&i, most)
+}
+
+// Whether [one] is not counted by [ways], since [Inputs.walk] has its numbers.
+positional fn is_walked(i: &Inputs, one: Item) -> bool { return one.facts != 0 and not i.filters }
+
+positional fn stands_by(one: Item, tag: u32, named: u256) -> bool {
+  return one.tag == tag and (tag == nowhere or one.named == named)
+}
+
+// How many values the items have together that are there where the number of the item [tag] is [named], or that are
+// always there where that is [nowhere]. More than [most] are [most] and one.
+positional fn ways(i: &Inputs, tag: u32, named: u256, most: u64) -> u64 depth deepest bound nowhere {
+  var all: u64 = 1
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    if not stands_by(one, tag, named) or is_walked(&i, one) { continue }
+    all = sat(all * ways_of(&i, k, one, most))
+    if all > most { return sat(most + 1) }
+  }
+  return all
+}
+
+// The same for the item [one] at [at] with all that is there by its number.
+positional fn ways_of(i: &Inputs, at: u32, one: Item, most: u64) -> u64 {
+  if not one.chooses { return if one.span >= most then sat(most + 1) else wrap(u64(one.span) + 1) }
+  var all: u64 = 0
+  for nth in 0..choices(one) {
+    all = sat(all + (ways(&i, at, choice(&i, one, nth), most) else greatest(u64)))
+    if all > most { return sat(most + 1) }
+  }
+  return all
+}
+
+// How many numbers an item can have by which others are there or not, and the one at [nth] of these.
+positional fn choices(one: Item) -> u32 { return if one.closed then one.known.count else sat(u32(sat(one.span + 1))) }
+
+positional fn choice(i: &Inputs, one: Item, nth: u32) -> u256 {
+  return if one.closed then known(&i, one, nth) else wrap(one.low + nth)
+}
+
+// ---- What the facts allow
+
+// How often an input is drawn again, how often one goes over the numbers of one that is drawn, and how many steps may be
+// taken to count what the facts allow.
+const most_again: u32 = 16
+const most_turns: u32 = 24
+const most_counted: u64 = 1 << 23
+const most_looks: u64 = 1 << 18
+
+// The numbers from [low] to [high], or none where [high] is less.
+struct Room { low: i128 = 0 high: i128 = 0 }
+
+// Which items have their numbers while others look for theirs: those in front of [before] and behind [behind], and
+// [fixed].
+struct Placed { before: u32 = 0 behind: u32 = nowhere fixed: u32 = nowhere }
+
+positional fn is_placed(all: Placed, item: u32) -> bool {
+  return item < all.before or item > all.behind or item == all.fixed
+}
+
+// A number in a fact has at most 64 bits.
+positional fn number_in(n: u256) -> i128 { return clamp(wrap(i256(n))) }
+
+positional fn reach(one: Item) -> Room {
+  let low = number_in(one.low)
+  return Room(low = low, high = sat(low + number_in(one.span)))
+}
+
+// Where the number of the item [at] of [all] can lie beside those that are [placed], whatever the others will be.
+// [values] are the numbers of the items from [from] on.
+positional fn room_of(i: &Inputs, all: [Item], values: [u256], from: u32, at: u32, placed: Placed) -> Room {
+  let own = all[at] else { return Room(high = -1) }
+  var room = reach(own)
+  var nth = own.facts
+  while nth != 0 bound nowhere {
+    let name = i.names.get(nth - 1) else { break }
+    nth = name.next
+    let fact = i.facts.get(name.fact) else { break }
+    var rest = fact.plus
+    for other in fact.names.each(i.names.used()) {
+      if other.item == at { continue }
+      let times = i128(other.times)
+      var n: i128 = 0
+      if is_placed(placed, other.item) {
+        n = number_in(values[sat(other.item - from)] else 0)
+      } else {
+        let far = reach(all[other.item] else Item())
+        n = if times > 0 then far.low else far.high
+      }
+      rest = sat(rest + sat(times * n))
+    }
+    // The number, as often as it counts, and the rest are at most 0.
+    let times = i128(name.times)
+    if times > 0 {
+      room.high = min(room.high, Integers.floor_divide(a = sat(0 - rest), b = max(times, 1)))
+    } else {
+      room.low = max(room.low, sat(0 - Integers.floor_divide(a = sat(0 - rest), b = max(sat(0 - times), 1))))
+    }
+  }
+  return room
+}
+
+// Has each of [all] begin and end where the facts leave numbers for the others.
+positional fn tighten(i: &Inputs, all: &[Item]) {
+  for _ in 0..4 {
+    for k in 0..length(all) {
+      if all[k].facts == 0 { continue }
+      let room = room_of(&i, all, [], 0, wrap(u32(k)), Placed())
+      if room.low > room.high { continue }
+      all[k].low = bits_of(room.low)
+      all[k].span = bits_of(sat(i256(room.high) - room.low))
+    }
+  }
+}
+
+positional fn is_met(i: &Inputs, values: [u256], from: u32, fact: Fact) -> bool {
+  var sum = fact.plus
+  for name in fact.names.each(i.names.used()) {
+    sum = sat(sum + sat(name.times * number_in(values[sat(name.item - from)] else 0)))
+  }
+  return sum <= 0
+}
+
+// Whether the item [at] of [all] is there by the numbers of those that say so.
+positional fn is_given(all: [Item], values: [u256], from: u32, at: u32) -> bool {
+  var one = all[at] else { return false }
+  while one.tag != nowhere bound nowhere {
+    if (values[sat(one.tag - from)] else 0) != one.named { return false }
+    one = all[one.tag] else { return false }
+  }
+  return true
+}
+
+// Whether each fact that names the item [one] holds, which is there. With [once] it is asked of the first item alone that
+// a fact names.
+positional fn is_right(i: &Inputs, values: [u256], from: u32, one: Item, once: bool) -> bool {
+  var nth = one.facts
+  while nth != 0 bound nowhere {
+    let name = i.names.get(nth - 1) else { break }
+    let fact = i.facts.get(name.fact) else { break }
+    if (not once or fact.names.at == nth - 1) and not is_met(&i, values, from, fact) { return false }
+    nth = name.next
+  }
+  return true
+}
+
+// Whether all facts hold for [values], the numbers of the items from [from] on.
+positional fn agrees(i: &Inputs, all: [Item], values: [u256], from: u32) -> bool {
+  for k in 0..wrap(u32(length(values))) {
+    let one = all[sat(from + k)] else { break }
+    if one.facts == 0 or is_right(&i, values, from, one, true) { continue }
+    if is_given(all, values, from, sat(from + k)) { return false }
+  }
+  return true
+}
+
+// Goes once over the items that facts name, from the first on or [back] from the last. A number that these do not allow
+// beside those before it gives way to one that they do: the [nearest] one, or any. If it does [again] what did not help,
+// a number of a fact that does not hold gives way too.
+positional fn adjust(
+  i: &Inputs,
+  r: &Supplies.Supply,
+  d: &Dice,
+  all: [Item],
+  values: &[u256],
+  from: u32,
+  back: bool,
+  nearest: bool,
+  again: bool,
+  fixed: u32,
+) {
+  let count: u32 = wrap(u32(length(values)))
+  for k in 0..count {
+    let nth = if back then count - 1 - k else k
+    let at = sat(from + nth)
+    let one = all[at] else { break }
+    if one.facts == 0 or at == fixed or not is_given(all, values, from, at) { continue }
+    let placed = if back then Placed(behind = at, fixed = fixed) else Placed(before = at, fixed = fixed)
+    let room = room_of(&i, all, values, from, at, placed)
+    if room.low > room.high { continue }
+    let now = number_in(values[nth] else 0)
+    let fits = now >= room.low and now <= room.high
+    if fits and (not again or is_right(&i, values, from, one, false)) { continue }
+    var next = bits_of(min(max(now, room.low), room.high))
+    if not nearest and (fits or next(&d, 3) != 0) { next = draw_in(&i, &r, &d, one, room) }
+    values[nth] = next else { break }
+  }
+}
+
+positional fn draw_in(i: &Inputs, r: &Supplies.Supply, d: &Dice, one: Item, room: Room) -> u256 {
+  var own = one
+  own.low = bits_of(room.low)
+  own.span = bits_of(sat(i256(room.high) - room.low))
+  if one.many { return wrap(own.low + next(&d, wrap(u32(own.span) + 1))) }
+  return draw(&i, &r, &d, own)
+}
+
+// Has the facts hold for [values] and returns whether they do.
+positional fn settle(
+  i: &Inputs,
+  r: &Supplies.Supply,
+  d: &Dice,
+  all: [Item],
+  values: &[u256],
+  from: u32,
+  nearest: bool,
+) -> bool {
+  for turn in 0..most_turns {
+    if agrees(&i, all, values, from) { return true }
+    let is_near = nearest and turn < 2
+    let back = if is_near then turn == 1 else next(&d, 2) == 1
+    adjust(&i, &r, &d, all, values, from, back, is_near, turn > 1, nowhere)
+  }
+  return agrees(&i, all, values, from)
+}
+
+// Puts the number of each item into [Inputs.values], or how many elements a view has.
+positional fn read_values(i: &Inputs, from: &Input) {
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = from.runs.get(k) else { break }
+    let own = from.numbers.get(run.at) else 0
+    i.values[k] = if one.many then run.count / max(one.element.count, 1) else own else { break }
+  }
+}
+
+// Has [to] be as [Inputs.values] say. What a view has more than before is drawn.
+positional fn put_values(i: &Inputs, r: &Supplies.Supply, d: &Dice, to: &Input) {
+  var is_moved = false
+  for at in i.tied.used() {
+    let one = i.items.get(at) else { break }
+    let run = to.runs.get(at) else { break }
+    let number = i.values[at] else 0
+    if one.many {
+      is_moved = is_moved or number != run.count / max(one.element.count, 1)
+    } else {
+      let _ = to.numbers.set(index = run.at, item = number)
+    }
+  }
+  if not is_moved { return }
+  let made = stack(Input)
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = to.runs.get(k) else { break }
+    let at = made.numbers.count
+    var count = run.count
+    if one.many and one.facts != 0 {
+      count = sat(wrap(u32(i.values[k] else 0)) * one.element.count)
+    }
+    for n in 0..count {
+      if n < run.count {
+        r.push(&made.numbers, to.numbers.get(i64(run.at) + n) else 0)
+        continue
+      }
+      let part = i.inner.get(i64(one.element.at) + n % max(one.element.count, 1)) else { break }
+      r.push(&made.numbers, draw(&i, &r, &d, part))
+    }
+    r.push(&made.runs, Spans.since(at = at, end = made.numbers.count))
+  }
+  copy(&r, &made, &to)
+}
+
+// The numbers of the element [nth] of the view that the item [one] is, whose numbers lie in [run].
+positional fn element_of(to: &Input, one: Item, run: Spans.Span, nth: u32) -> &[u256] {
+  let from = u64(run.at) + u64(nth) * one.element.count
+  let all = to.numbers.used()
+  return &all[from..from + one.element.count] else &all[0..0]
+}
+
+// Has the facts hold for [to]. Returns whether they do.
+positional fn meet(i: &Inputs, r: &Supplies.Supply, d: &Dice, to: &Input, nearest: bool) -> bool {
+  if allows(&i, &to) { return true }
+  if not settle(&i, &r, &d, i.items.used(), &i.values, 0, nearest) { return false }
+  put_values(&i, &r, &d, &to)
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = to.runs.get(k) else { break }
+    if not one.many { continue }
+    for nth in 0..run.count / max(one.element.count, 1) {
+      let values = element_of(&to, one, run, nth)
+      if not settle(&i, &r, &d, i.inner.used(), &values, one.element.at, nearest) { return false }
+    }
+  }
+  return allows(&i, &to)
+}
+
+/// Whether [now] is an input that the facts allow. Its numbers are in [Inputs.values] then.
+export positional fn allows(i: &Inputs, now: &Input) -> bool {
+  if i.facts.count == 0 { return true }
+  read_values(&i, &now)
+  if not agrees(&i, i.items.used(), i.values, 0) { return false }
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = now.runs.get(k) else { break }
+    if not one.many { continue }
+    for nth in 0..run.count / max(one.element.count, 1) {
+      if not agrees(&i, i.inner.used(), element_of(&now, one, run, nth), one.element.at) { return false }
+    }
+  }
+  return true
+}
+
+// How much an input is, to see which of two is smaller.
+positional fn weight(of: &Input) -> u256 {
+  var all: u256 = of.numbers.count
+  for n in of.numbers.used() { all = sat(all + (if n >> 255 != 0 then wrap(0u256 - n) else n)) }
+  return all
+}
+
+// Whether [to] can stand for [now], of which the item [item] was made smaller, or its number [nth] if it is a view. The
+// numbers that a fact names with that go to the nearest that it allows, if this makes a smaller input too.
+positional fn follows(i: &Inputs, r: &Supplies.Supply, now: &Input, to: &Input, item: u32, nth: u32) -> bool {
+  if allows(&i, &to) { return true }
+  let d = stack(Dice)
+  if nth != nowhere {
+    let one = i.items.get(item) else { return false }
+    let run = to.runs.get(item) else { return false }
+    let each = max(one.element.count, 1)
+    let values = element_of(&to, one, run, nth / each)
+    let fixed = sat(one.element.at + nth % each)
+    adjust(&i, &r, &d, i.inner.used(), &values, one.element.at, false, true, false, fixed)
+    adjust(&i, &r, &d, i.inner.used(), &values, one.element.at, true, true, false, fixed)
+  } else {
+    adjust(&i, &r, &d, i.items.used(), &i.values, 0, false, true, false, item)
+    adjust(&i, &r, &d, i.items.used(), &i.values, 0, true, true, false, item)
+    for at in i.tied.used() {
+      let one = i.items.get(at) else { break }
+      let run = to.runs.get(at) else { break }
+      if one.many and (i.values[at] else 0) > run.count / max(one.element.count, 1) { return false }
+    }
+    put_values(&i, &r, &d, &to)
+  }
+  return allows(&i, &to) and weight(&to) < weight(&now)
+}
+
+// ---- All that they allow
+
+// Has [Inputs.walk] go on to the next numbers that the facts allow for the first [upto] of [Inputs.tied], or to the
+// first ones. The last of them turns fastest. Returns `false` behind the last.
+positional fn go_on(i: &Inputs, upto: u32, is_first: bool) -> bool {
+  if upto == 0 { return is_first }
+  var place = if is_first then 0 else upto - 1
+  var is_new = is_first
+  for _ in 0..2 * most_looks {
+    sat(i.looks += 1)
+    let at = i.tied.get(place) else { return false }
+    let room = room_of(&i, i.items.used(), i.walk, 0, at, Placed(before = at))
+    let was = number_in(i.walk[at] else 0)
+    let next: i128 = if is_new then room.low else sat(was + 1)
+    if next <= room.high {
+      i.walk[at] = bits_of(next) else { return false }
+      if place + 1 >= upto { return true }
+      place = sat(place + 1)
+      is_new = true
+    } else {
+      if place == 0 { return false }
+      place -= 1
+      is_new = false
+    }
+  }
+  return false
+}
+
+// Has [Inputs.walk] be the numbers at [place] among all that the facts allow. From one place to the next is one step.
+positional fn walk_to(i: &Inputs, place: u64) {
+  if i.walked == 0 or i.walked - 1 > place {
+    let _ = go_on(&i, i.tied.count, true)
+    i.walked = 1
+  }
+  while i.walked - 1 < place unbounded {
+    if not go_on(&i, i.tied.count, false) {
+      i.walked = 0
+      return
+    }
+    sat(i.walked += 1)
+  }
+}
+
+// How many inputs the facts allow of the items that they name, or 0 if that is more than [most_counted] or it takes too
+// many steps to count them.
+positional fn count_allowed(i: &Inputs) -> u64 {
+  if i.is_counted { return i.allowed }
+  i.is_counted = true
+  i.allowed = 0
+  i.walked = 0
+  i.looks = 0
+  let last = i.tied.last() else { return 0 }
+  let before: u32 = sat(i.tied.count - 1)
+  var all: u64 = 0
+  var is_first = true
+  while go_on(&i, before, is_first) bound nowhere {
+    is_first = false
+    // The last number can be any in its room, so nobody goes through these.
+    let room = room_of(&i, i.items.used(), i.walk, 0, last, Placed(before = last))
+    if room.low <= room.high { all = sat(all + sat(sat(u64(sat(room.high - room.low))) + 1)) }
+    sat(i.looks += 1)
+    if all > most_counted or i.looks > most_looks { return 0 }
+  }
+  if i.looks > most_looks { return 0 }
+  i.allowed = all
+  return all
+}
+
+// How many inputs there are where the items that no fact names make [free] of them, or 0 if that is more than [most].
+positional fn with_facts(i: &Inputs, free: u64, most: u64) -> u64 {
+  if i.tied.count == 0 { return free }
+  let all: u64 = sat(free * count_allowed(&i))
+  return if all > most then 0 else all
+}
+
+// ---- Inputs
+
+struct Dice { seed: u64 drawn: u64 near: Lists.List(u256) last: u32 }
+
+positional fn next(d: &Dice, below: u32) -> u32 {
+  let word = Chance.splitmix64(seed = d.seed, index = d.drawn)
+  wrap(d.drawn += 1)
+  return wrap(u32((word >> 32) % max(below, 1)))
+}
+
+positional fn wide(d: &Dice) -> u256 {
+  var made: u256 = 0
+  for _ in 0..4 {
+    made = (made << 64) | Chance.splitmix64(seed = d.seed, index = d.drawn)
+    wrap(d.drawn += 1)
+  }
+  return made
+}
+
+positional fn known(i: &Inputs, one: Item, nth: u32) -> u256 {
+  if nth >= one.known.count { return one.low }
+  return i.known.get(wrap(one.known.at + nth)) else one.low
+}
+
+positional fn within(one: Item, n: u256) -> u256 {
+  let past: u256 = wrap(n - one.low)
+  if past <= one.span { return n }
+  return wrap(one.low + past % max(sat(one.span + 1), 1))
+}
+
+positional fn signed(n: u32, middle: u32) -> u256 { return wrap(u256(n) - middle) }
+
+positional fn draw(i: &Inputs, r: &Supplies.Supply, d: &Dice, one: Item) -> u256 {
+  if one.closed { return known(&i, one, next(&d, one.known.count)) }
+  let how = next(&d, 6)
+  let u = unit(one.kind)
+  let width = max(8 * one.kind.bytes(), 1)
+  var n: u256 = 0
+  if how == 0 and one.known.count > 0 {
+    n = known(&i, one, next(&d, one.known.count))
+  } else if how == 1 and d.near.count > 0 {
+    n = wrap((d.near.used()[next(&d, d.near.count)] else 0) + signed(next(&d, 3), 1))
+  } else if how == 2 or how == 3 {
+    n = wrap(signed(next(&d, 9), 4) * u)
+  } else if how == 4 and width > 64 {
+    // Whole words of zeros and of ones, among others: a carry runs through these.
+    for _ in 0..4 {
+      let sort = next(&d, 4)
+      let word: u256 = if sort == 0 then 0
+          else if sort == 1 then greatest(u64)
+          else if sort == 2 then next(&d, 4)
+          else wide(&d) >> 192
+      n = (n << 64) | word
+    }
+  } else if how == 4 {
+    let steps = next(&d, 512)
+    let part = u256(if steps >= 256 then sat(steps - 256) else sat(256 - steps))
+    let size: u256 = wrap(part * u) / 64
+    n = if steps >= 256 then size else wrap(0u256 - size)
+  } else {
+    let size = wide(&d) >> min(sat(256 - width) + next(&d, width), 255)
+    n = if next(&d, 2) == 0 then size else wrap(0u256 - size)
+  }
+  let made = within(one, n)
+  r.push(&d.near, made)
+  return made
+}
+
+positional fn draw_many(i: &Inputs, r: &Supplies.Supply, d: &Dice, one: Item, to: &Input) {
+  // Up to three elements, or as many as a number in the code says, and half the time as many as the view before,
+  // since many functions ask for two of one length.
+  var length = d.last
+  if length == 0 or next(&d, 2) != 0 {
+    length = next(&d, 4)
+    if next(&d, 2) == 0 {
+      let first = i.inner.get(one.element.at) else Item()
+      let n = known(&i, first, next(&d, first.known.count))
+      if n < longest { length = wrap(u32(n)) }
+    }
+  }
+  d.last = length
+  let only = one.element.count == 1
+  let first = i.inner.get(one.element.at) else Item()
+  var low = first.low
+  var span = first.span
+  let plain = next(&d, 2) == 0
+  // Numbers of a view lie between two that the code names, and half the time close together. [draw_told] has others.
+  if only and first.known.count > 1 and not first.closed {
+    let a = known(&i, first, next(&d, first.known.count))
+    let b = known(&i, first, next(&d, first.known.count))
+    let from: u256 = wrap(a - first.low)
+    let end: u256 = wrap(b - first.low)
+    low = wrap(first.low + min(from, end))
+    span = max(from, end) - min(from, end)
+    if plain { span = min(span, 100) }
+  }
+  // A population can have fewer places.
+  let most = wrap(one.low + one.span)
+  for n in 0..length {
+    for k in 0..one.element.count {
+      let each = i.inner.get(wrap(one.element.at + k)) else { break }
+      var number: u256 = 0
+      if only and not each.closed {
+        let near = next(&d, 8) == 0 and not plain and each.known.count > 0
+        let far: u256 = if near then 0 else wide(&d) % max(sat(span + 1), 1)
+        number = if near then known(&i, each, next(&d, each.known.count)) else wrap(low + far)
+      } else {
+        number = draw(&i, &r, &d, each)
+      }
+      if n < most { r.push(&to.numbers, number) }
+    }
+  }
+}
+
+// A number that is often one that the code names, or at an end or in the middle, and else any as [draw] has it.
+positional fn draw_told(i: &Inputs, r: &Supplies.Supply, d: &Dice, one: Item) -> u256 {
+  let how = if one.closed then 3 else next(&d, 6)
+  if how > 2 or (how < 2 and one.names.count == 0) { return draw(&i, &r, &d, one) }
+  let made = if how == 2 then at_level(&i, one, next(&d, distinct), 0) else name(&i, one, next(&d, one.names.count))
+  r.push(&d.near, made)
+  return made
+}
+
+positional fn name(i: &Inputs, one: Item, nth: u32) -> u256 {
+  return i.known.get(wrap(one.names.at + nth)) else one.low
+}
+
+// The same for each number of a view, which has mostly few elements, at times about as many as a number of the code
+// says, or any number, and half the time as many as the view before.
+positional fn draw_told_many(i: &Inputs, r: &Supplies.Supply, d: &Dice, one: Item, to: &Input) {
+  if d.last == 0 or next(&d, 2) != 0 {
+    let how = next(&d, 4)
+    let n: u256 = if how == 0 and one.names.count > 0
+        then wrap(name(&i, one, next(&d, one.names.count)) + signed(next(&d, 3), 1))
+        else if how < 2 then wrap(one.low + next(&d, wrap(u32(one.span) + 1)))
+        else next(&d, 4)
+    d.last = wrap(u32(within(one, n)))
+  }
+  for _ in 0..d.last {
+    for k in 0..one.element.count {
+      let each = i.inner.get(wrap(one.element.at + k)) else { break }
+      r.push(&to.numbers, draw_told(&i, &r, &d, each))
+    }
+  }
+}
+
+/// Makes the input with the number [nth] of those that are drawn, the same one each time. Returns `false` where it
+/// finds none that the facts allow.
+export positional fn input(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) -> bool {
+  return drawn(&i, &r, nth, false, &to)
+}
+
+// The same, or with [told] one of numbers that are often those of the code.
+positional fn drawn(i: &Inputs, r: &Supplies.Supply, nth: u64, told: bool, to: &Input) -> bool {
+  let d = stack(Dice)
+  for again in 0..most_again {
+    d.seed = nth + (u64(again) << 40) else nth
+    if told { d.seed = d.seed | (1 << 56) }
+    d.drawn = 0
+    d.last = 0
+    draw_input(&i, &r, &d, nth, again == 0, told, &to)
+    if i.facts.count == 0 or meet(&i, &r, &d, &to, false) { return true }
+    if r.short { return false }
+  }
+  return false
+}
+
+positional fn draw_input(i: &Inputs, r: &Supplies.Supply, d: &Dice, nth: u64, is_first: bool, told: bool, to: &Input) {
+  Edited.empty(&to.numbers, true)
+  Edited.empty(&to.runs, true)
+  Edited.empty(&d.near, true)
+  let items = i.items.used()
+  if length(items) == 1 and is_first and not told {
+    let only = items[0]
+    // A number alone begins with all that are known.
+    if not only.many and nth < only.known.count {
+      r.push(&to.runs, Spans.Span(at = 0, count = 1))
+      r.push(&to.numbers, known(&i, only, wrap(u32(nth))))
+      return
+    }
+  }
+  for one in items {
+    let at = to.numbers.count
+    if one.many and told {
+      draw_told_many(&i, &r, &d, one, &to)
+    } else if one.many {
+      draw_many(&i, &r, &d, one, &to)
+    } else {
+      r.push(&to.numbers, if told then draw_told(&i, &r, &d, one) else draw(&i, &r, &d, one))
+    }
+    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
+  }
+}
+
+/// How many inputs [input] draws at first. A number alone begins with all that are known.
+export positional fn first_draws(i: &Inputs) -> u64 {
+  let first = i.items.get(0) else { return 0 }
+  return sat(u64(cases) + (if i.items.count == 1 and not first.many then first.known.count else 0))
+}
+
+/// How many inputs [make] makes at first: those, and then the ones that chance seldom makes.
+export positional fn draws(i: &Inputs) -> u64 { return sat(first_draws(&i) + others(&i)) }
+
+/// Makes the input with the number [place] of these, and behind them more drawn ones. Returns `false` where it finds
+/// none that the facts allow.
+export positional fn make(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) -> bool {
+  let first = first_draws(&i)
+  if place < first { return input(&i, &r, place, &to) }
+  var left = place - first
+  let met = corners(&i)
+  if left < met { return corner(&i, &r, left, &to) }
+  left -= met
+  let beside = ends(&i)
+  if left < beside { return at_ends(&i, &r, left, &to) }
+  left -= beside
+  let rows = named_of(&i).rows
+  if left < rows { return named(&i, &r, left, &to) }
+  left -= rows
+  let told: u64 = if is_told(&i) then cases else 0
+  if left < told { return drawn(&i, &r, left, true, &to) }
+  return input(&i, &r, sat(first + sat(left - told)), &to)
+}
+
+positional fn others(i: &Inputs) -> u64 {
+  return sat(sat(corners(&i) + ends(&i)) + sat(u64(named_of(&i).rows) + (if is_told(&i) then cases else 0)))
+}
+
+// Whether [draw] seldom makes what the code names: the elements of a view lie between two of its numbers, and of a
+// number that has few values each comes as often as the others.
+positional fn is_told(i: &Inputs) -> bool {
+  return any(for one in i.items.used() {
+    one.many or (one.names.count > 0 and one.span < cases and i.items.count > 1)
+  })
+}
+
+// ---- Where ends meet
+
+// What a number can be in a corner: its least, its greatest, 0, one, minus one, half of the way up, and the next to the
+// least. The elements of a view are at the two ends in turn for the last two. [distinct] are those before these.
+const levels: u32 = 9
+const distinct: u32 = 7
+// The most inputs that have each level of each place beside those of the others.
+const most_product: u32 = 100
+// How many places can be at an end alone.
+const most_apart: u32 = 16
+const most_owners: u32 = 6
+
+// What is at one level in a corner is a place: a number, the length of a view, or a number in each of its elements.
+// First all have the same level, and again with full views. Where there are few places, each level that there is room
+// for stands beside each of the others then. Else any two places are at each of their ends beside each other, then
+// each parameter beside the others, and one place apart from the others.
+struct Corners {
+  same: u32 = 0
+  levels: u32 = 0    // How many levels each place has beside the others,
+  product: u32 = 0   // and how many inputs that are.
+  pairs: u32 = 0
+  owners: u32 = 0
+  apart: u32 = 0
+}
+
+positional fn places(one: Item) -> u32 { return if one.many then sat(1 + one.element.count) else 1 }
+
+positional fn corners_of(i: &Inputs) -> Corners {
+  var count: u32 = 0
+  for one in i.items.used() { count = sat(count + places(one)) }
+  if count < 2 { return Corners() }
+  let has_view = any(for one in i.items.used() { one.many })
+  var all = Corners(same = if has_view then 2 * levels else levels)
+  for each: u32 in 2..distinct + 1 {
+    var product: u32 = 1
+    for _ in 0..min(count, most_product) { product = min(product * each, most_product + 1) }
+    if product > most_product { break }
+    all.levels = each
+    all.product = product
+  }
+  if all.product != 0 { return all }
+  let last = i.items.last() else Item()
+  all.pairs = 2 * (32 - lzcnt(count - 1))
+  all.owners = if last.owner == 0 then 0 else 1 << min(sat(last.owner + 1), most_owners)
+  all.apart = 2 * min(count, most_apart)
+  return all
+}
+
+positional fn corners(i: &Inputs) -> u64 {
+  let all = corners_of(&i)
+  return u64(all.same) + all.product + all.pairs + all.owners + all.apart
+}
+
+// The level of the place [at], which is of the parameter [owner], in the corner [nth].
+positional fn level_of(all: Corners, nth: u32, at: u32, owner: u32) -> u32 {
+  if nth < all.same { return nth % levels }
+  var left = nth - all.same
+  if left < all.product {
+    for _ in 0..min(at, most_product) { left /= max(all.levels, 1) }
+    return left % max(all.levels, 1)
+  }
+  left -= all.product
+  let end = left & 1
+  if left < all.pairs { return ((at >> min(left / 2, 31)) & 1) ^ end }
+  left -= all.pairs
+  if left < all.owners { return (left >> (owner % most_owners)) & 1 }
+  left -= all.owners
+  return if at == left / 2 then end else end ^ 1
+}
+
+// The number of [one] at [level], in the element [nth] of a view.
+positional fn at_level(i: &Inputs, one: Item, level: u32, nth: u32) -> u256 {
+  let end = if level < distinct then level else (level + nth) & 1
+  if one.closed or one.chooses {
+    // The first, the last, and those between them from there.
+    let last = sat(choices(one) - 1)
+    return choice(&i, one, if end == 0 then 0 else if end == 1 then last else max(sat(last + 1 - end), min(last, 1)))
+  }
+  let high: u256 = wrap(one.low + one.span)
+  let middle: u256 = if holds(one, 0) then 0 else wrap(one.low + one.span / 2)
+  let n: u256 = if end == 0 then one.low
+      else if end == 1 then high
+      else if end == 2 then middle
+      else if end == 3 then wrap(middle + unit(one.kind))
+      else if end == 4 then wrap(middle - unit(one.kind))
+      else if end == 5 then wrap(middle + (wrap(high - middle) >> 1) + 1)
+      else wrap(one.low + 1)
+  return if holds(one, n) then n else if end == 4 then wrap(high - 1) else high
+}
+
+// How many elements the view [one] has at [level].
+positional fn length_at(one: Item, level: u32) -> u32 {
+  let span: u32 = wrap(u32(one.span))
+  let more = if level == 0 then 0
+      else if level == 1 or level >= distinct then span
+      else if level < 5 then level - 1
+      else if level == 5 then span / 2
+      else sat(span - 1)
+  return sat(wrap(u32(one.low)) + min(more, span))
+}
+
+// Makes the corner [nth]. What a fact names is the nearest to that which it allows beside the others.
+positional fn corner(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) -> bool {
+  Edited.empty(&to.numbers, true)
+  Edited.empty(&to.runs, true)
+  let all = corners_of(&i)
+  let nth: u32 = wrap(u32(place))
+  let is_full = nth >= levels and nth < all.same
+  var at: u32 = 0
+  for one in i.items.used() {
+    let from = to.numbers.count
+    let level = level_of(all, nth, at, one.owner)
+    if one.many {
+      for n in 0..length_at(one, if is_full then 1 else level) {
+        for k in 0..one.element.count {
+          let part = i.inner.get(wrap(one.element.at + k)) else { break }
+          r.push(&to.numbers, at_level(&i, part, level_of(all, nth, sat(at + sat(1 + k)), one.owner), n))
+        }
+      }
+    } else {
+      r.push(&to.numbers, at_level(&i, one, level, 0))
+    }
+    r.push(&to.runs, Spans.since(at = from, end = to.numbers.count))
+    at = sat(at + places(one))
+  }
+  return settles(&i, &r, place, &to)
+}
+
+// How many inputs [at_ends] makes: each end of each of the first numbers with each end of the others, beside views that
+// are drawn. Where the corners have all of these, there are none.
+positional fn ends(i: &Inputs) -> u64 {
+  let count = u32(count(for one in i.items.used() where not one.many))
+  let has_view = count != i.items.count
+  if i.items.count < 2 or count == 0 or (not has_view and corners_of(&i).product != 0) { return 0 }
+  return 1u64 << min(count, most_owners)
+}
+
+positional fn at_ends(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) -> bool {
+  if not input(&i, &r, nth, &to) { return false }
+  var bit: u32 in 0..=64 = 0
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = to.runs.get(k) else { break }
+    if one.many { continue }
+    let _ = to.numbers.set(index = run.at, item = at_level(&i, one, wrap(u32(nth >> min(bit, 63))) & 1, 0))
+    bit = min(bit + 1, 64)
+  }
+  return settles(&i, &r, nth, &to)
+}
+
+// Has the facts hold for [to], which is no drawn input: what they name is the nearest to that which they allow.
+positional fn settles(i: &Inputs, r: &Supplies.Supply, nth: u64, to: &Input) -> bool {
+  if i.facts.count == 0 { return true }
+  let d = stack(Dice)
+  d.seed = nth
+  return meet(&i, &r, &d, &to, true) or input(&i, &r, nth, &to)
+}
+
+// ---- What the code names
+
+// How many parameters are what the code names, one after the other.
+const most_named: u32 = 4
+
+// For each of [names] numbers of the code and each of [owners] parameters there are [each] inputs: the numbers of that
+// parameter are the one of the code, and all others are at one level.
+struct Named {
+  names: u32 in 0..=most_names = 0
+  owners: u32 in 0..=most_named = 0
+  each: u32 in 0..=4 = 0
+  rows: u32 = 0
+}
+
+positional fn named_of(i: &Inputs) -> Named {
+  if i.items.count < 2 and not any(for one in i.items.used() { one.many }) { return Named() }
+  var all = Named()
+  for one in i.items.used() { all.names = max(all.names, min(one.names.count, most_names)) }
+  for one in i.inner.used() { all.names = max(all.names, min(one.names.count, most_names)) }
+  all.owners = min(sat((i.items.last() else Item()).owner + 1), most_named)
+  all.each = if any(for one in i.items.used() { one.many }) then 4 else if all.owners > 1 then 3 else 1
+  all.rows = all.names * all.owners * all.each
+  return all
+}
+
+// Makes the input [place] of these. Its views have one element, are full, have two, or as many as the code names.
+positional fn named(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) -> bool {
+  Edited.empty(&to.numbers, true)
+  Edited.empty(&to.runs, true)
+  let all = named_of(&i)
+  let nth: u32 = wrap(u32(place))
+  let how = nth % max(all.each, 1)
+  let owner = nth / max(all.each, 1) % max(all.owners, 1)
+  let which = nth / max(all.each * all.owners, 1)
+  let level: u32 = if how == 0 then 3 else if how == 1 then 1 else if how == 2 then 0 else 2
+  for one in i.items.used() {
+    let from = to.numbers.count
+    let is_it = one.owner % most_named == owner
+    if one.many {
+      let length = if how == 0 then length_at(one, 2)
+          else if how == 1 then length_at(one, 1)
+          else if how == 2 or which >= one.names.count then length_at(one, if is_it then 3 else 0)
+          else wrap(u32(name(&i, one, which)))
+      for n in 0..length {
+        for k in 0..one.element.count {
+          let part = i.inner.get(wrap(one.element.at + k)) else { break }
+          let is_name = is_it and which < part.names.count
+          r.push(&to.numbers, if is_name then name(&i, part, which) else at_level(&i, part, level, n))
+        }
+      }
+    } else {
+      r.push(
+        &to.numbers,
+        if is_it and which < one.names.count then name(&i, one, which) else at_level(&i, one, level, 0),
+      )
+    }
+    r.push(&to.runs, Spans.since(at = from, end = to.numbers.count))
+  }
+  return settles(&i, &r, place, &to)
+}
+
+// ---- All that there are
+
+/// Makes the input at [place] among all that there are ([whole]). The last number turns fastest, and those that facts
+/// name turn behind all others. Returns `false` where the facts do not allow that one.
+export positional fn nth(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) -> bool {
+  Edited.empty(&to.numbers, true)
+  Edited.empty(&to.runs, true)
+  let own = i.own
+  for k in 0..length(own) { own[k] = 0 }
+  let left = put_ways(&i, nowhere, 0, place) else 0
+  if i.tied.count > 0 and not i.filters {
+    walk_to(&i, left)
+    for at in i.tied.used() { own[at] = i.walk[at] else 0 else { break } }
+  }
+  for n in own {
+    r.push(&to.runs, Spans.Span(at = to.numbers.count, count = 1))
+    r.push(&to.numbers, n)
+  }
+  return not i.filters or allows(&i, &to)
+}
+
+// Has [Inputs.own] be the values at [place] among those that [ways] counts, and returns what is left of that for others.
+positional fn put_ways(i: &Inputs, tag: u32, named: u256, place: u64) -> u64 depth deepest bound nowhere {
+  let most = greatest(u64) - 1
+  var left = place
+  for back in 0..i.items.count {
+    let at: u32 = sat(i.items.count - sat(back + 1))
+    let one = i.items.get(at) else { break }
+    if not stands_by(one, tag, named) or is_walked(&i, one) { continue }
+    let many = max(ways_of(&i, at, one, most), 1)
+    var digit = left % many
+    left /= many
+    if not one.chooses {
+      i.own[at] = if one.closed then known(&i, one, wrap(u32(digit))) else wrap(one.low + digit) else { break }
+      continue
+    }
+    for n in 0..choices(one) {
+      let number = choice(&i, one, n)
+      let each = ways(&i, at, number, most) else 0
+      if digit < each {
+        i.own[at] = number else { break }
+        let _ = put_ways(&i, at, number, digit)
+        break
+      }
+      digit -= each
+    }
+  }
+  return left
+}
+
+/// Writes into [frame], which holds the input at [place] among all that there are, the one behind that. This way each
+/// of many costs little. It can do so where [Inputs.turns] says so.
+export positional fn turn(i: &Inputs, place: u64, frame: &[u8]) {
+  var left = place
+  let items = i.items.used()
+  for back in 1..=length(items) {
+    let one = items[length(items) - back]
+    if one.facts != 0 { continue }
+    let spread: u64 = wrap(u64(one.span))
+    let many: u64 = max(u64(sat(spread + 1)), 1)
+    let digit = left % many
+    left /= many
+    let next = if digit + 1 >= many then 0 else digit + 1
+    let value: u256 = if one.closed then known(&i, one, wrap(u32(next))) else wrap(one.low + next)
+    Views.write_number(&frame, one.at, one.kind.bytes(), value)
+    if next != 0 { return }
+  }
+  if i.tied.count == 0 { return }
+  walk_to(&i, sat(left + 1))
+  for at in i.tied.used() {
+    let one = i.items.get(at) else { break }
+    Views.write_number(&frame, one.at, one.kind.bytes(), i.walk[at] else 0)
+  }
+}
+
+// ---- In memory
+
+positional fn number_of(to: &Input, item: u32) -> u256 {
+  let run = to.runs.get(item) else Spans.Span()
+  return to.numbers.get(run.at) else 0
+}
+
+positional fn is_there(i: &Inputs, to: &Input, at: u32) -> bool {
+  var one = i.items.get(at) else { return false }
+  while one.tag != nowhere bound nowhere {
+    if number_of(&to, one.tag) != one.named { return false }
+    one = i.items.get(one.tag) else { return false }
+  }
+  return true
+}
+
+/// Writes [from] into [frame], which is cleared first.
+export positional fn write(i: &Inputs, from: &Input, frame: &[u8]) {
+  Views.fill(to = frame, value = 0)
+  for k in 0..i.items.count {
+    let one = i.items.used()[k] else { break }
+    if not is_there(&i, &from, k) { continue }
+    if not one.many {
+      Views.write_number(&frame, one.at, one.kind.bytes(), number_of(&from, k))
+      continue
+    }
+    let run = from.runs.get(k) else { break }
+    let each = max(one.element.count, 1)
+    let count = run.count / each
+    Views.write_number(&frame, one.length_at, 8, u64(count))
+    for n in 0..count {
+      let numbers = element_of(&from, one, run, n)
+      for m in 0..each {
+        let at: u32 = sat(one.element.at + m)
+        let part = i.inner.get(at) else { break }
+        if not is_given(i.inner.used(), numbers, one.element.at, at) { continue }
+        let number = numbers[m] else 0
+        Views.write_number(&frame, sat(sat(one.at + sat(n * one.stride)) + part.at), part.kind.bytes(), number)
+      }
+    }
+  }
+}
+
+// ---- Smaller ones
+
+positional fn copy(r: &Supplies.Supply, from: &Input, to: &Input) {
+  Edited.empty(&to.numbers, true)
+  Edited.empty(&to.runs, true)
+  r.push_all(&to.numbers, from.numbers.used())
+  r.push_all(&to.runs, from.runs.used())
+}
+
+positional fn is_negative(kind: Kinds.Kind, n: u256) -> bool { return kind.is_signed() and n >> 255 != 0 }
+
+positional fn size_of(kind: Kinds.Kind, n: u256) -> u256 {
+  return if n >> 255 != 0 and not (kind == .u256) then wrap(0u256 - n) else n
+}
+
+/// The next input that is simpler than [now], of which [step] says how many were tried. Returns `false` behind the
+/// last. Whoever finds that it fails too keeps it and begins again at 0. What stands beside a number in a fact gets
+/// smaller with it.
+export positional fn smaller(i: &Inputs, r: &Supplies.Supply, now: &Input, step: &Steps, to: &Input) -> bool {
+  // For each item the cuts halve in size, then so do the steps toward zero for each number.
+  while step.item < i.items.count unbounded {
+    let one = i.items.used()[step.item] else { return false }
+    let run = now.runs.get(step.item) else { return false }
+    if one.many and not step.cuts_done {
+      // Takes out half of the elements, then a quarter, and at last one.
+      let each = max(one.element.count, 1)
+      let count = run.count / each
+      if step.size == 0 { step.size = max(count / 2, 1) }
+      if count == 0 or sat(step.at + step.size) > count {
+        step.at = 0
+        if step.size <= 1 or count == 0 { step.cuts_done = true } else { step.size /= 2 }
+        step.nth = 0
+        continue
+      }
+      cut(&r, &now, step.item, wrap(run.at + step.at * each), wrap(step.size * each), &to)
+      step.at = sat(step.at + step.size)
+      if not follows(&i, &r, &now, &to, step.item, nowhere) { continue }
+      return true
+    }
+    if step.number >= run.count {
+      step.item = sat(step.item + 1)
+      step.number = 0
+      step.nth = 0
+      step.size = 0
+      step.at = 0
+      step.cuts_done = false
+      continue
+    }
+    let part = i.inner.get(wrap(one.element.at + step.number % max(one.element.count, 1))) else one
+    let own = if one.many then part else one
+    // Text stays readable.
+    if step.nth > 3 or (one.many and own.kind == .u8 and one.element.count == 1) {
+      step.number = sat(step.number + 1)
+      step.nth = 0
+      continue
+    }
+    let at: u32 = wrap(run.at + step.number)
+    let n = now.numbers.get(at) else { return false }
+    let u = unit(own.kind)
+    // If halving loses the failure, try taking off a quarter, then an eighth, down to one.
+    // Going straight to one can spend the whole budget counting down to a boundary.
+    if step.nth == 3 and step.less == 0 { step.less = max(size_of(own.kind, n) / 2, 1) }
+    let next: u256 = if step.nth == 0 then 0
+        else if step.nth == 1 then u
+        else if step.nth == 2 then wrap(0u256 - u)
+        else if n >> 255 != 0 and own.kind != .u256 then wrap(n + step.less)
+        else sat(n - step.less)
+    if step.nth == 3 { step.less /= 2 }
+    if step.less == 0 { step.nth = sat(step.nth + 1) }
+    if own.closed and not any(for k in 0..own.known.count { known(&i, own, k) == next }) { continue }
+    if not own.closed and not holds(own, next) { continue }
+    if size_of(own.kind, next) >= size_of(own.kind, n) { continue }
+    copy(&r, &now, &to)
+    let _ = to.numbers.set(index = at, item = next)
+    if not follows(&i, &r, &now, &to, step.item, if one.many then step.number else nowhere) { continue }
+    return true
+  }
+  return false
+}
+
+/// How far [smaller] is.
+export struct Steps {
+  item: u32 = 0
+  number: u32 = 0
+  nth: u32 = 0
+  less: u256 = 0
+  size: u32 = 0
+  at: u32 = 0
+  cuts_done: bool = false
+}
+
+positional fn cut(r: &Supplies.Supply, now: &Input, item: u32, from: u32, count: u32, to: &Input) {
+  Edited.empty(&to.numbers, true)
+  Edited.empty(&to.runs, true)
+  for k in 0..now.runs.count {
+    var run = now.runs.used()[k] else { break }
+    if k == item { run.count = sat(run.count - count) }
+    if k > item { run.at = sat(run.at - count) }
+    r.push(&to.runs, run)
+  }
+  for k in 0..now.numbers.count {
+    if k >= from and k < sat(from + count) { continue }
+    r.push(&to.numbers, now.numbers.used()[k] else 0)
+  }
+}
+
+// ---- As the author reads them
+
+/// Writes a number of [kind] as the language does.
+export positional fn write_number(r: &Supplies.Supply, to: &Lists.List(u8), kind: Kinds.Kind, number: u256) {
+  if kind.bytes() > 16 {
+    if is_negative(kind, number) { r.push_number(&to, wrap(i256(number))) } else { r.push_number(&to, number) }
+    return
+  }
+  let digits = stack([u8; Literals.longest_text])
+  r.push_all(&to, Literals.text(bits = wrap(number), kind = kind, to = digits))
+}
+
+// Reads the numbers of an input one after the other.
+struct Reading { item: u32 inner: u32 run: Spans.Span many: bool }
+
+positional fn read(from: &Input, at: &Reading) -> u256 {
+  if at.many {
+    let n = from.numbers.get(wrap(at.run.at + at.inner)) else 0
+    wrap(at.inner += 1)
+    return n
+  }
+  let n = number_of(&from, at.item)
+  wrap(at.item += 1)
+  return n
+}
+
+positional fn write_type(c: &Checking.Checking, r: &Supplies.Supply, to: &Lists.List(u8), type: u32) {
+  r.push_all(&to, c.text(c.row(type).is.name))
+}
+
+// Writes the value of [type] whose numbers [at] reads next.
+positional fn write_value(
+  c: &Checking.Checking,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Input,
+  at: &Reading,
+  type: u32,
+  shows: bool,
+) depth deepest bound nowhere {
+  let row = c.row(type)
+  let is = row.is
+  if is.form == .record {
+    if is.marks & .names != .none {
+      let place = read(&from, &at)
+      let generation = read(&from, &at)
+      let _ = read(&from, &at)
+      if not shows { return }
+      if generation == 0 {
+        r.push_all(&to, "none")
+        return
+      }
+      write_type(&c, &r, &to, type)
+      r.push_all(&to, " of place ")
+      write_number(&r, &to, .u32, place)
+      return
+    }
+    if shows {
+      write_type(&c, &r, &to, type)
+      r.push(&to, '(')
+    }
+    let parts = c.members(type)
+    for k in 0..length(parts) {
+      let part = parts[k]
+      if shows {
+        if k > 0 { r.push_all(&to, ", ") }
+        r.push_all(&to, c.text(part.name))
+        r.push_all(&to, " = ")
+      }
+      write_value(&c, &r, &to, &from, &at, part.type, shows)
+    }
+    if shows { r.push(&to, ')') }
+    return
+  }
+  if is.form == .maybe {
+    // What it holds comes before whether it is there.
+    let ahead = stack(Reading)
+    ahead = at
+    write_value(&c, &r, &to, &from, &ahead, is.of, false)
+    let there = read(&from, &ahead) != 0
+    write_value(&c, &r, &to, &from, &at, is.of, shows and there)
+    let _ = read(&from, &at)
+    if shows and not there { r.push_all(&to, "none") }
+    return
+  }
+  if is.form == .reference {
+    write_value(&c, &r, &to, &from, &at, is.of, shows)
+    return
+  }
+  if is.form == .array or (is.form == .view and is.marks & .sized != .none) {
+    if shows { r.push(&to, '[') }
+    for k in 0..is.count {
+      if shows and k > 0 { r.push_all(&to, ", ") }
+      write_value(&c, &r, &to, &from, &at, is.of, shows)
+    }
+    if shows { r.push(&to, ']') }
+    return
+  }
+  if is.form == .view {
+    let run = from.runs.get(at.item) else Spans.Span()
+    wrap(at.item += 1)
+    if not shows { return }
+    if c.row(is.of).is.kind == .u8 and c.row(is.of).is.form == .plain {
+      r.push(&to, '"')
+      for k in 0..run.count { write_letter(&r, &to, wrap(u8(from.numbers.get(wrap(run.at + k)) else 0))) }
+      r.push(&to, '"')
+      return
+    }
+    let inside = stack(Reading)
+    inside.many = true
+    inside.run = run
+    r.push(&to, '[')
+    while inside.inner < run.count bound 4096 {
+      if inside.inner > 0 { r.push_all(&to, ", ") }
+      let before = inside.inner
+      write_value(&c, &r, &to, &from, &inside, is.of, true)
+      if inside.inner == before { break }
+    }
+    r.push(&to, ']')
+    return
+  }
+  if is.form == .choice {
+    let number = read(&from, &at)
+    if shows {
+      r.push(&to, '.')
+      var is_named = false
+      for part in c.variants(type) {
+        if bits_of(c.limit_of(part.number)) == number and not is_named {
+          r.push_all(&to, c.text(part.name))
+          is_named = true
+        }
+      }
+      if not is_named { write_number(&r, &to, is.kind, number) }
+    }
+    if row.traits & .holds == .none { return }
+    for part in c.variants(type) {
+      if part.type == 0 { continue }
+      let is_it = shows and bits_of(c.limit_of(part.number)) == number
+      if is_it { r.push(&to, '(') }
+      write_value(&c, &r, &to, &from, &at, part.type, is_it)
+      if is_it { r.push(&to, ')') }
+    }
+    return
+  }
+  let lanes = u32(max(is.lanes, 1))
+  if shows and lanes > 1 { r.push(&to, '(') }
+  for k in 0..lanes {
+    let number = read(&from, &at)
+    if not shows { continue }
+    if k > 0 { r.push_all(&to, ", ") }
+    write_number(&r, &to, is.kind, number)
+  }
+  if shows and lanes > 1 { r.push(&to, ')') }
+}
+
+positional fn write_letter(r: &Supplies.Supply, to: &Lists.List(u8), c: u8) {
+  if c >= 32 and c < 127 and c != '"' and c != '\\' {
+    r.push(&to, c)
+    return
+  }
+  r.push_all(&to, "\\x")
+  r.push_all(&to, r.hex([c]))
+}
+
+/// Writes the input [from] of the function [f], such as `x = 3, items = [1, 2]`.
+export positional fn write_input(
+  c: &Checking.Checking,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Input,
+  f: u32,
+) {
+  let own = c.functions.get(f) else { return }
+  let at = stack(Reading)
+  let params = c.params_of(own.params)
+  for k in 0..length(params) {
+    let param = params[k]
+    if k > 0 { r.push_all(&to, ", ") }
+    r.push_all(&to, c.names.text(param.name))
+    r.push_all(&to, " = ")
+    write_value(&c, &r, &to, &from, &at, param.type.type, true)
+  }
+}
+
+// ---- What comes back
+
+/// Lists what a value of [type] is, as [list] does for all that a function takes.
+export positional fn list_value(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, type: u32) {
+  i.bytes = aligned(report_bytes, slot)
+  take(&c, &i, &r, type, nowhere)
+}
+
+positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
+  let bytes = kind.bytes()
+  let made = Views.read_number(frame, at, bytes, 0u256)
+  // The sign goes on in the higher bits. A full word has none to fill.
+  let has_sign = kind.is_signed() or kind == .fixed64 or kind == .fixed32 or kind == .snorm16
+  let top = 8 * bytes
+  if has_sign and top > 0 and top < 256 and (made >> (top - 1)) & 1 != 0 { return made | (~0u256 << top) }
+  return made
+}
+
+example {
+  let bytes = stack([u8; 32])
+  bytes[31] = 0x40
+  read_number(bytes, 0, .i256) == 1u256 << 254
+  bytes[31] = 0x80
+  read_number(bytes, 0, .i256) == 1u256 << 255
+  ~read_number(bytes, 31, .i8) == 127
+}
+
+/// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.
+export positional fn read_back(i: &Inputs, r: &Supplies.Supply, frame: [u8], to: &Input) {
+  Edited.empty(&to.numbers, true)
+  Edited.empty(&to.runs, true)
+  // Whether something is there can hang on a number behind it, so all are read before.
+  for one in i.items.used() {
+    let at = to.numbers.count
+    if one.many {
+      let length = min(read_number(frame, one.length_at, .u64), one.span)
+      for n in 0..wrap(u32(length)) {
+        for k in 0..one.element.count {
+          let part = i.inner.get(wrap(one.element.at + k)) else { break }
+          r.push(&to.numbers, read_number(frame, sat(sat(one.at + sat(n * one.stride)) + part.at), part.kind))
+        }
+        let numbers = element_of(&to, one, Spans.Span(at = at), n)
+        for k in 0..length(numbers) {
+          if not is_given(i.inner.used(), numbers, one.element.at, wrap(u32(one.element.at + k))) { numbers[k] = 0 }
+        }
+      }
+    } else {
+      r.push(&to.numbers, read_number(frame, one.at, one.kind))
+    }
+    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
+  }
+  for k in 0..i.items.count {
+    if is_there(&i, &to, k) { continue }
+    let run = to.runs.get(k) else { break }
+    for n in 0..run.count { let _ = to.numbers.set(index = wrap(run.at + n), item = 0) }
+  }
+}
+
+/// Writes the value of [type] that [from] is, such as `[1, 2]`.
+export positional fn write_whole(
+  c: &Checking.Checking,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Input,
+  type: u32,
+) {
+  let at = stack(Reading)
+  write_value(&c, &r, &to, &from, &at, type, true)
+}
+
+/// Writes what the input [from] of the function [f] has for its parameter [nth].
+export positional fn write_part(
+  c: &Checking.Checking,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Input,
+  f: u32,
+  nth: u32,
+) {
+  let own = c.functions.get(f) else { return }
+  let at = stack(Reading)
+  let params = c.params_of(own.params)
+  for k in 0..length(params) {
+    if k == nth { write_value(&c, &r, &to, &from, &at, params[k].type.type, true) }
+    if k >= nth { break }
+    write_value(&c, &r, &to, &from, &at, params[k].type.type, false)
+  }
+}

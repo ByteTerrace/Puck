@@ -1,0 +1,6 @@
+module Board
+const names: [[u8; 3]] = ["CAT", "DOG"]
+pass ink: compute(4) {
+  // says R005 placeholder
+  kernel(i: element_index) -> u32 { shown(names[0][i]) }
+}

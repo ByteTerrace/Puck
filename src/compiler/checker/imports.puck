@@ -1,0 +1,708 @@
+/// What a module sees of others. All that an interface shows gets the name here by which the source calls it. After
+/// `import Lists`, the name `Lists.push` stands for a row of [Checking.Checking.functions] as `push` does in the module
+/// itself, so that whoever looks a name up has nothing to know of modules. Such a row has no node, and those of this
+/// module come before it.
+///
+/// `orders.push(x)` calls a function of the module that declares the type of `orders`, imported or not. So the
+/// interfaces of these modules are read too. Their names are there, but a source that writes one gets no further than
+/// the `Queues` in it, which names no module here.
+///
+/// What the checker cannot do yet gets a name too, which stands for the words that say so ([Checking.Means.later]).
+/// Only who uses it is stopped.
+module Imports
+import Bounds
+import Checking
+import Claims
+import Edges
+import Families
+import Interfaces
+import Kinds
+import Limbs
+import Lineages
+import Lists
+import Loans
+import Opens
+import Optionals
+import Pir
+import Reasons
+import Records
+import Tables
+import TellNames
+import Payloads
+import Spans
+import Spent
+import Supplies
+import Texts
+import Tied
+import Types
+import Views
+
+/// Has the name of the module that the item [node] imports stand for it.
+export positional fn declare(c: &Checking.Checking, node: u32) {
+  let name = c.name(c.word(node, 1))
+  if not c.is_known(c.names.text(name)) { TellNames.missing_module(&c, node) }
+  c.mean(name, .module, 0)
+  see(&c, name)
+}
+
+/// Has [name] stand for the module of that name, whose state an input is, as an `import` does.
+export positional fn bring(c: &Checking.Checking, name: u32) {
+  if c.meaning(name).means == .nothing { c.mean(name, .module, 0) }
+  see(&c, name)
+}
+
+/// The type of the state of the module [name], where it lies.
+export positional fn owner_of(c: &Checking.Checking, name: [u8]) -> u32 {
+  return c.entered(Types.Type(form = .owner, name = c.run(name)))
+}
+
+/// Reads the interfaces of the modules that are imported, and of those that declare the types in these. `==` of two
+/// views calls a function of `Views`, `hash` one of `MulCrc`, and a population those of `Populations`, which nobody has
+/// to import for that.
+export positional fn read(c: &Checking.Checking) {
+  if c.is_shown("Views") { see(&c, c.name("Views")) }
+  if c.is_shown("MulCrc") { see(&c, c.name("MulCrc")) }
+  if c.is_shown("Populations") { see(&c, c.name("Populations")) }
+  var at: u32 = 0
+  while at < c.modules.count and c.goes_on() bound greatest(u32) {
+    let name = c.names.text(c.modules.get(at) else 0)
+    for one in c.shown {
+      if one.module != name or length(one.interface) == 0 { continue }
+      enter(&c, one)
+      c.scratch.reset(0)
+    }
+    wrap(at += 1)
+  }
+}
+
+positional fn see(c: &Checking.Checking, module: u32) {
+  if not any(for one in c.modules.used() { one == module }) { c.kept.push(&c.modules, module) }
+}
+
+/// Whether the module [home], whose functions a built-in calls without an import, shows nothing here, since it has
+/// mistakes of its own. The built-in at [node] then stops as the use of an import that shows nothing does.
+export positional fn lacks(c: &Checking.Checking, home: [u8], node: u32) -> bool {
+  if not c.is_known(home) or c.is_shown(home) { return false }
+  see(&c, c.name(home))
+  c.follow(.fault, node)
+  return true
+}
+
+/// The number of the name `home.name`.
+export positional fn under(c: &Checking.Checking, home: [u8], name: [u8]) -> u32 {
+  return c.name(c.kept.joined([home, ".", name]))
+}
+
+// The modules that declare the types of an interface, each once.
+struct Homes { all: Lists.List([u8]) }
+
+// What [enter] makes of the interface [one] before it gives the names there a meaning, in memory of [room].
+positional fn made_of(c: &Checking.Checking, one: Checking.Shown, room: &Supplies.Supply, to: &Checking.Entered) {
+  let was_tied = c.is_tied
+  c.is_tied = false
+  if Interfaces.read_apart(one.interface, one.face, &c.scratch.source, &room.from, &to.face) {
+    let all = to.face.types
+    let types: &[Checking.Known] = room.zeros(length(all))
+    let named: &[Checking.Spelled] = room.zeros(length(all))
+    for k in 0..min(length(named), length(all)) {
+      named[k] = Checking.Spelled(form = all[k].form, marks = all[k].marks, home = all[k].home, name = all[k].name)
+    }
+    let homes = stack(Homes)
+    for k in 0..min(length(types), length(all)) { types[k] = type(&c, all[k], types[0..k], &homes, &room) }
+    to.types = types
+    to.named = named
+    to.face.types = []
+    to.homes = homes.all.used()
+    to.is_tied = c.is_tied
+    to.is_there = c.goes_on() and not room.short
+  } else {
+    c.no_room()
+  }
+  if room.short { c.no_room() }
+  c.is_tied = was_tied
+}
+
+// Gives the names of the interface [one] what they stand for. Its rows may lie in [Checking.Checking.scratch] and are
+// gone at the end, so nothing that stays may show them. The texts lie in the bytes of the interface, which stay as long
+// as [c] does.
+positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
+  let home = one.module
+  let made = stack(Checking.Entered)
+  if let there = &c.faces[one.at] {
+    if not there.is_there { made_of(&c, one, &c.faces_room, &there) }
+    made = there
+  } else {
+    let room = stack(Supplies.Supply)
+    room.open(&c.scratch.source)
+    made_of(&c, one, &room, &made)
+  }
+  if not made.is_there { return }
+  let face = &made.face
+  let all = made.named
+  let types = made.types
+  if length(types) != length(all) { return }
+  if made.is_tied { c.is_tied = true }
+  let homes = made.homes
+  for it in homes { see(&c, c.name(it)) }
+  // An input can be the state of this module if that shows, or if a function takes it.
+  let has_state = any(for it in face.exported { (all[it].name else "") == "State" })
+      or any(for it in all { it.form == .owner and it.name == home })
+  if has_state {
+    c.kept.push(&c.owners, c.name(home))
+    begun_of(&c, home, face.marks, any(for it in face.numbers { length(it.lanes) == 0 }))
+  }
+  for it in face.exported {
+    let name = under(&c, home, all[it].name else "")
+    let own = types[it] else Checking.Known()
+    if own.why == .none { c.mean(name, .type, c.kept.put(&c.structs, Checking.Struct(name = name, type = own.type))) }
+    later(&c, name, .type, own.why)
+    let family = Families.around(&c, name)
+    if family != 0 and c.meaning(family).means == .nothing { c.mean(family, .family, 0) }
+  }
+  for it in face.functions { function(&c, under(&c, home, it.name), it, types) }
+  for it in face.functions {
+    let length = sat(length(it.name) - length(Checking.floating))
+    if it.name[length..] != Checking.floating { continue }
+    let first = c.meaning(under(&c, home, it.name[0..length]))
+    let second = c.meaning(under(&c, home, it.name))
+    if first.means != .function or second.means != .function { continue }
+    if let own = &c.functions.used()[first.at] { own.twin = second.at }
+  }
+  for it in face.scripts { script(&c, under(&c, home, it.name), it, types) }
+  for it in face.generics {
+    let name = under(&c, home, it.name)
+    let at = c.kept.put(&c.functions, Checking.Function(name = name, outside = ""))
+    let first = c.functions.count
+    for version in it.versions {
+      let own = under(&c, home, version.as.name)
+      function(&c, own, version.as, types)
+      let what = c.meaning(own)
+      if what.means != .function {
+        c.kept.push(&c.functions, Checking.Function(name = own, outside = "", why = what.why))
+      }
+      let row = &c.functions.used()[c.functions.count - 1] else { break }
+      row.whole = at
+      row.kind = Kinds.Kind(wrap(u8(version.kind))) else .none
+      row.lanes = version.lanes
+      c.shows(sat(c.functions.count - 1))
+    }
+    if let whole = &c.functions.used()[at] { whole.versions = Spans.since(at = first, end = c.functions.count) }
+    c.mean(name, .function, at)
+  }
+  for it in face.shows { Spent.believe(&c, (types[it.type] else Checking.Known()).type, it) }
+  for it in face.constants {
+    let of = all[it.type] else { break }
+    constant(&c, under(&c, home, it.name), it, types[it.type], of)
+  }
+}
+
+// Notes the function that begins the state of [module] for a test of this one, `state'begun`, which no interface tells
+// of ([Afresh]). A module that is raw or stands behind an interface, as [marks] says, has none. Whether `begin` reads
+// one of the numbers that only a world gives does not show, so if it [lacks] any the function is not asked for.
+positional fn begun_of(c: &Checking.Checking, module: [u8], marks: u32, lacks: bool) {
+  let name = under(&c, module, "state'begun")
+  if marks & (Interfaces.raw | Interfaces.implements | Interfaces.implements_raw) != 0 {
+    c.miss(name, .function, .state_that_a_test_makes)
+    return
+  }
+  if lacks {
+    c.miss(name, .function, .states_of_other_modules_in_tests)
+    return
+  }
+  let params = Spans.Span(at = c.params.count, count = 1)
+  c.kept.push(&c.params, Checking.Param(name = c.name("at"), type = Records.said(&c, owner_of(&c, module))))
+  let own = Checking.Function(name = name, params = params, effect = .sim, outside = "")
+  c.mean(name, .function, c.kept.put(&c.functions, own))
+}
+
+// Has [name] stand for what the checker cannot do yet, unless [why] says nothing.
+positional fn later(c: &Checking.Checking, name: u32, hides: Checking.Means, why: Reasons.Reason) {
+  if why != .none { c.miss(name, hides, why) }
+}
+
+// ---- Types
+
+struct Later { form: Interfaces.Form what: Reasons.Reason }
+
+const forms: [Later] = [
+  Later(form = .optional, what = .optional_values),
+  Later(form = .view, what = .views),
+  Later(form = .population, what = .worlds),
+  Later(form = .member, what = .worlds),
+  Later(form = .asking, what = .worlds)
+]
+
+// The type [it], which is made of those in [before].
+positional fn type(
+  c: &Checking.Checking,
+  it: Interfaces.Type,
+  before: [Checking.Known],
+  homes: &Homes,
+  room: &Supplies.Supply,
+) -> Checking.Known {
+  if it.form == .number or it.form == .ranged { return plain(&c, it) }
+  if it.form == .record or it.form == .begun or it.form == .given { return record(&c, it, before, &homes, &room) }
+  if it.form == .named {
+    return if it.marks == Interfaces.is_optional then kept(&c, it, before) else choice(&c, it, before, &homes, &room)
+  }
+  if it.form == .optional {
+    let of = before[it.of] else Checking.Known()
+    if of.why != .none { return of }
+    let own = Optionals.type_of(&c, of.type)
+    if Records.is_view(&c, of.type) and not Records.is_by_length(&c, own) {
+      return Checking.Known(why = .optional_views)
+    }
+    return Checking.Known(type = own)
+  }
+  if it.form == .reference or it.form == .array or (it.form == .view and not is_read(it)) {
+    return beside(&c, it, before)
+  }
+  if is_read(it) {
+    let of = before[it.of] else Checking.Known()
+    if of.why != .none { return of }
+    let is_written = it.marks & Interfaces.is_written != 0
+    let is_struct = c.row(of.type).is.form == .record and not is_written
+    if c.row(of.type).is.form == .population {
+      let marks: Types.Marks = if is_written then .none else .one
+      return Checking.Known(type = c.entered(Types.Type(form = .reference, marks = marks, of = of.type)))
+    }
+    if is_struct { return Checking.Known(type = c.entered(Types.Type(form = .reference, marks = .one, of = of.type))) }
+  }
+  let is_compared = it.form == .compared or it.form == .zeroed_and_compared
+  let is_zeroed = it.form == .zeroed or it.form == .zeroed_and_compared
+  if it.form == .open or is_compared or is_zeroed {
+    let marks: Types.Marks = (if is_compared then .compared else .none) | (if is_zeroed then .zeroed else .none)
+    return Checking.Known(
+      type = c.entered(Types.Type(form = .open, count = it.count, name = c.run(it.name), marks = marks)),
+    )
+  }
+  if it.form == .owner { return Checking.Known(type = owner_of(&c, it.name)) }
+  if it.form == .behaviour {
+    let gives = before[it.of] else Checking.Known()
+    let parts: &[Types.Part] = c.kept.zeros(length(it.members))
+    for k in 0..min(length(parts), length(it.members)) {
+      let own = before[it.members[k].type] else Checking.Known()
+      if own.why != .none { return own }
+      parts[k] = Types.Part(name = c.run(it.members[k].name), type = own.type)
+    }
+    if gives.why != .none { return gives }
+    let types = &c.types[0] else { return Checking.Known() }
+    return Checking.Known(
+      type = c.entered(Types.Type(form = .behaviour, of = gives.type, parts = types.enter_parts(parts))),
+    )
+  }
+  if it.form == .table {
+    let of = before[it.of] else Checking.Known()
+    if of.why != .none { return of }
+    return Checking.Known(type = Tables.type_of(&c, of.type, it.count).type)
+  }
+  // A function that gives nothing gives this.
+  if it.form == .special and it.name == "nothing" { return Checking.Known() }
+  if it.form == .special and it.name == "Host" {
+    return Checking.Known(type = c.entered(Types.Type(form = .special, name = c.run("Host"))))
+  }
+  return first(for one in forms where one.form == it.form { Checking.Known(why = one.what) })
+      else Checking.Known(why = .types_of_another_kind)
+}
+
+// A view, a reference or an array.
+// Whether [it] stands for one value that is read where it lies.
+positional fn is_read(it: Interfaces.Type) -> bool { return it.form == .view and it.marks & Interfaces.is_one != 0 }
+
+positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Checking.Known]) -> Checking.Known {
+  let of = before[it.of] else Checking.Known()
+  if of.why != .none { return of }
+  var own = Types.Type(form = .reference, of = of.type)
+  if it.form == .array {
+    own.form = .array
+    own.count = it.count
+  } else if it.form == .view {
+    own.form = .view
+    own.count = it.count
+    own.marks = (if it.marks & Interfaces.is_written != 0 then .writes else .none)
+        | (if it.count != 0 then .sized else .none)
+  }
+  return Checking.Known(type = c.entered(own))
+}
+
+positional fn note_home(homes: &Homes, room: &Supplies.Supply, home: [u8]) {
+  if not any(for one in homes.all.used() { one == home }) { room.push(&homes.all, home) }
+}
+
+positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Checking.Known {
+  let kind = kind_of(it.kind)
+  let is_real = kind == .float32 and it.form == .number and it.count >= 1 and it.count <= 4
+  if not is_real and not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
+    return Checking.Known(why = .floats)
+  }
+  let lanes: u8 = clamp(it.count, 1, 32)
+  if it.form == .number { return Checking.Known(type = c.plain_of(Pir.vector(kind = kind, lanes = lanes))) }
+  return Checking.Known(type = limited(&c, kind, lanes, it.low, it.high))
+}
+
+/// The type of [lanes] numbers of [kind] from [first] to [last], which are the lowest bytes of these.
+export positional fn limited(c: &Checking.Checking, kind: Kinds.Kind, lanes: u8, first: [u8], last: [u8]) -> u32 {
+  let low = end(&c, kind, first)
+  let high = end(&c, kind, last)
+  return c.entered(Types.Type(form = .plain, kind = kind, lanes = lanes, low = low, high = high))
+}
+
+positional fn kind_of(number: u32) -> Kinds.Kind { return Kinds.Kind(wrap(u8(number))) else .none }
+
+// An end of a range of [kind] as [Types.Type.low], of the lowest [bytes] of it.
+positional fn end(c: &Checking.Checking, kind: Kinds.Kind, bytes: [u8]) -> u32 {
+  let last = bytes[wrap(length(bytes) - 1)] else 0
+  let all = stack([u8; 32])
+  for k in 0..32 { all[k] = bytes[k] else if last >= 128 and kind.sort() != .unsigned then 255 else 0 }
+  return c.run(all)
+}
+
+positional fn record(
+  c: &Checking.Checking,
+  it: Interfaces.Type,
+  before: [Checking.Known],
+  homes: &Homes,
+  room: &Supplies.Supply,
+) -> Checking.Known {
+  if it.home == "" { return Checking.Known(why = .types_of_another_kind) }
+  let parts: &[Types.Part] = c.kept.zeros(length(it.members))
+  for k in 0..min(length(parts), length(it.members)) {
+    let one = it.members[k]
+    let own = before[one.type] else Checking.Known()
+    if own.why != .none { return own }
+    let start = if one.begins == 0 then 0 else run(&c, one.lanes)
+    parts[k] = Types.Part(name = c.run(one.name), type = own.type, was = Lineages.listed(&c, one.was), start = start)
+  }
+  let given: &[u32] = c.kept.zeros(length(it.given))
+  for k in 0..min(length(given), length(it.given)) {
+    let own = before[it.given[k]] else Checking.Known()
+    if own.why != .none { return own }
+    given[k] = own.type
+  }
+  note_home(&homes, &room, it.home)
+  let says = claims(&c, it.facts)
+  if says.count != length(it.facts) { return Checking.Known(why = .where_of_other_sums) }
+  if says.count != 0 { c.is_tied = true }
+  let types = &c.types[0] else { return Checking.Known() }
+  let begins = Tied.marks(&c, Claims.of(&c, says), parts)
+  return Checking.Known(
+    type = c.entered(Types.Type(
+      form = .record,
+      facts = Tied.pack(&c, says),
+      given = if length(given) == 0 then 0 else types.enter_types(given),
+      marks = begins | (if it.marks & Interfaces.by_order != 0 then .positional else .none),
+      name = c.run(it.name),
+      home = c.run(it.home),
+      parts = types.enter_parts(parts),
+      retired = Lineages.listed(&c, it.gone),
+    )),
+  )
+}
+
+// An optional value that something keeps, which is an enum of `none` and `some`.
+positional fn kept(c: &Checking.Checking, it: Interfaces.Type, before: [Checking.Known]) -> Checking.Known {
+  let some = it.variants[1] else { return Checking.Known(why = .types_of_another_kind) }
+  let of = before[wrap(some.type - 1)] else { return Checking.Known(why = .types_of_another_kind) }
+  if of.why != .none { return of }
+  return Checking.Known(type = Payloads.optional_type(&c, of.type, 0))
+}
+
+// An enum or a set of flags.
+positional fn choice(
+  c: &Checking.Checking,
+  it: Interfaces.Type,
+  before: [Checking.Known],
+  homes: &Homes,
+  room: &Supplies.Supply,
+) -> Checking.Known {
+  if it.home == "" { return Checking.Known(why = .types_of_another_kind) }
+  for one in it.variants {
+    if one.type == 0 { continue }
+    let of = before[wrap(one.type - 1)] else Checking.Known()
+    if of.why != .none { return of }
+  }
+  let parts = variants(&c, it.variants, before, kind_of(it.kind))
+  let retired = variants(&c, it.retired, before, kind_of(it.kind))
+  note_home(&homes, &room, it.home)
+  let types = &c.types[0] else { return Checking.Known() }
+  return Checking.Known(
+    type = c.entered(Types.Type(
+      form = .choice,
+      kind = kind_of(it.kind),
+      marks = if it.marks == Interfaces.is_set then .set
+          else if it.marks == Interfaces.is_numbered then .numbered
+          else .none,
+      name = c.run(it.name),
+      home = c.run(it.home),
+      parts = types.enter_parts(parts),
+      retired = types.enter_parts(retired),
+    )),
+  )
+}
+
+positional fn variants(
+  c: &Checking.Checking,
+  all: [Interfaces.Variant],
+  before: [Checking.Known],
+  kind: Kinds.Kind,
+) -> [Types.Part] {
+  let parts: &[Types.Part] = c.kept.zeros(length(all))
+  for k in 0..min(length(parts), length(all)) {
+    let type = if all[k].type == 0 then 0 else (before[wrap(all[k].type - 1)] else Checking.Known()).type
+    let own = Types.Part(
+      name = c.run(all[k].name),
+      type = type,
+      was = Lineages.listed(&c, all[k].was),
+      bare = Lineages.listed(&c, all[k].bare),
+      // The interface carries the bits, even for the negative variants of a signed enum.
+      number = c.limit(if kind.is_signed() then Bounds.cyclic(kind, Edges.of(all[k].number)).at else all[k].number),
+    )
+    parts[k] = if type == 0 then own else Payloads.begins(&c, own)
+  }
+  return parts
+}
+
+// The run of [lanes], as [Types.Part.start].
+positional fn run(c: &Checking.Checking, lanes: [Interfaces.Lane]) -> u32 {
+  let bytes: &[u8] = c.kept.zeros(16 * length(lanes))
+  for k in 0..length(lanes) {
+    let to = &bytes[16 * k..16 * k + 16] else { break }
+    store(u64, to[0..8], lanes[k].low)
+    store(u64, to[8..16], lanes[k].high)
+  }
+  return c.run(bytes)
+}
+
+// ---- Functions and constants
+
+positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function, types: [Checking.Known]) {
+  let gives = types[it.gives] else Checking.Known()
+  var why = gives.why
+  for one in it.takes { if why == .none { why = (types[one] else Checking.Known()).why } }
+  let effect = Pir.Effect(wrap(u8(it.effect))) else .node
+  later(&c, name, .function, why)
+  if why != .none { return }
+  var own = Checking.Function(
+    name = name,
+    params = Spans.Span(at = c.params.count, count = wrap(u32(length(it.takes)))),
+    opens = Spans.Span(at = c.opens.count),
+    gives = Records.said(&c, gives.type),
+    is_positional = it.positional,
+    effect = effect,
+    outside = it.outside,
+    asker = it.asker,
+  )
+  for k in 0..length(it.takes) {
+    let type = (types[it.takes[k]] else Checking.Known()).type
+    if Optionals.is_one(&c, type) {
+      later(&c, name, .constant, .optional_values)
+      return
+    }
+    c.kept.push(&c.params, Checking.Param(name = c.name(it.names[k] else ""), type = Records.said(&c, type)))
+    Opens.note(&c, type, own.opens.at)
+  }
+  Opens.note(&c, gives.type, own.opens.at)
+  own.opens.count = sat(c.opens.count - own.opens.at)
+  own.claims = claims(&c, it.facts)
+  if own.claims.count != length(it.facts) {
+    later(&c, name, .constant, .where_of_other_sums)
+    return
+  }
+  let at = c.kept.put(&c.functions, own)
+  Loans.take(&c, at, it.keeping, it.keeps)
+  Spent.take(&c, at, it.tells)
+  c.mean(name, .function, at)
+}
+
+// Notes a script, for which only an input can ask.
+positional fn script(c: &Checking.Checking, name: u32, it: Interfaces.Function, types: [Checking.Known]) {
+  let gives = types[it.gives] else Checking.Known()
+  var why = gives.why
+  for one in it.takes { if why == .none { why = (types[one] else Checking.Known()).why } }
+  later(&c, name, .script, why)
+  if why != .none { return }
+  let own = Checking.Function(
+    name = name,
+    params = Spans.Span(at = c.params.count, count = wrap(u32(length(it.takes)))),
+    gives = Records.said(&c, gives.type),
+    effect = .sim,
+    outside = it.outside,
+    asker = it.asker,
+    waits = true,
+  )
+  for k in 0..length(it.takes) {
+    let type = Records.said(&c, (types[it.takes[k]] else Checking.Known()).type)
+    c.kept.push(&c.params, Checking.Param(name = c.name(it.names[k] else ""), type = type))
+  }
+  c.mean(name, .script, c.kept.put(&c.functions, own))
+}
+
+// What [all] says, or less if some of it is no claim.
+positional fn claims(c: &Checking.Checking, all: [Interfaces.Fact]) -> Spans.Span {
+  let at = c.claims.count
+  for one in all {
+    let made = stack(Checking.Claim)
+    made.said = c.run(one.said)
+    made.plus = number_of(one.plus)
+    for k in 0..length(one.terms) {
+      let name = one.terms[k]
+      Checking.claim_name(
+        &made,
+        u32(min(k, Checking.most_claimed)),
+        Checking.Claimed(
+          of = if name.of == 0 then Claims.result else name.of - 1,
+          leaf = name.leaf,
+          lane = name.lane,
+          times = clamp(number_of(name.times)),
+        ),
+      )
+    }
+    if length(one.terms) <= Checking.most_claimed { c.kept.push(&c.claims, made) }
+  }
+  return Spans.since(at = at, end = c.claims.count)
+}
+
+// The whole number that [text] is in decimals.
+positional fn number_of(text: [u8]) -> i256 {
+  var value: i256 = 0
+  for byte in unsigned(text) { value = sat(sat(clamp(value, 0, 1i256 << 200) * 10) + byte) - '0' }
+  return if length(text) > 0 and text[0] == '-' then sat(0 - value) else value
+}
+
+/// Puts the function [at], which another module shows, among those of others that the code of this one calls.
+export positional fn use(c: &Checking.Checking, at: u32) {
+  let own = &c.functions.used()[at] else { return }
+  if own.is_used or own.node != 0 { return }
+  own.is_used = true
+  let m = &c.module
+  let name = c.names.text(own.name)
+  var point: u32 = 0
+  for k in 0..length(name) { if name[k] == '.' { point = wrap(u32(k)) } }
+  let takes = m.types.count
+  for one in c.params_of(own.params) { types(&c, one.type.type) }
+  let gives = m.types.count
+  types(&c, own.gives.type)
+  let row = Pir.External(
+    name = c.symbol(own.name),
+    effect = own.effect,
+    library = c.symbol(c.name(name[0..point])),
+    symbol = c.symbol(c.name(name[u64(point) + 1..] else "")),
+    takes = Spans.since(at = takes, end = gives),
+    gives = Spans.since(at = gives, end = m.types.count),
+  )
+  c.kept.push(&m.externals, row)
+}
+
+/// Puts the numbers that a value of [type] is behind [Pir.Module.types].
+export positional fn types(c: &Checking.Checking, type: u32) {
+  let all = Records.leaves(&c, type)
+  for nth in 0..all.count {
+    let one = c.numbers.get(all.at + nth) else { break }
+    var own = c.held_as(one.kind, one.type)
+    own.kind = Limbs.part(one.kind)
+    for _ in 0..Limbs.count(one.kind) { c.kept.push(&c.module.types, own) }
+  }
+}
+
+positional fn constant(
+  c: &Checking.Checking,
+  name: u32,
+  it: Interfaces.Constant,
+  type: Checking.Known,
+  of: Checking.Spelled,
+) {
+  let own = stack(Checking.Constant(name = name, is_worked = true))
+  if of.form == .exact {
+    own.found = exact(&c, of)
+    if own.found.gives == .nothing {
+      later(&c, name, .constant, .formulas)
+      return
+    }
+  } else if type.why != .none {
+    later(&c, name, .constant, type.why)
+    return
+  } else {
+    own.type = Records.said(&c, type.type)
+    let is = c.row(type.type).is
+    if is.form == .table {
+      own.table = table(&c, name, is, it.lanes)
+    } else if own.type.kind == .none {
+      own.start = begun(&c, type.type, it.lanes)
+    } else {
+      own.found = Records.number_at(&c, own.type.kind, c.text(run(&c, it.lanes)), 0, c.draft.here())
+      own.found.after = Checking.nowhere
+    }
+  }
+  if own.table == 0 and is_listed(&c, type.type) {
+    later(&c, name, .constant, .lists)
+    return
+  }
+  c.mean(name, .constant, c.kept.put(&c.constants, own))
+}
+
+// Whether a value of [type], or an element of that table, has a list of numbers in it. The bytes of an interface have
+// those among the texts.
+positional fn is_listed(c: &Checking.Checking, type: u32) -> bool {
+  return nested_listed(&c, type) else true
+}
+
+positional fn nested_listed(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .view { return is.of != c.plain(.u8) }
+  if is.form == .table { return is_listed(&c, is.of) }
+  return any(for one in c.members(type) { is_listed(&c, one.type) })
+}
+
+// The first [count] of [lanes] as numbers, and the bytes in all others: of a constant these are its texts.
+positional fn numbers(c: &Checking.Checking, lanes: [Interfaces.Lane], count: u64) -> &[u128] {
+  let all: &[u128] = c.kept.zeros(min(count, length(lanes)))
+  for k in 0..min(length(all), length(lanes)) { all[k] = (u128(lanes[k].high) << 64) | lanes[k].low }
+  return all
+}
+
+positional fn texts(c: &Checking.Checking, lanes: [Interfaces.Lane], from: u64) -> [u8] {
+  return c.text(run(&c, lanes[from..] else lanes[0..0]))
+}
+
+// The run of the value of [type] in [lanes], as [Checking.Constant.start].
+positional fn begun(c: &Checking.Checking, type: u32, lanes: [Interfaces.Lane]) -> u32 {
+  if c.row(type).traits & .holds_view == .none { return run(&c, lanes) }
+  let count = Records.widths(&c, Records.leaves(&c, type))
+  let all = numbers(&c, lanes, count)
+  Tables.unpooled(&c, type, all, texts(&c, lanes, count))
+  let bytes: &[u8] = c.kept.zeros(16 * length(all))
+  for k in 0..length(all) { if let to = &bytes[16 * k..16 * k + 16] { store(u128, to, all[k]) } }
+  return c.run(bytes)
+}
+
+// 1 more than the number of the table [name] of the type [is], or 0 if it holds what no table does.
+positional fn table(c: &Checking.Checking, name: u32, is: Types.Type, lanes: [Interfaces.Lane]) -> u32 {
+  if is_listed(&c, is.of) { return 0 }
+  let row = Tables.as_array(&c, is.of)
+  let cells = Records.cells(&c, row)
+  let rows = sat(is.count * cells.count)
+  let count = u64(rows) * Records.widths(&c, Records.leaves(&c, cells.of))
+  let made = Tables.add(&c, name, cells.of, rows, numbers(&c, lanes, count), texts(&c, lanes, count))
+  if row != cells.of { Tables.in_rows(&c, made, row) }
+  return made
+}
+
+// The number without a type that [it] is, or nothing if that is too long.
+positional fn exact(c: &Checking.Checking, it: Checking.Spelled) -> Checking.Found {
+  let digits = unsigned(it.home)
+  let is_below = length(digits) < length(it.home)
+  if it.marks & Interfaces.is_whole != 0 {
+    let size = Edges.parsed(digits) else { return Checking.Found() }
+    return c.number_of(.none, if is_below then size.turned() else size, Checking.nowhere)
+  }
+  if length(digits) > 60 or length(it.name) > 60 { return Checking.Found() }
+  return Checking.Found(
+    gives = .fraction,
+    fresh = true,
+    digits = c.run(c.kept.joined([digits, "/", it.name])),
+    range = Bounds.exactly(if is_below then -1 else 1),
+  )
+}
+
+// [text] without a sign before it.
+positional fn unsigned(text: [u8]) -> [u8] { return if length(text) > 0 and text[0] == '-' then text[1..] else text }

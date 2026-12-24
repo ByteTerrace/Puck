@@ -1,0 +1,9 @@
+// edits mend it
+// says S004 suggestion
+struct Lever { dir: fixed64x2 in -1..=1 held: u16 }
+world Hall {
+  rate 60
+  // says N004 placeholder
+  Lift(lever = pad)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

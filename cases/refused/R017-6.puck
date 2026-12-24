@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R017 placeholder
+fn f(p: fixed64x2, q: fixed64x2) -> bool { return p == q * 0.5 }

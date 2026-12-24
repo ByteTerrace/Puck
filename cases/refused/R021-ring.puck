@@ -1,0 +1,20 @@
+// A ring says of itself no more than its memory has room for, so none is left with elements that it cannot show.
+module Shorter
+import Rings
+// says R021 placeholder
+fn f(ring: &Rings.Ring(u8), n: u32 in 0..=4) { ring.memory = ring.memory[0..n] else { return } }
+
+module Longer
+import Rings
+// says R021 placeholder
+fn f(ring: &Rings.Ring(u8), n: u32) { ring.count = n }
+
+module Beyond
+import Rings
+// says R021 placeholder
+fn f(ring: &Rings.Ring(u8), n: u32) { ring.head = n }
+
+module Made
+import Rings
+// says R021 placeholder
+fn f(memory: &[u8], n: u32) -> u32 { let ring = stack(Rings.Ring(memory = memory, count = n)) return ring.count }

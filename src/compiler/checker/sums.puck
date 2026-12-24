@@ -1,0 +1,463 @@
+/// Sums of several values, each times a number, and whether one is at most 0 by what is known of others: of `k <
+/// length(v) / 16` follows that `k * 16 + 16 <= length(v)`, and of `i < rows` and `rows + n <= length(v)` that `i + n
+/// <= length(v)`.
+///
+/// Each fact of [Learned.Learned.facts] says that some sum is at most 0, and so does each end of a sum that a condition
+/// made less, as `lanes + nth >= 4` does where it does not hold. Taking it away as often as it takes a value out of the
+/// sum in question leaves a sum that is no less, and is asked in turn, a few times over: the step of Fourier and
+/// Motzkin. What two values say of each other alone [Learned.proves] knows, and better.
+module Sums
+import Bounds
+import Draft
+import Edges
+import Learned
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+// The most values of a sum.
+const most_parts: u32 = 6
+
+// The most sums that one question looks at.
+const patience: u32 = 60
+
+// The most facts that are taken away one after the other.
+const most_steps: u32 = 4
+
+// The same for a first look, which finds a short proof before the ways around it take all the patience.
+const first_steps: u32 = 2
+
+// The most of what is known that says together how much a sum can be.
+const total_steps: u32 = 3
+
+// How deep the sums within a sum are looked at.
+const most_nested: u32 = 8
+
+// The greatest number that is kept. Beyond it nobody knows whether a sum of a few still fits.
+const far: i256 = 1 << 160
+
+struct Sum {
+  parts: [Learned.Part; most_parts]
+  count: u32 in 0..=most_parts
+  plus: i256
+  fails: bool  // Whether it has more than there is room for.
+}
+
+struct Quest { left: u32 in 0..=patience }
+
+// Has [of] be the sum of nothing. What lies past its count nobody reads, so it stays.
+positional fn begin(of: &Sum) {
+  of.count = 0
+  of.plus = 0
+  of.fails = false
+}
+
+// Has [to] be [sum].
+positional fn take(to: &Sum, sum: &Sum) {
+  for k in 0..sum.count { to.parts[k] = sum.parts[k] }
+  to.count = sum.count
+  to.plus = sum.plus
+  to.fails = sum.fails
+}
+
+// Adds [times] times the value [of].
+positional fn add(to: &Sum, of: u32, times: i256) {
+  if times < -far or times > far { to.fails = true }
+  for k in 0..to.count {
+    if to.parts[k].of != of { continue }
+    let all = sat(to.parts[k].times + times)
+    to.parts[k].times = all
+    if all < -far or all > far { to.fails = true }
+    if all == 0 {
+      let last = sat(to.count - 1)
+      to.parts[k] = to.parts[last]
+      to.count = last
+    }
+    return
+  }
+  if times == 0 { return }
+  to.parts[to.count] = Learned.Part(of, times) else {
+    to.fails = true
+    return
+  }
+  to.count = min(to.count, most_parts - 1) + 1
+}
+
+positional fn add_number(to: &Sum, number: i256) {
+  to.plus = sat(to.plus + number)
+  if to.plus < -far or to.plus > far { to.fails = true }
+}
+
+// Adds [times] times [value], as the values and the number that it is made of.
+positional fn gather(d: &Draft.Draft, to: &Sum, value: u32, times: i256) { nested(&d, &to, value, times, most_nested) }
+
+positional fn nested(d: &Draft.Draft, to: &Sum, value: u32, times: i256, left: u32 in 0..=most_nested) depth 9 {
+  let (of, plus) = Learned.term(&d, value)
+  add_number(&to, sat(plus * times))
+  if of == nowhere or to.fails { return }
+  let maker = d.code.maker(of)
+  let step = d.code.step(maker)
+  if left == 0 or maker == nowhere or not Learned.is_whole(&d, of) or not Draft.is_exact(step) {
+    add(&to, of, times)
+    return
+  }
+  let first = d.code.read_at(maker, 0)
+  let second = d.code.read_at(maker, 1)
+  if step.op == .add or step.op == .subtract {
+    nested(&d, &to, first, times, left - 1)
+    nested(&d, &to, second, if step.op == .add then times else sat(0 - times), left - 1)
+    return
+  }
+  if step.op == .multiply {
+    let one = Draft.known(&d, first)[0].range
+    let two = Draft.known(&d, second)[0].range
+    if two.is_one() {
+      nested(&d, &to, first, sat(times * two.low.near()), left - 1)
+      return
+    }
+    if one.is_one() {
+      nested(&d, &to, second, sat(times * one.low.near()), left - 1)
+      return
+    }
+  }
+  add(&to, of, times)
+}
+
+// How often [of] is in [all].
+positional fn times_of(all: &Sum, of: u32) -> i256 {
+  return first(for k in 0..all.count where all.parts[k].of == of { all.parts[k].times }) else 0
+}
+
+// The most that [times] times a number of [range] is.
+positional fn end_times(range: Bounds.Range, times: i256) -> Edges.End {
+  return (if times > 0 then range.high else range.low).times(Edges.of(times))
+}
+
+// Whether [sum] is at most 0.
+positional fn is_low(
+  l: &Learned.Learned,
+  d: &Draft.Draft,
+  sum: &Sum,
+  quest: &Quest,
+  steps: u32 in 0..=most_steps,
+) -> bool depth 5 bound 4096 {
+  if sum.fails or quest.left == 0 { return false }
+  quest.left = sat(quest.left - 1)
+  var most = Edges.of(sum.plus)
+  for part in sum.parts[0..sum.count] {
+    let range = l.proved(&d, part.of)
+    if range.is_empty() { return true }
+    most = most.plus(end_times(range, part.times))
+  }
+  if most.near() <= 0 { return true }
+  if steps == 0 { return false }
+  let rest = stack(Sum)
+  for k in 0..sum.count {
+    if quest.left == 0 { return false }
+    let part = sum.parts[k]
+    // `4 * (n / 4)` is at most `n`, and at least `n - 3`.
+    if let whole = quotient(&d, part.of) {
+      if whole.times > 0 and part.times % whole.times == 0 {
+        let times = part.times / whole.times
+        take(&rest, &sum)
+        add(&rest, part.of, sat(0 - part.times))
+        gather(&d, &rest, whole.of, times)
+        if times < 0 { add_number(&rest, sat(sat(0 - times) * sat(whole.times - 1))) }
+        if is_low(&l, &d, &rest, &quest, steps - 1) { return true }
+      }
+    }
+    for nth in 0..2 {
+      let next = Learned.beside(&d, part.of, nth, part.times > 0) else { continue }
+      take(&rest, &sum)
+      add(&rest, part.of, sat(0 - part.times))
+      gather(&d, &rest, next.of, part.times)
+      // With a negative coefficient we substitute a lower bound. If x >= y + gap, then
+      // -x <= -y - gap. In either direction the gap is subtracted once for each copy.
+      let copies = if part.times < 0 then sat(0 - part.times) else part.times
+      add_number(&rest, sat(0 - sat(next.plus * copies)))
+      if rest.count <= sum.count and is_low(&l, &d, &rest, &quest, steps - 1) { return true }
+    }
+  }
+  let ends = sat(l.changed.count * 2)
+  let facts = sat(l.facts.count + ends)
+  let known = stack(Sum)
+  for k in 0..sat(facts + l.known.count) {
+    if quest.left == 0 { return false }
+    begin(&known)
+    let says = if k < ends then end_of(&l, &d, k, &known)
+        else if k < facts then fact(&l, &d, k - ends, &sum, &known)
+        else claim(&l, &d, k - facts, &known)
+    if not says or known.fails { continue }
+    // What is known goes against itself, so that nothing gets here.
+    if known.count == 0 and known.plus > 0 { return true }
+    var times: i256 = 0
+    for part in known.parts[0..known.count] {
+      let own = max(times_of(&sum, part.of), -far)
+      if part.times == 0 or own % part.times != 0 { continue }
+      let often = own / part.times
+      if often > 0 and (times == 0 or often < times) { times = often }
+    }
+    if times == 0 { continue }
+    take(&rest, &sum)
+    for part in known.parts[0..known.count] { add(&rest, part.of, sat(0 - sat(part.times * times))) }
+    add_number(&rest, sat(0 - sat(known.plus * times)))
+    if rest.count <= sum.count and is_low(&l, &d, &rest, &quest, steps - 1) { return true }
+  }
+  return false
+}
+
+// The same, asked for a short proof first.
+positional fn is_shown(l: &Learned.Learned, d: &Draft.Draft, sum: &Sum) -> bool {
+  let quest = stack(Quest(left = patience))
+  if is_low(&l, &d, &sum, &quest, first_steps) { return true }
+  quest.left = patience
+  return is_low(&l, &d, &sum, &quest, most_steps)
+}
+
+// Puts into [known] what the fact at [nth] says to be at most 0, unless that has nothing to do with [sum].
+positional fn fact(l: &Learned.Learned, d: &Draft.Draft, nth: u32, sum: &Sum, known: &Sum) -> bool {
+  let fact = l.facts.get(nth) else { return false }
+  let takes = times_of(&sum, fact.low) > 0 or times_of(&sum, fact.high) < 0
+  if not takes and not is_sum(&d, fact.low) and not is_sum(&d, fact.high) { return false }
+  // low + gap - high is at most 0.
+  gather(&d, &known, fact.low, 1)
+  gather(&d, &known, fact.high, -1)
+  add_number(&known, fact.gap)
+  return true
+}
+
+// The same for the sum at [nth] of those that are known to be at most 0 since a claim says so.
+positional fn claim(l: &Learned.Learned, d: &Draft.Draft, nth: u32, known: &Sum) -> bool {
+  let sum = l.sums.get(l.known.get(nth) else nowhere) else { return false }
+  put(&l, &d, &known, sum)
+  return true
+}
+
+// Adds the values and the number of [sum].
+positional fn put(l: &Learned.Learned, d: &Draft.Draft, to: &Sum, sum: Learned.Sum) {
+  for k in 0..sum.parts.count {
+    let part = l.parts.get(sum.parts.at + k) else { break }
+    gather(&d, &to, part.of, part.times)
+  }
+  add_number(&to, sum.plus)
+}
+
+// The same for how a value of [sum] lies to one of the two that it is made of: `a / 2` is at most `a`.
+positional fn made_of(d: &Draft.Draft, sum: &Sum, nth: u32, known: &Sum) -> bool {
+  let part = sum.parts[nth / 2] else { return false }
+  let is_above = part.times > 0
+  let other = Learned.beside(&d, part.of, nth % 2, is_above) else { return false }
+  let sign: i256 = if is_above then 1 else -1
+  add(&known, part.of, sign)
+  gather(&d, &known, other.of, 0 - sign)
+  add_number(&known, other.plus)
+  return true
+}
+
+// The same for an end of a sum that a condition made less: the greatest number for an even [nth], else the least. Of a
+// value that is no sum its range says that already.
+positional fn end_of(l: &Learned.Learned, d: &Draft.Draft, nth: u32, known: &Sum) -> bool {
+  let was = l.changed.get(nth / 2) else { return false }
+  if not is_sum(&d, was.value) { return false }
+  let range = l.proved(&d, was.value)
+  let is_most = nth % 2 == 0
+  gather(&d, &known, was.value, if is_most then 1 else -1)
+  add_number(&known, if is_most then range.high.turned().near() else range.low.near())
+  return known.count > 1
+}
+
+positional fn is_sum(d: &Draft.Draft, value: u32) -> bool {
+  let step = d.code.step(d.code.maker(value))
+  return step.op == .add or step.op == .subtract or step.op == .multiply
+}
+
+// What [value] is a part of, and which, if it is a number that is not negative divided by a constant.
+positional fn quotient(d: &Draft.Draft, value: u32) -> Learned.Part? {
+  let maker = d.code.maker(value)
+  if maker == nowhere or not Learned.is_whole(&d, value) { return none }
+  let op = d.code.step(maker).op
+  if op != .divide and op != .shift_right { return none }
+  let first = d.code.read_at(maker, 0)
+  let by = Draft.known(&d, d.code.read_at(maker, 1))[0].range
+  if Draft.known(&d, first)[0].range.low.near() < 0 or not by.is_one() { return none }
+  let number = by.low.held() else { return none }
+  if op == .shift_right and number >= 0 { return Learned.Part(first, 1i256 << clamp(number, 0, 128)) }
+  return if op == .divide and number > 0 then Learned.Part(first, number) else none
+}
+
+/// Whether [a] and [more] is at most [b]. A maximum must meet the bound in both operands, and a minimum on the right
+/// must cover the sum in both. In particular, `max(r + b, 0) < b` where `r < 0` and `b > 0`.
+export positional fn is_below(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
+  if l.proves(&d, a, more, b) or proves(&l, &d, a, more, b) { return true }
+  let high = d.code.maker(Learned.plain(&d, a))
+  if high != nowhere and d.code.step(high).op == .greatest and Learned.is_whole(&d, a) {
+    let x = d.code.read_at(high, 0)
+    let y = d.code.read_at(high, 1)
+    if (l.proves(&d, x, more, b) or proves(&l, &d, x, more, b))
+        and (l.proves(&d, y, more, b) or proves(&l, &d, y, more, b)) {
+      return true
+    }
+  }
+  let maker = d.code.maker(Learned.plain(&d, b))
+  if maker == nowhere or d.code.step(maker).op != .least or not Learned.is_whole(&d, b) { return false }
+  let one = d.code.read_at(maker, 0)
+  let two = d.code.read_at(maker, 1)
+  return (l.proves(&d, a, more, one) or proves(&l, &d, a, more, one))
+      and (l.proves(&d, a, more, two) or proves(&l, &d, a, more, two))
+}
+
+/// Between which numbers [a] lies together with [times] times [b], which is 1 or -1, or alone if [b] is `nowhere`, by
+/// what the claims say that are known. The end counts, and not only whether it is low enough: it says how wide a number
+/// has to be.
+export positional fn total(l: &Learned.Learned, d: &Draft.Draft, a: u32, b: u32, times: i256) -> Bounds.Range {
+  let ends = stack([Edges.End; 2])
+  for side in 0..2 {
+    let sum = stack(Sum)
+    let sign: i256 = if side == 0 then -1 else 1
+    gather(&d, &sum, a, sign)
+    if b != nowhere { gather(&d, &sum, b, sat(sign * times)) }
+    let quest = stack(Quest(left = patience))
+    ends[side] = if sum.fails then Edges.most else most(&l, &d, &sum, &quest, total_steps)
+  }
+  return Bounds.Range(low = ends[0].turned(), high = ends[1])
+}
+
+// The most that [sum] can be: what the ranges of its values say, or something known and the most of what is left of the
+// sum beside it.
+positional fn most(
+  l: &Learned.Learned,
+  d: &Draft.Draft,
+  sum: &Sum,
+  quest: &Quest,
+  steps: u32 in 0..=total_steps,
+) -> Edges.End depth 4 bound 4096 {
+  var end = Edges.of(sum.plus)
+  for part in sum.parts[0..sum.count] {
+    let range = l.range(&d, part.of)
+    if range.is_empty() { return Edges.least }
+    end = end.plus(end_times(range, part.times))
+  }
+  let (one, two) = (sum.parts[0].times, sum.parts[1].times)
+  let is_pair = sum.count == 2 and ((one == 1 and two == -1) or (one == -1 and two == 1))
+  if is_pair {
+    let first = if sum.parts[0].times == 1 then 0 else 1
+    let gap = Learned.at_least(l.above(&d, sum.parts[first].of, sum.parts[1 - first].of))
+    end = end.lesser(Edges.of(sum.plus).minus(gap))
+  }
+  if steps == 0 or quest.left == 0 { return end }
+  quest.left = sat(quest.left - 1)
+  let ends = sat(l.changed.count * 2)
+  let facts = sat(l.facts.count + ends)
+  let claims = sat(facts + l.known.count)
+  let rest = stack(Sum)
+  let known = stack(Sum)
+  for k in 0..sat(claims + sum.count * 2) {
+    let is_made = k >= claims
+    if k >= ends and (k < facts or is_made) and is_pair { continue }
+    begin(&known)
+    let says = if k < ends then end_of(&l, &d, k, &known)
+        else if k < facts then fact(&l, &d, k - ends, &sum, &known)
+        else if is_made then made_of(&d, &sum, k - claims, &known)
+        else claim(&l, &d, k - facts, &known)
+    let fits = any(for part in known.parts[0..known.count] { times_of(&sum, part.of) == part.times })
+    if not says or known.fails or not fits { continue }
+    take(&rest, &sum)
+    for part in known.parts[0..known.count] { add(&rest, part.of, sat(0 - part.times)) }
+    add_number(&rest, sat(0 - known.plus))
+    if rest.fails { continue }
+    // Of what has more values than before only the ranges are asked.
+    end = end.lesser(most(&l, &d, &rest, &quest, if rest.count > sum.count then 0 else steps - 1))
+  }
+  return end
+}
+
+/// Whether something that is known says outright that the sum [nth] of [Learned.Learned.sums] is at most 0, or what the
+/// values are made of. No step beyond that is taken.
+export positional fn is_told(l: &Learned.Learned, d: &Draft.Draft, nth: u32) -> bool {
+  let own = l.sums.get(nth) else { return false }
+  for k in 0..own.parts.count {
+    let part = l.parts.get(own.parts.at + k) else { break }
+    let maker = d.code.maker(part.of)
+    if maker != nowhere and d.code.step(maker).op == .constant { return false }
+  }
+  let sum = stack(Sum)
+  put(&l, &d, &sum, own)
+  if is_known(&l, &d, &sum) { return true }
+  // The least of two numbers is at most what each is.
+  for k in 0..sum.count {
+    let part = sum.parts[k]
+    let maker = d.code.maker(Learned.plain(&d, part.of))
+    let bounds: Pir.Op = if part.times > 0 then .least else .greatest
+    if maker == nowhere or d.code.step(maker).op != bounds { continue }
+    for side in 0..2 {
+      let rest = stack(Sum)
+      take(&rest, &sum)
+      add(&rest, part.of, sat(0 - part.times))
+      gather(&d, &rest, d.code.read_at(maker, side), part.times)
+      if is_known(&l, &d, &rest) { return true }
+    }
+  }
+  return false
+}
+
+// Whether one of the sums that are known says of all of [sum] that it is at most 0.
+positional fn is_known(l: &Learned.Learned, d: &Draft.Draft, sum: &Sum) -> bool {
+  if sum.fails { return false }
+  if sum.count == 0 { return sum.plus <= 0 }
+  let ends = sat(l.changed.count * 2)
+  let known = stack(Sum)
+  for k in 0..sat(ends + l.known.count) {
+    begin(&known)
+    let says = if k < ends then end_of(&l, &d, k, &known) else claim(&l, &d, k - ends, &known)
+    if not says or known.fails or known.count != sum.count or known.plus < sum.plus { continue }
+    if all(for part in known.parts[0..known.count] { times_of(&sum, part.of) == part.times }) { return true }
+  }
+  return false
+}
+
+/// Whether the sum [nth] of [Learned.Learned.sums] is at most 0.
+export positional fn is_low_sum(l: &Learned.Learned, d: &Draft.Draft, nth: u32) -> bool {
+  let sum = stack(Sum)
+  let own = l.sums.get(nth) else { return false }
+  put(&l, &d, &sum, own)
+  if is_shown(&l, &d, &sum) { return true }
+  // The greater of two numbers is at most what both are.
+  for k in 0..sum.count {
+    let part = sum.parts[k]
+    let maker = d.code.maker(Learned.plain(&d, part.of))
+    if part.times <= 0 or maker == nowhere or d.code.step(maker).op != .greatest { continue }
+    for side in 0..2 {
+      let rest = stack(Sum)
+      take(&rest, &sum)
+      add(&rest, part.of, sat(0 - part.times))
+      gather(&d, &rest, d.code.read_at(maker, side), part.times)
+      if not is_shown(&l, &d, &rest) { return false }
+    }
+    return true
+  }
+  return false
+}
+
+/// Whether [a] is at most [most].
+export positional fn is_at_most(l: &Learned.Learned, d: &Draft.Draft, a: u32, most: i256) -> bool {
+  let sum = stack(Sum)
+  gather(&d, &sum, a, 1)
+  add_number(&sum, sat(0 - most))
+  return is_shown(&l, &d, &sum)
+}
+
+/// Whether [b] is at least [least].
+export positional fn is_reached(l: &Learned.Learned, d: &Draft.Draft, least: i256, b: u32) -> bool {
+  let sum = stack(Sum)
+  add_number(&sum, least)
+  gather(&d, &sum, b, -1)
+  return is_shown(&l, &d, &sum)
+}
+
+positional fn proves(l: &Learned.Learned, d: &Draft.Draft, a: u32, more: i256, b: u32) -> bool {
+  let sum = stack(Sum)
+  gather(&d, &sum, a, 1)
+  gather(&d, &sum, b, -1)
+  add_number(&sum, more)
+  return is_shown(&l, &d, &sum)
+}

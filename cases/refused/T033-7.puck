@@ -1,0 +1,16 @@
+// edits mend it
+module Lift
+struct Lever { dir: fixed64x2 in -1..=1 held: u16 }
+input lever: Lever
+state {
+  height: fixed64 = 0
+}
+const stride: fixed64 = 0.01
+struct Pair { a: i32 b: i32 }
+fn twice(x: fixed64) -> fixed64 { return x * 2 }
+tick {
+  let step = lever.dir.y * stride
+  // says T033 fix, R001 placeholder
+  let p = Pair(b = 1, a = i32(round(twice(x = step))))
+  height = clamp(height + step, -1, 1)
+}

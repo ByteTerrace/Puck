@@ -1,0 +1,76 @@
+/// `puckc proofs`: proves each rule of the compiler for every choice of types that it allows, and says of the others
+/// what is wrong or not proved ([RuleDomains]).
+raw module Proving
+import Arenas
+import Lists
+import OperatorRules
+import RuleDomains
+import Rules
+import Shell
+import Supplies
+import Texts
+import Workspace
+
+/// `puckc proofs [<rule>]`, with the number of a rule or with one that somebody has in mind.
+export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let asked = (words[0] else Shell.Path()).text
+  // The rules are counted from 1.
+  let only = Texts.parse_u64(text = asked) else 0
+  let is_own = asked != "" and only == 0
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &m.system, first = 1 << 27) { return 1 }
+  let rest = stack(Texts.Cursor(rest = if is_own then asked else OperatorRules.table))
+  var nth: u64 = 0
+  var whole: u64 = 0
+  var is_wrong = false
+  while rest.rest != "" bound 1000 {
+    let text = rest.read_part('\n')
+    wrap(nth += 1)
+    if text == "" or (only != 0 and only != nth) { continue }
+    let terms = stack(Lists.List(Rules.Term))
+    arena.reset(0)
+    if Rules.read(text = text, to = &terms, from = &arena.source) != none or terms.count < 3 {
+      let _ = Workspace.refuse(first = "cannot read the rule `", second = text, third = "`")
+      return 2
+    }
+    let domain = stack(RuleDomains.Domain)
+    let keeps = stack(Supplies.Supply)
+    let own = stack(Arenas.Arena)
+    if not own.open(by = &m.system, first = 1 << 16) { return 1 }
+    keeps.open(&own.source)
+    if not RuleDomains.ask(terms.used(), &arena, &keeps, &domain) {
+      return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    }
+    let is = RuleDomains.verdict(&domain)
+    if not is_own {
+      Shell.say_number(nth)
+      Shell.say(" ")
+    }
+    Shell.say(verdicts[u8(is)])
+    Shell.say(text)
+    Shell.say("\n    ")
+    if is == .whole {
+      Shell.say("proved for ")
+      Shell.say_number(domain.answers.count)
+      Shell.say(" choices of types")
+    } else {
+      let told = stack(Lists.List(u8))
+      RuleDomains.say(&domain, &keeps, &told)
+      Shell.say(told.used())
+    }
+    Shell.say(if is == .whole then ", in " else " In ")
+    Shell.say_number(domain.steps)
+    Shell.say(" steps\n")
+    if is == .whole { wrap(whole += 1) }
+    if is == .wrong { is_wrong = true }
+    own.close()
+  }
+  arena.close()
+  if not is_own {
+    Shell.say_number(whole)
+    Shell.say(" rules are proved for all types that they allow.\n")
+  }
+  return if is_wrong then 1 else 0
+}
+
+const verdicts: [[u8]; 4] = ["whole ", "never ", "part  ", "WRONG "]

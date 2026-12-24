@@ -1,0 +1,4 @@
+// Missing: a fact such as `where a <= b` leaves out integers of 128 and 256 bits, so it fails over `where T in integer`.
+module Gaps
+// says T047 placeholder, R001 placeholder
+fn gap(a: T, b: T) -> T where T in integer where a <= b { return b - a }

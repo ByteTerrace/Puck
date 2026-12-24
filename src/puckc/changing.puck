@@ -1,0 +1,417 @@
+/// `puckc change`: gives a function another list of parameters, and each call the arguments for it. The sources are
+/// written even if something is wrong with them afterwards, and what is left to mend is said.
+raw module Changing
+import Alterations
+import Files
+import Grammar
+import Lists
+import Pir
+import Refactors
+import Shell
+import Symbols
+import Texts
+import Usage
+
+const nowhere: u32 = Pir.nowhere
+
+// A parameter of the new list: its name, all that the declaration has of it, and what calls give for it if it is new.
+struct Param { name: [u8] = "" head: [u8] = "" value: [u8] = "" has_value: bool = false }
+
+// A parameter of the old list.
+struct Before { name: [u8] = "" type: [u8] = "" text: [u8] = "" }
+
+// A place that names the function, with the call that it is of.
+struct Place { of: Symbols.Reference = Symbols.Reference() call: u32 = nowhere bytes: u32 = 0 }
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn change(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let asked = (words[0] else Shell.Path()).text
+  let list = (words[1] else Shell.Path()).text
+  if asked == "" or list == "" { return Usage.tell("change") }
+  for one in words {
+    if one.text != "--and" and (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "change", option = one.text)
+    }
+  }
+  let w = stack(Refactors.Work)
+  if not w.open(&m, words[2..] else []) { return 1 }
+  let code = changed(&w, &m, asked, list)
+  w.close()
+  return code
+}
+
+positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page { return w.table.pages.get(at) else Symbols.Page() }
+
+// Takes [text], a list in brackets, apart. Returns `false` if it is none.
+positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.List(Param)) -> bool {
+  if (text[0] else ' ') != '(' or (text[sat(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
+  let list = w.table.room.joined([text[1..length(text) - 1]])
+  let made = Files.read(source = list, asked = .none, by = &m.system)
+  if u64(made) == 0 { return false }
+  let file = &view_from_pointer(&[Files.File], made, 1)[0]
+  let tokens = &file.tree.tokens
+  var depth: u32 = 0
+  var from: u32 = 0
+  var colon = nowhere
+  var equal = nowhere
+  var fits = length(file.mistakes) == 0
+  for k in 0..wrap(u32(length(tokens.kinds))) {
+    if not fits { break }
+    let one = tokens.token(k)
+    let kind = one.kind
+    if kind == .OpenParen or kind == .OpenBracket or kind == .OpenBrace { sat(depth += 1) }
+    if kind == .CloseParen or kind == .CloseBracket or kind == .CloseBrace {
+      if depth == 0 { fits = false }
+      sat(depth -= 1)
+    }
+    if depth != 0 { continue }
+    if kind == .Colon and colon == nowhere { colon = one.start }
+    if kind == .Assign and equal == nowhere { equal = one.start }
+    if kind != .Comma and kind != .End { continue }
+    let end = min(equal, one.start)
+    if Texts.trimmed(list[from..one.start] else "") != "" {
+      if colon <= from or colon >= end {
+        fits = false
+        break
+      }
+      let has_value = equal != nowhere
+      w.table.room.push(
+        &to,
+        Param(
+          name = Texts.trimmed(list[from..colon] else ""),
+          head = Texts.trimmed(list[from..end] else ""),
+          value = if has_value then Texts.trimmed(list[equal + 1..one.start] else "") else "",
+          has_value = has_value,
+        ),
+      )
+    }
+    from = one.end
+    colon = nowhere
+    equal = nowhere
+  }
+  file.arena.close()
+  return fits and depth == 0
+}
+
+positional fn list_before(w: &Refactors.Work, of: u32, item: u32, to: &Lists.List(Before)) {
+  let tree = &w.tree(of)[0].tree
+  let params = tree.child(item, .Parameters)
+  if params == nowhere { return }
+  var at = wrap(params + 1)
+  while at < tree.node(params).next bound nowhere {
+    if tree.kind(at) == .Parameter {
+      let type = tree.text_of(Alterations.value_of(&tree, at))
+      let one = Before(name = tree.own_name(at, 0), type = type, text = tree.text_of(at))
+      w.table.room.push(&to, one)
+    }
+    at = tree.node(at).next
+  }
+}
+
+positional fn place_of(all: [Before], name: [u8]) -> u32 {
+  for k in 0..length(all) { if all[k].name == name { return wrap(u32(k)) } }
+  return nowhere
+}
+
+positional fn has(all: [Param], name: [u8]) -> bool { return any(for one in all { one.name == name }) }
+
+positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u8]) -> u32 {
+  let t = &w.table
+  let words = stack([Shell.Path; 1])
+  words[0].text = Refactors.last_word(asked)
+  let f = stack(Symbols.Name)
+  if not w.only(asked, &f) { return 1 }
+  let name = w.text_of(&f)
+  if w.tree(f.page)[0].tree.child(f.item, .Parameters) == nowhere {
+    Refactors.say("`", name, "` takes no parameters; no files changed")
+    return 1
+  }
+  let to = stack(Lists.List(Param))
+  if not split(&w, &m, Texts.trimmed(list), &to) {
+    Refactors.say(
+      "Write the parameters as in the declaration, for example `(a: u32, b: fixed64 = 0)`. No files changed.",
+      "",
+      "",
+    )
+    return 1
+  }
+  let now = to.used()
+  let had = stack(Lists.List(Before))
+  list_before(&w, f.page, f.item, &had)
+  let was = had.used()
+  if length(was) == length(now) and all(for k in 0..length(now) { was[k].text == now[k].head }) {
+    Refactors.say("`", name, "` already has these parameters; no files changed")
+    return 0
+  }
+  for one in now {
+    if one.has_value or place_of(was, one.name) != nowhere { continue }
+    Refactors.say(
+      w.table.room.joined(["Supply a call-site value for the new parameter `", one.name, "`, as in `"]),
+      one.name,
+      ": type = value`. No files changed.",
+    )
+    return 1
+  }
+  if not w.check(&m, words, []) { return 1 }
+  let own = page(&w, f.page)
+  let pages: &[bool] = t.room.zeros(t.pages.count)
+  for k in 0..length(pages) {
+    let one = page(&w, wrap(u32(k)))
+    pages[k] = k == f.page
+        or (one.implements != "" and (one.implements == own.name or one.implements == own.implements))
+        or (own.implements != "" and one.name == own.implements)
+  }
+  let every = stack(Lists.List(Symbols.Name))
+  t.names(to = &every, parameters = false)
+  for n in every.used() {
+    let is_one = pages[n.page] else false
+    if is_one and n.of == f.of and n.member == "" { put_list(&w, n, &f, was, now) }
+  }
+  let places = stack(Lists.List(Place))
+  for k in 0..t.pages.count {
+    let is_one = pages[k] else false
+    if not is_one { continue }
+    for r in t.incoming(k) {
+      if r.name != f.of or r.member != "" or r.is_local or r.use == .links { continue }
+      if any(for one in places.used() { one.of.from == r.from and one.of.start == r.start }) { continue }
+      let one = stack(r)
+      let call = w.call_of(&one)
+      let span = if call == nowhere then Grammar.Span(0, 0) else w.tree(r.from)[0].tree.span(call)
+      t.room.push(&places, Place(of = r, call = call, bytes = sat(span.end - span.start)))
+    }
+  }
+  // A call that lies in another is the shorter one, and comes along with it.
+  let order = places.used()
+  for i in 1..length(order) {
+    var j = i
+    while j > 0 bound greatest(u32) {
+      let one = order[j]
+      let before = order[j - 1]
+      if one.bytes > before.bytes or (one.bytes == before.bytes and one.of.start <= before.of.start) { break }
+      order[j] = before
+      order[j - 1] = one
+      j -= 1
+    }
+  }
+  for one in order { put_call(&w, one, &f, was, now) }
+  let _ = w.finish(&m)
+  let is_right = w.recheck(&m)
+  if not w.save(&m) { return 1 }
+  let end = if is_right then ", checks passed"
+      else w.table.room.joined(["; errors that remain: ", w.table.room.decimal(w.errors)])
+  w.say_done(w.table.room.joined([name, Texts.trimmed(list)]), end)
+  return if is_right then 0 else 1
+}
+
+// The type [text] as the overload of a shader has it.
+positional fn floating(w: &Refactors.Work, text: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  let room = &w.table.room
+  var at: u64 = 0
+  while at < length(text) bound greatest(u32) {
+    let is_long = (text[at..at + 7] else "") == "fixed64" or (text[at..at + 7] else "") == "fixed32"
+    let is_unit = (text[at..at + 6] else "") == "unit64"
+    if is_long or is_unit {
+      room.push_all(&made, "float32")
+      at += if is_long then 7 else 6
+      continue
+    }
+    room.push(&made, text[at])
+    at += 1
+  }
+  return made.used()
+}
+
+// Has the declaration [n] have the parameters [now]. The overload of a shader and a module with other types keep
+// theirs.
+positional fn put_list(w: &Refactors.Work, n: Symbols.Name, f: &Symbols.Name, was: [Before], now: [Param]) {
+  let tree = &w.tree(n.page)[0].tree
+  let params = tree.child(n.item, .Parameters)
+  if params == nowhere { return }
+  let had = stack(Lists.List(Before))
+  list_before(&w, n.page, n.item, &had)
+  let own = had.used()
+  let room = &w.table.room
+  let made = stack(Lists.List(u8))
+  room.push(&made, '(')
+  for k in 0..length(now) {
+    let one = now[k]
+    if k > 0 { room.push_all(&made, ", ") }
+    let there = own[place_of(own, one.name)] else Before()
+    let before = was[place_of(was, one.name)] else Before()
+    let is_like = n.page != f.page and there.name != "" and there.type == before.type
+    if (n.page == f.page and n.item == f.item) or is_like {
+      room.push_all(&made, one.head)
+    } else if there.name != "" {
+      room.push_all(&made, there.text)
+    } else {
+      room.push_all(&made, if n.page == f.page then floating(&w, one.head) else one.head)
+    }
+  }
+  room.push(&made, ')')
+  let span = tree.span(params)
+  w.put(n.page, span.start, span.end, made.used())
+}
+
+// Whether the argument [node] says the name of its parameter.
+positional fn is_named(tree: &Grammar.Tree, node: u32) -> bool {
+  return tree.kind(node) == .Argument and tree.own_token_of(id = node, kind = .Assign, nth = 0) != none
+}
+
+// Which of the arguments [given] is for the parameter [name], or [nowhere].
+positional fn given_for(tree: &Grammar.Tree, given: [u32], was: [Before], name: [u8]) -> u32 {
+  let at = given[place_of(was, name)] else nowhere
+  if at != nowhere and not is_named(&tree, at) { return at }
+  for one in given { if is_named(&tree, one) and tree.own_name(one, 0) == name { return one } }
+  return nowhere
+}
+
+positional fn calls(tree: &Grammar.Tree, node: u32) -> bool {
+  return any(for k in node..max(node, tree.node(node).next) { tree.kind(k) == .Invoke })
+}
+
+positional fn put_call(w: &Refactors.Work, one: Place, f: &Symbols.Name, was: [Before], now: [Param]) {
+  let r = stack(one.of)
+  let room = &w.table.room
+  let from = r.from
+  let source = page(&w, from).source
+  let tree = &w.tree(from)[0].tree
+  if r.use == .addresses { w.look_at(from, r.start, "takes the function's address") }
+  if one.call == nowhere { return }
+  let args = tree.child(one.call, .Arguments)
+  if args == nowhere { return }
+  let list = stack(Lists.List(u32))
+  let x = if w.tree(f.page)[0].tree.kind(f.item) == .Script then nowhere else w.before(&r)
+  if x != nowhere { room.push(&list, x) }
+  var at = wrap(args + 1)
+  while at < tree.node(args).next bound nowhere {
+    if tree.kind(at) == .Argument { room.push(&list, at) }
+    at = tree.node(at).next
+  }
+  let given = list.used()
+  // `x` of `x.f(...)` stands for the first parameter, and goes on doing so while that is the first.
+  let leads = x != nowhere and length(now) > 0 and now[0].name == (was[0] else Before(name = " ")).name
+  let is_long = not w.is_positional(f.page, f.item)
+  let made = stack(Lists.List(u8))
+  room.push(&made, '(')
+  for k in (if leads then 1u64 else 0)..length(now) {
+    let param = now[k]
+    var text: [u8] = ""
+    if place_of(was, param.name) != nowhere and length(given) > 0 {
+      let node = given_for(&tree, given, was, param.name)
+      if node == nowhere { continue }
+      text = value_for(&w, from, given, node, x, was, now, param)
+      if is_named(&tree, node) or (x != nowhere and is_long and not (leads and length(now) == 2)) {
+        text = w.table.room.joined([param.name, " = ", text])
+      }
+    } else {
+      text = if is_long then w.table.room.joined([param.name, " = ", param.value]) else param.value
+    }
+    if made.count > 1 { room.push_all(&made, ", ") }
+    room.push_all(&made, text)
+  }
+  room.push(&made, ')')
+  let whole = tree.span(args)
+  let said = tree.text_of(args)
+  if any(for k in 0..length(said) { (said[k..k + 2] else "") == "//" }) {
+    w.look_at(from, r.start, "check whether the argument rewrite removed a comment")
+  }
+  var last: u32 = 0
+  var is_turned = false
+  for param in now {
+    let place = place_of(was, param.name)
+    if place == nowhere { continue }
+    if place < last { is_turned = true }
+    last = place
+  }
+  if is_turned and count(for node in given where calls(&tree, node)) > 1 {
+    w.look_at(from, r.start, "argument evaluation order may have changed")
+  }
+  for k in 0..length(was) {
+    if has(now, was[k].name) { continue }
+    let node = given_for(&tree, given, was, was[k].name)
+    // The length behind a pointer lives on in the view.
+    let type = was[sat(k - 1)].type
+    if node != nowhere and calls(&tree, node) and type != "ptr" {
+      w.look_at(from, r.start, "removed argument contained a call")
+    }
+  }
+  if x != nowhere and not leads {
+    let start = tree.span(x).start
+    let _ = Alterations.slice(&w.table, &w.edits, source, start, r.start)
+    let module = w.module_of(r.to)
+    w.put(from, start, r.start, if from == f.page then "" else w.table.room.joined([module, "."]))
+    if from != f.page { w.import_into(from, module) }
+  }
+  // What is edited in the old arguments is in the new ones already.
+  let _ = Alterations.slice(&w.table, &w.edits, source, whole.start, whole.end)
+  w.put(from, whole.start, whole.end, made.used())
+}
+
+// What the argument [node] says, as the type of [param] asks for it.
+positional fn value_for(
+  w: &Refactors.Work,
+  from: u32,
+  given: [u32],
+  node: u32,
+  x: u32,
+  was: [Before],
+  now: [Param],
+  param: Param,
+) -> [u8] {
+  let tree = &w.tree(from)[0].tree
+  let value = Alterations.value_of(&tree, node)
+  let place = place_of(was, param.name)
+  let before = (was[place] else Before()).type
+  var type: [u8] = ""
+  for k in 0..length(param.head) {
+    if param.head[k] == ':' {
+      type = Texts.trimmed(param.head[k + 1..])
+      break
+    }
+  }
+  if x != nowhere and node == x {
+    let had = (was[0] else Before()).type
+    return w.referred(from, x, had)
+  }
+  let span = tree.span(value)
+  let text = Alterations.slice(&w.table, &w.edits, page(&w, from).source, span.start, span.end)
+  if before != "ptr" or type == "ptr" { return text }
+  // One that is gone behind a pointer said how many elements there are.
+  var size: [u8] = ""
+  let behind = (was[sat(place + 1)] else Before()).name
+  if behind != "" and not has(now, behind) {
+    let other = given_for(&tree, given, was, behind)
+    if other != nowhere { size = tree.text_of(Alterations.value_of(&tree, other)) }
+  }
+  return as_view(&w, &tree, value, text, type, size)
+}
+
+// Writes a pointer as a reference or a view of the type [type] of [size] elements. A text and `null` stay.
+positional fn as_view(w: &Refactors.Work, tree: &Grammar.Tree, node: u32, text: [u8], type: [u8], size: [u8]) -> [u8] {
+  if tree.kind(node) == .Text or text == "null" { return text }
+  var of: [u8] = ""
+  if tree.kind(node) == .Invoke and tree.text_of(wrap(node + 1)) == "address" {
+    var open: u64 = 0
+    while open < length(text) and text[open] != '(' bound greatest(u32) { open += 1 }
+    of = Texts.trimmed(text[open + 1..length(text) - 1] else "")
+  }
+  if (type[0] else ' ') == '&' and (type[1] else ' ') != '[' {
+    if of == "" { return w.table.room.joined([type, "(", text, ")"]) }
+    return if (of[0] else ' ') == '&' then of else w.table.room.joined(["&", of])
+  }
+  var fixedly: [u8] = ""
+  var bare = type
+  for k in 0..length(type) {
+    if type[k] != ';' { continue }
+    fixedly = Texts.trimmed(type[k + 1..length(type) - 1] else "")
+    bare = w.table.room.joined([type[0..k], "]"])
+    break
+  }
+  if of != "" and (size[0..5] else "") != "size(" {
+    let is_whole = size == "" or size == fixedly or size == w.table.room.joined(["length(", of, ")"])
+    return if is_whole then of else w.table.room.joined([of, "[0..", size, "]"])
+  }
+  let many = if fixedly != "" then fixedly else if size != "" then size else "0"
+  return w.table.room.joined(["view_from_pointer(", bare, ", ", text, ", ", many, ")"])
+}

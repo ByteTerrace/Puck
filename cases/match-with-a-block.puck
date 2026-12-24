@@ -1,0 +1,23 @@
+// An arm in the middle of an expression can hand a block over, as long as that does not need the name of the arm. Where
+// only names stand in front of the match, it can need it.
+module MatchWithABlock
+enum Sort { a b }
+enum Held { no yes(u32 in 0..=9) }
+fn half(x: u32) -> u32 { return x / 2 }
+fn total(count: u32 in 0..=9, of: fn(i: u32 in 0..9) -> u32 in 0..=9) -> u32 in 0..=81 {
+  var sum: u32 in 0..=81 = 0
+  for i in 0..count { sum = min(sum + of(i = i), 81) }
+  return sum
+}
+fn f(s: Sort, x: u32 in 0..=9) -> u32 {
+  return min(half(x = x), 9) + (match s { a { total(count = 3, of = (i) { min(i + x, 9) }) } b { 1 } }) + 1
+}
+fn g(h: Held, x: u32 in 0..=9) -> u32 {
+  return x + (match h { no { 1 } yes(n) { total(count = 3, of = (i) { min(i + n, 9) }) } })
+}
+example {
+  f(s = .a, x = 1) == 7
+  f(s = .b, x = 1) == 2
+  g(h = .yes(2), x = 1) == 10
+  g(h = .no, x = 1) == 2
+}

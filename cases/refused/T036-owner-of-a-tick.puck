@@ -1,0 +1,36 @@
+// What a test gives an input that is the state of another module is the address of such a state.
+module Targets
+export state { won: u32 = 7 }
+
+module Others
+export state { won: u32 = 7 }
+
+module Watchers
+import Others
+
+input goal: Targets
+state { seen: u32 = 0 }
+tick { seen = goal.won }
+
+example {
+  let goal = stack(Targets.State)
+  let own = stack(State)
+  // says T036 placeholder
+  tick(own = &own, goal = goal)
+  own.seen == 7
+}
+
+example {
+  let own = stack(State)
+  let it = stack(Others.State)
+  // says T036 placeholder
+  tick(own = &own, goal = &it)
+  own.seen == 7
+}
+
+example {
+  let own = stack(State)
+  // says T036 placeholder
+  tick(own = &own, goal = 3)
+  own.seen == 7
+}

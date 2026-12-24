@@ -1,0 +1,107 @@
+// `any`, `all`, `count`, `find` and their kin. Each module is a program of its own, and has to be refused.
+module Queries1
+// says E002
+const n: u32 = count(for i in 0..8 where i > 3)
+fn f() -> u32 { return n }
+module Queries2
+// says E002
+const n: u32 = sum(for i in 0..8 { i })
+fn f() -> u32 { return n }
+module Queries3
+// says E002
+const n: u32 = if any(for i in 0..8 { i > 3 }) then 1 else 2
+fn f() -> u32 { return n }
+module Queries4
+// says E002
+const n: u32 = max(for i in 0..8 { i })
+fn f() -> u32 { return n }
+module Queries5
+// says E002
+const n: u32 = 1 + count(for i in 0..8 where i > 3)
+fn f() -> u32 { return n }
+module Queries6
+// says E002
+const n: [u32; 2] = [count(for i in 0..8 where i > 3), 1]
+fn f() -> u32 { return n[0] }
+module Queries7
+const t: [u32] = [1, 2, 3]
+// says E002
+const n: bool = any(for x in t { x > 2 })
+fn f() -> bool { return n }
+module Queries8
+// says E002
+struct S { a: u32 = count(for i in 0..8 where i > 3) }
+// says T021
+fn f() -> S { return S() }
+module Queries9
+// says E002
+state { a: u32 = count(for i in 0..8 where i > 3) }
+module Queries10
+state { bs: [u32; ..=4] n: u32 = 0 }
+// says T048
+tick { n = count(for b in &bs) }
+module Queries11
+state { bs: [u32; 4] n: u32 = 0 }
+// says T048
+tick { n = sum(for b in &bs) }
+module Queries12
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says N002
+tick { let b = 1u32 n = count(for b in bs) }
+module Queries13
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says N002
+tick { n = count(for (b, b) in bs where b.n > 2) }
+module Queries14
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says N002
+tick { let id = 1u32 n = count(for (id, b) in bs where b.n > 2) }
+module Queries15
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says N011
+fn ask(of: bs) -> u32 { return count(for (id, b) in &of where b.n > 2) }
+module Queries16
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says N011
+fn ask(of: bs) -> u32 { return count(for (id, b) in of where of.remove(id)) }
+module Queries17
+struct B { n: u32 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says R001
+tick { n = sum(for b in bs { b.n }) }
+module Queries18
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says T018
+tick { n = count(for b in bs { b.n }) }
+module Queries19
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says T006
+tick { n = sum(for b in bs) }
+module Queries20
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says T032
+tick { n = max(for b in bs { b.n }) }
+module Queries21
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+fn gone(own: &State, id: bs.Id) -> bool { own.bs.remove(id) return true }
+// says E014
+fn ask(own: &State) -> u32 { return count(for (id, b) in &own.bs where gone(own = &own, id = id) and b.n > 1) }
+module Queries22
+struct B { n: u32 in 0..9 = 0 }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says N002
+tick { for (b, b) in bs { n = b.n } }
+module Queries23
+struct B { on: bool = false }
+state { bs: [B; ..=4] n: u32 = 0 }
+// says T006
+tick { n = max(for b in bs { b.on }) else 0 }

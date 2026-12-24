@@ -1,0 +1,841 @@
+/// Diagnostics for declarations, lineages, foreign blocks, shader stages, and tests (`N002`, `N003`, `N005`, `N006`,
+/// `N012`, `F`, `X`).
+module TellDeclared
+import Checking
+import Grammar
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+positional fn fault_here(c: &Checking.Checking, node: u32) -> bool {
+  if not c.goes_on() { return false }
+  if c.fault(node) { return true }
+  if c.function != nowhere { return false }
+  c.told.book.source = c.tree.tokens.source
+  return true
+}
+
+positional fn token_span(c: &Checking.Checking, tok: u32) -> Grammar.Span {
+  let t = c.tree.tokens.token(tok)
+  return Grammar.Span(t.start, t.end)
+}
+
+positional fn is_script_name(c: &Checking.Checking, name: [u8]) -> bool {
+  return name != "" and any(for one in c.scripts.used() { c.names.text(one.name) == name })
+}
+
+positional fn item_kind_word(c: &Checking.Checking, name: [u8], means: Checking.Means) -> [u8] {
+  if means == .field and is_script_name(&c, name) { return "a script" }
+  if means == .field { return "a state field" }
+  if means == .input { return "an input" }
+  if means == .constant { return "a constant" }
+  if means == .function or means == .foreign { return "a function" }
+  if means == .type or means == .family or means == .state { return "a type" }
+  if means == .module { return "a module" }
+  if means == .cell { return "a cell" }
+  if means == .local { return "a local" }
+  return "a name"
+}
+
+positional fn decl_name_span(c: &Checking.Checking, node: u32, text: [u8]) -> Grammar.Span {
+  let whole = c.tree.node(node)
+  var ti = whole.first
+  while ti < whole.end bound nowhere {
+    if c.tree.tokens.text(ti) == text { return token_span(&c, ti) }
+    ti = wrap(ti + 1)
+  }
+  return c.tree.span(node)
+}
+
+// Finds the start of the comma/space before [child] inside a comma-separated list, or [child]'s start.
+positional fn span_with_separator(c: &Checking.Checking, child: u32) -> Grammar.Span {
+  let at = c.tree.span(child)
+  let first = c.tree.node(child).first
+  if first == 0 { return at }
+  let prev = c.tree.tokens.token(sat(first - 1))
+  return if prev.end < at.end then Grammar.Span(prev.end, at.end) else at
+}
+
+positional fn token_at_name(c: &Checking.Checking, node: u32, nth: u32) -> Grammar.Span {
+  let whole = c.tree.node(node)
+  let ti = min(wrap(whole.first + nth), max(whole.end, 1) - 1)
+  return token_span(&c, ti)
+}
+
+positional fn find_named_type(c: &Checking.Checking, root: u32, target: [u8]) -> u32 {
+  let end = c.tree.node(root).next
+  var at = wrap(root + 1)
+  while at < end bound nowhere {
+    if c.kind(at) == .NamedType and c.word(at, 0) == target { return at }
+    at = wrap(at + 1)
+  }
+  return nowhere
+}
+
+positional fn find_enum_cycle_expr(c: &Checking.Checking, root: u32, target: [u8]) -> u32 {
+  var part = c.first(root)
+  while part != nowhere bound nowhere {
+    if c.kind(part) == .EnumValue {
+      var child = c.first(part)
+      while child != nowhere bound nowhere {
+        if c.kind(child) != .Lineage {
+          let end = c.tree.node(child).next
+          var at = child
+          while at < end bound nowhere {
+            if c.kind(at) == .Name and c.word(at, 0) == target { return child }
+            at = wrap(at + 1)
+          }
+        }
+        child = c.after(part, child)
+      }
+    }
+    part = c.after(root, part)
+  }
+  return nowhere
+}
+
+// ---- N002, N003: duplicate and reserved names
+
+/// Tells `N003` for duplicate module blocks or `N002` for duplicate declarations and local names.
+export positional fn duplicate_name(c: &Checking.Checking, node: u32, text: [u8]) {
+  if not fault_here(&c, node) { return }
+  let kind = c.kind(node)
+  let whole = c.tree.span(node)
+  let b = &c.told.book
+  if kind == .Tick or kind == .Begin or kind == .Migrate or kind == .State or kind == .Entry {
+    let block = c.word(node, 0)
+    b.tell(
+      .N003,
+      whole.start,
+      whole.end,
+      "Duplicate `{a}` block in module\nhelp: Keep only one `{a}` block in the module.\nplaceholder: ",
+      block,
+      "",
+    )
+    return
+  }
+  if kind == .Import {
+    b.tell(
+      .N002,
+      whole.start,
+      whole.end,
+      "Redundant `import {a}`\nhelp: Remove the duplicate `import`.\nplaceholder: ",
+      text,
+      "",
+    )
+    return
+  }
+  let name_span = decl_name_span(&c, node, text)
+  let what = c.meaning(c.name(text)).means
+  let desc = item_kind_word(&c, text, what)
+  b.tell(
+    .N002,
+    name_span.start,
+    name_span.end,
+    "Name `{a}` is already declared\nnote: `{a}` already names {b} in this scope.\nhelp: Rename one of the declarations.",
+    text,
+    desc,
+  )
+  let is_decl = kind == .Function
+      or kind == .Constant
+      or kind == .Rules
+      or kind == .Struct
+      or kind == .Enum
+      or kind == .Script
+      or kind == .Input
+      or kind == .Cell
+      or kind == .Random
+      or kind == .Pass
+      or kind == .Field
+      or kind == .Member
+  if is_decl {
+    b.more(whole.start, whole.end, "\nplaceholder: ")
+  } else {
+    b.more(name_span.start, name_span.end, "\nplaceholder: {a}_2")
+  }
+}
+
+/// Tells `N002` when a function is named `tick` or `migrate`.
+export positional fn reserved_function_name(c: &Checking.Checking, node: u32, text: [u8]) {
+  if not fault_here(&c, node) { return }
+  let name_span = decl_name_span(&c, node, text)
+  c.told.book.tell(
+    .N002,
+    name_span.start,
+    name_span.end,
+    "Function name `{a}` is reserved for a `{a}` block\nhelp: Write `{a} { ... }` for the block, or give the function another name.\nplaceholder: {a}_fn",
+    text,
+    "",
+  )
+}
+
+/// Tells `N002` when an `import` duplicates an owner `input` of the same module.
+export positional fn redundant_import(c: &Checking.Checking, node: u32, mod_name: [u8]) {
+  if not fault_here(&c, node) { return }
+  let whole = c.tree.span(node)
+  c.told.book.tell(
+    .N002,
+    whole.start,
+    whole.end,
+    "Redundant `import {a}`\nnote: An `input` declaration already imports `{a}`.\nhelp: Remove this `import`.\nsuggestion: ",
+    mod_name,
+    "",
+  )
+}
+
+/// Tells `N002` for duplicate struct members; state fields are already reported by `declare_state`.
+export positional fn duplicate_member(c: &Checking.Checking, node: u32, is_state: bool) {
+  if is_state {
+    c.stop(.fault, node)
+    return
+  }
+  duplicate_name(&c, node, c.word(node, 0))
+}
+
+/// Tells `N002` when a library-less foreign function declares a parameter named `at`.
+export positional fn foreign_at_param(c: &Checking.Checking, param_node: u32, fn_node: u32) {
+  if not fault_here(&c, param_node) { return }
+  let param_span = token_at_name(&c, param_node, 0)
+  let fn_name = c.word(fn_node, if c.word(fn_node, 0) == "positional" then 2 else 1)
+  c.told.book.tell(
+    .N002,
+    param_span.start,
+    param_span.end,
+    "`at` cannot be a parameter name of foreign function `{a}`\nnote: Without a library name, `at` names the target address passed at the call site.\nhelp: Rename the parameter so `at` remains free for the target address.\nsuggestion: at2",
+    fn_name,
+    "",
+  )
+}
+
+/// Tells `N002` when an enum or flags declares a duplicate variant name or value.
+export positional fn duplicate_variant(c: &Checking.Checking, enum_node: u32, part: u32, is_dup_name: bool) {
+  if not fault_here(&c, part) { return }
+  let vname = c.word(part, if c.kind(part) == .Retired then 1 else 0)
+  let ename = c.tree.declared(enum_node)
+  let vspan = decl_name_span(&c, part, vname)
+  let whole = c.tree.span(part)
+  let b = &c.told.book
+  if is_dup_name {
+    b.tell(
+      .N002,
+      vspan.start,
+      vspan.end,
+      "Duplicate variant `{a}` in `{b}`\nhelp: Rename one of the `{a}` variants.",
+      vname,
+      ename,
+    )
+  } else {
+    b.tell(
+      .N002,
+      vspan.start,
+      vspan.end,
+      "Duplicate value on variant `{a}` in `{b}`\nhelp: Give each variant its own value.",
+      vname,
+      ename,
+    )
+  }
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+}
+
+// ---- F001, F002, F003: saved identities and lineage
+
+/// Tells `F001` for a conflicting `from` name or `F002` for a conflicting `retired` name.
+export positional fn lineage_conflict(c: &Checking.Checking, parent: u32, name_node: u32, is_retired: bool) {
+  if not fault_here(&c, name_node) { return }
+  let name = if c.kind(name_node) == .Retired then c.word(name_node, 1) else c.word(name_node, 0)
+  let name_span = decl_name_span(&c, name_node, name)
+  let parent_span = c.tree.span(parent)
+  let b = &c.told.book
+  if is_retired {
+    b.tell(
+      .F002,
+      name_span.start,
+      name_span.end,
+      "Cannot retire `{a}` because it is already declared\nnote: Declaring a retired name again reuses its saved identity.\nhelp: Keep only one declaration for the saved name `{a}`.",
+      name,
+      "",
+    )
+    if c.kind(name_node) == .Retired or c.count(parent) <= 1 {
+      b.more(parent_span.start, parent_span.end, "\nplaceholder: ")
+    } else {
+      let cut = span_with_separator(&c, name_node)
+      b.more(cut.start, cut.end, "\nplaceholder: ")
+    }
+    return
+  }
+  b.tell(
+    .F001,
+    name_span.start,
+    name_span.end,
+    "`{a}` cannot be used in `from` because it is already declared\nnote: Saved identities cannot be reused.\nhelp: Remove `from {a}`, or replace the old declaration to rename it.",
+    name,
+    "",
+  )
+  if c.count(parent) <= 1 {
+    b.more(parent_span.start, parent_span.end, "\nplaceholder: ")
+  } else {
+    let cut = span_with_separator(&c, name_node)
+    b.more(cut.start, cut.end, "\nplaceholder: ")
+  }
+}
+
+/// Tells `F002` when a non-flags enum uses `retired` directly instead of `from`.
+export positional fn retired_enum_variant(c: &Checking.Checking, part: u32) {
+  if not fault_here(&c, part) { return }
+  let name = c.word(part, 1)
+  let whole = c.tree.span(part)
+  c.told.book.tell(
+    .F002,
+    whole.start,
+    whole.end,
+    "Retired enum variant `{a}` must map to an active variant\nhelp: Remove `retired {a}` and add `from {a}` on the replacement variant.\nplaceholder: ",
+    name,
+    "",
+  )
+}
+
+/// Tells `F003` when a state field name exceeds 64 bytes.
+export positional fn long_field_name(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let name = c.word(node, 0)
+  let at = decl_name_span(&c, node, name)
+  let short = name[0..64] else name
+  let b = &c.told.book
+  b.tell(
+    .F003,
+    at.start,
+    at.end,
+    "State field name exceeds 64 characters\nnote: A field's name is its persistent identity.\nhelp: Shorten the field name to at most 64 characters.",
+    "",
+    "",
+  )
+  b.a = short
+  b.more(at.start, at.end, "\nplaceholder: {a}")
+}
+
+// ---- N005, N006, N012: foreign conventions, cycles, and shader passes
+
+/// Tells `N005` for an invalid foreign calling convention or a library name on `foreign puck`.
+export positional fn bad_convention(c: &Checking.Checking, all: u32, is_puck_library: bool) {
+  if not fault_here(&c, all) { return }
+  let b = &c.told.book
+  if is_puck_library {
+    let lib = token_at_name(&c, all, 2)
+    b.tell(
+      .N005,
+      lib.start,
+      lib.end,
+      "`foreign puck` declaration cannot specify a library name\nnote: A Puck call through a pointer receives its target address at the call site.\nhelp: Remove the library name.\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  let conv = token_at_name(&c, all, 1)
+  let name = c.word(all, 1)
+  b.tell(
+    .N005,
+    conv.start,
+    conv.end,
+    "Unknown calling convention `{a}`\nnote: Valid calling conventions are `c`, `win64`, `sysv`, and `puck`.\nhelp: Use `c`, `win64`, `sysv`, or `puck`.\nplaceholder: c",
+    name,
+    "",
+  )
+}
+
+/// Tells `N005` where the pass [node] is neither a graphics pass nor a compute pass.
+export positional fn pass_kind(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let at = c.tree.span(node)
+  let say = "There is no pass of the kind `{a}`\nhelp: Write `graphics(screen)`, or `compute(n)` for `n` elements."
+  c.told.book.tell(.N005, at.start, at.end, say, c.word(node, 3), "")
+}
+
+/// Tells `T018` where the options [args] of a graphics pass do not begin with the screen.
+export positional fn no_screen(c: &Checking.Checking, args: u32) {
+  if not fault_here(&c, args) { return }
+  let at = c.tree.span(args)
+  let b = &c.told.book
+  b.tell(.T018, at.start, at.end, "The first option of a graphics pass is `screen`, which it draws on", "", "")
+  let inside = min(at.start + 1, at.end)
+  b.more(inside, inside, if c.count(args) == 0 then "\nsuggestion: screen" else "\nsuggestion: screen, ")
+}
+
+/// Tells `N005` for an invalid vertex input or shader output binding.
+export positional fn bad_stage_binding(c: &Checking.Checking, node: u32, expected: [u8]) {
+  if not fault_here(&c, node) { return }
+  let b = &c.told.book
+  if c.kind(node) == .Parameter {
+    let first = c.first(node)
+    let at = c.tree.span(first)
+    let name = c.tree.text_of(first)
+    b.tell(
+      .N005,
+      at.start,
+      at.end,
+      "Invalid vertex input `{a}`\nhelp: Use `vertex_index` or `instance_index`.\nplaceholder: vertex_index",
+      name,
+      "",
+    )
+    return
+  }
+  let whole = c.tree.span(node)
+  b.tell(
+    .N005,
+    whole.start,
+    whole.end,
+    "Invalid shader stage output binding\nhelp: Use `{a}`.\nplaceholder: ",
+    expected,
+    "",
+  )
+}
+
+/// Tells `N006` when a constant refers to itself directly or indirectly.
+export positional fn cyclic_constant(c: &Checking.Checking, at: u32, value_node: u32) {
+  if not fault_here(&c, value_node) { return }
+  let own = c.constants.get(at) else Checking.Constant()
+  let name = c.names.text(own.name)
+  let span = c.tree.span(value_node)
+  c.told.book.tell(
+    .N006,
+    span.start,
+    span.end,
+    "Constant `{a}` depends on itself\nhelp: Give the constant a value that does not refer to itself.\nplaceholder: 0",
+    name,
+    "",
+  )
+}
+
+export positional fn cyclic_read(c: &Checking.Checking, node: u32, name: u32) {
+  let at = c.tree.span(node)
+  c.told.book.tell(.N006, at.start, at.end, "This call reads `{a}` before its value is known", c.names.text(name), "")
+}
+
+/// Tells `N006` when a struct or enum depends on its own definition.
+export positional fn cyclic_type(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not fault_here(&c, node) { return }
+  let b = &c.told.book
+  if c.kind(node) == .Enum {
+    let expr = find_enum_cycle_expr(&c, node, name)
+    let at = c.tree.span(if expr != nowhere then expr else node)
+    b.tell(
+      .N006,
+      at.start,
+      at.end,
+      "Cyclic value definition in enum `{a}`\nhelp: Supply an explicit integer constant.\nplaceholder: 1",
+      name,
+      "",
+    )
+    return
+  }
+  if c.kind(node) == .Struct {
+    let self_use = find_named_type(&c, node, name)
+    let at = c.tree.span(if self_use != nowhere then self_use else node)
+    b.tell(
+      .N006,
+      at.start,
+      at.end,
+      "Type `{a}` depends on its own definition\nnote: A type containing itself by value would have no finite size.\nhelp: Break the dependency, for example by storing an index instead of a nested value.\nplaceholder: u32",
+      name,
+      "",
+    )
+    return
+  }
+  let at = c.tree.span(node)
+  b.tell(
+    .N006,
+    at.start,
+    at.end,
+    "Type `{a}` depends on its own definition\nnote: A struct containing itself by value has no finite size.\nhelp: Store an index instead of a recursive value.\nplaceholder: u32",
+    name,
+    "",
+  )
+}
+
+/// Tells `N012` when a graphics pass is missing `vertex`, `fragment`, or `draw`.
+export positional fn missing_graphics_item(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let missing = if c.child(node, .Vertex) == nowhere then "vertex"
+      else if c.child(node, .Fragment) == nowhere then "fragment"
+      else "draw"
+  let at = c.tree.span(node)
+  if c.child(node, .Draw) != nowhere and missing == "draw" {
+    let say = "A graphics pass has one `vertex`, one `fragment` and one `draw`\nhelp: Give what is more a pass of its own."
+    c.told.book.tell(.N012, at.start, at.end, say, "", "")
+    return
+  }
+  c.told.book.tell(
+    .N012,
+    at.start,
+    at.end,
+    "Graphics pass is missing `{a}`\nhelp: Supply `vertex`, `fragment`, and `draw` in the graphics pass.\nplaceholder: ",
+    missing,
+    "",
+  )
+}
+
+// ---- X001, X002, X003: tests, examples, properties, and workloads
+
+positional fn type_label(c: &Checking.Checking, type: u32) -> [u8] {
+  let is = c.row(type).is
+  if is.form == .reference {
+    let inner = c.text(c.row(is.of).is.name)
+    return c.kept.joined(["&", if inner != "" then inner else "T"])
+  }
+  if is.form == .view {
+    let of = c.row(is.of).is
+    let inner = if of.form == .plain and of.lanes <= 1 then of.kind.name() else c.text(of.name)
+    let start = if is.marks & .writes != .none then "&[" else "["
+    return c.kept.joined([start, if inner != "" then inner else "T", "]"])
+  }
+  if is.form == .record or is.form == .choice or is.form == .population {
+    let text = c.text(is.name)
+    if text != "" { return text }
+  }
+  if is.form == .plain { return is.kind.name() }
+  return "value"
+}
+
+positional fn find_beyond_call(c: &Checking.Checking, test: Checking.Test) -> u32 {
+  let block = c.child(test.node, .Block)
+  if block == nowhere { return nowhere }
+  let end = c.tree.node(block).next
+  var at = wrap(block + 1)
+  while at < end bound nowhere {
+    if c.kind(at) == .Invoke {
+      let callee = c.part(at, 0)
+      if c.kind(callee) == .Name {
+        let what = c.called(c.name(c.word(callee, 0)))
+        if what.means == .function and (c.functions.get(what.at) else Checking.Function(outside = "")).is_beyond {
+          return at
+        }
+      }
+    }
+    at = wrap(at + 1)
+  }
+  return nowhere
+}
+
+positional fn fault_always(c: &Checking.Checking, node: u32) -> bool {
+  if not c.goes_on() { return false }
+  let _ = c.fault(node)
+  c.told.book.source = c.tree.tokens.source
+  return true
+}
+
+/// Tells `X001` when a test block has no preceding function, constant, `script`, `tick`, or `begin`.
+export positional fn missing_test_owner(c: &Checking.Checking, node: u32) {
+  if not fault_always(&c, node) { return }
+  let word = c.word(node, 0)
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .X001,
+    at.start,
+    at.end,
+    if word == "workload"
+        then "`{a}` needs a preceding function\nhelp: Place `{a}` immediately after what it times.\nplaceholder: "
+        else "`{a}` needs a preceding function, constant, `script`, `tick` or `begin`\nhelp: Place `{a}` immediately after what it tests.\nplaceholder: ",
+    word,
+    "",
+  )
+}
+
+/// Tells `X001` when an `example` or `property` follows a `workload`.
+export positional fn test_after_workload(c: &Checking.Checking, node: u32) {
+  if not fault_always(&c, node) { return }
+  let word = c.word(node, 0)
+  let head = token_at_name(&c, node, 0)
+  let whole = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .X001,
+    head.start,
+    head.end,
+    "`{a}` cannot follow `workload`\nhelp: Move this `{a}` block before the first `workload` block of the function.",
+    word,
+    "",
+  )
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+}
+
+/// Remarks with `X005` that the state [node] of a test begins without `begin`, which reads the input [owner].
+export positional fn begin_left_out(c: &Checking.Checking, node: u32, owner: [u8]) {
+  if c.tries { return }
+  let at = c.tree.span(node)
+  c.told.book.source = c.tree.tokens.source
+  let words = "This state begins without `begin`\nnote: `begin` reads `{a}`, the state of another module.\nhelp: Make that state with `stack` too, and call `begin` with both."
+  c.told.book.tell(.X005, at.start, at.end, words, owner, "")
+}
+
+/// Tells `X001` when an `example` asks for a `property` that does not stand before it.
+export positional fn property_missing(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let at = c.tree.span(node)
+  let words = "No `property` stands before this `example`\nhelp: Put the `property` in front of the `example` that asks it.\nplaceholder: "
+  c.told.book.tell(.X001, at.start, at.end, words, "", "")
+}
+
+/// Why a line of an `identity` is none.
+export enum Unequal: u8 {
+  no_sides = 0
+  of_others = 1
+  no_fewer_calls = 2
+  name_more_often = 3
+  leaves_open = 4
+  asks_of_others = 5
+  no_trip = 6
+  only_floats = 7
+  promised = 8
+}
+
+/// Tells `X011` for the line [node] of an `identity`, or for all of it, which is none for the reason [why], with the
+/// [name] that it is about.
+export positional fn equation(c: &Checking.Checking, node: u32, why: Unequal, name: [u8]) {
+  // Where there is no version nothing is written that could be told again.
+  let is_told = if why == .only_floats then fault_always(&c, node) else fault_here(&c, node)
+  if not is_told { return }
+  let at = c.tree.span(node)
+  let words = match why {
+    no_sides {
+      "A line of an `identity` has two sides\nhelp: Write `left == right`, or `left => right` where the right side can take the place of the left one. Put a condition behind `when`, and anything else into a `property`.\nplaceholder: "
+    }
+    of_others {
+      "This line does not call `{a}` on its left side\nhelp: Place an `identity` immediately after a function that it speaks of.\nplaceholder: "
+    }
+    no_fewer_calls {
+      "The right side of `=>` must call fewer functions than the left one\nnote: The right side takes the place of the left one. If it calls as many functions, that may never end.\nhelp: Write `==` if both sides are the same and neither is simpler.\nplaceholder: "
+    }
+    name_more_often {
+      "`{a}` stands more often on the right side of `=>` than on the left one\nnote: The right side takes the place of the left one, and what `{a}` stands for would be there once more.\nhelp: Write `==` if both sides are the same and neither is simpler.\nplaceholder: "
+    }
+    leaves_open {
+      "`{a}` leaves a type open, so nothing takes the place of a call of it\nhelp: Write `==`. That is tried as well.\nplaceholder: "
+    }
+    asks_of_others {
+      "`{a}` stands behind `when` and not on the left side of `=>`\nnote: Where the left side stands, nothing says what `{a}` is.\nhelp: Ask only for what the left side has, or write `==`.\nplaceholder: "
+    }
+    no_trip {
+      "`via` belongs to a round trip\nnote: It says another way to the value in the middle of `g(f(x))`, which is what `f(x)` gives.\nhelp: Have the left side call a function with what another one gives, and nothing else, and write on the right side what that one takes.\nplaceholder: "
+    }
+    promised {
+      "The type of `{a}` says more than a use of this `=>` can ask\nnote: The right side takes the place of the left one wherever its numbers come from. Nothing says there that they are those of an enum, of an optional or of a struct with a `where`, unless the left side hands `{a}` as it is to a function that takes that type.\nhelp: Hand `{a}` over as it is, or give the line plain numbers and say behind `when` what has to hold. Or write `==`.\nplaceholder: "
+    }
+    only_floats {
+      "`{a}` has no version of which this can be tried\nnote: What `float32` gives is not the same on every machine.\nhelp: Say in an `example` how far off a result may be.\nplaceholder: "
+    }
+  }
+  c.told.book.tell(.X011, at.start, at.end, words, name, "")
+}
+
+/// Why a block of `rules` or a line of it is none.
+export enum Unruly: u8 {
+  elsewhere = 0
+  none_there = 1
+  twice = 2
+  too_many = 3
+  no_sides = 4
+  no_way = 5
+  no_operation = 6
+  too_long = 7
+  other_type = 8
+  can_differ = 9
+  no_truth = 10
+  no_number = 11
+  no_value = 12
+  no_constant = 13
+  other_count = 14
+  no_word = 15
+  no_name = 16
+  not_on_the_left = 17
+  bare_value = 18
+  misplaced = 19
+  no_lower = 20
+  no_nearer = 21
+  too_turned = 22
+}
+
+/// Tells `X012` for the block of `rules` or the part of it [node], for the reason [why], which is about the word [a]
+/// and what [b] says.
+export positional fn rule(c: &Checking.Checking, node: u32, why: Unruly, a: [u8], b: [u8]) {
+  if not fault_here(&c, node) { return }
+  var at = c.tree.span(node)
+  // Of the whole block only its head is shown.
+  if why == .elsewhere or why == .none_there { at.end = decl_name_span(&c, node, c.tree.declared(node)).end }
+  let words = match why {
+    elsewhere {
+      "Only the module `{a}` of the library can declare `rules`\nnote: The compiler uses a rule wherever its left side stands, in every program, and does not prove it first.\nhelp: Say what a function gives in an `identity` behind it. The compiler proves a line of that with `=>` and uses it."
+    }
+    none_there { "These `rules` have no line\nhelp: Write `left => right`, and behind `when` what must hold." }
+    twice { "`{a}` stands twice in the head of these `rules`\nhelp: Remove one." }
+    too_many {
+      "These `rules` have too many names, and `{a}` is one more\nnote: There is room for 11 constants and 15 values.\nhelp: The lines can use the same names, since each stands alone."
+    }
+    no_sides {
+      "A rule has two sides with `=>` between them\nnote: The right side takes the place of the left one.\nhelp: Write `left => right`, and behind `when` what must hold."
+    }
+    no_way { "A rule has only a condition behind its sides\nhelp: Write `left => right when condition`." }
+    no_operation {
+      "The left side of a rule is an operation\nnote: A name or a number alone stands in all code.\nhelp: Write what is done with it, as in `x + 0`."
+    }
+    too_long {
+      "This side has {a} names, numbers and operations, and a rule has room for 64\nhelp: Make two rules of it."
+    }
+    too_turned {
+      "The left side has {a} operators whose operands can trade places, and a rule can have 6\nnote: Both orders of each are tried.\nhelp: Make two rules of it."
+    }
+    other_type {
+      "What stands on both sides is of different types\nnote: One takes the place of the other, or is chosen instead of it.\nhelp: Convert one of them, as in `i64(x)`, or write `true` and `false` for truth values."
+    }
+    can_differ {
+      "The operands of `{a}` can be of different types\nnote: The types are those that the left side joins, or that `when` asks for.\nhelp: Ask for `bits(x) == bits(y) and unsigned(x) and unsigned(y)` behind `when`, or convert both."
+    }
+    no_truth { "`{a}` takes a truth value\nhelp: Compare this with something." }
+    no_number { "`{a}` takes numbers, and this is a truth value\nhelp: Join truth values with `and`, `or` and `not`." }
+    no_value {
+      "`{a}` takes a value, whose type says what it gives\nhelp: Name one that is no constant."
+    }
+    no_constant {
+      "`{a}` takes what is made of constants alone\nhelp: Ask for what is known of a value, such as `high(x)`, or declare it with `: const`."
+    }
+    other_count { "`{a}` takes {b}, without names\nhelp: Write each once, in their order." }
+    no_word {
+      "`{a}` is no word of a rule\nnote: A rule has the operators, `if`, `min`, `max`, `clamp`, `abs`, `rotl`, `rotr`, `raw`, `wrap`, conversions, and the words that `OperatorRules` lists.\nhelp: Say what a function gives in an `identity` behind it."
+    }
+    no_name {
+      "`{a}` is no name of these `rules`\nhelp: Put it into the brackets behind their name, with `: const` if it is a constant."
+    }
+    not_on_the_left {
+      "The left side does not have `{a}`\nnote: Where the left side stands, nothing says what `{a}` is.\nhelp: Use only what the left side has."
+    }
+    bare_value {
+      "`{a}` is a value, and behind `when` stand constants\nhelp: Ask for what is known of it, such as `high({a}) < 8`, or declare it with `: const`."
+    }
+    no_lower {
+      "The right side of this rule is not lower than the left one\nnote: `{a}` {b}. From the heaviest to the lightest there are `%`, `/`, `*`, `clamp`, `min` and `max`, `if`, `and` and `or`, comparisons, `not`, `abs`, `+` and `-`, `-x`, `>>`, `<<`, `rotr`, `rotl`, `&`, `|` and `^`, `~`, conversions, names and constants.\nhelp: Write on the right side what is lighter than something on the left one. Otherwise two rules could undo each other for ever."
+    }
+    no_nearer {
+      "The right side of this rule is the left one with other constants, and nothing says that those are nearer to zero\nnote: Each use of such a rule has to come nearer to an end.\nhelp: Say it behind `when`: `a < 0` for `-a` in the place of `a`, or `b >= 0 and b < a` for `b`."
+    }
+    misplaced {
+      "`{a}` cannot stand {b} with these operands\nhelp: Questions stand behind `when`, `wrap` on the right side, `raw` on the left one, and what is made of constants alone is no operation of the code."
+    }
+  }
+  c.told.book.tell(.X012, at.start, at.end, words, a, b)
+}
+
+/// Tells `X009` for one more `workload` of the function [name] where not each has a name of its own.
+export positional fn workload_name(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not fault_always(&c, node) { return }
+  let head = token_at_name(&c, node, 0)
+  let whole = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .X009,
+    head.start,
+    head.end,
+    "`{a}` has several `workload` blocks, and each needs a name of its own\nhelp: Write a name behind `workload`, as in `workload walking(...)`.",
+    name,
+    "",
+  )
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+}
+
+/// Tells `X001` when two statements share one line inside an `example` or `property`.
+export positional fn same_line_statement(c: &Checking.Checking, node: u32) {
+  if not fault_here(&c, node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .X001,
+    at.start,
+    at.end,
+    "Multiple statements on one line in `example` or `property`\nhelp: Put each statement on its own line.",
+    "",
+    "",
+  )
+  b.more(at.start, at.start, "\nsuggestion: \n  ")
+}
+
+/// Tells `X002` when an `example`, `property`, or `workload` calls a function that cannot run in isolation.
+export positional fn test_cannot_run(c: &Checking.Checking, test: Checking.Test) {
+  if not fault_always(&c, test.node) { return }
+  let call_node = find_beyond_call(&c, test)
+  let at = c.tree.span(if call_node != nowhere then call_node else test.node)
+  let whole = c.tree.span(test.node)
+  let name = if call_node != nowhere then c.tree.text_of(c.part(call_node, 0)) else c.names.text(test.of)
+  let b = &c.told.book
+  if test.sort == .workload or c.word(test.node, 0) == "workload" {
+    b.tell(
+      .X002,
+      at.start,
+      at.end,
+      "`workload` block cannot call `{a}` because it cannot run in isolation\nnote: `workload` blocks run in isolation like `example` blocks.\nhelp: Call only pure simulation functions inside a `workload` block.",
+      name,
+      "",
+    )
+  } else {
+    b.tell(
+      .X002,
+      at.start,
+      at.end,
+      "Example cannot run `{a}` because it cannot run in isolation\nnote: Examples run in isolation.\nhelp: Test pure simulation logic separately from host, foreign, or hardware-specific code.",
+      name,
+      "",
+    )
+  }
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+}
+
+/// Tells `X008` when the last line [node] of a `workload` block does more than call the function [name] that it times.
+export positional fn workload_call(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not fault_always(&c, node) { return }
+  let at = c.tree.span(node)
+  let words = "This `workload` must end with a call to `{a}`\nnote: Only that call is timed. The lines in front of it prepare its arguments.\nhelp: Make the call the last line of the block.\nplaceholder: "
+  c.told.book.tell(.X008, at.start, at.end, words, name, "")
+}
+
+/// Tells `X003` or, for a `workload`, `X007` when a parameter has a type that cannot be drawn.
+export positional fn undrawable_param(
+  c: &Checking.Checking,
+  test: Checking.Test,
+  param: Checking.Param,
+  param_node: u32,
+) {
+  if not fault_always(&c, if param_node != nowhere then param_node else test.node) { return }
+  let pname = c.names.text(param.name)
+  let tname = type_label(&c, param.type.type)
+  let at = if param_node != nowhere then decl_name_span(&c, param_node, pname) else c.tree.span(test.node)
+  let whole = c.tree.span(test.node)
+  let is = c.row(param.type.type).is
+  let is_state_ref = is.form == .reference and c.state != 0 and is.of == c.state
+  let b = &c.told.book
+  if test.sort == .workload {
+    b.tell(
+      .X007,
+      at.start,
+      at.end,
+      "`workload` cannot draw `{a}` values for parameter `{b}`\nnote: It draws numbers, `bool` and vectors of them.\nhelp: Draw numbers, and make the value of them with `let` in the block.",
+      tname,
+      pname,
+    )
+  } else if is_state_ref {
+    b.tell(
+      .X003,
+      at.start,
+      at.end,
+      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Draw the members that the block needs as parameters, and set them on `let {b} = stack(State)` in the block; or write an `example`.",
+      tname,
+      pname,
+    )
+  } else {
+    b.tell(
+      .X003,
+      at.start,
+      at.end,
+      "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Use an explicit `example` block for this case.",
+      tname,
+      pname,
+    )
+  }
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+}

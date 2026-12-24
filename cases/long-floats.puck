@@ -1,0 +1,12 @@
+// `float32(...)` rounds an integer that has more digits than a `float32` keeps, to the even one of two.
+module Long
+fn far() -> float32 { return float32(99999999999) }
+fn below() -> float32 { return float32(-16777217) }
+fn above() -> float32 { return float32(33554431) }
+fn power() -> float32 { return float32(1 << 40) }
+example {
+  far() == 99999999999.0
+  below() == -16777216.0
+  above() == 33554432.0
+  power() == 1099511627776.0
+}

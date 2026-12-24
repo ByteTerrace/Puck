@@ -1,0 +1,1937 @@
+/// The module that is checked, as far as it is: its tree, what its names stand for, the code of the function where the
+/// checker stands, and what it knows there. Every part of the checker gets it first, and what a later part has to keep
+/// for the module gets its place here.
+///
+/// Whoever meets what the checker cannot do yet says so with [stop]. The first who does is heard, and after that all of
+/// them return without doing anything, so nobody has to look whether another one stopped.
+module Checking
+import Arenas
+import Bounds
+import Builtins
+import Draft
+import Edges
+import Gains
+import Grammar
+import Interfaces
+import Kinds
+import Learned
+import Lists
+import Maps
+import Names
+import Pir
+import Planning
+import Reasons
+import Spans
+import Supplies
+import Telling
+import Types
+import Views
+
+/// In place of any number: there is none.
+export const nowhere: u32 = Pir.nowhere
+
+/// How deep expressions stand in each other, and statements too. The parser goes to 200, which would ask for more stack
+/// than the threads have that call the checker.
+export const most_nested: u32 = 100
+
+/// What a name stands for: what lies at [Meaning.at] of the list that each names here.
+export enum Means: u8 {
+  nothing = 0
+  local = 1      /// [Checking.locals].
+  constant = 2   /// [Checking.constants].
+  function = 3   /// [Checking.functions].
+  type = 4       /// [Checking.structs].
+  module = 5     /// A module that is imported.
+  later = 6      /// What the checker cannot do yet, for [Meaning.why]. It would be a [Meaning.hides].
+  built_in = 7   /// What the language has by that name: [Builtins.rows].
+  kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
+  foreign = 10   /// [Checking.foreigns].
+  cell = 11      /// [Pir.Module.cells].
+  state = 12     /// The type of the module's own state, in [Checking.structs]. It names what lies there, and no value.
+  field = 13     /// A field of that state: the member with this number.
+  input = 14     /// [Checking.inputs]. Only `tick` and `begin` name one.
+  family = 15    /// Structs with a number of lanes ([Families]).
+  sampled = 16   /// A record in a shader. Its members are read where they are used.
+  computed = 17  /// A compute pass in [Checking.graphics].
+  script = 18    /// A script of another module, in [Checking.functions]. Only an input that asks for it names it.
+  lanes = 19     /// How many lanes the version of a function has that is being checked: the number itself.
+}
+
+/// How code uses a name.
+export enum Uses: u8 { none = 0 calls = 1 addresses = 2 reads = 3 writes = 4 types = 5 }
+
+/// What the name at a token stands for: [name] of the module [home], which is empty for this one, or its [member].
+export struct Note {
+  use: Uses = .none
+  lends: bool = false     /// Whether it calls what takes the address of the value before its point.
+  is_local: bool = false  /// Whether it is a variable or a parameter called [name], which [References] finds.
+  home: u32 = 0
+  name: u32 = 0
+  member: u32 = 0
+}
+
+/// What a name stands for from somewhere on, and the number of what it stood for before, in [Checking.meanings].
+export struct Meaning {
+  name: u32 = 0
+  was: u32 = 0
+  means: Means = .nothing
+  at: u32 = 0
+  hides: Means = .nothing        /// What it is, if it is only there `later`.
+  why: Reasons.Reason = .none    /// Why it is not there yet.
+}
+
+/// That `migrate` gave the field [field] its value, behind what the cover with the number [was] says.
+export struct Cover { field: u32 was: u32 }
+
+/// What an expression gives.
+export enum Gives: u8 {
+  nothing = 0
+  whole = 1      /// A whole number without a type.
+  fraction = 2   /// A number with a point and without a type: [Found.digits].
+  number = 3     /// A number of [Found.type].
+  value = 4      /// A value of the code.
+  parts = 5      /// Several numbers, which stand at [Found.parts].
+  place = 6      /// What lies in memory [Found.offset] bytes behind the address [Found.value]. `Places` reads it.
+  sampled = 7    /// [Found.value] names a row of [Checking.samples].
+}
+
+export enum Moment: u8 { direct = 0 between = 1 now = 2 before = 3 latest = 4 }
+
+/// A shader read whose indices are evaluated once. Offsets count lanes of constants, bytes of state.
+export struct Sample {
+  type: u32
+  table: u32 = 0
+  index: u32 = nowhere
+  start: u32 = 0
+  offset: u32 = 0
+  state: bool = false
+  field: u32 = nowhere
+  when: Moment = .direct
+  past: u32 = nowhere
+  stride: u32 = 0
+  stayed: u32 = nowhere  /// The same member occupied this population slot in both snapshots.
+  less: u32 = nowhere
+}
+
+/// Whether what an expression runs can run where nobody asks for it.
+export enum Ease: u8 {
+  asked = 0      /// It cannot.
+  early = 1      /// It can as [Draft.hoist] has it.
+  always = 2     /// It costs nothing, and can as it is.
+}
+
+/// What an expression gives, and what the one around it has to know of that.
+export struct Found {
+  gives: Gives = .nothing
+  ease: Ease = .always
+  fresh: bool = false    /// Whether it is a number or an operator of its own, and no name.
+  is_shown_tag: bool = false  /// A sampled enum keeps its location and can only be named by let.
+  kind: Kinds.Kind = .none  /// What the one number of [type] is, or none for a type of several.
+  type: u32 = 0          /// In [Checking.types].
+  value: u32 = nowhere   /// In the code, for [Gives.value].
+  after: u32 = nowhere   /// The last step of its code, behind which a conversion of it goes.
+  is_cut: bool = false   /// Whether a number in it is one that a `wrap` or a `sat` gave.
+  /// The type of its operands, where a sum is worked out in a wider one since it is compared or read as an index.
+  said: Kinds.Kind = .none
+  /// The run in [Checking.types] of the digits and the point, for [Gives.fraction], or of a text, for its address
+  /// before there is code. Of a [Gives.whole] it is 1 if a division dropped a part of it.
+  digits: u32 = 0
+  parts: Spans.Span = Spans.Span()  /// In [Checking.parts], for [Gives.parts].
+  /// Where it lay when it was made. [range] knows more. Of a fraction this is only its sign.
+  range: Bounds.Range = Bounds.Range()
+  /// Whether it is a formula of fixed-point numbers, or a decimal between two steps: exact until a place stores it.
+  is_formula: bool = false
+  plan: u32 = 0          /// Which one in [Planning.Plans.nodes], or 0 for one that nothing can be made of yet.
+  // Of an address and of what lies there.
+  spot: u32 = 0          /// Where it leads, in [Learned.Learned.spots].
+  observed: u32 = nowhere  /// The address of an unread member whose value a witness may need.
+  offset: u32 = 0
+  over: Pir.Distance = Pir.Distance()  /// In place of [offset], if that hangs on an open type.
+  writes: bool = false   /// Whether it can be written.
+  /// The row in [Checking.besides] behind the one that says of which struct it is a member, or 0.
+  beside: u32 = 0
+}
+
+/// A member of the struct that lies at [whole] and says something of it: it lies [offset] bytes behind where that
+/// begins. The place of a member may go by an address of its own, which does not say where the struct is.
+export struct Beside { whole: Found offset: u32 }
+
+/// What a place asks of the expression that stands in it.
+export struct Want {
+  type: u32 = 0          /// The type for what has none, or 0.
+  kind: Kinds.Kind = .none
+  /// Whether operators give what numbers without an end would, in a type that holds it, and not that of the operands.
+  exact: bool = false
+  /// Whether they may have 256 bits then, and not only 128, since the place has them.
+  is_wide: bool = false
+  /// Whether it is a sum that is compared, with another one or by an `else` with the ends of its place: `Longs` takes
+  /// one that not even 256 bits hold.
+  is_sum: bool = false
+  mode: Pir.Mode = .proved  /// What becomes of a sum outside of its type.
+  /// Whether [mode] is that of a `wrap` around lanes, which goes no further than through sums, bits and choices.
+  is_low: bool = false
+  /// The type for which a `wrap` around takes the low bits of it, or none. That changes nothing in what has a type.
+  low: Kinds.Kind = .none
+  /// Whether it stands in a `wrap` that no place says a type of. What names such as `max` take keeps its own type
+  /// there.
+  is_alone: bool = false
+  /// Whether [type] is that of what stands beside it, and not that of the place.
+  is_beside: bool = false
+  /// Whether [kind] is that of the other factor of a product, which says nothing of a fraction beside a whole number.
+  is_factor: bool = false
+  /// Whether [type] is that of the other factor, or of the other side of a comparison. It chooses no function for a
+  /// call whose arguments say none.
+  is_aside: bool = false
+  several: bool = false  /// Whether it can be a value of several numbers.
+  is_base: bool = false  /// Whether only one member of it is asked for.
+  asks_member: bool = false  /// Directly inside an untyped if let in a shader.
+  /// Whether each value around an `else` goes into a place of [kind] by itself, so that one that does not fit takes the
+  /// `else`. In `(v[i] else 0) & 31` the place gets the whole, and `v[i]` keeps its type.
+  is_place: bool = false
+}
+
+/// A parameter, a result, or a name that `let` and `var` make. It stands for one value until another is assigned.
+export struct Local {
+  label: u32 = 0         /// Its name.
+  type: u32 = 0
+  value: u32 = nowhere
+  /// Of one that stands for a sum that may leave [type]: its low bits, which are of that type. [value] is all of the
+  /// sum in a type that holds it.
+  low: u32 = nowhere
+  parts: Spans.Span = Spans.Span()  /// The locals behind it that hold its numbers, if it is a value of several.
+  limits: Bounds.Range = Bounds.any  /// Where every value that it stands for lies.
+  changes: bool = false  /// Whether it can be assigned to.
+  is_named: bool = false  /// Whether the source gives it its name.
+  own: u32 = 0           /// The name by which [Learned.Learned.strides] and [Learned.Spot.root] have it.
+  root: u32 = 0          /// The same of the variable that it is a number of, if the source gives it a name.
+  /// The variable that this stands for since an assignment to it was refused, up to the next one, or [nowhere].
+  refused: u32 = nowhere
+}
+
+/// What a local stood for where a way or a turn of a loop began or ended.
+export struct End {
+  value: u32 = nowhere
+  range: Bounds.Range = Bounds.Range()
+  steady: bool = false   /// Whether all that a loop does with it is to add to it.
+  /// What the steps of a loop on trial did to it since its turn began, or none if there was no step.
+  gain: Gains.Gain? = none
+}
+
+/// A local, or a value that stays what it is.
+export struct Side { at: u32 = nowhere is_local: bool = false }
+
+/// That [low] and [gap] more is at most [high] wherever a turn of a loop begins, as long as every turn leaves it so.
+export struct Pair { low: Side high: Side gap: i256 stands: bool = true }
+
+/// The loop whose body is walked, for whoever ends a turn of it: which locals it takes along, what they began this turn
+/// with and what its steps did to each by now (in [Checking.ended]), and what has to stand there.
+export struct Turn {
+  merged: Spans.Span = Spans.Span()
+  ended: u32 = 0
+  pairs: Spans.Span = Spans.Span()
+  is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
+  is_sure: bool = false   /// Whether an `else` had nothing to do in that trial.
+}
+
+/// A condition behind which code runs only if it holds, where an `else` is there for that. [Elses] has more.
+export struct Check {
+  ask: u32                       /// The value of the condition, which stands
+  was: u32                       /// in this region,
+  region: u32                    /// and the one for what is behind it.
+  mark: Learned.Mark             /// How much was known before it was asked,
+  kept: Learned.Kept = Learned.Kept()  /// and what is known behind it, once that was taken back.
+}
+
+/// A type as a declaration says it, with the limits that stand behind it.
+export struct Said {
+  type: u32 = 0          /// In [Checking.types], with its limits.
+  /// What the one number of it is, or none for a type of several and for a vector. A vector among the
+  /// [Checking.numbers] says here what each of its [lanes] is.
+  kind: Kinds.Kind = .none
+  lanes: u8 = 1
+  limits: Bounds.Range = Bounds.any
+}
+
+/// What another module shows, as bytes that [Interfaces] describes, with the one reading of them if there is one that
+/// stays. Without bytes only the name is known. An import of it is right, and what the module takes from it is passed
+/// over without a message.
+export struct Shown {
+  module: [u8]
+  interface: [u8] = ""
+  face: [Interfaces.Interface] = []
+  /// Its place in [Checking.faces], or a number past the last.
+  at: u32 = nowhere
+}
+
+/// A type of an interface in [Checking.types], or why it has no place there yet.
+export struct Known { type: u32 = 0 why: Reasons.Reason = .none }
+
+/// What is still asked of a type of an interface once it has its number: of a constant its digits, as [Interfaces.Type]
+/// has them.
+export struct Spelled { form: Interfaces.Form marks: u32 home: [u8] name: [u8] }
+
+/// What [Imports] makes of an interface before it gives the names there a meaning. That is the same for each module
+/// that sees it, as types have their numbers in the one table of the process. So the first of a session leaves it for
+/// the others.
+export struct Entered {
+  is_there: bool
+  face: Interfaces.Interface  /// Without its types,
+  named: [Spelled]  /// of which this is left,
+  types: [Known]    /// and their numbers here.
+  homes: [[u8]]   /// The modules that declare these, in the order in which they come.
+  is_tied: bool   /// Whether one of them says something of its members ([Checking.is_tied]).
+}
+
+/// Whether the module [name] shows what it has.
+export positional fn is_shown(c: &Checking, name: [u8]) -> bool {
+  return any(for one in c.shown { one.module == name and length(one.interface) > 0 })
+}
+
+/// Whether the program has the module [name], which may show nothing.
+export positional fn is_known(c: &Checking, name: [u8]) -> bool {
+  return any(for one in c.shown { one.module == name })
+}
+
+/// A struct or an enum of the module or its `state`, or a type that another module shows, which has no node.
+export struct Struct {
+  name: u32 = 0
+  node: u32 = 0
+  type: u32 = 0          /// In [Checking.types], or 0 while that is worked out.
+  is_exported: bool = false
+  is_positional: bool = false
+  is_begun: bool = false  /// Whether somebody works [type] out.
+  lanes: u32 = 0         /// How many lanes it has, if it is one of a family.
+}
+
+/// What the name of a number of lanes stands for, or nothing if [name] is 0.
+export struct Span { name: u32 = 0 lanes: u32 = 0 }
+
+/// What a world gives an instance, from the item [node].
+export struct Input {
+  name: u32 = 0
+  node: u32 = nowhere
+  type: u32 = 0
+  is_owner: bool = false   /// Whether it is the state of another module, of which [type] is the owner.
+  is_number: bool = false  /// Whether it is a constant of the code of each instance.
+  is_begun: bool = false   /// Whether the source says which number it is where the world says none.
+  shows: u32 = 0           /// For an array of another world, the view of it that may be none, which reading it gives.
+  start: u32 = 0           /// That number, as [Types.Part.start] has it.
+  given: u32 = 0           /// What the world gives this number, as [Types.Part.start] has it, or 0.
+  is_given: bool = false   /// Whether the world supplied a value for this number.
+  value: u32 = nowhere     /// In `tick` and `begin`, the value that is the number or the address.
+  ask: u32 = nowhere       /// The row that waits for the function by which it asks another world.
+  root: u32 = 0            /// The name of what lies there, if a name of the source does not lead to it by itself.
+}
+
+/// How a module draws from a random source.
+export enum Drawn: u8 { nowhere = 0 next = 1 at = 2 }
+
+/// A random source of the module. `Draws` has more.
+export struct RandomSource {
+  name: u32 = 0
+  oldest: u32 = 0          /// The first name that it had, by which it gives its numbers.
+  is_timeless: bool = false  /// Whether it gives the same in each tick.
+  drawn: Drawn = .nowhere
+  count: u32 = nowhere     /// The local that holds how often the function that is checked drew from it, if it counts.
+}
+
+/// What all draws of a block need, which it reads once: the number of the tick and the words of its instance.
+export struct Drawing { tick: u32 = 0 a: u32 = 0 b: u32 = 0 c: u32 = 0 }
+
+/// That [region] draws from the source that [local] counts, which was [before] and is [after] then. All values that the
+/// draw made come behind the step [step].
+export struct Count { region: u32 = nowhere local: u32 = 0 before: u32 = 0 after: u32 = 0 step: u32 = 0 }
+
+/// A loop where a value stands takes the count [local] along: it was [first], and a turn begins with [param].
+export struct Turned { local: u32 = 0 first: u32 = 0 param: u32 = 0 }
+
+/// The draw at the value [index] of [Checking.sources] that the call [node] made behind the step [mark].
+export struct Drew { mark: u32 = 0 node: u32 = 0 source: u32 = 0 index: u32 = 0 }
+
+/// That [region] is a turn of a loop of up to [most], or of nobody knows how many for 0. Which one it is stands in
+/// [counter], if that is a value.
+export struct Lap { region: u32 = 0 counter: u32 = nowhere most: i64 = 0 }
+
+/// A script of the module. The state has a field of its name for it, behind those that the source has there.
+export struct Script {
+  name: u32 = 0
+  node: u32 = 0
+  function: u32 = nowhere  /// What goes on with it up to its next `wait`, in [Checking.functions].
+  type: u32 = 0            /// What the field is, once the state is known.
+  takes: Spans.Span = Spans.Span()  /// What a start gives it, in [Checking.params],
+  gives: Said = Said()          /// and what it returns.
+  claims: Spans.Span = Spans.Span()  /// What its `where` says of [takes], in [Checking.claims].
+  is_exported: bool = false     /// Whether other worlds ask for it, and nobody else starts it.
+  asker: u32 = 0                /// 1 more than the one of [takes] that says who asks, or 0 if none does.
+  scope: Spans.Span = Spans.Span()  /// The names that it declares, in [Checking.scopes].
+  waits: Spans.Span = Spans.Span()  /// The places where it can stand, in [Checking.rests], behind that of its start.
+  /// The name of the struct of which each has this script, or 0 for one that the module has once.
+  of: u32 = 0
+  led: u32 = nowhere            /// Then the parameter that is the struct,
+  named: u32 = nowhere          /// the one before it that is its name as a member of a population, if there is one,
+  many: u32 = 1                 /// how many of them the state holds,
+  comes: bool = false           /// whether each of them is or lies in a member of a population,
+  within: u32 = 0               /// and of which one, if that lies in structs and they are its members.
+}
+
+/// What a name in a script stands for: a variable that says its type or one that does not, what a start gives, the
+/// counter of a loop, where that ends, or the number of a tick.
+export enum Declares { variable unsaid parameter counter end tick }
+
+/// A name that the node [node] of a script declares in [home], before whose end [end] it can be read.
+export struct Scoped { name: u32 = 0 node: u32 = 0 home: u32 = 0 end: u32 = 0 sort: Declares = .unsaid type: u32 = 0 }
+
+/// A `wait` of a script, and what that keeps there, in [Checking.stays].
+export struct Stand { node: u32 = nowhere kept: Spans.Span = Spans.Span() }
+
+/// One of [Checking.scopes] that is kept, and what the member for it is called.
+export struct Keep { scoped: u32 = nowhere name: u32 = 0 }
+
+/// The numbers that a value of [type] is, in [Checking.numbers].
+export struct Shape { type: u32 = 0 leaves: Spans.Span = Spans.Span() }
+
+/// How many shapes lie where one look finds them ([Checking.near]).
+export const near_shapes: u32 = 64
+
+/// A constant `for` loop counter while evaluating a constant list.
+export struct LoopCount { name: u32 = 0 value: u32 = 0 }
+
+/// A constant of the module, or one that another module shows, which has no node.
+export struct Constant {
+  name: u32 = 0
+  node: u32 = 0
+  found: Found = Found()
+  start: u32 = 0           /// The numbers of a constant of several, as [Types.Part.start].
+  type: Said = Said()      /// What it declares, if it does.
+  table: u32 = 0           /// 1 more than the number of its elements in [Checking.tables], if it is a table.
+  is_exported: bool = false
+  is_worked: bool = false  /// Whether [found] is known.
+  is_begun: bool = false
+  circle: Circle = .none
+  asked_at: u32 = 0        /// The read in the function that needed this constant while computing it.
+}
+
+/// Whether a function that runs for a constant asks for the same constant. [Workings] meets functions by the words of
+/// the source, of which some name a member, so what was only asked is no fault until the constant fails.
+export enum Circle { none waits asked closed }
+
+/// The numbers at one place in all elements of a table, which are a table of the module.
+export struct Column { name: u32 = 0 kind: Kinds.Kind = .none range: Bounds.Range = Bounds.Range() }
+
+/// A constant of many elements.
+export struct Table {
+  name: u32 = 0
+  of: u32 = 0              /// The type of an element.
+  count: u32 = 0           /// How many there are.
+  /// The type of a row, an array, if this is a table of tables, whose elements all follow each other.
+  row: u32 = 0
+  /// The bits of each number of the first element, then those of the second one and so on. The address of a text is
+  /// where it begins in [pool].
+  values: [u128] = []
+  pool: [u8] = ""
+  text: u32 = 0            /// The name of [pool] in the module.
+  columns: [Column] = []
+  is_laid: bool = false    /// Whether the module has them.
+}
+
+/// How far a loop brings the field [spot] of the state: in front of it this lies in [start], and all turns together add
+/// what lies in [gain], which has 0 in it ([Paces]).
+export struct Pace {
+  spot: Learned.Spot = Learned.Spot()
+  type: u32 = 0
+  start: Bounds.Range = Bounds.Range()
+  gain: Bounds.Range = Bounds.Range()
+}
+
+/// Where the field lies in front of a step that adds what lies in [by], with 0 in it.
+export positional fn reach(of: Pace, by: Bounds.Range) -> Bounds.Range {
+  return Bounds.Range(
+    // Remove the pending step before adding the start. A saturated sum would lose the open end of a u256.
+    low = of.start.low.plus(of.gain.low.minus(by.low)),
+    high = of.start.high.plus(of.gain.high.minus(by.high)),
+  )
+}
+
+/// That the assignment that is checked adds what lies in [by] to the field [spot].
+export struct Step { spot: Learned.Spot = Learned.Spot() by: Bounds.Range = Bounds.Range() }
+
+/// The place in memory that the assignment which is checked writes to, if a call in it says which: the node of its
+/// name.
+export struct Aim { node: u32 = Pir.nowhere found: Found = Found() }
+
+/// A parameter of a function.
+export struct Param {
+  name: u32 = 0
+  type: Said = Said()
+  lent: u32 = 0    /// The first of the buffers that it shows, one behind the other,
+  levels: u32 = 0  /// and how many there are.
+  fills: u32 = 0   /// The type that its name has in the block of a test, if something else is drawn for it, or 0.
+}
+
+/// That something in a call gives [type] for the open type with the number [open], and whether that has to be [exactly]
+/// it.
+export struct Says { open: u32 = 0 type: u32 = 0 exactly: bool = false }
+
+/// That the function [by] has [of] of this module work with [type] for the open one with the number [open], in [node].
+export struct Closes { by: u32 of: u32 open: u32 type: u32 node: u32 }
+
+/// Where a number of a value lies in memory: [offset] bytes behind what [past] says, in [Pir.Module.distances].
+export struct Way { offset: u32 = 0 past: Spans.Span = Spans.Span() }
+
+/// A `match` that is a value in a statement, and the local that its arms put that into. While that is [nowhere], arms
+/// or statement are only asked for its type. Of the block of an `else`, the value in front of it, and the checks that
+/// lead there.
+export struct Valued {
+  node: u32
+  into: u32 = nowhere
+  type: Said = Said()
+  is_said: bool = false
+  found: Found = Found()
+  there: Found = Found()         /// The place in memory that it goes to, if it goes to one.
+  checks: Spans.Span = Spans.Span()  /// In [Checking.checks].
+}
+
+/// The type that the first arm of the `match` [node] says. It hangs on nothing that a second walk would know better, so
+/// a `match` in the arm of another is tried out once, and not twice for each one around it.
+export struct Typed { node: u32 type: Said }
+
+/// What a call hands over for a parameter that is a function, until its block is walked ([Handed]).
+export struct Give {
+  node: u32 = 0
+  type: u32 = 0          /// What the parameter is.
+  nth: u32 = 0           /// The number of the parameter.
+  call: u32 = nowhere    /// The step of the call.
+  filler: u32 = 0        /// Where the call names what it is, in [Pir.Module.fillers].
+  changed: Spans.Span = Spans.Span()  /// The variables that the blocks of the call change, in [Checking.touched].
+  block: u32 = nowhere   /// In [Checking.blocks], once it is walked.
+}
+
+/// A block that a call hands over, or a parameter that it hands on.
+export struct Block {
+  name: u32 = 0          /// The function that it becomes, as a symbol.
+  region: u32 = nowhere  /// Its code, if it is a block.
+  call: u32 = nowhere
+  nth: u32 = 0           /// The number of the parameter that it is for.
+  on: u32 = nowhere      /// The number of the parameter that is handed on.
+  first: u32 = 0         /// The first value that it makes.
+  /// What it takes, in [Checking.block_values]: [own] values from the callee, then the variables that change, and what
+  /// it only reads.
+  params: Spans.Span = Spans.Span()
+  /// The same with all that it could read, in the order in which they get their names.
+  named: Spans.Span = Spans.Span()
+  own: u32 = 0
+  answers: u32 = 0       /// How many values its own value is.
+}
+
+/// A function that a block of the function [of] became.
+export struct Made { of: u32 row: Pir.Function }
+
+/// A state field read by one pass. The module itself precedes all owners, numbered from one.
+export struct Field { owner: u32 = 0 at: u32 = 0 nth: u32 = 0 type: u32 = 0 offset: u32 = 0 read: bool = false }
+
+/// The settings shared by both stages. The clear colour is a run of four constant lanes.
+export struct Graphics {
+  node: u32
+  vertices: u32 = 1
+  instances: u32 = 1
+  clear: u32 = 0
+  depth: bool = false
+  blend: Blend = .none
+  push: u32 = 0
+  kernel: u32 = nowhere
+  elements: u32 = 0
+  first_word: u32 = 0
+  words: u32 = 0
+  fields: &[Field]
+  prepared: bool = false
+  repacked: bool = false
+}
+
+export enum Blend: u8 { none = 0 over = 1 add = 2 }
+
+/// What the body of a function does that no source writes ([Afresh]): it has a state start over, or begin in zeroed
+/// room.
+export enum Makes: u8 { nothing = 0 again = 1 kept = 2 begun = 3 tick = 4 }
+
+/// What stands behind the name of a function in that of the second one, which is for `float32`.
+export const floating = "'float"
+
+/// A function of the module, or one that another module shows, which has no node.
+export struct Function {
+  name: u32 = 0
+  node: u32 = 0
+  params: Spans.Span = Spans.Span()  /// In [Checking.params].
+  opens: Spans.Span = Spans.Span()   /// The types that it leaves open, in [Checking.opens].
+  compares: u64 = 0              /// A bit for each of these whose values it compares.
+  gives: Said = Said()
+  is_exported: bool = false
+  is_positional: bool = false
+  is_used: bool = false  /// Whether one of another module is among [Pir.Module.externals].
+  is_said: bool = false    /// Whether [params] and [gives] are known,
+  is_unsaid: bool = false  /// or something stopped the checker there.
+  effect: Pir.Effect = .pure
+  stage: Pir.Stage = .none
+  needs_gpu: bool = false       /// A shader intrinsic occurs here or in a function this one calls.
+  of_pass: u32 = nowhere        /// In [Checking.graphics].
+  inbound: Pir.Convention = .puck  /// How it is called. Only foreign code calls those of another language.
+  outside: [u8]          /// Why no shader can call it, or nothing.
+  outside_at: u32 = 0    /// The first expression that is the reason, or 0.
+  calls: Spans.Span = Spans.Span()  /// The functions that it calls, in [Checking.calls].
+  // What [Escapes] finds.
+  flows: Spans.Span = Spans.Span()  /// Where its addresses go, in [Checking.flows].
+  /// In [Checking.origins]: what lies in the [lends] buffers that its parameters show, what it gives, what it leaves in
+  /// room that it takes, what lies in its own [buffers], and then where its values and variables lead.
+  leads_to: Spans.Span = Spans.Span()
+  lends: u32 in 0..=64 = 0
+  buffers: u32 in 0..=64 = 0
+  moved: u32 = 0                /// The last turn in which it was found to keep more.
+  tells: Spans.Span = Spans.Span()  /// What it does with memory, in [Checking.tells],
+  /// a bit for each [Does] among that, and [has_given] if some of it is only so for one of two results.
+  kinds: u32 = 0
+  says_ends: Spans.Span = Spans.Span()  /// Which of these its declaration says.
+  gives_back: bool = false      /// Whether memory ends in it,
+  fills: bool = false           /// or something is put into a struct that comes from there too.
+  is_bare: bool = false         /// Whether it works with addresses, so that it counts as keeping all.
+  depth: u32 = 0                /// How many of its calls can be open at most, or 0 if it does not say so.
+  /// The depth of one call: the sum of these of its parameters, in [Checking.terms], and [plus]. Those that are taken
+  /// from it have [is_less] too.
+  terms: Spans.Span = Spans.Span()
+  plus: i256 = 0
+  claims: Spans.Span = Spans.Span()  /// What its `where` says, in [Checking.claims].
+  counts: bool = false          /// Whether that is a number, so that its calls are counted while they run.
+  stated: u32 = 0               /// The node of that number, or 0 where only a `bound` says it.
+  total: u32 = 0                /// How many of its calls there can be in all, or 0 if it does not say so.
+  cycle: u32 = 0                /// The number of its [Cycle], from 1, or 0 if it does not call itself.
+  leads: Spans.Span = Spans.Span()  /// The functions of this module that its text calls, in [Checking.leads].
+  // What makes it an instance, or have some ([Versions]).
+  whole: u32 = nowhere          /// The function that it is an instance of, or [Pir.nowhere].
+  kind: Kinds.Kind = .none      /// The type and
+  lanes: u32 = 0                /// the number of lanes that it is for, where the `where` lists them,
+  with: u32 = 0                 /// or a run of the types for those that are left open, and then it has no code.
+  type: u32 = 0                 /// The name of the type in its body, or 0,
+  span: u32 = 0                 /// and that of the number of lanes, or 0.
+  why: Reasons.Reason = .none   /// What hides an instance of another module.
+  versions: Spans.Span = Spans.Span()  /// Its instances for what its `where` lists, in [Checking.functions].
+  /// The instance of it that was made last for types that it leaves open, or for such a one the one before.
+  last: u32 = nowhere
+  second: u32 = 0               /// The node of its second body, whose instances are for `float32`, or 0.
+  twin: u32 = nowhere           /// The second function of its name, which is for `float32`, or [Pir.nowhere].
+  is_value: bool = false        /// Whether it gives the value of a constant, which it runs for, and nobody calls it.
+  is_test: bool = false         /// Whether it writes a report of its lines, whose address it takes last.
+  asker: u32 = 0                /// 1 more than the parameter that says who asks, or 0 if no world can.
+  is_unwritten: bool = false    /// Whether no source writes it, but [Asks]:
+  asks: u32 = 0                 /// the function by which an input with this record asks,
+  answers: u32 = nowhere        /// or the one that worlds reach for this function.
+  waits: bool = false           /// Whether it stands for a script, which takes no state before all else.
+  is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
+  makes: Makes = .nothing
+}
+
+/// What a [Test] is. A `workload` has two functions: one gets values ready, and calls the other one, a [copy] of the
+/// call that is measured.
+export enum Sort: u8 { none = 0 example = 1 property = 2 workload = 3 copy = 4 }
+
+/// What is particular to a function that is a test, which [Examples] finds.
+export struct Test {
+  sort: Sort = .none
+  node: u32 = nowhere            /// Where it stands.
+  function: u32 = nowhere        /// In [Checking.functions].
+  of: u32 = 0                    /// The name of what is tested.
+  opens: Spans.Span = Spans.Span()   /// The types that this leaves open.
+  asks: Meaning = Meaning()      /// What `property(...)` stands for in an `example`.
+  last: u32 = nowhere            /// The statement of a `workload` that makes the call.
+  begins: u32 = nowhere          /// The function that has the state of `stack(State)` begin.
+  line: u32 = nowhere            /// The line with `=>` that it is of, if it is of one alone. Nobody tries that one.
+  // While its code is written.
+  block: u32 = nowhere           /// The block behind which it holds.
+  report: u32 = nowhere          /// The address of its report, which [Reports] writes.
+  names: u32 in 0..=7 = 0        /// How many names are in that by now.
+  elses: u32 = 0                 /// How many blocks of an `else` are around this place.
+  around: u32 = 0                 /// The statement that the block of the line that it is at belongs to.
+  // Of the call that is measured.
+  call: u32 = nowhere            /// Its node,
+  callee: u32 = nowhere          /// the function that it calls,
+  before: u32 = nowhere          /// what stands before its point,
+  drawn: u64 = 0                 /// and a bit for each argument that hangs on what was drawn.
+}
+
+/// A function that is not Puck's own, of which only the head is known.
+export struct Foreign {
+  node: u32 = 0
+  /// What the checker knows of it, in [Checking.functions]. It takes the address `at` first, if no library has it.
+  function: u32 = 0
+  convention: Pir.Convention = .c
+  has_library: bool = false
+  is_variadic: bool = false  /// Whether any number of arguments can follow those that it names.
+  versioned: bool = false    /// Whether it says which [version] of the [symbol] it means.
+  library: u32 = 0
+  symbol: u32 = 0
+  version: u32 = 0
+}
+
+/// What the call [node] in the value of a constant gave: a value of [type] that is as the run [start] says.
+export struct Answer { node: u32 = nowhere type: u32 = 0 start: u32 = 0 }
+
+/// What the expression [node] gave in front of the lanes that ask for it.
+export struct Steady {
+  node: u32 = nowhere
+  found: Found = Found()
+  ease: Ease = .always   /// Whether that could have run where nobody asks for it.
+}
+
+/// A number that a [Claim] names, and how often it counts there: which parameter it is of, which of its numbers it is,
+/// and one more than its lane if it is one of a vector. One that counts 0 times is none.
+export struct Claimed { of: u32 = nowhere leaf: u32 = 0 lane: u32 = 0 times: i64 = 0 }
+
+/// The most names of a [Claim]: with [most_times] any sum of so many numbers of 64 bits fits 128 bits.
+export const most_claimed: u32 = 4
+
+/// How often a [Claim] can count a name at most.
+export const most_times: i64 = greatest(i32)
+
+/// That the numbers it names, each as often as it counts, and [plus] are at most 0 together, as [said] in
+/// [Checking.types] writes it. The names stand in the order of the parameters, behind the result, and first of all.
+export struct Claim {
+  first: Claimed = Claimed()
+  second: Claimed = Claimed()
+  third: Claimed = Claimed()
+  fourth: Claimed = Claimed()
+  plus: i256 = 0
+  said: u32 = 0
+}
+
+/// The name at [nth] of the claim [one], which counts 0 times if it has fewer.
+export positional fn claimed(one: Claim, nth: u32) -> Claimed {
+  return if nth == 0 then one.first
+      else if nth == 1 then one.second
+      else if nth == 2 then one.third
+      else if nth == 3 then one.fourth
+      else Claimed()
+}
+
+/// Has [name] be the one at [nth] of the claim [one].
+export positional fn claim_name(one: &Claim, nth: u32, name: Claimed) {
+  if nth == 0 { one.first = name }
+  if nth == 1 { one.second = name }
+  if nth == 2 { one.third = name }
+  if nth == 3 { one.fourth = name }
+}
+
+/// Functions that call each other: how many calls of those that count theirs can be open, and how many calls there can
+/// be of those that bound them, or 0 where none does.
+export struct Cycle { depth: u32 = 0 total: u32 = 0 }
+
+/// Stands in [Checking.terms] beside the number of a parameter that is taken from a depth.
+export const is_less: u32 = 0x80000000
+
+/// Where an address may lead: into the buffers of the function itself and into those that its parameters show, each
+/// with a bit, and [out], to what lies behind all of them.
+export struct Origin { own: u64 = 0 lent: u64 = 0 out: bool = false }
+
+/// A call of the instance [of]. Its body supplies the flows, its own types the offsets of members.
+export struct Call { of: u32 ties: Spans.Span }
+
+/// What a [Flow] says of the value or place with the number [Flow.from].
+export enum Goes: u8 {
+  lent = 0     /// It leads to the buffer [Flow.to] of what the parameters show.
+  /// It leads to the buffer [Flow.to] of the function, which is a struct of the type [Flow.by] unless that is 0.
+  made = 1
+  out = 2      /// It leads elsewhere.
+  same = 3     /// [Flow.to] may lead where it leads.
+  read = 4     /// [Flow.to] is read there.
+  stored = 5   /// It is stored where [Flow.to] leads.
+  left = 6     /// The function gives it.
+  passed = 7   /// A block gives it to [Flow.to], but for its own buffers, which [Flow.by] of [Checking.insides] has.
+  within = 8   /// It goes out of a block, so it may not lead into its buffers.
+  ended = 9    /// A block ends, and nothing that lies outside of it may lead into its buffers.
+  /// From here on stand the places of a call by the function [Flow.by], and [Flow.to] of [Checking.calls_to].
+  called = 10
+  returned = 11  /// The statement or the expression [Flow.node] gives it, which [left] says of all of them together.
+  // The rest is for [Spent], which goes along the flows in the order of the code.
+  each = 12    /// [Flow.to] is the address of an element behind it, of [Flow.by] bytes each.
+  joins = 13   /// It is what [Flow.to] is behind this way through the code.
+  moved = 14   /// The memory [Flow.to] begins with what lay there.
+  room = 15    /// It leads to who gives the memory [Flow.to], which begins with what lay at [Flow.by].
+  used = 16    /// Something is read or written there, by the name [Flow.to] if that is not 0, or it is handed on.
+  param = 17   /// The function was given it as [Flow.to], by a number of [Spot.key].
+  /// The next [called] is given it as [Flow.to]. [Flow.by] says as [Spent.given] how far that lies into the whole value
+  /// of an open type, and over how many views its type leads.
+  given = 18
+  counted = 19  /// The next [called] is given the number [Flow.by] as [Flow.to], or what a parameter had: [Told.when].
+  /// The next [called] gives [Flow.to], the number [Flow.by] of its result, or what lies [Flow.from] into a whole one.
+  gets = 20
+  /// The function gives it as the number [Flow.to] of its result, here, by the name [Flow.by] if that is not 0.
+  answer = 21
+  /// One of two ways begins. It is the first one if [Flow.from] is so, by [Spent.when] of the value that is asked. If
+  /// that is a parameter, [Flow.by] is its [Told.when].
+  either = 22
+  way = 23     /// Such a way ends, and goes on as [Flow.by] says: 0, or as in [Exit].
+  met = 24     /// Behind both of them.
+  turns = 25   /// The loop starts with [Flow.to] rows for the first of at most [Flow.by] turns,
+  again = 26   /// one of them ends, and goes on as [Flow.by] says,
+  over = 27    /// and the loop is done.
+  runs = 28    /// The next [called] runs the block [Flow.to],
+  block = 29   /// which begins here,
+  closed = 30  /// and ends here.
+  done = 31    /// The function ends.
+  /// The truth value at [Flow.to] of the result is as [Flow.by] says at the next end: 0, or 1, or 2 if nobody knows.
+  decides = 32
+  holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
+}
+
+/// Where addresses go. The [node] that says so is only known where a view can leave its function.
+export struct Flow { goes: Goes from: u32 = 0 to: u32 = 0 by: u32 = nowhere node: u32 = 0 }
+
+/// That the member at the address [value] is the one that [name] names in the population [at], which is of [type]. If
+/// it [is_inside], the address leads to what an optional or an enum of [type] holds instead ([Insides]).
+export struct Home {
+  value: u32 = nowhere
+  type: u32 = 0
+  at: Found = Found()
+  name: Found = Found()
+  is_inside: bool = false
+}
+
+/// That the code took members out of the populations of [type], or added some, or called the function [by], which may
+/// do both.
+export struct Stir { type: u32 = 0 adds: bool = false by: u32 = nowhere }
+
+/// That the function [by] starts or stops the script [script] by the call [node].
+export struct Set { by: u32 = 0 script: u32 = 0 node: u32 = 0 }
+
+/// That the statement or the expression [node] has the function give the [value] as the number [nth] of its result, at
+/// the end of [region].
+export struct Returned { value: u32 = nowhere node: u32 = 0 region: u32 = nowhere nth: u32 = 0 }
+
+/// That nobody goes on behind [region]: the code there left the function, a loop or its turn, by the number that `left`
+/// has then, or [never] came there.
+export struct Exit { region: u32 = nowhere how: u32 = 0 }
+export const returned: u32 = 3
+export const never: u32 = 9
+
+/// What becomes of the view at the place [Tie.from] of a call.
+export enum Ends: u8 {
+  stored = 0   /// It is stored where the place [Tie.to] leads.
+  given = 1    /// The call gives it, at that place.
+  kept = 2     /// It is left in room that the function takes,
+  found = 3    /// or in some that it finds elsewhere, which only one that is known not to is free of.
+  taken = 4    /// Whatever the function takes memory of is stored where the place [Tie.to] leads.
+}
+/// One of these, if the buffers [bit] lie in what the function that is called keeps at [row], or if it keeps all.
+export struct Tie { ends: Ends from: u32 = 0 to: u32 = 0 row: u32 = 0 bit: u64 = 0 }
+
+/// Where a view lies that a function was given, or that lies where one of those leads: the parameter, over how many
+/// views, and how many bytes behind what the first of them shows.
+export struct Spot {
+  /// The parameter times [most_leaves], and which of its numbers it is, or [result_key] and which of the result.
+  key: u32 = nowhere
+  deep: u32 = 0
+  /// With [Spent.loose] it may lie further, by whole elements.
+  at: u32 = 0
+  /// On the source of a [Does.takes], the local name of the allocation. Over two views, how many bytes behind what the
+  /// second one shows. All further ones count as that.
+  within: u32 = 0
+}
+export const most_leaves: u32 = 64
+export const result_key: u32 = 1 << 16
+
+/// What a function did with the memory that its parameters lead to by the time that it returns.
+export enum Does: u8 {
+  shows = 0    /// What the view at [Told.from] showed is shown at [Told.into].
+  takes = 1    /// Memory from the source at [Told.from] is shown at [Told.into].
+  ends = 2     /// What was taken from the source at [Told.from] was given back,
+  drops = 3    /// or what the view at [Told.from] showed.
+  renews = 4   /// The view at [Told.into] is another one now.
+  spoils = 5   /// The view at [Told.into] shows memory that was given back.
+  reads = 6    /// Something was read or written through the view that stood at [Told.from].
+  /// The view at [Told.into] shows no memory that was given back, though it may have shown some before: none that was
+  /// taken from the source at [Told.from], or none at all if that names no parameter.
+  spares = 7
+  /// The view at [Told.into] may be another one now, and the members of its struct say what that shows, or other rows
+  /// if [Told.from] leads over a view.
+  fills = 8
+}
+export const has_given: u32 = 1 << 16
+export struct Told {
+  does: Does
+  from: Spot = Spot()
+  into: Spot = Spot()
+  /// For [Does.ends] and [Does.drops], 1 more than the [Spot.key] of the number that says since when, or 0. For what
+  /// stands at [into], 0, or 2 more than twice the key of the truth value that has to be so, and 1 more if it has to
+  /// hold. What ends has that in the [Spot.at] of [into].
+  when: u32 = 0
+  /// Whether that is so while the function runs what it was given, and not in the end.
+  during: bool = false
+  /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
+  /// more if it has to hold, or else 0.
+  given: u32 = 0
+  /// For [Does.reads] and [Does.drops] a bit for each view that it is so of, the first at [from] and the others 8 bytes
+  /// further each, and for [Does.renews], [Does.fills], [Does.spoils] and [Does.spares] the same of the places from
+  /// [into] on, or 0 if it is so of whatever may lie at [from].
+  mask: u256 = 0
+}
+
+/// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it
+/// [takes] that. If [within] is not [nowhere], that is so of the views that lie there in what the one at [to] shows.
+export struct Fact { type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false }
+
+/// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
+/// rows [facts] of [Checking.laid_facts].
+///
+/// Of [splits], a part of [Checking.splits], each is a place that can have its memory from more than one other, by the
+/// first [looked] facts.
+export struct Laid {
+  type: u32 known: u32 = 0 facts: Spans.Span = Spans.Span() looked: u32 = 0 splits: Spans.Span = Spans.Span()
+}
+
+/// The room that `stack` gave as [value], which is a struct of [type].
+export struct Roomed { value: u32 type: u32 }
+
+/// A function with the types of a run, of whose calls the [Tie]s are known. The row of an instance can become that of
+/// another one, once a constant is worked out.
+export struct Signature { by: u32 = 0 with: u32 = 0 }
+
+/// A view: what it shows, whether that may be written, and whether it shows [one] value and no part of an array. It can
+/// also be a value of the type [of] that is left [open], which may hold some.
+export struct View { of: u32 = 0 writes: bool = false one: bool = false open: bool = false }
+/// A view that a value leads to, over how many others.
+export struct Reach { deep: u32 = 0 view: View = View() }
+/// A type, and what may lie inside of its values: something of the type [of], also in a row unless [one].
+export struct Holding { type: u32 = 0 of: u32 = 0 one: bool = false }
+
+/// Why an expression is looked at without its code ([Looks]).
+export enum How: u8 {
+  probed = 0    /// For its type, where no place asks for one.
+  widest = 1    /// For its type if its sums may leave theirs.
+  lanes = 2     /// For how many lanes there are.
+  ready = 3     /// For whether something in it has to be worked out in front of its lanes.
+  choice = 4    /// The same of a choice,
+  disturbed = 5  /// where what it reads may change.
+  widens = 6    /// For whether a conversion leaves its lanes as they are.
+}
+
+/// A look at an expression: all that its answer hangs on.
+export struct Look {
+  how: How = .probed
+  node: u32 = 0
+  other: u32 = nowhere     /// The other side of a comparison.
+  walk: u32 = 0            /// The [Walk] that it is in.
+  lane: u32 = 0            /// As in [Checking], like the names below.
+  lane_kind: Kinds.Kind = .none
+  mode: Pir.Mode = .proved  /// As in [Want],
+  exact: bool = false
+  is_aside: bool = false   /// up to here.
+  spreads: bool = false
+  weighs: bool = false
+  chooses: bool = false
+  cuts: bool = false
+  is_alone: bool = false
+  fails: bool = false      /// Whether an optional counts as what is in it.
+}
+
+/// What [look] found.
+export struct Seen {
+  look: Look = Look()
+  before: u32 = 0          /// The look at the same node before it, one more than its place in [Checking.looks], or 0.
+  found: Found = Found()
+  lanes: u32 = 0           /// Of [How.lanes].
+  lane_kind: Kinds.Kind = .none
+  is_so: bool = false      /// Of the questions whether something is so.
+}
+
+/// One walk through a statement or a turn of a loop, whose nodes go from [node] to before [end].
+export struct Walk {
+  number: u32 = 0
+  node: u32 = 0
+  end: u32 = 0
+  looks: u32 = 0           /// How many there were in [Checking.looks] when it began.
+}
+
+/// Two types of a call, and whether the function is not known.
+export struct Fitting { from: u32 = 0 to: u32 = 0 is_given: bool = false }
+/// Which of the views on the way through a value of the first type fit where the other shows them, a bit for each
+/// depth.
+export struct Fit {
+  gives: u64 = 0    /// in a value of the other,
+  behind: u64 = 0   /// behind one of its views,
+  left: u64 = 0     /// behind what one that writes shows,
+  at: u32 = 0       /// and from here on in [Checking.masks] in what each of its views shows.
+}
+
+/// That the step [step] calls the function [at]. The one of the host has no row, and [Pir.nowhere] for that.
+export struct Called { step: u32 at: u32 node: u32 = 0 }
+
+/// That the variable with the name [name], or a number of it, was [value] at some time. The source calls it [label].
+export positional struct Named { name: u32 value: u32 label: u32 }
+
+/// What stopped the checker in the item [name] of the module, or in the module itself for 0.
+export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
+
+/// That a function asked for the struct at [at] of [Checking.laid], and how many facts that had then, or if it asked
+/// for that how many splits.
+export struct Asked { at: u32 splits: bool count: u32 = 0 }
+
+/// Why the memory check could not follow a function all the way.
+export enum Gap: u8 { clear = 0 place = 1 turns = 2 block = 3 calls = 4 }
+
+/// When the flows of a function were followed last, as [Checking.steps] counts, and when that last found that it keeps
+/// or does more. What it finds follows from the functions that it calls, and from what is known of the members of the
+/// structs that it asked for. So as long as these are the same nothing new comes of following it again.
+export struct Followed {
+  step: u32 = 0
+  moved: u32 = 0
+  asks: Spans.Span = Spans.Span()  /// These structs, in [Checking.asks].
+  is_good: bool = false            /// Whether nothing was wrong,
+  gap: Gap = .clear                 /// and what it could not follow.
+}
+
+export struct Checking {
+  /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
+  kept_arena: Arenas.Arena
+  kept: Supplies.Supply
+  /// Room for one interface at a time, if it is read now, and its type numbers here. Only [Checker.check] opens it.
+  scratch: Arenas.Arena
+  /// Whether [scratch] and the arena of [draft] stay open behind [Checker.check], for whoever hands them on to the next
+  /// module. They can be open before it.
+  hands_on: bool
+  witness: bool                  /// Whether to report the claims on which the steps of a function rely.
+  evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
+  original: &[u32]               /// Which change first narrowed a number on the current path, for Witnesses.
+  tree: Grammar.Tree
+  types: &[Types.Table]
+  names: Names.Names
+  token_names: &[u32]            // By token its number there, and 1, once somebody asked ([name_at]).
+  shown: [Shown]                 /// What this module may see of others.
+  faces: &[Entered]              /// What is known of that already, or nothing where each module finds it out by itself.
+  faces_room: Supplies.Supply    /// Where that lies.
+  notes: &[Note]                 /// One for each token, or none at all where nobody asks what names stand for.
+  /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
+  reaches_os: bool
+  implements: u32                /// The name in [shown] of the interface that the module implements, or 0,
+  is_platform: bool              /// and whether each system has a module of its own for that.
+  /// The names of the other modules whose functions and types have names here, those that it imports first.
+  modules: Lists.List(u32)
+  owners: Lists.List(u32)        /// The names of those whose state can be an input.
+  meanings: Lists.List(Meaning)
+  now: Lists.List(u32)           /// The number of what each name stands for, by the number of the name.
+  structs: Lists.List(Struct)
+  state: u32                     /// The type of the module's own state, or 0.
+  starts: Lists.List(u32)        /// What each field of it begins with, as [Types.Part.start].
+  /// Whether the function that is checked is `tick`, `begin` or `migrate`, which name the fields of the state.
+  plays: bool
+  /// In one of these the local that leads to the state, or [Pir.nowhere].
+  played: u32
+  before: [u8]                   /// The layout of the state that came before, which `migrate` reads, or nothing.
+  older: u32                     /// The type of that state, or 0 where nobody knows it.
+  migrates: bool                 /// Whether the function that is checked is `migrate`,
+  earlier: u32                   /// the local there that leads to that state,
+  writing: u32                   /// the name of the field there that is written right now, or [Pir.nowhere],
+  covered: u32                   /// and the number of the last of [covers] that is so here, or 0.
+  covers: Lists.List(Cover)
+  given_up: u32                  /// The assignment there whose value stopped, though its field was found.
+  is_settled: bool               /// Whether nobody asks for `migrate`, as where all states went through it.
+  unseen: Reasons.Reason         /// What the checker could not do yet in a statement that it went past.
+  inputs: Lists.List(Input)      /// In the order in which `tick` and `begin` find their addresses.
+  sources: Lists.List(RandomSource)
+  drawing: Drawing               /// In a block that draws, what its draws read.
+  counts: Spans.Span               /// The locals of it that count draws,
+  drew: Lists.List(Count)        /// every draw that is counted, in the order in which they are written,
+  turning: Lists.List(Turned)    /// what the loops around this place take along of them,
+  indices: Lists.List(Drew)      /// and its draws at an index.
+  laps: Lists.List(Lap)
+  world: u32                     /// There, the value that leads to what the world has besides the state.
+  ticks: u32                     /// In a test, the local that counts the ticks that it plays, or [nowhere].
+  scripts: Lists.List(Script)    /// In the order in which a tick goes on with them.
+  scripts_stopped: bool          /// Whether there are others, whose header is wrong.
+  has_rows: bool                 /// Whether members of populations have scripts, as [Rows] says.
+  is_script: bool                /// Whether the function that is checked goes on with a script,
+  script: u32                    /// and with which one.
+  reached: &[bool]               /// Which nodes of that are statements that something gets to.
+  scopes: Lists.List(Scoped)
+  rests: Lists.List(Stand)
+  stays: Lists.List(Keep)
+  fields: Lists.List(Types.Part)  /// The members of the types that are being made for scripts.
+  sets: Lists.List(Set)          /// Which function starts or stops which script.
+  shapes: Lists.List(Shape)
+  near: [Shape; near_shapes]     /// The last of [shapes] that was asked for, by the low bits of its type.
+  numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
+  constants: Lists.List(Constant)
+  tables: Lists.List(Table)
+  samples: Lists.List(Sample)
+  functions: Lists.List(Function)
+  own_functions: u32             /// Functions declared in this module before imports and tests are appended.
+  graphics: Lists.List(Graphics)
+  foreigns: Lists.List(Foreign)
+  /// Which lane is asked for of each vector where what a vector gives is worked out lane by lane, from 1 on, or 0.
+  lane: u32
+  lanes: u32                     /// How many there are then,
+  lane_kind: Kinds.Kind          /// and of which type each is.
+  looks: Lists.List(Seen)        /// What was looked at in the walks around this place,
+  looked: &[u32]                 /// the last of them at each node, one more than its place, or 0,
+  walk: Walk                     /// the innermost of these walks,
+  walks: u32                     /// and how many there were by now.
+  steady: Lists.List(Steady)     /// What was worked out in front of the lanes, since it is no operator of numbers.
+  answers: Lists.List(Answer)    /// What calls in the value of a constant gave that ran before it.
+  laned: u32                     /// The `==` or `!=` that turned out to ask of lanes last.
+  /// Whether sums of vectors are only looked at for their types, since each lane is proved by itself afterwards.
+  spreads: bool
+  /// What says whether the way of a choice runs whose parts are worked out in front of the lanes, or nothing where they
+  /// run anyway.
+  runs: Found = Found()
+  weighs: bool                   /// Whether only the type of what is checked counts, whatever a `wrap` in it loses.
+  /// Whether an argument is asked which version of a function it means. Operands of two whole types say none then.
+  chooses: bool
+  tests: Lists.List(Test)
+  chosen: u32                    /// Which instance is checked, or [nowhere].
+  span: Span
+  order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
+  params: Lists.List(Param)
+  opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
+  says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.
+  closes: Lists.List(Closes)
+  calls: Lists.List(u32)
+  flows: Lists.List(Flow)        /// Where the addresses of all functions go.
+  insides: Lists.List(u64)       /// The buffers of blocks that are handed over.
+  origins: Lists.List(Origin)    /// Where they lead, as far as it is known.
+  levels: Lists.List(u32)        /// How many views lead through each type, and one more, where that was asked.
+  calls_to: Lists.List(Call)     /// For each [Goes.called] what the function does with the places.
+  ties: Lists.List(Tie)
+  tells: Lists.List(Told)        /// What functions do with memory.
+  facts: Lists.List(Fact)        /// What lies in the memory of what in structs.
+  facts_taken: u32               /// How many of these other modules say.
+  followed: Lists.List(Followed)  /// What was found of each function by going along its [flows].
+  steps: u32                     /// How often that was done,
+  asks: Lists.List(Asked)        /// and for which structs it asked,
+  asks_from: u32                 /// this time from here on.
+  facts_moved: u32               /// The last turn in which one of these was new,
+  splits_moved: u32              /// or in which one of [splits] was.
+  splits: Lists.List(u32)
+  laid: Lists.List(Laid)         /// What is known of the members of each struct that was asked for,
+  laid_facts: Lists.List(Fact)   /// with the distances from its start.
+  agreed: Maps.Map(Signature, Spans.Span)
+  masks: Lists.List(u64)
+  fits: Maps.Map(Fitting, Fit)
+  holds: Maps.Map(Holding, bool)
+  views: Lists.List(Reach)       /// The views that types lead to,
+  views_of: Lists.List(Spans.Span)  /// and for each type its own there, or none where it was not asked for them.
+  loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
+  terms: Lists.List(u32)
+  claims: Lists.List(Claim)
+  leads: Lists.List(u32)
+  cycles: Lists.List(Cycle)
+  module: Pir.Module
+  // Of the function that is checked.
+  draft: Draft.Draft
+  plans: Planning.Plans          /// Its formulas.
+  learned: Learned.Learned
+  locals: Lists.List(Local)
+  function: u32                  /// Its number, or [nowhere] while constants are worked out.
+  test: Test                     /// What it is if it is a test.
+  gives: Said                    /// What it gives.
+  /// What the state says of its fields beside each other, in [claims]. A name is that of the field with this number.
+  state_claims: Spans.Span
+  state_handed: bool             /// Whether the statement that failed handed the state on without them.
+  has_claims: bool               /// Whether the result can have a bound given by a parameter.
+  result: u32                    /// The local for that, or [nowhere].
+  discarded: u32                 /// The flag a fragment sets to discard, or [nowhere].
+  deeper: u32                    /// The value that says how many calls of its [Cycle] can still be open,
+  remains: u32                   /// and the address of how many there can still be.
+  fillers: u32                   /// Where those of its calls begin, in [Pir.Module.fillers].
+  distances: u32                 /// The same of [Pir.Module.distances].
+  done_fillers: u32              /// Where those of the functions before end that were not given up,
+  done_distances: u32            /// and of the distances.
+  ways: Lists.List(Way)          /// Where the numbers of the value lie that is read or written.
+  path: Lists.List(Pir.Distance)  /// The open structs around the one of them that is looked for.
+  loops: u32                     /// How many loops it had by now.
+  is_tied: bool                  /// Whether a struct here says something of its members beside each other.
+  is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
+  leaves: bool                   /// Whether a local says how a block was left.
+  labels: Labels
+  parts: Lists.List(Found)       /// The numbers of all values of several.
+  given: Lists.List(Found)       /// The members by now of the values that are being made.
+  args: Lists.List(u32)          /// What the calls around this place were given by now.
+  named: Lists.List(Named)       /// What its variables were by now.
+  calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
+  besides: Lists.List(Beside)    /// The members of such structs that it named where they lie.
+  bares: Lists.List(u32)         /// The addresses it read that are no view's.
+  homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
+  stirs: Lists.List(Stir)        /// What it did with populations by now.
+  returned: Lists.List(Returned)  /// What its statements have it give.
+  exits: Lists.List(Exit)        /// Where its code leaves something.
+  roomed: Lists.List(Roomed)     /// The structs that lie in its frame.
+  flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
+  widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
+  width_node: u32 = nowhere      /// Where the last search for a loss of bits found one.
+  saved: Lists.List(u32)         /// The values that locals had where the ways began that are walked now.
+  owns: Lists.List(Function)     /// The function as it was known where walks began of which nothing is kept ([Looks]).
+  merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
+  ended: Lists.List(End)         /// What they were at the ends of ways.
+  gained: Lists.List(End)        /// The values that a loop on trial added to others, each with its gain.
+  pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
+  turn: Turn
+  paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.
+  step: Step
+  aim: Aim
+  written: Lists.List(bool)      /// Which of [locals] the nodes assign to that `Statements` asked for last.
+  valued: Lists.List(Valued)     /// The `match`es that are the values of the statements around this place.
+  typed: Lists.List(Typed)       /// The types that the first arms of those said in this function.
+  gives_over: Lists.List(Give)   /// What calls hand over that waits for its walk, from [waiting] on.
+  waiting: u32
+  touched: Lists.List(u32)       /// The locals that blocks change that are handed over.
+  blocks: Lists.List(Block)      /// Those of the function that is checked, each before the ones in it.
+  block_values: Lists.List(u32)  /// What they take.
+  hands: Lists.List(u32)         /// The statements that give the values of the blocks around this place.
+  made: Lists.List(Made)         /// What all blocks of the module became.
+  alone: u32                     /// The expression that is all that a statement works out.
+  inside: u32                    /// The first value of the block around this place, or 0 for the function itself.
+  left: u32                      /// The local that says how a block of statements was left, if [leaves] says so.
+  dead: bool                     /// Whether nothing gets here.
+  deepness: u32                  /// How many ways of the code lie in each other here.
+  cuts: bool                     /// Whether a conversion takes the low bits, as it does in a `wrap`.
+  is_alone: bool                 /// Whether that `wrap` stands where no place says its type.
+  keeps: bool                    /// Whether an `else` is around, so that each part that takes work has a variable.
+  fails: bool                    /// Whether what cannot be proved leads to an `else`.
+  nobody: bool                   /// Whether a member that is gone needs none: nobody has a script that runs.
+  drops: u32 = nowhere           /// The call of `room` of which nobody asks whether it gave any.
+  asked: bool                    /// Whether something was proved, or asked for, that an `else` is there for.
+  checks: Lists.List(Check)      /// What was asked for that, of the values that are worked out now.
+  /// Whether a loop is only tried, to see how much its variables change in a turn. No code of that is kept, and a sum
+  /// that is not proved to fit is one that has no end.
+  tries: bool
+  /// Whether `why` requested explanation marks (`'why'`, `'for'`, `'until'`, `'here`, reloads, no early speculation).
+  explaining: bool
+  /// Whether world-given module numbers stay symbolic during checking and are substituted only in lowering.
+  unfold_given: bool
+  why: Reasons.Reason            /// What stopped the checker, or `none`.
+  where: u32                     /// The node where that was.
+  stops: Lists.List(Stop)        /// What stopped it in items that it went past.
+  telling: bool                  /// Only while revisiting a failed item.
+  told: Telling.Told             /// The words live with the checked module, beyond the draft of any function.
+  loop_counts: Lists.List(LoopCount)
+}
+
+/// The numbers of the names that the checker gives by itself.
+export struct Labels {
+  t: u32 c: u32 r: u32 k: u32 left: u32 result: u32 more: u32 any: u32 here: u32 step: u32 turns: u32 next: u32
+  stays: u32 returned: u32 at: u32 over: u32 p: u32
+}
+
+/// Stops the checker for [why], which the node [at] shows.
+export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
+  if c.why != .none { return }
+  // A call to a broken declaration inherits its fault without writing anything. Retrying that call must keep
+  // the declaration's messages too.
+  if c.telling and why == .fault { c.told.begin() }
+  c.why = why
+  c.where = at
+}
+
+/// Whether a module that this one imports shows nothing: it has mistakes of its own. What that leaves unknown here is
+/// passed over.
+export positional fn is_cut(c: &Checking) -> bool {
+  return any(for one in c.modules.used() { not c.is_shown(c.names.text(one)) })
+}
+
+/// Whether something in [node] names a module that this one imports and that shows nothing.
+export positional fn names_cut(c: &Checking, node: u32) -> bool {
+  if not c.is_cut() { return false }
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Name and c.kind(at) != .NamedType { continue }
+    let name = c.word(at, 0)
+    if not c.is_shown(name) and any(for one in c.modules.used() { c.names.text(one) == name }) { return true }
+  }
+  return false
+}
+
+/// Stops as the use of a name does that something earlier left without a meaning: for [why], and without a message.
+/// Where an import shows nothing, what the rest of the item would say may only follow from that, so it says no more.
+export positional fn follow(c: &Checking, why: Reasons.Reason, at: u32) {
+  if c.why != .none { return }
+  if why != .none and c.telling and c.is_cut() { c.told.book.unsure = true }
+  c.stop(why, at)
+}
+
+/// Stops for a fault that has a message. Only the second walk writes it, before the evidence goes away.
+export positional fn fault(c: &Checking, at: u32) -> bool {
+  if not c.goes_on() { return false }
+  c.stop(.fault, at)
+  c.told.needs = .neither
+  return c.telling
+}
+
+/// A completed declaration or a check of finished code has no body to replay.
+export positional fn final_fault(c: &Checking, node: u32) -> bool {
+  if not c.goes_on() { return false }
+  let _ = c.fault(node)
+  c.told.book.source = c.tree.tokens.source
+  return true
+}
+
+/// Withdraws an attempt. The first walk may try more than one type even in a good program.
+export positional fn retry(c: &Checking) {
+  if c.telling and c.why == .fault { c.told.undo() }
+  c.why = .none
+}
+
+/// Repeats just the failed item. The first walk decides acceptance, even if recovery reaches the end.
+export positional fn retell(c: &Checking) -> Stop {
+  let first = Stop(why = c.why, where = c.where)
+  c.why = .none
+  c.telling = true
+  c.told.book.source = c.tree.tokens.source
+  c.told.book.unsure = false
+  return first
+}
+
+export positional fn told_at(c: &Checking, first: Stop) {
+  c.telling = false
+  c.told.book.unsure = false
+  c.why = first.why
+  c.where = first.where
+}
+
+/// Whether nothing stopped the checker in the item [name]. If something did, it is noted, and the checker goes on with
+/// the next item. With [is_gone] whoever uses the name is stopped for the same reason.
+export positional fn is_done(c: &Checking, name: u32, is_gone: bool) -> bool {
+  if c.why == .none { return true }
+  let stop = Stop(name = name, why = c.why, where = c.where)
+  c.kept.push(&c.stops, stop)
+  c.why = .none
+  if is_gone {
+    // A failed header can already be hidden, as for the script of a struct. Keep what the name stood for.
+    let was = c.meaning(name)
+    c.miss(name, if was.means == .later then was.hides else was.means, stop.why)
+  }
+  return false
+}
+
+/// Stops the checker since a list or a table has no more room.
+export positional fn no_room(c: &Checking) { c.stop(.no_room, 0) }
+
+/// Whether what is checked is the value of a constant, and not what a function does.
+export positional fn in_constant(c: &Checking) -> bool {
+  let own = c.functions.get(c.function) else { return true }
+  return own.is_value
+}
+
+/// Notes that no shader can run this function for [what], which says that it is about its body. The first counts.
+export positional fn outside(c: &Checking, what: [u8]) {
+  let own = &c.functions.used()[c.function] else { return }
+  if length(own.outside) == 0 { own.outside = what }
+}
+
+/// Notes that the function that is checked does what only code outside of a simulation may do.
+export positional fn leaves_simulation(c: &Checking) {
+  if let own = &c.functions.used()[c.function] { own.effect = .node }
+}
+
+/// Notes that the function that is checked works with addresses, or names one.
+export positional fn reaches(c: &Checking) {
+  c.leaves_simulation()
+  c.bears()
+}
+
+/// Notes that the function that is checked holds an address by itself, whatever it does with that.
+export positional fn bears(c: &Checking) {
+  if let own = &c.functions.used()[c.function] { own.is_bare = true }
+}
+
+/// Notes that the function that is checked does what no test can.
+export positional fn leaves_tests(c: &Checking) {
+  if let own = &c.functions.used()[c.function] { own.is_beyond = true }
+}
+
+/// Notes for the function [at] if no shader has values of [type], a number or a vector of [kind], of which it has some.
+/// It has numbers of 128 bits, but no vectors of them.
+export positional fn shades(c: &Checking, at: u32, type: u32, kind: Kinds.Kind) {
+  let is_common = kind == .bool or kind == .float32 or kind == .none or kind == .float16 or kind == .open
+  let bytes = kind.bytes()
+  if is_common or ((bytes == 4 or bytes == 8) and kind != .fixed32 and kind != .ptr) { return }
+  let own = &c.functions.used()[at] else { return }
+  if own.outside != "" { return }
+  let lanes = max(c.row(type).is.lanes, 1)
+  if lanes == 1 {
+    if bytes != 16 { own.outside = kind.name() }
+    return
+  }
+  own.outside = c.kept.joined([kind.name(), "x", c.kept.decimal(lanes)])
+}
+
+/// The number of the name [name] in the module that is made.
+export positional fn symbol(c: &Checking, name: u32) -> u32 {
+  let found = Pir.symbol(of = &c.module, name = c.names.text(name), from = &c.kept.from) else {
+    c.stop(.no_room, 0)
+    return 0
+  }
+  return found
+}
+
+/// The name of the module that is checked.
+export positional fn own_name(c: &Checking) -> [u8] {
+  return Pir.text(of = &c.module, symbol = c.module.name)
+}
+
+/// Whether the function that is checked is a test.
+export positional fn is_test_run(c: &Checking) -> bool { return c.test.sort != .none }
+
+/// Whether the token [text] stands in [node].
+export positional fn has(c: &Checking, node: u32, text: [u8]) -> bool {
+  let whole = c.tree.node(node)
+  for k in whole.first..max(whole.first, whole.end) { if c.tree.tokens.text(k) == text { return true } }
+  return false
+}
+
+/// Stops the checker for [why], which it could not prove of a number of the type of [like], and returns that number.
+/// Where a loop is only tried it goes on with any number of the type.
+export positional fn unproved(c: &Checking, why: Reasons.Reason, like: Found, at: u32) -> Found {
+  if not c.tries {
+    c.stop(why, at)
+    return like
+  }
+  var any = like
+  any.gives = .value
+  any.range = Bounds.full(like.kind)
+  any.value = c.draft.value(c.held_as(like.kind, like.type), any.range, c.labels.t)
+  return any
+}
+
+/// Whether what stopped the checker is that it could not prove something.
+export positional fn is_unproved(c: &Checking) -> bool {
+  return Reasons.proves(c.why) and not (c.why == .fault and c.told.needs == .clamp)
+}
+
+/// Whether the checker goes on.
+export positional fn goes_on(c: &Checking) -> bool {
+  return c.why == .none and not c.draft.is_full() and not c.kept.short
+}
+
+/// The parameters [Function.params] of a function.
+export positional fn params_of(c: &Checking, span: Spans.Span) -> [Param] {
+  return span.of(c.params.used()) else []
+}
+
+/// The functions that a call of the function [at] can go to: its instances for what its `where` lists, or it alone.
+export positional fn versions_of(c: &Checking, at: u32) -> Spans.Span {
+  let own = c.functions.get(at) else { return Spans.Span() }
+  return if own.versions.count == 0 then Spans.Span(at = at, count = 1) else own.versions
+}
+
+/// Has the function of which [at] is an instance take and give what that does, unless another one said that before: how
+/// much it is, is the same for all.
+export positional fn shows(c: &Checking, at: u32) {
+  let one = c.functions.get(at) else { return }
+  let whole = &c.functions.used()[one.whole] else { return }
+  if whole.is_said or one.is_unsaid or one.why != .none { return }
+  whole.is_said = true
+  whole.params = one.params
+  whole.gives = one.gives
+}
+
+/// The function whose code a call of the function [at] runs: that of an instance for open types is the one of all.
+export positional fn body_of(c: &Checking, at: u32) -> u32 {
+  let own = c.functions.get(at) else { return at }
+  return if own.with == 0 then at else own.whole
+}
+
+/// The functions [Function.calls] of the module that one calls, as often as it does.
+export positional fn calls_of(c: &Checking, span: Spans.Span) -> [u32] {
+  return span.of(c.calls.used()) else []
+}
+
+/// The [Checking.args] from [first] to before [end].
+export positional fn args_of(c: &Checking, first: u32, end: u32) -> [u32] {
+  return c.args.used()[first..max(first, end)] else []
+}
+
+/// The pairs of a loop.
+export positional fn pairs_of(c: &Checking, span: Spans.Span) -> [Pair] {
+  return span.of(c.pairs.used()) else []
+}
+
+// ---- The tree
+
+export positional fn kind(c: &Checking, node: u32) -> Grammar.SyntaxKind { return c.tree.kind(node) }
+
+/// The part of [node] at [nth], or [nowhere].
+export positional fn part(c: &Checking, node: u32, nth: u32) -> u32 {
+  let whole = c.tree.node(node)
+  var at = wrap(node + 1)
+  var left = nth
+  while at < whole.next bound nowhere {
+    if left == 0 { return at }
+    left -= 1
+    at = c.tree.node(at).next
+  }
+  return nowhere
+}
+
+/// The part of [node] behind [part], or [nowhere] for the last and in place of the first of none.
+export positional fn after(c: &Checking, node: u32, part: u32) -> u32 {
+  let next = c.tree.node(part).next
+  return if part != nowhere and next < c.tree.node(node).next then next else nowhere
+}
+
+/// The first part of [node], or [nowhere], as for a node that is nowhere itself.
+export positional fn first(c: &Checking, node: u32) -> u32 {
+  return if node != nowhere and c.tree.node(node).next > wrap(node + 1) then wrap(node + 1) else nowhere
+}
+
+/// How many parts [node] has.
+export positional fn count(c: &Checking, node: u32) -> u32 {
+  var parts: u32 = 0
+  var at = c.first(node)
+  while at != nowhere bound nowhere {
+    wrap(parts += 1)
+    at = c.after(node, at)
+  }
+  return parts
+}
+
+/// The first part of [node] that is a [kind], or [nowhere].
+export positional fn child(c: &Checking, node: u32, kind: Grammar.SyntaxKind) -> u32 {
+  return c.tree.child(node, kind)
+}
+
+/// The byte of the source where [node] begins.
+export positional fn start(c: &Checking, node: u32) -> u32 { return c.tree.start(node) }
+
+/// The text of the token [at] behind the first one of [node].
+export positional fn word(c: &Checking, node: u32, at: u32) -> [u8] {
+  return c.tree.tokens.text(wrap(c.tree.node(node).first + at))
+}
+
+/// The text of the operator or name that belongs to [node] itself.
+export positional fn own(c: &Checking, node: u32) -> [u8] {
+  let token = c.tree.own_token(node) else { return "" }
+  return c.tree.tokens.text(token)
+}
+
+/// The number of the name [text].
+export positional fn name(c: &Checking, text: [u8]) -> u32 {
+  let number = Names.number(&c.names, text, &c.kept.from)
+  if number == Names.nowhere {
+    c.stop(.no_room, 0)
+    return 0
+  }
+  return number
+}
+
+// ---- Names
+
+/// Has [name] stand for what lies at [at], until [forget].
+export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
+  put(&c, Meaning(name = name, means = means, at = at))
+}
+
+/// The number of the token [at] of [node] as a name. The same token is asked for in each walk that goes over it.
+export positional fn name_at(c: &Checking, node: u32, at: u32) -> u32 {
+  let token: u32 = wrap(c.tree.node(node).first + at)
+  let had = c.token_names[token] else 0
+  if had != 0 { return had - 1 }
+  let number = c.name(c.tree.tokens.text(token))
+  if c.goes_on() { c.token_names[token] = number + 1 else { return number } }
+  return number
+}
+
+/// Whether something in [node] is named [name].
+export positional fn reads(c: &Checking, node: u32, name: u32) -> bool {
+  let text = c.names.text(name)
+  return any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Name and c.word(at, 0) == text })
+}
+
+/// The first input that is a number, that `begin` reads and that has no value without a world, or [nowhere]. A test
+/// cannot run `begin` then.
+export positional fn unknown(c: &Checking) -> u32 {
+  let node = c.child(c.child(0, .Module), .Begin)
+  if node == nowhere { return nowhere }
+  for k in 0..c.inputs.count {
+    let one = c.inputs.get(k) else { break }
+    if one.is_number and not one.is_begun and reads(&c, node, one.name) { return k }
+  }
+  return nowhere
+}
+
+/// Has [name] stand from here on for a [hides] that the checker cannot do yet, for [why].
+export positional fn miss(c: &Checking, name: u32, hides: Means, why: Reasons.Reason) {
+  put(&c, Meaning(name = name, means = .later, hides = hides, why = why))
+}
+
+/// Has [name] be missing for what stops the checker, so that its uses stay quiet. A name is noted only while nothing
+/// stops it.
+export positional fn lose(c: &Checking, name: u32, hides: Means) {
+  let why = c.why
+  c.why = .none
+  c.miss(name, hides, why)
+  c.why = why
+}
+
+positional fn put(c: &Checking, one: Meaning) {
+  let name = one.name
+  while c.now.count <= name and c.goes_on() bound nowhere { c.kept.push(&c.now, 0) }
+  if c.meanings.count == 0 { c.kept.push(&c.meanings, Meaning()) }
+  var new = one
+  new.was = c.now.get(name) else 0
+  let _ = c.now.set(index = name, item = c.kept.put(&c.meanings, new))
+}
+
+/// Forgets what names were made to stand for since there were [count] of [Checking.meanings].
+export positional fn forget(c: &Checking, count: u32) {
+  while c.meanings.count > max(count, 1) bound nowhere {
+    let last = c.meanings.pop() else { return }
+    let _ = c.now.set(index = last.name, item = last.was)
+  }
+}
+
+/// What [name] stands for.
+export positional fn meaning(c: &Checking, name: u32) -> Meaning {
+  return c.meanings.get(c.now.get(name) else 0) else Meaning()
+}
+
+/// What [node] names, which is a name by itself or one of a module that is imported, as `Lists.push`.
+export positional fn meant(c: &Checking, node: u32) -> Meaning {
+  let what = c.looked_up(node)
+  let is_noted = what.means != .built_in and what.means != .kind and what.means != .lanes
+  if length(c.notes) != 0 and is_noted { c.note(node, what) }
+  return what
+}
+
+positional fn looked_up(c: &Checking, node: u32) -> Meaning {
+  let own = c.meaning(c.name_at(node, 0))
+  let whole = c.tree.node(node)
+  if whole.end == whole.first + 1 { return own }
+  // `Queue(Card)` has its types behind the name.
+  let is_given = c.kind(node) == .NamedType and whole.next > wrap(node + 1)
+  let last = if is_given then wrap(c.tree.node(wrap(node + 1)).first - 1) else whole.end
+  if last == whole.first + 1 { return own }
+  if own.means != .module { return Meaning() }
+  let start = c.tree.tokens.token(whole.first).start
+  let end = c.tree.tokens.token(wrap(last - 1)).end
+  return c.meaning(c.name(c.tree.tokens.source[start..max(start, end)] else ""))
+}
+
+/// Notes that the name [node] stands for [what], if somebody asks for that. The last walk over a name has it right.
+export positional fn note(c: &Checking, node: u32, what: Meaning) {
+  if length(c.notes) == 0 { return }
+  let whole = c.tree.node(node)
+  var made = Note()
+  if whole.end > wrap(whole.first + 1) and c.word(node, 1) == "." { made.home = c.name(c.word(node, 0)) }
+  let at = wrap(whole.first + (if made.home == 0 then 0 else 2))
+  made.name = c.name(c.tree.tokens.text(at))
+  if what.means == .local or what.means == .sampled {
+    made.use = .reads
+    made.is_local = true
+  } else if what.means == .constant or what.means == .input or what.means == .cell or what.means == .computed {
+    made.use = .reads
+  } else if what.means == .field {
+    made.use = .reads
+    // A script lies in the state as a field, and is declared by itself.
+    if c.kind(node) == .NamedType {
+      made.use = .types
+    } else if not c.is_of_script(c.lying(what)) {
+      made.member = made.name
+      made.name = c.name("state")
+    }
+  } else if what.means == .type or what.means == .family {
+    if what.means == .type and c.row((c.structs.get(what.at) else Struct()).type).is.form == .open { return }
+    made.use = .types
+  } else if what.means == .function or what.means == .foreign or what.means == .script {
+    if what.means == .function and (c.functions.get(what.at) else Function(outside = "")).is_test { return }
+    made.use = if c.kind(node) == .NamedType then .types else .calls
+  } else if what.means != .built_in and what.means != .kind and what.means != .lanes {
+    return
+  }
+  let to = &c.notes[at] else { return }
+  // Whoever writes to it said so of the same name.
+  if to.use == .writes and to.name == made.name and to.member == made.member { return }
+  to = made
+}
+
+/// Whether [type] is that of the field in which a script of the module lies.
+export positional fn is_of_script(c: &Checking, type: u32) -> bool {
+  return type != 0 and any(for one in c.scripts.used() { one.type == type })
+}
+
+/// Whether a parameter or a variable can have [name]: one of a function stays that of the function before a `(`. The
+/// script of a struct has its name in the whole module.
+export positional fn is_free(c: &Checking, name: u32) -> bool {
+  let what = c.meaning(name)
+  // One of a function that the checker did not take too.
+  let means = if what.means == .later then what.hides else what.means
+  let is_called = means == .function or means == .foreign
+  if any(for one in c.scripts.used() { one.name == name and one.of != 0 }) { return false }
+  // Only `tick` and `begin` read a field of the state by its name.
+  return is_called
+      or ((means == .field or means == .input) and not c.plays)
+      or means == .nothing
+      or means == .built_in
+      or means == .kind
+      or means == .lanes
+}
+
+/// What [name] stands for before a `(`, where no variable, constant or field can stand.
+export positional fn called(c: &Checking, name: u32) -> Meaning {
+  var what = c.meaning(name)
+  while what.means == .local
+      or what.means == .sampled
+      or what.means == .constant
+      or what.means == .field
+      or what.means == .input bound nowhere {
+    what = c.meanings.get(what.was) else Meaning()
+  }
+  return what
+}
+
+/// Whether the module has given [name] no meaning. The language may have.
+export positional fn is_unsaid(c: &Checking, name: u32) -> bool {
+  let means = c.meaning(name).means
+  return means == .nothing or means == .built_in or means == .kind
+}
+
+// What the name [node], or the one that the call [node] calls, stands for before a `(`.
+positional fn spoken(c: &Checking, node: u32) -> Meaning {
+  let own = if c.kind(node) == .Invoke then c.part(node, 0) else node
+  let kind = c.kind(own)
+  // `wide(T)(x)` converts to the type that its first call is.
+  if kind == .Invoke {
+    let to = c.number_named(own)
+    return if to == .none then Meaning() else Meaning(means = .kind, at = Kinds.number(to))
+  }
+  if kind != .Name and kind != .NamedType { return Meaning() }
+  var what = c.called(c.name_at(own, 0))
+  // Over a loop only the language has a name, whatever the module calls so.
+  while c.is_query(node) and what.means != .nothing and what.means != .built_in bound nowhere {
+    what = c.meanings.get(what.was) else Meaning()
+  }
+  return what
+}
+
+/// Whether [node] is a call over a loop, as in `sum(for b in boats { b.cargo })`.
+export positional fn is_query(c: &Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.kind(c.part(node, 0)) != .Name { return false }
+  return c.kind(c.part(c.part(c.part(node, 1), 0), 0)) == .For
+}
+
+/// What the language does by the name [node], or by the one that the call [node] calls.
+export positional fn built_in(c: &Checking, node: u32) -> Builtins.BuiltIn {
+  let what = c.spoken(node)
+  if what.means == .kind { return Builtins.converts(c.kind_named(node)) }
+  return Builtins.row(if what.means == .built_in then what.at else 0)
+}
+
+/// The kind that the name [node], or the one that the call [node] calls, has in the language, or `none`.
+export positional fn kind_named(c: &Checking, node: u32) -> Kinds.Kind {
+  let what = c.spoken(node)
+  if what.means != .kind { return .none }
+  return Kinds.nth(what.at) else .none
+}
+
+/// Whether [node] looks like `wide(T)`, a type beside another one, where an expression stands.
+export positional fn is_beside(c: &Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.kind(c.part(node, 0)) != .Name { return false }
+  let all = c.part(node, 1)
+  return Kinds.is_beside(text = c.word(node, 0)) and c.count(all) == 1 and c.tree.own_token(c.part(all, 0)) == none
+}
+
+/// The kind of the type that [node] is where an expression stands: `u32`, `T` or `wide(T)`. For any other it is `none`.
+export positional fn number_named(c: &Checking, node: u32) -> Kinds.Kind {
+  return nested_number(&c, node) else .none
+}
+
+positional fn nested_number(c: &Checking, node: u32) -> Kinds.Kind? depth most_nested bound most_nested {
+  if c.kind(node) == .Name {
+    let what = c.called(c.name(c.word(node, 0)))
+    return if what.means == .kind then Kinds.nth(what.at) else none
+  }
+  if not c.is_beside(node) { return none }
+  let of = nested_number(&c, c.part(c.part(c.part(node, 1), 0), 0)) else { return none }
+  return Kinds.beside(text = c.word(node, 0), of = of)
+}
+
+/// Has the names of the language stand for what it has by them.
+export positional fn speak(c: &Checking) {
+  for k in 1..length(Builtins.rows) { c.mean(c.name(Builtins.rows[k].text), .built_in, u32(k)) }
+  for k in 0..256 {
+    let kind = Kinds.nth(k) else { continue }
+    c.mean(c.name(Kinds.name(of = kind)), .kind, k)
+  }
+}
+
+/// The place that the assignment [node] writes to: `x` in `x = 1`, `x += 1` and `wrap(x += 1)`, and `Slot(p)` in
+/// `Slot(p) = one`, which alone has a value behind a call.
+export positional fn target(c: &Checking, node: u32) -> u32 {
+  var at = c.part(node, 0)
+  // Behind the step there can be an `else`.
+  if c.kind(at) == .Invoke and (c.count(node) == 1 or c.kind(c.part(node, 1)) == .Block) {
+    at = c.part(c.part(c.part(at, 1), 0), 0)
+  }
+  return if c.kind(at) == .Binary and c.count(at) == 2 then c.part(at, 0) else at
+}
+
+// ---- Types
+
+/// The type of single numbers of [kind].
+export positional fn plain(c: &Checking, kind: Kinds.Kind) -> u32 {
+  return c.entered(Types.Type(form = .plain, kind = kind, lanes = 1))
+}
+
+/// The type of what a value of [type] is.
+export positional fn plain_of(c: &Checking, type: Pir.Type) -> u32 {
+  return c.entered(Types.Type(form = .plain, kind = type.kind, lanes = type.lanes))
+}
+
+/// The number of the type [it] in [Checking.types].
+export positional fn entered(c: &Checking, it: Types.Type) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  let number = types.enter(it)
+  if number == 0 { c.no_room() }
+  if types.row(number).deep > Types.most_deep { c.stop(.deep_types, 0) }
+  return number
+}
+
+/// The row of the type [number].
+export positional fn row(c: &Checking, number: u32) -> Types.Row {
+  let types = &c.types[0] else { return Types.Row(is = Types.Type()) }
+  return types.row(number)
+}
+
+/// The name reserved for a tuple of addresses or wide integers, which has a record type without a struct declaration.
+export const tuple_name: [u8] = "(,)"
+
+/// The members of the struct [type].
+export positional fn members(c: &Checking, type: u32) -> [Types.Part] {
+  let types = &c.types[0] else { return [] }
+  let is = types.row(type).is
+  return types.parts(if is.form == .record then is.parts else 0)
+}
+
+/// How many bytes behind the beginning of the struct [type] each of its [members] lies.
+export positional fn offsets(c: &Checking, type: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  return types.types(types.row(type).offsets)
+}
+
+/// How many bytes behind the beginning of a [type] each number of it lies. An array is one, whatever it holds.
+export positional fn spots(c: &Checking, type: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  return types.types(types.row(type).spots)
+}
+
+/// The members or variants in the run [parts].
+export positional fn members_of(c: &Checking, parts: u32) -> [Types.Part] {
+  let types = &c.types[0] else { return [] }
+  return types.parts(parts)
+}
+
+/// The type of what [what] stands for, if that lies in memory and only `tick` and `begin` name it, or else 0.
+export positional fn lying(c: &Checking, what: Meaning) -> u32 {
+  if what.means == .field and c.played != nowhere {
+    return (c.members(c.state)[what.at] else Types.Part()).type
+  }
+  if what.means != .input or not c.plays { return 0 }
+  let one = c.inputs.get(what.at) else Input()
+  if one.is_number and one.is_given and not c.unfold_given { return 0 }
+  return if one.shows == 0 then one.type else 0
+}
+
+/// The variants of the enum [type].
+export positional fn variants(c: &Checking, type: u32) -> [Types.Part] {
+  let types = &c.types[0] else { return [] }
+  let is = types.row(type).is
+  return types.parts(if is.form == .choice then is.parts else 0)
+}
+
+/// The bytes of the run [number].
+export positional fn text(c: &Checking, number: u32) -> [u8] {
+  let types = &c.types[0] else { return "" }
+  return types.run(number)
+}
+
+/// The number of the run [bytes] in [Checking.types].
+export positional fn run(c: &Checking, bytes: [u8]) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  let number = types.enter_run(bytes)
+  if number == 0 { c.no_room() }
+  return number
+}
+
+/// The run of the whole number [value], as [Types.Type.low] has it.
+export positional fn limit(c: &Checking, value: i256) -> u32 {
+  let bytes = stack([u8; 32])
+  Views.write_number(&bytes, 0, 32, wrap(u256(value)))
+  return c.run(bytes)
+}
+
+/// The number that the run [run] is.
+export positional fn limit_of(c: &Checking, run: u32) -> i256 {
+  return wrap(i256(Views.read_number(c.text(run), 0, 32, 0u256)))
+}
+
+/// Where a number of the type [type] lies, or each lane of a vector.
+export positional fn limits(c: &Checking, type: u32) -> Bounds.Range {
+  let is = c.row(type).is
+  if is.low == 0 { return Bounds.full(is.kind) }
+  return Bounds.Range(low = Edges.read(is.kind, c.limit_of(is.low)), high = Edges.read(is.kind, c.limit_of(is.high)))
+}
+
+/// Where [found] lies, by all that is known here.
+export positional fn range(c: &Checking, found: Found) -> Bounds.Range {
+  return if found.gives == .value then c.learned.range(&c.draft, found.value) else found.range
+}
+
+/// Where [found] lies by all that is known of it, as [Learned.proved] says.
+export positional fn proved(c: &Checking, found: Found) -> Bounds.Range {
+  return if found.gives == .value then c.learned.proved(&c.draft, found.value) else found.range
+}
+
+// ---- What expressions give
+
+/// The number [number] of [kind], or without a type where that is none. For `u256` the argument gives the bits.
+export positional fn number(c: &Checking, kind: Kinds.Kind, number: i256, after: u32) -> Found {
+  return c.number_of(kind, Edges.read(kind, number), after)
+}
+
+/// The same for a number that may be no `i256`.
+export positional fn number_of(c: &Checking, kind: Kinds.Kind, number: Edges.End, after: u32) -> Found {
+  return Found(
+    gives = if kind == .none then .whole else .number,
+    fresh = true,
+    kind = kind,
+    type = if kind == .none then 0 else c.plain(kind),
+    after = after,
+    range = Bounds.only(number),
+  )
+}
+
+/// What the code has a number, or a vector of numbers, of [kind] as. The row of [type] says how many lanes it has, or
+/// which open type it is.
+export positional fn held_as(c: &Checking, kind: Kinds.Kind, type: u32) -> Pir.Type {
+  let is = c.row(type).is
+  if kind == .open { return Pir.Type(kind = .open, lanes = 1, open = wrap(u16(is.count))) }
+  return Pir.vector(kind = kind, lanes = if is.form == .plain then clamp(is.lanes, 1, 32) else 1)
+}
+
+/// The constant [number] of what [like] says, which may be an open type.
+export positional fn begun(c: &Checking, like: Said, number: i256, after: u32) -> Found {
+  if like.kind != .open { return c.number(like.kind, number, after) }
+  return Found(
+    gives = .number,
+    fresh = true,
+    kind = .open,
+    type = like.type,
+    after = after,
+    range = Bounds.exactly(number),
+  )
+}
+
+/// The value [value] of the code, which its last step or a name gives.
+export positional fn value(c: &Checking, value: u32, type: u32, after: u32) -> Found {
+  let kind = c.draft.code.type(value).kind
+  return Found(
+    gives = .value,
+    kind = kind,
+    type = type,
+    value = value,
+    after = after,
+    range = c.draft.known(value)[0].range,
+  )
+}

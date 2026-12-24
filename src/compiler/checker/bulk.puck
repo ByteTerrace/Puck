@@ -1,0 +1,173 @@
+/// What becomes of many bytes at once: they are cleared, or copied from one place to another, in words of up to 16 from
+/// the first to the last. Where the two places may overlap, [move] writes no byte that is still to be read.
+///
+///     loop %k bound 26 {
+///       %p = index %to, %k, 16
+///       store %zeros, %p + 0
+///       next
+///     }
+module Bulk
+import Bounds
+import Checking
+import Kinds
+import Pir
+import Places
+
+/// The most bytes that are copied one word after the other. More of them take a loop.
+export const unrolled: u32 = 128
+
+/// Has the [bytes] that lie [from] bytes behind the address [into] be zeros.
+export positional fn clear(c: &Checking.Checking, into: u32, from: u32, bytes: u32) {
+  let words = if bytes > unrolled then bytes / 16 else 0
+  if words != 0 {
+    let first = if from == 0 then into
+        else Places.address(&c, Places.past(&c, address(&c, into), from, c.plain(.u8))).value
+    let outer = c.draft.open()
+    let counter = c.draft.value(Pir.single(kind = .u32), Bounds.between(0, i256(words) - 1), c.labels.k)
+    let step = Pir.Step(op = .index, number = 16)
+    let there = c.draft.put(step, [first, counter], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+    zero(&c, there, 0, 16)
+    c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
+    let turn = c.draft.shut(outer)
+    let row = Pir.Step(op = .loop, traits = .indexed, number = words)
+    let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
+  }
+  var at = 16 * words
+  while at < bytes bound unrolled {
+    let size = word_size(bytes - at)
+    zero(&c, into, sat(from + at), size)
+    at = min(at + size, bytes)
+  }
+}
+
+positional fn zero(c: &Checking.Checking, into: u32, at: u32, size: u32) {
+  let type = word_type(size)
+  let value = c.draft.code.result(c.draft.typed_after(c.draft.here(), type, 0, c.labels.c))
+  let store = Pir.Step(op = .store, number = at)
+  let _ = c.draft.code.append(store, [value, into], c.draft.code.no_values(), c.draft.region)
+}
+
+// The address [value] as something that was found.
+positional fn address(c: &Checking.Checking, value: u32) -> Checking.Found {
+  return c.value(value, c.plain(.ptr), c.draft.here())
+}
+
+/// Copies the [bytes] from the address [from] on to where they lie behind the address [into].
+export positional fn copy(c: &Checking.Checking, into: u32, from: u32, bytes: u32) {
+  let words = if bytes > unrolled then bytes / 16 else 0
+  if words != 0 { loop_over(&c, into, from, words, false) }
+  rest(&c, into, from, 16 * words, bytes)
+}
+
+/// The same for two places that may overlap. What takes no loop is read before anything is written. Of more, the words
+/// go from the last to the first where [into] lies behind [from] and among what is read.
+export positional fn move(c: &Checking.Checking, into: u32, from: u32, bytes: u32) {
+  let words = if bytes > unrolled then bytes / 16 else 0
+  let first = 16 * words
+  let mark = c.args.count
+  var at = first
+  while at < bytes bound unrolled {
+    let size = word_size(bytes - at)
+    c.kept.push(&c.args, load(&c, from, at, size))
+    at = min(at + size, bytes)
+  }
+  if words != 0 {
+    let far = c.draft.put(
+      Pir.Step(op = .subtract, mode = .wrap),
+      [distance(&c, into), distance(&c, from)],
+      Pir.single(kind = .u64),
+      Bounds.full(.u64),
+      c.labels.t,
+    )
+    let all = c.draft.constant(.u64, i256(bytes), c.labels.c)
+    let is_among = c.draft.put(
+      Pir.Step(op = .less),
+      [far, all],
+      Pir.single(kind = .bool),
+      Bounds.full(.bool),
+      c.labels.t,
+    )
+    let outer = c.draft.open()
+    loop_over(&c, into, from, words, true)
+    c.draft.end(c.draft.region, Pir.Step(op = .yield), c.draft.code.no_values())
+    let yes = c.draft.shut(outer)
+    let _ = c.draft.open()
+    loop_over(&c, into, from, words, false)
+    c.draft.end(c.draft.region, Pir.Step(op = .yield), c.draft.code.no_values())
+    let no = c.draft.shut(outer)
+    let _ = c.draft.branch(is_among, yes, no, c.draft.code.no_values(), .learnt)
+  }
+  var nth = mark
+  at = first
+  while at < bytes bound unrolled {
+    let size = word_size(bytes - at)
+    store(&c, into, at, c.args.get(nth) else Pir.nowhere)
+    wrap(nth += 1)
+    at = min(at + size, bytes)
+  }
+  c.args.truncate(mark)
+}
+
+// The address [value] as a number.
+positional fn distance(c: &Checking.Checking, value: u32) -> u32 {
+  return c.draft.put(Pir.Step(op = .convert), [value], Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
+}
+
+// Copies the first [words] words of 16 bytes in a loop, the last of them first if it [turns].
+positional fn loop_over(c: &Checking.Checking, into: u32, from: u32, words: u32, turns: bool) {
+  let outer = c.draft.open()
+  let range = Bounds.between(0, i256(words) - 1)
+  let turn_ = c.draft.value(Pir.single(kind = .u32), range, c.labels.k)
+  var counter = turn_
+  if turns {
+    let last = c.draft.constant(.u32, i256(words) - 1, c.labels.c)
+    counter = c.draft.put(Pir.Step(op = .subtract), [last, turn_], Pir.single(kind = .u32), range, c.labels.k)
+  }
+  let step = Pir.Step(op = .index, number = 16)
+  let there = c.draft.put(step, [into, counter], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let here = c.draft.put(step, [from, counter], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  word(&c, there, here, 0, 16)
+  c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
+  let turn = c.draft.shut(outer)
+  let row = Pir.Step(op = .loop, traits = .indexed, number = words)
+  let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [turn_], c.draft.code.no_values())
+}
+
+// Copies the bytes from [first] up to [end], each word of them as long as it can be.
+positional fn rest(c: &Checking.Checking, into: u32, from: u32, first: u32, end: u32) {
+  var at = first
+  while at < end bound unrolled {
+    let size = word_size(end - at)
+    word(&c, into, from, at, size)
+    at = min(at + size, end)
+  }
+}
+
+// Copies the word of [size] bytes that lies [at] bytes behind the address [from] to where it lies behind [into].
+positional fn word(c: &Checking.Checking, into: u32, from: u32, at: u32, size: u32) {
+  store(&c, into, at, load(&c, from, at, size))
+}
+
+positional fn load(c: &Checking.Checking, from: u32, at: u32, size: u32) -> u32 {
+  let type = word_type(size)
+  return c.draft.put(Pir.Step(op = .load, number = at), [from], type, Bounds.full(type.kind), c.labels.t)
+}
+
+positional fn store(c: &Checking.Checking, into: u32, at: u32, value: u32) {
+  let step = Pir.Step(op = .store, number = at)
+  let _ = c.draft.code.append(step, [value, into], c.draft.code.no_values(), c.draft.region)
+}
+
+/// The longest word that [left] bytes have room for.
+export positional fn word_size(left: u32 in 1..=greatest(u32)) -> u32 in 1..=16 {
+  return if left >= 16 then 16 else if left >= 8 then 8 else if left >= 4 then 4 else min(left, 2)
+}
+
+positional fn word_type(size: u32) -> Pir.Type {
+  return if size == 16 then Pir.vector(kind = .u32, lanes = 4) else Pir.single(kind = word_of(size))
+}
+
+/// The kind of whole numbers that take [bytes] bytes, or the next smaller one.
+export positional fn word_of(bytes: u32) -> Kinds.Kind {
+  return if bytes >= 8 then .u64 else if bytes >= 4 then .u32 else if bytes >= 2 then .u16 else .u8
+}

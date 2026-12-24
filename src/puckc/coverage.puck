@@ -1,0 +1,100 @@
+/// Which paths a check could not exercise on this host. One line for the whole command, including all its files.
+raw module Coverage
+import Cpu
+import Shell
+import Texts
+import Tried
+
+// A comparison of products runs the compiler, not the code in those products.
+export enum Work { tests worlds plans programs }
+
+positional fn line(w: &Texts.Writer, work: Work, count: u64, coded: u32, skipped: u32, upper: [u8], sha: bool) {
+  if count == 0 or (upper == "" and sha) { return }
+  w.write("CPU coverage for ")
+  w.write_number(count)
+  match work {
+    tests { w.write(if count == 1 then " test." else " tests.") }
+    worlds { w.write(if count == 1 then " world." else " worlds.") }
+    plans { w.write(" compiler and plan comparisons.") }
+    programs { w.write(" seed program comparisons.") }
+  }
+  if upper != "" {
+    w.write(" ISA 2 (Zen 4) unavailable (")
+    w.write(upper)
+    w.write("). ")
+    if work == .tests {
+      w.write_number(coded)
+      w.write(if coded == 1 then " test ran" else " tests ran")
+      w.write(" at ISA 1 only.")
+    } else if work == .worlds {
+      w.write("Worlds ran at ISA 1.")
+    } else {
+      w.write("No ISA 2 execution in this comparison.")
+    }
+  }
+  if not sha {
+    w.write(" No x86 SHA extensions (SHA-NI). Sha256.compress_sha_ni unavailable.")
+    if work == .tests {
+      w.write(" ")
+      w.write_number(skipped)
+      w.write(if skipped == 1 then " test left" else " tests left")
+      w.write(" to the interpreter for SHA.")
+    }
+  }
+  w.write("\n")
+}
+
+/// Keep the report apart from structured output.
+export positional fn report(work: Work, count: u64, coded: u32, skipped: u32, json: bool) {
+  let upper = Cpu.missing_upper_feature()
+  let sha = Cpu.features() & .sha != .none
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  line(&w, work, count, coded, skipped, upper, sha)
+  if w.used == 0 { return }
+  if json { Shell.warn(w.shortened()) } else { Shell.say(w.shortened()) }
+}
+
+/// Says that the memory check could not follow the functions [names] whole, if there are any. Nothing else would tell a
+/// use after the end of its memory there.
+export positional fn let_go(names: [u8], json: bool) {
+  if names == "" { return }
+  say_so(
+    "The memory check does not follow all of these functions, so a use after the end of its memory (E019) can stand ",
+    json,
+  )
+  say_so("there untold: ", json)
+  say_so(names, json)
+  say_so(".\n", json)
+}
+
+positional fn say_so(text: [u8], json: bool) { if json { Shell.warn(text) } else { Shell.say(text) } }
+
+// How many blocks [told] counts: a block of `identity` is tried like the others, and counts among those that ran as
+// machine code.
+positional fn blocks(told: Tried.Told) -> u64 { return u64(told.examples) + told.properties + told.identities }
+
+export positional fn tests(told: Tried.Told, json: bool) { report(.tests, blocks(told), told.coded, told.no_sha, json) }
+
+example {
+  let told = stack(Tried.Told)
+  blocks(told) == 0
+  told.identities = 2
+  blocks(told) == 2
+  told.examples = 1
+  told.properties = 3
+  blocks(told) == 6
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  line(&w, .tests, 4, 4, 0, "", true)
+  w.used == 0
+  line(&w, .tests, 4, 3, 1, "AVX-512 F", false)
+  w.written() == "CPU coverage for 4 tests. ISA 2 (Zen 4) unavailable (AVX-512 F). 3 tests ran at ISA 1 only. No x86 SHA extensions (SHA-NI). Sha256.compress_sha_ni unavailable. 1 test left to the interpreter for SHA.\n"
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  line(&w, .worlds, 2, 0, 0, "AVX-512 OS register state", true)
+  w.written() == "CPU coverage for 2 worlds. ISA 2 (Zen 4) unavailable (AVX-512 OS register state). Worlds ran at ISA 1.\n"
+}

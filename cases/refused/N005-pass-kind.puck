@@ -1,0 +1,7 @@
+module Refused
+// says N005 "There is no pass of the kind `paint`"
+pass sky: paint(screen) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (1, 0, 0, 1) }
+  draw 3
+}

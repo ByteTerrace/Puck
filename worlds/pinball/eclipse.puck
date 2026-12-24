@@ -1,0 +1,567 @@
+/// Eclipse. Wake both suns and shoot the black hole to play with a second ball.
+module Eclipse
+import Gamepads
+import Chance
+import Springs
+import Field
+input pads: [Gamepads.Gamepad?; 1]
+random plunge
+
+const pull = 60
+const west = 64
+const east = 128
+const both = west + east
+const duration = 12 * 60
+
+// What a shot is worth. The first two bumpers light a sun each, and the scoop starts the eclipse when both are lit.
+const sun_points = 100
+const top_points = 250
+const scoop_points = 150
+const eclipse_points = 2000
+const jackpot_points = 5000
+const sun_bumpers = 2
+const both_lit = (1 << sun_bumpers) - 1
+// Ticks for which a bumper glows.
+const glow = 12
+
+struct Totals {
+  rounds: u32
+  points: u32
+  balls: u32
+  ticks: u32
+  shortest: u32
+  longest: u32
+  strokes: u32
+  switches: u32
+  scoops: u32
+  eclipses: u32
+  jackpots: u32
+  spent: u32
+}
+
+// The second ball of a pair is gold, and leaves the scoop on the other side.
+struct Marble { ball: Field.Ball gold: bool = false }
+
+state {
+  left: Field.Bat
+  right: Field.Bat
+  balls: [Marble; ..=2]
+  live: bool = false
+  manual: bool = false
+  charge: u32 in 0..=pull = 0
+  aim: u32 in 0..=pull = 0
+  score: u32 = 0
+  best: u32 = 0
+  stock: u32 in 0..=3 = 3
+  lamps: u32 = 0
+  flash: [u32 in 0..=glow; Field.bumpers]
+  age: u32 = 0
+  player: u32 in 0..2 = 0
+  totals: [Totals; 2]
+}
+
+begin {
+  left = Field.flip(before = Springs.Spring(), right = false, down = false)
+  right = Field.flip(before = Springs.Spring(), right = true, down = false)
+}
+
+// The patient player watches the approach to each rubber and lets the spring return between shots.
+positional fn watch(p: fixed64x2 in -32..=32, v: fixed64x2 in -4..=4) -> u16 {
+  if p.y < 10 or p.y > 21 or v.y < -0.1 { return 0 }
+  let next = p + v * 2
+  let x = next.x
+  if abs(x) > 7.6 or next.y < 19.4 - 0.5 * abs(x) { return 0 }
+  return if x < 0 then west else east
+}
+
+example {
+  watch((-4, 17), (0, 1)) == west
+  watch((4, 17), (0, 1)) == east
+  watch((4, 17), (0, -1)) == 0
+  watch((0, 10), (1.5, 4)) == east
+  watch((0, 9.9), (1.5, 4)) == 0
+  watch((6, 9.5), (0, 4)) == 0
+  watch((-5, 18), (2, 1)) == west
+  watch((0, 21), (0, -0.1)) == east
+  watch((0, 21.1), (0, 1)) == 0
+  watch((4, 19), (0, -0.11)) == 0
+  watch((-3, 18), (2, 1)) == east
+  watch((0, 17), (0, 1)) == 0
+  watch((0, 17.45), (0, 1)) == east
+  watch((-4, 15.2), (0, 1)) == 0
+  watch((4, 17), (1.81, 1)) == 0
+}
+
+fn script(own: &State) -> u16 {
+  if not own.live { return if own.charge < own.aim then 1 else 0 }
+  if own.player == 1 { return if own.age % 24 < 8 then both else 0 }
+  var hands: u16 = 0
+  for m in own.balls { hands = hands | watch(m.ball.p, m.ball.v) }
+  return hands
+}
+
+// A scoop returns the ball behind the top bank. Gold emerges on the opposite side.
+// The two colours pass through each other, but share every rail, switch and flipper.
+fn eject(right: bool) -> Field.Ball {
+  let sign: fixed64 = if right then 1 else -1
+  return Field.Ball(p = (sign * 10.25, -18), v = (sign * 0.16, 0.8), serving = false)
+}
+
+// The return must clear the scoop before it can be collected again.
+property(right: bool) {
+  let own = stack(State)
+  own.manual = true
+  own.live = true
+  let ball = eject(right = right)
+  ball.p == (if right then 10.25 else -10.25, -18)
+  let expected: fixed64x2 = (if right then 0.16 else -0.16, 0.8)
+  ball.v == expected and not ball.serving
+  own.balls.add(Marble(ball = ball))
+  for i in 0..18 {
+    tick(own = &own)
+    own.totals[0].scoops == 0
+  }
+}
+
+fn collect(own: &State, ball: Field.Ball, gold: bool) -> Field.Ball {
+  let t = &own.totals[own.player]
+  sat(t.spent += ball.spent)
+  if ball.struck { sat(t.strokes += 1) }
+  let paired = own.multiball.running
+  var award: u32 = 0
+  for i in 0..Field.bumpers {
+    let bit = 1u32 << i
+    if (ball.hits & bit) == 0 { continue }
+    sat(t.switches += 1)
+    own.flash[i] = glow
+    let sun = i < sun_bumpers
+    award += (if sun then sun_points else top_points) * (if paired then 3 else 1)
+    if sun and not paired { own.lamps = own.lamps | bit }
+  }
+  if ball.sunk {
+    sat(t.scoops += 1)
+    if paired {
+      award += jackpot_points
+      sat(t.jackpots += 1)
+    } else if own.lamps == both_lit {
+      award += eclipse_points
+      own.lamps = 0
+      own.multiball()
+      sat(t.eclipses += 1)
+    } else {
+      award += scoop_points
+    }
+  }
+  sat(own.score += award)
+  if not ball.sunk { return ball }
+  var exit = eject(right = gold)
+  exit.v = (exit.v.x, 0.8 + abs(ball.v.y) * 0.125)
+  return exit
+}
+
+example {
+  let own = stack(State)
+  let _ = own.collect(ball = Field.Ball(hits = 1), gold = false)
+  let _ = own.collect(ball = Field.Ball(hits = 2), gold = false)
+  own.lamps == 3 and own.score == 200
+  let back = own.collect(ball = Field.Ball(sunk = true), gold = false)
+  own.multiball.running and own.lamps == 0 and own.score == 2200
+  back.p.x < 0
+  let _ = own.collect(ball = Field.Ball(hits = 4, sunk = true), gold = true)
+  own.score == 7950
+  own.totals[0].eclipses == 1 and own.totals[0].jackpots == 1 and own.totals[0].scoops == 2
+  own.totals[0].switches == 3 and own.lamps == 0 and own.totals[0].strokes == 0
+}
+
+example {
+  let own = stack(State)
+  let _ = own.collect(ball = Field.Ball(hits = 4, sunk = true, struck = true, spent = 2), gold = false)
+  own.score == 400 and own.lamps == 0 and own.flash[2] == 12
+  own.totals[0].strokes == 1 and own.totals[0].spent == 2 and own.totals[0].switches == 1
+  own.multiball()
+  let _ = own.collect(ball = Field.Ball(hits = 3, sunk = true), gold = false)
+  own.score == 6000 and own.lamps == 0 and own.totals[0].scoops == 2
+}
+
+fn drain(own: &State) {
+  let t = &own.totals[own.player]
+  sat(t.balls += 1)
+  sat(t.ticks += own.age)
+  t.shortest = if t.shortest == 0 then own.age else min(t.shortest, own.age)
+  t.longest = max(t.longest, own.age)
+  own.live = false
+  own.age = 0
+  own.aim = 0
+  own.stock = max(own.stock - 1, 0)
+  if own.stock == 0 {
+    own.best = max(own.score, own.best)
+    sat(t.rounds += 1)
+    sat(t.points += own.score)
+  }
+  own.serve()
+}
+
+// The gold ball leaves the scoop, and both play until the time is over or one is lost.
+script multiball() {
+  balls.add(Marble(ball = eject(right = true), gold = true))
+  wait duration
+  state.settle()
+}
+
+example {
+  let own = stack(State)
+  own.multiball()
+  tick(own = &own)
+  own.multiball.ticks_left == duration and own.balls.count == 1
+  for m in own.balls { m.gold and m.ball.p.x > 0 }
+}
+
+// The gold ball goes. If it is the only one left, it plays on as an ordinary ball.
+fn settle(own: &State) {
+  for (id, m) in &own.balls { if m.gold and own.balls.count == 2 { own.balls.remove(id) } else { m.gold = false } }
+}
+
+// The next ball, or after the last one the next player's round.
+script serve() {
+  wait 0.4 seconds
+  if stock > 0 { return }
+  wait 1.6 seconds
+  score = 0
+  stock = 3
+  lamps = 0
+  player = 1 - player
+}
+
+tick {
+  if let pad = pads[0] { manual = true }
+  for i in 0..3 { flash[i] = max(flash[i] - 1, 0) }
+  if serve.running { return }
+  if aim == 0 { aim = 10 + Chance.below(draw = next_random(plunge), n = 51) }
+  var buttons: u16 = 0
+  if let stick = pads[0] {
+    buttons = stick.buttons
+  } else if not manual {
+    buttons = state.script()
+  }
+  left = Field.flip(before = left.spring, right = false, down = (buttons & west) != 0)
+  right = Field.flip(before = right.spring, right = true, down = (buttons & east) != 0)
+  if not live {
+    if (buttons & 1) != 0 {
+      charge = clamp(charge + 1)
+      return
+    }
+    if charge == 0 { return }
+    balls.add(Marble(ball = Field.Ball(v = (0, -2.1 - charge * 0.03))))
+    charge = 0
+    live = true
+  }
+  sat(age += 1)
+  let pair = multiball.running
+  for (id, m) in &balls {
+    let gold = m.gold
+    let rolled = m.ball.roll(left = left, right = right)
+    let ball = state.collect(ball = rolled, gold = gold)
+    if rolled.sunk {
+      balls.remove(id)       // What leaves the scoop is another ball to the eye: no pass draws a way between.
+      // The scoop never throws twice alike, or who plays like a clock would keep the ball for ever.
+      var thrown = ball
+      thrown.v.x = clamp(ball.v.x + Chance.below(draw = next_random(plunge), n = 9) * 0.01 - 0.04)
+      balls.add(Marble(ball = thrown, gold = gold))
+    } else if ball.p.y >= 25 {
+      balls.remove(id)
+    } else {
+      balls[id] = Marble(ball = ball, gold = gold) else { continue }
+    }
+  }
+  if pair and balls.count < 2 {
+    multiball.stop()
+    state.settle()
+  }
+  if balls.count > 0 { return }
+  if age < 90 { balls.add(Marble(ball = Field.Ball(v = (0, -3)))) } else { state.drain() }
+}
+
+example {
+  let own = stack(State)
+  own.manual = true
+  for i in 0..60 {
+    tick(own = &own)
+    own.balls.count == 0 and not own.live
+  }
+  own.charge = 60
+  tick(own = &own)
+  own.live and own.charge == 0 and own.balls.count == 1
+  for m in own.balls { m.ball.v.y < -3.8 }
+  own.balls.clear()
+  own.age = 90
+  own.multiball()
+  own.balls.add(Marble(ball = Field.Ball(p = (0, 24), v = (0, 2))))
+  own.balls.add(Marble(ball = eject(right = true), gold = true))
+  tick(own = &own)
+  own.stock == 3 and own.live and not own.multiball.running and own.balls.count == 1
+  for m in own.balls { m.ball.p.x > 0 and not m.gold }
+  own.balls.clear()
+  own.balls.add(Marble(ball = Field.Ball(p = (0, 24), v = (0, 2))))
+  tick(own = &own)
+  own.stock == 2 and not own.live
+}
+
+example {
+  let own = stack(State)
+  let a = own.collect(ball = Field.Ball(v = (0, -1), sunk = true), gold = false)
+  let b = own.collect(ball = Field.Ball(v = (0, -3), sunk = true), gold = false)
+  b.v.y > a.v.y and a.v.y == 0.925 and b.v.y == 1.175
+}
+
+example {
+  let own = stack(State)
+  own.live = true
+  own.age = 52
+  own.balls.add(Marble(ball = Field.Ball(p = (0, 24), v = (0, 2))))
+  tick(own = &own)
+  own.live and own.stock == 3 and own.balls.count == 1
+  for m in own.balls { m.ball.serving and m.ball.v.y < 0 }
+}
+
+// Two triangles.
+const square: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+
+fn position_of(p: float32x2, size: float32x2) -> float32x4 {
+  return ((p - (2, 0)) * min(size.x / 45, size.y / 29) / size, 0, 1)
+}
+
+fn length2(p: float32x2) -> float32 { return sqrt(sum(p * p)) }
+
+pass sky: graphics(screen, clear = (0.003, 0.004, 0.016, 1)) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let p = square[i] * (66.0, 30.0)
+    (position_of(p = p, size = screen_size), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let d = p - (0, -6)
+    let r = length2(p = d)
+    let orbit = abs(fract(r * 0.125) - 0.5)
+    let arch = max(abs(p.x - 2) - 15.8, abs(p.y) - 26.8)
+    let shade = 0.06 + 0.94 * (1 - smoothstep(-0.1, 0.1, arch))
+    let star = fract(p * (0.3, 0.27) + (sin_turns(p.x * 0.05), cos_turns(p.y * 0.07))) - (0.5, 0.5)
+    var c: float32x3 = (0.018, 0.033, 0.09) + (0.025, 0.09, 0.15) * exp(-abs(r - 11) * 0.28)
+    c += (0.1, 0.2, 0.27) * (1 - smoothstep(0.0, 0.016, orbit))
+    c += (0.7, 0.8, 1.0) * (1 - smoothstep(0.0, 0.04, length2(p = star)))
+    c *= shade
+    let rim = abs(arch - 0.45)
+    c += (0.9, 0.38, 0.075) * (1 - smoothstep(0.04, 0.13, rim))
+    if p.x > 13 and p.x < 17 and p.y > -16 {
+      let full = float32(shown(charge)) / pull
+      if p.y > 21 - 36 * full { c += (0.55, 0.12, 0.02) }
+      if p.y > 23 + full * 2 { c = (0.6, 0.85, 1) }
+    }
+    let time = float32(shown(multiball.ticks_left)) / duration
+    if shown(live) and shown(age) < 90 and abs(p.x) < 3 and abs(p.y - 23) < 0.18 { c = (0.1, 1, 0.6) }
+    if abs(p.y - 24) < 0.36 and abs(p.x) < 11 * time { c = (1, 0.55, 0.04) }
+    if abs(p.x) < 2.5 and p.y > -3 and p.y < 5 {
+      let line = abs(fract((p.y - abs(p.x) * 0.55) / 2) - 0.5)
+      let guide: float32x3 = if shown(lamps) == both_lit or shown(multiball.running) then (1, 0.55, 0.08)
+          else (0.035, 0.08, 0.13)
+      c += guide * (1 - smoothstep(0.0, 0.12, line))
+    }
+    (c, 1)
+  }
+  draw 6
+}
+
+pass rubber: graphics(screen) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, offset: float32x2, d: float32x2, width: float32, ink: float32x3) {
+    let rail = shown(Field.rails[min(n, Field.arms - 1)])
+    var a = rail.a
+    var b = rail.b
+    var width = rail.radius
+    var ink: float32x3 = (0.14, 0.68, 0.85)
+    if n >= Field.arms {
+      a = if n == Field.arms then shown(left.rail.a) else shown(right.rail.a)
+      b = if n == Field.arms then shown(left.rail.b) else shown(right.rail.b)
+      width = 0.625
+      ink = (1, 0.21, 0.17)
+    } else if n < 7 {
+      ink = (0.94, 0.44, 0.083)
+    } else if n == Field.arms - 1 {
+      var open = not shown(live)
+      if let m = shown(balls[0]) { open = m.ball.serving }
+      if open { ink = (0.04, 0.12, 0.17) }
+    }
+    let d = b - a
+    let offset = d * 0.5 + square[i] * (abs(d) * 0.5 + float32x2(width + 0.3))
+    (position_of(p = a + offset, size = screen_size), offset, d, width, ink)
+  }
+  fragment(offset: float32x2, d: float32x2, width: float32, ink: float32x3) -> color0 {
+    let t = clamp(sum(offset * d) / max(0.001, sum(d * d)), 0, 1)
+    let gap = offset - t * d
+    let r = length2(p = gap)
+    if r > width + 0.17 { discard }
+    let light = 0.2 + 0.65 * (1 - smoothstep(width - 0.32, width, r)) - 0.25 * gap.y
+    let trim = 1 - smoothstep(0.0, 0.15, abs(r - width + 0.1))
+    (ink * light + (0.55, 0.7, 0.78) * trim, 1)
+  }
+  draw 6, instances = Field.arms + 2
+}
+
+pass suns: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3, pulse: float32, hole: u32) {
+    let j = min(n, 2)
+    let rail = shown(Field.rails[j])
+    var at = rail.a
+    var size = rail.radius
+    var ink: float32x3 = if n == 2 then (0.15, 0.92, 1) else (1, 0.16, 0.12)
+    if (shown(lamps) & (1u32 << j)) != 0 or shown(multiball.running) { ink = (1, 0.67, 0.065) }
+    var pulse = float32(shown(flash[j])) / glow
+    if n == 3 {
+      at = shown(Field.scoop).a
+      size = shown(Field.scoop).radius
+      ink = if shown(lamps) == both_lit or shown(multiball.running) then (1, 0.54, 0.04) else (0.52, 0.19, 0.95)
+      pulse = 0
+    }
+    let p = square[i] * 1.4
+    (position_of(p = at + p * size, size = screen_size), p, ink, pulse, n)
+  }
+  fragment(p: float32x2, ink: float32x3, pulse: float32, hole: u32) -> color0 {
+    let r = length2(p = p)
+    if r > 1.32 { discard }
+    let ring = 1 - smoothstep(0.015, 0.12, abs(r - 0.88))
+    let rays = 0.5 + 0.5 * cos_turns(12 * angle_turns(p))
+    var c = ink * (0.07 + ring + rays * smoothstep(0.93, 1.25, r) * 0.6)
+    if hole < 3 {
+      c += ink * (0.5 + pulse) * (1 - smoothstep(0.5, 0.77, r))
+      c += (1, 0.92, 0.72) * (pulse + 1 - smoothstep(0.2, 0.45, r))
+    } else if r < 0.74 {
+      c = (0.001, 0.002, 0.009)
+    }
+    (c, 1)
+  }
+  draw 6, instances = 4
+}
+
+pass marbles: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3) {
+    let p = square[i]
+    var pos: float32x2 = (100, 100)
+    var ink: float32x3 = (0.65, 0.85, 1)
+    if let m = shown(balls[n]) {
+      pos = m.ball.p
+      if m.gold { ink = (1, 0.53, 0.05) }
+    } else if n == 0 and not shown(live) {
+      pos = (15, 22 + 2 * float32(shown(charge)) / pull)
+    } else if n >= 2 and u32(n - 2) < shown(stock) {
+      pos = (-34 + 3 * float32(n - 2), 10)
+    }
+    (position_of(p = pos + p * Field.radius, size = screen_size), p, ink)
+  }
+  fragment(p: float32x2, ink: float32x3) -> color0 {
+    let r = sum(p * p)
+    if r > 1 { discard }
+    let glint = p + (0.31, 0.42)
+    let light = 0.56 - p.y * 0.37 + smoothstep(0.58, 1, r) * 0.52
+    (ink * light + float32x3(1.25 * exp(-sum(glint * glint) * 12)), 1)
+  }
+  draw 6, instances = 5
+}
+
+const label_width = 12
+const glyph_width = 5
+const glyph_height = 6
+// The rows of each glyph from the top, one bit for each dot, the leftmost first. Digits come before capitals.
+const glyphs: [u32] = [
+  0x1d19d72e, 0x08c2108e, 0x1d10889f, 0x3c17062e, 0x04654be2, 0x3f0f043e, 0x0f0f462e, 0x3e111108, 0x1d17462e,
+  0x1d18bc3e, 0x1d18fe31, 0x3d1f463e, 0x1f08420f, 0x3d18c63e, 0x3f0f421f, 0x3f0f4210, 0x1f085e2f, 0x231fc631,
+  0x1c42108e, 0x0e210a4c, 0x232a6292, 0x2108421f, 0x23bac631, 0x239ace31, 0x1d18c62e, 0x3d18fa10, 0x1d18d64d,
+  0x3d18fa51, 0x1f07043e, 0x3e421084, 0x2318c62e, 0x2318c544, 0x2318d6aa, 0x22a21151, 0x23151084, 0x3e11111f
+]
+// The lines of the cabinet: how far down, how large, and in which colour. The first seven stand on the left.
+positional struct Line { y: float32 scale: float32 ink: float32x3 }
+const amber: float32x3 = (1, 0.59, 0.09)
+const blue: float32x3 = (0.36, 0.76, 0.92)
+const lines: [Line] = [
+  Line(-19, 0.43, amber),
+  Line(-10, 0.25, blue),
+  Line(-6, 0.4, (1, 0.88, 0.6)),
+  Line(0, 0.25, blue),
+  Line(3, 0.29, blue),
+  Line(7, 0.25, blue),
+  Line(19, 0.25, (1, 0.21, 0.17)),
+  Line(19, 0.25, amber),
+  Line(-13, 0.31, amber),
+  Line(-6, 0.25, blue),
+  Line(1, 0.25, blue),
+  Line(5, 0.25, amber),
+  Line(23, 0.25, blue)
+]
+// Each line's own label, and then what the last ones say at times.
+const labels: [[u8; label_width]] = [
+  "  ECLIPSE   ",
+  "   SCORE    ",
+  "  00000000  ",
+  "    BEST    ",
+  "  00000000  ",
+  "   BALLS    ",
+  "  LB   RB   ",
+  "   HOLD A   ",
+  " LIGHT SUNS ",
+  "SINK CENTRE ",
+  " MULTIBALL  ",
+  "   TRIPLE   ",
+  "  JACKPOT   ",
+  " GAME OVER  ",
+  "    DEMO    ",
+  "   LAUNCH   ",
+  "  BOTH LIT  ",
+]
+const powers: [u32] = [10000000, 1000000, 100000, 10000, 1000, 100, 10, 1]
+
+pass cabinet: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, local: float32x2, mask: u32, ink: float32x3) {
+    let row = n / label_width
+    let col = n % label_width
+    let line = lines[row]
+    let paired = shown(multiball.running)
+    let playing = shown(manual)
+    var label = row
+    if row == 8 { label = if paired then 10 else if shown(lamps) == both_lit then 16 else 8 }
+    if (row == 9 or row == 10) and paired { label = row + 2 }
+    if row == 12 { label = if shown(stock) == 0 then 13 else if playing then 15 else 14 }
+    // While a player's ball is out there is nothing to say below.
+    let y = if row == 12 and playing and shown(live) then 80 else line.y
+    let x: float32 = if row < 7 then -31 else 34
+    var code = shown(labels[min(label, length(labels) - 1)][col])
+    if (row == 2 or row == 4) and col >= 2 and col < 10 {
+      let value = if row == 2 then shown(score) else shown(best)
+      code = '0' + (value / powers[col - 2]) % 10
+    }
+    // What the next shot into the scoop is worth, in four digits.
+    if row == 11 {
+      let value: u32 = if paired then jackpot_points else eclipse_points
+      code = if col >= 4 and col < 8 then '0' + (value / powers[col]) % 10 else ' '
+    }
+    let digit = if code >= 'A' then code - 'A' + 10 else if code >= '0' then code - '0' else 0
+    let mask = if code == ' ' then 0u32 else glyphs[min(digit, length(glyphs) - 1)]
+    let local = square[i]
+    let p = (x + (float32(col) - 5.5) * line.scale * 6, y) + local * (2.5, 3.0) * line.scale
+    (position_of(p = p, size = screen_size), local, mask, line.ink)
+  }
+  fragment(local: float32x2, mask: u32, ink: float32x3) -> color0 {
+    let uv = (local + (1, 1)) * (2.5, 3.0)
+    let x: u32 = sat(floor(uv.x))
+    let y: u32 = sat(floor(uv.y))
+    let bit = min(x, glyph_width - 1) + glyph_width * min(y, glyph_height - 1)
+    if ((mask >> (glyph_width * glyph_height - 1 - bit)) & 1) == 0 { discard }
+    (ink * (0.8 + 0.2 * smoothstep(0.02, 0.2, fract(uv.y))), 1)
+  }
+  draw 6, instances = length(lines) * label_width
+}
+
+world pinball {
+  rate 60
+  seat pad
+  Eclipse(pads = pad)
+  budget { cpu 4 MiB, gpu 1 MiB }
+}

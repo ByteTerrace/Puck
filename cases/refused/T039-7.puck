@@ -1,0 +1,6 @@
+// edits mend it
+module Kinds
+fn low(a: T) -> T where T in u8, u64 {
+  // says T039 placeholder "T(117)"
+  return a & ~117
+}

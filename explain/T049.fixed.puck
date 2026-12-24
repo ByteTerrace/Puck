@@ -1,0 +1,6 @@
+module Lists
+fn least(of: [T], before: fn(a: T, b: T) -> bool) -> T? where T in any {
+  var found = of[0] else { return none }
+  for i in 1..length(of) { if before(a = of[i], b = found) { found = of[i] } }
+  return found
+}

@@ -1,0 +1,3 @@
+raw module Wrong
+// says N001 "Unknown type `B`"
+export fn f(b: B(2)) -> fixed64 { return b.v.x }

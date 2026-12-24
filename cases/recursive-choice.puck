@@ -1,0 +1,4 @@
+module H2
+fn down(n: T, left: u32 in 0..=40) -> T depth left + 1 where T in u32, u64 { return if left == 0 then n else down(n = n, left = left - 1) }
+export fn use(a: u32) -> u32 { return down(n = a, left = 5) }
+example { use(a = 7) == 7 }

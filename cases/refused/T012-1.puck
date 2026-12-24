@@ -1,0 +1,11 @@
+// edits mend it
+raw module Main
+foreign win64 "kernel32.dll" {
+}
+foreign win64 {
+}
+foreign puck {
+  // says T012 placeholder
+  fn pointer(x: u32, ...) -> u32
+}
+module Math

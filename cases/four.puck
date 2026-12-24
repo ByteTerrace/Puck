@@ -1,0 +1,158 @@
+/// Four in a row against an opponent that looks four moves ahead. Stones fall into seven columns of six places, and
+/// four in a line win.
+module Four
+
+const columns = 7
+const rows = 6
+const height = rows + 1                // bits of a column: its places from below, and one above them that stays empty
+const foresight = 4                    // how many moves the opponent looks ahead
+const most: i32 = 1000                 // more than any position is worth that nobody has won
+const centre: u64 = 0x3f << (3 * height)
+
+// The columns, the middle ones first. They lie on more lines, so a good move is found sooner there.
+const middle_first: [u32; 7] = [3, 2, 4, 1, 5, 0, 6]
+
+/// The stones of the side that moves next, and those of the other side.
+export struct Board {
+  own: u64 = 0
+  other: u64 = 0
+}
+
+state {
+  board: Board
+  moves: u32 = 0                       // The player makes the first move, and the opponent every second one.
+}
+
+// Returns the place where a stone comes to lie, as one bit, or `none` if the column is full.
+fn drop(on: Board, column: u32 in 0..columns) -> u64? {
+  let stones = on.own | on.other
+  let bottom = 1u64 << (column * height)
+  // The sum carries past the stones of the column to the lowest place above them.
+  let place = wrap(stones + bottom) & wrap(bottom * 63) & ~stones
+  if place == 0 { return none }
+  return place
+}
+
+// Returns whether four stones lie in a line: upward, along a row or along one of the slopes.
+fn wins(stones: u64) -> bool {
+  for direction: u32 in 0..4 {
+    let apart: u32 in 1..=8 = if direction == 0 then 1 else direction + height - 2
+    let pairs = stones & (stones >> apart)
+    if pairs & (pairs >> (2 * apart)) != 0 { return true }
+  }
+  return false
+}
+
+// Returns the board after a stone at [place], as the other side sees it.
+fn moved(on: Board, place: u64) -> Board { return Board(own = on.other, other = on.own | place) }
+
+/// Returns what [on] is worth to the side that moves next if both sides look [ahead] moves ahead. A win counts more the
+/// sooner it comes. The caller asks only whether the worth lies above [low] and below [high], and gets one of the two
+/// otherwise, so the search ends at the first move that is good enough (alpha-beta; Knuth and Moore, 1975).
+export fn worth(
+  on: Board,
+  ahead: u32 in 0..=foresight,
+  low: i32 in -2000..=2000,
+  high: i32 in -2000..=2000,
+) -> i32 in -2000..=2000 depth ahead + 1 {
+  if wins(stones = on.other) { return -most - ahead }
+  if ahead == 0 { return popcount(on.own & centre) - popcount(on.other & centre) }
+  var best: i32 in -2000..=2000 = low
+  var full = true
+  for i in 0..columns {
+    let place = drop(on = on, column = middle_first[i]) else { continue }
+    full = false
+    best = max(best, -worth(on = moved(on = on, place = place), ahead = ahead - 1, low = -high, high = -best))
+    if best >= high { return high }
+  }
+  return if full then 0 else best
+}
+
+/// Returns the column of the best move, or `none` if the board is full.
+export fn choice(on: Board, ahead: u32 in 1..=foresight) -> u32? {
+  var column: u32? = none
+  var best: i32 in -2000..=2000 = -2000
+  for i in 0..columns {
+    let place = drop(on = on, column = middle_first[i]) else { continue }
+    let found = -worth(on = moved(on = on, place = place), ahead = ahead - 1, low = -2000, high = -best)
+    if found > best {
+      best = found
+      column = middle_first[i]
+    }
+  }
+  return column
+}
+
+// The same worth without the two limits: every position is looked at.
+fn looked_through(on: Board, ahead: u32 in 0..=foresight) -> i32 in -2000..=2000 depth ahead + 1 {
+  if wins(stones = on.other) { return -most - ahead }
+  if ahead == 0 { return popcount(on.own & centre) - popcount(on.other & centre) }
+  var best: i32 in -2000..=2000 = -2000
+  for column in 0..columns {
+    let place = drop(on = on, column = column) else { continue }
+    best = max(best, -looked_through(on = moved(on = on, place = place), ahead = ahead - 1))
+  }
+  return if best == -2000 then 0 else best
+}
+
+// Returns a board after up to [stones] moves in columns that the digits of [by] choose.
+fn drawn(by: u64, stones: u32 in 0..=21) -> Board {
+  var on = Board()
+  for i in 0..stones {
+    if wins(stones = on.other) { break }
+    let place = drop(on = on, column = u32((by >> (3 * i)) % columns)) else { continue }
+    on = moved(on = on, place = place)
+  }
+  return on
+}
+
+property(by: u64, stones: u32 in 0..=21, ahead: u32 in 0..=3) {
+  let on = drawn(by = by, stones = stones)
+  worth(on = on, ahead = ahead, low = -2000, high = 2000) == looked_through(on = on, ahead = ahead)
+}
+
+// Returns the column that is chosen after moves in the columns of [text]. Both count from 1, and 0 is no column.
+fn answer(text: [u8], ahead: u32 in 1..=foresight) -> u32 {
+  var on = Board()
+  for i in 0..length(text) bound 42 {
+    let column: u32 = text[i] - '1' else { return 0 }
+    if column >= columns { return 0 }
+    let place = drop(on = on, column = column) else { return 0 }
+    on = moved(on = on, place = place)
+  }
+  let column = choice(on = on, ahead = ahead) else { return 0 }
+  return wrap(column + 1)
+}
+
+example { answer(text = "", ahead = foresight) == 4 }
+// Three upright stones are finished, and those of the other side are stopped.
+example { answer(text = "121212", ahead = 1) == 1 }
+example { answer(text = "12121", ahead = 2) == 1 }
+// Two stones side by side with room at both ends win three moves later, and are stopped two moves before that.
+example { answer(text = "4454", ahead = 3) == 3 }
+example { answer(text = "445", ahead = 2) != 3 }
+example { answer(text = "445", ahead = 4) == 3 }
+
+/// Lets the player drop a stone. Returns whether that is allowed now.
+export fn play(own: &State, column: u32 in 0..columns) -> bool {
+  if own.moves % 2 != 0 or wins(stones = own.board.other) { return false }
+  let place = drop(on = own.board, column = column) else { return false }
+  own.board = moved(on = own.board, place = place)
+  own.moves = wrap(own.moves + 1)
+  return true
+}
+
+tick {
+  if moves % 2 == 0 or wins(stones = board.other) { return }
+  let column = choice(on = board, ahead = foresight) else { return }
+  let place = drop(on = board, column = column) else { return }
+  board = moved(on = board, place = place)
+  moves = wrap(moves + 1)
+}
+
+example {
+  let own = stack(State)
+  play(own = &own, column = 3)
+  tick(own = &own)
+  own.moves == 2 and own.board.other != 0
+}

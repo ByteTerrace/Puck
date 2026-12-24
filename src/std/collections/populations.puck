@@ -1,0 +1,161 @@
+/// Allocation of the slots of a population. The compiler calls these functions for a field of `state` such as `[T;
+/// ..=200]`; an author has no need of them.
+///
+/// Each slot has an occupancy bit, which is 1 while a member lives there, and a generation, which counts how often the
+/// slot was allocated. The ID of a member is its slot with the generation of its allocation, so the ID of a member that
+/// was removed never matches a later member of the same slot.
+module Populations
+import Views
+
+// A slot of this generation is never allocated again. The count would wrap to 0, and old IDs would become valid.
+const spent: u32 = greatest(u32)
+
+const word_bits: u32 = bits(u64)
+// This many words cover every slot that a `u32` can name.
+const most_words: u32 = greatest(u32) / word_bits + 1
+
+// The most bytes of a member. It is a choice: the place of the last member fits in a `u64` up to 2^32 bytes.
+const most_size: u64 = 1 << 30
+
+// How many slots a test has at most: two words of them and a bit more.
+const tried: u32 = 2 * word_bits + 2
+
+/// Allocates the lowest free slot and returns it, or `none` if there is none. [occupancy] has a bit for each slot of
+/// [generation], and may have more.
+export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
+  for word in 0..length(occupancy) {
+    let used = occupancy[word]
+    var free = ~used
+    while free != 0 bound word_bits {
+      let bit = tzcnt(free)
+      let place = word * word_bits + bit
+      let before = generation[place] else { return none }      // Bits past the last slot are never set.
+      if before != spent {
+        generation[place] = before + 1
+        occupancy[word] = used | (1u64 << bit)
+        return place
+      }
+      free = free & (free - 1)
+    }
+  }
+  return none
+}
+
+/// Returns `true` if the member that was allocated slot [place] at generation [of] still lives there.
+export fn is_live(occupancy: [u64], generation: [u32], place: u32, of: u32) -> bool {
+  let word = occupancy[place / word_bits] else { return false }
+  let now = generation[place] else { return false }
+  return (word >> (place % word_bits)) & 1 != 0 and now == of
+}
+
+/// Frees slot [place] and zeroes [bytes], the memory of its member.
+export fn free(occupancy: &[u64], place: u32, bytes: &[u8]) {
+  let word = place / word_bits
+  if word >= length(occupancy) { return }
+  occupancy[word] = occupancy[word] & ~(1u64 << (place % word_bits))
+  Views.clear(of = bytes)
+}
+
+/// Frees all slots and zeroes the memory of their members, which share [bytes] evenly. The generations stay, so no old
+/// ID becomes valid again.
+export fn clear(occupancy: &[u64], generation: [u32], bytes: &[u8]) {
+  let slots = length(generation)
+  if slots == 0 { return }
+  let size = length(bytes) / slots
+  for word in 0..length(occupancy) bound most_words {
+    var taken = occupancy[word]
+    occupancy[word] = 0
+    while taken != 0 bound word_bits {
+      let at = (word * word_bits + tzcnt(taken)) * size
+      let member = &bytes[at..at + size] else { return }
+      Views.clear(of = member)
+      taken = taken & (taken - 1)
+    }
+  }
+}
+
+/// Writes the ID of each member to [to], its slot and then its generation, so that a loop over them is not disturbed by
+/// members that it adds. [to] needs a capacity of two numbers for each member.
+export fn snapshot_ids(to: &[u32], occupancy: [u64], generation: [u32]) {
+  var at: u64 = 0
+  for word in 0..length(occupancy) bound most_words {
+    var taken = occupancy[word]
+    while taken != 0 bound word_bits {
+      let place = u32(wrap(word * word_bits + tzcnt(taken)))
+      to[at] = place else { return }
+      to[at + 1] = generation[place] else { return }
+      at += 2
+      taken = taken & (taken - 1)
+    }
+  }
+}
+
+/// Returns the number of slots that are taken.
+export fn count(occupancy: [u64]) -> u32 { return wrap(sum(for word in occupancy { popcount(word) })) }
+
+// The bytes of a member of a test.
+const tried_size = 3
+
+// Allocates and frees slots as [todo] says, beside a plain list of the live generations. A number below 160 allocates,
+// and any other frees the slot that it names if that is taken. First all slots but one are allocated.
+property(todo: [u8], size: u32 in 1..=tried) {
+  let occupancy = stack([u64; (tried + word_bits - 1) / word_bits])
+  let generation = stack([u32; tried])
+  let given = stack([u32; tried])         // the generation of the member that lives there, or 0 for none
+  let bodies = stack([u8; tried_size * tried])
+  let bits = occupancy[0..(size + word_bits - 1) / word_bits]
+  let ages = generation[0..size]
+  for step in 0..size + length(todo) + 1 bound greatest(u32) {
+    let what = todo[step - (size - 1)] else 0
+    let place = what % size
+    if what < 160 {
+      var lowest = size
+      for i in 0..size { if given[size - 1 - i] == 0 { lowest = size - 1 - i } }
+      let taken = allocate(occupancy = bits, generation = ages) else size
+      taken == lowest
+      if taken < size {
+        given[taken] = ages[taken]
+        for k in 0..tried_size { bodies[taken * tried_size + k] = 7 }
+      }
+    } else if given[place] != 0 {
+      free(occupancy = bits, place = place, bytes = bodies[place * tried_size..place * tried_size + tried_size])
+      given[place] = 0
+    }
+    count(occupancy = bits) == count(for i in 0..size where given[i] != 0)
+    for i in 0..size {
+      let now = given[i]
+      for age in 1..=ages[i] { is_live(occupancy = bits, generation = ages, place = i, of = age) == (age == now) }
+      for k in 0..tried_size { bodies[i * tried_size + k] == (if now != 0 then 7 else 0) }
+    }
+    not is_live(occupancy = bits, generation = ages, place = size, of = 0)
+  }
+  // The IDs of those that live there, by their slots, and nothing behind them.
+  let ids = stack([u32; 2 * tried + 2])
+  snapshot_ids(to = ids, occupancy = bits, generation = ages)
+  var at: u32 in 0..=2 * tried = 0
+  for i in 0..size {
+    if given[i] == 0 { continue }
+    ids[at] == i and ids[at + 1] == given[i]
+    at = min(at + 2, 2 * tried)
+  }
+  ids[at] == 0 and ids[at + 1] == 0
+  // Then all go, and no ID is one of a member any more.
+  clear(occupancy = bits, generation = generation, bytes = bodies)
+  count(occupancy = bits) == 0 and Views.is_zero(of = bodies)
+  for i in 0..size { given[i] == 0 or not is_live(occupancy = bits, generation = ages, place = i, of = given[i]) }
+}
+
+example {
+  // Around the end of the first word.
+  for size in word_bits - 2..word_bits + 3 { property(todo = "", size = size) }
+}
+
+example {
+  // A slot whose generation can count no further is passed over.
+  let occupancy = stack([u64; 1])
+  let generation = stack([u32; 2])
+  generation[0] = spent
+  allocate(occupancy = occupancy, generation = generation) == 1
+  allocate(occupancy = occupancy, generation = generation) == none
+  occupancy[0] == 2
+}

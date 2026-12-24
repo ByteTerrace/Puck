@@ -1,0 +1,5 @@
+// edits mend it
+module Main
+positional fn next(n: u32) -> u32? { return if n > 3 then n else none }
+// says N001 placeholder
+fn f(n: u32) -> u32 { return next(n) else none }

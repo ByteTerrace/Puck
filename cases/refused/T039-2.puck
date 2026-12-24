@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T039 placeholder
+fn f(a: T) -> T where T in fractional { let k = sqrt(max(1, 0)) return a * k }

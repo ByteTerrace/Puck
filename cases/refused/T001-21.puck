@@ -1,0 +1,11 @@
+// edits mend it
+module Desk
+struct Seat { name: [u8; 4] score: i64 }
+state {
+  seats: [Seat; 3] = 0
+}
+export fn run(desk: &State, at: u32) -> i64 {
+  // says T001 placeholder
+  desk = 1
+  return desk.seats[0].score
+}

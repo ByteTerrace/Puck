@@ -1,0 +1,10 @@
+// edits mend it
+module Lift
+state {
+  height: fixed64 = 0
+}
+fn twice(x: fixed64) -> fixed64 { return x * 2 }
+tick {
+  // says N008 placeholder
+  height = clamp(height + twice, -1, 1)
+}

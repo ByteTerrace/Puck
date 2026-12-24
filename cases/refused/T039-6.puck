@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+enum At { shelf deck(u8) }
+// says T039 placeholder
+fn f(at: At) -> bool { return at == .deck }

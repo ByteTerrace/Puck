@@ -1,0 +1,30 @@
+// Only its own module writes to a state.
+module Keys
+export state { n: u32 in 0..=9 = 0 v: [u8; 4] at: Spot }
+export struct Spot { x: fixed64 = 0 y: fixed64 = 0 }
+export fn next(own: &State) -> u32 { return own.n }
+export fn add(own: &State, more: u32 in 0..=9) { own.n = min(own.n + more, 9) }
+export fn plain(more: u32) -> u32 { return more }
+
+module Sets
+input keys: Keys
+// says N011 placeholder
+tick { keys.n = 3 }
+
+module Whole
+input keys: Keys
+// says N011 placeholder
+tick { keys = 3 }
+
+module Member
+input keys: Keys
+// says N011 placeholder
+tick { keys.at.x = 1 }
+
+module Shown
+input keys: Keys
+tick {
+  // says N011 placeholder
+  let bytes = &keys.v[..]
+  bytes[0] = 1
+}

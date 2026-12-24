@@ -1,0 +1,25 @@
+/// The words that a whole number of 256 bits is in PIR, which has no value of such a type. [Wides] makes the code of
+/// their operators.
+module Limbs
+import Kinds
+
+/// How many words such a number has.
+export const words: u32 = 4
+
+/// Whether PIR has a number of [kind] only as its words.
+export positional fn is_wide(kind: Kinds.Kind) -> bool { return kind.bytes() > 16 }
+
+/// How many values of PIR a number of [kind] is.
+export positional fn count(kind: Kinds.Kind) -> u32 { return if is_wide(kind) then words else 1 }
+
+/// The kind of these values.
+export positional fn part(kind: Kinds.Kind) -> Kinds.Kind { return if is_wide(kind) then .u64 else kind }
+
+/// The word at [nth] of [number].
+export positional fn word_of(number: i256, nth: u32) -> u64 { return wrap(u64(number >> (64 * min(nth, 3)))) }
+
+/// How many bits [number] has without its sign: those of the number that counts from zero, or from -1 downward.
+export positional fn length_of(number: i256) -> u32 in 0..=256 {
+  let bits: u256 = wrap(u256(if number < 0 then ~number else number))
+  return 256 - u32(lzcnt(bits))
+}

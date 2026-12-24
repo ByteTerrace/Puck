@@ -1,0 +1,1320 @@
+/// What becomes of the views that a function has. A view of a buffer that a function makes with `stack` ends with the
+/// function, so it may not be what that gives, may not be left in what its parameters show, and may not go to a
+/// function that keeps it there.
+///
+///     fn low(v: [u8]) -> [u8] { return v[0..min(length(v), 4)] }    // It may give what `v` shows,
+///     fn bad() -> [u8] { let own = stack([u8; 8]) return low(v = own) }   // so this is a view of nothing.
+///
+/// [note] writes down where the addresses go in the code of one function, as [Checking.Flow]s, without the order of the
+/// steps (Andersen, 1994). What a parameter shows counts as a buffer too, one for each view on the way to the last
+/// thing that it leads to, and where one of those ends up is what the function keeps. A call stores and gives what its
+/// function keeps, and of that only what fits there by its type. [all] follows the flows through all functions of the
+/// module until nothing more is found, also where calls go in circles, and stops where a buffer may be seen from
+/// outside of its function. [Loans] tells the buffers apart and says to other modules what a function keeps.
+///
+/// The flows stand in the order of the code, with where its ways part and meet. [Spent] goes along them in that order,
+/// to find what is used after its memory was given back.
+///
+/// All numbers of one value are taken as one, and so is all that a variable is ever set to. Code that works with bare
+/// addresses, and a block that the function was given, count as keeping all.
+module Escapes
+import Bounds
+import Checking
+import Closed
+import Edited
+import Growable
+import Handed
+import Lists
+import Loans
+import Maps
+import Opens
+import Pir
+import Records
+import Spans
+import Spent
+import TellFlow
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// ---- What a type shows
+
+// Whether code that is given a value of [type] can take memory with it: it holds an address, as a source does.
+positional fn takes(c: &Checking.Checking, type: u32) -> bool { return nested_takes(&c, type) else true }
+
+positional fn nested_takes(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .plain { return is.kind == .ptr }
+  if is.form == .special { return true }
+  if is.form == .view or is.form == .reference or is.form == .maybe or is.form == .array { return takes(&c, is.of) }
+  return any(for one in c.members(type) { takes(&c, one.type) })
+}
+
+positional fn shown(is: Types.Type) -> Checking.View {
+  let is_place = is.form == .reference
+  let is_one = is.marks & .one != .none
+  let writes = (is_place and not is_one) or is.marks & .writes != .none
+  return Checking.View(of = is.of, writes = writes, one = is_place or is_one)
+}
+
+// Whether a view of the type [a] can show [b]. Limits of numbers, and whether views inside may write, do not count.
+positional fn alike(c: &Checking.Checking, a: u32, b: u32) -> bool {
+  return a == b or (nested_alike(&c, a, b) else true)
+}
+
+positional fn nested_alike(c: &Checking.Checking, a: u32, b: u32) -> bool depth Checking.most_nested bound Views.most {
+  let one = c.row(a)
+  let two = c.row(b)
+  let x = one.is
+  let y = two.is
+  if x.form != y.form { return false }
+  if x.form == .plain { return x.kind == y.kind and x.lanes == y.lanes }
+  if x.form == .view or x.form == .array or x.form == .maybe { return alike(&c, x.of, y.of) }
+  if x.form == .open { return x.count == y.count }
+  if x.form == .choice and x.marks & y.marks & .optional != .none {
+    let some = c.variants(a)[1] else Types.Part()
+    return alike(&c, some.type, (c.variants(b)[1] else Types.Part()).type)
+  }
+  if x.form != .record { return one.same == two.same or (x.form == .choice and x.name == y.name) }
+  if x.name != y.name { return false }
+  let types = &c.types[0] else { return true }
+  let these = types.types(x.given)
+  let those = types.types(y.given)
+  if length(these) != length(those) { return false }
+  for k in 0..min(length(these), length(those)) { if not alike(&c, these[k], those[k]) { return false } }
+  return true
+}
+
+// Whether the view [to] can be made from [view]: a part of it, or an array inside what it shows. Its elements keep their
+// type, since only an address can make others of them, and who takes one answers for how long it holds.
+positional fn fits(c: &Checking.Checking, view: Checking.View, to: Checking.View) -> bool {
+  return ((not view.one or to.one) and alike(&c, view.of, to.of)) or holds(&c, view.of, to)
+}
+
+// Whether what [to] shows can lie inside a value of [type], however deep. Worked out once for each two types.
+positional fn holds(c: &Checking.Checking, type: u32, to: Checking.View) -> bool {
+  let is = c.row(type).is
+  let has_parts = is.form == .record or is.form == .choice
+  if not has_parts and is.form != .array and is.form != .population and is.form != .maybe { return false }
+  let key = Checking.Holding(type = type, of = to.of, one = to.one)
+  if let known = Maps.get(of = &c.holds, key = key) { return known }
+  let made = nested_holds(&c, is, to) else true
+  if not Growable.put(into = &c.holds, key = key, value = made, from = &c.kept.from) { c.no_room() }
+  return made
+}
+
+positional fn nested_holds(
+  c: &Checking.Checking,
+  is: Types.Type,
+  to: Checking.View,
+) -> bool depth Checking.most_nested bound Views.most {
+  // An array lies there in a row, as a view shows it.
+  let is_row = is.form == .array or is.form == .population
+  if is_row or is.form == .maybe {
+    return ((to.one or is_row) and alike(&c, is.of, to.of)) or holds(&c, is.of, to)
+  }
+  let types = &c.types[0] else { return true }
+  return any(for one in types.parts(is.parts) {
+    one.type != 0 and ((to.one and alike(&c, one.type, to.of)) or holds(&c, one.type, to))
+  })
+}
+
+// Whether what [view] shows can lie in a value of [type] after a call. A block that was [given] knows what a type is
+// that is left open here, and may take it apart.
+positional fn goes(c: &Checking.Checking, view: Checking.View, type: u32, given: bool) -> bool {
+  return nested_goes(&c, view, type, given) else true
+}
+
+positional fn nested_goes(
+  c: &Checking.Checking,
+  view: Checking.View,
+  type: u32,
+  given: bool,
+) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .open { return given or (view.open and alike(&c, view.of, type)) }
+  if is.form == .view or is.form == .reference {
+    if view.open { return given }
+    let to = shown(is)
+    return (view.writes or not to.writes) and fits(&c, view, to)
+  }
+  if is.form == .maybe or is.form == .array { return goes(&c, view, is.of, given) }
+  if is.form == .choice and is.marks & .optional == .none { return false }
+  let types = &c.types[0] else { return true }
+  let parts = types.parts(if is.form == .record or is.form == .choice then is.parts else 0)
+  return any(for one in parts { goes(&c, view, one.type, given) })
+}
+
+// The same for what the views in a value of [type] show, however deep.
+positional fn goes_behind(c: &Checking.Checking, view: Checking.View, type: u32, given: bool) -> bool {
+  return nested_behind(&c, view, type, given) else true
+}
+
+positional fn nested_behind(
+  c: &Checking.Checking,
+  view: Checking.View,
+  type: u32,
+  given: bool,
+) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .view or is.form == .reference {
+    return Loans.views(&c, is.of) and (goes(&c, view, is.of, given) or goes_behind(&c, view, is.of, given))
+  }
+  if is.form == .maybe or is.form == .array { return goes_behind(&c, view, is.of, given) }
+  return any(for one in c.members(type) { goes_behind(&c, view, one.type, given) })
+}
+
+// ---- What fits where
+
+// Puts each view that a value of [type] leads to, through what its views show, once behind [all]. What lies behind a
+// view that only reads is only read.
+positional fn gather(c: &Checking.Checking, all: &Lists.List(Checking.Reach), type: u32, deep: u32, writes: bool) {
+  nested_gather(&c, &all, type, deep, writes) else { c.stop(.deep_types, 0) }
+}
+
+positional fn nested_gather(
+  c: &Checking.Checking,
+  all: &Lists.List(Checking.Reach),
+  type: u32,
+  deep: u32,
+  writes: bool,
+) depth Checking.most_nested bound Views.most {
+  if not Loans.views(&c, type) { return }
+  let is = c.row(type).is
+  if is.form == .maybe or is.form == .array {
+    gather(&c, &all, is.of, deep, writes)
+    return
+  }
+  if is.form == .record {
+    for one in c.members(type) { gather(&c, &all, one.type, deep, writes) }
+    return
+  }
+  if is.form == .choice {
+    for one in c.variants(type) { gather(&c, &all, one.type, deep, writes) }
+    return
+  }
+  var own = Checking.Reach(deep = deep, view = Checking.View(of = type, open = true))
+  if is.form != .open {
+    own.view = shown(is)
+    own.view.writes = own.view.writes and writes
+  }
+  if any(for one in all.used() { one == own }) { return }
+  c.draft.code.room.push(&all, own)
+  if is.form != .open { gather(&c, &all, is.of, sat(deep + 1), own.view.writes) }
+}
+
+// The views that a value of [type] leads to, as [gather] finds them. Worked out once for each type.
+positional fn reaches(c: &Checking.Checking, type: u32) -> [Checking.Reach] {
+  if not Loans.views(&c, type) { return [] }
+  let known = c.views_of.get(type) else Spans.Span()
+  if known.count != 0 { return known.each(c.views.used()) }
+  let all = stack(Lists.List(Checking.Reach))
+  gather(&c, &all, type, 0, true)
+  let from = c.views.count
+  c.kept.push_all(&c.views, all.used())
+  let own = Spans.since(at = from, end = c.views.count)
+  for _ in c.views_of.count..max(c.views_of.count, sat(type + 1)) { c.kept.push(&c.views_of, Spans.Span()) }
+  // What has stopped the checker stops it again for the next that asks.
+  if c.goes_on() { let _ = c.views_of.set(index = type, item = own) }
+  return own.each(c.views.used())
+}
+
+// Which views of a value of the type [from] fit in one of the type [to], and in what that shows. Asked once for each two.
+positional fn fit(c: &Checking.Checking, from: u32, to: u32, is_given: bool) -> Checking.Fit {
+  let key = Checking.Fitting(from = from, to = to, is_given = is_given)
+  if let known = Maps.get(of = &c.fits, key = key) { return known }
+  var made = Checking.Fit(at = c.masks.count)
+  let there = reaches(&c, from)
+  let here = reaches(&c, to)
+  for _ in 0..Loans.levels(&c, to) { c.kept.push(&c.masks, 0) }
+  for one in there {
+    let own = Loans.bit(one.deep)
+    if made.gives & own == 0 and goes(&c, one.view, to, is_given) { made.gives = made.gives | own }
+    if made.behind & own == 0 and goes_behind(&c, one.view, to, is_given) { made.behind = made.behind | own }
+    for at in here {
+      if not at.view.writes or at.view.open or not Loans.views(&c, at.view.of) { continue }
+      let row: u32 = wrap(made.at + at.deep)
+      let known = c.masks.get(row) else 0
+      if known & own == 0 and goes(&c, one.view, at.view.of, is_given) {
+        let _ = c.masks.set(index = row, item = known | own)
+      }
+      if made.left & own == 0 and goes_behind(&c, one.view, at.view.of, is_given) { made.left = made.left | own }
+    }
+  }
+  if not Growable.put(into = &c.fits, key = key, value = made, from = &c.kept.from) { c.no_room() }
+  return made
+}
+
+// ---- The function that is being written
+
+// What is noted of one function.
+struct Notes {
+  next: u32              // The next number for a value that the code does not have.
+  elsewhere: u32         // One that leads to what lies behind all functions.
+  params: u32            // From here on stands what each parameter gives if it is a function,
+  answers: u32           // and from here on what each block gives.
+  stacks: u32            // How many buffers there are by now.
+  insides: u32           // The first of the function's rows of [Checking.Checking.insides].
+  epoch: u32             // How many calls and ways of the code came by now,
+  used: Lists.List(u32)  // and the last of these in which each value was used.
+  names: &[u32]          // What the source calls each value, or 0.
+  asked: Lists.List(u32)  // The truth values that were asked, each once.
+}
+
+/// Notes where the addresses go in the code of the function [Checking.Checking.function].
+export positional fn note(c: &Checking.Checking) {
+  let code = &c.draft.code
+  let from = c.flows.count
+  let own = c.functions.get(c.function) else { return }
+  // What a variable was ever set to is one, and so are the numbers of a value of several.
+  let first = code.values.count
+  let named = sat(first + c.learned.names)
+  let n = stack(Notes(
+    next = sat(sat(sat(named + 2) + own.params.count) + c.blocks.count),
+    elsewhere = sat(named + 1),
+    params = sat(named + 2),
+    answers = sat(sat(named + 2) + own.params.count),
+    stacks = 0,
+    insides = c.insides.count,
+    epoch = 1,
+    used = Lists.List(memory = []),
+    names = code.room.zeros(first),
+    asked = Lists.List(memory = []),
+  ))
+  for one in c.named.used() {
+    if one.value < length(n.names) and n.names[one.value] == 0 { n.names[one.value] = one.label }
+  }
+  let lends = Loans.lend(&c, c.function)
+  for _ in c.blocks.used() { c.kept.push(&c.insides, 0) }
+  put(&c, .out, n.elsewhere, 0)
+  var nth: u32 = 0
+  for k in 0..own.params.count {
+    let param = c.params.get(own.params.at + k) else { break }
+    let count = if Handed.is_one(&c, param.type.type) then 0 else Records.leaves(&c, param.type.type).count
+    if param.levels > 0 {
+      if count == 0 { put(&c, .lent, sat(n.params + k), param.lent) }
+      for one in 0..count {
+        let value = code.params(0)[sat(nth + one)] else nowhere
+        put(&c, .lent, value, param.lent)
+        if is_address(&c, value) { tell(&c, .param, value, Spent.key(k, one), 0) }
+      }
+    }
+    nth = sat(nth + count)
+  }
+  c.flows_at = 0
+  steps(&c, &n, 0)
+  tell(&c, .done, 0, 0, 0)
+  for one in c.returned.used() {
+    c.flows_at = one.node
+    put(&c, .returned, one.value, 0)
+  }
+  c.flows_at = 0
+  c.returned.count = 0
+  for one in c.named.used() {
+    if is_address(&c, one.value) {
+      put(&c, .same, one.value, sat(first + one.name))
+      put(&c, .same, sat(first + one.name), one.value)
+    }
+  }
+  c.named.count = 0
+  for value in c.bares.used() { put(&c, .same, n.elsewhere, value) }
+  for k in 0..c.blocks.count { block(&c, &n, k) }
+  for k in 0..c.blocks.count { close(&c, &n, k) }
+  if (lends > Loans.most_apart or n.stacks > Loans.most_apart) and c.goes_on() {
+    c.stop(.more_than_64_buffers_in_one_function, own.node)
+  }
+  if let was = &c.followed.used()[c.function] { was = Checking.Followed() }
+  let row = &c.functions.used()[c.function] else { return }
+  row.flows = Spans.since(at = from, end = c.flows.count)
+  Loans.open(&c, &row, lends, n.stacks, n.next)
+}
+
+positional fn is_address(c: &Checking.Checking, value: u32) -> bool {
+  let kind = c.draft.code.type(value).kind
+  return kind == .ptr or kind == .open
+}
+
+// Notes what the value [from] does with [to]. The numbers behind those of the values speak of addresses too.
+positional fn put(c: &Checking.Checking, goes: Checking.Goes, from: u32, to: u32) {
+  let count = c.draft.code.values.count
+  if from == nowhere or to == nowhere or (from < count and not is_address(&c, from)) { return }
+  let leads = goes == .same or goes == .read or goes == .stored or goes == .passed
+  if leads and to < count and not is_address(&c, to) { return }
+  c.kept.push(&c.flows, Checking.Flow(goes = goes, from = from, to = to, node = c.flows_at))
+}
+
+// Notes what [from] does with [to], and what [Checking.Flow.by] has for that.
+positional fn tell(c: &Checking.Checking, goes: Checking.Goes, from: u32, to: u32, by: u32) {
+  c.kept.push(&c.flows, Checking.Flow(goes = goes, from = from, to = to, by = by, node = c.flows_at))
+}
+
+// The same for two values that are addresses.
+positional fn tell_both(c: &Checking.Checking, goes: Checking.Goes, from: u32, to: u32, by: u32) {
+  if from == nowhere or to == nowhere or not is_address(&c, from) or not is_address(&c, to) { return }
+  tell(&c, goes, from, to, by)
+}
+
+// What the source calls the view that leads to [value], or 0.
+positional fn name_of(c: &Checking.Checking, n: &Notes, value: u32) -> u32 {
+  let code = &c.draft.code
+  var at = value
+  while at != nowhere bound nowhere {
+    let name = n.names[at] else 0
+    if name != 0 { return name }
+    let maker = code.maker(at)
+    let op = code.step(maker).op
+    if maker == nowhere or (op != .offset and op != .index) { break }
+    at = code.read_at(maker, 0)
+  }
+  return 0
+}
+
+// Notes that something is read or written at [value], once until a call or a way of the code comes. What lies in the
+// frame stays.
+positional fn use(c: &Checking.Checking, n: &Notes, value: u32) {
+  let code = &c.draft.code
+  if value == nowhere or not is_address(&c, value) { return }
+  var root = code.maker(value)
+  while root != nowhere and code.step(root).op == .offset bound nowhere { root = code.maker(code.read_at(root, 0)) }
+  if root != nowhere and code.step(root).op == .stack { return }
+  for _ in n.used.count..max(n.used.count, sat(value + 1)) { code.room.push(&n.used, 0) }
+  if n.used.get(value) == n.epoch { return }
+  let _ = n.used.set(index = value, item = n.epoch)
+  tell(&c, .used, value, name_of(&c, &n, value), 0)
+}
+
+// The bytes that the step [step] goes on from an address, or [Pir.nowhere] if these are not known.
+positional fn further(c: &Checking.Checking, step: Pir.Step) -> u32 {
+  if step.number < 0 or step.number >= Spent.loose { return nowhere }
+  var at = u64(step.number)
+  // The same layout that Types gives a struct while a member type is still open.
+  for k in 0..step.extra.count {
+    let one = c.module.distances.get(c.distances + step.extra.at + k) else { return nowhere }
+    let by = if one.part then Closed.offset(&c.module, one.shape, one.nth)
+        else sat(Closed.stride(&c.module, one.shape) * one.nth)
+    at = sat(at + by)
+  }
+  return if at >= Spent.loose then nowhere else u32(at)
+}
+
+// Notes what the steps in [region] do with addresses, but for the one that ends a block.
+positional fn steps(c: &Checking.Checking, n: &Notes, region: u32) {
+  let code = &c.draft.code
+  var walk = code.walk(region)
+  while walk.at != nowhere bound nowhere {
+    let own = code.step(walk.at)
+    let is_end = own.op == .leave and region != 0
+    let has_ways = own.region != 0
+    c.flows_at = c.draft.site(walk.at)
+    if not is_end and (not walk.done or not has_ways) {
+      if has_ways or own.op == .yield or own.op == .next or own.op == .call { n.epoch = sat(n.epoch + 1) }
+      step(&c, &n, walk.at)
+    } else if not is_end {
+      n.epoch = sat(n.epoch + 1)
+      tell(&c, if own.op == .loop then .over else .met, 0, 0, 0)
+    }
+    c.flows_at = 0
+    walk = code.next(walk)
+  }
+}
+
+// How the code behind [region] is left: 0 if it goes on there.
+positional fn how_left(c: &Checking.Checking, region: u32) -> u32 {
+  var found: u32 = 0
+  for one in c.exits.used() { if one.region == region { found = one.how } }
+  return found
+}
+
+// What the truth value [value] is: 0 or 1, or 2 if that is not known.
+positional fn truth_of(c: &Checking.Checking, value: u32) -> u32 {
+  if value == nowhere { return 2 }
+  let range = c.draft.known(value)[0].range
+  return if range == Bounds.exactly(0) then 0 else if range == Bounds.exactly(1) then 1 else 2
+}
+
+struct Holds { value: u32 is: bool }
+
+// Notes which truth values that calls gave have to be so where [asks] is as [is] says.
+positional fn hold_all(c: &Checking.Checking, asks: u32, is: bool) {
+  let code = &c.draft.code
+  let all = stack(Lists.List(Holds))
+  code.room.push(&all, Holds(value = asks, is = is))
+  while all.count > 0 bound nowhere {
+    let one = all.pop() else { return }
+    let maker = code.maker(one.value)
+    if maker == nowhere { continue }
+    let op = code.step(maker).op
+    let wanted: u32 = if one.is then 1 else 0
+    let a = code.read_at(maker, 0)
+    let b = code.read_at(maker, 1)
+    if op == .call {
+      tell(&c, .holds, one.value, 0, wanted)
+    } else if op == .complement {
+      code.room.push(&all, Holds(value = a, is = not one.is))
+    } else if (op == .bits_and and one.is) or (op == .bits_or and not one.is) {
+      code.room.push(&all, Holds(value = a, is = one.is))
+      code.room.push(&all, Holds(value = b, is = one.is))
+    } else if op == .equal or op == .unequal {
+      let known = truth_of(&c, b)
+      if known < 2 { code.room.push(&all, Holds(value = a, is = (known == 1) == ((op == .equal) == one.is))) }
+    } else if op == .branch or op == .select {
+      let step = code.step(maker)
+      let nth = first_position(for x in code.gives(maker) where x == one.value) else 0
+      let yes = if op == .select then b else code.end_read(step.region, nth)
+      let no = if op == .select then code.read_at(maker, 2) else code.end_read(step.other, nth)
+      let from_yes = truth_of(&c, yes)
+      let from_no = truth_of(&c, no)
+      // Where one way gives something else the value came by the other one.
+      if from_no != wanted and from_no < 2 {
+        code.room.push(&all, Holds(value = a, is = true))
+        code.room.push(&all, Holds(value = yes, is = one.is))
+      } else if from_yes != wanted and from_yes < 2 {
+        code.room.push(&all, Holds(value = a, is = false))
+        code.room.push(&all, Holds(value = no, is = one.is))
+      }
+    }
+  }
+}
+
+// Notes what the function gives at the end of [region].
+positional fn answer(c: &Checking.Checking, n: &Notes, region: u32) {
+  let node = c.flows_at
+  for one in c.returned.used() {
+    if one.region != region { continue }
+    c.flows_at = one.node
+    if is_address(&c, one.value) { tell(&c, .answer, one.value, one.nth, name_of(&c, &n, one.value)) }
+    if c.draft.code.type(one.value).kind == .bool { tell(&c, .decides, 0, one.nth, truth_of(&c, one.value)) }
+  }
+  c.flows_at = node
+}
+
+// The condition that the truth value [asks] is so, as [Spent.when] of the first value that asks the same.
+positional fn condition(c: &Checking.Checking, n: &Notes, asks: u32) -> u32 {
+  let code = &c.draft.code
+  var value = asks
+  var is = true
+  for _ in 0..Checking.most_nested {
+    let maker = code.maker(value)
+    if maker == nowhere { break }
+    let op = code.step(maker).op
+    let truth = if op == .equal or op == .unequal then truth_of(&c, code.read_at(maker, 1)) else 2
+    if op == .complement {
+      is = not is
+    } else if truth < 2 and code.type(code.read_at(maker, 0)).kind == .bool {
+      is = is == ((truth == 1) == (op == .equal))
+    } else {
+      break
+    }
+    value = code.read_at(maker, 0)
+  }
+  for one in n.asked.used() {
+    let same = is_same_ask(&c, one, value)
+    if same < 2 { return Spent.when(one, is == (same == 1)) }
+  }
+  if n.asked.count < most_asked { code.room.push(&n.asked, value) }
+  return Spent.when(value, is)
+}
+
+const most_asked: u32 = 64
+
+// Whether the truth value [b] is what [a] is: 1, or 0 if it is the other one, or 2 if that is not known.
+positional fn is_same_ask(c: &Checking.Checking, a: u32, b: u32) -> u32 {
+  if a == b { return 1 }
+  let code = &c.draft.code
+  let one = code.maker(a)
+  let two = code.maker(b)
+  if one == nowhere or two == nowhere { return 2 }
+  let first = code.step(one).op
+  let second = code.step(two).op
+  let turns = (first == .equal and second == .unequal) or (first == .unequal and second == .equal)
+  if not turns and (first != second or not first.within(.equal, .less)) { return 2 }
+  for nth in 0u32..2 {
+    let x = code.read_at(one, nth)
+    let y = code.read_at(two, nth)
+    let range = c.draft.known(x)[0].range
+    let is_constant = code.step(code.maker(x)).op == .constant and code.step(code.maker(y)).op == .constant
+    if x != y and not (is_constant and range.low == range.high and range == c.draft.known(y)[0].range) { return 2 }
+  }
+  return if turns then 0 else 1
+}
+
+// If the value [asks] is that of a parameter which is true or not, the [Checking.Told.when] of it, or else 0.
+positional fn asked_of(c: &Checking.Checking, asks: u32) -> u32 {
+  let own = c.functions.get(c.function) else { return 0 }
+  let maker = c.draft.code.maker(asks)
+  let turns = maker != nowhere and c.draft.code.step(maker).op == .complement
+  let value = if turns then c.draft.code.read_at(maker, 0) else asks
+  var nth: u32 = 0
+  for k in 0..own.params.count {
+    let param = c.params.get(own.params.at + k) else { return 0 }
+    if Handed.is_one(&c, param.type.type) { continue }
+    let count = Records.leaves(&c, param.type.type).count
+    for one in 0..count {
+      if (c.draft.code.params(0)[sat(nth + one)] else nowhere) == value {
+        return Spent.when(Spent.key(k, one), not turns)
+      }
+    }
+    nth = sat(nth + count)
+  }
+  return 0
+}
+
+// Notes what the step [at] does with addresses.
+positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
+  let code = &c.draft.code
+  let step = code.step(at)
+  let op = step.op
+  if op == .stack {
+    let room = code.result(at)
+    let type = first(for one in c.roomed.used() where one.value == room { one.type }) else 0
+    tell(&c, .made, room, n.stacks, type)
+    for k in 0..c.blocks.count {
+      let one = c.blocks.get(k) else { break }
+      if one.region != nowhere and code.within(at, one.region) { hold(&c, &n, k, n.stacks) }
+    }
+    n.stacks = sat(n.stacks + 1)
+  } else if op == .load {
+    let from = code.read_at(at, 0)
+    let to = code.result(at)
+    if is_address(&c, to) { tell_both(&c, .read, from, to, further(&c, step)) } else { use(&c, &n, from) }
+  } else if op == .store {
+    let from = code.read_at(at, 0)
+    let to = code.read_at(at, 1)
+    if is_address(&c, from) { tell_both(&c, .stored, from, to, further(&c, step)) } else { use(&c, &n, to) }
+  } else if op.within(.exchange, .exchange_if) {
+    use(&c, &n, code.read_at(at, 0))
+  } else if op == .leave {
+    for value in code.reads(at) { put(&c, .left, value, 0) }
+    answer(&c, &n, 0)
+  } else if op == .branch {
+    tell(
+      &c,
+      .either,
+      condition(&c, &n, code.read_at(at, 0)),
+      if step.other == 0 then 0 else 1,
+      asked_of(&c, code.read_at(at, 0)),
+    )
+    hold_all(&c, code.read_at(at, 0), true)
+  } else if op == .loop {
+    let head = c.flows.count
+    tell(&c, .turns, 0, 0, clamp(step.number, 1, greatest(u32)))
+    let slots = stack(Lists.List(Edited.Slot))
+    code.slots(at, &slots)
+    for one in slots.used() {
+      tell_both(&c, .joins, one.start, one.param, 0)
+      tell_both(&c, .moved, one.start, one.give, 0)
+    }
+    // The body itself can start with joins, even those that end this turn.
+    if let row = &c.flows.used()[head] { row.to = sat(c.flows.count - sat(head + 1)) }
+  } else if op == .yield or op == .next {
+    let region = code.place(at).region
+    let how = how_left(&c, region)
+    let owner = (code.regions.get(region) else Pir.Region(owner = nowhere)).owner
+    if how == Checking.returned { answer(&c, &n, region) }
+    if op == .yield {
+      for nth in 0..code.give_count(owner) {
+        tell_both(&c, .joins, code.read_at(at, nth), code.give_at(owner, nth), how)
+      }
+      tell(&c, .way, 0, 0, how)
+      if region == code.step(owner).region { hold_all(&c, code.read_at(owner, 0), false) }
+    } else {
+      let slots = stack(Lists.List(Edited.Slot))
+      code.slots(owner, &slots)
+      // All read the parameters of this turn before any parameter takes its value for the next.
+      for one in slots.used() { tell_both(&c, .joins, one.next, one.give, how) }
+      for one in slots.used() { tell_both(&c, .joins, one.give, one.param, how) }
+      tell(&c, .again, 0, 0, how)
+    }
+  } else if op == .call {
+    call(&c, &n, at)
+  } else if op == .call_pointer {
+    if any(for one in c.calling.used() { one.step == at }) {
+      call(&c, &n, at)
+      return
+    }
+    // [Grants.room] calls the function of a source, which gives memory from outside. That begins with what lay in the
+    // room that it had, whose address is the third thing that the call reads.
+    let had = code.read_at(at, 2)
+    let has = is_address(&c, had)
+    put(&c, .same, n.elsewhere, code.result(at))
+    if has { tell_both(&c, .moved, had, code.result(at), 0) }
+    tell_both(&c, .room, code.read_at(at, 1), code.result(at), if has then had else nowhere)
+  } else if op == .select and is_address(&c, code.result(at)) {
+    // It is one of two ways, as if there was a branch.
+    let asks = code.read_at(at, 0)
+    tell(&c, .either, condition(&c, &n, asks), 1, asked_of(&c, asks))
+    for nth in 1u32..3 {
+      tell_both(&c, .joins, code.read_at(at, nth), code.result(at), 0)
+      tell(&c, .way, 0, 0, 0)
+    }
+    tell(&c, .met, 0, 0, 0)
+  } else if op == .offset or op == .index {
+    let goes: Checking.Goes = if op == .index then .each else .same
+    let by = if op == .offset and step.operands.count != 1 then nowhere else further(&c, step)
+    for from in code.reads(at) { tell_both(&c, goes, from, code.result(at), by) }
+  } else {
+    // An address that is made of none leads anywhere, but for `null`.
+    let is_new = op != .constant and not any(for from in code.reads(at) { is_address(&c, from) })
+    for to in code.gives(at) {
+      if is_new { put(&c, .same, n.elsewhere, to) }
+      for from in code.reads(at) { tell_both(&c, .same, from, to, 0) }
+    }
+  }
+}
+
+// Notes that the block with the number [at] makes the buffer [nth].
+positional fn hold(c: &Checking.Checking, n: &Notes, at: u32, nth: u32) {
+  let own: u32 = wrap(n.insides + at)
+  let _ = c.insides.set(index = own, item = (c.insides.get(own) else 0) | Loans.bit(nth))
+}
+
+// ---- Calls
+
+positional fn call(c: &Checking.Checking, n: &Notes, at: u32) {
+  let code = &c.draft.code
+  for k in 0..c.calling.count {
+    let one = c.calling.get(c.calling.count - 1 - k) else { break }
+    if one.step != at { continue }
+    if one.at == nowhere {
+      // The host is given addresses and numbers, and no views.
+      for value in code.gives(at) { put(&c, .same, n.elsewhere, value) }
+      return
+    }
+    if one.node != 0 { c.flows_at = one.node }
+    let to = c.functions.get(one.at) else { return }
+    let types = stack(Lists.List(u32))
+    for param in c.params_of(to.params) { code.room.push(&types, param.type.type) }
+    reach(&c, &n, at, one.at, types.used(), to.gives.type, nowhere)
+    return
+  }
+  // It calls what this function was given for a parameter, of which nothing is known here.
+  let own = c.functions.get(c.function) else { return }
+  for k in 0..own.params.count {
+    let param = c.params.get(own.params.at + k) else { break }
+    if not Handed.is_one(&c, param.type.type) { continue }
+    if Handed.opening(&c, own.name, param.name) != code.step(at).symbol { continue }
+    let types = stack(Lists.List(u32))
+    for one in Handed.takes(&c, param.type.type) { code.room.push(&types, one.type) }
+    reach(&c, &n, at, nowhere, types.used(), c.row(param.type.type).is.of, sat(n.params + k))
+    return
+  }
+  c.stop(.calls_of_a_function_that_nothing_says, own.node)
+}
+
+// The types of the values of a call that views can be reached through: its arguments, each function among them as what
+// that gives, and then what the function itself gives if this one was given it.
+positional fn values_of(c: &Checking.Checking, types: [u32], gives: u32, is_given: bool) -> [u32] {
+  let all = stack(Lists.List(u32))
+  for type in types { c.draft.code.room.push(&all, if Handed.is_one(&c, type) then c.row(type).is.of else type) }
+  if is_given { c.draft.code.room.push(&all, gives) }
+  return all.used()
+}
+
+// What the calls of the function [by] do with the views that they reach. Of one that is not known nothing is kept.
+positional fn agree(c: &Checking.Checking, by: u32, types: [u32], gives: u32) -> Spans.Span {
+  let is_given = by == nowhere
+  let body = c.body_of(by)
+  let key = Checking.Signature(by = body, with = (c.functions.get(by) else Checking.Function(outside = "")).with)
+  if not is_given { if let known = Maps.get(of = &c.agreed, key = key) { return known } }
+  let all = values_of(&c, types, gives, is_given)
+  // Where its parameters lead stands with the function that has the code.
+  if not is_given { let _ = Loans.lend(&c, body) }
+  let own = c.functions.get(body) else Checking.Function(outside = "")
+  let can_take = any(for type in types { takes(&c, type) })
+  var made = Spans.Span(at = c.ties.count)
+  var places: u32 = 0
+  for type in all { places = sat(places + Loans.levels(&c, type)) }
+  var from: u32 = 0
+  for k in 0..length(all) {
+    let count = Loans.levels(&c, all[k])
+    let param = param_of(&c, own.params, k)
+    var left: u64 = 0
+    var to: u32 = 0
+    for m in 0..length(all) {
+      if count == 0 { break }
+      let into = Loans.levels(&c, all[m])
+      let there = param_of(&c, own.params, m)
+      if into == 0 { continue }
+      let has = fit(&c, all[k], all[m], is_given)
+      left = left | has.left
+      for at in 0..into {
+        for deep in 0..count {
+          // What it shows already lies there.
+          if (k == m and deep == at + 1) or (c.masks.get(has.at + at) else 0) & Loans.bit(deep) == 0 { continue }
+          let is_known = at < there.levels
+          let bits = if is_known then bits_of(param, deep) else 0
+          tie(&c, .stored, sat(from + deep), sat(to + at), sat(there.lent + at), bits)
+        }
+      }
+      to = sat(to + into)
+    }
+    let has = fit(&c, all[k], gives, is_given)
+    left = left | has.behind
+    for deep in 0..count {
+      let bits = bits_of(param, deep)
+      if has.gives & Loans.bit(deep) != 0 { tie(&c, .given, sat(from + deep), places, Loans.result(own.lends), bits) }
+      if left & Loans.bit(deep) != 0 {
+        tie(&c, if can_take then .kept else .found, sat(from + deep), 0, Loans.room_of(own.lends), bits)
+      }
+    }
+    if can_take {
+      for one in reaches(&c, all[k]) {
+        if one.view.writes and not one.view.open and Loans.views(&c, one.view.of) {
+          tie(&c, .taken, 0, sat(from + one.deep), 0, 0)
+        }
+      }
+    }
+    from = sat(from + count)
+  }
+  made.count = sat(c.ties.count - made.at)
+  if not is_given and not Growable.put(into = &c.agreed, key = key, value = made, from = &c.kept.from) {
+    c.no_room()
+  }
+  return made
+}
+
+positional fn param_of(c: &Checking.Checking, params: Spans.Span, nth: u64) -> Checking.Param {
+  if nth >= params.count { return Checking.Param() }
+  return c.params.get(params.at + nth) else Checking.Param()
+}
+
+// The bit of the buffer that the parameter [param] shows at [deep], or none if only the types of a call have views there.
+positional fn bits_of(param: Checking.Param, deep: u32) -> u64 {
+  return if deep < param.levels then Loans.bit(sat(param.lent + deep)) else 0
+}
+
+positional fn tie(c: &Checking.Checking, ends: Checking.Ends, from: u32, to: u32, row: u32, bits: u64) {
+  c.kept.push(&c.ties, Checking.Tie(ends = ends, from = from, to = to, row = row, bit = bits))
+}
+
+// Notes what the call at the step [at] may keep and give. It calls the function [by] with arguments of [types] and gives
+// one of [gives]. In place of a function that can also be what this one was [given].
+positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [u32], gives: u32, given: u32) {
+  let code = &c.draft.code
+  let is_given = given != nowhere
+  let ties = agree(&c, by, types, gives)
+  let all = values_of(&c, types, gives, is_given)
+  // Each view that the call reaches has a place, those of one value behind each other, and what it gives has the last.
+  let first = n.next
+  // An instance has the code of the function that leaves the types open, and that says which these are.
+  let body = c.body_of(by)
+  let callee = c.functions.get(body) else Checking.Function(outside = "")
+  let has_views = any(for type in types { Loans.views(&c, type) })
+  var nth: u32 = 0
+  for k in 0..length(all) {
+    let own = n.next
+    let count = Loans.levels(&c, all[k])
+    n.next = sat(n.next + count)
+    for deep in 1..max(count, 1) {
+      let wide = if deep == 1 then shown_bytes(&c, all[k]) else 0
+      tell(&c, .read, sat(own + (deep - 1)), sat(own + deep), Spent.wide | wide)
+    }
+    if k >= length(types) {
+      if count > 0 { put(&c, .same, given, own) }
+    } else if Handed.is_one(&c, types[k]) {
+      for b in 0..c.blocks.count {
+        let one = c.blocks.get(b) else { break }
+        if count > 0 and one.call == at and one.nth == k { put(&c, .same, sat(n.answers + b), own) }
+      }
+    } else {
+      let values = Records.leaves(&c, types[k]).count
+      let these = code.reads(at)[nth..sat(nth + values)] else []
+      if count > 0 { for value in these { put(&c, .same, value, own) } }
+      let is_whole = Opens.is_open(&c, (c.params.get(callee.params.at + k) else Checking.Param()).type.type)
+      for j in 0..length(these) {
+        let leaf = u32(j)
+        let far = Spent.given(if is_whole then Spent.leaf_at(&c, types[k], leaf) else 0, count)
+        // An address by itself is no view: who takes one answers for what it reads there.
+        if count != 0 { use(&c, &n, these[j]) }
+        give(&c, these[j], Spent.key(k, if is_whole then 0 else leaf), far, has_views)
+      }
+      nth = sat(nth + values)
+    }
+  }
+  let to = n.next
+  n.next = sat(n.next + 1)
+  let can_take = any(for type in types { takes(&c, type) })
+  var has_blocks = false
+  let gives_views = Loans.views(&c, gives)
+  let results = code.gives(at)[0..sat(code.give_count(at) - code.step(at).carried)] else []
+  for value in results { put(&c, .same, if gives_views then to else n.elsewhere, value) }
+  if can_take and gives_views { put(&c, .same, n.elsewhere, to) }
+  for b in 0..c.blocks.count {
+    let one = c.blocks.get(b) else { break }
+    if one.call != at or one.region == nowhere { continue }
+    let params = Handed.params(&c, one)
+    var before: u32 = 0
+    for part in Handed.takes(&c, types[one.nth] else 0) {
+      let count = Records.leaves(&c, part.type).count
+      let values = params[before..sat(before + count)] else []
+      before = sat(before + count)
+      if not Loans.views(&c, part.type) { continue }
+      let into = one_of(&c, &n, values)
+      var from = first
+      for type in all {
+        let levels = Loans.levels(&c, type)
+        if levels > 0 {
+          let has = fit(&c, type, part.type, false)
+          for deep in 0..levels { if has.gives & Loans.bit(deep) != 0 { put(&c, .same, sat(from + deep), into) } }
+        }
+        from = sat(from + levels)
+      }
+      if can_take { put(&c, .same, n.elsewhere, into) }
+      // What it reads in its place may lie in a buffer of the function that runs the block.
+      if c.row(part.type).is.marks & .one != .none {
+        put(&c, .made, into, n.stacks)
+        hold(&c, &n, b, n.stacks)
+        n.stacks = sat(n.stacks + 1)
+      }
+      for value in values { put(&c, .same, into, value) }
+    }
+    tell(&c, .runs, 0, b, 0)
+    has_blocks = true
+  }
+  if ties.count > 0 or has_views or has_blocks {
+    let is_whole = Opens.is_open(&c, callee.gives.type)
+    for k in 0..length(results) {
+      let leaf = u32(k)
+      let kind = code.type(results[k]).kind
+      if kind == .bool {
+        // Whether there is a value stands behind that, however many numbers it is.
+        let own = Records.leaves(&c, callee.gives.type).count
+        tell(&c, .gets, 0, results[k], sat(own - sat(u32(length(results)) - leaf)))
+        continue
+      }
+      if kind != .u64 and not is_address(&c, results[k]) { continue }
+      let far = if is_whole then Spent.leaf_at(&c, gives, leaf) else 0
+      tell(&c, .gets, far, results[k], if is_whole then 0 else leaf)
+    }
+    tell(&c, .called, first, c.calls_to.count, body)
+    c.kept.push(&c.calls_to, Checking.Call(of = by, ties = ties))
+  }
+}
+
+// The bytes of what a value of [type] shows if that is one thing, or 0 if it may be more.
+positional fn shown_bytes(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  if is.form != .reference and is.marks & .one == .none { return 0 }
+  let bytes = c.row(is.of).bytes
+  return if bytes < Spent.loose then bytes else 0
+}
+
+// Notes that the call to come is given [value] for the parameter number [key], which lies [far] into that. Of what is no address only a truth value
+// counts, and a number that says since when memory is given back, where the call is given views at all.
+positional fn give(c: &Checking.Checking, value: u32, key: u32, far: u32, has_views: bool) {
+  if is_address(&c, value) {
+    tell(&c, .given, value, key, far)
+    return
+  }
+  let kind = c.draft.code.type(value).kind
+  if not has_views or (kind != .bool and kind != .u64) { return }
+  let known = c.draft.known(value)[0].range
+  // What only proves something of a number leaves it what it was.
+  var root = value
+  while c.draft.code.step(c.draft.code.maker(root)).op == .prove
+      or c.draft.code.step(c.draft.code.maker(root)).op == .convert bound nowhere {
+    root = c.draft.code.read_at(c.draft.code.maker(root), 0)
+  }
+  let when = asked_of(&c, root)
+  let by: u32 = if known == Bounds.exactly(0) then 1
+      else if known.low == known.high or c.draft.code.step(c.draft.code.maker(value)).op == .constant then 2
+      else if when != 0 then sat(when + 2)
+      else 0
+  tell(&c, .counted, root, key, by)
+}
+
+// One number for all addresses among [values].
+positional fn one_of(c: &Checking.Checking, n: &Notes, values: [u32]) -> u32 {
+  let own = n.next
+  n.next = sat(n.next + 1)
+  for value in values { put(&c, .same, value, own) }
+  return own
+}
+
+// ---- Blocks that are handed over
+
+// Notes what the block with the number [at] does with addresses, as if it stood in the function.
+positional fn block(c: &Checking.Checking, n: &Notes, at: u32) {
+  let one = c.blocks.get(at) else { return }
+  let code = &c.draft.code
+  let answer = sat(n.answers + at)
+  if one.region == nowhere {
+    put(&c, .same, sat(n.params + one.on), answer)
+    return
+  }
+  let params = Handed.params(&c, one)
+  let call = code.step(one.call)
+  let last = code.ends(one.region).last
+  let args = sat(sat(call.operands.count - call.carried) - call.shared)
+  tell(&c, .block, 0, at, 0)
+  for k in 0..sat(call.carried + call.shared) {
+    let to = params[u64(one.own) + k] else nowhere
+    let from = code.read_at(one.call, sat(args + k))
+    tell_both(&c, .joins, from, to, 0)
+    if k < call.carried { tell_both(&c, .joins, from, carried_out(&c, call, one.call, k), 0) }
+  }
+  steps(&c, &n, one.region)
+  for k in 0..call.carried {
+    let now = code.read_at(last, sat(one.answers + k))
+    tell_both(&c, .joins, now, params[u64(one.own) + k] else nowhere, 0)
+    tell_both(&c, .joins, now, carried_out(&c, call, one.call, k), 0)
+  }
+  tell(&c, .closed, 0, 0, 0)
+}
+
+// What the call [call] at [at] gives for the variable at [nth] of those that its blocks change.
+positional fn carried_out(c: &Checking.Checking, call: Pir.Step, at: u32, nth: u32) -> u32 {
+  return c.draft.code.give_at(at, sat(sat(call.results.count - call.carried) + nth))
+}
+
+// The buffers of a block end with each of its runs. So no view of one may be left in a variable or a buffer from around
+// it, or in what it gives.
+positional fn close(c: &Checking.Checking, n: &Notes, at: u32) {
+  let one = c.blocks.get(at) else { return }
+  if one.region == nowhere { return }
+  // The blocks in it stand behind it.
+  for k in wrap(at + 1)..max(wrap(at + 1), c.blocks.count) {
+    let other = c.blocks.get(k) else { break }
+    let held = c.insides.get(n.insides + k) else 0
+    if held == 0 or not is_within(&c, other, at) { continue }
+    let _ = c.insides.set(index = wrap(n.insides + at), item = (c.insides.get(n.insides + at) else 0) | held)
+  }
+  let own: u32 = wrap(n.insides + at)
+  let is_empty = (c.insides.get(own) else 0) == 0
+  let code = &c.draft.code
+  let last = code.reads(code.ends(one.region).last)
+  c.flows_at = c.draft.site(one.call)
+  for k in 0..length(last) {
+    if last[k] < code.values.count and not is_address(&c, last[k]) { continue }
+    if k < one.answers { tell(&c, .passed, last[k], sat(n.answers + at), own) }
+    if not is_empty { tell(&c, .within, last[k], 0, own) }
+  }
+  if not is_empty { tell(&c, .ended, 0, 0, own) }
+  c.flows_at = 0
+}
+
+// Whether the block [one] stands in the one with the number [at], or in one in that.
+positional fn is_within(c: &Checking.Checking, one: Checking.Block, at: u32) -> bool {
+  var call = one.call
+  for _ in 0..c.blocks.count {
+    var next = nowhere
+    for k in 0..c.blocks.count {
+      let around = c.blocks.get(k) else { break }
+      if around.region == nowhere or not c.draft.code.within(call, around.region) { continue }
+      if k == at { return true }
+      next = around.call
+    }
+    if next == nowhere { return false }
+    call = next
+  }
+  return false
+}
+
+// ---- What holds for all functions together
+
+// The functions, each behind those that it calls as far as that can be, so that few have to be followed again.
+positional fn called_first(c: &Checking.Checking) -> [u32] {
+  let count = c.functions.count
+  let is_met: &[bool] = c.kept.zeros(count)
+  let order = stack(Lists.List(u32))
+  // On the way are functions with the row that comes next.
+  let open = stack(Lists.List(Spans.Span))
+  for k in 0..count {
+    if (is_met[k] else true) { continue }
+    is_met[k] = true else { break }
+    c.kept.push(&open, Spans.Span(at = k, count = 0))
+    while open.count > 0 bound nowhere {
+      let last = &open.used()[open.count - 1] else { break }
+      let rows = (c.functions.get(last.at) else Checking.Function(outside = "")).flows.each(c.flows.used())
+      var next = nowhere
+      while next == nowhere and last.count < length(rows) bound nowhere {
+        let one = rows[last.count]
+        last.count += 1
+        if one.goes == .called and not (is_met[one.by] else true) { next = one.by }
+      }
+      if next == nowhere {
+        c.kept.push(&order, last.at)
+        let _ = open.pop()
+        continue
+      }
+      is_met[next] = true else { break }
+      c.kept.push(&open, Spans.Span(at = next, count = 0))
+    }
+  }
+  return order.used()
+}
+
+/// Finds what each function keeps, and stops where a view of a buffer may be left behind.
+export positional fn all(c: &Checking.Checking) {
+  let order = called_first(&c)
+  var turn: u32 = 1
+  var changed = true
+  while changed bound nowhere {
+    changed = false
+    for k in order {
+      let own = c.functions.get(k) else { break }
+      let is_asked = turn == 1
+          or calls_moved(&c, k, sat(turn - 1))
+          or (own.gives_back and c.facts_moved == turn - 1)
+          or (own.fills and c.splits_moved == turn - 1)
+      if is_asked and is_stale(&c, k) and follow(&c, k, turn, false) { changed = true }
+    }
+    // Who gives memory back sees more of it by what others found of the members of a struct.
+    if c.facts_moved == turn {
+      Spent.look_again(&c, turn)
+      changed = true
+    }
+    turn = min(turn, nowhere - 1) + 1
+  }
+  if not c.goes_on() { return }
+  for k in 0..c.functions.count {
+    tell_wrong(&c, k, turn)
+    // Each function has a mistake of its own.
+    let own = c.functions.get(k) else { break }
+    if not c.goes_on() { let _ = c.is_done(own.name, false) }
+  }
+}
+
+/// The same for the function [at] alone, which nobody calls, when all others are done.
+export positional fn again(c: &Checking.Checking, at: u32) {
+  var turn: u32 = 1
+  while turn < nowhere - 1 and is_stale(&c, at) and follow(&c, at, turn, false) bound nowhere { turn += 1 }
+  tell_wrong(&c, at, turn)
+}
+
+// Looks for what is left behind in the function [at], unless it is known that there is nothing.
+positional fn tell_wrong(c: &Checking.Checking, at: u32, turn: u32) {
+  if (c.followed.get(at) else Checking.Followed()).is_good and not is_stale(&c, at) { return }
+  let _ = follow(&c, at, turn, true)
+}
+
+// Whether something changed of which follows what was found last of the function [at].
+positional fn is_stale(c: &Checking.Checking, at: u32) -> bool {
+  let own = c.followed.get(at) else { return true }
+  if own.step == 0 { return true }
+  for k in 0..own.asks.count {
+    let one = c.asks.get(own.asks.at + k) else { break }
+    if Spent.knows_more(&c, one) { return true }
+  }
+  return calls_moved_since(&c, at, own.step)
+}
+
+// Whether one of the functions that the function [at] calls was found to keep more in that step or a later one.
+positional fn calls_moved_since(c: &Checking.Checking, at: u32, step: u32) -> bool {
+  let own = &c.functions.used()[at] else { return false }
+  for one in own.flows.each(c.flows.used()) {
+    if one.goes != .called { continue }
+    if (c.followed.get(one.by) else Checking.Followed()).moved >= step { return true }
+  }
+  return false
+}
+
+// Whether a function that the function [at] calls was found to keep more in the turn [since] or later.
+positional fn calls_moved(c: &Checking.Checking, at: u32, since: u32) -> bool {
+  let own = &c.functions.used()[at] else { return false }
+  let rows = own.flows.of(c.flows.used()) else []
+  for one in rows {
+    if one.goes != .called { continue }
+    let to = &c.functions.used()[one.by] else { continue }
+    if to.moved >= since { return true }
+  }
+  return false
+}
+
+// Whether what is stored there is there when the function is done.
+positional fn outlives(at: Checking.Origin) -> bool { return at.out or at.lent != 0 }
+
+// Where the addresses of one function lead: what lies in the buffers that it is lent, what it gives, what it leaves in
+// room, what lies in its own buffers from [own] on, and from [first] on its values. And whether it [moved]: it keeps more.
+struct Lead {
+  lends: u32 in 0..=64 buffers: u32 in 0..=64 own: u32 in 0..=66 first: u32 in 0..=130 all: &[Checking.Origin]
+  moved: bool
+}
+
+// Goes along the flows of the function [at] until it finds nothing new. Returns whether it keeps more than was known. The
+// [last] time it only looks for what is left behind.
+positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> bool {
+  let own = &c.functions.used()[at] else { return false }
+  let rows = own.flows.of(c.flows.used()) else []
+  if length(rows) == 0 { return false }
+  c.steps = sat(c.steps + 1)
+  c.asks_from = c.asks.count
+  let l = stack(Lead)
+  l.lends = own.lends
+  l.buffers = own.buffers
+  l.own = l.lends + 2
+  l.first = l.own + l.buffers
+  l.all = own.leads_to.writable_of(c.origins.used()) else { return false }
+  var grows = true
+  var leaks = false
+  while grows bound nowhere {
+    grows = false
+    for one in rows {
+      let from = l.all[sat(l.first + one.from)] else { continue }
+      match one.goes {
+        lent { if join(&l, value(&l, one.from), Checking.Origin(lent = Loans.bit(one.to))) { grows = true } }
+        made { if join(&l, value(&l, one.from), Checking.Origin(own = Loans.bit(one.to))) { grows = true } }
+        out { if join(&l, value(&l, one.from), Checking.Origin(out = true)) { grows = true } }
+        same, each, joins, moved { if join(&l, value(&l, one.to), from) { grows = true } }
+        read { if join(&l, value(&l, one.to), read(&l, from)) { grows = true } }
+        stored {
+          let to = l.all[sat(l.first + one.to)] else { continue }
+          if from.own != 0 and outlives(to) { leaks = true }
+          if store_in(&l, from, to) { grows = true }
+        }
+        left {
+          if from.own != 0 { leaks = true }
+          if join(&l, l.lends, from) { grows = true }
+        }
+        returned, room, used, param, given, counted, gets, answer { }
+        either, way, met, turns, again, over, runs, block, closed, done, decides, holds { }
+        passed {
+          let inside = c.insides.get(one.by) else 0
+          let what = Checking.Origin(own = from.own & ~inside, lent = from.lent, out = from.out)
+          if join(&l, value(&l, one.to), what) { grows = true }
+        }
+        within { if from.own & (c.insides.get(one.by) else 0) != 0 { leaks = true } }
+        ended { if is_seen(&l, c.insides.get(one.by) else 0) { leaks = true } }
+        called {
+          let found = called(&c, &l, one, false)
+          if found.grows { grows = true }
+          if found.leaks { leaks = true }
+        }
+      }
+    }
+  }
+  if last and leaks {
+    let place = way_out(&c, &l, rows)
+    if place == 0 { TellFlow.left(&c, own.node, .left) }
+    c.stop(.fault, if place == 0 then own.node else place)
+  }
+  let went = Spent.go(&c, at, turn, last)
+  let is_more = l.moved or went.is_more
+  if is_more {
+    if let to = &c.functions.used()[at] { to.moved = turn }
+  }
+  let step = c.steps
+  Spent.note_asked(&c)
+  for _ in c.followed.count..max(c.followed.count, sat(at + 1)) { c.kept.push(&c.followed, Checking.Followed()) }
+  if let to = &c.followed.used()[at] {
+    to.step = step
+    if is_more { to.moved = step }
+    to.asks = Spans.since(at = c.asks_from, end = c.asks.count)
+    to.is_good = went.is_good and not leaks
+    to.gap = went.gap
+  }
+  return is_more
+}
+
+// The first node that lets a view out, or 0 if none is known.
+positional fn way_out(c: &Checking.Checking, l: &Lead, rows: [Checking.Flow]) -> u32 {
+  var found: u32 = 0
+  for one in rows {
+    if one.node == 0 or not lets_out(&c, &l, one) { continue }
+    if one.goes != .called { TellFlow.left(&c, one.node, one.goes) }
+    if found == 0 or one.node < found { found = one.node }
+  }
+  return found
+}
+
+// Whether [one] lets a view of a buffer out, when all that the function does is known.
+positional fn lets_out(c: &Checking.Checking, l: &Lead, one: Checking.Flow) -> bool {
+  let from = l.all[sat(l.first + one.from)] else { return false }
+  if one.goes == .returned { return from.own != 0 }
+  if one.goes == .stored { return from.own != 0 and outlives(l.all[sat(l.first + one.to)] else Checking.Origin()) }
+  if one.goes == .within { return from.own & (c.insides.get(one.by) else 0) != 0 }
+  if one.goes == .ended { return is_seen(&l, c.insides.get(one.by) else 0) }
+  return one.goes == .called and called(&c, &l, one, true).leaks
+}
+
+positional fn value(l: &Lead, at: u32) -> u32 { return sat(l.first + at) }
+
+struct Found { grows: bool = false leaks: bool = false }
+
+// Follows the call that [one] notes.
+positional fn called(c: &Checking.Checking, l: &Lead, one: Checking.Flow, tell: bool) -> Found {
+  let call = c.calls_to.get(one.to) else { return Found() }
+  let ties = call.ties
+  var is_bare = true
+  var held: u32 = 0
+  if let to = &c.functions.used()[one.by] {
+    // A failed body has no flows. Do not mistake it for foreign code that can keep every argument.
+    if to.leads_to.count == 0 and c.stops.count != 0 and c.kind(to.node) == .Function { return Found() }
+    is_bare = Loans.is_bare(&to)
+    held = to.leads_to.at
+  }
+  var found = Found()
+  for k in 0..ties.count {
+    let tie = c.ties.get(ties.at + k) else { break }
+    let place = sat(one.from + tie.to)
+    if tie.ends == .taken {
+      let at = l.all[value(&l, place)] else { continue }
+      if store_in(&l, Checking.Origin(out = true), at) { found.grows = true }
+      continue
+    }
+    if not is_bare and (c.origins.get(held + tie.row) else Checking.Origin()).lent & tie.bit == 0 { continue }
+    if is_bare and tie.ends == .found { continue }
+    let from = l.all[value(&l, sat(one.from + tie.from))] else { continue }
+    if tie.ends == .given {
+      if join(&l, value(&l, place), from) { found.grows = true }
+      continue
+    }
+    var at = Checking.Origin(out = true)
+    if tie.ends == .stored { at = l.all[value(&l, place)] else Checking.Origin() }
+    if from.own != 0 and outlives(at) {
+      if tell and not found.leaks { TellFlow.kept(&c, one, tie) }
+      found.leaks = true
+    }
+    if store_in(&l, from, at) { found.grows = true }
+  }
+  return found
+}
+
+// Has the place [at] of [l] lead to [more] too. Returns whether that is new.
+positional fn join(l: &Lead, at: u32, more: Checking.Origin) -> bool {
+  let row = &l.all[at] else { return false }
+  if at < l.lends + 2 and more.lent & ~row.lent != 0 { l.moved = true }
+  let is_known = row.own | more.own == row.own and row.lent | more.lent == row.lent and (row.out or not more.out)
+  if is_known { return false }
+  row.own = row.own | more.own
+  row.lent = row.lent | more.lent
+  row.out = row.out or more.out
+  return true
+}
+
+// Has all that lies where [at] leads lead to [what] too. Returns whether that is new.
+positional fn store_in(l: &Lead, what: Checking.Origin, at: Checking.Origin) -> bool {
+  var found = false
+  if at.lent != 0 {
+    for k in 0..l.lends { if at.lent & Loans.bit(k) != 0 and join(&l, k, what) { found = true } }
+  }
+  if at.own != 0 {
+    for k in 0..l.buffers { if at.own & Loans.bit(k) != 0 and join(&l, l.own + k, what) { found = true } }
+  }
+  if at.out and join(&l, l.lends + 1, what) { found = true }
+  return found
+}
+
+// What a view may show that lies where [at] leads.
+positional fn read(l: &Lead, at: Checking.Origin) -> Checking.Origin {
+  var all = Checking.Origin(out = at.out)
+  if at.lent == 0 and at.own == 0 { return all }
+  for k in 0..l.lends + l.buffers {
+    let is_there = if k < l.lends then at.lent & Loans.bit(k) != 0 else at.own & Loans.bit(k - l.lends) != 0
+    if not is_there { continue }
+    let held = l.all[if k < l.lends then k else k + 2] else Checking.Origin()
+    all = Checking.Origin(own = all.own | held.own, lent = all.lent | held.lent, out = all.out or held.out)
+  }
+  return all
+}
+
+// Whether the buffers [inside], which have ended, are shown by what lies outside of them.
+positional fn is_seen(l: &Lead, inside: u64) -> bool {
+  for k in 0..l.first {
+    if k >= l.own and inside & Loans.bit(k - l.own) != 0 { continue }
+    if k == l.lends or k == l.lends + 1 { continue }
+    if (l.all[k] else Checking.Origin()).own & inside != 0 { return true }
+  }
+  return false
+}

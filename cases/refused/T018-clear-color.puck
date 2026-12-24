@@ -1,0 +1,7 @@
+module Refused
+// says T018 placeholder "The color that clears the screen takes its numbers themselves"
+pass sky: graphics(screen, clear = (sqrt(2), 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (1, 0, 0, 1) }
+  draw 3
+}

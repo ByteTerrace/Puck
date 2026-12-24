@@ -1,0 +1,22 @@
+// A failing input is one that the types allow, also after it was made smaller. What a `where` names together gets
+// smaller together.
+module Tied
+struct Two { a: u8 b: u8 } where a <= b
+fn low(t: Two) -> u8 { return t.a }
+property(t: Two) { low(t = t) < 10 }  // says X004 "`t = Two(a = 10, b = 10)`"
+property(all: [Two]) { all(for t in all { t.b < 20 }) }  // says X004 "`all = [Two(a = 0, b = 20)]`"
+// All 32896 are tried, and none meets this.
+identity(t: Two) {
+  low(t = t) == 3 when t.a == 200 and t.b == 100  // says X004 "0 of 32896 inputs meet it, and it takes 1."
+}
+struct Sum { a: u32 b: u32 } where a + b == 10
+fn of(s: Sum) -> u32 { return s.a }
+property(s: Sum) { of(s = s) < 7 }  // says X004 "`s = Sum(a = 7, b = 3)`"
+struct Part { count: u32 memory: [u16] } where count <= length(memory)
+fn count(p: Part) -> u32 { return p.count }
+property(p: Part) { count(p = p) < 3 }  // says X004 "count = 3, memory = [0, 0, 0]"
+
+// No view is drawn as long as this, and the block says so instead of passing.
+struct Long { memory: [u8] } where length(memory) >= 100
+fn first(l: Long) -> u8 { return l.memory[0] }
+property(l: Long) { first(l = l) == l.memory[0] }  // says X004 "Too few inputs were found", "0 of 400 draws"

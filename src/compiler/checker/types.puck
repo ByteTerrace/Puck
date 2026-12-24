@@ -1,0 +1,670 @@
+/// The types of all that this process checks, in one table. A type is a row, entered once, so two types are the same
+/// exactly if their numbers are, and whoever has the number has all that is known of the type: which numbers hold a
+/// value of it, how many bytes it takes, what it is made of and what follows from that. A row never changes and never
+/// moves.
+///
+/// What has no fixed length stands in a second table and has a number there: a run of bytes, also entered once. A name
+/// is a run, and so is a list, of [Part] or of numbers. Run 0 is none, and run 1 is empty. Type 0 is none.
+///
+///     let row = types.row(number)
+///     for part in types.parts(row.is.parts) { ... types.row(part.type) ... }
+///
+/// Each number is taken by [Table.busy], a lock that threads wait for only to enter a row. Who has a number reads its
+/// row without it. Which number a type gets depends on what was entered before, and so on the threads: numbers are
+/// compared, and never ordered or shown.
+raw module Types
+import Arenas
+import Growable
+import Indexes
+import Kinds
+import Lists
+import Measures
+import Pages
+import Pir
+import Views
+
+/// What a type is. The members of a [Type] mean what is said here in backticks.
+export enum Form: u8 {
+  none = 0
+  plain = 1            /// Numbers of a `kind`, `lanes` of them. Limits are `low` and `high`, written as `spelled`.
+  special = 2          /// One that has only its `name`: nothing, one that is not known, and the table of the host.
+  open = 3             /// The one with the number `count` of those that a declaration leaves open.
+  exact = 4            /// A constant without a type: the digits `name` / `home` in lowest terms.
+  table = 5            /// `count` of `of` among the constants of a module.
+  array = 6            /// `count` of `of`.
+  population = 7       /// At most `count` of `of`, in the field `name` of the module `home`.
+  reference = 8        /// The struct `of`, where it lies.
+  owner = 9            /// The state of the module `name`, where it lies.
+  view = 10            /// Some of `of`, or `count` if it is `sized`.
+  behaviour = 11       /// Takes `parts` and gives `of`.
+  maybe = 12           /// One of `of`, or none.
+  record = 13          /// A struct of `parts`. `given` are the types for those that its declaration leaves open.
+  choice = 14          /// An enum or a set of flags in numbers of a `kind`, with the variants `parts`.
+}
+
+/// What a declaration says of a type beside its parts.
+export flags Marks: u32 {
+  none = 0
+  writes = 1           /// A view that may be written.
+  sized = 2            /// A view whose length is known.
+  one = 4              /// A view that stands for its one element, or a reference to what is only read.
+  zeroed = 8           /// An open type of which zeros are a value.
+  compared = 16        /// An open type whose values are compared.
+  whole = 32           /// A constant that is a whole number.
+  long = 64            /// A constant with more than nine places.
+  set = 128            /// A set of flags.
+  numbered = 256       /// An enum whose variants have numbers.
+  optional = 512       /// The enum that keeps `T?`.
+  asks = 1024          /// The record of an input that asks another world.
+  positional = 2048    /// A struct that is written without the names of its members.
+  names = 4096         /// What names one of the `count` members of a population.
+  fails = 8192         /// A struct whose start values are not as its facts say.
+  fails_zero = 16384   /// A struct of which zeros are not as its facts say.
+}
+
+/// What follows for a type from what it is made of.
+export flags Traits: u32 {
+  none = 0
+  open = 1             /// It leaves a type open.
+  packs = 2            /// It holds an optional value of an open type, whose bytes lie by a size that is not known.
+  peopled = 4          /// It holds a population.
+  holds_name = 8       /// It holds the name of a member of a population.
+  begins_apart = 16    /// Some value that it begins with is not zero.
+  in_place = 32        /// It is read where it lies, and never copied as a value.
+  holds_view = 64      /// It holds a view.
+  holds_address = 128  /// It holds an address that is no view's.
+  addressed = 256      /// Some number of it is an address.
+  floating = 512       /// Some number of it is a floating-point number.
+  broken = 1024        /// A part of it is not known, which was said already.
+  can_start = 2048     /// It has a value to begin with.
+  has_zero = 4096      /// Zeros are a value of it.
+  begins = 8192        /// It need not be written where a value is made.
+  total = 16384        /// All bits are a value of it.
+  constant = 32768     /// A constant can hold it.
+  run = 65536          /// It is a view to read of single numbers, which a constant can hold.
+  kept = 131072        /// It can be the payload of an enum.
+  lodges = 262144      /// It can be a member of a population.
+  fits = 524288        /// A struct that is a member of a population can have it as a member.
+  stands = 1048576     /// It can stand for an open type.
+  holds = 2097152      /// It is an enum with payloads.
+}
+
+/// Which type it is. Two are the same if all of these are.
+export struct Type {
+  form: Form = .none
+  kind: Kinds.Kind = .none
+  lanes: u16 = 0
+  marks: Marks = .none
+  of: u32 = 0
+  count: u32 = 0
+  name: u32 = 0
+  /// The module that declares it: empty in this module itself, and none for what the language has.
+  home: u32 = 0
+  spelled: u32 = 0
+  /// Whole numbers, as words of 64 bits from the lowest on, with the sign in the highest bit.
+  low: u32 = 0
+  high: u32 = 0
+  parts: u32 = 0
+  /// The names of the members, as runs, or the variants that a declaration keeps from being used again.
+  retired: u32 = 0
+  given: u32 = 0
+  facts: u32 = 0
+}
+
+/// A member of a struct, a variant of an enum, or what a behaviour takes.
+export struct Part {
+  name: u32 = 0
+  /// What it holds, or 0 for a variant without a payload.
+  type: u32 = 0
+  /// The names that it had before, and of these the ones whose payload is dropped.
+  was: u32 = 0
+  bare: u32 = 0
+  /// What it begins with, 16 bytes for each lane of each of its [Row.leaves], or none.
+  start: u32 = 0
+  /// The number of a variant, as [Type.low], and whether its payload can be left out.
+  number: u32 = 0
+  begins: u32 = 0
+}
+
+/// A type, and what is known of it.
+export struct Row {
+  is: Type
+  /// The type that it is apart from how the limits in it are spelled. Types that a program compares are the same if
+  /// this is.
+  same: u32 = 0
+  traits: Traits = .none
+  /// The numbers and vectors that a value of it is, as [Pir.Type].
+  leaves: u32 = 0
+  /// Its bytes in memory, [too_large] if no value has as many, and where the payload of an enum begins.
+  bytes: u32 = 0
+  align: u32 = 1
+  room: u32 = 0
+  /// Where the parts of a struct lie in it ([Measures.place]), and where the numbers of any type do, a u32 for each. An
+  /// array is one number, whatever it holds.
+  offsets: u32 = 0
+  spots: u32 = 0
+  /// How many types stand in each other there, itself and a number among them.
+  deep: u32 = 1
+}
+
+/// The most of these that a type of a program has: all who walk through one count on that.
+export const most_deep: u32 = Pir.most_nested
+
+/// The bytes of a type of which there can be no value.
+export const too_large: u32 = greatest(u32)
+
+/// The types and the runs. It lies at the start of the arena that holds the runs.
+export struct Table {
+  arena: Arenas.Arena
+  /// The rows and the runs, by their numbers. Each list has an arena of its own, so it grows where it lies. One that
+  /// outgrows its range leaves its old rows where they were, for those that read them.
+  rows: Lists.List(Row)
+  runs: Lists.List([u8])
+  rows_room: Arenas.Arena
+  runs_room: Arenas.Arena
+  rows_index: Indexes.Index
+  runs_index: Indexes.Index
+  /// 1 while a thread enters something.
+  busy: u32
+  /// Whether the system gave no memory for something. What has a number then is 0.
+  full: bool
+  /// The [Row.leaves], [Row.offsets] and [Row.spots] of the type that is entered right now, and room for its parts.
+  found: Lists.List(Pir.Type)
+  offsets: Lists.List(u32)
+  spots: Lists.List(u32)
+  work: Arenas.Arena
+}
+
+// The addresses that each list begins with: 25 times what the types of the compiler take.
+const first_bytes: u64 = 1 << 24
+
+/// Makes a table without types. Returns its address, or null if the system gives no memory.
+export fn open(by: &Pages.System) -> ptr {
+  let place = Arenas.root(by = &by, first = first_bytes, bytes = size(Table))
+  if u64(place) == 0 { return null }
+  let t = &view_from_pointer(&[Table], place, 1)[0]
+  if not t.rows_room.open(by = &by, first = first_bytes)
+      or not t.runs_room.open(by = &by, first = first_bytes)
+      or not t.work.open(by = &by, first = first_bytes)
+      or not t.start() {
+    t.close()
+    return null
+  }
+  return place
+}
+
+/// Gives back all memory of [t], which lies in it itself.
+export positional fn close(t: &Table) {
+  t.work.close()
+  t.runs_room.close()
+  t.rows_room.close()
+  t.arena.close()
+}
+
+/// Enters the type and the run that are none, and the empty run, into a table whose arenas are open. Returns `false` if
+/// they have no memory. [open] does it.
+export positional fn start(t: &Table) -> bool {
+  let begun = Growable.push(to = &t.rows, item = Row(is = Type()), from = &t.rows_room.source)
+      and Growable.push(to = &t.runs, item = "", from = &t.runs_room.source)
+  return begun and t.enter_run("") == 1
+}
+
+// Waits until no other thread enters something.
+positional fn hold(t: &Table) {
+  while atomic_compare_exchange(u32, at = address(t.busy), expected = 0, value = 1) != 0 bound greatest(u32) { }
+}
+
+positional fn let_go(t: &Table) { let _ = atomic_exchange(u32, address(t.busy), 0) }
+
+/// The row of the type [number].
+export positional fn row(t: &Table, number: u32) -> Row { return t.rows.used()[number] else Row(is = Type()) }
+
+/// The bytes of the run [number].
+export positional fn run(t: &Table, number: u32) -> [u8] { return t.runs.used()[number] else "" }
+
+/// The parts that the run [number] lists.
+export positional fn parts(t: &Table, number: u32) -> [Part] {
+  let bytes = t.run(number)
+  return view_from_pointer([Part], address(bytes), length(bytes) / size(Part))
+}
+
+/// The numbers and vectors that the run [number] lists.
+export positional fn leaves(t: &Table, number: u32) -> [Pir.Type] {
+  let bytes = t.run(number)
+  return view_from_pointer([Pir.Type], address(bytes), length(bytes) / size(Pir.Type))
+}
+
+/// The types that the run [number] lists, or the names or offsets.
+export positional fn types(t: &Table, number: u32) -> [u32] {
+  let bytes = t.run(number)
+  return view_from_pointer([u32], address(bytes), length(bytes) / 4)
+}
+
+/// Returns the number of the run with these [bytes], or 0 if the system gives no memory.
+export positional fn enter_run(t: &Table, bytes: [u8]) -> u32 {
+  t.hold()
+  let number = t.placed_run(bytes)
+  t.let_go()
+  return if t.full then 0 else number
+}
+
+/// The same for the run that lists [parts].
+export positional fn enter_parts(t: &Table, parts: [Part]) -> u32 {
+  return t.enter_run(view_from_pointer([u8], address(parts), size(parts)))
+}
+
+/// The same for the run that lists the [types].
+export positional fn enter_types(t: &Table, types: [u32]) -> u32 {
+  return t.enter_run(view_from_pointer([u8], address(types), size(types)))
+}
+
+/// Returns the number of the type [it], whose parts are entered, or 0 if the system gives no memory.
+export positional fn enter(t: &Table, it: Type) -> u32 {
+  t.hold()
+  t.work.reset(0)
+  let plain = t.unspelled(it)
+  var number = t.placed(plain, 0)
+  if plain != it { number = t.placed(it, number) }
+  t.let_go()
+  return if t.full then 0 else number
+}
+
+positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {
+  let runs = t.runs.used()
+  let next: u32 in 0..=Indexes.most = t.runs.count else { return 0 }
+  let from = &t.arena.source
+  let found: u32? = Growable.find_or_insert_text(
+    into = &t.runs_index,
+    text = bytes,
+    number = next,
+    same = (n) {
+      n != 0 and (runs[n] else "") == bytes
+    },
+    from = &from,
+  )
+  // Nobody would find it there, and it would get another number the next time.
+  if found == none { t.full = true }
+  let number = found else next
+  if number != next { return number }
+  var own: [u8] = ""
+  if length(bytes) > 0 {
+    if let copy = room([u8; length(bytes)], &from) {
+      Views.copy(to = copy, from = bytes)
+      own = copy
+    } else {
+      t.full = true
+    }
+  }
+  if not Growable.push(to = &t.runs, item = own, from = &t.runs_room.source) { t.full = true }
+  return number
+}
+
+// The type that [it] is where no limits are spelled in it.
+positional fn unspelled(t: &Table, it: Type) -> Type {
+  var plain = it
+  plain.spelled = 0
+  plain.of = t.row(it.of).same
+  let from = &t.work.source
+  let parts = t.parts(it.parts)
+  if any(for p in parts where t.row(p.type).same != p.type) {
+    let own = room([Part; length(parts)], &from) else {
+      t.full = true
+      return it
+    }
+    for i in 0..length(parts) {
+      own[i] = parts[i]
+      own[i].type = t.row(parts[i].type).same
+    }
+    plain.parts = t.placed_run(view_from_pointer([u8], address(own), size(own)))
+  }
+  let given = t.types(it.given)
+  if any(for g in given where t.row(g).same != g) {
+    let own = room([u32; length(given)], &from) else {
+      t.full = true
+      return it
+    }
+    for i in 0..length(given) { own[i] = t.row(given[i]).same }
+    plain.given = t.placed_run(view_from_pointer([u8], address(own), size(own)))
+  }
+  return plain
+}
+
+// The number of the row of [it], which is the same as [same], or as itself if that is 0.
+positional fn placed(t: &Table, it: Type, same: u32) -> u32 {
+  let rows = t.rows.used()
+  let next: u32 in 0..=Indexes.most = t.rows.count else { return 0 }
+  let found: u32? = Growable.find_or_insert(
+    into = &t.rows_index,
+    hash = (seed) { hash(it, seed) },
+    number = next,
+    same = (n) {
+      n < length(rows) and rows[n].is == it
+    },
+    from = &t.arena.source,
+  )
+  if found == none { t.full = true }
+  let number = found else next
+  if number != next { return number }
+  let row = stack(Row(is = it, same = if same == 0 then next else same))
+  t.know(&row)
+  if not Growable.push(to = &t.rows, item = row, from = &t.rows_room.source) { t.full = true }
+  return number
+}
+
+// ---- What is known of a type by its parts
+
+// What a type has if one of its parts has it, and what it has if all of them do.
+const of_any: Traits = .open
+    | .packs
+    | .peopled
+    | .holds_name
+    | .begins_apart
+    | .in_place
+    | .holds_view
+    | .holds_address
+    | .addressed
+    | .floating
+    | .broken
+const of_all: Traits = .can_start | .has_zero | .begins | .total | .constant | .fits
+
+// What nothing keeps from being zero has a value to begin with.
+const startable: Traits = .has_zero | .can_start
+
+positional fn has(row: Row, all: Traits) -> bool { return row.traits & all == all }
+positional fn says(row: Row, all: Marks) -> bool { return row.is.marks & all == all }
+positional fn when(so: bool, it: Traits) -> Traits { return if so then it else .none }
+
+/// What a value of the type [of] takes, or `none` if no value has as many bytes.
+export positional fn extent(of: Row) -> Measures.Extent? {
+  let bytes: u32 in 0..=Measures.most = of.bytes else { return none }
+  return Measures.Extent(bytes = bytes, align = clamp(of.align, 1, 16))
+}
+
+positional fn take(row: &Row, extent: Measures.Extent?) {
+  row.bytes = too_large
+  if let all = extent {
+    row.bytes = all.bytes
+    row.align = all.align
+  }
+}
+
+positional fn leaf(t: &Table, kind: Kinds.Kind, lanes: u8, open: u16) {
+  let one = Pir.Type(kind = kind, lanes = lanes, open = open)
+  if not Growable.push(to = &t.found, item = one, from = &t.arena.source) { t.full = true }
+}
+
+// Puts [at] behind the others in [to], which is [Table.offsets] or [Table.spots].
+positional fn put(t: &Table, to: &Lists.List(u32), at: u32) {
+  if not Growable.push(to = &to, item = at, from = &t.arena.source) { t.full = true }
+}
+
+positional fn enter_offsets(t: &Table, of: [u32]) -> u32 {
+  return t.placed_run(view_from_pointer([u8], address(of), size(of)))
+}
+
+positional fn take_leaves(t: &Table, of: Row) {
+  if not Growable.push_all(to = &t.found, items = t.leaves(of.leaves), from = &t.arena.source) { t.full = true }
+}
+
+// Whether the whole number in the run [number] is below zero.
+positional fn is_negative(t: &Table, number: u32) -> bool {
+  let bytes = t.run(number)
+  return bytes[wrap(length(bytes) - 1)] >= 128 else false
+}
+
+positional fn is_zero(t: &Table, number: u32) -> bool { return Views.is_zero(of = t.run(number)) }
+
+positional fn know(t: &Table, row: &Row) {
+  let it = row.is
+  let of = t.row(it.of)
+  let inherited = of.traits & (of_any | of_all)
+  t.found.clear()
+  t.offsets.clear()
+  t.spots.clear()
+  row.traits = match it.form {
+    none, exact, table { startable | (of.traits & .open) }
+    special {
+      let name = t.run(it.name)
+      if name == "Host" { t.leaf(.ptr, 1, 0) }
+      if name == "unknown" { row.bytes = 1 }
+      startable | when(name == "unknown", .broken)
+    }
+    plain { t.know_plain(&row) }
+    open {
+      t.leaf(.open, 1, wrap(u16(it.count)))
+      row.bytes = 1
+      when(row.says(.zeroed), startable) | .open
+    }
+    array {
+      row.take(array(of, it.count))
+      (inherited & ~(.begins | .constant | .holds_address)) | .in_place | when(of.has(.addressed), .holds_address)
+    }
+    population {
+      row.take(pool(of, it.count))
+      let taken = (of.traits & (.addressed | .floating | .broken)) | when(of.has(.addressed), .holds_address)
+      startable | .peopled | .in_place | taken
+    }
+    reference, owner {
+      t.leaf(.ptr, 1, 0)
+      startable | (of.traits & .open)
+    }
+    view { t.know_view(&row, of) }
+    behaviour {
+      var some = of.traits
+      for p in t.parts(it.parts) { some = some | t.row(p.type).traits }
+      startable | (some & (.open | .broken))
+    }
+    maybe {
+      // An optional view has a length that no view has where it is none. Others take a truth value.
+      t.take_leaves(of)
+      if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
+      startable | (of.traits & (.open | .packs | .holds_name | .broken))
+    }
+    record { t.know_record(&row) }
+    choice { t.know_choice(&row) }
+  }
+  let leaves = t.found.used()
+  row.leaves = t.placed_run(view_from_pointer([u8], address(leaves), size(leaves)))
+  if it.form != .record {
+    // The words of an enum that holds something lie behind each other, and so do the two of a view.
+    let is_several = it.form == .choice or (it.form == .view and not row.says(.sized))
+    let count = if is_several then u32(length(leaves)) else 1
+    for k in 0..count { t.put(&t.spots, sat(k * (row.bytes / count))) }
+  }
+  row.offsets = t.enter_offsets(t.offsets.used())
+  row.spots = t.enter_offsets(t.spots.used())
+  let inner = max(of.deep, max(for part in t.parts(it.parts) { t.row(part.type).deep }) else 1)
+  let is_around = it.form == .array
+      or it.form == .population
+      or it.form == .view
+      or it.form == .record
+      or it.form == .choice
+  row.deep = sat(inner + (if is_around then 1 else 0))
+  let is_made = it.form == .record or it.form == .array or it.form == .population
+  if not is_made {
+    if any(for l in leaves where l.kind == .ptr) {
+      row.traits = row.traits | .addressed | when(it.form != .view, .holds_address)
+    } else if length(leaves) > 0 and not row.has(.in_place) {
+      row.traits = row.traits | .constant
+    }
+    row.traits = row.traits | when(any(for l in leaves where Kinds.is_float(of = l.kind)), .floating)
+  }
+  // Where it can be a part of another.
+  let is_place = it.form == .reference or it.form == .owner or row.says(.sized)
+  let is_passing = it.form == .maybe or it.form == .table or it.form == .behaviour
+  let bars: Traits = .in_place | .holds_view | .addressed | .floating
+  let kept = row.traits & bars == .none and not is_place and not is_passing
+  let lodges = kept or (it.form == .record and row.has(.fits) and not row.says(.asks))
+  let fits = if it.form == .population then of.has(.lodges) and not of.has(.peopled)
+      else if it.form == .array then of.has(if of.is.form == .array then .fits else .lodges)
+      else lodges
+  let is_value = it.form == .open
+      or it.form == .plain
+      or it.form == .record
+      or (it.form == .choice and not row.says(.optional))
+      or (it.form == .view and it.marks & (.sized | .one) == .none)
+  let stands = is_value and row.traits & (.in_place | .holds_address | .broken) == .none
+  row.traits = (row.traits & ~.fits)
+      | when(kept, .kept)
+      | when(lodges, .lodges)
+      | when(fits, .fits)
+      | when(stands, .stands)
+}
+
+positional fn array(of: Row, count: u32) -> Measures.Extent? {
+  let one = extent(of) else { return none }
+  return one.array(count)
+}
+
+positional fn pool(of: Row, count: u32) -> Measures.Extent? {
+  let one = extent(of) else { return none }
+  let slots: u32 in 0..=Measures.most_slots = count else { return none }
+  let made = one.pool(slots = slots, makes = of.has(.peopled)) else { return none }
+  return made.all
+}
+
+positional fn know_plain(t: &Table, row: &Row) -> Traits {
+  let it = row.is
+  let bytes = Kinds.bytes(of = it.kind)
+  if bytes == 32 {
+    // A number of 256 bits is its four words.
+    for _ in 0..4 { t.leaf(.u64, 1, 0) }
+  } else {
+    t.leaf(it.kind, wrap(u8(it.lanes)), wrap(u16(it.count)))
+  }
+  row.bytes = bytes * max(it.lanes, 1)
+  row.align = clamp(if bytes == 32 then 8 else bytes, 1, 16)
+  if it.low == 0 {
+    return startable | when(Kinds.is_integer(of = it.kind), .total)
+  }
+  let has_zero = (t.is_negative(it.low) or t.is_zero(it.low)) and not t.is_negative(it.high)
+  return when(has_zero, startable | .begins)
+}
+
+positional fn know_view(t: &Table, row: &Row, of: Row) -> Traits {
+  t.leaf(.ptr, 1, 0)
+  let marks = row.is.marks
+  if marks & .sized == .none {
+    t.leaf(.u64, 1, 0)
+    row.take(Measures.Extent(bytes = 16, align = 8))
+  }
+  let leaves = t.leaves(of.leaves)
+  let one = leaves[0] else Pir.Type(kind = .ptr)
+  let is_run = marks & (.writes | .sized | .one) == .none
+      and (of.is.form == .plain or of.is.form == .choice)
+      and length(leaves) == 1
+      and one.lanes == 1
+      and one.kind != .ptr
+  return startable | .holds_view | (of.traits & (.open | .broken)) | when(is_run, .run | .constant)
+}
+
+positional fn know_record(t: &Table, row: &Row) -> Traits {
+  var some: Traits = .none
+  var every = of_all
+  let place = stack(Measures.Extent)
+  var fits = true
+  for p in t.parts(row.is.parts) {
+    let part = t.row(p.type)
+    var own = part.traits
+    if p.start != 0 {
+      let apart = when(not t.is_zero(p.start), .begins_apart)
+      own = (own & ~.begins_apart) | .can_start | .begins | apart
+    }
+    some = some | own
+    every = every & own
+    t.take_leaves(part)
+    var at = too_large
+    if let one = extent(part) { if fits { at = place.place(one) else too_large } }
+    fits = at != too_large
+    t.put(&t.offsets, at)
+    for spot in t.types(part.spots) { t.put(&t.spots, sat(at + spot)) }
+  }
+  row.take(if fits then place.closed() else none)
+  some = some | when(row.says(.asks), .in_place) | when(row.says(.names), .holds_name)
+  every = every | when(row.says(.names), .begins)
+  if row.says(.fails) { every = every & ~.can_start }
+  if row.says(.fails_zero) { every = every & ~.has_zero }
+  if some & .in_place == .in_place { every = every & ~.constant }
+  return (some & of_any) | every
+}
+
+positional fn know_choice(t: &Table, row: &Row) -> Traits {
+  let it = row.is
+  var some: Traits = .none
+  var has_zero = row.says(.set)
+  var holds = false
+  var fits = true
+  let held = stack(Measures.Extent)
+  for p in t.parts(it.parts) {
+    let part = t.row(p.type)
+    has_zero = has_zero or (t.is_zero(p.number) and (p.type == 0 or part.has(.has_zero)))
+    if p.type == 0 { continue }
+    holds = true
+    some = some | part.traits | when(part.is.form == .array, .in_place)
+    if let one = extent(part) { held.hold(one) } else { fits = false }
+  }
+  if not holds {
+    t.leaf(it.kind, 1, 0)
+    row.bytes = Kinds.bytes(of = it.kind)
+    row.align = clamp(row.bytes, 1, 16)
+    row.room = row.bytes
+  } else if let all = tagged(held, fits) {
+    row.take(all.all)
+    row.room = all.room
+    let bytes = all.all.bytes
+    if bytes > 8 {
+      for _ in 0..bytes / 8 { t.leaf(.u64, 1, 0) }
+    } else {
+      t.leaf(if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64, 1, 0)
+    }
+  } else {
+    row.bytes = too_large
+  }
+  let optional = row.says(.optional)
+  return (some & (.open | .holds_name))
+      | when(has_zero, startable)
+      | when(row.says(.set), .total)
+      | when(optional, .begins | (some & .in_place))
+      | when(optional and some & .open == .open, .packs)
+      | when(holds, .holds)
+}
+
+positional fn tagged(held: Measures.Extent, fits: bool) -> Measures.Tagged? {
+  return if fits then held.tagged() else none
+}
+
+const word_of_one: [u8] = [1, 0, 0, 0, 0, 0, 0, 0]
+const lane_of_one: [u8] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+example {
+  let t = stack(Table)
+  t.arena.over(stack([u8; 16384]))
+  t.rows_room.over(stack([u8; 8192]))
+  t.runs_room.over(stack([u8; 1024]))
+  t.work.over(stack([u8; 256]))
+  t.start()
+  // What is entered twice has one number, and what is only written in another way is the same.
+  let word = t.enter(Type(form = .plain, kind = .u32, lanes = 1))
+  t.enter(Type(form = .plain, kind = .u32, lanes = 1)) == word
+  let one = t.enter_run(word_of_one)
+  let limited = Type(form = .plain, kind = .u8, lanes = 1, low = one, high = one)
+  var spelled = limited
+  spelled.spelled = t.enter_run(" in 1..2")
+  let byte = t.enter(limited)
+  t.enter(spelled) != byte
+  t.row(t.enter(spelled)).same == byte
+  // A struct of a byte that is never zero and of a word takes eight bytes and begins as its members say.
+  let parts = room([Part; 2], &t.work.source) else { return }
+  parts[0] = Part(type = byte, start = t.enter_run(lane_of_one))
+  parts[1] = Part(type = word)
+  let list = t.enter_run(view_from_pointer([u8], address(parts), size(parts)))
+  let made = t.row(t.enter(Type(form = .record, parts = list)))
+  made.bytes == 8
+  let leaves = t.leaves(made.leaves)
+  length(leaves) == 2
+  leaves[1] == Pir.Type(kind = .u32, lanes = 1)
+  t.types(made.offsets) == stack([0u32, 4])
+  t.types(made.spots) == stack([0u32, 4])
+  made.has(.can_start | .begins_apart | .kept)
+  not made.has(.has_zero) and not made.has(.begins)
+}

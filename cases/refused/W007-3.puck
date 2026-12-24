@@ -1,0 +1,7 @@
+// edits mend it
+module Lift
+world Hall {
+  rate 60
+  // says W007 placeholder
+  budget { cpu 64 kilobytes, gpu 1 MiB }
+}

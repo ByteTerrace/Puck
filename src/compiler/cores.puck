@@ -1,0 +1,561 @@
+/// The processors that the price model knows: what each takes in a cycle, what it holds back, and for each instruction
+/// how long it takes and which units can run it.
+///
+/// Zen 2 is the Steam Deck at 3.5 GHz, for the lower target, and Zen 4 a Steam Machine at 4.8 GHz, for the upper one.
+/// The times and units are those of uops.info (Abel and Reineke, Characterizing Latency, Throughput, and Port Usage of
+/// Instructions on Intel Microarchitectures, 2019), the widths those of AMD's guides and of Agner Fog (The
+/// microarchitecture of Intel, AMD and VIA CPUs). Where the two machines measured something else, that stands here.
+module Cores
+import Instructions
+
+/// What an instruction reads and writes.
+export flags Uses: u32 {
+  nothing = 0
+  reg_in = 1
+  reg_out = 2
+  rm_in = 4
+  rm_out = 8
+  first_in = 16
+  first_out = 32
+  ax_in = 64
+  ax_out = 128
+  dx_in = 256
+  dx_out = 512
+  cx_in = 1024
+  carry_in = 2048
+  carry_out = 4096
+  flags_in = 8192
+  flags_out = 16384
+  reg_vector = 32768
+  rm_vector = 65536
+  later = 131072       /// The upper half of a product comes a cycle after the lower one.
+  cx_out = 262144
+  bx_out = 524288
+  asks = 1048576       /// It reads what its condition asks for. Only in the table.
+  names = 2097152      /// It writes the register that VEX names, if it has that. Only in the table.
+  divides = 4194304    /// Its time depends on the bits of a quotient or of a mask.
+}
+
+const nothing: Uses = .nothing
+const reg_in: Uses = .reg_in
+const reg_out: Uses = .reg_out
+const rm_in: Uses = .rm_in
+const rm_out: Uses = .rm_out
+const first_in: Uses = .first_in
+const first_out: Uses = .first_out
+const ax_in: Uses = .ax_in
+const ax_out: Uses = .ax_out
+const dx_in: Uses = .dx_in
+const dx_out: Uses = .dx_out
+const cx_in: Uses = .cx_in
+const cx_out: Uses = .cx_out
+const bx_out: Uses = .bx_out
+const carry_in: Uses = .carry_in
+const carry_out: Uses = .carry_out
+const flags_in: Uses = .flags_in
+const flags_out: Uses = .flags_out
+const reg_vector: Uses = .reg_vector
+const rm_vector: Uses = .rm_vector
+const later: Uses = .later
+const asks: Uses = .asks
+const names: Uses = .names
+const divides: Uses = .divides
+const sets: Uses = .carry_out | .flags_out
+const into: Uses = .rm_in | .reg_out
+const both: Uses = .rm_in | .reg_out | .reg_in
+const vectors: Uses = .reg_vector | .rm_vector
+const packs: Uses = .rm_in | .reg_out | .reg_in | .reg_vector | .rm_vector
+
+/// What a load costs that meets a store on its way: `split` for one that covers it in part, both ready; `plain` and
+/// `vector` behind the data; and where both have the same registers, nothing up to so many stores back (`reach`), and
+/// `after` cycles from further back. `folded` is for a load within another instruction.
+export struct Forward {
+  split: u8
+  move_reach: u8
+  move_after: u8
+  folded_reach: u8
+  folded_after: u8
+  plain: u8
+  vector: u8
+}
+
+/// A processor.
+export struct Core {
+  picoseconds: u32     /// So many picoseconds
+  cycles: u32          /// are so many cycles.
+  dispatch: u32        /// The instructions that it takes in a cycle, a comparison with its jump as one,
+  operations: u32      /// and the operations of those.
+  reorder: u32 in 1..=320        /// How many instructions wait to retire,
+  renames: u32 in 1..=152        /// and how many of those write a register.
+  depth: u32 in 1..=24           /// The places of the queue of each of the four units for whole numbers,
+  takes: u32           /// and how many one takes in a cycle.
+  shared: u32          /// Those queues in which loads and stores wait too.
+  loads: u32           /// The units that load,
+  stores: u32          /// that store,
+  data: u32            /// those of which a store takes one more,
+  jumps: u32           /// and those that run a comparison with its jump.
+  kept: u32 in 1..=64            /// How many stores a load is compared with.
+  plain: u8            /// The cycles of a load,
+  scaled: u8           /// of one with a scaled index,
+  vector: u8           /// and of a vector.
+  forward: Forward
+  divide_least: i32    /// The cycles of a division,
+  divide_bits: i32     /// one more for so many bits of the quotient,
+  divide_held: i32     /// and how much longer it holds its unit.
+  high_places: u32     /// Which units the upper half of a product takes,
+  high_holds: u32      /// and how long.
+  again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump.
+  wrong: u32           /// How many of 100 jumps that data decides are guessed wrong.
+  upper: bool          /// Which of the two it is.
+}
+
+// The units, the lowest four of which have queues.
+const alu: u32 = 0xF
+const one: u32 = 2
+const two: u32 = 4
+const ends: u32 = 9
+const stores: u32 = 0x180
+const branches: u32 = 0x600
+const f0: u32 = 0x800
+const f1: u32 = 0x1000
+const f2: u32 = 0x2000
+const f3: u32 = 0x4000
+const floats: u32 = 0x7800
+const roots: u32 = 0x8000
+const quotients: u32 = 0x10000
+
+/// How many units there can be.
+export const units: u32 = 24
+
+/// The Steam Deck. A load that meets a store with the same registers up to 6 stores back takes nothing there, a jump
+/// that data decides was guessed wrong in 8.7 of 29 cases, and that cost 19.7 cycles in all (2026-12-24).
+export const low: Core = Core(
+  picoseconds = 2000,
+  cycles = 7,
+  dispatch = 5,
+  operations = 6,
+  reorder = 224,
+  renames = 108,
+  depth = 16,
+  takes = 5,
+  shared = 0,
+  loads = 0x30,
+  stores = 0x80,
+  data = 0xF,
+  jumps = 9,
+  kept = 48,
+  plain = 4,
+  scaled = 5,
+  vector = 7,
+  forward = Forward(
+    split = 20,
+    move_reach = 7,
+    move_after = 7,
+    folded_reach = 7,
+    folded_after = 7,
+    plain = 7,
+    vector = 8,
+  ),
+  divide_least = 12,
+  divide_bits = 2,
+  divide_held = 2,
+  high_places = 0xF,
+  high_holds = 1,
+  again = 17,
+  wrong = 30,
+  upper = false,
+)
+
+/// The Steam Machine. Only a load by itself takes nothing behind a store there, not one within another instruction.
+export const high: Core = Core(
+  picoseconds = 625,
+  cycles = 3,
+  dispatch = 6,
+  operations = 6,
+  reorder = 320,
+  renames = 152,
+  depth = 24,
+  takes = 2,
+  shared = 7,
+  loads = 0x70,
+  stores = 0x180,
+  data = 0,
+  jumps = 0x600,
+  kept = 64,
+  plain = 4,
+  scaled = 5,
+  vector = 6,
+  forward = Forward(
+    split = 19,
+    move_reach = 13,
+    move_after = 9,
+    folded_reach = 0,
+    folded_after = 6,
+    plain = 9,
+    vector = 9,
+  ),
+  divide_least = 9,
+  divide_bits = 8,
+  divide_held = -5,
+  high_places = 9,
+  high_holds = 2,
+  again = 18,
+  wrong = 30,
+  upper = true,
+)
+
+/// What an instruction costs: the cycles until its result is there, the units that can run it, how long it holds one,
+/// and its operations, or 0 for a jump that goes with the comparison before it.
+export struct Timing {
+  uses: Uses = .nothing
+  places: u32 = 0
+  latency: u16 = 0
+  holds: u16 = 1
+  counts: u8 = 1
+}
+
+positional struct Price { latency: u16 places: u32 holds: u16 = 1 counts: u8 = 1 }
+
+// Which of the instructions with an opcode a row is for.
+enum When: u8 {
+  always = 0
+  registers = 1        // Without memory,
+  memory = 2           // or with it.
+  same = 3             // Of one register with itself,
+  zero = 4             // or of one vector.
+  double = 5           // With the prefix F2,
+  low = 6              // 66 without VEX,
+  high = 7             // or F3 without VEX.
+  test = 8             // By the reg field.
+  inverts = 9
+  negates = 10
+  multiplies = 11
+  lowers = 12
+  changes = 13
+  broad = 14           // Of 64 bytes.
+  plain = 15           // Without a prefix.
+}
+
+positional struct Row { map: u8 first: u8 last: u8 when: When uses: Uses low: Price high: Price }
+
+// The cycles of `pext` and `pdep` for a mask of [masks] set bits, as a Steam Deck measured them on 2026-12-24.
+const masks: [i32] = [0, 1, 2, 4, 8, 16, 32, 64]
+const gathers: [i32] = [19, 22, 27, 30, 46, 69, 133, 265]
+const deposits: [i32] = [19, 20, 22, 26, 36, 66, 134, 282]
+
+// Between two of those masks it is on the line from one to the other.
+positional fn by_mask(times: [i32], count: i32 in 0..=128) -> i32 in 0..=4096 {
+  for k in 1..length(masks) {
+    let to = masks[k]
+    if count > to { continue }
+    let from = masks[k - 1]
+    let less = i64(times[k - 1] else 0)
+    let more = i64(times[k] else 0)
+    return i32(clamp(less + (more - less) * (i64(count) - from) / max(to - from, 1), 0, 4096))
+  }
+  return i32(clamp(times[length(times) - 1] else 0, 0, 4096))
+}
+
+example {
+  by_mask(gathers, 0) == 19
+      and by_mask(gathers, 3) == 28
+      and by_mask(deposits, 48) == 208
+      and by_mask(deposits, 64) == 282
+}
+
+// The first row that fits says it. The eight operations of `add` and `lea` are not here ([timing]).
+const rows: [Row] = [
+  (0, 0x33, 0x33, .same, reg_out | sets, (1, alu), (1, alu)),
+  (0, 0x50, 0x57, .always, rm_in, (0, 0), (0, 0)),
+  (0, 0x58, 0x5F, .always, rm_out, (0, 0), (0, 0)),
+  (0, 0x63, 0x63, .always, into, (1, alu), (1, alu)),
+  (1, 0xBE, 0xBF, .always, into, (1, alu), (1, alu)),
+  (0, 0x69, 0x69, .always, into | sets, (3, one), (3, one)),
+  (0, 0x6B, 0x6B, .always, into | sets, (3, one), (3, one)),
+  (0, 0x84, 0x85, .always, reg_in | rm_in | sets, (1, alu), (1, alu)),
+  // `xchg` of two registers is renamed, and that with memory locks.
+  (0, 0x87, 0x87, .registers, reg_in | reg_out | rm_in | rm_out, (0, 0, 1, 2), (0, 0, 1, 2)),
+  (0, 0x87, 0x87, .always, reg_in | reg_out | rm_in | rm_out, (17, stores, 17), (8, stores, 8)),
+  (0, 0x88, 0x89, .always, reg_in | rm_out, (0, 0), (0, 0)),
+  (0, 0x8B, 0x8B, .always, into, (0, 0), (0, 0)),
+  (0, 0x99, 0x99, .always, ax_in | dx_out, (1, alu), (1, alu)),
+  (0, 0xB8, 0xBF, .always, rm_out, (0, alu), (0, alu)),
+  (0, 0xC1, 0xC1, .always, rm_in | rm_out | sets, (1, alu), (1, one | two)),
+  (0, 0xC6, 0xC7, .memory, rm_out, (0, 0), (0, 0)),
+  (0, 0xC7, 0xC7, .always, rm_out, (0, alu), (0, alu)),
+  (0, 0xD3, 0xD3, .always, rm_in | rm_out | sets | cx_in, (1, alu), (1, one | two)),
+  (0, 0xF6, 0xF7, .test, rm_in | sets, (1, alu), (1, alu)),
+  (0, 0xF6, 0xF7, .inverts, rm_in | rm_out, (1, alu), (1, alu)),
+  (0, 0xF6, 0xF7, .negates, rm_in | rm_out | sets, (1, alu), (1, alu)),
+  (0, 0xF6, 0xF7, .multiplies, rm_in | ax_in | ax_out | dx_out | later | sets, (3, one, 1, 2), (3, one, 1, 2)),
+  (
+    0,
+    0xF6,
+    0xF7,
+    .always,
+    rm_in | ax_in | dx_in | ax_out | dx_out | sets | divides,
+    (0, quotients, 0, 2),
+    (0, quotients, 0, 2)
+  ),
+  (0, 0xF9, 0xF9, .always, carry_out, (1, alu), (1, alu)),
+  (0, 0xFF, 0xFF, .lowers, rm_in | rm_out | flags_out, (1, alu), (1, alu)),
+  (0, 0xFF, 0xFF, .always, rm_in, (0, ends, 1, 2), (0, branches, 1, 2)),
+  // The target of a return is taken to be foreseen, so that it does not wait for the stack.
+  (0, 0xC3, 0xC3, .always, nothing, (0, ends), (0, branches)),
+  (0, 0xE8, 0xEB, .always, nothing, (0, ends), (0, branches)),
+  (0, 0x70, 0x7F, .always, asks, (1, ends), (1, branches)),
+  (1, 0x80, 0x8F, .always, asks, (1, ends), (1, branches)),
+  (0, 0x90, 0x90, .always, nothing, (0, 0), (0, 0)),
+  (0, 0xCC, 0xCC, .always, nothing, (0, 0), (0, 0)),
+  (1, 0x1F, 0x1F, .always, nothing, (0, 0), (0, 0)),
+  (1, 0xB9, 0xB9, .always, nothing, (0, 0), (0, 0)),
+  (1, 0x01, 0x01, .always, cx_in | ax_out | dx_out, (40, alu, 40), (40, alu, 40)),
+  (1, 0xA2, 0xA2, .always, ax_in | cx_in | ax_out | bx_out | cx_out | dx_out, (126, alu, 126), (146, alu, 146)),
+  (1, 0xAE, 0xAE, .always, nothing, (8, f0 | f1, 8), (8, f0 | f1, 8)),
+  (1, 0xA4, 0xA4, .always, reg_in | rm_in | rm_out | sets, (3, two, 3, 10), (2, one | two, 3, 7)),
+  (1, 0xAC, 0xAC, .always, reg_in | rm_in | rm_out | sets, (3, two, 3, 10), (2, one | two, 3, 7)),
+  (1, 0xAF, 0xAF, .always, both | sets, (3, one), (3, one)),
+  (1, 0xB1, 0xB1, .always, ax_in | ax_out | reg_in | rm_in | rm_out | sets, (17, stores, 17, 5), (8, stores, 8, 5)),
+  (1, 0xC1, 0xC1, .always, reg_in | reg_out | rm_in | rm_out | sets, (17, stores, 17, 2), (8, stores, 8, 2)),
+  (1, 0xB6, 0xB7, .memory, into, (0, 0), (0, 0)),
+  (1, 0xB6, 0xB7, .always, into, (1, alu), (1, alu)),
+  (1, 0xB8, 0xB8, .always, into | sets, (1, alu), (1, alu)),
+  (1, 0xBD, 0xBD, .always, into | sets, (1, alu), (1, alu)),
+  (1, 0xBC, 0xBC, .always, into | sets, (2, one | two, 1, 2), (1, alu)),
+  // `bts`, `btr` and `btc` take an operation more than `bt`, and on Zen 4 two units run them.
+  (1, 0xBA, 0xBA, .changes, rm_in | rm_out | carry_out, (2, alu, 1, 2), (2, one | two, 1, 2)),
+  (1, 0xBA, 0xBA, .always, rm_in | carry_out, (1, alu), (1, one | two)),
+  (1, 0xA3, 0xA3, .always, reg_in | rm_in | carry_out, (1, alu), (1, one | two)),
+  (1, 0xAB, 0xAB, .always, reg_in | rm_in | rm_out | carry_out, (2, alu, 1, 2), (2, one | two, 1, 2)),
+  (1, 0xB3, 0xB3, .always, reg_in | rm_in | rm_out | carry_out, (2, alu, 1, 2), (2, one | two, 1, 2)),
+  (1, 0xBB, 0xBB, .always, reg_in | rm_in | rm_out | carry_out, (2, alu, 1, 2), (2, one | two, 1, 2)),
+  // Zen 2 takes two operations for the conditions of two flags.
+  (1, 0x46, 0x47, .always, both | asks, (1, ends, 2, 2), (1, ends)),
+  (1, 0x4C, 0x4F, .always, both | asks, (1, ends, 2, 2), (1, ends)),
+  (1, 0x40, 0x4F, .always, both | asks, (1, alu), (1, ends)),
+  (1, 0x90, 0x9F, .always, rm_in | rm_out | asks, (1, alu), (1, ends)),
+  (1, 0xC8, 0xCF, .always, rm_in | rm_out, (1, alu), (1, alu)),
+  (1, 0x77, 0x77, .always, nothing, (0, 0, 1, 5), (0, 0)),
+  // Vectors.
+  (1, 0x10, 0x10, .always, into | vectors, (0, 0), (0, 0)),
+  (1, 0x28, 0x28, .always, into | vectors, (0, 0), (0, 0)),
+  (1, 0x6F, 0x6F, .always, into | vectors, (0, 0), (0, 0)),
+  (1, 0x11, 0x11, .always, reg_in | rm_out | vectors, (0, 0), (0, 0)),
+  (1, 0x29, 0x29, .always, reg_in | rm_out | vectors, (0, 0), (0, 0)),
+  (1, 0x7F, 0x7F, .always, reg_in | rm_out | vectors, (0, 0), (0, 0)),
+  (1, 0x6E, 0x6E, .always, into | reg_vector, (3, f3), (4, f3, 1, 2)),
+  (1, 0x7E, 0x7E, .always, reg_in | rm_out | reg_vector, (3, f2), (3, f2)),
+  (1, 0x2A, 0x2A, .always, into | reg_vector, (7, f3, 1, 2), (6, f3, 1, 2)),
+  (1, 0x2C, 0x2D, .always, into | rm_vector, (6, f3, 1, 2), (6, f3, 1, 2)),
+  (1, 0x2E, 0x2E, .always, reg_in | rm_in | vectors | sets, (5, f0 | f1, 1, 2), (5, f0 | f1, 1, 2)),
+  (1, 0x51, 0x51, .double, packs, (20, roots, 9), (21, roots, 9)),
+  (1, 0x51, 0x51, .always, packs, (14, roots, 6), (15, roots, 5)),
+  (1, 0x57, 0x57, .zero, reg_out | reg_vector, (0, 0), (0, 0)),
+  (1, 0xEF, 0xEF, .zero, reg_out | reg_vector, (0, 0), (0, 0)),
+  (1, 0x58, 0x58, .always, packs, (3, f2 | f3), (3, f2 | f3)),
+  (1, 0x5C, 0x5C, .always, packs, (3, f2 | f3), (3, f2 | f3)),
+  (1, 0x59, 0x59, .always, packs, (3, f0 | f1), (3, f0 | f1)),
+  (1, 0x5D, 0x5D, .always, packs, (1, f0 | f1), (2, f2 | f3)),
+  (1, 0x5F, 0x5F, .always, packs, (1, f0 | f1), (2, f2 | f3)),
+  (1, 0x5E, 0x5E, .double, packs, (13, roots, 5), (13, roots, 5)),
+  (1, 0x5E, 0x5E, .always, packs, (10, roots, 4), (11, roots, 3)),
+  (1, 0x57, 0x57, .always, packs, (1, floats), (1, floats)),
+  (1, 0xDB, 0xDB, .always, packs, (1, floats), (1, floats)),
+  (1, 0xEB, 0xEB, .always, packs, (1, floats), (1, floats)),
+  (1, 0xEF, 0xEF, .always, packs, (1, floats), (1, floats)),
+  (1, 0xD4, 0xD4, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0xFA, 0xFE, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0x74, 0x76, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0xF8, 0xF9, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0xDA, 0xDA, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0xDE, 0xDE, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0xDC, 0xDD, .always, packs, (1, f0 | f3), (1, floats)),
+  (1, 0xD8, 0xD9, .always, packs, (1, f0 | f3), (1, floats)),
+  (1, 0xD5, 0xD5, .always, packs, (3, f0), (3, f0 | f1)),
+  (1, 0xF6, 0xF6, .always, packs, (3, f0), (3, f0 | f1)),
+  (1, 0xF4, 0xF4, .always, packs, (3, f0), (3, f0 | f1)),
+  (3, 0x02, 0x02, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (3, 0x0E, 0x0E, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (1, 0xD7, 0xD7, .always, into | rm_vector, (5, f2), (5, f1 | f2)),
+  (2, 0x41, 0x41, .always, into | vectors, (3, f0, 2), (3, f0 | f3, 2)),
+  (1, 0x62, 0x62, .always, packs, (1, f1 | f2), (1, f1 | f2 | f3)),
+  (1, 0x6C, 0x6C, .always, packs, (1, f1 | f2), (1, f1 | f2 | f3)),
+  (1, 0xC6, 0xC6, .always, packs, (1, f1 | f2), (1, f1 | f2 | f3)),
+  (1, 0x70, 0x70, .always, into | vectors, (1, f1 | f2), (1, f1 | f2 | f3)),
+  (1, 0x71, 0x73, .always, rm_in | rm_out | vectors | names, (1, f2), (1, f2 | f3)),
+  (2, 0xF0, 0xF1, .double, both, (3, one), (3, one)),
+  (2, 0xF0, 0xF0, .always, into, (1, alu), (1, alu)),
+  (2, 0xF1, 0xF1, .always, reg_in | rm_out, (1, alu), (1, alu)),
+  // `adcx` and `adox`, and `mulx`, which is the form with VEX.
+  (2, 0xF6, 0xF6, .low, both | carry_in | carry_out, (1, alu), (1, alu)),
+  (2, 0xF6, 0xF6, .high, both | flags_in | flags_out, (1, alu), (1, alu)),
+  (2, 0xF6, 0xF6, .always, rm_in | dx_in | reg_out | first_out | later, (3, one, 1, 2), (3, one, 1, 2)),
+  // `bzhi`, and `pdep` and `pext`, which Zen 2 takes a loop for.
+  (2, 0xF5, 0xF5, .plain, into | first_in | sets, (1, alu), (1, one | two)),
+  (2, 0xF5, 0xF5, .double, into | first_in | divides, (0, alu, 0, 6), (0, one)),
+  (2, 0xF5, 0xF5, .always, into | first_in | divides, (0, alu, 0, 7), (0, one)),
+  (2, 0xF2, 0xF2, .always, into | first_in | sets, (1, alu), (1, alu)),
+  // `blsr`, `blsmsk` and `blsi`, whose flags Zen 2 has a cycle before the result.
+  (2, 0xF3, 0xF3, .always, rm_in | first_out | sets, (2, alu, 1, 2), (1, alu)),
+  // `bextr`, and the shifts that leave the flags alone.
+  (2, 0xF7, 0xF7, .plain, into | first_in | sets, (1, alu), (1, one | two)),
+  (2, 0xF7, 0xF7, .always, into | first_in, (1, alu), (1, one | two)),
+  (2, 0x17, 0x17, .always, reg_in | rm_in | vectors | sets, (3, f1 | f2, 1, 2), (5, f1 | f2, 1, 2)),
+  (2, 0x00, 0x00, .always, packs, (1, f1 | f2), (2, f1 | f2)),
+  (2, 0x40, 0x40, .always, packs, (4, f0, 2), (3, f0 | f1)),
+  (2, 0x38, 0x3F, .always, packs, (1, f0 | f1 | f3), (1, floats)),
+  (2, 0x29, 0x29, .always, packs, (1, f0 | f1 | f3), (2, f0 | f1)),
+  (2, 0x37, 0x37, .always, packs, (1, f0 | f1 | f3), (2, f0 | f1)),
+  (2, 0x59, 0x59, .always, into | vectors, (1, f2), (1, f1 | f2)),
+  (2, 0x58, 0x58, .always, into | vectors, (4, f2), (1, f1 | f2)),
+  (2, 0x78, 0x79, .always, into | vectors, (4, f2), (1, f1 | f2)),
+  (2, 0xCB, 0xCB, .always, packs | first_in, (4, f0 | f1, 4), (4, f0 | f1, 2)),
+  (2, 0xCC, 0xCC, .always, packs, (2, f0 | f1, 1, 2), (3, f0 | f1, 1, 2)),
+  (2, 0xCD, 0xCD, .always, packs, (3, f0 | f1, 4, 4), (4, f0 | f1, 4, 4)),
+  (3, 0x00, 0x00, .always, into | vectors, (6, f1 | f2, 2, 2), (4, f1 | f2)),
+  (3, 0x0F, 0x0F, .always, packs, (1, f1 | f2), (2, f1 | f2)),
+  (3, 0x16, 0x16, .always, reg_in | rm_out | reg_vector, (4, f2, 2, 2), (4, f2, 2, 2)),
+  (3, 0x22, 0x22, .always, both | reg_vector, (4, f1 | f2, 2, 2), (4, f1 | f2, 2, 2)),
+  (3, 0x38, 0x38, .always, packs, (1, f2), (1, f1 | f2)),
+  (3, 0x39, 0x39, .always, reg_in | rm_out | vectors, (3, f2), (1, f1 | f2)),
+  (3, 0x25, 0x25, .broad, both | first_in | vectors, (1, floats, 2), (1, floats, 2)),
+  (3, 0x25, 0x25, .always, both | first_in | vectors, (1, floats), (1, floats)),
+  (3, 0x4C, 0x4C, .always, packs, (1, f0), (1, f0 | f1)),
+  (3, 0x44, 0x44, .always, packs, (4, f0 | f1, 4, 6), (4, f0 | f1, 4, 4)),
+  (3, 0xF0, 0xF0, .always, into, (1, alu), (1, one | two))
+]
+
+positional fn fits(i: &Instructions.Step, when: When) -> bool {
+  let legacy = not i.vex and not i.evex
+  let e = i.reg & 7
+  return match when {
+    always { true }
+    registers { not i.memory }
+    memory { i.memory }
+    same { not i.memory and i.reg == i.rm }
+    zero { not i.memory and (if legacy then i.reg == i.rm else i.first == i.rm) }
+    double { i.prefix == 0xF2 }
+    low { legacy and i.prefix == 0x66 }
+    high { legacy and i.prefix == 0xF3 }
+    test { e == 0 }
+    inverts { e == 2 }
+    negates { e == 3 }
+    multiplies { e == 4 or e == 5 }
+    lowers { e == 1 }
+    changes { e > 4 }
+    broad { i.size == 64 }
+    plain { i.prefix == 0 }
+  }
+}
+
+// The flags that the condition in the low bits of an opcode asks for.
+positional fn condition(opcode: u8) -> Uses {
+  let which = opcode & 14
+  return if which == 2 then .carry_in else if which == 6 then .carry_in | .flags_in else .flags_in
+}
+
+// Whether the instruction names a register in VEX.vvvv, which the reserved forms do not.
+positional fn names_first(i: &Instructions.Step) -> bool {
+  if not i.vex and not i.evex { return false }
+  let operands = (Instructions.rows[i.row] else Instructions.rows[0]).operands
+  for k in 0..4 { if (operands >> (16 * k)) & 0xFF == 'v' { return true } }
+  return false
+}
+
+/// The operation of `add`, `or`, `adc`, `sbb`, `and`, `sub`, `xor` and `cmp` that [i] is, or `none`.
+export positional fn whole(i: &Instructions.Step) -> u8? {
+  if i.map != 0 { return none }
+  if i.opcode < 0x40 { return i.opcode >> 3 }
+  if i.opcode == 0x80 or i.opcode == 0x81 or i.opcode == 0x83 { return i.reg & 7 }
+  return none
+}
+
+/// What [i] costs on [on], or `none` for one that no row is for. A division takes the most bits that its quotient can
+/// have, and `pdep` those of its mask.
+export positional fn timing(on: &Core, i: &Instructions.Step) -> Timing? {
+  let itself = i.map == 0 and i.opcode == 0x33 and not i.memory and i.reg == i.rm
+  if not itself {
+    if let op = whole(&i) {
+      let back = i.opcode < 0x40 and i.opcode & 2 != 0
+      var uses: Uses = if back then both else if i.opcode < 0x40 then .reg_in | .rm_in | .rm_out else .rm_in | .rm_out
+      if op == 7 { uses = uses & ~(if back then reg_out else rm_out) }
+      if op == 2 or op == 3 { uses = uses | .carry_in }
+      return Timing(uses = uses | sets, places = alu, latency = 1)
+    }
+  }
+  if i.map == 0 and i.opcode == 0x8D {
+    let indexed = i.index != Instructions.no_register
+    let long = indexed and (i.disp != 0 or (not on.upper and i.scale > 1))
+    return Timing(
+      uses = .reg_out,
+      places = if long then one | two else alu,
+      latency = if long then 2 else 1,
+      counts = if long and on.upper then 2 else 1,
+    )
+  }
+  for k in 0..length(rows) {
+    let row = rows[k]
+    if row.map != i.map or i.opcode < row.first or i.opcode > row.last or not fits(&i, row.when) { continue }
+    let price = if on.upper then row.high else row.low
+    var uses = row.uses
+    if uses & .asks != .nothing { uses = (uses & ~asks) | condition(i.opcode) }
+    if uses & .names != .nothing {
+      uses = uses & ~names
+      if i.first > 0 { uses = (uses & ~rm_out) | .first_out }
+    }
+    if uses & .reg_in != .nothing and uses & .reg_vector != .nothing and names_first(&i) {
+      uses = (uses & ~reg_in) | .first_in
+    }
+    let made = Timing(
+      uses = uses,
+      places = price.places,
+      latency = price.latency,
+      holds = price.holds,
+      counts = price.counts,
+    )
+    return if uses & .divides != .nothing then on.sized(&i, made, if i.wide then 64 else 32) else made
+  }
+  return none
+}
+
+/// The same for a quotient of [count] bits, or for a mask with so many.
+export positional fn sized(on: &Core, i: &Instructions.Step, of: Timing, count: i32 in 0..=128) -> Timing {
+  var made = of
+  if i.map == 2 and i.opcode == 0xF5 {
+    // Zen 4 has a unit for them. On Zen 2 they hold theirs a cycle past the result.
+    if on.upper {
+      made.latency = 3
+      made.holds = 1
+      return made
+    }
+    let took = by_mask(if i.prefix == 0xF2 then deposits else gathers, count)
+    made.latency = u16(took)
+    made.holds = u16(took + 1)
+    return made
+  }
+  let latency = clamp(i64(on.divide_least) + count / max(on.divide_bits, 1), 0, 4096)
+  made.latency = u16(latency)
+  made.holds = u16(clamp(latency + on.divide_held, 0, 8192))
+  return made
+}
+
+/// Whether what costs [of] waits a cycle longer for the flags than for its registers. On Zen 2 a `cmov` does that which
+/// asks for two of them: `l`, `ge`, `le`, `g`, `be` and `a`.
+export positional fn waits_for_flags(of: Timing) -> bool {
+  return of.uses & .flags_in != .nothing and of.uses & .reg_in != .nothing and of.counts == 2
+}
+
+/// Whether [on] takes [i] and a conditional jump behind it as one.
+export positional fn fuses(on: &Core, i: &Instructions.Step) -> bool {
+  if i.map != 0 { return false }
+  let numbered = i.opcode == 0x80 or i.opcode == 0x81 or i.opcode == 0x83 or i.opcode == 0xF6 or i.opcode == 0xF7
+  if on.upper and i.memory and (i.base == Instructions.no_register or (i.disp != 0 and numbered)) { return false }
+  if let op = whole(&i) { return op == 7 or (on.upper and op != 2 and op != 3) }
+  return i.opcode == 0x84 or i.opcode == 0x85 or ((i.opcode == 0xF6 or i.opcode == 0xF7) and i.reg & 7 == 0)
+}
+
+/// So many cycles as picoseconds, rounded down, or the greatest number.
+export positional fn time(on: &Core, cycles: u64) -> u64 {
+  let all = u128(cycles) * on.picoseconds / max(on.cycles, 1)
+  return u64(min(all, greatest(u64)))
+}

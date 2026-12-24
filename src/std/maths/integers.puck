@@ -1,0 +1,227 @@
+/// Integer division with each way of rounding, high halves of products, multiples, divisors, and modular inverses.
+module Integers
+
+// ---- division
+
+/// Returns `a / b` rounded up.
+export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer {
+  // Not `(a + b - 1) / b`, whose sum can overflow.
+  if a == 0 { return 0 }
+  return (a - 1) / b + 1
+}
+
+identity(a: T in 0.., b: T in 1..) { ceil_divide(a = a, b = b) == a / b + (if a % b == 0 then 0 else 1) }
+
+// By 1 nothing changes, and nothing is divided into nothing.
+identity(a: T in 0..) { ceil_divide(a = a, b = 1) => a }
+
+identity(b: T in 1..) { ceil_divide(a = 0, b = b) => 0 }
+
+/// Returns `a / b` rounded down, also for negative [a], where `/` rounds toward zero.
+export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
+  let q = a / b
+  return if a % b < 0 then q - 1 else q
+}
+
+example { floor_divide(a = -7i32, b = 2) == -4 }
+
+// By 1 nothing changes, and nothing is divided into nothing.
+identity(a: T) { floor_divide(a = a, b = 1) => a }
+
+identity(b: T in 1..) { floor_divide(a = 0, b = b) == 0 }
+
+/// Returns `a / b` rounded to the nearest integer, ties to even.
+export fn nearest_divide(a: T, b: T in 1..) -> T where T in signed {
+  let q = a / b
+  let r = abs(a % b)
+  let away: T = if a < 0 then -1 else 1
+  // An odd quotient adds 1 to the remainder, so a tie moves on to the even neighbor. The sum cannot wrap: the quotient
+  // changes only if there is a remainder, so [b] is at least 2 and |q| at most half of |a|.
+  return if r + (q & 1) > b - r then wrap(q + away) else q
+}
+
+property(a: T, b: T in 1..) {
+  let q = nearest_divide(a = a, b = b)
+  let below = floor_divide(a = a, b = b)
+  let past = floor_modulo(a = a, b = b)
+  let rest = b - past
+  q == (below + (if past > rest or (past == rest and below % 2 != 0) then 1 else 0))
+}
+
+example {
+  nearest_divide(a = 5i32, b = 2) == 2
+  nearest_divide(a = -7i32, b = 2) == -4
+  nearest_divide(a = -8i32, b = 3) == -3
+}
+
+/// Returns the remainder of [floor_divide], which is never negative, also for negative [a].
+export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in integer {
+  let r = a % b
+  if r >= 0 { return r }
+  // The sum is at least 1, since `r > -b`. The checker cannot derive that, so `max` states it.
+  return max(r + b, 0)
+}
+
+property(a: T, b: T in 1..) {
+  let r = floor_modulo(a = a, b = b)
+  r >= 0 and r < b
+  let q = floor_divide(a = a, b = b)
+  q == a / b or q == (a / b - 1)
+  q * b + r == a
+}
+
+example { floor_modulo(a = -1i32, b = 24) == 23 }
+
+// By 1 nothing is left, and what is left is left again.
+identity(a: T) { floor_modulo(a = a, b = 1) => 0 }
+
+identity(a: T, b: T in 1..) {
+  floor_modulo(a = floor_modulo(a = a, b = b), b = b) == floor_modulo(a = a, b = b)
+  // By a power of two, the low bits are what is left, also for a negative [a].
+  floor_modulo(a = a, b = b) == a & (b - 1) when b & (b - 1) == 0
+}
+
+// Gallery model, not recorded: once per tick, a world converts its clock in seconds (worlds/gallery/shapes.puck:1823)
+// to the time of a day that lasts 7 hours, 6 minutes and 47 seconds (worlds/gallery/day.puck:2).
+workload day(seconds: i64 in 0..=1000000000) { floor_modulo(a = seconds, b = (7 * 60 + 6) * 60 + 47) }
+
+// ---- products
+
+/// Returns the high 64 bits of `a * b`. If [a] and [b] are fractions in steps of 2^-64, that is their product, rounded
+/// down.
+export fn high_product(a: u64, b: u64) -> u64 { return mul_wide(a, b) >> bits(u64) }
+
+identity(a: u64, b: u64) { high_product(a = a, b = b) == u64((u128(a) * b) >> bits(u64)) }
+property(a: u64, b: u64) { high_product(a = a, b = b) <= min(a, b) }
+
+example { high_product(a = 1 << 63, b = 6) == 3 }
+
+// ---- multiples
+
+/// Returns the largest multiple of [to] that is at most [x].
+export fn align_down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
+
+// The compiler has no proof for `u256`, so what holds there is only tried.
+identity(x: T, to: T in 1..) {
+  align_down(x = x, to = to) => x when bits(T) <= 128 and x % to == 0
+  align_down(x = align_down(x = x, to = to), to = to) => align_down(x = x, to = to) when bits(T) <= 128
+  align_down(x = align_down(x = x, to = to), to = to) == align_down(x = x, to = to) when bits(T) > 128
+}
+
+// Every caller passes a power of two: an alignment, a cache line, or a page.
+workload(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
+
+/// Returns the smallest multiple of [to] that is at least [x], or `none` if it exceeds `T`.
+///
+/// If the range of [x] leaves room for `to - 1`, `align_down(x = x + (to - 1), to = to)` returns it without `else`.
+export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
+  let past = x % to
+  if past == 0 { return x }
+  let up: T = x + (to - past) else { return none }
+  return up
+}
+
+property(x: T, to: T in 1..) {
+  let down = align_down(x = x, to = to)
+  down % to == 0 and down <= x and x - down < to
+  // When [align_up] returns `none`, fewer than [to] values lie above the last multiple of [to] in `T`.
+  let up = align_up(x = x, to = to) else { return down != x and greatest(T) - down < to }
+  up % to == 0 and up >= x and up - x < to
+}
+
+example {
+  align_up(x = 60u64, to = 8) == 64
+  align_up(x = 190u8, to = 100) == 200
+}
+
+// ---- divisors
+
+// Returns [x] without its factors of 2.
+fn odd(x: T in 1..) -> T where T in unsigned { return x >> tzcnt(x) }
+
+/// Returns the greatest common divisor of [a] and [b]. If one of them is 0, that is the other.
+export fn gcd(a: T, b: T) -> T where T in unsigned {
+  if a == 0 { return b }
+  if b == 0 { return a }
+  // The difference of two odd numbers is even, so each step at least halves `x + y` (Stein, 1967). The sum begins below
+  // 2 to the power of `bits(T) + 1` and is never less than 2, so `x` and `y` are equal after `bits(T)` steps at the
+  // latest. A `while` with a `bound` could end the program for all the compiler knows, and the identities below would
+  // change no code.
+  var x = odd(x = a)
+  var y = odd(x = b)
+  for _ in 0..bits(T) {
+    if x == y { break }
+    let (forward, backward) = (wrap(y - x), wrap(x - y))
+    let distance = if y > x then forward else backward
+    x = min(x, y)
+    // Both differences have as many trailing zeros, so the count need not wait for the choice (Lemire, 2013). Neither
+    // is 0. The checker cannot derive that, so the mask states it.
+    y = distance >> (tzcnt(forward) & (bits(T) - 1))
+  }
+  return x << tzcnt(a | b)
+}
+
+identity(a: T, b: T) {
+  gcd(a = a, b = 0) => a
+  gcd(a = a, b = a) => a
+  gcd(a = a, b = b) == gcd(a = b, b = a)
+  // Euclid's step keeps the greatest common divisor and reduces b, down to 0.
+  gcd(a = a, b = b) == gcd(a = b, b = a % b) when b != 0
+}
+
+identity(a: T) {
+  gcd(a = 0, b = a) == a
+  gcd(a = a, b = 1) == 1
+  gcd(a = 1, b = a) == 1
+}
+
+example { gcd(a = 12u32, b = 18) == 6 }
+
+/// Returns the least common multiple of [a] and [b], 0 if either is 0, or `none` if it exceeds `T`.
+export fn lcm(a: T, b: T) -> T? where T in unsigned {
+  let d = gcd(a = a, b = b)
+  if d == 0 { return 0 }
+  // Division comes first, since `a * b` can overflow where the multiple fits.
+  let times = a / d
+  let m: T = times * b else { return none }
+  return m
+}
+
+property(a: T, b: T) {
+  let d = gcd(a = a, b = b)
+  let m = lcm(a = a, b = b) else { return a * b > greatest(T) * d }
+  m * d == a * b
+}
+
+example {
+  lcm(a = 4u32, b = 6) == 12
+  lcm(a = 200u8, b = 3) == none
+  lcm(a = 0u8, b = 0) == 0
+}
+
+/// Returns the inverse of an odd [n] modulo 2 to the power of `bits(T)`: `wrap` of their product is 1. An even [n] has
+/// no inverse, and the result is meaningless. `wrap` of a multiple of [n] times the inverse is that multiple divided by
+/// [n], without a division.
+export fn inverse_mod_power_of_two(n: T) -> T where T in unsigned {
+  // The low 5 bits of the start are correct (Montgomery). Each step squares the error, which doubles the number of
+  // correct bits, up to `5 * bits(T) / 4` after the last (Hurchalla, 2022).
+  var x: T = wrap(3 * n) ^ 2
+  var wrong: T = wrap(1 - n * x)
+  for _ in 0..tzcnt(bits(T)) - 2 {
+    wrap(x *= wrong + 1)
+    wrap(wrong *= wrong)
+  }
+  return x
+}
+
+identity(n: T) {
+  wrap(n * inverse_mod_power_of_two(n = n)) => 1 when bits(T) <= 128 and n % 2 == 1
+  wrap(n * inverse_mod_power_of_two(n = n)) == 1 when bits(T) > 128 and n % 2 == 1
+}
+
+// 1 is its own inverse, and the inverse of an inverse is the number.
+identity() { inverse_mod_power_of_two(n = T(1)) => 1 }
+
+identity(n: T) { inverse_mod_power_of_two(n = inverse_mod_power_of_two(n = n)) == n when n % 2 == 1 }
+
+example { wrap(15 * inverse_mod_power_of_two(n = 5u64)) == 3 }

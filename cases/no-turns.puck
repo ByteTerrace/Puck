@@ -1,0 +1,19 @@
+/// Loops that take no turn at all, as values and as statements.
+module NoTurns
+
+const table: [u32] = [4, 5]
+
+fn turns() -> u32 {
+  var all: u32 = 0
+  for one in table[1..1] { all = sat(all + one) }
+  return all
+}
+
+example {
+  turns() == 0
+  count(for i in 0..0) == 0
+  sum(for one in table[1..1]) == 0
+  not any(for i in 0..0 { true })
+  all(for i in 3..1 { false })
+  (max(for one in table[1..1]) else 7) == 7
+}

@@ -1,0 +1,19 @@
+// A script that begins with the name of a member: each struct that has it has to be a member of that population.
+module Beside
+struct Dog { barks: u32 = 0 }
+state { all: [Dog; 3] pack: [Dog; ..=4] }
+// says T026 placeholder "takes the name of a member of `pack`"
+script bark(id: pack.Id, d: &Dog) { wait 3 d.barks = 1 }
+module Other
+struct Dog { barks: u32 = 0 }
+state { pack: [Dog; ..=4] cats: [u32; ..=9] }
+// says T026 placeholder "takes the name of a member of `cats`"
+script bark(id: cats.Id, d: &Dog) { wait 3 d.barks = 1 }
+module Rowed
+struct Dog { barks: u32 = 0 }
+struct Herd { dogs: [Dog; 2] }
+state {
+  // says T026 placeholder "in an array within a member"
+  herds: [Herd; ..=7]
+}
+script bark(d: &Dog) { wait 3 d.barks = 1 }

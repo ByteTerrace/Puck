@@ -1,0 +1,45 @@
+// What reads a member with arrays reads it where it lies, so it ends when the member may be gone.
+module Removed
+struct Unit { hp: u32 = 1 way: [u32; 4] }
+state { units: [Unit; ..=4] }
+fn last(own: &State, id: units.Id) -> u32 {
+  let unit = own.units[id] else { return 0 }
+  own.units.remove(id)
+  // says E014 "may have been removed"
+  return unit.way[0]
+}
+
+module Anew
+struct Unit { hp: u32 = 1 way: [u32; 4] }
+struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
+state { camps: [Camp; 2] }
+fn last(own: &State, id: Camp.units.Id) -> u32 {
+  let unit = own.camps[0].units[id] else { return 0 }
+  own.camps[0] = Camp()
+  // says E014 "may have been removed"
+  return unit.way[0]
+}
+
+module Looped
+struct Unit { hp: u32 = 1 way: [u32; 4] }
+struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
+state { camps: [Camp; 2] }
+fn fall(own: &State) -> u32 {
+  var all: u32 = 0
+  for unit in own.camps[0].units {
+    own.camps[0] = Camp()
+    // says E014 "may have been removed"
+    all = wrap(all + unit.way[0])
+  }
+  return all
+}
+
+module Replaced
+struct Unit { hp: u32 = 1 way: [u32; 4] }
+state { units: [Unit; ..=4] others: [Unit; ..=4] }
+fn last(own: &State, other: &State, id: units.Id) -> u32 {
+  let unit = own.units[id] else { return 0 }
+  own.units = other.units
+  // says E014 "may have been removed"
+  return unit.way[0]
+}

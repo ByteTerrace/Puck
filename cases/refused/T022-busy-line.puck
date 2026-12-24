@@ -1,0 +1,5 @@
+module Wrong
+enum Day { slow busy }
+fn half(x: u32) -> u32 { return x / 2 }
+// says T022 placeholder
+identity(x: u32, day: Day) { half(x = x) == (match day { slow { let one = half(x = x) one } busy { x / 2 } }) }

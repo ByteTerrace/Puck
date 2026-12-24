@@ -1,0 +1,60 @@
+// Players go over from one world to another with their devices: `from` at a seat names the function that takes them in. A
+// town and a cave for each party, with a way there and back.
+module Rooms
+import Gamepads
+
+const room: u32 = 4
+
+input pads: [Gamepads.Gamepad?; room]
+input way: [enter; room]
+
+/// Who walks here: the steps of the one at each place, if there is one.
+export state { steps: [u32?; room] = none }
+
+/// Takes a walker in who has made [walked] steps so far, but nobody with too many.
+export fn enter(self: &State, who: asker in 0..room, party: u32, walked: u32) -> bool {
+  if walked > 1000000 { return false }
+  self.steps[who] = walked
+  return true
+}
+
+tick {
+  for i in 0..room {
+    if let inside = way[i].answer { if inside { steps[i] = none } }
+    let pad = pads[i] else { continue }
+    let walked = steps[i] else 0
+    if way[i].waits { continue }
+    let now = if pad.buttons != 0 then sat(walked + 1) else walked
+    steps[i] = now
+    // Whoever has made ten more steps goes through the door.
+    if now != walked and now % 10 == 0 { let _ = way[i].ask(party = 7, walked = now) }
+  }
+}
+
+example {
+  let own = stack(State)
+  let pads = stack([Gamepads.Gamepad?; room])
+  let way = stack([enter; room])
+  pads[2] = Gamepads.Gamepad(left_stick = (0, 0), buttons = 1)
+  enter(self = &own, who = 2, party = 7, walked = 9)
+  tick(own = &own, pads = pads, way = way)
+  (own.steps[2] else 0) == 10 and way[2].waits and own.steps[0] == none
+}
+
+world town {
+  rate 60
+  seat pads from enter
+  port way from cave.enter
+  Rooms(pads = pads, way = way)
+  export enter = Rooms.enter
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+world cave by party for 5 seconds {
+  rate 60
+  seat pads from enter
+  port way from town.enter
+  Rooms(pads = pads, way = way)
+  export enter = Rooms.enter
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

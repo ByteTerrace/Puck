@@ -1,0 +1,664 @@
+/// What the passes over PIR do where their memory ends. None of them asks after each step whether there was some. So
+/// each has to come to its end all the same, and to leave each function as it was or as it was meant to be, and
+/// [Edited.is_short] has to say that this is not all.
+///
+/// Here each of them runs over a small module with memory from [Shortages], which refuses the first request, then the
+/// second, and so on. A pass that keeps quiet about what it lacked gives other code than with enough memory.
+raw module PassTrials
+import Arenas
+import Backend
+import Blocks
+import Edited
+import Inliner
+import KeptSteps
+import Linker
+import Lists
+import Merged
+import OperatorRules
+import Pir
+import PirText
+import Rules
+import Selection
+import Shortages
+import Stores
+import Supplied
+import Supplies
+import Swaps
+import Texts
+import Verifier
+import Worked
+
+// Something to do for each pass: a function for several types, one that is handed a block, small ones that go into
+// others, an `identity`, a struct that goes by its address, and a call whose arguments are known.
+const sample: [u8] = """
+module m
+
+fn @turned(%x: u64) -> (u64) effect pure {
+  %t = not %x
+  return %t
+}
+
+fn @twice(%x: u64) -> (u64) effect pure {
+  %c.2 = const u64 5
+  %t = xor %x, %c.2
+  %r = call @turned(%t) -> (u64)
+  %r.2 = call @turned(%r) -> (u64)
+  return %r.2
+}
+
+fn @swap(%of'0: ptr of [open0, 1] by %of'1, %of'1: u64, %a: u64, %b: u64) -> () effect sim takes type @swap'of'T {
+  %c = const u32 0
+  %t = ge %a, %of'1
+  %t.2 = ge %b, %of'1
+  %t.3 = or %t, %t.2
+  %left = if guessed %t.3 -> (u32) {
+    %c.2 = const u32 3
+    yield %c.2
+  } else {
+    yield %c
+  }
+  %here = eq %left, %c
+  if %here {
+    %p = index %of'0, %a, of open0
+    %t.4 = load open0, %p + 0
+    %p.2 = index %of'0, %a, of open0
+    %p.3 = index %of'0, %b, of open0
+    %t.5 = load open0, %p.3 + 0
+    store %t.5, %p.2 + 0
+    %p.4 = index %of'0, %b, of open0
+    store %t.4, %p.4 + 0
+    yield
+  }
+  return
+}
+
+fn @turn_round(%of'0: ptr of [open0, 1] by %of'1, %of'1: u64) -> () effect sim takes type @turn_round'of'T {
+  %c = const u64 0
+  %c.2 = const u64 2
+  %t = div %of'1, %c.2
+  %any = lt %c, %t
+  if %any {
+    %k.4 = loop bound 2147483647 ends carry(%k: u64 = %c) -> (u64) {
+      %k.2 = prove %k, 0, 2147483646
+      %c.3 = const u64 1
+      %t.2 = sub %of'1, %c.3
+      %t.3 = sub %t.2, %k
+      %t.4 = prove %t.3, 1, 4294967294
+      call @swap(%of'0, %of'1, %k.2, %t.4) with type open0 carried() shared()
+      %k.3 = add %k, %c.3
+      %more = lt %k.3, %t
+      next %k.3 while %more
+    }
+    yield
+  }
+  return
+}
+
+fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () {
+  %c = const u32 0
+  %any = lt %c, %count
+  if %any {
+    %i.4 = loop bound 9 ends carry(%i: u32 = %c) -> (u32) {
+      %i.2 = prove %i, 0, 8
+      call @each'takes'do(%i.2)
+      %c.2 = const u32 1
+      %i.3 = add %i, %c.2
+      %more = lt %i.3, %count
+      next %i.3 while %more
+    }
+    yield
+  }
+  return
+}
+
+fn @total(%count: u32) -> (u32) effect pure {
+  %c = const u32 0
+  %count.2 = prove %count, 0, 9
+  %sum = call @each(%count.2) with call @total'block1 carried(%c) shared() -> (u32)
+  return %sum
+}
+
+fn @total'block1(%i: u32, %sum: u32) -> (u32) effect pure {
+  %c = const u32 3
+  %t = mul.wrap %sum, %c
+  %t.2 = add.wrap %t, %i
+  return %t.2
+}
+
+fn @long_of(%x: u64) -> (u64, u64, u64, u64, u64, u64, u64, u64) effect pure {
+  %a = not %x
+  return %x, %a, %x, %a, %x, %a, %x, %a
+}
+
+fn @sum_of(%l'0: u64, %l'1: u64, %l'2: u64, %l'3: u64, %l'4: u64, %l'5: u64, %l'6: u64, %l'7: u64, %n: u64) -> (u64) effect pure {
+  %zero = const u64 0
+  %any = lt %zero, %n
+  %all = if %any -> (u64) {
+    %k.3, %sum.3 = loop bound 99 ends carry(%k: u64 = %zero, %sum: u64 = %l'0) -> (u64, u64) {
+      %a = xor %sum, %l'3
+      %b = mul.wrap %a, %l'5
+      %c = add.wrap %b, %l'7
+      %one = const u64 1
+      %k.2 = add.wrap %k, %one
+      %more = lt %k.2, %n
+      next %k.2, %c while %more
+    }
+    yield %sum.3
+  } else {
+    yield %l'1
+  }
+  return %all
+}
+
+fn @main(%n: u64, %words: ptr 12) -> (u64) effect sim {
+  %three = const u64 3
+  call @turn_round(%words, %three) with type u32 carried() shared()
+  %a.0, %a.1, %a.2, %a.3, %a.4, %a.5, %a.6, %a.7 = call @long_of(%n) -> (u64, u64, u64, u64, u64, u64, u64, u64)
+  %s = call @sum_of(%a.0, %a.1, %a.2, %a.3, %a.4, %a.5, %a.6, %a.7, %three) -> (u64)
+  %p = call @twice(%three) -> (u64)
+  %t = call @twice(%n) -> (u64)
+  %x = xor %t, %s
+  %y = xor %x, %p
+  %four = const u32 4
+  %sum = call @total(%four) -> (u32)
+  %wide = convert u64, %sum
+  %z = xor %y, %wide
+  return %z
+}
+
+fn @turned'identity(%x: u64, %example.report: ptr) -> (u32) effect node {
+  %c = const u32 0
+  %c.2 = const u32 1
+  store %c.2, %example.report + 0
+  %r = call @turned(%x) -> (u64)
+  %r.2 = call @turned(%r) -> (u64)
+  %t = eq %r.2, %x
+  store %t, %example.report + 24
+  %left, %result = if %t -> (u32, u32) {
+    yield %c, %c
+  } else {
+    %c.3 = const u32 8
+    store %c.3, %example.report + 4
+    store %r.2, %example.report + 32
+    store %x, %example.report + 64
+    %c.4 = const u32 3
+    yield %c.4, %c.2
+  }
+  %here = eq %left, %c
+  %result.2 = if %here -> (u32) {
+    yield %c
+  } else {
+    yield %result
+  }
+  return %result.2
+}
+"""
+
+// The passes in the order in which an image goes through them, and then all of them.
+enum Pass: u8 { supplying = 0 swapping = 1 working = 2 inlining = 3 handing = 4 all = 5 }
+
+positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, root: u32) {
+  let roots = stack([root])
+  match pass {
+    supplying {
+      // The list is full, so that the first name behind these asks for memory.
+      let kept = stack(Lists.List(u32))
+      kept = Lists.List(memory = stack([root]), count = 1)
+      Swaps.keep(&c.rows, &m, &kept)
+      Merged.keep(&c, &m, kept.used(), true)
+      Supplied.run(&c, &to, &m)
+    }
+    swapping {
+      let _ = Swaps.run(&c, &to, &m)
+      Merged.keep(&c, &m, roots, true)
+    }
+    working { let _ = Worked.run(&c, &to, &m, Worked.patience) }
+    inlining {
+      let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
+      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(KeptSteps.Keys), &stack(Stores.Store))
+    }
+    handing {
+      let stays: &[bool] = c.rows.zeros(m.symbols.count)
+      stays[root] = true else { return }
+      Blocks.run(
+        &c,
+        &to,
+        &m,
+        stays,
+        &stack(Blocks.Work),
+        &stack(Inliner.Work),
+        &stack(KeptSteps.Keys),
+        &stack(Stores.Store),
+      )
+    }
+    all { }
+  }
+}
+
+// The code that a pass works in, and the memory of that.
+struct Desk {
+  code: Edited.Code
+  made: Edited.Written
+  room: Shortages.Shortage
+  rows: Shortages.Shortage
+}
+
+// What came of a pass: how often it asked for memory, whether it said that it had too little, whether each function is
+// right, and the code.
+struct Came { asked: u64 is_short: bool is_whole: bool text: [u8] }
+
+// Runs one pass, or all of them, over a copy of [m]. The memory for the rows of the module refuses the request [refused]
+// if [in_rows] says so, and else the one for a single function. With 0 there is enough.
+positional fn try_out(
+  pass: Pass,
+  m: &Pir.Module,
+  root: u32,
+  d: &Desk,
+  buffer: &[u8],
+  at: &Arenas.Arena,
+  in_rows: bool,
+  refused: u64,
+) -> Came {
+  let empty = stack(Desk)
+  d = empty
+  at.reset(0)
+  let own = stack(Pir.Module)
+  own = m
+  let c = &d.code
+  c.rows.open(&at.source)
+  Edited.own_rows(&c.rows, &own)
+  Shortages.over(&d.rows, &at, if in_rows then refused else 0)
+  c.rows.open(&d.rows.source)
+  c.arena.over(buffer)
+  Shortages.over(&d.room, &c.arena, if in_rows then 0 else refused)
+  c.arena.source = d.room.source
+  c.room.open(&c.arena.source)
+  c.hold(&own)
+  if pass == .all {
+    for k in 0..u8(Pass.all) { run(Pass(k), &c, &d.made, &own, root) }
+  } else {
+    run(pass, &c, &d.made, &own, root)
+  }
+  c.arena.reset(0)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let _ = Verifier.verify(of = &own, told = &told, from = &at.source)
+  let said = told.written() else ""
+  let text = stack(Lists.List(u8))
+  let is_written = c.is_short() or PirText.write(to = &text, of = &own, from = &at.source)
+  return Came(
+    asked = if in_rows then d.rows.asked else d.room.asked,
+    is_short = c.is_short(),
+    // Where versions are missing nobody can call them, and what is there is still right.
+    is_whole = is_written and (said == "" or Texts.starts_with(text = said, front = "PIR09")),
+    text = text.used(),
+  )
+}
+
+property(pass: Pass, in_rows: bool) {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 262144]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = sample, to = &m, told = &told, from = &kept.source)
+  for k in 0..m.functions.count {
+    if let one = &m.functions.used()[k] { one.holds = Swaps.is_name(Pir.text(of = &m, symbol = one.name)) }
+  }
+  let root = Pir.find(of = &m, name = "main") else 0
+  let d = stack(Desk)
+  let buffer = stack([u8; 131072])
+  let at = stack(Arenas.Arena)
+  at.over(stack([u8; 524288]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  // Those before it had enough.
+  for k in 0..(if pass == .all then 0 else u8(pass)) {
+    let before = try_out(Pass(k), &m, root, &d, &buffer, &at, false, 0)
+    kept.reset(0)
+    PirText.read(source = supply.copy(before.text), to = &m, told = &told, from = &kept.source)
+  }
+  let right = try_out(pass, &m, root, &d, &buffer, &at, in_rows, 0)
+  not right.is_short and right.is_whole
+  let text = supply.copy(right.text)
+  not supply.short
+  for refused in 1..=min(right.asked, 10000) {
+    let came = try_out(pass, &m, root, &d, &buffer, &at, in_rows, refused)
+    came.is_whole and (came.is_short or came.text == text)
+  }
+}
+
+// A linker that makes code beside another one, as those of [CodeAhead] do, and its memory: that of its bench in three
+// parts, its own, and what stays from one function to the next.
+struct Helper {
+  linker: Linker.Linker
+  module: Pir.Module
+  stays: Supplies.Supply
+  arena: Arenas.Arena
+  shortages: [Shortages.Shortage; 5]
+}
+
+// Something to do for the back end: a loop that can turn several times at once, more values than there are registers,
+// a call, and a branch.
+const coded: [u8] = """
+module m
+
+table @t u32 [1, 2, 3, 5]
+
+fn @main(%words: ptr 64, %n: u64) -> (u64) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %a.0 = load u64, %words + 0
+  %a.1 = load u64, %words + 8
+  %a.2 = load u64, %words + 16
+  %a.3 = load u64, %words + 24
+  %a.4 = load u64, %words + 32
+  %a.5 = load u64, %words + 40
+  %a.6 = load u64, %words + 48
+  %a.7 = load u64, %words + 56
+  %b = call @other(%n) -> (u64)
+  %three = const u64 3
+  %i.0 = and %b, %three
+  %i.1 = wrap u32, %i.0
+  %c = lookup u32, @t, %i.1
+  %d = convert u64, %c
+  %any = lt %zero, %n
+  %all = if %any -> (u64) {
+    %k.3, %sum.3 = loop bound 64 ends carry(%k: u64 = %zero, %sum: u64 = %a.0) -> (u64, u64) {
+      %x.1 = xor %sum, %a.1
+      %x.2 = mul.wrap %x.1, %a.2
+      %x.3 = add.wrap %x.2, %a.3
+      %x.4 = xor %x.3, %a.4
+      %x.5 = mul.wrap %x.4, %a.5
+      %x.6 = add.wrap %x.5, %a.6
+      %x.7 = xor %x.6, %a.7
+      %x.8 = add.wrap %x.7, %b
+      %x.9 = add.wrap %x.8, %d
+      store %x.9, %words + 8
+      %k.2 = add.wrap %k, %one
+      %more = lt %k.2, %n
+      next %k.2, %x.9 while %more
+    }
+    yield %sum.3
+  } else {
+    yield %a.1
+  }
+  %y.1 = xor %all, %a.2
+  %y.2 = add.wrap %y.1, %a.3
+  %y.3 = xor %y.2, %a.4
+  %y.4 = add.wrap %y.3, %a.5
+  %y.5 = xor %y.4, %a.6
+  %y.6 = add.wrap %y.5, %a.7
+  return %y.6
+}
+
+fn @other(%n: u64) -> (u64) effect sim {
+  %a = not %n
+  return %a
+}
+"""
+
+const parts: u32 = 5
+const part_bytes: u64 = 204800
+
+// What a helper made where one of its memories refused a request: how often that was asked, and the text in memory of
+// who asked for it.
+struct Beside { asked: u64 text: [u8] }
+
+// Has a helper make the code of the function in row [row] of [m] for [of], where its memory [part] refuses the request
+// [refused]. [buffer] is zeroed, and so again after it.
+positional fn made_beside(
+  of: &Linker.Linker,
+  m: &Pir.Module,
+  row: u32,
+  buffer: &[u8; parts * part_bytes],
+  part: u32 in 0..parts,
+  refused: u64,
+  to: &Supplies.Supply,
+) -> Beside {
+  let h = stack(Helper)
+  let l = &h.linker
+  let bench = &l.bench
+  l.target = of.target
+  lend(&h.shortages[0], &bench.code.arena, &buffer[0..part_bytes], if part == 0 then refused else 0)
+  lend(&h.shortages[1], &bench.chosen.arena, &buffer[part_bytes..2 * part_bytes], if part == 1 then refused else 0)
+  lend(&h.shortages[2], &bench.emitting, &buffer[2 * part_bytes..3 * part_bytes], if part == 2 then refused else 0)
+  lend(&h.shortages[3], &l.arena, &buffer[3 * part_bytes..4 * part_bytes], if part == 3 then refused else 0)
+  lend(&h.shortages[4], &h.arena, &buffer[4 * part_bytes..], if part == 4 then refused else 0)
+  bench.code.room.open(&bench.code.arena.source)
+  l.room.open(&l.arena.source)
+  h.stays.open(&h.arena.source)
+  l.room.push_all(&l.terms, of.terms.used())
+  l.said = of.said
+  let is_open = l.begin_beside(&of, &m, &h.module, &h.stays)
+  let text = to.copy(if is_open then l.text_of(&h.module, row, &h.stays) else "")
+  let asked = h.shortages[part].asked
+  bench.code.arena.reset(0)
+  bench.chosen.arena.reset(0)
+  bench.emitting.reset(0)
+  l.arena.reset(0)
+  h.arena.reset(0)
+  return Beside(asked = asked, text = text)
+}
+
+positional fn lend(of: &Shortages.Shortage, arena: &Arenas.Arena, buffer: &[u8], refused: u64) {
+  let own = stack(Arenas.Arena)
+  own.over(buffer)
+  arena = own
+  Shortages.over(&of, &arena, refused)
+  arena.source = of.source
+}
+
+// A helper that lacks memory for something leaves the function to who asked it, and gives no other code.
+property(part: u32 in 0..parts, upper: bool) {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = coded, to = &m, told = &told, from = &kept.source)
+  let of = stack(Linker.Linker)
+  of.target = Backend.Target(executable = false, platform = .win64, upper = false)
+  of.room.open(&kept.source)
+  Rules.read(text = OperatorRules.table, to = &of.terms, from = &kept.source) == none
+  of.prepare(&m)
+  // That is asked for before others go to work.
+  of.key_ahead(&m, 0) != ""
+  of.target.upper = upper
+  let buffer = stack([u8; parts * part_bytes])
+  let right = made_beside(&of, &m, 0, &buffer, part, 0, &supply)
+  right.text != "" and not supply.short
+  for refused in 1..=min(right.asked, 10000) {
+    let mark = kept.mark()
+    let came = made_beside(&of, &m, 0, &buffer, part, refused, &supply)
+    came.text == "" or came.text == right.text
+    kept.reset(mark)
+  }
+}
+
+// Functions whose code is compared: the first gives what it gets, and each of the others goes round by whole turns.
+const turns: [u8] = """
+module turns
+
+fn @given.32(%x: u32) -> (u32) effect pure {
+  return %x
+}
+
+fn @none.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 0
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @once.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 32
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @twice.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 64
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @back.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 5
+  %m = const u32 37
+  %y = rotl %x, %n
+  %z = rotr %y, %m
+  return %z
+}
+
+fn @given.64(%x: u64) -> (u64) effect pure {
+  return %x
+}
+
+fn @none.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 0
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @once.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 64
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @twice.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 128
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @back.64(%x: u64) -> (u64) effect pure {
+  %n = const u64 40
+  %m = const u64 24
+  %y = rotl %x, %n
+  %z = rotl %y, %m
+  return %z
+}
+
+fn @left.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 33
+  %y = rotl %x, %n
+  return %y
+}
+
+fn @right.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 31
+  %y = rotr %x, %n
+  return %y
+}
+
+fn @ways.32(%x: u32) -> (u32) effect pure {
+  %n = const u32 1
+  %m = const u32 31
+  %y = rotl %x, %n
+  %z = rotr %x, %m
+  %d = sub.wrap %y, %z
+  return %d
+}
+
+fn @zero.32(%x: u32) -> (u32) effect pure {
+  %d = const u32 0
+  return %d
+}
+
+fn @many.32(%x: u32, %n: u32) -> (u32) effect pure {
+  %y = rotl %x, %n
+  return %y
+}
+"""
+
+// Reads [text] into [m], and has [of] make code by the rules [rules]. Everything lies in memory of [room].
+positional fn prepared(of: &Linker.Linker, m: &Pir.Module, text: [u8], rules: [u8], room: &Supplies.Supply) -> bool {
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = text, to = &m, told = &told, from = &room.from) { return false }
+  of.target = Backend.Target(executable = false, platform = .win64, upper = false)
+  of.room = room
+  of.said = rules
+  if Rules.read(text = rules, to = &of.terms, from = &room.from) != none { return false }
+  of.prepare(&m)
+  return true
+}
+
+// What a rotation by whole turns leaves is the code of a function that gives what it gets. A rotation to one side is the
+// same as one to the other by the rest of the turn.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  prepared(&of, &m, turns, OperatorRules.table, &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  let made: &[[u8]] = supply.zeros(15)
+  if length(made) != 15 { return false }
+  for row in 0..15 { made[row] = made_beside(&of, &m, row, &buffer, 0, 0, &supply).text }
+  not supply.short and m.functions.count == 15 and all(for one in made { one != "" })
+  for row in 1..5 { made[row] == made[0] }
+  for row in 6..10 { made[row] == made[5] }
+  made[10] == made[11] and made[10] != made[0]
+  made[12] == made[13] and made[14] != made[0]
+}
+
+// What is worked out in one place after the other lies from the start on in the register that the last of it is returned
+// in. This is `63 - lzcnt(x)`: `lzcnt rax, rdi`, `xor rax, 63` and `ret`.
+const highest_bit: [u8] = [0xF3, 0x48, 0x0F, 0xBD, 0xC7, 0x48, 0x83, 0xF0, 0x3F, 0xC3]
+
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @top(%x: u64) -> (u64) effect pure {\n  %all = const u64 63\n  %n = lzcnt %x\n  %y = sub %all, %n\n  return %y\n}\n"
+  prepared(&of, &m, text, OperatorRules.table, &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  Texts.find(text = made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text, part = highest_bit) != none
+}
+
+// A rule is found however deep its left side goes.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @given(%x: u32) -> (u32) effect pure {\n  return %x\n}\n\nfn @deep(%x: u32) -> (u32) effect pure {\n  %a = not %x\n  %b = neg %a\n  %c = not %b\n  %d = neg %c\n  %e = not %d\n  %f = neg %e\n  %g = not %f\n  %h = neg %g\n  return %h\n}\n"
+  prepared(&of, &m, text, "-(~(-(~(-(~(-(~x))))))) => x\n", &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  let first = made_beside(&of, &m, 0, &buffer, 0, 0, &supply)
+  let second = made_beside(&of, &m, 1, &buffer, 0, 0, &supply)
+  first.text != "" and first.text == second.text
+}
+
+// Rules that go round in a circle, which [RuleLines] refuses. Whoever makes code by them gets none and is told of it.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  let text = "module m\n\nfn @round(%x: u32, %y: u32) -> (u32) effect pure {\n  %five = const u32 5\n  %a = and %x, %five\n  %b = or %a, %y\n  return %b\n}\n"
+  prepared(&of, &m, text, "x + 0 => x\nx | y => y | x\n", &supply)
+  let buffer = stack([u8; parts * part_bytes])
+  made_beside(&of, &m, 0, &buffer, 0, 0, &supply).text == ""
+  let bench = &of.bench
+  bench.code.arena.over(&buffer[0..part_bytes])
+  bench.chosen.arena.over(&buffer[part_bytes..2 * part_bytes])
+  bench.emitting.over(&buffer[2 * part_bytes..3 * part_bytes])
+  bench.code.room.open(&bench.code.arena.source)
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  let nothing = stack(Stores.Store)
+  let linked = stack(Linker.Linked)
+  of.names = Selection.index(&supply, &m)
+  let round = Pir.find(of = &m, name = "round") else 0
+  not Linker.link(&of, &m, [round], &linked, &nothing, &told)
+  told.shortened() == "RUL01 In `round` the rules of the operators do not come to an end: more than 100 could be used one after another on `(x & 5) | y`, which is `(x & 5) | y` now. The last ones were `x | y => y | x`. This is a fault of the rules and not of the program."
+}

@@ -1,0 +1,4 @@
+module Count
+state { n: u32 = 0 }
+fn bump(own: &State) { own.n = wrap(own.n + 1) }
+tick { bump(own = &state) }

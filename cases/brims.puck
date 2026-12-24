@@ -1,0 +1,28 @@
+/// A difference whose operands and result fit no one type of 128 bits: the operand reaches 2^127, which only `u128`
+/// holds, and the result goes below zero, which only `i128` holds. The answer is right at every edge.
+module Brims
+
+/// What is left of three after [x], where an `i64` holds it, and 77 where none does.
+fn left(x: u128 in 0..=170141183460469231731687303715884105728) -> i64 {
+  let t: i64 = 3 - x else { return 77 }
+  return t
+}
+
+/// How far [x] lies above [y], where an `i64` holds it, and 77 where none does.
+fn above(
+  x: u128 in 0..=170141183460469231731687303715884105728,
+  y: u128 in 0..=170141183460469231731687303715884105728,
+) -> i64 {
+  let t: i64 = x - y else { return 77 }
+  return t
+}
+
+example { left(x = 0) == 3 }
+example { left(x = 5) == -2 }
+example { left(x = 9223372036854775811) == -9223372036854775808 }
+example { left(x = 9223372036854775812) == 77 }
+example { left(x = 170141183460469231731687303715884105728) == 77 }
+example { above(x = 5, y = 9) == -4 }
+example { above(x = 170141183460469231731687303715884105728, y = 170141183460469231731687303715884105727) == 1 }
+example { above(x = 0, y = 170141183460469231731687303715884105728) == 77 }
+example { above(x = 170141183460469231731687303715884105728, y = 0) == 77 }

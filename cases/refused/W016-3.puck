@@ -1,0 +1,9 @@
+module Tide
+export state { level: u32 = 0 }
+tick { level = sat(level + 1) }
+world tide by shore {  // says W016
+  rate 60
+  Tide()
+  export level = Tide.level
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

@@ -1,0 +1,75 @@
+module Pond
+struct Fish { pos: fixed64x2 speed: fixed64x2 in -0.03..=0.03 }
+random sea
+state {
+  fish: [Fish; 8]
+  depth: [[u8; 16]; 16]
+  leader: fixed64x2 = (0, 0)
+}
+fn front(school: [Fish; 8]) -> fixed64x2 { return school[0].pos }
+
+fn slots(x: fixed64x2) -> i64x2 in 0..16 { return clamp(floor((x + 1) * 8), 0, 15) }
+fn mark(grid: &[[u8; 16]; 16], pos: fixed64x2) {
+  let (x, y) = slots(x = pos)
+  sat(grid[y][x] += 1)
+}
+
+tick {
+  for i in 0..8 {
+    if fish[i].speed.x == 0 {
+      // Fish `i` takes word `i`, so a fish that does not draw this tick moves no other fish's word.
+      let n = i + fixed64(random_at(sea, i) >> 16) / 65536
+      fish[i].speed = (0.013 + n * 0.002, 0.021 - n * 0.001)
+    }
+    fish[i].pos = fish[i].pos + fish[i].speed
+    if abs(fish[i].pos.x) > 1 { fish[i].speed.x = -fish[i].speed.x }
+    if abs(fish[i].pos.y) > 1 { fish[i].speed.y = -fish[i].speed.y }
+    mark(grid = depth[..], pos = fish[i].pos)
+  }
+  leader = front(school = fish[..])
+}
+fn heading(of: float32x2) -> float32x2 {
+  let long = sqrt(of.x * of.x + of.y * of.y)
+  return if long > 0 then of / long else (0, 1)
+}
+fn hue(turns: float32) -> float32x3 {
+  return (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * cos_turns((turns, turns + 0.67, turns + 0.33))
+}
+// Draws the 16x16 visit grid as triangles growing and brightening with visit count.
+pass sea_floor: graphics(screen, clear = (0.01, 0.04, 0.12, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let cell = n
+    let x = cell & 15
+    let y = cell >> 4
+    let visits = float32(shown(depth[y][x]))
+    let size = 0.02 + visits * 0.0006
+    let middle = (float32(x) * 0.125 - 0.9375, float32(y) * 0.125 - 0.9375)
+    return ((corner(i) * size + middle, 0, 1), (0.04, 0.15, 0.23) + (0.08, 0.38, 0.38) * (visits / (visits + 20)))
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = 256
+}
+
+// Draws 8 notched-tail fish facing their travel direction.
+pass school: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, place: float32x2) {
+    let at = corner(i)
+    // Compute heading in pixels and scale by window height so proportions survive aspect-ratio changes.
+    let ahead = heading(of = shown(fish[n].speed) * screen_size)
+    let across = at.x * 0.6
+    let turned = (at.y * ahead.x - across * ahead.y, at.y * ahead.y + across * ahead.x)
+    let body = turned * 0.16 * screen_size.y / screen_size
+    return ((body + shown(fish[n].pos), 0, 1), hue(turns = float32(n) * 0.125), at)
+  }
+  fragment(ink: float32x3, place: float32x2) -> color0 {
+    if abs(place.x) < -0.3 - place.y { discard }
+    return (ink * (0.75 + place.y * 0.5), 1)
+  }
+  draw 3, instances = 8
+}
+
+world shoal {
+  rate 60
+  Pond()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

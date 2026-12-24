@@ -1,0 +1,196 @@
+/// Limits on a cycle of calls. A fixed depth counts calls at run time. A sum must decrease at every call.
+module TellRecursion
+import Bounds
+import Checking
+import Pir
+import Spans
+import TellRanges
+
+const nowhere: u32 = Pir.nowhere
+
+export positional fn depth(c: &Checking.Checking, node: u32, got: Bounds.Range) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(c.first(node))
+  c.told.book.tell(
+    .E017,
+    at.start,
+    at.end,
+    "Expected a depth in `1..=65536`, found {a}\nnote: The first call counts towards the depth.\nhelp: Limit the arguments or give a fixed depth.\nplaceholder: 64",
+    TellRanges.show(&c, .i256, got),
+    "",
+  )
+}
+
+// The depth formula can include constant expressions, but a parameter can only occur as a term of the sum.
+export positional fn product(c: &Checking.Checking, part: u32, params: Spans.Span) -> bool {
+  if c.kind(part) != .Binary or c.own(part) != "*" { return false }
+  for at in part..max(part, c.tree.node(part).next) {
+    if c.kind(at) != .Name { continue }
+    if any(for p in c.params_of(params) { c.names.text(p.name) == c.word(at, 0) }) { return true }
+  }
+  return false
+}
+
+export positional fn formula(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(c.first(node))
+  c.told.book.tell(
+    .E017,
+    at.start,
+    at.end,
+    "Cannot use {a} as a depth\nhelp: Add or subtract whole parameters and constants, or give a fixed depth.\nplaceholder: 64",
+    TellRanges.quote(&c, at, "this expression"),
+    "",
+  )
+}
+
+positional fn insert_before(c: &Checking.Checking, node: u32) -> u32 {
+  let at = min(c.child(node, .Where), min(c.child(node, .Fact), c.child(node, .Block)))
+  return c.tree.span(at).start
+}
+
+export positional fn cycle(c: &Checking.Checking, index: u32, decreases: bool) {
+  let own = c.functions.get(index) else { return }
+  if not c.final_fault(own.node) { return }
+  explain(&c, index, decreases)
+}
+
+// A bad argument name can stop the call before its edge is recorded in the call graph.
+export positional fn direct(c: &Checking.Checking, to: u32) {
+  if to != c.function or c.why != .fault { return }
+  let own = c.functions.get(to) else { return }
+  if own.depth == 0 and not own.needs_gpu { explain(&c, to, false) }
+}
+
+positional fn explain(c: &Checking.Checking, index: u32, decreases: bool) {
+  let own = c.functions.get(index) else { return }
+  let at = c.tree.span(own.node)
+  let params = c.child(own.node, .Parameters)
+  let name = c.tree.tokens.text(sat(c.tree.node(params).first - 1))
+  let b = &c.told.book
+  b.tell(
+    .E004,
+    at.start,
+    at.end,
+    if decreases
+        then "Cannot prove that a recursive call in `{a}` decreases the depth\nhelp: Pass a smaller argument on every recursive path or use a fixed depth."
+        else "Calls through `{a}` can repeat without a depth limit\nhelp: Give a depth on every cycle of calls.",
+    name,
+    "",
+  )
+  // A specialized call may need a new version at each turn. Offer a base case at the recursive call.
+  if own.whole != nowhere {
+    for part in own.node..max(own.node, c.tree.node(own.node).next) {
+      if c.kind(part) != .Invoke or c.word(part, 0) != name { continue }
+      for arg in c.params_of(own.params) {
+        if arg.type.type != own.gives.type { continue }
+        let call = c.tree.span(part)
+        b.a = c.names.text(arg.name)
+        b.more(call.start, call.end, "\nplaceholder: {a}")
+        return
+      }
+    }
+  }
+  let depth = c.child(own.node, .Depth)
+  if depth == nowhere {
+    let start = insert_before(&c, own.node)
+    b.more(start, start, "\nplaceholder: depth 64 ")
+  } else {
+    let value = c.tree.span(c.first(depth))
+    b.more(value.start, value.end, "\nplaceholder: 64")
+  }
+}
+
+export positional fn shared(c: &Checking.Checking, index: u32, most: u32, total: u32) {
+  let own = c.functions.get(index) else { return }
+  if not c.final_fault(own.node) { return }
+  let at = c.tree.span(own.node)
+  let b = &c.told.book
+  b.tell(
+    .E017,
+    at.start,
+    at.end,
+    "The limits on `{a}` differ from those of the other calls in its cycle\nhelp: Use the same fixed depth and bound for the calls counted together.",
+    c.names.text(own.name),
+    "",
+  )
+  let bound_ = c.child(own.node, .Bound)
+  if own.total != total {
+    b.number = total
+    if bound_ != nowhere {
+      let value = c.tree.span(c.first(bound_))
+      b.more(value.start, value.end, "\nplaceholder: {number}")
+    } else {
+      let start = insert_before(&c, own.node)
+      b.more(start, start, "\nplaceholder: bound {number} ")
+    }
+  }
+  if own.depth != most and most > 0 {
+    b.number = most
+    let value = c.tree.span(c.first(c.child(own.node, .Depth)))
+    b.more(value.start, value.end, "\nplaceholder: {number}")
+  }
+}
+
+export positional fn total(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .E017,
+    at.start,
+    at.end,
+    "The depth allows more than 4294967295 calls\nnote: Each call can make several more before returning.\nhelp: Add a bound on the total number of calls.",
+    "",
+    "",
+  )
+  let start = insert_before(&c, node)
+  b.more(start, start, "\nplaceholder: bound 4096 ")
+}
+
+export positional fn grows(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .E004,
+    at.start,
+    at.end,
+    "A recursive call to `{a}` changes its open type\nnote: Each call would need a new version of the function.\nhelp: Pass the open type unchanged.",
+    c.word(node, 0),
+    "",
+  )
+  let args = c.part(node, 1)
+  var arg = c.first(args)
+  while arg != nowhere bound nowhere {
+    let value = c.first(arg)
+    if c.kind(value) == .Invoke {
+      let inner = c.first(c.first(c.part(value, 1)))
+      let part = c.tree.span(value)
+      let name = c.tree.span(inner)
+      b.a = b.source[name.start..name.end] else ""
+      b.more(part.start, part.end, "\nplaceholder: {a}")
+      break
+    }
+    arg = c.after(args, arg)
+  }
+  return Checking.Found()
+}
+
+// A block made on the cycle would need another version on each turn.
+export positional fn block(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.fault(node) {
+    let at = c.tree.span(node)
+    let b = &c.told.book
+    b.tell(
+      .E004,
+      at.start,
+      at.end,
+      "The recursive call to `{a}` would create a block on each turn\nhelp: Pass an existing block parameter or move the call outside the block.",
+      c.word(node, 0),
+      "",
+    )
+    b.more(at.start, at.end, if c.alone == node or c.inside == 0 then "\nplaceholder: " else "\nplaceholder: 0")
+  }
+  return Checking.Found()
+}

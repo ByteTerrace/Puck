@@ -1,0 +1,6 @@
+// A seat gives what begins as zeros, and this begins as 3.
+module LayoutOfNoSeat
+struct Pad { x: u32 = 3 }
+// says T016 placeholder
+const pad: [u8; 32] = layout(Pad)
+fn first(at: u32 in 0..32) -> u8 { return pad[at] }

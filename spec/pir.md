@@ -1,0 +1,261 @@
+# PIR
+
+[PIR](../src/compiler/pir.puck) is the structured SSA form shared by x86-64 and SPIR-V.
+[Steps](../src/compiler/steps.puck) defines the spelling, operands and result
+of each instruction in [Pir](../src/compiler/pir.puck). [PirText](../src/compiler/pir_text.puck)
+and the [verifier](../src/compiler/verifier.puck) share that table.
+
+## 1. Modules, functions, regions
+
+A function body is a region with the function's parameters. Values are single-definition and visible in their region and nested regions. Only `if` and `loop` results escape.
+Each region ends with one terminator: `return` (functions), `yield` (`if`), or `next` (loops).
+
+## 2. Types
+
+| Type | Meaning |
+|---|---|
+| `bool` | true or false |
+| `i8 i16 i32 i64 i128 u8 u16 u32 u64 u128` | [two's-complement integers](arithmetic.md#3-integers) |
+| `fixed64 fixed32 unit64` | [Q48.16, Q16.16, Q2.62](arithmetic.md#2-fixed-point) |
+| `snorm16` | [normalized signed integer](arithmetic.md#conversions) |
+| `float16 float32` | IEEE floats (§4). `float16` is unavailable in interpreter, x86-64 ABI (`PIR04`), and target 1 (`PIR11`). |
+| `ptr` | CPU address (§4, [layout](layout.md#2-sizes-and-alignment)) |
+| `Tx2 Tx3 Tx4` | 2-, 3-, or 4-lane vectors of non-`ptr` scalars |
+| `u8x32`, `u16x16`, `u32x8`, `u64x4` | 32-byte CPU vectors. Only `u64x4` is also a source type. |
+
+## 3. Instructions and the text form
+
+Write `module name` without braces, then push blocks, CPU items (§3.2)
+and functions. A push block has the form `push name size N { <off> <name>: <type> ... }`.
+A function starts with `fn @name(params) -> (results) effect <eff>`.
+Optional clauses follow in order, `stage` (with `local` for compute),
+`push`, `inbound`, `depth` with `calls`, and `takes`.
+
+Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
+
+- `%own: ptr 777` gives known backing bytes; `%of: ptr 8 by %n` gives `8 × %n` bytes (`%n: u64 < 2^32`). `%q = offset %p + 0 holds 8 by %n` and `load ptr 777, %c + 8` propagate sizes. In `split` bodies, `load ptr 777 buffer 2, %c + 8` marks disjoint numbered buffers.
+- Comments start with `#`; apostrophes distinguish generated names; dots separate module and member.
+- Print one instruction per line, 2 spaces per region depth, blank line between top-level items, decimal integers, `(a, b)` vectors, and shortest exact-bit fixed/float literals.
+
+See [arithmetic](arithmetic.md) for numeric results.
+Scalars can broadcast in arithmetic. Integer `add sub mul shl` and `unit64`
+`add sub` accept `.wrap`. Integer `add sub mul` also accept `.sat`.
+Only `const ptr null` denotes a literal address.
+
+Conversions preserve lane count. The verifier accepts these pairs, subject
+to the effect limits in §4.
+
+| Instruction | From → to |
+|---|---|
+| `convert` | Integer → wider integer of the same signedness, or unsigned → wider signed |
+| `convert` | Integer → any fixed point, `fixed32` → `fixed64`, `fixed64` ↔ `unit64`, `snorm16` → `fixed32` or `fixed64` |
+| `convert` | Numeric type (including `snorm16`) → `float16` or `float32`, excluding identity conversions |
+| `convert` | `ptr` ↔ `u64` (§3.2) |
+| `narrow` | Integer → a smaller width or different signedness, or `fixed64` → `fixed32`. Both saturate. |
+| `wrap` | Any two distinct integer types, modulo the result width |
+| `round`, `floor` | Fixed point → integer |
+| `raw` | `i64` ↔ `fixed64` or `unit64`, `fixed32` → `i32`, and scalar `float32` → `u32` (CPU only) |
+
+- `eq ne lt le gt ge` take two scalars of the same type except `ptr`
+  and return `bool`.
+- `popcount lzcnt tzcnt` take and return scalar `u32` or `u64`.
+  `bswap` also accepts `u16` and, on the CPU, `u32x4`.
+- `sqrt` on `u128` rounds to nearest and caps at `i64.MAX`. `isqrt` on
+  `u64` rounds down. `direction` takes a `unit64` vector.
+- `hash` requires an open operand (`PIR04`).
+- `lanes.eq` gives all ones for equal lanes and zero otherwise.
+  `lanes.blend` selects the first data lane for all ones and the second
+  for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
+  eight-byte group into `u64x4`. `lanes.bits` packs the top bit of each
+  byte into `u32`. `lanes.least` returns the smallest lane.
+- `disjoint` tests byte ranges given as two address and `u64` size pairs.
+- For `shade` in `gpu` code, `sqrt sin cos exp fract` take one operand,
+  `atan2 pow` take two and `smoothstep` takes three. Operands and result share one
+  `float32` scalar or vector type. Angles use radians. `shade floor` and
+  `shade nearest` saturate each lane to `i32` or `u32` and map NaN to the least value.
+- `if` may omit `else` only without results. `guessed` marks a
+  data-dependent branch and `mostly` a rare `else`. A fragment `discard`
+  stands alone before `yield` in a resultless `if` without `else` (`PIR05`).
+
+### 3.1 Loops
+
+`%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }`
+runs at least once. The optional `u32` index starts at zero. Return the
+carried values when `while` is false or after `N` iterations.
+
+`bound N` allows `1..=2³² − 1`. With `ends`, `N` may reach 2³² and `while`
+must exit by iteration `N` (interpreter check `PIR07`). `loop unbounded`
+requires `node`.
+
+### 3.2 CPU-only forms
+
+Declare immutable `table` data, [cells](abi.md#7-the-data-import-cell) and
+`extern` functions in that order. Puck imports use [binding slots](image.md#4-mapped-bindings).
+Only [executables](executables.md) can import OS symbols directly. An
+`inbound` convention selects a [thunk](abi.md#2-foreign-thunks).
+
+`lookup` reads a proved table index. `index %p, %i, s` computes
+`%p + %i × s` modulo 2⁶⁴ with `s ≥ 1`. `stack N[, %u]` reserves `N` bytes
+at 16-byte alignment and clears all or the first `%u` bytes. `fault %p`
+uses `ud1` with a zero-terminated location string.
+
+World code converts pointers to `u64` for overlap checks. Conversion back,
+cell and function addresses, atomics and indirect `callptr` calls require
+`node`. `split` is available to `sim` and `present` (§3.9).
+
+### 3.3 Proved facts
+
+`%d = prove %b, lo, hi[, nonzero]` names `%b` with inclusive bounds for
+each lane. The verifier checks types and `lo ≤ hi` (`PIR04`). It rejects
+claims that contradict known bounds (`PIR13`). Only constants and `prove`
+results supply bounds for the following checks.
+
+- Fixed-point `sqrt` needs a nonnegative operand.
+- Integer and fixed-point divisors must be nonzero. For signed `div` and
+  `rem`, exclude `−1` or prove the dividend exceeds `MIN`.
+- Shift counts must be below the lane width and table indices below the
+  entry count. Both must be nonnegative.
+
+Unmarked integer `add`, `sub`, `mul` and `shl` assert that the result fits.
+The back end trusts this assertion. The interpreter checks it (`FIX06`).
+Lowering can drop `.sat` or `.wrap` when the result fits. Allow for rounding
+bias when sizing fixed products before scaling.
+
+The front end and interpreter check `neg`, `abs`, `round`, `floor` and the
+order of `clamp` bounds (`FIX04` or `FIX06`).
+
+### 3.4 Words that threads share
+
+`atomic.exchange`, `atomic.add` (mod `2^w`), and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
+In `node` code, aligned 1/2/4/8-byte plain `load`/`store` preserve x86-TSO ordering (loads never pass loads, stores never pass stores/loads; only loads may pass earlier stores to different addresses, never across atomics).
+`load loose` and `store loose` read and write the members of a struct that is read or written whole. No other thread
+has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them.
+Signal between threads by a word of its own, never by a member of a struct that is assigned whole.
+`gap 3` behind the address says that no member has the next three bytes. A copy may take them along where the read and the
+write both say so, and a write may put zeros there.
+Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent `u32`/`u64` loads/stores used solely as `u32x4`/`u64x4` lanes into one unordered vector access.
+
+### 3.5 Integers of 128 bits, and longer ones
+
+Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([WideIntegers](../src/compiler/checker/wides.puck)).
+`mul.wide`, `clmul`, `crc32`, `bits.deposit`, `bits.extract`, `add.carry`, and `sub.borrow` work in every non-`gpu` effect.
+On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [`Deposits.lower`](../src/compiler/deposits.puck) emits plain ops for constant masks or a branchless loop for dynamic masks.
+On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table T, t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors. Preserve carry `bool` across flag-clobbering ops.
+
+### 3.6 Steps not every processor has
+
+`node` only (`PIR08`), lanes lowest first:
+
+| Text | Meaning |
+|---|---|
+| `%x = sha256.rnds2 %hgdc, %feba, %wk` | two rounds over `(h,g,d,c)`, `(f,e,b,a)`, and schedule+const in lanes 0..1 → new `(f,e,b,a)` |
+| `%x = sha256.msg1 %a, %b` | add σ0 of next word (`%b[0]` after last) |
+| `%x = sha256.msg2 %a, %b` | add σ1 of `%b[2]`, `%b[3]`, then first two results |
+| `%x = cpuid %leaf, %subleaf` | `u32x4` `(eax, ebx, ecx, edx)` (interpreter: zeros) |
+| `%x = xcr0` | `u64` `XGETBV(0)` (check `OSXSAVE` first; interpreter: `0`) |
+
+Guard `sha256.*` with CPUID leaf 7, `ebx` bit 29.
+
+### 3.7 What a call hands over
+
+```
+fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { … call @each'takes'do(%i) … }
+
+%sum2 = call @each(%n) with call @total'block1 carried(%sum) shared(%step) -> (u32)
+```
+
+`takes` declares open `call` or `type` (§3.8) params filled in order by `with`. Supplied functions take open params, `carried`, then `shared`, returning open results then updated `carried`.
+After linking, [Versions](../src/compiler/supplied.puck) specializes each call site (leaving an empty export stub), so back ends see only plain calls (`PIR04`, `PIR09`).
+
+### 3.8 Types left open
+
+```
+fn @swap(%of: ptr, %n: u64) -> () effect sim takes type @swap'of'T {
+  %a = load open0, %of + 0
+  %b = load open0, %of + 0 past 1 of open0
+  …
+}
+call @swap(%v, %n) with type {u32, u8} carried() shared()
+```
+
+`open0`/`open1` values support `const` (zero), `load`, `store`, `select`, `hash`, all `Compare` ops (`eq ne lt le gt ge`), calls, results, and region carries (`PIR04`).
+Shapes encode layout (`[S, n]`, `{S, S}`, `align n`); offsets use `past n of S`, `past part n of S`, and `index %p, %i, of S`.
+Before [Versions](../src/compiler/supplied.puck), [Closed](../src/compiler/closed.puck) specializes per shape (e.g. `@swap'u32.u8`).
+
+### 3.9 Steps on several cores
+
+`%s = split @f, %c, %n, g` runs `0..%n` across cores via `@f: (ptr, u32, u32, u32) -> (u32)` (`context, from, to, place 0..15`) with minimum grain `g ≥ 1`.
+See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and [Split](../src/compiler/shares.puck) for loop eligibility.
+
+### 3.10 Byte loops
+
+[Abreast](../src/compiler/abreast.puck) vectorizes independent CPU loops into the 32-byte vectors of §2.
+All four support `const load store add.wrap sub.wrap min max and or xor`
+and the five `lanes.` operations above. The following limits apply to the
+additional operations Abreast emits directly. Shifts take a constant
+from zero up to but excluding the lane width in bits.
+
+| Vector | `add.sat sub.sat` | `mul.wrap` | `shl.wrap shr` |
+|---|---|---|---|
+| `u8x32` | yes | no | no |
+| `u16x16` | yes | yes | yes |
+| `u32x8` | no | yes | yes |
+| `u64x4` | no | no | yes |
+
+Ordinary `u64x4` code also admits saturating sums and differences.
+The [x86 selector](../src/compiler/packed.puck) implements them lane by lane.
+
+### 3.11 Functions that call themselves
+
+`fn @f(…) -> (…) effect sim depth 200 counted calls 4097 { … }`:
+- `depth N counted`: runtime-tracked max open depth `N` across counted cycle members.
+- `depth N`: statically proved max open depth between counted calls.
+- `calls M`: max total cycle calls per external entry (drives [longest time](budget.md#2-the-plans-budget-section)).
+
+Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Linker](../src/compiler/linker.puck)); interpreter enforces them.
+
+## 4. Effects and the verifier
+
+Effects propagate transitively across imports and are stored in interfaces.
+
+| Effect | Capabilities | Types | Memory |
+|---|---|---|---|
+| `pure` | computation | no floats | `lookup` only |
+| `sim` | memory | no floats | `stack`, `lookup`, `load/store/offset/index` on locals/`ptr` params, table reads |
+| `floats` | floats | all | `lookup` only |
+| `present` | memory + floats | all | as `sim` |
+| `node` | all CPU ops | all | all |
+| `gpu` | float + GPU ops | `bool i32 u32 float32 float16 i64 u64 fixed64 unit64` + vectors, scalar `i128/u128` intermediates | push blocks, `shown`/`computed` in entries and inlined callees that declare `push` |
+
+Foreign externals require `node`. Verifier checks types, counts, terminators, cycle depths, forbids calls to entries/`inbound`, and duplicate push names. Functions/externals share one namespace; tables/cells/CPU functions share another.
+
+## 5. GPU entries, bindings and push blocks
+
+| Stage | Parameters | Results |
+|---|---|---|
+| `vertex` | `i32 @vertex_index`, `i32 @instance_index`, `T @location(n)` | one `float32x4 @position`, `T @location(n)` |
+| `fragment` | `float32x4 @frag_coord`, `T @location(n)` | `T @location(n)`, optional `float32 @frag_depth` (authoring/Vulkan rule: `≤ @frag_coord.z`, not checked by [Verifier](../src/compiler/verifier.puck)) |
+| `compute local(x, y, z)` | `u32x3 @global_id`, `@local_id`, `@group_id` | none, or `T @element(n)` (`1 ≤ n ≤ 65535 × 64`, `local(64, 1, 1)`, `@global_id`, push `work: u32`) |
+
+Bindings and nonnegative locations are unique per direction (`PIR10`; inputs/outputs may reuse numbers). Workgroup sizes ≥ 1. Push blocks use [std430](layout.md#2-sizes-and-alignment) ([frame push block](frame.md#3-what-a-shader-reads)).
+
+## 6. Lowering to SPIR-V
+
+[Target 1](frame.md#2-the-gpu-subset) requires numeric 32-bit interfaces/push blocks; rejects `float16`, `bool` ordering (`PIR11`), and non-float divisors not proved constant, `> 0`, or `< -1`.
+
+- Signed `rem` is refused (`PIR11`) if operands may be negative (unreliable on NVIDIA).
+- `clamp` emits `max` then `min` rather than `Clamp` to avoid poison.
+- Float `ne` emits `OpFUnordNotEqual`.
+- Function calls are always inlined.
+- [Compute output](../src/compiler/shaders.puck) at `@element(n)` starts at
+  word `work + global_id.x × words(T)` in set 0 binding 1. Guard the kernel
+  with `global_id.x < n`. A later `computed T, %i` reads at word `%i` of
+  that buffer. [Shader code](../src/compiler/shader_code.puck) uses the
+  source pass's offset and the requested index.
+- `shown` reads a `NonWritable` `u32[]` `StorageBuffer` at set 0 binding 0.
+
+Device rounding applies to `+ - ×` and integer conversion to float.
+Division is within 2.5 ulp for `|d| ∈ [2^-126, 2^126]`.
+Negation, absolute value, minimum, maximum and comparisons are exact.
+Subnormals may flush. Infinity and NaN results are unspecified.
+Without `NoContraction`, devices may fuse or reassociate operations.

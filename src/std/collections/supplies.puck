@@ -1,0 +1,281 @@
+/// Memory for a job that puts many things into many lists, and asks once, at its end, whether there was enough.
+///
+/// Such a job writes what it means and no more. A [Supply] takes the memory from a source, and remembers when that has
+/// none:
+///
+///     struct Job { supply: Supplies.Supply names: Lists.List(Name) }
+///
+///     positional fn read(j: &Job, text: [u8]) { ... j.supply.push(&j.names, name) ... }
+///
+///     let job = stack(Job)
+///     let fits = job.supply.run(from = &arena.source, work = () { job.read(text) })
+///     if not fits { return none }
+///
+/// Check the result of [run]. It restores the previous supply, so `let _ =` would lose a shortage. A supply gives
+/// memory only during a [run], or once it is [open]: otherwise the first list that has to grow ends the program with a
+/// fault that names `supply_outside_a_run`, also where there is memory enough, so the first try finds it.
+///
+/// Some work has no end in one place: a compiler puts rows into its tables in a hundred functions, each called when its
+/// turn comes. Whoever keeps such tables keeps an arena and a supply beside each other, and [open]s the supply on it.
+/// Then nobody makes sure that [Supply.short] is asked, so ask it wherever something is finished and handed on:
+///
+///     struct Desk { arena: Arenas.Arena room: Supplies.Supply rows: Lists.List(Row) }
+///
+///     positional fn begin(d: &Desk) {
+///       d.arena.reset(0)
+///       d.rows = Lists.List(memory = [])
+///       d.room.open(&d.arena.source)
+///     }
+///
+///     positional fn is_whole(d: &Desk) -> bool { return not d.room.short }
+///
+/// Once the source has run out, the supply gives nothing more, and the job goes on to its end with what it has: a push
+/// that needs memory leaves the list as it was, and [zeros] gives an empty view. So a job may not trust that what it
+/// put into a list is there, and what it made is of no use if [run] returns `false`. Where one list alone is filled,
+/// the functions of [Growable] do without a supply, and say at once whether there was memory.
+///
+/// The error that stays until somebody asks is an old idea: `ferror` of C, `bufio.Writer` of Go, and `mallocFailed` of
+/// SQLite, which is this one.
+module Supplies
+import Arenas
+import Growable
+import Lists
+import Memory
+import Sorts
+import Spans
+import Texts
+import Views
+
+/// Where a job gets its memory. A new one gives none before [run] or [open].
+export struct Supply {
+  /// The source of the run under way, to hand on to code that takes one. Look at [short] first, and call [mark_short]
+  /// if that code had no memory.
+  from: Memory.Source
+  /// Whether a run is under way, or the supply was opened.
+  is_open: bool
+  /// Whether the source had no memory at some time in this run, or since the supply was opened.
+  short: bool
+}
+
+/// Does [work], during which the supply takes memory from [from], and returns whether there was enough of it. After it
+/// the supply is as it was before, so a run may stand in another one.
+export fn run(of: &Supply, from: &Memory.Source, work: fn()) -> bool {
+  let before = stack(Supply)
+  before = of
+  of.from = from
+  of.is_open = true
+  of.short = false
+  work()
+  let fits = not of.short
+  of = before
+  return fits
+}
+
+/// Has the supply take memory from [from] from now on, for work without an end in one place. It forgets that it was
+/// short, so ask that before. An arena that [from] belongs to must stay where it is.
+export positional fn open(of: &Supply, from: &Memory.Source) { of = Supply(from = from, is_open = true, short = false) }
+
+/// Has the run under way fail, as something that it needs did not get its memory.
+export positional fn mark_short(of: &Supply) {
+  if not of.is_open { supply_outside_a_run() }
+  of.short = true
+}
+
+// Ends the program with a fault, for which a loop past its bound is the only way. What is reported is the name of this
+// function, so the name says what is wrong.
+fn supply_outside_a_run() { while true bound 1 { } }
+
+/// Puts [item] at the end of [to].
+export positional fn push(of: &Supply, to: &Lists.List(T), item: T) where T in zeroed {
+  if not to.push(item) { push_grown(&of, &to, item) }
+}
+
+// Does [push] where the list is full. As a function of its own it leaves [push] small enough to stand in its callers.
+positional fn push_grown(of: &Supply, to: &Lists.List(T), item: T) where T in zeroed {
+  if not gives(&of) or not Growable.push(to = &to, item = item, from = &of.from) { of.mark_short() }
+}
+
+// Whether the supply still gives memory.
+positional fn gives(of: &Supply) -> bool { return of.is_open and not of.short }
+
+/// Puts all of [items] at the end of [to], in their order.
+export positional fn push_all(of: &Supply, to: &Lists.List(T), items: [T]) where T in zeroed {
+  if to.push_all(items) { return }
+  if not gives(&of) or not Growable.push_all(to = &to, items = items, from = &of.from) { of.mark_short() }
+}
+
+/// The place that [put] returns where there was no memory.
+export const nowhere: u32 = greatest(u32)
+
+/// Puts [item] at the end of [to] and returns its place there, or [nowhere] if there is no memory.
+export positional fn put(of: &Supply, to: &Lists.List(T), item: T) -> u32 where T in zeroed {
+  let at = to.count
+  if to.push(item) { return at }
+  push_grown(&of, &to, item)
+  return if to.count > at then at else nowhere
+}
+
+/// Puts all of [items] at the end of [to], in their order, and returns where they lie there. That is an empty span if
+/// there is no memory.
+export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spans.Span where T in zeroed {
+  let at = to.count
+  of.push_all(&to, items)
+  return Spans.since(at = at, end = to.count)
+}
+
+/// Gives [list] room for at least [least] elements, so that it does not move until it has more.
+export positional fn reserve(of: &Supply, list: &Lists.List(T), least: u64) where T in zeroed {
+  if least <= length(list.memory) { return }
+  if not gives(&of) or not Growable.reserve(of = &list, least = least, from = &of.from) { of.mark_short() }
+}
+
+/// Has [list] go on in memory of this supply. Its elements may lie elsewhere now, such as on the stack or in an arena
+/// that is reset soon. If there is no memory it is empty.
+export positional fn take_in(of: &Supply, list: &Lists.List(T)) where T in zeroed {
+  let given = list.used()
+  list = Lists.List(memory = [])
+  of.push_all(&list, given)
+}
+
+/// Returns [count] elements whose bytes are all zero, or none of them if there is no memory. The checker does not know
+/// how many came: `if length(all) != count { return }` tells it, and needs nothing else, as the supply is short then.
+export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
+  if gives(&of) { if let all = room([T; count], &of.from) { return all } }
+  of.mark_short()
+  return []
+}
+
+/// Sorts [items] stably by [less]. If the scratch space does not fit, marks [of] short and leaves [items] as they were.
+export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool) where T in any {
+  let scratch: &[u32] = of.zeros(2 * length(items))
+  Sorts.sort_with_scratch(items = items, scratch = scratch, less = less) else { of.mark_short() }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let r = stack(Supply)
+  r.open(&arena.source)
+  let values = stack([u32; 8])
+  values[7] = 1
+  r.sort(items = values, less = (a, b) { a > b })
+  not r.short and values[0] == 1
+  r.sort(items = values, less = (a, b) { a < b })
+  r.short and values[0] == 1
+}
+
+/// Returns a copy of [items] in memory of its own, or none of them if there is no memory. As the owner of the supply
+/// asks for that at the end, nobody else has to.
+export positional fn copy(of: &Supply, items: [T]) -> &[T] where T in zeroed {
+  let made: &[T] = of.zeros(length(items))
+  Views.copy_items(to = made, from = items) else { return [] }
+  return made
+}
+
+/// Returns the texts of [parts] as one text, one right behind the other, or an empty one if there is no memory.
+export positional fn joined(of: &Supply, parts: [[u8]]) -> [u8] {
+  var count: u64 = 0
+  for part in parts { sat(count += length(part)) }
+  let all: &[u8] = of.zeros(count)
+  var at: u64 = 0
+  for part in parts {
+    let to = &all[at..] else { return [] }
+    Views.copy(to = to, from = part) else { return [] }
+    sat(at += length(part))
+  }
+  return all
+}
+
+/// Puts [number] in decimal digits at the end of [to].
+export positional fn push_number(of: &Supply, to: &Lists.List(u8), number: T) where T in integer {
+  of.push_all(&to, Texts.decimal(number, stack([u8; Texts.longest_number])))
+}
+
+/// Returns [number] in decimal digits, or an empty text if there is no memory.
+export positional fn decimal(of: &Supply, number: T) -> [u8] where T in integer {
+  return of.copy(Texts.decimal(number, stack([u8; Texts.longest_number])))
+}
+
+/// Returns [bytes] in lowercase hexadecimal digits, two for each, or an empty text if there is no memory.
+export positional fn hex(of: &Supply, bytes: [u8]) -> [u8] {
+  let made = stack(Texts.Writer(to = of.zeros(sat(2 * length(bytes)))))
+  made.write_hex(bytes)
+  return made.written() else ""
+}
+
+// In an arena of [bytes] bytes, a job has either all that it put in, or the supply says that there was too little,
+// which it never does where there is plenty. A run that fails leaves the one around it as it was.
+property(steps: [u8], bytes: u32 in 0..=4096) {
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 4096])[0..bytes])
+  let large = stack(Arenas.Arena)
+  large.over(stack([u8; 65536]))
+  let job = stack(Job)
+  let fits = job.supply.run(from = &small.source, work = () { job.fill(steps) })
+  if fits { job.has(steps) } else { bytes < 4096 }
+  var inner = true
+  var went_on = false
+  let outer = job.supply.run(from = &large.source, work = () {
+    inner = job.supply.run(from = &small.source, work = () { job.supply.mark_short() })
+    job.fill(steps)
+    went_on = not job.supply.short
+  })
+  went_on and outer and not inner and job.has(steps)
+}
+
+// An open supply goes on until its memory ends, says so from then on, and forgets it when it is opened again.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let list = stack(Lists.List(u32))
+  desk.put(&list, 7) == 0
+  desk.put(&list, 8) == 1
+  desk.put_all(&list, [9, 10]) == Spans.Span(at = 2, count = 2)
+  let own = desk.copy(list.used())
+  let _ = list.set(index = 0, item = 1)
+  length(own) == 4 and own[0] == 7 and own[3] == 10
+  let other = stack(Lists.List(memory = stack([5u32, 5]), count = 2))
+  desk.take_in(&other)
+  desk.push(&other, 6)
+  other.count == 3 and other.get(0) == 5 and other.get(2) == 6
+  desk.joined(["ab", "", "c"]) == "abc"
+  desk.reserve(&other, 20)
+  length(other.memory) >= 20 and other.count == 3 and other.get(2) == 6
+  let text = stack(Lists.List(u8))
+  desk.push_number(&text, -120i32)
+  desk.push_number(&text, 7u8)
+  text.used() == "-1207"
+  desk.decimal(-120i32) == "-120" and desk.hex([0, 0xAF]) == "00af"
+  not desk.short
+
+  let none: &[u8] = desk.zeros(1000)
+  length(none) == 0 and desk.short
+  desk.put(&stack(Lists.List(u32)), 1) == nowhere
+  desk.put_all(&stack(Lists.List(u32)), [1]) == Spans.Span()
+  desk.joined(["ab", "c"]) == ""
+  desk.open(&arena.source)
+  not desk.short
+}
+
+struct Job { supply: Supply each: Lists.List(u32) all: Lists.List(u8) more: &[u16] own: &[u8] }
+
+positional fn fill(j: &Job, steps: [u8]) {
+  j.each = Lists.List(memory = [])
+  j.all = Lists.List(memory = [])
+  for step in steps {
+    j.supply.push(&j.each, step)
+    j.supply.push_all(&j.all, [step, 1, step])
+  }
+  j.more = j.supply.zeros(length(steps))
+  j.own = j.supply.copy(steps)
+}
+
+positional fn has(j: &Job, steps: [u8]) -> bool {
+  return length(j.more) == length(steps)
+      and j.own == steps
+      and j.each.count == length(steps)
+      and j.all.count == 3 * length(steps)
+      and all(for i in 0..length(steps) { j.each.get(i) == steps[i] and (j.all.get(3 * i + 2) else 0) == steps[i] })
+}

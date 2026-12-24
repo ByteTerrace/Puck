@@ -1,0 +1,29 @@
+// edits mend it
+// What `stack(value)` holds has to say its type.
+module Bad
+struct Span { low: u32 = 0 high: u32 = 0 } where low <= high
+fn empty() -> u64 {
+  // says T011 placeholder
+  let s = stack([])
+  return length(s)
+}
+fn typed() -> u32 {
+  // says T016 placeholder
+  let s = stack([u8])
+  return s[0]
+}
+fn made() -> u32 {
+  // says T011 placeholder
+  let s = stack([for i in 0..4 { i }])
+  return 0
+}
+fn mixed() -> u32 {
+  // says T001 placeholder
+  let s = stack([1u32, true])
+  return s[0]
+}
+fn unproved(low: u32, high: u32) -> u32 {
+  // says R021 placeholder
+  let s = stack(Span(low = low, high = high))
+  return s.low
+}

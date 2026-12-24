@@ -1,0 +1,107 @@
+/// Reads `pairs.txt`: what of a file of ours stands for what of the sources, where the code itself does not say so. The
+/// head of that file says how it is written. The module is raw because [Shell] is.
+raw module Pairs
+import Lists
+import Models
+import Shell
+import Texts
+
+/// What C headers are read for a system.
+export struct Headers { system: [u8] = "" words: [u8] = "" }
+
+/// A file of ours that is compared.
+export struct File { system: [u8] = "" path: [u8] = "" }
+
+/// The official names of a function of ours with `; ` between them, or why nothing is compared.
+export struct Named { file: u32 = 0 ours: [u8] = "" real: [u8] = "" why: [u8] = "" }
+
+/// Two structures and the pairs of their [members]. One that is [longer] goes on past the struct of the source.
+export struct Twin { file: u32 = 0 ours: [u8] = "" theirs: [u8] = "" members: [u8] = "" longer: bool = false }
+
+/// A sum of the source, and the piece of our code that marks what is equal to it. Of a [room] ours may be more.
+export struct Number { file: u32 = 0 sum: [u8] = "" piece: [u8] = "" room: bool = false }
+
+/// What is not compared, and why.
+export struct Left { file: u32 = 0 what: [u8] = "" why: [u8] = "" }
+
+export struct Pairs {
+  headers: Lists.List(Headers)
+  files: Lists.List(File)
+  functions: Lists.List(Named)
+  twins: Lists.List(Twin)
+  numbers: Lists.List(Number)
+  left: Lists.List(Left)
+}
+
+/// Reads the part of [r] up to the next [at], or all of it if there is none. Neither the part nor what is left has
+/// blanks around it.
+export positional fn cut(r: &Texts.Cursor, at: u8) -> [u8] {
+  let part = r.read_part(at)
+  r.rest = Texts.trimmed(r.rest)
+  return Texts.trimmed(part)
+}
+
+/// Reads [text] to [p]. Returns `false` once it said which line is wrong.
+export positional fn read(m: &Shell.Shell, text: [u8], p: &Pairs) -> bool {
+  let lines = stack(Texts.Cursor(rest = text))
+  var number: u32 = 0
+  while lines.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    sat(number += 1)
+    if line == "" or (line[0] else '#') == '#' { continue }
+    if not read_line(&m, &p, line) {
+      Models.told(&m, ["pairs.txt:", m.room.decimal(number), ": unknown line: `", line, "`"])
+      return false
+    }
+  }
+  return true
+}
+
+positional fn read_line(m: &Shell.Shell, p: &Pairs, line: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = line))
+  let word = cut(&r, ' ')
+  if word == "headers" {
+    let system = cut(&r, ' ')
+    m.room.push(&p.headers, Headers(system = system, words = r.rest))
+    return true
+  }
+  if word == "file" {
+    let system = cut(&r, ' ')
+    m.room.push(&p.files, File(system = system, path = r.rest))
+    return true
+  }
+  if p.files.count == 0 { return false }
+  let file: u32 = sat(p.files.count - 1)
+  if word == "function" {
+    let ours = cut(&r, '=')
+    let sign = "none, "
+    let is_left = Texts.starts_with(text = r.rest, front = sign)
+    m.room.push(
+      &p.functions,
+      Named(
+        file = file,
+        ours = ours,
+        real = if is_left then "" else r.rest,
+        why = if is_left then (r.rest[length(sign)..] else "") else "",
+      ),
+    )
+    return true
+  }
+  if word == "struct" or word == "longer" {
+    let ours = cut(&r, '=')
+    let theirs = cut(&r, ':')
+    m.room.push(&p.twins, Twin(file = file, ours = ours, theirs = theirs, members = r.rest, longer = word == "longer"))
+    return true
+  }
+  if word == "number" or word == "room" {
+    let sum = cut(&r, ':')
+    m.room.push(&p.numbers, Number(file = file, sum = sum, piece = r.rest, room = word == "room"))
+    return true
+  }
+  if word == "left" {
+    let what = cut(&r, ':')
+    m.room.push(&p.left, Left(file = file, what = what, why = r.rest))
+    return true
+  }
+  return false
+}

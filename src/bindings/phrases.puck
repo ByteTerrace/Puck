@@ -1,0 +1,46 @@
+/// Texts that the generators of bindings put together, and the folder of the checkout that they work on. The module is
+/// raw because [Shell] is.
+raw module Phrases
+import Lists
+import Paths
+import Shell
+import Texts
+
+/// Puts all of [parts] behind [to].
+export positional fn add(m: &Shell.Shell, to: &Lists.List(u8), parts: [[u8]]) {
+  for one in parts { m.room.push_all(&to, one) }
+}
+
+/// [number] with `0x` and capital digits.
+export positional fn hexadecimal(m: &Shell.Shell, number: u128) -> [u8] {
+  let digits = stack([u8; Texts.longest_number])
+  return m.room.joined(["0x", Texts.hexadecimal(value = number, least = 1, capitals = true, to = digits)])
+}
+
+/// Reads and advances [r] past a decimal number, or returns `none` without advancing if none begins here.
+export positional fn next_number(r: &Texts.Cursor) -> u32? {
+  let digits = first_position(for c in r.rest where not Texts.is_digit(c = c)) else wrap(u32(length(r.rest)))
+  let number = Texts.parse_u64(text = r.rest[0..digits] else "") else { return none }
+  let _ = r.read_bytes(digits)
+  return u32(min(number, greatest(u32)))
+}
+
+/// The folder of the checkout: the nearest above the folder that the command runs in, or above the program. Empty if
+/// there is none.
+export positional fn home(m: &Shell.Shell) -> [u8] {
+  if let there = above(&m, m.here) { return there }
+  if let there = above(&m, Paths.folder_of(m.own_path())) { return there }
+  return ""
+}
+
+const sign: [u8] = "/src/std/memory/memory.puck"
+
+positional fn above(m: &Shell.Shell, from: [u8]) -> [u8]? {
+  var at = from
+  for _ in 0..64 {
+    if Shell.is_file(m.room.joined([at, sign])) { return at }
+    if at == "" { break }
+    at = Paths.folder_of(at)
+  }
+  return none
+}

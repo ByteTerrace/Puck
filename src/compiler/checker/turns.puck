@@ -1,0 +1,424 @@
+/// What the turns of a loop do to the variables that it takes along. In front of a loop nothing is known of them in its
+/// body but where their types say that they lie. What more there is comes from walking a turn on trial:
+///
+/// What a turn adds to a variable that the loop does nothing else with: its [Gains.Gain], which says for any number of
+/// turns how far that comes. The trial forgets at each step where the variable lies, so it is the same for all turns.
+///
+/// Which variables lie as they lay before the loop, beside each other and beside others: `low <= high` of a search.
+/// That holds in each turn if a turn that begins with it ends with it, so what does not is taken out, and the rest is
+/// tried again until nothing falls.
+///
+/// [Statements] walks. What stands here says what a turn begins with, and looks at where it ends.
+module Turns
+import Edges
+import Witnesses
+import Bounds
+import Checking
+import Expressions
+import Gains
+import Learned
+import Numbers
+import Peopled
+import Pir
+import Places
+import Records
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+
+/// The most turns that a loop can say.
+export const most_turns: i64 = greatest(u32)
+
+/// A loop, as far as it is known.
+export struct Loop {
+  node: u32
+  body: u32
+  nth: u32 = 0                 /// Which of the loops of its function it is.
+  limit: i64 in 0..=most_turns  /// The most turns that its step says, or 0 for a `while` without a limit,
+  turns: i64 in 0..=most_turns  /// and the most that it can take.
+  merged: Spans.Span = Spans.Span()  /// The locals that it takes along, in [Checking.Checking.merged].
+  starts: u32 = 0              /// What they stood for in front of it, in [Checking.Checking.ended].
+  gains: u32 = nowhere         /// What a turn adds to them, there too, or [Pir.nowhere] if nobody knows.
+  pairs: Spans.Span = Spans.Span()  /// What it leaves standing, in [Checking.Checking.pairs].
+  leaves: bool = false         /// Whether its body may leave a turn before it ends.
+  params: u32 = 0              /// Where the values that a turn begins with stand in [Checking.Checking.args],
+  noted: u32 = 0               /// and what [note] noted of them in [Checking.Checking.ended],
+  stood: u32 = 0               /// and how many pairs stood then.
+  // Of one that counts.
+  name: u32 = 0
+  type: Checking.Said = Checking.Said()  /// Of its counter,
+  range: Bounds.Range = Bounds.Range()   /// where that lies in the body,
+  first: Checking.Found = Checking.Found()  /// where it begins,
+  end: Checking.Found = Checking.Found()    /// where it ends,
+  extra: i256 in 0..=1 = 0              /// and 1 if it reaches that.
+  to: u32 = nowhere            /// The value where it would end if its limit sufficed,
+  last: u32 = nowhere          /// and where it ends.
+  is_indexed: bool = false     /// Whether both of those are numbers.
+  narrows: bool = false        /// Whether a turn says something of the end: it is the same in each.
+  walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,
+  table: u32 = 0               /// or 1 more than the number of the table that it goes over,
+  each: u32 = 0                /// and what an element is called.
+  people: Peopled.Round = Peopled.Round()  /// The population whose members it goes over, if it does.
+  // Of one that asks.
+  asks: u32 = nowhere          /// Its condition.
+  count: u32 = nowhere         /// The local that holds how many turns it took.
+  over: u32 = nowhere          /// The local that says whether it took too many, if there is something to do about it.
+  known: u32 = 0               /// How many rows of [Learned.Learned.memory] there were in front of it.
+}
+
+/// Whether something says how many turns [loop_] can take.
+export positional fn is_limited(loop_: &Loop) -> bool { return loop_.asks == nowhere or loop_.limit != 0 }
+
+positional fn local(c: &Checking.Checking, loop_: &Loop, nth: u32) -> Checking.Local {
+  return c.locals.get(c.merged.get(loop_.merged.at + nth) else nowhere) else Checking.Local()
+}
+
+// ---- In front of the loop
+
+/// Notes what the variables of [loop_] are in front of it.
+export positional fn start(c: &Checking.Checking, loop_: &Loop) {
+  loop_.starts = c.ended.count
+  for k in 0..loop_.merged.count {
+    let at = c.merged.get(loop_.merged.at + k) else 0
+    let own = local(&c, &loop_, k)
+    let range = c.learned.range(&c.draft, own.value)
+    let steady = own.changes and is_counted(&c, own) and is_steady(&c, at, loop_.body, c.tree.node(loop_.node).next)
+    c.kept.push(&c.ended, Checking.End(value = own.value, range = range, steady = steady))
+  }
+}
+
+/// Whether a trial can say something of how much the variables gain.
+export positional fn is_worthwhile(c: &Checking.Checking, loop_: &Loop) -> bool {
+  for k in 0..loop_.merged.count {
+    let start = c.ended.get(loop_.starts + k) else { return false }
+    if start.steady and start.range != local(&c, &loop_, k).limits { return true }
+  }
+  return false
+}
+
+positional fn is_whole(c: &Checking.Checking, own: Checking.Local) -> bool {
+  let type = c.draft.code.type(own.value)
+  return own.value != nowhere and type.lanes == 1 and type.kind.is_integer()
+}
+
+// The same for a number that counts steps, as a fixed-point one does too.
+positional fn is_counted(c: &Checking.Checking, own: Checking.Local) -> bool {
+  let type = c.draft.code.type(own.value)
+  return is_whole(&c, own) or (own.value != nowhere and type.lanes == 1 and type.kind.is_fixed())
+}
+
+// Whether each assignment to the local [at] between [first] and [end] adds something to it: `n = n + a - b`.
+positional fn is_steady(c: &Checking.Checking, at: u32, first: u32, end: u32) -> bool {
+  var inner: u32 = 0
+  for node in first..max(first, end) {
+    if c.kind(node) == .Handed { inner = max(inner, c.tree.node(node).next) }
+    let cut = c.kind(node) == .Argument and c.tree.adds(node)
+    if c.kind(node) != .Assign and not cut { continue }
+    if not Records.lies_in(&c, c.target(node)).has(at) { continue }
+    // A handed block may run any number of times. A wrapped or saturated write need not add its operand.
+    if node < inner or cut or not is_step(&c, at, node) { return false }
+  }
+  return true
+}
+
+positional fn is_step(c: &Checking.Checking, at: u32, node: u32) -> bool {
+  let adds = c.tree.adds(node)
+  if Records.place(&c, c.target(node)).type.kind == .none or c.count(node) != (if adds then 1 else 2) { return false }
+  if not adds and c.kind(c.part(node, 0)) != .Name and c.kind(c.part(node, 0)) != .Select { return false }
+  var own: u32 = 0
+  each_term(&c, node, (term, is_less) {
+    if not is_less and own == 0 and Records.names_local(&c, term, at) {
+      own = 1
+    } else if names(&c, term, at) {
+      own = 2
+    }
+  })
+  return own == 1
+}
+
+// Has [do] look at each term of the sum that [node] assigns, from the last to the first, and whether that is subtracted.
+positional fn each_term(c: &Checking.Checking, node: u32, do: fn(term: u32, is_less: bool)) {
+  var rest = c.part(node, if c.tree.adds(node) then 0 else 1)
+  while c.kind(rest) == .Binary and c.count(rest) == 2 and (c.own(rest) == "+" or c.own(rest) == "-") bound nowhere {
+    do(term = c.part(rest, 1), is_less = c.own(rest) == "-")
+    rest = c.part(rest, 0)
+  }
+  do(term = rest, is_less = false)
+}
+
+/// Notes what the assignment [node] adds to a variable that the loop on trial only adds to, and has that stand for any
+/// value of its type. Returns `false` where that is not so, and nothing was done.
+export positional fn follows(c: &Checking.Checking, node: u32) -> bool {
+  if not c.tries { return false }
+  let place = Records.place(&c, c.target(node))
+  let at = place.locals.at
+  if place.locals.count == 0 { return false }
+  for k in 0..c.turn.merged.count {
+    if c.merged.get(c.turn.merged.at + k) != at { continue }
+    if not (c.ended.get(c.turn.ended + k) else Checking.End()).steady { return false }
+    var sum = Bounds.Range()
+    var is_own = true
+    each_term(&c, node, (term, is_less) {
+      if not is_less and is_own and Records.names_local(&c, term, at) {
+        is_own = false
+      } else {
+        sum = Bounds.result(if is_less then .subtract else .add, sum, added(&c, term, place.type))
+      }
+    })
+    let own = &c.locals.used()[at] else { return true }
+    let gain = (gain_of(&c, own.value) else Gains.Gain()).add(Gains.step(sum))
+    own.value = c.draft.value(c.draft.code.type(own.value), own.limits, own.label)
+    gains(&c, own.value, gain)
+    return true
+  }
+  return false
+}
+
+/// Where the number that [term] adds to a place of the type [to] lies: anywhere if that is not proved to be a number.
+export positional fn added(c: &Checking.Checking, term: u32, to: Checking.Said) -> Bounds.Range {
+  let tries = c.tries
+  c.tries = false
+  let found = Numbers.settled(
+    &c,
+    Expressions.expression(&c, term, Checking.Want(type = to.type, kind = to.kind)),
+    to.kind,
+    term,
+  )
+  c.tries = tries
+  if not c.goes_on() {
+    if c.is_unproved() { c.retry() }
+    return Bounds.any
+  }
+  let range = c.range(found)
+  return if range.is_empty() then Bounds.Range() else range
+}
+
+// What the turn on trial did by now to what [value] was when it began.
+positional fn gain_of(c: &Checking.Checking, value: u32) -> Gains.Gain? {
+  let all = c.gained.used()
+  for k in 0..length(all) {
+    let one = all[length(all) - 1 - k]
+    if one.value == value { return one.gain }
+  }
+  return none
+}
+
+/// Notes that the turn on trial made [value] by the steps [gain].
+export positional fn gains(c: &Checking.Checking, value: u32, gain: Gains.Gain?) {
+  c.kept.push(&c.gained, Checking.End(value = value, gain = gain))
+}
+
+positional fn either(a: Gains.Gain?, b: Gains.Gain?) -> Gains.Gain? {
+  let one = a else { return b }
+  return one.join(b else Gains.Gain())
+}
+
+/// Notes that [value] is what one of two ways gave, [a] or [b], or only one of them if the other does not get here.
+export positional fn meet(c: &Checking.Checking, value: u32, a: u32, b: u32) {
+  // Either arm can leave the variable alone. In that arm the step is zero.
+  let x = gain_of(&c, a) else Gains.Gain()
+  let y = gain_of(&c, b) else Gains.Gain()
+  gains(&c, value, x.join(y))
+}
+
+// ---- Trials
+
+/// Begins a turn of [loop_] with the values that its variables stand for now.
+export positional fn begin(c: &Checking.Checking, loop_: &Loop, tries_pairs: bool) {
+  c.turn = Checking.Turn(
+    merged = loop_.merged,
+    ended = c.ended.count,
+    pairs = if tries_pairs then loop_.pairs else Spans.Span(),
+    is_tried = c.turn.is_tried or tries_pairs,
+  )
+  for k in 0..loop_.merged.count {
+    let steady = (c.ended.get(loop_.starts + k) else Checking.End()).steady
+    c.kept.push(&c.ended, Checking.End(value = local(&c, &loop_, k).value, steady = steady))
+  }
+}
+
+/// Notes what the variables are where a turn ends, if the loop is on trial.
+export positional fn note(c: &Checking.Checking) {
+  let turn = c.turn
+  if c.tries {
+    for k in 0..turn.merged.count {
+      let own = c.locals.get(c.merged.get(turn.merged.at + k) else nowhere) else Checking.Local()
+      let end = &c.ended.used()[turn.ended + k] else { return }
+      end.gain = either(end.gain, gain_of(&c, own.value))
+    }
+  }
+  for k in 0..turn.pairs.count {
+    let pair = &c.pairs.used()[turn.pairs.at + k] else { return }
+    if pair.stands and not holds(&c, pair) { pair.stands = false }
+  }
+}
+
+positional fn holds(c: &Checking.Checking, pair: Checking.Pair) -> bool {
+  return c.learned.proves(&c.draft, now(&c, pair.low), pair.gap, now(&c, pair.high))
+}
+
+// The value of [side] just now.
+positional fn now(c: &Checking.Checking, side: Checking.Side) -> u32 {
+  return if side.is_local then (c.locals.get(side.at) else Checking.Local()).value else side.at
+}
+
+// The most values that are looked at together for what a loop leaves standing between them.
+const most_beside: u32 = 10
+
+/// Notes how the variables of [loop_] lie in front of it, beside each other and beside what its conditions name.
+export positional fn pair_up(c: &Checking.Checking, loop_: &Loop) {
+  loop_.pairs = Spans.Span(at = c.pairs.count)
+  let beside = stack([u32; most_beside])
+  var count: u32 in 0..=most_beside = 0
+  for k in 0..loop_.merged.count {
+    let own = local(&c, &loop_, k)
+    if count == most_beside { break }
+    if own.changes and is_whole(&c, own) {
+      beside[count] = c.merged.get(loop_.merged.at + k) else nowhere
+      count += 1
+    }
+  }
+  let written = count
+  if written == 0 { return }
+  // Those behind the written ones are values, since nothing changes them.
+  if loop_.asks == nowhere and loop_.end.gives == .value and count < most_beside {
+    beside[count] = loop_.end.value
+    count += 1
+  }
+  for at in 0..c.locals.count {
+    let own = c.locals.get(at) else { break }
+    if count == most_beside { break }
+    if any(for k in 0..written { beside[k] == at }) or own.root == 0 or not is_whole(&c, own) { continue }
+    if any(for k in written..count { beside[k] == own.value }) { continue }
+    var is_beside = is_asked(&c, &loop_, at) or is_known(&c, own.value)
+    // `var high = length(all)` begins as what `all` has, and one that begins as the lesser of two lies below both.
+    for k in 0..written {
+      if is_beside { break }
+      let other = c.locals.get(beside[k]) else { break }
+      let of = Learned.term(&c.draft, own.value).of
+      is_beside = other.value != nowhere
+          and (Learned.term(&c.draft, other.value).of == of or begins_beside(&c, other.value, of))
+    }
+    if is_beside {
+      beside[count] = own.value
+      count += 1
+    }
+  }
+  for a in 0..count {
+    for b in 0..count {
+      if a == b or (a >= written and b >= written) { continue }
+      let low = Checking.Side(at = beside[a], is_local = a < written)
+      let high = Checking.Side(at = beside[b], is_local = b < written)
+      let gap = c.learned.above(&c.draft, now(&c, low), now(&c, high))
+      if gap == least(i256) { continue }
+      c.kept.push(&c.pairs, Checking.Pair(low = low, high = high, gap = gap))
+      if gap > 0 { c.kept.push(&c.pairs, Checking.Pair(low = low, high = high, gap = 0)) }
+    }
+  }
+  loop_.pairs.count = sat(c.pairs.count - loop_.pairs.at)
+}
+
+// Whether the step that makes [value], with which a variable begins, says that it is at most or at least [of], as
+// `min(length(all), 9)` does.
+positional fn begins_beside(c: &Checking.Checking, value: u32, of: u32) -> bool {
+  for k in 0..u32(4) {
+    let one = Learned.beside(&c.draft, value, k & 1, k > 1) else { continue }
+    if Learned.term(&c.draft, one.of).of == of { return true }
+  }
+  return false
+}
+
+// Whether a condition of the loop names the local [at].
+positional fn is_asked(c: &Checking.Checking, loop_: &Loop, at: u32) -> bool {
+  for node in loop_.body..max(loop_.body, c.tree.node(loop_.body).next) {
+    if c.kind(node) == .If and names(&c, c.part(node, 0), at) { return true }
+  }
+  return loop_.asks != nowhere and names(&c, loop_.asks, at)
+}
+
+positional fn names(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  return any(for part in node..max(node, c.tree.node(node).next) { Records.names_local(&c, part, at) })
+}
+
+// Whether something is known of [value] beside another.
+positional fn is_known(c: &Checking.Checking, value: u32) -> bool {
+  let own = Learned.term(&c.draft, value).of
+  return own != nowhere and any(for fact in c.learned.facts.used() { fact.low == own or fact.high == own })
+}
+
+/// How many pairs of [loop_] still stand.
+export positional fn standing(c: &Checking.Checking, loop_: &Loop) -> u32 {
+  return count(for pair in Checking.pairs_of(&c, loop_.pairs) where pair.stands)
+}
+
+/// Has no pair of [loop_] stand.
+export positional fn fall(c: &Checking.Checking, loop_: &Loop) {
+  for k in 0..loop_.pairs.count { if let pair = &c.pairs.used()[loop_.pairs.at + k] { pair.stands = false } }
+}
+
+/// Has those pairs fall that hold here without that anybody says so.
+export positional fn drop_known(c: &Checking.Checking, loop_: &Loop) {
+  for k in 0..loop_.pairs.count {
+    let pair = &c.pairs.used()[loop_.pairs.at + k] else { return }
+    if pair.stands and holds(&c, pair) { pair.stands = false }
+  }
+}
+
+// ---- What is known
+
+/// Learns where the variables of [loop_] lie by now, after at most [turns] turns.
+export positional fn reach(c: &Checking.Checking, loop_: &Loop, turns: i256) {
+  for k in 0..loop_.merged.count {
+    let start = c.ended.get(loop_.starts + k) else { return }
+    let gain = gain(&c, &loop_, k) else { continue }
+    if start.range.is_empty() { continue }
+    let own = local(&c, &loop_, k).value
+    let range = gain.times(turns).from(start.range, c.draft.code.type(own).kind)
+    if c.witness { Witnesses.after_turns(&c, own, range) }
+    c.learned.refine(&c.draft, own, range)
+  }
+}
+
+// What a turn of [loop_] adds to the variable at [nth], if that is known.
+positional fn gain(c: &Checking.Checking, loop_: &Loop, nth: u32) -> Gains.Gain? {
+  let end = c.ended.get(loop_.gains + nth) else { return none }
+  return if loop_.gains != nowhere and end.steady then end.gain else none
+}
+
+/// Learns the pairs of [loop_] that stand, and what that leaves of the range of each variable: what is proved by a pair
+/// is not asked for, and so no condition says it.
+export positional fn stand(c: &Checking.Checking, loop_: &Loop) {
+  for pair in Checking.pairs_of(&c, loop_.pairs) {
+    let low = now(&c, pair.low)
+    let high = now(&c, pair.high)
+    if pair.stands and low != nowhere and high != nowhere { c.learned.at_most(&c.draft, low, pair.gap, high) }
+  }
+}
+
+/// Learns that what gains at most 1 in a turn does not get ahead of [counter], which was [ahead] less than where the
+/// loop begins to count when that began.
+export positional fn pace(c: &Checking.Checking, loop_: &Loop, counter: u32, ahead: i256) {
+  if counter == nowhere { return }
+  for k in 0..loop_.merged.count {
+    let start = c.ended.get(loop_.starts + k) else { return }
+    let gain = gain(&c, &loop_, k) else { continue }
+    let own = local(&c, &loop_, k)
+    if start.range.is_empty() or gain.all.high.near() > 1 or not is_whole(&c, own) { continue }
+    let gap = c.range(loop_.first).low.minus(Edges.of(ahead)).minus(start.range.high)
+    c.learned.learn(&c.draft, own.value, gap.near(), counter)
+  }
+}
+
+/// Notes for the loop around [loop_], which is on trial, what all turns of this one add to its variables.
+export positional fn gained(c: &Checking.Checking, loop_: &Loop) {
+  for k in 0..loop_.merged.count {
+    let start = c.ended.get(loop_.starts + k) else { return }
+    if not loop_.is_limited() {
+      // As many turns as it likes may add anything.
+      gains(&c, local(&c, &loop_, k).value, none)
+      continue
+    }
+    let all = (gain(&c, &loop_, k) else Gains.Gain()).times(loop_.turns)
+    gains(&c, local(&c, &loop_, k).value, (gain_of(&c, start.value) else Gains.Gain()).add(all))
+  }
+}

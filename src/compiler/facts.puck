@@ -1,0 +1,600 @@
+/// What is known of the values of a function where a pass stands in it: their ranges, how they lie to each other, and
+/// what the conditions around say.
+///
+/// Each fact is `low + gap <= high` between whole numbers, not between those of a processor (Bodik, Gupta and Sarkar,
+/// ABCD: Eliminating Array Bounds Checks on Demand, 2000). Only a sum that does not wrap says exactly where its result
+/// lies. One that wraps can still say a side.
+module Facts
+import Bounds
+import Edited
+import Evaluator
+import Lists
+import Pir
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+
+/// The number [plus] above the value [of], or that number alone where [of] is [Pir.nowhere].
+export struct Term { of: u32 = nowhere plus: i128 = 0 }
+
+/// The number or address `base + count * scale + past`, of 64 bits. [base] and [count] can be [Pir.nowhere].
+export struct Line { base: u32 = nowhere count: u32 = nowhere scale: u64 = 0 past: u64 = 0 }
+
+/// What is known of a value wherever it can be read.
+export struct About {
+  same: u32 = nowhere      /// The value whose bits it has, if that is another.
+  uses: u32 = 1
+  arm: u32 = nowhere       // What stands for it on the way through a loop that [Facts] looks at.
+  lined: bool = false      /// Whether [line] is set.
+  narrow: bool = false     /// Whether [range] is less than its type.
+  summed: bool = false
+  topped: bool = false
+  line: Line = Line()
+  range: Bounds.Range = Bounds.Range()
+  sum: Term = Term()       // What it is, exactly.
+  top: Term = Term()       // What it is at most.
+}
+
+export struct Fact { low: u32 high: u32 gap: i128 }
+
+export struct Facts {
+  about: Lists.List(About)
+  known: Lists.List(Fact)  /// What holds here. One who learns it for a region takes it back behind that.
+  tops: u32                // How many values have an [About.top].
+  left: u32                // How many steps [turning] may still look at for one question.
+  next: u32                // What [turns] asks of: the value that the next turn gets for a counter,
+  gain: i128               // how much more that is where the loop goes on, or -1 where that is not one number,
+  proved: bool             // and whether the sum is proved to fit.
+  wraps: bool              // Whether [gained] follows a sum that wraps, which holds in the low bits alone then.
+}
+
+// ---- Values
+
+/// Makes room for what is known of [value].
+export positional fn reach(f: &Facts, value: u32, room: &Supplies.Supply) {
+  while f.about.count <= value and not room.short bound nowhere { room.push(&f.about, About()) }
+}
+
+/// Whether [type] is one whole number of at most 64 bits.
+export positional fn is_word(type: Pir.Type) -> bool {
+  return type.lanes == 1 and type.kind.bytes() <= 8 and type.kind.is_integer()
+}
+
+/// The value that has the bits of [value], for all that have them.
+export positional fn class(f: &Facts, value: u32) -> u32 {
+  let about = &f.about.used()[value] else { return value }
+  return if about.same == nowhere then value else about.same
+}
+
+/// The number that [value] is, if it is a constant of one lane that is no floating-point number.
+export positional fn constant(c: &Edited.Code, value: u32) -> i128? {
+  let number = number_of(&c, value) else { return none }
+  let small: i128 = number else { return none }
+  return small
+}
+
+positional fn number_of(c: &Edited.Code, value: u32) -> i256? {
+  let step = c.step(c.maker(value))
+  let type = c.type(value)
+  if step.op != .constant or type.lanes != 1 or type.kind.is_float() { return none }
+  let bits = c.numbers.get(step.extra.at) else { return none }
+  return Evaluator.number(type.kind, bits)
+}
+
+/// Between which numbers [value] lies: none for one that [Bounds.whole] has no range for.
+export positional fn range(f: &Facts, c: &Edited.Code, value: u32) -> Bounds.Range {
+  if let number = number_of(&c, value) { return Bounds.exactly(number) }
+  if let about = &f.about.used()[value] { if about.narrow { return about.range } }
+  return Bounds.whole(c.type(value)) else Bounds.nothing
+}
+
+/// Notes that [value] lies in [range]. An empty one is that of code that nothing reaches, and says nothing.
+export positional fn lies(f: &Facts, c: &Edited.Code, value: u32, range: Bounds.Range) {
+  let full = Bounds.whole(c.type(value)) else { return }
+  let about = &f.about.used()[value] else { return }
+  about.narrow = not (range.is_empty() or (full.within(range) and not range.nonzero))
+  about.range = range.meet(full)
+}
+
+positional fn is_known(f: &Facts, c: &Edited.Code, value: u32) -> bool {
+  if number_of(&c, value) != none { return true }
+  let about = &f.about.used()[value] else { return false }
+  return about.narrow
+}
+
+/// Between which numbers the result of the step [at] lies, or `none` for one of which nothing is known.
+export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Bounds.Range? {
+  let step = c.step(at)
+  let op = step.op
+  let first = c.read_at(at, 0)
+  let second = c.read_at(at, 1)
+  let full = Bounds.whole(c.type(c.result(at))) else { return none }
+  if op == .prove {
+    var claim = Bounds.between(c.claimed(at, 0), c.claimed(at, 1))
+    claim.nonzero = step.traits & .nonzero == .nonzero
+    return f.range(&c, first).meet(claim)
+  }
+  if (op == .convert or op == .wrap) and Bounds.whole(c.type(first)) != none {
+    let from = f.range(&c, first)
+    return if from.within(full) then from else none
+  }
+  if op == .deposit or op == .gather {
+    // One gathers as many bits as its mask has, and the other has no bit outside of it.
+    let mask = constant(&c, second) else { return none }
+    let bits = popcount(u128(max(mask, 0)))
+    return Bounds.between(0, if op == .deposit then mask else (1i256 << bits) - 1)
+  }
+  if op == .select {
+    let third = c.read_at(at, 2)
+    let both = f.is_known(&c, second) and f.is_known(&c, third)
+    return if both then f.range(&c, second).join(f.range(&c, third)) else none
+  }
+  if Bounds.whole(c.type(first)) == none { return none }
+  if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
+    return Bounds.between(0, 8 * c.type(first).kind.bytes())
+  }
+  if op == .absolute {
+    let is = f.range(&c, first)
+    return is.join(Bounds.result(.subtract, Bounds.Range(), is)).meet(Bounds.Range(high = full.high))
+  }
+  if op == .clamp {
+    let least = Bounds.result(.greatest, f.range(&c, first), f.range(&c, second))
+    return Bounds.result(.least, least, f.range(&c, c.read_at(at, 2)))
+  }
+  if op == .multiply_wide { return Bounds.result(.multiply, f.range(&c, first), f.range(&c, second)).meet(full) }
+  if not op.is_binary() { return none }
+  if not f.is_known(&c, first) and not f.is_known(&c, second) { return none }
+  let all = Bounds.result(op, f.range(&c, first), f.range(&c, second))
+  if all.within(full) { return all }
+  if step.mode == .wrap { return none }
+  return if step.mode == .proved then all.meet(full) else all.saturate(full)
+}
+
+// ---- Facts
+
+/// [value] as a term.
+export positional fn term(f: &Facts, c: &Edited.Code, value: u32) -> Term {
+  if let number = constant(&c, value) { return Term(plus = number) }
+  return Term(of = f.class(value))
+}
+
+/// Notes how the result of the step [at] lies to its operands.
+export positional fn describe(f: &Facts, c: &Edited.Code, at: u32) {
+  let step = c.step(at)
+  let result = c.result(at)
+  let type = c.type(result)
+  if step.mode != .proved or (step.op != .add and step.op != .subtract) or not is_word(type) {
+    return
+  }
+  let x = f.term(&c, c.read_at(at, 0))
+  let y = f.term(&c, c.read_at(at, 1))
+  let about = &f.about.used()[result] else { return }
+  if step.op == .add {
+    if x.of != nowhere and y.of != nowhere { return }
+    about.sum = Term(of = if x.of == nowhere then y.of else x.of, plus = wrap(x.plus + y.plus))
+    about.summed = true
+  } else if y.of == nowhere {
+    about.sum = Term(of = x.of, plus = wrap(x.plus - y.plus))
+    about.summed = true
+  } else if not type.kind.is_signed() {
+    f.set_top(result, x)
+  }
+}
+
+positional fn set_top(f: &Facts, value: u32, top: Term) {
+  let about = &f.about.used()[value] else { return }
+  about.top = top
+  if not about.topped { wrap(f.tops += 1) }
+  about.topped = true
+}
+
+/// Learns what follows where the truth value [condition] is [held].
+export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: bool) {
+  let open = stack(Lists.List(u32))
+  c.room.push(&open, condition * 2 + (if held then 1 else 0) else nowhere)
+  while open.count != 0 bound nowhere {
+    let one = open.pop() else { return }
+    let truth = one % 2
+    let at = c.maker(one / 2)
+    let op = c.step(at).op
+    let x = c.read_at(at, 0)
+    let y = c.read_at(at, 1)
+    if op.is_comparison() and is_word(c.type(x)) {
+      f.compare(if truth == 1 then op else op.opposite(), f.term(&c, x), f.term(&c, y), &c.room)
+    }
+    if c.type(c.result(at)).kind != .bool { continue }
+    if op == .complement { c.room.push(&open, wrap(x * 2 + 1 - truth)) }
+    if (op == .bits_and and truth == 1) or (op == .bits_or and truth == 0) {
+      c.room.push(&open, wrap(x * 2 + truth))
+      c.room.push(&open, wrap(y * 2 + truth))
+    }
+    if op == .branch {
+      // `a and b` is a branch that gives a constant where `a` decides.
+      let place = Edited.place_in(c.gives(at), one / 2)
+      let first = c.end_read(c.step(at).region, place)
+      let other = c.end_read(c.step(at).other, place)
+      let decides = i128(1 - truth)
+      if constant(&c, other) == decides {
+        c.room.push(&open, wrap(x * 2 + 1))
+        c.room.push(&open, wrap(first * 2 + truth))
+      } else if constant(&c, first) == decides {
+        c.room.push(&open, wrap(x * 2))
+        c.room.push(&open, wrap(other * 2 + truth))
+      }
+    }
+  }
+}
+
+// Learns that the comparison [op] of [a] and [b] holds.
+positional fn compare(f: &Facts, op: Pir.Op, a: Term, b: Term, room: &Supplies.Supply) {
+  let less: i128 = if op == .less or op == .greater then 1 else 0
+  let gap = wrap(a.plus - b.plus)
+  if op == .less or op == .at_most or op == .equal {
+    room.push(&f.known, Fact(low = a.of, high = b.of, gap = wrap(gap + less)))
+  }
+  if op == .greater or op == .at_least or op == .equal {
+    room.push(&f.known, Fact(low = b.of, high = a.of, gap = wrap(less - gap)))
+  }
+}
+
+/// Whether the comparison [op] of [a] and [b] holds, or `none` where nothing says so. Values that are [plain] have no
+/// sign.
+export positional fn decided(f: &Facts, op: Pir.Op, a: Term, b: Term, plain: bool) -> bool? {
+  if a.of != b.of and f.known.count == 0 and f.tops == 0 { return none }
+  if op == .equal or op == .unequal {
+    if f.reaches(a, b, 1, plain) or f.reaches(b, a, 1, plain) { return op == .unequal }
+    return if f.reaches(a, b, 0, plain) and f.reaches(b, a, 0, plain) then op == .equal else none
+  }
+  if op == .less or op == .at_most {
+    let gap: i128 = if op == .less then 1 else 0
+    return if f.reaches(a, b, gap, plain) then true else if f.reaches(b, a, 1 - gap, plain) then false else none
+  }
+  let gap: i128 = if op == .greater then 1 else 0
+  return if f.reaches(b, a, gap, plain) then true else if f.reaches(a, b, 1 - gap, plain) then false else none
+}
+
+// How many facts one after another are followed from one term to another, and the most terms met on the way.
+const longest: u32 = 12
+const most_met: u32 = 64
+
+// A term on the way: what the way starts at is at most [of] and [less] fewer. [turn] is when that was last found to be more.
+struct Met { of: u32 less: i128 turn: u32 }
+
+struct Way { met: [Met; 64] count: u32 in 0..=64 turn: u32 }
+
+positional fn come(w: &Way, of: u32, less: i128) {
+  for k in 0..w.count {
+    if w.met[k].of == of {
+      if w.met[k].less < less {
+        w.met[k].less = less
+        w.met[k].turn = wrap(w.turn + 1)
+      }
+      return
+    }
+  }
+  if w.count < most_met {
+    w.met[w.count] = Met(of = of, less = less, turn = wrap(w.turn + 1))
+    w.count += 1
+  }
+}
+
+// Whether it follows that [from] and [gap] are at most [to].
+positional fn reaches(f: &Facts, from: Term, to: Term, gap: i128, plain: bool) -> bool {
+  // What is no more than [to], by itself or as what it is a sum of. Without a sign zero is no more than anything.
+  let ends = stack([Term; 13])
+  var count: u32 in 0..=13 = 1
+  ends[0] = Term(of = to.of, plus = wrap(gap - to.plus))
+  for _ in 1..longest {
+    let last = ends[max(count, 1) - 1]
+    let about = &f.about.used()[last.of] else { break }
+    if not about.summed or count >= longest { break }
+    ends[count] = Term(of = about.sum.of, plus = wrap(last.plus - about.sum.plus))
+    count += 1
+  }
+  if plain {
+    ends[count] = Term(plus = wrap(gap - to.plus))
+    count += 1
+  }
+  let way = stack(Way)
+  way.come(from.of, wrap(0 - from.plus))
+  for turn in 1..=longest + 1 {
+    way.turn = turn
+    var more = false
+    for k in 0..most_met {
+      if k >= way.count { break }
+      let one = way.met[k]
+      if one.turn < turn { continue }
+      if any(for end in ends[0..count] { end.of == one.of and one.less >= end.plus }) { return true }
+      if turn > longest { continue }
+      more = true
+      if let about = &f.about.used()[one.of] {
+        if about.summed { way.come(about.sum.of, wrap(one.less - about.sum.plus)) }
+        if about.topped { way.come(about.top.of, wrap(one.less - about.top.plus)) }
+      }
+      for fact in f.known.used() { if fact.low == one.of { way.come(fact.high, wrap(one.less + fact.gap)) } }
+    }
+    if not more { return false }
+  }
+  return false
+}
+
+// ---- Loops
+
+// The most branches within each other that a question about a loop goes through, and the most steps that it looks at.
+const deepest: u32 = 40
+const most_steps: u32 = 500
+const unknown: i128 = least(i128)
+
+/// Learns what holds in every turn of the loop [at], before a pass has seen its body: what only goes down is never more
+/// than it was at the start, what only goes up never less, and a condition for another turn that holds at the start
+/// holds in all.
+export positional fn turning(f: &Facts, c: &Edited.Code, at: u32, slots: [Edited.Slot]) {
+  let step = c.step(at)
+  let last = c.ends(step.region).last
+  for one in slots {
+    if not is_word(c.type(one.param)) or one.next == one.param { continue }
+    let start = f.term(&c, one.start)
+    f.left = most_steps
+    if f.gained(&c, at, one.next, one.param, false, deepest) >= 0 { f.set_top(one.param, start) }
+    f.left = most_steps
+    if f.gained(&c, at, one.next, one.param, true, deepest) >= 0 {
+      f.compare(.at_most, start, Term(of = one.param), &c.room)
+    }
+  }
+  if c.step(last).traits & .optional != .optional { return }
+  if step.traits & .indexed == .indexed {
+    f.goes_on(&c, at, c.params(step.region)[0] else nowhere, nowhere, Term())
+  }
+  for one in slots { f.goes_on(&c, at, one.param, one.next, f.term(&c, one.start)) }
+}
+
+// Learns what the condition for another turn of the loop [at] says of its parameter [p], which starts as [start]. The
+// next turn gets [next], or for [Pir.nowhere] one more.
+positional fn goes_on(f: &Facts, c: &Edited.Code, at: u32, p: u32, next: u32, start: Term) {
+  if not is_word(c.type(p)) { return }
+  f.left = most_steps
+  let condition = c.end_read(c.step(at).region, c.step(at).operands.count)
+  let asks = f.asked(&c, at, condition, next, deepest)
+  if asks.limit == nowhere { return }
+  // One that is another number each turn says nothing of the turn before.
+  let body = c.step(at).region
+  let moves = c.within(c.maker(asks.limit), body) and constant(&c, asks.limit) == none
+  if moves or any(for one in c.params(body) { one == asks.limit }) { return }
+  let limit = f.term(&c, c.stand(asks.limit))
+  if (f.decided(asks.op, start, limit, not c.type(p).kind.is_signed()) else false) {
+    f.compare(asks.op, Term(of = p), limit, &c.room)
+  }
+}
+
+// What stands for [value] on this way through a loop.
+export positional fn on_way(f: &Facts, value: u32) -> u32 {
+  var v = value
+  for _ in 0..nowhere {
+    let about = &f.about.used()[v] else { return v }
+    if about.arm == nowhere { return v }
+    v = about.arm
+  }
+  return v
+}
+
+positional fn number_on_way(f: &Facts, c: &Edited.Code, value: u32) -> i128? {
+  return constant(&c, c.stand(f.on_way(value)))
+}
+
+// The step in the loop [at] that gives [value], or [Pir.nowhere].
+export positional fn within(f: &Facts, c: &Edited.Code, at: u32, value: u32) -> u32 {
+  let maker = c.maker(f.on_way(value))
+  return if maker != nowhere and c.within(maker, c.step(at).region) then maker else nowhere
+}
+
+// Has the results of the branch [at] be those of its side [region], or themselves again for 0.
+export positional fn take(f: &Facts, c: &Edited.Code, at: u32, region: u32) {
+  for k in 0..c.give_count(at) {
+    if let about = &f.about.used()[c.give_at(at, k)] {
+      about.arm = if region == 0 then nowhere else c.end_read(region, k)
+    }
+  }
+}
+
+// Whether the loop [at] ends with this turn, on this way through it.
+positional fn stops(f: &Facts, c: &Edited.Code, at: u32) -> bool {
+  let last = c.ends(c.step(at).region).last
+  if c.step(last).traits & .optional != .optional { return false }
+  let condition = c.read_at(last, c.step(at).operands.count)
+  if let number = f.number_on_way(&c, condition) { return number == 0 }
+  let test = f.within(&c, at, condition)
+  let op = c.step(test).op
+  // A sum with its carry gives two values, and the condition can be the second.
+  if test == nowhere or not Edited.is_expression(op) or c.give_count(test) != 1 { return false }
+  c.begin()
+  for v in c.reads(test) {
+    if f.number_on_way(&c, v) == none { return false }
+    c.set_known(v, c.stand(f.on_way(v)))
+  }
+  c.work_out(test)
+  return (c.known(c.result(test))[0] else 1) == 0
+}
+
+// At least how much more, or less if not [up], the loop [at] has in [value] than in its parameter [p], or [unknown].
+positional fn gained(
+  f: &Facts,
+  c: &Edited.Code,
+  at: u32,
+  value: u32,
+  p: u32,
+  up: bool,
+  left: u32 in 0..=40,
+) -> i128 depth 41 bound 65536 {
+  // Another turn never gets what this way gives.
+  if f.stops(&c, at) { return nowhere }
+  var v = f.on_way(value)
+  var more: i128 = 0
+  while f.left != 0 bound most_steps {
+    wrap(f.left -= 1)
+    if v == p { return more }
+    let maker = f.within(&c, at, v)
+    let step = c.step(maker)
+    let op = step.op
+    let plain = not c.type(p).kind.is_signed()
+    let first = c.read_at(maker, 0)
+    let by = f.number_on_way(&c, c.read_at(maker, 1)) else -1
+    // What a sum that wraps gives is no more than the sum.
+    let sums = step.mode == .proved or (f.wraps and step.mode == .wrap)
+    if op == .add and by >= 0 and (sums or (not up and step.mode == .wrap)) {
+      more = wrap(if up then more + by else more - by)
+    } else if op == .subtract and sums and by >= 0 {
+      more = wrap(if up then more - by else more + by)
+    } else if op == .subtract and step.mode == .proved and not up and plain {
+    } else if (op == .shift_right or op == .divide) and not up and plain {
+    } else if op == .select or (op == .branch and step.other != 0) {
+      if left == 0 { return unknown }
+      let branches = op == .branch
+      if branches { f.take(&c, maker, step.region) }
+      let one = f.gained(&c, at, if branches then v else c.read_at(maker, 1), p, up, left - 1)
+      if branches { f.take(&c, maker, step.other) }
+      let two = f.gained(&c, at, if branches then v else c.read_at(maker, 2), p, up, left - 1)
+      if branches { f.take(&c, maker, 0) }
+      return if one == unknown or two == unknown then unknown else wrap(more + min(one, two))
+    } else if op != .prove {
+      return unknown
+    }
+    v = f.on_way(first)
+  }
+  return unknown
+}
+
+// Whether the loop [at] leaves [value] at [p] or [start] on every way through it that goes on.
+positional fn keeps(
+  f: &Facts,
+  c: &Edited.Code,
+  at: u32,
+  value: u32,
+  p: u32,
+  start: u32,
+  left: u32 in 0..=40,
+) -> bool depth 41 bound 65536 {
+  if f.stops(&c, at) { return true }
+  if f.left == 0 { return false }
+  wrap(f.left -= 1)
+  let v = f.on_way(value)
+  if v == p or c.stand(v) == c.stand(start) { return true }
+  if let a = constant(&c, v) { if let b = constant(&c, start) { if a == b { return true } } }
+  let maker = f.within(&c, at, v)
+  let step = c.step(maker)
+  if step.op == .prove and left != 0 { return f.keeps(&c, at, c.read_at(maker, 0), p, start, left - 1) }
+  if (step.op == .select or (step.op == .branch and step.other != 0)) and left != 0 {
+    let branches = step.op == .branch
+    if branches { f.take(&c, maker, step.region) }
+    let one = f.keeps(&c, at, if branches then v else c.read_at(maker, 1), p, start, left - 1)
+    if branches { f.take(&c, maker, step.other) }
+    let two = f.keeps(&c, at, if branches then v else c.read_at(maker, 2), p, start, left - 1)
+    if branches { f.take(&c, maker, 0) }
+    return one and two
+  }
+  return false
+}
+
+/// How much more the loop [at] has in [slot] with each turn after which it goes on, if that is one number. For [wraps]
+/// it may hold in the low bits alone.
+export positional fn step_of(f: &Facts, c: &Edited.Code, at: u32, slot: Edited.Slot, wraps: bool) -> i128? {
+  f.wraps = wraps
+  f.left = most_steps
+  let up = f.gained(&c, at, slot.next, slot.param, true, deepest)
+  f.left = most_steps
+  let down = f.gained(&c, at, slot.next, slot.param, false, deepest)
+  f.wraps = false
+  if up == nowhere and down == nowhere { return 0 }
+  if up != unknown and up != nowhere and down == wrap(0 - up) { return up }
+  f.left = most_steps
+  return if f.keeps(&c, at, slot.next, slot.param, slot.start, deepest) then 0 else none
+}
+
+// A comparison that a loop goes on by. [ends] is one for a way that takes no other turn.
+struct Asked { op: Pir.Op = .nothing limit: u32 = nowhere ends: bool = false }
+
+/// The most turns of the loop [at], which carries [slots], that the range of a counter allows: the condition for
+/// another turn holds it below an end. `none` where that says nothing.
+export positional fn turns(f: &Facts, c: &Edited.Code, at: u32, slots: [Edited.Slot]) -> i256? {
+  let condition = c.end_read(c.step(at).region, u32(length(slots)))
+  var most: i256? = none
+  for one in slots {
+    let full = Bounds.whole(c.type(one.param)) else { continue }
+    // The counter is compared behind its step, or before it as in `for i in a..=b`.
+    for compared in stack([one.next, one.param]) {
+      f.next = one.next
+      f.gain = 0
+      f.proved = true
+      f.left = most_steps
+      let asks = f.asked(&c, at, condition, compared, deepest)
+      let more = f.gain
+      if (asks.op != .less and asks.op != .at_most) or more <= 0 { continue }
+      let start = f.range(&c, one.start)
+      let end = f.range(&c, asks.limit)
+      if start.is_empty() or end.is_empty() { continue }
+      let last = sat(end.high.near() + (if compared == one.param then more else 0))
+      let past = sat(last + (if asks.op == .at_most then 1 else 0))
+      // One that wraps would begin again below the end, also from a start that lies above it.
+      if not f.proved and sat(max(sat(past - 1), start.high.near()) + more) > full.high.near() { continue }
+      let count = max(1, sat(sat(past - start.low.near()) + (more - 1)) / more)
+      most = min(count, most else count)
+    }
+  }
+  return most
+}
+
+// What the condition [goes] of the loop [at] asks on every way of [value], what the next turn gets, or of the turn that
+// is counted for [Pir.nowhere].
+positional fn asked(
+  f: &Facts,
+  c: &Edited.Code,
+  at: u32,
+  goes: u32,
+  value: u32,
+  left: u32 in 0..=40,
+) -> Asked depth 41 bound 65536 {
+  if f.left == 0 or left == 0 { return Asked() }
+  wrap(f.left -= 1)
+  if let number = f.number_on_way(&c, goes) { return Asked(ends = number == 0) }
+  let maker = f.within(&c, at, goes)
+  let step = c.step(maker)
+  if step.op == .branch and step.other != 0 {
+    f.take(&c, maker, step.region)
+    let one = f.asked(&c, at, goes, value, left - 1)
+    f.take(&c, maker, step.other)
+    let two = f.asked(&c, at, goes, value, left - 1)
+    f.take(&c, maker, 0)
+    if one.ends { return two }
+    return if two.ends or one == two then one else Asked()
+  }
+  let first = c.read_at(maker, 0)
+  let limit = c.read_at(maker, 1)
+  if step.op == .bits_and {
+    let one = f.asked(&c, at, first, value, left - 1)
+    let two = f.asked(&c, at, limit, value, left - 1)
+    return if two.ends or one.op == .nothing then two else one
+  }
+  if not step.op.is_comparison() or not is_word(c.type(first)) {
+    return Asked()
+  }
+  let body = c.step(at).region
+  if value != nowhere {
+    if f.on_way(value) != f.on_way(first) { return Asked() }
+  } else {
+    let sum = f.within(&c, at, first)
+    if c.step(sum).op != .add or c.read_at(sum, 0) != (c.params(body)[0] else nowhere) { return Asked() }
+    if (f.number_on_way(&c, c.read_at(sum, 1)) else 0) != 1 { return Asked() }
+  }
+  if value != nowhere { f.step_on(&c, at) }
+  return Asked(op = step.op, limit = limit)
+}
+
+// Notes how much more [Facts.next] is than the parameter of its counter, on this way through the loop [at].
+positional fn step_on(f: &Facts, c: &Edited.Code, at: u32) {
+  let sum = f.within(&c, at, f.next)
+  let by = f.number_on_way(&c, c.read_at(sum, 1)) else -1
+  let more = if c.step(sum).op == .add then max(-1, by) else -1
+  let slot = Edited.place_in(c.reads(c.ends(c.step(at).region).last), f.next)
+  let begins = c.read_at(sum, 0) == (c.carried(at)[slot] else nowhere)
+  f.gain = if begins and (f.gain == 0 or f.gain == more) then more else -1
+  f.proved = f.proved and c.step(sum).mode == .proved
+}

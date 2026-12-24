@@ -1,0 +1,20 @@
+module Nest
+import Arenas
+import Memory
+
+fn wrap_text(text: [u8], from: &Memory.Source) -> [[[u8]]] {
+  let outer = room([[[u8]]; 1], &from) else { return [] }
+  let inner = room([[u8]; 1], &from) else { return [] }
+  inner[0] = text
+  outer[0] = inner
+  return outer
+}
+
+export fn first(arena: &Arenas.Arena, stays: &Memory.Source) -> u8 {
+  let text = room([u8; 1], &arena.source) else { return 0 }
+  let rows = wrap_text(text = text, from = &stays)
+  let row = rows[0] else { return 0 }
+  let name = row[0] else { return 0 }
+  arena.reset(0)
+  return name[0] else 0  // says E019
+}

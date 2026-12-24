@@ -1,0 +1,6 @@
+// edits mend it
+module Lift
+// says W001 placeholder
+world Hall {
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

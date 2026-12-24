@@ -1,0 +1,2 @@
+module Peek
+fn read(p: ptr) -> u32 { return load(u32, p) }

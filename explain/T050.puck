@@ -1,0 +1,5 @@
+module Display
+export fn cycle(rate: u32 in 1.., per: u32) -> u64 {
+  let takes = wrap(per * 1000000000 + rate / 2) / rate
+  return takes
+}

@@ -1,0 +1,9 @@
+// edits mend it
+module Wrong
+import Memory
+struct Span { low: u32 = 0 high: u32 = 1 } where low < high
+fn spans(from: &Memory.Source) -> bool {
+  // says A003 placeholder "zero is no value of this type"
+  let all = room([Span; 8], &from) else { return false }
+  return length(all) == 8
+}

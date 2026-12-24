@@ -1,0 +1,467 @@
+/// Tries each rule of [OperatorRules.table] by itself. It writes the left side with types, constants, ranges and values
+/// that are drawn, lets the rule put its right side there, and works out both with [Evaluator]. Wherever the left side
+/// has a value the right side must have the same one, in steps that [Verifier] takes.
+///
+/// Each side of a comparison and each operand of a conversion gets a type of its own, so a condition that asks for the
+/// type of `x` and forgets that of `y` is found too.
+module RuleTrials
+import Arenas
+import Chance
+import Evaluator
+import Kinds
+import Lists
+import OperatorRules
+import Pir
+import Rewrites
+import Rules
+import Supplies
+import Verifier
+
+const nowhere: u32 = Pir.nowhere
+
+const kinds: [Kinds.Kind] = [
+  .bool, .u8, .i8, .u16, .i16, .u32, .i32, .u64, .i64, .u128, .i128, .fixed64, .unit64, .fixed32, .snorm16, .float32,
+  .ptr
+]
+
+// How many rules there are.
+const rows: u32 = count_rows()
+// With how many values each left side is tried.
+const inputs: u32 = 2
+// How many left sides of a type on which a rule is right are enough.
+const enough: u32 = 32
+
+fn count_rows() -> u32 {
+  var count: u32 = 0
+  for byte in OperatorRules.table { if byte == '\n' { wrap(count += 1) } }
+  return count
+}
+
+// The text of the rule [nth].
+fn row(nth: u32) -> [u8] {
+  var line: u32 = 0
+  var start: u32 = 0
+  for k in 0..u32(length(OperatorRules.table)) {
+    if OperatorRules.table[k] != '\n' { continue }
+    if line == nth { return OperatorRules.table[start..k] else "" }
+    wrap(line += 1)
+    start = k + 1
+  }
+  return ""
+}
+
+// What came of a rule on one left side.
+enum Outcome: u8 {
+  unmatched = 0  // It does not hold there.
+  silent = 1     // It holds, and none of the values drawn gives the left side one.
+  same = 2       // Both sides have the same value.
+  other = 3      // The right side has another value, or none.
+  refused = 4    // It has a step that no code can have.
+  unread = 5     // It is no rule.
+  unknown = 6    // It holds for numbers with a floating point, for which [Evaluator] has no answer.
+}
+
+fn is_wrong(of: Outcome) -> bool { return u8(of) > u8(Outcome.same) }
+
+// A rule and the code that it is tried on.
+struct Trial {
+  room: [u8; 65536]
+  arena: Arenas.Arena
+  terms: Lists.List(Rules.Term)
+  // The left side has a node for each term, at the same place. Those of the right side come behind.
+  nodes: [Rewrites.Node; 64]
+  // The bits of what each node gives, and whether it has a value.
+  bits: [u128; 64]
+  known: [bool; 64]
+  // The first node of each letter.
+  letters: [u32; 26]
+  count: u32 in 0..=64      // How many nodes the left side has.
+  last: i128                // The constant drawn last.
+  seed: u64
+}
+
+fn read(t: &Trial, text: [u8]) -> bool {
+  t.arena.over(&t.room)
+  t.terms = Lists.List(memory = [])
+  return Rules.read(text = text, to = &t.terms, from = &t.arena.source) == none
+}
+
+fn at(t: &Trial, k: u32) -> Rewrites.Node { return t.nodes[k] else Rewrites.Node() }
+
+fn draw(t: &Trial) -> u64 {
+  t.seed = Chance.splitmix64(seed = t.seed, index = 0)
+  return t.seed
+}
+
+fn any_kind(t: &Trial) -> Kinds.Kind { return kinds[t.draw() % length(kinds)] }
+
+// The number that [bits] are in [kind], for one that a node can hold.
+fn number(kind: Kinds.Kind, bits: u128) -> i128 {
+  let unused = 128 - 8 * clamp(kind.bytes(), 1, 16)
+  let sort = kind.sort()
+  if sort == .unsigned or sort == .other { return sat(i128(bits)) }
+  return wrap(i128(bits << unused)) >> unused
+}
+
+fn low_bits(kind: Kinds.Kind, number: i128) -> u128 {
+  return wrap(u128(number)) & (greatest(u128) >> (128 - 8 * clamp(kind.bytes(), 1, 16)))
+}
+
+// The bits of a number of [kind] of the sort that rules ask for: a small one, a power of two, one beside it, one that
+// goes with the last constant, one at an end, or any.
+fn drawn(t: &Trial, kind: Kinds.Kind) -> u128 {
+  let draw = t.draw()
+  let way = draw & 15
+  let small = i128((draw >> 4) % 5) - 1
+  let end = 8 * clamp(kind.bytes(), 1, 16) - 1
+  let bit = 1i128 << (if kind.is_fixed() and draw & 16 == 0 then kind.fraction() else (draw >> 8) % (end + 1))
+  let one = if way < 2 then small
+      else if way < 4 then i128((draw >> 8) % 74) - 9
+      else if way == 4 then -1
+      else if way == 5 then bit
+      else if way == 6 then wrap(bit - 1)
+      else if way == 7 then wrap(-bit)
+      else if way == 8 then t.last
+      else if way == 9 then wrap(t.last + small)
+      else if way == 10 then 1i128 << (t.last & 63)
+      else if way == 11 then 127 - i128(lzcnt(wrap(u128(t.last))))
+      else if way == 12 then wrap((1i128 << end) - 1 - small)
+      else if way == 13 then wrap((1i128 << end) + 1 + small)
+      else if way == 14 then wrap(t.last + bit)
+      else wrap(i128(u128(t.draw()) << ((draw >> 8) % 65)))
+  let made = low_bits(kind = kind, number = one)
+  if kind == .bool { return made & 1 }
+  // The least of these bits is no fixed-point number.
+  return if (kind == .fixed64 or kind == .fixed32) and made == 1u128 << end then made + 1 else made
+}
+
+// ---- The left side
+
+// The type of what the left side gives, which is [main] where no operation of it says another.
+fn whole_kind(left: [Rules.Term], main: Kinds.Kind) -> Kinds.Kind {
+  for term in left {
+    if term.op.is_comparison() { return .bool }
+    if term.op == .raw { return .i64 }
+    if term.is != .step or term.op == .select { return main }
+  }
+  return main
+}
+
+// The type that the first known letter from [k] on has, or one that is drawn: [main] or any.
+fn side_kind(t: &Trial, left: [Rules.Term], k: u32, main: Kinds.Kind) -> Kinds.Kind {
+  let whole = left[k] else { return main }
+  for at in k..wrap(k + whole.size) {
+    let term = left[at] else { break }
+    if term.is != .value { continue }
+    let first = t.letters[clamp(term.number, 0, 25)]
+    if first != nowhere { return t.at(k = first).kind }
+  }
+  return if t.draw() % 2 == 0 then main else t.any_kind()
+}
+
+// Writes the side [left] with [main] for the type of its values, and says whether it has types.
+fn write(t: &Trial, left: [Rules.Term], main: Kinds.Kind) -> bool {
+  for k in 0..26 { t.letters[k] = nowhere }
+  t.count = min(length(left), 24)
+  t.last = 0
+  t.nodes[0].kind = whole_kind(left = left, main = main)
+  for k in 0..t.count {
+    let term = left[k] else { return false }
+    let kind = t.nodes[k].kind
+    let node = &t.nodes[k]
+    node = Rewrites.Node(kind = kind, once = true, same = k)
+    let first = k + 1
+    let letter = clamp(term.number, 0, 25)
+    match term.is {
+      value {
+        if let other = t.nodes[t.letters[letter]] {
+          if other.kind != kind { return false }
+          node = other
+        } else {
+          t.letters[letter] = k
+          t.range(node = &node)
+        }
+      }
+      constant {
+        if let other = t.nodes[t.letters[letter]] {
+          if not hold(node = &node, number = other.low) { return false }
+        } else {
+          t.letters[letter] = k
+          if not hold(node = &node, number = number(kind = kind, bits = t.drawn(kind = kind))) { return false }
+          t.last = node.low
+        }
+      }
+      number { if not hold(node = &node, number = term.number) { return false } }
+      type {
+        if kind != term.kind { return false }
+        node.op = .convert
+        node.a = first
+        t.nodes[first % 64].kind = t.any_kind()
+      }
+      step {
+        node.op = term.op
+        node.a = first
+        var of = kind
+        if term.op.is_comparison() { of = t.side_kind(left = left, k = first, main = main) }
+        let below = left[first] else { return false }
+        if term.op == .raw { of = below.kind }
+        t.nodes[first % 64].kind = if term.op == .select then .bool else of
+        let second = wrap(first + below.size)
+        if term.parts > 1 {
+          node.b = second
+          t.nodes[second % 64].kind = of
+        }
+        if term.parts > 2 {
+          node.c = wrap(second + (left[second] else term).size)
+          t.nodes[node.c % 64].kind = of
+        }
+        let modes: u64 = if term.op.within(.add, .multiply) then 3 else if term.op == .shift_left then 2 else 1
+        node.mode = Pir.Mode(t.draw() % modes)
+      }
+      rule, once, fits, wrap, word, low, high, nonzero, bits, top, unsigned, exact, any, one, odd, power, log, fill, inverse {
+        return false
+      }
+    }
+  }
+  t.turn()
+  return true
+}
+
+// Makes a node the constant [number], or says that its type has none.
+fn hold(node: &Rewrites.Node, number: i128) -> bool {
+  if node.kind.is_float() or (node.kind == .ptr and number != 0) { return false }
+  if node.kind == .bool and (number < 0 or number > 1) { return false }
+  if number(kind = node.kind, bits = low_bits(kind = node.kind, number = number)) != number { return false }
+  node.op = .constant
+  node.low = number
+  node.high = number
+  node.nonzero = number != 0
+  return true
+}
+
+// Says between which numbers a value lies, as far as a rule is told.
+fn range(t: &Trial, node: &Rewrites.Node) {
+  if node.kind == .bool {
+    node.low = 0
+    node.high = 1
+  }
+  if not node.kind.is_integer() or node.kind.bytes() > 8 { return }
+  let one = number(kind = node.kind, bits = t.drawn(kind = node.kind))
+  let other = number(kind = node.kind, bits = t.drawn(kind = node.kind))
+  let half = 1i128 << (8 * clamp(node.kind.bytes(), 1, 8) - 1)
+  let is_signed = node.kind.is_signed()
+  let is_whole = t.draw() % 3 == 0
+  node.low = if not is_whole then min(one, other) else if is_signed then -half else 0
+  node.high = if not is_whole then max(one, other) else if is_signed then half - 1 else 2 * half - 1
+  node.nonzero = node.low > 0 or node.high < 0 or (node.low < node.high and t.draw() % 4 == 0)
+}
+
+// Writes some operations with their operands the other way round. Of two that can trade places a constant is the second.
+fn turn(t: &Trial) {
+  for k in 0..t.count {
+    let node = t.nodes[k]
+    let trades = node.op.trades()
+    if not trades and not node.op.is_comparison() { continue }
+    let early = t.at(k = node.a).op == .constant
+    let late = t.at(k = node.b).op == .constant
+    let turns = if trades and early != late then early else t.draw() % 2 == 0
+    if not turns { continue }
+    t.nodes[k].op = node.op.mirrored()
+    t.nodes[k].a = node.b
+    t.nodes[k].b = node.a
+  }
+}
+
+fn parts(op: Pir.Op) -> u32 in 1..=3 {
+  return if op == .select or op == .clamp then 3 else if op.is_binary() or op.is_comparison() then 2 else 1
+}
+
+fn part(of: Rewrites.Node, nth: u32) -> u32 { return if nth == 0 then of.a else if nth == 1 then of.b else of.c }
+
+// Whether code can have the steps from the node [first] on up to [end].
+fn is_code(t: &Trial, first: u32, end: u32) -> bool {
+  for k in first..end {
+    let node = t.nodes[k] else { return false }
+    if node.op == .nothing or node.op == .constant { continue }
+    let types = stack([Pir.Type; 3])
+    let count = parts(op = node.op)
+    for p in 0..count { types[p] = Pir.single(kind = t.at(k = part(of = node, nth = p)).kind) }
+    let step = Pir.Step(op = node.op, mode = node.mode)
+    if not Verifier.takes(step, types[0..count], Pir.single(kind = node.kind)) { return false }
+  }
+  return true
+}
+
+// Whether the left side has a step on numbers with a floating point that does more than choose one.
+fn is_floating(t: &Trial) -> bool {
+  for k in 0..t.count {
+    let node = t.nodes[k]
+    if node.op == .nothing or node.op == .constant or node.op == .select { continue }
+    if t.at(k = node.a).kind.is_float() { return true }
+  }
+  return false
+}
+
+// ---- Values
+
+// Draws the values that no step gives: at an end of what is known of one, beside another value, a multiple of the last
+// constant, or any between.
+fn fill(t: &Trial) {
+  var beside: i128 = 0
+  for k in 0..t.count {
+    let node = t.nodes[k]
+    if node.op != .nothing or node.same != k { continue }
+    t.bits[k] = t.drawn(kind = node.kind)
+    var one = number(kind = node.kind, bits = t.bits[k])
+    if node.low <= node.high {
+      let draw = t.draw()
+      let way = draw % 8
+      if way == 0 { one = node.low }
+      if way == 1 { one = node.high }
+      if way == 2 { one = sat(beside + (i128((draw >> 8) % 3) - 1)) }
+      if way > 5 and t.last > 1 { one = wrap(one - one % t.last) }
+      one = min(max(one, node.low), node.high)
+      if one == 0 and node.nonzero { one = if node.low < 0 then -1 else 1 }
+      t.bits[k] = low_bits(kind = node.kind, number = one)
+    }
+    beside = one
+  }
+}
+
+// Works out the node [k] from its operands.
+fn work_out(t: &Trial, k: u32 in 0..64) {
+  let node = t.nodes[k]
+  t.known[k] = true
+  if node.op == .constant { t.bits[k] = Evaluator.bits(node.kind, node.low) }
+  if node.op == .nothing and node.same != k { t.bits[k] = t.bits[node.same] else 0 }
+  if node.op == .nothing or node.op == .constant { return }
+  let given = stack([Evaluator.Known; 3])
+  for p in 0..parts(op = node.op) {
+    let from = part(of = node, nth = p)
+    if not (t.known[from] else false) { t.known[k] = false }
+    given[p].type = Pir.single(kind = t.at(k = from).kind)
+    given[p].lanes = t.bits[from..from + 1] else { return }
+  }
+  let to = stack([u128; 1])
+  let count = Evaluator.evaluate(
+    step = Pir.Step(op = node.op, mode = node.mode),
+    type = Pir.single(kind = node.kind),
+    a = &given[0],
+    b = &given[1],
+    c = &given[2],
+    proved = [],
+    to = &to,
+  )
+  if count == 0 { t.known[k] = false }
+  t.bits[k] = to[0]
+}
+
+// Tries the rule on one left side, with [main] for the type of its values.
+fn once(t: &Trial, main: Kinds.Kind, seed: u64) -> Outcome {
+  t.seed = Chance.splitmix64(seed = seed, index = 0)
+  let terms = t.terms.used()
+  let first = terms[1] else { return .unmatched }
+  let left = terms[1..1 + first.size] else { return .unmatched }
+  if not t.write(left = left, main = main) { return .unmatched }
+  let found = stack(Rewrites.Found)
+  let nodes = stack(Lists.List(memory = &t.nodes, count = t.count))
+  if not Rewrites.find(terms = terms, rule = 0, nodes = &nodes, root = 0, found = &found, see = (_, _) { }) {
+    return .unmatched
+  }
+  let room = stack(Supplies.Supply)
+  room.open(&t.arena.source)
+  let made = Rewrites.replace(terms = terms, rule = 0, nodes = &nodes, root = 0, found = found, room = &room)
+  if made >= 64 or not t.is_code(first = 0, end = t.count) { return .unmatched }
+  if t.is_floating() { return .unknown }
+  if not t.is_code(first = t.count, end = made + 1) { return .refused }
+  var outcome: Outcome = .silent
+  for _ in 0..inputs {
+    t.fill()
+    for k in 0..t.count { t.work_out(k = sat(t.count - (k + 1))) }
+    if not t.known[0] { continue }
+    for k in t.count..made + 1 { t.work_out(k = k) }
+    if not t.known[made] or t.bits[made] != t.bits[0] { return .other }
+    outcome = .same
+  }
+  return outcome
+}
+
+// ---- The rules of the compiler
+
+// Reading a rule takes as long as many tries, so an input of these blocks is a rule and all its tries. They fit into
+// what a block may take, so `puckc check` tries every input there is.
+//
+// A message names a rule by its line of the table, from 0, and what came of it by its number in [Outcome].
+
+// The first thing that is wrong with the rule in [text] on up to [count] left sides with each of the types [mains], or
+// [Outcome.same].
+fn tried(text: [u8], mains: [Kinds.Kind], count: u32) -> Outcome {
+  let t = stack(Trial)
+  if not t.read(text = text) { return .unread }
+  for main in mains {
+    var same: u32 = 0
+    for n in 0..count {
+      let outcome = t.once(main = main, seed = 256 * u64(n) + u8(main))
+      if outcome.is_wrong() { return outcome }
+      if outcome == .same { wrap(same += 1) }
+      if same == enough { break }
+    }
+  }
+  return .same
+}
+
+property(rule: u32 in 0..rows) { tried(text = row(nth = rule), mains = [.bool, .u8, .i8], count = 100) == .same }
+property(rule: u32 in 0..rows) { tried(text = row(nth = rule), mains = [.u16, .i16], count = 160) == .same }
+property(rule: u32 in 0..rows) { tried(text = row(nth = rule), mains = [.u32, .i32], count = 300) == .same }
+property(rule: u32 in 0..rows) { tried(text = row(nth = rule), mains = [.u64, .i64], count = 300) == .same }
+property(rule: u32 in 0..rows) { tried(text = row(nth = rule), mains = [.u128, .i128], count = 200) == .same }
+property(rule: u32 in 0..rows) {
+  tried(text = row(nth = rule), mains = [.fixed64, .unit64, .fixed32], count = 160) == .same
+}
+property(rule: u32 in 0..rows) {
+  tried(text = row(nth = rule), mains = [.snorm16, .float32, .ptr], count = 100) == .same
+}
+
+// Whether the rule in [text] holds for some code and gives a value there.
+fn is_used(text: [u8]) -> bool {
+  let t = stack(Trial)
+  if not t.read(text = text) { return false }
+  for n in 0u32..4000 { if t.once(main = kinds[n % length(kinds)], seed = n) == .same { return true } }
+  return false
+}
+
+// A rule that never holds is a mistake too.
+property(rule: u32 in 0..rows) { is_used(text = row(nth = rule)) }
+
+example {
+  not is_used(text = "x + a => x when a == 1 and a == 2")
+  not is_used(text = "x < y => x when low(x) > high(x)")
+}
+
+// Rules that are wrong, each in a way of its own.
+const planted: [[u8]] = [
+  // The type of `y` can have a sign,
+  "x <= a and y <= a => (x | y) <= a when once and unsigned(x) and power(a + 1) and bits(x) == bits(y)",
+  // and so can that of `x`.
+  "x / a => x >> log(a) when power(a)",
+  "x % a => x & (a - 1) when power(a)",
+  "x >> a >> b => 0 when a + b >= bits(x)",
+  "x - x / a * a == 0 => wrap(word(x) * inverse(a)) <= top(word(x)) / a when odd(a) and bits(x) <= 64",
+  // One of a fixed-point number is not 1.
+  "x * a => x when a == 1 and exact(x)",
+  // A number with a floating point can be none, and is then neither at most another nor more.
+  "not x <= y => x > y when any(x)",
+  // The ends: two that are equal, one too many, and a range that has none.
+  "x < y => true when high(x) <= low(y)",
+  "x <= a or b <= x => wrap(u64(x) - (a + 1)) > b - a - 1 when a + 1 < b and bits(x) <= 64 and exact(x)",
+  "clamp(x, a, b) => max(x, a) when b >= high(x)",
+  // The other sign.
+  "x + a - b => x - (a - b)",
+  // A sum that claims to fit, and does not where the left side does.
+  "max(x, y) - min(x, y) => if x > y then x - y else y - x",
+  // No code negates a number without a sign, or has a truth value as a word.
+  "0 - x => -x when fits",
+  "a <= x and x <= b => wrap(u64(x) - a) <= b - a when a < b and bits(x) <= 64 and exact(x)",
+]
+
+property(rule: u32 in 0..length(planted)) { tried(text = planted[rule], mains = kinds, count = 400).is_wrong() }

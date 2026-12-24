@@ -1,0 +1,3 @@
+module Refused
+// says T040 placeholder "`Integer` is neither a numeric type nor a group of them"
+fn same(a: T) -> T where T in Integer { return a }

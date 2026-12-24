@@ -1,0 +1,36 @@
+/// What stops at 0 does so in each type without a sign, but not in one with it.
+module Below
+
+fn fits(k: u64, n: u32) -> bool {
+  let past = sat(n - 9)
+  return k >= past
+}
+
+fn signed(k: i64, n: u32) -> bool {
+  // says T050 suggestion
+  let past = sat(n - 9)
+  return k >= past
+}
+
+module Above
+
+fn fits(k: u64, n: u32) -> bool {
+  // says T050 suggestion
+  let past = sat(n + 9)
+  return k >= past
+}
+
+/// What it takes away was cut itself, and that is another number in the wider type.
+module Within
+
+fn less(k: u64, n: u32) -> bool {
+  let some = wrap(n * 3)
+  let past = sat(n - some)
+  return k >= past
+}
+
+fn all(k: u64, n: u32) -> bool {
+  // says T050 suggestion
+  let some = wrap(n * 3)
+  return k >= some
+}

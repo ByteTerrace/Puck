@@ -1,0 +1,78 @@
+module Boats
+export struct Crate { weight: u32 }
+export enum Side { port starboard }
+export struct Boat { crates: [Crate; 4] count: u32 in 0..=4 }
+export fn put(on: &Boat, it: Crate) { on.count = min(on.count + 1, 4) }
+export fn weigh(crate: Crate, times: u32) -> u32 where times <= 4 { return sat(crate.weight * times) }
+export fn swap(crate: &Crate, with: &Crate) { crate.weight = with.weight }
+export fn made(weight: u32) -> Crate { return Crate(weight = weight) }
+export fn count(boat: Boat) -> u32 { return boat.count }
+fn hidden(crate: Crate) -> u32 { return crate.weight }
+
+module Harbor
+import Boats
+// None of that name, and none that takes it first.
+fn none(crate: Boats.Crate, side: Boats.Side) {
+  // says N010 suggestion
+  let a = crate.wiegh(2)
+  // says N010 placeholder
+  let b = crate.made()
+  // says N010 placeholder
+  let c = crate.weight()
+  // says N010 placeholder
+  let d = side.weigh(times = 2)
+}
+// Another module sees what is exported.
+// says N010 placeholder
+fn away(crate: Boats.Crate) -> u32 { return crate.hidden() }
+// A member and a function of one name.
+// says N008 placeholder
+fn both(boat: &Boats.Boat) -> u32 { return boat.count() }
+// A number has no module.
+// says N010 placeholder
+fn number(n: u32) -> u32 { return n.weigh(2) }
+// What is only read, what is a value, and what a call made.
+// says N011 placeholder
+fn read(boat: Boats.Boat, crate: Boats.Crate) { boat.put(crate) }
+// says T001 placeholder
+fn value(crate: Boats.Crate, other: &Boats.Crate) { crate.swap(&other) }
+// says T001 placeholder
+fn born(other: &Boats.Crate) { Boats.made(weight = 1).swap(&other) }
+// The others are named, and a fact is asked for as in every call.
+fn names(boat: &Boats.Boat, crate: Boats.Crate) {
+  // says T033 suggestion
+  boat.put(on = crate)
+  // says T018 placeholder
+  boat.put()
+  // says T018 placeholder
+  boat.put(crate, crate)
+}
+// says R020 placeholder
+fn fact(crate: Boats.Crate, n: u32) -> u32 { return crate.weigh(n) }
+// What the call may write is not known any more.
+fn after(boat: &Boats.Boat, crate: Boats.Crate) -> u32 {
+  if boat.count >= 4 { return 0 }
+  boat.put(crate)
+  // says R011 placeholder
+  return boat.crates[boat.count].weight
+}
+fn turns(boat: &Boats.Boat, crate: Boats.Crate) -> u32 {
+  if boat.count >= 4 { return 0 }
+  for i in 0..3 {
+    // says R011 placeholder
+    if i == 2 { return boat.crates[boat.count].weight }
+    boat.put(crate)
+  }
+  return 0
+}
+
+// `tick` is a block.
+module Counter
+state { n: u32 = 0 }
+tick { n = sat(n + 1) }
+example {
+  let own = stack(State)
+  // says N010 placeholder
+  own.tick()
+  own.n == 1
+}

@@ -1,0 +1,502 @@
+/// What passes made of functions, kept from one build to the next ([Stores]).
+///
+/// A pass makes the steps of one function of what these were, and of what it asks about others. So its key is of the
+/// pass, of the digests of the steps that it reads, and of the answers:
+///
+///     k.begin(.together)
+///     k.put_code(&m, f)
+///     k.put(stack([...]))
+///     if k.take(&c, &store, &m, row, true, &numbers) { ... } else {
+///       ...
+///       k.give(&store, &m, row, numbers, c.changed)
+///     }
+///
+/// The steps are not kept, since those of a program take more than a hundred megabytes. What is kept is all that others
+/// ask of them: their digest, what they name and call, and the numbers that the pass says. So a function that was taken
+/// has only its head in the module ([Pir.Sound.gone]). What it was before stays aside ([Edited.Code.aside]), and the
+/// passes make its steps again where somebody needs them: a function that it goes into, or one that a later pass finds
+/// nothing kept for.
+///
+/// The digest of a function is of its text ([CodeKeys.put_function]), and what that names is counted as it comes there.
+/// It stays known until a pass changes the function, so the next key takes no longer for a large one than for a small
+/// one. The machine code goes by it too ([KeptCode]).
+module KeptSteps
+import Arenas
+import CodeKeys
+import Edited
+import KeptDigests
+import Lists
+import Merged
+import Pens
+import Pir
+import PirText
+import Spans
+import Stores
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+/// What a key is of, so that no two that are of different things have one text.
+export enum Of: u32 {
+  code = 0        /// The machine code of a function.
+  together = 1    /// Others put into a function.
+  told = 2        /// A function told what all calls hand over.
+  blocks = 3      /// A function that hands large values on by their addresses.
+  line = 4        /// Whether the lines with `=>` of an `identity` hold.
+}
+
+/// What is known of a function: the digest of its text, or nothing as long as nobody asked, and the symbols that it
+/// names. Shaders tell bindings and members by what these are called, so [said] has the symbols of which that counts.
+export struct Code {
+  digest: [u8] = ""
+  met: [u32] = []
+  said: [u32] = []
+  /// The functions that it calls, in their order, each twice its symbol, and one more for a `split`.
+  calls: [u32] = []
+  hashes: bool = false
+}
+
+/// What the keys of the functions of one module are taken with. It is for one module at a time.
+export struct Keys {
+  room: Supplies.Supply     /// Who opens it says where this lies. It has to stay as long as [codes].
+  names: CodeKeys.Reader    /// What the key that is under way names.
+  own: CodeKeys.Reader      // The same of the text of one function.
+  codes: &[Code]            /// By the symbols of the functions.
+  keeps: bool               /// Whether passes keep what they make, and so have to make keys.
+  /// Whether something may have been kept. Then a function that others need the steps of has to be found again after a
+  /// pass changed it, or once nobody calls it any more.
+  takes: bool
+  /// By the symbols of the functions the place, from 1, in [Edited.Code.aside] of what they were before any pass, and
+  /// of what others get that they go into.
+  before: &[u32]
+  first: &[u32]
+  gone: &[bool]             /// Whether the module has only the head.
+  text: Lists.List(u8)      // The key that is under way,
+  steps: Lists.List(u8)     // and the text of one function.
+  is_lost: bool             // Whether something has no text.
+  key: [u8]                 // What [take] looked for,
+  there: [u8]               // and what it found.
+  /// The function that was kept as something else than what is made now, or 0.
+  wrong: u32
+}
+
+/// Begins [k] for the functions of [m]. If [store] is open, it takes and gives what passes make. In a module whose
+/// steps say where they come from it does not: that is not kept.
+export positional fn open(k: &Keys, m: &Pir.Module, store: &Stores.Store) {
+  k.keeps = store.is_open and m.marks.count <= 1
+  k.takes = k.keeps and store.items.count != 0 and not store.proves
+  k.wrong = 0
+  k.codes = k.room.zeros(m.symbols.count)
+  CodeKeys.begin(&k.names, &m, &k.room)
+  CodeKeys.begin(&k.own, &m, &k.room)
+  if not k.takes { return }
+  k.before = k.room.zeros(m.symbols.count)
+  k.first = k.room.zeros(m.symbols.count)
+  k.gone = k.room.zeros(m.symbols.count)
+}
+
+/// Opens [k], which has a room, for keys of functions that [of] knows ([know]), with none of what is kept of steps.
+export positional fn share(k: &Keys, of: &Keys, m: &Pir.Module) {
+  k.codes = of.codes
+  CodeKeys.begin(&k.names, &m, &k.room)
+  CodeKeys.begin(&k.own, &m, &k.room)
+}
+
+/// Whether [k] was opened for a module.
+export positional fn is_open(k: &Keys) -> bool { return length(k.codes) != 0 }
+
+// Puts the text of [f] into [Keys.steps] and says what it is.
+positional fn write(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
+  CodeKeys.forget(&k.own)
+  k.steps.count = 0
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return Code() }
+  CodeKeys.put_function(&k.own, &k.room, &k.steps, &m, f, &body)
+  let said = stack(Lists.List(u32))
+  let calls = stack(Lists.List(u32))
+  if f.push != 0 { k.room.push(&said, f.push) }
+  for one in body.params { if one.binding.name != 0 { k.room.push(&said, one.binding.name) } }
+  for one in f.gives.each(m.outcomes.used()) { if one.binding.name != 0 { k.room.push(&said, one.binding.name) } }
+  var hashes = false
+  for one in body.steps {
+    if one.op == .hash_values { hashes = true }
+    if one.op == .call or one.op == .split { k.room.push(&calls, call_of(one)) }
+    if one.op == .push {
+      k.room.push(&said, one.symbol)
+      k.room.push(&said, one.member)
+    }
+  }
+  return Code(
+    digest = k.digest_of(k.steps.used()),
+    met = k.room.copy(k.own.met.used()),
+    said = said.used(),
+    calls = calls.used(),
+    hashes = hashes,
+  )
+}
+
+positional fn call_of(step: Pir.Step) -> u32 { return wrap(2 * step.symbol + (if step.op == .split then 1 else 0)) }
+
+/// The digest of [text], in the room of [k].
+export positional fn digest_of(k: &Keys, text: [u8]) -> [u8] {
+  return if k.room.short then "" else KeptDigests.digest(&k.room, text)
+}
+
+/// Has [Keys.codes] know the function [f] of [m].
+export positional fn know(k: &Keys, m: &Pir.Module, f: Pir.Function) { let _ = k.code_of(&m, f) }
+
+positional fn code_of(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
+  let there = k.codes[f.name] else Code()
+  if there.digest != "" { return there }
+  let made = k.write(&m, f)
+  if let own = &k.codes[f.name] { own = made }
+  return made
+}
+
+/// Begins a key.
+export positional fn begin(k: &Keys, of: Of) {
+  CodeKeys.forget(&k.names)
+  k.text.count = 0
+  k.is_lost = false
+  k.put(stack([u32(of)]))
+}
+
+/// Puts [words] into the key.
+export positional fn put(k: &Keys, words: [u32]) { CodeKeys.put(&k.room, &k.text, words) }
+
+/// Says that the key cannot be of all that was read.
+export positional fn lose(k: &Keys) { k.is_lost = true }
+
+/// Puts the steps of the function [f] into the key, and what they name into [Keys.names].
+export positional fn put_code(k: &Keys, m: &Pir.Module, f: Pir.Function) {
+  let one = k.code_of(&m, f)
+  if one.digest == "" { k.is_lost = true }
+  k.room.push_all(&k.text, one.digest)
+  k.put(stack([wrap(u32(length(one.met)))]))
+  let met = one.met
+  for symbol in met { k.put(stack([k.place(symbol)])) }
+}
+
+/// The place of [symbol] among what the key names, from 1. It is there from now on.
+export positional fn place(k: &Keys, symbol: u32) -> u32 { return CodeKeys.named(&k.names, &k.room, symbol) / 8 }
+
+/// The symbol at [place], or 0.
+export positional fn symbol_at(k: &Keys, place: u32) -> u32 { return k.names.met.get(wrap(place - 1)) else 0 }
+
+/// The digest of the key, or nothing if something that it is of has no text.
+export positional fn done(k: &Keys) -> [u8] {
+  return if k.is_lost or k.room.short then "" else k.digest_of(k.text.used())
+}
+
+// ---- What is kept
+
+// What a pass made of a function: the numbers that it said, and what is known of the steps, if they are other ones.
+// What these name goes by its place in the key.
+struct Made {
+  numbers: [u32] = []
+  changed: bool = false
+  digest: [u8] = ""
+  met: [u32] = []
+  calls: [u32] = []
+  hashes: bool = false
+}
+
+positional fn pass(p: &Pens.Pen, it: &Made) {
+  it.numbers = p.list(items = it.numbers, each = (one) { p.word(one) })
+  it.changed = p.flag(it.changed)
+  if not it.changed { return }
+  it.digest = p.digest(it.digest)
+  it.met = p.list(items = it.met, each = (one) { p.word(one) })
+  it.calls = p.list(items = it.calls, each = (one) { p.word(one) })
+  it.hashes = p.flag(it.hashes)
+}
+
+/// Whether [store] has what the pass made under the key. Then [Keys.codes] knows the function in row [row] of [m] as it
+/// is behind the pass, [numbers] has what this said, and the module has no more than the head of it. Only the first
+/// pass takes a function that is there with its steps, which [is_first] says. A later one goes on with these.
+export positional fn take(
+  k: &Keys,
+  c: &Edited.Code,
+  store: &Stores.Store,
+  m: &Pir.Module,
+  row: u32,
+  is_first: bool,
+  numbers: &Lists.List(u32),
+) -> bool {
+  numbers.count = 0
+  if not k.keeps { return false }
+  k.key = k.done()
+  k.there = if k.key == "" then "" else store.find(k.key)
+  if k.there == "" or not k.takes { return false }
+  let made = stack(Made)
+  let p = stack(Pens.Pen)
+  p.read(k.there, &k.room.from)
+  pass(&p, &made)
+  let f = m.functions.get(row) else { return false }
+  if not p.is_whole() or k.room.short or not (is_first or k.is_gone(f.name)) { return false }
+  if made.changed {
+    let met: &[u32] = k.room.zeros(length(made.met))
+    let calls: &[u32] = k.room.zeros(length(made.calls))
+    let places = made.met
+    let called = made.calls
+    if length(met) != length(places) or length(calls) != length(called) { return false }
+    for i in 0..length(met) { met[i] = k.symbol_at(places[i]) }
+    for i in 0..length(calls) { calls[i] = wrap(2 * k.symbol_at(called[i] / 2) + called[i] % 2) }
+    if let own = &k.codes[f.name] {
+      own = Code(digest = made.digest, met = met, calls = calls, hashes = made.hashes)
+    }
+  }
+  k.leave(&c, &m, row)
+  k.room.push_all(&numbers, made.numbers)
+  return true
+}
+
+/// Keeps what the pass made of the function in row [row] of [m] under the last key, and the [numbers] that it says.
+/// Whoever changed the function has to come here, also where nothing is kept.
+export positional fn give(k: &Keys, store: &Stores.Store, m: &Pir.Module, row: u32, numbers: [u32], changed: bool) {
+  if not k.keeps { return }
+  let f = m.functions.get(row) else { return }
+  let made = stack(Made(numbers = numbers, changed = changed))
+  if changed {
+    let own = &k.codes[f.name] else { return }
+    own = k.write(&m, f)
+    // One that leaves something open is none that a pass gets.
+    if k.key == "" or own.digest == "" or f.takes.count != 0 or f.fillers.count != 0 { return }
+    let met: &[u32] = k.room.zeros(length(own.met))
+    let calls: &[u32] = k.room.zeros(length(own.calls))
+    let symbols = own.met
+    let called = own.calls
+    for i in 0..min(length(met), length(symbols)) {
+      met[i] = CodeKeys.place_of(&k.names, symbols[i])
+      if met[i] == 0 { return }
+    }
+    for i in 0..min(length(calls), length(called)) {
+      calls[i] = wrap(2 * CodeKeys.place_of(&k.names, called[i] / 2) + called[i] % 2)
+    }
+    made.digest = own.digest
+    made.met = met
+    made.calls = calls
+    made.hashes = own.hashes
+  }
+  if k.key == "" { return }
+  let p = stack(Pens.Pen)
+  p.write(&k.room.from)
+  pass(&p, &made)
+  if not p.is_whole() or k.room.short { return }
+  if k.there == "" {
+    store.put(k.key, p.text.used())
+  } else if k.there != p.text.used() {
+    k.wrong = f.name
+  }
+}
+
+// ---- Functions without their steps
+
+/// Whether the module has the steps of [symbol].
+export positional fn is_gone(k: &Keys, symbol: u32) -> bool { return k.gone[symbol] else false }
+
+// Leaves the head of the function in row [row] of [m]: what it takes and gives. What it was before any pass goes aside.
+positional fn leave(k: &Keys, c: &Edited.Code, m: &Pir.Module, row: u32) {
+  let f = &m.functions.used()[row] else { return }
+  if k.is_gone(f.name) { return }
+  k.before[f.name] = set_aside(&c, f) else { return }
+  k.gone[f.name] = true else { return }
+  f.sound = .gone
+  f.steps = Spans.Span()
+  f.operands = Spans.Span()
+  f.numbers = Spans.Span()
+  f.values.count = min(f.params.count, f.values.count)
+  f.regions.count = min(1, f.regions.count)
+}
+
+positional fn set_aside(c: &Edited.Code, f: Pir.Function) -> u32 { return wrap(c.rows.put(&c.aside, f) + 1) }
+
+/// Has [f] be what others get that this function goes into. What it was before is not needed any more.
+export positional fn keep_first(k: &Keys, c: &Edited.Code, f: Pir.Function) {
+  if not k.takes { return }
+  let before = k.before[f.name] else { return }
+  empty(&c, before)
+  k.before[f.name] = 0 else { return }
+  k.first[f.name] = set_aside(&c, f) else { return }
+}
+
+/// What the function [symbol] was before any pass, if its steps have to be made again.
+export positional fn was(k: &Keys, c: &Edited.Code, symbol: u32) -> Pir.Function {
+  return c.aside.get(wrap((k.before[symbol] else 0) - 1)) else Pir.Function()
+}
+
+/// Whether what others get of [symbol] is aside.
+export positional fn has_first(k: &Keys, symbol: u32) -> bool { return (k.first[symbol] else 0) != 0 }
+
+/// What others get of the function [symbol] when it goes into them, if [has_first] says that it is there.
+export positional fn first_of(k: &Keys, c: &Edited.Code, symbol: u32) -> Pir.Function {
+  return c.aside.get(wrap((k.first[symbol] else 0) - 1)) else Pir.Function()
+}
+
+/// Has the module have the function in row [row] again with its steps, which [keep_first] put aside. With [is_last]
+/// nobody else gets these.
+export positional fn put_back(k: &Keys, c: &Edited.Code, m: &Pir.Module, row: u32, is_last: bool) {
+  let own = &m.functions.used()[row] else { return }
+  let effect = own.effect
+  let place = k.first[own.name] else { return }
+  own = k.first_of(&c, own.name)
+  own.effect = effect
+  own.sound = .new
+  k.gone[own.name] = false else { return }
+  if is_last { empty(&c, place) }
+}
+
+// Has nobody ask for what lies aside at [place] any more, so that its rows go.
+positional fn empty(c: &Edited.Code, place: u32) {
+  let nothing = stack(Pir.Function)
+  if let there = &c.aside.used()[wrap(place - 1)] { there = nothing }
+}
+
+/// Lets go of all that was put aside, once nobody needs the steps of a function any more.
+export positional fn done_with(k: &Keys, c: &Edited.Code, m: &Pir.Module) {
+  if not k.takes { return }
+  k.takes = false
+  c.aside.count = 0
+  c.tidy(&m, true)
+}
+
+/// Says that something was made again as something else than the [digest] of what was kept.
+export positional fn expect(k: &Keys, m: &Pir.Module, f: Pir.Function, digest: [u8]) {
+  if k.write(&m, f).digest != digest { k.wrong = f.name }
+}
+
+/// Does [Merged.keep] for a module that has only the heads of some functions.
+export positional fn keep(k: &Keys, c: &Edited.Code, m: &Pir.Module, roots: [u32]) {
+  if not k.takes {
+    Merged.keep(&c, &m, roots, false)
+    return
+  }
+  let named: &[[u32]] = c.room.zeros(m.symbols.count)
+  for f in m.functions.used() {
+    if not k.is_gone(f.name) { continue }
+    let one = k.codes[f.name] else Code()
+    let all = stack(Lists.List(u32))
+    c.room.push_all(&all, one.met)
+    if one.hashes { c.room.push(&all, Merged.hash_step(&c.rows, &m)) }
+    named[f.name] = all.used() else { break }
+  }
+  Merged.keep_with(&c, &m, roots, false, named)
+}
+
+/// By the rows of [m] what those functions call of which it has only the head, for [Verifier.verify_with].
+export positional fn calls(k: &Keys, m: &Pir.Module) -> [[u32]] {
+  if not k.takes { return [] }
+  let all: &[[u32]] = k.room.zeros(m.functions.count)
+  for row in 0..length(all) {
+    let name = (m.functions.get(u32(row)) else Pir.Function()).name
+    if not k.is_gone(name) { continue }
+    let own = (k.codes[name] else Code()).calls
+    let symbols: &[u32] = k.room.zeros(length(own))
+    for i in 0..min(length(symbols), length(own)) { symbols[i] = own[i] / 2 }
+    all[row] = symbols
+  }
+  return all
+}
+
+const sample: [u8] = """
+module m
+
+table @t u32 [1, 2, 3]
+
+fn @main(%p'0: u32, %p'1: u32) -> (u32) effect sim {
+  %a = const u32 1
+  %b = call @own(%p'0) -> (u32)
+  %c = lookup u32, @t, %a
+  %d = add.wrap %b, %c
+  return %d
+}
+
+fn @own(%n: u32) -> (u32) effect pure {
+  %a = const u32 7
+  return %a
+}
+
+"""
+
+// What a pass of the example did.
+struct Did {
+  taken: bool = false
+  constant: u32 = 0
+  number: u32 = 0
+  wrong: bool = false
+  names_table: bool = false
+  is_aside: bool = false
+  digest: [u8] = ""
+}
+
+// Has a pass add the constant of `own` in [sample], where [now] stands for each [was], and [more] to that of `main`.
+positional fn add(room: &Supplies.Supply, store: &Stores.Store, was: [u8], now: [u8], more: u32) -> Did {
+  let source = stack(Lists.List(u8))
+  var rest = sample
+  while length(rest) > 0 bound nowhere {
+    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
+    room.push_all(&source, if is_there then now else rest[0..1])
+    rest = rest[if is_there then length(was) else 1..] else ""
+  }
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return Did() }
+  let k = stack(Keys)
+  k.room.open(&room.from)
+  k.open(&m, &store)
+  let c = stack(Edited.Code)
+  c.rows.open(&room.from)
+  let own = m.functions.get(1) else Pir.Function()
+  k.begin(.together)
+  k.put_code(&m, m.functions.get(0) else Pir.Function())
+  k.put_code(&m, own)
+  let numbers = stack(Lists.List(u32))
+  let taken = k.take(&c, &store, &m, 0, true, &numbers)
+  let f = m.functions.get(0) else Pir.Function()
+  if not taken {
+    let sum = wrap((m.numbers.get(f.numbers.at) else 0) + (m.numbers.get(own.numbers.at) else 0) + more)
+    let _ = m.numbers.set(index = f.numbers.at, item = sum)
+    k.give(&store, &m, 0, stack([more]), true)
+  }
+  let code = k.code_of(&m, f)
+  let met = code.met
+  let table = m.find("t") else 0
+  let before = k.was(&c, f.name)
+  return Did(
+    taken = taken,
+    constant = if taken then 0 else wrap(u32(m.numbers.get(f.numbers.at) else 0)),
+    number = numbers.get(0) else 0,
+    wrong = k.wrong == f.name,
+    names_table = any(for one in met { one == table }),
+    is_aside = f.steps.count == 0 and f.sound == .gone and before.steps.count == 5 and k.is_gone(f.name),
+    digest = code.digest,
+  )
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let s = stack(Stores.Store)
+  s.arena.over(stack([u8; 65536]))
+  s.room.open(&s.arena.source)
+  s.is_open = true
+  s.begin("x")
+  let first = add(&room, &s, "", "", 0)
+  not first.taken and first.constant == 8 and first.digest != ""
+  // The next build finds what is asked of the steps, and has those of before aside.
+  let next = add(&room, &s, "", "", 0)
+  next.taken and next.is_aside and next.names_table and next.digest == first.digest
+  // Other names say nothing, but whatever the pass read does.
+  add(&room, &s, "@own", "@other", 0).taken
+  let other = add(&room, &s, "u32 7", "u32 9", 5)
+  not other.taken and other.constant == 15
+  add(&room, &s, "u32 7", "u32 9", 5).number == 5
+  not add(&room, &s, "add.wrap", "xor", 0).taken
+  // Who makes it again is told where something else was kept.
+  s.proves = true
+  not add(&room, &s, "", "", 0).wrong
+  add(&room, &s, "", "", 1).wrong
+}

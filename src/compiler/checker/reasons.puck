@@ -1,0 +1,311 @@
+/// Why the checker stops at something.
+///
+/// Add reasons only for unfinished work or lack of room. A proved fault belongs to its subject, which tells it on the
+/// second walk. Remove an old reason when the last place that uses it can tell its fault.
+module Reasons
+
+/// Why the checker stops.
+export enum Reason: u16 {
+  none = 0
+  fault = 201
+  abs_in_a_wider_type = 1
+  addresses_of_such_functions = 2
+  arrays_that_begin_with_values = 7
+  as_many_elements_as_the_table_has = 8
+  at_most_254_waits = 324
+  behaviours = 11
+  bit_counts_of_other_types = 12
+  bits_of_numbers_of_another_type = 14
+  block_of_one_value = 15
+  bswap_of_other_values = 17
+  built_ins = 18
+  call_where_several_things_can_fail = 254
+  calls_of_a_function_that_nothing_says = 265
+  calls_of_other_things = 19
+  calls_with_other_arguments = 20
+  chosen_types = 21
+  clamp_of_other_types = 22
+  comparing_views_without_the_module_views = 238
+  comparing_what_views_show = 25
+  comparisons_of_optional_values = 26
+  constant_that_ends_well = 253
+  conversions_of_256_bits = 32
+  conversions_of_other_values = 33
+  deep_expressions = 37
+  deep_statements = 38
+  deep_ways = 457
+  deep_types = 39
+  draw_from_the_source = 410
+  elements_of_other_values = 44
+  earlier_state = 456
+  else_in_another_type = 47
+  else_that_leaves = 48
+  ends_of_other_types = 51
+  exported_types_of_another_kind = 56
+  far_places = 57
+  far_steps = 58
+  far_steps_back = 59
+  fixed_point_number = 60
+  floats = 61
+  formulas = 63
+  from_1_to_256_variants = 64
+  function_of_this_module = 66
+  function_that_a_population_has = 321
+  function_that_another_world_can_ask_for = 315
+  function_that_puck_can_call = 281
+  functions_that_stopped = 316
+  handed_functions = 69
+  handing_over_functions_whose_calls_are_counted = 244
+  handing_over_functions_with_a_where = 259
+  hashing_without_mul_crc = 268
+  imports = 71
+  in_other_places = 72
+  input_that_a_test_gives = 401
+  input_that_was_given = 441
+  lengths_of_another_kind = 76
+  limit_for_the_turns_of_a_loop = 77
+  list = 80
+  list_that_has_room_in_a_frame = 83
+  lists = 85
+  loop_that_counts_in_one_type = 88
+  loop_with_a_wait_without_an_else = 408
+  loops_over_populations_that_nobody_sees_in_front_of_them = 328
+  loops_with_a_bound_as_values = 89
+  loops_over_what_stays_in_memory = 92
+  match_in_an_expression = 294
+  member_of_a_population = 323
+  member_that_there_is = 95
+  members_that_begin_with_a_text = 99
+  members_that_stay_in_memory = 325
+  more_than_128_bits = 101
+  more_than_256_bits = 102
+  more_than_64_buffers_in_one_function = 266
+  more_than_64_open_types = 103
+  mul_wide_of_other_values = 104
+  name_before_its_value = 106
+  no_room = 115
+  nothing_known = 116
+  number_of_its_type = 120
+  number_of_seconds = 376
+  numbers_of_other_types_in_memory = 123
+  of_other_values = 124
+  one_number = 125
+  one_thing_to_make_room_for = 126
+  operands_of_one_type = 130
+  operators_of_256_bits = 132
+  operators_of_another_kind = 133
+  optional_values = 136
+  optional_views = 137
+  populations = 292
+  populations_without_their_module = 326
+  raw_modules = 142
+  result = 145
+  sat_of_other_values = 150
+  shaders = 152
+  signed_number = 153
+  snapshot_layout = 367
+  snapshot_type = 369
+  something_that_can_fail = 154
+  stack_of_begun_values = 156
+  stack_of_other_values = 157
+  state_that_a_test_makes = 388
+  statement_that_starts_or_stops = 329
+  states_of_other_modules_in_tests = 313
+  states_of_other_types = 389
+  table_of_single_numbers = 167
+  test_that_calls_it = 400
+  type_for_a_sum_with_else = 171
+  type_for_each_that_is_left_open = 173
+  type_for_the_value_of_a_match = 174
+  type_of_a_view = 176
+  type_of_a_wrap = 177
+  type_that_foreign_code_knows = 284
+  type_whose_size_is_known = 183
+  types_of_another_kind = 186
+  value_for_each_member = 191
+  values_in_memory = 202
+  values_of_several_parts = 203
+  variables_that_a_script_did_not_keep = 406
+  variables_that_lead_to_another_member_of_a_population_later = 327
+  vectors = 213
+  view_of_whole_numbers = 218
+  views = 222
+  what_a_table_holds = 224
+  what_scripts_go_on_in = 288
+  where_clauses = 225
+  where_of_other_sums = 256
+  whole_numbers_beside_fixed_point_ones = 334
+  words_of_256_bits = 227
+  worked_out_constants = 228
+  workload_that_ends_with_its_call = 278
+  worlds = 229
+  wrap_or_sat_of_whole_numbers = 231
+  write_that_a_turn_did_not_say = 3
+  versions_that_a_call_can_tell_apart = 439
+}
+
+// The words of a reason. Where it proves, the module is wrong, or the checker does not see that it is right. All else
+// is what the checker cannot do yet.
+positional struct Row { why: Reason words: [u8] proves: bool }
+
+const rows: [Row] = [
+  (.versions_that_a_call_can_tell_apart, "not proved: versions that a call can tell apart", true),
+  (.none, "", false),
+  (.abs_in_a_wider_type, "`abs` in a wider type", false),
+  (.addresses_of_such_functions, "addresses of such functions", false),
+  (.arrays_that_begin_with_values, "arrays that begin with values", false),
+  (.as_many_elements_as_the_table_has, "not proved: as many elements as the table has", true),
+  (.at_most_254_waits, "not proved: at most 254 `wait`s in a script", true),
+  (.behaviours, "behaviours", false),
+  (.bit_counts_of_other_types, "bit counts of other types", false),
+  (.bits_of_numbers_of_another_type, "bits of numbers of another type", false),
+  (.block_of_one_value, "not proved: a block of one value", true),
+  (.bswap_of_other_values, "`bswap` of other values", false),
+  (.built_ins, "what the language has by other names", false),
+  (.call_where_several_things_can_fail, "a call of which several things can fail", false),
+  (.calls_of_a_function_that_nothing_says, "calls of a function that nothing says", false),
+  (.calls_of_other_things, "calls of other things", false),
+  (.calls_with_other_arguments, "calls with other arguments", false),
+  (.chosen_types, "types that are chosen", false),
+  (.clamp_of_other_types, "`clamp` between limits of other types", false),
+  (.comparing_views_without_the_module_views, "comparing views without the module `Views`", false),
+  (.comparing_what_views_show, "comparing what views show", false),
+  (.comparisons_of_optional_values, "comparisons of optional values", false),
+  (.constant_that_ends_well, "not proved: a constant that ends well", true),
+  (.conversions_of_256_bits, "conversions between 256 bits and other values", false),
+  (.conversions_of_other_values, "conversions of other values", false),
+  (.deep_expressions, "expressions that are nested too deeply", false),
+  (.deep_statements, "statements that are nested too deeply", false),
+  (.deep_types, "types that are nested too deeply", false),
+  (.deep_ways, "a block where more than 1000 lines may leave it", false),
+  (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
+  (.earlier_state, "what the state before was", false),
+  (.elements_of_other_values, "elements of other values", false),
+  (.else_in_another_type, "a value with `else` in a place of another type", false),
+  (.else_that_leaves, "not proved: an `else` that leaves", true),
+  (.ends_of_other_types, "ends of other types", false),
+  (.exported_types_of_another_kind, "exported types of another kind", false),
+  (.far_places, "places that lie far behind their address", false),
+  (.far_steps, "steps of more than 2147483647 bytes", false),
+  (.far_steps_back, "steps back by numbers that an `i64` may not hold", false),
+  (.fixed_point_number, "not proved: a fixed-point number", true),
+  (.floats, "floating-point numbers", false),
+  (.formulas, "formulas", false),
+  (.from_1_to_256_variants, "not proved: from 1 to 256 variants", true),
+  (.function_of_this_module, "not proved: a function of this module", true),
+  (.function_that_a_population_has, "not proved: a function that a population has", true),
+  (.function_that_another_world_can_ask_for, "not proved: a function that another world can ask for", true),
+  (.function_that_puck_can_call, "not proved: a function that Puck can call", true),
+  (.functions_that_stopped, "functions that the checker did not get through", false),
+  (.handed_functions, "functions that are handed over", false),
+  (.handing_over_functions_whose_calls_are_counted, "handing over functions whose calls are counted", false),
+  (.handing_over_functions_with_a_where, "handing over functions with a `where`", false),
+  (.hashing_without_mul_crc, "`hash` without the module `MulCrc`", false),
+  (.imports, "imports", false),
+  (.in_other_places, "`&` in other places", false),
+  (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),
+  (.input_that_was_given, "not proved: a value for each numeric input that the world gives", true),
+  (.lengths_of_another_kind, "lengths of another kind", false),
+  (.limit_for_the_turns_of_a_loop, "not proved: a limit for the turns of a loop", true),
+  (.list, "not proved: a list", true),
+  (.list_that_has_room_in_a_frame, "not proved: a list that has room in a frame", true),
+  (.lists, "lists", false),
+  (.loop_that_counts_in_one_type, "not proved: a loop that counts in one type", true),
+  (.loop_with_a_wait_without_an_else, "not proved: a loop with a `wait` whose bound has no `else`", true),
+  (
+    .loops_over_populations_that_nobody_sees_in_front_of_them,
+    "loops over populations that nobody sees in front of them",
+    false
+  ),
+  (.loops_with_a_bound_as_values, "loops with a `bound` as values", false),
+  (.loops_over_what_stays_in_memory, "loops over what stays in memory", false),
+  (.match_in_an_expression, "a `match` in an expression", false),
+  (.member_of_a_population, "not proved: a member of a population", true),
+  (.member_that_there_is, "not proved: a member that there is", true),
+  (.members_that_begin_with_a_text, "members that begin with a text", false),
+  (.members_that_stay_in_memory, "members that stay in memory", false),
+  (.more_than_128_bits, "numbers of more than 128 bits", false),
+  (.more_than_256_bits, "numbers of more than 256 bits", false),
+  (.more_than_64_buffers_in_one_function, "more than 64 buffers in one function", false),
+  (.more_than_64_open_types, "more than 64 open types", false),
+  (.mul_wide_of_other_values, "`mul_wide` of other values", false),
+  (.name_before_its_value, "a name before its value", false),
+  (.no_room, "no room", false),
+  (.nothing_known, "what no part of the checker knows yet", false),
+  (.number_of_its_type, "not proved: a number of its type", true),
+  (.number_of_seconds, "not proved: a whole number or a `fixed64` of seconds", true),
+  (.numbers_of_other_types_in_memory, "numbers of other types in memory", false),
+  (.of_other_values, "`~` of other values", false),
+  (.one_number, "not proved: one number", true),
+  (.one_thing_to_make_room_for, "not proved: one thing to make room for", true),
+  (.operands_of_one_type, "not proved: operands of one type", true),
+  (.operators_of_256_bits, "operators of 256 bits", false),
+  (.operators_of_another_kind, "operators of another kind", false),
+  (.optional_values, "optional values", false),
+  (.optional_views, "optional views", false),
+  (.populations, "populations", false),
+  (.populations_without_their_module, "populations without their module", false),
+  (.raw_modules, "raw modules", false),
+  (.result, "not proved: a result", true),
+  (.sat_of_other_values, "`sat` of other values", false),
+  (.shaders, "shaders", false),
+  (.signed_number, "not proved: a signed number", true),
+  (.snapshot_layout, "the layout of the state and script clocks in a snapshot", false),
+  (.snapshot_type, "the type or place of a shader read", false),
+  (.something_that_can_fail, "not proved: something before `else` that can fail", true),
+  (.stack_of_begun_values, "`stack` of values that do not begin with zeros", false),
+  (.stack_of_other_values, "`stack` of other values", false),
+  (.state_that_a_test_makes, "not proved: a state that a test makes", true),
+  (.statement_that_starts_or_stops, "not proved: a statement of its own that starts or stops a script", true),
+  (.states_of_other_modules_in_tests, "states of other modules in tests", false),
+  (.states_of_other_types, "states of other types", false),
+  (.table_of_single_numbers, "not proved: a table of single numbers", true),
+  (.test_that_calls_it, "not proved: a statement of a test that calls the `tick` or the `begin`", true),
+  (.type_for_a_sum_with_else, "not proved: a type for a sum with `else` that may leave it", true),
+  (.type_for_each_that_is_left_open, "not proved: a type for each that is left open", true),
+  (.type_for_the_value_of_a_match, "not proved: a type for the value of a `match`", true),
+  (.type_of_a_view, "not proved: the type of a view", true),
+  (.type_of_a_wrap, "not proved: a `wrap` or `sat` in a type that is written there", true),
+  (.type_that_foreign_code_knows, "not proved: a type that foreign code knows", true),
+  (.type_whose_size_is_known, "not proved: a type whose size is known", true),
+  (.types_of_another_kind, "types of another kind", false),
+  (.value_for_each_member, "not proved: a value for each member", true),
+  (.values_in_memory, "arrays and other values that stay in memory", false),
+  (.values_of_several_parts, "values of several parts", false),
+  (.variables_that_a_script_did_not_keep, "variables that a script did not keep", false),
+  (
+    .variables_that_lead_to_another_member_of_a_population_later,
+    "variables that lead to another member of a population later",
+    false
+  ),
+  (.vectors, "vectors", false),
+  (.view_of_whole_numbers, "not proved: a view of whole numbers", true),
+  (.views, "views", false),
+  (.what_a_table_holds, "what a table holds", false),
+  (.what_scripts_go_on_in, "what scripts go on in", false),
+  (.where_clauses, "`where`", false),
+  (.where_of_other_sums, "`where` of other sums", false),
+  (.whole_numbers_beside_fixed_point_ones, "not proved: a whole number that fits beside a fixed-point one", true),
+  (.words_of_256_bits, "a number of 256 bits before its words", false),
+  (.worked_out_constants, "constants that have to be worked out", false),
+  (.workload_that_ends_with_its_call, "not proved: a `workload` that ends with the call of its function", true),
+  (.write_that_a_turn_did_not_say, "a write in a loop or a block to what a reference leads into", false),
+  (.worlds, "worlds", false),
+  (
+    .wrap_or_sat_of_whole_numbers,
+    "not proved: a `wrap` of whole numbers or of `unit64`, or a `sat` of whole numbers",
+    true
+  )
+]
+
+/// The words of [why], or nothing for `none`.
+export positional fn words(why: Reason) -> [u8] {
+  if why == .fault { return "not proved" }
+  return first(for one in rows where one.why == why { one.words }) else ""
+}
+
+/// Whether [why] is that something is not proved.
+export positional fn proves(why: Reason) -> bool {
+  if why == .fault { return true }
+  return first(for one in rows where one.why == why { one.proves }) else false
+}

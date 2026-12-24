@@ -1,0 +1,159 @@
+/// Defines and validates the boot header, world entries, and scheduled switches. The stub passes the node a pointer to
+/// the boot record (spec/abi.md §1), which stays read-only until the node returns.
+raw module Boots
+import Identities
+import Views
+
+/// Expected boot record version; nodes reject any other.
+export const version: u32 = 5
+/// Boot flag that enables recording of device seats.
+export const recording: u32 = 1
+/// Boot flag that lets each world adopt composer plans.
+export const following: u32 = 2
+/// How many worlds a boot record can hold, which is how many places a node has.
+export const worlds_most: u32 = Identities.worlds_most
+// The last of the reasons.
+const in_place: u32 = 3
+/// Boot record header.
+export struct Boot {
+  version: u32 bytes: u32
+  reason: u32          /// 1 fresh start, 2 restart, 3 in-place switch
+  ordinal: u32         /// ordinal of the node's run export
+  sequence: u64 manifest: [u8; 32] plan: [u8; 32]
+  worlds: u32
+  /// [recording]: record device seats; [following]: each world adopts composer plans; other bits must be zero
+  flags: u32
+  ticks: u64           /// unpaced tick limit for the fastest world, or 0 until quit
+  /// frames that the window draws without waiting for the display before the node ends, or 0 until quit
+  frames: u64
+}
+/// World entry following the boot header.
+export struct Entry {
+  plan: [u8; 32]
+  recording: [u8; 32]  /// recording content digest, or zeros for live devices
+  identity: Identities.Identity
+  newer: [u8; 32]      /// checkpoint content digest to resume from, or zeros for genesis
+  older: [u8; 32]      /// previous checkpoint if [newer] is damaged or refused, or zeros
+  switches: u32
+  first: u32           /// starting index in the trailing [Scheduled] array
+}
+/// Scheduled switch at tick [at] to plan content digest [plan].
+export struct Scheduled { at: u64 plan: [u8; 32] }
+
+/// Returns the world entries, capped so their byte size fits in [Views.most]. Only the stub may write during setup.
+export fn entries(boot: &Boot) -> &[Entry] {
+  return view_from_pointer(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
+}
+
+/// Returns the complete [Scheduled] records after the entries. Only the stub may write during setup.
+export fn switches(boot: &Boot) -> &[Scheduled] {
+  let at = size(Boot) + boot.worlds * size(Entry)
+  return view_from_pointer(&[Scheduled], address(boot) + at, sat(boot.bytes - at) / size(Scheduled))
+}
+
+/// Returns the slice of [Scheduled] switches for [entry] in [boot], or empty if out of bounds.
+export fn switches_of(boot: &Boot, entry: &Entry) -> &[Scheduled] {
+  let all = boot.switches()
+  let own = all[entry.first..entry.first + entry.switches] else { return all[0..0] }
+  return own
+}
+
+/// Checks boot record structure (ABI06), including entry order, nonzero first family bytes, and nonzero plan digests.
+export fn is_valid(boot: &Boot) -> bool {
+  if boot.version != version
+      or boot.reason < 1
+      or boot.reason > in_place
+      or boot.flags & ~(recording | following) != 0 {
+    return false
+  }
+  let all = boot.switches()
+  if size(Boot) + boot.worlds * size(Entry) + length(all) * size(Scheduled) != boot.bytes { return false }
+  let worlds = boot.entries()
+  var total: u64 = 0
+  for i in 0..length(worlds) {
+    let one = &worlds[i]
+    if Views.is_zero(of = one.plan) or one.identity.family[0] == 0 or one.first != total { return false }
+    if i > 0 and not worlds[i - 1].identity.is_less(&one.identity) { return false }
+    total += one.switches
+    if total > length(all) { return false }
+    let own = boot.switches_of(&one)
+    var last: u64 = 0
+    for k in 0..length(own) {
+      if own[k].at <= last or Views.is_zero(of = own[k].plan) { return false }
+      last = own[k].at
+    }
+  }
+  return total == length(all)
+}
+
+// Two worlds, `a` with two switches and `b` with one.
+const tried_bytes: u64 = size(Boot) + 2 * size(Entry) + 3 * size(Scheduled)
+fn try(room: &[u64; tried_bytes / size(u64)]) {
+  let boot = &Boot(address(room))
+  boot.version = version
+  boot.reason = 1
+  boot.worlds = 2
+  boot.bytes = tried_bytes
+  let worlds = boot.entries()
+  for i in 0..min(length(worlds), 2) {
+    worlds[i].plan[0] = 1
+    worlds[i].identity.family[0] = 'a' + u8(i)
+    worlds[i].switches = 2 - u32(i)
+    worlds[i].first = 2 * u32(i)
+  }
+  let all = boot.switches()
+  for i in 0..min(length(all), 3) {
+    all[i].at = i + 1
+    all[i].plan[0] = 1
+  }
+}
+
+example {
+  let room = stack([u64; tried_bytes / size(u64)])
+  try(room = room)
+  let boot = &Boot(address(room))
+  boot.is_valid()
+  let worlds = boot.entries()
+  let all = boot.switches()
+  length(worlds) == 2 and length(all) == 3
+  let a = &worlds[0] else { return false }
+  let b = &worlds[1] else { return false }
+  length(boot.switches_of(&a)) == 2 and length(boot.switches_of(&b)) == 1
+  address(boot.switches_of(&b)) == address(all[2..])
+  boot.flags = recording | following
+  boot.is_valid() and boot.record() and boot.follow()
+}
+
+// Each of these alone makes the record invalid.
+property(kind: u32 in 0..=14) {
+  let room = stack([u64; tried_bytes / size(u64)])
+  try(room = room)
+  let boot = &Boot(address(room))
+  let a = &boot.entries()[0] else { return false }
+  let b = &boot.entries()[1] else { return false }
+  let first = &boot.switches()[0] else { return false }
+  let second = &boot.switches()[1] else { return false }
+  if kind == 0 { boot.version = version - 1 }
+  if kind == 1 { boot.reason = 0 }
+  if kind == 2 { boot.reason = in_place + 1 }
+  if kind == 3 { boot.flags = 4 }
+  if kind == 4 { boot.bytes = wrap(u32(tried_bytes - 1)) }
+  if kind == 5 { boot.worlds = 1 }
+  if kind == 6 { a.plan[0] = 0 }
+  if kind == 7 { b.identity.family[0] = 0 }
+  // The same world twice, and two in the wrong order.
+  if kind == 8 { b.identity.family[0] = 'a' }
+  if kind == 9 { a.identity.family[0] = 'c' }
+  if kind == 10 { b.first = 1 }
+  if kind == 11 { b.switches = 2 }
+  if kind == 12 { b.switches = 0 }
+  if kind == 13 { first.at = second.at }
+  if kind == 14 { second.plan[0] = 0 }
+  not boot.is_valid()
+}
+
+/// Returns `true` if [boot] has the [recording] flag set.
+export fn record(boot: &Boot) -> bool { return boot.flags & recording != 0 }
+
+/// Returns `true` if [boot] has the [following] flag set.
+export fn follow(boot: &Boot) -> bool { return boot.flags & following != 0 }

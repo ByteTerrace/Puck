@@ -1,0 +1,99 @@
+// A call keeps only the views that its function keeps, so a list made on the spot goes wherever it is only read.
+raw module Said
+import Growable
+import Lists
+import Memory
+
+struct Part { key: [u8] was: [[u8]] = [] }
+struct Work { text: &[u8] count: u32 = 0 last: [u8] = "" names: [[u8]] = [] parts: Lists.List(Part) }
+
+/// Writes [form], each `$` in it as the next of [with].
+fn said(w: &Work, form: [u8], with: [[u8]]) {
+  var next: u32 = 0
+  for c in form {
+    if c != '$' { put(w = &w, c = c) continue }
+    if next < length(with) { for d in with[next] { put(w = &w, c = d) } }
+    next = min(next + 1, 1000)
+  }
+}
+
+fn put(w: &Work, c: u8) {
+  let at = w.count
+  w.text[at] = c else { return }
+  w.count = wrap(at + 1)
+}
+
+example {
+  let w = stack(Work)
+  let text = stack([u8; 9])
+  w.text = text
+  let n: u8 = 7
+  w.said(form = "a $ and $", with = ["b", [n + 48]])
+  w.count == 9
+  text == "a b and 7"
+}
+
+// The last name stays, and the list that it came in does not.
+fn note(w: &Work, names: [[u8]]) { for n in names { w.last = n } }
+
+fn noted(w: &Work, key: [u8]) -> [u8] {
+  note(w = &w, names = [key, key])
+  return w.last
+}
+
+example {
+  let w = stack(Work)
+  noted(w = &w, key = "text") == "text"
+}
+
+// The names are copied into room of the work, so the part shows that, and the names in it show what they did.
+fn add(w: &Work, key: [u8], was: [[u8]], from: &Memory.Source) -> bool {
+  let names = room([[u8]; length(was)], &from) else { return false }
+  for i in 0..length(was) { names[i] = was[i] }
+  return Growable.push(to = &w.parts, item = Part(key = key, was = names), from = &from)
+}
+
+fn added(w: &Work, key: [u8], from: &Memory.Source) -> bool {
+  return add(w = &w, key = key, was = ["then", "before"], from = &from)
+}
+
+// What a function gives is one of what it was given, and the other may end with the caller.
+fn other(a: [u8], b: [u8]) -> [u8] { return if length(b) > 1 then a else a[0..0] }
+fn longer(a: [u8]) -> [u8] {
+  let two = stack([u8; 2])
+  return other(a = a, b = two)
+}
+
+example { longer(a = "text") == "text" }
+
+// Two functions that call each other keep what either does: the text, and not the list.
+fn odd(w: &Work, names: [[u8]], left: u32 in 0..=8) depth left + 1 {
+  if left > 0 { even(w = &w, names = names, left = left - 1) }
+}
+fn even(w: &Work, names: [[u8]], left: u32 in 0..=8) depth left + 1 {
+  if length(names) > 0 { w.last = names[0] }
+  if left > 0 { odd(w = &w, names = names, left = left - 1) }
+}
+fn both(w: &Work, key: [u8]) { odd(w = &w, names = [key], left = 3) }
+
+example {
+  let w = stack(Work)
+  both(w = &w, key = "text")
+  w.last == "text"
+}
+
+// The type is left open here, and stands for a view there.
+fn keep_last(to: &[T], items: [T]) where T in any { if length(to) > 0 { for it in items { to[0] = it } } }
+fn lasts(w: &Work, to: &[[u8]], key: [u8]) { keep_last(to = &to, items = ["", key]) }
+
+fn place(items: [T], picks: fn(it: T) -> bool) -> u32? where T in any {
+  return first_position(for it in items where picks(it = it))
+}
+
+// A list that is only searched may lie on the stack, and so may what the block looks at.
+fn known(key: [u8], n: u8) -> bool {
+  let own = stack([n])
+  return place(items = [key, "text"], picks = (it) { it == own }) != none
+}
+
+example { known(key = "a", n = 'a') and not known(key = "a", n = 'b') }

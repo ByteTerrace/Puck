@@ -1,0 +1,33 @@
+module TooHigh
+const bad: u256 = greatest(u256) + 1  // says T002
+
+module TooLow
+const bad: i256 = least(i256) - 1  // says T002
+
+module Narrow
+const bad: i256 = greatest(u256)  // says T002
+
+module Trap
+const bad: u256 = 1u256 << greatest(u256)  // says R004
+
+module Smaller
+const bad: u32 = u32(greatest(u256))  // says T002
+
+module Twice
+fn past(x: u256 in 0..=1 << 255) -> u256 { return x * 2 }  // says R001
+
+module Next
+fn past(x: u256 in 1..) -> u256 { return x + 1 }  // says R001
+
+module Upper
+fn past(x: u256 in 1 << 255..) -> i256 { return i256(x) }  // says R001
+
+module First
+fn past(x: u256 in 0..=1 << 255) -> i256 { return i256(x) }  // says R001
+
+module Handed
+fn take(x: u256 in ..=1 << 255) -> u256 { return x }
+fn past(x: u256) -> u256 { return take(x = x) }  // says R015 "`0..=57896044618658097711785492504343953926634992332820282019728792003956564819968`"
+
+module Crossed
+fn none_of(x: u256 in 1 << 255..1 << 255) -> u256 { return x }  // says R015 "Range contains no values"

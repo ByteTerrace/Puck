@@ -1,0 +1,16 @@
+// A function of another module can read a struct with an array that it takes as a value.
+module Boxes
+export struct Box { all: [u32; 4] }
+export fn first(box: Box) -> u32 { return box.all[0] }
+module User
+import Boxes
+state { box: Boxes.Box n: u32 = 0 }
+tick {
+  box.all[0] = 7
+  n = Boxes.first(box = box)
+}
+example {
+  let s = stack(State)
+  tick(own = &s)
+  s.n == 7
+}

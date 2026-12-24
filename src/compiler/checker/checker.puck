@@ -1,0 +1,1768 @@
+/// The checker: it takes the tree of a module and gives the module as rows of [Pir], before any pass, and the bytes of
+/// its interface. An item that has something it cannot do yet it does not take: it says what stopped it and where, and
+/// goes on with the next one. So it gives the functions that it takes, and an interface if it took all.
+///
+///     fn half(n: u32 in 1..=100) -> u32 in 0..=50 { return n / 2 }
+///
+/// becomes
+///
+///     fn @half(%n: u32) -> (u32) effect pure {
+///       %c = const u32 0
+///       %c.2 = const u32 2
+///       %t = div %n, %c.2
+///       return %t
+///     }
+///
+/// and all that is known on the way stands beside the values: `n` lies in 1..=100, so the quotient lies in 0..=50,
+/// which is what the result asks for. There is one walk over the tree, no tree of its own beside it, and nothing that
+/// would lower one. A step is written where its expression is met, in the order in which the program runs.
+///
+/// Below, `Bounds` knows ranges and what each operator makes of them, `Draft` holds the code of the function that is
+/// written and beside each value where it lies, and `Learned` holds what conditions said of values and proves that one
+/// lies below another. [Checking] is the state of it all: names, constants, functions, and what stopped the checker.
+///
+/// On that, `Operators` puts what an expression needs, `Numbers` knows the operators of whole numbers and `Fixed` those
+/// of fixed-point ones. [Expressions] says what a node gives and [Statements] what it does, with `Turns` for what loops
+/// add up and leave standing. This module goes over the items of a module, and [Faces] writes what others see.
+///
+/// [Passes] links vertex outputs to fragment inputs. Each stage is checked like a function. [Shading] emits the steps
+/// that depend on the device and [SnapshotReads] chooses among constant rows without a memory read.
+///
+/// A struct is no value of its own in the code: it is the numbers that it is made of, one behind the other, and
+/// [Records] makes it of them and takes them out. What an expression gives is one number or a row of `Checking.parts`
+/// for each; a name of several stands for the locals behind it, one for each; and a parameter `p` goes in as `p'0`,
+/// `p'1` and so on. So each number has its own range and its own facts, and all that knows numbers knows members too.
+/// [Structs] works out which types the structs of a module are.
+///
+/// A view is such a value too, of an address and a length, and a reference is an address alone. [Places] says where in
+/// memory something lies, reads it and writes it, and `Learned` holds what lies there until something is written.
+/// [Borrows] says what `&x` gives, and [Alike] whether two views show the same. When all functions are done, [Escapes]
+/// follows the addresses through them, so that no view of a buffer leaves its function. What another module shows has a
+/// name here too, `Lists.push`, and a row beside those of this module, which [Imports] makes of the other's interface.
+/// `Enums` knows what is one of several things: that is one number, in a row of its own so that no arithmetic takes it.
+/// `Variants` makes such a type, and `Matches` says which arm its variants lead to. `Optionals` knows what may be none.
+/// An `else` or an arm that leaves cuts its statement in two: what it is given is worked out first, and stands in
+/// `Checking.valued` until the statement takes it, behind what asks whether the function was left.
+///
+/// A new sort of type gets a module of its own beside `Fixed`, what it is made of a form in [Types], and its operators
+/// a line where `Natives.operated` asks for the kind. A new kind of node gets a line in [Expressions] or [Statements],
+/// and its line in the table there of what is not done yet goes. What proves something asks `Learned`, and what cannot
+/// be proved says so with `Checking.unproved` and nowhere else.
+module Checker
+import Looks
+import Afresh
+import Asks
+import Bounds
+import Carriers
+import Checking
+import Closed
+import Earlier
+import Heirs
+import Leads
+import TellEarlier
+import Claims
+import Conforms
+import Clauses
+import Draws
+import Edited
+import Endings
+import Escapes
+import Examples
+import Expressions
+import Families
+import Grammar
+import Faces
+import Feeds
+import Handed
+import Hosts
+import Imports
+import Limbs
+import Lists
+import Locals
+import Pages
+import Opens
+import Passes
+import Shading
+import SnapshotReads
+import Pir
+import TellEffects
+import TellResults
+import Populated
+import Plays
+import Places
+import Reasons
+import Raws
+import Records
+import References
+import Repeats
+import Recursion
+import Rounds
+import Said
+import Scripts
+import Sketches
+import Spans
+import Spent
+import Statements
+import Structs
+import TellCalls
+import TellDeclared
+import TellNames
+import TellTypes
+import Versions
+import Types
+import Wides
+import Witnesses
+import Workings
+import Stated
+
+const nowhere: u32 = Pir.nowhere
+
+// The addresses that the code of one function begins with while it is written.
+const first_drafted: u64 = 1 << 26
+
+/// What the checker made of a module. It lies at the start of its own arena.
+export struct Checked {
+  checking: Checking.Checking
+  /// The rows of the module are in [Checking.Checking.module], and these are the bytes of its interface. Both are only
+  /// worth something if [why] says nothing.
+  interface: Lists.List(u8)
+  /// The signatures of private functions and test blocks in interface form, written only when requested.
+  signatures: Lists.List(u8)
+  /// Script node and wait offsets (`name\tnode\tw0,w1,...\n`), written only when requested.
+  waits: Lists.List(u8)
+  /// Script start/stop edges (`from\tscript\n`, empty `from` for tests), written only when requested.
+  starts: Lists.List(u8)
+  /// Graphics and compute pass metadata, written only when requested.
+  passes: Lists.List(u8)
+  /// The functions that the memory check could not follow whole ([Spent]), a name on each line.
+  let_go: Lists.List(u8)
+  /// The descriptor of its state, or nothing if it has none or something in it stopped.
+  layout: [u8]
+  /// What stopped the checker. What begins with `not proved` is wrong in the module, or not seen by the checker, and
+  /// all else is something that it cannot do yet.
+  why: [u8]
+  at: u32                /// The byte of the source where that was.
+  /// The functions of other modules whose code it takes ([Workings.asks]), if nobody lent it any. Then nothing else is
+  /// worth something.
+  asks: [u8]
+}
+
+/// What [check] is asked to produce beside PIR, interface, layout, marks, and diagnostics.
+export flags Asked: u32 {
+  none = 0
+  tests = 1
+  signatures = 2
+  names = 4
+  explained = 8
+  waits = 16
+  starts = 32
+  passes = 64
+  witness = 128
+  settled = 256        /// There is nothing to migrate: the block for that is passed over.
+  unfolded = 512
+}
+
+/// Checks the module of [tree] with the types of this process. [shown] are the interfaces of the modules that it
+/// imports and of those that declare a type in these, and [lent] is the text of a module with the functions that the
+/// constants take, or nothing before somebody knows of these. [asked] chooses optional outputs (`tests`, `signatures`,
+/// `names`, `explained`, `waits`, `starts`, `passes`, `witness`, `unfolded`). [given] encodes world-supplied values for
+/// numeric inputs. [before] is the layout of the state that came before, whose fields `migrate` reads, or nothing: then
+/// that is only checked, and is no function of the module. [of] is empty, but for the arena that it lies in, and [tree]
+/// and [shown] have to stay for as long as it. Returns `false` if the system gives no memory.
+export fn check(
+  of: &Checked,
+  tree: &Grammar.Tree,
+  types: &[Types.Table],
+  shown: [Checking.Shown],
+  lent: [u8],
+  asked: Asked,
+  given: [u8],
+  by: &Pages.System,
+  before: [u8],
+) -> bool {
+  let c = &of.checking
+  if not c.draft.take_memory(&by, first_drafted) { return false }
+  if not c.scratch.is_open() and not c.scratch.open(by = &by, first = first_drafted) {
+    c.draft.code.arena.close()
+    return false
+  }
+  c.draft.code.room.open(&c.draft.code.arena.source)
+  c.draft.code.rows.open(&c.kept_arena.source)
+  c.kept.open(&c.kept_arena.source)
+  c.tree = tree
+  if asked & .names != .none { References.begin(&c) }
+  c.looked = c.kept.zeros(c.tree.node(0).next)
+  c.token_names = c.kept.zeros(length(c.tree.tokens.kinds))
+  c.types = &types
+  c.shown = shown
+  c.test = Checking.Test()
+  c.function = nowhere
+  c.played = nowhere
+  c.writing = nowhere
+  c.before = before
+  c.is_settled = asked & .settled != .none
+  c.chosen = nowhere
+  c.span = Checking.Span()
+  c.explaining = asked & .explained != .none
+  c.witness = asked & .witness != .none
+  c.unfold_given = asked & .unfolded != .none
+  // The book grows on the first message. Its memory belongs to the module even after the draft is gone.
+  let fits = c.told.book.supply.run(from = &c.kept.from, work = () {
+    of.asks = module(&c, lent, given)
+    let _ = c.is_done(0, false)
+    let goes_on = c.stops.count == 0
+    of.layout = Sketches.write(&c)
+    let _ = c.is_done(0, false)
+    if goes_on { Faces.write(&c, &of.interface) }
+    let _ = c.is_done(0, false)
+    let is_right = goes_on and not any(for one in c.told.book.mistakes.used() { not Said.is_remark(one.code) })
+    if of.asks == "" and (asked & .tests != .none or is_right) { examine(&c, asked & .tests == .none) }
+    if asked & .signatures != .none and goes_on and of.asks == "" { Faces.write_private(&c, &of.signatures) }
+    if asked & .waits != .none and goes_on and of.asks == "" { write_waits(&c, &of.waits) }
+    if asked & .starts != .none and goes_on and of.asks == "" { write_starts(&c, &of.starts) }
+    if asked & .passes != .none and goes_on and of.asks == "" { write_passes(&c, &of.passes) }
+    write_let_go(&c, &of.let_go)
+    TellNames.flush_deferred(&c)
+    TellTypes.untold(&c)
+  })
+  // Whatever was found with less than all of it says nothing of the module, and neither do its messages. Some of the
+  // checker asks its arenas by itself, and does without what they do not give. That matters where something is missing.
+  let is_clean = c.told.book.mistakes.count == 0 and c.stops.count == 0 and c.why == .none
+  let lacks = c.kept_arena.lacks or c.draft.code.arena.lacks or c.scratch.lacks
+  var is_full = true
+  if let table = &c.types[0] { is_full = table.full }
+  let is_short = not fits
+      or is_full
+      or (lacks and not is_clean)
+      or c.kept.short
+      or c.draft.is_full()
+      or c.why == .no_room
+      or any(for one in c.stops.used() { one.why == .no_room })
+  let first = c.stops.get(0) else Checking.Stop(why = c.why, where = c.where)
+  c.why = first.why
+  c.where = first.where
+  if not c.hands_on {
+    c.draft.code.arena.close()
+    c.scratch.close()
+  }
+  of.why = Reasons.words(c.why)
+  of.at = c.tree.tokens.token(c.tree.node(c.where).first).start
+  return not is_short
+}
+
+// Writes the names of the functions of which [Spent] let something go. The instances of one are one.
+positional fn write_let_go(c: &Checking.Checking, to: &Lists.List(u8)) {
+  var last: u32 = 0
+  for k in 0..c.followed.count {
+    let gap = (c.followed.get(k) else Checking.Followed()).gap
+    if gap == .clear { continue }
+    let name = (c.functions.get(k) else Checking.Function(outside = "")).name
+    if name == 0 or name == last { continue }
+    last = name
+    c.kept.push_all(&to, c.names.text(name))
+    let why = match gap {
+      clear { "" }
+      place { " (unknown member)" }
+      turns { " (loop still changing)" }
+      block { " (handed block still changing)" }
+      calls { " (calls still changing)" }
+    }
+    c.kept.push_all(&to, why)
+    c.kept.push(&to, '\n')
+  }
+}
+
+// Writes each script's name, declaration byte offset, and wait statement byte offsets for `why`.
+positional fn write_waits(c: &Checking.Checking, to: &Lists.List(u8)) {
+  if c.scripts.count == 0 { return }
+  let w = stack(Lists.List(u8))
+  for script in c.scripts.used() {
+    c.kept.push_all(&w, c.names.text(script.name))
+    c.kept.push(&w, '\t')
+    c.kept.push_number(&w, c.tree.tokens.token(c.tree.node(script.node).first).start)
+    c.kept.push(&w, '\t')
+    for k in 0..script.waits.count {
+      let stand = c.rests.get(script.waits.at + k) else { break }
+      if k > 0 { c.kept.push(&w, ',') }
+      c.kept.push_number(&w, c.tree.tokens.token(c.tree.node(stand.node).first).start)
+    }
+    c.kept.push(&w, '\n')
+  }
+  let out = w.used()
+  if length(out) > 0 { c.kept.push_all(&to, out) }
+}
+
+// Writes each script start/stop edge (`from\tscript\n`, empty `from` for tests) for `Reach`.
+positional fn write_starts(c: &Checking.Checking, to: &Lists.List(u8)) {
+  if c.sets.count == 0 { return }
+  let w = stack(Lists.List(u8))
+  for one in c.sets.used() {
+    let by = c.functions.get(one.by) else { continue }
+    let script = c.scripts.get(one.script) else { continue }
+    if not by.is_test {
+      let text = c.names.text(by.name)
+      var end = length(text)
+      for i in 0..length(text) { if text[i] == 39 { end = i break } }
+      c.kept.push_all(&w, text[0..end])
+    }
+    c.kept.push(&w, '\t')
+    c.kept.push_all(&w, c.names.text(script.name))
+    c.kept.push(&w, '\n')
+  }
+  let out = w.used()
+  if length(out) > 0 { c.kept.push_all(&to, out) }
+}
+
+// Writes graphics and compute pass metadata (`name\tvertex\tfragment\tclear\tdepth\tblend\tvertices\tinstances\tsize\tfields\n`).
+positional fn write_passes(c: &Checking.Checking, to: &Lists.List(u8)) {
+  if c.graphics.count == 0 { return }
+  var total_fields: u64 = 0
+  for drawing in c.graphics.used() { sat(total_fields += length(drawing.fields)) }
+  let w = stack(Lists.List(u8))
+  for drawing in c.graphics.used() {
+    let name = c.word(drawing.node, 1)
+    let is_compute = drawing.kernel != nowhere
+    c.kept.push_all(&w, name)
+    c.kept.push(&w, '\t')
+    if is_compute {
+      c.kept.push_all(&w, c.names.text((c.functions.get(drawing.kernel) else Checking.Function(outside = "")).name))
+    } else {
+      c.kept.push_all(&w, name)
+      c.kept.push_all(&w, "'vertex")
+    }
+    c.kept.push(&w, '\t')
+    if not is_compute {
+      c.kept.push_all(&w, name)
+      c.kept.push_all(&w, "'fragment")
+    }
+    c.kept.push(&w, '\t')
+    if drawing.clear != 0 {
+      let bytes = c.text(drawing.clear)
+      for k in 0..4 {
+        if k > 0 { c.kept.push(&w, ',') }
+        let at = u64(k) * 16
+        let value = load(u32, bytes[at..at + 4]) else 0
+        c.kept.push_number(&w, value)
+      }
+    }
+    c.kept.push(&w, '\t')
+    c.kept.push_all(&w, if drawing.depth then "1" else "0")
+    c.kept.push(&w, '\t')
+    c.kept.push_number(&w, u8(drawing.blend))
+    c.kept.push(&w, '\t')
+    c.kept.push_number(&w, if is_compute then drawing.elements else drawing.vertices)
+    c.kept.push(&w, '\t')
+    c.kept.push_number(&w, if is_compute then drawing.words else drawing.instances)
+    c.kept.push(&w, '\t')
+    var size: u32 = 0
+    for one in drawing.fields {
+      if one.read { size = sat(one.offset + c.row(one.type).bytes) }
+    }
+    c.kept.push_number(&w, size)
+    c.kept.push(&w, '\t')
+    var wrote_field = false
+    for one in drawing.fields {
+      if not one.read { continue }
+      if wrote_field { c.kept.push(&w, ',') }
+      wrote_field = true
+      if one.owner == 0 {
+        c.kept.push_all(&w, "-1")
+      } else {
+        var input_nth: u32 = 0
+        for k in 0..sat(one.owner - 1) {
+          let inp = c.inputs.get(k) else { break }
+          if not inp.is_number { wrap(input_nth += 1) }
+        }
+        c.kept.push_number(&w, input_nth)
+      }
+      c.kept.push(&w, ':')
+      c.kept.push_number(&w, one.nth)
+      c.kept.push(&w, ':')
+      c.kept.push_number(&w, one.offset)
+      c.kept.push(&w, ':')
+      c.kept.push_number(&w, c.row(one.type).bytes)
+    }
+    c.kept.push(&w, '\n')
+  }
+  let out = w.used()
+  if length(out) > 0 { c.kept.push_all(&to, out) }
+}
+
+// ---- The module
+
+positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
+  // The empty name is number 0.
+  let _ = c.name("")
+  labels(&c)
+  c.speak()
+  let own = c.child(0, .Module)
+  // [Worlds] checks a world or a node beside the module, whose code is the same with and without them. The parser tells
+  // of all else that stands there.
+  if own == nowhere {
+    interface(&c, c.child(0, .Interface))
+    return ""
+  }
+  let is_raw = c.word(own, 0) != "module"
+  c.is_raw = is_raw
+  Conforms.begin(&c, own)
+  let _ = c.is_done(0, false)
+  c.reaches_os = Raws.reaches_os(&c, own)
+  c.module.name = c.symbol(c.name(c.word(own, if is_raw then 2 else 1)))
+  var at = c.first(own)
+  while at != nowhere and c.goes_on() bound nowhere {
+    declare(&c, at)
+    let _ = c.is_done(0, false)
+    at = c.after(own, at)
+  }
+  for k in 0..c.functions.count { Versions.make(&c, k) }
+  Asks.place(&c)
+  Scripts.place(&c)
+  // Behind the scripts, which give a module without a `state` one.
+  Afresh.declare(&c, own)
+  // The functions of other modules stand behind these.
+  let functions = c.functions.count
+  c.own_functions = functions
+  Raws.place(&c)
+  for k in 0..c.inputs.count { Feeds.owner(&c, k) }
+  Imports.read(&c)
+  Feeds.owners(&c)
+  let waits = not Structs.all(&c, false)
+  let asks = if lent == "" then Workings.asks(&c) else ""
+  if asks != "" { return asks }
+  let to = stack(Edited.Written)
+  let work = stack(Workings.Work)
+  if waits {
+    for k in 0..c.constants.count { if Structs.waits_for(&c, k) { settled(&c, k, &work, lent, &to) } }
+    let _ = Structs.all(&c, true)
+  }
+  if c.before != "" and c.child(own, .Migrate) != nowhere { c.older = Earlier.read(&c) }
+  Carriers.look(&c)
+  for k in 0..c.constants.count { settled(&c, k, &work, lent, &to) }
+  Workings.finish(&c, &work)
+  for k in 0..functions { head(&c, k) }
+  for k in 0..c.foreigns.count { foreign_head(&c, k) }
+  Feeds.others(&c)
+  Scripts.count_seconds(&c)
+  Feeds.give(&c, given)
+  Asks.enter(&c, functions)
+  for k in 0..functions { Versions.differ(&c, k) }
+  Rounds.find(&c, functions)
+  // A row without code keeps the place, until [Handed.place].
+  for k in 0..functions {
+    var row = Pir.begin(of = &c.module)
+    row.name = c.symbol((c.functions.get(k) else Checking.Function(outside = "")).name)
+    c.kept.push(&c.module.functions, row)
+  }
+  // A state that is laid out as it was needs no `migrate`: its bytes go on as they are.
+  let is_over = c.is_settled
+      or (c.before != "" and c.state != 0 and Earlier.are_alike(&c, c.before, Sketches.write(&c)))
+  let _ = c.is_done(0, false)
+  // A cycle needs all its versions together for Recursion.all, even where only a test calls one of them.
+  for is_version in 0..2 {
+    for k in 0..functions {
+      let one = c.functions.get(k) else { break }
+      if is_over and c.kind(one.node) == .Migrate { continue }
+      if one.versions.count != 0 or (one.whole == nowhere) != (is_version == 0) { continue }
+      if is_version == 0 or one.is_exported or one.cycle != 0 { is_asked(&c, k) }
+    }
+  }
+  var next: u32 = 0
+  while next < c.order.count bound nowhere {
+    let k = c.order.get(next) else { break }
+    wrap(next += 1)
+    body(&c, k, &to)
+    let done = c.functions.get(k) else { break }
+    for called in c.calls_of(done.calls) {
+      if called < functions and (c.functions.get(called) else done).whole != nowhere { is_asked(&c, called) }
+    }
+  }
+  if SnapshotReads.repack(&c) {
+    for k in 0..functions {
+      let one = c.functions.get(k) else { break }
+      let drawing = c.graphics.get(one.of_pass) else { continue }
+      let row = &c.module.functions.used()[k] else { break }
+      if not drawing.repacked or row.regions.count == 0 { continue }
+      row = Pir.Function(name = row.name)
+      body(&c, k, &to)
+    }
+  }
+  others(&c, functions, &to)
+  Opens.agree(&c)
+  let _ = c.is_done(0, false)
+  // What holds for all functions together is only known where all are.
+  if c.stops.count == 0 {
+    if c.goes_on() { Recursion.all(&c, functions) }
+    Scripts.selves(&c)
+  }
+  // A completed body can let a buffer escape even when another body failed.
+  if c.goes_on() { Escapes.all(&c) }
+  if c.stops.count == 0 and c.goes_on() { effects(&c, functions) }
+  TellEffects.idle(&c, own)
+  Passes.frames(&c, functions)
+  enter_all(&c)
+  Handed.place(&c)
+  return ""
+}
+
+// Whether the parser could not read all of [node], and has told so.
+positional fn is_lost(c: &Checking.Checking, node: u32) -> bool {
+  return any(for k in node..max(node, c.tree.node(node).next) { c.kind(k) == .Error or c.kind(k) == .Missing })
+}
+
+// Works out what the functions take and give that the interface [node] declares, and what they may do. One that is said
+// to be pure works with floating-point numbers only if it is handed one or gives one.
+positional fn interface(c: &Checking.Checking, node: u32) {
+  if node == nowhere { return }
+  c.module.name = c.symbol(c.name(c.word(node, 1)))
+  c.is_raw = c.word(node, 2) == "platform"
+  var one = c.first(node)
+  while one != nowhere bound nowhere {
+    let is_positional = c.tree.is_positional(one)
+    let text = c.tree.declared(one)
+    if not is_lost(&c, one) and is_new(&c, one, text) {
+      let own = Checking.Function(
+        name = c.name(text),
+        node = one,
+        is_exported = true,
+        is_positional = is_positional,
+        outside = "",
+      )
+      c.mean(own.name, .function, c.kept.put(&c.functions, own))
+    }
+    let _ = c.is_done(0, false)
+    one = c.after(node, one)
+  }
+  for k in 0..c.functions.count {
+    head(&c, k)
+    let own = &c.functions.used()[k] else { break }
+    let has_float = own.gives.kind == .float32
+        or any(for param in c.params_of(own.params) { param.type.kind == .float32 })
+    own.effect = if not c.has(own.node, "pure") then .node else if has_float then .present else .sim
+  }
+}
+
+// Makes for each function whose calls are counted the one that begins the counts. [Handed.place] puts it behind that.
+positional fn enter_all(c: &Checking.Checking) {
+  let count = c.module.functions.count
+  let to = stack(Edited.Written)
+  for k in 0..count {
+    let one = c.module.functions.get(k) else { break }
+    if one.regions.count == 0 or not Rounds.is_counted(Rounds.of(&c, k)) { continue }
+    enter(&c, k, &to)
+    if not c.goes_on() { return }
+    c.kept.push(&c.made, Checking.Made(of = k, row = c.module.functions.get(count) else Pir.Function()))
+    c.module.functions.truncate(count)
+  }
+}
+
+// Writes the function that begins the counts for the function [at].
+positional fn enter(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let own = c.functions.get(at) else { return }
+  clear(&c, at, &to)
+  c.fillers = c.module.fillers.count
+  c.distances = c.module.distances.count
+  // The other function begins with these.
+  if Statements.needs_left(&c, c.child(own.node, .Block)) { let _ = c.draft.constant(.u32, 0, c.labels.c) }
+  let gives = Records.leaves(&c, own.gives.type)
+  for nth in 0..gives.count {
+    let one = c.numbers.get(gives.at + nth) else own.gives
+    let _ = Records.held_zero(&c, c.held_as(one.kind, one.type))
+  }
+  for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
+  let end = c.args.count
+  name_like(&c, at, end)
+  let opens = own.opens.of(c.opens.used()) else []
+  if length(opens) != 0 { let _ = Opens.fillers(&c, Opens.listed(&c, opens)) }
+  for param in c.params_of(own.params) {
+    if not Handed.is_one(&c, param.type.type) { continue }
+    let symbol = Handed.parameter(&c, own.name, param.name)
+    c.kept.push(&c.module.fillers, Pir.Filler(symbol = symbol))
+  }
+  let extra = Spans.Span(count = sat(c.module.fillers.count - c.fillers))
+  let _ = Rounds.enter(&c, at, extra)
+  let params = Checking.args_of(&c, 0, end)
+  c.draft.code.set_params(0, params)
+  Wides.split(&c)
+  if not c.goes_on() { return }
+  c.draft.finish(0, 0, params[0] else 0, c.draft.code.params(0), &c.names)
+  if not c.draft.code.write(0, &to) { return }
+  put(&c, own, &to, own.name)
+}
+
+// Names the first [count] arguments by the parameters of the function that the others of the cycle of [at] call.
+positional fn name_like(c: &Checking.Checking, at: u32, count: u32) {
+  let m = &c.module
+  let row = m.functions.get(at) else { return }
+  var next = row.values.at
+  for nth in 0..count {
+    let value = c.args.get(nth) else { return }
+    let kind = c.draft.code.type(value).kind
+    let from = (m.values.get(next) else Pir.Value()).name
+    // [Wides] names the words of a number of several.
+    wrap(next += Limbs.count(kind))
+    if Limbs.is_wide(kind) { continue }
+    let text = m.names.used()[wrap(row.names.at + from.at)..][0..from.count] else { return }
+    let label = c.name(text)
+    c.draft.code.room.push(&c.draft.copied, label)
+    if let known = &c.draft.about.used()[value] { known.label = label }
+  }
+}
+
+// Has the module have the function [at] behind those before.
+positional fn is_asked(c: &Checking.Checking, at: u32) {
+  for one in c.order.used() { if one == at { return } }
+  c.kept.push(&c.order, at)
+}
+
+// Checks the `migrate` [at] as far as that goes where nobody knows the state before, and keeps no code of it. A value
+// that comes from there is not known, so whatever is done with it is right.
+positional fn draft(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let one = c.functions.get(at) else { return }
+  let meanings = c.meanings.count
+  let calls = c.calls.count
+  let count = c.module.functions.count
+  let said = c.told.book.mistakes.count
+  let sets = c.sets.count
+  function(&c, at, &to)
+  if c.why == .earlier_state or Reasons.proves(c.why) {
+    c.forget(meanings)
+    c.calls.truncate(calls)
+    let _ = c.functions.set(index = at, item = one)
+    c.unseen = .none
+    let first = c.retell()
+    function(&c, at, &to)
+    c.told_at(first)
+    if first.why == .earlier_state { c.why = if c.told.book.mistakes.count > said then .fault else c.unseen }
+    c.calls.truncate(calls)
+    let _ = c.functions.set(index = at, item = one)
+  }
+  c.module.functions.truncate(count)
+  c.sets.truncate(sets)
+  let _ = c.is_done(one.name, false)
+  c.forget(meanings)
+}
+
+// Tells which fields the `migrate` [node] gives nothing though nothing else does either.
+positional fn uncovered(c: &Checking.Checking, node: u32) {
+  if c.before == "" or c.state == 0 or c.dead or not c.goes_on() { return }
+  let open = Heirs.open(&c, c.before, Sketches.write(&c))
+  if not c.goes_on() { return }
+  let names: &[[u8]] = c.kept.zeros(length(open))
+  var count: u32 = 0
+  let block = c.child(node, .Block)
+  let all = c.members(c.state)
+  for nth in 0..length(all) {
+    let name = c.text(all[nth].name)
+    let is_whole = c.row(all[nth].type).traits & .in_place == .none
+    let is_given = if is_whole then Statements.covers(&c, wrap(u32(nth)))
+        else any(for at in block..max(block, c.tree.node(block).next) { c.kind(at) == .Name and c.word(at, 0) == name })
+    if is_given or not any(for one in open { one == name }) { continue }
+    names[count] = name else { break }
+    wrap(count += 1)
+  }
+  if count == 0 { return }
+  TellEarlier.uncovered(&c, node, names[0..count] else [], " ")
+}
+
+// Checks what the function [at] does, or notes what stopped that.
+positional fn body(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let one = c.functions.get(at) else { return }
+  if c.kind(one.node) == .Migrate and c.before == "" {
+    draft(&c, at, &to)
+    return
+  }
+  let meanings = c.meanings.count
+  let calls = c.calls.count
+  let count = c.module.functions.count
+  if one.is_unwritten and not one.is_unsaid {
+    unwritten(&c, at, &to)
+  } else if not one.is_unsaid {
+    function(&c, at, &to)
+    // Even a proved stop without words can hide an independent fault in the next statement.
+    if c.why != .none and Reasons.proves(c.why) {
+      let beyond = (c.functions.get(at) else one).is_beyond
+      c.forget(meanings)
+      c.calls.truncate(calls)
+      let _ = c.functions.set(index = at, item = one)
+      let first = c.retell()
+      c.told.book.unproved = c.names_cut(one.node)
+      function(&c, at, &to)
+      c.told.book.unproved = false
+      c.told_at(first)
+      let asks = (c.functions.get(at) else one).claims
+      let _ = c.functions.set(index = at, item = one)
+      // Tests still need to know if the function can wait forever. Calls need no proof of a contradictory condition.
+      if let row = &c.functions.used()[at] {
+        row.is_beyond = beyond
+        row.claims = asks
+      }
+    }
+  }
+  // Its row takes the place that waits for it.
+  if let row = c.module.functions.get(count) { let _ = c.module.functions.set(index = at, item = row) }
+  c.module.functions.truncate(count)
+  TellTypes.beyond(&c, one.node)
+  if c.is_done(one.name, false) and not one.is_unsaid { return }
+  c.forget(meanings)
+  c.calls.truncate(calls)
+  if one.stage != .none { Shading.unreached(&c, one.of_pass, one.node) }
+}
+
+// Checks the versions that nothing asks for, of which the module has no code.
+positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
+  let module = c.module
+  let made = c.made.count
+  let fillers = c.done_fillers
+  let distances = c.done_distances
+  let used: &[bool] = c.kept.zeros(c.functions.count)
+  for k in 0..length(used) { used[k] = (c.functions.used()[k] else Checking.Function(outside = "")).is_used }
+  let laid: &[bool] = c.kept.zeros(c.tables.count)
+  for k in 0..length(laid) { laid[k] = (c.tables.used()[k] else Checking.Table()).is_laid }
+  for k in 0..count {
+    let own = c.functions.get(k) else { break }
+    if own.whole == nowhere or any(for one in c.order.used() { one == k }) { continue }
+    body(&c, k, &to)
+    if let done = &c.functions.used()[k] { done.calls = Spans.Span() }
+  }
+  // Its names and shapes stay: their indexes are written in place, and would know numbers that are gone.
+  let now = c.module
+  c.module = module
+  c.module.text = now.text
+  c.module.symbols = now.symbols
+  c.module.symbol_index = now.symbol_index
+  c.module.shapes = now.shapes
+  c.module.shape_index = now.shape_index
+  c.module.parts = now.parts
+  // The functions of others and the tables that only these versions use went with them.
+  for k in 0..c.functions.count { if let one = &c.functions.used()[k] { one.is_used = used[k] else false } }
+  for k in 0..c.tables.count { if let one = &c.tables.used()[k] { one.is_laid = laid[k] else false } }
+  c.made.truncate(made)
+  c.done_fillers = fillers
+  c.done_distances = distances
+}
+
+// The names that the checker gives to values.
+positional fn labels(c: &Checking.Checking) {
+  c.labels = Checking.Labels(
+    t = c.name("t"),
+    c = c.name("c"),
+    r = c.name("r"),
+    k = c.name("k"),
+    left = c.name("left"),
+    result = c.name("result"),
+    more = c.name("more"),
+    any = c.name("any"),
+    here = c.name("here"),
+    step = c.name("step"),
+    turns = c.name("turns"),
+    next = c.name("next"),
+    stays = c.name("stays"),
+    returned = c.name("returned"),
+    at = c.name("at"),
+    over = c.name("over"),
+    p = c.name("p"),
+  )
+}
+
+// Notes what the item [node] declares.
+positional fn declare(c: &Checking.Checking, node: u32) {
+  let kind = c.kind(node)
+  // Tests come last, that the module is raw is known, and what it `takes` is asked where a program is put together.
+  if kind == .Example or kind == .Raw or kind == .Takes { return }
+  if kind == .Import and is_new(&c, node, c.word(node, 1)) { Imports.declare(&c, node) }
+  if kind == .Import { return }
+  if kind == .Cell {
+    if is_new(&c, node, c.word(node, 1)) { Raws.declare_cell(&c, c.name(c.word(node, 1)), node) }
+    return
+  }
+  if kind == .Foreign {
+    Raws.begins(&c, node)
+    var one = c.first(node)
+    while one != nowhere bound nowhere {
+      let text = c.word(one, if c.word(one, 0) == "positional" then 2 else 1)
+      if not c.goes_on() {
+        c.lose(c.name(text), .foreign)
+      } else if is_new(&c, one, text) {
+        Raws.declare_foreign(&c, c.name(text), one, node)
+      }
+      one = c.after(node, one)
+    }
+    return
+  }
+  if kind == .State {
+    declare_state(&c, node)
+    return
+  }
+  if kind == .Pass {
+    if is_new(&c, node, c.word(node, 1)) { Passes.declare(&c, node) }
+    return
+  }
+  if kind == .Entry {
+    if c.child(c.child(0, .Module), .Entry) != node {
+      TellDeclared.duplicate_name(&c, node, "entry")
+      return
+    }
+    let _ = c.kept.put(
+      &c.functions,
+      Checking.Function(name = c.name("entry"), node = node, effect = .node, outside = ""),
+    )
+    return
+  }
+  if kind == .Tick or kind == .Begin {
+    let text = c.word(node, 0)
+    if not is_new(&c, node, text) { return }
+    let _ = c.kept.put(&c.functions, Checking.Function(name = c.name(text), node = node, effect = .sim, outside = ""))
+    c.miss(c.name(text), .function, .test_that_calls_it)
+    return
+  }
+  if kind == .Migrate {
+    if c.child(c.child(0, .Module), .Migrate) != node {
+      TellDeclared.duplicate_name(&c, node, "migrate")
+      return
+    }
+    let own = Checking.Function(name = c.name("migrate"), node = node, effect = .sim, outside = "")
+    let _ = c.kept.put(&c.functions, own)
+    return
+  }
+  if kind == .Script {
+    let text = c.tree.declared(node)
+    if is_new(&c, node, text) { Scripts.declare(&c, c.name(text), node) }
+    return
+  }
+  if kind == .Random {
+    let text = c.word(node, 1)
+    if is_new(&c, node, text) { Draws.declare(&c, c.name(text), node) }
+    return
+  }
+  if kind == .Input {
+    let text = c.word(node, 1)
+    if is_new(&c, node, text) {
+      c.mean(c.name(text), .input, c.kept.put(&c.inputs, Checking.Input(name = c.name(text), node = node)))
+    }
+    return
+  }
+  if kind != .Constant and kind != .Rules and kind != .Function and kind != .Struct and kind != .Enum {
+    c.stop(Expressions.not_yet(kind), node)
+    let text = unknown(&c, node) else ""
+    let _ = c.is_done(if text == "" then 0 else c.name(text), text != "")
+    return
+  }
+  let is_exported = c.tree.is_exported(node)
+  let is_positional = c.tree.is_positional(node)
+  let text = c.tree.declared(node)
+  let name = c.name(text)
+  if kind == .Function and (text == "tick" or text == "migrate") {
+    TellDeclared.reserved_function_name(&c, node, text)
+  }
+  if kind == .Function and Versions.second(&c, name, node, is_exported, is_positional) { return }
+  if not is_new(&c, node, text) { return }
+  if kind == .Struct and Families.is_one(&c, node) {
+    Families.declare(&c, name, node, is_exported, is_positional)
+  } else if kind == .Struct or kind == .Enum {
+    let own = Checking.Struct(name = name, node = node, is_exported = is_exported, is_positional = is_positional)
+    c.mean(name, .type, c.kept.put(&c.structs, own))
+  } else if kind == .Constant or kind == .Rules {
+    let own = Checking.Constant(name = name, node = node, is_exported = is_exported)
+    c.mean(name, .constant, c.kept.put(&c.constants, own))
+  } else {
+    let own = Checking.Function(
+      name = name,
+      node = node,
+      is_exported = is_exported,
+      is_positional = is_positional,
+      outside = "",
+    )
+    c.mean(name, .function, c.kept.put(&c.functions, own))
+  }
+}
+
+// Notes the type `State` that the block [node] is, and the names of its fields.
+positional fn declare_state(c: &Checking.Checking, node: u32) {
+  if not is_new(&c, node, "State") { return }
+  let own = Checking.Struct(name = c.name("State"), node = node, is_exported = c.word(node, 0) == "export")
+  c.mean(own.name, .state, c.kept.put(&c.structs, own))
+  var nth: u32 = 0
+  var one = c.first(node)
+  while one != nowhere bound nowhere {
+    if c.kind(one) == .Field {
+      let text = c.word(one, 0)
+      if is_new(&c, one, text) { c.mean(c.name(text), .field, nth) }
+      wrap(nth += 1)
+    }
+    one = c.after(node, one)
+  }
+}
+
+// The name of an item of another kind, which stands behind the words that say the kind.
+positional fn unknown(c: &Checking.Checking, node: u32) -> [u8]? {
+  // Of an item that nobody can read no word is known to be a name.
+  if c.kind(node) == .Error { return none }
+  for k in 1..4 {
+    let text = c.word(node, k)
+    if text == "fn" or text == "interface" or text == "type" or text == "cell" or text == "foreign" { continue }
+    if text != "" { return text }
+  }
+  return none
+}
+
+// Whether nothing else that the module declares has the name [text], which the item [node] gives.
+positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
+  let own = c.meaning(c.name(text))
+  // A name of a foreign block that is refused is free.
+  let is_lost = own.means == .later and own.hides == .foreign
+  let is_so = (is_lost or c.is_unsaid(c.name(text))) and text != Hosts.digest_name
+  if not is_so { TellDeclared.duplicate_name(&c, node, text) }
+  return is_so
+}
+
+// Has the constant [at] be known, or notes what stopped that.
+positional fn settled(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [u8], to: &Edited.Written) {
+  let own = c.constants.get(at) else { return }
+  if c.meaning(own.name).means != .constant { return }
+  constant(&c, at)
+  if not c.goes_on() and not c.is_unproved() {
+    // These temporary functions run in the checker itself, without a witness.
+    let witness = c.witness
+    c.witness = false
+    work_out(&c, at, &w, lent, &to)
+    c.witness = witness
+  }
+  if c.why == .fault {
+    let first = c.retell()
+    constant(&c, at)
+    c.told_at(first)
+  }
+  let _ = c.is_done(own.name, true)
+}
+
+positional fn constant(c: &Checking.Checking, at: u32) {
+  let _ = Expressions.constant(&c, at)
+  let own = c.constants.get(at) else { return }
+  if own.is_exported { Structs.shown(&c, own.type.type, own.node) }
+}
+
+// Works out the constant [at] by code that runs, and what it needs before.
+positional fn work_out(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [u8], to: &Edited.Written) {
+  let first = Checking.Stop(why = c.why, where = c.where)
+  c.why = .none
+  Workings.enter(&c, &w, lent)
+  Workings.begin(&c, &w, at)
+  while true bound nowhere {
+    let next = Workings.next(&c, &w)
+    if next.task == .none { break }
+    if next.task == .head {
+      head(&c, next.at)
+    } else if next.task == .write {
+      written(&c, next.at, &w, &to)
+    } else {
+      let own = c.constants.get(next.at) else { break }
+      if own.is_worked or c.meaning(own.name).means != .constant { continue }
+      constant(&c, next.at)
+      if not c.goes_on() and not c.is_unproved() {
+        c.why = .none
+        run(&c, next.at, &w, &to)
+        if let made = c.constants.get(next.at) {
+          if own.is_exported { Structs.shown(&c, made.type.type, own.node) }
+        }
+      }
+      if next.at != at { let _ = c.is_done(own.name, true) }
+    }
+  }
+  if let own = &c.constants.used()[at] {
+    if own.circle == .asked and not own.is_worked and c.why != .fault {
+      own.circle = .closed
+      c.retry()
+      constant(&c, at)
+      return
+    }
+  }
+  // Who was met before was stopped then.
+  if c.goes_on() and not (c.constants.get(at) else Checking.Constant()).is_worked { c.stop(first.why, first.where) }
+}
+
+// Writes the code of the function [at] to be run.
+positional fn written(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited.Written) {
+  let own = c.functions.get(at) else { return }
+  if own.is_unsaid { return }
+  let meanings = c.meanings.count
+  // Which functions call each other is only known behind the constants, so what counts its calls does not run here.
+  let made = c.made.count
+  if own.counts or own.total > 0 { c.stop(.worked_out_constants, own.node) } else { function(&c, at, &to) }
+  stand(&c, made)
+  c.made.truncate(made)
+  Workings.wrote(&c, &w, at)
+  c.forget(meanings)
+  let _ = c.functions.set(index = at, item = own)
+  c.function = nowhere
+  c.chosen = nowhere
+}
+
+// Puts the blocks that were handed over since there were [made] behind all functions, where a run finds them.
+positional fn stand(c: &Checking.Checking, made: u32) {
+  if not c.goes_on() { return }
+  for k in made..max(made, c.made.count) {
+    if let one = c.made.get(k) { c.kept.push(&c.module.functions, one.row) }
+  }
+}
+
+// Has the constant [at] be what its code gives.
+positional fn run(c: &Checking.Checking, at: u32, w: &Workings.Work, to: &Edited.Written) {
+  if Sketches.is_asked(&c, at) {
+    Sketches.work_out(&c, at)
+    return
+  }
+  let job = stack(Workings.Job)
+  Workings.plan(&c, at, &job)
+  while Workings.goes_on(&c, &job) bound nowhere {
+    let count = c.functions.count
+    let meanings = c.meanings.count
+    let functions = c.module.functions.count
+    if Workings.open(&c, &w, &job) {
+      let made = c.made.count
+      function(&c, count, &to)
+      // A table may fail on just one turn. Its parameters disappear when this temporary function is dropped.
+      if c.why == .fault and not Workings.tries_again(&c, &job) {
+        c.forget(meanings)
+        let first = c.retell()
+        function(&c, count, &to)
+        c.told_at(first)
+      }
+      c.forget(meanings)
+      c.functions.truncate(count)
+      c.function = nowhere
+      stand(&c, made)
+      // What runs leaves no type open, and the module goes on as it was.
+      let whole = c.module
+      if any(for one in c.module.openings.used() { one.is_type }) {
+        Closed.run(&c.draft.code, &to, &c.module)
+        if c.draft.code.is_short() { c.no_room() }
+        c.draft.begin(&to)
+        // What it learned lay there too.
+        c.learned.begin()
+      }
+      Workings.run(&c, &w, &job, functions)
+      c.module = whole
+      // Nobody calls it, and each of them has the same name, of which the interpreter takes only one.
+      c.module.functions.truncate(functions)
+      c.made.truncate(made)
+    }
+  }
+  Workings.close(&c, &job, at)
+}
+
+// Works out what the function [at] takes and gives, once.
+positional fn head(c: &Checking.Checking, at: u32) {
+  let own = c.functions.get(at) else { return }
+  // Its instances say it.
+  if own.is_said or own.versions.count != 0 { return }
+  let said = c.told.book.mistakes.count
+  signature(&c, at)
+  if c.why == .fault and c.told.book.mistakes.count == said {
+    let first = c.retell()
+    signature(&c, at)
+    c.told_at(first)
+  }
+  let one = &c.functions.used()[at] else { return }
+  if c.kind(one.node) == .ForeignFunction { Raws.entered(&c, at) }
+  one.is_said = true
+  one.is_unsaid = not c.is_done(one.name, true)
+  c.shows(at)
+  c.chosen = nowhere
+}
+
+// Works out what the foreign function [at] takes and gives.
+positional fn foreign_head(c: &Checking.Checking, at: u32) {
+  let to = c.foreigns.get(at) else { return }
+  let own = &c.functions.used()[to.function] else { return }
+  own.params.at = c.params.count
+  if not to.has_library {
+    c.kept.push(&c.params, Checking.Param(name = c.labels.at, type = Records.said(&c, c.plain(.ptr))))
+  }
+  var part = c.first(to.node)
+  while part != nowhere and c.goes_on() bound nowhere {
+    let is_list = c.kind(part) == .Parameters
+    var one = if is_list then c.first(part) else part
+    while one != nowhere and c.goes_on() bound nowhere {
+      let type = Expressions.said(&c, if is_list then c.part(one, 0) else one)
+      let is_taken = is_list and not to.has_library and c.word(one, 0) == "at"
+      if is_taken {
+        TellDeclared.foreign_at_param(&c, one, to.node)
+      } else if not Raws.crosses(&c, type, not is_list) {
+        if Raws.crosses(&c, type, false) {
+          TellTypes.foreign_range(&c, one)
+        } else {
+          TellTypes.foreign_type(&c, if is_list then c.first(one) else one)
+        }
+      }
+      if is_list { c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type)) }
+      if not is_list { own.gives = type }
+      one = if is_list then c.after(part, one) else nowhere
+    }
+    part = c.after(to.node, part)
+  }
+  own.params.count = sat(c.params.count - own.params.at)
+  let _ = c.is_done(own.name, true)
+}
+
+// Works out what the function [at] takes and gives.
+positional fn signature(c: &Checking.Checking, at: u32) {
+  let own = &c.functions.used()[at] else { return }
+  // What a script takes and gives stands in the state.
+  if own.makes == .tick or (own.makes == .nothing and c.kind(own.node) == .Script) {
+    own.params.at = c.params.count
+    play(&c, own.node)
+    // A `tick` that only has scripts go on stands at the first of them.
+    if own.makes == .nothing { Carriers.takes(&c, own.node) }
+    own.params.count = sat(c.params.count - own.params.at)
+    return
+  }
+  if own.stage != .none { Passes.signature(&c, &own, at) return }
+  if own.makes != .nothing {
+    Afresh.takes(&c, &own)
+    return
+  }
+  let meanings = c.meanings.count
+  Versions.again(&c, at)
+  own.opens = Opens.declare(&c, own.node)
+  var bad_depth = false
+  own.params.at = c.params.count
+  if is_played(&c, own) { play(&c, own.node) }
+  var part = c.first(own.node)
+  while part != nowhere and c.goes_on() bound nowhere {
+    let kind = c.kind(part)
+    if kind == .Parameters {
+      var one = c.first(part)
+      while one != nowhere and c.goes_on() bound nowhere {
+        let type = Expressions.in_its_place(&c, Expressions.said(&c, c.part(one, 0)), one)
+        let param = Checking.Param(name = c.name(c.word(one, 0)), type = type)
+        c.kept.push(&c.params, param)
+        Records.shades(&c, at, param.type.type)
+        if own.is_exported { Structs.shown(&c, param.type.type, one) }
+        // Another module has the state behind an input, which goes first.
+        let is_first = c.params.count == wrap(own.params.at + 1)
+        if own.is_exported and not is_first and Records.is_owned(&c, param.type.type) {
+          TellTypes.owner_first(&c, one)
+        }
+        one = c.after(part, one)
+      }
+    } else if kind == .Depth {
+      own.params.count = sat(c.params.count - own.params.at)
+      Recursion.state(&c, at, part)
+      if c.why == .fault and c.where == part {
+        // The signature still says enough to check the body, but no call can rely on this depth.
+        let _ = c.is_done(own.name, false)
+        bad_depth = true
+      }
+    } else if kind == .Bound {
+      Recursion.state_total(&c, at, part)
+    } else if kind == .Ends {
+      own.params.count = sat(c.params.count - own.params.at)
+      Spent.say(&c, &own, part)
+    } else if kind == .Fact {
+      own.params.count = sat(c.params.count - own.params.at)
+      Clauses.read(&c, &own, part)
+    } else if kind != .Block and kind != .Where {
+      own.params.count = sat(c.params.count - own.params.at)
+      if not Clauses.ended(&c, &own, part) { own.gives = Expressions.given(&c, part) }
+      let result = c.row(own.gives.type)
+      if c.goes_on()
+          and (result.is.form == .record or result.is.form == .maybe)
+          and result.traits & .in_place != .none {
+        TellTypes.array_result(&c, part, own.gives.type)
+        // No storage can be allocated for this result. A constructor returned directly also lacks a destination.
+        let block = c.child(own.node, .Block)
+        for k in block..max(block, c.tree.node(block).next) {
+          if c.kind(k) != .Return or c.count(k) == 0 { continue }
+          let value = Expressions.ungrouped(&c, c.first(k))
+          if Expressions.initial_type(&c, value) != 0 { TellTypes.built_in_place(&c, value) }
+        }
+      }
+      Records.shades(&c, at, own.gives.type)
+      if own.is_exported { Structs.shown(&c, own.gives.type, part) }
+      // The state can change while somebody else has the view.
+      let takes_state = any(for param in c.params_of(own.params) { Records.is_owned(&c, param.type.type) })
+      if own.is_exported and takes_state and Structs.gives_view(&c, own.gives.type) {
+        TellTypes.view_result(&c, part)
+      }
+    }
+    part = c.after(own.node, part)
+  }
+  own.params.count = sat(c.params.count - own.params.at)
+  // No more calls are open than there are.
+  if own.total > 0 and own.depth == 0 {
+    own.depth = own.total
+    own.counts = true
+  }
+  if c.kind(own.node) == .Function { Asks.note(&c, at) }
+  if c.kind(own.node) == .Entry and c.goes_on() {
+    let first = c.params.get(own.params.at) else Checking.Param()
+    if own.params.count != 1 or first.type.kind != .ptr or own.gives.kind != .u32 {
+      TellTypes.entry(&c, own.node)
+    }
+  }
+  // Whoever calls it makes code of it, and a raw module shows none.
+  if own.opens.count > 0 and own.is_exported and c.is_raw { TellCalls.raw(&c, own.node) }
+  for k in 0..own.opens.count {
+    let open = c.opens.get(own.opens.at + k) else 0
+    let is_said = Opens.has(&c, own.gives.type, open)
+        or any(for param in c.params_of(own.params) where not Handed.is_one(&c, param.type.type) {
+          Opens.has(&c, param.type.type, open)
+        })
+    if not is_said { TellCalls.unused(&c, own.node, own.name, c.text(c.row(open).is.name)) }
+  }
+  c.forget(meanings)
+  if bad_depth { c.miss(own.name, .function, .fault) }
+}
+
+// Whether [own] is the `tick`, the `begin` or the `migrate` of the module, or goes on with a script.
+positional fn is_played(c: &Checking.Checking, own: Checking.Function) -> bool {
+  let kind = c.kind(own.node)
+  let is_written = kind == .Tick or kind == .Begin or kind == .Script or kind == .Migrate
+  return not own.is_test and is_written and (own.makes == .nothing or own.makes == .tick)
+}
+
+// What the `tick` or `begin` [node], or a script, takes: the state, and what the world has besides. The source names
+// neither. Scripts go on in the tick. A `migrate` takes the state that came before in front of them.
+positional fn play(c: &Checking.Checking, node: u32) {
+  let what = c.meaning(c.name("State"))
+  if what.means == .later { c.follow(what.why, node) }
+  // The frame program copies the fields for the passes separately.
+  if c.kind(node) != .Begin and c.scripts_stopped { c.stop(.what_scripts_go_on_in, node) }
+  let bare = Records.said(&c, c.plain(.ptr))
+  let lent = Types.Type(form = .reference, of = c.state)
+  let own = if what.means == .state and c.state != 0 then Records.said(&c, c.entered(lent)) else bare
+  if c.kind(node) == .Migrate {
+    let was = if c.older == 0 then c.plain(.ptr)
+        else c.entered(Types.Type(form = .reference, marks = .one, of = c.older))
+    c.kept.push(&c.params, Checking.Param(name = c.name("old"), type = Records.said(&c, was)))
+    c.kept.push(&c.params, Checking.Param(name = c.name("new"), type = own))
+    c.kept.push(&c.params, Checking.Param(name = c.name("env"), type = bare))
+    return
+  }
+  c.kept.push(&c.params, Checking.Param(name = c.name("self"), type = own))
+  c.kept.push(&c.params, Checking.Param(name = c.name("env"), type = bare))
+}
+
+// Writes the code of the function [at] and puts it into the module.
+positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let own = c.functions.get(at) else { return }
+  let d = &c.draft
+  clear(&c, at, &to)
+  // What the calls of a function handed over that was given up goes.
+  c.fillers = c.done_fillers
+  c.module.fillers.truncate(c.fillers)
+  c.distances = c.done_distances
+  c.module.distances.truncate(c.distances)
+  let meanings = c.meanings.count
+  let calls = c.calls.count
+  Versions.again(&c, at)
+  let is_value = not (own.stage != .none
+      or c.kind(own.node) == .Function
+      or c.kind(own.node) == .Entry
+      or c.kind(own.node) == .ForeignFunction
+      or c.kind(own.node) == .Example
+      or own.makes != .nothing
+      or is_played(&c, own))
+  let body = if is_value then own.node else if own.makes != .nothing then nowhere else c.child(own.node, .Block)
+  Opens.again(&c, own.opens)
+  c.is_script = c.kind(own.node) == .Script and own.makes == .nothing
+  Statements.make_room(&c, body, own.gives)
+  let gives = Records.leaves(&c, own.gives.type)
+  for param in c.params_of(own.params) {
+    if own.stage == .compute {
+      c.kept.push(&c.args, d.value(Pir.vector(kind = .u32, lanes = 3), Bounds.any, param.name))
+    } else {
+      let _ = Records.fresh(&c, param.type, param.name, true)
+    }
+  }
+  if own.is_test {
+    c.test.report = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.name("example.report"))
+    c.kept.push(&c.args, c.test.report)
+  }
+  let depth = own.stage == .fragment and gives.count == 2
+  var coord = nowhere
+  if depth {
+    coord = d.value(Pir.vector(kind = .float32, lanes = 4), Bounds.any, c.name("own"))
+    c.kept.push(&c.args, coord)
+  }
+  Rounds.begin(&c)
+  c.ticks = nowhere
+  if own.is_test { Plays.begin(&c, own.node) }
+  if own.stage != .none {
+    SnapshotReads.prepare(&c, own.of_pass)
+    let drawing = c.graphics.get(own.of_pass) else { c.no_room() return }
+    if own.stage == .compute or drawing.first_word != 0 { let _ = Shading.require_frame(&c, own.node) }
+  }
+  let end = c.args.count
+  c.played = nowhere
+  c.plays = false
+  c.migrates = c.kind(own.node) == .Migrate
+  c.earlier = nowhere
+  c.covered = 0
+  c.covers.count = 0
+  var next_at: u32 = 0
+  for nth in 0..own.params.count {
+    let param = c.params.get(own.params.at + nth) else { break }
+    let next = sat(next_at + Records.leaves(&c, param.type.type).count)
+    let values = Checking.args_of(&c, next_at, next)
+    if c.migrates {
+      if nth == 0 and c.older != 0 { c.earlier = Locals.declare(&c, param.name, param.type, values, false) }
+      if nth == 1 and c.state != 0 { play_on(&c, param, values) }
+      if nth == 2 {
+        c.world = values[0] else nowhere
+        c.plays = true
+      }
+      next_at = next
+      continue
+    }
+    if nth < 2 and is_played(&c, own) {
+      if nth == 0 and c.state != 0 { play_on(&c, param, values) }
+      if nth == 1 {
+        c.world = values[0] else nowhere
+        // The script of a struct takes as its last which of all that is.
+        let last = c.args.get(3) else nowhere
+        Draws.begin(&c, own.node, c.world, if own.params.count >= 4 then last else nowhere)
+        Feeds.find(&c, c.world)
+      }
+      next_at = next
+      continue
+    }
+    if not c.is_free(param.name) {
+      TellDeclared.duplicate_name(&c, own.node, c.names.text(param.name))
+      return
+    }
+    if own.stage == .compute {
+      let id = Shading.element_index(&c, values[0] else nowhere, param.type.limits)
+      c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, [id], false))
+    } else if param.fills == 0 {
+      c.mean(param.name, .local, Locals.declare(&c, param.name, param.type, values, false))
+    }
+    next_at = next
+  }
+  Claims.begin(&c)
+  if own.makes == .nothing and not c.migrates { Stated.know(&c, Stated.own(&c)) }
+  if own.is_test { fill(&c, own) }
+  if own.makes == .tick {
+    Statements.go_on(&c)
+  } else if own.makes != .nothing {
+    Afresh.write(&c, own.makes)
+  } else if c.test.sort == .copy {
+    Statements.copied(&c)
+  } else if is_value {
+    Statements.value(&c, body)
+  } else if c.is_script {
+    Statements.script(&c, own.node)
+  } else {
+    Statements.block(&c, body)
+    Stated.ends(&c, body)
+    if c.migrates { uncovered(&c, own.node) }
+    if c.kind(own.node) == .Tick { Statements.go_on(&c) }
+  }
+  c.forget(meanings)
+  if c.kept.short or c.draft.is_full() { c.no_room() }
+  if c.telling {
+    // A discarded expression at the end still leaves the function without a return.
+    if gives.count > 0 and not c.dead and c.kind(own.node) == .Function and c.goes_on() and c.count(body) != 0 {
+      let last = c.part(body, sat(c.count(body) - 1))
+      if c.kind(last) == .Value and c.kind(c.first(last)) == .Invoke { TellResults.result(&c, own.node) }
+    }
+    return
+  }
+  if gives.count > 0 and not c.dead and not is_value { TellResults.result(&c, own.node) }
+  if not c.goes_on() { return }
+  if own.stage == .fragment { Passes.discard_if_set(&c) }
+  let params = Checking.args_of(&c, 0, end)
+  let results = Locals.values_of(&c, c.result)
+  for nth in 0..gives.count {
+    let value = (c.locals.get(results.at + nth) else Checking.Local()).value
+    c.kept.push(&c.args, if nth == 1 and depth then Shading.behind(&c, value, coord) else value)
+  }
+  // The number of what went wrong, of which there is nothing yet.
+  if c.migrates { c.kept.push(&c.args, d.constant(.u32, 0, c.labels.c)) }
+  d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
+  d.code.set_params(0, params)
+  if c.learned.is_surprised { c.stop(.write_that_a_turn_did_not_say, 0) }
+  Escapes.note(&c)
+  Repeats.check(&c)
+  if c.witness and c.goes_on() { Witnesses.write(&c) }
+  Endings.all(&c)
+  Wides.split(&c)
+  if not c.goes_on() { return }
+  d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)
+  if not c.migrates { Feeds.settle(&c) }
+  if not d.code.write(0, &to) { return }
+  let row = &c.functions.used()[at] else { return }
+  row.calls = Spans.since(at = calls, end = c.calls.count)
+  let name = if Rounds.is_counted(Rounds.of(&c, at)) then Rounds.again(&c, own.name) else own.name
+  put(&c, own, &to, name)
+}
+
+// Has the fields of the state be those behind the parameter [param], whose value is [values].
+positional fn play_on(c: &Checking.Checking, param: Checking.Param, values: [u32]) {
+  // The implicit state parameter is not a use of an address by the author, even in a raw module.
+  let state_local = Checking.Local(label = param.name, type = param.type.type, is_named = true)
+  c.played = Locals.stand(&c, state_local, values)
+  let lies = c.locals.get(Locals.values_of(&c, c.played).at) else Checking.Local()
+  c.learned.state = lies.own
+  c.learned.state_at = lies.value
+}
+
+// Makes what the block of the test [own] has for the parameters for which something else was drawn.
+positional fn fill(c: &Checking.Checking, own: Checking.Function) {
+  var next: u32 = 0
+  for nth in 0..own.params.count {
+    let param = c.params.get(own.params.at + nth) else { return }
+    let first = c.args.get(next) else nowhere
+    let second = c.args.get(next + 1) else nowhere
+    if param.fills != 0 and c.goes_on() { Populated.fill(&c, param, first, second, own.node) }
+    next = sat(next + Records.leaves(&c, param.type.type).count)
+  }
+}
+
+// Makes the function [at], which no source writes.
+positional fn unwritten(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let own = c.functions.get(at) else { return }
+  clear(&c, at, &to)
+  c.fillers = c.done_fillers
+  c.distances = c.done_distances
+  let calls = c.calls.count
+  for param in c.params_of(own.params) { let _ = Records.fresh(&c, param.type, param.name, true) }
+  let end = c.args.count
+  Asks.write(&c, at)
+  if not c.goes_on() { return }
+  let params = Checking.args_of(&c, 0, end)
+  c.draft.code.set_params(0, params)
+  if c.learned.is_surprised { c.stop(.write_that_a_turn_did_not_say, 0) }
+  Escapes.note(&c)
+  Wides.split(&c)
+  if not c.goes_on() { return }
+  c.draft.finish(0, 0, params[0] else 0, c.draft.code.params(0), &c.names)
+  if not c.draft.code.write(0, &to) { return }
+  let row = &c.functions.used()[at] else { return }
+  row.calls = Spans.since(at = calls, end = c.calls.count)
+  put(&c, own, &to, own.name)
+}
+
+// Begins the code of the function [at], of which nothing is known.
+positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let own = c.functions.get(at) else { return }
+  c.draft.begin(&to)
+  c.draft.stands(own.node)
+  c.learned.begin()
+  c.plans.begin()
+  Looks.clear(&c)
+  c.function = at
+  c.gives = own.gives
+  c.has_claims = own.claims.count != 0
+  c.discarded = nowhere
+  c.result = nowhere
+  c.deeper = nowhere
+  c.remains = nowhere
+  c.says.count = 0
+  c.loops = 0
+  c.dead = false
+  c.deepness = 0
+  c.locals.count = 0
+  c.saved.count = 0
+  c.owns.count = 0
+  c.merged.count = 0
+  c.ended.count = 0
+  c.pairs.count = 0
+  c.turn = Checking.Turn()
+  c.args.count = 0
+  c.parts.count = 0
+  c.given.count = 0
+  c.widens.count = 0
+  c.named.count = 0
+  c.calling.count = 0
+  c.besides.count = 0
+  c.bares.count = 0
+  c.homes.count = 0
+  c.stirs.count = 0
+  c.drew.count = 0
+  c.turning.count = 0
+  c.indices.count = 0
+  c.laps.count = 0
+  c.paces = Lists.List(memory = [])
+  c.counts = Spans.Span()
+  c.returned.count = 0
+  c.exits.count = 0
+  c.roomed.count = 0
+  c.valued.count = 0
+  c.typed.count = 0
+  c.checks.count = 0
+  c.fails = false
+  c.nobody = false
+  c.gives_over.count = 0
+  c.waiting = 0
+  c.touched.count = 0
+  c.blocks.count = 0
+  c.block_values.count = 0
+  c.hands.count = 0
+  c.alone = nowhere
+  c.inside = 0
+}
+
+// Checks the tests of the module, and puts their functions behind all others. Nobody calls them and they show nothing to
+// anyone, so that this changes nothing for the module. With [only_used] these are each `identity` that [Swaps] takes.
+positional fn examine(c: &Checking.Checking, only_used: bool) {
+  if only_used and not Examples.has_used(&c, c.child(0, .Module)) { return }
+  let is_whole = c.stops.count == 0
+  let to = stack(Edited.Written)
+  Examples.spread(&c, c.functions.count)
+  Examples.declare(&c, c.child(0, .Module), only_used)
+  for k in Afresh.prepare(&c)..c.functions.count {
+    head(&c, k)
+    if not (c.functions.get(k) else Checking.Function(outside = "")).is_unsaid { function(&c, k, &to) }
+    if c.goes_on() and is_whole { Escapes.again(&c, k) }
+    let _ = c.is_done((c.functions.get(k) else Checking.Function(outside = "")).name, true)
+  }
+  var next: u32 = 0
+  while next < c.tests.count bound nowhere {
+    let test = c.tests.get(next) else { break }
+    wrap(next += 1)
+    // The program is checked without a test that could not be read.
+    if is_lost(&c, test.node) { continue }
+    let meanings = c.meanings.count
+    let count = c.module.functions.count
+    let calls = c.calls.count
+    let made = c.made.count
+    let sets = c.sets.count
+    Examples.begin(&c, test)
+    if test.sort != .copy {
+      // As with any function, what is wrong with a type here is told at once.
+      c.function = nowhere
+      signature(&c, test.function)
+      Examples.complete(&c, test)
+      c.shows(test.function)
+    }
+    c.test.block = c.child(test.node, .Block)
+    if c.goes_on() {
+      function(&c, test.function, &to)
+      if c.why == .fault {
+        let first = c.retell()
+        function(&c, test.function, &to)
+        c.told_at(first)
+      }
+    }
+    let own = c.functions.get(test.function) else { break }
+    if c.goes_on() and Examples.reaches(&c, test.function) { TellDeclared.test_cannot_run(&c, test) }
+    if c.goes_on() and is_whole { Escapes.again(&c, test.function) }
+    c.test = Checking.Test()
+    c.forget(meanings)
+    if c.is_done(own.name, false) {
+      take_made(&c, made)
+      let end = c.module.functions.count
+      if is_whole {
+        ask_more(&c, test.function, &to)
+        let _ = add(&c, test.function, 0, c.functions.count)
+      }
+      let effect = (c.functions.get(test.function) else own).effect
+      for k in count..max(count, end) {
+        if let row = &c.module.functions.used()[k] { row.effect = effect }
+      }
+    } else {
+      c.module.functions.truncate(count)
+      c.calls.truncate(calls)
+      c.sets.truncate(sets)
+    }
+    c.made.truncate(made)
+  }
+}
+
+// Puts the functions that were made from [first] on for the one before them behind that.
+positional fn take_made(c: &Checking.Checking, first: u32) {
+  for k in first..max(first, c.made.count) {
+    let one = c.made.get(k) else { break }
+    c.kept.push(&c.module.functions, one.row)
+  }
+  c.made.truncate(first)
+}
+
+// Has the module have the versions that the function [at] calls.
+positional fn ask_versions(c: &Checking.Checking, at: u32) {
+  let own = c.functions.get(at) else { return }
+  for called in c.calls_of(own.calls) {
+    if called < c.own_functions and (c.functions.get(called) else own).whole != nowhere { is_asked(&c, called) }
+  }
+}
+
+// Writes the versions that the test [at] is the first to call, and those that they call. [others] found no mistake in
+// them, and has thrown their code away.
+positional fn ask_more(c: &Checking.Checking, at: u32, to: &Edited.Written) {
+  let test = c.functions.get(at) else { return }
+  let first = c.order.count
+  let rows = c.module.functions.count
+  ask_versions(&c, at)
+  if c.order.count == first { return }
+  let sets = c.sets.count
+  // Where the rows of each begin, by its number.
+  let begins: &[u32] = c.kept.zeros(c.own_functions)
+  var next = first
+  while next < c.order.count and c.goes_on() bound nowhere {
+    let k = c.order.get(next) else { break }
+    wrap(next += 1)
+    let own = c.functions.get(k) else { break }
+    let made = c.made.count
+    let meanings = c.meanings.count
+    if k < length(begins) { begins[k] = c.module.functions.count }
+    if own.is_unwritten { unwritten(&c, k, &to) } else { function(&c, k, &to) }
+    if c.goes_on() and Rounds.is_counted(Rounds.of(&c, k)) { enter(&c, k, &to) }
+    c.forget(meanings)
+    take_made(&c, made)
+    ask_versions(&c, k)
+  }
+  c.sets.truncate(sets)
+  // What they do is known behind all that they call. Those of a circle would wait for each other.
+  let is_known: &[bool] = c.kept.zeros(c.own_functions)
+  var left = sat(c.order.count - first)
+  while left > 0 and c.goes_on() bound nowhere {
+    let before = left
+    for nth in first..c.order.count {
+      let k = c.order.get(nth) else { break }
+      let own = c.functions.get(k) else { break }
+      let is_done = is_known[k] else true
+      if is_done { continue }
+      let waits = any(for called in c.calls_of(own.calls) {
+        any(for other in first..c.order.count { c.order.get(other) == called }) and not (is_known[called] else true)
+      })
+      if waits { continue }
+      let _ = add(&c, k, 0, c.functions.count)
+      if k < length(is_known) { is_known[k] = true }
+      left = sat(left - 1)
+    }
+    if left == before { c.stop(.chosen_types, test.node) }
+  }
+  for nth in first..c.order.count {
+    let k = c.order.get(nth) else { break }
+    let begin = begins[k] else { break }
+    let other = c.order.get(nth + 1) else nowhere
+    let end = begins[other] else c.module.functions.count
+    let effect = (c.functions.get(k) else Checking.Function(outside = "")).effect
+    for row in begin..max(begin, end) {
+      if let own = &c.module.functions.used()[row] { own.effect = effect }
+    }
+  }
+  if not c.is_done(test.name, false) { c.module.functions.truncate(rows) }
+}
+
+// Puts the code that [to] and the draft hold behind that of the functions before, as that of the function [name], which
+// is [own] or stands for it.
+positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Written, name: u32) {
+  let m = &c.module
+  let row = stack(Pir.Function)
+  row = Pir.begin(of = &m)
+  row.name = c.symbol(name)
+  // The body adds to what the header says.
+  row.effect = (c.functions.get(c.function) else own).effect
+  row.inbound = own.inbound
+  row.fillers.at = c.fillers
+  row.distances.at = c.distances
+  for k in 0..own.opens.count {
+    let open = c.row(c.opens.get(own.opens.at + k) else 0).is
+    c.kept.push(&m.openings, Pir.Opening(name = c.symbol(opening(&c, name, c.text(open.name))), is_type = true))
+  }
+  row.takes.count = sat(own.opens.count + Handed.open(&c, name))
+  let first = m.params.count
+  for param in c.params_of(own.params) {
+    let is = c.row(param.type.type).is
+    let at = sat(m.params.count - first)
+    let all = Records.leaves(&c, param.type.type)
+    for nth in 0..all.count {
+      c.kept.push(&m.params, if nth == 0 then Places.behind(&c, is, sat(at + 1)) else Pir.Param())
+      let kind = (c.numbers.get(all.at + nth) else param.type).kind
+      for _ in 1..Limbs.count(kind) { c.kept.push(&m.params, Pir.Param()) }
+    }
+  }
+  if own.is_test { c.kept.push(&m.params, Pir.Param()) }
+  let at_cycle = if name == own.name then 0 else own.cycle
+  let cycle = c.cycles.get(at_cycle - 1) else Checking.Cycle()
+  let others = m.params.used()[first..max(first, m.params.count)] else []
+  let is_said = any(for one in others {
+    one.holds != 0 or one.times != nowhere or one.behind != 0
+  })
+  if cycle.depth > 0 { c.kept.push(&m.params, Pir.Param()) }
+  if cycle.total > 0 { c.kept.push(&m.params, Pir.Param(holds = if is_said then 4 else 0)) }
+  row.params.count = sat(m.params.count - first)
+  let gives = Records.leaves(&c, own.gives.type)
+  for nth in 0..gives.count {
+    let one = c.numbers.get(gives.at + nth) else own.gives
+    var type = c.held_as(one.kind, one.type)
+    type.kind = Limbs.part(one.kind)
+    for _ in 0..Limbs.count(one.kind) { c.kept.push(&m.outcomes, Pir.Outcome(type = type)) }
+  }
+  if c.kind(own.node) == .Migrate { c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = .u32))) }
+  row.gives.count = sat(m.outcomes.count - row.gives.at)
+  if own.stage != .none { Passes.bind(&c, own.stage, own.node, &row) }
+  let spare = stack(Handed.Spare(fillers = [], distances = []))
+  if c.blocks.count > 0 {
+    Handed.spare(&c, &spare)
+    Handed.supply(&c, &spare, row, &to)
+  }
+  to.put_into(&m, &c.draft.code, &c.kept)
+  Pir.finish(of = &m, function = &row)
+  c.kept.push(&m.functions, row)
+  Handed.write(&c, &spare, &to)
+  c.done_fillers = m.fillers.count
+  c.done_distances = m.distances.count
+}
+
+// The name `f'of'T` of the type [open] that the function [name] leaves open. No program writes such a name.
+positional fn opening(c: &Checking.Checking, name: u32, open: [u8]) -> u32 {
+  return c.name(c.kept.joined([c.names.text(name), "'of'", open]))
+}
+
+// ---- What holds for all functions together
+
+// The first call in [node] of a function that no simulation may run, or [nowhere].
+positional fn leaving(c: &Checking.Checking, node: u32) -> u32 {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Invoke { continue }
+    let what = Leads.target(&c, at)
+    if what.means != .function { continue }
+    let callee = c.functions.get(what.at) else { continue }
+    if u8(callee.effect) & ~u8(Pir.Effect.sim) != 0 { return at }
+  }
+  return nowhere
+}
+
+// Adds to each of the [count] functions of the module what those that it calls do, and why no shader can run them.
+positional fn effects(c: &Checking.Checking, count: u32) {
+  var changed = true
+  while changed bound greatest(u32) {
+    changed = false
+    for k in 0..count {
+      // Of the reasons, those that the module itself gives count first.
+      if add(&c, k, 0, count) { changed = true }
+      if add(&c, k, count, c.functions.count) { changed = true }
+    }
+  }
+  for k in 0..c.module.functions.count {
+    let row = &c.module.functions.used()[k] else { break }
+    let own = c.functions.get(k) else { break }
+    row.effect = own.effect
+    if (own.stage != .none or own.needs_gpu) and (own.effect != .gpu or own.outside != "") {
+      TellEffects.shader(&c, k)
+      let _ = c.is_done(own.name, false)
+    }
+    // Every machine has to come to the same state.
+    if is_played(&c, own) and u8(own.effect) & ~u8(Pir.Effect.sim) != 0 {
+      TellEffects.simulation(&c, k, leaving(&c, own.node))
+      let _ = c.is_done(own.name, false)
+    }
+  }
+}
+
+// Adds that for the function [at] and those from [first] to before [end] that it calls. Returns whether it knew less.
+positional fn add(c: &Checking.Checking, at: u32, first: u32, end: u32) -> bool {
+  let own = &c.functions.used()[at] else { return false }
+  let was = own
+  for to in c.calls_of(own.calls) {
+    if to < first or to >= end { continue }
+    let callee = c.functions.get(to) else { continue }
+    own.effect = Pir.Effect(u8(own.effect) | u8(callee.effect)) else .node
+    if callee.needs_gpu or callee.effect == .gpu { own.needs_gpu = true }
+    if own.outside == "" { own.outside = callee.outside }
+  }
+  return own.effect != was.effect or own.outside != was.outside or own.needs_gpu != was.needs_gpu
+}

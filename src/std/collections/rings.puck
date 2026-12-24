@@ -1,0 +1,488 @@
+/// A ring buffer: a queue in memory that its owner gives, where what is new takes the places that older elements left.
+///
+///     let samples = stack(Rings.Ring(memory = stack([i16; 480])))
+///     if not samples.push(sample) { ... it is full, and nothing changed ... }
+///     if let dropped = samples.push_latest(sample) { ... the oldest had to go ... }
+///     let oldest = samples.pop() else { ... it is empty ... }
+///
+/// Any size serves, also 0, and no place stays empty for the ring's own use. An element lies where it was put until it
+/// leaves. So each call costs the same however many wait. Only [push_all] and [pop_into] copy, each element once.
+///
+/// Which call a writer takes says what happens when the ring is full: [push] refuses, [push_latest] lets the oldest
+/// element go, and [Growable.push_ring] takes more memory.
+///
+/// The elements lie in one part or in two, because they may go on at the start of the memory after its end. [used]
+/// shows both, the oldest first:
+///
+///     let parts = samples.used()
+///     for sample in parts.first { ... }
+///     for sample in parts.second { ... }
+///
+/// To let a file or a device write into the ring, give it the places that [unused] shows and say with [extend] how many
+/// it filled. To let one read, give it what [used] shows and say with [drop_first] how many it took:
+///
+///     let came = read(to = ring.unused().first)
+///     if not ring.extend(came) { ... }
+///     let went = write(from = ring.used().first)
+///     ring.drop_first(went)
+///
+/// Either may be under way while the other end of the ring goes on: what leaves does not move the free places, and what
+/// comes does not move the elements. Only [Growable.push_ring] does, where it takes more memory.
+///
+/// A ring belongs to one thread, or to those that share a lock. It holds a view, so it is for the code of a node and of
+/// tools: no state holds one, and no tick makes one. In a state a queue of the module Queues waits in line.
+module Rings
+import Chance
+import Views
+
+/// Elements that come at the end and go from the front, in memory that its owner gives: what C++ calls a
+/// `circular_buffer` or `ring_span`, and Rust a `VecDeque` that does not grow. The length of [memory] is the capacity.
+///
+/// A copy of a ring is a second ring over the same memory, and each writes over what the other puts at its end. Hand on
+/// `&ring` where it should stay one ring.
+///
+/// No ring says that it holds more than its memory has room for: the checker wants that proved wherever a member is
+/// written. To go on in other memory, take the elements along:
+///
+///     let count = ring.pop_into(more)
+///     ring = Rings.Ring(memory = more, count = count)
+///
+/// What does not fit stays behind, so `more` has to be at least as long as [count].
+export struct Ring {
+  /// The memory of the ring, as long as its capacity. Read the elements through [used], as they begin anywhere, and the
+  /// other places hold whatever was there before, also elements that have left. For [Growable] in a heap the memory
+  /// must be empty or come from that heap, so never a `stack` array. An arena goes on from any memory.
+  memory: &[T]
+  /// The place of the oldest element, or of the next one to come if there is none. A ring may begin anywhere. The
+  /// functions here keep [head] before the end of [memory], and 0 where that is empty. Given the end itself, they take
+  /// it for the start.
+  head: u32 = 0
+  /// How many elements the ring holds, from [head] on and around the end.
+  count: u32 = 0
+} where T in any where count <= length(memory) and head <= length(memory)
+
+/// Places of a ring in their order: those of [first] and then those of [second], which lie at the start of the memory.
+/// [second] is empty where the places do not go around the end, and [first] only where there are none at all.
+export struct Parts {
+  /// The places up to the end of the memory, or all of them.
+  first: &[T]
+  /// The places after those.
+  second: &[T]
+} where T in any
+
+// The place [at], counted on past the end of [capacity] places to the start. It is a comparison and not a remainder, as
+// a division takes many times as long.
+fn around(at: u64, capacity: u64) -> u64 where at < 2 * capacity and result < capacity {
+  if at < capacity { return at }
+  return at - capacity
+}
+
+// Any place of any ring, also of the greatest, against the remainder.
+property(from: u32, steps: u32, capacity: u32) {
+  if from > capacity or steps >= capacity { return true }
+  around(at = u64(from) + steps, capacity = capacity) == (u64(from) + steps) % capacity
+}
+
+example {
+  let most: u64 = greatest(u32)
+  around(at = most + most - 1, capacity = most) == most - 1
+  around(at = most - 1 + most - 1, capacity = most) == most - 2
+  around(at = 0, capacity = 1) == 0 and around(at = 1, capacity = 1) == 0
+}
+
+// The same for a place that may be the end of the memory itself, as one of a ring without any places is.
+fn around_or_end(at: u64, capacity: u64) -> u64 where at <= 2 * capacity and result <= capacity {
+  if at < capacity { return at }
+  return at - capacity
+}
+
+// The [count] places from [from] on, which may lie past the end, and so around it.
+fn places(memory: &[T], from: u64, count: u64) -> Parts(T) where T in any where from <= 2 * length(memory)
+    and count <= length(memory) {
+  let rest = &memory[around_or_end(at = from, capacity = length(memory))..]
+  let ahead = min(count, length(rest))
+  return Parts(first = &rest[0..ahead], second = &memory[0..count - ahead])
+}
+
+/// Returns the elements in their order, the oldest first, to read or to change in place. An element stays where it is
+/// shown until it leaves, whatever comes meanwhile, and then until another is put there.
+export fn used(of: &Ring(T)) -> Parts(T) where T in any {
+  return places(memory = of.memory, from = of.head, count = of.count)
+}
+
+/// Returns the free places in the order in which they are filled. What is written there belongs to the ring after a
+/// call of [extend]. They stay the next to be filled, whatever leaves meanwhile, until something else is put in or
+/// [clear] is called.
+///
+/// A full ring has none. To read a file into no places gives 0 bytes, which looks like the end of the file, so look
+/// before.
+///
+/// To have them in one part, and so all of the memory, let an empty ring begin at the start again before:
+///
+///     if ring.count == 0 { ring.clear() }
+export fn unused(of: &Ring(T)) -> Parts(T) where T in any {
+  return places(memory = of.memory, from = u64(of.head) + of.count, count = length(of.memory) - of.count)
+}
+
+/// Takes the next [count] free places as the newest elements, which their owner has filled through [unused], first its
+/// first part and then its second. Returns `false`, and changes nothing, if fewer are free.
+export fn extend(of: &Ring(T), count: u32) -> bool where T in any {
+  let held = u64(of.count) + count
+  if held > length(of.memory) { return false }
+  of.count = held
+  return true
+}
+
+example {
+  // What a reader fills in may come after others have left, and is then still what comes next.
+  let ring = stack(Ring(memory = stack([u8; 4])))
+  ring.push_all("ab")
+  let free = ring.unused().first
+  ring.drop_first(2)
+  free[0] = 'c' else { return false }
+  ring.extend(1) and ring.pop() == 'c'
+  // Emptied so, it goes on behind them, with the free places in two parts. [clear] makes them one again.
+  length(ring.unused().first) == 1 and length(ring.unused().second) == 3
+  ring.clear()
+  length(ring.unused().first) == 4
+}
+
+/// Returns the element at [index], where 0 is the oldest, or `none` where the ring has none, before its oldest or past
+/// its newest. So `ring.get(ring.count - 1)` is the newest, or `none` if the ring is empty.
+export fn get(of: &Ring(T), index: i64) -> T? where T in any {
+  if index < 0 or index >= of.count { return none }
+  return of.memory[around(at = u64(of.head) + index, capacity = length(of.memory))]
+}
+
+// One of a few in a ring that goes around the end.
+workload(at: u32 in 0..16) {
+  let ring = stack(Ring(memory = stack([u32; 32]), head = 24, count = 16))
+  get(of = &ring, index = at)
+}
+
+/// Puts [item] at the end. Returns `false`, and changes nothing, if the ring is full.
+export fn push(to: &Ring(T), item: T) -> bool where T in any {
+  let memory = to.memory
+  if to.count >= length(memory) { return false }
+  let place = around(at = u64(to.head) + to.count, capacity = length(memory))
+  // The count comes first, as nothing is known of a ring any more after a write to memory that could be its own.
+  to.count = to.count + 1
+  memory[place] = item
+  return true
+}
+
+// Into a ring that is seldom full.
+workload(head: u32 in 0..32, held: u32 in 0..=32, item: u32) {
+  let ring = stack(Ring(memory = stack([u32; 32]), head = head, count = held))
+  push(to = &ring, item = item)
+}
+
+/// Puts [item] at the end. If the ring is full, the oldest element makes place for it. Returns what the ring no longer
+/// holds: that element, or `none` if there was a free place. A ring without any places returns [item] itself. So a sum
+/// over the latest elements, as many as the ring has places, goes on with
+///
+///     wrap(sum += item - (ring.push_latest(item) else 0))
+export fn push_latest(to: &Ring(T), item: T) -> T? where T in any {
+  if to.push(item) { return none }
+  let memory = to.memory
+  if length(memory) == 0 { return item }
+  let head = around(at = to.head, capacity = length(memory))
+  let oldest = memory[head]
+  to.head = around(at = head + 1, capacity = length(memory))
+  memory[head] = item
+  return oldest
+}
+
+example {
+  // The sum over the latest three.
+  let ring = stack(Ring(memory = stack([i64; 3])))
+  var sum: i64 = 0
+  for item in stack([5i64, 1, 4, 2, 8]) { wrap(sum += item - (ring.push_latest(item) else 0)) }
+  sum == 4 + 2 + 8
+}
+
+// The latest 32 of a stream.
+workload(head: u32 in 0..32, item: u32) {
+  let ring = stack(Ring(memory = stack([u32; 32]), head = head, count = 32))
+  push_latest(to = &ring, item = item)
+}
+
+/// Puts all of [items] at the end, in their order, as if each were pushed by itself. Returns `false`, and changes
+/// nothing, if they do not all fit. [items] can be elements of this ring. To let the oldest go for them, call
+/// [drop_first] before.
+export fn push_all(to: &Ring(T), items: [T]) -> bool where T in any {
+  let free = to.unused()
+  if length(items) > length(free.first) + length(free.second) { return false }
+  let ahead = min(length(items), length(free.first))
+  Views.copy_items(to = free.first, from = items[0..ahead])
+  Views.copy_items(to = free.second, from = items[ahead..]) else { return false }
+  return to.extend(length(items))
+}
+
+// Some bytes behind those that wait, and now and then around the end.
+workload(head: u32 in 0..256, held: u32 in 0..=128, n: u32 in 1..=32) {
+  let ring = stack(Ring(memory = stack([u8; 256]), head = head, count = held))
+  push_all(to = &ring, items = stack([u8; 32])[0..n])
+}
+
+/// Takes the oldest element away and returns it, or returns `none` if the ring is empty.
+export fn pop(from: &Ring(T)) -> T? where T in any {
+  let memory = from.memory
+  if from.count == 0 { return none }
+  let head = around(at = from.head, capacity = length(memory))
+  // The place after it, also where the ring is empty now: what [unused] has shown stays the next to be filled.
+  from.head = around(at = head + 1, capacity = length(memory))
+  from.count = from.count - 1
+  return memory[head]
+}
+
+// From a ring that seldom runs empty.
+workload(head: u32 in 0..32, held: u32 in 0..=32) {
+  let ring = stack(Ring(memory = stack([u32; 32]), head = head, count = held))
+  pop(from = &ring)
+}
+
+/// Takes the oldest elements away and writes them to the start of [to], in their order, as if each were taken and
+/// written by itself. It ends when the ring is empty or [to] is full, and returns how many it wrote. What stands behind
+/// them in [to] stays:
+///
+///     let came = ring.pop_into(samples)
+///     Views.fill(to = &samples[came..], value = 0)
+export fn pop_into(from: &Ring(T), to: &[T]) -> u32 where T in any where result <= length(to) {
+  let held = from.used()
+  let ahead = min(length(held.first), length(to))
+  let behind = min(length(held.second), length(to) - ahead)
+  Views.copy_items(to = to, from = held.first[0..ahead])
+  Views.copy_items(to = &to[ahead..], from = held.second[0..behind])
+  from.drop_first(ahead + behind)
+  return ahead + behind
+}
+
+example {
+  let ring = stack(Ring(memory = stack([u8; 3])))
+  ring.push_all("abc") and ring.pop() == 'a' and ring.push('d') and not ring.push('e')
+  let parts = ring.used()
+  parts.first == "bc" and parts.second == "d"
+  // The ring goes on in more memory.
+  let more = stack([u8; 5])
+  let count = ring.pop_into(more)
+  ring = Ring(memory = more, count = count)
+  ring.push('e') and ring.used().first == "bcde"
+}
+
+// The next 128 samples for a device, of which some may be missing.
+workload(head: u32 in 0..480, held: u32 in 96..=480) {
+  let ring = stack(Ring(memory = stack([i16; 480]), head = head, count = held))
+  pop_into(from = &ring, to = &stack([i16; 128]))
+}
+
+/// Takes the [count] oldest elements away, or all if there are fewer. This costs the same however many go.
+export fn drop_first(from: &Ring(T), count: u32) where T in any {
+  if from.count == 0 { return }
+  let gone = min(count, from.count)
+  let head = around(at = from.head, capacity = length(from.memory))
+  from.head = around(at = head + gone, capacity = length(from.memory))
+  from.count = from.count - gone
+}
+
+/// Takes all elements away, and lets the ring begin at the start of its memory again. The capacity stays.
+export fn clear(of: &Ring(T)) where T in any {
+  of.head = 0
+  of.count = 0
+}
+
+// What goes in are the numbers from 1 on. So what a ring holds is at each step the row of numbers from the last that
+// left to the last that came, and nothing here has to know how it lies. Each step begins at any place and with any
+// number that the steps before it left.
+property(seed: u32x2, capacity: u32 in 0..=9, start: u32 in 0..=9) {
+  let ring = stack(Ring(memory = &stack([u32; 9])[0..capacity], head = min(start, capacity)))
+  let few = stack([u32; 12])
+  var left: u32 in 0..=2000 = 0
+  var came: u32 in 0..=2000 = 0
+  for step in 0..64 {
+    let draw = Chance.philox(counter = (step, 0, 0, 0), key = seed)
+    let n = draw.y % 12
+    let held = ring.count
+    let free = capacity - held else { return false }
+    let kind = draw.x % 12
+    if kind < 3 {
+      ring.push(came + 1) == (free > 0)
+      if free > 0 { came = min(came + 1, 2000) }
+    } else if kind == 3 {
+      (ring.push_latest(came + 1) else 0) == (if free > 0 then 0 else left + 1)
+      came = min(came + 1, 2000)
+      if free == 0 { left = min(left + 1, 2000) }
+    } else if kind == 4 {
+      // What was there before is shown as before.
+      let before = ring.used()
+      for i in 0..12 { few[i] = came + 1 + i }
+      ring.push_all(few[0..n]) == (n <= free)
+      if n <= free { came = min(came + n, 2000) }
+      for i in 0..length(before.first) { before.first[i] == left + 1 + i }
+      for i in 0..length(before.second) { before.second[i] == left + 1 + length(before.first) + i }
+    } else if kind == 5 {
+      // The free places are filled after some elements have left.
+      let places = ring.unused()
+      length(places.first) + length(places.second) == free
+      let gone = min(draw.z % 12, held)
+      ring.drop_first(gone)
+      left = min(left + gone, 2000)
+      for i in 0..length(places.first) { places.first[i] = came + 1 + i }
+      for i in 0..length(places.second) { places.second[i] = came + 1 + length(places.first) + i }
+      ring.extend(min(n, free))
+      came = min(came + min(n, free), 2000)
+      let over = capacity - ring.count + 1 else { return false }
+      not ring.extend(over)
+      not ring.extend(greatest(u32))
+    } else if kind < 9 {
+      (ring.pop() else 0) == (if held > 0 then left + 1 else 0)
+      if held > 0 { left = min(left + 1, 2000) }
+    } else if kind == 9 {
+      for i in 0..12 { few[i] = 0 }
+      let gone = min(n, held)
+      ring.pop_into(few[0..n]) == gone
+      for i in 0..12u32 { few[i] == (if i < gone then left + 1 + i else 0) }
+      left = min(left + gone, 2000)
+    } else if kind == 10 {
+      ring.drop_first(if draw.z % 4 == 0 then draw.w else n)
+      left = min(left + min((if draw.z % 4 == 0 then draw.w else n), held), 2000)
+    } else if n < 4 {
+      ring.clear()
+      left = came
+    }
+    ring.count == came - left
+    length(ring.memory) == capacity
+    let parts = ring.used()
+    length(parts.first) + length(parts.second) == ring.count
+    for i in 0..length(parts.first) { parts.first[i] == left + 1 + i }
+    for i in 0..length(parts.second) { parts.second[i] == left + 1 + length(parts.first) + i }
+    for i in 0..ring.count { ring.get(i) == left + 1 + i }
+  }
+}
+
+// Every ring of up to 4 places, wherever it begins and however many it holds, does what the same calls do one place
+// after the other. The places are counted on without end here, and a remainder tells where one lies. The memory begins
+// at the fifth of 12 numbers, and what a call is given to copy, or to write to, is any part of all 12: beside the ring,
+// or over places that it reads or writes itself. Each of the 12 numbers is looked at afterwards.
+property(
+  capacity: u32 in 0..=4,
+  start: u32 in 0..=4,
+  held: u32 in 0..=4,
+  kind: u32 in 0..8,
+  at: u32 in 0..=11,
+  n: u32 in 0..=5,
+) {
+  if start > capacity or held > capacity { return true }
+  let all = stack([u32; 12])
+  let want = stack([u32; 12])
+  for i in 0..12 {
+    all[i] = 100 + i
+    want[i] = 100 + i
+  }
+  let turn = max(capacity, 1)
+  let ring = stack(Ring(memory = &all[4..4 + capacity], head = start, count = held))
+  let free = capacity - held else { return true }
+  let few = min(n, 12 - at)
+  // The numbers of the oldest element and of the next one to come.
+  var oldest: u32 in 0..=20 = 0
+  var next: u32 in 0..=20 = held
+  if kind == 0 {
+    ring.push(7) == (free > 0)
+    if free > 0 {
+      want[4 + (start + next) % turn] = 7
+      next = held + 1
+    }
+  } else if kind == 1 {
+    (ring.push_latest(7) else 0) == (if free > 0 then 0 else if capacity == 0 then 7 else want[4 + start % turn])
+    if capacity > 0 {
+      want[4 + (start + next) % turn] = 7
+      next = held + 1
+      if free == 0 { oldest = 1 }
+    }
+  } else if kind == 2 {
+    ring.push_all(all[at..at + few]) == (few <= free)
+    if few <= free {
+      for i in 0..few { want[4 + (start + held + i) % turn] = want[at + i] }
+      next = held + few
+    }
+  } else if kind == 3 {
+    (ring.pop() else 0) == (if held > 0 then want[4 + start % turn] else 0)
+    if held > 0 { oldest = 1 }
+  } else if kind == 4 {
+    ring.pop_into(&all[at..at + few]) == min(few, held)
+    oldest = min(few, held)
+    for i in 0..oldest { want[at + i] = want[4 + (start + i) % turn] }
+  } else if kind == 5 {
+    ring.drop_first(n)
+    oldest = min(n, held)
+  } else if kind == 6 {
+    ring.extend(n) == (n <= free)
+    if n <= free { next = held + n }
+  } else {
+    ring.clear()
+    next = 0
+  }
+  for i in 0..12 { all[i] == want[i] }
+  let count = next - oldest else { return false }
+  ring.count == count
+  length(ring.memory) == capacity
+  // Emptied by [clear] the ring begins at the start, and otherwise where it was. The end itself is the start.
+  let begins: u32 = if kind == 7 then 0 else (start + oldest) % turn
+  ring.head == begins or (ring.head == start and start == capacity)
+  // The parts are the places from there on: what is written to them arrives there.
+  let used = ring.used()
+  let unused = ring.unused()
+  let ahead = length(used.first)
+  let free_ahead = length(unused.first)
+  ahead == min(count, turn - begins) and ahead + length(used.second) == count
+  ahead + length(used.second) + free_ahead + length(unused.second) == capacity
+  free_ahead == (if begins + count < capacity then capacity - begins - count else capacity - count)
+  for i in 0..ahead { used.first[i] = 200 + i }
+  for i in 0..length(used.second) { used.second[i] = 200 + ahead + i }
+  for i in 0..free_ahead { unused.first[i] = 200 + count + i }
+  for i in 0..length(unused.second) { unused.second[i] = 200 + count + free_ahead + i }
+  for i in 0..capacity { all[4 + (begins + i) % turn] == 200 + i }
+  for i in 0..count { ring.get(i) == 200 + i }
+  ring.get(-1) == none and ring.get(count) == none
+  // An index is no `u32` that has come round.
+  ring.get(i64(1) << 32) == none and ring.get(least(i64)) == none and ring.get(greatest(i64)) == none
+}
+
+// The same calls with arguments anywhere in the memory of the ring itself, over more places than a copy of one vector of
+// 32 bytes takes: [push_all] and [pop_into] do what one [push] or one [pop] after the other does. A second ring in a
+// second memory does it so.
+property(
+  start: [u8; wide],
+  head: u32 in 0..wide,
+  count: u32 in 0..=wide,
+  from: u32 in 0..=wide,
+  n: u32 in 0..=wide,
+  is_push: bool,
+) {
+  let memory = stack([u32; wide])
+  let model = stack([u32; wide])
+  for i in 0..wide {
+    memory[i] = u32(start[i]) + 256 * i
+    model[i] = memory[i]
+  }
+  let taken = min(n, wide - from)
+  let ring = stack(Ring(memory = memory, head = head, count = count))
+  let slow = stack(Ring(memory = model, head = head, count = count))
+  if is_push {
+    let fits = count + taken <= wide
+    ring.push_all(memory[from..from + taken]) == fits
+    if fits { for i in 0..taken { slow.push(model[from + i]) } }
+  } else {
+    let went = min(taken, count)
+    ring.pop_into(memory[from..from + taken]) == went
+    for i in 0..went {
+      let item = slow.pop() else { return false }
+      model[from + i] = item
+    }
+  }
+  ring.count == slow.count and ring.head == slow.head
+  for i in 0..wide { memory[i] == model[i] }
+}
+
+// The places of the memory in which a test lets arguments overlap.
+const wide: u32 = 40

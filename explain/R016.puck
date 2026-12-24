@@ -1,0 +1,2 @@
+module Power
+fn fifth(x: fixed64) -> fixed64 { return x * x * x * x * x }

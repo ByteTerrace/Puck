@@ -1,0 +1,4 @@
+// edits mend it
+module Main
+// says T011 placeholder
+fn f(all: &[u32; 4]) { all = [1, 2, 3, 4] }

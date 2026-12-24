@@ -1,0 +1,7 @@
+// edits mend it
+module Desk
+struct Seat { name: [u8; 4] score: i64 }
+fn use(p: ptr) { }
+// says E012 placeholder
+fn f(p: ptr) { use(p = p) }
+fn raise(seat: &Seat, by: i64) { seat.score = wrap(seat.score + by) }

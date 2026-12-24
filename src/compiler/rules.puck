@@ -1,0 +1,225 @@
+/// Rules by which intermediate code becomes simpler. [OperatorRules] declares those of the compiler, and [RuleLines]
+/// makes a line of text of each: an expression, what stands in its place, and what must hold. [read] makes terms of
+/// such lines, and [Rewrites] uses them.
+module Rules
+
+import Arenas
+import Grammar
+import Growable
+import Kinds
+import Lists
+import Memory
+import OperatorRules
+import Pir
+import Supplies
+import Texts
+
+/// What a term is.
+export enum Is: u8 {
+  step = 0       // The operation [Term.op].
+  type = 1       // The value in the type [Term.kind].
+  value = 2      // A letter for any value, with its number in the alphabet.
+  constant = 3   // A letter for a constant.
+  number = 4     // The number [Term.number].
+  rule = 5       // A whole rule: the left side, and maybe the right side and what must hold.
+  once = 6
+  fits = 7
+  wrap = 8
+  word = 9       // The bits in the type without a sign that a register holds: 32 bits, or 64.
+  low = 10
+  high = 11
+  nonzero = 12
+  bits = 13
+  top = 14
+  unsigned = 15
+  exact = 16
+  any = 17
+  one = 18       // What multiplies without a change.
+  odd = 19
+  power = 20     // Whether it is a power of two.
+  log = 21
+  fill = 22      // As many one bits as a number has.
+  inverse = 23   // What an odd number gives 1 with in 64 bits.
+}
+
+// Words that stand for the operations from [op] on, or for what a term is from [is] on, and take [parts] operands.
+struct Named { words: [u8] parts: u8 in 0..=3 op: Pir.Op is: Is }
+
+const named = [
+  Named(words = "+ - * / % min max & | ^ << >> rotl rotr ", parts = 2, op = .add, is = .step),
+  Named(words = "and or ", parts = 2, op = .bits_and, is = .step),
+  Named(words = "== != < <= > >= ", parts = 2, op = .equal, is = .step),
+  Named(words = "- abs ", parts = 1, op = .negate, is = .step),
+  Named(words = "~ ", parts = 1, op = .complement, is = .step),
+  Named(words = "not ", parts = 1, op = .complement, is = .step),
+  Named(words = "raw ", parts = 1, op = .raw, is = .step),
+  Named(words = "if clamp ", parts = 3, op = .select, is = .step),
+  Named(words = "rule once fits ", parts = 0, op = .nothing, is = .rule),
+  Named(
+    words = "wrap word low high nonzero bits top unsigned exact any one odd power log fill inverse ",
+    parts = 1,
+    op = .nothing,
+    is = .wrap,
+  )
+]
+
+/// One node of a rule. Its parts follow it, each with all of its own.
+export struct Term {
+  is: Is
+  op: Pir.Op
+  kind: Kinds.Kind
+  parts: u8 in 0..=3
+  /// Whether it stands inside `wrap`.
+  wraps: bool
+  /// How many terms it is with all below it.
+  size: u32
+  number: i64
+}
+
+/// How many letters there are.
+export const letters: u32 = 26
+/// How many letters name constants, from `a` on. The others name values.
+export const constants: u32 = 11
+
+/// The most terms of one side of a rule, and the most operations of a left side whose operands can trade places. Both
+/// orders of each are tried. [read] takes no rule that has more, so none is there that is never found.
+export const most: u32 = 64
+export const most_turned: u32 = 6
+
+// Writes a source to [to] that has each line of [text] as a call of `rule`, so that the parser of Puck reads all of them.
+positional fn as_calls(text: [u8], to: &Lists.List(u8), supply: &Supplies.Supply) {
+  supply.push_all(&to, "module R\nfn rules() {\n  rule(")
+  let rest = stack(Texts.Cursor(rest = text))
+  while length(rest.rest) != 0 bound Pir.nowhere {
+    var more: [u8] = ", "
+    if not (rest.consume_prefix(" => ") or rest.consume_prefix(" when ")) {
+      more = rest.read_bytes(1) else { break }
+      if more == "\n" { more = if length(rest.rest) == 0 then "" else ")\n  rule(" }
+    }
+    supply.push_all(&to, more)
+  }
+  supply.push_all(&to, ")\n}\n")
+}
+
+/// Reads rules, one on each line, into [to], in room from [from]. Without a right side a line is an expression to look
+/// for. Returns the byte at which the first mistake lies, or `none` if there is none. Too little room is a mistake at
+/// 0.
+export fn read(text: [u8], to: &Lists.List(Term), from: &Memory.Source) -> u32? {
+  let source = stack(Lists.List(u8))
+  let desk = stack(Supplies.Supply)
+  let fits = desk.run(from = &from, work = () { as_calls(text, &source, &desk) })
+  if not fits { return 0 }
+  let made = stack(Grammar.Parsed)
+  if not Grammar.read(source = source.used(), to = &made, from = &from) { return 0 }
+  if let first = made.book.mistakes.get(0) { return first.start }
+  let tree = &made.tree
+  // How many terms stand before each node. What only holds others together is no term.
+  let before = room([u32; length(tree.kinds) + 1], &from) else { return 0 }
+  let starts = room([u32; length(tree.kinds) + 1], &from) else { return 0 }
+  for id in 0..length(before) {
+    before[id] = to.count
+    let node = tree.node(id)
+    let kind = tree.kinds[id] else { break }
+    let called = id != 0 and tree.kind(wrap(id - 1)) == .Invoke
+    let said = kind == .Number or kind == .Unary or kind == .Binary or kind == .Conditional or kind == .Invoke
+    if not said and (kind != .Name or called) { continue }
+    var at = node.first
+    if kind == .Binary { at = tree.own_token(id) else { return 0 } }
+    let word = tree.tokens.text(at)
+    var term = meant(word = word, unary = kind == .Unary) else {
+      return tree.tokens.token(at).start
+    }
+    term.size = id
+    starts[to.count] = tree.tokens.token(at).start else { return 0 }
+    if not Growable.push(to = &to, item = term, from = &from) { return 0 }
+  }
+  let terms = to.used()
+  for k in 0..u32(length(terms)) {
+    let next = before[tree.node(terms[k].size).next] else { return 0 }
+    terms[k].size = wrap(next - k)
+  }
+  for k in 0..u32(length(terms)) {
+    let whole = terms[k..wrap(k + terms[k].size)] else { return 0 }
+    if terms[k].is == .wrap { for i in 0..length(whole) { terms[wrap(k + i)].wraps = true else { return 0 } } }
+    if terms[k].is != .rule {
+      if length(whole) > most { return starts[k] else 0 }
+      continue
+    }
+    let left = whole[1] else { return 0 }
+    let first = whole[1..1 + left.size] else { return 0 }
+    let turned = count(for one in first where one.is == .step and one.op.trades())
+    if turned > most_turned { return starts[k] else 0 }
+  }
+  return none
+}
+
+/// The word or the sign of [op] with [parts] operands, or nothing for one that no rule has.
+export positional fn word_of(op: Pir.Op, parts: u32) -> [u8] {
+  for one in named {
+    if one.is != .step or one.parts != parts { continue }
+    let rest = stack(Texts.Cursor(rest = one.words))
+    for i in 0..length(one.words) {
+      let word = rest.read_until(' ') else { break }
+      if wrap(u8(one.op) + i) == u8(op) { return word }
+    }
+  }
+  return ""
+}
+
+/// The line of the rule [nth] in [text], from 0, or nothing.
+export positional fn line_of(text: [u8], nth: u32) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = text))
+  for _ in 0..nth { let _ = rest.read_until('\n') }
+  return rest.read_until('\n') else ""
+}
+
+/// The term that [word] stands for, by itself, or `none` for one that is no word of a rule. Behind [unary] it has one
+/// operand, as `-` can.
+export fn meant(word: [u8], unary: bool) -> Term? {
+  let first = word[0] else { return none }
+  var term = Term(is = .number, op = .nothing, kind = .none, parts = 0, wraps = false, size = 1, number = 0)
+  if let number = Texts.parse_u64(text = word) {
+    if number > greatest(i64) { return none }
+    term.number = i64(number)
+    return term
+  }
+  if word == "true" or word == "false" {
+    term.number = if word == "true" then 1 else 0
+    return term
+  }
+  if length(word) == 1 and first >= 'a' and first <= 'z' {
+    term.number = first - 'a'
+    term.is = if first - 'a' < constants then .constant else .value
+    return term
+  }
+  if let kind = Kinds.named(text = word) {
+    term.is = .type
+    term.kind = kind
+    term.parts = 1
+    return term
+  }
+  for n in 0..length(named) {
+    if unary and named[n].parts != 1 { continue }
+    let rest = stack(Texts.Cursor(rest = named[n].words))
+    for i in 0..length(named[n].words) {
+      let one = rest.read_until(' ') else { break }
+      if one != word { continue }
+      term.is = named[n].is
+      if term.is == .step {
+        term.op = Pir.Op(wrap(u8(named[n].op) + i)) else { return none }
+      } else {
+        term.is = Is(wrap(u8(term.is) + i)) else { return none }
+      }
+      term.parts = named[n].parts
+      return term
+    }
+  }
+  return none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 600000]))
+  let terms = stack(Lists.List(Term))
+  read(text = OperatorRules.table, to = &terms, from = &arena.source) == none
+}

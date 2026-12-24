@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Bounds { least: fixed64x2 greatest: fixed64x2 } where all(least <= greatest)
+// says R021 placeholder
+fn f(b: &Bounds, to: fixed64) { if to <= b.greatest.y { b.least.x = to } }

@@ -1,0 +1,6 @@
+module Main
+import Math
+export fn two() -> u32 { return 2 }
+module Math
+import Main
+export fn one() -> u32 { return 1 }

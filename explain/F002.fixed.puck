@@ -1,0 +1,5 @@
+module Lift
+state {
+  height: fixed64 = 0
+  retired depth
+}

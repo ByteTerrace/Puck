@@ -1,0 +1,4 @@
+// Missing: a type cannot take a capacity beside `T`, as in `Queue(T, 32)`.
+module Queues
+// says T040 placeholder
+struct Queue { items: [T; N] } where T in any, N in 1..=64

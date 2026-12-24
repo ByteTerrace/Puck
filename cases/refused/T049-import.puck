@@ -1,0 +1,35 @@
+module Blocks
+export const first: u32 = 1
+export struct Kind { size: u32 = 0 }
+fn bytes(a: [T]) -> u64 where T in zeroed {
+  return length(a) * size(T)  // says T049 "size of `T`"
+}
+
+module Uses
+import Blocks
+struct Block { at: u32 = Blocks.first }
+fn block() -> Block { return Block() }
+
+// What follows only from the import is passed over: a constant of it in what a member begins with, in a condition
+// before an index, and a type of it in a struct whose size is asked. What is wrong by itself is told.
+module Follows
+import Blocks
+const first: u32 = Blocks.first
+const most: u32 = 8
+struct Many { items: [T; 4] } where T in any
+struct Named { at: u32 = first }
+struct Pair { one: Named = Named() }
+struct Box { all: Many(Blocks.Kind) count: u32 = 0 }
+fn add(others: &[u32; most], count: u32, value: u32) -> u32 in 0..=most {
+  let here = min(count, most)
+  if here == most or value == first { return here }
+  others[here] = value
+  return here + 1
+}
+fn named() -> Named { return Named() }
+fn room() -> u64 { return size(Box) }
+fn lost(count: u32) -> u32 { return nowhere_to_be_found(count = count) }  // says N001
+
+// The failed import does not stop the check of an independent module.
+module Apart
+fn bad() -> u32 { return misspelt }  // says N001

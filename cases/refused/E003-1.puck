@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says E003 placeholder
+fn f(n: i32 in 0..=4) -> float32 depth n + 1 { return if n == 0 then 0 else f(n = n - 1) + exp(1.0) }

@@ -1,0 +1,82 @@
+// `first_position` says how many elements stand before the first that `where` picks.
+module Places
+
+struct Part { key: [u8] size: u32 = 0 }
+
+const odd: [u8] = [2, 4, 7, 9]
+
+fn place_of(x: [u8], byte: u8) -> u32? where result < length(x) { return first_position(for it in x where it == byte) }
+
+// The place needs no check.
+fn size_of(parts: [Part], key: [u8]) -> u32 {
+  let at = first_position(for it in parts where it.key == key and it.size != 0) else { return 0 }
+  return parts[at].size
+}
+
+fn behind(x: [u8], byte: u8) -> [u8] {
+  let at = first_position(for it in x where it == byte) else { return "" }
+  return x[at + 1..]
+}
+
+// It counts from the start of what the loop goes over.
+fn in_rest(x: [u8], from: u32, byte: u8) -> u32? {
+  let rest = x[from..] else { return none }
+  return first_position(for it in rest where it == byte)
+}
+
+// It has the type of its place.
+fn short(x: [u8; 200], byte: u8) -> u8 { return first_position(for it in x where it == byte) else 255 }
+fn long(x: [u8], byte: u8) -> u64 { return first_position(for it in x where it == byte) else length(x) }
+
+fn of(items: [T], one: T) -> u32? where T in any where result < length(items) {
+  return first_position(for it in items where it == one)
+}
+
+example {
+  place_of(x = "abca", byte = 'a') == 0
+  place_of(x = "abca", byte = 'c') == 2
+  place_of(x = "abca", byte = 'd') == none
+  place_of(x = "", byte = 'a') == none
+  behind(x = "key=value", byte = '=') == "value"
+  behind(x = "key", byte = '=') == ""
+  in_rest(x = "abcabc", from = 3, byte = 'a') == 0
+  in_rest(x = "abcabc", from = 1, byte = 'a') == 2
+  in_rest(x = "abc", from = 9, byte = 'a') == none
+  first_position(for it in odd where it % 2 == 1) == 2
+  first_position(for it in odd where it > 9) == none
+  let parts = stack([Part(key = "wood", size = 0), Part(key = "ore", size = 5), Part(key = "wood", size = 3)])
+  size_of(parts = parts, key = "wood") == 3
+  size_of(parts = parts, key = "ore") == 5
+  size_of(parts = parts, key = "stone") == 0
+  let all = stack([u8; 200])
+  short(x = all, byte = 1) == 255
+  all[199] = 1
+  short(x = all, byte = 1) == 199
+  long(x = "abc", byte = 'z') == 3
+}
+
+// All before it are others, for a type of any size.
+property(items: [T], one: T) {
+  let at = of(items = items, one = one) else { return all(for it in items { it != one }) }
+  items[at] == one
+  all(for it in items[0..at] { it != one })
+}
+
+// Bytes are compared many at once, and the first of these still counts.
+property(n: u32 in 0..=150, at: u32 in 0..150, other: u32 in 0..150) {
+  let x = stack([u8; 150])
+  x[at] = 7
+  x[other] = 7
+  let first = min(at, other)
+  (place_of(x = x[0..n], byte = 7) else 150) == (if first < n then first else 150)
+}
+
+state { boats: [u32; 5] = [3, 0, 4, 0, 9] free: u32 = 0 }
+
+tick { free = first_position(for b in boats where b == 0) else 5 }
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.free == 1
+}

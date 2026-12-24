@@ -1,0 +1,8 @@
+// edits mend it
+module Wrong
+import Memory
+fn first(from: &Memory.Source) -> u64 {
+  // says T032 placeholder "The source may have too little memory left for this"
+  let all = room([u64; 8], &from)
+  return all[0]
+}

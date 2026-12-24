@@ -1,0 +1,13 @@
+// Missing: `let (floor, open) = cars[0]` counts the hidden member of the script of each car.
+module Lifts
+struct Car { floor: u32 = 0 open: bool = false }
+state { cars: [Car; 2] seen: u32 = 0 }
+script ride(car: &Car) {
+  wait 1
+  car.open = true
+}
+tick {
+  // says T004 placeholder
+  let (floor, open) = cars[0]
+  if open { seen = floor }
+}

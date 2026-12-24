@@ -1,0 +1,213 @@
+/// The value of what has an `else`, in one piece: the ways of all its checks meet, and give it or something else.
+///
+///     (v[i] else 0) + 1     // %r = if %ok { yield load } else { yield 0 }
+module Gathers
+import Bounds
+import Checking
+import Counts
+import Learned
+import Pir
+import Records
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+
+/// What the ways give that the checks end: whether all of them held, and the value. [kept] is what is known then.
+export struct Gathered {
+  there: Checking.Found = Checking.Found()
+  value: Checking.Found = Checking.Found()
+  kept: Learned.Kept = Learned.Kept()
+}
+
+/// Ends the regions of the checks from [from] on, behind which [Elses.back] went. Where all held this is [value], and
+/// else [other], or zeros if that is nothing. Whether they did is said too if it [says] so. The value goes by [label].
+export positional fn gathered(
+  c: &Checking.Checking,
+  from: u32,
+  value: Checking.Found,
+  other: Checking.Found,
+  says: bool,
+  label: u32,
+) -> Gathered {
+  let all = Records.count(value)
+  let there = c.name("there")
+  let first = c.args.count
+  let last = c.checks.get(c.checks.count - 1) else { return Gathered() }
+  for nth in 0..all { c.kept.push(&c.parts, Records.leaf(&c, value, nth)) }
+  // The values and what stands for them if a check fails, and then what the branch gives.
+  let outer = c.draft.region
+  c.draft.region = last.region
+  let _ = Records.values(&c, value, false)
+  if says { c.kept.push(&c.args, c.draft.constant(.bool, 1, c.labels.c)) }
+  c.draft.region = outer
+  let count = sat(c.args.count - first)
+  let instead = c.args.count
+  if other.gives != .nothing {
+    let _ = Records.values(&c, other, false)
+  } else {
+    for nth in 0..all {
+      c.kept.push(&c.args, Records.held_zero(&c, Records.type_of(&c, Records.leaf(&c, value, nth))))
+    }
+  }
+  if says { c.kept.push(&c.args, c.draft.constant(.bool, 0, c.labels.c)) }
+  if sat(c.args.count - instead) != count { c.stop(.operands_of_one_type, 0) }
+  var made = first
+  var at = c.checks.count
+  var step = nowhere
+  while at > from and c.goes_on() bound nowhere {
+    at -= 1
+    let one = c.checks.get(at) else { break }
+    c.draft.end(one.region, Pir.Step(op = .yield), Checking.args_of(&c, made, wrap(made + count)))
+    c.draft.region = one.was
+    let _ = c.draft.open()
+    let no = c.draft.shut(one.was)
+    c.draft.end(no, Pir.Step(op = .yield), Checking.args_of(&c, instead, wrap(instead + count)))
+    let results = c.args.count
+    for nth in 0..count {
+      let own = if nth < all then Records.leaf(&c, value, nth) else Checking.Found(kind = .bool)
+      var range = Bounds.full(own.kind)
+      if nth < all {
+        range = own.range
+        if other.gives != .nothing { range = range.join(Records.leaf(&c, other, nth).range) }
+      }
+      c.kept.push(&c.args, c.draft.value(Records.type_of(&c, own), range, if nth < all then label else there))
+    }
+    if c.witness and says and other.gives == .nothing {
+      // A failed check yields zero placeholders. Only the way that kept the value claims its range.
+      let flag = c.args.get(results + all) else nowhere
+      for v in Checking.args_of(&c, results, wrap(results + all)) {
+        if let known = &c.draft.about.used()[v] { known.present = flag }
+      }
+    }
+    step = c.draft.branch(one.ask, one.region, no, Checking.args_of(&c, results, c.args.count), .learnt)
+    Counts.join(&c, step)
+    made = results
+  }
+  c.checks.truncate(from)
+  var found = Gathered()
+  if c.goes_on() {
+    let own = Checking.Said(type = value.type, kind = if value.gives == .parts then .none else value.kind)
+    let ends: u32 = wrap(made + all)
+    found.value = Records.given(&c, own, Checking.args_of(&c, made, ends), step)
+    if value.gives != .parts { found.value.type = value.type }
+    found.value.fresh = false
+    if says { found.there = c.value(c.args.get(ends) else nowhere, c.plain(.bool), step) }
+    found.there.ease = .asked
+  }
+  c.args.truncate(first)
+  return found
+}
+
+// Has every step in [region] and the regions within read [now] instead of [before].
+positional fn replace(c: &Checking.Checking, region: u32, before: u32, now: u32) {
+  let code = &c.draft.code
+  var walk = code.walk(region)
+  while walk.at != nowhere bound nowhere {
+    let step = code.step(walk.at)
+    if walk.done or step.region == 0 {
+      for k in 0..step.operands.count {
+        let at = u64(step.operands.at) + k
+        let one = code.operands.used()[at] else { break }
+        if code.stand(one) != before { continue }
+        code.operands.used()[at] = now else { break }
+        if step.op == .prove {
+          if let known = &c.draft.about.used()[code.result(walk.at)] { known.label = c.draft.known(now)[0].label }
+        }
+      }
+    }
+    walk = code.next(walk)
+  }
+}
+
+// Whether a step in one of the regions of the checks from [from] on reads [value], or [found] is or has it.
+positional fn is_read(c: &Checking.Checking, from: u32, found: Checking.Found, value: u32) -> bool {
+  if any(for nth in 0..Records.count(found) { Records.leaf(&c, found, nth).value == value }) { return true }
+  let code = &c.draft.code
+  for k in from..c.checks.count {
+    let one = c.checks.get(k) else { break }
+    var walk = code.walk(one.region)
+    while walk.at != nowhere bound nowhere {
+      if any(for v in code.reads(walk.at) { code.stand(v) == value }) { return true }
+      walk = code.next(walk)
+    }
+  }
+  return false
+}
+
+/// Makes one check of those from [from] on, behind which [Elses.back] went, so that one block can stand for what fails:
+/// each branch gives whether all held up to there, and what the code behind it reads. [found], which may be worked out
+/// of that, is returned as it is then. Its code stays behind the last check.
+export positional fn joined(c: &Checking.Checking, from: u32, found: Checking.Found) -> Checking.Found {
+  let kept = c.name("kept")
+  var own = found
+  if own.gives == .parts {
+    let parts = c.parts.count
+    Records.add(&c, found)
+    own.parts = Spans.Span(at = parts, count = found.parts.count)
+  }
+  let first = c.checks.get(from) else { return found }
+  var ask = first.ask
+  var region = first.region
+  for k in sat(from + 1)..c.checks.count {
+    let one = c.checks.get(k) else { break }
+    let args = c.args.count
+    c.kept.push(&c.args, one.ask)
+    var at = c.draft.code.ends(region).first
+    while at != nowhere bound nowhere {
+      for value in c.draft.code.gives(at) {
+        let is_kept = value != one.ask and not Counts.is_end(&c, region, value) and is_read(&c, k, own, value)
+        if is_kept { c.kept.push(&c.args, value) }
+      }
+      at = c.draft.code.place(at).after
+    }
+    let plain = sat(c.args.count - args)
+    Counts.put_ways(&c, region, true)
+    let count = sat(c.args.count - args)
+    c.draft.region = first.was
+    let _ = c.draft.constant(.bool, 0, c.labels.c)
+    c.kept.push(&c.args, ask)
+    for nth in 1..plain {
+      let value = c.args.get(args + nth) else nowhere
+      c.kept.push(&c.args, Records.held_zero(&c, c.draft.code.type(value)))
+    }
+    // The block for what fails goes on with what was drawn until then.
+    Counts.put_ways(&c, region, false)
+    c.draft.end(region, Pir.Step(op = .yield), Checking.args_of(&c, args, wrap(args + count)))
+    let _ = c.draft.open()
+    let no = c.draft.shut(first.was)
+    c.draft.end(no, Pir.Step(op = .yield), Checking.args_of(&c, wrap(args + count), c.args.count))
+    let results = c.args.count
+    for nth in 0..count {
+      let value = c.args.get(args + nth) else nowhere
+      let result = c.draft.value(c.draft.code.type(value), c.draft.known(value)[0].range, kept)
+      if c.witness and nth > 0 and nth < plain {
+        if let known = &c.draft.about.used()[result] { known.present = ask }
+      }
+      c.kept.push(&c.args, result)
+    }
+    let _ = c.draft.branch(ask, region, no, Checking.args_of(&c, results, c.args.count), .learnt)
+    ask = c.args.get(results) else nowhere
+    for nth in 1..count {
+      let before = c.args.get(args + nth) else nowhere
+      let now = c.args.get(results + nth) else nowhere
+      for m in k..c.checks.count { replace(&c, (c.checks.get(m) else one).region, before, now) }
+      if own.value == before { own.value = now }
+      for m in 0..own.parts.count {
+        if let part = &c.parts.used()[own.parts.at + m] { if part.value == before { part.value = now } }
+      }
+      c.learned.learn(&c.draft, before, 0, now)
+      c.learned.learn(&c.draft, now, 0, before)
+    }
+    Counts.follow(&c, region, wrap(results + plain))
+    c.args.truncate(args)
+    region = one.region
+  }
+  c.learned.narrow(&c.draft, ask, true)
+  c.draft.region = region
+  c.checks.truncate(wrap(from + 1))
+  if let one = &c.checks.used()[from] {
+    one.ask = ask
+    one.region = region
+  }
+  return own
+}

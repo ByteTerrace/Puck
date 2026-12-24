@@ -1,0 +1,63 @@
+/// Proves the lines with `=>` of an `identity`: that both sides are the same for every input there is, or finds an
+/// input for which they are not. Whoever wants to use a line asks [ask], and nothing else says that one is proved.
+///
+/// Two provers look at a line, the one that does less first. [SameCode] finds lines whose sides the compiler makes the
+/// same code of. [BitProofs] asks for each other whether any input can make a difference.
+///
+/// Both count what they do and never look at a clock, so every machine comes to the same answer.
+module Proofs
+import BitProofs
+import Edited
+import Lists
+import Pir
+import Rules
+import SameCode
+import Supplies
+
+/// Puts what comes of each line with `=>` in the function [row] of [m] behind [lines], in their order. [m] has the code
+/// of all that is called as it was written, before [Swaps]: a line must not be proved with itself. [rows] is that of
+/// [Merged.by_symbol], [terms] are the rules of [OperatorRules.table], and [limits] says what is known of the
+/// parameters. [c], [to] and [room] are to work in. [lines] and [numbers], which has the inputs, lie in [keeps].
+///
+/// An input counts only where the code itself fails for it. Whoever gets one runs that.
+///
+/// [log] gets the proofs. Given as [kept] when the same function is asked about again they spare the search, and only
+/// their check runs. They need not be right: what is not proved with them is asked without them. Returns whether they
+/// spared all of it. A line that [SameCode] proves has none and is asked each time.
+export positional fn ask(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  rows: &[u32],
+  row: u32,
+  terms: &[Rules.Term],
+  limits: [BitProofs.Limit],
+  kept: [u32],
+  keeps: &Supplies.Supply,
+  lines: &Lists.List(BitProofs.Line),
+  numbers: &Lists.List(u256),
+  log: &Lists.List(u32),
+) -> bool {
+  let first = lines.count
+  let same = stack(Lists.List(SameCode.Answer))
+  SameCode.ask(&c, &to, &m, rows, row, terms, &same)
+  if not any(for one in same.used() { one == .open }) and not c.room.short {
+    for _ in same.used() { keeps.push(&lines, BitProofs.Line(outcome = .proved)) }
+    return false
+  }
+  BitProofs.judge(&room, &m, rows, row, limits, BitProofs.Most(), kept, &keeps, &lines, &numbers, &log)
+  let is_whole = all(for nth in first..lines.count { (lines.get(nth) else BitProofs.Line()).outcome == .proved })
+  if length(kept) != 0 and not is_whole {
+    lines.truncate(first)
+    log.clear()
+    BitProofs.judge(&room, &m, rows, row, limits, BitProofs.Most(), [], &keeps, &lines, &numbers, &log)
+  }
+  // What does not fit is searched for, and that comes to another proof.
+  let is_spared = is_whole and length(kept) != 0 and log.used() == kept
+  for k in 0..same.count {
+    let one = &lines.used()[first + k] else { break }
+    if (same.get(k) else .open) == .proved { one = BitProofs.Line(outcome = .proved) }
+  }
+  return is_spared
+}

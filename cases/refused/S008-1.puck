@@ -1,0 +1,5 @@
+// edits mend it
+module Lift
+tick {
+  // says S008 suggestion
+  on = 0 < count < 3 height = clamp(height + step, -1, 1)

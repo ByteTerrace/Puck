@@ -1,0 +1,306 @@
+/// Random draws (`spec/lang.md` §4): `tick`, `begin` and scripts take numbers from the random sources that their module
+/// declares. No source keeps anything. A draw works its number out of the instance, the tick, the source, the block
+/// that draws and an index, by ten rounds of Philox4x32 (`spec/arithmetic.md` §4), so the same draw gives the same
+/// number on each machine.
+///
+///     random sea
+///     random sky
+///     tick {
+///       a = next_random(sea)         // at 0, 1, 2, .. in the order in which the block draws
+///       b = random_at(sky, 4 * i)    // at the index that the module says
+///     }
+///
+/// Two draws at one index would give one number. `next_random` counts, in a variable that no source names. [Repeats]
+/// proves it of `random_at`.
+module Draws
+import Bounds
+import Builtins
+import Chance
+import Checking
+import Counts
+import Kinds
+import Lists
+import Locals
+import Operators
+import Pir
+import TellEffects
+import TellNames
+import Quotes
+import Records
+import Repeats
+import Sha256
+import Spans
+import TellScripts
+import TellTypes
+
+const nowhere: u32 = Pir.nowhere
+
+// Where the world has the number of the tick and the three words of the instance.
+const tick: i64 = 0
+const instance: i64 = 16
+
+// How many indices of a source one run of the script of a struct has to itself.
+const drawn_by_one: u32 = 1 << 16
+
+// ---- The words that a name stands for
+
+/// The first three words of the SHA-256 of a text that [begin_line] began.
+export positional struct Words { a: u32 b: u32 c: u32 }
+
+/// Begins the text [line] of which [words] makes numbers, with [tag].
+export positional fn begin_line(c: &Checking.Checking, line: &Lists.List(u8), tag: [u8]) {
+  c.kept.push_all(&line, tag)
+  c.kept.push(&line, 0)
+}
+
+/// Writes the length of [name] and then [name].
+export positional fn write_name(c: &Checking.Checking, line: &Lists.List(u8), name: [u8]) {
+  c.kept.push_all(&line, [wrap(u8(length(name))), wrap(u8(length(name) >> 8))])
+  c.kept.push_all(&line, name)
+}
+
+/// The numbers that [line] stands for.
+export positional fn words(line: [u8]) -> Words {
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash_software(data = line, out = digest)
+  return (load(u32, digest[0..4]), load(u32, digest[4..8]), load(u32, digest[8..12]))
+}
+
+// ---- Sources
+
+/// Notes the random source [name] that the item [node] declares. One that was called something else before still gives
+/// what it gave then.
+export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
+  let lineage = c.child(node, .Lineage)
+  let oldest = if lineage == nowhere then name else c.name(c.word(c.first(lineage), 0))
+  let own = Checking.RandomSource(name = name, oldest = oldest, is_timeless = c.word(node, 2) == "timeless")
+  c.kept.push(&c.sources, own)
+  c.miss(name, .constant, .draw_from_the_source)
+}
+
+// ---- In front of the block
+
+/// Reads once what all draws of the block [node] need, if it has any. [world] is what it gets from the world. From here
+/// on `next_random` counts from 0 for each source. The script of a struct counts from [drawn_by_one] for each struct
+/// before its own, and [number] is how many of these there are. For any other block that is [nowhere].
+export positional fn begin(c: &Checking.Checking, node: u32, world: u32, number: u32) {
+  c.counts = Spans.Span()
+  if c.sources.count == 0 { return }
+  let end = max(node, c.tree.node(node).next)
+  if not any(for at in node..end { c.kind(at) == .Invoke and is_draw(c.built_in(at).does) }) { return }
+  c.drawing = Checking.Drawing(
+    tick = read(&c, world, tick, .u64),
+    a = read(&c, world, instance, .u32),
+    b = read(&c, world, instance + 4, .u32),
+    c = read(&c, world, instance + 8, .u32),
+  )
+  c.counts.at = c.locals.count
+  for at in node..end {
+    let own = &c.sources.used()[Counts.counted(&c, at)] else { continue }
+    if own.count >= c.counts.at and own.count < c.locals.count { continue }
+    let line = c.kept.joined([c.names.text(own.name), "'count"])
+    var first = c.draft.constant(.u32, if number == nowhere then 0 else drawn_by_one, c.labels.c)
+    if number != nowhere { first = work(&c, Pir.Step(op = .multiply, mode = .wrap), [number, first], .u32) }
+    own.count = Locals.hide(&c, c.name(line), Records.said(&c, c.plain(.u32)), first)
+  }
+  c.counts.count = sat(c.locals.count - c.counts.at)
+}
+
+positional fn is_draw(does: Builtins.Does) -> bool { return does == .draw or does == .draw_at }
+
+positional fn read(c: &Checking.Checking, world: u32, at: i64, kind: Kinds.Kind) -> u32 {
+  let step = Pir.Step(op = .load, number = at)
+  let label = c.name("drawn")
+  let value = c.draft.put(step, [world], Pir.single(kind = kind), Bounds.full(kind), label)
+  // A block that is handed over takes what it reads from variables.
+  let _ = Locals.hide(&c, label, Records.said(&c, c.plain(kind)), value)
+  return value
+}
+
+// ---- A draw
+
+/// The type of an index for the source that [first] names.
+export positional fn index_type(c: &Checking.Checking, first: u32) -> Checking.Said {
+  let own = c.sources.get(Counts.source_of(&c, first)) else Checking.RandomSource()
+  return Records.said(&c, c.plain(if own.is_timeless then .u64 else .u32))
+}
+
+/// What the call [node] of `next_random` or, if there is an [index], of `random_at` gives. Its source stands in
+/// [first].
+export positional fn drawn(c: &Checking.Checking, first: u32, index: Checking.Found, node: u32) -> Checking.Found {
+  let says_index = index.gives != .nothing
+  if c.migrates { let _ = TellNames.source(&c, first) }
+  if not c.plays or c.in_constant() { TellEffects.draw(&c, node) }
+  let nth = Counts.source_of(&c, first)
+  let own = &c.sources.used()[nth] else {
+    TellNames.no_source(&c, first)
+    return Checking.Found()
+  }
+  let how: Checking.Drawn = if says_index then .at else .next
+  if own.is_timeless and not says_index { TellTypes.indexed(&c, node, true) }
+  if own.drawn != .nowhere and own.drawn != how {
+    TellTypes.indexed(&c, node, false)
+    return Checking.Found()
+  }
+  own.drawn = how
+  let script = c.scripts.get(c.script) else Checking.Script()
+  if c.is_script and script.of != 0 and not own.is_timeless {
+    if says_index or script.many > (1 << 32) / drawn_by_one { return TellScripts.draw(&c, script, says_index, node) }
+  }
+  let source = own
+  let at = if says_index then Operators.held(&c, index).value else next(&c, source)
+  if not c.goes_on() { return Checking.Found() }
+  let word = philox(&c, source, at, says_index)
+  if says_index {
+    c.kept.push(&c.indices, Checking.Drew(mark = c.draft.here(), node = node, source = nth, index = at))
+  }
+  // A place of another type takes the whole word, though its last steps lost bits.
+  if let known = &c.draft.about.used()[word] { known.placed = true }
+  var found = c.value(word, c.plain(.u32), c.draft.code.maker(word))
+  found.fresh = true
+  found.ease = .asked
+  return found
+}
+
+// The index of the next draw from [own], which is counted. A block that drew as often as a source can ends the program.
+positional fn next(c: &Checking.Checking, own: Checking.RandomSource) -> u32 {
+  let at = (c.locals.get(own.count) else Checking.Local()).value
+  let none = c.draft.code.no_values()
+  let is_of_struct = c.is_script and (c.scripts.get(c.script) else Checking.Script()).of != 0
+  let most = c.draft.constant(.u32, if is_of_struct then drawn_by_one - 1 else greatest(u32), c.labels.c)
+  let drawn = if is_of_struct then work(&c, Pir.Step(op = .bits_and), [at, most], .u32) else at
+  let ask = work(&c, Pir.Step(op = .equal), [drawn, most], .bool)
+  let was = c.draft.open()
+  let step = Pir.Step(op = .address, symbol = message(&c, own.name))
+  let says = c.draft.put(step, none, Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  let _ = c.draft.code.append(Pir.Step(op = .fault), [says], none, c.draft.region)
+  let over = c.draft.shut(was)
+  c.draft.end(over, Pir.Step(op = .yield), none)
+  let _ = c.draft.branch(ask, over, nowhere, none, .learnt)
+  let one = c.draft.constant(.u32, 1, c.labels.c)
+  let after = work(&c, Pir.Step(op = .add, mode = .wrap), [at, one], .u32)
+  Counts.note(&c, own.count, after)
+  return at
+}
+
+// The symbol of what is said of the block that draws too often from [source].
+positional fn message(c: &Checking.Checking, source: u32) -> u32 {
+  let own = c.functions.get(c.function) else { return 0 }
+  let data = &c.module.data
+  let from = data.count
+  c.kept.push_all(&data, c.own_name())
+  c.kept.push_all(&data, ".")
+  c.kept.push_all(&data, c.names.text(own.name))
+  c.kept.push_all(&data, " draws ")
+  c.kept.push_all(&data, c.names.text(source))
+  c.kept.push_all(&data, "\0")
+  return Quotes.text(&c, from, true)
+}
+
+// ---- Philox4x32-10
+
+positional fn work(c: &Checking.Checking, step: Pir.Step, reads: [u32], kind: Kinds.Kind) -> u32 {
+  return c.draft.put(step, reads, Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
+}
+
+// The bits that one of [a] and [b] has.
+positional fn mixed(c: &Checking.Checking, a: u32, b: u32) -> u32 {
+  return work(&c, Pir.Step(op = .bits_xor), [a, b], .u32)
+}
+
+// The low half of the word [a], or the high one.
+positional fn low(c: &Checking.Checking, a: u32) -> u32 {
+  return if c.draft.code.type(a).kind == .u32 then a else work(&c, Pir.Step(op = .wrap), [a], .u32)
+}
+
+positional fn high(c: &Checking.Checking, a: u32) -> u32 {
+  let half = c.draft.constant(.u64, 32, c.labels.c)
+  return low(&c, work(&c, Pir.Step(op = .shift_right), [a, half], .u64))
+}
+
+// [a] times [by], all 64 bits of it.
+positional fn times(c: &Checking.Checking, a: u32, by: u32) -> u32 {
+  let wide = work(&c, Pir.Step(op = .convert), [a], .u64)
+  return work(&c, Pir.Step(op = .multiply, mode = .wrap), [wide, c.draft.constant(.u64, by, c.labels.c)], .u64)
+}
+
+// The word at [index] of the source [own]. A block of Philox has four words, so [index] says which block and which word
+// of it. If the module [says_index] as `4 * i + 1`, both are known before it runs, and four such draws share a block.
+positional fn philox(c: &Checking.Checking, own: Checking.RandomSource, index: u32, says_index: bool) -> u32 {
+  let kind = c.draft.code.type(index).kind
+  let by = c.functions.get(c.function) else { return index }
+  let block = if own.is_timeless then "" else c.names.text(by.name)
+  let name = c.names.text(own.oldest)
+  let line = stack(Lists.List(u8))
+  begin_line(&c, &line, "puck.source.v1")
+  write_name(&c, &line, name)
+  write_name(&c, &line, block)
+  let source = words(line.used())
+  var key_a = mixed(&c, c.drawing.a, c.draft.constant(.u32, source.a, c.labels.c))
+  var key_b = mixed(&c, c.drawing.b, c.draft.constant(.u32, source.b, c.labels.c))
+  var w3 = mixed(&c, c.drawing.c, c.draft.constant(.u32, source.c, c.labels.c))
+  let sum = stack(Repeats.Sum())
+  let is_known = says_index and Repeats.is_sum(&c, index, &sum) and all(for one in sum.used() { one.by % 4 == 0 })
+  let at = if is_known then quarter(&c, &sum, kind)
+      else work(&c, Pir.Step(op = .shift_right), [index, c.draft.constant(kind, 2, c.labels.c)], kind)
+  var w0 = low(&c, at)
+  var w1 = if own.is_timeless then high(&c, at) else low(&c, c.drawing.tick)
+  var w2 = if own.is_timeless then c.draft.constant(.u32, 0, c.labels.c) else high(&c, c.drawing.tick)
+  for round in 0..Chance.rounds {
+    if round > 0 {
+      key_a = stepped(&c, key_a, Chance.key_steps.x)
+      key_b = stepped(&c, key_b, Chance.key_steps.y)
+    }
+    let one = times(&c, w0, Chance.multipliers.x)
+    let two = times(&c, w2, Chance.multipliers.y)
+    w0 = mixed(&c, mixed(&c, high(&c, two), w1), key_a)
+    w1 = low(&c, two)
+    w2 = mixed(&c, mixed(&c, high(&c, one), w3), key_b)
+    w3 = low(&c, one)
+  }
+  if is_known {
+    let nth = sum.constant & 3
+    return if nth == 0 then w0 else if nth == 1 then w1 else if nth == 2 then w2 else w3
+  }
+  let word = low(&c, work(&c, Pir.Step(op = .bits_and), [index, c.draft.constant(kind, 3, c.labels.c)], kind))
+  let is_odd = has(&c, word, 1)
+  let is_late = has(&c, word, 2)
+  let late = picked(&c, is_odd, w3, w2)
+  return picked(&c, is_late, late, picked(&c, is_odd, w1, w0))
+}
+
+positional fn stepped(c: &Checking.Checking, key: u32, by: u32) -> u32 {
+  return work(&c, Pir.Step(op = .add, mode = .wrap), [key, c.draft.constant(.u32, by, c.labels.c)], .u32)
+}
+
+// Whether [word] has the bit [bit].
+positional fn has(c: &Checking.Checking, word: u32, bit: u32) -> u32 {
+  let own = work(&c, Pir.Step(op = .bits_and), [word, c.draft.constant(.u32, bit, c.labels.c)], .u32)
+  return work(&c, Pir.Step(op = .unequal), [own, c.draft.constant(.u32, 0, c.labels.c)], .bool)
+}
+
+positional fn picked(c: &Checking.Checking, ask: u32, yes: u32, no: u32) -> u32 {
+  return c.draft.put(Pir.Step(op = .select), [ask, yes, no], Pir.single(kind = .u32), Bounds.full(.u32), c.name("word"))
+}
+
+// The number of the block that has the word at the index [sum], each factor of which is a multiple of 4. The index fits
+// its type, so the low bits of the parts are enough.
+positional fn quarter(c: &Checking.Checking, sum: &Repeats.Sum, kind: Kinds.Kind) -> u32 {
+  var all = c.draft.constant(kind, bits_of(kind, sum.constant >> 2), c.labels.c)
+  for one in sum.used() {
+    let own = Operators.turn(&c, c.value(one.value, 0, c.draft.here()), kind).value
+    let by = c.draft.constant(kind, bits_of(kind, one.by >> 2), c.labels.c)
+    all = work(
+      &c,
+      Pir.Step(op = .add, mode = .wrap),
+      [all, work(&c, Pir.Step(op = .multiply, mode = .wrap), [own, by], kind)],
+      kind,
+    )
+  }
+  return all
+}
+
+// The number of the unsigned [kind] with the low bits of [number].
+positional fn bits_of(kind: Kinds.Kind, number: i128) -> i256 {
+  return if kind == .u32 then i256(wrap(u32(number))) else i256(wrap(u64(number)))
+}

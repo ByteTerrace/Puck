@@ -1,0 +1,243 @@
+/// The steps of PIR (`spec/pir.md` §3), each described once: how its text goes on behind its name, which types its
+/// operands and its result have, and which numbers it takes. PirText reads and writes a step by its row in [all], and
+/// Verifier holds it to that.
+module Steps
+import Pir
+
+/// What the text of a step has behind its name: a letter for each part, in the order in which they stand. Every other
+/// sign of the form stands in the text as it is.
+export enum Part: u8 {
+  value = 'v'          // %a
+  values = 'V'         // %a, %b, … with one at least
+  some = 'S'           // the same behind a space, or nothing
+  arguments = 'A'      // (%a, %b, …)
+  seed = 'f'           // from %a, or nothing
+  condition = 'w'      // while %a, or nothing
+  other = 'o'          // , %a or nothing
+  type = 't'           // the type of the result
+  types = 'T'          // -> (T, T, …), a type for each result, or nothing where there is none
+  number = 'n'         // a number of 32 bits
+  byte = 'b'
+  size = 'z'           // a number of 31 bits
+  constant = 'c'       // a number of the type, or one for each lane in parentheses
+  range = 'r'          // 0, 7 and , nonzero
+  distances = 'd'      // past 2 of [open0, 4] and more of these
+  room = 'h'           // 32 buffer 4, behind the type of an address
+  times = 'x'          // holds 8 by %a
+  loose = 'l'          // loose, or nothing
+  gap = 'g'            // gap 3, or nothing
+  symbol = '@'
+  block = 'B'          // the name of a push block
+  member = 'M'         // that of a member
+  element = 'e'        // 12 or of [open0, 4]
+  fillers = 'F'        // with call @f, type u32 carried(%a) shared(%b)
+  convention = 'C'     // win64 variadic
+  answers = 'a'        // guessed or mostly
+  loop = 'L'           // a loop from its counter to where its body begins
+}
+
+/// Which type the result of a step has.
+export enum Gives: u8 {
+  nothing = 0          // there is no result
+  said = 1             // the text says it
+  listed = 2           // the text says it for each result, of which there can be any number
+  first = 3            // that of the first operand
+  second = 4           // that of the second
+  both = 5             // that of the two, of which a single number stands for every lane
+  lane = 6             // that of a lane of the first
+  truth = 7
+  half_word = 8        // u32
+  word = 9             // u64
+  double = 10          // u128
+  wide = 11            // u128, or i128 for two of i64
+  quad = 12            // u32x4
+  sums = 13            // u64x4
+  root = 14            // that of the operand, or i64 for a u128
+  pointer = 15
+  carried = 16         // a u64 and a bool
+}
+
+/// Which types an operand or a result can have.
+export enum Class: u8 {
+  any = '.'
+  pointer = 'p'
+  truth = 'b'
+  half_word = 'h'      /// u32
+  word = 'w'           /// u64
+  quad = 'q'           /// u32x4
+  first = '='          /// That of the first operand.
+  second = '2'         /// That of the second.
+  result = 'r'         /// That of the result.
+  broadcast = '~'      /// That of the first operand or one lane of it, or such a vector for a first that is one lane.
+  mixed = '*'          /// The same, and `unit64` beside `fixed64`.
+  lane = 'e'           /// One lane of the first operand.
+  part = 'E'           /// One lane of the result.
+  single = 'S'         /// One lane of whatever kind.
+  plain = 'C'          /// One lane that is no address.
+  placeless = 'H'      /// No address.
+  integer = 'I'        /// One whole number.
+  bits = 'W'           /// One u32 or u64.
+  double = 'D'         /// One u64 or i64.
+  vector = 'V'
+  full = 'F'           /// A vector of 32 bytes.
+  integers = 'J'       /// Whole numbers in each lane.
+  logic = 'L'          /// Whole numbers or truth values.
+  numbers = 'N'
+  counted = 'M'        /// Numbers but `snorm16`.
+  exact = 'X'          /// Whole or fixed-point numbers.
+  signed = 'G'         /// Numbers on both sides of zero.
+  rooted = 'Q'         /// Fixed-point numbers, `float32`, or one u128.
+  real = 'R'           /// `float32`.
+  whole = 'K'          /// i32 or u32 in as many lanes as the first operand has.
+  units = 'U'          /// A vector of `unit64`.
+  swapped = 'B'        /// One u16, u32 or u64, or a u32x4.
+}
+
+/// A step: its name in the text and what stands behind that, a [Part] for each letter.
+///
+/// [takes] has a [Class] for the type of each operand. The last is that of all others, and where the text says the type
+/// of the result, the class of that comes first. What [Pir.Step.number] has to be can follow: `0` for a number from 0
+/// on, `1` for one from 1 on, and `l` for a lane of the first operand.
+export positional struct Row { text: [u8] op: Pir.Op form: [u8] gives: Gives takes: [u8] }
+
+/// Every step, in the order of [Pir.Op].
+export const all: [Row] = [
+  ("const", .constant, " t c", .said, "."),
+  ("add", .add, " v, v", .both, "M~"),
+  ("sub", .subtract, " v, v", .both, "M~"),
+  ("mul", .multiply, " v, v", .both, "M*"),
+  ("div", .divide, " v, v", .both, "M~"),
+  ("rem", .remainder, " v, v", .both, "J~"),
+  ("min", .least, " v, v", .both, "M~"),
+  ("max", .greatest, " v, v", .both, "M~"),
+  ("and", .bits_and, " v, v", .both, "L~"),
+  ("or", .bits_or, " v, v", .both, "L~"),
+  ("xor", .bits_xor, " v, v", .both, "L~"),
+  ("shl", .shift_left, " v, v", .both, "J~"),
+  ("shr", .shift_right, " v, v", .both, "J~"),
+  ("rotl", .rotate_left, " v, v", .both, "W="),
+  ("rotr", .rotate_right, " v, v", .both, "W="),
+  ("mul.wide", .multiply_wide, " v, v", .wide, "D="),
+  ("clmul", .multiply_carryless, " v, v", .double, "ww"),
+  ("add.carry", .add_carry, " v, v, v", .carried, "wwb"),
+  ("sub.borrow", .subtract_borrow, " v, v, v", .carried, "wwb"),
+  ("bits.deposit", .deposit, " v, v", .first, "W="),
+  ("bits.extract", .gather, " v, v", .first, "W="),
+  ("bits.table", .table, " t, b, v, v, v", .said, ".~"),
+  ("lanes.eq", .lanes_equal, " v, v", .first, "F="),
+  ("lanes.blend", .lanes_blend, " v, v, v", .second, "F=="),
+  ("lanes.sum", .lanes_sum, " v", .sums, "F"),
+  ("lanes.bits", .lanes_bits, " v", .half_word, "F"),
+  ("lanes.least", .lanes_least, " v", .lane, "F"),
+  ("disjoint", .disjoint, " v, v, v, v", .truth, "pwpw"),
+  ("crc32", .checksum, " v, v", .half_word, "hw"),
+  ("neg", .negate, " v", .first, "G"),
+  ("abs", .absolute, " v", .first, "G"),
+  ("sqrt", .root, " v", .root, "Q"),
+  ("isqrt", .whole_root, " v", .first, "w"),
+  ("not", .complement, " v", .first, "L"),
+  ("bswap", .swap_bytes, " v", .first, "B"),
+  ("popcount", .count_ones, " v", .first, "W"),
+  ("lzcnt", .leading_zeros, " v", .first, "W"),
+  ("tzcnt", .trailing_zeros, " v", .first, "W"),
+  ("direction", .direction, " v", .first, "U"),
+  ("sha256.rnds2", .sha_rounds, " v, v, v", .quad, "q"),
+  ("sha256.msg1", .sha_first, " v, v", .quad, "q"),
+  ("sha256.msg2", .sha_second, " v, v", .quad, "q"),
+  ("xcr0", .enabled_state, "", .word, ""),
+  ("cpuid", .processor, " v, v", .quad, "h"),
+  ("eq", .equal, " v, v", .truth, "C="),
+  ("ne", .unequal, " v, v", .truth, "C="),
+  ("lt", .less, " v, v", .truth, "C="),
+  ("le", .at_most, " v, v", .truth, "C="),
+  ("gt", .greater, " v, v", .truth, "C="),
+  ("ge", .at_least, " v, v", .truth, "C="),
+  ("hash", .hash_values, " Vf", .word, "H"),
+  ("select", .select, " v, v, v", .second, "b.2"),
+  ("clamp", .clamp, " v, v, v", .first, "N="),
+  ("shade sqrt", .shade_root, " : t v", .said, "=R"),
+  ("shade sin", .shade_sine, " : t v", .said, "=R"),
+  ("shade cos", .shade_cosine, " : t v", .said, "=R"),
+  ("shade atan2", .shade_angle, " : t v, v", .said, "=R="),
+  ("shade pow", .shade_power, " : t v, v", .said, "=R="),
+  ("shade exp", .shade_exponential, " : t v", .said, "=R"),
+  ("shade fract", .shade_fraction, " : t v", .said, "=R"),
+  ("shade smoothstep", .shade_smoothstep, " : t v, v, v", .said, "=R="),
+  ("shade floor", .shade_floor, " : t v", .said, "KR"),
+  ("shade nearest", .shade_nearest, " : t v", .said, "KR"),
+  ("convert", .convert, " t, v", .said, ".."),
+  ("round", .round, " t, v", .said, ".."),
+  ("floor", .floor, " t, v", .said, ".."),
+  ("narrow", .narrow, " t, v", .said, ".."),
+  ("wrap", .wrap, " t, v", .said, ".."),
+  ("raw", .raw, " t, v", .said, ".."),
+  ("prove", .prove, " v, r", .first, "X"),
+  ("vec", .vector, " t, V", .said, "VE"),
+  ("extract", .extract, " v, b", .lane, "Vl"),
+  ("insert", .insert, " v, b, v", .first, "Vel"),
+  ("load", .load, "l th, v + ndg", .said, ".p0"),
+  ("store", .store, "l v, v + ndg", .nothing, ".p0"),
+  ("atomic.exchange", .exchange, " t, v + n, v", .said, "Wprr0"),
+  ("atomic.add", .exchange_add, " t, v + n, v", .said, "Wprr0"),
+  ("atomic.swap_if", .exchange_if, " t, v + n, v, v", .said, "Wprr0"),
+  ("offset", .offset, " v + ndx", .pointer, "pw"),
+  ("push", .push, " B.M : t", .said, "."),
+  ("discard", .discard, "", .nothing, ""),
+  ("shown", .shown, " v", .half_word, "."),
+  ("computed", .computed, " t, v", .said, ".."),
+  ("lookup", .lookup, " t, @, v", .said, ".I"),
+  ("address", .address, " @", .pointer, ""),
+  ("stack", .stack, " zo", .pointer, "w1"),
+  ("index", .index, " v, v, e", .pointer, "pI1"),
+  ("call", .call, " @AFT", .listed, "."),
+  ("callptr", .call_pointer, " C vAT", .listed, "pS"),
+  ("split", .split, " @, v, v, z", .half_word, "ph1"),
+  ("if", .branch, "a vT", .listed, "b"),
+  ("loop", .loop, "LT", .listed, "."),
+  ("fault", .fault, " v", .nothing, "p"),
+  ("yield", .yield, "S", .nothing, "."),
+  ("next", .next, "Sw", .nothing, "."),
+  ("return", .leave, "S", .nothing, ".")
+]
+
+// Whether each row of [all] stands at the place that its operation numbers, from 1.
+example {
+  all(for k in 0..length(all) { u8(all[k].op) == k + 1 })
+  word_of(.constant) == "const"
+  word_of(.leave) == "return"
+  named("sub") == .subtract and named("subtract") == .nothing
+}
+
+/// The word for [op] in the text.
+export positional fn word_of(op: Pir.Op) -> [u8] {
+  let row = all[u8(op) - 1] else { return "" }
+  return row.text
+}
+
+/// The step that [text] names, or `.nothing`.
+export positional fn named(text: [u8]) -> Pir.Op {
+  return first(for it in all where it.text == text { it.op }) else .nothing
+}
+
+/// The type of the one result of a step that reads [a], or [a] and [b].
+export positional fn given(gives: Gives, a: Pir.Type, b: Pir.Type) -> Pir.Type {
+  return match gives {
+    nothing, said, listed, carried, first { a }
+    second { b }
+    both {
+      // A single number stands for every lane, and `unit64` beside `fixed64` gives `fixed64`.
+      let mixed = (a.kind == .unit64 and b.kind == .fixed64) or (a.kind == .fixed64 and b.kind == .unit64)
+      if mixed then Pir.vector(kind = .fixed64, lanes = max(a.lanes, b.lanes)) else if a.lanes > 1 then a else b
+    }
+    lane { a.lane() }
+    truth { Pir.single(kind = .bool) }
+    half_word { Pir.single(kind = .u32) }
+    word { Pir.single(kind = .u64) }
+    double { Pir.single(kind = .u128) }
+    wide { Pir.single(kind = if a.kind.is_signed() then .i128 else .u128) }
+    quad { Pir.vector(kind = .u32, lanes = 4) }
+    sums { Pir.vector(kind = .u64, lanes = 4) }
+    root { if a.kind == .u128 then Pir.single(kind = .i64) else a }
+    pointer { Pir.single(kind = .ptr) }
+  }
+}

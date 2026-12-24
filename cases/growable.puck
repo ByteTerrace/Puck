@@ -1,0 +1,99 @@
+/// Counts how often a text has each of its words, however many there are: the list of words and the map that finds them
+/// grow in room from a source, and nobody says beforehand how much that is.
+module Census
+import Arenas
+import Growable
+import Indexes
+import Lists
+import Memory
+
+/// A word by where it first stands in the text, and how often the text has it.
+export struct Word { start: u32 = 0 end: u32 = 0 times: u32 = 0 }
+
+// Whether the word at [place] of [words] is [spelled].
+fn is_word(text: [u8], words: [Word], place: u32, spelled: [u8]) -> bool {
+  let word = words[place] else { return false }
+  let bytes = text[word.start..word.end] else { return false }
+  return bytes == spelled
+}
+
+// Counts the word from [start] up to [end] of [text]. Returns `false` if there is no room.
+fn count_word(
+  text: [u8],
+  start: u32,
+  end: u32,
+  words: &Lists.List(Word),
+  places: &Indexes.Index,
+  from: &Memory.Source,
+) -> bool {
+  let spelled = text[start..end] else { return false }
+  let next = words.count
+  if next > Indexes.most { return false }
+  let place = Growable.find_or_insert_text(
+    into = &places,
+    text = spelled,
+    number = next,
+    same = (place) { is_word(text = text, words = Lists.used(of = &words), place = place, spelled = spelled) },
+    from = &from,
+  ) else { return false }
+  if place == next { return Growable.push(to = &words, item = Word(start = start, end = end, times = 1), from = &from) }
+  let word = &words.used()[place] else { return false }
+  word.times = sat(word.times + 1)
+  return true
+}
+
+/// Puts each word of [text], which spaces part, once into [words], in the order in which they first stand there.
+/// [words] is empty before. Returns `false` if [from] has no room for them.
+export fn count_words(text: [u8], words: &Lists.List(Word), from: &Memory.Source) -> bool {
+  let places = stack(Indexes.Index)
+  var start: u32 = 0
+  for i in 0..length(text) bound 1000000 else { return false } {
+    if text[i] != ' ' { continue }
+    if i > start {
+      if not count_word(text = text, start = start, end = i, words = &words, places = &places, from = &from) {
+        return false
+      }
+    }
+    start = i + 1 else { return false }
+  }
+  let end = u32(length(text)) else { return false }
+  return end <= start
+      or count_word(text = text, start = start, end = end, words = &words, places = &places, from = &from)
+}
+
+/// Returns the items of [items] that [that] holds for, in room from [from], or `none` if it has no room.
+export fn chosen(items: [T], that: fn(it: T) -> bool, from: &Memory.Source) -> &[T]? where T in zeroed {
+  let all = room([T; length(items)], &from) else { return none }
+  var count: u64 = 0
+  for i in 0..length(items) {
+    if that(it = items[i]) {
+      all[count] = items[i] else { return none }
+      count = count + 1
+    }
+  }
+  // What was asked for too much goes back.
+  let kept = room([T; count], &from, all) else { return none }
+  return kept
+}
+
+/// Returns the words that [text] has more than once, in room from [from], or `none` if it has no room.
+export fn repeated(text: [u8], from: &Memory.Source) -> &[Word]? {
+  let words = stack(Lists.List(Word))
+  if not count_words(text = text, words = &words, from = &from) { return none }
+  let found = chosen(items = Lists.used(of = &words), that = (it) { it.times > 1 }, from = &from) else { return none }
+  // The room of the list goes back, and nobody needs to know whether the source took it.
+  let _ = room([Word; 0], &from, words.memory)
+  return found
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, room = stack([u8; 4096]))
+  let words = repeated(text = "the cat and the dog and the bird", from = &arena.source) else { return }
+  length(words) == 2
+  words[0].times == 3
+  words[1].start == 8
+  // A source without room gives none.
+  Arenas.over(of = &arena, room = stack([u8; 64]))
+  repeated(text = "the cat and the dog", from = &arena.source) == none
+}

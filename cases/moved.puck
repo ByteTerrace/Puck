@@ -1,0 +1,41 @@
+/// A write whose right side changes the index of the place that it goes to. The place is chosen first, so the 1 goes to
+/// the element at the old index, and the same words read the element at the new one afterwards.
+module Moved
+
+fn run(do: fn(n: u32) -> u32) -> u32 in 0..2 { return min(do(n = 1), 1) }
+
+fn after_call(v: &[u32; 2]) -> u32 {
+  var i: u32 in 0..2 = 0
+  v[i] = run(do = (n) { i = 1 n })
+  return v[i]
+}
+
+fn after_loop(v: &[u32; 2]) -> u32 {
+  var i: u32 in 0..2 = 0
+  v[i] = run(do = (n) { for k in 0..2 { i = k } n })
+  return v[i]
+}
+
+fn fill(v: &[u32; 2]) {
+  v[0] = 50
+  v[1] = 99
+}
+
+fn read(v: &[u32; 2], out: &[u32; 4]) {
+  fill(v = v)
+  out[0] = after_call(v = v)
+  out[1] = v[0]
+  fill(v = v)
+  out[2] = after_loop(v = v)
+  out[3] = v[0]
+}
+
+example {
+  let v = stack([u32; 2])
+  let out = stack([u32; 4])
+  read(v = v, out = out)
+  out[0] == 99
+  out[1] == 1
+  out[2] == 99
+  out[3] == 1
+}

@@ -1,0 +1,28 @@
+// A script that returns something, also from an arm of a match that is a value.
+module Turns
+enum Kind { slow fast nobody }
+state { after: u32 = 0 }
+script go(k: Kind) -> u32 {
+  wait 1 tick
+  let x: u32 = match k {
+    slow { 5 }
+    fast { 7 }
+    nobody { return 1 }
+  }
+  after = sat(after + 1)
+  return x + 1
+}
+
+example {
+  let own = stack(State)
+  own.go(k = .slow)
+  own.go.answer == none
+  for i in 0..3 { tick(own = &own) }
+  own.go.answer == 6 and own.after == 1 and not own.go.running
+  own.go(k = .nobody)
+  for i in 0..3 { tick(own = &own) }
+  own.go.answer == 1 and own.after == 1
+  own.go(k = .fast)
+  own.go.stop()
+  own.go.answer == none
+}

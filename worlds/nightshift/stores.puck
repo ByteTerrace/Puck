@@ -1,0 +1,41 @@
+/// Three depots supply cells in stacks of up to four.
+module Stores
+import Greenhouse
+input shift: Shift
+
+/// Where the crates of the depots stand, in metres.
+export const depots: [fixed64x2] = [(2.5, 5.5), (33.5, 5.5), (14.5, 15.5)]
+
+export state {
+  /// Each depot has enough for two lamps and one replacement cell.
+  stock: [u8 in 0..=5; 3] = [5, 5, 5]
+}
+
+tick {
+  if shift.age == 0 {
+    state = State()
+  } else if shift.phase == .working and shift.age % Shift.interval == 0 {
+    for i in 0..3 { stock[i] = clamp(stock[i] + 1) }
+  }
+}
+
+/// Transfers as many cells as fit from the depot touching the keeper.
+export fn load(own: &State, at: fixed64x2, space: u8 in 0..=4) -> u8 in 0..=space {
+  for i in 0..3 {
+    let crate = depots[i]
+    if any(abs(at - crate) > 1) { continue }
+    if Greenhouse.reaches(at = at, crate = crate) {
+      let n = min(space, own.stock[i])
+      own.stock[i] -= n
+      return n
+    }
+  }
+  return 0
+}
+
+example {
+  let own = stack(State)
+  own.load(at = (3, 5.5), space = 4) == 4
+  own.load(at = (3, 5.5), space = 2) == 1
+  own.stock[0] == 0 and own.stock[1] == 5
+}

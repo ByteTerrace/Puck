@@ -1,0 +1,64 @@
+/// The words of a language and what each is, looked up in a table: two of them begin alike, one stands twice, one is
+/// empty.
+module Lookups
+struct Keyword { text: [u8] role: u32 }
+const keywords = [
+  Keyword(text = "let", role = 1),
+  Keyword(text = "var", role = 2),
+  Keyword(text = "if", role = 3),
+  Keyword(text = "benchmark", role = 4),
+  Keyword(text = "bench", role = 5),
+  Keyword(text = "interface", role = 6),
+  Keyword(text = "a", role = 7),
+  Keyword(text = "positional", role = 8),
+  Keyword(text = "let", role = 9),
+  Keyword(text = "", role = 10),
+  Keyword(text = "unbounded", role = 11)
+]
+
+export fn find(w: [u8]) -> u32 {
+  for i in 0..length(keywords) { if keywords[i].text == w { return keywords[i].role } }
+  return 0
+}
+// Looks one by one: its test begins with no comparison of a text.
+fn slow(w: [u8]) -> u32 {
+  for i in 0..length(keywords) { if i < 100 and keywords[i].text == w { return keywords[i].role } }
+  return 0
+}
+
+property(w: [u8]) { find(w = w) == slow(w = w) }
+
+// A row names a text that is a constant itself.
+const greeting: [u8] = "good day"
+positional struct Reply { to: [u8] with: [u8] }
+const replies: [Reply] = [("hello", greeting), ("bye", ""), (greeting, "hello")]
+
+example {
+  replies[0].with == "good day" and replies[2].to == greeting
+  replies[1].with == "" and replies[2].with == replies[0].to
+}
+
+example {
+  find(w = "let") == 1
+  find(w = "var") == 2
+  find(w = "if") == 3
+  find(w = "benchmark") == 4
+  find(w = "benchmarx") == 0
+  find(w = "bench") == 5
+  find(w = "benc") == 0
+  find(w = "interface") == 6
+  find(w = "interfacex") == 0
+  find(w = "a") == 7
+  find(w = "positional") == 8
+  find(w = "positionaL") == 0
+  find(w = "") == 10
+  find(w = "unbounded") == 11
+  find(w = "lt") == 0
+  find(w = "xyzzy") == 0
+}
+
+// Each element hands another text to the same place of a call.
+positional fn first_letter(w: [u8]) -> u32 { return w[0] else 0 }
+const few = ["let", "var", "if"]
+const letters: [u32] = [for i in 0..length(few) { first_letter(few[i]) }]
+example { letters[0] == 'l' and letters[1] == 'v' and letters[2] == 'i' }

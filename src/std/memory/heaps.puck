@@ -1,0 +1,760 @@
+/// A heap allocates blocks that callers can free in any order. Its [Memory.Source] works with `room` and the growing
+/// lists and maps in [Growable]. For blocks with a common lifetime, use [Arenas] to free them together at lower cost.
+///
+///     let heap = stack(Heaps.Heap)
+///     Heaps.open(of = &heap, by = &system)
+///     let names = room([u64; count], &heap.source) else {
+///       Heaps.close(of = &heap)
+///       return false
+///     }
+///     ...
+///     Growable.free_room(block = names, from = &heap.source)
+///     Heaps.close(of = &heap)
+///
+/// Each core allocates from its own heap but can [free] or [resize] a block from any heap. The design follows Leijen,
+/// Zorn and de Moura, Mimalloc: Free List Sharding in Action (2019).
+///
+/// Each page holds one size class. Four classes per doubling limit rounding overhead to 25% or 15 bytes, whichever is
+/// greater. Segments span 4 MiB on 4 MiB boundaries, so a block address identifies its segment and page. Blocks above
+/// [largest] bytes get separate reservations.
+///
+/// Each page has three free lists. A single check usually lets [take] pop a block from [Page.free]. When that list runs
+/// out, [refill] tries [Page.local], the blocks the owner freed. If that list is empty, one atomic exchange collects
+/// all the blocks other cores put on [Page.shared]. Local allocation and freeing usually need no atomics.
+///
+/// A remote free pushes the block onto its original page's shared list. Full pages leave the class ring so allocation
+/// skips them. The owner marks [Page.shared] with [sleeping]. The core whose push replaces that marker makes a second
+/// push to queue the page on [Heap.woken]. Each push is atomic and can retry. Mimalloc queues the first freed block.
+///
+/// The header of each segment and of each large block holds a word made of its own address and the secret of the
+/// system. [resize] and [free] compare it before they write anything, and end the program with a fault that names
+/// `block_that_no_heap_gave` if it is wrong, as for a `stack` array or a block of an arena. This cannot catch every
+/// such address: the header is looked for up to 4 MiB below it, and where no memory is mapped there, reading it is the
+/// fault. Mimalloc calls the word a cookie.
+raw module Heaps
+import Bytes
+import Memory
+import Pages
+import Views
+
+/// The largest block in bytes that shares a page with others (1 MiB, a quarter of a segment). Each larger one gets its
+/// own reservation.
+export const largest: u64 = segment / 4
+
+/// The heap keeps up to 4 MiB committed in free pages, which is a choice. It can also keep one empty page per small
+/// class.
+export const kept: u64 = 1 << 22
+
+// Block sizes and addresses are multiples of [Memory.aligned].
+const aligned: u64 = Memory.aligned
+
+// How many size classes lie between one power of two and the next.
+const per_doubling: u32 = 4
+const per_doubling_log2: u32 = tzcnt(per_doubling)
+
+// Up to this many bytes there is a size class for each multiple of [aligned], and a plain loop clears a block. Above it
+// the classes lie further apart.
+const short: u64 = 2 * per_doubling * aligned
+
+// The place of the highest bit that a size below [largest] has, counted in units of [aligned].
+const highest: u32 = tzcnt(largest / aligned) - 1
+const aligned_log2: u32 = tzcnt(aligned)
+
+// Segment size and alignment (4 MiB), a choice.
+const segment: u64 = 1 << 22
+
+// Since [Pages.reserve] aligns to [Pages.step], at most [segment] - [Pages.step] bytes precede the aligned segment.
+const segment_range: u64 = 2 * segment - Pages.step
+
+// Two cores that write to one cache line wait for each other, so what they write lies on lines of its own.
+const cache_line: u64 = 64
+
+// Segment metadata layout: [Segment] at 0, [slots] (64) [Page] headers at [pages_at], blocks from [area] (64 KiB). A
+// [Page] fills two cache lines, and [Segment] takes as much room as one [Page].
+const area: u64 = Pages.step
+const page_bytes: u64 = 2 * cache_line
+const pages_at: u64 = page_bytes
+const slots: u64 = segment / area
+const header: u64 = (pages_at + slots * page_bytes + (Pages.page - 1)) / Pages.page * Pages.page
+
+// Pages commit in [commit_step] (64 KiB) chunks and carve [ahead] bytes (at least 1 block) onto [Page.free]. Both are
+// choices.
+const commit_step: u64 = Pages.step
+const ahead: u64 = Pages.page
+
+// Three page sizes by block class: 64 KiB (<= 8 KiB, 32 classes), 512 KiB (<= 64 KiB, 12 classes), 4 MiB (16 classes).
+// Each is [growth] times the one before. A page of the first two is [fewest] times as long as its largest block, and one
+// of the third four times.
+const kinds: u32 = 3
+const growth: u64 = 8
+const fewest: u64 = 8
+const small: u64 = area / fewest
+const middle: u64 = growth * area / fewest
+const small_classes: u32 = classes_up_to(size = small)
+const middle_classes: u32 = classes_up_to(size = middle)
+const classes: u32 = classes_up_to(size = largest)
+
+// Returns how many classes the blocks of up to [size] bytes have, a power of two. The first [per_doubling] classes are
+// the multiples of [aligned], and each doubling after them adds as many.
+fn classes_up_to(size: u64 in per_doubling * aligned..) -> u32 {
+  return per_doubling * (tzcnt(size / (per_doubling * aligned)) + 1)
+}
+
+// No aligned block address can equal this marker in [Page.shared].
+const sleeping: u64 = 1
+
+// Metadata for a single-size-class page. First 64 bytes are written only by the owning thread ([size] is read by other
+// threads in [resize]); cross-thread atomic fields start at byte 64 to prevent false sharing.
+struct Page {
+  free: ptr          // Free list popped by [take]; each free block stores the next pointer in its first word.
+  local: ptr         // Blocks freed by the owning thread since [free] was last refilled.
+  next: ptr          // Doubly linked ring of awake pages in this size class.
+  prev: ptr
+  used: u32          // Allocated blocks, including uncollected cross-thread frees on [shared].
+  size: u32          // Block size in bytes; immutable while any block is allocated (read by other threads).
+  made: u32          // Blocks carved from this page since it was assigned a size class.
+  capacity: u32      // Maximum blocks this page can hold.
+  class: u32 in 0..classes
+  clean: bool        // True if blocks on [free] are zeroed except for their next-pointer word.
+  asleep: bool       // True while removed from its class ring (full and waiting for frees).
+  base: ptr          // Start address of the first block in this page.
+  shared: u64        // Lock-free stack of cross-thread frees, or [sleeping] while asleep.
+  told: ptr          // Next link on the owning heap's [Heap.woken] stack.
+  ready: u64         // Committed bytes starting from [base].
+  soiled: u64        // High-water mark of bytes from [base] that may be non-zero from prior use.
+  rest: [u64; 4]     // Fills the second cache line.
+}
+
+// Header at the 4 MiB segment boundary; [link] and [unlink] rely on [next] and [prev] coming first.
+struct Segment {
+  next: ptr
+  prev: ptr
+  heap: ptr          // Owning [Heap]; immutable while any block in this segment is allocated.
+  range: ptr         // Unaligned base pointer returned by [Pages.reserve].
+  free: u64          // Bitmask of unassigned pages in this segment.
+  warm: u64          // Subset of [free] pages that still hold committed memory.
+  shift: u32 in 0..bits(u64)  // Log2 page size in bytes, from [shift_of].
+  kind: u32 in 0..kinds
+  word: u64          // What [word_of] gives for this header.
+}
+
+// Header page preceding a dedicated large allocation (> [largest] bytes); the block begins at +[Pages.page].
+struct Large {
+  next: ptr
+  prev: ptr
+  heap: ptr
+  told: ptr          // Next link on the owning heap's [Heap.returned] stack.
+  range: u64         // Total reserved length in bytes, including this header page.
+  word: u64          // What [word_of] gives for this header.
+}
+
+/// A heap manages one core's allocations. Keep it at a fixed address because [source] points back to it.
+export struct Heap {
+  /// Pass this [Memory.Source] to `room` to allocate or resize a view.
+  source: Memory.Source
+  /// Backing [Pages.System], or `null` when closed.
+  by: ptr
+  /// Awake [Page] ring head per class, or [nothing] when empty.
+  first: [ptr; classes]
+  /// Segments with free pages, by page kind.
+  roomy: [ptr; kinds]
+  /// Segments with no free pages.
+  full: ptr
+  /// Active dedicated reservations (> [largest] bytes).
+  large: ptr
+  /// Committed bytes in idle warm pages.
+  idle: u64
+  /// This sentinel has no free blocks, so [take] needs no separate check for an empty ring.
+  nothing: [u64; page_bytes / size(u64)]
+  /// Cache-line padding separating owner-hot and atomic fields.
+  before: [u64; cache_line / size(u64)]
+  /// This counts all bytes committed to the heap, including metadata and unused space.
+  held: u64
+  /// Lock-free stack of woken sleeping pages (linked via [Page.told]).
+  woken: u64
+  /// Cross-thread freed large blocks awaiting release via [Large.told]; only headers remain committed.
+  returned: u64
+  /// Padding separates the shared fields from the next heap.
+  after: [u64; cache_line / size(u64)]
+}
+
+/// Opens [of] as an empty heap without reserving any memory. Keep [by] at a fixed address until [close].
+export fn open(of: &Heap, by: &Pages.System) {
+  of.empty()
+  of.by = address(by)
+  of.source.take = address(take)
+  of.source.resize = address(resize)
+  of.source.of = address(of)
+  of.source.secret = by.secret
+}
+
+fn empty(of: &Heap) {
+  of.by = null
+  for class in 0..classes { of.first[class] = address(of.nothing) }
+  for i in 0..length(of.nothing) { of.nothing[i] = 0 }
+  for kind in 0..kinds { of.roomy[kind] = null }
+  of.full = null
+  of.large = null
+  of.idle = 0
+  of.held = 0
+  of.woken = 0
+  of.returned = 0
+}
+
+// Returns the size class for [last] + 1 bytes: 16, 32, 48, 64, then four classes per doubling up to [largest].
+fn class_of(last: u64 in 0..largest) -> u32 in 0..classes {
+  let units = u32(last / aligned)
+  if units < per_doubling { return units }
+  // The place of the highest bit names the power of two, and the next two bits the class above it.
+  let top = clamp(bits(u32) - 1 - lzcnt(units), per_doubling_log2, highest)
+  return (top - (per_doubling_log2 - 1)) * per_doubling + ((units >> (top - per_doubling_log2)) & (per_doubling - 1))
+}
+
+identity(last: u64 in 0..short) { class_of(last = last) == last / aligned }
+
+fn size_of(class: u32 in 0..classes) -> u32 in aligned..=largest {
+  if class < per_doubling { return (class + 1) * u32(aligned) }
+  return (per_doubling + 1 + class % per_doubling) << (class / per_doubling + (aligned_log2 - 1))
+}
+
+property(last: u64 in 0..largest) {
+  let class = class_of(last = last)
+  let size = size_of(class = class)
+  last < size and size % aligned == 0
+  class == 0 or last >= size_of(class = class - 1)
+  size <= last + 1 + max(aligned - 1, (last + 1) / 4)
+}
+
+example {
+  // [Segment.free] and [Segment.warm] have one bit for each page.
+  slots == bits(u64)
+  size(Page) == page_bytes and size(Segment) <= pages_at and header <= area
+  class_of(last = 47) == 2 and size_of(class = 2) == 48
+  size_of(class = small_classes - 1) == small and size_of(class = middle_classes - 1) == middle
+  class_of(last = largest - 1) == classes - 1 and size_of(class = classes - 1) == largest
+}
+
+fn kind_of(class: u32 in 0..classes) -> u32 in 0..kinds {
+  return if class < small_classes then 0 else if class < middle_classes then 1 else 2
+}
+
+// Log2 of the page size for [kind]: 64 KiB, 512 KiB or 4 MiB.
+fn shift_of(kind: u32 in 0..kinds) -> u32 in tzcnt(area)..=tzcnt(segment) { return tzcnt(area) + tzcnt(growth) * kind }
+
+// Bitmask of usable page slots for [kind]; bit 0 is excluded for 64 KiB pages because the segment header occupies it.
+fn pages_of(kind: u32 in 0..kinds) -> u64 {
+  return if kind == 0 then ~1u64 else if kind == 1 then (1 << (slots / growth)) - 1 else 1
+}
+
+fn segment_of(at: ptr) -> ptr { return ptr(u64(at) & ~(segment - 1)) }
+
+// Returns the [Page] header at [index] in segment [home].
+fn numbered(home: ptr, index: u64 in 0..slots) -> ptr { return home + pages_at + index * page_bytes }
+fn page_of(at: ptr) -> ptr {
+  let home = segment_of(at = at)
+  return numbered(home = home, index = ((u64(at) & (segment - 1)) >> Segment(home).shift) & (slots - 1))
+}
+
+// Returns the [Large] header of the block at [at], which is also the start of its reservation.
+fn range_at(at: ptr) -> ptr { return at - Pages.page }
+
+// The word in the header at [home], which memory that is no header does not hold. Heaps that free each other's blocks are
+// of one system, so they have the same secret.
+fn word_of(of: &Heap, home: ptr) -> u64 { return u64(home) ^ of.source.secret }
+
+// Ends the program with a fault, for which a loop past its bound is the only way. What is reported is the name of this
+// function, so the name says what is wrong.
+fn block_that_no_heap_gave() { while true bound 1 { } }
+
+// Only the owner edits these lists. [Segment] and [Large] start with identical pairs of links, so both use the same
+// operations. [list] points to the head pointer.
+fn link(list: ptr, item: ptr) {
+  let first = load(ptr, list)
+  Segment(item).next = first
+  Segment(item).prev = null
+  if first != null { Segment(first).prev = item }
+  store(ptr, list, item)
+}
+
+fn unlink(list: ptr, item: ptr) {
+  let next = Segment(item).next
+  let prev = Segment(item).prev
+  if next != null { Segment(next).prev = prev }
+  if prev != null { Segment(prev).next = next } else { store(ptr, list, next) }
+}
+
+// Any core can push. The owner detaches the whole list at once. A producer never dereferences the old head, so one
+// successful compare-and-exchange suffices (Treiber, 1986). The list stores [link], the address of the item's next
+// pointer. Return the previous value at [onto].
+fn push(onto: ptr, link: ptr) -> u64 {
+  var seen = load(u64, onto)
+  while true unbounded {
+    store(u64, link, if seen == sleeping then 0 else seen)
+    let was = atomic_compare_exchange(u64, at = onto, expected = seen, value = u64(link))
+    if was == seen { break }
+    seen = was
+  }
+  return seen
+}
+
+// Remote frees can also change [Heap.held], so both updates must be atomic.
+fn more(of: ptr, bytes: u64) { let _ = atomic_add(u64, address(Heap(of).held), bytes) }
+fn less(of: ptr, bytes: u64) { let _ = atomic_add(u64, address(Heap(of).held), wrap(0 - bytes)) }
+
+// Appends [page] to the tail of its class ring so it accumulates frees before becoming the active head.
+fn join(of: &Heap, page: &Page) {
+  let class = page.class
+  let first = of.first[class]
+  if first == address(of.nothing) {
+    page.next = address(page)
+    page.prev = address(page)
+    of.first[class] = address(page)
+    return
+  }
+  let last = Page(first).prev
+  page.next = first
+  page.prev = last
+  Page(last).next = address(page)
+  Page(first).prev = address(page)
+}
+
+fn leave(of: &Heap, page: &Page) {
+  let class = page.class
+  let next = page.next
+  let prev = page.prev
+  Page(prev).next = next
+  Page(next).prev = prev
+  if of.first[class] == address(page) {
+    of.first[class] = if next == address(page) then address(of.nothing) else next
+  }
+}
+
+// Drains [Page.shared] into [Page.local] via one atomic exchange and subtracts the count from [Page.used].
+fn collect(page: &Page) {
+  if page.shared <= sleeping { return }
+  let list = atomic_exchange(u64, address(page.shared), 0)
+  var last = list
+  var count: u32 = 1
+  while true unbounded {
+    let next = load(u64, ptr(last))
+    if next == 0 { break }
+    last = next
+    wrap(count += 1)
+  }
+  store(ptr, ptr(last), page.local)
+  page.local = ptr(list)
+  wrap(page.used -= count)
+}
+
+// Processes [Heap.woken] pages and releases [Heap.returned] large-block headers from other threads.
+fn hear(of: &Heap) {
+  if of.woken != 0 {
+    var at = atomic_exchange(u64, address(of.woken), 0)
+    while at != 0 unbounded {
+      let page = &Page(ptr(at & ~(page_bytes - 1)))
+      at = load(u64, ptr(at))
+      page.asleep = false
+      of.join(&page)
+      page.collect()
+      if page.used == 0 { of.retire(&page) }
+    }
+  }
+  if of.returned != 0 {
+    var at = atomic_exchange(u64, address(of.returned), 0)
+    while at != 0 unbounded {
+      let item = ptr(at & ~(Pages.page - 1))
+      at = load(u64, ptr(at))
+      unlink(list = address(of.large), item = item)
+      less(of = address(of), bytes = Pages.page)
+      Pages.release(by = &Pages.System(of.by), at = item, bytes = Large(item).range)
+    }
+  }
+}
+
+// Keep the last page in a small class ring to serve the next request. Return other empty pages to their segments.
+fn retire(of: &Heap, page: &Page) {
+  if page.class < small_classes and page.next == address(page) { return }
+  of.leave(&page)
+  of.let_go(&page)
+}
+
+// Returns an unlinked empty [page] to its segment. If all pages of the segment are free then, and another segment of
+// the kind has a free page too, the segment is released. Otherwise the page stays committed while [Heap.idle] is at
+// most [kept].
+fn let_go(of: &Heap, page: &Page) {
+  let home = segment_of(at = address(page))
+  let s = &Segment(home)
+  let index = (wrap(u64(address(page)) - u64(home) - pages_at) / page_bytes) & (slots - 1)
+  if s.free == 0 {
+    unlink(list = address(of.full), item = home)
+    link(list = address(of.roomy[s.kind]), item = home)
+  }
+  s.free = s.free | (1u64 << index)
+  s.warm = s.warm | (1u64 << index)
+  wrap(of.idle += page.ready)
+  page.soiled = max(page.soiled, u64(page.made) * page.size)
+  if s.free == pages_of(kind = s.kind) and (s.next != null or s.prev != null) {
+    of.drop(home)
+  } else if of.idle > kept {
+    of.cool(home = home, index = index)
+  }
+}
+
+// Decommits the warm page at [index] in segment [home]. Its bytes read as zero when they are committed again.
+fn cool(of: &Heap, home: ptr, index: u64 in 0..slots) {
+  let s = &Segment(home)
+  let page = &Page(numbered(home = home, index = index))
+  s.warm = s.warm & ~(1u64 << index)
+  wrap(of.idle -= page.ready)
+  less(of = address(of), bytes = page.ready)
+  Pages.decommit(by = &Pages.System(of.by), at = page.base, bytes = page.ready)
+  page.ready = 0
+  page.soiled = 0
+}
+
+// Releases a segment whose pages are all free. Only its header and its warm pages still count as committed.
+fn drop(of: &Heap, home: ptr) {
+  let s = &Segment(home)
+  var warm = s.warm
+  var idle: u64 = 0
+  while warm != 0 bound slots {
+    wrap(idle += Page(numbered(home = home, index = tzcnt(warm) & (slots - 1))).ready)
+    warm = warm & wrap(warm - 1)
+  }
+  wrap(of.idle -= idle)
+  less(of = address(of), bytes = wrap(header + idle))
+  unlink(list = address(of.roomy[s.kind]), item = home)
+  Pages.release(by = &Pages.System(of.by), at = s.range, bytes = segment_range)
+}
+
+// Reserve a segment for [kind] and commit its header. Return `false` if either step fails.
+fn new_segment(of: &Heap, kind: u32 in 0..kinds) -> bool {
+  if of.by == null { return false }
+  let by = &Pages.System(of.by)
+  let range = by.reserve(segment_range)
+  if range == null { return false }
+  let home = segment_of(at = range + (segment - 1))
+  if not by.commit(at = home, bytes = header) {
+    by.release(at = range, bytes = segment_range)
+    return false
+  }
+  let s = &Segment(home)
+  s.heap = address(of)
+  s.range = range
+  s.free = pages_of(kind = kind)
+  s.shift = shift_of(kind = kind)
+  s.kind = kind
+  s.word = word_of(of = &of, home = home)
+  link(list = address(of.roomy[kind]), item = home)
+  more(of = address(of), bytes = header)
+  return true
+}
+
+// Assign an empty page to [class] and join its ring. Return `false` if no segment is available.
+fn new_page(of: &Heap, class: u32 in 0..classes) -> bool {
+  let kind = kind_of(class = class)
+  if of.roomy[kind] == null and not of.new_segment(kind) { return false }
+  let home = of.roomy[kind]
+  let s = &Segment(home)
+  // Reusing a committed page can avoid a system call.
+  let from = if s.warm != 0 then s.warm else s.free
+  let index = u64(tzcnt(from)) & (slots - 1)
+  let bit = 1u64 << index
+  let page = &Page(numbered(home = home, index = index))
+  if s.warm & bit != 0 { wrap(of.idle -= page.ready) }
+  s.warm = s.warm & ~bit
+  s.free = s.free & ~bit
+  if s.free == 0 {
+    unlink(list = address(of.roomy[kind]), item = home)
+    link(list = address(of.full), item = home)
+  }
+  let length = 1u64 << shift_of(kind = kind)
+  // The segment header occupies the start of the first page.
+  let skip = if index == 0 then area else 0
+  let size = size_of(class = class)
+  page.free = null
+  page.local = null
+  page.used = 0
+  page.size = size
+  page.made = 0
+  page.capacity = (length - skip) / size
+  page.class = class
+  page.clean = false
+  page.asleep = false
+  page.shared = 0
+  page.base = home + index * length + skip
+  of.join(&page)
+  return true
+}
+
+// Carves up to [ahead] bytes (at least one block) from [page] onto [Page.free], committing in [commit_step] chunks.
+// The page must have a block left to carve. Returns `false` if the OS declines memory.
+fn extend(of: &Heap, page: &Page) -> bool {
+  let size = u64(size_of(class = page.class))
+  let count = clamp(ahead / size, 1, max(sat(page.capacity - page.made), 1))
+  let from = u64(page.made) * size
+  let to = from + count * size
+  let ready = page.ready
+  if to > ready {
+    let goal = (to + (commit_step - 1)) / commit_step * commit_step
+    let extra = wrap(goal - ready)
+    if not Pages.commit(by = &Pages.System(of.by), at = page.base + ready, bytes = extra) { return false }
+    more(of = address(of), bytes = extra)
+    page.ready = goal
+  }
+  let start = page.base + from
+  for i in 1..count { store(ptr, start + (i - 1) * size, start + i * size) }
+  store(ptr, start + (count - 1) * size, null)
+  page.free = start
+  page.clean = from >= page.soiled
+  wrap(page.made += u32(count))
+  return true
+}
+
+// Populates [Page.free] on the head page of [class] by collecting, extending, sleeping full pages, or claiming a new
+// page. Returns `false` if the OS declines memory.
+fn refill(of: &Heap, class: u32 in 0..classes) -> bool {
+  of.hear()
+  while of.first[class] != address(of.nothing) unbounded {
+    let page = &Page(of.first[class])
+    if page.free != null { return true }
+    if page.local == null { page.collect() }
+    if page.local != null {
+      page.free = page.local
+      page.local = null
+      page.clean = false
+      return true
+    }
+    if page.made < page.capacity { return of.extend(&page) }
+    // If a remote free wins the race, rejoin the ring. That core saw no [sleeping] marker and will send no wakeup.
+    of.leave(&page)
+    page.asleep = true
+    if atomic_compare_exchange(u64, at = address(page.shared), expected = 0, value = sleeping) != 0 {
+      page.asleep = false
+      of.join(&page)
+    }
+  }
+  if not of.new_page(class) { return false }
+  return of.extend(&Page(of.first[class]))
+}
+
+// Up to [short] bytes, the final store can clear up to 15 extra bytes within the aligned block.
+fn clear(at: ptr, count: u64) {
+  if count <= short {
+    for i in 0..(count + (aligned - 1)) / aligned { store(u32x4, at + i * aligned, (0, 0, 0, 0)) }
+    return
+  }
+  let all = view_from_pointer(&[u8], at, count) else { return }
+  Views.clear(of = all)
+}
+
+// Zero the new block from byte offset [from] onward. The caller overwrites the prefix.
+fn give(of: &Heap, bytes: u64, from: u64) -> ptr {
+  let last = wrap(bytes - 1)
+  if last >= largest { return of.give_large(bytes) }
+  let class = class_of(last = last)
+  if Page(of.first[class]).free == null and not of.refill(class) { return null }
+  let page = &Page(of.first[class])
+  let block = page.free
+  page.free = load(ptr, block)
+  wrap(page.used += 1)
+  if page.clean {
+    store(u64, block, 0)
+  } else {
+    let start = from / aligned * aligned
+    clear(at = block + start, count = sat(bytes - start))
+  }
+  return block
+}
+
+// Reserve a separate range for blocks above [largest] bytes. A zero-byte request needs only an aligned sentinel.
+fn give_large(of: &Heap, bytes: u64) -> ptr {
+  if bytes == 0 { return ptr(aligned) }
+  of.hear()
+  if of.by == null or bytes > Pages.most - Pages.step { return null }
+  let range = Pages.whole(bytes = bytes + Pages.page) else { return null }
+  let by = &Pages.System(of.by)
+  let item = by.reserve(range)
+  if item == null { return null }
+  if not by.commit(at = item, bytes = range) {
+    by.release(at = item, bytes = range)
+    return null
+  }
+  Large(item).heap = address(of)
+  Large(item).range = range
+  Large(item).word = word_of(of = &of, home = item)
+  link(list = address(of.large), item = item)
+  more(of = address(of), bytes = range)
+  return item + Pages.page
+}
+
+/// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`. A zero-byte request returns an aligned sentinel
+/// even on a closed heap. Otherwise returns `null` if [of] is closed, [bytes] exceeds [Pages.most] - [Pages.step] or
+/// allocation fails.
+export fn take(of: &Heap, bytes: u64) -> ptr {
+  // Up to [short] bytes the class index is `last` / [aligned], so most requests finish here.
+  let last = wrap(bytes - 1)
+  if last < short {
+    let page = &Page(of.first[last / aligned])
+    let block = page.free
+    if block != null {
+      page.free = load(ptr, block)
+      wrap(page.used += 1)
+      for i in 0..last / aligned + 1 { store(u32x4, block + i * aligned, (0, 0, 0, 0)) }
+      return block
+    }
+  }
+  return of.give(bytes = bytes, from = 0)
+}
+
+/// Resizes the block at [at] from [had] to [bytes] bytes and returns its address. The block can come from any heap. An
+/// old size of zero requests a new block. A new size of zero frees the block and returns an aligned sentinel. Failure
+/// returns `null` and leaves the block intact. Shrinking within the same side of [largest] cannot fail.
+///
+/// `room` uses this operation to resize views. The first min([had], [bytes]) bytes keep their values and any new bytes
+/// are zero. The block moves to [of] if it outgrows its capacity or crosses the [largest] threshold. Blocks larger than
+/// 16 bytes also move when the new size uses at most half the capacity, unless no smaller block is available. Otherwise
+/// the block stays put.
+export fn resize(of: &Heap, at: ptr, had: u64, bytes: u64) -> ptr {
+  if bytes == 0 {
+    if had != 0 { of.free(at = at, had = had) }
+    return ptr(aligned)
+  }
+  if had == 0 { return of.take(bytes) }
+  let is_long = had > largest
+  let home = if is_long then range_at(at = at) else segment_of(at = at)
+  if (if is_long then Large(home).word else Segment(home).word) != word_of(of = &of, home = home) {
+    block_that_no_heap_gave()
+  }
+  let size = if is_long then wrap(Large(home).range - Pages.page) else u64(Page(page_of(at = at)).size)
+  let fits = bytes <= size and (bytes > largest) == is_long
+  if not fits or (bytes <= size / 2 and size != aligned) {
+    let same = min(had, bytes)
+    let to = of.give(bytes = bytes, from = same)
+    if to != null {
+      Bytes.copy(to = to, from = at, count = same)
+      of.free(at = at, had = had)
+      return to
+    }
+    if not fits { return null }
+  }
+  if bytes > had { Bytes.fill(to = at + had, value = 0, count = bytes - had) }
+  return at
+}
+
+/// Frees the block at [at] from any heap. For [had], pass the nonzero byte count last requested from [take] or
+/// [resize].
+export fn free(of: &Heap, at: ptr, had: u64) {
+  if had > largest {
+    of.free_large(at)
+    return
+  }
+  let home = segment_of(at = at)
+  if Segment(home).word != word_of(of = &of, home = home) { block_that_no_heap_gave() }
+  let heap = Segment(home).heap
+  let page = &Page(page_of(at = at))
+  if heap != address(of) {
+    // [Page.used] protects the page until the owner collects this block. If we replace [sleeping], collection must
+    // wait until we queue the page on [Heap.woken].
+    if push(onto = address(page.shared), link = at) == sleeping {
+      let _ = push(onto = address(Heap(heap).woken), link = address(page.told))
+    }
+    return
+  }
+  store(ptr, at, page.local)
+  page.local = at
+  let used = wrap(page.used - 1)
+  page.used = used
+  if page.asleep {
+    // If a remote free won, its core has queued the page or will do so. Waking it twice would corrupt the ring.
+    if atomic_compare_exchange(u64, at = address(page.shared), expected = sleeping, value = 0) == sleeping {
+      page.asleep = false
+      of.join(&page)
+    }
+  } else if used == 0 {
+    of.retire(&page)
+  }
+}
+
+fn free_large(of: &Heap, at: ptr) {
+  let item = range_at(at = at)
+  if Large(item).word != word_of(of = &of, home = item) { block_that_no_heap_gave() }
+  let range = Large(item).range
+  let heap = Large(item).heap
+  if heap == address(of) {
+    unlink(list = address(of.large), item = item)
+    less(of = heap, bytes = range)
+    Pages.release(by = &Pages.System(of.by), at = item, bytes = range)
+    return
+  }
+  // Decommit the payload before notifying the owner, who can release the range at once. The header must survive until
+  // then.
+  let payload = wrap(range - Pages.page)
+  Pages.decommit(by = &Pages.System(Heap(heap).by), at = at, bytes = payload)
+  less(of = heap, bytes = payload)
+  let _ = push(onto = address(Heap(heap).returned), link = address(Large(item).told))
+}
+
+/// Releases empty segments and decommits free pages, including cached pages. Call before a core goes idle. With no
+/// outstanding blocks or concurrent frees, [of] retains no memory.
+export fn trim(of: &Heap) {
+  of.hear()
+  for class in 0..classes {
+    var at = of.first[class]
+    if at == address(of.nothing) { continue }
+    let last = Page(at).prev
+    while true unbounded {
+      let page = &Page(at)
+      let is_last = at == last
+      at = page.next
+      page.collect()
+      if page.used == 0 {
+        of.leave(&page)
+        of.let_go(&page)
+      }
+      if is_last { break }
+    }
+  }
+  for kind in 0..kinds {
+    var at = of.roomy[kind]
+    while at != null unbounded {
+      let home = at
+      let s = &Segment(home)
+      at = s.next
+      if s.free == pages_of(kind = kind) {
+        of.drop(home)
+        continue
+      }
+      while s.warm != 0 bound slots { of.cool(home = home, index = tzcnt(s.warm) & (slots - 1)) }
+    }
+  }
+}
+
+// Releases [first] and all segments after it in its list.
+fn release_all(by: &Pages.System, first: ptr) {
+  var at = first
+  while at != null unbounded {
+    let s = &Segment(at)
+    at = s.next
+    by.release(at = s.range, bytes = segment_range)
+  }
+}
+
+/// Releases all reservations and invalidates every outstanding block. No other core may hold or be freeing a block from
+/// [of]. Call [open] before allocating again.
+export fn close(of: &Heap) ends of {
+  if of.by == null { return }
+  let by = &Pages.System(of.by)
+  for kind in 0..kinds { release_all(by = &by, first = of.roomy[kind]) }
+  release_all(by = &by, first = of.full)
+  var at = of.large
+  while at != null unbounded {
+    let item = at
+    at = Large(item).next
+    by.release(at = item, bytes = Large(item).range)
+  }
+  of.empty()
+}
+
+/// Returns committed bytes in [of], including live blocks, free space and metadata.
+export fn held(of: &Heap) -> u64 { return of.held }

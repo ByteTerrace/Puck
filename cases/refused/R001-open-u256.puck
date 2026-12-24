@@ -1,0 +1,32 @@
+// A `u256` that can be greater than all of `i256` is still one with a number taken from it, whatever a claim says of
+// other numbers. The claim of a sum only makes the checker ask what sums are known.
+module Five
+// says R001 placeholder
+export fn five(x: u256 in 5.., n: u32, m: u32, k: u32) -> i256 where n + m <= k { return i256(x - 5) }
+
+module Less
+// says R001 placeholder
+export fn less(x: u256 in 5.., y: u256 in 1..=5, n: u32, m: u32, k: u32) -> i256 where n + m <= k { return i256(x - y) }
+
+module Twice
+// says R001 placeholder
+export fn twice(x: u256 in 5.., n: u32, m: u32, k: u32) -> i256 where n + m <= k { return i256((x - 2) - 3) }
+
+module Named
+export fn named(x: u256 in 5.., n: u32, m: u32, k: u32) -> i256 where n + m <= k {
+  let rest = x - 5
+  // says R001 placeholder
+  return i256(rest)
+}
+
+module Back
+// says R001 placeholder
+export fn back(x: u256 in 5.., n: u32, m: u32, k: u32) -> u256 where n + m <= k { return (x - 5) + 6 }
+
+module Plain
+// says R001 placeholder
+export fn plain(x: u256 in 5.., n: u32, m: u32) -> i256 where n <= m { return i256(x - 5) }
+
+module Bare
+// says R001 placeholder
+export fn bare(x: u256 in 5.., y: u256 in 1..=5) -> i256 { return i256(x - y) }

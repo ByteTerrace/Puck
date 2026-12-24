@@ -1,0 +1,12 @@
+module LeastDividend
+
+fn quotient() -> i256 { return i256(least(i256)) / 2 }
+fn rest() -> i256 { return i256(least(i256)) % 3 }
+
+example {
+  quotient() == -1i256 << 254
+  rest() == -2
+  least(i256) / -2 == 1i256 << 254
+  least(i256) % -3 == -2
+  least(i256) % -1 == 0
+}

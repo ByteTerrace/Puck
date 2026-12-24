@@ -1,0 +1,161 @@
+/// Structs with a number of lanes, each number of which makes a struct of its own:
+///
+///     export struct Box { minimum: fixed64xN maximum: fixed64xN } where N in 2..=3
+///     let flat: Boxes.Box(2) = Boxes.Box(minimum = (0, 0), maximum = (1, 1))
+///
+/// `Box(2)` and `Box(3)` are the names of two structs, in [Checking.Checking.structs] and in the interface. `Box` alone
+/// is the name of the family, which only says that there are some. While one of them is worked out, or a function for
+/// several numbers of lanes, [Checking.Checking.span] says what `N` is.
+module Families
+import Checking
+import TellCalls
+import TellDeclared
+
+const nowhere: u32 = Checking.nowhere
+
+/// The most lanes that one can have.
+export const most: u32 = 4
+
+// ---- Declaring
+
+/// Whether the struct [node] is a family. One with several `where` is none.
+export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
+  let part = c.child(node, .Where)
+  if part == nowhere or c.kind(c.after(node, part)) == .Where { return false }
+  let sign = c.tree.tokens.text(c.tree.node(c.part(part, 0)).end)
+  return sign == ".." or sign == "..="
+}
+
+/// Declares the structs of the family [name] at [node].
+export positional fn declare(c: &Checking.Checking, name: u32, node: u32, is_exported: bool, is_positional: bool) {
+  let part = c.child(node, .Where)
+  let first = c.part(part, 0)
+  let low = lanes(&c, first)
+  let end = lanes(&c, c.part(part, 1))
+  let high = if c.tree.tokens.text(c.tree.node(first).end) == ".." then sat(end - 1) else end
+  if low < 1 or high > most or low > high { beyond(&c, part) }
+  let word = c.word(part, 1)
+  let means = c.meaning(c.name(word)).means
+  // Behind `Box(` the number of lanes comes before all else that has its name.
+  if means == .built_in or means == .kind { TellDeclared.duplicate_name(&c, part, c.word(part, 0)) }
+  if means == .later { c.stop(.chosen_types, part) }
+  var has_one = false
+  var one = c.first(node)
+  while one != nowhere bound nowhere {
+    if c.kind(one) == .Member and is_in(&c, c.part(one, 0), word) { has_one = true }
+    one = c.after(node, one)
+  }
+  if not has_one { TellCalls.unused_member(&c, node) }
+  if not c.goes_on() {
+    c.lose(name, .type)
+    return
+  }
+  for k in low..min(high, most) + 1 {
+    let own = Checking.Struct(
+      name = called(&c, name, k),
+      node = node,
+      is_exported = is_exported,
+      is_positional = is_positional,
+      lanes = k,
+    )
+    c.mean(own.name, .type, c.kept.put(&c.structs, own))
+  }
+  c.mean(name, .family, 0)
+}
+
+/// The number of lanes that [node] is, or 9, which is none, for any other.
+export positional fn lanes(c: &Checking.Checking, node: u32) -> u32 {
+  let text = if c.kind(node) == .Number then c.word(node, 0) else ""
+  return if length(text) == 1 and text[0] >= '0' and text[0] <= '9' then text[0] - '0' else 9
+}
+
+/// Tells that the numbers of lanes of the `where` [node] are none that there are, or no numbers.
+export positional fn beyond(c: &Checking.Checking, node: u32) { TellCalls.choices(&c, node, .range) }
+
+/// Whether the type [node] is written with [name], by itself or as in `Tx3` or `u32xN`.
+export positional fn is_in(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
+  let whole = c.tree.node(node)
+  for at in whole.first..max(whole.first, whole.end) {
+    let text = c.tree.tokens.text(at)
+    if text == name { return true }
+    for k in 0..min(length(text), 256) {
+      if text[k] == 'x' and (text[0..k] == name or text[k + 1..] == name) { return true }
+    }
+  }
+  return false
+}
+
+// ---- Finding one
+
+// The name `Box(2)` of the struct with [lanes] in the family [name].
+positional fn called(c: &Checking.Checking, name: u32, lanes: u32) -> u32 {
+  return c.name(c.kept.joined([c.names.text(name), "(", c.kept.decimal(lanes), ")"]))
+}
+
+/// The family that the exported name [name] of `Box(2)` belongs to, or 0 if that is no such name.
+export positional fn around(c: &Checking.Checking, name: u32) -> u32 {
+  let text = c.names.text(name)
+  return first(for k in 0..length(text) where text[k] == '(' { c.name(text[0..k]) }) else 0
+}
+
+/// What the struct with [lanes] in the family [name] is.
+export positional fn named(c: &Checking.Checking, name: u32, lanes: u32) -> Checking.Meaning {
+  return if lanes > most then Checking.Meaning() else c.meaning(called(&c, name, lanes))
+}
+
+/// How many lanes [node] says behind the name of a family, or 0 if it says none that is known here.
+export positional fn said(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) == .Number { return lanes(&c, node) }
+  let is_own = c.span.name != 0 and c.word(node, 0) == c.names.text(c.span.name)
+  let whole = c.tree.node(node)
+  return if is_own and whole.end == whole.first + 1 then c.span.lanes else 0
+}
+
+/// What the type [node] names, as [Checking.meant] says it, where `Box(2)` is the struct.
+export positional fn meant(c: &Checking.Checking, node: u32) -> Checking.Meaning {
+  let what = c.meant(node)
+  if what.means != .family or c.kind(node) != .NamedType or c.count(node) != 1 { return what }
+  return named(&c, what.name, said(&c, c.part(node, 0)))
+}
+
+/// The type of the struct in the family [name] with as many lanes as [count] says. Stops the checker if there is none.
+export positional fn type(c: &Checking.Checking, name: u32, count: u32, node: u32) -> u32 {
+  let lanes = said(&c, count)
+  if lanes == 0 and count != nowhere {
+    TellCalls.count(&c, node, name, some(&c, name))
+    return 0
+  }
+  return of(&c, name, lanes, node)
+}
+
+/// The type of the struct in the family [name] with [lanes].
+export positional fn of(c: &Checking.Checking, name: u32, lanes: u32, node: u32) -> u32 {
+  let what = named(&c, name, lanes)
+  if what.means == .later { c.follow(what.why, node) }
+  if what.means != .type {
+    TellCalls.count(&c, node, name, some(&c, name))
+    return 0
+  }
+  let own = (c.structs.get(what.at) else Checking.Struct()).type
+  if own == 0 { TellDeclared.cyclic_type(&c, node, c.word(node, 0)) }
+  return own
+}
+
+/// The type of one struct in the family [name], or 0 if none is known.
+export positional fn some(c: &Checking.Checking, name: u32) -> u32 {
+  for k in 1..most + 1 {
+    let what = named(&c, name, k)
+    let own = if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0
+    if own != 0 { return own }
+  }
+  return 0
+}
+
+/// Whether [one] and [other] are structs of the same family.
+export positional fn are_kin(c: &Checking.Checking, one: u32, other: u32) -> bool {
+  let a = c.row(one).is
+  let b = c.row(other).is
+  if a.form != .record or b.form != .record or a.home != b.home { return false }
+  let name = around(&c, c.name(c.text(a.name)))
+  return name != 0 and name == around(&c, c.name(c.text(b.name)))
+}

@@ -1,0 +1,15 @@
+module Refused
+const most: u32 = 3
+struct Box { v: fixed64xN } where N in 1..=4
+// says T040 placeholder "Give `Box` one of its declared lane counts"
+fn one(b: Box(most)) -> fixed64 { return b.v.x }
+// says T040 placeholder "Give `Box` one of its declared lane counts"
+fn two(b: Box(u8)) -> fixed64 { return 1 }
+// says T040 placeholder "Lane counts must form a nonempty range within"
+struct Wide { v: fixed64xN } where N in 1..=most
+struct Rows { at: [u32xN; 3] count: u32 = 4 } where N in 2..=4
+fn made() -> u32 {
+  let one = stack(Rows(1))  // says T040 placeholder "Give `Rows` one of its declared lane counts"
+  let two = stack(Rows)  // says T040 placeholder "Give `Rows` one of its declared lane counts"
+  return 1
+}

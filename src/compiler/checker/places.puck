@@ -1,0 +1,719 @@
+/// What lies in memory: what a view shows, and the struct behind a reference. A view is a value of two numbers, the
+/// address where it begins and how many elements it has. One that says how many has only the address, as a reference.
+///
+///     fn sum(v: [u32]) -> u32 {          // %v'0: ptr 4 by %v'1, %v'1: u64
+///       if length(v) > 2 { return v[2] } // load u32, %v'0 + 8
+///       return 0
+///     }
+///
+/// A place is an address and the bytes behind it that are known now ([Checking.Found.offset]), so `p.items[2].x` is one
+/// address. It is read where its value is asked for, and what a read or a write says of it stands in [Learned.Held]
+/// until something is written that may lie there too. Whether an index lies within asks [is_inside], of the length as a
+/// value like others: so what holds for a counter that ends at `length(v)` holds for `v[i]`.
+module Places
+import Bounds
+import Checking
+import Edges
+import Kinds
+import Lanes
+import Learned
+import Opens
+import Operators
+import Pir
+import Records
+import Spans
+import Sums
+import Types
+import Views
+import Writes
+
+const nowhere: u32 = Pir.nowhere
+
+/// What a view shows: where that begins and how many there are of the type [of].
+export struct Seen {
+  at: Checking.Found = Checking.Found()
+  length: Checking.Found = Checking.Found()
+  of: u32 = 0
+  is_kept: bool = false  /// Whether code had to run for it first.
+  is_sized: bool = false  /// Whether its type says how many there are.
+  is_array: bool = false  /// Whether it is an array in a struct.
+}
+
+// ---- Views
+
+/// The view that [found] is, or an array in memory as one. Its own code runs once. Without either its [Seen.of] is 0.
+export positional fn seen(c: &Checking.Checking, found: Checking.Found) -> Seen {
+  let row = c.row(found.type).is
+  if found.gives == .place and row.form == .array {
+    let length = c.number(.u64, row.count, found.after)
+    return Seen(at = found, length = length, of = row.of, is_sized = true, is_array = true)
+  }
+  if found.gives != .parts or row.form != .view { return Seen() }
+  var at = Records.leaf(&c, found, 0)
+  at.writes = row.marks & .writes != .none
+  if row.marks & .sized != .none {
+    return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
+  }
+  return Seen(at = at, length = Records.leaf(&c, found, 1), of = row.of)
+}
+
+/// A view of the type [type] of the [length] elements from the address [at] on. It is [Checking.Found.fresh] unless
+/// code had to run first, for which [is_kept] stands.
+export positional fn view(
+  c: &Checking.Checking,
+  type: u32,
+  at: Checking.Found,
+  length: Checking.Found,
+  is_kept: bool,
+) -> Checking.Found {
+  let from = c.parts.count
+  c.kept.push(&c.parts, at)
+  if c.row(type).is.marks & .sized == .none {
+    var many = length
+    if many.gives == .number { many.after = c.draft.here() }
+    c.kept.push(&c.parts, many)
+  }
+  var own = Records.made(&c, type, from)
+  own.fresh = not is_kept
+  if is_kept { if let one = &c.parts.used()[from] { one.ease = .asked } }
+  return Records.whole(&c, own)
+}
+
+/// Whether [a] and [more] is at most [b].
+export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found) -> bool {
+  if c.proved(a).high.more(more).is_within(c.proved(b).low) { return true }
+  if b.gives != .value {
+    return a.gives == .value
+        and Sums.is_at_most(&c.learned, &c.draft, a.value, c.proved(b).low.minus(Edges.of(more)).near())
+  }
+  if a.gives == .number {
+    let (of, plus) = Learned.term(&c.draft, b.value)
+    let least = a.range.low.more(more).near()
+    return if of == nowhere then least <= plus else Sums.is_reached(&c.learned, &c.draft, least, b.value)
+  }
+  if a.gives != .value { return false }
+  return Sums.is_below(&c.learned, &c.draft, a.value, more, b.value)
+}
+
+// ---- Places
+
+/// Where the address [address] leads that goes by the name [name]. In a raw module nobody knows, since threads may
+/// write there at any time.
+export positional fn root(c: &Checking.Checking, name: u32, address: u32) -> u32 {
+  if c.is_raw { return 0 }
+  return c.learned.new_spot(&c.draft, Learned.Spot(root = name, value = address))
+}
+
+/// What lies [bytes] behind the address or place [at], as a place of the type [type].
+export positional fn past(c: &Checking.Checking, at: Checking.Found, bytes: u32, type: u32) -> Checking.Found {
+  var own = if bytes > 0 and (at.offset > 0 or at.over.shape != 0) then address(&c, at) else at
+  own.gives = .place
+  own.kind = .none
+  own.type = type
+  own.offset = sat(own.offset + bytes)
+  own.beside = 0
+  if own.offset > greatest(i32) / 2 { c.stop(.far_places, 0) }
+  return own
+}
+
+// The same for a member or an element [over] what leaves types open. In what goes by names it lies [bytes] further.
+positional fn past_open(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  over: Pir.Distance,
+  bytes: u32,
+  type: u32,
+) -> Checking.Found {
+  var own = if at.offset > 0 or at.over.shape != 0 then address(&c, at) else at
+  own.gives = .place
+  own.kind = .none
+  own.type = type
+  own.over = over
+  own.beside = 0
+  own.spot = moved(&c, c.learned.spot(own.spot), bytes, c.learned.strides.count)
+  return own
+}
+
+/// The address of the place [at], with all that lies between in it.
+export positional fn address(c: &Checking.Checking, at: Checking.Found) -> Checking.Found {
+  var own = at
+  if at.offset > 0 {
+    own.value = c.draft.put(
+      Pir.Step(op = .offset, number = at.offset),
+      [at.value],
+      Pir.single(kind = .ptr),
+      Bounds.any,
+      c.labels.p,
+    )
+    own.after = c.draft.code.maker(own.value)
+    own.fresh = true
+    let was = c.learned.spot(at.spot)
+    own.spot = moved(&c, was, at.offset, c.learned.strides.count)
+  }
+  if at.over.shape != 0 {
+    c.path.clear()
+    let step = Pir.Step(op = .offset, extra = way(&c, at).past)
+    own.value = c.draft.put(step, [at.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+    own.after = c.draft.code.maker(own.value)
+    own.fresh = true
+  }
+  own.offset = 0
+  own.over = Pir.Distance()
+  own.gives = .value
+  own.kind = .ptr
+  own.type = c.plain(.ptr)
+  own.range = Bounds.any
+  return own
+}
+
+// The place [bytes] behind [was], and further by the strides from [by] on.
+positional fn moved(c: &Checking.Checking, was: Learned.Spot, bytes: i256, by: u32) -> u32 {
+  var own = was
+  own.past = sat(was.past + bytes)
+  let count = sat(c.learned.strides.count - by)
+  if count > 0 { own.by = Spans.Span(at = by, count = count) }
+  return c.learned.new_spot(&c.draft, own)
+}
+
+/// The spot [bytes] before the spot [at].
+export positional fn before(c: &Checking.Checking, at: u32, bytes: i256) -> u32 {
+  var own = c.learned.spot(at)
+  own.past = sat(own.past - bytes)
+  return c.learned.new_spot(&c.draft, own)
+}
+
+/// The address [bytes] behind the place [at].
+export positional fn further(c: &Checking.Checking, at: Checking.Found, bytes: u32) -> Checking.Found {
+  let base = address(&c, at)
+  return address(&c, past(&c, base, bytes, c.plain(.u8)))
+}
+
+/// The address of the element [index] of [size] bytes from the address [from] on. Nothing is known of what lies there.
+export positional fn nth(
+  c: &Checking.Checking,
+  from: Checking.Found,
+  index: Checking.Found,
+  size: u32,
+) -> Checking.Found {
+  let step = Pir.Step(op = .index, number = size)
+  let value = c.draft.put(step, [from.value, index.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+}
+
+/// The number of [kind] that lies [bytes] behind the address [from], for what no source can name.
+export positional fn load(c: &Checking.Checking, from: Checking.Found, bytes: u32, kind: Kinds.Kind) -> Checking.Found {
+  let step = Pir.Step(op = .load, number = bytes)
+  let value = c.draft.put(step, [from.value], Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
+  var found = c.value(value, c.plain(kind), c.draft.code.maker(value))
+  found.ease = .asked
+  return found
+}
+
+/// Writes [value] [bytes] behind the address [to], where only [load] reads it.
+export positional fn store(c: &Checking.Checking, value: u32, to: Checking.Found, bytes: u32) {
+  let row = Pir.Step(op = .store, number = bytes)
+  let _ = c.draft.code.append(row, [value, to.value], c.draft.code.no_values(), c.draft.region)
+}
+
+/// Begins the strides of a place that lies further than [at] by an index, and returns where they stand. Whoever calls
+/// it adds those of the index, and has [step] end them.
+export positional fn begin(c: &Checking.Checking, at: Checking.Found) -> u32 {
+  let from = c.learned.strides.count
+  let was = c.learned.spot(at.spot).by
+  for k in 0..was.count {
+    let one = c.learned.strides.get(was.at + k) else { break }
+    c.draft.code.room.push(&c.learned.strides, one)
+  }
+  return from
+}
+
+/// The element [nth] of the type [of] from the address or place [at] on. [nth] is a number, or a value of the type u64.
+/// In what goes by names it lies [plus] and the strides from [by] on further, if that is known.
+export positional fn step(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  nth: Checking.Found,
+  of: u32,
+  by: u32,
+  plus: i256?,
+) -> Checking.Found {
+  let size = Records.stride(&c, of)
+  let is_open = Opens.is_open(&c, of)
+  if is_open and nth.gives == .number and nth.range.low.near() > 0 and nth.range.low.near() <= greatest(u16) {
+    let number: u32 = clamp(nth.range.low.near(), 0, greatest(u16))
+    return past_open(&c, at, Pir.Distance(shape = Opens.shape(&c, of), nth = number), sat(number * size), of)
+  }
+  if nth.gives == .number and (not is_open or nth.range.low == Edges.End()) {
+    let far = sat(nth.range.low.near() * size)
+    if far <= greatest(i32) / 2 { return past(&c, at, sat(u32(far)), of) }
+  }
+  let base = address(&c, at)
+  let count = Operators.held(&c, nth)
+  var own = base
+  own.value = c.draft.put(
+    Pir.Step(op = .index, shape = if is_open then Opens.shape(&c, of) else 0, number = if is_open then 1 else size),
+    [base.value, count.value],
+    Pir.single(kind = .ptr),
+    Bounds.any,
+    c.labels.p,
+  )
+  own.after = c.draft.code.maker(own.value)
+  if nth.ease != .always { own.ease = .asked }
+  own.fresh = true
+  own.spot = 0
+  if let known = plus { own.spot = moved(&c, c.learned.spot(base.spot), known, by) }
+  return past(&c, own, 0, of)
+}
+
+/// The member [name] of the struct at [at], or nothing if it has none.
+export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8]) -> Checking.Found {
+  let run = c.run(name)
+  let all = c.members(at.type)
+  let nth = first_position(for one in all where one.name == run) else { return Checking.Found() }
+  let type = all[nth].type
+  let offset = c.offsets(at.type)[nth] else 0
+  if offset == 0 or not Opens.is_open(&c, at.type) { return past(&c, at, offset, type) }
+  let over = Pir.Distance(shape = Opens.shape(&c, at.type), nth = wrap(u32(nth)), part = true)
+  return past_open(&c, at, over, offset, type)
+}
+
+/// How many bytes behind the start of a [type] its member [name] lies, where nothing in that is open.
+export positional fn offset_of(c: &Checking.Checking, type: u32, name: [u8]) -> u32 {
+  let run = c.run(name)
+  let nth = first_position(for one in c.members(type) where one.name == run) else { return 0 }
+  return c.offsets(type)[nth] else 0
+}
+
+/// The place of lane [nth] of the vector that lies at [found].
+export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
+  let of = Lanes.of_one(&c, found.type)
+  return past(&c, found, sat(nth * of.kind.bytes()), of.type)
+}
+
+// Where the place [at] lies, and further by what the structs around it say.
+positional fn way(c: &Checking.Checking, at: Checking.Found) -> Checking.Way {
+  let rows = &c.module.distances
+  let from = rows.count
+  if at.over.shape != 0 { c.kept.push(&rows, at.over) }
+  c.kept.push_all(&rows, c.path.used())
+  return Checking.Way(
+    offset = at.offset,
+    past = Spans.Span(at = sat(from - c.distances), count = sat(rows.count - from)),
+  )
+}
+
+// How many bytes lie between the number [nth] of the struct at [at], which is of [type], and what comes behind it there.
+// [Checking.Checking.ways] says where its numbers lie.
+positional fn gap(c: &Checking.Checking, at: Checking.Found, nth: u32, type: Pir.Type) -> u8 {
+  let own = c.ways.get(nth) else { return 0 }
+  if c.ways.count < 2 or Opens.is_open(&c, at.type) { return 0 }
+  let next = c.ways.get(nth + 1) else Checking.Way(offset = sat(at.offset + c.row(at.type).bytes))
+  let between = i64(next.offset) - own.offset - type.kind.bytes() * type.lanes
+  return if between > 0 and between < 16 then u8(between) else 0
+}
+
+// Puts where each number of the place [at] lies behind [Checking.Checking.ways], where something in it is open.
+positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.most_nested bound Views.most {
+  let form = c.row(at.type).is.form
+  var own = at
+  if Opens.is_open(&c, at.type) {
+    if form == .record {
+      let all = c.members(at.type)
+      for k in 0..length(all) {
+        own.type = all[k].type
+        let count = c.path.count
+        if k > 0 {
+          c.kept.push(&c.path, Pir.Distance(shape = Opens.shape(&c, at.type), nth = wrap(u32(k)), part = true))
+        }
+        wander(&c, own)
+        c.path.truncate(count)
+      }
+      return
+    }
+    if form != .open and form != .view and form != .reference {
+      c.stop(.type_whose_size_is_known, 0)
+      return
+    }
+  }
+  for offset in c.spots(at.type) {
+    own.offset = sat(at.offset + offset)
+    c.kept.push(&c.ways, way(&c, own))
+  }
+}
+
+/// Has [Checking.Checking.ways] say where the numbers of [at] lie behind its address.
+export positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
+  c.ways.clear()
+  c.path.clear()
+  wander(&c, at) else { c.stop(.deep_types, 0) }
+}
+
+/// Has [Checking.Checking.ways] say where [Learned] has the numbers of [at], also of a type that leaves some open. No
+/// code can read them there: its addresses are those of [offsets].
+export positional fn spots(c: &Checking.Checking, at: Checking.Found) {
+  c.ways.clear()
+  for offset in c.spots(at.type) { c.kept.push(&c.ways, Checking.Way(offset = sat(at.offset + offset))) }
+}
+
+// Whether something is known of the number that a place of [type] holds.
+positional fn counts(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .plain and is.lanes == 1 and (is.kind.is_integer() or is.kind.is_fixed())
+}
+
+// The place [at] as [Learned] has it.
+positional fn spot(c: &Checking.Checking, at: Checking.Found) -> Learned.Spot {
+  var own = c.learned.spot(at.spot)
+  own.past = sat(own.past + at.offset)
+  return own
+}
+
+// The type of what lies at [at] for whoever reads it there: a view that can be written is one that is only read where
+// the place itself is.
+positional fn read_type(c: &Checking.Checking, at: Checking.Found) -> u32 {
+  return if at.writes then at.type else Records.read_only(&c, at.type)
+}
+
+/// What lies at [place_], whose own code stands behind the mark [from]. That goes if nothing has to be read.
+export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u32) -> Checking.Found {
+  if place_.gives != .place or not c.goes_on() { return place_ }
+  var at = place_
+  at.type = read_type(&c, place_)
+  if not c.goes_on() { return Checking.Found() }
+  let type = Records.said(&c, at.type)
+  let place = spot(&c, at)
+  let is_known = counts(&c, at.type)
+  var before = Learned.Held()
+  if is_known {
+    if let held = c.learned.held(place, at.type) {
+      let maker = c.draft.code.maker(held.value)
+      // What was read around a block that is handed over is read again in it.
+      if not held.is_gone
+          and held.value >= c.inside
+          and (maker == nowhere or c.draft.code.place(maker).region != nowhere) {
+        c.draft.cut(from)
+        narrow(&c, place, held.value)
+        var same = c.value(held.value, at.type, c.draft.here())
+        same.ease = .asked
+        return same
+      }
+      before = held
+    }
+  }
+  let all = Records.leaves(&c, at.type)
+  if not c.goes_on() { return Checking.Found() }
+  offsets(&c, at)
+  let parts = c.parts.count
+  let has = c.row(at.type)
+  let is_bare = has.traits & (.holds_view | .open) == .none and has.is.form != .reference
+  let traits: Pir.Traits = if all.count > 1 then .loose else .none
+  for nth in 0..all.count {
+    let own = c.numbers.get(all.at + nth) else { break }
+    let way = c.ways.get(nth) else Checking.Way()
+    let of = c.held_as(own.kind, own.type)
+    let step = Pir.Step(op = .load, traits = traits, gap = gap(&c, at, nth, of), extra = way.past, number = way.offset)
+    let value = c.draft.put(step, [at.value], of, own.limits, c.labels.t)
+    var found = c.value(value, own.type, c.draft.code.maker(value))
+    found.ease = .asked
+    if own.kind == .ptr and is_bare { c.kept.push(&c.bares, value) }
+    c.kept.push(&c.parts, found)
+  }
+  if type.kind == .none {
+    if has_length(&c, at.type) and c.parts.count > 0 {
+      let own = (c.parts.get(c.parts.count - 1) else Checking.Found()).value
+      let there = length_of(&c, at)
+      let was = c.learned.held(length_spot(place), there.type) else Learned.Held()
+      if was.name != 0 { tie(&c, was.value, own) }
+      hold(&c, there, length_spot(place), own, was.name)
+    }
+    return Records.made(&c, at.type, parts)
+  }
+  let found = c.parts.pop() else Checking.Found()
+  if is_known {
+    // It is the same number as before, whose code is gone or may not have run.
+    if before.name != 0 { tie(&c, before.value, found.value) }
+    narrow(&c, place, found.value)
+    hold(&c, at, place, found.value, before.name)
+  }
+  return found
+}
+
+/// The number that lies at [at], which is as [own] says, also if nobody has read it: that is a value without code,
+/// which whoever reads the place learns to be the same number.
+export positional fn unread(c: &Checking.Checking, at: Checking.Found, own: Checking.Said) -> Checking.Found {
+  let place = spot(&c, at)
+  if let held = c.learned.held(place, at.type) { return c.value(held.value, at.type, nowhere) }
+  let value = c.draft.value(c.held_as(own.kind, own.type), own.limits, c.labels.t)
+  let bytes = own.kind.bytes()
+  let name = c.learned.new_name()
+  c.learned.hold(
+    &c.draft,
+    Learned.Held(
+      spot = place,
+      type = at.type,
+      bytes = bytes,
+      value = value,
+      name = name,
+      is_gone = true,
+      is_alone = is_alone(&c, place),
+    ),
+  )
+  return c.value(value, at.type, nowhere)
+}
+
+// Has [value] be the same number as [was].
+positional fn tie(c: &Checking.Checking, was: u32, value: u32) {
+  c.draft.set_range(value, c.draft.known(was)[0].range)
+  c.draft.set_same(value, was)
+}
+
+// Whether a place of [type] holds a length behind an address. That is read each time, but it stays the same number.
+positional fn has_length(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .view and is.marks & .sized == .none
+}
+
+// The place of the length in the view that lies at [at].
+positional fn length_of(c: &Checking.Checking, at: Checking.Found) -> Checking.Found {
+  var own = at
+  own.type = c.plain(.u64)
+  return own
+}
+
+positional fn length_spot(of: Learned.Spot) -> Learned.Spot {
+  var own = of
+  own.past = sat(of.past + 8)
+  return own
+}
+
+positional fn hold(c: &Checking.Checking, at: Checking.Found, place: Learned.Spot, value: u32, name: u32) {
+  let own = if name != 0 then name else c.learned.new_name()
+  let bytes = c.row(at.type).bytes
+  let is_alone = is_alone(&c, place)
+  c.learned.hold(
+    &c.draft,
+    Learned.Held(spot = place, type = at.type, bytes = bytes, value = value, name = own, is_alone = is_alone),
+  )
+}
+
+/// Whether [a] and [b] are one place, without an index of an array.
+export positional fn is_same(a: Learned.Spot, b: Learned.Spot) -> bool {
+  return a.root != 0 and a.root == b.root and a.value == b.value and a.past == b.past and a.by.count + b.by.count == 0
+}
+
+/// Has the number that the place [spot] of the state holds now, which nobody has read yet, lie in [range].
+export positional fn expect(c: &Checking.Checking, spot: Learned.Spot, type: u32, range: Bounds.Range) {
+  let kind = c.row(type).is.kind
+  let value = c.draft.value(Pir.single(kind = kind), range.meet(Records.said(&c, type).limits), c.labels.t)
+  let own = Learned.Held(
+    spot = spot,
+    type = type,
+    bytes = c.row(type).bytes,
+    value = value,
+    name = c.learned.new_name(),
+    is_gone = true,
+    is_alone = is_alone(&c, spot),
+  )
+  c.learned.hold(&c.draft, own)
+}
+
+// Learns what the loops around this place say of the field [place], which holds [value].
+positional fn narrow(c: &Checking.Checking, place: Learned.Spot, value: u32) {
+  for one in c.paces.used() {
+    if not is_same(one.spot, place) { continue }
+    let by = if is_same(c.step.spot, place) then c.step.by else Bounds.exactly(0)
+    c.learned.refine(&c.draft, value, one.reach(by))
+  }
+}
+
+/// Whether [place] lies in a field without arrays of the state that `tick` and `begin` have, or in an input without
+/// any.
+export positional fn is_alone(c: &Checking.Checking, place: Learned.Spot) -> bool {
+  if c.is_raw { return false }
+  if c.plays and place.root != 0 {
+    for one in c.inputs.used() {
+      if one.root == place.root { return c.row(one.type).traits & .in_place == .none }
+    }
+  }
+  if c.learned.state == 0 or place.root != c.learned.state or place.past < 0 { return false }
+  let at: u32 = clamp(place.past)
+  let all = c.members(c.state)
+  let offsets = c.offsets(c.state)
+  for k in 0..length(all) {
+    let row = c.row(all[k].type)
+    let offset = offsets[k] else 0
+    if at >= offset and at - offset < row.bytes { return row.traits & .in_place == .none }
+  }
+  return false
+}
+
+/// Writes [found], a value of the type of [at], there.
+export positional fn write(c: &Checking.Checking, at: Checking.Found, found: Checking.Found) {
+  let from = c.args.count
+  stored(&c, at, found)
+  if not c.goes_on() { return }
+  let place = spot(&c, at)
+  wrote(&c, at)
+  if counts(&c, at.type) {
+    let written = c.args.get(from) else nowhere
+    var held_val = written
+    if c.explaining and c.learned.state != 0 and place.root == c.learned.state {
+      if let way = c.ways.get(0) {
+        let step = Pir.Step(op = .load, extra = way.past, number = way.offset)
+        let type = c.draft.code.type(written)
+        let range = c.draft.known(written)[0].range
+        held_val = c.draft.put(step, [at.value], type, range, c.labels.t)
+        tie(&c, written, held_val)
+      }
+    }
+    hold(&c, at, place, held_val, 0)
+  }
+  if has_length(&c, at.type) {
+    hold(&c, length_of(&c, at), length_spot(place), c.args.get(from + 1) else nowhere, 0)
+  }
+  c.args.truncate(from)
+}
+
+/// The same where nobody has a name for the place [at] yet, so that nothing is known of it and nothing is forgotten.
+export positional fn fill(c: &Checking.Checking, at: Checking.Found, found: Checking.Found) {
+  let from = c.args.count
+  stored(&c, at, found)
+  c.args.truncate(from)
+}
+
+// Leaves what was written behind [Checking.Checking.args].
+positional fn stored(c: &Checking.Checking, at: Checking.Found, found: Checking.Found) {
+  if not c.goes_on() { return }
+  let values = Records.values(&c, found, false)
+  offsets(&c, at)
+  if c.ways.count != values.count { c.stop(.values_in_memory, 0) }
+  if not c.goes_on() { return }
+  let traits: Pir.Traits = if values.count > 1 then .loose else .none
+  for nth in 0..values.count {
+    let value = c.args.get(values.at + nth) else nowhere
+    let way = c.ways.get(nth) else Checking.Way()
+    let row = Pir.Step(
+      op = .store,
+      traits = traits,
+      gap = gap(&c, at, nth, c.draft.code.type(value)),
+      extra = way.past,
+      number = way.offset,
+    )
+    let _ = c.draft.code.append(row, [value, at.value], c.draft.code.no_values(), c.draft.region)
+  }
+}
+
+/// What is said of the bytes behind a parameter of the type [is], if that is an address. The parameter [length] holds
+/// how many elements there are, where it does not say so itself.
+export positional fn behind(c: &Checking.Checking, is: Types.Type, length: u32) -> Pir.Param {
+  if is.form == .reference and Opens.is_open(&c, is.of) { return Pir.Param(behind = Opens.shape(&c, is.of)) }
+  if is.form == .reference { return Pir.Param(holds = c.row(is.of).bytes) }
+  if is.form != .view { return Pir.Param() }
+  if Opens.is_open(&c, is.of) {
+    let is_sized = is.marks & .sized != .none
+    let shape = Opens.row_of(&c, is.of, if is_sized then is.count else 1)
+    return Pir.Param(times = if is_sized then nowhere else length, behind = shape)
+  }
+  let size = Records.stride(&c, is.of)
+  if is.marks & .sized != .none { return Pir.Param(holds = sat(size * is.count)) }
+  return Pir.Param(holds = size, times = length)
+}
+
+/// Whether what [node] does may write to memory, as far as its words say.
+export positional fn may_write(c: &Checking.Checking, node: u32) -> bool {
+  for at in node..max(node, c.tree.node(node).next) {
+    let kind = c.kind(at)
+    if kind == .Assign {
+      var root = c.target(at)
+      while c.kind(root) == .Select bound nowhere { root = c.part(root, 0) }
+      if c.kind(root) != .Name { return true }
+      let what = c.meaning(c.name(c.word(root, 0)))
+      let own = c.locals.get(what.at) else Checking.Local()
+      // A name that the code itself makes is not known yet.
+      if what.means != .local or c.row(own.type).is.form != .plain { return true }
+    } else if kind == .Invoke and not c.built_in(at).stays {
+      return true
+    }
+  }
+  return false
+}
+
+/// Forgets what every place holds that an address may lead to, since nobody knows what is written.
+export positional fn forget(c: &Checking.Checking) { c.learned.wrote(&c.draft, Learned.Spot(), 0) }
+
+/// The same before [node], which may run again and again. It can assign to the fields of the state by their names too.
+export positional fn forget_in(c: &Checking.Checking, node: u32) {
+  forget(&c)
+  if c.learned.state == 0 { return }
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) == .Name and c.word(at, 0) == "state" { forget_all(&c) }
+    if c.kind(at) != .Assign { continue }
+    let one = lies(&c, c.target(at))
+    if one.bytes > 0 { c.learned.wrote(&c.draft, one.spot, one.bytes) }
+  }
+}
+
+// The part of the state that [node] names as fields and members of these, or a larger one that holds it. It has no
+// bytes if [node] names something else.
+export positional fn lies(c: &Checking.Checking, node: u32) -> Learned.Held {
+  return nested_lies(&c, node) else state(&c)
+}
+
+// All of the state.
+positional fn state(c: &Checking.Checking) -> Learned.Held {
+  let spot = Learned.Spot(root = c.learned.state, value = c.learned.state_at)
+  return Learned.Held(spot = spot, type = c.state, bytes = c.row(c.state).bytes)
+}
+
+positional fn nested_lies(
+  c: &Checking.Checking,
+  node: u32,
+) -> Learned.Held depth Checking.most_nested bound Views.most {
+  if c.kind(node) == .Name {
+    let what = c.meant(node)
+    return if what.means == .field then inside(&c, state(&c), what.at) else Learned.Held()
+  }
+  if c.count(node) == 0 { return Learned.Held() }
+  let base = lies(&c, c.part(node, 0))
+  if c.kind(node) != .Select or base.bytes == 0 { return base }
+  let run = c.run(Records.selected(&c, node))
+  let all = c.members(base.type)
+  return first(for k in 0..length(all) where all[k].name == run { inside(&c, base, u32(k)) }) else base
+}
+
+// The member [nth] of the struct [of].
+positional fn inside(c: &Checking.Checking, of: Learned.Held, nth: u32) -> Learned.Held {
+  let one = c.members(of.type)[nth] else { return of }
+  var own = of
+  own.spot.past = sat(own.spot.past + (c.offsets(of.type)[nth] else 0))
+  own.type = one.type
+  own.bytes = c.row(own.type).bytes
+  return own
+}
+
+/// The same where all of the state is handed over.
+export positional fn forget_all(c: &Checking.Checking) { c.learned.wrote_all(&c.draft) }
+
+/// The same where only the module of an input has written, which does not reach the state of this one.
+export positional fn forget_outside(c: &Checking.Checking) {
+  if c.is_raw { forget(&c) return }
+  c.learned.wrote(&c.draft, Learned.Spot(root = sat(c.learned.outside.at + 1)), 0)
+}
+
+/// Notes that something was written to all of the place [at].
+export positional fn wrote(c: &Checking.Checking, at: Checking.Found) {
+  Writes.before(&c, at.type)
+  c.learned.is_told = true
+  c.learned.wrote(&c.draft, spot(&c, at), c.row(at.type).bytes)
+  c.learned.is_told = false
+}
+
+/// Whether a value of [type] lets whoever has it write to memory.
+export positional fn can_write(c: &Checking.Checking, type: u32) -> bool { return nested_writes(&c, type) else true }
+
+positional fn nested_writes(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
+  let row = c.row(type).is
+  if Records.may_change(&c, type) or (row.form == .view and row.marks & .writes != .none) { return true }
+  if row.form == .view or row.form == .reference or row.form == .array { return can_write(&c, row.of) }
+  return any(for one in c.members(type) { can_write(&c, one.type) })
+}

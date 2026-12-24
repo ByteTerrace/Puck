@@ -1,0 +1,5 @@
+module I
+const m: u128 = greatest(u128)
+const k: u128 = wrap(m * m)
+fn low() -> i64 { return wrap((-9223372036854775808i64) << 1) }
+example { k == 1 and low() == 0 }

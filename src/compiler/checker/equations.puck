@@ -1,0 +1,326 @@
+/// What a line of an `identity` has to be, beside true. It has two sides, and speaks of the function that it stands
+/// behind. `left => right` says as well that the right side can take the place of the left one, and is refused where
+/// doing that could go on for ever or make code larger:
+///
+/// - The right side calls fewer functions than the left one.
+/// - No name stands on the right side more often than on the left one.
+///
+/// Whatever a name stands for is then there no more often than before, so that each such step takes at least one call
+/// out of what a value is made of. So any number of them ends, in any order, whoever wrote them: no module has to know
+/// the lines of another. `gcd(a = a, b = b) => gcd(a = b, b = a)` is refused, and holds with `==`.
+///
+/// A line whose left side is a round trip, `g(f(x))`, can say behind `via` what `f(x)` is, worked out another way.
+module Equations
+import Bounds
+import Checking
+import Expressions
+import Kinds
+import Leads
+import Pir
+import Records
+import Reports
+import TellDeclared
+import Tied
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// What stands behind the word [name], `via` or `when`, in the line [node] of an `identity`, or [Pir.nowhere].
+export positional fn clause(c: &Checking.Checking, node: u32, name: [u8]) -> u32 {
+  var before = c.first(node)
+  for _ in 0..2 {
+    if before == nowhere { break }
+    let at = c.after(node, before)
+    if at != nowhere and c.tree.tokens.text(c.tree.node(before).end) == name { return at }
+    before = at
+  }
+  return nowhere
+}
+
+/// How many lines with a `when` stand before the line [node] of the `identity` that is checked.
+export positional fn nth_condition(c: &Checking.Checking, node: u32) -> u32 {
+  let block = c.child(c.test.node, .Block)
+  var nth: u32 = 0
+  var at = c.first(block)
+  while at != node and at != nowhere bound nowhere {
+    if clause(&c, at, "when") != nowhere { sat(nth += 1) }
+    at = c.after(block, at)
+  }
+  return nth
+}
+
+/// Tells `X011` if the line [node] of an `identity` is none.
+export positional fn check(c: &Checking.Checking, node: u32) {
+  let sides = c.part(node, 0)
+  let sign = if c.kind(sides) == .Binary then c.own(sides) else ""
+  if sign != "==" and sign != "=>" {
+    TellDeclared.equation(&c, node, .no_sides, "")
+    return
+  }
+  let left = c.part(sides, 0)
+  let right = c.part(sides, 1)
+  let own = c.called(c.test.of)
+  let speaks = calls(&c, left, own) > 0 or (sign == "==" and calls(&c, right, own) > 0)
+  if not speaks {
+    TellDeclared.equation(&c, node, .of_others, c.names.text(c.test.of))
+    return
+  }
+  let via = clause(&c, node, "via")
+  if via != nowhere and middle(&c, node) == nowhere {
+    TellDeclared.equation(&c, node, .no_trip, "")
+    return
+  }
+  if sign == "==" { return }
+  if c.test.opens.count > 0 {
+    TellDeclared.equation(&c, node, .leaves_open, c.names.text(c.test.of))
+    return
+  }
+  if calls(&c, right, Checking.Meaning()) >= calls(&c, left, Checking.Meaning()) {
+    TellDeclared.equation(&c, node, .no_fewer_calls, "")
+    return
+  }
+  let when = clause(&c, node, "when")
+  let test = c.functions.get(c.test.function) else { return }
+  for param in c.params_of(test.params) {
+    let name = c.names.text(param.name)
+    if names(&c, right, name) > names(&c, left, name) {
+      TellDeclared.equation(&c, node, .name_more_often, name)
+      return
+    }
+    // A member counts by itself: `f(x = s.most)` hands nothing of `s.least` over.
+    if when != nowhere {
+      let other = unhanded(&c, left, when, name)
+      if other != nowhere {
+        TellDeclared.equation(&c, node, .asks_of_others, named(&c, other))
+        return
+      }
+    }
+    let more = unhanded(&c, left, right, name)
+    if more != nowhere {
+      TellDeclared.equation(&c, node, .name_more_often, named(&c, more))
+      return
+    }
+  }
+}
+
+// The first place in [other] that names [name], or a member of it, of which the left side [left] hands nothing over:
+// neither it nor what it is a member of. Where the left side stands, nothing says what such a number is, and each
+// condition could take another one for it. [Pir.nowhere] if there is none.
+positional fn unhanded(c: &Checking.Checking, left: u32, other: u32, name: [u8]) -> u32 {
+  for at in other..max(other, c.tree.node(other).next) {
+    if c.kind(at) != .Name or c.word(at, 0) != name { continue }
+    let is_handed = any(for here in left..max(left, c.tree.node(left).next) {
+      c.kind(here) == .Name and c.word(here, 0) == name and holds(&c, here, at)
+    })
+    if not is_handed { return at }
+  }
+  return nowhere
+}
+
+// Whether what the name [whole] is the start of holds what [part] is the start of: the same members one after the other,
+// and then [part] may go on.
+positional fn holds(c: &Checking.Checking, whole: u32, part: u32) -> bool {
+  for k in 0..most_members {
+    let one = member(&c, whole, k)
+    if one == "" { return true }
+    if one != member(&c, part, k) { return false }
+  }
+  return true
+}
+
+const most_members: u32 = 16
+
+// The name of the member at [nth] behind the name [node], as `b` is the second in `s.a.b`, or nothing where no more
+// stand there. What is called behind a point is no member.
+positional fn member(c: &Checking.Checking, node: u32, nth: u32 in 0..most_members) -> [u8] {
+  var at = node
+  for k in 0..=nth {
+    if at == 0 { return "" }
+    let above: u32 = at - 1
+    if c.kind(above) != .Select or c.part(above, 0) != at { return "" }
+    if above > 0 and c.kind(above - 1) == .Invoke and c.part(above - 1, 0) == above { return "" }
+    if k == nth { return Records.selected(&c, above) }
+    at = above
+  }
+  return ""
+}
+
+// What the name [node] and the members behind it are called, as `s.least`.
+positional fn named(c: &Checking.Checking, node: u32) -> [u8] {
+  var outer = node
+  for k in 0..most_members {
+    if member(&c, node, k) == "" { break }
+    outer = sat(outer - 1)
+  }
+  let from = c.tree.tokens.token(c.tree.node(node).first).start
+  let end = c.tree.tokens.token(wrap(c.tree.node(outer).end - 1)).end
+  return c.tree.tokens.source[from..end] else c.word(node, 0)
+}
+
+// Whether each use of the left side has values that keep to what [type] says, beside the ranges for which [use] asks: the
+// variants of an enum, what an optional holds, or the `where` of a struct. The numbers from the one at [at] in
+// [Checking.Checking.args] on are such a value. A line that rests on that is wrong for the numbers of a caller that never
+// had one. So the left side has to hand it whole to a function that takes one, or each member that says more. No line is
+// used that reads what a view shows ([Swaps]).
+positional fn is_kept(
+  c: &Checking.Checking,
+  left: u32,
+  from: u32,
+  type: u32,
+  at: u32,
+) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .plain or is.form == .view { return true }
+  if is_handed(&c, left, from, type, at) { return true }
+  if is.form != .record or Tied.count(&c, type) > 0 { return false }
+  var next = at
+  for one in c.members(type) {
+    let is_sure = is_kept(&c, left, from, one.type, next) else false
+    if not is_sure { return false }
+    sat(next += Records.leaves(&c, one.type).count)
+  }
+  return true
+}
+
+// Whether a call in [left] hands the value of [type] whose numbers begin at [at] to a parameter of the same type.
+positional fn is_handed(c: &Checking.Checking, left: u32, from: u32, type: u32, at: u32) -> bool {
+  let numbers = Records.leaves(&c, type).count
+  for nth in from..c.calling.count {
+    let one = c.calling.get(nth) else { break }
+    if one.node < left or one.node >= c.tree.node(left).next { continue }
+    let to = c.functions.get(one.at) else { continue }
+    var place: u32 = 0
+    for param in c.params_of(to.params) {
+      let is_same = param.fills == 0 and c.row(param.type.type).same == c.row(type).same
+      if is_same and numbers > 0 and all(for k in 0..numbers { is_given(&c, one.step, sat(place + k), sat(at + k)) }) {
+        return true
+      }
+      sat(place += Records.leaves(&c, param.type.type).count)
+    }
+  }
+  return false
+}
+
+// Whether what the step [call] reads at [place] is the number at [at] that the function takes.
+positional fn is_given(c: &Checking.Checking, call: u32, place: u32, at: u32) -> bool {
+  let value = c.args.get(at) else { return false }
+  var here = c.draft.code.read_at(call, place)
+  while c.draft.code.step(c.draft.code.maker(here)).op == .prove bound nowhere {
+    here = c.draft.code.read_at(c.draft.code.maker(here), 0)
+  }
+  return here == value
+}
+
+/// The call inside the left side of the line [node], if that is a round trip: `f(x)` in `g(f(x)) == x`. Otherwise
+/// [Pir.nowhere].
+export positional fn middle(c: &Checking.Checking, node: u32) -> u32 {
+  let sides = c.first(node)
+  let outer = Expressions.ungrouped(&c, c.part(sides, 0))
+  let right = Expressions.ungrouped(&c, c.part(sides, 1))
+  if not is_call(&c, outer) or c.kind(right) != .Name { return nowhere }
+  if calls(&c, outer, Checking.Meaning()) != 2 { return nowhere }
+  var inner = wrap(outer + 1)
+  while inner < c.tree.node(outer).next and not is_call(&c, inner) bound nowhere { wrap(inner += 1) }
+  // It is all that an argument is, or what a method is called on.
+  var above = nowhere
+  for at in outer..inner {
+    let is_around = c.kind(at) != .Group and c.kind(at) != .Argument and c.tree.node(at).next > inner
+    if is_around { above = at }
+  }
+  let is_whole = c.kind(above) == .Arguments or c.kind(above) == .Select
+  return if is_whole and names(&c, inner, c.word(right, 0)) > 0 then inner else nowhere
+}
+
+/// Has [Swaps] use the line [node] if it can: its sides are the same if [ask] holds, and all of that counts only where
+/// [holds] does, if that is one. What a parameter can be counts too, unless a function on the left side takes no more
+/// than that. The calls of the line are in [Checking.Checking.calling] from the one at [from] on.
+export positional fn use(c: &Checking.Checking, node: u32, ask: u32, holds: u32, from: u32) {
+  if holds != nowhere { Reports.asks(&c, holds) }
+  let test = c.functions.get(c.test.function) else { return }
+  let left = c.part(c.first(node), 0)
+  var at: u32 = 0
+  for param in c.params_of(test.params) {
+    let leaves = Records.leaves(&c, param.type.type)
+    // What stands for something else that is drawn does not have all of its values.
+    if param.fills != 0 or not is_kept(&c, left, from, param.type.type, at) {
+      TellDeclared.equation(&c, node, .promised, c.names.text(param.name))
+      return
+    }
+    for k in 0..leaves.count {
+      let one = c.numbers.get(leaves.at + k) else { return }
+      // What a function takes stands first there while its code is written.
+      let value = c.args.get(at) else { return }
+      sat(at += 1)
+      let full = Bounds.full(one.kind)
+      if full.within(one.limits) or is_taken(&c, left, from, value, one.limits) {
+        continue
+      }
+      for lane in 0..max(one.lanes, 1) {
+        var own = value
+        if one.lanes > 1 {
+          let row = Pir.Step(op = .extract, number = lane)
+          own = c.draft.put(row, [value], Pir.single(kind = one.kind), full, c.labels.t)
+        }
+        let low = one.limits.low
+        let high = one.limits.high
+        if full.low.is_below(low) { Reports.asks(&c, asked(&c, .at_least, own, one.kind, low.at)) }
+        if high.is_below(full.high) { Reports.asks(&c, asked(&c, .at_most, own, one.kind, high.at)) }
+      }
+    }
+  }
+  Reports.usable(&c, ask)
+}
+
+positional fn asked(c: &Checking.Checking, op: Pir.Op, value: u32, kind: Kinds.Kind, end: i256) -> u32 {
+  let reads = stack([value, c.draft.constant(kind, end, c.labels.c)])
+  return c.draft.put(Pir.Step(op = op), reads, Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
+}
+
+// Whether a call in [left] hands [value] to a function that takes nothing outside of [limits].
+positional fn is_taken(c: &Checking.Checking, left: u32, from: u32, value: u32, limits: Bounds.Range) -> bool {
+  for nth in from..c.calling.count {
+    let one = c.calling.get(nth) else { break }
+    if one.node < left or one.node >= c.tree.node(left).next { continue }
+    let to = c.functions.get(one.at) else { continue }
+    var at: u32 = 0
+    for param in c.params_of(to.params) {
+      let leaves = Records.leaves(&c, param.type.type)
+      for k in 0..leaves.count {
+        let own = c.numbers.get(leaves.at + k) else { break }
+        var here = c.draft.code.read_at(one.step, at)
+        sat(at += 1)
+        while c.draft.code.step(c.draft.code.maker(here)).op == .prove bound nowhere {
+          here = c.draft.code.read_at(c.draft.code.maker(here), 0)
+        }
+        if here == value and own.limits.within(limits) { return true }
+      }
+    }
+  }
+  return false
+}
+
+positional fn is_call(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke { return false }
+  let to = Leads.target(&c, node)
+  return to.means == .function
+}
+
+// How many calls of functions that are written in Puck stand in [node], or only those of [own] if that is one.
+positional fn calls(c: &Checking.Checking, node: u32, own: Checking.Meaning) -> u32 {
+  var all: u32 = 0
+  for at in node..max(node, c.tree.node(node).next) {
+    if not is_call(&c, at) { continue }
+    let to = Leads.target(&c, at)
+    if own.means == .nothing or (to.means == own.means and to.at == own.at) { sat(all += 1) }
+  }
+  return all
+}
+
+// How often [name] stands in [node] for a value.
+positional fn names(c: &Checking.Checking, node: u32, name: [u8]) -> u32 {
+  var all: u32 = 0
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) == .Name and c.word(at, 0) == name { sat(all += 1) }
+  }
+  return all
+}

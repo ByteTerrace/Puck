@@ -1,0 +1,360 @@
+/// Manages swapchain creation, handovers, and deferred retirement. The swapchain worker creates and destroys
+/// swapchains; the frame thread only acquires and presents. Destruction happens only during handover or while holding
+/// the gate because layers such as MangoHud access swapchain state from acquire/present hooks concurrently with
+/// [Vk.destroySwapchainKHR] (`spec/frame.md` §1).
+///
+/// Retirement needs no Vulkan extension: an image presented later on a swapchain was acquired again and waited for, so
+/// the earlier presents are done.
+raw module Swapchains
+import Device
+import Pacer
+import Vk
+
+/// Sentinel slot index indicating no swapchain.
+export const none: u32 = greatest(u32)
+const most_images: u32 = 8
+
+/// Occupancy state of one swapchain slot.
+export enum State: u32 { free = 0 live = 1 retiring = 2 }
+
+/// One swapchain and its image views and present semaphores. Created and destroyed by the worker; used by the frame
+/// thread while [State.live].
+export struct Chain {
+  handle: u64
+  surface: u64                       // Kept alive until the last swapchain referencing it is destroyed.
+  images: [u64; most_images]
+  views: [u64; most_images]
+  depth: Device.Depth                // Shared depth attachment when enabled by a frame program.
+  semaphores: [u64; most_images]     // Per-image present-ready semaphores.
+  presented: [u64; most_images]      // Present ID of each image's last successful presentation.
+  count: u32                         // Number of swapchain images.
+  width: u32
+  height: u32
+  state: State                       // Worker writes free/live; frame thread writes retiring.
+  use: Use                           // Frame thread sets done once all presents on this chain complete.
+  blocked: bool                      // Frame thread stops acquiring/presenting until handover replaces it.
+  last: u64                          // Highest present ID attempted on this swapchain (including failed presents).
+}
+
+/// Whether a retiring swapchain may still have presents in flight.
+export enum Use: u32 { shown = 0 done = 1 }
+
+/// Thread owning the active swapchain slot and handover transition.
+export enum Turn: u32 { worker = 0 frame = 1 }
+
+/// Mutual-exclusion state between frame execution and swapchain destruction.
+export enum Gate: u32 {
+  open = 0
+  framing = 1                        // Frame thread is inside begin_frame..present.
+  destroying = 2                     // Worker is destroying retired swapchains.
+}
+
+/// Reason to inspect or recreate the swapchain.
+export enum Ask: u32 {
+  nothing = 0
+  check = 1                          // Window size changed; rebuild only if extent differs.
+  rebuild = 2                        // Driver requested recreation (out-of-date or suboptimal).
+  lost = 3                           // Surface was lost and must be recreated.
+}
+
+/// Four swapchain slots and atomic coordination fields shared by platform, frame, and swapchain threads.
+export struct Block {
+  chains: [Chain; 4]
+  current: u32                       // Frame thread writes; worker reads only during Turn.worker.
+  pending: u32                       // Worker writes before handing turn back; frame thread consumes.
+  go: Ask                            // Frame thread writes request; worker exchanges to nothing.
+  turn: Turn                         // Handover ownership word.
+  replacing: bool                    // True when no usable predecessor chain remains.
+  detached: bool                     // True after worker drained the queue so take_built releases all prior chains.
+  rebuild: Ask                       // Platform sets check when empty; frame consumes; worker restores on retry.
+  gate: Gate                         // Compare-exchange gate protecting vkDestroySwapchainKHR.
+  builds: u32                        // Total swapchains created (worker writes).
+  retired: u32                       // Total retired swapchains destroyed (worker writes).
+}
+
+// Swapchain creation and destruction.
+
+/// Creates a swapchain for the current surface extent replacing slot [before] (or `none`). Returns the new slot index,
+/// or `none` if unchanged (when not [forced]), zero-sized, or creation failed.
+export fn build(d: &Device.Block, s: &Block, before: u32, forced: bool) -> u32 {
+  let said = stack(Vk.SurfaceCapabilitiesKHR)
+  let result = d.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(d.physical, d.surface, &said)
+  if result == .error_surface_lost_khr {
+    lose_surface(d = &d, s = &s)
+    return none
+  }
+  if result != .success { return s.retry(forced) }
+  // A surface without an extent of its own accepts the swapchain's (defaults to 640x360).
+  let extent = if said.currentExtent.width != 0xFFFFFFFF then said.currentExtent else Vk.Extent2D(640, 360)
+  if extent.width == 0 or extent.height == 0 { return s.retry(forced) }
+  let prior = &s.chains[before & 3]
+  if before != none and not forced and prior.width == extent.width and prior.height == extent.height { return none }
+  var k = s.free_place()
+  if k == none {
+    // Retire an unused fourth chain before retrying without assuming older presents completed.
+    if before != none and prior.last == 0 {
+      s.replacing = true
+      return none
+    }
+    // Defer until the next frame completes when an active chain may soon free a slot.
+    if not s.replacing and not prior.blocked { return s.retry(forced) }
+    k = take_oldest(d = &d, s = &s)
+    if k == none { return none }
+  }
+  // vkCreateSwapchainKHR retires oldSwapchain even on failure, so never pass the same handle twice.
+  let replaced = if before == none or s.replacing then 0 else prior.handle
+  s.replacing = true
+  let c = &s.chains[k & 3]
+  let made = make(d = &d, c = &c, info = describe(d = &d, said = &said, replaced = replaced, extent = extent))
+  if made == .error_surface_lost_khr { lose_surface(d = &d, s = &s) }
+  // Drain the queue under Turn.worker when the window is still bound to an old swapchain.
+  if made == .error_native_window_in_use_khr and any(for i in 0..4 { s.chains[i].state != .free }) {
+    s.detached = d.observed(d.vk.queueWaitIdle(d.queue)) == .success
+  }
+  if d.observed(made) != .success { return none }
+  s.replacing = false
+  c.state = .live
+  atomic_exchange(u32, address(s.builds), wrap(s.builds + 1))
+  return k
+}
+
+fn free_place(s: &Block) -> u32 {
+  return first(for i in 0..4 where s.chains[i].state == .free) else none
+}
+
+// Reclaims the oldest retired swapchain after waiting for device idle (used when resize storms exhaust all 4 slots).
+fn take_oldest(d: &Device.Block, s: &Block) -> u32 {
+  let last = min(for i in 0..4 where s.chains[i].state == .retiring { s.chains[i].last }) else { return none }
+  for i in 0..4 {
+    let c = &s.chains[i]
+    if c.state != .retiring or c.last != last { continue }
+    // No subsequent acquire can retire this chain; wait for idle before destroying.
+    if d.observed(d.vk.deviceWaitIdle()) != .success { return none }
+    destroy(d = &d, s = &s, c = &c)
+    wrap(s.retired += 1)
+    return i
+  }
+  return none
+}
+
+// Creates the swapchain and its parts.
+fn make(d: &Device.Block, c: &Chain, info: Vk.SwapchainCreateInfoKHR) -> Vk.Result {
+  let made = d.vk.createSwapchainKHR(info, address(c.handle))
+  if made != .success { return made }
+  c.surface = d.surface
+  c.width = info.imageExtent.width
+  c.height = info.imageExtent.height
+  c.count = 0
+  let filled = fill(d = &d, c = &c)
+  if filled != .success {
+    clear(d = &d, c = &c)
+    return filled
+  }
+  c.use = .shown
+  c.blocked = false
+  c.last = 0
+  return .success
+}
+
+// Retrieves the images, builds views/semaphores, and attaches depth if enabled. After a failure count tells how many
+// images have both, for clear.
+fn fill(d: &Device.Block, c: &Chain) -> Vk.Result {
+  let images = stack([most_images])
+  let got = d.vk.getSwapchainImagesKHR(c.handle, address(images), address(c.images))
+  if got != .success { return got }
+  if d.depth and not d.make_depth(width = c.width, height = c.height, out = &c.depth) { return .not_ready }
+  for i in 0..min(images[0], most_images) {
+    if not d.make_view(image = c.images[i], out = address(c.views[i])) { return .not_ready }
+    let ready = d.vk.createSemaphore(Vk.SemaphoreCreateInfo(), address(c.semaphores[i]))
+    if ready != .success {
+      d.vk.destroyImageView(c.views[i])
+      return ready
+    }
+    c.presented[i] = 0
+    c.count = i + 1
+  }
+  return .success
+}
+
+// Configures the device's way of presentation, minImageCount + 1 images (capped at 8 and maxImageCount), current
+// transform, and opaque alpha when supported.
+fn describe(
+  d: &Device.Block,
+  said: &Vk.SurfaceCapabilitiesKHR,
+  replaced: u64,
+  extent: Vk.Extent2D,
+) -> Vk.SwapchainCreateInfoKHR {
+  let wanted = min(wrap(said.minImageCount + 1), most_images)
+  let alpha = said.supportedCompositeAlpha
+  return Vk.SwapchainCreateInfoKHR(
+    flags = if d.waits then .present_id_2 | .present_wait_2 else .none,
+    surface = d.surface,
+    minImageCount = if said.maxImageCount == 0 then wanted else min(wanted, said.maxImageCount),
+    imageFormat = d.format,
+    imageExtent = extent,
+    imageArrayLayers = 1,
+    imageUsage = .color_attachment,
+    preTransform = said.currentTransform,
+    compositeAlpha = if alpha & .opaque != .none then .opaque else lowest(alpha),
+    presentMode = d.mode,
+    clipped = 1,
+    oldSwapchain = replaced,
+  )
+}
+
+// Returns the lowest set CompositeAlpha flag bit.
+positional fn lowest(of: Vk.CompositeAlphaFlagsKHR) -> Vk.CompositeAlphaFlagsKHR {
+  return Vk.CompositeAlphaFlagsKHR(u32(of) & wrap(0 - u32(of)))
+}
+
+example {
+  lowest(Vk.CompositeAlphaFlagsKHR(0xC)) == Vk.CompositeAlphaFlagsKHR(0x4)
+  lowest(.opaque) == .opaque
+}
+
+/// Enables depth attachments for all live and future swapchains (worker thread only). Sets [d.depth] before allocating
+/// and returns `false` if any live swapchain allocation fails.
+export fn give_depth(d: &Device.Block, s: &Block) -> bool {
+  d.depth = true
+  for i in 0..4 {
+    let c = &s.chains[i]
+    if c.state != .live or c.depth.image != 0 { continue }
+    if not d.make_depth(width = c.width, height = c.height, out = &c.depth) { return false }
+  }
+  return true
+}
+
+/// Destroys swapchain [c] and marks it [State.free], also destroying its surface if replaced and no other slot
+/// references it.
+export fn destroy(d: &Device.Block, s: &Block, c: &Chain) {
+  clear(d = &d, c = &c)
+  if c.surface != d.surface { release_surface(d = &d, s = &s, surface = c.surface) }
+}
+
+fn clear(d: &Device.Block, c: &Chain) {
+  for i in 0..min(c.count, most_images) {
+    d.vk.destroyImageView(c.views[i])
+    d.vk.destroySemaphore(c.semaphores[i])
+  }
+  d.free_depth(&c.depth)
+  d.vk.destroySwapchainKHR(c.handle)
+  c.state = .free
+}
+
+// Keep a lost surface alive until every swapchain created on it is destroyed.
+fn release_surface(d: &Device.Block, s: &Block, surface: u64) {
+  if any(for i in 0..4 { s.chains[i].state != .free and s.chains[i].surface == surface }) { return }
+  d.instance.destroySurfaceKHR(surface)
+}
+
+fn lose_surface(d: &Device.Block, s: &Block) {
+  s.replacing = true
+  release_surface(d = &d, s = &s, surface = d.surface)
+  d.surface = 0
+}
+
+// Worker thread entry points.
+
+/// Waits up to 2 ms for a handover request, retires finished swapchains, and rebuilds when requested.
+// During a handover the frame thread cannot acquire or present until Turn.frame is restored, even after a timeout.
+// Retiring finished chains before building prevents resize storms from exhausting all four slots without a gap.
+export fn work(host: Host, d: &Device.Block, s: &Block) {
+  let _ = host.wait(word = address(s.go), expected = u32(Ask.nothing), timeout = 2000000)
+  let asked = atomic_exchange(Ask, address(s.go), .nothing)
+  retire(host = host, d = &d, s = &s, handed = asked != .nothing)
+  if asked == .nothing { return }
+  if asked == .lost { lose_surface(d = &d, s = &s) }
+  s.detached = false                 // Prior chains were already released by take_built after detach.
+  if d.surface != 0 or Device.new_surface(host = host, d = &d) {
+    s.pending = build(d = &d, s = &s, before = s.current, forced = asked != .check)
+  }
+  atomic_exchange(Turn, address(s.turn), .frame)
+  host.wake(word = address(s.turn), count = 1)
+}
+
+fn retire(host: Host, d: &Device.Block, s: &Block, handed: bool) {
+  var held = handed
+  for i in 0..4 {
+    let c = &s.chains[i]
+    if c.state != .retiring or c.use != .done { continue }
+    if not held and not take_gate(host = host, s = &s) { return }
+    held = true
+    destroy(d = &d, s = &s, c = &c)
+    wrap(s.retired += 1)
+  }
+  if held and not handed { open_gate(host = host, s = &s) }
+}
+
+// Acquires the gate for destruction immediately or waits up to 2 ms for the frame thread to exit.
+fn take_gate(host: Host, s: &Block) -> bool {
+  if atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open { return true }
+  let _ = host.wait(word = address(s.gate), expected = u32(Gate.framing), timeout = 2000000)
+  return atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .destroying) == .open
+}
+
+/// Releases the destruction/frame gate and wakes a waiting thread.
+export fn open_gate(host: Host, s: &Block) {
+  atomic_exchange(Gate, address(s.gate), .open)
+  host.wake(word = address(s.gate), count = 1)
+}
+
+// Frame thread entry points.
+
+/// Acquires the gate for one frame; returns `false` if destruction still holds it after 100 ms.
+export fn enter_frame(host: Host, s: &Block) -> bool {
+  for i in 0..50 {
+    if atomic_compare_exchange(Gate, at = address(s.gate), expected = .open, value = .framing) == .open { return true }
+    let _ = host.wait(word = address(s.gate), expected = u32(Gate.destroying), timeout = 2000000)
+  }
+  return false
+}
+
+/// Promotes [Block.pending] to [Block.current] and marks the displaced swapchain [State.retiring] ([Use.done] if it
+/// never presented). If [Block.detached] is set, marks all retiring swapchains [Use.done].
+export fn take_built(s: &Block) {
+  if s.current != none {
+    let prior = &s.chains[s.current & 3]
+    atomic_exchange(State, address(prior.state), .retiring)
+    // Chains lost before their first acquire have no presents to wait on, so mark them done immediately.
+    if prior.last == 0 { atomic_exchange(Use, address(prior.use), .done) }
+  }
+  s.current = s.pending
+  s.pending = none
+  if s.detached { s.release(greatest(u64)) }
+}
+
+// Restores a deferred rebuild request without downgrading a forced rebuild to a size check.
+fn retry(s: &Block, forced: bool) -> u32 {
+  if forced { rebuild(s = &s) } else { resized(s = &s) }
+  return none
+}
+
+/// Requests an unconditional swapchain rebuild after the current frame.
+export fn rebuild(s: &Block) { atomic_exchange(Ask, address(s.rebuild), .rebuild) }
+
+/// Transfers swapchain ownership to the worker with request [how] and waits up to 1 second for return.
+export fn handover(host: Host, s: &Block, how: Ask) {
+  atomic_exchange(Turn, address(s.turn), .worker)
+  atomic_exchange(Ask, address(s.go), how)
+  host.wake(word = address(s.go), count = 1)
+  for i in 0..10 {
+    if s.turn == .frame { return }
+    let _ = host.wait(word = address(s.turn), expected = u32(Turn.worker), timeout = Pacer.timeout)
+  }
+}
+
+/// Marks all retiring swapchains whose [Chain.last] is at or below [through] as [Use.done].
+export fn release(s: &Block, through: u64) {
+  for i in 0..4 {
+    let c = &s.chains[i]
+    if c.state == .retiring and c.last <= through { atomic_exchange(Use, address(c.use), .done) }
+  }
+}
+
+// Platform thread entry points.
+
+/// Signals that the window size changed so the swapchain extent is checked after the next frame. Does nothing if a
+/// rebuild or lost-surface request is already pending.
+export fn resized(s: &Block) {
+  atomic_compare_exchange(Ask, at = address(s.rebuild), expected = .nothing, value = .check)
+}

@@ -1,0 +1,118 @@
+/// Sides that each have their own units, and units that each carry a queue of orders and the way they have come. So all
+/// units of one side are a loop over that side, and nothing of a unit's size is ever copied.
+module Army
+import Queues
+
+/// Go to a place, or wait there.
+export struct Order {
+  at: fixed64x2 in -64..=64 = (0, 0)      /// where
+  wait: u32 in 0..=600 = 0                /// ticks to stay there
+}
+
+/// One unit.
+export struct Unit {
+  at: fixed64x2 in -64..=64 = (0, 0)      /// where
+  orders: Queues.Queue(Order)             /// what it is to do, in turn
+  stays: u32 in 0..=600 = 0               /// ticks until its next order
+  leader: Side.units.Id                   /// whom it follows while it has nothing to do
+  trail: [fixed64x2 in -64..=64; 8]       /// where it was, the last first
+}
+
+/// One side.
+export struct Side {
+  units: [Unit; ..=100]                   /// its units
+  gold: u32 = 40                          /// what it can spend
+}
+
+const sides_most: u32 = 4
+const price: u32 = 10
+
+state {
+  sides: [Side; sides_most]
+  told: u32 = 0                           // orders that found no room
+}
+
+/// Buys a unit that follows [leader], if there is gold and room for it.
+export fn draft(for_side: &Side, at: fixed64x2 in -64..=64, leader: Side.units.Id) -> Side.units.Id? {
+  if for_side.gold < price { return none }
+  let made = for_side.units.add(Unit(at = at, leader = leader)) else { return none }
+  for_side.gold = for_side.gold - price
+  return made
+}
+
+/// Gives each unit of a side one more order.
+export fn tell(own: &State, side: u32 in 0..sides_most, order: Order) {
+  for u in &own.sides[side].units {
+    if not Queues.push(to = &u.orders, item = order) { own.told = wrap(own.told + 1) }
+  }
+}
+
+fn idle(u: Unit) -> bool { return u.orders.count == 0 and u.stays == 0 }
+
+fn count(of: Side.units, which: fn(u: Unit) -> bool) -> u32 {
+  var n: u32 = 0
+  for u in of { if which(u = u) { n = wrap(n + 1) } }
+  return n
+}
+
+fn walk(u: &Unit, to: fixed64x2 in -64..=64) -> bool {
+  if u.at == to { return true }
+  for i in 0..7 { u.trail[7 - i] = u.trail[6 - i] }
+  u.trail[0] = u.at
+  u.at = clamp(u.at + clamp(to - u.at, (-0.5, -0.5), (0.5, 0.5)))
+  return u.at == to
+}
+
+fn step(u: &Unit) {
+  if u.stays > 0 {
+    u.stays = u.stays - 1
+    return
+  }
+  let next = Queues.get(of = &u.orders, index = 0) else { return }
+  if not walk(u = &u, to = next.at) { return }
+  u.stays = next.wait
+  let done = Queues.pop(from = &u.orders) else { return }
+}
+
+// Who has nothing to do goes where the leader is, as long as there is one.
+fn follow(of: &Side.units) {
+  for (id, u) in of {
+    if not idle(u = u) { continue }
+    let leader = of[u.leader] else { continue }
+    let to = leader.at
+    if let mine = &of[id] { let there = walk(u = &mine, to = to) }
+  }
+}
+
+tick {
+  for i in 0..sides_most {
+    for u in &sides[i].units { step(u = &u) }
+    follow(of = &sides[i].units)
+  }
+}
+
+example {
+  let own = stack(State)
+  let first = draft(for_side = &own.sides[1], at = (5, 0), leader = none) else { return false }
+  let second = draft(for_side = &own.sides[1], at = (8, 0), leader = first) else { return false }
+  own.sides[1].gold == 20
+  tell(own = &own, side = 1, order = Order(at = (3, 4)))
+  tell(own = &own, side = 0, order = Order(at = (9, 9)))
+  for i in 0..60 { tick(own = &own) }
+  count(of = own.sides[1].units, which = (u) { idle(u = u) and u.at == (3, 4) }) == 2
+  // A name is of one unit of one side.
+  own.sides[1].units[first] != none and own.sides[0].units[first] == none
+}
+
+// A side that falls begins anew: its units are gone, with their orders, and who comes in their place is another.
+example {
+  let own = stack(State)
+  let was = draft(for_side = &own.sides[2], at = (1, 1), leader = none) else { return false }
+  tell(own = &own, side = 2, order = Order(at = (9, 9)))
+  own.sides[2] = Side(gold = 90)
+  own.sides[2].units.count == 0
+  let now = draft(for_side = &own.sides[2], at = (0, 0), leader = was) else { return false }
+  own.sides[2].units[was] == none
+  let u = own.sides[2].units[now] else { return false }
+  idle(u = u) and u.trail[7] == (0, 0) and own.sides[2].gold == 80
+}

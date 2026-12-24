@@ -1,0 +1,19 @@
+// A call of a built-in says how many arguments it needs.
+module Counts
+struct Sheep { hp: u32 = 0 }
+state { flock: [Sheep; ..=3] n: u32 = 0 seen: u64 = 0 }
+script knock(at: u32) { wait 3 }
+// says T018 no edit "`min` needs 2 or more arguments and has 1"
+fn least(x: u32) -> u32 { return min(x) }
+fn told() -> u64 {
+  // says T018 no edit "`hash` needs 1 or more arguments and has 0"
+  return hash()
+}
+tick {
+  // says T018 placeholder "`flock.clear` takes no arguments"
+  flock.clear(3)
+  // says T018 placeholder "`flock.add` needs 1 argument and has 2"
+  let _ = flock.add(Sheep(), Sheep())
+  // says T018 placeholder "`knock.stop` takes no arguments"
+  knock.stop(3)
+}

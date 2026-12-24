@@ -1,0 +1,172 @@
+/// Diagnostics for a module and the interface that it implements (`N014`, `N015`, `T025`, `E010`, `E012`).
+module TellConforms
+import Bounds
+import Checking
+import Grammar
+import Lists
+import Pir
+import Spellings
+import TellRanges
+import TellTypes
+
+// Whether the module [node] is to be told something about its interface, at its name.
+positional fn at_header(c: &Checking.Checking, node: u32) -> Grammar.Span? {
+  if not c.final_fault(node) { return none }
+  return header_token(&c, node, 1)
+}
+
+// The token [nth] of the module [node], behind the word `raw` if it has that.
+positional fn header_token(c: &Checking.Checking, node: u32, nth: u32) -> Grammar.Span {
+  let from: u32 = if c.word(node, 0) == "module" then 0 else 1
+  let one = c.tree.tokens.token(wrap(c.tree.node(node).first + from + nth))
+  return (one.start, one.end)
+}
+
+positional fn interface_name(c: &Checking.Checking) -> [u8] {
+  return c.names.text(c.implements)[length("interface ")..] else ""
+}
+
+/// Tells `N015` for a module [node] that implements the interface [asked], which nobody declares.
+export positional fn missing_interface(c: &Checking.Checking, node: u32, asked: [u8]) {
+  if not c.final_fault(node) { return }
+  let from = header_token(&c, node, 2)
+  let at = header_token(&c, node, 3)
+  let best = stack(Spellings.Closest(word = asked))
+  for one in c.shown {
+    let start = length("interface ")
+    if length(one.module) <= start or one.module[0..start] != "interface " { continue }
+    best.offer(one.module[start..])
+  }
+  let near = best.name
+  if near != "" {
+    c.told.book.tell(
+      .N015,
+      at.start,
+      at.end,
+      "Cannot find interface `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      asked,
+      near,
+    )
+    return
+  }
+  let say = "Cannot find interface `{a}`\nhelp: Include the file declaring that interface on the command line."
+  c.told.book.tell(.N015, at.start, at.end, say, asked, "")
+  c.told.book.more(from.start, at.end, "\nplaceholder: ")
+}
+
+/// Tells `E012` for a module [node] that implements an interface for systems without being raw.
+export positional fn raw_implementer(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = header_token(&c, node, 3)
+  let start = c.tree.span(node).start
+  c.told.book.tell(
+    .E012,
+    at.start,
+    at.end,
+    "Only a `raw` module can implement a platform interface\nhelp: Import the interface if you only need to call it.",
+    "",
+    "",
+  )
+  c.told.book.more(start, start, "\nplaceholder: raw ")
+}
+
+positional fn write_names(c: &Checking.Checking, to: &Lists.List(u8), before: [u8], names: [[u8]]) {
+  if length(names) == 0 { return }
+  c.kept.push_all(&to, before)
+  for k in 0..length(names) {
+    c.kept.push_all(&to, if k == 0 then "`" else ", `")
+    c.kept.push_all(&to, names[k])
+    c.kept.push(&to, '`')
+  }
+}
+
+/// Tells `N014` for a module [node] that does not have the functions [missing] of its interface, or shows [extra] ones.
+export positional fn other_names(c: &Checking.Checking, node: u32, missing: [[u8]], extra: [[u8]]) {
+  let at = at_header(&c, node) else { return }
+  let w = stack(Lists.List(u8))
+  write_names(&c, &w, "missing ", missing)
+  write_names(&c, &w, if length(missing) > 0 then "; unexpected " else "unexpected ", extra)
+  c.told.book.c = w.used()
+  let say = "Module `{a}` does not match interface `{b}`: {c}"
+  c.told.book.tell(.N014, at.start, at.end, say, c.own_name(), interface_name(&c))
+}
+
+/// Tells `N014` for a module [node] that has the functions of its interface in another order.
+export positional fn other_order(c: &Checking.Checking, node: u32, own: [[u8]], want: [[u8]]) {
+  let at = at_header(&c, node) else { return }
+  let w = stack(Lists.List(u8))
+  write_names(&c, &w, " exports ", own)
+  c.kept.push_all(&w, ", but interface `")
+  c.kept.push_all(&w, interface_name(&c))
+  write_names(&c, &w, "` declares ", want)
+  c.kept.push_all(&w, " in that order")
+  c.told.book.tell(.N014, at.start, at.end, "Module `{a}`{b}", c.own_name(), w.used())
+}
+
+positional fn name_of(c: &Checking.Checking, at: u32) -> [u8] {
+  return c.names.text((c.functions.get(at) else Checking.Function(outside = "")).name)
+}
+
+// A range belongs to the signature, so that two of one type can differ by it.
+positional fn write_type(c: &Checking.Checking, to: &Lists.List(u8), type: Checking.Said) {
+  c.kept.push_all(&to, TellTypes.name(&c, type.type))
+  let is = c.row(type.type).is
+  if is.form != .plain or not is.kind.is_integer() or c.limits(type.type) == Bounds.full(is.kind) { return }
+  let range = TellRanges.show(&c, is.kind, c.limits(type.type))
+  c.kept.push_all(&to, " in ")
+  // It stands inside the quotes of the signature.
+  c.kept.push_all(&to, range[1..sat(length(range) - 1)] else range)
+}
+
+positional fn write_signature(c: &Checking.Checking, to: &Lists.List(u8), at: u32) {
+  let of = c.functions.get(at) else { return }
+  c.kept.push_all(&to, "fn(")
+  let params = c.params_of(of.params)
+  for k in 0..length(params) {
+    if k > 0 { c.kept.push_all(&to, ", ") }
+    write_type(&c, &to, params[k].type)
+  }
+  c.kept.push_all(&to, ") -> ")
+  if of.gives.type == 0 { c.kept.push_all(&to, "()") } else { write_type(&c, &to, of.gives) }
+}
+
+/// Tells `T025` for the function [own] of the module [node], which takes or gives something else than [want].
+export positional fn other_signature(c: &Checking.Checking, node: u32, own: u32, want: u32) {
+  let at = at_header(&c, node) else { return }
+  let w = stack(Lists.List(u8))
+  c.kept.push_all(&w, c.kept.joined([c.own_name(), ".", name_of(&c, own), "` has signature `"]))
+  write_signature(&c, &w, own)
+  c.kept.push_all(&w, c.kept.joined(["`, but interface `", interface_name(&c), "` declares `"]))
+  write_signature(&c, &w, want)
+  c.told.book.tell(.T025, at.start, at.end, "Function `{a}`", w.used(), "")
+}
+
+/// Tells `T025` for the function [own] of the module [node], which asks more of its parameters than its interface says.
+export positional fn facts_beyond(c: &Checking.Checking, node: u32, own: u32) {
+  let at = at_header(&c, node) else { return }
+  c.told.book.tell(
+    .T025,
+    at.start,
+    at.end,
+    "Function `{a}` says facts of its parameters, and interface `{b}` does not: whoever calls it by the interface proves nothing",
+    name_of(&c, own),
+    interface_name(&c),
+  )
+}
+
+/// Tells `E010` for the function [own] of the module [node], which does more than its interface allows.
+export positional fn effect_beyond(c: &Checking.Checking, node: u32, own: u32, most: Pir.Effect) {
+  let at = at_header(&c, node) else { return }
+  let does = (c.functions.get(own) else Checking.Function(outside = "")).effect
+  let what = if u8(does) & ~u8(Pir.Effect.present) != 0 then "reaches the system"
+      else if u8(most) & u8(Pir.Effect.floats) == 0 then "works with floating-point numbers"
+      else "reaches memory"
+  c.told.book.tell(
+    .E010,
+    at.start,
+    at.end,
+    "Function `{a}` {b}, which its interface does not allow",
+    name_of(&c, own),
+    what,
+  )
+}

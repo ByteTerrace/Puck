@@ -1,0 +1,422 @@
+/// What a command of `puckc` takes from the system that it runs on: memory, files, folders and a thread with a stack
+/// that the checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of
+/// the command until it ends. The module is raw because the system takes and gives addresses.
+raw module Shell
+import Arenas
+import Bytes
+import Crews
+import KeptDigests
+import Lists
+import Os
+import Pages
+import Paths
+import Pens
+import Supplies
+import Texts
+import Views
+
+/// The longest path that a command takes.
+export const longest: u64 = 1000
+
+/// The stack of the thread that a command runs on. The checker walks 200 expressions deep and again for the constants
+/// in them.
+export const stack_bytes: u64 = 256 << 20
+
+/// A path. Views of views can live in no struct of their own.
+export struct Path { text: [u8] = "" }
+
+/// What a command works with.
+export struct Shell {
+  system: Pages.System
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  here: [u8]      /// The folder that the command runs in.
+  tells_memory: bool  /// Whether to say after each phase what memory holds ([MemoryMap]).
+  tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]).
+  last: u64           /// When the last phase ended.
+  start: ptr      // Where the system put the arguments.
+  own: &[u8]      // Room for what [own_digest] gives,
+  knows_own: bool  // and whether it is there.
+}
+
+/// Opens [m] for the process that began with [start].
+export fn open(m: &Shell, start: ptr) -> bool {
+  let from = stack([ptr; 4])
+  Os.memory_functions(to = &from)
+  if Os.system == "win" {
+    m.system.windows(virtual_alloc = from[0], virtual_free = from[1])
+  } else {
+    m.system.linux(map = from[0], protect = from[1], advise = from[2], unmap = from[3])
+  }
+  let word = stack([u8; 1024])
+  let number = Os.variable(name = "PUCK_HASHES", to = &word) else ""
+  m.system.secret = Texts.parse_u64(text = number) else 0
+  let guard = Os.variable(name = "PUCK_GUARD", to = &word) else ""
+  if guard == "1" and not Arenas.guard(by = &m.system) { return false }
+  let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
+  m.tells_memory = map == "1"
+  let kept = Os.variable(name = "PUCK_KEPT", to = &word) else ""
+  m.tells_kept = kept == "1" or kept == "prove"
+  m.last = now()
+  m.start = start
+  if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
+  m.room.open(&m.arena.source)
+  let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
+  m.here = m.room.copy(here)
+  m.own = m.room.zeros(Pens.digest_bytes)
+  return true
+}
+
+/// The arguments of the command behind the name of the program.
+export positional fn arguments(m: &Shell) -> [Path] {
+  let all = stack(Lists.List(Path))
+  let word = stack([u8; 1024])
+  for index in 1..1024 {
+    let one = Os.argument(start = m.start, index = index, to = &word) else { break }
+    m.room.push(&all, Path(text = m.room.copy(one)))
+  }
+  return all.used()
+}
+
+/// The value of the variable [name] of the environment, or nothing.
+export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
+  let word = stack([u8; 1024])
+  let there = Os.variable(name = ended(name, stack([u8; 1024])), to = &word) else { return "" }
+  return m.room.copy(there)
+}
+
+// [text] with the NUL that the system wants behind it. A text that is too long becomes an empty one, which names nothing.
+positional fn ended(text: [u8], to: &[u8; 1024]) -> ptr {
+  let n = if length(text) > longest then 0 else length(text)
+  Views.copy(to = to, from = text[0..n]) else { return address(to) }
+  to[n] = 0 else { return address(to) }
+  return address(to)
+}
+
+/// Whether there is a file at [path].
+export positional fn is_file(path: [u8]) -> bool {
+  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if file == 0 { return false }
+  Os.close(file = file)
+  return not is_folder(path)
+}
+
+/// Whether there is a folder at [path].
+export positional fn is_folder(path: [u8]) -> bool {
+  return Os.is_directory(path = ended(if path == "" then "." else path, stack([u8; 1024])))
+}
+
+/// A file that is read from its start on, a part at a time.
+export struct File {
+  own: u64
+  left: u64  /// How many bytes come after those that were read.
+}
+
+/// Opens [f] at the start of the file at [path]. Returns whether it can be read, and then [close_file] has to follow.
+export positional fn open_file(f: &File, path: [u8]) -> bool {
+  f.own = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if f.own == 0 { return false }
+  if let bytes = Os.file_size(file = f.own) {
+    f.left = bytes
+    return true
+  }
+  f.close_file()
+  return false
+}
+
+/// Gives back what [open_file] took.
+export positional fn close_file(f: &File) { Os.close(file = f.own) }
+
+/// Reads as many bytes as [to] has room for. Returns whether there were as many.
+export positional fn fill(f: &File, to: &[u8]) -> bool {
+  var at: u64 = 0
+  while at < length(to) bound greatest(u32) {
+    let rest = &to[at..] else { break }
+    let got = Os.read(file = f.own, to = &rest) else 0
+    if got == 0 { return false }
+    at = sat(at + got)
+  }
+  f.left = sat(f.left - at)
+  return true
+}
+
+/// What the file at [path] holds, or `none` if it cannot be read.
+export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
+  let file = stack(File)
+  if not file.open_file(path) { return none }
+  let bytes = file.left
+  let made: &[u8] = m.room.zeros(bytes)
+  let is_whole = length(made) == bytes and file.fill(&made)
+  file.close_file()
+  if not is_whole { return none }
+  return made
+}
+
+/// Makes the folders that [path] names on its way to its last part.
+export positional fn make_folders(path: [u8]) {
+  for i in 1..length(path) {
+    if path[i] == '/' {
+      let above = path[0..i] else { break }
+      let _ = Os.make_dir(path = ended(above, stack([u8; 1024])))
+    }
+  }
+}
+
+/// The same, and the name of each folder that it makes lies on the disk when it returns, if the system can do that.
+export positional fn make_lasting_folders(path: [u8]) {
+  var from: u32 = 0
+  for i in 1..length(path) {
+    if path[i] != '/' { continue }
+    let made = path[0..i] else { break }
+    let above = path[0..max(from, 1)] else { break }
+    if Os.create_dir(path = ended(made, stack([u8; 1024]))) {
+      let _ = Os.sync_dir(path = ended(above, stack([u8; 1024])))
+    }
+    from = i
+  }
+}
+
+/// Whether the command got no memory for something. Then what it makes can lack a part, so it writes no more files, and
+/// ends with that ([MemoryMap.say_full]).
+export positional fn lacks(m: &Shell) -> bool { return m.system.lacks != 0 }
+
+/// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
+export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
+  return m.placed(path, bytes, runs, true)
+}
+
+/// The same for a file that says itself whether it is whole, with a digest that who reads it looks at. So nobody waits
+/// until it lies on the disk. If it cannot be written, it is made again another time.
+export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.replace(path, bytes) }
+
+/// The same, and returns whether it is written.
+export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
+  return m.placed(path, bytes, false, false)
+}
+
+positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool) -> bool {
+  if m.lacks() { return false }
+  make_folders(path)
+  let name = stack([u8; 32])
+  let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])
+  let at = ended(draft, stack([u8; 1024]))
+  let file = Os.open_new(path = at)
+  if file == 0 { return false }
+  let whole = Os.write(file = file, bytes = bytes)
+  Os.close(file = file)
+  if runs { let _ = Os.make_executable(path = at) }
+  let to = ended(path, stack([u8; 1024]))
+  if whole and (if lasts then Os.rename(from = at, to = to) else Os.replace(from = at, to = to)) { return true }
+  let _ = Os.remove(path = at)
+  return false
+}
+
+/// Takes the file at [path] away.
+export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, stack([u8; 1024]))) }
+
+/// Takes the folder at [path] away if it is empty.
+export positional fn remove_folder(path: [u8]) { let _ = Os.remove_dir(path = ended(path, stack([u8; 1024]))) }
+
+// Where the names of a folder go.
+struct Names { shell: ptr folder: ptr to: ptr }
+
+fn put_name(given: ptr, name: ptr) {
+  let n = &view_from_pointer(&[Names], given, 1)[0]
+  let m = &view_from_pointer(&[Shell], n.shell, 1)[0]
+  let to = &view_from_pointer(&[Lists.List(Path)], n.to, 1)[0]
+  let folder = view_from_pointer([Path], n.folder, 1)[0].text
+  let front = if folder == "" then "" else m.room.joined([folder, "/"])
+  m.room.push(&to, Path(text = m.room.joined([front, Bytes.borrow_c_string(p = name)])))
+}
+
+/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to].
+export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.List(Path)) {
+  let named = stack([Path; 1])
+  named[0] = Path(text = folder)
+  let n = stack(Names)
+  n.shell = address(m)
+  n.folder = address(named)
+  n.to = address(to)
+  let at = ended(if folder == "" then "." else folder, stack([u8; 1024]))
+  let _ = if folders then Os.each_directory(path = at, given = address(n), visit = address(put_name))
+      else Os.each_file(path = at, given = address(n), visit = address(put_name))
+}
+
+/// Puts the paths of all files under [folder] whose names end with [end] behind [to], in the order of their paths.
+export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) {
+  let from = to.count
+  let waiting = stack(Lists.List(Path))
+  m.room.push(&waiting, Path(text = folder))
+  let files = stack(Lists.List(Path))
+  var next: u32 = 0
+  while next < waiting.count bound greatest(u32) {
+    let one = waiting.used()[next] else { break }
+    next += 1
+    m.list(one.text, true, &waiting)
+    m.list(one.text, false, &files)
+  }
+  for one in files.used() { if Texts.ends_with(text = one.text, end = end) { m.room.push(&to, one) } }
+  let found = &to.used()[from..to.count] else { return }
+  sort_paths(&m, &found)
+}
+
+/// Sorts [paths] by their bytes.
+export positional fn sort_paths(m: &Shell, paths: &[Path]) {
+  m.room.sort(items = &paths, less = (a, b) { Views.is_less(a = a.text, b = b.text) })
+}
+
+/// [path] from the root on, without `.` and `..`, with `/` between its parts.
+export positional fn whole(m: &Shell, path: [u8]) -> [u8] {
+  let to: &[u8] = m.room.zeros(sat(sat(length(m.here) + length(path)) + 2))
+  return Paths.whole(path = path, here = m.here, to = &to) else ""
+}
+
+/// [path] as one opens it from the folder that the command runs in: without that folder if it lies in it.
+export positional fn shown(m: &Shell, path: [u8]) -> [u8] {
+  let all = m.whole(path)
+  if all == m.here { return "." }
+  let n = length(m.here)
+  let is_in = (all[0..n] else "") == m.here and (all[n] else ' ') == '/'
+  if not is_in { return all }
+  return all[n + 1..] else all
+}
+
+/// The digest of the program that runs, which says which compiler this is, or nothing if its file cannot be read.
+export positional fn own_digest(m: &Shell) -> [u8] {
+  if not m.knows_own {
+    let mark = m.arena.mark()
+    let bytes = m.read(m.own_path()) else { return "" }
+    let to = &m.own[0..Pens.digest_bytes] else { return "" }
+    KeptDigests.hash(bytes, to)
+    m.arena.reset(mark)
+    m.knows_own = true
+  }
+  return m.own
+}
+
+/// The path of the program that runs.
+export positional fn own_path(m: &Shell) -> [u8] {
+  let there = Os.own_path(to = stack([u8; 1024])) else { return "" }
+  return m.whole(there)
+}
+
+/// Writes [text] to where the command says things.
+export positional fn say(text: [u8]) { let _ = Os.out(text = text) }
+
+/// Says [number] in digits.
+export positional fn say_number(number: u64) { say(Texts.decimal(number, stack([u8; Texts.longest_number]))) }
+
+/// Writes [text] to where the command says what went wrong.
+export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }
+
+/// The nanoseconds of a clock that only goes forward.
+export fn now() -> u64 { return Os.now_ns() }
+
+/// Says how long the phase [name] took that ends now, if `PUCK_KEPT` asks for that.
+export positional fn lap(m: &Shell, name: [u8]) {
+  if not m.tells_kept { return }
+  let time = now()
+  let tenths: u64 = sat(time - m.last) / 100000
+  warn(m.room.joined([name, " took ", m.room.decimal(tenths / 10), ".", m.room.decimal(tenths % 10), " ms\n"]))
+  m.last = time
+}
+
+/// The name of this system: `win` or `linux`.
+export const system = Os.system
+
+/// What the names of programs end in here.
+export const suffix = Os.suffix
+
+// ---- The thread
+
+foreign puck { fn work(start: ptr) -> u32 }
+
+struct Task { work: ptr start: ptr code: u32 done: u32 }
+
+fn run_task(given: ptr) -> u32 {
+  let t = &view_from_pointer(&[Task], given, 1)[0]
+  t.code = work(at = t.work, start = t.start)
+  atomic_exchange(u32, address(t.done), 1)
+  Os.wake(at = address(t.done), count = 1)
+  return 0
+}
+
+/// Runs the function at [work], which takes [start] and gives an exit code, on a thread with a deep stack, and waits
+/// for it.
+export fn run(work: ptr, start: ptr) -> u32 {
+  let t = stack(Task)
+  t.work = work
+  t.start = start
+  if not Os.thread(start = address(run_task), given = address(t), stack = stack_bytes) { return 1 }
+  while atomic_add(u32, address(t.done), 0) == 0 unbounded {
+    let _ = Os.wait_u32(at = address(t.done), expected = 0, timeout = greatest(u64))
+  }
+  return t.code
+}
+
+const most_tasks: u32 = 1 << 20
+
+// The stack of a thread that [together] starts. Linux counts all of it as memory of the program from the start, so it is
+// no larger than what runs there can need: the linker finds less than 3 MiB for each of the tasks (`Linked.stack`
+// without what it allows for the system).
+const crew_stack: u64 = 6 << 20
+
+// The most threads of a crew. Each works in some 10 MB of its own, and with more of them a link of the compiler would
+// hold more while it makes the code of functions than it does anywhere.
+const most_threads: u32 = 4
+
+// The threads that do the work of [together]: which of [given] comes next, and how many are still at work.
+struct Crew { work: ptr given: ptr count: u32 next: u32 busy: u32 }
+
+fn join_crew(given: ptr) -> u32 {
+  let c = &view_from_pointer(&[Crew], given, 1)[0]
+  let all = view_from_pointer([u64], c.given, min(c.count, most_tasks))
+  while true bound greatest(u32) {
+    let one = all[atomic_add(u32, address(c.next), 1)] else { break }
+    let _ = work(at = c.work, start = ptr(one))
+  }
+  if atomic_add(u32, address(c.busy), greatest(u32)) == 1 { Os.wake(at = address(c.busy), count = 1) }
+  return 0
+}
+
+/// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a
+/// time on a processor with several cores, and waits for all. What one works with no other may touch.
+export positional fn together(m: &Shell, task: ptr, given: [u64]) {
+  let count: u32 = clamp(length(given))
+  let c = stack(Crew)
+  c.work = task
+  c.given = address(given)
+  c.count = count
+  c.busy = 1
+  // This thread works too.
+  for _ in 1..min(m.cores(), count) {
+    let _ = atomic_add(u32, address(c.busy), 1)
+    if Os.thread(start = address(join_crew), given = address(c), stack = crew_stack) { continue }
+    let _ = atomic_add(u32, address(c.busy), greatest(u32))
+    break
+  }
+  let _ = join_crew(given = address(c))
+  while true unbounded {
+    let left = atomic_add(u32, address(c.busy), 0)
+    if left == 0 { break }
+    let _ = Os.wait_u32(at = address(c.busy), expected = left, timeout = greatest(u64))
+  }
+}
+
+fn run_together(given: ptr, task: ptr, all: ptr, count: u32) {
+  let m = &view_from_pointer(&[Shell], given, 1)[0]
+  m.together(task, view_from_pointer([u64], all, min(count, most_tasks)))
+}
+
+/// The threads of this command, for [Crews.run]. [m] has to stay where it is.
+export positional fn crew(m: &Shell) -> Crews.Crew {
+  return Crews.Crew(
+    call = u64(address(run_together)),
+    given = u64(address(m)),
+    by = u64(address(m.system)),
+    cores = m.cores(),
+  )
+}
+
+// How many threads work at a time. The guard of arenas is for one.
+positional fn cores(m: &Shell) -> u32 { return if m.system.guard != null then 1 else min(Os.cores(), most_threads) }

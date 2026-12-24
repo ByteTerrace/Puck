@@ -1,0 +1,18 @@
+module Bad
+struct Rail { from: u32 to: u32 }
+const rails: [Rail] = [Rail(from = 1, to = 2), Rail(from = 3, to = 4)]
+const grid: [[u8; 2]; 2] = [[1, 2], [3, 4]]
+fn sums() -> u32 {
+  var all: u32 = 0
+  // says T048 placeholder
+  for r in &rails { sat(all += r.from) }
+  // says T048 placeholder
+  for (at, r) in rails { sat(all += r.from) }
+  // says N011 placeholder
+  for r in rails { r.from = 3 }
+  // says T048 placeholder
+  for row in grid { sat(all += u32(row[0])) }
+  // says N010 suggestion
+  for r in rails { sat(all += r.fro) }
+  return all
+}

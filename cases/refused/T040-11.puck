@@ -1,0 +1,4 @@
+raw module Wrong
+// says T040 placeholder
+struct B { v: fixed64xN } where T in fractional, N in 2..=3
+export fn f(b: B(2)) -> fixed64 { return b.v.x }

@@ -1,0 +1,16 @@
+module Tank
+state {
+  millilitres: u64 = 0
+  level: u8 = 0
+  retired litres
+}
+world A {
+  rate 60
+  Tank()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
+world B {
+  rate 60
+  Tank()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

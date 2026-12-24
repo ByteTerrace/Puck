@@ -1,0 +1,157 @@
+/// Paths as text: which part names the file, which the folder, and one path from the root on. The parts of a path stand
+/// between `/` or `\`, as either system writes them. Nothing here asks a system whether a path leads anywhere.
+module Paths
+import Texts
+import Views
+
+fn is_between(c: u8) -> bool { return c == '/' or c == '\\' }
+
+/// Returns whether [path] begins at the root of a disk: with `/`, or with the letter of a drive and a `:`.
+export positional fn is_whole(path: [u8]) -> bool {
+  let first = path[0] else { return false }
+  return first == '/' or (Texts.is_letter(c = first) and (path[1] else ' ') == ':')
+}
+
+// Where the last part of [path] begins.
+fn name_at(path: [u8]) -> u64 in 0..=length(path) {
+  var from: u64 = 0
+  for k in 0..length(path) { if is_between(c = path[k]) { from = k + 1 } }
+  return min(from, length(path))
+}
+
+/// Returns the part of [path] behind its last `/` or `\`, or all of it if it has none.
+export positional fn name_of(path: [u8]) -> [u8] { return path[name_at(path = path)..] }
+
+/// Returns the part of [path] before its last `/` or `\`, or an empty one if it has none.
+export positional fn folder_of(path: [u8]) -> [u8] { return path[0..sat(name_at(path = path) - 1)] }
+
+example {
+  name_of("a/b/c.puck") == "c.puck" and folder_of("a/b/c.puck") == "a/b"
+  name_of("C:\\a\\b") == "b" and folder_of("C:\\a\\b") == "C:\\a"
+  name_of("c.puck") == "c.puck" and folder_of("c.puck") == ""
+  name_of("a/") == "" and folder_of("a/") == "a" and folder_of("/a") == "" and name_of("") == ""
+  is_whole("/a")
+      and is_whole("C:/a")
+      and is_whole("C:")
+      and not is_whole("a/b")
+      and not is_whole("")
+      and not is_whole("5:30")
+}
+
+property(path: [u8; 6], count: u32 in 0..=6) {
+  let all = path[0..count]
+  let name = name_of(all)
+  let folder = folder_of(all)
+  not any(for c in name { is_between(c = c) })
+  if length(name) == length(all) { return folder == "" }
+  length(folder) + 1 + length(name) == length(all) and is_between(c = all[length(folder)])
+  all[0..length(folder)] == folder and all[length(folder) + 1..] == name
+}
+
+// How much of its room [whole] has filled, and whether all went in.
+struct Made { used: u64 = 0 fits: bool = true }
+
+fn put(to: &[u8], own: &Made, c: u8) {
+  to[own.used] = c else {
+    own.fits = false
+    return
+  }
+  sat(own.used += 1)
+}
+
+// Puts [part] behind the parts that [to] has. [begins] says whether the path begins with a `/`, and [is_first] whether
+// this is the first part of it, where an empty one is that `/`.
+fn put_part(part: [u8], to: &[u8], own: &Made, begins: bool, is_first: bool) {
+  if part == ".." {
+    var at = own.used
+    while at > 0 bound Views.most {
+      at -= 1
+      if (to[at] else '/') == '/' { break }
+    }
+    // What no `/` stands before is a drive, or a name in a folder that is not whole.
+    if at == 0 and not begins and is_whole(to[0..own.used] else "") { return }
+    own.used = at
+    return
+  }
+  if part == "." or (part == "" and not is_first) { return }
+  if own.used > 0 or (part != "" and begins) { put(to = &to, own = &own, c = '/') }
+  for c in part { put(to = &to, own = &own, c = c) }
+}
+
+// Puts the parts of [text] behind those that [to] has. [leads] says whether [text] is the front of the path.
+fn put_parts(text: [u8], to: &[u8], own: &Made, begins: bool, leads: bool) {
+  var from: u64 = 0
+  for k in 0..length(text) {
+    if not is_between(c = text[k]) { continue }
+    put_part(part = text[from..k] else "", to = &to, own = &own, begins = begins, is_first = leads and from == 0)
+    from = k + 1
+  }
+  put_part(part = text[from..], to = &to, own = &own, begins = begins, is_first = leads and from == 0)
+}
+
+/// Returns [path] from the root on, in [to]: behind [here], the folder that it is meant from, unless it [is_whole]
+/// already; without `.`, `..` and empty parts; and with `/` between its parts. A `..` at the root leads nowhere and is
+/// left out. Returns `none` if [to] is too short, which it is not with one byte more than both texts have.
+export fn whole(path: [u8], here: [u8], to: &[u8]) -> [u8]? {
+  let is_alone = is_whole(path)
+  let front = if is_alone then path else here
+  let begins = (front[0] else '/') == '/'
+  let own = stack(Made)
+  if not is_alone { put_parts(text = here, to = &to, own = &own, begins = begins, leads = true) }
+  put_parts(text = path, to = &to, own = &own, begins = begins, leads = is_alone)
+  if not own.fits { return none }
+  return to[0..own.used] else none
+}
+
+fn is_made(path: [u8], here: [u8], made: [u8]) -> bool {
+  return whole(path = path, here = here, to = stack([u8; 40])) == made
+}
+
+example {
+  is_made(path = "b/c.puck", here = "/home/a", made = "/home/a/b/c.puck")
+  is_made(path = "..\\b\\.\\c", here = "C:/x/y", made = "C:/x/b/c")
+  is_made(path = "D:\\b//c/", here = "C:/x", made = "D:/b/c")
+  is_made(path = "/a/../../b", here = "/x", made = "/b") and is_made(path = "", here = "/x/", made = "/x")
+  is_made(path = "C:/a/../../b", here = "/x", made = "C:/b") and is_made(path = "../..", here = "C:/x", made = "C:")
+  is_made(path = "a", here = "", made = "/a") and is_made(path = "/", here = "/x", made = "")
+  whole(path = "abc", here = "/x", to = stack([u8; 5])) == none
+  whole(path = "abc", here = "/x", to = stack([u8; 6])) == "/x/abc"
+}
+
+// Whether [made] has no `\`, and no `.`, `..` or empty part behind its front.
+fn is_plain(made: [u8]) -> bool {
+  var from: u64 = 0
+  for k in 0..length(made) {
+    if made[k] == '\\' { return false }
+    if made[k] != '/' { continue }
+    let part = made[from..k] else ""
+    if part == "." or part == ".." or (part == "" and from > 0) { return false }
+    from = k + 1
+  }
+  let last = made[from..]
+  return last != "." and last != ".." and (last != "" or from == 0)
+}
+
+// The bytes that a path is taken apart by, and two that are a drive or a name.
+const marks: [u8; 8] = ['a', 'C', ':', '/', '\\', '/', '.', '.']
+const folders: [[u8]] = ["", "/", "/x", "/x/y/", "C:", "C:/x", "C:\\x\\y"]
+
+// What is made is plain, begins at the root that it is meant from, and is itself made of itself. It is the same whether
+// the folder is given beside the path or in front of it.
+property(drawn: u32, count: u32 in 0..=8, which: u32 in 0..length(folders)) {
+  let text = stack([u8; 8])
+  for i in 0..8 { text[i] = marks[(drawn >> (3 * i)) & 7] }
+  let path: [u8] = text[0..count]
+  let here = folders[which]
+  let made = whole(path = path, here = here, to = stack([u8; 24])) else { return false }
+  is_plain(made = made)
+  let front = if is_whole(path) then path else here
+  if (front[0] else '/') == '/' { (made[0] else '/') == '/' } else { (made[0..2] else "") == (front[0..2] else "/") }
+  whole(path = made, here = "", to = stack([u8; 24])) == made
+  if is_whole(path) { return true }
+  let both = stack([u8; 24])
+  Views.copy(to = &both, from = here)
+  both[length(here)] = '/'
+  Views.copy(to = both[length(here) + 1..], from = path)
+  whole(path = both[0..length(here) + 1 + count], here = "", to = stack([u8; 24])) == made
+}

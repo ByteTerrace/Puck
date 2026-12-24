@@ -1,0 +1,418 @@
+/// What one `.puck` file declares for calls of an operating system, read with the parser of the compiler. The module is
+/// raw because [Shell] is.
+raw module Ours
+import Excerpts
+import Grammar
+import Integers
+import Lists
+import Models
+import Shell
+import Texts
+import Words
+
+/// A name that our code looks a function up by, and the library that it asks, or an empty text.
+export struct Sought { name: [u8] = "" library: [u8] = "" }
+
+/// A foreign function of ours with the official names that its calls look up. It is [called] by the system if it has a
+/// body.
+export struct Function {
+  said: Models.Function = Models.Function() real: [Sought] = [] called: bool = false line: u32 = 0
+}
+
+/// What a member, or a local value of the function [within], is given.
+export struct Given { within: [u8] = "" name: [u8] = "" value: u32 = 0 }
+
+/// A file of ours.
+export struct Ours {
+  path: [u8]
+  source: [u8]
+  parsed: Grammar.Parsed
+  functions: Lists.List(Function)
+  given: Lists.List(Given)
+  // The text with every run of blanks as one, to find code in it however it is broken into lines, and where each byte
+  // of it stands in the file.
+  flat: Lists.List(u8)
+  places: Lists.List(u32)
+}
+
+positional fn kind(o: &Ours, node: u32) -> Grammar.SyntaxKind { return o.parsed.tree.kind(node) }
+positional fn next(o: &Ours, node: u32) -> u32 { return o.parsed.tree.node(node).next }
+
+// The part of [node] behind the part [after], or its first if that is [node] itself. 0 if there is none.
+positional fn part(o: &Ours, node: u32, after: u32) -> u32 {
+  let at = if after == node then sat(node + 1) else o.next(after)
+  return if at < o.next(node) then at else 0
+}
+
+// The first part of [node] of the kind [wanted], or 0.
+positional fn child(o: &Ours, node: u32, wanted: Grammar.SyntaxKind) -> u32 {
+  var at = o.part(node, node)
+  while at != 0 bound greatest(u32) {
+    if o.kind(at) == wanted { return at }
+    at = o.part(node, at)
+  }
+  return 0
+}
+
+positional fn last(o: &Ours, node: u32) -> u32 {
+  var found = node
+  var at = o.part(node, node)
+  while at != 0 bound greatest(u32) {
+    found = at
+    at = o.part(node, at)
+  }
+  return found
+}
+
+// The text of a node from its first token to its last.
+positional fn text(o: &Ours, node: u32) -> [u8] {
+  let one = o.parsed.tree.node(node)
+  if one.end <= one.first { return "" }
+  let from = o.parsed.tree.tokens.token(one.first).start
+  return o.source[from..o.parsed.tree.tokens.token(one.end - 1).end] else ""
+}
+
+// The token [nth] of [node] itself that is a name.
+positional fn word(o: &Ours, node: u32, nth: u32) -> [u8] {
+  let at = o.parsed.tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
+  return o.parsed.tree.tokens.text(at)
+}
+
+// The text that [node] itself has in quotes. Our code ends some with a NUL for C.
+positional fn quoted(o: &Ours, node: u32) -> [u8] {
+  let at = o.parsed.tree.own_token_of(id = node, kind = .String, nth = 0) else { return "" }
+  let whole = o.parsed.tree.tokens.value(at)
+  let end = first_position(for c in whole where c == 0) else { return whole }
+  return whole[0..end]
+}
+
+// The name that a function, a struct or another item declares: the first word behind those that say what it is.
+positional fn declared(o: &Ours, node: u32) -> [u8] {
+  for nth in 0..8 {
+    let one = o.word(node, nth)
+    if one == "" { return "" }
+    if one != "export" and one != "positional" and one != "fn" and one != "struct" and one != "enum" { return one }
+  }
+  return ""
+}
+
+positional fn line(o: &Ours, node: u32) -> u32 {
+  let first = o.parsed.tree.node(node).first
+  return Excerpts.position(o.source, o.parsed.tree.tokens.token(first).start).line
+}
+
+/// Reads the file [path] of the folder [home]. Returns `false` once it said why it cannot.
+export positional fn read(m: &Shell.Shell, home: [u8], path: [u8], o: &Ours) -> bool {
+  let whole = m.room.joined([home, "/", path])
+  o.path = path
+  o.source = m.read(whole) else {
+    Models.told(&m, ["cannot read `", whole, "`"])
+    return false
+  }
+  let is_read = Grammar.read(source = o.source, to = &o.parsed, from = &m.room.from)
+  let module = o.child(0, .Module)
+  if not is_read or o.parsed.book.mistakes.count != 0 or module == 0 {
+    Models.told(&m, ["`", path, "` holds no module that can be read"])
+    return false
+  }
+  var item = o.part(module, module)
+  while item != 0 bound greatest(u32) {
+    gather(&m, &o, item, if o.kind(item) == .Function then o.declared(item) else "")
+    item = o.part(module, item)
+  }
+  item = o.part(module, module)
+  while item != 0 bound greatest(u32) {
+    if o.kind(item) == .Foreign and o.word(item, 1) != "puck" {
+      let library = o.quoted(item)
+      var one = o.part(item, item)
+      while one != 0 bound greatest(u32) {
+        if o.kind(one) == .ForeignFunction and not add(&m, &o, module, one, library) { return false }
+        one = o.part(item, one)
+      }
+    }
+    item = o.part(module, item)
+  }
+  for i in 0..length(o.source) {
+    let c = o.source[i] else { break }
+    if c > ' ' {
+      m.room.push(&o.flat, c)
+    } else {
+      if o.flat.count == 0 or (o.flat.get(o.flat.count - 1) else 0) == ' ' { continue }
+      m.room.push(&o.flat, ' ')
+    }
+    m.room.push(&o.places, u32(i))
+  }
+  return true
+}
+
+// Notes what each `let` and assignment in [item] gives.
+positional fn gather(m: &Shell.Shell, o: &Ours, item: u32, within: [u8]) {
+  for node in item..o.next(item) {
+    if o.kind(node) == .Let and o.part(node, node) != 0 {
+      let name = o.word(node, 1)
+      if name != "" { m.room.push(&o.given, Given(within = within, name = name, value = o.last(node))) }
+    }
+    if o.kind(node) == .Assign {
+      let to = o.part(node, node)
+      let name = if to == 0 then "" else o.key(to)
+      let value = if to == 0 then 0 else o.part(node, to)
+      if name != "" and value != 0 {
+        m.room.push(&o.given, Given(within = if o.kind(to) == .Name then within else "", name = name, value = value))
+      }
+    }
+  }
+}
+
+// The name of a local value or a member, or an empty text for anything else.
+positional fn key(o: &Ours, node: u32) -> [u8] {
+  if o.kind(node) == .Name { return o.text(node) }
+  if o.kind(node) != .Select { return "" }
+  let whole = o.text(node)
+  var from: u64 = 0
+  for i in 0..length(whole) { if whole[i] == '.' { from = i + 1 } }
+  return whole[from..]
+}
+
+positional fn add(m: &Shell.Shell, o: &Ours, module: u32, node: u32, library: [u8]) -> bool {
+  let name = o.declared(node)
+  let all = stack(Lists.List(Models.Parameter))
+  let parameters = o.child(node, .Parameters)
+  var one = if parameters == 0 then 0 else o.part(parameters, parameters)
+  while one != 0 bound greatest(u32) {
+    if o.kind(one) == .Parameter {
+      let type = o.part(one, one)
+      if type == 0 { return false }
+      let own = scalar(&m, o.text(type)) else { return false }
+      m.room.push(&all, Models.Parameter(name = o.word(one, 0), type = own))
+    }
+    one = o.part(parameters, one)
+  }
+  var result = Models.Kind()
+  let type = if o.child(node, .NamedType) != 0 then o.child(node, .NamedType) else o.child(node, .RangedType)
+  if type != 0 { result = scalar(&m, o.text(type)) else { return false } }
+  let called = o.child(node, .Block) != 0
+  let real = stack(Lists.List(Sought))
+  let renamed = o.quoted(node)
+  if library != "" and not called {
+    m.room.push(&real, Sought(name = if renamed == "" then name else renamed, library = library))
+  }
+  if library == "" and not called { look_up(&m, &o, module, name, &real) }
+  let is_open = parameters != 0 and o.parsed.tree.own_token_of(id = parameters, kind = .Ellipsis, nth = 0) != none
+  m.room.push(
+    &o.functions,
+    Function(
+      said = Models.Function(
+        name = name,
+        library = library,
+        parameters = all.used(),
+        result = result,
+        variadic = is_open,
+      ),
+      real = real.used(),
+      called = called,
+      line = o.line(node),
+    ),
+  )
+  return true
+}
+
+positional fn scalar(m: &Shell.Shell, type: [u8]) -> Models.Kind? {
+  if type == "ptr" { return Models.Kind(shape = .pointer, bytes = 8, name = "ptr") }
+  if type == "bool" { return Models.Kind(shape = .integer, bytes = 1, name = "bool") }
+  if type == "float32" { return Models.Kind(shape = .real, bytes = 4, signed = true, name = "float32") }
+  let sign = type[0] else 0
+  let bits = Texts.parse_u64(text = type[1..] else "") else 0
+  if (sign != 'u' and sign != 'i') or bits == 0 or bits > 64 {
+    Models.told(&m, ["`", type, "` is no type of a foreign function that this tool knows"])
+    return none
+  }
+  return Models.Kind(shape = .integer, bytes = u32(bits / 8), signed = sign == 'i', name = type)
+}
+
+// Finds the names that the first argument of the calls of [function], `at = p`, is looked up by.
+positional fn look_up(m: &Shell.Shell, o: &Ours, module: u32, function: [u8], to: &Lists.List(Sought)) {
+  var item = o.part(module, module)
+  while item != 0 bound greatest(u32) {
+    let within = if o.kind(item) == .Function then o.declared(item) else ""
+    for node in item..o.next(item) {
+      if o.kind(node) != .Invoke or o.text(o.part(node, node)) != function { continue }
+      let arguments = o.child(node, .Arguments)
+      let first = if arguments == 0 then 0 else o.part(arguments, arguments)
+      if first != 0 { follow(&m, &o, module, o.last(first), within, &to) }
+    }
+    item = o.part(module, item)
+  }
+}
+
+// A value that is still followed.
+struct Step { value: u32 = 0 within: [u8] = "" left: u32 = 0 }
+
+positional fn follow(m: &Shell.Shell, o: &Ours, module: u32, value: u32, within: [u8], to: &Lists.List(Sought)) {
+  let steps = stack(Lists.List(Step))
+  m.room.push(&steps, Step(value = value, within = within, left = 4))
+  var at: u32 = 0
+  while at < steps.count bound greatest(u32) {
+    let step = steps.get(at) else { return }
+    at += 1
+    if o.kind(step.value) == .Invoke {
+      let one = stack(Sought)
+      o.texts(step.value, &one)
+      let callee = o.text(o.part(step.value, step.value))
+      var item = o.part(module, module)
+      while item != 0 bound greatest(u32) {
+        if o.kind(item) == .Function and o.declared(item) == callee { o.texts(item, &one) }
+        item = o.part(module, item)
+      }
+      if one.name != "" and all(for it in to.used() { it.name != one.name }) {
+        m.room.push(&to, Sought(name = one.name, library = one.library))
+      }
+      continue
+    }
+    let name = o.key(step.value)
+    if step.left == 0 or name == "" { continue }
+    let home = if o.kind(step.value) == .Name then step.within else ""
+    for one in o.given.used() {
+      if one.name == name and one.within == home {
+        m.room.push(&steps, Step(value = one.value, within = step.within, left = step.left - 1))
+      }
+    }
+  }
+}
+
+// Notes the first name and the first library among the texts in [node], where [to] has none yet.
+positional fn texts(o: &Ours, node: u32, to: &Sought) {
+  for one in node..o.next(node) {
+    if o.kind(one) != .Text { continue }
+    let text = o.quoted(one)
+    let is_file = Texts.find(text = text, part = ".dll") != none or Texts.find(text = text, part = ".so") != none
+    if is_file and to.library == "" { to.library = text }
+    if not is_file and to.name == "" { to.name = text }
+  }
+}
+
+/// A member of a structure of ours. It is [whole] if it is one number.
+export struct Member { name: [u8] = "" offset: u32 = 0 bytes: u32 = 0 whole: bool = false }
+
+/// What a structure of ours takes, and the [line] that it begins at, which is 0 if there is no such structure.
+export struct Size { bytes: u32 = 0 align: u32 = 1 line: u32 = 0 }
+
+/// Lays out the structure [name] as the compiler does, and puts its members into [to].
+export positional fn structure(
+  m: &Shell.Shell,
+  o: &Ours,
+  name: [u8],
+  to: &Lists.List(Member),
+) -> Size depth 16 bound 4096 {
+  let module = o.child(0, .Module)
+  var made = Size()
+  var item = o.part(module, module)
+  while item != 0 bound greatest(u32) {
+    if o.kind(item) != .Struct or o.declared(item) != name {
+      item = o.part(module, item)
+      continue
+    }
+    made.line = o.line(item)
+    var one = o.part(item, item)
+    while one != 0 bound greatest(u32) {
+      if o.kind(one) == .Member {
+        var type = o.part(one, one)
+        var times: u32 = 1
+        for _ in 0..8 {
+          if o.kind(type) == .ArrayType {
+            let inner = o.part(type, type)
+            let count = Texts.parse_u64(text = o.text(o.part(type, inner))) else 0
+            times = u32(min(u64(times) * min(count, 1 << 20), 1 << 20))
+            type = inner
+          } else if o.kind(type) == .RangedType {
+            type = o.part(type, type)
+          } else {
+            break
+          }
+        }
+        let bytes = number_bytes(o.text(type))
+        let inner = stack(Lists.List(Member))
+        let own = if bytes != 0 then Size(bytes = bytes, align = min(bytes, 8))
+            else structure(&m, &o, o.text(type), &inner)
+        let offset = rounded(made.bytes, own.align)
+        let all = sat(own.bytes * times)
+        m.room.push(
+          &to,
+          Member(
+            name = o.word(one, 0),
+            offset = offset,
+            bytes = all,
+            whole = bytes != 0 and o.kind(o.part(one, one)) != .ArrayType,
+          ),
+        )
+        made.bytes = sat(offset + all)
+        made.align = max(made.align, own.align)
+      }
+      one = o.part(item, one)
+    }
+    made.bytes = rounded(made.bytes, made.align)
+    return made
+  }
+  return made
+}
+
+/// [n] rounded up to a multiple of [to], or the greatest number if none is left.
+export positional fn rounded(n: u32, to: u32) -> u32 {
+  return Integers.align_up(x = n, to = max(to, 1)) else greatest(u32)
+}
+
+positional fn number_bytes(type: [u8]) -> u32 {
+  if type == "ptr" { return 8 }
+  if type == "bool" { return 1 }
+  if type == "float32" { return 4 }
+  if type == "float64" or type == "fixed64" { return 8 }
+  let sign = type[0] else 0
+  if sign != 'u' and sign != 'i' { return 0 }
+  return u32(min(Texts.parse_u64(text = type[1..] else "") else 0, 64) / 8)
+}
+
+/// Where a number of our code stands.
+export struct Written { text: [u8] = "" line: u32 = 0 }
+
+/// Finds the number that [piece] marks, as `kind = <0x3000>`. Returns `false` where the file does not have that piece.
+/// What stands around it counts, so that a changed number is a difference and not a lost piece.
+export positional fn written(o: &Ours, piece: [u8], to: &Written) -> bool {
+  // The mark is the first `<` with a number up to a `>`.
+  var open: u64 = 0
+  while true bound 4096 {
+    let mark = Texts.find(text = piece[open..] else "", part = "<") else { return false }
+    let front = sat(open + mark)
+    let marked = stack(Texts.Cursor(rest = piece[front + 1..] else ""))
+    let number = marked.read_until('>') else { return false }
+    if Models.number(number) != none { return find(&o, piece[0..front] else "", number, marked.rest, &to) }
+    open = sat(front + 1)
+  }
+  return false
+}
+
+// Finds the number that stands between [front] and [back]: the first one that is [marked], or else the first of all.
+positional fn find(o: &Ours, front: [u8], marked: [u8], back: [u8], to: &Written) -> bool {
+  let flat: [u8] = o.flat.used()
+  var from: u64 = 0
+  var is_found = false
+  while true bound greatest(u32) {
+    let next = Texts.find(text = flat[from..] else "", part = front) else { return is_found }
+    let at = sat(from + next)
+    let rest = flat[at + length(front)..] else ""
+    let is_less = (rest[0] else 0) == '-'
+    let tail = if is_less then (rest[1..] else "") else rest
+    let digits = first_position(for c in tail where not Texts.is_digit(c = c)
+        and (c < 'a' or c > 'z')
+        and (c < 'A' or c > 'Z'))
+        else 0
+    let text = rest[0..u64(digits) + (if is_less then 1 else 0)] else ""
+    let has_back = Texts.starts_with(text = rest[length(text)..] else "", front = back)
+    if has_back and Models.number(text) != none {
+      let place = o.places.used()[sat(at + length(front))] else 0
+      if text == marked or not is_found { to = Written(text = text, line = Excerpts.position(o.source, place).line) }
+      if text == marked { return true }
+      is_found = true
+    }
+    from = sat(at + 1)
+  }
+  return is_found
+}

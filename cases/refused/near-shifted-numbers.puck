@@ -1,0 +1,40 @@
+// The count of a shift never says the type of a number without one: with none from its place such a number is an `i32`.
+module Named
+fn low(n: u32 in 0..32) -> u32 {
+  let b = 1 << n
+  return b  // says R001
+}
+
+module Long
+fn low(n: u64 in 0..64) -> u64 {
+  let b = 1 << n  // says R004
+  return b
+}
+
+module Compared
+fn is_four(n: u32 in 0..64) -> bool { return 1 << n == 4 }  // says R004
+
+module Unsaid
+fn low(n: u32 in 0..32) -> u32 {
+  let b = wrap(1 << n)  // says T039
+  return u32(b)
+}
+
+// The type of the place has too few bits for the count, or for the number.
+module Short
+fn low(n: u32 in 0..9) -> u8 { return 1 << n }  // says R004
+
+module Large
+fn low(n: u32 in 0..8) -> u8 { return 300 << n }  // says R001
+
+// Between constants no bit gets lost without a word.
+module Exact
+const n: u32 = 1
+const past: u64 = greatest(u64) << n  // says T002 placeholder "Write `wrap(greatest(u64) << n)` to keep the low bits"
+
+// A vector takes one count, or as many as it has lanes.
+module Lanes
+fn low(v: u32x3, n: u32x2 in 0..32) -> u32x3 { return v << n }  // says T001
+
+module LongCount
+fn low(v: u32x2, n: u64 in 0..64) -> u32x2 { return v << n }  // says R004

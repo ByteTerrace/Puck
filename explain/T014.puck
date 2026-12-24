@@ -1,0 +1,2 @@
+module Dice
+state { rolls: array }

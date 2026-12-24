@@ -1,0 +1,5 @@
+// A test that cannot be read has its message, and the module is checked without it.
+module Halves
+fn half(x: u32) -> u32 { return x / 2 }
+// says S001 placeholder "Expected a value, found `let`"
+example { half(x = 4) == (let 2) }

@@ -1,0 +1,6 @@
+// edits mend it
+raw module Steps
+fn a(x: ptr, y: ptr) -> bool { return x < y }  // says T007 placeholder "Addresses have no order"
+fn b(x: ptr, y: ptr) -> ptr { return x + y }  // says T006 placeholder "a whole number of bytes"
+fn c(x: ptr) -> u64 { return x * 2 }  // says T001 placeholder "`u64(...)` gives the number"
+fn d() -> ptr { return 0 }  // says T001 placeholder "`null` is the address 0"

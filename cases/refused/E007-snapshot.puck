@@ -1,0 +1,8 @@
+module Paint
+const big: i64 = 7
+pass paint: graphics(screen) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  // says E007 placeholder
+  fragment -> color0 { (float32(shown(big)), 0, 0, 1) }
+  draw 3
+}

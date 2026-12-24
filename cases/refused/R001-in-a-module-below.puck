@@ -1,0 +1,48 @@
+// what follows only from the mistake is passed over, but not what is wrong by itself
+module Lower
+export struct Row { count: u32 = 0 is_last: bool = false }
+export fn is_one(row: Row) -> bool { return row.count == 1 }
+module Middle
+import Lower
+export struct Pair { first: u32 = 0 }
+export fn next(count: u32) -> u32 { return count + 1 }  // says R001 placeholder
+export fn row(count: u32) -> Lower.Row { return Lower.Row(count = count) }
+module Upper
+import Lower
+import Middle
+fn asks(count: u32) -> bool {
+  let row = Middle.row(count = count)
+  return row.is_one() and row.count > 0
+}
+fn marked(count: u32) -> Lower.Row {
+  var row = Middle.row(count = count)
+  if count > 3 { row.count = 4 } else { row.count = Middle.next(count = count) }
+  row.is_last = true
+  return row
+}
+fn last(count: u32) -> u32 {
+  var at: u32 = 0
+  for i in 0..4 {
+    at = Middle.next(count = at)
+    let end = sat(at + count)
+    at = end
+  }
+  return at
+}
+fn read(of: [u8], at: u32) -> u8 {
+  if at >= Middle.next(count = 3) or at >= length(of) { return 0 }
+  return of[at]
+}
+fn pair(count: u32) -> Middle.Pair { return Middle.Pair(first = count) }
+fn first(count: u32) -> u32 {
+  var one = pair(count = count)
+  one.first = 3
+  return one.first
+}
+fn halved(count: u32) -> u32 {
+  var row = Middle.row(count = count)
+  if count > 5 { row.is_last = false }
+  return row.count
+}
+fn more(count: u32) -> u32 { return count + 1 }  // says R001 placeholder
+fn lost(count: u32) -> u32 { return nowhere_to_be_found(count = count) }  // says N001 placeholder

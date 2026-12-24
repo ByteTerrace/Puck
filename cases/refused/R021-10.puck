@@ -1,0 +1,10 @@
+module Vault
+state {
+  vault: u32 in 0..=10000 = 10000
+  escrow: u32 in 0..=10000 = 0
+  purse: u32 in 0..=10000 = 0
+} where vault + escrow + purse == 10000
+tick {
+  if vault >= 3 { vault = vault - 3 }
+  // says R021 placeholder
+}

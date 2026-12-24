@@ -1,0 +1,3 @@
+module Corner
+state { height: fixed64 = 0 }
+tick { let c = corner(0) }

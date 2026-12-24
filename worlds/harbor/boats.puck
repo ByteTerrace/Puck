@@ -1,0 +1,67 @@
+/// Boats that lie on the mud until the tide lifts them. On a boat afloat each of the crew fishes with a rod of their
+/// own.
+module Boats
+import Tide
+
+input sea: Tide.Water?
+input rods: [Tide.cast; crew]
+
+/// How many boats there are.
+export const count: u32 = 4
+const crew: u32 = 40                   // people, spread over the boats
+const draught: fixed64 = 0.25          // water that a boat needs under it
+
+export state {
+  height: [fixed64; count] = 0
+  busy: [u32; crew] = 0      // ticks that each of the crew still needs to land what they caught
+  hold: u32 = 0              // fish aboard
+  casts: u32 = 0
+}
+
+fn mud(boat: u32 in 0..count) -> fixed64 { return boat * 0.5 - 1 }
+
+tick {
+  for i in 0..crew {
+    if let caught = rods[i].answer {
+      sat(hold += caught)
+      busy[i] = caught
+    } else {
+      sat(busy[i] -= 1)
+    }
+  }
+  let water = sea else { return }      // No tide has reached this world yet.
+  for i in 0..count { height[i] = max(water.level - draught, mud(boat = i)) }
+  for i in 0..crew {
+    let boat = i % count
+    if height[boat] == mud(boat = boat) or busy[i] > 0 { continue }
+    // Nobody casts again before the sea has answered them.
+    if rods[i].ask(size = i % 5 + 1) { wrap(casts += 1) }
+  }
+}
+
+example {
+  let own = stack(State)
+  let rods = stack([Tide.cast; crew])
+  tick(own = &own, sea = Tide.Water(level = 0, flow = 0), rods = rods)
+  own.height[1] == -0.25
+  rods[1].waits
+  not rods[2].waits      // The third boat still lies on the mud.
+  own.casts == 20
+
+  // The sea answers one of them. The others go on waiting.
+  rods[4].waits = false
+  rods[4].answer = 3
+  tick(own = &own, sea = Tide.Water(level = 0, flow = 0), rods = rods)
+  own.hold == 3
+  own.busy[4] == 3
+  own.casts == 20
+}
+
+world boats {
+  rate 60
+  port sea from tide.water
+  port rods from tide.cast
+  Boats(sea = sea, rods = rods)
+  export heights = Boats.height
+  budget { cpu 256 KiB, gpu 1 MiB }
+}

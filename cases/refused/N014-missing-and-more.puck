@@ -1,0 +1,6 @@
+// says N014 no edit
+module Door implements Way
+export fn knocks(times: u32) -> bool { return times > 1 }
+interface Way {
+  fn opens(key: u32) -> bool
+}

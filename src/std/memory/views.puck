@@ -1,0 +1,529 @@
+/// Functions over views: where a value belongs among sorted elements, and what turns around, copies, fills and
+/// compares.
+///
+/// The type comes from the view that you pass, and a rule is a block beside it:
+///
+///     let low = Views.partition_point(items = keys, before = (it) { it < key })
+///
+/// A rule sees one element at a time. An element that holds an array stays in place: pass a view of indices, and read
+/// the elements in the block. To find, to count, to sum or to test elements is a query, and needs no function:
+///
+///     let unit = first(for it in units where it.owner == 0) else { return }
+///     let slot = first_position(for it in units where it.owner == 0) else { return }
+///     let idle = count(for it in units where it.owner == 0)
+///     let is_known = any(for it in names { it == name })
+///
+/// The functions for bytes work on whole words, for short views and long ones. Use [Bytes] for pointers without
+/// lengths.
+module Views
+
+/// Maximum view length in elements and maximum view size in bytes (2^32 - 1). As a bound it says that a loop or a
+/// recursion takes one thing of a view after the other.
+export const most: u32 = greatest(u32)
+
+// The most elements that the tests of elements of any type take.
+const most_tried = 32
+
+// ---- Numbers of any width
+//
+// For a width that the type says, take `load` and `store`. These take one that is known only while the program runs.
+
+/// Returns the number that the [count] bytes of [bytes] from [at] on are, the lowest first. Bytes behind the end of
+/// [bytes] are zeros, and so are those that `T` has no room for. [zero] is the 0 of `T`.
+export positional fn read_number(bytes: [u8], at: u32, count: u32, zero: T) -> T where T in unsigned {
+  let from = bytes[min(at, length(bytes))..]
+  if let whole = load(T, from) { return if count < size(T) then whole & ~(~zero << (8 * count)) else whole }
+  var number = zero
+  for k in 0..min(count, size(T), length(from)) { number = number | (T(from[k]) << (8 * k)) }
+  return number
+}
+
+/// Writes the [count] bytes of [number] into [to] from [at] on, the lowest first, as [read_number] reads them. Where
+/// [count] is more than `T` has, zeros follow. It stops at the end of [to].
+export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
+  let into = &to[min(at, length(to))..]
+  for k in 0..min(count, size(T), length(into)) { into[k] = wrap(u8(number >> (8 * k))) }
+  for k in size(T)..min(count, length(into)) { into[k] = 0 }
+}
+
+// Beside `load`, which reads a whole width, of bytes that are followed by zeros as far as anything reads.
+property(bytes: [u8; 24], n: u32 in 0..=24, at: u32 in 0..=30, count: u32 in 0..=20) {
+  let padded = stack([u8; 64])
+  for i in 0..24 { if i < n and i >= at and i < at + count { padded[i] = bytes[i] } }
+  read_number(bytes[0..n], at, count, 0u128) == load(u128, padded[at..])
+  read_number(bytes[0..n], at, count, 0u32) == load(u32, padded[at..])
+}
+
+// Beside `store`: the bytes of the number, then zeros, and no byte outside them or behind the end.
+property(number: u64, n: u32 in 0..=24, at: u32 in 0..=30, count: u32 in 0..=20) {
+  let to = stack([u8; 32])
+  let whole = stack([u8; 32])
+  store(u64, whole, number)
+  for i in 0..32 { to[i] = 0xAA }
+  write_number(&to[0..n], at, count, number)
+  for i in 0..32 {
+    let is_written = i < n and i >= at and i < at + count
+    to[i] == (if is_written then whole[sat(i - at)] else 0xAA)
+  }
+}
+
+example {
+  read_number("\u{1}\u{2}\u{3}", 0, 2, 0u32) == 0x0201 and read_number("\u{1}\u{2}\u{3}", 1, 8, 0u64) == 0x0302
+  read_number("\u{1}", greatest(u32), 4, 0u32) == 0
+  let to = stack([u8; 4])
+  write_number(&to, 1, 2, 0x030201u32)
+  to == "\0\u{1}\u{2}\0"
+}
+
+// ---- Elements of any type
+
+/// Of elements that stand with all that the rule picks first, returns how many it picks: in a sorted view, the place
+/// where a value belongs. With `<` that is before its equals, and with `<=` behind them.
+///
+///     let from = Views.partition_point(items = keys, before = (it) { it < key })
+///     let count = Views.partition_point(items = keys[from..], before = (it) { it == key })
+///
+/// It asks the rule about one element in each halving, 32 at most. Of elements that stand otherwise it returns a place
+/// all the same, the same on every machine: the rule picks the element before it, and not the one at it.
+export fn partition_point(items: [T], before: fn(it: T) -> bool) -> u64 where T in any where result <= length(items) {
+  var low: u64 = 0
+  var high = length(items)
+  while low < high bound bits(u64) {
+    let middle = low + (high - low) / 2
+    if before(it = items[middle]) { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+property(of: [T], one: T) {
+  // Any list will do: what stands before the place and at it is what the last halvings asked.
+  var asked: u32 = 0
+  let at = partition_point(items = of, before = (it) {
+    wrap(asked += 1)
+    it == one
+  })
+  at == 0 or of[at - 1] == one
+  at == length(of) or of[at] != one
+  // Each answer leaves half of the elements at most.
+  asked == 0 or (2 * length(of)) >> min(asked, 63) != 0
+}
+
+// The equals of a value, the places of what is not there, and the place in elements that are not sorted: a tick that
+// depended on it has to come out the same after every change here.
+example {
+  let keys = stack([1u32, 3, 3, 3, 8])
+  let from = partition_point(items = keys, before = (it) { it < 3 })
+  from == 1 and partition_point(items = keys[from..], before = (it) { it == 3 }) == 3
+  partition_point(items = keys, before = (it) { it <= 3 }) == 4
+  partition_point(items = keys, before = (it) { it < 0 }) == 0
+  partition_point(items = keys, before = (it) { it < 9 }) == 5
+  let mixed = stack([7u32, 0, 0, 0, 7, 7, 0, 0, 7, 0])
+  partition_point(items = mixed, before = (it) { it == 7 }) == 9
+}
+
+/// Turns the order of the elements around.
+export fn reverse(items: &[T]) where T in any {
+  let n = length(items)
+  for i in 0..n / 2 {
+    let it = items[i]
+    items[i] = items[n - 1 - i]
+    items[n - 1 - i] = it
+  }
+}
+
+property(of: [T]) {
+  let turned = stack([T; most_tried])
+  let n = min(length(of), most_tried)
+  for i in 0..n { turned[i] = of[i] }
+  let was = stack([T; most_tried])
+  reverse(items = turned[0..n])
+  all(for i in 0..n { turned[i] == of[n - 1 - i] }) and all(for i in n..most_tried { turned[i] == was[i] })
+}
+
+/// Copies all elements of [from] to the start of [to]. What stands behind them in [to] stays. [from] has to be known to
+/// fit; where it is not, the call needs an `else`, and then nothing is copied:
+///
+///     Views.copy_items(to = &row, from = given) else { return false }
+///
+/// It copies one element after the other from the first on. So [from] may lie in the same memory further up, which
+/// closes a gap. If [to] starts further up within [from], the elements before it come again and again; to open a gap,
+/// use [copy_within]. For bytes, [copy] is faster.
+export fn copy_items(to: &[T], from: [T]) where T in any where length(from) <= length(to) {
+  for i in 0..length(from) { to[i] = from[i] }
+}
+
+// Both ways through one memory: the copy does what one store after the other does.
+property(of: [T; most_tried], to: u32 in 0..=most_tried, from: u32 in 0..=most_tried, count: u32 in 0..=most_tried) {
+  let n = min(count, most_tried - max(to, from))
+  let some = stack([T; most_tried])
+  let want = stack([T; most_tried])
+  for i in 0..most_tried {
+    some[i] = of[i]
+    want[i] = of[i]
+  }
+  for i in 0..n { want[to + i] = want[from + i] else { break } }
+  let there = &some[to..] else { return }
+  copy_items(to = there, from = some[from..from + n])
+  all(for i in 0..most_tried { some[i] == want[i] })
+}
+
+/// Copies [count] elements in [items] from [from] to [to] as they were on entry, even on overlap. Takes at most linear
+/// time in [count]. Returns `false` without writing if either range is outside [items] or [count] is negative. An empty
+/// range may start just past the last element.
+export fn copy_within(items: &[T], to: i64, from: i64, count: i64) -> bool where T in any {
+  if count < 0 or count > length(items) { return false }
+  let source = items[from..from + count] else { return false }
+  let target = &items[to..to + count] else { return false }
+  let n = length(source)
+  if to < from {
+    for i in 0..n { target[i] = source[i] }
+  } else if to > from {
+    for i in 0..n { target[n - 1 - i] = source[n - 1 - i] }
+  }
+  return true
+}
+
+// Read expected elements from an untouched copy, also on refusal.
+property(was: [u32; 40], to: i64 in -1..=41, from: i64 in -1..=41, count: i64 in -1..=41) {
+  let items = stack([u32; 40])
+  for i in 0..40 { items[i] = was[i] }
+  let fits = count >= 0 and to >= 0 and from >= 0 and count <= 40 - max(to, from)
+  copy_within(items = items, to = to, from = from, count = count) == fits
+  for i in 0..40 {
+    let at = if fits and i >= to and i < to + count then from + (i - to) else i
+    let want = was[at] else { return false }
+    items[i] == want
+  }
+}
+
+example {
+  let bytes: &[u8] = stack(['a', 'b', 'c', 'd', 'e'])
+  copy_within(items = bytes[0..0], to = 0, from = 0, count = 0)
+  copy_within(items = bytes, to = 0, from = 0, count = 5) and bytes[..] == "abcde"
+  copy_within(items = bytes, to = 1, from = 0, count = 4) and bytes[..] == "aabcd"
+  copy_within(items = bytes, to = 0, from = 1, count = 4) and bytes[..] == "abcdd"
+  copy_within(items = bytes, to = 5, from = 5, count = 0)
+  not copy_within(items = bytes, to = -1, from = 0, count = 1)
+  not copy_within(items = bytes, to = 0, from = -1, count = 1)
+  not copy_within(items = bytes, to = 0, from = 0, count = -1)
+  not copy_within(items = bytes, to = 6, from = 0, count = 0)
+  not copy_within(items = bytes, to = greatest(i64), from = 0, count = 1)
+  not copy_within(items = bytes, to = 0, from = least(i64), count = greatest(i64))
+  not copy_within(items = bytes, to = 1, from = 1, count = greatest(i64))
+  not copy_within(items = bytes, to = 0, from = 4294967296, count = 1)
+  not copy_within(items = bytes, to = 4294967296, from = 0, count = 1)
+  bytes[..] == "abcdd"
+}
+
+/// Gives every element of [to] the value [value]. An array needs no function: `all = 7`. For bytes that become zero,
+/// [clear] is faster.
+export fn fill(to: &[T], value: T) where T in any { for i in 0..length(to) { to[i] = value } }
+
+property(of: [T; most_tried], value: T, from: u32 in 0..=most_tried, end: u32 in 0..=most_tried) {
+  let some = stack([T; most_tried])
+  for i in 0..most_tried { some[i] = of[i] }
+  if let part = &some[from..end] { fill(to = part, value = value) }
+  all(for i in 0..most_tried { some[i] == (if i >= from and i < end then value else of[i]) })
+}
+
+// ---- Bytes
+
+// Long views use two vectors per 64-byte chunk.
+const vector: u64 = size(u64x4)
+const chunk: u64 = 2 * vector
+// The tests cover every length up to two 64-byte chunks plus a 12-byte tail.
+const longest_tried: u32 = 2 * chunk + 12
+// How far below the source a test of [copy] writes: past one chunk.
+const most_down: u32 = chunk + 1
+
+// The [copy] `workload` uses 64 byte counts sampled evenly from all calls in `spec/records`.
+const recorded: [u64] = [
+  0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4, 4, 4, 4, 4, 4, 8, 8, 12, 12, 12, 14, 14,
+  14, 14, 16, 16, 16, 16, 18, 18, 19, 19, 32, 32, 32, 32, 32, 32, 32, 32, 45, 45, 64, 184, 256, 777, 4096, 4096, 8192
+]
+const longest_recorded: u32 = recorded[length(recorded) - 1]
+
+/// Copies all bytes of [from] to the start of [to]. What stands behind them in [to] stays. [from] has to be known to
+/// fit; where it is not, the call needs an `else`, and then nothing is copied:
+///
+///     Views.copy(to = &name, from = text) else { return false }
+///
+/// [from] may lie in the same memory further up, which closes a gap. If [to] starts further up within [from], it does
+/// not become a copy, for the source changes on the way; [copy_within] opens a gap. Outside [to] nothing changes even
+/// then. For elements of other types there is [copy_items].
+export fn copy(to: &[u8], from: [u8]) where length(from) <= length(to) {
+  let n = length(from)
+  let there = &to[0..n]
+  if n > vector {
+    long_copy(to = there, from = from)
+  } else {
+    let _ = short_copy(to = there, from = from, by = 0u128)
+        or short_copy(to = there, from = from, by = 0u64)
+        or short_copy(to = there, from = from, by = 0u32)
+        or short_copy(to = there, from = from, by = 0u16)
+        or short_copy(to = there, from = from, by = 0u8)
+  }
+}
+
+// Copy each byte unchanged and inverted so every bit takes both values.
+property(n: u32 in 0..=longest_tried) {
+  let from = stack([u8; longest_tried])
+  let to = stack([u8; longest_tried + 1])
+  for i in 0..longest_tried { from[i] = i + 1 }
+  copy(to = to, from = from[0..n])
+  for i in 0..longest_tried + 1 { to[i] == (if i < n then i + 1 else 0) }
+  for i in 0..longest_tried { from[i] = ~u8(i + 1) }
+  copy(to = to, from = from[0..n])
+  for i in 0..longest_tried + 1 { to[i] == (if i < n then ~u8(i + 1) else 0) }
+  // Down over an overlap of every size across a 64-byte boundary, and up, which changes nothing outside.
+  let some = stack([u8; longest_tried + most_down + 1])
+  for by in 0..=most_down {
+    for i in 0..length(some) { some[i] = i }
+    copy(to = &some, from = some[by..by + n])
+    for i in 0..length(some) { some[i] == (if i < n then i + by else i) }
+    for i in 0..length(some) { some[i] = i }
+    copy(to = &some[by..], from = some[0..n])
+    all(for i in 0..length(some) where i < by or i >= by + n { some[i] == i })
+  }
+}
+
+// Recorded worlds call [copy] 21 to 71 times per tick, mostly for pieces of sealed input, text from [Texts.write] and
+// `shown` fields (10,240 bytes in `Drift.cells`, 256 in `Pond.shoal`).
+workload(which: u32 in 0..length(recorded)) {
+  let n = recorded[which]
+  let from = stack([u8; longest_recorded])
+  let to = stack([u8; longest_recorded])
+  copy(to = to[0..n], from = from[0..n])
+}
+
+// [copy] tries the widest word first, so two words the size of [by] cover [from]. Read both before either store
+// in case they overlap. Return `false` without writing if even one word cannot fit.
+fn short_copy(to: &[u8], from: [u8], by: T) -> bool where T in unsigned where length(to) == length(from) {
+  let n = length(from)
+  if n < size(T) { return false }
+  let first = load(T, from)
+  let last = load(T, from[n - size(T)..n])
+  store(T, to, first)
+  store(T, to[n - size(T)..n], last)
+  return true
+}
+
+// Save the tail vectors before an overlapping store can overwrite them.
+fn long_copy(to: &[u8], from: [u8]) where length(from) > vector and length(to) == length(from) {
+  let n = length(from)
+  let last = load(u64x4, from[n - vector..n])
+  if n <= chunk {
+    store(u64x4, to, load(u64x4, from))
+  } else {
+    let near_last = load(u64x4, from[n - chunk..n])
+    for k in 0..(n - 1) / chunk {
+      let x = from[k * chunk..k * chunk + chunk]
+      let y = &to[k * chunk..k * chunk + chunk]
+      let low = load(u64x4, x)
+      let high = load(u64x4, x[vector..])
+      store(u64x4, y, low)
+      store(u64x4, y[vector..], high)
+    }
+    store(u64x4, to[n - chunk..n], near_last)
+  }
+  store(u64x4, to[n - vector..n], last)
+}
+
+/// Makes every byte of [of] zero.
+export fn clear(of: &[u8]) {
+  let n = length(of)
+  // Overlapping vector stores cover the tail after the 64-byte chunks without a byte loop.
+  if n > vector {
+    for k in 0..(n - 1) / chunk {
+      let block = &of[k * chunk..k * chunk + chunk]
+      store(u64x4, block, (0, 0, 0, 0))
+      store(u64x4, block[vector..], (0, 0, 0, 0))
+    }
+    if n >= chunk { store(u64x4, of[n - chunk..n], (0, 0, 0, 0)) } else { store(u64x4, of, (0, 0, 0, 0)) }
+    store(u64x4, of[n - vector..n], (0, 0, 0, 0))
+  } else {
+    let _ = short_clear(of = of, zero = 0u128)
+        or short_clear(of = of, zero = 0u64)
+        or short_clear(of = of, zero = 0u32)
+        or short_clear(of = of, zero = 0u16)
+        or short_clear(of = of, zero = 0u8)
+  }
+}
+
+property(n: u32 in 0..=longest_tried) {
+  let some = stack([u8; longest_tried + 2])
+  for i in 0..length(some) { some[i] = 255 }
+  clear(of = &some[1..n + 1])
+  for i in 0..length(some) { some[i] == (if i >= 1 and i <= n then 0 else 255) }
+}
+
+// Store [zero] at both ends to clear up to `2 * size(T)` bytes. Return `false` without writing if one store cannot fit.
+fn short_clear(of: &[u8], zero: T) -> bool where T in unsigned {
+  let n = length(of)
+  if n < size(T) { return false }
+  store(T, of, zero)
+  store(T, of[n - size(T)..n], zero)
+  return true
+}
+
+/// Returns `true` if [a] and [b] have the same length and the same bytes. Write `a == b`: the compiler makes a call of
+/// this function from it, or less where a length is short and known.
+export fn equal(a: [u8], b: [u8]) -> bool {
+  let n = length(a)
+  if n != length(b) { return false }
+  // Loads from opposite ends may overlap, avoiding a tail loop.
+  if n >= size(u64) {
+    if n > vector { return long_equal(a = a, b = b) }
+    let ends = (load(u64, a) ^ load(u64, b)) | (load(u64, a[n - size(u64)..n]) ^ load(u64, b[n - size(u64)..n]))
+    if n <= size(u32x4) { return ends == 0 }
+    let middle = (load(u64, a[size(u64)..]) ^ load(u64, b[size(u64)..]))
+        | (load(u64, a[n - size(u32x4)..n]) ^ load(u64, b[n - size(u32x4)..n]))
+    return ends | middle == 0
+  }
+  if n >= size(u32) {
+    return ((load(u32, a) ^ load(u32, b)) | (load(u32, a[n - size(u32)..n]) ^ load(u32, b[n - size(u32)..n]))) == 0
+  }
+  if n >= size(u16) { return load(u16, a) == load(u16, b) and a[n - 1] == b[n - 1] }
+  return n == 0 or a[0] == b[0]
+}
+
+// Flipping any bit before byte [n] must break equality. Flipping one at [n] must have no effect.
+property(n: u32 in 0..=longest_tried) {
+  let a = stack([u8; longest_tried + 1])
+  let b = stack([u8; longest_tried + 1])
+  for i in 0..longest_tried + 1 {
+    a[i] = u8(i)
+    b[i] = u8(i)
+  }
+  equal(a = a[0..n], b = b[0..n])
+  for i in 0..n + 1 {
+    for bit in 0..bits(u8) {
+      b[i] = a[i] ^ u8(1 << bit)
+      equal(a = a[0..n], b = b[0..n]) == (i >= n)
+    }
+    b[i] = a[i]
+  }
+}
+
+example { not equal(a = "a", b = "ab") }
+
+// Finish with 64 bytes or, for views shorter than that, two overlapping 32-byte vectors.
+fn long_equal(a: [u8], b: [u8]) -> bool where length(a) > vector and length(a) == length(b) {
+  let n = length(a)
+  for k in 0..(n - 1) / chunk {
+    if differ(a = a[k * chunk..k * chunk + chunk], b = b[k * chunk..k * chunk + chunk]) { return false }
+  }
+  if n >= chunk { return not differ(a = a[n - chunk..n], b = b[n - chunk..n]) }
+  let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[n - vector..n]) ^ load(u64x4, b[n - vector..n]))
+  return joined(of = d) == 0
+}
+
+fn differ(a: [u8; chunk], b: [u8; chunk]) -> bool {
+  let d = (load(u64x4, a) ^ load(u64x4, b)) | (load(u64x4, a[vector..]) ^ load(u64x4, b[vector..]))
+  return joined(of = d) != 0
+}
+
+// The bits of all four lanes in one word, which is 0 only if every lane is. The compiler makes one `ptest` of it and
+// the comparison with 0.
+fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
+
+/// Returns `true` if [a] comes before [b] by the first byte in which they differ, or because it ends there. That is the
+/// order of numbers with the first digit first, and in UTF-8 that of the code points. It is no order of words.
+export fn is_less(a: [u8], b: [u8]) -> bool {
+  let n = min(length(a), length(b))
+  if n >= size(u64) {
+    let p = load(u64, a)
+    let q = load(u64, b)
+    if p != q { return first_less(a = p, b = q) }
+    // Most texts differ in their first word. Skip matching 64-byte chunks before the search for the word that differs.
+    var from: u64 = 1
+    for k in 0..(n - 1) / chunk {
+      if differ(a = a[k * chunk..k * chunk + chunk], b = b[k * chunk..k * chunk + chunk]) { break }
+      from = (k + 1) * (chunk / size(u64))
+    }
+    // Either the next chunk differs or at most 64 bytes remain, so this loop ends within eight words. The last word,
+    // whole or not, is loaded behind it from the end of the shorter view, even if it overlaps an earlier one.
+    for k in from..(n - 1) / size(u64) {
+      let x = load(u64, a[k * size(u64)..k * size(u64) + size(u64)])
+      let y = load(u64, b[k * size(u64)..k * size(u64) + size(u64)])
+      if x != y { return first_less(a = x, b = y) }
+    }
+    let p_last = load(u64, a[n - size(u64)..n])
+    let q_last = load(u64, b[n - size(u64)..n])
+    return if p_last != q_last then first_less(a = p_last, b = q_last) else length(a) < length(b)
+  }
+  if n >= size(u32) {
+    let p = load(u32, a) | (u64(load(u32, a[n - size(u32)..n])) << bits(u32))
+    let q = load(u32, b) | (u64(load(u32, b[n - size(u32)..n])) << bits(u32))
+    return if p != q then first_less(a = p, b = q) else length(a) < length(b)
+  }
+  return first(for i in 0..n where a[i] != b[i] { a[i] < b[i] }) else length(a) < length(b)
+}
+
+// Later differences favor the opposite order. Length decides only if the shorter view is a prefix.
+property(n: u32 in 0..=longest_tried) {
+  let a = stack([u8; longest_tried])
+  let b = stack([u8; longest_tried])
+  is_less(a = a[0..n], b = b) == (n < longest_tried)
+  for k in 0..longest_tried {
+    let i = longest_tried - 1 - k
+    a[i] = 127
+    b[i] = 128
+    is_less(a = a[0..n], b = b[0..n]) == (i < n)
+    not is_less(a = b[0..n], b = a[0..n])
+    is_less(a = a[0..n], b = b) and not is_less(a = b, b = a[0..n])
+    is_less(a = b[0..n], b = a) == (i >= n and n < longest_tried)
+    a[i] = 255
+    b[i] = 0
+  }
+}
+
+example {
+  is_less(a = "ab", b = "b")
+  is_less(a = "a", b = "ab")
+}
+
+// Byte reversal puts the first byte in the most significant position for unsigned comparison.
+fn first_less(a: u64, b: u64) -> bool { return bswap(a) < bswap(b) }
+
+/// Returns `true` if no byte of [of] is other than zero, so also if there is none.
+export fn is_zero(of: [u8]) -> bool {
+  let n = length(of)
+  if n > vector {
+    for k in 0..(n - 1) / chunk {
+      let block = of[k * chunk..k * chunk + chunk]
+      let all = load(u64x4, block) | load(u64x4, block[vector..])
+      if joined(of = all) != 0 { return false }
+    }
+    let all = (if n >= chunk then load(u64x4, of[n - chunk..n]) else load(u64x4, of)) | load(u64x4, of[n - vector..n])
+    return joined(of = all) == 0
+  }
+  if n > size(u32x4) {
+    return load(u64, of)
+        | load(u64, of[size(u64)..])
+        | load(u64, of[n - size(u32x4)..n])
+        | load(u64, of[n - size(u64)..n]) == 0
+  }
+  return short_zero(of = of, by = 0u64) else short_zero(of = of, by = 0u32) else short_zero(of = of, by = 0u16)
+      else (n == 0 or of[0] == 0)
+}
+
+// Setting any bit before byte [n] must yield `false`. Setting one at [n] must still yield `true`.
+property(n: u32 in 0..=longest_tried) {
+  let of = stack([u8; longest_tried + 1])
+  is_zero(of = of[0..n])
+  for i in 0..n + 1 {
+    for bit in 0..bits(u8) {
+      of[i] = 1 << bit
+      is_zero(of = of[0..n]) == (i >= n)
+    }
+    of[i] = 0
+  }
+}
+
+// Two loads the size of [by] cover up to `2 * size(T)` bytes. Return `none` if even one load cannot fit.
+fn short_zero(of: [u8], by: T) -> bool? where T in unsigned {
+  let n = length(of)
+  if n < size(T) { return none }
+  return load(T, of) | load(T, of[n - size(T)..n]) == 0
+}

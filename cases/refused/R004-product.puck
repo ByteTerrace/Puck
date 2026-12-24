@@ -1,0 +1,7 @@
+module HighProduct
+fn high(a: u128) -> u128 {
+  return wrap((a * a) >> 128)  // says R004 "mul_wide(a, b) >> 128"
+}
+fn upper(a: u64, b: u64) -> u64 {
+  return wrap((a * b) >> 64)  // says R004 "mul_wide(a, b) >> 64"
+}

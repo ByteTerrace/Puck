@@ -1,0 +1,188 @@
+/// A queue of up to 32 things of one type: what comes first is served first. It lies in a state as any struct does.
+///
+///     struct Order { unit: u8 = 0 cell: u16 = 0 }
+///     state { orders: Queues.Queue(Order) }
+///     tick {
+///       let next = orders.get(0) else { return }
+///       if is_done(next) { let _ = orders.pop() }
+///     }
+///
+/// What a queue holds is all that it is. Those that wait lie in their order from the start of [Queue.items], and every
+/// other place holds what it held at first. So two queues in which the same things wait are the same in each byte,
+/// whatever went through them, and give the same hash, and nothing that has left is saved.
+///
+/// For that the others move up when one leaves: [pop] costs more the more wait, 31 moves at most. All 32 places are
+/// part of the state, and so of each hash and each save, however few are in use.
+///
+/// What others keep a name for is a member of a population instead. A queue outside the state, of any size, is a ring
+/// of the module Rings.
+module Queues
+import Chance
+
+/// How many things a queue holds. It is one choice for all, because a type cannot take a number, and what a queue of
+/// another size needs is an array, a count and the few lines below.
+export const capacity: u32 = 32
+
+/// Things that wait in line.
+///
+/// The functions here keep the free places as they were at first, and the promise of equal bytes holds for as long as
+/// nothing else writes [empty] or the places past [count].
+export struct Queue {
+  /// The memory of the queue. The first [count] wait, the next to be served at the start, and all others are [empty].
+  /// Only the functions here write them: what stands in a free place is saved and hashed as well.
+  items: [T; capacity]
+  /// What a free place holds: the value with which each began. Nothing writes it. It is kept here because code for any
+  /// `T` cannot make a value of it.
+  empty: T
+  /// How many wait.
+  count: u32 in 0..=capacity = 0
+} where T in any
+
+/// Returns those that wait, the next to be served first, to read or to change in place:
+///
+///     let busy = count(for order in orders.used() where order.cell == cell)
+///
+/// The view keeps its length and its place, and those behind it move up when one leaves. So take a new one after each
+/// [pop].
+export fn used(of: &Queue(T)) -> &[T] where T in any { return of.items[0..of.count] }
+
+/// Returns the one that is [index] in line, 0 for the next to be served, or `none` where none waits, before the first
+/// or past the last. So `orders.get(orders.count - 1)` is the one that came last, or `none` if the queue is empty.
+export fn get(of: &Queue(T), index: i64) -> T? where T in any {
+  return of.used()[index] else none
+}
+
+// The next to be served, which a unit asks for in every tick.
+workload(count: u32 in 0..=capacity) {
+  let q = stack(Queue(u32))
+  q.count = count
+  get(of = &q, index = 0)
+}
+
+/// Puts [item] at the end. Returns `false`, and changes nothing, if the queue is full.
+export fn push(to: &Queue(T), item: T) -> bool where T in any {
+  let count = to.count
+  if count >= capacity { return false }
+  to.items[count] = item
+  to.count = count + 1
+  return true
+}
+
+/// Takes the one that waits longest and returns it, or returns `none` if the queue is empty. Each of the others moves
+/// one place up, and the place of the last holds [Queue.empty] again. To serve all at once, which moves none:
+///
+///     for order in orders.used() { ... }
+///     orders.clear()
+export fn pop(from: &Queue(T)) -> T? where T in any {
+  let count = from.count
+  if count == 0 { return none }
+  let first = from.items[0]
+  for i in 1..count { from.items[i - 1] = from.items[i] }
+  from.items[count - 1] = from.empty
+  from.count = count - 1
+  return first
+}
+
+// A few orders.
+workload(count: u32 in 1..=6) {
+  let q = stack(Queue(Order))
+  q.count = count
+  pop(from = &q)
+}
+
+/// Sends everything away: the places of those that waited hold [Queue.empty] again.
+export fn clear(of: &Queue(T)) where T in any {
+  for i in 0..of.count { of.items[i] = of.empty }
+  of.count = 0
+}
+
+// The numbers from 0 on go in and come out in that order. So at each step those from the last that left to the last that
+// came lie from the start on, and every other place holds what it began with. That is each byte of the queue.
+property(seed: u32x2, held: u32 in 0..=capacity) {
+  let q = stack(Queue(Order))
+  var left: u32 in 0..=200 = 0
+  var came: u32 in 0..=200 = held
+  for i in 0..held { q.push(Order(unit = i, weight = 9)) }
+  for step in 0..64 {
+    let draw = Chance.philox(counter = (step, 0, 0, 0), key = seed)
+    let count = came - left else { return false }
+    // Of 16 steps about as many bring one as take one, and which are more depends on the seed.
+    let kind = draw.x % 16
+    if kind == 15 {
+      if draw.y % 4 == 0 {
+        q.clear()
+        left = came
+      }
+    } else if kind < 6 + seed.x % 4 {
+      q.push(Order(unit = came, weight = 9)) == (count < capacity)
+      if count < capacity { came = min(came + 1, 200) }
+    } else {
+      (q.pop() else Order()) == (if count > 0 then Order(unit = left, weight = 9) else Order())
+      if count > 0 { left = min(left + 1, 200) }
+    }
+    q.count == came - left
+    length(q.used()) == q.count
+    q.empty == Order()
+    for i in 0..capacity {
+      let want = if i < q.count then Order(unit = left + i, weight = 9) else Order()
+      q.items[i] == want
+      (q.get(i) else Order()) == want
+    }
+    q.get(-1) == none and q.get(q.count) == none and q.get(i64(1) << 32) == none
+  }
+}
+
+example {
+  // Two ways to the same queue.
+  let a = stack(Queue(Order))
+  let b = stack(Queue(Order))
+  for i in 0..capacity { a.push(Order(unit = i)) }
+  not a.push(Order(unit = 99))
+  for i in 1..capacity { a.pop() != none }
+  b.push(Order(unit = 31))
+  a.used() == b.used() and a.items == b.items
+  // One is changed where it waits, and then sent away.
+  let next = &b.used()[0] else { return false }
+  next.weight = 3
+  b.get(0) == Order(unit = 31, weight = 3)
+  b.clear()
+  b.get(0) == none and b.get(b.count - 1) == none and b.pop() == none
+}
+
+example {
+  // The same one waits, after another or alone, and each byte is the same.
+  let after = stack(Queue(u8))
+  let alone = stack(Queue(u8))
+  after.push('x') and after.push('b') and after.pop() == 'x'
+  alone.push('b')
+  after.items == alone.items and after.empty == alone.empty and after.count == alone.count
+}
+
+example {
+  // The number of places is part of what a world saves, so it stands here as a number.
+  let q = stack(Queue(u32))
+  for i in 0..32 { q.push(i + 1) }
+  not q.push(99) and q.get(31) == 32 and q.get(32) == none and length(q.items) == 32
+  for i in 0..32 {
+    q.count == 32 - i and q.get(q.count - 1) == 32
+    q.pop() == i + 1
+    q.items[31 - i] == 0
+  }
+  q.count == 0 and q.pop() == none
+}
+
+example {
+  // A save can hold anything in the free places. The count alone says what waits.
+  let q = stack(Queue(u8))
+  q.items[0] = 5
+  q.items[1] = 6
+  q.items[2] = 7
+  q.count = 2
+  q.get(1) == 6 and q.get(2) == none and q.pop() == 5
+  q.items[0] == 6 and q.items[1] == 0 and q.items[2] == 7
+  q.push(8) and q.items[1] == 8
+  q.clear()
+  q.items[0] == 0 and q.items[1] == 0 and q.items[2] == 7
+}
+
+struct Order { unit: u32 = 7 weight: u32 in 3..=9 = 5 }

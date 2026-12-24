@@ -1,0 +1,6 @@
+module Tall
+const top: u256 = greatest(u256)
+fn f() -> u32 depth top { return 1 }  // says E017
+
+module WideLimit
+fn f(x: u256 in 5..) -> u32 depth x - 4 { return 1 }  // says E017

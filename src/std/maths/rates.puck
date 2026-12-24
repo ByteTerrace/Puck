@@ -1,0 +1,105 @@
+/// Accumulators that divide a change per second among the ticks of a constant tick rate without drift. Each tick takes
+/// a whole number of raw steps, truncated toward zero, and carries the signed remainder into the next tick. Start each
+/// accumulator at zero.
+module Rates
+
+/// An accumulator for one number.
+export struct Rate {
+  /// The change of this tick.
+  step: fixed64 = 0
+  /// The remainder for the next tick, smaller in magnitude than the tick rate.
+  remainder: i64 in -greatest(u32)..=greatest(u32) = 0
+}
+/// An accumulator for a 2D vector.
+export struct Rate2 {
+  /// The change of this tick.
+  step: fixed64x2 = (0, 0)
+  /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
+  rest: i64x2 in -greatest(u32)..=greatest(u32) = (0, 0)
+}
+/// An accumulator for a 3D vector.
+export struct Rate3 {
+  /// The change of this tick.
+  step: fixed64x3 = (0, 0, 0)
+  /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
+  rest: i64x3 in -greatest(u32)..=greatest(u32) = (0, 0, 0)
+}
+/// An accumulator for an angle in turns.
+export struct AngularRate {
+  /// The rotation of this tick in turns.
+  step: unit64 = 0
+  /// The remainder for the next tick, smaller in magnitude than the tick rate.
+  rest: i64 in -greatest(u32)..=greatest(u32) = 0
+}
+
+struct Share { whole: i64 rest: i64 in -greatest(u32)..=greatest(u32) }
+
+// Even a remainder of 1 can carry the sum past the ends of `i64`. The quotient saturates only if [hz] is 1 and [rest]
+// was carried at a higher tick rate.
+fn share(units: i64, hz: u32 in 1.., rest: i64 in -greatest(u32)..=greatest(u32)) -> Share {
+  let total = units + i128(rest)
+  return Share(whole = clamp(total / hz), rest = total % hz)
+}
+
+/// Advances [rate] by one tick at [hz] ticks per second for a change of [per_second]. Keep the result and add its
+/// [Rate.step] to the tracked value.
+export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
+  let s = share(units = raw(per_second), hz = hz, rest = rate.remainder)
+  return Rate(step = from_raw(s.whole), remainder = s.rest)
+}
+
+property(per_second: fixed64, hz: u32 in 1..) {
+  // The step and the remainder together lose nothing.
+  let a = step(rate = Rate(), per_second = per_second, hz = hz)
+  raw(a.step) * hz + a.remainder == raw(per_second)
+}
+
+example {
+  let first = step(rate = Rate(), per_second = 3, hz = 2)
+  let second = step(rate = first, per_second = 3, hz = 2)
+  first.step + second.step == 3
+  let a = step(rate = Rate(), per_second = from_raw(1), hz = 2)
+  a == Rate(step = 0, remainder = 1)
+  step(rate = a, per_second = from_raw(1), hz = 2) == Rate(step = from_raw(1), remainder = 0)
+}
+
+/// Advances [rate] by one tick at [hz] ticks per second for velocity [per_second]. Keep the result and add its
+/// [Rate2.step] to the tracked vector.
+export fn step2(rate: Rate2, per_second: fixed64x2, hz: u32 in 1..) -> Rate2 {
+  let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
+  let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
+  return Rate2(step = (from_raw(x.whole), from_raw(y.whole)), rest = (x.rest, y.rest))
+}
+
+example {
+  Rate2().step2(per_second = (1, -1), hz = 60) == Rate2(step = (from_raw(1092), from_raw(-1092)), rest = (16, -16))
+}
+
+/// Advances [rate] by one tick at [hz] ticks per second for velocity [per_second]. Keep the result and add its
+/// [Rate3.step] to the tracked vector.
+export fn step3(rate: Rate3, per_second: fixed64x3, hz: u32 in 1..) -> Rate3 {
+  let x = share(units = raw(per_second.x), hz = hz, rest = rate.rest.x)
+  let y = share(units = raw(per_second.y), hz = hz, rest = rate.rest.y)
+  let z = share(units = raw(per_second.z), hz = hz, rest = rate.rest.z)
+  return Rate3(step = (from_raw(x.whole), from_raw(y.whole), from_raw(z.whole)), rest = (x.rest, y.rest, z.rest))
+}
+
+example {
+  Rate3().step3(per_second = (2, 0, -1), hz = 3) == Rate3(
+        step = (from_raw(43690), 0, from_raw(-21845)),
+        rest = (2, 0, -1),
+      )
+}
+
+/// Advances [rate] by one tick at [hz] ticks per second for [per_second] turns per second. Keep the result and add its
+/// [AngularRate.step] with `wrap`.
+export fn step_angle(rate: AngularRate, per_second: unit64, hz: u32 in 1..) -> AngularRate {
+  let s = share(units = raw(per_second), hz = hz, rest = rate.rest)
+  return AngularRate(step = unit_from_raw(s.whole), rest = s.rest)
+}
+
+example {
+  // One turn per day at 60 ticks per second: the day stands for the second, so its ticks are the tick rate.
+  let a = AngularRate().step_angle(per_second = 1, hz = 24 * 60 * 60 * 60)
+  raw(a.step) == 889599926394 and a.rest == 891904
+}

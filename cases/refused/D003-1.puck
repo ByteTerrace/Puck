@@ -1,0 +1,8 @@
+// edits mend it
+module Main
+raw module Kinds
+/// How long a row is.
+export const row_size: u32 = 8
+// says D003 fix "Write `[row_size]`", D003 suggestion
+/// Half of row_size, as old_size had it.
+export const most: u32 = 4

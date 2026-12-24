@@ -1,0 +1,2 @@
+module Loop
+const stride: u32 = stride + 1

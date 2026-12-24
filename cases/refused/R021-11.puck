@@ -1,0 +1,12 @@
+module Vault
+state {
+  vault: u32 in 0..=10000 = 10000
+  escrow: u32 in 0..=10000 = 0
+  purse: u32 in 0..=10000 = 0
+} where vault + escrow + purse == 10000
+script drip() {
+  wait 1
+  // says R021 placeholder
+  if vault >= 1 { vault = vault - 1 }
+}
+tick { if not drip.running { drip() } }

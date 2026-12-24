@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn f(a: T, b: T) -> T where T in integer { return min(a, b) }
+// says T001 placeholder
+export fn g(x: u32, y: u8) -> u32 { return f(a = x, b = y) }

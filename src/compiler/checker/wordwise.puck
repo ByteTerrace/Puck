@@ -1,0 +1,173 @@
+/// What the language does with the bits of whole numbers by names of its own: it turns them, spreads and gathers them,
+/// and multiplies two into one of twice the width. Whoever asks has worked out the operands.
+///
+///     fn turned(x: u32) -> u32 { return rotr(x, 7) }    // rotr %x, 7
+///
+/// Of two known numbers each of these is known too.
+module Wordwise
+import Bounds
+import Checking
+import Evaluator
+import Kinds
+import Operators
+import Pir
+import Roots
+import TellTypes
+
+// What the operator of a step like [op] gives that always may run, and lies in [range].
+positional fn free(op: Pir.Op, range: Bounds.Range) -> Operators.Made { return Operators.Made(op = op, range = range) }
+
+/// The CRC-32C of the next eight bytes, starting with the low byte.
+export positional fn checksum(c: &Checking.Checking, state_: Checking.Found, word: Checking.Found) -> Checking.Found {
+  if not c.goes_on() { return state_ }
+  if state_.gives == .number and word.gives == .number {
+    let n = Evaluator.worded(.checksum, wrap(u128(state_.range.low.at)), wrap(u128(word.range.low.at)))
+    return c.number(.u32, n, word.after)
+  }
+  c.outside("CRC32 with variable operands")
+  return Operators.work(&c, free(.checksum, Bounds.full(.u32)), state_, word)
+}
+
+// Whether [a] and [b] are both of the type `u32`, or both of `u64`. If not, that stops the checker.
+positional fn are_words(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> bool {
+  if not c.goes_on() { return false }
+  if a.kind != .u32 and a.kind != .u64 { c.stop(.bits_of_numbers_of_another_type, node) }
+  if b.kind != a.kind { c.stop(.operands_of_one_type, node) }
+  return c.goes_on()
+}
+
+/// [a] with its bits turned by [by], to the left or to the right as [op] says.
+export positional fn turned(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  by: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not are_words(&c, a, by, node) { return a }
+  if a.gives == .number and by.gives == .number {
+    let bits = wrap(u64(Bounds.bits(a.kind, a.range.low.at)))
+    let count = wrap(u64(Bounds.bits(by.kind, by.range.low.at)))
+    if a.kind == .u32 {
+      let half = wrap(u32(bits))
+      let turns = wrap(u32(count))
+      return c.number(a.kind, if op == .rotate_left then rotl(half, turns) else rotr(half, turns), by.after)
+    }
+    return c.number(a.kind, if op == .rotate_left then rotl(bits, count) else rotr(bits, count), by.after)
+  }
+  return Operators.work(&c, free(op, Bounds.full(a.kind)), a, by)
+}
+
+/// [a] with its bytes in the other order.
+export positional fn swapped(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  if not c.goes_on() { return a }
+  if a.kind != .u16 and a.kind != .u32 and a.kind != .u64 {
+    c.stop(.bswap_of_other_values, node)
+    return a
+  }
+  if a.gives == .number {
+    let all = bswap(wrap(u64(Bounds.bits(a.kind, a.range.low.at))))
+    return c.number(a.kind, all >> (64 - clamp(Operators.width(a.kind), 1, 64)), a.after)
+  }
+  var range = Bounds.full(a.kind)
+  range.nonzero = c.range(a).excludes_zero()
+  return Operators.work(&c, free(.swap_bytes, range), a, Checking.Found())
+}
+
+/// The bits of [a] at the set bits of [mask], or the other way, as [op] says.
+export positional fn spread(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  mask: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not are_words(&c, a, mask, node) { return a }
+  let gathers = op == .gather
+  let from = c.range(a)
+  let to = c.range(mask)
+  let most = wrap(u64(Bounds.bits(a.kind, from.high.at)))
+  let bits = wrap(u64(Bounds.bits(mask.kind, to.high.at)))
+  if a.gives == .number and mask.gives == .number {
+    return c.number(a.kind, if gathers then extract(most, bits) else deposit(most, bits), mask.after)
+  }
+  // Of a mask that is not known, only its length is.
+  let known = to.is_one()
+  let high: i256 = if gathers then min(from.high.near(), ones(if known then popcount(bits) else 64 - lzcnt(bits)))
+      else if known then deposit(ones(64 - lzcnt(most)), bits)
+      else to.high.near()
+  return Operators.work(&c, free(op, Bounds.between(0, high)), a, mask)
+}
+
+// The number of [count] one bits.
+positional fn ones(count: u64) -> u64 { return if count >= 64 then greatest(u64) else (1u64 << (count & 63)) - 1 }
+
+/// The product of [a] and [b] in a type of twice the width.
+export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
+  if not c.goes_on() { return a }
+  if (a.kind == .u128 or a.kind == .i128) and b.kind == a.kind {
+    // PIR doubles only words of 64 bits. The ordinary product in four words holds all of this one.
+    let kind = if a.kind == .u128 then Kinds.Kind.u256 else Kinds.Kind.i256
+    let range = Bounds.result(.multiply, c.range(a), c.range(b))
+    c.outside("arithmetic past 128 bits in the function body")
+    return Operators.work(&c, free(.multiply, range), Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
+  }
+  if (a.kind != .u64 and a.kind != .i64) or b.kind != a.kind {
+    if a.kind.is_integer() and a.kind.bytes() < 8 {
+      TellTypes.stop(&c, node, .T001, "`mul_wide` needs two 64-bit or two 128-bit integers\nplaceholder: 0")
+    } else {
+      c.stop(.mul_wide_of_other_values, node)
+    }
+    return a
+  }
+  let range = Bounds.result(.multiply, c.range(a), c.range(b))
+  if a.gives == .number and b.gives == .number {
+    return c.number(if a.kind == .u64 then .u128 else .i128, range.low.near(), b.after)
+  }
+  return Operators.work(&c, free(.multiply_wide, range), a, b)
+}
+
+/// The product of the `u64`s [a] and [b] without carries.
+export positional fn carryless(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Checking.Found {
+  if not c.goes_on() { return a }
+  let x = c.range(a)
+  let y = c.range(b)
+  if a.gives == .number and b.gives == .number {
+    return c.number(
+      .u128,
+      i256(clmul(wrap(u64(Bounds.bits(.u64, x.low.at))), wrap(u64(Bounds.bits(.u64, y.low.at))))),
+      b.after,
+    )
+  }
+  c.outside("carryless multiplication with variable operands in the function body")
+  let most = highest(x.high.near(), y.high.near())
+  var range = Bounds.between(highest(x.low.near(), y.low.near()), if most == 0 then 0 else most + (most - 1))
+  range.nonzero = x.excludes_zero() and y.excludes_zero()
+  return Operators.work(&c, free(.multiply_carryless, range), a, b)
+}
+
+// The highest bit of the product of two `u64`s without carries: the places of theirs add up.
+positional fn highest(a: i256, b: i256) -> i256 in 0..=1 << 126 {
+  if a <= 0 or b <= 0 { return 0 }
+  let one = lzcnt(wrap(u64(a)))
+  let two = lzcnt(wrap(u64(b)))
+  return 1i256 << sat(126 - (one + two))
+}
+
+/// The square root of [a], a number without a sign, rounded down.
+export positional fn root(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  if not c.goes_on() { return a }
+  if a.kind.is_signed() or not a.kind.is_integer() or a.kind.bytes() > 16 {
+    TellTypes.unsigned_root(&c, node)
+    return a
+  }
+  let from = c.range(a)
+  var range = Bounds.between(below(from.low.near()), below(from.high.near()))
+  range.nonzero = from.excludes_zero()
+  if a.gives == .number { return c.number_of(a.kind, range.low, a.after) }
+  if a.kind != .u64 { return Roots.whole(&c, a, range) }
+  return Operators.work(&c, free(.whole_root, range), a, Checking.Found())
+}
+
+// The square root of a number without a sign, rounded down.
+positional fn below(of: i256) -> i256 { return isqrt(wrap(u128(max(of, 0)))) }

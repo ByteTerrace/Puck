@@ -1,0 +1,9 @@
+// A vector of three or four numbers of 128 bits has more than 256 bits, and each lane keeps its own.
+module WideVectors
+fn third(v: u128x3) -> u128 { return v.z }
+fn third_of(x: u64) -> u128 {
+  if x ^ 0x123456789ABCDEF != 0xFEDCBA987654321 { return 5 }
+  return third(v = (1, 2, 4))
+}
+// says X004 "The two sides of this `identity` differ"
+identity(x: u64) { third_of(x = x) => 5 }

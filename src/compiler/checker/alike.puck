@@ -1,0 +1,297 @@
+/// Whether two views show the same, `a == b`: as many elements, and the same bytes in each.
+///
+///     fn is_or(word: [u8]) -> bool { return word == "or" }
+///
+/// asks first whether `length(word)` is 2, and only then loads those two bytes as one number. Up to [in_place] bytes,
+/// if their number is known, are compared so, in words that may lie over each other; for others `Views.equal` is
+/// called. Of text that the program writes the bytes are known here, so nothing is loaded.
+///
+/// An array in memory and a view that says how many it shows are compared the same way, without a question where both
+/// have as many, and so is a struct that stays in memory: it stands here for a view of the one.
+module Alike
+import Bounds
+import Checking
+import Handed
+import Imports
+import Kinds
+import Lanes
+import Numbers
+import Operators
+import Pir
+import Places
+import Records
+import Spans
+import TellRanges
+import TellTypes
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// The most bytes of a known number that are compared in place: four words are no more code than a call.
+const in_place: u32 = 32
+// The same where a type says how many there are.
+const in_place_of_type: u32 = 128
+
+/// One of the two: the view, or the text [text] that lies at [symbol], whose address no code has yet.
+export struct Side {
+  seen: Places.Seen = Places.Seen()
+  is_part: bool = false  /// Whether it was written as a part of another.
+  symbol: u32 = 0
+  text: [u8] = ""
+}
+
+/// The address of the text or the table [symbol].
+export positional fn address(c: &Checking.Checking, symbol: u32) -> Checking.Found {
+  let row = Pir.Step(op = .address, symbol = symbol)
+  let value = c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+}
+
+/// Whether [a] and [b], of one type, are the same.
+export positional fn members(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
+  let one = Records.held(&c, a)
+  let two = Records.held(&c, b)
+  var same = nested_equal(&c, one, two, node) else Checking.Found()
+  // Nothing is known of an answer that took work which only its own code may do.
+  same.fresh = same.fresh and Records.is_eager(&c, one) and Records.is_eager(&c, two)
+  return same
+}
+
+positional fn nested_equal(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
+  if c.row(a.type).is.form == .view {
+    let x = stack(Side(seen = Places.seen(&c, a)))
+    let y = stack(Side(seen = Places.seen(&c, b)))
+    x.seen.is_kept = not Records.is_eager(&c, a)
+    y.seen.is_kept = not Records.is_eager(&c, b)
+    return same(&c, &x, &y, node)
+  }
+  if c.row(a.type).is.form == .reference { c.stop(.comparing_what_views_show, node) }
+  if Lanes.is_one(&c, a) { return Lanes.equal(&c, Checking.Found(), a, b, node) }
+  if c.row(a.type).is.form != .record { return Records.compared(&c, .equal, a, b) }
+  var all = Checking.Found()
+  var at: u32 = 0
+  for one in c.members(a.type) {
+    let span = Spans.Span(at = at, count = Records.leaves(&c, one.type).count)
+    let own = Records.Member(type = Records.said(&c, one.type), leaves = span)
+    let x = Records.part(&c, a, own)
+    let y = Records.part(&c, b, own)
+    wrap(at += own.leaves.count)
+    if Lanes.is_one(&c, x) {
+      all = Lanes.equal(&c, all, x, y, node)
+      continue
+    }
+    let same = nested_equal(&c, x, y, node) else Checking.Found()
+    if not c.goes_on() { return Checking.Found() }
+    all = if all.gives == .nothing then same else Numbers.joined(&c, .bits_and, all, same)
+  }
+  return all
+}
+
+/// The condition that [one] and [two] show the same.
+export positional fn same(c: &Checking.Checking, one: &Side, two: &Side, node: u32) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let is = c.row(one.seen.of).is
+  let to = c.row(two.seen.of).is
+  let is_same = c.row(one.seen.of).same == c.row(two.seen.of).same or (is.form == .plain and to.form == .plain)
+  if not is_same or is.kind != to.kind or is.lanes != to.lanes {
+    TellTypes.no_such_view(&c, node, one.seen.of, two.seen.of)
+    return Checking.Found()
+  }
+  if not Records.is_bitwise(&c, one.seen.of) {
+    TellTypes.compare(&c, node, one.seen.of)
+    return Checking.Found()
+  }
+  let is_sized = one.seen.is_sized or two.seen.is_sized
+  let are_known = one.seen.length.gives == .number and two.seen.length.gives == .number
+  if is_sized and are_known and one.seen.length.range != two.seen.length.range {
+    TellRanges.unequal(&c, node, one.seen.length.range.low.near(), two.seen.length.range.low.near())
+    return Checking.Found()
+  }
+  let a = stack(Side)
+  let b = stack(Side)
+  a = named(&c, one)
+  b = named(&c, two)
+  if is_sized and are_known {
+    let _ = c.draft.constant(.ptr, 0, c.labels.c)
+    return unguessed(&c, shows(&c, &a, &b, true, node))
+  }
+  let takes_work = takes_steps(one) or takes_steps(two)
+  if a.seen.length.gives == .number and b.seen.length.gives == .number {
+    var found = Operators.held(&c, shows(&c, &a, &b, is_sized, node))
+    if takes_work { found.ease = .asked }
+    return found
+  }
+  let what = Operators.Made(op = .equal, range = Bounds.full(.bool), early = true)
+  let counts = Operators.work(&c, what, a.seen.length, b.seen.length)
+  // A length that is only a number has a value in the step that asks.
+  let asks = c.draft.code.maker(counts.value)
+  let x = c.draft.code.read_at(asks, 0)
+  let y = c.draft.code.read_at(asks, 1)
+  if counts.gives == .value { c.learned.ask(&c.draft, counts.value, .equal, x, y) }
+  let was = c.draft.open()
+  let bytes = Operators.held(&c, shows(&c, &a, &b, is_sized, node))
+  let own = c.draft.shut(was)
+  if not c.goes_on() { return Checking.Found() }
+  // Nobody can tell how a branch goes that asks for bytes of a view that was worked out for it.
+  if one.seen.is_kept or two.seen.is_kept or is_sized { let _ = unguessed(&c, bytes) }
+  var all = Numbers.met(&c, .bits_and, counts, bytes, own)
+  if takes_work {
+    all.ease = .asked
+    // What is worked out ahead of the comparison makes it one that hangs on what a program works with.
+    if let known = &c.draft.about.used()[all.value] { known.fresh = 0 }
+  }
+  return all
+}
+
+// [found] as a condition that no processor learns to guess.
+positional fn unguessed(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if found.gives == .value { if let known = &c.draft.about.used()[found.value] { known.ask = 0 } }
+  return found
+}
+
+// Whether code had to run for [side] first. For text there is none.
+positional fn takes_steps(side: Side) -> bool { return side.symbol == 0 and side.seen.is_kept }
+
+// The numbers of [side] with a name for each that takes a step, since both parts of the answer read them.
+positional fn named(c: &Checking.Checking, side: Side) -> Side {
+  if side.symbol != 0 { return side }
+  var own = side
+  own.seen.at = kept(&c, side.seen.at, side.is_part and not side.seen.is_kept)
+  own.seen.length = kept(&c, side.seen.length, false)
+  // A length that was asked for before is a number here, and is not asked for again.
+  let range = c.proved(own.seen.length)
+  if own.seen.length.gives == .value and range.is_one() {
+    own.seen.length = c.number_of(.u64, range.low, c.draft.here())
+  }
+  return own
+}
+
+positional fn kept(c: &Checking.Checking, found: Checking.Found, always: bool) -> Checking.Found {
+  if found.gives != .value or not (found.fresh or always) { return found }
+  let _ = c.draft.constant(found.kind, 0, c.labels.c)
+  var own = found
+  own.fresh = false
+  own.after = c.draft.here()
+  return own
+}
+
+// Whether as many bytes are the same on both sides. They are as long, so a length that is known is that of both.
+positional fn shows(c: &Checking.Checking, a: &Side, b: &Side, is_sized: bool, node: u32) -> Checking.Found {
+  let one = a.seen.length
+  let two = b.seen.length
+  if one.gives == .number and two.gives == .number and one.range != two.range {
+    return c.number(.bool, 0, c.draft.here())
+  }
+  let size = Records.stride(&c, a.seen.of)
+  var count = if two.gives == .number then two else one
+  if count.gives == .number {
+    let known = sat(count.range.low.near() * size)
+    if known <= (if is_sized then in_place_of_type else in_place) {
+      return words(&c, &a, &b, clamp(u32(clamp(known, 0, in_place_of_type)), 0, in_place_of_type))
+    }
+    count = c.number(.u64, known, c.draft.here())
+  } else if size != 1 {
+    let range = Bounds.result(.multiply, c.range(count), Bounds.exactly(size))
+    let what = Operators.Made(op = .multiply, range = range)
+    count = Operators.work(&c, what, count, c.number(.u64, size, c.draft.here()))
+  }
+  return called(&c, &a, &b, count, node)
+}
+
+// Which bytes are compared as one number.
+struct Word { at: u32 = 0 kind: Kinds.Kind = .u64 }
+
+positional fn word_of(bytes: u32) -> Kinds.Kind {
+  return if bytes >= 8 then .u64 else if bytes >= 4 then .u32 else if bytes >= 2 then .u16 else .u8
+}
+
+// Whether [count] bytes are the same, in the fewest words that have each of them and none behind. The last can begin
+// in the one before it.
+positional fn words(c: &Checking.Checking, a: &Side, b: &Side, count: u32 in 0..=in_place_of_type) -> Checking.Found {
+  if count == 0 { return c.number(.bool, 1, c.draft.here()) }
+  let all = stack([Word; 18])
+  var used: u32 in 0..=18 = 0
+  let whole = count / 8
+  for k in 0..whole { all[k] = Word(at = 8 * k) }
+  used = whole
+  let rest = count % 8
+  if rest > 0 {
+    var size: u32 in 1..=8 = if rest > 4 then 8 else if rest > 2 then 4 else rest
+    if size > count {
+      size = max(size / 2, 1)
+      all[used] = Word(at = 8 * whole, kind = word_of(size))
+      used += 1
+    }
+    all[used] = Word(at = sat(count - size), kind = word_of(size))
+    used += 1
+  }
+  if used == 1 { return equal(&c, word(&c, &a, all[0]), word(&c, &b, all[0])) }
+  var bits = Checking.Found()
+  for k in 0..used {
+    let one = all[k]
+    let x = word(&c, &a, one)
+    let y = word(&c, &b, one)
+    var differ = Operators.work(&c, Operators.Made(op = .bits_xor, range = Bounds.full(one.kind)), x, y)
+    if one.kind != .u64 {
+      let step = Pir.Step(op = .convert)
+      let value = c.draft.put(step, [differ.value], Pir.single(kind = .u64), Bounds.full(one.kind), c.labels.t)
+      differ = c.value(value, c.plain(.u64), c.draft.code.maker(value))
+    }
+    let what = Operators.Made(op = .bits_or, range = Bounds.full(.u64))
+    bits = if bits.gives == .nothing then differ else Operators.work(&c, what, bits, differ)
+  }
+  return equal(&c, bits, c.number(.u64, 0, c.draft.here()))
+}
+
+positional fn equal(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Checking.Found {
+  let what = Operators.Made(op = .equal, range = Bounds.full(.bool), early = true)
+  var own = Operators.work(&c, what, a, b)
+  c.learned.ask(&c.draft, own.value, .equal, nowhere, nowhere)
+  own.ease = .asked
+  return own
+}
+
+// The bytes of [side] at [of] as a number, which are loaded only where nobody knows them.
+positional fn word(c: &Checking.Checking, side: &Side, of: Word) -> Checking.Found {
+  if side.symbol != 0 {
+    let number: i256 = wrap(i256(Views.read_number(side.text, of.at, of.kind.bytes(), 0u256)))
+    return c.number(of.kind, number, c.draft.here())
+  }
+  let step = Pir.Step(op = .load, number = of.at)
+  let at = Operators.held(&c, side.seen.at).value
+  let value = c.draft.put(step, [at], Pir.single(kind = of.kind), Bounds.full(of.kind), c.labels.t)
+  var found = c.value(value, c.plain(of.kind), c.draft.code.maker(value))
+  found.ease = .asked
+  return found
+}
+
+/// What `Views.equal` stands for. Every program that has that module finds it, without an import.
+export positional fn equality(c: &Checking.Checking) -> Checking.Meaning {
+  let is_own = c.own_name() == "Views"
+  return c.called(if is_own then c.name("equal") else Imports.under(&c, "Views", "equal"))
+}
+
+// What [equality] says of [count] bytes.
+positional fn called(c: &Checking.Checking, a: &Side, b: &Side, count: Checking.Found, node: u32) -> Checking.Found {
+  let what = equality(&c)
+  if what.means != .function {
+    if Imports.lacks(&c, "Views", node) { return Checking.Found() }
+    c.stop(.comparing_views_without_the_module_views, node)
+    return Checking.Found()
+  }
+  let type = c.entered(Types.Type(form = .view, of = c.plain(.u8)))
+  let from = c.args.count
+  for k in 0..u32(2) {
+    let side = if k == 0 then &a else &b
+    let at = if side.symbol != 0 then address(&c, side.symbol) else side.seen.at
+    let _ = Records.values(&c, Places.view(&c, type, at, count, false), true)
+  }
+  return Handed.call(&c, what.at, from, Pir.nowhere, Spans.Span(), node)
+}

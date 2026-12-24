@@ -1,0 +1,36 @@
+// What a struct says of its members has to hold after each write of one, whatever type it leaves open.
+module Longer
+struct Lot { memory: &[T] count: u32 = 0 } where T in any where count <= length(memory)
+// says R021 placeholder
+fn f(of: &Lot(T)) where T in any { of.count = 1 }
+
+module Shorter
+struct Lot { memory: &[T] count: u32 = 0 } where T in any where count <= length(memory)
+// says R021 placeholder
+fn f(of: &Lot(T), memory: &[T]) where T in any { of.memory = memory }
+
+module Behind
+struct Span { item: T low: u32 = 0 last: T high: u32 = 0 } where T in any where low <= high
+// says R021 placeholder
+fn f(of: &Span(T), n: u32) where T in any { of.high = n }
+
+module Apart
+struct Span { item: T low: u32 = 0 last: T high: u32 = 0 } where T in any where low <= high
+// says R001 placeholder
+fn f(s: &Span(T), t: &Span(T)) -> u32 where T in any { return s.high - t.low }
+
+module Before
+struct Span { item: T low: u32 = 0 high: u32 = 0 } where T in any where low <= high
+// says R001 placeholder
+fn f(s: &Span(T), t: &Span(T)) -> u32 where T in any { let h = s.high s = t return h - s.low }
+
+module Second
+struct Ring { items: [T; 4] from: u32 = 0 count: u32 = 0 } where T in any where from <= count
+struct Two { first: Ring(T) second: Ring(T) } where T in any
+// says R001 placeholder
+fn f(of: &Two(T)) -> u32 where T in any { return of.second.count - of.first.from }
+
+module Turned
+struct Span { item: T low: u32 = 0 high: u32 = 0 } where T in any where low <= high
+// says R001 placeholder
+fn f(s: &Span(T)) -> u32 where T in any { return s.low - s.high }

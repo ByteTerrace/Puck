@@ -1,0 +1,27 @@
+/// What the compiler reserves addresses for, as the page system counts them ([Pages.note]). The message about a command
+/// that wants too many names those that hold them by this.
+module Purposes
+
+/// Who has a range of addresses. The first stands for what no arena says anything of.
+export enum Purpose: u32 {
+  rest = 0
+  sources = 1  /// The text, the tokens and the tree of a file.
+  checked = 2  /// All that the checker works out of a module.
+  made = 3     /// The code and the interface that stay of a module.
+  realms = 4   /// What a world or a node declares.
+  merged = 5   /// Modules that are put together.
+  played = 6   /// A world that is played again.
+}
+
+/// What [purpose] is called in a message.
+export positional fn title(purpose: Purpose) -> [u8] {
+  return match purpose {
+    rest { "everything else" }
+    sources { "sources and their trees" }
+    checked { "what the checker knows of modules" }
+    made { "the code of modules" }
+    realms { "worlds and nodes" }
+    merged { "programs put together" }
+    played { "worlds that are played" }
+  }
+}

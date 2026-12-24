@@ -1,0 +1,16 @@
+// What no variant holds.
+raw module Payloads
+struct Row { cells: [u8; 4] }
+struct Name { text: [u8] }
+// says T026 "A view"
+enum A { none text([u8]) }
+// says T026 "A pointer"
+enum B { none at(ptr) }
+// says T026 "A floating-point number"
+enum C { none far(float32) }
+// says T026 "A struct with an array"
+enum D { none row(Row) }
+// says T026 "A struct with a view"
+enum E { none name(Name) }
+// says T011 "An enum cannot hold an array"
+enum F { none row([u8; 4]) }

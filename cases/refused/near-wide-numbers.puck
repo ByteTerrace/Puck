@@ -1,0 +1,82 @@
+// Numbers of more than 64 bits. Each module is a program of its own, and has to be refused.
+module Wides1
+// says T034
+fn f(a: u64x4, b: u64x4) -> u64x4 { return max(a, 3) }
+module Wides2
+// says N001
+fn f(a: u64x3) -> u64x3 { return rotate_left(a, 3) }
+module Wides3
+// says T001
+fn f(a: fixed64x4) -> u64x4 { return sat(u64(a)) }
+module Wides4
+// says T019
+fn f(a: u64x4) -> fixed64x4 { return sat(fixed64(a)) }
+module Wides5
+// says N001
+fn f(a: u64x4) -> u64x4 { return count_ones(a) }
+module Wides6
+// says N001
+fn f(a: u64x4) -> u64x4 { return leading_zeros(a) }
+module Wides7
+// says R001
+fn f(a: u64x4) -> u64x4 { return -a }
+module Wides8
+// says T034
+fn f(a: u64x4) -> u64x4 { return wrap(-a) }
+module Wides9
+// says T034
+fn f(a: u64x4) -> u64x4 { return sat(a + 1) }
+module Wides10
+// says T034
+fn f(a: u64x4) -> u64x4 { return a % 3 }
+module Wides11
+// says T034, T043
+fn f(a: u64x4, b: u64x4) -> bool { return all(a - b == 3) }
+module Wides12
+// says T034
+fn f(a: u64x4, b: u64x4) -> bool { return any(a * b < b) }
+module Wides13
+// says T034
+fn f(a: u64x4 in 0..=9, b: u64x4 in 10..=19) -> u64x4 { return b - a }
+module Wides14
+// says T034
+fn f(a: u64x4 in 0..=9) -> u64x4 { return if true then a / 2 else a }
+module Wides15
+// says T019
+fn f(a: u32x2) -> u32x2 { return abs(a) }
+module Wides16
+// says R001
+fn f(a: u32x2) -> u32x2 { return -a }
+module Wides17
+// says T001
+fn f(a: u32x2, b: u32x3) -> u32x2 { return min(a, b) }
+module Wides18
+// says R001
+fn f(a: u32x2, b: u32x2) -> u32x2 { return a + b }
+module Wides19
+// says T001
+fn f(a: u32x2 in 0..=9) -> u8x2 { return a }
+module Wides20
+// says R015
+fn f(a: u32x2) -> u32x2 in 0..=9 { return a }
+module Wides21
+// says R015
+fn f(a: u32x2 in 0..=9, b: u32x2 in 0..=9) -> u32x2 in 0..=9 { return a + b }
+module Wides22
+// says T007
+fn f(a: u32x2) -> bool { return a < a }
+module Wides23
+// says R002
+fn f(a: u32x2) -> u32x2 { return a / a }
+module Wides24
+// says R006
+fn f(a: u32x2) -> u32x2 { return clamp(a, 9, 1) }
+module Wides25
+// says R006
+fn f(a: u32x2) -> u32x2 { return clamp(a, (1, 5), (3, 2)) }
+module Wides26
+// says N010
+fn f(a: u32x2) -> u32x2 { var b = a b.z = 1 return b }
+module Wides27
+// says R001
+fn f(a: u32x2) -> u32x2 { var b = a b.x += 1 return b }

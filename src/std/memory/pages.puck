@@ -1,0 +1,463 @@
+/// [Arenas] and [Heaps] use [reserve] to set aside virtual addresses and [commit] to make pages accessible on demand.
+/// [decommit] discards page contents but keeps the reservation. [release] returns the range to the operating system.
+///
+/// This module calls the functions whose addresses are in a [System]. `WinPaging` and `LinuxPaging` in src/os find them
+/// through the host, and `Shell.open` takes them for the compiler.
+///
+///     let system = stack(Pages.System)
+///     system.windows(virtual_alloc = alloc, virtual_free = free)
+///     let at = system.reserve(1 << 30)
+///     if at == null { return false }
+///     if system.commit(at = at, bytes = Pages.step) {
+///       ...
+///     }
+///     system.release(at = at, bytes = 1 << 30)
+///
+/// A system counts what is reserved through it and gives no more than [most] bytes at a time. When a request goes past
+/// that, [reserve] fails as it does without memory, and [System.at_refusal] says what held the addresses.
+///
+/// Reservations are multiples of [step] on both platforms, which is the allocation granularity of Windows. [commit] and
+/// [decommit] work on pages of [page] bytes. Pages read as zero on first commit, and again when they are recommitted
+/// after a [decommit].
+raw module Pages
+import Bytes
+import Chance
+
+foreign c {
+  fn virtual_alloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
+  fn virtual_free(address: ptr, size: u64, kind: u32) -> i32
+  fn mmap(address: ptr, length: u64, protection: i32, flags: i32, fd: i32, offset: i64) -> ptr
+  fn mprotect(address: ptr, length: u64, protection: i32) -> i32
+  fn madvise(address: ptr, length: u64, advice: i32) -> i32
+  fn munmap(address: ptr, length: u64) -> i32
+}
+
+/// Page size in bytes (4,096).
+export const page: u64 = 4096
+
+/// Reservation alignment and size step in bytes (65,536).
+export const step: u64 = 65536
+
+/// The most bytes that one [System] reserves at a time, all its ranges together: 1 TiB on every machine.
+///
+/// A process has 128 TiB of addresses on Windows and Linux. Addresses cost no memory, but Windows has stopped a whole
+/// machine that had to take back a process with nearly all of them in use. So [reserve] refuses long before the system
+/// has to.
+export const most: u64 = 1 << 40
+
+/// The numbers that [note] counts under, from 1 on. The number 0 stands for what nobody noted.
+export const kinds: u32 = 16
+
+// The values of [System.kind] for a system whose functions are all there.
+const on_windows: u32 = 1
+const on_linux: u32 = 2
+
+// What `VirtualAlloc` and `VirtualFree` are asked to do, and the access that pages get, by their names in Windows.
+const mem_commit: u32 = 0x1000
+const mem_reserve: u32 = 0x2000
+const mem_decommit: u32 = 0x4000
+const mem_release: u32 = 0x8000
+const page_noaccess: u32 = 1
+const page_readwrite: u32 = 4
+
+// The same for `mmap`, `mprotect` and `madvise`, by their names in Linux.
+const prot_none: i32 = 0
+const prot_read: i32 = 1
+const prot_write: i32 = 2
+const map_private: i32 = 2
+const map_anonymous: i32 = 0x20
+const map_noreserve: i32 = 0x4000
+const madv_dontneed: i32 = 4
+
+// The system calls take these bits even where tests cannot call the system.
+example {
+  mem_commit == 4096 and mem_reserve == 8192 and mem_decommit == 16384 and mem_release == 32768
+  page_noaccess == 1 and page_readwrite == 4
+  prot_none == 0 and prot_read == 1 and prot_write == 2
+  map_private == 2 and map_anonymous == 32 and map_noreserve == 16384 and madv_dontneed == 4
+}
+
+/// Address space that is reserved: its bytes, and in how many ranges they lie.
+export struct Count { bytes: u64 = 0 ranges: u64 = 0 }
+
+/// All that is reserved, and what of it [note] was told of, by the number that it was given.
+export struct Reserved { all: Count noted: [Count; kinds] }
+
+/// A system holds the platform identifier and the addresses of its paging functions, and counts what is reserved
+/// through it. A copy would count for itself, so a process passes one system on by its address.
+export struct System {
+  /// Backend: `1` Windows, `2` Linux, `0` uninitialized (calls fail or no-op).
+  kind: u32 = 0
+  /// Whether an arena gives back all whole pages above its mark on reset.
+  strict: bool = false
+  /// `VirtualAlloc` on Windows, or `mmap` on Linux.
+  first: ptr
+  /// `VirtualFree` on Windows, or `mprotect` on Linux.
+  second: ptr
+  /// `madvise` on Linux (`null` on Windows).
+  third: ptr
+  /// `munmap` on Linux (`null` on Windows).
+  fourth: ptr
+  /// A number that no one outside this process knows, or a fixed one where a run has to be repeated. Arenas and heaps
+  /// hand it on as [Memory.Source.secret]. Set it after [windows] or [linux] and before the first of them opens. It may
+  /// decide how fast something is found and nothing else, so it never goes into a state, a file or a message.
+  secret: u64 = 0
+  /// The reservations that [Arenas.guard] keeps for the life of the process, or `null`.
+  guard: ptr
+  /// What is reserved now.
+  reserved: Reserved
+  /// The most bytes that were reserved at once, and the most ranges.
+  highest: Count
+  /// The bytes of the first request that went past [most], or zero.
+  refused: u64 = 0
+  /// What was reserved then.
+  at_refusal: Reserved
+  /// How many requests [Arenas] had no memory for. Who asks in many places, and goes on without it here and there,
+  /// finds out at the end whether something can be missing.
+  lacks: u64 = 0
+}
+
+/// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from
+/// `kernel32.dll`. Leaves [System.kind] at `0` if either pointer is `null`.
+export fn windows(to: &System, virtual_alloc: ptr, virtual_free: ptr) {
+  let kind: u32 = if virtual_alloc != null and virtual_free != null then on_windows else 0
+  to = System(kind = kind, first = virtual_alloc, second = virtual_free, third = null, fourth = null, guard = null)
+}
+
+/// Configures [to] for Linux using `mmap` ([map]), `mprotect` ([protect]), `madvise` ([advise]), and `munmap` ([unmap])
+/// from `libc.so.6`. Leaves [System.kind] at `0` if any pointer is `null`.
+export fn linux(to: &System, map: ptr, protect: ptr, advise: ptr, unmap: ptr) {
+  let kind: u32 = if map != null and protect != null and advise != null and unmap != null then on_linux else 0
+  to = System(kind = kind, first = map, second = protect, third = advise, fourth = unmap, guard = null)
+}
+
+/// Rounds [bytes] up to a multiple of [step] or returns `none` if [bytes] exceeds [most]. Zero stays zero.
+export fn whole(bytes: u64) -> u64? {
+  if bytes > most { return none }
+  return (bytes + (step - 1)) / step * step
+}
+
+property(bytes: u64 in 0..=most) {
+  let up = whole(bytes = bytes) else { return false }
+  up % step == 0 and up >= bytes and up - bytes < step
+}
+
+example {
+  page == 4096 and step == 65536
+  whole(bytes = 0) == 0
+  whole(bytes = 1) == 65536
+  whole(bytes = 65536) == 65536
+  whole(bytes = 65537) == 131072
+  whole(bytes = 1099511627776) == 1099511627776
+  whole(bytes = 1099511627777) == none
+  whole(bytes = greatest(u64)) == none
+}
+
+/// Reserves [bytes] bytes of inaccessible address space and returns the base address or `null` on failure. The size
+/// must be a positive multiple of [step], and with what is reserved already no more than [most]. The base has the same
+/// alignment.
+export fn reserve(by: &System, bytes: u64) -> ptr {
+  if bytes == 0 or bytes > most or bytes % step != 0 or not by.claim(bytes) { return null }
+  let at = by.found(bytes)
+  if at == null { by.unclaim(bytes) }
+  return at
+}
+
+/// The bytes that [reserve] can still give.
+export fn left(by: &System) -> u64 in 0..=most {
+  return sat(most - atomic_add(u64, address(by.reserved.all.bytes), 0))
+}
+
+/// Counts a range of [bytes] bytes that [reserve] gave under the number [kind], for a message that says what holds the
+/// addresses. The numbers are the caller's own.
+export fn note(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  add(to = &by.reserved.noted[kind], bytes = bytes, ranges = 1)
+}
+
+/// Takes back what [note] counted, before the range is released.
+export fn unnote(by: &System, kind: u32 in 0..kinds, bytes: u64) {
+  add(to = &by.reserved.noted[kind], bytes = wrap(0 - bytes), ranges = greatest(u64))
+}
+
+// Cores share a system, so they count with atomics. A difference is added modulo 2^64.
+fn add(to: &Count, bytes: u64, ranges: u64) {
+  let _ = atomic_add(u64, address(to.bytes), bytes)
+  let _ = atomic_add(u64, address(to.ranges), ranges)
+}
+
+// Counts [bytes] more as reserved, unless they go past [most].
+fn claim(by: &System, bytes: u64 in 1..=most) -> bool {
+  let all = &by.reserved.all
+  let now = wrap(atomic_add(u64, address(all.bytes), bytes) + bytes)
+  if now > most {
+    let _ = atomic_add(u64, address(all.bytes), wrap(0 - bytes))
+    // What held the addresses is worth knowing for the first request. Later ones only follow from it.
+    if atomic_compare_exchange(u64, at = address(by.refused), expected = 0, value = bytes) == 0 {
+      by.at_refusal = by.reserved
+    }
+    return false
+  }
+  raise(at = address(by.highest.bytes), to = now)
+  raise(at = address(by.highest.ranges), to = wrap(atomic_add(u64, address(all.ranges), 1) + 1))
+  return true
+}
+
+fn unclaim(by: &System, bytes: u64) { add(to = &by.reserved.all, bytes = wrap(0 - bytes), ranges = greatest(u64)) }
+
+// Whatever is asked for and given back in whatever order, the sum is that of the ranges that are there and never passes
+// the budget, and what fits is not refused.
+property(seed: u64, steps: u32 in 0..=64) {
+  let s = stack(System)
+  let sizes = stack([u64 in 0..=most; 8])
+  var sum: u64 = 0
+  var ranges: u64 = 0
+  var peak: u64 = 0
+  var refused: u64 = 0
+  for i in 0..steps {
+    let draw = Chance.splitmix64(seed = seed, index = i)
+    let k = draw % 8
+    if sizes[k] != 0 {
+      s.unclaim(sizes[k])
+      sum = sat(sum - sizes[k])
+      ranges = sat(ranges - 1)
+      sizes[k] = 0
+    } else {
+      let bytes = ((draw >> 8) % (most / step) + 1) * step
+      let fits = bytes <= sat(most - sum)
+      s.claim(bytes) == fits
+      if fits {
+        sizes[k] = bytes
+        sum = sat(sum + bytes)
+        ranges = sat(ranges + 1)
+        peak = max(peak, sum)
+      } else if refused == 0 {
+        refused = bytes
+        s.at_refusal.all.bytes == sum and s.at_refusal.all.ranges == ranges
+      }
+    }
+    s.reserved.all.bytes == sum and s.reserved.all.ranges == ranges and s.left() == most - sum
+  }
+  s.highest.bytes == peak and peak <= most and s.refused == refused
+}
+
+example {
+  let s = stack(System)
+  s.note(kind = 3, bytes = 131072)
+  s.note(kind = 3, bytes = 65536)
+  s.unnote(kind = 3, bytes = 131072)
+  s.reserved.noted[3].bytes == 65536 and s.reserved.noted[3].ranges == 1
+}
+
+fn raise(at: ptr, to: u64) {
+  var seen = atomic_add(u64, at, 0)
+  while seen < to bound greatest(u32) {
+    let was = atomic_compare_exchange(u64, at = at, expected = seen, value = to)
+    if was == seen { return }
+    seen = was
+  }
+}
+
+fn found(by: &System, bytes: u64 in 1..=most) -> ptr {
+  if by.kind == on_windows {
+    // Windows aligns every reservation to [step] itself.
+    return virtual_alloc(at = by.first, address = null, size = bytes, kind = mem_reserve, protect = page_noaccess)
+  }
+  if by.kind == on_linux {
+    return mapped(
+      bytes = bytes,
+      map = (n, mode, flags, fd, offset) {
+        mmap(at = by.first, address = null, length = n, protection = mode, flags = flags, fd = fd, offset = offset)
+      },
+      unmap = (at, n) { let _ = munmap(at = by.fourth, address = at, length = n) },
+    )
+  }
+  return null
+}
+
+// Linux aligns only to [page]. Map [step] extra bytes and return the two ends. An aligned mapping gives up
+// its first [step] bytes.
+fn mapped(
+  bytes: u64 in 0..=most,
+  map: fn(n: u64, mode: i32, flags: i32, fd: i32, offset: i64) -> ptr,
+  unmap: fn(at: ptr, n: u64),
+) -> ptr {
+  let flags = map_private | map_anonymous | map_noreserve
+  let at = map(n = bytes + step, mode = prot_none, flags = flags, fd = -1, offset = 0)
+  if u64(at) == greatest(u64) { return null }
+  let before = step - u64(at) % step
+  let start = at + before
+  unmap(at = at, n = before)
+  if before < step { unmap(at = start + bytes, n = step - before) }
+  return start
+}
+
+// Start at each page of the first 64 KiB. Keep [65536, 196608) and give back exactly the pages outside it.
+example {
+  for k in 0..16 {
+    let base = ptr(u64(k) * 4096)
+    let ends = stack([u64; 3])
+    let start = mapped(
+      bytes = 131072,
+      map = (n, mode, flags, fd, offset) {
+        if n == 196608 and mode == 0 and flags == 0x4022 and fd == -1 and offset == 0 then base else ptr(greatest(u64))
+      },
+      unmap = (at, n) {
+        if at == base { ends[0] = n }
+        if at == ptr(196608) { ends[1] = n }
+        wrap(ends[2] += 1)
+      },
+    )
+    start == ptr(65536)
+    ends[0] == (16 - k) * 4096 and ends[1] == k * 4096
+    ends[2] == (if k == 0 then 1 else 2)
+  }
+  let calls = stack([u32; 1])
+  let failed = mapped(bytes = 65536, map = (_, _, _, _, _) { ptr(greatest(u64)) }, unmap = (_, _) { calls[0] = 1 })
+  failed == null and calls[0] == 0
+}
+
+/// Commits [bytes] bytes at [at] for reading and writing. The range must lie within a reservation and both ends must be
+/// multiples of [page]. New pages read as zero. Committing a page twice preserves its contents. Returns `true` for zero
+/// bytes and `false` on failure.
+///
+/// On Linux `true` means that the pages can be used, not that memory is set aside for them: by default Linux finds it
+/// at the first write to each page, and ends a process if there is none left.
+export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
+  if bytes == 0 { return true }
+  if by.kind == on_windows {
+    return virtual_alloc(at = by.first, address = at, size = bytes, kind = mem_commit, protect = page_readwrite) != null
+  }
+  if by.kind == on_linux {
+    return mprotect(at = by.second, address = at, length = bytes, protection = prot_read | prot_write) == 0
+  }
+  return false
+}
+
+/// Discards [bytes] committed bytes starting at [at] but keeps the addresses reserved. Both must be multiples of
+/// [page]. The pages read as zero when recommitted: if the system refuses to discard them, as Linux does for pages that
+/// are locked in memory, this function clears them. Failure to forbid access faults with [Arenas.guard] on.
+export fn decommit(by: &System, at: ptr, bytes: u64) {
+  let safe = discarded(
+    kind = by.kind,
+    at = at,
+    bytes = bytes,
+    guarded = by.guard != null,
+    free = (how) { virtual_free(at = by.second, address = at, size = bytes, kind = how) },
+    advise = (how) { madvise(at = by.third, address = at, length = bytes, advice = how) },
+    protect = (mode) { mprotect(at = by.second, address = at, length = bytes, protection = mode) },
+  )
+  if not safe { cannot_guard_pages() }
+}
+
+// A guard needs the system to forbid access. Otherwise, clearing the bytes is enough.
+fn discarded(
+  kind: u32,
+  at: ptr,
+  bytes: u64,
+  guarded: bool,
+  free: fn(how: u32) -> i32,
+  advise: fn(how: i32) -> i32,
+  protect: fn(mode: i32) -> i32,
+) -> bool {
+  // At the base of a reservation Windows takes a size of zero for all of it.
+  if bytes == 0 { return true }
+  if kind == on_windows {
+    if free(how = mem_decommit) == 0 {
+      if guarded { return false }
+      Bytes.fill(to = at, value = 0, count = bytes)
+    }
+  } else if kind == on_linux {
+    // The first call discards the contents. The last makes stray reads and writes fault, as they do on Windows, so
+    // clear the pages before it.
+    if advise(how = madv_dontneed) != 0 { Bytes.fill(to = at, value = 0, count = bytes) }
+    return protect(mode = prot_none) == 0 or not guarded
+  }
+  return true
+}
+
+// A failed discard must clear just the page, before the call that takes away read and write access.
+example {
+  let block = stack([u8; 4098])
+  let at = address(block) + 1
+  for kind in 1..=2 {
+    for mask in 0..8 {
+      let guard = mask & 1 != 0
+      let refuse = mask & 2 != 0
+      let locked = mask & 4 != 0
+      for k in 0..4098 { block[k] = 57 }
+      let calls = stack([u32; 3])
+      let safe = discarded(
+        kind = kind,
+        at = at,
+        bytes = 4096,
+        guarded = guard,
+        free = (how) {
+          calls[0] = how
+          if refuse then 0 else 1
+        },
+        advise = (how) {
+          if how == 4 { calls[1] = 1 }
+          if locked then -1 else 0
+        },
+        protect = (mode) {
+          if mode == 0 and calls[1] == 1 and block[4096] == (if locked then 0 else 57) { calls[2] = 1 }
+          if refuse then -1 else 0
+        },
+      )
+      safe == (not guard or not refuse)
+      if kind == 1 {
+        calls[0] == 0x4000 and calls[1] == 0 and calls[2] == 0
+      } else {
+        calls[0] == 0 and calls[1] == 1 and calls[2] == 1
+      }
+      block[0] == 57 and block[4097] == 57
+      let cleared = if kind == 1 then refuse and not guard else locked
+      all(for k in 1..4097 { block[k] == (if cleared then 0 else 57) })
+    }
+  }
+}
+
+fn cannot_guard_pages() { while true bound 1 { } }
+
+/// Releases the whole reservation at [at], including committed pages. Use the size [bytes] passed to [reserve]. A
+/// `null` base does nothing. System errors go unreported.
+export fn release(by: &System, at: ptr, bytes: u64) {
+  if at == null { return }
+  by.unclaim(bytes)
+  if by.kind == on_windows {
+    // Windows requires the original base and a size of zero.
+    let _ = virtual_free(at = by.second, address = at, size = 0, kind = mem_release)
+  } else if by.kind == on_linux {
+    let _ = munmap(at = by.fourth, address = at, length = bytes)
+  }
+}
+
+// Each address is needed. A new system forgets what the old one kept.
+example {
+  let s = stack(System)
+  let bytes = stack([u8; 4])
+  let a = address(bytes)
+  let b = a + 1
+  let c = a + 2
+  let d = a + 3
+  s.linux(map = a, protect = b, advise = c, unmap = d)
+  s.kind == 2 and s.first == a and s.second == b and s.third == c and s.fourth == d
+  s.secret = 7
+  s.guard = a
+  s.strict = true
+  s.windows(virtual_alloc = b, virtual_free = a)
+  s.kind == 1 and s.first == b and s.second == a and s.third == null and s.fourth == null
+  s.secret == 0 and s.guard == null and not s.strict
+  s.windows(virtual_alloc = null, virtual_free = a)
+  s.kind == 0
+  s.windows(virtual_alloc = b, virtual_free = null)
+  s.kind == 0
+  s.linux(map = null, protect = b, advise = c, unmap = d)
+  s.kind == 0
+  s.linux(map = a, protect = null, advise = c, unmap = d)
+  s.kind == 0
+  s.linux(map = a, protect = b, advise = null, unmap = d)
+  s.kind == 0
+  s.linux(map = a, protect = b, advise = c, unmap = null)
+  s.kind == 0
+}

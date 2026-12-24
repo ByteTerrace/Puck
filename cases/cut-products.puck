@@ -1,0 +1,34 @@
+module CutProducts
+
+const m: u128 = greatest(u128)
+const hi: i256 = greatest(i256)
+const lo: i256 = least(i256)
+
+// (2^128 - 1)^2 has 1 in its low half and 2^128 - 2 in its high half.
+const high: u128 = sat(m * m)
+const square: i256 = wrap(hi * hi)
+const cube: i256 = wrap(hi * hi * hi)
+const end: i256 = sat(hi * hi)
+const other: i256 = sat(lo * 3)
+const past: i256 = wrap(hi + 1)
+const before: i256 = wrap(lo - 1)
+const step: i256 = wrap(greatest(i256) * greatest(i256))
+const top: u256 = wrap(u256(1 << 255))
+const half: u128 = wrap((m * m) / 2)
+const third: u128 = wrap((m * m) / 3)
+
+struct One { bytes: [u8; wrap(m * m)] }
+fn one(x: i256 in 1..=wrap(hi * hi)) -> i256 { return x }
+fn small() -> u128 { return wrap(m * m) }
+
+example {
+  high == m and small() == 1
+  square == 1 and cube == hi and step == 1
+  top == 1u256 << 255 and half == 0 and third == m / 3 * 2 + 1
+  end == hi and other == lo and past == lo and before == hi
+  sat(hi + 1) == hi and sat(lo - 1) == lo
+  sat(-least(i256)) == hi and sat(abs(least(i256))) == hi
+  wrap(greatest(i256) + 1) == lo and wrap(greatest(i256) * 2) == -2
+  wrap(lo * 3) == lo and wrap(lo * -1) == lo
+  size(One) == 1 and one(x = 1) == 1
+}

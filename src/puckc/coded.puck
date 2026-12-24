@@ -1,0 +1,591 @@
+/// The machine code of functions with what it takes, as the pages of the reference show it.
+///
+///     let c = stack(Coded.Work)
+///     if not c.open(&m, &store) { ... }
+///     let versions = c.want(&s, part, "below", span)
+///     c.make(&s)
+///     Coded.read_from(&room, c.bytes_of(versions.sample), &shown)
+///     c.close()
+///
+/// The code of a function hangs on what that reaches and on nothing else of its program, so it is kept by that
+/// ([Reached]), as an image is. What a page shows beside the code is the text of the function, the names of what it
+/// reaches, the constants that numbers in it may be, and what the records of the worlds say of it. All of these are
+/// part of the key. Where the function lies in its file is not: the page itself puts the lines to the statements.
+///
+/// What is missing is made on several threads, each with a session beside the one that has the modules. Most functions
+/// take a few milliseconds, and a few take seconds, nearly all of that for the price model. So a thread that has worked
+/// on one for a while leaves what is still to be asked for later, and then the threads share the questions.
+///
+/// Code of a node has loops in calls in loops, through much of its program, and is in no tick. For it a rough time is
+/// enough ([Costs.own]), as it is for `puckc facts`: the exact one takes minutes for some.
+raw module Coded
+import Arenas
+import CallRecords
+import CallTimes
+import CodeKeys
+import Codes
+import Costs
+import Crews
+import Estimates
+import Excerpts
+import Grammar
+import Instructions
+import KeptDigests
+import KeptModules
+import Lists
+import Pages
+import Pens
+import Pir
+import Priced
+import Reached
+import Sessions
+import Shell
+import Stores
+import Supplies
+import Symbols
+
+const nowhere: u32 = Pir.nowhere
+
+/// The instructions of a statement: the byte where that begins, counted from where the item of the function does, or
+/// [nowhere] for what stands before the first one. [cycles] have 8 fractional bits.
+export struct Row { byte: u32 = nowhere cycles: u64 = 0 text: [u8] = "" }
+
+/// What a page shows of a function.
+export struct Shown {
+  is_there: bool        /// Whether it has code by itself.
+  version: [u8]         /// The types that a function of several was made for, or nothing.
+  time: [u8]            /// What a call takes, such as `12.0 ns, longest 40.0 ns`,
+  cycles: [u8]          /// and its usual cycles, or nothing if they hang on what it gets.
+  worlds: [u8]          /// How often the worlds call it, or nothing.
+  count: u32            /// Its instructions,
+  bytes: u32            /// and their bytes.
+  rows: [Row]
+}
+
+/// A function that somebody asked for.
+export struct Wanted {
+  part: u32 = 0
+  row: Priced.Row = Priced.Row()
+  start: u32 = 0             // The byte where its item begins.
+  pool: u32 = nowhere        // What the records say of it, in [Work.pools].
+  constants: [Codes.Constant] = []
+  key: [u8] = ""
+  made: [u8] = ""            // What [pass] wrote of a [Shown], once it is made.
+  was: [u8] = ""             // What was kept, where that is made again to be compared.
+}
+
+/// It is large and stays where it is while it is open.
+export struct Work {
+  shell: ptr
+  store: ptr
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  scratch: Arenas.Arena      // For one key.
+  pools: CallRecords.Pools
+  records: [u8]              // The digest of all records.
+  wanted: Lists.List(Wanted)
+  first: u32                 // The first of them that [make] has not seen.
+  homes: Codes.Homes
+  // What is priced of the module that was asked for last, and the modules that it calls. Both lie in its session.
+  part: u32
+  rows: Lists.List(Priced.Row)
+  called: Lists.List(u32)
+  made: u32                  /// How many were made,
+  kept: u32                  /// and how many were kept.
+  differs: [u8]              /// A function of which something else was kept than is made now, or nothing.
+}
+
+/// Opens [c]. What [store] has is not made again, and it gets what is made. Returns `false` if the system gives no
+/// memory.
+export positional fn open(c: &Work, m: &Shell.Shell, store: &Stores.Store) -> bool {
+  c.shell = address(m)
+  c.store = address(store)
+  c.part = nowhere
+  if not c.arena.open(by = &m.system, first = 1 << 26) { return false }
+  c.room.open(&c.arena.source)
+  if not c.scratch.open(by = &m.system, first = 1 << 24) or not c.pools.open(&m.system) { return false }
+  Codes.read_records(&m, &c.pools)
+  let p = stack(Pens.Pen)
+  p.write(&c.room.from)
+  for text in c.pools.texts.used() { let _ = p.long_text(text) }
+  c.records = KeptDigests.digest(&c.room, p.text.used())
+  return true
+}
+
+/// Gives back what [open] took, and with it all that [bytes_of] gave.
+export fn close(c: &Work) {
+  c.pools.close()
+  c.scratch.close()
+  c.arena.close()
+}
+
+positional fn shell_of(c: &Work) -> &[Shell.Shell] where length(result) == 1 {
+  return view_from_pointer(&[Shell.Shell], c.shell, 1)
+}
+
+positional fn store_of(c: &Work) -> &[Stores.Store] where length(result) == 1 {
+  return view_from_pointer(&[Stores.Store], c.store, 1)
+}
+
+/// Has the functions of another session be asked for next. All that was asked for has to be made, and nothing that lies
+/// in the session before is read any more.
+export fn turn(c: &Work) {
+  c.part = nowhere
+  c.homes.all = []
+  c.rows = Lists.List(memory = [])
+  c.called = Lists.List(memory = [])
+}
+
+/// The numbers of the versions of one function in [Work.wanted]. The table at the top of the page takes [sample], the
+/// same version as `ask --code` without a type.
+export struct Versions { first: u32 = 0 end: u32 = 0 sample: u32 = nowhere }
+
+/// Asks for the versions of [name] that [Priced.rows] lists. An open type has just the example for `u32`.
+export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8], span: Grammar.Span) -> Versions {
+  let one = s.parts.get(part) else { return Versions() }
+  if one.made == 0 { return Versions() }
+  let checked = &KeptModules.made_at(one.made)[0]
+  if c.part != part {
+    c.part = part
+    c.rows.count = 0
+    c.called.count = 0
+    let _ = Priced.rows(&s, part, &c.rows)
+    s.called_by(part, &checked.module, true, &c.called)
+  }
+  var own = Wanted(part = part)
+  own.start = span.start
+  // A statement is shown to the end of its line.
+  let source = s.file_of(part)[0].tree.tokens.source
+  var end: u64 = span.end
+  while (source[end] else '\n') != '\n' bound nowhere { end += 1 }
+  let constants = stack(Lists.List(Codes.Constant))
+  Codes.constants(&s, &c.homes, part, name, &constants)
+  own.constants = constants.used()
+  let text = source[span.start..end] else ""
+  var versions = Versions(first = c.wanted.count)
+  for row in c.rows.used() {
+    if Symbols.written(row.name) != name { continue }
+    if row.is_widest and versions.sample == nowhere { versions.sample = c.wanted.count }
+    own.row = row
+    c.ask_for(&s, own, one.name, text)
+  }
+  if c.wanted.count == versions.first { return Versions() }
+  if versions.sample == nowhere { versions.sample = versions.first }
+  versions.end = c.wanted.count
+  return versions
+}
+
+positional fn ask_for(c: &Work, s: &Sessions.Session, of: Wanted, home: [u8], text: [u8]) {
+  var own = of
+  own.pool = c.pools.find(CallRecords.full(&c.room, home, own.row.name)) else nowhere
+  own.key = c.key_of(&s, own, home, text)
+  let store = &store_of(&c)[0]
+  if own.key != "" { own.made = store.find(own.key) }
+  if store.proves {
+    own.was = own.made
+    own.made = ""
+  }
+  c.room.push(&c.wanted, own)
+}
+
+// The digest of all that the code of [own] and what is said of it follow from. [text] is that of its item.
+positional fn key_of(c: &Work, s: &Sessions.Session, own: Wanted, module: [u8], text: [u8]) -> [u8] {
+  c.scratch.reset(0)
+  let w = stack(Reached.Walk)
+  w.open(&c.scratch.source, false)
+  w.is_named = true
+  for k in c.called.used() {
+    let part = s.parts.get(k) else { return "" }
+    let made = &KeptModules.made_at(part.made)[0]
+    w.join(part.name, &made.module, &made.known, &made.arena.source)
+  }
+  CodeKeys.put_text(&w.room, &w.text, "the code of a function on a page")
+  CodeKeys.put_text(&w.room, &w.text, module)
+  CodeKeys.put_text(&w.room, &w.text, text)
+  w.put(stack([if own.row.is_open then 1 else 0, wrap(u32(length(own.constants)))]))
+  for one in own.constants {
+    let value = stack([one.value])
+    CodeKeys.put_text(&w.room, &w.text, view_from_pointer([u8], address(value), size(i256)))
+    CodeKeys.put_text(&w.room, &w.text, one.said)
+  }
+  if own.pool != nowhere { CodeKeys.put_text(&w.room, &w.text, c.records) }
+  w.root(own.row.name, true)
+  return c.room.copy(w.key(false))
+}
+
+// ---- What is kept
+
+positional fn pass(p: &Pens.Pen, it: &Shown) {
+  it.is_there = p.flag(it.is_there)
+  it.version = p.string(it.version)
+  it.time = p.string(it.time)
+  it.cycles = p.string(it.cycles)
+  it.worlds = p.string(it.worlds)
+  it.count = p.word(it.count)
+  it.bytes = p.word(it.bytes)
+  it.rows = p.list(items = it.rows, each = (one) {
+    let byte = p.word(one.byte)
+    let cycles = p.long(one.cycles)
+    Row(byte = byte, cycles = cycles, text = p.long_text(one.text))
+  })
+}
+
+/// Puts what [made] says ([bytes_of]) into [to], in memory of [room].
+export positional fn read_from(room: &Supplies.Supply, made: [u8], to: &Shown) {
+  let empty = stack(Shown)
+  to = empty
+  if made == "" { return }
+  let p = stack(Pens.Pen)
+  p.read(made, &room.from)
+  pass(&p, &to)
+  if not p.is_whole() { to = empty }
+}
+
+/// What was made of the function [number], as bytes that are other ones if anything of it is.
+export positional fn bytes_of(c: &Work, number: u32) -> [u8] { return (c.wanted.get(number) else Wanted()).made }
+
+// ---- Making
+
+// The byte of the statement that a mark of the machine code is of.
+struct Mark { number: u32 = 0 byte: u32 = 0 }
+
+// A function whose code is made, and whose price is asked for.
+struct Piece {
+  wanted: ptr
+  bench: Priced.Bench
+  symbol: u32
+  place: u32
+  is_rough: bool             // Whether its time is a rough one, and nobody asks for more.
+  marks: Lists.List(Mark)
+  shown: Shown
+}
+
+// What the threads share.
+struct Shared { session: ptr pools: ptr wanted: ptr count: u32 next: u32 crew: Crews.Crew }
+
+// What one thread works with. [out] has what lasts, and [arena] the functions that are left for later.
+struct Worker {
+  shared: ptr
+  session: Sessions.Session
+  page: Excerpts.Page
+  arena: Arenas.Arena
+  out: Arenas.Arena
+  late: Lists.List(u64)
+}
+
+// A question of a function that was left for later.
+struct Asked {
+  piece: ptr of: Priced.Question said: Priced.Answer cost: Costs.Cost arena: Arenas.Arena crew: Crews.Crew
+}
+
+const most: u32 = 1 << 20
+// How long a thread asks for one function, in nanoseconds. It only says who asks, and not what comes out.
+const patience: u64 = 40000000
+
+fn make_some(given: ptr) -> u32 {
+  let w = &view_from_pointer(&[Worker], given, 1)[0]
+  let a = &view_from_pointer(&[Shared], w.shared, 1)[0]
+  let all = view_from_pointer(&[Wanted], a.wanted, min(a.count, most))
+  let by = &Crews.system(a.crew)[0]
+  let is_open = w.session.open_beside(&view_from_pointer(&[Sessions.Session], a.session, 1)[0], &by)
+      and w.page.open(&by)
+      and w.arena.open(by = &by, first = 1 << 26)
+      and w.out.open(by = &by, first = 1 << 26)
+  let clean = w.session.arena.mark()
+  while is_open bound most {
+    let one = &all[atomic_add(u32, address(a.next), 1)] else { break }
+    if one.made != "" { continue }
+    let mark = w.arena.mark()
+    let at = w.arena.take(size(Piece))
+    if at == null { break }
+    let p = &view_from_pointer(&[Piece], at, 1)[0]
+    p.wanted = address(one)
+    if not begin(&w, &a, &one, &p) {
+      let nothing = stack(Shown)
+      p.shown = nothing
+      put_made(&w.out, &p)
+    } else if is_answered(&p, &w.arena) {
+      finish(&p, &w.page, &w.out)
+    } else {
+      let room = stack(Supplies.Supply)
+      room.open(&w.arena.source)
+      room.push(&w.late, u64(at))
+    }
+    if w.late.get(w.late.count - 1) != u64(at) {
+      p.bench.close()
+      w.arena.reset(mark)
+    }
+    w.session.arena.reset(clean)
+    w.session.room.open(&w.session.arena.source)
+  }
+  w.page.arena.close()
+  w.session.close_beside()
+  return 0
+}
+
+// Makes the code of [one] and what is said of its instructions. Returns `false` if there is none.
+positional fn begin(w: &Worker, a: &Shared, one: &Wanted, p: &Piece) -> bool {
+  let s = &w.session
+  let b = &p.bench
+  let by = &s.system()[0]
+  p.symbol = Priced.link_row(&s, one.part, &one.row) else { return false }
+  // The passes change a copy, whose rows are its own once they do.
+  let m = stack(Pir.Module)
+  m = s.merge.to
+  if not b.open(&by, false) or not b.make(&by, &m, [p.symbol], false) { return false }
+  p.place = b.place(p.symbol) else { return false }
+  p.is_rough = (Pir.function(of = &m, symbol = p.symbol) else Pir.Function()).effect == .node
+  let placed = &b.linked.functions.used()[p.place] else { return false }
+  let room = stack(Supplies.Supply)
+  room.open(&w.arena.source)
+  let function = Pir.text(of = &m, symbol = p.symbol)
+  let own = Symbols.written(function)
+  p.shown.is_there = true
+  let version = stack(Lists.List(u8))
+  let types = function[length(own) + 1..] else ""
+  for c in types {
+    if c == '\'' { room.push_all(&version, ", ") } else { room.push(&version, c) }
+  }
+  p.shown.version = version.used()
+  p.shown.bytes = u32(min(length(placed.piece.bytes), nowhere))
+  for x in placed.piece.told {
+    if x.mark != .begin { continue }
+    let number: u32 = wrap(x.number)
+    room.push(&p.marks, Mark(number = number, byte = Priced.byte_in(&s, &m, number, true)))
+  }
+  let steps = stack(Lists.List(Instructions.Step))
+  Estimates.steps_of(&s, &b, &placed, &steps)
+  p.shown.count = steps.count
+  let rows = stack(Lists.List(Row))
+  let page = &w.page
+  page.text.count = 0
+  var from: u32 = 0
+  var now = nowhere
+  for i in steps.used() {
+    let byte = Estimates.statement_at(&s, &m, &placed, i.at)
+    if byte != nowhere and byte != now and page.text.count > from {
+      room.push(&rows, Row(byte = now, text = room.copy(written_from(&page, from))))
+      from = page.text.count
+    }
+    if byte != nowhere { now = byte }
+    Codes.write_step(&page, &b.core, i, placed.offset, Estimates.name_in(&b, &m, i), one.constants, placed.piece.told)
+  }
+  if page.text.count > from { room.push(&rows, Row(byte = now, text = room.copy(written_from(&page, from)))) }
+  p.shown.rows = rows.used()
+  if one.pool != nowhere { p.shown.worlds = say_worlds(&w, &a, &one, p.symbol, &room) }
+  return not room.short
+}
+
+positional fn written_from(page: &Excerpts.Page, from: u32) -> [u8] {
+  let all: [u8] = page.text.used()
+  return all[from..] else ""
+}
+
+// How often the worlds call the function, and what a call takes by the branches and turns that they took.
+positional fn say_worlds(w: &Worker, a: &Shared, one: &Wanted, symbol: u32, room: &Supplies.Supply) -> [u8] {
+  let s = &w.session
+  let pools = &view_from_pointer(&[CallRecords.Pools], a.pools, 1)[0]
+  let pool = &pools.pools.used()[one.pool] else { return "" }
+  if pool.ticks == 0 or pool.calls == 0 { return "" }
+  pools.apply(&s, (s.parts.get(one.part) else Sessions.Part()).name)
+  let b = stack(Priced.Bench)
+  let page = &w.page
+  let from = page.text.count
+  let by = &s.system()[0]
+  if b.open(&by, false) and b.make(&by, &s.merge.to, [symbol], false) {
+    let time = b.counted(symbol, false, 0)
+    if u128(pool.calls) * 200 < u128(pool.ticks) {
+      page.write("< 0.01")
+    } else {
+      Estimates.write_ratio(&page, pool.calls, pool.ticks, 2)
+    }
+    page.write(" per tick")
+    if time != greatest(u64) {
+      page.write(", ")
+      CallTimes.write_number(&page, time)
+      page.write(" ns/call")
+    }
+  }
+  b.close()
+  let said = room.copy(written_from(&page, from))
+  page.text.truncate(from)
+  return said
+}
+
+// Asks what the price model still has to say of [p]. Returns whether it is all said, or `false` after a while.
+positional fn is_answered(p: &Piece, scratch: &Arenas.Arena) -> bool {
+  let room = stack(Supplies.Supply)
+  room.open(&scratch.source)
+  let b = &p.bench
+  if p.is_rough { return true }
+  let end = sat(Shell.now() + patience)
+  let all = stack(Lists.List(Priced.Question))
+  while true bound 64 {
+    all.count = 0
+    b.missing(p.place, &room, &all)
+    let next = all.get(0) else { return true }
+    if Shell.now() > end { return false }
+    let said = stack(Priced.Answer)
+    Priced.answer(&b.cost, next, &b.code.rows, &said)
+    b.know(&said)
+  }
+  return true
+}
+
+fn ask_late(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Asked], given, 1)[0]
+  let b = &view_from_pointer(&[Piece], own.piece, 1)[0].bench
+  let by = &Crews.system(own.crew)[0]
+  if own.arena.open(by = &by, first = 1 << 20) {
+    let room = stack(Supplies.Supply)
+    room.open(&own.arena.source)
+    if own.cost.open_beside(of = &b.cost, by = &by) { Priced.answer(&own.cost, own.of, &room, &own.said) }
+    own.cost.close()
+  }
+  return 0
+}
+
+// Puts what the price model said to the rest, in memory of [out].
+positional fn finish(p: &Piece, page: &Excerpts.Page, out: &Arenas.Arena) {
+  let b = &p.bench
+  page.text.count = 0
+  if p.is_rough {
+    b.cost.is_shared = true
+    b.cost.renew(elements = Costs.few, turns = Costs.few)
+    let own = b.cost.own(p.place)
+    page.write("about ")
+    CallTimes.write(&page, CallTimes.assumed(own.time, own.is_unknown), " ns")
+    p.shown.time = page.text.used()
+    put_rows(&p, &page)
+    put_made(&out, &p)
+    return
+  }
+  let price = b.price(p.symbol)
+  CallTimes.write(&page, price.usual, " ns")
+  let end = page.text.count
+  CallTimes.write(&page, price.longest, " ns")
+  let both: [u8] = page.text.used()
+  let usual = page.room.copy(both[0..end] else "")
+  let longest = page.room.copy(both[end..] else "")
+  p.shown.time = usual
+  if usual != longest { p.shown.time = page.room.joined([usual, ", longest ", longest]) }
+  if price.usual.sort == .whole {
+    let from = page.text.count
+    Estimates.write_ratio(&page, u128(price.usual.call) * b.core.cycles, b.core.picoseconds, 1)
+    p.shown.cycles = page.room.copy(written_from(&page, from))
+  }
+  put_rows(&p, &page)
+  put_made(&out, &p)
+}
+
+// Counts the bytes of the rows from the start of the item, and says what their statements take, if that was asked.
+positional fn put_rows(p: &Piece, page: &Excerpts.Page) {
+  let one = &view_from_pointer(&[Wanted], p.wanted, 1)[0]
+  let rows: &[Row] = page.room.copy(p.shown.rows)
+  for k in 0..length(rows) {
+    let row = &rows[k]
+    if row.byte == nowhere { continue }
+    if p.is_rough {
+      row.byte = sat(row.byte - one.start)
+      continue
+    }
+    for x in p.bench.lines(p.place) {
+      let mark = first(for y in p.marks.used() where y.number == x.statement { y.byte }) else 0
+      if mark == row.byte { row.cycles = sat(row.cycles + x.cycles) }
+    }
+    row.byte = sat(row.byte - one.start)
+  }
+  p.shown.rows = rows
+}
+
+positional fn put_made(out: &Arenas.Arena, p: &Piece) {
+  let pen = stack(Pens.Pen)
+  pen.write(&out.source)
+  pass(&pen, &p.shown)
+  let one = &view_from_pointer(&[Wanted], p.wanted, 1)[0]
+  if pen.is_whole() { one.made = pen.text.used() }
+}
+
+/// Makes the code of the functions of [s] that were asked for since the last time and are not kept. Returns `false` if
+/// the system gives no memory. Whoever has what is kept proved looks at [Work.differs] then.
+export positional fn make(c: &Work, s: &Sessions.Session) -> bool {
+  let m = &shell_of(&c)[0]
+  let store = &store_of(&c)[0]
+  let all = &c.wanted.used()[min(c.first, c.wanted.count)..] else { return false }
+  c.first = c.wanted.count
+  let missing: u32 = count(for one in all where one.made == "")
+  c.made = sat(c.made + missing)
+  c.kept = sat(c.kept + sat(u32(length(all)) - missing))
+  m.lap("looking for the code of functions")
+  if missing == 0 { return not c.room.short }
+  c.scratch.reset(0)
+  let room = stack(Supplies.Supply)
+  room.open(&c.scratch.source)
+  let crew = m.crew()
+  let shared = c.scratch.take(size(Shared))
+  if shared == null { return false }
+  let a = &view_from_pointer(&[Shared], shared, 1)[0]
+  a.session = address(s)
+  a.pools = address(c.pools)
+  a.wanted = address(all)
+  a.count = u32(length(all))
+  a.crew = crew
+  let given = stack(Lists.List(u64))
+  for _ in 0..min(crew.cores, missing) {
+    let at = c.scratch.take(size(Worker))
+    if at == null { break }
+    view_from_pointer(&[Worker], at, 1)[0].shared = address(a)
+    room.push(&given, u64(at))
+  }
+  Crews.run(crew, address(make_some), given.used())
+  m.lap("making the code of functions")
+  // What was left for later.
+  let asked = stack(Lists.List(u64))
+  let questions = stack(Lists.List(Priced.Question))
+  for at in given.used() {
+    for piece in view_from_pointer(&[Worker], ptr(at), 1)[0].late.used() {
+      questions.count = 0
+      let p = &view_from_pointer(&[Piece], ptr(piece), 1)[0]
+      p.bench.missing(p.place, &room, &questions)
+      for one in questions.used() {
+        let to = c.scratch.take(size(Asked))
+        if to == null { break }
+        let own = &view_from_pointer(&[Asked], to, 1)[0]
+        own.piece = ptr(piece)
+        own.of = one
+        own.crew = crew
+        room.push(&asked, u64(to))
+      }
+    }
+  }
+  Crews.run(crew, address(ask_late), asked.used())
+  for at in asked.used() {
+    let own = &view_from_pointer(&[Asked], ptr(at), 1)[0]
+    if own.said.of == own.of { view_from_pointer(&[Piece], own.piece, 1)[0].bench.know(&own.said) }
+  }
+  let page = stack(Excerpts.Page)
+  if not page.open(&m.system) { return false }
+  for at in given.used() {
+    let w = &view_from_pointer(&[Worker], ptr(at), 1)[0]
+    for piece in w.late.used() {
+      let p = &view_from_pointer(&[Piece], ptr(piece), 1)[0]
+      finish(&p, &page, &w.out)
+      p.bench.close()
+    }
+  }
+  page.arena.close()
+  for at in asked.used() { view_from_pointer(&[Asked], ptr(at), 1)[0].arena.close() }
+  for k in 0..length(all) {
+    let one = &all[k]
+    one.made = c.room.copy(one.made)
+    if one.was != "" and one.was != one.made { c.differs = one.row.name }
+    if one.key != "" and one.made != "" { store.put(one.key, one.made) }
+  }
+  for at in given.used() {
+    let w = &view_from_pointer(&[Worker], ptr(at), 1)[0]
+    w.arena.close()
+    w.out.close()
+  }
+  m.lap("asking for the price of the slow ones")
+  return not c.room.short and not m.lacks()
+}

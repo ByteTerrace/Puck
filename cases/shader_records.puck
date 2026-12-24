@@ -1,0 +1,19 @@
+module paint
+import Rails
+pass lines: graphics(screen) {
+  vertex(i: vertex_index) -> position {
+    let rail = shown(Rails.rails[i])
+    let d = if i == 0 then rail.b else shown(Rails.scoop.a)
+    (rail.a + d, rail.radius, 1)
+  }
+  fragment -> color0 { (1, 1, 1, 1) }
+  draw 3
+}
+module Rails
+export positional struct Rail { a: fixed64x2 b: fixed64x2 radius: fixed64 }
+export const rails: [Rail] = [
+  Rail((-6, -9), (6, -9), 1),
+  Rail((6, -9), (5, 6), 2),
+  Rail((5, 6), (-6, -9), 1)
+]
+export const scoop: Rail = Rail((0, -6), (0, -6), 1.5)

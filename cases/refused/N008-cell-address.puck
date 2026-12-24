@@ -1,0 +1,6 @@
+// edits mend it
+// A cell is no value. What it holds stands behind its address.
+raw module Cells
+cell context
+// says N008 suggestion "`address(context)` is the address of its bytes"
+fn at() -> ptr { return context }

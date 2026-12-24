@@ -1,0 +1,54 @@
+/// An arena that refuses a request for memory, for tests of what code says that runs short in the middle of its work. A
+/// full arena refuses all that comes after, too. Here later requests have their memory again, so whoever goes on as if
+/// nothing was missing is found.
+raw module Shortages
+import Arenas
+import Memory
+
+/// Must stay at its address after [over].
+export struct Shortage {
+  source: Memory.Source
+  arena: ptr
+  /// How many requests came since [over].
+  asked: u64
+  /// Which of them is refused, from 1, or 0 for none. So is the one behind it: a list that got nothing asks again for
+  /// less.
+  refused: u64
+}
+
+/// Has [of] take its memory from [arena], which must stay where it is, and refuse the request [refused] and the next.
+export positional fn over(of: &Shortage, arena: &Arenas.Arena, refused: u64) {
+  let source = Memory.Source(take = address(take), resize = address(resize), of = address(of), keeps = true)
+  of = Shortage(source = source, arena = address(arena), asked = 0, refused = refused)
+}
+
+positional fn is_refused(of: &Shortage) -> bool {
+  wrap(of.asked += 1)
+  let is_one = of.refused != 0 and wrap(of.asked - of.refused) < 2
+  if is_one { Arenas.Arena(of.arena).lacks = true }
+  return is_one
+}
+
+fn take(of: &Shortage, bytes: u64) -> ptr {
+  if is_refused(&of) { return null }
+  return Arenas.take(of = &Arenas.Arena(of.arena), bytes = bytes)
+}
+
+fn resize(of: &Shortage, at: ptr, had: u64, bytes: u64) -> ptr {
+  // What becomes no longer is never refused.
+  if bytes > had and is_refused(&of) { return null }
+  return Arenas.resize(of = &Arenas.Arena(of.arena), at = at, had = had, bytes = bytes)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let short = stack(Shortage)
+  over(&short, &arena, 2)
+  let first = room([u8; 16], &short.source) else { return false }
+  if let _ = room([u8; 32], &short.source, first) { return false }
+  if let _ = room([u8; 24], &short.source, first) { return false }
+  first[0] = 7
+  let again = room([u8; 32], &short.source, first) else { return false }
+  again[0] == 7 and short.asked == 4
+}

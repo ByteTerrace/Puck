@@ -1,0 +1,88 @@
+/// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Comments, Costs, Coverage, Cpu, Crews, Derivation, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, KeptModules, Linking, Measured, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Why, Workloads, Workspace
+import Asking
+import Building
+import Changing
+import Checks
+import Cpu
+import Editing
+import Explaining
+import Finding
+import Formats
+import Linking
+import MemoryMap
+import Moving
+import Outcomes
+import PageBuilds
+import Planting
+import Prices
+import Proving
+import Ranked
+import Renaming
+import Running
+import Seeding
+import Shell
+import Timing
+import Twice
+import Usage
+import Using
+import Why
+
+entry(start: ptr) -> u32 {
+  let missing = Cpu.missing_baseline_feature()
+  if length(missing) != 0 {
+    Shell.warn("puckc needs ")
+    Shell.warn(missing)
+    Shell.warn(" to run.\n")
+    return 1
+  }
+  return Shell.run(work = address(command), start = start)
+}
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) {
+    Shell.say("puckc: the system gives no memory\n")
+    return 1
+  }
+  let all = m.arguments()
+  let code = done(&m, (all[0] else Shell.Path(text = "help")).text, all[1..] else all[0..0])
+  MemoryMap.say_highest(&m)
+  // Whoever got no memory may have gone on without it, and then what the command says can lack something.
+  return if MemoryMap.say_full(&m) then max(code, 1) else code
+}
+
+// Does the command [word] with the words behind it. Returns the exit code.
+positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
+  if word == "ask" { return Asking.ask(&m, rest) }
+  if word == "check" { return Checks.check(&m, rest) }
+  if word == "build" { return Building.build(&m, rest) }
+  if word == "compose" { return Building.compose(&m, rest) }
+  if word == "explain" { return Explaining.explain(&m, rest) }
+  if word == "find" { return Finding.find(&m, rest) }
+  if word == "format" { return Formats.format(&m, rest) }
+  if word == "run" { return Running.run(&m, rest) }
+  if word == "serve" { return Running.serve(&m, rest) }
+  if word == "uses" { return Using.uses(&m, rest) }
+  if word == "why" { return Why.why(&m, rest) }
+  if word == "prices" { return Prices.prices(&m, rest) }
+  if word == "facts" { return Ranked.facts(&m, rest) }
+  if word == "seed" { return Seeding.seed(&m, rest) }
+  if word == "link" { return Linking.link(&m, rest) }
+  if word == "states" { return Outcomes.states(&m, rest) }
+  if word == "times" { return Timing.times(&m, rest) }
+  if word == "hashes" { return Twice.hashes(&m, rest) }
+  if word == "proofs" { return Proving.proofs(&m, rest) }
+  if word == "edits" { return Editing.edits(&m, rest) }
+  if word == "reference" { return PageBuilds.reference(&m, rest) }
+  if word == "change" { return Changing.change(&m, rest) }
+  if word == "move" { return Moving.move(&m, rest) }
+  if word == "plant" { return Planting.plant(&m, rest) }
+  if word == "rename" { return Renaming.rename(&m, rest) }
+  if word == "help" or word == "--help" or word == "-h" {
+    let of = (rest[0] else Shell.Path()).text
+    if of == "" or of == "compiler" { Usage.all(of != "") } else { Usage.say(of) }
+    return 0
+  }
+  return Usage.tell(word)
+}

@@ -1,0 +1,197 @@
+# How far each function of std is from the best known way: cycles of one call less the loop, each call waiting for the one before. "-" was not timed.
+# First ours and the best on the Steam Machine (AMD family 25 model 124, no Zen 2), over 256 inputs. It learns them by heart, so a jump that other data
+# makes it guess wrong costs nothing there. Where new cases change a number by more than a tenth, its line says so: ours and the best, each case met once.
+# Ours there is of 2026-12-22, std at e74b8237fe: the middle of 7 passes, which are up to 0.5 cycles apart. Std at cd6f296cc2, later that day, is what these are of: Angles, Headings,
+# Lattices, Noise, Morton but for decode3 and encode2, and of Bits has_lower_top_bit, bit_length, lowest_bit and spread3. Lattices.hash2_four and Vectors.mix3, which have no code
+# here, are of 2026-12-20, and so is the best.
+# Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20;
+# our side of every row with a code for the Deck on 2026-12-22, std at 65f5aee0bf: the middle of three such runs, which are 0.5 cycles apart in most rows and 1.6 at most. Springs.follow is of 2026-12-22 too, std at b4261b70ba.
+# The probes are on the branch best-known, in design/best; the sizes are those named. Behind is more than 0.9 cycles,
+# or 4 where either side guesses wrong in 2 of 100 calls or more, and only where the interval that holds the difference 99 times in 100 leaves out 0. Below that
+# the Deck's clock cannot tell two functions apart (branch deck-clock, design/clock).
+# Those of Bytes and Texts hold 4 to 10 of loop, and P384, Primes and Sorts are whole calls.
+# "code" names the machine code that ours was timed with, first on the Steam Machine and then on the Deck: 12 digits that `CodeListing.Identity` of the compiler
+# gives the function of spec/best.puck that stands for the row. Whoever times a row writes them with the number, from the checkout whose std was timed: the tool that
+# compiles the probes calls it, and by hand it is the end of the first line of `puckc ask Best.angles_cos --code spec/best.puck`. After the dot are four digits
+# of its cases, the text of its `workload` in spec/best.puck, which prices/measured says. prices/measured compares the rows whose code and cases are still those, and lists the others as to be timed again. No number of 2026-12-20 came with its code: theirs is that of the commit that brought the number,
+# edf334bf4f for the Steam Machine, d3893347a6 and f0df832fae for the Deck. "-" stands where spec/best.puck has no function for the row.
+# "model" is what the price model said of that code on the day it was timed, for the Steam Machine and then for the Deck, or "-" where nobody wrote it down. Whoever times
+# It prices a call as it was timed, waiting for the answer of the one before (`Cost.Chained`); what the board and `puckc facts` say is of a call alone.
+# a row writes it with the number; prices/measured says it. Over the rows whose code is still the same, the mean error of the model may not be greater than it was then.
+# Whoever mends the model writes the column anew, or the old error stays allowed.
+# All numbers of the model are of 2026-12-22.
+# function                      ours     best  ours  best               code               code  model  model  the best known
+Angles.cos                        50        -  54.4     -  f3c8447147e9.ed2c  f3c8447147e9.ed2c  49.05  48.06  as Angles.sin
+Angles.from_vector                 -        -   113   125             -       50f508a8a169.ed74      - 121.52  by hand, best.s: 65 slopes, one division and a series
+Angles.sin                        49       50  53.4  50.5  66d1af9b4879.854a  66d1af9b4879.854a  48.82  48.08  by hand, best.s: a table of 65 sines and a series
+Angles.sincos                   51.5       51  56.2  51.8  849a2e94a6fe.b189  849a2e94a6fe.b189  51.80  51.71  as Angles.sin
+Angles.sincos_half                52        -  56.4     -  7839c0ab7f99.2f7c  7839c0ab7f99.2f7c  52.34  52.58  as Angles.sin
+Bits.has_lower_top_bit           3.4      4.3   3.1     4  0c7d778efdb2.a70a  0c7d778efdb2.a70a   3.00   3.00  LLVM 22 for znver2
+Bits.prefix_xor                   11        9  10.6   8.6  6930db28fd6b.5ffb  6930db28fd6b.5ffb  11.00  10.00  LLVM 22 for znver2, pclmulqdq; behind: LLVM loads straight into the vector register
+Bits.bit_length                    2        2   2.5   2.7  1dd6e1bcc0b1.70e1  1dd6e1bcc0b1.70e1   2.00   2.00  LLVM 22 for znver2, lzcnt
+Bits.ceil_power_of_two             -        -  11.5   5.3             -       e3c5945a30f2.1135      -  12.42  LLVM 22 for znver2, lzcnt and a shift; behind: the Deck: a jump asks for an answer past the type, and half of the new cases have one
+Bits.alternating_mask              7        7   7.3   7.1  1118327568d4.abce  1118327568d4.abce   7.00   7.00  LLVM 22 for znver2, a table of six
+Bits.gather2                      15       15  15.2  15.2  000e1ebd5d67.4dc9  000e1ebd5d67.4dc9  15.00  15.00  LLVM 22 for znver2, five steps
+Bits.gather3                      15       14  15.3  15.1  65413bf6b061.cdc6  65413bf6b061.cdc6  15.00  15.00  LLVM 22 for znver2, five steps
+Bits.low_mask                      -        -   3.7   2.4             -       1ea30cc1d7fe.5e39      -   3.16  LLVM 22 for znver2, shlx; behind: the Deck: 0 is asked by a jump, since no shift gives it
+Bits.lowest_bit                    2        1   2.1   2.7  72f82ddabebd.016a  72f82ddabebd.016a   2.00   2.00  LLVM 22 for znver2; behind: blsi is 1 on this machine and 2 on Zen 2; ours is neg and and
+Bits.reverse                      10       10  12.4  12.6  e93cd80a94cd.8b15  e93cd80a94cd.8b15  10.85  11.10  LLVM 22 for znver2, three steps and bswap
+Bits.spread2                      11        9  10.9   8.8  4dc102138d2d.a0b3  4dc102138d2d.a0b3  11.00  10.00  LLVM 22 for znver2, pclmulqdq; behind: as Bits.prefix_xor
+Bits.spread3                      14       13  15.2  14.2  fdb95615de33.fab7  fdb95615de33.fab7  14.00  15.00  LLVM 22 for znver2, five steps
+Bits.every_third_mask              7        7   7.2   7.3  5c6d8895f0ca.ce9a  5c6d8895f0ca.ce9a   7.00   7.00  LLVM 22 for znver2, a table of six
+Boots.entries                      -        -     -     -             -                  -           -      -  the engine's own step
+Boots.follow                       -        -     -     -             -                  -           -      -  the engine's own step
+Boots.is_valid                     -        -     -     -             -                  -           -      -  the engine's own step
+Boots.record                       -        -     -     -             -                  -           -      -  the engine's own step
+Boots.switches                     -        -     -     -             -                  -           -      -  the engine's own step
+Boots.switches_of                  -        -     -     -             -                  -           -      -  the engine's own step
+Boxes.around                       -        -     7  16.1             -       2b556d08aa15.5824      -   7.12  LLVM 22 for znver2
+Boxes.around3                      -        -     -     -             -                  -           -      -  as the flat one
+Boxes.clip_segment                 -        -   114   112             -       19b9fd5efcb2.8d68      - 118.47  LLVM 22 for znver2, two divisions; the Deck: by hand, best.s, without jumps
+Boxes.clip_segment3                -        -     -     -             -                  -           -      -  as the flat one
+Boxes.intersection                 -        -  19.2  18.9             -       b43b8f1d912d.5d89      -  16.79  LLVM 22 for znver2
+Boxes.intersection3                -        -     -     -             -                  -           -      -  as the flat one
+Boxes.expanded                     -        -   8.1  16.8             -       377b6dc9718f.9cbd      -   9.05  LLVM 22 for znver2
+Boxes.expanded3                    -        -     -     -             -                  -           -      -  as the flat one
+Boxes.contains                   6.1       17   8.2  14.2  d01e52712552.816c  d01e52712552.816c   6.66   7.88  LLVM 22 for znver2
+Boxes.contains3                    -        -     -     -             -                  -           -      -  as the flat one
+Boxes.contains_box                 7       17   9.3  14.4  cdb187542282.f185  cdb187542282.f185   6.91   8.15  LLVM 22 for znver2
+Boxes.contains_box3                -        -     -     -             -                  -           -      -  as the flat one
+Boxes.is_empty                   4.1       11   4.9   7.4  cd14c7de1ee0.2ae0  cd14c7de1ee0.2ae0   4.04   4.41  LLVM 22 for znver2
+Boxes.is_empty3                    -        -     -     -             -                  -           -      -  as the flat one
+Boxes.union                      8.3        8  11.7    11  99f0429ee65e.b2f1  99f0429ee65e.b2f1   7.30  11.07  LLVM 22 for znver2
+Boxes.union3                       -        -     -     -             -                  -           -      -  as the flat one
+Boxes.overlap                    8.2       16  11.9  12.8  4bb9a91685e7.0ec0  4bb9a91685e7.0ec0   8.99  12.69  LLVM 22 for znver2
+Boxes.overlap3                     -        -     -     -             -                  -           -      -  as the flat one
+Bytes.append_c_string              -        -     -     -             -                  -           -      -  glibc strlen and memcpy, 32 bytes, names of 4 to 40 bytes; behind: its length is asked byte by byte; paths
+Bytes.copy                         -        -     -     -             -                  -           -      -  glibc memcpy, 64 bytes, names of 4 to 40 bytes
+Bytes.write_decimal                -        -     -     -             -                  -           -      -  two digits for a division, from a table, numbers of 2 to 64 bits; behind: a digit for a division; numbers in messages
+Bytes.equal                        -        -     -     -             -                  -           -      -  glibc memcmp, 64 bytes, names of 4 to 40 bytes; behind: 8 bytes at a time, then one by one
+Bytes.fill                         -        -     -     -             -                  -           -      -  glibc memset, 64 bytes, names of 4 to 40 bytes; behind: 8 bytes at a time
+Bytes.borrow_c_string              -        -     -     -             -                  -           -      -  glibc strlen, 32 bytes; behind: byte by byte; as Bytes.c_string_length
+Bytes.c_string_length              -        -     -     -             -                  -           -      -  glibc strlen, 32 bytes, names of 4 to 40 bytes; behind: byte by byte, since it may not read past the zero; paths and a driver's names
+Bytes.decode_hex                   -        -     -     -             -                  -           -      -  Mula, pmaddubsw, 64 digits, 32 digits; behind: digit by digit, without a jump; a few names at a start
+Chance.below                     6.3        5   6.1   4.9  f9d583bd38d6.99aa  f9d583bd38d6.99aa   6.00   6.00  Lemire 2019; behind: up to 2 cycles of ours are the probe's own, which keeps n above 0
+Chance.uniform                     -        -  12.6   9.8             -       fd7dc207e0ae.bb00      -   7.75  Lemire 2019, LLVM 22 for znver2; behind: a number of 32 bits is extended once
+Chance.bernoulli                 3.2        3   3.6   3.2  c6c6c064fe88.cb2b  c6c6c064fe88.cb2b   3.00   3.00  LLVM 22 for znver2
+Lattices.hash2                    24     21.5  24.3  21.3  ee7f80bf9a3e.38f2  ee7f80bf9a3e.38f2  23.00  23.00  PCG3D, LLVM 22 for znver2; behind: LLVM multiplies the seed's constant through
+Lattices.hash2_four             32.3     41.1  40.4  50.9             -                  -           -      -  PCG3D, LLVM 22 for znver2, four single ones
+Lattices.hash3                    26       27  26.8  28.2  724f3df6a5ee.479c  724f3df6a5ee.479c  25.00  25.00  PCG3D, LLVM 22 for znver2
+Lattices.hash3_four                -        -     -     -             -                  -           -      -  as Lattices.hash2_four
+Cpu.features                       -        -     -     -             -                  -           -      -  the engine's own step
+Cpu.missing_baseline_feature       -        -     -     -             -                  -           -      -  the engine's own step
+Headings.from_angle             51.5        -  56.1     -  d7f7954c72bf.9d19  d7f7954c72bf.9d19  52.44  51.61  as Angles.sincos
+Headings.from_to                   -        -   151     -             -       2f6e6dcb18d3.6b89      - 159.79  two of Vectors.unit and a join
+Headings.inverse                   3        3     3   2.8  a1a9faffd0ba.5e12  a1a9faffd0ba.5e12   3.00   3.00  LLVM 22 for znver2
+Headings.compose                   -        -  18.7  22.3             -       6ce0f4b1f9d5.402b      -  17.32  LLVM 22 for znver2
+Headings.rotate_vector             -        -  20.5  23.6             -       3cacee441c68.85cc      -  20.45  LLVM 22 for znver2
+Identities.is_less                 -        -     -     -             -                  -           -      -  the engine's own step
+Identities.init_checkpoint         -        -     -     -             -                  -           -      -  the engine's own step
+Identities.init_recording          -        -     -     -             -                  -           -      -  the engine's own step
+Identities.family                  -        -     -     -             -                  -           -      -  the engine's own step
+Identities.is_checkpoint           -        -     -     -             -                  -           -      -  the engine's own step
+Identities.is_recording            -        -     -     -             -                  -           -      -  the engine's own step
+Identities.is_recording_of         -        -     -     -             -                  -           -      -  the engine's own step
+Identities.matches_world_id        -        -     -     -             -                  -           -      -  the engine's own step
+Identities.world_id                -        -     -     -             -                  -           -      -  the engine's own step
+Noise.value_and_gradient          64     58.5  75.1  66.2  e2067a20c005.6c10  e2067a20c005.6c10  67.37  72.80  by hand, best.s: four hashes at once
+Noise.value_and_gradient3          -        -   159     -             -       fbef91eca020.375a      - 159.00  as the flat one
+Noise.value                       64       56  72.8  65.7  d2ff2ae78544.d8af  d2ff2ae78544.d8af  63.10  68.35  by hand, best.s: four hashes at once; behind: as Noise.value_and_gradient, whose slopes it makes too
+Noise.value3                       -        -   152     -             -       103d0aa16b8d.68d9      - 152.00  as the flat one
+P384.signature_form                -        -     -     -             -                  -           -      -  the engine's own step
+P384.on_curve                      -        -     -     -             -                  -           -      -  the engine's own step
+P384.verify                        -        -     -     -             -                  -           -      -  OpenSSL 3.6, by its time; new signatures cost the same; behind: one signature at a start
+Transforms.inverse                 -        -  80.6     -             -       e81ad22f40ff.60d8      -  72.90  none beside it
+Transforms.compose                 -        -   150     -             -       111c1fea33e7.e93c      - 136.63  none beside it
+Transforms.point_to_local          -        -  78.7     -             -       c4043a7b9073.40ce      -  72.42  as Rotations.rotate_vector
+Transforms.point_to_parent         -        -  76.7     -             -       44bf500362cb.b2e3      -  70.54  as Rotations.rotate_vector
+Transforms.direction_to_local      -        -  65.6     -             -       314e94a73808.eaaf      -  57.45  as Transforms.direction_to_parent
+Transforms.direction_to_parent     -        -  64.9  55.3             -       fffe4e55db55.215b      -  55.15  by hand, best.s: the same formula held at the same ends; behind: the Deck: 265 instructions with its call against 214, and the turn goes by the stack, since the place that it never reads takes three of six registers
+PresentSlots.current_state         -        -     -     -             -                  -           -      -  the engine's own step
+PresentSlots.previous_state        -        -     -     -             -                  -           -      -  the engine's own step
+PresentSlots.half                  -        -     -     -             -                  -           -      -  the engine's own step
+PresentSlots.both_states           -        -     -     -             -                  -           -      -  the engine's own step
+PresentSlots.try_pin_slot          -        -     -     -             -                  -           -      -  the engine's own step
+PresentSlots.try_acquire_write_slot -        -     -     -             -                  -           -      -  the engine's own step
+PresentSlots.pin_latest            -        -     -     -             -                  -           -      -  the engine's own step
+PresentSlots.publish               -        -     -     -             -                  -           -      -  the engine's own step
+PresentSlots.region_bytes          -        -     -     -             -                  -           -      -  the engine's own step
+PresentSlots.unpin                 -        -     -     -             -                  -           -      -  the engine's own step
+Primes.prime_factor                -        -     -     -             -                  -           -      -  Pollard's rho as Brent, two primes of 32 bits, numbers of 2 to 64 bits; behind: always takes 128 steps before it looks for a divisor, where Brent takes as many as the round has
+Primes.is_prime                    -        -     -     -             -                  -           -      -  Sinclair's seven bases, a prime of 64 bits, numbers of 2 to 64 bits, few of them primes
+Primes.next_prime                  -        -     -     -             -                  -           -      -  the same, after numbers of 2 to 64 bits
+Primes.nth                         -        -     -     -             -                  -           -      -  worked out by the build
+Rates.step                         -        -    18  13.1             -       bd827202fcd1.20fd      -  17.14  LLVM 22 for znver2, hz 60, on the Deck by hand, best.s; behind: adds in 128 bits; a rate whose range is written takes 13
+Rates.step2                        -        -    21     -             -       8e184c53a01e.2ca1      -  20.78  LLVM 22 for znver2, hz 60; behind: as Rates.step
+Rates.step3                        -        -    26    20             -       5672a2183652.6fd7      -  24.26  LLVM 22 for znver2, hz 60; behind: as Rates.step
+Rates.step_angle                   -        -  18.2     -             -       bd827202fcd1.2b79      -  17.14  LLVM 22 for znver2, hz 60; behind: as Rates.step
+Rotations.from_axis_angle          -        -   275     -             -       bdaf2b220fd8.9b39      - 246.90  Vectors.unit3, Angles.sincos and Vectors.unit4
+Rotations.from_to                  -        -   528     -             -       f9b1054cee63.8b72      - 478.57  two of Vectors.unit3 and one of unit4
+Rotations.inverse                5.2        4   6.2     -  b2273ca0f318.9acd  b2273ca0f318.9acd   5.34   5.58  LLVM 22 for znver2; behind: the least unit64 has no opposite, and each of three is asked for it
+Rotations.compose                  -        -  76.8     -             -       04198d70f943.974c      -  76.05  none beside it
+Rotations.rotate_vector            -        -  75.5     -             -       ef5575b07897.153e      -  69.43  none beside it
+Sha256.begin                       -        -     -     -             -                  -           -      -  as Sha256.hash
+Sha256.finish                      -        -     -     -             -                  -           -      -  as Sha256.hash
+Sha256.hash                        -        -     -     -             -                  -           -      -  OpenSSL 3.6, SHA instructions, 1024 bytes
+Sha256.hash_software               -        -     -     -             -                  -           -      -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; for code that cannot ask for SHA instructions
+Sha256.update                      -        -     -     -             -                  -           -      -  as Sha256.hash
+Sha384.begin                       -        -     -     -             -                  -           -      -  as Sha384.hash
+Sha384.finish                      -        -     -     -             -                  -           -      -  as Sha384.hash
+Sha384.hash                        -        -     -     -             -                  -           -      -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; one manifest at a start
+Sha384.update                      -        -     -     -             -                  -           -      -  as Sha384.hash
+Sorts.sort_by_key                  -        -     -     -             -                  -           -      -  all digits counted in one walk, 1000 keys of 40 bits; new keys each time; behind: keys of 16 bits are level, 17400 and 20800
+Springs.follow                     -        -   250     -             -       7c315ee4a0bc.5d4e      - 231.60  none beside it; e^-x, cosine and sine in closed form
+Springs.follow2                    -        -     -     -             -                  -           -      -  as the flat one
+Springs.follow3                    -        -     -     -             -                  -           -      -  as the flat one
+Texts.consume_prefix               -        -     -     -             -                  -           -      -  glibc memcmp, 32 bytes, names of 4 to 40 bytes
+Texts.parse_u64                    -        -     -     -             -                  -           -      -  Lemire, eight digits by three products, 1 to 20 digits; behind: digit by digit; versions and lengths
+Texts.write                        -        -     -     -             -                  -           -      -  glibc memcpy; behind: asks for the room and writes the cursor back
+Texts.write_hex                    -        -     -     -             -                  -           -      -  Mula, pshufb, 32 bytes, names of 4 to 40 bytes; behind: digit by digit; names in reports
+Texts.write_number                 -        -     -     -             -                  -           -      -  two digits for a division, from a table, numbers of 2 to 64 bits; behind: a digit for a division; numbers in reports
+Texts.write_value                  -        -     -     -             -                  -           -      -  one store; behind: asks for the room and copies
+Texts.read_bytes                   -        -     -     -             -                  -           -      -  two comparisons; behind: a cursor's two words are written
+Texts.read_until                   -        -     -     -             -                  -           -      -  glibc memchr, 1024 bytes, names of 4 to 40 bytes; behind: ends of less than 32 bytes go byte by byte; a release's lines
+Texts.written                      -        -     -     -             -                  -           -      -  as Texts.read_bytes
+Vectors.cross                      -        -  10.6  17.2             -       8d8fbb2410f7.35fd      -   9.62  LLVM 22 for znver2
+Vectors.cross3                     -        -  19.1  20.6             -       ed113326b99b.95cf      -  18.41  by hand, best.s: the same formula, without its ends
+Vectors.distance                   -        -  45.5     -             -       cd2851fbaec0.5491      -  46.05  as Vectors.magnitude
+Vectors.distance3                  -        -    49     -             -                  -           -      -  as Vectors.magnitude3
+Vectors.dot                        -        -  10.6  16.9             -       8fb620a60193.50f9      -   9.62  LLVM 22 for znver2
+Vectors.dot3                       -        -  11.7    13             -                  -           -      -  by hand, best.s: the same formula, without its ends
+Vectors.dot4                       -        -  14.2  21.6             -                  -           -      -  LLVM 22 for znver2
+Vectors.magnitude                  -        -  43.5     -             -       4abc37298b03.baa5      -  44.46  as Vectors.magnitude3
+Vectors.magnitude3                 -        -  44.9  44.8             -                  -           -      -  by hand, best.s: sqrtsd and one correction
+Vectors.mix                       18     21.5  21.4  25.3  8727747284ce.2872  8727747284ce.2872  21.75  23.72  LLVM 22 for znver2
+Vectors.mix3                    27.6       29  28.2  31.1             -                  -           -      -  LLVM 22 for znver2
+Vectors.unit                       -        -  99.4   100             -       716b9f85c3c9.c82d      - 101.60  by hand, best.s: sqrtsd, divsd and one correction
+Vectors.unit3                      -        -   106   106             -                  -           -      -  by hand, best.s: the same
+Vectors.unit4                      -        -   111   113             -                  -           -      -  by hand, best.s: the same
+Vectors.within_distance            -        -  20.2  20.4             -       a7e512cc48d7.c855      -  19.93  LLVM 22 for znver2
+Vectors.within_distance3           -        -  27.8  23.4             -                  -           -      -  LLVM 22 for znver2; behind: the Deck: each difference is asked whether it fits and then taken again
+Views.is_less                      -        -     -     -             -                  -           -      -  glibc memcmp, 64 bytes, names of 4 to 40 bytes; behind: word by word up to 64 bytes, for it needs the place where they differ; names and keys differ in the first word
+Views.is_zero                      -        -     -     -             -                  -           -      -  AVX2, 64 bytes, names of 4 to 40 bytes, the best by 8 bytes whose last overlap; behind: by its loop; level from 256 on
+Views.clear                        -        -     -     -             -                  -           -      -  glibc memset, 64 bytes, names of 4 to 40 bytes
+Views.copy                         -        -     -     -             -                  -           -      -  glibc memcpy, 64 bytes, names of 4 to 40 bytes
+Views.equal                        -        -     -     -             -                  -           -      -  glibc memcmp, 64 bytes, names of 4 to 40 bytes
+Integers.align_down             17.6     19.1  34.1  34.8  9326ff22586e.95fe  9326ff22586e.95fe  17.00  36.00  LLVM 22 for znver2
+Integers.align_up                  -        -  22.5     -             -       fbb3426c3fd7.6273      -  24.31  LLVM 22 for znver2; behind: the end of the type is asked before the sum, and LLVM asks its carry after
+Integers.ceil_divide               -        -  32.5  37.5             -       9780c100d2d6.b272      -  36.01  LLVM 22 for znver2, div
+Integers.floor_divide             17     17.9  29.9  30.8  1f6fa2ff1d0c.e18c  1f6fa2ff1d0c.e18c  16.13  32.12  LLVM 22 for znver2, idiv
+Integers.floor_modulo             18     18.9  30.9  31.8  6d581b78821a.eac6  6d581b78821a.eac6  17.00  33.01  LLVM 22 for znver2, idiv
+Integers.gcd                       -        -   250   270             -                  -           -      -  Stein, as Lemire 2013; its loop ends by the numbers, so over new cases both guess wrong once a call, 205 against 195
+Integers.inverse_mod_power_of_two 19       19  20.3  20.2  4955c7f8b41c.8263  4955c7f8b41c.8263  19.00  20.00  Hurchalla 2022
+Integers.lcm                       -        -   118   116             -                  -           -      -  Stein, as Lemire 2013
+Xxh128.begin                       -        -     -     -             -                  -           -      -  as Xxh128.hash
+Xxh128.finish                      -        -     -     -             -                  -           -      -  as Xxh128.hash
+Xxh128.hash                        -        -     -     -             -                  -           -      -  libxxhash 0.8.3 at 16 bytes a time, 1024 bytes
+Xxh128.update                      -        -     -     -             -                  -           -      -  as Xxh128.hash
+Morton.is_less2                    5        7   5.9     9  05e39bf4c984.3e5e  05e39bf4c984.3e5e   5.13   5.63  Chan 2002, LLVM 22 for znver2
+Morton.is_less3                    -        -  11.3  13.2             -       086b6cdde0cc.4b28      -   8.33  Chan 2002, LLVM 22 for znver2
+Morton.decode2                    19     28.5  22.6  32.7  e544d63515db.0eb8  e544d63515db.0eb8  22.51  22.88  LLVM 22 for znver2
+Morton.decode3                  20.5     33.3  27.5    46  a77aff803305.7758  a77aff803305.7758  26.74  26.52  LLVM 22 for znver2
+Morton.encode2                    16       14  17.2  15.9  7a401c1062da.8852  7a401c1062da.8852  15.00  14.00  LLVM 22 for znver2, pclmulqdq; behind: as Bits.prefix_xor
+Morton.encode3                    27     27.2  35.5  31.3  228feae42de3.88c6  228feae42de3.88c6  29.76  35.96  LLVM 22 for znver2; behind: the Deck: three calls of Bits.spread3 where LLVM has them in place
+Morton.level2                    4.1      5.1   4.2   5.2  348fc3a294cd.7d1e  348fc3a294cd.7d1e   4.00   4.00  LLVM 22 for znver2, lzcnt
+Morton.level3                      9     10.4   9.6    11  d26fdce7a6e4.8180  d26fdce7a6e4.8180   9.50   9.11  LLVM 22 for znver2, lzcnt
+Morton.next_in_box2             30.1       26  29.2    31  aeabd2b3e149.090a  aeabd2b3e149.090a  28.38  29.38  lzcnt for each axis, LLVM 22 for znver2, wrong for a box given upside down; behind: 142 instructions against 112, with 12 jumps against 3 and 10 constants of 64 bits against 1
+Morton.next_in_box3                -        -  42.8     -             -       cb113430b3b0.0569      -  41.39  lzcnt for each axis, LLVM 22 for znver2; behind: as Morton.next_in_box2, with a third axis

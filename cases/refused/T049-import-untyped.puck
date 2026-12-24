@@ -1,0 +1,15 @@
+module Limits
+export const limit = 3
+fn bytes(a: [T]) -> u64 where T in zeroed {
+  return length(a) * size(T)  // says T049
+}
+
+module Uses
+import Limits
+const n = Limits.limit
+const last = n - 1
+struct Row { slots: [u32; n] }
+fn first() -> u32 in 1..=n { return 1 }
+fn end() -> u32 in 0..n { return last }
+fn bad() -> u32 { return other }  // says N001
+fn apart() -> u32 in 1..=3 { return 4 }  // says R015

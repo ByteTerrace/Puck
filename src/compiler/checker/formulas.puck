@@ -1,0 +1,604 @@
+/// The arithmetic with which the checker proves that a fixed-point number fits: between which numbers a formula lies,
+/// worked out from the ranges of what it reads. A formula is a list of nodes, each behind the parts that it is made of
+/// and each a part of one other. It is exact: a node counts whole steps of its own, a fraction of the number 1, so that
+/// nothing is rounded and no factor that cancels costs a bit.
+module Formulas
+import Memory
+import Views
+import Wholes
+
+/// What a node is made of its parts by.
+export enum Op: u8 {
+  number = 0             // A constant: one step, none, or one below zero.
+  read = 1
+  add = 2
+  subtract = 3
+  multiply = 4
+  negate = 5
+  absolute = 6
+  least = 7
+  greatest = 8
+  select = 9             // One of the two, by a condition.
+  lanes = 10             // The lanes of the first, and then those of the second.
+}
+
+/// The numbers from [low] to [high], maybe without 0 among them.
+export struct Range { low: Wholes.Whole high: Wholes.Whole nonzero: bool = false }
+
+// No number at all: what is known of code that never runs.
+const nothing: Range = Range(low = Wholes.Whole(size = 1), high = Wholes.Whole())
+
+/// A part of a formula. Its values are whole multiples of [over] / [under], and [range] holds all of these. Of one with
+/// a single part [a] and [b] are the same.
+export struct Node {
+  op: Op = .number
+  /// Whether every lane is a constant.
+  constant: bool = false
+  /// Whether this is a least or a greatest whose constant limit is never crossed: then it has the step and the range of
+  /// its other part, and is as that is.
+  folded: bool = false
+  /// What tells it from others of the same operation and the same parts: reads with one number give the same value.
+  name: u32 = 0
+  a: u32 = 0
+  b: u32 = 0
+  lanes: u32 in 0..=4 = 1
+  over: Wholes.Whole
+  under: Wholes.Whole
+  range: Range
+}
+
+// A polynomial has at most 16 names, each to the power of at most 15, and 1024 coefficients.
+const most_names: u32 = 16
+const most_cells: u32 = 1024
+// Limits that are tried both ways. Later ones stay as they are.
+const most_limits: u32 = 4
+// The most pieces that the range of a single name is cut into.
+const most_pieces: i64 = 64
+
+/// What is found out about a node on the way.
+export struct Mark {
+  /// The first node that has the same value.
+  same: u32
+  /// Between which numbers each lane lies.
+  lanes: [Range; 4]
+  /// Whether it is an idle limit that stands aside for its other part.
+  aside: bool
+  /// What the polynomial multiplies it by, or 0 where it is no part of it.
+  times: Wholes.Whole
+  /// The parts of a sum or a product, behind signs and limits that stand aside.
+  a: u32
+  b: u32
+  /// Which name of the polynomial it is, from 1, and to which power each name stands in it.
+  name: u32 in 0..=most_names
+  powers: [u8 in 0..=15; most_names]
+}
+
+/// A name of a polynomial, and how far apart the coefficients lie that differ by one in its power.
+export struct Name { range: Range stride: u32 }
+
+/// Where a formula is worked out: its nodes, the last of which is the whole, and room.
+export struct Desk {
+  pool: Wholes.Pool
+  nodes: &[Node]
+  marks: &[Mark]
+  /// The [total] coefficients of each node, and behind them the binomial ones.
+  cells: &[Wholes.Whole]
+  total: u32 in 0..=most_cells
+  names: [Name; most_names]
+  named: u32 in 0..=most_names
+}
+
+/// Gives [desk] room for formulas of up to [nodes] nodes. False if [from] has none.
+export fn open(desk: &Desk, nodes: u32, from: &Memory.Source) -> bool {
+  desk.nodes = room([Node; nodes], &from) else { return false }
+  desk.marks = room([Mark; nodes], &from) else { return false }
+  desk.cells = room([Wholes.Whole; 128 * u64(nodes)], &from) else { return false }
+  desk.pool.words = room([u64; 512 * u64(nodes)], &from) else { return false }
+  return true
+}
+
+/// Works out the step and the range of every node at the [desk] that has no step yet, from those of its parts. Returns
+/// what is known about the parts of the last one, or 0. For a least or a greatest: 1 or 2 if it is always its first or
+/// its second. For a difference: 1 if the ranges of its parts say that no lane is below 0, and 2 if only its own does.
+/// For a sum: 1 if both parts have one value.
+export fn finish(desk: &Desk) -> u32 {
+  let nodes = desk.nodes
+  var known: u32 = 0
+  for i in 0..length(nodes) {
+    if nodes[i].over.size == 0 {
+      desk.nodes = &nodes[0..=i]
+      known = desk.finish_last()
+    }
+  }
+  return known
+}
+
+positional fn finish_last(desk: &Desk) -> u32 {
+  let pool = &desk.pool
+  let node = &desk.nodes[wrap(length(desk.nodes) - 1)] else { return 0 }
+  let a = desk.node(node.a)
+  let b = desk.node(node.b)
+  node.constant = a.constant and b.constant
+  node.lanes = if node.op == .lanes then a.lanes + b.lanes else max(a.lanes, b.lanes) else { return 0 }
+  if node.op == .multiply {
+    let over = pool.multiply(a.over, b.over)
+    let under = pool.multiply(a.under, b.under)
+    let common = pool.common_divisor(a = over, b = under)
+    node.over = pool.divide(over, common)
+    node.under = pool.divide(under, common)
+  } else {
+    // A constant 0 counts any step.
+    let first = if is_zero(a) then b else a
+    let second = if is_zero(b) then a else b
+    let common = pool.common_divisor(a = first.under, b = second.under)
+    node.over = pool.common_divisor(a = first.over, b = second.over)
+    node.under = pool.multiply(pool.divide(first.under, common), second.under)
+  }
+  desk.settle()
+  desk.spread(none)
+  let one_value = desk.same(node.a) == desk.same(node.b)
+  node.range = desk.across(node)
+  if node.op == .multiply and one_value { node.range.low = pool.larger(node.range.low, Wholes.Whole()) }
+  let is_pair = node.op != .negate and node.op != .absolute and node.op != .select and node.op != .lanes
+  if is_pair and a.op != .number and b.op != .number and not desk.is_empty(node.range) {
+    if let reach = desk.only_name() {
+      // All parts move together. The pieces of what they read show how.
+      var range = nothing
+      desk.cut(range = reach, do = (piece) {
+        desk.spread(piece)
+        range = desk.join(range, desk.meet(desk.across(node), node.range))
+      })
+      node.range = range
+      desk.spread(none)
+    }
+    if let range = desk.polynomial() { node.range = desk.meet(node.range, range) }
+  }
+  return match node.op {
+    add { if one_value then 1 else 0 }
+    subtract { if desk.at_most(node.b, node.a, node) then 1 else if node.range.low.size >= 0 then 2 else 0 }
+    least, greatest {
+      if desk.is_idle(node.a, node.b, node) then 1 else if desk.is_idle(node.b, node.a, node) then 2 else 0
+    }
+    number, read, multiply, negate, absolute, select, lanes { 0 }
+  }
+}
+
+positional fn node(desk: &Desk, at: u32) -> Node { return desk.nodes[at] else Node() }
+
+positional fn is_zero(a: Node) -> bool { return a.constant and a.range.low.size == 0 and a.range.high.size == 0 }
+
+// Whether the part [a] of the limit [whole] never crosses its part [b], a constant.
+positional fn is_idle(desk: &Desk, a: u32, b: u32, whole: Node) -> bool {
+  let limit = desk.node(b)
+  if not limit.constant or desk.node(a).lanes < limit.lanes { return false }
+  return if whole.op == .least then desk.at_most(a, b, whole) else desk.at_most(b, a, whole)
+}
+
+// Whether no lane of the part [a] of [whole] is above that of its part [b].
+positional fn at_most(desk: &Desk, a: u32, b: u32, whole: Node) -> bool {
+  for lane in 0..whole.lanes {
+    let low = desk.side(a, lane, whole)
+    let high = desk.side(b, lane, whole)
+    if desk.is_empty(low) or desk.is_empty(high) { return true }
+    if desk.pool.compare(low.high, high.low) > 0 { return false }
+  }
+  return true
+}
+
+// The numbers that both ranges have.
+positional fn meet(desk: &Desk, a: Range, b: Range) -> Range {
+  let low = desk.pool.larger(a.low, b.low)
+  return Range(low = low, high = desk.pool.smaller(a.high, b.high), nonzero = a.nonzero or b.nonzero)
+}
+
+// The least range that holds both.
+positional fn join(desk: &Desk, a: Range, b: Range) -> Range {
+  let pool = &desk.pool
+  if desk.is_empty(a) { return b }
+  if desk.is_empty(b) { return a }
+  let nonzero = excludes_zero(a) and excludes_zero(b)
+  return Range(low = pool.smaller(a.low, b.low), high = pool.larger(a.high, b.high), nonzero = nonzero)
+}
+
+positional fn excludes_zero(a: Range) -> bool { return a.nonzero or a.low.size > 0 or a.high.size < 0 }
+
+positional fn is_empty(desk: &Desk, a: Range) -> bool { return desk.pool.compare(a.low, a.high) > 0 }
+
+// Cuts [range] at multiples of a power of two, into as many pieces as may be. Those of a smaller range lie in these.
+fn cut(desk: &Desk, range: Range, do: fn(piece: Range)) {
+  let pool = &desk.pool
+  var bits = sat(pool.bits(pool.subtract(range.high, range.low)) - 7)
+  while true bound 4 {
+    let size = pool.power_of_two(bits)
+    let first = pool.divide(range.low, size)
+    let end = pool.divide(range.high.negated(), size).negated()
+    let count = pool.value(pool.subtract(end, first)) else {
+      pool.full = true
+      return
+    }
+    wrap(bits += 1)
+    if count > most_pieces { continue }
+    var low = pool.multiply(first, size)
+    for _ in 0..max(count, 1) {
+      let high = pool.add(low, size)
+      do(piece = desk.meet(range, Range(low = low, high = high)))
+      low = high
+    }
+    return
+  }
+}
+
+// The range that every read lies in if all are of one name, or `none`.
+positional fn only_name(desk: &Desk) -> Range? {
+  var name: u32 = 0
+  var reach = nothing
+  for i in 0..length(desk.nodes) {
+    let node = desk.nodes[i] else { break }
+    if node.op == .lanes or (node.op == .read and name != 0 and name != node.name) { return none }
+    if node.op == .read {
+      name = node.name
+      reach = desk.join(reach, node.range)
+    }
+  }
+  return reach
+}
+
+// Works out between which numbers the lanes of all nodes but the last lie, where every read is within [piece].
+positional fn spread(desk: &Desk, piece: Range?) {
+  for i in 1..u32(length(desk.nodes)) {
+    let mark = &desk.marks[i - 1] else { return }
+    let node = desk.node(i - 1)
+    for lane in 0..node.lanes {
+      let range = desk.lane(node, lane)
+      mark.lanes[lane] = desk.meet(node.range, if node.op == .read then (piece else range) else range)
+    }
+  }
+}
+
+// The range of all lanes of [node], by those of its parts.
+positional fn across(desk: &Desk, node: Node) -> Range {
+  var all = nothing
+  for lane in 0..node.lanes { all = desk.join(all, desk.lane(node, lane)) }
+  return all
+}
+
+// The range of lane [lane] of [node], by those of its parts.
+positional fn lane(desk: &Desk, node: Node, lane: u32) -> Range {
+  let pool = &desk.pool
+  if node.op == .number or node.op == .read { return node.range }
+  if node.folded { return desk.side(desk.behind(node), lane, node) }
+  let first = desk.node(node.a).lanes
+  if node.op == .lanes and lane >= first { return desk.side(node.b, lane - first, node) }
+  let a = desk.side(node.a, lane, node)
+  if node.op == .lanes { return a }
+  let b = desk.side(node.b, lane, node)
+  if node.op == .select { return desk.join(a, b) }
+  if desk.is_empty(a) or desk.is_empty(b) { return nothing }
+  let nonzero = excludes_zero(a) and excludes_zero(b)
+  return match node.op {
+    add { Range(low = pool.add(a.low, b.low), high = pool.add(a.high, b.high)) }
+    subtract { Range(low = pool.subtract(a.low, b.high), high = pool.subtract(a.high, b.low)) }
+    multiply {
+      let w = pool.multiply(a.low, b.low)
+      let x = pool.multiply(a.low, b.high)
+      let y = pool.multiply(a.high, b.low)
+      let z = pool.multiply(a.high, b.high)
+      let low = pool.smaller(pool.smaller(w, x), pool.smaller(y, z))
+      Range(low = low, high = pool.larger(pool.larger(w, x), pool.larger(y, z)), nonzero = nonzero)
+    }
+    least { Range(low = pool.smaller(a.low, b.low), high = pool.smaller(a.high, b.high)) }
+    greatest { Range(low = pool.larger(a.low, b.low), high = pool.larger(a.high, b.high)) }
+    negate { Range(low = a.high.negated(), high = a.low.negated(), nonzero = nonzero) }
+    absolute {
+      let low = pool.larger(Wholes.Whole(), pool.larger(a.low, a.high.negated()))
+      Range(low = low, high = pool.larger(a.low.negated(), a.high), nonzero = nonzero)
+    }
+    number, read, select, lanes { a }
+  }
+}
+
+// Lane [lane] of the part [at] of [whole], in the steps of that. A number stands in every lane.
+positional fn side(desk: &Desk, at: u32, lane: u32, whole: Node) -> Range {
+  let pool = &desk.pool
+  let range = desk.marks[at].lanes[if desk.node(at).lanes == 1 then 0 else lane] else {
+    // What is not known is not empty: that would prove anything.
+    pool.full = true
+    return nothing
+  }
+  if whole.op == .multiply { return range }
+  let times = desk.steps(at, whole)
+  return Range(low = pool.multiply(range.low, times), high = pool.multiply(range.high, times), nonzero = range.nonzero)
+}
+
+// How many steps of [whole] one step of its part [at] is.
+positional fn steps(desk: &Desk, at: u32, whole: Node) -> Wholes.Whole {
+  let pool = &desk.pool
+  let part = desk.node(at)
+  if part.over == whole.over and part.under == whole.under { return pool.number(1) }
+  return pool.multiply(pool.divide(part.over, whole.over), pool.divide(whole.under, part.under))
+}
+
+// Says for each node which is the first one that has the same value.
+positional fn settle(desk: &Desk) {
+  for i in 0..u32(length(desk.nodes)) {
+    let node = desk.node(i)
+    for j in 0..=i {
+      let other = desk.node(j)
+      if other.op != node.op or other.name != node.name or desk.same(other.a) != desk.same(node.a) { continue }
+      if desk.same(other.b) != desk.same(node.b) { continue }
+      desk.marks[i].same = j else { return }
+      break
+    }
+  }
+}
+
+positional fn same(desk: &Desk, at: u32) -> u32 { return desk.marks[at].same else at }
+
+// The part of a limit that is no constant.
+positional fn behind(desk: &Desk, limit: Node) -> u32 {
+  return if desk.node(limit.a).constant then limit.b else limit.a
+}
+
+// Returns a range of the formula at the [desk], or `none` where it is no sum and no product, where no name stands in
+// it twice, or where the polynomial would be too large.
+//
+// The formula is a polynomial over a box, one side for each name. Written with `s` for the way that a name still has
+// to its high end and `t` for the way from its low end, so that `s + t` is 1 and the name is `low * s + high * t`, its
+// coefficients over the binomial ones are those of Bernstein: the polynomial lies between the least and the greatest
+// of them, and on a smaller box these are no wider. Products are then products of coefficients, and a sum needs the
+// same powers on both sides, for which a side is multiplied by `s + t`. For a product of sums in which no name has a
+// power above 1 the range is exact.
+//
+// A limit that the ranges prove idle is tried as a name and as its other part, and both hold. Without the first, more
+// knowledge could prove less: `-min(1, v * v)` is at most 0, and the coefficients of `-v * v` are not.
+positional fn polynomial(desk: &Desk) -> Range? {
+  var best: Range? = none
+  var idle: u32 = 0
+  for open in 0u32..1 << most_limits {
+    if open & ~idle != 0 { continue }
+    idle = desk.reach(open)
+    if not desk.name_parts() { continue }
+    var one = nothing
+    if desk.named == 1 {
+      desk.cut(range = desk.names[0].range, do = (piece) {
+        desk.names[0].range = piece
+        one = desk.join(one, desk.over_box())
+      })
+    } else {
+      one = desk.over_box()
+    }
+    best = desk.meet(best else one, one)
+  }
+  return if desk.pool.full then none else best
+}
+
+// Finds what the polynomial is made of where the idle limits [open], a bit for each of the first [most_limits], stand
+// aside. Returns which of these are idle.
+positional fn reach(desk: &Desk, open: u32) -> u32 {
+  let pool = &desk.pool
+  let count = u32(length(desk.nodes))
+  var idle: u32 = 0
+  var limits: u32 = 0
+  for k in 0..count {
+    let mark = &desk.marks[count - 1 - k] else { break }
+    let node = desk.node(count - 1 - k)
+    mark.aside = false
+    mark.times = Wholes.Whole()
+    mark.name = 0
+    mark.powers = 0
+    if (node.op == .least or node.op == .greatest) and (desk.node(node.a).constant or desk.node(node.b).constant) {
+      if node.folded and limits < most_limits {
+        idle = idle | (1 << limits)
+        mark.aside = (open >> limits) & 1 != 0
+      }
+      wrap(limits += 1)
+    }
+  }
+  let one = pool.number(1)
+  let _ = desk.show(wrap(count - 1), one)
+  for k in 0..count {
+    let mark = &desk.marks[count - 1 - k] else { break }
+    let node = desk.node(count - 1 - k)
+    if mark.times.size == 0 { continue }
+    if node.op == .multiply {
+      mark.a = desk.show(node.a, mark.times)
+      mark.b = desk.show(node.b, one)
+    }
+    if node.op == .add or node.op == .subtract {
+      let second = pool.multiply(mark.times, desk.steps(node.b, node))
+      mark.a = desk.show(node.a, pool.multiply(mark.times, desk.steps(node.a, node)))
+      mark.b = desk.show(node.b, if node.op == .add then second else second.negated())
+    }
+  }
+  return idle
+}
+
+// Makes the node [at], or what stands there behind signs and limits that stand aside, a part of the polynomial that is
+// multiplied by [times]. Returns which it is.
+positional fn show(desk: &Desk, at: u32, times: Wholes.Whole) -> u32 {
+  var part = at
+  var all = times
+  for _ in 0..length(desk.nodes) {
+    let mark = &desk.marks[part] else { break }
+    let node = desk.node(part)
+    if node.op == .negate {
+      all = all.negated()
+    } else if not mark.aside {
+      mark.times = all
+      break
+    }
+    part = desk.behind(node)
+  }
+  return part
+}
+
+// Gives names to what the polynomial does not look into, and counts their powers. False where no name stands there
+// twice, and past the limits.
+positional fn name_parts(desk: &Desk) -> bool {
+  var leaves: u32 = 0
+  desk.named = 0
+  for i in 0..u32(length(desk.nodes)) {
+    let mark = &desk.marks[i] else { return false }
+    let node = desk.node(i)
+    if mark.times.size == 0 or node.op == .number { continue }
+    if node.op == .add or node.op == .subtract or node.op == .multiply {
+      let a = &desk.marks[mark.a] else { return false }
+      let b = &desk.marks[mark.b] else { return false }
+      for k in 0..most_names {
+        let power = if node.op == .multiply then a.powers[k] + b.powers[k] else max(a.powers[k], b.powers[k])
+        mark.powers[k] = power else { return false }
+      }
+      continue
+    }
+    leaves += 1
+    let first = &desk.marks[mark.same] else { return false }
+    if first.name == 0 {
+      first.name = desk.named + 1 else { return false }
+      desk.names[desk.named].range = nothing else { return false }
+      desk.named += 1
+    }
+    mark.name = first.name
+    let name = &desk.names[wrap(mark.name - 1)] else { return false }
+    name.range = desk.join(name.range, node.range)
+    if desk.is_empty(node.range) { return false }
+    mark.powers[wrap(mark.name - 1)] = 1 else { return false }
+  }
+  let whole = &desk.marks[wrap(length(desk.nodes) - 1)] else { return false }
+  desk.total = 1
+  for k in 0..desk.named {
+    desk.names[k].stride = desk.total
+    desk.total *= u32(whole.powers[k]) + 1 else { return false }
+  }
+  return leaves != desk.named
+}
+
+// The range of the formula where each name goes over its range.
+positional fn over_box(desk: &Desk) -> Range {
+  let pool = &desk.pool
+  let count = u32(length(desk.nodes))
+  for i in 0..count {
+    let mark = &desk.marks[i] else { break }
+    let node = desk.node(i)
+    if mark.times.size == 0 { continue }
+    let to = desk.row(i)
+    Views.fill(to = to, value = Wholes.Whole())
+    if node.op == .number { to[0] = pool.multiply(node.range.low, mark.times) else { break } }
+    if let name = &desk.names[wrap(mark.name - 1)] {
+      to[0] = pool.multiply(name.range.low, mark.times) else { break }
+      to[name.stride] = pool.multiply(name.range.high, mark.times) else { break }
+    }
+    if node.op == .multiply {
+      let a = desk.row(mark.a)
+      let b = desk.row(mark.b)
+      for x in 0..length(to) {
+        let start = pool.used
+        for y in 0..=x {
+          if y < length(a) and x < length(b) and a[y].size != 0 and b[x - y].size != 0 {
+            to[x] = pool.add(to[x], pool.multiply(a[y], b[x - y]))
+          }
+        }
+        to[x] = pool.keep(mark = start, a = to[x])
+      }
+    }
+    if node.op == .add or node.op == .subtract {
+      for part in stack([mark.a, mark.b]) {
+        let from = desk.row(part)
+        let one = &desk.marks[part] else { break }
+        if one.times.size == 0 { continue }
+        desk.raise(from, one.powers, mark.powers)
+        for x in 0..min(length(to), length(from)) { to[x] = pool.add(to[x], from[x]) }
+      }
+    }
+  }
+  let whole = &desk.marks[wrap(count - 1)] else { return nothing }
+  let all = desk.row(wrap(count - 1))
+  let ones = desk.row(count)
+  for x in 0..length(ones) { ones[x] = if x == 0 then pool.number(1) else Wholes.Whole() }
+  desk.raise(ones, stack([u8 in 0..=15; most_names]), whole.powers)
+  var range = nothing
+  for x in 0..min(length(all), length(ones)) {
+    // Every value is a whole number, so the ends round inward.
+    let low = pool.divide(all[x].negated(), ones[x]).negated()
+    let high = pool.divide(all[x], ones[x])
+    range.low = if x == 0 then low else pool.smaller(range.low, low)
+    range.high = if x == 0 then high else pool.larger(range.high, high)
+  }
+  return range
+}
+
+// The coefficients of the node [at].
+positional fn row(desk: &Desk, at: u32) -> &[Wholes.Whole] {
+  let start = u64(at) * desk.total
+  let row = &desk.cells[start..start + desk.total] else {
+    desk.pool.full = true
+    return &desk.cells[0..0]
+  }
+  return row
+}
+
+// Multiplies the polynomial [row] by `s + t` for each power that [to] has more than [from].
+positional fn raise(
+  desk: &Desk,
+  row: &[Wholes.Whole],
+  from: [u8 in 0..=15; most_names],
+  to: [u8 in 0..=15; most_names],
+) {
+  for k in 0..desk.named {
+    let above = &row[desk.names[k].stride..] else { return }
+    for _ in from[k]..to[k] {
+      for x in 0..length(above) {
+        let i = length(above) - 1 - x
+        above[i] = desk.pool.add(above[i], row[i])
+      }
+    }
+  }
+}
+
+example {
+  // x * (4 - x) for x in 0..=4 is at most 4, where the product of the two ranges says 16.
+  let desk = stack(Desk)
+  desk.marks = stack([Mark; 5])
+  desk.cells = stack([Wholes.Whole; 64])
+  desk.pool.words = stack([u64; 4096])
+  let one = desk.pool.number(1)
+  let four = desk.pool.number(4)
+  let all = Range(low = Wholes.Whole(), high = four)
+  let x = Node(op = .read, name = 1, over = one, under = one, range = all)
+  desk.nodes = stack([
+    x,
+    Node(op = .number, over = four, under = one, range = Range(low = one, high = one)),
+    Node(op = .subtract, a = 1, b = 0),
+    x,
+    Node(op = .multiply, a = 3, b = 2)
+  ])
+  desk.finish() == 0
+  not desk.pool.full
+  desk.pool.value(desk.node(2).range.high) == 4
+  desk.pool.value(desk.node(4).range.low) == 0
+  desk.pool.value(desk.node(4).range.high) == 4
+  // Both reads of x give one name of degree two, with one coefficient for each power.
+  desk.reach(0) == 0
+  desk.name_parts() and desk.named == 1 and desk.total == 3
+  let right = desk.side(2, 0, desk.node(4))
+  desk.pool.value(right.low) == 0 and desk.pool.value(right.high) == 4
+}
+
+example {
+  // 1/2 and 1/3 are counted in sixths, and the second is never above the first.
+  let desk = stack(Desk)
+  desk.marks = stack([Mark; 3])
+  desk.cells = stack([Wholes.Whole; 64])
+  desk.pool.words = stack([u64; 256])
+  let one = desk.pool.number(1)
+  let all = Range(low = one, high = one)
+  desk.nodes = stack([
+    Node(constant = true, over = one, under = desk.pool.number(2), range = all),
+    Node(constant = true, over = one, under = desk.pool.number(3), range = all),
+    Node(op = .subtract, a = 0, b = 1)
+  ])
+  desk.finish() == 1
+  desk.pool.value(desk.node(2).under) == 6
+  desk.pool.value(desk.node(2).range.low) == 1
+  let half = desk.side(0, 0, desk.node(2))
+  desk.pool.value(half.low) == 3 and desk.pool.value(half.high) == 3
+}

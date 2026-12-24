@@ -1,0 +1,6 @@
+module Direct
+const wide: [i64] = [5, 7]
+pass values: compute(2) {
+  // says E007 placeholder
+  kernel(i: element_index) -> float32 { return float32(wide[i]) }
+}

@@ -1,0 +1,61 @@
+// A list given to a function, and lists in the rows of a table.
+module Pantry
+
+export enum Item { flour water salt egg }
+struct Recipe { name: [u8] needs: [Item] minutes: [u32] }
+struct Shelf { slots: [u32; 3] size: u32 }
+
+const recipes: [Recipe] = [
+  Recipe(name = "bread", needs = [.flour, .water, .salt], minutes = [20, 70000]),
+  Recipe(name = "egg", needs = [.egg], minutes = [for i in 0..3 { i * 100000 }]),
+  Recipe(name = "air", needs = [], minutes = [])
+]
+const steps: [[u32]] = [[1, 2, 3], [70000], []]
+
+fn total(of: [u32]) -> u32 {
+  var made: u32 = 0
+  for x in of { made = wrap(made + x) }
+  return made
+}
+
+fn takes(of: [Item], it: Item) -> bool {
+  for x in of { if x == it { return true } }
+  return false
+}
+
+fn first(of: [T], other: T) -> T where T in any { return of[0] else other }
+
+fn sizes(of: [Shelf]) -> u32 {
+  var made: u32 = 0
+  for i in 0..length(of) { made = wrap(made + of[i].slots[2] + of[i].size) }
+  return made
+}
+
+// The numbers of the first two calls are known only when the code runs, those of the last lie in the module.
+fn weight(flour: u32, water: u32) -> u32 {
+  return max(total(of = [flour, water, total(of = [water, 1])]), total(of = [3, 4]))
+}
+
+const known: u32 = total(of = [20, 30])
+
+example {
+  weight(flour = 5, water = 9) == 24
+  weight(flour = 0, water = 0) == 7
+  known == 50
+}
+
+example {
+  let some: u64 = 9
+  first(of = [some, 2], other = 7) == 9
+  sizes(of = [Shelf(size = 4), Shelf(slots = 2, size = 1)]) == 7
+  total(of = []) == 0
+}
+
+example {
+  total(of = recipes[0].minutes) == 70020
+  total(of = recipes[1].minutes) == 300000
+  takes(of = recipes[0].needs, it = .salt)
+  not takes(of = recipes[1].needs, it = .salt)
+  length(recipes[2].needs) == 0
+  total(of = steps[1]) == 70000
+}

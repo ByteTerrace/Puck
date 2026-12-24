@@ -1,0 +1,11 @@
+module Counted
+
+export fn count(n: T) -> T bound 4 where T in u32, u64 {
+  if n == 0 { return 0 }
+  return wrap(1 + (count(n = n - 1) else 0))
+}
+
+example {
+  count(n = 2u32) == 2
+  count(n = 8u64) == 4
+}

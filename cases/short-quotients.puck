@@ -1,0 +1,244 @@
+// A quotient of two `fixed64` whose dividend is known to be small enough takes a shorter form in machine code. It must
+// give what the long one gives, up to the last step on both sides of the line between them.
+module ShortQuotients
+
+const one_raw: i256 = 65536
+const step: fixed64 = from_raw(1)
+// 65536 times as many steps still fit an `i64`, and those of the next number do not.
+const last: fixed64 = from_raw(140737488355327)
+const past: fixed64 = from_raw(140737488355328)
+
+// Whether [q] is the number of steps nearest to `n / d`, the even one from the middle, or the end of the type that lies
+// on that side. It only multiplies.
+fn is_nearest(n: i256 in -(1 << 130)..=1 << 130, d: i256 in -(1 << 70)..=1 << 70, q: i64) -> bool {
+  let by = abs(d)
+  let over = if d < 0 then -n else n
+  let least_off = 2 * over - 2 * i256(q) * by
+  // No `fixed64` has these bits, though they can be the exact quotient.
+  if q == least(i64) { return false }
+  // The ends are odd, so what lies in the middle before them goes to the even number.
+  if q == greatest(i64) { return least_off > -by }
+  if q == -greatest(i64) { return least_off < by }
+  return abs(least_off) < by or (abs(least_off) == by and q % 2 == 0)
+}
+
+fn is_right(a: fixed64, b: fixed64, q: fixed64) -> bool {
+  return is_nearest(n = i256(raw(a)) * one_raw, d = raw(b), q = raw(q))
+}
+
+// The short form, by one number less and by one more than it takes, and by a range that is long on one side only.
+fn inside(a: fixed64 in -last..=last, b: fixed64 in step..) -> fixed64 { return a / b }
+fn outside(a: fixed64 in -past..=past, b: fixed64 in step..) -> fixed64 { return a / b }
+fn below(a: fixed64 in -past..=last, b: fixed64 in step..) -> fixed64 { return a / b }
+fn above(a: fixed64 in -last..=past, b: fixed64 in step..) -> fixed64 { return a / b }
+fn anything(a: fixed64, b: fixed64 in step..) -> fixed64 { return a / b }
+fn thousand(a: fixed64 in -1000..=1000, b: fixed64 in 1..=1000) -> fixed64 { return a / b }
+fn single(a: fixed64 in -last..=last) -> fixed64 {
+  let b = step
+  return a / b
+}
+
+// Divisors that keep the signs: below zero, on both sides, and one that is only known not to be zero.
+fn turned(a: fixed64 in -last..=last, b: fixed64 in ..=-step) -> fixed64 { return a / b }
+fn either(a: fixed64 in -last..=last, b: fixed64) -> fixed64? {
+  if b == 0 { return none }
+  return a / b
+}
+fn whole(a: fixed64 in -last..=last, b: fixed64 in 0..) -> fixed64? {
+  if b == 0 { return none }
+  return a / b
+}
+
+const dividends: [i64] = [
+  0, 1, 2, 3, 4, 5, 7, 32767, 32768, 32769, 65535, 65536, 65537, 98304, 163840, 65536000, 70368744177663,
+  70368744177664, 140737488355325, 140737488355326, 140737488355327, 140737488355328, 140737488355329, 281474976710656,
+  4611686018427387904, 9223372036854775806, 9223372036854775807
+]
+const divisors: [i64] = [
+  1, 2, 3, 4, 5, 7, 32767, 32768, 65535, 65536, 65537, 131071, 131072, 131073, 196608, 262144, 65536000,
+  140737488355327, 140737488355328, 4611686018427387903, 4611686018427387904, 9223372036854775806, 9223372036854775807
+]
+
+fn dividend(i: u32 in 0..length(dividends), minus: bool) -> fixed64 {
+  return from_raw(if minus then -dividends[i] else dividends[i])
+}
+
+// All of the two tables, in both signs. Each form has a block of its own: of equal quotients in one, the machine code
+// works out the first and takes that for the others.
+property(i: u32 in 0..length(dividends), k: u32 in 0..length(divisors), minus: bool) {
+  let a = dividend(i = i, minus = minus)
+  let b: fixed64 = from_raw(divisors[k])
+  if b < step { return b >= step }
+  is_right(a = a, b = b, q = anything(a = a, b = b))
+}
+property(i: u32 in 0..length(dividends), k: u32 in 0..length(divisors), minus: bool) {
+  let a = dividend(i = i, minus = minus)
+  let b: fixed64 = from_raw(divisors[k])
+  if b < step or a < -past or a > past { return b >= step }
+  is_right(a = a, b = b, q = outside(a = a, b = b))
+}
+property(i: u32 in 0..length(dividends), k: u32 in 0..length(divisors), minus: bool) {
+  let a = dividend(i = i, minus = minus)
+  let b: fixed64 = from_raw(divisors[k])
+  if b < step or a < -past or a > last { return b >= step }
+  is_right(a = a, b = b, q = below(a = a, b = b))
+}
+property(i: u32 in 0..length(dividends), k: u32 in 0..length(divisors), minus: bool) {
+  let a = dividend(i = i, minus = minus)
+  let b: fixed64 = from_raw(divisors[k])
+  if b < step or a < -last or a > past { return b >= step }
+  is_right(a = a, b = b, q = above(a = a, b = b))
+}
+property(i: u32 in 0..length(dividends), k: u32 in 0..length(divisors), minus: bool) {
+  let a = dividend(i = i, minus = minus)
+  let b: fixed64 = from_raw(divisors[k])
+  if b < step or a < -last or a > last { return b >= step }
+  is_right(a = a, b = b, q = inside(a = a, b = b))
+}
+property(i: u32 in 0..length(dividends), k: u32 in 0..length(divisors), minus: bool) {
+  let a = dividend(i = i, minus = minus)
+  let b: fixed64 = from_raw(divisors[k])
+  if b < step or a < -last or a > last { return b >= step }
+  is_right(a = a, b = -b, q = turned(a = a, b = -b))
+}
+property(i: u32 in 0..length(dividends), k: u32 in 0..length(divisors), minus: bool) {
+  let a = dividend(i = i, minus = minus)
+  let b: fixed64 = from_raw(divisors[k])
+  if b < step or a < -last or a > last { return b >= step }
+  is_right(a = a, b = b, q = whole(a = a, b = b) else 0)
+}
+property(i: u32 in 0..length(dividends), k: u32 in 0..length(divisors), minus: bool, below: bool) {
+  let a = dividend(i = i, minus = minus)
+  let size: fixed64 = from_raw(divisors[k])
+  let b = if below then -size else size
+  if a < -last or a > last { return true }
+  is_right(a = a, b = b, q = either(a = a, b = b) else 0)
+}
+property(i: u32 in 0..length(dividends), minus: bool) {
+  let a = dividend(i = i, minus = minus)
+  if a < -last or a > last { return true }
+  is_right(a = a, b = step, q = single(a = a))
+}
+
+example {
+  // The greatest quotient is exact, and one step more stops at the end.
+  raw(inside(a = last, b = step)) == greatest(i64) - 65535
+  raw(inside(a = -last, b = step)) == 65535 - greatest(i64)
+  raw(outside(a = past, b = step)) == greatest(i64)
+  raw(outside(a = -past, b = step)) == -greatest(i64)
+  // Half a step goes to the even number on both sides of zero, and a little more or less to the nearest.
+  raw(inside(a = from_raw(1), b = 2)) == 0 and raw(inside(a = from_raw(-1), b = 2)) == 0
+  raw(inside(a = from_raw(3), b = 2)) == 2 and raw(inside(a = from_raw(-3), b = 2)) == -2
+  raw(inside(a = from_raw(5), b = 2)) == 2 and raw(inside(a = from_raw(-5), b = 2)) == -2
+  raw(inside(a = from_raw(1), b = from_raw(131071))) == 1 and raw(inside(a = from_raw(-1), b = from_raw(131071))) == -1
+  raw(inside(a = from_raw(3), b = from_raw(131073))) == 1 and raw(inside(a = from_raw(-3), b = from_raw(131073))) == -1
+  either(a = 1, b = 0) == none and whole(a = 1, b = 0) == none
+}
+
+property(a: fixed64 in -last..=last, b: fixed64 in step..) { is_right(a = a, b = b, q = inside(a = a, b = b)) }
+property(a: fixed64 in -last..=last, b: fixed64 in ..=-step) { is_right(a = a, b = b, q = turned(a = a, b = b)) }
+property(a: fixed64 in -past..=past, b: fixed64 in step..=2) { is_right(a = a, b = b, q = outside(a = a, b = b)) }
+property(a: fixed64, b: fixed64 in step..) { is_right(a = a, b = b, q = anything(a = a, b = b)) }
+property(a: fixed64 in -1000..=1000, b: fixed64 in 1..=1000) { is_right(a = a, b = b, q = thousand(a = a, b = b)) }
+// Few steps in both, so that ties are common.
+property(a: i64 in -300..=300, b: i64 in 1..=300) {
+  let x: fixed64 = from_raw(a)
+  let y: fixed64 = from_raw(b * 1024)
+  if y < step { return false }
+  is_right(a = x, b = y, q = inside(a = x, b = y))
+}
+
+// ---- Lanes
+
+fn lanes(a: fixed64xN in -last..=last, b: fixed64xN in step..) -> fixed64xN where N in 2..=4 { return a / b }
+fn by_one(a: fixed64xN in -last..=last, b: fixed64 in step..) -> fixed64xN where N in 2..=4 { return a / b }
+fn wide(a: fixed64xN in -past..=past, b: fixed64xN in step..) -> fixed64xN where N in 2..=4 { return a / b }
+
+property(a: fixed64x4 in -last..=last, b: fixed64x4 in step..) {
+  let q = lanes(a = a, b = b)
+  is_right(a = a.x, b = b.x, q = q.x) and is_right(a = a.y, b = b.y, q = q.y)
+  is_right(a = a.z, b = b.z, q = q.z) and is_right(a = a.w, b = b.w, q = q.w)
+}
+property(a: fixed64x3 in -last..=last, b: fixed64x3 in step..) {
+  let q = lanes(a = a, b = b)
+  is_right(a = a.x, b = b.x, q = q.x) and is_right(a = a.y, b = b.y, q = q.y) and is_right(a = a.z, b = b.z, q = q.z)
+}
+property(a: fixed64x2 in -last..=last, b: fixed64x2 in step..) {
+  let q = lanes(a = a, b = b)
+  is_right(a = a.x, b = b.x, q = q.x) and is_right(a = a.y, b = b.y, q = q.y)
+}
+property(a: fixed64x4 in -last..=last, b: fixed64 in step..) {
+  let q = by_one(a = a, b = b)
+  is_right(a = a.x, b = b, q = q.x) and is_right(a = a.y, b = b, q = q.y)
+  is_right(a = a.z, b = b, q = q.z) and is_right(a = a.w, b = b, q = q.w)
+}
+property(a: fixed64x2 in -past..=past, b: fixed64x2 in step..=2) {
+  let q = wide(a = a, b = b)
+  is_right(a = a.x, b = b.x, q = q.x) and is_right(a = a.y, b = b.y, q = q.y)
+}
+
+// ---- Formulas
+
+// A sum of whole steps that fits is divided as it is, and another formula is exact until the quotient is rounded.
+fn share(x: fixed64 in 0..=1000, r: fixed64 in 1..=1000) -> fixed64 { return (r - x) / r }
+fn shared(x: fixed64, r: fixed64 in step..) -> fixed64 { return (r - x) / r }
+fn ahead(x: fixed64 in 0.., r: fixed64 in step..) -> fixed64 { return (r - x) / r }
+fn halved(x: fixed64 in -1000..=1000, r: fixed64 in step..) -> fixed64 { return x * 0.5 / r }
+fn turn(x: unit64 in 0..=1, y: unit64 in 0..=1, r: unit64 in 0.5..=1) -> unit64 { return (x - y) / r }
+fn scaled(x: fixed64 in -1000..=1000, r: fixed64 in step..) -> fixed64 { return x * 0.3 / r }
+fn less(x: fixed64x3 in -1000..=1000, y: fixed64 in -1..=1, r: fixed64 in step..) -> fixed64x3 { return (x - y) / r }
+fn over(n: u32, r: fixed64 in step..) -> fixed64 { return n / r }
+fn number(r: fixed64 in step..) -> fixed64 { return 3 / r }
+
+property(x: fixed64 in 0..=1000, r: fixed64 in 1..=1000) {
+  is_nearest(n = (i256(raw(r)) - raw(x)) * one_raw, d = raw(r), q = raw(share(x = x, r = r)))
+}
+property(x: fixed64, r: fixed64 in step..) {
+  // The sum can lie past the ends of the type, and is not held to them before it is divided.
+  is_nearest(n = (i256(raw(r)) - raw(x)) * one_raw, d = raw(r), q = raw(shared(x = x, r = r)))
+}
+property(x: fixed64 in 0.., r: fixed64 in step..) {
+  is_nearest(n = (i256(raw(r)) - raw(x)) * one_raw, d = raw(r), q = raw(ahead(x = x, r = r)))
+}
+property(x: fixed64 in -1000..=1000, r: fixed64 in step..) {
+  // Half a step may be left, which the quotient still takes into account.
+  is_nearest(n = i256(raw(x)) * one_raw, d = i256(raw(r)) * 2, q = raw(halved(x = x, r = r)))
+}
+property(x: unit64 in 0..=1, y: unit64 in 0..=1, r: unit64 in 0.5..=1) {
+  let q = raw(turn(x = x, y = y, r = r))
+  (q == least(i64) and x == 0 and y == 1 and r == 0.5)
+      or is_nearest(n = (i256(raw(x)) - raw(y)) * (1 << 62), d = raw(r), q = q)
+}
+property(x: fixed64 in -1000..=1000, r: fixed64 in step..) {
+  is_nearest(n = i256(raw(x)) * 3 * one_raw, d = i256(raw(r)) * 10, q = raw(scaled(x = x, r = r)))
+}
+property(x: fixed64x3 in -1000..=1000, y: fixed64 in -1..=1, r: fixed64 in step..) {
+  let q = less(x = x, y = y, r = r)
+  is_nearest(n = (i256(raw(x.x)) - raw(y)) * one_raw, d = raw(r), q = raw(q.x))
+  is_nearest(n = (i256(raw(x.z)) - raw(y)) * one_raw, d = raw(r), q = raw(q.z))
+}
+property(n: u32, r: fixed64 in step..) {
+  is_nearest(n = i256(n) * one_raw * one_raw, d = raw(r), q = raw(over(n = n, r = r)))
+  is_nearest(n = 3 * one_raw * one_raw, d = raw(r), q = raw(number(r = r)))
+}
+
+// ---- Other numbers
+
+const unit_raw: i256 = 1 << 62
+const unit_step: unit64 = unit_from_raw(1)
+
+// The steps of a `unit64` leave room for a dividend of one step only. It keeps its own form and its own ends.
+fn units(a: unit64, b: unit64 in unit_step..) -> unit64 { return a / b }
+fn tiny(a: unit64 in -unit_step..=unit_step, b: unit64 in unit_step..) -> unit64 { return a / b }
+
+property(a: unit64, b: unit64 in unit_step..) {
+  let q = raw(units(a = a, b = b))
+  let off = 2 * i256(raw(a)) * unit_raw - 2 * i256(q) * raw(b)
+  // The least `unit64` is even, so it also gets what lies in the middle above it.
+  if q == least(i64) { off <= raw(b) } else { is_nearest(n = i256(raw(a)) * unit_raw, d = raw(b), q = q) }
+}
+property(a: i64 in -1..=1, b: unit64 in unit_step..) {
+  let x: unit64 = unit_from_raw(a)
+  if x < -unit_step or x > unit_step { return false }
+  is_nearest(n = i256(a) * unit_raw, d = raw(b), q = raw(tiny(a = x, b = b)))
+}

@@ -1,0 +1,19 @@
+raw module Peeks
+export fn one() -> u32 { return 1 }
+raw module Pokes
+export fn two() -> u32 { return 2 }
+// The list allows one of the two.
+raw module Sched takes Peeks
+import Peeks
+import Pokes
+state { }
+export fn run(host: Host, node: &State, boot: ptr) -> u32 { return max(Peeks.one(), Pokes.two()) }
+node Windows {
+  os windows
+  rate 60
+  worlds 16
+  retiring 2
+  // says W013 no edit
+  entry Sched()
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+}

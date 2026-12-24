@@ -1,0 +1,56 @@
+/// Light spreads one tile at a time through doors. A wall or planting bed stops it.
+module Light
+input house: Greenhouse
+input lamps: Lamps
+input shift: Shift
+
+const width = Greenhouse.width
+const height = Greenhouse.height
+/// Brightness of a working lamp. Each step from it costs one unit.
+export const power = 12
+const directions: [i32x2] = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
+export state {
+  /// Remaining light in each tile.
+  glow: [[u8 in 0..=power; width]; height]
+}
+
+// Each tile takes light from the brightest neighbour. A dead lamp fades one step at a time.
+fn spread(own: &State, walls: [[bool; width]; height]) {
+  let next = stack([[u8 in 0..=power; width]; height])
+  for y in 0..height {
+    for x in 0..width {
+      if walls[y][x] { next[y][x] = 0 continue }
+      var brightest: u8 in 0..=power = own.glow[y][x]
+      for i in 0..length(directions) {
+        let by = directions[i]
+        let there = own.glow[y + by.y][x + by.x] else 0
+        brightest = max(brightest, there)
+      }
+      next[y][x] = max(brightest - 1, 0)
+    }
+  }
+  own.glow = next
+}
+
+example {
+  let own = stack(State)
+  let floor = stack(Greenhouse.State)
+  own.glow[5][11] = power
+  own.glow[2][11] = power
+  own.spread(floor.walls[..])
+  own.glow[5][12] == 11
+  own.glow[2][12] == 0
+}
+
+tick {
+  if shift.age == 0 { state = State() }
+  if shift.phase != .working or shift.age % 3 != 0 { return }
+  state.spread(house.walls[..])
+  for i in 0..6 {
+    if lamps.fuel[i] == 2 {
+      let at = Lamps.tile(i = i)
+      glow[at.y][at.x] = power
+    }
+  }
+}

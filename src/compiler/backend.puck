@@ -1,0 +1,225 @@
+/// Makes the machine code of one function of a module after another. Passes work on its steps, [Selection] chooses the
+/// operations of the processor for them, and [Emitter] makes the bytes.
+///
+/// There are two targets: every processor that Puck runs on, tuned for Zen 2, and those with AVX-512 and the
+/// instructions beside it, tuned for Zen 4 (`spec/abi.md` §1). A function for which no pass asked what the target has
+/// is the same code at both ([Bench.differs]).
+module Backend
+import Abreast
+import Apart
+import Arenas
+import Deposits
+import Edited
+import Emitter
+import Lists
+import Loops
+import Packed
+import Pages
+import Pir
+import Regions
+import Rooms
+import Rules
+import Selection
+import Spans
+import StructCopies
+import Unused
+import Values
+import Views
+
+// The addresses that each arena of a bench begins with.
+const first_worked: u64 = 1 << 26
+
+/// Whom code is made for.
+export struct Target {
+  executable: bool          /// Whether it is a program, which calls the functions of the system by itself.
+  platform: Pir.Convention  /// The convention of the system.
+  upper: bool               /// Whether the processor has what the upper target has.
+}
+
+// A name that steps read by, and the number that it has for [Values].
+export struct Member { op: Pir.Op = .nothing symbol: u32 = 0 member: u32 = 0 }
+
+/// Where functions are made, one after the other: each takes the place of the one before.
+export struct Bench {
+  code: Edited.Code
+  written: Edited.Written
+  loop: Apart.Loop
+  chosen: Selection.Work    /// The operations, and the names that the code speaks of by number.
+  emitting: Arenas.Arena
+  made: Emitter.Made        /// The code.
+  differs: bool             /// Whether the other target may get other code.
+  members: Lists.List(Member)
+  tables: Lists.List(Spans.Span)
+}
+
+/// Opens [b]. Returns `false` if the system gives no memory.
+export fn open(b: &Bench, by: &Pages.System) -> bool {
+  let fits = b.code.arena.open(by = &by, first = first_worked)
+      and b.chosen.arena.open(by = &by, first = first_worked)
+      and b.emitting.open(by = &by, first = first_worked)
+  if fits { b.code.room.open(&b.code.arena.source) }
+  return fits
+}
+
+/// Gives back what [open] took.
+export fn close(b: &Bench) {
+  b.code.arena.close()
+  b.chosen.arena.close()
+  b.emitting.close()
+}
+
+// The number of what the step [row] names, or 0 where two that name the same need not give the same.
+positional fn member(b: &Bench, m: &Pir.Module, names: [Selection.Entry], row: Pir.Step) -> u32 {
+  if row.op != .lookup and row.op != .address and (row.op != .call or row.results.count == 0) { return 0 }
+  for one in b.members.used() { if one.op == row.op and one.symbol == row.symbol { return one.member } }
+  let c = &b.code
+  let entry = names[row.symbol] else Selection.Entry()
+  var made = wrap(b.members.count + 1)
+  if row.op == .lookup {
+    // Its numbers are known to the passes.
+    let at = c.numbers.count
+    if entry.what == .table { if let table = m.tables.used()[entry.row] { put_numbers(&c, &m, table) } }
+    c.room.push(&b.tables, Spans.since(at = at, end = c.numbers.count))
+    made = b.tables.count
+  }
+  if row.op == .call {
+    let f = m.functions.used()[entry.row] else Pir.Function(effect = .node)
+    if entry.what != .function or f.effect != .pure { made = 0 }
+  }
+  c.room.push(&b.members, Member(op = row.op, symbol = row.symbol, member = made))
+  return made
+}
+
+positional fn put_numbers(c: &Edited.Code, m: &Pir.Module, table: Pir.Table) {
+  for k in 0..table.count { c.room.push(&c.numbers, number_of(&m, table, k)) }
+}
+
+/// The number [nth] of [table].
+export positional fn number_of(m: &Pir.Module, table: Pir.Table, nth: u32) -> u128 {
+  let bytes: u32 = table.type.kind.bytes()
+  let at = u64(table.at) + u64(nth) * bytes
+  let own = m.data.used()[at..at + bytes] else { return 0 }
+  return Views.read_number(own, 0, bytes, 0u128)
+}
+
+// Runs [Abreast] over code whose exits are threaded and whose values are numbered: that leaves a condition where its
+// answer is known, drops the checks that hold anyway and hoists what each turn would work out again.
+positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param]) {
+  let c = &b.code
+  if not Abreast.may_run(&c) { return }
+  let l = &b.loop
+  l.forget()
+  let copies = c.copies
+  // The passes behind count their names from the start again.
+  c.copies = 1 << 24
+  Regions.thread(&c)
+  let given = stack(Values.Given)
+  given.rules = terms
+  given.tables = b.tables.used()
+  given.told = true
+  Values.number(&c, &given, &l.counting, &l.facts)
+  Unused.remove(&c)
+  let _ = Abreast.run(&c, &l, params)
+  c.copies = copies
+}
+
+// Runs all passes over [body], and shows in it what they made. Returns `false` if there is no room.
+positional fn pass(
+  b: &Bench,
+  m: &Pir.Module,
+  names: [Selection.Entry],
+  terms: &[Rules.Term],
+  upper: bool,
+  is_shared: bool,
+  body: &Pir.Body,
+) -> bool {
+  let c = &b.code
+  c.arena.reset_keeping(to = 0, spare = Edited.between)
+  c.room.open(&c.arena.source)
+  Edited.forget(&c, &b.written, false)
+  Edited.empty(&b.members, false)
+  Edited.empty(&b.tables, false)
+  c.read(&body)
+  for k in 0..c.steps.count {
+    let row = c.steps.used()[k] else { break }
+    let number = b.member(&m, names, row)
+    if let step = &c.steps.used()[k] { step.member = number }
+  }
+  Regions.carry(&c)
+  Loops.unroll(&c, false)
+  b.turn_loops(terms, body.params)
+  Loops.unroll(&c, true)
+  Regions.thread(&c)
+  Regions.choose(&c)
+  if any(for step in body.steps { step.op == .deposit or step.op == .gather }) {
+    b.differs = true
+    if not upper { Deposits.lower(&c, .shortest) }
+  }
+  let found = stack(Lists.List(u32))
+  let given = stack(Values.Given)
+  given.rules = terms
+  given.tables = b.tables.used()
+  Values.number(&c, &given, &found, &b.loop.facts)
+  Unused.remove(&c)
+  let _ = Rooms.run(&c)
+  // Other threads may look at what code of a node writes, one word after the other.
+  let _ = StructCopies.run(&c, is_shared)
+  Regions.group(&c)
+  Packed.widen(&c)
+  if Packed.tabulate(&c, false) {
+    b.differs = true
+    if upper { let _ = Packed.tabulate(&c, true) }
+  }
+  if not Edited.write(&c, 0, &b.written) { return false }
+  body.steps = b.written.steps.used()
+  body.values = b.written.values.used()
+  body.regions = b.written.regions.used()
+  body.operands = b.written.operands.used()
+  body.numbers = c.numbers.used()
+  body.names = c.names.used()
+  return true
+}
+
+/// Makes the code of [f], which [Bench.made] has then. [names] says what the symbols of [m] are ([Selection.index]) and
+/// [terms] are the rules that values go by. What is wrong stands in the faults of [Bench.chosen] and [Bench.made].
+export positional fn make(
+  b: &Bench,
+  m: &Pir.Module,
+  names: [Selection.Entry],
+  terms: &[Rules.Term],
+  f: Pir.Function,
+  target: Target,
+) {
+  b.differs = false
+  b.emitting.reset_keeping(to = 0, spare = Edited.between)
+  // Where something is wrong it shows nothing of the function before.
+  let made = &b.made
+  clear(&made)
+  let s = &b.chosen
+  Selection.begin(&s)
+  s.names = names
+  s.executable = target.executable
+  s.platform = target.platform
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body)
+      or not b.pass(&m, names, terms, target.upper, f.effect == .node, &body) {
+    s.fault = .room
+    return
+  }
+  if b.code.endless.is_so {
+    s.fault = .endless
+    return
+  }
+  s.b = body
+  s.choose_shown(&m)
+  if s.fault != .none { return }
+  s.show(ordered = f.effect == .node, to = &made.function)
+  made.function.outside = f.inbound != .puck
+  Emitter.emit(&made, &b.emitting.source)
+}
+
+/// Has [made] hold nothing.
+export positional fn clear(made: &Emitter.Made) {
+  let empty = stack(Emitter.Made)
+  made = empty
+}

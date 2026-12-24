@@ -1,0 +1,523 @@
+/// Broad-phase collision detection over bounding spheres using an x-axis sweep combined with a uniform y/z grid.
+///
+/// [build] sorts spheres by minimum x then slot index (sweep order), and bins them into y/z cells at least twice the
+/// largest radius wide. Because overlapping bounding boxes have centers in the same or adjacent cells, [pairs] only
+/// merges later spheres across a 3x3 cell neighborhood until minimum x exceeds maximum x. Results depend only on the
+/// input spheres and the pair budget or output capacity. Callers keep the sweep keys that [build] writes and rebuild
+/// with them, so sorting exploits coherence.
+///
+///     let grid = stack(BroadPhase.Grid)
+///     grid = BroadPhase.Grid(balls = balls, sweep = &own.sweep, cells = &own.cells, members = &own.members)
+///     if not grid.build(least = 1, again = built, room = room, room_ids = room_ids) { return }
+///     let found = grid.pairs(budget = 32, out = met) else { return }
+module BroadPhase
+import Boxes
+import Lattices
+import Sorts
+import Views
+
+// Centers and radii stay within 2^20 m (2^36 raw steps), so minimum x fits within +/-2^37 raw steps.
+const reach = 1 << 20
+const reach_raw: i64 = raw(fixed64(reach))
+// Twice the reach: how far below 0 a minimum x may lie, and the widest cell that the largest spheres need.
+const farthest: i64 = 2 * reach_raw
+// A sweep key holds the slot in its low bits. The minimum x takes 38, so 26 are left, and 24 are a choice.
+const slot_bits = 24
+const most_balls: u64 = 1 << slot_bits
+const slot_mask: u64 = most_balls - 1
+// Minimum cell width is 2^-10 m (64 raw steps), keeping cell coordinates within +/-2^30 so (y, z) packs into one u64.
+// Any width >= 2 * max_radius finds all overlapping pairs; larger widths only inspect more candidates.
+const finest = 64
+// The most cells between 0 and a center.
+const most_cells: i64 = reach_raw / finest
+// Half a cell key is for y, and half for z. The bias makes both positive.
+const lane_bits = bits(u32)
+const bias: i64 = 1 << (lane_bits - 1)
+// A cell and those beside it.
+const near_cells = 3 * 3
+const small: u64 = 24
+
+// The tests have up to this many spheres, which give fewer pairs than there is room for.
+const tried = 40
+const tried_pairs = 1024
+
+/// Bounding sphere entry; its index in the input view is its slot ID.
+export struct BoundingSphere {
+  /// Sphere center in meters.
+  center: fixed64x3 in -reach..=reach
+  /// Sphere radius in meters.
+  radius: fixed64 in 0..=reach
+  /// Whether this sphere is active; pairs of two inactive spheres are skipped by [pairs].
+  active: bool
+}
+
+/// The spheres in sweep order and by cells, as [build] puts them. Its owner gives the room of the three writable views.
+export struct Grid {
+  /// The indexed spheres.
+  balls: [BoundingSphere]
+  /// Sweep keys: minimum x in the high bits and the slot in the low 24.
+  sweep: &[u64]
+  /// Cell keys in ascending order.
+  cells: &[u64]
+  /// For each cell key, the place of its sphere in [sweep], ascending within a cell.
+  members: &[u32]
+  /// Cell width in raw steps: maximum of the requested minimum width, twice the largest radius, and 2^-10 m.
+  width: i64 in finest..=farthest = finest
+  /// Largest sphere radius in the indexed set, in raw steps.
+  most: i64 in 0..=reach_raw = 0
+  /// Number of spheres in the built index.
+  count: u64 in 0..=most_balls = 0
+} where count <= length(balls) and count <= length(sweep) and count <= length(cells) and count <= length(members)
+
+/// Overlapping pair of sphere slot indices, with [first] preceding [second] in sweep order.
+export struct Pair { first: u32 second: u32 }
+
+/// Result of [pairs]: [count] pairs written, [candidate_limit_reached] if any sphere hit its candidate budget while
+/// another overlap remained, and [output_full] if the output view ran out of capacity (remaining pairs are omitted).
+export struct PairResult { count: u64 candidate_limit_reached: bool output_full: bool }
+
+// Shifts minimum x by 2^37 raw steps into the unsigned range 0..2^38.
+fn least_x(b: BoundingSphere) -> u64 in 0..2 * farthest { return raw(b.center.x) - raw(b.radius) + farthest }
+
+// Floor division of [at] by cell [width] in raw steps.
+fn cell(at: fixed64 in -reach..=reach, width: i64 in finest..=farthest) -> i64 in -most_cells - 1..=most_cells {
+  let a = raw(at)
+  return a / width - (if a % width < 0 then 1 else 0)
+}
+
+property(at: fixed64 in -reach..=reach, width: i64 in finest..=farthest) {
+  let c = cell(at = at, width = width)
+  c * width <= raw(at) and raw(at) < (c + 1) * width
+}
+
+// Packs biased (y, z) cell coordinates into a single u64 key for lexicographic sorting.
+fn cell_key(y: i64 in -most_cells - 2..=most_cells + 1, z: i64 in -most_cells - 2..=most_cells + 1) -> u64 {
+  return (u64(y + bias) << lane_bits) + (z + bias)
+}
+
+property(
+  y: i64 in -most_cells - 2..=most_cells + 1,
+  z: i64 in -most_cells - 2..=most_cells + 1,
+  v: i64 in -most_cells - 2..=most_cells + 1,
+  w: i64 in -most_cells - 2..=most_cells + 1,
+) {
+  (cell_key(y = y, z = z) < cell_key(y = v, z = w)) == (y < v or (y == v and z < w))
+}
+
+fn bounds(b: BoundingSphere) -> Boxes.Box(3) { return Boxes.around(center = b.center, half = fixed64x3(b.radius)) }
+
+// The places in [cells] that hold [key].
+fn cell_range(cells: [u64], key: u64) -> u64x2 {
+  let low = Views.partition_point(items = cells, before = (it) { it < key })
+  return (low, low + Views.partition_point(items = cells[low..length(cells)], before = (it) { it <= key }))
+}
+
+/// Builds the broad-phase index of [grid.balls] in the other views of [grid].
+///
+/// Cells are at least [least] meters wide (clamped below by twice the largest radius and 2^-10 m). When [again] is
+/// `true`, initial order comes from [grid.sweep] so sorting can take the nearly sorted fast path when motion is small;
+/// otherwise slot order is used. [room] and [room_ids] provide sorting scratch space and must match [Grid.balls] in
+/// length when there are more than 24 spheres. Returns `false` if there are more than 2^24 spheres, a view is too
+/// short, or [again] is `true` and [grid.sweep] does not hold each slot once; the views may be partially modified on
+/// failure.
+export fn build(grid: &Grid, least: fixed64 in 0..=reach, again: bool, room: &[u64], room_ids: &[u32]) -> bool {
+  let balls = grid.balls
+  let n = length(balls)
+  if n > most_balls { return false }
+  let sweep = &grid.sweep[0..n] else { return false }
+  let cells = &grid.cells[0..n] else { return false }
+  let members = &grid.members[0..n] else { return false }
+  let local: &[u64] = stack([u64; small])
+  let local_ids: &[u32] = stack([u32; small])
+  let spare = if n <= small then local else room
+  let spare_ids = if n <= small then local_ids else room_ids
+  if n > length(spare) or n > length(spare_ids) { return false }
+  let largest = max(for b in balls { raw(b.radius) }) else 0
+  let most = clamp(largest, 0, reach_raw)
+  let width = max(finest, raw(least), 2 * most)
+  // Pack minimum x in the high bits and slot index in the low 24 bits so keys are unique and sort in sweep order.
+  for k in 0..n {
+    let slot = if again then sweep[k] & slot_mask else k
+    let b = balls[slot] else { return false }
+    sweep[k] = (b.least_x() << slot_bits) | slot
+  }
+  Sorts.sort_by_key(keys = sweep, ids = members, room = spare, room_ids = spare_ids)
+  // An order from before may name a slot twice. Its two keys are equal, so they are neighbors now.
+  if again {
+    for k in 1..n { if sweep[k] == sweep[k - 1] { return false } }
+  }
+  for k in 0..n {
+    let b = balls[sweep[k] & slot_mask] else { return false }
+    cells[k] = cell_key(y = cell(at = b.center.y, width = width), z = cell(at = b.center.z, width = width))
+    members[k] = k
+  }
+  Sorts.sort_by_key(keys = cells, ids = members, room = spare, room_ids = spare_ids)
+  grid = Grid(balls = balls, sweep = sweep, cells = cells, members = members, width = width, most = most, count = n)
+  return true
+}
+
+// Gallery model, not recorded: up to 32 spheres (worlds/standard/collision-policy.puck:7) within 4 m and radii below
+// 0.7 m (twice the 0.35 m visitor radius at worlds/gallery/building/layout.puck:644), rebuilt from the previous order.
+workload(seed: u32) {
+  let balls = stack([BoundingSphere; tried])
+  drawn(seed = seed, count = 32, spread = 4, size = 0.7, balls = balls)
+  let all = stack(Room)
+  let grid = stack(Grid)
+  all.lend(&grid, balls[0..32])
+  grid.build(least = 0, again = false, room = all.room, room_ids = all.room_ids)
+  grid.build(least = 0, again = true, room = all.room, room_ids = all.room_ids)
+}
+
+/// Writes the pairs of spheres whose bounding boxes overlap or touch to [out] in sweep order, up to [budget] pairs per
+/// sphere. Two inactive spheres are no pair.
+///
+/// [budget] counts only overlapping pairs with at least one active sphere. The returned [PairResult] reports budget
+/// truncation and whether [out] ran out of capacity. Returns `none` if the views of [grid] are not as [build] left
+/// them.
+export fn pairs(grid: &Grid, budget: u32, out: &[Pair]) -> PairResult? {
+  let n = grid.count
+  let balls = grid.balls[0..n]
+  let sweep = grid.sweep[0..n]
+  let cells = grid.cells[0..n]
+  let members = grid.members[0..n]
+  let width = grid.width
+  let at = stack([u64; near_cells])
+  let end = stack([u64; near_cells])
+  var count: u64 = 0
+  var limited = false
+  for i in 0..n {
+    let key = sweep[i]
+    let slot = key & slot_mask
+    let b = balls[slot] else { return none }
+    let greatest = (key >> slot_bits) + u64(2 * raw(b.radius))
+    let y = cell(at = b.center.y, width = width)
+    let z = cell(at = b.center.z, width = width)
+    // Cursor ranges for later spheres in the cells of the 3x3 neighborhood that hold any, each sorted in sweep order.
+    var c: u64 in 0..=near_cells = 0
+    for dy: i64 in -1..=1 {
+      for dz: i64 in -1..=1 {
+        let (low, high) = cell_range(cells = cells, key = cell_key(y = y + dy, z = z + dz))
+        if low == high { continue }
+        let near = members[low..high] else { return none }
+        at[c] = low + Views.partition_point(items = near, before = (it) { it <= i })
+        end[c] = high
+        c += 1
+      }
+    }
+    var spent: u32 = 0
+    for _ in 0..n {
+      // Select the next earliest sphere across the cell cursors.
+      var pick: u64 = near_cells
+      var next: u64 = n
+      for k in 0..c {
+        if at[k] < end[k] {
+          let m = members[at[k]] else { return none }
+          if m < next {
+            next = m
+            pick = k
+          }
+        }
+      }
+      if pick == near_cells { break }
+      let other_key = sweep[next] else { return none }
+      if other_key >> slot_bits > greatest { break }
+      at[pick] += 1 else { return none }
+      let other = balls[other_key & slot_mask] else { return none }
+      if not b.active and not other.active { continue }
+      // On x they overlap: the other begins no sooner in the sweep, and no farther than `greatest`.
+      let span = b.radius + other.radius
+      if abs(b.center.y - other.center.y) > span or abs(b.center.z - other.center.z) > span { continue }
+      if spent >= budget {
+        limited = true
+        break
+      }
+      spent += 1
+      out[count] = Pair(first = slot, second = other_key & slot_mask) else {
+        return PairResult(count = count, candidate_limit_reached = limited, output_full = true)
+      }
+      count += 1
+    }
+  }
+  return PairResult(count = count, candidate_limit_reached = limited, output_full = false)
+}
+
+// Gallery model, not recorded: pairs among up to 32 spheres with budget 32 (worlds/standard/collision-policy.puck:7),
+// within 4 m and radii below 0.7 m (twice the 0.35 m visitor radius at worlds/gallery/building/layout.puck:644).
+workload(seed: u32) {
+  let balls = stack([BoundingSphere; tried])
+  drawn(seed = seed, count = 32, spread = 4, size = 0.7, balls = balls)
+  let all = stack(Room)
+  let grid = stack(Grid)
+  all.lend(&grid, balls[0..32])
+  let out = stack([Pair; tried_pairs])
+  if not grid.build(least = 0, again = false, room = all.room, room_ids = all.room_ids) { return }
+  grid.pairs(budget = 32, out = out)
+}
+
+/// Writes slot indices of spheres whose bounding boxes intersect [box] (faces included) to [out], ordered by cell (y
+/// then z) and sweep order within each cell. Returns the count written, or `none` if [out] is too short or the views of
+/// [grid] are not as [build] left them.
+export fn query(grid: &Grid, box: Boxes.Box(3), out: &[u32]) -> u64? {
+  if box.is_empty() { return 0 }
+  let n = grid.count
+  let balls = grid.balls[0..n]
+  let sweep = grid.sweep[0..n]
+  let cells = grid.cells[0..n]
+  let members = grid.members[0..n]
+  let width = grid.width
+  // Overlapping spheres have centers within `most` of [box], and all centers stay within [reach].
+  let most = from_raw(grid.most)
+  let least = clamp(box.minimum - fixed64x3(most), -reach, reach)
+  let last = clamp(box.maximum + fixed64x3(most), -reach, reach)
+  let low_y = cell(at = least.y, width = width)
+  let high_y = cell(at = last.y, width = width)
+  let low_z = cell(at = least.z, width = width)
+  let high_z = cell(at = last.z, width = width)
+  var count: u64 = 0
+  // When the query spans more cells than spheres, scanning members directly preserves the same output order in fewer steps.
+  if (i128(high_y) - low_y + 1) * (high_z - low_z + 1) > n {
+    for ordinal in members {
+      let key = sweep[ordinal] else { return none }
+      let b = balls[key & slot_mask] else { return none }
+      if box.overlap(b.bounds()) {
+        out[count] = key & slot_mask else { return none }
+        count += 1
+      }
+    }
+    return count
+  }
+  // Skip spheres whose minimum x is more than twice the largest radius before the box's minimum x.
+  let lowest = i128(raw(box.minimum.x)) + farthest - 2 * i128(grid.most)
+  let highest = i128(raw(box.maximum.x)) + farthest
+  for y in low_y..high_y + 1 {
+    for z in low_z..high_z + 1 {
+      let (low, high) = cell_range(cells = cells, key = cell_key(y = y, z = z))
+      let near = members[low..high] else { return none }
+      let begin = Views.partition_point(items = near, before = (it) { ((sweep[it] else 0) >> slot_bits) < lowest })
+      for ordinal in near[begin..length(near)] {
+        let key = sweep[ordinal] else { return none }
+        if (key >> slot_bits) > highest { break }
+        let b = balls[key & slot_mask] else { return none }
+        if box.overlap(b.bounds()) {
+          out[count] = key & slot_mask else { return none }
+          count += 1
+        }
+      }
+    }
+  }
+  return count
+}
+
+property(
+  seed: u32,
+  count: u32 in 0..=tried,
+  spread: fixed64 in 0.25..=16,
+  size: fixed64 in 0..=2,
+  least: fixed64 in 0..=4,
+  budget: u32 in 0..=8,
+  generous: bool,
+  look: fixed64x3 in -16..=16,
+  wide: fixed64x3 in 0..=8,
+) {
+  agrees(
+    seed = seed,
+    count = count,
+    spread = spread,
+    size = size,
+    least = least,
+    budget = if generous then tried else budget,
+    look = look,
+    wide = wide,
+  )
+}
+
+// Room for the grids of the tests.
+struct Room {
+  sweep: [u64; tried]
+  cells: [u64; tried]
+  members: [u32; tried]
+  room: [u64; tried]
+  room_ids: [u32; tried]
+}
+
+positional fn lend(all: &Room, to: &Grid, balls: [BoundingSphere]) {
+  to = Grid(balls = balls, sweep = &all.sweep, cells = &all.cells, members = &all.members)
+}
+
+example {
+  let balls = stack([
+    BoundingSphere(center = (0, 0, 0), radius = 1, active = true),
+    BoundingSphere(center = (1.5, 0, 0), radius = 1, active = false),
+    BoundingSphere(center = (3, 0, 0), radius = 1, active = false),
+    BoundingSphere(center = (0, 1.75, 0), radius = 1, active = true)
+  ])
+  let all = stack(Room)
+  let sweep = &all.sweep
+  let grid = stack(Grid)
+  all.lend(&grid, balls)
+  let out = stack([Pair; 8])
+  grid.build(least = 0, again = false, room = all.room, room_ids = all.room_ids)
+  // Cell width equals twice the largest radius; spheres 0 and 3 tie on minimum x, so slot index breaks the tie.
+  grid.width == 131072 and grid.most == 65536 and grid.count == 4
+  (sweep[0] & slot_mask) == 0 and (sweep[1] & slot_mask) == 3 and (sweep[2] & slot_mask) == 1
+  // 0 overlaps 3 and 1, and 3 overlaps 1; 1 and 2 are both inactive; 0 and 2 have a 1 m gap (x = 1 to 2).
+  let found = grid.pairs(budget = 8, out = out) else { return false }
+  found.count == 3 and not found.candidate_limit_reached and not found.output_full
+  out[0] == Pair(first = 0, second = 3) and out[1] == Pair(first = 0, second = 1)
+  out[2] == Pair(first = 3, second = 1)
+  // With budget 1, each sphere emits only its first overlapping pair and sets `candidate_limit_reached`.
+  let one = grid.pairs(budget = 1, out = out) else { return false }
+  one.count == 2 and one.candidate_limit_reached and out[1].first == 3
+  // Truncating `out` to length 1 sets `output_full`.
+  let short = grid.pairs(budget = 8, out = out[0..1]) else { return false }
+  short.output_full and short.count == 1
+  let empty = grid.pairs(budget = 0, out = out) else { return false }
+  empty.count == 0 and empty.candidate_limit_reached and not empty.output_full
+  // Box ending at x = 2 overlaps sphere 1 and touches sphere 2's minimum-x face, returned in sweep order.
+  let met = stack([u32; 4])
+  grid.query(box = Boxes.around(center = (1.75, 0, 0), half = (0.25, 0.25, 0.25)), out = met) == 2
+  met[0] == 1 and met[1] == 2
+  met[0] = 7
+  grid.query(box = Boxes.around(center = (1.75, 0, 0), half = (0.25, 0.25, 0.25)), out = met[0..1]) == none
+  met[0] == 1
+  // Rebuilding with a duplicate slot in `sweep` fails.
+  sweep[1] = sweep[0]
+  not grid.build(least = 0, again = true, room = all.room, room_ids = all.room_ids)
+}
+
+example {
+  // Spheres whose bounding boxes touch at a face (x = 1) count as a pair.
+  let balls = stack([
+    BoundingSphere(center = (0, 0, 0), radius = 1, active = true),
+    BoundingSphere(center = (2, 0.5, 0), radius = 1, active = true)
+  ])
+  let all = stack(Room)
+  let grid = stack(Grid)
+  all.lend(&grid, balls)
+  grid.build(least = 0, again = false, room = all.room, room_ids = all.room_ids)
+  let out = stack([Pair; 2])
+  let found = grid.pairs(budget = 1, out = out) else { return false }
+  found.count == 1 and out[0] == Pair(first = 0, second = 1)
+}
+
+// Maps a uniform `u32` draw into `[-spread, spread]`.
+fn spot(draw: u32, spread: fixed64 in 0.25..=16) -> fixed64 in -16..=16 {
+  return from_raw(((i64(draw) - bias) * raw(spread)) >> (lane_bits - 1))
+}
+
+// Generates [count] deterministic test spheres: centers in `[-spread, spread]`, radii in `[0, size)`, 1/4 inactive.
+fn drawn(
+  seed: u32,
+  count: u32 in 0..=tried,
+  spread: fixed64 in 0.25..=16,
+  size: fixed64 in 0..=2,
+  balls: &[BoundingSphere; tried],
+) {
+  for i in 0..count {
+    let h = Lattices.hash3(seed = seed, x = i32x4(i32(i)), y = (0, 1, 2, 3), z = i32x4(0))
+    balls[i] = BoundingSphere(
+      center = (
+        spot(draw = h.x, spread = spread),
+        spot(draw = h.y, spread = spread),
+        spot(draw = h.z, spread = spread)
+      ),
+      radius = from_raw(((h.w >> 2) * raw(size)) >> (lane_bits - 2)),
+      active = (h.w & 3) != 0,
+    )
+  }
+}
+
+// Verifies [build], [pairs], [query], and rebuild determinism against brute-force reference loops.
+fn agrees(
+  seed: u32,
+  count: u32 in 0..=tried,
+  spread: fixed64 in 0.25..=16,
+  size: fixed64 in 0..=2,
+  least: fixed64 in 0..=4,
+  budget: u32 in 0..=tried,
+  look: fixed64x3 in -16..=16,
+  wide: fixed64x3 in 0..=8,
+) -> bool {
+  let balls = stack([BoundingSphere; tried])
+  drawn(seed = seed, count = count, spread = spread, size = size, balls = balls)
+  let crowd = balls[0..count]
+  let all = stack(Room)
+  let grid = stack(Grid)
+  all.lend(&grid, crowd)
+  if not grid.build(least = least, again = false, room = all.room, room_ids = all.room_ids) { return false }
+  let most = max(for b in crowd { raw(b.radius) }) else 0
+  if grid.count != count or grid.most != most or grid.width != max(finest, raw(least), 2 * most) { return false }
+  // The spheres in sweep order, and that each slot is there once, ordered by minimum x then slot.
+  let slots = stack([u32; tried])
+  let seen = stack([bool; tried])
+  for o in 0..count {
+    let key = all.sweep[o]
+    let slot = key & slot_mask
+    let b = crowd[slot] else { return false }
+    if key != (b.least_x() << slot_bits) | slot or seen[slot] { return false }
+    seen[slot] = true
+    slots[o] = slot
+    if o > 0 and all.sweep[o - 1] >= key { return false }
+  }
+  // The grid maps each place of the sweep to its sphere's cell, ordered by cell key then place.
+  for p in 0..count {
+    let m = all.members[p]
+    let slot = slots[m] else { return false }
+    let at = crowd[slot] else { return false }
+    let key = cell_key(y = cell(at = at.center.y, width = grid.width), z = cell(at = at.center.z, width = grid.width))
+    if all.cells[p] != key { return false }
+    if p > 0 and (all.cells[p - 1] > key or (all.cells[p - 1] == key and all.members[p - 1] >= m)) { return false }
+  }
+  // Pairs come as two loops over the sweep give them, and with a budget for all they are all there are.
+  let out = stack([Pair; tried_pairs])
+  let found = grid.pairs(budget = budget, out = out) else { return false }
+  var w: u64 = 0
+  var meeting: u64 = 0
+  var limited = false
+  for o in 0..count {
+    let a = crowd[slots[o]] else { return false }
+    var spent: u32 = 0
+    for q in o + 1..count {
+      let b = crowd[slots[q]] else { return false }
+      if not (a.active or b.active) or not a.bounds().overlap(b.bounds()) { continue }
+      meeting += 1
+      if spent >= budget {
+        limited = true
+        continue
+      }
+      spent += 1
+      let pair = out[w] else { return false }
+      if pair != Pair(first = slots[o], second = slots[q]) { return false }
+      w += 1
+    }
+  }
+  if found != PairResult(count = w, candidate_limit_reached = limited, output_full = false) { return false }
+  if budget >= tried and w != meeting { return false }
+  // A query gives what a look at each sphere gives, in grid order.
+  let met = stack([u32; tried])
+  let box = Boxes.around(center = look, half = wide)
+  let got = grid.query(box = box, out = met) else { return false }
+  var r: u64 = 0
+  for m in all.members[0..count] {
+    let slot = slots[m] else { return false }
+    let b = crowd[slot] else { return false }
+    if not box.overlap(b.bounds()) { continue }
+    let one = met[r] else { return false }
+    if one != slot { return false }
+    r += 1
+  }
+  if r != got or grid.query(box = Boxes.Box(minimum = look, maximum = look - (1, 1, 1)), out = met) != 0 {
+    return false
+  }
+  // Rebuilding from reversed sweep keys gives the same.
+  let other = stack(Room)
+  let second = stack(Grid)
+  other.lend(&second, crowd)
+  for k in 0..count { other.sweep[k] = all.sweep[count - 1 - k] }
+  return second.build(least = least, again = true, room = other.room, room_ids = other.room_ids)
+      and second.width == grid.width
+      and second.count == count
+      and other.sweep[0..count] == all.sweep[0..count]
+      and other.cells[0..count] == all.cells[0..count]
+      and other.members[0..count] == all.members[0..count]
+}

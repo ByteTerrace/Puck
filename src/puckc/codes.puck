@@ -1,0 +1,331 @@
+/// Finds the functions whose machine code somebody asks for, and writes instructions with what they cost.
+raw module Codes
+import CallRecords
+import Cores
+import Excerpts
+import Grammar
+import Growable
+import Indexes
+import Instructions
+import Interfaces
+import KeptModules
+import Linker
+import Listing
+import Lists
+import Literals
+import Kinds
+import Pir
+import Priced
+import Sessions
+import Sha256
+import Shell
+import Symbols
+import Texts
+import Workspace
+
+const nowhere: u32 = Pir.nowhere
+// The longest formula that is written out beside the name of a constant.
+const most_formula: u64 = 48
+// No constant is this.
+const impossible: i256 = least(i256)
+
+/// Puts the function [name] of the module at [part] into [Sessions.Session.merge] with all that it calls, and gives its
+/// symbol there. Of a function for several types that is the version that [name] says, or the widest one of up to 64
+/// bits, and of one that leaves a type open the one for `u32`.
+export positional fn function(s: &Sessions.Session, part: u32, name: [u8]) -> u32? {
+  let rows = stack(Lists.List(Priced.Row))
+  let module = (s.parts.get(part) else Sessions.Part()).name
+  if Priced.list(&s, part, &rows) {
+    let line = CallRecords.full(&s.room, module, name)
+    for row in rows.used() { if row.name == name and row.symbol != 0 { return row.symbol } }
+    for row in rows.used() {
+      let is_it = (row.line[0..length(line)] else "") == line and (row.line[length(line)] else ' ') == ' '
+      if is_it and row.is_widest and row.symbol != 0 { return row.symbol }
+    }
+  }
+  return Priced.alone(&s, part, name)
+}
+
+/// Puts the texts of the records of the checkout behind [to].
+export positional fn record_texts(m: &Shell.Shell, to: &Lists.List([u8])) {
+  let root = Workspace.home(&m)
+  if root == "" { return }
+  let other = m.variable("PUCK_RECORDS")
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(if other != "" then other else m.room.joined([root, "/spec/records"]), ".txt", &files)
+  for one in files.used() { m.room.push(&to, m.read(one.text) else "") }
+}
+
+/// The records of the checkout, all read into [to].
+export positional fn read_records(m: &Shell.Shell, to: &CallRecords.Pools) {
+  let texts = stack(Lists.List([u8]))
+  record_texts(&m, &texts)
+  for text in texts.used() { to.add(text) }
+}
+
+/// Where the source of [function] lies, which the module at [part] has: a version of a function of another module is
+/// written there.
+export positional fn home_of(s: &Sessions.Session, part: u32, function: [u8]) -> u32 {
+  for k in 0..length(function) {
+    if function[k] == '\'' { break }
+    if function[k] == '.' { return s.find(function[0..k]) else part }
+  }
+  return part
+}
+
+/// Puts 12 digits that name the code with its tables behind [p]. A time that was measured holds for as long as these
+/// are the same.
+export positional fn write_identity(p: &Excerpts.Page, code: &Linker.Linked) {
+  let h = stack(Sha256.Hasher)
+  h.begin()
+  h.update(data = code.text.used())
+  h.update(data = code.tables.used())
+  let digest = stack([u8; 32])
+  h.finish(out = digest)
+  p.write(p.room.hex(digest[0..6]))
+}
+
+// ---- Constants
+
+/// A constant that a function reads, and what is said of it beside a number that is the same.
+export struct Constant { value: i256 = 0 said: [u8] = "" }
+
+/// An item of a module: a function or a constant.
+export struct Visit { part: u32 = 0 item: u32 = 0 }
+
+/// The same with what the source says of it.
+export struct Item {
+  name: [u8] = ""
+  node: u32 = 0
+  is_function: bool = false
+  is_read: bool = false
+  names: [Visit] = []         // What the function names, once [is_read]: each function and constant once.
+  met: u32 = 0                // The last question of [constants] that came by here, by [Homes.asked].
+}
+
+/// The functions and constants of a module, by their names too, and what it shows and has for itself.
+export struct Home {
+  is_open: bool
+  items: Lists.List(Item)
+  index: Indexes.Index
+  face: Interfaces.Interface
+  within: Interfaces.Interface
+}
+
+/// The functions and constants of the modules of a session, each module read once somebody asks. It is for [constants].
+export struct Homes { all: &[Home] asked: u32 }
+
+// The constant [name] among [constants], as a number.
+positional fn worth(face: &Interfaces.Interface, name: [u8]) -> i256? {
+  let constants = face.constants
+  for c in constants {
+    if c.name != name or length(c.lanes) != 1 { continue }
+    let type = face.types[c.type] else { return none }
+    if type.form != .number and type.form != .ranged { return none }
+    let lane = c.lanes[0]
+    return Literals.value(bits = (u128(lane.high) << 64) | lane.low, kind = Kinds.Kind(type.kind) else .none)
+  }
+  return none
+}
+
+// How the constant [node] of [tree] is written, on one line, if that is short and no plain number.
+positional fn formula(s: &Sessions.Session, tree: &Grammar.Tree, node: u32) -> [u8] {
+  let span = tree.span(node)
+  let text = tree.tokens.source[span.start..span.end] else ""
+  let made = stack(Lists.List(u8))
+  var is_behind = false
+  var has_letter = false
+  for byte in text {
+    if not is_behind {
+      is_behind = byte == '='
+      continue
+    }
+    if byte == ' ' or byte == '\n' or byte == '\r' {
+      if made.count > 0 and (made.used()[made.count - 1] else ' ') != ' ' { s.room.push(&made, ' ') }
+      continue
+    }
+    if (byte >= 'a' and byte <= 'z' and byte != 'x') or byte == '*' or byte == '<' or byte == '+' {
+      has_letter = true
+    }
+    s.room.push(&made, byte)
+  }
+  if made.count > most_formula or not has_letter { return "" }
+  return made.used()
+}
+
+// The module at [part], read.
+positional fn home_at(s: &Sessions.Session, h: &Homes, part: u32) -> &[Home] where length(result) <= 1 {
+  if length(h.all) == 0 { h.all = s.room.zeros(s.parts.count) }
+  let own = &h.all[part] else { return [] }
+  let one = s.parts.get(part) else { return [] }
+  if not own.is_open and one.made != 0 {
+    own.is_open = true
+    let made = &KeptModules.made_at(one.made)[0]
+    let _ = s.read_face(made.interface, &own.face)
+    if made.signatures != "" { let _ = s.read_face(made.signatures, &own.within) }
+    let tree = &s.file_of(part)[0].tree
+    let page = first(for k in 1..tree.node(0).next where tree.kind(k) == .Module { k }) else 0
+    var item = if page == 0 then nowhere else Symbols.next_item(&tree, page, nowhere)
+    while item != nowhere bound nowhere {
+      let kind = tree.kind(item)
+      let name = tree.titled(item)
+      if name != "" and (kind == .Function or kind == .Constant) {
+        let next = min(own.items.count, Indexes.most)
+        let _ = Growable.find_or_insert_text(
+          into = &own.index,
+          text = name,
+          number = next,
+          same = (n) { (own.items.get(n) else Item()).name == name },
+          from = &s.room.from,
+        )
+        s.room.push(&own.items, Item(name = name, node = item, is_function = kind == .Function))
+      }
+      item = Symbols.next_item(&tree, page, item)
+    }
+  }
+  return &h.all[part..part + 1] else []
+}
+
+positional fn item_named(own: &Home, name: [u8]) -> u32? {
+  return own.index.find_text(text = name, same = (n) { (own.items.get(n) else Item()).name == name })
+}
+
+// What the function at [now] names, in the order in which it does.
+positional fn names_of(s: &Sessions.Session, h: &Homes, now: Visit) -> [Visit] {
+  let own = &home_at(&s, &h, now.part)[0] else { return [] }
+  let item = &own.items.used()[now.item] else { return [] }
+  if item.is_read { return item.names }
+  item.is_read = true
+  let node = item.node
+  let met = stack(Lists.List(Visit))
+  let tree = &s.file_of(now.part)[0].tree
+  let row = tree.node(node)
+  for k in row.first..max(row.first, row.end) {
+    let word = tree.tokens.text(k)
+    let letter = word[0] else ' '
+    if letter < 'a' or letter > 'z' { continue }
+    var home = now.part
+    if k > 1 and tree.tokens.text(wrap(k - 1)) == "." {
+      home = s.find(tree.tokens.text(wrap(k - 2))) else now.part
+    }
+    let there = &home_at(&s, &h, home)[0] else { continue }
+    let which = there.item_named(word) else { continue }
+    let one = Visit(part = home, item = which)
+    if not any(for x in met.used() { x == one }) { s.room.push(&met, one) }
+  }
+  // Reading another module moves nothing here.
+  item.names = met.used()
+  return met.used()
+}
+
+/// Puts the constants of one number behind [to] that the function [name] of the module at [part] reads, or a function
+/// that it calls, since a call may stand in the code as its body.
+export positional fn constants(s: &Sessions.Session, h: &Homes, part: u32, name: [u8], to: &Lists.List(Constant)) {
+  let own = &home_at(&s, &h, part)[0] else { return }
+  let open = stack(Lists.List(Visit))
+  let first = own.item_named(name) else { return }
+  wrap(h.asked += 1)
+  if let item = &own.items.used()[first] { item.met = h.asked }
+  s.room.push(&open, Visit(part = part, item = first))
+  var next: u32 = 0
+  while next < open.count bound nowhere {
+    let now = open.used()[next] else { break }
+    next += 1
+    for one in names_of(&s, &h, now) {
+      let there = &home_at(&s, &h, one.part)[0] else { continue }
+      let item = &there.items.used()[one.item] else { continue }
+      if item.met == h.asked { continue }
+      item.met = h.asked
+      // A constant can be made of others.
+      s.room.push(&open, one)
+      if not item.is_function { add(&s, &there, item, one.part, part, &to) }
+    }
+  }
+}
+
+positional fn add(s: &Sessions.Session, there: &Home, item: Item, home: u32, part: u32, to: &Lists.List(Constant)) {
+  let own = worth(&there.within, item.name) else impossible
+  let number = worth(&there.face, item.name) else own
+  if number == impossible { return }
+  let module = (s.parts.get(home) else Sessions.Part()).name
+  let said = stack(Lists.List(u8))
+  s.room.push_all(&said, if home == part then item.name else CallRecords.full(&s.room, module, item.name))
+  let how = formula(&s, &s.file_of(home)[0].tree, item.node)
+  if how != "" {
+    s.room.push_all(&said, " = ")
+    s.room.push_all(&said, how)
+  }
+  s.room.push(&to, Constant(value = number, said = said.used()))
+}
+
+// Whether the [bytes] of a number in an instruction are those of [value], which they can hold whole.
+positional fn holds(immediate: i64, bytes: u32 in 1..=8, value: i256) -> bool {
+  let size: i256 = 1i256 << (8 * bytes)
+  if value < -(size >> 1) or value >= size { return false }
+  let most: u64 = greatest(u64)
+  let mask = most >> (64 - 8 * bytes)
+  let own: u64 = wrap(u64(value))
+  let other: u64 = wrap(u64(immediate))
+  return own & mask == other & mask
+}
+
+/// The columns of [write_step]. Latency is the most until the first result, not a share of the statement's time.
+export const columns: [u8] = "; Offset  Instruction                   Latency (cycles)  uops\n"
+
+// Right align [text] up to [end], counting from the start of the row.
+positional fn right(p: &Excerpts.Page, start: u32, end: u32, text: [u8]) {
+  let used = sat(p.text.count - start) + length(text)
+  for _ in min(used, end)..u64(end) { p.write(" ") }
+  p.write(text)
+}
+
+/// Puts the instruction [i] behind [p] with its cycles and its operations. [name] is what it refers to outside of the
+/// function, which begins at [origin] and of which [told] says how many bits a quotient or a mask usually has.
+export positional fn write_step(
+  p: &Excerpts.Page,
+  core: &Cores.Core,
+  i: Instructions.Step,
+  origin: u32,
+  name: [u8],
+  constants: [Constant],
+  told: [Linker.Told],
+) {
+  let digits = stack([u8; Texts.longest_number])
+  let at = wrap(i.at - origin)
+  let start = p.text.count
+  right(&p, start, 8, Texts.hexadecimal(value = at, least = 4, capitals = false, to = digits))
+  p.write("  ")
+  let line = stack(Lists.List(u8))
+  Listing.write(r = &p.room, to = &line, i = i, origin = origin, name = name)
+  p.write(line.used())
+  let step = stack(Instructions.Step)
+  step = i
+  let t = Cores.timing(&core, &step) else Cores.Timing()
+  p.write("  ")
+  right(&p, start, 56, Texts.decimal(t.latency, digits))
+  p.write("  ")
+  right(&p, start, 62, Texts.decimal(t.counts, digits))
+  if t.holds > 1 {
+    p.write("  ; holds ")
+    p.write_number(t.holds)
+  }
+  for one in told {
+    if one.mark != .width or one.at != at { continue }
+    let usual = core.sized(&step, t, i32(min(one.number, 128))).latency
+    p.write("  ; usually ")
+    p.write_number(usual)
+    p.write(if usual == 1 then " cycle" else " cycles")
+  }
+  if t.uses & .later != .nothing { p.write("  ; the upper half a cycle later") }
+  if Cores.waits_for_flags(t) { p.write("  ; a cycle more behind the flags") }
+  let bytes = Listing.number_bytes(i = i)
+  var is_first = true
+  for c in constants {
+    if bytes == 0 { break }
+    if not holds(i.immediate, bytes, c.value) { continue }
+    p.write(if is_first then "  ; " else ", ")
+    is_first = false
+    p.write(c.said)
+  }
+  p.write("\n")
+}

@@ -1,0 +1,2 @@
+module Slots
+fn slot(x: u32 in 0..8) -> u32 in 0..8 { return x }

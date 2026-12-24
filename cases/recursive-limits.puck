@@ -1,0 +1,24 @@
+module Limits
+
+fn one(n: u32) -> u32 depth 1 {
+  if n == 0 { return 0 }
+  return wrap(1 + (one(n = n - 1) else 0))
+}
+
+fn most(n: u32 in 0..=65535) -> u32 depth n + 1 {
+  if n == 0 { return 0 }
+  return wrap(1 + most(n = n - 1))
+}
+
+fn capped(n: T) -> T depth 65536 where T in u32, u64 {
+  if n == 0 { return 0 }
+  return wrap(1 + (capped(n = n - 1) else 0))
+}
+
+example {
+  var calls: u32 = 0
+  for i in 0..65536 { wrap(calls += 1) }
+  one(n = 9) == 1
+  most(n = 65535) == calls - 1
+  capped(n = 65537u32) == calls
+}

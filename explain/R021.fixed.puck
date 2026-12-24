@@ -1,0 +1,5 @@
+module Spans
+struct Span { low: i32 = 0 high: i32 = 0 } where low <= high
+fn moved(s: Span, by: i32 in 1..=9) -> Span {
+  return Span(low = s.low, high = sat(s.high + by))
+}

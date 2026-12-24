@@ -1,0 +1,216 @@
+/// The functions that the language has by names of its own, such as `min`, `load` and `count`: all that the checker
+/// asks of such a name stands in its row of [rows]. The names get their meaning when the names of a module are read,
+/// before its own, so what the module declares by one of them wins. After that nobody compares the words.
+///
+///     rows[Meaning.at].does == .load       // What `load` stands for before a `(`.
+///
+/// `u32(x)` and the other conversions are no rows here, since [Kinds] has their names. [converts] gives what a row for
+/// one of them would say.
+module Builtins
+import Kinds
+import Pir
+
+/// What one of them does. Several do the same but for the step or the kind that their row says.
+export enum Does: u8 {
+  nothing = 0    /// No function of the language.
+  convert = 1    /// Gives a number the kind [BuiltIn.kind].
+  wrap = 2       /// Keeps the low bits.
+  sat = 3        /// Stops at the ends of the type.
+  extreme = 4    /// Gives the lesser or the greater of two.
+  clamp = 5      /// Keeps a number between two others.
+  absolute = 6   /// Drops the sign.
+  end = 7        /// Gives the least or the greatest number of a type.
+  bits = 8       /// Says how many bits a type has.
+  ones = 9       /// Counts bits.
+  raw = 10       /// Gives the steps of a fixed-point number, or the number with as many steps.
+  whole = 11     /// Rounds a fixed-point number to a whole one.
+  length = 12    /// Says how many a view shows.
+  stack = 13     /// Makes room in the frame of the function.
+  size = 14      /// Says how many bytes something has.
+  load = 15      /// Reads a number from bytes.
+  store = 16     /// Writes a number to bytes.
+  address = 17   /// Says where something lies.
+  claim = 18     /// Makes a view of an address.
+  share = 19     /// Changes a number that threads share.
+  turn = 20      /// Turns the bits of a number around.
+  swap = 21      /// Turns the order of the bytes around.
+  spread = 22    /// Moves bits to those of a mask, or from there.
+  product = 23   /// Multiplies into twice the width.
+  carryless = 24  /// Multiplies without carries.
+  root = 25      /// Gives the square root, rounded down.
+  carry = 26     /// Adds or subtracts with a carry.
+  ask = 27       /// Asks which processor this is.
+  query = 28     /// Goes over a loop alone.
+  grant = 29     /// Has a source of memory give room.
+  hash = 30      /// Makes a word of all bytes of a value.
+  swap_if = 31   /// Changes a number that threads share if it is another one.
+  square = 32    /// Gives the square root as a number of the same type.
+  corner = 33    /// Makes one corner of a triangle.
+  snapshot = 34  /// Reads a place as it was shown.
+  shade = 35     /// Computes with floating-point numbers in a shader.
+  draw = 36      /// Draws the next number from a random source.
+  draw_at = 37   /// Draws the number at an index of one.
+  direction = 38  /// Gives the vector of length 1 that points the same way.
+  checksum = 39   /// Takes a word into a CRC-32C.
+}
+
+/// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
+export enum Way: u8 {
+  none = 0       /// No loop can stand there.
+  count = 1      /// How many there are.
+  sum = 2        /// What they are together.
+  any = 3        /// Whether one is true.
+  all = 4        /// Whether each is true.
+  less = 5       /// The least of them.
+  more = 6       /// The greatest of them.
+  first = 7      /// That of the first turn that is picked.
+  position = 8   /// How many elements stand before the first that is picked.
+}
+
+/// All that is to be known of what one of them does.
+export struct BuiltIn {
+  does: Does = .nothing
+  op: Pir.Op = .nothing          /// The step that does it, where more than one name has [does].
+  kind: Kinds.Kind = .none       /// The kind of what it gives, where that hangs on the name.
+  way: Way = .none               /// What it makes of a loop.
+  takes: u32 = 1                 /// How many values it takes,
+  more: bool = false             /// and whether it can take more than that.
+  passes: bool = false           /// Whether a `wrap` around it is one around what it is of too.
+  is_bare: bool = false          /// Whether its value may be a number without a type.
+  stays: bool = false            /// Whether it only makes a number of others, and so writes nowhere.
+  reads: bool = false            /// Whether it can be written once more in place of its value, for next to nothing.
+  is_raw: bool = false           /// Whether only a raw module has it.
+}
+
+/// A name. [words] are those that a call has to give its values, with a space between, if it has to.
+export struct Row { text: [u8] words: [u8] = "" is: BuiltIn }
+
+/// The names. What stands for none is the first row.
+export const rows: [Row] = [
+  Row(text = "", is = BuiltIn()),
+  Row(text = "wrap", is = BuiltIn(does = .wrap, passes = true, is_bare = true, stays = true)),
+  Row(text = "sat", is = BuiltIn(does = .sat, is_bare = true, stays = true)),
+  Row(
+    text = "min",
+    is = BuiltIn(
+      does = .extreme,
+      op = .least,
+      way = .less,
+      takes = 2,
+      more = true,
+      passes = true,
+      is_bare = true,
+      stays = true,
+    ),
+  ),
+  Row(
+    text = "max",
+    is = BuiltIn(
+      does = .extreme,
+      op = .greatest,
+      way = .more,
+      takes = 2,
+      more = true,
+      passes = true,
+      is_bare = true,
+      stays = true,
+    ),
+  ),
+  Row(text = "clamp", is = BuiltIn(does = .clamp, more = true, passes = true, is_bare = true, stays = true)),
+  Row(text = "abs", is = BuiltIn(does = .absolute, passes = true, is_bare = true, stays = true)),
+  Row(text = "least", is = BuiltIn(does = .end, op = .least)),
+  Row(text = "greatest", is = BuiltIn(does = .end, op = .greatest)),
+  Row(text = "bits", is = BuiltIn(does = .bits)),
+  Row(text = "popcount", is = BuiltIn(does = .ones, op = .count_ones)),
+  Row(text = "lzcnt", is = BuiltIn(does = .ones, op = .leading_zeros)),
+  Row(text = "tzcnt", is = BuiltIn(does = .ones, op = .trailing_zeros)),
+  Row(text = "raw", is = BuiltIn(does = .raw, kind = .i64)),
+  Row(text = "from_raw", is = BuiltIn(does = .raw, kind = .fixed64)),
+  Row(text = "unit_from_raw", is = BuiltIn(does = .raw, kind = .unit64)),
+  Row(text = "round", is = BuiltIn(does = .whole, op = .round)),
+  Row(text = "floor", is = BuiltIn(does = .whole, op = .floor)),
+  Row(text = "length", is = BuiltIn(does = .length, stays = true, reads = true)),
+  Row(text = "stack", is = BuiltIn(does = .stack)),
+  Row(text = "room", is = BuiltIn(does = .grant, takes = 2, more = true)),
+  Row(text = "size", is = BuiltIn(does = .size)),
+  Row(text = "load", is = BuiltIn(does = .load, takes = 2)),
+  Row(text = "store", is = BuiltIn(does = .store, takes = 3)),
+  Row(text = "address", is = BuiltIn(does = .address, is_raw = true)),
+  Row(text = "view_from_pointer", is = BuiltIn(does = .claim, takes = 3, is_raw = true)),
+  Row(text = "atomic_exchange", is = BuiltIn(does = .share, op = .exchange, takes = 3, is_raw = true)),
+  Row(text = "atomic_add", is = BuiltIn(does = .share, op = .exchange_add, takes = 3, is_raw = true)),
+  Row(
+    text = "atomic_compare_exchange",
+    words = " at expected value",
+    is = BuiltIn(does = .swap_if, op = .exchange_if, takes = 4, is_raw = true),
+  ),
+  Row(text = "cpuid", words = "leaf subleaf", is = BuiltIn(does = .ask, op = .processor, takes = 2)),
+  Row(text = "xcr0", is = BuiltIn(does = .ask, op = .enabled_state, takes = 0)),
+  Row(text = "sha256_rnds2", words = "hgdc feba words", is = BuiltIn(does = .ask, op = .sha_rounds, takes = 3)),
+  Row(text = "sha256_msg1", words = "words next", is = BuiltIn(does = .ask, op = .sha_first, takes = 2)),
+  Row(text = "sha256_msg2", words = "words last", is = BuiltIn(does = .ask, op = .sha_second, takes = 2)),
+  Row(text = "next_random", is = BuiltIn(does = .draw)),
+  Row(text = "random_at", is = BuiltIn(does = .draw_at, takes = 2)),
+  Row(text = "hash", is = BuiltIn(does = .hash, more = true)),
+  Row(text = "rotl", is = BuiltIn(does = .turn, op = .rotate_left, takes = 2)),
+  Row(text = "rotr", is = BuiltIn(does = .turn, op = .rotate_right, takes = 2)),
+  Row(text = "bswap", is = BuiltIn(does = .swap)),
+  Row(text = "deposit", is = BuiltIn(does = .spread, op = .deposit, takes = 2)),
+  Row(text = "extract", is = BuiltIn(does = .spread, op = .gather, takes = 2)),
+  Row(text = "mul_wide", is = BuiltIn(does = .product, takes = 2)),
+  Row(text = "clmul", is = BuiltIn(does = .carryless, takes = 2)),
+  Row(text = "crc32", is = BuiltIn(does = .checksum, takes = 2)),
+  Row(text = "isqrt", is = BuiltIn(does = .root)),
+  Row(text = "sqrt", is = BuiltIn(does = .square)),
+  Row(text = "unit_vector", is = BuiltIn(does = .direction)),
+  Row(text = "corner", is = BuiltIn(does = .corner)),
+  Row(text = "sin_turns", is = BuiltIn(does = .shade, op = .shade_sine)),
+  Row(text = "cos_turns", is = BuiltIn(does = .shade, op = .shade_cosine)),
+  Row(text = "angle_turns", is = BuiltIn(does = .shade, op = .shade_angle)),
+  Row(text = "fract", is = BuiltIn(does = .shade, op = .shade_fraction)),
+  Row(text = "exp", is = BuiltIn(does = .shade, op = .shade_exponential)),
+  Row(text = "pow", is = BuiltIn(does = .shade, op = .shade_power, takes = 2)),
+  Row(text = "smoothstep", is = BuiltIn(does = .shade, op = .shade_smoothstep, takes = 3)),
+  Row(text = "shown", is = BuiltIn(does = .snapshot)),
+  Row(text = "shown_now", is = BuiltIn(does = .snapshot)),
+  Row(text = "shown_before", is = BuiltIn(does = .snapshot)),
+  Row(text = "latest", is = BuiltIn(does = .snapshot)),
+  Row(text = "add_carry", words = "a b carry", is = BuiltIn(does = .carry, op = .add_carry, takes = 3)),
+  Row(text = "sub_borrow", words = "a b borrow", is = BuiltIn(does = .carry, op = .subtract_borrow, takes = 3)),
+  Row(text = "count", is = BuiltIn(does = .query, way = .count)),
+  Row(text = "sum", is = BuiltIn(does = .query, way = .sum)),
+  Row(text = "any", is = BuiltIn(does = .query, way = .any)),
+  Row(text = "all", is = BuiltIn(does = .query, way = .all)),
+  Row(text = "first", is = BuiltIn(does = .query, way = .first)),
+  Row(text = "first_position", is = BuiltIn(does = .query, way = .position))
+]
+
+/// The row [at], or that of none.
+export positional fn row(at: u32) -> BuiltIn { return rows[if at < length(rows) then at else 0].is }
+
+/// What the name of [kind] does before a `(`.
+export positional fn converts(kind: Kinds.Kind) -> BuiltIn {
+  return BuiltIn(does = .convert, kind = kind, passes = true, stays = true, reads = true)
+}
+
+/// The name that the value [nth] of a call of the row [at] has there, or no text if it has none.
+export positional fn word(at: u32, nth: u32) -> [u8] {
+  return split(rows[if at < length(rows) then at else 0].words, nth)
+}
+
+positional fn split(words: [u8], nth: u32) -> [u8] {
+  var from: u32 = 0
+  var at: u32 = 0
+  for k in 0..min(length(words), 256) {
+    if words[k] != ' ' { continue }
+    if at == nth { return words[min(from, k)..k] }
+    from = u32(k) + 1
+    wrap(at += 1)
+  }
+  return if at == nth and from <= length(words) then words[from..] else ""
+}
+
+example {
+  split("a bc d", 0) == "a" and split("a bc d", 1) == "bc" and split("a bc d", 2) == "d" and split("a bc d", 3) == ""
+  split("", 0) == "" and split("", 1) == ""
+}

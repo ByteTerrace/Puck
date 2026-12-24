@@ -1,0 +1,246 @@
+/// Values that are one of several things. An enum whose variants hold nothing is one number of the type in which it
+/// counts, and so is a set of flags. As a value it is still one of several numbers, of which there is one
+/// ([Checking.Gives.parts]): so nothing that works on numbers takes it by mistake, and all that carries structs around
+/// carries it too. One whose variants hold values is as many words as [Payloads] says.
+///
+/// What is known of an enum and what is known of its number are two things: `u32(kind) < 3` says nothing of `kind`, nor
+/// of another `u32(kind)`. [Payloads.apart] makes one of the other.
+module Enums
+import Bounds
+import Checking
+import Edges
+import Kinds
+import Numbers
+import Operators
+import Optionals
+import Payloads
+import Pir
+import Records
+import References
+import TellNames
+import TellTypes
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+/// Whether [type] is an enum or a set of flags.
+export positional fn is_choice(c: &Checking.Checking, type: u32) -> bool { return c.row(type).is.form == .choice }
+
+/// The variant [name] of the enum [type], or none.
+export positional fn find(c: &Checking.Checking, type: u32, name: [u8]) -> Types.Part? {
+  let run = c.run(name)
+  return first(for one in c.variants(type) where one.name == run)
+}
+
+/// The value of [type] that the number [one] is.
+export positional fn made(c: &Checking.Checking, type: u32, one: Checking.Found) -> Checking.Found {
+  let from = c.parts.count
+  c.kept.push(&c.parts, one)
+  return Records.made(&c, type, from)
+}
+
+/// The variant [name] of the enum [type], written alone.
+export positional fn named(c: &Checking.Checking, type: u32, name: [u8], node: u32) -> Checking.Found {
+  References.member(&c, References.last(&c, node), type, name)
+  let own = find(&c, type, name) else {
+    if type == 0 and c.kind(node) == .Dotted { return TellTypes.qualify(&c, node, name) }
+    return TellNames.unknown_variant(&c, type, name, node)
+  }
+  if own.type != 0 {
+    TellTypes.payload(&c, node)
+    return Checking.Found()
+  }
+  if Payloads.is_one(&c, type) { return Payloads.filled(&c, type, own, Checking.Found()) }
+  return made(&c, type, c.number(c.row(type).is.kind, c.limit_of(own.number), c.draft.here()))
+}
+
+/// The number that the enum or the flags [found] count as, for a conversion.
+export positional fn number(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  let is = c.row(found.type).is
+  if is.form != .choice or is.marks & (.set | .numbered) == .none {
+    if is.form == .choice { TellTypes.enum_number(&c, node, found.type, false) } else { TellTypes.as_number(&c, node) }
+    return Checking.Found()
+  }
+  let one = Records.leaf(&c, found, 0)
+  return Payloads.apart(&c, one, if is.marks & .set == .set then one.range else numbers(&c, found.type))
+}
+
+/// From which to which number the variants of [type] go.
+export positional fn numbers(c: &Checking.Checking, type: u32) -> Bounds.Range {
+  let all = c.variants(type)
+  let first = all[0] else { return Bounds.any }
+  // An interface can list variants in declaration order.
+  var range = Bounds.exactly(c.limit_of(first.number))
+  for one in all { range = range.join(Bounds.exactly(c.limit_of(one.number))) }
+  return range
+}
+
+/// What `Kind(...)` makes of the number [found], which is of the type in which [type] counts where that is a set of
+/// flags. A number that has no name in an enum gives none.
+export positional fn converted(c: &Checking.Checking, type: u32, found: Checking.Found, node: u32) -> Checking.Found {
+  let is = c.row(type).is
+  if not c.goes_on() { return found }
+  if is.marks & .set == .set { return made(&c, type, Payloads.apart(&c, found, c.range(found))) }
+  let range = c.range(found)
+  let all = c.variants(type)
+  let trips = if range.is_empty() then length(all) else range.high.minus(range.low).near()
+  if trips >= length(all) or not names_all(&c, type, range) { return perhaps(&c, type, found, range, node) }
+  return made(&c, type, Payloads.apart(&c, Operators.into(&c, found, is.kind), range))
+}
+
+// The variant of [type] that [number] names, or none.
+positional fn perhaps(
+  c: &Checking.Checking,
+  type: u32,
+  number: Checking.Found,
+  range: Bounds.Range,
+  node: u32,
+) -> Checking.Found {
+  let kind = c.row(type).is.kind
+  let full = Bounds.full(kind)
+  var found = number
+  if found.gives != .value {
+    c.stop(.optional_values, node)
+    return found
+  }
+  if range.within(full) { found = Operators.into(&c, found, kind) }
+  // What only its own code may work out is put into a variable, and so is what takes work: each question asks it.
+  if found.ease == .asked {
+    let _ = c.draft.constant(found.kind, 0, c.labels.c)
+    found.fresh = false
+  } else if found.fresh {
+    found = Optionals.stored(&c, found)
+    found.fresh = false
+  }
+  let from = c.parts.count
+  var there = Checking.Found()
+  if range.within(full) {
+    c.kept.push(&c.parts, Payloads.apart(&c, found, range))
+    there = names_one(&c, type, found, false, node)
+  } else {
+    c.kept.push(&c.parts, Payloads.apart(&c, Operators.convert(&c, .wrap, again(&c, found), kind, full), full))
+    if full.high.is_below(range.high) { there = beyond(&c, .at_most, found, full.high.near(), node) }
+    let is_past = range.low.is_below(full.low)
+    let above = if is_past then beyond(&c, .at_least, found, full.low.near(), node) else Checking.Found()
+    let named = names_one(&c, type, found, true, node)
+    let both = if above.gives == .nothing then named else Numbers.joined(&c, .bits_and, above, named)
+    there = if there.gives == .nothing then both else Numbers.joined(&c, .bits_and, there, both)
+  }
+  if not c.goes_on() { return Checking.Found() }
+  c.kept.push(&c.parts, Payloads.apart(&c, there, Bounds.full(.bool)))
+  return Records.made(&c, c.entered(Types.Type(form = .maybe, of = type)), from)
+}
+
+positional fn beyond(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  found: Checking.Found,
+  limit: i256,
+  node: u32,
+) -> Checking.Found {
+  return Numbers.compared(&c, op, again(&c, found), c.number(found.kind, limit, c.draft.here()), node)
+}
+
+// [found] behind all code that is there.
+positional fn again(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  var own = found
+  own.after = c.draft.here()
+  return own
+}
+
+// Whether the number [found], or if it [is_wide] the low bits of it, names a variant of [type]: a question for each run
+// of numbers that follow each other.
+positional fn names_one(
+  c: &Checking.Checking,
+  type: u32,
+  found: Checking.Found,
+  is_wide: bool,
+  node: u32,
+) -> Checking.Found {
+  let kind = c.row(type).is.kind
+  let full = Bounds.full(kind)
+  let all = c.variants(type)
+  var made = Checking.Found()
+  var at: u32 = 0
+  while at < length(all) bound nowhere {
+    let low = c.limit_of(all[at].number)
+    var high = low
+    wrap(at += 1)
+    while at < length(all) and c.limit_of(all[at].number) == high + 1 bound nowhere {
+      wrap(high += 1)
+      wrap(at += 1)
+    }
+    var own = Checking.Found()
+    let is_first = low == full.low.near()
+    if low == high or is_first or high == full.high.near() {
+      let op: Pir.Op = if low == high then .equal else if is_first then .at_most else .at_least
+      own = asked(&c, op, found, if op == .at_most then high else low, kind, is_wide, node)
+    } else {
+      let above = asked(&c, .at_least, found, low, kind, is_wide, node)
+      own = Numbers.joined(&c, .bits_and, above, asked(&c, .at_most, found, high, kind, is_wide, node))
+    }
+    made = if made.gives == .nothing then own else Numbers.joined(&c, .bits_or, made, own)
+  }
+  return made
+}
+
+positional fn asked(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  found: Checking.Found,
+  to: i256,
+  kind: Kinds.Kind,
+  is_wide: bool,
+  node: u32,
+) -> Checking.Found {
+  let one = if is_wide then Operators.convert(&c, .wrap, again(&c, found), kind, Bounds.full(kind)) else found
+  return beyond(&c, op, one, to, node)
+}
+
+// Whether each number in [range], which are no more than there are variants, names one of [type].
+positional fn names_all(c: &Checking.Checking, type: u32, range: Bounds.Range) -> bool {
+  let named = count(for one in c.variants(type) where Bounds.exactly(c.limit_of(one.number)).within(range))
+  return range.high.minus(range.low) == Edges.of(i256(named) - 1)
+}
+
+/// The operator [op] of two sets of flags.
+export positional fn operated(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  let is = c.row(a.type).is
+  if not c.goes_on() { return Checking.Found() }
+  if is.marks & .set == .none or a.gives != .parts or not Records.are_alike(&c, b, a.type) {
+    TellTypes.flags(&c, node, a)
+    return Checking.Found()
+  }
+  let x = Records.leaf(&c, a, 0)
+  let y = Records.leaf(&c, b, 0)
+  if x.gives == .number and y.gives == .number {
+    let bits = Bounds.number(op, x.range.low, y.range.low) else Edges.End()
+    return made(&c, a.type, c.number_of(is.kind, bits, y.after))
+  }
+  return made(&c, a.type, Operators.work(&c, Operators.Made(op = op, range = Bounds.full(is.kind)), x, y))
+}
+
+/// All flags that [found] does not have.
+export positional fn others(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  let is = c.row(found.type).is
+  if is.marks & .set == .none {
+    TellTypes.no_number(&c, node, found)
+    return Checking.Found()
+  }
+  let one = Records.leaf(&c, found, 0)
+  if one.gives == .number {
+    return made(
+      &c,
+      found.type,
+      c.number_of(is.kind, Bounds.cyclic(is.kind, Edges.of(-1).minus(one.range.low)), one.after),
+    )
+  }
+  let what = Operators.Made(op = .complement, range = Bounds.full(is.kind))
+  return made(&c, found.type, Operators.work(&c, what, one, Checking.Found()))
+}

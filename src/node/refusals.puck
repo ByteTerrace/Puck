@@ -1,0 +1,128 @@
+/// Defines numeric refusal codes and formats log descriptions for plans, layouts, inputs, images, and node failures.
+/// Numeric values equal family index * 1000 + code (for example, 4004 is BUD04 and 6002 is NOD02).
+module Refusals
+import Texts
+
+export enum Why: u32 {
+  none = 0
+  // PLN, spec/plan.md
+  plan_cut = 1001 plan_magic = 1002 plan_kind = 1003 rate = 1004 block = 1005 code = 1006 order = 1007 outside = 1008
+  unsorted = 1009 unmigrated = 1010 migration = 1011 port = 1016 plan_rest = 1099
+  // LAY, spec/layout.md
+  layout_cut = 2001 layout_magic = 2002 type_index = 2003 type_kind = 2004 type_size = 2005 restored = 2010
+  default_run = 2012 layout_rest = 2099
+  // INP, spec/input.md
+  input_cut = 3001 flags = 3002 command_order = 3003 command_size = 3004 command_blank = 3005 absent = 3006
+  record_size = 3007 input_rest = 3010 tick = 3011 command_value = 3014 not_recorded = 3021
+  // BUD, spec/budget.md, and PKM, spec/image.md
+  room = 4004 budget = 4006 deep = 4007
+  image_short = 5001 image_magic = 5002 image_header = 5003 image_layout = 5004 image_ordinal = 5005
+  image_function = 5006 image_kind = 5007 image_cell = 5008 image_unwind = 5009 image_padding = 5010
+  image_trailing = 5011 image_extent = 5012 image_thunk = 5013 image_split = 5014 unverified = 5020 image_slot = 5021
+  image_interface = 5022 image_signature = 5023 image_raw = 5024
+  // NOD: node-specific refusals and fatal display errors.
+  apart = 6001 nested = 6002 seat = 6003 recording = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
+  pages = 6012 dormant = 6013 unacknowledged = 6014 missed = 6015 checkpoint = 6016 snapshot = 6017 unkept = 6018
+  busy = 6020 unfollowed = 6021
+  // Fatal display errors that stop the node.
+  no_thread = 6011 no_window = 6022 no_vulkan = 6023 no_instance = 6024 no_surface = 6025 no_gpu = 6026
+  gpu_refused = 6027
+  no_swapchain = 6028 gpu_lost = 6029
+  world_failed = 6032  // The world in the window stopped, and nobody is there to edit it.
+  unfit = 6034
+}
+
+/// Returns true if it can go well a moment later without anybody doing something.
+export fn passes(why: Why) -> bool { return why == .busy or why == .network or why == .room or why == .pages }
+
+/// Appends the formatted refusal code and ASCII explanation for [why] to [w] (for example, "PLN04 the tick rate does
+/// not divide 50400; choose a tick rate such as 30, 60 or 120").
+export fn explain(w: &Texts.Writer, why: Why) {
+  let families: [u8] = "???PLNLAYINPBUDPKMNOD"
+  let family = min(u32(why) / 1000, 6)
+  let code = u32(why) % 1000
+  w.write(families[3 * family..3 * family + 3])
+  w.write_padded(value = code, least = 2)
+  w.write(why.said())
+}
+
+fn said(why: Why) -> [u8] {
+  return match why {
+    none, plan_cut, plan_magic, plan_kind, block, code, order, outside, unsorted, port, plan_rest, layout_cut, layout_magic, type_index, type_kind, type_size, default_run, layout_rest, budget {
+      " the plan or one of its layouts is malformed; recompose the plan"
+    }
+    input_cut, flags, command_order, command_size, command_blank, absent, record_size, input_rest, tick, command_value, not_recorded {
+      " the recording is damaged or does not fit the seats and ports of this plan (spec/input.md)"
+    }
+    rate { " the tick rate does not divide 50400; choose a tick rate such as 30, 60 or 120" }
+    unmigrated { " the plan has no migration from the running arena; recompose it against the running plan" }
+    migration { " a migration operation reaches outside an arena; recompose the plan against the running plan" }
+    room {
+      " a node pool is too small for this plan; retire a plan, or raise the size of the pool for the next start"
+    }
+    deep {
+      " a function of this plan needs more stack than the threads that run it have; keep its largest `stack` buffers in state, or lower the `depth` of a function that calls itself"
+    }
+    unverified {
+      " a required file does not match its content digest; fetch an artifact again, or restore a save from a backup"
+    }
+    apart {
+      " another world of the same edit was refused, and the worlds of an edit switch together; see the line of that world"
+    }
+    nested { " a type of the state holds others more than 16 deep; make it flatter" }
+    seat {
+      " no input device can drive one of the seats; give the seat the type Gamepads.Gamepad or [Gamepads.Gamepad?; 4], or play a recording"
+    }
+    recording { " the recording belongs to another world; choose a recording of this world" }
+    unpublished {
+      " a required file is missing; publish every artifact that the plan needs, or restore a save from a backup"
+    }
+    network { " an artifact could not be fetched; check the connection to the server and try again" }
+    family { " the plan belongs to another world family, or is not the plan of a world" }
+    pages { " the system could not provide memory for the plan's code; close other programs and start again" }
+    exports { " the plan names a begin, tick or migrate that its code does not export; recompose the plan" }
+    dormant { " the world went dormant before the switch; offer the plan to a ticking world" }
+    unacknowledged {
+      " the prepare acknowledgement could not be stored; check that the game folder can be written and has free space"
+    }
+    unfit {
+      " the state of the world does not go over to this plan, or to one that the world missed before it; see the line before"
+    }
+    missed { " the scheduled tick passed before the plan was ready; replay with the plan available earlier" }
+    checkpoint { " the file is not a valid checkpoint of this world; resume from a checkpoint of this world" }
+    snapshot { " the snapshot does not match the state of its checkpoint; restore the saves from a backup" }
+    unkept {
+      " the checkpoint could not be saved; check that the game folder can be written and has free space. The next run resumes from the last successful save"
+    }
+    busy {
+      " a required file could not be read or stored; close other programs that use the game folder, and check that it can be written and has free space"
+    }
+    unfollowed {
+      " the index keeps a checkpoint that this run did not resume from; start again to continue from that checkpoint"
+    }
+    restored {
+      " the state does not fit the layout of the plan; if it comes from a save, restore that save from a backup"
+    }
+    no_thread { " could not start a thread for the game window; close other programs and start the game again" }
+    no_window {
+      " could not open the game window; start the game in a desktop session"
+    }
+    no_vulkan { " could not load Vulkan, which the game needs; install or update the graphics driver" }
+    no_instance { " could not start Vulkan; update or reinstall the graphics driver" }
+    no_surface { " could not connect Vulkan to the game window; update the graphics driver" }
+    no_gpu {
+      " could not find a compatible graphics device for this window. The game needs Vulkan 1.3; update the graphics driver"
+    }
+    gpu_refused { " could not set up the graphics device for the game; update the graphics driver" }
+    no_swapchain { " could not create the images for the game window; update the graphics driver" }
+    gpu_lost {
+      " the graphics device stopped working. Progress since the last successful save may be lost; start the game again"
+    }
+    world_failed {
+      " the game ran into an error that it cannot continue from. Everything up to that moment is saved, and the game goes on from there when you start it again. If it stops at the same place again, a newer release of the game may fix it"
+    }
+    image_short, image_magic, image_header, image_layout, image_ordinal, image_function, image_kind, image_cell, image_unwind, image_padding, image_trailing, image_extent, image_thunk, image_split, image_slot, image_interface, image_signature, image_raw {
+      " the launcher rejected the plan's code (spec/image.md); recompose the plan"
+    }
+  }
+}

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T001 placeholder
+fn f(n: u32 in 0..9) -> float32 { return n / 3 * 0.5 }

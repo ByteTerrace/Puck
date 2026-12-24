@@ -1,0 +1,92 @@
+// Conversions. Each module is a program of its own, and has to be refused.
+module Turns1
+// says R018
+fn f(x: fixed64) -> fixed64 in 0..=1 { return 0 * clamp(x) }
+module Turns2
+// says R018
+fn f(x: fixed64) -> fixed64 in -1..=1 { return -clamp(x) }
+module Turns3
+// says R018
+fn f(x: fixed64) -> fixed64 in 0..=1 { return min(clamp(x), 1) }
+module Turns4
+// says R018
+fn f(x: fixed64) -> fixed64 in 0..=1 { return min(1, clamp(x)) }
+module Turns5
+// says R018
+fn f(x: fixed64) -> fixed64 in 0..=1 { return clamp(clamp(x), 0, 1) }
+module Turns6
+// says R018
+fn f(x: fixed64) -> fixed64 in 0..=1 { return clamp(clamp(x)) }
+module Turns7
+// says R018
+fn f(x: fixed64) -> fixed64 in 0..=1 { return abs(clamp(x)) }
+module Turns8
+// says R018
+fn f(x: fixed64) -> fixed64 in 0..=1 { return sqrt(clamp(x)) }
+module Turns9
+// says R018
+fn f(x: fixed64, y: fixed64 in 0..=1) -> fixed64 in 0..=1 { return y * clamp(x) }
+module Turns10
+// says R018
+fn f(x: fixed64, y: fixed64 in 0..=1) -> fixed64 in 0..=1 { return clamp(x) * y }
+module Turns11
+// says R018
+fn f(x: fixed64, y: fixed64 in 0..=1) -> bool { return y < clamp(x) }
+module Turns12
+// says R018
+fn f(x: fixed64, y: fixed64 in 0..=1) -> bool { return clamp(x) < y }
+module Turns13
+// says R018
+fn f(x: fixed64x2) -> fixed64x2 in 0..=1 { return clamp(x) * 0 }
+module Turns14
+// says R018
+fn f(x: fixed64x2) -> fixed64x2 in 0..=1 { return min(clamp(x), 1) }
+module Turns15
+// says R018
+fn f(x: fixed64x2, y: fixed64x2 in 0..=1) -> fixed64x2 in 0..=1 { return y * clamp(x) }
+module Turns16
+// says R018
+fn f(x: fixed64x2) -> fixed64x2 in 0..=1 { return clamp(clamp(x), 0, 1) }
+module Turns17
+// says R018
+fn f(x: fixed64x2) -> fixed64x2 in 0..=1 { return abs(clamp(x)) }
+module Turns18
+// says R001
+fn f(x: i32) -> i32 in -9..=9 { return -clamp(x) }
+module Turns19
+// says R001
+fn f(x: i32) -> i32 in 0..=9 { return abs(clamp(x)) }
+module Turns20
+// says R015
+fn f(x: i32) -> i32 in 0..=9 { return min(clamp(x), 9) }
+module Turns21
+// says R001
+fn f(x: i32x2) -> i32x2 in -9..=9 { return -clamp(x) }
+module Turns22
+// says R001
+fn f(x: i32x2) -> i32x2 in 0..=9 { return abs(clamp(x)) }
+module Turns23
+// says R015
+fn f(x: i32x2) -> i32x2 in 0..=9 { return min(clamp(x), 9) }
+module Turns24
+// says R018
+fn f(x: fixed64) -> fixed64x2 in 0..=1 { return fixed64x2(clamp(x)) }
+module Turns25
+// says R018
+fn f(x: fixed64) -> fixed64 { let y: fixed64 in 0..=1 = clamp(x) * 1 return y }
+module Turns26
+// says R018
+fn f(x: fixed64) { var y: fixed64 in 0..=1 = 0 y = clamp(x) + 0 }
+module Turns27
+// says R018
+fn f(x: fixed64) { var y: fixed64 in 0..=1 = 0 y += clamp(x) }
+module Turns28
+// says R018
+fn f(x: fixed64) -> unit64 { return clamp(x) }
+module Turns29
+// says R018
+fn f(x: fixed64) -> fixed64 in 0..=1 { return (clamp(x) * 1) else 0 }
+module Turns30
+struct S { a: fixed64 in 0..=1 }
+// says R018
+fn f(x: fixed64) -> S { return S(a = clamp(x) * 0) }

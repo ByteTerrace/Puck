@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Span { low: u32 = 0 high: u32 = 0 } where low <= high
+// says R021 placeholder
+fn f(s: &Span) { s.low = 9 }

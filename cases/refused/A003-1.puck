@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Span { low: u32 high: u32 } where low < high
+// says A003 placeholder
+state { met: [Span; 3] }

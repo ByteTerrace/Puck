@@ -1,0 +1,41 @@
+module Early
+fn some(n: u32) -> u32? { return if n > 3 then n else none }
+struct P { a: u32 = 0 b: u32 = 1 }
+fn one_way(n: u32) -> u32 {
+  var x: u32
+  if n > 0 { x = n }
+  // says A001
+  return x
+}
+fn no_turn(n: u32) -> u32 {
+  var x: u32
+  for i in 0..n { x = i }
+  // says A001
+  return x
+}
+fn adds(n: u32) -> u32 {
+  var x: u32
+  // says A001
+  x += n
+  return x
+}
+fn member(n: u32) -> u32 {
+  var p: P
+  // says A001
+  p.a = n
+  return p.a
+}
+fn left(n: u32) -> u32 {
+  var x: u32
+  let z = some(n = n) else {
+    x = 4
+    return x
+  }
+  // says A001
+  return min(x, z)
+}
+fn perhaps(n: u32) -> bool {
+  var x: u32
+  // says A001
+  return n > 3 and x > 2
+}

@@ -1,0 +1,31 @@
+# Stub
+
+Link the stub with [std](../std/README.md), one OS module and one
+[release root](../../spec/release.md#0-signatures-and-names).
+
+The [selector](../selector/selector.puck) and stub share the
+[install record](../../spec/release.md#4-the-install-record-and-the-selector).
+Match `--selected` to a marked trial before recording its start. `tried`
+can survive rollback. Keep file I/O off the thread calling `ready`.
+
+## Quit
+
+Install [quit handlers](../../spec/abi.md#5-the-hosttable-v1) before update or launch.
+On Linux the signal handler writes memory and wakes via `futex`.
+On Windows a hidden window can wait up to ten seconds for shutdown.
+The node window cannot wait because its thread must finish shutdown.
+
+A forced kill starts no checkpoint. A failed or cancelled [save](saves.puck)
+may have repaired an older one. Remove the pair only if the process owns it
+and the index proves the checkpoint absent.
+
+## Limits across interfaces
+
+- Allow 1,023 bytes plus a zero per argument. The selector has 2,048 bytes
+  for the stub command. Windows uses Microsoft C quoting.
+- Reserve half of each 1,024-byte path for names below the store. Reject
+  truncated Linux paths and invalid Windows paths before conversion.
+  Windows extended paths have 1,024 UTF-16 units.
+- A [server](../../spec/channel.md) is dotted IPv4 and port, at most 21 bytes
+  without leading zeros.
+- Serialize log writes through the newline even across buffer boundaries.

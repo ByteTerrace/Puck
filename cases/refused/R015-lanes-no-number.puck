@@ -1,0 +1,3 @@
+module Wrong
+// says R015 placeholder "Range contains no values"
+fn f(v: i32x3 in 5..=3) -> i32 { return v.x }

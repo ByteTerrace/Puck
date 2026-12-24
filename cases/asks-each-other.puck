@@ -1,0 +1,67 @@
+/// Two worlds of one module that ask each other for their scripts. A question has a struct among what it says, and an
+/// answer is a struct, or can be none.
+module Gates
+struct Pair { l: u32 h: i32 }
+state { heard: u32 = 0 nobody: u32 = 0 turns: u32 = 0 }
+export script knock(who: asker in 0..4, times: u32 in 0..=5, pair: Pair, on: bool) -> u32? {
+  var count: u32 = 0
+  for i: u32 in 0..times {
+    wait 1 tick
+    count = wrap(count + pair.l)
+  }
+  if on and pair.h < 0 { return none }
+  return wrap(count + who)
+}
+export script last(pair: Pair) -> Pair { wait 3 ticks return Pair(l = pair.l, h = wrap(pair.h - 1)) }
+input others: [knock; 2]
+input ends: last
+tick {
+  wrap(turns += 1)
+  for i in 0..2 {
+    if let count = others[i].answer { if let n = count { heard = wrap(heard * 31 + n) } else { wrap(nobody += 1) } }
+    let _ = others[i].ask(
+      times = turns % 6,
+      pair = Pair(l = heard % 1000, h = if turns % 3 == 0 then -5 else 4),
+      on = i == 1,
+    )
+  }
+  if let pair = ends.answer { heard = wrap(heard * 7 + pair.l + wrap(u32(pair.h))) }
+  let _ = ends.ask(pair = Pair(l = turns, h = -7))
+}
+// The number that `knock` answered, 98 before that, or 99 if it was none.
+fn said(own: &State) -> u32 {
+  if let one = own.knock.answer { return one else 99 }
+  return 98
+}
+
+example {
+  let own = stack(State)
+  let others = stack([knock; 2])
+  let ends = stack(last)
+  own.knock(who = 2, times = 3, pair = Pair(l = 5, h = -1), on = false)
+  own.last(pair = Pair(l = 7, h = -7))
+  for i in 0..3 { tick(own = &own, others = &others, ends = &ends) }
+  own.knock.running
+  for i in 0..2 { tick(own = &own, others = &others, ends = &ends) }
+  own.last.answer == Pair(l = 7, h = -8)
+  own.said() == 17
+  others[1].waits and ends.waits
+}
+world gate_first {
+  rate 60
+  port others from gate_second.knock
+  port ends from gate_second.last
+  Gates(others = others, ends = ends)
+  export knock = Gates.knock
+  export last = Gates.last
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+world gate_second {
+  rate 60
+  port others from gate_first.knock
+  port ends from gate_first.last
+  Gates(others = others, ends = ends)
+  export knock = Gates.knock
+  export last = Gates.last
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

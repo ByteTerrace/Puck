@@ -1,0 +1,120 @@
+/// Looks for a read of a variable that was declared without a value, where some way to that read gives it none. Names
+/// are never declared twice in one another's reach, so the tree alone says which name is meant.
+module Assigned
+import Checking
+import Expressions
+import Grammar
+import Pir
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// The variable that is followed, and the first read of it without a value.
+struct Walk { name: [u8] = "" read: u32 = nowhere }
+
+/// The first read of the variable that the statement [node] declares which it may reach without a value, or [nowhere].
+export positional fn early_read(c: &Checking.Checking, node: u32) -> u32 {
+  let block = c.tree.parent(node)
+  let walk = stack(Walk)
+  walk.name = c.word(node, 1)
+  walk.read = nowhere
+  var at = c.after(block, node)
+  while at != nowhere and walk.read == nowhere bound nowhere {
+    let is_given = gives(&c, &walk, at) else false
+    if is_given { break }
+    at = c.after(block, at)
+  }
+  return walk.read
+}
+
+// Whether the variable, which has no value in front of [node], has one behind it. It also counts as given where nobody
+// comes past [node].
+positional fn gives(c: &Checking.Checking, walk: &Walk, node: u32) -> bool depth Checking.most_nested bound Views.most {
+  let kind = c.kind(node)
+  if kind == .Name {
+    if walk.read == nowhere and c.word(node, 0) == walk.name { walk.read = node }
+    return false
+  }
+  let first = c.first(node)
+  if first == nowhere { return leaves(kind) }
+  if kind == .Assign and c.count(node) > 1 and c.kind(first) == .Name and c.word(first, 0) == walk.name {
+    let _ = rest(&c, &walk, node, c.after(node, first))
+    return true
+  }
+  if kind == .Match {
+    if gives(&c, &walk, first) { return true }
+    var all = true
+    var arm = c.after(node, first)
+    while arm != nowhere bound nowhere {
+      let one = gives(&c, &walk, arm)
+      all = all and one
+      arm = c.after(node, arm)
+    }
+    return all
+  }
+  if kind == .If {
+    if gives(&c, &walk, first) { return true }
+    let yes = c.after(node, first)
+    let no = c.after(node, yes)
+    let one = gives(&c, &walk, yes)
+    let other = no != nowhere and gives(&c, &walk, no)
+    return one and other
+  }
+  // The first name of an arm is that of a variant.
+  if kind == .Arm { return rest(&c, &walk, node, c.after(node, first)) }
+  if kind == .While or kind == .Conditional or kind == .Instead or kind == .Until or is_short(&c, node) {
+    // What stands behind the first part may never run.
+    if gives(&c, &walk, first) { return true }
+    aside(&c, &walk, node, c.after(node, first))
+    return false
+  }
+  if kind == .For or kind == .Handed {
+    aside(&c, &walk, node, first)
+    return false
+  }
+  return rest(&c, &walk, node, first) or leaves(kind)
+}
+
+// Whether nobody comes past a statement of this kind.
+positional fn leaves(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Return or kind == .Break or kind == .Continue or kind == .Discard
+}
+
+positional fn is_short(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(node) == .Binary and (c.own(node) == "and" or c.own(node) == "or")
+}
+
+// The same for the parts of [node] from [from] on, one after the other. A block behind a value is its `else`.
+positional fn rest(
+  c: &Checking.Checking,
+  walk: &Walk,
+  node: u32,
+  from: u32,
+) -> bool depth Checking.most_nested bound Views.most {
+  let whole = c.kind(node)
+  var has_value = false
+  var at = from
+  while at != nowhere bound nowhere {
+    let kind = c.kind(at)
+    let is_given = gives(&c, &walk, at)
+    let is_else = kind == .Block and has_value and whole != .Block and whole != .Arm
+    if is_given and not is_else { return true }
+    if not Expressions.is_type(kind) and kind != .Bindings { has_value = true }
+    at = c.after(node, at)
+  }
+  return false
+}
+
+// Looks into the parts of [node] from [from] on, each of which may run or not.
+positional fn aside(
+  c: &Checking.Checking,
+  walk: &Walk,
+  node: u32,
+  from: u32,
+) depth Checking.most_nested bound Views.most {
+  var at = from
+  while at != nowhere bound nowhere {
+    let _ = gives(&c, &walk, at)
+    at = c.after(node, at)
+  }
+}

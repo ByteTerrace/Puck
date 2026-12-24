@@ -1,0 +1,90 @@
+// Camps whose units heal by a script of their own: a population in a struct whose members have scripts.
+module Camps
+struct Unit { hp: u32 = 1 }
+struct Camp { gold: u32 = 0 army: [Unit; ..=8] }
+state { camps: [Camp; 2] healed: u32 = 0 }
+script heal(unit: &Unit) {
+  wait 2
+  unit.hp = 2
+  healed = sat(healed + 1)
+}
+begin {
+  for c in 0..2 {
+    if let id = camps[c].army.add(Unit()) { camps[c].army[id].heal() }
+  }
+}
+
+example {
+  let own = stack(State)
+  begin(own = &own)
+  tick(own = &own)
+  tick(own = &own)
+  tick(own = &own)
+  tick(own = &own)
+  own.healed == 2
+}
+
+world camps {
+  rate 60
+  Camps()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+// Structs that begin with other numbers than 0 and hold a population whose members have scripts, two of them in one
+// struct, and with more places than one word has bits.
+module Kennels
+struct Dog { barks: u32 = 0 }
+struct Kennel { name: u16 = 7 pack: [Dog; ..=70] cats: [u32; ..=3] pups: [Dog; ..=64] tail: u8 = 3 }
+state { kennels: [Kennel; 3] pack: [Dog; ..=65] log: u32 = 0 }
+script bark(d: &Dog) {
+  wait 3
+  d.barks = wrap(d.barks + 1)
+}
+fn count(own: &State) { own.log = wrap(own.log + 1) }
+example {
+  let own = stack(State)
+  count(own = &own)
+  own.kennels[2].name == 7
+  own.kennels[1].tail == 3
+  own.log == 1
+}
+
+// Each population of each kennel has rows of its own, so that one start is seen in none of the others.
+fn fill(own: &State) {
+  for i in 0..70 {
+    own.pack.add(Dog())
+    for k in 0..3 {
+      own.kennels[k].pack.add(Dog())
+      own.kennels[k].pups.add(Dog())
+    }
+  }
+}
+fn barks(own: &State) -> u32 {
+  var n: u32 = 0
+  for d in own.pack { wrap(n += d.barks) }
+  for k in 0..3 {
+    for d in own.kennels[k].pack { wrap(n += d.barks) }
+    for d in own.kennels[k].pups { wrap(n += d.barks) }
+  }
+  return n
+}
+example {
+  let own = stack(State)
+  fill(own = &own)
+  // Nothing is due, so that every row says that nobody is.
+  for i in 0..3 { tick(own = &own) }
+  for (id, d) in &own.kennels[1].pack { if id.slot == 69 { d.bark() } }
+  for (id, d) in &own.kennels[2].pups { if id.slot == 63 { d.bark() } }
+  for (id, d) in &own.pack { if id.slot == 64 { d.bark() } }
+  for i in 0..3 { tick(own = &own) }
+  barks(own = &own) == 0
+  tick(own = &own)
+  barks(own = &own) == 3
+  for (id, d) in own.kennels[1].pack { d.barks == (if id.slot == 69 then 1 else 0) }
+  for (id, d) in own.kennels[2].pups { d.barks == (if id.slot == 63 then 1 else 0) }
+  for (id, d) in own.pack { d.barks == (if id.slot == 64 then 1 else 0) }
+  // The numbers around them are what they were.
+  own.kennels[2].name == 7 and own.kennels[1].tail == 3 and own.kennels[2].tail == 3
+  for i in 0..5 { tick(own = &own) }
+  barks(own = &own) == 3
+}

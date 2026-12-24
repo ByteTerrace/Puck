@@ -1,0 +1,16 @@
+// The place of an element in a list is all that `first_position` gives.
+module Main
+struct Boat { cargo: u32 = 0 moored: bool = false }
+state { boats: [Boat; ..=9] n: u32 = 0 }
+tick {
+  n = if first_position(for b in boats where b.moored) == none then 0 else 1  // says T018 "Members have IDs instead of positions"
+}
+fn with_a_block(boats: [Boat]) -> u32 {
+  return first_position(for b in boats where b.moored { b.cargo }) else 0  // says T018 "To get a value from the item, use `first`."
+}
+fn without_where(boats: [Boat]) -> u32 {
+  return first_position(for b in boats) else 0  // says T018 "`first_position` needs a `where`"
+}
+fn of_a_range(boats: [Boat]) -> u32 {
+  return first_position(for i in 0..length(boats) where boats[i].moored) else 0  // says T018 "Use `first`, which gives the number itself."
+}

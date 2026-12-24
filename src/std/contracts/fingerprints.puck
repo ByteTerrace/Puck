@@ -1,0 +1,46 @@
+/// The fingerprint of a world's state, for the compiler and the node to compare two states by, and never to name one.
+///
+/// It is made of the digests of the pages of the world's arena (`spec/layout.md` §9).
+module Fingerprints
+import Xxh128
+
+/// Bytes of a page. The last page of an arena can be shorter.
+export const page_bytes: u64 = 4096
+// The pages of the largest arena, which has fewer than 2^32 bytes.
+const most_pages: u64 = (1 << bits(u32)) / page_bytes
+
+/// Returns how many pages [bytes] bytes take.
+export fn page_count(bytes: u32) -> u64 in 0..=most_pages { return (bytes + (page_bytes - 1)) / page_bytes }
+
+/// Returns page [i] of [all], or an empty view past its end.
+export fn page_of(all: [u8], i: u64 in 0..most_pages) -> [u8] {
+  let rest = all[i * page_bytes..] else { return "" }
+  return rest[0..min(length(rest), page_bytes)]
+}
+
+/// Begins the fingerprint of an arena of [count] pages at tick [t]. The XXH3-128 digest of each page has to follow, in
+/// order ([Xxh128.update]), and then [Xxh128.finish].
+export fn begin(h: &Xxh128.Hasher, world: [u8; 32], t: u64, simulation: [u8; 32], count: u32) {
+  let part = stack([u8; size(u64)])
+  h.begin()
+  h.update("puck.state.v2\0")
+  h.update(world)
+  store(u64, part, t)
+  h.update(part)
+  h.update(simulation)
+  store(u32, part, count)
+  h.update(part[0..size(u32)])
+}
+
+/// Writes the fingerprint of [arena] at tick [t] to [out]. An arena has fewer than 2^32 bytes.
+export fn of_state(world: [u8; 32], t: u64, simulation: [u8; 32], arena: [u8], out: &[u8; Xxh128.digest_bytes]) {
+  let h = stack(Xxh128.Hasher)
+  let part = stack([u8; Xxh128.digest_bytes])
+  let count = page_count(bytes = u32(min(length(arena), greatest(u32))))
+  begin(h = &h, world = world, t = t, simulation = simulation, count = count)
+  for i in 0..count {
+    Xxh128.hash(data = page_of(all = arena, i = i), out = part)
+    h.update(part)
+  }
+  h.finish(out)
+}

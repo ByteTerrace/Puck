@@ -1,0 +1,304 @@
+/// Makes and calls the machine code of the blocks that [Tried] tries: the code that ships, for each instruction set
+/// that this processor runs. Around each block stands a function that reads the arguments from a frame ([Drawn.Leaf]),
+/// so that whoever calls it needs to know nothing of what a block takes.
+///
+///     code.open(host = host, by = &by)
+///     code.begin(&module)
+///     let nth = code.put("half'property", leaves)
+///     if code.make(&told) { code.run(image, nth) }
+///     code.close()
+///
+/// The compiler knows no system by itself. Its caller gives it a [Host] whose functions make memory executable and call
+/// code there so that a fault or a loop without an end stops the call alone. The module is raw for these.
+raw module TrialCode
+import Backend
+import Drawn
+import Edited
+import Integers
+import Linker
+import Lists
+import Merged
+import Pages
+import Pir
+import Programs
+import Selection
+import Spans
+import Stores
+import Texts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+const page: u32 = 4096
+const cell_bytes: u32 = 64
+// The bytes of the longest vector.
+const frame_step: u64 = 64
+// The most stack that a block may take. Whoever calls it has [Host.stack] in all.
+const spare_stack: u64 = 32 << 20
+
+/// What the program around the compiler does for it.
+export struct Host {
+  place: ptr           /// `fn(bytes: ptr, count: u64, executable: u64) -> ptr`: a copy whose first bytes run, or null.
+  release: ptr         /// `fn(copy: ptr)`: gives a copy back.
+  /// `fn(target: ptr, frame: ptr, ended: ptr) -> u32`: calls it, and tells in an [Ended] how it ended.
+  call: ptr
+  stack: u64           /// How much stack the thread has.
+  sha: bool            /// Whether the processor has the x86 SHA instructions.
+  upper: bool          /// Whether the processor runs the code of the upper target.
+  windows: bool
+}
+
+/// Whether [host] can run code.
+export positional fn is_there(host: Host) -> bool { return host.call != null }
+
+/// How a call ended.
+export enum Way: u8 {
+  returned = 0
+  fault = 1            /// With a fault, which [Ended.text] tells of.
+  endless = 2          /// Not by itself.
+}
+
+/// What a call gave.
+export struct Ended {
+  line: u32            /// The line that does not hold, or 0.
+  way: Way
+  count: u32           /// How many bytes [text] has.
+  text: &[u8]          /// Room for the words of a fault.
+}
+
+foreign puck {
+  fn place(bytes: ptr, count: u64, executable: u64) -> ptr
+  fn release(copy: ptr)
+  fn call(target: ptr, frame: ptr, ended: ptr) -> u32
+}
+
+/// The code for one instruction set.
+export struct Image {
+  base: u64            // Its address.
+  isa: u32             // 0 where it is the same for both.
+  offsets: [u32]       // By block, from 1, or 0 for one that this thread has no stack for.
+}
+
+/// The code of the blocks of a module. It is large and stays where it is while it is open.
+export struct Code {
+  host: Host
+  merge: Merged.Merge
+  code: Edited.Code
+  made: Edited.Written
+  linker: Linker.Linker
+  low: Linker.Linked
+  upper: Linker.Linked
+  blocks: Lists.List(u32)        // The names of the functions around the blocks.
+  images: Lists.List(Image)      /// One for each instruction set, or one for both. None until [make] has made them.
+  frame: &[u8]                   /// What the next call reads, and its report. [take_frame] takes it.
+  ended: Ended                   /// How the last call ended.
+}
+
+/// Has [c] hold nothing.
+export positional fn clear(c: &Code) {
+  let empty = stack(Code)
+  c = empty
+}
+
+/// Opens [c], which holds nothing. Returns `false` if the system gives no memory.
+export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
+  c.host = host
+  let platform = if host.windows then Pir.Convention.win64 else Pir.Convention.sysv
+  if not c.merge.open(&by, 1 << 26) { return false }
+  c.ended.text = c.merge.room.zeros(240)
+  if not c.code.arena.open(by = &by, first = 1 << 26) {
+    return false
+  }
+  c.code.room.open(&c.code.arena.source)
+  c.code.rows.open(&c.merge.memory.source)
+  c.code.hold(&c.merge.to)
+  return c.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
+}
+
+/// Gives back what [open] and [make] took.
+export fn close(c: &Code) {
+  for one in c.images.used() { if one.base != 0 { release(at = c.host.release, copy = ptr(one.base)) } }
+  c.linker.close()
+  c.code.arena.close()
+  c.merge.close()
+}
+
+/// Begins with the module [m], which has the blocks and all that they call.
+export positional fn begin(c: &Code, m: &Pir.Module) {
+  Merged.begin(&c.merge, Pir.text(of = &m, symbol = m.name))
+  Merged.add(&c.merge, &m, true, 0, [])
+}
+
+/// Whether all that the code calls is there. A function of an interface has no body here.
+export fn is_whole(c: &Code) -> bool {
+  return not any(for one in c.merge.to.externals.used() { one.convention == .puck })
+}
+
+positional fn put_name(c: &Code, f: &Pir.Function, number: u32) -> Spans.Span {
+  let m = &c.merge.to
+  let at = wrap(m.names.count - f.names.at)
+  c.merge.room.push_all(&m.names, "v")
+  c.merge.room.push_number(&m.names, number)
+  return Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
+}
+
+positional fn put_value(c: &Code, f: &Pir.Function, number: u32, type: Pir.Type, step: u32) {
+  let name = put_name(&c, &f, number)
+  c.merge.room.push(&c.merge.to.values, Pir.Value(type = type, name = name, step = step))
+}
+
+/// Puts a function around the block [name]. It takes the address of a frame, reads there what [leaves] say, and calls
+/// the block with that and the address of the frame, where the report lies. Returns the number of the block for [run].
+export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf]) -> u32 {
+  let room = &c.merge.room
+  let m = &c.merge.to
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, name)
+  room.push_all(&text, "'run")
+  let own = Merged.symbol_in(&room, &m, text.used())
+  let block = Merged.symbol_in(&room, &m, name)
+  let count = wrap(u32(length(leaves)))
+  let f = stack(Pir.Function)
+  f = Pir.begin(of = &m)
+  f.name = own
+  f.effect = .node
+  // Value 0 is the frame, then comes what each leaf has, and at last the line.
+  put_value(&c, &f, 0, Pir.single(kind = .ptr), nowhere)
+  for k in 0..count {
+    let leaf = leaves[k] else { break }
+    put_value(&c, &f, k + 1, leaf.type, k)
+    room.push(&m.operands, 0)
+    let row = Pir.Step(
+      op = if leaf.points then .offset else .load,
+      results = Spans.Span(at = k + 1, count = 1),
+      operands = Spans.Span(at = k, count = 1),
+      number = leaf.at,
+    )
+    room.push(&m.steps, row)
+  }
+  let line = wrap(count + 1)
+  put_value(&c, &f, line, Pir.single(kind = .u32), count)
+  for k in 0..count { room.push(&m.operands, k + 1) }
+  room.push(&m.operands, 0)
+  let handed = Spans.Span(at = count, count = line)
+  let call = Pir.Step(op = .call, results = Spans.Span(at = line, count = 1), operands = handed, symbol = block)
+  room.push(&m.steps, call)
+  room.push(&m.operands, line)
+  room.push(&m.steps, Pir.Step(op = .leave, operands = Spans.Span(at = wrap(2 * count + 1), count = 1)))
+  let whole = Pir.Region(params = Spans.Span(at = 0, count = 1), end = wrap(count + 2), owner = nowhere)
+  room.push(&m.regions, whole)
+  room.push(&m.params, Pir.Param())
+  f.params.count = 1
+  room.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = .u32)))
+  f.gives.count = 1
+  Pir.finish(of = &m, function = &f)
+  room.push(&m.functions, f)
+  return room.put(&c.blocks, own)
+}
+
+/// Whether [make] had too little memory.
+export positional fn is_short(c: &Code) -> bool {
+  return c.merge.room.short or c.code.room.short or c.code.rows.short or c.linker.room.short
+}
+
+/// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
+export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
+  let m = &c.merge.to
+  if not Programs.weave(&c.code, &c.made, &m, c.blocks.used(), &c.linker, stack(Stores.Store), &told) {
+    return false
+  }
+  let l = &c.linker
+  l.names = Selection.index(&l.room, &m)
+  if not Linker.link(&l, &m, c.blocks.used(), &c.low, stack(Stores.Store), &told) { return false }
+  let differs = any(for one in l.low.used() { one.differs })
+  if not c.host.upper or not differs { return c.lay(&c.low, if differs then 1 else 0, &told) }
+  l.target.upper = true
+  if not Linker.link(&l, &m, c.blocks.used(), &c.upper, stack(Stores.Store), &told) { return false }
+  // What this processor would run is told first.
+  return c.lay(&c.upper, 2, &told) and c.lay(&c.low, 1, &told)
+}
+
+positional fn rounded(bytes: u32, to: u32 in 1..=4096) -> u64 in 0..=1 << 33 {
+  return Integers.align_down(x = u64(bytes) + (to - 1), to = u64(to))
+}
+
+// Has the host place what was linked: the code, the tables, the cells, and a slot that holds nothing. That is what a
+// function of a library or of the host is called through, so that a call of one ends with a fault at the address 0.
+positional fn lay(c: &Code, from: &Linker.Linked, isa: u32, told: &Texts.Writer) -> bool {
+  let room = &c.merge.room
+  let m = &c.merge.to
+  let tables = rounded(from.text.count, page)
+  let cells = tables + rounded(from.tables.count, cell_bytes)
+  let slot = cells + cell_bytes * u64(m.cells.count)
+  let bytes: &[u8] = room.zeros(slot + 8)
+  let text = from.text.used()
+  let data = from.tables.used()
+  if let to = &bytes[0..length(text)] { Views.copy(to = &to, from = text) }
+  if let to = &bytes[tables..tables + length(data)] { Views.copy(to = &to, from = data) }
+  for x in from.fixups.used() {
+    var target = slot
+    if x.sort == .table {
+      let begins = from.tables_at.get(x.symbol) else 0
+      if begins == 0 {
+        told.write("a table that the code reads was not placed")
+        return false
+      }
+      target = sat(tables + (begins - 1))
+    } else if x.sort == .cell {
+      for k in 0..m.cells.count {
+        if (m.cells.get(k) else 0) == x.symbol { target = cells + cell_bytes * u64(k) }
+      }
+    }
+    let own = &bytes[x.at..u64(x.at) + 4] else { return false }
+    store(i32, own, wrap(i32(wrap(i64(target)) + x.past - i64(x.next))))
+  }
+  let offsets: &[u32] = room.zeros(c.blocks.count)
+  for k in 0..c.blocks.count {
+    let name = c.blocks.used()[k] else { break }
+    let one = from.functions.get(wrap((from.placed_at.get(name) else 0) - 1)) else { continue }
+    // The rest of the stack is for whoever calls and for the handlers of the system.
+    if one.stack < sat(c.host.stack - spare_stack) { offsets[k] = one.offset + 1 else { break } }
+  }
+  if room.short {
+    told.write("the system gives no memory for the code")
+    return false
+  }
+  let base = place(at = c.host.place, bytes = address(bytes), count = length(bytes), executable = tables)
+  if base == null {
+    told.write("the system does not let the code run")
+    return false
+  }
+  room.push(&c.images, Image(base = u64(base), isa = isa, offsets = offsets))
+  return not room.short
+}
+
+/// For which instruction set the code of [image] is: 1, 2, or 0 where it is the same for both.
+export positional fn isa(c: &Code, image: u32) -> u32 {
+  let one = &c.images.used()[image] else { return 0 }
+  return one.isa
+}
+
+/// Whether the thread has the stack that the block [nth] may take.
+export positional fn runs(c: &Code, image: u32, nth: u32) -> bool {
+  let one = &c.images.used()[image] else { return false }
+  return (one.offsets[nth] else 0) != 0
+}
+
+/// Calls the block [nth] with [Code.frame]. [Code.ended] says how it ended.
+export positional fn run(c: &Code, image: u32, nth: u32) {
+  c.ended.line = 0
+  c.ended.way = .returned
+  c.ended.count = 0
+  let one = &c.images.used()[image] else { return }
+  let offset = one.offsets[nth] else 0
+  if offset == 0 { return }
+  let target = ptr(one.base) + (offset - 1)
+  c.ended.line = call(at = c.host.call, target = target, frame = address(c.frame), ended = address(c.ended))
+}
+
+/// Has [Code.frame] be [bytes] zeros that begin on a multiple of the longest vector.
+export positional fn take_frame(c: &Code, bytes: u32) {
+  let all: &[u8] = c.merge.room.zeros(bytes + frame_step)
+  let past = u64(address(all)) % frame_step
+  let from = if past == 0 then 0 else frame_step - past
+  c.frame = &all[from..from + bytes] else &all[0..0]
+}

@@ -1,0 +1,11 @@
+/// The book of the checker. Its messages describe whole nodes, tokens within them and empty spans for insertions.
+module Telling
+import Said
+
+/// During inference an overflowing sum or a short clamp can ask for a destination type.
+export enum Needs { neither sum clamp bits }
+export struct Told { book: Said.Book before: Said.Mark needs: Needs = .neither deferred_owner: u32 = 0 }
+
+/// A trial that changed its mind drops the whole fault, including all its edits.
+export positional fn begin(t: &Told) { t.before = t.book.mark() }
+export positional fn undo(t: &Told) { t.book.cut(t.before) }

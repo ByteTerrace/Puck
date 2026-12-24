@@ -1,0 +1,52 @@
+// A call finds the instance of a function in one way, whether that lists its types or leaves them open. Each of these was
+// once taken only of one of the two: what says no type by itself, as a block, waits for what does, the elements of a list
+// say theirs, a call that waits for its place gets it from beside, a function can be handed over by its name, and a
+// constant can call it.
+module Instances
+
+fn listed(v: T, h: fn(x: T) -> T) -> T where T in u32, u64 { return h(x = v) }
+
+property(v: T) { listed(v = v, h = (x) { x }) == v }
+
+fn open(v: T, h: fn(x: T) -> T) -> T where T in any { return h(x = v) }
+
+fn on(v: T, h: fn(x: T) -> T) -> T where T in u32, u64 { return listed(v = v, h = h) }
+
+fn again(n: T, left: u32 in 0..=5, f: fn(x: T)) depth left + 1 where T in u32, u64 {
+  f(x = n)
+  if left > 0 { again(n = n, left = left - 1, f = f) }
+}
+
+fn same(x: T) -> T where T in u32, u64 { return x }
+
+fn like(x: T) -> T where T in any { return x }
+
+fn none_of(a: bool) -> T? where T in u32, u64 { return none }
+
+fn first_of(v: [T]) -> T? where T in u32, u64 { return v[0] else none }
+
+fn made(h: fn() -> T) -> T where T in u32, u64 { return h() }
+
+fn blocks(a: u32) -> u32 {
+  return on(v = listed(v = a, h = (x) { wrap(x + 1) }), h = (x) { open(v = x, h = (y) { y }) })
+}
+
+fn named(a: u32) -> u32 { return listed(v = open(v = a, h = same), h = like) }
+
+fn placed(a: u32) -> u32 { return made(h = () { like(x = like(x = 5)) }) | first_of(v = [a, 2]) else 0 }
+
+const five: u32 = open(v = 4u32, h = (x) { wrap(x + 1) })
+const four: u32 = listed(v = like(x = 4u32), h = same)
+
+example {
+  var sum: u32 = 0
+  again(n = 2u32, left = 3, f = (x) { sum = wrap(sum + x) })
+  let nothing: u32? = none_of(a = true)
+  sum == 8 and nothing == none and five == 5 and four == 4
+  blocks(a = 5) == 6 and named(a = 5) == 5 and placed(a = 2) == 7
+}
+
+example {
+  // Of these there are more than the constants asked for, whose rows are gone.
+  like(x = 1u8) == 1 and like(x = 2u16) == 2 and like(x = 3u64) == 3 and like(x = 4i8) == 4
+}

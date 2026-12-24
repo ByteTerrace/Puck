@@ -1,0 +1,23 @@
+// `let _ =` drops a value that may be missing. What the value is made of is proved all the same, and nothing is known of
+// it afterwards.
+module Main
+import Memory
+
+fn find(k: u32) -> u32? { return if k < 10 then k else none }
+
+fn dropped(v: [u32], i: u64, n: u64, from: &Memory.Source) -> u32 {
+  let _ = find(k = 3)
+  let _ = room([u32; n], &from)
+  // says R011 placeholder
+  let _ = find(k = v[i])
+  // says R001 placeholder
+  let past: u32 = n
+  // says T032 placeholder
+  let _: u32 = find(k = 3)
+  // says T032 placeholder
+  find(k = 3)
+  return past
+}
+
+// says R011 placeholder
+fn asked(v: [u32], i: u64, from: &Memory.Source) { let _ = room([u32; v[i]], &from) }

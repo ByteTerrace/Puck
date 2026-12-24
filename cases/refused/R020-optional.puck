@@ -1,0 +1,10 @@
+// What a function asks of its arguments is asked where the program runs only if an `else` stands around the call.
+module Passed
+fn at(all: [u32], i: u64) -> u32? where i < length(all) { return all[i] }
+// says R020 placeholder
+fn f(all: [u32], i: u64) -> u32? { return at(all = all, i = i) }
+
+module Compared
+fn at(all: [u32], i: u64) -> u32? where i < length(all) { return all[i] }
+// says R020 placeholder
+fn f(all: [u32], i: u64) -> bool { return at(all = all, i = i) == 3 }

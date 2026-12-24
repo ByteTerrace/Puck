@@ -1,0 +1,25 @@
+/// Rails in a plane, and a disc cast against them.
+module Cushions
+import Sweeps
+
+/// A segment with a circular cross section. Equal ends make a post.
+export positional struct Rail {
+  /// First end in table units.
+  a: fixed64x2 in -32..=32
+  /// Second end in table units.
+  b: fixed64x2 in -32..=32
+  /// Distance from the segment to the surface.
+  radius: fixed64 in 0..=16
+}
+
+/// Sweeps a disc against a rail that stands still.
+export fn cast(
+  rail: Rail,
+  at: fixed64x2 in -64..=64,
+  by: fixed64x2 in -64..=64,
+  radius: fixed64 in 0..=16,
+) -> Sweeps.SweepResult {
+  let d = rail.b - rail.a
+  let rod = Sweeps.Capsule(start = (rail.a.x, rail.a.y, 0), axis = (d.x, d.y, 0), radius = rail.radius)
+  return Sweeps.sweep(solid = .capsule(rod), at = (at, 0), core = (0, 0, 0), radius = radius, by = (by, 0))
+}

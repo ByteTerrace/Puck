@@ -1,0 +1,23 @@
+module Copies
+import Arenas
+import Lists
+import Supplies
+
+struct Row { a: [u8] b: [u8] c: [u8] d: [u8] e: [u8] f: [u8] g: [u8] h: [u8] i: [u8] }
+struct Desk { arena: Arenas.Arena room: Supplies.Supply rows: Lists.List(Row) }
+
+positional fn begin(d: &Desk) {
+  d.room.open(&d.arena.source)
+  d.rows = Lists.List(memory = [])
+}
+positional fn fill(d: &Desk) {
+  d.room.push(&d.rows, Row(a = "", b = "", c = "", d = "", e = "", f = "", g = "", h = "", i = d.room.copy("abc")))
+}
+
+fn copied(d: &Desk, kept: &Supplies.Supply) -> u8 {
+  let all = stack(Lists.List(Row))
+  kept.push_all(&all, d.rows.used())
+  d.arena.reset(0)
+  let first = all.get(0) else { return 0 }
+  return first.i[0] else 0  // says E019
+}

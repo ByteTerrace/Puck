@@ -1,0 +1,8 @@
+module Paint
+const heights: [u32] = [for i in 0..257 { 0 }]
+pass paint: graphics(screen) {
+  // says E003 placeholder
+  vertex(i: vertex_index) -> position { (corner(i), float32(heights[i]), 1) }
+  fragment -> color0 { (1, 1, 1, 1) }
+  draw 3
+}

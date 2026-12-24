@@ -1,0 +1,621 @@
+/// What the memory of the compiler holds, for whoever wants it to hold less. With the variable `PUCK_MEMORY` set to `1`
+/// a command that checks, links or composes says it after each phase, beside what it says anyway. `seed` hands the
+/// variable on to the compilers that it starts.
+///
+/// Every byte comes from an arena. The first line sums them up, and says what the whole command has reserved, in how
+/// many ranges, and the most of both that it had so far: those are addresses, which cost no memory but end too
+/// ([Pages.most]). For each kind of arena there is a line with how many there are, their bytes in use, the bytes that
+/// they hold from the system, the most that was in use at once in all of them and in the one that had most, and the
+/// addresses that they have reserved. Below stands what lies in it, by the module and the field that owns it: how many
+/// lists, their elements, the bytes of one, the bytes of all elements, and the bytes of the memory that the lists have.
+/// `the rest` is what no list has now: blocks that lists left as they grew, what a pass took for a while, and texts. An
+/// arena that was given back before the phase ended is not there. A long list of a program has an arena of its own
+/// ([Reserves]), so those count as many.
+raw module MemoryMap
+import Arenas
+import Builds
+import Checker
+import Columns
+import Edited
+import Files
+import KeptModules
+import Linker
+import Lists
+import Merged
+import Pages
+import Pir
+import Programs
+import Purposes
+import Sessions
+import Shell
+import Supplies
+import Texts
+import Types
+
+/// A kind of arena.
+export struct Kind {
+  name: [u8] = "" count: u32 = 0 used: u64 = 0 held: u64 = 0 peak: u64 = 0 largest: u64 = 0 reserved: u64 = 0
+}
+
+/// The lists of one name in the arenas of the kind [kind].
+export struct Row { kind: u32 = 0 name: [u8] = "" lists: u32 = 0 items: u64 = 0 each: u64 = 0 bytes: u64 = 0 }
+
+/// What was found so far.
+export struct Map {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  kinds: Lists.List(Kind)
+  rows: Lists.List(Row)
+  kind: u32     // That of the arena that is looked at,
+  now: ptr      // and where that is.
+  system: Pages.Count   // What the command has reserved,
+  highest: Pages.Count  // and the most that it had at once.
+  next: u32     // The row that is likely the next: the arenas of a kind have the same lists in the same order.
+}
+
+// Goes through [g], which is what one of the reserves called [name] is for: a long list has an arena of its own there.
+positional fn merged(r: &Map, name: [u8], g: &Merged.Merge) {
+  r.enter(name, &g.memory.small)
+  r.merge(&g)
+  let ranges = g.memory.ranges
+  for k in 0..length(ranges) {
+    let one = &ranges[k].arena
+    if not one.is_open() { continue }
+    r.enter(name, &one)
+    r.merge(&g)
+  }
+}
+
+// Goes on with the arena [a], which is one of those called [name].
+positional fn enter(r: &Map, name: [u8], a: &Arenas.Arena) {
+  var at: u32 = 0
+  while at < r.kinds.count bound 64 {
+    if (r.kinds.get(at) else Kind()).name == name { break }
+    at += 1
+  }
+  if at == r.kinds.count { r.room.push(&r.kinds, Kind(name = name)) }
+  r.kind = at
+  r.now = address(a)
+  r.next = 0
+  let one = &r.kinds.used()[at] else { return }
+  wrap(one.count += 1)
+  sat(one.used += a.in_use())
+  sat(one.held += a.held())
+  sat(one.peak += a.highest())
+  one.largest = max(one.largest, a.highest())
+  sat(one.reserved += a.reserved())
+}
+
+positional fn is_row(r: &Map, at: u32, name: [u8]) -> bool {
+  let one = &r.rows.used()[at] else { return false }
+  return one.kind == r.kind and one.name == name
+}
+
+// Counts [items] elements of [each] bytes in a block of [bytes] at [at], if that lies in the arena that is looked at.
+positional fn put(r: &Map, name: [u8], at: u64, items: u64, each: u64, bytes: u64) {
+  if bytes == 0 or not Arenas.Arena(r.now).holds(at = ptr(at), bytes = 1) { return }
+  var row = r.next
+  if not r.is_row(row, name) {
+    row = 0
+    while row < r.rows.count bound 1 << 16 {
+      if r.is_row(row, name) { break }
+      row += 1
+    }
+    if row == r.rows.count { r.room.push(&r.rows, Row(kind = r.kind, name = name, each = each)) }
+  }
+  r.next = sat(row + 1)
+  let one = &r.rows.used()[row] else { return }
+  wrap(one.lists += 1)
+  sat(one.items += items)
+  sat(one.bytes += bytes)
+}
+
+positional fn list(r: &Map, name: [u8], of: &Lists.List(T)) where T in any {
+  r.block(name, of.memory, of.count)
+}
+
+positional fn table(r: &Map, name: [u8], of: [T]) where T in any { r.block(name, of, length(of)) }
+
+positional fn block(r: &Map, name: [u8], of: [T], items: u64) where T in any {
+  let count = length(of)
+  if count == 0 { return }
+  let from = u64(address(of))
+  // The size of an open type is not known here, but where its elements end is.
+  let bytes = sat(u64(address(of[count..])) - from)
+  r.put(name, from, items, bytes / count, bytes)
+}
+
+// ---- What lies where
+
+positional fn module(r: &Map, m: &Pir.Module) {
+  r.list("Pir.Module.text", &m.text)
+  r.list("Pir.Module.symbols", &m.symbols)
+  r.table("Pir.Module.symbol_index", m.symbol_index.slots)
+  r.list("Pir.Module.shapes", &m.shapes)
+  r.table("Pir.Module.shape_index", m.shape_index.slots)
+  r.list("Pir.Module.parts", &m.parts)
+  r.list("Pir.Module.types", &m.types)
+  r.list("Pir.Module.pushes", &m.pushes)
+  r.list("Pir.Module.members", &m.members)
+  r.list("Pir.Module.tables", &m.tables)
+  r.list("Pir.Module.data", &m.data)
+  r.list("Pir.Module.cells", &m.cells)
+  r.list("Pir.Module.externals", &m.externals)
+  r.list("Pir.Module.functions", &m.functions)
+  r.list("Pir.Module.params", &m.params)
+  r.list("Pir.Module.outcomes", &m.outcomes)
+  r.list("Pir.Module.openings", &m.openings)
+  r.list("Pir.Module.steps", &m.steps)
+  r.list("Pir.Module.values", &m.values)
+  r.list("Pir.Module.regions", &m.regions)
+  r.list("Pir.Module.operands", &m.operands)
+  r.list("Pir.Module.numbers", &m.numbers)
+  r.list("Pir.Module.distances", &m.distances)
+  r.list("Pir.Module.fillers", &m.fillers)
+  r.list("Pir.Module.names", &m.names)
+  r.list("Pir.Module.marks", &m.marks)
+}
+
+positional fn code(r: &Map, c: &Edited.Code, w: &Edited.Written) {
+  r.list("Edited.Code.steps", &c.steps)
+  r.list("Edited.Code.places", &c.places)
+  r.list("Edited.Code.values", &c.values)
+  r.list("Edited.Code.notes", &c.notes)
+  r.list("Edited.Code.regions", &c.regions)
+  r.list("Edited.Code.sides", &c.sides)
+  r.list("Edited.Code.operands", &c.operands)
+  r.list("Edited.Code.numbers", &c.numbers)
+  r.list("Edited.Code.names", &c.names)
+  r.list("Edited.Code.twins", &c.twins)
+  r.list("Edited.Code.stands", &c.stands)
+  r.list("Edited.Written.steps", &w.steps)
+  r.list("Edited.Written.values", &w.values)
+  r.list("Edited.Written.regions", &w.regions)
+  r.list("Edited.Written.operands", &w.operands)
+}
+
+positional fn merge(r: &Map, g: &Merged.Merge) {
+  r.module(&g.to)
+  r.list("Merged.Merge.linked", &g.linked)
+  r.list("Merged.Merge.origins", &g.origins)
+  r.list("Merged.Merge.text", &g.text)
+  r.list("Merged.Merge.parts", &g.parts)
+}
+
+positional fn file(r: &Map, at: u64) {
+  if at == 0 { return }
+  let f = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
+  r.enter("Files.File.arena", &f.arena)
+  r.put("Files.File", at, 1, size(Files.File), size(Files.File))
+  r.table("Words.Tokens.source", f.tree.tokens.source)
+  r.table("Words.Tokens.kinds", f.tree.tokens.kinds)
+  r.table("Words.Tokens.places", f.tree.tokens.places)
+  r.table("Words.Tokens.values", f.tree.tokens.values)
+  r.table("Words.Tokens.pool", f.tree.tokens.pool)
+  r.table("Grammar.Tree.kinds", f.tree.kinds)
+  r.table("Grammar.Tree.nodes", f.tree.nodes)
+}
+
+positional fn checked(r: &Map, kind: [u8], at: u64) {
+  if at == 0 { return }
+  let made = &Sessions.checked_at(at)[0]
+  let c = &made.checking
+  r.enter(kind, &c.kept_arena)
+  r.put("Checker.Checked", at, 1, size(Checker.Checked), size(Checker.Checked))
+  r.list("Checker.Checked.interface", &made.interface)
+  r.list("Checker.Checked.passes", &made.passes)
+  r.table("Checker.Checked.layout", made.layout)
+  r.module(&c.module)
+  r.list("Names.Names.texts", &c.names.texts)
+  r.table("Names.Names.index", c.names.index.slots)
+  r.list("Said.Book.mistakes", &c.told.book.mistakes)
+  r.list("Said.Book.edits", &c.told.book.edits)
+  r.list("Said.Book.words", &c.told.book.words)
+  r.list("Checking.Checking.evidence", &c.evidence)
+  r.table("Checking.Checking.original", c.original)
+  r.table("Checking.Checking.shown", c.shown)
+  r.table("Checking.Checking.notes", c.notes)
+  r.list("Checking.Checking.modules", &c.modules)
+  r.list("Checking.Checking.owners", &c.owners)
+  r.list("Checking.Checking.meanings", &c.meanings)
+  r.list("Checking.Checking.now", &c.now)
+  r.list("Checking.Checking.structs", &c.structs)
+  r.list("Checking.Checking.starts", &c.starts)
+  r.table("Checking.Checking.before", c.before)
+  r.list("Checking.Checking.covers", &c.covers)
+  r.list("Checking.Checking.inputs", &c.inputs)
+  r.list("Checking.Checking.sources", &c.sources)
+  r.list("Checking.Checking.drew", &c.drew)
+  r.list("Checking.Checking.turning", &c.turning)
+  r.list("Checking.Checking.indices", &c.indices)
+  r.list("Checking.Checking.laps", &c.laps)
+  r.list("Checking.Checking.scripts", &c.scripts)
+  r.table("Checking.Checking.reached", c.reached)
+  r.list("Checking.Checking.scopes", &c.scopes)
+  r.list("Checking.Checking.rests", &c.rests)
+  r.list("Checking.Checking.stays", &c.stays)
+  r.list("Checking.Checking.fields", &c.fields)
+  r.list("Checking.Checking.sets", &c.sets)
+  r.list("Checking.Checking.shapes", &c.shapes)
+  r.list("Checking.Checking.numbers", &c.numbers)
+  r.list("Checking.Checking.constants", &c.constants)
+  r.list("Checking.Checking.tables", &c.tables)
+  r.list("Checking.Checking.samples", &c.samples)
+  r.list("Checking.Checking.functions", &c.functions)
+  r.list("Checking.Checking.graphics", &c.graphics)
+  r.list("Checking.Checking.foreigns", &c.foreigns)
+  r.list("Checking.Checking.steady", &c.steady)
+  r.list("Checking.Checking.answers", &c.answers)
+  r.list("Checking.Checking.tests", &c.tests)
+  r.list("Checking.Checking.order", &c.order)
+  r.list("Checking.Checking.params", &c.params)
+  r.list("Checking.Checking.opens", &c.opens)
+  r.list("Checking.Checking.says", &c.says)
+  r.list("Checking.Checking.closes", &c.closes)
+  r.list("Checking.Checking.calls", &c.calls)
+  r.list("Checking.Checking.flows", &c.flows)
+  r.list("Checking.Checking.insides", &c.insides)
+  r.list("Checking.Checking.origins", &c.origins)
+  r.list("Checking.Checking.levels", &c.levels)
+  r.list("Checking.Checking.calls_to", &c.calls_to)
+  r.list("Checking.Checking.ties", &c.ties)
+  r.list("Checking.Checking.agreed.entries", &c.agreed.entries)
+  r.table("Checking.Checking.agreed.index", c.agreed.index.slots)
+  r.list("Checking.Checking.masks", &c.masks)
+  r.list("Checking.Checking.fits.entries", &c.fits.entries)
+  r.table("Checking.Checking.fits.index", c.fits.index.slots)
+  r.list("Checking.Checking.loose", &c.loose)
+  r.list("Checking.Checking.terms", &c.terms)
+  r.list("Checking.Checking.claims", &c.claims)
+  r.list("Checking.Checking.leads", &c.leads)
+  r.list("Checking.Checking.cycles", &c.cycles)
+  r.list("Checking.Checking.locals", &c.locals)
+  r.list("Checking.Checking.ways", &c.ways)
+  r.list("Checking.Checking.path", &c.path)
+  r.list("Checking.Checking.parts", &c.parts)
+  r.list("Checking.Checking.given", &c.given)
+  r.list("Checking.Checking.args", &c.args)
+  r.list("Checking.Checking.named", &c.named)
+  r.list("Checking.Checking.calling", &c.calling)
+  r.list("Checking.Checking.besides", &c.besides)
+  r.list("Checking.Checking.bares", &c.bares)
+  r.list("Checking.Checking.homes", &c.homes)
+  r.list("Checking.Checking.stirs", &c.stirs)
+  r.list("Checking.Checking.returned", &c.returned)
+  r.list("Checking.Checking.widens", &c.widens)
+  r.list("Checking.Checking.saved", &c.saved)
+  r.list("Checking.Checking.merged", &c.merged)
+  r.list("Checking.Checking.ended", &c.ended)
+  r.list("Checking.Checking.gained", &c.gained)
+  r.list("Checking.Checking.pairs", &c.pairs)
+  r.list("Checking.Checking.paces", &c.paces)
+  r.list("Checking.Checking.valued", &c.valued)
+  r.list("Checking.Checking.gives_over", &c.gives_over)
+  r.list("Checking.Checking.touched", &c.touched)
+  r.list("Checking.Checking.blocks", &c.blocks)
+  r.list("Checking.Checking.block_values", &c.block_values)
+  r.list("Checking.Checking.hands", &c.hands)
+  r.list("Checking.Checking.made", &c.made)
+  r.list("Checking.Checking.checks", &c.checks)
+  r.list("Checking.Checking.stops", &c.stops)
+  r.list("Checking.Checking.loop_counts", &c.loop_counts)
+  let d = &c.draft
+  r.list("Draft.Draft.about", &d.about)
+  r.list("Draft.Draft.constants", &d.constants)
+  r.list("Draft.Draft.around", &d.around)
+  r.list("Draft.Draft.given", &d.given)
+  r.list("Draft.Draft.reaches", &d.reaches)
+  r.list("Draft.Draft.lanes", &d.lanes)
+  r.list("Draft.Draft.ends", &d.ends)
+  r.list("Draft.Draft.terms", &d.terms)
+  r.list("Draft.Draft.words", &d.words)
+  r.list("Draft.Draft.apart", &d.apart)
+  r.list("Draft.Draft.early", &d.early)
+  r.list("Draft.Draft.copied", &d.copied)
+  let l = &c.learned
+  r.list("Learned.Learned.facts", &l.facts)
+  r.list("Learned.Learned.changed", &l.changed)
+  r.list("Learned.Learned.asks", &l.asks)
+  r.list("Learned.Learned.tells", &l.tells)
+  r.list("Learned.Learned.fences", &l.fences)
+  r.list("Learned.Learned.todo", &l.todo)
+  r.list("Learned.Learned.way", &l.way)
+  r.list("Learned.Learned.kept_facts", &l.kept_facts)
+  r.list("Learned.Learned.kept_ranges", &l.kept_ranges)
+  r.list("Learned.Learned.sums", &l.sums)
+  r.list("Learned.Learned.parts", &l.parts)
+  r.list("Learned.Learned.known", &l.known)
+  r.list("Learned.Learned.kept_sums", &l.kept_sums)
+  r.list("Learned.Learned.memory", &l.memory)
+  r.list("Learned.Learned.kept_memory", &l.kept_memory)
+  r.list("Learned.Learned.spots", &l.spots)
+  r.list("Learned.Learned.strides", &l.strides)
+  let p = &c.plans
+  r.list("Planning.Plans.nodes", &p.nodes)
+  r.table("Planning.Plans.rows", p.rows)
+  r.list("Planning.Plans.ends", &p.ends)
+  r.list("Planning.Plans.waits", &p.waits)
+}
+
+positional fn made(r: &Map, at: u64) {
+  if at == 0 { return }
+  let one = &KeptModules.made_at(at)[0]
+  r.enter("KeptModules.Made.arena", &one.arena)
+  r.put("KeptModules.Made", at, 1, size(KeptModules.Made), size(KeptModules.Made))
+  r.table("KeptModules.Made.interface", one.interface)
+  if let face = one.face[0] {
+    r.table("KeptModules.Made.face", one.face)
+    r.table("Interfaces.Interface.types", face.types)
+    r.table("Interfaces.Interface.functions", face.functions)
+  }
+  r.table("KeptModules.Made.signatures", one.signatures)
+  r.table("KeptModules.Made.waits", one.waits)
+  r.table("KeptModules.Made.passes", one.passes)
+  r.table("KeptModules.Made.layout", one.layout)
+  r.module(&one.module)
+  r.checked("Checking.Checking.kept_arena", one.whole)
+}
+
+/// Looks at the memory that the command itself keeps.
+export positional fn shell(r: &Map, m: &Shell.Shell) { r.enter("Shell.Shell.arena", &m.arena) }
+
+/// Looks at what the images, shaders and plans of a command are kept in.
+export positional fn build(r: &Map, b: &Builds.Build) {
+  r.enter("Builds.Build.arena", &b.arena)
+  r.enter("Builds.Build.store.arena", &b.store.arena)
+  r.list("Builds.Build.made", &b.made)
+}
+
+/// Looks at all of [s].
+export positional fn session(r: &Map, s: &Sessions.Session) {
+  r.enter("Sessions.Session.arena", &s.arena)
+  r.list("Sessions.Session.sources", &s.sources)
+  r.list("Sessions.Session.parts", &s.parts)
+  r.list("Sessions.Session.links", &s.links)
+  r.list("Sessions.Session.order", &s.order)
+  r.list("Sessions.Session.messages", &s.messages)
+  r.list("Sessions.Session.stops", &s.stops)
+  r.list("Sessions.Session.beyond", &s.beyond)
+  r.list("Sessions.Session.running", &s.running)
+  r.list("Sessions.Session.extra", &s.extra)
+  r.list("Sessions.Session.versions", &s.versions)
+  r.enter("Sessions.Session.code.arena", &s.code.arena)
+  r.code(&s.code, &s.made)
+  r.merged("Sessions.Session.merge.memory", &s.merge)
+  r.enter("Sessions.Session.trial_arena", &s.trial_arena)
+  if s.types != 0 {
+    let t = &view_from_pointer(&[Types.Table], ptr(s.types), 1)[0]
+    r.enter("Types.Table.arena", &t.arena)
+    r.table("Types.Table.rows_index", t.rows_index.slots)
+    r.table("Types.Table.runs_index", t.runs_index.slots)
+    r.list("Types.Table.found", &t.found)
+    r.enter("Types.Table.rows_room", &t.rows_room)
+    r.list("Types.Table.rows", &t.rows)
+    r.enter("Types.Table.runs_room", &t.runs_room)
+    r.list("Types.Table.runs", &t.runs)
+    r.enter("Types.Table.work", &t.work)
+  }
+  for one in s.sources.used() { r.file(one.file) }
+  for one in s.parts.used() {
+    if one.file != (s.sources.get(one.source) else Sessions.Source()).file { r.file(one.file) }
+    r.made(one.made)
+    r.checked("Checking.Checking.kept_arena, with tests", one.tested)
+    if one.realm != 0 { r.enter("Sessions.Realm.arena", &Sessions.realm_at(one.realm)[0].arena) }
+  }
+  for one in s.versions.used() { r.made(one.made) }
+  for at in s.extra.used() { r.enter("Sessions.Session.extra", &view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0]) }
+}
+
+positional fn linked(r: &Map, l: &Linker.Linked) {
+  r.list("Linker.Linked.text", &l.text)
+  r.list("Linker.Linked.tables", &l.tables)
+  r.list("Linker.Linked.functions", &l.functions)
+  r.list("Linker.Linked.fixups", &l.fixups)
+  r.list("Linker.Linked.outside", &l.outside)
+  r.list("Linker.Linked.tables_at", &l.tables_at)
+  r.list("Linker.Linked.placed_at", &l.placed_at)
+}
+
+/// Looks at all that a program is made in.
+export positional fn work(r: &Map, w: &Programs.Work) {
+  r.merged("Programs.Work.merge.memory", &w.merge)
+  r.enter("Programs.Work.code.arena", &w.code.arena)
+  r.code(&w.code, &w.made)
+  let l = &w.linker
+  r.enter("Linker.Linker.arena", &l.arena)
+  r.table("Linker.Linker.names", l.names)
+  r.list("Linker.Linker.terms", &l.terms)
+  r.list("Linker.Linker.platforms", &l.platforms)
+  r.list("Linker.Linker.low", &l.low)
+  r.list("Linker.Linker.upper", &l.upper)
+  r.list("Linker.Linker.low_at", &l.low_at)
+  r.list("Linker.Linker.upper_at", &l.upper_at)
+  for one in l.low.used() {
+    r.table("Linker.Piece.bytes", one.bytes)
+    r.table("Linker.Piece.unwind", one.unwind)
+    r.table("Linker.Piece.fixups", one.fixups)
+    r.table("Linker.Piece.constants", one.constants)
+    r.table("Linker.Piece.told", one.told)
+    r.table("Linker.Piece.leaves", one.leaves)
+  }
+  r.linked(&w.linked)
+  let b = &l.bench
+  r.enter("Backend.Bench.code.arena", &b.code.arena)
+  r.code(&b.code, &b.written)
+  r.enter("Backend.Bench.chosen.arena", &b.chosen.arena)
+  let s = &b.chosen
+  r.table("Selection.Work.names", s.names)
+  r.list("Selection.Work.operations", &s.operations)
+  r.list("Selection.Work.operands", &s.operands)
+  r.list("Selection.Work.shapes", &s.shapes)
+  r.list("Selection.Work.calls", &s.calls)
+  r.list("Selection.Work.places", &s.places)
+  r.list("Selection.Work.buffers", &s.buffers)
+  r.list("Selection.Work.symbols", &s.symbols)
+  r.list("Selection.Work.pooled", &s.pooled)
+  r.table("Selection.Work.notes", s.notes)
+  r.list("Selection.Work.own", &s.own)
+  r.table("Selection.Work.owned", s.owned)
+  r.list("Selection.Work.lanes", &s.lanes)
+  r.list("Selection.Work.known", &s.known)
+  r.list("Selection.Work.addresses", &s.addresses)
+  r.list("Selection.Work.divided", &s.divided)
+  r.list("Selection.Work.spread", &s.spread)
+  r.list("Selection.Work.constants", &s.constants)
+  r.list("Selection.Work.later", &s.later)
+  r.list("Selection.Work.early", &s.early)
+  r.list("Selection.Work.ways", &s.ways)
+  r.enter("Backend.Bench.emitting", &b.emitting)
+}
+
+// ---- When the addresses are used up
+
+// Puts [bytes] behind [to] in a unit that suits them, rounded up.
+positional fn put_size(to: &Texts.Writer, bytes: u64) {
+  let shift: u32 = if bytes >= 10 << 30 then 30 else 20
+  to.write_number((bytes >> shift) + (if bytes & ((1u64 << shift) - 1) == 0 then 0u64 else 1))
+  to.write(if shift == 30 then " GiB" else " MiB")
+}
+
+positional fn put_held(to: &Texts.Writer, count: Pages.Count, by: Purposes.Purpose) {
+  to.write("\n  ")
+  put_size(&to, count.bytes)
+  to.write(" in ")
+  to.write_number(count.ranges)
+  to.write(if count.ranges == 1 then " range: " else " ranges: ")
+  to.write(Purposes.title(by))
+}
+
+/// Says that the budget of addresses is used up, and what held them. [of] is how it stood when a range was first
+/// refused, which was to have [asked] bytes.
+export positional fn write_full(to: &Texts.Writer, of: &Pages.Reserved, asked: u64) {
+  to.write("puckc: this command has used up its addresses. It asked for ")
+  put_size(&to, asked)
+  to.write(" more, had reserved ")
+  put_size(&to, of.all.bytes)
+  to.write(" and may reserve ")
+  put_size(&to, Pages.most)
+  to.write(", on this machine as on any other. They were held by:")
+  var rest = of.all
+  for k in 1..Pages.kinds {
+    let one = of.noted[k]
+    if one.ranges == 0 { continue }
+    put_held(&to, one, Purposes.Purpose(k) else .rest)
+    rest = Pages.Count(bytes = sat(rest.bytes - one.bytes), ranges = sat(rest.ranges - one.ranges))
+  }
+  if rest.ranges > 0 { put_held(&to, rest, .rest) }
+  to.write("\nName fewer files, or split the program.\n")
+}
+
+/// Says why [m] got no more addresses or no more memory, if the command came to that, and returns whether it did. Every
+/// command that finds no memory says so itself, and this comes behind it.
+export positional fn say_full(m: &Shell.Shell) -> bool {
+  if m.system.refused == 0 {
+    if not m.lacks() { return false }
+    Shell.warn("puckc: the system gave no memory for a part of this, and what the command says can be wrong for that\n")
+    return true
+  }
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  write_full(&told, &m.system.at_refusal, m.system.refused)
+  Shell.warn(told.shortened())
+  return true
+}
+
+example {
+  let of = stack(Pages.Reserved)
+  of.all = Pages.Count(bytes = 1099444518912, ranges = 1030)
+  of.noted[2] = Pages.Count(bytes = 1099377410048, ranges = 1028)
+  of.noted[4] = Pages.Count(bytes = 1, ranges = 1)
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  write_full(&told, &of, 134217728)
+  told.written() == "puckc: this command has used up its addresses. It asked for 128 MiB more, had reserved 1024 GiB and may reserve 1024 GiB, on this machine as on any other. They were held by:\n  1024 GiB in 1028 ranges: what the checker knows of modules\n  1 MiB in 1 range: worlds and nodes\n  64 MiB in 1 range: everything else\nName fewer files, or split the program.\n"
+}
+
+/// Says at the end of a command, if somebody asked for a map, how many addresses it had reserved at most. That is the
+/// one figure that every command has, whether or not it tells of its phases.
+export positional fn say_highest(m: &Shell.Shell) {
+  if not m.tells_memory { return }
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  told.write("memory of the whole command: reserved at the highest ")
+  put_size(&told, m.system.highest.bytes)
+  told.write(", and at the most ")
+  told.write_number(m.system.highest.ranges)
+  told.write(" ranges\n")
+  Shell.warn(told.shortened())
+}
+
+// ---- As it is said
+
+positional fn number(r: &Map, to: &Lists.List(u8), of: u64, columns: u32) {
+  Columns.right(&r.room, &to, Columns.grouped(&r.room, of), columns)
+}
+
+/// Opens [r], which holds nothing. Returns `false` if nobody asks for a map, and then all else is left out.
+export positional fn open(r: &Map, m: &Shell.Shell) -> bool {
+  if not m.tells_memory or not r.arena.open(by = &m.system, first = 1 << 24) { return false }
+  r.room.open(&r.arena.source)
+  r.system = m.system.reserved.all
+  r.highest = m.system.highest
+  return true
+}
+
+/// Says what was found in memory at the end of [phase], and closes [r].
+export positional fn say(r: &Map, phase: [u8]) {
+  let all = stack(Lists.List(u8))
+  var used: u64 = 0
+  var held: u64 = 0
+  for one in r.kinds.used() {
+    sat(used += one.used)
+    sat(held += one.held)
+  }
+  r.room.push_all(&all, "memory after ")
+  r.room.push_all(&all, phase)
+  r.room.push_all(&all, ": in use")
+  r.number(&all, used, 1)
+  r.room.push_all(&all, ", held")
+  r.number(&all, held, 1)
+  r.room.push_all(&all, ", reserved")
+  r.number(&all, r.system.bytes, 1)
+  r.room.push_all(&all, " in")
+  r.number(&all, r.system.ranges, 1)
+  r.room.push_all(&all, " ranges, at the highest")
+  r.number(&all, r.highest.bytes, 1)
+  r.room.push_all(&all, " and")
+  r.number(&all, r.highest.ranges, 1)
+  r.room.push_all(&all, "\n")
+  for k in 0..r.kinds.count {
+    let kind = r.kinds.get(k) else { break }
+    Columns.left(&r.room, &all, kind.name, 48)
+    r.number(&all, kind.count, 7)
+    r.room.push_all(&all, " arenas, in use")
+    r.number(&all, kind.used, 13)
+    r.room.push_all(&all, ", held")
+    r.number(&all, kind.held, 13)
+    r.room.push_all(&all, ", most")
+    r.number(&all, kind.peak, 13)
+    r.room.push_all(&all, ", largest")
+    r.number(&all, kind.largest, 13)
+    r.room.push_all(&all, ", reserved")
+    r.number(&all, kind.reserved, 19)
+    r.room.push_all(&all, "\n")
+    var rest = kind.used
+    for one in r.rows.used() {
+      if one.kind != k { continue }
+      rest = sat(rest - one.bytes)
+      r.room.push_all(&all, "  ")
+      Columns.left(&r.room, &all, one.name, 46)
+      r.number(&all, one.lists, 7)
+      r.number(&all, one.items, 13)
+      r.number(&all, one.each, 7)
+      r.number(&all, sat(one.items * one.each), 15)
+      r.number(&all, one.bytes, 15)
+      r.room.push_all(&all, "\n")
+    }
+    r.room.push_all(&all, "  ")
+    Columns.left(&r.room, &all, "the rest", 46)
+    r.number(&all, rest, 61)
+    r.room.push_all(&all, "\n")
+  }
+  Shell.warn(all.used())
+  r.arena.close()
+}

@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R008 placeholder
+fn f(n: u32) -> u32 depth 9 bound 0 { return if n == 0 then 0 else f(n = n / 2) }

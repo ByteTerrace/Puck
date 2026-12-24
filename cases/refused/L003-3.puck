@@ -1,0 +1,5 @@
+// edits mend it
+raw module Main
+// says L003 suggestion
+foreign win64 "kernel32.dll {
+module Math

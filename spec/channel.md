@@ -1,0 +1,95 @@
+# Channel
+
+The [server](../src/channel/serving.puck) uses plain HTTP/1.1.
+Keep it on a trusted LAN. Clients verify object names and [signatures](release.md#0-signatures-and-names).
+
+## 1. Messages
+
+- Clients send `Host`. Header names ignore case. Lines end in CRLF and the blank line counts toward the 8 KiB
+  header limit (`431`, `CHN07`). Paths use lowercase hex digests (`404` otherwise). A wrong method gets `405` with `Allow`.
+- Send `Content-Length` (signed 64-bit range, nonnegative) on PUT, POST and every response except `204` and `304`.
+  A missing required or malformed length, also one with zeros in front, gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
+- The server refuses bodies over 1 MiB for manifests, associations and reports or 4 GiB by default for object uploads
+  (`413` before reading). Text uses `text/plain; charset=us-ascii`. All `/o/` objects use `application/octet-stream`.
+- Connections persist. On refusal with unread bytes the server sends `Connection: close`, shuts down its write half
+  and drains for up to 5 s so a reset cannot erase the answer. The client stops sending and takes that answer.
+
+## 2. The head: `GET /c/<channel>/head`
+
+| Request | Response |
+|---|---|
+| plain | `200` with the head manifest and `ETag: "<name>"`, or `404` when empty |
+| `If-None-Match: "<name>"` and `Prefer: wait=25` | holds up to 25 s until the head changes (`200`), else `304 Not Modified` with `ETag: "<name>"` and `Preference-Applied: wait=25` |
+
+Without a wait, a matching tag gives `304` immediately.
+
+## 3. Publishing a head: `PUT /c/<channel>/head`
+
+| Request | Response |
+|---|---|
+| manifest with `If-Match: "<parent>"` | `200` with `ETag: "<new>"` when the head equals `<parent>`, else `412` with the current head's `ETag` |
+| initial manifest with `If-None-Match: *` | `201 Created` with `ETag: "<new>"` when the channel has no head, else `412` |
+| neither precondition | `428` |
+| invalid syntax, channel, lineage, product size, certificate or signature | `422` with the refusal text |
+| missing products or signer certificate | `409` listing missing hashes, one per line |
+
+On `409` supply missing objects. On `412` compare the returned tag with the
+proposed head. An exact match already counts as success. Otherwise rebuild
+against the new parent.
+
+## 4. Objects: `/o/<hash>`
+
+| Request | Response |
+|---|---|
+| `GET` | `200` with bytes, `ETag: "<hash>"`, `Cache-Control: public, max-age=31536000, immutable`, or `404` |
+| `GET` with one `Range: bytes=<first>-<last>` | `206` with `Content-Range: bytes <first>-<end>/<length>` (inclusive, omitted or oversized last clips to EOF), or `416` with `bytes */<length>` if first is past the last byte |
+| `HEAD` | `200` with `Content-Length` and no body, or `404` |
+| `PUT` | hashes the body: `201` stored, `200` already present, `422` hash mismatch, `413` over limit |
+
+The [stub](../src/stub/http.puck) accepts objects up to 2³² − 1 bytes,
+one byte below the server's default upload limit.
+
+- Connect, send and receive share 10 s per request. Charge at most 100 ms
+  per poll across suspension. Credit received bytes at 4 KiB/s up to 10 s.
+  Progress has no total deadline. A stalled pre-launch check falls back
+  to the installed release.
+- Reject lengths above the declared size before storing bytes. Allow 1 MiB
+  for unsized manifests and certificates. Verify hashes before publication
+  and [repair damaged objects](release.md#3-accepting-a-head) even on an unchanged head.
+- After creating the store, a launch holding `<store>/open` exclusively sweeps only `tmp/puck-<32 lowercase hex>`
+  and `tmp/puck-<64 lowercase hex>` (the latter with `.exe` on Windows). Writers hold a shared lock for life.
+  After 0.5 s of contention the process stays read-only and retries the lock on each write.
+- Flush the temporary file before renaming. Keep a verified duplicate of an object and
+  rename over a missing or corrupt one. A failed flush after rename fails the write even if the new
+  bytes are readable. Set execute permission before publishing Linux programs
+  and again on launching a stored stub, since copying can lose the mode.
+- On Linux the stub and the server sync `tmp` then the destination directory up through the store root.
+  Sync even on a verified duplicate. Another writer may have died immediately after rename.
+
+## 5. Build associations: `/d/<build_key>`
+
+`GET` returns `200` or `404`. `PUT` requires `If-None-Match: *` (`428` if absent) and creates an immutable record
+(`201`, `412` if present, `409` for missing objects, `422` for invalid records). Use [manifest text conventions](release.md#1-the-manifest).
+
+```
+puck-build 1
+channel <name>
+key <build_key>
+image <hash> <size>
+interface <hash> <size>
+shader <hash> <size>              zero or more, sorted by hash
+signer <hash>                     certificate hash (spec/release.md §2)
+signature ecdsa-p384-sha384 <192 hex>
+```
+
+The server verifies the signature over all preceding bytes through the signer's LF under a root-certified key for
+the channel (`REL11`–`REL13`). A consumer must also match the key it computed from trusted inputs.
+
+## 6. Reports: `/r/<channel>`
+
+- `POST` stores one [report](input.md#6-prepare-switch-and-report). Return
+  `201` with `Location: /r/<channel>/<n>` in arrival order starting at 1.
+- `GET /r/<channel>/<n>` returns that report.
+- `GET /r/<channel>` (default `after=0`) or `GET /r/<channel>?after=<n>` returns `200` and a sequence of
+  `report <number> <length>\n<bytes>`, or `204` when none follow. With `Prefer: wait=25`, wait up to
+  25 seconds before returning `204`.

@@ -1,0 +1,4 @@
+// edits mend it
+module Points
+fn near(at: fixed64x3) -> float32x3 { return float32x3(at) }  // says T001 suggestion "already a `fixed64x3`"
+fn same(at: fixed64x2) -> fixed64x2 { return fixed64x2(at) }  // says T001 suggestion

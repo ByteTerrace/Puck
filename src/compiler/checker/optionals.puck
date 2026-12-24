@@ -1,0 +1,204 @@
+/// Values that may be none. What gives a `T?` gives the numbers of a `T` and whether they are one, a truth value behind
+/// them ([Types.Form.maybe]); where they are none those numbers mean nothing. Nothing takes such a value as it is: it
+/// is [opened] into the two by whoever asks which it is.
+///
+///     fn find(a: u32) -> u32? { if a > 3 { return a } return none }
+///     fn half(a: u32) -> u32 { return (find(a) else 8) / 2 }
+///
+/// A view that may be none has no truth value: its length says it ([Records.is_by_length]).
+///
+/// Optional values that are kept, in a variable or a member, are words instead ([Payloads]).
+module Optionals
+import Bounds
+import Checking
+import Operators
+import Pir
+import Records
+import Spans
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+/// Whether a value of [type] may be none.
+export positional fn is_one(c: &Checking.Checking, type: u32) -> bool { return c.row(type).is.form == .maybe }
+
+/// The type of what is one of [of] or none.
+export positional fn type_of(c: &Checking.Checking, of: u32) -> u32 {
+  return c.entered(Types.Type(form = .maybe, of = of))
+}
+
+/// What a value of the optional type [type] is if it is not none.
+export positional fn inner(c: &Checking.Checking, type: u32) -> Checking.Said {
+  return Records.said(&c, c.row(type).is.of)
+}
+
+/// Whether [node] is the word `none`. Where a value can be missing it says that, also if the module has a constant of
+/// that name. Only a variable hides it.
+export positional fn is_none(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(node) == .Name and c.word(node, 0) == "none" and c.meaning(c.name("none")).means != .local
+}
+
+/// Whether the module has something of its own by the name `none`, which stands for that beside other numbers.
+export positional fn is_hidden(c: &Checking.Checking) -> bool {
+  return c.meaning(c.name("none")).means != .nothing
+}
+
+/// An optional value: whether it is one, and which. [whole] is both.
+export struct Opened {
+  there: Checking.Found = Checking.Found()
+  value: Checking.Found = Checking.Found()
+  whole: Checking.Found = Checking.Found()
+}
+
+/// The two that [found] is, as if variables held them. Of what follows from whether it is one nothing is learned.
+export positional fn opened(c: &Checking.Checking, found: Checking.Found) -> Opened {
+  let last = sat(Records.count(found) - 1)
+  let values = Records.values(&c, found, false)
+  // The variable that holds it begins with zeros.
+  for nth in 0..=last { Records.zero(&c, Records.leaf(&c, found, nth)) }
+  let after = c.draft.here()
+  let is_long = Records.is_by_length(&c, found.type)
+  if is_long {
+    let most = Records.most_elements(&c, c.row(c.row(found.type).is.of).is.of)
+    c.draft.set_range(c.args.get(values.at + last) else nowhere, Bounds.between(0, most))
+  }
+  let from = c.parts.count
+  for nth in 0..=last {
+    let was = Records.leaf(&c, found, nth)
+    c.kept.push(&c.parts, c.value(c.args.get(values.at + nth) else nowhere, was.type, after))
+  }
+  c.args.truncate(values.at)
+  let own = Records.made(&c, found.type, from)
+  let count = if is_long then sat(last + 1) else last
+  let of = Records.Member(type = inner(&c, found.type), leaves = Spans.Span(at = 0, count = count))
+  let flag = Records.leaf(&c, own, last)
+  return Opened(there = if is_long then is_there(&c, flag) else flag, value = Records.part(&c, own, of), whole = own)
+}
+
+/// The optional view that [found] is, an address, a length and whether there is one. The length says that from here on.
+export positional fn by_length(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  for nth in 0..found.parts.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
+  let there = Records.leaf(&c, found, 2)
+  let count = Records.leaf(&c, found, 1)
+  let none_ = Operators.held(&c, c.number(.u64, greatest(u64), c.draft.here()))
+  let what = Operators.Made(op = .select, range = Bounds.full(.u64), early = true)
+  let own = Operators.put(&c, what, [there.value, count.value, none_.value], count, none_)
+  // The bound in opened holds only when the call gave a view. Otherwise this length is greatest(u64).
+  if c.witness {
+    if let known = &c.draft.about.used()[own.value] { known.present = there.value }
+  }
+  let from = c.parts.count
+  c.kept.push(&c.parts, Records.leaf(&c, found, 0))
+  c.kept.push(&c.parts, own)
+  return Records.made(&c, found.type, from)
+}
+
+// Whether [count] is the length of a view, and not what says that there is none.
+positional fn is_there(c: &Checking.Checking, count: Checking.Found) -> Checking.Found {
+  let what = Operators.Made(op = .unequal, range = Bounds.full(.bool), early = true)
+  let there = Operators.work(&c, what, count, c.number(.u64, greatest(u64), c.draft.here()))
+  c.learned.ask(&c.draft, there.value, .unequal, nowhere, nowhere)
+  return there
+}
+
+/// [found] as something that only its own code may work out, since the variables for what was [opened] stand there.
+export positional fn kept(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  var own = found
+  own.ease = .asked
+  if found.gives == .parts {
+    for nth in 0..found.parts.count {
+      if let one = &c.parts.used()[found.parts.at + nth] { one.ease = .asked }
+    }
+  }
+  return own
+}
+
+/// [found] in a variable of its own if it takes work, unless it may be none itself.
+export positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if found.gives == .value and found.ease != .always and not found.is_formula {
+    var own = found
+    let _ = c.draft.constant_after(own.after, own.kind, 0, c.labels.c)
+    own.fresh = false
+    own.ease = .always
+    own.after = c.draft.here()
+    return own
+  }
+  if found.gives == .parts and not is_one(&c, found.type) and not Records.is_eager(&c, found) {
+    let from = c.parts.count
+    for nth in 0..found.parts.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
+    for nth in 0..found.parts.count {
+      var own = Operators.held(&c, Records.leaf(&c, found, nth))
+      own.ease = .always
+      own.after = c.draft.here()
+      c.kept.push(&c.parts, own)
+    }
+    return Records.made(&c, found.type, from)
+  }
+  return found
+}
+
+/// The value [found] as one of the optional type [type].
+export positional fn some(c: &Checking.Checking, type: u32, found: Checking.Found) -> Checking.Found {
+  let from = c.parts.count
+  Records.add(&c, found)
+  if not Records.is_by_length(&c, type) { c.kept.push(&c.parts, c.number(.bool, 1, c.draft.here())) }
+  return Records.made(&c, type, from)
+}
+
+/// [found] as one of the optional type [type] if each number that it may be is one of those, or else as it is.
+export positional fn widened(c: &Checking.Checking, found: Checking.Found, type: u32) -> Checking.Found {
+  if not c.goes_on() or found.type == type or not is_one(&c, found.type) or not is_one(&c, type) { return found }
+  let from = c.row(found.type).is.of
+  let to = c.row(type).is.of
+  let a = c.row(from).is
+  let b = c.row(to).is
+  if a.form != .plain or b.form != .plain or a.kind != b.kind or a.lanes != b.lanes { return found }
+  if not c.limits(from).within(c.limits(to)) {
+    // A loop is tried with more than may be true, and asks again later.
+    c.asked = true
+    if not c.range(Records.leaf(&c, found, 0)).within(c.limits(to)) { return found }
+  }
+  var own = found
+  own.type = type
+  return own
+}
+
+/// The value of the optional type [type] that is none.
+export positional fn nothing(c: &Checking.Checking, type: u32) -> Checking.Found {
+  let all = Records.leaves(&c, type)
+  let from = c.parts.count
+  for nth in 0..all.count {
+    let of = c.numbers.get(all.at + nth) else Checking.Said()
+    let says = of.kind == .u64 and Records.is_by_length(&c, type)
+    c.kept.push(&c.parts, if says then c.number(.u64, greatest(u64), c.draft.here()) else Records.blank(&c, of))
+  }
+  return Records.made(&c, type, from)
+}
+
+/// The choice between [a], whose code is in the region [yes], and [b] in [no], of which one is none if [spare] says so:
+/// 1 for [a], and 2 for [b]. Whoever reads the numbers of the other knows that it is one, so only that is chosen.
+export positional fn choice(
+  c: &Checking.Checking,
+  ask: Checking.Found,
+  a: Checking.Found,
+  b: Checking.Found,
+  yes: u32,
+  no: u32,
+  spare: u32,
+  answers: Pir.Answers,
+) -> Checking.Found {
+  if spare == 0 or Records.is_by_length(&c, a.type) or not Records.may_both_run(&c, a, b, yes, no) {
+    return Records.choice(&c, ask, a, b, yes, no, answers)
+  }
+  let last = sat(Records.count(a) - 1)
+  let one = Operators.held(&c, Records.leaf(&c, a, last))
+  let two = Operators.held(&c, Records.leaf(&c, b, last))
+  c.draft.hoist(yes)
+  c.draft.hoist(no)
+  let what = Operators.Made(op = .select, range = Bounds.full(.bool), early = true)
+  let there = Operators.put(&c, what, [ask.value, one.value, two.value], one, two)
+  let from = c.parts.count
+  for nth in 0..last { c.kept.push(&c.parts, Records.leaf(&c, if spare == 1 then b else a, nth)) }
+  c.kept.push(&c.parts, there)
+  return Records.made(&c, a.type, from)
+}

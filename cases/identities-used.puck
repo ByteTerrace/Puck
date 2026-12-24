@@ -1,0 +1,92 @@
+/// What the right side of `=>` can take the place of. Each `property` is tried in the interpreter, which takes the code
+/// as it is written, and as machine code, in which the right sides stand. A line with `=>` holds for every input: the
+/// compiler has a proof of it, or there are at most 65536 inputs and it tried them all.
+module IdentitiesUsed
+
+struct Pair { a: u32 b: u64 }
+
+// All numbers of a struct are replaced at once.
+fn turned(p: Pair) -> Pair { return Pair(a = ~p.a, b = ~p.b) }
+identity(p: Pair) { turned(p = turned(p = p)) => p }
+fn turned_twice(a: u32, b: u64) -> u64 {
+  let p = turned(p = turned(p = Pair(a = a, b = b)))
+  return p.b ^ p.a
+}
+property(a: u32, b: u64) { turned_twice(a = a, b = b) == b ^ a }
+
+// And all lanes of a vector.
+fn crossed(v: i32x2) -> i32x2 { return (v.y, v.x) }
+identity(v: i32x2) { crossed(v = crossed(v = v)) => v }
+property(v: i32x2) { crossed(v = crossed(v = crossed(v = v))) == crossed(v = v) }
+
+// Each version of a function has its own, and each has to hold.
+fn set_one(a: T, b: T) -> T where T in unsigned { return if a == 0 then b else a }
+identity(a: T) {
+  set_one(a = a, b = 0) => a
+  set_one(a = 0, b = a) => a
+}
+fn set_ones(x: u256, y: u8) -> u256 { return set_one(a = x, b = 0) ^ set_one(a = 0, b = y) }
+property(x: u256, y: u8) { set_ones(x = x, y = y) == x ^ y }
+
+// A proof goes through no loop with so many turns, but there are only 8 inputs to try.
+fn worn(x: u8 in 0..8) -> u8 {
+  var made = x
+  for turn in 0..200000u32 { made = made ^ u8(turn & 7) }
+  return made
+}
+identity(x: u8 in 0..8) { worn(x = x) => x }
+fn never_worn(x: u8 in 0..8) -> u8 { return worn(x = x) }
+property(x: u8 in 0..8) { never_worn(x = x) == x }
+
+// Of these there is a proof.
+fn down(x: u8, to: u8 in 1..) -> u8 { return x - x % to }
+identity(x: u8, to: u8 in 1..) {
+  down(x = down(x = x, to = to), to = to) => down(x = x, to = to)
+  down(x = x, to = to) => x when x % to == 0
+}
+fn down_twice(x: u8) -> u8 { return down(x = down(x = x, to = 48), to = 48) }
+property(x: u8) { down_twice(x = x) == x / 48 * 48 }
+
+// The condition is known where the code asked it: in an `if` around, or in front with a `return`.
+fn whole_blocks(x: u8, to: u8) -> u8 {
+  if to == 0 or x % to != 0 { return 1 }
+  return down(x = x, to = to)
+}
+property(x: u8, to: u8) { whole_blocks(x = x, to = to) == (if to != 0 and x % to == 0 then x else 1) }
+
+// Or where the numbers say it.
+fn least_of(a: u32, b: u32) -> u32 { return if a < b then a else b }
+identity(a: u32, b: u32) { least_of(a = a, b = b) => a when a < b }
+fn low_byte(x: u8, y: u32) -> u32 { return least_of(a = x, b = y | 256) }
+property(x: u8, y: u32) { low_byte(x = x, y = y) == x }
+
+// What a parameter can be is a condition as well: `x` here may be more than the identity speaks of.
+fn capped(x: u32) -> u32 { return min(x, 1000) }
+identity(x: u32 in 0..=1000) { capped(x = x) => x }
+fn capped_byte(x: u8) -> u32 { return capped(x = x) }
+fn capped_any(x: u32) -> u32 { return capped(x = x) }
+property(x: u32) {
+  capped_byte(x = wrap(u8(x))) == x & 255
+  capped_any(x = x) == min(x, 1000)
+}
+
+// A right side never takes the place of the code that works it out: the function would call itself for ever.
+fn doubled(x: u32) -> u32 { return wrap(x * 2) }
+fn one_more(x: u32) -> u32 { return wrap(x + 1) }
+identity(x: u32) { one_more(x = doubled(x = x)) => odd_of(x = x) }
+fn odd_of(x: u32) -> u32 { return one_more(x = doubled(x = x)) }
+property(x: u32) { odd_of(x = x) == wrap(wrap(x + x) + 1) }
+
+// Nor in a circle, whose two lines know nothing of each other.
+fn taken(x: u8) -> u8 { return wrap(x - 7) }
+fn added(x: u8) -> u8 { return wrap(x + 7) }
+identity(x: u8) { added(x = turned_down(x = x)) => first_way(x = x) }
+fn turned_down(x: u8) -> u8 { return wrap(0 - x) }
+identity(x: u8) { turned_down(x = taken(x = x)) => second_way(x = x) }
+fn first_way(x: u8) -> u8 { return turned_down(x = taken(x = x)) }
+fn second_way(x: u8) -> u8 { return added(x = turned_down(x = x)) }
+fn both_ways(x: u8) -> u8 { return first_way(x = x) ^ second_way(x = x) }
+property(x: u8) {
+  first_way(x = x) == wrap(7 - x)
+  both_ways(x = x) == 0
+}

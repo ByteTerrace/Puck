@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+fn each(do: fn(i: u32)) { do(i = 1) }
+// says E004 placeholder
+fn f(n: u32) -> u32 depth 9 bound 99 { var x: u32 = 0 each(do = (i) { x = f(n = i) }) return x }

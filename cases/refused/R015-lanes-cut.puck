@@ -1,0 +1,6 @@
+// The low bits of a lane can be any number of their type.
+module Limits
+fn cut(v: i64x2) -> i32x2 in 0..=5 {
+  // says R015 placeholder
+  return wrap(i32(v))
+}

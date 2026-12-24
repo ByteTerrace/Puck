@@ -1,0 +1,302 @@
+/// What a `match` says: which variants lead to which of its arms, and that each variant leads to one. How the arms are
+/// walked stands in [Statements].
+module Matches
+import Checking
+import Enums
+import Locals
+import Numbers
+import Pir
+import TellEffects
+import TellResults
+import Records
+import References
+import TellNames
+import TellTypes
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+/// The most variants that are tried one after the other. Among more it is searched.
+export const most_tried: u32 = 16
+
+/// Stops the checker if [found] cannot be asked by the `match` [node], or if its arms do not name each variant once.
+export positional fn verify(c: &Checking.Checking, node: u32, found: Checking.Found) {
+  if not c.goes_on() { return }
+  let is = c.row(found.type).is
+  if (found.gives != .parts and found.gives != .place and found.gives != .sampled)
+      or is.form != .choice
+      or is.marks & (.set | .optional) != .none {
+    TellTypes.matched(&c, node, found)
+    // An else arm is invalid independently of what the match is over.
+    if c.telling and found.type != 0 {
+      var arm = c.after(node, c.first(node))
+      while arm != nowhere bound nowhere {
+        if c.kind(arm) == .Otherwise { TellResults.extra(&c, arm) }
+        arm = c.after(node, arm)
+      }
+    }
+    return
+  }
+  var named: u32 = 0
+  var part = c.after(node, c.first(node))
+  while part != nowhere and c.goes_on() bound nowhere {
+    if c.kind(part) != .Arm { TellResults.extra(&c, part) }
+    let from = named
+    var one = c.first(part)
+    while c.kind(one) == .Name and c.goes_on() bound nowhere {
+      let name = c.word(one, 0)
+      let own = Enums.find(&c, found.type, name) else Types.Part()
+      References.member(&c, References.last(&c, one), found.type, name)
+      if own.name == 0 or is_named(&c, node, one) {
+        TellNames.bad_match_arm(&c, found.type, part, one, own.name != 0)
+      }
+      wrap(named += 1)
+      one = c.after(part, one)
+      if c.kind(one) == .Bindings and (own.type == 0 or wrap(from + 1) != named) {
+        TellNames.no_payload(&c, one, if own.type == 0 then name else "")
+      }
+    }
+    part = c.after(node, part)
+  }
+  if named != length(c.variants(found.type)) { missing(&c, node, found.type) }
+}
+
+// Look for a missing name only on the second walk.
+positional fn missing(c: &Checking.Checking, node: u32, type: u32) {
+  if not c.fault(node) { return }
+  for variant in c.variants(type) {
+    let text = c.text(variant.name)
+    if not any(for at in node..max(node, c.tree.node(node).next) { arm_of(&c, node, at) and c.word(at, 0) == text }) {
+      TellResults.missing(&c, node, text)
+      return
+    }
+  }
+}
+
+// Whether the variant [name] is named by an arm of [node] before it.
+positional fn is_named(c: &Checking.Checking, node: u32, name: u32) -> bool {
+  let text = c.word(name, 0)
+  return any(for at in node..max(node, name) { arm_of(&c, node, at) and c.word(at, 0) == text })
+}
+
+// Whether [at] is a name before the block of an arm of [node].
+positional fn arm_of(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  if c.kind(at) != .Name { return false }
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    if at > part and at < c.child(part, .Block) and c.child(part, .Bindings) > at { return true }
+    part = c.after(node, part)
+  }
+  return false
+}
+
+/// The name that the arm [part] gives the value of its variant, or 0.
+export positional fn names(c: &Checking.Checking, part: u32) -> u32 {
+  let node = c.child(part, .Bindings)
+  return if node == nowhere or c.word(node, 1) == "_" then 0 else c.name(c.word(node, 1))
+}
+
+/// The condition that [one], the number of an enum of [type], is that of a variant which the arm [part] names.
+export positional fn asks(c: &Checking.Checking, part: u32, type: u32, one: Checking.Found) -> Checking.Found {
+  var all = Checking.Found()
+  var name = c.first(part)
+  while c.kind(name) == .Name bound nowhere {
+    let same = is_one(&c, one, number(&c, type, name))
+    all = if all.gives == .nothing then same else Numbers.joined(&c, .bits_or, all, same)
+    name = c.after(part, name)
+  }
+  return all
+}
+
+/// The number of the variant of [type] that the node [name] names.
+export positional fn number(c: &Checking.Checking, type: u32, name: u32) -> i256 {
+  return c.limit_of((Enums.find(&c, type, c.word(name, 0)) else Types.Part()).number)
+}
+
+/// The condition that [one] is [number].
+export positional fn is_one(c: &Checking.Checking, one: Checking.Found, number: i256) -> Checking.Found {
+  return Records.compared(&c, .equal, one, c.number(one.kind, number, c.draft.here()))
+}
+
+/// Which arm of a `match`, counted from 0, the variant with the number [number] leads to.
+export struct Goal { number: i256 arm: u32 }
+
+/// The goals of all variants that the arms of [node] name, in the order of their numbers.
+export positional fn goals(c: &Checking.Checking, node: u32, type: u32) -> [Goal] {
+  let all: &[Goal] = c.kept.zeros(length(c.variants(type)))
+  var count: u32 = 0
+  var arm: u32 = 0
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    var name = c.first(part)
+    while c.kind(name) == .Name bound nowhere {
+      let own = Goal(number = number(&c, type, name), arm = arm)
+      var at = count
+      while at > 0 bound nowhere {
+        let before = all[at - 1] else { break }
+        if before.number < own.number { break }
+        all[at] = before else { break }
+        at -= 1
+      }
+      all[at] = own else { break }
+      wrap(count += 1)
+      name = c.after(part, name)
+    }
+    wrap(arm += 1)
+    part = c.after(node, part)
+  }
+  return all
+}
+
+// ---- A `match` that is a value
+
+/// The `match` that is all of the value of the statement [node], or the block for where that is none, or [nowhere].
+export positional fn value_of(c: &Checking.Checking, node: u32) -> u32 {
+  let kind = c.kind(node)
+  if kind != .Let and kind != .Var and kind != .Assign and kind != .Return { return nowhere }
+  let last = c.part(node, max(c.count(node), 1) - 1)
+  return if c.kind(last) == .Match or c.kind(last) == .Block then last else nowhere
+}
+
+/// Whether [at] is the last statement of an arm of the `match` [node], whose value that arm has.
+export positional fn is_end(c: &Checking.Checking, node: u32, at: u32) -> bool {
+  if c.kind(at) != .Value { return false }
+  if c.kind(node) != .Match { return false }
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    if last_of(&c, part) == at { return true }
+    part = c.after(node, part)
+  }
+  return false
+}
+
+/// The first arm of [node] that ends with a value, or [nowhere].
+export positional fn valued(c: &Checking.Checking, node: u32) -> u32 {
+  var part = c.after(node, c.first(node))
+  while part != nowhere and c.kind(last_of(&c, part)) != .Value bound nowhere { part = c.after(node, part) }
+  return part
+}
+
+/// The last statement of the arm [part], or [nowhere].
+export positional fn last_of(c: &Checking.Checking, part: u32) -> u32 {
+  let block = c.child(part, .Block)
+  return c.part(block, max(c.count(block), 1) - 1)
+}
+
+/// The value of the `match` that was worked out last.
+export positional fn given(c: &Checking.Checking) -> Checking.Found {
+  let own = c.valued.get(c.valued.count - 1) else { return Checking.Found() }
+  if own.into == nowhere { return own.found }
+  let from = c.args.count
+  let all = Locals.values_of(&c, own.into)
+  for nth in 0..all.count { c.kept.push(&c.args, (c.locals.get(all.at + nth) else Checking.Local()).value) }
+  let values = Checking.args_of(&c, from, c.args.count)
+  c.args.truncate(from)
+  var type = own.type
+  type.type = if type.kind == .none then type.type else c.plain(type.kind)
+  var found = Records.given(&c, type, values, c.draft.here())
+  found.fresh = false
+  return found
+}
+
+/// Whether each arm of the `match` [node] only says a value. Then [Expressions] works it out where it stands. The block
+/// of a call is walked when the whole expression was, and what an arm calls by a name is gone by then.
+export positional fn only_says(c: &Checking.Checking, node: u32) -> bool {
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    let block = c.child(part, .Block)
+    let one = c.first(block)
+    if c.count(block) != 1 or c.kind(one) != .Value or c.count(one) != 1 { return false }
+    let hands = any(for at in one..max(one, c.tree.node(one).next) { c.kind(at) == .Handed })
+    if hands and names(&c, part) != 0 { return false }
+    part = c.after(node, part)
+  }
+  return true
+}
+
+/// Whether the arms of the `match` [node] ran, so that [given] has its value.
+export positional fn is_done(c: &Checking.Checking, node: u32) -> bool {
+  let own = c.valued.get(c.valued.count - 1) else { return false }
+  return own.node == node and own.into != nowhere
+}
+
+/// The value of the `match` [node] in the middle of an expression, of which some arm does more than say one. So its
+/// statements ran before all of that. [Statements] tries the expression out first, and gets the type that is asked for
+/// here. Then it runs the arms, and comes back.
+export positional fn inside(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  if is_done(&c, node) { return given(&c) }
+  if c.in_constant() { return TellEffects.query(&c, node) }
+  if let own = &c.valued.used()[c.valued.count - 1] {
+    if own.node == node {
+      own.type = if want.type != 0 then Records.said(&c, want.type) else Checking.Said()
+      c.stop(.match_in_an_expression, node)
+      return Checking.Found()
+    }
+  }
+  refuse(&c, node)
+  return Checking.Found()
+}
+
+/// Tells of the first arm of the `match` [node] that does more than say a value, or gives none, where something else of
+/// the expression around would have to run before it.
+export positional fn refuse(c: &Checking.Checking, node: u32) {
+  if valued(&c, node) == nowhere { TellTypes.no_arm(&c, node) return }
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    if c.count(c.child(part, .Block)) == 0 { TellTypes.empty_arm(&c, part) }
+    part = c.after(node, part)
+  }
+  TellTypes.busy_arm(&c, node)
+}
+
+/// The `match` in the middle of what the statement [node] works out of which some arm does more than say a value, or
+/// [nowhere]. Its arms run before all of that, so only names may stand in front of it, and nothing on the way to it may
+/// say whether it runs.
+export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
+  let kind = c.kind(node)
+  if kind != .Let and kind != .Var and kind != .Assign and kind != .Return and kind != .Call and kind != .Value {
+    return nowhere
+  }
+  let end = c.tree.node(node).next
+  var to = wrap(node + 1)
+  while to < end and (c.kind(to) != .Match or only_says(&c, to)) bound nowhere {
+    let what = c.kind(to)
+    // Blocks have statements of their own.
+    if what == .Handed or what == .Block { return nowhere }
+    to = if what == .Match then c.tree.node(to).next else wrap(to + 1)
+  }
+  if to >= end { return nowhere }
+  var at = node
+  while at != to bound nowhere {
+    var part = c.first(at)
+    while c.tree.node(part).next <= to bound nowhere {
+      if not is_still(&c, part, c.kind(at) == .Invoke) { return nowhere }
+      part = c.after(at, part)
+    }
+    at = part
+    let what = c.kind(at)
+    // Beside an operator that runs both sides, or inside a call, the match can run before it.
+    let is_op = what == .Unary
+        or what == .Element
+        or what == .Select
+        or (what == .Binary and c.own(at) != "and" and c.own(at) != "or")
+    if at != to and not is_op and what != .Invoke and what != .Group and what != .Arguments and what != .Argument {
+      return nowhere
+    }
+  }
+  return to
+}
+
+// Whether [part] stays the same and cannot fail whatever runs before it. Of what [is_called] it may be the name.
+positional fn is_still(c: &Checking.Checking, part: u32, is_called: bool) -> bool {
+  for at in part..max(part, c.tree.node(part).next) {
+    let kind = c.kind(at)
+    let holds = kind == .Argument
+        or kind == .Group
+        or kind == .Bindings
+        or (is_called and at == part and kind == .Select)
+    let names = kind == .Name or kind == .Number or kind == .Text or kind == .NamedType
+    if not holds and not names { return false }
+  }
+  return true
+}

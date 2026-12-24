@@ -1,0 +1,948 @@
+/// Arithmetic on what expressions give: which type two numbers meet in, what an operator makes of them, and whether
+/// that is proved to fit. All of it is about numbers that were found already, so nothing here looks at the tree.
+/// `Fixed` has the operators of fixed-point numbers.
+module Numbers
+import Edges
+import Witnesses
+import Bounds
+import Checking
+import Counts
+import Elses
+import Fixed
+import Kinds
+import Learned
+import Limbs
+import Longs
+import Pir
+import TellEffects
+import TellMath
+import Operators
+import Reals
+import Sums
+import TellRanges
+import TellTypes
+
+const nowhere: u32 = Pir.nowhere
+
+// The types that numbers meet in where neither of theirs holds both, the first that does: from those of signed
+// numbers, and from all others.
+const meeting_places: [[Kinds.Kind; 6]; 2] = [
+  [.u64, .i64, .u128, .i128, .u256, .i256],
+  [.i64, .u64, .i128, .u128, .i256, .u256],
+]
+
+/// The first of these types that holds all of [range], or none. One of 256 bits is among them only where [grows].
+export positional fn wider(signed: bool, range: Bounds.Range, grows: bool) -> Kinds.Kind {
+  return first(for kind in meeting_places[if signed then 1 else 0] where (grows or not Limbs.is_wide(kind))
+      and range.within(Bounds.full(kind)))
+      else .none
+}
+
+// Whether what is made of numbers of these types may have 256 bits, as [want] says.
+positional fn grows(want: Checking.Want, a: Kinds.Kind, b: Kinds.Kind) -> bool {
+  return want.is_wide or want.is_sum or a.bytes() > 16 or b.bytes() > 16
+}
+
+/// The type that [a] and [b] are both worked out in where an operator gives what numbers without an end would, as
+/// [want] says.
+export positional fn meeting(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  want: Checking.Want,
+) -> Kinds.Kind {
+  return meeting_in(a, b, c.range(a), c.range(b), want)
+}
+
+/// The same where [a] lies in [x] and [b] in [y], which is known only where they were worked out.
+export positional fn meeting_in(
+  a: Checking.Found,
+  b: Checking.Found,
+  x: Bounds.Range,
+  y: Bounds.Range,
+  want: Checking.Want,
+) -> Kinds.Kind {
+  if a.kind == b.kind or y.within(Bounds.full(a.kind)) { return a.kind }
+  if x.within(Bounds.full(b.kind)) { return b.kind }
+  return wider(a.kind.is_signed() and b.kind.is_signed(), x.join(y), grows(want, a.kind, b.kind))
+}
+
+// ---- Operators
+
+// What an operator of two numbers is, beside its name.
+struct Sort {
+  op: Pir.Op
+  checks: bool = false   // Whether it can leave its type.
+  divides: bool = false
+  shifts: bool = false
+  ease: Checking.Ease = .always
+  early: bool = false
+}
+
+const sorts: [Sort] = [
+  Sort(op = .add, checks = true, ease = .early, early = true),
+  Sort(op = .subtract, checks = true, ease = .early, early = true),
+  Sort(op = .multiply, checks = true, ease = .asked),
+  Sort(op = .divide, divides = true, ease = .asked),
+  Sort(op = .remainder, divides = true, ease = .asked),
+  Sort(op = .shift_left, shifts = true, ease = .asked),
+  Sort(op = .shift_right, shifts = true, ease = .asked)
+]
+
+positional fn sort(op: Pir.Op) -> Sort {
+  return first(for one in sorts where one.op == op) else Sort(op = op)
+}
+
+/// The operator [op] of two numbers whose types are known, as [want] asks. [node] is where it stands.
+export positional fn operate(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: Checking.Found,
+  right: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  if left.gives == .nothing or right.gives == .nothing {
+    TellTypes.no_number(&c, node, if left.gives == .nothing then left else right)
+    return Checking.Found()
+  }
+  if left.kind.is_float() or right.kind.is_float() {
+    if want.mode == .saturate { c.stop(.sat_of_other_values, node) }
+    return Reals.operate(&c, op, left, right, node)
+  }
+  if left.kind.is_fixed() or right.kind.is_fixed() { return Fixed.operate(&c, op, left, right, want, node) }
+  if not left.kind.is_integer() or not right.kind.is_integer() {
+    TellTypes.no_number(&c, node, if left.kind.is_integer() then right else left)
+    return Checking.Found()
+  }
+  if Longs.is_one(&c, left) or Longs.is_one(&c, right) {
+    if want.is_sum { return Longs.sum(&c, op, left, right, node) }
+    c.stop(.more_than_256_bits, node)
+    return Checking.Found()
+  }
+  var a = left
+  var b = right
+  let own = sort(op)
+  if want.exact {
+    let both = meeting(&c, a, b, want)
+    if both == .none and want.is_sum { return Longs.sum(&c, op, left, right, node) }
+    if both == .none {
+      let _ = TellMath.together(&c, node)
+      return Checking.Found()
+    }
+    let is_cut = a.kind != b.kind
+        and (Operators.is_cut(&c, a, both) or (not own.shifts and Operators.is_cut(&c, b, both)))
+    let kind = if Operators.width(Operators.said(a)) >= Operators.width(Operators.said(b)) then Operators.said(a)
+        else Operators.said(b)
+    // The count of a shift says nothing of the type that this gives.
+    let same = if own.shifts then Operators.turn_both(&c, left, right, both)
+        else Operators.beside(&c, left, right, both)
+    a = same.a
+    b = same.b
+    let made = whole(&c, op, a, b, want, node)
+    return exact(&c, made, if own.shifts then Operators.said(left) else kind, is_cut)
+  } else if own.shifts {
+    if c.range(b).within(Bounds.full(a.kind)) { b = Operators.turn(&c, b, a.kind) }
+  } else {
+    let same = common(&c, a, b)
+    a = same.a
+    b = same.b
+  }
+  if a.kind != b.kind and not own.shifts {
+    let _ = TellTypes.together(&c, node, a, b)
+    return Checking.Found()
+  }
+  return whole(&c, op, a, b, want, node)
+}
+
+// [found], which is the sum of a [kind] in the source. With [is_cut] it is another number in a wider type.
+positional fn exact(c: &Checking.Checking, found: Checking.Found, kind: Kinds.Kind, is_cut: bool) -> Checking.Found {
+  var own = found
+  own.said = if kind == found.kind then .none else kind
+  if not is_cut { return own }
+  own.is_cut = true
+  if own.gives == .value { if let known = &c.draft.about.used()[own.value] { known.is_cut = true } }
+  return own
+}
+
+/// [a] and [b] in the type of the one that can hold all that the type of the other can, if one can.
+export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Operators.Both {
+  if c.chooses or a.kind == b.kind or not a.kind.is_integer() or not b.kind.is_integer() { return (a, b) }
+  if Bounds.full(b.kind).within(Bounds.full(a.kind)) { return (a, Operators.into(&c, b, a.kind)) }
+  if Bounds.full(a.kind).within(Bounds.full(b.kind)) { return (Operators.into(&c, a, b.kind), b) }
+  return (a, b)
+}
+
+// The most sums and conversions around a name that [is_named] looks through.
+const most_around: u32 = 64
+
+// Whether [found] is a value with a name, or one beside a number or in another type.
+positional fn is_named(c: &Checking.Checking, found: Checking.Found) -> bool {
+  if not found.fresh { return true }
+  var value = found.value
+  for _ in 0..most_around {
+    let at = c.draft.code.maker(value)
+    let step = c.draft.code.step(at)
+    if step.op != .convert and step.op != .add and step.op != .subtract { return false }
+    let is_first = step.op == .convert or c.draft.known(c.draft.code.read_at(at, 1))[0].range.is_one()
+    if not is_first and not c.draft.known(c.draft.code.read_at(at, 0))[0].range.is_one() { return false }
+    if c.draft.known(value)[0].fresh & (if is_first then 1 else 2) == 0 { return true }
+    value = c.draft.code.read_at(at, if is_first then 0 else 1)
+  }
+  return false
+}
+
+// Whether the sum [op] of [a] and [b] can be worked out by a formula for [Bounds.result] that says less than all.
+positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Bounds.Range {
+  var made = Bounds.result(op, c.range(a), c.range(b))
+  if op == .add and a.gives == .value and b.gives == .value {
+    let is_one = is_named(&c, a)
+    let is_other = is_named(&c, b)
+    let one = c.learned.filled(&c.draft, a.value, b.value, is_one)
+    var all = one.meet(c.learned.filled(&c.draft, b.value, a.value, is_other))
+    // What is not enough for the type is worth a longer look, so that `a + (left - told)` holds as it does where the
+    // part has a name.
+    if not (is_one and is_other) and not made.meet(all).within(Bounds.full(a.kind)) {
+      all = all.meet(c.learned.filled(&c.draft, a.value, b.value, true))
+      all = all.meet(c.learned.filled(&c.draft, b.value, a.value, true))
+    }
+    if c.witness { Witnesses.pair(&c, .sum, a.value, b.value, all) }
+    let near = made.meet(all)
+    if not near.is_empty() { made = near }
+  }
+  let it = middle(&c, op, a, b)
+  if it.low != nowhere {
+    let low = c.learned.range(&c.draft, it.low).low
+    return made.meet(Bounds.Range(low = low, high = c.learned.range(&c.draft, it.high).high.minus(Edges.of(it.less))))
+  }
+  if op == .subtract and (a.gives == .value) != (b.gives == .value) {
+    return made.meet(Bounds.result(op, c.proved(a), c.proved(b)))
+  }
+  if a.gives != .value or b.gives != .value { return made }
+  if op == .multiply and Operators.is_same(&c, a.value, b.value) { return made.meet(Bounds.from(Edges.End())) }
+  if op == .subtract {
+    let apart = c.learned.apart(&c.draft, a.value, b.value)
+    if c.witness { Witnesses.pair(&c, .difference, a.value, b.value, apart) }
+    return made.meet(apart)
+  }
+  if op != .add { return made }
+  let is_plain = made.within(Bounds.full(a.kind))
+  let both = made.meet(
+    if is_plain then c.learned.narrowed(&c.draft, a.value, b.value) else c.learned.together(&c.draft, a.value, b.value),
+  )
+  if c.witness and not both.is_empty() { Witnesses.pair(&c, .sum, a.value, b.value, both) }
+  return if both.is_empty() then made else both
+}
+
+// The numbers that a middle lies between, if [low] is there, and how much less than [high] it is.
+positional struct Middle { low: u32 high: u32 less: i256 }
+
+const no_middle: Middle = Middle(nowhere, nowhere, 0)
+
+// The middle that [op] makes, as `low + (high - low) / k` or `(low + high) / 2` of numbers that are not negative.
+positional fn middle(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Middle {
+  if a.gives != .value { return no_middle }
+  if op == .add { return if b.gives == .value then spread(&c, a.value, b.value) else no_middle }
+  if op != .divide and op != .shift_right { return no_middle }
+  if b.gives != .number or b.range != Bounds.exactly(if op == .divide then 2 else 1) { return no_middle }
+  let maker = c.draft.code.maker(Learned.plain(&c.draft, a.value))
+  let sum = c.draft.code.step(maker)
+  let low = c.draft.code.read_at(maker, 0)
+  let high = c.draft.code.read_at(maker, 1)
+  let is_low = sum.op == .add and sum.mode == .proved and c.learned.range(&c.draft, low).low.near() >= 0
+  if not is_low or c.learned.range(&c.draft, high).low.near() < 0 { return no_middle }
+  return if c.learned.proves(&c.draft, low, 0, high) then between(&c, low, high, true) else between(&c, high, low, true)
+}
+
+// The same for `low + part` or `part + low`, where `part` is a part of what lies between that and a higher number.
+positional fn spread(c: &Checking.Checking, a: u32, b: u32) -> Middle {
+  let code = &c.draft.code
+  for nth in 0..2 {
+    let low = if nth == 0 then a else b
+    let maker = code.maker(Learned.plain(&c.draft, if nth == 0 then b else a))
+    let step = code.step(maker)
+    let by = c.draft.known(code.read_at(maker, 1))[0].range
+    let least = if step.op == .divide then 1 else 0
+    if (step.op != .divide and step.op != .shift_right) or not by.is_one() or by.low.near() < least { continue }
+    let whole = code.maker(Learned.plain(&c.draft, code.read_at(maker, 0)))
+    let from = Learned.plain(&c.draft, code.read_at(whole, 1))
+    let step_ = code.step(whole)
+    if step_.op != .subtract or step_.mode != .proved or from != Learned.plain(&c.draft, low) { continue }
+    return between(&c, low, code.read_at(whole, 0), by.low.near() > least)
+  }
+  return no_middle
+}
+
+// What lies between [low] and [high], if they are known to stand in that order. A true part of the way between two that
+// differ does not reach the end.
+positional fn between(c: &Checking.Checking, low: u32, high: u32, parts: bool) -> Middle {
+  if not c.learned.proves(&c.draft, low, 0, high) { return no_middle }
+  return Middle(low, high, if parts and c.learned.proves(&c.draft, low, 1, high) then 1 else 0)
+}
+
+// Where [op] of [a] and [b] lies, of which [made] is known, by what claims say of sums that they are in.
+positional fn claimed(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  made: Bounds.Range,
+) -> Bounds.Range {
+  if c.learned.known.count == 0 or (op != .add and op != .subtract) { return made }
+  if a.gives == .value and b.gives == .number and Learned.is_whole(&c.draft, a.value) {
+    let own = Sums.total(&c.learned, &c.draft, a.value, nowhere, 0).meet(c.range(a))
+    let all = if own.is_empty() then made else made.meet(Bounds.result(op, own, b.range))
+    return if all.is_empty() then made else all
+  }
+  if a.gives != .value or b.gives != .value or not Learned.is_whole(&c.draft, a.value) { return made }
+  let all = made.meet(Sums.total(&c.learned, &c.draft, a.value, b.value, if op == .add then 1 else -1))
+  return if all.is_empty() then made else all
+}
+
+// The operator [op] of two whole numbers of one type, and what is known of its result beside them.
+positional fn whole(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  let ends = middle(&c, op, a, b)
+  let found = worked(&c, op, a, b, want, node)
+  if ends.low != nowhere and found.gives == .value {
+    c.learned.learn(&c.draft, ends.low, 0, found.value)
+    c.learned.learn(&c.draft, found.value, ends.less, ends.high)
+  }
+  if op == .remainder and found.gives == .value and b.gives == .value and c.range(b).low.near() >= 1 {
+    c.learned.learn(&c.draft, found.value, 1, b.value)
+  }
+  return found
+}
+
+// The types that a number shifted down is worked out in where the count can go past its own.
+const longer_ones: [[Kinds.Kind; 4]; 2] = [[.u32, .u64, .u128, .u256], [.i32, .i64, .i128, .i256]]
+
+// The first of these that has more bits than a count in [count] takes from a number of [kind], or none if that has so
+// many itself or no type does. One of 256 bits is among them only where [grows].
+positional fn longer(kind: Kinds.Kind, count: Bounds.Range, grows: bool) -> Kinds.Kind {
+  let most = count.high.near()
+  if count.low.near() < 0 or most < Operators.width(kind) { return .none }
+  return first(for one in longer_ones[if kind.is_signed() then 1 else 0] where most < Operators.width(one)
+      and (grows or not Limbs.is_wide(one)))
+      else .none
+}
+
+positional fn worked(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: Checking.Found,
+  right: Checking.Found,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  var a = left
+  var b = right
+  let own = sort(op)
+  if own.divides { b = Elses.nonzero(&c, b) }
+  // Worked out exactly, a number has as many bits as the count can take away: `(a + b) >> 8` is the carry of two `u8`.
+  let long = if op == .shift_right and want.exact then longer(a.kind, c.range(b), grows(want, a.kind, a.kind))
+      else .none
+  if long != .none {
+    if Limbs.is_wide(long) { c.outside("arithmetic past 128 bits in the function body") }
+    let is_cut = Operators.is_cut(&c, a, long)
+    let same = Operators.turn_both(&c, a, b, long)
+    a = exact(&c, same.a, left.kind, is_cut)
+    b = same.b
+  }
+  let kind = a.kind
+  let full = Bounds.full(kind)
+  let x = c.range(a)
+  let y = c.range(b)
+  if c.witness {
+    Witnesses.within(&c, .guard, a, x)
+    Witnesses.within(&c, .guard, b, y)
+  }
+  if own.shifts and not y.within(Bounds.between(0, i256(Operators.width(kind)) - 1)) {
+    return TellMath.shift(&c, node, a, b, Operators.width(kind))
+  }
+  if own.divides and not y.excludes_zero() {
+    return TellMath.divisor(&c, node, a, b, true)
+  }
+  // The least number of a signed type has no opposite there.
+  // The four-word remainder is taken on unsigned magnitudes. No signed quotient has to fit.
+  let needs_quotient = op == .divide or (op == .remainder and kind != .i256)
+  let has_minus_one = y.low.near() <= -1 and y.high.near() >= -1
+  let flips = needs_quotient and kind.is_signed() and x.low == full.low and has_minus_one
+  if flips and not want.exact and not c.spreads {
+    return TellMath.division(&c, node, a)
+  }
+  let made = claimed(&c, op, a, b, exactly(&c, op, a, b))
+  let fits = made.within(full)
+  if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
+    let all = if flips then made.join(Bounds.only(full.low.turned())) else made
+    let may_grow = grows(want, a.kind, b.kind) or (flips and (op == .remainder or c.fails))
+    let wide = wider(kind.is_signed(), x.join(y).join(all), may_grow)
+    if wide == .none and want.is_sum and not flips { return Longs.sum(&c, op, a, b, node) }
+    if wide == .none {
+      let _ = TellMath.together(&c, node)
+      return a
+    }
+    if wide.bytes() > 16 and kind.bytes() <= 16 { c.outside("arithmetic past 128 bits in the function body") }
+    let is_cut = Operators.is_cut(&c, a, wide) or Operators.is_cut(&c, b, wide)
+    let same = Operators.turn_both(&c, a, b, wide)
+    if same.a.gives == .number and same.b.gives == .number { return folded(&c, op, .proved, same.a, same.b, node) }
+    let p = Operators.held(&c, same.a)
+    let q = Operators.held(&c, same.b)
+    let by = if own.divides and wide.bytes() <= 16 then Operators.proved(&c, q, true, nowhere) else q.value
+    let lhs = if own.divides and wide.bytes() <= 16 and wide.is_signed() and (has_minus_one or x.low.near() >= 0)
+        then Operators.proved(&c, p, true, nowhere)
+        else p.value
+    let found = Operators.put(
+      &c,
+      Operators.Made(op = op, range = made, ease = own.ease, early = own.early),
+      [lhs, by],
+      p,
+      q,
+    )
+    return exact(&c, if fits then Operators.turn(&c, found, kind) else found, kind, is_cut)
+  }
+  var mode: Pir.Mode = .proved
+  if (not fits and (own.checks or op == .shift_left)) or (op == .shift_left and made.is_empty()) {
+    mode = if op == .shift_left then .wrap else want.mode
+  }
+  if mode == .proved and own.checks and not fits and not c.tries {
+    let _ = TellMath.sum(&c, node, kind, made)
+    return a
+  }
+  if a.gives == .number and b.gives == .number { return folded(&c, op, mode, a, b, node) }
+  let range = if fits or c.tries then made else if mode == .saturate then made.saturate(full) else full
+  let ease: Checking.Ease = if own.checks and (mode == .wrap or (want.mode == .wrap and c.fails)) then .always
+      else if op == .shift_right and b.gives == .number then .always
+      else if own.checks and mode == .saturate then .asked
+      else own.ease
+  let what = Operators.Made(op = op, mode = mode, range = range, ease = ease, early = own.early and mode == .proved)
+  if op == .divide and kind.is_signed() and y.low.near() <= 0 and y.high.near() >= -1 {
+    c.outside("signed division when the divisor range includes `-1` and `0` in the function body")
+  }
+  if op == .remainder and kind.is_signed() and (x.low.near() < 0 or y.low.near() <= 0) {
+    c.outside(TellEffects.negative_remainder)
+  }
+  if not own.divides and not own.shifts and mode != .saturate {
+    let sum = Operators.work(&c, what, a, b)
+    if own.checks and want.mode == .wrap {
+      if let known = &c.draft.about.used()[sum.value] { known.is_free = true }
+    }
+    return sum
+  }
+  let p = Operators.held(&c, a)
+  let q = Operators.held(&c, b)
+  let reads = stack([u32; 2])
+  reads[0] = p.value
+  if kind.bytes() > 16 {
+    // Its words need no proof.
+    reads[1] = q.value
+  } else if own.divides or own.shifts {
+    reads[1] = Operators.proved(&c, q, true, nowhere)
+    if own.divides and kind.is_signed() and (has_minus_one or x.low.near() >= 0) {
+      reads[0] = Operators.proved(&c, p, true, nowhere)
+    }
+  } else {
+    reads[0] = Operators.proved(&c, p, false, nowhere)
+    reads[1] = Operators.proved(&c, q, false, nowhere)
+  }
+  return Operators.put(&c, what, reads, p, q)
+}
+
+// The number that [op] makes of two that are known.
+positional fn folded(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  mode: Pir.Mode,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  let x = a.range.low
+  let y = if op == .shift_left then Edges.power(clamp(b.range.low.near(), 0, 255)) else b.range.low
+  let does: Pir.Op = if op == .shift_left then .multiply else op
+  let exact: Edges.End? = Bounds.number(does, x, y)
+  if exact == none and (does != .multiply or mode == .proved) {
+    return TellMath.sum(&c, node, a.kind, Bounds.result(op, a.range, b.range))
+  }
+  // Of a product that is no end only the low bits are asked, or on which side it goes past its type.
+  let made = exact else x.times(y)
+  let low = if exact == none then Edges.read(a.kind, wrap(x.at * y.at)) else made
+  let kept = if mode == .saturate then Bounds.only(made).saturate(Bounds.full(a.kind)).low
+      else Bounds.cyclic(a.kind, low)
+  var found = c.number_of(a.kind, kept, b.after)
+  found.is_cut = mode == .saturate and kept != made
+  return found
+}
+
+/// The comparison [op] of two numbers. Those of different types meet in one that holds both.
+export positional fn compared(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: Checking.Found,
+  right: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  var a = left
+  var b = right
+  if not c.goes_on() { return Checking.Found() }
+  if a.gives == .nothing or b.gives == .nothing { return TellTypes.no_comparison(&c, node) }
+  if a.kind.is_float() or b.kind.is_float() { return Reals.compared(&c, op, a, b, node) }
+  if Longs.is_one(&c, a) or Longs.is_one(&c, b) {
+    if not a.kind.is_integer() or not b.kind.is_integer() { TellTypes.no_pair(&c, node, a, b) }
+    return Longs.compared(&c, op, a, b)
+  }
+  if a.kind.is_fixed() or b.kind.is_fixed() { return Fixed.compared(&c, op, a, b, node) }
+  if a.kind != b.kind {
+    if not a.kind.is_integer() or not b.kind.is_integer() {
+      TellTypes.no_pair(&c, node, a, b)
+      return Checking.Found()
+    }
+    let both = meeting(&c, a, b, Checking.Want(is_sum = true))
+    if both == .none { return Longs.compared(&c, op, a, b) }
+    if both != a.kind and both != b.kind {
+      c.outside("comparisons that require a wider integer type in the function body")
+    }
+    let same = Operators.beside(&c, left, right, both)
+    a = same.a
+    b = same.b
+  }
+  if a.kind == .ptr {
+    if op != .equal and op != .unequal { TellTypes.no_address_order(&c, node) }
+    a = converted(&c, a, .u64, .proved, node)
+    b = converted(&c, b, .u64, .proved, node)
+  }
+  if not a.kind.is_integer() and a.kind != .bool {
+    TellTypes.no_pair(&c, node, a, b)
+  }
+  if not c.goes_on() { return Checking.Found() }
+  if a.gives == .number and b.gives == .number {
+    return c.number(.bool, if Bounds.holds(op, a.range.low, b.range.low) then 1 else 0, b.after)
+  }
+  let x = Operators.held(&c, a)
+  let y = Operators.held(&c, b)
+  let made = Operators.put(
+    &c,
+    Operators.Made(op = op, range = Bounds.full(.bool), early = true),
+    [x.value, y.value],
+    x,
+    y,
+  )
+  c.learned.ask(&c.draft, made.value, op, x.value, y.value)
+  return made
+}
+
+/// `and` or `or` of two conditions that both are there, or `not` of one.
+export positional fn joined(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Checking.Found {
+  if op == .complement and a.gives == .number { return c.number(.bool, 1 - clamp(a.range.low.near(), 0, 1), a.after) }
+  let x = Operators.held(&c, a)
+  let y = Operators.held(&c, b)
+  let what = Operators.Made(op = op, range = Bounds.full(.bool))
+  let made = Operators.work(&c, what, x, y)
+  c.learned.ask(&c.draft, made.value, op, x.value, y.value)
+  return made
+}
+
+/// `and` or `or` of [a] and of [b], whose code is in the region [own]: that is only asked where [a] says so, or runs
+/// all the same where it can.
+export positional fn met(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  own: u32,
+) -> Checking.Found {
+  if b.ease != .asked and Counts.is_free(&c, own) {
+    c.draft.hoist(own)
+    return joined(&c, op, a, b)
+  }
+  let is_and = op == .bits_and
+  let first = c.draft.constant(.bool, 0, c.labels.c)
+  let was = c.draft.open()
+  let known = if is_and then first else c.draft.constant(.bool, 1, c.labels.c)
+  let other = c.draft.shut(was)
+  c.draft.end(own, Pir.Step(op = .yield), [b.value])
+  c.draft.end(other, Pir.Step(op = .yield), [known])
+  let made = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
+  let at = c.draft.branch(a.value, if is_and then own else other, if is_and then other else own, [made], .learnt)
+  Counts.join(&c, at)
+  c.learned.ask(&c.draft, made, op, a.value, b.value)
+  return chosen(&c, made, a, b, c.plain(.bool), at)
+}
+
+/// What a branch at [at] gave as the value of an expression.
+export positional fn chosen(
+  c: &Checking.Checking,
+  made: u32,
+  a: Checking.Found,
+  b: Checking.Found,
+  type: u32,
+  at: u32,
+) -> Checking.Found {
+  if let known = &c.draft.about.used()[made] { known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0) }
+  var found = c.value(made, type, at)
+  found.fresh = true
+  found.ease = .asked
+  return found
+}
+
+/// [found] in a place of the type [to], within its limits.
+export positional fn placed(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  to: Checking.Said,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return found }
+  let one = if Longs.is_one(&c, found) then Longs.fitted(&c, found, to.kind, node)
+      else settled(&c, found, to.kind, node)
+  var own = if to.kind.is_fixed() and one.kind.is_integer() then Fixed.placed(&c, one, to.kind, node) else one
+  if own.kind != to.kind and not (own.kind.is_integer() and to.kind.is_integer()) {
+    let _ = TellTypes.mismatch(&c, node, own, to.type)
+    return own
+  }
+  if own.kind != to.kind { own = Elses.within(&c, own, Bounds.full(to.kind)) }
+  let range = c.range(own)
+  if to.limits != Bounds.full(to.kind) { c.asked = true }
+  if own.kind != to.kind and not range.within(Bounds.full(to.kind)) {
+    var fits = own
+    fits.kind = to.kind
+    fits.type = to.type
+    return TellMath.fit(&c, node, own, to.kind, fits)
+  }
+  if c.fails and own.gives == .value and not range.within(to.limits) {
+    return Elses.within(&c, Operators.into(&c, own, to.kind), to.limits)
+  }
+  if not range.within(to.limits) and not c.tries {
+    TellRanges.fit(&c, node, to.kind, range, to.limits)
+    return own
+  }
+  if c.witness { Witnesses.within(&c, .stored, own, to.limits) }
+  return Operators.into(&c, own, to.kind)
+}
+
+/// Whether [found] is a number without a type.
+export positional fn is_bare(found: Checking.Found) -> bool { return found.gives == .whole or found.gives == .fraction }
+
+/// [found] with the type [kind], if it is a number without one.
+export positional fn settled(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  kind: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  if not is_bare(found) { return found }
+  // A place that takes fractions would have taken what the division dropped.
+  if found.gives == .whole and found.digits != 0 and not kind.is_integer() { TellTypes.division(&c, node, kind) }
+  if kind.is_float() { return Reals.number(&c, found, kind, node) }
+  if kind.is_fixed() { return Fixed.number(&c, found, kind, node) }
+  if not kind.is_integer() or found.gives == .fraction {
+    TellTypes.numeric(&c, node, found, kind)
+    return found
+  }
+  if not found.range.within(Bounds.full(kind)) {
+    TellTypes.too_large(&c, node, kind)
+    return found
+  }
+  return c.number_of(kind, found.range.low, found.after)
+}
+
+/// [found] beside a value of [kind], where operators give what numbers without an end would: one that is too large for
+/// that type has the first that holds it.
+export positional fn beside(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  kind: Kinds.Kind,
+  node: u32,
+) -> Checking.Found {
+  // An integer and a fraction give a number with a fixed point, worked out as one.
+  if found.gives == .fraction and kind.is_integer() {
+    let _ = TellTypes.fraction(&c, node, kind)
+    return found
+  }
+  if found.gives != .whole or not kind.is_integer() or found.range.within(Bounds.full(kind)) {
+    return settled(&c, found, kind, node)
+  }
+  let wide = wider(kind.is_signed(), found.range, true)
+  return settled(&c, found, if wide == .none then kind else wide, node)
+}
+
+/// What `kind(...)` makes of [from], with [mode] for what does not fit. Where nothing says what becomes of that, an
+/// `else` around is taken.
+export positional fn converted(
+  c: &Checking.Checking,
+  from: Checking.Found,
+  kind: Kinds.Kind,
+  mode: Pir.Mode,
+  node: u32,
+) -> Checking.Found {
+  let is_asked = mode == .proved and from.kind.is_integer() and kind.is_integer()
+  let a = if is_asked then Elses.within(&c, from, Bounds.full(kind)) else from
+  if a.kind.is_float() or kind.is_float() { return Reals.converted(&c, a, kind, node) }
+  if a.kind.is_fixed() or kind.is_fixed() { return Fixed.converted(&c, a, kind, node) }
+  if not c.goes_on() or a.kind == kind { return a }
+  if (a.kind == .ptr and kind == .u64) or (a.kind == .u64 and kind == .ptr) {
+    c.reaches()
+    return Operators.convert(&c, .convert, a, kind, Bounds.full(kind))
+  }
+  if a.kind == .bool and kind.is_integer() {
+    let one = c.draft.constant(kind, 1, c.labels.c)
+    let zero = c.draft.constant(kind, 0, c.labels.c)
+    let what = Operators.Made(op = .select, range = Bounds.between(0, 1), early = true)
+    let x = Operators.held(&c, a)
+    return Operators.put(&c, what, [x.value, one, zero], x, Checking.Found())
+  }
+  if a.gives == .nothing { return TellTypes.no_value(&c, node) }
+  if not a.kind.is_integer() or not kind.is_integer() {
+    TellTypes.no_conversion(&c, node, a.kind, kind)
+    return a
+  }
+  let full = Bounds.full(kind)
+  let range = c.range(a)
+  let is_held = range.within(full)
+  if a.gives == .number {
+    if is_held or mode == .wrap { return c.number_of(kind, Bounds.cyclic(kind, a.range.low), a.after) }
+    if mode == .saturate { return c.number_of(kind, range.saturate(full).low, a.after) }
+  }
+  if Bounds.full(a.kind).within(full) { return Operators.convert(&c, .convert, a, kind, range) }
+  if is_held { return Operators.fitting(&c, .wrap, a, kind, range) }
+  if mode == .wrap { return Operators.convert(&c, .wrap, a, kind, full) }
+  if mode == .saturate { return Operators.convert(&c, .narrow, a, kind, range.saturate(full)) }
+  var fits = a
+  fits.kind = kind
+  fits.type = Operators.as_many(&c, a, kind)
+  return TellMath.fit(&c, node, a, kind, fits)
+}
+
+/// [value] held between [low] and [high], which are of its type.
+export positional fn limited(
+  c: &Checking.Checking,
+  value: Checking.Found,
+  low: Checking.Found,
+  high: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return value }
+  if value.kind.is_float() {
+    let a = Operators.held(&c, value)
+    let b = Operators.held(&c, low)
+    let d = Operators.held(&c, high)
+    return Operators.put(&c, Operators.Made(op = .clamp, range = Bounds.any), [a.value, b.value, d.value], a, b)
+  }
+  if value.kind.is_fixed() { return Fixed.limited(&c, value, low, high, node) }
+  let x = c.range(value)
+  let from = c.range(low)
+  let to = c.range(high)
+  let known = low.gives == .number and high.gives == .number
+  let is_inside = known and x.within(Bounds.Range(low = from.high, high = to.low))
+  if not value.kind.is_integer() { c.stop(.clamp_of_other_types, node) }
+  if not c.goes_on() { return value }
+  if not from.is_empty() and not to.is_empty() and to.low.is_below(from.high) {
+    if known
+        or low.gives != .value
+        or high.gives != .value
+        or not c.learned.proves(&c.draft, low.value, 0, high.value) {
+      return TellMath.limits(&c, node, value, low, high)
+    }
+  }
+  return if is_inside then value else between_ends(&c, value, low, high)
+}
+
+/// The step that holds [value] between [low] and [high], of which the first is not more than the second.
+export positional fn between_ends(
+  c: &Checking.Checking,
+  value: Checking.Found,
+  low: Checking.Found,
+  high: Checking.Found,
+) -> Checking.Found {
+  let known = Operators.is_known(&c, low) and Operators.is_known(&c, high)
+  let raised = Bounds.result(.greatest, c.range(value), c.range(low))
+  let range = Bounds.result(.least, raised, c.range(high))
+  let a = Operators.held(&c, value)
+  let b = Operators.held(&c, low)
+  let d = Operators.held(&c, high)
+  let what = Operators.Made(op = .clamp, range = range, ease = if known then .always else .asked)
+  var made = Operators.put(&c, what, [a.value, b.value, d.value], a, b)
+  if d.ease != .always { made.ease = .asked }
+  return made
+}
+
+/// The smaller or the greater of two, by [op]. A number that the other one never crosses is left out.
+export positional fn extreme(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: Checking.Found,
+  right: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return left }
+  if left.kind.is_float() or right.kind.is_float() { return Reals.operate(&c, op, left, right, node) }
+  let both = common(&c, left, right)
+  let a = both.a
+  let b = both.b
+  if a.kind.is_fixed() or b.kind.is_fixed() { return Fixed.extreme(&c, op, a, b, node) }
+  if a.kind != b.kind or not a.kind.is_integer() {
+    c.stop(.operands_of_one_type, node)
+    return a
+  }
+  if idles(&c, op, a, b) {
+    Operators.forget(&c, b)
+    return a
+  }
+  if idles(&c, op, b, a) {
+    Operators.forget(&c, a)
+    return b
+  }
+  return Operators.work(
+    &c,
+    Operators.Made(op = op, range = Bounds.result(op, c.range(a), c.range(b)), ease = .always, early = true),
+    a,
+    b,
+  )
+}
+
+positional fn idles(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, limit: Checking.Found) -> bool {
+  let range = c.range(a)
+  let ends = c.range(limit)
+  // A number beside the lanes of a limit would have to become a vector.
+  let is_whole = limit.gives == .number
+      or (a.gives == .value and limit.gives == .value and c.draft.code.type(a.value) == c.draft.code.type(limit.value))
+  return is_whole
+      and Operators.is_known(&c, limit)
+      and (if op == .least then range.high.is_within(ends.low) else ends.high.is_within(range.low))
+}
+
+/// [a] without its sign.
+export positional fn absolute(c: &Checking.Checking, a: Checking.Found, node: u32) -> Checking.Found {
+  if a.kind.is_float() { return Reals.single(&c, .absolute, a, node) }
+  let range = c.range(a)
+  if a.kind.is_fixed() { return Fixed.signed(&c, .absolute, a, node) }
+  if not a.kind.is_signed() or not a.kind.is_integer() {
+    c.stop(.signed_number, node)
+    return a
+  }
+  if range.low == Bounds.full(a.kind).low {
+    return TellMath.opposite(&c, node, a)
+  }
+  if a.gives == .number and c.function == nowhere {
+    return c.number_of(a.kind, a.range.low.size(), a.after)
+  }
+  let low = range.low.greater(range.high.turned()).greater(Edges.End())
+  let made = Bounds.Range(low = low, high = range.high.greater(range.low.turned()), nonzero = range.excludes_zero())
+  let is_one = a.gives == .value and c.draft.code.type(a.value).lanes == 1
+  if a.kind == .i128 and is_one and range.within(Bounds.full(.i64)) { return unsigned(&c, a, made) }
+  return Operators.work(&c, Operators.Made(op = .absolute, range = made, ease = .asked), a, Checking.Found())
+}
+
+/// How many bits of [a] are set, or how many zeros stand at one of its ends, by [op].
+export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Found) -> Checking.Found {
+  if not c.goes_on() { return a }
+  let range = c.range(a)
+  let most = i256(Operators.width(a.kind))
+  let some = range.excludes_zero()
+  let least_bits = min(range.low.greater(Edges.of(if some then 1 else 0)).length_of(), most)
+  let most_bits = min(range.high.greater(Edges.End()).length_of(), most)
+  let made = if op == .count_ones then Bounds.between(if some then 1 else 0, most_bits)
+      else if op == .leading_zeros then Bounds.between(most - most_bits, most - least_bits)
+      else Bounds.between(0, if some then most_bits - 1 else most)
+  if a.gives == .number {
+    let bits = a.range.low.bits()
+    let zeros = if bits == 0 then most else i256(tzcnt(bits))
+    return c.number(
+      a.kind,
+      if op == .count_ones then i256(popcount(bits)) else if op == .leading_zeros then most - most_bits else zeros,
+      a.after,
+    )
+  }
+  let bits = Operators.width(a.kind)
+  if bits == 32 or bits == 64 or bits == 256 {
+    return Operators.work(&c, Operators.Made(op = op, range = made), a, Checking.Found())
+  }
+  return if bits < 32 then in_word(&c, op, a, made) else in_two(&c, op, a, made)
+}
+
+// How many bits of [a], which has fewer than 32, are as [op] says. [made] are the counts that there can be.
+positional fn in_word(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, made: Bounds.Range) -> Checking.Found {
+  let bits = Operators.width(a.kind)
+  var word = cast(&c, Operators.held(&c, a).value, .u32)
+  // A bit past the last one ends the count of zeros there.
+  if op == .trailing_zeros { word = term(&c, .bits_or, word, .u32, i256(1) << (bits & 31)) }
+  word = own_step(&c, Pir.Step(op = op), [word], .u32, "t")
+  if op == .leading_zeros { word = term(&c, .subtract, word, .u32, sat(32 - i256(bits))) }
+  return as_made(&c, cast(&c, word, a.kind), a, made)
+}
+
+// The same for the 128 bits of [a]: the half that is looked at last only counts where the other one has no bit.
+positional fn in_two(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, made: Bounds.Range) -> Checking.Found {
+  let whole = Operators.held(&c, a).value
+  let low = cast(&c, whole, .u64)
+  let high = cast(&c, term(&c, .shift_right, whole, .u128, 64), .u64)
+  let row = Pir.Step(op = op)
+  if op == .count_ones {
+    let ones = own_step(&c, row, [low], .u64, "t")
+    let more = own_step(&c, row, [high], .u64, "t")
+    let sum = own_step(&c, Pir.Step(op = .add, mode = .wrap), [ones, more], .u64, "term")
+    return as_made(&c, cast(&c, sum, .u128), a, made)
+  }
+  let first = if op == .leading_zeros then high else low
+  let last = if op == .leading_zeros then low else high
+  let zero = c.draft.constant(.u64, 0, c.labels.c)
+  let is_empty = own_step(&c, Pir.Step(op = .equal), [first, zero], .bool, "test")
+  let rest = term(&c, .add, own_step(&c, row, [last], .u64, "t"), .u64, 64)
+  let own = own_step(&c, row, [first], .u64, "t")
+  let all = own_step(&c, Pir.Step(op = .select), [is_empty, rest, own], .u64, "choice")
+  return as_made(&c, cast(&c, all, .u128), a, made)
+}
+
+// The number [a], which 64 bits hold, without its sign: also the least of those has an opposite there.
+positional fn unsigned(c: &Checking.Checking, a: Checking.Found, made: Bounds.Range) -> Checking.Found {
+  let whole = Operators.held(&c, a).value
+  let word = cast(&c, whole, .u64)
+  let signed = cast(&c, whole, .i64)
+  let below = own_step(&c, Pir.Step(op = .less), [signed, c.draft.constant(.i64, 0, c.labels.c)], .bool, "below")
+  let zero = c.draft.constant(.u64, 0, c.labels.c)
+  let turned = own_step(&c, Pir.Step(op = .subtract, mode = .wrap), [zero, word], .u64, "turned")
+  let all = own_step(&c, Pir.Step(op = .select), [below, turned, word], .u64, "t")
+  var found = as_made(&c, own_step(&c, Pir.Step(op = .convert), [all], a.kind, "convert"), a, made)
+  found.ease = .asked
+  return found
+}
+
+// ---- Steps of which nothing has to be proved, each behind all others
+
+/// What a step like [row] makes of [reads]: a number of [kind] that goes by [name].
+export positional fn own_step(c: &Checking.Checking, row: Pir.Step, reads: [u32], kind: Kinds.Kind, name: [u8]) -> u32 {
+  return c.draft.put(row, reads, Pir.single(kind = kind), Bounds.full(kind), c.name(name))
+}
+
+/// The lowest bits of [value] as a number of [kind].
+export positional fn cast(c: &Checking.Checking, value: u32, kind: Kinds.Kind) -> u32 {
+  return own_step(&c, Pir.Step(op = .wrap), [value], kind, "convert")
+}
+
+/// What [op] makes of [value], which is of [kind], and the number [by].
+export positional fn term(c: &Checking.Checking, op: Pir.Op, value: u32, kind: Kinds.Kind, by: i256) -> u32 {
+  let number = c.draft.constant(kind, by, c.labels.c)
+  let mode: Pir.Mode = if op == .add or op == .subtract then .wrap else .proved
+  return own_step(&c, Pir.Step(op = op, mode = mode), [value, number], kind, "term")
+}
+
+/// [value], which was made of [a] and lies in [range].
+export positional fn as_made(
+  c: &Checking.Checking,
+  value: u32,
+  a: Checking.Found,
+  range: Bounds.Range,
+) -> Checking.Found {
+  if let known = &c.draft.about.used()[value] { known.range = range }
+  var found = c.value(value, c.plain(a.kind), c.draft.here())
+  found.fresh = true
+  found.ease = a.ease
+  return found
+}

@@ -1,0 +1,16 @@
+// Two sides that differ for one input in 2^64, which no trial draws. The search for a proof finds it.
+module Proved
+fn mixed(x: u64) -> u64 { return wrap((x ^ (x >> 29)) * 0xBF58476D1CE4E5B9) }
+fn up(x: u64) -> u64 { return if mixed(x = x) == 77 then 0 else ~x }
+fn down(x: u64) -> u64 { return ~x }
+identity(x: u64) {
+  // says X004 "The two sides of this `identity` differ", "`x = 6975554649960568514`"
+  down(x = up(x = x)) => x
+}
+
+// The wrong way round, which is no line to use where nobody runs a trial.
+fn turned(x: u32) -> u32 { return (x >> 8) | (x << 24) }
+identity(x: u32) {
+  // says X004 "The two sides of this `identity` differ"
+  turned(x = x) => rotl(x, 8)
+}

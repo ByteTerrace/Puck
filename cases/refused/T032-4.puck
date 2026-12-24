@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T032 placeholder
+fn f(v: [u8]?) -> u64 { return 0 }

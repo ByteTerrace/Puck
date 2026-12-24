@@ -1,0 +1,318 @@
+/// What each name in a module stands for, for whoever renames, moves or lists what a program declares:
+///
+///     fn step(own: &State) { own.count = next(own.count) }
+///     //                         writes State.count, calls next, reads State.count
+///
+/// The checker comes to a name more than once, and to some only to see what they could be. So [Checking.Checking.notes]
+/// has one row for each token, which the last walk leaves there, and none where nobody asks.
+module References
+import Checking
+import Grammar
+import Lists
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+/// Has [c] note names from here on. It knows its tree by now.
+export positional fn begin(c: &Checking.Checking) { c.notes = c.kept.zeros(length(c.tree.tokens.kinds)) }
+
+/// Notes that the token [at] names the member [name] of the struct or the enum [type].
+export positional fn member(c: &Checking.Checking, at: u32, type: u32, name: [u8]) {
+  if length(c.notes) == 0 { return }
+  let is = c.row(type).is
+  if is.form != .record and is.form != .choice { return }
+  let to = &c.notes[at] else { return }
+  let of = declared_name(c.text(is.name))
+  let member = c.name(name)
+  if to.member == member and to.use != .none { return }
+  // The name of a member of a population has parts, which nothing in the source declares. What `open.question` has are the
+  // parameters of `open`.
+  let is_question = any(for k in 0..length(of) { of[k..] == ".question" })
+  if not is_question and any(for k in 0..length(of) { of[k] == '.' }) { return }
+  let home = c.text(is.home)
+  // What the language gives, such as the two results of `add_carry`, is declared nowhere.
+  let means = c.meaning(c.name(of)).means
+  let is_named = type == c.state or means == .type or means == .family or is.marks & .asks != .none or is_question
+  if home == "" and not is_named { return }
+  let run = c.run(name)
+  to = if any(for one in c.members(type) where one.name == run { c.is_of_script(one.type) })
+      then Checking.Note(use = .reads, name = member)
+      else Checking.Note(use = .reads, home = homed(&c, home), name = c.name(of), member = member)
+}
+
+/// Notes that the token [at] names the field [name] of the state before, which is one of the state by an earlier name.
+export positional fn before(c: &Checking.Checking, at: u32, name: [u8]) {
+  let to = &c.notes[at] else { return }
+  to = Checking.Note(use = .reads, name = c.name("state"), member = c.name(name))
+}
+
+/// Notes that [node] names the question [type], as in `stack(cast)`.
+export positional fn asked(c: &Checking.Checking, node: u32, type: u32) {
+  let to = &c.notes[last(&c, node)] else { return }
+  let is = c.row(type).is
+  to = Checking.Note(use = .types, home = homed(&c, c.text(is.home)), name = c.name(declared_name(c.text(is.name))))
+}
+
+/// Notes that the token [at] calls the [name] of the module [home].
+export positional fn called(c: &Checking.Checking, at: u32, home: [u8], name: [u8]) {
+  let to = &c.notes[at] else { return }
+  to = Checking.Note(use = .calls, home = homed(&c, home), name = c.name(name))
+}
+
+/// Notes that what [node] gives, which is no address by itself, is handed over to be written: `keys[..]` in `tick`.
+export positional fn written(c: &Checking.Checking, node: u32) {
+  if length(c.notes) == 0 or not c.plays { return }
+  var root = node
+  while c.kind(root) == .Select or c.kind(root) == .Element or c.kind(root) == .Part bound Checking.most_nested {
+    root = c.first(root)
+  }
+  if c.kind(root) == .Name and c.meant(root).means == .field { turn(&c, node, .writes) }
+}
+
+// The name of the struct that `Box(2)` is one of.
+positional fn declared_name(name: [u8]) -> [u8] {
+  return first(for k in 0..length(name) where name[k] == '(' { name[0..k] }) else name
+}
+
+// What a note calls the module [home], which is nothing for the one that is checked.
+positional fn homed(c: &Checking.Checking, home: [u8]) -> u32 {
+  return c.name(if home == c.own_name() then "" else home)
+}
+
+/// Notes that [callee], such as `x.f`, names a function of the module that declares [type], and whether that takes the
+/// address of `x`.
+export positional fn led(c: &Checking.Checking, callee: u32, type: u32, lends: bool) {
+  let to = &c.notes[last(&c, callee)] else { return }
+  let is = c.row(type).is
+  let home = c.text(if is.form == .owner then is.name else is.home)
+  // An input is asked by the name that the other world gives the question.
+  let is_asked = is.marks & .asks != .none
+  let name = if is_asked then declared_name(c.text(is.name)) else c.tree.tokens.text(last(&c, callee))
+  to = Checking.Note(use = .calls, home = homed(&c, home), name = c.name(name))
+  to.lends = lends and not is_asked
+}
+
+/// The last token of [node], such as the name of the member in `x.member`.
+export positional fn last(c: &Checking.Checking, node: u32) -> u32 { return wrap(c.tree.node(node).end - 1) }
+
+/// Has the last name on the way to the place [node] be written, or its address be taken.
+export positional fn turn(c: &Checking.Checking, node: u32, use: Checking.Uses) {
+  if length(c.notes) == 0 { return }
+  var at = node
+  while at != nowhere bound nowhere {
+    let kind = c.kind(at)
+    let token = if kind == .Select then last(&c, at) else c.tree.node(at).first
+    if kind == .Name or kind == .Select {
+      if let one = &c.notes[token] {
+        if one.use != .none and one.use != .types {
+          if one.use != .writes { one.use = use }
+          return
+        }
+      }
+    }
+    if kind != .Select and kind != .Element and kind != .Part and kind != .Group { return }
+    at = c.first(at)
+  }
+}
+
+// Notes what follows from the source and the names in it: what is written or lent as a whole, and which members a call
+// of a struct gives.
+positional fn follow(c: &Checking.Checking) {
+  for node in 0..sat(u32(length(c.tree.nodes))) {
+    let kind = c.kind(node)
+    if kind == .Assign { turn(&c, c.target(node), .writes) }
+    if kind == .Unary and c.word(node, 0) == "&" { turn(&c, c.first(node), .addresses) }
+    if kind == .Invoke {
+      given(&c, node)
+      let callee = c.first(node)
+      let lends = c.notes[last(&c, callee)].lends else false
+      if lends { turn(&c, c.first(callee), .addresses) }
+      if c.word(node, 0) == "address" { turn(&c, c.first(c.first(c.part(node, 1))), .addresses) }
+    }
+    if kind == .Struct { stated(&c, node) }
+    if kind == .Input { shown(&c, node) }
+    if kind == .NamedType { peopled(&c, node) }
+  }
+}
+
+// Notes what the type [node] names if it is a population, as `flock`, `Side.units` and `Herds.State.flock` do, or the
+// `Id` of one.
+positional fn peopled(c: &Checking.Checking, node: u32) {
+  let whole = c.tree.node(node)
+  var at = whole.first
+  var end = whole.end
+  if c.tree.tokens.text(last(&c, node)) == "Id" { sat(end -= 2) }
+  if end <= at or c.count(node) != 0 { return }
+  let key = wrap(end - 1)
+  if (c.notes[key] else Checking.Note()).use != .none { return }
+  let first = c.tree.tokens.text(at)
+  var home: u32 = 0
+  if key > at and c.meaning(c.name(first)).means == .module {
+    home = c.name(first)
+    sat(at += 2)
+  }
+  var name = c.name(if home == 0 then "state" else "State")
+  var type = if home == 0 then c.state else 0
+  if key > at {
+    let of = c.tree.tokens.text(at)
+    let what = c.meaning(c.name(of))
+    if home == 0 { type = if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0 }
+    name = c.name(of)
+  }
+  let run = c.run(c.tree.tokens.text(key))
+  if home == 0 and not any(for one in c.members(type) where one.name == run {
+        c.row(one.type).is.form == .population
+      }) {
+    return
+  }
+  if key > at { c.notes[at] = Checking.Note(use = .types, home = home, name = name) else { return } }
+  let member = c.name(c.tree.tokens.text(key))
+  c.notes[key] = Checking.Note(use = .types, home = home, name = name, member = member) else { return }
+}
+
+// Notes the module whose state the input [node] is.
+positional fn shown(c: &Checking.Checking, node: u32) {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .NamedType { continue }
+    let name = c.name(c.word(at, 0))
+    if c.tree.node(at).end != wrap(c.tree.node(at).first + 1) or c.meaning(name).means != .module { continue }
+    let to = &c.notes[c.tree.node(at).first] else { return }
+    to = Checking.Note(use = .types, home = name)
+  }
+}
+
+// Notes the members that the facts of the struct [node] name.
+positional fn stated(c: &Checking.Checking, node: u32) {
+  let whole = c.tree.node(node)
+  for at in node..max(node, whole.next) {
+    if c.kind(at) != .Fact { continue }
+    for name in at..max(at, c.tree.node(at).next) {
+      if c.kind(name) != .Name { continue }
+      let is_one = any(for one in node..whole.next where c.kind(one) == .Member { c.word(one, 0) == c.word(name, 0) })
+      if not is_one { continue }
+      let to = &c.notes[c.tree.node(name).first] else { return }
+      to = Checking.Note(use = .reads, name = c.name(c.tree.declared(node)), member = c.name(c.word(name, 0)))
+    }
+  }
+}
+
+positional fn given(c: &Checking.Checking, node: u32) {
+  var callee = c.notes[last(&c, c.first(node))] else Checking.Note()
+  // `State(...)` in `tick` makes the state new.
+  let is_state = c.state != 0 and callee.use == .none and c.kind(c.first(node)) == .Name and c.word(node, 0) == "State"
+  if is_state { callee = Checking.Note(use = .types, name = c.name("State")) }
+  if callee.use != .types { return }
+  let all = c.part(node, 1)
+  var one = c.first(all)
+  while one != nowhere bound nowhere {
+    if let at = c.tree.own_token(one) {
+      if let to = &c.notes[at] {
+        to = callee
+        to.use = .writes
+        to.member = c.name(c.tree.tokens.text(at))
+      }
+    }
+    one = c.after(all, one)
+  }
+}
+
+// ---- What comes of them
+
+// Whether a name that stands in [kind] itself, and in none of its parts, is a variable that it declares.
+positional fn declares(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Let
+      or kind == .Var
+      or kind == .Bindings
+      or kind == .For
+      or kind == .Parameter
+      or kind == .Handed
+      or kind == .Arm
+      or kind == .If
+      or kind == .While
+}
+
+// Notes in [begins] that the token [at] declares a variable, unless it is a word such as `for`, or no name.
+positional fn begin_at(c: &Checking.Checking, begins: &[u32], at: u32) {
+  let text = c.tree.tokens.text(at)
+  if text == "_" or any(for word in Grammar.reserved { word == text }) { return }
+  begins[at] = c.name(text) else { return }
+}
+
+/// A line for each name that stands for something: the bytes from and to, the number of the use, the module, the name
+/// and the member, with a tab between. For a variable the module is `local`, the name is the byte where it is declared,
+/// and the member is what it is called.
+export positional fn write(c: &Checking.Checking) -> [u8] {
+  follow(&c)
+  let tokens = &c.tree.tokens
+  let begins: &[u32] = c.kept.zeros(length(c.notes))
+  var types: u32 = 0
+  for node in 0..sat(u32(length(c.tree.nodes))) {
+    let kind = c.kind(node)
+    // The names in the type of a function only say what it takes.
+    let is_outside = kind == .ForeignFunction and c.child(node, .Block) == nowhere
+    if is_outside or kind == .BehaviourType or kind == .InterfaceFunction {
+      types = max(types, c.tree.node(node).next)
+    }
+    if node < types or not declares(kind) { continue }
+    if kind == .Bindings {
+      for one in node..max(node, c.tree.node(node).next) {
+        if c.kind(one) == .Name { begin_at(&c, begins, c.tree.node(one).first) }
+      }
+    }
+    var nth: u32 = 0
+    while nth < nowhere bound nowhere {
+      let at = c.tree.own_token_of(id = node, kind = .Name, nth = nth) else { break }
+      begin_at(&c, begins, at)
+      // Behind the name of one in the head of `rules` can stand `const`.
+      if kind == .Parameter { break }
+      wrap(nth += 1)
+    }
+  }
+  // Where the last variable of each name was declared. Within a function none hides another.
+  let declared: &[u32] = c.kept.zeros(c.names.texts.count)
+  let ends: &[u32] = c.kept.zeros(length(c.notes))
+  for node in 0..sat(u32(length(c.tree.nodes))) {
+    if c.kind(node) != .Let and c.kind(node) != .Var { continue }
+    let at = c.tree.own_token_of(id = node, kind = .Name, nth = 1) else { continue }
+    ends[c.tree.node(node).end] = at else { continue }
+  }
+  let w = stack(Lists.List(u8))
+  // The item of the module that the names stand in, and where its text begins.
+  let all = c.child(0, .Module)
+  var item = c.first(all)
+  var from: u32 = 0
+  for at in 0..sat(u32(length(c.notes))) {
+    while item < c.tree.node(all).next and c.tree.node(item).first <= at bound nowhere {
+      from = tokens.token(at).start
+      item = c.tree.node(item).next
+    }
+    // A block in the value of a variable can have one of the same name, since that variable is not there yet.
+    let again = ends[at] else 0
+    let before = begins[again] else 0
+    if before != 0 { declared[before] = tokens.token(again).start else { break } }
+    let name = begins[at] else 0
+    var one = c.notes[at] else { break }
+    if name != 0 {
+      declared[name] = tokens.token(at).start else { break }
+      one = Checking.Note(use = .reads, is_local = true, name = name)
+    }
+    if one.use == .none { continue }
+    // The checker has a variable for each input too, which no function declares.
+    let place = declared[one.name] else 0
+    let is_local = one.is_local and place >= from
+    let token = tokens.token(at)
+    c.kept.push_number(&w, token.start)
+    c.kept.push(&w, '\t')
+    c.kept.push_number(&w, token.end)
+    c.kept.push(&w, '\t')
+    c.kept.push_number(&w, u8(one.use))
+    c.kept.push(&w, '\t')
+    c.kept.push_all(&w, if is_local then "local" else c.names.text(one.home))
+    c.kept.push(&w, '\t')
+    if is_local { c.kept.push_number(&w, place) } else { c.kept.push_all(&w, c.names.text(one.name)) }
+    c.kept.push(&w, '\t')
+    c.kept.push_all(&w, c.names.text(if is_local then one.name else one.member))
+    c.kept.push(&w, '\n')
+  }
+  return w.used()
+}

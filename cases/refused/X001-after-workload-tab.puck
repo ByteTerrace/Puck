@@ -1,0 +1,6 @@
+// The tab between `workload` and its parameters is the case: the placement message still names `workload`.
+module Test
+fn f(x: u8) -> u8 { return x }
+workload(x: u8) { f(x = x) }
+// says X001 placeholder "`workload`"
+example { true }

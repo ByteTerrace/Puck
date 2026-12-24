@@ -1,0 +1,72 @@
+/// `to = from` between two views of one array that show some elements both. What is read is what was there before the
+/// first write, however long they are.
+module Shifted
+
+struct Span { low: u8 high: u8 room: u8 } where low + high <= 3
+const letters: [u8; 4] = "abcd"
+const first_row: [u8; 3] = [0, 1, 2]
+const second_row: [u8; 3] = [3, 4, 5]
+
+fn move_3(to: &[u8; 3], from: [u8; 3]) { to = from }
+fn move_100(to: &[u8; 100], from: [u8; 100]) { to = from }
+fn move_200(to: &[u8; 200], from: [u8; 200]) { to = from }
+fn move_1000(to: &[u8; 1000], from: [u8; 1000]) { to = from }
+fn move_rows(to: &[[u8; 3]; 2], from: [[u8; 3]; 2]) { to = from }
+fn move_spans(to: &[Span; 3], from: [Span; 3]) { to = from }
+fn letter(of: Span) -> u8 { return letters[of.low + of.high] }
+
+// Whether `m`, which began as `was`, now has at `to` the `count` bytes that were at `from`, and else what it had.
+fn has_moved(m: [u8], was: [u8], to: u32, from: u32, count: u32) -> bool {
+  for k in 0..min(length(m), length(was)) {
+    let at = if k >= to and k - to < count then k - to + from else k
+    if m[k] != (was[at] else 0) { return false }
+  }
+  return true
+}
+
+fn fill(v: &[u8], seed: u8) {
+  for k in 0..length(v) { v[k] = wrap(seed + u8(k & 255) * 37) }
+}
+
+property(to: u32 in 0..=5, from: u32 in 0..=5, seed: u8) {
+  let m = stack([u8; 8])
+  let was = stack([u8; 8])
+  fill(v = &m, seed = seed)
+  fill(v = &was, seed = seed)
+  move_3(to = &m[to..to + 3], from = m[from..from + 3])
+  has_moved(m = m, was = was, to = to, from = from, count = 3)
+}
+
+property(to: u32 in 0..=40, from: u32 in 0..=40, seed: u8) {
+  let m = stack([u8; 1040])
+  let was = stack([u8; 1040])
+  fill(v = &m, seed = seed)
+  fill(v = &was, seed = seed)
+  move_100(to = &m[to..to + 100], from = m[from..from + 100])
+  has_moved(m = m, was = was, to = to, from = from, count = 100)
+  was = m
+  move_200(to = &m[to..to + 200], from = m[from..from + 200])
+  has_moved(m = m, was = was, to = to, from = from, count = 200)
+  was = m
+  move_1000(to = &m[to..to + 1000], from = m[from..from + 1000])
+  has_moved(m = m, was = was, to = to, from = from, count = 1000)
+}
+
+example {
+  let rows = stack([[u8; 3]; 3])
+  for k in 0u32..9 { rows[k / 3][k % 3] = u8(k) }
+  move_rows(to = &rows[1..3], from = rows[0..2])
+  rows[1] == first_row
+  rows[2] == second_row
+}
+
+// An element put together of two others would not hold what `Span` says.
+example {
+  let spans = stack([Span; 4])
+  for k in 0u32..4 {
+    spans[k] = if k & 1 == 0 then Span(low = 3, high = 0, room = 9) else Span(low = 0, high = 3, room = 8)
+  }
+  move_spans(to = &spans[1..4], from = spans[0..3])
+  all(for one in spans { letter(of = one) == 'd' })
+  spans[3] == Span(low = 3, high = 0, room = 9)
+}

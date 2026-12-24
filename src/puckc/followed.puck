@@ -1,0 +1,307 @@
+/// Whether `puckc run` takes saves, as an author makes them, one after another into worlds that play. `puckc states`
+/// asks this too, since no build and no world by itself shows it: what is wrong may lie in what one save leaves to the
+/// next.
+///
+/// Each time `puckc` starts itself as `run` with copies of worlds. It saves twice, saves a mistake, mends it, and ends
+/// the run as Ctrl+C does. Then the worlds go on from their save. A program that dies or waits for ever is a failure
+/// here, and leaves nothing that runs.
+raw module Followed
+import Lists
+import Os
+import Shell
+import Texts
+
+// A constant of a world that a save changes: [was] behind [front] in [file].
+struct Try { world: [u8] file: [u8] front: [u8] was: [u8] }
+
+// One world that is a file, and several that share a module.
+const tries: [Try] = [
+  Try(world = "slice", file = "slice.puck", front = "const drag: fixed64 = ", was = "0.9"),
+  Try(world = "harbor", file = "boats.puck", front = "const draught: fixed64 = ", was = "0.25")
+]
+
+// What stands in the place of the number with each save. Only the third is a mistake.
+const saved: [[u8]] = ["0.5", "0.6", mistake, "0.7"]
+const mistake = "nowhere_to_be_found"
+
+// For how long nothing may come of a step: a first run makes the node and the launcher, which a slow computer that
+// does other things too does in less than a minute.
+const most_ns: u64 = 180000000000
+const each_look: u32 = 10
+
+// The program that runs on a thread of its own, and what it says.
+struct Child { program: [u8] arguments: Lists.List(u8) log: u64 said: [u8] process: u32 done: u32 code: u32 }
+
+/// Tries it with the worlds of the checkout at [home]. Says what went wrong, and returns whether nothing did.
+export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
+  var is_good = true
+  for one in tries {
+    let mark = m.arena.mark()
+    let c = stack(Child)
+    let why = tried(&m, &c, home, one)
+    // The program that it started heard that too, and ended before it was done.
+    if Os.times_asked() != 0 { return false }
+    if why != "" {
+      is_good = false
+      Shell.say("puckc run with saves of ")
+      Shell.say(one.world)
+      Shell.say(": ")
+      Shell.say(why)
+      Shell.say("\n")
+      let text = m.read(c.said) else ""
+      Shell.say(text[sat(length(text) - 1500)..])
+    }
+    m.arena.reset(mark)
+  }
+  if is_good { Shell.say("puckc run takes each save of slice and harbor\n") }
+  return is_good
+}
+
+// Returns what went wrong, or nothing.
+positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
+  let root = m.room.joined([home, "/out/saves"])
+  let folder = m.room.joined([root, "/worlds/", one.world])
+  let files = stack(Lists.List(Shell.Path))
+  let from = m.room.joined([home, "/worlds/", one.world])
+  m.list(from, false, &files)
+  for file in files.used() {
+    let text = m.read(file.text) else { return "cannot read the world" }
+    let name = file.text[length(from)..] else ""
+    let to = m.room.joined([folder, name])
+    if not put(&m, to, text) { return "cannot copy the world" }
+  }
+  let path = m.room.joined([folder, "/", one.file])
+  let text = m.read(path) else ""
+  let at = Texts.find(text = text, part = m.room.joined([one.front, one.was])) else {
+    return m.room.joined(["it has no `", one.front, one.was, "` to change any more"])
+  }
+  let first = sat(at + length(one.front))
+  let front = text[0..first] else ""
+  let back = text[sat(first + length(one.was))..] else ""
+
+  c.said = m.room.joined([root, "/", one.world, ".txt"])
+  // `--fresh` keeps the log of a store, and what is counted here is what this run says there.
+  let stores = stack(Lists.List(Shell.Path))
+  m.list(m.room.joined([root, "/run"]), true, &stores)
+  for store in stores.used() { Shell.remove(m.room.joined([store.text, "/log.txt"])) }
+  if not begin(&m, &c, folder, root, ["--fresh"]) { return "cannot start it" }
+  let store = saves(&m, &c, path, front, back)
+  end(&m, &c, store.root)
+  if store.why != "" { return store.why }
+  let log = m.room.joined([store.root, "/log.txt"])
+  let before = m.read(log) else ""
+
+  if not begin(&m, &c, folder, root, ["--ticks", "60"]) { return "cannot start it again" }
+  let is_done = finished(&c)
+  end(&m, &c, store.root)
+  if not is_done { return "the run after it does not end" }
+  if c.code != 0 { return m.room.joined(["the run after it ended with ", code_text(&m, c.code)]) }
+  if count_of(m.read(c.said) else "", "goes on from its save") == 0 { return "the run after it began anew" }
+  // That run has made the plans of the last save by itself.
+  let taken = stack(Texts.Cursor(rest = (m.read(log) else "")[length(before)..] else ""))
+  while length(taken.rest) > 0 bound greatest(u32) {
+    let said = taken.read_part('\n')
+    let end = Texts.find(text = said, part = " accepted ") else { continue }
+    if count_of(before, said[0..end]) == 0 { return "the run after it makes another plan than the last save gave" }
+  }
+  return ""
+}
+
+// Writes [text] in the place of the file at [path], which the program that runs may be reading.
+positional fn put(m: &Shell.Shell, path: [u8], text: [u8]) -> bool {
+  for _ in 0..100 {
+    if m.write(path, text, false) { return true }
+    Os.sleep_ms(milliseconds = each_look)
+  }
+  return false
+}
+
+struct Store { root: [u8] = "" why: [u8] = "" }
+
+// Saves each of [saved] into the worlds that [c] plays, and has them end.
+positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [u8]) -> Store {
+  let own = stack(Store)
+  let begun = heard(&m, &c, 0, "\n", "\n")
+  if begun == 0 { return stopped(&m, &c, own.root, "before it said where its store is") }
+  let line = (m.read(c.said) else "")[0..begun - 1] else ""
+  let place = Texts.find(text = line, part = ", store ") else { return stopped(&m, &c, "", "without a store") }
+  own.root = line[place + 8..]
+  // The store has the names of all its worlds, with `+` between them: here they are few ([Running.store_of]).
+  let name = own.root[length(own.root) - min(length(own.root), 64)..] else ""
+  var taken = sat(1 + count_of(name, "+"))
+  let log = m.room.joined([own.root, "/log.txt"])
+  if not took(&m, &c, log, taken) { return stopped(&m, &c, own.root, "before its worlds played") }
+  var at = begun
+  for k in 0..length(saved) {
+    let nth = m.room.joined(["at save ", m.room.decimal(k + 1)])
+    if not put(&m, path, m.room.joined([front, saved[k], back])) {
+      return Store(root = own.root, why = "cannot save the world")
+    }
+    let now = heard(&m, &c, at, "edit made in ", "the worlds play on as they were; ")
+    if now == 0 { return stopped(&m, &c, own.root, nth) }
+    let what = (m.read(c.said) else "")[at..now] else ""
+    at = now
+    if saved[k] == mistake {
+      // The message names what is wrong. The next save shows that the worlds play on.
+      if count_of(what, "edit made in ") > 0 or count_of(what, "error N001") == 0 {
+        return Store(root = own.root, why = "it took a mistake, or did not say it")
+      }
+      continue
+    }
+    if count_of(what, "edit made in ") == 0 {
+      return Store(root = own.root, why = m.room.joined(["it refused a good program ", nth]))
+    }
+    sat(taken += 1)
+    if not took(&m, &c, log, taken) { return stopped(&m, &c, own.root, nth) }
+  }
+  if count_of(m.read(log) else "", " accepted ") != taken {
+    return Store(root = own.root, why = "the worlds took another number of plans than there were saves")
+  }
+  if not Os.ask_end(process = launcher(&m, own.root)) {
+    return Store(root = own.root, why = "its launcher does not listen for the end")
+  }
+  if not finished(&c) { return Store(root = own.root, why = "it does not end when it is asked to") }
+  if c.code != 0 { return stopped(&m, &c, own.root, "at its end") }
+  let rest = (m.read(c.said) else "")[at..] else ""
+  if count_of(rest, ", as its checkpoint says") == 0 or count_of(rest, "says otherwise") > 0 {
+    return Store(root = own.root, why = "its last save is not what the worlds held")
+  }
+  return own
+}
+
+positional fn stopped(m: &Shell.Shell, c: &Child, root: [u8], when: [u8]) -> Store {
+  let why = if atomic_add(u32, address(c.done), 0) == 0 then m.room.joined(["nothing more comes ", when])
+      else m.room.joined(["it ended with ", code_text(&m, c.code), " ", when])
+  return Store(root = root, why = why)
+}
+
+// The exit code, as Windows writes what ends a program that did something wrong.
+positional fn code_text(m: &Shell.Shell, code: u32) -> [u8] {
+  if code < 256 { return m.room.decimal(code) }
+  let bytes = stack([u8; 4])
+  store(u32, bytes, bswap(code))
+  return m.room.joined(["0x", m.room.hex(bytes)])
+}
+
+// ---- The program
+
+positional fn begin(m: &Shell.Shell, c: &Child, folder: [u8], root: [u8], more: [[u8]]) -> bool {
+  c.arguments.clear()
+  let words: [[u8]] = ["run", folder, "--headless", "--seed", "7", "--out", root]
+  for word in words {
+    m.room.push_all(&c.arguments, m.room.joined([word, "\0"]))
+  }
+  for word in more { m.room.push_all(&c.arguments, m.room.joined([word, "\0"])) }
+  c.program = m.room.joined([m.own_path(), "\0"])
+  c.process = 0
+  c.code = 0
+  atomic_exchange(u32, address(c.done), 0)
+  Shell.remove(c.said)
+  Shell.make_folders(c.said)
+  c.log = Os.open_append(path = address(m.room.joined([c.said, "\0"])))
+  if c.log == 0 { return false }
+  if Os.thread(start = address(live), given = address(c), stack = 1 << 20) { return true }
+  Os.close(file = c.log)
+  return false
+}
+
+fn live(given: ptr) -> u32 {
+  let c = &view_from_pointer(&[Child], given, 1)[0]
+  c.code = Os.run_program_told(
+    path = address(c.program),
+    arguments = c.arguments.used(),
+    to = c.log,
+    started = address(c.process),
+  )
+      else greatest(u32)
+  Os.close(file = c.log)
+  atomic_exchange(u32, address(c.done), 1)
+  return 0
+}
+
+// Ends what still runs, so that the thread is done with [c].
+positional fn end(m: &Shell.Shell, c: &Child, root: [u8]) {
+  // `run` waits for its launcher, which saves and ends by itself where `run` is gone. It gets the time for that.
+  let was_done = atomic_add(u32, address(c.done), 0) != 0
+  if not was_done { Os.end_process(process = atomic_add(u32, address(c.process), 0)) }
+  if root != "" and not (was_done and c.code == 0) {
+    let process = launcher(&m, root)
+    for _ in 0..500 {
+      if not Os.ask_end(process = process) { break }
+      Os.sleep_ms(milliseconds = each_look)
+    }
+    if Os.ask_end(process = process) { Os.end_process(process = process) }
+  }
+  while atomic_add(u32, address(c.done), 0) == 0 unbounded { Os.sleep_ms(milliseconds = each_look) }
+}
+
+// The number of the launcher that `run` started for the store [root], or 0.
+positional fn launcher(m: &Shell.Shell, root: [u8]) -> u32 {
+  let number = Texts.parse_u64(text = m.read(m.room.joined([root, "/process"])) else "") else 0
+  return if number <= greatest(u32) then u32(number) else 0
+}
+
+// ---- Waiting
+
+fn is_late(from: u64) -> bool { return sat(Shell.now() - from) > most_ns }
+
+positional fn finished(c: &Child) -> bool {
+  let from = Shell.now()
+  while atomic_add(u32, address(c.done), 0) == 0 unbounded {
+    if is_late(from = from) { return false }
+    Os.sleep_ms(milliseconds = each_look)
+  }
+  return true
+}
+
+// Waits until the program has said [a] or [b] behind the first [from] bytes. Returns the place behind it, or 0 if the
+// program ended or was silent for too long.
+positional fn heard(m: &Shell.Shell, c: &Child, from: u64, a: [u8], b: [u8]) -> u64 {
+  let began = Shell.now()
+  while true unbounded {
+    let is_done = atomic_add(u32, address(c.done), 0) != 0
+    let mark = m.arena.mark()
+    let rest = (m.read(c.said) else "")[from..] else ""
+    let first = Texts.find(text = rest, part = a) else greatest(u64)
+    let second = Texts.find(text = rest, part = b) else greatest(u64)
+    m.arena.reset(mark)
+    if first != greatest(u64) and first <= second { return sat(sat(from + first) + length(a)) }
+    if second != greatest(u64) { return sat(sat(from + second) + length(b)) }
+    if is_done or is_late(from = began) { return 0 }
+    Os.sleep_ms(milliseconds = each_look)
+  }
+  return 0
+}
+
+// Waits until the worlds have taken [count] plans, as the log of their store says.
+positional fn took(m: &Shell.Shell, c: &Child, log: [u8], count: u64) -> bool {
+  let began = Shell.now()
+  while true unbounded {
+    let is_done = atomic_add(u32, address(c.done), 0) != 0
+    let mark = m.arena.mark()
+    let now = count_of(m.read(log) else "", " accepted ")
+    m.arena.reset(mark)
+    if now >= count { return true }
+    if is_done or is_late(from = began) { return false }
+    Os.sleep_ms(milliseconds = each_look)
+  }
+  return false
+}
+
+// How often [part] stands in [text].
+positional fn count_of(text: [u8], part: [u8]) -> u64 {
+  var rest = text
+  var count: u64 = 0
+  while true bound greatest(u32) {
+    let at = Texts.find(text = rest, part = part) else { break }
+    sat(count += 1)
+    rest = rest[sat(at + max(length(part), 1))..] else ""
+  }
+  return count
+}
+
+example {
+  count_of("a b a b a", "a b") == 2
+  count_of("", "a") == 0
+  count_of("+", "+") == 1
+}

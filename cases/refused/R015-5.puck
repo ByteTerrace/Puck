@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R015 placeholder
+fn f() { let end: u32 in 0..8 = 8 }

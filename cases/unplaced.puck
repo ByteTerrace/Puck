@@ -1,0 +1,34 @@
+/// A function that all calls hand the same number, and that holds a branch for others. No call takes it, and what the
+/// branch knows of the number is the opposite of what the calls say.
+module Unplaced
+
+const nowhere: u32 = greatest(u32)
+
+/// Puts [value] behind the [count] first of [list], or before that at [at], and gives how many there are.
+fn put(list: &[u32; 8], count: u32 in 0..8, value: u32, at: u32) -> u32 in 1..=8 {
+  if at != nowhere {
+    let place = moved(list = &list, count = count, at = at)
+    list[place] = value
+    return count + 1
+  }
+  list[count] = value
+  return count + 1
+}
+
+/// Makes room at [at] in the [count] first of [list].
+fn moved(list: &[u32; 8], count: u32 in 0..8, at: u32 in 0..nowhere) -> u32 in 0..8 {
+  let place = min(at, count)
+  for k in 0..8u32 { if k < count and count - k > place { list[count - k] = list[count - k - 1] } }
+  return place
+}
+
+/// Returns the sum of three numbers and how many a list has once each is put behind the others.
+export fn filled(a: u32, b: u32) -> u32 {
+  let list = stack([u32; 8])
+  let one = put(list = &list, count = 0, value = a, at = nowhere)
+  let two = put(list = &list, count = one % 8, value = b, at = nowhere)
+  let three = put(list = &list, count = two % 8, value = a ^ b, at = nowhere)
+  return wrap(three + list[0] + list[1] + list[2])
+}
+
+example { filled(a = 4, b = 6) == 15 }

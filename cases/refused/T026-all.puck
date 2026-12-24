@@ -1,0 +1,10 @@
+// edits mend it
+module Rows
+struct Row { v: [u32; 3] }
+fn f(row: &Row, on: bool) -> u64 {
+  // All of an array is a place, and no name can go on to another.
+  // says T026 suggestion
+  var rows = row.v[..]
+  if on { rows = row.v[1..] }
+  return length(rows)
+}

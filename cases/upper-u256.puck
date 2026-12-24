@@ -1,0 +1,44 @@
+module Upper
+
+/// All bits set.
+export const wide: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+const top: u256 = 1u256 << 255
+const above: u256 = top + 9
+const back: u256 = greatest(u256) - above
+const table: [u256] = [wide, top, above, ~0u256]
+const order: bool = wide > top and wide > -1
+const all: u256 = sat(top * 2)
+const small: u256 = wrap(top * 2)
+const negative: u256 = wrap(0u256 - 1)
+const low: u64 = wrap(u64(above))
+const signed: i256 = wrap(i256(top))
+const clipped: i256 = sat(i256(wide))
+
+fn read(n: u32 in 0..4) -> u256 { return table[n] }
+fn upper(x: u256 in greatest(i256)..) -> u256 { return x }
+fn left(x: u256) -> i256? { return x else none }
+fn clamped(x: u256) -> u256 { return clamp(x, top, wide) }
+fn from_call() -> u256 { return read(n = 2) }
+const again: u256 = from_call()
+
+example {
+  wide == ~0u256 and order and top > greatest(i256) and above != top
+  all == wide and small == 0 and negative == wide
+  top >> 255 == 1 and above >> 254 == 2
+  read(n = 0) == wide and read(n = 1) == top and read(n = 3) == wide
+  back == greatest(i256) - 9 and again == above
+  upper(x = wide) == wide and upper(x = greatest(i256)) == greatest(i256)
+  left(x = top) == none and left(x = wide) == none
+  clamped(x = 1) == top and clamped(x = wide) == wide
+  low == 9 and signed == least(i256) and clipped == greatest(i256)
+  wrap(wide + 1) == 0 and sat(wide + 1) == wide
+  wide / top == 1 and wide % top == greatest(i256)
+  max(above, top) == above and min(wide, above) == above
+  clamp(top, above, wide) == above
+  lzcnt(top) == 0 and tzcnt(top) == 255 and popcount(wide) == 256
+}
+
+module Across
+import Upper
+const mask: u256 = Upper.wide
+example { mask >> 192 == greatest(u64) and wrap(u64(mask)) == greatest(u64) }

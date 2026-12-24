@@ -1,0 +1,141 @@
+// What no fact can be: something else than a sum, memory, and numbers that go too far.
+module Unequal
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where a != b { return a }
+
+module Divided
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where a / 2 <= b { return a }
+
+module Floating
+// says T047 placeholder
+fn f(a: float32, b: float32) -> float32 where a <= b { return a }
+
+module Wide
+// says T047 placeholder
+fn f(a: u128, b: u128) -> u128 where a <= b { return a }
+
+module Narrow
+// says T047 placeholder
+fn f(a: fixed32, b: i16) -> fixed32 where a <= b { return a }
+
+module Five
+// says T047 placeholder
+fn f(a: u32, b: u32, c: u32, d: u32, e: u32) -> u32 where a + b + c + d <= e { return a }
+
+module Product
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where a * b <= 5 { return a }
+
+module Conditions
+// says T047 placeholder
+fn f(a: bool, b: bool) -> bool where a == b { return a }
+
+module Often
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where 3000000000 * a <= b { return a }
+
+module Reference
+struct P { x: u32 y: u32 }
+// says T047 placeholder
+fn f(p: &P, b: u32) -> u32 where p.x <= b { return b }
+
+module Inner
+struct P { x: u32 y: u32 }
+// says T047 placeholder
+struct Q { p: P z: u32 } where p.x <= z
+
+module Not
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where not (a <= b) { return a }
+
+module Either
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where a <= b or a <= 5 { return a }
+
+module Smaller
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where min(a, b) <= 5 { return a }
+
+module Shifted
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where a << 1 <= b { return a }
+
+module Named
+// says T047 placeholder
+fn f(result: u32, b: u32) -> u32 where result <= b { return b }
+
+module Rest
+// says T047 placeholder
+fn f(a: u32, b: u32 in 1..=5) -> u32 where a % 2 <= b { return a }
+
+module Variants
+enum E { one two }
+// says T047 placeholder
+fn f(a: E, b: E) -> u32 where a == b { return 1 }
+
+module Between
+// says T047 placeholder
+fn f(a: fixed64, b: fixed64) -> fixed64 where a + 0.1 <= b { return a }
+
+module Twice
+// says T047 placeholder
+fn f(a: fixed64, b: fixed64) -> fixed64 where 2 * a <= b { return a }
+
+module Opposite
+// says T047 placeholder
+fn f(a: fixed64) -> fixed64 where -a <= 5 { return a }
+
+module Any
+// says T047 placeholder
+fn f(a: i32x2, b: i32x2) -> i32 where any(a <= b) { return a.x }
+
+module Numbers
+// says T047 placeholder
+fn f(n: u32) -> u32 where 1 <= 2 { return n }
+
+module Wrapped
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where wrap(a + b) <= 5 { return a }
+
+module Stopped
+// says T047 placeholder
+fn f(a: u32, b: u32) -> u32 where sat(a - b) <= 5 { return a }
+
+module Table
+const t: [u32; 3] = [1, 2, 3]
+// says T047 placeholder
+fn f(n: u32) -> u32 where n <= t[1] { return n }
+
+module Element
+const t: [u32; 3] = [1, 2, 3]
+// says T047 placeholder
+fn f(n: u32, k: u32 in 0..3) -> u32 where n <= t[k] { return n }
+
+module Rounded
+// says T047 placeholder
+fn f(a: fixed64, b: fixed64) -> fixed64 where a + b <= 0.1 { return a }
+
+module Turned
+// says T047 placeholder
+fn f(a: fixed64, b: i64) -> fixed64 where a <= fixed64(b) { return a }
+
+module Finer
+// says T047 placeholder
+fn f(a: fixed64, b: fixed32) -> fixed64 where a <= fixed64(b) { return a }
+
+module Lengths
+// says T047 placeholder
+fn f(v: [u8; 4], n: u64) -> u64 where length(v) <= 6 { return n }
+
+module Lane
+// says T047 placeholder
+fn f(v: i32x2, k: u32 in 0..2) -> i32 where v[k] <= 6 { return v.x }
+
+module Impossible
+// says T047 placeholder
+fn f(n: u32) -> u32 where n < -5 { return n }
+
+module Lanes
+// says T047 placeholder
+fn f(v: i32x4, w: i32x2) -> i32 where sum(v) + sum(w) <= 6 { return v.x }

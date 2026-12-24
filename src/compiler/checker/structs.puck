@@ -1,0 +1,476 @@
+/// Structs as they are declared: which type each is, for [Checking.Struct]. The `state` of a module is one of them,
+/// with its fields as members. Enums stand among them, and what they are says [Variants]. One that stands in another is
+/// known before it, in whatever order the source has them. What a value of such a type is stands in [Records].
+module Structs
+import Carriers
+import Checking
+import Claims
+import Clauses
+import Defaults
+import Expressions
+import Families
+import Lineages
+import Lists
+import Opens
+import Pir
+import TellEffects
+import TellResults
+import Records
+import Rows
+import Scripts
+import Spans
+import Stands
+import TellCalls
+import TellDeclared
+import TellScripts
+import TellTypes
+import Tied
+import Types
+import Variants
+import Views
+import Stated
+import TellInvariants
+
+const nowhere: u32 = Pir.nowhere
+
+/// Works out the types of all structs of the module. Returns `false` if some wait for a constant that has to be worked
+/// out before: then this is asked again behind those that [waits_for] tells, with [is_last].
+export positional fn all(c: &Checking.Checking, is_last: bool) -> bool {
+  var waits = false
+  for k in 0..c.structs.count {
+    let one = c.structs.get(k) else Checking.Struct()
+    if one.type != 0 { continue }
+    let said = c.told.book.mistakes.count
+    let meanings = c.meanings.count
+    known(&c, k)
+    if c.why == .fault and c.told.book.mistakes.count == said {
+      // Most faults in the numbers of a type have words only on a second walk.
+      begin_again(&c)
+      c.forget(meanings)
+      let first = c.retell()
+      known(&c, k)
+      c.told_at(first)
+    }
+    let is_early = not is_last and c.why == .worked_out_constants
+    if is_early {
+      waits = true
+      c.why = .none
+    }
+    if is_early or not c.is_done(one.name, true) { begin_again(&c) }
+  }
+  if waits { return false }
+  for one in c.structs.used() {
+    if one.is_exported and one.type != 0 {
+      // Exporting the declaration exposes its members. Naming it elsewhere exposes only the type arguments.
+      for part in c.members(one.type) { shown(&c, part.type, one.node) }
+      for part in c.variants(one.type) { if part.type != 0 { shown(&c, part.type, one.node) } }
+    }
+    let _ = c.is_done(0, false)
+  }
+  return true
+}
+
+// Others were begun on the way to what stopped a struct, and are asked again.
+positional fn begin_again(c: &Checking.Checking) {
+  let all = c.structs.used()
+  for i in 0..length(all) { if all[i].type == 0 { all[i].is_begun = false } }
+}
+
+/// Whether a struct whose type is not known names the constant [at].
+export positional fn waits_for(c: &Checking.Checking, at: u32) -> bool {
+  for one in c.structs.used() {
+    if one.type != 0 { continue }
+    for node in one.node..max(one.node, c.tree.node(one.node).next) {
+      if c.kind(node) != .Name { continue }
+      let what = c.meant(node)
+      if what.means == .constant and what.at == at { return true }
+    }
+  }
+  return false
+}
+
+positional fn known(c: &Checking.Checking, at: u32) {
+  let own = c.structs.get(at) else { return }
+  let outer = c.span
+  let meanings = c.meanings.count
+  c.span = if own.lanes == 0 then Checking.Span()
+      else Checking.Span(name = c.name(c.word(c.child(own.node, .Where), 1)), lanes = own.lanes)
+  nested(&c, at) else { c.stop(.deep_types, 0) }
+  c.span = outer
+  // One that a fault stopped in the middle had given its open types a name.
+  c.forget(meanings)
+}
+
+// Has the types be known that [node] names.
+positional fn known_in(c: &Checking.Checking, node: u32) {
+  for at in node..max(node, c.tree.node(node).next) {
+    // Those that are given to another stand there as names.
+    let kind = c.kind(at)
+    if kind != .NamedType and kind != .Name { continue }
+    let what = Families.meant(&c, at)
+    if what.means == .type { known(&c, what.at) }
+  }
+}
+
+positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested bound Views.most {
+  let own = c.structs.get(at) else { return }
+  if own.type != 0 or not c.goes_on() { return }
+  if own.is_begun {
+    TellDeclared.cyclic_type(&c, own.node, c.names.text(own.name))
+    return
+  }
+  if let row = &c.structs.used()[at] { row.is_begun = true }
+  // Those that are named in it come first.
+  known_in(&c, own.node)
+  if c.kind(own.node) == .Enum {
+    let type = Variants.declared(&c, own)
+    if let row = &c.structs.used()[at] { row.type = type }
+    return
+  }
+  // Scripts without a `state` stand for one that declares nothing.
+  let is_bare = c.kind(own.node) == .Script
+  let is_state = is_bare or c.kind(own.node) == .State
+  if is_state { c.starts.clear() }
+  // Scripts keep where they are in members of their own, which no source writes.
+  if is_state and c.scripts_stopped { c.stop(.what_scripts_go_on_in, own.node) }
+  let clause = if is_state and not is_bare then c.child(own.node, .Fact) else nowhere
+  if clause != nowhere and c.is_raw { TellInvariants.raw_state(&c, clause) }
+  if not c.goes_on() { return }
+  let meanings = c.meanings.count
+  let from = c.opens.count
+  let opens = Opens.declare(&c, own.node)
+  let given = Opens.listed(&c, opens.of(c.opens.used()) else [])
+  c.opens.truncate(from)
+  var says: u32 = 0
+  var gone: u32 = 0
+  for node in own.node..max(own.node, c.tree.node(own.node).next) {
+    if c.kind(node) == .Fact and not is_bare { wrap(says += 1) }
+    if c.kind(node) == .Retired { wrap(gone += 1) }
+  }
+  let others = wrap(wrap(opens.count + says) + wrap(gone + (if own.lanes == 0 then 0 else 1)))
+  let said = if is_bare then 0 else sat(c.count(own.node) - others)
+  let many = u64(said) + (if is_state then Scripts.members(&c) else Scripts.count_of(&c, own.name))
+  // One more for the rows of the populations.
+  let all: &[Types.Part] = c.kept.zeros(many + 1)
+  let parts = &all[0..min(many, length(all))]
+  var part = c.first(own.node)
+  for k in 0..length(parts) {
+    if k >= said {
+      let of = if is_state then 0 else own.name
+      parts[k] = script(&c, of, sat(u32(k - said)))
+      if c.why == .fault {
+        // A broken script prevents a layout. Its siblings can still have their own headers checked.
+        let stopped = c.where
+        for other in k + 1..length(parts) {
+          c.why = .none
+          let _ = script(&c, of, sat(u32(sat(other - said))))
+          if c.why == .no_room { return }
+        }
+        c.why = .fault
+        c.where = stopped
+        c.forget(meanings)
+        return
+      }
+      if is_state { c.kept.push(&c.starts, 0) }
+      if any(for before in 0..k { parts[before].name == parts[k].name }) {
+        TellScripts.member_of_its_name(&c, own.node, c.text(parts[k].name))
+        // Keep the script's storage for checking its body. A selection still names the written member.
+        if c.why == .fault { let _ = c.is_done(own.name, false) }
+      }
+      if not c.goes_on() { return }
+      continue
+    }
+    while c.kind(part) == .Retired bound nowhere { part = c.after(own.node, part) }
+    let kind = c.kind(part)
+    if kind != .Member and kind != .Field { c.stop(Expressions.not_yet(kind), part) }
+    if not c.goes_on() { return }
+    let told = c.told.book.mistakes.count
+    parts[k] = if kind == .Field then field(&c, part) else member(&c, part)
+    if c.why == .fault and parts[k].type != 0 {
+      if c.told.book.mistakes.count == told and not c.telling {
+        // The numbers of its type have words only on a second walk.
+        let first = c.retell()
+        let _ = Expressions.said(&c, c.part(part, 0))
+        c.told_at(first)
+        // The same as in [member]: a range that names what an import does not show leaves the struct unknown.
+        if c.told.book.mistakes.count == told and c.is_cut() { return }
+      }
+      let _ = c.is_done(0, false)
+    }
+    if any(for before in 0..k { parts[before].name == parts[k].name }) {
+      TellDeclared.duplicate_member(&c, part, is_state)
+    }
+    part = c.after(own.node, part)
+  }
+  c.forget(meanings)
+  let retired = Lineages.retired(&c, own.node, if is_state then .Field else .Member)
+  if not c.goes_on() { return }
+  for open in Opens.list(&c, given) {
+    if not any(for one in parts { Opens.has(&c, one.type, open) }) {
+      TellCalls.unused_member(&c, own.node)
+      // This does not prevent another declaration from naming the type and its arguments.
+      let _ = c.is_done(own.name, false)
+    }
+  }
+  if length(parts) == 0 and not is_state { TellTypes.empty(&c, own.node, false, false) }
+  // `Pair(p)` would be a `Pair` at the address `p`.
+  if own.is_positional and takes_one(&c, parts[0..said] else parts) { TellTypes.positional_member(&c, own) }
+  if not c.goes_on() { return }
+  // Where the members of a population have scripts, words behind it say which of them are due.
+  var whole: [Types.Part] = parts
+  if let rows = Rows.member(&c, parts) {
+    if let last = &all[length(parts)] {
+      last = rows
+      if is_state { last.start = 0 }
+    }
+    if is_state { c.kept.push(&c.starts, 0) }
+    c.has_rows = true
+    whole = all
+  }
+  let claims = if says == 0 then Spans.Span()
+      else Clauses.beside(&c, own.node, parts, if is_state then .fields else .members)
+  // What the state says holds between the functions of the module, and what a struct says after each write.
+  if clause != nowhere { Stated.declare(&c, clause, claims, parts) }
+  let facts = if is_state then 0 else Tied.pack(&c, claims)
+  let begins = if is_state then Types.Marks.none else Tied.marks(&c, Claims.of(&c, claims), whole)
+  if says != 0 and not is_state { c.is_tied = true }
+  let types = &c.types[0] else { return }
+  let type = c.entered(Types.Type(
+    form = .record,
+    marks = begins | (if own.is_positional then .positional else .none),
+    name = c.run(c.names.text(own.name)),
+    home = c.run(""),
+    parts = types.enter_parts(whole),
+    retired = retired,
+    given = if opens.count == 0 then 0 else given,
+    facts = facts,
+  ))
+  // Where a member has to be given, it is asked where one is made.
+  if c.goes_on() and begins & .fails != .none and c.row(type).traits & .begins != .none {
+    Tied.start_fault(&c, c.child(own.node, .Fact), type)
+    return
+  }
+  if is_state { c.state = type }
+  // The names of its open types stand among the structs, which may lie elsewhere since.
+  if let row = &c.structs.used()[at] { row.type = type }
+}
+
+// The member that the script [nth] of the struct [of] is, or of the state, if that is 0. The clock stands there behind
+// all scripts.
+positional fn script(c: &Checking.Checking, of: u32, nth: u32) -> Types.Part {
+  let at = Scripts.nth_of(&c, of, nth)
+  let own = c.scripts.get(at) else { return Scripts.clock_field(&c) }
+  Stands.find(&c, at)
+  // What it does not keep can be of the type that this is a member of.
+  for part in own.node..max(own.node, c.tree.node(own.node).next) {
+    if Stands.is_member(&c, at, part) { known_in(&c, part) }
+  }
+  if not c.goes_on() { return Types.Part() }
+  var part = Stands.field(&c, at)
+  if of != 0 and c.goes_on() { part.start = Records.constant(&c, Records.started(&c, part.type, 0)) }
+  return part
+}
+
+positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
+  let type = Expressions.said(&c, c.part(node, 0))
+  let name = c.run(c.word(node, 0))
+  var own = Types.Part(name = name, type = type.type, was = Lineages.earlier(&c, node, false))
+  let value = begun(&c, node)
+  if value == nowhere or not c.goes_on() { return own }
+  let is = c.row(type.type).is
+  if is.form == .array {
+    own.start = Defaults.array(&c, value, type.type)
+    return own
+  }
+  if is.form == .view and is.marks & (.one | .sized) == .none {
+    // A default has no backing storage. Keep the empty view even after a fault so the member can be omitted.
+    let text = is.marks & .writes == .none and is.of == c.plain(.u8)
+    let empty = c.kind(value) == .List and c.count(value) == 0
+    let blank = text and c.kind(value) == .Text and length(c.tree.tokens.value(c.tree.node(value).first)) == 0
+    if not empty and not blank { TellResults.view(&c, node, value, text) }
+    let zeros: &[u8] = c.kept.zeros(Records.run_bytes(&c, type.type))
+    own.start = c.run(zeros)
+    return own
+  }
+  let found = Expressions.fitted(&c, value, type)
+  // An invalid initial value does not hide the field's type from the functions that write it.
+  if c.why == .fault {
+    let said = c.told.book.mistakes.count
+    let first = c.retell()
+    let _ = Expressions.fitted(&c, value, type)
+    c.told_at(first)
+    // Where nothing is told, the value only follows from what an import does not show. The member would then seem to
+    // begin with nothing, and whoever makes the struct without it would be told so. So the struct stays unknown, and
+    // its uses stay quiet.
+    if c.told.book.mistakes.count == said and c.is_cut() { return Types.Part() }
+    let _ = c.is_done(0, false)
+    return own
+  }
+  // An interface has no place for the bytes of a text here.
+  if any(for nth in 0..Records.count(found) { Records.leaf(&c, found, nth).digits != 0 }) {
+    c.stop(.members_that_begin_with_a_text, node)
+  }
+  own.start = Records.constant(&c, found)
+  if own.start == 0 { c.stop(.worked_out_constants, node) }
+  return own
+}
+
+// As what the member [node] begins, or [Pir.nowhere].
+positional fn begun(c: &Checking.Checking, node: u32) -> u32 {
+  let value = c.after(node, c.first(node))
+  return if value != nowhere and c.kind(value) == .Lineage then nowhere else value
+}
+
+// The field [node] of the state. A world has to know what it begins with, so where its type does not say so it does.
+// That is no part of the type: the state is there before any function has it, and nobody makes another.
+positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
+  let type = Expressions.said(&c, c.part(node, 0)).type
+  let row = c.row(type)
+  if length(c.word(node, 0)) > 64 { TellDeclared.long_field_name(&c, node) }
+  if row.traits & (.floating | .addressed | .holds_address | .holds_view) != .none {
+    if row.traits & .floating != .none { TellEffects.state(&c, node) } else { TellTypes.field_type(&c, node) }
+  }
+  if row.bytes == Types.too_large { c.stop(.type_whose_size_is_known, node) }
+  Carriers.refuse_foreign(&c, type, node)
+  if not c.goes_on() { return Types.Part() }
+  let is_said = begun(&c, node) != nowhere
+  if row.traits & .in_place == .none {
+    if not is_said and row.traits & .begins == .none {
+      TellResults.begins(&c, node, false)
+      let _ = c.is_done(0, false)
+    }
+    var own = member(&c, node)
+    c.kept.push(&c.starts, own.start)
+    own.start = 0
+    return own
+  }
+  let cell = Records.cells(&c, type).of
+  let is_array = row.is.form == .array
+  let can_start = row.traits & .can_start != .none
+  let is_zero = is_said and Defaults.is_zero(&c, c.part(node, 1))
+  let run = if is_said and is_array then Defaults.array(&c, c.part(node, 1), type) else 0
+  // Whatever else begins as its type says, which `0` may only say again.
+  let is_apart = is_said and run == 0 and (not is_zero or row.traits & .begins_apart != .none)
+  let is_known = if is_array and is_bare_enum(&c, cell) then is_said or (c.is_raw and can_start)
+      else not is_unsaid(&c, type) and (can_start or not is_array or (is_said and not is_zero))
+  if is_apart or not is_known { TellResults.begins(&c, node, is_said) }
+  c.kept.push(&c.starts, run)
+  return Types.Part(name = c.run(c.word(node, 0)), type = type, was = Lineages.earlier(&c, node, false))
+}
+
+// Whether [type] is an enum of which somebody has to say with which variant a value begins.
+positional fn is_bare_enum(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .choice and is.marks & (.set | .optional) == .none
+}
+
+// Whether a member of [type], or of what lies in it, does not say what it begins with and has to.
+positional fn is_unsaid(c: &Checking.Checking, type: u32) -> bool { return nested_unsaid(&c, type) else true }
+
+positional fn nested_unsaid(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .array { return is_unsaid(&c, is.of) }
+  for part in c.members(type) {
+    if part.start != 0 { continue }
+    let each = Records.cells(&c, part.type).of
+    let row = c.row(each)
+    let is_record = row.is.form == .record
+    if is_record and is_unsaid(&c, each) { return true }
+    if not is_record and (row.traits & .has_zero == .none or (not c.is_raw and is_bare_enum(&c, each))) { return true }
+  }
+  return false
+}
+
+/// Whether a function that gives [type] gives a view.
+export positional fn gives_view(c: &Checking.Checking, type: u32) -> bool {
+  let row = c.row(type)
+  let of = if row.is.form == .maybe then c.row(row.is.of) else row
+  return of.traits & .holds_view != .none
+}
+
+/// Whether nobody but this module can name the type [type], which it declares.
+export positional fn is_private(c: &Checking.Checking, type: u32) -> bool {
+  return any(for one in c.structs.used() { one.node != 0 and one.type == type and not one.is_exported })
+}
+
+/// Stops the checker if others are shown [type] at [node] and it holds a struct that only this module can name.
+export positional fn shown(c: &Checking.Checking, type: u32, node: u32) {
+  // A caller hands on a borrowed reference or a block. A struct read in place, marked one, is an ordinary value.
+  let is = c.row(type).is
+  if c.kind(node) == .Parameter and (is.form == .behaviour or (is.form == .reference and is.marks & .one == .none)) {
+    return
+  }
+  for one in c.structs.used() {
+    if one.node != 0 and one.type != 0 and not one.is_exported and holds(&c, type, one.type) {
+      TellTypes.private(&c, node, one.type)
+    }
+  }
+}
+
+positional fn holds(c: &Checking.Checking, type: u32, one: u32) -> bool {
+  return nested_holds(&c, type, one) else true
+}
+
+positional fn nested_holds(
+  c: &Checking.Checking,
+  type: u32,
+  one: u32,
+) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if type == one { return true }
+  if is.of != 0 and holds(&c, is.of, one) { return true }
+  if is.given != 0 {
+    if Opens.is_one(&c, type, one) { return true }
+    if any(for given in Opens.list(&c, is.given) { holds(&c, given, one) }) { return true }
+  }
+  // A stored optional is a choice whose payload is in its parts. Tuples and behaviours have parts too.
+  // Members of a named declaration are checked at that declaration, once.
+  let tuple = is.form == .record and (is.name == 0 or c.text(is.name) == "(,)")
+  if not tuple and is.form != .behaviour and is.marks & .optional == .none { return false }
+  return any(for part in c.members_of(is.parts) where part.type != 0 { holds(&c, part.type, one) })
+}
+
+example {
+  let c = stack(Checking.Checking)
+  let tables = stack([Types.Table; 1])
+  c.types = tables
+  let t = &tables[0]
+  t.arena.over(stack([u8; 4096]))
+  t.runs = Lists.List(memory = stack([[u8]; 16]), count = 1)
+  let parts = t.enter_parts([Types.Part(), Types.Part(type = 1)])
+  let given = t.enter_types([1u32])
+  t.rows = Lists.List(memory = stack([
+      Types.Row(is = Types.Type()),
+      Types.Row(is = Types.Type(form = .choice, name = t.enter_run("Hidden"))),
+      Types.Row(is = Types.Type(form = .maybe, of = 1)),
+      Types.Row(is = Types.Type(form = .choice, marks = .optional, parts = parts)),
+      Types.Row(is = Types.Type(form = .view, of = 3)),
+      Types.Row(is = Types.Type(form = .array, of = 1, count = 2)),
+      Types.Row(is = Types.Type(form = .table, of = 1, count = 4)),
+      Types.Row(is = Types.Type(form = .reference, of = 5)),
+      Types.Row(is = Types.Type(form = .population, of = 1)),
+      Types.Row(is = Types.Type(form = .record, name = t.enter_run("(,)"), parts = parts)),
+      Types.Row(is = Types.Type(form = .behaviour, parts = parts)),
+      Types.Row(is = Types.Type(form = .behaviour, of = 1)),
+      Types.Row(is = Types.Type(form = .record, name = t.enter_run("Pair"), given = given)),
+      Types.Row(is = Types.Type(form = .record, name = t.enter_run("Shown"), parts = parts))
+    ]), count = 14)
+  for k in 2..13 {
+    holds(&c, k, 1)
+    not holds(&c, k, 13)
+  }
+  not holds(&c, 13, 1)
+}
+
+// A single argument could name the address to read. More than one member does not prevent that reading
+// if the first is a pointer and the rest have starting values.
+positional fn takes_one(c: &Checking.Checking, parts: [Types.Part]) -> bool {
+  let first = parts[0] else { return false }
+  if length(parts) == 1 { return true }
+  let is = c.row(first.type).is
+  if is.form != .plain or is.kind != .ptr { return false }
+  for k in 1..length(parts) {
+    if parts[k].start == 0 and c.row(parts[k].type).traits & .begins == .none { return false }
+  }
+  return true
+}

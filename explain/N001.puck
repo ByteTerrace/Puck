@@ -1,0 +1,2 @@
+module Lift
+fn up(height: fixed64) -> fixed64 { return hieght + 1 }

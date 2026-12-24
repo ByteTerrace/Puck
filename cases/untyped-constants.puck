@@ -1,0 +1,116 @@
+// A constant whose type is not written has that of its value, whatever this is: a struct, an enum, a vector, or one that
+// may be missing. A function can give it, a table can read it, and each member can be read by itself.
+module Words
+struct Known { count: u32 }
+fn known_of(all: [u8]) -> Known { return Known(count = length(all)) }
+fn word(of: Known, at: u32) -> u32 { return of.count + at else 0 }
+const moves: [u8; 4] = [1, 2, 3, 4]
+const known = known_of(all = moves)
+const words: [u32; 4] = [for b in 0..4 { word(of = known, at = b) }]
+const last = known.count + 3
+// The one that it reads can stand behind it.
+const early = late.count
+const late = Known(count = 2)
+fn step(byte: u32 in 0..4) -> u32 { return words[byte] }
+example { step(byte = 3) == 7 and last == 7 and early == 2 }
+
+module Members
+enum Kind { a(u32) b }
+struct Inner { v: u32x2 text: [u8] }
+struct Known { count: u32 in 1..=9 wide: u256 kind: Kind inner: Inner low: fixed64 is: bool }
+const known = Known(
+  count = 4,
+  wide = 1 << 200,
+  kind = .a(3),
+  inner = Inner(v = (1, 2), text = "abc"),
+  low = 0.5,
+  is = true,
+)
+fn count() -> u32 { return known.count }
+fn wide() -> u256 { return known.wide }
+fn text() -> [u8] { return known.inner.text }
+fn lane() -> u32 { return known.inner.v.y + known.inner.v[0] }
+fn low() -> fixed64 { return known.low * 2 }
+fn is() -> bool { return known.is and known.kind == .a(3) }
+fn at(v: [u8; 10]) -> u8 { return v[known.count] }
+fn is_low(n: u32) -> bool { return n < known.count }
+fn turns() -> u32 {
+  var all: u32 = 0
+  for i in 0..known.count { all += i }
+  return all
+}
+fn found() -> u32 { return match known.kind { a(n) { n } b { 0 } } }
+example {
+  count() == 4 and wide() == 1u256 << 200 and text() == "abc" and lane() == 3 and low() == 1 and is() and turns() == 6
+  at(v = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) == 4 and is_low(n = 3) and not is_low(n = 4) and found() == 3
+}
+
+module Shown
+export struct Known { count: u32 }
+export const known: Known = Known(count = 9)
+export const other = Known(count = 8)
+
+module Reader
+import Shown
+fn sum() -> u32 { return Shown.known.count + Shown.other.count }
+example { sum() == 17 }
+
+module Worked
+enum Kind { a(u32) b }
+struct Known { count: u32 in 1..=9 wide: u256 kind: Kind v: u32x2 low: fixed64 is: bool }
+fn made(n: u32 in 1..=9) -> Known {
+  return Known(count = n, wide = 1 << 200, kind = .a(3), v = (1, 2), low = -0.5, is = true)
+}
+const written: Known = made(n = 4)
+const bare = made(n = 4)
+fn both() -> bool { return written == bare and bare.kind == .a(3) and bare.is }
+example {
+  both() and bare.count == 4 and bare.wide == 1u256 << 200 and bare.v == (1, 2) and bare.low == -0.5
+}
+
+module Vectors
+fn pair(n: u32) -> u32x2 { return (n, n + 1 else 0) }
+const one = pair(n = 3)
+const all: [u32; 2] = [one.x, one.y]
+const wide = u64x2(5)
+example { all[0] == 3 and all[1] == 4 and wide == (5, 5) }
+
+module Halves
+fn half(t: fixed64) -> fixed64? {
+  if t == 0 { return none }
+  return t / 2
+}
+const is_one: bool = half(t = 2) == 1
+const is_none: bool = half(t = 0) == none
+example { is_one and is_none }
+
+module Missing
+fn maybe(n: u32) -> u32? { return if n > 2 then n else none }
+const some: u32? = maybe(n = 3)
+const bare = maybe(n = 5)
+const nothing: u32? = maybe(n = 1)
+const never: u32? = none
+fn get() -> u32 { return wrap((some else 0) + (bare else 0) + (nothing else 100)) }
+example { get() == 108 and nothing == none and some != none and never == nothing }
+
+module MissingStructs
+struct P { a: u32 b: u32x2 }
+enum K { x(u32) y }
+fn maybe(n: u32) -> P? { return if n > 2 then P(a = n, b = (1, 2)) else none }
+fn kind(n: u32) -> K? { return if n > 2 then .x(n) else none }
+const some: P? = maybe(n = 3)
+const other = maybe(n = 1)
+const one = kind(n = 9)
+fn get() -> u32 { let p = some else { return 9 } return wrap(p.a + p.b.y) }
+fn miss() -> bool { return other == none }
+fn it() -> u32 { let k = one else { return 0 } return match k { x(n) { n } y { 1 } } }
+example { get() == 5 and miss() and it() == 9 }
+
+module MissingMembers
+struct P { a: u32? }
+fn made(n: u32) -> P { return P(a = if n > 2 then n else none) }
+const p = made(n = 3)
+const q = made(n = 1)
+const all: [P; 2] = [p, q]
+fn both() -> u32 { return wrap((all[0].a else 5) + (all[1].a else 5)) }
+example { both() == 8 }

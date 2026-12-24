@@ -1,0 +1,37 @@
+/// What a write may end: the references into the optionals and enums ([Insides]) of which one can lie where something
+/// of a type is written.
+module Writes
+import Checking
+import Views
+
+/// Ends the references into every optional or enum that may lie in a value of [type], which is about to be written. The
+/// write itself then ends no others, if the caller says so ([Learned.Learned.is_told]).
+export positional fn before(c: &Checking.Checking, type: u32) {
+  for one in c.homes.used() {
+    if one.is_inside and may_lie(&c, type, one.type) { c.learned.end_inside(&c.draft, one.value) }
+  }
+}
+
+// Whether a value of the type [of] can lie in one of [type], or behind an address in it.
+positional fn may_lie(c: &Checking.Checking, type: u32, of: u32) -> bool {
+  if type == of or c.row(type).same == c.row(of).same { return true }
+  return nested_lie(&c, type, of) else true
+}
+
+positional fn nested_lie(
+  c: &Checking.Checking,
+  type: u32,
+  of: u32,
+) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .plain { return is.kind == .ptr }
+  if is.form == .record { return any(for one in c.members(type) { may_lie(&c, one.type, of) }) }
+  if is.form == .choice { return any(for one in c.variants(type) { one.type != 0 and may_lie(&c, one.type, of) }) }
+  let is_around = is.form == .array
+      or is.form == .population
+      or is.form == .reference
+      or is.form == .view
+      or is.form == .maybe
+  // Of anything else nobody knows what it leads to.
+  return not is_around or may_lie(&c, is.of, of)
+}

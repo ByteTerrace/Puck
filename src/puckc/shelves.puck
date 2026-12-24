@@ -1,0 +1,153 @@
+/// What the checker made of each module, kept in a file under `<out>/c` for the next process. So a program that was
+/// checked before costs only the reading of its files, and after an edit the modules that see something else. A session
+/// that keeps all that the checker works out has none from there.
+///
+/// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
+/// file says what the module followed from, and [Sessions.offer] takes it only where that is still so. One file more
+/// says which lines with `=>` hold, for every module and every session ([KeptProofs]).
+raw module Shelves
+import Crews
+import KeptDigests
+import KeptModules
+import Lists
+import Pens
+import Sessions
+import Shell
+import Supplies
+import Workspace
+
+/// Does [Sessions.check], for which [s] can have the modules that lie under [out], or none if that names nothing. A
+/// session that follows another one has them from there.
+export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> bool {
+  return take(&m, &s, out, false)
+}
+
+/// Does [check] and [put] for a command that makes nothing. The folder is the one that builds have in the checkout,
+/// wherever the command runs. With [alone] nothing else imports the sources that were asked for, as with the programs
+/// that are cases, and only what they import is kept.
+export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bool) -> bool {
+  let home = Workspace.home(&m)
+  let out = if home == "" then "" else m.room.joined([home, "/out"])
+  if not take(&m, &s, out, alone) { return false }
+  give(&m, &s, out, alone)
+  say_counts(&m, &s)
+  return true
+}
+
+positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) -> bool {
+  if out == "" { return s.check() }
+  s.own = m.own_digest()
+  let asked = m.variable("PUCK_PROOFS")
+  s.lines.tells = asked != ""
+  s.proves = asked != "" or m.variable("PUCK_KEPT") == "prove"
+  if s.before == 0 {
+    let start = m.arena.mark()
+    s.lines.read(m.read(lines_in(&m, out)) else "", &s.room)
+    m.arena.reset(start)
+    s.list()
+    let mark = m.arena.mark()
+    let offers = stack(Lists.List(Offer))
+    for k in 0..s.parts.count {
+      let path = path_of(&m, &s, k, out, alone)
+      if path != "" { m.room.push(&offers, Offer(session = u64(address(s)), at = k, path = path)) }
+    }
+    let all = stack(Lists.List(u64))
+    for k in 0..offers.count { if let one = &offers.used()[k] { m.room.push(&all, u64(address(one))) } }
+    // What is not taken is checked.
+    Crews.try_run(m.crew(), address(take_one), all.used())
+    m.arena.reset(mark)
+  }
+  if not s.check() { return false }
+  for one in s.lines.files.used() {
+    let path = m.room.joined([asked, "/", one.name])
+    if not m.write(path, one.text, false) { Shell.warn(m.room.joined(["cannot write ", path, "\n"])) }
+  }
+  return true
+}
+
+// The file at [path] for the module or interface at [at].
+struct Offer { session: u64 at: u32 path: [u8] }
+
+fn take_one(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Offer], given, 1)[0]
+  offer(&view_from_pointer(&[Sessions.Session], ptr(own.session), 1)[0], own.at, own.path)
+  return 0
+}
+
+// Has [s] take the module or interface at [at] from the file at [path], right to where it stays. The files of several
+// are read at the same time, each into memory of its own.
+positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) {
+  let file = stack(Shell.File)
+  if not file.open_file(path) { return }
+  let front = stack([u8; KeptModules.front_bytes])
+  if file.fill(front) {
+    let place = stack(KeptModules.Place)
+    let to = s.place_for(&place, front, file.left)
+    // If there are fewer bytes than the file said, they do not have its digest.
+    let _ = file.fill(&to)
+    s.offer(at, &place)
+  }
+  file.close_file()
+}
+
+/// Puts the modules that [s] checked under [out]. Whoever hands the code of [s] on does that after this. A file that
+/// cannot be written costs the next process a check and nothing else.
+export positional fn put(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) { give(&m, &s, out, false) }
+
+positional fn give(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) {
+  if out != "" and s.own != "" {
+    let start = m.arena.mark()
+    let path = lines_in(&m, out)
+    let bytes = s.lines.bytes_of(m.read(path) else "", &m.room)
+    if bytes != "" { let _ = m.write(path, bytes, false) }
+    m.arena.reset(start)
+  }
+  for k in 0..s.parts.count {
+    let mark = m.arena.mark()
+    let path = path_of(&m, &s, k, out, alone)
+    let bytes = if path == "" then "" else s.lasting(k, &m.room)
+    if bytes != "" { m.keep(path, bytes) }
+    m.arena.reset(mark)
+  }
+}
+
+// The file for the keys of the lines with `=>` that hold.
+positional fn lines_in(m: &Shell.Shell, out: [u8]) -> [u8] { return m.room.joined([out, "/c/lines"]) }
+
+/// Says how many modules [s] checked and what it did for their lines with `=>`, if `PUCK_KEPT` asks for it.
+export positional fn say_counts(m: &Shell.Shell, s: &Sessions.Session) {
+  if m.variable("PUCK_KEPT") == "" { return }
+  let all = count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))
+  Shell.warn(m.room.joined(["checked ", m.room.decimal(s.anew), " of ", m.room.decimal(all), " modules; "]))
+  Shell.warn(m.room.joined([lines_of(&s, &m.room), "\n"]))
+}
+
+/// What [s] did for the lines with `=>` of the modules that it checked, each version of a line for itself.
+export positional fn lines_of(s: &Sessions.Session, room: &Supplies.Supply) -> [u8] {
+  return room.joined([
+    "lines with `=>`: ",
+    room.decimal(s.lines.anew),
+    " proved or tried, ",
+    room.decimal(s.lines.replayed),
+    " with their proof checked, ",
+    room.decimal(s.lines.found),
+    " known by their keys"
+  ])
+}
+
+// The file for the module or interface at [at], or nothing for a world, for one that is [alone], without a folder, and
+// where the session keeps what the checker works out, which no file has.
+positional fn path_of(m: &Shell.Shell, s: &Sessions.Session, at: u32, out: [u8], alone: bool) -> [u8] {
+  let one = s.parts.get(at) else { return "" }
+  let from = s.sources.get(one.source) else Sessions.Source()
+  if out == "" or s.keeps or u8(one.sort) > u8(Sessions.Sort.platform) or (alone and from.named) { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.string("module")
+  let _ = p.string(one.name)
+  let _ = p.string(from.path)
+  let _ = p.word(u32(s.asked))
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(p.text.used(), digest)
+  return m.room.joined([out, "/c/", m.room.hex(digest)])
+}

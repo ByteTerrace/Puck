@@ -1,0 +1,252 @@
+/// Which bytes of a row match, one bit for each. The compiler tests 32 at a time where it can, and what it makes must
+/// say the same as the loops that begin at the end, which it leaves as they are.
+module WhichBytes
+
+// The bytes of 32 that are [that].
+fn same(of: [u8; 32], that: u8) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[i] == that { bits = bits | (u32(1) << i) } }
+  return bits
+}
+
+fn same_back(of: [u8; 32], that: u8) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[31 - i] == that { bits = bits | (u32(1) << (31 - i)) } }
+  return bits
+}
+
+fn is_special(c: u8) -> bool { return c == '"' or c == '\\' or c < 0x20 }
+
+// The bytes of 64 that end a run of plain text.
+fn special(of: [u8; 64]) -> u64 {
+  var bits: u64 = 0
+  for i in 0..64 { if of[i] == '"' or of[i] == '\\' or of[i] < 0x20 { bits = bits | (u64(1) << i) } }
+  return bits
+}
+
+fn special_back(of: [u8; 64]) -> u64 {
+  var bits: u64 = 0
+  for i in 0..64 { if is_special(c = of[63 - i]) { bits = bits | (u64(1) << (63 - i)) } }
+  return bits
+}
+
+// The digits among 40 bytes, from bit 3 on, beside the bits that [before] has.
+fn digits(of: [u8; 40], before: u64) -> u64 {
+  var bits = before
+  for i in 0..40 { bits = bits | (if of[i] >= '0' and of[i] <= '9' then u64(1) << (i + 3) else 0) }
+  return bits
+}
+
+fn digits_back(of: [u8; 40], before: u64) -> u64 {
+  var bits = before
+  for i in 0..40 {
+    let c = of[39 - i]
+    if c >= '0' and c <= '9' { bits = bits | (u64(1) << (42 - i)) }
+  }
+  return bits
+}
+
+// The same from a truth value, for the first 64 bytes at most.
+fn above(of: [u8], than: u8) -> u64 {
+  var bits: u64 = 0
+  for i in 0..min(length(of), 64) { bits = bits | (u64(of[i] > than) << i) }
+  return bits
+}
+
+fn above_back(of: [u8], than: u8) -> u64 {
+  let count = min(length(of), 64)
+  var bits: u64 = 0
+  for i in 0..count { bits = bits | (u64(of[count - 1 - i] > than) << (count - 1 - i)) }
+  return bits
+}
+
+// The first byte from [at] on that ends a run of plain text, or the length of [of].
+fn first_special(of: [u8], at: u32) -> u64 {
+  for i in u64(at)..length(of) { if of[i] == '"' or of[i] == '\\' or of[i] < 0x20 { return i } }
+  return length(of)
+}
+
+fn first_special_back(of: [u8], at: u32) -> u64 {
+  var found = length(of)
+  for i in 0..length(of) {
+    let k = length(of) - 1 - i
+    if k >= at and is_special(c = of[k]) { found = k }
+  }
+  return found
+}
+
+fn is_word(c: u8) -> bool { return (c >= '0' and c <= '9') or (c >= '[' and c <= 0x7F) or c == '#' }
+
+// The bytes of 32 that lie in one of two ranges or are one more.
+fn words(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 {
+    let c = of[i]
+    if (c >= '0' and c <= '9') or (c >= '[' and c <= 0x7F) or c == '#' { bits = bits | (u32(1) << i) }
+  }
+  return bits
+}
+
+fn words_back(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if is_word(c = of[31 - i]) { bits = bits | (u32(1) << (31 - i)) } }
+  return bits
+}
+
+// The bytes of 32 that are not written in plain text.
+fn strange(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[i] < 0x20 or of[i] > 0x7E { bits = bits | (u32(1) << i) } }
+  return bits
+}
+
+fn strange_back(of: [u8; 32]) -> u32 {
+  var bits: u32 = 0
+  for i in 0..32 { if of[31 - i] < 0x20 or of[31 - i] > 0x7E { bits = bits | (u32(1) << (31 - i)) } }
+  return bits
+}
+
+// The first byte that belongs to a word, or the length of [of].
+fn first_word(of: [u8]) -> u64 {
+  for i in 0..length(of) {
+    let c = of[i]
+    if (c >= '0' and c <= '9') or (c >= '[' and c <= 0x7F) or c == '#' { return i }
+  }
+  return length(of)
+}
+
+fn first_word_back(of: [u8]) -> u64 {
+  var found = length(of)
+  for i in 0..length(of) { if is_word(c = of[length(of) - 1 - i]) { found = length(of) - 1 - i } }
+  return found
+}
+
+// Bytes that matter: the ends of each range that is asked about, and the least and the greatest.
+const near: [u8; 16] = [0, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x2F, 0x30, 0x39, 0x3A, 0x5B, 0x5C, 0x5D, 0x7E, 0x7F, 0xFF]
+
+// Fills [to] with such bytes, or as [drawn] has them.
+fn draw(to: &[u8], drawn: [u8], plain: bool) {
+  for i in 0..length(to) {
+    let byte = drawn[i] else drawn[i % 7] else 0
+    to[i] = if plain then byte else near[byte & 15]
+  }
+}
+
+property(drawn: [u8], plain: bool, at: u32 in 0..=64) {
+  let text = stack([u8; 128])
+  draw(to = text, drawn = drawn, plain = plain)
+  let some = text[at..at + 32]
+  let that = text[at + 17]
+  same(of = some, that = that) == same_back(of = some, that = that)
+  words(of = some) == words_back(of = some)
+  strange(of = some) == strange_back(of = some)
+  special(of = text[at..at + 64]) == special_back(of = text[at..at + 64])
+  digits(of = text[at..at + 40], before = 1u64 << (at % 64)) == digits_back(
+        of = text[at..at + 40],
+        before = 1u64 << (at % 64),
+      )
+}
+
+// The first special byte from [at] on, told apart by kind: conditions do not share an exit.
+fn first_kind(of: [u8], at: u32) -> u32 {
+  for i in u64(at)..length(of) {
+    if of[i] == '"' { return 1 }
+    if of[i] == '\\' { return 2 }
+    if of[i] < 0x20 { return 3 }
+  }
+  return 0
+}
+
+fn first_kind_back(of: [u8], at: u32) -> u32 {
+  var found: u32 = 0
+  for i in 0..length(of) {
+    let k = length(of) - 1 - i
+    if k >= at {
+      if of[k] == '"' { found = 1 } else if of[k] == '\\' { found = 2 } else if of[k] < 0x20 { found = 3 }
+    }
+  }
+  return found
+}
+
+// The matched byte itself, rather than its index.
+fn first_byte(of: [u8], at: u32) -> u8 {
+  for i in u64(at)..length(of) { if of[i] == '"' or of[i] == '\\' or of[i] < 0x20 { return of[i] } }
+  return 0
+}
+
+fn first_byte_back(of: [u8], at: u32) -> u8 {
+  var found: u8 = 0
+  for i in 0..length(of) {
+    let k = length(of) - 1 - i
+    if k >= at and is_special(c = of[k]) { found = of[k] }
+  }
+  return found
+}
+
+property(drawn: [u8], plain: bool, at: u32 in 0..=63, count: u32 in 0..=100, than: u8) {
+  let text = stack([u8; 164])
+  draw(to = text, drawn = drawn, plain = plain)
+  let some = text[at..at + count]
+  above(of = some, than = than) == above_back(of = some, than = than)
+  first_word(of = some) == first_word_back(of = some)
+  first_special(of = some, at = min(at, count)) == first_special_back(of = some, at = min(at, count))
+  first_kind(of = some, at = min(at, count)) == first_kind_back(of = some, at = min(at, count))
+  first_byte(of = some, at = min(at, count)) == first_byte_back(of = some, at = min(at, count))
+}
+
+property(kind: u8 in 0..=2) {
+  let text = stack([u8; 102])
+  let hit: u8 = if kind == 0 then '"' else if kind == 1 then '\\' else 0x1F
+  let word: u8 = if kind == 0 then '0' else if kind == 1 then 'a' else '#'
+  for count: u32 in 0..=100 {
+    for i in 0..102 { text[i] = ' ' }
+    text[0] = hit
+    text[count + 1] = hit
+    let some = text[1..1 + count]
+    if first_special(of = some, at = 0) != count { return false }
+    if first_special(of = some, at = 0) != first_special_back(of = some, at = 0) { return false }
+    if first_kind(of = some, at = 0) != 0 { return false }
+    if first_byte(of = some, at = 0) != 0 { return false }
+    if first_word(of = some) != count { return false }
+    for pos: u32 in 0..count {
+      text[1 + pos] = hit
+      let want = first_special_back(of = some, at = 0)
+      if first_special(of = some, at = 0) != want or want != pos { return false }
+      if first_kind(of = some, at = 0) != u32(kind) + 1 { return false }
+      if first_byte(of = some, at = 0) != hit { return false }
+      text[1 + pos] = word
+      let want_word = first_word_back(of = some)
+      if first_word(of = some) != want_word or want_word != pos { return false }
+      text[1 + pos] = ' '
+    }
+  }
+  return true
+}
+
+example {
+  let text = stack([u8; 102])
+  for i in 0..102 { text[i] = ' ' }
+  text[0] = '"'
+  text[101] = '\\'
+  for count: u32 in 0..=100 {
+    let some = text[1..1 + count]
+    if first_special(of = some, at = 0) != count { return false }
+    for pos: u32 in 0..count {
+      text[1 + pos] = '"'
+      let got = first_special(of = some, at = 0)
+      text[1 + pos] = ' '
+      if got != pos { return false }
+    }
+    text[1 + count] = '\\'
+    let end_got = first_special(of = some, at = 0)
+    text[1 + count] = ' '
+    if end_got != count { return false }
+  }
+  text[1] = '"'
+  text[64] = '\\'
+  special(of = text[1..65]) == 0x8000000000000001
+  text[32] = 0x1F
+  text[33] = 0x20
+  special(of = text[1..65]) == 0x8000000080000001
+  same(of = text[1..33], that = 0x1F) == 0x80000000
+}

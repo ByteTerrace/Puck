@@ -1,0 +1,9 @@
+// edits mend it
+raw module Main
+foreign win64 "kernel32.dll" {
+}
+foreign win64 {
+  // says T012 placeholder
+  fn window(handle: ptr, message: fixed64x2) -> i64 { return 0 }
+}
+module Math

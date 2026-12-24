@@ -1,0 +1,22 @@
+module Bad
+struct Crate { weight: u32 = 7 }
+fn weight(of: &Crate) -> u32 { return of.weight }
+fn gone(a: u32) -> [u32] {
+  // says E011 placeholder
+  return stack([a, 2])
+}
+fn itself() -> u32 {
+  // says N001 placeholder
+  let w = stack(Crate(weight = w.weight))
+  return w.weight
+}
+fn changed() -> u32 {
+  // says T026 suggestion
+  var w = stack(Crate(weight = 3))
+  return w.weight
+}
+fn open(x: T) -> bool where T in any {
+  // says T049 placeholder
+  let s = stack([x])
+  return s[0] == x
+}

@@ -1,0 +1,496 @@
+/// Text in UTF-8: whether bytes are well formed, where they stop being so, how many scalars they hold, and one scalar
+/// read or written.
+///
+/// Well formed are the sequences of RFC 3629 (2003), section 4: one byte below 0x80, or a lead byte and one to three
+/// tails of 0x80 to 0xBF, where the lead narrows its first tail so that no scalar is written longer than it must be (E0
+/// takes A0 to BF, F0 takes 90 to BF), none is a surrogate (ED takes 80 to 9F) and none lies past U+10FFFF (F4 takes 80
+/// to 8F). The leads C0, C1 and F5 to FF begin nothing.
+///
+/// Whether bytes are well formed is asked of a machine of the module StateMachines, which takes a byte in one load and
+/// one shift. It has twelve states, as orlp's has (orlp.net/blog/utf8-dfa, 2023): between scalars, a state for coming
+/// in at any byte of well-formed text, and the begun sequences apart by how many bytes they have taken, so that the
+/// place where a sequence began is known when a byte rejects. In front of the machine go the stretches of ASCII, 32
+/// bytes and then 8 bytes at a test: a byte below 0x80 moves the state between scalars to itself. Long stretches past
+/// ASCII run as four streams side by side, each later one from the coming-in state four bytes early: any four bytes of
+/// well-formed text hold the first byte of a scalar, where the stream falls into step, so the first ill-formed byte is
+/// rejected by the stream that owns it.
+///
+/// One scalar is read by its lead ([decode]), which is what a lexer needs at a single place. An ill-formed sequence
+/// counts byte by byte: its first byte alone is the fault, and reading goes on at the next byte.
+module Utf8
+import Chance
+import StateMachines
+
+/// One scalar read from bytes: its value, how many bytes it took, and whether they were well formed. An ill-formed byte
+/// has the length 1 and the scalar 0, and past the end the length is 0.
+export struct Scalar {
+  scalar: u32
+  length: u32
+  valid: bool
+}
+
+/// The first number behind those of the scalars, which end at U+10FFFF (RFC 3629, section 3).
+export const scalar_end: u32 = 0x110000
+
+/// The first surrogate. There are 2,048 of them, up to U+DFFF.
+export const surrogates: u32 = 0xD800
+/// What stands for text that cannot be read, U+FFFD.
+export const replacement: u32 = 0xFFFD
+const surrogate_bits = 11
+const surrogate_top = surrogates >> surrogate_bits
+
+// The lead of a sequence of n bytes begins with n ones and a 0, and each tail with a 1 and a 0. The other bits of all
+// bytes are the scalar (RFC 3629, section 3).
+const lead_of_two = 0xC0
+const lead_of_three = 0xE0
+const lead_of_four = 0xF0
+const tail = 0x80
+const tail_bits = 6
+const in_tail = (1 << tail_bits) - 1
+const in_two = (1 << 5) - 1
+const in_three = (1 << 4) - 1
+const in_four = (1 << 3) - 1
+const longest = 4
+
+// The first scalars that need two, three and four bytes. Those before [from_two] are ASCII.
+const from_two = 1 << 7
+const from_three = 1 << (5 + tail_bits)
+const from_four = 1 << (4 + 2 * tail_bits)
+
+// The least and the greatest lead. The leads below would only write ASCII, and those above only numbers past the
+// scalars.
+const least_lead = lead_of_two | (from_two >> tail_bits)
+const greatest_lead = lead_of_four | ((scalar_end - 1) >> (3 * tail_bits))
+
+// The states. [between] is the start and the only end.
+const between: u8 = 0
+// Coming in at any byte of well-formed text: tails pass until a scalar begins.
+const coming: u8 = 1
+// A lead of a sequence of n bytes with k taken, k of n.
+const one_of_two: u8 = 2
+const one_of_three: u8 = 3
+const two_of_three: u8 = 4
+const one_of_four: u8 = 5
+const two_of_four: u8 = 6
+const three_of_four: u8 = 7
+// The four leads that narrow their first tail.
+const lead_e0: u8 = 8
+const lead_ed: u8 = 9
+const lead_f0: u8 = 10
+const lead_f4: u8 = 11
+const states: u32 = lead_f4 + 1
+
+const most_symbols = StateMachines.most_symbols
+// The low bits of a running value, which are its shift: `state & in_word`.
+const in_word: u32 = bits(u32) - 1
+
+// The state that [byte] moves [state] to, or [StateMachines.reject], as the table of RFC 3629, section 4, has it.
+fn move(state: u32 in 0..states, byte: u32 in 0..most_symbols) -> u8 {
+  if state == between or state == coming {
+    if byte < 0x80 { return between }
+    if byte < 0xC0 { return if state == coming then coming else StateMachines.reject }
+    if byte < 0xC2 or byte > 0xF4 { return StateMachines.reject }
+    if byte < 0xE0 { return one_of_two }
+    if byte == 0xE0 { return lead_e0 }
+    if byte == 0xED { return lead_ed }
+    if byte < 0xF0 { return one_of_three }
+    return if byte == 0xF0 then lead_f0 else if byte == 0xF4 then lead_f4 else one_of_four
+  }
+  // The tails that the state takes, from `least` to `most`.
+  let least: u32 = if state == lead_e0 then 0xA0 else if state == lead_f0 then 0x90 else 0x80
+  let most: u32 = if state == lead_ed then 0x9F else if state == lead_f4 then 0x8F else 0xBF
+  return if byte < least or byte > most then StateMachines.reject else after_tail[state]
+}
+
+// The state after a tail that the state takes, for those that take one.
+const after_tail: [u8; states] = [
+  between, coming, between, two_of_three, between, two_of_four, three_of_four, between, two_of_three, two_of_three,
+  two_of_four, two_of_four
+]
+
+// The moves, a row for each state.
+const moves: [u8; states * most_symbols] = [
+  for i in 0..states * most_symbols { move(state = i / most_symbols, byte = i % most_symbols) }
+]
+
+// The shifts of the twelve states in a word of 32 bits. The search of the module StatePacking finds them from [moves]
+// alone, in 47,755,244 walks: too long for a constant, which is given 4,194,304 steps for a call, and for a program to
+// wait for at its start. So they stand here. The words are worked out from [moves] under them, and if they did not fit
+// [moves], no word would be made and the example below would fail.
+const shifts: [u8; states] = [2, 16, 13, 7, 30, 9, 15, 0, 22, 19, 26, 20]
+
+const known: StateMachines.Known = StateMachines.known_of(table = moves, symbols = most_symbols)
+
+/// The word of each byte: a step shifts the word of the byte right by the low 5 bits of the running value.
+export const words: [u32; most_symbols] = [for b in 0..most_symbols {
+    let word = StateMachines.pack_known(
+      of = known,
+      table = moves,
+      symbols = most_symbols,
+      shifts = shifts,
+      width = .narrow,
+      symbol = b,
+    )
+        else 0
+    wrap(u32(word))
+  }]
+
+/// The running value between scalars: where a run starts, and where a run of whole scalars ends.
+export const start: u32 = shifts[between]
+
+/// The running value for coming in at any byte of well-formed text.
+export const midway: u32 = shifts[coming]
+
+// The shifts that a state has.
+const live: u32 = {
+  var set: u32 = 0
+  for s in 0..states { set = set | (1 << (shifts[s] & in_word)) }
+  set
+}
+
+// How many bytes of a scalar each state has taken, and the same by the place of the state.
+const taken_in: [u8; states] = [0, 0, 1, 1, 2, 1, 2, 3, 1, 1, 1, 1]
+const taken: [u8; bits(u32)] = [for p in 0..bits(u32) { taken_at(place = p) }]
+
+fn taken_at(place: u32 in 0..bits(u32)) -> u8 {
+  return first(for s in 0..states where shifts[s] == place { taken_in[s] }) else 0
+}
+
+// How long a text is in which a test looks for one byte: two words of 32 bytes and two of 8 bytes.
+const tried = 2 * size(u64x4) + 2 * size(u64)
+
+// The high bit of each byte in a word, which ASCII has not.
+const high: u64 = greatest(u64) / greatest(u8) * from_two
+
+example {
+  StateMachines.fits(table = moves, symbols = most_symbols, shifts = shifts, width = .narrow)
+  rejected(state = step(state = start, byte = 0x80))
+  begun(state = step(state = step(state = start, byte = 0xF1), byte = 0x80)) == 2
+  whole(state = step(state = step(state = start, byte = 0xC3), byte = 0xA9))
+}
+
+/// Returns the running value after [byte].
+export fn step(state: u32, byte: u8) -> u32 { return words[byte] >> (state & in_word) }
+
+/// Returns whether a run has met a byte that no well-formed text has there. It stays so under every byte.
+export fn rejected(state: u32) -> bool { return (live >> (state & in_word)) & 1 == 0 }
+
+/// Returns whether a run stands between scalars.
+export fn whole(state: u32) -> bool { return state & in_word == start }
+
+/// Returns how many bytes of a scalar that is not whole yet a run has taken, 0 between scalars.
+export fn begun(state: u32) -> u32 in 0..=3 { return min(taken[state & in_word], 3) }
+
+/// Returns the first place at or after [from] whose byte is past ASCII, or the length of [bytes].
+export fn past_ascii(bytes: [u8], from: u32) -> u32 {
+  let n = length(bytes)
+  var at: u64 = min(from, n)
+  while at + size(u64x4) <= n bound greatest(u32) {
+    let four = load(u64x4, bytes[at..at + size(u64x4)]) & u64x4(high)
+    if four.x | four.y | four.z | four.w != 0 { break }
+    at += size(u64x4)
+  }
+  while at + size(u64) <= n bound greatest(u32) {
+    let eight = load(u64, bytes[at..at + size(u64)]) & high
+    if eight != 0 { return u32(at + tzcnt(eight) / bits(u8)) }
+    at += size(u64)
+  }
+  while at < n bound size(u64) {
+    if bytes[at] >= from_two { break }
+    at += 1
+  }
+  return u32(min(at, n))
+}
+
+property(plain: [u8], at: u32 in 0..tried, from: u32 in 0..=tried) {
+  let text = stack([u8; tried])
+  for i in 0..tried { text[i] = (plain[i] else 0) % from_two }
+  text[at] = from_two
+  past_ascii(bytes = text, from = from) == (if from <= at then at else tried)
+}
+
+// The bytes of a stream when four run side by side, a choice, and how early the later three begin.
+const stream: u32 = 64
+const early: u32 = longest
+
+// The state of a later stream, from the bytes in front of its own.
+fn come_in(before: [u8]) -> u32 { return StateMachines.run(words = words, running = midway, bytes = before) }
+
+// The place where the first ill-formed sequence of `bytes[at..end]` begins, for a run that stood in [state] before
+// [at], or none if no byte of them rejects.
+fn fault_in(bytes: [u8], at: u32, end: u32, state: u32) -> u32? {
+  var run = state
+  for i in at..end {
+    let byte = bytes[i] else { return none }
+    let next = step(state = run, byte = byte)
+    if rejected(state = next) {
+      let began: u32 = i - begun(state = run) else 0
+      return began
+    }
+    run = next
+  }
+  return none
+}
+
+/// Returns the place where the first ill-formed sequence of [bytes] begins, or none if they are well formed. A sequence
+/// that the end cuts short begins there too.
+export fn fault(bytes: [u8]) -> u32? {
+  let n = length(bytes)
+  var at: u64 = 0
+  var state = start
+  // Whether the scalar before this place was past ASCII too. A scalar alone among ASCII is read by its lead, and
+  // where they come close the machine runs.
+  var close = false
+  while at < n bound greatest(u32) {
+    if whole(state = state) {
+      let plain = past_ascii(bytes = bytes, from = at)
+      if plain != at { close = false }
+      at = plain
+      if at >= n { break }
+      if not close {
+        let one = decode(bytes = bytes, at = at)
+        if not one.valid { return at }
+        at += one.length
+        close = true
+        continue
+      }
+    }
+    if at + 4 * stream <= n {
+      // Four streams of 64 bytes, the later three from the coming-in state four bytes before their own.
+      let second = come_in(before = bytes[at + stream - early..at + stream])
+      let third = come_in(before = bytes[at + 2 * stream - early..at + 2 * stream])
+      let fourth = come_in(before = bytes[at + 3 * stream - early..at + 3 * stream])
+      let ends = StateMachines.run_four(
+        words = words,
+        a = bytes[at..at + stream],
+        b = bytes[at + stream..at + 2 * stream],
+        c = bytes[at + 2 * stream..at + 3 * stream],
+        d = bytes[at + 3 * stream..at + 4 * stream],
+        running = (state, second, third, fourth),
+      ) else { return none }
+      if not (rejected(state = ends.x)
+          or rejected(state = ends.y)
+          or rejected(state = ends.z)
+          or rejected(state = ends.w)) {
+        state = ends.w
+        at += 4 * stream
+        continue
+      }
+    }
+    if at >= n { break }
+    let part = bytes[at..at + stream] else bytes[at..]
+    let end = min(at + length(part), n)
+    let after = StateMachines.run(words = words, running = state, bytes = part)
+    if rejected(state = after) { return fault_in(bytes = bytes, at = at, end = end, state = state) }
+    state = after
+    at = end
+  }
+  if whole(state = state) { return none }
+  let cut: u32 = n - begun(state = state) else 0
+  return cut
+}
+
+/// Returns whether [bytes] are well-formed UTF-8.
+export fn valid(bytes: [u8]) -> bool { return fault(bytes = bytes) == none }
+
+/// Reads one scalar at [at]. An ill-formed sequence gives `valid = false` and the length 1, and a place past the end
+/// the length 0.
+export fn decode(bytes: [u8], at: u32) -> Scalar {
+  let b0 = bytes[at] else { return Scalar(scalar = 0, length = 0, valid = false) }
+  if b0 < from_two { return Scalar(scalar = b0, length = 1, valid = true) }
+  if b0 < lead_of_three {
+    let b1 = bytes[at + 1] else { return ill_formed() }
+    if b0 < least_lead or not is_tail(b1) { return ill_formed() }
+    return Scalar(scalar = (u32(b0 & in_two) << tail_bits) | (b1 & in_tail), length = 2, valid = true)
+  }
+  // The test for surrogates stands here and not as a call of [is_surrogate], which would take a branch of its own.
+  // Below, the least and the greatest scalar of a length and the surrogates say what the narrowed first tails do.
+  if b0 < lead_of_four {
+    let b1 = bytes[at + 1] else { return ill_formed() }
+    let b2 = bytes[at + 2] else { return ill_formed() }
+    let s = (u32(b0 & in_three) << (2 * tail_bits)) | (u32(b1 & in_tail) << tail_bits) | (b2 & in_tail)
+    if not is_tail(b1) or not is_tail(b2) or s < from_three or s >> surrogate_bits == surrogate_top {
+      return ill_formed()
+    }
+    return Scalar(scalar = s, length = 3, valid = true)
+  }
+  let b1 = bytes[at + 1] else { return ill_formed() }
+  let b2 = bytes[at + 2] else { return ill_formed() }
+  let b3 = bytes[at + 3] else { return ill_formed() }
+  let s = (u32(b0 & in_four) << (3 * tail_bits))
+      | (u32(b1 & in_tail) << (2 * tail_bits))
+      | (u32(b2 & in_tail) << tail_bits)
+      | (b3 & in_tail)
+  if b0 > greatest_lead or not is_tail(b1) or not is_tail(b2) or not is_tail(b3) or s < from_four or s >= scalar_end {
+    return ill_formed()
+  }
+  return Scalar(scalar = s, length = 4, valid = true)
+}
+
+/// The bytes of one scalar, the first of them lowest in [bytes].
+export struct Encoded {
+  bytes: u32
+  length: u32 in 1..=longest
+}
+
+/// Returns [scalar] in UTF-8. One that is no scalar, a surrogate, is written as if it were.
+export fn encode(scalar: u32 in 0..scalar_end) -> Encoded {
+  if scalar < from_two { return Encoded(bytes = scalar, length = 1) }
+  // The first byte is lowest in the word, so the last tail is highest.
+  let byte = bits(u8)
+  let last = tail | (scalar & in_tail)
+  if scalar < from_three {
+    return Encoded(bytes = lead_of_two | (scalar >> tail_bits) | (last << byte), length = 2)
+  }
+  let middle = tail | ((scalar >> tail_bits) & in_tail)
+  if scalar < from_four {
+    let lead = lead_of_three | (scalar >> (2 * tail_bits))
+    return Encoded(bytes = lead | (middle << byte) | (last << (2 * byte)), length = 3)
+  }
+  let lead = lead_of_four | (scalar >> (3 * tail_bits))
+  let first = tail | ((scalar >> (2 * tail_bits)) & in_tail)
+  return Encoded(bytes = lead | (first << byte) | (middle << (2 * byte)) | (last << (3 * byte)), length = 4)
+}
+
+// What [encode] writes, [decode] reads.
+property(scalar: u32 in 0..scalar_end) {
+  let made = encode(scalar = scalar)
+  let bytes = stack([u8; longest])
+  for i in 0..longest { bytes[i] = made.byte(i) }
+  let read = decode(bytes = bytes, at = 0)
+  if is_surrogate(scalar) {
+    not read.valid
+  } else {
+    read == Scalar(scalar = scalar, length = made.length, valid = true)
+  }
+}
+
+/// Returns the byte at [at] of a scalar in UTF-8, 0 past its end.
+export positional fn byte(of: Encoded, at: u32 in 0..longest) -> u8 { return wrap(of.bytes >> (bits(u8) * at)) }
+
+/// Returns whether [scalar] is a surrogate, which stands for half a scalar in UTF-16 and for nothing in UTF-8.
+export positional fn is_surrogate(scalar: u32) -> bool {
+  return scalar >> surrogate_bits == surrogate_top
+}
+
+/// Returns whether [byte] is one that follows a lead: its two highest bits are those of [tail].
+export positional fn is_tail(byte: u8) -> bool { return byte & ~u8(in_tail) == tail }
+
+fn ill_formed() -> Scalar { return Scalar(scalar = 0, length = 1, valid = false) }
+
+/// Counts the scalars of [bytes], each ill-formed byte as one.
+export fn count(bytes: [u8]) -> u32 {
+  let n = length(bytes)
+  var at: u32 = 0
+  var scalars: u32 = 0
+  while at < n bound greatest(u32) {
+    let plain = past_ascii(bytes = bytes, from = at)
+    wrap(scalars += plain - at)
+    at = plain
+    if at >= n { break }
+    let read = decode(bytes = bytes, at = at)
+    if read.length == 0 { break }
+    wrap(at += read.length)
+    wrap(scalars += 1)
+  }
+  return scalars
+}
+
+// What a text says at [at], from [encode] alone: the scalar whose bits lie in a lead and its tails, if just these bytes are
+// what it is written with and it is no surrogate. [decode] must read this.
+fn written(bytes: [u8], at: u32) -> Scalar {
+  let lead = bytes[at] else { return Scalar(scalar = 0, length = 0, valid = false) }
+  for n in 1u32..=longest {
+    var scalar: u32 = if n == 1 then lead else lead & (greatest(u8) >> (n + 1))
+    for k in 1..n { scalar = wrap(scalar << tail_bits) | ((bytes[at + k] else 0) & in_tail) }
+    if scalar >= scalar_end or is_surrogate(scalar) { continue }
+    let made = encode(scalar = scalar)
+    if made.length == n and all(for k in 0..n { (bytes[at + k] else 0) == made.byte(k) }) {
+      return Scalar(scalar = scalar, length = n, valid = true)
+    }
+  }
+  return Scalar(scalar = 0, length = 1, valid = false)
+}
+
+// Whether all functions say of [bytes] what reading one scalar after the other says.
+fn agrees(bytes: [u8]) -> bool {
+  let n = length(bytes)
+  if decode(bytes = bytes, at = n) != Scalar(scalar = 0, length = 0, valid = false) { return false }
+  // The end is where no fault begins.
+  var first = n
+  var scalars: u32 = 0
+  var at: u32 = 0
+  while at < n bound greatest(u32) {
+    let one = written(bytes = bytes, at = at)
+    if decode(bytes = bytes, at = at) != one { return false }
+    if not one.valid { first = min(first, at) }
+    wrap(at += one.length)
+    wrap(scalars += 1)
+  }
+  return (fault(bytes = bytes) else n) == first
+      and valid(bytes = bytes) == (first == n)
+      and count(bytes = bytes) == scalars
+}
+
+// Both ends of every range that RFC 3629 gives a byte of a sequence, and what lies beside them.
+const edges: [u8] = [
+  0x00, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xE1, 0xEC, 0xED, 0xEE, 0xEF, 0xF0,
+  0xF1, 0xF3, 0xF4, 0xF5, 0xFF
+]
+
+const edge_count: u32 = length(edges)
+
+// The bytes that a drawn text can have before its last scalar.
+const most_text = 1600
+
+// The least scalar of each length, and how many there are, up to the surrogates.
+const spans: [u32x2] = [
+  (0, from_two), (from_two, from_three - from_two), (from_three, surrogates - from_three),
+  (from_four, scalar_end - from_four)
+]
+
+// All texts of two such bytes and two at the ends of the tails, which is what all bytes after the second are: alone, and
+// behind a scalar past ASCII, where the machine runs.
+property(a: u32 in 0..edge_count, b: u32 in 0..edge_count, c: u32 in 0..4, d: u32 in 0..4) {
+  let tails: u32 = 0xC0BF807F
+  let text = stack([0xC3, 0xA9, edges[a], edges[b], u8((tails >> (8 * c)) & 0xFF), u8((tails >> (8 * d)) & 0xFF)])
+  agrees(bytes = text) and agrees(bytes = text[2..])
+}
+
+// Texts from nearly all ASCII to hardly any, in runs, with up to three bytes that break them.
+property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=most_text, breaks: u32 in 0..=3) {
+  let text = stack([u8; most_text + longest])
+  var at: u32 in 0..=most_text + longest = 0
+  while at < size bound most_text {
+    let draw = Chance.splitmix64(seed = seed, index = at)
+    if (draw >> 8) % 100 < ascii {
+      for _ in 0..1 + (draw >> 16) % 100 {
+        if at >= size { break }
+        text[at] = 'a'
+        at += 1
+      }
+      continue
+    }
+    // As many scalars of each length.
+    let (low, among) = (spans[draw & 3].x, spans[draw & 3].y)
+    let made = encode(scalar = min(low + (((draw >> 32) * among) >> 32), scalar_end - 1))
+    for k in 0..made.length {
+      if at < most_text + longest {
+        text[at] = made.byte(k)
+        at += 1
+      }
+    }
+  }
+  for k in 0..breaks {
+    let draw = Chance.splitmix64(seed = ~seed, index = k)
+    if at > 0 { text[u32(draw >> 32) % at] = edges[draw % edge_count] }
+  }
+  agrees(bytes = text[0..at])
+}
+
+example {
+  count(bytes = "a—b") == 3
+  count(bytes = "²") == 1
+  valid(bytes = "the rain in Spain — mostly — stays: ² ’ 🙂")
+  fault(bytes = "plain text of some length, and past ASCII: é") == none
+}

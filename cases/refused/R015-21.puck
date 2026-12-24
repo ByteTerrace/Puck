@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R015 placeholder
+fn f(x: u64x4) -> u32x4 in 0..8 { return u32(clamp(x)) }

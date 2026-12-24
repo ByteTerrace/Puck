@@ -1,0 +1,226 @@
+/// Bit masks and bit permutations for Morton keys, prefix spans, and unsigned integers.
+module Bits
+
+const word: u32 = bits(u64)
+const ones: u64 = greatest(u64)
+
+/// How many bits of a `fixed64` lie behind the point.
+export const fixed64_fraction = tzcnt(u64(raw(fixed64(1))))
+/// How many bits of a `unit64` lie behind the point.
+export const unit64_fraction = tzcnt(u64(raw(unit64(1))))
+
+const levels: u32 = tzcnt(word)  // Blocks of 2^0 to 2^5 bits are shorter than a word.
+
+// A mask plus its copy shifted left by one block, which is the mask times 2^(2^k) + 1, is a word of ones. The division
+// goes back from the ones to the mask.
+const halves: [u64; levels] = [for k in 0..levels { ones / ((1 << (1 << k)) | 1) }]
+
+/// Returns a mask selecting every other block of `2^block_log2` bits, starting at bit 0. The blocks have 1 to 32 bits.
+export fn alternating_mask(block_log2: u32 in 0..levels) -> u64 { return halves[block_log2] }
+
+property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
+  ((alternating_mask(block_log2 = block_log2) >> i) & 1 == 1) == ((i >> block_log2) % 2 == 0)
+}
+
+const thirds: [u64; levels] = [for k in 0..levels {
+    var mask: u64 = 0
+    for i in 0..word { if (i >> k) % 3 == 0 { mask = mask | (1 << i) } }
+    mask
+  }]
+
+/// Returns a mask selecting every third block of `2^block_log2` bits, starting at bit 0. The blocks have 1 to 32 bits,
+/// and the last group of three is incomplete, since 64 is no multiple of 3.
+export fn every_third_mask(block_log2: u32 in 0..levels) -> u64 { return thirds[block_log2] }
+
+property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
+  ((every_third_mask(block_log2 = block_log2) >> i) & 1 == 1) == ((i >> block_log2) % 3 == 0)
+}
+
+const evens: u64 = alternating_mask(block_log2 = 0)  // Bits 0, 2, 4, ..., 62
+const triples: u32 = word / 3                        // Whole groups of three bits in a word.
+// Bits 0, 3, 6, ..., 60. Shifting right by one group drops the incomplete group that begins at bit 63.
+const each_third: u64 = every_third_mask(block_log2 = 0) >> 3
+
+// Puts bit i of [x] at bit `i * step`, one at a time and without the masks. Bit 63 stays clear.
+positional fn spaced(x: u32, step: u32 in 2..=3) -> u64 {
+  var key: u64 = 0
+  for i in 0..bits(u32) {
+    let at = i * step
+    if at < word - 1 { key = key | (((u64(x) >> i) & 1) << at) }
+  }
+  return key
+}
+
+/// Spreads the 32 bits of [x] into the even bits of a `u64`.
+export fn spread2(x: u32) -> u64 { return deposit(u64(x), evens) }
+
+/// Packs the even bits of [x] into a `u32`, reversing [spread2].
+export fn gather2(x: u64) -> u32 { return u32(extract(x, evens)) }
+
+identity(x: u32) { gather2(x = spread2(x = x)) => x via spaced(x, 2) }
+identity(x: u64) { spread2(x = gather2(x = x)) => x & evens }
+
+// What `deposit` and `extract` do, bit by bit: set bit i of the mask corresponds to bit n of the packed word, where n
+// is the number of set bits below i.
+property(x: u64, mask: u64) {
+  let spread = deposit(x, mask)
+  let packed = extract(x, mask)
+  for i in 0..word {
+    let n = popcount(mask & ((1u64 << i) - 1))
+    (spread >> i) & 1 == (mask >> i) & (x >> n) & 1
+    (mask >> i) & 1 == 0 or (packed >> n) & 1 == (x >> i) & 1
+  }
+  packed <= low_mask(count = u32(popcount(mask)))
+}
+
+/// Spreads the low 21 bits of [x] into bits 0, 3, ..., 60 of a `u64`, discarding upper bits.
+export fn spread3(x: u32) -> u64 in 0..=each_third { return deposit(u64(x), each_third) }
+
+identity(x: u32) { spread3(x = x) == spaced(x, 3) }
+
+/// Packs bits 0, 3, ..., 60 of [x] into the low 21 bits of a `u32`, reversing [spread3].
+export fn gather3(x: u64) -> u32 in 0..1 << triples { return u32(extract(x, each_third)) }
+
+identity(x: u32 in 0..1 << triples) { gather3(x = spread3(x = x)) => x via spaced(x, 3) }
+identity(x: u64) { spread3(x = gather3(x = x)) => x & each_third }
+
+/// Returns `true` if [b] has a higher most-significant set bit than [a] (`lzcnt(b) < lzcnt(a)`).
+export fn has_lower_top_bit(a: u64, b: u64) -> bool {
+  // The bits that only [b] has are greater than [a] only if one of them lies above the top bit of [a].
+  return (b & ~a) > a
+}
+
+identity(a: u64, b: u64) { has_lower_top_bit(a = a, b = b) == (lzcnt(b) < lzcnt(a)) }
+
+/// Pairs the set bits of [marks] from bit 0 upward and fills the span between each pair, including the lower bit and
+/// excluding the upper one. A last bit without a partner fills through bit 63.
+export fn prefix_xor(marks: u64) -> u64 { return wrap(clmul(marks, ones)) }
+
+property(marks: u64) {
+  let spans = prefix_xor(marks = marks)
+  spans ^ (spans << 1) == marks
+}
+
+// Gallery model, not recorded: a game search follows lines over a grid of 64 cells, for checkers with six candidates
+// per tick (worlds/gallery/game-station.md:620).
+workload grid(marks: u64) { prefix_xor(marks = marks) }
+
+/// Returns a mask with the lowest [count] bits set (`0` when [count] is `0`; all bits set at `bits(T)`).
+export fn low_mask(count: u32 in 0..=bits(T)) -> T where T in unsigned {
+  return if count == 0 then 0 else greatest(T) >> T(bits(T) - count)
+}
+
+property(count: u32 in 0..=bits(T)) {
+  let mask: T = low_mask(count = count)
+  popcount(mask) == count and mask & wrap(mask + 1) == 0
+}
+
+// The two ends: no bit, and every bit.
+property() {
+  let none: T = low_mask(count = 0)
+  let all: T = low_mask(count = bits(T))
+  none == 0 and all == greatest(T)
+}
+
+// Gallery model, not recorded: a game search masks the first [count] of the 64 cells of a grid
+// (worlds/gallery/game-station.md:620).
+workload grid(count: u32 in 0..=word) {
+  let mask: u64 = low_mask(count = count)
+}
+
+/// Returns the minimum number of bits needed to represent [x] (`0` for `0`; `4` for `8..=15`).
+export fn bit_length(x: T) -> u32 in 0..=bits(T) where T in unsigned { return bits(T) - lzcnt(x) }
+
+property(x: T) {
+  let n = bit_length(x = x)
+  x <= low_mask(count = n)
+  n == 0 or x > low_mask(count = n - 1)
+}
+
+// Nothing has no bits, and a mask is as long as its count.
+identity() { bit_length(x = T(0)) => 0 }
+
+property(count: u32 in 0..=bits(T)) {
+  let mask: T = low_mask(count = count)
+  bit_length(x = mask) == count
+}
+
+/// Isolates the lowest set bit of [x], or returns `0` if [x] is `0`.
+export fn lowest_bit(x: T) -> T in 0..=x where T in unsigned { return x & wrap(0 - x) }
+
+property(x: T) {
+  let bit = lowest_bit(x = x)
+  if x == 0 then bit == 0 else popcount(bit) == 1 and x & bit == bit and x & wrap(bit - 1) == 0
+}
+
+identity(x: T) { lowest_bit(x = lowest_bit(x = x)) => lowest_bit(x = x) }
+
+// A number with one bit, or none, is its own lowest bit.
+identity(x: T) { lowest_bit(x = x) => x when x & wrap(x - 1) == 0 }
+
+/// Returns whether [x] is a power of two: 1, 2, 4 and so on. No number below 1 is one.
+export fn is_power_of_two(x: T) -> bool where T in integer {
+  // One bit is set. Below 0 a number has its sign in all bits above it, so only the least `i64` has one bit too.
+  if bits(T) <= word and (least(T) == 0 or bits(T) < word) { return popcount(u64(wrap(u64(x)))) == 1 }
+  // Taking 1 away turns all bits up to the lowest one that is set, which are more than the rest only without any other.
+  if least(T) == 0 { return x ^ wrap(x - 1) > wrap(x - 1) }
+  return x > 0 and x & (x - 1) == 0
+}
+
+// Beside the count of the bits that are set.
+property(x: u64, wide: u256, signed: i64, few: i16) {
+  is_power_of_two(x = x) == (x != 0 and x & wrap(x - 1) == 0)
+  is_power_of_two(x = few) == (few > 0 and few & (few - 1) == 0)
+  is_power_of_two(x = signed) == (signed > 0 and popcount(u64(wrap(u64(signed)))) == 1)
+  is_power_of_two(x = wide) == (wide != 0 and lzcnt(wide) + tzcnt(wide) + 1 == bits(u256))
+}
+
+example {
+  is_power_of_two(x = 1u32) and is_power_of_two(x = 1u256 << 255) and is_power_of_two(x = 64i256)
+  not is_power_of_two(x = 0u8) and not is_power_of_two(x = 6u64)
+  not is_power_of_two(x = i64(least(i64))) and not is_power_of_two(x = -4i256)
+}
+
+/// Returns the smallest power of two >= [x], or `0` if [x] is `0` or the result overflows `T`.
+export fn ceil_power_of_two(x: T) -> T where T in unsigned {
+  // The answer is 2^n, where n is the bit length of x - 1. It reaches `bits(T)` in two cases only: [x] is 0 and x - 1
+  // wraps, or 2^n overflows `T`.
+  let n = bit_length(x = wrap(x - 1))
+  return if n < bits(T) then T(1) << n else 0
+}
+
+property(x: T) {
+  let p = ceil_power_of_two(x = x)
+  (p == 0) == (x == 0 or x > T(1) << T(bits(T) - 1))
+  p == 0 or (popcount(p) == 1 and p >= x and p / 2 < x)
+}
+
+// A power of two is its own, and taking it twice changes nothing more.
+identity(x: T) {
+  ceil_power_of_two(x = x) => x when bits(T) <= 128 and x & wrap(x - 1) == 0
+  ceil_power_of_two(x = x) == x when bits(T) > 128 and x & wrap(x - 1) == 0
+  ceil_power_of_two(x = ceil_power_of_two(x = x)) => ceil_power_of_two(x = x) when bits(T) <= 128
+  ceil_power_of_two(x = ceil_power_of_two(x = x)) == ceil_power_of_two(x = x) when bits(T) > 128
+  is_power_of_two(x = ceil_power_of_two(x = x)) == (ceil_power_of_two(x = x) != 0)
+}
+
+// [reverse], one bit at a time.
+positional fn backwards(x: u64) -> u64 {
+  var all: u64 = 0
+  for i in 0..word { all = (all << 1) | ((x >> i) & 1) }
+  return all
+}
+
+/// Reverses the 64 bits of [x], swapping bit 0 with bit 63.
+export fn reverse(x: u64) -> u64 {
+  // Swapping adjacent blocks of 1, 2 and 4 bits reverses each byte, and `bswap` then reverses the order of the bytes.
+  var v = x
+  for i in 0..tzcnt(bits(u8)) {
+    let m = alternating_mask(block_log2 = i)
+    let n = 1 << i
+    v = ((v & m) << n) | ((v >> n) & m)
+  }
+  return bswap(v)
+}
+
+identity(x: u64) { reverse(x = reverse(x = x)) => x via backwards(x) }

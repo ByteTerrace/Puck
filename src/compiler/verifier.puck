@@ -1,0 +1,1861 @@
+/// Whether a module of PIR is what `spec/pir.md` says it has to be. Every value is defined on the way to where it is
+/// read, every step has the types and numbers that its row in [Steps.all] asks for, a region ends with the step that
+/// its owner waits for, and no function does more than its effect allows.
+///
+/// A function that was found right says so ([Pir.Function.sound]) until somebody gives it other steps. Of such a one
+/// only the steps are looked at again that name something which can be another one now: any if it was right elsewhere,
+/// and those that name a function that is new or came from elsewhere.
+///
+/// [verify] stops at the first mistake and says it as `PIR04 Function ...`: a code and one sentence or two. Such a text
+/// has a letter in braces for all that is known only there, and [say] has what each letter stands for.
+module Verifier
+import Arenas
+import Graphs
+import Kinds
+import Lists
+import Literals
+import Measures
+import Memory
+import Pir
+import PirText
+import Spans
+import Supplies
+import Steps
+import Texts
+
+// What a function has to be allowed for a step.
+enum Needs: u8 {
+  nothing = 0
+  memory = 1           // to reach memory
+  node = 2
+  stage = 3            // to be read by a stage of a shader
+  shader = 4           // to be code of a shader
+  table = 5            // not to be that
+}
+
+// Steps of one sort: the last of them in the order of [Pir.Op], what a refusal calls each, what they need, and whether
+// they take values of a type that is left open.
+positional struct Sort { last: Pir.Op name: [u8] needs: Needs opens: bool }
+
+const sorts: [Sort] = [
+  (.constant, "const", .nothing, false),
+  (.rotate_right, "binary", .nothing, false),
+  (.multiply_carryless, "multiplywide", .nothing, false),
+  (.subtract_borrow, "carry", .nothing, false),
+  (.gather, "deposit", .nothing, false),
+  (.table, "ternary", .nothing, false),
+  (.lanes_equal, "matchlanes", .nothing, false),
+  (.lanes_blend, "blendlanes", .nothing, false),
+  (.lanes_least, "gatherlanes", .nothing, false),
+  (.disjoint, "disjoint", .nothing, false),
+  (.checksum, "checksum", .nothing, false),
+  (.direction, "unary", .nothing, false),
+  (.sha_second, "sha256step", .node, false),
+  (.enabled_state, "xcr0", .node, false),
+  (.processor, "cpuid", .node, false),
+  (.at_least, "compare", .nothing, true),
+  (.hash_values, "hashvalues", .nothing, true),
+  (.select, "select", .nothing, true),
+  (.clamp, "clamp", .nothing, false),
+  (.shade_nearest, "shade", .shader, false),
+  (.raw, "conversion", .nothing, false),
+  (.prove, "prove", .nothing, false),
+  (.vector, "construct", .nothing, false),
+  (.extract, "extract", .nothing, false),
+  (.insert, "insert", .nothing, false),
+  (.load, "load", .memory, true),
+  (.store, "store", .memory, true),
+  (.exchange_if, "atomic", .node, false),
+  (.offset, "offset", .memory, false),
+  (.push, "pushload", .stage, false),
+  (.discard, "discard", .nothing, false),
+  (.computed, "shownload", .stage, false),
+  (.lookup, "lookup", .table, false),
+  (.address, "addressof", .node, false),
+  (.stack, "stack", .memory, false),
+  (.index, "indexed", .memory, false),
+  (.call, "call", .nothing, true),
+  (.call_pointer, "callpointer", .node, false),
+  (.split, "split", .nothing, false),
+  (.branch, "if", .nothing, true),
+  (.loop, "loop", .nothing, true),
+  (.fault, "fault", .memory, false),
+  (.yield, "yield", .nothing, true),
+  (.next, "next", .nothing, true),
+  (.leave, "return", .nothing, true)
+]
+
+// What is said of the steps [first] to [last] where one of the places [at] is not as it should be: an operand from `a`
+// on, of which `d` stands for all behind it too, the result `r`, or `n` for what else belongs to the step.
+positional struct Refusal { first: Pir.Op last: Pir.Op at: [u8] says: [u8] }
+
+const needs_place: [u8] = "requires a `ptr` and a nonnegative byte offset"
+
+const refusals: [Refusal] = [
+  (
+    .constant,
+    .constant,
+    "n",
+    "has invalid literal data (lane count `{x}`, type `{r}`). Supply one literal per lane. Only scalar `null` is valid for `ptr`."
+  ),
+  (
+    .add,
+    .shift_right,
+    "b",
+    "has incompatible operands `{a}` and `{b}`. Match vector lengths or broadcast a scalar. Only multiplication can mix `unit64` with `fixed64`."
+  ),
+  (.remainder, .remainder, "a", "requires integer operands for `rem`"),
+  (.add, .shift_right, "a", "does not support `{e}`"),
+  (.rotate_left, .rotate_right, "ab", "cannot rotate `{a}` by `{b}`. Use two `u32` or two `u64` scalars."),
+  (
+    .add,
+    .rotate_right,
+    "n",
+    "cannot use `.{o}` here. Only integer `add`, `sub`, `mul`, wrapping integer `shl` and wrapping `unit64` addition or subtraction take a mode."
+  ),
+  (.multiply_carryless, .multiply_carryless, "a", "requires two `u64` operands for carry-less multiplication"),
+  (
+    .multiply_wide,
+    .multiply_carryless,
+    "ab",
+    "has invalid product types `{a}`, `{b}` to `{r}`. Multiply two `u64` into `u128` or two `i64` into `i128`."
+  ),
+  (
+    .add_carry,
+    .subtract_borrow,
+    "abc",
+    "expects `(u64, u64, bool) -> (u64, bool)`. Input types are `{a}`, `{b}` and `{c}`."
+  ),
+  (.deposit, .gather, "ab", "expects one `u32` or `u64` type for bits, mask and result, found `({a}, {b}) -> {r}`"),
+  (.deposit, .gather, "n", "cannot deposit or extract bits in `gpu` code"),
+  (.lanes_equal, .lanes_equal, "ab", "expects two vectors of 32 bytes and gives one, found `({a}, {b}) -> {r}`"),
+  (
+    .lanes_blend,
+    .lanes_blend,
+    "abc",
+    "expects three vectors of 32 bytes and gives one, found `({a}, {b}, {c}) -> {r}`"
+  ),
+  (.lanes_sum, .lanes_least, "a", "expects a vector of 32 bytes and gives `{g}`, found `({a}) -> {r}`"),
+  (.disjoint, .disjoint, "abcd", "expects `(ptr, u64, ptr, u64) -> bool`, found `({a}, {b}, {c}, {d}) -> {r}`"),
+  (.checksum, .checksum, "ab", "expects `(u32, u64) -> u32`, found `({a}, {b}) -> {r}`"),
+  (.negate, .complement, "a", "does not support `{a}`"),
+  (.swap_bytes, .swap_bytes, "a", "requires `u32` or `u64`, or `u16` or CPU `u32x4`, found `{a}`"),
+  (.count_ones, .trailing_zeros, "a", "requires `u32` or `u64`, found `{a}`"),
+  (.direction, .direction, "a", "requires a `unit64` vector for `direction`, found `{a}`"),
+  (.sha_rounds, .sha_second, "abc", "requires `{x}` operands and one result, all `u32x4`"),
+  (.processor, .processor, "ab", "requires a `u32` leaf, a `u32` subleaf and a `u32x4` result"),
+  (.equal, .at_least, "ab", "cannot compare `{a}` with `{b}`. Use matching non-pointer scalars."),
+  (
+    .hash_values,
+    .hash_values,
+    "abcdn",
+    "takes values that are no addresses, one of them of an open type, and a `u64` seed, and returns `u64`"
+  ),
+  (
+    .select,
+    .select,
+    "abc",
+    "requires a `bool` condition and matching branch and result types. Inputs are `{a}`, `{b}`, `{c}`."
+  ),
+  (.clamp, .clamp, "abc", "requires matching numeric types, found `{a}`, `{b}`, `{c}`"),
+  (
+    .shade_floor,
+    .shade_nearest,
+    "abcr",
+    "requires argument count `{x}`, one common `float32` scalar or vector type and an `i32` or `u32` result with the same lane count"
+  ),
+  (
+    .shade_root,
+    .shade_smoothstep,
+    "abcr",
+    "requires argument count `{x}`, one common `float32` scalar or vector type and a result of that type"
+  ),
+  (.convert, .raw, "n", "cannot convert `{a}` to `{r}`. See `spec/pir.md` §3 for supported conversions."),
+  (.prove, .prove, "ar", "needs matching integer or fixed-point input and result types, found `{a}` and `{r}`"),
+  (
+    .vector,
+    .vector,
+    "rabcdn",
+    "has invalid vector result or operands. Found `{r}` and `{x}` operands ({l}). Supply one `{q}` per lane."
+  ),
+  (.extract, .extract, "an", "cannot extract lane `{n}` from `{a}`"),
+  (.insert, .insert, "abn", "cannot fill lane `{n}` of `{a}` with `{b}`"),
+  (.exchange, .exchange_if, "r", "requires a scalar `u32` or `u64` result, found `{r}`"),
+  (.load, .load, "an", needs_place),
+  (.store, .store, "bn", needs_place),
+  (.exchange, .exchange_if, "an", needs_place),
+  (.exchange, .exchange_if, "bc", "requires operands matching its result type `{r}`"),
+  (.offset, .offset, "a", "requires a `ptr` address"),
+  (.offset, .offset, "b", "counts the bytes behind its result by a `u64`"),
+  (
+    .lookup,
+    .lookup,
+    "an",
+    "cannot read `@{s}` as `{r}` with index type `{a}`. Check the table name, element type and scalar integer index."
+  ),
+  (.address, .address, "n", "cannot find `@{s}` among this module's tables, cells or CPU functions"),
+  (.stack, .stack, "n", "requires a buffer of at least one byte"),
+  (.stack, .stack, "a", "requires the number of bytes in use as a `u64`"),
+  (.index, .index, "abn", "requires a `ptr`, a scalar integer index and a positive byte stride"),
+  (.call_pointer, .call_pointer, "abcdr", "requires a `ptr` target, scalar arguments and at most one scalar result"),
+  (.call_pointer, .call_pointer, "n", "cannot use variadic arguments with the Puck calling convention"),
+  (
+    .split,
+    .split,
+    "abn",
+    "requires a `ptr` context, a `u32` number of steps, a `u32` result and at least one step in a range, found `{a}`, `{b}`, `{r}` and `{n}`"
+  ),
+  (.branch, .branch, "a", "condition `{A}` must have type `bool`, found `{a}`"),
+  (.fault, .fault, "a", "requires a `ptr` to a zero-terminated message"),
+  (.constant, .leave, "abcdnr", "returns `{r}`, expected `{g}`")
+]
+
+// What a parameter or a result of a stage can be bound to, beside `location` and `element`, and the type that it has.
+positional struct Bound { stage: Pir.Stage gives: bool name: [u8] kind: Kinds.Kind lanes: u8 }
+
+const bounds: [Bound] = [
+  (.vertex, false, "vertex_index", .i32, 1),
+  (.vertex, false, "instance_index", .i32, 1),
+  (.vertex, true, "position", .float32, 4),
+  (.fragment, false, "frag_coord", .float32, 4),
+  (.fragment, true, "frag_depth", .float32, 1),
+  (.compute, false, "global_id", .u32, 3),
+  (.compute, false, "local_id", .u32, 3),
+  (.compute, false, "group_id", .u32, 3)
+]
+
+const stages: [[u8]] = ["none", "vertex", "fragment", "compute"]
+const conventions: [[u8]] = ["Puck", "Win64", "SysV", "C"]
+const modes: [[u8]] = ["proved", "wrap", "sat"]
+
+// The elements in a group of a stage that works out elements of a buffer (`spec/frame.md`), and the most groups.
+const group: u32 = 64
+const most_elements: u32 = 65535 * group
+
+// What a symbol of the module names: one more than the row of each, or 0 for none.
+struct Place {
+  function: u32 = 0
+  external: u32 = 0
+  table: u32 = 0
+  opening: u32 = 0
+  push: u32 = 0
+  cell: bool = false
+}
+
+// A function that one of the module may run, by their rows. It is called, or handed over for what a callee leaves open.
+struct Edge { from: u32 to: u32 is_called: bool }
+
+// What is known of a number: the least and the greatest that it can be, and whether zero is excluded.
+struct Known { low: i256 high: i256 nonzero: bool }
+
+const unknown: Known = Known(low = least(i256), high = greatest(i256), nonzero = false)
+
+struct Check {
+  module: Pir.Module
+  calls: [[u32]]
+  places: &[Place]
+  edges: Lists.List(Edge)
+  supply: Supplies.Supply
+  told: Texts.Writer
+  // The function under way, what it is held to, and how many types it leaves open.
+  function: Pir.Function
+  body: Pir.Body
+  effect: Pir.Effect
+  types: u32
+  region: u32
+  at: u32
+  step: Pir.Step
+  // Two lists of types that have to be the same, and the values of the first.
+  have: Lists.List(Pir.Type)
+  values: Lists.List(u32)
+  want: Lists.List(Pir.Type)
+  // What the letters of a text stand for.
+  type: Pir.Type
+  other: Pir.Type
+  value: u32
+  name: u32
+  second: u32
+  what: [u8]
+  x: i256
+  y: i256
+}
+
+// ---- texts
+
+positional fn put_type(c: &Check, type: Pir.Type) {
+  c.told.write(PirText.type_text(of = type, to = stack([u8; PirText.longest_type])))
+}
+
+positional fn put_symbol(c: &Check, symbol: u32) { c.told.write(Pir.text(of = &c.module, symbol = symbol)) }
+
+positional fn put_value(c: &Check, number: u32) {
+  c.told.write("%")
+  c.told.write(Spans.of(span = c.value_of(number).name, items = c.body.names) else "")
+}
+
+// Writes what [letter] stands for in a text.
+positional fn say(c: &Check, letter: u8) {
+  let w = &c.told
+  if letter >= 'a' and letter <= 'd' {
+    c.put_type(c.operand(letter - 'a'))
+  } else if letter == 'A' or letter == 'B' {
+    c.put_value(c.read(if letter == 'A' then 0 else 1))
+  } else if letter == 'e' {
+    c.put_type(c.operand(0).lane())
+  } else if letter == 'r' {
+    c.put_type(c.result())
+  } else if letter == 'q' {
+    c.put_type(c.result().lane())
+  } else if letter == 'R' {
+    c.put_value(c.step.results.at)
+  } else if letter == 'g' {
+    c.put_type(c.given())
+  } else if letter == 'l' {
+    for k in 0..c.step.operands.count {
+      if k > 0 { w.write(", ") }
+      c.put_type(c.operand(k))
+    }
+  } else if letter == 't' {
+    c.put_type(c.type)
+  } else if letter == 'u' {
+    c.put_type(c.other)
+  } else if letter == 'v' {
+    c.put_value(c.value)
+  } else if letter == 'F' {
+    w.write("Function `@")
+    c.put_symbol(c.function.name)
+    w.write("`:")
+  } else if letter == 'f' {
+    c.put_symbol(c.function.name)
+  } else if letter == 's' {
+    c.put_symbol(c.name)
+  } else if letter == 'z' {
+    c.put_symbol(c.second)
+  } else if letter == 'w' {
+    w.write(c.what)
+  } else if letter == 'E' {
+    w.write(PirText.effect_name(c.effect))
+  } else if letter == 'i' {
+    w.write(sort_of(c.step.op).name)
+  } else if letter == 'I' {
+    w.write(Steps.word_of(c.step.op))
+  } else if letter == 'C' {
+    w.write(conventions[c.second] else "")
+  } else if letter == 'o' {
+    w.write(modes[u8(c.step.mode)])
+  } else if letter == 'n' {
+    w.write_number(c.step.number)
+  } else if letter == 'x' {
+    w.write_number(c.x)
+  } else if letter == 'y' {
+    w.write_number(c.y)
+  } else if (letter == '+' and c.x != 1) or (letter == '*' and c.y != 1) {
+    w.write("s")
+  }
+}
+
+// Says [text], if [holds] does not hold and there is no mistake yet.
+positional fn must(c: &Check, holds: bool, text: [u8]) { if not holds and c.told.used == 0 { c.tell(text) } }
+
+// Says [what] between [head] and [text], as [must] does.
+positional fn must_of(c: &Check, holds: bool, head: [u8], what: [u8], text: [u8]) {
+  if holds or c.told.used > 0 { return }
+  c.tell(head)
+  c.tell(what)
+  c.tell(text)
+}
+
+positional fn tell(c: &Check, text: [u8]) {
+  var skip: u32 in 0..=2 = 0
+  for i in 0..length(text) {
+    if skip > 0 {
+      skip -= 1
+    } else if text[i] == '{' and (text[i + 2] else 0) == '}' {
+      c.say(text[i + 1] else 0)
+      skip = 2
+    } else {
+      c.told.write(text[i..i + 1])
+    }
+  }
+}
+
+// ---- what is known of a step
+
+// The first of [sorts] that does not end before [op].
+positional fn sort_of(op: Pir.Op) -> Sort {
+  var from: u32 = 0
+  var past: u32 = length(sorts)
+  while from < past bound 32 {
+    let middle = (from + past) / 2
+    let is_before = u8((sorts[middle] else sorts[0]).last) < u8(op)
+    if is_before { from = middle + 1 } else { past = middle }
+  }
+  return sorts[from] else sorts[0]
+}
+
+property(op: Pir.Op) { sort_of(op) == (first(for it in sorts where u8(op) <= u8(it.last)) else sorts[0]) }
+
+positional fn place(c: &Check, symbol: u32) -> Place { return c.places[symbol] else Place() }
+positional fn value_of(c: &Check, number: u32) -> Pir.Value { return c.body.values[number] else Pir.Value() }
+positional fn type_of(c: &Check, number: u32) -> Pir.Type { return c.value_of(number).type }
+positional fn region_of(c: &Check, number: u32) -> Pir.Region { return c.body.regions[number] else Pir.Region() }
+
+// Operand [k] of the step, and its type.
+positional fn read(c: &Check, k: u32) -> u32 {
+  return c.step.operands.get(c.body.operands, k) else Pir.nowhere
+}
+positional fn operand(c: &Check, k: u32) -> Pir.Type { return c.type_of(c.read(k)) }
+positional fn result(c: &Check) -> Pir.Type {
+  return if c.step.results.count > 0 then c.type_of(c.step.results.at) else Pir.Type()
+}
+
+positional fn given(c: &Check) -> Pir.Type {
+  let row = Steps.all[u8(c.step.op) - 1] else { return Pir.Type() }
+  return row.gives.given(c.operand(0), c.operand(1))
+}
+
+positional fn has(c: &Check, trait: Pir.Traits) -> bool { return c.step.traits & trait != .none }
+
+// Whether code with the effect [own] may do what [other] says.
+positional fn allows(own: Pir.Effect, other: Pir.Effect) -> bool { return u8(own) & u8(other) == u8(other) }
+
+positional fn is_number(t: Pir.Type) -> bool { return t.kind.sort() != .other }
+positional fn is_exact(t: Pir.Type) -> bool { return t.kind.is_integer() or t.kind.is_fixed() }
+
+// Whether shaders have values of the type.
+positional fn is_shaded(t: Pir.Type) -> bool {
+  let kind = t.kind
+  return kind == .bool
+      or kind == .i32
+      or kind == .u32
+      or kind == .i64
+      or kind == .u64
+      or kind == .fixed64
+      or kind == .unit64
+      or kind == .float32
+      or (kind.bytes() == 16 and t.lanes == 1)
+}
+
+// Whether an element of a buffer that a shader works out can have the type.
+positional fn is_element(t: Pir.Type) -> bool {
+  return is_number(t) and is_shaded(t) and (t.kind.bytes() == 4 or t.kind.bytes() == 8)
+}
+
+positional fn is_mixed(a: Pir.Type, b: Pir.Type) -> bool {
+  return (a.kind == .unit64 and b.kind == .fixed64) or (a.kind == .fixed64 and b.kind == .unit64)
+}
+
+// Whether [t] is of the class that [letter] says, in the step.
+positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
+  let class = Steps.Class(letter) else { return false }
+  let kind = t.kind
+  let first = c.operand(0)
+  let one = t.lanes == 1
+  return match class {
+    any { true }
+    pointer { t == Pir.single(kind = .ptr) }
+    truth { t == Pir.single(kind = .bool) }
+    half_word { t == Pir.single(kind = .u32) }
+    word { t == Pir.single(kind = .u64) }
+    quad { t == Pir.vector(kind = .u32, lanes = 4) }
+    first { t == first }
+    second { t == c.operand(1) }
+    result { t == c.result() }
+    broadcast { kind == first.kind and (t.lanes == first.lanes or one or first.lanes == 1) }
+    mixed { (kind == first.kind or is_mixed(t, first)) and (t.lanes == first.lanes or one or first.lanes == 1) }
+    lane { t == first.lane() }
+    part { t == c.result().lane() }
+    single { one }
+    plain { one and kind != .ptr }
+    placeless { kind != .ptr }
+    integer { one and kind.is_integer() }
+    bits { one and (kind == .u32 or kind == .u64) }
+    double { one and (kind == .u64 or kind == .i64) }
+    vector { t.lanes > 1 }
+    full { kind.sort() == .unsigned and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32 }
+    integers { kind.is_integer() }
+    logic { kind.is_integer() or kind == .bool }
+    numbers { is_number(t) }
+    counted { is_number(t) and kind != .snorm16 }
+    exact { is_exact(t) }
+    signed { kind.is_signed() or kind.is_fixed() or kind.is_float() }
+    rooted { kind.is_fixed() or kind == .float32 or (kind == .u128 and one) }
+    real { kind == .float32 }
+    whole { (kind == .i32 or kind == .u32) and t.lanes == first.lanes }
+    units { kind == .unit64 and t.lanes > 1 }
+    swapped {
+      (one and (kind == .u16 or kind == .u32 or kind == .u64))
+          or (c.effect != .gpu and t == Pir.vector(kind = .u32, lanes = 4))
+    }
+  }
+}
+
+positional fn is_conversion(op: Pir.Op) -> bool { return u8(op) >= u8(Pir.Op.convert) and u8(op) <= u8(Pir.Op.raw) }
+
+// Whether [op] makes a [to] of a [from].
+positional fn converts(op: Pir.Op, from: Pir.Type, to: Pir.Type) -> bool {
+  if from.lanes != to.lanes { return false }
+  let a = from.kind
+  let b = to.kind
+  let whole = a.is_integer() and b.is_integer()
+  let (wide, wider) = (a.bytes(), b.bytes())
+  let same_sign = a.is_signed() == b.is_signed()
+  if op == .convert {
+    return a != b
+        and ((whole and wide <= wider and (same_sign or (not a.is_signed() and wide < wider)))
+            or (a == .fixed32 and b == .fixed64)
+            or is_mixed(from, to)
+            or (a == .snorm16 and b.is_fixed() and b != .unit64)
+            or (a.is_integer() and b.is_fixed())
+            or (a == .ptr and b == .u64)
+            or (a == .u64 and b == .ptr)
+            or (is_number(from) and b.is_float()))
+  }
+  if op == .raw {
+    return ((a == .fixed64 or a == .unit64) and b == .i64)
+        or (a == .i64 and (b == .fixed64 or b == .unit64))
+        or (a == .fixed32 and b == .i32)
+        or (a == .float32 and b == .u32 and from.lanes == 1)
+  }
+  if op == .round or op == .floor { return a.is_fixed() and b.is_integer() }
+  if op == .narrow { return (a == .fixed64 and b == .fixed32) or (whole and (wide > wider or not same_sign)) }
+  return whole and a != b
+}
+
+// Whether the numbers and names of the step are what they should be, whatever types it has.
+positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
+  let step = c.step
+  let op = step.op
+  let last = row.takes[length(row.takes) - 1] else 0
+  let least: i64 = if last == '1' then 1 else 0
+  if (last == '0' or last == '1') and step.number < least { return false }
+  if last == 'l' and (step.number < 0 or step.number >= c.operand(0).lanes) { return false }
+  if row.gives == .both and step.mode != .proved {
+    let kind = c.operand(0).kind
+    let sums = op == .add or op == .subtract
+    let is_wrap = step.mode == .wrap
+    return (kind.is_integer() and (sums or op == .multiply or (is_wrap and op == .shift_left)))
+        or (is_wrap and kind == .unit64 and sums)
+  }
+  if op == .constant {
+    let type = c.result()
+    return step.extra.count == type.lanes and (type.kind != .ptr or c.number(0) == 0)
+  }
+  if op == .deposit or op == .gather { return c.effect != .gpu }
+  if op == .hash_values { return any(for k in 0..step.operands.count { c.operand(k).kind == .open }) }
+  if is_conversion(op) { return converts(op, c.operand(0), c.result()) }
+  if op == .vector { return step.operands.count == c.result().lanes }
+  let named = c.place(step.symbol)
+  if op == .lookup {
+    let table = c.module.tables.get(named.table - 1) else { return false }
+    return table.type == c.result()
+  }
+  if op == .address {
+    let function = c.module.functions.get(named.function - 1) else { return named.table != 0 or named.cell }
+    return function.stage == .none and function.effect != .gpu
+  }
+  return op != .call_pointer or step.convention != .puck or not c.has(.variadic)
+}
+
+// What of a step is not as its row in [Steps.all] says: a bit for each operand, from `a` to `d`, whether the result
+// is, and whether its numbers and names are.
+struct Fit { wrong: u32 gives_well: bool is_whole: bool }
+
+positional fn fit(c: &Check) -> Fit {
+  let step = c.step
+  let row = Steps.all[u8(step.op) - 1] else { return Fit(wrong = 0, gives_well = true, is_whole = true) }
+  let letters = row.takes
+  let skip: u64 = if row.gives == .said then 1 else 0
+  let is_seeded = step.op == .hash_values and c.has(.optional)
+  var wrong: u32 = 0
+  for k in 0..step.operands.count {
+    let letter = letters[min(skip + k, wrap(length(letters) - 1))] else 0
+    let own = if is_seeded and k + 1 == step.operands.count then 'w' else letter
+    if not c.fits(own, c.operand(k)) { wrong = wrong | (1u32 << min(k, 3)) }
+  }
+  var gives_well = true
+  if step.op == .call_pointer {
+    gives_well = step.results.count == 0 or (step.results.count == 1 and c.result().lanes == 1)
+  } else if row.gives == .said {
+    gives_well = c.fits(letters[0] else 0, c.result())
+  } else if row.gives != .nothing and row.gives != .listed and row.gives != .carried {
+    gives_well = c.result() == c.given()
+  }
+  return Fit(wrong = wrong, gives_well = gives_well, is_whole = c.is_whole(row))
+}
+
+/// Whether [step] can take operands of [types] and give a [type]. That is for a step with one result that names nothing
+/// and has no numbers.
+export positional fn takes(step: Pir.Step, types: [Pir.Type], type: Pir.Type) -> bool {
+  let values = stack([Pir.Value; 4])
+  let operands = stack([0u32, 1, 2])
+  let count = min(length(types), 3)
+  for k in 0..count { values[k].type = types[k] else { break } }
+  values[3].type = type
+  let c = stack(Check)
+  c.body.values = values
+  c.body.operands = operands
+  c.step = step
+  c.step.operands = Spans.Span(at = 0, count = count)
+  c.step.results = Spans.Span(at = 3, count = 1)
+  let found = c.fit()
+  return found.wrong == 0 and found.gives_well and found.is_whole
+}
+
+// Holds the step to its row in [Steps.all].
+positional fn check_types(c: &Check) {
+  let step = c.step
+  let (wrong, gives_well, is_whole) = c.fit()
+  if wrong == 0 and gives_well and is_whole { return }
+  c.x = if step.op == .constant then step.extra.count else step.operands.count
+  c.name = step.symbol
+  for refusal in refusals {
+    if u8(step.op) < u8(refusal.first) or u8(step.op) > u8(refusal.last) { continue }
+    for place in refusal.at {
+      let is_wrong = if place == 'n' then not is_whole
+          else if place == 'r' then not gives_well
+          else wrong & (1u32 << min(sat(place - 'a'), 3)) != 0
+      if is_wrong {
+        if c.told.used == 0 {
+          c.tell("PIR04 {F} `{i}` ")
+          c.tell(refusal.says)
+        }
+        return
+      }
+    }
+  }
+  if c.told.used == 0 { c.tell("PIR04 {F} `{i}` cannot give `{r}` for these operands") }
+}
+
+// ---- numbers that are proved
+
+// The number [k] of the step's own.
+positional fn number(c: &Check, k: u32) -> u128 { return c.step.extra.get(c.body.numbers, k) else 0 }
+
+// What is known of value [number], which only a constant or a proof tells.
+positional fn known(c: &Check, number: u32) -> Known {
+  let value = c.value_of(number)
+  let step = c.body.steps[value.step] else { return unknown }
+  let kind = value.type.kind
+  if (step.op != .constant and step.op != .prove) or not is_exact(value.type) { return unknown }
+  var all = Known(low = greatest(i256), high = least(i256), nonzero = true)
+  let own = step.extra.of(c.body.numbers) else []
+  for bits in own {
+    let n = Literals.value(bits = bits, kind = kind)
+    all = Known(low = min(all.low, n), high = max(all.high, n), nonzero = all.nonzero and n != 0)
+  }
+  if step.op == .prove { all.nonzero = step.traits & .nonzero != .none or all.low > 0 or all.high < 0 }
+  return all
+}
+
+// Holds what a step claims or needs of its numbers to what is known of them.
+positional fn check_numbers(c: &Check) {
+  let op = c.step.op
+  let asks = op == .prove or op == .root or op == .divide or op == .remainder or op == .lookup
+  if not asks and op != .shift_left and op != .shift_right { return }
+  let a = c.known(c.read(0))
+  let b = c.known(c.read(1))
+  let first = c.operand(0)
+  if op == .prove {
+    let low = Literals.value(bits = c.number(0), kind = first.kind)
+    let high = Literals.value(bits = c.number(1), kind = first.kind)
+    c.x = low
+    c.y = high
+    c.must(low <= high, "PIR04 {F} `prove` range `{x}..={y}` for `{A}` is empty. Put the lower bound first.")
+    if high < a.low or low > a.high or (c.has(.nonzero) and a.low == 0 and a.high == 0) {
+      c.must(
+        false,
+        if c.has(.nonzero) then "PIR13 {F} `prove` asserts `{A}` in `{x}..={y}` (nonzero), contradicting known range `"
+            else "PIR13 {F} `prove` asserts `{A}` in `{x}..={y}`, contradicting known range `",
+      )
+      c.x = a.low
+      c.y = a.high
+      c.tell("{x}..={y}`")
+    }
+  }
+  if op == .root and first.kind.is_fixed() {
+    c.must(a.low >= 0, "PIR13 {F} `sqrt` operand `{A}` is not proved nonnegative")
+  }
+  if (op == .divide or op == .remainder) and not first.kind.is_float() {
+    let is_signed = first.kind.is_signed()
+    c.must(
+      c.effect != .gpu or op == .divide or not is_signed or (b.low > 0 and a.low >= 0),
+      "PIR11 {F} signed `rem` on GPU requires proved nonnegative dividend `{A}` and positive divisor `{B}` (negative remainder operands have produced wrong results on NVIDIA Vulkan drivers)",
+    )
+    c.must(
+      b.nonzero,
+      "PIR13 {F} `{i}` `{R}` divides by `{B}`, which is not proved nonzero. Prove `{B}` nonzero on this path.",
+    )
+    let bits = min(first.kind.bytes(), 16) * 8
+    c.x = -(i256(1) << (max(bits, 1) - 1))
+    c.must(
+      not is_signed or b.low > -1 or b.high < -1 or a.low > c.x,
+      "PIR13 {F} `{i}` `{R}` may overflow via `{e}` `MIN / -1`. Prove divisor `!= -1` or dividend `> {x}`.",
+    )
+  }
+  if op == .shift_left or op == .shift_right {
+    c.x = i256(c.result().kind.bytes() * 8) - 1
+    c.must(
+      b.low >= 0 and b.high <= c.x,
+      "PIR13 {F} `{i}` `{R}` shift count `{B}` is not proved within `0..={x}`. Establish that `{B}` lies between `0` and `{x}` inclusive.",
+    )
+  }
+  if op == .lookup {
+    let table = c.module.tables.get(c.place(c.step.symbol).table - 1) else Pir.Table()
+    c.name = c.step.symbol
+    c.x = i256(table.count) - 1
+    c.must(
+      a.low >= 0 and a.high <= c.x,
+      "PIR13 {F} `lookup` `{R}` index `{A}` into `@{s}` is not proved within `0..={x}`. Check that `{A}` lies between `0` and `{x}` inclusive.",
+    )
+  }
+}
+
+// ---- lists of types
+
+positional fn forget(c: &Check) {
+  c.have.count = 0
+  c.values.count = 0
+  c.want.count = 0
+}
+
+positional fn have_value(c: &Check, number: u32) {
+  c.supply.push(&c.values, number)
+  c.supply.push(&c.have, c.type_of(number))
+}
+
+// Wants a type for each of the values from [span] on.
+positional fn want_values(c: &Check, span: Spans.Span) {
+  for k in 0..span.count { c.supply.push(&c.want, c.type_of(wrap(span.at + k))) }
+}
+
+// Wants the type of each operand of the step from [first] up to [end].
+positional fn want_operands(c: &Check, first: u32, end: u32) {
+  for k in first..max(first, end) { c.supply.push(&c.want, c.operand(k)) }
+}
+
+// The parts of the shape [number] that are one value each.
+positional fn want_parts(c: &Check, number: u32) depth Pir.most_nested bound 1048576 {
+  let shape = c.module.shapes.get(number) else Pir.Shape()
+  if shape.type.kind != .none { c.supply.push(&c.want, shape.type) }
+  let parts = shape.parts
+  for k in 0..parts.count {
+    want_parts(&c, c.module.parts.get(parts.at + k) else 0) else { return }
+  }
+}
+
+// Wants [type] of a callee: what the call hands over where that is open.
+positional fn want_given(c: &Check, type: Pir.Type) {
+  if type.kind != .open {
+    c.supply.push(&c.want, type)
+    return
+  }
+  var left = type.open
+  let own = c.step.extra.of(c.body.fillers) else []
+  for filler in own {
+    if filler.shape == 0 { continue }
+    if left == 0 {
+      c.want_parts(filler.shape) else { }
+      return
+    }
+    left -= 1
+  }
+  c.type = type
+  c.name = c.step.symbol
+  c.must(false, "PIR04 Function @{f}: the call of @{s} hands over no type for `{t}`.")
+}
+
+// Adds the types of the module that [span] says to [to] as they are.
+positional fn add_types(c: &Check, to: &Lists.List(Pir.Type), span: Spans.Span) {
+  for k in 0..span.count { c.supply.push(&to, c.module.types.get(span.at + k) else Pir.Type()) }
+}
+
+// Wants the types of the module that [span] says, as the call has them.
+positional fn want_types(c: &Check, span: Spans.Span) {
+  for k in 0..span.count { c.want_given(c.module.types.get(span.at + k) else Pir.Type()) }
+}
+
+positional fn want_params(c: &Check, of: Pir.Function) {
+  let values = of.values.of(c.module.values.used()) else []
+  for k in 0..of.params.count { c.want_given((values[k] else Pir.Value()).type) }
+}
+
+positional fn want_outcomes(c: &Check, of: Pir.Function) {
+  for k in 0..of.gives.count { c.want_given((c.module.outcomes.get(of.gives.at + k) else Pir.Outcome()).type) }
+}
+
+positional fn is_same(c: &Check) -> bool { return c.have.used() == c.want.used() }
+
+// Holds the list of what there is to the list of what is wanted, and forgets both. [what] says of whom they are.
+positional fn match_lists(c: &Check, what: [u8]) {
+  c.x = c.want.count
+  c.y = c.have.count
+  c.must_of(c.x == c.y, "PIR06 {F} ", what, " expect {x} value{+}, found {y}")
+  for k in 0..c.have.count {
+    c.type = c.have.get(k) else Pir.Type()
+    c.other = c.want.get(k) else Pir.Type()
+    c.value = c.values.get(k) else Pir.nowhere
+    c.x = k
+    c.must_of(
+      c.type == c.other,
+      "PIR06 {F} ",
+      what,
+      " value {x} (`{v}`) has type `{t}`, expected `{u}`. Convert it first.",
+    )
+  }
+  c.forget()
+}
+
+// Holds the results of a call to the types that are wanted, with those that the functions which it hands over change.
+positional fn match_results(c: &Check) {
+  let step = c.step
+  let behind = wrap(step.operands.count - step.shared)
+  c.want_operands(wrap(behind - step.carried), behind)
+  for k in 0..step.results.count { c.have_value(wrap(step.results.at + k)) }
+  c.match_lists("@{s}'s results")
+}
+
+// ---- calls
+
+positional fn check_call(c: &Check) {
+  let step = c.step
+  let place = c.place(step.symbol)
+  c.name = step.symbol
+  let handed = wrap(step.operands.count - step.carried - step.shared)
+  if place.external != 0 {
+    let e = c.module.externals.get(place.external - 1) else Pir.External()
+    c.what = PirText.effect_name(e.effect)
+    c.second = u8(e.convention)
+    c.must(
+      allows(c.effect, e.effect) and (c.effect != .gpu or e.convention == .puck),
+      "PIR09 Function @{f} (`{E}`) cannot call external @{s} (`{w}`, convention `{C}`).",
+    )
+    c.want_types(e.takes)
+    let fixed = c.want.count
+    for k in 0..min(handed, fixed) { c.have_value(c.read(k)) }
+    c.match_lists("@{s}'s arguments")
+    c.x = fixed
+    c.y = i256(handed)
+    c.must(handed == fixed or e.variadic, "PIR06 Function @{f}: call to @{s} expects {x} argument{+}, found {y}.")
+    // Which function another module's takes is known when both are linked.
+    c.want_types(e.gives)
+    c.match_results()
+    return
+  }
+  for k in 0..handed { c.have_value(c.read(k)) }
+  if place.opening != 0 {
+    let asked = c.module.openings.get(place.opening - 1) else Pir.Opening()
+    c.add_types(&c.want, asked.takes)
+    c.match_lists("@{s}'s arguments")
+    c.add_types(&c.want, asked.gives)
+    c.match_results()
+    return
+  }
+  c.must(place.function != 0, "PIR09 Function @{f}: callee @{s} is not defined in this module.")
+  let g = c.module.functions.get(place.function - 1) else Pir.Function()
+  c.what = PirText.effect_name(g.effect)
+  c.must(g.stage == .none, "PIR09 Function @{f}: cannot call shader stage entry @{s} directly.")
+  c.must(
+    g.inbound == .puck,
+    "PIR09 Function @{f}: cannot call foreign-inbound function @{s} directly. Call a Puck function or use an indirect call in `node` code.",
+  )
+  c.must(allows(c.effect, g.effect), "PIR09 Function @{f} (`{E}`) cannot call @{s} (`{w}`).")
+  c.want_params(g)
+  c.match_lists("@{s}'s arguments")
+  c.want_outcomes(g)
+  c.match_results()
+  c.x = step.extra.count
+  c.y = g.takes.count
+  c.must(c.x == c.y, "PIR09 Function @{f}: call gives @{s} {x} of the {y} things that it leaves open.")
+  for k in 0..min(step.extra.count, g.takes.count) {
+    let filler = step.extra.get(c.body.fillers, k) else Pir.Filler()
+    let opening = c.module.openings.get(g.takes.at + k) else Pir.Opening()
+    c.second = g.name
+    c.name = opening.name
+    c.must(opening.is_type == (filler.shape != 0), "PIR04 Function @{f}: what fills @{s} of @{z} is of another kind.")
+    if opening.is_type {
+      c.check_shape(filler.shape) else { }
+    } else {
+      c.check_filler(g, opening, filler.symbol)
+    }
+  }
+}
+
+// Whether the types that [own] says are those that [asked] says once the call has filled them.
+positional fn is_as(c: &Check, own: Spans.Span, asked: Spans.Span) -> bool {
+  c.add_types(&c.have, own)
+  c.want_types(asked)
+  let same = c.is_same()
+  c.forget()
+  return same
+}
+
+// Holds the function [symbol], which the call hands over for [asks] of [g], to what that asks for.
+positional fn check_filler(c: &Check, g: Pir.Function, asks: Pir.Opening, symbol: u32) {
+  let step = c.step
+  let place = c.place(symbol)
+  c.second = symbol
+  c.name = asks.name
+  c.forget()
+  if place.opening != 0 {
+    let own = c.module.openings.get(place.opening - 1) else Pir.Opening()
+    let same = c.is_as(own.takes, asks.takes) and c.is_as(own.gives, asks.gives)
+    c.must(same, "PIR04 Function @{f}: @{z} does not have the types of @{s}.")
+    return
+  }
+  c.name = g.name
+  c.must(place.function != 0, "PIR09 Function @{f}: @{z}, given to @{s}, is not defined in this module.")
+  let block = c.module.functions.get(place.function - 1) else Pir.Function()
+  let open = c.open_types(block)
+  c.x = open
+  c.y = c.types
+  c.must(open == 0 or open == c.types, "PIR09 Function @{f}: @{z} leaves {x} types open, and @{f} {y}.")
+  c.what = PirText.effect_name(block.effect)
+  c.must(allows(c.effect, block.effect), "PIR09 Function @{f} (`{E}`) cannot give @{z} (`{w}`).")
+  c.name = asks.name
+  let behind = wrap(step.operands.count - step.shared)
+  let changed = wrap(behind - step.carried)
+  let values = block.values.of(c.module.values.used()) else []
+  for k in 0..block.params.count { c.supply.push(&c.have, (values[k] else Pir.Value()).type) }
+  c.want_types(asks.takes)
+  c.want_operands(changed, step.operands.count)
+  let takes_well = c.is_same()
+  c.forget()
+  for k in 0..block.gives.count {
+    c.supply.push(&c.have, (c.module.outcomes.get(block.gives.at + k) else Pir.Outcome()).type)
+  }
+  c.want_types(asks.gives)
+  c.want_operands(changed, behind)
+  c.must(
+    takes_well and c.is_same(),
+    "PIR04 Function @{f}: the types of @{z} are not those of @{s} with the values that it carries and shares.",
+  )
+  c.forget()
+}
+
+positional fn check_split(c: &Check) {
+  c.name = c.step.symbol
+  c.must(
+    c.effect == .sim or c.effect == .present,
+    "PIR08 Function @{f}: `split` is allowed only under effect `sim` or `present`, found `{E}`. Keep the loop as it is.",
+  )
+  let place = c.place(c.step.symbol)
+  c.must(place.function != 0, "PIR09 Function @{f}: `split` body @{s} is not defined in this module.")
+  let steps = c.module.functions.get(place.function - 1) else Pir.Function()
+  c.what = PirText.effect_name(steps.effect)
+  c.must(
+    steps.stage == .none and steps.inbound == .puck and allows(c.effect, steps.effect),
+    "PIR09 Function @{f} (`{E}`) cannot split its steps into @{s} (`{w}`).",
+  )
+  let word = Pir.single(kind = .u32)
+  c.supply.push(&c.have, Pir.single(kind = .ptr))
+  for _ in 0..4 { c.supply.push(&c.have, word) }
+  c.want_params(steps)
+  let takes = c.want.count
+  c.want_outcomes(steps)
+  c.must(takes == 4 and c.is_same(), "PIR06 Function @{f}: `split` body @{s} must be `(ptr, u32, u32, u32) -> (u32)`.")
+  c.forget()
+}
+
+// ---- what a function may do
+
+positional fn check_effect(c: &Check) {
+  let step = c.step
+  let sort = sort_of(step.op)
+  let converts = is_conversion(step.op)
+  let is_table = step.op == .address and c.place(step.symbol).table != 0
+  let needs_node = (sort.needs == .node and not (is_table and allows(c.effect, .sim)))
+      or (converts and c.result().kind == .ptr)
+  c.must(
+    c.effect == .node or not needs_node,
+    "PIR08 Function @{f}: `{i}` requires effect `node` (table `address` also allows `sim` or `present`).",
+  )
+  c.must(
+    c.effect != .gpu or sort.needs != .table,
+    "PIR08 Function @{f}: `lookup` reads CPU memory and is disallowed in `gpu` code. Pass values via parameters or push block.",
+  )
+  let is_memory = sort.needs == .memory or (converts and c.operand(0).kind == .ptr)
+  let is_stage = sort.needs == .stage
+  if c.effect == .gpu {
+    c.must(
+      not is_memory,
+      "PIR08 Function @{f}: `{i}` is a CPU memory operation disallowed in `gpu` code. Pass values via parameters or push block.",
+    )
+  } else if c.effect == .pure or c.effect == .floats {
+    c.must(
+      not is_memory and not is_stage,
+      "PIR08 Function @{f}: `{i}` is a memory operation disallowed under effect `{E}`.",
+    )
+  } else {
+    c.must(not is_stage, "PIR08 Function @{f}: `push` and `shown` loads are allowed only in GPU stage entries.")
+  }
+  if step.op == .shown or step.op == .computed {
+    let gives_well = if step.op == .computed then is_element(c.result()) else c.fits('h', c.result())
+    c.must(
+      (c.function.stage != .none or c.function.push != 0) and c.fits('h', c.operand(0)) and gives_well,
+      "PIR08 Function @{f}: `shown` requires a shader stage entry, `u32` index, and `u32` result.",
+    )
+  }
+  if step.op == .push { c.check_push() }
+  if step.op == .split { c.check_split() }
+  if step.op == .call { c.check_call() }
+}
+
+// The member of push block [block] that has the name [name], or `none`.
+positional fn member(c: &Check, block: u32, name: [u8]) -> Pir.Member? {
+  let push = c.module.pushes.get(c.place(block).push - 1) else { return none }
+  let members = push.members.of(c.module.members.used()) else []
+  return first(for member in members where Pir.text(of = &c.module, symbol = member.name) == name)
+}
+
+positional fn check_push(c: &Check) {
+  let step = c.step
+  c.name = step.symbol
+  c.second = c.function.push
+  c.must(
+    c.function.push == step.symbol,
+    if c.function.push == 0 then "PIR10 {F} reads push block `{s}`, but entry declares none"
+        else "PIR10 {F} reads push block `{s}`, but entry declares `{z}`",
+  )
+  let found = c.member(step.symbol, Pir.text(of = &c.module, symbol = step.member)) else Pir.Member()
+  c.second = step.member
+  c.must(
+    found.name == step.member and found.type == c.result(),
+    "PIR10 {F} push block `{s}` has no member `{z}` of type `{r}`",
+  )
+}
+
+// ---- values and shapes
+
+// Holds the type [type] of [what], or of the value under way for no words, to what the function may work with.
+positional fn check_type(c: &Check, type: Pir.Type, what: [u8]) {
+  c.type = type
+  c.must_of(
+    not type.kind.is_float() or allows(c.effect, .floats),
+    "PIR08 {F} ",
+    what,
+    " has floating-point type `{t}`, disallowed under effect `{E}`. Use a type allowed by the effect.",
+  )
+  c.must_of(
+    c.effect != .gpu or type.kind == .open or is_shaded(type) or type.kind == .float16,
+    "PIR11 {F} ",
+    what,
+    " has type `{t}`, outside the GPU subset. Convert on the CPU first.",
+  )
+}
+
+positional fn define(c: &Check, number: u32) {
+  c.value = number
+  c.type = c.type_of(number)
+  c.x = c.types
+  c.must(
+    c.type.kind != .open or (c.type.open < c.types and c.type.lanes == 1),
+    "PIR04 {F} `{v}` has the type `{t}`, but the function leaves {x} type{+} open.",
+  )
+  c.check_type(c.type, "{v}")
+}
+
+// Holds a value that the step reads to being there: its region is under way, and the step that gives it is over.
+positional fn check_use(c: &Check, number: u32) {
+  let value = c.value_of(number)
+  let region = c.region_of(value.region)
+  c.value = number
+  // A step with regions gives its results once those are over.
+  let giver = c.body.steps[value.step] else Pir.Step()
+  let is_over = giver.region == 0 or c.region_of(max(giver.region, giver.other)).end <= c.at
+  c.must(
+    region.first <= c.at and c.at < region.end and (value.step == Pir.nowhere or (value.step < c.at and is_over)),
+    "PIR03 {F} SSA value `{v}` is not defined on any enclosing path. Define it before use in this or an enclosing region.",
+  )
+}
+
+// Holds a shape to the types that the function leaves open.
+positional fn check_shape(c: &Check, number: u32) depth Pir.most_nested bound 1048576 {
+  let shape = c.module.shapes.get(number) else Pir.Shape()
+  c.type = shape.type
+  c.must(shape.type.kind != .open or shape.type.open < c.types, "PIR04 {F} the shape `{t}` is not open here.")
+  if shape.each != 0 { check_shape(&c, shape.each) else { return } }
+  for k in 0..shape.parts.count {
+    check_shape(&c, c.module.parts.get(shape.parts.at + k) else 0) else { return }
+  }
+}
+
+positional fn check_distances(c: &Check) {
+  let own = c.step.extra.of(c.body.distances) else []
+  for distance in own {
+    c.check_shape(distance.shape) else { }
+    let shape = c.module.shapes.get(distance.shape) else Pir.Shape()
+    if not distance.part or distance.nth < shape.parts.count or c.told.used > 0 { continue }
+    c.x = distance.nth
+    c.tell("PIR04 {F} `{i}` goes past `part {x} of ")
+    let text = stack(Lists.List(u8))
+    let fits = PirText.write_shape(to = &text, of = &c.module, number = distance.shape, from = &c.supply.from)
+    if not fits { c.supply.mark_short() }
+    c.told.write(text.used())
+    c.tell("`, which is no place.")
+  }
+}
+
+// ---- regions
+
+// What a refusal calls a region of a step, and the step that ends it.
+positional struct Ending { name: [u8] op: Pir.Op }
+
+positional fn ending(c: &Check, region: Pir.Region) -> Ending {
+  let owner = c.body.steps[region.owner] else { return ("function", .leave) }
+  return if owner.op == .loop then ("loop", .next) else ("if", .yield)
+}
+
+// Holds the step that ends a region to what the region is for.
+positional fn check_end(c: &Check) {
+  let step = c.step
+  let region = c.region_of(c.region)
+  let ending = c.ending(region)
+  c.what = ending.name
+  c.must_of(step.op == ending.op, "PIR05 {F} `{w}` region must end with `", Steps.word_of(ending.op), "`, found `{i}`")
+  let owner = c.body.steps[region.owner] else Pir.Step()
+  let is_asked = step.op == .next and c.has(.optional)
+  let count = sat(step.operands.count - (if is_asked then 1u32 else 0))
+  for k in 0..count { c.have_value(c.read(k)) }
+  if ending.op == .leave {
+    for k in 0..c.function.gives.count {
+      c.supply.push(&c.want, (c.module.outcomes.get(c.function.gives.at + k) else Pir.Outcome()).type)
+    }
+    c.match_lists("the function's results")
+  } else if ending.op == .yield {
+    c.want_values(owner.results)
+    c.match_lists("the if's results")
+  } else {
+    c.must(
+      is_asked or owner.traits & .ends == .none,
+      "PIR07 {F} loop marked `ends` requires a `while` condition on `next`",
+    )
+    c.want_values(carried_by(owner, region))
+    c.match_lists("next's values")
+    c.type = c.operand(count)
+    c.must(not is_asked or c.fits('b', c.type), "PIR04 {F} `next while` condition must be `bool`, found `{t}`")
+  }
+}
+
+// The parameters of the region of [loop] that it carries from turn to turn.
+positional fn carried_by(loop: Pir.Step, region: Pir.Region) -> Spans.Span {
+  let counters: u32 = if loop.traits & .indexed != .none then 1 else 0
+  return region.params.after(counters)
+}
+
+positional fn check_loop(c: &Check) {
+  let step = c.step
+  let ends = c.has(.ends)
+  let most = i64(greatest(u32)) + (if ends then 1 else 0)
+  c.must(
+    (step.number >= 1 and step.number <= most) or (step.number == 0 and ends and c.effect == .node),
+    "PIR07 {F} loop iteration limit `{n}` is invalid; expected `1..=(2^32 - 1)`, `2^32` with `ends`, or `0` with `ends` in `node` code",
+  )
+  let region = c.region_of(step.region)
+  let carried = carried_by(step, region)
+  c.must(
+    not c.has(.indexed) or c.fits('h', c.type_of(region.params.at)),
+    "PIR04 {F} loop index parameter must have type `u32`",
+  )
+  for k in 0..step.operands.count { c.have_value(c.read(k)) }
+  c.want_values(carried)
+  c.match_lists("the loop's initial values")
+  c.x = carried.count
+  c.y = step.results.count
+  c.must(
+    c.x == c.y,
+    "PIR06 {F} loop carries {x} value{+} but declares {y} result{*}. Match result count to carried values.",
+  )
+  for k in 0..step.results.count { c.have_value(wrap(step.results.at + k)) }
+  c.want_values(carried)
+  c.match_lists("the loop's results")
+}
+
+positional fn is_end(op: Pir.Op) -> bool { return op == .yield or op == .next or op == .leave }
+
+positional fn check_step(c: &Check) {
+  let step = c.step
+  let op = step.op
+  let region = c.region_of(c.region)
+  let is_last = is_end(op)
+  c.must(
+    not is_last or c.at + 1 == region.end,
+    "PIR05 {F} terminator `{i}` is followed by unreachable instructions. Move it last or remove trailing instructions.",
+  )
+  for k in 0..step.operands.count { c.check_use(c.read(k)) }
+  c.check_effect()
+  let sort = sort_of(op)
+  if not (sort.opens or (op == .constant and step.extra.count == 1 and c.number(0) == 0)) {
+    let is_open = any(for k in 0..step.operands.count { c.operand(k).kind == .open }) or c.result().kind == .open
+    c.must(not is_open, "PIR04 {F} `{i}` cannot take or give a value of an open type.")
+  }
+  if op == .load or op == .store or op == .offset { c.check_distances() }
+  if step.shape != 0 { c.check_shape(step.shape) else { } }
+  c.must(sort.needs != .shader or c.effect == .gpu, "PIR08 Instruction in @{f} using `{I}` requires the `gpu` effect")
+  c.check_types()
+  c.check_numbers()
+  if op == .discard {
+    let owner = c.body.steps[region.owner] else Pir.Step()
+    let next = c.body.steps[c.at + 1] else Pir.Step()
+    c.must(
+      c.function.stage == .fragment
+          and owner.op == .branch
+          and owner.results.count == 0
+          and owner.other == 0
+          and region.first == c.at
+          and u64(region.end) == u64(c.at) + 2
+          and next.op == .yield,
+      "PIR05 {F} `discard` must appear alone before `yield` in the `then` branch of a result-free `if` without `else` in a fragment entry",
+    )
+  }
+  if op == .branch {
+    c.must(
+      step.other != 0 or step.results.count == 0,
+      "PIR05 {F} `if` returning values requires an `else` region yielding matching values",
+    )
+  }
+  if op == .loop { c.check_loop() }
+  if is_last { c.check_end() }
+  for k in 0..step.results.count { c.define(wrap(step.results.at + k)) }
+}
+
+// Whether [symbol] is what it was when the module was verified last.
+positional fn is_known(c: &Check, symbol: u32) -> bool {
+  let place = c.place(symbol)
+  if place.function != 0 { return c.function_at(place.function - 1).sound == .here }
+  return place.external != 0 or place.table != 0 or place.cell or place.opening != 0
+}
+
+// Holds the steps that name something to what this is now, in a function that was right before.
+positional fn check_names(c: &Check, of: Pir.Function) {
+  c.function = of
+  c.effect = of.effect
+  c.types = c.open_types(of)
+  if not Pir.show(of = &c.module, function = of, to = &c.body) { return }
+  let steps = c.body.steps
+  for k in 0..length(steps) {
+    if steps[k].symbol == 0 or c.told.used > 0 or (of.sound == .here and c.is_known(steps[k].symbol)) { continue }
+    c.at = u32(k) else { return }
+    c.step = steps[k]
+    c.check_effect()
+    c.check_types()
+    c.check_numbers()
+  }
+}
+
+// Goes over the steps of the function, and in and out of their regions.
+positional fn check_body(c: &Check) {
+  let steps = c.body.steps
+  c.enter(0)
+  for k in 0..length(steps) {
+    c.at = u32(k) else { return }
+    c.step = steps[k]
+    c.check_step()
+    if c.step.region != 0 { c.enter(c.step.region) }
+    for _ in 0..greatest(u32) {
+      let region = c.region_of(c.region)
+      if u64(region.end) > k + 1 or c.told.used > 0 { break }
+      let owner = steps[region.owner] else { return }
+      if owner.other != 0 and owner.other != c.region {
+        c.enter(owner.other)
+      } else {
+        c.region = region.parent
+      }
+    }
+    if c.told.used > 0 { return }
+  }
+}
+
+// Goes into a region, whose last step has to be one that ends it.
+positional fn enter(c: &Check, number: u32) {
+  c.region = number
+  let region = c.region_of(number)
+  for k in 0..region.params.count { c.define(wrap(region.params.at + k)) }
+  var last = Pir.Step()
+  var at = region.first
+  for _ in 0..length(c.body.steps) {
+    if at >= region.end { break }
+    last = c.body.steps[at] else Pir.Step()
+    at = if last.region == 0 then wrap(at + 1) else c.region_of(max(last.region, last.other)).end
+  }
+  let ending = c.ending(region)
+  c.what = ending.name
+  c.must_of(is_end(last.op), "PIR05 {F} `{w}` region must end with `", Steps.word_of(ending.op), "`")
+}
+
+// ---- functions
+
+positional fn open_types(c: &Check, of: Pir.Function) -> u32 {
+  let own = of.takes.of(c.module.openings.used()) else []
+  return count(for opening in own where opening.is_type)
+}
+
+// Holds a function to what [effect] allows.
+positional fn check_function(c: &Check, of: Pir.Function, effect: Pir.Effect) {
+  c.function = of
+  c.effect = effect
+  c.types = c.open_types(of)
+  let _ = Pir.show(of = &c.module, function = of, to = &c.body)
+  c.check_head()
+  c.check_body()
+}
+
+positional fn check_head(c: &Check) {
+  let f = c.function
+  let count = f.params.count
+  for k in 0..count {
+    let param = c.body.params[k] else Pir.Param()
+    let is_said = param.holds > 0 or param.behind != 0 or param.times != Pir.nowhere
+    let by = param.times
+    c.must(
+      not is_said or (c.fits('p', c.type_of(k)) and (by == Pir.nowhere or (by < count and c.fits('w', c.type_of(by))))),
+      "PIR10 {F} the bytes behind its parameters do not match them. Give a number of bytes only to a `ptr`, and count them by a `u64` parameter.",
+    )
+  }
+  for k in 0..count { c.check_type(c.type_of(k), "a parameter or result") }
+  let gives = f.gives.of(c.module.outcomes.used()) else []
+  for outcome in gives { c.check_type(outcome.type, "a parameter or result") }
+  let params = c.body.params
+  let tied = count(for param in params where param.binding.name != 0)
+      + count(for outcome in gives where outcome.binding.name != 0)
+  c.second = f.push
+  let has_push = c.place(f.push).push != 0
+  if f.stage == .none {
+    c.must(
+      tied == 0,
+      "PIR10 {F} only shader stage entries may bind parameters or results. Remove the bindings or declare a stage.",
+    )
+    c.must(
+      f.push == 0 or (c.effect == .gpu and has_push),
+      "PIR10 {F} only shader stage entries and their blocks may declare a push block. Declare a stage or remove `push`.",
+    )
+    return
+  }
+  c.must(c.effect == .gpu, "PIR10 {F} shader stage entry must have effect `gpu`, found `{E}`")
+  c.must(
+    tied == length(params) + length(gives),
+    "PIR10 {F} every parameter and result of a shader stage entry must have a binding",
+  )
+  c.must(f.push == 0 or has_push, "PIR10 {F} push block `{z}` is not declared in this module")
+  c.must(
+    if f.stage == .compute then min(f.local.x, min(f.local.y, f.local.z)) >= 1 else f.local == u32x3(0),
+    "PIR10 {F} has invalid local size. Compute entries require `local(x, y, z)` with three positive dimensions. Other stages omit it.",
+  )
+  for k in 0..length(params) {
+    c.value = u32(k) else { return }
+    c.check_binding(params[k].binding, c.type_of(c.value), false, any(for j in 0..k {
+        params[j].binding == params[k].binding
+      }))
+  }
+  for k in 0..length(gives) {
+    c.x = k
+    c.check_binding(gives[k].binding, gives[k].type, true, any(for j in 0..k {
+        gives[j].binding == gives[k].binding
+      }))
+  }
+  c.must(
+    f.stage != .vertex
+        or any(for outcome in gives { Pir.text(of = &c.module, symbol = outcome.binding.name) == "position" }),
+    "PIR10 {F} vertex entry must return exactly one `float32x4` `@position` result",
+  )
+  c.must(f.stage != .compute or length(gives) <= 1, "PIR10 {F} return at most one element per invocation.")
+}
+
+// Holds what a parameter or a result of a stage is bound to. [is_again] says that another before it is bound to that.
+positional fn check_binding(c: &Check, binding: Pir.Binding, type: Pir.Type, gives: bool, is_again: bool) {
+  let stage = c.function.stage
+  let name = Pir.text(of = &c.module, symbol = binding.name)
+  c.name = binding.name
+  c.type = type
+  c.what = stages[u8(stage)]
+  c.y = binding.number
+  c.must(
+    gives or name == "location" or not is_again,
+    "PIR10 {F} built-in binding `@{s}` is used more than once. Reuse the existing parameter.",
+  )
+  var is_right = false
+  if name == "location" {
+    is_right = stage != .compute and binding.numbered and not is_again
+  } else if name == "element" and gives {
+    is_right = stage == .compute and c.is_element_bound(binding, type)
+  } else {
+    is_right = not is_again and any(for own in bounds {
+          own.stage == stage
+              and own.gives == gives
+              and own.name == name
+              and type == Pir.vector(kind = own.kind, lanes = own.lanes)
+        })
+  }
+  if is_right or c.told.used > 0 { return }
+  c.tell(if gives then "PIR10 {F} result {x} binding `@{s}" else "PIR10 {F} parameter `{v}` binding `@{s}")
+  if binding.numbered { c.tell("({y})") }
+  c.tell("` with type `{t}` is invalid or already used for stage `{w}`")
+}
+
+// Whether a stage that works out elements of a buffer has what that needs: which element it is at, and where they go.
+positional fn is_element_bound(c: &Check, binding: Pir.Binding, type: Pir.Type) -> bool {
+  let params = c.body.params
+  let has_place = any(for param in params { Pir.text(of = &c.module, symbol = param.binding.name) == "global_id" })
+  let local = c.function.local
+  let work = c.member(c.function.push, "work") else Pir.Member()
+  return binding.number >= 1
+      and binding.number <= most_elements
+      and is_element(type)
+      and has_place
+      and local.x == group
+      and local.y == 1
+      and local.z == 1
+      and c.fits('h', work.type)
+}
+
+// ---- the module
+
+// Goes over all that has a name in the module, and notes what each names.
+positional fn declare(c: &Check) {
+  let m = &c.module
+  for k in 0..m.pushes.count {
+    let push = m.pushes.get(k) else Pir.Push()
+    c.name = push.name
+    let was = c.place(push.name)
+    c.must(was.push == 0, "PIR12 Push block `{s}` is declared more than once. Give each push block a unique name.")
+    c.put(push.name, Place(push = wrap(k + 1)))
+    c.check_layout(push)
+  }
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else Pir.Function()
+    c.name = f.name
+    let was = c.place(f.name)
+    c.must(was.function == 0, "PIR12 Function `@{s}` is declared more than once. Give each function a unique name.")
+    c.put(f.name, Place(function = wrap(k + 1)))
+  }
+  for k in 0..m.openings.count {
+    let opening = m.openings.get(k) else Pir.Opening()
+    if not opening.is_type { c.put(opening.name, Place(opening = wrap(k + 1))) }
+  }
+  for k in 0..m.externals.count {
+    let e = m.externals.get(k) else Pir.External()
+    c.name = e.name
+    c.what = PirText.effect_name(e.effect)
+    let was = c.place(e.name)
+    c.must(
+      was.function == 0 and was.external == 0,
+      "PIR12 External `@{s}` is declared more than once or collides with a defined function. Give each symbol a unique name.",
+    )
+    c.must(
+      e.convention != .puck or not e.variadic,
+      "PIR04 External `@{s}` is variadic, which the Puck calling convention does not support. Declare explicit parameters.",
+    )
+    c.must(
+      e.convention == .puck or e.effect == .node,
+      "PIR08 Foreign external `@{s}` has effect `{w}`; expected `node`",
+    )
+    c.put(e.name, Place(external = wrap(k + 1)))
+  }
+  for k in 0..m.tables.count {
+    let table = m.tables.get(k) else Pir.Table()
+    c.name = table.name
+    c.type = table.type
+    c.x = table.count
+    c.must(
+      c.place(table.name).table == 0,
+      "PIR12 Table `@{s}` is declared more than once. Give each table a unique name.",
+    )
+    c.must(
+      table.type.lanes == 1 and table.type.kind != .ptr and table.count > 0,
+      "PIR04 Table `@{s}` has {x} element{+} of `{t}`; tables must be nonempty arrays of non-pointer scalars",
+    )
+    c.put(table.name, Place(table = wrap(k + 1)))
+  }
+  for k in 0..m.cells.count {
+    let cell = m.cells.get(k) else 0
+    c.name = cell
+    let was = c.place(cell)
+    c.must(was.table == 0 and not was.cell, "PIR12 Cell `@{s}` shares its name with a table or another cell")
+    c.put(cell, Place(cell = true))
+  }
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else Pir.Function()
+    let was = c.place(f.name)
+    c.name = f.name
+    c.what = PirText.effect_name(f.effect)
+    c.must(
+      f.inbound == .puck or (f.effect == .node and f.stage == .none),
+      "PIR08 Callback `@{s}` uses foreign inbound convention with effect `{w}`; expected non-stage function with effect `node`",
+    )
+    c.must(
+      f.stage != .none or f.effect == .gpu or (was.table == 0 and not was.cell),
+      "PIR12 CPU function `@{s}` collides with a table or cell name. Give each symbol a unique name.",
+    )
+  }
+}
+
+// Notes what [symbol] names, beside what it named before.
+positional fn put(c: &Check, symbol: u32, more: Place) {
+  let place = &c.places[symbol] else { return }
+  place.function = max(place.function, more.function)
+  place.external = max(place.external, more.external)
+  place.table = max(place.table, more.table)
+  place.opening = max(place.opening, more.opening)
+  place.push = max(place.push, more.push)
+  place.cell = place.cell or more.cell
+}
+
+// Holds a push block to the layout that shaders read (`spec/layout.md` §2).
+positional fn check_layout(c: &Check, push: Pir.Push) {
+  let all = stack(Measures.Extent)
+  let members = push.members.of(c.module.members.used()) else []
+  for member in members {
+    let type = member.type
+    let kind = type.kind
+    c.type = type
+    c.second = member.name
+    c.must(kind != .ptr, "PIR10 Push blocks cannot contain pointer types. Pass values instead of addresses.")
+    c.must(
+      kind.is_float() or kind == .u32 or kind == .i32,
+      "PIR10 Push block `{s}`: the layout of a push block does not allow the type `{t}` of `{z}`.",
+    )
+    c.must(
+      count(for other in members where other.name == member.name) == 1,
+      "PIR10 Push block `{s}` has more than one member `{z}`. Give each a name of its own.",
+    )
+    let one = Measures.number(kind = u8(kind)) else Measures.Extent()
+    let part = if type.lanes == 1 then one else (one.vector(lanes = type.lanes, gpu = true) else Measures.Extent())
+    c.x = member.offset
+    c.y = all.place(part) else 0
+    c.must(
+      c.x == c.y,
+      "PIR10 Push block `{s}` member `{z}` offset is `{x}`; expected `{y}` under GPU layout rules (`std430`)",
+    )
+  }
+  c.x = push.size
+  c.y = (all.closed() else Measures.Extent()).bytes
+  c.must(c.x == c.y, "PIR10 Push block `{s}` size is {x} byte{+}; expected {y} byte{*} under GPU layout rules")
+}
+
+// ---- cycles of calls
+
+// Notes that function [from] runs the one that [symbol] names, if the module has it.
+positional fn note_edge(c: &Check, from: u32, symbol: u32, is_called: bool) {
+  let place = c.place(symbol)
+  let to: u32 = place.function - 1 else { return }
+  let edge = Edge(from = from, to = to, is_called = is_called)
+  c.supply.push(&c.edges, edge)
+}
+
+positional fn note_edges(c: &Check) {
+  for k in 0..c.module.functions.count {
+    let f = c.module.functions.get(k) else Pir.Function()
+    if f.sound == .gone { for symbol in (c.calls[k] else []) { c.note_edge(k, symbol, true) } }
+    let steps = f.steps.of(c.module.steps.used()) else []
+    let fillers = f.fillers.of(c.module.fillers.used()) else []
+    for i in 0..length(steps) {
+      let op = steps[i].op
+      if op != .call and op != .split { continue }
+      c.note_edge(k, steps[i].symbol, true)
+      let own = if op == .call then (Spans.of(span = steps[i].extra, items = fillers) else []) else fillers[0..0]
+      for filler in own { if filler.symbol != 0 { c.note_edge(k, filler.symbol, false) } }
+    }
+  }
+}
+
+positional fn function_at(c: &Check, at: u32) -> Pir.Function { return c.module.functions.get(at) else Pir.Function() }
+
+// Numbers the cycles that the calls which [counts] takes make, into [cycle], and returns how many there are. Without
+// memory for the search it returns `none`, and marks the supply as short: a cycle that nobody looked for has to stop the
+// module as one that was found does.
+fn number_cycles(c: &Check, cycle: &[u32], counts: fn(edge: Edge) -> bool) -> u32? {
+  let calls = stack(Lists.List(Graphs.Edge))
+  for edge in c.edges.used() {
+    if counts(edge = edge) { c.supply.push(&calls, Graphs.Edge(from = edge.from, to = edge.to)) }
+  }
+  let from = &c.supply.from
+  let graph = stack(Graphs.Graph)
+  if graph.join(edges = calls.used(), count = c.module.functions.count, from = &from) {
+    if let found = graph.cycles(numbers = &cycle, from = &from) { return found }
+  }
+  c.supply.mark_short()
+  return none
+}
+
+// Writes the shortest way from the function [from] back to itself through functions that [within] takes.
+fn put_path(c: &Check, from: u32, within: fn(at: u32) -> bool) {
+  let edges = c.edges.used()
+  let count = c.module.functions.count
+  // One more than the function from which the search reached each, and the functions in the order in which it did.
+  let before: &[u32] = c.supply.zeros(count)
+  let waiting: &[u32] = c.supply.zeros(u64(count) + 1)
+  if length(waiting) != u64(count) + 1 { return }
+  waiting[0] = from
+  var known: u64 = 1
+  for k in 0..u64(count) + 1 {
+    if k >= known { break }
+    let at = waiting[k]
+    for edge in edges {
+      if edge.from != at or not within(at = edge.to) or (before[edge.to] else 1) != 0 { continue }
+      before[edge.to] = wrap(at + 1) else { continue }
+      waiting[known] = edge.to else { break }
+      known += 1
+    }
+  }
+  // Back from the end, which is the beginning too.
+  waiting[0] = from
+  var length: u64 = 1
+  var at = from
+  for _ in 0..count {
+    at = wrap((before[at] else 0) - 1)
+    waiting[length] = at else { break }
+    length += 1
+    if at == from { break }
+  }
+  for k in 0..length {
+    c.told.write(if k == 0 then "@" else " -> @")
+    c.put_symbol(c.function_at(waiting[wrap(length - 1 - k)]).name)
+  }
+}
+
+// Holds every cycle of calls to a known depth, and shaders to have none (`spec/pir.md` §3.11).
+positional fn check_cycles(c: &Check) {
+  let count = c.module.functions.count
+  let cycle: &[u32] = c.supply.zeros(count)
+  let proved: &[u32] = c.supply.zeros(count)
+  if length(cycle) != count or length(proved) != count { return }
+  let found = number_cycles(c = &c, cycle = &cycle, counts = (_) { true }) else { return }
+  if found == 0 { return }
+  let counted: &[bool] = c.supply.zeros(count)
+  for k in 0..length(counted) { counted[k] = c.function_at(wrap(u32(k))).counted }
+  let _ = number_cycles(c = &c, cycle = &proved, counts = (edge) {
+    (cycle[edge.from] else 0) != 0 and (cycle[edge.to] else 0) != 0 and not (counted[edge.to] else false)
+  }) else { return }
+  for k in 0..count {
+    if cycle[k] == 0 or c.told.used > 0 { continue }
+    let f = c.function_at(k)
+    c.name = f.name
+    if proved[k] != 0 and f.depth == 0 {
+      c.tell("PIR09 Call cycle through `@{s}` has no known depth: `")
+      let own = proved[k]
+      put_path(c = &c, from = k, within = (at) { (proved[at] else 0) == own and not c.function_at(at).counted })
+      c.tell("`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them.")
+    } else if f.effect == .gpu {
+      c.tell("PIR11 Call cycle through `@{s}`, which is `gpu` code: `")
+      let own = cycle[k]
+      put_path(c = &c, from = k, within = (at) { (cycle[at] else 0) == own })
+      c.tell("`. SPIR-V allows no cycle of calls. Use a bounded loop.")
+    }
+  }
+  for k in 0..count {
+    if cycle[k] == 0 { continue }
+    let f = c.function_at(k)
+    let steps = f.steps.of(c.module.steps.used()) else []
+    for i in 0..length(steps) {
+      if steps[i].op != .split { continue }
+      c.name = f.name
+      c.second = steps[i].symbol
+      c.must(
+        (cycle[wrap(c.place(c.second).function - 1)] else 0) != cycle[k],
+        "PIR09 The steps `@{z}` of a `split` in `@{s}` call that function again. Its open calls would lie on several threads. Keep the loop as it is.",
+      )
+    }
+  }
+  c.check_limits(cycle, true)
+  c.check_limits(proved, false)
+}
+
+// Holds the functions of a cycle, or of those the ones that count their calls, to the same limits.
+positional fn check_limits(c: &Check, cycle: [u32], counted: bool) {
+  // The first function of each cycle, from 1, and the cycles with another one that says something else.
+  let first: &[u32] = c.supply.zeros(length(cycle) + 1)
+  let differs: &[bool] = c.supply.zeros(length(cycle) + 1)
+  for k in 0..length(cycle) {
+    let own = cycle[k]
+    if own == 0 { continue }
+    let f = c.function_at(wrap(u32(k)))
+    if counted and not f.counted { continue }
+    let there = first[own] else { continue }
+    if there == 0 {
+      first[own] = wrap(u32(k + 1)) else { continue }
+      continue
+    }
+    let g = c.function_at(there - 1)
+    if g.depth != f.depth or g.calls != f.calls { differs[own] = true else { continue } }
+  }
+  for k in 0..length(cycle) {
+    let own = cycle[k]
+    let is_wrong = differs[own] else false
+    if not is_wrong or c.told.used > 0 or (counted and not c.function_at(wrap(u32(k))).counted) { continue }
+    var is_first = true
+    for j in 0..length(cycle) {
+      let g = c.function_at(wrap(u32(j)))
+      if cycle[j] != own or (counted and not g.counted) { continue }
+      c.name = g.name
+      c.x = g.depth
+      c.y = g.calls
+      if is_first { c.tell("PIR09 Functions of one call cycle state different limits: ") } else { c.tell(", ") }
+      c.tell("`@{s}` depth {x} calls {y}")
+      is_first = false
+    }
+    c.tell(". Their calls add up, so state the same on each.")
+  }
+}
+
+// Holds every function that a shader runs to what shaders allow.
+positional fn check_shaders(c: &Check) {
+  let is_shader: &[bool] = c.supply.zeros(c.module.functions.count)
+  for k in 0..length(is_shader) { is_shader[k] = c.function_at(wrap(u32(k))).effect == .gpu }
+  let edges = c.edges.used()
+  for _ in 0..greatest(u32) {
+    var is_over = true
+    for edge in edges {
+      if not edge.is_called or not (is_shader[edge.from] else false) or (is_shader[edge.to] else true) { continue }
+      is_shader[edge.to] = true else { continue }
+      is_over = false
+      c.check_function(c.function_at(edge.to), .gpu)
+    }
+    if is_over { return }
+  }
+}
+
+/// Whether [of] is right. If it is not, [told] gets the first mistake. What the search works in comes from [from].
+export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> bool {
+  return verify_with(of = &of, told = &told, from = &from, calls = [])
+}
+
+/// The same for a module that has only the heads of some functions ([Pir.Sound.gone]). [calls] has by the rows of the
+/// functions which others such a one calls.
+export fn verify_with(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source, calls: [[u32]]) -> bool {
+  let c = stack(Check)
+  c.module = of
+  c.calls = calls
+  c.told = told
+  let fits = c.supply.run(from = &from, work = () { c.check_module() })
+  told = c.told
+  if fits and told.used == 0 {
+    for k in 0..of.functions.count {
+      let f = &of.functions.used()[k] else { break }
+      if f.sound != .gone { f.sound = .here }
+    }
+  }
+  if fits { return told.used == 0 }
+  // What was found in lists that end too early may be no mistake.
+  told.clear()
+  told.write(no_memory)
+  return false
+}
+
+/// What is told where there is no memory to check a module. That says nothing of its code.
+export const no_memory: [u8] = "PIR09 There is no memory left to check the module. Split the module."
+
+positional fn check_module(c: &Check) {
+  c.places = c.supply.zeros(c.module.symbols.count)
+  c.declare()
+  for k in 0..c.module.functions.count {
+    let f = c.function_at(k)
+    if c.told.used > 0 { break }
+    if f.sound == .new { c.check_function(f, f.effect) } else if f.sound != .gone { c.check_names(f) }
+  }
+  if c.told.used == 0 {
+    c.note_edges()
+    c.check_cycles()
+    c.check_shaders()
+  }
+}
+
+// Checks a module whose one function calls itself without a depth, in [steps] times 64 bytes of memory, and tells what is said into [w].
+fn check_endless(steps: u32 in 0..=64, w: &Texts.Writer) -> bool {
+  let source = "module m\nfn @f(%a: i32) -> (i32) effect pure {\n  %b = call @f(%a) -> (i32)\n  return %b\n}"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let m = stack(Pir.Module)
+  if not PirText.read(source = source, to = &m, told = &w, from = &arena.source) { return true }
+  let least = stack(Arenas.Arena)
+  least.over(stack([u8; 4096])[0..64 * steps])
+  return verify(of = &m, told = &w, from = &least.source)
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  // However little memory there is, the module is refused, and the search says where it had too little.
+  var unsearched: u32 = 0
+  for k in 0..=64 {
+    w.clear()
+    not check_endless(steps = k, w = &w)
+    let said = w.written() else ""
+    if (said[0..24] else "") == "PIR09 There is no memory" { wrap(unsearched += 1) }
+  }
+  unsearched > 0
+  w.written() == "PIR09 Call cycle through `@f` has no known depth: `@f -> @f`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them."
+}
+
+example {
+  // A second function on the way back must appear in the reported cycle.
+  let source = "module m\nfn @f(%a: i32) -> (i32) effect pure {\n  %b = call @g(%a) -> (i32)\n  return %b\n}\nfn @g(%a: i32) -> (i32) effect pure {\n  %b = call @f(%a) -> (i32)\n  return %b\n}"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let m = stack(Pir.Module)
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  PirText.read(source = source, to = &m, told = &w, from = &arena.source)
+  not verify(of = &m, told = &w, from = &arena.source)
+  w.written() == "PIR09 Call cycle through `@f` has no known depth: `@f -> @g -> @f`. State `depth N calls M` on each function of the cycle, or `depth N counted calls M` on one of them."
+}
+
+example {
+  // What was right is looked at again where it names something that is another one now.
+  let caller = "module m\ntable @t u32 [1, 2]\nfn @f(%a: u32) -> (u32) effect pure {\n  %b = call @g(%a) -> (u32)\n  return %b\n}\n"
+  let callee = "fn @g(%a: u32) -> (u32) effect pure {\n  return %a\n}\n"
+  let others = stack([
+    "fn @g(%a: u64) -> (u32) effect pure {\n  %b = const u32 1\n  return %b\n}\n",
+    "fn @g(%a: u32) -> (u64) effect pure {\n  %b = const u64 1\n  return %b\n}\n",
+    "fn @g(%a: u32) -> (u32) effect sim {\n  return %a\n}\n",
+    "fn @g(%a: u32) -> (u32) effect pure {\n  %b = call @f(%a) -> (u32)\n  return %b\n}\n",
+    "fn @h(%a: u32) -> (u32) effect pure {\n  return %a\n}\n",
+  ])
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  let m = stack(Pir.Module)
+  PirText.read(source = room.joined([caller, callee]), to = &m, told = &w, from = &arena.source)
+  verify(of = &m, told = &w, from = &arena.source)
+  not any(for f in m.functions.used() { f.sound != .here })
+  verify(of = &m, told = &w, from = &arena.source)
+  for other in others {
+    let now = stack(Pir.Module)
+    w.clear()
+    PirText.read(source = room.joined([caller, other]), to = &now, told = &w, from = &arena.source)
+    // The caller counts as right, and the other function as new.
+    for sound in stack([Pir.Sound.alone, .here]) {
+      if let f = &now.functions.used()[0] { f.sound = sound }
+      not verify(of = &now, told = &w, from = &arena.source)
+      w.used != 0
+      w.clear()
+    }
+  }
+}
+
+const in_circle: [[u8]] = ["f", "g", "h"]
+
+example {
+  // The functions of a cycle have the same limits, whichever of them says something else.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  for wrong in 0..4 {
+    let source = stack(Lists.List(u8))
+    room.push_all(&source, "module m\n")
+    for k in 0..3 {
+      let own = in_circle[k]
+      let next = in_circle[(k + 1) % 3]
+      let limits = if k == wrong then ") -> (i32) effect pure depth 4 calls 9 {\n  %b = call @"
+          else ") -> (i32) effect pure depth 3 calls 9 {\n  %b = call @"
+      room.push_all(&source, room.joined(["fn @", own, "(%a: i32", limits, next, "(%a) -> (i32)\n  return %b\n}\n"]))
+    }
+    let m = stack(Pir.Module)
+    w.clear()
+    PirText.read(source = source.used(), to = &m, told = &w, from = &arena.source)
+    verify(of = &m, told = &w, from = &arena.source) == (wrong == 3)
+    let said = w.written() else ""
+    wrong == 3 or (said[0..58] else "") == "PIR09 Functions of one call cycle state different limits: "
+  }
+}

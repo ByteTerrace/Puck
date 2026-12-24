@@ -1,0 +1,82 @@
+/// Numbers that come of where something begins: the draw words of a module instance, and what tells its populations
+/// from all others.
+module Origins
+import Layouts
+import Measures
+import Sha256
+import Views
+
+/// Writes the draw words d0, d1 and d2 of a module instance (`spec/arithmetic.md` §4) to [out], from [world] and
+/// [instance], the instance's oldest key.
+export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
+  let h = stack(Sha256.Hasher)
+  h.update("puck.draw.v1\0")
+  h.update(world)
+  add_text(h = &h, text = instance)
+  finish(h = &h, out = out)
+}
+
+// Begins the number of a population in the instance whose oldest key is [instance]. The way to the population follows,
+// and then [numbered] (`spec/layout.md` §3).
+fn number(h: &Sha256.Hasher, instance: [u8]) {
+  h.update("puck.population.v1\0")
+  add_text(h = &h, text = instance)
+}
+
+// Adds a member of a struct to the way to a population.
+fn through(h: &Sha256.Hasher, key: [u8]) { add_text(h = &h, text = key) }
+
+// Adds an element of an array to the way to a population.
+fn past(h: &Sha256.Hasher, index: u32) {
+  let place = stack([u8; 4])
+  store(u32, place, index)
+  h.update(place)
+}
+
+// Writes the number of a population that begins at [tick] to [out].
+fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
+  let when = stack([u8; 8])
+  store(u64, when, tick)
+  h.update(when)
+  finish(h = &h, out = out)
+}
+
+// Writes the first bytes of the digest of [h] to [out].
+fn finish(h: &Sha256.Hasher, out: &[u8]) {
+  let digest = stack([u8; Sha256.digest_bytes])
+  h.finish(digest)
+  Views.copy(to = out, from = digest[0..min(length(out), Sha256.digest_bytes)])
+}
+
+fn add_text(h: &Sha256.Hasher, text: [u8]) {
+  let count = stack([u8; 2])
+  store(u16, count, wrap(length(text)))
+  h.update(count)
+  h.update(text)
+}
+
+/// Gives each pool in the defaults [block] its number: the first bytes of a digest of [instance], the instance's oldest
+/// key, the way to the pool and the [tick] at which it begins (`spec/layout.md` §3).
+export fn number_pools(types: [Layouts.Type], text: [u8], block: &[u8], instance: [u8], tick: u64) {
+  let w = stack(Layouts.Walk)
+  w.begin(types = types, text = text, block = block)
+  while w.advance() bound 4294967295 {
+    let one = types[w.type] else { return }
+    if one.kind != .pool { continue }
+    // The upper half of the number: a static pool has zero below, and what a running world numbers counts there.
+    let at = u64(w.at) + Measures.numbered(slots = min(one.count, Measures.most_slots))
+    let below = &block[at..at + 4] else { return }
+    Views.clear(of = below)
+    let upper: u64 = at + 4 else { return }
+    let place = &block[upper..upper + 4] else { return }
+    let h = stack(Sha256.Hasher)
+    number(h = &h, instance = instance)
+    for k in 0..w.depth {
+      let level = &w.levels[k]
+      let whole = types[level.type] else { return }
+      if whole.kind == .record { through(h = &h, key = level.key) }
+      if whole.kind == .array { past(h = &h, index = wrap(whole.count - level.left - 1)) }
+    }
+    numbered(h = &h, tick = tick, out = place)
+  }
+}

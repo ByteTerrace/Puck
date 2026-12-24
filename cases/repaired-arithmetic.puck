@@ -1,0 +1,117 @@
+// A conversion under wrap keeps the low bits. The literal itself need not fit the result.
+module LowBits
+
+fn small() -> u8 { let x = wrap(u8(340282366920938463463374607431768211456)) return x }
+fn negative() -> u8 { let x = wrap(u8(min(-128, 5))) return x }
+fn high() -> u32 {
+  let x = wrap(u32(57896044618658097711785492504343953926634992332820282019728792003956564819967))
+  return x
+}
+fn word() -> u32 { let x = wrap(u32(18446744073709551615)) return x }
+fn prior() -> u128 { let x = wrap(u128(-2147483647)) return x }
+fn under() -> u8 { let x = wrap(u8(-2147483647)) return x }
+fn below() -> u64 { let x = wrap(u64(-32768)) return x }
+
+example {
+  small() == 0
+  negative() == 128
+  high() == 4294967295
+  word() == 4294967295
+  prior() == 340282366920938463463374607429620727809
+  under() == 1
+  below() == 18446744073709518848
+}
+
+// An exact intermediate may need more bits. The source still uses the operand width.
+module WidthAtUse
+
+fn together(n: i32, a: u32, b: bool) -> u32 {
+  var hb = wrap(u32(n))
+  return clamp((a - 3) + (if b then 0 else hb), 1, 100)
+}
+fn triple(n: i32) -> u32 {
+  var hb = wrap(u32(n))
+  hb = clamp(hb * 3, 1, 100)
+  return hb
+}
+fn kept(n: i32) -> u32 {
+  var tb = wrap(u32(n))
+  return max(tb, tb - 3)
+}
+fn explicit(n: i32) -> u8 {
+  var tb = wrap(u32(n))
+  return sat(u8(wrap(i128(tb))))
+}
+fn bits_of(hc: u8) -> u8 { return min(max(hc - 1, ~hc), hc << 0) }
+
+example {
+  together(n = -1, a = 5, b = false) == 100
+  together(n = 9, a = 0, b = true) == 1
+  triple(n = -1) == 100
+  triple(n = 17) == 51
+  kept(n = 0) == 0
+  kept(n = -1) == 4294967295
+  explicit(n = -1) == 255
+  bits_of(hc = 50) == 50
+  bits_of(hc = 200) == 199
+}
+
+// Only the selected value reaches the conversion.
+module OneWay
+
+fn selected() -> u32 { return sat(u32(if false then -1 else 192)) }
+fn first() -> u32 { let x = wrap(u32(if true then 5 else -1)) return x }
+fn other() -> u16 { return sat(u16(1 * (if not true then 65535 << 1 else 1 * 1))) }
+
+example {
+  selected() == 192
+  first() == 5
+  other() == 1
+}
+
+// Each trip adds zero, including the last one before the limit.
+module StaysZero
+
+enum Result: i8 { too_many = -1 zero = 0 changed = 1 }
+
+fn count(hb: u32) -> Result {
+  var mask: u8 = 7
+  var n: u32 = 0
+  for i in 1..hb bound 7 else { return .too_many } {
+    n = n + (n & mask)
+  }
+  if n != 0 { return .changed }
+  return .zero
+}
+
+example {
+  count(hb = 1) == .zero
+  count(hb = 8) == .zero
+  count(hb = 1000) == .too_many
+}
+
+// A clamp whose two bounds are the same returns that bound.
+module EqualBounds
+
+fn limited(x: u32, v: u32) -> u32 {
+  return clamp(v, x - clamp(x, x, x), wrap(3 * min(x, x)))
+}
+
+example {
+  limited(x = 0, v = 7) == 0
+  limited(x = 1431655766, v = 7) == 2
+  limited(x = 4, v = 7) == 7
+}
+
+// The field is either zero or seven. Adding one to either fits.
+module SelectedField
+
+struct Duo { n: i32 }
+fn field(left: bool) -> i32 {
+  return (if left then Duo(n = 7) else Duo(n = 0)).n + clamp(0, clamp(-2147483647, 1, 100), 5)
+}
+
+example {
+  field(left = true) == 8
+  field(left = false) == 1
+}

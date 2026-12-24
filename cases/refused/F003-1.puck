@@ -1,0 +1,6 @@
+// edits mend it
+module Lift
+state {
+  // says F003 placeholder
+  aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: bool = false
+}

@@ -1,0 +1,653 @@
+/// Reads Microsoft's win32metadata (https://github.com/microsoft/win32metadata), one or more `.winmd` files that refer
+/// to each other, as x64 sees them. Such a file is a program without code whose tables ECMA-335 describes in part II,
+/// chapters 22 to 25. The module is raw because [Shell] is.
+raw module Metadata
+import Lists
+import Models
+import Ours
+import Phrases
+import Shell
+import Texts
+
+// The columns of the tables 0 to 0x29, by their number. A digit is a number of as many bytes; S, G and B are places in
+// the strings, the GUIDs and the blobs; a small letter is a row of the table of that number, `a` for 0, with `_` for 0x1A
+// and `#` for 0x23; another capital is a row of one of several tables, by [mixed].
+const columns: [[u8]] = [
+  "2SGGG",
+  "KSS",
+  "4SSLeg",
+  "e",
+  "2SB",
+  "g",
+  "422SBi",
+  "i",
+  "22S",
+  "cL",
+  "MSB",
+  "2NB",
+  "OPB",
+  "QB",
+  "2RB",
+  "24c",
+  "4e",
+  "B",
+  "cu",
+  "u",
+  "2SL",
+  "cx",
+  "x",
+  "2SB",
+  "2gT",
+  "cUU",
+  "S",
+  "B",
+  "2VS_",
+  "4e",
+  "44",
+  "4",
+  "422224BSS",
+  "4",
+  "444",
+  "22224BSSB",
+  "4#",
+  "444#",
+  "4SB",
+  "44SSW",
+  "44SW",
+  "cc",
+]
+
+// The tables that a column can have rows of, the bits that say which one, and its letter.
+struct Mixed { letter: u8 bits: u32 tables: [u8] }
+
+const mixed: [Mixed] = [
+  Mixed(letter = 'K', bits = 2, tables = "\u{0}\u{1A}\u{23}\u{1}"),
+  Mixed(letter = 'L', bits = 2, tables = "\u{2}\u{1}\u{1B}"),
+  Mixed(letter = 'M', bits = 3, tables = "\u{2}\u{1}\u{1A}\u{6}\u{1B}"),
+  Mixed(letter = 'N', bits = 2, tables = "\u{4}\u{8}\u{17}"),
+  Mixed(
+    letter = 'O',
+    bits = 5,
+    tables = "\u{6}\u{4}\u{1}\u{2}\u{8}\u{9}\u{A}\u{0}\u{E}\u{17}\u{14}\u{11}\u{1A}\u{1B}\u{20}\u{23}\u{26}\u{27}\u{28}\u{2A}\u{2C}\u{2B}",
+  ),
+  Mixed(letter = 'P', bits = 3, tables = "\u{6}\u{A}"),
+  Mixed(letter = 'Q', bits = 1, tables = "\u{4}\u{8}"),
+  Mixed(letter = 'R', bits = 2, tables = "\u{2}\u{6}\u{20}"),
+  Mixed(letter = 'T', bits = 1, tables = "\u{14}\u{17}"),
+  Mixed(letter = 'U', bits = 1, tables = "\u{6}\u{A}"),
+  Mixed(letter = 'V', bits = 1, tables = "\u{4}\u{6}"),
+  Mixed(letter = 'W', bits = 2, tables = "\u{26}\u{23}\u{27}")
+]
+
+const type_ref: u32 = 0x01
+const type_def: u32 = 0x02
+const field: u32 = 0x04
+const method: u32 = 0x06
+const parameter: u32 = 0x08
+const member_ref: u32 = 0x0A
+const constant: u32 = 0x0B
+const attribute: u32 = 0x0C
+const layout: u32 = 0x0F
+const place: u32 = 0x10
+const module_ref: u32 = 0x1A
+const import_map: u32 = 0x1C
+const nested: u32 = 0x29
+
+// How many tables each file has room for, and how many columns each table.
+const tables_each: u32 = 64
+const columns_each: u32 = 9
+
+/// Where a table is, how many rows it has and how many bytes each takes.
+export struct Table { at: u64 = 0 rows: u32 = 0 bytes: u32 = 0 }
+
+/// One column of a table: where it is in a row, and its bytes.
+export struct Column { at: u32 = 0 bytes: u32 = 0 }
+
+/// One file, and where its strings and its blobs begin.
+export struct File { bytes: [u8] = "" strings: u64 = 0 blobs: u64 = 0 }
+
+/// The files that are read. [tables] and [columns] hold those of all files one after another.
+export struct Metadata {
+  files: Lists.List(File)
+  tables: Lists.List(Table)
+  columns: Lists.List(Column)
+  failed: bool
+}
+
+// A type of a file by its row. Rows begin at 1.
+struct Place { file: u32 = 0 row: u32 = 0 }
+
+// A type as a signature has it. A structure says where it is, and an array what one of its elements takes.
+struct Laid { kind: Models.Kind = Models.Kind() align: u32 = 1 inside: Place = Place() step: u32 = 0 }
+
+positional fn fail(m: &Shell.Shell, d: &Metadata, what: [[u8]]) {
+  if not d.failed { Models.told(&m, what) }
+  d.failed = true
+}
+
+positional fn number_at(bytes: [u8], at: u64, count: u32) -> u32 {
+  var made: u32 = 0
+  for i in 0..min(count, 4) { made = made | (u32(bytes[sat(at + i)] else 0) << (8 * i)) }
+  return made
+}
+
+/// Adds the file in [bytes]. Returns `false` if it is no metadata.
+export positional fn open(m: &Shell.Shell, d: &Metadata, bytes: [u8]) -> bool {
+  // The program header, then the directory of the CLI in it, then the metadata that this names.
+  let program: u64 = number_at(bytes, 0x3C, 4)
+  let sections = number_at(bytes, sat(program + 6), 2)
+  let optional = sat(program + 24)
+  let table = sat(optional + number_at(bytes, sat(program + 20), 2))
+  let directories: u64 = if number_at(bytes, optional, 2) == 0x20B then 112 else 96
+  let cli = placed(bytes, table, sections, number_at(bytes, sat(sat(optional + directories) + 14 * 8), 4))
+  if cli == 0 { return false }
+  let root = placed(bytes, table, sections, number_at(bytes, sat(cli + 8), 4))
+  if root == 0 or number_at(bytes, root, 4) != 0x424A5342 { return false }
+  var at = sat(sat(root + 16) + number_at(bytes, sat(root + 12), 4))
+  let streams = number_at(bytes, sat(at + 2), 2)
+  at = sat(at + 4)
+  var one = File(bytes = bytes)
+  var tables: u64 = 0
+  for _ in 0..min(streams, 16) {
+    let from = sat(root + number_at(bytes, at, 4))
+    let name = bytes[sat(at + 8)..sat(at + 24)] else ""
+    if Texts.starts_with(text = name, front = "#~\0") { tables = from }
+    if Texts.starts_with(text = name, front = "#Strings\0") { one.strings = from }
+    if Texts.starts_with(text = name, front = "#Blob\0") { one.blobs = from }
+    let end = first_position(for c in name where c == 0) else 15
+    at = sat(at + (8 + (u64(end) / 4 + 1) * 4))
+  }
+  if tables == 0 { return false }
+  m.room.push(&d.files, one)
+  read_tables(&m, &d, bytes, tables)
+  return true
+}
+
+// Where an address of the loaded program is in the file, or 0.
+positional fn placed(bytes: [u8], table: u64, sections: u32, address: u32) -> u64 {
+  for i in 0..min(sections, 96) {
+    let one = sat(table + u64(i) * 40)
+    let from = number_at(bytes, sat(one + 12), 4)
+    let count = number_at(bytes, sat(one + 16), 4)
+    if address >= from and address - from < count { return u64(address - from) + number_at(bytes, sat(one + 20), 4) }
+  }
+  return 0
+}
+
+positional fn read_tables(m: &Shell.Shell, d: &Metadata, bytes: [u8], start: u64) {
+  let wide = number_at(bytes, sat(start + 6), 1)
+  let base: u32 = sat(sat(d.files.count - 1) * tables_each)
+  var at = sat(start + 24)
+  for number in 0..tables_each {
+    let here = (number_at(bytes, sat(start + (8 + number / 8)), 1) >> (number % 8)) & 1 == 1
+    m.room.push(&d.tables, Table(rows = if here then number_at(bytes, at, 4) else 0))
+    if here { at = sat(at + 4) }
+  }
+  for number in 0..tables_each {
+    let letters = columns[number] else ""
+    var width: u32 = 0
+    for i in 0..columns_each {
+      var own = Column(at = width)
+      if let letter = letters[i] { own.bytes = column_bytes(&d, base, letter, wide) }
+      width = sat(width + own.bytes)
+      m.room.push(&d.columns, own)
+    }
+    let table = &d.tables.used()[sat(base + number)] else { return }
+    table.at = at
+    table.bytes = width
+    at = sat(at + u64(table.rows) * width)
+  }
+}
+
+positional fn column_bytes(d: &Metadata, base: u32, letter: u8, wide: u32) -> u32 {
+  if letter == '2' { return 2 }
+  if letter == '4' { return 4 }
+  if letter == 'S' { return if wide & 1 != 0 then 4 else 2 }
+  if letter == 'G' { return if wide & 2 != 0 then 4 else 2 }
+  if letter == 'B' { return if wide & 4 != 0 then 4 else 2 }
+  for one in mixed {
+    if one.letter != letter { continue }
+    var most: u32 = 0
+    for table in one.tables { most = max(most, rows_of(&d, base, table)) }
+    return if most >> (16 - one.bits) != 0 then 4 else 2
+  }
+  let table: u8 = if letter == '_' then 0x1A else if letter == '#' then 0x23 else sat(letter - 'a')
+  return if rows_of(&d, base, table) > 0xFFFF then 4 else 2
+}
+
+positional fn rows_of(d: &Metadata, base: u32, table: u8) -> u32 {
+  return (d.tables.get(base + table) else Table()).rows
+}
+
+positional fn rows(d: &Metadata, file: u32, table: u32) -> u32 {
+  return (d.tables.get(file * tables_each + table) else Table()).rows
+}
+
+// The number in the [column] of the [row] of a table.
+positional fn cell(d: &Metadata, file: u32, table: u32, row: u32, column: u32) -> u32 {
+  let number: u32 = sat(sat(file * tables_each) + table)
+  let own = d.tables.get(number) else { return 0 }
+  if row == 0 or row > own.rows { return 0 }
+  let part = d.columns.get(number * columns_each + column) else { return 0 }
+  let all = d.files.get(file) else { return 0 }
+  return number_at(all.bytes, sat(sat(own.at + u64(row - 1) * own.bytes) + part.at), part.bytes)
+}
+
+// The bytes from [at] of the strings of a file on.
+positional fn string_rest(d: &Metadata, file: u32, at: u32) -> [u8] {
+  let own = d.files.get(file) else { return "" }
+  return own.bytes[sat(own.strings + at)..] else ""
+}
+
+positional fn string(d: &Metadata, file: u32, at: u32) -> [u8] {
+  let rest = string_rest(&d, file, at)
+  let end = first_position(for c in rest where c == 0) else 0
+  return rest[0..end] else ""
+}
+
+// Whether the string at [at] is [name].
+positional fn is_named(d: &Metadata, file: u32, at: u32, name: [u8]) -> bool {
+  let rest = string_rest(&d, file, at)
+  return Texts.starts_with(text = rest, front = name) and (rest[length(name)] else 1) == 0
+}
+
+// Reads a blob or a signature.
+struct Cursor { file: u32 rest: [u8] }
+
+positional fn byte(c: &Cursor) -> u8 {
+  let one = c.rest[0] else { return 0 }
+  c.rest = c.rest[1..] else ""
+  return one
+}
+
+// A number of one, two or four bytes, whose first bits say how many (II.23.2).
+positional fn packed(c: &Cursor) -> u32 {
+  let first: u32 = byte(&c)
+  if first & 0x80 == 0 { return first }
+  let second: u32 = byte(&c)
+  if first & 0x40 == 0 { return ((first & 0x3F) << 8) | second }
+  let third: u32 = byte(&c)
+  return ((first & 0x1F) << 24) | (second << 16) | (third << 8) | byte(&c)
+}
+
+positional fn blob(d: &Metadata, file: u32, at: u32, to: &Cursor) {
+  let own = d.files.get(file) else File()
+  to.file = file
+  to.rest = own.bytes[sat(own.blobs + at)..] else ""
+  let bytes = packed(&to)
+  to.rest = to.rest[0..bytes] else ""
+}
+
+// The first row of a table that is sorted by [column] whose number there is [value], or 0.
+positional fn row_with(d: &Metadata, file: u32, table: u32, column: u32, value: u32) -> u32 {
+  var low: u32 = 1
+  var high: u32 = sat(rows(&d, file, table) + 1)
+  while low < high bound 33 {
+    let middle = low + (high - low) / 2
+    if cell(&d, file, table, middle, column) < value { low = middle + 1 } else { high = middle }
+  }
+  return if cell(&d, file, table, low, column) == value then low else 0
+}
+
+// The value of the attribute [name] of what [parent] says, a row with the bits of its table. [to] stands behind its
+// first two bytes. Returns `false` if there is none.
+positional fn attribute_of(d: &Metadata, file: u32, parent: u32, name: [u8], to: &Cursor) -> bool {
+  var row = row_with(&d, file, attribute, 0, parent)
+  while row != 0 and cell(&d, file, attribute, row, 0) == parent bound 256 {
+    let constructor = cell(&d, file, attribute, row, 1)
+    // Attributes of the metadata are types of the same file or of another, and their constructors rows of either.
+    let class = cell(&d, file, member_ref, constructor >> 3, 0)
+    let is_it = if constructor & 7 == 3 and class & 7 == 1
+        then is_named(&d, file, cell(&d, file, type_ref, class >> 3, 1), name)
+        else if constructor & 7 == 3 then is_named(&d, file, cell(&d, file, type_def, class >> 3, 1), name)
+        else is_named(&d, file, cell(&d, file, type_def, owner(&d, file, 5, constructor >> 3), 1), name)
+    if is_it {
+      blob(&d, file, cell(&d, file, attribute, row, 2), &to)
+      to.rest = to.rest[2..] else ""
+      return true
+    }
+    row = sat(row + 1)
+  }
+  return false
+}
+
+// The type whose fields (column 4) or methods (column 5) hold the row [row]: the last that begins at or before it.
+positional fn owner(d: &Metadata, file: u32, column: u32, row: u32) -> u32 {
+  var low: u32 = 1
+  var high: u32 = sat(rows(&d, file, type_def) + 1)
+  while low < high bound 33 {
+    let middle = low + (high - low) / 2
+    if cell(&d, file, type_def, middle, column) <= row { low = middle + 1 } else { high = middle }
+  }
+  return sat(low - 1)
+}
+
+// Whether what [parent] says is there for x64.
+positional fn is_on_x64(d: &Metadata, file: u32, parent: u32) -> bool {
+  let c = stack(Cursor)
+  if not attribute_of(&d, file, parent, "SupportedArchitectureAttribute", &c) { return true }
+  return byte(&c) & 2 != 0
+}
+
+// The first type [name], of the space [space] unless [is_any].
+positional fn find_type(d: &Metadata, space: [u8], name: [u8], is_any: bool) -> Place {
+  for file in 0..d.files.count {
+    for row in 1..=rows(&d, file, type_def) {
+      if not is_named(&d, file, cell(&d, file, type_def, row, 1), name) { continue }
+      if not is_any and not is_named(&d, file, cell(&d, file, type_def, row, 2), space) { continue }
+      // The last three bits of the flags say how a type within another can be seen.
+      if cell(&d, file, type_def, row, 0) & 7 > 1 or not is_on_x64(&d, file, (row << 5) | 3) { continue }
+      return Place(file = file, row = row)
+    }
+  }
+  return Place()
+}
+
+// The type that a row of the references names. A type within another is looked for in that.
+positional fn referred(m: &Shell.Shell, d: &Metadata, file: u32, row: u32) -> Place {
+  let names = stack([u32; 8])
+  var inner: u32 in 0..=8 = 0
+  var at = row
+  while cell(&d, file, type_ref, at, 0) & 3 == 3 and inner < 8 bound 8 {
+    names[inner] = cell(&d, file, type_ref, at, 1)
+    inner += 1
+    at = cell(&d, file, type_ref, at, 0) >> 2
+  }
+  let space = string(&d, file, cell(&d, file, type_ref, at, 2))
+  let name = string(&d, file, cell(&d, file, type_ref, at, 1))
+  var found = find_type(&d, space, name, false)
+  while inner > 0 and found.row != 0 bound 8 {
+    inner -= 1
+    let wanted = string(&d, file, names[inner])
+    var within: u32 = 0
+    for one in 1..=rows(&d, found.file, nested) {
+      if within != 0 or cell(&d, found.file, nested, one, 1) != found.row { continue }
+      let own = cell(&d, found.file, nested, one, 0)
+      if is_named(&d, found.file, cell(&d, found.file, type_def, own, 1), wanted) { within = own }
+    }
+    found.row = within
+  }
+  if found.row == 0 {
+    fail(&m, &d, ["the metadata refers to `", space, ".", name, "`, which none of its files has"])
+  }
+  return found
+}
+
+positional fn whole(bytes: u32, signed: bool) -> Laid {
+  return Laid(kind = Models.Kind(shape = .integer, bytes = bytes, signed = signed), align = max(bytes, 1))
+}
+
+positional fn pointer(name: [u8]) -> Laid {
+  return Laid(kind = Models.Kind(shape = .pointer, bytes = 8, name = name), align = 8)
+}
+
+positional fn shown(m: &Shell.Shell, k: Models.Kind) -> [u8] {
+  return Models.shown(&m, k.shape, k.bytes, k.signed, k.name)
+}
+
+// Reads a type of a signature (II.23.2.12) for its size. What a pointer leads to is read only for its name if not
+// [is_sized], since a structure may hold pointers to itself.
+positional fn type(m: &Shell.Shell, d: &Metadata, c: &Cursor, is_sized: bool) -> Laid depth 24 bound 1048576 {
+  let code = byte(&c)
+  if code == 0x01 { return Laid() }
+  if code == 0x02 or code == 0x05 { return whole(1, false) }
+  if code == 0x04 { return whole(1, true) }
+  if code == 0x03 or code == 0x07 { return whole(2, false) }
+  if code == 0x06 { return whole(2, true) }
+  if code == 0x08 { return whole(4, true) }
+  if code == 0x09 { return whole(4, false) }
+  if code == 0x0A or code == 0x18 { return whole(8, true) }
+  if code == 0x0B or code == 0x19 { return whole(8, false) }
+  if code == 0x0C { return Laid(kind = Models.Kind(shape = .real, bytes = 4, signed = true), align = 4) }
+  if code == 0x0D { return Laid(kind = Models.Kind(shape = .real, bytes = 8, signed = true), align = 8) }
+  if code == 0x0E or code == 0x1C { return pointer("text") }
+  if code == 0x0F or code == 0x10 {
+    let inner = type(&m, &d, &c, false)
+    return pointer(m.room.joined([if inner.kind.name == "" then shown(&m, inner.kind) else inner.kind.name, "*"]))
+  }
+  if code == 0x1F or code == 0x20 {
+    let _ = packed(&c)
+    return type(&m, &d, &c, is_sized)
+  }
+  if code == 0x14 or code == 0x1D {
+    var made = type(&m, &d, &c, is_sized)
+    var times: u32 = 1
+    if code == 0x14 {
+      let _ = packed(&c)
+      let sizes = packed(&c)
+      for i in 0..min(sizes, 8) {
+        let own = packed(&c)
+        if i == 0 { times = own }
+      }
+      let lows = packed(&c)
+      for _ in 0..min(lows, 8) { let _ = packed(&c) }
+    }
+    let name = m.room.joined([shown(&m, made.kind), "[", m.room.decimal(times), "]"])
+    made.step = made.kind.bytes
+    made.kind = Models.Kind(shape = .record, bytes = sat(made.kind.bytes * times), name = name)
+    return made
+  }
+  if code != 0x11 and code != 0x12 {
+    fail(&m, &d, ["the metadata has a type that no function of an operating system takes: ", m.room.decimal(code)])
+    return Laid()
+  }
+  let token = packed(&c)
+  if token & 3 > 1 {
+    fail(&m, &d, ["the metadata names a type by a signature, which this tool does not read"])
+    return Laid()
+  }
+  let row = token >> 2
+  if token & 3 == 1 {
+    let name = cell(&d, c.file, type_ref, row, 1)
+    if is_named(&d, c.file, name, "Guid") and is_named(&d, c.file, cell(&d, c.file, type_ref, row, 2), "System") {
+      return Laid(kind = Models.Kind(shape = .record, bytes = 16, name = "Guid"), align = 4)
+    }
+    if not is_sized { return Laid(kind = Models.Kind(shape = .record, name = string(&d, c.file, name))) }
+  }
+  let at = if token & 3 == 1 then referred(&m, &d, c.file, row) else Place(file = c.file, row = row)
+  if at.row == 0 { return Laid() }
+  let name = string(&d, at.file, cell(&d, at.file, type_def, at.row, 1))
+  if not is_sized { return Laid(kind = Models.Kind(shape = .record, name = name)) }
+  let base = base_name(&d, at)
+  if cell(&d, at.file, type_def, at.row, 0) & 0x20 != 0 or base == "MulticastDelegate" { return pointer(name) }
+  let other = stack(Cursor)
+  let is_handle = attribute_of(&d, at.file, (at.row << 5) | 3, "NativeTypedefAttribute", &other)
+  if base == "Enum" or is_handle {
+    for one in cell(&d, at.file, type_def, at.row, 4)..end_of(&d, at.file, type_def, at.row, 4, field) {
+      if cell(&d, at.file, field, one, 0) & 0x10 != 0 { continue }
+      blob(&d, at.file, cell(&d, at.file, field, one, 2), &other)
+      let _ = byte(&other)
+      var made = type(&m, &d, &other, true)
+      made.kind.name = name
+      return made
+    }
+  }
+  let none_here = stack(Lists.List(Found))
+  let size = measure(&m, &d, at, "", 0, false, &none_here)
+  return Laid(kind = Models.Kind(shape = .record, bytes = size.bytes, name = name), align = size.align, inside = at)
+}
+
+// The first row behind those that a row lists: fields of a type, methods of a type or parameters of a method.
+positional fn end_of(d: &Metadata, file: u32, table: u32, row: u32, column: u32, of: u32) -> u32 {
+  return if row < rows(&d, file, table) then cell(&d, file, table, sat(row + 1), column)
+      else sat(rows(&d, file, of) + 1)
+}
+
+// The name of the type that a type extends.
+positional fn base_name(d: &Metadata, at: Place) -> [u8] {
+  let base = cell(&d, at.file, type_def, at.row, 3)
+  return if base & 3 == 1 then string(&d, at.file, cell(&d, at.file, type_ref, base >> 2, 1)) else ""
+}
+
+// A member of a structure by its path.
+struct Found { path: [u8] = "" offset: u32 = 0 bytes: u32 = 0 step: u32 = 0 }
+
+// Lays out the structure [at]. Puts all its members into [to] if it [collects] them, with those of the structures in it,
+// behind [front] and [offset]. Members without a name of their own only pass theirs on.
+positional fn measure(
+  m: &Shell.Shell,
+  d: &Metadata,
+  at: Place,
+  front: [u8],
+  offset: u32,
+  collects: bool,
+  to: &Lists.List(Found),
+) -> Ours.Size depth 24 bound 1048576 {
+  let packing = cell(&d, at.file, layout, row_with(&d, at.file, layout, 2, at.row), 0)
+  let pack = if packing == 0 then 16 else packing
+  let is_union = cell(&d, at.file, type_def, at.row, 0) & 0x18 == 0x10
+  var made = Ours.Size()
+  let c = stack(Cursor)
+  for one in cell(&d, at.file, type_def, at.row, 4)..end_of(&d, at.file, type_def, at.row, 4, field) {
+    if cell(&d, at.file, field, one, 0) & 0x10 != 0 { continue }
+    blob(&d, at.file, cell(&d, at.file, field, one, 2), &c)
+    let _ = byte(&c)
+    let laid = type(&m, &d, &c, true)
+    let step = min(laid.align, pack)
+    let here = if is_union then cell(&d, at.file, place, row_with(&d, at.file, place, 1, one), 0)
+        else Ours.rounded(made.bytes, step)
+    made.bytes = max(made.bytes, sat(here + laid.kind.bytes))
+    made.align = max(made.align, step)
+    if not collects { continue }
+    let name = string(&d, at.file, cell(&d, at.file, field, one, 1))
+    let is_hidden = Texts.starts_with(text = name, front = "Anonymous")
+    let path = if is_hidden then front else m.room.joined([front, if front == "" then "" else ".", name])
+    let start: u32 = sat(offset + here)
+    if not is_hidden {
+      m.room.push(&to, Found(path = path, offset = start, bytes = laid.kind.bytes, step = laid.step))
+    }
+    if laid.inside.row != 0 and laid.step == 0 {
+      let _ = measure(&m, &d, laid.inside, path, start, true, &to)
+    }
+  }
+  // CONTEXT and the like ask for more than their members do, which the metadata does not say; the headers do.
+  made.bytes = Ours.rounded(made.bytes, made.align)
+  return made
+}
+
+/// Fills [s] with what is [wanted]. Returns `false` once it said what is wrong.
+export positional fn read(m: &Shell.Shell, d: &Metadata, wanted: &Models.Wanted, s: &Models.Model) -> bool {
+  for one in wanted.functions.used() { read_function(&m, &d, one.text, &s) }
+  for one in wanted.constants.used() { read_constant(&m, &d, one.text, &s) }
+  for one in wanted.records.used() {
+    let at = find_type(&d, "", one.text, true)
+    if at.row == 0 { continue }
+    let all = stack(Lists.List(Found))
+    let size = measure(&m, &d, at, "", 0, true, &all)
+    m.room.push(&s.records, Models.Record(name = one.text, bytes = size.bytes))
+    for it in wanted.members.used() { if it.of == one.text { read_member(&m, it, all.used(), &s) } }
+  }
+  return not d.failed
+}
+
+// Notes the member that [wanted] says. Headers derive some structures where the metadata nests them, so a path may leave
+// out what comes before it, if one member alone has it. It may end with the number of an element.
+positional fn read_member(m: &Shell.Shell, wanted: Models.Member, all: [Found], s: &Models.Model) {
+  let open = first_position(for c in wanted.path where c == '[') else u32(length(wanted.path))
+  let plain = wanted.path[0..open] else ""
+  let index = Models.number(wanted.path[u64(open) + 1..sat(length(wanted.path) - 1)] else "") else 0
+  let tail = m.room.joined([".", plain])
+  let same = count(for one in all where one.path == plain)
+  let near = count(for one in all where Texts.ends_with(text = one.path, end = tail))
+  if same != 1 and (same != 0 or near != 1) { return }
+  for one in all {
+    if one.path != plain and (same == 1 or not Texts.ends_with(text = one.path, end = tail)) { continue }
+    let step = if open == length(wanted.path) then 0 else sat(one.step * u32(max(min(index, 1 << 20), 0)))
+    m.room.push(
+      &s.members,
+      Models.Member(
+        of = wanted.of,
+        path = wanted.path,
+        offset = sat(one.offset + step),
+        bytes = if open == length(wanted.path) then one.bytes else one.step,
+      ),
+    )
+  }
+}
+
+positional fn read_function(m: &Shell.Shell, d: &Metadata, name: [u8], s: &Models.Model) {
+  for file in 0..d.files.count {
+    for row in 1..=rows(&d, file, method) {
+      if not is_named(&d, file, cell(&d, file, method, row, 3), name) { continue }
+      if cell(&d, file, method, row, 2) & 0x2000 == 0 or not is_on_x64(&d, file, row << 5) { continue }
+      // The parent of an import is a field or a method, by its last bit.
+      let own = row_with(&d, file, import_map, 1, (row << 1) | 1)
+      let library = string(&d, file, cell(&d, file, module_ref, cell(&d, file, import_map, own, 3), 0))
+      read_signature(&m, &d, file, row, name, library, &s)
+      return
+    }
+  }
+  // The type of a function that the system calls.
+  let at = find_type(&d, "", name, true)
+  if at.row == 0 or base_name(&d, at) != "MulticastDelegate" { return }
+  for row in cell(&d, at.file, type_def, at.row, 5)..end_of(&d, at.file, type_def, at.row, 5, method) {
+    if is_named(&d, at.file, cell(&d, at.file, method, row, 3), "Invoke") {
+      read_signature(&m, &d, at.file, row, name, "", &s)
+      return
+    }
+  }
+}
+
+positional fn read_signature(
+  m: &Shell.Shell,
+  d: &Metadata,
+  file: u32,
+  row: u32,
+  name: [u8],
+  library: [u8],
+  s: &Models.Model,
+) {
+  let c = stack(Cursor)
+  blob(&d, file, cell(&d, file, method, row, 4), &c)
+  let convention = byte(&c)
+  let many = min(packed(&c), 64)
+  let result = type(&m, &d, &c, true).kind
+  let all = stack(Lists.List(Models.Parameter))
+  for i in 0..many {
+    var own: [u8] = ""
+    for one in cell(&d, file, method, row, 5)..end_of(&d, file, method, row, 5, parameter) {
+      if cell(&d, file, parameter, one, 1) == i + 1 { own = string(&d, file, cell(&d, file, parameter, one, 2)) }
+    }
+    m.room.push(&all, Models.Parameter(name = own, type = type(&m, &d, &c, true).kind))
+  }
+  m.room.push(
+    &s.functions,
+    Models.Function(
+      name = name,
+      library = library,
+      parameters = all.used(),
+      result = result,
+      variadic = convention & 15 == 5,
+    ),
+  )
+}
+
+positional fn read_constant(m: &Shell.Shell, d: &Metadata, name: [u8], s: &Models.Model) {
+  let c = stack(Cursor)
+  for file in 0..d.files.count {
+    for row in 1..=rows(&d, file, field) {
+      if not is_named(&d, file, cell(&d, file, field, row, 1), name) { continue }
+      if not is_on_x64(&d, file, (owner(&d, file, 4, row) << 5) | 3) { continue }
+      let own = row_with(&d, file, constant, 1, row << 2)
+      if own == 0 {
+        // A constant that is no plain number has its text in an attribute.
+        if not attribute_of(&d, file, (row << 5) | 1, "ConstantAttribute", &c) { continue }
+        let bytes = packed(&c)
+        let number = Models.number(c.rest[0..bytes] else "") else { return }
+        m.room.push(&s.constants, Models.Constant(name = name, number = number))
+        return
+      }
+      blob(&d, file, cell(&d, file, constant, own, 2), &c)
+      let code = cell(&d, file, constant, own, 0) & 0xFF
+      if code < 0x04 or code > 0x0B { return }
+      // The signed kinds are the even ones.
+      let bytes = 1 << ((code - 4) / 2)
+      let low: u64 = number_at(c.rest, 0, min(bytes, 4))
+      let bits = low | (if bytes == 8 then u64(number_at(c.rest, 4, 4)) << 32 else 0)
+      let is_less = code & 1 == 0 and (bits >> (8 * bytes - 1)) & 1 == 1
+      let number = i128(bits) - (if is_less then i128(1) << (8 * bytes) else 0)
+      m.room.push(&s.constants, Models.Constant(name = name, number = number))
+      return
+    }
+  }
+}

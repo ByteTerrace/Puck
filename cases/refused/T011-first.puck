@@ -1,0 +1,8 @@
+// What stays in memory does not leave a loop: only its name does.
+module Main
+struct Ship { load: [u32; 4] ready: bool = false }
+state { ships: [Ship; ..=3] n: u32 = 0 }
+tick {
+  let ship = first(for s in ships where s.ready) else { return }  // says T011 "Give its name or its index in the block."
+  n = ship.load[0]
+}

@@ -1,0 +1,219 @@
+/// What is wrong with a script that each of a struct has: which struct that is, and where the state holds it.
+module TellScripts
+import Checking
+import Pir
+
+/// Tells `T026` if the script [own] names no struct that this module declares, or one with lanes.
+export positional fn not_a_struct(c: &Checking.Checking, own: Checking.Script) {
+  let type = c.part(own.led, 0)
+  if not c.final_fault(type) { return }
+  let at = c.tree.span(type)
+  let given = c.tree.span(own.led)
+  let b = &c.told.book
+  b.tell(
+    .T026,
+    at.start,
+    at.end,
+    "Script `{a}` needs a struct of this module, not `{b}`\nnote: Each value of the struct then has a script of its own, which is held in it.\nhelp: Declare the struct here, without lanes.",
+    c.names.text(own.name),
+    c.tree.tokens.source[at.start..at.end] else "",
+  )
+  b.more(given.start, given.end, "\nplaceholder: ")
+}
+
+/// Tells `T026` if the field [field] of the state holds the struct of the script [own] where no script can go on.
+export positional fn not_in_array(c: &Checking.Checking, own: Checking.Script, field: u32, is_place: bool) {
+  let type = c.first(field)
+  if not c.final_fault(type) { return }
+  let at = c.tree.span(type)
+  let b = &c.told.book
+  b.tell(
+    .T026,
+    at.start,
+    at.end,
+    if is_place
+        then "`{a}` has script `{b}` and must lie in an array\nnote: In an enum or an optional value it could go while its script runs.\nhelp: Hold the structs themselves, and say in a member which of them are there."
+        else "`{a}` has script `{b}` and must lie in an array\nnote: A script goes on in the place where its struct lies.\nhelp: Declare an array of one.",
+    c.names.text(own.of),
+    c.names.text(own.name),
+  )
+  b.more(at.start, at.end, "\nplaceholder: [{a}; 1]")
+}
+
+/// Tells `T026` if the field [field] of the state is a population whose members hold the struct of the script [own] in
+/// an array.
+export positional fn in_member_array(c: &Checking.Checking, own: Checking.Script, field: u32) {
+  let type = c.first(field)
+  if not c.final_fault(type) { return }
+  let at = c.tree.span(type)
+  let b = &c.told.book
+  b.tell(
+    .T026,
+    at.start,
+    at.end,
+    "`{a}` has script `{b}` and lies in an array within a member of a population\nnote: A script goes on in a member itself, and in no array that the member holds yet.\nhelp: Hold each `{a}` as a member of its own name, or in a population beside this one.",
+    c.names.text(own.of),
+    c.names.text(own.name),
+  )
+  b.more(at.start, at.end, "\nplaceholder: [{a}; 1]")
+}
+
+/// Tells `T026` if the state holds no struct that has the script [own].
+export positional fn nowhere_held(c: &Checking.Checking, own: Checking.Script) {
+  let type = c.part(own.led, 0)
+  if not c.final_fault(type) { return }
+  let at = c.tree.span(type)
+  let given = c.tree.span(own.led)
+  let b = &c.told.book
+  b.tell(
+    .T026,
+    at.start,
+    at.end,
+    "No array or population of the state holds a `{a}`, so script `{b}` never runs\nhelp: Declare a state field such as `all: [{a}; 4]`.",
+    c.names.text(own.of),
+    c.names.text(own.name),
+  )
+  b.more(given.start, given.end, "\nplaceholder: ")
+}
+
+/// Tells `T026` if the script [own] begins with a name of the type [named], and not each struct that has it is a member
+/// of the population of these names.
+export positional fn not_a_member(c: &Checking.Checking, own: Checking.Script, named: u32) {
+  if not c.final_fault(own.named) { return }
+  let at = c.tree.span(own.named)
+  let struct_at = c.tree.span(own.led)
+  let is = c.row(named).is
+  let is_name = is.form == .record and is.marks & .names != .none
+  let b = &c.told.book
+  b.tell(
+    .T026,
+    at.start,
+    at.end,
+    if is_name
+        then "Script `{a}` takes the name of a member of `{b}`, and each struct that has the script must be one\nhelp: Leave the name out, or hold each of these structs in that population alone."
+        else "Script `{a}` cannot begin with this parameter, which no start gives it\nnote: What stands before the struct is the name of that member, as in `for (id, one) in &flock`.\nhelp: Leave it out, or hold each of these structs in that population alone.",
+    c.names.text(own.name),
+    c.text(is.name),
+  )
+  b.more(at.start, struct_at.start, "\nplaceholder: ")
+}
+
+/// Tells `T026` if the field [field] of the state holds the struct [type] of another module, which has scripts.
+export positional fn foreign(c: &Checking.Checking, type: u32, field: u32) {
+  let node = c.first(field)
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(node)
+  let is = c.row(type).is
+  let b = &c.told.book
+  b.tell(
+    .T026,
+    at.start,
+    at.end,
+    "`{a}.{b}` has a script of another module, which this state cannot run\nnote: The scripts of a struct go on in the state of the module that declares it.\nhelp: Keep these structs in the state of that module, or declare one here.",
+    c.text(is.home),
+    c.text(is.name),
+  )
+  b.more(at.start, at.end, "\nplaceholder: u32")
+}
+
+/// Tells `N002` if the struct that [node] declares has a member [name] and a script of that name too.
+export positional fn member_of_its_name(c: &Checking.Checking, node: u32, name: [u8]) {
+  var script = c.first(c.child(0, .Module))
+  while script != Pir.nowhere and (c.kind(script) != .Script or c.word(script, 1) != name) bound Pir.nowhere {
+    script = c.after(c.child(0, .Module), script)
+  }
+  if script == Pir.nowhere or not c.final_fault(script) { return }
+  let at = c.tree.tokens.token(sat(c.tree.node(script).first + 1))
+  let b = &c.told.book
+  b.tell(
+    .N002,
+    at.start,
+    at.end,
+    "`{b}` has a member `{a}`, and its script needs that name\nhelp: Rename one of them.\nplaceholder: {a}2",
+    name,
+    c.tree.declared(node),
+  )
+}
+
+/// Tells `N009` if the call [node] starts or stops the script [own] without the struct whose it is.
+export positional fn without_struct(
+  c: &Checking.Checking,
+  own: Checking.Script,
+  starts: bool,
+  node: u32,
+) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let callee = c.first(node)
+  let at = c.tree.span(if starts then callee else c.first(callee))
+  let whole = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .N009,
+    at.start,
+    at.end,
+    if starts then "Each `{a}` has its own script `{b}`\nhelp: Name the one that is meant, as in `cars[i].{b}(...)`."
+        else "Each `{a}` has its own script `{b}`\nhelp: Name the one that is meant, as in `cars[i].{b}.stop()`.",
+    c.names.text(own.of),
+    c.names.text(own.name),
+  )
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+  return Checking.Found()
+}
+
+/// Tells `N011` if the call [node] starts or stops the script [own] of [whose], which is a copy of a struct.
+export positional fn copied(c: &Checking.Checking, own: Checking.Script, whose: u32, starts: bool, node: u32) {
+  if not c.fault(node) { return }
+  let callee = c.first(node)
+  let at = c.tree.span(if starts then callee else c.first(callee))
+  let whole = c.tree.span(node)
+  let b = &c.told.book
+  let copy = c.tree.span(whose)
+  b.c = c.names.text(own.of)
+  b.tell(
+    .N011,
+    at.start,
+    at.end,
+    if starts
+        then "Cannot start `{a}` of `{b}`, which is a copy\nnote: A script goes on where its `{c}` lies in the state.\nhelp: Take a reference with `&`, or name the place itself, as in `cars[i].{a}(...)`."
+        else "Cannot stop `{a}` of `{b}`, which is a copy\nnote: A script goes on where its `{c}` lies in the state.\nhelp: Take a reference with `&`, or name the place itself, as in `cars[i].{a}.stop()`.",
+    c.names.text(own.name),
+    c.tree.tokens.source[copy.start..max(copy.start, copy.end)] else "",
+  )
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+}
+
+/// Tells `N008` if the name [node] of a script of a struct stands where a value is asked.
+export positional fn no_value(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .N008,
+    at.start,
+    at.end,
+    "Expected a value, but `{a}` is a script\nhelp: Name the struct whose script is meant, as in `cars[i].{a}.running`.\nplaceholder: 0",
+    c.word(node, 0),
+    "",
+  )
+  return Checking.Found()
+}
+
+/// Tells `E005` if the draw [node] in the script [own] of a struct could give two structs the same word: it says its
+/// index itself, or there are too many of the structs.
+export positional fn draw(c: &Checking.Checking, own: Checking.Script, says_index: bool, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.number = own.many
+  b.tell(
+    .E005,
+    at.start,
+    at.end,
+    if says_index
+        then "A script of `{a}` draws with `random_at`\nnote: The scripts of two `{a}` would take the same word at the same index.\nhelp: Write `next_random`, which gives each its own words."
+        else "Script `{b}` runs for {number} structs, too many for `next_random`\nnote: Each of them has 65536 draws of its own in a tick, and a source has 2^32.\nhelp: Draw in `tick`, and pass the word to the script.",
+    c.names.text(own.of),
+    c.names.text(own.name),
+  )
+  b.more(at.start, at.end, "\nplaceholder: 0")
+  return Checking.Found()
+}

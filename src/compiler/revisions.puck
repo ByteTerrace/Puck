@@ -1,0 +1,179 @@
+/// A function while passes change it. An operation that gets other operands has them behind all the others, so that
+/// those of the rest stay where they are.
+module Revisions
+import Kinds
+import Lists
+import Machine
+import Operations
+import Supplies
+import Views
+
+/// The function, and what the passes keep about it.
+export struct Revision {
+  operations: Lists.List(Operations.Operation)
+  operands: Lists.List(Operations.Operand)
+  shapes: [Machine.Shape]
+  labels: u32          /// Its labels have the numbers below this one.
+  ordered: bool        /// Whether other threads see the order of its reads.
+  gone: &[bool]        /// By operation whether it goes with the next [sweep].
+  reads: &[u32]        /// By value how many operands read it.
+  supply: Supplies.Supply  /// Where all of it gets its memory. What works on it does so in a run of that.
+}
+
+/// What an index past the end gives: an operation that does nothing, and an operand that is nothing.
+export const no_operation: Operations.Operation = Operations.Operation(
+  turns = 0,
+  first = 0,
+  defines = 0,
+  uses = 0,
+  number = 0,
+  bits = 0,
+  call = 0,
+  at = 0,
+  share = Operations.unknown,
+  traits = .none,
+  code = .leave,
+  kind = .none,
+  from = .none,
+  op = .nothing,
+  vector = .constant,
+  bit = .without,
+  mode = .proved,
+  fits = .nothing,
+)
+export const no_operand: Operations.Operand = Operations.Operand(value = -7)
+
+/// The constant `number`.
+export positional fn number(value: u64) -> Operations.Operand {
+  return Operations.Operand(value = Operations.constant, number = value)
+}
+
+/// Whether two operands are the same.
+export positional fn same(a: Operations.Operand, b: Operations.Operand) -> bool {
+  return a.value == b.value and a.number == b.number
+}
+
+/// Whether `o` is the constant `value`.
+export positional fn is(o: Operations.Operand, value: u64) -> bool {
+  return o.value == Operations.constant and o.number == value
+}
+
+/// Begins with the function `f`.
+export positional fn open(r: &Revision, f: &Operations.Function) {
+  r.shapes = f.shapes
+  r.labels = f.labels
+  r.ordered = f.ordered
+  r.reads = r.supply.zeros(length(f.shapes))
+  r.supply.push_all(&r.operations, f.operations)
+  r.supply.push_all(&r.operands, f.operands)
+}
+
+/// Operation `i`.
+export positional fn at(r: &Revision, i: u32) -> Operations.Operation {
+  return r.operations.used()[i] else no_operation
+}
+
+/// The operands that `o` uses, and the values that it defines.
+export positional fn uses(r: &Revision, o: Operations.Operation) -> [Operations.Operand] {
+  let from = u64(o.first) + o.defines
+  return r.operands.used()[from..from + o.uses] else []
+}
+export positional fn defines(r: &Revision, o: Operations.Operation) -> [Operations.Operand] {
+  return r.operands.used()[o.first..u64(o.first) + o.defines] else []
+}
+
+/// Operand `k` of those that `o` uses, and value `k` of those that it defines, or -7.
+export positional fn use(r: &Revision, o: Operations.Operation, k: u32) -> Operations.Operand {
+  return r.uses(o)[k] else no_operand
+}
+export positional fn define(r: &Revision, o: Operations.Operation, k: u32) -> i32 {
+  return (r.defines(o)[k] else no_operand).value
+}
+
+/// Whether `o` defines `value`, and at which place.
+export positional fn defines_at(r: &Revision, o: Operations.Operation, value: i32) -> u32? {
+  return first(for k in 0..o.defines where r.define(o, k) == value)
+}
+
+/// Puts an operand behind the others.
+export positional fn put(r: &Revision, o: Operations.Operand) {
+  r.supply.push(&r.operands, o)
+}
+
+/// Puts `o` where operation `i` is, or behind the last one.
+export positional fn set(r: &Revision, i: u32, o: Operations.Operation) {
+  let own = &r.operations.used()[i] else { return }
+  own = o
+}
+export positional fn add(to: &Lists.List(Operations.Operation), r: &Revision, o: Operations.Operation) {
+  r.supply.push(&to, o)
+}
+
+/// Gives `o` the operands in `uses` from now on. It defines what it did.
+export positional fn with(r: &Revision, o: Operations.Operation, uses: [Operations.Operand]) -> Operations.Operation {
+  var made = o
+  made.first = r.operands.count
+  made.uses = sat(u32(length(uses)))
+  for k in 0..o.defines { r.put(Operations.Operand(value = r.define(o, k))) }
+  for u in uses { r.put(u) }
+  return made
+}
+
+/// Has room to say of each operation that it goes.
+export positional fn begin(r: &Revision) -> bool {
+  r.gone = r.supply.zeros(r.operations.count)
+  return not r.supply.short
+}
+
+/// Has operation `i` go with the next [sweep].
+export positional fn drop(r: &Revision, i: u32) { if i < length(r.gone) { r.gone[i] = true } }
+export positional fn is_gone(r: &Revision, i: u32) -> bool { return r.gone[i] else true }
+
+/// Takes out the operations that go.
+export positional fn sweep(r: &Revision) {
+  let all = r.operations.used()
+  var kept: u32 = 0
+  for i in 0..length(all) {
+    if r.is_gone(i) { continue }
+    if kept <= i { all[kept] = all[i] }
+    sat(kept += 1)
+  }
+  r.operations.truncate(kept)
+}
+
+/// Counts the reads of each value.
+export positional fn count_reads(r: &Revision) {
+  let reads = r.reads
+  Views.fill(to = reads, value = 0)
+  for o in r.operations.used() { for u in r.uses(o) { r.count(u.value, 1) } }
+}
+export positional fn count(r: &Revision, value: i32, by: i32) {
+  let own = r.reads[value] else { return }
+  r.reads[value] = sat(u32(i64(own) + by)) else { return }
+}
+export positional fn read(r: &Revision, value: i32) -> u32 { return r.reads[value] else 0 }
+
+/// Whether a kind has two words.
+export positional fn is_pair(kind: Kinds.Kind) -> bool { return kind == .i128 or kind == .u128 }
+
+/// Whether a register holds a value of this kind with its sign above it.
+export positional fn is_signed(kind: Kinds.Kind) -> bool {
+  return Kinds.is_signed(of = kind) or Kinds.is_fixed(of = kind) or kind == .snorm16
+}
+
+/// Has the copies of operation `i` be those alone of which `wanted` says that their value is. Returns how many they
+/// are.
+export positional fn keep(r: &Revision, i: u32, wanted: fn(v: i32) -> bool) -> u32 {
+  let o = r.at(i)
+  var count: u32 = 0
+  for k in 0..o.defines { if wanted(v = r.define(o, k)) { sat(count += 1) } }
+  if count == o.defines { return count }
+  var made = o
+  made.first = r.operands.count
+  made.defines = count
+  made.uses = count
+  for k in 0..o.defines { if wanted(v = r.define(o, k)) { r.put(Operations.Operand(value = r.define(o, k))) } }
+  for k in 0..o.defines { if wanted(v = r.define(o, k)) { r.put(r.use(o, k)) } }
+  r.set(i, made)
+  return count
+}

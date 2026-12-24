@@ -1,0 +1,515 @@
+/// `puckc reference`, and the pages that `puckc link` writes of its program: when a page is made, and where it lies.
+///
+/// The pages are one more thing that is made of a program, and kept as the others are ([Builds]):
+///
+/// - If the sources are the same, so are all pages. Then only their files are looked at.
+/// - Else the modules that did not change come from their files ([Shelves]), with the names that they use.
+/// - The code of a function is made again if something that it reaches changed ([Coded]).
+/// - A page is made again if something that it shows changed ([Referring.key_of]), or if its file is another one.
+///
+/// All that is kept lies in one folder with what `puckc link` keeps, in packs of their own.
+raw module PageBuilds
+import Answers
+import Arenas
+import Builds
+import Checkout
+import Codes
+import Crews
+import Growable
+import Indexes
+import KeptDigests
+import Lists
+import Paths
+import Pens
+import Referring
+import Sessions
+import Shell
+import Stores
+import Supplies
+import Symbols
+import Usage
+import Workspace
+
+/// The pages of some programs. It is large and stays where it is while it is open.
+export struct Run {
+  shell: ptr
+  build: ptr                        // The [Builds.Build] that keeps things.
+  programs: [Checkout.Listed]
+  out: [u8]                         // The folder of the pages, as it was given,
+  name: [u8]                        // and by which what is kept of them is found.
+  key: [u8]                         // The digest of all that the pages follow from.
+  before: Lists.List(File)          // The files that the last run left.
+  is_open: bool                     // Whether the rest is.
+  a: Answers.Answer
+  j: Referring.Job
+  store: Stores.Store
+  pack: [u8]
+}
+
+/// A file below the folder of the pages, and the digest of what it has.
+export struct File { path: [u8] = "" digest: [u8] = "" }
+
+positional fn shell_of(r: &Run) -> &[Shell.Shell] where length(result) == 1 {
+  return view_from_pointer(&[Shell.Shell], r.shell, 1)
+}
+
+positional fn build_of(r: &Run) -> &[Builds.Build] where length(result) == 1 {
+  return view_from_pointer(&[Builds.Build], r.build, 1)
+}
+
+/// `puckc reference [<path>... [--and <path>...]...] [--out <dir>]`. Returns the exit code.
+export positional fn reference(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  var out: [u8] = "out/reference"
+  var at: u64 = 0
+  while at < length(words) bound 65536 {
+    let one = words[at]
+    at += 1
+    if one.text == "--out" {
+      out = (words[at] else Shell.Path()).text
+      at += 1
+    } else if one.text != "--and" and (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "reference", option = one.text)
+    } else {
+      m.room.push(&paths, one)
+    }
+  }
+  if out == "" { return Usage.tell("reference") }
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  let programs = stack(Lists.List(Checkout.Listed))
+  if not Checkout.list(&m, &library, paths.used(), &programs) { return 1 }
+  let b = stack(Builds.Build)
+  let folder = Paths.folder_of(out)
+  if not b.open(&m, folder, "") {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if folder == "" { b.is_lean = true }
+  let r = stack(Run)
+  r.begin(&m, &library, &b, programs.used(), out)
+  if not r.is_there() {
+    if not r.read(&library) { return 1 }
+    for k in 0..r.a.table.programs.count {
+      if not Checkout.check_kept(&m, &r.a.table, k, folder) or not r.take(k) { return 1 }
+      r.a.table.let_go(program = k)
+    }
+    if not r.write() { return 1 }
+    r.close()
+  }
+  r.say_index()
+  b.close()
+  return 0
+}
+
+/// Says where the pages begin.
+export positional fn say_index(r: &Run) {
+  Shell.say(shell_of(&r)[0].shown(shell_of(&r)[0].room.joined([r.out, "/index.md"])))
+  Shell.say("\n")
+}
+
+/// Begins the pages of [programs] in the folder [out]. [b] keeps what is made, and [l] has the texts of all files.
+export positional fn begin(
+  r: &Run,
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  b: &Builds.Build,
+  programs: [Checkout.Listed],
+  out: [u8],
+) {
+  r.shell = address(m)
+  r.build = address(b)
+  r.programs = programs
+  r.out = out
+  r.name = m.whole(out)
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.strings([r.name, Workspace.home(&m)])
+  let _ = p.digest(b.own)
+  // What the worlds recorded stands on the pages too.
+  let records = stack(Lists.List([u8]))
+  Codes.record_texts(&m, &records)
+  for text in records.used() { let _ = p.long_text(text) }
+  let index = stack(Indexes.Index)
+  let files = stack(Lists.List([u8]))
+  let _ = p.word(wrap(u32(length(programs))))
+  for one in programs {
+    let _ = p.word(wrap(u32(length(one.files))))
+    for file in one.files {
+      let next = min(files.count, Indexes.most)
+      let number = Growable.find_or_insert_text(
+        into = &index,
+        text = file.text,
+        number = next,
+        same = (n) { (files.get(n) else "") == file.text },
+        from = &m.room.from,
+      ) else {
+        m.room.mark_short()
+        break
+      }
+      let _ = p.word(number)
+      if number != next { continue }
+      m.room.push(&files, file.text)
+      let _ = p.string(m.shown(file.text))
+      let _ = p.flag(Workspace.is_standard(&l, file.text))
+      let _ = p.digest(KeptDigests.digest(&m.room, Workspace.text_at(&m, &l, file.text) else ""))
+    }
+  }
+  r.key = if p.is_whole() and not m.room.short then KeptDigests.digest(&m.room, p.text.used()) else ""
+}
+
+// The key under which the names of the files lie that the last run left, whatever they followed from.
+positional fn files_key(m: &Shell.Shell) -> [u8] { return KeptDigests.digest(&m.room, "the files of the pages") }
+
+/// Whether all pages of the last run are there and still right, so that nothing has to be made.
+export positional fn is_there(r: &Run) -> bool {
+  let m = &shell_of(&r)[0]
+  let b = &build_of(&r)[0]
+  let kept = b.one_of("pages", r.name, files_key(&m))
+  if kept == "" { return false }
+  let p = stack(Pens.Pen)
+  p.read(kept, &m.room.from)
+  let key = p.digest("")
+  while p.flag(false) bound greatest(u32) {
+    let path = p.string("")
+    m.room.push(&r.before, File(path = path, digest = p.digest("")))
+  }
+  if not p.is_whole() { r.before.count = 0 }
+  if r.before.count == 0 or key != r.key or r.key == "" or b.proves { return false }
+  let right = r.look(r.before.used())
+  m.lap("reading the sources and the pages that were made of them")
+  return all(for one in right { one })
+}
+
+/// Reads the programs, whose files [l] has. Then each has to be checked and to be [take]n, and [write] ends it. Returns
+/// `false` once it said why not.
+export positional fn read(r: &Run, l: &Workspace.Library) -> bool {
+  let m = &shell_of(&r)[0]
+  let b = &build_of(&r)[0]
+  r.is_open = true
+  if not Checkout.read(&m, &l, &r.a.table, r.programs) or not r.a.begin(&m) { return false }
+  r.store.own = b.own
+  r.store.proves = b.proves
+  let is_open = not b.keeps() or r.store.open(by = &m.system)
+  if not is_open or not r.j.coded.open(&m, &r.store) {
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return false
+  }
+  if b.keeps() { r.pack = b.take_pack(&r.store, "reference", r.name) }
+  r.j.out = r.name
+  Referring.lay_out(&r.a, &r.j, &m)
+  m.lap("reading")
+  return true
+}
+
+/// Does [read] for the one program that [begin] had, and gives the session in which that is to be checked, or nothing
+/// once it said why not. Of its files the first [count] are those that somebody asked for. Once it is checked,
+/// [write_one] makes the pages.
+export positional fn read_one(
+  r: &Run,
+  l: &Workspace.Library,
+  count: u32,
+) -> &[Sessions.Session] where length(result) <= 1 {
+  let m = &shell_of(&r)[0]
+  if not r.read(&l) { return [] }
+  let made = r.a.table.begin_check(0, [], .signatures)
+  let s = &made[0] else {
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return []
+  }
+  for k in 0..s.sources.count { if let one = &s.sources.used()[k] { one.named = k < count } }
+  Workspace.give_others(&m, &l, &s, (r.programs[0] else Checkout.Listed()).files, count)
+  return made
+}
+
+/// Makes the pages of the program that [read_one] read, whose session is checked. Returns `false` once it said why not.
+export positional fn write_one(r: &Run) -> bool {
+  r.a.table.take_check(0)
+  return r.take(0) and r.write()
+}
+
+/// Gives the session of that program to the caller, who closes it ([Symbols.hand_over]), and gives back all that the
+/// pages were made with. The memory of the session itself stays until [close].
+export positional fn hand_over(r: &Run) {
+  r.j.coded.close()
+  Referring.close(j = &r.j)
+  r.store.close()
+  let _ = r.a.table.hand_over(0)
+}
+
+/// Takes what only the session of the program [program] knows, which is checked: the code of its functions. Returns
+/// `false` once it said why not.
+export positional fn take(r: &Run, program: u32) -> bool {
+  let session = (r.a.table.programs.get(program) else Symbols.Program()).session
+  shell_of(&r)[0].lap("checking")
+  if session == 0 or not Referring.make_code(&r.a, &r.j, session) {
+    let _ = Workspace.refuse(first = "the system gives no memory for the code of the pages", second = "", third = "")
+    return false
+  }
+  return r.is_proved(r.j.coded.differs, "", r.j.coded.differs)
+}
+
+/// Gives back what [read] took.
+export positional fn close(r: &Run) {
+  if not r.is_open { return }
+  r.j.coded.close()
+  Referring.close(j = &r.j)
+  r.store.close()
+  r.a.text.arena.close()
+  r.a.table.close()
+  r.is_open = false
+}
+
+// ---- Files
+
+// A file that a thread looks at.
+struct Looked { path: [u8] digest: [u8] by: u64 is_right: bool }
+
+fn look_at(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Looked], given, 1)[0]
+  let file = stack(Shell.File)
+  if not file.open_file(own.path) { return 0 }
+  let arena = stack(Arenas.Arena)
+  if arena.open(by = &Crews.system(Crews.Crew(by = own.by))[0], first = 1 << 20) {
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    let bytes: &[u8] = room.zeros(file.left)
+    let is_whole = length(bytes) == file.left and file.fill(&bytes)
+    own.is_right = is_whole and KeptDigests.digest(&room, bytes) == own.digest
+  }
+  arena.close()
+  file.close_file()
+  return 0
+}
+
+// Which of [files] have what they should.
+positional fn look(r: &Run, files: [File]) -> [bool] {
+  let m = &shell_of(&r)[0]
+  let all: &[Looked] = m.room.zeros(length(files))
+  let made: &[bool] = m.room.zeros(length(files))
+  let given = stack(Lists.List(u64))
+  for k in 0..length(all) {
+    let one = &all[k]
+    let file = files[k] else { break }
+    one.path = m.room.joined([r.out, "/", file.path])
+    one.digest = file.digest
+    one.by = u64(address(m.system))
+    m.room.push(&given, u64(address(one)))
+  }
+  Crews.run(m.crew(), address(look_at), given.used())
+  for k in 0..length(all) { made[k] = all[k].is_right else { break } }
+  return made
+}
+
+// A page that is made or kept, and its key.
+struct Kept { key: [u8] = "" made: Referring.Made = Referring.Made() was: [u8] = "" }
+
+positional fn pass(p: &Pens.Pen, it: &Referring.Made) {
+  it.digest = p.digest(it.digest)
+  it.listed = p.long_text(it.listed)
+  it.taken = p.long_text(it.taken)
+}
+
+/// Makes the pages that are missing or that show something else now, and writes them. Returns `false` once it said why
+/// not.
+export positional fn write(r: &Run) -> bool {
+  let m = &shell_of(&r)[0]
+  let b = &build_of(&r)[0]
+  let a = &r.a
+  let j = &r.j
+  let room = &m.room
+  a.table.settle(links = true)
+  Referring.link_places(&a, &j)
+  a.read_all()
+  m.lap("finding who uses what")
+  // What is kept, and is still there.
+  let all = stack(Lists.List(Kept))
+  let files = stack(Lists.List(File))
+  let leaves = j.leaves
+  for k in 0..length(leaves) {
+    if not leaves[k].is { continue }
+    let one = stack(Kept)
+    one.made.page = wrap(u32(k))
+    one.key = Referring.key_of(&a, &j, one.made.page)
+    let kept = if one.key == "" then "" else r.store.find(one.key)
+    if kept != "" {
+      let p = stack(Pens.Pen)
+      p.read(kept, &room.from)
+      pass(&p, &one.made)
+      if p.is_whole() { one.was = one.made.digest }
+    }
+    room.push(&all, one)
+    room.push(&files, File(path = leaves[k].file, digest = one.was))
+  }
+  let right = r.look(files.used())
+  m.lap("looking for what is kept")
+  let missing = stack(Lists.List(Referring.Made))
+  let places = stack(Lists.List(u32))
+  for k in 0..all.count {
+    let one = &all.used()[k] else { break }
+    if one.was != "" and (right[k] else false) and not b.proves { continue }
+    room.push(&missing, Referring.Made(page = one.made.page))
+    room.push(&places, k)
+  }
+  Referring.make_pages(&a, &j, m.crew(), &missing.used())
+  for n in 0..missing.count {
+    let made = missing.get(n) else { break }
+    let place = places.get(n) else 0
+    let one = &all.used()[place] else { break }
+    if not r.is_proved(one.was, made.digest, (leaves[made.page] else Referring.Leaf()).file) { return false }
+    one.made = made
+    if one.key == "" or one.was != "" { continue }
+    let p = stack(Pens.Pen)
+    p.write(&room.from)
+    pass(&p, &one.made)
+    if p.is_whole() { r.store.put(one.key, p.text.used()) }
+  }
+  m.lap("making the pages")
+  // The three that show something of all.
+  let made = stack(Lists.List(Referring.Made))
+  let listed = stack(Pens.Pen)
+  listed.write(&room.from)
+  let taken = stack(Pens.Pen)
+  taken.write(&room.from)
+  for one in all.used() {
+    room.push(&made, one.made)
+    let leaf = leaves[one.made.page] else Referring.Leaf()
+    let _ = listed.digest(leaf.mark)
+    let _ = listed.string((a.table.pages.get(one.made.page) else Symbols.Page()).name)
+    let _ = listed.long_text(one.made.listed)
+    let _ = taken.long_text(one.made.taken)
+  }
+  let last = stack(Lists.List(File))
+  if not r.write_whole("index.md", listed.text.used(), made.used(), &last)
+      or not r.write_whole("names.md", listed.text.used(), made.used(), &last)
+      or not r.write_whole("types.md", taken.text.used(), made.used(), &last)
+      or not r.write_pages(made.used(), &last) {
+    return false
+  }
+  if a.table.room.short or room.short or m.lacks() {
+    let _ = Workspace.refuse(first = "the system gives no memory for the pages", second = "", third = "")
+    return false
+  }
+  r.remove_old(last.used())
+  r.keep(last.used())
+  m.lap("writing the pages")
+  if m.tells_kept {
+    let functions = sat(j.coded.made + j.coded.kept)
+    Shell.warn(room.joined([
+      "made ",
+      room.decimal(missing.count),
+      " of ",
+      room.decimal(all.count),
+      " pages and the code of ",
+      room.decimal(j.coded.made),
+      " of ",
+      room.decimal(functions),
+      " functions\n"
+    ]))
+  }
+  return true
+}
+
+// Whether what was kept is what was made now, which it says if not.
+positional fn is_proved(r: &Run, was: [u8], now: [u8], file: [u8]) -> bool {
+  if was == "" or was == now { return true }
+  let _ = Workspace.refuse(
+    first = "`",
+    second = file,
+    third = "` as it was kept is not what is made now. Something reads what its key leaves out",
+  )
+  return false
+}
+
+// Writes the index, the page of names or the page of types to [file], which follows from [text], and puts it behind [to].
+positional fn write_whole(r: &Run, file: [u8], text: [u8], made: [Referring.Made], to: &Lists.List(File)) -> bool {
+  let m = &shell_of(&r)[0]
+  let a = &r.a
+  let key = KeptDigests.digest(&m.room, m.room.joined([file, "\0", text]))
+  let was = r.store.find(key)
+  let is_kept = was != ""
+      and not build_of(&r)[0].proves
+      and (r.look(stack([File(path = file, digest = was)]))[0] else false)
+  if is_kept {
+    m.room.push(&to, File(path = file, digest = m.room.copy(was)))
+    return true
+  }
+  a.text.text.count = 0
+  if file == "index.md" {
+    Referring.index(&a, &r.j, made)
+  } else if file == "names.md" {
+    Referring.names(&a, &r.j, made)
+  } else {
+    Referring.types(&a, made)
+  }
+  let digest = KeptDigests.digest(&m.room, a.text.text.used())
+  if not r.is_proved(was, digest, file) { return false }
+  if was == "" { r.store.put(key, digest) }
+  m.room.push(&to, File(path = file, digest = digest))
+  let is_written = r.put(file, a.text.text.used())
+  a.text.text.count = 0
+  return is_written
+}
+
+positional fn put(r: &Run, file: [u8], text: [u8]) -> bool {
+  let m = &shell_of(&r)[0]
+  let path = m.room.joined([r.out, "/", file])
+  if not m.replace(path, text) {
+    let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")
+    return false
+  }
+  return true
+}
+
+// Writes those of [made] that were made and whose files have something else, and puts all behind [to].
+positional fn write_pages(r: &Run, made: [Referring.Made], to: &Lists.List(File)) -> bool {
+  let m = &shell_of(&r)[0]
+  let from = to.count
+  let leaves = r.j.leaves
+  for one in made {
+    m.room.push(&to, File(path = (leaves[one.page] else Referring.Leaf()).file, digest = one.digest))
+  }
+  let files = to.used()[from..] else []
+  let right = r.look(files)
+  for k in 0..length(files) {
+    let is_right = right[k] else false
+    if is_right { continue }
+    if not r.put(files[k].path, (made[k] else Referring.Made()).text) { return false }
+  }
+  return true
+}
+
+// Takes away what the last run wrote and this one did not: the pages of modules that are gone. A file that somebody
+// else changed since stays.
+positional fn remove_old(r: &Run, last: [File]) {
+  let m = &shell_of(&r)[0]
+  let gone = stack(Lists.List(File))
+  for one in r.before.used() { if not any(for x in last { x.path == one.path }) { m.room.push(&gone, one) } }
+  let right = r.look(gone.used())
+  for k in 0..gone.count {
+    if not (right[k] else false) { continue }
+    var path = m.room.joined([r.out, "/", (gone.get(k) else File()).path])
+    Shell.remove(path)
+    while length(path) > length(r.out) bound 1024 {
+      path = Paths.folder_of(path)
+      if length(path) > length(r.out) { Shell.remove_folder(path) }
+    }
+  }
+}
+
+// Keeps what was made for the next run.
+positional fn keep(r: &Run, last: [File]) {
+  let m = &shell_of(&r)[0]
+  let b = &build_of(&r)[0]
+  if not b.keeps() { return }
+  b.put_pack(&r.store, r.pack)
+  let p = stack(Pens.Pen)
+  p.write(&m.room.from)
+  let _ = p.digest(r.key)
+  for one in last {
+    let _ = p.flag(true)
+    let _ = p.string(one.path)
+    let _ = p.digest(one.digest)
+  }
+  let _ = p.flag(false)
+  if p.is_whole() { b.put_one("pages", r.name, files_key(&m), p.text.used()) }
+}

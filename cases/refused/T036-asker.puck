@@ -1,0 +1,26 @@
+// Another world asks for an exported function that takes the state first, and hands it plain values.
+module Hidden
+export state { n: u32 = 0 }
+// says T036 placeholder
+fn cast(own: &State, who: asker in 0..4) -> u32 { return who }
+tick { }
+
+module Stateless
+export state { n: u32 = 0 }
+// says T036 placeholder
+export fn cast(who: asker in 0..4) -> u32 { return who }
+tick { }
+
+module Array
+export state { n: u32 = 0 }
+export struct Many { v: [u8; 3] }
+// says T036 placeholder
+export fn cast(own: &State, who: asker in 0..4, many: Many) { }
+tick { }
+
+module Unasked
+export state { n: u32 = 0 }
+export fn plain(own: &State, size: u32) -> u32 { return size }
+// says T036 placeholder
+input net: plain
+tick { }

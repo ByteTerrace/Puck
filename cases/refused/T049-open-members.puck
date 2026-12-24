@@ -1,0 +1,11 @@
+module UnknownSize
+struct Pair { a: T? b: u32 } where T in any
+// says T049
+fn take(p: Pair(T)) -> u32 where T in any { return p.b }
+// says T049
+fn read(p: &Pair(T), b: T) -> T where T in any { return p.a else b }
+fn at(ps: [Pair(T)]) -> u32 where T in any {
+  if length(ps) == 0 { return 0 }
+  // says T049
+  return ps[0].b
+}

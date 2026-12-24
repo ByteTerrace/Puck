@@ -1,0 +1,5 @@
+module Pick
+fn get(n: u64?) -> u64 {
+  let m = n else { let nothing = 0 }
+  return m
+}

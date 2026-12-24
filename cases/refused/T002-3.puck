@@ -1,0 +1,6 @@
+// edits mend it
+module Lift
+state {
+  // says T002 placeholder
+  small: fixed32 = 40000
+}

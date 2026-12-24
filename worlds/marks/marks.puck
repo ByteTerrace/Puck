@@ -1,0 +1,33 @@
+module Marks
+import Bits
+import Chance
+
+state {
+  rows: [u64; 2]
+  phase: u32 = 0
+  lit: u64 = 0
+}
+
+// Each word holds pairs of endpoints, one bit per column.
+fn scan(words: [u64; 2], position: u32) -> u64 {
+  return Bits.prefix_xor(marks = words[Chance.below(draw = position, n = 2)])
+}
+
+example {
+  let words = stack([u64; 2])
+  scan(words = words, position = 0) == 0
+  Bits.prefix_xor(marks = 18) == 14
+}
+
+tick {
+  rows[0] = 18
+  rows[1] = 72
+  lit = scan(words = rows[..], position = phase)
+  wrap(phase += 0x04000000)
+}
+
+world marks {
+  rate 60
+  Marks()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

@@ -1,0 +1,6 @@
+raw module Extension
+const base: u32 = 0
+example {
+  let words = u32x4(base)
+  sha256_msg1(words = words, next = words) == words
+}

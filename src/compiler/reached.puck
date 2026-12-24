@@ -1,0 +1,588 @@
+/// What functions reach in the checked modules of a program, as the key of whatever is made of that code. The modules
+/// are not put together for it: what stays as it was needs no more than this.
+///
+///     w.open(&from, false)
+///     w.join("Game", &m, &known, &memory)
+///     w.join("Lists", &other, &known_of_other, &memory)
+///     w.root("tick", true)
+///     let key = w.key(false)
+///
+/// The first module is the one that the roots are in, and those that it takes code of come in the order in which
+/// [Merged] gets them. A name leads into the module that has it, as it does there.
+///
+/// The key has each function that is reached: its digest ([KeptSteps]), and for each name in it the number of what this
+/// stands for, counted as they are met. So it leaves out what private functions and tables are called. It also has the
+/// numbers of tables, what comes from outside, which functions the linker may take for twins, and each `identity` that
+/// may change the code of these functions ([Swaps]).
+///
+/// The digest of a function stays with its module ([Known]), so one that was not checked again costs nothing here.
+///
+/// The module is raw because it keeps modules by their addresses.
+raw module Reached
+import Arenas
+import CodeKeys
+import KeptDigests
+import KeptSteps
+import Lists
+import Memory
+import Merged
+import Pir
+import PirText
+import Selection
+import Spans
+import Stores
+import Supplies
+import Swaps
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+/// What is known of the functions of a module that does not change any more. It lies where the module does.
+export struct Known {
+  is_open: bool
+  keys: KeptSteps.Keys
+  what: [Selection.Entry]
+  tests: Lists.List(u32)    // The rows of the functions that have an `identity`.
+  is_double: bool           // Whether one name stands for two things. Then nobody can say what is reached.
+}
+
+/// A module that [join] added.
+export struct Joined { name: [u8] = "" module: u64 = 0 known: u64 = 0 places: &[u32] = [] }
+
+/// What was met: a symbol of the module with that number.
+export struct Met { module: u32 = 0 symbol: u32 = 0 }
+
+/// A way through the modules. It is for one key.
+export struct Walk {
+  room: Supplies.Supply
+  joined: Lists.List(Joined)
+  met: Lists.List(Met)
+  names: Pir.Module         // The names of tables and twins, as one module of all has them.
+  first: Lists.List(u32)    // By them the number of the first that has each.
+  text: Lists.List(u8)
+  is_hollow: bool           // Whether functions for shaders count as empty ones.
+  is_named: bool            /// Whether what functions and tables are called counts, for whoever shows that.
+  is_lost: bool
+}
+
+/// Opens [w], whose memory is from [from]. With [is_hollow] what only shaders call counts as empty: an image has it so
+/// ([Images.gather]).
+export positional fn open(w: &Walk, from: &Memory.Source, is_hollow: bool) {
+  let empty = stack(Walk)
+  w = empty
+  w.is_hollow = is_hollow
+  w.room.open(&from)
+}
+
+/// Adds the module [m] with the name by which others find it. What is found out about it stays in [known], in memory of
+/// [from]. All of them have to stay where they are until [key] is done.
+export positional fn join(w: &Walk, name: [u8], m: &Pir.Module, known: &Known, from: &Memory.Source) {
+  if not known.is_open {
+    let room = &known.keys.room
+    room.open(&from)
+    known.keys.open(&m, stack(Stores.Store))
+    known.what = Selection.index(&room, &m)
+    for k in 0..m.functions.count {
+      let f = m.functions.get(k) else { break }
+      if f.holds and Swaps.is_name(Pir.text(of = &m, symbol = f.name)) { room.push(&known.tests, k) }
+      let there = known.what[f.name] else Selection.Entry()
+      if there.what != .function or there.row != k { known.is_double = true }
+    }
+    known.is_open = not room.short
+  }
+  if not known.is_open or known.is_double { w.is_lost = true }
+  let places: &[u32] = w.room.zeros(m.symbols.count)
+  w.room.push(&w.joined, Joined(name = name, module = u64(address(m)), known = u64(address(known)), places = places))
+}
+
+positional fn module_at(at: u64) -> &[Pir.Module] where length(result) == 1 {
+  return view_from_pointer(&[Pir.Module], ptr(at), 1)
+}
+
+positional fn known_at(at: u64) -> &[Known] where length(result) == 1 {
+  return view_from_pointer(&[Known], ptr(at), 1)
+}
+
+/// Has the function [name] of the first module be reached. What it is called counts if [is_told] says so.
+export positional fn root(w: &Walk, name: [u8], is_told: bool) {
+  let first = w.joined.get(0) else { return }
+  w.put(stack([w.place(0, Pir.find(of = &module_at(first.module)[0], name = name) else 0)]))
+  if is_told { CodeKeys.put_text(&w.room, &w.text, name) }
+}
+
+/// Puts [words] into the key.
+export positional fn put(w: &Walk, words: [u32]) { CodeKeys.put(&w.room, &w.text, words) }
+
+// The number that [name] of [Walk.names] has, which is [number] if it had none.
+positional fn first_of(w: &Walk, name: [u8], number: u32) -> u32 {
+  let symbol = Merged.symbol_in(&w.room, &w.names, name)
+  while w.first.count <= symbol and not w.room.short bound nowhere { w.room.push(&w.first, 0) }
+  let there = w.first.get(symbol) else 0
+  if there != 0 { return there }
+  let _ = w.first.set(index = symbol, item = number)
+  return number
+}
+
+// The name that [name] of the module number [at] has where all are one module.
+positional fn whole_name(w: &Walk, at: u32, name: [u8]) -> [u8] {
+  return if at == 0 then name else w.room.joined([(w.joined.get(at) else Joined()).name, ".", name])
+}
+
+// What [symbol] of the module number [at] stands for: itself, or what another module has by that name.
+positional fn meant(w: &Walk, at: u32, symbol: u32) -> Met {
+  let own = Met(module = at, symbol = symbol)
+  let here = w.joined.get(at) else { return own }
+  let one = known_at(here.known)[0].what[symbol] else { return own }
+  if one.what != .external { return own }
+  let m = &module_at(here.module)[0]
+  let e = m.externals.get(one.row) else { return own }
+  if e.convention != .puck { return own }
+  let library = Pir.text(of = &m, symbol = e.library)
+  for k in 0..w.joined.count {
+    let other = w.joined.get(k) else { break }
+    if other.name != library { continue }
+    let there = &module_at(other.module)[0]
+    let found = Pir.find(of = &there, name = Pir.text(of = &m, symbol = e.symbol)) else { return own }
+    let is_there = (known_at(other.known)[0].what[found] else Selection.Entry()).what == .function
+    return if is_there then Met(module = k, symbol = found) else own
+  }
+  return own
+}
+
+// The number of what [symbol] of the module number [at] stands for, or 0 if nothing has met that yet.
+positional fn place_of(w: &Walk, at: u32, symbol: u32) -> u32 {
+  let own = w.meant(at, symbol)
+  return (w.joined.get(own.module) else Joined()).places[own.symbol] else 0
+}
+
+// The same, which it gets now if it had none.
+positional fn place(w: &Walk, at: u32, symbol: u32) -> u32 {
+  if symbol == 0 { return 0 }
+  let there = (w.joined.get(at) else Joined()).places[symbol] else 0
+  if there != 0 { return there }
+  let own = w.meant(at, symbol)
+  if own.module != at {
+    let made = w.place_there(own)
+    w.set_place(at, symbol, made)
+    return made
+  }
+  return w.place_there(own)
+}
+
+positional fn set_place(w: &Walk, at: u32, symbol: u32, number: u32) {
+  let here = &w.joined.used()[at] else { return }
+  here.places[symbol] = number else { return }
+}
+
+positional fn place_there(w: &Walk, own: Met) -> u32 {
+  let here = w.joined.get(own.module) else { return 0 }
+  let there = here.places[own.symbol] else 0
+  if there != 0 { return there }
+  var number: u32 = wrap(w.met.count + 1)
+  if (known_at(here.known)[0].what[own.symbol] else Selection.Entry()).what == .table {
+    // A table of another module can be here too, and has its name before it then.
+    let name = Pir.text(of = &module_at(here.module)[0], symbol = own.symbol)
+    let is_whole = any(for c in name { c == '.' })
+    let whole = if is_whole then name else w.whole_name(own.module, name)
+    number = w.first_of(w.room.joined(["table ", whole]), number)
+  }
+  if number > w.met.count { w.room.push(&w.met, own) }
+  w.set_place(own.module, own.symbol, number)
+  return number
+}
+
+// The function that a step calls which hashes, as [Merged.hash_step] finds it.
+positional fn put_hash(w: &Walk) {
+  let first = w.joined.get(0) else { return }
+  let m = &module_at(first.module)[0]
+  if let symbol = Pir.find(of = &m, name = Merged.hash_fold) {
+    w.put(stack([w.place(0, symbol)]))
+    return
+  }
+  for k in 0..w.joined.count {
+    let one = w.joined.get(k) else { break }
+    if one.name != "MulCrc" { continue }
+    let symbol = Pir.find(of = &module_at(one.module)[0], name = "fold_word") else 0
+    w.put(stack([w.place(k, symbol)]))
+    return
+  }
+  w.put(stack([0u32]))
+}
+
+// Puts what [own] is into the key, and has what it names be met.
+positional fn describe(w: &Walk, own: Met) {
+  let here = w.joined.get(own.module) else { return }
+  let m = &module_at(here.module)[0]
+  let known = &known_at(here.known)[0]
+  let one = known.what[own.symbol] else Selection.Entry()
+  w.put(stack([u8(one.what)]))
+  if w.is_named {
+    CodeKeys.put_text(&w.room, &w.text, w.whole_name(own.module, Pir.text(of = &m, symbol = own.symbol)))
+  }
+  if one.what == .external {
+    CodeKeys.put_external(&w.room, &w.text, &m, m.externals.get(one.row) else Pir.External())
+  } else if one.what == .table {
+    CodeKeys.put_table(&w.room, &w.text, &m, m.tables.get(one.row) else Pir.Table())
+  } else if one.what == .nothing {
+    CodeKeys.put_text(&w.room, &w.text, Pir.text(of = &m, symbol = own.symbol))
+  }
+  if one.what != .function { return }
+  let f = m.functions.get(one.row) else { return }
+  if w.is_hollow and f.effect == .gpu and f.stage == .none {
+    w.put(stack([nowhere, u8(f.inbound), f.depth, if f.counted then 1 else 0, wrap(f.calls), wrap(f.calls >> 32)]))
+    return
+  }
+  known.keys.know(&m, f)
+  let code = known.keys.codes[f.name] else KeptSteps.Code()
+  if code.digest == "" { w.is_lost = true }
+  w.room.push_all(&w.text, code.digest)
+  let met = code.met
+  let said = code.said
+  w.put(stack([u8(f.effect), wrap(u32(length(met))), wrap(u32(length(said)))]))
+  for symbol in met { w.put(stack([w.place(own.module, symbol)])) }
+  for symbol in said { CodeKeys.put_text(&w.room, &w.text, Pir.text(of = &m, symbol = symbol)) }
+  if code.hashes { w.put_hash() }
+  // The linker makes one of two functions whose names are the same up to the quotation mark, if their code is.
+  let name = w.whole_name(own.module, CodeKeys.stem_of(Pir.text(of = &m, symbol = own.symbol)))
+  w.put(stack([w.first_of(name, place_of(&w, own.module, own.symbol))]))
+}
+
+positional fn follow(w: &Walk, from: u32) -> u32 {
+  var next = from
+  while next < w.met.count and not w.room.short bound nowhere {
+    w.describe(w.met.get(next) else Met())
+    next += 1
+  }
+  return next
+}
+
+// Has each `identity` be met that may be used here: one whose left side calls something that was met. Others are met
+// for no reason then, but none is left out.
+positional fn follow_tests(w: &Walk, from: u32) {
+  var next = from
+  var again = true
+  while again and not w.room.short bound nowhere {
+    again = false
+    for k in 0..w.joined.count {
+      let here = w.joined.get(k) else { break }
+      let m = &module_at(here.module)[0]
+      for row in known_at(here.known)[0].tests.used() {
+        let f = m.functions.get(row) else { break }
+        if (here.places[f.name] else 1) != 0 { continue }
+        let steps = f.steps.each(m.steps.used())
+        if not any(for one in steps where one.op == .call { w.place_of(k, one.symbol) != 0 }) { continue }
+        let _ = w.place(k, f.name)
+        next = w.follow(next)
+        again = true
+      }
+    }
+  }
+  // The lines are tried in their order.
+  for k in 0..w.joined.count {
+    let here = w.joined.get(k) else { break }
+    let m = &module_at(here.module)[0]
+    for row in known_at(here.known)[0].tests.used() {
+      let place = here.places[(m.functions.get(row) else Pir.Function()).name] else 0
+      if place != 0 { w.put(stack([place])) }
+    }
+  }
+}
+
+// Puts the order into the key in which the modules have what was met, and the push blocks.
+positional fn put_order(w: &Walk) {
+  for k in 0..w.joined.count {
+    let here = w.joined.get(k) else { break }
+    let m = &module_at(here.module)[0]
+    for one in m.functions.used() { w.put_place(here, one.name) }
+    for one in m.tables.used() { w.put_place(here, one.name) }
+    for one in m.externals.used() { w.put_place(here, one.name) }
+    for one in m.cells.used() { w.put_place(here, one) }
+  }
+  let first = w.joined.get(0) else { return }
+  let m = &module_at(first.module)[0]
+  for one in m.pushes.used() {
+    CodeKeys.put_text(&w.room, &w.text, Pir.text(of = &m, symbol = one.name))
+    let members = one.members.each(m.members.used())
+    w.put(stack([one.size, wrap(u32(length(members)))]))
+    for each in members {
+      CodeKeys.put_text(&w.room, &w.text, Pir.text(of = &m, symbol = each.name))
+      w.put(stack([each.offset, CodeKeys.word_of(each.type)]))
+    }
+  }
+}
+
+positional fn put_place(w: &Walk, here: Joined, symbol: u32) {
+  let place = here.places[symbol] else 0
+  if place != 0 { w.put(stack([place])) }
+}
+
+/// The digest of what was put in and of all that the roots reach, or nothing if there is none. The machine code of an
+/// image does not depend on the order in which its modules have their functions: what does says so with [ordered].
+export positional fn key(w: &Walk, ordered: bool) -> [u8] {
+  w.put(stack([w.met.count, if ordered then 1 else 0]))
+  w.follow_tests(w.follow(0))
+  if ordered { w.put_order() }
+  let made = KeptDigests.digest(&w.room, w.text.used())
+  return if w.is_lost or w.room.short then "" else made
+}
+
+/// By the symbols of the module number [at] the numbers of what was met there, or 0 for the others. What an image is
+/// made of is among them.
+export positional fn places(w: &Walk, at: u32) -> [u32] { return (w.joined.get(at) else Joined()).places }
+
+/// A function of a module that was not joined.
+export struct Outside { library: [u8] name: [u8] }
+
+/// Puts the functions of modules that were not joined, but are called by what was met, behind [to].
+export positional fn outside(w: &Walk, to: &Lists.List(Outside)) {
+  for own in w.met.used() {
+    let here = w.joined.get(own.module) else { break }
+    let one = known_at(here.known)[0].what[own.symbol] else { continue }
+    if one.what != .external { continue }
+    let m = &module_at(here.module)[0]
+    let e = m.externals.get(one.row) else { continue }
+    if e.convention != .puck { continue }
+    let library = Pir.text(of = &m, symbol = e.library)
+    let name = Pir.text(of = &m, symbol = e.symbol)
+    if any(for x in to.used() { x.library == library and x.name == name }) { continue }
+    w.room.push(&to, Outside(library = library, name = name))
+  }
+}
+
+// ---- What a key notices
+
+struct Bench { arena: Arenas.Arena roots: [[u8]] }
+
+// The key of what the roots reach in [m].
+positional fn key_of(b: &Bench, m: &Pir.Module) -> [u8] {
+  b.arena.reset(0)
+  let w = stack(Walk)
+  w.open(&b.arena.source, false)
+  w.join("m", &m, stack(Known), &b.arena.source)
+  let roots = b.roots
+  for name in roots { w.root(name, true) }
+  return w.key(true)
+}
+
+// How many bytes of the [rows] of [m], of [size] bytes each, can be other ones without another key. [said] gives a row
+// without what the key leaves out. A byte between two members makes no other row.
+positional fn unnoticed(
+  b: &Bench,
+  m: &Pir.Module,
+  key: [u8],
+  rows: &[T],
+  size: u32,
+  said: fn(it: T) -> T,
+) -> u32 where T in any {
+  let bytes = view_from_pointer(&[u8], address(rows), u32(min(size * length(rows), 1 << 20)))
+  var found: u32 = 0
+  for row in 0..length(rows) {
+    let was = said(it = rows[row])
+    for k in 0..size {
+      let at = wrap(row * size + k)
+      let byte = bytes[at] else { break }
+      bytes[at] = byte ^ 1 else { break }
+      if said(it = rows[row]) != was and key_of(&b, &m) == key { sat(found += 1) }
+      bytes[at] = byte else { break }
+    }
+  }
+  return found
+}
+
+const sample: [u8] = """
+module m
+
+push block size 8 {
+  0 one: u32
+  4 two: float32
+}
+
+table @t u32 [1, 2, 3]
+
+cell @c
+
+extern @e sysv "lib" "name" version "one" (u32, ptr) -> (u32) effect node
+
+fn @main(%p'0: u32, %p'1: u32, %q'0: u64, %at: ptr 8 by %q'0) -> (u32) effect sim depth 3 calls 5 {
+  %a = const u32 7
+  %b = add.wrap %p'0, %a
+  %c = lt %b, %p'1
+  %d = if %c -> (u32) {
+    yield %a
+  } else {
+    yield %b
+  }
+  %e = call @e(%a, %at) -> (u32)
+  %f = lookup u32, @t, %e
+  %g = address @c
+  %h = call @twice(%d) with call @give, type {u32, u8} carried() shared() -> (u32)
+  return %h
+}
+
+fn @twice(%n: u32) -> (u32) effect sim takes call @twice'do() -> (u32), type @twice'T {
+  %a = call @twice'do() -> (u32)
+  return %a
+}
+
+fn @give() -> (u32) effect pure {
+  %a = const u32 1
+  return %a
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  PirText.read(source = sample, to = &m, told = stack(Texts.Writer(to = stack([u8; 256]))), from = &arena.source)
+  let b = stack(Bench)
+  b.arena.over(stack([u8; 262144]))
+  b.roots = stack(["main"])
+  let key = room.copy(key_of(&b, &m))
+  key != ""
+  // What the key leaves out: where rows begin in the tables, the names of values and functions, whether somebody
+  // verified them, and the marks.
+  unnoticed(&b, &m, key, &m.functions.used(), size(Pir.Function), (it) {
+    var own = it
+    own.name = 0
+    own.sound = .new
+    own.names = Spans.Span()
+    own.params.at = 0
+    own.gives.at = 0
+    own.takes.at = 0
+    own.steps.at = 0
+    own.values.at = 0
+    own.regions.at = 0
+    own.operands.at = 0
+    own.numbers.at = 0
+    own.distances.at = 0
+    own.fillers.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, key, &m.values.used(), size(Pir.Value), (it) {
+    var own = it
+    own.name = Spans.Span()
+    own
+  }) == 0
+  unnoticed(&b, &m, key, &m.steps.used(), size(Pir.Step), (it) {
+    var own = it
+    own.mark = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, key, &m.openings.used(), size(Pir.Opening), (it) {
+    var own = it
+    own.name = 0
+    own.takes.at = 0
+    own.gives.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, key, &m.params.used(), size(Pir.Param), (it) { it }) == 0
+  unnoticed(&b, &m, key, &m.outcomes.used(), size(Pir.Outcome), (it) { it }) == 0
+  unnoticed(&b, &m, key, &m.regions.used(), size(Pir.Region), (it) { it }) == 0
+  unnoticed(&b, &m, key, &m.operands.used(), 4, (it) { it }) == 0
+  unnoticed(&b, &m, key, &m.numbers.used(), 16, (it) { it }) == 0
+  unnoticed(&b, &m, key, &m.distances.used(), size(Pir.Distance), (it) { it }) == 0
+  unnoticed(&b, &m, key, &m.fillers.used(), size(Pir.Filler), (it) { it }) == 0
+  unnoticed(&b, &m, key, &m.pushes.used(), size(Pir.Push), (it) {
+    var own = it
+    own.members.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, key, &m.members.used(), size(Pir.Member), (it) { it }) == 0
+  unnoticed(&b, &m, key, &m.tables.used(), size(Pir.Table), (it) {
+    var own = it
+    own.name = 0
+    own.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, key, &m.data.used(), 1, (it) { it }) == 0
+  unnoticed(&b, &m, key, &m.externals.used(), size(Pir.External), (it) {
+    var own = it
+    own.takes.at = 0
+    own.gives.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, key, &m.types.used(), size(Pir.Type), (it) { it }) == 0
+  // The first shape stands for none.
+  let shapes = &m.shapes.used()[1..] else { return false }
+  unnoticed(&b, &m, key, &shapes, size(Pir.Shape), (it) {
+    var own = it
+    own.parts.at = 0
+    own
+  }) == 0
+  unnoticed(&b, &m, key, &m.parts.used(), 4, (it) { it }) == 0
+  // It does find a byte that the key leaves out: here those of the marks.
+  let first = &m.steps.used()[0..1] else { return false }
+  unnoticed(&b, &m, key, &first, size(Pir.Step), (it) { it }) == 4
+  // A new table makes a module larger: it needs a line above.
+  size(Pir.Module) == 648
+}
+
+const caller: [u8] = """
+module n
+
+extern @m.give puck "m" "give" () -> (u32) effect pure
+
+fn @main(%a: u32) -> (u32) effect pure {
+  %b = call @m.give() -> (u32)
+  %c = call @own(%b) -> (u32)
+  return %c
+}
+
+fn @own(%a: u32) -> (u32) effect pure {
+  %b = add.wrap %a, %a
+  return %b
+}
+
+fn @apart() -> (u32) effect pure {
+  %a = const u32 5
+  return %a
+}
+
+"""
+
+// The key of `main` in [caller], with [now] for each [was], and of what that reaches in the module `m` with [there].
+positional fn key_with(room: &Supplies.Supply, was: [u8], now: [u8], there: [u8]) -> [u8] {
+  let source = stack(Lists.List(u8))
+  var rest = caller
+  while length(rest) > 0 bound nowhere {
+    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
+    room.push_all(&source, if is_there then now else rest[0..1])
+    rest = rest[if is_there then length(was) else 1..] else ""
+  }
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let m = stack(Pir.Module)
+  let n = stack(Pir.Module)
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return "" }
+  if not PirText.read(source = there, to = &n, told = &told, from = &room.from) { return "" }
+  let w = stack(Walk)
+  w.open(&room.from, false)
+  w.join("n", &m, stack(Known), &room.from)
+  w.join("m", &n, stack(Known), &room.from)
+  w.root("main", true)
+  let made = w.key(false)
+  let all = stack(Lists.List(Outside))
+  w.outside(&all)
+  return if all.count == 0 then made else ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let give = "module m\n\nfn @give() -> (u32) effect pure {\n  %a = const u32 1\n  return %a\n}\n"
+  let gives_two = "module m\n\nfn @give() -> (u32) effect pure {\n  %a = const u32 2\n  return %a\n}\n"
+  let key = key_with(&room, "", "", give)
+  key != ""
+  // What a private function is called says nothing, and neither does code that is not reached.
+  key_with(&room, "@own", "@other", give) == key
+  key_with(&room, "u32 5", "u32 6", give) == key
+  // Code that is reached does, in this module and in others.
+  key_with(&room, "add.wrap", "xor", give) != key
+  key_with(&room, "", "", gives_two) != key
+  key_with(&room, "@main", "@begin", give) != key
+}

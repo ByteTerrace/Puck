@@ -1,0 +1,399 @@
+/// Makes drafts of layouts for the module LayoutWriter, type after type: each function writes the records of one type
+/// behind those that it is made of, and returns a [Part] by which the next can name it.
+///
+///     let d = stack(Drafts.Draft)
+///     d.begin(&arena.source)
+///     let of = d.type(face.types, face.inputs[0].type)
+///     let players = d.array(d.number(8), places)
+///
+/// The writer keeps types in the order in which a walk from the last one down leaves them, so whoever makes the parts
+/// of a type makes them in the order of its members. Where the memory ends or a type has no layout, [is_whole] says so
+/// at the end.
+module Drafts
+import Arenas
+import Growable
+import Interfaces
+import LayoutWriter
+import Layouts
+import Lists
+import Measures
+import Memory
+import Pens
+import Readers
+import Sorts
+import Texts
+
+/// A draft that grows. [starts] says for each population among the types of an interface what a member of it begins as,
+/// or nothing if that is zeros. Only the layout of a state has populations.
+export struct Draft { pen: Pens.Pen count: u32 wrong: bool starts: [[u8]] }
+
+/// A type of a draft: the number of its record, its kind, and what it takes. One without a kind is none.
+export struct Part {
+  number: u32 = 0
+  kind: Layouts.Kind = .none
+  lane: u32 = 0        // The kind of a number, or of each number side by side, or 0.
+  bytes: u32 in 0..=Measures.most = 0
+  align: u32 in 0..=Measures.most_align = 0
+  room: u32 = 0        /// where an [optional] has its value
+}
+/// A member of a struct: its key, and its name if that is another. [record] says in [at] where it lies.
+export struct Member { name: [u8] shown: [u8] = "" was: [[u8]] = [] of: Part at: u32 = 0 }
+
+/// Begins a draft in memory from [from].
+export positional fn begin(d: &Draft, from: &Memory.Source) {
+  d.pen.write(&from)
+  d.count = 0
+  d.wrong = false
+  d.starts = []
+}
+
+/// Returns whether every type had a layout and room. The text of the pen is then the draft, with [Draft.count] records.
+export positional fn is_whole(d: &Draft) -> bool { return d.pen.is_whole() and not d.wrong }
+
+positional fn put(d: &Draft, n: u32) { let _ = d.pen.word(n) }
+positional fn put_kind(d: &Draft, kind: Layouts.Kind) { d.put(u32(kind)) }
+positional fn put_name(d: &Draft, it: [u8]) { let _ = d.pen.string(it) }
+positional fn put_names(d: &Draft, it: [[u8]]) { let _ = d.pen.strings(it) }
+
+// Room for so many, all zero.
+positional fn zeros(d: &Draft, count: u64) -> &[T] where T in zeroed {
+  let all = room([T; count], &d.pen.from) else {
+    d.pen.short = true
+    return []
+  }
+  return all
+}
+
+// Counts a record that is written.
+positional fn done(d: &Draft, kind: Layouts.Kind, lane: u32, all: Measures.Extent?) -> Part {
+  let number = d.count
+  sat(d.count += 1)
+  let is = all else {
+    d.wrong = true
+    return Part()
+  }
+  return Part(number = number, kind = kind, lane = lane, bytes = is.bytes, align = is.align)
+}
+
+fn extent(of: Part) -> Measures.Extent { return Measures.Extent(bytes = of.bytes, align = max(of.align, 1)) }
+
+/// Makes a number of [kind].
+export positional fn number(d: &Draft, kind: Layouts.Kind) -> Part {
+  d.put_kind(kind)
+  return d.done(kind, u32(kind), Measures.number(kind = u32(kind)))
+}
+
+/// Makes an array of [count] elements.
+export positional fn array(d: &Draft, of: Part, count: u32) -> Part {
+  d.put_kind(.array)
+  d.put(of.number)
+  d.put(count)
+  return d.done(.array, 0, extent(of = of).array(count))
+}
+
+/// Makes a struct, and says in each member where it lies.
+export positional fn record(d: &Draft, members: &[Member]) -> Part { return d.whole_record(members, [], []) }
+
+/// Makes the optional of [of] in a state, which holds [start] when it gets a value of which nothing is said. [tag] is a
+/// [number] of 8 bits that was made before [of], and [begins] says whether the value can be left out.
+export positional fn optional(d: &Draft, tag: Part, of: Part, start: [u8], begins: bool) -> Part {
+  d.put_kind(.named)
+  d.put(tag.number)
+  d.put(u32(Layouts.Form.optional))
+  d.put(2)
+  d.variant("none", 0, [])
+  d.put(Layouts.nothing)
+  d.put_names([])
+  d.variant("some", 1, [])
+  d.held(of.number, begins, start)
+  d.put_names([])
+  d.put(0)
+  let tagged = extent(of = of).tagged() else { return d.done(.named, 0, none) }
+  var made = d.done(.named, 0, tagged.all)
+  made.room = tagged.room
+  return made
+}
+
+positional fn variant(d: &Draft, name: [u8], number: u64, was: [[u8]]) {
+  d.put_name(name)
+  let _ = d.pen.long(number)
+  d.put_names(was)
+}
+positional fn held(d: &Draft, type: u32, begins: bool, start: [u8]) {
+  d.put(type)
+  d.put(if begins then 1 else 0)
+  let _ = d.pen.long_text(start)
+}
+
+// ---- Records with facts
+
+struct Term { at: u32 kind: u32 times: i64 }
+
+// Whether the layout says the [facts]: it does if all their names are numbers.
+fn are_told(facts: [Interfaces.Fact], members: [Member]) -> bool {
+  for fact in facts {
+    for term in fact.terms { if (members[wrap(term.of - 1)].of.lane else 0) == 0 { return false } }
+  }
+  return length(facts) != 0
+}
+
+positional fn whole_record(d: &Draft, members: &[Member], gone: [[u8]], facts: [Interfaces.Fact]) -> Part {
+  let told = are_told(facts = facts, members = members)
+  d.put(if told then Layouts.factual_kind else u32(Layouts.Kind.record))
+  d.put(clamp(length(members)))
+  let all = stack(Measures.Extent)
+  for i in 0..length(members) {
+    let one = members[i]
+    d.put_name(one.name)
+    d.put_name(if one.shown == "" then one.name else one.shown)
+    d.put(one.of.number)
+    d.put(0)
+    d.put_names(one.was)
+    if let at = all.place(extent(of = one.of)) { members[i].at = at } else { d.wrong = true }
+    if one.of.kind == .none { d.wrong = true }
+  }
+  d.put_names(gone)
+  if told {
+    let _ = d.pen.half(clamp(length(facts)))
+    for fact in facts { d.fact(fact, members) }
+  }
+  return d.done(.record, 0, all.closed())
+}
+
+positional fn fact(d: &Draft, it: Interfaces.Fact, members: [Member]) {
+  let terms = stack([Term; Layouts.most_terms])
+  let count = length(it.terms)
+  let plus = Texts.parse_i128(text = it.plus) else {
+    d.wrong = true
+    return
+  }
+  let own = &terms[0..count] else {
+    d.wrong = true
+    return
+  }
+  for i in 0..count {
+    let term = it.terms[i]
+    let of = members[wrap(term.of - 1)] else { return }
+    let times = Texts.parse_i128(text = term.times) else 0
+    let lane = sat(sat(term.lane - 1) * Measures.width(kind = of.of.lane))
+    own[i] = Term(at = sat(of.at + lane), kind = of.of.lane, times = clamp(times))
+  }
+  Sorts.sort(items = own, less = (a, b) { a.at < b.at })
+  let _ = d.pen.long(wrap(u64(plus)))
+  let _ = d.pen.long(wrap(u64(plus >> 64)))
+  let _ = d.pen.half(clamp(count))
+  for term in own {
+    let sign: u32 = if Measures.is_signed(kind = term.kind) then 1 else 0
+    d.put(term.at)
+    d.put(Measures.width(kind = term.kind) | (sign << 8) | ((term.kind & 255) << 16))
+    let _ = d.pen.long(wrap(u64(term.times)))
+  }
+}
+
+// ---- The types of an interface
+
+// A type on the way down to those that it is made of, the next of which is number [next]. [whole] is the number by
+// which an enum counts.
+struct Step { type: u32 next: u32 = 0 whole: Part = Part() }
+
+// The type of the part number [next] of [of], or `none` where it has no more. A variant that holds nothing has
+// [Layouts.nothing].
+fn part_of(of: Interfaces.Type, next: u32) -> u32? {
+  if of.form == .array or of.form == .population { return if next == 0 then of.of else none }
+  if of.form == .named {
+    let one = of.variants[next] else { return none }
+    return wrap(one.type - 1)
+  }
+  if not Interfaces.is_record(of.form) { return none }
+  let one = of.members[next] else { return none }
+  return one.type
+}
+
+/// Makes the type [type] of those in an interface.
+export positional fn type(d: &Draft, types: [Interfaces.Type], type: u32) -> Part {
+  let made: &[Part] = d.zeros(length(types))
+  let way = stack(Lists.List(Step))
+  if not Growable.push(to = &way, item = Step(type = type), from = &d.pen.from) { d.pen.short = true }
+  while way.count != 0 bound greatest(u32) {
+    let step = &way.used()[way.count - 1] else { break }
+    let of = types[step.type] else {
+      d.wrong = true
+      break
+    }
+    if step.next == 0 and of.form == .named { step.whole = d.number(Layouts.Kind(of.kind) else .none) }
+    if let part = part_of(of = of, next = step.next) {
+      sat(step.next += 1)
+      let known = made[part] else Part(kind = .named)
+      if known.kind == .none {
+        if not Growable.push(to = &way, item = Step(type = part), from = &d.pen.from) { d.pen.short = true }
+        if d.pen.short { break }
+      }
+      continue
+    }
+    if let one = &made[step.type] { one = d.one(types, step.type, of, made, step.whole) }
+    if d.wrong { break }
+    let _ = way.pop()
+  }
+  return made[type] else Part()
+}
+
+// Writes the record of the type [of], whose parts are [made].
+positional fn one(
+  d: &Draft,
+  types: [Interfaces.Type],
+  type: u32,
+  of: Interfaces.Type,
+  made: [Part],
+  whole: Part,
+) -> Part {
+  let all = Interfaces.extent(types, type)
+  if of.form == .number or of.form == .ranged {
+    if of.form == .number {
+      d.put(of.kind)
+    } else {
+      d.put(Layouts.bounded_kind | (of.kind << 8))
+      let _ = d.pen.raw_bytes(of.low)
+      let _ = d.pen.raw_bytes(of.high)
+    }
+    let lane = d.done(Layouts.Kind(of.kind) else .none, of.kind, Measures.number(kind = of.kind))
+    if of.count == 1 { return lane }
+    d.put_kind(.vector)
+    d.put(lane.number)
+    d.put(of.count)
+    return d.done(.vector, of.kind, all)
+  }
+  if of.form == .array { return d.array(made[of.of] else Part(), of.count) }
+  if of.form == .population {
+    d.put_kind(.pool)
+    d.put((made[of.of] else Part()).number)
+    d.put(of.count)
+    let _ = d.pen.long_text(d.starts[type] else "")
+    return d.done(.pool, 0, all)
+  }
+  if of.form == .member {
+    // The layout says the name of the field alone, and not in which struct it stands.
+    var from: u64 = 0
+    for i in 0..length(of.name) { if of.name[i] == '.' { from = i + 1 } }
+    d.put_kind(.handle)
+    d.put_name(of.name[from..])
+    d.put(of.count)
+    return d.done(.handle, 0, all)
+  }
+  if of.form == .named {
+    d.enumeration(types, of, made, whole)
+    return d.done(.named, 0, all)
+  }
+  if not Interfaces.is_record(of.form) {
+    d.wrong = true
+    return Part()
+  }
+  let members: &[Member] = d.zeros(length(of.members))
+  for i in 0..min(length(members), length(of.members)) {
+    let m = of.members[i]
+    members[i] = Member(name = m.name, was = m.was, of = made[m.type] else Part())
+  }
+  return d.whole_record(members, of.gone, of.facts)
+}
+
+positional fn enumeration(d: &Draft, types: [Interfaces.Type], of: Interfaces.Type, made: [Part], whole: Part) {
+  let is_optional = of.marks == Interfaces.is_optional
+  let holds = any(for v in of.variants where v.type != 0 or length(v.bare) != 0)
+  let form: Layouts.Form = if of.marks == Interfaces.is_set then .flags
+      else if is_optional then .optional
+      else if holds then .payloads
+      else .names
+  d.put_kind(.named)
+  d.put(whole.number)
+  d.put(u32(form))
+  d.put(clamp(length(of.variants)))
+  for v in of.variants {
+    d.variant(v.name, v.number, v.was)
+    if not holds { continue }
+    if v.type == 0 {
+      d.put(Layouts.nothing)
+    } else {
+      let start: &[u8] = d.zeros(types[v.type - 1].bytes else 0)
+      Interfaces.write_value(start, types[v.type - 1].parts else [], v.lanes)
+      d.held(made[v.type - 1].number else 0, v.begins, start)
+    }
+    d.put_names(v.bare)
+  }
+  d.put(clamp(length(of.retired)))
+  for v in of.retired {
+    d.variant(v.name, v.number, v.was)
+    if holds {
+      d.put(Layouts.nothing)
+      d.put_names(v.bare)
+    }
+  }
+}
+
+// A byte, and an optional number of 32 bits, whose value stands 4 bytes behind its tag. The byte has a record for each
+// place in which it stands.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let d = stack(Draft)
+  d.begin(&arena.source)
+  let small = d.number(.n8)
+  let tag = d.number(.n8)
+  let large = d.optional(tag, d.number(.n32), "", false)
+  large.room == 4 and large.bytes == 8
+  let members = room([Member; 2], &arena.source) else { return }
+  members[0] = Member(name = "small", of = small)
+  members[1] = Member(name = "large", of = large)
+  let all = d.record(members)
+  d.is_whole() and d.count == 5 and all.number == 4
+  members[1].at == 8 and all.bytes == 16
+  // Nothing is as large as this.
+  let _ = d.array(all, greatest(u32))
+  not d.is_whole()
+}
+
+// An enum that holds a number in one variant and has retired another: [Layouts] reads the entries of both lists as they
+// are written here and in [LayoutWriter].
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let types = room([Interfaces.Type; 2], &arena.source) else { return }
+  types[0].form = .number
+  types[0].kind = u32(Layouts.Kind.n32)
+  types[0].count = 1
+  types[0].bytes = 4
+  types[0].align = 4
+  types[1].form = .named
+  types[1].kind = u32(Layouts.Kind.n8)
+  let ways = room([Interfaces.Variant; 3], &arena.source) else { return }
+  let earlier = room([[u8]; 1], &arena.source) else { return }
+  earlier[0] = "loose"
+  ways[0] = Interfaces.Variant(name = "shut", number = 0)
+  ways[1] = Interfaces.Variant(name = "open", number = 1, type = 1)
+  ways[2] = Interfaces.Variant(name = "ajar", number = 2, was = earlier, bare = earlier)
+  types[1].variants = ways[0..2]
+  types[1].retired = ways[2..]
+  types[1].bytes = 8
+  types[1].align = 4
+  let d = stack(Draft)
+  d.begin(&arena.source)
+  let members = room([Member; 1], &arena.source) else { return }
+  members[0] = Member(name = "way", of = d.type(types, 1))
+  let _ = d.record(members)
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), "", &arena.source)
+  d.is_whole() and made.fault == .none
+  let l = stack(Layouts.Layout)
+  l.open(types = stack([Layouts.Type; 32]), text = made.text) == .none
+  let of = l.types[2] else { return false }
+  of.form == .payloads and of.held and of.count == 3
+  let r = stack(Readers.Reader)
+  of.open_variants(text = l.text, r = &r)
+  let one = stack(Layouts.Variant)
+  r.entries() == 2
+  Layouts.next_variant(r = &r, form = of.form, to = &one)
+  one.key == "shut" and one.type == Layouts.nothing
+  Layouts.next_variant(r = &r, form = of.form, to = &one)
+  one.key == "open" and one.type == 1
+  r.entries() == 1
+  Layouts.next_variant(r = &r, form = of.form, to = &one)
+  one.key == "ajar" and one.type == Layouts.nothing and one.was == one.bare
+}

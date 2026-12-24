@@ -1,0 +1,5 @@
+// edits mend it
+module Main
+raw module Kinds
+// says T027 placeholder
+export enum Place: fixed64 { left = 0 right = 1 }

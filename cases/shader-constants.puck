@@ -1,0 +1,24 @@
+// What a stage of a pass reads of constants and flags whose types no shader has.
+module shader_constants
+enum Hue { red blue }
+flags Use: u8 { read = 1 write = 2 }
+const small: u8 = 7
+const first_hue: Hue = .blue
+const hues: [Hue; 2] = [.red, .blue]
+const uses: [Use; 2] = [.read, .read | .write]
+state { n: u32 in 0..3 = 0 use: Use = .read hue: Hue = .red kept: [Use; 2] = [.read, .write] }
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position {
+    let set = shown(use)
+    let is_read = set & u32(Use.read) != 0
+    let other = shown(uses[i % 2]) | shown(kept[i % 2])
+    let is_blue = shown(hues[i % 2]) == .blue and shown(hue) == shown(first_hue)
+    let far = float32(small) + float32(shown(small)) + float32(-3i8)
+    match shown(first_hue) {
+      red { return (far, 0, 0, 1) }
+      blue { return (if is_read then 1 else 0, float32(other), if is_blue then 1 else 0, 1) }
+    }
+  }
+  fragment -> color0 { return (1, 1, 1, 1) }
+  draw 3
+}

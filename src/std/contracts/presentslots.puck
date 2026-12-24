@@ -1,0 +1,108 @@
+/// Three slots let tick and frame threads work without waiting (spec/layout.md §10). Keep the byte count per half
+/// fixed.
+raw module PresentSlots
+import Integers
+
+// The slots, and the low bits of a publication's word that name one.
+const slot_count: u64 = 3
+const slot_bits: u64 = 2
+const in_slot: u64 = (1 << slot_bits) - 1
+// Slots begin at a multiple of this, a cache line.
+const line: u64 = 64
+
+/// Region header; three slots follow.
+export struct Region {
+  latest: u64          /// publication number in bits `2..=63`, slot in `0..=1`, initially zero
+  reserved: [u64; 7]
+}
+/// Slot header; pre-tick and post-tick presentation blocks follow.
+export struct Slot {
+  publication: u64     // cleared before checking pins; set once slot data is written
+  tick: u64 schema: [u8; 32]
+  pins: u32            // active frame-thread readers
+  flags: u32           /// bit 0: pre-tick half is prior tick under same schema
+  zero: u64
+}
+
+/// Returns the offset in bytes from pre-tick to post-tick data, rounding [count] up to a multiple of 8.
+export fn half(count: u32) -> u64 in 0..=greatest(u32) + 7 { return Integers.align_down(x = count + 7, to = 8) }
+
+fn stride(count: u32) -> u64 in 0..=3 << bits(u32) {
+  return Integers.align_down(x = size(Slot) + half(count = count) + count + (line - 1), to = line)
+}
+
+/// Returns the region size in bytes for three slots with [count] bytes per half, including headers and padding.
+export fn region_bytes(count: u32) -> u64 { return size(Region) + stride(count = count) * slot_count }
+
+fn at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count = count)) }
+
+/// Returns [slot]'s [count] pre-tick bytes. Write between [try_acquire_write_slot] and [publish] on the tick thread.
+/// Pin for reading.
+export fn previous_state(slot: ptr, count: u32) -> &[u8] { return view_from_pointer(&[u8], slot + size(Slot), count) }
+
+/// Returns both [count]-byte halves of pinned [slot] with intervening padding, capped at 2^32 - 1 bytes total. Check
+/// the schema first. Release the pin after reading.
+export fn both_states(slot: ptr, count: u32) -> [u8] {
+  return view_from_pointer([u8], slot + size(Slot), min(half(count = count) + count, greatest(u32)))
+}
+
+/// Returns [slot]'s [count] post-tick bytes. Write between [try_acquire_write_slot] and [publish] on the tick thread.
+/// Pin for reading.
+export fn current_state(slot: ptr, count: u32) -> &[u8] {
+  return view_from_pointer(&[u8], slot + size(Slot) + half(count = count), count)
+}
+
+// ---- tick thread
+
+/// Claims an unpinned slot other than the newest for the tick thread, or returns `null` to skip publication. Clears
+/// each candidate's publication before checking pins, even if busy.
+export fn try_acquire_write_slot(region: ptr, count: u32) -> ptr {
+  let newest = Region(region).latest & in_slot
+  for k in 1..slot_count {
+    let slot = at(region = region, i = (newest + k) % slot_count, count = count)
+    // The exchange and pin increment share one order: either open sees the pin or hold misses the old publication.
+    let _ = atomic_exchange(u64, address(Slot(slot).publication), 0)
+    if load(u32, address(Slot(slot).pins)) == 0 { return slot }
+  }
+  return null
+}
+
+/// Publishes written [slot] in [region] as newest for tick [t], [schema], and [flags].
+export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: [u8; 32], flags: u32) {
+  let next = (Region(region).latest >> slot_bits) + 1
+  let to = &Slot(slot)
+  to.tick = t
+  to.schema = schema
+  to.flags = flags
+  store(u64, address(to.publication), next)
+  let i = wrap(u64(slot) - u64(region) - size(Region)) / max(stride(count = count), 1)
+  Region(region).latest = (next << slot_bits) | (i & in_slot)
+}
+
+// ---- frame thread
+
+/// Pins slot [i] modulo 3 for nonzero publication [n], or returns `null`. Both halves stay unchanged until [unpin].
+export fn try_pin_slot(region: ptr, i: u64, n: u64, count: u32) -> ptr {
+  let slot = at(region = region, i = i % slot_count, count = count)
+  let _ = atomic_add(u32, address(Slot(slot).pins), 1)
+  if n != 0 and load(u64, address(Slot(slot).publication)) == n { return slot }
+  unpin(slot = slot)
+  return null
+}
+
+/// Pins and returns the slot seen as newest in [region], or `null` before publication or after three misses. Call
+/// [unpin] after reading.
+export fn pin_latest(region: ptr, count: u32) -> ptr {
+  for attempt in 0..3 {
+    let newest = Region(region).latest
+    if newest >> slot_bits == 0 { return null }
+    let slot = try_pin_slot(region = region, i = newest & in_slot, n = newest >> slot_bits, count = count)
+    if slot != null { return slot }
+  }
+  return null
+}
+
+/// Releases one reader pin held on [slot].
+export fn unpin(slot: ptr) {
+  let _ = atomic_add(u32, address(Slot(slot).pins), greatest(u32))  // -1
+}

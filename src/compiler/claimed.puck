@@ -1,0 +1,82 @@
+/// What a line of an `identity` claims behind its `via`, asked of the code with all that it calls: this is another way
+/// to the value in the middle, so it calls neither of the two functions that are tried, and no function that comes to
+/// one of them.
+module Claimed
+import Checking
+import Equations
+import Expressions
+import Leads
+import Lists
+import Merged
+import Pir
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+
+/// A line whose answer goes in a circle: where that is, and through which function.
+export struct Fault { node: u32 note: [u8] }
+
+/// Puts what is wrong with the lines of the `identity` [test] behind [to]. [m] has the code of all that it calls.
+export positional fn list(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  test: Checking.Test,
+  to: &Lists.List(Fault),
+) {
+  let block = c.child(test.node, .Block)
+  var at = c.first(block)
+  while at != nowhere bound nowhere {
+    if c.kind(at) == .Identity and Equations.clause(&c, at, "via") != nowhere { ask(&c, &m, &room, at, &to) }
+    at = c.after(block, at)
+  }
+}
+
+/// The name of a function in the source: that of a version has more behind it.
+export positional fn base(name: [u8]) -> [u8] {
+  let end = first_position(for it in name where it == '\'') else { return name }
+  return name[0..end]
+}
+
+// The name of what the call [node] calls, or nothing.
+positional fn target(c: &Checking.Checking, node: u32) -> [u8] {
+  if c.kind(node) != .Invoke { return "" }
+  let to = Leads.target(&c, node)
+  if to.means != .function { return "" }
+  return base(c.names.text((c.functions.get(to.at) else Checking.Function(outside = "")).name))
+}
+
+// Tells the line [node] if what stands behind its `via` comes to a function of its round trip.
+positional fn ask(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.Supply, node: u32, to: &Lists.List(Fault)) {
+  let answer = Equations.clause(&c, node, "via")
+  let back = target(&c, Expressions.ungrouped(&c, c.first(c.first(node))))
+  let forward = target(&c, Equations.middle(&c, node))
+  let rows = Merged.by_symbol(&room, &m)
+  let met: &[bool] = room.zeros(m.symbols.count)
+  let body = stack(Pir.Body)
+  for at in answer..max(answer, c.tree.node(answer).next) {
+    let name = target(&c, at)
+    if name == "" { continue }
+    let open = stack(Lists.List(u32))
+    for one in m.functions.used() {
+      if base(Pir.text(of = &m, symbol = one.name)) == name { room.push(&open, one.name) }
+    }
+    while open.count != 0 bound nowhere {
+      let symbol = open.pop() else { break }
+      let was = met[symbol] else true
+      if was { continue }
+      met[symbol] = true else { continue }
+      let own = base(Pir.text(of = &m, symbol = symbol))
+      if own == back or own == forward {
+        let note = if own == name then room.joined(["It calls `", own, "`."])
+            else room.joined(["`", name, "` comes to `", own, "`."])
+        room.push(&to, Fault(node = answer, note = note))
+        return
+      }
+      let row = rows[symbol] else 0
+      if row == 0 { continue }
+      if not Pir.show(of = &m, function = m.functions.get(row - 1) else Pir.Function(), to = &body) { continue }
+      for s in body.steps { if s.op == .call { room.push(&open, s.symbol) } }
+    }
+  }
+}

@@ -1,0 +1,278 @@
+/// How often a block drew from each random source by now. `next_random` counts in a variable that no source names, so a
+/// part of an expression can change one, which a part does to no other variable:
+///
+///     if on and next_random(sea) % 2 == 0 { .. }
+///
+///     %t, %sea'count = if %on { .. yield %t.2, %after } else { yield false, %before }
+///
+/// Each draw is noted with the region that it stands in. When such a region ends, [shut] has the count be again what it
+/// was before, since another way begins there; when its branch is put, [join] has each way give the count too.
+module Counts
+import Bounds
+import Checking
+import Pir
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+
+// ---- Who counts
+
+/// The number of the source that [node] names, or [nowhere].
+export positional fn source_of(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Name { return nowhere }
+  let name = c.name(c.word(node, 0))
+  if c.meaning(name).why != .draw_from_the_source { return nowhere }
+  return first(for k in 0..c.sources.count where (c.sources.get(k) else Checking.RandomSource()).name == name)
+      else nowhere
+}
+
+/// The source that the call [node] of `next_random` draws from, or [nowhere] for another node.
+export positional fn counted(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Invoke or c.built_in(node).does != .draw { return nowhere }
+  return source_of(&c, c.part(c.part(c.part(node, 1), 0), 0))
+}
+
+/// Whether [local] counts the draws of some source.
+export positional fn is_one(c: &Checking.Checking, local: u32) -> bool {
+  return c.counts.has(local)
+}
+
+/// The hidden variable that the node [node] has count on, since it draws from the source of that, or [nowhere].
+export positional fn count_of(c: &Checking.Checking, node: u32) -> u32 {
+  let local = (c.sources.get(counted(&c, node)) else Checking.RandomSource()).count
+  return if is_one(&c, local) then local else nowhere
+}
+
+// ---- Parts that may not run
+
+/// Has the variable [local] stand for [now], since something was drawn where steps are put.
+export positional fn note(c: &Checking.Checking, local: u32, now: u32) {
+  let own = &c.locals.used()[local] else { return }
+  let step = c.draft.code.steps.count
+  c.kept.push(
+    &c.drew,
+    Checking.Count(region = c.draft.region, local = local, before = own.value, after = now, step = step),
+  )
+  own.value = now
+}
+
+positional fn set(c: &Checking.Checking, local: u32, value: u32) {
+  if let own = &c.locals.used()[local] { own.value = value }
+}
+
+/// Whether something is drawn in [region].
+export positional fn is_drawn(c: &Checking.Checking, region: u32) -> bool {
+  return any(for one in c.drew.used() { one.region == region })
+}
+
+/// Whether what stands in [region], a way of a choice, may run where nobody takes that way: its steps may
+/// ([Draft.is_free]), nothing is drawn there, and nobody asks which way was taken. Its value has to be one that may be
+/// worked out there too ([Checking.Found.ease]).
+export positional fn is_free(c: &Checking.Checking, region: u32) -> bool {
+  return not c.explaining and not c.witness and not is_drawn(&c, region) and c.draft.is_free(region)
+}
+
+/// Has each count be what it was in front of [region].
+export positional fn rewind(c: &Checking.Checking, region: u32) {
+  var at = c.drew.count
+  while at > 0 bound nowhere {
+    at -= 1
+    let one = c.drew.get(at) else { break }
+    if one.region == region { set(&c, one.local, one.before) }
+  }
+}
+
+/// Has each count be what it is at the end of [region], in which steps are put again.
+export positional fn replay(c: &Checking.Checking, region: u32) {
+  for one in c.drew.used() { if one.region == region { set(&c, one.local, one.after) } }
+}
+
+/// Goes on in the region [was] as [Draft.shut] does, with the counts from before.
+export positional fn shut(c: &Checking.Checking, was: u32) -> u32 {
+  let own = c.draft.shut(was)
+  rewind(&c, own)
+  return own
+}
+
+/// Takes out what was put behind the mark [after] where only its answer was asked for and that is known without it. A
+/// call, a write or a way of its own there has to run all the same, so then all of it stays.
+export positional fn drop(c: &Checking.Checking, after: u32) {
+  if c.draft.is_free_behind(after) { cut(&c, after) }
+}
+
+/// Takes out all that was put behind the mark [after] as [Draft.cut] does, and what was drawn there.
+export positional fn cut(c: &Checking.Checking, after: u32) {
+  c.draft.cut(after)
+  while c.drew.count > 0 bound nowhere {
+    let one = c.drew.get(c.drew.count - 1) else { return }
+    if one.step <= after { return }
+    set(&c, one.local, one.before)
+    c.drew.count = sat(c.drew.count - 1)
+  }
+}
+
+// What the count [local] is at the end of [region], where it began as [before].
+positional fn end_of(c: &Checking.Checking, region: u32, local: u32, before: u32) -> u32 {
+  var value = before
+  for one in c.drew.used() { if one.region == region and one.local == local { value = one.after } }
+  return value
+}
+
+// What [local] was in front of [region], or [nowhere] if nothing in it draws there.
+positional fn start_of(c: &Checking.Checking, region: u32, local: u32) -> u32 {
+  return first(for one in c.drew.used() where one.region == region and one.local == local { one.before }) else nowhere
+}
+
+/// Has the two ways of the branch [at] give the counts that one of them changes.
+export positional fn join(c: &Checking.Checking, at: u32) {
+  let yes = c.draft.code.step(at).region
+  var no = c.draft.code.step(at).other
+  for local in c.counts.at..c.counts.end() {
+    let first = start_of(&c, yes, local)
+    let before = if first != nowhere then first else if no == 0 then nowhere else start_of(&c, no, local)
+    if before == nowhere { continue }
+    if no == 0 {
+      let _ = c.draft.open()
+      no = c.draft.shut(c.draft.code.place(at).region)
+      c.draft.owned(no, at)
+      if let step = &c.draft.code.steps.used()[at] { step.other = no }
+      c.draft.end(no, Pir.Step(op = .yield), c.draft.code.no_values())
+    }
+    gives(&c, yes, end_of(&c, yes, local, before))
+    gives(&c, no, end_of(&c, no, local, before))
+    let from = c.args.count
+    c.kept.push_all(&c.args, c.draft.code.gives(at))
+    let label = (c.locals.get(local) else Checking.Local()).label
+    let now = c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), label)
+    c.kept.push(&c.args, now)
+    c.draft.code.set_gives(at, Checking.args_of(&c, from, c.args.count))
+    c.args.truncate(from)
+    set(&c, local, before)
+    note(&c, local, now)
+  }
+}
+
+/// Whether [value] is what a count is at the end of [region].
+export positional fn is_end(c: &Checking.Checking, region: u32, value: u32) -> bool {
+  return any(for one in c.drew.used() {
+    one.region == region and one.after == value and end_of(&c, region, one.local, nowhere) == value
+  })
+}
+
+/// Puts behind [Checking.Checking.args], for each count that [region] changes, what it is at the end of that, or in
+/// front of it if [ends] is false.
+export positional fn put_ways(c: &Checking.Checking, region: u32, ends: bool) {
+  for local in c.counts.at..c.counts.end() {
+    let first = start_of(&c, region, local)
+    if first != nowhere { c.kept.push(&c.args, if ends then end_of(&c, region, local, first) else first) }
+  }
+}
+
+/// Has the counts that [region] changes stand for the values from [from] on in [Checking.Checking.args], in the code of
+/// other regions too: those that both ways around it give.
+export positional fn follow(c: &Checking.Checking, region: u32, from: u32) {
+  var at = from
+  for local in c.counts.at..c.counts.end() {
+    let first = start_of(&c, region, local)
+    if first == nowhere { continue }
+    let last = end_of(&c, region, local, first)
+    let now = c.args.get(at) else nowhere
+    for k in 0..c.drew.count {
+      let one = &c.drew.used()[k] else { break }
+      if one.region != region and one.before == last { one.before = now }
+    }
+    set(&c, local, first)
+    note(&c, local, now)
+    wrap(at += 1)
+  }
+}
+
+// Has the step that ends [region] give [value] too.
+positional fn gives(c: &Checking.Checking, region: u32, value: u32) {
+  let last = c.draft.code.ends(region).last
+  let from = c.args.count
+  c.kept.push_all(&c.args, c.draft.code.reads(last))
+  c.kept.push(&c.args, value)
+  c.draft.code.set_reads(last, Checking.args_of(&c, from, c.args.count))
+  c.args.truncate(from)
+}
+
+/// Has each count that something behind the checks from [from] on changes, which [Elses.back] left, stand for a value
+/// that nothing gives yet: what it is where they meet. [settle] says that, once they do.
+export positional fn promise(c: &Checking.Checking, from: u32) -> Spans.Span {
+  let first = c.turning.count
+  for local in c.counts.at..c.counts.end() {
+    var is_changed = false
+    for k in from..max(from, c.checks.count) {
+      let one = c.checks.get(k) else { break }
+      if start_of(&c, one.region, local) != nowhere { is_changed = true }
+    }
+    if not is_changed { continue }
+    let own = c.locals.get(local) else { break }
+    let value = c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), own.label)
+    c.kept.push(&c.turning, Checking.Turned(local = local, first = own.value, param = value))
+    set(&c, local, value)
+  }
+  return Spans.since(at = first, end = c.turning.count)
+}
+
+export positional fn settle(c: &Checking.Checking, promised: Spans.Span) {
+  for k in 0..promised.count {
+    let one = c.turning.get(promised.at + k) else { break }
+    c.draft.code.replace(one.param, (c.locals.get(one.local) else Checking.Local()).value)
+  }
+  c.turning.truncate(promised.at)
+}
+
+/// [merged], the last of [Checking.Checking.merged], with the counts that something in [region] changes.
+export positional fn merged_with(c: &Checking.Checking, merged: Spans.Span, region: u32) -> Spans.Span {
+  var all = merged
+  for local in c.counts.at..c.counts.end() {
+    let is_in = any(for k in 0..all.count { (c.merged.get(all.at + k) else nowhere) == local })
+    if is_in or start_of(&c, region, local) == nowhere { continue }
+    c.kept.push(&c.merged, local)
+    all.count = sat(all.count + 1)
+  }
+  return all
+}
+
+// ---- Loops where a value stands
+
+/// Begins the turn of the loop [node]: each source that this draws from has a count that its turns take along. They
+/// stand in [Checking.Checking.turning], and [leave] ends it.
+export positional fn enter(c: &Checking.Checking, node: u32) -> Spans.Span {
+  let from = c.turning.count
+  for local in c.counts.at..c.counts.end() {
+    if not any(for at in node..max(node, c.tree.node(node).next) { count_of(&c, at) == local }) { continue }
+    let own = c.locals.get(local) else { break }
+    let param = c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), own.label)
+    c.kept.push(&c.turning, Checking.Turned(local = local, first = own.value, param = param))
+    note(&c, local, param)
+  }
+  return Spans.since(at = from, end = c.turning.count)
+}
+
+/// Which value of a count a step of the loop reads or gives: that in front of the loop, that at the start of a turn, or
+/// the one that it is now.
+export enum Part { first param now }
+
+/// Puts one value of each of the counts [all] behind [Checking.Checking.args].
+export positional fn put(c: &Checking.Checking, all: Spans.Span, part: Part) {
+  for k in 0..all.count {
+    let one = c.turning.get(all.at + k) else { return }
+    let now = (c.locals.get(one.local) else Checking.Local()).value
+    c.kept.push(&c.args, if part == .first then one.first else if part == .param then one.param else now)
+  }
+}
+
+/// Ends the loop with the counts [all]: they stand for new values, which are put behind [Checking.Checking.args].
+export positional fn leave(c: &Checking.Checking, all: Spans.Span) {
+  for k in 0..all.count {
+    let one = c.turning.get(all.at + k) else { return }
+    let label = (c.locals.get(one.local) else Checking.Local()).label
+    let value = c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), label)
+    c.kept.push(&c.args, value)
+    note(&c, one.local, value)
+  }
+  c.turning.truncate(all.at)
+}

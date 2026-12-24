@@ -1,0 +1,45 @@
+/// Numbers and texts as the tables of `uses` and `find` have them.
+module Columns
+import Lists
+import Supplies
+import Texts
+
+/// [number] with a comma before each three digits, such as `12,000`.
+export positional fn grouped(r: &Supplies.Supply, number: u64) -> [u8] {
+  let digits = Texts.decimal(number, stack([u8; Texts.longest_number]))
+  let all = stack(Lists.List(u8))
+  for k in 0..length(digits) {
+    if k > 0 and (length(digits) - k) % 3 == 0 { r.push(&all, ',') }
+    r.push(&all, digits[k])
+  }
+  return all.used()
+}
+
+/// [thousandths] as a number with one place behind the point, or without one from [whole] on.
+export positional fn few(r: &Supplies.Supply, thousandths: u64, whole: u64) -> [u8] {
+  if thousandths == 0 { return "0" }
+  if thousandths < 100 { return "<0.1" }
+  if thousandths / 1000 >= whole { return grouped(&r, sat(thousandths + 500) / 1000) }
+  let tenths = (thousandths + 50) / 100
+  let all = stack(Lists.List(u8))
+  r.push_all(&all, grouped(&r, tenths / 10))
+  r.push(&all, '.')
+  r.push(&all, '0' + wrap(u8(tenths % 10)) % 10)
+  return all.used()
+}
+
+// The columns that [text] takes: a byte that goes on a character takes none.
+positional fn width(text: [u8]) -> u64 { return count(for c in text where c & 0xC0 != 0x80) }
+
+/// Puts [text] into a column of [columns], and one blank before it.
+export positional fn right(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8], columns: u32) {
+  for _ in 0..sat(u32(1 + sat(u64(columns) - width(text)))) { r.push(&to, ' ') }
+  r.push_all(&to, text)
+}
+
+/// Puts [text] at the left of a column of [columns], and two blanks before it.
+export positional fn left(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8], columns: u32) {
+  r.push_all(&to, "  ")
+  r.push_all(&to, text)
+  for _ in 0..sat(u32(sat(u64(columns) - width(text)))) { r.push(&to, ' ') }
+}

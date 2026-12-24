@@ -1,0 +1,159 @@
+/// What stands before the point of a call: `x.f(...)` calls the `f` of the module that declares the type of `x`, and
+/// hands `x` to it first. So that type is asked for before any code of `x` is made. What a value is made of says it: a
+/// name, a member, an element, or what a call gives.
+///
+///     w.items[k].write(text)     // `write` of the module with the type of the items.
+module Leads
+import Checking
+import Families
+import Heirs
+import Imports
+import Pir
+import Records
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// The type of what [node] gives, or 0 where what it is made of does not say it.
+export positional fn before(c: &Checking.Checking, node: u32) -> u32 { return nested_before(&c, node) else 0 }
+
+positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let kind = c.kind(node)
+  if kind == .Group and c.count(node) == 1 { return before(&c, c.part(node, 0)) }
+  let what = if kind == .Name or kind == .Select then c.meant(node) else Checking.Meaning()
+  if what.means == .local { return (c.locals.get(what.at) else Checking.Local()).type }
+  if what.means == .constant { return (c.constants.get(what.at) else Checking.Constant()).type.type }
+  let lying = c.lying(what)
+  if lying != 0 { return lying }
+  if what.means == .input and c.plays { return (c.inputs.get(what.at) else Checking.Input()).shows }
+  if what.means != .nothing { return 0 }
+  if kind == .Select and Heirs.is_state(&c, c.part(node, 0)) { return Heirs.field(&c, Records.selected(&c, node)) }
+  if kind == .Select {
+    let run = c.run(Records.selected(&c, node))
+    return first(for one in c.members(led(&c, before(&c, c.part(node, 0)))) where one.name == run { one.type }) else 0
+  }
+  if kind == .Element {
+    let is = c.row(led(&c, before(&c, c.part(node, 0)))).is
+    return if is.form == .view or is.form == .array or is.form == .population then is.of else 0
+  }
+  if kind != .Invoke { return 0 }
+  if c.built_in(node).does == .claim { return claimed(&c, node) }
+  let given_ = given(&c, c.part(node, 0))
+  if given_ != 0 { return c.row(given_).is.of }
+  let to = target(&c, node)
+  if to.means == .type { return (c.structs.get(to.at) else Checking.Struct()).type }
+  return if to.means == .function then shared(&c, to.at) else 0
+}
+
+// The type of `view_from_pointer(&[T], p, n)`, or 0 where `T` is no struct or enum with a name.
+positional fn claimed(c: &Checking.Checking, node: u32) -> u32 {
+  let all = c.part(node, 1)
+  if c.count(all) == 0 { return 0 }
+  let first = c.part(c.part(all, 0), 0)
+  let writes = c.kind(first) == .Unary and c.word(first, 0) == "&"
+  let shape = if writes then c.part(first, 0) else first
+  if c.kind(shape) != .ViewType { return 0 }
+  let one = c.first(shape)
+  if c.kind(one) != .NamedType { return 0 }
+  let what = c.meant(one)
+  let of = if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0
+  if of == 0 { return 0 }
+  return c.entered(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
+}
+
+// The type of what the function [at] gives, whichever instance a call goes to, or 0.
+positional fn shared(c: &Checking.Checking, at: u32) -> u32 {
+  let all = c.versions_of(at)
+  var type: u32 = 0
+  for k in 0..all.count {
+    let own = (c.functions.get(all.at + k) else Checking.Function(outside = "")).gives.type
+    if type != 0 and own != type { return 0 }
+    type = own
+  }
+  return type
+}
+
+/// The type of the function that this one is given and [node] names, or 0.
+export positional fn given(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Name { return 0 }
+  let what = c.meaning(c.name(c.word(node, 0)))
+  let type = (c.locals.get(what.at) else Checking.Local()).type
+  return if what.means == .local and c.row(type).is.form == .behaviour then type else 0
+}
+
+/// The state that the owner [type] leads to, or 0 if its module does not show it.
+export positional fn state_of(c: &Checking.Checking, type: u32) -> u32 {
+  let what = c.meaning(Imports.under(&c, c.text(c.row(type).is.name), "State"))
+  return if what.means == .type then (c.structs.get(what.at) else Checking.Struct()).type else 0
+}
+
+/// Whether [type] is that of an input that is the state of another module.
+export positional fn is_owner(c: &Checking.Checking, type: u32) -> bool { return c.row(type).is.form == .owner }
+
+/// The struct behind the reference or the owner [type], or [type] itself if it is neither.
+export positional fn led(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  if is.form == .owner { return state_of(&c, type) }
+  return if is.form == .reference then is.of else type
+}
+
+/// Whether [type] is one whose module may have functions for it.
+export positional fn leads(c: &Checking.Checking, type: u32) -> bool {
+  let form = c.row(led(&c, type)).is.form
+  return form == .record or form == .choice or is_owner(&c, type)
+}
+
+/// The type of what stands before the point in `x.f(...)`, as far as it says which module has `f`: of several structs
+/// in a family any.
+export positional fn leader(c: &Checking.Checking, node: u32) -> u32 {
+  let own = before(&c, node)
+  if own != 0 { return own }
+  var at = node
+  while c.kind(at) == .Group and c.count(at) == 1 bound nowhere { at = c.part(at, 0) }
+  if c.kind(at) != .Invoke { return 0 }
+  let what = if c.kind(c.part(at, 0)) == .Name then c.called(c.name(c.word(c.part(at, 0), 0)))
+      else c.meant(c.part(at, 0))
+  if what.means == .family { return Families.some(&c, what.name) }
+  if what.means != .function { return 0 }
+  let all = c.versions_of(what.at)
+  var type: u32 = 0
+  for k in 0..all.count {
+    let gives = (c.functions.get(all.at + k) else Checking.Function(outside = "")).gives.type
+    if type != 0 and gives != type and not Families.are_kin(&c, type, gives) { return 0 }
+    type = gives
+  }
+  return type
+}
+
+/// What the call [node] calls. For `x.f(...)` that is the `f` of the module that declares the type of `x`.
+export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meaning {
+  let callee = c.part(node, 0)
+  if c.kind(callee) == .Name { return c.called(c.name(c.word(callee, 0))) }
+  if c.kind(callee) != .Select { return Checking.Meaning() }
+  let what = c.meant(callee)
+  if what.means != .nothing { return what }
+  let own = leader(&c, c.part(callee, 0))
+  let type = if is_owner(&c, own) then own else led(&c, own)
+  return if leads(&c, type) then of(&c, type, Records.selected(&c, callee)) else Checking.Meaning()
+}
+
+/// Whether [node] is a call of the `tick` of the module, which a test makes.
+export positional fn is_tick(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.kind(c.part(node, 0)) != .Name or c.word(node, 0) != "tick" { return false }
+  return c.called(c.name("tick")).hides == .function
+}
+
+/// The name of the function by which an input with the record [type] asks another world, such as `Tide_cast'ask`.
+export positional fn asking(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  return c.name(c.kept.joined([c.text(is.home), "_", c.text(is.name), "'ask"]))
+}
+
+/// The function [name] of the module that declares [type], or whose state it is.
+export positional fn of(c: &Checking.Checking, type: u32, name: [u8]) -> Checking.Meaning {
+  let is = c.row(type).is
+  if is.marks & .asks != .none { return if name == "ask" then c.called(asking(&c, type)) else Checking.Meaning() }
+  let home = c.text(if is.form == .owner then is.name else is.home)
+  return c.called(if home == "" then c.name(name) else Imports.under(&c, home, name))
+}

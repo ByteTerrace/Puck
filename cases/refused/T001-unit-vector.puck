@@ -1,0 +1,24 @@
+// `unit_vector` takes a vector of `fixed64` or `unit64`, and gives one of `unit64`.
+module Single
+fn single(v: fixed64) -> unit64 {
+  // says T001 placeholder
+  return unit_vector(v)
+}
+
+module Whole
+fn whole(v: i64x2) -> unit64x2 {
+  // says T001 placeholder
+  return unit_vector(v)
+}
+
+module Short
+fn short(v: fixed32x2) -> unit64x2 {
+  // says T001 placeholder
+  return unit_vector(v)
+}
+
+module Longer
+fn longer(v: fixed64x2) -> fixed64x2 {
+  // says T001 placeholder
+  return unit_vector(v)
+}

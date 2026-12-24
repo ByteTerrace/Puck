@@ -1,0 +1,64 @@
+/// Unit directions and rotations in the plane, as (cosine, sine) of an angle from positive x toward positive y.
+module Headings
+import Angles
+import Vectors
+
+// How far two results may be apart that would be equal without rounding: twice the most that a search over six million pairs
+// found.
+const tolerance: unit64 = unit_from_raw(8)
+
+/// Returns the unit heading [turns] turns from positive x toward positive y.
+export fn from_angle(turns: T) -> Tx2 where T in unit64, float32 {
+  return (Angles.cos(turns = turns), Angles.sin(turns = turns))
+}
+
+example { from_angle(turns = 0.25) == (0, 1) }
+
+/// Returns the inverse rotation of unit heading [h].
+export fn inverse(h: Tx2) -> Tx2 where T in unit64, float32 { return (h.x, -h.y) }
+
+identity(h: Tx2 in -1..=1) { inverse(h = inverse(h = h)) => h }
+
+property(turns: unit64) {
+  let h = from_angle(turns = turns)
+  all(abs(compose(a = h, b = inverse(h = h)) - (1, 0)) <= tolerance)
+}
+
+/// Composes rotations [a] and [b]. Their order makes no difference.
+export fn compose(a: Tx2, b: Tx2) -> Tx2 where T in unit64, float32 {
+  return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x)
+}
+
+property(a: unit64, b: unit64) {
+  let h = compose(a = from_angle(turns = a), b = from_angle(turns = b))
+  all(abs(h - from_angle(turns = wrap(a + b))) <= tolerance)
+}
+
+/// Rotates [v] by unit heading [h]. In fixed point each lane is rounded once and saturates.
+export fn rotate_vector(h: unit(T)x2, v: Tx2) -> Tx2 where T in fixed64, float32 {
+  return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y)
+}
+
+// Two halves of an odd number of steps are that number again only if nothing is rounded before the sum.
+identity(x: T) { rotate_vector(h = (0.5, 0.5), v = (x, x)) == (0, x) }
+
+property(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {
+  let h = from_angle(turns = turns)
+  let back = rotate_vector(h = inverse(h = h), v = rotate_vector(h = h, v = v))
+  Vectors.distance(a = back, b = v) < 0.001
+}
+
+example { rotate_vector(h = (0, 1), v = (3, 1)) == (-1, 3) }
+
+/// Returns the rotation from the direction of [a] to that of [b], or `none` if either vector is zero. In shaders it is
+/// also `none` if a squared length rounds to zero.
+export fn from_to(a: Tx2, b: Tx2) -> unit(T)x2? where T in fixed64, float32 {
+  let from = Vectors.unit(v = a) else { return none }
+  let to = Vectors.unit(v = b) else { return none }
+  return compose(a = inverse(h = from), b = to)
+}
+
+example {
+  let h = from_to(a = (2, 0), b = (0, 7)) else { return }
+  h == (0, 1)
+}

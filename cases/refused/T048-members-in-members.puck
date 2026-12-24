@@ -1,0 +1,54 @@
+// A population lies in a member of another one, or in a struct. It stays where it is, with its number.
+module Copied
+struct Unit { hp: u32 = 1 }
+struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
+state { camps: [Camp; 2] }
+fn copy(own: &State) {
+  // says T048 "is not copied whole"
+  own.camps[0] = own.camps[1]
+}
+
+module Within
+struct Unit { hp: u32 = 1 }
+struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
+state { camps: [Camp; 2] }
+fn copy(own: &State) {
+  // says T048 "is not copied whole"
+  own.camps[0].units = own.camps[1].units
+}
+
+module Given
+struct Unit { hp: u32 = 1 }
+struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
+state { camps: [Camp; 2] spare: [Unit; ..=4] }
+fn begin_with(own: &State) {
+  // says T048 "starts without members"
+  own.camps[0] = Camp(units = own.spare)
+}
+
+module Local
+struct Unit { hp: u32 = 1 }
+struct Camp { units: [Unit; ..=4] gold: u32 = 0 }
+fn march() -> u32 {
+  // says T048 "cannot be a local"
+  var camps: [Camp; ..=2]
+  return camps.count
+}
+
+module Begun
+struct Unit { hp: u32 = 1 }
+state { units: [Unit; ..=4] }
+fn march(own: &State) -> u32 {
+  // says T048 "starts without members"
+  var army: [Unit; ..=4] = own.units
+  return army.count
+}
+
+module Other
+struct Unit { hp: u32 = 1 way: [u32; 4] }
+struct Tree { age: u32 = 1 rings: [u32; 4] }
+state { units: [Unit; ..=4] tree: Tree }
+fn plant(own: &State) {
+  // says T001 "needs `Unit` here"
+  own.units.add(own.tree)
+}

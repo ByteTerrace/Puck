@@ -1,0 +1,8 @@
+// A built-in that names its arguments says which name each has.
+module Built
+// says T033 suggestion "Name the argument `leaf`"
+fn features() -> u32 { return cpuid(7, 0).x }
+// says T033 suggestion "The parameter here is `carry`"
+fn added(x: u64, y: u64) -> u64 { return add_carry(a = x, b = y, borrow = false).sum }
+// says T033 suggestion "`sqrt` takes arguments without names"
+fn root(x: fixed64) -> fixed64 { return sqrt(x = x) }

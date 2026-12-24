@@ -1,0 +1,7 @@
+module Reversed
+// says R021 placeholder
+struct Box { low: i32x2 = (0, 2) high: i32x2 = (1, 1) } where all(low <= high)
+state { box: Box }
+pass values: compute(2) {
+  kernel(i: element_index) -> i32 { return latest(box.low)[i] }
+}

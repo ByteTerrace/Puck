@@ -1,0 +1,53 @@
+# The node
+
+[Scheduler](scheduler.puck) owns the world table. Publish each [handoff word](../../spec/pir.md#34-words-that-threads-share)
+last, then ring the receiving thread’s bell. Keep idle worlds out of the cost of an
+[instant](../../spec/input.md#5-ports). Each group of 64 places has a next deadline
+and [sets](worldsets.puck) of participants. Use `become` for a world, `hand` for its
+candidate and `call_worker` for new work. Bypassing them can leave a world asleep.
+
+## World and candidate states
+
+| World | Who moves it here | What happens next |
+|---|---|---|
+| preparing | Boot or tick thread | The worker prepares the first plan or frees the place |
+| active | Tick thread | Tick when due |
+| dormant | Tick thread at end of replay | Keep the last state and scene |
+| stopped | Tick thread on [failure](../../spec/plan.md#a-tick-that-fails) | The worker must log the fault before an edit can resume the world |
+| stopped | Tick thread at startup if the save [cannot migrate](../../spec/plan.md#6-migration-programs) to the offered plan | The next edit retries migration (`catch_up`) |
+| pattern | Tick thread while a port [starts worlds](../../spec/input.md#a-question-that-starts-a-world) | Take edits without ticking |
+| leaving | Tick thread or worker when the question closes | The worker frees memory |
+| gone | Worker | The save thread removes the index entry and frees the place |
+
+| Candidate | Who moves it here | What happens next |
+|---|---|---|
+| made | Worker | Wait for every plan of this edit |
+| ready | Worker | Switch at the scheduled tick, or later for a live edit. `brought` means the worker already migrated the state. |
+| moved | Tick thread | State has migrated. The first tick is pending |
+| switched or refused | Tick thread or worker | Report the outcome and clear the candidate |
+| missed | Tick thread | Report the missed deadline and discard the generation |
+
+On every wake reclaim for all worlds first (`collect_all`), before [admitting offers](../../spec/budget.md).
+A later world can free a place for an earlier one. Each world has three generation
+slots. Keep pool offsets in state. Migrate into a fresh arena so refusal needs no undo.
+
+## The window
+
+The [platform](../os/win/README.md) thread owns the window. It keeps pumping
+through the last presentation and swapchain worker shutdown. Close the GPU
+before destroying the window. Treat external destruction or a lost X connection
+as a close. On [display failure](../../spec/frame.md#5-the-frame-thread),
+checkpoint and leave the diagnostic last for the stub.
+
+Enable `watch` before reading scenes. Advance `drawn` only when the GPU releases
+all older scenes. A refused program can release them because the fallback owns
+its storage. Disable `watch` on the last release to wake the worker even if no
+further frame runs. The window follows the [first player](../../spec/input.md#where-a-player-is), so watch the
+world that it leaves until no frame reads it. Scene numbers count for the whole node. See [frame slots](../../spec/layout.md#10-present-blocks-and-snapshot-tags).
+
+## Quit and resume
+
+Settle [resumed saves](../../spec/input.md#4-lease-and-checkpoint) and initial
+edits before the first tick. Check quit before each instant, even when catching up.
+Wait for both platform and worker. Finish the [save protocol](../../spec/abi.md#5-the-hosttable-v1)
+before the final checkpoint, even when a periodic save covers that tick.

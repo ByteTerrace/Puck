@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says L009 placeholder "bytes == "
+fn f() -> [u8] { return 'é' }

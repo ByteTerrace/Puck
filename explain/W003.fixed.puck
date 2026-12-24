@@ -1,0 +1,9 @@
+module Lift
+struct Lever { held: u16 }
+input lever: Lever
+world Hall {
+  rate 60
+  seat pad
+  Lift(lever = pad)
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

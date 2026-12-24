@@ -1,0 +1,141 @@
+module IntegerEnds
+
+const lo_i8: i8 = -128
+const hi_i8: i8 = 127
+const less_i8: i8 = hi_i8 - 1
+fn keep_i8(x: i8 in least(i8)..=greatest(i8)) -> i8 { return x }
+example {
+  keep_i8(x = lo_i8) == least(i8)
+  keep_i8(x = hi_i8) == greatest(i8)
+  less_i8 < hi_i8 and wrap(i8(lo_i8)) == least(i8)
+  wrap(u8(hi_i8)) == 127
+}
+fn f_i8(x: i8) -> i8 where x >= least(i8) and x <= greatest(i8) { return x }
+
+const lo_u8: u8 = 0
+const hi_u8: u8 = 255
+const less_u8: u8 = hi_u8 - 1
+fn keep_u8(x: u8 in least(u8)..=greatest(u8)) -> u8 { return x }
+example {
+  keep_u8(x = lo_u8) == least(u8)
+  keep_u8(x = hi_u8) == greatest(u8)
+  less_u8 < hi_u8 and wrap(u8(lo_u8)) == least(u8)
+  wrap(u8(hi_u8)) == 255
+}
+fn f_u8(x: u8) -> u8 where x >= least(u8) and x <= greatest(u8) { return x }
+
+const lo_i16: i16 = -32768
+const hi_i16: i16 = 32767
+const less_i16: i16 = hi_i16 - 1
+fn keep_i16(x: i16 in least(i16)..=greatest(i16)) -> i16 { return x }
+example {
+  keep_i16(x = lo_i16) == least(i16)
+  keep_i16(x = hi_i16) == greatest(i16)
+  less_i16 < hi_i16 and wrap(i16(lo_i16)) == least(i16)
+  wrap(u8(hi_i16)) == 255
+}
+fn f_i16(x: i16) -> i16 where x >= least(i16) and x <= greatest(i16) { return x }
+
+const lo_u16: u16 = 0
+const hi_u16: u16 = 65535
+const less_u16: u16 = hi_u16 - 1
+fn keep_u16(x: u16 in least(u16)..=greatest(u16)) -> u16 { return x }
+example {
+  keep_u16(x = lo_u16) == least(u16)
+  keep_u16(x = hi_u16) == greatest(u16)
+  less_u16 < hi_u16 and wrap(u16(lo_u16)) == least(u16)
+  wrap(u8(hi_u16)) == 255
+}
+fn f_u16(x: u16) -> u16 where x >= least(u16) and x <= greatest(u16) { return x }
+
+const lo_i32: i32 = -2147483648
+const hi_i32: i32 = 2147483647
+const less_i32: i32 = hi_i32 - 1
+fn keep_i32(x: i32 in least(i32)..=greatest(i32)) -> i32 { return x }
+example {
+  keep_i32(x = lo_i32) == least(i32)
+  keep_i32(x = hi_i32) == greatest(i32)
+  less_i32 < hi_i32 and wrap(i32(lo_i32)) == least(i32)
+  wrap(u8(hi_i32)) == 255
+}
+fn f_i32(x: i32) -> i32 where x >= least(i32) and x <= greatest(i32) { return x }
+
+const lo_u32: u32 = 0
+const hi_u32: u32 = 4294967295
+const less_u32: u32 = hi_u32 - 1
+fn keep_u32(x: u32 in least(u32)..=greatest(u32)) -> u32 { return x }
+example {
+  keep_u32(x = lo_u32) == least(u32)
+  keep_u32(x = hi_u32) == greatest(u32)
+  less_u32 < hi_u32 and wrap(u32(lo_u32)) == least(u32)
+  wrap(u8(hi_u32)) == 255
+}
+fn f_u32(x: u32) -> u32 where x >= least(u32) and x <= greatest(u32) { return x }
+
+const lo_i64: i64 = -9223372036854775808
+const hi_i64: i64 = 9223372036854775807
+const less_i64: i64 = hi_i64 - 1
+fn keep_i64(x: i64 in least(i64)..=greatest(i64)) -> i64 { return x }
+example {
+  keep_i64(x = lo_i64) == least(i64)
+  keep_i64(x = hi_i64) == greatest(i64)
+  less_i64 < hi_i64 and wrap(i64(lo_i64)) == least(i64)
+  wrap(u8(hi_i64)) == 255
+}
+fn f_i64(x: i64) -> i64 where x >= least(i64) and x <= greatest(i64) { return x }
+
+const lo_u64: u64 = 0
+const hi_u64: u64 = 18446744073709551615
+const less_u64: u64 = hi_u64 - 1
+fn keep_u64(x: u64 in least(u64)..=greatest(u64)) -> u64 { return x }
+example {
+  keep_u64(x = lo_u64) == least(u64)
+  keep_u64(x = hi_u64) == greatest(u64)
+  less_u64 < hi_u64 and wrap(u64(lo_u64)) == least(u64)
+  wrap(u8(hi_u64)) == 255
+}
+fn f_u64(x: u64) -> u64 where x >= least(u64) and x <= greatest(u64) { return x }
+
+const lo_i128: i128 = -170141183460469231731687303715884105728
+const hi_i128: i128 = 170141183460469231731687303715884105727
+const less_i128: i128 = hi_i128 - 1
+fn keep_i128(x: i128 in least(i128)..=greatest(i128)) -> i128 { return x }
+example {
+  keep_i128(x = lo_i128) == least(i128)
+  keep_i128(x = hi_i128) == greatest(i128)
+  less_i128 < hi_i128 and wrap(i128(lo_i128)) == least(i128)
+  wrap(u8(hi_i128)) == 255
+}
+
+const lo_u128: u128 = 0
+const hi_u128: u128 = 340282366920938463463374607431768211455
+const less_u128: u128 = hi_u128 - 1
+fn keep_u128(x: u128 in least(u128)..=greatest(u128)) -> u128 { return x }
+example {
+  keep_u128(x = lo_u128) == least(u128)
+  keep_u128(x = hi_u128) == greatest(u128)
+  less_u128 < hi_u128 and wrap(u128(lo_u128)) == least(u128)
+  wrap(u8(hi_u128)) == 255
+}
+
+const lo_i256: i256 = -57896044618658097711785492504343953926634992332820282019728792003956564819968
+const hi_i256: i256 = 57896044618658097711785492504343953926634992332820282019728792003956564819967
+const less_i256: i256 = hi_i256 - 1
+fn keep_i256(x: i256 in least(i256)..=greatest(i256)) -> i256 { return x }
+example {
+  keep_i256(x = lo_i256) == least(i256)
+  keep_i256(x = hi_i256) == greatest(i256)
+  less_i256 < hi_i256 and wrap(i256(lo_i256)) == least(i256)
+  wrap(u8(hi_i256)) == 255
+}
+
+const lo_u256: u256 = 0
+const hi_u256: u256 = 115792089237316195423570985008687907853269984665640564039457584007913129639935
+const less_u256: u256 = hi_u256 - 1
+fn keep_u256(x: u256 in least(u256)..=greatest(u256)) -> u256 { return x }
+example {
+  keep_u256(x = lo_u256) == least(u256)
+  keep_u256(x = hi_u256) == greatest(u256)
+  less_u256 < hi_u256 and wrap(u256(lo_u256)) == least(u256)
+  wrap(u8(hi_u256)) == 255
+}

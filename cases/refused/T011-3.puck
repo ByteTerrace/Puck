@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Gap { a: u8 b: u32 }
+// says T011 placeholder
+fn f(a: [Gap], b: [Gap]) -> bool { return a == b }

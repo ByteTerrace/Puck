@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Box { view: [u8] }
+// says E011 placeholder
+export fn f() -> [u8] { let mine = stack(Box) let w = &mine w.view = stack([u8; 64]) return mine.view }

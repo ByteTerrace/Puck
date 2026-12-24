@@ -1,0 +1,29 @@
+module Main
+struct Unit { hp: u32 = 9 }
+state { units: [Unit; 2] who: Unit? = Unit() main: Unit = Unit() nums: [u32; ..=4] }
+fn hurt(unit: &Unit) { unit.hp = 1 }
+tick {
+  if let seen = who {
+    // says N011 placeholder "Copy `seen` into a `var`, change that, and assign it to `who`"
+    seen.hp = 1
+  }
+  let one = main
+  // says N011 "Assign `main.hp` to change it there"
+  one.hp = 1
+  for i in 0..2 {
+    // says N011 "the counter of a `for` loop"
+    i = 1
+  }
+  for n in nums {
+    // says N011 "Write `for (id, n) in nums` and assign `nums[id] = ... else { continue }`"
+    n = 1
+  }
+}
+fn all(units: [Unit]) {
+  // says N011 "`units` is only read here. Give it the type `&[Unit]`"
+  for u in units { u.hp = 1 }
+}
+fn heal(unit: Unit) {
+  // says N011 "Give `unit` the type `&Unit` to change what the caller has"
+  unit.hp = 9
+}

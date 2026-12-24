@@ -1,0 +1,16 @@
+// edits mend it
+// Only the whole of a place has its limits, so `clamp` with one argument stands nowhere else.
+module Wrong
+fn part(y: fixed64 in 0..=1, x: fixed64) -> fixed64 in 0..=1 {
+  // says R018 placeholder
+  return y * clamp(x)
+}
+fn named(x: fixed64) -> fixed64 in 0..=1 {
+  // says R018 placeholder
+  return abs(clamp(x))
+}
+fn compared(y: u32 in 0..=9, x: i32) -> bool {
+  // says R018 placeholder
+  return y < clamp(x)
+}
+fn whole(x: fixed64, b: bool) -> fixed64 in 0..=1 { return if b then clamp(x) else 1 }

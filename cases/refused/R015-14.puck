@@ -1,0 +1,5 @@
+// edits mend it
+raw module Wrong
+struct Dot { at: fixed64x2 in -1..=1 }
+// says R015 placeholder
+fn f(v: fixed64x2) { let p = Dot(at = v * 2) }

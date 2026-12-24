@@ -1,0 +1,80 @@
+// What a state says of its fields holds where the code of the module lets go of it.
+module Returns
+state { a: u32 in 0..=9 = 5 b: u32 in 0..=9 = 4 } where a + b == 9
+export fn f(own: &State) -> u32 {
+  if own.a == 3 {
+    own.a = 4
+    // says R021 placeholder
+    return 5
+  }
+  return 6
+}
+
+module Hands
+state { a: u32 in 0..=9 = 5 b: u32 in 0..=9 = 4 } where a + b == 9
+fn g(own: &State) { }
+fn f(own: &State) {
+  own.a = 3
+  // says R021 placeholder
+  g(own = &own)
+  own.a = 3
+  own.b = 6
+}
+tick { f(own = &state) }
+
+module Played
+state { a: u32 in 0..=9 = 5 b: u32 in 0..=9 = 4 } where a + b == 9
+fn g(own: &State) { }
+tick {
+  a = 3
+  // says R021 placeholder
+  g(own = &state)
+  a = 3
+  b = 6
+}
+
+module Loops
+state { a: u32 in 0..=9 = 5 b: u32 in 0..=9 = 4 } where a + b == 9
+fn f(own: &State, k: u32 in 0..=9) {
+  for i in 0..k {
+    own.a = i
+    own.b = 9 - i
+  }
+// says R021 placeholder
+}
+tick { f(own = &state, k = 3) }
+
+module Afresh
+state { a: u32 in 0..=9 = 5 b: u32 in 0..=9 = 4 } where a + b == 9
+export fn f(own: &State) {
+  // says R021 placeholder
+  own = State(a = 7)
+  own.a = 3
+  own.b = 6
+}
+
+module Begins
+state { a: u32 in 0..=9 = 5 b: u32 in 0..=9 = 4 } where a + b == 9
+// says R021 placeholder
+begin { a = 4 }
+
+module Ends
+state { a: fixed64 = 1 b: fixed64 = 2 } where a + 1 <= b
+// says R021 placeholder
+export fn f(own: &State, c: fixed64 in 0..=5) { own.a = c own.b = c + 0.5 }
+
+module Beside
+state { a: u32 = 1 b: u32 = 2 } where a < b
+// says R021 placeholder
+export fn f(own: &State, w: &[u8]) { own.a = 5 own.b = 7 for i in 0..length(w) { w[i] = 0 } }
+
+module Maybe
+state { a: u32 = 1 b: u32 = 2 } where a < b
+export fn f(own: &State, k: u32?) {
+  if let x = k { own.a = 5 own.b = 6 }
+// says R021 placeholder
+}
+
+module Starts
+// says R021 placeholder
+state { a: u32 = 5 b: u32 = 3 } where a <= b

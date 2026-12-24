@@ -1,0 +1,1357 @@
+/// The cases on which spec/best.txt timed each function of std, as `workload` blocks: one function a row, whose
+/// parameters are the fields its probe reads at the probe's types and whose body is the probe's own
+/// (design/best/steam/probes.py, branch best-known), and a block that draws what the probe's case maker drew. Its copy
+/// is the source the machines ran, compiled as today, so prices/measured prices it on their cases. Not std: the blocks
+/// say what the probes drew, not what callers give.
+module Best
+
+import Angles
+import Bits
+import Boxes
+import Chance
+import Headings
+import Integers
+import Lattices
+import Morton
+import Noise
+import Rates
+import Rotations
+import Springs
+import Transforms
+import Vectors
+
+// probes.py: cos
+/// The cases on which spec/best.txt timed `Angles.cos`.
+export fn angles_cos(a: unit64) -> i64 {
+  let r = raw(Angles.cos(turns = a))
+  return r
+}
+
+workload(a: unit64) {
+  angles_cos(a = a)
+}
+
+// probes.py: angle_of
+/// The cases on which spec/best.txt timed `Angles.from_vector`.
+export fn angles_from_vector(a: fixed64, b: fixed64) -> i64 {
+  let v = Angles.from_vector(v = (a, b)) else { return 0 }
+  let r = raw(v)
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024) {
+  angles_from_vector(a = a, b = b)
+}
+
+// probes.py: sin
+/// The cases on which spec/best.txt timed `Angles.sin`.
+export fn angles_sin(a: unit64) -> i64 {
+  let r = raw(Angles.sin(turns = a))
+  return r
+}
+
+workload(a: unit64) {
+  angles_sin(a = a)
+}
+
+// probes.py: sincos
+/// The cases on which spec/best.txt timed `Angles.sincos`.
+export fn angles_sincos(a: unit64) -> i64 {
+  let v = Angles.sincos(turns = a)
+  let r = wrap(raw(v.x) + raw(v.y))
+  return r
+}
+
+workload(a: unit64) {
+  angles_sincos(a = a)
+}
+
+// probes.py: sincos_half
+/// The cases on which spec/best.txt timed `Angles.sincos_half`.
+export fn angles_sincos_half(a: unit64) -> i64 {
+  let v = Angles.sincos_half(turns = a)
+  let r = wrap(raw(v.x) + raw(v.y))
+  return r
+}
+
+workload(a: unit64) {
+  angles_sincos_half(a = a)
+}
+
+// probes.py: above
+/// The cases on which spec/best.txt timed `Bits.has_lower_top_bit`.
+export fn bits_has_lower_top_bit(a: u64, b: u64) -> i64 {
+  let r: i64 = if Bits.has_lower_top_bit(a = a, b = b) then 1 else 0
+  return r
+}
+
+workload(a: u64, b: u64) {
+  bits_has_lower_top_bit(a = a, b = b)
+}
+
+// probes.py: bits_between
+/// The cases on which spec/best.txt timed `Bits.prefix_xor`.
+export fn bits_prefix_xor(a: u64) -> i64 {
+  let r = wrap(i64(Bits.prefix_xor(marks = a)))
+  return r
+}
+
+workload(a: u64) {
+  bits_prefix_xor(a = a)
+}
+
+// probes.py: bit_length
+/// The cases on which spec/best.txt timed `Bits.bit_length`.
+export fn bits_bit_length(a: u64) -> i64 {
+  let r = i64(Bits.bit_length(x = a))
+  return r
+}
+
+workload(a_n: i64 in 1..64, a_x: i64) {
+  let a: u64 = wrap(u64(a_x >> (63 - a_n)))
+  bits_bit_length(a = a)
+}
+
+// probes.py: ceil_power
+/// The cases on which spec/best.txt timed `Bits.ceil_power_of_two`.
+export fn bits_ceil_power_of_two(a: u64) -> i64 {
+  let r = wrap(i64(Bits.ceil_power_of_two(x = a)))
+  return r
+}
+
+workload(a_n: i64 in 1..64, a_x: i64) {
+  let a: u64 = wrap(u64(a_x >> (63 - a_n)))
+  bits_ceil_power_of_two(a = a)
+}
+
+// probes.py: fermat
+/// The cases on which spec/best.txt timed `Bits.alternating_mask`.
+export fn bits_alternating_mask(a: u32) -> i64 {
+  let r = wrap(i64(Bits.alternating_mask(block_log2 = clamp(a, 0, 5))))
+  return r
+}
+
+workload(a: u32 in 0..6) {
+  bits_alternating_mask(a = a)
+}
+
+// probes.py: gather2
+/// The cases on which spec/best.txt timed `Bits.gather2`.
+export fn bits_gather2(a: u64) -> i64 {
+  let r = i64(Bits.gather2(x = a))
+  return r
+}
+
+workload(a: u64) {
+  bits_gather2(a = a)
+}
+
+// probes.py: gather3
+/// The cases on which spec/best.txt timed `Bits.gather3`.
+export fn bits_gather3(a: u64) -> i64 {
+  let r = i64(Bits.gather3(x = a))
+  return r
+}
+
+workload(a: u64) {
+  bits_gather3(a = a)
+}
+
+// probes.py: low_mask
+/// The cases on which spec/best.txt timed `Bits.low_mask`.
+export fn bits_low_mask(a: u64) -> i64 {
+  let m: u64 = Bits.low_mask(count = u32(a & 63))
+  let r = wrap(i64(m))
+  return r
+}
+
+workload(a: u64) {
+  bits_low_mask(a = a)
+}
+
+// probes.py: lowest_bit
+/// The cases on which spec/best.txt timed `Bits.lowest_bit`.
+export fn bits_lowest_bit(a: u64) -> i64 {
+  let r = wrap(i64(Bits.lowest_bit(x = a)))
+  return r
+}
+
+workload(a: u64) {
+  bits_lowest_bit(a = a)
+}
+
+// probes.py: reverse
+/// The cases on which spec/best.txt timed `Bits.reverse`.
+export fn bits_reverse(a: u64) -> i64 {
+  let r = wrap(i64(Bits.reverse(x = a)))
+  return r
+}
+
+workload(a: u64) {
+  bits_reverse(a = a)
+}
+
+// probes.py: spread2
+/// The cases on which spec/best.txt timed `Bits.spread2`.
+export fn bits_spread2(a: u32) -> i64 {
+  let r = wrap(i64(Bits.spread2(x = a)))
+  return r
+}
+
+workload(a: u32) {
+  bits_spread2(a = a)
+}
+
+// probes.py: spread3
+/// The cases on which spec/best.txt timed `Bits.spread3`.
+export fn bits_spread3(a: u32) -> i64 {
+  let r = wrap(i64(Bits.spread3(x = a)))
+  return r
+}
+
+workload(a: u32) {
+  bits_spread3(a = a)
+}
+
+// probes.py: triad
+/// The cases on which spec/best.txt timed `Bits.every_third_mask`.
+export fn bits_every_third_mask(a: u32) -> i64 {
+  let r = wrap(i64(Bits.every_third_mask(block_log2 = clamp(a, 0, 5))))
+  return r
+}
+
+workload(a: u32 in 0..6) {
+  bits_every_third_mask(a = a)
+}
+
+// probes.py: around
+/// The cases on which spec/best.txt timed `Boxes.around`.
+export fn boxes_around(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> i64 {
+  let v = Boxes.around(center = (a, b), half = (c, d))
+  let r = wrap(raw(v.minimum.x) + raw(v.minimum.y) + raw(v.maximum.x) + raw(v.maximum.y) * 3)
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024, c: fixed64 in -1024..1024, d: fixed64 in -1024..1024) {
+  boxes_around(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: crossed
+/// The cases on which spec/best.txt timed `Boxes.clip_segment`.
+export fn boxes_clip_segment(
+  a: fixed64,
+  b: fixed64,
+  c: fixed64,
+  d: fixed64,
+  e: fixed64,
+  f: fixed64,
+  g: fixed64,
+  h: fixed64,
+) -> i64 {
+  let s = Boxes.clip_segment(of = Boxes.Box(minimum = (a, b), maximum = (c, d)), from = (e, f), by = (g, h)) else {
+    return 0
+  }
+  let r: i64 = wrap(raw(s.entry) + raw(s.exit))
+  return r
+}
+
+workload(
+  x0: fixed64 in -16..16,
+  y0: fixed64 in -16..16,
+  w0: fixed64 in 0..16,
+  h0: fixed64 in 0..16,
+  fx: fixed64 in -32..32,
+  fy: fixed64 in -32..32,
+  u: fixed64 in 0..1,
+  v: fixed64 in 0..1,
+) {
+  let l0: fixed64x2 = (x0 - w0, y0 - h0)
+  let g0: fixed64x2 = (x0 + w0, y0 + h0)
+  let tx: fixed64 = x0 - w0 + 2 * w0 * u
+  let ty: fixed64 = y0 - h0 + 2 * h0 * v
+  let by: fixed64x2 = (2 * (tx - fx), 2 * (ty - fy))
+  boxes_clip_segment(a = l0.x, b = l0.y, c = g0.x, d = g0.y, e = fx, f = fy, g = by.x, h = by.y)
+}
+
+// probes.py: cut
+/// The cases on which spec/best.txt timed `Boxes.intersection`.
+export fn boxes_intersection(
+  a: fixed64,
+  b: fixed64,
+  c: fixed64,
+  d: fixed64,
+  e: fixed64,
+  f: fixed64,
+  g: fixed64,
+  h: fixed64,
+) -> i64 {
+  let s = Boxes.intersection(
+    a = Boxes.Box(minimum = (a, b), maximum = (c, d)),
+    b = Boxes.Box(minimum = (e, f), maximum = (g, h)),
+  ) else { return 0 }
+  let r = wrap(raw(s.minimum.x) + raw(s.minimum.y) * 3 + raw(s.maximum.x) + raw(s.maximum.y))
+  return r
+}
+
+workload(
+  x0: fixed64 in -16..16,
+  y0: fixed64 in -16..16,
+  w0: fixed64 in 0..16,
+  h0: fixed64 in 0..16,
+  x1: fixed64 in -16..16,
+  y1: fixed64 in -16..16,
+  w1: fixed64 in 0..16,
+  h1: fixed64 in 0..16,
+) {
+  let l0: fixed64x2 = (x0 - w0, y0 - h0)
+  let g0: fixed64x2 = (x0 + w0, y0 + h0)
+  let l1: fixed64x2 = (x1 - w1, y1 - h1)
+  let g1: fixed64x2 = (x1 + w1, y1 + h1)
+  boxes_intersection(a = l0.x, b = l0.y, c = g0.x, d = g0.y, e = l1.x, f = l1.y, g = g1.x, h = g1.y)
+}
+
+// probes.py: grown
+/// The cases on which spec/best.txt timed `Boxes.expanded`.
+export fn boxes_expanded(a: fixed64, b: fixed64, c: fixed64, d: fixed64, e: fixed64) -> i64 {
+  // std grows by a vector now, where the probe gave one number.
+  let s = Boxes.expanded(of = Boxes.Box(minimum = (a, b), maximum = (c, d)), by = (e, e))
+  let r = wrap(raw(s.minimum.x) + raw(s.minimum.y) * 3 + raw(s.maximum.x) + raw(s.maximum.y))
+  return r
+}
+
+workload(
+  a: fixed64 in -1024..1024,
+  b: fixed64 in -1024..1024,
+  c: fixed64 in -1024..1024,
+  d: fixed64 in -1024..1024,
+  e: fixed64 in -1024..1024,
+) {
+  boxes_expanded(a = a, b = b, c = c, d = d, e = e)
+}
+
+// probes.py: holds
+/// The cases on which spec/best.txt timed `Boxes.contains`.
+export fn boxes_contains(a: fixed64, b: fixed64, c: fixed64, d: fixed64, e: fixed64, f: fixed64) -> i64 {
+  let r: i64 = if Boxes.contains(of = Boxes.Box(minimum = (a, b), maximum = (c, d)), point = (e, f)) then 1 else 0
+  return r
+}
+
+workload(
+  x0: fixed64 in -16..16,
+  y0: fixed64 in -16..16,
+  w0: fixed64 in 0..16,
+  h0: fixed64 in 0..16,
+  e: fixed64 in -16..16,
+  f: fixed64 in -16..16,
+) {
+  let l0: fixed64x2 = (x0 - w0, y0 - h0)
+  let g0: fixed64x2 = (x0 + w0, y0 + h0)
+  boxes_contains(a = l0.x, b = l0.y, c = g0.x, d = g0.y, e = e, f = f)
+}
+
+// probes.py: holds_box
+/// The cases on which spec/best.txt timed `Boxes.contains_box`.
+export fn boxes_contains_box(
+  a: fixed64,
+  b: fixed64,
+  c: fixed64,
+  d: fixed64,
+  e: fixed64,
+  f: fixed64,
+  g: fixed64,
+  h: fixed64,
+) -> i64 {
+  let r: i64 = if Boxes.contains_box(
+    of = Boxes.Box(minimum = (a, b), maximum = (c, d)),
+    inner = Boxes.Box(minimum = (e, f), maximum = (g, h)),
+  ) then 1
+      else 0
+  return r
+}
+
+workload(
+  x0: fixed64 in -16..16,
+  y0: fixed64 in -16..16,
+  w0: fixed64 in 0..16,
+  h0: fixed64 in 0..16,
+  x1: fixed64 in -16..16,
+  y1: fixed64 in -16..16,
+  w1: fixed64 in 0..16,
+  h1: fixed64 in 0..16,
+) {
+  let l0: fixed64x2 = (x0 - w0, y0 - h0)
+  let g0: fixed64x2 = (x0 + w0, y0 + h0)
+  let l1: fixed64x2 = (x1 - w1, y1 - h1)
+  let g1: fixed64x2 = (x1 + w1, y1 + h1)
+  boxes_contains_box(a = l0.x, b = l0.y, c = g0.x, d = g0.y, e = l1.x, f = l1.y, g = g1.x, h = g1.y)
+}
+
+// probes.py: is_empty
+/// The cases on which spec/best.txt timed `Boxes.is_empty`.
+export fn boxes_is_empty(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> i64 {
+  let r: i64 = if Boxes.is_empty(of = Boxes.Box(minimum = (a, b), maximum = (c, d))) then 1 else 0
+  return r
+}
+
+workload(
+  x0: fixed64 in -16..16,
+  y0: fixed64 in -16..16,
+  w0: fixed64 in 0..16,
+  h0: fixed64 in 0..16,
+  x1: fixed64 in -16..16,
+  y1: fixed64 in -16..16,
+  w1: fixed64 in 0..16,
+  h1: fixed64 in 0..16,
+) {
+  let l0: fixed64x2 = (x0 - w0, y0 - h0)
+  let g0: fixed64x2 = (x0 + w0, y0 + h0)
+  let l1: fixed64x2 = (x1 - w1, y1 - h1)
+  let g1: fixed64x2 = (x1 + w1, y1 + h1)
+  boxes_is_empty(a = l0.x, b = l0.y, c = g0.x, d = g0.y)
+}
+
+// probes.py: joined
+/// The cases on which spec/best.txt timed `Boxes.union`.
+export fn boxes_union(
+  a: fixed64,
+  b: fixed64,
+  c: fixed64,
+  d: fixed64,
+  e: fixed64,
+  f: fixed64,
+  g: fixed64,
+  h: fixed64,
+) -> i64 {
+  let s = Boxes.union(
+    a = Boxes.Box(minimum = (a, b), maximum = (c, d)),
+    b = Boxes.Box(minimum = (e, f), maximum = (g, h)),
+  )
+  let r = wrap(raw(s.minimum.x) + raw(s.minimum.y) * 3 + raw(s.maximum.x) + raw(s.maximum.y))
+  return r
+}
+
+workload(
+  x0: fixed64 in -16..16,
+  y0: fixed64 in -16..16,
+  w0: fixed64 in 0..16,
+  h0: fixed64 in 0..16,
+  x1: fixed64 in -16..16,
+  y1: fixed64 in -16..16,
+  w1: fixed64 in 0..16,
+  h1: fixed64 in 0..16,
+) {
+  let l0: fixed64x2 = (x0 - w0, y0 - h0)
+  let g0: fixed64x2 = (x0 + w0, y0 + h0)
+  let l1: fixed64x2 = (x1 - w1, y1 - h1)
+  let g1: fixed64x2 = (x1 + w1, y1 + h1)
+  boxes_union(a = l0.x, b = l0.y, c = g0.x, d = g0.y, e = l1.x, f = l1.y, g = g1.x, h = g1.y)
+}
+
+// probes.py: overlap
+/// The cases on which spec/best.txt timed `Boxes.overlap`.
+export fn boxes_overlap(
+  a: fixed64,
+  b: fixed64,
+  c: fixed64,
+  d: fixed64,
+  e: fixed64,
+  f: fixed64,
+  g: fixed64,
+  h: fixed64,
+) -> i64 {
+  let r: i64 = if Boxes.overlap(
+    a = Boxes.Box(minimum = (a, b), maximum = (c, d)),
+    b = Boxes.Box(minimum = (e, f), maximum = (g, h)),
+  ) then 1
+      else 0
+  return r
+}
+
+workload(
+  x0: fixed64 in -16..16,
+  y0: fixed64 in -16..16,
+  w0: fixed64 in 0..16,
+  h0: fixed64 in 0..16,
+  x1: fixed64 in -16..16,
+  y1: fixed64 in -16..16,
+  w1: fixed64 in 0..16,
+  h1: fixed64 in 0..16,
+) {
+  let l0: fixed64x2 = (x0 - w0, y0 - h0)
+  let g0: fixed64x2 = (x0 + w0, y0 + h0)
+  let l1: fixed64x2 = (x1 - w1, y1 - h1)
+  let g1: fixed64x2 = (x1 + w1, y1 + h1)
+  boxes_overlap(a = l0.x, b = l0.y, c = g0.x, d = g0.y, e = l1.x, f = l1.y, g = g1.x, h = g1.y)
+}
+
+// probes.py: below
+/// The cases on which spec/best.txt timed `Chance.below`.
+export fn chance_below(a: u32, b: u32) -> i64 {
+  // std takes n of 1 or more now; the Deck's probe kept it above 0 (spec/best.txt).
+  let r = i64(Chance.below(draw = a, n = max(b, 1)))
+  return r
+}
+
+workload(a: u32, b: u32) {
+  chance_below(a = a, b = b)
+}
+
+// probes.py: cbetween
+/// The cases on which spec/best.txt timed `Chance.uniform`.
+export fn chance_uniform(a: u32x2, b: i32, c: i32) -> i64 {
+  let r = i64(Chance.uniform(draw = a, low = b, high = c))
+  return r
+}
+
+workload(a: u32x2, b: i32 in -1024..1024, c: i32 in 0..2048) {
+  chance_uniform(a = a, b = b, c = c)
+}
+
+// probes.py: chance
+/// The cases on which spec/best.txt timed `Chance.bernoulli`.
+export fn chance_bernoulli(a: u32, b: fixed64) -> i64 {
+  let r: i64 = if Chance.bernoulli(draw = a, probability = b) then 1 else 0
+  return r
+}
+
+workload(a: u32, b: fixed64 in 0..1) {
+  chance_bernoulli(a = a, b = b)
+}
+
+// probes.py: hash2
+/// The cases on which spec/best.txt timed `Lattices.hash2`.
+export fn lattices_hash2(a: i32, b: i32) -> i64 {
+  let r = i64(Lattices.hash2(seed = 7, x = a, y = b))
+  return r
+}
+
+workload(a: i32, b: i32) {
+  lattices_hash2(a = a, b = b)
+}
+
+// probes.py: hash3
+/// The cases on which spec/best.txt timed `Lattices.hash3`.
+export fn lattices_hash3(a: i32, b: i32, c: i32) -> i64 {
+  let r = i64(Lattices.hash3(seed = 7, x = a, y = b, z = c))
+  return r
+}
+
+workload(a: i32, b: i32, c: i32) {
+  lattices_hash3(a = a, b = b, c = c)
+}
+
+// probes.py: h_about
+/// The cases on which spec/best.txt timed `Headings.from_angle`.
+export fn headings_from_angle(a: unit64) -> i64 {
+  let v = Headings.from_angle(turns = a)
+  let r = wrap(raw(v.x) + raw(v.y))
+  return r
+}
+
+workload(a: unit64) {
+  headings_from_angle(a = a)
+}
+
+// probes.py: h_between
+/// The cases on which spec/best.txt timed `Headings.from_to`.
+export fn headings_from_to(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> i64 {
+  let v = Headings.from_to(a = (a, b), b = (c, d)) else { return 0 }
+  let r = wrap(raw(v.x) + raw(v.y))
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024, c: fixed64 in -1024..1024, d: fixed64 in -1024..1024) {
+  headings_from_to(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: h_inverse
+/// The cases on which spec/best.txt timed `Headings.inverse`.
+export fn headings_inverse(a: unit64, b: unit64) -> i64 {
+  let v = Headings.inverse(h = (a, b))
+  let r = wrap(raw(v.x) + raw(v.y))
+  return r
+}
+
+workload(t: unit64) {
+  let h = Angles.sincos(turns = t)
+  headings_inverse(a = h.x, b = h.y)
+}
+
+// probes.py: h_join
+/// The cases on which spec/best.txt timed `Headings.compose`.
+export fn headings_compose(a: unit64, b: unit64, c: unit64, d: unit64) -> i64 {
+  let v = Headings.compose(a = (a, b), b = (c, d))
+  let r = wrap(raw(v.x) + raw(v.y))
+  return r
+}
+
+workload(t: unit64) {
+  let h = Angles.sincos(turns = t)
+  headings_compose(a = h.x, b = h.y, c = h.x, d = h.y)
+}
+
+// probes.py: h_turn
+/// The cases on which spec/best.txt timed `Headings.rotate_vector`.
+export fn headings_rotate_vector(a: unit64, b: unit64, c: fixed64, d: fixed64) -> i64 {
+  let v = Headings.rotate_vector(h = (a, b), v = (c, d))
+  let r = wrap(raw(v.x) + raw(v.y))
+  return r
+}
+
+workload(t: unit64, c: fixed64 in -1024..1024, d: fixed64 in -1024..1024) {
+  let h = Angles.sincos(turns = t)
+  headings_rotate_vector(a = h.x, b = h.y, c = c, d = d)
+}
+
+// probes.py: slope
+/// The cases on which spec/best.txt timed `Noise.value_and_gradient`.
+export fn noise_value_and_gradient(a: fixed64, b: fixed64, c: i64, d: i64) -> i64 {
+  let v = Noise.value_and_gradient(seed = 7, cell = (wrap(i32(c)), wrap(i32(d))), at = (a, b))
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z))
+  return r
+}
+
+workload(a: fixed64 in -128..128, b: fixed64 in -128..128, c: i64 in -1048576..1048576, d: i64 in -1048576..1048576) {
+  noise_value_and_gradient(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: slope3
+/// The cases on which spec/best.txt timed `Noise.value_and_gradient3`.
+export fn noise_value_and_gradient3(a: fixed64, b: fixed64, c: fixed64, d: i64, e: i64, f: i64) -> i64 {
+  let v = Noise.value_and_gradient3(seed = 7, cell = (wrap(i32(d)), wrap(i32(e)), wrap(i32(f))), at = (a, b, c))
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z) + raw(v.w))
+  return r
+}
+
+workload(
+  a: fixed64 in -128..128,
+  b: fixed64 in -128..128,
+  c: fixed64 in -128..128,
+  d: i64 in -1048576..1048576,
+  e: i64 in -1048576..1048576,
+  f: i64 in -1048576..1048576,
+) {
+  noise_value_and_gradient3(a = a, b = b, c = c, d = d, e = e, f = f)
+}
+
+// probes.py: value
+/// The cases on which spec/best.txt timed `Noise.value`.
+export fn noise_value(a: fixed64, b: fixed64, c: i64, d: i64) -> i64 {
+  let r = raw(Noise.value(seed = 7, cell = (wrap(i32(c)), wrap(i32(d))), at = (a, b)))
+  return r
+}
+
+workload(a: fixed64 in -128..128, b: fixed64 in -128..128, c: i64 in -1048576..1048576, d: i64 in -1048576..1048576) {
+  noise_value(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: value3
+/// The cases on which spec/best.txt timed `Noise.value3`.
+export fn noise_value3(a: fixed64, b: fixed64, c: fixed64, d: i64, e: i64, f: i64) -> i64 {
+  let r = raw(Noise.value3(seed = 7, cell = (wrap(i32(d)), wrap(i32(e)), wrap(i32(f))), at = (a, b, c)))
+  return r
+}
+
+workload(
+  a: fixed64 in -128..128,
+  b: fixed64 in -128..128,
+  c: fixed64 in -128..128,
+  d: i64 in -1048576..1048576,
+  e: i64 in -1048576..1048576,
+  f: i64 in -1048576..1048576,
+) {
+  noise_value3(a = a, b = b, c = c, d = d, e = e, f = f)
+}
+
+// probes.py: p_inverse
+/// The cases on which spec/best.txt timed `Transforms.inverse`.
+export fn transforms_inverse(a: unit64, b: unit64, c: unit64, d: unit64, e: fixed64, f: fixed64, g: fixed64) -> i64 {
+  let s = Transforms.inverse(p = Transforms.Transform(position = (e, f, g), rotation = (a, b, c, d)))
+  let v = s.position
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z) + raw(s.rotation.x) + raw(s.rotation.w))
+  return r
+}
+
+workload(
+  qx: unit64,
+  qy: unit64,
+  qz: unit64,
+  qw: unit64,
+  e: fixed64 in -1024..1024,
+  f: fixed64 in -1024..1024,
+  g: fixed64 in -1024..1024,
+) {
+  let q = Vectors.unit(v = (qx, qy, qz, qw)) else { return }
+  transforms_inverse(a = q.x, b = q.y, c = q.z, d = q.w, e = e, f = f, g = g)
+}
+
+// probes.py: p_join
+/// The cases on which spec/best.txt timed `Transforms.compose`.
+export fn transforms_compose(a: unit64, b: unit64, c: unit64, d: unit64, e: fixed64, f: fixed64, g: fixed64) -> i64 {
+  let s = Transforms.compose(
+    a = Transforms.Transform(position = (f, g, e), rotation = (d, a, b, c)),
+    b = Transforms.Transform(position = (e, f, g), rotation = (a, b, c, d)),
+  )
+  let v = s.position
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z) + raw(s.rotation.x) + raw(s.rotation.w))
+  return r
+}
+
+workload(
+  qx: unit64,
+  qy: unit64,
+  qz: unit64,
+  qw: unit64,
+  e: fixed64 in -1024..1024,
+  f: fixed64 in -1024..1024,
+  g: fixed64 in -1024..1024,
+) {
+  let q = Vectors.unit(v = (qx, qy, qz, qw)) else { return }
+  transforms_compose(a = q.x, b = q.y, c = q.z, d = q.w, e = e, f = f, g = g)
+}
+
+// probes.py: p_point_in
+/// The cases on which spec/best.txt timed `Transforms.point_to_local`.
+export fn transforms_point_to_local(
+  a: unit64,
+  b: unit64,
+  c: unit64,
+  d: unit64,
+  e: fixed64,
+  f: fixed64,
+  g: fixed64,
+) -> i64 {
+  let v = Transforms.point_to_local(
+    p = Transforms.Transform(position = (e, f, g), rotation = (a, b, c, d)),
+    v = (f, g, e),
+  )
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z))
+  return r
+}
+
+workload(
+  qx: unit64,
+  qy: unit64,
+  qz: unit64,
+  qw: unit64,
+  e: fixed64 in -1024..1024,
+  f: fixed64 in -1024..1024,
+  g: fixed64 in -1024..1024,
+) {
+  let q = Vectors.unit(v = (qx, qy, qz, qw)) else { return }
+  transforms_point_to_local(a = q.x, b = q.y, c = q.z, d = q.w, e = e, f = f, g = g)
+}
+
+// probes.py: p_point_out
+/// The cases on which spec/best.txt timed `Transforms.point_to_parent`.
+export fn transforms_point_to_parent(
+  a: unit64,
+  b: unit64,
+  c: unit64,
+  d: unit64,
+  e: fixed64,
+  f: fixed64,
+  g: fixed64,
+) -> i64 {
+  let v = Transforms.point_to_parent(
+    p = Transforms.Transform(position = (e, f, g), rotation = (a, b, c, d)),
+    v = (f, g, e),
+  )
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z))
+  return r
+}
+
+workload(
+  qx: unit64,
+  qy: unit64,
+  qz: unit64,
+  qw: unit64,
+  e: fixed64 in -1024..1024,
+  f: fixed64 in -1024..1024,
+  g: fixed64 in -1024..1024,
+) {
+  let q = Vectors.unit(v = (qx, qy, qz, qw)) else { return }
+  transforms_point_to_parent(a = q.x, b = q.y, c = q.z, d = q.w, e = e, f = f, g = g)
+}
+
+// probes.py: way_in
+/// The cases on which spec/best.txt timed `Transforms.direction_to_local`.
+export fn transforms_direction_to_local(
+  a: unit64,
+  b: unit64,
+  c: unit64,
+  d: unit64,
+  e: unit64,
+  f: unit64,
+  g: unit64,
+) -> i64 {
+  let v = Transforms.direction_to_local(
+    p = Transforms.Transform(position = (0, 0, 0), rotation = (a, b, c, d)),
+    d = (e, f, g),
+  )
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z))
+  return r
+}
+
+workload(qx: unit64, qy: unit64, qz: unit64, qw: unit64, dx: unit64, dy: unit64, dz: unit64) {
+  let q = Vectors.unit(v = (qx, qy, qz, qw)) else { return }
+  let d = Vectors.unit(v = (dx, dy, dz)) else { return }
+  transforms_direction_to_local(a = q.x, b = q.y, c = q.z, d = q.w, e = d.x, f = d.y, g = d.z)
+}
+
+// probes.py: way_out
+/// The cases on which spec/best.txt timed `Transforms.direction_to_parent`.
+export fn transforms_direction_to_parent(
+  a: unit64,
+  b: unit64,
+  c: unit64,
+  d: unit64,
+  e: unit64,
+  f: unit64,
+  g: unit64,
+) -> i64 {
+  let v = Transforms.direction_to_parent(
+    p = Transforms.Transform(position = (0, 0, 0), rotation = (a, b, c, d)),
+    d = (e, f, g),
+  )
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z))
+  return r
+}
+
+workload(qx: unit64, qy: unit64, qz: unit64, qw: unit64, dx: unit64, dy: unit64, dz: unit64) {
+  let q = Vectors.unit(v = (qx, qy, qz, qw)) else { return }
+  let d = Vectors.unit(v = (dx, dy, dz)) else { return }
+  transforms_direction_to_parent(a = q.x, b = q.y, c = q.z, d = q.w, e = d.x, f = d.y, g = d.z)
+}
+
+// probes.py: rate60
+/// The cases on which spec/best.txt timed `Rates.step`.
+export fn rates_step(a: fixed64, c: i64 in -4294967295..4294967296) -> i64 {
+  let s = Rates.step(rate = Rates.Rate(remainder = c), per_second = a, hz = 60)
+  let r = wrap(raw(s.step) + s.remainder)
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, c: i64 in -32..32) {
+  rates_step(a = a, c = c)
+}
+
+// probes.py: rate2_60
+/// The cases on which spec/best.txt timed `Rates.step2`.
+export fn rates_step2(
+  a: fixed64,
+  b: fixed64,
+  c: i64 in -4294967295..4294967296,
+  d: i64 in -4294967295..4294967296,
+) -> i64 {
+  let s = Rates.step2(rate = Rates.Rate2(rest = (c, d)), per_second = (a, b), hz = 60)
+  let r = wrap(raw(s.step.x) + raw(s.step.y) + s.rest.x + s.rest.y)
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024, c: i64 in -32..32, d: i64 in -32..32) {
+  rates_step2(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: rate3_60
+/// The cases on which spec/best.txt timed `Rates.step3`.
+export fn rates_step3(
+  a: fixed64,
+  b: fixed64,
+  c: fixed64,
+  d: i64 in -4294967295..4294967296,
+  e: i64 in -4294967295..4294967296,
+  f: i64 in -4294967295..4294967296,
+) -> i64 {
+  let s = Rates.step3(rate = Rates.Rate3(rest = (d, e, f)), per_second = (a, b, c), hz = 60)
+  let r = wrap(raw(s.step.x) + raw(s.step.y) + raw(s.step.z) + s.rest.x + s.rest.y + s.rest.z)
+  return r
+}
+
+workload(
+  a: fixed64 in -1024..1024,
+  b: fixed64 in -1024..1024,
+  c: fixed64 in -1024..1024,
+  d: i64 in -32..32,
+  e: i64 in -32..32,
+  f: i64 in -32..32,
+) {
+  rates_step3(a = a, b = b, c = c, d = d, e = e, f = f)
+}
+
+// probes.py: rate_turn
+/// The cases on which spec/best.txt timed `Rates.step_angle`.
+export fn rates_step_angle(a: unit64, c: i64 in -4294967295..4294967296) -> i64 {
+  let s = Rates.step_angle(rate = Rates.AngularRate(rest = c), per_second = a, hz = 60)
+  let r = wrap(raw(s.step) + s.rest)
+  return r
+}
+
+workload(a: unit64, c: i64 in -32..32) {
+  rates_step_angle(a = a, c = c)
+}
+
+// probes.py: r_about
+/// The cases on which spec/best.txt timed `Rotations.from_axis_angle`.
+export fn rotations_from_axis_angle(a: fixed64, b: fixed64, c: fixed64, d: unit64) -> i64 {
+  let v = Rotations.from_axis_angle(axis = (a, b, c), turns = d) else { return 0 }
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z) + raw(v.w))
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024, c: fixed64 in -1024..1024, d: unit64) {
+  rotations_from_axis_angle(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: r_between
+/// The cases on which spec/best.txt timed `Rotations.from_to`.
+export fn rotations_from_to(a: fixed64, b: fixed64, c: fixed64, d: fixed64, e: fixed64, f: fixed64) -> i64 {
+  let v = Rotations.from_to(a = (a, b, c), b = (d, e, f)) else { return 0 }
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z) + raw(v.w))
+  return r
+}
+
+workload(
+  a: fixed64 in -1024..1024,
+  b: fixed64 in -1024..1024,
+  c: fixed64 in -1024..1024,
+  d: fixed64 in -1024..1024,
+  e: fixed64 in -1024..1024,
+  f: fixed64 in -1024..1024,
+) {
+  rotations_from_to(a = a, b = b, c = c, d = d, e = e, f = f)
+}
+
+// probes.py: r_inverse
+/// The cases on which spec/best.txt timed `Rotations.inverse`.
+export fn rotations_inverse(a: unit64, b: unit64, c: unit64, d: unit64) -> i64 {
+  let v = Rotations.inverse(q = (a, b, c, d))
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z) + raw(v.w))
+  return r
+}
+
+workload(a: unit64, b: unit64, c: unit64, d: unit64) {
+  rotations_inverse(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: r_join
+/// The cases on which spec/best.txt timed `Rotations.compose`.
+export fn rotations_compose(
+  a: unit64,
+  b: unit64,
+  c: unit64,
+  d: unit64,
+  e: unit64,
+  f: unit64,
+  g: unit64,
+  h: unit64,
+) -> i64 {
+  let v = Rotations.compose(a = (a, b, c, d), b = (e, f, g, h))
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z) + raw(v.w))
+  return r
+}
+
+workload(qx: unit64, qy: unit64, qz: unit64, qw: unit64, px: unit64, py: unit64, pz: unit64, pw: unit64) {
+  let q = Vectors.unit(v = (qx, qy, qz, qw)) else { return }
+  let p = Vectors.unit(v = (px, py, pz, pw)) else { return }
+  rotations_compose(a = q.x, b = q.y, c = q.z, d = q.w, e = p.x, f = p.y, g = p.z, h = p.w)
+}
+
+// probes.py: r_turn
+/// The cases on which spec/best.txt timed `Rotations.rotate_vector`.
+export fn rotations_rotate_vector(
+  a: unit64,
+  b: unit64,
+  c: unit64,
+  d: unit64,
+  e: fixed64,
+  f: fixed64,
+  g: fixed64,
+) -> i64 {
+  let v = Rotations.rotate_vector(q = (a, b, c, d), v = (e, f, g))
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z))
+  return r
+}
+
+workload(
+  qx: unit64,
+  qy: unit64,
+  qz: unit64,
+  qw: unit64,
+  e: fixed64 in -1024..1024,
+  f: fixed64 in -1024..1024,
+  g: fixed64 in -1024..1024,
+) {
+  let q = Vectors.unit(v = (qx, qy, qz, qw)) else { return }
+  rotations_rotate_vector(a = q.x, b = q.y, c = q.z, d = q.w, e = e, f = f, g = g)
+}
+
+// probes.py: follow
+/// The cases on which spec/best.txt timed `Springs.follow`.
+export fn springs_follow(
+  a: fixed64,
+  b: fixed64,
+  c: fixed64,
+  d: fixed64,
+  e: fixed64,
+  f: fixed64,
+  g: unit64,
+  h: unit64,
+) -> i64 {
+  let s = Springs.follow(
+    spring = Springs.Spring(position = a, target = b, drift = c, rest = d),
+    target = e,
+    frequency_hz = f,
+    bounce = clamp(g, 0, 0.9),
+    response = h,
+    ticks_per_second = 60,
+  )
+  let r = wrap(raw(s.position) + raw(s.drift) + raw(s.rest))
+  return r
+}
+
+workload(
+  a: fixed64 in -1024..1024,
+  b: fixed64 in -1024..1024,
+  c: fixed64 in -256..256,
+  d: fixed64 in -0.5..0.5,
+  e: fixed64 in -1024..1024,
+  f: fixed64 in 0.5..4,
+  g: unit64 in 0..1,
+  h: unit64 in -0.5..0.5,
+) {
+  springs_follow(a = a, b = b, c = c, d = d, e = e, f = f, g = g, h = h)
+}
+
+// probes.py: cross
+/// The cases on which spec/best.txt timed `Vectors.cross`.
+export fn vectors_cross(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> i64 {
+  let r = raw(Vectors.cross(a = (a, b), b = (c, d)))
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024, c: fixed64 in -1024..1024, d: fixed64 in -1024..1024) {
+  vectors_cross(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: cross3
+/// The cases on which spec/best.txt timed `Vectors.cross3`.
+export fn vectors_cross3(a: fixed64, b: fixed64, c: fixed64, d: fixed64, e: fixed64, f: fixed64) -> i64 {
+  let v = Vectors.cross3(a = (a, b, c), b = (d, e, f))
+  let r = wrap(raw(v.x) + raw(v.y) + raw(v.z))
+  return r
+}
+
+workload(
+  a: fixed64 in -1024..1024,
+  b: fixed64 in -1024..1024,
+  c: fixed64 in -1024..1024,
+  d: fixed64 in -1024..1024,
+  e: fixed64 in -1024..1024,
+  f: fixed64 in -1024..1024,
+) {
+  vectors_cross3(a = a, b = b, c = c, d = d, e = e, f = f)
+}
+
+// probes.py: distance
+/// The cases on which spec/best.txt timed `Vectors.distance`.
+export fn vectors_distance(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> i64 {
+  let r = raw(Vectors.distance(a = (a, b), b = (c, d)))
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024, c: fixed64 in -1024..1024, d: fixed64 in -1024..1024) {
+  vectors_distance(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: dot
+/// The cases on which spec/best.txt timed `Vectors.dot`.
+export fn vectors_dot(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> i64 {
+  let r = raw(Vectors.dot(a = (a, b), b = (c, d)))
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024, c: fixed64 in -1024..1024, d: fixed64 in -1024..1024) {
+  vectors_dot(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: magnitude
+/// The cases on which spec/best.txt timed `Vectors.magnitude`.
+export fn vectors_magnitude(a: fixed64, b: fixed64) -> i64 {
+  let r = raw(Vectors.magnitude(v = (a, b)))
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024) {
+  vectors_magnitude(a = a, b = b)
+}
+
+// probes.py: mix
+/// The cases on which spec/best.txt timed `Vectors.mix`.
+export fn vectors_mix(a: fixed64, b: fixed64, c: fixed64, d: fixed64, e: fixed64) -> i64 {
+  let v = Vectors.mix(a = (a, b), b = (c, d), t = e)
+  let r = wrap(raw(v.x) + raw(v.y))
+  return r
+}
+
+workload(
+  a: fixed64 in -1024..1024,
+  b: fixed64 in -1024..1024,
+  c: fixed64 in -1024..1024,
+  d: fixed64 in -1024..1024,
+  e: fixed64 in 0..1,
+) {
+  vectors_mix(a = a, b = b, c = c, d = d, e = e)
+}
+
+// probes.py: unit2
+/// The cases on which spec/best.txt timed `Vectors.unit`.
+export fn vectors_unit(a: fixed64, b: fixed64) -> i64 {
+  let v = Vectors.unit(v = (a, b)) else { return 0 }
+  let r = wrap(raw(v.x) + raw(v.y))
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024) {
+  vectors_unit(a = a, b = b)
+}
+
+// probes.py: within
+/// The cases on which spec/best.txt timed `Vectors.within_distance`.
+export fn vectors_within_distance(a: fixed64, b: fixed64, c: fixed64, d: fixed64, e: fixed64) -> i64 {
+  let r: i64 = if Vectors.within_distance(a = (a, b), b = (c, d), radius = e) then 1 else 0
+  return r
+}
+
+workload(
+  a: fixed64 in -16..16,
+  b: fixed64 in -16..16,
+  c: fixed64 in -16..16,
+  d: fixed64 in -16..16,
+  e: fixed64 in 0..32,
+) {
+  vectors_within_distance(a = a, b = b, c = c, d = d, e = e)
+}
+
+// probes.py: align_down
+/// The cases on which spec/best.txt timed `Integers.align_down`.
+export fn integers_align_down(a: u64, b: u64) -> i64 {
+  let r = wrap(i64(Integers.align_down(x = a, to = max(b, 1))))
+  return r
+}
+
+workload(a_x: i64 in -1099511627776..1099511627776, b: u64 in 1..1000) {
+  integers_align_down(a = wrap(u64(a_x)), b = b)
+}
+
+// probes.py: align_up
+/// The cases on which spec/best.txt timed `Integers.align_up`.
+export fn integers_align_up(a: u64, b: u64) -> i64 {
+  // std gives none past the end of the type now.
+  let up = Integers.align_up(x = a & 0xFFFFFFFF, to = (b & 0xFFFF) + 1) else { return 0 }
+  let r = wrap(i64(up))
+  return r
+}
+
+workload(a: u64, b: u64) {
+  integers_align_up(a = a, b = b)
+}
+
+// probes.py: ceil_divide
+/// The cases on which spec/best.txt timed `Integers.ceil_divide`.
+export fn integers_ceil_divide(a: u64, b: u64) -> i64 {
+  let r = wrap(i64(Integers.ceil_divide(a = a, b = max(b, 1))))
+  return r
+}
+
+workload(a_x: i64 in -1099511627776..1099511627776, b: u64 in 1..1000) {
+  integers_ceil_divide(a = wrap(u64(a_x)), b = b)
+}
+
+// probes.py: floor_divide
+/// The cases on which spec/best.txt timed `Integers.floor_divide`.
+export fn integers_floor_divide(a: i64, b: i64) -> i64 {
+  let r = Integers.floor_divide(a = a, b = max(b, 1))
+  return r
+}
+
+workload(a_x: i64 in -1099511627776..1099511627776, b: i64 in 1..1000) {
+  integers_floor_divide(a = a_x, b = b)
+}
+
+// probes.py: floor_modulo
+/// The cases on which spec/best.txt timed `Integers.floor_modulo`.
+export fn integers_floor_modulo(a: i64, b: i64) -> i64 {
+  let r = Integers.floor_modulo(a = a, b = max(b, 1))
+  return r
+}
+
+workload(a_x: i64 in -1099511627776..1099511627776, b: i64 in 1..1000) {
+  integers_floor_modulo(a = a_x, b = b)
+}
+
+// probes.py: inverse
+/// The cases on which spec/best.txt timed `Integers.inverse_mod_power_of_two`.
+export fn integers_inverse_mod_power_of_two(a: u64) -> i64 {
+  let r = wrap(i64(Integers.inverse_mod_power_of_two(n = a)))
+  return r
+}
+
+workload(x: i64 in -4611686018427387904..4611686018427387904) {
+  integers_inverse_mod_power_of_two(a = wrap(u64(x * 2 + 1)))
+}
+
+// probes.py: before2
+/// The cases on which spec/best.txt timed `Morton.is_less2`.
+export fn morton_is_less2(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> i64 {
+  let r: i64 = if Morton.is_less2(a = (a, b), b = (c, d)) then 1 else 0
+  return r
+}
+
+workload(a: fixed64 in -1024..1024, b: fixed64 in -1024..1024, c: fixed64 in -1024..1024, d: fixed64 in -1024..1024) {
+  morton_is_less2(a = a, b = b, c = c, d = d)
+}
+
+// probes.py: before3
+/// The cases on which spec/best.txt timed `Morton.is_less3`.
+export fn morton_is_less3(a: fixed64, b: fixed64, c: fixed64, d: fixed64, e: fixed64, f: fixed64) -> i64 {
+  let r: i64 = if Morton.is_less3(a = (a, b, c), b = (d, e, f)) then 1 else 0
+  return r
+}
+
+workload(
+  a: fixed64 in -1024..1024,
+  b: fixed64 in -1024..1024,
+  c: fixed64 in -1024..1024,
+  d: fixed64 in -1024..1024,
+  e: fixed64 in -1024..1024,
+  f: fixed64 in -1024..1024,
+) {
+  morton_is_less3(a = a, b = b, c = c, d = d, e = e, f = f)
+}
+
+// probes.py: cell2
+/// The cases on which spec/best.txt timed `Morton.decode2`.
+export fn morton_decode2(a: u64) -> i64 {
+  let v = Morton.decode2(key = a)
+  let r = i64(v.x) + i64(v.y)
+  return r
+}
+
+workload(a: u64) {
+  morton_decode2(a = a)
+}
+
+// probes.py: cell3
+/// The cases on which spec/best.txt timed `Morton.decode3`.
+export fn morton_decode3(a: u64) -> i64 {
+  let v = Morton.decode3(key = a >> 1)
+  let r = i64(v.x) + i64(v.y) + i64(v.z)
+  return r
+}
+
+workload(a: u64) {
+  morton_decode3(a = a)
+}
+
+// probes.py: key2
+/// The cases on which spec/best.txt timed `Morton.encode2`.
+export fn morton_encode2(a: i32, b: i32) -> i64 {
+  let r = wrap(i64(Morton.encode2(cell = (a, b))))
+  return r
+}
+
+workload(a: i32, b: i32) {
+  morton_encode2(a = a, b = b)
+}
+
+// probes.py: key3
+/// The cases on which spec/best.txt timed `Morton.encode3`.
+export fn morton_encode3(a: i32, b: i32, c: i32) -> i64 {
+  let x: i32 in -1048576..1048576 = clamp(a)
+  let y: i32 in -1048576..1048576 = clamp(b)
+  let z: i32 in -1048576..1048576 = clamp(c)
+  let r = wrap(i64(Morton.encode3(cell = (x, y, z))))
+  return r
+}
+
+workload(a: i32 in -1048576..1048576, b: i32 in -1048576..1048576, c: i32 in -1048576..1048576) {
+  morton_encode3(a = a, b = b, c = c)
+}
+
+// probes.py: level2
+/// The cases on which spec/best.txt timed `Morton.level2`.
+export fn morton_level2(a: u64, b: u64) -> i64 {
+  let r = i64(Morton.level2(a = a, b = b))
+  return r
+}
+
+workload(a_n: i64 in 1..64, a_x: i64, b_n: i64 in 1..64, b_x: i64) {
+  let a: u64 = wrap(u64(a_x >> (63 - a_n)))
+  let b: u64 = wrap(u64(b_x >> (63 - b_n)))
+  morton_level2(a = a, b = b)
+}
+
+// probes.py: level3
+/// The cases on which spec/best.txt timed `Morton.level3`.
+export fn morton_level3(a: u64, b: u64) -> i64 {
+  let r = i64(Morton.level3(a = a >> 1, b = b >> 1))
+  return r
+}
+
+workload(a_n: i64 in 1..64, a_x: i64, b_n: i64 in 1..64, b_x: i64) {
+  let a: u64 = wrap(u64(a_x >> (63 - a_n)))
+  let b: u64 = wrap(u64(b_x >> (63 - b_n)))
+  morton_level3(a = a, b = b)
+}
+
+// probes.py: next2
+/// The cases on which spec/best.txt timed `Morton.next_in_box2`.
+export fn morton_next_in_box2(a: u64, b: u64, c: u64) -> i64 {
+  let s = Morton.next_in_box2(key = a, low = b, high = c) else { return 0 }
+  let r = wrap(i64(s))
+  return r
+}
+
+workload(lo0: u32 in 0..1048576, up0: u32 in 1..64, lo1: u32 in 0..1048576, up1: u32 in 1..64, t: u64) {
+  let hi0: u32 = lo0 + up0
+  let hi1: u32 = lo1 + up1
+  let low: u64 = Bits.spread2(x = lo0) | (Bits.spread2(x = lo1) << 1)
+  let high: u64 = Bits.spread2(x = hi0) | (Bits.spread2(x = hi1) << 1)
+  let span: u64 in 1.. = high - low else { return }
+  let key: u64 = low + t % span else { return }
+  morton_next_in_box2(a = key, b = low, c = high)
+}
+
+// probes.py: next3
+/// The cases on which spec/best.txt timed `Morton.next_in_box3`.
+export fn morton_next_in_box3(a: u64, b: u64, c: u64) -> i64 {
+  let s = Morton.next_in_box3(
+    key = a & 0x7FFFFFFFFFFFFFFF,
+    low = b & 0x7FFFFFFFFFFFFFFF,
+    high = c & 0x7FFFFFFFFFFFFFFF,
+  ) else {
+    return 0
+  }
+  let r = wrap(i64(s))
+  return r
+}
+
+workload(
+  lo0: u32 in 0..1048576,
+  up0: u32 in 1..64,
+  lo1: u32 in 0..1048576,
+  up1: u32 in 1..64,
+  lo2: u32 in 0..1048576,
+  up2: u32 in 1..64,
+  t: u64,
+) {
+  let hi0: u32 = lo0 + up0
+  let hi1: u32 = lo1 + up1
+  let hi2: u32 = lo2 + up2
+  let low: u64 = Bits.spread3(x = lo0) | (Bits.spread3(x = lo1) << 1) | (Bits.spread3(x = lo2) << 2)
+  let high: u64 = Bits.spread3(x = hi0) | (Bits.spread3(x = hi1) << 1) | (Bits.spread3(x = hi2) << 2)
+  let span: u64 in 1.. = high - low else { return }
+  let key: u64 = low + t % span else { return }
+  morton_next_in_box3(a = key, b = low, c = high)
+}

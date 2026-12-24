@@ -1,0 +1,30 @@
+module Duel
+export state { left: u32 = 9 }
+export script play(red: u32, blue: u32) -> u32 {
+  wait 3 seconds
+  return if red > blue then red else blue
+}
+world duel {
+  rate 60
+  Duel()
+  export left = Duel.left
+  export play = Duel.play
+  budget { cpu 8 KiB, gpu 1 MiB }
+}
+
+module Hall
+import Duel
+input duel: Duel.play
+input left: u32?
+state { best: u32 = 0 }
+tick {
+  if let winner = duel.answer { best = winner }
+  if best == 0 and not duel.waits { let _ = duel.ask(red = 3, blue = 5) }
+}
+world hall {
+  rate 60
+  port duel from new duel.play
+  port left from new duel.left  // says W015
+  Hall(duel = duel, left = left)
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

@@ -1,0 +1,339 @@
+/// Makes a program out of an entry module and all that it imports: one module of all of them ([Merged]), the versions
+/// that its calls ask for ([Supplied]), small functions put into their callers ([Inliner]), the machine code
+/// ([Linker]), and what the writers of files take ([Executables.Image]).
+///
+///     work.open(system = .windows, by = &by)
+///     work.begin("Game")
+///     work.join("Lists")
+///     session.hand_over(reached, &work.merge)
+///     let file = work.write(who = &who, window = false, told = &told)
+///     work.close()
+raw module Programs
+import Arenas
+import Backend
+import Blocks
+import CodeAhead
+import Edited
+import Elf
+import Executables
+import Inliner
+import KeptSteps
+import Linker
+import Lists
+import Merged
+import Pages
+import Pe
+import Pir
+import Resources
+import Selection
+import Spans
+import Stores
+import Supplied
+import Swaps
+import Texts
+import Verifier
+
+const nowhere: u32 = Pir.nowhere
+
+/// The system that starts the program.
+export enum System: u8 { windows = 0 linux = 1 }
+
+/// What was just done on the way to a program.
+export enum Phase: u32 {
+  versions = 0  /// The versions of functions that its calls ask for are made.
+  inlined = 1   /// Small functions stand in those that call them.
+  blocks = 2    /// Large values go by their addresses.
+  verified = 3  /// The module is found right.
+  linked = 4    /// The machine code is made and has its place.
+}
+
+/// Who wants to know when a [Phase] ends: the address of a `fn(given: u64, phase: u32)`, or 0 for nobody, and what that
+/// gets.
+export struct Watch { call: u64 = 0 given: u64 = 0 }
+
+foreign puck { fn ended(given: u64, phase: u32) }
+
+positional fn tell(w: Watch, phase: Phase) {
+  if w.call != 0 { ended(at = ptr(w.call), given = w.given, phase = u32(phase)) }
+}
+
+/// What programs and images are made in. It is large and stays where it is while it is open.
+export struct Work {
+  merge: Merged.Merge
+  code: Edited.Code
+  made: Edited.Written
+  linker: Linker.Linker
+  linked: Linker.Linked
+  system: System
+  watch: Watch
+}
+
+/// Opens [w] for programs of [system]. Returns `false` if the system gives no memory.
+export fn open(w: &Work, system: System, by: &Pages.System) -> bool {
+  w.system = system
+  let platform = if system == .windows then Pir.Convention.win64 else Pir.Convention.sysv
+  // The steps of the compiler take 160 MB, and one list has most of them.
+  if not w.merge.open(&by, 1 << 30) or not w.code.arena.open(by = &by, first = 1 << 26) { return false }
+  w.code.room.open(&w.code.arena.source)
+  w.code.rows.open(&w.merge.memory.source)
+  w.code.hold(&w.merge.to)
+  return w.linker.open(target = Backend.Target(executable = true, platform = platform, upper = false), by = &by)
+}
+
+/// Gives back what [open] took.
+export fn close(w: &Work) {
+  w.linker.close()
+  w.code.arena.close()
+  w.merge.close()
+}
+
+/// Begins with the name of the module that has the entry.
+export positional fn begin(w: &Work, name: [u8]) { Merged.begin(&w.merge, name) }
+
+/// Says that the module [name] belongs to the program.
+export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
+
+// The functions of the system that ends a program, which the start of a program calls.
+positional fn put_exit(w: &Work) {
+  let m = &w.merge.to
+  let windows = w.system == .windows
+  let text: [u8] = if windows then "ExitProcess" else "exit"
+  let name = Merged.symbol_in(&w.merge.room, &m, text)
+  if any(for one in m.externals.used() { one.convention != .puck and one.symbol == name }) { return }
+  var one = Pir.External()
+  one.name = name
+  one.symbol = name
+  one.convention = if windows then .win64 else .sysv
+  one.effect = .node
+  let library: [u8] = if windows then "kernel32.dll" else "libc.so.6"
+  one.library = Merged.symbol_in(&w.merge.room, &m, library)
+  if not windows {
+    one.version = Merged.symbol_in(&w.merge.room, &m, "GLIBC_2.2.5")
+    one.versioned = true
+  }
+  let code = Pir.Type(kind = if windows then .u32 else .i32)
+  one.takes = Spans.Span(at = w.merge.room.put(&m.types, code), count = 1)
+  w.merge.room.push(&m.externals, one)
+}
+
+/// Puts small functions of [m] into those that call them, and leaves what [roots] reach. What [store] has of what the
+/// passes make is not made again. [l] will link [m] with the same store: a function that this needs no steps of has
+/// none then ([KeptSteps]). Returns `false`, and tells why, for a module that is wrong then: the fault is the
+/// compiler's.
+export positional fn weave(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  roots: [u32],
+  l: &Linker.Linker,
+  store: &Stores.Store,
+  told: &Texts.Writer,
+) -> bool {
+  return weave_told(&c, &to, &m, roots, &l, &store, &told, Watch())
+}
+
+positional fn weave_told(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  roots: [u32],
+  l: &Linker.Linker,
+  store: &Stores.Store,
+  told: &Texts.Writer,
+  watch: Watch,
+) -> bool {
+  // Another copy can lie where this one does, so nothing is held behind this that was not held before.
+  let holder = c.holder
+  Supplied.run(&c, &to, &m)
+  let _ = Swaps.run(&c, &to, &m)
+  Merged.keep(&c, &m, roots, false)
+  if not is_sound(&c, &m, [], "making versions", &told) { return false }
+  tell(watch, .versions)
+  let stays: &[bool] = c.rows.zeros(m.symbols.count)
+  for one in roots { stays[one] = true else { continue } }
+  for one in m.steps.used() { if one.op == .address { stays[one.symbol] = true else { continue } } }
+  let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
+  for k in 0..m.functions.count {
+    let one = m.functions.used()[k] else { break }
+    let is_kept = stays[one.name] else false
+    if is_kept { says[k] = .kept else { break } }
+  }
+  let keys = &l.keys.steps
+  keys.open(&m, &store)
+  let together = stack(Inliner.Work)
+  Inliner.run(&c, &to, &m, says, &together, &keys, &store)
+  // Many went into all of their callers.
+  keys.keep(&c, &m, roots)
+  if not is_sound(&c, &m, keys.calls(&m), "inlining", &told) {
+    // What was kept counts as sound, so nothing of this may stay.
+    store.forget()
+    return false
+  }
+  tell(watch, .inlined)
+  let blocks = stack(Blocks.Work)
+  Blocks.run(&c, &to, &m, stays, &blocks, &together, &keys, &store)
+  tell(watch, .blocks)
+  keys.keep(&c, &m, roots)
+  if keys.takes {
+    // The code of a function also follows from what its tables have and from what others do.
+    l.prepare(&m)
+    for row in 0..m.functions.count {
+      if (m.functions.get(row) else Pir.Function()).sound != .gone or l.is_kept(&m, row, &store) { continue }
+      Blocks.again(&c, &to, &m, &blocks, &together, &keys, row)
+    }
+  }
+  let calls = keys.calls(&m)
+  keys.done_with(&c, &m)
+  c.holder = holder
+  if keys.wrong != 0 {
+    told.write("the steps of `")
+    told.write(Pir.text(of = &m, symbol = keys.wrong))
+    told.write("` that were kept are not what is made now. Something reads what their key leaves out")
+    return false
+  }
+  if is_sound(&c, &m, calls, "handing blocks over", &told) { return true }
+  store.forget()
+  return false
+}
+
+// Whether the code is right after a pass, whose name [after] is. The next one trusts what it gets: with code that is
+// wrong it can go on without an end. [told] gets the mistake, and [calls] is for [Verifier.verify_with].
+positional fn is_sound(c: &Edited.Code, m: &Pir.Module, calls: [[u32]], after: [u8], told: &Texts.Writer) -> bool {
+  if c.room.short or c.rows.short {
+    told.write("the system gives no memory for the code")
+    return false
+  }
+  if Verifier.verify_with(of = &m, told = &told, from = &c.room.from, calls = calls) { return true }
+  told.write(" This is a fault of puckc, found after ")
+  told.write(after)
+  told.write(".")
+  return false
+}
+
+/// Makes the file of the program. [who] says for Windows who it is, if it names a file, and [window] that it has
+/// windows of its own and no console. What [store] has of the code of its functions is not made again. Returns `none`
+/// and tells why where there is no such program. The file can be read until [close].
+export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores.Store, told: &Texts.Writer) -> &[u8]? {
+  w.put_exit()
+  let m = &w.merge.to
+  let platform = w.linker.target.platform
+  for one in m.externals.used() {
+    if one.convention == .puck or one.convention == .c or one.convention == platform { continue }
+    told.write("ABI03 Function `")
+    told.write(Pir.text(of = &m, symbol = one.name))
+    told.write("` uses the calling convention of another system than the one that is to start the program")
+    return none
+  }
+  let roots = stack(Lists.List(u32))
+  w.merge.room.push(&roots, Merged.symbol_in(&w.merge.room, &m, "entry"))
+  for one in m.externals.used() { if Linker.is_exit(&m, one) { w.merge.room.push(&roots, one.name) } }
+  if not weave_told(&w.code, &w.made, &m, roots.used(), &w.linker, &store, &told, w.watch) {
+    return none
+  }
+  tell(w.watch, .verified)
+  let l = &w.linker
+  let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
+  l.names = Selection.index(&l.room, &m)
+  let first = stack([u32; 1])
+  first[0] = start
+  CodeAhead.run(&l, &m, &store)
+  if not Linker.link(&l, &m, first, &w.linked, &store, &told) { return none }
+  tell(w.watch, .linked)
+  let image = stack(Executables.Image)
+  if not w.fill(&image) {
+    told.write("the system gives no memory for the program")
+    return none
+  }
+  let from = &l.room.from
+  if w.system == .linux { return Elf.write(image = &image, from = &from, told = &told) }
+  return Pe.write(
+    image = &image,
+    subsystem = if window then .window else .console,
+    who = &who,
+    from = &from,
+    told = &told,
+  )
+}
+
+// The place of [symbol] in [of], or [nowhere].
+positional fn place_of(of: [u32], symbol: u32) -> u32 {
+  for k in 0..length(of) { if of[k] == symbol { return wrap(u32(k)) } }
+  return nowhere
+}
+
+// Puts [text] behind the texts of the image.
+positional fn put_text(w: &Work, to: &Lists.List(u8), text: [u8]) -> Spans.Span {
+  return w.linker.room.put_all(&to, text)
+}
+
+// What was linked, as the writers of files take it.
+positional fn fill(w: &Work, image: &Executables.Image) -> bool {
+  let room = &w.linker.room
+  let linked = &w.linked
+  let m = &w.merge.to
+  let names = stack(Lists.List(u8))
+  let unwind = stack(Lists.List(u8))
+  let returns = stack(Lists.List(u32))
+  let functions = stack(Lists.List(Executables.Function))
+  let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
+  room.push(&names, 0)
+  for one in linked.functions.used() {
+    if one.piece.name == start { image.entry = one.offset }
+    if not one.stands { continue }
+    let piece = one.piece
+    var row = Executables.Function(
+      begin = one.offset,
+      size = wrap(u32(length(piece.bytes))),
+      name = names.count,
+      unwind = Spans.Span(at = unwind.count),
+      returns = Spans.Span(at = returns.count),
+    )
+    for c in Pir.text(of = &m, symbol = piece.name) { room.push(&names, if c == ' ' then ':' else c) }
+    room.push(&names, 0)
+    if length(piece.unwind) > 0 {
+      room.push_all(&unwind, piece.unwind)
+      room.push_all(&returns, piece.leaves)
+      row.unwind.count = wrap(u32(length(piece.unwind)))
+      row.returns.count = wrap(u32(length(piece.leaves)))
+    }
+    room.push(&functions, row)
+  }
+  let imports = stack(Lists.List(Executables.Import))
+  let texts = stack(Lists.List(u8))
+  let outside = stack(Lists.List(u32))
+  for one in m.externals.used() {
+    if one.convention == .puck or one.convention == .c { continue }
+    room.push(&outside, one.name)
+    let library = w.put_text(&texts, Pir.text(of = &m, symbol = one.library))
+    let symbol = w.put_text(&texts, Pir.text(of = &m, symbol = one.symbol))
+    let version = w.put_text(&texts, if one.versioned then Pir.text(of = &m, symbol = one.version) else "")
+    room.push(&imports, Executables.Import(library = library, symbol = symbol, version = version))
+  }
+  let fixups = stack(Lists.List(Executables.Fixup))
+  for x in linked.fixups.used() {
+    var made = Executables.Fixup(at = x.at, next = x.next, target = .constants, offset = 0)
+    if x.sort == .table {
+      let begins = linked.tables_at.get(x.symbol) else 0
+      if begins == 0 { return false }
+      made.offset = wrap(u32(i64(begins) - 1 + x.past))
+    } else if x.sort == .cell {
+      made.target = .data
+      made.offset = wrap(u32(i64(place_of(m.cells.used(), x.symbol)) * 64 + x.past))
+    } else {
+      made.target = .import
+      made.offset = place_of(outside.used(), x.symbol)
+    }
+    room.push(&fixups, made)
+  }
+  image.code = linked.text.used()
+  image.constants = linked.tables.used()
+  image.data = wrap(u32(64 * u64(m.cells.count)))
+  image.functions = functions.used()
+  image.names = names.used()
+  image.unwind = unwind.used()
+  image.returns = returns.used()
+  image.imports = imports.used()
+  image.texts = texts.used()
+  image.fixups = fixups.used()
+  return not room.short
+}

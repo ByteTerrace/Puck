@@ -1,0 +1,559 @@
+/// Updates the install record for trial launcher promotion, and the index of worlds for their checkpoints
+/// (`spec/release.md` §4 and §5). This module is raw because save state and atomic handshake words are shared across
+/// threads.
+raw module Saves
+import Os
+import Boots
+import Cas
+import Identities
+import Installs
+import Terminal
+import Texts
+import Views
+
+// Pending trial promotion state: none, owned by the promoter thread, or handed to settle at shutdown.
+enum Promotion: u32 { settled = 0 promoter = 1 settle = 2 }
+
+struct State {
+  boot: ptr            // Boot record from the latest run; kept until the next run because saves can outlive shutdown.
+  works: ptr           // A Work for each world of the save under way.
+  files: ptr           // [per_world] Files for each place of a world.
+  told: bool           // True after a failed save log message until a later save succeeds.
+  trial: bool          // True when this launcher started as the record's trial.
+  ready: bool
+  promotion: u32
+  lock: u32
+}
+cell state
+
+// The Installs.Round of the save under way.
+cell round
+
+// The trial launcher and release digest observed at startup; no other trial may be promoted by this process.
+struct Trying { stub: [u8; 32] release: [u8; 32] }
+cell trying
+
+// What a world needs in the index, and what it leaves behind there, until its save is done.
+struct Work {
+  name: Installs.Name
+  locked: bool         // This process has the lock that keeps others from this world.
+  entry: Installs.World  // Its next entry.
+  files: Files
+  older: [u8; 32]      // The checkpoint that leaves the entry.
+  aside: [u8; 32]      // One that leaves it too, and had been set aside.
+}
+
+enum Stage { free kept checkpoint_goes snapshot_goes }
+
+// The two files of a checkpoint that this process saved, until its world's entry no longer names it. Nobody else has them.
+struct Files {
+  stage: Stage
+  own: bool            // True if this process created the checkpoint file (not reused from another writer).
+  snapshot_own: bool   // True if this process created the snapshot file.
+  id: [u8; 32] name: [u8; 32] snapshot: [u8; 32]
+}
+
+// How many a place has: the two that the entry of its world names, one set aside, and one that is going. Extras stay in the
+// store.
+const per_world: u32 = 4
+
+// A cell has 64 bytes.
+example {
+  size(State) <= 64
+  size(Installs.Round) <= 64
+}
+
+/// Records the [boot] record pointer for the running node. A cancelled save can outlive that run, so only the next
+/// [set_boot] call replaces it.
+export fn set_boot(boot: ptr) {
+  let s = &State(address(state))
+  s.boot = boot
+  // Here, as [save] and [recall] run beside each other.
+  if s.files == null { s.files = Os.reserve(bytes = Boots.worlds_most * per_world * size(Files)) }
+}
+
+/// Marks this launcher as the trial candidate recorded in [record]. Saves [record.trial] and [record.tried] so only
+/// that pair can be promoted later.
+export fn mark_trial(record: &Installs.Record) {
+  State(address(state)).trial = true
+  let mine = &Trying(address(trying))
+  mine.stub = record.trial
+  mine.release = record.tried
+}
+
+/// Promotes a healthy trial launcher to active on a dedicated thread so the tick thread performs no file I/O. Runs at
+/// most once per process; if the thread fails to start, [settle] retries promotion at exit.
+export fn ready() {
+  let s = &State(address(state))
+  if not s.trial or s.ready { return }
+  s.ready = true
+  atomic_exchange(u32, address(s.promotion), u32(Promotion.promoter))
+  let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)
+}
+
+// Retries promotion under the record lock with exponential backoff from 0.5 s to 8 s. Without it, the next launch would
+// roll back a healthy trial.
+fn promoter(given: ptr) -> u32 {
+  let s = &State(given)
+  var rest: u64 = 500000000
+  while atomic_add(u32, address(s.promotion), 0) == 1 unbounded {
+    lock_record()
+    if atomic_add(u32, address(s.promotion), 0) == 1 {
+      if promote() {
+        atomic_exchange(u32, address(s.promotion), 0)
+      } else {
+        Installs.refuse_change(
+          consequence = "; this stub stays a trial until the record can be replaced, and tries again while it runs\n",
+        )
+      }
+    }
+    unlock_record()
+    let _ = Os.wait_u32(at = address(s.promotion), expected = 1, timeout = rest)
+    rest = min(wrap(rest * 2), 8000000000)
+  }
+  return 0
+}
+
+// Serializes in-process reads and replacements of the record and the index; [Installs] handles cross-process locking.
+fn lock_record() {
+  let lock = address(State(address(state)).lock)
+  while atomic_exchange(u32, lock, 1) != 0 unbounded {
+    let _ = Os.wait_u32(at = lock, expected = 1, timeout = greatest(u64))
+  }
+}
+
+fn unlock_record() {
+  let lock = address(State(address(state)).lock)
+  atomic_exchange(u32, lock, 0)
+  Os.wake(at = lock, count = 1)
+}
+
+// Transfers any pending promotion from the promoter thread to settle as the node exits.
+fn stop_promoter() {
+  let promotion = address(State(address(state)).promotion)
+  if atomic_exchange(u32, promotion, 0) == 0 { return }
+  atomic_exchange(u32, promotion, u32(Promotion.settle))
+  Os.wake(at = promotion, count = 0xFFFFFFFF)
+}
+
+/// Runs the final trial promotion attempt after the node has returned permanently. Stops the promoter thread if active
+/// and logs a refusal if promotion fails.
+export fn settle() {
+  stop_promoter()
+  lock_record()
+  if atomic_exchange(u32, address(State(address(state)).promotion), 0) != 0 and not promote() {
+    Installs.refuse_change(consequence = "; this stub is still a trial, so the next launch runs the active stub\n")
+  }
+  unlock_record()
+}
+
+// Maximum attempts when another process replaces the same record concurrently.
+const tries: u32 = 64
+
+// Returns true when no promotion remains pending.
+fn promote() -> bool {
+  let mine = &Trying(address(trying))
+  let r = stack(Installs.Record)
+  for attempt in 0..tries {
+    if r.read() != .whole { return false }
+    if not promote_once(r = &r, mine = &mine) { return true }
+    let code = r.replace()
+    if code == .kept { Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n") }
+    if code != .changed { return code == .kept }
+  }
+  return false
+}
+
+// Only the process running this exact trial may replace the active pair.
+fn promote_once(r: &Installs.Record, mine: &Trying) -> bool {
+  if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release { return false }
+  r.previous = r.active
+  r.active = r.trial
+  r.trial = 0
+  r.attempts = 0
+  if not Views.is_zero(of = r.tried) {
+    r.manifest = r.tried
+    r.sequence = r.tried_sequence
+    r.tried = 0
+    r.tried_sequence = 0
+  }
+  return true
+}
+
+example {
+  let r = stack(Installs.Record)
+  let mine = stack(Trying)
+  r.active[0] = 3
+  r.trial[1] = 7
+  r.tried[2] = 9
+  r.tried_sequence = 15
+  r.attempts = 2
+  mine.stub = r.trial
+  not promote_once(r = &r, mine = &mine)
+  r.active[0] == 3 and r.trial[1] == 7 and r.tried[2] == 9 and r.attempts == 2
+  mine.release = r.tried
+  promote_once(r = &r, mine = &mine)
+  r.previous[0] == 3 and r.active == mine.stub and r.manifest == mine.release and r.sequence == 15
+  Views.is_zero(of = r.trial) and Views.is_zero(of = r.tried) and r.tried_sequence == 0 and r.attempts == 0
+  not promote_once(r = &r, mine = &mine)
+  r.previous[0] == 3
+}
+
+// Returns true if head matches this run's boot entry for the world of, or if the boot record or the entry is absent. A
+// run may set aside only the head that it was given: a newer child of the same parent belongs to another process.
+fn boot_head(of: &Identities.Identity, head: [u8; 32]) -> bool {
+  let boot = State(address(state)).boot
+  if boot == null { return true }
+  let worlds = Boots.entries(boot = &Boots.Boot(boot))
+  return first(for i in 0..length(worlds) where worlds[i].identity == of { worlds[i].newer == head }) else true
+}
+
+/// Saves the worlds whose answer is [Identities.Kept.asked] as of one instant, and answers each. The save counts for
+/// all of them or for none (`spec/release.md` §4): their states, checkpoints and next entries are written first, then
+/// one move puts the entries in force together, and then the files go that nothing names any more. A world without a
+/// state leaves the index, with the saves of it that this process made.
+///
+/// While the node wants the save, [wanted] is 1. This function changes it from 1 to 2 before that move. If it is no
+/// longer 1, the worlds are [Identities.Kept.unwanted], and their files are deleted. With `null` it is the last save of
+/// the run: it cannot be withdrawn, and a checkpoint that no entry takes is in the store alone.
+export fn save(worlds: &[Identities.Save], wanted: ptr) {
+  let s = &State(address(state))
+  let last = wanted == null
+  if last {
+    stop_promoter()
+    s.told = false
+  }
+  if s.works == null { s.works = Os.reserve(bytes = Boots.worlds_most * size(Work)) }
+  let ready = s.works != null and Installs.open_round(r = &Installs.Round(address(round)))
+  let count = if ready then min(length(worlds), Boots.worlds_most) else 0
+  let works = view_from_pointer(&[Work], s.works, count)
+  let list = &worlds[0..count] else { return }
+  for k in count..length(worlds) { worlds[k].answer = .refused }
+  for k in 0..count {
+    Views.clear(of = view_from_pointer(&[u8], address(works[k]), size(Work)))
+    Installs.name_of(of = &list[k].body.identity, to = &works[k].name)
+  }
+  let answer = save_all(list, works, wanted)
+  withdraw(list, works, answer, last)
+  if answer == .kept and all(for k in 0..count { list[k].answer != .refused }) { s.told = false }
+  // Nothing has to be ended at the next start then.
+  if last { let _ = Installs.finish_round(keeps = false) }
+}
+
+// Saves all worlds that are `asked`, and answers those that the index takes. Returns the answer for the others.
+positional fn save_all(list: &[Identities.Save], works: &[Work], wanted: ptr) -> Identities.Kept {
+  let r = &Installs.Round(address(round))
+  let last = wanted == null
+  // Another copy of the game can change an entry meanwhile. Then all are looked at again.
+  for turn in 0..tries {
+    lock_record()
+    let ended = Installs.finish_round(keeps = true)
+    unlock_record()
+    if ended != .whole or not r.open_round() {
+      refuse(last, true)
+      return .refused
+    }
+    var written = true
+    for k in 0..min(length(list), length(works)) {
+      if list[k].answer != .asked { continue }
+      if not last and atomic_add(u32, wanted, 0) == 0 { return .unwanted }
+      list[k].answer = prepare(&list[k], &works[k], last)
+      if list[k].answer != .refused { continue }
+      list[k].answer = .asked
+      written = false
+      break
+    }
+    // First what the plans of the worlds need, without which nobody could load them.
+    let drafted = written and r.count != 0 and Cas.keep_opened() and r.draft_round()
+    written = written and (drafted or r.count == 0) and Installs.settle()
+    let withdrawn = not last and turn == 0 and atomic_compare_exchange(u32, at = wanted, expected = 1, value = 2) != 1
+    if withdrawn or not written {
+      if drafted { r.drop_round() }
+      if not withdrawn { refuse(last, false) }
+      return if withdrawn then .unwanted else .refused
+    }
+    if not drafted { return .kept }
+    let code = place(&r)
+    if code == .changed { continue }
+    if code == .refused { break }
+    for k in 0..min(length(list), length(works)) {
+      if list[k].answer != .asked { continue }
+      list[k].answer = .kept
+      finish(&list[k], &works[k], code == .kept)
+    }
+    return .kept
+  }
+  refuse(last, true)
+  return .refused
+}
+
+// Puts the entries of the round in force.
+positional fn place(r: &Installs.Round) -> Installs.Replaced {
+  lock_record()
+  let lock = Installs.take_lock()
+  let code = if lock == 0 then Installs.Replaced.refused else r.place_round()
+  if lock == 0 { r.drop_round() } else { Os.close(file = lock) }
+  unlock_record()
+  return code
+}
+
+// Writes the state of [one] and its checkpoint, and adds its next entry to the round. Returns `asked` if the round has it.
+positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identities.Kept {
+  let w = &work.entry
+  let r = &Installs.Round(address(round))
+  work.locked = Cas.can_save(id = work.name.id) and Cas.can_save(id = work.name.maker)
+  if one.state == 0 {      // It leaves the index.
+    let found = work.name.read_world(&w)
+    if found != .whole and found != .missing { return .refused }
+    Views.clear(of = w.newer)
+    w.moved = 0
+    if found == .whole {
+      r.change(&w)
+      return .asked
+    }
+    delete_files(one.place, &work, w.newer)
+    return .kept
+  }
+  // Without the lock of its world another process can have made the same files, so none of them can be deleted.
+  if not work.locked and not last { return .refused }
+  let next = if one.loose then .asked else may_follow(&one, &work)
+  if next != .asked and not last { return next }
+  if Views.is_zero(of = one.name) and not write_files(&one, &work) { return .refused }
+  if one.loose { return .kept }
+  if next == .elsewhere {
+    say_checkpoint(
+      before = "refused REL34: the index keeps a checkpoint that this run did not resume from, and it stays; checkpoint ",
+      name = one.name,
+      world = work.name.id,
+      after = " is in the store alone\n",
+    )
+  }
+  if next != .asked { return next }
+  w.moved = u32((w.asleep != 0) != one.asleep)
+  w.asleep = u32(one.asleep)
+  Views.clear(of = work.aside)
+  if w.newer == one.name {      // It has not ticked since its last save, only fallen asleep.
+    r.change(&w)
+    return .asked
+  }
+  work.older = w.older
+  // One that the run did not go on from is set aside. The run can also have come to that one again, which mended it.
+  if w.newer != one.from {
+    work.aside = w.aside
+    w.aside = w.newer
+  }
+  w.newer = one.name
+  w.older = one.from
+  r.change(&w)
+  return .asked
+}
+
+// Reads the entry of a world and returns `asked` if the checkpoint of [one] can follow what it names: it replaces only its
+// parent, except when a head that this boot refused is set aside. The first checkpoint of a world that a question started
+// gives it an entry.
+positional fn may_follow(one: &Identities.Save, work: &Work) -> Identities.Kept {
+  let w = &work.entry
+  Views.clear(of = view_from_pointer(&[u8], address(w), size(Installs.World)))
+  let of = &one.body.identity
+  let found = work.name.read_world(&w)
+  if found == .missing and of.is_started() and Views.is_zero(of = one.from) {
+    w.identity = of
+  } else if found != .whole {
+    return .refused
+  }
+  if w.newer == one.from or (w.older == one.from and boot_head(of = &of, head = w.newer)) { return .asked }
+  return .elsewhere
+}
+
+// Writes the snapshot first, then the checkpoint that names it.
+positional fn write_files(one: &Identities.Save, work: &Work) -> bool {
+  let bytes = view_from_pointer([u8], ptr(one.state), one.bytes) else { return false }
+  let head = stack([u8; 53])
+  Identities.write_snapshot_head(to = head, of = &one.body)
+  let files = &work.files
+  let first = Cas.put_own(head = head, bytes = bytes, name = &one.body.snapshot, flush = .later)
+  if first == .refused { return false }
+  files.id = work.name.id
+  files.snapshot = one.body.snapshot
+  files.snapshot_own = work.locked and first == .made
+  let body = view_from_pointer([u8], address(one.body), size(Identities.Checkpoint))
+  let second = Cas.put_own(head = "", bytes = body, name = &files.name, flush = .later)
+  if second == .refused {
+    files.snapshot_own = false      // The index can name a checkpoint that needs this snapshot, so it stays.
+    return false
+  }
+  files.own = work.locked and second == .made
+  one.name = files.name
+  return true
+}
+
+// Ends the save of a world whose entry counts now. Unless that is on the disk for sure, a crash can bring the entry before
+// back, so what that one names stays.
+positional fn finish(one: &Identities.Save, work: &Work, sure: bool) {
+  if sure and work.locked { delete_files(one.place, &work, work.older) }
+  if work.files.own { remember(one.place, work.files) }
+  if Views.is_zero(of = work.aside) { return }
+  say_checkpoint(
+    before = "checkpoint ",
+    name = work.aside,
+    world = work.name.id,
+    after = if is_whole(name = work.aside, world = work.name.id)
+        then ", set aside earlier, leaves the index for a newer one, and it is whole after all: the store still has it\n"
+        else ", set aside earlier, leaves the index for a newer one; it is still damaged or missing\n",
+  )
+}
+
+// Answers those that are still `asked`, and deletes what was written for those that are not kept.
+positional fn withdraw(list: &[Identities.Save], works: &[Work], answer: Identities.Kept, last: bool) {
+  for k in 0..min(length(list), length(works)) {
+    if list[k].answer == .asked { list[k].answer = answer }
+    if list[k].answer != .kept { works[k].discard(last) }
+  }
+}
+
+// Says once, until a save succeeds again, that one failed: because of the index, or of a file. In the last save the node
+// tells the latter.
+positional fn refuse(last: bool, index: bool) {
+  let s = &State(address(state))
+  if s.told or (last and not index) { return }
+  s.told = true
+  if index {
+    Installs.refuse_world(consequence = "; all worlds go on from the save before\n")
+  } else {
+    Terminal.say_failure(
+      text = "refused REL35: the play could not be saved now",
+      after = "; it goes on, and is saved again in a minute\n",
+    )
+  }
+}
+
+// Deletes the files of a checkpoint that no entry took, if the index proves it. Those of the last save stay, for the node
+// tells their name.
+positional fn discard(work: &Work, last: bool) {
+  let files = &work.files
+  if last or not (files.own or files.snapshot_own) { return }
+  let now = stack(Installs.World)
+  let found = work.name.read_world(&now)
+  if found != .missing and (found != .whole or names(&now, files.name)) { return }
+  let gone = Views.is_zero(of = files.name) or (files.own and Cas.remove_save(name = files.name))
+  if gone and files.snapshot_own { let _ = Cas.remove_save(name = files.snapshot) }
+}
+
+positional fn names(kept: &Installs.World, name: [u8; 32]) -> bool {
+  return kept.newer == name or kept.older == name or kept.aside == name
+}
+
+// Returns what a place knows of the files of the world [id]. Those of a world that had the place before stay in the store,
+// where its entry names them.
+positional fn files_of(place: u32 in 0..4096, id: [u8; 32]) -> &[Files] {
+  let s = &State(address(state))
+  let count = if s.files == null then 0 else per_world
+  let files = view_from_pointer(&[Files], s.files + place * per_world * size(Files), count)
+  for k in 0..count {
+    let one = &files[k]
+    if one.stage == .free or one.id == id { continue }
+    if one.stage != .kept { one.delete() }
+    one.stage = .free
+  }
+  return files
+}
+
+// If all of a place are taken, the files are not recorded and stay in the store.
+positional fn remember(place: u32 in 0..4096, new: Files) {
+  let files = files_of(place, new.id)
+  for k in 0..length(files) {
+    let one = &files[k]
+    if one.stage != .free { continue }
+    one = new
+    one.stage = .kept
+    return
+  }
+}
+
+// Deletes the files of the checkpoint [goes] of the world at a place, unless its entry names it. A world whose entry has no
+// checkpoint left the index, and all its files go. Busy files are tried again from the stage that failed with a later save.
+positional fn delete_files(place: u32 in 0..4096, work: &Work, goes: [u8; 32]) {
+  let files = files_of(place, work.name.id)
+  let now = &work.entry
+  let left = Views.is_zero(of = now.newer)
+  for k in 0..length(files) {
+    let one = &files[k]
+    if one.stage == .free or (not left and (names(&now, one.name) or (one.stage == .kept and one.name != goes))) {
+      continue
+    }
+    one.delete()
+  }
+}
+
+positional fn delete(one: &Files) {
+  if one.stage != .snapshot_goes {
+    one.stage = .checkpoint_goes
+    if not Cas.remove_save(name = one.name) { return }
+    one.stage = .snapshot_goes
+  }
+  if not one.snapshot_own or Cas.remove_save(name = one.snapshot) { one.stage = .free }
+}
+
+/// Finds the saves of the world [of], which a question wakes: writes its newer and its older checkpoint to [to]. It
+/// comes to [place]. No launch had it since they were made, so the next saves delete them as if this process had made
+/// them.
+export fn recall(of: &Identities.Identity, place: u32 in 0..4096, to: &[[u8; 32]; 2]) -> Installs.Found {
+  let work = stack(Work)
+  Installs.name_of(of = &of, to = &work.name)
+  lock_record()
+  let ended = Installs.finish_round(keeps = true)
+  let found = if ended == .whole then work.name.read_world(&work.entry) else ended
+  unlock_record()
+  if found != .whole { return found }
+  to[0] = work.entry.newer
+  to[1] = work.entry.older
+  let files = &work.files
+  files.stage = .kept
+  files.id = work.name.id
+  files.own = true
+  files.snapshot_own = true
+  let known = files_of(place, files.id)
+  for k in 0..length(known) { known[k].stage = .free }
+  for k in 0..2 {
+    files.name = to[k]
+    if snapshot_of(files.name, files.id, files.snapshot) { remember(place, files) }
+  }
+  return .whole
+}
+
+// Writes the name of the snapshot of the checkpoint name to out. Returns false if the store has no such checkpoint of the
+// world.
+positional fn snapshot_of(name: [u8; 32], world: [u8; 32], out: &[u8; 32]) -> bool {
+  let opened = stack(Texts.Cursor)
+  if Views.is_zero(of = name) or open(name = name, to = &opened) != .good { return false }
+  let whole = Identities.is_checkpoint(bytes = opened.rest, id = world)
+  if whole { out = Identities.Checkpoint(address(opened.rest)).snapshot }
+  Cas.drop(file = opened.rest)
+  return whole
+}
+
+// Returns true if the store holds a verified checkpoint for world and its verified snapshot.
+fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
+  let snapshot = stack([u8; 32])
+  let opened = stack(Texts.Cursor)
+  if not snapshot_of(name, world, snapshot) or open(name = snapshot, to = &opened) != .good { return false }
+  Cas.drop(file = opened.rest)
+  return true
+}
+
+/// Opens a local save or recording identified by [name] into [to] without querying the network. Call [Cas.drop] on
+/// [to.rest] when finished.
+export fn open(name: [u8; 32], to: &Texts.Cursor) -> Cas.Result {
+  return Cas.open_object(folder = .saves, name = name, to = &to)
+}
+
+// Logs "<before><name hex> of world <world id prefix hex><after>" as one write.
+fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  w.write(before)
+  w.write_hex(name)
+  w.write(" of world ")
+  w.write_hex(world[0..4])
+  w.write(after)
+  Terminal.say_written(w = &w)
+}

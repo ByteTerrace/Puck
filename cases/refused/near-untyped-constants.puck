@@ -1,0 +1,7 @@
+// A constant without a type can hold no array, as one with a type can't, and a block says no type of its value.
+module Arrays
+struct Big { all: [u32; 3] = 0 }
+const bad = Big()  // says T015
+
+module Blocks
+const bad = { 5 }  // says T022

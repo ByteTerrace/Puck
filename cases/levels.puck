@@ -1,0 +1,65 @@
+/// The scopes of a program, one within another: each level knows the names that it declares, and a name is looked for
+/// from the innermost level outward. A level is a struct that holds a view, and the rooms are structs that hold views
+/// of such.
+module Levels
+
+/// The names of one level: what is left of a text whose names spaces part.
+export struct Level { names: [u8] }
+
+/// Room for as many levels as may be open at once.
+export struct Room { levels: &[Level] }
+
+/// The levels of a program that is being read.
+export struct Scopes { room: Room open: u32 = 0 }
+
+/// Opens a level with [names] inside those that are open. Returns `false` if there is no room for one more.
+export fn enter(scopes: &Scopes, names: [u8]) -> bool {
+  let at = scopes.open
+  scopes.room.levels[at].names = names else { return false }
+  scopes.open = at + 1 else { return false }
+  return true
+}
+
+/// Closes the innermost level.
+export fn leave(scopes: &Scopes) { scopes.open = scopes.open - 1 else { return } }
+
+// Whether [names] has the one-letter name [name].
+fn has(names: [u8], name: u8) -> bool { return any(for c in names { c == name }) }
+
+/// Returns the innermost of [levels] that declares [name], or `none`.
+export fn found(levels: [Level], name: u8) -> u32? {
+  var at: u32? = none
+  for i in 0..length(levels) bound 1000 { if has(names = levels[i].names, name = name) { at = u32(i) } }
+  return at
+}
+
+// Returns the names of the level that [room] begins with, or an empty text.
+fn first(room: Room) -> [u8] {
+  let levels = room.levels
+  if length(levels) == 0 { return "" }
+  return levels[0].names
+}
+
+// Puts [names] in the place of what level [at] of [room] declares, if [room] has that level.
+fn declare(room: Room, at: u32, names: [u8]) { if at < length(room.levels) { room.levels[at].names = names } }
+
+example {
+  let scopes = stack(Scopes)
+  scopes.room = Room(levels = stack([Level; 2]))
+  let outer = enter(scopes = &scopes, names = "a b")
+  let inner = enter(scopes = &scopes, names = "b c")
+  let more = enter(scopes = &scopes, names = "d")
+  outer
+      and inner
+      and not more
+      and found(levels = scopes.room.levels, name = 'a') == 0
+      and found(levels = scopes.room.levels, name = 'b') == 1
+      and found(levels = scopes.room.levels, name = 'd') == none
+}
+
+example {
+  let room = Room(levels = stack([Level; 3]))
+  declare(room = room, at = 0, names = "x")
+  declare(room = room, at = 3, names = "y")
+  first(room = room) == "x"
+}

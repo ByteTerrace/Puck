@@ -1,0 +1,38 @@
+module Court
+import Boxes
+
+const bricks: u32 = 6
+
+// A point-sized ball bounces around a court and removes bricks it hits.
+state {
+  ball: fixed64x2 = (-3, -2)
+  speed: fixed64x2 = (0.11, 0.07)
+  brick: [Boxes.Box(2); bricks]
+  left: u32 = 0
+}
+
+begin {
+  for i in 0..bricks { brick[i] = Boxes.around(center = (i * 1.2 - 3, 2), half = (0.5, 0.25)) }
+  left = bricks
+}
+
+tick {
+  var way = speed
+  for i in 0..bricks {
+    let met = brick[i].clip_segment(from = ball, by = way) else { continue }
+    // Approximate bounce from starting position: reverse x if outside the brick's horizontal span, else y.
+    if ball.x < brick[i].minimum.x or ball.x > brick[i].maximum.x { speed.x = -speed.x } else { speed.y = -speed.y }
+    way *= fixed64(met.entry)
+    brick[i] = brick[i].expanded(fixed64x2(-1))      // shrink to empty box to remove brick
+    wrap(left -= 1)
+  }
+  ball += way
+  if abs(ball.x) > 4 { speed.x = -speed.x }
+  if abs(ball.y) > 3 { speed.y = -speed.y }
+}
+
+world court {
+  rate 60
+  Court()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

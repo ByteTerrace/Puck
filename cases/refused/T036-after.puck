@@ -1,0 +1,15 @@
+module Main
+state { n: u32 = 0 m: u32 = 0 }
+fn step(own: &State, by: u32) -> u32 { own.n = sat(own.n + by) return own.n }
+tick {
+  // says T022 suggestion
+  state.step(1)
+  let a = state.step(1)
+  // says T036 placeholder
+  m = sat(state.step(by = 1) + n)
+  // says T036 placeholder
+  let b = n + state.step(1)
+}
+// Not a state of its own.
+// says N001 placeholder
+fn other(n: u32) -> u32 { return state.step(1) }

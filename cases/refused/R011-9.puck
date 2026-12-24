@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R011 placeholder
+export fn f(v: [u8], i: i64) -> u8 { if i >= -1 and i < 4 and length(v) >= 4 { return v[i] } return 0 }

@@ -1,0 +1,11 @@
+// What a struct says of a sum of its members.
+module Raised
+struct S { a: u32 b: u32 c: u32 } where a + b <= c
+// says R021 placeholder
+fn h(s: &S, n: u32) { if s.b <= n { s.b = n } }
+
+module Second
+struct S { a: u32 b: u32 c: u32 } where a + b <= c
+fn h(s: &S, n: u32) { if n <= s.a { s.a = n } }
+// says R021 placeholder
+fn i(s: &S, n: u32) { if s.b <= n { s.b = n } }

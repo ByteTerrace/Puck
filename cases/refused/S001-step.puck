@@ -1,0 +1,14 @@
+// A step in `wrap` is a statement, as one without it is, and it has the signs of one.
+module Bad
+fn f(x: u32) -> u32 {
+  var a = x
+  // says S001 no edit
+  let b = wrap(a += 1)
+  return a + b
+}
+fn g(x: u32) -> u32 {
+  var a = x
+  // says S001 no edit
+  wrap(a <<= 1)
+  return a
+}

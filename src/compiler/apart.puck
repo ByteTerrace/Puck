@@ -1,0 +1,941 @@
+/// Whether the turns of a loop are free of each other: no turn touches memory that another one writes, and what goes
+/// from turn to turn only counts, only gathers, or belongs to the last turn. Free turns may run in any order, several
+/// at once, and leave the same bits.
+///
+/// The answer trusts what the checker proved: a sum that is proved does not overflow, a [Pir.Op.prove] holds, and an
+/// access lies in the buffer that its address starts from. [Abreast] asks only about a loop that holds no other loop
+/// and no call, behind [Values.number]. [Shares] sets [Loop.wide] and asks about all: a call then counts as the bytes
+/// that [Loop.summaries] says it reads and writes through each pointer.
+module Apart
+import Bounds
+import Edited
+import Facts
+import Lists
+import Pir
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+// Farther than any buffer reaches.
+const far: i256 = 1 << 64
+const everything: Bounds.Range = Bounds.any
+
+/// [by] times the value [of], or times the number of the turn of the loop around whose step is [of], if [turns] says
+/// so.
+export struct Term {
+  of: u32 = 0
+  turns: bool = false
+  by: i256 = 0
+  claim: Bounds.Range = Bounds.Range()  /// What is proved of it where a turn gets there.
+}
+
+/// An address or a whole number: [base], the [terms], [turn] times the number of the turn that is asked about, and
+/// [plus].
+export struct Line {
+  base: u32 = 0
+  known: bool = true
+  terms: Spans.Span = Spans.Span()  /// In [Loop.terms].
+  turn: i256 = 0
+  plus: i256 = 0
+}
+
+/// How a value goes from turn to turn. One that [stays] is read by no turn after: it is what the last turn says.
+export enum Way: u8 { counts = 0 gathers = 1 stays = 2 }
+
+/// What the loop carries in one place.
+export struct Carry {
+  way: Way
+  step: i64        /// How much a count goes on by. Behind the last turn it may have wrapped.
+  op: Pir.Op       /// What gathers: a sum, the least or greatest, or bits. A subtraction counts as a sum.
+  chooses: bool    /// Whether not each turn takes part in the same way.
+  lanes: u32       /// For [Abreast]: what the lanes gathered so far.
+}
+
+/// A load or store of the loop.
+export struct Access {
+  at: u32
+  writes: bool
+  bytes: u32
+  /// Where it reaches, from the buffer on, and from a pointer that is known before the loop.
+  whole: Line
+  near: Line
+  row: u32         /// The first access that reaches the same place in each turn.
+  long: i256       /// How many bytes from there on it may touch: [bytes], or what a call does.
+}
+
+/// Bytes from [base] on, which move on by [step] with each turn.
+export struct Span { base: u32 from: i256 past: i256 step: i256 }
+
+/// What a function touches through its parameter [param], in bytes from that pointer.
+export struct Touch { param: u32 writes: bool from: i256 past: i256 }
+
+/// What is known of a function: nothing before [known] is set, and that it touches what nothing says where it is
+/// [strange].
+export struct Summary {
+  known: bool = false
+  strange: bool = false
+  keeps: bool = false              /// Whether it may leave an address that it was handed in memory.
+  touches: Spans.Span = Spans.Span()   /// In [Loop.touches].
+  /// The parameter in whose buffer each result lies, in [Loop.gives], or [Pir.nowhere].
+  gives: Spans.Span = Spans.Span()
+}
+
+/// Two spans that must not overlap over all turns.
+export struct Meeting { a: Span b: Span }
+
+/// What is known of the loop [at].
+export struct Loop {
+  terms: Lists.List(Term)
+  facts: Facts.Facts
+  holds: Lists.List(Pir.Param)     /// What is said of the parameters of the function, by their values.
+  at: u32
+  body: u32
+  accesses: Lists.List(Access)
+  carries: Lists.List(Carry)
+  meetings: Lists.List(Meeting)
+  leaves: bool                     /// Whether a turn may end the loop for another reason than the count of turns.
+  counting: Lists.List(u32)        /// Comparisons that hold at every turn but the last.
+  last: Line                       /// The number of the last turn, by values that are known before the loop,
+  final: Line                      // and by turns of the loops around.
+  summing: Lists.List(u32)         /// The values that a sum runs through.
+  wide: bool                       /// Whether loops and calls inside it are followed, and a turn may fault.
+  summaries: &[Summary]            /// By the symbols of the functions.
+  tables: &[bool]                  /// The symbols of the tables, which nothing writes.
+  touches: Lists.List(Touch)
+  gives: Lists.List(u32)
+}
+
+/// Has [l] hold nothing, for the arena that had its lists is empty.
+export positional fn forget(l: &Loop) {
+  Edited.empty(&l.terms, false)
+  Edited.empty(&l.holds, false)
+  Edited.empty(&l.accesses, false)
+  Edited.empty(&l.carries, false)
+  Edited.empty(&l.meetings, false)
+  Edited.empty(&l.counting, false)
+  Edited.empty(&l.summing, false)
+  Edited.empty(&l.facts.about, false)
+  Edited.empty(&l.facts.known, false)
+}
+
+// ---- Values
+
+/// Whether [value] is made in the loop, or handed to its turns.
+export positional fn is_inside(l: &Loop, c: &Edited.Code, value: u32) -> bool {
+  let maker = c.maker(value)
+  if maker != nowhere { return c.within(maker, l.body) }
+  return any(for one in c.params(l.body) { one == value })
+}
+
+// The loop that hands [value] to its turns, or [Pir.nowhere].
+positional fn handed_by(c: &Edited.Code, value: u32) -> u32 {
+  let of = c.values.get(value) else { return nowhere }
+  if of.step != nowhere { return nowhere }
+  return (c.regions.get(of.region) else Pir.Region(owner = nowhere)).owner
+}
+
+// A value that a loop makes [step] more each turn, from [start] on. One without a start is the number of the turn.
+struct Count { loop: u32 = nowhere start: u32 = nowhere step: i128 = 0 }
+
+positional fn count_of(c: &Edited.Code, l: &Loop, value: u32) -> Count {
+  let at = handed_by(&c, value)
+  if at == nowhere { return Count() }
+  let place = Edited.place_in(c.carried(at), value)
+  if place == nowhere { return Count(loop = at, step = 1) }
+  let slot = Edited.Slot(
+    start = c.read_at(at, place),
+    param = value,
+    next = c.end_read(c.step(at).region, place),
+    give = 0,
+  )
+  if let step = l.facts.step_of(&c, at, slot, false) { return Count(loop = at, start = slot.start, step = step) }
+  // A count that wraps does so after the last turn at the earliest if every number that a turn finds fits.
+  let step = l.facts.step_of(&c, at, slot, true) else { return Count() }
+  let full = Bounds.whole(c.type(value)) else { return Count() }
+  let way = Bounds.result(.multiply, Bounds.exactly(step), Bounds.between(0, turns_of(&c, at) - 1))
+  let fits = Bounds.result(.add, l.facts.range(&c, slot.start), way).within(full)
+  return if fits then Count(loop = at, start = slot.start, step = step) else Count()
+}
+
+// The most turns of the loop [at].
+positional fn turns_of(c: &Edited.Code, at: u32) -> i256 in 1..=1 << 64 {
+  let number = c.step(at).number
+  return if number <= 0 then 1i256 << 64 else number
+}
+
+// ---- Lines
+
+// A line that is zero. Only the last one can grow.
+positional fn start(l: &Loop) -> Line { return Line(terms = Spans.Span(at = l.terms.count)) }
+
+/// The term [nth] of [line].
+export positional fn term_at(l: &Loop, line: Line, nth: u32) -> Term {
+  return l.terms.get(line.terms.at + nth) else Term()
+}
+
+positional fn put_term(c: &Edited.Code, l: &Loop, line: &Line, term: Term) {
+  for k in 0..line.terms.count {
+    let one = &l.terms.used()[u64(line.terms.at) + k] else { return }
+    if one.of == term.of and one.turns == term.turns {
+      one.by = sat(one.by + term.by)
+      one.claim = one.claim.meet(term.claim)
+      if one.by == 0 {
+        one = l.terms.pop() else { return }
+        line.terms.count = sat(line.terms.count - 1)
+      }
+      return
+    }
+  }
+  c.room.push(&l.terms, term)
+  wrap(line.terms.count += 1)
+}
+
+/// A new line: [a] and [by] times [b].
+export positional fn sum(l: &Loop, c: &Edited.Code, a: Line, b: Line, by: i256) -> Line {
+  let made = stack(start(&l))
+  made.base = a.base
+  made.known = a.known and b.known
+  made.turn = sat(a.turn + sat(b.turn * by))
+  made.plus = sat(a.plus + sat(b.plus * by))
+  for k in 0..a.terms.count { put_term(&c, &l, &made, term_at(&l, a, k)) }
+  for k in 0..b.terms.count {
+    let one = term_at(&l, b, k)
+    put_term(&c, &l, &made, Term(of = one.of, turns = one.turns, by = sat(one.by * by), claim = one.claim))
+  }
+  return made
+}
+
+// The step that makes [value], as it is or in another type, if that is a difference that does not wrap by what the
+// conditions around say.
+positional fn difference(c: &Edited.Code, l: &Loop, value: u32) -> u32 {
+  var v = value
+  var most: i256 = far
+  for _ in 0..nowhere {
+    let at = c.maker(v)
+    let step = c.step(at)
+    let x = c.read_at(at, 0)
+    let full = Bounds.whole(c.type(v)) else { return nowhere }
+    most = min(most, full.high.near())
+    if step.op == .convert or step.op == .wrap {
+      v = x
+      continue
+    }
+    if step.op != .subtract or step.mode != .wrap or full.low.near() < 0 or l.facts.range(&c, x).high.near() > most {
+      return nowhere
+    }
+    let holds = l.facts.decided(.at_least, l.facts.term(&c, x), l.facts.term(&c, c.read_at(at, 1)), true) else false
+    return if holds then at else nowhere
+  }
+  return nowhere
+}
+
+struct Part { value: u32 by: i256 claim: Bounds.Range }
+
+// Adds [by] times the whole number [value] to [line], exactly: what may wrap is a term of its own. If [near] says so,
+// each term is a value.
+positional fn add_value(c: &Edited.Code, l: &Loop, line: &Line, value: u32, by: i256, near: bool) {
+  let open = stack(Lists.List(Part))
+  c.room.push(&open, Part(value = value, by = by, claim = everything))
+  while open.count != 0 bound nowhere {
+    let one = open.pop() else { return }
+    if let number = Facts.constant(&c, one.value) {
+      line.plus = sat(line.plus + sat(number * one.by))
+      continue
+    }
+    let count = count_of(&c, &l, one.value)
+    if count.loop != nowhere and (count.loop == l.at or not near) {
+      let step = sat(one.by * count.step)
+      if count.start != nowhere { c.room.push(&open, Part(value = count.start, by = one.by, claim = everything)) }
+      if count.loop == l.at {
+        line.turn = sat(line.turn + step)
+      } else {
+        put_term(&c, &l, &line, Term(of = count.loop, turns = true, by = step, claim = everything))
+      }
+      continue
+    }
+    let at = c.maker(one.value)
+    let step = c.step(at)
+    let x = c.read_at(at, 0)
+    let y = c.read_at(at, 1)
+    let gap = difference(&c, &l, one.value)
+    if gap != nowhere {
+      c.room.push(&open, Part(value = c.read_at(gap, 0), by = one.by, claim = everything))
+      c.room.push(&open, Part(value = c.read_at(gap, 1), by = sat(0 - one.by), claim = everything))
+      continue
+    }
+    let full = Bounds.whole(c.type(one.value)) else Bounds.nothing
+    let a = l.facts.range(&c, x)
+    if step.op == .prove {
+      let claim = Bounds.between(c.claimed(at, 0), c.claimed(at, 1))
+      c.room.push(&open, Part(value = x, by = one.by, claim = one.claim.meet(claim)))
+      continue
+    }
+    if (step.op == .convert or step.op == .wrap) and not a.is_empty() and a.within(full) {
+      c.room.push(&open, Part(value = x, by = one.by, claim = one.claim))
+      continue
+    }
+    if step.op.is_binary() and step.mode != .saturate and not full.is_empty() {
+      if step.mode == .proved or Bounds.result(step.op, a, l.facts.range(&c, y)).within(full) {
+        let number: i128? = Facts.constant(&c, y)
+        if step.op == .add or step.op == .subtract {
+          let sign: i256 = if step.op == .add then 1 else -1
+          let less = Bounds.exactly(sat(sign * (number else 0)))
+          let claim = if number == none then everything else Bounds.result(.subtract, one.claim, less)
+          c.room.push(&open, Part(value = x, by = one.by, claim = claim))
+          c.room.push(&open, Part(value = y, by = sat(one.by * sign), claim = everything))
+          continue
+        }
+        if let n = number {
+          if step.op == .multiply or (step.op == .shift_left and n >= 0 and n < 64) {
+            let times = if step.op == .multiply then i256(n) else 1i256 << clamp(n, 0, 64)
+            c.room.push(&open, Part(value = x, by = sat(one.by * times), claim = everything))
+            continue
+          }
+        }
+      }
+    }
+    put_term(&c, &l, &line, Term(of = one.value, by = one.by, claim = one.claim))
+  }
+}
+
+/// The whole number [value] in the turns of the loop.
+export positional fn follow(l: &Loop, c: &Edited.Code, value: u32) -> Line {
+  let line = stack(start(&l))
+  add_value(&c, &l, &line, value, 1, false)
+  return line
+}
+
+/// The whole number [value] in the turns of the loop, keeping values from outside it as terms.
+export positional fn follow_near(l: &Loop, c: &Edited.Code, value: u32) -> Line {
+  let line = stack(start(&l))
+  add_value(&c, &l, &line, value, 1, true)
+  return line
+}
+
+// Whether [value] is a parameter of the function.
+positional fn is_given(c: &Edited.Code, value: u32) -> bool {
+  let of = c.values.get(value) else { return false }
+  return of.step == nowhere and of.region == 0
+}
+
+// What is known of the function that the step [at] calls.
+positional fn summary_of(c: &Edited.Code, l: &Loop, at: u32) -> Summary {
+  return l.summaries[c.step(at).symbol] else Summary()
+}
+
+/// The one buffer that the pointer [p] lies in, whichever way branches and loops went and whatever a call gave back, or
+/// [Pir.nowhere] if nothing says that it is one alone. A constant stands for `none`, through which nothing is reached.
+export positional fn origin(l: &Loop, c: &Edited.Code, p: u32) -> u32 {
+  let open = stack(Lists.List(u32))
+  let seen = stack(Lists.List(u32))
+  c.room.push(&open, p)
+  var found = nowhere
+  while open.count != 0 bound nowhere {
+    let v = open.pop() else { break }
+    if any(for one in seen.used() { one == v }) { continue }
+    c.room.push(&seen, v)
+    let at = c.maker(v)
+    let step = c.step(at)
+    if at == nowhere {
+      let owner = handed_by(&c, v)
+      let place = if owner == nowhere then nowhere else Edited.place_in(c.carried(owner), v)
+      if place != nowhere {
+        c.room.push(&open, c.read_at(owner, place))
+        c.room.push(&open, c.end_read(c.step(owner).region, place))
+        continue
+      }
+      if owner != nowhere { return nowhere }
+    } else if step.op == .constant {
+      continue
+    } else if step.op == .offset or step.op == .index {
+      c.room.push(&open, c.read_at(at, 0))
+      continue
+    } else if step.op == .select {
+      c.room.push(&open, c.read_at(at, 1))
+      c.room.push(&open, c.read_at(at, 2))
+      continue
+    } else if step.op == .branch and step.other != 0 {
+      let place = Edited.place_in(c.gives(at), v)
+      c.room.push(&open, c.end_read(step.region, place))
+      c.room.push(&open, c.end_read(step.other, place))
+      continue
+    } else if step.op == .loop {
+      let place = Edited.place_in(c.gives(at), v)
+      c.room.push(&open, c.read_at(at, place))
+      c.room.push(&open, c.end_read(step.region, place))
+      continue
+    } else if step.op == .call {
+      let gives = summary_of(&c, &l, at).gives
+      let param = gives.each(l.gives.used())[Edited.place_in(c.gives(at), v)] else nowhere
+      if param == nowhere { return nowhere }
+      c.room.push(&open, c.read_at(at, param))
+      continue
+    } else if step.op != .stack and step.op != .address and (step.op != .load or l.is_inside(&c, v)) {
+      return nowhere
+    }
+    if found != nowhere and found != v { return nowhere }
+    found = v
+  }
+  return found
+}
+
+/// Where the address [p] lies: from the buffer on, or if [near] says so from a pointer that is known before the loop.
+export positional fn address(l: &Loop, c: &Edited.Code, p: u32, near: bool) -> Line {
+  let line = stack(start(&l))
+  var here = p
+  for _ in 0..nowhere {
+    let outside = not l.is_inside(&c, here)
+    line.base = here
+    if near and outside { return line }
+    let at = c.maker(here)
+    let step = c.step(at)
+    let count = count_of(&c, &l, here)
+    if step.op == .offset {
+      line.plus = sat(line.plus + step.number)
+    } else if step.op == .index and step.shape == 0 {
+      add_value(&c, &l, &line, c.read_at(at, 1), step.number, near)
+    } else if count.start != nowhere {
+      if count.loop == l.at {
+        line.turn = sat(line.turn + count.step)
+      } else {
+        put_term(&c, &l, &line, Term(of = count.loop, turns = true, by = count.step, claim = everything))
+      }
+      here = count.start
+      continue
+    } else {
+      line.known = outside
+      let alone = step.op == .stack or step.op == .address or is_given(&c, here) or (outside and step.op == .load)
+      if l.wide and not near and not alone {
+        // How far a pointer that a branch, a loop or a call hands out lies past the start of its buffer is a term of
+        // its own.
+        let start = l.origin(&c, here)
+        line.known = start != nowhere
+        line.base = start
+        put_term(&c, &l, &line, Term(of = here, by = 1, claim = everything))
+      }
+      return line
+    }
+    here = c.read_at(at, 0)
+  }
+  return line
+}
+
+/// Whether two lines are the same at each turn.
+export positional fn is_same(c: &Edited.Code, l: &Loop, a: Line, b: Line) -> bool {
+  let gap = l.sum(&c, a, b, -1)
+  return gap.known and a.base == b.base and gap.terms.count == 0 and gap.turn == 0 and gap.plus == 0
+}
+
+// Between which numbers [term] lies. What is claimed of it counts only where [reached] says that a turn gets there.
+positional fn range_of(c: &Edited.Code, l: &Loop, term: Term, reached: bool) -> Bounds.Range {
+  let some = if term.turns then Bounds.between(0, turns_of(&c, term.of) - 1) else l.facts.range(&c, term.of)
+  let all = if some.is_empty() then Bounds.between(-far, far) else some
+  return Bounds.result(.multiply, if reached then all.meet(term.claim) else all, Bounds.exactly(term.by))
+}
+
+/// Between which numbers [line] lies in the turns [turns].
+export positional fn reach(l: &Loop, c: &Edited.Code, line: Line, turns: Bounds.Range, reached: bool) -> Bounds.Range {
+  var all = Bounds.result(.add, Bounds.exactly(line.plus), Bounds.result(.multiply, turns, Bounds.exactly(line.turn)))
+  for k in 0..line.terms.count { all = Bounds.result(.add, all, range_of(&c, &l, term_at(&l, line, k), reached)) }
+  return all
+}
+
+// ---- What a loop carries
+
+// Follows what the loop carries in [slot] through a turn. `none` if a turn reads it, or gets it in another place.
+positional fn carried(c: &Edited.Code, l: &Loop, slot: Edited.Slot, place: u32) -> Carry? {
+  if let step = l.facts.step_of(&c, l.at, slot, true) {
+    let small: i64 in -(1 << 31)..=1 << 31 = step else { return none }
+    return Carry(way = .counts, step = small, op = .nothing, chooses = false, lanes = nowhere)
+  }
+  let found = stack(Carry(way = .gathers, step = 0, op = .nothing, chooses = false, lanes = nowhere))
+  let last = c.ends(l.body).last
+  // Whether it is read, and whether it is no sum: something else than its operation takes it, or not each way has it.
+  var read = false
+  var other = false
+  c.begin()
+  c.mark(slot.param)
+  var walk = c.walk(l.body)
+  while walk.at != nowhere bound nowhere {
+    let at = walk.at
+    let is_done = walk.done
+    let step = c.step(at)
+    walk = if is_done and at == last then Edited.Walk(at = nowhere, done = true) else c.next(walk)
+    if not is_done {
+      // What a loop starts with is what its parameters have in the first turn.
+      if step.op == .loop {
+        for k in 0..step.operands.count {
+          if c.is_marked(c.read_at(at, k)) { c.mark(c.carried(at)[k] else nowhere) }
+        }
+      }
+      continue
+    }
+    if step.op == .loop {
+      for k in 0..step.operands.count {
+        let begins = c.is_marked(c.carried(at)[k] else nowhere)
+        let goes_on = c.is_marked(c.end_read(step.region, k))
+        if goes_on { c.mark(c.give_at(at, k)) }
+        if goes_on and not begins { read = true }
+        if begins and not goes_on { other = true }
+      }
+      continue
+    }
+    if step.op == .next and at != last {
+      let owner = (c.regions.get(c.place(at).region) else Pir.Region(owner = nowhere)).owner
+      if c.is_marked(c.read_at(at, c.step(owner).operands.count)) { read = true }
+      continue
+    }
+    let taken = count(for v in c.reads(at) where c.is_marked(v))
+    let first = c.is_marked(c.read_at(at, 0))
+    let result = c.result(at)
+    if step.op == .branch {
+      for k in 0..c.give_count(at) {
+        let one = c.is_marked(c.end_read(step.region, k))
+        let two = c.is_marked(c.end_read(step.other, k))
+        if one or two { c.mark(c.give_at(at, k)) }
+        if one != two { other = true }
+        if one { found.chooses = true }
+      }
+      if first { read = true }
+    } else if taken == 0 {
+      continue
+    } else if at == last {
+      for k in 0..step.operands.count { if k != place and c.is_marked(c.read_at(at, k)) { read = true } }
+    } else if step.op == .prove {
+      c.mark(result)
+    } else if step.op == .select and not first {
+      c.mark(result)
+      if taken != 2 { other = true }
+      found.chooses = true
+    } else if step.op != .yield {
+      let op = if step.op == .subtract then .add else step.op
+      let sums = op == .add and step.mode != .saturate and c.type(result).kind.is_integer()
+      let gathers = sums or op.within(.least, .bits_xor)
+      if gathers and taken == 1 and (first or step.op != .subtract) and (found.op == .nothing or found.op == op) {
+        found.op = op
+        other = other or read
+        c.mark(result)
+        continue
+      }
+      read = true
+      other = true
+    }
+  }
+  if read { return none }
+  if found.op == .nothing {
+    if c.is_marked(slot.next) { return none }
+    found.way = .stays
+    return found
+  }
+  if other or not c.is_marked(slot.next) { return none }
+  for v in 0..c.values.count { if c.is_marked(v) { c.room.push(&l.summing, v) } }
+  return found
+}
+
+// ---- How often it runs
+
+// What the condition for another turn holds against zero as it counts the turns.
+struct Asks { op: Pir.Op = .nothing past: Line = Line() }
+
+// The comparison [value] as one of a sum with zero.
+positional fn compared(c: &Edited.Code, l: &Loop, value: u32, near: bool) -> Asks {
+  let at = c.maker(value)
+  if not c.step(at).op.is_comparison() or l.facts.range(&c, c.read_at(at, 0)).is_empty() { return Asks() }
+  let past = stack(start(&l))
+  add_value(&c, &l, &past, c.read_at(at, 0), 1, near)
+  add_value(&c, &l, &past, c.read_at(at, 1), -1, near)
+  return Asks(op = if past.known then c.step(at).op else .nothing, past = past)
+}
+
+// What [value] asks of the number of the turn on each way through a turn. One that leaves asks nothing.
+positional fn asked(
+  c: &Edited.Code,
+  l: &Loop,
+  value: u32,
+  near: bool,
+  left: u32 in 0..=40,
+) -> Asks depth 41 bound 65536 {
+  let at = c.maker(value)
+  let step = c.step(at)
+  if left == 0 { return Asks() }
+  if step.op.is_comparison() {
+    let asks = compared(&c, &l, value, near)
+    if asks.op == .nothing or (asks.past.turn != 1 and asks.past.turn != -1) { return Asks() }
+    c.room.push(&l.counting, value)
+    return asks
+  }
+  let branches = step.op == .branch and step.other != 0
+  if not branches and step.op != .bits_and { return Asks() }
+  let place = Edited.place_in(c.gives(at), value)
+  let x = if branches then c.end_read(step.region, place) else c.read_at(at, 0)
+  let y = if branches then c.end_read(step.other, place) else c.read_at(at, 1)
+  let one = asked(&c, &l, x, near, left - 1)
+  let two = asked(&c, &l, y, near, left - 1)
+  if one.op == .nothing and (not branches or (Facts.constant(&c, x) else 1) == 0) { return two }
+  if two.op == .nothing and (not branches or (Facts.constant(&c, y) else 1) == 0) { return one }
+  return if branches and one.op == two.op and is_same(&c, &l, one.past, two.past) then one else Asks()
+}
+
+// Whether the condition [value] for another turn is decided by more than the count of turns.
+positional fn may_leave(c: &Edited.Code, l: &Loop, value: u32, left: u32 in 0..=40) -> bool depth 41 bound 65536 {
+  if let number = Facts.constant(&c, value) { return number == 0 }
+  let at = c.maker(value)
+  let step = c.step(at)
+  if left != 0 and step.op == .branch and step.other != 0 {
+    let place = Edited.place_in(c.gives(at), value)
+    return may_leave(&c, &l, c.end_read(step.region, place), left - 1)
+        or may_leave(&c, &l, c.end_read(step.other, place), left - 1)
+  }
+  if step.op == .equal { return true }
+  let past = compared(&c, &l, value, true).past
+  return not past.known
+      or past.turn == 0
+      or any(for k in 0..past.terms.count { l.is_inside(&c, term_at(&l, past, k).of) })
+}
+
+// The number of the last turn. A loop that its bound stops first has its last turn there, and one that a turn may
+// leave ends there if none does.
+positional fn last_turn(c: &Edited.Code, l: &Loop, near: bool) -> Line {
+  let step = c.step(l.at)
+  let limit = step.number
+  l.counting.count = 0
+  let ending = c.step(c.ends(l.body).last)
+  let optional = ending.traits & .optional == .optional
+  let condition = if optional then c.end_read(l.body, step.operands.count) else nowhere
+  let asks = if optional then asked(&c, &l, condition, near, 40) else Asks()
+  var found = start(&l)
+  if asks.op == .nothing {
+    // A condition that says nothing of a count is a turn's own. The loop promises that it is over by its bound only if a
+    // count ends it, and a count that is not followed is no reason to go on to the bound.
+    let follows = optional and not l.leaves and Facts.constant(&c, condition) == none
+    found.known = limit > 0
+        and limit <= nowhere
+        and step.traits & .ends != .ends
+        and l.counting.count == 0
+        and not follows
+    found.plus = limit - 1
+    return found
+  }
+  // Turn `k` goes on while `k + rest` is below zero, or up to it.
+  let up = asks.past.turn == 1
+  let op = asks.op
+  let to = if op == .at_most or op == .at_least then 1 else 0
+  let holds = op == .unequal or (if up then op == .less or op == .at_most else op == .greater or op == .at_least)
+  found = l.sum(&c, found, asks.past, if up then -1 else 1)
+  found.known = found.known and holds
+  found.turn = 0
+  found.plus = sat(found.plus + to)
+  if found.terms.count == 0 {
+    found.plus = max(found.plus, 0)
+    if limit != 0 { found.plus = min(found.plus, limit - 1) }
+  }
+  return found
+}
+
+/// Whether the comparison [value] holds at the turn [turn], or `none` where it asks for more than the number of it.
+export positional fn along(l: &Loop, c: &Edited.Code, value: u32, turn: i64) -> bool? {
+  let asks = compared(&c, &l, value, false)
+  if asks.op == .nothing or asks.past.terms.count != 0 { return none }
+  let by = sat(asks.past.plus + sat(asks.past.turn * turn))
+  return asks.op.holds(by, 0)
+}
+
+// ---- Whether two turns meet
+
+enum Relation { apart open meet }
+
+// A buffer of the frame lies apart from every other one, from what a caller gave, and from a pointer out of memory
+// unless its own address went there.
+positional fn lies_apart(c: &Edited.Code, l: &Loop, x: u32, y: u32) -> bool {
+  let one = c.step(c.maker(x))
+  let two = c.step(c.maker(y))
+  if one.op == .load and two.op == .load and one.buffer != 0 and two.buffer != 0 { return one.buffer != two.buffer }
+  if one.op != .stack { return false }
+  if is_given(&c, y) or two.op == .stack or two.op == .address { return true }
+  return two.op == .load and not any(for at in c.order(0) { keeps(&c, &l, at) })
+}
+
+// Whether the step [at] may leave the address of a buffer in memory.
+positional fn keeps(c: &Edited.Code, l: &Loop, at: u32) -> bool {
+  let op = c.step(at).op
+  if op == .call and length(l.summaries) != 0 {
+    let does = summary_of(&c, &l, at)
+    return (not does.known or does.keeps) and any(for v in c.reads(at) { c.type(v).kind == .ptr })
+  }
+  if op == .store { return c.type(c.read_at(at, 0)).kind == .ptr }
+  return op.within(.exchange, .exchange_if) or op.within(.call, .split)
+}
+
+positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relation {
+  if not w.whole.known or not a.whole.known { return .meet }
+  let x = w.whole.base
+  let y = a.whole.base
+  let named = c.step(c.maker(x)).op == .address and c.step(c.maker(y)).op == .address
+  let same = x == y or (named and c.step(c.maker(x)).member == c.step(c.maker(y)).member)
+  if not same { return if lies_apart(&c, &l, x, y) or lies_apart(&c, &l, y, x) then .apart else .open }
+  // How far the write of one turn lies past the access of another: the turns between them, and what else tells the two
+  // apart. A term that no turn changes is the same for both and falls out.
+  let reached = not a.writes
+  var past = Bounds.exactly(sat(w.whole.plus - a.whole.plus))
+  let gap = l.sum(&c, w.whole, a.whole, -1)
+  for k in 0..gap.terms.count {
+    let one = term_at(&l, gap, k)
+    if one.turns or not l.is_inside(&c, one.of) { past = Bounds.result(.add, past, range_of(&c, &l, one, reached)) }
+  }
+  for first in stack([true, false]) {
+    let line = if first then w.whole else a.whole
+    for k in 0..line.terms.count {
+      let one = term_at(&l, line, k)
+      if one.turns or not l.is_inside(&c, one.of) { continue }
+      past = Bounds.result(if first then .add else .subtract, past, range_of(&c, &l, one, reached))
+    }
+  }
+  let turns = turns_of(&c, l.at) - 1
+  let mine = Bounds.exactly(w.whole.turn)
+  let other = Bounds.exactly(a.whole.turn)
+  let all = Bounds.result(
+    .subtract,
+    Bounds.result(.multiply, Bounds.between(0, turns), mine),
+    Bounds.result(.multiply, Bounds.between(0, turns), other),
+  )
+  if turns == 0 or clear(past, all, w.long, a.long) { return .apart }
+  if mine != other or w.whole.turn == 0 { return .meet }
+  let ahead = Bounds.result(.multiply, Bounds.between(1, turns), mine)
+  let behind = Bounds.result(.subtract, Bounds.Range(), ahead)
+  return if clear(past, ahead, w.long, a.long) and clear(past, behind, w.long, a.long) then .apart else .meet
+}
+
+// Whether [bytes] that lie [past] and [more] behind [others] have none in common with those.
+positional fn clear(past: Bounds.Range, more: Bounds.Range, bytes: i256, others: i256) -> bool {
+  let by = Bounds.result(.add, past, more)
+  return by.low.near() >= others or by.high.near() <= sat(0 - bytes)
+}
+
+// The bytes of an access from a pointer that is known before the loop, or `none` if they have no end.
+positional fn spanned(c: &Edited.Code, l: &Loop, a: Access) -> Span? {
+  if not a.near.known { return none }
+  let all = l.reach(&c, a.near, Bounds.Range(), true)
+  if (a.near.turn != a.bytes and not l.wide)
+      or all.low.near() < -(1 << 30)
+      or all.high.near() > 1 << 30
+      or a.long > 1 << 30 {
+    return none
+  }
+  if a.near.turn < -(1 << 30) or a.near.turn > 1 << 30 { return none }
+  return Span(base = a.near.base, from = all.low.near(), past = sat(all.high.near() + a.long), step = a.near.turn)
+}
+
+// Notes that two spans must not overlap. Those of the same two buffers become one question.
+positional fn meeting(c: &Edited.Code, l: &Loop, x: Span, y: Span) {
+  let a = if x.base <= y.base then x else y
+  let b = if x.base <= y.base then y else x
+  for k in 0..l.meetings.count {
+    let one = &l.meetings.used()[k] else { return }
+    if one.a.base == a.base and one.b.base == b.base and one.a.step == a.step and one.b.step == b.step {
+      one.a.from = min(one.a.from, a.from)
+      one.a.past = max(one.a.past, a.past)
+      one.b.from = min(one.b.from, b.from)
+      one.b.past = max(one.b.past, b.past)
+      return
+    }
+  }
+  c.room.push(&l.meetings, Meeting(a = a, b = b))
+}
+
+/// Looks at the loop [at], and says whether its turns are free of each other once no two of [Loop.meetings] overlap.
+export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
+  l.at = at
+  l.body = c.step(at).region
+  l.accesses.count = 0
+  l.carries.count = 0
+  l.meetings.count = 0
+  l.summing.count = 0
+  learn_around(&c, &l)
+  let slots = stack(Lists.List(Edited.Slot))
+  c.slots(at, &slots)
+  for k in 0..slots.count {
+    let slot = slots.get(k) else { return false }
+    let one = carried(&c, &l, slot, k) else { return false }
+    c.room.push(&l.carries, one)
+  }
+  let optional = c.step(c.ends(l.body).last).traits & .optional == .optional
+  l.leaves = optional and may_leave(&c, &l, c.end_read(l.body, slots.count), 40)
+  l.final = last_turn(&c, &l, false)
+  l.last = last_turn(&c, &l, true)
+  learn_ends(&c, &l)
+  for here in c.order(l.body) {
+    let step = c.step(here)
+    if step.op == .load or step.op == .store {
+      let writes = step.op == .store
+      let bytes = c.type(if writes then c.read_at(here, 0) else c.result(here))
+      let each = bytes.kind.bytes()
+      let long: i256 = if l.wide then each * u32(bytes.lanes) else each
+      if not reach_at(&c, &l, here, c.read_at(here, if writes then 1 else 0), writes, step.number, each, long) {
+        return false
+      }
+    } else if l.wide and step.op == .call {
+      let does = summary_of(&c, &l, here)
+      if not does.known or does.strange { return false }
+      for k in 0..does.touches.count {
+        let one = does.touches.each(l.touches.used())[k] else { return false }
+        if not reach_at(&c, &l, here, c.read_at(here, one.param), one.writes, one.from, 0, sat(one.past - one.from)) {
+          return false
+        }
+      }
+    } else if l.wide and is_ordered(step.op) {
+      return false
+    }
+  }
+  return not c.room.short
+}
+
+// Learns that the loop goes past neither of two ends of which it goes to the lesser: `for i in 0..min(length(a), n)`.
+positional fn learn_ends(c: &Edited.Code, l: &Loop) {
+  for k in 0..l.final.terms.count {
+    let one = term_at(&l, l.final, k)
+    let at = if one.turns then nowhere else c.maker(one.of)
+    if at == nowhere or c.step(at).op != .least or c.type(one.of).lanes != 1 { continue }
+    for end in c.reads(at) { c.room.push(&l.facts.known, Facts.Fact(low = one.of, high = end, gap = 0)) }
+  }
+}
+
+/// Whether what a step of [op] does depends on when it runs, or on who runs it.
+export positional fn is_ordered(op: Pir.Op) -> bool {
+  return op.within(.exchange, .exchange_if)
+      or op == .call_pointer
+      or op == .split
+      or op == .enabled_state
+      or op == .processor
+}
+
+// Adds what the step [here] touches: [long] bytes from [from] behind the pointer [p] on. Returns `false` if two turns
+// may meet there.
+positional fn reach_at(
+  c: &Edited.Code,
+  l: &Loop,
+  here: u32,
+  p: u32,
+  writes: bool,
+  from: i256,
+  bytes: u32,
+  long: i256,
+) -> bool {
+  let made = stack(Access(
+    at = here,
+    writes = writes,
+    bytes = bytes,
+    whole = l.address(&c, p, false),
+    near = l.address(&c, p, true),
+    row = l.accesses.count,
+    long = long,
+  ))
+  let base = c.step(c.maker(made.whole.base))
+  // A buffer that a turn makes is its own.
+  if l.wide and base.op == .stack and l.is_inside(&c, made.whole.base) { return true }
+  var start = from
+  if l.wide and base.op == .stack and made.whole.known and made.whole.terms.count == 0 and made.whole.turn == 0 {
+    // No access leaves its buffer.
+    start = max(start, sat(0 - made.whole.plus))
+    made.long = sat(min(sat(from + long), sat(base.number - made.whole.plus)) - start)
+  }
+  made.whole.plus = sat(made.whole.plus + start)
+  made.near.plus = sat(made.near.plus + start)
+  for k in 0..l.accesses.count {
+    if is_same(&c, &l, (l.accesses.get(k) else made).near, made.near) and made.row > k { made.row = k }
+  }
+  // Nothing writes a table.
+  let is_table = base.op == .address and (base.holds != 0 or (l.tables[base.symbol] else false))
+  c.room.push(&l.accesses, made)
+  for other in l.accesses.used() {
+    if not (writes or other.writes) or is_table { continue }
+    let found = if writes then relate(&c, &l, made, other) else relate(&c, &l, other, made)
+    if found == .meet { return false }
+    if found == .open {
+      let x = spanned(&c, &l, made) else { return false }
+      let y = spanned(&c, &l, other) else { return false }
+      meeting(&c, &l, x, y)
+    }
+  }
+  return true
+}
+
+// ---- What can be read
+
+// Learns what the conditions around the loop say.
+positional fn learn_around(c: &Edited.Code, l: &Loop) {
+  l.facts.known.count = 0
+  var region = c.place(l.at).region
+  while region != 0 and region != nowhere bound nowhere {
+    let owner = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
+    if c.step(owner).op == .branch { l.facts.learn(&c, c.read_at(owner, 0), c.step(owner).region == region) }
+    region = c.place(owner).region
+  }
+}
+
+// Whether [line] is never below zero in the turns [turns]: by the ranges of its values, or because one that is known not
+// to be is no greater.
+positional fn is_positive(c: &Edited.Code, l: &Loop, line: Line, turns: Bounds.Range) -> bool {
+  if not line.known { return false }
+  if l.reach(&c, line, turns, false).low.near() >= 0 { return true }
+  for fact in l.facts.known.used() {
+    if (fact.low != nowhere and l.is_inside(&c, fact.low)) or (fact.high != nowhere and l.is_inside(&c, fact.high)) {
+      continue
+    }
+    let more = stack(start(&l))
+    more.plus = sat(0 - i256(fact.gap))
+    if fact.high != nowhere { add_value(&c, &l, &more, fact.high, 1, false) }
+    if fact.low != nowhere { add_value(&c, &l, &more, fact.low, -1, false) }
+    // It is taken as often as one of its values goes out.
+    for k in 0..more.terms.count {
+      let one = term_at(&l, more, k)
+      for n in 0..line.terms.count {
+        let other = term_at(&l, line, n)
+        if other.of != one.of or other.turns != one.turns or one.by == 0 { continue }
+        let by = max(other.by, -(1 << 250)) / one.by
+        if by <= 0 or by * one.by != other.by { continue }
+        if l.reach(&c, l.sum(&c, line, more, sat(0 - by)), turns, false).low.near() >= 0 { return true }
+      }
+    }
+  }
+  return false
+}
+
+/// Whether the bytes of the access [a] can be read in the turns [turns] even where no turn touches them. It trusts only
+/// the numbers of the turns, what is known before the loop, and what a buffer, a parameter, an [Pir.Op.offset] or a
+/// loaded pointer holds. No turn that is asked about lies behind the last one.
+export positional fn is_readable(l: &Loop, c: &Edited.Code, a: Access, turns: Bounds.Range) -> bool {
+  let line = a.whole
+  if not line.known { return false }
+  if any(for k in 0..line.terms.count { not term_at(&l, line, k).turns and l.is_inside(&c, term_at(&l, line, k).of) }) {
+    return false
+  }
+  var here = c.read_at(a.at, if a.writes then 1 else 0)
+  while here != nowhere bound nowhere {
+    let at = c.maker(here)
+    let step = c.step(at)
+    let param = l.holds.get(here) else Pir.Param()
+    let count = count_of(&c, &l, here)
+    let own = at == nowhere and count.loop == nowhere
+    let bytes = if own then param.holds
+        else if step.op == .stack then u32(clamp(step.number, 0, 1 << 30))
+        else step.holds
+    let times = if own then param.times else if step.op == .offset then c.read_at(at, 1) else nowhere
+    if bytes != 0 and not l.is_inside(&c, here) and (step.op != .stack or step.operands.count == 0) {
+      let past = l.sum(&c, line, l.address(&c, here, false), -1)
+      if is_positive(&c, &l, past, turns) {
+        let room = stack(start(&l))
+        room.plus = i256(if times == nowhere then bytes else 0) - a.bytes
+        if times != nowhere { add_value(&c, &l, &room, times, bytes, false) }
+        let left = l.sum(&c, room, past, -1)
+        if is_positive(&c, &l, left, turns) { return true }
+        // A view holds as many elements as its length says, and that may be what counts the turns.
+        if past.turn > 0 and l.final.known {
+          var first = l.sum(&c, left, l.final, sat(0 - past.turn))
+          first.turn = sat(first.turn + past.turn)
+          if is_positive(&c, &l, first, turns) { return true }
+        }
+      }
+    }
+    here = if step.op == .offset or step.op == .index then c.read_at(at, 0) else count.start
+  }
+  return false
+}

@@ -1,0 +1,9 @@
+// Missing: Two-term inequalities (`R001` / `R015`).
+module Obstacle
+fn f(a: i32, b: i32 in 1..) -> i32 {
+  let q = a / b
+  let r = abs(a % b)
+  if r < b - r or r == b - r { return q }
+  // says R001 placeholder
+  return if a < 0 then q - 1 else q + 1  // R001
+}

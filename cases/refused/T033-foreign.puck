@@ -1,0 +1,8 @@
+// edits mend it
+// A call through an address names its arguments as the declaration does.
+raw module Files
+foreign c { fn munmap(address: ptr, length: u64) -> i32 }
+// says T033 fix "Name the argument `address`"
+fn nameless(at: ptr) -> i32 { return munmap(at = at, null, length = 3) }
+// says T033 suggestion "The parameter here is `length`"
+fn other(at: ptr) -> i32 { return munmap(at = at, address = null, size = 3) }

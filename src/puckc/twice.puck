@@ -1,0 +1,112 @@
+/// `puckc hashes`: links the compiler and composes every world twice, with two numbers that the tables of the compiler
+/// hash from and with nothing kept from before, and compares the bytes. A hash may decide how long something takes and
+/// nothing else. The plan of a world names all of its code by digests, so there is no need to play it.
+raw module Twice
+import Building
+import Coverage
+import Linking
+import Lists
+import Paths
+import Shell
+import Workspace
+
+const seeds: [u64; 2] = [0x9E3779B97F4A7C15, 0x0123456789ABCDEF]
+const parts: [[u8]] = [
+  "/src/puckc",
+  "/src/compiler",
+  "/src/std",
+  "/src/stub/",
+  "/src/stub/faults.puck",
+  "/src/stub/gates.puck",
+  "/src/stub/cas.puck",
+  "/src/stub/installs.puck",
+  "/src/stub/terminal.puck",
+  "/src/stub/test-root",
+]
+
+/// `puckc hashes`.
+export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  if length(words) != 0 {
+    let _ = Workspace.refuse(first = "hashes takes nothing", second = "", third = "")
+    return 2
+  }
+  let home = Workspace.home(&m)
+  if home == "" {
+    return Workspace.refuse(
+      first = "hashes needs the checkout, of which it links the compiler",
+      second = "",
+      third = "",
+    )
+  }
+  let was = m.system.secret
+  let folders = stack([Shell.Path; 2])
+  for k in 0..2 {
+    let folder = m.room.joined([home, if k == 0 then "/out/hashes/0" else "/out/hashes/1"])
+    folders[k] = Shell.Path(text = folder)
+    clear(&m, folder)
+    m.system.secret = seeds[k]
+    let link = stack(Lists.List(Shell.Path))
+    for part in parts {
+      let path = m.room.joined([home, part])
+      m.room.push(&link, Shell.Path(text = if part == "/src/stub/" then m.room.joined([path, Shell.system]) else path))
+    }
+    m.room.push(&link, Shell.Path(text = "--platform"))
+    m.room.push(&link, Shell.Path(text = if Shell.system == "win" then "windows" else "linux"))
+    m.room.push(&link, Shell.Path(text = "--out"))
+    m.room.push(&link, Shell.Path(text = m.room.joined([folder, "/puckc"])))
+    let compose = stack([Shell.Path; 3])
+    compose[0] = Shell.Path(text = m.room.joined([home, "/worlds"]))
+    compose[1] = Shell.Path(text = "--out")
+    compose[2] = Shell.Path(text = folder)
+    let is_made = Linking.link(&m, link.used()) == 0 and Building.compose(&m, compose) == 0
+    m.system.secret = was
+    if not is_made {
+      Shell.warn("puckc: the compiler or the worlds are not made when the tables hash from ")
+      Shell.warn(if k == 0 then "the first number" else "the second number")
+      Shell.warn("\n")
+      return 1
+    }
+  }
+  let first = m.read(m.room.joined([folders[0].text, "/puckc"])) else ""
+  let second = m.read(m.room.joined([folders[1].text, "/puckc"])) else ""
+  let is_same = first == second and first != ""
+  if is_same {
+    Shell.say("both compilers are the same ")
+    Shell.say_number(length(first))
+    Shell.say(" bytes\n")
+  } else {
+    Shell.say("the two compilers differ: a hash decides something in src/compiler\n")
+  }
+  let one = plans_of(&m, folders[0].text)
+  let two = plans_of(&m, folders[1].text)
+  var differ: u32 = 0
+  for plan in one {
+    let path = m.room.joined([folders[1].text, "/w/", Paths.name_of(plan.text)])
+    if (m.read(plan.text) else "") == (m.read(path) else "") { continue }
+    wrap(differ += 1)
+    Shell.say("the plan of `")
+    Shell.say(Paths.name_of(plan.text))
+    Shell.say("` is another with the other number\n")
+  }
+  Coverage.report(.plans, 1 + length(one), 0, 0, false)
+  if differ != 0 or length(one) != length(two) { return 1 }
+  Shell.say("all ")
+  Shell.say_number(length(one))
+  Shell.say(" worlds have the same plan\n")
+  return if is_same then 0 else 1
+}
+
+positional fn plans_of(m: &Shell.Shell, folder: [u8]) -> [Shell.Path] {
+  let all = stack(Lists.List(Shell.Path))
+  m.list(m.room.joined([folder, "/w"]), false, &all)
+  m.sort_paths(&all.used())
+  return all.used()
+}
+
+/// Takes away the files under [folder]. The folders stay.
+export positional fn clear(m: &Shell.Shell, folder: [u8]) {
+  if not Shell.is_folder(folder) { return }
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(folder, "", &files)
+  for file in files.used() { Shell.remove(file.text) }
+}

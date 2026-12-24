@@ -1,0 +1,30 @@
+module WrappedLanes
+
+fn magnitudes(a: i8x3) -> i8x3 { return wrap(abs(a)) }
+
+example { magnitudes(a = (-128, -127, 127)) == (-128, 127, 127) }
+
+property(a: i8x3) {
+  let m = magnitudes(a = a)
+  for k in 0..3 { m[k] == (if a[k] < 0 then wrap(-a[k]) else a[k]) }
+}
+
+// The same of vectors that are known here. The least number has no opposite in its type and stays what it is.
+const least_pair: i16x2 = (-32768, -32768)
+fn same(v: i8x3) -> i8x3 { return v }
+fn both(v: i8x3 in -128..=-128) -> i8x3 { return wrap(abs(v)) }
+
+example {
+  wrap(abs(i8x3(-128))) == i8x3(-128)
+  wrap(abs(least_pair)) == i16x2(-32768)
+  wrap(abs(i32x4(least(i32)))) == i32x4(least(i32))
+  wrap(abs(i64x2(least(i64)))) == i64x2(least(i64))
+  wrap(abs(i128x2(least(i128)))) == i128x2(least(i128))
+  wrap(abs(i8x3(-128))).x == -128
+  wrap(abs(i8x3(-128)))[2] == -128
+  any(wrap(abs(i8x3(-128))) < 0)
+  same(v = wrap(abs(i8x3(-128)))) == i8x3(-128)
+  both(v = i8x3(-128)) == i8x3(-128)
+  wrap(abs((-128i8, 5, -7))) == (-128, 5, 7)
+  sat(abs(i8x3(-128))) == i8x3(127)
+}

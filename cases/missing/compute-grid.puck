@@ -1,0 +1,5 @@
+// Missing: a compute pass cannot take a grid of two counts.
+module Grid
+state { n: u32 = 0 }
+// says T018 placeholder
+pass cells: compute(2, 2) { kernel(i: element_index) -> u32 { u32(i) } }

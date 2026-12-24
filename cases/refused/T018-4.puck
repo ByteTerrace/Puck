@@ -1,0 +1,5 @@
+raw module Wrong
+struct Box { view: [u8] }
+// A query: `count` counts the steps that its `where` picks, and takes no block.
+// says T018 placeholder
+fn f() -> u32 { return count(for i in 0..8 { i > 3 }) }

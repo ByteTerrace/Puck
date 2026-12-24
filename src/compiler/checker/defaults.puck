@@ -1,0 +1,197 @@
+/// What a place in memory begins with where its declaration says that: an array in a struct or in the state, and the
+/// state of a module as a whole.
+///
+///     state { stock: [u8 in 0..=5; 3] = [5, 5, 5] }
+///
+/// [array] works out what stands behind the `=`, as [Types.Part.start] has it. The start values of the fields are no
+/// part of the type `State`, since a state is there before any function has it and nobody makes another, so they stand
+/// in [Checking.Checking.starts]. [image] gives the bytes that the state begins as, from these and from what its
+/// structs say of their members.
+module Defaults
+import Checking
+import Expressions
+import Limbs
+import Lists
+import Optionals
+import Pir
+import TellResults
+import Places
+import Records
+import Tables
+import TellTypes
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// ---- What an array begins with
+
+/// What the array [type] begins with, which [node] says: a constant or a list with all elements, or one value for each.
+/// The run has the numbers of all of them, or those of one. It is 0 where they begin as their type says.
+export positional fn array(c: &Checking.Checking, node: u32, type: u32) -> u32 {
+  let cells = Records.cells(&c, type)
+  let of = c.row(cells.of)
+  if Expressions.is_other_array(&c, Expressions.ungrouped(&c, node), type) {
+    let _ = TellTypes.array(&c, node)
+  }
+  let table = Expressions.table(&c, node)
+  if not c.goes_on() { return 0 }
+  let is_number = of.is.form == .plain or (of.is.form == .choice and of.is.marks & .set == .none)
+  let is_listed = c.kind(node) == .List or c.kind(node) == .Text or table != 0
+  if not is_listed and not is_number {
+    // Of a struct and of flags only `0` can be said, which has each element begin as its type says.
+    if not is_zero(&c, node) or of.traits & (.has_zero | .can_start) != (.has_zero | .can_start) {
+      TellResults.begins(&c, node, true)
+    }
+    return 0
+  }
+  if of.traits & .in_place != .none { TellResults.begins(&c, node, true) }
+  if of.traits & (.holds_view | .holds_address | .open) != .none {
+    let is_none = of.is.form == .choice and of.is.marks & .optional != .none and Optionals.is_none(&c, node)
+    if not is_none { TellResults.stored(&c, node) }
+    return 0
+  }
+  if not c.goes_on() { return 0 }
+  let all = stack(Lists.List(u8))
+  if table != 0 {
+    shown(&c, table, type, node, &all)
+  } else if is_listed {
+    listed(&c, node, type, false, &all) else { c.stop(.deep_types, node) }
+  } else {
+    one(&c, node, cells.of, &all)
+  }
+  return if c.goes_on() then c.run(all.used()) else 0
+}
+
+/// Whether [node] is only a `0`.
+export positional fn is_zero(c: &Checking.Checking, node: u32) -> bool {
+  let value = c.tree.node(node)
+  return value.end == wrap(value.first + 1) and c.tree.tokens.text(value.first) == "0"
+}
+
+// Puts the numbers of the value [node] for a place of [type] behind those in [all].
+positional fn one(c: &Checking.Checking, node: u32, type: u32, all: &Lists.List(u8)) {
+  let found = Records.constant(&c, Expressions.fitted(&c, node, Records.said(&c, type)))
+  if found == 0 { c.stop(.worked_out_constants, node) }
+  c.kept.push_all(&all, c.text(found))
+}
+
+// The same for the numbers of the [table], which has to have the elements of the array [type].
+positional fn shown(c: &Checking.Checking, table: u32, type: u32, node: u32, all: &Lists.List(u8)) {
+  let own = c.tables.get(table - 1) else Checking.Table()
+  let is = c.row(type).is
+  let of = if own.row == 0 then own.of else own.row
+  if of != is.of or Tables.length_of(&c, table) != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
+  let bytes = stack([u8; 16])
+  for one in own.values {
+    store(u128, bytes, one)
+    c.kept.push_all(&all, bytes)
+  }
+}
+
+// The same for what the list [node] says for the array [type], which is a row of another one if it lies [inside]. A
+// list may end early where the type of its elements says how the others begin, but not in the rows of an array.
+positional fn listed(
+  c: &Checking.Checking,
+  node: u32,
+  type: u32,
+  inside: bool,
+  all: &Lists.List(u8),
+) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  let of = c.row(is.of)
+  let is_text = c.kind(node) == .Text
+  let is_byte = of.is.form == .plain and of.is.kind == .u8 and of.is.lanes == 1 and of.is.low == 0 and of.is.high == 0
+  if c.kind(node) != .List and not (is_text and is_byte) { c.stop(.list, node) }
+  if c.kind(c.first(node)) == .For { c.stop(.worked_out_constants, node) }
+  if not c.goes_on() { return }
+  let text = if is_text then c.tree.tokens.value(c.tree.node(node).first) else ""
+  let count = if is_text then u32(min(length(text), greatest(u32))) else c.count(node)
+  let is_row = of.is.form == .array
+  let may_end = not is_text and not is_row and not inside and of.traits & .begins != .none
+  if count > is.count or (count < is.count and not may_end) {
+    TellTypes.elements(&c, node, is.count, count, is_text)
+    return
+  }
+  if is_text {
+    let bytes = stack([u8; 16])
+    for byte in text {
+      store(u128, bytes, byte)
+      c.kept.push_all(&all, bytes)
+    }
+    return
+  }
+  var at = c.first(node)
+  while at != nowhere and c.goes_on() bound nowhere {
+    if is_row { listed(&c, at, is.of, true, &all) } else { one(&c, at, is.of, &all) }
+    at = c.after(node, at)
+  }
+  if count == is.count or not c.goes_on() { return }
+  let rest = Records.constant(&c, Records.started(&c, is.of, 0))
+  for _ in count..is.count { c.kept.push_all(&all, c.text(rest)) }
+}
+
+// ---- What the state begins with
+
+/// The bytes that the state of the module begins as.
+export positional fn image(c: &Checking.Checking) -> [u8] {
+  let bytes: &[u8] = c.kept.zeros(c.row(c.state).bytes)
+  let parts = c.members(c.state)
+  let offsets = c.offsets(c.state)
+  for k in 0..length(parts) {
+    lay(&c, bytes, offsets[k] else 0, parts[k].type, c.starts.used()[k] else 0) else { c.stop(.deep_types, 0) }
+  }
+  return bytes
+}
+
+/// The bytes that a place of [type] begins as where nothing says more than its type.
+export positional fn begun(c: &Checking.Checking, type: u32) -> [u8] {
+  let bytes: &[u8] = c.kept.zeros(c.row(type).bytes)
+  lay(&c, bytes, 0, type, 0) else { c.stop(.deep_types, 0) }
+  return bytes
+}
+
+// Writes what a place of [type] that lies at [at] in [to] begins with where that is not zero: the numbers in the run
+// [run], or what its type says.
+positional fn lay(
+  c: &Checking.Checking,
+  to: &[u8],
+  at: u32,
+  type: u32,
+  run: u32,
+) depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  if not c.goes_on() or (run == 0 and row.traits & .begins_apart == .none) { return }
+  if row.is.form == .array {
+    let size = Records.stride(&c, row.is.of)
+    let bytes = c.text(run)
+    // Of one value for all elements each has the same.
+    let is_each = run == 0 or length(bytes) <= Records.run_bytes(&c, Records.cells(&c, type).of)
+    let room = length(bytes) / max(row.is.count, 1)
+    for nth in 0..row.is.count {
+      let own = if is_each then run else c.run(bytes[nth * room..][0..room] else "")
+      lay(&c, to, sat(at + sat(nth * size)), row.is.of, own)
+    }
+    return
+  }
+  if row.is.form == .record and run == 0 {
+    let all = c.members(type)
+    let offsets = c.offsets(type)
+    for k in 0..length(all) { lay(&c, to, sat(at + (offsets[k] else 0)), all[k].type, all[k].start) }
+    return
+  }
+  let all = Records.leaves(&c, type)
+  let bytes = c.text(run)
+  Places.offsets(&c, Checking.Found(gives = .place, type = type, offset = at))
+  var from: u64 = 0
+  for k in 0..all.count {
+    let own = c.numbers.get(all.at + k) else Checking.Said()
+    let first = (c.ways.get(k) else Checking.Way()).offset
+    // A number of more than 128 bits is words of 64.
+    let size = if Limbs.is_wide(own.kind) then 8 else own.kind.bytes()
+    for nth in 0..sat(own.lanes * Limbs.count(own.kind)) {
+      let lane = bytes[from..][0..size] else ""
+      wrap(from += 16)
+      Views.copy(to = to[sat(first + sat(nth * size))..] else to[0..0], from = lane) else { continue }
+    }
+  }
+}

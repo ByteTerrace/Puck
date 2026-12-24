@@ -1,0 +1,1208 @@
+/// The text form of PIR (`spec/pir.md` §3): [read] fills the tables of Pir from it, and [write] prints them in the one
+/// canonical way. A module that [write] printed reads back as the same tables, and prints as the same text.
+///
+/// Each part of the text is described once, by a function that goes over it either way. It takes what the tables say of
+/// the part. To write, it puts that into the text. To read, it takes no notice of it and returns what the text says. So
+/// a part that may be missing is asked for with [has], which is told whether to write it and says whether it is there.
+///
+/// The reader takes one pass and keeps no stack: a region knows the step that it belongs to and the region around that.
+/// At the first mistake it moves to the end of the text, where nothing more stands, and so nobody has to ask after each
+/// part whether it was there. It looks at the form of the text, the names of values and how many results a step has.
+/// Whether the types of a step agree is a question for the verifier.
+module PirText
+import Arenas
+import Growable
+import Indexes
+import Kinds
+import Lists
+import Literals
+import Memory
+import MulCrc
+import Pir
+import Spans
+import Steps
+import Texts
+import Views
+
+// What the text should have had at a place.
+enum Wanted: u8 {
+  nothing = 0          // nothing: there is no mistake
+  room = 1             // it is no mistake of the text: the source of memory has no room
+  item = 2             // the word that begins an item of a module
+  word = 3             // a certain word or sign
+  name = 4             // a name of its own: of a function, a value or a block
+  number = 5           // a whole number in range
+  literal = 6          // a number of the type beside it
+  type = 7
+  operation = 8
+  results = 9          // as many results as the step gives
+  fresh = 10           // a name that no other value of the function has
+  value = 11           // a value that is defined on the way there
+  effect = 12          // an effect, a stage or a convention
+}
+
+// A mistake in the text: what is wanted, and the byte where something else stands. For [Wanted.word] it has the words.
+struct Fault { at: u32 wanted: Wanted words: [u8] = "" }
+
+// Words that stand for the variants of an enum of Pir, by their numbers there.
+enum List: u8 { effect = 0 convention = 1 stage = 2 }
+positional struct Named { list: List text: [u8] number: u8 }
+
+const names: [Named] = [
+  (.effect, "pure", 0),
+  (.effect, "sim", 1),
+  (.effect, "floats", 2),
+  (.effect, "present", 3),
+  (.effect, "node", 7),
+  (.effect, "gpu", 10),
+  (.convention, "puck", 0),
+  (.convention, "win64", 1),
+  (.convention, "sysv", 2),
+  (.convention, "c", 3),
+  (.stage, "vertex", 1),
+  (.stage, "fragment", 2),
+  (.stage, "compute", 3)
+]
+
+// What goes over the text of a module, to write it or to read it.
+struct Scribe {
+  is_writing: bool
+  module: Pir.Module
+  function: Pir.Function   // the function under way, whose rows the numbers in it count from
+  region: u32              // its region under way
+  depth: u32               // how many regions lie around that, with it
+  operand: u32             // the next row of the module's `operands`
+  out: Lists.List(u8)
+  from: Memory.Source      // what [out] or the lists of [module] grow from
+  // What follows is for reading.
+  source: [u8]
+  at: u32                  // the first byte that is still to be read, and no space
+  fault: Fault
+  names: Indexes.Index     // the values of the function by the hash of their names, with some of functions before it
+  order: u64               // how many functions came before it, which goes into its hashes beside the seed
+  waiting: Lists.List(u32)       // the parts, so far, of the shapes that are being read, one inside the other
+}
+
+// ---- words, names and numbers
+
+positional fn is_name(c: u8) -> bool { return Texts.is_name_byte(c = c) or c == '.' or c == '\'' }
+
+positional fn put(s: &Scribe, text: [u8]) {
+  if not Growable.push_all(to = &s.out, items = text, from = &s.from) { s.miss(.room) }
+}
+
+// The byte at [at], or 0 behind the end.
+positional fn byte(s: &Scribe, at: u32) -> u8 { return s.source[at] else 0 }
+
+// Where the bytes from [at] on end that [goes] takes.
+fn past(s: &Scribe, at: u32, goes: fn(c: u8) -> bool) -> u32 {
+  let text = s.source
+  return first(for i in u64(at)..length(text) where not goes(c = text[i])) else max(at, length(text))
+}
+
+// The bytes from here up to [end].
+positional fn till(s: &Scribe, end: u32) -> [u8] { return s.source[s.at..end] else "" }
+
+// Moves to [at], and on past the spaces and comments there.
+positional fn go(s: &Scribe, at: u32) {
+  s.at = s.past(at = at, goes = Texts.is_blank)
+  while s.byte(s.at) == '#' bound greatest(u32) {
+    let line = s.past(at = s.at, goes = (c) { c != '\n' })
+    s.at = s.past(at = line, goes = Texts.is_blank)
+  }
+}
+
+// Notes the first mistake, and moves to the end, where nothing more stands.
+positional fn miss(s: &Scribe, wanted: Wanted) { s.miss_words(wanted, "") }
+
+positional fn miss_words(s: &Scribe, wanted: Wanted, words: [u8]) {
+  if s.fault.wanted != .nothing { return }
+  s.fault = Fault(at = s.at, wanted = wanted, words = words)
+  s.at = length(s.source)
+}
+
+// Goes over [text], some words and signs that may be missing: [there] says whether to write them. Returns whether they
+// are there, which the first of them decides.
+positional fn has(s: &Scribe, text: [u8], there: bool) -> bool {
+  if s.is_writing {
+    if there { s.put(text) }
+    return there
+  }
+  let start = s.at
+  var at = start
+  for i in 0..length(text) {
+    let c = text[i]
+    if c <= ' ' { continue }
+    // Letters stand in one word with letters, and signs in one sign with signs.
+    let next = text[i + 1] else ' '
+    let goes_on = next > ' ' and is_name(next) == is_name(c)
+    let after = s.byte(wrap(at + 1))
+    if s.byte(at) != c or (not goes_on and Texts.is_name_byte(c = c) and is_name(after)) {
+      if s.at != start { s.miss_words(.word, text) }
+      return false
+    }
+    wrap(at += 1)
+    if not goes_on {
+      s.go(at)
+      at = s.at
+    }
+  }
+  return true
+}
+
+// Goes over [text], which stands here in every module.
+positional fn says(s: &Scribe, text: [u8]) { if not s.has(text, true) { s.miss_words(.word, text) } }
+
+// Whether [sign] begins what stands here. [there] says it where that is to be written.
+positional fn sees(s: &Scribe, sign: u8, there: bool) -> bool {
+  return if s.is_writing then there else s.byte(s.at) == sign
+}
+
+// Reads a number of [kind], or a word that stands for one.
+positional fn scan(s: &Scribe, kind: Kinds.Kind) -> u128? {
+  var before: u8 = 'e'             // A sign begins the number or its exponent.
+  let end = s.past(at = s.at, goes = (c) {
+    let fits = Texts.is_name_byte(c = c) or c == '.' or ((c == '-' or c == '+') and (before == 'e' or before == 'E'))
+    before = c
+    fits
+  })
+  let bits = Literals.read(text = s.till(end), kind = kind) else { return none }
+  s.go(end)
+  return bits
+}
+
+// Goes over the number of [kind] that has the bits [bits].
+positional fn literal(s: &Scribe, kind: Kinds.Kind, bits: u128) -> u128 {
+  if s.is_writing {
+    s.put(Literals.text(bits = bits, kind = kind, to = stack([u8; Literals.longest_text])))
+    return bits
+  }
+  if let read = s.scan(kind) { return read }
+  s.miss(.literal)
+  return 0
+}
+
+// Goes over a whole number from [low] to [high].
+positional fn whole(s: &Scribe, value: T, low: T, high: T) -> T where T in u32, u64, i64 {
+  if s.is_writing {
+    s.put(Texts.decimal(value, stack([u8; Texts.longest_number])))
+    return value
+  }
+  let start = s.at
+  if let bits = s.scan(.i128) {
+    let n: i128 = wrap(bits)
+    if n >= low and n <= high { return T(n) }
+  }
+  s.at = start
+  s.miss(.number)
+  return low
+}
+
+positional fn number(s: &Scribe, value: T) -> T where T in u32, u64 { return whole(&s, value, 0, greatest(T)) }
+
+// Goes over a number behind [text].
+positional fn number_after(s: &Scribe, text: [u8], value: T) -> T where T in u32, u64 {
+  s.says(text)
+  return s.number(value)
+}
+
+// Goes over [sign], which is one byte or none, and the text of the symbol [number], whose bytes [goes] takes.
+fn symbol_of(s: &Scribe, number: u32, sign: [u8], goes: fn(c: u8) -> bool) -> u32 {
+  if s.is_writing {
+    s.put(sign)
+    put(&s, Pir.text(of = &s.module, symbol = number))
+    return number
+  }
+  let first = wrap(s.at + u32(length(sign) & 1))
+  if (s.source[s.at..first] else "") != sign { s.miss(.name) }
+  let end = s.past(at = first, goes = goes)
+  let made = s.module.symbol(name = s.source[first..end] else "", from = &s.from) else {
+    s.miss(.room)
+    return 0
+  }
+  s.go(end)
+  return made
+}
+
+positional fn symbol(s: &Scribe, number: u32) -> u32 {
+  return s.symbol_of(number = number, sign = "@", goes = is_name)
+}
+
+positional fn word(s: &Scribe, number: u32) -> u32 {
+  let first = s.byte(s.at)
+  if not s.is_writing and (Texts.is_digit(c = first) or not Texts.is_name_byte(c = first)) { s.miss(.name) }
+  return s.symbol_of(number = number, sign = "", goes = Texts.is_name_byte)
+}
+
+positional fn quoted(s: &Scribe, number: u32) -> u32 {
+  let made = s.symbol_of(number = number, sign = "\"", goes = (c) { c != '"' and c != '\n' })
+  s.says("\"")
+  return made
+}
+
+// Goes over the word of [list] that stands for [number].
+positional fn one_of(s: &Scribe, list: List, number: u8) -> u8 {
+  for k in 0..length(names) {
+    let it = names[k]
+    if it.list == list and s.has(it.text, it.number == number) { return it.number }
+  }
+  s.miss(.effect)
+  return 0
+}
+
+/// The word for [of] in the text.
+export positional fn effect_name(of: Pir.Effect) -> [u8] {
+  return first(for it in names where it.list == .effect and it.number == u8(of) { it.text }) else ""
+}
+
+positional fn effect(s: &Scribe, of: Pir.Effect) -> Pir.Effect {
+  return Pir.Effect(s.one_of(.effect, u8(of))) else .pure
+}
+
+positional fn convention(s: &Scribe, of: Pir.Convention) -> Pir.Convention {
+  return Pir.Convention(s.one_of(.convention, u8(of))) else .puck
+}
+
+// The type that [text] names, or `none`.
+positional fn type_named(text: [u8]) -> Pir.Type? {
+  let n = length(text)
+  if n > 4 and text[0..4] == "open" {
+    let number = Literals.read(text = text[4..], kind = .u16) else { return none }
+    return Pir.Type(kind = .open, lanes = 1, open = u16(number & 0xFFFF))
+  }
+  // `x` and a number stand behind the kind of a vector.
+  var end = n
+  for i in 0..n {
+    if text[i] == 'x' and Texts.is_digit(c = text[i + 1] else 0) {
+      end = i
+      break
+    }
+  }
+  let kind = Kinds.named(text = text[0..end]) else { return none }
+  let bytes = kind.bytes()
+  if kind == .open or bytes > 16 { return none }
+  if end == n { return Pir.single(kind = kind) }
+  let lanes = Literals.read(text = text[end + 1..], kind = .u8) else { return none }
+  let full = kind.sort() == .unsigned and lanes * bytes == 32
+  if kind == .ptr or lanes < 2 or (lanes > 4 and not full) { return none }
+  return Pir.vector(kind = kind, lanes = u8(lanes & 0xFF))
+}
+
+/// The length of the longest text of [type_text], with some to spare.
+export const longest_type: u32 = 16
+
+/// The name of the type [of]. It lies in [to].
+export fn type_text(of: Pir.Type, to: &[u8; longest_type]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(of.kind.name())
+  if of.lanes > 1 { w.write("x") }
+  if of.kind == .open or of.lanes > 1 {
+    w.write_number(if of.kind == .open then u64(of.open) else u64(of.lanes))
+  }
+  return w.shortened()
+}
+
+positional fn type(s: &Scribe, of: Pir.Type) -> Pir.Type {
+  if s.is_writing {
+    s.put(type_text(of = of, to = stack([u8; longest_type])))
+    return of
+  }
+  let end = s.past(at = s.at, goes = Texts.is_name_byte)
+  let read = type_named(s.till(end)) else {
+    s.miss(.type)
+    return Pir.Type()
+  }
+  s.go(end)
+  return read
+}
+
+// ---- rows
+
+// Puts [item], which was read, at the end of [to].
+positional fn keep(s: &Scribe, to: &Lists.List(T), item: T) where T in zeroed {
+  if not s.is_writing and not Growable.push(to = &to, item = item, from = &s.from) { s.miss(.room) }
+}
+
+// The number that the next row of a table gets in a function whose rows [span] has, where [count] rows are there.
+positional fn next(count: u32, span: Spans.Span) -> u32 { return sat(count - span.at) }
+
+// Row [number] of the function whose rows [span] has, or [empty] where it is yet to be read.
+positional fn row(of: &Lists.List(T), span: Spans.Span, number: u32, empty: T) -> T where T in any {
+  return of.get(span.at + number) else empty
+}
+
+positional fn value_at(s: &Scribe, number: u32) -> Pir.Value {
+  return row(&s.module.values, s.function.values, number, Pir.Value())
+}
+positional fn region_at(s: &Scribe, number: u32) -> Pir.Region {
+  return row(&s.module.regions, s.function.regions, number, Pir.Region())
+}
+positional fn step_at(s: &Scribe, number: u32) -> Pir.Step {
+  return row(&s.module.steps, s.function.steps, number, Pir.Step())
+}
+
+// The rows of a part of the text: [span], or none yet where they are to be read, at the end of a table that has [count]
+// rows of which [own] belong to the function.
+positional fn begun(s: &Scribe, span: Spans.Span, count: u32, own: Spans.Span) -> Spans.Span {
+  return if s.is_writing then span else Spans.Span(at = next(count, own))
+}
+
+// Goes over one thing or more with commas between them, by [do], which gets the row of each. They begin where [span]
+// does, and it says how many are to be written. Returns their rows.
+fn several(s: &Scribe, span: Spans.Span, do: fn(at: u32)) -> Spans.Span {
+  for n in 1..greatest(u32) {
+    do(at = wrap(span.at + n - 1))
+    if not s.has(", ", n < span.count) { return Spans.Span(at = span.at, count = n) }
+  }
+  return span
+}
+
+// Goes over a list behind its parenthesis: any number of things, as [several] does, and the parenthesis at its end.
+fn list(s: &Scribe, span: Spans.Span, do: fn(at: u32)) -> Spans.Span {
+  if s.has(")", span.count == 0) { return Spans.Span(at = span.at) }
+  let made = s.several(span = span, do = do)
+  s.says(")")
+  return made
+}
+
+positional fn type_row(s: &Scribe, at: u32) {
+  s.keep(&s.module.types, s.type(s.module.types.get(at) else Pir.Type()))
+}
+
+positional fn types(s: &Scribe, span: Spans.Span) -> Spans.Span {
+  let all = s.begun(span, s.module.types.count, Spans.Span())
+  return s.list(span = all, do = (at) { s.type_row(at) })
+}
+
+// Goes over a shape: `u32`, `[open0, 4]` or `{open0, u32}`, which may say its least alignment.
+positional fn shape(s: &Scribe, number: u32) -> u32 depth 64 bound 1048576 {
+  var made = if s.is_writing then (s.module.shapes.get(number) else Pir.Shape()) else Pir.Shape()
+  let first = s.waiting.count
+  if s.has("[", made.each != 0) {
+    made.each = s.shape(made.each) else {
+      s.miss(.type)
+      return 0
+    }
+    made.count = s.number_after(", ", made.count)
+    s.says("]")
+  } else if s.has("{", made.type.kind == .none) {
+    if not s.has("}", made.parts.count == 0) {
+      for k in 0..greatest(u32) {
+        let part = if s.is_writing then row(&s.module.parts, made.parts, k, 0) else 0
+        let own = s.shape(part) else {
+          s.miss(.type)
+          return 0
+        }
+        s.keep(&s.waiting, own)
+        if not s.has(", ", k + 1 < made.parts.count) { break }
+      }
+      s.says("}")
+    }
+    made.align = if s.has(" align ", made.align > 1) then s.number(made.align) else 1
+  } else {
+    made.type = s.type(made.type)
+  }
+  if s.is_writing { return number }
+  let parts = s.waiting.used()[first..s.waiting.count] else { return 0 }
+  let kept = s.module.shape(like = made, parts = parts, from = &s.from) else {
+    s.miss(.room)
+    return 0
+  }
+  s.waiting.truncate(first)
+  return kept
+}
+
+/// Puts the text of the shape [number] of [of] at the end of [to], which grows from [from]. Returns `false` if there is
+/// no room for all of it.
+export fn write_shape(to: &Lists.List(u8), of: &Pir.Module, number: u32, from: &Memory.Source) -> bool {
+  let s = stack(Scribe)
+  s.is_writing = true
+  s.module = of
+  s.out = to
+  s.from = from
+  let _ = s.shape(number) else 0
+  to = s.out
+  return s.fault.wanted == .nothing
+}
+
+positional fn binding(s: &Scribe, of: Pir.Binding) -> Pir.Binding {
+  if not s.sees('@', of.name != 0) { return of }
+  s.says(" ")
+  let name = s.symbol(of.name)
+  if not s.has("(", of.numbered) { return Pir.Binding(name = name) }
+  let made = Pir.Binding(name = name, number = s.number(of.number), numbered = true)
+  s.says(")")
+  return made
+}
+
+// Goes over the bytes that can be read behind an address, where the text says how many.
+positional fn holds(s: &Scribe, bytes: u32) -> u32 {
+  if not (if s.is_writing then bytes > 0 else Texts.is_digit(c = s.byte(s.at))) { return 0 }
+  s.says(" ")
+  return s.number(bytes)
+}
+
+// ---- the values of a function
+
+positional fn name_of(s: &Scribe, number: u32) -> [u8] {
+  let span = s.value_at(number).name
+  let own = Spans.Span(at = wrap(s.function.names.at + span.at), count = span.count)
+  return own.of(s.module.names.used()) else ""
+}
+
+// Whether [number] is a value of this function, and has the name [name].
+positional fn is_named(s: &Scribe, number: u32, name: [u8]) -> bool {
+  let first = s.function.values.at
+  return number >= first and s.name_of(sat(number - first)) == name
+}
+
+// The value of this function that has the name [name], or `nowhere`.
+positional fn known(s: &Scribe, name: [u8]) -> u32 {
+  let first = s.function.values.at
+  let found = s.names.find(
+    hash = (seed) { MulCrc.hash(data = name, seed = wrap(seed + s.order)) },
+    same = (number) { is_named(&s, number, name) },
+  ) else {
+    return Pir.nowhere
+  }
+  return sat(found - first)
+}
+
+// Whether value [number] is defined where the reader stands: its region is not over, and the step that gives it is.
+positional fn is_there(s: &Scribe, number: u32) -> bool {
+  let value = s.value_at(number)
+  if number == Pir.nowhere or s.region_at(value.region).end != 0 { return false }
+  if value.step == Pir.nowhere { return true }
+  let step = s.step_at(value.step)
+  return step.op != .nothing and (step.region == 0 or s.region_at(max(step.region, step.other)).end != 0)
+}
+
+// The name of the value that stands here behind its `%`, or "" for none.
+positional fn name_here(s: &Scribe) -> [u8] {
+  if s.byte(s.at) != '%' { return "" }
+  let first = wrap(s.at + 1)
+  return s.source[first..past(s = &s, at = first, goes = is_name)] else ""
+}
+
+// Goes over the name of value [number], which is defined on the way here.
+positional fn value(s: &Scribe, number: u32) -> u32 {
+  if s.is_writing {
+    s.put("%")
+    s.put(s.name_of(number))
+    return number
+  }
+  let name = s.name_here()
+  let found = s.known(name)
+  if name == "" { s.miss(.name) }
+  if not s.is_there(found) { s.miss(.value) }
+  s.go(wrap(s.at + length(name) + 1))
+  return found
+}
+
+// Goes over the name of value [number], which gets it here: from the step [step], or as a parameter of [region].
+positional fn define(s: &Scribe, number: u32, step: u32, region: u32) {
+  if s.is_writing {
+    let _ = s.value(number)
+    return
+  }
+  let name = s.name_here()
+  if name == "" { s.miss(.name) }
+  let place = s.module.values.count
+  let span = Spans.Span(at = next(s.module.names.count, s.function.names), count = u32(length(name))) else { return }
+  let own: u32 in 0..=Indexes.most = place else {
+    s.miss(.room)
+    return
+  }
+  let found = Growable.find_or_insert(
+    into = &s.names,
+    hash = (seed) { MulCrc.hash(data = name, seed = wrap(seed + s.order)) },
+    number = own,
+    same = (n) { is_named(&s, n, name) },
+    from = &s.from,
+  ) else {
+    s.miss(.room)
+    return
+  }
+  if found != own { s.miss(.fresh) }
+  s.keep(&s.module.values, Pir.Value(name = span, step = step, region = region))
+  if not Growable.push_all(to = &s.module.names, items = name, from = &s.from) { s.miss(.room) }
+  s.go(wrap(s.at + length(name) + 1))
+}
+
+positional fn set_type(s: &Scribe, number: u32, type: Pir.Type) {
+  var value = s.value_at(number)
+  value.type = type
+  if not s.module.values.set(index = s.function.values.at + number, item = value) { s.miss(.results) }
+}
+
+// Goes over the type of value [number].
+positional fn typed(s: &Scribe, number: u32) { s.set_type(number, s.type(s.value_at(number).type)) }
+
+// Goes over a type for each result of [step], or nothing where it has none.
+positional fn result_types(s: &Scribe, step: Pir.Step) {
+  var made = Spans.Span(at = step.results.at)
+  if s.has(" -> (", step.results.count > 0) {
+    made = s.list(span = step.results, do = (at) { s.typed(at) })
+  }
+  if made != step.results { s.miss(.results) }
+}
+
+// ---- steps
+
+// Goes over the next value that the step reads.
+positional fn use(s: &Scribe) {
+  let number = s.module.operands.get(s.operand) else 0
+  s.keep(&s.module.operands, s.value(number))
+  wrap(s.operand += 1)
+}
+
+positional fn values(s: &Scribe, count: u32) {
+  let _ = s.several(span = Spans.Span(count = count), do = (_) { s.use() })
+}
+
+// The type of the value that row [at] of the module's `operands` names.
+positional fn operand_type(s: &Scribe, at: u32) -> Pir.Type {
+  return s.value_at(s.module.operands.get(at) else 0).type
+}
+
+// Goes over a list of [count] values behind [text], and returns how many there are.
+positional fn handed(s: &Scribe, text: [u8], count: u32) -> u32 {
+  s.says(text)
+  return s.list(span = Spans.Span(count = count), do = (_) { s.use() }).count
+}
+
+// Goes over [text], which says [trait] of the step. Returns whether it stands there.
+positional fn marks(s: &Scribe, step: &Pir.Step, text: [u8], trait: Pir.Traits) -> bool {
+  if not s.has(text, step.traits & trait != .none) { return false }
+  step.traits = step.traits | trait
+  return true
+}
+
+// Goes over a name and the type and first value that it has in a loop, whose region is [region].
+positional fn carried(s: &Scribe, number: u32, region: u32) {
+  s.define(number, Pir.nowhere, region)
+  s.says(": ")
+  s.typed(number)
+  s.says(" = ")
+  s.use()
+}
+
+// Goes over a loop from its counter to where its body begins. Its region is open while the first values are read, but
+// they stand outside of it.
+positional fn loop_head(s: &Scribe, step: &Pir.Step, own: u32) {
+  step.region = s.begin_region(step.region, own)
+  let region = step.region
+  let params = s.region_at(region).params
+  let is_indexed = s.sees('%', step.traits & .indexed != .none)
+  if is_indexed {
+    step.traits = step.traits | .indexed
+    s.says(" ")
+    s.define(params.at, Pir.nowhere, region)
+    s.set_type(params.at, Pir.single(kind = .u32))
+  }
+  if s.has(" unbounded", step.number == 0) {
+    step.traits = step.traits | .ends
+  } else {
+    s.says(" bound ")
+    step.number = s.whole(step.number, 0, greatest(i64))
+    let _ = s.marks(&step, " ends", .ends)
+  }
+  let counters: u32 = if is_indexed then 1 else 0
+  let rest = params.after(counters)
+  if s.has(" carry(", params.count > counters) {
+    let _ = s.list(span = rest, do = (at) { s.carried(at, region) })
+  }
+}
+
+// Goes over what a call hands over.
+positional fn fillers(s: &Scribe, step: &Pir.Step) {
+  if not s.has(" with ", step.extra.count > 0) { return }
+  let own = s.function.fillers
+  let all = s.begun(step.extra, s.module.fillers.count, own)
+  step.extra = s.several(span = all, do = (at) {
+    var filler = row(&s.module.fillers, own, at, Pir.Filler())
+    if s.has("type ", filler.shape != 0) {
+      filler.shape = s.shape(filler.shape) else 0
+    } else {
+      s.says("call ")
+      filler.symbol = s.symbol(filler.symbol)
+    }
+    s.keep(&s.module.fillers, filler)
+  })
+  step.carried = s.handed(" carried(", step.carried)
+  step.shared = s.handed(" shared(", step.shared)
+}
+
+// Goes over the lengths that hang on types left open, on top of a number of bytes.
+positional fn distances(s: &Scribe, step: &Pir.Step) {
+  let own = s.function.distances
+  step.extra = s.begun(step.extra, s.module.distances.count, own)
+  for k in 0..greatest(u32) {
+    if not s.has(" past ", k < step.extra.count) { break }
+    var distance = row(&s.module.distances, own, wrap(step.extra.at + k), Pir.Distance())
+    distance.part = s.has("part ", distance.part)
+    distance.nth = s.number(distance.nth)
+    s.says(" of ")
+    distance.shape = s.shape(distance.shape) else 0
+    s.keep(&s.module.distances, distance)
+    step.extra.count = max(step.extra.count, k + 1)
+  }
+}
+
+// Goes over [count] numbers of [kind] that belong to the step.
+positional fn numbers(s: &Scribe, step: &Pir.Step, count: u32, kind: Kinds.Kind) {
+  let own = s.function.numbers
+  let all = s.begun(step.extra, s.module.numbers.count, own)
+  step.extra = Spans.Span(at = all.at, count = count)
+  for k in 0..count {
+    if k > 0 { s.says(", ") }
+    s.keep(&s.module.numbers, s.literal(kind, row(&s.module.numbers, own, wrap(all.at + k), 0)))
+  }
+}
+
+// Goes over what [form] says of the step, which is number [own].
+positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
+  let first = s.operand
+  for i in 0..length(form) {
+    let part = Steps.Part(form[i]) else {
+      s.says(form[i..i + 1])
+      continue
+    }
+    // How many operands a list here is to be written with: all but those before it and behind it.
+    let optional: u32 = if step.traits & .optional != .none then 1 else 0
+    let left: u32 = wrap(step.operands.count - (s.operand - first) - step.carried - step.shared - optional)
+    match part {
+      value { s.use() }
+      values { s.values(left) }
+      some {
+        if s.sees('%', left > 0) {
+          s.says(" ")
+          s.values(left)
+        }
+      }
+      arguments { let _ = s.handed("(", left) }
+      seed { if s.marks(&step, " from ", .optional) { s.use() } }
+      condition { if s.marks(&step, " while ", .optional) { s.use() } }
+      other { if s.has(", ", left > 0) { s.use() } }
+      type { s.typed(step.results.at) }
+      types { s.result_types(step) }
+      number { step.number = s.whole(step.number, least(i32), greatest(i32)) }
+      byte { step.number = s.whole(step.number, 0, 255) }
+      size { step.number = s.whole(step.number, 0, greatest(i32)) }
+      constant {
+        let type = s.value_at(step.results.at).type
+        if type.lanes > 1 { s.says("(") }
+        s.numbers(&step, type.lanes, type.kind)
+        if type.lanes > 1 { s.says(")") }
+      }
+      range {
+        s.numbers(&step, 2, s.operand_type(first).kind)
+        let _ = s.marks(&step, ", nonzero", .nonzero)
+      }
+      distances { s.distances(&step) }
+      room {
+        if s.value_at(step.results.at).type.kind == .ptr {
+          step.holds = s.holds(step.holds)
+          if s.has(" buffer ", step.buffer > 0) { step.buffer = s.number(step.buffer) }
+        }
+      }
+      times {
+        if s.has(" holds ", step.holds > 0) {
+          step.holds = s.number(step.holds)
+          if s.has(" by ", left > 0) { s.use() }
+        }
+      }
+      loose { let _ = s.marks(&step, " loose", .loose) }
+      gap { if s.has(" gap ", step.gap > 0) { step.gap = wrap(u8(s.number(u32(step.gap)))) } }
+      symbol { step.symbol = s.symbol(step.symbol) }
+      block { step.symbol = s.word(step.symbol) }
+      member { step.member = s.word(step.member) }
+      element {
+        if s.has("of ", step.shape != 0) {
+          step.number = 1
+          step.shape = s.shape(step.shape) else 0
+        } else {
+          step.number = s.whole(step.number, least(i32), greatest(i32))
+        }
+      }
+      fillers { s.fillers(&step) }
+      convention {
+        step.convention = s.convention(step.convention)
+        let _ = s.marks(&step, " variadic", .variadic)
+      }
+      answers {
+        step.answers = if s.has(" guessed", step.answers == .guessed) then .guessed
+            else if s.has(" mostly", step.answers == .mostly) then .mostly
+            else .learnt
+      }
+      loop { s.loop_head(&step, own) }
+    }
+  }
+}
+
+// Finds what the name of a step stands for that begins here, and moves behind it. Returns `.nothing` for no name.
+positional fn read_name(s: &Scribe) -> Pir.Op {
+  if s.has("shade", false) {
+    for k in 0..length(Steps.all) {
+      let row = Steps.all[k]
+      if (row.text[5] else 0) == ' ' and s.has(row.text[6..] else "", false) { return row.op }
+    }
+    return .nothing
+  }
+  var end = s.past(at = s.at, goes = is_name)
+  let op = Steps.named(s.till(end))
+  if op != .nothing {
+    s.go(end)
+    return op
+  }
+  // What becomes of an overflow can stand behind the name.
+  end = s.past(at = s.at, goes = Texts.is_name_byte)
+  let short = Steps.named(s.till(end))
+  let row = Steps.all[u8(short) - 1] else { return .nothing }
+  if row.gives != .both { return .nothing }
+  s.go(end)
+  return short
+}
+
+// Gives the results of [step], whose operands begin at [first], the types that follow from those, and holds that it has
+// as many as it gives.
+positional fn give_types(s: &Scribe, step: Pir.Step, gives: Steps.Gives, first: u32) {
+  let (at, count) = (step.results.at, step.results.count)
+  let wanted = if gives == .nothing then 0 else if gives == .listed then count else if gives == .carried then 2 else 1
+  if count != wanted { s.miss(.results) }
+  if gives == .nothing or gives == .listed or gives == .said { return }
+  if gives == .carried {
+    s.set_type(at, Pir.single(kind = .u64))
+    s.set_type(wrap(at + 1), Pir.single(kind = .bool))
+  } else {
+    s.set_type(at, gives.given(s.operand_type(first), s.operand_type(wrap(first + 1))))
+  }
+}
+
+// Goes over step [own], and into its first region if it has one.
+positional fn step(s: &Scribe, own: u32) {
+  let step = stack(Pir.Step)
+  if s.is_writing {
+    step = s.step_at(own)
+    s.operand = wrap(s.function.operands.at + step.operands.at)
+  } else {
+    step.results.at = next(s.module.values.count, s.function.values)
+  }
+  if s.sees('%', step.results.count > 0) {
+    // Their types follow, when the operands are known.
+    step.results = s.several(span = step.results, do = (at) {
+      s.define(at, own, s.region)
+    })
+    s.says(" = ")
+  }
+  if not s.is_writing { step.op = s.read_name() }
+  let row = Steps.all[u8(step.op) - 1] else {
+    s.miss(.operation)
+    return
+  }
+  if s.is_writing { s.put(row.text) }
+  if row.gives == .both {
+    step.mode = if s.has(".wrap", step.mode == .wrap) then .wrap
+        else if s.has(".sat", step.mode == .saturate) then .saturate
+        else .proved
+  }
+  let first = s.operand
+  s.parts(&step, own, row.form)
+  if step.op == .branch { step.region = s.begin_region(step.region, own) }
+  if not s.is_writing {
+    step.operands = Spans.Span(at = next(first, s.function.operands), count = sat(s.operand - first))
+    s.give_types(step, row.gives, first)
+    s.keep(&s.module.steps, step)
+  }
+  if step.region != 0 { s.enter(step.region, wrap(own + 1)) } else { s.says("\n") }
+}
+
+// ---- regions and functions
+
+// The number of a region that the step [owner] begins here: [number], where it has one already.
+positional fn begin_region(s: &Scribe, number: u32, owner: u32) -> u32 {
+  if s.is_writing { return number }
+  let own = next(s.module.regions.count, s.function.regions)
+  let params = Spans.Span(at = next(s.module.values.count, s.function.values))
+  s.keep(&s.module.regions, Pir.Region(params = params, owner = owner, parent = s.region))
+  return own
+}
+
+positional fn set_region(s: &Scribe, number: u32, region: Pir.Region) {
+  let _ = s.module.regions.set(index = wrap(s.function.regions.at + number), item = region)
+}
+
+// Goes into region [number], whose first step is [first]. The values since it began are what it starts with.
+positional fn enter(s: &Scribe, number: u32, first: u32) {
+  s.says(" {\n")
+  if not s.is_writing {
+    var region = s.region_at(number)
+    region.first = first
+    region.params.count = sat(next(s.module.values.count, s.function.values) - region.params.at)
+    s.set_region(number, region)
+  }
+  s.region = number
+  wrap(s.depth += 1)
+}
+
+// Goes over the steps of a function up to the end of its own region, and over the ends of the regions among them.
+positional fn body(s: &Scribe) {
+  var at: u32 = 0
+  for _ in 0..greatest(u32) {
+    if s.fault.wanted != .nothing { return }
+    let own = s.region
+    var region = s.region_at(own)
+    let ends = region.end == at
+    if s.is_writing { for k in u32(if ends then 1 else 0)..s.depth { s.put("  ") } }
+    if not s.has("}", ends) {
+      s.step(at)
+      at += 1
+      continue
+    }
+    region.end = at
+    s.set_region(own, region)
+    s.region = region.parent
+    wrap(s.depth -= 1)
+    var owner = s.step_at(region.owner)
+    if owner.op == .branch and owner.region == own and s.has(" else", owner.other != 0) {
+      owner.other = s.begin_region(owner.other, region.owner)
+      let _ = s.module.steps.set(index = wrap(s.function.steps.at + region.owner), item = owner)
+      s.enter(owner.other, at)
+    } else {
+      s.says("\n")
+      if region.owner == Pir.nowhere { return }
+    }
+  }
+}
+
+// Goes over parameter [number], whose row is [at].
+positional fn param(s: &Scribe, at: u32) {
+  let number = next(at, s.function.params)
+  var param = s.module.params.get(at) else Pir.Param()
+  s.define(number, Pir.nowhere, 0)
+  s.says(": ")
+  s.typed(number)
+  if s.value_at(number).type.kind == .ptr {
+    if s.has(" of ", param.behind != 0) {
+      param.behind = s.shape(param.behind) else 0
+    } else {
+      param.holds = s.holds(param.holds)
+    }
+  }
+  if s.has(" by ", param.times != Pir.nowhere) {
+    if s.is_writing {
+      let _ = s.value(param.times)
+    } else {
+      // It can be a later parameter, so where its name stands is noted until all are known.
+      param.times = s.at
+      s.says("%")
+      s.go(s.past(at = s.at, goes = is_name))
+    }
+  }
+  param.binding = s.binding(param.binding)
+  s.keep(&s.module.params, param)
+}
+
+// Goes over function [at] of the module from its name on.
+positional fn function(s: &Scribe, at: u32) {
+  // What is left of other functions goes when it fills half of the room.
+  if s.names.count * 2 > Indexes.capacity(slots = s.names.slots) { s.names.clear() }
+  s.order = s.module.functions.count
+  s.region = Pir.nowhere
+  s.depth = 0
+  let f = &s.function
+  f = s.module.functions.get(at) else s.module.begin()
+  f.name = s.symbol(f.name)
+  let _ = s.begin_region(0, Pir.nowhere)
+  s.says("(")
+  f.params = s.list(span = f.params, do = (row) { s.param(row) })
+  if not s.is_writing {
+    let here = s.at
+    let params = s.module.params.used()
+    for row in u64(f.params.at)..length(params) {
+      if params[row].times != Pir.nowhere {
+        s.at = params[row].times
+        params[row].times = s.value(0)
+      }
+    }
+    s.at = here
+  }
+  s.says(" -> (")
+  f.gives = s.list(span = f.gives, do = (row) {
+    var outcome = s.module.outcomes.get(row) else Pir.Outcome()
+    outcome.type = s.type(outcome.type)
+    outcome.binding = s.binding(outcome.binding)
+    s.keep(&s.module.outcomes, outcome)
+  })
+  s.says(" effect ")
+  f.effect = s.effect(f.effect)
+  if s.has(" stage ", f.stage != .none) {
+    f.stage = Pir.Stage(s.one_of(.stage, u8(f.stage))) else .none
+    if f.stage == .compute {
+      f.local.x = s.number_after(" local(", f.local.x)
+      f.local.y = s.number_after(", ", f.local.y)
+      f.local.z = s.number_after(", ", f.local.z)
+      s.says(")")
+    }
+  }
+  if s.has(" push ", f.push != 0) { f.push = s.word(f.push) }
+  if s.has(" inbound ", f.inbound != .puck) { f.inbound = s.convention(f.inbound) }
+  if s.has(" depth ", f.depth > 0) {
+    f.depth = s.number(f.depth)
+    f.counted = s.has(" counted", f.counted)
+    f.calls = s.number_after(" calls ", f.calls)
+  }
+  if s.has(" takes ", f.takes.count > 0) {
+    f.takes = s.several(span = f.takes, do = (row) { s.opening(row) })
+  }
+  s.enter(0, 0)
+  s.body()
+  if s.is_writing { return }
+  s.module.finish(&f)
+  s.keep(&s.module.functions, f)
+}
+
+// Goes over something that a function leaves open, whose row is [at].
+positional fn opening(s: &Scribe, at: u32) {
+  var opening = s.module.openings.get(at) else Pir.Opening()
+  opening.is_type = s.has("type ", opening.is_type)
+  if not opening.is_type { s.says("call ") }
+  opening.name = s.symbol(opening.name)
+  if not opening.is_type {
+    s.says("(")
+    opening.takes = s.types(opening.takes)
+    s.says(" -> (")
+    opening.gives = s.types(opening.gives)
+  }
+  s.keep(&s.module.openings, opening)
+}
+
+// ---- the other items of a module, each from its name on
+
+positional fn push_block(s: &Scribe, at: u32) {
+  var push = s.module.pushes.get(at) else Pir.Push()
+  push.name = s.word(push.name)
+  push.size = s.number_after(" size ", push.size)
+  s.says(" {\n")
+  push.members = s.begun(push.members, s.module.members.count, Spans.Span())
+  for k in 0..greatest(u32) {
+    if s.has("}\n", k == push.members.count) or s.fault.wanted != .nothing { break }
+    var member = s.module.members.get(push.members.at + k) else Pir.Member()
+    s.put("  ")
+    member.offset = s.number(member.offset)
+    s.says(" ")
+    member.name = s.word(member.name)
+    s.says(": ")
+    member.type = s.type(member.type)
+    s.says("\n")
+    s.keep(&s.module.members, member)
+  }
+  push.members.count = next(s.module.members.count, push.members)
+  s.keep(&s.module.pushes, push)
+}
+
+positional fn table(s: &Scribe, at: u32) {
+  var table = s.module.tables.get(at) else Pir.Table(at = s.module.data.count)
+  table.name = s.symbol(table.name)
+  s.says(" ")
+  table.type = s.type(table.type)
+  s.says(" [")
+  if not s.has("]", table.count == 0) {
+    let bytes = min(table.type.kind.bytes(), 16)
+    let low = stack([u8; 16])
+    let rows = s.several(span = Spans.Span(count = table.count), do = (k) {
+      let from = table.at + k * bytes
+      let data = s.module.data.used()
+      let own = data[from..from + bytes] else []
+      Views.copy(to = low, from = own)
+      store(u128, low, s.literal(table.type.kind, load(u128, low)))
+      if not s.is_writing and not Growable.push_all(to = &s.module.data, items = low[0..bytes], from = &s.from) {
+        s.miss(.room)
+      }
+    })
+    table.count = rows.count
+    s.says("]")
+  }
+  s.says("\n")
+  s.keep(&s.module.tables, table)
+}
+
+positional fn cell(s: &Scribe, at: u32) {
+  let name = s.symbol(s.module.cells.get(at) else 0)
+  s.says("\n")
+  s.keep(&s.module.cells, name)
+}
+
+positional fn external(s: &Scribe, at: u32) {
+  var e = s.module.externals.get(at) else Pir.External()
+  e.name = s.symbol(e.name)
+  s.says(" ")
+  e.convention = s.convention(e.convention)
+  s.says(" ")
+  e.library = s.quoted(e.library)
+  s.says(" ")
+  e.symbol = s.quoted(e.symbol)
+  e.versioned = s.has(" version ", e.versioned)
+  if e.versioned { e.version = s.quoted(e.version) }
+  s.says(" (")
+  e.takes = s.begun(e.takes, s.module.types.count, Spans.Span())
+  let behind = wrap(e.takes.at + e.takes.count)
+  let all = Spans.Span(at = e.takes.at, count = wrap(e.takes.count + (if e.variadic then 1 else 0)))
+  let _ = s.list(span = all, do = (row) {
+    if s.has("...", row == behind) {
+      e.variadic = true
+    } else {
+      s.type_row(row)
+    }
+  })
+  if not s.is_writing { e.takes.count = next(s.module.types.count, e.takes) }
+  s.says(" -> (")
+  e.gives = s.types(e.gives)
+  s.says(" effect ")
+  e.effect = s.effect(e.effect)
+  s.says("\n")
+  s.keep(&s.module.externals, e)
+}
+
+// Goes over a whole module. Its items are written in this order, and read in any.
+positional fn module(s: &Scribe) {
+  s.says("module ")
+  s.module.name = s.word(s.module.name)
+  s.says("\n")
+  for _ in 0..greatest(u32) {
+    let start = s.at
+    s.items(name = "\npush ", count = s.module.pushes.count, do = (at) { s.push_block(at) })
+    s.items(name = "\ntable ", count = s.module.tables.count, do = (at) { s.table(at) })
+    s.items(name = "\ncell ", count = s.module.cells.count, do = (at) { s.cell(at) })
+    s.items(name = "\nextern ", count = s.module.externals.count, do = (at) { s.external(at) })
+    items(s = &s, name = "\nfn ", count = s.module.functions.count, do = (at) { function(&s, at) })
+    if s.at == start {
+      if s.at < length(s.source) { s.miss(.item) }
+      return
+    }
+  }
+}
+
+// Goes over the items that [name] begins, one after another, by [do], which gets the row of each.
+fn items(s: &Scribe, name: [u8], count: u32, do: fn(at: u32)) {
+  for k in 0..greatest(u32) {
+    if not s.has(name, k < count) { return }
+    do(at = if s.is_writing then k else Pir.nowhere)
+  }
+}
+
+// Writes to [w] what [fault] is in [source], behind its code: `PIR02` for a name that stands twice, `PIR03` for a value
+// that is not there, and `PIR01` for all else.
+positional fn tell(w: &Texts.Writer, source: [u8], fault: Fault) {
+  var line: u32 = 1
+  var start: u32 = 0
+  for i in 0..min(fault.at, length(source)) {
+    if source[i] == '\n' {
+      line += 1 else { break }
+      start = i + 1
+    }
+  }
+  // What stands there: a sign, or a word with what may stand before it.
+  var end = u64(fault.at) + 1
+  for i in end..length(source) {
+    if not is_name(source[i]) or not (is_name(source[i - 1]) or i == u64(fault.at) + 1) { break }
+    end = i + 1
+  }
+  let found = source[fault.at..end] else "end of text"
+  let is_value = fault.wanted == .fresh or fault.wanted == .value
+  w.write(if fault.wanted == .fresh then "PIR02 Line " else if is_value then "PIR03 Line " else "PIR01 Line ")
+  w.write_number(line)
+  if is_value {
+    w.write(": SSA value `")
+    w.write(found)
+    w.write(if fault.wanted == .fresh then "` is defined more than once in this function. Rename one definition."
+        else "` is not defined on any enclosing path. Define it before use in this or an enclosing region.")
+    return
+  }
+  w.write(", column ")
+  let column: u64 = sat(fault.at - start) + 1
+  w.write_number(column)
+  w.write(" in PIR expected ")
+  // The words stand between blanks in the text, which are not said.
+  let words = fault.words
+  for i in 0..length(words) {
+    if words[i] > ' ' or (i > 0 and i + 1 < length(words)) { w.write(words[i..=i]) }
+  }
+  w.write(match fault.wanted {
+    nothing, room, fresh, value, word { "" }
+    item { "`push`, `table`, `cell`, `extern` or `fn`" }
+    name { "a name" }
+    number { "a whole number in range" }
+    literal { "a literal of that type" }
+    type { "a type" }
+    operation { "a PIR operation" }
+    results { "as many results as the step gives" }
+    effect { "an effect, a stage or a convention" }
+  })
+  w.write(", found `")
+  w.write(found)
+  w.write("`")
+}
+
+/// Reads the module that [source] says into [to], which is empty, in room from [from]. Returns `false` for a mistake,
+/// which [told] says, and where there is no room, with nothing told.
+export fn read(source: [u8], to: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> bool {
+  let s = stack(Scribe)
+  s.source = source
+  s.from = from
+  s.go(0)
+  module(&s)
+  to = s.module
+  if s.fault.wanted == .nothing { return true }
+  if s.fault.wanted != .room { tell(&told, source, s.fault) }
+  return false
+}
+
+/// Puts [of] at the end of [to] as text, with two spaces for each region around a step and an empty line before each
+/// item. [to] grows from [from]. Returns `false` if there is no room for all of it.
+export fn write(to: &Lists.List(u8), of: &Pir.Module, from: &Memory.Source) -> bool {
+  let s = stack(Scribe)
+  s.is_writing = true
+  s.module = of
+  s.out = to
+  s.from = from
+  module(&s)
+  to = s.out
+  return s.fault.wanted == .nothing
+}
+
+example {
+  let text = """
+  module m
+
+  fn @most(%a: u32, %b: u32) -> (u32) effect pure {
+    %t = lt %a, %b
+    %r = if %t -> (u32) {
+      yield %b
+    } else {
+      yield %a
+    }
+    return %r
+  }
+
+  """
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let m = stack(Pir.Module)
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  read(source = text, to = &m, told = &w, from = &arena.source)
+  m.steps.count == 5
+  let back = stack(Lists.List(u8))
+  write(to = &back, of = &m, from = &arena.source)
+  back.used() == text
+  // Where there is no room for all of it, it says so.
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 64]))
+  not write(to = stack(Lists.List(u8)), of = &m, from = &small.source)
+
+  // Nothing defines `%c`.
+  let broken = "module m\nfn @f() -> (u32) effect pure {\n  return %c\n}"
+  w.clear()
+  not read(source = broken, to = stack(Pir.Module), told = &w, from = &arena.source)
+  w.written() == "PIR03 Line 3: SSA value `%c` is not defined on any enclosing path. Define it before use in this or an enclosing region."
+}

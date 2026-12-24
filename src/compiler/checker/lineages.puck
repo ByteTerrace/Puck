@@ -1,0 +1,91 @@
+/// The names that members, fields, variants and flags had before, which stand after `from`, and those that `retired`
+/// keeps from being used again. What is saved goes by them, so each stands only once in what declares it. For
+/// [Types.Part.was], [Types.Part.bare] and [Types.Type.retired].
+module Lineages
+import Checking
+import Grammar
+import Lists
+import Pir
+import TellDeclared
+
+const nowhere: u32 = Pir.nowhere
+
+/// Checks that no name of the declaration [block], whose parts are of [kind], stands there twice, whether it is one
+/// that it has, had or retires. Returns the run of those that a struct or a state retires, or 0. Variants have numbers,
+/// so these are parts of their own.
+export positional fn retired(c: &Checking.Checking, block: u32, kind: Grammar.SyntaxKind) -> u32 {
+  let all = stack(Lists.List(u32))
+  var part = c.first(block)
+  while part != nowhere bound nowhere {
+    if c.kind(part) == kind { c.kept.push(&all, c.run(c.word(part, 0))) }
+    part = c.after(block, part)
+  }
+  part = c.first(block)
+  while part != nowhere bound nowhere {
+    if c.kind(part) == kind or c.kind(part) == .Retired { take(&c, &all, c.child(part, .Lineage), false) }
+    part = c.after(block, part)
+  }
+  let from = all.count
+  part = c.first(block)
+  while part != nowhere bound nowhere {
+    if c.kind(part) == .Retired {
+      if kind == .EnumValue { note(&c, &all, c.word(part, 1), part, part, true) } else { take(&c, &all, part, true) }
+    }
+    part = c.after(block, part)
+  }
+  return if kind == .EnumValue then 0 else entered(&c, all.used()[from..] else [])
+}
+
+/// The run of the names that the part [node] of a declaration had before, or 0. With [is_bare] only of those whose
+/// value is dropped, which `()` says.
+export positional fn earlier(c: &Checking.Checking, node: u32, is_bare: bool) -> u32 {
+  let lineage = c.child(node, .Lineage)
+  if lineage == nowhere { return 0 }
+  let all = stack(Lists.List(u32))
+  var one = c.first(lineage)
+  while one != nowhere bound nowhere {
+    if not is_bare or c.word(one, 1) == "(" { c.kept.push(&all, c.run(c.word(one, 0))) }
+    one = c.after(lineage, one)
+  }
+  return entered(&c, all.used())
+}
+
+/// The names that the run [run] lists.
+export positional fn names(c: &Checking.Checking, run: u32) -> [[u8]] {
+  let types = &c.types[0] else { return [] }
+  let all = types.types(run)
+  let texts: &[[u8]] = c.kept.zeros(length(all))
+  for k in 0..min(length(texts), length(all)) { texts[k] = c.text(all[k]) }
+  return texts
+}
+
+/// The run that lists the names [all], or 0 if there are none.
+export positional fn listed(c: &Checking.Checking, all: [[u8]]) -> u32 {
+  let runs = stack(Lists.List(u32))
+  for one in all { c.kept.push(&runs, c.run(one)) }
+  return entered(&c, runs.used())
+}
+
+positional fn entered(c: &Checking.Checking, all: [u32]) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  if length(all) == 0 { return 0 }
+  let run = types.enter_types(all)
+  if run == 0 { c.no_room() }
+  return run
+}
+
+// Notes each name in [node], or nothing if that is [Pir.nowhere].
+positional fn take(c: &Checking.Checking, all: &Lists.List(u32), node: u32, is_retired: bool) {
+  if node == nowhere { return }
+  var one = c.first(node)
+  while one != nowhere bound nowhere {
+    if c.kind(one) == .Name { note(&c, &all, c.word(one, 0), node, one, is_retired) }
+    one = c.after(node, one)
+  }
+}
+
+positional fn note(c: &Checking.Checking, all: &Lists.List(u32), name: [u8], parent: u32, node: u32, is_retired: bool) {
+  let run = c.run(name)
+  if any(for one in all.used() { one == run }) { TellDeclared.lineage_conflict(&c, parent, node, is_retired) }
+  c.kept.push(&all, run)
+}

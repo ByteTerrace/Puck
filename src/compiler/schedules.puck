@@ -1,0 +1,160 @@
+/// Puts the steps of a function in an order that needs fewer registers: the steps that work out one result stand
+/// together, those for the operand first (Sethi and Ullman, The Generation of Optimal Code for Arithmetic Expressions,
+/// 1970). A long formula over vectors, taken lane by lane, then no longer needs all of the lanes at once.
+module Schedules
+import Lists
+import Machine
+import Memory
+import Supplies
+
+// Steps that stay together, by the first of them. What it needs stands from `needs` on in `Work.needs`, up to that of
+// the next piece.
+struct Piece { step: u32 needs: u32 wanted: bool done: bool }
+
+// The pieces that read a value, the last one first.
+struct Reader { piece: u32 next: u32 }
+
+struct Work {
+  pieces: Lists.List(Piece)
+  needs: Lists.List(u32)
+  readers: Lists.List(Reader)
+  gave: &[u32]         // By value the piece, and 1, that wrote it last,
+  read: &[u32]         // and the first of its readers since then, or 0.
+  open: Lists.List(u32x2)        // The pieces whose needs are being placed, each with the place of the next one.
+  order: Lists.List(u32)
+  supply: Supplies.Supply
+}
+
+/// The steps of `f` in the new order, by their numbers, in room from `from`. `none` if that is the order they have, or
+/// if there is no room.
+export positional fn reorder(f: &Machine.Function, from: &Memory.Source) -> [u32]? {
+  let w = stack(Work)
+  if not w.supply.run(from = &from, work = () { w.order_all(&f) }) { return none }
+  let order = w.order.used()
+  for i in 0..length(order) { if order[i] != i { return order } }
+  return none
+}
+
+positional fn order_all(w: &Work, f: &Machine.Function) {
+  let steps = f.steps
+  w.gave = w.supply.zeros(length(f.shapes))
+  w.read = w.supply.zeros(length(f.shapes))
+  w.supply.push(&w.readers, Reader(piece = 0, next = 0))
+  var at: u32 = 0
+  while at < length(steps) bound greatest(u32) {
+    var end = at
+    while end < length(steps) bound greatest(u32) {
+      if steps[end].traits & .moves == .none { break }
+      end = wrap(end + 1)
+    }
+    if end - at > 3 { w.stretch(&f, at, end) } else { for i in at..end { w.supply.push(&w.order, i) } }
+    if end < length(steps) { w.supply.push(&w.order, end) }
+    at = wrap(end + 1)
+  }
+}
+
+// Places the steps from `from` up to `to`, none of which goes anywhere or writes to memory.
+positional fn stretch(w: &Work, f: &Machine.Function, from: u32, to: u32) {
+  let first = w.pieces.count
+  var looked: u32 = 0
+  let read = w.read
+  for i in from..to {
+    let s = f.steps[i] else { return }
+    let begins = i == from or s.traits & .beside == .none
+    if begins { w.supply.push(&w.pieces, Piece(step = i, needs = w.needs.count, wanted = false, done = false)) }
+    let own = sat(w.pieces.count - 1)
+    for u in s.used(&f) {
+      let gave = w.gave[u.value] else { continue }
+      if gave > first and gave != own + 1 {
+        w.need(own, gave - 1)
+        let other = &w.pieces.used()[gave - 1] else { return }
+        other.wanted = true
+      }
+      w.supply.push(&w.readers, Reader(piece = own, next = (read[u.value] else 0)))
+      read[u.value] = sat(w.readers.count - 1) else { return }
+    }
+    // Reads that other threads can tell apart stay in their order (spec/pir.md §3.4).
+    if s.traits & .reads != .none {
+      if looked != 0 { w.need(own, looked - 1) }
+      looked = own + 1
+    }
+    for d in s.defined(&f) {
+      // What was written before, and what read that, stays before it.
+      let gave = w.gave[d.value] else { return }
+      if gave > first { w.need(own, gave - 1) }
+      var r = read[d.value] else 0
+      while r != 0 bound greatest(u32) {
+        let reader = w.readers.used()[r] else { break }
+        if reader.piece < first { break }
+        w.need(own, reader.piece)
+        r = reader.next
+      }
+      read[d.value] = 0 else { return }
+      w.gave[d.value] = own + 1 else { return }
+    }
+  }
+  let last = w.pieces.count
+  w.supply.push(&w.pieces, Piece(step = to, needs = w.needs.count, wanted = false, done = true))
+  if w.supply.short { return }
+  for n in first..last { w.sort(n) }
+  // First what nothing here needs, with all that it needs, and then what is left.
+  for turn in 0..2 {
+    for n in first..last {
+      let own = w.pieces.used()[n] else { return }
+      if turn == 1 or not own.wanted { w.place(n) }
+    }
+  }
+}
+
+// Notes that the piece `own`, the last one so far, comes after the piece `other`.
+positional fn need(w: &Work, own: u32, other: u32) { if other != own { w.supply.push(&w.needs, other) } }
+
+positional fn needs_of(w: &Work, n: u32) -> &[u32] {
+  let from = w.pieces.used()[n] else { return [] }
+  let to = w.pieces.used()[u64(n) + 1] else { return [] }
+  return w.needs.used()[from.needs..to.needs] else []
+}
+
+// Puts the needs of the piece `n` in the order of the code. One that stands there twice does no harm.
+positional fn sort(w: &Work, n: u32) {
+  let needs = w.needs_of(n)
+  for i in 1..length(needs) {
+    let one = needs[i]
+    var at = i
+    while at > 0 bound greatest(u32) {
+      let before = needs[at - 1] else { break }
+      if before <= one { break }
+      needs[at] = before else { break }
+      at = at - 1
+    }
+    needs[at] = one else { break }
+  }
+}
+
+// Places all that the piece `root` needs and then itself.
+positional fn place(w: &Work, root: u32) {
+  if not w.enter(root) { return }
+  while w.open.count > 0 bound greatest(u32) {
+    let last = w.open.count - 1
+    let top = w.open.used()[last] else { return }
+    let needs = w.needs_of(top.x)
+    if let other = needs[top.y] {
+      w.open.used()[last] = (top.x, wrap(top.y + 1)) else { return }
+      let _ = w.enter(other)
+      continue
+    }
+    let from = w.pieces.used()[top.x] else { return }
+    let to = w.pieces.used()[u64(top.x) + 1] else { return }
+    for i in from.step..to.step { w.supply.push(&w.order, i) }
+    w.open.truncate(last)
+  }
+}
+
+// Has `place` go on with the piece `n`, unless it has its place or waits for it already.
+positional fn enter(w: &Work, n: u32) -> bool {
+  let own = &w.pieces.used()[n] else { return false }
+  if own.done { return false }
+  own.done = true
+  w.supply.push(&w.open, (n, 0))
+  return true
+}

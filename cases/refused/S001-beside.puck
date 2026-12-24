@@ -1,0 +1,17 @@
+// What follows from a mistake of the grammar is not told, and what is wrong in other declarations is.
+module Beside
+fn f() -> u32 {
+  // says S001
+  let x = { 3 }
+  return true
+}
+// says N001 placeholder
+fn g() -> u32 { return missing }
+// says S001 "Expected `)`"
+fn h() -> u32 { return f(4 }
+struct Car { floor: u32 = 0 }
+  // says S004 placeholder
+  cars: [Car; 2]
+  any: u32 = 0
+}
+tick { any = 3 }

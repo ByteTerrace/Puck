@@ -1,0 +1,6 @@
+module Tank
+state { level: u8 = 0 }
+world Bay {
+  Tank()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

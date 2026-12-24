@@ -1,0 +1,155 @@
+/// A source that was read, and the memory of all that was made of it. [read] opens an arena for each source, and what
+/// the parts of the front end make of it stays there: the text, its tokens and its tree, the mistakes with their words,
+/// and the formatted text. The next part takes the file by its address, reads it in place, and hangs what it finds out
+/// on the numbers of the nodes, in room from the same arena.
+///
+///     let place = Files.read(source = text, asked = .tree, by = &system)
+///     if u64(place) == 0 { return false }
+///     let all = view_from_pointer(&[Files.File], place, 1)
+///     let file = &all[0]
+///     let facts = room([Fact; length(file.tree.kinds)], &file.arena.source) else { return false }
+///     ...
+///     Arenas.close(of = &file.arena)
+///
+/// All of a source dies together, and what is made of it is not freed piece by piece, so it is an arena and no heap:
+/// one call ends it, and nothing else has to know what lies in it. What the parts work in on the way grows in a second
+/// arena, which is closed before [read] returns, and so the file holds only what is kept, each array as long as it is
+/// and no more.
+raw module Files
+import Arenas
+import Form
+import Grammar
+import Memory
+import Pages
+import Purposes
+import Supplies
+import Said
+import Words
+
+/// What [read] is asked to make of a source beside its tokens.
+export flags Asked: u32 {
+  /// Nothing more.
+  none = 0
+  /// The tree.
+  tree = 1
+  /// The text as it should be written, which takes the tree, and that the source has no mistake.
+  text = 2
+}
+
+/// A source that was read. It lies at the start of its own arena.
+export struct File {
+  /// The memory of this file. To close it is the end of the file.
+  arena: Arenas.Arena
+  /// The tokens, and the tree if it was asked for.
+  tree: Grammar.Tree
+  /// The mistakes, those of single tokens first.
+  mistakes: [Said.Mistake]
+  /// The edits that mend them.
+  edits: [Said.Edit]
+  /// The bytes that mistakes, edits and misspelt keywords name.
+  words: [u8]
+  /// The formatted text, or nothing.
+  text: [u8]
+}
+
+// The most bytes of source that it reads.
+const most_source: u64 = 100000000
+// The addresses that a file begins with for each byte of its source, and beside that. The text with its tokens and nodes
+// takes about seven bytes for one of source.
+const kept_each: u64 = 16
+const kept_least: u64 = 1 << 16
+// The addresses that the parts begin to work in.
+const first_work: u64 = 1 << 26
+
+/// Reads [source] and makes of it what is [asked], in an arena of its own from [by], which has to stay where it is for
+/// as long as the file is there. Returns the address of the [File], or null if the source is too large or the system
+/// has no memory.
+export fn read(source: [u8], asked: Asked, by: &Pages.System) -> ptr {
+  let bytes = length(source)
+  if bytes > most_source { return null }
+  let place = Arenas.root(by = &by, first = kept_least + kept_each * bytes, bytes = size(File))
+  if u64(place) == 0 { return null }
+  let all = view_from_pointer(&[File], place, 1)
+  let file = &all[0]
+  file.arena.count_as(u32(Purposes.Purpose.sources))
+  let work = stack(Arenas.Arena)
+  var whole = false
+  if work.open(by = &by, first = first_work) {
+    whole = file.fill(source = source, asked = asked, from = &work.source)
+    work.close()
+  }
+  if whole { return place }
+  file.arena.close()
+  return null
+}
+
+// Makes what is [asked] of [source], in room from [from], and keeps it in the arena of [file].
+fn fill(file: &File, source: [u8], asked: Asked, from: &Memory.Source) -> bool {
+  let scanned = stack(Words.Scanned)
+  if not Words.scan(source = source, to = &scanned, from = &from) { return false }
+  let parsed = stack(Grammar.Parsed)
+  parsed.tree.tokens = scanned.tokens
+  parsed.book = scanned.book
+  var formatted: [u8] = ""
+  if asked != .none {
+    if not Grammar.parse(scanned = &scanned, to = &parsed, from = &from) { return false }
+    if asked & .text == .text and parsed.book.mistakes.count == 0 {
+      formatted = Form.format(tree = &parsed.tree, from = &from) else { return false }
+    }
+  }
+  // From here on room is taken from the arena of the file.
+  let b = &parsed.book
+  let tokens = &parsed.tree.tokens
+  let desk = stack(Supplies.Supply)
+  let fits = desk.run(from = &file.arena.source, work = () {
+    file.tree.tokens.source = desk.copy(source)
+    file.tree.tokens.kinds = desk.copy(tokens.kinds)
+    file.tree.tokens.places = desk.copy(tokens.places)
+    file.tree.tokens.values = desk.copy(tokens.values)
+    file.tree.tokens.pool = desk.copy(tokens.pool)
+    file.tree.kinds = desk.copy(parsed.tree.kinds)
+    file.tree.nodes = desk.copy(parsed.tree.nodes)
+    file.tree.doubled = desk.copy(parsed.tree.doubled)
+    file.tree.lost = desk.copy(parsed.tree.lost)
+    file.tree.muddled = desk.copy(parsed.tree.muddled)
+    file.tree.meant = desk.copy(parsed.tree.meant)
+    file.mistakes = desk.copy(b.mistakes.used())
+    file.edits = desk.copy(b.edits.used())
+    file.words = desk.copy(b.words.used())
+    file.text = desk.copy(formatted)
+  })
+  return fits
+}
+
+// Whether the first message about [source] says [problem], with an edit that writes [edit].
+positional fn says(source: [u8], problem: [u8], edit: [u8]) -> bool {
+  let work = stack(Arenas.Arena)
+  let file = stack(File)
+  work.over(stack([u8; 2 * Words.tried]))
+  file.arena.over(stack([u8; Words.tried]))
+  if not file.fill(source = source, asked = .text, from = &work.source) { return false }
+  let one = file.mistakes[0] else { return false }
+  let mend = file.edits[one.edits.start] else { return false }
+  let said = file.words[one.problem.start..wrap(one.problem.start + one.problem.length)] else { return false }
+  let made = file.words[mend.text.start..wrap(mend.text.start + mend.text.length)] else { return false }
+  return said == problem and made == edit and file.text == ""
+}
+
+example {
+  says("module M\nfn f(a: bool, b: bool) -> bool { return a && b }\n", "Use `and` instead of `&&`", " and ")
+  says("module M\nconst a = \"\\q\"\n", "Unknown escape sequence `\\q`", "\\")
+}
+
+example {
+  let work = stack(Arenas.Arena)
+  let file = stack(File)
+  work.over(stack([u8; 2 * Words.tried]))
+  file.arena.over(stack([u8; Words.tried]))
+  let source = "module M\nconst n=1\n"
+  file.fill(source = source, asked = .text, from = &work.source)
+  file.tree.tokens.source == source and length(file.mistakes) == 0
+  file.text == "module M\nconst n = 1\n"
+  file.arena.over(stack([u8; 1]))
+  work.reset(0)
+  not file.fill(source = source, asked = .tree, from = &work.source)
+}

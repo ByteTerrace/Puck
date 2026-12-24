@@ -1,0 +1,70 @@
+/// A shift lasts at most ten minutes at thirty ticks per second.
+module Shift
+
+/// A surge strikes every thirty seconds.
+export const interval = 30 * 30
+
+/// The outcome stays visible for three seconds between shifts.
+export enum Phase {
+  working
+  won
+  lost
+}
+
+export state {
+  /// Ticks since the start of this shift. Zero tells every owner to reset.
+  age: u32 in 0..=18000 = 0
+  /// Current result.
+  phase: Phase = .working
+  /// The fastest successful shift in ticks, absent until the first win.
+  best: u32?
+  /// Number of moths that must reach shelter before the exit opens.
+  target: u32 in 128..=208 = 128
+  /// Completed shifts, including the one on display.
+  rounds: u32 = 0
+  /// Number of successful deliveries.
+  wins: u32 = 0
+  /// Number of failed shifts.
+  losses: u32 = 0
+}
+
+/// Ends the shift and keeps its result until the next start.
+export fn finish(own: &State, success: bool) {
+  own.phase = if success then .won else .lost
+  own.rest()
+  sat(own.rounds += 1)
+  if success {
+    sat(own.wins += 1)
+    let best = own.best else own.age
+    own.best = min(best, own.age)
+  } else {
+    sat(own.losses += 1)
+  }
+}
+
+// The next shift starts three seconds after the last one ended.
+script rest() {
+  wait 3 seconds
+  phase = .working
+  target = 128 + min(wins, 10) * 8
+  age = 0
+}
+
+tick {
+  if phase != .working { return }
+  if age == 18000 {
+    state.finish(false)
+    return
+  }
+  age += 1
+}
+
+example {
+  let own = stack(State)
+  own.age = 18000
+  tick(own = &own)
+  own.phase == .lost and own.losses == 1
+  // An example runs at sixty ticks per second.
+  for i in 0..180 { tick(own = &own) }
+  own.phase == .working and own.age == 0 and own.rounds == 1
+}

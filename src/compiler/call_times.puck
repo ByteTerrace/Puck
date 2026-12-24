@@ -1,0 +1,154 @@
+/// What a call takes by the price model ([Costs]), and how that goes on where nobody knows how often a loop turns. The
+/// list of prices, the reference and every other list say it in these words:
+///
+///     3.1                    every loop has a limit, or a number of turns that was counted
+///     7.7 + 12.4 each        so much more for each element that the caller gives
+///     5.0 + 2.1 a turn       a loop ends by its data, as that of `Integers.gcd`
+///     640.2 at 100 each      loops without a limit lie in each other, and each has 100 turns
+///     no limit known
+module CallTimes
+import Costs
+import Excerpts
+import Texts
+
+/// How a time goes on.
+export enum Sort: u8 { whole = 0 elements = 1 turns = 2 nested = 3 endless = 4 }
+
+/// A time in picoseconds: the whole one, or without that of the loop that [each] is for.
+export struct Time { call: u64 = 0 each: u64 = 0 sort: Sort = .whole }
+
+/// What stands for a time where nobody knows one.
+export const unknown: [u8] = "no limit known"
+const element: [u8] = " each"
+const turn: [u8] = " a turn"
+const several: [u8] = " at 100 each"
+/// The time that nobody knows.
+export const endless: Time = Time(call = greatest(u64), sort = .endless)
+
+// Past this time loops in each other say only that they multiply.
+const second: u64 = 1000000000000
+
+// The turns at which two times of loops that end by their data are compared.
+const compared: u64 = 10
+
+/// The time that the price model gave, where every loop had its turns.
+export positional fn whole(picoseconds: u64) -> Time {
+  return if picoseconds == greatest(u64) then endless else Time(call = picoseconds)
+}
+
+/// The same where the model took [Costs.few] turns for a loop of which nobody knows how often it turns, if
+/// [is_unknown].
+export positional fn assumed(picoseconds: u64, is_unknown: bool) -> Time {
+  if not is_unknown { return whole(picoseconds) }
+  return if picoseconds < second then Time(call = picoseconds, sort = .nested) else endless
+}
+
+/// The time by those with 100, 200 and 300 elements.
+export positional fn by_elements(few: u64, many: u64, more: u64) -> Time {
+  if few == greatest(u64) { return endless }
+  if many == greatest(u64) or more == greatest(u64) { return assumed(few, true) }
+  // Whether elements take more the more there are: a hundred more takes a tenth longer than the hundred before, and
+  // that is a twentieth of the whole.
+  let first = i128(many) - few
+  let over = i128(more) - many - first
+  if over > first / 10 and over > i128(few) / 20 { return assumed(few, true) }
+  let each = sat(many - few) / Costs.few
+  return Time(call = sat(few - sat(Costs.few * each)), each = each, sort = .elements)
+}
+
+/// The time by those with 10 and with 20 turns.
+export positional fn by_turns(ten: u64, twenty: u64) -> Time {
+  let each = sat(twenty - ten) / 10
+  return Time(call = sat(ten - sat(10 * each)), each = each, sort = .turns)
+}
+
+/// The longest time [longest], no part of which is less than that of the [usual] one, though a cycle or two can be
+/// saved in how instructions follow each other.
+export positional fn at_least(longest: Time, usual: Time) -> Time {
+  let is_like = longest.sort == usual.sort or (longest.sort == .elements and usual.sort == .whole)
+  if not is_like { return longest }
+  return Time(call = max(longest.call, usual.call), each = max(longest.each, usual.each), sort = longest.sort)
+}
+
+/// The picoseconds at so many elements, by which two times are compared.
+export positional fn at(t: Time, elements: u64) -> u64 {
+  return sat(t.call + sat((if t.sort == .turns then compared else elements) * t.each))
+}
+
+/// Puts [picoseconds] behind [p] in nanoseconds with one digit after the point.
+export positional fn write_number(p: &Excerpts.Page, picoseconds: u64) {
+  let tenths = sat(picoseconds + 50) / 100
+  p.write_number(tenths / 10)
+  p.write(".")
+  p.write_number(tenths % 10)
+}
+
+/// Puts the time in words behind [p], with [unit] behind each number.
+export positional fn write(p: &Excerpts.Page, t: Time, unit: [u8]) {
+  if t.sort == .endless {
+    p.write(unknown)
+    return
+  }
+  write_number(&p, t.call)
+  p.write(unit)
+  if t.sort == .nested { p.write(several) }
+  if t.each == 0 or (t.sort != .elements and t.sort != .turns) { return }
+  p.write(" + ")
+  write_number(&p, t.each)
+  p.write(unit)
+  p.write(if t.sort == .elements then element else turn)
+}
+
+positional fn without(text: [u8], end: [u8]) -> [u8] { return text[0..sat(length(text) - length(end))] }
+
+/// The picoseconds of a number of nanoseconds, or 0 for no number.
+export positional fn read_number(text: [u8]) -> u64 {
+  var made: u64 = 0
+  var past = false
+  var digits: u32 = 0
+  for c in text {
+    if c == '.' {
+      past = true
+      continue
+    }
+    if c < '0' or c > '9' or digits == 3 { break }
+    made = sat(sat(made * 10) + (c - '0'))
+    if past { digits += 1 }
+  }
+  for _ in digits..3 { made = sat(made * 10) }
+  return made
+}
+
+/// Reads what [write] wrote without a unit.
+export positional fn read(text: [u8]) -> Time {
+  if text == unknown { return endless }
+  if Texts.ends_with(text = text, end = several) {
+    return Time(call = read_number(without(text, several)), sort = .nested)
+  }
+  for k in 0..length(text) {
+    if text[k] != '+' { continue }
+    let more = text[k + 1..]
+    let is_turn = Texts.ends_with(text = more, end = turn)
+    let number = without(more, if is_turn then turn else element)
+    let first = number[1..] else ""
+    return Time(call = read_number(text[0..k]), each = read_number(first), sort = if is_turn then .turns else .elements)
+  }
+  return Time(call = read_number(text))
+}
+
+/// The same time as it is written: with one digit after the point.
+export positional fn rounded(t: Time) -> Time {
+  if t.sort == .endless { return t }
+  var made = t
+  made.call = sat(t.call + 50) / 100 * 100
+  made.each = sat(t.each + 50) / 100 * 100
+  if made.each == 0 and made.sort != .nested { made.sort = .whole }
+  return made
+}
+
+example {
+  read("7.7 + 12.4 each") == Time(call = 7700, each = 12400, sort = .elements)
+  read("640.2 at 100 each") == Time(call = 640200, sort = .nested)
+  read("no limit known") == endless
+  read("3.1") == Time(call = 3100)
+}

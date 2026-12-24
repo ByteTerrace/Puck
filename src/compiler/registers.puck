@@ -1,0 +1,839 @@
+/// Chooses where the values of a function live: each in one register from its first range to its last, or in slots of
+/// the frame.
+///
+/// A scan over the points at which values begin gives each the first register that is free in all of its ranges
+/// (Poletto and Sarkar, Linear Scan Register Allocation, 1999; with holes as Wimmer and Franz, 2010). Before it, values
+/// that are copied into each other become one where they are never needed at once, those in the deepest loops first
+/// (Chaitin, 1982). Where no register is free, the value goes to the frame, or those that one register holds go there
+/// if they are used less often together for the points that they take.
+///
+/// A value in the frame takes the slot that the convention of calls has for it, if nothing else is there while it is
+/// needed: then a call, a return or the start has nothing to move. The others get slots of their own.
+///
+/// A step takes a value from its slot if it can. Where it asks for a register, [Reload] names one that is free there.
+/// If none is, the scan runs again and keeps one free at that step.
+module Registers
+import Lists
+import Lives
+import Machine
+import Memory
+import Supplies
+import Schedules
+
+/// Where a value lives: in the register `number`, or in its slot `number`, the last of those that it takes. From
+/// [Machine.callers] on it is a slot that the convention of calls has.
+export struct Home { in_register: bool = false number: u32 = 0 }
+
+/// A value that lives in the frame and that a step takes in `register`: read from its slot `before` the step, or
+/// written there `after` it.
+export positional struct Reload { value: u32 register: u32 before: bool after: bool }
+
+/// What a step gets.
+export struct Given {
+  temps: u32           /// Its registers for itself stand from here on in `Choice.temps`, the general ones first.
+  reloads: u32         /// Its reloads stand from here on in `Choice.reloads`,
+  count: u32           /// as many as this.
+  /// The registers that a copy, a call, a return or the start may use between: they hold no value there.
+  free: u32
+}
+
+/// Why there is no choice.
+export enum Fault: u32 {
+  none = 0
+  room = 1             /// The source had no room.
+  temp = 2             /// No register is left that `Choice.step` needs for itself.
+  reload = 3           /// `Choice.step` takes all registers for itself that a value could be read into.
+  rounds = 4           /// Some value found no register, however often the scan ran.
+}
+
+/// The places of the values of a function.
+export struct Choice {
+  homes: &[Home]
+  given: &[Given]
+  temps: Lists.List(u32)
+  reloads: Lists.List(Reload)
+  /// The steps in the order that was chosen for, by their numbers, or nothing if they stay as they are.
+  order: [u32]
+  slots: u32           /// How many slots the values take, with those from `parked` on.
+  /// The first of [park_slots] slots for a copy that can find too few registers free, or `Machine.nothing`.
+  parked: u32
+  saved: u32           /// The registers used that the function has to leave as they were.
+  rounds: u32          /// How often the scan ran.
+  spilled: u64         /// How often the values in the frame are used.
+  fault: Fault
+  step: u32
+}
+
+/// The slots that a copy takes to keep a register of each kind in, and a value of each: 1 and 4, 1 and 4.
+export const park_slots: u32 = 10
+
+// The general registers in the order in which they are tried: first those that a call may change, and of these last the
+// ones that instructions take for themselves, then those that a function has to leave as they were.
+const tried: [u8] = [1, 6, 7, 8, 9, 2, 10, 11, 0, 3, 12, 13, 14, 15]
+const preserved: u32 = (1 << 3) | (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15)
+// All but rsp and rbp.
+const usable: u32 = Machine.vectors | (0xFFFF - (1 << 4) - (1 << 5))
+
+// How often the scan runs, and after how many rounds what a step kept free stays free everywhere: a register that is kept
+// at one step can send a value to the frame that then finds none at another.
+const most_rounds: u32 = 12
+const local_rounds: u32 = 6
+
+// How many points ahead a reload looks for a register that stays free.
+const far: u64 = 63
+
+// Above this many steps nothing is tried in another order.
+const most_reordered: u64 = 8192
+
+// Why a register or a value stands beside a value.
+enum Tie: u8 {
+  wish = 0             // The convention of calls has this register for it.
+  copy = 1             // Its register would save a move.
+  apart = 2            // They never share a register.
+  slot = 3             // The convention of calls has this slot for it.
+  ahead = 4            // It is worked out where this one was, and would like its register.
+}
+
+struct Link { to: u32 next: u32 tie: Tie depth: u8 }
+
+// A value, or a register that a step needs for itself, while its place is chosen.
+struct Value {
+  first: u32           // The first and the last of its links.
+  last: u32
+  one: u32             // The value that it is one with, or itself.
+  later: u32           // The next value, and 1, that begins at the same point.
+  own: u32             // Its register, or 0,
+  slot: u32            // and its slot if it has none.
+  beside: u32          // The next value, and 1, in the same slot of the convention of calls.
+  shape: Machine.Shape
+}
+
+// A slot of the convention of calls: how much the value at hand would save there, and the first one, and 1, there.
+struct Conventional { votes: u32 first: u32 }
+
+// A copy from one value to another in so many loops.
+struct Move { to: u32 from: u32 depth: u8 }
+
+struct Work {
+  f: Machine.Function
+  lives: Lives.Lives
+  values: &[Value]
+  links: Lists.List(Link)
+  moves: Lists.List(Move)
+  starting: &[u32]     // By point the first value, and 1, that begins there.
+  taken: &[u32]        // By point the registers that hold something,
+  fixed: &[u32]        // and among them those that the step takes for itself.
+  kept: &[u32]         // By step the registers that stay free there for reloads.
+  stays: &[u32]       // By register the value, and 1, that lives in the frame and still is in it.
+  targets: &[bool]     // By label whether something goes there.
+  callers: u32         // How many slots from [Machine.callers] on the operands name.
+  conventional: &[Conventional]  // The slots of the convention of calls, those first.
+  placed: Lists.List(u32)        // The values with a register that may still be needed.
+  temps: u32           // The number of the first value that is a register for a step.
+  made: Choice
+  supply: Supplies.Supply
+}
+
+// Notes why there is no choice, the first time.
+positional fn fail(w: &Work, fault: Fault, step: u32) {
+  if w.made.fault != .none { return }
+  w.made.fault = fault
+  w.made.step = step
+}
+
+// The first register of `open` that is tried, or the last one, or 0. All of `open` is of one kind.
+positional fn pick(open: u32, last: bool) -> u32 {
+  if open > 0xFFFF { return 1 << (if last then sat(31 - lzcnt(open)) & 31 else tzcnt(open) & 31) }
+  var found: u32 = 0
+  for r in tried {
+    let own = 1u32 << (r & 15)
+    if open & own != 0 and (last or found == 0) { found = own }
+  }
+  return found
+}
+
+positional fn value(w: &Work, v: u32) -> Value {
+  let none_such = Value(first = 0, last = 0, one = v, later = 0, own = 0, slot = 0, beside = 0, shape = Machine.Shape())
+  return w.values[v] else none_such
+}
+
+positional fn life(w: &Work, v: u32) -> Lives.Life { return w.lives.each[v] else Lives.Life() }
+
+// The value that `v` is one with.
+positional fn one_of(w: &Work, v: u32) -> u32 {
+  var at = v
+  for _ in 0..length(w.values) {
+    let one = w.value(at).one
+    if one == at { break }
+    at = one
+  }
+  return at
+}
+
+// ---- before the scan
+
+positional fn link(w: &Work, v: u32, tie: Tie, to: u32, depth: u8) {
+  let number = w.supply.put(&w.links, Link(to = to, next = 0, tie = tie, depth = depth))
+  // Without memory for it the last one that is there would come to lead to itself.
+  if number != Supplies.nowhere { w.append(v, number, number) }
+}
+
+// Puts the links from `first` to `last` behind those of `v`.
+positional fn append(w: &Work, v: u32, first: u32, last: u32) {
+  let own = &w.values[v] else { return }
+  if own.first == 0 { own.first = first } else if let end = &w.links.used()[own.last] { end.next = first }
+  if first != 0 { own.last = last }
+}
+
+// Hands over each link of `v` that is a `tie`: its register, or the value that the one it leads to is one with.
+fn each_link(w: &Work, v: u32, tie: Tie, do: fn(to: u32)) {
+  var at = w.value(v).first
+  while at != 0 bound greatest(u32) {
+    let l = w.links.used()[at] else { break }
+    if l.tie == tie { do(to = if tie == .wish then l.to else w.one_of(l.to)) }
+    at = l.next
+  }
+}
+
+// Links what each step would like its operands to share or not to share, from the last step to the first.
+positional fn wishes(w: &Work) {
+  let steps = w.f.steps
+  for k in 0..length(steps) {
+    let n = length(steps) - 1 - k
+    let s = steps[n]
+    let defined = s.defined(&w.f)
+    let used = s.used(&w.f)
+    let depth = w.lives.depth[n] else 0
+    for turn in 0..2 {
+      for o in if turn == 0 then defined else used {
+        if o.wish != Machine.nowhere { w.link(o.value, .wish, o.wish, depth) }
+        if o.slot != Machine.nothing and o.value != Machine.nothing { w.link(o.value, .slot, o.slot, depth) }
+      }
+    }
+    for i in 0..length(defined) {
+      if s.what != .copy and i > 1 { break }
+      let own = defined[i].value
+      for j in 0..length(used) {
+        let u = used[j]
+        if u.value == Machine.nothing { continue }
+        if s.what == .copy {
+          if i != j { continue }
+          w.link(own, .copy, u.value, depth)
+          w.link(u.value, .copy, own, depth)
+          w.supply.push(&w.moves, Move(to = own, from = u.value, depth = depth))
+          continue
+        }
+        if u.asks & (if i == 0 then .like_first else .like_second) != .none {
+          w.link(own, .copy, u.value, depth)
+          w.link(u.value, .ahead, own, depth)
+        }
+        if u.asks & (if i == 0 then .after_first else .after_second) != .none and u.value != own {
+          w.link(own, .apart, u.value, depth)
+          w.link(u.value, .apart, own, depth)
+        }
+      }
+    }
+  }
+}
+
+// Makes one of the values that are copied into each other, where they are of one shape and never needed at once.
+positional fn join(w: &Work) {
+  for k in 0..=Lives.deepest {
+    for m in w.moves.used() {
+      let (to, from) = (w.one_of(m.to), w.one_of(m.from))
+      let gone = w.value(from)
+      if m.depth != Lives.deepest - k or to == from or w.value(to).shape != gone.shape { continue }
+      var apart = w.lives.meet(w.life(to), w.life(from))
+      each_link(w = &w, v = to, tie = .apart, do = (other) { if other == from { apart = true } })
+      each_link(w = &w, v = from, tie = .apart, do = (other) { if other == to { apart = true } })
+      if apart { continue }
+      w.lives.join(to, from)
+      w.append(to, gone.first, gone.last)
+      if let own = &w.values[from] { own.one = to }
+    }
+  }
+}
+
+// ---- the scan
+
+// Hands over each range of points at which `v` is needed.
+fn each_range(w: &Work, v: u32, do: fn(from: u32, to: u32)) {
+  var at = w.life(v).first
+  while at != 0 bound greatest(u32) {
+    let r = w.lives.at(at)
+    do(from = r.from, to = r.to)
+    at = r.next
+  }
+}
+
+// Which registers `of` has, by point, where `v` is needed.
+positional fn over(w: &Work, of: [u32], v: u32) -> u32 {
+  var all: u32 = 0
+  each_range(w = &w, v = v, do = (from, to) { for p in from..to { all = all | (of[p] else 0) } })
+  return all
+}
+
+// Puts `v` in the register `own`, or in the frame if that is 0.
+positional fn put(w: &Work, v: u32, own: u32) {
+  let value = &w.values[v] else { return }
+  let was = value.own
+  value.own = own
+  each_range(
+    w = &w,
+    v = v,
+    do = (from, to) { for p in from..to { if let held = w.taken[p] { w.taken[p] = (held & ~was) | own } } },
+  )
+  if own != 0 {
+    w.supply.push(&w.placed, v)
+  } else if v >= w.temps {
+    w.fail(.temp, w.life(v).start / 2)
+  } else {
+    // [settle] says where, when all registers are given.
+    w.made.slots = sat(w.made.slots + value.shape.slots)
+  }
+}
+
+// How much a value is worth a register: its uses for each point that it takes. A register for a step has no price.
+positional fn worth(w: &Work, v: u32) -> u64 {
+  let own = w.life(v)
+  return if v >= w.temps then greatest(u64) else min(own.uses, 1 << 39) * (1 << 24) / max(sat(own.end - own.start), 1)
+}
+
+// How far [ahead] looks.
+const most_ahead: u32 = 8
+
+// The register of `open` that the convention of calls has for what is worked out where `v` was, or where that was, and
+// so on, if each of them ends where the next one begins. In any other one it would have to be moved there.
+positional fn ahead(w: &Work, v: u32, open: u32) -> u32 {
+  var at = v
+  var free = open
+  var best: u32 = 0
+  for _ in 0..most_ahead {
+    var next = Machine.nothing
+    let own = w.life(at)
+    each_link(w = &w, v = at, tie = .ahead, do = (other) {
+      if next == Machine.nothing and other != at and not w.lives.meet(own, w.life(other)) { next = other }
+    })
+    if next == Machine.nothing { return 0 }
+    free = free & ~w.over(w.taken, next)
+    each_link(w = &w, v = next, tie = .wish, do = (r) { if best == 0 { best = free & (1 << (r & 31)) } })
+    if best != 0 or free == 0 { return best }
+    at = next
+  }
+  return 0
+}
+
+// Finds a place for the value `v`, when all that begin before it have theirs.
+positional fn place(w: &Work, v: u32) {
+  let own = w.life(v)
+  // No call leaves a vector register as it was.
+  var allowed = w.value(v).shape.registers() & (if own.calls then preserved else usable)
+  each_link(w = &w, v = v, tie = .apart, do = (other) { allowed = allowed & ~w.value(other).own })
+  let open = allowed & ~w.over(w.taken, v)
+  var best: u32 = 0
+  each_link(w = &w, v = v, tie = .wish, do = (r) { if best == 0 { best = open & (1 << (r & 31)) } })
+  each_link(w = &w, v = v, tie = .copy, do = (other) { if best == 0 { best = open & w.value(other).own } })
+  if best == 0 { best = w.ahead(v, open) }
+  if best == 0 { best = pick(open, false) }
+  if best != 0 {
+    w.put(v, best)
+    return
+  }
+
+  // What the values are worth together that each register holds and that are needed at once with this one. Those that
+  // ended before it are forgotten.
+  let all = stack([u64; 32])
+  let placed = w.placed.used()
+  w.placed.count = 0
+  for one in placed {
+    let other = w.life(one)
+    if other.end <= own.start or w.value(one).own == 0 { continue }
+    w.supply.push(&w.placed, one)
+    if w.lives.meet(own, other) {
+      let r = tzcnt(w.value(one).own) & 31
+      all[r] = sat(all[r] + w.worth(one))
+    }
+  }
+  var left = allowed & ~w.over(w.fixed, v)
+  var least = w.worth(v)
+  while left != 0 bound 32 {
+    let r = pick(left, false)
+    left = left & ~r
+    if all[tzcnt(r) & 31] < least {
+      least = all[tzcnt(r) & 31]
+      best = r
+    }
+  }
+  if best != 0 {
+    for one in w.placed.used() { if w.value(one).own == best and w.lives.meet(own, w.life(one)) { w.put(one, 0) } }
+  }
+  w.put(v, best)
+}
+
+// Gives every value and every register that a step needs for itself its place, the general ones first.
+positional fn scan(w: &Work) {
+  let steps = w.f.steps
+  for n in 0..length(steps) {
+    let s = steps[n]
+    w.fixed[2 * n] = s.reading | w.kept[n] else { return }
+    w.fixed[2 * n + 1] = s.writing | w.kept[n] else { return }
+  }
+  for p in 0..length(w.taken) { w.taken[p] = w.fixed[p] else { return } }
+  let values = w.values
+  for v in 0..length(values) { values[v].own = 0 }
+  w.made.slots = 0
+  w.made.saved = 0
+  for s in steps { w.made.saved = w.made.saved | s.reading | s.writing }
+  for turn in 0..2 {
+    w.placed.count = 0
+    for first in w.starting {
+      var at = first
+      while at != 0 bound greatest(u32) {
+        let v = at - 1
+        let own = w.value(v)
+        at = own.later
+        if own.shape.vector == (turn == 1) { w.place(v) }
+      }
+    }
+  }
+  for v in 0..length(values) {
+    let one = w.value(values[v].one)
+    values[v].own = one.own
+    w.made.saved = w.made.saved | one.own
+  }
+}
+
+// ---- the slots
+
+// Where a slot of the convention of calls stands in [Work.conventional].
+positional fn entry(w: &Work, slot: u32) -> u64 {
+  return if slot >= Machine.calls then u64(w.callers) + (slot - Machine.calls) else sat(slot - Machine.callers)
+}
+
+// Gives each value in the frame its slots, in the order in which they begin.
+positional fn settle(w: &Work) {
+  w.made.slots = 0
+  let values = w.values
+  for first in w.starting {
+    var at = first
+    while at != 0 bound greatest(u32) {
+      let v = at - 1
+      let own = &values[v] else { break }
+      at = own.later
+      if not w.in_slot(v) { continue }
+      let wanted = if own.shape.slots == 1 then w.saving(v) else Machine.nothing
+      if wanted == Machine.nothing {
+        w.made.slots = sat(w.made.slots + own.shape.slots)
+        own.slot = sat(w.made.slots - 1)
+        continue
+      }
+      own.slot = wanted
+      let place = &w.conventional[w.entry(wanted)] else { continue }
+      own.beside = place.first
+      place.first = v + 1
+    }
+  }
+  for v in 0..length(values) { values[v].slot = w.value(values[v].one).slot }
+}
+
+// The slot of the convention of calls that saves the most moves of `v` among those in which it can live, or
+// `Machine.nothing`.
+positional fn saving(w: &Work, v: u32) -> u32 {
+  var best: u32 = Machine.nothing
+  var most: u32 = 0
+  // The first turn counts, and the second one looks at each slot once.
+  for turn in 0..2 {
+    var at = w.value(v).first
+    while at != 0 bound greatest(u32) {
+      let l = w.links.used()[at] else { break }
+      at = l.next
+      if l.tie != .slot { continue }
+      let place = &w.conventional[w.entry(l.to)] else { continue }
+      if turn == 0 {
+        place.votes = sat(place.votes + (1u32 << (3 * min(l.depth, Lives.deepest))))
+        continue
+      }
+      let all = place.votes
+      place.votes = 0
+      if all > most and w.is_open(v, l.to) {
+        best = l.to
+        most = all
+      }
+    }
+  }
+  return best
+}
+
+// Whether `v` can live in this slot of the convention of calls: no call that it is needed across writes there, and
+// nothing else lives there meanwhile. Values that ended before it are forgotten, since the next ones begin no sooner.
+positional fn is_open(w: &Work, v: u32, slot: u32) -> bool {
+  let own = w.life(v)
+  if slot >= Machine.calls and slot - Machine.calls < own.stacked { return false }
+  let place = &w.conventional[w.entry(slot)] else { return false }
+  let values = w.values
+  var open = true
+  var at = place.first
+  place.first = 0
+  while at != 0 bound greatest(u32) {
+    let number = at
+    let one = &values[number - 1] else { return false }
+    let other = w.life(number - 1)
+    at = one.beside
+    if other.end <= own.start { continue }
+    one.beside = place.first
+    place.first = number
+    if w.lives.meet(own, other) or w.follow(own, other) or w.follow(other, own) { open = false }
+  }
+  return open
+}
+
+// Whether a step writes `b` that is the last one to read `a`, and may write before it reads: it says so with [Tie.apart]
+// for registers only. Those that move all at once never do.
+positional fn follow(w: &Work, a: Lives.Life, b: Lives.Life) -> bool {
+  var (x, y) = (a.first, b.first)
+  while x != 0 and y != 0 bound greatest(u32) {
+    let r = w.lives.at(x)
+    let s = w.lives.at(y)
+    if r.to == s.from and r.to & 1 != 0 {
+      let step = w.f.steps[r.to / 2] else { return true }
+      if step.what != .copy and step.what != .call { return true }
+    }
+    if r.to < s.from { x = r.next } else { y = s.next }
+  }
+  return false
+}
+
+// ---- the steps
+
+// The register that the value `v` has during a step whose reloads stand from `first` on, or 0.
+positional fn during(w: &Work, first: u32, v: u32) -> u32 {
+  for k in first..w.made.reloads.count {
+    let r = w.made.reloads.used()[k] else { break }
+    if r.value == v { return r.own() }
+  }
+  return w.value(v).own
+}
+
+// The register of a reload as a set, or 0 as long as it has none.
+positional fn own(r: Reload) -> u32 { return if r.register < 32 then 1 << (r.register & 31) else 0 }
+
+positional fn is_listed(w: &Work, first: u32, v: u32) -> bool {
+  let listed = w.made.reloads.used()
+  return any(for k in min(first, length(listed))..length(listed) where listed[k].value == v)
+}
+
+// Lists the values in the frame that `s` takes only in registers: those that it reads and that still are in one, the
+// others that it reads, and then those that it writes.
+positional fn list(w: &Work, s: Machine.Step) {
+  let first = w.made.reloads.count
+  let used = s.used(&w.f)
+  let defined = s.defined(&w.f)
+  for turn in 0..3 {
+    for o in if turn < 2 then used else defined {
+      if o.asks & .register == .none or not w.in_slot(o.value) or w.is_listed(first, o.value) { continue }
+      if turn == 0 and w.still(o.value) == 0 { continue }
+      let before = any(for u in used where u.value == o.value)
+      let after = any(for d in defined where d.value == o.value)
+      w.supply.push(&w.made.reloads, Reload(o.value, Machine.nothing, before, after))
+    }
+  }
+}
+
+// The register that the value `v` still is in, though it lives in the frame, or 0.
+positional fn still(w: &Work, v: u32) -> u32 {
+  var own: u32 = 0
+  for r in 0..32 { if (w.stays[r] else 0) == wrap(v + 1) { own = 1 << r } }
+  return own
+}
+
+// Forgets what is in the registers `taken`.
+positional fn lose(w: &Work, taken: u32) {
+  let stays = w.stays
+  for r in 0..min(length(stays), 32) { if taken & (1 << r) != 0 { stays[r] = 0 } }
+}
+
+// The one among the registers `open` in which a value stays the longest behind the step `n`: one that nothing else
+// takes soon, none that holds another value if there is a choice, and even less one that the function would have to
+// save for this.
+positional fn longest(w: &Work, open: u32, n: u32) -> u32 {
+  var others: u32 = 0
+  for r in 0..32 { if (w.stays[r] else 0) != 0 { others = others | (1 << r) } }
+  let saves = open & ~(preserved & ~w.made.saved)
+  var left = if saves != 0 then saves else open
+  if left & ~others != 0 { left = left & ~others }
+  let ahead = w.taken[2 * u64(n) + 1..] else w.taken[0..0]
+  for k in 0..min(length(ahead), far) {
+    let next = left & ~ahead[k]
+    if next == 0 { break }
+    left = next
+  }
+  return pick(left, false)
+}
+
+// Names a register for each value in the frame that a step takes only in one. Where none is free, it keeps one free
+// there for the next round. Returns whether all have one. Up to the next copy, call, jump or label that something goes
+// to, a value is not read again from its slot as long as nothing takes the register that it had.
+positional fn reload(w: &Work) -> bool {
+  let steps = w.f.steps
+  let made = &w.made
+  var fits = true
+  made.temps.count = 0
+  made.reloads.count = 0
+  w.lose(greatest(u32))
+  for n in 0..length(steps) {
+    let s = steps[n]
+    let given = &made.given[n] else { return false }
+    let first = made.reloads.count
+    let kept = w.kept[n] else 0
+    var held = s.reading | s.writing | kept
+    given.temps = made.temps.count
+    given.reloads = first
+    given.count = 0
+    for _ in 0..u32(s.temps) + s.vector_temps {
+      let temp = w.value(sat(w.temps + made.temps.count)).own
+      held = held | temp
+      w.supply.push(&made.temps, wrap(tzcnt(temp)))
+    }
+    if made.slots == 0 or (s.what == .label and not (w.targets[s.label] else true)) { continue }
+    if s.what.takes_slots() or s.what == .label or s.what == .jump {
+      w.lose(greatest(u32))
+      continue
+    }
+    let (reading, writing) = (w.taken[2 * n] else 0, w.taken[2 * n + 1] else 0)
+    w.lose((reading & ~kept) | s.reading | s.writing)
+    w.list(s)
+    given.count = sat(made.reloads.count - first)
+    // The registers still free while the step reads, and while it writes.
+    var before = (usable & ~reading) | kept
+    var after = (usable & ~writing) | kept
+    let defined = s.defined(&w.f)
+    let used = s.used(&w.f)
+    var failed: u32 = 0
+    for k in first..made.reloads.count {
+      let r = &made.reloads.used()[k] else { return false }
+      let all = w.value(r.value).shape.registers()
+      var open = all & (if r.before then before else all) & (if r.after then after else all)
+      // Not those of what is read after it was written, or of what is written before it is read.
+      for i in 0..min(length(defined), 2) {
+        let d = defined[i].value
+        for u in used {
+          if u.asks & (if i == 0 then .after_first else .after_second) == .none { continue }
+          if d == r.value { open = open & ~w.during(first, u.value) }
+          if u.value == r.value { open = open & ~w.during(first, d) }
+        }
+      }
+      // The one that it still is in. What is only written may take the one that the first input was read into.
+      var near = w.still(r.value)
+      if not r.before {
+        near = 0
+        if let u = used[0] { if w.in_slot(u.value) { near = w.during(first, u.value) } }
+      }
+      let mine = if open & near != 0 then open & near else w.longest(open, wrap(n))
+      if mine == 0 {
+        let next = pick(usable & all & ~held, true)
+        if next == 0 { w.fail(.reload, wrap(n)) }
+        failed = failed | next
+        continue
+      }
+      r.register = wrap(tzcnt(mine))
+      made.saved = made.saved | mine
+      if r.before { before = before & ~mine }
+      if r.after { after = after & ~mine }
+    }
+    if failed != 0 {
+      w.kept[n] = kept | failed else { return false }
+      fits = false
+      continue
+    }
+    for k in first..made.reloads.count {
+      if let r = &made.reloads.used()[k] { r.before = r.before and w.still(r.value) != r.own() }
+    }
+    w.lose(writing & ~kept)
+    for d in defined { w.lose(w.still(d.value)) }
+    for k in first..made.reloads.count {
+      let r = made.reloads.used()[k] else { return false }
+      w.lose(r.own() | w.still(r.value))
+      // A branch may be left out, and its reloads with it.
+      if s.what == .branch or writing & ~kept & r.own() != 0 { continue }
+      w.stays[r.register] = wrap(r.value + 1) else { return false }
+    }
+  }
+  return fits
+}
+
+// Says which registers copies, calls, returns and the start may use between, and whether one of them needs slots for
+// that. A register does that hold no value while the step runs, and that a call may change or the function saves anyway.
+positional fn loosen(w: &Work) {
+  let steps = w.f.steps
+  let spare = usable & (~preserved | w.made.saved)
+  for n in 0..length(steps) {
+    let s = steps[n]
+    if not s.what.takes_slots() or s.what == .turn { continue }
+    var held: u32 = 0
+    for p in 2 * n..2 * n + 2 { held = held | ((w.taken[p] else 0) & ~(w.fixed[p] else 0)) }
+    if let given = &w.made.given[n] { given.free = spare & ~held }
+    var named = s.named
+    for o in s.defined(&w.f) { named = named | w.value(o.value).own }
+    for o in s.used(&w.f) { named = named | w.value(o.value).own }
+    // One register takes a value from slot to slot. Where copies go round in a circle, another one keeps the first.
+    let left = spare & ~held & ~named
+    let least: u32 = if w.circles(s) then 2 else 1
+    if min(popcount(left & 0xFFFF), popcount(left & Machine.vectors)) < least { w.made.parked = w.made.slots }
+  }
+  if w.made.parked != Machine.nothing { w.made.slots = sat(w.made.slots + park_slots) }
+}
+
+// Whether a step moves something to a slot from another one, and something else out of that at the same time: only then
+// can there be a circle that takes a register for each of these. A call moves twice, before it and behind it.
+positional fn circles(w: &Work, s: Machine.Step) -> bool {
+  let defined = s.defined(&w.f)
+  let used = s.used(&w.f)
+  if s.what == .copy {
+    for i in 0..min(length(defined), length(used)) {
+      let (to, from) = (w.slot_of(defined[i].value), w.slot_of(used[i].value))
+      if to == Machine.nothing or from == Machine.nothing or from == to { continue }
+      if any(for u in used where w.slot_of(u.value) == to) { return true }
+    }
+    return false
+  }
+  for u in used {
+    let from = w.slot_of(u.value)
+    if u.slot == Machine.nothing or from == Machine.nothing or from == u.slot { continue }
+    if any(for other in used where w.slot_of(other.value) == u.slot) { return true }
+  }
+  for d in defined {
+    let to = w.slot_of(d.value)
+    if to == Machine.nothing or d.slot == Machine.nothing or d.slot == to { continue }
+    if any(for other in defined where other.slot == to) { return true }
+  }
+  return false
+}
+
+// The slot of the value `v`, or `Machine.nothing` if it has none.
+positional fn slot_of(w: &Work, v: u32) -> u32 { return if w.in_slot(v) then w.value(v).slot else Machine.nothing }
+
+positional fn in_slot(w: &Work, v: u32) -> bool { return v < w.temps and w.value(v).own == 0 }
+
+// ---- all of it
+
+// Makes room for all that is noted by step and by value. Returns `false` if there is none.
+positional fn begin(w: &Work) -> bool {
+  let steps = w.f.steps
+  let shapes = w.f.shapes
+  w.temps = u32(length(shapes)) else { return false }
+  var more: u32 = 0
+  for s in steps { more = sat(more + (u32(s.temps) + s.vector_temps)) }
+  if not w.lives.gather(&w.f, more, &w.supply) { return false }
+  let points = 2 * length(steps) + 2
+  w.values = w.supply.zeros(length(w.lives.each))
+  w.starting = w.supply.zeros(points)
+  w.taken = w.supply.zeros(points)
+  w.fixed = w.supply.zeros(points)
+  w.kept = w.supply.zeros(length(steps))
+  w.made.homes = w.supply.zeros(w.temps)
+  w.made.given = w.supply.zeros(length(steps))
+  w.stays = w.supply.zeros(32)
+  w.targets = w.supply.zeros(w.f.labels)
+  for s in steps { if s.what.jumps() { w.targets[s.label] = true else { return false } } }
+  var handed: u32 = 0
+  for o in w.f.operands {
+    if o.slot == Machine.nothing { continue }
+    if o.slot >= Machine.calls {
+      handed = max(handed, sat(o.slot - Machine.calls + 1))
+    } else {
+      w.callers = max(w.callers, sat(u32(i64(o.slot) - Machine.callers + 1)))
+    }
+  }
+  w.conventional = w.supply.zeros(u64(w.callers) + handed)
+  // The link with the number 0 is none.
+  w.supply.push(&w.links, Link(to = 0, next = 0, tie = .wish, depth = 0))
+  var v = w.temps
+  for n in 0..length(steps) {
+    let s = steps[n]
+    for t in 0..u32(s.temps) + s.vector_temps {
+      if let own = &w.values[v] { own.shape.vector = t >= s.temps }
+      w.lives.open(v, wrap(2 * n), wrap(2 * n + 2), &w.supply)
+      v = wrap(v + 1)
+    }
+  }
+  for k in 0..length(w.values) {
+    let own = &w.values[k] else { return false }
+    own.one = wrap(k)
+    if let shape = shapes[k] { own.shape = shape }
+  }
+  return true
+}
+
+// Chooses for the steps of `f` as they stand.
+positional fn solve(f: &Machine.Function, to: &Choice, from: &Memory.Source) {
+  to.fault = .room
+  let w = stack(Work)
+  w.f = f
+  // Without room the fault stays what it is, and [to] has nothing.
+  if not w.supply.run(from = &from, work = () { w.solve_all(&to) }) { to.fault = .room }
+}
+
+positional fn solve_all(w: &Work, to: &Choice) {
+  if not w.begin() { return }
+  w.wishes()
+  if w.supply.short { return }
+  w.join()
+  for k in 0..length(w.values) {
+    let v: u32 = wrap(length(w.values) - 1 - k)
+    let own = w.life(v)
+    if let value = &w.values[v] {
+      value.one = w.one_of(v)
+      if own.first == 0 { continue }
+      value.later = w.starting[own.start] else 0
+      w.starting[own.start] = v + 1 else { return }
+    }
+  }
+
+  let steps = w.f.steps
+  let made = &w.made
+  var fits = false
+  while not fits and made.fault == .none and made.rounds < most_rounds bound most_rounds {
+    made.rounds = made.rounds + 1
+    w.scan()
+    if made.fault == .none { fits = w.reload() }
+    if made.rounds < local_rounds { continue }
+    var all: u32 = 0
+    for kept in w.kept { all = all | kept }
+    for n in 0..length(steps) {
+      if steps[n].temps == 0 and steps[n].vector_temps == 0 { w.kept[n] = all else { return } }
+    }
+  }
+  if w.supply.short { return }
+  if not fits { w.fail(.rounds, 0) }
+  w.settle()
+
+  for v in 0..length(w.values) {
+    let own = w.values[v] else { return }
+    if v >= w.temps { continue }
+    if own.one == v and own.own == 0 { made.spilled = sat(made.spilled + w.life(wrap(v)).uses) }
+    let number: u32 = if own.own != 0 then wrap(tzcnt(own.own)) else own.slot
+    made.homes[v] = Home(in_register = own.own != 0, number = number) else { return }
+  }
+  made.saved = made.saved & preserved
+  made.parked = Machine.nothing
+  w.loosen()
+  to = made
+}
+
+/// Chooses the places of the values of `f` into `to`, in room from `from`. Where values go to the frame, it tries the
+/// steps in the order of [Schedules.reorder] too, and keeps that if they are used there half as often at most. On a Zen
+/// 2 a smaller gain did not make up for the last lane of a vector that began later.
+export positional fn choose(f: &Machine.Function, to: &Choice, from: &Memory.Source) {
+  solve(&f, &to, &from)
+  if to.fault != .none or to.spilled == 0 or length(f.steps) > most_reordered { return }
+  let order = Schedules.reorder(&f, &from) else { return }
+  let steps = room([Machine.Step; length(order)], &from) else { return }
+  for i in 0..length(order) { steps[i] = f.steps[order[i]] else { return } }
+  let other = stack(Machine.Function)
+  other = Machine.Function(steps = steps, operands = f.operands, shapes = f.shapes, labels = f.labels)
+  let second = stack(Choice)
+  solve(&other, &second, &from)
+  if second.fault != .none or second.spilled > to.spilled / 2 { return }
+  to = second
+  to.order = order
+}

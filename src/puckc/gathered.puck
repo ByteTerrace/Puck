@@ -1,0 +1,417 @@
+/// Collects what is known of the functions of programs as machine code, and what the worlds spend in them.
+raw module Gathered
+import Arenas
+import CallRecords
+import Codes
+import KeptModules
+import Lists
+import Measured
+import MulCrc
+import Often
+import Pages
+import Pir
+import Priced
+import Replays
+import Sessions
+import Shell
+import Slices
+import Sorts
+import Supplies
+import Symbols
+import Workloads
+import Views
+import Workspace
+
+const nowhere: u32 = Pir.nowhere
+// The places of a table that finds functions by their names and files: more than there are functions.
+const places: u32 = 1 << 17
+// The turns that a loop takes whose number nobody knows.
+const few: u64 = 100
+
+/// What was collected. It is large and stays where it is while it is open.
+export struct Facts {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  all: Lists.List(Measured.Fact)
+  index: &[u32]
+  failed: Lists.List([u8])   /// The images that could not be made, each with the reason.
+  upper: bool
+  timed: bool
+  histories: u32             // How many of the histories belong to programs that were added.
+}
+
+/// Opens [g], which has [Facts.upper] and [Facts.timed]. Returns `false` once it said why not.
+export positional fn open(g: &Facts, m: &Shell.Shell) -> bool {
+  if not g.arena.open(by = &m.system, first = 1 << 26) {
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return false
+  }
+  g.room.open(&g.arena.source)
+  g.index = g.room.zeros(places)
+  return true
+}
+
+/// Collects the functions of the program [program] of [t], which was checked just now, and with [Facts.timed] played in
+/// [c]. [has_paths] says whether somebody named the programs: else the library is told of too, as the first one. The
+/// program is let go unless [finish] asks for it.
+export positional fn add_program(
+  g: &Facts,
+  t: &Symbols.Table,
+  c: &Often.Counts,
+  m: &Shell.Shell,
+  program: u32,
+  has_paths: bool,
+) {
+  let own = t.programs.get(program) else { return }
+  let s = &Symbols.session_at(own.session)[0]
+  s.merge.marks = true
+  let entry = any(for x in s.parts.used() { x.has_entry })
+  for at in 0..s.parts.count {
+    let part = s.parts.get(at) else { break }
+    if part.made == 0 or part.sort == .interface or part.sort == .platform { continue }
+    // A program with an entry is one image, and any other module has its own.
+    if entry and not part.has_entry { continue }
+    if not entry and not is_wanted(&t, &s, program, at, has_paths) { continue }
+    add_image(&g, &m.system, &t, &s, program, at, has_paths)
+  }
+  // What the worlds ran comes behind all images, and what the node called is priced in the first program that has it.
+  let has_played = c.histories.count > g.histories
+  g.histories = c.histories.count
+  if g.timed and (has_played or is_first(&t, program, &s)) { return }
+  t.let_go(program = program)
+}
+
+// Whether the program has a module of the library that none before it has.
+positional fn is_first(t: &Symbols.Table, program: u32, s: &Sessions.Session) -> bool {
+  for part in s.parts.used() {
+    let standard = (s.sources.get(part.source) else Sessions.Source()).standard
+    if standard and session_of(&t, part.name) == (t.programs.get(program) else Symbols.Program()).session {
+      return true
+    }
+  }
+  return false
+}
+
+/// Adds what the worlds of [c] ran and what the node called for them, with [Facts.timed], once all programs of [t] are
+/// added, and finds the functions with the same code.
+export positional fn finish(g: &Facts, t: &Symbols.Table, c: &Often.Counts, m: &Shell.Shell) {
+  if g.timed {
+    for at in c.histories.used() {
+      let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
+      for k in 0..h.count { if let code = &h.codes[k] { add_ran(&g, &m.system, &t, &h, &code) } }
+    }
+    let pools = stack(CallRecords.Pools)
+    if pools.open(&m.system) {
+      Codes.read_records(&m, &pools)
+      for one in c.outside.used() { add_called(&g, &m.system, &t, &pools, one) }
+      pools.close()
+    }
+  }
+  compare(&g)
+}
+
+// Whether the functions of the module at [at] are asked for: its file was given, and the library itself counts in the
+// first program of a checkout alone.
+positional fn is_wanted(t: &Symbols.Table, s: &Sessions.Session, program: u32, at: u32, has_paths: bool) -> bool {
+  let part = s.parts.get(at) else { return false }
+  let path = (s.sources.get(part.source) else Sessions.Source()).path
+  let whole = t.programs.get(program) else { return false }
+  for k in whole.files.each(t.members.used()) {
+    let one = t.sources.get(k) else { continue }
+    if one.path == path { return has_paths or program == 0 or not one.standard }
+  }
+  return false
+}
+
+// ---- The functions
+
+// The function with the name and the file of [like], which is new if nobody told of it before.
+positional fn fact(g: &Facts, like: &Measured.Fact) -> u32 {
+  var place = u32(MulCrc.hash(data = like.name, seed = 0) >> 32) % places
+  while true bound places {
+    let at = g.index[place] else { break }
+    if at == 0 { break }
+    let one = &g.all.used()[at - 1] else { break }
+    if one.name == like.name and one.path == like.path { return at - 1 }
+    place = wrap(place + 1) % places
+  }
+  g.room.push(&g.all, like)
+  g.index[place] = g.all.count else { return 0 }
+  return sat(g.all.count - 1)
+}
+
+// Adds [own] to what is known of the function. The one that stands in the image of its module says how it is.
+positional fn join(g: &Facts, own: &Measured.Fact) {
+  let count = g.all.count
+  let at = fact(&g, &own)
+  if g.all.count != count { return }
+  let one = &g.all.used()[at] else { return }
+  let images = sat(one.images + own.images)
+  let runs = sat(one.runs + own.runs)
+  let spent = sat(one.spent + own.spent)
+  if (one.images == 0 and own.images > 0) or (not one.is_home and own.is_home) { one = own }
+  one.images = images
+  one.runs = runs
+  one.spent = spent
+}
+
+positional fn fail(g: &Facts, name: [u8], why: [u8]) {
+  let all = stack(Lists.List(u8))
+  for one in stack([name, ": ", why]) { g.room.push_all(&all, one) }
+  g.room.push(&g.failed, all.used())
+}
+
+// ---- Images
+
+// Reads the functions that stand in the image of the module at [at].
+positional fn add_image(
+  g: &Facts,
+  by: &Pages.System,
+  t: &Symbols.Table,
+  s: &Sessions.Session,
+  program: u32,
+  at: u32,
+  has_paths: bool,
+) {
+  let part = s.parts.get(at) else { return }
+  let roots = stack(Lists.List(u32))
+  let rows = stack(Lists.List(Priced.Row))
+  if part.sort == .module and not part.has_entry and not Priced.list(&s, at, &rows) {
+    fail(&g, part.name, "its code could not be linked")
+    return
+  }
+  for row in rows.used() {
+    // Some versions are for shaders alone.
+    let f = Pir.function(of = &s.merge.to, symbol = row.symbol) else { continue }
+    if f.effect != .gpu { g.room.push(&roots, row.symbol) }
+  }
+  let written = &KeptModules.made_at(part.made)[0].module
+  let only: [u8] = if part.has_entry then "entry" else ""
+  if rows.count == 0 and s.linked(at, &written, false, only) == 0 { return }
+  for f in written.functions.used() {
+    let name = Pir.text(of = &written, symbol = f.name)
+    if not is_begun(name) and name != only { continue }
+    if let symbol = Pir.find(of = &s.merge.to, name = name) { g.room.push(&roots, symbol) }
+  }
+  if roots.count == 0 { return }
+  let b = stack(Priced.Bench)
+  let m = &s.merge.to
+  if b.open(&by, g.upper) and b.make(&by, &m, roots.used(), false) {
+    // For a program a rough time is enough, so its functions share the times of what they call.
+    b.cost.is_shared = part.has_entry
+    if g.timed { b.cost.renew(elements = few, turns = few) }
+    for place in 0..b.linked.functions.count {
+      let placed = b.linked.functions.get(place) else { break }
+      if placed.piece.row == 0 { continue }
+      let name = Pir.text(of = &m, symbol = placed.piece.name)
+      let home = Measured.home_of(name, part.name)
+      let from = s.find(home) else { continue }
+      if not is_wanted(&t, &s, program, from, has_paths) { continue }
+      // What another module has stands in the image of that, but for a version of it for the types of this one.
+      let is_version = any(for x in name { x == '\'' })
+      if from != at and not part.has_entry and not is_version { continue }
+      if is_made(name) { continue }
+      let own = stack(Measured.Fact)
+      own.name = Measured.full(&g.room, name, part.name)
+      own.images = 1
+      own.is_home = from == at
+      Measured.declare(&s, &own)
+      Measured.measure(&g.room, &s, &s.merge, &m, &b, place, part.name, &own)
+      if g.timed { price(&b, place, part.has_entry, &own) }
+      join(&g, &own)
+    }
+  } else {
+    fail(&g, part.name, b.trouble())
+  }
+  b.close()
+}
+
+// Whether the world or the node calls the function [name].
+positional fn is_begun(name: [u8]) -> bool {
+  let end: [u8] = "'asked"
+  let is_asked = length(name) > length(end) and (name[length(name) - length(end)..]) == end
+  return name == "tick" or name == "begin" or is_asked
+}
+
+// Whether the compiler made the function to price another one.
+positional fn is_made(name: [u8]) -> bool {
+  let end: [u8] = "'priced"
+  return length(name) > length(end) and (name[length(name) - length(end)..]) == end
+}
+
+// The functions of a program are in no tick and have loops in calls in loops: for them a rough time is enough, and
+// nobody asks for the longest call.
+positional fn price(b: &Priced.Bench, place: u32, is_program: bool, to: &Measured.Fact) {
+  if is_program {
+    let own = b.cost.own(place)
+    to.is_assumed = own.is_unknown
+    to.usual = if own.time == greatest(u64) then 0 else own.time
+    return
+  }
+  b.cost.renew(elements = few, turns = few)
+  let usual = b.cost.time(place, false)
+  let is_unknown = b.cost.is_unknown or b.cost.is_turned
+  b.cost.renew(elements = few, turns = few)
+  to.longest = b.cost.time(place, true)
+  to.usual = if usual == greatest(u64) then 0 else usual
+  to.is_assumed = is_unknown or b.cost.is_unknown
+}
+
+// ---- What ran
+
+positional fn thousandths(calls: u64, ticks: u64) -> u64 {
+  return sat(u64((u128(calls) * Often.unit + ticks / 2) / max(ticks, 1)))
+}
+
+// Adds what a world ran of [code]: first as the world calls it, so that a function has the ranges that its callers give
+// it, and then each function alone that every caller has the body of.
+positional fn add_ran(g: &Facts, by: &Pages.System, t: &Symbols.Table, h: &Replays.History, code: &Slices.Code) {
+  let from = &code.merge.to
+  let own_name = unit_name(&h, code.part)
+  let s = session_of(&t, own_name) else { return }
+  let left: &[bool] = g.room.zeros(from.functions.count)
+  let roots = stack(Lists.List(u32))
+  for k in 0..length(left) {
+    let f = from.functions.used()[k] else { break }
+    left[k] = (code.run.calls[k] else 0) > 0
+    if left[k] and is_begun(Pir.text(of = &from, symbol = f.name)) { g.room.push(&roots, f.name) }
+  }
+  for turn in 0..2 {
+    if turn == 1 {
+      roots.count = 0
+      for k in 0..length(left) {
+        if left[k] { if let f = from.functions.used()[k] { g.room.push(&roots, f.name) } }
+      }
+    }
+    if roots.count == 0 { continue }
+    let m = stack(Pir.Module)
+    Workloads.put_noted(&g.room, &from, code.run.seen, &m)
+    let b = stack(Priced.Bench)
+    let is_open = b.open(&by, g.upper)
+    if is_open { b.work_out(&m) }
+    if is_open and b.make(&by, &m, roots.used(), false) {
+      for k in 0..length(left) {
+        if not left[k] { continue }
+        let f = from.functions.used()[k] else { break }
+        let place = b.place(f.name) else { continue }
+        left[k] = false
+        let own = stack(Measured.Fact)
+        own.name = Measured.full(&g.room, Pir.text(of = &from, symbol = f.name), own_name)
+        Measured.declare(&Symbols.session_at(s)[0], &own)
+        own.runs = thousandths(code.run.calls[k] else 0, Often.ticks)
+        let time = b.counted(f.name, false, 0)
+        own.spent = sat(u64(u128(time) * own.runs / Often.unit))
+        let count = g.all.count
+        let at = fact(&g, &own)
+        if g.all.count == count {
+          if let one = &g.all.used()[at] {
+            one.runs = sat(one.runs + own.runs)
+            one.spent = sat(one.spent + own.spent)
+          }
+          continue
+        }
+        let one = &g.all.used()[at] else { continue }
+        Measured.measure(&g.room, &Symbols.session_at(s)[0], &code.merge, &m, &b, place, own_name, &one)
+        one.usual = time
+        one.longest = b.counted(f.name, true, 0)
+      }
+    } else {
+      fail(&g, own_name, b.trouble())
+    }
+    b.close()
+  }
+}
+
+positional fn unit_name(h: &Replays.History, at: u32) -> [u8] {
+  let unit = &h.units[at] else { return "" }
+  return unit.name
+}
+
+// The session of the first program that has the module [name].
+positional fn session_of(t: &Symbols.Table, name: [u8]) -> u64? {
+  for one in t.programs.used() {
+    if one.session != 0 and Symbols.session_at(one.session)[0].find(name) != none { return one.session }
+  }
+  return none
+}
+
+// Adds what the node called of the library while it ran the worlds. What its branches and loops did then is recorded.
+positional fn add_called(
+  g: &Facts,
+  by: &Pages.System,
+  t: &Symbols.Table,
+  pools: &CallRecords.Pools,
+  called: Often.Outside,
+) {
+  let home = Measured.home_of(called.name, "")
+  let session = session_of(&t, home) else { return }
+  let s = &Symbols.session_at(session)[0]
+  let part = s.find(home) else { return }
+  s.merge.marks = true
+  let symbol = Codes.function(&s, part, called.name[length(home) + 1..] else "") else { return }
+  pools.apply(&s, home)
+  let m = &s.merge.to
+  let own = stack(Measured.Fact)
+  own.name = Measured.full(&g.room, Pir.text(of = &m, symbol = symbol), home)
+  own.runs = called.runs
+  Measured.declare(&s, &own)
+  let roots = stack([u32; 1])
+  roots[0] = symbol
+  let b = stack(Priced.Bench)
+  let is_open = b.open(&by, g.upper)
+  if is_open { b.work_out(&m) }
+  if is_open and b.make(&by, &m, roots, false) {
+    if let place = b.place(symbol) {
+      Measured.measure(&g.room, &s, &s.merge, &m, &b, place, home, &own)
+      price(&b, place, false, &own)
+      let time = b.counted(symbol, false, 0)
+      own.spent = sat(u64(u128(if time == greatest(u64) then own.usual else time) * own.runs / Often.unit))
+      join(&g, &own)
+    }
+  }
+  b.close()
+}
+
+// ---- The same code
+
+// Puts the names of the others with the same code behind each function. A version of the same one is none of them.
+positional fn compare(g: &Facts) {
+  let count = g.all.count
+  let order: &[u32] = g.room.zeros(count)
+  let scratch: &[u32] = g.room.zeros(2 * u64(count))
+  let all = &g.all.used()
+  for by_form in 0..2 {
+    for k in 0..length(order) { order[k] = wrap(u32(k)) }
+    if 2 * length(order) > length(scratch) { g.room.mark_short() return }
+    Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (x, y) {
+      Views.is_less(a = record_of(&all, x, by_form == 1), b = record_of(&all, y, by_form == 1))
+    })
+    var from: u64 = 0
+    while from < length(order) bound nowhere {
+      let own = record_of(&all, order[from], by_form == 1)
+      var end = from + 1
+      while end < length(order) and record_of(&all, order[end], by_form == 1) == own bound nowhere { end += 1 }
+      if own != "" and end - from > 1 { join_twins(&g, order[from..end], by_form == 1) }
+      from = end
+    }
+  }
+}
+
+positional fn record_of(all: &[Measured.Fact], at: u32, by_form: bool) -> [u8] {
+  let one = &all[at] else { return "" }
+  return if by_form then one.form else one.code
+}
+
+positional fn join_twins(g: &Facts, twins: [u32], by_form: bool) {
+  for a in twins {
+    let one = &g.all.used()[a] else { continue }
+    let own = Symbols.written(one.name)
+    let to = if by_form then &one.alike else &one.same
+    for b in twins {
+      let other = &g.all.used()[b] else { continue }
+      let name = other.name
+      if Symbols.written(name) == own or any(for x in to.used() { x == name }) { continue }
+      g.room.push(&to, name)
+    }
+  }
+}

@@ -1,0 +1,183 @@
+/// What the `where` of a state says of its fields beside each other:
+///
+///     state { vault: u32 = 9 purse: u32 = 0 } where vault + purse == 9
+///
+/// It holds between the functions of the module: `tick`, `begin` and what takes `&State` begin with it known, and it is
+/// proved where they end, return or hand the state on. Between those places the fields are written one after the other.
+/// A script goes on over many ticks, so it writes no field that is named here, and is told nothing.
+module Stated
+import Checking
+import Claims
+import Locals
+import Pir
+import Places
+import Records
+import Spans
+import TellInvariants
+import Tied
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+/// Notes that the state with the fields [parts] says [claims], the first of them in the clause [node]. It begins so.
+export positional fn declare(c: &Checking.Checking, node: u32, claims: Spans.Span, parts: [Types.Part]) {
+  if not c.goes_on() { return }
+  let all = Claims.of(&c, claims)
+  for one in all {
+    for nth in 0..Checking.most_claimed {
+      let name = Checking.claimed(one, nth)
+      if name.times == 0 { continue }
+      if name.lane != 0 or c.row((parts[name.of] else Types.Part()).type).is.form != .plain {
+        TellInvariants.part_of_field(&c, node, one)
+        return
+      }
+    }
+  }
+  // What a field begins with stands beside its type, which is that of a state of another instance too.
+  let begun: &[Types.Part] = c.kept.zeros(length(parts))
+  for k in 0..length(begun) {
+    begun[k] = parts[k] else { break }
+    begun[k].start = c.starts.get(k) else 0
+  }
+  for one in all {
+    if Tied.is_broken(&c, begun, one) {
+      TellInvariants.state_begins(&c, node, one)
+      return
+    }
+  }
+  c.state_claims = claims
+}
+
+/// The first claim of the state that names its field at [nth], if any does.
+export positional fn names(c: &Checking.Checking, nth: u32) -> Checking.Claim? {
+  for one in Claims.of(&c, c.state_claims) {
+    for k in 0..Checking.most_claimed {
+      let name = Checking.claimed(one, k)
+      if name.times != 0 and name.of == nth { return one }
+    }
+  }
+  return none
+}
+
+/// Where the state lies that the code is told of, and has to leave as it says: the one that `tick` and `begin` have by
+/// name, or that of the parameter `&State`. It is nothing where the state says nothing, in a test and in a script.
+export positional fn own(c: &Checking.Checking) -> Checking.Found {
+  if c.state_claims.count == 0 or c.is_script or c.is_test_run() or not c.goes_on() { return Checking.Found() }
+  if c.played != nowhere { return behind(&c, c.played) }
+  let own = c.functions.get(c.function) else { return Checking.Found() }
+  for param in c.params_of(own.params) {
+    if is_state(&c, param.type.type) { return behind(&c, c.meaning(param.name).at) }
+  }
+  return Checking.Found()
+}
+
+// Whether [type] is that of a reference to the state of the module.
+positional fn is_state(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .reference and is.of == c.state
+}
+
+/// Where the state lies to which the local [at] leads, or nothing if it leads to none or the state says nothing.
+export positional fn behind(c: &Checking.Checking, at: u32) -> Checking.Found {
+  let whole = c.locals.get(at) else { return Checking.Found() }
+  if c.state_claims.count == 0 or not is_state(&c, whole.type) { return Checking.Found() }
+  let own = c.locals.get(Locals.values_of(&c, at).at) else { return Checking.Found() }
+  var to = c.value(own.value, c.plain(.ptr), c.draft.here())
+  to.spot = Places.root(&c, own.own, own.value)
+  to.writes = true
+  return Places.past(&c, to, 0, c.state)
+}
+
+/// The same for the reference [found].
+export positional fn led(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if c.state_claims.count == 0 or not is_state(&c, found.type) or not c.goes_on() { return Checking.Found() }
+  var to = Records.leaf(&c, found, 0)
+  to.writes = true
+  return Places.past(&c, to, 0, c.state)
+}
+
+/// Has it known of the state that lies at [at] what the state says. Nothing is read for that.
+export positional fn know(c: &Checking.Checking, at: Checking.Found) {
+  if at.gives == .nothing or not c.goes_on() { return }
+  Places.offsets(&c, at)
+  for one in Claims.of(&c, c.state_claims) {
+    let values = stack([Checking.Found; Checking.most_claimed])
+    Tied.hold(&c, at, one, &values)
+    Claims.tell(&c, one, values, nowhere)
+  }
+}
+
+/// Which claims are known outright here of the state that `tick` and `begin` have by name, a bit for each.
+export positional fn told(c: &Checking.Checking) -> u64 {
+  if c.played == nowhere or c.dead { return 0 }
+  let at = own(&c)
+  if at.gives == .nothing { return 0 }
+  Places.offsets(&c, at)
+  var all: u64 = 0
+  for nth in 0..min(c.state_claims.count, 64) {
+    let one = Claims.of(&c, c.state_claims)[nth] else { break }
+    let values = stack([Checking.Found; Checking.most_claimed])
+    Tied.hold(&c, at, one, &values)
+    if Claims.is_told(&c, one, values) { all = all | (1u64 << nth) }
+  }
+  return all
+}
+
+/// Has it known of that state what the claims in [told] say, where two ways meet that both did.
+export positional fn still(c: &Checking.Checking, told: u64) {
+  if told == 0 or not c.goes_on() { return }
+  let at = own(&c)
+  Places.offsets(&c, at)
+  for nth in 0..min(c.state_claims.count, 64) {
+    if (told >> nth) & 1 == 0 { continue }
+    let one = Claims.of(&c, c.state_claims)[nth] else { break }
+    let values = stack([Checking.Found; Checking.most_claimed])
+    Tied.hold(&c, at, one, &values)
+    Claims.tell(&c, one, values, nowhere)
+  }
+}
+
+// The first claim that is not proved of the state that lies at [at].
+positional fn broken(c: &Checking.Checking, at: Checking.Found) -> Checking.Claim? {
+  Places.offsets(&c, at)
+  for one in Claims.of(&c, c.state_claims) {
+    let values = stack([Checking.Found; Checking.most_claimed])
+    Tied.hold(&c, at, one, &values)
+    if not Claims.shows(&c, one, values) { return one }
+  }
+  return none
+}
+
+/// Whether the code has a state behind a reference that is proved here to be as it says, or nothing gets here.
+export positional fn stands(c: &Checking.Checking) -> bool {
+  if c.state_claims.count == 0 or c.played != nowhere { return false }
+  let at = own(&c)
+  if at.gives == .nothing { return false }
+  if c.dead { return true }
+  if let _ = broken(&c, at) { return false }
+  return true
+}
+
+/// Proves of the state at [at] what it says, for the call or the `return` [node], as [when] tells.
+export positional fn keep(c: &Checking.Checking, at: Checking.Found, node: u32, when: [u8]) {
+  if at.gives == .nothing or c.dead or not c.goes_on() { return }
+  if let one = broken(&c, at) {
+    c.state_handed = c.kind(node) != .Return
+    TellInvariants.state_kept(&c, node, one, false, when)
+  }
+}
+
+/// Tells that nothing proves here what the state says, if it says something.
+export positional fn unproved(c: &Checking.Checking, node: u32, when: [u8]) {
+  let one = Claims.of(&c, c.state_claims)[0] else { return }
+  TellInvariants.state_kept(&c, node, one, false, when)
+}
+
+/// Proves it where the [block] of the code ends, if something gets there.
+export positional fn ends(c: &Checking.Checking, block: u32) {
+  let at = own(&c)
+  if at.gives == .nothing or c.dead or not c.goes_on() { return }
+  let one = broken(&c, at) else { return }
+  let name = c.names.text((c.functions.get(c.function) else Checking.Function(outside = "")).name)
+  TellInvariants.state_kept(&c, block, one, true, c.kept.joined(["where `", name, "` ends"]))
+}

@@ -1,0 +1,473 @@
+/// Arithmetic proofs. The range comes from the checker before it changes the kind of a value or discards a formula.
+module TellMath
+import Bounds
+import Checking
+import Kinds
+import Pir
+import TellRanges
+
+// A place may give the sum or short clamp its type on the next attempt.
+positional fn asks(c: &Checking.Checking, node: u32, clamp_: bool) -> bool {
+  if not c.goes_on() { return false }
+  let tell = c.fault(node)
+  c.told.needs = if clamp_ then .clamp else .sum
+  return tell
+}
+
+positional fn needs(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bounds.Range, source: Kinds.Kind) {
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .R001,
+    at.start,
+    at.end,
+    "Cannot prove that {a} fits `{b}`",
+    TellRanges.quote(&c, at, "this value"),
+    kind.name(),
+  )
+  if not got.is_empty() and source != .none {
+    b.c = TellRanges.show(&c, source, got)
+    b.more(0, 0, "\nnote: The inferred range is {c}.")
+  }
+  b.more(0, 0, "\nhelp: Narrow the operands, use a wider type or decide how to handle overflow.")
+  let callee = c.first(node)
+  if kind.is_integer() and c.kind(node) == .Invoke and c.meant(callee).means == .type {
+    // The number of an enum or of flags is what does not fit, and not the value that it stands for.
+    let own = c.tree.span(c.first(c.first(c.part(node, 1))))
+    b.d = b.source[own.start..own.end] else ""
+    b.more(own.start, own.end, "\nplaceholder: sat({b}({d}))")
+    return
+  }
+  let conversion = kind.is_integer() and c.kind(node) == .Invoke and c.word(c.first(node), 0) == kind.name()
+  if conversion or c.tree.adds(wrap(node - 1)) or (c.kind(node) == .Unary and c.word(node, 0) == "-") {
+    b.more(at.start, at.end, "\nplaceholder: sat({})")
+  } else if kind.is_fixed() {
+    b.more(at.start, at.end, "\nplaceholder: 0")
+  } else if kind == source and c.kind(node) == .Binary {
+    b.more(at.start, at.end, "\nplaceholder: wrap({})")
+  } else {
+    b.more(at.start, at.end, "\nplaceholder: sat({b}({}))")
+  }
+}
+
+export positional fn sum(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bounds.Range) -> Checking.Found {
+  if asks(&c, node, false) { needs(&c, node, kind, got, kind) }
+  return Checking.Found()
+}
+
+export positional fn fit(
+  c: &Checking.Checking,
+  node: u32,
+  a: Checking.Found,
+  kind: Kinds.Kind,
+  like: Checking.Found,
+) -> Checking.Found {
+  if c.tries { return c.unproved(.none, like, node) }
+  if c.fault(node) {
+    // In an exact expression the division ran in a wider type. Its operands still tell us why narrowing fails.
+    let got = c.range(a)
+    let full = Bounds.full(kind)
+    if a.said == kind
+        and kind.is_integer()
+        and kind.is_signed()
+        and c.kind(node) == .Binary
+        and c.own(node) == "/"
+        and full.low.is_within(got.low)
+        and got.high == full.low.turned() {
+      overflow(&c, node, kind)
+    } else {
+      needs(&c, node, kind, got, a.kind)
+    }
+  }
+  return like
+}
+
+export positional fn long_sum(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
+  if c.fault(node) { needs(&c, node, kind, Bounds.Range(), .none) }
+}
+
+export positional fn opposite(c: &Checking.Checking, node: u32, a: Checking.Found) -> Checking.Found {
+  if c.tries { return c.unproved(.none, a, node) }
+  if c.fault(node) {
+    let at = c.tree.span(node)
+    let b = &c.told.book
+    b.tell(
+      .R001,
+      at.start,
+      at.end,
+      "Cannot prove that the absolute value fits `{a}`\nnote: The least value {b} has no positive counterpart in this type.\nhelp: Exclude the least value or handle it separately.",
+      a.kind.name(),
+      TellRanges.show(&c, a.kind, Bounds.only(Bounds.full(a.kind).low)),
+    )
+    if a.gives == .value and c.draft.code.type(a.value).lanes > 1 {
+      let arg = c.tree.span(c.first(c.first(c.part(node, 1))))
+      b.a = b.source[arg.start..arg.end] else ""
+      b.more(at.start, at.end, "\nplaceholder: {a}")
+    } else {
+      b.more(at.start, at.end, "\nplaceholder: sat({})")
+    }
+  }
+  return a
+}
+
+export positional fn divisor(
+  c: &Checking.Checking,
+  node: u32,
+  a: Checking.Found,
+  by: Checking.Found,
+  guardable: bool,
+) -> Checking.Found {
+  if guardable and c.tries { return c.unproved(.none, a, node) }
+  if c.fault(node) {
+    let at = c.tree.span(c.part(node, 1))
+    let got = c.range(by)
+    let b = &c.told.book
+    b.tell(
+      .R002,
+      at.start,
+      at.end,
+      if got == Bounds.Range() then "Divisor is zero" else "Cannot prove that divisor {a} is nonzero",
+      TellRanges.quote(&c, at, "here"),
+      TellRanges.show(&c, by.kind, got),
+    )
+    b.more(0, 0, "\nnote: The inferred divisor is {b}.")
+    b.more(
+      0,
+      0,
+      if by.gives != .value then "\nhelp: Divide by another number."
+          else if c.draft.code.type(by.value).lanes > 1 or (a.gives == .value and c.draft.code.type(a.value).lanes > 1)
+          then "\nhelp: Check each lane for zero before dividing."
+          else if not c.fails then "\nhelp: Check for zero before dividing or handle it with `else`."
+          else "\nhelp: Give the divisor a name with `let` in front of this, and check that for zero.",
+    )
+    if by.kind.is_fixed() or by.gives == .fraction {
+      let all = c.tree.span(node)
+      b.more(all.start, all.end, "\nplaceholder: 0")
+    } else {
+      b.more(at.start, at.end, "\nplaceholder: 1")
+    }
+  }
+  return a
+}
+
+export positional fn division(c: &Checking.Checking, node: u32, a: Checking.Found) -> Checking.Found {
+  if c.tries { return c.unproved(.none, a, node) }
+  if c.fault(node) { overflow(&c, node, a.kind) }
+  return a
+}
+
+positional fn overflow(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .R003,
+    at.start,
+    at.end,
+    "Cannot rule out signed division overflow for `{a}`\nnote: Dividing {b} by `-1` overflows.\nhelp: Exclude that pair or handle it with `else`.\nplaceholder: 0",
+    kind.name(),
+    TellRanges.show(&c, kind, Bounds.only(Bounds.full(kind).low)),
+  )
+}
+
+export positional fn shift(
+  c: &Checking.Checking,
+  node: u32,
+  a: Checking.Found,
+  by: Checking.Found,
+  bits: u32,
+) -> Checking.Found {
+  if c.tries { return c.unproved(.none, a, node) }
+  if c.fault(node) {
+    let at = c.tree.span(c.part(node, 1))
+    let b = &c.told.book
+    var left = c.part(node, 0)
+    while c.kind(left) == .Group bound Pir.nowhere { left = c.part(left, 0) }
+    let high = (bits == 64 or bits == 128)
+        and c.own(node) == ">>"
+        and c.kind(left) == .Binary
+        and c.own(left) == "*"
+        and c.range(by).is_one()
+        and c.range(by).low.near() == bits
+    b.number = bits
+    b.tell(
+      .R004,
+      at.start,
+      at.end,
+      "Cannot prove that shift count {a} is below {number} and nonnegative\nnote: The inferred count is {b}.",
+      TellRanges.quote(&c, at, "here"),
+      TellRanges.show(&c, by.kind, c.range(by)),
+    )
+    if high {
+      b.more(
+        0,
+        0,
+        "\nhelp: For the high half of the product, write `mul_wide(a, b) >> {number}` with both operands of the same type.",
+      )
+    } else {
+      b.more(at.start, at.end, "\nhelp: Check the count against the width of the number.\nplaceholder: 0")
+    }
+  }
+  return a
+}
+
+export positional fn limits(
+  c: &Checking.Checking,
+  node: u32,
+  value: Checking.Found,
+  low: Checking.Found,
+  high: Checking.Found,
+) -> Checking.Found {
+  if c.tries { return c.unproved(.none, value, node) }
+  if c.fault(node) {
+    let at = c.tree.span(node)
+    let from = c.range(low)
+    let to = c.range(high)
+    let b = &c.told.book
+    b.tell(
+      .R006,
+      at.start,
+      at.end,
+      if to.high.is_below(from.low) then "The lower bound of `clamp` exceeds the upper bound"
+          else "Cannot prove that the bounds of `clamp` are in order",
+      TellRanges.show(&c, low.kind, from),
+      TellRanges.show(&c, high.kind, to),
+    )
+    b.more(
+      0,
+      0,
+      "\nnote: The lower bound is {a} and the upper bound is {b}.\nhelp: Put the smaller bound first in each lane.",
+    )
+    let args = c.part(node, 1)
+    let inner = c.tree.span(c.first(c.first(args)))
+    let first = c.tree.span(c.part(args, 1))
+    let last = c.tree.span(c.part(args, 2))
+    b.a = b.source[first.start..first.end] else ""
+    b.b = b.source[last.start..last.end] else ""
+    // Do not duplicate either bound. They may have effects, or still have overlapping ranges.
+    if (low.gives == .number and high.gives == .number) or (low.gives == .whole and high.gives == .whole) {
+      b.more(first.start, last.end, "\nplaceholder: {b}, {a}")
+    } else {
+      b.c = b.source[inner.start..inner.end] else ""
+      b.more(at.start, at.end, "\nplaceholder: min(max({c}, {a}), {b})")
+    }
+  }
+  return value
+}
+
+/// Tells `R007` for the `floor` or `round` [node] of a floating-point number, whose range nobody knows.
+export positional fn endless(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  let words = "`{a}` of a floating-point number can leave the range of whole numbers\nhelp: `sat` ends it at the limits of the type.\nsuggestion: sat({})"
+  c.told.book.tell(.R007, at.start, at.end, words, c.word(node, 0), "")
+  return Checking.Found()
+}
+
+export positional fn rounded(
+  c: &Checking.Checking,
+  node: u32,
+  kind: Kinds.Kind,
+  like: Checking.Found,
+  guardable: bool,
+) -> Checking.Found {
+  if guardable and c.tries { return c.unproved(.none, like, node) }
+  if c.fault(node) {
+    let at = c.tree.span(node)
+    c.told.book.tell(
+      .R007,
+      at.start,
+      at.end,
+      "Cannot prove that the result of {a} fits `{b}`\nhelp: Limit the input before rounding or choose a wider result type.\nplaceholder: 0",
+      TellRanges.quote(&c, at, "rounding"),
+      kind.name(),
+    )
+  }
+  return like
+}
+
+export positional fn root(
+  c: &Checking.Checking,
+  node: u32,
+  a: Checking.Found,
+  negative: bool,
+  several: bool,
+) -> Checking.Found {
+  if c.tries { return c.unproved(.none, a, node) }
+  if c.fault(node) {
+    let input = c.first(c.first(c.part(node, 1)))
+    let at = c.tree.span(input)
+    c.told.book.tell(
+      .R014,
+      at.start,
+      at.end,
+      if negative then "`sqrt` needs a nonnegative argument, but {a} is negative"
+          else if several then "Cannot prove that {a} is nonnegative in every lane of `sqrt`"
+          else "Cannot prove that {a} is nonnegative for `sqrt`",
+      TellRanges.quote(&c, at, "this value"),
+      "",
+    )
+    if not a.is_formula {
+      c.told.book.b = TellRanges.show(&c, a.kind, c.range(a))
+      c.told.book.more(0, 0, "\nnote: The inferred range is {b}.")
+    }
+    c.told.book.more(
+      at.start,
+      at.end,
+      "\nhelp: Check the sign first or use `max` if negative inputs should give zero.\nplaceholder: max({}, 0)",
+    )
+  }
+  return a
+}
+
+export positional fn decimal(c: &Checking.Checking, node: u32, digits: u32) {
+  if not c.fault(node) { return }
+  var at = c.tree.span(node)
+  for part in node..max(node, c.tree.node(node).next) {
+    if c.kind(part) == .Number and c.word(part, 0) == c.text(digits) {
+      at = c.tree.span(part)
+      break
+    }
+  }
+  c.told.book.tell(
+    .R016,
+    at.start,
+    at.end,
+    "Decimal literal {a} has more than nine fractional digits\nhelp: Round it to at most nine places before using it in a formula.\nplaceholder: 0.0",
+    TellRanges.quote(&c, at, "here"),
+    "",
+  )
+}
+
+/// The name [node] stands for a sum of more than 512 bits, of which only the low ones are there.
+export positional fn low_only(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .R001,
+    at.start,
+    at.end,
+    "Cannot prove that {a} fits `{b}`\nhelp: Narrow the numbers it is made of, or take its low bits.\nplaceholder: wrap({})",
+    TellRanges.quote(&c, at, "this value"),
+    kind.name(),
+  )
+}
+
+export positional fn too_long(c: &Checking.Checking, node: u32) {
+  let tell = c.fault(node)
+  if c.why == .fault and c.where == node { c.told.needs = .bits }
+  if not tell { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .R001,
+    at.start,
+    at.end,
+    "The bounds of {a} need more than 512 bits\nhelp: Narrow the numbers in it, or work out a part of it before.\nplaceholder: 0",
+    TellRanges.quote(&c, at, "this expression"),
+    "",
+  )
+}
+
+export positional fn wide(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .R016,
+    at.start,
+    at.end,
+    "Cannot fit the bounds of {a} in a 256-bit formula\nhelp: Narrow the inputs or round an intermediate result before the next operation.\nplaceholder: 0.0",
+    TellRanges.quote(&c, at, "this expression"),
+    "",
+  )
+}
+
+export positional fn equal(c: &Checking.Checking, node: u32, kind: Kinds.Kind, between: bool) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .R017,
+    at.start,
+    at.end,
+    if between then "An exact `{a}` value cannot equal a value between its steps"
+        else "Cannot prove that both sides of this comparison are exact `{a}` values",
+    kind.name(),
+    "",
+  )
+  b.more(0, 0, "\nhelp: Round the formula to the same precision before comparing, or compare against an interval.")
+  let arg = c.tree.parent(node)
+  let all = c.tree.parent(c.tree.parent(arg))
+  let replacement = if c.kind(arg) == .Argument and c.kind(all) == .Invoke and c.built_in(all).does == .query
+      then c.tree.span(all)
+      else at
+  b.more(
+    replacement.start,
+    replacement.end,
+    if c.own(node) == "!=" then "\nplaceholder: true" else "\nplaceholder: false",
+  )
+}
+
+export positional fn short_clamp(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if asks(&c, node, true) {
+    let at = c.tree.span(node)
+    let inner = c.tree.span(c.first(c.first(c.part(node, 1))))
+    let b = &c.told.book
+    b.tell(
+      .R018,
+      at.start,
+      at.end,
+      "Single-argument `clamp` has no destination bounds here\nhelp: Give both bounds explicitly or put the clamp directly in a place with a declared range.\nplaceholder: {a}",
+      b.source[inner.start..inner.end] else "",
+      "",
+    )
+  }
+  return Checking.Found()
+}
+
+// Repeats runs once, on the completed loop regions, after the body walk.
+export positional fn repeated(c: &Checking.Checking, node: u32, other: u32) {
+  if not c.goes_on() { return }
+  c.stop(.fault, node)
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  b.tell(
+    .R019,
+    at.start,
+    at.end,
+    if other == Pir.nowhere then "{a} can reuse a random index on another iteration"
+        else "{a} can use the same index as another draw from this source",
+    TellRanges.quote(&c, at, "This draw"),
+    "",
+  )
+  b.more(
+    at.start,
+    at.end,
+    "\nhelp: Give each draw and each iteration a distinct index, or use a separate source.\nplaceholder: 0u32",
+  )
+  if other != Pir.nowhere {
+    let first = c.tree.span(other)
+    b.more(first.start, first.end, "\nplace: other draw here")
+  }
+}
+
+export positional fn together(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.fault(node) {
+    let at = c.tree.span(node)
+    let b = &c.told.book
+    b.tell(
+      .R001,
+      at.start,
+      at.end,
+      "Cannot fit the values of {a} together in one integer type\nhelp: Narrow the operands before combining them or convert them explicitly.",
+      TellRanges.quote(&c, at, "this expression"),
+      "",
+    )
+    if c.kind(node) == .Binary {
+      let left = c.tree.span(c.first(node))
+      b.a = b.source[left.start..left.end] else ""
+      b.more(at.start, at.end, "\nplaceholder: {a}")
+    } else {
+      b.more(at.start, at.end, "\nplaceholder: 0")
+    }
+  }
+  return Checking.Found()
+}

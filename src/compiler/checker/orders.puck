@@ -1,0 +1,155 @@
+/// The order of the values that a call names. A struct has its members in one, and whoever makes it writes them in
+/// that, but where a call would pass another value on its way there:
+///
+///     Row(name = c.run(text), marks = marks(&c), count = 1)
+///
+/// There they are worked out as they are written, whatever order the struct has.
+module Orders
+import Checking
+import Pir
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+
+/// Which member of [type] the argument [node] names, or [Pir.nowhere] for none.
+export positional fn place(c: &Checking.Checking, type: u32, node: u32) -> u32 {
+  if node == nowhere or c.tree.own_token(node) == none { return nowhere }
+  let named = c.word(node, 0)
+  var nth: u32 = 0
+  for one in c.members(type) {
+    if c.text(one.name) == named { return nth }
+    wrap(nth += 1)
+  }
+  return nowhere
+}
+
+/// Which parameter of [params] (from [led] on) the argument [node] names, or [Pir.nowhere] for none.
+export positional fn param_place(c: &Checking.Checking, params: Spans.Span, led: u32, node: u32) -> u32 {
+  if node == nowhere or c.tree.own_token(node) == none { return nowhere }
+  let named = c.word(node, 0)
+  for nth in led..params.count {
+    let param = c.params.get(params.at + nth) else { break }
+    if c.names.text(param.name) == named { return nth }
+  }
+  return nowhere
+}
+
+/// Whether one of the arguments that [all] lists stands behind one whose parameter of [params] comes later.
+export positional fn params_apart(c: &Checking.Checking, params: Spans.Span, led: u32, all: u32) -> bool {
+  var before: u32 = led
+  var one = c.first(all)
+  while one != nowhere bound nowhere {
+    let own = param_place(&c, params, led, one)
+    if own < before { return true }
+    before = own
+    one = c.after(all, one)
+  }
+  return false
+}
+
+/// Whether a call among the values that [all] lists would pass another value if they stood as [params] do. In a
+/// constant nothing can tell.
+export positional fn params_cross(c: &Checking.Checking, params: Spans.Span, led: u32, all: u32) -> bool {
+  if c.function == nowhere { return false }
+  var one = c.first(all)
+  while one != nowhere bound nowhere {
+    let own = param_place(&c, params, led, one)
+    var other = c.after(all, one)
+    while other != nowhere bound nowhere {
+      if own > param_place(&c, params, led, other) and passes(&c, c.part(one, 0), c.part(other, 0)) { return true }
+      other = c.after(all, other)
+    }
+    one = c.after(all, one)
+  }
+  return false
+}
+
+/// The argument node in [all] for parameter [nth] (from [led] on) of [params], or [Pir.nowhere].
+export positional fn arg_for(c: &Checking.Checking, params: Spans.Span, led: u32, all: u32, nth: u32) -> u32 {
+  let at = c.part(all, sat(nth - led))
+  let param = c.params.get(params.at + nth) else { return at }
+  if at != nowhere and (c.tree.own_token(at) == none or c.word(at, 0) == c.names.text(param.name)) { return at }
+  var one = c.first(all)
+  while one != nowhere bound nowhere {
+    if param_place(&c, params, led, one) == nth { return one }
+    one = c.after(all, one)
+  }
+  return nowhere
+}
+
+/// Whether one of the arguments that [all] lists stands behind one whose member of [type] comes later.
+export positional fn are_apart(c: &Checking.Checking, type: u32, all: u32) -> bool {
+  var before: u32 = 0
+  var one = c.first(all)
+  while one != nowhere bound nowhere {
+    let own = place(&c, type, one)
+    if own < before { return true }
+    before = own
+    one = c.after(all, one)
+  }
+  return false
+}
+
+/// Whether a call among the values that [all] lists would pass another value if they stood as the members of [type] do.
+/// In a constant nothing can tell.
+export positional fn crosses(c: &Checking.Checking, type: u32, all: u32) -> bool {
+  if c.function == nowhere { return false }
+  var one = c.first(all)
+  while one != nowhere bound nowhere {
+    let own = place(&c, type, one)
+    var other = c.after(all, one)
+    while other != nowhere bound nowhere {
+      if own > place(&c, type, other) and passes(&c, c.part(one, 0), c.part(other, 0)) { return true }
+      other = c.after(all, other)
+    }
+    one = c.after(all, one)
+  }
+  return false
+}
+
+positional fn passes(c: &Checking.Checking, a: u32, b: u32) -> bool {
+  return (acts(&c, a) and not is_still(&c, b)) or (acts(&c, b) and not is_still(&c, a))
+}
+
+/// Whether something in [node] calls a function. A block that is handed over runs where the call does.
+export positional fn acts(c: &Checking.Checking, node: u32) -> bool {
+  let end = c.tree.node(node).next
+  var at = node
+  while at < end bound nowhere {
+    let kind = c.kind(at)
+    if kind == .Invoke and is_function(&c, c.part(at, 0)) { return true }
+    at = if kind == .Handed then c.tree.node(at).next else wrap(at + 1)
+  }
+  return false
+}
+
+// Whether what [callee] names does something, and does not only make a value.
+positional fn is_function(c: &Checking.Checking, callee: u32) -> bool {
+  let is_behind = c.kind(callee) == .Select
+  let what = if is_behind then c.meant(callee) else c.called(c.name(c.word(callee, 0)))
+  let means = if what.means == .later then what.hides else what.means
+  if is_behind { return means != .type and means != .family }
+  if means == .function { return true }
+  let name = c.word(callee, 0)
+  return name == "next_random"
+      or name == "random_at"
+      or name == "atomic_add"
+      or name == "atomic_exchange"
+      or name == "atomic_compare_exchange"
+}
+
+// Whether [node] is the same wherever it stands: it names nothing and calls nothing.
+positional fn is_still(c: &Checking.Checking, node: u32) -> bool {
+  let end = c.tree.node(node).next
+  var at = node
+  while at < end bound nowhere {
+    let kind = c.kind(at)
+    if kind == .Invoke { return false }
+    if kind == .Name {
+      let name = c.word(at, 0)
+      if name != "true" and name != "false" and name != "null" { return false }
+    }
+    at = if kind == .Handed then c.tree.node(at).next else wrap(at + 1)
+  }
+  return true
+}

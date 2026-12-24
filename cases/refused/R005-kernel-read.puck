@@ -1,0 +1,6 @@
+module Ink
+pass ink: compute(2) { kernel(i: element_index) -> i32 { i } }
+pass next: compute(3) {
+  // says R005 placeholder
+  kernel(i: element_index) -> i32 { ink[i] }
+}

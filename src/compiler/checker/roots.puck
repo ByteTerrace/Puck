@@ -1,0 +1,71 @@
+/// Square roots of whole numbers of a type that no instruction takes. One of `u64` is one step of PIR; that of a
+/// shorter number is worked out there, and one of 128 bits begins with the root of its upper bits:
+///
+///     let root = isqrt(area)    // area: u128
+module Roots
+import Bounds
+import Checking
+import Kinds
+import Numbers
+import Operators
+import Pir
+
+positional fn root(c: &Checking.Checking, of: u32, label: [u8]) -> u32 {
+  return Numbers.own_step(&c, Pir.Step(op = .whole_root), [of], .u64, label)
+}
+
+positional fn proved(c: &Checking.Checking, value: u32, range: Bounds.Range, label: [u8]) -> u32 {
+  let own = c.draft.prove(value, range, true, Pir.nowhere)
+  if let known = &c.draft.about.used()[own] { known.label = c.name(label) }
+  return own
+}
+
+positional fn both(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32, kind: Kinds.Kind) -> u32 {
+  let mode: Pir.Mode = if op == .add or op == .shift_left then .wrap else .proved
+  return Numbers.own_step(&c, Pir.Step(op = op, mode = mode), [a, b], kind, "term")
+}
+
+/// The root of [a], a number without a sign, which lies in [range]. It is rounded down.
+export positional fn whole(c: &Checking.Checking, a: Checking.Found, range: Bounds.Range) -> Checking.Found {
+  let of = Operators.held(&c, a)
+  if of.kind != .u128 {
+    let own = root(&c, Numbers.cast(&c, of.value, .u64), "t")
+    return Numbers.as_made(&c, Numbers.cast(&c, own, of.kind), of, range)
+  }
+  let square = of.value
+  let high = Numbers.cast(&c, Numbers.term(&c, .shift_right, square, .u128, 64), .u64)
+  let zero = c.draft.constant(.u64, 0, c.labels.c)
+  let is_short = Numbers.own_step(&c, Pir.Step(op = .equal), [high, zero], .bool, "test")
+  let was = c.draft.open()
+  let one = root(&c, Numbers.cast(&c, square, .u64), "root")
+  c.draft.end(c.draft.region, Pir.Step(op = .yield), [one])
+  let short = c.draft.shut(was)
+  let _ = c.draft.open()
+  let two = long(&c, square, high)
+  c.draft.end(c.draft.region, Pir.Step(op = .yield), [two])
+  let rest = c.draft.shut(was)
+  let made = c.draft.value(Pir.single(kind = .u64), Bounds.full(.u64), c.labels.t)
+  let _ = c.draft.branch(is_short, short, rest, [made], .mostly)
+  return Numbers.as_made(&c, Numbers.cast(&c, made, .u128), of, range)
+}
+
+// The root of [square], whose upper 64 bits [high] are not 0. Without its lowest 2 * k bits it has 63 or 64, and their
+// root and 1 more, moved up by k, is too great by at most 2 to the k. One step of Newton leaves at most 1 of that.
+positional fn long(c: &Checking.Checking, square: u32, high: u32) -> u32 {
+  let bits = c.draft.constant(.u64, 65, c.labels.c)
+  let zeros = Numbers.own_step(&c, Pir.Step(op = .leading_zeros), [high], .u64, "root")
+  let free = Numbers.own_step(&c, Pir.Step(op = .subtract, mode = .wrap), [bits, zeros], .u64, "term")
+  let count = Numbers.cast(&c, Numbers.term(&c, .shift_right, free, .u64, 1), .u128)
+  let k = proved(&c, count, Bounds.between(1, 32), "shift")
+  let cut = proved(&c, both(&c, .add, k, k, .u128), Bounds.between(2, 64), "cut")
+  let top = root(&c, Numbers.cast(&c, both(&c, .shift_right, square, cut, .u128), .u64), "root")
+  let next = Numbers.cast(&c, Numbers.term(&c, .add, top, .u64, 1), .u128)
+  let upper = proved(&c, both(&c, .shift_left, next, k, .u128), Bounds.between(1, 1i256 << 64), "upper")
+  let sum = both(&c, .add, upper, both(&c, .divide, square, upper, .u128), .u128)
+  let mean = Numbers.term(&c, .shift_right, sum, .u128, 1)
+  let near = Numbers.own_step(&c, Pir.Step(op = .narrow), [mean], .u64, "convert")
+  let product = Numbers.own_step(&c, Pir.Step(op = .multiply_wide), [near, near], .u128, "product")
+  let is_past = Numbers.own_step(&c, Pir.Step(op = .greater), [product, square], .bool, "test")
+  let less = Numbers.term(&c, .subtract, near, .u64, 1)
+  return Numbers.own_step(&c, Pir.Step(op = .select), [is_past, less, near], .u64, "choice")
+}

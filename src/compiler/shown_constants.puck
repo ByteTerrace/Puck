@@ -1,0 +1,176 @@
+/// What an interface says of the constants of its module, apart from all else that it says.
+///
+/// A module that imports another one follows from what that shows. But of the value of a constant only a module follows
+/// that names it. So whoever keeps what the checker made of a module ([Sessions]) keeps the interfaces that it saw
+/// without these values, and beside them the values of those constants whose names stand anywhere in its text.
+module ShownConstants
+import Arenas
+import Growable
+import Indexes
+import Interfaces
+import KeptDigests
+import Lists
+import Pens
+import Supplies
+import Texts
+
+/// Returns the digest of [face] without the values of its constants, and behind it the name of each with the digest of
+/// its value, for [put]. It lies in [room] with all that it is made with. Returns nothing if there is no memory.
+export positional fn apart(face: &Interfaces.Interface, room: &Supplies.Supply) -> [u8] {
+  let types: &[Interfaces.Type] = room.zeros(length(face.types))
+  let is_shared: &[bool] = room.zeros(length(face.types))
+  let bare = stack(Interfaces.Interface)
+  bare = face
+  let own = face.types
+  let given = face.constants
+  let numbers = face.numbers
+  for k in 0..length(own) {
+    let one = own[k]
+    types[k] = one else { return "" }
+    if leads(one.form) { share(&is_shared, one.of) }
+    let given_types = one.given
+    let members = one.members
+    for other in given_types { share(&is_shared, other) }
+    for other in members { share(&is_shared, other.type) }
+  }
+  for one in numbers { share(&is_shared, one.type) }
+  let constants = stack(Lists.List(Interfaces.Constant))
+  let made = stack(Pens.Pen)
+  made.write(&room.from)
+  let _ = made.digest("")
+  let _ = made.word(u32(min(length(given), greatest(u32))))
+  for one in given {
+    let p = stack(Pens.Pen)
+    p.write(&room.from)
+    // The type of a constant without one is its value.
+    let type = &types[one.type] else { return "" }
+    if type.form == .exact and not (is_shared[one.type] else true) {
+      let was = own[one.type] else { return "" }
+      let _ = p.string(was.home)
+      let _ = p.string(was.name)
+      let _ = p.byte(was.marks)
+      type.home = ""
+      type.name = ""
+      type.marks = 0
+    }
+    let lanes = one.lanes
+    for lane in lanes {
+      let _ = p.long(lane.low)
+      let _ = p.long(lane.high)
+    }
+    let _ = made.string(one.name)
+    let _ = made.digest(KeptDigests.digest(&room, p.text.used()))
+    if not p.is_whole() { return "" }
+    room.push(&constants, Interfaces.Constant(name = one.name, type = one.type, lanes = []))
+  }
+  bare.types = types
+  bare.constants = constants.used()
+  let rest = stack(Pens.Pen)
+  rest.write(&room.from)
+  if not Interfaces.pass(&rest, &bare) or not made.is_whole() or room.short { return "" }
+  let digest = &made.text.used()[0..Pens.digest_bytes] else { return "" }
+  KeptDigests.hash(rest.text.used(), digest)
+  return made.text.used()
+}
+
+positional fn share(all: &[bool], type: u32) { all[type] = true else { return } }
+
+// Whether [Interfaces.Type.of] says something for a type of this form.
+positional fn leads(form: Interfaces.Form) -> bool {
+  return match form {
+    none, number, ranged, special, owner, record, named, begun, asking, exact { false }
+    array, table, reference, view, optional, population, member, behaviour, open, given { true }
+    zeroed, compared, zeroed_and_compared { true }
+  }
+}
+
+/// The words of a text, each where it stands first.
+export struct Words { text: [u8] index: Indexes.Index }
+
+/// Has [w] be the words of [text], also those in comments and in strings, in memory of [room].
+export positional fn gather(w: &Words, text: [u8], room: &Supplies.Supply) {
+  w.text = text
+  w.index = Indexes.Index(slots = [])
+  var at: u64 = 0
+  while at < length(text) bound greatest(u32) {
+    let first = at
+    while Texts.is_name_byte(c = text[at] else ' ') bound greatest(u32) { at += 1 }
+    if at != first {
+      let word = text[first..at] else ""
+      let number = u32(min(first, Indexes.most))
+      let found: u32? = Growable.find_or_insert_text(
+        into = &w.index,
+        text = word,
+        number = number,
+        same = (n) { is_at(text, n, word) },
+        from = &room.from,
+      )
+      if found == none { room.mark_short() }
+    }
+    at += 1
+  }
+}
+
+positional fn is_at(text: [u8], at: u32, word: [u8]) -> bool {
+  let end = u64(at) + length(word)
+  return (text[at..end] else "") == word and not Texts.is_name_byte(c = text[end] else ' ')
+}
+
+/// Puts into [p] what [shown], which [apart] gave, says to a module with the words [w]. Returns `false` if [shown] is
+/// something else.
+export positional fn put(p: &Pens.Pen, shown: [u8], w: &Words, room: &Supplies.Supply) -> bool {
+  let q = stack(Pens.Pen)
+  q.read(shown, &room.from)
+  let _ = p.digest(q.digest(""))
+  for _ in 0..q.word(0) {
+    let name = q.string("")
+    let value = q.digest("")
+    if not q.is_whole() { return false }
+    let text = w.text
+    if w.index.find_text(text = name, same = (n) { is_at(text, n, name) }) == none { continue }
+    let _ = p.string(name)
+    let _ = p.digest(value)
+  }
+  return q.is_whole()
+}
+
+// What a module with the text [text] follows from, if it sees one whose constant `a` has the digits [first], and whose
+// constant `b`, which has a type, the number [second].
+positional fn seen_by(room: &Supplies.Supply, text: [u8], first: [u8], second: u64) -> [u8] {
+  let types: &[Interfaces.Type] = room.zeros(2)
+  let lanes: &[Interfaces.Lane] = room.zeros(1)
+  let constants: &[Interfaces.Constant] = room.zeros(2)
+  if length(types) != 2 or length(lanes) != 1 or length(constants) != 2 { return "" }
+  types[0].form = .exact
+  types[0].home = room.copy(first)
+  types[1].form = .number
+  types[1].kind = 2
+  types[1].count = 1
+  lanes[0] = Interfaces.Lane(low = second, high = 0)
+  constants[0] = Interfaces.Constant(name = "a", type = 0, lanes = [])
+  constants[1] = Interfaces.Constant(name = "b", type = 1, lanes = lanes)
+  let face = stack(Interfaces.Interface)
+  face.module = "m"
+  face.types = types
+  face.constants = constants
+  let w = stack(Words)
+  w.gather(text, &room)
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  if not put(&p, apart(&face, &room), &w, &room) { return "" }
+  return p.text.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  // Only who names a constant sees its value.
+  let none_of = seen_by(&room, "aa + ab // B", "\u{5}", 7)
+  none_of != "" and none_of == seen_by(&room, "aa + ab // B", "\u{6}", 8)
+  let one = seen_by(&room, "x + m.a", "\u{5}", 7)
+  one != none_of and one != seen_by(&room, "x + m.a", "\u{6}", 7) and one == seen_by(&room, "x + m.a", "\u{5}", 8)
+  let other = seen_by(&room, "{b}", "\u{5}", 7)
+  other != seen_by(&room, "{b}", "\u{5}", 8) and other == seen_by(&room, "{b}", "\u{6}", 7)
+}

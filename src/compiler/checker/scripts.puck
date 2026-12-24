@@ -1,0 +1,469 @@
+/// Scripts of a module: what the state holds of each, and how other code starts, stops and asks one.
+///
+///     script rest() { wait 3 seconds phase = .working }     // the field `rest` of the state, with `due` and `at`
+///
+/// The field says at which tick the script goes on, and in `at` where: `none` for one that does not run, `start` for
+/// one that begins with the next pass over the scripts, and then a variant for each `wait` ([Stands]). A tick ends with
+/// a call for each script that is due. [Statements.script] writes the function that is called there.
+module Scripts
+import Bounds
+import Checking
+import Leads
+import Lists
+import Operators
+import Payloads
+import Pir
+import TellEffects
+import Places
+import Records
+import Rows
+import TellDeclared
+import TellNames
+import TellTypes
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// Where the two members of the field lie in it.
+const due: u32 = Rows.due
+const at: u32 = Rows.stands
+
+/// The numbers of the first variants: a script that does not run, one that is started, and the first `wait`.
+export const idle: u32 = 0
+export const begins: u32 = 1
+export const first_wait: u32 = 2
+
+// The input that says how many ticks a world has in a second, the most that it can say, and what holds without a world.
+const rate: [u8] = "'rate"
+const most_rate: u32 = 50400
+const usual_rate: u32 = 60
+
+/// The member with what a script returned last, if it returns something. It is none from its start until then.
+export const answer: [u8] = "answer"
+
+/// The field with the lower half of the number of the last tick.
+export const clock_name: [u8] = "_clock"
+
+// ---- What a module has
+
+/// Notes the script [node], which has the name [name].
+export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
+  let given = c.child(node, .Parameters)
+  let first = if given == nowhere then nowhere else c.first(given)
+  let led = led_by(&c, node, given, first)
+  if not c.goes_on() {
+    c.scripts_stopped = true
+    let _ = c.is_done(name, true)
+    return
+  }
+  let own = Checking.Function(name = name, node = node, effect = .sim, outside = "")
+  let one = Checking.Script(
+    name = name,
+    node = node,
+    function = c.kept.put(&c.functions, own),
+    is_exported = c.word(node, 0) == "export",
+    of = if led == nowhere then 0 else c.name(c.word(c.first(c.part(led, 0)), 0)),
+    led = led,
+    named = if led == nowhere or led == first then nowhere else first,
+  )
+  // Nobody can name that of a struct without the struct.
+  if led == nowhere { c.mean(name, .field, 0) } else { c.miss(name, .field, .what_scripts_go_on_in) }
+  c.kept.push(&c.scripts, one)
+}
+
+// The parameter that says of which struct each has the script [node], or [nowhere].
+positional fn led_by(c: &Checking.Checking, node: u32, given: u32, first: u32) -> u32 {
+  if first == nowhere { return nowhere }
+  let is_led = c.kind(c.part(first, 0)) == .ReferenceType
+  // One that is a member of a population can have its name in front of it.
+  let next = c.after(given, first)
+  let is_name = c.kind(c.part(first, 0)) == .NamedType and c.has(c.part(first, 0), ".")
+  let is_named = is_name and next != nowhere and c.kind(c.part(next, 0)) == .ReferenceType
+  if not is_led and not is_named { return nowhere }
+  // No other world can ask for the script of a struct.
+  if c.word(node, 0) == "export" { TellTypes.for_script(&c, node) }
+  return if is_led then first else next
+}
+
+/// How many scripts each struct [name] has, or how many the module has once, if that is 0.
+export positional fn count_of(c: &Checking.Checking, name: u32) -> u32 {
+  return count(for one in c.scripts.used() where one.of == name)
+}
+
+/// The number of the script that is the [nth] of those.
+export positional fn nth_of(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
+  var before: u32 = 0
+  for k in 0..c.scripts.count {
+    if (c.scripts.get(k) else Checking.Script()).of != name { continue }
+    if before == nth { return k }
+    wrap(before += 1)
+  }
+  return nowhere
+}
+
+/// Gives each script the number of its field, which stands behind all that the `state` declares.
+export positional fn place(c: &Checking.Checking) {
+  if c.scripts.count == 0 { return }
+  let state = c.child(c.child(0, .Module), .State)
+  var fields: u32 = 0
+  // Without a `state` the module has one of its scripts alone.
+  if state == nowhere {
+    let own = Checking.Struct(name = c.name("State"), node = (c.scripts.get(0) else Checking.Script()).node)
+    if c.is_unsaid(own.name) {
+      c.mean(own.name, .state, c.kept.put(&c.structs, own))
+    } else {
+      TellDeclared.duplicate_name(&c, own.node, "State")
+      let _ = c.is_done(0, false)
+      return
+    }
+  }
+  var one = if state == nowhere then nowhere else c.first(state)
+  while one != nowhere bound nowhere {
+    if c.kind(one) == .Field { wrap(fields += 1) }
+    one = c.after(state, one)
+  }
+  for script in c.scripts.used() {
+    if script.of != 0 { continue }
+    c.mean(script.name, .field, fields)
+    wrap(fields += 1)
+  }
+  // Scripts go on in the `tick`, which the module has for them alone if its source has none.
+  if c.child(c.child(0, .Module), .Tick) != nowhere { return }
+  let node = (c.scripts.get(0) else Checking.Script()).node
+  let own = Checking.Function(name = c.name("tick"), node = node, effect = .sim, outside = "", makes = .tick)
+  c.kept.push(&c.functions, own)
+  c.miss(own.name, .function, .test_that_calls_it)
+}
+
+/// Refuses a script that starts or stops itself, also through functions: its next `wait` would write another place over
+/// that. All calls are known.
+export positional fn selves(c: &Checking.Checking) {
+  let is_seen: &[bool] = c.kept.zeros(c.functions.count)
+  let way = stack(Lists.List(u32))
+  for k in 0..c.scripts.count {
+    let own = c.scripts.get(k) else { break }
+    Views.fill(to = is_seen, value = false)
+    way.clear()
+    c.kept.push(&way, own.function)
+    while way.count > 0 and c.goes_on() bound nowhere {
+      let by = way.pop() else { break }
+      if (is_seen[by] else true) { continue }
+      is_seen[by] = true else { continue }
+      for one in c.sets.used() {
+        if one.by != by or one.script != k { continue }
+        // That of a member may start itself on another one. If that is the same after all, the mark of the run is gone,
+        // and its next `wait` writes nothing.
+        if own.comes and (by != own.function or not names(&c, one.node, own)) { continue }
+        TellEffects.self(&c, one.node, own, by)
+      }
+      for called in c.calls_of((c.functions.get(by) else Checking.Function(outside = "")).calls) {
+        c.kept.push(&way, called)
+      }
+    }
+    let _ = c.is_done(own.name, false)
+  }
+}
+
+// Whether the call [node] starts or stops the script [own] of what that was given itself.
+positional fn names(c: &Checking.Checking, node: u32, own: Checking.Script) -> bool {
+  var root = c.first(node)
+  while c.kind(root) == .Select or c.kind(root) == .Element or c.kind(root) == .Group bound nowhere {
+    root = c.part(root, 0)
+  }
+  return c.kind(root) == .Name and c.word(root, 0) == c.word(own.led, 0)
+}
+
+/// Adds the input with the ticks of a second, if a script waits for seconds. It is a number like others.
+export positional fn count_seconds(c: &Checking.Checking) {
+  if not any(for one in c.scripts.used() { says_seconds(&c, one.node) }) { return }
+  let limits = Types.Type(form = .plain, kind = .u32, lanes = 1, low = c.limit(1), high = c.limit(most_rate))
+  let input = Checking.Input(
+    name = c.name(rate),
+    type = c.entered(limits),
+    is_number = true,
+    is_begun = true,
+    start = Records.constant(&c, c.number(.u32, usual_rate, 0)),
+  )
+  c.mean(input.name, .input, c.kept.put(&c.inputs, input))
+}
+
+positional fn says_seconds(c: &Checking.Checking, node: u32) -> bool {
+  return any(for one in node..max(node, c.tree.node(node).next) {
+    (c.kind(one) == .Wait or c.kind(one) == .Until) and counts_seconds(&c, one)
+  })
+}
+
+/// Whether the `wait` or `until` [node] counts seconds and not ticks.
+export positional fn counts_seconds(c: &Checking.Checking, node: u32) -> bool {
+  let unit = unit(&c, node)
+  return unit == "seconds" or unit == "second"
+}
+
+/// What the time of the `wait` or `until` [node] counts, which stands behind it, or nothing if that says none.
+export positional fn unit(c: &Checking.Checking, node: u32) -> [u8] {
+  let token = c.tree.node(c.first(node)).end
+  let word = if token < c.tree.node(node).end then c.tree.tokens.text(token) else ""
+  return if is_unit(word) then word else ""
+}
+
+/// Whether [word] says what a time counts.
+export positional fn is_unit(word: [u8]) -> bool {
+  return word == "second" or word == "seconds" or word == "tick" or word == "ticks"
+}
+
+/// How many ticks a second has, where the code of a script asks.
+export positional fn ticks_of_a_second(c: &Checking.Checking) -> Checking.Found {
+  let own = c.meaning(c.name(rate))
+  if own.means == .input {
+    let one = c.inputs.get(own.at) else Checking.Input()
+    if one.is_given and not c.unfold_given { return Records.input_value(&c, one) }
+  }
+  let local = c.locals.get(own.at) else Checking.Local()
+  if own.means != .local {
+    c.stop(.what_scripts_go_on_in, 0)
+    return Checking.Found()
+  }
+  return c.value(local.value, local.type, c.draft.here())
+}
+
+// ---- The field
+
+/// How many members the state has for the scripts.
+export positional fn members(c: &Checking.Checking) -> u32 {
+  return wrap(count_of(&c, 0) + (if shows_left(&c) then 1 else 0))
+}
+
+/// Whether a pass shows how long a script still waits. No shader knows the tick, so the state then has the lower half
+/// of its number in [clock_name].
+export positional fn shows_left(c: &Checking.Checking) -> bool {
+  let module = c.child(0, .Module)
+  var one = c.first(module)
+  while one != nowhere bound nowhere {
+    if c.kind(one) == .Pass {
+      for node in one..max(one, c.tree.node(one).next) {
+        if c.kind(node) != .Select or Records.selected(&c, node) != "ticks_left" { continue }
+        let base = c.part(node, 0)
+        let name = if c.kind(base) == .Select then Records.selected(&c, base) else c.word(base, 0)
+        // The script of another module has its own.
+        if numbered(&c, name) == nowhere { c.stop(.what_scripts_go_on_in, node) } else { return true }
+      }
+    }
+    one = c.after(module, one)
+  }
+  return false
+}
+
+/// The field with the lower half of the number of the last tick.
+export positional fn clock_field(c: &Checking.Checking) -> Types.Part {
+  return Types.Part(name = c.run(clock_name), type = c.plain(.u32))
+}
+
+/// Whether [type] is that of such a field.
+export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
+  return c.is_of_script(type)
+}
+
+/// Whether [type] is what a state or a struct has for a script, also that of another module.
+export positional fn is_any(c: &Checking.Checking, type: u32) -> bool { return Rows.is_script(&c, type) }
+
+// The name of the script for which a state or a struct has [type], or nothing.
+positional fn called_by(c: &Checking.Checking, type: u32) -> [u8] {
+  let is = c.row(type).is
+  let name = c.text(is.name)
+  let end = sat(length(name) - length(Rows.script_suffix))
+  return if is.form == .record and name[end..] == Rows.script_suffix then name[0..end] else ""
+}
+
+/// The number of the script [name] of the module, or [Pir.nowhere].
+export positional fn numbered(c: &Checking.Checking, name: [u8]) -> u32 {
+  if name == "" { return nowhere }
+  return first(for k in 0..c.scripts.count where c.names.text((c.scripts.get(k) else Checking.Script()).name) == name)
+      else nowhere
+}
+
+/// The number of the script that the function [function] goes on with, or [Pir.nowhere].
+export positional fn run_by(c: &Checking.Checking, function: u32) -> u32 {
+  return first(for k in 0..c.scripts.count where (c.scripts.get(k) else Checking.Script()).function == function)
+      else nowhere
+}
+
+/// Whether [node] names a script of the state, by its name alone or as in `own.rest`, or that of a struct, as in
+/// `cars[i].ride`.
+export positional fn is_named(c: &Checking.Checking, node: u32) -> bool {
+  if c.scripts.count == 0 { return false }
+  if c.kind(node) == .Name {
+    let own = c.scripts.get(numbered(&c, c.word(node, 0))) else { return false }
+    let what = c.meant(node)
+    return what.means == .field or (own.of != 0 and what.hides == .field)
+  }
+  if c.kind(node) != .Select { return false }
+  let own = c.scripts.get(numbered(&c, Records.selected(&c, node))) else { return false }
+  if own.of != 0 { return own.type != 0 and Leads.before(&c, node) == own.type }
+  let base = c.part(node, 0)
+  if c.kind(base) == .Name and c.word(base, 0) == "state" and c.meant(base).means == .nothing { return c.plays }
+  return c.state != 0 and Leads.led(&c, Leads.before(&c, base)) == c.state
+}
+
+/// The same in a pass, where `ride` of a struct goes by its name alone.
+export positional fn is_shown(c: &Checking.Checking, node: u32) -> bool {
+  let own = if c.kind(node) == .Select then numbered(&c, Records.selected(&c, node)) else nowhere
+  return (c.scripts.get(own) else Checking.Script()).of != 0 or is_named(&c, node)
+}
+
+/// The script that a call starts or stops. In an example either is a statement, with no condition to check.
+export positional fn called(c: &Checking.Checking, node: u32) -> u32 {
+  let callee = c.first(node)
+  let stops = c.kind(callee) == .Select and Records.selected(&c, callee) == "stop"
+  if stops { return if is_named(&c, c.first(callee)) then c.first(callee) else nowhere }
+  return if is_named(&c, callee) then callee else nowhere
+}
+
+// ---- What code does with one
+
+// What lies [bytes] behind the start of the field [there].
+positional fn within(there: Checking.Found, bytes: u32, type: u32) -> Checking.Found {
+  var own = there
+  own.offset = sat(there.offset + bytes)
+  own.type = type
+  return own
+}
+
+// The member [name] of the script [there] in a struct that is no place but a copy.
+positional fn copied(c: &Checking.Checking, there: Checking.Found, name: [u8]) -> Checking.Found {
+  let own = Records.member(&c, there.type, name) else { return Checking.Found() }
+  return Records.part(&c, there, own)
+}
+
+// The tick at which the script [there] goes on, of a field or of a copy.
+positional fn next(c: &Checking.Checking, there: Checking.Found) -> Checking.Found {
+  if there.gives == .parts { return copied(&c, there, "due") }
+  return Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())
+}
+
+/// The number of the place at which the script [there] stands, of a field or of a copy.
+export positional fn stands(c: &Checking.Checking, there: Checking.Found) -> Checking.Found {
+  if there.gives == .parts {
+    let own = copied(&c, there, "at")
+    if Payloads.is_one(&c, own.type) { return Payloads.tag(&c, own) }
+    return c.value(Operators.held(&c, Records.leaf(&c, own, 0)).value, c.plain(.u8), c.draft.here())
+  }
+  return Places.read(&c, within(there, at, c.plain(.u8)), c.draft.here())
+}
+
+/// The variant that says that the script of the field [there] stands at the place [nth].
+export positional fn place_of(c: &Checking.Checking, there: Checking.Found, nth: u32) -> Types.Part {
+  return c.variants(c.members(there.type)[1].type else 0)[nth] else Types.Part()
+}
+
+/// What the script of the field [there] kept at the place [nth], where it stands.
+export positional fn kept(c: &Checking.Checking, there: Checking.Found, nth: u32) -> Checking.Found {
+  let own = place_of(&c, there, nth)
+  if own.type == 0 or not c.goes_on() { return Checking.Found() }
+  let whole = within(there, at, c.members(there.type)[1].type else 0)
+  return Payloads.taken(&c, Places.read(&c, whole, c.draft.here()), own)
+}
+
+/// Has the script of the field [there] go on from the place [nth] at the tick [when], where it finds [held]. If it
+/// returns something, [gives] is what it returned, or nothing.
+export positional fn goes(
+  c: &Checking.Checking,
+  there: Checking.Found,
+  when: Checking.Found,
+  nth: u32,
+  held: Checking.Found,
+  gives: Checking.Found,
+) {
+  if not there.writes { TellNames.cannot_write_place(&c, 0, 0, there) }
+  if not c.goes_on() { return }
+  wakes(&c, there, when)
+  let type = c.members(there.type)[1].type else 0
+  if Payloads.is_one(&c, type) {
+    Places.write(&c, within(there, at, type), Payloads.filled(&c, type, place_of(&c, there, nth), held))
+  } else {
+    Places.write(&c, within(there, at, c.plain(.u8)), c.number(.u8, nth, c.draft.here()))
+  }
+  let last = Places.member(&c, there, answer)
+  if last.gives != .place { return }
+  let of = if gives.gives == .nothing then Types.Part(number = c.limit(0)) else Payloads.some(&c, last.type)
+  Places.write(&c, last, Payloads.filled(&c, last.type, of, gives))
+}
+
+/// Has the script of the field [there] go on at the tick [when] from where it stands.
+export positional fn wakes(c: &Checking.Checking, there: Checking.Found, when: Checking.Found) {
+  Places.write(&c, within(there, due, c.plain(.u64)), when)
+}
+
+/// Marks the script of the field [there] as the one that runs. No tick at which one goes on has this number while it
+/// runs.
+export positional fn mark(c: &Checking.Checking, there: Checking.Found) {
+  Places.write(&c, within(there, due, c.plain(.u64)), c.number(.u64, Rows.goes_now, c.draft.here()))
+}
+
+/// Whether the mark is still there.
+export positional fn is_marked(c: &Checking.Checking, there: Checking.Found) -> Checking.Found {
+  let own = Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())
+  let same = Operators.Made(op = .equal, range = Bounds.full(.bool))
+  return Operators.work(&c, same, own, c.number(.u64, Rows.goes_now, c.draft.here()))
+}
+
+/// Has the script of the field [there] begin with [held] when the scripts go on next, or stop.
+export positional fn set(c: &Checking.Checking, there: Checking.Found, starts: bool, held: Checking.Found) {
+  let nth = if starts then begins else idle
+  goes(&c, there, c.number(.u64, 0, c.draft.here()), nth, held, Checking.Found())
+}
+
+/// Whether the script of the field [there] is due in this tick.
+export positional fn is_due(c: &Checking.Checking, there: Checking.Found) -> Checking.Found {
+  let when = Places.read(&c, within(there, due, c.plain(.u64)), c.draft.here())
+  let came = Operators.work(&c, Operators.Made(op = .at_most, range = Bounds.full(.bool)), when, clock(&c))
+  let runs = is_running(&c, there)
+  return Operators.work(&c, Operators.Made(op = .bits_and, range = Bounds.full(.bool)), came, runs)
+}
+
+/// Whether the script of the field [there] runs, or is started and has not begun.
+export positional fn is_running(c: &Checking.Checking, there: Checking.Found) -> Checking.Found {
+  let what = Operators.Made(op = .unequal, range = Bounds.full(.bool), early = true)
+  return Operators.work(&c, what, stands(&c, there), c.number(.u8, idle, c.draft.here()))
+}
+
+/// The number of the tick that is played, or of the last one in a test.
+export positional fn clock(c: &Checking.Checking) -> Checking.Found {
+  if c.is_test_run() {
+    let next = c.locals.get(c.ticks) else Checking.Local()
+    let less = Operators.Made(op = .subtract, mode = .wrap, range = Bounds.full(.u64))
+    return Operators.work(&c, less, c.value(next.value, next.type, c.draft.here()), c.number(.u64, 1, c.draft.here()))
+  }
+  let step = Pir.Step(op = .load)
+  let value = c.draft.put(step, [c.world], Pir.single(kind = .u64), Bounds.full(.u64), c.name("clock"))
+  return c.value(value, c.plain(.u64), c.draft.here())
+}
+
+/// What the member [name] of the script [there] gives, of a field or of a copy, which [node] asks.
+export positional fn asked(c: &Checking.Checking, there: Checking.Found, name: [u8], node: u32) -> Checking.Found {
+  if name == "running" { return is_running(&c, there) }
+  if name == answer {
+    if there.gives == .parts and Records.member(&c, there.type, answer) != none { return copied(&c, there, answer) }
+    var last = if there.gives == .place then Places.member(&c, there, answer) else Checking.Found()
+    // Only what the script returns is written there.
+    last.writes = false
+    if last.gives == .place { return last }
+  }
+  if name != "ticks_left" { TellNames.missing_script_member(&c, node, name) }
+  if c.goes_on() and numbered(&c, called_by(&c, there.type)) == nowhere {
+    TellNames.ticks_left_in_function(&c, node)
+  } else if not c.plays and not c.is_test_run() {
+    let own = c.functions.get(c.function) else Checking.Function(outside = "")
+    if own.stage != .none { let _ = TellEffects.field(&c, node) } else { TellNames.ticks_left_in_function(&c, node) }
+  }
+  if not c.goes_on() { return Checking.Found() }
+  let now = clock(&c)
+  let when = next(&c, there)
+  // One that is due already waits no longer.
+  let last = Operators.work(&c, Operators.Made(op = .greatest, range = Bounds.full(.u64)), when, now)
+  let less = Operators.Made(op = .subtract, mode = .wrap, range = Bounds.full(.u64))
+  let left = Operators.work(&c, less, last, now)
+  let limits = Bounds.between(0, greatest(u32))
+  let most = Operators.Made(op = .least, range = limits)
+  return Operators.turn(&c, Operators.work(&c, most, left, c.number(.u64, greatest(u32), c.draft.here())), .u32)
+}

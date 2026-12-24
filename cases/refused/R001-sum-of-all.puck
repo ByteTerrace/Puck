@@ -1,0 +1,2 @@
+module Totals
+fn all(of: [u8; 9]) -> u8 { return sat(sum(for one in of)) }  // says R001 placeholder "`0..=2295`"

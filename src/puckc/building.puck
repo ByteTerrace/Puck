@@ -1,0 +1,299 @@
+/// `puckc build` and `puckc compose`: the files that a node runs of a program, with or without the plans of its worlds.
+raw module Building
+import Blueprints
+import Builds
+import Images
+import Linking
+import Lists
+import MemoryMap
+import Messages
+import Paths
+import Pens
+import Sessions
+import Shell
+import Shelves
+import Supplies
+import Texts
+import Workspace
+
+/// Says that the plans whose digests lie in the folder `w` of [out] run, so that the next ones take over their states.
+/// The objects lie in [folder]. A plan of which something is missing is left out.
+export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], folder: [u8]) {
+  let heads = stack(Lists.List(Shell.Path))
+  m.list(m.room.joined([out, "/w"]), false, &heads)
+  for head in heads.used() {
+    let name = Paths.name_of(head.text)
+    if Texts.ends_with(text = name, end = ".part") { continue }
+    let text = m.read(head.text) else ""
+    let digest = text[0..64] else ""
+    if digest != "" and not accept(&m, &s, name, digest, folder) {
+      Shell.warn("puckc: the plan of `")
+      Shell.warn(name)
+      Shell.warn("` is not whole in ")
+      Shell.warn(folder)
+      Shell.warn(", so nothing is taken over from it\n")
+    }
+  }
+}
+
+/// Says that the plan with this digest, as text, runs as [world]. Returns `false` if it or a layout that it names is
+/// not in [folder] ([lacking]).
+export positional fn accept(m: &Shell.Shell, s: &Sessions.Session, world: [u8], digest: [u8], folder: [u8]) -> bool {
+  let layouts = stack(Lists.List(Sessions.Layout))
+  if read_plan(&m, digest, folder, &layouts) != "" { return false }
+  let text = object(&m, folder, digest) else { return false }
+  return s.accept(world, text, layouts.used())
+}
+
+/// The first file that a save with the plan of this digest, as text, needs and that is missing or damaged in [folder],
+/// or nothing.
+export positional fn lacking(m: &Shell.Shell, digest: [u8], folder: [u8]) -> [u8] {
+  return read_plan(&m, digest, folder, stack(Lists.List(Sessions.Layout)))
+}
+
+// Reads the layouts of a plan into [layouts]. Returns what [lacking] does.
+positional fn read_plan(m: &Shell.Shell, digest: [u8], folder: [u8], layouts: &Lists.List(Sessions.Layout)) -> [u8] {
+  let text = object(&m, folder, digest) else { return digest }
+  let plan = stack(Blueprints.Plan)
+  let p = stack(Pens.Pen)
+  p.read(text, &m.room.from)
+  if not Blueprints.pass(&p, &plan) { return digest }
+  let names = stack(Lists.List([u8]))
+  let blocks = plan.blocks
+  let seats = plan.seats
+  let ports = plan.ports
+  let exports = plan.exports
+  let asks = plan.asks
+  let answers = plan.answers
+  for one in blocks { m.room.push(&names, one.layout) }
+  for one in seats { m.room.push(&names, one.layout) }
+  for one in ports { m.room.push(&names, one.layout) }
+  for one in exports { m.room.push(&names, one.layout) }
+  for one in asks {
+    m.room.push(&names, one.question)
+    m.room.push(&names, one.answer)
+  }
+  for one in answers {
+    m.room.push(&names, one.question)
+    m.room.push(&names, one.answer)
+  }
+  for name in names.used() {
+    if any(for x in layouts.used() { x.name == name }) or not any(for c in name { c != 0 }) { continue }
+    let bytes = object(&m, folder, m.room.hex(name)) else { return m.room.hex(name) }
+    m.room.push(&layouts, Sessions.Layout(name = name, text = bytes))
+  }
+  return ""
+}
+
+// The bytes of the file that is named by [digest], if they are those.
+positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
+  let bytes = m.read(m.room.joined([folder, "/", digest])) else { return none }
+  if m.room.hex(Images.digest(&m.room, bytes)) != digest { return none }
+  return bytes
+}
+
+/// `puckc build`.
+export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let s = stack(Sessions.Session)
+  let code = work(&m, words, false, &s, &stack(Sessions.Session), &stack(Workspace.Library), &stack(Supplies.Supply))
+  s.close()
+  return code
+}
+
+/// `puckc compose`.
+export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let s = stack(Sessions.Session)
+  let code = work(&m, words, true, &s, &stack(Sessions.Session), &stack(Workspace.Library), &stack(Supplies.Supply))
+  s.close()
+  return code
+}
+
+/// Has the edit that begins now take nothing from [before] and [library] if the last one had too little memory: the
+/// memory can be there again, but what that one left can lack a part.
+export positional fn begin_edit(m: &Shell.Shell, before: &Sessions.Session, library: &Workspace.Library) {
+  if not m.lacks() { return }
+  m.system.lacks = 0
+  before.close()
+  library.files.count = 0
+}
+
+/// Does what `puckc compose` does in [s], which holds nothing, and takes from [before] what is the same there
+/// ([Sessions.follow]). Then [before] holds nothing, and [s] stays open for the next time, as [library] does in [kept].
+export positional fn again(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  s: &Sessions.Session,
+  before: &Sessions.Session,
+  library: &Workspace.Library,
+  kept: &Supplies.Supply,
+) -> u32 {
+  begin_edit(&m, &before, &library)
+  let code = work(&m, words, true, &s, &before, &library, &kept)
+  before.close()
+  return code
+}
+
+positional fn work(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  plans: bool,
+  s: &Sessions.Session,
+  before: &Sessions.Session,
+  known: &Workspace.Library,
+  kept: &Supplies.Supply,
+) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  var out: [u8] = "out"
+  var at: u64 = 0
+  while at < length(words) bound 4096 {
+    let word = words[at].text
+    at += 1
+    if word == "--out" {
+      out = (words[at] else Shell.Path()).text
+      at += 1
+    } else if (word[0..2] else "") == "--" {
+      let _ = Workspace.refuse(first = "unknown option `", second = word, third = "`")
+      return 2
+    } else {
+      m.room.push(&paths, Shell.Path(text = word))
+    }
+  }
+  if paths.count == 0 or out == "" {
+    let _ = Workspace.refuse(first = "name a file or a folder", second = "", third = "")
+    return 2
+  }
+  m.last = Shell.now()
+  let library = stack(Workspace.Library)
+  let b = stack(Builds.Build)
+  let folder = m.room.joined([out, "/o"])
+  if not s.open(by = &m.system) or not b.open(&m, out, folder) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  s.follow(&before)
+  Workspace.follow_library(&m, &library, &known)
+  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  if kept.is_open { Workspace.keep_library(&library, &known, &kept) }
+  Linking.tell(&m, &s, "reading")
+  resume(&m, &s, out, folder)
+  s.makes = true
+  if not Shelves.check(&m, &s, out) or m.lacks() {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+  }
+  // Also if something is wrong elsewhere.
+  Shelves.put(&m, &s, out)
+  if Messages.say(&m, &s) { return 1 }
+  Linking.tell(&m, &s, "checking")
+  m.lap("putting the modules away")
+  let is_done = write(&m, &s, &b, out, plans)
+  m.lap("making the images and the plans")
+  let r = stack(MemoryMap.Map)
+  if r.open(&m) {
+    r.shell(&m)
+    r.session(&s)
+    r.build(&b)
+    r.say("making the images and the plans")
+  }
+  // Where memory ran out the reason can be a wrong one, or there is none.
+  let says_why = b.told.count != 0 or s.messages.count != 0
+  if m.lacks() or (not is_done and not says_why) {
+    b.close()
+    return Workspace.refuse(first = "the system gives no memory to make the program", second = "", third = "")
+  }
+  Shell.warn(b.told.used())
+  b.say_counts(&s)
+  b.close()
+  if not is_done { return 1 }
+  Shell.say("object directory ")
+  Shell.say(folder)
+  Shell.say("\n")
+  return 0
+}
+
+positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out: [u8], plans: bool) -> bool {
+  if not plans {
+    for k in 0..s.parts.count {
+      let one = s.parts.get(k) else { break }
+      if one.sort == .module and b.begin(&s, k, "") == none { return false }
+    }
+    if not b.end() { return false }
+    say_modules(&m, &b, 0)
+    return true
+  }
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort != .world and one.sort != .node { continue }
+    let world = stack(Builds.World)
+    let was = s.messages.count
+    let had = b.made.count
+    if not b.compose(&s, k, false, &world) or m.lacks() {
+      if s.messages.count > was and not m.lacks() { let _ = Messages.say(&m, &s) }
+      return false
+    }
+    say_modules(&m, &b, had)
+    if not head(&m, out, world.name, world.digest) { return false }
+    say_plan(&m, one.sort == .node, &world)
+  }
+  return true
+}
+
+// Says what was made of modules, from the one number [first] on.
+positional fn say_modules(m: &Shell.Shell, b: &Builds.Build, first: u32) {
+  for k in first..b.made.count {
+    let made = b.made.get(k) else { break }
+    Shell.say("module ")
+    Shell.say(made.sheet.name)
+    if made.given != "" { Shell.say(" with numbers of a world") }
+    let image = made.sheet.image
+    if any(for c in image { c != 0 }) {
+      Shell.say(" image ")
+      Shell.say(m.room.hex(image))
+      if made.sheet.upper != image {
+        Shell.say(" upper image ")
+        Shell.say(m.room.hex(made.sheet.upper))
+      }
+    } else {
+      Shell.say(" no image (`link` makes a program of it)")
+    }
+    Shell.say(" interface ")
+    Shell.say(m.room.hex(made.interface))
+    Shell.say("\n")
+  }
+}
+
+/// Writes that the plan with the digest [digest] is the one of [world] from now on.
+export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8]) -> bool {
+  let path = m.room.joined([out, "/w/", world])
+  if m.write(path, m.room.joined([m.room.hex(digest), "\n"]), false) { return true }
+  let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")
+  return false
+}
+
+/// Says what is worth knowing of a plan.
+export positional fn say_plan(m: &Shell.Shell, node: bool, world: &Builds.World) {
+  Shell.say(if node then "node " else "world ")
+  Shell.say(world.name)
+  Shell.say(" plan ")
+  Shell.say(m.room.hex(world.digest))
+  let plan = stack(Blueprints.Plan)
+  let p = stack(Pens.Pen)
+  p.read(world.plan, &m.room.from)
+  if Blueprints.pass(&p, &plan) {
+    Shell.say(", takes ")
+    Shell.say_number(plan.cpu_need)
+    Shell.say(" of ")
+    Shell.say_number(plan.cpu)
+    Shell.say(" bytes, stack ")
+    Shell.say_number(plan.deepest)
+    Shell.say(" bytes")
+  }
+  Shell.say("\n")
+  // Each name has its length before it.
+  var rest = world.dropped
+  while length(rest) >= 2 bound 1 << 20 {
+    let count = u64(rest[0]) | (u64(rest[1]) << 8)
+    Shell.say("  switching to this plan drops ")
+    Shell.say(rest[2..sat(2 + count)] else "")
+    Shell.say("\n")
+    rest = rest[sat(2 + count)..] else ""
+  }
+}

@@ -1,0 +1,794 @@
+/// Sets of cells on a grid of any shape, one bit for each cell.
+///
+///     const map: Grids.Rectangle = Grids.Rectangle(rows = 19, columns = 19)
+///
+///     let grid = stack(Grids.Shape)
+///     if not grid.lay_out(rectangle = map, memory = stack([u64; 64])) { return }
+///     let group = stack([u64; 6])
+///     BitSets.add(to = group, number = map.cell(row = 3, column = 15))
+///     grid.flood(cells = group, through = open)
+///
+/// Now `group` is every cell of `open` that is connected to the one at row 3 and column 15. What one cell reaches to
+/// both sides of its row takes two calls, since the functions that write into a set `to` add to what it holds:
+///
+///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.left)
+///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.right)
+///
+/// The sets are those of the module BitSets, with the numbers of cells in them. They hold only cells that exist: where
+/// you would make one with `~`, call [complement] instead, which keeps the others out. A [Shape] says which cells exist
+/// and which lie next to each other. It lies outside the state.
+///
+/// Where the grid has at most 128 cells, a set also fits into a `u64` or a `u128`. The functions whose names end in
+/// `_small` take and return such a number, so that calls can stand in each other. These are the cells at most two steps
+/// from one:
+///
+///     let start: u128 = Grids.single_small(cell = map.cell(row = 5, column = 5))
+///     let near = grid.expand_small(grid.expand_small(start))
+///
+/// If the grid has more cells than the number has bits, no cell has a neighbor in them. To join, intersect and count
+/// numbers, use `|`, `&` and `popcount`. For one cell on 8x8 cells the tables of the module BitGrids take less time.
+module Grids
+import BitSets
+import Bits
+import Chance
+
+const word = bits(u64)
+const word_log2: u32 = tzcnt(bits(u64))
+
+/// The direction to the next column. Those of a pair differ in the lowest bit, so `direction ^ 1` leads back.
+export const right: u32 = 0
+/// The direction to the column before.
+export const left: u32 = 1
+/// The direction to the next row.
+export const down: u32 = 2
+/// The direction to the row before.
+export const up: u32 = 3
+/// The direction to the next row and the column before.
+export const down_left: u32 = 4
+/// The direction to the row before and the next column.
+export const up_right: u32 = 5
+/// The direction to the next row and the next column.
+export const down_right: u32 = 6
+/// The direction to the row before and the column before.
+export const up_left: u32 = 7
+
+/// How many directions lead over a side of a cell. They come first, and those over a corner follow.
+export const sides: u32 = up + 1
+/// How many directions there are.
+export const most_directions: u32 = up_left + 1
+
+const row_steps: [i32 in -1..=1; most_directions] = [0, 0, 1, -1, 1, -1, 1, -1]
+const column_steps: [i32 in -1..=1; most_directions] = [1, -1, 0, 0, -1, 1, 1, -1]
+
+// The most shifts of one direction. [lay_out] makes up to [most_crossings], and the limit for other shapes is a choice.
+const most_shifts: u32 = 64
+// A step stays on the grid, or crosses the end of a row, that of a column, or both.
+const most_crossings: u32 = 4
+
+/// Which cells exist and which lie next to each other. [lay_out] makes the usual ones.
+///
+/// In one direction, most cells lie the same number of bits before or after their neighbors. Where they do not, as at a
+/// joined edge, the direction has several shifts. Each cell has at most one neighbor in each direction.
+export struct Shape {
+  /// The cells that exist.
+  cells: &[u64]
+  /// The shifts of the first direction, then those of the second and so on. Each is one word with its distance, then
+  /// its landings, as many words as [cells].
+  shifts: &[u64]
+  /// How many directions there are.
+  directions: u32 = 0
+  /// How many shifts each direction has. A shift without landings fills up a direction that needs fewer.
+  shifts_each: u32 in 1..=most_shifts = 1
+}
+
+// A step in one direction for the cells whose neighbors lie [distance] bits after them, or before them if it is negative.
+// [landings] are the cells that it leads to.
+struct Shift { distance: i32 landings: &[u64] }
+
+// Returns the shift with this number, or `none` past the last.
+fn shift_at(of: &Shape, number: u64 in 0..1 << bits(u32)) -> Shift? {
+  let words = length(of.cells)
+  let start = number * (words + 1)
+  let distance = of.shifts[start] else { return none }
+  let landings = of.shifts[start + 1..start + 1 + words] else { return none }
+  return Shift(distance = wrap(i32(distance)), landings = landings)
+}
+
+// ---- Shapes
+
+// So the number of a cell and the distance between two fit in an `i32`.
+const longest_side = 1 << 15
+const most_cells = longest_side * longest_side
+
+/// Cells in rows and columns, with the rows from top to bottom. A cell has the number `row * columns + column`.
+export struct Rectangle {
+  /// How many rows there are.
+  rows: u32 in 1..=longest_side
+  /// How many columns there are.
+  columns: u32 in 1..=longest_side
+  /// How many directions there are, from [right] on: 4 for the sides, 8 for the corners too. 6 makes hexagons: in the
+  /// next row, the neighbors are those in the same column and in the column before.
+  directions: u32 in 1..=most_directions = sides
+  /// Whether the end of each row is joined to its start.
+  joins_rows: bool = false
+  /// Whether the end of each column is joined to its start.
+  joins_columns: bool = false
+}
+
+/// Returns the number of the cell in [row] and [column].
+export fn cell(of: Rectangle, row: u32 in 0..longest_side, column: u32 in 0..longest_side) -> u32 {
+  return row * of.columns + column
+}
+
+// Puts the cells from [first] up to [past] into [to]. What lies past the end of [to] is left out.
+fn add_run(to: &[u64], first: u32 in 0..=most_cells, past: u32 in 0..=most_cells) {
+  if first >= past { return }
+  let last = past - 1
+  let after_first = ~0u64 << (first % word)
+  let before_past: u64 = Bits.low_mask(count = last % word + 1)
+  for i in first / word..last / word + 1 {
+    let cells = (if i == first / word then after_first else ~0u64) & (if i == last / word then before_past else ~0u64)
+    to[i] = to[i] | cells else { return }
+  }
+}
+
+// The rows or the columns that a step leads to, from [first] up to [past].
+struct Span { first: u32 in 0..=longest_side past: u32 in 0..=longest_side }
+
+// Returns where [step] leads to on a side with [size] cells: past the joined ends if [joined], and within the side
+// otherwise.
+fn span(size: u32 in 1..=longest_side, step: i32 in -1..=1, joined: bool) -> Span {
+  if joined { return if step > 0 then Span(first = 0, past = 1) else Span(first = size - 1, past = size) }
+  return Span(first = if step > 0 then 1 else 0, past = if step < 0 then size - 1 else size)
+}
+
+/// Makes [of] the shape of the rows and columns of [rectangle], which it keeps in [memory]. Returns `false`, and
+/// changes nothing, if that is too short. It takes `words + directions * shifts * (words + 1)` words, where `words` is
+/// a 64th of the cells, rounded up, and `shifts` is 1 without joined edges, 4 with both edges joined and more than 4
+/// directions, and 2 otherwise.
+export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
+  let (rows, columns) = (rectangle.rows, rectangle.columns)
+  let (joins_rows, joins_columns) = (rectangle.joins_rows, rectangle.joins_columns)
+  let words = u64(rows * columns + word - 1) / word
+  let each: u32 in 1..=most_crossings = if not (joins_rows or joins_columns) then 1
+      else (if joins_rows and joins_columns and rectangle.directions > sides then most_crossings else 2)
+  let cells = &memory[0..words] else { return false }
+  let shifts = &memory[words..words + rectangle.directions * each * (words + 1)] else { return false }
+  for i in 0..words { cells[i] = 0 }
+  for i in 0..length(shifts) { shifts[i] = 0 }
+  add_run(to = cells, first = 0, past = rows * columns)
+  for direction in 0..rectangle.directions {
+    let (down_by, right_by) = (row_steps[direction], column_steps[direction])
+    var start = direction * each * (words + 1)
+    for joined in 0..most_crossings {
+      let (over_row, over_column) = (joined % 2 == 1, joined / 2 == 1)
+      if over_row and (right_by == 0 or not joins_rows) { continue }
+      if over_column and (down_by == 0 or not joins_columns) { continue }
+      let across = span(size = columns, step = right_by, joined = over_row)
+      let along = span(size = rows, step = down_by, joined = over_column)
+      let row_change = down_by - (if over_column then down_by * i32(rows) else 0)
+      let column_change = right_by - (if over_row then right_by * i32(columns) else 0)
+      let distance = row_change * i32(columns) + column_change
+      shifts[start] = wrap(u64(distance)) else { return false }
+      let landings = &shifts[start + 1..start + 1 + words] else { return false }
+      for row in along.first..along.past {
+        add_run(to = landings, first = row * columns + across.first, past = row * columns + across.past)
+      }
+      start += words + 1
+    }
+  }
+  of.cells = cells
+  of.shifts = shifts
+  of.directions = rectangle.directions
+  of.shifts_each = each
+  return true
+}
+
+/// Takes every cell out of the shape that is not in [cells]. No step leads to such a cell any more.
+export fn keep_only(of: &Shape, cells: [u64]) {
+  let own = of.cells
+  for i in 0..length(own) { own[i] = own[i] & (cells[i] else 0) }
+  of.leave_out_landings()
+}
+
+// Leaves out the landings on cells that do not exist.
+fn leave_out_landings(of: &Shape) {
+  let own = of.cells
+  for number in 0..of.shift_count() {
+    let shift = of.shift_at(number) else { return }
+    let landings = shift.landings
+    for i in 0..length(landings) { landings[i] = landings[i] & (own[i] else 0) }
+  }
+}
+
+/// Makes [of] a grid of hexagons with a middle cell and all cells at most [radius] steps from it, which it keeps in
+/// [memory]. The cells have the numbers that they have in a [Rectangle] with `2 * radius + 1` rows and columns and with
+/// 6 directions, and the middle cell lies in row and column [radius]. Returns `false`, and changes nothing, if [memory]
+/// is too short.
+export fn lay_out_hexagon(of: &Shape, radius: u32 in 0..longest_side / 2, memory: &[u64]) -> bool {
+  let side = 2 * radius + 1
+  if not of.lay_out(rectangle = Rectangle(rows = side, columns = side, directions = 6), memory = memory) {
+    return false
+  }
+  let cells = of.cells
+  for i in 0..length(cells) { cells[i] = 0 }
+  for row in 0..side {
+    // The columns whose sum with the row is at least [radius] and at most three times that.
+    let first = if row < radius then radius - row else 0
+    let past = if row > radius then side - (row - radius) else side
+    add_run(to = cells, first = row * side + first, past = row * side + past)
+  }
+  of.leave_out_landings()
+  return true
+}
+
+property(radius: u32 in 0..=tried_radius, direction: u32 in 0..most_directions) {
+  let hexagon = stack(Shape)
+  let side = 2 * radius + 1
+  let rectangle = Rectangle(rows = side, columns = side, directions = 6)
+  hexagon.lay_out_hexagon(radius = radius, memory = stack([u64; tried_memory]))
+  // The steps between two hexagons are the greatest of the changes in row, column and their sum.
+  let near = stack([u64; tried_words])
+  for cell in 0..side * side {
+    let (down_by, right_by) = (i32(cell / side) - i32(radius), i32(cell % side) - i32(radius))
+    if max(max(abs(down_by), abs(right_by)), abs(down_by + right_by)) <= radius { set(to = near, cell = cell) }
+  }
+  for cell in 0..side * side {
+    BitSets.contains(of = hexagon.cells, number = cell) == is_set(of = near, cell = cell)
+    if is_set(of = near, cell = cell) {
+      let next = hexagon.neighbor(cell = cell, direction = direction) else side * side
+      let wanted = walk(on = rectangle, existing = near, cell = cell, direction = direction) else side * side
+      next == wanted
+    }
+  }
+}
+
+// ---- Cells
+
+/// Returns the cell that lies next to [cell] in [direction], or `none` if there is none.
+export fn neighbor(on: &Shape, cell: u32, direction: u32) -> u32? {
+  for i in 0..on.shifts_each {
+    let shift = on.shift_at(u64(direction) * on.shifts_each + i) else { return none }
+    let next = i64(cell) + shift.distance
+    if next >= 0 and next <= greatest(u32) and BitSets.contains(of = shift.landings, number = next) { return next }
+  }
+  return none
+}
+
+property(by: Drawn, direction: u32 in 0..=most_directions) {
+  let trial = stack(Trial)
+  trial.prepare(by = by, memory = stack([u64; tried_memory]))
+  let on = trial.rectangle
+  let cells = by.rows * by.columns
+  for cell in 0..cells {
+    if not is_set(of = trial.existing, cell = cell) { continue }
+    let next = trial.shape.neighbor(cell = cell, direction = direction) else cells
+    let wanted = walk(on = on, existing = trial.existing, cell = cell, direction = direction) else cells
+    next == wanted
+  }
+}
+
+// ---- The rule itself, one cell at a time by its row and column. It knows no shifts and no landings, and the functions
+// below are tested against it on drawn grids.
+
+const tried_rows = 20
+const tried_columns = 70  // More than a word, and most widths up to it do not divide one.
+const tried_words: u32 = (tried_rows * tried_columns + word - 1) / word
+const tried_memory = tried_words + most_directions * most_crossings * (tried_words + 1)
+// Its rows and columns have fewer cells than [tried_words] hold.
+const tried_radius = 16
+const tried_steps = 5
+
+// A board for Go, on which the workloads play.
+const board: Rectangle = Rectangle(rows = 19, columns = 19)
+const board_cells: u32 = 19 * 19
+const board_words: u32 = (board_cells + word - 1) / word
+// Words for [lay_out], which needs 34 for the board.
+const board_memory: u32 = 64
+
+fn is_set(of: [u64], cell: u32) -> bool { return ((of[cell / word] else 0) >> (cell % word)) % 2 == 1 }
+
+fn set(to: &[u64], cell: u32) {
+  if is_set(of = to, cell = cell) { return }
+  to[cell / word] = wrap(to[cell / word] + (1 << u64(cell % word))) else { return }
+}
+
+// Returns the cell next to [cell] if it is one of [existing].
+fn walk(on: Rectangle, existing: [u64], cell: u32, direction: u32) -> u32? {
+  if direction >= on.directions { return none }
+  let (rows, columns) = (i32(on.rows), i32(on.columns))
+  var row = i32(cell / on.columns % longest_side)
+  var column = i32(cell % on.columns)
+  if direction == down or direction == down_left or direction == down_right { row += 1 }
+  if direction == up or direction == up_left or direction == up_right { row -= 1 }
+  if direction == right or direction == up_right or direction == down_right { column += 1 }
+  if direction == left or direction == up_left or direction == down_left { column -= 1 }
+  if on.joins_columns { row = if row == rows then 0 else if row == -1 then rows - 1 else row }
+  if on.joins_rows { column = if column == columns then 0 else if column == -1 then columns - 1 else column }
+  if row < 0 or row >= rows or column < 0 or column >= columns { return none }
+  let next = u32(row * columns + column)
+  return if is_set(of = existing, cell = next) then next else none
+}
+
+// What a test draws of a grid.
+struct Drawn {
+  rows: u32 in 1..=tried_rows
+  columns: u32 in 1..=tried_columns
+  directions: u32 in 1..=most_directions
+  joins_rows: bool
+  joins_columns: bool
+  seed: u64
+}
+
+// A drawn grid, with a set of its cells and another set.
+struct Trial {
+  shape: Shape
+  rectangle: Rectangle = Rectangle(rows = 1, columns = 1)
+  existing: [u64; tried_words]
+  cells: [u64; tried_words]
+  others: [u64; tried_words]
+}
+
+// Draws about one, two or three cells of four, or a single cell, or all: five ways.
+fn draw(to: &[u64], from: [u64], cells: u32 in 1.., seed: u64) {
+  let few = Chance.splitmix64(seed = seed, index = 1u64)
+  let way = few % 5
+  if way == 0 {
+    let one = u32(few >> bits(u32)) % cells
+    if is_set(of = from, cell = one) { set(to = to, cell = one) }
+    return
+  }
+  for i in 0..length(to) {
+    let a = Chance.splitmix64(seed = seed, index = 2 * i + 2)
+    let b = Chance.splitmix64(seed = seed, index = 2 * i + 3)
+    let drawn = if way == 1 then ~0u64 else if way == 2 then a & b else if way == 3 then a else a | b
+    to[i] = drawn & (from[i] else 0)
+  }
+}
+
+fn prepare(of: &Trial, by: Drawn, memory: &[u64]) -> bool {
+  let rectangle = Rectangle(
+    rows = by.rows,
+    columns = by.columns,
+    directions = by.directions,
+    joins_rows = by.joins_rows,
+    joins_columns = by.joins_columns,
+  )
+  let seed = by.seed
+  let cells = by.rows * by.columns
+  let whole = stack([u64; tried_words])
+  for i in 0..cells { set(to = whole, cell = i) }
+  of.rectangle = rectangle
+  if not lay_out(of = &of.shape, rectangle = rectangle, memory = memory) { return false }
+  // One grid of three has holes.
+  if seed % 3 == 0 {
+    draw(to = &of.existing, from = whole, cells = cells, seed = Chance.splitmix64(seed = seed, index = 1u64))
+    keep_only(of = &of.shape, cells = of.existing)
+  } else {
+    of.existing = whole
+  }
+  draw(to = &of.cells, from = of.existing, cells = cells, seed = Chance.splitmix64(seed = seed, index = 2u64))
+  draw(to = &of.others, from = of.existing, cells = cells, seed = Chance.splitmix64(seed = seed, index = 3u64))
+  return true
+}
+
+// ---- Sets as views of words
+
+fn shift_count(of: &Shape) -> u32 { return sat(of.directions * of.shifts_each) }
+
+// Adds to [to] where the cells in [cells] get to by [shift], if they get to a cell in [within]. Returns the added cells of
+// all words joined, which is 0 if [to] held them already. [to] and [cells] may be the same set. Then a cell that was added
+// may count as one of [cells] or not.
+fn add_shifted(to: &[u64], cells: [u64], shift: Shift, within: [u64]) -> u64 {
+  // A distance is a number of whole words, rounded down, and up to 63 bits more. So a word of the result takes the
+  // upper bits of one word and the lower bits of the word before it. These go down by 1 and by `rest`, since for whole
+  // words that is 64 bits, more than one shift can do.
+  let words = shift.distance >> word_log2
+  let by = u64(shift.distance & (word - 1))
+  let rest = word - 1 - by
+  let skip = u64(max(words, 0))
+  let lost = u64(max(-words, 0))
+  let sums = &to[skip..] else { return 0 }
+  let landings = shift.landings[skip..] else { return 0 }
+  let allowed = within[skip..] else { return 0 }
+  var before = if lost > 0 then (cells[lost - 1] else 0) else 0
+  let from = cells[min(lost, length(cells))..]
+  let paired = min(min(length(sums), length(from)), min(length(landings), length(allowed)))
+  var added: u64 = 0
+  for i in 0..paired {
+    let here = from[i]
+    let more = ((here << by) | (before >> 1 >> rest)) & landings[i] & allowed[i] & ~sums[i]
+    before = here
+    sums[i] = sums[i] | more
+    added = added | more
+  }
+  // The word after the last one still takes the upper bits of the last.
+  if paired < length(sums) and paired < length(landings) and paired < length(allowed) {
+    let more = (before >> 1 >> rest) & landings[paired] & allowed[paired] & ~sums[paired]
+    sums[paired] = sums[paired] | more
+    added = added | more
+  }
+  return added
+}
+
+/// Adds to [to] the cells one step from [cells] in [direction]. The two must not overlap.
+export fn shift(on: &Shape, to: &[u64], cells: [u64], direction: u32) {
+  for i in 0..on.shifts_each {
+    let shift = on.shift_at(u64(direction) * on.shifts_each + i) else { return }
+    let _ = add_shifted(to = to, cells = cells, shift = shift, within = on.cells)
+  }
+}
+
+property(by: Drawn, direction: u32 in 0..=most_directions) {
+  let trial = stack(Trial)
+  trial.prepare(by = by, memory = stack([u64; tried_memory]))
+  let on = trial.rectangle
+  let cells = by.rows * by.columns
+  let wanted = stack([u64; tried_words])
+  let stayed = stack([u64; tried_words])
+  for cell in 0..cells {
+    if not is_set(of = trial.cells, cell = cell) { continue }
+    if let next = walk(on = on, existing = trial.existing, cell = cell, direction = direction) {
+      set(to = wanted, cell = next)
+      set(to = stayed, cell = cell)
+    }
+  }
+  let there = stack([u64; tried_words])
+  trial.shape.shift(to = there, cells = trial.cells, direction = direction)
+  there == wanted
+  // A step back leads to where the step there began.
+  let back = stack([u64; tried_words])
+  trial.shape.shift(to = back, cells = there, direction = direction ^ 1)
+  direction ^ 1 >= on.directions or back == stayed
+}
+
+// A set on [board], with about half of the cells.
+workload(cells: u64x3, more: u64x3, direction: u32 in 0..sides) {
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
+  shift(
+    on = &grid,
+    to = stack([u64; board_words]),
+    cells = [cells.x, cells.y, cells.z, more.x, more.y, more.z],
+    direction = direction,
+  )
+}
+
+/// Adds [cells] and all their neighbors to [to]. The two must not overlap.
+export fn expand(on: &Shape, to: &[u64], cells: [u64]) {
+  for i in 0..min(length(to), length(cells)) { to[i] = to[i] | cells[i] }
+  for number in 0..on.shift_count() {
+    let shift = on.shift_at(number) else { return }
+    let _ = add_shifted(to = to, cells = cells, shift = shift, within = on.cells)
+  }
+}
+
+property(by: Drawn) {
+  let trial = stack(Trial)
+  trial.prepare(by = by, memory = stack([u64; tried_memory]))
+  let on = trial.rectangle
+  let cells = by.rows * by.columns
+  let wanted = stack([u64; tried_words])
+  let joined = stack([u64; tried_words])
+  joined = trial.cells
+  for cell in 0..cells {
+    if not is_set(of = trial.cells, cell = cell) { continue }
+    set(to = wanted, cell = cell)
+    for direction in 0..most_directions {
+      let next = walk(on = on, existing = trial.existing, cell = cell, direction = direction) else { continue }
+      set(to = wanted, cell = next)
+    }
+  }
+  let expanded = stack([u64; tried_words])
+  trial.shape.expand(to = expanded, cells = trial.cells)
+  expanded == wanted
+  for direction in 0..most_directions { trial.shape.shift(to = joined, cells = trial.cells, direction = direction) }
+  expanded == joined
+}
+
+// On an open grid, the cells within some steps are those at most so far away: with 4 directions by rows and columns
+// together, with 8 by the greater of both, and with 6 by the greatest of the three axes of a hexagon.
+property(by: Drawn, start: u32, steps: u32 in 0..=tried_steps) {
+  let shape = stack(Shape)
+  let directions = by.directions / 3 * 2 + sides  // 4, 6 or 8
+  let rectangle = Rectangle(rows = by.rows, columns = by.columns, directions = directions)
+  shape.lay_out(rectangle = rectangle, memory = stack([u64; tried_memory]))
+  let cells = by.rows * by.columns
+  let near = stack([[u64; tried_words]; tried_steps + 1])
+  set(to = near[0], cell = start % cells)
+  for i in 0..steps { shape.expand(to = near[i + 1], cells = near[i]) }
+  for cell in 0..cells {
+    let down_by = i32(cell / by.columns) - i32(start % cells / by.columns)
+    let right_by = i32(cell % by.columns) - i32(start % cells % by.columns)
+    let (tall, wide) = (abs(down_by), abs(right_by))
+    let distance = if directions == sides then tall + wide
+        else (if directions == most_directions then max(tall, wide) else max(max(tall, wide), abs(down_by + right_by)))
+    BitSets.contains(of = near[steps], number = cell) == (distance <= steps)
+  }
+}
+
+/// Adds to [to] what each of [cells] reaches by steps in [direction]: every cell up to the first one in [taken], and
+/// that cell too. On a joined edge it may come round to the cell where it began, and reaches that too.
+///
+/// The time grows with the steps of all [cells], and not with the size of the grid.
+export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u32) {
+  var next: u32 = 0    // The word to read next,
+  var before: u64 = 0  // the number of the first cell of the word before it,
+  var rest: u64 = 0    // and the cells of that word which are still to come.
+  while true bound greatest(u32) {
+    if rest == 0 {
+      rest = cells[next] else { return }
+      before = u64(next) * word
+      next = sat(next + 1)
+      continue
+    }
+    let start = wrap(before + tzcnt(rest))
+    rest = rest & wrap(rest - 1)
+    if start > greatest(u32) { return }
+    var cell = u32(start)
+    for _ in 0..most_cells {
+      cell = on.neighbor(cell = cell, direction = direction) else { break }
+      BitSets.add(to = to, number = cell)
+      if cell == start or BitSets.contains(of = taken, number = cell) { break }
+    }
+  }
+}
+
+property(by: Drawn, direction: u32 in 0..=most_directions) {
+  let trial = stack(Trial)
+  trial.prepare(by = by, memory = stack([u64; tried_memory]))
+  let on = trial.rectangle
+  let cells = by.rows * by.columns
+  let wanted = stack([u64; tried_words])
+  for start in 0..cells {
+    if not is_set(of = trial.cells, cell = start) { continue }
+    var cell = start
+    for _ in 0..cells {
+      cell = walk(on = on, existing = trial.existing, cell = cell, direction = direction) else { break }
+      set(to = wanted, cell = cell)
+      if is_set(of = trial.others, cell = cell) { break }
+    }
+  }
+  let traced = stack([u64; tried_words])
+  trial.shape.trace(to = traced, cells = trial.cells, taken = trial.others, direction = direction)
+  traced == wanted
+}
+
+// One cell of [board]. About a quarter of the others are taken.
+workload(cell: u32 in 0..board_cells, taken: u64x3, more: u64x3, also: u64x3, last: u64x3, direction: u32 in 0..sides) {
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
+  let one = stack([u64; board_words])
+  BitSets.add(to = one, number = cell)
+  let x = taken & also
+  let y = more & last
+  trace(
+    on = &grid,
+    to = stack([u64; board_words]),
+    cells = one,
+    taken = [x.x, x.y, x.z, y.x, y.y, y.z],
+    direction = direction,
+  )
+}
+
+/// Adds to [cells] all cells that can be reached from them by steps through cells in [through], in any direction. The
+/// cells where it begins stay, whether they are in [through] or not.
+export fn flood(on: &Shape, cells: &[u64], through: [u64]) {
+  let shifts = on.shift_count()
+  // Each round but the last adds a cell.
+  for _ in 0..=most_cells {
+    var added: u64 = 0
+    for number in 0..shifts {
+      let shift = on.shift_at(number) else { return }
+      added = added | add_shifted(to = cells, cells = cells, shift = shift, within = through)
+    }
+    if added == 0 { return }
+  }
+}
+
+property(by: Drawn) {
+  let trial = stack(Trial)
+  trial.prepare(by = by, memory = stack([u64; tried_memory]))
+  let on = trial.rectangle
+  let cells = by.rows * by.columns
+  let wanted = stack([u64; tried_words])
+  let waiting = stack([u32; tried_rows * tried_columns + 1])
+  for start in 0..cells {
+    if not is_set(of = trial.cells, cell = start) or is_set(of = wanted, cell = start) { continue }
+    set(to = wanted, cell = start)
+    waiting[0] = start
+    var count: u32 = 1
+    // Each cell waits once, and the loop needs one round more to end.
+    while count > 0 bound tried_rows * tried_columns + 1 {
+      count -= 1
+      let cell = waiting[count] else { break }
+      for direction in 0..most_directions {
+        let next = walk(on = on, existing = trial.existing, cell = cell, direction = direction) else { continue }
+        if not is_set(of = trial.others, cell = next) or is_set(of = wanted, cell = next) { continue }
+        set(to = wanted, cell = next)
+        waiting[count] = next else { break }
+        count = min(count + 1, tried_rows * tried_columns)
+      }
+    }
+  }
+  let flooded = stack([u64; tried_words])
+  flooded = trial.cells
+  trial.shape.flood(cells = flooded, through = trial.others)
+  flooded == wanted
+  trial.shape.flood(cells = flooded, through = trial.others)
+  flooded == wanted
+}
+
+// One cell of [board], through about half of the others.
+workload(cell: u32 in 0..board_cells, through: u64x3, more: u64x3) {
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
+  let group = stack([u64; board_words])
+  BitSets.add(to = group, number = cell)
+  flood(on = &grid, cells = group, through = [through.x, through.y, through.z, more.x, more.y, more.z])
+}
+
+/// Turns [cells] into its complement: all other cells that exist.
+export fn complement(on: &Shape, cells: &[u64]) {
+  for i in 0..length(cells) { cells[i] = ~cells[i] & (on.cells[i] else 0) }
+}
+
+property(by: Drawn) {
+  let trial = stack(Trial)
+  trial.prepare(by = by, memory = stack([u64; tried_memory]))
+  let on = trial.rectangle
+  let cells = by.rows * by.columns
+  let rest = stack([u64; tried_words])
+  rest = trial.cells
+  trial.shape.complement(cells = rest)
+  for cell in 0..tried_words * word {
+    let is_other = is_set(of = trial.existing, cell = cell) and not is_set(of = trial.cells, cell = cell)
+    is_set(of = rest, cell = cell) == is_other
+  }
+}
+
+// ---- Sets as numbers
+
+// Returns the cells of a set that `T` has bits for.
+fn number(of: [u64]) -> T where T in u64, u128 { return wrap((u128(of[1] else 0) << word) | (of[0] else 0)) }
+
+property(of: [u64], i: u32 in 0..bits(T)) {
+  let cells: T = number(of = of)
+  ((cells >> i) % 2 == 1) == is_set(of = of, cell = i)
+}
+
+/// Returns the set with only this cell, or the empty set if `T` has no bit for it.
+export fn single_small(cell: u32) -> T where T in u64, u128 { return if cell < bits(T) then T(1) << cell else 0 }
+
+property(cell: u32 in 0..2 * bits(T), i: u32 in 0..bits(T)) {
+  let cells: T = single_small(cell = cell)
+  ((cells >> i) % 2 == 1) == (i == cell)
+}
+
+// Returns the shifts of the directions from [first] up to [past], or none of them if the grid has more cells than [bits].
+fn shifts_small(on: &Shape, first: u64 in 0..1 << bits(u32), past: u64 in 0..=1 << bits(u32), bits: u64) -> [u64] {
+  let each = on.shifts_each * (length(on.cells) + 1)
+  if length(on.cells) * word > bits { return [] }
+  return on.shifts[first * each..past * each] else []
+}
+
+// Returns where [cells] get to by at least one of [shifts], in each of which the landings take [words] words.
+fn moved(cells: T, shifts: [u64], words: u64) -> T where T in u64, u128 {
+  if words == 0 { return 0 }
+  let each = words + 1
+  var found: T = 0
+  var rest = shifts
+  while length(rest) >= each bound greatest(u32) {
+    // Turning the number moves cells both ways. What comes in at the other end is no landing, since it lies as many
+    // cells from its start as `T` has bits less the distance.
+    let turn = u32(rest[0] % bits(T))
+    let landings: T = number(of = rest[1..each])
+    found = found | (((cells << turn) | (cells >> ((bits(T) - turn) % bits(T)))) & landings)
+    rest = rest[each..]
+  }
+  return found
+}
+
+/// Returns the cells one step from [cells] in [direction].
+export fn shift_small(on: &Shape, cells: T, direction: u32) -> T where T in u64, u128 {
+  let shifts = on.shifts_small(first = direction, past = u64(direction) + 1, bits = bits(T))
+  return moved(cells = cells, shifts = shifts, words = length(on.cells))
+}
+
+/// Returns [cells] with all their neighbors.
+export fn expand_small(on: &Shape, cells: T) -> T where T in u64, u128 {
+  let shifts = on.shifts_small(first = 0, past = on.directions, bits = bits(T))
+  return cells | moved(cells = cells, shifts = shifts, words = length(on.cells))
+}
+
+/// Returns what [cells] reach by steps in [direction]: every cell up to the first one in [taken], and that cell too. On
+/// a joined edge a step may come round to the cell where it began, and reaches that too.
+export fn trace_small(on: &Shape, cells: T, taken: T, direction: u32) -> T where T in u64, u128 {
+  let shifts = on.shifts_small(first = direction, past = u64(direction) + 1, bits = bits(T))
+  let words = length(on.cells)
+  var reached = moved(cells = cells, shifts = shifts, words = words)
+  // Each round but the last adds a cell.
+  for _ in 0..bits(T) {
+    let next = reached | moved(cells = reached & ~taken, shifts = shifts, words = words)
+    if next == reached { break }
+    reached = next
+  }
+  return reached
+}
+
+/// Returns [cells] with all cells that can be reached from them by steps through cells in [through], in any direction.
+/// The cells where it begins stay, whether they are in [through] or not.
+export fn flood_small(on: &Shape, cells: T, through: T) -> T where T in u64, u128 {
+  let shifts = on.shifts_small(first = 0, past = on.directions, bits = bits(T))
+  let words = length(on.cells)
+  var reached = cells
+  // Each round but the last adds a cell.
+  for _ in 0..bits(T) {
+    let next = reached | (moved(cells = reached, shifts = shifts, words = words) & through)
+    if next == reached { break }
+    reached = next
+  }
+  return reached
+}
+
+/// Returns the complement of [cells]: all other cells that exist.
+export fn complement_small(on: &Shape, cells: T) -> T where T in u64, u128 { return number(of = on.cells) & ~cells }
+
+// The numbers hold what the views hold, on a grid whose cells all fit.
+property(by: Drawn, direction: u32 in 0..=most_directions, unused: T) {
+  let trial = stack(Trial)
+  let drawn = Drawn(
+    rows = by.rows,
+    columns = min(by.columns, bits(T) / by.rows),
+    directions = by.directions,
+    joins_rows = by.joins_rows,
+    joins_columns = by.joins_columns,
+    seed = by.seed,
+  )
+  trial.prepare(by = drawn, memory = stack([u64; tried_memory]))
+  let shape = &trial.shape
+  let cells: T = number(of = trial.cells)
+  let others: T = number(of = trial.others)
+  let shifted = stack([u64; tried_words])
+  shape.shift(to = shifted, cells = trial.cells, direction = direction)
+  shape.shift_small(cells = cells, direction = direction) == number(of = shifted)
+  let expanded = stack([u64; tried_words])
+  shape.expand(to = expanded, cells = trial.cells)
+  shape.expand_small(cells) == number(of = expanded)
+  let traced = stack([u64; tried_words])
+  shape.trace(to = traced, cells = trial.cells, taken = trial.others, direction = direction)
+  shape.trace_small(cells = cells, taken = others, direction = direction) == number(of = traced)
+  let flooded = stack([u64; tried_words])
+  flooded = trial.cells
+  shape.flood(cells = flooded, through = trial.others)
+  shape.flood_small(cells = cells, through = others) == number(of = flooded)
+  // Bits that belong to no cell do no harm here.
+  let rest = stack([u64; tried_words])
+  rest = trial.cells
+  shape.complement(rest)
+  shape.complement_small(cells | (unused & ~number(of = trial.existing))) == number(of = rest)
+}
+
+const hexagons: Rectangle = Rectangle(rows = 11, columns = 11, directions = 6)
+
+example {
+  let grid = stack(Shape)
+  grid.lay_out(rectangle = board, memory = stack([u64; 34]))
+  not grid.lay_out(rectangle = board, memory = stack([u64; 33]))
+  // The four corners of the grid are connected through the edge and not through the rest.
+  let edge = stack([u64; board_words])
+  for i in 0..19 {
+    BitSets.add(to = edge, number = board.cell(row = 0, column = i))
+    BitSets.add(to = edge, number = board.cell(row = 18, column = i))
+    BitSets.add(to = edge, number = board.cell(row = i, column = 0))
+    BitSets.add(to = edge, number = board.cell(row = i, column = 18))
+  }
+  let group = stack([u64; board_words])
+  BitSets.add(to = group, number = 0)
+  grid.flood(cells = group, through = edge)
+  BitSets.count(of = group) == 72
+  grid.expand_small(1u64) == 1
+  grid.lay_out(rectangle = hexagons, memory = stack([u64; 64]))
+  let start: u128 = single_small(cell = hexagons.cell(row = 5, column = 5))
+  popcount(grid.expand_small(grid.expand_small(start))) == 19
+}

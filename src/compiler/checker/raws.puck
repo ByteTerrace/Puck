@@ -1,0 +1,238 @@
+/// What only a raw module declares: words that all threads share, and functions that are not Puck's own.
+///
+///     cell known                                                   // address @known
+///     foreign c { fn munmap(address: ptr, length: u64) -> i32 }    // callptr c %at(%address, %length) -> (i32)
+///     foreign sysv "libc.so.6" {
+///       fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open"   // call @sys_open(%path, %flags) -> (i32)
+///     }
+///     foreign sysv { fn heard(signal: i32) { } }                   // fn @heard(%signal: i32) inbound sysv
+///
+/// A foreign function without a library is only what a call through an address looks like: each call says in `at` where
+/// the function lies. One with a library is a function of another module, with what the linker asks of it. One with a
+/// block is written here, and foreign code calls it at its address. What foreign code is called for may write whatever
+/// it can reach.
+module Raws
+import Bounds
+import Checking
+import Imports
+import Kinds
+import Pir
+import TellEffects
+import Places
+import Records
+import Spans
+import TellDeclared
+import TellFlow
+import TellTypes
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// Has [name] stand for a word of its own, which lies as long as the program runs.
+export positional fn declare_cell(c: &Checking.Checking, name: u32, node: u32) {
+  if not c.is_raw { let _ = TellFlow.raw_only(&c, node) }
+  c.mean(name, .cell, c.module.cells.count)
+  c.kept.push(&c.module.cells, c.symbol(name))
+}
+
+/// Whether the module [node] is only for one system: it begins a program, has functions of a library, or implements
+/// what an interface asks of each system.
+export positional fn reaches_os(c: &Checking.Checking, node: u32) -> bool {
+  if c.child(node, .Entry) != nowhere { return true }
+  if c.is_platform { return true }
+  var one = c.first(node)
+  while one != nowhere bound Views.most {
+    if c.kind(one) == .Foreign and has_library(&c, one) { return true }
+    one = c.after(node, one)
+  }
+  return false
+}
+
+// Whether the block [all] says in which library its functions are.
+positional fn has_library(c: &Checking.Checking, all: u32) -> bool { return c.word(all, 2) != "{" }
+
+// How the functions of the block [all] are called.
+positional fn convention(c: &Checking.Checking, all: u32) -> Pir.Convention? {
+  let text = c.word(all, 1)
+  if text == "c" { return .c }
+  if text == "puck" { return .puck }
+  if text == "sysv" { return .sysv }
+  return if text == "win64" then .win64 else none
+}
+
+/// Stops the checker if there can be no block of foreign functions as [all] begins, whether it has functions or not.
+export positional fn begins(c: &Checking.Checking, all: u32) {
+  if not c.is_raw { let _ = TellFlow.raw_only(&c, all) }
+  let by = convention(&c, all) else {
+    TellDeclared.bad_convention(&c, all, false)
+    return
+  }
+  if by == .puck and has_library(&c, all) { TellDeclared.bad_convention(&c, all, true) }
+  let is_fixed = by == .sysv or by == .win64
+  if is_fixed and not c.reaches_os { TellEffects.foreign_block(&c, all, all, true) }
+}
+
+/// Has [name] stand for the function [node] in the block [all] of foreign ones, which [begins] right.
+export positional fn declare_foreign(c: &Checking.Checking, name: u32, node: u32, all: u32) {
+  let by = convention(&c, all) else { return }
+  let from_library = has_library(&c, all)
+  let is_variadic = is_open(&c, node)
+  if c.child(node, .Block) != nowhere {
+    // The code of a module runs on each system, and those of C differ.
+    if by == .c or is_variadic { TellEffects.foreign_block(&c, node, all, false) }
+    let own = Checking.Function(
+      name = name,
+      node = node,
+      is_positional = c.word(node, 0) == "positional",
+      effect = .node,
+      inbound = by,
+      outside = "",
+    )
+    c.mean(name, .function, c.kept.put(&c.functions, own))
+    return
+  }
+  if is_variadic and by == .puck { TellTypes.variadic(&c, node) }
+  var to = Checking.Foreign(
+    node = node,
+    convention = by,
+    has_library = from_library,
+    is_variadic = is_variadic,
+    symbol = name,
+  )
+  if from_library { to.library = c.name(c.tree.tokens.value(wrap(c.tree.node(all).first + 2))) }
+  let last = c.part(node, sat(c.count(node) - 1))
+  var at = c.tree.node(last).end
+  if behind(&c, node, at, "as") {
+    to.symbol = c.name(c.tree.tokens.value(wrap(at + 1)))
+    wrap(at += 2)
+  }
+  if behind(&c, node, at, "version") {
+    to.version = c.name(c.tree.tokens.value(wrap(at + 1)))
+    to.versioned = true
+  }
+  c.mean(name, .foreign, c.kept.put(&c.foreigns, to))
+}
+
+// Whether the word at the token [at] of the item [node] is [text].
+positional fn behind(c: &Checking.Checking, node: u32, at: u32, text: [u8]) -> bool {
+  return at < c.tree.node(node).end and c.tree.tokens.text(at) == text
+}
+
+// Whether the list of the parameters of [node] ends with `...`.
+positional fn is_open(c: &Checking.Checking, node: u32) -> bool {
+  let list = c.child(node, .Parameters)
+  return list != nowhere and c.tree.tokens.text(sat(c.tree.node(list).end - 2)) == "..."
+}
+
+/// Gives each foreign function a row behind the functions of this module, as those of others have.
+export positional fn place(c: &Checking.Checking) {
+  for k in 0..c.foreigns.count {
+    let to = &c.foreigns.used()[k] else { break }
+    let is_positional = c.word(to.node, 0) == "positional"
+    let own = Checking.Function(
+      name = c.name(c.word(to.node, if is_positional then 2 else 1)),
+      is_positional = is_positional,
+      is_said = true,
+      effect = .node,
+      outside = "foreign code",
+      is_bare = true,
+    )
+    to.function = c.kept.put(&c.functions, own)
+  }
+}
+
+/// Stops the checker if foreign code cannot call the function [at], which is written here.
+export positional fn entered(c: &Checking.Checking, at: u32) {
+  let own = c.functions.get(at) else { return }
+  for param in c.params_of(own.params) {
+    if not crosses(&c, param.type, true) { TellTypes.foreign_parameter(&c, own.node, param.name) }
+  }
+  if own.gives.type != 0 and not crosses(&c, own.gives, false) {
+    TellTypes.foreign_type(&c, c.after(own.node, c.child(own.node, .Parameters)))
+  }
+}
+
+/// Whether foreign code knows values of the type [to]: a number of up to 64 bits, or an address. One that [comes] from
+/// there can be any that the type has room for, so the type may not say more.
+export positional fn crosses(c: &Checking.Checking, to: Checking.Said, comes: bool) -> bool {
+  let is = c.row(to.type).is
+  let is_plain = is.form == .plain and is.lanes == 1
+  let is_other = is.form == .reference or is.form == .special or (is.form == .choice and is.marks & .optional == .none)
+  if not is_plain and (comes or not is_other) { return false }
+  let all = Records.leaves(&c, to.type)
+  let kind = (c.numbers.get(all.at) else to).kind
+  let is_whole = kind == .ptr or kind == .float32 or to.limits == Bounds.full(kind)
+  return all.count == 1 and has(kind) and (is_whole or not comes)
+}
+
+// Whether a number of [kind] fits a register, in which foreign code looks for it.
+positional fn has(kind: Kinds.Kind) -> bool {
+  let is_known = kind.is_integer() or kind.is_fixed() or kind == .bool or kind == .ptr or kind == .float32
+  return is_known and kind.bytes() <= 8
+}
+
+/// Whether [found] can follow the arguments that a foreign function names. C makes a `double` of a `float` there.
+export positional fn follows(c: &Checking.Checking, found: Checking.Found) -> bool {
+  let is = c.row(found.type).is
+  return is.form == .plain and is.lanes == 1 and has(found.kind) and found.kind != .float32
+}
+
+/// The address of the cell [at].
+export positional fn cell(c: &Checking.Checking, at: u32) -> Checking.Found {
+  c.reaches()
+  // Threads that no test begins may write there.
+  c.leaves_tests()
+  let step = Pir.Step(op = .address, symbol = c.module.cells.get(at) else 0)
+  let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+  return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+}
+
+/// What the foreign function [at] gives. Its arguments are the [Checking.Checking.args] from [from] on.
+export positional fn call(c: &Checking.Checking, at: u32, from: u32) -> Checking.Found {
+  let to = c.foreigns.get(at) else { return Checking.Found() }
+  let own = c.functions.get(to.function) else { return Checking.Found() }
+  c.leaves_tests()
+  let traits: Pir.Traits = if to.is_variadic then .variadic else .none
+  var row = Pir.Step(op = .call_pointer, convention = to.convention, traits = traits)
+  if to.has_library {
+    c.leaves_simulation()
+    use(&c, to, own)
+    c.kept.push(&c.calls, to.function)
+    row = Pir.Step(op = .call, symbol = c.symbol(own.name))
+  } else {
+    c.reaches()
+  }
+  Places.forget(&c)
+  let reads = Checking.args_of(&c, from, c.args.count)
+  let results = Records.fresh(&c, own.gives, c.labels.r, false)
+  let made = Checking.args_of(&c, results.at, c.args.count)
+  let step = c.draft.code.append(row, reads, made, c.draft.region)
+  c.kept.push(&c.calling, Checking.Called(step = step, at = to.function))
+  let found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, own.gives, made, step)
+  c.args.truncate(from)
+  return found
+}
+
+// Puts the function [to] among those of others that the code of this module calls.
+positional fn use(c: &Checking.Checking, to: Checking.Foreign, own: Checking.Function) {
+  if own.is_used { return }
+  if let one = &c.functions.used()[to.function] { one.is_used = true }
+  let m = &c.module
+  let takes = m.types.count
+  for one in c.params_of(own.params) { Imports.types(&c, one.type.type) }
+  let gives = m.types.count
+  Imports.types(&c, own.gives.type)
+  let row = Pir.External(
+    name = c.symbol(own.name),
+    convention = to.convention,
+    effect = .node,
+    variadic = to.is_variadic,
+    versioned = to.versioned,
+    library = c.symbol(to.library),
+    symbol = c.symbol(to.symbol),
+    version = if to.versioned then c.symbol(to.version) else 0,
+    takes = Spans.since(at = takes, end = gives),
+    gives = Spans.since(at = gives, end = m.types.count),
+  )
+  c.kept.push(&m.externals, row)
+}

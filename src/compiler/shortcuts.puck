@@ -1,0 +1,545 @@
+/// Sends each path past the tests that it answers, straight to where they lead.
+///
+/// Structured code joins the arms of a choice, or the ways out of a loop, before it tests which one it took. On the
+/// path from one arm that value is a constant or a comparison that was just made: the arm goes where the test would
+/// send it, or makes the comparison its own jump (Mueller and Whalley, Avoiding Conditional Branches by Code
+/// Replication, PLDI 1995). A path passes over labels, copies and tests alone, and over what turns a truth value that
+/// it knows, and so repeats nothing but the copies that are still read. It never passes the head of a loop, which would
+/// then have two.
+module Shortcuts
+import BitSets
+import Lists
+import Lives
+import Machine
+import Operations
+import Pir
+import Revisions
+
+// How far a path is followed, and how far back what a value holds is looked for. Both keep the time in proportion.
+const reach: u32 = 48
+
+// Each round leaves values that only one constant reaches any more, whose tests the next one takes out.
+const rounds: u32 = 4
+
+// A copy that a path makes.
+struct Copy { to: i32 from: Operations.Operand }
+
+// What a value holds wherever it is read: nothing known, one constant, or more than that.
+enum Held: u8 {
+  nothing = 0
+  one = 1
+  more = 2
+}
+
+// Where a path leads past the tests that it answers.
+struct Way {
+  found: bool
+  to: u32              // The operation at which it goes on,
+  otherwise: u32       // and the one it jumps to unless the test holds.
+  test: u32            // The comparison that it makes its jump, or Machine.nothing,
+  holds: bool          // whether that or its opposite sends it on,
+  guessed: bool        // and whether data decides it.
+  copies: u32          // Its copies, from this one on.
+  count: u32
+  at: u32
+}
+
+struct Search {
+  r: Revisions.Revision
+  machine: Machine.Function    // The operations as [Lives] sees them.
+  flow: Lives.Flow
+  places: &[u32]       // By label the operation that is there,
+  blocks: &[u32]       // by operation the block that begins there,
+  held: &[Held]        // by value what it holds,
+  constants: &[u64]    // and that constant.
+  puts: &[Operations.Operand]  // By value what the path has put there, where the stamp is that of the path.
+  stamps: &[u32]
+  changed: &[u32]      // The same for the values that changed since a comparison.
+  path: u32
+  written: Lists.List(i32)     // The values that the path has put something into, in that order.
+  given: Lists.List(Operations.Operand)
+  copies: Lists.List(Copy)
+  labels: &[u32]       // By operation the label that is put before it, or Machine.nothing.
+}
+
+const no_way: Way = Way(
+  found = false,
+  to = 0,
+  otherwise = 0,
+  test = Machine.nothing,
+  holds = false,
+  guessed = false,
+  copies = 0,
+  count = 0,
+  at = 0,
+)
+
+/// Shortens the paths of `r`. Returns `false` if there is no room.
+export positional fn run(r: &Revisions.Revision) -> bool {
+  for _ in 0..rounds {
+    let was = r.labels
+    let some = shorten(&r) else { return false }
+    if not some { break }
+    if was > r.labels { return false }
+  }
+  return not r.supply.short
+}
+
+// The operations of `r` as steps, which say no more than what reads and writes a value and where jumps lead.
+positional fn look(r: &Revisions.Revision, m: &Machine.Function, flow: &Lives.Flow) -> bool {
+  let all = r.operations.used()
+  let steps: &[Machine.Step] = r.supply.zeros(length(all))
+  let operands: &[Machine.Operand] = r.supply.zeros(r.operands.count)
+  if length(steps) != length(all) { return false }
+  let own = r.operands.used()
+  for k in 0..min(length(operands), length(own)) {
+    let value = own[k].value
+    operands[k] = Machine.Operand(if value >= 0 then u32(value) else Machine.nothing)
+  }
+  for i in 0..length(all) {
+    let o = all[i]
+    steps[i] = Machine.Step(
+      first = o.first,
+      defines = o.defines,
+      uses = o.uses,
+      label = wrap(u32(o.number & 0x7FFFFFFF)),
+      what = Operations.what_of(o.code),
+    )
+  }
+  m.steps = steps
+  m.operands = operands
+  m.shapes = r.shapes
+  m.labels = r.labels
+  return flow.flow(&m, &r.supply)
+}
+
+// By label where it is.
+positional fn place_labels(r: &Revisions.Revision) -> [u32]? {
+  let places: &[u32] = r.supply.zeros(r.labels)
+  for i: u32 in 0..r.operations.count {
+    let o = r.at(i)
+    if o.code == .label { places[u32(max(o.number, 0))] = i else { return none } }
+  }
+  return places
+}
+
+// One round. Returns whether it changed anything, or nothing if there is no room.
+positional fn shorten(r: &Revisions.Revision) -> bool? {
+  let n = r.operations.count
+  let values = length(r.shapes)
+  let s = stack(Search)
+  s.places = r.supply.zeros(r.labels)
+  s.blocks = r.supply.zeros(n)
+  s.held = r.supply.zeros(values)
+  s.constants = r.supply.zeros(values)
+  s.puts = r.supply.zeros(values)
+  s.stamps = r.supply.zeros(values)
+  s.changed = r.supply.zeros(values)
+  s.labels = r.supply.zeros(n)
+  if not look(&r, &s.machine, &s.flow) or not r.begin() { return none }
+  s.r = r
+  for i: u32 in 0..n {
+    s.labels[i] = Machine.nothing else { return none }
+    let o = s.r.at(i)
+    if o.code == .label { s.places[u32(max(o.number, 0))] = i else { return none } }
+    s.settle(o)
+  }
+  for b in 0..s.flow.count { s.blocks[s.flow.start(b)] = b else { return none } }
+
+  // What comes in place of an operation or behind it, from `firsts` on up to that of the next.
+  let after = stack(Lists.List(Operations.Operation))
+  let firsts: &[u32] = r.supply.zeros(u64(n) + 1)
+  if length(firsts) != u64(n) + 1 { return none }
+  var changed = false
+  for i: u32 in 0..n {
+    firsts[i] = after.count
+    if i + 1 >= n { continue }
+    let o = s.r.at(i)
+    if o.code == .jump_unless {
+      if let always = answered(o, s.r.uses(o), (u) { s.settled(u) }) {
+        s.r.drop(i)
+        changed = true
+        if not always { Revisions.add(&after, &s.r, jump(o.number, o.at)) }
+        continue
+      }
+      let far = s.follow(i, s.place(o.number), true)
+      if far.found and far.test == Machine.nothing and far.count == 0 {
+        changed = true
+        var other = o
+        other.number = s.label(far.to)
+        s.r.set(i, other)
+      }
+    }
+    var next: u32 = i + 1
+    if o.code == .jump {
+      next = s.place(o.number)
+    } else if s.r.at(next).code != .label or o.code == .label or o.code == .leave or o.code == .fault {
+      continue
+    }
+    let way = s.follow(i, next, false)
+    if not way.found { continue }
+    changed = true
+    if o.code == .jump { s.r.drop(i) }
+    s.append(way, &after)
+  }
+  firsts[n] = after.count else { return none }
+  r = s.r
+  if after.count > 0 or r.labels > length(s.places) or changed {
+    let all = stack(Lists.List(Operations.Operation))
+    all = Lists.List(memory = r.supply.zeros(u64(n) + 2 * u64(after.count)))
+    for i: u32 in 0..n {
+      let own = s.labels[i] else Machine.nothing
+      if own != Machine.nothing {
+        var o = Revisions.no_operation
+        o.code = .label
+        o.number = wrap(i32(own))
+        o.at = r.at(i).at
+        Revisions.add(&all, &r, o)
+      }
+      if not r.is_gone(i) { Revisions.add(&all, &r, r.at(i)) }
+      for k in firsts[i]..firsts[i + 1] { Revisions.add(&all, &r, after.get(k) else Revisions.no_operation) }
+    }
+    r.operations = all
+  }
+  if not keep_reached(&r) or not drop_unread(&r) { return none }
+  return changed
+}
+
+// Puts the copies, the test and the jump of a path behind the others.
+positional fn append(s: &Search, way: Way, after: &Lists.List(Operations.Operation)) {
+  let r = &s.r
+  if way.count > 0 {
+    var o = Revisions.no_operation
+    o.code = .moves
+    o.first = r.operands.count
+    o.defines = way.count
+    o.uses = way.count
+    o.at = way.at
+    let copies = s.copies.used()[way.copies..u64(way.copies) + way.count] else []
+    for c in copies { r.put(Operations.Operand(value = c.to)) }
+    for c in copies { r.put(c.from) }
+    Revisions.add(&after, &r, o)
+  }
+  if way.test != Machine.nothing {
+    let test = r.at(way.test)
+    var o = Revisions.no_operation
+    o.code = .jump_unless
+    o.op = if way.holds then test.op else test.op.opposite()
+    o.kind = test.kind
+    o.number = s.label(way.otherwise)
+    if way.guessed { o.traits = .guessed }
+    o.share = if way.holds and test.share != Operations.unknown then sat(Operations.always - test.share) else test.share
+    o.bits = test.bits
+    o.at = way.at
+    // A comparison has the value that it defines before its operands.
+    o.first = test.first + test.defines else { return }
+    o.uses = test.uses
+    Revisions.add(&after, &r, o)
+  }
+  Revisions.add(&after, &r, jump(s.label(way.to), way.at))
+}
+
+positional fn jump(to: i32, at: u32) -> Operations.Operation {
+  var o = Revisions.no_operation
+  o.code = .jump
+  o.number = to
+  o.at = at
+  return o
+}
+
+positional fn place(s: &Search, label: i32) -> u32 { return s.places[label] else 0 }
+
+// The label at an operation, a new one if there is none.
+positional fn label(s: &Search, place: u32) -> i32 {
+  let r = &s.r
+  let o = r.at(place)
+  if o.code == .label { return o.number }
+  let had = s.labels[place] else { return 0 }
+  if had != Machine.nothing { return wrap(i32(had)) }
+  let own = r.labels
+  sat(r.labels += 1)
+  s.labels[place] = own else { return 0 }
+  return wrap(i32(own))
+}
+
+// ---- what a value holds
+
+// Notes what `o` gives its values.
+positional fn settle(s: &Search, o: Operations.Operation) {
+  let r = &s.r
+  for k in 0..o.defines {
+    let v = r.define(o, k)
+    let u = if o.code == .moves then r.use(o, k) else Revisions.no_operand
+    let was = s.held[v] else { continue }
+    if u.value != Operations.constant or (was != .nothing and (s.constants[v] else 0) != u.number) {
+      s.held[v] = .more else { continue }
+    } else if was == .nothing {
+      s.held[v] = .one else { continue }
+      s.constants[v] = u.number else { continue }
+    }
+  }
+}
+
+// The constant that an operand is wherever it is read.
+positional fn settled(s: &Search, u: Operations.Operand) -> u64? {
+  if u.value == Operations.constant { return u.number }
+  if u.value < 0 or (s.held[u.value] else .more) != .one { return none }
+  return s.constants[u.value] else 0
+}
+
+// Whether the comparison of `o` holds, if `constant` knows both its operands.
+positional fn answered(
+  o: Operations.Operation,
+  uses: [Operations.Operand],
+  constant: fn(u: Operations.Operand) -> u64?,
+) -> bool? {
+  let kind = Operations.compares(o)
+  if kind == .float32 or Revisions.is_pair(kind) { return none }
+  if o.code == .select and (Revisions.is_pair(o.kind) or length(uses) != 4) { return none }
+  if any(for u in uses { Operations.is_memory(u) }) or length(uses) < 2 { return none }
+  let x = constant(u = uses[0]) else { return none }
+  let y = constant(u = uses[1]) else { return none }
+  let sign: u64 = if Revisions.is_signed(kind) then 1 << 63 else 0
+  return o.op.holds(x ^ sign, y ^ sign)
+}
+
+// ---- where a path leads
+
+positional fn now(s: &Search, u: Operations.Operand) -> Operations.Operand {
+  if u.value < 0 or (s.stamps[u.value] else 0) != s.path { return u }
+  return s.puts[u.value] else u
+}
+
+positional fn hold(s: &Search, v: i32, u: Operations.Operand) {
+  let was = s.stamps[v] else { return }
+  if was != s.path {
+    s.stamps[v] = s.path else { return }
+    s.r.supply.push(&s.written, v)
+  }
+  s.puts[v] = u else { return }
+}
+
+// Follows the path that leaves operation `from` for `place`, as far as the last test that it answers.
+positional fn follow(s: &Search, from: u32, place: u32, taken: bool) -> Way {
+  let r = &s.r
+  var at = place
+  var best = no_way
+  sat(s.path += 1)
+  s.written.count = 0
+  for _ in 0..reach {
+    if at >= r.operations.count { return best }
+    let o = r.at(at)
+    if o.code == .label and o.turns == 0 and o.traits & .loops == .none {
+      sat(at += 1)
+    } else if o.code == .jump {
+      at = s.place(o.number)
+    } else if o.code == .moves {
+      s.given.count = 0
+      for u in r.uses(o) { r.supply.push(&s.given, s.now(u)) }
+      for k in 0..o.defines { s.hold(r.define(o, k), s.given.get(k) else Revisions.no_operand) }
+      sat(at += 1)
+    } else if o.code == .unary and o.op == .complement and o.kind == .bool {
+      let known = s.constant(r.use(o, 0), from, taken) else { return best }
+      s.hold(r.define(o, 0), Revisions.number(if known == 0 then 1 else 0))
+      sat(at += 1)
+    } else if o.code == .compare or o.code == .select or o.code == .jump_unless {
+      let holds = answered(o, r.uses(o), (u) { s.constant(u, from, taken) }) else {
+        if o.code != .jump_unless or taken { return best }
+        let made = s.compared(o, from, at)
+        return if made.found then made else best
+      }
+      if o.code == .jump_unless {
+        at = if holds then sat(at + 1) else s.place(o.number)
+        best = s.made(at, 0, Machine.nothing, o.at)
+      } else {
+        let u = if o.code == .compare then Revisions.number(if holds then 1 else 0)
+            else s.now(r.use(o, if holds then 2 else 3))
+        s.hold(r.define(o, 0), u)
+        sat(at += 1)
+      }
+    } else {
+      return best
+    }
+  }
+  return best
+}
+
+// The constant that an operand is on the path.
+positional fn constant(s: &Search, u: Operations.Operand, from: u32, taken: bool) -> u64? {
+  let v = s.now(u)
+  if let c = s.settled(v) { return c }
+  return if v.value >= 0 then s.held_at(from, taken, v.value) else none
+}
+
+// The path as it goes on at `to`, or at `otherwise` unless the comparison `test` holds. It copies what is still read.
+positional fn made(s: &Search, to: u32, otherwise: u32, test: u32, at: u32) -> Way {
+  var way = no_way
+  way.found = true
+  way.to = to
+  way.otherwise = otherwise
+  way.test = test
+  way.at = at
+  way.copies = s.copies.count
+  for v in s.written.used() {
+    let u = s.puts[v] else { continue }
+    if u.value == v { continue }
+    if s.is_wanted(to, v) or (test != Machine.nothing and s.is_wanted(otherwise, v)) {
+      s.r.supply.push(&s.copies, Copy(to = v, from = u))
+    }
+  }
+  way.count = sat(s.copies.count - way.copies)
+  return way
+}
+
+// Whether `v` is still read where `place` begins a block.
+positional fn is_wanted(s: &Search, place: u32, v: i32) -> bool {
+  return s.flow.is_read(s.blocks[place] else 0, wrap(u32(v)))
+}
+
+// The path where `o`, at `at`, tests a bit that a comparison on it made: it makes that comparison its jump.
+positional fn compared(s: &Search, o: Operations.Operation, from: u32, at: u32) -> Way {
+  let r = &s.r
+  if (o.op != .equal and o.op != .unequal) or o.uses != 2 or not Revisions.is(r.use(o, 1), 0) { return no_way }
+  if r.use(o, 0).value < 0 { return no_way }
+  let v = s.now(r.use(o, 0))
+  if v.value < 0 { return no_way }
+  let maker = s.maker(from, v.value) else { return no_way }
+  var way = s.made(sat(at + 1), s.place(o.number), maker, o.at)
+  way.holds = o.op == .unequal
+  way.guessed = o.traits & .guessed != .none
+  let copies = s.copies.used()[way.copies..u64(way.copies) + way.count] else { return no_way }
+  for u in r.uses(r.at(maker)) { if any(for c in copies { c.to == u.value }) { return no_way } }
+  return way
+}
+
+// Whether other paths come in at `i`, so that what stands before it may not have run.
+positional fn starts(o: Operations.Operation, i: u32, from: u32) -> bool {
+  return o.code == .label or o.code == .leave or o.code == .fault or (o.code == .jump and i != from)
+}
+
+// The constant that `value` holds where the path leaves operation `from`, by its jump or past it.
+positional fn held_at(s: &Search, from: u32, taken: bool, value: i32) -> u64? {
+  let r = &s.r
+  var v = value
+  for back in 0..reach {
+    if back > from { return none }
+    let i = from - back
+    let o = r.at(i)
+    if o.code == .jump_unless and o.kind != .float32 and o.uses == 2 and r.use(o, 0).value == v {
+      let c = r.use(o, 1)
+      let equal = if taken and i == from then Pir.Op.unequal else Pir.Op.equal
+      if c.value == Operations.constant and o.op == equal { return c.number }
+    }
+    if let k = r.defines_at(o, v) {
+      if o.code != .moves { return none }
+      let u = r.use(o, k)
+      if u.value == Operations.constant { return u.number }
+      if u.value < 0 { return none }
+      v = u.value
+    } else if starts(o, i, from) {
+      return none
+    }
+  }
+  return none
+}
+
+// The comparison of whole numbers that made what `value` holds where the path leaves `from`, if what it compared still
+// stands.
+positional fn maker(s: &Search, from: u32, value: i32) -> u32? {
+  let r = &s.r
+  var v = value
+  for back in 0..reach {
+    if back > from { return none }
+    let i = from - back
+    let o = r.at(i)
+    // A path that comes in behind a jump counts on no more being read than was.
+    if o.code == .jump_unless { return none }
+    if let k = r.defines_at(o, v) {
+      if o.code != .moves or r.use(o, k).value < 0 {
+        if o.code != .compare or o.kind == .float32 { return none }
+        for u in r.uses(o) {
+          if Operations.is_memory(u) or (u.value >= 0 and (s.changed[u.value] else 0) == s.path) { return none }
+        }
+        return i
+      }
+      v = r.use(o, k).value
+    } else if starts(o, i, from) {
+      return none
+    }
+    for d in r.defines(o) { s.changed[d.value] = s.path else { continue } }
+  }
+  return none
+}
+
+// ---- what is left over
+
+// Drops the operations that no path reaches any more, which would hold registers for nothing.
+positional fn keep_reached(r: &Revisions.Revision) -> bool {
+  let n = r.operations.count
+  let places = place_labels(&r) else { return false }
+  let reached: &[bool] = r.supply.zeros(n)
+  let waiting = stack(Lists.List(u32))
+  r.supply.push(&waiting, 0)
+  if not r.begin() or length(reached) != n { return false }
+  while waiting.count > 0 bound greatest(u32) {
+    let first = waiting.pop() else { break }
+    for i: u32 in first..n {
+      if reached[i] { break }
+      reached[i] = true
+      let o = r.at(i)
+      if Operations.what_of(o.code).jumps() {
+        let to = places[o.number] else { return false }
+        r.supply.push(&waiting, to)
+      }
+      if Operations.what_of(o.code).leaves() { break }
+    }
+  }
+  // Nor is a label needed that nothing goes to, which would keep apart what stands in front of it and behind.
+  let goes: &[bool] = r.supply.zeros(r.labels)
+  if length(goes) != r.labels { return false }
+  for i: u32 in 0..n {
+    let o = r.at(i)
+    if reached[i] and Operations.what_of(o.code).jumps() { goes[o.number] = true else { return false } }
+  }
+  for i: u32 in 0..n {
+    let o = r.at(i)
+    let idle = o.code == .label and o.turns == 0 and o.traits == .none and not (goes[o.number] else true)
+    if not reached[i] or idle { r.drop(i) }
+  }
+  r.sweep()
+  return true
+}
+
+// Drops the copies and the comparisons that nothing reads any more on the ways that go on from them.
+positional fn drop_unread(r: &Revisions.Revision) -> bool {
+  let m = stack(Machine.Function)
+  let flow = stack(Lives.Flow)
+  if not look(&r, &m, &flow) or not r.begin() { return false }
+  let live: &[u64] = r.supply.zeros(flow.words)
+  if r.supply.short { return false }
+  for b in 0..flow.count {
+    flow.behind(m.steps, b, live)
+    let end = flow.start(sat(b + 1))
+    for j in 0..sat(end - flow.start(b)) {
+      let i: u32 = sat(i64(end) - 1 - j)
+      let o = r.at(i)
+      var s = m.steps[i] else { return false }
+      if o.code == .compare and not BitSets.contains(of = live, number = wrap(u32(r.define(o, 0)))) {
+        r.drop(i)
+        continue
+      }
+      if o.code == .moves {
+        let kept = r.keep(i, (v) { BitSets.contains(of = live, number = wrap(u32(v))) })
+        if kept == 0 { r.drop(i) }
+        if kept != o.defines {
+          for d in r.defines(o) { BitSets.remove(from = live, number = wrap(u32(d.value))) }
+          for u in r.uses(r.at(i)) { if u.value >= 0 { BitSets.add(to = live, number = wrap(u32(u.value))) } }
+          continue
+        }
+      }
+      Lives.step(live, s, &m)
+    }
+  }
+  r.sweep()
+  return true
+}

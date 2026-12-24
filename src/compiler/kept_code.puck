@@ -1,0 +1,242 @@
+/// The code of functions that is kept from one build to the next ([Stores]).
+///
+/// A function has the same code as long as its own steps and what those name mean the same. Its key is taken after the
+/// passes put other functions into it, so these stand in its steps ([KeptSteps]). Of a function that it calls the key
+/// says what a caller may ask, and [Backend] gets a module that has no more of any other function ([Keys.seen]). So
+/// code cannot follow from something that the key leaves out.
+///
+/// The key does not say what private functions and tables are called. Code that names one says which of the names of
+/// its function it is, counted as they come there.
+module KeptCode
+import Arenas
+import CodeKeys
+import KeptSteps
+import Lists
+import Notes
+import Pens
+import Pir
+import PirText
+import Selection
+import Stores
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+
+/// What the keys of the functions of one module are taken with.
+export struct Keys {
+  steps: KeptSteps.Keys     /// What is known of the steps of each function, and what the last key names.
+  seen: Pir.Module          /// The module without what the keys of its functions leave out.
+}
+
+/// How code tells what it names: by its whole name, or by the place among the names of its function
+/// ([KeptSteps.Keys.names]) of what it is or what it is made for.
+export enum How: u8 {
+  text = 0
+  symbol = 1
+  split = 2                 /// The turns of a loop for several cores.
+  inbound = 3               /// What the system calls in the place of the function.
+}
+
+/// Four bytes that say where something lies, as [Linker.Fixup] has them.
+export struct Link { at: u32 next: u32 past: i32 sort: Selection.Sort called: bool how: How place: u32 text: [u8] }
+
+/// The bytes of a constant with its name, which is made of them.
+export struct Constant { name: [u8] bytes: [u8] }
+
+/// What there is to say of the byte [at], as [Linker.Told] has it.
+export struct Told { at: u32 mark: Notes.Mark number: u64 }
+
+/// The code of a function. Where its steps come from in the source is not kept.
+export struct Stored {
+  bytes: [u8]
+  unwind: [u8]
+  links: [Link]
+  constants: [Constant]
+  told: [Told]              /// All that the price of the code follows from beside its bytes.
+  leaves: [u32]
+  line: u32
+  frame: u64
+  differs: bool
+  points: bool
+}
+
+/// Begins [k] for the functions of [m]. What the passes before said of their steps ([KeptSteps]) still holds, and else
+/// that lies in [room] too.
+export positional fn begin(k: &Keys, m: &Pir.Module, room: &Supplies.Supply) {
+  if not k.steps.is_open() {
+    if not k.steps.room.is_open { k.steps.room.open(&room.from) }
+    k.steps.open(&m, stack(Stores.Store))
+  }
+  k.seen = m
+  k.seen.functions = Lists.List(memory = [])
+  k.seen.pushes.count = 0
+  k.seen.openings.count = 0
+  room.reserve(&k.seen.functions, m.functions.count)
+  for f in m.functions.used() { room.push(&k.seen.functions, Pir.Function(effect = f.effect, inbound = f.inbound)) }
+}
+
+/// Begins [k] to take the keys that [of] takes on another thread. Both read what is known of the steps of functions,
+/// which has to be all that the keys ask for. [m] is the module with names of its own.
+export positional fn begin_beside(k: &Keys, of: &Keys, m: &Pir.Module) {
+  k.steps.share(&of.steps, &m)
+  k.seen = of.seen
+}
+
+/// The key of [f] of [m] for the processors and the system that [target] says, or nothing for one that has none. [what]
+/// says what the symbols of [m] are.
+export positional fn key_of(k: &Keys, m: &Pir.Module, what: [Selection.Entry], f: Pir.Function, target: [u32]) -> [u8] {
+  let s = &k.steps
+  if f.takes.count != 0 { return "" }
+  s.begin(.code)
+  s.put(target)
+  s.put(stack([u8(f.effect)]))
+  s.put_code(&m, f)
+  for symbol in s.names.met.used() {
+    let one = what[symbol] else Selection.Entry()
+    if one.what != .function {
+      put_other(&s, &m, symbol, one)
+      continue
+    }
+    let other = k.seen.functions.get(one.row) else { return "" }
+    s.put(stack([u32(u8(one.what)), u8(other.effect), u8(other.inbound)]))
+  }
+  return s.done()
+}
+
+/// Puts what [symbol] is into the key under way in [s], if it is no function.
+export positional fn put_other(s: &KeptSteps.Keys, m: &Pir.Module, symbol: u32, one: Selection.Entry) {
+  let to = &s.text
+  s.put(stack([u8(one.what)]))
+  if one.what == .external {
+    CodeKeys.put_external(&s.room, &to, &m, m.externals.get(one.row) else Pir.External())
+  } else if one.what == .table {
+    CodeKeys.put_table(&s.room, &to, &m, m.tables.get(one.row) else Pir.Table())
+  } else if one.what == .nothing {
+    CodeKeys.put_text(&s.room, &to, Pir.text(of = &m, symbol = symbol))
+  }
+}
+
+/// Says in [link] which name of the function of the last key [symbol] is. Returns `false` where the key does not say
+/// it, and then its code cannot be kept.
+export positional fn tell(k: &Keys, m: &Pir.Module, what: [Selection.Entry], symbol: u32, link: &Link) -> bool {
+  link.place = CodeKeys.place_of(&k.steps.names, symbol)
+  link.text = ""
+  link.how = .symbol
+  if link.place != 0 { return true }
+  if (what[symbol] else Selection.Entry()).what != .nothing { return false }
+  let name = Pir.text(of = &m, symbol = symbol)
+  link.how = if Texts.starts_with(text = name, front = "split ") then .split
+      else if Texts.starts_with(text = name, front = "in ") then .inbound
+      else .text
+  if link.how == .text {
+    link.text = name
+    return true
+  }
+  let of = m.find(name[length(front_of(link.how))..] else "") else { return false }
+  link.place = CodeKeys.place_of(&k.steps.names, of)
+  return link.place != 0
+}
+
+/// What stands before the name of the function that something is made for.
+export positional fn front_of(how: How) -> [u8] {
+  return if how == .split then "split " else if how == .inbound then "in " else ""
+}
+
+/// The symbol in the module of [k] of the name at [place], as [tell] said it, or 0.
+export positional fn symbol_at(k: &Keys, place: u32) -> u32 { return k.steps.symbol_at(place) }
+
+/// Writes [it], or reads one.
+export positional fn pass(p: &Pens.Pen, it: &Stored) {
+  it.bytes = p.long_text(it.bytes)
+  it.unwind = p.string(it.unwind)
+  it.links = p.list(items = it.links, each = (one) {
+    var link = one
+    link.at = p.word(one.at)
+    link.next = p.word(one.next)
+    link.past = wrap(i32(p.word(wrap(u32(one.past)))))
+    link.sort = Selection.Sort(p.byte(u8(one.sort))) else .function
+    link.called = p.flag(one.called)
+    link.how = How(p.byte(u8(one.how))) else .text
+    link.place = p.word(one.place)
+    link.text = p.string(one.text)
+    link
+  })
+  it.constants = p.list(items = it.constants, each = (one) {
+    let name = p.string(one.name)
+    Constant(name = name, bytes = p.string(one.bytes))
+  })
+  it.told = p.list(items = it.told, each = (one) {
+    let at = p.word(one.at)
+    let mark = Notes.Mark(p.word(u32(one.mark))) else .end
+    Told(at = at, mark = mark, number = p.long(one.number))
+  })
+  it.leaves = p.list(items = it.leaves, each = (one) { p.word(one) })
+  it.line = p.word(it.line)
+  it.frame = p.long(it.frame)
+  it.differs = p.flag(it.differs)
+  it.points = p.flag(it.points)
+}
+
+const sample: [u8] = """
+module m
+
+table @t u32 [1, 2, 3]
+
+extern @e win64 "lib" "name" (u32) -> (u32) effect node
+
+fn @main(%n: u32) -> (u32) effect node {
+  %a = call @own(%n) -> (u32)
+  %b = call @e(%a) -> (u32)
+  %c = lookup u32, @t, %b
+  return %c
+}
+
+fn @own(%n: u32) -> (u32) effect pure {
+  %a = const u32 7
+  %b = add.wrap %n, %a
+  return %b
+}
+
+"""
+
+// The key of the code of `main` in [sample] with [now] for each [was].
+positional fn key_with(room: &Supplies.Supply, was: [u8], now: [u8]) -> [u8] {
+  let source = stack(Lists.List(u8))
+  var rest = sample
+  while length(rest) > 0 bound nowhere {
+    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
+    room.push_all(&source, if is_there then now else rest[0..1])
+    rest = rest[if is_there then length(was) else 1..] else ""
+  }
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return "" }
+  let k = stack(Keys)
+  k.begin(&m, &room)
+  return k.key_of(&m, Selection.index(&room, &m), m.functions.get(0) else Pir.Function(), [0, 0, 0])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let code = key_with(&room, "", "")
+  code != ""
+  // What private functions, tables and values are called says nothing.
+  for one in stack(["@own", "@t", "%c"]) {
+    key_with(&room, one, if one == "%c" then "%other" else "@other") == code
+  }
+  // The code of a function that is called says nothing to its caller, but what callers may ask of it does.
+  key_with(&room, "u32 7", "u32 8") == code
+  for one in stack(["effect pure", "1, 2, 3", "win64", "\"name\"", "call @e"]) {
+    let now: [u8] = if one == "effect pure" then "effect sim"
+        else if one == "1, 2, 3" then "1, 2, 4"
+        else if one == "win64" then "sysv"
+        else if one == "call @e" then "call @own"
+        else "\"other\""
+    let there = key_with(&room, one, now)
+    there != "" and there != code
+  }
+}

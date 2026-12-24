@@ -1,0 +1,2 @@
+module Same
+fn same(a: T) -> T where T in integer { return a }

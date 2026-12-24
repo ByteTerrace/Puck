@@ -1,0 +1,58 @@
+# Executables
+
+The OS loads the selector and stub. The stub maps [PKM images](image.md).
+
+## 1. The image
+
+The [ELF](../src/compiler/elf.puck) and [PE](../src/compiler/pe.puck)
+writers take the same [image](../src/compiler/executables.puck).
+Map code RX, constants R and zeroed data RW. Entry is a byte offset in code.
+Fixups hold a signed 32-bit distance from the end of the instruction to code,
+constants, data or an import slot. The image must stay below `2^31 − 1 − 4096` bytes.
+
+Bind one 8-byte slot per distinct import before entry. Library, symbol and
+optional version use printable ASCII without spaces. PE ignores library name case
+and versions. ELF requires one library and version per symbol.
+
+List functions in code order with offsets, sizes, names, Windows unwind data
+and offsets of returns after restoring `rbp`. Outside the entry, a framed
+function starts with `push rbp` then `mov rbp, rsp`. A function without unwind
+data leaves `rsp` alone. Unwinding stops at the entry.
+
+## 2. ELF64 (x86-64 Linux)
+
+Use `ET_DYN` with equal file offsets and virtual addresses.
+
+| Property | Encoding |
+|---|---|
+| Interpreter and libraries | `PT_INTERP` `/lib64/ld-linux-x86-64.so.2`; one `DT_NEEDED` per library in import order |
+| Imports and versions | `.dynsym` undefined globals, one `.got` slot each with `R_X86_64_GLOB_DAT` in `.rela.dyn`, when versioned, `.gnu.version` (`DT_VERSYM`) and `.gnu.version_r` (`DT_VERNEED`) |
+| Binding and debugger | `DT_BIND_NOW`, `DT_FLAGS` `BIND_NOW`, `DT_FLAGS_1` `NOW PIE`; `DT_DEBUG` for `ld.so` |
+| Segments and protections | `PT_LOAD` R (headers, link/unwind tables, `.rodata`), RX (`.text`), RW (`.dynamic`, `.got`, then `.data` on its own page); `PT_GNU_RELRO` ending on the page boundary before `.data`; `PT_GNU_STACK` RW |
+| Symbols and call frames | `.symtab`, `.strtab`, `.shstrtab`; `.eh_frame` (one CIE `CFA = rsp + 8` and one FDE per function) and sorted `.eh_frame_hdr` via `PT_GNU_EH_FRAME` |
+
+Number distinct (library, version) pairs from 2 in first-use order. Indices 0 and 1 mean local and global.
+End RELRO exactly on a page boundary because glibc rounds down. The CIE puts the return address at CFA − 8.
+Describe each `rbp` prologue and epilogue and mark the entry's return address undefined (DWARF `rsp` 7, `rbp` 6, `rip` 16).
+
+## 3. PE32+ (Windows)
+
+Subsystem 2 selects Windows GUI and 3 selects the console.
+
+| Property | Encoding |
+|---|---|
+| Header | `e_lfanew = 0x40`, AMD64, `EXECUTABLE_IMAGE`, `LARGE_ADDRESS_AWARE`. Zero timestamp and checksum. Base `0x140000000`, no `.reloc`. Set `DYNAMIC_BASE`, `HIGH_ENTROPY_VA`, `NX_COMPAT` and `TERMINAL_SERVER_AWARE` |
+| Sections | `.text` RX, `.rdata` R, `.data` RW, `.pdata` and `.xdata` R, `.rsrc` R. Omit empty sections. Align pages to 4 KiB and file offsets to 512 bytes |
+| Imports | In `.rdata` after constants, place the 8-aligned IAT (directory 12), lookup tables, descriptors (1), hint/name entries and library names. Keep library order by first use |
+| Unwind | `.pdata` (directory 3) and version-1 `.xdata` without handlers or chaining |
+| Optional identity | `.rsrc` (directory 2), 8-aligned, US English 1033. Sort by ID so Windows can binary search. `RT_VERSION` 1 precedes `RT_MANIFEST` 1 |
+
+Use matching file and product versions in `VS_VERSION_INFO` and the `040904B0`
+strings. The UTF-8 manifest names `{company}.{product}.{file stem}`, replacing
+each non-ASCII-alphanumeric in a part with `-`. Set `win32`, `amd64`, `asInvoker`
+and `uiAccess=false`. Put `windowsSettings` in `asm.v3` and give `PerMonitorV2`
+and `longPathAware` their own settings namespace. Windows ignores misplaced settings.
+
+Stamp only a file that reproduces byte for byte from its sections, entry and
+identity. For a signed file exclude the certificate and allow changes to the
+checksum and directory 4. Restamping strips the signature.

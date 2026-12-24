@@ -1,0 +1,7 @@
+// edits mend it
+module Doors
+flags Use: u8 { read = 1 write = 2 }
+fn can_read(set: u32) -> bool {
+  // says T001 suggestion "is a variant of"
+  return set & .read != 0
+}

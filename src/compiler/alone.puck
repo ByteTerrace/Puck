@@ -1,0 +1,472 @@
+/// A few operations of a function that hang together by their values, taken by themselves: as a formula without the
+/// names of the source, and as machine code with a price, from the operands to the result.
+module Alone
+import Cores
+import Costs
+import Images
+import Instructions
+import Listing
+import Lists
+import Merged
+import Pages
+import Pir
+import PirText
+import Spans
+import Steps
+import Stores
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+const title: [u8] = "Piece"
+
+/// The value that [value] is a copy of, for which nothing but its range was proved.
+export positional fn behind(b: &Pir.Body, value: u32) -> u32 {
+  var now = value
+  for _ in 0..64 {
+    let step = maker(&b, now) else { break }
+    let one = b.steps[step] else { break }
+    if one.op != .prove { break }
+    now = b.operands[one.operands.at] else { break }
+  }
+  return now
+}
+
+/// The step that gives [value], or `none` for a parameter of a region.
+export positional fn maker(b: &Pir.Body, value: u32) -> u32? {
+  let one = b.values[value] else { return none }
+  let step = b.steps[one.step] else { return none }
+  if not step.results.has(value) { return none }
+  return one.step
+}
+
+/// The kind of the constant that [step] gives. Many instructions have a shorter form for 0, for a single bit or for a
+/// mask.
+export positional fn kind_of(b: &Pir.Body, step: Pir.Step) -> [u8] {
+  let type = (b.values[step.results.at] else Pir.Value()).type
+  let lanes = step.extra.each(b.numbers)
+  let value = lanes[0] else 0
+  if any(for x in lanes { x != value }) { return "#" }
+  if value == 0 { return "0" }
+  if type.kind.is_float() { return "#" }
+  if value == 1 { return "1" }
+  let every: u128 = if type.kind == .bool then 1 else greatest(u128) >> (128 - 8 * clamp(type.kind.bytes(), 1, 16))
+  if value == every { return "-1" }
+  if value & (value - 1) == 0 { return "2^k" }
+  if value & wrap(value + 1) != 0 { return "#" }
+  return if value == 31 or value == 63 or value == 127 then "top" else "2^k-1"
+}
+
+// ---- As a formula
+
+struct Said { names: [u32; 26] count: u32 }
+
+positional struct Sign { op: Pir.Op sign: [u8] }
+
+const signs: [Sign] = [
+  (.add, "+"), (.subtract, "-"), (.multiply, "*"), (.divide, "/"), (.remainder, "%"), (.bits_and, "&"), (.bits_or, "|"),
+  (.bits_xor, "^"), (.shift_left, "<<"), (.shift_right, ">>"), (.equal, "=="), (.unequal, "!="), (.less, "<"),
+  (.at_most, "<="), (.greater, ">"), (.at_least, ">=")
+]
+
+positional fn write_type(r: &Supplies.Supply, to: &Lists.List(u8), type: Pir.Type) {
+  r.push_all(&to, PirText.type_text(of = type, to = stack([u8; PirText.longest_type])))
+}
+
+/// Puts the formula of [steps] behind [to], which are in the order of the code, the last with the result. Its other
+/// operands are `a`, `b` and so on.
+export positional fn write(r: &Supplies.Supply, b: &Pir.Body, steps: [u32], to: &Lists.List(u8)) {
+  let said = stack(Said)
+  let last = steps[length(steps) - 1] else { return }
+  let step = b.steps[last] else { return }
+  let first = b.values[behind(&b, b.operands[step.operands.at] else nowhere)] else Pir.Value()
+  let own = (b.values[step.results.at] else Pir.Value()).type
+  let type = if step.op.is_comparison() then first.type else own
+  if step.results.count > 0 {
+    write_type(&r, &to, type)
+    r.push_all(&to, ": ")
+  }
+  formula(&r, &b, steps, last, &said, false, &to)
+}
+
+positional fn operand(
+  r: &Supplies.Supply,
+  b: &Pir.Body,
+  steps: [u32],
+  value: u32,
+  said: &Said,
+  inner: bool,
+  to: &Lists.List(u8),
+) depth 40 bound 1 << 20 {
+  let one = behind(&b, value)
+  if let at = maker(&b, one) {
+    let step = b.steps[at] else { return }
+    if step.op == .constant {
+      r.push_all(&to, kind_of(&b, step))
+      return
+    }
+    if any(for x in steps { x == at }) {
+      formula(&r, &b, steps, at, &said, inner, &to)
+      if one != step.results.at {
+        r.push(&to, '.')
+        r.push_number(&to, sat(one - step.results.at))
+      }
+      return
+    }
+  }
+  var name = said.count
+  for k in 0..min(said.count, 26) { if said.names[k] == one { name = k } }
+  if name == said.count and name < 26 {
+    said.names[name] = one
+    said.count = name + 1
+  }
+  if name < 26 { r.push(&to, 'a' + name) } else { r.push(&to, '?') }
+}
+
+positional fn formula(
+  r: &Supplies.Supply,
+  b: &Pir.Body,
+  steps: [u32],
+  at: u32,
+  said: &Said,
+  inner: bool,
+  to: &Lists.List(u8),
+) depth 40 bound 1 << 20 {
+  let step = b.steps[at] else { return }
+  let reads = step.operands.each(b.operands)
+  let type = (b.values[step.results.at] else Pir.Value()).type
+  let first = reads[0] else nowhere
+  let second = reads[1] else nowhere
+  if step.mode == .saturate and step.op.is_binary() { r.push_all(&to, "sat") }
+  for one in signs {
+    if one.op != step.op { continue }
+    if inner or step.mode == .saturate { r.push(&to, '(') }
+    operand(&r, &b, steps, first, &said, true, &to)
+    r.push(&to, ' ')
+    r.push_all(&to, one.sign)
+    r.push(&to, ' ')
+    operand(&r, &b, steps, second, &said, true, &to)
+    if inner or step.mode == .saturate { r.push(&to, ')') }
+    return
+  }
+  if step.op == .load {
+    r.push_all(&to, "load ")
+    write_type(&r, &to, type)
+    r.push(&to, '[')
+    operand(&r, &b, steps, first, &said, false, &to)
+    r.push(&to, ']')
+    return
+  }
+  if step.op == .store {
+    r.push_all(&to, "store ")
+    write_type(&r, &to, (b.values[first] else Pir.Value()).type)
+    r.push(&to, '[')
+    operand(&r, &b, steps, second, &said, false, &to)
+    r.push_all(&to, "] = ")
+    operand(&r, &b, steps, first, &said, false, &to)
+    return
+  }
+  if step.op == .offset or step.op == .index {
+    if inner { r.push(&to, '(') }
+    operand(&r, &b, steps, first, &said, true, &to)
+    r.push_all(&to, " + ")
+    if step.op == .offset {
+      r.push(&to, '#')
+    } else {
+      if step.number != 1 {
+        r.push_number(&to, sat(u64(step.number)))
+        r.push_all(&to, " * ")
+      }
+      operand(&r, &b, steps, second, &said, true, &to)
+    }
+    if inner { r.push(&to, ')') }
+    return
+  }
+  if step.op == .extract {
+    operand(&r, &b, steps, first, &said, true, &to)
+    r.push_all(&to, if step.number == 0 then "[0]" else "[#]")
+    return
+  }
+  // A conversion is called by its type.
+  if step.op.within(.convert, .raw) {
+    if step.op != .convert {
+      r.push_all(&to, Steps.word_of(step.op))
+      r.push(&to, ' ')
+    }
+    write_type(&r, &to, type)
+  } else {
+    r.push_all(&to, if step.op == .select then "if" else Steps.word_of(step.op))
+  }
+  r.push(&to, '(')
+  for k in 0..length(reads) {
+    if k > 0 { r.push_all(&to, ", ") }
+    operand(&r, &b, steps, reads[k], &said, false, &to)
+  }
+  r.push(&to, ')')
+}
+
+// ---- As a function
+
+/// What a piece costs: thousandths of a cycle, and the bytes of its code.
+export struct Price { cycles: u64 = 0 bytes: u32 = 0 }
+
+struct Pair { was: u32 = 0 now: u32 = 0 }
+
+// A function that is being made: its values, and what each stands for in the other body.
+struct Draft { pairs: Lists.List(Pair) values: u32 steps: u32 operands: u32 numbers: u32 }
+
+positional fn find(d: &Draft, value: u32) -> u32? {
+  for one in d.pairs.used() { if one.was == value { return one.now } }
+  return none
+}
+
+positional fn add_value(g: &Merged.Merge, d: &Draft, type: Pir.Type, step: u32) -> u32 {
+  let made = wrap(g.to.values.count - d.values)
+  g.room.push(&g.to.values, Pir.Value(type = type, step = step))
+  return made
+}
+
+positional fn add_step(g: &Merged.Merge, d: &Draft, row: Pir.Step, reads: [u32], gives: [Pir.Type]) -> u32 {
+  var step = row
+  let at = wrap(g.to.steps.count - d.steps)
+  step.operands = g.room.put_all(&g.to.operands, reads)
+  step.operands.at = wrap(step.operands.at - d.operands)
+  step.results = Spans.Span(at = wrap(g.to.values.count - d.values), count = wrap(u32(length(gives))))
+  for type in gives { let _ = add_value(&g, &d, type, at) }
+  g.room.push(&g.to.steps, step)
+  return step.results.at
+}
+
+const pointer: Pir.Type = Pir.Type(kind = .ptr, lanes = 1)
+
+// Puts a function into [g] that takes the operands of [steps] and gives their result, or with [is_none] one that takes
+// the same and gives back an operand of the same type, for what the call itself takes. A call hands a vector over in
+// general registers, which no code around a piece does: vectors come from memory and go back there, in both functions.
+// Returns `false` for steps that cannot stand alone.
+positional fn make(g: &Merged.Merge, b: &Pir.Body, steps: [u32], is_none: bool) -> bool {
+  let d = stack(Draft)
+  let m = &g.to
+  d.values = m.values.count
+  d.steps = m.steps.count
+  d.operands = m.operands.count
+  d.numbers = m.numbers.count
+  var f = Pir.Function(name = g.main, effect = .present)
+  f.params.at = m.params.count
+  f.regions = Spans.Span(at = m.regions.count, count = 1)
+  let end = steps[length(steps) - 1] else { return false }
+  let last = b.steps[end] else { return false }
+  // The parameters come before all other values.
+  let taken = stack(Lists.List(u32))
+  let held = stack(Lists.List(u32))
+  for at in steps {
+    let step = b.steps[at] else { return false }
+    let is_shaped = step.shape != 0
+        or ((step.op == .load or step.op == .store or step.op == .offset) and step.extra.count != 0)
+    if is_shaped or step.region != 0 { return false }
+    for was in step.operands.each(b.operands) {
+      let value = behind(&b, was)
+      let made = maker(&b, value) else nowhere
+      if any(for x in steps { x == made }) or any(for x in taken.used() { x == value }) { continue }
+      if (b.steps[made] else Pir.Step()).op == .constant { continue }
+      let type = (b.values[value] else Pir.Value()).type
+      if type.kind == .none or type.open != 0 { return false }
+      g.room.push(&taken, value)
+      g.room.push(&held, add_value(&g, &d, if type.lanes == 1 then type else pointer, nowhere))
+      g.room.push(&m.params, Pir.Param())
+    }
+  }
+  let results = last.results.each(b.values)
+  let to = stack(Lists.List(u32))
+  for one in results {
+    if one.type.lanes == 1 { continue }
+    g.room.push(&to, add_value(&g, &d, pointer, nowhere))
+    g.room.push(&m.params, Pir.Param())
+  }
+  f.params.count = wrap(m.params.count - f.params.at)
+  var from = nowhere
+  for k in 0..taken.count {
+    let value = taken.get(k) else { break }
+    let own = held.get(k) else { break }
+    let type = (b.values[value] else Pir.Value()).type
+    var now = own
+    if type.lanes != 1 {
+      from = own
+      if not is_none { now = add_step(&g, &d, Pir.Step(op = .load), [own], [type]) }
+    }
+    g.room.push(&d.pairs, Pair(was = value, now = now))
+  }
+  let gives = stack(Lists.List(u32))
+  f.gives.at = m.outcomes.count
+  if is_none {
+    var nth: u32 = 0
+    for one in results {
+      if one.type.lanes != 1 {
+        let there = to.get(nth) else { break }
+        nth += 1 else { break }
+        let kept = add_step(&g, &d, Pir.Step(op = .load), [there], [one.type])
+        let _ = add_step(&g, &d, Pir.Step(op = .store), [kept, there], [])
+        continue
+      }
+      var same = nowhere
+      if from != nowhere {
+        // What a lane of a vector gives waits for the load of that vector, so this one loads as well.
+        same = add_step(&g, &d, Pir.Step(op = .load), [from], [one.type])
+      } else {
+        for pair in d.pairs.used() {
+          if same == nowhere and (b.values[pair.was] else Pir.Value()).type == one.type { same = pair.now }
+        }
+      }
+      if same == nowhere { continue }
+      g.room.push(&gives, same)
+      g.room.push(&m.outcomes, Pir.Outcome(type = one.type))
+    }
+  } else {
+    for at in steps {
+      let step = b.steps[at] else { return false }
+      let reads = stack(Lists.List(u32))
+      for was in step.operands.each(b.operands) {
+        let value = behind(&b, was)
+        if let now = d.find(value) {
+          g.room.push(&reads, proved(&g, &d, &b, was, now))
+          continue
+        }
+        let own = maker(&b, value) else { return false }
+        let one = b.steps[own] else { return false }
+        if one.op != .constant { return false }
+        let now = add_copy(&g, &d, &b, one, [])
+        g.room.push(&reads, proved(&g, &d, &b, was, now))
+        g.room.push(&d.pairs, Pair(was = value, now = now))
+      }
+      let now = add_copy(&g, &d, &b, step, reads.used())
+      for k in 0..step.results.count {
+        g.room.push(&d.pairs, Pair(was = wrap(step.results.at + k), now = wrap(now + k)))
+      }
+    }
+    var nth: u32 = 0
+    for k in 0..last.results.count {
+      let now = d.find(wrap(last.results.at + k)) else { return false }
+      let type = (results[k] else Pir.Value()).type
+      if type.lanes != 1 {
+        let there = to.get(nth) else { break }
+        nth += 1 else { break }
+        let _ = add_step(&g, &d, Pir.Step(op = .store), [now, there], [])
+        continue
+      }
+      g.room.push(&gives, now)
+      g.room.push(&m.outcomes, Pir.Outcome(type = type))
+    }
+  }
+  f.gives.count = wrap(m.outcomes.count - f.gives.at)
+  let _ = add_step(&g, &d, Pir.Step(op = .leave), gives.used(), [])
+  f.steps = Spans.since(at = d.steps, end = m.steps.count)
+  f.values = Spans.since(at = d.values, end = m.values.count)
+  f.operands = Spans.since(at = d.operands, end = m.operands.count)
+  f.numbers = Spans.since(at = d.numbers, end = m.numbers.count)
+  g.room.push(
+    &m.regions,
+    Pir.Region(
+      params = Spans.Span(at = 0, count = f.params.count),
+      first = 0,
+      end = f.steps.count,
+      owner = nowhere,
+      parent = nowhere,
+    ),
+  )
+  g.room.push(&m.functions, f)
+  return not g.room.short
+}
+
+// The value [now], which stands for [was], with what was proved of that: an operation can ask for it.
+positional fn proved(g: &Merged.Merge, d: &Draft, b: &Pir.Body, was: u32, now: u32) -> u32 {
+  let at = maker(&b, was) else { return now }
+  let step = b.steps[at] else { return now }
+  return if step.op == .prove then add_copy(&g, &d, &b, step, [now]) else now
+}
+
+positional fn add_copy(g: &Merged.Merge, d: &Draft, b: &Pir.Body, step: Pir.Step, reads: [u32]) -> u32 {
+  var row = step
+  row.mark = 0
+  row.symbol = 0
+  row.member = 0
+  row.holds = 0
+  row.buffer = 0
+  if step.op == .constant or step.op == .prove {
+    row.extra = g.room.put_all(&g.to.numbers, step.extra.each(b.numbers))
+    row.extra.at = wrap(row.extra.at - d.numbers)
+  }
+  let gives = stack(Lists.List(Pir.Type))
+  for one in step.results.each(b.values) { g.room.push(&gives, one.type) }
+  return add_step(&g, &d, row, reads, gives.used())
+}
+
+// The usual picoseconds of the function that [make] makes, or `none` for one that has no code. Its listing goes behind
+// [listing] if that is wanted.
+positional fn time(
+  b: &Pir.Body,
+  steps: [u32],
+  is_none: bool,
+  upper: bool,
+  by: &Pages.System,
+  bytes: &Price,
+  r: &Supplies.Supply,
+  listing: &Lists.List(u8),
+  lists: bool,
+) -> u64? {
+  let w = stack(Images.Work)
+  var made: u64? = none
+  if w.open(by = &by, windows = true) {
+    w.begin(title)
+    let told = stack(Texts.Writer(to = stack([u8; 256])))
+    let is_there = make(&w.merge, &b, steps, is_none)
+    if is_there { w.gather([title]) }
+    if is_there and w.make(stack(Stores.Store), &told, &by) {
+      let linked = if upper and w.is_two then &w.upper else &w.low
+      let c = stack(Costs.Cost)
+      if c.open(linked = &linked, m = &w.merge.to, core = if upper then Cores.high else Cores.low, by = &by) {
+        if let place = c.place_of(w.merge.to.find(title) else 0) {
+          c.renew(elements = Costs.few, turns = 0)
+          let one = c.time(place, false)
+          if one != greatest(u64) { made = one }
+          if let placed = &linked.functions.used()[place] {
+            bytes.bytes = sat(u32(length(placed.piece.bytes)))
+            if lists { list(&r, linked.text.used(), placed.offset, wrap(placed.offset + bytes.bytes), &listing) }
+          }
+        }
+        c.close()
+      }
+    }
+    w.close()
+  }
+  return made
+}
+
+positional fn list(r: &Supplies.Supply, code: [u8], start: u32, end: u32, to: &Lists.List(u8)) {
+  var at = start
+  while at < end bound 65536 {
+    let i = Instructions.read(code, at) else { return }
+    r.push_all(&to, "    ")
+    Listing.write(r = &r, to = &to, i = i, origin = start, name = "")
+    r.push(&to, '\n')
+    at = i.next
+  }
+}
+
+/// What [steps] of [b] cost from their operands to their result, by the price model, or `none` if they cannot stand
+/// alone. The instructions of a function that is nothing but these go behind [listing], a line for each, if [lists].
+export positional fn price(
+  b: &Pir.Body,
+  steps: [u32],
+  upper: bool,
+  by: &Pages.System,
+  r: &Supplies.Supply,
+  listing: &Lists.List(u8),
+  lists: bool,
+) -> Price? {
+  let bytes = stack(Price)
+  let less = stack(Price)
+  let whole = time(&b, steps, false, upper, &by, &bytes, &r, &listing, lists) else { return none }
+  let around = time(&b, steps, true, upper, &by, &less, &r, &listing, false) else { return none }
+  let core = if upper then Cores.high else Cores.low
+  let cycles = u128(sat(whole - around)) * core.cycles * 1000 / max(core.picoseconds, 1)
+  return Price(cycles = sat(u64(cycles)), bytes = sat(bytes.bytes - less.bytes))
+}

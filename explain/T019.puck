@@ -1,0 +1,2 @@
+module Size
+fn size(n: u32) -> u32 { return abs(n) }

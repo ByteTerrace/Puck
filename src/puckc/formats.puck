@@ -1,0 +1,71 @@
+/// `puckc format`: writes sources as they should be written.
+raw module Formats
+import Excerpts
+import Files
+import Lists
+import Shell
+import Usage
+import Workspace
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  var writes = true
+  for one in words {
+    if one.text == "--check" {
+      writes = false
+    } else if (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "format", option = one.text)
+    } else {
+      m.room.push(&paths, one)
+    }
+  }
+  if paths.count == 0 { return Usage.tell("format") }
+  let files = stack(Lists.List(Shell.Path))
+  let missing = Workspace.list(&m, paths.used(), &files)
+  if missing != "" {
+    let _ = Workspace.refuse(first = "path not found: `", second = missing, third = "`")
+    return 2
+  }
+  var is_wrong = false
+  var is_other = false
+  for one in files.used() {
+    let shown = m.shown(one.text)
+    let text = m.read(one.text) else {
+      return Workspace.refuse(first = "cannot read `", second = shown, third = "`")
+    }
+    let at = Files.read(source = text, asked = .text, by = &m.system)
+    if u64(at) == 0 {
+      return Workspace.refuse(first = "the system gives no memory to read `", second = shown, third = "`")
+    }
+    let file = &view_from_pointer(&[Files.File], at, 1)[0]
+    if length(file.mistakes) > 0 {
+      is_wrong = true
+      let p = stack(Excerpts.Page)
+      if not p.open(&m.system) { return 1 }
+      for said in file.mistakes {
+        let own = stack(Excerpts.Shown(
+          path = shown,
+          source = text,
+          said = said,
+          edits = file.edits,
+          words = file.words,
+          remark = false,
+        ))
+        Excerpts.show(&p, &own, [])
+      }
+      Shell.say(p.text.used())
+      p.arena.close()
+    } else if file.text != text {
+      is_other = true
+      Shell.say(if writes then "formatting " else "needs formatting: ")
+      Shell.say(shown)
+      Shell.say("\n")
+      if writes and not m.write(one.text, file.text, false) {
+        return Workspace.refuse(first = "cannot write `", second = shown, third = "`")
+      }
+    }
+    file.arena.close()
+  }
+  return if is_wrong or (is_other and not writes) then 1 else 0
+}

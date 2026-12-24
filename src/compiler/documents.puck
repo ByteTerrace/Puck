@@ -1,0 +1,121 @@
+/// The text of the `///` comments of a declaration, as one reads it: the lines of a paragraph in one, and those of an
+/// example as they stand.
+module Documents
+import Grammar
+import Lists
+import Supplies
+import Texts
+
+// Where the text of a line ends that begins at [at] of [text].
+positional fn line_end(text: [u8], at: u32) -> u32 {
+  var end = at
+  while (text[end] else '\n') != '\n' bound greatest(u32) { wrap(end += 1) }
+  return end
+}
+
+positional fn without_end(text: [u8]) -> [u8] {
+  var end = length(text)
+  while end > 0 bound greatest(u32) {
+    let c = text[end - 1]
+    if c != ' ' and c != '\r' and c != '\t' { break }
+    end -= 1
+  }
+  return text[0..end]
+}
+
+// Puts the lines of `///` before the token [token] behind [to]: those beside the token before it, or the last ones above
+// this one with nothing between.
+positional fn put_lines(
+  room: &Supplies.Supply,
+  tree: &Grammar.Tree,
+  token: u32,
+  beside: bool,
+  to: &Lists.List(Grammar.Span),
+) {
+  let text = tree.tokens.source
+  let end = tree.tokens.token(token).start
+  let from = to.count
+  var at = tree.tokens.gap(token)
+  var is_beside = token > 0
+  var is_open = false
+  while at < end bound greatest(u32) {
+    let last = min(line_end(text, at), end)
+    var comment = last
+    for k in at..max(at, last) {
+      if (text[k..u64(k) + 2] else "") == "//" {
+        comment = k
+        break
+      }
+    }
+    let is_said = (text[comment..u64(comment) + 3] else "") == "///" and comment < last
+    if is_said and is_beside == beside {
+      if not is_open and not beside { to.truncate(from) }
+      is_open = true
+      let whole = length(without_end(text[comment..last] else ""))
+      room.push(&to, Grammar.Span(sat(comment + 3), sat(comment + u32(min(whole, greatest(u32))))))
+    }
+    if is_beside or comment >= last { is_open = false }
+    is_beside = false
+    at = sat(last + 1)
+  }
+}
+
+// The token behind the head of [item]. A module's ends before its first item.
+positional fn after_head(tree: &Grammar.Tree, item: u32) -> u32 {
+  let whole = tree.node(item)
+  if tree.kind(item) != .Module { return whole.end }
+  var at = wrap(item + 1)
+  while at < whole.next bound greatest(u32) {
+    if tree.kind(at) != .Raw and tree.kind(at) != .Takes { return tree.node(at).first }
+    at = tree.node(at).next
+  }
+  return whole.end
+}
+
+/// The bytes of each line of the comment of [item], behind its `///`.
+export positional fn lines(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [Grammar.Span] {
+  let all = stack(Lists.List(Grammar.Span))
+  put_lines(&room, &tree, tree.node(item).first, false, &all)
+  put_lines(&room, &tree, after_head(&tree, item), true, &all)
+  return all.used()
+}
+
+/// Puts [line], one of a comment, behind [to], where it goes on with the paragraph if there is one.
+export positional fn join(room: &Supplies.Supply, to: &Lists.List(u8), line: [u8]) {
+  let is_new = to.count == 0 or (to.get(sat(to.count - 1)) else '\n') == '\n'
+  if line == "" {
+    room.push_all(&to, "\n\n")
+  } else if (line[0..4] else "") == "    " {
+    if not is_new or to.count == 0 { room.push(&to, '\n') }
+    room.push_all(&to, line)
+  } else {
+    if not is_new { room.push(&to, ' ') }
+    room.push_all(&to, Texts.trimmed(line))
+  }
+}
+
+/// The comment of [item], or nothing.
+export positional fn said(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for one in lines(&room, &tree, item) { join(&room, &all, tree.tokens.source[one.start..one.end] else "") }
+  return without_break(all.used())
+}
+
+// [text] without the empty lines at its end.
+positional fn without_break(text: [u8]) -> [u8] {
+  var end = length(text)
+  while end > 0 bound greatest(u32) {
+    if text[end - 1] != '\n' { break }
+    end -= 1
+  }
+  return text[0..end]
+}
+
+/// The first sentence of [words].
+export positional fn first(words: [u8]) -> [u8] {
+  for k in 0..length(words) {
+    if words[k] == '\n' { return words[0..k] }
+    if words[k] == '.' and (words[k + 1] else 'x') == ' ' { return words[0..k + 1] }
+  }
+  return words
+}

@@ -1,0 +1,5 @@
+module Well
+state { water: u32 = 0 }
+fn fill(own: &State) { own.water = 1 }
+// says X003 placeholder "`let own = stack(State)`"
+property(own: &State) { fill(own = &own) own.water == 1 }

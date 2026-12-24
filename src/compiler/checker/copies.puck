@@ -1,0 +1,173 @@
+/// Arrays, and structs that hold some, that are assigned whole: `h.state = initial`. No value of them is ever made.
+/// Their bytes go from the one place to the other in words of up to 16, from the first to the last. `h.sums = 0` has
+/// every element begin with the one value.
+module Copies
+import Begins
+import Bounds
+import Bulk
+import Checking
+import Crowds
+import Expressions
+import Operators
+import Peopled
+import Pir
+import Places
+import Records
+import Rows
+import TellFlow
+import TellTypes
+import Types
+
+/// Whether what lies at the place [to] is copied by its bytes.
+export positional fn takes(c: &Checking.Checking, to: Checking.Found) -> bool {
+  let row = c.row(to.type)
+  let is_whole = row.is.form == .array or row.is.form == .record or row.is.form == .population
+  return to.gives == .place and is_whole and row.traits & .in_place != .none
+}
+
+/// Copies what [node] names to the place [to]. If something had to hold for that, it was [found] by now.
+export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Checking.Found, node: u32) {
+  let row = c.row(to.type)
+  let is_array = row.is.form == .array
+  let held = c.row(if is_array then Records.cells(&c, to.type).of else to.type)
+  // An address may go nowhere without that somebody follows it.
+  // An array of rows is contiguous too. The element type and outer length must both agree in `array`.
+  let is_followed = held.is.form == .plain
+      or held.is.form == .choice
+      or held.is.form == .record
+      or held.is.form == .array
+      or held.is.form == .population
+  if not is_followed or held.traits & (.holds_view | .holds_address | .open) != .none {
+    c.stop(.values_in_memory, node)
+  }
+  // The names of its members are of that one alone, so a copy would have members without names. In a `migrate` the one
+  // that is copied is gone after it.
+  let is_peopled = held.traits & .peopled != .none
+  if is_peopled and not c.migrates and to.type != c.state and not Peopled.is_field(&c, to.type) {
+    let _ = TellTypes.peopled(&c, node)
+  }
+  if not c.goes_on() { return }
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let into = Places.address(&c, to).value
+  if is_array and found.gives != .nothing { c.stop(.values_in_memory, node) }
+  let from = if is_array then Expressions.array_at(&c, row.is, node).at.value
+      else Expressions.struct_at(&c, to.type, found, node)
+  if not c.goes_on() { return }
+  let bytes: u32 = row.bytes
+  Bulk.copy(&c, into, from, bytes)
+  Places.wrote(&c, to)
+  if is_peopled { Peopled.replaced(&c, to.type) }
+  if Peopled.is_one(&c, to.type) { Rows.replaced(&c, to) }
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+}
+
+/// Has every element of the array [to], also of the arrays in it, be what [node] gives.
+export positional fn each(c: &Checking.Checking, to: Checking.Found, node: u32) {
+  let is = Records.cells(&c, to.type)
+  let bytes = c.row(to.type).bytes
+  let into = Operators.held(&c, Places.address(&c, to))
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let found = Expressions.fitted(&c, node, Records.said(&c, is.of))
+  let values = Records.values(&c, found, false)
+  if not c.goes_on() { return }
+  let is_zero = all(for value in Checking.args_of(&c, values.at, c.args.count) {
+    c.draft.known(value)[0].range == Bounds.exactly(0) and not c.draft.code.type(value).kind.is_float()
+  })
+  // Between the members of a struct may be bytes that no value has.
+  if is_zero or not Records.is_bitwise(&c, is.of) { Bulk.clear(&c, into.value, 0, bytes) }
+  if not is_zero { fill(&c, into, is.of, is.count, found) }
+  c.args.truncate(values.at)
+  Places.wrote(&c, to)
+}
+
+/// Has a loop write [found] to each of the [count] elements of the type [of] from the address or place [into] on.
+export positional fn fill(c: &Checking.Checking, into: Checking.Found, of: u32, count: u32, found: Checking.Found) {
+  let turns = Bounds.between(0, i256(count) - 1)
+  let outer = c.draft.open()
+  let counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
+  let step = c.draft.put(Pir.Step(op = .convert), [counter], Pir.single(kind = .u64), turns, c.labels.step)
+  let nth = c.value(step, c.plain(.u64), c.draft.code.maker(step))
+  Places.write(&c, Places.step(&c, into, nth, of, 0, none), found)
+  c.draft.end(c.draft.region, Pir.Step(op = .next), c.draft.code.no_values())
+  let turn = c.draft.shut(outer)
+  let row = Pir.Step(op = .loop, traits = .indexed, number = count)
+  let _ = c.draft.loop(row, c.draft.code.no_values(), turn, [counter], c.draft.code.no_values())
+}
+
+/// Whether [node] constructs the struct at [to] or resets an array of such structs, or of arrays of them.
+export positional fn is_anew(c: &Checking.Checking, to: Checking.Found, node: u32) -> bool {
+  if to.gives != .place or c.kind(node) != .Invoke { return false }
+  let type = Records.cells(&c, to.type).of
+  let of = c.row(type)
+  if of.is.form != .record or of.traits & .in_place == .none { return false }
+  let made = Expressions.initial_as(&c, node, type)
+  if made != 0 and made != type { TellTypes.other_record(&c, node, type, made) }
+  return made == type
+}
+
+/// Has the struct at [to], or each of the array there, begin again as its members say. The members that [node] gives
+/// were [found] by now where an `else` stands behind it.
+export positional fn anew(c: &Checking.Checking, to: Checking.Found, found: Checking.Found, node: u32) {
+  let cells = Records.cells(&c, to.type)
+  let type = cells.of
+  let into = Operators.held(&c, Places.address(&c, to))
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let values = if found.gives == .nothing then Expressions.initial(&c, type, node) else found
+  // What the line gives may have removed the member that this is.
+  if Peopled.is_past(&c, to) { let _ = TellFlow.gone(&c, node) }
+  if not c.goes_on() { return }
+  Crowds.blank(&c, into, to.type, node)
+  Begins.with_members(&c, into, type, cells.count, values)
+  Places.wrote(&c, to)
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+}
+
+// Whether [from] shows no part of what [to] shows, or all of it. Two parameters can show parts of one longer array that
+// overlap. An array in memory is no part of a longer one, nobody writes a table, and no parameter shows a buffer that
+// the function made itself, which is written as a whole.
+positional fn is_apart(c: &Checking.Checking, to: Checking.Found, from: Places.Seen) -> bool {
+  return from.is_array
+      or base_of(&c, from.at) == .address
+      or base_of(&c, from.at) == .stack
+      or base_of(&c, to) == .stack
+}
+
+// What gave the address that [at] goes on from.
+positional fn base_of(c: &Checking.Checking, at: Checking.Found) -> Pir.Op {
+  let spot = c.learned.spot(at.spot)
+  return c.draft.code.step(c.draft.code.maker(if spot.root != 0 then spot.value else at.value)).op
+}
+
+/// Copies what [node] names to where the view [to] shows, which says how many elements it has and can be written. One
+/// value goes to each of them.
+export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32) {
+  let is = c.row(to.type).is
+  let bytes = sat(i64(is.count) * Records.stride(&c, is.of))
+  let of = c.row(is.of)
+  if of.traits & .peopled != .none or bytes > greatest(u32) { c.stop(.values_in_memory, node) }
+  if not c.goes_on() { return }
+  let seen = Places.seen(&c, to)
+  let array = c.entered(Types.Type(form = .array, of = is.of, count = is.count))
+  var there = Places.past(&c, seen.at, 0, array)
+  there.writes = true
+  let begins = is_anew(&c, there, node)
+  if begins or Expressions.is_each(&c, array, node) {
+    if begins { anew(&c, there, Checking.Found(), node) } else { each(&c, there, node) }
+    Places.forget(&c)
+    return
+  }
+  if of.traits & (.holds_view | .holds_address | .open) != .none { c.stop(.values_in_memory, node) }
+  let into = Operators.held(&c, seen.at).value
+  let _ = c.draft.constant(.ptr, 0, c.labels.c)
+  let from = Expressions.array_at(&c, is, node)
+  if not c.goes_on() { return }
+  let all = u32(clamp(bytes, 0, greatest(u32)))
+  if is_apart(&c, seen.at, from) {
+    Bulk.copy(&c, into, from.at.value, all)
+  } else {
+    Bulk.move(&c, into, from.at.value, all)
+  }
+  // It may show any place.
+  Places.forget(&c)
+  let _ = c.draft.constant(.u32, 0, c.labels.c)
+}

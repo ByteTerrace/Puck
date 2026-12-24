@@ -1,0 +1,8 @@
+// Missing: Bitwise loop accumulators and bit-length shifts (`R015`).
+module Obstacle
+fn f() -> u64 in 0..1 << 8 {
+  var bits: u64 = 0
+  for i: u64 in 0..8 { bits = bits | (u64(1) << i) }
+  // says R015 placeholder
+  return bits  // R015
+}

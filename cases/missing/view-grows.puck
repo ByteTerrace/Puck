@@ -1,0 +1,4 @@
+// Missing: a view cannot grow with `items.add(x)`.
+module Views
+// says N010 placeholder
+fn put(items: &[u32], x: u32) { items.add(x) }

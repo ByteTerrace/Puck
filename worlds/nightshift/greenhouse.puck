@@ -1,0 +1,141 @@
+/// A row of three houses above another row. Each tile measures one metre across.
+module Greenhouse
+import Boxes
+import Sweeps
+import Segments
+import Contacts
+import Transforms
+
+/// Width of the floor in tiles, including the outside walls.
+export const width = 37
+/// Height of the floor in tiles.
+export const height = 21
+/// Number of tiles on the floor.
+export const area = width * height
+/// Radius of the keeper in metres.
+export const radius = 0.3
+
+/// A tile address. The origin is the northwest corner of the floor.
+export struct Tile {
+  /// Column from the west wall.
+  x: i32 in 0..width
+  /// Row from the north wall.
+  y: i32 in 0..height
+}
+
+export state {
+  /// Walls and planting beds block movement and light.
+  walls: [[bool; width]; height]
+}
+
+const plan: [[u8; width]; height] = [
+  "#####################################",
+  "#...........#...........#...........#",
+  "#...#####...#...#####...#...#####...#",
+  "#...........#...........#...........#",
+  "#..............#....................#",
+  "#..............#....................#",
+  "#..............#....................#",
+  "#...........#...........#...........#",
+  "#...#####...#...#####...#...#####...#",
+  "#...........#...........#...........#",
+  "#...#########################...#####",
+  "#...........#...........#...........#",
+  "#...#####...#...#####...#...#####...#",
+  "#...........#...........#...........#",
+  "#....................#..............#",
+  "#....................#..............#",
+  "#....................#..............#",
+  "#...........#...........#...........#",
+  "#...#####...#...#####...#...#####...#",
+  "#...........#...........#...........#",
+  "#####################################",
+]
+
+begin {
+  for y in 0..height {
+    for x in 0..width { walls[y][x] = plan[y][x] == '#' }
+  }
+}
+
+/// Returns the tile under a point, including the outer wall for points outside.
+export fn tile(at: fixed64x2) -> Tile {
+  let x = floor(at.x)
+  let y = floor(at.y)
+  return Tile(x = clamp(x, 0, width - 1), y = clamp(y, 0, height - 1))
+}
+
+/// Returns the centre of a tile in metres.
+export fn center(of: Tile) -> fixed64x2 in 0..=width { return (of.x + 0.5, of.y + 0.5) }
+
+property(x: i32 in 0..width, y: i32 in 0..height) {
+  let here = Tile(x = x, y = y)
+  let back = tile(at = here.center())
+  back.x == x and back.y == y
+}
+
+// Only the eight surrounding tiles can meet the body in a step of at most half a metre.
+fn slide(
+  walls: [[bool; width]; height],
+  at: fixed64x2 in 0..=width,
+  by: fixed64x2 in -0.5..=0.5,
+) -> fixed64x2 in 0..=width {
+  let home = tile(at = at)
+  var share: unit64 = 1
+  for dy in -1..=1 {
+    for dx in -1..=1 {
+      let x = home.x + dx
+      let y = home.y + dy
+      let solid = walls[y][x] else false
+      if not solid { continue }
+      let offset = at - (x + 0.5, y + 0.5)
+      let found = Sweeps.sweep(
+        solid = .box((0.5, 0.5, 0.5)),
+        at = (offset.x, 0, offset.y),
+        core = (0, 0, 0),
+        radius = radius,
+        by = (by.x, 0, by.y),
+      )
+      share = min(share, found.clear_fraction())
+    }
+  }
+  return clamp(at + by * share, fixed64x2(1 + radius), (width - 1 - radius, height - 1 - radius))
+}
+
+/// Sweeps the keeper along x then y so the other axis can slide past an obstacle.
+export fn walk(own: &State, at: fixed64x2 in 0..=width, by: fixed64x2 in -0.5..=0.5) -> fixed64x2 in 0..=width {
+  let first = slide(walls = own.walls[..], at = at, by = (by.x, 0))
+  return slide(walls = own.walls[..], at = first, by = (0, by.y))
+}
+
+example {
+  let own = stack(State)
+  let p = own.walk(at = (14.5, 5.5), by = (0.5, 0.25))
+  own.walk(at = (2.5, 9.75), by = (0, 0.5)) == (2.5, 10.25)
+  p.x > 14.69 and p.x < 14.71 and p.y == 5.75
+  own.walk(at = (11.75, 5.5), by = (0.5, 0)) == (12.25, 5.5)
+}
+
+/// Checks whether the keeper touches a crate with a half width of 0.375 m.
+export fn reaches(at: fixed64x2, crate: fixed64x2) -> bool {
+  let a = Transforms.Transform(position = (at.x, 0, at.y), rotation = (0, 0, 0, 1))
+  let b = Transforms.Transform(position = (crate.x, 0, crate.y), rotation = (0, 0, 0, 1))
+  let contact = Contacts.gap(
+    a = Contacts.Solid(core = .point, radius = radius, place = a),
+    b = Contacts.Solid(core = .box((0.375, 0.375, 0.375)), radius = 0, place = b),
+  ) else { return false }
+  return contact.signed_distance <= 0
+}
+
+/// Checks a moving beetle against the keeper's path, including the ends.
+export fn bitten(
+  at: fixed64x2 in 0..=width,
+  to: fixed64x2 in 0..=width,
+  bug: fixed64x2 in 0..=width,
+  was: fixed64x2 in 0..=width,
+) -> bool {
+  let start = at - was
+  let by = (to - at) - (bug - was)
+  let near = Segments.closest_points(a = (start.x, 0, start.y), a_by = (by.x, 0, by.y), b = (0, 0, 0), b_by = (0, 0, 0))
+  return sum(near.separation * near.separation) <= (radius + 0.25) * (radius + 0.25)
+}

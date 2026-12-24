@@ -1,0 +1,49 @@
+/// A function that counts its calls and leaves a type open hands blocks and functions to others, which its versions for
+/// each type do too.
+module BlocksInCountedVersions
+
+fn via(h: fn() -> u32) -> u32 { return h() }
+fn over(n: u32, h: fn(k: u32)) { for k in 0..n { h(k = k) } }
+fn one() -> u32 { return 1 }
+
+fn deep(x: T, n: u32) -> u32 depth 8 bound 100 where T in any {
+  if n == 0 { return via(h = () { 1 }) }
+  return wrap(via(h = () { n }) + deep(x = x, n = n - 1))
+}
+
+// The block changes a variable and takes the open type.
+fn sums(x: T, n: u32) -> T bound 8 where T in integer {
+  var sum = x
+  over(n = n, h = (k) { sum = wrap(sum + x) })
+  if n == 0 { return sum }
+  return wrap(sum + sums(x = x, n = n - 1))
+}
+
+fn named(x: T, n: u32) -> u32 bound 8 where T in zeroed {
+  if n == 0 { return via(h = one) }
+  return named(x = x, n = n - 1)
+}
+
+// Two that call each other, and one that hands on what it is given.
+fn even(x: T, n: u32, h: fn() -> u32) -> u32 bound 9 where T in any {
+  if n == 0 { return via(h = () { wrap(h() + 1) }) }
+  return odd(x = x, n = n - 1, h = h)
+}
+fn odd(x: T, n: u32, h: fn() -> u32) -> u32 bound 9 where T in any {
+  if n == 0 { return via(h = h) }
+  return even(x = x, n = n - 1, h = h)
+}
+
+struct Box { at: T n: u32 } where T in any
+fn boxed(b: Box(T), n: u32) -> u32 bound 8 where T in any {
+  if n == 0 { return via(h = () { b.n }) }
+  return boxed(b = b, n = n - 1)
+}
+
+example {
+  deep(x = 5u32, n = 2) == 4 and deep(x = true, n = 3) == 7
+  sums(x = 5u32, n = 1) == 15 and sums(x = 250u8, n = 1) == wrap(u8(750 & 255))
+  named(x = 5u64, n = 2) == 1
+  even(x = 5u32, n = 2, h = one) == 2 and even(x = 5u8, n = 3, h = () { 7 }) == 7
+  boxed(b = Box(at = 5u8, n = 3), n = 2) == 3
+}

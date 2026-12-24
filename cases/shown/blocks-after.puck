@@ -1,0 +1,19 @@
+// What one block of a call changes, another may not take for what it was, also as the number of an element that an earlier pass made.
+module Test
+fn after(read: fn() -> i32, move: fn()) -> i32 {
+  move()
+  return read()
+}
+fn turned(move: fn(), read: fn() -> i32) -> i32 {
+  move()
+  return read()
+}
+pass cells: compute(2) { kernel(i: element_index) -> i32 { return i } }
+pass seen: compute(2) {
+  kernel(i: element_index) -> i32 {
+    var x: i32 in 0..=2 = 0
+    // says R005 placeholder
+    let n = after(read = () { cells[x] }, move = () { x = 2 })
+    return n
+  }
+}

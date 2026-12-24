@@ -1,0 +1,60 @@
+// Each line here is no rule, for a reason of its own.
+module OperatorRules
+/// Lines that are none.
+export rules table(x, y, s, a: const, b: const) {
+  // says X012 "A rule has two sides"
+  x + y == y + x
+  // says X012 "only a condition behind its sides"
+  x + 0 => x via y
+  // says X012 "The left side of a rule is an operation"
+  x => x + 0
+  // says X012 "does not have `y`"
+  x + 0 => x + y - y
+  // says X012 "`z` is no name of these `rules`"
+  x + z => x
+  // says X012 "`gcd` is no word of a rule"
+  gcd(x, y) => x
+  // says X012 "takes one operand"
+  x + 0 => abs(x, x)
+  // says X012 "What stands on both sides is of different types"
+  x == y => x
+  // says X012 "What stands on both sides is of different types"
+  if s then 1 else 0 => s
+  // says X012 "What stands on both sides is of different types"
+  i64(x) + 0 => x
+  // The two comparisons can be of different types,
+  // says X012 "The operands of `|` can be of different types"
+  x == 0 and y == 0 => (x | y) == 0
+  // also where the types have as many bits,
+  // says X012 "The operands of `|` can be of different types"
+  x <= a and y <= a => (x | y) <= a when bits(x) == bits(y) and unsigned(x)
+  // and so can their words.
+  // says X012 "The operands of `|` can be of different types"
+  x == 0 and y == 0 => (word(x) | word(y)) == 0 when bits(x) >= 32
+  // says X012 "`and` takes a truth value"
+  (x + 1 and s) == s => s
+  // says X012 "`and` takes a truth value"
+  x + a => x when a and a == 1
+  // says X012 "`+` takes numbers"
+  (s == true) == ((s + 1) == 2) => s
+  // says X012 "`and` takes a truth value"
+  s and (s + 1) == 2 => s
+  // says X012 "`when` takes a truth value"
+  x + a => x when a
+  // says X012 "`x` is a value"
+  x + a => x when x == a
+  // says X012 "`high` takes a value"
+  x + a => x when high(a) == 0
+  // says X012 "`log` takes what is made of constants alone"
+  x * y => x << log(y)
+  // says X012 "`power` cannot stand on the right side"
+  x * a == 0 => power(a)
+  // says X012 "`once` cannot stand on the right side"
+  x == y => once
+  // says X012 "`wrap` cannot stand on the left side"
+  wrap(x + a) => x
+  // says X012 "`raw` cannot stand on the right side"
+  fixed64(x) + a => raw(fixed64(x)) + a
+  // says X012 "`clamp` cannot stand behind `when`"
+  x + a => x when clamp(a, 0, 7) == 0
+}

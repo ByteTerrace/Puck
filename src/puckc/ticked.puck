@@ -1,0 +1,116 @@
+/// What the ticks of the worlds in the checkout take, for `spec/prices.txt`. Each world plays its own ticks alone, from
+/// its beginning and without input, and what its branches and loops did then says how its machine code usually goes.
+raw module Ticked
+import Answers
+import Boards
+import CallTimes
+import Grains
+import Lists
+import Often
+import Pages
+import Pir
+import Priced
+import Replays
+import Shell
+import Stores
+import Supplies
+import Texts
+import Workloads
+import Workspace
+
+// The ticks that each world plays: ten seconds of those with sixty in one.
+const ticks: u64 = 600
+
+/// Puts a line for each world behind [to], and behind [silent] those that cannot be played, with why. [stored] are the
+/// lines that the list had.
+export positional fn run(
+  m: &Shell.Shell,
+  stored: [Boards.Line],
+  to: &Lists.List(Boards.Line),
+  silent: &Lists.List(Boards.Line),
+) {
+  let folders = stack(Lists.List(Shell.Path))
+  m.list(m.room.joined([Workspace.home(&m), "/worlds"]), true, &folders)
+  let words = stack(Lists.List(Shell.Path))
+  for one in folders.used() {
+    if words.count > 0 { m.room.push(&words, Shell.Path(text = "--and")) }
+    m.room.push(&words, one)
+  }
+  let a = stack(Answers.Answer)
+  let c = stack(Often.Counts)
+  c.keeps = true
+  c.until = ticks
+  let had = to.count
+  var is_whole = a.open(&m, words.used()) and Often.open(&c, &m, &a.table)
+  for program in 0..a.table.programs.count {
+    is_whole = is_whole and Often.play_program(&c, &m, &a.table, program)
+    if not is_whole { break }
+    let first = sat(c.worlds.count - c.histories.count)
+    for k in 0..c.histories.count {
+      let at = c.histories.used()[k] else { break }
+      let h = &view_from_pointer(&[Replays.History], ptr(at), 1)[0]
+      let line = stack(Boards.Line)
+      line.name = m.room.joined(["world ", (c.worlds.get(first + k) else "")])
+      let shared = stack(Boards.Line)
+      shared.name = m.room.joined([line.name, " on 4 cores"])
+      if price(&m.room, &m.system, &h, 0, &line) { m.room.push(&to, line) }
+      if price(&m.room, &m.system, &h, 4, &shared) { m.room.push(&to, shared) }
+      h.close()
+    }
+    c.histories.count = 0
+    a.table.let_go(program = program)
+  }
+  if is_whole {
+    for one in c.silent.used() {
+      // The name of the world stands in front of the reason.
+      var end: u64 = 0
+      for k in 0..length(one) { if one[k] == ':' and end == 0 { end = k } }
+      let why = m.room.joined(["cannot be played alone: ", (one[end + 2..] else one)])
+      m.room.push(&silent, Boards.Line(name = m.room.joined(["world ", one[0..end]]), said = why))
+    }
+  }
+  // What one program says is of no use if another cannot be checked.
+  if not is_whole { to.truncate(had) }
+  for one in stored {
+    if (one.name[0..6] else "") != "world " { continue }
+    if any(for x in to.used() { x.name == one.name }) or any(for x in silent.used() { x.name == one.name }) { continue }
+    let shares = length(one.name) > 6 and one.name[length(one.name) - 6..] == " cores"
+    let why: [u8] = if shares then "no loop is shared by several cores in this code" else "no such world played"
+    m.room.push(&silent, Boards.Line(name = one.name, said = why))
+  }
+}
+
+// Prices one tick of the world in [h]. With several [cores] that is only told of one with a loop that they share.
+positional fn price(r: &Supplies.Supply, by: &Pages.System, h: &Replays.History, cores: u32, to: &Boards.Line) -> bool {
+  var shares = false
+  var usual: u64 = 0
+  var longest: u64 = 0
+  for k in 0..h.count {
+    let code = &h.codes[k] else { break }
+    let times = count(for one in h.seated.used() where one.code == k)
+    let symbol = Pir.find(of = &code.merge.to, name = "tick") else { continue }
+    if times == 0 { continue }
+    let own = stack(Pir.Module)
+    Workloads.put_noted(&r, &code.merge.to, code.run.seen, &own)
+    let b = stack(Priced.Bench)
+    let roots = stack([u32; 1])
+    roots[0] = symbol
+    let is_open = b.open(&by, false)
+    if is_open { b.work_out(&own) }
+    if is_open and cores > 0 {
+      let why = stack(Texts.Writer(to = stack([u8; 256])))
+      let _ = Grains.split(&b.code, &b.made, &own, &by, [], stack(Stores.Store), &why)
+    }
+    let is_there = is_open and b.make(&by, &own, roots, false)
+    if is_there {
+      if b.linked.splits { shares = true }
+      usual = sat(usual + sat(b.counted(symbol, false, cores) * times))
+      longest = sat(longest + sat(b.counted(symbol, true, cores) * times))
+    }
+    b.close()
+    if not is_there { return false }
+  }
+  to.usual = CallTimes.whole(usual)
+  to.longest = CallTimes.whole(longest)
+  return shares or cores == 0
+}

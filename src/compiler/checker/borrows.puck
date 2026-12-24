@@ -1,0 +1,81 @@
+/// What `&x` gives: something that lies in memory by where it lies, so that whoever has it writes there.
+///
+///     let pool = &desk.pool             // A struct by its address,
+///     let room = &t.to[0..4]            // and a view, or an array as one, that can be written.
+///
+/// It is given what the place behind the `&` is, and makes no value of what lies there. A name for it is a local like
+/// others: what is known of a place goes by the name that leads there, so what is written through one of two names ends
+/// what the other knew ([Learned.wrote]), and [Escapes] follows the address through both.
+module Borrows
+import Checking
+import Heirs
+import Insides
+import Payloads
+import Places
+import Records
+import TellNames
+import TellTypes
+import Types
+
+/// What `&` makes of [found], the place or the view behind it in [node].
+export positional fn taken(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  if not c.goes_on() { return found }
+  let is = c.row(found.type).is
+  if found.gives == .parts and is.form == .view {
+    if is.marks & .writes == .none { let _ = TellNames.cannot_borrow_view(&c, node, found.type) }
+    return found
+  }
+  if found.gives != .place or (is.form == .plain and not c.is_raw) { return TellTypes.target(&c, node) }
+  if is.form == .choice {
+    if Payloads.is_optional(&c, found.type) { return Insides.maybe(&c, found, node) }
+    return if Payloads.is_one(&c, found.type) then TellTypes.held_variant(&c, node) else TellTypes.target(&c, node)
+  }
+  if is.form != .record and is.form != .array {
+    c.stop(.in_other_places, node)
+    return found
+  }
+  if not found.writes {
+    if not TellTypes.borrowed_input(&c, node) { TellNames.cannot_borrow_place(&c, node) }
+    return found
+  }
+  let at = Places.address(&c, found)
+  if is.form == .array {
+    let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = is.of, count = is.count))
+    return Places.view(&c, type, at, at, false)
+  }
+  let parts = c.parts.count
+  c.kept.push(&c.parts, at)
+  return Records.made(&c, c.entered(Types.Type(form = .reference, of = found.type)), parts)
+}
+
+/// Whether [type] is that of a place, which a name keeps for good: a reference, or a view that says how many it shows.
+export positional fn is_steady(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .reference or (is.form == .view and is.marks & .sized != .none)
+}
+
+/// Whether what shows elements of the type [type] shows them to somebody who only reads elements of the type [to].
+export positional fn shows(c: &Checking.Checking, type: u32, to: u32) -> bool {
+  let is_same = Heirs.are_same(&c, type, to)
+  return is_same
+      or is_narrower(&c, type, to)
+      or c.row(Records.read_only(&c, type)).same == c.row(Records.read_only(&c, to)).same
+}
+
+// Whether [type] is the number or vector [to] within limits that lie inside those of [to].
+positional fn is_narrower(c: &Checking.Checking, type: u32, to: u32) -> bool {
+  let a = c.row(type).is
+  let b = c.row(to).is
+  if a.form != .plain or b.form != .plain or a.kind != b.kind or a.lanes != b.lanes { return false }
+  return Records.said(&c, type).limits.within(Records.said(&c, to).limits)
+}
+
+/// Whether a view of the type [type] is one of the type [to] as it stands: what can be written can be read.
+export positional fn is_shown_as(c: &Checking.Checking, type: u32, to: u32) -> bool {
+  let is = c.row(type).is
+  let want = c.row(to).is
+  if type == to { return true }
+  if is.form != .view or want.form != .view or (is.marks | want.marks) & .sized != .none { return false }
+  if want.marks & .writes != .none { return is.marks & .writes != .none and c.row(is.of).same == c.row(want.of).same }
+  return shows(&c, is.of, want.of)
+}

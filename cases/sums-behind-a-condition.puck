@@ -1,0 +1,52 @@
+// What a condition says of a sum holds for the same sum behind it, also where both parts were worked out first, and
+// where the sum goes into a variable that other ways leave as it was.
+module SumsBehindACondition
+
+fn fill(to: &[u32; 8], used: u32, more: u32) -> u32 in 0..=8 {
+  let n = min(used, 8)
+  let k = more % 4
+  var count = n
+  if n + k <= 8 {
+    for i in 0..k { to[n + i] = i + 1 }
+    count = n + k
+  }
+  return count
+}
+
+const steps: [u64] = [1, 10, 100, 1000]
+fn scale(n: u32 in 0..4) -> u64 {
+  var by: u64 in 1..=steps[3] = 1
+  by = steps[n]
+  return by
+}
+
+// The difference of two numbers without a sign has their type again, once it is taken how far it is from 0.
+fn apart(a: u32, b: u32) -> u32 {
+  let far = abs(a - b)
+  return far
+}
+fn far_from(a: u32, b: u64 in 0..=greatest(u32)) -> bool {
+  let far = abs(u64(a) * 3 - b)
+  return far > 10
+}
+
+example {
+  let to = stack([u32; 8])
+  fill(to = &to, used = 6, more = 6) == 8
+  fill(to = &to, used = 9, more = 1) == 8
+  to[6] == 1 and to[7] == 2
+}
+example { scale(n = 3) == 1000 }
+example { apart(a = 3, b = 10) == 7 and apart(a = greatest(u32), b = 0) == greatest(u32) }
+example { far_from(a = 1, b = 14) and not far_from(a = 1, b = 13) }
+
+// A part without a name counts for as much as one that has one.
+fn past(at: u64, first: u64, told: u64) -> u64 {
+  if at < first { return at }
+  let left = at - first
+  if left < told { return left }
+  return first + (left - told)
+}
+example {
+  past(at = greatest(u64), first = 5, told = 7) == greatest(u64) - 7 and past(at = 9, first = 5, told = 7) == 4
+}

@@ -1,0 +1,12 @@
+// edits mend it
+module Lift
+input lever: Lever
+state {
+  height: fixed64 = 0
+}
+const stride: fixed64 = 0.01
+tick {
+  let step = lever.dir.y * stride
+  // says T020 placeholder
+  height = clamp(height[0] + step, -1, 1)
+}

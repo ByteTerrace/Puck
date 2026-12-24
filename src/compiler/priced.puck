@@ -1,0 +1,894 @@
+/// Makes the machine code of functions of a checked program and asks the price model what they take.
+///
+///     if not Priced.link(&s, at, "clamp") { ... }
+///     let b = stack(Priced.Bench)
+///     if b.open(&by, false) and b.make(&s.merge.to, roots, false) {
+///       let price = b.price(symbol)
+///     }
+///     b.close()
+///
+/// The code is that of the baseline target on the processor of a Steam Deck (Zen 2), or that of the upper target on Zen
+/// 4.
+raw module Priced
+import Arenas
+import Backend
+import CallTimes
+import CodeKeys
+import Cores
+import Costs
+import Edited
+import Excerpts
+import Inliner
+import Interfaces
+import KeptModules
+import Kinds
+import Linker
+import Lists
+import Merged
+import Pages
+import Pir
+import PirText
+import Programs
+import Reserves
+import Selection
+import Sessions
+import Spans
+import Stores
+import Supplied
+import Supplies
+import Texts
+import Views
+import Worked
+
+const nowhere: u32 = Pir.nowhere
+
+/// What code is made and priced with, once. It is large and stays where it is while it is open.
+export struct Bench {
+  memory: Reserves.Reserve  // The rows of the module that change, and [why].
+  code: Edited.Code
+  made: Edited.Written
+  linker: Linker.Linker
+  linked: Linker.Linked
+  cost: Costs.Cost
+  answers: Lists.List(Answer)  // What the price model said so far.
+  core: Cores.Core = Cores.low
+  upper: bool
+  has_cost: bool
+  /// How many instructions the price model may run for a question, or 0 without a limit. Where that is not enough,
+  /// [is_alone] says that all is priced without what the function calls.
+  patience: u64
+  is_alone: bool
+  why: &[u8]           // Room for what is wrong,
+  why_bytes: u64       // and how much of it that takes.
+}
+
+/// What the price model is asked of a function: how long a call takes where unknown loops have so many elements and
+/// those that end by their data so many turns, each at least one, or the limits of both for 0. With [lines] it says by
+/// statements what [spent] adds up. With [alone] a call counts as the call and not what it takes
+/// ([Costs.Cost.is_alone]).
+export struct Question {
+  place: u32 = 0
+  longest: bool = false
+  lines: bool = false
+  elements: u64 = 0
+  turns: u64 = 0
+  cores: u32 = 0
+  alone: bool = false
+}
+
+/// What it says to that: picoseconds, and whether it met such loops.
+export struct Answer {
+  of: Question = Question()
+  time: u64 = 0
+  is_unknown: bool = false
+  is_turned: bool = false
+  is_endless: bool = false
+  lines: [Costs.Line] = []
+}
+
+/// What a call usually takes, and at the longest.
+export struct Price { usual: CallTimes.Time = CallTimes.Time() longest: CallTimes.Time = CallTimes.Time() }
+
+/// Opens [b] for the code of the baseline target, or with [upper] for that of the other. Returns `false` if the system
+/// gives no memory.
+export positional fn open(b: &Bench, by: &Pages.System, upper: bool) -> bool {
+  b.upper = upper
+  b.core = if upper then Cores.high else Cores.low
+  let target = Backend.Target(executable = false, platform = .win64, upper = upper)
+  if not b.code.arena.open(by = &by, first = 1 << 26) or not b.memory.open(by = &by, long = 1 << 26) { return false }
+  b.code.room.open(&b.code.arena.source)
+  b.code.rows.open(&b.memory.source)
+  b.why = b.code.rows.zeros(1024)
+  return b.linker.open(target = target, by = &by)
+}
+
+/// Gives back what [open] and [make] took.
+export fn close(b: &Bench) {
+  if b.has_cost { b.cost.close() }
+  b.linker.close()
+  b.code.arena.close()
+  b.memory.close()
+}
+
+/// What was wrong when there was no code.
+export fn trouble(b: &Bench) -> [u8] { return b.why[0..b.why_bytes] else "" }
+
+/// Makes the code of what the functions [roots] of [m] reach, once and in this order: [weave] and then [link]. With
+/// [separate] no function goes into another.
+export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [u32], separate: bool) -> bool {
+  let nothing = stack(Stores.Store)
+  return b.weave(&m, roots, separate, &nothing) and b.link(&by, &m, roots, &nothing)
+}
+
+/// Works out the calls of [m] whose arguments are known, as [Images.make] does before all else for the code of a world.
+export positional fn work_out(b: &Bench, m: &Pir.Module) {
+  Supplied.run(&b.code, &b.made, &m)
+  let _ = Worked.run(&b.code, &b.made, &m, Worked.patience)
+}
+
+/// Puts small functions of [m] into those that call them. [m] can be a copy of a module that is priced again: the rows
+/// of that one stay as they are. What [store] has is not made again, if functions go into each other.
+export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool, store: &Stores.Store) -> bool {
+  let told = stack(Texts.Writer(to = &b.why))
+  if not separate {
+    let is_done = Programs.weave(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
+    b.why_bytes = told.used
+    return is_done
+  }
+  let c = &b.code
+  let holder = c.holder
+  Supplied.run(&c, &b.made, &m)
+  Merged.keep(&c, &m, roots, false)
+  let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
+  Views.fill(to = says, value = .kept | .stays)
+  Inliner.run(&c, &b.made, &m, says, stack(Inliner.Work), &b.linker.keys.steps, stack(Stores.Store))
+  c.holder = holder
+  return not c.room.short and not c.rows.short
+}
+
+// Two functions of one module, each woven alone in a copy that holds the same rows, the last one first.
+example {
+  let first = "\nfn @f(%a: u32) -> (u32) effect pure {\n  %b = add.wrap %a, %a\n  return %b\n}\n"
+  let last = "\nfn @g(%x: u32) -> (u32) effect pure {\n  %y = xor %x, %x\n  return %y\n}\n"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = room.joined(["module m\n", first, last]), to = &m, told = &w, from = &arena.source)
+  let b = stack(Bench)
+  b.code.arena.over(stack([u8; 65536]))
+  b.code.room.open(&b.code.arena.source)
+  b.code.rows.open(&arena.source)
+  b.linker.keys.steps.room.open(&arena.source)
+  let names: [[u8]] = ["g", "f"]
+  for name in names {
+    let own = stack(Pir.Module)
+    own = m
+    let symbol = Pir.find(of = &m, name = name) else 0
+    b.weave(&own, [symbol], false, stack(Stores.Store))
+    let made = stack(Lists.List(u8))
+    PirText.write(to = &made, of = &own, from = &arena.source)
+    made.used() == room.joined(["module m\n", if name == "f" then first else last])
+  }
+}
+
+const sample: [u8] = """
+module m
+
+table @t u32 [1, 2, 3]
+
+fn @main(%n: u32) -> (u32) effect sim {
+  %a = const u32 5
+  %b = call @few(%n) -> (u32)
+  %c = call @few(%b) -> (u32)
+  %d = call @apart(%a) -> (u32)
+  %e = call @wide(%a, %b, %c, %d, %a, %b, %c, %d, %n, %n, %n, %n, %n, %n, %n, %n, %n) -> (u32)
+  return %e
+}
+
+fn @other(%n: u32) -> (u32) effect sim {
+  %a = call @apart(%n) -> (u32)
+  return %a
+}
+
+fn @few(%n: u32) -> (u32) effect sim {
+  %b = add.wrap %n, %n
+  %c = add.wrap %b, %n
+  %d = add.wrap %c, %n
+  %e = add.wrap %d, %n
+  %f = add.wrap %e, %n
+  %g = add.wrap %f, %n
+  %h = add.wrap %g, %n
+  %i = add.wrap %h, %n
+  %j = call @last(%i) -> (u32)
+  return %j
+}
+
+fn @apart(%n: u32) -> (u32) effect sim depth 3 calls 5 {
+  %a = xor %n, %n
+  %b = add.wrap %a, %n
+  return %b
+}
+
+fn @last(%n: u32) -> (u32) effect sim depth 3 calls 5 {
+  %a = xor %n, %n
+  return %a
+}
+
+fn @wide(%p'0: u32, %p'1: u32, %p'2: u32, %p'3: u32, %p'4: u32, %p'5: u32, %p'6: u32, %p'7: u32, %p'8: u32, %p'9: u32, %p'10: u32, %p'11: u32, %p'12: u32, %p'13: u32, %p'14: u32, %p'15: u32, %z: u32) -> (u32) effect sim depth 3 calls 5 {
+  %a = add.wrap %p'0, %p'9
+  %b = add.wrap %a, %z
+  return %b
+}
+
+"""
+
+// Weaves [sample], where [now] stands for the first [was], with what [store] has. Puts the digest of each function that
+// is left behind [to].
+positional fn woven(room: &Supplies.Supply, was: [u8], now: [u8], store: &Stores.Store, to: &Lists.List(u8)) -> bool {
+  let source = stack(Lists.List(u8))
+  let at = if was == "" then 0 else (Texts.find(text = sample, part = was) else 0)
+  room.push_all(&source, sample[0..at] else "")
+  room.push_all(&source, now)
+  room.push_all(&source, sample[at + length(was)..] else "")
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return false }
+  CodeKeys.unname(&m, &room)
+  let b = stack(Bench)
+  b.code.arena.over(stack([u8; 262144]))
+  b.code.room.open(&b.code.arena.source)
+  b.code.rows.open(&room.from)
+  // No machine code is kept, so what is kept of the steps has to lead to the same steps again.
+  b.linker.room.open(&room.from)
+  let keys = &b.linker.keys.steps
+  keys.room.open(&room.from)
+  let main = m.find("main") else 0
+  let other = m.find("other") else 0
+  let roots = stack([main, other])
+  if not b.weave(&m, roots, false, &store) { return false }
+  for f in m.functions.used() {
+    keys.know(&m, f)
+    room.push(&to, u8(f.effect))
+    room.push_all(&to, keys.codes[f.name].digest else "")
+  }
+  return true
+}
+
+// A text of [sample] and another one, for each thing that a pass asks about other functions: what a call hands over, the
+// steps of one that goes in, how often one is called, the struct that it takes, and whether it stays apart.
+const changes: [[u8]] = [
+  "const u32 5",
+  "const u32 6",
+  "%c = add.wrap %b, %n",
+  "%c = xor %b, %n",
+  "%a = call @apart(%n)",
+  "%a = call @few(%n)",
+  "%p'8: u32",
+  "%q'8: u32",
+  "depth 3 calls 5 {\n  %a = xor %n, %n\n  %b",
+  "{\n  %a = xor %n, %n\n  %b",
+]
+
+example {
+  // What is kept of the first module must not be taken for one with another text.
+  for k in 0..length(changes) / 2 {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 1048576]))
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    let s = stack(Stores.Store)
+    s.arena.over(stack([u8; 262144]))
+    s.room.open(&s.arena.source)
+    s.is_open = true
+    s.begin("x")
+    let first = stack(Lists.List(u8))
+    woven(&room, "", "", &s, &first)
+    let was = changes[2 * k]
+    let now = changes[2 * k + 1]
+    let kept = stack(Lists.List(u8))
+    let anew = stack(Lists.List(u8))
+    woven(&room, was, now, &s, &kept)
+    woven(&room, was, now, stack(Stores.Store), &anew)
+    kept.used() == anew.used() and kept.used() != first.used()
+  }
+}
+
+/// Makes the machine code of [m], but for what [store] has, and opens the price model for it.
+export positional fn link(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [u32], store: &Stores.Store) -> bool {
+  let told = stack(Texts.Writer(to = &b.why))
+  let l = &b.linker
+  l.names = Selection.index(&l.room, &m)
+  let is_done = Linker.link(&l, &m, roots, &b.linked, &store, &told)
+  b.why_bytes = told.used
+  if not is_done { return false }
+  b.has_cost = b.cost.open(linked = &b.linked, m = &m, core = b.core, by = &by)
+  return b.has_cost
+}
+
+/// The usual cycles of the function at [place] by the statements that take them, which [missing] asks for too.
+export positional fn lines(b: &Bench, place: u32) -> [Costs.Line] {
+  if not b.is_alone {
+    let made = b.ask(line_question(place)).lines
+    if not b.is_alone { return made }
+  }
+  return b.ask(Question(place = place, lines = true, elements = Costs.few, alone = true)).lines
+}
+
+/// The place of the function [symbol] in the [Linker.Linked.functions] of [Bench.linked].
+export positional fn place(b: &Bench, symbol: u32) -> u32? { return b.cost.place_of(symbol) }
+
+// ---- Times
+
+/// Asks [cost], which is open for the code of [Bench.linked]. The lines of the answer lie in [room].
+export positional fn answer(cost: &Costs.Cost, of: Question, room: &Supplies.Supply, to: &Answer) {
+  cost.renew(elements = of.elements, turns = of.turns)
+  cost.cores = of.cores
+  cost.is_alone = of.alone
+  var time: u64 = 0
+  let all = stack(Lists.List(Costs.Line))
+  if of.lines {
+    cost.lines(of.place, &all)
+  } else {
+    // With an unknown loop only the times with so many elements say something.
+    cost.is_probe = of.elements == 0 and of.turns == 0 and of.cores == 0
+    time = cost.time(of.place, of.longest)
+    cost.is_probe = false
+  }
+  to.of = of
+  to.time = time
+  to.is_unknown = cost.is_unknown
+  to.is_turned = cost.is_turned
+  to.is_endless = cost.is_endless
+  to.lines = room.copy(all.used())
+}
+
+/// Has [b] know [one], which somebody else asked for ([answer]).
+export positional fn know(b: &Bench, one: &Answer) { b.code.rows.push(&b.answers, one) }
+
+positional fn known(b: &Bench, of: Question) -> Answer? {
+  return first(for one in b.answers.used() where one.of == of { one })
+}
+
+// The answer to [of], which is asked once.
+positional fn ask(b: &Bench, of: Question) -> Answer {
+  if let there = b.known(of) { return there }
+  let made = stack(Answer)
+  b.cost.patience = if b.is_alone then 0 else b.patience
+  answer(&b.cost, of, &b.code.rows, &made)
+  // From here on [b] asks without what is called.
+  if b.cost.is_tired { b.is_alone = true }
+  b.know(&made)
+  return made
+}
+
+const elements: [u64] = [Costs.few, Costs.many, Costs.few + Costs.many]
+const turns: [u64] = [10, 20]
+
+/// Puts what [price] and [spent] still have to ask of the function at [place] behind [to], as far as the answers up to
+/// now say it. Of what the first question of a kind did not say yet, all that can follow is there too.
+export positional fn missing(b: &Bench, place: u32, room: &Supplies.Supply, to: &Lists.List(Question)) {
+  var is_unknown = true
+  for longest in stack([false, true]) {
+    let first = Question(place = place, longest = longest)
+    if let said = b.known(first) { is_unknown = said.is_unknown } else { room.push(&to, first) }
+    let few = b.known(Question(place = place, longest = longest, elements = Costs.few)) else Answer()
+    // What takes endlessly long for a few takes as long for more.
+    if few.time == greatest(u64) { continue }
+    if is_unknown {
+      for one in elements { b.put_missing(Question(place = place, longest = longest, elements = one), &room, &to) }
+    } else if (b.known(first) else Answer()).is_turned {
+      for one in turns { b.put_missing(Question(place = place, longest = longest, turns = one), &room, &to) }
+    }
+  }
+  b.put_missing(line_question(place), &room, &to)
+}
+
+positional fn put_missing(b: &Bench, of: Question, room: &Supplies.Supply, to: &Lists.List(Question)) {
+  if b.known(of) == none { room.push(&to, of) }
+}
+
+positional fn line_question(place: u32) -> Question {
+  return Question(place = place, lines = true, elements = Costs.few)
+}
+
+positional fn time(b: &Bench, place: u32, longest: bool) -> CallTimes.Time {
+  let once = b.ask(Question(place = place, longest = longest, alone = b.is_alone))
+  if once.is_unknown {
+    let few = b.time_with(place, longest, Costs.few, 0)
+    if few == greatest(u64) { return CallTimes.endless }
+    let many = b.time_with(place, longest, Costs.many, 0)
+    return CallTimes.by_elements(few, many, b.time_with(place, longest, Costs.few + Costs.many, 0))
+  }
+  if once.is_turned {
+    return CallTimes.by_turns(b.time_with(place, longest, 0, 10), b.time_with(place, longest, 0, 20))
+  }
+  return CallTimes.whole(once.time)
+}
+
+positional fn time_with(b: &Bench, place: u32, longest: bool, many: u64, ends: u64) -> u64 {
+  let of = Question(place = place, longest = longest, elements = many, turns = ends, alone = b.is_alone)
+  return b.ask(of).time
+}
+
+/// What a call of the function [symbol] takes, as often as it takes to know how the time goes on.
+export positional fn price(b: &Bench, symbol: u32) -> Price {
+  let place = b.cost.place_of(symbol) else {
+    return Price(usual = CallTimes.endless, longest = CallTimes.endless)
+  }
+  let was_alone = b.is_alone
+  var usual = b.time(place, false)
+  var longest = b.time(place, true)
+  if b.is_alone and not was_alone {
+    // One of the questions was too much, so that all are asked again.
+    usual = b.time(place, false)
+    longest = b.time(place, true)
+  }
+  return Price(usual = usual, longest = CallTimes.at_least(longest, usual))
+}
+
+/// Whether a loop of the function at [place] runs as often as nobody knows, which [price] asked.
+export positional fn is_unknown(b: &Bench, place: u32) -> bool {
+  let alone = b.is_alone
+  return b.ask(Question(place = place, alone = alone)).is_unknown
+      or b.ask(Question(place = place, longest = true, alone = alone)).is_unknown
+}
+
+/// The picoseconds of a call where every loop was counted, or the greatest number if a loop was not and has no limit.
+export positional fn counted(b: &Bench, symbol: u32, longest: bool, cores: u32) -> u64 {
+  let place = b.cost.place_of(symbol) else { return greatest(u64) }
+  b.cost.renew(elements = 0, turns = 0)
+  b.cost.cores = cores
+  let time = b.cost.time(place, longest)
+  return if b.cost.is_endless then greatest(u64) else time
+}
+
+// ---- What is priced of a module
+
+/// A function that has a price: the line that the list has for it, and its name and its symbol in the code. [name] is
+/// the one that callers write if [is_plain]. One that leaves a type open has a price for `u32`.
+export struct Row {
+  line: [u8] = ""
+  name: [u8] = ""
+  symbol: u32 = 0
+  is_plain: bool = false
+  is_open: bool = false
+  is_widest: bool = false
+}
+
+positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, number: u32, type: Pir.Type, step: u32) {
+  let at = wrap(m.names.count - f.names.at)
+  r.push_all(&m.names, "v")
+  r.push_number(&m.names, number)
+  let name = Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
+  r.push(&m.values, Pir.Value(type = type, name = name, step = step))
+}
+
+// The type that a call gives in the place of an open one.
+positional fn closed(type: Pir.Type) -> Pir.Type {
+  if type.kind != .open { return type }
+  return Pir.Type(kind = .u32, lanes = type.lanes)
+}
+
+// Puts a function behind those of [m] that calls [f] with `u32` for each type that it leaves open. Returns its name.
+positional fn put_caller(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function) -> [u8] {
+  let text = stack(Lists.List(u8))
+  r.push_all(&text, Pir.text(of = &m, symbol = f.name))
+  r.push_all(&text, "'priced")
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return "" }
+  let gives = f.gives.each(m.outcomes.used())
+  let openings = f.takes.each(m.openings.used())
+  let count = f.params.count
+  let own = stack(Pir.Function)
+  own = Pir.begin(of = &m)
+  own.name = Merged.symbol_in(&r, &m, text.used())
+  own.effect = f.effect
+  for k in 0..count {
+    put_value(&r, &m, &own, k, closed((body.values[k] else Pir.Value()).type), nowhere)
+    r.push(&m.operands, k)
+    r.push(&m.params, Pir.Param())
+  }
+  for k in 0..f.gives.count {
+    let type = closed((gives[k] else Pir.Outcome()).type)
+    put_value(&r, &m, &own, wrap(count + k), type, 0)
+    r.push(&m.operands, wrap(count + k))
+    r.push(&m.outcomes, Pir.Outcome(type = type))
+  }
+  own.params.count = count
+  own.gives.count = f.gives.count
+  let shape = Pir.shape(of = &m, like = Pir.Shape(type = Pir.single(kind = .u32)), parts = [], from = &r.from) else 0
+  for _ in 0..length(openings) { r.push(&m.fillers, Pir.Filler(shape = shape)) }
+  let results = Spans.Span(at = count, count = f.gives.count)
+  let call = Pir.Step(
+    op = .call,
+    results = results,
+    operands = Spans.Span(at = 0, count = count),
+    extra = Spans.Span(at = 0, count = f.takes.count),
+    symbol = f.name,
+  )
+  r.push(&m.steps, call)
+  r.push(&m.steps, Pir.Step(op = .leave, operands = results))
+  r.push(&m.regions, Pir.Region(params = Spans.Span(at = 0, count = count), end = 2, owner = nowhere))
+  Pir.finish(of = &m, function = &own)
+  r.push(&m.functions, own)
+  return text.used()
+}
+
+// The name of a parameter in the source: that of a member has points, and the second half of a view is its length.
+positional fn told_name(r: &Supplies.Supply, text: [u8], is_length: bool) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for c in if is_length then text[0..sat(length(text) - 2)] else text { r.push(&all, if c == '\'' then '.' else c) }
+  if is_length { r.push_all(&all, ".length") }
+  return all.used()
+}
+
+// The lanes of [text], such as `7` or `(1 -2)`, as the bits of numbers.
+positional fn put_lanes(r: &Supplies.Supply, m: &Pir.Module, text: [u8]) {
+  var number: u128 = 0
+  var is_less = false
+  var has_digit = false
+  let count = length(text)
+  for k in 0..count {
+    let c = text[k]
+    if c == '-' { is_less = true }
+    if c >= '0' and c <= '9' {
+      number = wrap(number * 10 + (c - '0'))
+      has_digit = true
+      if k + 1 < count { continue }
+    }
+    if not has_digit { continue }
+    r.push(&m.numbers, if is_less then wrap(0 - number) else number)
+    number = 0
+    is_less = false
+    has_digit = false
+  }
+}
+
+/// Whether the function [symbol] of [m] takes a number that a record calls [name].
+export positional fn has_parameter(r: &Supplies.Supply, m: &Pir.Module, symbol: u32, name: [u8]) -> bool {
+  let f = Pir.function(of = &m, symbol = symbol) else { return false }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  for k in 0..f.params.count {
+    let value = body.values[k] else { break }
+    let text = value.name.of(body.names) else ""
+    if value.type.kind != .ptr and told_name(&r, text, false) == name { return true }
+  }
+  return false
+}
+
+/// Puts a function behind those of [m] that calls [symbol] with the constants [values] for its parameters [written],
+/// which are texts like those of a record, and gives its symbol. Returns `none` if it has none of these parameters.
+export positional fn put_with(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  symbol: u32,
+  written: [[u8]],
+  values: [[u8]],
+) -> u32? {
+  let f = Pir.function(of = &m, symbol = symbol) else { return none }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return none }
+  let count = f.params.count
+  let which: &[u32] = r.zeros(count)
+  var taken: u32 = 0
+  for k in 0..count {
+    let value = body.values[k] else Pir.Value()
+    if value.type.kind == .ptr { continue }
+    let text = value.name.of(body.names) else ""
+    let is_length = k > 0
+        and (body.values[k - 1] else Pir.Value()).type.kind == .ptr
+        and text[sat(length(text) - 2)..] == "'1"
+    let name = told_name(&r, text, is_length)
+    if is_length { continue }
+    for n in 0..length(written) { if written[n] == name and n < length(values) { which[k] = n + 1 else { break } } }
+    if (which[k] else 0) != 0 { sat(taken += 1) }
+  }
+  if taken == 0 { return none }
+  let text = stack(Lists.List(u8))
+  r.push_all(&text, Pir.text(of = &m, symbol = f.name))
+  r.push_all(&text, "'with")
+  r.push_number(&text, m.functions.count)
+  let gives = f.gives.each(m.outcomes.used())
+  let own = stack(Pir.Function)
+  own = Pir.begin(of = &m)
+  own.name = Merged.symbol_in(&r, &m, text.used())
+  own.effect = f.effect
+  let rest = count - min(taken, count)
+  // The parameters that stay come first, then the constants and what the call gives.
+  let place: &[u32] = r.zeros(count)
+  var next: u32 = 0
+  for k in 0..count {
+    if (which[k] else 1) != 0 { continue }
+    put_value(&r, &m, &own, next, (body.values[k] else Pir.Value()).type, nowhere)
+    r.push(&m.params, Pir.Param())
+    place[k] = next else { break }
+    wrap(next += 1)
+  }
+  var step: u32 = 0
+  for k in 0..count {
+    let n = which[k] else 0
+    if n == 0 { continue }
+    put_value(&r, &m, &own, next, (body.values[k] else Pir.Value()).type, step)
+    let at = wrap(m.numbers.count - own.numbers.at)
+    put_lanes(&r, &m, values[n - 1] else "")
+    let lanes = Spans.Span(at = at, count = wrap(m.numbers.count - own.numbers.at - at))
+    r.push(&m.steps, Pir.Step(op = .constant, results = Spans.Span(at = next, count = 1), extra = lanes))
+    place[k] = next else { break }
+    wrap(next += 1)
+    wrap(step += 1)
+  }
+  for k in 0..count { r.push(&m.operands, place[k] else 0) }
+  for k in 0..f.gives.count {
+    let type = (gives[k] else Pir.Outcome()).type
+    put_value(&r, &m, &own, wrap(count + k), type, step)
+    r.push(&m.operands, wrap(count + k))
+    r.push(&m.outcomes, Pir.Outcome(type = type))
+  }
+  own.params.count = rest
+  own.gives.count = f.gives.count
+  let results = Spans.Span(at = count, count = f.gives.count)
+  r.push(
+    &m.steps,
+    Pir.Step(op = .call, results = results, operands = Spans.Span(at = 0, count = count), symbol = f.name),
+  )
+  r.push(&m.steps, Pir.Step(op = .leave, operands = results))
+  let region = Pir.Region(params = Spans.Span(at = 0, count = rest), end = sat(step + 2), owner = nowhere)
+  r.push(&m.regions, region)
+  Pir.finish(of = &m, function = &own)
+  r.push(&m.functions, own)
+  return own.name
+}
+
+const gpu: u32 = 8
+
+positional fn is_priced(face: &Interfaces.Interface, f: Interfaces.Function) -> bool {
+  if f.effect & gpu != 0 { return false }
+  let takes = f.takes
+  for one in takes {
+    let type = face.types[one] else { continue }
+    if type.form == .behaviour { return false }
+  }
+  return true
+}
+
+positional fn bits_of(kind: u32) -> u32 {
+  let own = Kinds.Kind(kind) else .none
+  return 8 * u32(own.bytes())
+}
+
+// Puts the versions of the generic function [g] behind [to]. The widest are those for the widest type of up to 64 bits,
+// one for each number of lanes.
+positional fn put_versions(
+  r: &Supplies.Supply,
+  face: &Interfaces.Interface,
+  module: [u8],
+  g: Interfaces.Generic,
+  to: &Lists.List(Row),
+) {
+  let versions = g.versions
+  let first = versions[0] else { return }
+  if not is_priced(&face, first.as) { return }
+  var best = first.kind
+  var most: u32 = 0
+  for v in versions {
+    let bits = bits_of(v.kind)
+    if bits > 64 or bits <= most { continue }
+    most = bits
+    best = v.kind
+  }
+  for v in versions {
+    let number = stack(Lists.List(u8))
+    r.push_number(&number, v.lanes)
+    let lanes: [u8] = number.used()
+    let kind: [u8] = if g.type != "" then Kinds.name(of = Kinds.Kind(v.kind) else .none) else ""
+    let line = if g.type == "" then r.joined([module, ".", g.name, " for ", lanes, " lanes"])
+        else if g.lanes == "" then r.joined([module, ".", g.name, " for ", kind])
+        else r.joined([module, ".", g.name, " for ", kind, "x", lanes])
+    r.push(&to, Row(line = line, name = v.as.name, is_widest = v.kind == best))
+  }
+}
+
+/// Puts what is priced of the module at [at] of the parts of [s] behind [to]: each function that others can call, but a
+/// `tick`, what only shaders call and what is given functions, for `u32` where it leaves a type open, and all versions
+/// of those for several types or numbers of lanes. None has a symbol yet ([list], [link_row]).
+export positional fn rows(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -> bool {
+  let part = s.parts.get(at) else { return false }
+  if part.made == 0 { return false }
+  let r = &s.room
+  let checked = &KeptModules.made_at(part.made)[0]
+  let face = stack(Interfaces.Interface)
+  if not s.read_face(checked.interface, &face) { return false }
+  let own = &checked.module
+  let functions = face.functions
+  for f in functions {
+    if f.name == "tick" or not is_priced(&face, f) { continue }
+    let symbol = Pir.find(of = &own, name = f.name) else { continue }
+    let code = Pir.function(of = &own, symbol = symbol) else { continue }
+    let types = count(for x in code.takes.each(own.openings.used()) where x.is_type)
+    let line = stack(Lists.List(u8))
+    r.push_all(&line, part.name)
+    r.push_all(&line, ".")
+    r.push_all(&line, f.name)
+    for k in 0..types { r.push_all(&line, if k == 0 then " for u32" else " to u32") }
+    r.push(&to, Row(line = line.used(), name = f.name, is_plain = types == 0, is_open = types > 0, is_widest = true))
+  }
+  for g in face.generics { put_versions(&r, &face, part.name, g, &to) }
+  return true
+}
+
+// Has [own] be a copy of [m] that can get more functions, with lists and indexes of its own. What it gets would else lie
+// in those of [m], behind its last rows, where other threads put something for copies of theirs.
+positional fn copy_of(r: &Supplies.Supply, m: &Pir.Module, own: &Pir.Module) {
+  own = m
+  Edited.own_rows(&r, &own)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let text = "module m\n\nfn @f(%n: u32) -> (u32) effect pure takes type @f'T {\n  return %n\n}\n"
+  PirText.read(source = text, to = &m, told = stack(Texts.Writer(to = stack([u8; 256]))), from = &room.from)
+  let names: u64 = m.symbol_index.count
+  // As often as one likes: the module gets no name of it, and its index never fills.
+  for _ in 0..100 {
+    let own = stack(Pir.Module)
+    copy_of(&room, &m, &own)
+    put_caller(&room, &own, own.functions.get(0) else Pir.Function()) == "f'priced"
+    own.functions.count == 2 and m.functions.count == 1
+  }
+  let filled = count(for slot in m.symbol_index.slots where slot != 0)
+  not room.short and filled == names
+  // Nothing of it lies behind the rows of the module either.
+  length(m.functions.memory) > 1 and (m.functions.memory[1] else Pir.Function(name = 1)).name == 0
+  length(m.steps.memory) > 1 and (m.steps.memory[1] else Pir.Step(op = .call)).op != .call
+}
+
+positional fn module_of(s: &Sessions.Session, at: u32) -> &[Pir.Module] where length(result) == 1 {
+  let made = &KeptModules.made_at((s.parts.get(at) else Sessions.Part()).made)[0]
+  return view_from_pointer(&[Pir.Module], address(made.module), 1)
+}
+
+// Puts a function behind those of [own] that calls the one of [row], which leaves a type open. Returns its name.
+positional fn put_caller_of(s: &Sessions.Session, own: &Pir.Module, row: Row) -> [u8] {
+  let symbol = Pir.find(of = &own, name = row.name) else { return "" }
+  let code = Pir.function(of = &own, symbol = symbol) else { return "" }
+  return put_caller(&s.room, &own, code)
+}
+
+/// Puts the function of [row], one of [rows] of the module at [at], into [Sessions.Session.merge] with all that it
+/// calls, and gives its symbol there: that of the version for `u32` where it leaves a type open.
+export positional fn link_row(s: &Sessions.Session, at: u32, row: &Row) -> u32? {
+  if not row.is_open { return alone(&s, at, row.name) }
+  let own = stack(Pir.Module)
+  copy_of(&s.room, &module_of(&s, at)[0], &own)
+  let name = put_caller_of(&s, &own, row)
+  if name == "" or not linked(&s, at, &own, name) { return none }
+  let m = &s.merge.to
+  let f = Pir.function(of = &m, symbol = Pir.find(of = &m, name = name) else 0) else { return none }
+  // The version that the caller asks for stands in its call.
+  let symbol = (m.steps.get(f.steps.at) else Pir.Step()).symbol
+  return if symbol == 0 then none else symbol
+}
+
+/// Puts the module at [at] of the parts of [s] into [Sessions.Session.merge] with all that it calls, and puts its
+/// [rows] behind [to] with their symbols there.
+export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -> bool {
+  let from = to.count
+  if not rows(&s, at, &to) { return false }
+  // A module without functions has nothing to link.
+  if to.count == from { return true }
+  let own = stack(Pir.Module)
+  copy_of(&s.room, &module_of(&s, at)[0], &own)
+  for k in from..to.count {
+    let row = &to.used()[k] else { break }
+    if row.is_open { row.name = put_caller_of(&s, &own, row) }
+  }
+  if not linked(&s, at, &own, "") { return false }
+  // The version that each caller asks for stands in its call.
+  let m = &s.merge.to
+  for k in from..to.count {
+    let row = &to.used()[k] else { break }
+    let symbol = Pir.find(of = &m, name = row.name) else { continue }
+    row.symbol = symbol
+    if row.is_plain or not row.is_widest or not is_caller(row.name) { continue }
+    let f = Pir.function(of = &m, symbol = symbol) else { continue }
+    row.symbol = (m.steps.get(f.steps.at) else Pir.Step()).symbol
+    row.name = Pir.text(of = &m, symbol = row.symbol)
+  }
+  return true
+}
+
+// The same as [Sessions.linked], where each step says where it comes from ([byte_of]).
+positional fn linked(s: &Sessions.Session, at: u32, own: &Pir.Module, only: [u8]) -> bool {
+  let outer = s.merge.marks
+  s.merge.marks = true
+  let functions = s.linked(at, &own, false, only)
+  s.merge.marks = outer
+  return functions != 0
+}
+
+/// Where the statement stands in the function [name], such as `Shop.total`, or `total` for one of the module [home],
+/// that the rules of the operators do not come to an end with ([Edited.Endless]), as `shop.puck:12:3`, or nothing if
+/// the function does not show that by itself. A program is made without that knowledge, so this makes the function
+/// again.
+export positional fn endless_at(s: &Sessions.Session, by: &Pages.System, home: [u8], name: [u8]) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = name))
+  let first = rest.read_part('.')
+  let at = s.find(if rest.rest == "" then home else first) else { return "" }
+  let symbol = alone(&s, at, if rest.rest == "" then name else rest.rest) else { return "" }
+  let m = stack(Pir.Module)
+  m = s.merge.to
+  let b = stack(Bench)
+  var place: [u8] = ""
+  if b.open(&by, false) and not b.make(&by, &m, [symbol], false) and b.linker.bench.code.endless.is_so {
+    let mark = b.linker.bench.code.endless.mark
+    let from = s.merge.origins.get((m.marks.get(mark) else Pir.Mark()).step) else Merged.Origin()
+    let source = s.sources.get((s.parts.get(from.module) else Sessions.Part()).source) else Sessions.Source()
+    if from.mark != 0 and source.text != "" {
+      let spot = Excerpts.position(source.text, byte_in(&s, &m, mark, false))
+      place = s.room.joined([source.path, ":", s.room.decimal(spot.line), ":", s.room.decimal(spot.column)])
+    }
+  }
+  b.close()
+  return place
+}
+
+/// The byte at which the statement begins that the mark of a step of [Sessions.Session.merge] is of, in the source of
+/// the function that the step was written in, or with [outer] in that of the function whose code it is. 0 stands for no
+/// statement.
+export positional fn byte_of(s: &Sessions.Session, mark: u32, outer: bool) -> u32 {
+  return byte_in(&s, &s.merge.to, mark, outer)
+}
+
+/// The same for a mark of [m], a copy of [Sessions.Session.merge] that the passes changed.
+export positional fn byte_in(s: &Sessions.Session, m: &Pir.Module, mark: u32, outer: bool) -> u32 {
+  let own = m.marks.get(mark) else Pir.Mark()
+  let from = s.merge.origins.get(if outer and own.call != 0 then own.call else own.step) else { return 0 }
+  if from.mark == 0 { return 0 }
+  let part = s.parts.get(from.module) else { return 0 }
+  if part.made == 0 { return 0 }
+  return s.file_of(from.module)[0].tree.start(from.mark)
+}
+
+/// The cycles of a statement, with 8 fractional bits.
+export struct Spent { byte: u32 = 0 cycles: u64 = 0 }
+
+/// Puts the usual cycles of the function [symbol] by the bytes at which its statements begin behind [to].
+export positional fn spent(b: &Bench, s: &Sessions.Session, symbol: u32, to: &Lists.List(Spent)) {
+  let place = b.cost.place_of(symbol) else { return }
+  for one in b.lines(place) {
+    let byte = byte_of(&s, wrap(one.statement), true)
+    var is_there = false
+    for k in 0..to.count {
+      let had = &to.used()[k] else { break }
+      if had.byte != byte { continue }
+      had.cycles = sat(had.cycles + one.cycles)
+      is_there = true
+    }
+    if not is_there { s.room.push(&to, Spent(byte = byte, cycles = one.cycles)) }
+  }
+}
+
+positional fn is_caller(name: [u8]) -> bool {
+  let end: [u8] = "'priced"
+  return length(name) > length(end) and (name[length(name) - length(end)..]) == end
+}
+
+/// Puts the function [name] of the module at [at] of the parts of [s] into [Sessions.Session.merge] with all that it
+/// calls, and gives its symbol there.
+export positional fn alone(s: &Sessions.Session, at: u32, name: [u8]) -> u32? {
+  let part = s.parts.get(at) else { return none }
+  if part.made == 0 { return none }
+  if not linked(&s, at, &KeptModules.made_at(part.made)[0].module, name) { return none }
+  let symbol = Pir.find(of = &s.merge.to, name = name) else { return none }
+  let f = Pir.function(of = &s.merge.to, symbol = symbol) else { return none }
+  if f.effect == .gpu or any(for x in f.takes.each(s.merge.to.openings.used()) { x.is_type }) { return none }
+  return symbol
+}

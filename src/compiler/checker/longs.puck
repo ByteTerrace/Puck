@@ -1,0 +1,217 @@
+/// Sums and products that 256 bits do not hold. Nothing keeps such a number: it is compared with another one, or an
+/// `else` asks whether its place holds it, and so it needs no type but only its words, of which [Draft.Known.words]
+/// says how many there are:
+///
+///     let made: i256 = x * y else { return none }   // Whether the eight words are those of their lowest four.
+///
+/// Its value goes by the type `i256`, or `u256` if it is not negative. [Wides] gives it all of its words.
+module Longs
+import BigIntegers
+import Bounds
+import Checking
+import Draft
+import Edges
+import Elses
+import Kinds
+import Limbs
+import Operators
+import Pir
+import TellMath
+
+// The most words that such a number has: those of a product of two numbers of 256 bits.
+const most_words: u32 = 8
+
+// Where a number lies: the least and the greatest that it can be, the lowest word first. Each has a word more than the
+// number, for its sign.
+/// The words of each end in Draft.ends, including its sign.
+export const end_words: u64 = most_words + 1
+struct Spread { low: [u64; end_words] high: [u64; end_words] }
+
+/// Whether [a] is one.
+export positional fn is_one(c: &Checking.Checking, a: Checking.Found) -> bool {
+  return a.gives == .value and c.draft.known(a.value)[0].words > Limbs.words
+}
+
+// ---- The ends of a number, which have a word more than that for their sign
+
+positional fn is_below_zero(a: [u64]) -> bool { return length(a) > 0 and a[length(a) - 1] >> 63 == 1 }
+
+positional fn write(to: &[u64], number: Edges.End) {
+  // Above its 256 bits stands what the laps leave, with its sign.
+  let above: i64 = i64(number.laps) - (if number.at < 0 then 1 else 0)
+  for k in 0..length(to) bound end_words {
+    to[k] = if k < Limbs.words then Limbs.word_of(number.at, wrap(u32(k)))
+        else if k == Limbs.words then wrap(u64(above))
+        else if above < 0 then greatest(u64)
+        else 0
+  }
+}
+
+// Writes the opposite of [a] to [to].
+positional fn turn(to: &[u64], a: [u64]) {
+  // It says that the difference is below zero, whose words are right all the same.
+  let _ = BigIntegers.subtract(a = [], b = a, out = to)
+}
+
+// Writes the size of [a] to [to].
+positional fn write_size(to: &[u64], a: [u64]) {
+  if is_below_zero(a) { turn(to, a) } else { let _ = BigIntegers.add(a = a, b = [], out = to) }
+}
+
+// A comparison may multiply a partial product that already has more than four words.
+// Keep the ninth word for the sign and reject a product that would overwrite it.
+positional fn multiply(to: &[u64], a: [u64], b: [u64]) -> bool {
+  let x = stack([u64; end_words])
+  let y = stack([u64; end_words])
+  write_size(x, a)
+  write_size(y, b)
+  if not BigIntegers.multiply(a = x, b = y, out = to) or (to[most_words] else 1) != 0 { return false }
+  if is_below_zero(a) != is_below_zero(b) { turn(to, to) }
+  return true
+}
+
+positional fn is_less(a: [u64], b: [u64]) -> bool {
+  if is_below_zero(a) != is_below_zero(b) { return is_below_zero(a) }
+  return (BigIntegers.compare(a = a, b = b) else 0) < 0
+}
+
+// How many bits [a] has without its sign.
+positional fn length_of(a: [u64]) -> u64 in 0..=64 * end_words {
+  let all = stack([u64; end_words])
+  let turns: u64 = if is_below_zero(a) then greatest(u64) else 0
+  for k in 0..end_words { all[k] = (a[k] else 0) ^ turns }
+  return min(BigIntegers.bits(a = all) else 0, 64 * end_words)
+}
+
+// Writes where [a] lies to [to].
+positional fn write_ends(c: &Checking.Checking, a: Checking.Found, to: &Spread) {
+  if is_one(&c, a) {
+    let from = u64(c.draft.known(a.value)[0].far)
+    for k in 0..end_words {
+      to.low[k] = c.draft.ends.used()[from + k] else 0
+      to.high[k] = c.draft.ends.used()[from + end_words + k] else 0
+    }
+    return
+  }
+  let range = c.range(a)
+  write(to.low, range.low)
+  write(to.high, range.high)
+}
+
+// Writes where the numbers lie that [op] makes of those between [a] and [b].
+positional fn make(op: Pir.Op, a: &Spread, b: &Spread, to: &Spread) -> bool {
+  if op == .add {
+    let _ = BigIntegers.add(a = a.low, b = b.low, out = to.low)
+    let _ = BigIntegers.add(a = a.high, b = b.high, out = to.high)
+  } else if op == .subtract {
+    let _ = BigIntegers.subtract(a = a.low, b = b.high, out = to.low)
+    let _ = BigIntegers.subtract(a = a.high, b = b.low, out = to.high)
+  } else {
+    let made = stack([u64; end_words])
+    for k in 0..4 {
+      if not multiply(made, if k < 2 then a.low[..] else a.high[..], if k % 2 == 0 then b.low[..] else b.high[..]) {
+        return false
+      }
+      if k == 0 or is_less(made, to.low) { to.low = made }
+      if k == 0 or is_less(to.high, made) { to.high = made }
+    }
+  }
+  return true
+}
+
+/// The sum, the difference or the product of [a] and [b], as [op] says, with all of its words.
+export positional fn sum(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found {
+  let is_known = op == .add or op == .subtract or op == .multiply
+  if not is_known or not a.kind.is_integer() or not b.kind.is_integer() {
+    c.stop(.more_than_256_bits, node)
+  }
+  if not c.goes_on() { return Checking.Found() }
+  let x = Operators.held(&c, a)
+  let y = Operators.held(&c, b)
+  let own = c.range(x)
+  let other = c.range(y)
+  let one = stack(Spread)
+  let two = stack(Spread)
+  let ends = stack(Spread)
+  write_ends(&c, x, &one)
+  write_ends(&c, y, &two)
+  if not make(op, &one, &two, &ends) {
+    TellMath.too_long(&c, node)
+    return Checking.Found()
+  }
+  if op == .multiply and x.value == y.value { ends.low = 0 }
+  let has_sign = op == .subtract or is_below_zero(ends.low)
+  let bits = max(length_of(ends.low), length_of(ends.high)) + (if has_sign then 1 else 0)
+  let most = max(c.draft.known(x.value)[0].words, c.draft.known(y.value)[0].words)
+  let words = max(sat(u32((bits + 63) / 64)), most)
+  if words > most_words {
+    TellMath.too_long(&c, node)
+    return Checking.Found()
+  }
+  let all = Bounds.result(op, own, other)
+  let range = if has_sign then all else all.meet(Bounds.from(Edges.End()))
+  let kind: Kinds.Kind = if has_sign then .i256 else .u256
+  let value = c.draft.put(Pir.Step(op = op), [x.value, y.value], Pir.single(kind = kind), range, c.labels.t)
+  read(&c, value, own, other)
+  if let known = &c.draft.about.used()[value] {
+    known.words = words
+    known.far = c.draft.ends.count
+  }
+  c.draft.code.room.push_all(&c.draft.ends, ends.low[..])
+  c.draft.code.room.push_all(&c.draft.ends, ends.high[..])
+  c.outside("arithmetic past 128 bits in the function body")
+  return given(&c, value, kind)
+}
+
+// Notes where the numbers lay that the step of [value] reads.
+positional fn read(c: &Checking.Checking, value: u32, a: Bounds.Range, b: Bounds.Range) {
+  c.draft.code.room.push(&c.draft.reaches, Draft.Reach(step = c.draft.code.maker(value), a = a, b = b))
+}
+
+positional fn given(c: &Checking.Checking, value: u32, kind: Kinds.Kind) -> Checking.Found {
+  var found = c.value(value, c.plain(kind), c.draft.code.maker(value))
+  found.fresh = true
+  found.ease = .asked
+  return found
+}
+
+/// The comparison [op] of two whole numbers of any types, by all of their words.
+export positional fn compared(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let x = Operators.held(&c, a)
+  let y = Operators.held(&c, b)
+  let own = c.range(x)
+  let other = c.range(y)
+  let range = Bounds.full(.bool)
+  let value = c.draft.put(Pir.Step(op = op), [x.value, y.value], Pir.single(kind = .bool), range, c.labels.t)
+  read(&c, value, own, other)
+  c.outside("arithmetic past 128 bits in the function body")
+  return given(&c, value, .bool)
+}
+
+/// The number [a] in the type [kind], where the `else` around is taken if that does not hold it: if its low bits are
+/// not the same number.
+export positional fn fitted(c: &Checking.Checking, a: Checking.Found, kind: Kinds.Kind, node: u32) -> Checking.Found {
+  if not c.goes_on() { return a }
+  if not c.fails or not kind.is_integer() {
+    TellMath.long_sum(&c, node, kind)
+    return a
+  }
+  var low = Operators.convert(&c, .wrap, a, kind, Bounds.full(kind))
+  if let known = &c.draft.about.used()[low.value] { known.placed = true }
+  Elses.require(&c, compared(&c, .equal, a, low))
+  low.fresh = false
+  low.after = c.draft.here()
+  return low
+}

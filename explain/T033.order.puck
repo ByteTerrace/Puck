@@ -1,0 +1,1 @@
+module M fn f(x: u8, y: u8) {} example { f(y = 1, x = 2) }

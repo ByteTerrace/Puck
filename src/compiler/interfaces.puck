@@ -1,0 +1,993 @@
+/// The interface of a module: what others know of it, in bytes that are described once ([Pens]). Who makes a module
+/// writes them, and who imports it or composes a world of it reads them.
+///
+///     let face = stack(Interfaces.Interface)
+///     let pen = stack(Pens.Pen)
+///     pen.read(bytes, &arena.source)
+///     if not Interfaces.pass(&pen, &face) { return none }
+///     let wanted = face.types[face.inputs[0].type]
+///
+/// A number names a type: its place in [Interface.types], where all that it is made of stands before it. Beside what is
+/// passed, each type says what a value of it takes, where the numbers of that lie, and as what it begins. [pass] finds
+/// that out as it goes, whether it reads or writes, because the bytes say a default by nothing but its numbers.
+module Interfaces
+import Arenas
+import Growable
+import Kinds
+import Lists
+import Literals
+import Measures
+import Memory
+import Pens
+import Pir
+import Texts
+import Views
+
+// A reference or an optional can stand around each of the types that stand in each other.
+const deepest: u32 = 2 * Pir.most_nested
+
+// "PUCKIFC" and the number of this order of bytes.
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 16]
+
+/// What kind of type a [Type] is, by the first byte of it.
+export enum Form: u32 {
+  none = 0
+  number = 1           /// a number, or up to four side by side
+  special = 2          /// one that only the compiler makes, by its name
+  record = 3
+  named = 4            /// an enum or a set of flags
+  array = 5            /// an array that lies in memory
+  table = 6            /// an array of constants
+  reference = 7
+  view = 8
+  optional = 9         /// one that no state holds: that is a [named] with [is_optional]
+  begun = 10           /// a record of which a member says as what it begins
+  ranged = 11          /// a number with a range of its own
+  owner = 12           /// another instance, whose state is read
+  exact = 13           /// a constant without a type
+  asking = 14          /// the record of an input that asks for a function of another world
+  population = 15
+  member = 16          /// what names a member of a population
+  behaviour = 17       /// a function that is given
+  open = 18            /// one that a declaration leaves open
+  given = 19           /// a record of which the open types are given
+  zeroed = 20          /// an open one of which zeros are a value
+  compared = 21        /// an open one that `==` compares
+  zeroed_and_compared = 23
+}
+
+/// The mark of a record whose values are written by the order of its members, without their names.
+export const by_order: u32 = 64
+// Beside that in the byte of the form: facts follow.
+const with_facts: u32 = 128
+
+/// The marks of a [Form.named]: a set of flags, one with numbers of its own, one whose variants hold values, and the
+/// optional of a state.
+export const is_set: u32 = 1
+export const is_numbered: u32 = 2
+export const holds_values: u32 = 3
+export const is_optional: u32 = 4
+/// The marks of a [Form.view]: one that is written through, and one that stands for the one thing that it shows.
+export const is_written: u32 = 1
+export const is_one: u32 = 2
+/// The mark of a [Form.exact] that is a whole number and no fraction, which takes other types.
+export const is_whole: u32 = 1
+
+/// The kinds of numbers that no layout has: an open one, and an address.
+export const open_kind: u32 = 254
+export const pointer: u32 = 255
+const truth: u32 = 1
+const half_long: u32 = 6
+const long: u32 = 8
+const float16: u32 = 13
+const float32: u32 = 14
+
+/// The bits of one number, whatever its size.
+export struct Lane { low: u64 high: u64 }
+/// Numbers in a value of a type: the byte at which the first lies, the bytes of each, and how many follow each other.
+export struct Part { at: u32 bytes: u32 lanes: u32 }
+
+/// A name in a [Fact]: the parameter or member [of] - 1, or the result for 0, the number [leaf] in it, what it is
+/// multiplied by, in decimals, and the lane + 1 of a vector, or 0.
+export struct Term { of: u32 leaf: u32 times: [u8] lane: u32 }
+/// What holds between numbers: the terms and [plus], in decimals, add up to at most 0. [said] is how its author wrote
+/// it.
+export struct Fact { said: [u8] plus: [u8] terms: [Term] }
+
+/// A member of a record, or a parameter of a [Form.behaviour].
+export struct Member {
+  name: [u8]
+  type: u32
+  was: [[u8]] = []     /// its earlier names
+  /// As what it begins: 0 if the declaration does not say it, 1 for a value, which each element of an array has, and 2
+  /// for the values of all elements.
+  begins: u32 = 0
+  lanes: [Lane] = []   /// that value, or those values
+}
+/// A variant of an enum, or a flag.
+export struct Variant {
+  name: [u8]
+  number: u64
+  was: [[u8]] = []
+  bare: [[u8]] = []    /// the earlier names of which the value is not kept
+  type: u32 = 0        /// 1 more than the type of the value that it holds, or 0
+  begins: bool = false  /// whether that value can be left out
+  lanes: [Lane] = []   /// as what it begins
+}
+
+/// What can lie in a value and says what may be done with it.
+export flags Holds: u32 {
+  none = 0
+  view = 1
+  place = 2            /// what is reached where it lies: an array, a population, or what asks another world
+  address = 4          /// that of something else
+  float = 8
+  name = 16            /// of a member of a population
+  loose = 32           /// what has no place in memory: an optional or a table of the compiler, or a function
+}
+
+export struct Type {
+  form: Form
+  marks: u32           /// what the form has marks for
+  kind: u32            /// the kind of a number, or of that by which an enum counts
+  count: u32           /// how many lanes, elements or members at most, or which of the open types it is
+  of: u32              /// the type of its elements, of what it shows, of what a function gives, or that was open
+  home: [u8]           /// the module that declares it: none for this one. Of a constant these are the digits,
+  name: [u8]           /// its name, or the field that a population is. Of a constant this is what it is divided by.
+  low: [u8]            /// the ends of a range
+  high: [u8]
+  members: [Member]
+  gone: [[u8]]         /// the names of members that were there earlier
+  facts: [Fact]
+  variants: [Variant]
+  retired: [Variant]
+  given: [u32]
+
+  // What follows from the rest.
+  bytes: u32 in 0..=Measures.most = 0                /// what a value takes in memory
+  align: u32 in 0..=Measures.most_align = 0          /// 0 for a type of which there is no value
+  parts: [Part]        /// its numbers. An array has none.
+  begins: bool         /// whether a value of it can be left out
+  start: [Lane]        /// as what it begins, or nothing where that is all zeros
+  makes: bool          /// whether a population lies in it
+  holds: Holds         /// what else lies in it
+  zero: bool           /// whether all zeros are a value of it
+}
+
+/// Which of the views that a function is given it may keep, and where.
+export struct Kept { of: u32 deep: u32 into: u32 at: u32 }
+/// In place of a number of views, says that a function counts as keeping all.
+export const keeps_all: u32 = 255
+
+/// What a function does with the memory that its parameters lead to. The checker says what the numbers are.
+export struct Told {
+  does: u32
+  from: u32
+  from_deep: u32
+  from_at: u32
+  from_in: u32
+  into: u32
+  into_deep: u32
+  into_at: u32
+  into_in: u32
+  when: u32
+  during: bool
+  given: u32
+  mask: u256
+}
+/// What members of the struct [type] say of each other: the view at [to] shows what the one at [of] does, or memory
+/// from the source there if it [takes] that. Unless [within] has all bits, that is so of the views that lie there in
+/// what the one at [to] shows.
+export struct Shown { type: u32 to: u32 within: u32 of: u32 takes: bool }
+
+export struct Function {
+  name: [u8]
+  signature: [u8]      /// the kinds of numbers that it takes and gives
+  takes: [u32]
+  gives: u32
+  effect: u32
+  positional: bool     /// whether its arguments have no names
+  names: [[u8]]        /// the names of its parameters
+  outside: [u8]        /// why a shader cannot call it, if so
+  facts: [Fact]
+  keeping: u32         /// how many views it keeps, or [keeps_all]
+  keeps: [Kept]
+  tells: [Told]
+  asker: u32           /// 1 more than the parameter that says which world asks, or 0 if none can
+}
+/// A function with an open type or number of lanes, and what it is for each that is allowed.
+export struct Version { kind: u32 lanes: u32 as: Function }
+export struct Generic { name: [u8] type: [u8] lanes: [u8] versions: [Version] }
+
+export struct Input { name: [u8] type: u32 }
+export struct Constant { name: [u8] type: u32 lanes: [Lane] }
+
+/// The marks of an interface: its module works with raw memory, it implements a declared interface, and that is raw.
+export const raw: u32 = 1
+export const implements: u32 = 2
+export const implements_raw: u32 = 4
+// What the bytes have only if it is needed: the [Interface.numbers], lanes, askers and scripts.
+const has_numbers: u32 = 8
+const has_lanes: u32 = 16
+const has_askers: u32 = 32
+const has_scripts: u32 = 64
+
+export struct Interface {
+  module: [u8]
+  marks: u32
+  types: [Type]
+  inputs: [Input]
+  functions: [Function]        /// by their ordinals
+  scripts: [Function]          /// which only other worlds can ask for
+  generics: [Generic]
+  exported: [u32]              /// the types that others can name
+  constants: [Constant]
+  numbers: [Constant]          /// the numbers that an instance gives, with what they are if it does not
+  shows: [Shown]               /// what lies in the memory of what in the structs among [types]
+}
+
+/// Has [to] be what [bytes] say. [known] is the one reading of them if there is one that stays. One that is made now
+/// lies in memory of [from]. Returns `false` if there is none, or for bytes that are something else.
+export positional fn read(bytes: [u8], known: [Interface], from: &Memory.Source, to: &Interface) -> bool {
+  if let there = known[0] {
+    to = there
+    return true
+  }
+  let p = stack(Pens.Pen)
+  p.read(bytes, &from)
+  return pass(&p, &to)
+}
+
+/// Does [read], but only the types lie in memory of [from], and all else in that of [stays]. The types take most of it.
+export positional fn read_apart(
+  bytes: [u8],
+  known: [Interface],
+  from: &Memory.Source,
+  stays: &Memory.Source,
+  to: &Interface,
+) -> bool {
+  if let there = known[0] {
+    to = there
+    return true
+  }
+  let p = stack(Pens.Pen)
+  p.read(bytes, &from)
+  if not pass_types(&p, &to) { return false }
+  p.from = stays
+  return pass_rest(&p, &to)
+}
+
+// ---- What follows from a type
+
+/// What a value of the type [at] of [types] takes, or no bytes if there is no value of it.
+export positional fn extent(types: [Type], at: u32) -> Measures.Extent {
+  let of = types[at] else { return Measures.Extent() }
+  return Measures.Extent(bytes = of.bytes, align = max(of.align, 1))
+}
+
+/// How many numbers the [parts] of a value are, each lane as one.
+export positional fn lanes(parts: [Part]) -> u32 {
+  var all: u32 = 0
+  for part in parts { sat(all += part.lanes) }
+  return all
+}
+
+/// Whether a type of this form is a record with members.
+export positional fn is_record(form: Form) -> bool {
+  return form == .record or form == .begun or form == .asking or form == .given
+}
+
+/// Whether an enum or a state can hold a value of the type [at] of [types] as one of its own.
+export positional fn is_kept(types: [Type], at: u32) -> bool {
+  let of = types[at] else { return false }
+  return of.holds & ~.name == .none
+}
+
+/// The type in the optional of a state that the type [at] of [types] is, or `none`.
+export positional fn held_by(types: [Type], at: u32) -> u32? {
+  let of = types[at] else { return none }
+  if of.form != .named or of.marks != is_optional { return none }
+  let type = of.variants[1].type else { return none }
+  return wrap(type - 1)
+}
+
+/// Whether the two types are one: the type [a] of [types], and the type [b] of [others]. A declaration is known by its
+/// module and its name.
+export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> bool depth deepest bound Views.most {
+  let one = types[a] else { return false }
+  let other = others[b] else { return false }
+  let both = is_record(one.form) and is_record(other.form)
+  if (one.form != other.form and not both) or one.home != other.home or one.name != other.name { return false }
+  if one.kind != other.kind or one.count != other.count or one.low != other.low or one.high != other.high {
+    return false
+  }
+  if length(one.given) != length(other.given) { return false }
+  for i in 0..length(one.given) { if not is_same(types, one.given[i], others, other.given[i]) { return false } }
+  if both { return true }
+  if one.form == .named {
+    if one.marks != other.marks { return false }
+    let held = held_by(types, a) else { return true }
+    return is_same(types, held, others, held_by(others, b) else greatest(u32))
+  }
+  match one.form {
+    array, table, reference, view, optional, population { return is_same(types, one.of, others, other.of) }
+    none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, open, given, zeroed, compared, zeroed_and_compared {
+      return true
+    }
+  }
+}
+
+positional fn say(p: &Pens.Pen, text: [u8]) { let _ = p.raw_bytes(text) }
+positional fn say_two(p: &Pens.Pen, a: [u8], b: [u8]) {
+  say(&p, a)
+  say(&p, b)
+}
+
+// The number with these bytes, as an author would write it.
+positional fn number_text(p: &Pens.Pen, number: [u8], kind: Kinds.Kind) {
+  let bytes = stack([u8; 32])
+  let count = min(length(number), 32)
+  Views.copy(to = &bytes[0..count], from = number[0..count])
+  if kind.bytes() == 32 {
+    let to = stack([u8; Texts.longest_number])
+    let bits = u256(load(u128, bytes[0..16])) | (u256(load(u128, bytes[16..32])) << 128)
+    say(&p, if kind == .u256 then Texts.decimal(bits, to) else Texts.decimal(wrap(i256(bits)), to))
+    return
+  }
+  say(&p, Literals.text(bits = load(u128, bytes[0..16]), kind = kind, to = stack([u8; Literals.longest_text])))
+}
+
+/// Writes the type [at] of [types] as an author would.
+export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth deepest bound Views.most {
+  let of = types[at] else { return }
+  let kind = Kinds.Kind(of.kind) else .none
+  let count = Texts.decimal(of.count, stack([u8; Texts.longest_number]))
+  if let held = held_by(types, at) {
+    type_text(&p, types, held)
+    say(&p, "?")
+    return
+  }
+  match of.form {
+    none, behaviour { say(&p, of.low) }
+    exact {
+      say(&p, of.home)
+      if of.name != "1" { say_two(&p, "/", of.name) }
+    }
+    number, ranged {
+      say(&p, kind.name())
+      if of.count > 1 { say_two(&p, "x", count) }
+      if of.form == .ranged {
+        say(&p, " in ")
+        number_text(&p, of.low, kind)
+        say(&p, "..=")
+        number_text(&p, of.high, kind)
+      }
+    }
+    special, owner, open, zeroed, compared, zeroed_and_compared { say(&p, of.name) }
+    record, begun, asking, given, named, member {
+      if of.home != "" { say_two(&p, of.home, ".") }
+      say(&p, of.name)
+      if of.form == .member { say(&p, ".Id") }
+      for i in 0..length(of.given) {
+        say(&p, if i == 0 then "(" else ", ")
+        type_text(&p, types, of.given[i])
+      }
+      if length(of.given) != 0 { let _ = p.raw_bytes(")") }
+    }
+    array, table, population, view {
+      if of.form == .view and of.marks & is_written != 0 { say(&p, "&") }
+      let single = of.form == .view and of.marks & is_one != 0
+      if not single { say(&p, "[") }
+      type_text(&p, types, of.of)
+      if not single and (of.form != .view or of.count != 0) {
+        say(&p, if of.form == .population then "; ..=" else "; ")
+        say(&p, count)
+      }
+      if not single { say(&p, "]") }
+    }
+    reference {
+      say(&p, "&")
+      type_text(&p, types, of.of)
+    }
+    optional {
+      type_text(&p, types, of.of)
+      say(&p, "?")
+    }
+  }
+}
+
+/// Where the member number [member] of the record [record] of [types] lies in it.
+export positional fn member_at(types: [Type], record: u32, member: u32) -> u32 {
+  let members = types[record].members else []
+  let all = stack(Measures.Extent)
+  var at: u32 = 0
+  for i in 0..length(members) {
+    if i > member { break }
+    at = all.place(extent(types, members[i].type)) else 0
+  }
+  return at
+}
+
+/// Writes [value], which are the numbers in the [parts] of a type, into [to] as a state holds a value of it.
+export positional fn write_value(to: &[u8], parts: [Part], value: [Lane]) {
+  var next: u32 = 0
+  for part in parts {
+    for i in 0..part.lanes {
+      let lane = value[next] else { return }
+      let bytes = stack([u8; 16])
+      store(u64, bytes[0..8], lane.low)
+      store(u64, bytes[8..16], lane.high)
+      let from = part.at + u64(i) * part.bytes
+      let number = bytes[0..part.bytes] else { return }
+      if let place = &to[from..from + part.bytes] { Views.copy(to = place, from = number) }
+      sat(next += 1)
+    }
+  }
+}
+
+// A value under way: what is in it, and where its numbers lie.
+struct Shape { all: Measures.Extent parts: Lists.List(Part) }
+
+// Says that the bytes are no interface.
+positional fn spoil(p: &Pens.Pen) { p.bytes.cut = true }
+positional fn need(p: &Pens.Pen, is_so: bool) { if not is_so { spoil(&p) } }
+
+positional fn add(p: &Pens.Pen, to: &Shape, at: u32, bytes: u32, lanes: u32) {
+  let part = Part(at = at, bytes = bytes, lanes = lanes)
+  if not Growable.push(to = &to.parts, item = part, from = &p.from) { p.short = true }
+}
+
+// Puts what takes [all] behind what is there, and returns where it lies.
+positional fn place(p: &Pens.Pen, to: &Shape, all: Measures.Extent?) -> u32 {
+  if let one = all { if let at = to.all.place(one) { return at } }
+  spoil(&p)
+  return 0
+}
+
+// Puts a value of the type [of] of [types] there.
+positional fn put(p: &Pens.Pen, to: &Shape, types: [Type], of: u32) {
+  let at = place(&p, &to, extent(types, of))
+  let parts = types[of].parts else []
+  for one in parts { add(&p, &to, wrap(at + one.at), one.bytes, one.lanes) }
+}
+
+// Puts [lanes] numbers of [kind] there. One of 256 bits is four words.
+positional fn put_number(p: &Pens.Pen, to: &Shape, kind: u32, lanes: u32) {
+  let laid = if kind == pointer then long else if kind == open_kind then truth else kind
+  let lane = Measures.number(kind = laid) else {
+    spoil(&p)
+    return
+  }
+  let at = place(&p, &to, if lanes == 1 then lane else lane.vector(lanes = lanes, gpu = false))
+  let words = max(lane.bytes / lane.align, 1)
+  for i in 0..words { add(&p, &to, wrap(at + i * lane.align), lane.bytes / words, lanes) }
+}
+
+// Whether [number] has a sign.
+fn is_below_zero(number: [u8]) -> bool { return (number[wrap(length(number) - 1)] else 0) >= 128 }
+
+// Finds what follows from [t], which is made of those in [types].
+positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
+  let to = stack(Shape)
+  let of = extent(types, t.of)
+  let makes = types[t.of].makes else false
+  t.zero = true
+  match t.form {
+    none, exact { return }
+    table, behaviour {
+      t.holds = .loose
+      return
+    }
+    number {
+      put_number(&p, &to, t.kind, t.count)
+      t.holds = if t.kind == pointer then .address else if t.kind == float16 or t.kind == float32 then .float else .none
+    }
+    ranged {
+      put_number(&p, &to, t.kind, t.count)
+      let signed = Measures.is_signed(kind = t.kind)
+      t.begins = (Views.is_zero(of = t.low) or (signed and is_below_zero(number = t.low)))
+          and not (signed and is_below_zero(number = t.high))
+      t.zero = t.begins
+      if t.kind == float16 or t.kind == float32 { t.holds = .float }
+    }
+    special {
+      // The others are no value: what a function without a result gives, and what is unknown.
+      if t.name != "Host" { return }
+      put_number(&p, &to, pointer, 1)
+      t.holds = .address
+    }
+    reference, owner {
+      put_number(&p, &to, pointer, 1)
+      t.holds = .address
+    }
+    view {
+      put_number(&p, &to, pointer, 1)
+      if t.count == 0 { put_number(&p, &to, long, 1) }
+      t.holds = .view
+    }
+    optional {
+      put(&p, &to, types, t.of)
+      // A view of any number of things says by its length that there is none.
+      if (types[t.of].form else .none) != .view or (types[t.of].count else 0) != 0 { put_number(&p, &to, truth, 1) }
+      t.holds = .loose | (types[t.of].holds else .none)
+    }
+    member {
+      // The place, how often that was given, and the number of the population.
+      put_number(&p, &to, half_long, 1)
+      put_number(&p, &to, half_long, 1)
+      put_number(&p, &to, long, 1)
+      t.begins = true
+      t.holds = .name
+    }
+    open, zeroed, compared, zeroed_and_compared {
+      put_number(&p, &to, open_kind, 1)
+      t.zero = t.form == .zeroed or t.form == .zeroed_and_compared
+    }
+    array {
+      let _ = place(&p, &to, of.array(t.count))
+      t.makes = makes
+      t.holds = .place | (types[t.of].holds else .none)
+      t.zero = types[t.of].zero else true
+    }
+    population {
+      let pool = of.pool(slots = t.count, makes = makes) else {
+        spoil(&p)
+        return
+      }
+      let _ = place(&p, &to, pool.all)
+      t.makes = true
+      t.holds = .place
+    }
+    named { measure_named(&p, &to, &t, types) }
+    record, begun, asking, given { measure_record(&p, &to, &t, types) }
+  }
+  let all = to.all.closed() else {
+    spoil(&p)
+    return
+  }
+  t.bytes = all.bytes
+  t.align = all.align
+  t.parts = to.parts.used()
+}
+
+positional fn measure_named(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
+  let held = stack(Measures.Extent)
+  var holds = false
+  t.zero = t.marks == is_set
+  for one in t.variants {
+    let of = types[wrap(one.type - 1)] else {
+      t.zero = t.zero or one.number == 0
+      continue
+    }
+    t.zero = t.zero or (one.number == 0 and of.zero)
+    t.holds = t.holds | of.holds
+    holds = true
+    held.hold(extent(types, wrap(one.type - 1)))
+  }
+  t.begins = t.marks == is_optional
+  if not holds {
+    put_number(&p, &to, t.kind, 1)
+    return
+  }
+  let all = held.tagged() else {
+    spoil(&p)
+    return
+  }
+  // It is one number of up to 8 bytes, or as many of 8 as it takes.
+  let bytes = min(all.all.bytes, 8)
+  let _ = place(&p, &to, all.all)
+  for i in 0..all.all.bytes / max(bytes, 1) { add(&p, &to, wrap(i * 8), bytes, 1) }
+}
+
+positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) {
+  let start = stack(Lists.List(Lane))
+  var begins = true
+  t.holds = if t.form == .asking then .place else .none
+  // What it says of its members holds for zeros if that is what is added to them.
+  t.zero = all(for one in t.facts { one.plus == "0" or (one.plus[0] else 0) == '-' })
+  for m in t.members {
+    let of = types[m.type] else { return }
+    put(&p, &to, types, m.type)
+    begins = begins and (m.begins != 0 or of.begins)
+    t.makes = t.makes or of.makes
+    t.holds = t.holds | of.holds
+    t.zero = t.zero and of.zero
+    let own = if m.begins != 0 then m.lanes else of.start
+    for i in 0..lanes(of.parts) {
+      if not Growable.push(to = &start, item = own[i] else Lane(low = 0, high = 0), from = &p.from) { p.short = true }
+    }
+  }
+  t.begins = begins
+  if any(for one in start.used() { one.low | one.high != 0 }) { t.start = start.used() }
+}
+
+// ---- The bytes
+
+positional fn names(p: &Pens.Pen, it: [[u8]]) -> [[u8]] {
+  return p.list(items = it, each = (one) { p.string(one) })
+}
+positional fn some_lanes(p: &Pens.Pen, count: u32, it: [Lane]) -> [Lane] {
+  need(&p, not p.writes or length(it) == count)
+  return p.rows(count = count, items = it, each = (one) { Lane(low = p.long(one.low), high = p.long(one.high)) })
+}
+
+positional fn some_facts(p: &Pens.Pen, it: [Fact]) -> [Fact] {
+  return p.rows(count = p.byte(clamp(length(it))), items = it, each = (one) {
+    let said = p.string(one.said)
+    let plus = p.string(one.plus)
+    Fact(
+      said = said,
+      plus = plus,
+      terms = p.rows(count = p.byte(clamp(length(one.terms))), items = one.terms, each = (n) {
+        Term(of = p.byte(n.of), leaf = p.word(n.leaf), times = p.string(n.times), lane = p.byte(n.lane))
+      }),
+    )
+  })
+}
+
+// How many numbers the default of a member of the type at [type] has: one element for all of an array, or every one.
+positional fn default_lanes(types: [Type], type: u32, begins: u32) -> u32 {
+  if begins == 0 { return 0 }
+  var at = type
+  var times: u32 = 1
+  while true bound greatest(u32) {
+    let of = types[at] else { return 0 }
+    if of.form != .array { return sat(times * lanes(of.parts)) }
+    if begins == 2 { sat(times *= of.count) }
+    at = of.of
+  }
+  return 0
+}
+
+positional fn some_members(p: &Pens.Pen, form: Form, it: [Member], types: [Type]) -> [Member] {
+  return p.list(items = it, each = (m) {
+    let name = p.string(m.name)
+    let type = one_of(&p, m.type, clamp(length(types)))
+    // A parameter has no more than these.
+    var was = m.was
+    if form != .behaviour { was = names(&p, m.was) }
+    let begins = if form == .begun then p.byte(m.begins) else 0
+    let lanes = some_lanes(&p, default_lanes(types, type, begins), m.lanes)
+    Member(name = name, type = type, was = was, begins = begins, lanes = lanes)
+  })
+}
+
+positional fn some_variants(p: &Pens.Pen, holds: bool, it: [Variant], types: [Type]) -> [Variant] {
+  return p.list(items = it, each = (v) {
+    var one = Variant(name = p.string(v.name), number = p.long(v.number), was = names(&p, v.was))
+    if holds {
+      one.bare = names(&p, v.bare)
+      one.type = p.word(v.type)
+      one.begins = p.flag(v.begins)
+      need(&p, one.type <= length(types))
+      let held = types[wrap(one.type - 1)].parts else []
+      one.lanes = some_lanes(&p, lanes(held), v.lanes)
+    }
+    one
+  })
+}
+
+// Passes a type that is made of those in [types].
+positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
+  var beside: u32 = 0
+  if is_record(it.form) and it.form != .given {
+    beside = (it.marks & by_order) | (if length(it.facts) != 0 then with_facts else 0)
+  }
+  let first = p.byte(u32(it.form) | beside)
+  let marked = first >= by_order
+  it.form = Form(if marked then first & (by_order - 1) else first) else .none
+  match it.form {
+    none { spoil(&p) }
+    number, ranged {
+      it.kind = p.byte(it.kind)
+      it.count = p.byte(it.count)
+      if it.form == .ranged {
+        let bytes = Measures.width(kind = it.kind)
+        it.low = p.rows(count = bytes, items = it.low, each = (b) { wrap(p.byte(b)) })
+        it.high = p.rows(count = bytes, items = it.high, each = (b) { wrap(p.byte(b)) })
+      }
+    }
+    special, owner { it.name = p.string(it.name) }
+    record, begun, asking {
+      it.marks = first & (with_facts | by_order)
+      it.home = p.string(it.home)
+      it.name = p.string(it.name)
+      it.members = some_members(&p, it.form, it.members, types)
+      it.gone = names(&p, it.gone)
+      if it.marks & with_facts != 0 { it.facts = some_facts(&p, it.facts) }
+    }
+    named {
+      it.home = p.string(it.home)
+      it.name = p.string(it.name)
+      it.kind = p.byte(it.kind)
+      it.marks = p.byte(it.marks)
+      it.variants = some_variants(&p, it.marks >= holds_values, it.variants, types)
+      it.retired = some_variants(&p, false, it.retired, types)
+    }
+    array, table {
+      it.of = p.word(it.of)
+      it.count = p.word(it.count)
+    }
+    reference, optional { it.of = p.word(it.of) }
+    view {
+      it.of = p.word(it.of)
+      it.marks = p.byte(it.marks)
+      it.count = p.word(it.count)
+    }
+    exact {
+      it.home = p.string(it.home)
+      it.name = p.string(it.name)
+      it.marks = p.byte(it.marks)
+    }
+    population {
+      it.of = p.word(it.of)
+      it.home = p.string(it.home)
+      it.name = p.string(it.name)
+      it.count = p.word(it.count)
+    }
+    member {
+      it.home = p.string(it.home)
+      it.name = p.string(it.name)
+      it.count = p.word(it.count)
+    }
+    behaviour {
+      it.members = some_members(&p, it.form, it.members, types)
+      it.of = p.word(it.of)
+    }
+    open, zeroed, compared, zeroed_and_compared {
+      it.name = p.string(it.name)
+      it.count = p.word(it.count)
+    }
+    given {
+      it.of = p.word(it.of)
+      it.given = some_of(&p, it.given, clamp(length(types)))
+    }
+  }
+  if marked and not (is_record(it.form) and it.form != .given) { spoil(&p) }
+  // Whoever has no such type has it at 0, which is there unless this is the first.
+  need(&p, it.of < max(length(types), 1))
+  if not p.is_whole() { return }
+  if it.form == .given {
+    let of = types[it.of] else { return }
+    need(&p, is_record(of.form))
+    it.home = of.home
+    it.name = of.name
+    it.marks = of.marks
+    it.members = of.members
+    it.gone = of.gone
+    it.facts = of.facts
+  }
+  measure(&p, &it, types)
+}
+
+// Passes the number of one of [count] types.
+positional fn one_of(p: &Pens.Pen, it: u32, count: u32) -> u32 {
+  let type = p.word(it)
+  need(&p, type < count)
+  return type
+}
+positional fn some_of(p: &Pens.Pen, it: [u32], count: u32) -> [u32] {
+  return p.list(items = it, each = (one) { one_of(&p, one, count) })
+}
+
+// Passes a number of 256 bits with a byte that says which of its words of 64 bits are not 0.
+positional fn some_mask(p: &Pens.Pen, it: u256) -> u256 {
+  var has: u32 = 0
+  for k in 0..4 { if (it >> (64 * k)) & greatest(u64) != 0 { has = has | (1u32 << k) } }
+  has = p.byte(has)
+  var made: u256 = 0
+  for k in 0..4 { if has & (1u32 << k) != 0 { made = made | (u256(p.long(wrap(it >> (64 * k)))) << (64 * k)) } }
+  return made
+}
+
+positional fn some_told(p: &Pens.Pen, it: Told) -> Told {
+  return Told(
+    does = p.byte(it.does),
+    from = p.word(it.from),
+    from_deep = p.byte(it.from_deep),
+    from_at = p.word(it.from_at),
+    from_in = p.word(it.from_in),
+    into = p.word(it.into),
+    into_deep = p.byte(it.into_deep),
+    into_at = p.word(it.into_at),
+    into_in = p.word(it.into_in),
+    when = p.word(it.when),
+    during = p.flag(it.during),
+    given = p.word(it.given),
+    mask = some_mask(&p, it.mask),
+  )
+}
+
+positional fn some_function(p: &Pens.Pen, it: Function, asked: bool, count: u32) -> Function {
+  var one = Function(
+    name = p.string(it.name),
+    signature = p.string(it.signature),
+    takes = some_of(&p, it.takes, count),
+    gives = one_of(&p, it.gives, count),
+    effect = p.byte(it.effect),
+    positional = p.flag(it.positional),
+    names = names(&p, it.names),
+    outside = p.string(it.outside),
+    facts = some_facts(&p, it.facts),
+    keeping = p.byte(it.keeping),
+    keeps = it.keeps,
+    tells = p.list(items = it.tells, each = (t) { some_told(&p, t) }),
+    asker = 0,
+  )
+  one.keeps = p.rows(count = if one.keeping == keeps_all then 0 else one.keeping, items = it.keeps, each = (k) {
+    Kept(of = p.byte(k.of), deep = p.byte(k.deep), into = p.byte(k.into), at = p.byte(k.at))
+  })
+  if asked { one.asker = p.byte(it.asker) }
+  return one
+}
+
+positional fn some_constants(p: &Pens.Pen, it: [Constant], count: u32) -> [Constant] {
+  return p.list(items = it, each = (c) {
+    let name = p.string(c.name)
+    let type = one_of(&p, c.type, count)
+    Constant(name = name, type = type, lanes = some_lanes(&p, p.word(clamp(length(c.lanes))), c.lanes))
+  })
+}
+
+/// Writes [it] whole, or reads it whole. Returns `false` if there is no room, or if what is read is no interface.
+export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool { return pass_types(&p, &it) and pass_rest(&p, &it) }
+
+// Passes [it] up to its types.
+positional fn pass_types(p: &Pens.Pen, it: &Interface) -> bool {
+  if p.raw_bytes(magic) != magic { return false }
+  it.module = p.string(it.module)
+  if p.writes {
+    it.marks = it.marks & (raw | implements | implements_raw)
+    if length(it.numbers) != 0 { it.marks = it.marks | has_numbers }
+    if any(for g in it.generics where g.lanes != "") { it.marks = it.marks | has_lanes }
+    if any(for f in it.functions where f.asker != 0) or any(for f in it.scripts where f.asker != 0) {
+      it.marks = it.marks | has_askers
+    }
+    if length(it.scripts) != 0 { it.marks = it.marks | has_scripts }
+  }
+  it.marks = p.byte(it.marks)
+  let count = p.word(clamp(length(it.types)))
+  // Each has a byte at least. One that writes goes over a copy, so that what it is given stays as it is.
+  let types = room([Type; if p.writes or count <= length(p.bytes.rest) then count else 0], &p.from) else {
+    p.short = true
+    return false
+  }
+  if length(types) != count { return false }
+  for i in 0..length(types) {
+    let one = &types[i]
+    if p.writes { one = it.types[i] else { return false } }
+    some_type(&p, &one, types[0..i])
+    if not p.is_whole() { return false }
+  }
+  it.types = types
+  return true
+}
+
+// Passes what comes behind the types of [it].
+positional fn pass_rest(p: &Pens.Pen, it: &Interface) -> bool {
+  let asked = it.marks & has_askers != 0
+  let count: u32 = clamp(length(it.types))
+  it.inputs = p.list(items = it.inputs, each = (i) { Input(name = p.string(i.name), type = one_of(&p, i.type, count)) })
+  it.functions = p.list(items = it.functions, each = (f) { some_function(&p, f, asked, count) })
+  if it.marks & has_scripts != 0 {
+    it.scripts = p.list(items = it.scripts, each = (f) { some_function(&p, f, asked, count) })
+  }
+  let laned = it.marks & has_lanes != 0
+  it.generics = p.list(items = it.generics, each = (g) {
+    Generic(
+      name = p.string(g.name),
+      type = p.string(g.type),
+      lanes = if laned then p.string(g.lanes) else "",
+      versions = p.list(items = g.versions, each = (v) {
+        Version(
+          kind = p.byte(v.kind),
+          lanes = if laned then p.byte(v.lanes) else 0,
+          as = some_function(&p, v.as, asked, count),
+        )
+      }),
+    )
+  })
+  it.exported = some_of(&p, it.exported, count)
+  it.constants = some_constants(&p, it.constants, count)
+  if it.marks & has_numbers != 0 { it.numbers = some_constants(&p, it.numbers, count) }
+  it.shows = p.list(items = it.shows, each = (s) {
+    Shown(
+      type = one_of(&p, s.type, count),
+      to = p.word(s.to),
+      within = p.word(s.within),
+      of = p.word(s.of),
+      takes = p.flag(s.takes),
+    )
+  })
+  return p.is_whole() and p.bytes.rest == ""
+}
+
+// A record of a number and an optional record that begins as something, which is what a module gives and takes: it goes
+// there and back, and says where its numbers lie.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let types = room([Type; 5], &arena.source) else { return }
+  let lanes = room([Lane; 1], &arena.source) else { return }
+  let one = room([Member; 2], &arena.source) else { return }
+  let two = room([Member; 2], &arena.source) else { return }
+  let variants = room([Variant; 2], &arena.source) else { return }
+  let takes = room([u32; 1], &arena.source) else { return }
+  let functions = room([Function; 1], &arena.source) else { return }
+  lanes[0] = Lane(low = 7, high = 0)
+  types[0].form = .number
+  types[0].kind = 2
+  types[0].count = 1
+  types[1].form = .number
+  types[1].kind = 6
+  types[1].count = 1
+  one[0] = Member(name = "small", type = 0)
+  one[1] = Member(name = "large", type = 1, begins = 1, lanes = lanes)
+  types[2].form = .begun
+  types[2].name = "Pair"
+  types[2].members = one
+  variants[0] = Variant(name = "none", number = 0)
+  variants[1] = Variant(name = "some", number = 1, type = 3)
+  types[3].form = .named
+  types[3].kind = 2
+  types[3].marks = is_optional
+  types[3].variants = variants
+  two[0] = Member(name = "first", type = 1)
+  two[1] = Member(name = "other", type = 3)
+  types[4].form = .record
+  types[4].name = "State"
+  types[4].members = two
+  takes[0] = 4
+  functions[0] = Function(
+    name = "open",
+    signature = "(ptr)",
+    takes = takes,
+    gives = 1,
+    effect = 1,
+    positional = false,
+    names = [],
+    outside = "",
+    facts = [],
+    keeping = keeps_all,
+    keeps = [],
+    tells = [],
+    asker = 1,
+  )
+  let it = stack(Interface)
+  it.module = "Door"
+  it.types = types
+  it.functions = functions
+  let p = stack(Pens.Pen)
+  p.write(&arena.source)
+  // The default inside the optional has the two numbers of the record, and no fewer.
+  not pass(&p, &it)
+  let inside = room([Lane; 2], &arena.source) else { return }
+  inside[1] = lanes[0]
+  variants[1].lanes = inside
+  p.write(&arena.source)
+  pass(&p, &it)
+  let text = p.text.used()
+
+  let back = stack(Interface)
+  let r = stack(Pens.Pen)
+  r.read(text, &arena.source)
+  pass(&r, &back)
+  let first = back.functions[0] else { return }
+  first.asker == 1 and first.name == "open"
+  // Behind the first number the optional begins at a multiple of 8, and its value 4 bytes behind that.
+  extent(back.types, 4) == Measures.Extent(bytes = 24, align = 8)
+  let pair = back.types[2] else { return }
+  length(pair.start) == 2 and length(pair.parts) == 2
+  all(for part in pair.parts { part.lanes == 1 and (part.at == 0 or part.at == 4) })
+  let value = stack([u8; 8])
+  write_value(value, pair.parts, pair.start)
+  value[4] == 7 and value[0] == 0
+
+  p.write(&arena.source)
+  pass(&p, &back)
+  p.text.used() == text
+  // One that ends too soon is none.
+  let less = text[0..length(text) - 1] else { return }
+  r.read(less, &arena.source)
+  not pass(&r, &back)
+}

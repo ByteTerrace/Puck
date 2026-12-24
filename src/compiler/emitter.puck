@@ -1,0 +1,782 @@
+/// Makes the machine code of a function from its operations. It learns what each asks of the registers ([Writer]), has
+/// a place chosen for each value ([Registers]), writes the instructions in the order that came of that, and has the
+/// [Assembler] make bytes of them.
+///
+/// A function with a frame begins with `push rbp; mov rbp, rsp`, so that whoever walks up the frames can. The stack
+/// pointer stays where it is from there on, as the tables that Windows unwinds a stack with say.
+module Emitter
+import Assembler
+import Choices
+import Flags
+import Instructions
+import Joins
+import Lists
+import Machine
+import Memory
+import Moves
+import Notes
+import Operations
+import Registers
+import Reused
+import Revisions
+import Shortcuts
+import Spans
+import Tails
+import Writer
+
+/// Where an instruction holds the distance to a symbol and so many bytes more.
+export struct Fixup {
+  at: u32
+  next: u32            /// The distance counts from here.
+  symbol: u32
+  past: i32
+  called: bool
+}
+
+/// What there is to know of a place in the code ([Notes.Mark]).
+export struct Told {
+  at: u32
+  mark: Notes.Mark
+  number: u64
+}
+
+/// Why there is no code.
+export enum Fault: u32 {
+  none = 0
+  room = 1             /// The source had no room.
+  places = 2           /// [Registers.Choice.fault] says it.
+  frame = 3            /// The frame of [Code.frame] bytes is too large for the processor.
+  instruction = 4      /// [Code.wrong] is a note for which there is no instruction.
+  temps = 5            /// Operation [Code.step] takes more registers for itself than it asked for.
+}
+
+/// The code of a function, and what is known of it.
+export struct Code {
+  bytes: [u8]
+  unwind: [u8]
+  fixups: Lists.List(Fixup)
+  told: Lists.List(Told)
+  frame: u64           /// The bytes from the return address on down, with that.
+  line: u32            /// What the first byte is to lie on a multiple of.
+  body: u32            /// Where the body ends and what seldom runs begins.
+  wrong: Assembler.Note
+  fault: Fault
+  step: u32
+}
+
+/// A function and the code that was made of it. An operation is told by its place in the order of [choice], if that has
+/// one.
+export struct Made {
+  function: Operations.Function
+  choice: Registers.Choice
+  code: Code
+}
+
+// What it takes to unwind a push or a longer step of the stack: its code, and the words behind that.
+export struct Unwound { note: u32 code: u8 more: u32 words: u8 }
+
+/// A function while its instructions are written.
+export struct Walk {
+  w: Writer.Work
+  operations: [Operations.Operation]
+  goes: &[u32]         // By operation where its jump goes in the end,
+  targets: &[bool]     // by label whether one still goes there,
+  placed: &[bool]      // whether it has its place already,
+  at: &[u32]           // and the operation that puts it there.
+  reached: &[bool]     // By operation whether it can run.
+  moves: &[Moves.Move]
+  unwound: Lists.List(Unwound)
+  prologue: u32        // The first note behind the prologue.
+  framed: bool
+}
+
+const push: u8 = row_of("push")
+const pop: u8 = row_of("pop")
+const ret: u8 = row_of("ret")
+const test: u8 = row_of("test")
+const lea: u8 = row_of("lea")
+const zeroupper: u8 = row_of("zeroupper")
+const add: u8 = row_of("add")
+const with_subtract: u8 = 5
+const with_compare: u8 = 7
+const rsp: u8 = 4
+const rbp: u8 = 5
+const r11: u8 = 11
+const page: u32 = 4096
+
+positional fn row_of(name: [u8]) -> u8 {
+  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
+}
+
+// ---- what the operations ask
+
+// Whether an operation only works out what it defines, so that it can stand elsewhere.
+positional fn moves(o: Operations.Operation) -> bool {
+  let c = o.code
+  return o.traits & .keeps_carry == .none
+      and o.defines > 0
+      and (c == .arithmetic
+          or c == .unary
+          or c == .compare
+          or c == .select
+          or c == .convert
+          or c == .load
+          or c == .address
+          or c == .address_of
+          or c == .divide
+          or c == .multiply_wide
+          or c == .multiply_carryless
+          or c == .checksum
+          or c == .deposit
+          or c == .extract
+          or c == .bits
+          or c == .packed)
+}
+
+// Whether two selects stand behind each other that compare the same, so that the flags serve both.
+positional fn together(f: &Operations.Function, a: Operations.Operation, b: Operations.Operation) -> bool {
+  if a.code != .select or b.code != .select or a.op != b.op or a.from != b.from { return false }
+  if (a.traits ^ b.traits) & (.tests | .bit) != .none { return false }
+  let count: u32 = if a.from == .i128 or a.from == .u128 then 4 else 2
+  let first = Operations.used(a, &f)
+  let second = Operations.used(b, &f)
+  for k in 0..count {
+    let x = first[k] else { return false }
+    let y = second[k] else { return false }
+    if x.value != y.value or x.number != y.number { return false }
+  }
+  return true
+}
+
+positional fn places_of(f: &Operations.Function, span: Spans.Span) -> [Operations.Place] {
+  return span.each(f.places)
+}
+
+positional fn call_of(f: &Operations.Function, o: Operations.Operation) -> Operations.Call {
+  return f.calls[o.call]
+      else Operations.Call(
+        arguments = Spans.Span(),
+        results = Spans.Span(),
+        target = Machine.nothing,
+        thunk = Machine.nothing,
+        through = false,
+      )
+}
+
+// Gives the values that go where the convention of calls says the registers that it has for them.
+positional fn wish(w: &Writer.Work, first: u64, places: [Operations.Place]) {
+  for k in 0..length(places) {
+    let own = &w.asked[first + k] else { return }
+    if places[k].in_register and own.value != Machine.nothing { own.wish = u8(places[k].number & 31) }
+  }
+}
+
+// The same for the slots that it has for them.
+positional fn wish_slots(w: &Writer.Work, first: u64, places: [Operations.Place], inside: bool) {
+  for k in 0..length(places) {
+    let own = &w.asked[first + k] else { return }
+    if not places[k].in_register { own.slot = slot_at(places[k], inside) }
+  }
+}
+
+// The slot that the convention of calls has: for the function itself if `inside`, or for one that it calls.
+positional fn slot_at(p: Operations.Place, inside: bool) -> u32 {
+  return (if inside then Machine.callers else Machine.calls) + min(p.number, Machine.callers - 1)
+}
+
+// Learns what operation `i` asks of the registers.
+positional fn ask(w: &Writer.Work, i: u32) {
+  w.begin(i)
+  let o = w.o
+  var step = Machine.Step(first = o.first, defines = o.defines, uses = o.uses, label = wrap(u32(o.number & 0x7FFFFFFF)))
+  step.what = Operations.what_of(o.code)
+  if moves(o) { step.traits = step.traits | .moves }
+  if i > 0 {
+    let before = w.f.operations[i - 1] else o
+    if together(&w.f, before, o) { step.traits = step.traits | .beside }
+  }
+  if w.f.ordered and (o.code == .load or any(for u in w.uses { Operations.is_memory(u) })) {
+    step.traits = step.traits | .reads
+  }
+  if o.code == .call or o.code == .parameters or o.code == .leave {
+    let call = call_of(&w.f, o)
+    let arguments = places_of(&w.f, call.arguments)
+    let results = places_of(&w.f, call.results)
+    for p in arguments { if p.in_register { step.named = step.named | (1u32 << (p.number & 31)) } }
+    for p in results { if p.in_register { step.named = step.named | (1u32 << (p.number & 31)) } }
+    if o.code == .call { step.named = step.named | (1 << r11) }
+    let first = u64(o.first) + (if o.code == .parameters then 0 else o.defines)
+    wish(&w, first, if o.code == .leave then results else arguments)
+    wish_slots(&w, first, if o.code == .leave then results else arguments, o.code != .call)
+    if o.code == .call { wish_slots(&w, o.first, results, false) }
+  }
+  if i < length(w.steps) { w.steps[i] = step }
+  if o.code == .jump_unless { Choices.branch(&w, 0, false) } else { Choices.run_operation(&w) }
+  let own = &w.steps[i] else { return }
+  own.temps = sat(w.temps + w.most_staged)
+  own.vector_temps = sat(w.vector_temps + w.most_staged_vectors)
+  if i < length(w.own) { w.own[i] = (w.temps & 15) | ((w.vector_temps & 15) << 4) }
+}
+
+// ---- where jumps go
+
+positional fn operation(k: &Walk, i: u32) -> Operations.Operation {
+  return k.operations[i] else Revisions.no_operation
+}
+
+// Whether nothing is written for an operation: a label, or moves of values to where they are.
+positional fn is_nothing(k: &Walk, i: u32) -> bool {
+  let o = k.operation(i)
+  if o.code == .label { return true }
+  if o.code != .moves { return false }
+  let to = Operations.defined(o, &k.w.f)
+  let from = Operations.used(o, &k.w.f)
+  for j in 0..length(to) {
+    let own = from[j] else { return false }
+    if own.value < 0 { return false }
+    let a = k.w.choice.homes[to[j].value] else { return false }
+    let b = k.w.choice.homes[own.value] else { return false }
+    if a.in_register != b.in_register or a.number != b.number { return false }
+  }
+  return true
+}
+
+positional fn is_jump(c: Operations.Code) -> bool { return c == .jump or c == .jump_unless or c == .turn }
+
+// The first operation from `i` on for which something is written.
+positional fn next(k: &Walk, i: u32) -> u32 {
+  return first(for j: u32 in i..length(k.operations) where not is_nothing(&k, j)) else length(k.operations)
+}
+
+// Has each jump go where the jumps behind its label lead, and marks what can still run.
+positional fn follow(k: &Walk, waiting: &[u32]) {
+  let count = length(k.operations)
+  for i: u32 in 0..count {
+    let o = k.operation(i)
+    let at = k.at
+    let label = o.number
+    if o.code == .label and label >= 0 and label < length(at) { at[label] = i }
+    if i < length(k.goes) { k.goes[i] = wrap(u32(o.number & 0x7FFFFFFF)) }
+  }
+  for i: u32 in 0..count {
+    if not is_jump(k.operation(i).code) { continue }
+    var to = k.goes[i] else 0
+    for _ in 0..=length(k.at) {
+      let j = k.next(k.at[to] else 0)
+      if k.operation(j).code != .jump { break }
+      to = k.goes[j] else to
+    }
+    if i < length(k.goes) { k.goes[i] = to }
+  }
+  // Each label is walked from once at most.
+  var open: u32 = 0
+  var from: u32 = 0
+  for _ in 0..=length(waiting) {
+    for i: u32 in from..count {
+      let reached = k.reached
+      if i >= length(reached) { break }
+      if reached[i] { break }
+      reached[i] = true
+      let o = k.operation(i)
+      if is_jump(o.code) {
+        let to = k.goes[i] else 0
+        let targets = k.targets
+        if to < length(targets) and not targets[to] {
+          targets[to] = true
+          if open < length(waiting) {
+            waiting[open] = k.at[to] else 0
+            sat(open += 1)
+          }
+        }
+      }
+      if o.code == .jump or o.code == .leave or o.code == .fault { break }
+    }
+    if open == 0 { break }
+    sat(open -= 1)
+    from = waiting[open] else 0
+  }
+}
+
+// Whether the label `label` follows operation `i`, with nothing between that is written.
+positional fn follows(k: &Walk, i: u32, label: u32) -> bool {
+  for j: u32 in 0..length(k.operations) {
+    if j <= i { continue }
+    let o = k.operation(j)
+    if o.code == .label and o.number == label { return true }
+    if (k.reached[j] else false) and not is_nothing(&k, j) { return false }
+  }
+  return false
+}
+
+// Whether something still goes to a label between two operations.
+positional fn is_entered(k: &Walk, i: u32, end: u32) -> bool {
+  for j: u32 in i..end {
+    let o = k.operation(j)
+    if j > i and o.code == .label and (k.targets[o.number] else false) { return true }
+  }
+  return false
+}
+
+// ---- the frame
+
+positional fn aligned(bytes: i64) -> i64 {
+  return clamp(bytes, 0, 1 << 60) / 16 * 16 + (if bytes % 16 != 0 then 16 else 0)
+}
+
+positional fn touch(k: &Walk, base: u8, disp: i32) {
+  k.w.notes.add(Assembler.Note(disp = disp, row = test, size = 4, a = Assembler.memory, b = 0, count = 2, base = base))
+}
+
+positional fn unwinds(k: &Walk, code: u8, more: u32, words: u8) {
+  let item = Unwound(note = k.w.notes.here(), code = code, more = more, words = words)
+  k.w.notes.supply.push(&k.unwound, item)
+}
+
+positional fn with_number(member: u8, a: u8, number: i64) -> Assembler.Note {
+  return Assembler.Note(number = number, row = add, member = member, size = 8, a = a, count = 1, numbered = true)
+}
+
+/// Begins a function that is written by hand: a frame, if [framed], with the registers of the mask [saved] and [bytes]
+/// below them. That and all else up to [end] is one run of the supply of its notes. Before it, [k] is all zeros.
+export positional fn begin(k: &Walk, framed: bool, saved: u32, bytes: u32) {
+  k.framed = framed
+  k.w.choice.saved = saved
+  k.w.saved = popcount(saved)
+  k.w.frame = wrap(i32(min(bytes, 1 << 30)))
+  k.enter()
+}
+
+/// Makes the code of what was written by hand, which ended with [leave].
+export positional fn end(k: &Walk, made: &Made, from: &Memory.Source) {
+  made.code.frame = if k.framed then 16 + 8 * u64(popcount(k.w.choice.saved)) + max(k.w.frame, 0) else 8
+  k.w.notes.gather()
+  finish(&k, &made.code, &from)
+}
+
+/// Stores the vector register [register] at [disp] from the stack pointer, right behind the frame that [begin] makes,
+/// and has Windows find it there when it unwinds (UWOP_SAVE_XMM128).
+export positional fn save_vector(k: &Walk, register: u8 in 0..16, disp: u32) {
+  let n = &k.w.notes
+  n.move(Notes.slot(rsp, wrap(i32(disp)), 2), Notes.register(16 + register), 0, false)
+  k.unwinds(8 | (register << 4), disp / 16, 1)
+  k.prologue = n.here()
+}
+
+// Begins the function. Each page of a frame is touched in its order, so that none skips the one that guards the stack.
+positional fn enter(k: &Walk) {
+  let n = &k.w.notes
+  if not k.framed { return }
+  n.put(push, 8, 1, rbp, 0)
+  k.unwinds(rbp << 4, 0, 0)
+  n.put(Notes.mov, 8, 2, rbp, rsp)
+  for r: u8 in 0..16 {
+    if (k.w.choice.saved >> r) & 1 == 0 { continue }
+    n.put(push, 8, 1, r, 0)
+    k.unwinds(r << 4, 0, 0)
+  }
+  let bytes = u32(max(k.w.frame, 0))
+  if bytes > 0 {
+    let pages = bytes / page
+    if pages <= 8 {
+      for p in 0..pages { k.touch(rsp, sat(i32(-(i64(p) + 1) * page))) }
+    } else {
+      let again = n.new_label()
+      n.add(Assembler.Note(
+        disp = sat(i32(-i64(pages) * page)),
+        row = lea,
+        size = 8,
+        a = r11,
+        b = Assembler.memory,
+        count = 2,
+        base = rsp,
+      ))
+      n.put(Notes.mov, 8, 2, 0, rsp)
+      n.bind(again, pages)
+      n.add(with_number(with_subtract, 0, page))
+      k.touch(0, 0)
+      n.add(Assembler.Note(row = add, member = with_compare, size = 8, a = 0, b = r11, count = 2))
+      n.jump_if_so(.unequal, again)
+    }
+    n.add(with_number(with_subtract, rsp, bytes))
+    // UWOP_ALLOC_SMALL and UWOP_ALLOC_LARGE, which counts words of 8 bytes in 16 bits or bytes in 32.
+    if bytes <= 128 {
+      k.unwinds(2 | (u8(clamp(bytes / 8, 1, 16) - 1) << 4), 0, 0)
+    } else if bytes < 512 * 1024 {
+      k.unwinds(1, bytes / 8, 1)
+    } else {
+      k.unwinds(0x11, bytes, 2)
+    }
+  }
+  k.prologue = n.here()
+}
+
+/// Ends the function here: it gives its frame back and returns.
+export positional fn leave(k: &Walk) {
+  let n = &k.w.notes
+  if n.vexed and k.w.f.outside { n.put(zeroupper, 4, 0, 0, 0) }
+  if k.framed {
+    if k.w.frame > 0 { n.add(with_number(0, rsp, k.w.frame)) }
+    for j: u8 in 0..16 {
+      let r = 15 - j
+      if (k.w.choice.saved >> r) & 1 != 0 { n.put(pop, 8, 1, r, 0) }
+    }
+    n.put(pop, 8, 1, rbp, 0)
+    n.mark(.leave, 0)
+  }
+  n.put(ret, 4, 0, 0, 0)
+}
+
+// The table that Windows unwinds the frame with (UNWIND_INFO): the steps from the last one to the first.
+positional fn unwind(k: &Walk, placed: [Assembler.Placed], to: &Lists.List(u8)) {
+  if not k.framed { return }
+  let supply = &k.w.notes.supply
+  var words: u32 = 0
+  for u in k.unwound.used() { if u.note != 0 { sat(words += 1 + u32(u.words)) } }
+  let start = placed[k.prologue] else Assembler.Placed(at = 0, size = 0, field = 0)
+  supply.push_all(&to, [1, u8(start.at & 0xFF), u8(words & 0xFF), 0])
+  for i in 0..k.unwound.count {
+    let u = k.unwound.used()[k.unwound.count - 1 - i] else { break }
+    let at = (placed[u.note] else start).at
+    supply.push_all(&to, [u8(at & 0xFF), u.code])
+    let more = stack([u8; 4])
+    for j: u32 in 0..4 { more[j] = u8((u.more >> (8 * j)) & 0xFF) }
+    supply.push_all(&to, more[0..2 * u32(min(u.words, 2))])
+  }
+  if to.count % 4 != 0 { supply.push_all(&to, [0, 0]) }
+}
+
+// ---- copies and calls
+
+positional fn spare(k: &Walk) -> Moves.Spare {
+  let w = &k.w
+  let given = w.choice.given[w.number] else Registers.Given(temps = 0, reloads = 0, count = 0, free = 0)
+  let parked = w.choice.parked != Machine.nothing
+  let last = i64(w.choice.parked) + Registers.park_slots - 1
+  return Moves.Spare(
+    free = given.free,
+    parked = parked,
+    disp = if parked then sat(i32(-8 * (i64(w.saved) + 1 + last))) else 0,
+  )
+}
+
+// Where the convention of calls has a value: for the function itself if `inside`, or for one that it calls.
+positional fn place(w: &Writer.Work, p: Operations.Place, inside: bool) -> Notes.Spot {
+  return if p.in_register then Notes.register(p.number & 31) else w.at_slot(slot_at(p, inside), 1)
+}
+
+positional fn make(k: &Walk, count: u64, dead: bool) {
+  let moves = &k.moves[0..count] else { return }
+  Moves.make_all(&k.w.notes, &moves, k.spare(), dead)
+}
+
+positional fn copy(k: &Walk) {
+  let w = &k.w
+  let to = w.defines
+  let from = w.uses
+  let moves = k.moves
+  let count = min(length(to), length(from), length(moves))
+  for j in 0..count { moves[j] = Moves.Move(to = w.home(to[j].value, true), from = w.spot(from[j])) }
+  k.make(count, w.o.traits & .keeps_carry == .none)
+}
+
+// Gives the results of the operation at hand what the convention of calls has there, or that the operands.
+positional fn receive(k: &Walk, places: [Operations.Place], inside: bool) {
+  let w = &k.w
+  let to = w.defines
+  let moves = k.moves
+  let count = min(length(to), length(places), length(moves))
+  for j in 0..count { moves[j] = Moves.Move(to = w.home(to[j].value, true), from = place(&w, places[j], inside)) }
+  k.make(count, false)
+}
+positional fn send(k: &Walk, places: [Operations.Place], inside: bool, pointer: bool) {
+  let w = &k.w
+  let from = w.uses
+  let moves = k.moves
+  let count = min(length(from), length(places), length(moves))
+  for j in 0..count { moves[j] = Moves.Move(to = place(&w, places[j], inside), from = w.spot(from[j])) }
+  let more = pointer and count < length(from) and count < length(moves)
+  if more { moves[count] = Moves.Move(to = Notes.register(r11), from = w.spot(from[count])) }
+  k.make(if more then count + 1 else count, true)
+}
+
+positional fn call(k: &Walk) {
+  let n = &k.w.notes
+  let own = call_of(&k.w.f, k.w.o)
+  k.send(places_of(&k.w.f, own.arguments), false, true)
+  if own.thunk != Machine.nothing {
+    // Code of others can be slow while the upper halves hold something.
+    if n.vexed { n.put(zeroupper, 4, 0, 0, 0) }
+    if own.target != Machine.nothing {
+      n.move(
+        Notes.register(r11),
+        Notes.Spot(symbol = own.target, at = .outside, register = Instructions.no_register),
+        0,
+        false,
+      )
+    }
+    n.call(own.thunk)
+  } else if own.target == Machine.nothing {
+    n.call_register(r11)
+  } else if own.through {
+    n.call_at(own.target)
+  } else {
+    n.call(own.target)
+  }
+  k.receive(places_of(&k.w.f, own.results), false)
+}
+
+// ---- the walk
+
+// Reads the values that the operation at hand takes in registers from their slots, or writes those that it gives.
+positional fn reload(k: &Walk, after: bool) {
+  let w = &k.w
+  let given = w.choice.given[w.number] else { return }
+  let reloads = w.choice.reloads.used()[given.reloads..] else { return }
+  for i in 0..given.count {
+    let r = reloads[i] else { return }
+    if not (if after then r.after else r.before) { continue }
+    let kept = w.home(wrap(i32(r.value & 0x7FFFFFFF)), false)
+    let own = Notes.register(r.register & 31)
+    if after { w.notes.move(kept, own, 0, false) } else { w.notes.move(own, kept, 0, false) }
+  }
+}
+
+positional fn put_label(k: &Walk) {
+  let n = &k.w.notes
+  let o = k.w.o
+  if o.traits & .loops != .none { n.add(Assembler.Note(what = .align)) }
+  if o.traits & .seldom != .none { n.mark(.seldom, 0) }
+  // Where nothing goes any more, the registers and the flags stay what they were.
+  if o.turns != 0 or (k.targets[o.number] else true) {
+    n.mark(.usual, k.w.number)
+    n.bind(wrap(u32(o.number & 0x7FFFFFFF)), o.turns)
+  }
+  if o.number < length(k.placed) and o.number >= 0 { k.placed[o.number] = true }
+}
+
+// Writes the operation `i`. Returns the last one that this did.
+positional fn write(k: &Walk, i: u32) -> u32 {
+  let w = &k.w
+  let n = &k.w.notes
+  let o = w.o
+  let to = k.goes[i] else 0
+  if o.code == .jump {
+    if not k.follows(i, to) { n.jump(to) }
+    return i
+  }
+  // Either way it goes on behind it.
+  if o.code == .jump_unless and k.follows(i, to) { return i }
+  if o.code == .jump_unless and o.kind != .float32 {
+    // Where a jump comes behind it, it goes there itself if the comparison holds.
+    let j = k.next(i + 1 else i)
+    let there = k.goes[j] else 0
+    if k.operation(j).code == .jump and (k.follows(j, to) or (k.placed[there] else false)) and not k.is_entered(i, j) {
+      Choices.branch(&w, there, true)
+      if not k.follows(j, to) { n.jump(to) }
+      return j
+    }
+  }
+  let stands = o.code == .select or o.code == .jump_unless or (o.code == .label and not (k.targets[o.number] else true))
+  if not stands { w.stands = 0 }
+  if o.code == .label {
+    k.put_label()
+  } else if o.code == .jump_unless {
+    Choices.branch(&w, to, false)
+  } else if o.code == .moves {
+    k.copy()
+  } else if o.code == .parameters {
+    k.receive(places_of(&w.f, call_of(&w.f, o).arguments), true)
+  } else if o.code == .call {
+    k.call()
+  } else if o.code == .leave {
+    k.send(places_of(&w.f, call_of(&w.f, o).results), true, false)
+    k.leave()
+  } else {
+    Choices.run_operation(&w)
+    if o.code == .turn { n.jump_if_so(if o.uses > 1 then .below else .unequal, to) }
+  }
+  return i
+}
+
+// Puts the operations and their steps in the order that was chosen, if that is another one.
+positional fn reorder(w: &Writer.Work, order: [u32], steps: &[Machine.Step], from: &Memory.Source) -> bool {
+  if length(order) == 0 {
+    for i in 0..length(steps) { steps[i] = w.steps[i] else { return false } }
+    return true
+  }
+  let operations = room([Operations.Operation; length(order)], &from) else { return false }
+  let own = room([u8; length(order)], &from) else { return false }
+  for i in 0..min(length(order), length(steps)) {
+    operations[i] = w.f.operations[order[i]] else { return false }
+    steps[i] = w.steps[order[i]] else { return false }
+    own[i] = w.own[order[i]] else { return false }
+  }
+  w.f.operations = operations
+  w.own = &own
+  return true
+}
+
+// Lays out the frame: the registers that are saved, the slots, the buffers, and what calls take. Returns how many bytes
+// that is.
+positional fn lay_out(k: &Walk) -> i64 {
+  let w = &k.w
+  w.saved = popcount(w.choice.saved)
+  var below = 8 * (i64(w.saved) + w.choice.slots)
+  let buffers = w.f.buffers
+  let places = w.buffers
+  for b in 0..min(length(buffers), length(places)) {
+    below = aligned(sat(below + buffers[b]))
+    places[b] = below
+  }
+  let all = aligned(sat(below + 8 * i64(w.f.outgoing)))
+  k.framed = w.f.framed or below > 0
+  w.frame = sat(i32(clamp(all, 0, 1 << 60) - 8 * i64(w.saved)))
+  return all
+}
+
+// Runs the passes that need no registers yet.
+positional fn improve(f: &Operations.Function, from: &Memory.Source) -> bool {
+  let r = stack(Revisions.Revision)
+  var done = false
+  let fits = r.supply.run(from = &from, work = () {
+    r.open(&f)
+    done = Shortcuts.run(&r) and Joins.run(&r)
+    if done {
+      Flags.run(&r)
+      Flags.turns(&r)
+    }
+  })
+  if not fits or not done { return false }
+  f.operations = r.operations.used()
+  f.operands = r.operands.used()
+  f.shapes = r.shapes
+  f.labels = r.labels
+  return true
+}
+
+/// Makes the code of `made.function` in room from `from`, and leaves there the operations that it was made of.
+export positional fn emit(made: &Made, from: &Memory.Source) {
+  made.code.fault = .room
+  let f = &made.function
+  if not improve(&f, &from) { return }
+  let k = stack(Walk)
+  if not k.w.notes.supply.run(from = &from, work = () { k.emit_all(&made, &from) }) { made.code.fault = .room }
+}
+
+positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
+  let f = &made.function
+  let count = length(f.operations)
+  let w = &k.w
+  w.f = f
+  w.notes.vexed = any(for s in f.shapes { s.slots == 4 })
+  w.notes.labels = f.labels
+  let operands = f.operands
+  let asked = room([Machine.Operand; length(operands)], &from) else { return }
+  w.steps = room([Machine.Step; count], &from) else { return }
+  w.asked = &asked
+  w.own = room([u8; count], &from) else { return }
+  w.buffers = room([i64; length(f.buffers)], &from) else { return }
+  for i in 0..length(operands) {
+    let value = operands[i].value
+    asked[i] = Machine.Operand(if value >= 0 then u32(value) else Machine.nothing)
+  }
+  w.asking = true
+  for i: u32 in 0..count { ask(&w, i) }
+  w.asking = false
+  let machine = stack(Machine.Function)
+  machine.steps = w.steps
+  machine.operands = w.asked
+  machine.shapes = f.shapes
+  machine.labels = f.labels
+  Registers.choose(&machine, &made.choice, &from)
+  w.choice = made.choice
+  if made.choice.fault != .none {
+    made.code.fault = .places
+    return
+  }
+  let order = made.choice.order
+  let steps = room([Machine.Step; if length(order) > 0 then length(order) else count], &from) else { return }
+  if not reorder(&w, order, &steps, &from) { return }
+  w.steps = &steps
+  k.operations = w.f.operations
+  let all = lay_out(&k)
+  made.code.frame = if k.framed then u64(max(all, 0)) + 16 else 8
+  if all > 0x7FFFFFEF {
+    made.code.fault = .frame
+    return
+  }
+  k.goes = room([u32; count], &from) else { return }
+  k.reached = room([bool; count], &from) else { return }
+  k.targets = room([bool; f.labels], &from) else { return }
+  k.placed = room([bool; f.labels], &from) else { return }
+  k.at = room([u32; f.labels], &from) else { return }
+  let waiting = room([u32; f.labels], &from) else { return }
+  var widest: u32 = 1
+  for o in k.operations { widest = max(widest, sat(max(o.defines, o.uses) + 1)) }
+  k.moves = room([Moves.Move; widest], &from) else { return }
+  k.follow(&waiting)
+  k.enter()
+  var done: u32 = 0
+  for i: u32 in 0..count {
+    if i < done or not (k.reached[i] else false) { continue }
+    w.begin(i)
+    w.notes.mark(.begin, i)
+    k.reload(false)
+    let last = k.write(i)
+    k.reload(true)
+    w.notes.mark(.end, i)
+    done = sat(last + 1)
+  }
+  let n = &w.notes
+  n.gather()
+  let words = Reused.Words(low = sat(i32(-8 * (i64(w.saved) + w.choice.slots))), high = -8 * i32(w.saved & 31))
+  Reused.run(&n, k.prologue, words)
+  Tails.run(&n, k.prologue)
+  finish(&k, &made.code, &from)
+}
+
+// Makes the bytes of the notes, and says where in them everything is that was marked.
+positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
+  let n = &k.w.notes
+  if k.w.short != 0 {
+    made.fault = .temps
+    made.step = sat(k.w.short - 1)
+    return
+  }
+  let notes = n.body.used()
+  // An instruction has 15 bytes at most, and the gap in front of a loop 63.
+  let code = room([u8; 64 * u64(length(notes))], &from) else { return }
+  let placed = room([Assembler.Placed; length(notes)], &from) else { return }
+  let labels = room([u32; n.labels], &from) else { return }
+  let own = Assembler.assemble(notes = notes, vexed = n.vexed, to = &code, placed = &placed, labels = &labels)
+  if own.wrong != 0 {
+    made.fault = .instruction
+    made.wrong = notes[own.wrong - 1] else Assembler.Note()
+    return
+  }
+  made.bytes = code[0..own.length] else { return }
+  made.line = own.line
+  let end = Assembler.Placed(at = own.length, size = 0, field = 0)
+  made.body = (placed[n.split] else end).at
+  for i in 0..n.marks.count {
+    let s = n.marks.used()[i] else { break }
+    let item = Told(at = (placed[s.note] else end).at, mark = s.mark, number = s.number)
+    n.supply.push(&made.told, item)
+  }
+  for i in 0..n.outside.count {
+    let o = n.outside.used()[i] else { break }
+    let p = placed[o.note] else end
+    let item = Fixup(
+      at = sat(p.at + p.field),
+      next = sat(p.at + p.size),
+      symbol = o.symbol,
+      past = o.past,
+      called = o.called,
+    )
+    n.supply.push(&made.fixups, item)
+  }
+  let bytes = stack(Lists.List(u8))
+  unwind(&k, placed, &bytes)
+  made.unwind = bytes.used()
+  if not n.supply.short { made.fault = .none }
+}

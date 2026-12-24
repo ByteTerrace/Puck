@@ -1,0 +1,17 @@
+// Each function that a world with a key exports takes that key, with one type.
+module Dungeon
+state { cleared: u32 = 0 }
+export fn clear(self: &State, who: asker in 0..8, party: u32) -> u32 {
+  self.cleared = sat(self.cleared + 1)
+  return self.cleared
+}
+export fn leave(self: &State, who: asker in 0..8, party: u64) { self.cleared = 0 }
+export fn close(self: &State, who: asker in 0..8) { self.cleared = 0 }
+world dungeon by party {
+  rate 60
+  Dungeon()
+  export clear = Dungeon.clear
+  export leave = Dungeon.leave  // says W016
+  export close = Dungeon.close  // says W016
+  budget { cpu 8 KiB, gpu 1 MiB }
+}

@@ -1,0 +1,23 @@
+module Fall
+import Rates
+
+// At 60 Hz, 1620 mm/s^2 adds exactly 27 mm/s per tick. Constant acceleration makes midpoint speed the mean.
+state {
+  height: fixed64 = 81000
+  speed: fixed64 = 0
+  pull: Rates.Rate
+  travel: Rates.Rate
+}
+tick {
+  if height == 0 { return }
+  pull = Rates.step(rate = pull, per_second = 1620, hz = 60)
+  travel = Rates.step(rate = travel, per_second = speed + pull.step / 2, hz = 60)
+  height -= travel.step
+  speed += pull.step
+}
+
+world moon {
+  rate 60
+  Fall()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

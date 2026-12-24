@@ -1,0 +1,335 @@
+/// Tells of a function as machine code: its size, its registers, its spills, its calls, the checks that nothing proved
+/// and its dear instructions.
+///
+///     let b = stack(Priced.Bench)
+///     if b.open(&by, false) and b.make(&by, &s.merge.to, roots, false) {
+///       Measured.measure(&r, &s, &s.merge, &s.merge.to, &b, place, &fact)
+///     }
+raw module Measured
+import Cores
+import Grammar
+import Instructions
+import Listing
+import Lists
+import Merged
+import Pens
+import Pir
+import Priced
+import Sessions
+import Supplies
+import Symbols
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+// The cycles from which on an instruction is a dear one: a division, a root, a `pdep` of Zen 2.
+const long: u16 = 10
+const frame_pointer: u8 = 5
+
+/// Something in the code that has a place in the sources: a check, a dear instruction. [path] is empty for what the
+/// compiler added.
+export struct Spot { what: [u8] = "" path: [u8] = "" text: [u8] = "" byte: u32 = 0 }
+
+/// What is known of one function at one target when its machine code is made, and what a tick spends in it.
+export struct Fact {
+  name: [u8] = ""            /// `Module.function`, with the version of a generic one.
+  path: [u8] = ""            /// Its file, with [text], and the [byte] of the declaration, or [Pir.nowhere].
+  text: [u8] = ""
+  byte: u32 = nowhere
+  is_exported: bool = false
+  joined: [u8] = ""          /// The function whose code this one shares in its image, or nothing.
+  code: [u8] = ""            /// Its operations with their numbers last,
+  form: [u8] = ""            /// and the same record up to those numbers.
+  images: u32 = 0            /// In how many it stands as a function. In the others every caller has its body.
+  is_home: bool = false      /// Whether this was read in the image of its own module.
+  operations: u32 = 0        /// Without constants, proofs and what ends a region.
+  bytes: u32 = 0
+  instructions: u32 = 0
+  registers: u32 = 0         /// Those that hold values.
+  stack: u64 = 0             /// The most bytes, with those of what it calls.
+  spills: u32 = 0            /// Instructions that write a slot where a value lies for want of a register,
+  reloads: u32 = 0           /// and those that read one.
+  calls: u32 = 0
+  vector: u32 = 0            /// The bytes of the widest one, or 0.
+  branches: u32 = 0
+  loops: u32 = 0
+  usual: u64 = 0             /// Picoseconds of a call by the price model alone, or 0 where nobody knows them.
+  longest: u64 = 0           /// 0 for the functions of a program that no tick waits for.
+  is_assumed: bool = false   /// Whether a loop has no known number of turns.
+  runs: u64 = 0              /// Thousandths of a call in a tick,
+  spent: u64 = 0             /// and the picoseconds that they take with what they call.
+  checks: Lists.List(Spot)
+  dear: Lists.List(Spot)
+  same: Lists.List([u8])     /// Others with the same operations, and those that differ in their numbers.
+  alike: Lists.List([u8])
+}
+
+/// The usual picoseconds of a call: as it was counted, or by the price model alone where nothing ran it.
+export fn each(of: &Fact) -> u64 {
+  let runs = of.runs
+  return if runs == 0 then of.usual else sat(u64(u128(of.spent) * 1000 / runs))
+}
+
+/// The module that a function of the module [own] says that it is of, by its [name] in the code of several modules. The
+/// types of a version have points too.
+export positional fn home_of(name: [u8], own: [u8]) -> [u8] {
+  for k in 0..length(name) {
+    if name[k] == '\'' { return own }
+    if name[k] == '.' { return name[0..k] }
+  }
+  return own
+}
+
+/// `Module.function` for the function [name] in the code of the module [own].
+export positional fn full(r: &Supplies.Supply, name: [u8], own: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  if home_of(name, "") == "" {
+    r.push_all(&all, own)
+    r.push(&all, '.')
+  }
+  r.push_all(&all, name)
+  return all.used()
+}
+
+// ---- Places in the sources
+
+// Whether [node] has the word [asked] as a token of its own.
+positional fn has_word(tree: &Grammar.Tree, node: u32, asked: [u8]) -> bool {
+  for nth in 0u32..8 {
+    let one = tree.own_name(node, nth)
+    if one == "" { return false }
+    if one == asked { return true }
+  }
+  return false
+}
+
+// What the branch asks that was made for the statement [node]: an `else` of its author, or nothing.
+positional fn asked_by(tree: &Grammar.Tree, node: u32) -> [u8] {
+  let kind = tree.kind(node)
+  let end = tree.node(node).next
+  var elements = false
+  var calls = false
+  var instead = false
+  var part = wrap(node + 1)
+  while part < end bound nowhere {
+    // The body of a statement has statements of its own.
+    if tree.kind(part) != .Block {
+      for n in part..tree.node(part).next {
+        let own = tree.kind(n)
+        if own == .Instead { instead = true }
+        if own == .Element or own == .Part { elements = true }
+        if own == .Invoke { calls = true }
+      }
+    }
+    part = tree.node(part).next
+  }
+  let is_question = kind == .If or kind == .Match
+  let asks = instead
+      or (not is_question and has_word(&tree, node, "else"))
+      or (kind == .If and has_word(&tree, node, "let"))
+  if not asks { return "" }
+  return if elements then "bounds" else if calls then "none" else "range"
+}
+
+positional fn origin_of(g: &Merged.Merge, m: &Pir.Module, mark: u32) -> Merged.Origin {
+  return g.origins.get((m.marks.get(mark) else Pir.Mark()).step) else Merged.Origin()
+}
+
+// Puts [what] behind [to], with the place of the statement that [from] is of.
+positional fn put_spot(
+  r: &Supplies.Supply,
+  s: &Sessions.Session,
+  from: Merged.Origin,
+  what: [u8],
+  to: &Lists.List(Spot),
+) {
+  var spot = Spot(what = what)
+  if from.mark != 0 {
+    if let part = s.parts.get(from.module) {
+      if part.made != 0 {
+        let source = s.sources.get(part.source) else Sessions.Source()
+        spot.path = source.path
+        spot.text = source.text
+        spot.byte = s.file_of(from.module)[0].tree.start(from.mark)
+      }
+    }
+  }
+  r.push(&to, spot)
+}
+
+positional fn put_check(
+  r: &Supplies.Supply,
+  s: &Sessions.Session,
+  from: Merged.Origin,
+  step: Pir.Step,
+  to: &Lists.List(Spot),
+) {
+  if step.op == .fault {
+    put_spot(&r, &s, from, "stops", &to)
+    return
+  }
+  if step.op != .branch { return }
+  var what: [u8] = ""
+  if from.mark != 0 {
+    let part = s.parts.get(from.module) else Sessions.Part()
+    if part.made != 0 { what = asked_by(&s.file_of(from.module)[0].tree, from.mark) }
+  }
+  if what == "" and step.answers == .mostly { what = "added" }
+  if what != "" { put_spot(&r, &s, from, what, &to) }
+}
+
+// ---- One function
+
+// Reads the operations and checks that the passes left.
+positional fn read_steps(
+  r: &Supplies.Supply,
+  s: &Sessions.Session,
+  g: &Merged.Merge,
+  m: &Pir.Module,
+  b: &Priced.Bench,
+  own: [u8],
+  to: &Fact,
+) {
+  let w = &b.linker.bench.written
+  let steps = w.steps.used()
+  // Values by the order in which they stand.
+  let numbers: &[u32] = r.zeros(w.values.count)
+  var next: u32 = 0
+  // A single record, with the numbers last. The prefix alone says which functions are alike.
+  let p = stack(Pens.Pen)
+  p.write(&r.from)
+  // Reserve the fixed part of each step together, before adding its values and names.
+  r.reserve(&p.text, 4 + 31 * u64(w.steps.count))
+  let _ = p.word(w.steps.count)
+  for step in steps {
+    let is_end = step.op.within(.fault, .leave)
+    if step.op != .constant and step.op != .prove and step.op != .nothing and not is_end { sat(to.operations += 1) }
+    put_check(&r, &s, origin_of(&g, &m, step.mark), step, &to.checks)
+    let _ = p.byte(u8(step.op))
+    let _ = p.byte(u8(step.mode))
+    let _ = p.byte(u8(step.traits))
+    let _ = p.word(step.results.count)
+    for k in 0..step.results.count {
+      let at = u64(step.results.at) + k
+      let type = (w.values.get(at) else Pir.Value()).type
+      let _ = p.byte(u8(type.kind))
+      let _ = p.byte(type.lanes)
+      wrap(next += 1)
+      numbers[at] = next else { continue }
+    }
+    let _ = p.word(step.operands.count)
+    for v in step.operands.each(w.operands.used()) {
+      if (numbers[v] else 1) == 0 {
+        wrap(next += 1)
+        numbers[v] = next else { continue }
+      }
+      let _ = p.word(numbers[v] else 0)
+    }
+    let name = if step.symbol == 0 then "" else full(&r, Pir.text(of = &m, symbol = step.symbol), own)
+    let _ = p.long_text(name)
+    let _ = p.word(step.region)
+    let _ = p.word(step.other)
+  }
+  let end = p.text.count
+  for step in steps {
+    let _ = p.long(wrap(u64(step.number)))
+    if step.op == .constant {
+      let _ = p.word(step.extra.count)
+      for n in step.extra.each(b.linker.bench.code.numbers.used()) {
+        let _ = p.long(wrap(u64(n)))
+        let _ = p.long(u64(n >> 64))
+      }
+    }
+  }
+  if not p.is_whole() { r.mark_short() }
+  to.code = p.text.used()
+  to.form = to.code[0..end] else ""
+}
+
+/// Reads what the function at [place] of [Priced.Bench.linked] is like, which was made of [m], and [m] of [g]. [own] is
+/// the module whose image it is.
+export positional fn measure(
+  r: &Supplies.Supply,
+  s: &Sessions.Session,
+  g: &Merged.Merge,
+  m: &Pir.Module,
+  b: &Priced.Bench,
+  place: u32,
+  own: [u8],
+  to: &Fact,
+) {
+  let placed = b.linked.functions.get(place) else { return }
+  if placed.piece.row == 0 { return }
+  let f = m.functions.get(placed.piece.row - 1) else { return }
+  // The back end keeps nothing of a function but its bytes, so it makes this one again.
+  let l = &b.linker
+  l.bench.make(&m, l.names, l.terms.used(), f, l.target)
+  if l.bench.chosen.fault == .none { read_steps(&r, &s, &g, &m, &b, own, &to) }
+  let choice = &l.bench.made.choice
+  let homes = choice.homes
+  var held: u64 = 0
+  for one in homes { if one.in_register and one.number < 64 { held = held | (1 << one.number) } }
+  to.registers = popcount(held)
+  let first = 8 * i64(popcount(choice.saved))
+  let last = first + 8 * i64(choice.slots)
+  to.stack = placed.stack
+  to.bytes = sat(u32(length(placed.piece.bytes)))
+  let code = placed.piece.bytes
+  let targets = stack(Lists.List(i64))
+  let told = placed.piece.told
+  var at: u32 = 0
+  while at < length(code) bound nowhere {
+    let i = Instructions.read(code, at) else { break }
+    at = i.next
+    sat(to.instructions += 1)
+    if i.memory and i.base == frame_pointer and i.disp < -first and i.disp >= -last {
+      if i.stores { sat(to.spills += 1) } else { sat(to.reloads += 1) }
+    }
+    if i.is_call() { sat(to.calls += 1) }
+    if i.is_conditional() { sat(to.branches += 1) }
+    if i.size >= 16 { to.vector = max(to.vector, i.size) }
+    if i.is_jump() and i.target() <= i.at {
+      let target = i.target()
+      if not any(for x in targets.used() { x == target }) { r.push(&targets, target) }
+    }
+    let step = stack(Instructions.Step)
+    step = i
+    let price = Cores.timing(&b.core, &step) else Cores.Timing()
+    if price.latency < long { continue }
+    var mark: u32 = 0
+    for one in told { if one.mark == .begin and one.at <= i.at { mark = wrap(u32(one.number)) } }
+    let line = stack(Lists.List(u8))
+    Listing.write(r = &r, to = &line, i = i, origin = 0, name = "")
+    let words = stack(Texts.Cursor(rest = line.used()))
+    put_spot(&r, &s, origin_of(&g, &m, mark), words.read_part(' '), &to.dear)
+  }
+  to.loops = targets.count
+  if not placed.stands {
+    for other in b.linked.functions.used() {
+      if other.offset != placed.offset or not other.stands { continue }
+      to.joined = full(&r, Pir.text(of = &m, symbol = other.piece.name), own)
+      break
+    }
+  }
+}
+
+/// Finds where the function of [to] is declared, by its name.
+export positional fn declare(s: &Sessions.Session, to: &Fact) {
+  let home = home_of(to.name, "")
+  let at = s.find(home) else { return }
+  let part = s.parts.get(at) else { return }
+  let source = s.sources.get(part.source) else { return }
+  to.path = source.path
+  to.text = source.text
+  if part.made == 0 { return }
+  let tree = &s.file_of(at)[0].tree
+  let name = Symbols.written(to.name[length(home) + 1..] else "")
+  var item = Symbols.next_item(&tree, part.node, nowhere)
+  while item != nowhere bound nowhere {
+    if tree.titled(item) == name {
+      to.byte = tree.span(item).start
+      to.is_exported = tree.is_exported(item) or name == "tick" or name == "begin"
+      return
+    }
+    item = Symbols.next_item(&tree, part.node, item)
+  }
+}

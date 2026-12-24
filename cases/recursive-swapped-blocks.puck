@@ -1,0 +1,50 @@
+// Blocks that a function takes and hands on in another order, or twice: each call runs the block that it was given,
+// and not the one that the first call had.
+module Swap
+fn turn(n: u32 in 0..=5, f: fn(x: u32 in 0..=5), g: fn(x: u32 in 0..=5)) depth n + 1 {
+  f(x = n)
+  if n == 0 { return }
+  turn(n = n - 1, f = g, g = f)
+}
+export fn go() -> u32 {
+  var even: u32 = 0
+  var odd: u32 = 0
+  turn(n = 5, f = (x) { odd = wrap(odd * 10 + x) }, g = (x) { even = wrap(even * 10 + x) })
+  return wrap(odd * 1000 + even)
+}
+example { go() == 531420 }
+
+module Same
+fn both(n: u32 in 0..=5, f: fn(x: u32 in 0..=5), g: fn(x: u32 in 0..=5)) depth n + 1 {
+  f(x = n)
+  g(x = n)
+  if n == 0 { return }
+  both(n = n - 1, f = g, g = g)
+}
+export fn go() -> u32 {
+  var a: u32 = 0
+  var b: u32 = 0
+  both(n = 2, f = (x) { a = wrap(a + 100) }, g = (x) { b = wrap(b + 1) })
+  return wrap(a + b)
+}
+example { go() == 105 }
+
+module Ping
+fn ping(n: u32 in 0..=6, f: fn(x: u32 in 0..=6), g: fn(x: u32 in 0..=6)) depth n + 1 {
+  f(x = n)
+  if n == 0 { return }
+  pong(n = n - 1, h = g, k = f)
+}
+fn pong(n: u32 in 0..=6, h: fn(x: u32 in 0..=6), k: fn(x: u32 in 0..=6)) depth n + 1 {
+  h(x = n)
+  if n == 0 { return }
+  ping(n = n - 1, f = h, g = k)
+}
+export fn go() -> u32 {
+  var a: u32 = 0
+  var b: u32 = 0
+  ping(n = 6, f = (x) { a = wrap(a * 10 + x) }, g = (x) { b = wrap(b * 10 + x) })
+  return wrap(a * 100000 + b)
+}
+// By hand: ping6 f=A; pong5 h=B; ping4 f=B; pong3 h=A; ping2 f=A; pong1 h=B; ping0 f=B.
+example { go() == 63205410 }

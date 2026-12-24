@@ -1,0 +1,20 @@
+// What a `where` compares has to be numbers of one type.
+module Truth
+// says T001 placeholder
+fn f(n: u64) -> u64 where 5 { return n }
+
+module Uneven
+// says T001 placeholder
+fn f(v: i32x2, w: i32x3) -> i32 where all(v <= w) { return v.x }
+
+module Uneven_Sum
+// says T001 placeholder
+fn f(v: i32x2, w: i32x3) -> i32 where sum(v - w) <= 5 { return v.x }
+
+module Parts
+// says T001 placeholder
+fn f(n: u64) -> u64 where n < 5.5 { return n }
+
+module Lengths
+// says T001 placeholder
+state { a: u32 = 5 b: [u8; 4] = "abcd" } where a <= length(b) + 1

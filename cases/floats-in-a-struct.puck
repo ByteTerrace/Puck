@@ -1,0 +1,12 @@
+// An array of `float32` in a struct begins as its default says, as one of whole numbers does.
+module Curves
+struct Curve {
+  at: [float32; 3] = [0, 1, 2.5]
+  tint: [float32x2; 2] = [(1, 2), (3, 4)]
+  weights: [float32; 2] = 0.5
+}
+fn total(of: &Curve) -> float32 { return of.at[2] + of.tint[1].y + of.weights[0] + of.weights[1] }
+example {
+  let one = stack(Curve)
+  total(of = &one) == 7.5
+}

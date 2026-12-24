@@ -1,0 +1,329 @@
+/// A line of a test that is not true leaves the block, so all that stands behind it hangs on it. Making the machine
+/// code of so many lines took memory by the square of their number, 1.5 GB for these 320 comparisons, since the rest of
+/// the code was copied for each. Now it is moved.
+module ManyComparisons
+
+positional fn times(a: u256, b: u256) -> u256 { return wrap(a * b) }
+
+example {
+  times(2, 3) == 6
+      and times(3, 4) == 12
+      and times(4, 5) == 20
+      and times(5, 6) == 30
+      and times(6, 7) == 42
+      and times(7, 3) == 21
+      and times(8, 4) == 32
+      and times(2, 5) == 10
+  times(3, 6) == 18
+      and times(4, 7) == 28
+      and times(5, 3) == 15
+      and times(6, 4) == 24
+      and times(7, 5) == 35
+      and times(8, 6) == 48
+      and times(2, 7) == 14
+      and times(3, 3) == 9
+  times(4, 4) == 16
+      and times(5, 5) == 25
+      and times(6, 6) == 36
+      and times(7, 7) == 49
+      and times(8, 3) == 24
+      and times(2, 4) == 8
+      and times(3, 5) == 15
+      and times(4, 6) == 24
+  times(5, 7) == 35
+      and times(6, 3) == 18
+      and times(7, 4) == 28
+      and times(8, 5) == 40
+      and times(2, 6) == 12
+      and times(3, 7) == 21
+      and times(4, 3) == 12
+      and times(5, 4) == 20
+  times(6, 5) == 30
+      and times(7, 6) == 42
+      and times(8, 7) == 56
+      and times(2, 3) == 6
+      and times(3, 4) == 12
+      and times(4, 5) == 20
+      and times(5, 6) == 30
+      and times(6, 7) == 42
+  times(7, 3) == 21
+      and times(8, 4) == 32
+      and times(2, 5) == 10
+      and times(3, 6) == 18
+      and times(4, 7) == 28
+      and times(5, 3) == 15
+      and times(6, 4) == 24
+      and times(7, 5) == 35
+  times(8, 6) == 48
+      and times(2, 7) == 14
+      and times(3, 3) == 9
+      and times(4, 4) == 16
+      and times(5, 5) == 25
+      and times(6, 6) == 36
+      and times(7, 7) == 49
+      and times(8, 3) == 24
+  times(2, 4) == 8
+      and times(3, 5) == 15
+      and times(4, 6) == 24
+      and times(5, 7) == 35
+      and times(6, 3) == 18
+      and times(7, 4) == 28
+      and times(8, 5) == 40
+      and times(2, 6) == 12
+  times(3, 7) == 21
+      and times(4, 3) == 12
+      and times(5, 4) == 20
+      and times(6, 5) == 30
+      and times(7, 6) == 42
+      and times(8, 7) == 56
+      and times(2, 3) == 6
+      and times(3, 4) == 12
+  times(4, 5) == 20
+      and times(5, 6) == 30
+      and times(6, 7) == 42
+      and times(7, 3) == 21
+      and times(8, 4) == 32
+      and times(2, 5) == 10
+      and times(3, 6) == 18
+      and times(4, 7) == 28
+  times(5, 3) == 15
+      and times(6, 4) == 24
+      and times(7, 5) == 35
+      and times(8, 6) == 48
+      and times(2, 7) == 14
+      and times(3, 3) == 9
+      and times(4, 4) == 16
+      and times(5, 5) == 25
+  times(6, 6) == 36
+      and times(7, 7) == 49
+      and times(8, 3) == 24
+      and times(2, 4) == 8
+      and times(3, 5) == 15
+      and times(4, 6) == 24
+      and times(5, 7) == 35
+      and times(6, 3) == 18
+  times(7, 4) == 28
+      and times(8, 5) == 40
+      and times(2, 6) == 12
+      and times(3, 7) == 21
+      and times(4, 3) == 12
+      and times(5, 4) == 20
+      and times(6, 5) == 30
+      and times(7, 6) == 42
+  times(8, 7) == 56
+      and times(2, 3) == 6
+      and times(3, 4) == 12
+      and times(4, 5) == 20
+      and times(5, 6) == 30
+      and times(6, 7) == 42
+      and times(7, 3) == 21
+      and times(8, 4) == 32
+  times(2, 5) == 10
+      and times(3, 6) == 18
+      and times(4, 7) == 28
+      and times(5, 3) == 15
+      and times(6, 4) == 24
+      and times(7, 5) == 35
+      and times(8, 6) == 48
+      and times(2, 7) == 14
+  times(3, 3) == 9
+      and times(4, 4) == 16
+      and times(5, 5) == 25
+      and times(6, 6) == 36
+      and times(7, 7) == 49
+      and times(8, 3) == 24
+      and times(2, 4) == 8
+      and times(3, 5) == 15
+  times(4, 6) == 24
+      and times(5, 7) == 35
+      and times(6, 3) == 18
+      and times(7, 4) == 28
+      and times(8, 5) == 40
+      and times(2, 6) == 12
+      and times(3, 7) == 21
+      and times(4, 3) == 12
+  times(5, 4) == 20
+      and times(6, 5) == 30
+      and times(7, 6) == 42
+      and times(8, 7) == 56
+      and times(2, 3) == 6
+      and times(3, 4) == 12
+      and times(4, 5) == 20
+      and times(5, 6) == 30
+  times(6, 7) == 42
+      and times(7, 3) == 21
+      and times(8, 4) == 32
+      and times(2, 5) == 10
+      and times(3, 6) == 18
+      and times(4, 7) == 28
+      and times(5, 3) == 15
+      and times(6, 4) == 24
+  times(7, 5) == 35
+      and times(8, 6) == 48
+      and times(2, 7) == 14
+      and times(3, 3) == 9
+      and times(4, 4) == 16
+      and times(5, 5) == 25
+      and times(6, 6) == 36
+      and times(7, 7) == 49
+  times(8, 3) == 24
+      and times(2, 4) == 8
+      and times(3, 5) == 15
+      and times(4, 6) == 24
+      and times(5, 7) == 35
+      and times(6, 3) == 18
+      and times(7, 4) == 28
+      and times(8, 5) == 40
+  times(2, 6) == 12
+      and times(3, 7) == 21
+      and times(4, 3) == 12
+      and times(5, 4) == 20
+      and times(6, 5) == 30
+      and times(7, 6) == 42
+      and times(8, 7) == 56
+      and times(2, 3) == 6
+  times(3, 4) == 12
+      and times(4, 5) == 20
+      and times(5, 6) == 30
+      and times(6, 7) == 42
+      and times(7, 3) == 21
+      and times(8, 4) == 32
+      and times(2, 5) == 10
+      and times(3, 6) == 18
+  times(4, 7) == 28
+      and times(5, 3) == 15
+      and times(6, 4) == 24
+      and times(7, 5) == 35
+      and times(8, 6) == 48
+      and times(2, 7) == 14
+      and times(3, 3) == 9
+      and times(4, 4) == 16
+  times(5, 5) == 25
+      and times(6, 6) == 36
+      and times(7, 7) == 49
+      and times(8, 3) == 24
+      and times(2, 4) == 8
+      and times(3, 5) == 15
+      and times(4, 6) == 24
+      and times(5, 7) == 35
+  times(6, 3) == 18
+      and times(7, 4) == 28
+      and times(8, 5) == 40
+      and times(2, 6) == 12
+      and times(3, 7) == 21
+      and times(4, 3) == 12
+      and times(5, 4) == 20
+      and times(6, 5) == 30
+  times(7, 6) == 42
+      and times(8, 7) == 56
+      and times(2, 3) == 6
+      and times(3, 4) == 12
+      and times(4, 5) == 20
+      and times(5, 6) == 30
+      and times(6, 7) == 42
+      and times(7, 3) == 21
+  times(8, 4) == 32
+      and times(2, 5) == 10
+      and times(3, 6) == 18
+      and times(4, 7) == 28
+      and times(5, 3) == 15
+      and times(6, 4) == 24
+      and times(7, 5) == 35
+      and times(8, 6) == 48
+  times(2, 7) == 14
+      and times(3, 3) == 9
+      and times(4, 4) == 16
+      and times(5, 5) == 25
+      and times(6, 6) == 36
+      and times(7, 7) == 49
+      and times(8, 3) == 24
+      and times(2, 4) == 8
+  times(3, 5) == 15
+      and times(4, 6) == 24
+      and times(5, 7) == 35
+      and times(6, 3) == 18
+      and times(7, 4) == 28
+      and times(8, 5) == 40
+      and times(2, 6) == 12
+      and times(3, 7) == 21
+  times(4, 3) == 12
+      and times(5, 4) == 20
+      and times(6, 5) == 30
+      and times(7, 6) == 42
+      and times(8, 7) == 56
+      and times(2, 3) == 6
+      and times(3, 4) == 12
+      and times(4, 5) == 20
+  times(5, 6) == 30
+      and times(6, 7) == 42
+      and times(7, 3) == 21
+      and times(8, 4) == 32
+      and times(2, 5) == 10
+      and times(3, 6) == 18
+      and times(4, 7) == 28
+      and times(5, 3) == 15
+  times(6, 4) == 24
+      and times(7, 5) == 35
+      and times(8, 6) == 48
+      and times(2, 7) == 14
+      and times(3, 3) == 9
+      and times(4, 4) == 16
+      and times(5, 5) == 25
+      and times(6, 6) == 36
+  times(7, 7) == 49
+      and times(8, 3) == 24
+      and times(2, 4) == 8
+      and times(3, 5) == 15
+      and times(4, 6) == 24
+      and times(5, 7) == 35
+      and times(6, 3) == 18
+      and times(7, 4) == 28
+  times(8, 5) == 40
+      and times(2, 6) == 12
+      and times(3, 7) == 21
+      and times(4, 3) == 12
+      and times(5, 4) == 20
+      and times(6, 5) == 30
+      and times(7, 6) == 42
+      and times(8, 7) == 56
+  times(2, 3) == 6
+      and times(3, 4) == 12
+      and times(4, 5) == 20
+      and times(5, 6) == 30
+      and times(6, 7) == 42
+      and times(7, 3) == 21
+      and times(8, 4) == 32
+      and times(2, 5) == 10
+  times(3, 6) == 18
+      and times(4, 7) == 28
+      and times(5, 3) == 15
+      and times(6, 4) == 24
+      and times(7, 5) == 35
+      and times(8, 6) == 48
+      and times(2, 7) == 14
+      and times(3, 3) == 9
+  times(4, 4) == 16
+      and times(5, 5) == 25
+      and times(6, 6) == 36
+      and times(7, 7) == 49
+      and times(8, 3) == 24
+      and times(2, 4) == 8
+      and times(3, 5) == 15
+      and times(4, 6) == 24
+  times(5, 7) == 35
+      and times(6, 3) == 18
+      and times(7, 4) == 28
+      and times(8, 5) == 40
+      and times(2, 6) == 12
+      and times(3, 7) == 21
+      and times(4, 3) == 12
+      and times(5, 4) == 20
+  times(6, 5) == 30
+      and times(7, 6) == 42
+      and times(8, 7) == 56
+      and times(2, 3) == 6
+      and times(3, 4) == 12
+      and times(4, 5) == 20
+      and times(5, 6) == 30
+      and times(6, 7) == 42
+}

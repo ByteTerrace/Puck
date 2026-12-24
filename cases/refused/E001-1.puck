@@ -1,0 +1,6 @@
+// edits mend it
+module Lift
+state {
+  // says E001 placeholder
+  offset: float32 = 0.1
+}

@@ -1,0 +1,160 @@
+/// What is said where a `migrate` reads or gives a field that it cannot.
+module TellEarlier
+import Checking
+import Lineages
+import Lists
+import Heirs
+import Spellings
+
+/// Tells `N007` where the state before stands for a value.
+export positional fn alone(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .N007,
+    at.start,
+    at.end,
+    "`old` requires a field name from the previous state\nhelp: Access a previous field as `old.<field>`.\nplaceholder: 0",
+    "",
+    "",
+  )
+  return Checking.Found()
+}
+
+/// Tells `N009` where the field or the input [node], which means [what], is read.
+export positional fn unread(c: &Checking.Checking, node: u32, what: Checking.Meaning) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  let name = c.word(node, 0)
+  if what.means == .field {
+    b.tell(
+      .N009,
+      at.start,
+      at.end,
+      "Cannot access state field `{a}` directly in `migrate`\nhelp: Read a previous field through `old` using its previous name.",
+      name,
+      "",
+    )
+    b.more(at.start, at.start, "\nplaceholder: old.")
+    return Checking.Found()
+  }
+  let is_number = (c.inputs.get(what.at) else Checking.Input()).is_number
+  b.tell(
+    .N009,
+    at.start,
+    at.end,
+    "Cannot access input `{a}` here\nnote: Read {b} directly in `begin` or `tick`.\nplaceholder: 0",
+    name,
+    if is_number then "number inputs" else "an input",
+  )
+  return Checking.Found()
+}
+
+/// Tells `N001` where `old` has no field [name], which [node] asks of it.
+export positional fn missing(c: &Checking.Checking, node: u32, name: [u8]) -> Checking.Found {
+  if not c.fault(node) { return Checking.Found() }
+  let whole = c.tree.span(node)
+  let start = c.tree.tokens.token(max(c.tree.node(node).end, 1) - 1).start
+  let near = nearest(&c, name)
+  let b = &c.told.book
+  if near == "" {
+    b.tell(.N001, start, whole.end, "Previous state has no field `{a}`\nname: {a}", name, "")
+    b.more(whole.start, whole.end, "\nplaceholder: 0")
+  } else {
+    b.tell(
+      .N001,
+      start,
+      whole.end,
+      "Previous state has no field `{a}`\nhelp: Did you mean `{b}`?\nname: {a}\nsuggestion: {b}",
+      name,
+      near,
+    )
+  }
+  return Checking.Found()
+}
+
+// The field of the state before that [name] was meant to be: what the field of that name was called, or the nearest.
+positional fn nearest(c: &Checking.Checking, name: [u8]) -> [u8] {
+  for one in c.members(c.state) {
+    if c.text(one.name) != name { continue }
+    for was in Lineages.names(&c, one.was) { if Heirs.field(&c, was) != 0 { return was } }
+  }
+  let best = stack(Spellings.Closest(word = name))
+  for one in c.members(c.older) {
+    best.offer(c.text(one.name))
+  }
+  return best.name
+}
+
+/// Why an assignment gives a field nothing.
+export enum Wrong: u8 { again = 0 loop = 1 part = 2 }
+
+/// Tells `A002` for the assignment [node] to the field [name].
+export positional fn covers(c: &Checking.Checking, node: u32, name: [u8], why: Wrong) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(c.target(node))
+  let whole = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .A002,
+    at.start,
+    at.end,
+    if why == .again then "`migrate` assigns state field `{a}` more than once"
+        else if why == .loop then "`migrate` cannot assign state field `{a}` inside a loop"
+        else "`migrate` must assign state field `{a}` whole, not in part",
+    name,
+    "",
+  )
+  b.more(
+    whole.start,
+    whole.end,
+    "\nnote: In `migrate`, each non-array state field must be assigned whole, outside loops, and at most once.\nhelp: Compute the final value in a local variable and assign the state field once.\nplaceholder: ",
+  )
+}
+
+/// Tells `A002` at the `migrate` [node] that gives nothing to the fields [names], which nothing else does either.
+/// [lines] are what an author may begin with.
+export positional fn uncovered(c: &Checking.Checking, node: u32, names: [[u8]], lines: [u8]) {
+  if not c.fault(node) { return }
+  let word = c.tree.tokens.token(c.tree.node(node).first)
+  let end = c.tree.span(node).end
+  var room: u64 = 1
+  for one in names { sat(room += sat(length(one) + 4)) }
+  let w = stack(Lists.List(u8))
+  for k in 0..length(names) {
+    if k > 0 { c.kept.push_all(&w, ", ") }
+    c.kept.push(&w, '`')
+    c.kept.push_all(&w, names[k])
+    c.kept.push(&w, '`')
+  }
+  let b = &c.told.book
+  b.tell(
+    .A002,
+    word.start,
+    word.end,
+    if length(names) == 1
+        then "`migrate` does not cover {a}\nnote: No automatic migration derives this field from the running state.\nhelp: Assign it in this `migrate` block."
+        else "`migrate` does not cover {a}\nnote: No automatic migration derives these fields from the running state.\nhelp: Assign each field in this `migrate` block.",
+    w.used(),
+    lines,
+  )
+  b.more(sat(end - 1), sat(end - 1), "\nplaceholder: {b}")
+}
+
+/// Tells `N011` where the assignment [node] writes to the state before.
+export positional fn written(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(c.target(node))
+  let whole = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .N011,
+    at.start,
+    at.end,
+    "Cannot assign to `{}`\nnote: `old` is the state before, which is only read.\nhelp: Assign a field of the state by its own name.",
+    "",
+    "",
+  )
+  b.more(whole.start, whole.end, "\nplaceholder: ")
+}

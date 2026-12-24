@@ -1,0 +1,152 @@
+/// The names of a function while it is checked. A name stands for a value, or for one of each number that its type is,
+/// and a variable that changes stands for another one from there on. [Checking.Checking.locals] holds them.
+module Locals
+import Checking
+import Limbs
+import Lists
+import Optionals
+import Pir
+import Records
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+const none: Spans.Span = Spans.Span()
+
+/// Has [Checking.Checking.written] say of no local that it is marked.
+export positional fn begin_marks(c: &Checking.Checking) {
+  c.written.count = 0
+  for _ in 0..c.locals.count { c.kept.push(&c.written, false) }
+}
+
+/// Marks the locals [all] there.
+export positional fn mark(c: &Checking.Checking, all: Spans.Span) {
+  let marks = all.writable_of(c.written.used()) else { return }
+  for k in 0..length(marks) { marks[k] = true }
+}
+
+/// Marks [local] there, if that is one.
+export positional fn mark_one(c: &Checking.Checking, local: u32) { let _ = c.written.set(index = local, item = true) }
+
+/// Has the name [name] stand for [values], the numbers of a value of [type], and returns the number of the local.
+export positional fn declare(
+  c: &Checking.Checking,
+  name: u32,
+  type: Checking.Said,
+  values: [u32],
+  changes: bool,
+) -> u32 {
+  Records.shades(&c, c.function, type.type)
+  let own = Checking.Local(label = name, type = type.type, limits = type.limits, changes = changes, is_named = true)
+  return stand(&c, own, values)
+}
+
+/// Makes a local like [like] for [values], with one more for each if its type is of several numbers.
+export positional fn stand(c: &Checking.Checking, like: Checking.Local, values: [u32]) -> u32 {
+  var own = like
+  let is_several = like.type != 0 and Records.said(&c, like.type).kind == .none
+  own.own = c.learned.new_name()
+  let all = if is_several then Records.leaves(&c, like.type) else none
+  if not is_several { own.value = values[0] else nowhere }
+  own.parts = Spans.Span(at = wrap(c.locals.count + 1), count = all.count)
+  own.root = if own.is_named then own.own else 0
+  if own.is_named { for value in values { c.kept.push(&c.named, Checking.Named(own.root, value, own.label)) } }
+  let at = c.kept.put(&c.locals, own)
+  own.parts = none
+  for nth in 0..all.count {
+    let one = c.numbers.get(all.at + nth) else { break }
+    own.type = one.type
+    own.limits = one.limits
+    own.value = values[nth] else nowhere
+    own.own = c.learned.new_name()
+    c.kept.push(&c.locals, own)
+  }
+  return at
+}
+
+/// The locals that hold the numbers of the local [at].
+export positional fn values_of(c: &Checking.Checking, at: u32) -> Spans.Span {
+  let parts = (c.locals.get(at) else Checking.Local()).parts
+  return if parts.count > 0 then parts else Spans.Span(at = at, count = 1)
+}
+
+/// The number of a local that no source names. Its values go by [label].
+export positional fn hide(c: &Checking.Checking, label: u32, type: Checking.Said, value: u32) -> u32 {
+  return c.kept.put(&c.locals, Checking.Local(label = label, type = type.type, value = value, limits = type.limits))
+}
+
+/// Has [name] stand for [found]. The blocks that its code hands over were walked by now.
+export positional fn bind(c: &Checking.Checking, name: u32, type: Checking.Said, found: Checking.Found, changes: bool) {
+  if Optionals.is_one(&c, type.type) and c.names.text(name) != "_" { c.stop(.optional_values, 0) }
+  let values = Records.values(&c, found, false)
+  if not c.goes_on() { return }
+  // The room for a name begins with zeros.
+  for nth in 0..values.count {
+    Records.zero(&c, Records.leaf(&c, found, nth))
+  }
+  if c.names.text(name) != "_" {
+    let all = values.of(c.args.used()) else []
+    if c.explaining and (values.count == 1 or Limbs.is_wide(type.kind)) and is_source_name(c.names.text(name)) {
+      let wrapped = stack([u32; 1])
+      let value = all[0] else nowhere
+      let zero = Records.held_zero(&c, c.draft.code.type(value))
+      wrapped[0] = why_wrap(&c, value, zero, c.names.text(name), 0, 1, false)
+      c.mean(name, .local, declare(&c, name, type, wrapped, changes))
+    } else {
+      c.mean(name, .local, declare(&c, name, type, all, changes))
+    }
+  }
+  c.args.truncate(values.at)
+}
+
+/// Whether [name] is a source variable name eligible for `'why'` labels.
+export positional fn is_source_name(name: [u8]) -> bool {
+  if length(name) == 0 or name == "_" { return false }
+  for b in name { if b == 39 { return false } }
+  return true
+}
+
+/// Builds a `'for'<name>` or `'why'<name>...` label in `c.names`.
+export positional fn prefixed_label(c: &Checking.Checking, prefix: [u8], name: [u8]) -> u32 {
+  return c.name(c.kept.joined([prefix, name]))
+}
+
+/// When `c.explaining` is true, wraps [value] in `select(true, value, old)` labeled `'why'<name>...`.
+export positional fn why_wrap(
+  c: &Checking.Checking,
+  value: u32,
+  old_: u32,
+  name: [u8],
+  nth: u32,
+  total: u32,
+  is_return: bool,
+) -> u32 {
+  if not c.explaining or value == nowhere { return value }
+  let type = c.draft.code.type(value)
+  if type.kind == .ptr or type.kind == .none { return value }
+  let w = stack(Lists.List(u8))
+  c.kept.push_all(&w, "'why'")
+  c.kept.push_all(&w, name)
+  if Limbs.is_wide(type.kind) {
+    c.kept.push(&w, '\'')
+    c.kept.push_number(&w, nth)
+    c.kept.push(&w, '\'')
+    c.kept.push_all(&w, type.kind.name())
+  } else if total > 1 or is_return {
+    if total > 1 {
+      c.kept.push(&w, '\'')
+      c.kept.push_number(&w, nth)
+    }
+  }
+  let label = c.name(w.used())
+  return noted(&c, value, if old_ != nowhere and c.draft.code.type(old_) == type then old_ else value, label)
+}
+
+/// The value [value] again under [label], which `puckc why` tells of, with what it takes the place of. It is the same
+/// number to all that is known of numbers.
+export positional fn noted(c: &Checking.Checking, value: u32, was: u32, label: u32) -> u32 {
+  let yes = c.draft.constant(.bool, 1, c.labels.c)
+  let range = c.draft.known(value)[0].range
+  let made = c.draft.put(Pir.Step(op = .select), [yes, value, was], c.draft.code.type(value), range, label)
+  c.draft.set_same(made, value)
+  return made
+}

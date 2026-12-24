@@ -1,0 +1,2 @@
+module Share
+fn share(total: u32, people: u32 in 1..) -> u32 { return total / people }

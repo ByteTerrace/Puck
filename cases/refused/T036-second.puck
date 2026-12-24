@@ -1,0 +1,4 @@
+module Desk
+state { asked: u32 = 0 }
+// says T036 placeholder
+export fn ask(by: u32, own: &State) { own.asked = by }

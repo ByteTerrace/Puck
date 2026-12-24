@@ -1,0 +1,8 @@
+module Bell
+state { on: bool = false }
+script ring() {
+  on = true
+  wait 2
+  on = false
+}
+begin { ring() }

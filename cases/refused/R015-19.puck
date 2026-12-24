@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R015 placeholder
+fn f(x: u64, v: [u8]) -> u64 in 0..length(v)? { if length(v) == 0 { return none } return x }

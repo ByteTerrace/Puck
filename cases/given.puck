@@ -1,0 +1,48 @@
+/// Constants that are worked out from tables and blocks, or are blocks, beside a constant of another's type and a
+/// missing answer.
+module Given
+import Primes
+
+const page: u64 = 4096
+const in_page = page - 1
+const primes: [u32; 4] = [2, 3, 5, 7]
+
+fn total(v: [u32]) -> u32 {
+  var s: u32 = 0
+  for i in 0..length(v) { s = sat(s + v[i]) }
+  return s
+}
+
+fn count(n: u32 in 0..=9, that: fn(i: u32) -> bool) -> u32 {
+  var k: u32 = 0
+  for i in 0..n { if that(i = i) { k += 1 } }
+  return k
+}
+
+const all = total(v = primes)
+// A block is a value where a constant takes one: its last expression, after its statements.
+const squares: [u32; 4] = [for i in 0..4 {
+    let p = primes[i]
+    p * p
+  }]
+const largest: u32 = {
+  var most: u32 = 0
+  for i in 0..4 { most = max(most, primes[i]) }
+  most
+}
+const even = count(n = 9, that = (i) { i % 2 == 0 })
+
+export fn below(n: u64 in 0..100) -> bool { return Primes.previous_prime(n = n) == 2 }
+
+example {
+  in_page == 4095
+  all == 17
+  squares[3] == 49
+  squares[1] == 9
+  largest == 7
+  even == 5
+  below(n = 3)
+  not below(n = 4)
+  not below(n = 2)
+  not below(n = 2)
+}

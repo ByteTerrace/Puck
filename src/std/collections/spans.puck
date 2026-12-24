@@ -1,0 +1,153 @@
+/// Some elements of a list that lie one after another.
+///
+/// Many small groups are kept well in one large list: whoever has a group says where it begins and how many it has, and
+/// not the elements themselves. A [Span] stays right when the list grows and moves, and it can be saved.
+///
+///     struct Order { name: [u8] parts: Spans.Span }
+///
+///     let before = parts.count
+///     ... push the parts of one order ...
+///     let order = Order(name = name, parts = Spans.since(at = before, end = parts.count))
+///
+///     for part in order.parts.each(parts.used()) { ... }
+///     let own = order.parts.of(parts.used()) else { return none }
+///     let third = order.parts.get(parts.used(), 2) else { return none }
+///
+/// To change them, ask [writable_of] for them.
+///
+/// Where the places count and not the elements, such as for a second list that goes by the same numbers, loop over them
+/// and ask whether one is among them:
+///
+///     for place in order.parts.at..order.parts.end() { ... }
+///     if order.parts.has(place) { ... }
+///
+/// A span knows nothing of the list that it is meant for, nor whether it reaches past its end. That comes out where it
+/// is used.
+///
+/// The elements of a span are a view, so to find, to sort or to compare them call the functions of the module Views on
+/// what [of] gives, and count or sum them with a query. A list of its own for each group is a `Lists.List`, and what
+/// leads to what among numbered things is in the module Graphs, which keeps its ways as spans.
+module Spans
+
+/// The [count] elements from the place [at] on.
+export struct Span { at: u32 = 0 count: u32 = 0 }
+
+/// Returns the span of what was put into a list since it had [at] elements, now that it has [end]. It is empty if the
+/// list has fewer than before.
+export fn since(at: u32, end: u32) -> Span { return Span(at = at, count = sat(end - at)) }
+
+/// Returns the place behind the last element of [span]: where a group that follows it begins, and where a loop over its
+/// places stops. A span that would reach past the greatest `u32` ends there, as no list has an element at that place.
+export fn end(span: Span) -> u32 { return sat(span.at + span.count) }
+
+/// Returns whether the element at [place] of a list is one of those that [span] names.
+export fn has(span: Span, place: u32) -> bool { return place >= span.at and sat(place - span.at) < span.count }
+
+/// Returns the elements of [items] that [span] names, or `none` if [items] ends before the last of them.
+export fn of(span: Span, items: [T]) -> [T]? where T in any {
+  return items[span.at..u64(span.at) + span.count] else none
+}
+
+/// Returns the same as [of], but no elements where that has `none`. It is for spans that are known to fit, such as
+/// those that the same code made: a span that does not would look like an empty one.
+export fn each(span: Span, items: [T]) -> [T] where T in any {
+  return of(span = span, items = items) else items[0..0]
+}
+
+/// Returns what [of] does, as a view that the elements can be changed through.
+export fn writable_of(span: Span, items: &[T]) -> &[T]? where T in any {
+  return items[span.at..u64(span.at) + span.count] else none
+}
+
+/// Returns the element at [index] of those that [span] names, as `Lists.get` does of a list: `none` if the span has no
+/// element there, or if [items] ends before it. `items[span.at + index]` would give the element of what comes next.
+export positional fn get(span: Span, items: [T], index: i64) -> T? where T in any {
+  if index < 0 or index >= span.count { return none }
+  return items[u64(span.at) + u64(index)] else none
+}
+
+/// Returns [span] without its first [count] elements, or an empty one if it has no more than those.
+export fn after(span: Span, count: u32) -> Span {
+  return Span(at = sat(span.at + count), count = sat(span.count - count))
+}
+
+// Beside the elements that a loop finds by their places. Both ends may lie anywhere, also where a sum passes 32 bits.
+property(items: [u16], at: u32, count: u32) {
+  let span = Span(at = at, count = count)
+  let all = span.each(items)
+  if u64(at) + count > length(items) {
+    if let _ = span.of(items) { return false }
+    return length(all) == 0
+  }
+  let own = span.of(items) else { return false }
+  length(own) == count and own == all
+  for i in 0..length(own) { own[i] == (items[u64(at) + i] else ~own[i]) }
+}
+
+// Beside sums of 64 bits, which no end of `u32` cuts short.
+property(at: u32, count: u32, place: u32) {
+  let span = Span(at = at, count = count)
+  let behind = u64(at) + count
+  u64(span.end()) == min(behind, greatest(u32))
+  span.end() >= at
+  span.has(place) == (place >= at and u64(place) < behind)
+}
+
+// A loop over the places finds the elements that [of] gives, in their order, and [has] says so of each and of no other.
+property(items: [u16; 24], at: u32 in 0..=24, count: u32 in 0..=24) {
+  let span = Span(at = at, count = count)
+  let own = span.each(items)
+  if at + count > length(items) { return length(own) == 0 }
+  var met: u64 = 0
+  for place in span.at..span.end() {
+    let item = items[place] else { return false }
+    if (own[met] else ~item) != item { return false }
+    met += 1
+  }
+  met == count
+  for place in 0..64u32 { span.has(place) == (place >= at and place < at + count) }
+}
+
+// An element of a span is the one at its place in the list, and there is none before the first or behind the last.
+property(items: [u16], at: u32, count: u32, index: i64) {
+  let span = Span(at = at, count = count)
+  if index < 0 or index >= i64(count) or u64(at) + u64(index) >= length(items) { return span.get(items, index) == none }
+  let item = items[u64(at) + u64(index)] else { return false }
+  span.get(items, index) == item
+}
+
+// What is written through the view lands in the elements of the span, and in no other.
+property(at: u32 in 0..=20, count: u32 in 0..=20) {
+  let items = stack([u32; 16])
+  let span = Span(at = at, count = count)
+  let own = span.writable_of(&items) else { return at + count > 16 }
+  for i in 0..length(own) { own[i] = 1 }
+  at + count <= 16 and length(own) == count
+  for i in 0..16u32 { items[i] == (if i >= at and i < at + count then 1 else 0) }
+}
+
+// What is left has the places of the span, but for its first ones.
+property(at: u32, count: u32, taken: u32, place: u32) {
+  let span = Span(at = at, count = count)
+  let rest = span.after(taken)
+  rest.count == (if taken < count then count - taken else 0)
+  // The greatest place is that of no element.
+  place == greatest(u32) or rest.has(place) == (span.has(place) and u64(place) >= u64(at) + taken)
+}
+
+example {
+  let text = "one two three"
+  Span(at = 4, count = 3).of(text) == "two"
+  Span(at = 13).of(text) == ""
+  Span(at = 8, count = 6).each(text) == ""
+  Span(at = greatest(u32), count = greatest(u32)).each(text) == ""
+  since(at = 4, end = 7) == Span(at = 4, count = 3) and since(at = 7, end = 4) == Span(at = 7)
+  Span(at = 4, count = 3).end() == 7 and Span(at = 4).end() == 4
+  Span(at = 4, count = greatest(u32)).end() == greatest(u32)
+  Span(at = 4, count = 3).has(4) and Span(at = 4, count = 3).has(6)
+  not Span(at = 4, count = 3).has(3) and not Span(at = 4, count = 3).has(7) and not Span(at = 4).has(4)
+  Span(at = 4, count = greatest(u32)).has(greatest(u32))
+  Span(at = 4, count = 3).get(text, 0) == 't' and Span(at = 4, count = 3).get(text, 2) == 'o'
+  Span(at = 4, count = 3).get(text, 3) == none and Span(at = 4, count = 3).get(text, -1) == none
+  Span(at = 4, count = 3).after(1) == Span(at = 5, count = 2) and Span(at = 4, count = 3).after(9).count == 0
+}

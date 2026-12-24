@@ -1,0 +1,120 @@
+// Worlds that come and go ask one that lasts and has a row for only two of them at a time: a duel for each question, and a
+// dungeon for each party. A duel also asks the hall that started it.
+module Bank
+
+export state { gold: u32 = 0 }
+
+/// Keeps a coin and returns how many there are now.
+export fn pay(self: &State, who: asker in 0..2) -> u32 {
+  self.gold = sat(self.gold + 1)
+  return self.gold
+}
+
+world bank {
+  rate 60
+  Bank()
+  export pay = Bank.pay
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Cheers
+
+state { heard: u32 = 0 }
+
+/// Returns true once the hall has heard of the duel.
+export fn cheer(self: &State, who: asker in 0..2, by: u32) -> bool {
+  self.heard = sat(self.heard + 1)
+  return by != 0
+}
+
+module Duel
+import Bank
+import Cheers
+
+input chest: Bank.pay
+input crowd: Cheers.cheer
+
+/// Pays a coin, tells the hall, and ends.
+export script play(room: u32) -> u32 {
+  let _ = chest.ask()
+  wait until not chest.waits
+  let _ = crowd.ask(by = sat(room + 1))
+  wait until not crowd.waits
+  return room
+}
+
+world duel {
+  rate 60
+  port chest from bank.pay
+  port crowd from hall.cheer
+  Duel(chest = chest, crowd = crowd)
+  export play = Duel.play
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Hall
+import Duel
+
+input duels: [Duel.play; 6]
+
+state { next: u32 = 0 ended: u32 = 0 }
+
+tick {
+  for i in 0..6 {
+    if let _ = duels[i].answer { ended = sat(ended + 1) }
+    if not duels[i].waits and duels[i].ask(room = next % 100) { next = wrap(next + 1) }
+  }
+}
+
+world hall {
+  rate 60
+  port duels from new duel.play
+  Hall(duels = duels)
+  Cheers()
+  export cheer = Cheers.cheer
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Dungeon
+import Bank
+
+input chest: Bank.pay
+
+state { cleared: u32 = 0 paid: u32 = 0 }
+
+/// Counts a room. The dungeon pays a coin for each, one after the other.
+export fn clear(self: &State, who: asker in 0..4, party: u32) { self.cleared = sat(self.cleared + 1) }
+
+tick {
+  if let _ = chest.answer { paid = sat(paid + 1) }
+  if paid < cleared and not chest.waits { let _ = chest.ask() }
+}
+
+world dungeon by party {
+  rate 60
+  port chest from bank.pay
+  Dungeon(chest = chest)
+  export clear = Dungeon.clear
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Raids
+import Dungeon
+
+input raids: [Dungeon.clear; 4]
+
+state { next: u32 = 0 since: u32 = 0 }
+
+tick {
+  since = wrap(since + 1)
+  for i in 0..4 {
+    if since % 60 == 0 and not raids[i].waits and raids[i].ask(party = next % 7) { next = wrap(next + 1) }
+  }
+}
+
+world raid {
+  rate 60
+  port raids from dungeon.clear
+  Raids(raids = raids)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

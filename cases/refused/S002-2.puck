@@ -1,0 +1,9 @@
+// edits mend it
+module Lift
+input lever: Lever
+world Hall {
+  rate 60
+  // says S002 placeholder
+  seat pad: Lever
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

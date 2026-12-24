@@ -1,0 +1,14 @@
+// A test calls `tick` with the state and the inputs in their order.
+module Pads
+import Gamepads
+input pads: [Gamepads.Gamepad?; 2]
+input speed: u32 = 3
+state { x: u32 = 0 }
+tick { if let pad = pads[0] { x = pad.buttons & speed } }
+example {
+  let own = stack(State)
+  let pads = stack([Gamepads.Gamepad?; 2])
+  // says T018 placeholder "`(own = &own, pads = pads)`"
+  tick(own = &own, speed = 3)
+  own.x == 0
+}

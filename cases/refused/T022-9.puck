@@ -1,0 +1,5 @@
+module Wrong
+enum K { a b }
+// No arm is left to give the value.
+// says T022 placeholder
+fn f(k: K) -> u32 { let n = match k { a, b { return 1 } } }

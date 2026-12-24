@@ -1,0 +1,151 @@
+/// The kinds of single values: what one lane of a value can be, with the name that sources and PIR give it, its bytes
+/// and what may be done with it. The numbers are part of a layout too.
+module Kinds
+
+/// The kind of one lane.
+export enum Kind: u8 {
+  none = 0             /// No kind: what room from a source holds before a value is written there.
+  bool = 1             /// True or false.
+  u8 = 2               /// 8 bits without a sign.
+  i8 = 3               /// 8 bits with a sign.
+  u16 = 4              /// 16 bits without a sign.
+  i16 = 5              /// 16 bits with a sign.
+  u32 = 6              /// 32 bits without a sign.
+  i32 = 7              /// 32 bits with a sign.
+  u64 = 8              /// 64 bits without a sign.
+  i64 = 9              /// 64 bits with a sign.
+  fixed64 = 10         /// 64 bits that count steps of 2^-16.
+  fixed32 = 11         /// 32 bits that count steps of 2^-16.
+  snorm16 = 12         /// 16 bits that stand for -1 to 1.
+  float16 = 13         /// A floating-point number of 16 bits.
+  float32 = 14         /// A floating-point number of 32 bits.
+  u128 = 22            /// 128 bits without a sign.
+  i128 = 23            /// 128 bits with a sign.
+  unit64 = 25          /// 64 bits that count steps of 2^-62.
+  u256 = 28            /// 256 bits without a sign, which PIR has as four words.
+  i256 = 29            /// 256 bits with a sign, which PIR has as four words.
+  open = 254           /// A type that a function leaves open.
+  ptr = 255            /// An address.
+}
+
+/// What the numbers of a kind are.
+export enum Sort: u8 {
+  other = 0            /// No number: a truth value, an address or an open type.
+  unsigned = 1         /// Whole numbers from zero on.
+  signed = 2           /// Whole numbers on both sides of zero.
+  fixed = 3            /// Steps of a fixed size.
+  floating = 4         /// Floating-point numbers.
+  normal = 5           /// Whole numbers that stand for -1 to 1.
+}
+
+positional struct Row { name: [u8] kind: Kind sort: Sort bytes: u8 in 0..=32 }
+
+const rows: [Row] = [
+  ("", .none, .other, 0),
+  ("bool", .bool, .other, 1),
+  ("u8", .u8, .unsigned, 1),
+  ("i8", .i8, .signed, 1),
+  ("u16", .u16, .unsigned, 2),
+  ("i16", .i16, .signed, 2),
+  ("u32", .u32, .unsigned, 4),
+  ("i32", .i32, .signed, 4),
+  ("u64", .u64, .unsigned, 8),
+  ("i64", .i64, .signed, 8),
+  ("fixed64", .fixed64, .fixed, 8),
+  ("fixed32", .fixed32, .fixed, 4),
+  ("snorm16", .snorm16, .normal, 2),
+  ("float16", .float16, .floating, 2),
+  ("float32", .float32, .floating, 4),
+  ("u128", .u128, .unsigned, 16),
+  ("i128", .i128, .signed, 16),
+  ("unit64", .unit64, .fixed, 8),
+  ("u256", .u256, .unsigned, 32),
+  ("i256", .i256, .signed, 32),
+  ("open", .open, .other, 1),
+  ("ptr", .ptr, .other, 8)
+]
+
+// The row of each kind by its number.
+const places: [u8; 256] = [for k in 0..256 {
+    var found: u8 in 0..=21 = 0
+    for r in 0..length(rows) { if u8(rows[r].kind) == k { found = r } }
+    found
+  }]
+
+positional fn row(of: Kind) -> Row { return rows[min(places[u8(of)], length(rows) - 1)] }
+
+/// The name of [of], empty for `none`.
+export fn name(of: Kind) -> [u8] { return of.row().name }
+
+/// The kind that [text] names, or `none`.
+export fn named(text: [u8]) -> Kind? {
+  return first(for r in 1..length(rows) where rows[r].name == text { rows[r].kind })
+}
+
+/// Whether [text] stands before a type in brackets for the one beside it, as in `wide(T)`.
+export fn is_beside(text: [u8]) -> bool {
+  return text == "unsigned" or text == "signed" or text == "wide" or text == "unit"
+}
+
+/// The kind that `text(of)` names, such as `u64` for `wide(u32)`, or `none` if [of] has none.
+export fn beside(text: [u8], of: Kind) -> Kind? {
+  if text == "unit" {
+    if of == .float32 { return of }
+    return if of == .fixed64 or of == .unit64 then .unit64 else none
+  }
+  if not of.is_integer() { return none }
+  let bytes = if text == "wide" then 2 * of.bytes() else of.bytes()
+  let wanted: Sort = if text == "signed" or (text == "wide" and of.is_signed()) then .signed else .unsigned
+  return first(for r in 1..length(rows) where rows[r].sort == wanted and rows[r].bytes == bytes { rows[r].kind })
+}
+
+example {
+  beside(text = "wide", of = .i32) == .i64 and beside(text = "wide", of = .u256) == none
+  beside(text = "signed", of = .u8) == .i8 and beside(text = "unsigned", of = .fixed64) == none
+  beside(text = "unit", of = .fixed64) == .unit64 and beside(text = "unit", of = .u32) == none
+}
+
+/// The kinds that sources can name, by a number from 0 on.
+export positional fn nth(at: u32) -> Kind? {
+  let row = rows[u64(at) + 1] else { return none }
+  return if row.kind == .open then none else row.kind
+}
+
+/// The number that [nth] has for [of], which sources can name.
+export positional fn number(of: Kind) -> u32 { return sat(places[u8(of)] - 1) }
+
+/// What the numbers of [of] are.
+export fn sort(of: Kind) -> Sort { return of.row().sort }
+
+/// The bytes of one lane of [of], 0 for `none`.
+export fn bytes(of: Kind) -> u32 in 0..=32 { return of.row().bytes }
+
+/// Whether [of] holds whole numbers.
+export fn is_integer(of: Kind) -> bool { return of.sort() == .unsigned or of.sort() == .signed }
+
+/// Whether [of] holds whole numbers on both sides of zero.
+export fn is_signed(of: Kind) -> bool { return of.sort() == .signed }
+
+/// Whether [of] counts steps of a fixed size.
+export fn is_fixed(of: Kind) -> bool { return of.sort() == .fixed }
+
+/// Whether [of] holds floating-point numbers.
+export fn is_float(of: Kind) -> bool { return of.sort() == .floating }
+
+/// The bits of a lane of [of]: 1 for `bool`.
+export fn width(of: Kind) -> u32 in 0..=256 { return if of == .bool then 1 else 8 * of.bytes() }
+
+/// Whether the highest bit of a number of [of] is its sign.
+export fn has_sign(of: Kind) -> bool {
+  let sort = of.sort()
+  return sort == .signed or sort == .fixed or sort == .normal
+}
+
+/// How many of the bits of a fixed-point kind [of] lie below the point: a step is 2 to minus that.
+export fn fraction(of: Kind) -> u32 in 16..=62 { return if of == .unit64 then 62 else 16 }
+
+example {
+  name(of = .unit64) == "unit64" and named(text = "ptr") == .ptr and named(text = "u7") == none
+  bytes(of = .i128) == 16 and bytes(of = .none) == 0 and name(of = .none) == ""
+  is_integer(of = .u8) and not is_integer(of = .snorm16) and is_float(of = .float16) and is_fixed(of = .unit64)
+}

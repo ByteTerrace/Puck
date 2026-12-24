@@ -1,0 +1,10 @@
+module Hex
+
+fn wide() -> u256 { return 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF }
+
+example {
+  wide() == greatest(u256)
+  0x1F_ffu32 == 8191
+  0x1ffixed64 == 31
+  least(i8) == -0x80i8
+}

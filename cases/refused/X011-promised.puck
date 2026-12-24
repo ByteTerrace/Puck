@@ -1,0 +1,119 @@
+// A line that holds for every value of its type can be wrong for the numbers of a caller that never had such a value, and
+// there the right side would take the place of the left one too. So the left side of `=>` hands an enum, an optional or a
+// struct with a `where` as it is to a function that takes one, or the line is refused.
+module Sorts
+enum Sort: u8 { tool = 0 food = 1 toy = 2 }
+fn price(x: u8) -> u8 { return if x < 3 then 1 else 0 }
+fn price_of(x: u8) -> u8 { return price(x = x) }
+identity(s: Sort) {
+  // says X011 "The type of `s` says more than a use of this `=>` can ask"
+  price_of(x = u8(s)) => 1
+}
+fn use(x: u8) -> u8 { return price_of(x = x) }
+property(x: u8) { use(x = x) == price(x = x) }
+
+module Things
+enum Sort: u8 { tool = 0 food = 1 }
+struct Thing { sort: Sort count: u8 }
+fn price(x: u8) -> u8 { return if x < 2 then 1 else 0 }
+fn price_of(x: u8) -> u8 { return price(x = x) }
+identity(t: Thing) {
+  // says X011 "The type of `t` says more than a use of this `=>` can ask"
+  price_of(x = u8(t.sort)) => 1
+}
+
+module Payloads
+fn is_long(p: u32?) -> bool { return (p else 0) > 3 }
+fn is_long_of(p: u32?) -> bool { return is_long(p = p) }
+identity(p: u32 in 0..=3?) {
+  // says X011 "The type of `p` says more than a use of this `=>` can ask"
+  is_long_of(p = p) => false
+}
+fn use(p: u32 in 0..=9?) -> bool { return is_long_of(p = p) }
+property(p: u32 in 0..=9?) { use(p = p) == is_long(p = p) }
+
+module Bounded
+struct Two { a: u8 b: u8 } where a <= b
+fn is_up(a: u8, b: u8) -> bool { return a <= b }
+fn is_up_of(a: u8, b: u8) -> bool { return is_up(a = a, b = b) }
+identity(t: Two) {
+  // says X011 "The type of `t` says more than a use of this `=>` can ask"
+  is_up_of(a = t.a, b = t.b) => true
+}
+fn use(a: u8, b: u8) -> bool { return is_up_of(a = a, b = b) }
+property(a: u8, b: u8) { use(a = a, b = b) == is_up(a = a, b = b) }
+
+// Another enum with the same numbers has more of them.
+module Others
+enum Sort: u8 { tool = 0 food = 1 toy = 2 }
+enum Wide: u8 { a = 0 b = 1 c = 2 d = 3 }
+fn price(w: Wide) -> u8 { return if u8(w) < 3 then 1 else 0 }
+fn price_of(w: Wide) -> u8 { return price(w = w) }
+identity(s: Sort) {
+  // says X011 "The type of `s` says more than a use of this `=>` can ask"
+  price_of(w = Wide(u8(s))) => 1
+}
+fn use(w: Wide) -> u8 { return price_of(w = w) }
+property(w: Wide) { use(w = w) == price(w = w) }
+
+// What a function makes of it is no longer the enum that was given.
+module Made
+enum Sort: u8 { tool = 0 food = 1 toy = 2 }
+fn sort_of(x: u8) -> Sort { return if x == 0 then .tool else if x == 1 then .food else .toy }
+fn price(s: Sort, x: u8) -> u8 { return if x < 3 then 1 else u8(s) }
+fn price_of(s: Sort, x: u8) -> u8 { return price(s = s, x = x) }
+identity(s: Sort) {
+  // says X011 "The type of `s` says more than a use of this `=>` can ask"
+  price_of(s = sort_of(x = u8(s)), x = u8(s)) => 1
+}
+fn use(x: u8) -> u8 { return price_of(s = sort_of(x = x), x = x) }
+property(x: u8) { use(x = x) == price(s = sort_of(x = x), x = x) }
+
+// Nor does it help to ask for something else.
+module Asked
+enum Sort: u8 { tool = 0 food = 1 toy = 2 }
+fn price(x: u8) -> u8 { return if x < 3 then 1 else 0 }
+fn price_of(x: u8) -> u8 { return price(x = x) }
+identity(s: Sort) {
+  // says X011 "The type of `s` says more than a use of this `=>` can ask"
+  price_of(x = u8(s)) => 1 when s != .tool
+}
+fn use(x: u8) -> u8 { return price_of(x = x) }
+property(x: u8) { use(x = x) == price(x = x) }
+
+// One of two is handed over as it is, and the other one only as a number.
+module Second
+enum Sort: u8 { tool = 0 food = 1 toy = 2 }
+fn price(s: Sort, t: Sort, x: u8) -> u8 { return if x < 3 then 1 else u8(s) + u8(t) }
+fn price_of(s: Sort, t: Sort, x: u8) -> u8 { return price(s = s, t = t, x = x) }
+identity(s: Sort, t: Sort) {
+  // says X011 "The type of `s` says more than a use of this `=>` can ask"
+  price_of(s = t, t = t, x = u8(s)) => 1
+}
+fn use(t: Sort, x: u8) -> u8 { return price_of(s = t, t = t, x = x) }
+property(t: Sort, x: u8) { use(t = t, x = x) == price(s = t, t = t, x = x) }
+
+// A struct without the `where` promises nothing.
+module Taken
+struct Two { a: u8 b: u8 } where a <= b
+struct Free { a: u8 b: u8 }
+fn is_up(t: Free) -> bool { return t.a <= t.b }
+fn is_up_of(t: Free) -> bool { return is_up(t = t) }
+identity(t: Two) {
+  // says X011 "The type of `t` says more than a use of this `=>` can ask"
+  is_up_of(t = Free(a = t.a, b = t.b)) => true
+}
+fn use(t: Free) -> bool { return is_up_of(t = t) }
+property(t: Free) { use(t = t) == is_up(t = t) }
+
+// Flags are no number of any size either.
+module Flags
+flags Can: u8 { none = 0 walk = 1 swim = 2 }
+fn price(x: u8) -> u8 { return if x < 4 then 1 else 0 }
+fn price_of(x: u8) -> u8 { return price(x = x) }
+identity(t: Can) {
+  // says X011 "The type of `t` says more than a use of this `=>` can ask"
+  price_of(x = u8(t)) => 1
+}
+fn use(x: u8) -> u8 { return price_of(x = x) }
+property(x: u8) { use(x = x) == price(x = x) }

@@ -1,0 +1,17 @@
+// A population that lives while a tick runs: added to, taken from and walked, as one of the state is.
+module Field
+struct Unit { hp: u32 = 1 }
+state { count: u32 = 0 hurt: u32 = 0 }
+tick {
+  var units: [Unit; ..=8]
+  for i in 0..5 { units.add(Unit(hp = i)) }
+  for (id, u) in &units { if u.hp == 2 { units.remove(id) } }
+  for u in units { hurt = sat(hurt + u.hp) }
+  count = units.count
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.count == 4 and own.hurt == 8
+}

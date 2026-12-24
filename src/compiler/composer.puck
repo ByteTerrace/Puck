@@ -1,0 +1,1359 @@
+/// Composes a world (`spec/plan.md`): from what its source declares ([Worlds]) and what was made of its modules comes
+/// the plan that a node runs.
+///
+/// Beside the world it takes an [Order]: a [Sheet] for each module, for each instance the number of its sheet, and the
+/// running plan with its layouts, if there is one. A sheet says what the compiler made of a module, and nothing of how.
+///
+///     let made = stack(Composer.Composed)
+///     Composer.compose(of = &checked, order = &order, to = &made, from = &arena.source)
+///     if made.stop != .none { return none }
+///     let plan = made.plan
+///
+/// What it cannot do stops it, and then nothing else in [Composed] means anything. So no step asks whether the one
+/// before it went well. A mistake that shows only here, such as a budget that is too small, is told where those of the
+/// check are.
+module Composer
+import Arenas
+import Blueprints
+import Derivation
+import Drafts
+import Fingerprints
+import Grammar
+import Integers
+import Interfaces
+import LayoutWriter
+import Layouts
+import Lists
+import Memory
+import Pens
+import PresentSlots
+import Supplies
+import Said
+import Sha256
+import Views
+import Worlds
+
+/// What stopped it.
+export enum Stop: u32 {
+  none = 0
+  room = 1             /// there was no more memory
+  order = 2            /// the order is none, or does not go with the world, or an interface cannot be read
+  wrong = 3            /// a mistake, which it has told
+  refused = 4          /// the state of the running plan does not go into the new one
+}
+
+/// What was composed.
+export struct Composed {
+  stop: Stop
+  plan: [u8]
+  frame: [u8]          /// the program of the frame, if anything is drawn
+  layouts: [Laid]      /// those that the plan names
+  dropped: [u8]        /// what the state loses of the running plan, each name with its length in 16 bits
+  /// If it is refused: the number of the LAY code, what is said of it, the member, and the key that is missing there.
+  code: u32
+  said: [u8]
+  member: [u8]
+  key: [u8]
+}
+
+/// A layout: its digest, its descriptor, and how many bytes a value takes.
+export struct Laid { name: [u8] text: [u8] bytes: u32 }
+
+// ---- What was made of the modules
+
+/// An import of an image: which of the four it is, and for a function its number in the module with that interface.
+export struct Import { kind: u32 binding: [u8] ordinal: u32 }
+export const of_function: u32 = 1
+export const of_cell: u32 = 2
+export const of_platform: u32 = 3
+export const of_split: u32 = 4
+
+/// A part of the state that a pass shows: the member [member] of the module's own state, or of the module that the
+/// input [input] names. It lies at [offset] in what the pass reads.
+export struct Shown { input: u32 member: u32 offset: u32 bytes: u32 }
+/// A pass: its shaders, how often they run, and what they read, [bytes] in all.
+export struct Pass {
+  vertex: [u8]
+  fragment: [u8]
+  vertices: u32
+  instances: u32
+  mode: u32
+  blend: u32
+  clear: [u32]         /// The four numbers of a colour, or nothing.
+  bytes: u32
+  shown: [Shown]
+}
+
+/// A call of a function of another module, and how much stack the caller has in use by then.
+export struct Call { module: [u8] name: [u8] stack: u64 }
+/// A function of an image, and the most stack that it takes with all that it calls there.
+export struct Function { name: [u8] stack: u64 calls: [Call] }
+
+/// What was made of a module.
+export struct Sheet {
+  name: [u8]
+  implements: [u8]     /// The interface that it implements, if it does.
+  binding: [u8]        /// The digest by which others import it.
+  raw: bool            /// Whether it works with raw memory.
+  uses: [[u8]]         /// The modules that it imports.
+  state: [u8]          /// The descriptor of its state.
+  image: [u8]
+  upper: [u8]
+  tick: u32
+  begin: u32
+  migrate: u32
+  migrated: [u8]       /// What its `migrate` says, if it has one.
+  imports: [Import]
+  passes: [Pass]
+  functions: [Function]   /// Those in the image for every processor.
+  more: [Function]        /// Those in the other one, if that has code of its own.
+}
+
+/// What is composed beside a world: the sheets of its modules, and then those of instances that give one its numbers,
+/// [modules] being how many of the first there are; the sheet of each instance; and the running plan with its layouts
+/// and the module of each of its blocks, if there is one. A module without an instance whose functions no code calls
+/// needs no more of its sheet than [Sheet.name], [Sheet.implements] and [Sheet.binding].
+export struct Order {
+  modules: u32
+  sheets: [Sheet]
+  chosen: [u32]
+  cuts: bool           /// Whether a state may lose what no longer fits.
+  before: [u8]
+  layouts: [[u8]]
+  kinds: [[u8]]
+}
+
+positional fn functions(p: &Pens.Pen, items: [Function]) -> [Function] {
+  return p.list(items = items, each = (f) {
+    Function(name = p.string(f.name), stack = p.long(f.stack), calls = p.list(items = f.calls, each = (c) {
+        Call(module = p.string(c.module), name = p.string(c.name), stack = p.long(c.stack))
+      }))
+  })
+}
+
+/// Writes or reads a sheet, for one that is kept.
+export positional fn pass_sheet(p: &Pens.Pen, it: &Sheet) {
+  it = Sheet(
+    name = p.string(it.name),
+    implements = p.string(it.implements),
+    binding = p.digest(it.binding),
+    raw = p.flag(it.raw),
+    uses = p.strings(it.uses),
+    state = p.long_text(it.state),
+    image = p.digest(it.image),
+    upper = p.digest(it.upper),
+    tick = p.word(it.tick),
+    begin = p.word(it.begin),
+    migrate = p.word(it.migrate),
+    migrated = p.long_text(it.migrated),
+    imports = p.list(items = it.imports, each = (i) {
+      Import(kind = p.word(i.kind), binding = p.digest(i.binding), ordinal = p.word(i.ordinal))
+    }),
+    passes = p.list(items = it.passes, each = (s) {
+      Pass(
+        vertex = p.digest(s.vertex),
+        fragment = p.digest(s.fragment),
+        vertices = p.word(s.vertices),
+        instances = p.word(s.instances),
+        mode = p.word(s.mode),
+        blend = p.word(s.blend),
+        clear = p.list(items = s.clear, each = (lane) { p.word(lane) }),
+        bytes = p.word(s.bytes),
+        shown = p.list(items = s.shown, each = (f) {
+          Shown(input = p.word(f.input), member = p.word(f.member), offset = p.word(f.offset), bytes = p.word(f.bytes))
+        }),
+      )
+    }),
+    functions = functions(&p, it.functions),
+    more = functions(&p, it.more),
+  )
+}
+
+// ---- The work
+
+// What has a name in the world, and where in the arena it lies.
+struct Place { name: [u8] at: u32 }
+struct Work {
+  supply: Supplies.Supply
+  world: Worlds.Work
+  to: Composed
+  sheets: [Sheet]      // Those of the modules by themselves, and then those of instances that give one its numbers.
+  modules: u32         // How many of the first are such.
+  chosen: [u32]        // The sheet of each instance.
+  plan: Blueprints.Plan
+  codes: Lists.List(Blueprints.Code)
+  code: &[u32]         // The code of each sheet, once it has one.
+  entered: Lists.List(u32)   // The sheets that have one, each after those that it calls.
+  places: Lists.List(Place)
+  root: [u8]           // The layout of the world's own part.
+  placed: u32     // The number of the instance that is placed.
+  layouts: Lists.List(Laid)    // Those that the plan names.
+  text: [u8]           // The running plan, if there is one, and what it says.
+  before: Blueprints.Plan
+  kinds: [[u8]]        // The module of each of its blocks.
+  theirs: Lists.List(Laid)     // Its layouts.
+  cuts: bool           // Whether a state may lose what no longer fits.
+}
+
+// Whether nothing that comes counts any more. A supply that is short is a stop too, which [compose] tells at the end.
+positional fn is_stopped(w: &Work) -> bool { return w.to.stop != .none or w.supply.short }
+
+positional fn halt(w: &Work, why: Stop) { if not w.is_stopped() { w.to.stop = why } }
+
+// Tells a mistake, unless something has stopped it already, and says whether it did ([Worlds.tell]).
+positional fn refuse(w: &Work, code: Said.Code, at: Grammar.Span, say: [u8], with: [[u8]]) -> bool {
+  if w.is_stopped() { return false }
+  w.world.tell(code, at, say, with)
+  w.halt(.wrong)
+  return true
+}
+
+positional fn pen(w: &Work) -> Pens.Pen {
+  let p = stack(Pens.Pen)
+  p.write(&w.supply.from)
+  return p
+}
+
+// What [p] has written.
+positional fn written(w: &Work, p: &Pens.Pen) -> [u8] {
+  if not p.is_whole() { w.supply.mark_short() }
+  return p.text.used()
+}
+
+positional fn digest(w: &Work, text: [u8]) -> [u8] {
+  let all: &[u8] = w.supply.zeros(Pens.digest_bytes)
+  if let out = &all[0..Pens.digest_bytes] { Sha256.hash_software(data = text, out = out) }
+  return all
+}
+
+// ---- What the world says
+
+positional fn instances(w: &Work) -> [Worlds.Instance] { return w.world.world.instances.used() }
+
+// The number of the instance [key].
+positional fn instance_of(w: &Work, key: [u8]) -> u32 {
+  let found = first_position(for one in w.instances() where one.key == key) else {
+    w.halt(.order)
+    return Blueprints.none
+  }
+  return found
+}
+
+// The sheet of the instance number [i].
+positional fn sheet_at(w: &Work, i: u32) -> Sheet {
+  let nothing = stack(Sheet)
+  let number = w.chosen[i] else Blueprints.none
+  return w.sheets[number] else nothing
+}
+
+// Puts all that is declared into the order in which a plan has it: by names, but instances as they stand.
+positional fn declare(w: &Work) {
+  let from = &w.world.world
+  w.supply.sort(items = from.seats.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  w.supply.sort(items = from.ports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  w.supply.sort(items = from.exports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  w.plan = from.plan
+  let all = w.plan.targets
+  let targets = w.supply.copy(all)
+  w.supply.sort(items = targets, less = (a, b) { Views.is_less(a = a.profile, b = b.profile) })
+  w.plan.targets = targets
+  let own = w.plan.pools
+  let pools = w.supply.copy(own)
+  w.supply.sort(items = pools, less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  w.plan.pools = pools
+}
+
+// ---- What a node may have
+
+// Checks what each instance of a node brings along.
+positional fn permit(w: &Work) {
+  let all = w.instances()
+  for i in 0..length(all) {
+    let sheet = w.sheet_at(i)
+    let at = w.world.name_span(all[i].at)
+    if length(sheet.passes) == 0 and sheet.begin == Blueprints.none { continue }
+    let what = if length(sheet.passes) != 0 then "a graphics pass" else "a `begin` block"
+    let say = "Module `{a}` defines {b}, which is allowed only in a world\nhelp: Instantiate this module in a `world` instead of a `node`."
+    if w.refuse(.W010, at, say, [sheet.name, what]) {
+      w.world.more(w.world.tree.span(all[i].at), "\nplaceholder: ")
+    }
+  }
+}
+
+// Checks that the entry of a node has as many worlds in its state as the node says.
+positional fn matches(w: &Work) {
+  let entry = w.sheet_at(0)
+  let opened = stack(Layouts.Layout)
+  let types: &[Layouts.Type] = w.supply.zeros(length(entry.state) / 4)
+  if opened.open(types = types, text = entry.state) != .none { w.halt(.order) }
+  let type = opened.type_of(key = "worlds") else { return }
+  let of = types[type] else { return }
+  if of.kind != .array or of.count == w.plan.worlds { return }
+  let c = &w.world
+  let limits = c.parts(&c.tree, c.at, .Limit)
+  let limit = first(for l in limits where c.tree.own_name(l, 0) == "worlds") else c.at
+  let say = "`worlds` limit ({c}) does not match the {b} places of `worlds` in the state of `{a}`\nhelp: Set `worlds {b}`, or resize the array in `{a}`.\nsuggestion: worlds {b}"
+  let _ = w.refuse(.W011, c.tree.span(limit), say, [entry.name, c.number_text(of.count), c.number_text(w.plan.worlds)])
+}
+
+// ---- Code
+
+// The number of the module that an import with the interface [binding] goes to. For a declared interface that is the one
+// implementer of which there is an instance. The sheet [by] has the import.
+positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
+  var found = Blueprints.none
+  let modules = w.sheets[0..w.modules] else { return found }
+  for i in 0..length(modules) {
+    let one = modules[i]
+    if one.binding != binding { continue }
+    if one.implements == "" { return i }
+    let has_one = first_position(for k in w.chosen where (w.sheets[k].name else "") == one.name) else Blueprints.none
+    if has_one == Blueprints.none { continue }
+    if found != Blueprints.none {
+      let first = modules[found].name else ""
+      let place = w.world.tree.span(w.instances()[has_one].at else w.world.at)
+      let say = "Two implementations of interface `{a}` have an instance here\nnote: Module `{b}` binds ambiguously between `{c}` and `{d}`.\nhelp: Keep only one implementation of `{a}`."
+      let importer = w.sheets[by].name else ""
+      if w.refuse(.W012, w.world.own_name(), say, [one.implements, importer, first, one.name]) {
+        w.world.more(place, "\nplace: conflicting `{d}` instance")
+        w.world.more(place, "\nplaceholder: ")
+      }
+      return found
+    }
+    found = i
+  }
+  if found == Blueprints.none { w.unbound(binding, w.sheets[by].name else "") }
+  return found
+}
+
+// Tells that the declared interface [binding], which the module [by] imports, has no instance.
+positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
+  let known = w.world.known
+  // An implementer can have the very bytes of what it implements, and says its name in them.
+  var name: [u8] = ""
+  for i in 0..length(known) {
+    w.world.open(i)
+    if w.world.is_unreadable { w.halt(.order) }
+    let one = &known[i]
+    if one.bytes != "" and w.digest(one.bytes) == binding { name = one.face.module }
+  }
+  let could = stack(Lists.List([u8]))
+  for i in 0..length(known) {
+    let one = &known[i]
+    if one.name != name and one.face.module == name { w.supply.push(&could, one.name) }
+  }
+  let first = could.used()[0] else {
+    w.halt(.order)
+    return
+  }
+  let say = "No implementation of interface `{a}` has an instance here\nnote: Module `{b}` imports `{a}` (available: {c}).\nhelp: Instantiate one of the listed implementations."
+  if w.refuse(.W012, w.world.own_name(), say, [name, by, w.world.list_text(could.used()), first]) {
+    let one = if could.count == 1 then "\nfix: \n  {d}()" else "\nsuggestion: \n  {d}()"
+    w.world.more(w.world.inside(), one)
+  }
+}
+
+fn is_same(a: Blueprints.Code, b: Blueprints.Code) -> bool {
+  if length(a.images) != length(b.images) or length(a.slots) != length(b.slots) { return false }
+  return all(for i in 0..length(a.images) { a.images[i].name == b.images[i].name })
+      and all(for i in 0..length(a.slots) { a.slots[i] == b.slots[i] })
+}
+
+// Puts the code of a sheet into the plan, once all that it calls is there. Equal code has one number.
+positional fn link(w: &Work, number: u32) {
+  let one = w.sheets[number] else { return }
+  if Views.is_zero(of = one.image) {
+    let at = w.instances()[w.placed].at else w.world.at
+    let say = "Module `{a}` calls functions outside of Puck, which only a linked executable can\nhelp: Move the calls to a platform module of the node, which finds the functions with `host.sym`."
+    if w.refuse(.W008, w.world.name_span(at), say, [one.name]) {
+      w.world.more(w.world.tree.span(at), "\nplaceholder: ")
+    }
+  }
+  let images: &[Blueprints.Made] = w.supply.zeros(if one.upper == one.image then 1 else 2)
+  if let low = &images[0] {
+    low = Blueprints.Made(target = 1, name = one.image)
+  }
+  if let high = &images[1] {
+    high = Blueprints.Made(target = 2, name = one.upper)
+  }
+  let slots: &[Blueprints.Slot] = w.supply.zeros(length(one.imports))
+  for i in 0..min(length(slots), length(one.imports)) {
+    let import = one.imports[i]
+    slots[i] = if import.kind == of_function
+        then Blueprints.Slot(target = w.code[w.target(import.binding, number)] else 0, ordinal = import.ordinal)
+        else Blueprints.Slot(
+          target = if import.kind == of_cell then Blueprints.cell
+              else if import.kind == of_platform then Blueprints.platform
+              else Blueprints.split,
+          ordinal = 0,
+        )
+  }
+  let made = Blueprints.Code(images = images, slots = slots)
+  let at = first_position(for c in w.codes.used() where is_same(a = c, b = made)) else w.codes.count
+  if at == w.codes.count { w.supply.push(&w.codes, made) }
+  if number < length(w.code) { w.code[number] = at }
+  w.supply.push(&w.entered, number)
+}
+
+// Gives code to a sheet and to all that it calls, those first.
+positional fn enter(w: &Work, number: u32) -> u32 {
+  let way = stack(Lists.List(u32))
+  let next: &[u32] = w.supply.zeros(length(w.sheets))
+  w.supply.push(&way, number)
+  while way.count != 0 bound Views.most {
+    let at = way.get(way.count - 1) else { break }
+    let imports = w.sheets[at].imports else { break }
+    var i = next[at] else { break }
+    // On to the first import whose module has no code yet.
+    var to = Blueprints.none
+    while i < length(imports) and to == Blueprints.none bound Views.most {
+      if imports[i].kind == of_function {
+        let module = w.target(imports[i].binding, at)
+        if (w.code[module] else 0) == Blueprints.none { to = module }
+      }
+      i += 1
+    }
+    next[at] = i
+    if to != Blueprints.none {
+      w.supply.push(&way, to)
+      if w.is_stopped() { break }
+      continue
+    }
+    let _ = way.pop()
+    if (w.code[at] else 0) == Blueprints.none { w.link(at) }
+  }
+  return w.code[number] else 0
+}
+
+// What a call of a function of the system may take of the stack (`spec/budget.md` §2).
+const foreign_stack: u64 = 8388608
+
+// The functions of a sheet in the image for every processor, or if [high] in the one for those that can more.
+positional fn functions_of(w: &Work, sheet: u32, high: bool) -> [Function] {
+  let one = w.sheets[sheet] else { return [] }
+  return if high and length(one.more) != 0 then one.more else one.functions
+}
+
+// The most stack that a function of an instance takes with all that it calls, in the images for every processor or, if
+// [high], in the others.
+positional fn deepest(w: &Work, high: bool) -> u64 {
+  // Beside how deep each function is, where those of each sheet begin.
+  let first: &[u32] = w.supply.zeros(length(w.sheets) + 1)
+  for i in 0..length(w.sheets) {
+    first[i + 1] = wrap(first[i] + length(w.functions_of(i, high))) else { break }
+  }
+  let deep: &[u64] = w.supply.zeros(first[length(w.sheets)] else 0)
+  var most: u64 = 0
+  for number in w.entered.used() {
+    let functions = w.functions_of(number, high)
+    let placed = any(for i in w.chosen where i == number)
+    for f in 0..length(functions) {
+      var all = functions[f].stack
+      for call in functions[f].calls { all = max(all, sat(call.stack + w.called(call, number, high, first, deep))) }
+      let at: u32 = wrap((first[number] else 0) + f)
+      if at < length(deep) { deep[at] = all }
+      if placed { most = max(most, all) }
+    }
+  }
+  return most
+}
+
+// What a call takes, once the module that it goes to is known.
+positional fn called(w: &Work, call: Call, by: u32, high: bool, first: [u32], deep: [u64]) -> u64 {
+  let modules = w.sheets[0..w.modules] else { return 0 }
+  let named = first_position(for m in modules where m.name == call.module
+      or (m.implements != "" and m.implements == call.module)) else { return foreign_stack }
+  let to = w.target(modules[named].binding, by)
+  let at = first_position(for f in w.functions_of(to, high) where f.name == call.name) else {
+    w.halt(.order)
+    return 0
+  }
+  return deep[wrap((first[to] else 0) + at)] else 0
+}
+
+// ---- The arena
+
+// A multiple of this is where an instance begins, and as much as a processor writes back at once.
+const line: u64 = 64
+
+// Writes the descriptor of the layout that the last of [count] records of [draft] says ([LayoutWriter]).
+positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, count, draft, "", &w.supply.from)
+  if made.fault == .room { w.supply.mark_short() } else if made.fault != .none { w.halt(.wrong) }
+  return made.text
+}
+
+// ---- The world's own part
+
+positional fn as_laid(w: &Work, text: [u8]) -> Laid {
+  return Laid(name = w.digest(text), text = text, bytes = load(u32, text[12..]) else 0)
+}
+
+// Keeps a layout that the plan names.
+positional fn keep(w: &Work, text: [u8]) -> Laid {
+  let one = w.as_laid(text)
+  if not any(for it in w.layouts.used() where it.name == one.name) { w.supply.push(&w.layouts, one) }
+  return one
+}
+
+// The layout with this digest.
+positional fn layout_of(w: &Work, name: [u8]) -> Laid {
+  for all in stack([w.layouts.used(), w.theirs.used()]) {
+    if let found = first(for it in all where it.name == name) { return found }
+  }
+  w.halt(.order)
+  return Laid(name = name, text = "", bytes = 0)
+}
+
+// Writes the layout that a draft says.
+positional fn drafted(w: &Work, d: &Drafts.Draft) -> [u8] {
+  if not d.is_whole() {
+    w.halt(if d.pen.short then .room else .order)
+    return ""
+  }
+  return w.layout(d.pen.text.used(), d.count)
+}
+
+// Makes a layout by itself of [of], which [d] made last. What is no struct is the one member of one, and for nothing
+// the struct is empty.
+positional fn laid(w: &Work, d: &Drafts.Draft, of: Drafts.Part) -> Laid {
+  if of.kind != .record {
+    let members: &[Drafts.Member] = w.supply.zeros(if of.kind == .none then 0 else 1)
+    if let one = &members[0] {
+      one = Drafts.Member(name = if of.kind == .array then "places" else "value", of = of)
+    }
+    let _ = d.record(members)
+  }
+  return w.keep(w.drafted(&d))
+}
+
+positional fn laid_type(w: &Work, types: [Interfaces.Type], type: u32) -> Laid {
+  let d = stack(Drafts.Draft)
+  d.begin(&w.supply.from)
+  return w.laid(&d, d.type(types, type))
+}
+
+// What a value of the type begins as, in the bytes of a state.
+positional fn start(w: &Work, types: [Interfaces.Type], type: u32) -> [u8] {
+  let of = types[type] else { return "" }
+  let image: &[u8] = w.supply.zeros(of.bytes)
+  Interfaces.write_value(image, of.parts, of.start)
+  return image
+}
+
+// The world's own part under way: its members, and what the plan says of them. Until all members are there each place
+// counts from the start of its member.
+struct Own {
+  d: Drafts.Draft
+  parts: Lists.List(Drafts.Member)
+  seats: Lists.List(Blueprints.Seat)
+  ports: Lists.List(Blueprints.Port)
+  asks: Lists.List(Blueprints.Ask)
+  answers: Lists.List(Blueprints.Answer)
+  rooms: Lists.List(u32)       // Where each answer has its value.
+}
+
+// Puts together the world's own part: what players and other worlds give, what it asks them, and what they ask, each by
+// their names.
+positional fn furnish(w: &Work) {
+  let o = stack(Own)
+  o.d.begin(&w.supply.from)
+  let from = &w.world.world
+  for one in from.seats.used() { w.seat(&o, one) }
+  for one in from.ports.used() { if not one.asks { w.port(&o, one) } }
+  for one in from.ports.used() { if one.asks { w.ask(&o, one) } }
+  for one in from.exports.used() { if one.of.is != .state { w.share(&o, one) } }
+  let all = o.parts.used()
+  let _ = o.d.record(all)
+  w.root = w.drafted(&o.d)
+
+  let places = w.places.used()
+  for i in 0..min(length(places), length(all)) { sat(places[i].at += all[i].at) }
+  var next: u32 = 0
+  for i in 0..o.seats.count {
+    let one = &o.seats.used()[i] else { break }
+    let at = all[next].at else 0
+    sat(one.offset += at)
+    sat(one.players += at)
+    w.enter_by(&o, &one, from.seats.used()[i].from else "")
+    sat(next += 1)
+  }
+  for i in 0..o.ports.count {
+    if let one = &o.ports.used()[i] { one.offset = all[next].at else 0 }
+    sat(next += 1)
+  }
+  for i in 0..o.asks.count {
+    if let one = &o.asks.used()[i] { one.offset = all[next].at else 0 }
+    sat(next += 1)
+  }
+  for i in 0..o.answers.count {
+    if let one = &o.answers.used()[i] { one.offset = all[next].at else 0 }
+    sat(next += 1)
+  }
+  w.plan.seats = o.seats.used()
+  w.plan.ports = o.ports.used()
+  w.plan.asks = o.asks.used()
+  w.plan.answers = o.answers.used()
+}
+
+// Finds the function that takes players in at a seat, if it names any.
+positional fn enter_by(w: &Work, o: &Own, seat: &Blueprints.Seat, door: [u8]) {
+  if door == "" { return }
+  let from = first_position(for a in o.answers.used() where a.key == door) else {
+    w.halt(.order)
+    return
+  }
+  seat.from = from
+  seat.taken = o.rooms.used()[from] else 0
+}
+
+// A seat has what its players give, and the number of the one at each of its places.
+positional fn seat(w: &Work, o: &Own, it: Worlds.Seat) {
+  let types = w.world.types(it.gives.module)
+  let type = it.gives.type
+  let many = (types[type].form else .none) == .array
+  let places = Worlds.places(types, type)
+  let inside = stack(Lists.List(Drafts.Member))
+  w.supply.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, type)))
+  w.supply.push(&inside, Drafts.Member(name = "players", of = o.d.array(o.d.number(.n64), places)))
+  let parts = inside.used()
+  w.supply.push(
+    &o.parts,
+    Drafts.Member(name = w.supply.joined(["seat_", it.name]), shown = it.name, of = o.d.record(parts)),
+  )
+  let own = w.laid_type(types, type)
+  let at = parts[0].at else 0
+  w.supply.push(&w.places, Place(name = it.name, at = at))
+  w.supply.push(
+    &o.seats,
+    Blueprints.Seat(
+      key = it.name,
+      layout = own.name,
+      offset = at,
+      places = if many then places else 0,
+      record = if many then w.laid_type(types, Worlds.each_record(types, type)).name else own.name,
+      players = parts[1].at else 0,
+    ),
+  )
+}
+
+// A port has an export of another world as it was at a tick of that, or `none` until the first arrives.
+positional fn port(w: &Work, o: &Own, it: Worlds.Port) {
+  let types = w.world.types(it.gives.module)
+  let inside = stack(Lists.List(Drafts.Member))
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
+  w.supply.push(&inside, Drafts.Member(name = "sender", of = digest))
+  w.supply.push(&inside, Drafts.Member(name = "sender_tick", of = o.d.number(.n64)))
+  w.supply.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, it.gives.type)))
+  w.supply.push(
+    &o.parts,
+    Drafts.Member(name = w.supply.joined(["port_", it.name]), shown = it.name, of = o.d.record(inside.used())),
+  )
+  w.supply.push(&w.places, Place(name = it.name, at = inside.used()[2].at else 0))
+  let own = w.laid_type(types, Interfaces.held_by(types, it.gives.type) else Blueprints.none)
+  w.supply.push(
+    &o.ports,
+    Blueprints.Port(key = it.name, layout = own.name, offset = 0, bytes = own.bytes, source = w.source(it)),
+  )
+}
+
+// The key of what a world has of a question. It says the function that is asked for, so that the port can be called
+// something else, and the length tells two names with underscores apart.
+positional fn ask_key(w: &Work, world: [u8], export: [u8]) -> [u8] {
+  return w.world.text(["ask_", w.world.number_text(length(world)), "_", world, "_", export])
+}
+positional fn source(w: &Work, it: Worlds.Port) -> [u8] { return w.world.text([it.world, ".", it.export]) }
+
+// An ask has for each of its places the record of its input, in which the last question and its answer are.
+positional fn ask(w: &Work, o: &Own, it: Worlds.Port) {
+  let types = w.world.types(it.gives.module)
+  let record = Worlds.asking(types, it.gives.type) else { return }
+  let places = Worlds.places(types, it.gives.type)
+  let inside = stack(Lists.List(Drafts.Member))
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
+  let each = o.d.type(types, record)
+  w.supply.push(&inside, Drafts.Member(name = "world", of = digest))
+  w.supply.push(&inside, Drafts.Member(name = "records", of = o.d.array(each, places)))
+  let was = stack(Lists.List([u8]))
+  for one in it.was { w.supply.push(&was, w.ask_key(it.world, one)) }
+  w.supply.push(
+    &o.parts,
+    Drafts.Member(
+      name = w.ask_key(it.world, it.export),
+      shown = it.name,
+      was = was.used(),
+      of = o.d.record(inside.used()),
+    ),
+  )
+  w.supply.push(&w.places, Place(name = it.name, at = inside.used()[1].at else 0))
+
+  let question = w.carried(types, record, "question")
+  let answer = w.carried(types, record, "answer")
+  // Where the question has the parameter by which the other world is told from those like it: in the struct that it
+  // holds.
+  var key_at: u32 = 0
+  var key_bytes: u32 = 0
+  if let said = Interfaces.held_by(types, question.type) {
+    let members = types[said].members else []
+    if let key = first_position(for one in members where one.name == it.by) {
+      let room = max(types[said].align else 1, 1)
+      key_at = sat(room + Interfaces.member_at(types, said, key))
+      key_bytes = types[members[key].type].bytes else 0
+    }
+  }
+  w.supply.push(
+    &o.asks,
+    Blueprints.Ask(
+      key = it.name,
+      question = question.own.name,
+      answer = answer.own.name,
+      offset = 0,
+      places = places,
+      stride = each.bytes,
+      question_at = question.at,
+      answer_at = answer.at,
+      new = it.new,
+      key_at = key_at,
+      key_bytes = key_bytes,
+      source = w.source(it),
+    ),
+  )
+}
+
+// The question or the answer in the record of an input that asks: its type, where it lies, and a layout of its own. One
+// without has an empty struct.
+struct Carried { type: u32 at: u32 own: Laid }
+positional fn carried(w: &Work, types: [Interfaces.Type], record: u32, name: [u8]) -> Carried {
+  let members = types[record].members else []
+  let d = stack(Drafts.Draft)
+  d.begin(&w.supply.from)
+  let at = first_position(for it in members where it.name == name) else {
+    return Carried(type = Blueprints.none, at = 0, own = w.laid(&d, Drafts.Part()))
+  }
+  let type = members[at].type
+  return Carried(type = type, at = Interfaces.member_at(types, record, at), own = w.laid_type(types, type))
+}
+
+// A function that others can ask for has a row for each that asks.
+positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
+  let was = stack(Lists.List([u8]))
+  for one in it.was { w.supply.push(&was, w.supply.joined(["answer_", one])) }
+  let known = w.world.known
+  let face = &known[it.of.module].face else { return }
+  let number = it.of.number
+  let later = it.of.is == .script
+  let functions = if later then face.scripts else face.functions
+  let f = functions[number] else { return }
+  let instance = w.instance_of(it.of.instance)
+  // The functions that can be asked for stand behind all of the module, and the scripts behind those.
+  let before = count(for i in 0..length(face.functions) where (later or i < number) and face.functions[i].asker != 0)
+  let ordinal = length(face.functions) + before + (if later then number else 0)
+  let askers = Worlds.askers(face.types, f.takes, f.asker)
+
+  // For each that asks: who it is, when it was decided, at which place it asks, whether a script still runs, and what
+  // it gets.
+  let gives = (face.types[f.gives].name else "") != "nothing"
+  let inside = stack(Lists.List(Drafts.Member))
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
+  w.supply.push(&inside, Drafts.Member(name = "world", of = digest))
+  w.supply.push(&inside, Drafts.Member(name = "decided", of = o.d.number(.n64)))
+  w.supply.push(&inside, Drafts.Member(name = "place", of = o.d.number(.n32)))
+  if later { w.supply.push(&inside, Drafts.Member(name = "runs", of = o.d.number(.truth))) }
+  let answer = if gives then w.answer(&o.d, face.types, f.gives) else Drafts.Part()
+  if gives { w.supply.push(&inside, Drafts.Member(name = "answer", of = answer)) }
+  let row = o.d.record(inside.used())
+  w.supply.push(
+    &o.parts,
+    Drafts.Member(
+      name = w.supply.joined(["answer_", it.name]),
+      shown = it.name,
+      was = was.used(),
+      of = o.d.array(row, askers),
+    ),
+  )
+  w.supply.push(&o.rooms, answer.room)
+
+  let own = stack(Drafts.Draft)
+  own.begin(&w.supply.from)
+  let question = w.laid(&own, w.question(&own, face.types, f, later))
+  own.begin(&w.supply.from)
+  let given = w.laid(&own, if gives then w.answer(&own, face.types, f.gives) else Drafts.Part())
+  let last = inside.used()[inside.count - 1].at else 0
+  w.supply.push(
+    &o.answers,
+    Blueprints.Answer(
+      key = it.name,
+      question = question.name,
+      answer = given.name,
+      block = sat(instance + 1),
+      ordinal = clamp(ordinal),
+      askers = askers,
+      later = later,
+      offset = 0,
+      stride = row.bytes,
+      answer_at = if gives then last else row.bytes,
+    ),
+  )
+}
+
+// Makes the optional in which a state has what a function gives: one of an optional, if it gives such a one.
+positional fn answer(w: &Work, d: &Drafts.Draft, types: [Interfaces.Type], gives: u32) -> Drafts.Part {
+  let tag = d.number(.n8)
+  let of = types[gives] else { return Drafts.Part() }
+  let type = if of.form == .optional then of.of else gives
+  let value = d.type(types, type)
+  let one = d.optional(tag, value, w.start(types, type), types[type].begins else false)
+  return if of.form == .optional then d.optional(tag, one, "", true) else one
+}
+
+// Makes the optional struct of what a question says: the parameters of the function without who asks, and without the
+// state, which stands before those of any function but not of a script. It is nothing if there is no other.
+positional fn question(
+  w: &Work,
+  d: &Drafts.Draft,
+  types: [Interfaces.Type],
+  f: Interfaces.Function,
+  script: bool,
+) -> Drafts.Part {
+  let own = w.world.questions(f.takes, f.asker, script)
+  if length(own) == 0 { return Drafts.Part() }
+  let tag = d.number(.n8)
+  let members: &[Drafts.Member] = w.supply.zeros(length(own))
+  var begins = true
+  for k in 0..min(length(own), length(members)) {
+    let type = f.takes[own[k]] else Blueprints.none
+    members[k] = Drafts.Member(name = f.names[own[k]] else "", of = d.type(types, type))
+    begins = begins and (types[type].begins else false)
+  }
+  let record = d.record(members)
+  let image: &[u8] = w.supply.zeros(record.bytes)
+  for k in 0..min(length(own), length(members)) {
+    let type = f.takes[own[k]] else Blueprints.none
+    if let to = &image[members[k].at..] { Views.copy(to = to, from = w.start(types, type)) else { break } }
+  }
+  return d.optional(tag, record, image, begins)
+}
+
+// Finds where the parts of the state lie that others read.
+positional fn exports(w: &Work) {
+  let all = stack(Lists.List(Blueprints.Export))
+  for one in w.world.world.exports.used() {
+    if one.of.is != .state { continue }
+    let instance = w.instance_of(one.of.instance)
+    let type = w.world.member_type(one.of.module, one.of.number)
+    let own = w.laid_type(w.world.types(type.module), type.type)
+    let sheet = w.chosen[instance] else Blueprints.none
+    let at = w.member_at(w.sheets[sheet].state else "", one.of.number)
+    w.supply.push(
+      &all,
+      Blueprints.Export(
+        key = one.name,
+        layout = own.name,
+        offset = sat((w.plan.blocks[wrap(instance + 1)].offset else 0) + at),
+        bytes = own.bytes,
+      ),
+    )
+  }
+  w.plan.exports = all.used()
+}
+
+// Where in the arena lies what has this name.
+positional fn place_of(w: &Work, name: [u8]) -> u32 {
+  let found = first(for it in w.places.used() where it.name == name) else {
+    w.halt(.order)
+    return 0
+  }
+  return found.at
+}
+
+// ---- The parts of the arena
+
+// Gives each instance its place in the arena.
+positional fn place(w: &Work) {
+  let blocks = stack(Lists.List(Blueprints.Block))
+  let own = w.keep(w.root)
+  w.supply.push(&blocks, Blueprints.Block(key = "_world", layout = own.name, offset = 0, bytes = own.bytes))
+  // No instance lies where the world does, even if that has no bytes.
+  var end: u64 = max(own.bytes, 1)
+  let instances = w.instances()
+  let steps: &[u32] = w.supply.zeros(length(instances))
+  for i in 0..length(instances) {
+    let one = instances[i]
+    let number = w.chosen[i] else Blueprints.none
+    let sheet = w.sheets[number] else { continue }
+    w.placed = i
+    let offset = Integers.align_up(x = end, to = line) else 0
+    let state = w.keep(sheet.state)
+    end = sat(offset + state.bytes)
+    let inputs: &[u32] = w.supply.zeros(length(one.given))
+    for k in 0..min(length(inputs), length(one.given)) { inputs[k] = w.place_of(one.given[k]) }
+    w.supply.push(&w.places, Place(name = one.key, at = clamp(offset)))
+    w.supply.push(
+      &blocks,
+      Blueprints.Block(
+        key = one.key,
+        was = one.was,
+        layout = state.name,
+        offset = clamp(offset),
+        bytes = state.bytes,
+        code = w.enter(number),
+        tick = sheet.tick,
+        migrate = sheet.migrate,
+        inputs = inputs,
+      ),
+    )
+    if i < length(steps) { steps[i] = i + 1 }
+  }
+  w.plan.blocks = blocks.used()
+  w.plan.steps = steps
+  w.plan.arena = clamp(Integers.align_up(x = end, to = line) else 0)
+  w.plan.codes = w.codes.used()
+  w.plan.deepest = w.deepest(false)
+  if any(for i in w.sheets where length(i.more) != 0) { w.plan.deepest = max(w.plan.deepest, w.deepest(true)) }
+}
+
+// ---- What the world shows
+
+// Operations of a frame for each pass (`spec/budget.md` §4).
+const pass_operations: u64 = 5
+// The bits of 1 as a `float32`: a colour through which nothing is seen.
+const opaque: u32 = 0x3f800000
+// The kind of graphics card that shaders are made for: any that takes SPIR-V.
+const graphics: u32 = 1
+
+// Where the member [member] of the state that [layout] describes lies in it.
+positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
+  let opened = stack(Layouts.Layout)
+  let types: &[Layouts.Type] = w.supply.zeros(length(layout) / 4)
+  let why = opened.open(types = types, text = layout)
+  let at = opened.offset_of(member = member) else {
+    w.halt(.order)
+    return 0
+  }
+  if why != .none { w.halt(.order) }
+  return at
+}
+
+// Makes the frame program of all passes, in the order of the instances, and says what is copied for them.
+positional fn show(w: &Work) {
+  let plan = &w.plan
+  let copies = stack(Lists.List(Blueprints.Copy))
+  let passes = stack(Lists.List(Blueprints.Pass))
+  let frame = stack(Blueprints.Frame)
+  var end: u64 = 0
+  let instances = w.instances()
+  for i in 0..length(instances) {
+    let sheet = w.sheet_at(i)
+    let block = plan.blocks[i + 1] else { continue }
+    for pass in sheet.passes {
+      let from = Integers.align_up(x = end, to = 16) else 0
+      for one in pass.shown {
+        // A pass shows its own state, or that of another instance which is an input of its module.
+        var state = sheet.state
+        var from_block = block.offset
+        if one.input != Blueprints.none {
+          let owner = w.instance_of(instances[i].given[one.input] else "")
+          state = w.sheet_at(owner).state
+          from_block = block.inputs[one.input] else 0
+        }
+        let at = w.member_at(state, one.member)
+        w.supply.push(
+          &copies,
+          Blueprints.Copy(from = sat(from_block + at), to = clamp(sat(from + one.offset)), bytes = one.bytes),
+        )
+      }
+      if pass.bytes != 0 { end = sat(from + pass.bytes) }
+      // All later ones draw over the first colour.
+      if length(frame.clear) == 0 { frame.clear = pass.clear }
+      w.supply.push(
+        &passes,
+        Blueprints.Pass(
+          vertex = pass.vertex,
+          fragment = pass.fragment,
+          vertices = pass.vertices,
+          instances = pass.instances,
+          shown = if pass.bytes != 0 then clamp(from) else Blueprints.none,
+          mode = pass.mode,
+          blend = pass.blend,
+        ),
+      )
+    }
+  }
+  plan.present = clamp(end)
+  plan.shown = copies.used()
+  plan.frame_operations = pass_operations * passes.count
+  if passes.count == 0 { return }
+  // Black, if no pass says a colour.
+  if length(frame.clear) == 0 {
+    let black: &[u32] = w.supply.zeros(4)
+    if length(black) == 4 { black[3] = opaque }
+    frame.clear = black
+  }
+  frame.passes = passes.used()
+  let p = stack(w.pen())
+  if not Blueprints.pass_frame(&p, graphics, &frame) { w.supply.mark_short() }
+  w.to.frame = w.written(&p)
+  let frames: &[Blueprints.Made] = w.supply.zeros(1)
+  if let one = &frames[0] { one = Blueprints.Made(target = graphics, name = w.digest(w.to.frame)) }
+  plan.frames = frames
+}
+
+// ---- How a state begins, and what it takes over
+
+// A program with no step.
+const no_step: [u8] = [0, 0, 0, 0]
+
+// What a migration has to know of the blocks of a plan, with the sheets of the instances for the new one. The first is the world's
+// own, which nothing begins.
+positional fn blocks_of(w: &Work, plan: &Blueprints.Plan, sheets: [u32]) -> [Derivation.Block] {
+  let placed = plan.blocks
+  let blocks: &[Derivation.Block] = w.supply.zeros(length(placed))
+  for i in 0..min(length(blocks), length(placed)) {
+    let one = placed[i]
+    let sheet = sheets[wrap(i - 1)] else Blueprints.none
+    blocks[i] = Derivation.Block(
+      key = one.key,
+      begin = w.sheets[sheet].begin else Blueprints.none,
+      was = one.was,
+      at = one.offset,
+      migrates = one.migrate != Blueprints.none,
+      layout = w.layout_of(one.layout).text,
+    )
+  }
+  return blocks
+}
+
+// The digest by which a plan knows from which arena a state comes: of what lies in it, and where.
+positional fn arena(w: &Work, plan: &Blueprints.Plan) -> [u8] {
+  let p = stack(w.pen())
+  let _ = p.raw_bytes("puck.arena.v1\0")
+  let _ = (p.word(plan.arena), p.word(length(plan.blocks)))
+  for one in plan.blocks {
+    let _ = p.string(one.key)
+    let _ = p.digest(one.layout)
+    let _ = (p.word(one.offset), p.word(one.bytes))
+  }
+  return w.digest(w.written(&p))
+}
+
+// Derives the program that takes a state [before] to the plan, for a state from the arena [from].
+positional fn derive(w: &Work, before: [Derivation.Block], from: [u8]) -> Blueprints.Migration {
+  let derived = stack(Derivation.Derived)
+  let after = w.blocks_of(&w.plan, w.chosen)
+  if not Derivation.derive(before = before, after = after, cuts = w.cuts, to = &derived, from = &w.supply.from) {
+    w.supply.mark_short()
+  }
+  if derived.refused != 0 and not w.is_stopped() {
+    w.halt(.refused)
+    w.to.code = derived.refused
+    w.to.said = derived.said
+    w.to.member = derived.member
+    w.to.key = derived.key
+  }
+  w.to.dropped = derived.dropped.used()
+  let program = stack(w.pen())
+  let _ = program.word(derived.steps)
+  let _ = program.raw_bytes(derived.program.used())
+  return Blueprints.Migration(from = from, program = w.written(&program))
+}
+
+// Whether [now], which was called [was] before, continues what the running plan has as [key].
+positional fn continues(now: [u8], was: [[u8]], key: [u8]) -> bool {
+  return now == key or any(for one in was where one == key)
+}
+
+// Tells what is new while something of the same kind went, as if it had only another name: an instance would lose its
+// state, and an exported function the numbers of those that ask for it.
+positional fn renamed(w: &Work) {
+  let blocks = w.plan.blocks
+  let before = w.before.blocks
+  let instances = w.instances()
+  let taken: &[bool] = w.supply.zeros(length(before))
+  for i in 0..length(instances) {
+    let one = instances[i]
+    if any(for b in before where continues(one.key, one.was, b.key)) { continue }
+    let module = w.world.known[one.module].name else ""
+    var could: u32 = 0
+    var gone = Blueprints.none
+    for k in 1..length(before) {
+      let was = before[k]
+      if any(for b in blocks where continues(b.key, b.was, was.key)) or (taken[k] else true) { continue }
+      let kind = w.kinds[k] else ""
+      // A module that went, with the same state, can have another name too.
+      let is_like = was.bytes != 0 and was.layout == (blocks[i + 1].layout else "")
+      if kind != module and (not is_like or any(for m in w.world.known where m.name == kind)) { continue }
+      if gone == Blueprints.none { gone = k }
+      sat(could += 1)
+    }
+    let key = before[gone].key else { continue }
+    if gone < length(taken) { taken[gone] = true }
+    w.rename(
+      one.at,
+      could,
+      length(one.was) != 0,
+      [
+        "Instance `{a}` is new while `{b}` was removed\nnote: Removing `{b}` discards its saved state.\nhelp: Add `from {b}` if this is a rename; otherwise save once without `{b}` first.",
+        one.key, key
+      ],
+    )
+  }
+  let fresh = stack(Lists.List(Worlds.Export))
+  for one in w.world.world.exports.used() {
+    if one.of.is == .state { continue }
+    if not any(for a in w.before.answers where continues(one.name, one.was, a.key)) { w.supply.push(&fresh, one) }
+  }
+  let gone = stack(Lists.List([u8]))
+  for a in w.before.answers {
+    let there = w.world.world.exports.used()
+    if not any(for e in there where e.of.is != .state and continues(e.name, e.was, a.key)) {
+      w.supply.push(&gone, a.key)
+    }
+  }
+  for i in 0..min(fresh.count, gone.count) {
+    let one = fresh.get(i) else { break }
+    let key = gone.get(i) else { break }
+    w.rename(
+      one.at,
+      gone.count,
+      length(one.was) != 0,
+      [
+        "Export `{a}` is new while `{b}` was removed\nnote: The askers of `{b}` would lose their numbers and an answer on its way.\nhelp: Add `from {b}` if this is a rename. Otherwise save once without `{b}` first.",
+        one.name, key
+      ],
+    )
+  }
+}
+
+// Tells that the part [id] may be another name for one of [could]. The first of [say] is what is said, of the others.
+positional fn rename(w: &Work, id: u32, could: u32, has_names: bool, say: [[u8]]) {
+  let c = &w.world
+  if w.is_stopped() and w.to.stop != .wrong { return }
+  let all = c.tree.span(id)
+  let name = c.name_span(id)
+  c.tell(.LAY07, name, say[0] else "", say[1..] else [])
+  w.halt(.wrong)
+  c.more(
+    (all.end, all.end),
+    if could == 1 then (if has_names then "\nfix: , {b}" else "\nfix:  from {b}")
+        else if has_names then "\nsuggestion: , {b}"
+        else "\nsuggestion:  from {b}",
+  )
+}
+
+// Says how a new state begins, how that of the running plan is carried over, and which `migrate` never runs again.
+positional fn take_over(w: &Work) {
+  let all = stack(Lists.List(Blueprints.Migration))
+  let begun = w.derive([], w.supply.zeros(Pens.digest_bytes))
+  if begun.program != no_step[..] { w.supply.push(&all, begun) }
+  if w.before.kind != .none {
+    w.renamed()
+    w.plan.before = w.digest(w.text)
+    let from = w.arena(&w.before)
+    if from != w.arena(&w.plan) { w.supply.push(&all, w.derive(w.blocks_of(&w.before, []), from)) }
+  }
+  let instances = w.instances()
+  for i in 0..length(instances) {
+    let one = instances[i]
+    let migrated = w.sheet_at(i).migrated
+    if migrated == "" { continue }
+    let mark = stack(w.pen())
+    let _ = mark.raw_bytes("puck.migrated.v1\0")
+    let _ = mark.string(one.key)
+    let _ = mark.raw_bytes(migrated)
+    w.supply.push(&all, Blueprints.Migration(from = w.digest(w.written(&mark)), program = no_step))
+  }
+  w.supply.sort(items = all.used(), less = (a, b) { Views.is_less(a = a.from, b = b.from) })
+  w.plan.migrations = all.used()
+}
+
+positional fn plan_text(w: &Work, plan: &Blueprints.Plan) -> [u8] {
+  let out = stack(w.pen())
+  if not Blueprints.pass(&out, &plan) { w.supply.mark_short() }
+  return w.written(&out)
+}
+
+// The bytes of a plan without what the one before it adds, which is the migration from it, and without what it needs,
+// which follows from the rest and from that one.
+positional fn alone(w: &Work, plan: &Blueprints.Plan) -> [u8] {
+  let one = stack(plan)
+  let kept = stack(Lists.List(Blueprints.Migration))
+  for it in plan.migrations {
+    if it.program == no_step[..] or all(for b in it.from { b == 0 }) { w.supply.push(&kept, it) }
+  }
+  one.before = ""
+  one.cpu_need = 0
+  one.gpu_need = 0
+  one.migrations = kept.used()
+  return w.plan_text(&one)
+}
+
+// ---- What the plan needs
+
+// Bytes of the surroundings that a tick gets, without the places of its inputs, and of the parts of the input of a tick
+// that every world has (`spec/budget.md` §3).
+const surroundings: u64 = 40
+const least_input: u64 = 55
+// Bytes in that input: for a seat, and for each player at it, beside what they give; for a question, with how it was
+// decided, beside what it says; for each world that a port or an ask names; and beside what an export and an answer say.
+const seat_input: u64 = 4
+const player_input: u64 = 14
+const question_input: u64 = 68
+const link_input: u64 = 34
+const port_input: u64 = 14
+const answer_input: u64 = 18
+// The digest that a page of the last completed state has.
+const page_digest: u64 = 16
+
+// The most bytes that the blocks of a plan get as their surroundings, and that the input of a tick takes.
+positional fn running(w: &Work, plan: &Blueprints.Plan) -> u64 {
+  var all: u64 = least_input
+  for i in 1..length(plan.blocks) { sat(all += surroundings + 8 * length(plan.blocks[i].inputs)) }
+  for one in plan.seats { sat(all += seat_input + player_input * max(one.places, 1) + w.layout_of(one.layout).bytes) }
+  for one in plan.ports { sat(all += link_input + port_input + one.bytes) }
+  for one in plan.asks {
+    sat(all += link_input)
+    sat(all += sat(u64(one.places) * (answer_input + w.layout_of(one.answer).bytes)))
+  }
+  for one in plan.answers {
+    sat(all += sat(u64(one.askers) * (question_input + w.layout_of(one.question).bytes)))
+  }
+  return all
+}
+
+// The digests of the pages of the state after the last tick of a plan.
+positional fn digests(plan: &Blueprints.Plan) -> u64 {
+  return Fingerprints.page_count(bytes = plan.arena) * page_digest
+}
+
+// The bytes of the arena of a plan, of the state after the last tick with its digests, and of what readers may still
+// look at.
+positional fn resting(plan: &Blueprints.Plan) -> u64 {
+  return sat(sat(2 * u64(plan.arena) + digests(&plan)) + PresentSlots.region_bytes(count = plan.present))
+}
+
+// What the plan before takes beside this one until the switch.
+positional fn beside(w: &Work) -> u64 {
+  let running = w.running(&w.plan)
+  let other = w.running(&w.before)
+  // The memory for the input serves both plans if it is large enough. Otherwise both have theirs until the switch.
+  return sat(resting(&w.before) + (if other < running then other else wrap(other - running)))
+}
+
+// Works out what the plan needs. Returns whether it takes the place of another one. The same world again does not: it
+// keeps its plan, and a node has nothing to switch to.
+positional fn need(w: &Work) -> bool {
+  let plan = &w.plan
+  let switches = w.before.kind != .none and w.alone(&w.before) != w.alone(&plan)
+  // The pools of a node say what it takes.
+  if plan.kind != .world { return switches }
+  plan.cpu_need = sat(w.running(&plan) + resting(&plan))
+  if switches { sat(plan.cpu_need += w.beside()) }
+  // Two frames of each of two programs, each with both halves of what is shown.
+  let halves = PresentSlots.half(count = plan.present) + plan.present
+  plan.gpu_need = if plan.present == 0 then 0 else 4 * Integers.align_down(x = halves + 63, to = 64)
+  return switches
+}
+
+// Started again as it was, a world fits where it fitted. Only another one needs both plans at once.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let w = stack(Work)
+  w.supply.open(&arena.source)
+  w.plan.kind = .world
+  w.plan.family = "Hill"
+  w.plan.arena = 16064
+  not w.need()
+  let once = w.plan.cpu_need
+  once == 2 * 16064 + 4 * page_digest + least_input + PresentSlots.region_bytes(count = 0)
+  w.before = w.plan
+  not w.need() and w.plan.cpu_need == once
+  w.plan.family = "Dale"
+  w.need() and w.plan.cpu_need == 2 * once - least_input
+}
+
+// Tells that the plan needs more than the world says that it may take.
+positional fn afford(w: &Work, switches: bool) {
+  let plan = &w.plan
+  let c = &w.world
+  let budget = c.parts(&c.tree, c.at, .Budget)[0] else c.at
+  for item in c.parts(&c.tree, budget, .BudgetItem) {
+    let what = c.tree.own_name(item, 0)
+    let is_gpu = what == "gpu"
+    let need = if is_gpu then plan.gpu_need else plan.cpu_need
+    if (not is_gpu and what != "cpu") or need <= (if is_gpu then plan.gpu else plan.cpu) { continue }
+    let terms = if is_gpu
+        then c.text(["Two frames of each of two programs hold ", c.number_text(plan.present), " bytes twice"])
+        else c.text([
+          "The arena has ",
+          c.number_text(plan.arena),
+          " bytes, once more for the last completed state, and ",
+          c.number_text(digests(&plan)),
+          " for the digests of that. What is shown takes ",
+          c.number_text(PresentSlots.region_bytes(count = plan.present)),
+          ", and the input of a tick up to ",
+          c.number_text(w.running(&plan)),
+          if switches then ". The program that runs now keeps " else "",
+          if switches then c.number_text(w.beside()) else "",
+          if switches then " until this one takes its place" else ""
+        ])
+    let fit = Integers.align_up(x = need, to = 1024) else need
+    let say = "World `{a}` needs {number} bytes for `{b}` but declares fewer\nnote: {c}.\nhelp: Lower a capacity, or raise the budget.\nsuggestion: {b} {d} KiB"
+    c.book.number = clamp(need)
+    let _ = w.refuse(
+      if is_gpu then .BUD02 else .BUD01,
+      c.tree.span(item),
+      say,
+      [plan.family, what, terms, c.number_text(fit / 1024)],
+    )
+  }
+}
+
+/// Composes the world or the node [of], which has no mistakes, by the [order] for it into [to], with memory from
+/// [from].
+export fn compose(of: &Worlds.Work, order: &Order, to: &Composed, from: &Memory.Source) {
+  let w = stack(Work)
+  w.world = of
+  // What is told goes to the book of the check, and all else to [from].
+  let fits = w.supply.run(from = &from, work = () {
+    let told = w.world.book.supply.run(from = &w.world.from, work = () { w.compose_all(&order) })
+    if not told { w.supply.mark_short() }
+  })
+  if not fits { w.halt(.room) }
+  of.book = w.world.book
+  to = w.to
+}
+
+positional fn compose_all(w: &Work, order: &Order) {
+  w.modules = order.modules
+  w.sheets = order.sheets
+  w.chosen = order.chosen
+  w.cuts = order.cuts
+  w.text = order.before
+  let layouts = order.layouts
+  for text in layouts { w.supply.push(&w.theirs, w.as_laid(text)) }
+  w.kinds = order.kinds
+  if w.text != "" {
+    let p = stack(Pens.Pen)
+    p.read(w.text, &w.supply.from)
+    if not Blueprints.pass(&p, &w.before) { w.halt(if p.short then .room else .order) }
+  }
+  w.code = w.supply.zeros(length(w.sheets))
+  let code = w.code
+  Views.fill(to = code, value = Blueprints.none)
+  w.declare()
+  if w.plan.kind == .node {
+    w.matches()
+    w.permit()
+  }
+  w.furnish()
+  w.place()
+  w.exports()
+  w.show()
+  w.take_over()
+  let switches = w.need()
+  if w.plan.kind == .world { w.afford(switches) }
+  w.to.plan = if w.before.kind != .none and not switches then w.text else w.plan_text(&w.plan)
+  w.to.layouts = w.layouts.used()
+}

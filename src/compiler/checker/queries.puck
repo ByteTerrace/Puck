@@ -1,0 +1,683 @@
+/// A loop where a value stands, whose turns come to one: `count(for b in boats where b.moored)`, or `any(for d in
+/// depths { d > 0 })`. A block of it is one value and changes no variable. So such a loop is walked once, and it takes
+/// nothing along but the answer:
+///
+///     %any'20.3 = loop indexed 4 carry(%k: u32, %any'20: bool = %c) -> (bool) { ... next %t }
+///
+/// `first(for b in boats where b.moored { b.cargo })` ends with the turn that it picks. What its block gives is worked
+/// out in that turn alone, where what `where` asks is known. So it takes along the numbers of a `T?`, as a
+/// `first_position` does those of a `u32?`:
+///
+///     %first'20.3, %first'20.4 = loop indexed 4 carry(%k: u32, ..) -> (u32, bool) { ... next %n, %there while %goes_on }
+///
+/// [Expressions] walks what stands in the loop: between [open] and [close], and what `where` picks behind [choose].
+module Queries
+import Bounds
+import Builtins
+import Checking
+import Counts
+import Edges
+import Fixed
+import Kinds
+import Learned
+import Locals
+import Numbers
+import Operators
+import Optionals
+import Pir
+import Peopled
+import Places
+import Records
+import Repeats
+import Spans
+import Tables
+import TellDeclared
+import TellMath
+
+const nowhere: u32 = Pir.nowhere
+
+// What `left` says of a turn that no member is left for: the loop ends.
+const breaks: i256 = 2
+
+/// The most turns that a loop can say.
+export const most_turns: i64 = greatest(u32)
+
+/// The values that say where a loop over the members of a population is: whether that is over, the places that are
+/// still to come of the word at hand, and which word that is, if there are several.
+export struct Carried { left: u32 = nowhere places: u32 = nowhere word: u32 = nowhere }
+
+export struct Query {
+  way: Builtins.Way
+  text: u32              /// Its word, as a name.
+  node: u32              /// The loop.
+  // How it counts.
+  name: u32 = 0
+  type: Checking.Said = Checking.Said()
+  range: Bounds.Range = Bounds.Range()      /// Where the counter lies in a turn,
+  first: Checking.Found = Checking.Found()  /// where it begins,
+  end: Checking.Found = Checking.Found()    /// where it ends,
+  extra: i256 in 0..=1 = 0                  /// and 1 if it reaches that.
+  turns: i64 in 1..=most_turns = 1          /// The most turns that it can take.
+  is_indexed: bool = false   /// Whether both ends are numbers.
+
+  walks: Places.Seen = Places.Seen()  /// What it goes over, if it does not only count,
+  table: u32 = 0             /// 1 more than the number of the table that this is, or 0,
+  each: u32 = 0              /// and what an element is called.
+  one: Checking.Found = Checking.Found()  /// What the name of the loop stands for in a turn.
+  place: Checking.Found = Checking.Found()  /// The counter of a turn, which is the place of the element of a list.
+  people: Peopled.Round = Peopled.Round()  /// The population whose members it goes over, if it does.
+  firsts: Carried = Carried()  /// What says where it is, in front of the loop,
+  begins: Carried = Carried()  /// where a turn begins,
+  nexts: Carried = Carried()   /// and where the next does.
+  has_member: u32 = nowhere  /// Whether the turn has a member,
+  ends: u32 = nowhere        /// the region around what it does with that,
+  known: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
+  stirs: u32 = 0
+  // While it is walked.
+  from: u32 = nowhere        /// The step behind which the answer begins.
+  ask: u32 = nowhere         /// Whether there is any turn, unless that is known.
+  outer: u32 = nowhere       /// The region around the loop,
+  middle: u32 = nowhere      /// and the one that runs if there is any turn.
+  before: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
+  mark: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
+  picked: Learned.Mark = Learned.Mark(0, 0, 0, 0, 0)
+  picks: Checking.Found = Checking.Found()  /// What `where` asks.
+  inside: Spans.Span = Spans.Span()  /// What the loop itself comes to, in [Checking.Checking.args].
+  drawn: Spans.Span = Spans.Span()  /// The counts of random draws that a turn changes, in [Checking.Checking.turning].
+  inner: u32 = nowhere       /// The region of a turn, around what `where` picks.
+  meanings: u32 = 0
+  locals: u32 = 0
+  counter: u32 = nowhere     /// What a turn begins with: the number of it or the counter,
+  into: Checking.Found = Checking.Found()  /// the answer by now,
+  seen: Checking.Found = Checking.Found()  /// and whether there was one, for the least and the most.
+}
+
+positional fn is_end(way: Builtins.Way) -> bool { return way == .less or way == .more }
+
+/// Begins a turn of [q], whose ends are known.
+export positional fn open(c: &Checking.Checking, q: &Query) {
+  let kind = q.type.kind
+  q.first = Operators.held(&c, q.first)
+  if not q.is_indexed {
+    q.end = Operators.held(&c, q.end)
+    let row = Pir.Step(op = if q.extra == 0 then .less else .at_most)
+    q.ask = c.draft.put(row, [q.first.value, q.end.value], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.any)
+  }
+  q.outer = c.draft.open()
+  q.middle = c.draft.region
+  q.before = c.learned.mark()
+  let _ = c.draft.open()
+  q.drawn = Counts.enter(&c, q.node)
+  q.mark = c.learned.mark()
+  q.meanings = c.meanings.count
+  if q.people.at.type == 0 { q.locals = c.locals.count }
+  var counter = nowhere
+  if q.is_indexed {
+    let turns = Bounds.between(0, q.turns - 1)
+    q.counter = c.draft.value(Pir.single(kind = .u32), turns, c.labels.k)
+    counter = counted(&c, &q, turns)
+  } else {
+    q.counter = c.draft.value(Pir.single(kind = kind), q.range, q.name)
+    counter = q.counter
+  }
+  if let known = &c.draft.about.used()[counter] { known.counts = true }
+  Repeats.enter(&c, q.counter, 0)
+  if q.end.gives == .value {
+    c.learned.learn(&c.draft, counter, 1 - q.extra, q.end.value)
+    // There is no turn unless the end lies past where it begins.
+    c.learned.refine(&c.draft, q.end.value, Bounds.from(c.range(q.first).low.more(1 - q.extra)))
+  }
+  if q.people.at.type != 0 { return }
+  if not c.is_free(q.name) { TellDeclared.duplicate_name(&c, q.node, c.names.text(q.name)) }
+  q.one = c.value(counter, q.type.type, c.draft.here())
+  q.place = q.one
+  if c.names.text(q.name) != "_" {
+    let at = Locals.declare(&c, q.name, q.type, [counter], false)
+    c.mean(q.name, .local, at)
+    if q.walks.of != 0 and q.table == 0 {
+      let own = (c.locals.get(at) else Checking.Local()).own
+      c.draft.code.room.push(&c.learned.strides, Learned.Stride(own, counter, Records.stride(&c, q.walks.of)))
+    }
+  }
+}
+
+// ---- Members of a population
+
+/// Has [q] go over the members of the population [round]: as many turns as it has places, each of which takes the next
+/// place with a member, until there is none.
+///
+///     %left.4, %left.5, %count'20.4 = loop %k bound 32 carry(%left: u32 = %c, %left.2: u64 = %t, %count'20: u32 = %c) {
+///       %left.3 = if %is_over { yield 2 } else { yield 0 }
+///       ...
+///       next %left.3, %left.6, %count'20.3 while %stays
+///     }
+///
+/// Where a turn may change the population, the names of all members are written down in front of the loop, and it has a
+/// turn for each. One that was removed by then counts for nothing. Nothing has to say then whether a member is left.
+export positional fn meets(c: &Checking.Checking, q: &Query, round: Peopled.Round) {
+  let type = round.at.type
+  let does = Peopled.moves(&c, q.node, type)
+  let writes_down = does.adds or does.removes
+  if not writes_down and not c.leaves {
+    c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, q.node)
+  }
+  if not c.goes_on() { return }
+  q.people = round
+  q.people.adds = writes_down
+  q.people.removes = does.removes
+  q.locals = c.locals.count
+  let many = Peopled.enter(&c, &q.people, q.node)
+  if not c.goes_on() { return }
+  q.from = c.draft.here()
+  q.turns = clamp(c.row(type).is.count, 1, most_turns)
+  q.name = c.name("turn")
+  q.type = Checking.Said(type = c.plain(.u32), kind = .u32, limits = Bounds.full(.u32))
+  q.range = Bounds.between(0, q.turns - 1)
+  q.first = c.number(.u32, 0, c.draft.here())
+  q.end = if writes_down then many else c.number(.u32, q.turns, c.draft.here())
+  q.is_indexed = not writes_down
+}
+
+// What the locals that say where the loop is stand for.
+positional fn carried(c: &Checking.Checking, q: &Query) -> Carried {
+  return Carried(left = now(&c, c.left), places = now(&c, q.people.left), word = now(&c, q.people.word))
+}
+
+positional fn now(c: &Checking.Checking, local: u32) -> u32 {
+  return (c.locals.get(local) else Checking.Local()).value
+}
+
+// A new value for the local [at], or [nowhere] if there is none.
+positional fn fresh(c: &Checking.Checking, at: u32) -> u32 {
+  let own = c.locals.get(at) else { return nowhere }
+  set(&c, at, c.draft.value(c.draft.code.type(own.value), own.limits, own.label))
+  return now(&c, at)
+}
+
+positional fn set(c: &Checking.Checking, local: u32, value: u32) {
+  if let own = &c.locals.used()[local] { own.value = value }
+}
+
+/// Goes on where the turn has a member, whose names stand for it.
+export positional fn visit(c: &Checking.Checking, q: &Query) {
+  q.stirs = c.stirs.count
+  if q.people.adds {
+    let name = Peopled.next(&c, &q.people, q.counter)
+    if q.people.removes {
+      q.has_member = Peopled.is_there(&c, q.people, name, q.node)
+      q.ends = c.draft.open()
+      q.known = c.learned.mark()
+    }
+    meet(&c, &q, name)
+    return
+  }
+  q.firsts = carried(&c, &q)
+  q.begins.left = fresh(&c, c.left)
+  q.begins.places = fresh(&c, q.people.left)
+  q.begins.word = fresh(&c, q.people.word)
+  let is_over = Peopled.is_over(&c, &q.people)
+  let outer = c.draft.open()
+  let two = c.draft.constant(.u32, breaks, c.labels.c)
+  let yes = c.draft.shut(outer)
+  let _ = c.draft.open()
+  let zero = c.draft.constant(.u32, 0, c.labels.c)
+  let no = c.draft.shut(outer)
+  c.draft.end(yes, Pir.Step(op = .yield), [two])
+  c.draft.end(no, Pir.Step(op = .yield), [zero])
+  let left = c.draft.value(Pir.single(kind = .u32), Bounds.between(0, breaks), c.labels.left)
+  let _ = c.draft.branch(is_over, yes, no, [left], .learnt)
+  set(&c, c.left, left)
+  let none = c.draft.constant(.u32, 0, c.labels.c)
+  let ask = Pir.Step(op = .equal)
+  q.has_member = c.draft.put(ask, [left, none], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.here)
+  q.nexts = carried(&c, &q)
+  q.ends = c.draft.open()
+  q.known = c.learned.mark()
+  meet(&c, &q, Peopled.next(&c, &q.people, q.counter))
+}
+
+// Gives the names of the loop to the member that [name] names.
+positional fn meet(c: &Checking.Checking, q: &Query, name: Checking.Found) {
+  if not c.goes_on() { return }
+  let one = Peopled.visited(&c, q.people, name)
+  let id = c.name(Peopled.told(&c, q.node))
+  let each = c.name(Peopled.each(&c, q.node))
+  if not c.is_free(id) { TellDeclared.duplicate_name(&c, q.node, c.names.text(id)) }
+  Locals.bind(&c, id, Records.said(&c, name.type), name, false)
+  if not c.is_free(each) { TellDeclared.duplicate_name(&c, q.node, c.names.text(each)) }
+  Locals.bind(&c, each, Records.said(&c, one.type), one, false)
+  q.one = one
+}
+
+// Ends what a turn does with its member, which comes to [come], or to [other] without one. Returns what the turn comes
+// to. All three stand in [Checking.Checking.args].
+positional fn part(c: &Checking.Checking, q: &Query, come: Spans.Span, other: Spans.Span) -> Spans.Span {
+  if Peopled.is_more(&c, q.people, q.stirs) {
+    c.stop(.loops_over_populations_that_nobody_sees_in_front_of_them, q.node)
+  }
+  if q.has_member == nowhere { return come }
+  let places = now(&c, q.people.left)
+  let yes = Counts.shut(&c, q.ends)
+  let _ = c.learned.leave(&c.draft, q.known)
+  let _ = c.draft.open()
+  let no = c.draft.shut(q.ends)
+  c.draft.end(yes, Pir.Step(op = .yield), rows(&c, places, come))
+  c.draft.end(no, Pir.Step(op = .yield), rows(&c, q.nexts.places, other))
+  if places != nowhere {
+    q.nexts.places = c.draft.value(Pir.single(kind = .u64), Bounds.full(.u64), c.labels.left)
+  }
+  let made = again_as(&c, &q, come)
+  let gives = rows(&c, q.nexts.places, made)
+  Counts.join(&c, c.draft.branch(q.has_member, yes, no, gives, .learnt))
+  return made
+}
+
+// New values of the types of [all], of which nothing is known. They stand behind [Checking.Checking.args].
+positional fn again_as(c: &Checking.Checking, q: &Query, all: Spans.Span) -> Spans.Span {
+  let from = c.args.count
+  for nth in 0..all.count {
+    let type = c.draft.code.type(c.args.get(wrap(all.at + nth)) else nowhere)
+    let label = if nth == 1 and is_end(q.way) then c.name("seen") else q.text
+    push(&c, c.draft.value(type, Bounds.full(type.kind), named_so(&c, &q, label)))
+  }
+  return Spans.since(at = from, end = c.args.count)
+}
+
+// Puts [one] and [two], if they are values, behind [Checking.Checking.args].
+positional fn both(c: &Checking.Checking, one: u32, two: u32) -> Spans.Span {
+  let from = c.args.count
+  push(&c, one)
+  push(&c, two)
+  return Spans.since(at = from, end = c.args.count)
+}
+
+// The counter of a turn, for a loop from one number to another.
+positional fn counted(c: &Checking.Checking, q: &Query, turns: Bounds.Range) -> u32 {
+  let kind = q.type.kind
+  let type = Pir.single(kind = kind)
+  let fits = turns.within(Bounds.full(kind))
+  let range = if fits then turns else Bounds.full(kind)
+  let step = if kind == .u32 then q.counter
+      else c.draft.put(
+        Pir.Step(op = if kind.bytes() > 4 then .convert else .wrap),
+        [q.counter],
+        type,
+        range,
+        c.labels.step,
+      )
+  if c.range(q.first).low == Edges.End() { return step }
+  let row = Pir.Step(op = .add, mode = if fits then .proved else .wrap)
+  return c.draft.put(row, [q.first.value, step], type, q.range, q.name)
+}
+
+/// Reads the element of this turn, of a table or of what lies at [there].
+export positional fn read(c: &Checking.Checking, q: &Query, there: Checking.Found) {
+  let from = c.draft.here()
+  let found = if q.table != 0 then Tables.element(&c, q.table, q.one, Tables.whole(&c, q.table))
+      else lying(&c, &q, there, from)
+  if not c.goes_on() { return }
+  if not c.is_free(q.each) { TellDeclared.duplicate_name(&c, q.node, c.names.text(q.each)) }
+  q.one = found
+  q.one.fresh = false
+  q.one.ease = .always
+  Locals.bind(&c, q.each, Records.said(&c, Records.read_only(&c, q.walks.of)), found, false)
+}
+
+// The element of this turn in the memory at [there], whose code stands behind [from].
+positional fn lying(c: &Checking.Checking, q: &Query, there: Checking.Found, from: u32) -> Checking.Found {
+  let by = Places.begin(&c, there)
+  var at = Places.step(&c, there, q.one, q.walks.of, by, 0)
+  at.writes = false
+  return Places.read(&c, at, from)
+}
+
+/// Goes on where [picks] holds.
+export positional fn choose(c: &Checking.Checking, q: &Query, picks: Checking.Found) {
+  q.picks = Operators.held(&c, picks)
+  q.inner = c.draft.open()
+  q.picked = c.learned.mark()
+  if q.picks.gives == .value { c.learned.narrow(&c.draft, q.picks.value, true) }
+}
+
+/// Has the answer be a number of [kind], by now.
+export positional fn begin(c: &Checking.Checking, q: &Query, kind: Kinds.Kind) {
+  q.into = answer(&c, &q, kind)
+  if is_end(q.way) { q.seen = flag(&c, &q) }
+}
+
+positional fn answer(c: &Checking.Checking, q: &Query, kind: Kinds.Kind) -> Checking.Found {
+  let value = c.draft.value(Pir.single(kind = kind), Bounds.full(kind), named_so(&c, &q, q.text))
+  return c.value(value, c.plain(kind), c.draft.here())
+}
+
+positional fn flag(c: &Checking.Checking, q: &Query) -> Checking.Found {
+  let value = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), named_so(&c, &q, c.name("seen")))
+  return c.value(value, c.plain(.bool), c.draft.here())
+}
+
+positional fn named_so(c: &Checking.Checking, q: &Query, name: u32) -> u32 {
+  let own = c.functions.get(c.function) else { return name }
+  return Records.number_name(&c, name, sat(c.start(q.node) - c.start(own.node)))
+}
+
+/// What the answer is with [value], that of this turn. A `count`, and an `any` without a block, have none.
+export positional fn add(c: &Checking.Checking, q: &Query, value: Checking.Found) -> Checking.Found {
+  let kind = q.into.kind
+  match q.way {
+    count, sum {
+      let more = if q.way == .count then c.number(.u32, 1, c.draft.here()) else value
+      let mode: Pir.Mode = if q.way == .sum and kind.is_fixed() then .proved else .wrap
+      return Operators.work(&c, Operators.Made(op = .add, mode = mode, range = Bounds.full(kind)), q.into, more)
+    }
+    any { return if value.gives == .nothing then c.number(.bool, 1, c.draft.here()) else value }
+    none, all, first, position { return value }
+    less, more {
+      let is_first = Numbers.joined(&c, .complement, q.seen, Checking.Found())
+      let own = Operators.held(&c, value)
+      let cmp: Pir.Op = if q.way == .less then .less else .greater
+      let is_nearer = if kind.is_fixed() then Fixed.compared(&c, cmp, own, q.into, q.node)
+          else Numbers.compared(&c, cmp, own, q.into, q.node)
+      let ask = Numbers.joined(&c, .bits_or, is_first, is_nearer)
+      let what = Operators.Made(op = .select, range = Bounds.full(kind))
+      return Operators.put(&c, what, [ask.value, own.value, q.into.value], own, q.into)
+    }
+  }
+}
+
+/// Ends a turn that gives [made], and the loop. [each] is where the value of every turn lies. Returns the answer.
+export positional fn close(
+  c: &Checking.Checking,
+  q: &Query,
+  made: Checking.Found,
+  each: Bounds.Range,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let is_two = is_end(q.way)
+  let kind = q.into.kind
+  let all = reach(&c, &q, kind, each)
+  if not c.goes_on() { return Checking.Found() }
+  let bottom = c.args.count
+  let now = both(&c, Operators.held(&c, made).value, if is_two then c.draft.constant(.bool, 1, c.labels.c) else nowhere)
+  let params = both(&c, q.into.value, q.seen.value)
+  let come = turned(&c, &q, now, params)
+  end_turn(&c, &q, come, nowhere)
+  // What the first turn begins with is there before the ends of the loop are worked out.
+  let is_seen = if is_two then start(&c, &q, .bool, 0) else nowhere
+  let begins = both(&c, start(&c, &q, kind, if q.way == .all then 1 else 0), is_seen)
+  let answer = whole(&c, &q, begins, params)
+  let one = c.args.get(answer.at) else nowhere
+  let two = if is_two then (c.args.get(wrap(answer.at + 1)) else nowhere) else nowhere
+  c.draft.set_range(one, all)
+  c.draft.set_range(c.args.get(q.inside.at) else nowhere, all)
+  let _ = c.learned.leave(&c.draft, q.before)
+  c.args.count = min(c.args.count, bottom)
+  return given(&c, one, two)
+}
+
+/// Ends the turn of a `first` or a `first_position` that `where` picks, which gives [one], and the loop, which ends
+/// there. Returns the `T?` that it comes to. If it [counts], [one] is what the loop counts, in the type of its place.
+export positional fn close_first(
+  c: &Checking.Checking,
+  q: &Query,
+  one: Checking.Found,
+  counts: bool,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let bottom = c.args.count
+  let type = Optionals.type_of(&c, one.type)
+  let found = Optionals.some(&c, type, one)
+  Records.reach(&c, found)
+  // The last of the numbers says whether it is one. The length of a view does too, but no loop asks that.
+  let is_long = Records.is_by_length(&c, type)
+  var now = Records.values(&c, found, false)
+  if is_long {
+    push(&c, c.draft.constant(.bool, 1, c.labels.c))
+    now.count = sat(now.count + 1)
+  }
+  // What a turn comes to that picks nothing stands in front of the loop.
+  let here = c.draft.region
+  c.draft.region = q.outer
+  let nothing = Optionals.nothing(&c, type)
+  var other = Records.values(&c, nothing, false)
+  if is_long {
+    push(&c, c.draft.constant(.bool, 0, c.labels.c))
+    other.count = sat(other.count + 1)
+  }
+  c.draft.region = here
+  let come = turned(&c, &q, now, other)
+  let there = c.args.get(i64(come.at) + max(i64(come.count) - 1, 0)) else nowhere
+  end_turn(&c, &q, come, there)
+  let params = again_as(&c, &q, come)
+  let answer = whole(&c, &q, other, params)
+  let count = Records.count(found)
+  let results = Checking.args_of(&c, answer.at, wrap(answer.at + count))
+  for nth in 0..count {
+    let own = c.args.get(wrap(answer.at + nth)) else nowhere
+    if not c.draft.code.type(own).kind.is_integer() { continue }
+    let range = Records.leaf(&c, found, nth).range.join(Records.leaf(&c, nothing, nth).range)
+    c.draft.set_range(own, range)
+    c.draft.set_range(c.args.get(wrap(q.inside.at + nth)) else nowhere, range)
+  }
+  let _ = c.learned.leave(&c.draft, q.before)
+  let is_number = q.walks.of == 0 and q.people.at.type == 0 and (counts or one.value == q.one.value)
+  if one.gives == .value and (is_number or q.way == .position) {
+    learn_counter(&c, &q, c.args.get(answer.at) else nowhere, c.args.get(wrap(answer.at + 1)) else nowhere)
+  }
+  let made = Records.given(&c, Checking.Said(type = type), results, c.draft.here())
+  c.args.count = min(c.args.count, bottom)
+  return made
+}
+
+// Has it known that [value] is one that the loop counts to, where [there] holds.
+positional fn learn_counter(c: &Checking.Checking, q: &Query, value: u32, there: u32) {
+  let zero = Edges.End()
+  let one = Learned.Fence(a = value, op = .equal, low = q.range.low, above = zero, high = q.range.high, below = zero)
+  c.learned.fence(&c.draft, there, one)
+  if q.end.gives != .value { return }
+  let below = Learned.Fence(
+    a = value,
+    b = q.end.value,
+    op = .equal,
+    low = Edges.least,
+    above = zero,
+    high = Edges.of(q.extra - 1),
+    below = zero,
+  )
+  c.learned.fence(&c.draft, there, below)
+}
+
+// Ends what `where` picks, which comes to [now], and to [other] without it, and what the turn does with a member.
+// Returns what the turn comes to.
+positional fn turned(c: &Checking.Checking, q: &Query, now: Spans.Span, other: Spans.Span) -> Spans.Span {
+  var come = now
+  if q.inner != nowhere {
+    let yes = Counts.shut(&c, q.inner)
+    let _ = c.learned.leave(&c.draft, q.picked)
+    let _ = c.draft.open()
+    let no = c.draft.shut(q.inner)
+    c.draft.end(yes, Pir.Step(op = .yield), rows(&c, nowhere, now))
+    c.draft.end(no, Pir.Step(op = .yield), rows(&c, nowhere, other))
+    come = again_as(&c, &q, now)
+    Counts.join(&c, c.draft.branch(q.picks.value, yes, no, rows(&c, nowhere, come), .learnt))
+  }
+  return if q.people.at.type != 0 then part(&c, &q, come, other) else come
+}
+
+// Ends the region of the turn, which comes to [come]. The next one begins if there is one, and not where [over] holds,
+// if that is a value.
+positional fn end_turn(c: &Checking.Checking, q: &Query, come: Spans.Span, over: u32) {
+  var last = nowhere
+  if q.begins.left != nowhere {
+    let stays = Pir.Step(op = .less)
+    let two = c.draft.constant(.u32, breaks, c.labels.c)
+    last = c.draft.put(stays, [q.nexts.left, two], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.stays)
+  }
+  let from = c.args.count
+  if over == nowhere {
+    if not q.is_indexed { last = again(&c, &q) }
+  } else if q.is_indexed {
+    let none_yet = Numbers.joined(
+      &c,
+      .complement,
+      c.value(over, c.plain(.bool), c.draft.here()),
+      Checking.Found(),
+    ).value
+    let ask = Pir.Step(op = .bits_and)
+    last = if last == nowhere then none_yet
+        else c.draft.put(ask, [last, none_yet], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.more)
+  } else {
+    last = again_without(&c, &q, over)
+  }
+  push_all(&c, q.nexts)
+  push_each(&c, come)
+  Counts.put(&c, q.drawn, .now)
+  if last != nowhere { c.kept.push(&c.args, last) }
+  let row = Pir.Step(op = .next, traits = if last == nowhere then .none else .optional)
+  c.draft.end(c.draft.region, row, Checking.args_of(&c, from, c.args.count))
+  c.args.count = min(c.args.count, from)
+}
+
+// Puts the loop, whose first turn begins with [begins] for [params]. Returns what it comes to.
+positional fn whole(c: &Checking.Checking, q: &Query, begins: Spans.Span, params: Spans.Span) -> Spans.Span {
+  let turn = Counts.shut(&c, q.middle)
+  let _ = c.learned.leave(&c.draft, q.mark)
+  c.forget(q.meanings)
+  c.locals.count = min(c.locals.count, q.locals)
+  if q.is_indexed {
+    // Nothing needs the way around it.
+    c.draft.region = q.outer
+  }
+  let is_visit = q.begins.left != nowhere
+  let counts: u32 = if q.is_indexed then 0 else 1
+  let firsts = c.args.count
+  if counts == 1 { c.kept.push(&c.args, q.first.value) }
+  push_all(&c, q.firsts)
+  push_each(&c, begins)
+  Counts.put(&c, q.drawn, .first)
+  let takes = c.args.count
+  c.kept.push(&c.args, q.counter)
+  push_all(&c, q.begins)
+  push_each(&c, params)
+  Counts.put(&c, q.drawn, .param)
+  let gives = c.args.count
+  if counts == 1 {
+    c.kept.push(&c.args, c.draft.value(Pir.single(kind = q.type.kind), Bounds.full(q.type.kind), q.name))
+  }
+  if is_visit {
+    c.kept.push(&c.args, c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), c.labels.left))
+    c.kept.push(&c.args, c.draft.value(Pir.single(kind = .u64), Bounds.full(.u64), c.labels.left))
+    if q.begins.word != nowhere {
+      c.kept.push(&c.args, c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), c.name("word")))
+    }
+    set(&c, c.left, c.draft.constant(.u32, 0, c.labels.c))
+  }
+  let answer = again_as(&c, &q, params)
+  q.inside = answer
+  Counts.leave(&c, q.drawn)
+  let kept = Pir.Step(op = .loop, traits = if q.is_indexed then .indexed else .ends, number = q.turns)
+  let _ = c.draft.loop(
+    kept,
+    Checking.args_of(&c, firsts, takes),
+    turn,
+    Checking.args_of(&c, takes, gives),
+    Checking.args_of(&c, gives, c.args.count),
+  )
+  if q.is_indexed { return answer }
+  let yes = Counts.shut(&c, q.outer)
+  let _ = c.draft.open()
+  let no = c.draft.shut(q.outer)
+  c.draft.end(yes, Pir.Step(op = .yield), rows(&c, nowhere, answer))
+  c.draft.end(no, Pir.Step(op = .yield), rows(&c, nowhere, begins))
+  let met = again_as(&c, &q, params)
+  Counts.join(&c, c.draft.branch(q.ask, yes, no, rows(&c, nowhere, met), .learnt))
+  return met
+}
+
+// [one], if that is a value, and those of [all] in [Checking.Checking.args], for a step to read or to give.
+positional fn rows(c: &Checking.Checking, one: u32, all: Spans.Span) -> [u32] {
+  let from = c.args.count
+  push(&c, one)
+  push_each(&c, all)
+  let made = Checking.args_of(&c, from, c.args.count)
+  c.args.truncate(from)
+  return made
+}
+
+positional fn push_each(c: &Checking.Checking, all: Spans.Span) {
+  for nth in 0..all.count { push(&c, c.args.get(wrap(all.at + nth)) else nowhere) }
+}
+
+positional fn push(c: &Checking.Checking, value: u32) { if value != nowhere { c.kept.push(&c.args, value) } }
+
+positional fn push_all(c: &Checking.Checking, all: Carried) {
+  push(&c, all.left)
+  push(&c, all.places)
+  push(&c, all.word)
+}
+
+positional fn given(c: &Checking.Checking, answer: u32, seen: u32) -> Checking.Found {
+  let after = c.draft.here()
+  var own = c.value(answer, c.plain(c.draft.code.type(answer).kind), after)
+  own.ease = .asked
+  if seen == nowhere { return own }
+  var flag = c.value(seen, c.plain(.bool), after)
+  flag.ease = .asked
+  let from = c.parts.count
+  c.kept.push(&c.parts, own)
+  c.kept.push(&c.parts, flag)
+  return Records.made(&c, Optionals.type_of(&c, own.type), from)
+}
+
+// The number that the first turn begins with, in front of all code of the query.
+positional fn start(c: &Checking.Checking, q: &Query, kind: Kinds.Kind, number: i256) -> u32 {
+  return c.draft.code.result(c.draft.constant_after(q.from, kind, number, c.labels.c))
+}
+
+// Where the answer lies. A sum of whole numbers wraps, so it has to be proved here that it never does.
+positional fn reach(c: &Checking.Checking, q: &Query, kind: Kinds.Kind, each: Bounds.Range) -> Bounds.Range {
+  let full = Bounds.full(kind)
+  if q.way == .count { return Bounds.between(0, q.turns) }
+  if q.way != .sum { return full }
+  let all = Bounds.result(.multiply, each, Bounds.exactly(q.turns)).join(Bounds.Range())
+  if not all.within(full) { let _ = TellMath.sum(&c, q.node, kind, all) }
+  return all
+}
+
+// The same where a turn that [over] holds for is the last. Nobody asks then whether there is another.
+positional fn again_without(c: &Checking.Checking, q: &Query, over: u32) -> u32 {
+  let from = c.args.count
+  let was = c.draft.open()
+  let is_more = again(&c, &q)
+  push(&c, is_more)
+  let on = Spans.Span(at = from, count = 2)
+  let no = c.draft.shut(was)
+  let _ = c.draft.open()
+  let ends = both(&c, q.counter, c.draft.constant(.bool, 0, c.labels.c))
+  let yes = c.draft.shut(was)
+  c.draft.end(yes, Pir.Step(op = .yield), rows(&c, nowhere, ends))
+  c.draft.end(no, Pir.Step(op = .yield), rows(&c, nowhere, on))
+  let kind = q.type.kind
+  let next = c.draft.value(Pir.single(kind = kind), Bounds.full(kind), q.name)
+  let more = c.draft.value(Pir.single(kind = .bool), Bounds.full(.bool), c.labels.more)
+  let _ = c.draft.branch(over, yes, no, [next, more], .learnt)
+  c.args.count = min(c.args.count, from)
+  c.kept.push(&c.args, next)
+  return more
+}
+
+// Puts the counter of the next turn into the arguments, and says whether there is one.
+positional fn again(c: &Checking.Checking, q: &Query) -> u32 {
+  let kind = q.type.kind
+  let one = c.draft.constant(kind, 1, c.labels.c)
+  let row = Pir.Step(op = .add, mode = if q.extra == 0 then .proved else .wrap)
+  let next = c.draft.put(row, [q.counter, one], Pir.single(kind = kind), Bounds.full(kind), q.name)
+  c.kept.push(&c.args, next)
+  let here = if q.extra == 0 then next else q.counter
+  return c.draft.put(
+    Pir.Step(op = .less),
+    [here, q.end.value],
+    Pir.single(kind = .bool),
+    Bounds.full(.bool),
+    c.labels.more,
+  )
+}

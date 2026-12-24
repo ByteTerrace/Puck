@@ -1,0 +1,56 @@
+// Eight duels at a time, each in a world of its own that ends with its answer: `new` in a port.
+module Duel
+
+random dice
+
+state { left_over: [u32; 2] = 10 }
+
+/// Plays one duel and returns the number of the player who won.
+export script play(red: u32, blue: u32) -> u32 {
+  while left_over[0] > 0 and left_over[1] > 0 {
+    wait 1 second
+    let loser = next_random(dice) & 1
+    left_over[loser] = sat(left_over[loser] - 1)
+  }
+  return if left_over[0] > 0 then red else blue
+}
+
+world duel {
+  rate 60
+  Duel()
+  export play = Duel.play
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Hall
+import Duel
+
+input duels: [Duel.play; 8]
+
+state { wins: [u32; 100] = 0 next: u32 in 0..100 = 0 }
+
+tick {
+  for i in 0..8 {
+    if let winner = duels[i].answer { if winner < 100 { wins[winner] = sat(wins[winner] + 1) } }
+    if not duels[i].waits {
+      let _ = duels[i].ask(red = next, blue = (next + 1) % 100)
+      next = (next + 2) % 100
+    }
+  }
+}
+
+example {
+  let own = stack(State)
+  let duels = stack([Duel.play; 8])
+  tick(own = &own, duels = duels)
+  duels[7].waits and own.next == 16
+  tick(own = &own, duels = duels)
+  own.next == 16
+}
+
+world hall {
+  rate 60
+  port duels from new duel.play
+  Hall(duels = duels)
+  budget { cpu 128 KiB, gpu 1 MiB }
+}

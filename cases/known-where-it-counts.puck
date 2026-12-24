@@ -1,0 +1,37 @@
+// What these programs rest on is known where they need it.
+
+// The `else` of a struct knows that its fact failed.
+module Spans
+struct Span { low: i32 = 0 high: i32 = 0 } where low <= high
+fn gap(a: i32 in 0..100, b: i32 in 0..100) -> u32 {
+  let s = Span(low = a, high = b) else { return u32(a - b) }
+  return u32(s.high - s.low)
+}
+property(a: i32 in 0..100, b: i32 in 0..100) { gap(a = a, b = b) == abs(a - b) }
+
+// A constant can hand a block to a function of another module.
+module Board
+import Sets
+const file_a = Sets.set_of(that = (column, _) { column == 0 })
+const row_b = Sets.set_of(that = (_, row) { row == 1 })
+example {
+  file_a == 0x0101010101010101
+  row_b == 0xFF00
+}
+
+module Sets
+export fn set_of(that: fn(column: u32, row: u32) -> bool) -> u64 {
+  var bits: u64 = 0
+  for i in 0..64 { if that(column = i % 8, row = i / 8) { bits = bits | (1u64 << i) } }
+  return bits
+}
+
+// The length of a view stays known where the view is a member of a struct that nothing writes.
+module Lengths
+struct Part { key: [u8] }
+fn second(n: u8) -> u8 {
+  let own = stack([n, wrap(n + 1)])
+  let part = Part(key = own)
+  return part.key[1]
+}
+example { second(n = 4) == 5 }

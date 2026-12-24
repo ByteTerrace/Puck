@@ -1,0 +1,4 @@
+module Arms
+enum Kind { off on }
+// says T039 placeholder "This decimal needs a type"
+fn f(k: Kind) -> bool { let v = match k { off { 0.5 } on { 1.5 } } return v == 0.5 }

@@ -1,0 +1,66 @@
+# Standard modules
+
+`import Vectors` resolves by module name anywhere under `src/std`.
+Folders group related sources. Name files after their modules.
+
+Keep host and OS calls outside this tree. [Paging](../os/paging.puck)
+supplies system function addresses to [Pages](memory/pages.puck).
+Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
+that needs to grow. Its owner controls the allocation lifetime.
+
+[Contracts](contracts/) say what two programs hand each other, such as the launcher and
+the node, or the compiler and the node: both sides take it from there.
+
+Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
+
+Which of two neighbours to take:
+
+- The language finds, counts, sums and compares in a view, and fills an array with `all = 0`.
+  [Views](memory/views.puck) does what goes beyond that: `copy`, `clear`, `is_zero` and `is_less` for bytes, and
+  `copy_items`, `copy_within`, `fill`, `reverse` and `partition_point` for elements of any type. A copy that is not
+  known to fit needs an `else`. [Bytes](memory/bytes.puck) takes pointers without lengths in `raw` code, and nothing checks them.
+- `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
+  [Supplies](collections/supplies.puck) for a copy in new memory.
+- [Texts](text/texts.puck) for text that people or programs read by its letters: a cursor over its parts and lines, a
+  search, and numbers from digits and to them. A text with a greatest length, such as a number, goes into a room of that
+  length and cannot fail. One that grows is a [list](collections/lists.puck) of bytes with a supply. A `Texts.Writer` is
+  for a room whose size something else has set, such as a line of a log, and says whether anything is missing.
+  [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and
+  [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
+  apart and makes one from the root on.
+- [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, and [Pens](pens.puck)
+  for a record that is both written and read here, so that its order is said once.
+- An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
+  a [reserve](memory/reserves.puck) for lists that die together and grow long,
+  and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
+- [OperatorRules](maths/operatorrules.puck) for what an expression with the operators can become, such as `x * 8` with
+  `x << 3`. The compiler makes all code simpler by these rules, so nobody imports them to calculate. What a function
+  gives, such as `gcd(a = a, b = 0) => a`, is an `identity` behind that function.
+- `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
+  for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
+  The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
+  by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck).
+  [Lattices](maths/lattices.puck) gives a number for a place. For a test, `Chance.splitmix64` gives the numbers of
+  its cases and [Fnv](hashing/fnv.puck) one number for a long result.
+- A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
+  key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
+  already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
+- For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
+  it. A queue holds 32, and two in which the same things wait have the same bytes and so the same hash. For that `pop`
+  moves the others up. A ring has any size, in memory that its owner gives, and nothing in it moves. The call says what
+  happens when it is full: `push` refuses, `push_latest` lets the oldest go, and `push_ring` of
+  [Growable](collections/growable.puck) takes more memory. Files and devices write into `unused()` of a ring and read
+  from `used()`, without a copy between. Work that has to stay known once it is done is a list and the index of the next
+  one, and what is found by its number is an array.
+- [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
+- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, and what is
+  reached from some of them.
+- [Growable](collections/growable.puck) reports allocation failure at each operation.
+  [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies and joined texts.
+- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each.
+- [Sorts](collections/sorts.puck) for a stable order. Use `sort` up to 4,096 elements or give `sort_with_scratch`
+  two scratch numbers per element. If the checker cannot prove they fit, the call needs an `else`.
+  With a supply, its `sort` takes the scratch memory and remembers a shortage.
+  For `sort_by_key` give each key an ID and room for one spare key and ID.
+- [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
+  [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.

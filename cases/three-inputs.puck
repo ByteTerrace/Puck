@@ -1,0 +1,22 @@
+// Three inputs fit one truth table on ISA 2. Check each lane as a scalar.
+module ThreeInputs
+
+fn choose(a: u64x4, b: u64x4, c: u64x4) -> u64x4 { return (a & b) | (~a & c) }
+
+property(x: u64x4, y: u64x4, z: u64x4, p: bool) {
+  let a = choose(a = x, b = y, c = z)
+  let b = (~y ^ z) | (x & ~z)
+  let c = if p then (b & x) ^ (~a | z) else ~b & a
+  let d = (c & a) | (c & ~a)
+  let e = (~x & y) ^ (z | ~x) ^ (x & z)
+  for k in 0..4 {
+    let i = x[k]
+    let j = y[k]
+    let l = z[k]
+    let u = (i & j) | (~i & l)
+    let w = (~j ^ l) | (i & ~l)
+    a[k] == u and b[k] == w
+    d[k] == (if p then (w & i) ^ (~u | l) else ~w & u)
+    e[k] == (~i & j) ^ (l | ~i) ^ (i & l)
+  }
+}

@@ -1,0 +1,4 @@
+module Refused
+fn half(a: u32) -> u32 { return a / 2 }
+// says N001 "Unknown type `Nothing`"
+property(a: Nothing) { return true }

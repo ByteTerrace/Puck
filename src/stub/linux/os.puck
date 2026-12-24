@@ -1,0 +1,1001 @@
+/// Linux platform layer for the launcher and selector via libc (mirrors `stub/win/os.puck`). Paths and text are
+/// NUL-terminated UTF-8. File and socket handles encode `fd + 1` so `0` represents invalid/none. Raw module because OS
+/// calls take raw addresses.
+raw module Os
+import Bytes
+import Faults
+import Gates
+import Integers
+import Texts
+
+foreign sysv "libc.so.6" {
+  fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
+  fn sys_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+  fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
+  fn sys_close(fd: i32) as "close" version "GLIBC_2.2.5"
+  fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
+  fn sys_syncfs(fd: i32) -> i32 as "syncfs" version "GLIBC_2.14"
+  fn sys_sync_file_range(fd: i32, offset: i64, count: i64, flags: u32) -> i32 as "sync_file_range" version "GLIBC_2.6"
+  fn sys_lseek(fd: i32, offset: i64, whence: i32) -> i64 as "lseek" version "GLIBC_2.2.5"
+  fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
+  fn sys_unlink(path: ptr) -> i32 as "unlink" version "GLIBC_2.2.5"
+  fn sys_opendir(path: ptr) -> ptr as "opendir" version "GLIBC_2.2.5"
+  fn sys_readdir(directory: ptr) -> ptr as "readdir" version "GLIBC_2.2.5"
+  fn sys_getcwd(buffer: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
+  fn sys_getenv(name: ptr) -> ptr as "getenv" version "GLIBC_2.2.5"
+  fn sys_closedir(directory: ptr) as "closedir" version "GLIBC_2.2.5"
+  fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
+  fn sys_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
+  fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+  fn sys_mmap(
+    address: ptr,
+    length: u64,
+    protection: i32,
+    flags: i32,
+    fd: i32,
+    offset: i64,
+  ) -> ptr as "mmap" version "GLIBC_2.2.5"
+  fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
+  fn sys_munmap(address: ptr, length: u64) as "munmap" version "GLIBC_2.2.5"
+  fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
+  fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
+  fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
+  fn sys_pipe2(fds: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
+  fn sys_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
+  fn sys_kill(pid: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
+  fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
+  fn sys_execv(path: ptr, argv: ptr) as "execv" version "GLIBC_2.2.5"
+  fn sys_waitpid(pid: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
+  fn sys_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
+  fn sys_socket(family: i32, kind: i32, protocol: i32) -> i32 as "socket" version "GLIBC_2.2.5"
+  fn sys_connect(s: i32, address: ptr, length: u32) -> i32 as "connect" version "GLIBC_2.2.5"
+  fn sys_send(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
+  fn sys_recv(s: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "recv" version "GLIBC_2.2.5"
+  fn sys_bind(s: i32, address: ptr, length: u32) -> i32 as "bind" version "GLIBC_2.2.5"
+  fn sys_listen(s: i32, waiting: i32) -> i32 as "listen" version "GLIBC_2.2.5"
+  fn sys_getsockname(s: i32, address: ptr, length: ptr) -> i32 as "getsockname" version "GLIBC_2.2.5"
+  fn sys_accept4(s: i32, address: ptr, length: ptr, flags: i32) -> i32 as "accept4" version "GLIBC_2.10"
+  fn sys_shutdown(s: i32, how: i32) -> i32 as "shutdown" version "GLIBC_2.2.5"
+  fn sys_setsockopt(s: i32, level: i32, name: i32, value: ptr, length: u32) -> i32 as "setsockopt" version "GLIBC_2.2.5"
+  fn sys_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
+  fn sys_poll(fds: ptr, count: u64, timeout: i32) -> i32 as "poll" version "GLIBC_2.2.5"
+  fn sys_getsockopt(s: i32, level: i32, name: i32, value: ptr, length: ptr) -> i32 as "getsockopt" version "GLIBC_2.2.5"
+  fn sys_flock(fd: i32, operation: i32) -> i32 as "flock" version "GLIBC_2.2.5"
+  fn sys_clock_gettime(clock: i32, time: ptr) as "clock_gettime" version "GLIBC_2.17"
+  fn sys_getrandom(bytes: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
+  fn sys_nanosleep(time: ptr, rest: ptr) as "nanosleep" version "GLIBC_2.2.5"
+  fn sys_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
+  fn sys_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
+  fn sys_pthread_attr_init(attributes: ptr) -> i32 as "pthread_attr_init" version "GLIBC_2.2.5"
+  fn sys_pthread_attr_setstacksize(
+    attributes: ptr,
+    size: u64,
+  ) -> i32 as "pthread_attr_setstacksize" version "GLIBC_2.34"
+  fn sys_pthread_create(
+    thread: ptr,
+    attributes: ptr,
+    start: ptr,
+    argument: ptr,
+  ) -> i32 as "pthread_create" version "GLIBC_2.34"
+  fn sys_pthread_detach(thread: u64) as "pthread_detach" version "GLIBC_2.34"
+  fn sys_pthread_self() -> u64 as "pthread_self" version "GLIBC_2.2.5"
+  fn sys_pthread_kill(thread: u64, signal: i32) -> i32 as "pthread_kill" version "GLIBC_2.34"
+  fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+  fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
+}
+
+/// The number of this system in plans and in the table for the host (`spec/abi.md` §5).
+export const platform: u32 = 2
+
+/// The name of this system in a channel.
+export const system = "linux"
+
+/// What the names of programs end in.
+export const suffix = ""
+
+/// The longest path that it takes, without the NUL behind it.
+export const longest_path: u64 = 4095
+
+fn fd(of: u64) -> i32 { return wrap(of - 1) & 0x7FFFFFFF }
+
+fn handle(descriptor: i32) -> u64 { return if descriptor < 0 then 0 else descriptor + 1 }
+
+fn errno() -> i32 { return load(i32, sys_errno()) }
+
+fn write_all(descriptor: i32, bytes: [u8]) -> bool {
+  var rest = bytes
+  while length(rest) > 0 bound 4294967295 {
+    let done = sys_write(fd = descriptor, bytes = address(rest), count = min(length(rest), 1048576))
+    if done <= 0 { return false }
+    rest = rest[done..] else { return false }
+  }
+  return true
+}
+
+/// Writes [text] to standard output. Returns `false` if the write fails.
+export fn out(text: [u8]) -> bool { return write_all(descriptor = 1, bytes = text) }
+
+/// Writes [text] to standard error.
+export fn warn(text: [u8]) -> bool { return write_all(descriptor = 2, bytes = text) }
+
+/// Writes [text] to standard output, falling back to standard error if stdout fails.
+export fn report(text: [u8]) {
+  if not out(text = text) { let _ = write_all(descriptor = 2, bytes = text) }
+}
+
+/// Opens an existing file for reading (`O_RDONLY | O_CLOEXEC`). Returns `0` on failure.
+export fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80000)) }
+
+/// Creates a new file exclusively for writing (`O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC`, mode 0644). Returns `0` on
+/// failure.
+export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 420)) }
+
+/// Opens or creates a file for appending (`O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC`, mode 0644). Returns `0` on
+/// failure.
+export fn open_append(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80441, 420)) }
+
+/// Opens or creates a file for in-place read/write (`O_CREAT | O_RDWR | O_CLOEXEC`, mode 0644). Returns `0` on failure.
+export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
+
+/// Returns the file size in bytes (rewinding offset to 0), or `none` if seeking fails.
+export fn file_size(file: u64) -> u64? {
+  let end = sys_lseek(fd = fd(of = file), offset = 0, whence = 2)
+  return if end >= 0 and sys_lseek(fd = fd(of = file), offset = 0, whence = 0) == 0 then u64(end) else none
+}
+
+/// Reads up to `min(length(to), 1048576)` bytes from [file]. Returns `0` at EOF or `none` on error.
+export fn read(file: u64, to: &[u8]) -> u64? {
+  let got = sys_read(fd = fd(of = file), bytes = address(to), count = min(length(to), 1048576))
+  return if got < 0 then none else u64(got)
+}
+
+/// Writes all [bytes] to [file] in chunks of up to 1 MiB. Returns `false` on error (partial writes are possible).
+export fn write(file: u64, bytes: [u8]) -> bool { return write_all(descriptor = fd(of = file), bytes = bytes) }
+
+/// Flushes file data and metadata with fsync. Returns `false` on failure.
+export fn sync(file: u64) -> bool { return sys_fsync(fd = fd(of = file)) == 0 }
+
+/// Has the system begin to write what [file] holds, and waits for nothing. [sync] of many files is then soon done, but
+/// has to follow: this promises nothing.
+export fn begin_sync(file: u64) { let _ = sys_sync_file_range(fd = fd(of = file), offset = 0, count = 0, flags = 2) }
+
+export fn close(file: u64) { sys_close(fd = fd(of = file)) }
+
+/// Goes on reading [file] at the byte [at]. Returns `false` if that cannot be.
+export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
+  return sys_lseek(fd = fd(of = file), offset = i64(at), whence = 0) >= 0
+}
+
+/// Returns `true` if a file is on the disk once [rename] put it in its place.
+export fn flushes_moves() -> bool { return false }
+
+/// Renames [from] over [to], returning `false` on failure. Call [sync_dir] on the directory for durability.
+export fn rename(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to = to) == 0 }
+
+/// The same here ([rename] flushes nothing).
+export fn replace(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to = to) == 0 }
+
+/// Returns `true` if errno is `EWOULDBLOCK`/`EAGAIN` (`11`).
+export fn in_use() -> bool { return errno() == 11 }
+
+/// Opens or creates a file (mode 0644) with a non-blocking exclusive flock released on close or exit. Returns `0` on
+/// failure; [in_use] then reports contention.
+export fn lock_file(path: ptr) -> u64 { return locked(file = sys_open(path, 0x80042, 420), operation = 6) }
+
+/// Opens or creates a file (mode 0644) with a non-blocking exclusive flock. Sets `made[0]` to `true` only when this
+/// call created the file (`O_EXCL`), even if locking then fails; leaves `made[0]` unchanged otherwise. Returns `0` on
+/// failure.
+export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
+  // Only O_EXCL proves this process created the file.
+  let file = sys_open(path, 0x80002)
+  if file >= 0 or not absent() { return locked(file = file, operation = 6) }
+  let fresh = sys_open(path, 0x800C2, 420)
+  if fresh < 0 and errno() == 17 { return lock_file(path = path) }
+  made[0] = fresh >= 0
+  return locked(file = fresh, operation = 6)
+}
+
+/// Opens or creates a file (mode 0644) with a non-blocking shared flock (mutually exclusive with [lock_file]). Returns
+/// `0` on failure; [in_use] then reports contention.
+export fn share_file(path: ptr) -> u64 { return locked(file = sys_open(path, 0x80042, 420), operation = 5) }
+
+/// Returns `true` if errno indicates unsupported or exhausted locks (`ENOLCK`, `ENOSYS`, or `EOPNOTSUPP`).
+export fn no_locks() -> bool {
+  let code = errno()
+  return code == 37 or code == 38 or code == 95
+}
+
+fn locked(file: i32, operation: i32) -> u64 {
+  if file < 0 { return 0 }
+  if sys_flock(fd = file, operation = operation) == 0 { return handle(descriptor = file) }
+  close_after(file = file)
+  return 0
+}
+
+// Closes [file] and keeps the errno of the call before.
+fn close_after(file: i32) {
+  let code = errno()
+  sys_close(fd = file)
+  store(i32, sys_errno(), code)
+}
+
+/// Returns `true` if errno is `ENOENT` (`2`) or `ENOTDIR` (`20`).
+export fn absent() -> bool {
+  let code = errno()
+  return code == 2 or code == 20
+}
+
+/// Flushes directory entries at [path] with fsync. Returns `false` on failure and preserves errno across close.
+export fn sync_dir(path: ptr) -> bool {
+  let directory = sys_open(path, 0x90000)
+  if directory < 0 { return false }
+  let synced = sys_fsync(fd = directory) == 0
+  close_after(file = directory)
+  return synced
+}
+
+/// Flushes everything that is written in the file system of directory [path] with syncfs. Returns `false` on failure
+/// (which Linux tells since 5.8) and preserves errno across close.
+export fn sync_all(path: ptr) -> bool {
+  let directory = sys_open(path, 0x90000)
+  if directory < 0 { return false }
+  let synced = sys_syncfs(fd = directory) == 0
+  close_after(file = directory)
+  return synced
+}
+
+/// Returns `true` if errno indicates unsupported directory sync (`EINVAL`, `ENOSYS`, or `EOPNOTSUPP`).
+export fn no_directory_sync() -> bool {
+  let code = errno()
+  return code == 22 or code == 38 or code == 95
+}
+
+export fn remove(path: ptr) -> bool { return sys_unlink(path = path) == 0 }
+
+foreign puck { fn visit_file(given: ptr, name: ptr) }
+
+// Calls [does] with the name of each entry in [path] and whether it is a directory. Returns `false` if the names could
+// not all be read. A directory that is not there has none.
+fn each_entry(path: ptr, does: fn(name: ptr, is_directory: bool)) -> bool {
+  let directory = sys_opendir(path = path)
+  if directory == null { return absent() }
+  // Only errno, which nothing resets, tells an error from the end.
+  while true unbounded {
+    store(i32, sys_errno(), 0)
+    let found = sys_readdir(directory = directory)      // Linux dirent: d_type at 18 (DT_DIR = 4), d_name at 19.
+    if found == null { break }
+    does(name = found + 19, is_directory = load(u8, found + 18) == 4)
+  }
+  let whole = errno() == 0
+  sys_closedir(directory = directory)
+  return whole
+}
+
+/// Calls [visit] with [given] and the name of each entry in [path] that is not a directory. [visit] may delete the
+/// file. Returns `false` if the names could not all be read. A directory that is not there has none.
+export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
+  return each_entry(path = path, does = (name, is_directory) {
+    if not is_directory { visit_file(at = visit, given = given, name = name) }
+  })
+}
+
+/// Calls [visit] with [given] and the name of each directory in [path], but for `.` and `..`. Returns as [each_file]
+/// does.
+export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
+  return each_entry(path = path, does = (name, is_directory) {
+    let text = Bytes.borrow_c_string(p = name)
+    if is_directory and text != "." and text != ".." { visit_file(at = visit, given = given, name = name) }
+  })
+}
+
+/// Whether [path] is a directory.
+export fn is_directory(path: ptr) -> bool {
+  let directory = sys_open(path, 0x90000)      // O_DIRECTORY | O_CLOEXEC
+  if directory < 0 { return false }
+  sys_close(fd = directory)
+  return true
+}
+
+/// Writes the directory that this process works in to [to], with a NUL behind it. Returns it without the NUL, or `none`
+/// if it is too long.
+export fn working_directory(to: &[u8; 1024]) -> [u8]? {
+  if sys_getcwd(buffer = address(to), size = 1024) == null { return none }
+  return Bytes.borrow_c_string(p = address(to))
+}
+
+/// Writes the environment variable [name] to [to], with a NUL behind it. Returns it without the NUL, or `none` if there
+/// is none or it is too long.
+export fn variable(name: ptr, to: &[u8; 1024]) -> [u8]? {
+  let value = sys_getenv(name = name)
+  if value == null or load(u8, value) == 0 { return none }
+  let n = Bytes.c_string_length(text = value, limit = 1023)
+  if n >= 1023 { return none }
+  let _ = Bytes.append_c_string(to = address(to), at = 0, text = value)
+  return to[0..n]
+}
+
+/// The functions that give and take memory, in the order in which `Pages.linux` takes them.
+export fn memory_functions(to: &[ptr; 4]) {
+  to[0] = symbol(library = "libc.so.6", name = "mmap")
+  to[1] = symbol(library = "libc.so.6", name = "mprotect")
+  to[2] = symbol(library = "libc.so.6", name = "madvise")
+  to[3] = symbol(library = "libc.so.6", name = "munmap")
+}
+
+export fn create_dir(path: ptr) -> bool { return sys_mkdir(path = path, mode = 493) == 0 }
+
+export fn remove_dir(path: ptr) -> bool { return sys_rmdir(path = path) == 0 }
+
+/// Creates directory [path], returning `true` if created or already existing (`EEXIST = 17`).
+export fn make_dir(path: ptr) -> bool { return create_dir(path = path) or errno() == 17 }
+
+// Maps whole pages for [bytes] bytes, and before them one that holds the size of the mapping for [release].
+fn mapped(bytes: u64, protection: i32, flags: i32) -> ptr {
+  let length = Integers.align_down(x = min(bytes, 0xFFFFFFFFFF) + 8191, to = 4096)
+  let at = sys_mmap(address = null, length = length, protection = protection, flags = flags, fd = -1, offset = 0)
+  if u64(at) == greatest(u64) { return null }
+  if protection == 0 and sys_mprotect(address = at, length = 4096, protection = 3) != 0 { return null }
+  store(u64, at, length)
+  return at + 4096
+}
+
+/// Allocates zeroed read-write pages via mmap. Returns null on error.
+export fn reserve(bytes: u64) -> ptr { return mapped(bytes = bytes, protection = 3, flags = 0x22) }
+
+/// Changes page protection to read-execute (`PROT_READ | PROT_EXEC`) or read-only (`PROT_READ`). Returns `false` on
+/// failure.
+export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
+  return sys_mprotect(address = at, length = bytes, protection = if executable then 5 else 1) == 0
+}
+
+/// Releases memory previously returned by [reserve] or [reserve_space].
+export fn release(at: ptr) {
+  let base = ptr(wrap(u64(at) - 4096))
+  sys_munmap(address = base, length = load(u64, base))
+}
+
+/// Returns `true` without registering unwind data on Linux.
+export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
+
+/// Forks and execs [path] with [arguments], each NUL-terminated, inheriting standard streams, and waits for exit.
+/// Returns the exit code, `0xFFFFFFFF` on signal termination, or `none` if spawn failed.
+export fn run_program(path: ptr, arguments: [u8]) -> u32? {
+  return run_program_into(path = path, arguments = arguments, to = 0)
+}
+
+/// Does what [run_program] does, and has the program write its output and its errors to the file [to], unless that is
+/// `0`.
+export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
+  return run_program_told(path = path, arguments = arguments, to = to, started = null)
+}
+
+/// Does what [run_program_into] does, and puts the number of the process into the `u32` at [started] once it runs,
+/// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
+/// this function returns.
+export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
+  let argv = stack(528)
+  store(ptr, argv, path)
+  var rest = arguments
+  for i in 1..65 {
+    if length(rest) == 0 { break }
+    store(ptr, argv + i * 8, address(rest))
+    rest = rest[Bytes.c_string_length(text = address(rest), limit = 4096) + 1..] else { break }
+  }
+  // Only the selector calls this, before starting any thread. The close-on-exec pipe reports an execv failure to the
+  // parent.
+  let ends = stack(8)
+  if sys_pipe2(fds = ends, flags = 0x80000) != 0 { return none }       // O_CLOEXEC
+  let reader = load(i32, ends)
+  let writer = load(i32, ends + 4)
+  let pid = sys_fork()
+  if pid == 0 {
+    if to != 0 {
+      let _ = sys_dup2(from = fd(of = to), to = 1)
+      let _ = sys_dup2(from = fd(of = to), to = 2)
+    }
+    sys_execv(path = path, argv = argv)
+    let _ = sys_write(fd = writer, bytes = ends, count = 1)
+    sys_exit_now(code = 127)
+  }
+  sys_close(fd = writer)
+  let failed = sys_read(fd = reader, bytes = ends, count = 1) == 1
+  sys_close(fd = reader)
+  if pid < 0 { return none }
+  if started != null and not failed { atomic_exchange(u32, started, u32(pid)) }
+  let status = stack(8)
+  var waited = sys_waitpid(pid = pid, status = status, options = 0)
+  while waited < 0 and errno() == 4 unbounded { waited = sys_waitpid(pid = pid, status = status, options = 0) }
+  if failed { return none }
+  let s = load(u32, status)
+  return if waited != pid or s & 0x7F != 0 then 0xFFFFFFFF else (s >> 8) & 255
+}
+
+/// How a program that this one starts learns that this one has ended, however it ended ([follow_owner]).
+export struct Bond {
+  given: u64       /// What the program is given: the number of an end of a pipe that it inherits.
+  kept: u64        /// The other end. Nobody writes to it. [close] or the end of this process closes it.
+}
+
+/// Makes the pipe of a [Bond], or returns `none` if Linux gives none.
+export fn bond() -> Bond? {
+  let ends = stack(8)
+  if sys_pipe2(fds = ends, flags = 0x80000) != 0 { return none }       // O_CLOEXEC
+  let made = Bond(given = handle(descriptor = load(i32, ends)), kept = handle(descriptor = load(i32, ends + 4)))
+  // F_SETFD without FD_CLOEXEC: programs that this one starts inherit the end for reading, and only that.
+  if sys_fcntl(load(i32, ends), 2, 0) == 0 { return made }
+  close(file = made.given)
+  close(file = made.kept)
+  return none
+}
+
+/// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if there is none.
+export fn ask_end(process: u32) -> bool { return signalled(process, 15) }     // SIGTERM
+
+/// Ends a process of this user at once. It saves nothing.
+export fn end_process(process: u32) { let _ = signalled(process, 9) }         // SIGKILL
+
+positional fn signalled(process: u32, signal: i32) -> bool {
+  // 0 and what is below it mean groups of processes.
+  return process > 0 and process <= 0x7FFFFFFF and sys_kill(pid = i32(process), signal = signal) == 0
+}
+
+/// Writes the NUL-terminated UTF-8 path of `/proc/self/exe` into [to] and returns its slice without the NUL, or returns
+/// `none` on failure or overflow.
+export fn own_path(to: &[u8; 1024]) -> [u8]? {
+  let n = sys_readlink(path = "/proc/self/exe", buffer = address(to), size = 1023)
+  if n <= 0 or n >= 1023 { return none }
+  to[n] = '\0'
+  return to[0..n]
+}
+
+/// Returns `none` on Linux because no launcher signature policy is enforced.
+export fn unfit_to_follow(path: ptr) -> u32? { return none }
+
+/// Returns the thread-local errno masked to 31 bits.
+export fn last_error() -> u32 { return u32(errno() & 0x7FFFFFFF) }
+
+/// Sets mode 0755 on [path], making it executable. Returns `false` on failure.
+export fn make_executable(path: ptr) -> bool { return sys_chmod(path = path, mode = 493) == 0 }
+
+/// Returns `true` without unregistering unwind data on Linux.
+export fn remove_unwind(rows: ptr) -> bool { return true }
+
+/// Reserves uncommitted `PROT_NONE` address space (`MAP_NORESERVE`, capped at `0xFFFFFFFFFF` bytes) for [commit_pages].
+/// Returns null on error.
+export fn reserve_space(bytes: u64) -> ptr { return mapped(bytes = bytes, protection = 0, flags = 0x4022) }
+
+/// Enables read-write access on pages inside a reserved range. Returns `false` on failure.
+export fn commit_pages(at: ptr, bytes: u64) -> bool {
+  return sys_mprotect(address = at, length = bytes, protection = 3) == 0
+}
+
+/// Drops page backing via `MADV_DONTNEED` and restores `PROT_NONE`. If Linux refuses to drop it, as it does for pages
+/// that are locked in memory, this function clears the pages.
+export fn decommit_pages(at: ptr, bytes: u64) {
+  // They may hold code, which cannot be written until they are committed again.
+  if sys_madvise(address = at, length = bytes, advice = 4) != 0 and commit_pages(at = at, bytes = bytes) {
+    Bytes.fill(to = at, value = 0, count = bytes)
+  }
+  let _ = sys_mprotect(address = at, length = bytes, protection = 0)
+}
+
+/// Opens a TCP socket whose calls never wait. Returns `0` on failure.
+export fn open_socket() -> u64 {
+  return handle(descriptor = sys_socket(family = 2, kind = 0x80801, protocol = 6))      // SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC
+}
+
+/// Connects [s] to the IPv4 address at [to]. Returns `false` on failure, or while the connection is under way
+/// ([unfinished]).
+export fn connect(s: u64, to: ptr) -> bool { return sys_connect(s = fd(of = s), address = to, length = 16) == 0 }
+
+/// Returns `true` if the last call on a socket would have had to wait (`EAGAIN` or `EINPROGRESS`).
+export fn unfinished() -> bool { return errno() == 11 or errno() == 115 }
+
+/// Returns `true` if the connection of [s] that was under way stands (`SO_ERROR`).
+export fn connected(s: u64) -> bool {
+  let failed = stack(8)
+  let length = stack(8)
+  store(u32, length, 4)
+  return sys_getsockopt(s = fd(of = s), level = 1, name = 4, value = failed, length = length) == 0
+      and load(i32, failed) == 0
+}
+
+/// Waits up to [milliseconds] until [s] can send, or else until it has something to receive. Returns whether it can, or
+/// `none` on failure.
+export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
+  let one = stack(8)
+  store(i32, one, fd(of = s))
+  store(u16, one + 4, if sends then 4 else 1)
+  let got = sys_poll(fds = one, count = 1, timeout = milliseconds)
+  return if got < 0 and errno() != 4 then none else got > 0       // EINTR
+}
+
+/// Sends the first of [bytes] that fit on socket [s], and returns how many, or a number below 1 on failure.
+export fn send(s: u64, bytes: [u8]) -> i64 {
+  // MSG_NOSIGNAL prevents broken pipes from raising SIGPIPE.
+  return sys_send(s = fd(of = s), bytes = address(bytes), count = min(length(bytes), 1048576), flags = 0x4000)
+}
+
+/// Receives available bytes into [to] (up to 1 MiB), and returns how many, or a number below 1 at the end or on
+/// failure.
+export fn receive(s: u64, to: &[u8]) -> i64 {
+  return sys_recv(s = fd(of = s), bytes = address(to), count = min(length(to), 1048576), flags = 0)
+}
+
+export fn close_socket(s: u64) { close(file = s) }
+
+/// Has [s] send small pieces at once and not wait for an answer to those before (`TCP_NODELAY`).
+export fn send_at_once(s: u64) {
+  let yes = stack(8)
+  store(u32, yes, 1)
+  let _ = sys_setsockopt(s = fd(of = s), level = 6, name = 1, value = yes, length = 4)
+}
+
+/// Tells the other end of [s] that nothing more comes. It can still send.
+export fn end_sending(s: u64) { let _ = sys_shutdown(s = fd(of = s), how = 1) }
+
+/// Opens a TCP socket that others can connect to at the IPv4 address at [at], and writes to [at] which port it got.
+/// Returns `0` on failure.
+export fn listen(at: ptr) -> u64 {
+  let s = open_socket()
+  if s == 0 { return 0 }
+  let yes = stack(8)
+  store(u32, yes, 1)
+  // SO_REUSEADDR: a server that starts again takes its port back at once.
+  let _ = sys_setsockopt(s = fd(of = s), level = 1, name = 2, value = yes, length = 4)
+  let length = stack(8)
+  store(u32, length, 16)
+  if sys_bind(s = fd(of = s), address = at, length = 16) == 0
+      and sys_listen(s = fd(of = s), waiting = 128) == 0
+      and sys_getsockname(s = fd(of = s), address = at, length = length) == 0 {
+    return s
+  }
+  close(file = s)
+  return 0
+}
+
+/// Takes the next connection that waits at [s], whose calls never wait either. Returns `0` if there is none.
+export fn accept(s: u64) -> u64 {
+  return handle(descriptor = sys_accept4(s = fd(of = s), address = null, length = null, flags = 0x80800))
+}
+
+/// Returns `CLOCK_MONOTONIC` time in nanoseconds (for pacing and timeouts, never simulation).
+export fn now_ns() -> u64 {
+  let time = stack(16)
+  sys_clock_gettime(clock = 1, time = time)
+  return wrap(u64(load(i64, time) & 0x7FFFFFFFFFFFFFFF) * 1000000000 + u64(load(i64, time + 8) & 0x3FFFFFFF))
+}
+
+/// Fills [to] with OS cryptographic random bytes via getrandom. Returns `false` on failure or a short read.
+export fn random(to: &[u8]) -> bool {
+  return sys_getrandom(bytes = address(to), count = length(to), flags = 0) == length(to)
+}
+
+export fn sleep_ms(milliseconds: u32) {
+  let time = stack(16)
+  store(i64, time, milliseconds / 1000)
+  store(i64, time + 8, i64(milliseconds % 1000) * 1000000)
+  sys_nanosleep(time = time, rest = null)
+}
+
+/// Resolves symbol [name] in shared library [library] via dlopen(RTLD_NOW) and dlsym. Returns null on failure.
+export fn symbol(library: ptr, name: ptr) -> ptr {
+  let opened = sys_dlopen(name = library, flags = 2)
+  return if opened == null then null else sys_dlsym(library = opened, name = name)
+}
+
+/// Copies command-line argument [index] (0-based, NUL-terminated in [to]) and returns its slice without the NUL, or
+/// `none` if absent. Returns the full 1,024-byte slice without a NUL terminator if it does not fit.
+export fn argument(start: ptr, index: u32, to: &[u8; 1024]) -> [u8]? {
+  if index >= load(u64, start) { return none }
+  let text = load(ptr, start + 8 + u64(index) * 8)
+  let n = Bytes.c_string_length(text = text, limit = 1024)
+  Bytes.copy(to = address(to), from = text, count = min(n + 1, 1024))
+  return to[0..n]
+}
+
+foreign puck { fn body(argument: ptr) -> u32 }
+
+foreign sysv {
+  // Entry trampoline reading (start, argument) from the 16-byte block allocated by thread().
+  fn thread_start(block: ptr) -> ptr {
+    let _ = body(at = load(ptr, block), argument = load(ptr, block + 8))
+    return null
+  }
+}
+
+/// Starts a detached pthread calling `start(given)` with a stack size of at least 64 KiB. Returns `false` on failure.
+export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
+  let block = reserve(bytes = 16)
+  if block == null { return false }
+  store(ptr, block, start)
+  store(ptr, block + 8, given)
+  let attributes = stack(64)
+  let id = stack(8)
+  if sys_pthread_attr_init(attributes = attributes) != 0
+      or sys_pthread_attr_setstacksize(attributes = attributes, size = max(stack, 65536)) != 0
+      or sys_pthread_create(
+        thread = id,
+        attributes = attributes,
+        start = address(thread_start),
+        argument = block,
+      ) != 0 {
+    return false
+  }
+  sys_pthread_detach(thread = load(u64, id))
+  return true
+}
+
+/// Does nothing on Linux.
+export fn steady_waits() { }
+
+export enum Waited: u32 {
+  woken = 0
+  differed = 1         /// memory value did not equal expected at entry
+  late = 2
+}
+
+/// Waits via `FUTEX_WAIT_PRIVATE` while the `u32` at [at] equals [expected], up to [timeout] nanoseconds
+/// (`0xFFFFFFFFFFFFFFFF` for no timeout). Returns [Waited.woken] on wake or interruption.
+export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
+  if load(u32, at) != expected { return .differed }
+  let time = stack(16)
+  store(i64, time, min(timeout / 1000000000, 0x7FFFFFFF))
+  store(i64, time + 8, timeout % 1000000000)
+  if sys_syscall(futex, at, 128, expected, if timeout == greatest(u64) then null else time, 0, 0) == 0 { return .woken }
+  return if errno() == 11 then .differed else if errno() == 110 then .late else .woken
+}
+
+/// Returns wall-clock seconds since the Unix epoch (`CLOCK_REALTIME`; for certificate expiry, never simulation).
+export fn unix_seconds() -> u64 {
+  let time = stack(16)
+  sys_clock_gettime(clock = 0, time = time)
+  return load(i64, time) & 0x7FFFFFFFFFFFFFFF
+}
+
+// Threads of the processor that the kernel tells of here.
+const most_threads = 1024
+
+/// Returns the cores that this process may use, at least 1. Threads of one core count once.
+export fn cores() -> u32 in 1.. {
+  let own = stack([u64; most_threads / 64])
+  let _ = sys_syscall(204, 0, most_threads / 8, address(own))      // sched_getaffinity
+  let firsts = stack([u64; most_threads / 64])
+  for thread in 0..most_threads {
+    if (own[thread / 64] >> (thread % 64)) & 1 == 0 { continue }
+    let first = first_beside(thread)
+    firsts[first / 64] = firsts[first / 64] | (1 << (first % 64))
+  }
+  return max(sum(for word in firsts { popcount(word) }), 1)
+}
+
+// Returns the first hardware thread of the core of [thread], or [thread] where the kernel does not say.
+positional fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_threads {
+  let path = stack([u8; 80])
+  let w = stack(Texts.Writer(to = path))
+  w.write("/sys/devices/system/cpu/cpu")
+  w.write_number(thread)
+  w.write("/topology/thread_siblings_list\0")
+  let file = open_read(path = address(path))
+  if file == 0 { return thread }
+  // `0,8` or `0-1`: the first number is the least.
+  let said = stack([u8; 16])
+  let got = read(file = file, to = said) else 0
+  close(file = file)
+  var first: u32 = 0
+  for byte in said[0..min(got, length(said))] {
+    if byte < '0' or byte > '9' { break }
+    first = min(first * 10 + (byte - '0'), most_threads)
+  }
+  return if first < most_threads and got != 0 then first else thread
+}
+
+/// Returns what tells this thread from the others of the process. It asks libc and not the kernel, because every tick
+/// of a world asks ([Faults.run_tick]).
+export fn thread_id() -> u64 { return sys_pthread_self() }
+
+/// Ends the call of [Faults] at [call] if it is behind the step that ended its loop when its thread hears of it
+/// (SIGUSR1). Otherwise the thread goes on, and the caller may ask again.
+export fn stop(call: ptr) {
+  let thread = atomic_add(u64, address(Faults.Call(call).thread), 0)
+  if thread != 0 { let _ = sys_pthread_kill(thread = thread, signal = stop_request) }
+}
+
+/// Wakes up to [count] threads waiting at [at] via `FUTEX_WAKE_PRIVATE` (`0xFFFFFFFF` wakes all).
+export fn wake(at: ptr, count: u32) { let _ = sys_syscall(futex, at, 129, min(count, 0x7FFFFFFF)) }
+
+const futex: i64 = 202
+
+// First two fields match the ABI quit cell; the others say whether the handlers are installed, and how often the end was
+// asked for.
+struct Quit { asked: u32 bell: ptr listens: u32 times: u32 }
+cell quitting
+
+/// Returns the address of the ABI quit cell (`spec/abi.md` §5).
+export fn quit_cell() -> ptr { return address(quitting) }
+
+// Async-signal-safe: sets asked once and wakes the node's bell via futex(2).
+fn raise_quit() {
+  let quit = &Quit(address(quitting))
+  atomic_add(u32, address(quit.times), 1)
+  if atomic_exchange(u32, address(quit.asked), 1) == 0 and quit.bell != null {
+    atomic_add(u32, quit.bell, 1)
+    wake(at = quit.bell, count = greatest(u32))
+  }
+}
+
+/// Does what Ctrl+C does as soon as the program that gave this one the number [bond] closes its end of the pipe, or is
+/// gone. Returns `false` without a thread to wait for that.
+export fn follow_owner(bond: u64) -> bool {
+  return thread(start = address(watch_owner), given = ptr(bond), stack = 65536)
+}
+
+fn watch_owner(given: ptr) -> u32 {
+  // A signal does not end this call ([listen_quit]), and nobody writes.
+  let _ = read(file = u64(given), to = stack([u8; 1]))
+  raise_quit()
+  return 0
+}
+
+/// Returns how often this process was asked to end. The first time sets the quit cell.
+export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(quitting)).times), 0) }
+
+foreign sysv {
+  // SIGTERM, SIGINT or SIGHUP, on whichever thread the kernel picks.
+  fn quit_signal(signal: i32) { raise_quit() }
+  // Hears the signals that the processor's exceptions become. In a protected call ([Faults]) the thread continues behind
+  // that call. Otherwise the action that was there before hears the signal. The default one ends the process, because the
+  // instruction runs again.
+  fn fault_signal(signal: i32, information: ptr, context: ptr) {
+    let fault = stack(Faults.Call)
+    fault.thread = thread_id()
+    fault.instruction = load(ptr, context + instruction_pointer_at)
+    fault.cause = if signal == illegal_instruction then .instruction
+        else if signal == arithmetic_exception then .division
+        else .memory
+    if fault.cause == .memory { fault.address = load(ptr, information + 16) }      // siginfo_t.si_addr
+    if fault.raised(stack = context + stack_pointer_at, next = context + instruction_pointer_at) {
+      return
+    }
+    if fault.cause == .program { report_fault(fault = &fault) }
+    let before = load(ptr, earlier(signal = signal))
+    // 0 is SIG_DFL and 1 is SIG_IGN.
+    if u64(before) > 1 {
+      earlier_action(at = before, signal = signal, information = information, context = context)
+    } else {
+      forget_faults(signal = signal)
+    }
+  }
+  // Another thread asks this one to end a call of [Faults] that is behind ([stop]).
+  fn stop_signal(signal: i32, information: ptr, context: ptr) {
+    let _ = Faults.ended(
+      thread = thread_id(),
+      stack = context + stack_pointer_at,
+      next = context + instruction_pointer_at,
+    )
+  }
+}
+
+foreign sysv { fn earlier_action(signal: i32, information: ptr, context: ptr) }
+
+// Offsets in ucontext_t of rsp and rip (glibc, x86-64).
+const stack_pointer_at: u64 = 160
+const instruction_pointer_at: u64 = 168
+struct Action {
+  handler: ptr
+  waiting: [u64; 16]   // the signals that wait while the handler runs
+  flags: u32
+  restorer: ptr
+}
+const with_information: u32 = 4             // SA_SIGINFO
+const restart_calls: u32 = 0x10000000       // SA_RESTART
+// Signals (signal(7)).
+const stop_request: i32 = 10                // SIGUSR1, for [stop]
+const illegal_instruction: i32 = 4
+const arithmetic_exception: i32 = 8
+const segmentation_fault: i32 = 11
+const faulting: [i32] = [illegal_instruction, arithmetic_exception, segmentation_fault, 7]       // 7 is SIGBUS
+const quits: [i32] = [15, 2, 1]             // SIGTERM, SIGINT and SIGHUP
+
+// The handlers that the signals [faulting] had before [hear_faults].
+cell earlier_handlers
+
+// The low bits of those signals differ, so each has a place of its own in the cell.
+fn earlier(signal: i32) -> ptr { return address(earlier_handlers) + (signal & 7) * 8 }
+
+// Writes "fault: " and what happened to standard error.
+fn report_fault(fault: &Faults.Call) {
+  let _ = write_all(descriptor = 2, bytes = Faults.line(to = stack([u8; 512]), fault = &fault))
+}
+
+// Gives [signal] its default action, which ends the process.
+fn forget_faults(signal: i32) {
+  let _ = sys_sigaction(signal = signal, action = stack(size(Action)), before = null)
+}
+
+/// Reports the fault that ended the protected call [call] ([Faults.Call]), and ends the process.
+export fn end_by_fault(call: ptr) {
+  let ended = &Faults.Call(call)
+  report_fault(fault = &ended)
+  let signal = if ended.cause == .memory then segmentation_fault
+      else if ended.cause == .division then arithmetic_exception
+      else illegal_instruction
+  forget_faults(signal = signal)
+  let _ = sys_pthread_kill(thread = thread_id(), signal = signal)
+}
+
+/// Installs `SIGTERM`, `SIGINT`, and `SIGHUP` quit handlers (with `SA_RESTART`) and the handler that hears faults (once
+/// per process). Returns what is not heard because Linux did not take its handler, or an empty text.
+export fn listen_quit() -> [u8] {
+  if atomic_exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 { return "" }
+  let action = stack(Action)
+  action.handler = address(quit_signal)
+  action.flags = restart_calls
+  var quit = true
+  for signal in quits {
+    quit = sys_sigaction(signal = signal, action = address(action), before = null) == 0 and quit
+  }
+  let faults = hear_faults()
+  return if not faults then "faults" else if not quit then "the signals that ask for the end" else ""
+}
+
+/// Installs the handler that hears faults, and that of [stop] (once per process). Returns `false` if Linux does not
+/// take one of them.
+export fn hear_faults() -> bool {
+  let action = stack(Action)
+  action.handler = address(fault_signal)
+  action.waiting[0] = 1 << (stop_request - 1)      // Or it would end this handler.
+  action.flags = with_information
+  let before = stack(Action)
+  var taken = true
+  for signal in faulting {
+    taken = sys_sigaction(signal = signal, action = address(action), before = address(before)) == 0 and taken
+    store(ptr, earlier(signal = signal), before.handler)
+  }
+  action.handler = address(stop_signal)
+  action.waiting[0] = 0
+  action.flags = with_information | restart_calls
+  return sys_sigaction(signal = stop_request, action = address(action), before = null) == 0 and taken
+}
+
+/// Does nothing on Linux, where no handler waits for the end of the node.
+export fn quit_ended() { }
+
+// 64 System V gate trampolines (`spec/abi.md` §6). Unused argument registers are ignored by the target.
+foreign sysv {
+  fn gate0(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(0, a, b, c, d, e, f) }
+  fn gate1(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(1, a, b, c, d, e, f) }
+  fn gate2(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(2, a, b, c, d, e, f) }
+  fn gate3(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(3, a, b, c, d, e, f) }
+  fn gate4(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(4, a, b, c, d, e, f) }
+  fn gate5(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(5, a, b, c, d, e, f) }
+  fn gate6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(6, a, b, c, d, e, f) }
+  fn gate7(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(7, a, b, c, d, e, f) }
+  fn gate8(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(8, a, b, c, d, e, f) }
+  fn gate9(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(9, a, b, c, d, e, f) }
+  fn gate10(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(10, a, b, c, d, e, f) }
+  fn gate11(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(11, a, b, c, d, e, f) }
+  fn gate12(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(12, a, b, c, d, e, f) }
+  fn gate13(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(13, a, b, c, d, e, f) }
+  fn gate14(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(14, a, b, c, d, e, f) }
+  fn gate15(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(15, a, b, c, d, e, f) }
+  fn gate16(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(16, a, b, c, d, e, f) }
+  fn gate17(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(17, a, b, c, d, e, f) }
+  fn gate18(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(18, a, b, c, d, e, f) }
+  fn gate19(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(19, a, b, c, d, e, f) }
+  fn gate20(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(20, a, b, c, d, e, f) }
+  fn gate21(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(21, a, b, c, d, e, f) }
+  fn gate22(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(22, a, b, c, d, e, f) }
+  fn gate23(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(23, a, b, c, d, e, f) }
+  fn gate24(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(24, a, b, c, d, e, f) }
+  fn gate25(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(25, a, b, c, d, e, f) }
+  fn gate26(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(26, a, b, c, d, e, f) }
+  fn gate27(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(27, a, b, c, d, e, f) }
+  fn gate28(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(28, a, b, c, d, e, f) }
+  fn gate29(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(29, a, b, c, d, e, f) }
+  fn gate30(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(30, a, b, c, d, e, f) }
+  fn gate31(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(31, a, b, c, d, e, f) }
+  fn gate32(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(32, a, b, c, d, e, f) }
+  fn gate33(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(33, a, b, c, d, e, f) }
+  fn gate34(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(34, a, b, c, d, e, f) }
+  fn gate35(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(35, a, b, c, d, e, f) }
+  fn gate36(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(36, a, b, c, d, e, f) }
+  fn gate37(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(37, a, b, c, d, e, f) }
+  fn gate38(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(38, a, b, c, d, e, f) }
+  fn gate39(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(39, a, b, c, d, e, f) }
+  fn gate40(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(40, a, b, c, d, e, f) }
+  fn gate41(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(41, a, b, c, d, e, f) }
+  fn gate42(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(42, a, b, c, d, e, f) }
+  fn gate43(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(43, a, b, c, d, e, f) }
+  fn gate44(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(44, a, b, c, d, e, f) }
+  fn gate45(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(45, a, b, c, d, e, f) }
+  fn gate46(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(46, a, b, c, d, e, f) }
+  fn gate47(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(47, a, b, c, d, e, f) }
+  fn gate48(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(48, a, b, c, d, e, f) }
+  fn gate49(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(49, a, b, c, d, e, f) }
+  fn gate50(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(50, a, b, c, d, e, f) }
+  fn gate51(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(51, a, b, c, d, e, f) }
+  fn gate52(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(52, a, b, c, d, e, f) }
+  fn gate53(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(53, a, b, c, d, e, f) }
+  fn gate54(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(54, a, b, c, d, e, f) }
+  fn gate55(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(55, a, b, c, d, e, f) }
+  fn gate56(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(56, a, b, c, d, e, f) }
+  fn gate57(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(57, a, b, c, d, e, f) }
+  fn gate58(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(58, a, b, c, d, e, f) }
+  fn gate59(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(59, a, b, c, d, e, f) }
+  fn gate60(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(60, a, b, c, d, e, f) }
+  fn gate61(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(61, a, b, c, d, e, f) }
+  fn gate62(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(62, a, b, c, d, e, f) }
+  fn gate63(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 { return Gates.enter(63, a, b, c, d, e, f) }
+}
+
+/// Returns the OS-callable trampoline address for gate [index], or null if `index > 63`.
+export fn gate_address(index: u32) -> ptr {
+  let all = stack([
+    address(gate0),
+    address(gate1),
+    address(gate2),
+    address(gate3),
+    address(gate4),
+    address(gate5),
+    address(gate6),
+    address(gate7),
+    address(gate8),
+    address(gate9),
+    address(gate10),
+    address(gate11),
+    address(gate12),
+    address(gate13),
+    address(gate14),
+    address(gate15),
+    address(gate16),
+    address(gate17),
+    address(gate18),
+    address(gate19),
+    address(gate20),
+    address(gate21),
+    address(gate22),
+    address(gate23),
+    address(gate24),
+    address(gate25),
+    address(gate26),
+    address(gate27),
+    address(gate28),
+    address(gate29),
+    address(gate30),
+    address(gate31),
+    address(gate32),
+    address(gate33),
+    address(gate34),
+    address(gate35),
+    address(gate36),
+    address(gate37),
+    address(gate38),
+    address(gate39),
+    address(gate40),
+    address(gate41),
+    address(gate42),
+    address(gate43),
+    address(gate44),
+    address(gate45),
+    address(gate46),
+    address(gate47),
+    address(gate48),
+    address(gate49),
+    address(gate50),
+    address(gate51),
+    address(gate52),
+    address(gate53),
+    address(gate54),
+    address(gate55),
+    address(gate56),
+    address(gate57),
+    address(gate58),
+    address(gate59),
+    address(gate60),
+    address(gate61),
+    address(gate62),
+    address(gate63)
+  ])
+  return all[index] else null
+}

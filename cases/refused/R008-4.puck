@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says R008 placeholder
+export fn f(v: [u32; 1073741824]) -> u64 { return size(v) }

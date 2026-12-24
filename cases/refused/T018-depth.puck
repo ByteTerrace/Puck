@@ -1,0 +1,7 @@
+module Paint
+pass paint: graphics(screen) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  // says T018 placeholder
+  fragment -> (color0, position) { ((1, 0, 0, 1), (0, 0, 0, 1)) }
+  draw 3
+}

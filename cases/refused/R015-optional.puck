@@ -1,0 +1,38 @@
+// What an optional result promises holds where there is one, beside the parameter that it names.
+module Longer
+// says R015 placeholder
+fn f(v: [u8]) -> u64 in 0..length(v)? { return length(v) }
+
+module Passed
+fn find(v: [u8], b: u8) -> u64 in 0..length(v)? {
+  for k in 0..length(v) { if v[k] == b { return k } }
+  return none
+}
+// says R015 placeholder
+fn f(v: [u8], w: [u8]) -> u64 in 0..length(w)? { return find(v = v, b = 4) }
+
+module Other
+fn find(v: [u8], b: u8) -> u64 in 0..length(v)? {
+  for k in 0..length(v) { if v[k] == b { return k } }
+  return none
+}
+fn f(v: [u8], w: [u8]) -> u8 {
+  let k = find(v = v, b = 4) else { return 0 }
+  // says R011 placeholder
+  return w[k]
+}
+
+module Without
+fn find(v: [u8], b: u8) -> u64 in 0..length(v)? {
+  for k in 0..length(v) { if v[k] == b { return k } }
+  return none
+}
+fn f(v: [u8]) -> u8 {
+  let k = find(v = v, b = 4) else 0
+  // says R011 placeholder
+  return v[k]
+}
+
+module End
+// says T035 placeholder
+fn f(v: [u8]) -> u32 in 0..length(v)? { return none }

@@ -1,0 +1,24 @@
+/// Which module it is whose rows a pass may move where they lie. A copy of a [Pir.Module] shares the rows of the other
+/// one, so it is known by where it stands and not by what it holds.
+raw module Holders
+import Pir
+
+/// A module that nobody else shares rows with, or none.
+export struct Holder { at: ptr }
+
+/// Has [h] be [m], which has to stay where it is.
+export positional fn take(h: &Holder, m: &Pir.Module) { h.at = address(m) }
+
+/// Whether [h] is [m] itself and no copy of it.
+export positional fn is(h: &Holder, m: &Pir.Module) -> bool { return h.at == address(m) }
+
+example {
+  let m = stack(Pir.Module)
+  let copy = stack(Pir.Module)
+  copy = m
+  let h = stack(Holder)
+  not h.is(&m)
+  h.take(&m)
+  h.is(&m)
+  not h.is(&copy)
+}

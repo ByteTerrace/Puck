@@ -1,0 +1,59 @@
+module Drift
+import Chance
+import Sorts
+import Morton
+
+const count: u32 = 256
+const across: fixed64 = 32       // cells per unit from center to edge
+const slow: fixed64 = 0.005      // max mote speed per component, per tick
+
+// Motes drift in [-1, 1]^2. Color by Z-order rank so nearby ranks have similar hues.
+struct Mote { pos: fixed64x2 in -1..=1 way: fixed64x2 in -0.01..=0.01 rank: u32 in 0..count }
+random sea
+state {
+  motes: [Mote; count]
+  keys: [u64; count]
+  ids: [u32; count]
+  room: [u64; count]
+  room_ids: [u32; count]
+}
+fn drawn(word: u32) -> fixed64 in -1..=1 { return clamp(fixed64(word >> 15) / 65536 - 1, -1, 1) }
+// Counting from (-1, -1) produces cells 0..=64. High Morton bits stay constant, so radix sort can skip them.
+fn cell_at(x: fixed64 in -1..=1) -> i32 { return i32(floor((x + 1) * across)) }
+
+// Mote `i` takes words `4 * i` to `4 * i + 3`, one Philox block.
+begin {
+  for i in 0..count {
+    motes[i].pos = (drawn(word = random_at(sea, 4 * i)), drawn(word = random_at(sea, 4 * i + 1)))
+    motes[i].way = (drawn(word = random_at(sea, 4 * i + 2)) * slow, drawn(word = random_at(sea, 4 * i + 3)) * slow)
+  }
+}
+
+tick {
+  for i in 0..count {
+    let at = motes[i].pos + motes[i].way
+    if abs(at.x) > 1 { motes[i].way.x = -motes[i].way.x }
+    if abs(at.y) > 1 { motes[i].way.y = -motes[i].way.y }
+    motes[i].pos = clamp(at, -1, 1)
+    keys[i] = Morton.encode2(cell = (cell_at(x = motes[i].pos.x), cell_at(x = motes[i].pos.y)))
+    ids[i] = i
+  }
+  Sorts.sort_by_key(keys = keys[..], ids = ids[..], room = room[..], room_ids = room_ids[..])
+  for i in 0..count { motes[ids[i] & (count - 1)].rank = i }
+}
+
+pass motes_seen: graphics(screen, clear = (0.02, 0.02, 0.05, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let turns = float32(shown(motes[n].rank)) / float32(count)
+    let ink = (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * cos_turns((turns, turns + 0.67, turns + 0.33))
+    return ((corner(i) * 0.03 + shown(motes[n].pos), 0, 1), ink)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = count
+}
+
+world cells {
+  rate 60
+  Drift()
+  budget { cpu 256 KiB, gpu 1 MiB }
+}

@@ -1,0 +1,32 @@
+// The members say how many lanes the struct has, or its place does.
+module Nothing
+export struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+export fn right() -> fixed64 {
+  // says T041 placeholder
+  let box = Box()
+  return box.high.x
+}
+
+module Apart
+export struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+export fn right(low: fixed64x2, high: fixed64x3) -> fixed64 {
+  // says T041 placeholder
+  let box = Box(low = low, high = high)
+  return box.high.x
+}
+
+module Wide
+export struct Box { low: fixed64xN = fixed64xN(0) high: fixed64xN = fixed64xN(1) } where N in 2..=3
+export fn right(low: fixed64x4) -> fixed64 {
+  // says T041 placeholder
+  let box = Box(low = low)
+  return box.high.x
+}
+
+module Arrays
+struct Rows { at: [u32xN; 3] count: u32 = 4 } where N in 1..=4
+fn count(n: u32) -> u32 {
+  let one = stack(Rows(count = 5))  // says T041 placeholder "The members of `Rows` do not say how many lanes it has"
+  let two = stack(Rows(n))  // says T041 placeholder "The members of `Rows` do not say how many lanes it has"
+  return one.count + two.count
+}

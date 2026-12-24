@@ -1,0 +1,14 @@
+module rounding
+const gain: fixed64 = -0.25
+pass pixels: graphics(screen) {
+  vertex(i: vertex_index) -> position {
+    let p = (float32(i), float32(i) * 0.5)
+    (p, float32(latest(gain)), 1)
+  }
+  fragment -> color0 {
+    let size: u32x2 = sat(floor(screen_size))
+    let h: i32 = sat(round(screen_size.y))
+    (float32(size), float32(h), 1)
+  }
+  draw 3
+}

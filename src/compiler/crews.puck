@@ -1,0 +1,45 @@
+/// Threads for work of which no part needs another. The compiler starts none of its own: a command that has some lends
+/// them, and without them all is done one part after the other.
+raw module Crews
+import Pages
+
+/// The address of a `fn(given: ptr, task: ptr, all: ptr, count: u32)`, which runs the function at `task` once with each
+/// of the `count` addresses from `all` on and waits for that, or 0 for nobody, and what it gets as `given`. [by] is the
+/// address of the [Pages.System] from which each thread can take memory, and [cores] how many can work at a time.
+/// [beside] says that others who take memory from there work at the same time.
+export struct Crew { call: u64 = 0 given: u64 = 0 by: u64 = 0 cores: u32 = 1 beside: bool = false }
+
+foreign puck {
+  fn together(given: ptr, task: ptr, all: ptr, count: u32)
+  fn alone(start: ptr) -> u32
+}
+
+/// Runs the function at [task], a `foreign puck` one that takes an address and gives a number that nobody reads, once
+/// with each of [all]. What one works with no other may touch.
+export positional fn run(c: Crew, task: ptr, all: [u64]) {
+  let count: u32 = clamp(length(all))
+  if c.call == 0 or count <= 1 {
+    for one in all { let _ = alone(at = task, start = ptr(one)) }
+  } else {
+    together(at = ptr(c.call), given = ptr(c.given), task = task, all = address(all), count = count)
+  }
+}
+
+/// Does [run] for work that the caller does by itself wherever a task did not. So nothing is missing where a task had
+/// no memory, and [Pages.System.lacks] is what it was. Only with others beside it ([Crew.beside]) that counts, since
+/// nobody can tell then who had none.
+export positional fn try_run(c: Crew, task: ptr, all: [u64]) {
+  if c.by == 0 or c.beside {
+    run(c, task, all)
+    return
+  }
+  let by = &system(c)[0]
+  let before = by.lacks
+  run(c, task, all)
+  by.lacks = before
+}
+
+/// Where the threads of [c] take memory from.
+export positional fn system(c: Crew) -> &[Pages.System] where length(result) == 1 {
+  return view_from_pointer(&[Pages.System], ptr(c.by), 1)
+}

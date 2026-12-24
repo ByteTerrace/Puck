@@ -1,0 +1,7 @@
+module Paint
+// says T018 placeholder
+pass paint: graphics(screen, blend = multiply) {
+  vertex(i: vertex_index) -> (position, ink: float32x3) { ((0, 0, 0, 1), (1, 1, 1)) }
+  fragment(ink: float32x3) -> color0 { (1, 1, 1, 1) }
+  draw 3
+}

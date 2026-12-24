@@ -1,0 +1,70 @@
+// Programs like those in `ahead/values-that-stay.puck` that write what the proof stands on. Each module is a program of
+// its own, and has to be refused.
+module Stay1
+state { a: u32 = 20 b: u32 = 30 c: u32 = 50 } where a + b + c == 100
+tick {
+  a = b
+  b = a
+  // says R021
+}
+module Stay2
+state { a: u32 = 0 b: u32 = 25 k: u32 = 30 } where a + b <= 60
+tick {
+  let t = min(k, 60 - b)
+  b = 40
+  if t > 3 { a = t }
+  // says R021
+}
+module Stay3
+state { v: u32x2 = u32x2(5) k: u32 = 0 }
+tick {
+  if v.x <= 5 {
+    v.x = k
+    // says R001
+    v.y = v.x * 9
+  }
+}
+module Stay4
+fn over(v: i32x3, n: i32) where v.x <= n { }
+fn f(v: i32x3, n: i32, k: i32) {
+  if v.x <= n {
+    var w = v
+    w.x = k
+    w.y = k
+    // says R020
+    over(v = w, n = n)
+  }
+}
+module Stay5
+struct Pair { low: i32x3 n: i32 } where low.x <= n
+fn f(b: Pair, k: i32) -> Pair {
+  var own = b
+  own.low.y = k
+  // says R021
+  own.low.x = k
+  return own
+}
+module Stay6
+fn over(v: i32x3, n: i32) where v.x <= n { }
+fn f(v: i32x3, n: i32) {
+  if v.x <= n {
+    var w = v
+    for i in 0..3 {
+      w.y = i32(i)
+      w.x = w.z
+      w.z = w.y
+    }
+    // says R020
+    over(v = w, n = n)
+  }
+}
+module Stay7
+fn over(v: i32x3, n: i32) where v.x <= n { }
+fn f(v: i32x3, n: i32, k: i32, on: bool) {
+  if v.x <= n {
+    var w = v
+    if on { w.x = k } else { w.y = k }
+    // says R020
+    over(v = w, n = n)
+  }
+}

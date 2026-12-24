@@ -1,0 +1,11 @@
+// Missing: a table of structs cannot be handed over as a view, so `Lists.first(of = keywords, ...)` needs a loop.
+module Words
+struct Keyword { first: u8 size: u8 }
+const keywords: [Keyword; 2] = [Keyword(first = 97, size = 2), Keyword(first = 98, size = 3)]
+fn longest(of: [Keyword]) -> u8 {
+  var most: u8 = 0
+  for i in 0..length(of) { most = max(most, of[i].size) }
+  return most
+}
+// says T011 placeholder
+fn f() -> u8 { return longest(of = keywords) }

@@ -1,0 +1,236 @@
+/// What a `where` says of numbers beside each other: what it cannot say, and where a struct or a state is not as it
+/// says.
+module TellInvariants
+import Checking
+import Pir
+import Said
+import TellRanges
+import TellTypes
+
+const nowhere: u32 = Pir.nowhere
+
+// Tells `T047` of the comparison [node] that no claim can be, with [words] in which `{a}` is the comparison.
+positional fn refused(c: &Checking.Checking, node: u32, words: [u8]) {
+  if not TellTypes.start(&c, node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(.T047, at.start, at.end, words, TellRanges.quote(&c, at, "this"), "")
+  b.more(at.start, at.end, "\nplaceholder: true")
+}
+
+export positional fn no_fact(c: &Checking.Checking, node: u32) {
+  refused(
+    &c,
+    node,
+    "A fact compares sums of names and numbers, and {a} is something else\nhelp: Write a comparison such as `taken <= bag`, `start + count <= length(v)` or `result < n`. Join several with `and`.",
+  )
+}
+
+export positional fn memory_fact(c: &Checking.Checking, node: u32) {
+  refused(
+    &c,
+    node,
+    "A fact speaks of what a call hands over, and {a} reads memory\nhelp: Compare parameters, members of a struct that is passed by value, lengths of views, or `result`.",
+  )
+}
+
+export positional fn inner_fact(c: &Checking.Checking, node: u32) {
+  refused(
+    &c,
+    node,
+    "A struct's fact speaks of its own members, and {a} names a member of a member\nnote: Whoever writes the inner struct alone could not know of it.\nhelp: Say it in the inner struct, or keep the number here.",
+  )
+}
+
+export positional fn far_fact(c: &Checking.Checking, node: u32) {
+  refused(&c, node, "{a} counts too far for a fact\nnote: A fact has up to 4 names, each times at most 2147483647.")
+}
+
+export positional fn wide_fact(c: &Checking.Checking, node: u32) {
+  refused(
+    &c,
+    node,
+    "A fact speaks of whole and fixed-point numbers up to 64 bits, and {a} names another\nhelp: Compare the numbers that it is made from.",
+  )
+}
+
+/// A parameter of the function [node] has the name that its `where` has for what it returns.
+export positional fn named_result(c: &Checking.Checking, node: u32) {
+  let all = c.child(node, .Parameters)
+  var part = c.first(all)
+  while part != nowhere and c.word(part, 0) != "result" bound nowhere { part = c.after(all, part) }
+  if not TellTypes.start(&c, part) { return }
+  let from = c.tree.span(part).start
+  let b = &c.told.book
+  b.tell(
+    .T047,
+    from,
+    sat(from + 6),
+    "A parameter cannot be named `result` beside a `where` that says facts\nnote: There `result` is what the function returns.\nplaceholder: given",
+    "",
+    "",
+  )
+}
+
+export positional fn relation(c: &Checking.Checking, node: u32, type: u32, claim: Checking.Claim) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  let assignment = c.kind(node) == .Assign
+  b.tell(
+    .R021,
+    at.start,
+    at.end,
+    if assignment then "Cannot prove `{a}` of `{b}` after this assignment"
+        else "Cannot prove `{a}` for this value of `{b}`",
+    c.text(claim.said),
+    c.text(c.row(type).is.name),
+  )
+  b.more(
+    at.start,
+    at.end,
+    if assignment then "\nhelp: Check the relation before writing the member or replace the whole value.\nplaceholder: "
+        else "\nhelp: Check the relation before constructing the value or handle failure with `else`.\nplaceholder: 0",
+  )
+}
+
+// A default of a local type can be repaired at its declaration, even for a use inside a different type.
+positional fn declaration(c: &Checking.Checking, type: u32) -> u32 {
+  return first(for own in c.structs.used() where own.type == type { own.node }) else nowhere
+}
+
+export positional fn begins(c: &Checking.Checking, node: u32, type: u32, claim: Checking.Claim, tag: u32) {
+  let b = &c.told.book
+  let at = c.tree.span(node)
+  b.tell(
+    .R021,
+    at.start,
+    at.end,
+    "The initial values of `{a}` violate `{b}`",
+    c.text(c.row(type).is.name),
+    c.text(claim.said),
+  )
+  let parent = c.tree.parent(node)
+  if c.kind(parent) == .Assign {
+    let write = c.tree.span(parent)
+    b.more(
+      write.start,
+      write.end,
+      "\nhelp: Supply values that satisfy the relation or omit the assignment.\nplaceholder: ",
+    )
+    return
+  }
+  if tag != 0 {
+    // The variant with number zero needs a payload that can begin as zeros.
+    b.more(at.start, at.end, "\nhelp: Give number zero to a variant that needs no value.")
+    let choice = declaration(&c, tag)
+    var part = c.first(choice)
+    while part != nowhere bound nowhere {
+      if c.count(part) == 0 {
+        let empty = c.tree.span(part)
+        let start = c.start(c.first(choice))
+        b.a = b.source[empty.start..empty.end] else ""
+        b.more(start, start, "\nplaceholder: {a} ")
+        b.more(empty.start, empty.end, "\nplaceholder: ")
+        return
+      }
+      part = c.after(choice, part)
+    }
+  }
+  let decl = if c.kind(node) == .Fact then parent else declaration(&c, type)
+  let members = c.members(type)
+  let low = members[claim.first.of] else {
+    b.more(at.start, at.end, "\nhelp: Check the field defaults.\nplaceholder: 0")
+    return
+  }
+  var part = c.first(decl)
+  while part != nowhere bound nowhere {
+    if c.kind(part) == .Member and c.word(part, 0) == c.text(low.name) {
+      let where_ = c.tree.span(part)
+      b.more(where_.start, where_.end, "\nplace: member declared here")
+      let value = c.part(part, 1)
+      if value != nowhere and c.kind(value) != .Lineage {
+        let change = c.tree.span(value)
+        b.more(change.start, change.end, "\nhelp: Choose defaults that satisfy the relation together.\nplaceholder: 0")
+        return
+      }
+    }
+    part = c.after(decl, part)
+  }
+  b.more(
+    at.start,
+    at.end,
+    "\nhelp: Give the members initial values that satisfy the relation together.\nplaceholder: 0",
+  )
+}
+
+// Tells what is wrong with the clause [node] of a state, which goes with the edit.
+positional fn state_clause(c: &Checking.Checking, node: u32, code: Said.Code, words: [u8], said: [u8]) {
+  if not TellTypes.start(&c, node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(code, at.start, at.end, words, said, "")
+}
+
+export positional fn raw_state(c: &Checking.Checking, node: u32) {
+  state_clause(
+    &c,
+    node,
+    .T047,
+    "The state of a `raw` module can say nothing of its fields\nnote: Other code may write its memory beside the module's own.\nhelp: Ask for it where the fields are read.\nplaceholder: ",
+    "",
+  )
+}
+
+export positional fn part_of_field(c: &Checking.Checking, node: u32, claim: Checking.Claim) {
+  state_clause(
+    &c,
+    node,
+    .T047,
+    "The state says something of whole fields that are numbers, and `{a}` names a part of one\nhelp: Say it of a struct's members after the struct, or keep the numbers as fields of their own.\nplaceholder: ",
+    c.text(claim.said),
+  )
+}
+
+export positional fn state_begins(c: &Checking.Checking, node: u32, claim: Checking.Claim) {
+  state_clause(
+    &c,
+    node,
+    .R021,
+    "The start values of the state do not satisfy `{a}`\nhelp: Give the fields start values that do.\nplaceholder: ",
+    c.text(claim.said),
+  )
+}
+
+/// The state is not known to be as [claim] says where the node [node] takes that for granted, or behind the last
+/// statement of the function where [ends] says that. [when] tells which place that is.
+export positional fn state_kept(c: &Checking.Checking, node: u32, claim: Checking.Claim, ends: bool, when: [u8]) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  let start = if ends then sat(at.end - 1) else at.start
+  let b = &c.told.book
+  b.tell(
+    .R021,
+    start,
+    at.end,
+    "Cannot prove `{a}` of the state {b}\nnote: The fields may be written one after the other. Here the module's other code, and the next tick, take what the state says for granted.\nhelp: Write the fields so that it holds again, or ask for it first with an `if`.\nplaceholder: ",
+    c.text(claim.said),
+    when,
+  )
+}
+
+/// A script assigns with [node] to the field [name], of which the state says [claim].
+export positional fn script_writes(c: &Checking.Checking, node: u32, name: [u8], claim: Checking.Claim) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(c.target(node))
+  let all = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .R021,
+    at.start,
+    at.end,
+    "A script cannot write `{a}`, of which the state says `{b}`\nnote: A script goes on over many ticks, and what the state says has to hold in each.\nhelp: Write it in a function that takes `&State`, and call that from the script.",
+    name,
+    c.text(claim.said),
+  )
+  b.more(all.start, all.end, "\nplaceholder: ")
+}

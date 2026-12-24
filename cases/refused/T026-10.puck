@@ -1,0 +1,4 @@
+// edits mend it
+module Wrong
+// says T026 placeholder "without a length"
+struct Box { view: &[u8; 4] }

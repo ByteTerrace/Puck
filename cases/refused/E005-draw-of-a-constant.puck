@@ -1,0 +1,7 @@
+// A constant is worked out once, and no tick stands behind it.
+module Deck
+random sea
+state { s: u32 = 0 }
+// says E005 placeholder
+const first = next_random(sea)
+tick { s = next_random(sea) }

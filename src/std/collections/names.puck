@@ -1,0 +1,79 @@
+/// Numbers for names: the first text gets 0, and each new one the next. What is known by a name then lies in a list at
+/// that number, and two names are the same if their numbers are.
+///
+///     let names = stack(Names.Names)
+///     let key = names.number("width", &arena.source)
+///     if key == Names.nowhere { return none }
+///
+/// The names keep the views that they are given, and copy no text.
+module Names
+import Arenas
+import Growable
+import Indexes
+import Lists
+import Memory
+import MulCrc
+
+/// The names, by their numbers. If 0 is to mean no name, number the empty text first.
+export struct Names {
+  texts: Lists.List([u8])
+  index: Indexes.Index
+}
+
+/// The number that no name has: the source had no memory for one more.
+export const nowhere: u32 = greatest(u32)
+
+/// The number of the name [text], which stays readable for as long as these do, or [nowhere] if [from] has no memory.
+/// The names are then as they were.
+export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 {
+  let next: u32 in 0..=Indexes.most = n.texts.count else { return nowhere }
+  let found = Growable.find_or_insert_text(
+    into = &n.index,
+    text = text,
+    number = next,
+    same = (k) {
+      (n.texts.get(k) else "") == text
+    },
+    from = &from,
+  ) else { return nowhere }
+  if found == next and not Growable.push(to = &n.texts, item = text, from = &from) {
+    // A number without a text would be given again, to another name.
+    let _ = n.index.remove(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, same = (k) { k == next })
+    return nowhere
+  }
+  return found
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Names)
+  let first = names.number("width", &arena.source)
+  let other = names.number("height", &arena.source)
+  first == 0 and other == 1
+  names.number("width", &arena.source) == first
+  names.text(first) == "width" and names.text(other) == "height"
+}
+
+example {
+  // Memory for the 16 slots of the index, and for no text.
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 136]))
+  let names = stack(Names)
+  names.number("first", &arena.source) == nowhere
+  length(names.index.slots) == 16 and names.index.count == 0
+}
+
+example {
+  // The hashes of these two have the same high half, so only the texts themselves tell them apart.
+  let first = MulCrc.hash(data = "hdmi", seed = 0)
+  first >> 32 == MulCrc.hash(data = "obta", seed = 0) >> 32
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Names)
+  names.number("hdmi", &arena.source) == 0 and names.number("obta", &arena.source) == 1
+  names.index.seed == 0
+}
+
+/// The name with [number].
+export positional fn text(n: &Names, number: u32) -> [u8] { return n.texts.get(number) else "" }

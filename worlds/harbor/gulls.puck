@@ -1,0 +1,32 @@
+/// A gull that sits on the highest boat. The boats are another world's.
+module Gulls
+import Boats
+
+input heights: [fixed64; Boats.count]?
+
+state {
+  perch: u32 in 0..Boats.count = 0
+  flights: u32 = 0
+}
+
+tick {
+  let boats = heights else { return }      // No boat is in sight yet.
+  var best: u32 in 0..Boats.count = perch
+  for i in 0..Boats.count { if boats[i] > boats[best] { best = i } }
+  if best != perch { wrap(flights += 1) }
+  perch = best
+}
+
+example {
+  let own = stack(State)
+  let boats = stack([fixed64; Boats.count])
+  boats[2] = 1.5
+  tick(own = &own, heights = boats)
+  own.perch == 2
+
+  // The gull stays where it is while boats lie equally high.
+  boats[0] = 1.5
+  tick(own = &own, heights = boats)
+  own.perch == 2
+  own.flights == 1
+}

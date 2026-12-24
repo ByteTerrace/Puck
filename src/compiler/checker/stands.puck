@@ -1,0 +1,588 @@
+/// Where a script can stand, and what the state keeps of it there.
+///
+///     script tour(least: u32) {
+///       var n: u32 = 0
+///       while true { wait 1 second  n = wrap(n + least) }     // `at` is `seconds_1_of_1`, which holds `least` and `n`
+///     }
+///
+/// Whoever goes on behind a `wait` finds there what a statement behind it can still read, also in another turn of a
+/// loop around it. The variant for the `wait` holds that. Its name comes from the words of the `wait` alone, so another
+/// time is no other place, and neither is another line.
+///
+/// All of this follows from the text and the types that it names, before the checker looks at any statement.
+module Stands
+import Asks
+import Bounds
+import Checking
+import Clauses
+import Expressions
+import Handed
+import Lists
+import Matches
+import Payloads
+import Pir
+import Records
+import Rows
+import Scripts
+import Sha256
+import Spans
+import TellTypes
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+// How many waits have a number in one byte.
+const most_waits: u32 = 254
+
+// The most characters of what a `wait` says in the name of its variant, and how many digits stand for the rest.
+const most_said: u32 = 40
+const digits: u32 = 8
+
+/// The name of a variable that holds the tick at which a `wait` inside an `until` is over. Such a script goes on in
+/// each tick, to ask whether the `until` is.
+export const wakes: [u8] = "'wake"
+
+// How the name of the tick begins at which an `until` ends that says a time. Behind it stands how many are around it.
+const until_name: [u8] = "'until"
+
+const end_name: [u8] = "'end"
+
+// ---- What stands in the text
+
+/// Finds the `wait`s of the script [nth], and the variables that each keeps.
+export positional fn find(c: &Checking.Checking, nth: u32) {
+  let own = c.scripts.get(nth) else { return }
+  let up = parents(&c, own.node)
+  let end = max(own.node, c.tree.node(own.node).next)
+  let block = c.child(own.node, .Block)
+  let scope = c.scopes.count
+  let waits = c.rests.count
+  let given = c.child(own.node, .Parameters)
+  var one = if given == nowhere then nowhere else c.first(given)
+  while one != nowhere bound nowhere {
+    if one != own.led and one != own.named { declared(&c, c.name(c.word(one, 0)), one, block, end, .parameter) }
+    one = c.after(given, one)
+  }
+  for at in own.node..end {
+    let kind = c.kind(at)
+    if kind == .Let or kind == .Var {
+      variables(&c, up, own.node, at)
+    } else if is_ground(&c, up, own.node, at) {
+      if kind == .For { counter(&c, at) }
+      if kind == .Until { deadline(&c, up, own.node, at) }
+      if kind == .Wait { c.kept.push(&c.rests, Checking.Stand(node = at)) }
+      let held = if kind == .Arm then Matches.names(&c, at) else 0
+      if held != 0 { declared(&c, held, at, at, c.tree.node(at).next, .unsaid) }
+    }
+  }
+  if let row = &c.scripts.used()[nth] {
+    row.scope = Spans.since(at = scope, end = c.scopes.count)
+    row.waits = Spans.since(at = waits, end = c.rests.count)
+    if row.waits.count > most_waits { c.stop(.at_most_254_waits, own.node) }
+    for k in 0..row.waits.count { keep(&c, up, row, wrap(waits + k)) }
+  }
+}
+
+// For each node of the script [script] the one that it is a part of.
+positional fn parents(c: &Checking.Checking, script: u32) -> [u32] {
+  let end = max(script, c.tree.node(script).next)
+  let up: &[u32] = c.kept.zeros(end - script)
+  for at in script..end {
+    var part = c.first(at)
+    while part != nowhere bound nowhere {
+      up[wrap(part - script)] = at else { break }
+      part = c.after(at, part)
+    }
+  }
+  return up
+}
+
+// Whether a script can go on in [node], since nothing but blocks, loops and choices stands around it in [script].
+positional fn is_ground(c: &Checking.Checking, up: [u32], script: u32, node: u32) -> bool {
+  var at = node
+  while at != script bound nowhere {
+    let over = up[wrap(at - script)] else { return false }
+    let kind = c.kind(over)
+    let is_first = at == wrap(over + 1)
+    let is_last = c.tree.node(at).next == c.tree.node(over).next
+    let goes = kind == .Block
+        or (kind == .Match and not is_first)
+        or ((kind == .Arm or kind == .Script) and c.kind(at) == .Block)
+        or ((kind == .If or kind == .Until) and not is_first)
+        or ((kind == .For or kind == .While) and is_last)
+    if not goes { return false }
+    at = over
+  }
+  return true
+}
+
+// Notes that [name] stands for something in [home], from the node [node] on to before [end].
+positional fn declared(c: &Checking.Checking, name: u32, node: u32, home: u32, end: u32, sort: Checking.Declares) {
+  if c.names.text(name) == "_" { return }
+  c.kept.push(&c.scopes, Checking.Scoped(name = name, node = node, home = home, end = end, sort = sort))
+}
+
+// The names of the `let` or `var` [node], which stands in a block, or asks in an `if` and is known in its first block.
+positional fn variables(c: &Checking.Checking, up: [u32], script: u32, node: u32) {
+  let home = up[wrap(node - script)] else { return }
+  let is_asked = c.kind(home) == .If
+  if (not is_asked and c.kind(home) != .Block) or not is_ground(&c, up, script, home) { return }
+  let end = c.tree.node(if is_asked then c.part(home, 1) else home).next
+  let group = c.child(node, .Bindings)
+  if group == nowhere {
+    let first = c.first(node)
+    let is_typed = Expressions.is_type(c.kind(first)) and c.count(node) > 1
+    declared(&c, c.name(c.word(node, 1)), node, home, end, if is_typed then .variable else .unsaid)
+    return
+  }
+  let all = c.tree.node(group)
+  for k in all.first..max(all.first, all.end) {
+    if c.tree.tokens.token(k).kind == .Name {
+      declared(&c, c.name(c.tree.tokens.text(k)), node, home, end, .unsaid)
+    }
+  }
+}
+
+// The counter of the `for` [node], and where it ends if that is no number of the source.
+positional fn counter(c: &Checking.Checking, node: u32) {
+  let end = c.tree.node(node).next
+  let name = c.name(c.word(node, 1))
+  let last = ends_of(&c, node).b
+  declared(&c, name, node, node, end, if last == nowhere then .unsaid else .counter)
+  if last != nowhere and not Expressions.is_untyped(&c, last) { declared(&c, name, node, node, end, .end) }
+}
+
+// Where a loop begins to count, and where it ends.
+positional struct Two { a: u32 b: u32 }
+
+positional fn ends_of(c: &Checking.Checking, node: u32) -> Two {
+  let first = c.first(node)
+  let low = if Expressions.is_type(c.kind(first)) then c.after(node, first) else first
+  let high = c.after(node, low)
+  return if high == nowhere or c.kind(high) == .Block then (nowhere, nowhere) else (low, high)
+}
+
+/// Whether the `for` [node] counts from one number to another.
+export positional fn is_counting(c: &Checking.Checking, node: u32) -> bool { return ends_of(&c, node).b != nowhere }
+
+/// The name of the variable that holds where the `for` [node] ends.
+export positional fn end_of(c: &Checking.Checking, node: u32) -> u32 {
+  return Records.number_name(&c, c.name(end_name), node)
+}
+
+// What the `until` [node] keeps while its body runs.
+positional fn deadline(c: &Checking.Checking, up: [u32], script: u32, node: u32) {
+  let around = untils(&c, up, script, node)
+  let end = c.tree.node(c.part(node, 1)).next
+  if around == 0 { declared(&c, c.name(wakes), node, node, end, .tick) }
+  if is_timed(&c, node) { declared(&c, deadline_of(&c, wrap(around + 1)), node, node, end, .tick) }
+}
+
+// The name of the variable that holds when an `until` ends around whose body [nth] of such stand, with its own.
+positional fn deadline_of(c: &Checking.Checking, nth: u32) -> u32 {
+  return c.name(c.kept.joined([until_name, c.kept.decimal(nth)]))
+}
+
+/// The name of the variable that holds when the `until` [node] of the script [own] ends, which says a time.
+export positional fn deadline_at(c: &Checking.Checking, own: Checking.Script, node: u32) -> u32 {
+  for k in 0..own.scope.count {
+    let one = c.scopes.get(own.scope.at + k) else { break }
+    if one.node == node and one.sort == .tick and c.names.text(one.name) != wakes { return one.name }
+  }
+  return 0
+}
+
+// In how many bodies of `until`s the node [node] stands.
+positional fn untils(c: &Checking.Checking, up: [u32], script: u32, node: u32) -> u32 {
+  var count: u32 = 0
+  var at = node
+  while at != script bound nowhere {
+    let over = up[wrap(at - script)] else { break }
+    if c.kind(over) == .Until and at == c.part(over, 1) { wrap(count += 1) }
+    at = over
+  }
+  return count
+}
+
+/// Whether the `until` [node] says a time, and no condition.
+export positional fn is_timed(c: &Checking.Checking, node: u32) -> bool { return Scripts.unit(&c, node) != "" }
+
+/// Whether the `wait` [node] asks a condition.
+export positional fn asks(c: &Checking.Checking, node: u32) -> bool { return c.word(node, 1) == "until" }
+
+// Notes what the script [own] keeps at its `wait` [at], of [Checking.Checking.rests].
+positional fn keep(c: &Checking.Checking, up: [u32], own: Checking.Script, at: u32) {
+  let wait = (c.rests.get(at) else Checking.Stand()).node
+  let from = c.stays.count
+  for k in 0..own.scope.count {
+    let one = c.scopes.get(own.scope.at + k) else { break }
+    if one.node > wait or wait >= one.end or not is_kept(&c, up, own.node, wait, one) { continue }
+    c.kept.push(&c.stays, Checking.Keep(scoped = wrap(own.scope.at + k), name = member(&c, one, from)))
+  }
+  if let stand = &c.rests.used()[at] { stand.kept = Spans.since(at = from, end = c.stays.count) }
+}
+
+// Whether something can still read or write [one] once the script goes on behind [wait].
+positional fn is_kept(c: &Checking.Checking, up: [u32], script: u32, wait: u32, one: Checking.Scoped) -> bool {
+  if one.sort != .variable and one.sort != .parameter and (one.sort != .unsaid or c.kind(one.node) == .For) {
+    return true
+  }
+  let name = c.names.text(one.name)
+  // What a condition reads is read whenever that is asked.
+  let from = if asks(&c, wait) then wait else c.tree.node(wait).next
+  for node in script..max(script, one.end) {
+    if c.kind(node) != .Name or c.word(node, 0) != name or not needs(&c, up, script, node) { continue }
+    if node >= from or is_again(&c, up, script, wait, one.node, node) { return true }
+  }
+  return false
+}
+
+// Whether the name [node] needs what it names to be there: it reads or writes that, and does not only name what is
+// called or bound.
+positional fn needs(c: &Checking.Checking, up: [u32], script: u32, node: u32) -> bool {
+  let over = up[wrap(node - script)] else { return false }
+  let kind = c.kind(over)
+  let is_first = node == wrap(over + 1)
+  return kind != .Arm and kind != .Bindings and not (is_first and kind == .Invoke)
+}
+
+// Whether a loop that stands around [wait] and behind [from] runs [node] again.
+positional fn is_again(c: &Checking.Checking, up: [u32], script: u32, wait: u32, from: u32, node: u32) -> bool {
+  var at = wait
+  while at != script bound nowhere {
+    let over = up[wrap(at - script)] else { break }
+    if over <= from { break }
+    let kind = c.kind(over)
+    // A `for` works out its ends once. An `until` asks its condition at each `wait` in its body.
+    let part = if kind == .While then over
+        else if kind == .For then at
+        else if kind == .Until and at == c.part(over, 1) then c.first(over)
+        else nowhere
+    if part != nowhere and part <= node and node < c.tree.node(part).next { return true }
+    at = over
+  }
+  return false
+}
+
+// What the member is called that keeps [one], beside those from [from] on.
+positional fn member(c: &Checking.Checking, one: Checking.Scoped, from: u32) -> u32 {
+  let name = c.names.text(one.name)
+  let line = stack(Lists.List(u8))
+  for byte in name { c.kept.push(&line, if byte == '\'' then '_' else byte) }
+  if one.sort == .end {
+    let is_reached = c.tree.tokens.text(c.tree.node(ends_of(&c, one.node).a).end) == "..="
+    c.kept.push_all(&line, if is_reached then "_last" else "_end")
+  }
+  while any(for k in from..max(from, c.stays.count) {
+    c.text((c.stays.get(k) else Checking.Keep()).name) == line.used()
+  }) bound nowhere {
+    // A room that has no more would leave the name as it is.
+    if c.kept.short { break }
+    c.kept.push(&line, '_')
+  }
+  return c.run(line.used())
+}
+
+// ---- What the state has for it
+
+/// Whether the member that the script [nth] is needs the type that [node] says: that of what a start gives, of what it
+/// returns, or of a variable that it keeps at some `wait`.
+export positional fn is_member(c: &Checking.Checking, nth: u32, node: u32) -> bool {
+  let own = c.scripts.get(nth) else { return false }
+  let given = c.child(own.node, .Parameters)
+  var one = c.first(own.node)
+  while one != nowhere bound nowhere {
+    if one == node and one != given and c.kind(one) != .Block { return true }
+    one = c.after(own.node, one)
+  }
+  one = if given == nowhere then nowhere else c.first(given)
+  while one != nowhere bound nowhere {
+    if one != own.led and one != own.named and c.part(one, 0) == node { return true }
+    one = c.after(given, one)
+  }
+  return any(for k in 0..own.scope.count { says_type(&c, own, wrap(own.scope.at + k), node) })
+}
+
+// Whether [node] is the type of the variable [at] of the script [own], which that keeps.
+positional fn says_type(c: &Checking.Checking, own: Checking.Script, at: u32, node: u32) -> bool {
+  let one = c.scopes.get(at) else { return false }
+  return one.sort == .variable and c.part(one.node, 0) == node and is_held(&c, own, at)
+}
+
+// Whether the script [own] keeps the name [at] of [Checking.Checking.scopes] at some `wait`.
+positional fn is_held(c: &Checking.Checking, own: Checking.Script, at: u32) -> bool {
+  for k in 0..own.waits.count {
+    let kept = (c.rests.get(own.waits.at + k) else Checking.Stand()).kept
+    if any(for nth in 0..kept.count { (c.stays.get(kept.at + nth) else Checking.Keep()).scoped == at }) {
+      return true
+    }
+  }
+  return false
+}
+
+/// The member of the state, or of the struct whose script it is, that the script [nth] is. All types that it names are
+/// known.
+export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
+  let own = &c.scripts.used()[nth] else { return Types.Part() }
+  let types = &c.types[0] else { return Types.Part() }
+  let name = c.names.text(own.name)
+  head(&c, &own)
+  for k in 0..own.scope.count {
+    let at: u32 = wrap(own.scope.at + k)
+    let one = c.scopes.get(at) else Checking.Scoped()
+    // A variable of a struct that nobody keeps says nothing here, and may be of the one that this is a member of.
+    let is_idle = one.sort == .variable and c.kind(c.part(one.node, 0)) == .NamedType and not is_held(&c, own, at)
+    let type = if is_idle then 0 else type_of(&c, own, one)
+    if let row = &c.scopes.used()[at] { row.type = type }
+  }
+  let places: &[Types.Part] = c.kept.zeros(Scripts.first_wait + u64(own.waits.count))
+  for k in 0..length(places) {
+    let number = c.limit(k)
+    if k == Scripts.idle {
+      places[k] = Types.Part(name = c.run("none"), number = number)
+      continue
+    }
+    let from = c.fields.count
+    if k == Scripts.begins {
+      for param in c.params_of(own.takes) {
+        c.kept.push(&c.fields, Types.Part(name = c.run(c.names.text(param.name)), type = param.type.type))
+      }
+    } else {
+      let stand = c.rests.get(u64(own.waits.at) + (k - Scripts.first_wait)) else Checking.Stand()
+      for nth_kept in 0..stand.kept.count {
+        let one = c.stays.get(stand.kept.at + nth_kept) else Checking.Keep()
+        let type = (c.scopes.get(one.scoped) else Checking.Scoped()).type
+        if type != 0 { c.kept.push(&c.fields, Types.Part(name = one.name, type = type)) }
+      }
+    }
+    let key = if k == Scripts.begins then c.run("start") else key(&c, own, u32(k - Scripts.first_wait))
+    places[k] = holding(&c, key, number, from)
+    c.fields.truncate(from)
+  }
+  if not c.goes_on() { return Types.Part() }
+  let choice = c.entered(Types.Type(
+    form = .choice,
+    kind = .u8,
+    name = c.run(c.names.text(Handed.joined(&c, name, "'at", ""))),
+    home = c.run(""),
+    parts = types.enter_parts(places),
+  ))
+  let from = c.fields.count
+  c.kept.push(&c.fields, Types.Part(name = c.run("due"), type = c.plain(.u64)))
+  c.kept.push(&c.fields, Types.Part(name = c.run("at"), type = choice))
+  if own.gives.type != 0 {
+    // None is an answer too, if the script says so.
+    let answer = if Payloads.is_optional(&c, own.gives.type) then Payloads.nested(&c, own.gives.type)
+        else Payloads.optional_type(&c, own.gives.type, own.node)
+    c.kept.push(&c.fields, Types.Part(name = c.run(Scripts.answer), type = answer))
+  }
+  own.type = c.entered(Types.Type(
+    form = .record,
+    name = c.run(c.names.text(Handed.joined(&c, name, Rows.script_suffix, ""))),
+    home = c.run(""),
+    parts = types.enter_parts(c.fields.used()[from..max(from, c.fields.count)] else []),
+  ))
+  c.fields.truncate(from)
+  return Types.Part(name = c.run(name), type = own.type)
+}
+
+// Notes what a start gives the script [own], and what it returns.
+positional fn head(c: &Checking.Checking, own: &Checking.Script) {
+  own.takes.at = c.params.count
+  var part = c.first(own.node)
+  while part != nowhere and c.goes_on() bound nowhere {
+    if c.kind(part) == .Parameters {
+      var one = c.first(part)
+      while one != nowhere bound nowhere {
+        if one == own.led or one == own.named {
+          one = c.after(part, one)
+          continue
+        }
+        let type = Expressions.said(&c, c.part(one, 0))
+        if c.goes_on() and not can_keep(&c, type.type) {
+          if own.is_exported { TellTypes.crossing(&c, c.first(one)) } else { TellTypes.script_kept(&c, c.first(one)) }
+          if c.why == .fault and c.row(type.type).is.form == .view { bounds_of(&c, own, one) }
+        } else if c.goes_on() and c.row(type.type).is.facts != 0 {
+          TellTypes.script_condition(&c, one)
+        }
+        c.kept.push(&c.params, Checking.Param(name = c.name(c.word(one, 0)), type = type))
+        one = c.after(part, one)
+      }
+    } else if c.kind(part) == .Fact {
+      if own.is_exported {
+        TellTypes.clause(&c, own.node, true)
+        break
+      }
+      own.takes.count = sat(c.params.count - own.takes.at)
+      Clauses.script(&c, &own, part)
+    } else if c.kind(part) != .Block {
+      own.gives = Expressions.said(&c, part)
+    }
+    part = c.after(own.node, part)
+  }
+  own.takes.count = sat(c.params.count - own.takes.at)
+  Asks.note_script(&c, &own)
+}
+
+// The parameter cannot be stored. Its type is still known for a loop whose counter the state would keep.
+positional fn bounds_of(c: &Checking.Checking, own: Checking.Script, param: u32) {
+  let word = c.word(param, 0)
+  let stop = c.where
+  for k in 0..own.scope.count {
+    let loop_ = c.scopes.get(own.scope.at + k) else { break }
+    if loop_.sort != .counter { continue }
+    let ends = ends_of(&c, loop_.node)
+    for side in 0..2 {
+      let at = if side == 0 then ends.a else ends.b
+      if c.kind(at) != .Name or c.word(at, 0) != word { continue }
+      c.why = .none
+      TellTypes.script_bound(&c, at)
+    }
+  }
+  c.where = stop
+}
+
+// Whether the state can keep a value of [type].
+positional fn can_keep(c: &Checking.Checking, type: u32) -> bool { return c.row(type).traits & .kept == .kept }
+
+// The variant [name] that holds the members from [from] on of [Checking.Checking.fields], if there is one.
+positional fn holding(c: &Checking.Checking, name: u32, number: u32, from: u32) -> Types.Part {
+  let types = &c.types[0] else { return Types.Part() }
+  let parts = c.fields.used()[from..max(from, c.fields.count)] else []
+  if length(parts) == 0 or not c.goes_on() { return Types.Part(name = name, number = number) }
+  let type = c.entered(Types.Type(
+    form = .record,
+    name = c.run(c.names.text(Handed.joined(&c, c.text(name), "'kept", ""))),
+    home = c.run(""),
+    parts = types.enter_parts(parts),
+  ))
+  var one = Payloads.begins(&c, Types.Part(name = name, type = type, number = number))
+  // No source makes a value of it, so none leaves this out.
+  one.begins = 0
+  return one
+}
+
+// The type with which the state keeps [one], a name in the script [own], or 0 if the source does not say it.
+positional fn type_of(c: &Checking.Checking, own: Checking.Script, one: Checking.Scoped) -> u32 {
+  if one.sort == .unsaid or not c.goes_on() { return 0 }
+  if one.sort == .tick { return c.plain(.u64) }
+  if one.sort == .counter or one.sort == .end { return counting(&c, own, one) }
+  let type = Expressions.said(&c, c.part(one.node, 0)).type
+  return if can_keep(&c, type) then type else 0
+}
+
+// What a declaration alone says of where a loop begins or ends.
+struct Rough { type: u32 = 0 is_known: bool = false range: Bounds.Range = Bounds.Range() }
+
+// The type of the counter of a loop with the range of its two ends, or that of where it ends.
+positional fn counting(c: &Checking.Checking, own: Checking.Script, one: Checking.Scoped) -> u32 {
+  let ends = ends_of(&c, one.node)
+  let first = rough(&c, own, one.node, ends.a)
+  let last = rough(&c, own, one.node, ends.b)
+  let said = c.first(one.node)
+  let is_low = (first.is_known and first.range.low.near() < 0) or (last.is_known and last.range.low.near() < 0)
+  let type = if Expressions.is_type(c.kind(said)) then Expressions.said(&c, said).type
+      else if first.type != 0 then first.type
+      else if last.type != 0 then last.type
+      else c.plain(if is_low then .i32 else .u32)
+  let is = c.row(type).is
+  if is.form != .plain or is.lanes != 1 or not is.kind.is_integer() { return 0 }
+  let full = Bounds.full(is.kind)
+  let from = if first.is_known then first.range else full
+  let to = if last.is_known then last.range else full
+  let is_reached = c.tree.tokens.text(c.tree.node(ends.a).end) == "..="
+  let past: i256 = if one.sort == .end or is_reached then 0 else -1
+  let low = if one.sort == .end then to.low else from.low
+  let fits = Bounds.Range(low = low.greater(full.low), high = to.high.more(past).lesser(full.high))
+  if fits.is_empty() or fits == full { return c.plain(is.kind) }
+  return c.entered(Types.Type(
+    form = .plain,
+    kind = is.kind,
+    lanes = 1,
+    low = c.limit(fits.low.at),
+    high = c.limit(fits.high.at),
+  ))
+}
+
+// What is said of [node], where the loop [loop_] of the script [own] begins or ends: a number of the source, or the
+// limits of a variable or of a field of the state.
+positional fn rough(c: &Checking.Checking, own: Checking.Script, loop_: u32, node: u32) -> Rough {
+  if Expressions.is_untyped(&c, node) {
+    let found = Expressions.expression(&c, node, Checking.Want())
+    return Rough(is_known = found.gives == .whole and found.range.is_one(), range = found.range)
+  }
+  if c.kind(node) != .Name { return Rough() }
+  let name = c.word(node, 0)
+  var type: u32 = 0
+  var is_found = false
+  for k in 0..own.scope.count {
+    let one = c.scopes.get(own.scope.at + k) else { break }
+    let is_there = one.node < loop_ and loop_ < one.end and one.sort != .end
+    if not is_there or c.names.text(one.name) != name { continue }
+    // Those before the loop were looked at before it.
+    is_found = true
+    type = one.type
+  }
+  if not is_found {
+    let state = c.child(c.child(0, .Module), .State)
+    var field = if state == nowhere then nowhere else c.first(state)
+    while field != nowhere bound nowhere {
+      if c.kind(field) == .Field and c.word(field, 0) == name {
+        type = Expressions.said(&c, c.part(field, 0)).type
+        break
+      }
+      field = c.after(state, field)
+    }
+  }
+  let is = c.row(type).is
+  if type == 0 or is.form != .plain or is.lanes != 1 or not is.kind.is_integer() { return Rough() }
+  return Rough(type = c.plain(is.kind), is_known = true, range = c.limits(type))
+}
+
+// ---- The names of the places
+
+// The name of the variant for the `wait` at [nth] of the script [own]: what it says, and which one of those that say the
+// same it is, so that none is taken for its neighbour where one comes or goes.
+positional fn key(c: &Checking.Checking, own: Checking.Script, nth: u32) -> u32 {
+  let words = said(&c, (c.rests.get(own.waits.at + nth) else Checking.Stand()).node)
+  var here: u32 = 0
+  var all: u32 = 0
+  for k in 0..own.waits.count {
+    if said(&c, (c.rests.get(own.waits.at + k) else Checking.Stand()).node) == words {
+      wrap(all += 1)
+      if k <= nth { wrap(here += 1) }
+    }
+  }
+  return c.run(c.kept.joined([words, "_", c.kept.decimal(here), "_of_", c.kept.decimal(all)]))
+}
+
+// What the `wait` [node] says, without its numbers. A long text ends with digits that stand for all of it.
+positional fn said(c: &Checking.Checking, node: u32) -> [u8] {
+  let whole = c.tree.node(node)
+  let line = stack(Lists.List(u8))
+  let what = if asks(&c, node) then "until" else if Scripts.counts_seconds(&c, node) then "seconds" else "ticks"
+  c.kept.push_all(&line, what)
+  for k in wrap(whole.first + 1)..max(wrap(whole.first + 1), whole.end) {
+    let word = c.tree.tokens.text(k)
+    if c.tree.tokens.token(k).kind != .Name or Scripts.is_unit(word) or word == "until" { continue }
+    c.kept.push(&line, '_')
+    c.kept.push_all(&line, word)
+  }
+  let text = line.used()
+  if length(text) <= most_said { return text }
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash_software(data = text, out = digest)
+  return c.kept.joined([text[0..most_said - digits - 1], "_", c.kept.hex(digest[0..digits / 2])])
+}
+
+// ---- What code does with it
+
+/// The number of the place where the script [own] stands while it waits at [node], or 0 if nothing can go on there.
+export positional fn number(c: &Checking.Checking, own: Checking.Script, node: u32) -> u32 {
+  for k in 0..own.waits.count {
+    if (c.rests.get(own.waits.at + k) else Checking.Stand()).node == node {
+      return wrap(Scripts.first_wait + k)
+    }
+  }
+  return 0
+}

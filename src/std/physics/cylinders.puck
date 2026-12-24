@@ -1,0 +1,174 @@
+/// Solid circular cylinders centered on the y axis, spanning from negative to positive half-height along y. Each lane
+/// of every result is the exact value rounded once, halves to even.
+module Cylinders
+import Boxes
+
+const one_raw = raw(fixed64(1))
+
+// Maximum distance of 2^14 m for query coordinates, cylinder radius, and cylinder half-height. At twice that, four times
+// the square of a radius in raw steps would no longer fit in an `i64`.
+const reach = 1 << 14
+const most: i64 = raw(fixed64(reach))
+
+/// Returns `at * r / |at|` in raw steps, each lane rounded once: [at] moved onto the circle of radius [r], or `(0, 0)`
+/// where [at] is that. Exact half-integers cannot occur.
+export fn project_to_circle(at: i64x2 in -most..=most, r: i64 in 0..=most) -> i64x2 in -most..=most {
+  return project(at = at, square = max(sum(at * at), 1), r = r)
+}
+
+// The same for the squared length [square] of [at].
+fn project(at: i64x2 in -most..=most, square: i64 in 1.., r: i64 in 0..=most) -> i64x2 in -most..=most {
+  let scale = 4 * r * r
+  return (projected(a = at.x, square = square, scale = scale), projected(a = at.y, square = square, scale = scale))
+}
+
+// `a * r / sqrt(square)`, where [scale] is `4 * r^2`.
+fn projected(a: i64 in -most..=most, square: i64 in 1.., scale: i64 in 0..=4 * most * most) -> i64 in -most..=most {
+  let wa = u128(abs(a))
+  // Twice the exact coordinate lies in [m, m + 1), since isqrt(floor(q)) == floor(sqrt(q)). It is never an odd integer:
+  // if it is an integer, c = sqrt(a^2 + b^2) is rational with an integer square, hence an integer. In every Pythagorean
+  // triple (|a|, |b|, c), c has at most as many factors of 2 as |a|, so 2*|a|*r/c is even. Without halves to break,
+  // rounding to nearest always yields (m + 1) / 2.
+  let m = min(isqrt(wa * wa * u128(scale) / u128(square)), 2 * u128(most))
+  let k = (m + 1) / 2
+  return if a < 0 then -k else k
+}
+
+// Turns [v] around the y axis by a quarter.
+positional fn turned(v: fixed64x3 in -reach..=reach) -> fixed64x3 in -reach..=reach { return (-v.z, v.y, v.x) }
+
+/// Returns the point in the cylinder nearest [point], rounding each lane once from the exact value. Points inside the
+/// cylinder return unchanged.
+export fn closest_point(
+  radius: fixed64 in 0..=reach,
+  half: fixed64 in 0..=reach,
+  point: fixed64x3 in -reach..=reach,
+) -> fixed64x3 in -reach..=reach {
+  let y = clamp(point.y, -half, half)
+  let at = raw((point.x, point.z))
+  let r = raw(radius)
+  let square = sum(at * at)
+  if square <= r * r { return (point.x, y, point.z) }
+  let wall = project(at = at, square = square, r = r)
+  return (from_raw(wall.x), y, from_raw(wall.y))
+}
+
+property(radius: fixed64 in 0..=reach, half: fixed64 in 0..=reach, point: fixed64x3 in -reach..=reach) {
+  let n = closest_point(radius = radius, half = half, point = point)
+  n.y == clamp(point.y, -half, half)
+  let at = raw((point.x, point.z))
+  let r = raw(radius)
+  if sum(at * at) <= r * r { n.x == point.x and n.z == point.z } else { rounded(k = (n.x, n.z), at = at, r = r) }
+}
+
+identity(radius: fixed64 in 0..=reach, half: fixed64 in 0..=reach, point: fixed64x3 in -reach..=reach) {
+  closest_point(radius = radius, half = half, point = -point) == -closest_point(
+        radius = radius,
+        half = half,
+        point = point,
+      )
+  closest_point(radius = radius, half = half, point = turned(point)) == turned(closest_point(
+        radius = radius,
+        half = half,
+        point = point,
+      ))
+}
+
+example {
+  // Beside the wall, above the top cap, and inside.
+  closest_point(radius = 1, half = 2, point = (3, 0, 0)) == (1, 0, 0)
+  closest_point(radius = 1, half = 2, point = (0, 5, -4)) == (0, 2, -1)
+  closest_point(radius = 1, half = 2, point = (0.5, -1, 0.5)) == (0.5, -1, 0.5)
+  // On the 3-4-5 diagonal: radius 5 is exact; radius 1 yields (0.6, 0.8) rounded once.
+  closest_point(radius = 5, half = 1, point = (6, 3, 8)) == (3, 1, 4)
+  closest_point(radius = 1, half = 1, point = (3, 0, 4)) == (from_raw(39322), 0, from_raw(52429))
+  // Just outside the unit circle along the diagonal.
+  closest_point(radius = 1, half = 1, point = (0.7072, 0, 0.7072)) == (from_raw(46341), 0, from_raw(46341))
+}
+
+// Gallery model, not recorded: a walking body's sphere or capsule end against a nearby pillar
+// (docs/reference/physics.md:353). Radius is 0.1..=2 m, half-height is 0.25..=4 m, and point coordinates are -6..=6 m.
+workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -6..=6) {
+  closest_point(radius = radius, half = half, point = point)
+}
+
+/// Returns the shortest exit from [point] through the cylinder's wall or nearer cap, or `none` if [point] is outside.
+/// Both depth and normal lanes are exact values rounded once. Ties prefer a cap over the wall, the upper cap at y = 0,
+/// and +x on the axis when exiting through the wall.
+export fn shortest_exit(
+  radius: fixed64 in 0..=reach,
+  half: fixed64 in 0..=reach,
+  point: fixed64x3 in -reach..=reach,
+) -> Boxes.Exit? {
+  let at = raw((point.x, point.z))
+  let square = sum(at * at)
+  let r = raw(radius)
+  let cap = half - abs(point.y)
+  if square > r * r or cap < 0 { return none }
+  // The cap is as near as the wall, or nearer, where `|(x, z)| <= r - cap`.
+  let rest = r - raw(cap)
+  if rest >= 0 and square <= rest * rest {
+    return Boxes.Exit(depth = cap, normal = (0, if point.y < 0 then -1 else 1, 0))
+  }
+  if square <= 0 { return Boxes.Exit(depth = radius, normal = (1, 0, 0)) }
+  // Round-to-nearest-even is symmetric, so subtracting the rounded length from exact radius yields a correctly rounded depth.
+  let length = sqrt(point.x * point.x + point.z * point.z)
+  let out = project(at = at, square = square, r = one_raw)
+  return Boxes.Exit(depth = radius - length, normal = (from_raw(out.x), 0, from_raw(out.y)))
+}
+
+property(radius: fixed64 in 0..=4, half: fixed64 in 0..=4, point: fixed64x3 in -5..=5) {
+  let at = raw((point.x, point.z))
+  let square = sum(at * at)
+  let r = raw(radius)
+  let gap = raw(half - abs(point.y))
+  // Returns none exactly when the point is outside. Inside the cylinder, nearest returns the point itself.
+  let e = shortest_exit(radius = radius, half = half, point = point) else { return square > r * r or gap < 0 }
+  square <= r * r and gap >= 0
+  closest_point(radius = radius, half = half, point = point) == point
+  // Whether the wall is no nearer than a cap: `|(x, z)| <= r - cap`.
+  (e.normal.y != 0) == (r >= gap and square <= (r - gap) * (r - gap))
+  if e.normal.y != 0 {
+    // Out through the nearer cap, along y.
+    e.normal == (0, if point.y < 0 then -1 else 1, 0) and raw(e.depth) == gap
+  } else {
+    // Depth rounded once from r - |(x, z)|, and normal lanes rounded once.
+    let depth: i64 in 0..=4 * one_raw = raw(e.depth) else { return }
+    let ahead = 2 * (r - depth)
+    ahead == 0 or (ahead - 1) * (ahead - 1) <= 4 * square
+    4 * square <= (ahead + 1) * (ahead + 1)
+    square == 0 or rounded(k = (e.normal.x, e.normal.z), at = at, r = one_raw)
+  }
+  // Quarter-turn equivariance around the y axis, except on the axis where the wall exit is fixed to +x.
+  let t = shortest_exit(radius = radius, half = half, point = (-point.z, point.y, point.x)) else { return }
+  t.depth == e.depth
+  square == 0 or t.normal == (-e.normal.z, e.normal.y, e.normal.x)
+}
+
+example {
+  // Top cap exit; 3-4-5 wall exit; thin-cylinder axis exit (+x); center tie favoring the upper cap; outside.
+  shortest_exit(radius = 2, half = 1, point = (0.5, 0.75, 0)) == Boxes.Exit(depth = 0.25, normal = (0, 1, 0))
+  shortest_exit(radius = 1, half = 2, point = (0.3, 0, -0.4)) == Boxes.Exit(
+        depth = 0.5,
+        normal = (from_raw(39322), 0, from_raw(-52428)),
+      )
+  shortest_exit(radius = 0.5, half = 2, point = (0, 1, 0)) == Boxes.Exit(depth = 0.5, normal = (1, 0, 0))
+  shortest_exit(radius = 1, half = 1, point = (0, 0, 0)) == Boxes.Exit(depth = 1, normal = (0, 1, 0))
+  shortest_exit(radius = 1, half = 1, point = (1, 0, 0.5)) == none
+}
+
+// Gallery model, not recorded: a walking body's sphere left inside a nearby pillar by rounding
+// (docs/reference/physics.md:353). Radius is 0.1..=2 m, half-height is 0.25..=4 m, and point coordinates are -2..=2 m.
+workload(radius: fixed64 in 0.1..=2, half: fixed64 in 0.25..=4, point: fixed64x3 in -2..=2) {
+  shortest_exit(radius = radius, half = half, point = point)
+}
+
+// Whether each lane of [k] is that of `at * r / |at|` rounded to nearest, which ends in no half:
+// `(2 * |k| - 1)^2 * square <= 4 * at^2 * r^2 <= (2 * |k| + 1)^2 * square`, with matching sign.
+fn rounded(k: fixed64x2, at: i64x2 in -most..=most, r: i64 in 0..=most) -> bool {
+  let twice: i128x2 in 0..=2 * most = 2 * i128(raw(abs(k))) else { return false }
+  let goal = i128(4 * at * at) * i128(r * r)
+  let square = i128(sum(at * at))
+  let under = max(twice - 1, 0)
+  return all(k * at >= 0) and all(under * under * square <= goal) and all(goal <= (twice + 1) * (twice + 1) * square)
+}

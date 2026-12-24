@@ -1,0 +1,14 @@
+interface Dice {
+  fn roll(seed: u32) -> u32 pure
+}
+module Fair implements Dice
+export fn roll(seed: u32) -> u32 { return seed }
+module Table
+import Dice
+state { last: u32 = 0 }
+tick { last = Dice.roll(seed = 7) }
+world Bay {
+  rate 60
+  Table()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

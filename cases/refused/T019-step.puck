@@ -1,0 +1,15 @@
+// edits mend it
+// What an edit writes in place of a step is the whole assignment.
+module Bad
+fn f(x: fixed64 in 0..10) -> fixed64 {
+  var a: fixed64 = x
+  // says T019 placeholder
+  sat(a += 1.5)
+  return a
+}
+fn g(x: u32) -> u32 {
+  var a = x
+  // says T019 placeholder
+  sat(a /= 2)
+  return a
+}

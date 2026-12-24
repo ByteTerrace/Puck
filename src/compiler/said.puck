@@ -1,0 +1,436 @@
+/// The mistakes in a source, and what each says to the author: its problem, a note, help, and the edits that mend it.
+///
+/// [tell] takes all of that as one text, written as the author reads it: first the problem, and then, each on a line of
+/// its own, a note, help, and an edit that puts the rest of its line in the place of what is wrong:
+///
+///     "`{}` needs no escape\nhelp: Remove the backslash.\nfix: {a}"
+///
+/// The word before the edit says how far it is trusted. `place` stands there instead for words on another place that
+/// the mistake has to do with, and a line `name` says what is missing: mistakes with the same name are shown as one.
+/// For what is known only at the mistake stand in the text:
+///
+///     {}                  what the source has there; where that is nothing, `{}` with its backticks is "end of file"
+///     {a} {b} {c} {d}     the texts `a` to `d` of the book
+///     {string}            the letter there, written as a string
+///     {number} {hex}      the `number` of the book
+module Said
+import Arenas
+import Lists
+import Supplies
+import Texts
+import Views
+
+/// The codes of the mistakes.
+export enum Code: u8 {
+  L001 = 0 L002 = 1 L003 = 2 L004 = 3 L005 = 4 L006 = 5 L007 = 6 L008 = 7
+  L009 = 8 L010 = 9 L011 = 10 S001 = 11 S002 = 12 S003 = 13 S004 = 14 S005 = 15
+  S006 = 16 S007 = 17 S008 = 18 S010 = 19 F001 = 20 N001 = 21 N002 = 22 N003 = 23
+  N004 = 24 N010 = 25 T009 = 26 T021 = 27 T035 = 28 T048 = 29 W001 = 30 W002 = 31
+  W003 = 32 W004 = 33 W005 = 34 W006 = 35 W007 = 36 W008 = 37 W009 = 38 W010 = 39
+  W011 = 40 W012 = 41 W013 = 42 W014 = 43 W015 = 44 W016 = 45 W017 = 46 LAY07 = 47
+  BUD01 = 48 BUD02 = 49 A001 = 50 A002 = 51 A003 = 52 A004 = 53 A005 = 54 A006 = 55
+  A007 = 56 A008 = 57 A010 = 58 A011 = 59 A012 = 60 A013 = 61 D001 = 62 D002 = 63
+  D003 = 64 E001 = 65 E002 = 66 E003 = 67 E004 = 68 E005 = 69 E006 = 70 E007 = 71
+  E008 = 72 E009 = 73 E010 = 74 E011 = 75 E012 = 76 E013 = 77 E014 = 78 E015 = 79
+  E016 = 80 E017 = 81 E018 = 82 F002 = 83 F003 = 84 F004 = 85 F005 = 86 N005 = 87
+  N006 = 88 N007 = 89 N008 = 90 N009 = 91 N011 = 92 N012 = 93 N013 = 94 N014 = 95
+  N015 = 96 R001 = 97 R002 = 98 R003 = 99 R004 = 100 R005 = 101 R006 = 102 R007 = 103
+  R008 = 104 R009 = 105 R011 = 106 R012 = 107 R013 = 108 R014 = 109 R015 = 110 R016 = 111
+  R017 = 112 R018 = 113 R019 = 114 R020 = 115 R021 = 116 S009 = 117 T001 = 118 T002 = 119
+  T003 = 120 T004 = 121 T005 = 122 T006 = 123 T007 = 124 T008 = 125 T010 = 126 T011 = 127
+  T012 = 128 T014 = 129 T015 = 130 T016 = 131 T017 = 132 T018 = 133 T019 = 134 T020 = 135
+  T022 = 136 T024 = 137 T025 = 138 T026 = 139 T027 = 140 T028 = 141 T029 = 142 T030 = 143
+  T031 = 144 T032 = 145 T033 = 146 T034 = 147 T036 = 148 T037 = 149 T038 = 150 T039 = 151
+  T040 = 152 T041 = 153 T042 = 154 T043 = 155 T044 = 156 T045 = 157 T046 = 158 T047 = 159
+  T049 = 160 T050 = 161 X001 = 162 X002 = 163 X003 = 164 X004 = 165 X005 = 166 X007 = 167
+  X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173
+}
+
+/// How far an edit is trusted: shown only, proposed, or made by `--fix`.
+export enum Trust: u8 {
+  placeholder = 0
+  suggestion = 1
+  fix = 2
+  place = 3            /// no edit, but words on that place
+}
+
+/// A run of the words of a book, or of its edits.
+export positional struct Run {
+  start: u32 = 0
+  length: u32 = 0
+}
+
+/// A mistake in the bytes `start..end` of the source, its words, and which edits mend it.
+export struct Mistake {
+  start: u32
+  end: u32
+  problem: Run = Run()
+  note: Run = Run()
+  help: Run = Run()
+  name: Run = Run()
+  edits: Run = Run()
+  code: Code
+}
+
+/// One edit: the bytes of the source that it replaces, and the text that takes their place.
+export positional struct Edit {
+  start: u32
+  end: u32
+  text: Run
+  trust: Trust
+}
+
+/// The mistakes of [source]. They are told in a run of [supply].
+export struct Book {
+  source: [u8]
+  mistakes: Lists.List(Mistake)
+  edits: Lists.List(Edit)
+  words: Lists.List(u8)
+  supply: Supplies.Supply
+  told: bool      // whether the last [tell] added a mistake, to which [more] belongs
+  /// Whether something was passed over without a message. What is told then may only follow from that, but for a name
+  /// that is nowhere.
+  unsure: bool
+  /// The same of what is not proved, in a function that names what an import does not show: a loop knows less then,
+  /// also in front of that name.
+  unproved: bool
+  a: [u8]
+  b: [u8]
+  c: [u8]
+  d: [u8]
+  number: u32
+}
+
+/// The most mistakes that are told of one source.
+export const most: u32 = 200
+
+/// A trial can withdraw whole messages. No part of a message begun before the mark may be changed in the trial.
+export positional struct Mark { mistakes: u32 edits: u32 words: u32 }
+
+export positional fn mark(b: &Book) -> Mark { return (b.mistakes.count, b.edits.count, b.words.count) }
+
+/// Keeps the room for another attempt. Exhaustion still fails the enclosing run of the supply.
+export positional fn cut(b: &Book, to: Mark) {
+  b.mistakes.truncate(to.mistakes)
+  b.edits.truncate(to.edits)
+  b.words.truncate(to.words)
+  b.told = false
+}
+
+// What [more] looks for in a text: where a part of the message begins, and what stands for something else.
+const marks: [[u8]] = [
+  "\nnote: ",
+  "\nhelp: ",
+  "\nname: ",
+  "\nplaceholder: ",
+  "\nsuggestion: ",
+  "\nfix: ",
+  "\nplace: ",
+  "{}",
+  "{a}",
+  "{b}",
+  "{c}",
+  "{d}",
+  "{string}",
+  "{number}",
+  "{hex}",
+]
+
+// The first of the parts of a text that is an edit, and the first of the [marks] that stands for something else.
+const edits: u32 = 4
+const texts_from: u32 = 7
+
+/// Puts [text] at the end of the words of [b].
+export positional fn put(b: &Book, text: [u8]) {
+  b.supply.push_all(&b.words, text)
+}
+
+// The letter [literal] as a string, where `"` needs a backslash and `'` none.
+positional fn put_string(b: &Book, literal: [u8]) {
+  let last = length(literal) - 1 else { return }
+  b.put("\"")
+  for i in 1..last {
+    if literal[i] == '\\' and i + 1 < last and literal[i + 1] == '\'' { continue }
+    if literal[i] == '"' { b.put("\\") }
+    b.supply.push(&b.words, literal[i])
+  }
+  b.put("\"")
+}
+
+/// Tells a mistake at the bytes `start..end`, unless one of the same code was told there.
+export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8], first: [u8], second: [u8]) {
+  b.told = false
+  if b.mistakes.count >= most or (b.unsure and code != .N001) { return }
+  if b.unproved and u8(code) >= u8(Code.R001) and u8(code) <= u8(Code.R021) { return }
+  for one in b.mistakes.used() { if one.code == code and one.start == start { return } }
+  b.supply.push(&b.mistakes, Mistake(start = start, end = end, code = code))
+  b.told = true
+  b.a = first
+  b.b = second
+  b.more(start, end, say)
+}
+
+/// Adds the parts that [say] has to the mistake that was told last, an edit in the place of the bytes `start..end`.
+export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
+  let mistakes = b.mistakes.used()
+  if not b.told or length(mistakes) == 0 { return }
+  let one = &mistakes[length(mistakes) - 1]
+  let here = b.source[one.start..one.end] else ""
+  let texts = stack([[u8]; 5])
+  texts[0] = here
+  texts[1] = b.a
+  texts[2] = b.b
+  texts[3] = b.c
+  texts[4] = b.d
+  // The problem, the note, the help, the name, and the edit by its trust.
+  let parts = stack([Run; edits + 4])
+  parts[0].start = b.words.count
+  var part: u32 in 0..edits + 4 = 0
+  let rest = stack(Texts.Cursor(rest = say))
+  while length(rest.rest) > 0 bound Views.most {
+    var mark: u32 = length(marks)
+    for i in 0..length(marks) {
+      if rest.consume_prefix(marks[i]) {
+        mark = i
+        break
+      }
+    }
+    if mark < texts_from {
+      part = mark + 1
+      parts[part].start = b.words.count
+    } else if mark < texts_from + 5 {
+      b.put(texts[mark - texts_from])
+    } else if mark == texts_from + 5 {
+      b.put_string(here)
+    } else if mark < length(marks) {
+      let digits = stack([u8; Texts.longest_number])
+      b.put(
+        if mark == texts_from + 6 then Texts.decimal(b.number, digits)
+            else Texts.hexadecimal(value = b.number, least = 1, capitals = true, to = digits),
+      )
+    } else if here == "" and rest.consume_prefix("`{}`") {
+      b.put("end of file")
+    } else {
+      let plain = rest.read_bytes(1) else { break }
+      b.put(plain)
+    }
+    parts[part].length = wrap(b.words.count - parts[part].start)
+  }
+  if parts[0].length > 0 {
+    one.problem = parts[0]
+    one.edits.start = b.edits.count
+  }
+  if parts[1].length > 0 { one.note = parts[1] }
+  if parts[2].length > 0 { one.help = parts[2] }
+  if parts[3].length > 0 { one.name = parts[3] }
+  if part >= edits {
+    b.supply.push(&b.edits, Edit(start, end, parts[part], Trust(part - edits)))
+    wrap(one.edits.length += 1)
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let book = stack(Book)
+  book.source = "x '\\'\"'"
+  book.number = 0x202E
+  let fits = book.supply.run(from = &arena.source, work = () {
+    book.tell(.L010, 2, 7, "Expected `{a}`, found `{}`\nhelp: U+{hex} is {number}, {b}.\nfix: {string}", "60", "so")
+    book.more(0, 1, "\nplaceholder: {a}")
+    // A mistake of the same code at the same place is told once, and has no edits.
+    book.tell(.L010, 2, 7, "Again\nfix: ", "", "")
+    book.more(0, 1, "\nfix: ")
+  })
+  fits and book.mistakes.count == 1 and book.edits.count == 2
+  book.words.used() == "Expected `60`, found `'\\'\"'`U+202E is 8238, so.\"'\\\"\"60"
+  let one = book.mistakes.get(0) else { return }
+  one.problem == (0, 28) and one.note.length == 0 and one.help == (28, 19) and one.edits == (0, 2)
+  let second = book.edits.get(1) else { return }
+  second == (0, 1, (52, 2), .placeholder)
+}
+
+/// Whether [code] is only a remark: a module with it is right, and its program is made.
+export positional fn is_remark(code: Code) -> bool {
+  return code == .E018 or code == .T043 or code == .X005 or code == .F004
+}
+
+const code_names: [[u8]] = [
+  "L001",
+  "L002",
+  "L003",
+  "L004",
+  "L005",
+  "L006",
+  "L007",
+  "L008",
+  "L009",
+  "L010",
+  "L011",
+  "S001",
+  "S002",
+  "S003",
+  "S004",
+  "S005",
+  "S006",
+  "S007",
+  "S008",
+  "S010",
+  "F001",
+  "N001",
+  "N002",
+  "N003",
+  "N004",
+  "N010",
+  "T009",
+  "T021",
+  "T035",
+  "T048",
+  "W001",
+  "W002",
+  "W003",
+  "W004",
+  "W005",
+  "W006",
+  "W007",
+  "W008",
+  "W009",
+  "W010",
+  "W011",
+  "W012",
+  "W013",
+  "W014",
+  "W015",
+  "W016",
+  "W017",
+  "LAY07",
+  "BUD01",
+  "BUD02",
+  "A001",
+  "A002",
+  "A003",
+  "A004",
+  "A005",
+  "A006",
+  "A007",
+  "A008",
+  "A010",
+  "A011",
+  "A012",
+  "A013",
+  "D001",
+  "D002",
+  "D003",
+  "E001",
+  "E002",
+  "E003",
+  "E004",
+  "E005",
+  "E006",
+  "E007",
+  "E008",
+  "E009",
+  "E010",
+  "E011",
+  "E012",
+  "E013",
+  "E014",
+  "E015",
+  "E016",
+  "E017",
+  "E018",
+  "F002",
+  "F003",
+  "F004",
+  "F005",
+  "N005",
+  "N006",
+  "N007",
+  "N008",
+  "N009",
+  "N011",
+  "N012",
+  "N013",
+  "N014",
+  "N015",
+  "R001",
+  "R002",
+  "R003",
+  "R004",
+  "R005",
+  "R006",
+  "R007",
+  "R008",
+  "R009",
+  "R011",
+  "R012",
+  "R013",
+  "R014",
+  "R015",
+  "R016",
+  "R017",
+  "R018",
+  "R019",
+  "R020",
+  "R021",
+  "S009",
+  "T001",
+  "T002",
+  "T003",
+  "T004",
+  "T005",
+  "T006",
+  "T007",
+  "T008",
+  "T010",
+  "T011",
+  "T012",
+  "T014",
+  "T015",
+  "T016",
+  "T017",
+  "T018",
+  "T019",
+  "T020",
+  "T022",
+  "T024",
+  "T025",
+  "T026",
+  "T027",
+  "T028",
+  "T029",
+  "T030",
+  "T031",
+  "T032",
+  "T033",
+  "T034",
+  "T036",
+  "T037",
+  "T038",
+  "T039",
+  "T040",
+  "T041",
+  "T042",
+  "T043",
+  "T044",
+  "T045",
+  "T046",
+  "T047",
+  "T049",
+  "T050",
+  "X001",
+  "X002",
+  "X003",
+  "X004",
+  "X005",
+  "X007",
+  "X008",
+  "X009",
+  "X010",
+  "X011",
+  "E019",
+  "X012",
+]
+
+/// The code as the author reads it, such as `N001`.
+export positional fn name_of(code: Code) -> [u8] { return code_names[u8(code)] }

@@ -1,0 +1,8 @@
+// edits mend it
+module Doors
+state { stock: u32 in 0..=9 = 9 shut: u32 = 0 items: [u32; 4] }
+script knock(at: u32 in 0..4) {
+  // says E015 placeholder
+  each(do = (i) { shut = i wait 1 })
+}
+fn each(do: fn(i: u32 in 0..3)) { for i in 0..3 { do(i = i) } }

@@ -1,0 +1,9 @@
+// edits mend it
+raw module Wrong
+export fn f(v: [u8], a: u64, x: u32, y: u32) -> u8 {
+  let b = u64(x)
+  let c = u64(y)
+  // says R011 placeholder
+  if a <= b + 9223372036854775808 and b <= c + 9223372036854775808 and c <= length(v) { return v[a] }
+  return 0
+}

@@ -1,0 +1,7 @@
+module Optional
+
+// says T049 placeholder "Use a concrete type for the parameter"
+fn down(value: T?, n: u32 in 0..=5) -> T? depth n + 1 where T in any {
+  if n == 0 { return value }
+  return down(value = value, n = n - 1)
+}

@@ -1,0 +1,6 @@
+raw module Units
+struct Unit { n: u32 }
+fn f(v: &[Unit?; 2]) {
+  if let u = &v[0] { u.n = 1 }
+  v[1] = none
+}

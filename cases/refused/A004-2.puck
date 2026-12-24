@@ -1,0 +1,5 @@
+// edits mend it
+module Lift
+// says A004 placeholder
+const stride: fixed64 = half(x = 2)
+fn half(x: float32) -> float32 { return x * 0.5 }

@@ -1,0 +1,173 @@
+/// Structs that a local, a list, a call or a result holds between two places: their members go in pieces as large as a
+/// register, and what lies between them stays zero.
+module CopiedWhole
+
+struct Inner { small: u8 = 0 wide: u64 = 0 half: u16 = 0 }
+
+// Members of 1, 2, 4 and 8 bytes, and bytes between them that none has.
+struct Mixed { a: u8 = 0 b: u16 = 0 c: u32 = 0 d: u64 = 0 e: u8 = 7 inner: Inner = Inner() f: u32 = 9 g: bool = false }
+
+struct Many {
+  a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 f: u64 = 0 g: u64 = 0 h: u64 = 0 one: Mixed = Mixed()
+  two: Mixed = Mixed()
+}
+
+// So many bytes take a loop.
+struct Long { a: Many = Many() b: Many = Many() c: Many = Many() d: Many = Many() e: u8 = 3 f: Many = Many() }
+
+struct Last { a: u64 = 0 b: u64 = 0 c: u64 = 0 d: u64 = 0 e: u64 = 0 }
+
+struct Line { next: u64 = 0 last: Last = Last() end: u32 = 0 }
+
+positional fn mixed(n: u64) -> Mixed {
+  let inner = Inner(small = wrap(n >> 40), wide = wrap(n * 0x9E3779B97F4A7C15), half = wrap(n >> 13))
+  return Mixed(a = wrap(n), b = wrap(n >> 8), c = wrap(n >> 24), d = ~n, inner = inner, g = n & 1 == 1)
+}
+
+positional fn many(n: u64) -> Many {
+  return Many(
+    a = n,
+    b = wrap(n + 1),
+    c = wrap(n * 3),
+    d = 0,
+    e = ~n,
+    f = n >> 7,
+    g = 5,
+    h = 0,
+    one = mixed(n),
+    two = mixed(wrap(n + 77)),
+  )
+}
+
+// ---- What stands between the two places
+
+positional fn clear(to: &Many) {
+  let empty = stack(Many)
+  to = empty
+}
+
+positional fn clear_long(to: &Long) {
+  let empty = stack(Long)
+  empty.c.one.d = 11
+  to = empty
+}
+
+positional fn move(list: &[Mixed], from: u64, at: u64) -> bool {
+  let one = list[from] else { return false }
+  list[at] = one else { return false }
+  return true
+}
+
+// Something writes to where it was read before it is written.
+positional fn swap(list: &[Many; 3], x: u32 in 0..3, y: u32 in 0..3) {
+  let one = list[x]
+  list[x] = list[y]
+  list[y] = one
+}
+
+positional fn put(to: &Many, n: u64) { to = many(n) }
+
+positional fn some(n: u64) -> Mixed? {
+  if n % 3 == 0 { return none }
+  return mixed(n)
+}
+
+struct Held { it: Mixed? = none n: u32 = 0 }
+
+positional fn put_some(to: &Held, n: u64) { to.it = some(n) }
+
+// A struct by value, of which a member is worked with too.
+positional fn weigh(one: Many, more: u64) -> u64 depth 3 bound 8 {
+  if more % 4 == 0 { return wrap(one.a ^ one.two.inner.wide) }
+  return weigh(one, more / 4)
+}
+
+positional fn hand_on(to: &Many, from: &Many, more: u64) -> u64 {
+  let one = from
+  let found = weigh(one, more % 16)
+  to = one
+  return wrap(found + one.one.d)
+}
+
+// Each member goes one further, over what is still to be read.
+positional fn shift(own: &Line) {
+  let was = own
+  own.last = Last(a = was.next, b = was.last.a, c = was.last.b, d = was.last.c, e = was.last.d)
+}
+
+// Zeros and numbers beside members that stay.
+positional fn thin(own: &Many) {
+  own = Many(a = own.a, b = 0, c = 0, d = own.d, e = 0, f = 0, g = 1, h = own.h, one = own.one, two = Mixed())
+}
+
+positional fn chosen(to: &Many, x: &Many, y: &Many, first: bool) { to = if first then x else y }
+
+// ---- What comes out
+
+property(n: u64) {
+  let to = stack(many(n))
+  clear(&to)
+  to == Many() and to.one.e == 7 and to.two.f == 9
+}
+
+property(n: u64) {
+  let to = stack(Long(a = many(n), f = many(~n)))
+  clear_long(&to)
+  to.c.one.d == 11
+  to.c.one.d = 0
+  to == Long() and to.e == 3
+}
+
+property(n: u64, from: u64 in 0..6, at: u64 in 0..6) {
+  let list = stack([mixed(n), mixed(wrap(n + 1)), mixed(wrap(n + 2)), mixed(wrap(n + 3))])
+  let was = list[from] else Mixed()
+  move(&list, from, at) == (from < 4 and at < 4)
+  from >= 4 or at >= 4 or list[at] == was
+  all(for k in 0..4 { k == at or list[k] == mixed(wrap(n + k)) })
+}
+
+property(n: u64, x: u32 in 0..3, y: u32 in 0..3) {
+  let list = stack([many(n), many(~n), many(wrap(n * 5))])
+  let a = list[x]
+  let b = list[y]
+  swap(&list, x, y)
+  list[y] == a and list[x] == b
+}
+
+property(n: u64) {
+  let to = stack(Many)
+  put(&to, n)
+  to == many(n) and to.a == n and wrap(to.two.d + n) == ~u64(0) - 77 and to.one.inner.half == wrap(u16(n >> 13))
+  let held = stack(Held(it = some(1), n = 6))
+  put_some(&held, n)
+  let there = held.it else { return n % 3 == 0 and held.n == 6 }
+  there == mixed(n) and held.n == 6
+}
+
+property(n: u64, more: u64) {
+  let to = stack(Many)
+  let from = stack(many(n))
+  let found = hand_on(&to, &from, more)
+  to == many(n) and from == to
+  found == wrap((n ^ mixed(wrap(n + 77)).inner.wide) + ~n)
+}
+
+property(a: u64, b: u64, c: u64, d: u32) {
+  let own = stack(Line(next = a, last = Last(a = b, b = c, c = 3, d = 4, e = 5), end = d))
+  shift(&own)
+  own.last == Last(a = a, b = b, c = c, d = 3, e = 4) and own.next == a and own.end == d
+}
+
+property(n: u64) {
+  let own = stack(many(n))
+  own.d = wrap(n * 9)
+  own.h = wrap(n * 11)
+  thin(&own)
+  own == Many(a = n, d = wrap(n * 9), g = 1, h = wrap(n * 11), one = mixed(n), two = Mixed())
+}
+
+property(n: u64, first: bool) {
+  let to = stack(Many)
+  chosen(&to, &stack(many(n)), &stack(many(~n)), first)
+  to == many(if first then n else ~n)
+}

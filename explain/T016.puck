@@ -1,0 +1,2 @@
+module Primes
+const primes: [u32; 3] = [2, 3]

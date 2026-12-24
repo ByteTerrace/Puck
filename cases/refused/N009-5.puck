@@ -1,0 +1,10 @@
+// edits mend it
+module Lift
+state { floor: u32 in 0..9 = 0 }
+export script carry(to: u32 in 0..9) -> bool {
+  wait 1 second
+  floor = to
+  return true
+}
+// says N009 placeholder
+tick { if floor == 0 { carry(to = 3) } }

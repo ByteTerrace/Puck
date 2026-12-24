@@ -1,0 +1,96 @@
+/// A strip of meadow with a fence on one side and open grass on the other, where a second strip begins. A sheep that
+/// walks off the open side goes on in that strip, if there is room.
+module Meadow
+
+/// How many sheep a strip has room for.
+export const room: u32 = 8
+
+const width: fixed64 = 4       // distance from the fence to the open side
+
+export struct Sheep {
+  at: fixed64          /// distance from the fence
+  pace: fixed64        /// change of [at] in a tick
+  mark: u32            /// the number painted on its back
+}
+
+input born: u32 in 0..=room = 0      // how many sheep the strip begins with
+input beyond: [enter; room]          // a question for each sheep that can stand at the edge
+
+state {
+  flock: [Sheep; ..=room]
+  gone: u32 = 0            // sheep that went over to the other strip
+  together: u32 = 0        // the most that went over in one tick
+}
+
+/// Takes a sheep that walks in from the other strip. Returns whether there was room for it.
+export fn enter(own: &State, door: asker in 0..room, sheep: Sheep) -> bool { return own.flock.add(sheep) != none }
+
+example {
+  let own = stack(State)
+  for i in 0..room { own.enter(door = i, sheep = Sheep(at = 4, pace = -0.1, mark = i)) }
+  own.flock.count == room
+  not own.enter(door = 0, sheep = Sheep(at = 4, pace = -0.1, mark = 9))
+}
+
+begin {
+  // Three start side by side at the same pace, and then three more at another one.
+  for i in 0..born { flock.add(Sheep(at = 0, pace = if i < 3 then 0.02 else 0.03, mark = i + 1)) }
+}
+
+tick {
+  var over: u32 in 0..=room = 0
+  for (id, sheep) in &flock {
+    if beyond[id.slot].waits { continue }       // It stands at the edge until the answer comes.
+    if let taken = beyond[id.slot].answer {
+      if taken {
+        flock.remove(id)       // From now on it is the other strip's.
+        over += 1
+      } else {
+        sheep.pace = -sheep.pace
+      }
+      continue
+    }
+    sheep.at = clamp(sheep.at + sheep.pace, 0, width)
+    if sheep.at == 0 { sheep.pace = abs(sheep.pace) }
+    // It enters the other strip at the same edge and walks towards that fence.
+    if sheep.at == width and sheep.pace > 0 {
+      let _ = beyond[id.slot].ask(sheep = Sheep(at = width, pace = -sheep.pace, mark = sheep.mark))
+    }
+  }
+  wrap(gone += over)
+  together = max(together, over)
+}
+
+example {
+  let own = stack(State)
+  let beyond = stack([enter; room])
+  let one = own.flock.add(Sheep(at = 3.99, pace = 0.1, mark = 7)) else { return false }
+  let other = own.flock.add(Sheep(at = 3.99, pace = 0.1, mark = 8)) else { return false }
+  tick(own = &own, beyond = beyond)
+  beyond[one.slot].waits
+  beyond[other.slot].waits
+
+  // The strip beyond has taken one of them. The other one waits on.
+  beyond[one.slot].waits = false
+  beyond[one.slot].answer = true
+  tick(own = &own, beyond = beyond)
+  own.flock[one] == none
+  own.flock[other] != none
+  own.gone == 1
+}
+
+world west {
+  rate 60
+  port beyond from east.enter
+  Meadow(born = 6, beyond = beyond)
+  export enter = Meadow.enter
+  budget { cpu 128 KiB, gpu 1 MiB }
+}
+
+world east {
+  rate 60
+  port beyond from west.enter
+  Meadow(born = 0, beyond = beyond)
+  export enter = Meadow.enter
+  budget { cpu 128 KiB, gpu 1 MiB }
+}

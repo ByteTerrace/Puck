@@ -1,0 +1,7 @@
+// Neither arm supplies the width required by the surrounding operation.
+module Magnitude
+// says T039
+fn f(b: bool) -> i8 { return sat(abs(if b then 127 else -128)) }
+module Difference
+// says T039
+fn f(b: bool) -> i8 { return 0 * wrap((5 - 1) - (if b then 127 else 5)) }

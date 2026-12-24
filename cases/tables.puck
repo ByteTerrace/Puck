@@ -1,0 +1,132 @@
+/// Every bitwise function of three inputs, on vectors of each width and on plain words. The code for Zen 4 runs most of
+/// them as one `vpternlog`, whose number is the table of the function, and the code for Zen 2 one operation after the
+/// other. A test runs both where the processor can.
+module Tables
+
+// Puts what the function with the number [number] gives into [to]. Bit `4a + 2b + c` of the number is what it gives for
+// the bits `a`, `b` and `c`. The compiler orders the inputs of a table as the code first names them, so that this is the
+// number in the instruction. It is a block, since each block gets a copy of this function in which it is a constant.
+positional fn one(
+  to: &[TxN],
+  x: [TxN],
+  y: [TxN],
+  z: [TxN],
+  number: fn() -> u32 in 0..256,
+) where T in u32, u64, N in 1..=4 {
+  let t = number()
+  let a = x[t] else { return }
+  let b = y[t] else { return }
+  let c = z[t] else { return }
+  let nothing = TxN(0)
+  to[t] = (if (t >> 7) & 1 == 1 then a & b & c else nothing)
+      | (if (t >> 6) & 1 == 1 then a & b & ~c else nothing)
+      | (if (t >> 5) & 1 == 1 then a & ~b & c else nothing)
+      | (if (t >> 4) & 1 == 1 then a & ~b & ~c else nothing)
+      | (if (t >> 3) & 1 == 1 then ~a & b & c else nothing)
+      | (if (t >> 2) & 1 == 1 then ~a & b & ~c else nothing)
+      | (if (t >> 1) & 1 == 1 then ~a & ~b & c else nothing)
+      | (if t & 1 == 1 then ~a & ~b & ~c else nothing) else { return }
+}
+
+positional fn sixteen(
+  to: &[TxN],
+  x: [TxN],
+  y: [TxN],
+  z: [TxN],
+  from: fn() -> u32 in 0..=240,
+) where T in u32, u64, N in 1..=4 {
+  one(&to, x, y, z, () { from() + 0 })
+  one(&to, x, y, z, () { from() + 1 })
+  one(&to, x, y, z, () { from() + 2 })
+  one(&to, x, y, z, () { from() + 3 })
+  one(&to, x, y, z, () { from() + 4 })
+  one(&to, x, y, z, () { from() + 5 })
+  one(&to, x, y, z, () { from() + 6 })
+  one(&to, x, y, z, () { from() + 7 })
+  one(&to, x, y, z, () { from() + 8 })
+  one(&to, x, y, z, () { from() + 9 })
+  one(&to, x, y, z, () { from() + 10 })
+  one(&to, x, y, z, () { from() + 11 })
+  one(&to, x, y, z, () { from() + 12 })
+  one(&to, x, y, z, () { from() + 13 })
+  one(&to, x, y, z, () { from() + 14 })
+  one(&to, x, y, z, () { from() + 15 })
+}
+
+// Puts what each function gives into [to]. Each has inputs of its own, so that no two share a value.
+positional fn all_of(to: &[TxN], x: [TxN], y: [TxN], z: [TxN]) where T in u32, u64, N in 1..=4 {
+  sixteen(&to, x, y, z, () { 0 })
+  sixteen(&to, x, y, z, () { 16 })
+  sixteen(&to, x, y, z, () { 32 })
+  sixteen(&to, x, y, z, () { 48 })
+  sixteen(&to, x, y, z, () { 64 })
+  sixteen(&to, x, y, z, () { 80 })
+  sixteen(&to, x, y, z, () { 96 })
+  sixteen(&to, x, y, z, () { 112 })
+  sixteen(&to, x, y, z, () { 128 })
+  sixteen(&to, x, y, z, () { 144 })
+  sixteen(&to, x, y, z, () { 160 })
+  sixteen(&to, x, y, z, () { 176 })
+  sixteen(&to, x, y, z, () { 192 })
+  sixteen(&to, x, y, z, () { 208 })
+  sixteen(&to, x, y, z, () { 224 })
+  sixteen(&to, x, y, z, () { 240 })
+}
+
+// What `a`, `b` and `c` are for the result to be the number of the function: each byte of the three together has every
+// combination of bits.
+const columns: [u64; 3] = [0xF0F0F0F0F0F0F0F0, 0xCCCCCCCCCCCCCCCC, 0xAAAAAAAAAAAAAAAA]
+
+// [pattern], turned by another amount for each function and each lane.
+positional fn turned(pattern: u64, turn: u32 in 0..64, t: u32 in 0..256, lane: u32 in 0..4) -> u64 {
+  return rotl(pattern, u64((turn + t + 3 * lane) & 63))
+}
+
+// The function with the number [t] on the columns gives that number in each byte.
+positional fn right(turn: u32 in 0..64, t: u32 in 0..256, lane: u32 in 0..4) -> u64 {
+  return turned(t * 0x0101010101010101u64, turn, t, lane)
+}
+
+property(turn: u32 in 0..64) {
+  let from = stack([[u64x4; 256]; 3])
+  let to = stack([u64x4; 256])
+  for i in 0..3 {
+    for t in 0..256 {
+      let p = columns[i]
+      from[i][t] = (turned(p, turn, t, 0), turned(p, turn, t, 1), turned(p, turn, t, 2), turned(p, turn, t, 3))
+    }
+  }
+  all_of(to, from[0], from[1], from[2])
+  for t in 0..256 { for k in 0..4 { to[t][k] == right(turn, t, k) } }
+}
+
+property(turn: u32 in 0..64) {
+  let from = stack([[u32x4; 256]; 3])
+  let to = stack([u32x4; 256])
+  for i in 0..3 {
+    for t in 0..256 {
+      let p = columns[i]
+      from[i][t] = (
+        wrap(turned(p, turn, t, 0)),
+        wrap(turned(p, turn, t, 1)),
+        wrap(turned(p, turn, t, 2)),
+        wrap(turned(p, turn, t, 3))
+      )
+    }
+  }
+  all_of(to, from[0], from[1], from[2])
+  for t in 0..256 {
+    for k in 0..4 {
+      let low: u32 = wrap(right(turn, t, k))
+      to[t][k] == low
+    }
+  }
+}
+
+property(turn: u32 in 0..64) {
+  let from = stack([[u64; 256]; 3])
+  let to = stack([u64; 256])
+  for i in 0..3 { for t in 0..256 { from[i][t] = turned(columns[i], turn, t, 0) } }
+  all_of(to, from[0], from[1], from[2])
+  for t in 0..256 { to[t] == right(turn, t, 0) }
+}

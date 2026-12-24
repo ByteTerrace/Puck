@@ -1,0 +1,546 @@
+/// Implements the host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped code, worker
+/// threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value. This module is
+/// `raw` because calls exchange addresses across the launcher-node boundary.
+raw module Host
+import Os
+import Cas
+import Map
+import Plan
+import Pkm
+import Readers
+import Cpu
+import Boots
+import Bytes
+import Faults
+import Http
+import Gates
+import Identities
+import Saves
+import Team
+import Terminal
+import Texts
+
+// SHA-256(tag("puck.host.v1") || table text), spec/abi.md §5.
+const interface: [u8] = [
+  80, 92, 126, 21, 247, 253, 195, 146, 242, 248, 29, 175, 25, 174, 233, 193, 96, 198, 252, 237, 15, 137, 139, 121, 143,
+  87, 123, 33, 80, 244, 86, 1
+]
+
+const entry_count: u32 = 33
+
+struct State {
+  next: ptr            // 32-byte digest of the plan that run swaps to on return code 1.
+  pools: u64           // Bitmask of memory pools already reserved during startup.
+  sealed: bool         // True after seal() ends node startup.
+  last: ptr            // Length (u64) plus up to 1,024 bytes of the last log line; read after run returns.
+}
+cell state
+
+struct Run {
+  mapping: ptr         // Currently running plan mapping.
+  block: ptr           // Entry instance's state block address.
+  code: u32            // Entry block's code entry index.
+  swaps: u32           // Incremented on each swap to wake parked workers.
+  workers: ptr         // Array of 64 Worker entries.
+  count: u32           // Number of worker slots allocated.
+  retiring: u32        // Number of retired plans not yet unmapped.
+  table: ptr
+  epoch: u64           // Incremented on each retired plan for quiescent reclamation.
+  retired: ptr         // Array of 256 Retired entries.
+}
+cell run
+
+enum Phase: u32 { starting = 0 running = 1 parked = 2 ended = 3 waiting = 4 }
+
+// seen records the last reclamation epoch observed by this thread; thread is the OS thread ID.
+struct Worker { ordinal: u32 phase: u32 argument: u64 seen: u64 thread: u64 }
+
+// mapping is 0 when the slot is free, and 1 while being populated or unmapped.
+struct Retired { mapping: u64 epoch: u64 }
+
+foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
+
+/// Makes [directory] the store and allocates and initializes the host function table. Returns `null` if the OS refuses
+/// to reserve the 24 KiB block or the memory for protected calls, or to protect the table page.
+export fn table(directory: ptr) -> ptr {
+  if not prepare_calls() { return null }
+  // Layout: 4 KiB each for table, next plan digest, workers, retired plans, gate table, and last log line.
+  let t = Os.reserve(bytes = 24576)
+  if t == null { return null }
+  Bytes.copy(to = t, from = address(interface), count = 32)
+  store(u32, t + 32, 1)
+  store(u32, t + 36, Os.platform)
+  store(u32, t + 40, 1)
+  store(u32, t + 44, 4096)
+  store(u32, t + 48, 1)
+  store(u32, t + 52, entry_count)
+  let entries = view_from_pointer(&[ptr], t + 56, entry_count)
+  entries[0] = address(log)
+  entries[1] = address(now_ns)
+  entries[2] = address(sym)
+  entries[3] = address(object)
+  entries[4] = address(fetch)
+  entries[5] = address(keep)
+  entries[6] = address(release)
+  entries[7] = address(map)
+  entries[8] = address(unmap)
+  entries[9] = address(exported)
+  entries[10] = address(reserve)
+  entries[11] = address(seal)
+  entries[12] = address(commit)
+  entries[13] = address(decommit)
+  entries[14] = address(thread)
+  entries[15] = address(wait)
+  entries[16] = address(wake)
+  entries[17] = address(quiescent)
+  entries[18] = address(gate)
+  entries[19] = address(next)
+  entries[20] = address(stage_stub)
+  entries[21] = address(spawn)
+  entries[22] = address(install)
+  entries[23] = address(cpu)
+  entries[24] = address(ready)
+  entries[25] = address(quit)
+  entries[26] = address(save)
+  entries[27] = address(saved)
+  entries[28] = address(edit)
+  entries[29] = address(team)
+  entries[30] = address(attempt)
+  entries[31] = address(each)
+  entries[32] = address(recall)
+  if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
+  Cas.set_root(at = directory)
+  let s = &State(address(state))
+  s.next = t + 4096
+  s.sealed = false
+  s.last = t + 20480
+  let r = &Run(address(run))
+  r.table = t
+  r.workers = t + 8192
+  r.retired = t + 12288
+  Gates.init(table = t + 16384)
+  Os.steady_waits()
+  return t
+}
+
+/// Reserves the memory that protected calls need ([Faults]). Returns `false` if the OS refuses it.
+export fn prepare_calls() -> bool {
+  let memory = Os.reserve(bytes = Faults.room)
+  if memory == null { return false }
+  Faults.begin(memory = memory)
+  return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
+}
+
+/// Maps code images for [plan] ([Map.map]). On [Pkm.Refusal.unverified], fetches the missing or corrupt images from the
+/// channel and retries once.
+export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+  let refused = Map.map(file = file, plan = &plan, out = out)
+  if refused != .unverified { return refused }
+  let codes = stack(Readers.Reader)
+  codes.rest = plan.code
+  let code = stack(Plan.Code)
+  let bytes = stack(Texts.Cursor)
+  for i in 0..plan.codes {
+    Plan.next_code(r = &codes, isa = Cpu.isa_level(), code = &code)
+    let name = code.image[0..32] else { return refused }
+    if Http.open(name = name, most = Http.object_most, to = &bytes) != .got { return refused }
+    Cas.drop(file = bytes.rest)
+  }
+  return Map.map(file = file, plan = &plan, out = out)
+}
+
+// log: writes lines under 4,096 bytes with their trailing newline in one call so driver output does not interleave.
+fn log(bytes: ptr, count: u64) {
+  let last = State(address(state)).last
+  store(u64, last, min(count, 1024))
+  Bytes.copy(to = last + 8, from = bytes, count = min(count, 1024))
+  let short = stack(4096)
+  if count < 4096 {
+    Bytes.copy(to = short, from = bytes, count = count)
+    store(u8, short + count, '\n')
+    Terminal.write(text = view_from_pointer([u8], short, count + 1), newline = false)
+  } else {
+    Terminal.write(text = view_from_pointer([u8], bytes, min(count, 0xFFFFFFFF)), newline = true)
+  }
+}
+
+/// Returns up to 1,024 bytes of the last logged line. Call only after all node threads have stopped writing.
+export fn last_line() -> [u8] {
+  let last = State(address(state)).last
+  return view_from_pointer([u8], last + 8, min(load(u64, last), 1024))
+}
+
+fn now_ns() -> u64 { return Os.now_ns() }
+
+// sym: resolves a symbol from an already loaded library for OS modules.
+fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, name = name) }
+
+// The 32 bytes of the digest at p.
+positional fn digest_at(p: ptr) -> [u8] where length(result) == 32 { return view_from_pointer([u8], p, 32) }
+
+// Hands the file of a store that was read to the node, which has it until release(). Returns 0, or what is wrong: 1 absent,
+// 2 damaged, 4 unreadable.
+fn handed(result: Cas.Result, file: [u8], view: ptr, length: ptr) -> u32 {
+  match result {
+    good {
+      store(ptr, view, address(file))
+      store(u64, length, length(file))
+      return 0
+    }
+    absent { return 1 }
+    wrong { return 2 }
+    refused, cut { return 4 }
+  }
+}
+
+// object: opens a verified published object from the store, writes its byte length to *length, or returns null.
+fn object(digest: ptr, length: ptr) -> ptr {
+  let opened = stack(Texts.Cursor)
+  if Cas.open_object(folder = .objects, name = digest_at(digest), to = &opened) != .good { return null }
+  store(u64, length, length(opened.rest))
+  return address(opened.rest)
+}
+
+// fetch: ensures a published object is present and verified.
+// Returns 0 on success, 1 if missing (or no server set), 2 if hash verification fails, 3 on network or response error,
+// or 4 if the store cannot read or keep it.
+fn fetch(digest: ptr) -> u32 {
+  let bytes = stack(Texts.Cursor)
+  let code = Http.open(name = digest_at(digest), most = Http.object_most, to = &bytes)
+  if code == .got { Cas.drop(file = bytes.rest) }
+  return if code == .got then 0
+      else if code == .absent then 1
+      else if code == .wrong then 2
+      else if code == .store then 4
+      else 3
+}
+
+// keep: writes bytes durably under their SHA-256 digest in saves/; returns 0 on success, 1 on failure.
+fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
+  let all = view_from_pointer([u8], bytes, count) else { return 1 }
+  let made = Cas.put_own(head = "", bytes = all, name = view_from_pointer(&[u8], digest, 32), flush = .now)
+  return if made == .refused then 1 else 0
+}
+
+// release: frees a view returned by object(), saved() or edit().
+fn release(view: ptr) { Os.release(at = view) }
+
+// map: maps a plan's code for this platform and writes the handle to *handle; retains the plan file view on success.
+// Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101 if the code pool is full.
+fn map(plan: ptr, handle: ptr) -> u32 {
+  let opened = stack(Texts.Cursor)
+  if Http.open(name = digest_at(plan), most = Http.object_most, to = &opened) != .got {
+    return u32(Pkm.Refusal.unverified)
+  }
+  let read = stack(Plan.Plan)
+  let refused = if Plan.read(file = opened.rest, platform = Os.platform, plan = &read) == .good
+      then map_code(file = opened.rest, plan = &read, out = handle)
+      else .slot
+  if refused != .none { Cas.drop(file = opened.rest) }
+  return u32(refused)
+}
+
+// unmap: queues a mapped plan for deferred unmapping once every active worker observes this epoch (spec/abi.md §6).
+//
+// retiring is incremented before publishing handle in its slot and decremented after clearing the slot, so
+// retiring == 0 proves no slot is queued. A reader observing 0 before the increment leaves reclamation to a later call;
+// unmap itself calls reclaim() after both writes. Workers atomically store seen before reading retiring, while unmap
+// atomically raises retiring before reading seen, so at least one side observes the other's write.
+fn unmap(handle: u64) {
+  if handle < 2 { return }
+  let r = &Run(address(run))
+  let epoch = wrap(atomic_add(u64, address(r.epoch), 1) + 1)
+  let list = view_from_pointer(&[Retired], r.retired, 256)
+  for attempt in 0..100000 {
+    for i in 0..256 {
+      let slot = &list[i]
+      if atomic_compare_exchange(u64, at = address(slot.mapping), expected = 0, value = 1) == 0 {
+        slot.epoch = epoch
+        atomic_add(u32, address(r.retiring), 1)
+        atomic_exchange(u64, address(slot.mapping), handle)
+        reclaim()
+        return
+      }
+    }
+    reclaim()
+    Os.sleep_ms(milliseconds = 1)
+  }
+}
+
+// Unmaps every retired plan whose epoch has been observed by all active (starting or running) worker threads. Parked,
+// ended, and waiting workers hold no reference into retired world code (`spec/abi.md`).
+fn reclaim() {
+  let r = &Run(address(run))
+  if r.retiring == 0 { return }
+  let list = view_from_pointer(&[Retired], r.retired, 256)
+  for i in 0..256 {
+    let slot = &list[i]
+    let handle = atomic_add(u64, address(slot.mapping), 0)
+    if handle < 2 or not all_saw(epoch = slot.epoch) { continue }
+    if atomic_compare_exchange(u64, at = address(slot.mapping), expected = handle, value = 1) == handle {
+      Map.unmap(mapping = ptr(handle))
+      atomic_exchange(u64, address(slot.mapping), 0)
+      atomic_add(u32, address(r.retiring), 0xFFFFFFFF)
+    }
+  }
+}
+
+fn all_saw(epoch: u64) -> bool {
+  return all(for i in 0..workers() {
+    not is_busy(record = worker_at(i = i)) or atomic_add(u64, address(Worker(worker_at(i = i)).seen), 0) >= epoch
+  })
+}
+
+// Whether the worker is starting or running.
+fn is_busy(record: ptr) -> bool { return atomic_add(u32, address(Worker(record).phase), 0) < u32(Phase.parked) }
+
+fn workers() -> u32 in 0..=64 { return min(atomic_add(u32, address(Run(address(run)).count), 0), 64) }
+
+fn worker_at(i: u32 in 0..64) -> ptr { return Run(address(run)).workers + i * size(Worker) }
+
+// Returns the calling worker thread's Worker record, or null for the thread executing run().
+fn me() -> ptr {
+  let id = Os.thread_id()
+  for i in 0..workers() {
+    let record = worker_at(i = i)
+    if atomic_add(u64, address(Worker(record).thread), 0) == id { return record }
+  }
+  return null
+}
+
+// Advances record.seen to the current epoch to mark that the thread holds no references to previously retired code.
+fn see(record: ptr) {
+  if record != null {
+    atomic_exchange(u64, address(Worker(record).seen), atomic_add(u64, address(Run(address(run)).epoch), 0))
+  }
+}
+
+fn enter_phase(record: ptr, phase: Phase) {
+  if record != null { atomic_exchange(u32, address(Worker(record).phase), u32(phase)) }
+}
+
+// exported: returns the address of an instance export in a mapped plan, or null if absent.
+fn exported(handle: u64, instance: u32, ordinal: u32) -> ptr {
+  if handle == 0 { return null }
+  return Map.export_instance(mapping = ptr(handle), instance = instance, ordinal = ordinal)
+}
+
+// reserve: reserves address space for a node pool sorted by name during startup only (spec/budget.md §5).
+// Returns null after seal(), for an unknown or already reserved pool (including code), or if bytes exceeds the plan
+// limit.
+fn reserve(pool: u32, bytes: u64) -> ptr {
+  let s = &State(address(state))
+  let running = Run(address(run)).mapping
+  if s.sealed or running == null { return null }
+  let most = Map.pool_bytes(mapping = running, pool = pool) else { return null }
+  let bit = 1u64 << (pool & 63)
+  if bytes > most or s.pools & bit != 0 { return null }
+  s.pools = s.pools | bit
+  return Os.reserve_space(bytes = bytes)
+}
+
+// seal: ends node startup so reserve() refuses further calls.
+fn seal() { State(address(state)).sealed = true }
+
+// commit: commits pages inside a reservation; returns 0 on success, 1 on failure.
+fn commit(at: ptr, bytes: u64) -> u32 { return if Os.commit_pages(at = at, bytes = bytes) then 0 else 1 }
+
+// decommit: returns committed pages to their reservation, discarding their contents.
+fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at = at, bytes = bytes) }
+
+// thread: spawns a worker thread running worker export ordinal via worker_loop (`spec/abi.md` §6); returns
+// thread id (1..=64) or 0.
+fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
+  let n = atomic_add(u32, address(Run(address(run)).count), 1)
+  if n >= 64 { return 0 }
+  let record = worker_at(i = n)
+  let w = &Worker(record)
+  w.ordinal = ordinal
+  w.argument = argument
+  see(record = record)
+  atomic_exchange(u64, address(w.thread), 0)
+  enter_phase(record = record, phase = .starting)
+  if not Os.thread(start = address(worker_loop), given = record, stack = max(bytes, 65536)) {
+    enter_phase(record = record, phase = .ended)
+    return 0
+  }
+  return n + 1
+}
+
+// Calls the current node's worker export by ordinal. Return value 1 parks in the launcher across a swap, with no
+// return address into the old node; 0 (or missing export) exits the thread.
+fn worker_loop(record: ptr) -> u32 {
+  let r = &Run(address(run))
+  let w = &Worker(record)
+  atomic_exchange(u64, address(w.thread), Os.thread_id())
+  for round in 0..4294967295 {
+    see(record = record)
+    let swaps = atomic_add(u32, address(r.swaps), 0)
+    let target = Map.export_address(mapping = r.mapping, code = r.code, ordinal = w.ordinal)
+    if target == null {
+      enter_phase(record = record, phase = .ended)
+      return 0
+    }
+    enter_phase(record = record, phase = .running)
+    let parked = worker(at = target, host = r.table, arena = r.block, argument = w.argument) == 1
+    see(record = record)
+    enter_phase(record = record, phase = if parked then .parked else .ended)
+    reclaim()
+    if not parked { return 0 }
+    while atomic_add(u32, address(r.swaps), 0) == swaps unbounded {
+      let _ = Os.wait_u32(at = address(r.swaps), expected = swaps, timeout = greatest(u64))
+    }
+  }
+  return 0
+}
+
+/// Records the initial running node plan [mapping], its entry [code] index, and its entry state [block].
+export fn begin(mapping: ptr, code: u32, block: ptr) {
+  let r = &Run(address(run))
+  r.mapping = mapping
+  r.block = block
+  r.code = code
+}
+
+/// Closes all gates and waits until no gate call is pinned and no worker remains starting or running. A worker blocked
+/// in [wait] is not waited for, although it keeps a return address into the node (`spec/abi.md` §6).
+export fn swap_begin() {
+  Gates.close_all()
+  while Gates.pinned() != 0 unbounded { Os.sleep_ms(milliseconds = 1) }
+  for i in 0..workers() {
+    while is_busy(record = worker_at(i = i)) unbounded { Os.sleep_ms(milliseconds = 1) }
+  }
+}
+
+/// Activates the new plan ([begin]), resets all gates to closed, and wakes parked workers to enter the new node.
+export fn swap_end(mapping: ptr, code: u32, block: ptr) {
+  begin(mapping = mapping, code = code, block = block)
+  Gates.reset()
+  let swaps = address(Run(address(run)).swaps)
+  atomic_add(u32, swaps, 1)
+  Os.wake(at = swaps, count = 0xFFFFFFFF)
+}
+
+// wait: blocks while *at == expected, for at most timeout ns. Returns 0 if woken, 1 if *at differed, 2 on timeout.
+// Marks the calling worker quiescent (waiting) so it does not block plan reclamation.
+fn wait(at: ptr, expected: u32, timeout: u64) -> u32 {
+  let record = me()
+  see(record = record)
+  enter_phase(record = record, phase = .waiting)
+  reclaim()
+  let result = Os.wait_u32(at = at, expected = expected, timeout = timeout)
+  enter_phase(record = record, phase = .running)
+  return u32(result)
+}
+
+fn wake(at: ptr, count: u32) { Os.wake(at = at, count = count) }
+
+// quiescent: marks a safe boundary where the calling thread holds no references into retired code or arenas.
+fn quiescent() {
+  see(record = me())
+  reclaim()
+}
+
+// gate: registers gate index (`spec/abi.md` §6) and returns its OS-callable address, or null on invalid index/class.
+fn gate(index: u32, class: u32, target: ptr, closed: u64) -> ptr {
+  if not Gates.set(index = index, class = class, target = target, closed = closed) { return null }
+  return Os.gate_address(index = index)
+}
+
+// next: stores the 32-byte digest of the node plan to swap to when run returns 1.
+fn next(plan: ptr) { Bytes.copy(to = State(address(state)).next, from = plan, count = 32) }
+
+/// Returns the address of the 32-byte digest for the next node plan to swap to.
+export fn next_plan() -> ptr { return State(address(state)).next }
+
+// stage_stub: unimplemented; always returns 1 (failure).
+fn stage_stub(digest: ptr) -> u32 { return 1 }
+
+// spawn: unimplemented; always returns 0 (failure).
+fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
+
+// install: unimplemented; always returns 1 (failure).
+fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
+
+// cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline, and from bit 32 the ISA whose images are mapped.
+fn cpu() -> u64 { return u64(Cpu.features()) | (u64(Cpu.isa_level()) << 32) }
+
+// ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §4).
+fn ready() { Saves.ready() }
+
+// quit: returns the OS quit-signal cell address.
+fn quit() -> ptr { return Os.quit_cell() }
+
+// save: saves [count] worlds as of one instant and answers each ([Saves.save]).
+fn save(worlds: ptr, count: u32, wanted: ptr) {
+  Saves.save(worlds = view_from_pointer(&[Identities.Save], worlds, min(count, Boots.worlds_most)), wanted = wanted)
+}
+
+// saved: opens a local save or recording without network access. Sets *view and *length until release().
+// Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.
+fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
+  let opened = stack(Texts.Cursor)
+  let result = Saves.open(name = digest_at(digest), to = &opened)
+  return handed(result = result, file = opened.rest, view = view, length = length)
+}
+
+// recall: writes the newer and the older checkpoint of the world with this identity, which comes to [place], to saves
+// ([Saves.recall]). Returns 0 if the index has it, 1 if not, or 4 if the index is not readable now.
+fn recall(identity: ptr, place: u32, saves: ptr) -> u32 {
+  let of = &Identities.Identity(identity)
+  let to = &view_from_pointer(&[[[u8; 32]; 2]], saves, 1)[0]
+  return match Saves.recall(of = &of, place = min(place, Boots.worlds_most - 1), to = &to) {
+    whole { 0 }
+    missing { 1 }
+    damaged, unreadable, other, conflict { 4 }
+  }
+}
+
+// edit: opens a view of the file [edit] in the store, in which the composer names the plan that each world is to take.
+// Returns 0 if read, 1 if there is none, or 4 if it is unreadable now or longer than 64 KiB.
+fn edit(view: ptr, length: ptr) -> u32 {
+  let path = Cas.path_of(after = "/edit", name = "", out = stack([u8; 1024]))
+  let opened = stack(Texts.Cursor)
+  let result = Cas.read_file(path = path, most = 65536, to = &opened)
+  return handed(
+    result = if result == .wrong then .refused else result,
+    file = opened.rest,
+    view = view,
+    length = length,
+  )
+}
+
+// team: starts up to helpers threads that run the steps of a loop with the tick thread. Returns how many help, 0 after seal.
+fn team(helpers: u32, stack: u64) -> u32 {
+  if State(address(state)).sealed { return 0 }
+  return Team.begin(helpers = helpers, stack = stack)
+}
+
+// The bytes at `text` that [attempt] may write.
+const fault_text_most: u64 = 256
+
+// each: runs target(host, own, i) for every i below count, on the thread that called [run] and its helpers, and returns
+// once all have returned.
+fn each(count: u32, target: ptr, host: ptr, own: ptr) {
+  Team.each(count = count, target = target, host = host, own = own)
+}
+
+// attempt: runs target(context) in a protected call ([Faults]), on any thread with room on its stack for world code. No more
+// than [Faults.ranges] threads do so at a time. Returns 0 if target returned. If a fault in the code of [plan] ended it, writes what happened to the 256 bytes at
+// [text] and returns their count. A fault in other code, such as the node's own, ends the process.
+fn attempt(plan: u64, target: ptr, context: ptr, text: ptr) -> u32 {
+  let ended = stack(Faults.Call)
+  if Faults.run_tick(thread = Os.thread_id(), target = target, context = context, out = &ended) { return 0 }
+  let place = stack(Map.Place)
+  if not Map.find(mapping = ptr(plan), at = ended.instruction, to = &place) { Os.end_by_fault(call = address(ended)) }
+  let w = stack(Texts.Writer(to = view_from_pointer(&[u8], text, fault_text_most)))
+  Faults.describe(w = &w, fault = &ended)
+  // The name of the image and the offset lead to the source line of an exception. The text of a `fault` names its place.
+  if ended.cause != .program {
+    w.write(", at byte ")
+    w.write_number(place.offset)
+    w.write(" of image ")
+    w.write_hex(place.image)
+  }
+  return u32(min(w.used, fault_text_most))
+}

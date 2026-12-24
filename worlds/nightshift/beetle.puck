@@ -1,0 +1,57 @@
+/// Six beetles patrol the aisles beside the lamps.
+module Beetle
+import Greenhouse
+import Rates
+import Chance
+input shift: Shift
+random crawl
+
+/// A beetle follows its own rail and reverses at each end.
+export struct Patrol {
+  /// The centre in metres at the start of this tick.
+  was: fixed64x2 in 0..=Greenhouse.width
+  /// The centre in metres at the end of this tick.
+  pos: fixed64x2 in 0..=Greenhouse.width
+  /// Whether the beetle moves south.
+  south: bool
+  /// The remainder after dividing metres per second across ticks.
+  pace: Rates.Rate
+}
+
+export state {
+  /// One beetle per house, in row order.
+  bugs: [Patrol; 6]
+}
+
+fn start(i: u32 in 0..6, roll: u32) -> Patrol {
+  let x: fixed64 = i % 3 * 12 + 10.5
+  let y: fixed64 = fixed64(i / 3) * 10 + 1.5 + Chance.below(draw = roll, n = 9)
+  return Patrol(was = (x, y), pos = (x, y), south = (roll & 1) == 0, pace = Rates.Rate())
+}
+
+fn advance(bug: &Patrol, mid: fixed64 in 5..=16) {
+  bug.was = bug.pos
+  bug.pace = Rates.step(rate = bug.pace, per_second = if bug.south then 2 else -2, hz = 30)
+  bug.pos.y = mid + clamp(bug.pos.y - mid + bug.pace.step, -4, 4)
+  if bug.pos.y >= mid + 4 { bug.south = false }
+  if bug.pos.y <= mid - 4 { bug.south = true }
+}
+
+begin {
+  for i in 0..6 { bugs[i] = start(i = i, roll = next_random(crawl)) }
+}
+
+tick {
+  if shift.phase != .working { return }
+  for i in 0..6 {
+    if shift.age == 0 { bugs[i] = start(i = i, roll = next_random(crawl)) }
+    bugs[i].advance(if i < 3 then 5.5 else 15.5)
+  }
+}
+
+/// Returns whether a beetle crosses the keeper's path this tick.
+export fn crossed(own: &State, at: fixed64x2 in 0..=Greenhouse.width, to: fixed64x2 in 0..=Greenhouse.width) -> bool {
+  return any(for b in own.bugs where all(abs(at - b.pos) <= 1) {
+    Greenhouse.bitten(at = at, to = to, bug = b.pos, was = b.was)
+  })
+}

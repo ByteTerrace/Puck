@@ -1,0 +1,12 @@
+module Paint
+pass base: graphics(screen) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (1, 1, 1, 1) }
+  draw 3
+}
+// says T018 placeholder
+pass top: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (1, 0, 0, 1) }
+  draw 3
+}

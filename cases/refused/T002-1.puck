@@ -1,0 +1,4 @@
+// edits mend it
+raw module Wrong
+// says T002 placeholder
+fn f(a: T) -> T where T in integer { return if a > 30 then max(a, 300) else 0 }
