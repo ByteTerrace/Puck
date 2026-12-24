@@ -302,6 +302,16 @@ positional fn way(c: &Checking.Checking, at: Checking.Found) -> Checking.Way {
   )
 }
 
+// How many bytes lie between the number [nth] of the struct at [at], which is of [type], and what comes behind it there.
+// [Checking.Checking.ways] says where its numbers lie.
+positional fn gap(c: &Checking.Checking, at: Checking.Found, nth: u32, type: Pir.Type) -> u8 {
+  let own = c.ways.get(nth) else { return 0 }
+  if c.ways.count < 2 or Opens.is_open(&c, at.type) { return 0 }
+  let next = c.ways.get(nth + 1) else Checking.Way(offset = sat(at.offset + c.row(at.type).bytes))
+  let between = i64(next.offset) - own.offset - type.kind.bytes() * type.lanes
+  return if between > 0 and between < 16 then u8(between) else 0
+}
+
 // Puts where each number of the place [at] lies behind [Checking.Checking.ways], where something in it is open.
 positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.most_nested bound Views.most {
   let form = c.row(at.type).is.form
@@ -396,11 +406,13 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
   let parts = c.parts.count
   let has = c.row(at.type)
   let is_bare = has.traits & (.holds_view | .open) == .none and has.is.form != .reference
+  let traits: Pir.Traits = if all.count > 1 then .loose else .none
   for nth in 0..all.count {
     let own = c.numbers.get(all.at + nth) else { break }
     let way = c.ways.get(nth) else Checking.Way()
-    let step = Pir.Step(op = .load, extra = way.past, number = way.offset)
-    let value = c.draft.put(step, [at.value], c.held_as(own.kind, own.type), own.limits, c.labels.t)
+    let of = c.held_as(own.kind, own.type)
+    let step = Pir.Step(op = .load, traits = traits, gap = gap(&c, at, nth, of), extra = way.past, number = way.offset)
+    let value = c.draft.put(step, [at.value], of, own.limits, c.labels.t)
     var found = c.value(value, own.type, c.draft.code.maker(value))
     found.ease = .asked
     if own.kind == .ptr and is_bare { c.kept.push(&c.bares, value) }
@@ -576,10 +588,17 @@ positional fn stored(c: &Checking.Checking, at: Checking.Found, found: Checking.
   offsets(&c, at)
   if c.ways.count != values.count { c.stop(.values_in_memory, 0) }
   if not c.goes_on() { return }
+  let traits: Pir.Traits = if values.count > 1 then .loose else .none
   for nth in 0..values.count {
     let value = c.args.get(values.at + nth) else nowhere
     let way = c.ways.get(nth) else Checking.Way()
-    let row = Pir.Step(op = .store, extra = way.past, number = way.offset)
+    let row = Pir.Step(
+      op = .store,
+      traits = traits,
+      gap = gap(&c, at, nth, c.draft.code.type(value)),
+      extra = way.past,
+      number = way.offset,
+    )
     let _ = c.draft.code.append(row, [value, at.value], c.draft.code.no_values(), c.draft.region)
   }
 }

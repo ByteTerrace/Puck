@@ -712,6 +712,8 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
           if s.has(" by ", left > 0) { s.use() }
         }
       }
+      loose { let _ = s.marks(&step, " loose", .loose) }
+      gap { if s.has(" gap ", step.gap > 0) { step.gap = wrap(u8(s.number(u32(step.gap)))) } }
       symbol { step.symbol = s.symbol(step.symbol) }
       block { step.symbol = s.word(step.symbol) }
       member { step.member = s.word(step.member) }
