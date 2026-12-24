@@ -34,6 +34,8 @@ import Spans
 
 /// In place of the number of a value, a step or a region: there is none.
 export const nowhere: u32 = greatest(u32)
+/// How many types can stand in each other, a number in a struct in an array and so on.
+export const most_nested: u32 = 64
 
 /// The type of a value.
 export struct Type {

@@ -748,6 +748,13 @@ export positional fn table(c: &Checking.Checking, node: u32) -> u32 {
 
 /// The type that [node] says.
 export positional fn said(c: &Checking.Checking, node: u32) -> Checking.Said {
+  let found = maybe_type(&c, node)
+  // The table of the types knows no place of one that goes too deep.
+  if c.why == .deep_types and c.where == 0 { c.where = node }
+  return found
+}
+
+positional fn maybe_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return named_type(&c, node) }
   let of = named_type(&c, c.part(node, 0)).type
   // A struct describes the storage. Only when it is used as a value must the size of the payload be known.

@@ -143,7 +143,12 @@ export struct Row {
   /// array is one number, whatever it holds.
   offsets: u32 = 0
   spots: u32 = 0
+  /// How many types stand in each other there, itself and a number among them.
+  deep: u32 = 1
 }
+
+/// The most of these that a type of a program has: all who walk through one count on that.
+export const most_deep: u32 = Pir.most_nested
 
 /// The bytes of a type of which there can be no value.
 export const too_large: u32 = greatest(u32)
@@ -456,6 +461,13 @@ positional fn know(t: &Table, row: &Row) {
   }
   row.offsets = t.enter_offsets(t.offsets.used())
   row.spots = t.enter_offsets(t.spots.used())
+  let inner = max(of.deep, max(for part in t.parts(it.parts) { t.row(part.type).deep }) else 1)
+  let is_around = it.form == .array
+      or it.form == .population
+      or it.form == .view
+      or it.form == .record
+      or it.form == .choice
+  row.deep = sat(inner + (if is_around then 1 else 0))
   let is_made = it.form == .record or it.form == .array or it.form == .population
   if not is_made {
     if any(for l in leaves where l.kind == .ptr) {

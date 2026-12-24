@@ -1695,6 +1695,7 @@ export positional fn entered(c: &Checking, it: Types.Type) -> u32 {
   let types = &c.types[0] else { return 0 }
   let number = types.enter(it)
   if number == 0 { c.no_room() }
+  if types.row(number).deep > Types.most_deep { c.stop(.deep_types, 0) }
   return number
 }
 

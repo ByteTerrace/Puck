@@ -31,7 +31,7 @@ export const report_bytes: u32 = 576
 export const cases: u32 = 400
 const longest: u32 = 40
 const slot: u32 = 64
-const deepest: u32 = 64
+const deepest: u32 = Pir.most_nested
 
 /// What an input has a number for, or many of them.
 export struct Item {

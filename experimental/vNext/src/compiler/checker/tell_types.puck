@@ -40,6 +40,8 @@ export positional fn beyond(c: &Checking.Checking, node: u32) {
     0,
     if c.why == .worked_out_constants
         then "\nhelp: Give it a name first, as in `const size: u32 = ...`, and use that name here."
+        else if c.why == .deep_types
+        then "\nhelp: Up to 64 can stand in each other, a number among them. Leave some of them out."
         else "\nhelp: Split it with `let`, and give its parts types of their own.",
   )
   let kind = c.kind(where)

@@ -19,8 +19,12 @@ import Literals
 import Measures
 import Memory
 import Pens
+import Pir
 import Texts
 import Views
+
+// A reference or an optional can stand around each of the types that stand in each other.
+const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
 const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 16]
@@ -270,7 +274,7 @@ export positional fn held_by(types: [Type], at: u32) -> u32? {
 
 /// Whether the two types are one: the type [a] of [types], and the type [b] of [others]. A declaration is known by its
 /// module and its name.
-export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> bool depth 40 bound Views.most {
+export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> bool depth deepest bound Views.most {
   let one = types[a] else { return false }
   let other = others[b] else { return false }
   let both = is_record(one.form) and is_record(other.form)
@@ -315,7 +319,7 @@ positional fn number_text(p: &Pens.Pen, number: [u8], kind: Kinds.Kind) {
 }
 
 /// Writes the type [at] of [types] as an author would.
-export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth 40 bound Views.most {
+export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth deepest bound Views.most {
   let of = types[at] else { return }
   let kind = Kinds.Kind(of.kind) else .none
   let count = Texts.decimal(of.count, stack([u8; Texts.longest_number]))
