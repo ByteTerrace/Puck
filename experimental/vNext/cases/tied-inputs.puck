@@ -1,0 +1,80 @@
+/// What a struct says of its members beside each other holds in every input that a block gets, wherever the struct
+/// lies. Each function here relies on it, so that the trial stops at an input that no program can have.
+module TiedInputs
+
+struct Two { a: u8 b: u8 } where a <= b
+fn gap(t: Two) -> u8 { return t.b - t.a }
+
+property(t: Two) { gap(t = t) <= t.b }
+identity(t: Two) { gap(t = t) == t.b - t.a }
+property(t: Two, u: Two) { gap(t = t) <= t.b and gap(t = u) <= u.b }
+property(all: [Two; 3]) { all(for t in all { gap(t = t) <= t.b }) }
+property(all: [Two]) { all(for t in all { gap(t = t) <= t.b }) }
+property(t: Two?) {
+  let own = t else { return true }
+  gap(t = own) <= own.b
+}
+
+// All that there are of these are 32896 and 65536, and none beside them is tried or counted.
+fn more(t: Two) -> u8 { return max(t.a, t.b) }
+identity(t: Two) { more(t = t) => t.b }
+struct Even { a: u16 b: u16 } where a == b
+fn apart(t: Even) -> u16 { return max(t.a, t.b) ^ min(t.a, t.b) }
+identity(t: Even) { apart(t = t) => 0 }
+
+// In members of members and in what an enum holds.
+enum Way { up down(Two) both(Pair) }
+struct Pair { first: Two c: u32 second: Two }
+fn gaps(p: Pair) -> u32 { return u32(gap(t = p.first)) + gap(t = p.second) }
+fn of_way(w: Way) -> u32 { return match w { up { 0 } down(t) { gap(t = t) } both(p) { gaps(p = p) } } }
+property(w: Way) { of_way(w = w) <= 510 }
+property(all: [Way]) { all(for w in all { of_way(w = w) <= 510 }) }
+property(all: [Pair]) { all(for p in all { gaps(p = p) <= 510 }) }
+
+// Few numbers drawn by chance meet these. Both ends and what lies between them come.
+struct Sum { a: u32 b: u32 } where a + b == 10
+fn other(s: Sum) -> u32 { return 10 - s.a }
+identity(s: Sum) {
+  other(s = s) == s.b
+  other(s = s) == 0 when s.a == 10
+}
+struct Shares { a: u16 b: u16 c: u16 } where a + b + c == 10000
+fn rest(s: Shares) -> u32 { return 10000 - s.a - s.b }
+property(all: [Shares]) { all(for s in all { rest(s = s) == s.c }) }
+struct Order { least: u64 most: i64 end: i32 } where least + 5 <= most and most <= end and end <= 1000
+fn between(o: Order) -> u64 { return u64(o.most) - o.least }
+identity(o: Order) {
+  between(o = o) == u64(o.most) - o.least
+  between(o = o) == 5 when o.most == o.least + 5
+  between(o = o) == u64(o.end) - o.least when o.most == o.end
+  (between(o = o) > 5) == true when o.most > o.least + 5 and o.most < o.end
+}
+
+// Lanes, and structs that leave a number or a type open.
+struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3 where all(least <= greatest)
+fn is_box(b: Box(N)) -> bool where N in 2..=3 { return all(b.least <= b.greatest) }
+property(b: Box(N)) { is_box(b = b) and b.greatest.y >= b.least.y }
+struct Queue { head: u32 tail: u32 item: T } where T in any where head <= tail
+fn waits(q: Queue(T)) -> u32 where T in any { return q.tail - q.head }
+property(q: Queue(T)) { waits(q = q) <= q.tail }
+struct Price { whole: fixed64 most: i64 in 0..=100 } where whole <= fixed64(most)
+fn is_low(p: Price) -> bool { return p.whole <= 100 }
+property(p: Price) { is_low(p = p) and p.whole <= p.most }
+
+// How long a view is.
+struct Part { count: u32 memory: [u8] } where count <= length(memory)
+fn last(p: Part) -> u8 { return if p.count == 0 then 0 else p.memory[p.count - 1] }
+identity(p: Part) {
+  last(p = p) == 0 when p.count == 0
+  last(p = p) == (p.memory[length(p.memory) - 1] else 0) when p.count == length(p.memory)
+  last(p = p) == p.memory[p.count - 1] when p.count > 0 and p.count < length(p.memory)
+}
+struct Keyed { keys: [u64] ids: [Two] } where length(ids) == length(keys) and length(keys) >= 2
+fn second(k: Keyed) -> u64 { return wrap(k.keys[1] + gap(t = k.ids[1])) }
+property(k: Keyed) { second(k = k) == wrap(k.keys[1] + k.ids[1].b - k.ids[1].a) }
+
+// Members of a population.
+export struct Sheep { low: u32 high: u32 } where low <= high
+state { flock: [Sheep; ..=20] }
+fn heights(of: flock) -> u64 { return sum(for s in of { u64(s.high - s.low) }) }
+property(of: flock) { heights(of = of) == sum(for s in of { u64(s.high) - s.low }) }
