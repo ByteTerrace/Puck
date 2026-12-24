@@ -1,0 +1,7 @@
+module Scratch
+import Arenas
+export fn f(arena: &Arenas.Arena) -> u8 {
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  arena.reset(0)
+  return first[0]
+}

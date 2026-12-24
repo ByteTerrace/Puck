@@ -368,6 +368,25 @@ even one that no caller chooses. To [pass a block on](../cases/recursive-block.p
 write `each(n = n - 1, f = f)`. Each call of `f` sees the writes of the previous
 call, including those made deeper in the recursion.
 
+### Functions that give memory back
+
+`ends` in the header says which parameters lose their memory. It stands after `depth` and `bound` and before `where`:
+
+```puck
+export fn close(of: &Arena) ends of { … }
+export fn reset(of: &Arena, to: u64) ends of since to { … }
+export fn reset(of: &Reserve) ends of.source { … }
+```
+
+- `ends of` ends what was taken from the sources in `of`, and what the views in `of` show, on return. A parameter
+  without either, such as a pool's own view, ends itself.
+- `ends of.source` names one member. Several clauses may follow each other.
+- `since to` keeps what was taken before the call that gave the number `to`, such as `let mark = arena.mark()`.
+  A constant ends all of it.
+
+Only the function that gives memory back says so. Its callers, and theirs, learn it as they learn effects. Then
+[no view](#proofs-and-lifetimes) of that memory can be used (`E019`).
+
 ### Functions for several types
 
 A `where` clause picks a type group checked at the definition:
@@ -956,8 +975,8 @@ for how calls retain them.
 
 `room([T; n], &source, old)` resizes a view from the same source. It keeps
 the common prefix and zeros any new tail. Zero length frees the view.
-Failure leaves `old` intact. The checker cannot detect when the source
-resets or closes and invalidates the storage.
+Failure leaves `old` intact. A source that [gives its memory back](#functions-that-give-memory-back)
+ends every view of it.
 
 Only node code can use `room` (`E002`). An arena can use local storage with
 `Arenas.over(of = &arena, room = stack([u8; 1024]))`. Only raw modules
@@ -1003,6 +1022,24 @@ including cycles. It records which can reach a result, another parameter
 or room. A temporary list in `w.said(form = "$ of $", with = [a, b])`
 is safe if the function retains only the texts. Changed retention in an
 export's [interface](plan.md#1-products-and-their-keys) invalidates callers.
+
+A view cannot be read, written or handed on after its memory was given back
+(`E019`). The checker follows views in structs, lists, optionals and blocks,
+through loops, single arms and calls. It names the use, the place that ended the memory
+and the function that said so. Copy what is still needed first, or take the view again:
+
+```puck
+let first = room([u8; 16], &arena.source) else { return 0 }
+let kept = first[0]
+arena.reset(0)
+return kept        // `first[0]` here is E019
+```
+
+It refuses only what it can trace. A view stays unchecked if it came through
+an address or from a foreign function, or if it may show more than 12 places.
+Nor does a [growing](../src/std/collections/growable.puck) list that moves end
+the views of its old block. In a raw module, a reset to a number that is not
+known to be a mark ends nothing.
 
 Foreign and interface functions, raw functions taking addresses and
 handed blocks count as keeping everything passed to them. A view keeps

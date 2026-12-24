@@ -26,9 +26,9 @@
 /// for reuse. That lets [take] return zeroed memory without clearing it again. `room` uses those zero bytes directly
 /// and skips struct defaults.
 ///
-/// Only one thread may use an arena at a time. The language cannot detect stale views after [reset] or [close], and
-/// [guard] helps to find them. A world cannot import a `raw` module or store views in `state`, so a `tick` cannot use
-/// an arena.
+/// Only one thread may use an arena at a time. The checker refuses views that are used after [reset] or [close]
+/// where it can trace them, and [guard] helps to find the others. A world cannot import a `raw` module or store views
+/// in `state`, so a `tick` cannot use an arena.
 ///
 /// See Hanson, Fast Allocation and Deallocation of Memory Based on Object Lifetimes (1990), and Tofte and Talpin on
 /// regions (1997).

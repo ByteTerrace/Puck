@@ -1509,6 +1509,48 @@ positional fn copy_in(c: &Checking.Checking, w: &Work, to: u256, from: u256) {
       put_in(&c, &w, to, one.at | loose, Seen(set = one.set, at = one.far, over = one.over))
     }
   }
+  // Of what nobody put there the type of the elements says which views there are.
+  var left = from
+  while left != 0 bound most {
+    let of = tzcnt(left)
+    left = left & (left - 1)
+    let type = w.thing(of).type
+    if type == 0 { continue }
+    let views = stack(Lists.List(u32))
+    find_views(&c, &views, type, 0)
+    if views.count > most_copied { continue }
+    for at in views.used() {
+      let seen = content(&c, &w, of, at | loose)
+      put_in(&c, &w, to, at | loose, seen)
+    }
+  }
+}
+
+// The most views in an element that a copy of it takes along where nobody knows what they show.
+const most_copied: u32 = 8
+
+// Puts the distances at which views lie in a value of [type], which lies [by] behind the start of something, into [all].
+positional fn find_views(c: &Checking.Checking, all: &Lists.List(u32), type: u32, by: u32) {
+  nested_views(&c, &all, type, by) else { c.stop(.deep_types, 0) }
+}
+
+positional fn nested_views(
+  c: &Checking.Checking,
+  all: &Lists.List(u32),
+  type: u32,
+  by: u32,
+) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .view or is.form == .reference {
+    put(&c, &all, by)
+    return
+  }
+  var far: u32 = 0
+  for one in c.members(type) {
+    far = Places.aligned(&c, far, one.type)
+    if all.count <= most_copied { find_views(&c, &all, one.type, sat(by + far)) }
+    far = sat(far + c.row(one.type).bytes)
+  }
 }
 
 // Has the place that [one] names be another view, if it is so for this call.
