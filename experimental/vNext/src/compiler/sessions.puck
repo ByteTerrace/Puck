@@ -252,7 +252,7 @@ export positional fn hand_made(s: &Session, at: u32) -> u64 {
 
 /// Gives back all memory of [s], and with it the code of its modules. Only the paging system stays. Whoever asks finds
 /// no module and no message, and closing it once more does nothing.
-export fn close(s: &Session) {
+export fn close(s: &Session) ends s {
   for one in s.parts.used() {
     let from = s.sources.get(one.source) else Source()
     if one.file != from.file and not from.is_taken { close_at(one.file) }

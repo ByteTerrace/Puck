@@ -734,6 +734,9 @@ positional fn play_in(
     )
   }
   follow(&m, &watch, &s)
+  // Read now, since an edit closes the session that the plans lie in.
+  let drawn = stack(Lists.List(CardTimes.Known))
+  if o.frames != 0 { for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) } }
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
@@ -768,11 +771,7 @@ positional fn play_in(
   let _ = hear(&m, p.root, from, known.used())
   other.close()
   watch.arena.close()
-  if o.frames != 0 {
-    let drawn = stack(Lists.List(CardTimes.Known))
-    for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) }
-    CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used())
-  }
+  if o.frames != 0 { CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used()) }
   if p.code == 0xFFFFFFFF { return Workspace.refuse(first = "cannot start `", second = file, third = "`") }
   if p.code != 0 or not o.headless { return p.code }
   return if say_all(&m, &p, names, &told) then 0 else 1

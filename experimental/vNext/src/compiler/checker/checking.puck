@@ -730,7 +730,8 @@ export enum Goes: u8 {
   room = 15    /// It leads to who gives the memory [Flow.to], which begins with what lay at [Flow.by].
   used = 16    /// Something is read or written there.
   param = 17   /// The function was given it as [Flow.to], by a number of [Spot.key].
-  /// The next [called] is given it as [Flow.to]: the whole value of an open type, or what lies [Flow.by] into that.
+  /// The next [called] is given it as [Flow.to]. [Flow.by] says as [Spent.given] how far that lies into the whole value
+  /// of an open type, and over how many views its type leads.
   given = 18
   counted = 19  /// The next [called] is given the number [Flow.by] as [Flow.to], or what a parameter had: [Told.when].
   /// The next [called] gives [Flow.to], the number [Flow.by] of its result, or what lies [Flow.from] into a whole one.
@@ -832,14 +833,14 @@ export struct Told {
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.
   given: u32 = 0
-  /// For [Does.reads] a bit for each view that it is so of, the first at [from] and the others 8 bytes further each, or
+  /// For [Does.reads] and [Does.drops] a bit for each view that it is so of, the first at [from] and the others 8 bytes further each, or
   /// 0 if it is so of whatever may lie at [from].
   mask: u64 = 0
 }
 
 /// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it
-/// [takes] that.
-export struct Fact { type: u32 = 0 to: u32 = 0 of: u32 = 0 takes: bool = false }
+/// [takes] that. If [within] is not [nowhere], that is so of the views that lie there in what the one at [to] shows.
+export struct Fact { type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false }
 
 /// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
 /// rows [facts] of [Checking.laid_facts].

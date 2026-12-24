@@ -735,7 +735,7 @@ positional fn reach(
       let is_whole = Opens.is_open(&c, (c.params.get(callee.params.at + k) else Checking.Param()).type.type)
       for j in 0..length(these) {
         let leaf = u32(j)
-        let far = if is_whole then Spent.leaf_at(&c, types[k], leaf) else 0
+        let far = Spent.given(if is_whole then Spent.leaf_at(&c, types[k], leaf) else 0, count)
         give(&c, these[j], Spent.key(k, if is_whole then 0 else leaf), far, has_views)
       }
       nth = sat(nth + values)

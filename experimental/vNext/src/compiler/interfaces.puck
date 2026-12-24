@@ -172,8 +172,9 @@ export struct Told {
   mask: u64
 }
 /// What members of the struct [type] say of each other: the view at [to] shows what the one at [of] does, or memory
-/// from the source there if it [takes] that.
-export struct Shown { type: u32 to: u32 of: u32 takes: bool }
+/// from the source there if it [takes] that. Unless [within] has all bits, that is so of the views that lie there in
+/// what the one at [to] shows.
+export struct Shown { type: u32 to: u32 within: u32 of: u32 takes: bool }
 
 export struct Function {
   name: [u8]
@@ -848,7 +849,13 @@ export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool {
   it.constants = some_constants(&p, it.constants, count)
   if it.marks & has_numbers != 0 { it.numbers = some_constants(&p, it.numbers, count) }
   it.shows = p.list(items = it.shows, each = (s) {
-    Shown(type = one_of(&p, s.type, count), to = p.word(s.to), of = p.word(s.of), takes = p.flag(s.takes))
+    Shown(
+      type = one_of(&p, s.type, count),
+      to = p.word(s.to),
+      within = p.word(s.within),
+      of = p.word(s.of),
+      takes = p.flag(s.takes),
+    )
   })
   return p.is_whole() and p.bytes.rest == ""
 }
