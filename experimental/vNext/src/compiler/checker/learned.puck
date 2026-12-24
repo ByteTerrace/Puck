@@ -169,7 +169,7 @@ export positional fn term(d: &Draft.Draft, value: u32) -> Term {
   var at = value
   var plus: i256 = 0
   while true bound 64 {
-    let known = Draft.known(&d, at)
+    let known = Draft.known(&d, at)[0]
     let own = known.range
     if own.is_one() { return (nowhere, sat(own.low + plus)) }
     if known.same != 0 {
@@ -179,12 +179,12 @@ export positional fn term(d: &Draft.Draft, value: u32) -> Term {
     let maker = d.code.maker(at)
     let step = d.code.step(maker)
     let first = d.code.read_at(maker, 0)
-    let one = Draft.known(&d, first).range
+    let one = Draft.known(&d, first)[0].range
     if step.op == .prove or keeps(&d, step, one, at) {
       at = first
     } else if (step.op == .add or step.op == .subtract) and Draft.is_exact(step) and is_whole(&d, at) {
       let second = d.code.read_at(maker, 1)
-      let two = Draft.known(&d, second).range
+      let two = Draft.known(&d, second)[0].range
       if two.is_one() {
         plus = if step.op == .add then sat(plus + two.low) else sat(plus - two.low)
         at = first
@@ -194,7 +194,7 @@ export positional fn term(d: &Draft.Draft, value: u32) -> Term {
       } else if step.op == .subtract and is_below(&d, second, first) {
         // `n - (n - 8)` is the 8, however great `n` is.
         let inner = d.code.maker(plain(&d, second))
-        return (nowhere, sat(plus + Draft.known(&d, d.code.read_at(inner, 1)).range.low))
+        return (nowhere, sat(plus + Draft.known(&d, d.code.read_at(inner, 1))[0].range.low))
       } else {
         break
       }
@@ -211,7 +211,7 @@ positional fn is_below(d: &Draft.Draft, value: u32, of: u32) -> bool {
   let maker = d.code.maker(at)
   let step = d.code.step(maker)
   if step.op != .subtract or not Draft.is_exact(step) or not is_whole(&d, at) { return false }
-  return Draft.known(&d, d.code.read_at(maker, 1)).range.is_one()
+  return Draft.known(&d, d.code.read_at(maker, 1))[0].range.is_one()
       and plain(&d, d.code.read_at(maker, 0)) == plain(&d, of)
 }
 
@@ -223,12 +223,12 @@ export positional fn plain(d: &Draft.Draft, value: u32) -> u32 {
     let step = d.code.step(maker)
     let first = d.code.read_at(maker, 0)
     let is_same = step.op == .extract or step.op == .load or step.op == .select
-    let same = if is_same then Draft.known(&d, at).same else 0
+    let same = if is_same then Draft.known(&d, at)[0].same else 0
     if same != 0 {
       at = same - 1
       continue
     }
-    if step.op != .prove and not keeps(&d, step, Draft.known(&d, first).range, at) { break }
+    if step.op != .prove and not keeps(&d, step, Draft.known(&d, first)[0].range, at) { break }
     at = first
   }
   return at
@@ -256,11 +256,11 @@ positional fn keeps(d: &Draft.Draft, step: Pir.Step, from: Bounds.Range, made: u
 
 /// Between which numbers [value] lies, with all that is known by now of what it was made from.
 export positional fn range(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.Range {
-  return again_worked(&l, &d, value) else Draft.known(&d, value).range
+  return again_worked(&l, &d, value) else Draft.known(&d, value)[0].range
 }
 
 positional fn again_worked(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.Range depth 6 {
-  let known = Draft.known(&d, value)
+  let known = Draft.known(&d, value)[0]
   let at = d.code.maker(value)
   if known.seen == l.changes or at == nowhere or known.range.is_one() { return known.range }
   let step = d.code.step(at)
@@ -268,7 +268,7 @@ positional fn again_worked(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.R
   var made = Bounds.any
   if step.op == .select and known.same != 0 {
     made = again_worked(&l, &d, known.same - 1) else { return known.range }
-  } else if step.op == .prove or keeps(&d, step, Draft.known(&d, first).range, value) {
+  } else if step.op == .prove or keeps(&d, step, Draft.known(&d, first)[0].range, value) {
     made = again_worked(&l, &d, first) else { return known.range }
   } else if step.operands.count == 2 and step.mode == .proved and is_whole(&d, value) and is_sum(step.op) {
     let a = again_worked(&l, &d, first) else { return known.range }
@@ -326,8 +326,8 @@ export positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above
   if at == nowhere or not (kind_of.is_integer() or kind_of.is_fixed()) { return none }
   let step = d.code.step(at)
   let own = d.code.read_at(at, nth)
-  let a = Draft.known(&d, own).range
-  let b = Draft.known(&d, d.code.read_at(at, 1 - nth)).range
+  let a = Draft.known(&d, own)[0].range
+  let b = Draft.known(&d, d.code.read_at(at, 1 - nth))[0].range
   let op = step.op
   if op == .clamp and nth == 0 { return Term(d.code.read_at(at, if above then 2 else 1), 0) }
   if (above and op == .least) or (not above and op == .greatest) { return Term(own, 0) }
@@ -373,8 +373,8 @@ positional fn quotient(d: &Draft.Draft, value: u32) -> Term? {
   let step = d.code.step(maker)
   if step.operands.count != 2 { return none }
   let first = d.code.read_at(maker, 0)
-  let a = Draft.known(&d, first).range
-  let b = Draft.known(&d, d.code.read_at(maker, 1)).range
+  let a = Draft.known(&d, first)[0].range
+  let b = Draft.known(&d, d.code.read_at(maker, 1))[0].range
   if a.is_empty() or a.low < 0 or not b.is_one() { return none }
   if step.op == .divide and b.low > 0 { return Term(first, b.low) }
   if step.op == .shift_right and b.low >= 0 and b.low <= 62 {
@@ -392,8 +392,8 @@ positional fn factor(d: &Draft.Draft, value: u32) -> Term? {
   if step.op != .multiply or not Draft.is_exact(step) or step.operands.count != 2 { return none }
   let first = d.code.read_at(maker, 0)
   let second = d.code.read_at(maker, 1)
-  let a = Draft.known(&d, first).range
-  let b = Draft.known(&d, second).range
+  let a = Draft.known(&d, first)[0].range
+  let b = Draft.known(&d, second)[0].range
   if a.is_empty() or b.is_empty() or a.low < 0 or b.low < 0 { return none }
   if b.is_one() { return Term(plain(&d, first), b.low) }
   return if a.is_one() then Term(plain(&d, second), a.low) else none
@@ -404,14 +404,14 @@ positional fn factor(d: &Draft.Draft, value: u32) -> Term? {
 positional fn scaled(d: &Draft.Draft, value: u32, nth: u32 in 0..2) -> Term? {
   let shift = d.code.maker(value)
   if shift == nowhere or d.code.step(shift).op != .shift_right or not is_whole(&d, value) { return none }
-  let by = Draft.known(&d, d.code.read_at(shift, 1)).range
+  let by = Draft.known(&d, d.code.read_at(shift, 1))[0].range
   let product = d.code.maker(plain(&d, d.code.read_at(shift, 0)))
   if product == nowhere or not by.is_one() or by.low < 0 or by.low > 254 { return none }
   let step = d.code.step(product)
   if step.op != .multiply or step.mode != .proved { return none }
   let own = d.code.read_at(product, nth)
-  let a = Draft.known(&d, own).range
-  let b = Draft.known(&d, d.code.read_at(product, 1 - nth)).range
+  let a = Draft.known(&d, own)[0].range
+  let b = Draft.known(&d, d.code.read_at(product, 1 - nth))[0].range
   if a.is_empty() or b.is_empty() or a.low < 0 or b.low < 0 { return none }
   if b.high >> clamp(u32(clamp(by.low, 0, 254)), 0, 254) != 0 { return none }
   return Term(own, if a.low > 0 then 1 else 0)
@@ -422,7 +422,7 @@ positional fn scaled(d: &Draft.Draft, value: u32, nth: u32 in 0..2) -> Term? {
 positional fn beside_fixed(d: &Draft.Draft, value: u32, own: u32, by: Bounds.Range, op: Pir.Op, above: bool) -> Term? {
   if op != .add and op != .subtract { return none }
   let added = if op == .add then by else Bounds.between(sat(0 - by.high), sat(0 - by.low))
-  let ends = Bounds.result(.add, Draft.known(&d, own).range, added)
+  let ends = Bounds.result(.add, Draft.known(&d, own)[0].range, added)
   let is_exact = ends.within(Bounds.full(d.code.type(value).kind))
   let low = if is_exact then added.low else min(0, added.low)
   let high = if is_exact then added.high else max(0, added.high)
@@ -444,10 +444,10 @@ positional fn reach(l: &Learned, d: &Draft.Draft, value: u32, far: i256) {
 /// Where [value] lies by all that is known of it, which proves an order and a difference, but not that it fits a type.
 export positional fn proved(l: &Learned, d: &Draft.Draft, value: u32) -> Bounds.Range {
   let _ = l.range(&d, value)
-  let known = Draft.known(&d, value)
+  let known = Draft.known(&d, value)[0]
   let own = within(known)
   if known.same == 0 { return own }
-  let all = own.meet(within(Draft.known(&d, sat(known.same - 1))))
+  let all = own.meet(within(Draft.known(&d, sat(known.same - 1))[0]))
   return if all.is_empty() then own else all
 }
 
@@ -462,8 +462,8 @@ positional fn beyond(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
 export positional fn above(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> i256 {
   let far = l.over(&d, a, b)
   if d.lanes.count == 0 { return far }
-  let x = Draft.known(&d, a)
-  let y = Draft.known(&d, b)
+  let x = Draft.known(&d, a)[0]
+  let y = Draft.known(&d, b)[0]
   if x.vector != 0 and y.vector != 0 and x.nth == y.nth {
     return max(far, l.over(&d, sat(x.vector - 1), sat(y.vector - 1)))
   }
@@ -510,7 +510,7 @@ positional fn below(l: &Learned, d: &Draft.Draft, b: u32, to: &[Term; most_below
       let whole = term(&d, next.of)
       count = add_below(&to, count, whole.of, sat(sat(at.plus + next.plus) + whole.plus))
     }
-    var row = Draft.known(&d, at.of).down
+    var row = Draft.known(&d, at.of)[0].down
     while row != 0 bound nowhere {
       let fact = l.facts.get(row - 1) else { break }
       count = add_below(&to, count, fact.low, sat(at.plus + fact.gap))
@@ -567,12 +567,12 @@ positional fn gap(l: &Learned, d: &Draft.Draft, a: u32, b: u32, by_ranges: bool)
   while k < l.way.count and k < patience bound patience {
     let at = l.way.get(k) else { break }
     k += 1
-    let known = Draft.known(&d, at)
+    let known = Draft.known(&d, at)[0]
     let is_known = by_ranges and not within(known).goes_on(d.code.type(at).kind)
     for end in last[0..ends] {
       if end.of == at { best = max(best, sat(known.way + end.plus)) }
       if not is_known { continue }
-      let there = within(Draft.known(&d, end.of))
+      let there = within(Draft.known(&d, end.of)[0])
       best = max(best, sat(sat(sat(known.way + there.low) - within(known).high) + end.plus))
     }
     if at == a and known.way > 0 { return greatest(i256) }
@@ -583,7 +583,7 @@ positional fn gap(l: &Learned, d: &Draft.Draft, a: u32, b: u32, by_ranges: bool)
 
 // Goes on from [at], which is on the way, to all that it is known to be no more than.
 positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
-  let known = Draft.known(&d, at)
+  let known = Draft.known(&d, at)[0]
   var row = known.up
   while row != 0 bound nowhere {
     let fact = l.facts.get(row - 1) else { break }
@@ -596,7 +596,7 @@ positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
   }
   if let f = factor(&d, at) {
     if f.plus > 0 {
-      var frow = Draft.known(&d, f.of).up
+      var frow = Draft.known(&d, f.of)[0].up
       while frow != 0 bound nowhere {
         let fact = l.facts.get(frow - 1) else { break }
         if fact.gap >= 0 {
@@ -620,7 +620,7 @@ positional fn climb(l: &Learned, d: &Draft.Draft, at: u32) {
       if f.plus < 1 { continue }
       let q = quotient(&d, f.of) else { continue }
       if f.plus >= q.plus { continue }
-      var arow = Draft.known(&d, plain(&d, right)).up
+      var arow = Draft.known(&d, plain(&d, right))[0].up
       while arow != 0 bound nowhere {
         let fact = l.facts.get(arow - 1) else { break }
         if fact.gap >= 0 and plain(&d, fact.high) == plain(&d, f.of) {
@@ -650,7 +650,7 @@ export positional fn has_room(l: &Learned, d: &Draft.Draft, a: u32, more: i256) 
   while k < l.way.count and k < patience bound patience {
     let at = l.way.get(k) else { break }
     k += 1
-    if d.code.type(at) == d.code.type(a) and Draft.known(&d, at).way >= more { return true }
+    if d.code.type(at) == d.code.type(a) and Draft.known(&d, at)[0].way >= more { return true }
     l.climb(&d, at)
   }
   return false
@@ -717,7 +717,7 @@ export positional fn filled(l: &Learned, d: &Draft.Draft, a: u32, b: u32, named:
   while k < l.way.count and k < patience bound patience {
     let at = l.way.get(k) else { break }
     k += 1
-    let far = Draft.known(&d, at).way
+    let far = Draft.known(&d, at)[0].way
     all = all.meet(Bounds.between(least(i256), l.with(&d, at, y.of, sat(more - far)).high))
     l.climb(&d, at)
   }
@@ -753,8 +753,8 @@ export positional fn apart(l: &Learned, d: &Draft.Draft, a: u32, b: u32) -> Boun
 
 // Knows a fact.
 positional fn know(l: &Learned, d: &Draft.Draft, low: u32, high: u32, gap: i256) {
-  let up = Draft.known(&d, low).up
-  let down = Draft.known(&d, high).down
+  let up = Draft.known(&d, low)[0].up
+  let down = Draft.known(&d, high)[0].down
   d.code.room.push(&l.facts, (low, high, gap, up, down))
   if let own = &d.about.used()[low] { own.up = l.facts.count }
   if let own = &d.about.used()[high] { own.down = l.facts.count }
@@ -880,7 +880,7 @@ export positional fn beside_all(l: &Learned, d: &Draft.Draft, kept: Kept, a: u32
 }
 
 positional fn meet(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
-  let known = Draft.known(&d, value)
+  let known = Draft.known(&d, value)[0]
   let now = Draft.kept(&d, value, known.range.meet(range))
   if now == known.range { return }
   wrap(l.changes += 1)
@@ -907,7 +907,7 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     let is_below = now.high < 0
     now = l.range(&d, at).meet(now)
     l.meet(&d, at, now)
-    let same = Draft.known(&d, at).same
+    let same = Draft.known(&d, at)[0].same
     // No code reads a value that no step makes, so that a range of its own does no harm.
     if same != 0 and d.code.maker(same - 1) == nowhere {
       l.meet(&d, same - 1, l.range(&d, same - 1).meet(now))
@@ -928,7 +928,7 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
       l.meet(&d, d.code.read_at(maker, 0), now)
       return
     }
-    let idx = Draft.known(&d, at).tell
+    let idx = Draft.known(&d, at)[0].tell
     if idx != 0 and l.narrowing and l.told < 16 {
       let told = l.tells.get(idx) else Tell(0, Bounds.any, Bounds.any)
       let is_yes = now.meet(told.no).is_empty()
@@ -940,8 +940,8 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     }
     let first = d.code.read_at(maker, 0)
     let second = d.code.read_at(maker, 1)
-    let one = Draft.known(&d, first).range
-    let two = Draft.known(&d, second).range
+    let one = Draft.known(&d, first)[0].range
+    let two = Draft.known(&d, second)[0].range
     if step.op == .prove or keeps(&d, step, one, at) {
       at = first
     } else if not is_whole(&d, at) {
@@ -1062,7 +1062,7 @@ export positional fn tell(l: &Learned, d: &Draft.Draft, value: u32, ask: u32, ye
 /// Has [at_most] known where the condition [value] holds.
 export positional fn promise(l: &Learned, d: &Draft.Draft, value: u32, a: u32, more: i256, b: u32) {
   l.ask(&d, value, .prove, a, b)
-  if let own = &l.asks.used()[Draft.known(&d, value).ask] { own.more = more }
+  if let own = &l.asks.used()[Draft.known(&d, value)[0].ask] { own.more = more }
 }
 
 /// Notes that [parts] and [plus] may be at most 0 together, and returns its number in [Learned.sums].
@@ -1075,7 +1075,7 @@ export positional fn new_sum(l: &Learned, d: &Draft.Draft, parts: [Part], plus: 
 /// Has it known that the sum [nth] is at most 0 where the condition [value] holds.
 export positional fn promise_sum(l: &Learned, d: &Draft.Draft, value: u32, nth: u32) {
   l.ask(&d, value, .prove, nowhere, nowhere)
-  if let own = &l.asks.used()[Draft.known(&d, value).ask] { own.more = nth }
+  if let own = &l.asks.used()[Draft.known(&d, value)[0].ask] { own.more = nth }
 }
 
 /// Learns that the sum [nth] is at most 0, and what that leaves of the range of each value that counts once.
@@ -1104,7 +1104,7 @@ export positional fn low_sum(l: &Learned, d: &Draft.Draft, nth: u32) {
 
 /// Has the condition [value], which joins others, say [told] too where it says how all of them are.
 export positional fn add_to(l: &Learned, d: &Draft.Draft, value: u32, told: u32) {
-  let own = &l.asks.used()[Draft.known(&d, value).ask] else { return }
+  let own = &l.asks.used()[Draft.known(&d, value)[0].ask] else { return }
   if own.op == .bits_and or own.op == .bits_or { own.more = i256(told) + 1 }
 }
 
@@ -1112,7 +1112,7 @@ export positional fn add_to(l: &Learned, d: &Draft.Draft, value: u32, told: u32)
 export positional fn fence(l: &Learned, d: &Draft.Draft, value: u32, fence: Fence) {
   let at = l.fences.count
   d.code.room.push(&l.fences, fence)
-  let own = l.asks.get(Draft.known(&d, value).ask) else Ask(.nothing, 0, 0, 0)
+  let own = l.asks.get(Draft.known(&d, value)[0].ask) else Ask(.nothing, 0, 0, 0)
   l.ask(&d, value, .clamp, if own.op == .clamp and own.b == at then own.a else at, sat(at + 1))
 }
 
@@ -1172,7 +1172,7 @@ export positional fn narrow(l: &Learned, d: &Draft.Draft, condition: u32, holds:
   d.code.room.push(&l.todo, (condition, holds))
   while l.todo.count > 0 bound nowhere {
     let one = l.todo.pop() else { break }
-    let known = Draft.known(&d, one.condition)
+    let known = Draft.known(&d, one.condition)[0]
     l.meet(&d, one.condition, Bounds.exactly(if one.holds then 1 else 0))
     if known.ask == 0 { continue }
     let ask = l.asks.get(known.ask) else { continue }

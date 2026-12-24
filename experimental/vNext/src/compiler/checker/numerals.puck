@@ -380,7 +380,7 @@ export positional fn twice(c: &Checking.Checking, a: u32, b: u32) -> u32 {
 
 positional fn is_zero(c: &Checking.Checking, value: u32) -> bool {
   let _ = constant(&c, kind(&c, value), 0)
-  return is_constant(&c, value) and c.draft.known(value).range == Bounds.exactly(0)
+  return is_constant(&c, value) and c.draft.known(value)[0].range == Bounds.exactly(0)
 }
 
 /// The lowest [count] words of the product of two numbers of words, from the products of single ones. A top word with a

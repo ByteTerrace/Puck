@@ -185,9 +185,9 @@ positional fn is_named(c: &Checking.Checking, found: Checking.Found) -> bool {
     let at = c.draft.code.maker(value)
     let step = c.draft.code.step(at)
     if step.op != .convert and step.op != .add and step.op != .subtract { return false }
-    let is_first = step.op == .convert or c.draft.known(c.draft.code.read_at(at, 1)).range.is_one()
-    if not is_first and not c.draft.known(c.draft.code.read_at(at, 0)).range.is_one() { return false }
-    if c.draft.known(value).fresh & (if is_first then 1 else 2) == 0 { return true }
+    let is_first = step.op == .convert or c.draft.known(c.draft.code.read_at(at, 1))[0].range.is_one()
+    if not is_first and not c.draft.known(c.draft.code.read_at(at, 0))[0].range.is_one() { return false }
+    if c.draft.known(value)[0].fresh & (if is_first then 1 else 2) == 0 { return true }
     value = c.draft.code.read_at(at, if is_first then 0 else 1)
   }
   return false
@@ -257,7 +257,7 @@ positional fn spread(c: &Checking.Checking, a: u32, b: u32) -> Middle {
     let low = if nth == 0 then a else b
     let maker = code.maker(Learned.plain(&c.draft, if nth == 0 then b else a))
     let step = code.step(maker)
-    let by = c.draft.known(code.read_at(maker, 1)).range
+    let by = c.draft.known(code.read_at(maker, 1))[0].range
     let least = if step.op == .divide then 1 else 0
     if (step.op != .divide and step.op != .shift_right) or not by.is_one() or by.low < least { continue }
     let whole = code.maker(Learned.plain(&c.draft, code.read_at(maker, 0)))

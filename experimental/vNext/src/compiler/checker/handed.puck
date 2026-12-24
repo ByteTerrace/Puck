@@ -443,7 +443,7 @@ positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32
     var value = nowhere
     for it in outer { if it.local == k { value = it.value } }
     let label = (c.locals.get(locals[k]) else Checking.Local()).label
-    c.kept.push(&c.block_values, c.draft.value(code.type(value), c.draft.known(value).range, label))
+    c.kept.push(&c.block_values, c.draft.value(code.type(value), c.draft.known(value)[0].range, label))
   }
   let give = c.gives_over.get(nth) else { return }
   let end = c.block_values.count
@@ -469,7 +469,7 @@ positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32
             code.operands.used()[at] = param else { break }
             // What a view has in a parameter goes by the name of that and a number, and here only by its name.
             if code.step(walk.at).op == .prove {
-              if let known = &c.draft.about.used()[code.result(walk.at)] { known.label = c.draft.known(param).label }
+              if let known = &c.draft.about.used()[code.result(walk.at)] { known.label = c.draft.known(param)[0].label }
             }
           }
         }

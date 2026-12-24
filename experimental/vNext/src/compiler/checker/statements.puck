@@ -740,7 +740,7 @@ positional fn is_left(c: &Checking.Checking) -> bool {
 // Whether [value] is the number 0.
 positional fn is_zero(c: &Checking.Checking, value: u32) -> bool {
   return c.draft.code.step(c.draft.code.maker(value)).op == .constant
-      and c.draft.known(value).range == Bounds.exactly(0)
+      and c.draft.known(value)[0].range == Bounds.exactly(0)
 }
 
 positional fn nested(
@@ -1793,7 +1793,7 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     c.learned.again(&c.draft, kept)
     for nth in 0..Records.count(found) {
       let one = Records.leaf(&c, found, nth)
-      if one.gives == .value and one.range.within(c.draft.known(one.value).range) {
+      if one.gives == .value and one.range.within(c.draft.known(one.value)[0].range) {
         c.draft.set_range(one.value, one.range)
       }
     }
@@ -2948,7 +2948,7 @@ positional fn either_end(c: &Checking.Checking, node: u32, end: Checking.Found, 
       Pir.Step(op = .select),
       [ask.value, ask.value, ask.value],
       Pir.single(kind = .bool),
-      c.draft.known(ask.value).range,
+      c.draft.known(ask.value)[0].range,
       c.name("'until"),
     )
     c.learned.learn(&c.draft, marked, 0, ask.value)
@@ -3075,7 +3075,7 @@ positional fn is_gone(c: &Checking.Checking) -> bool {
   let left = (c.locals.get(c.left) else Checking.Local()).value
   return c.dead
       and c.draft.code.step(c.draft.code.maker(left)).op == .constant
-      and c.draft.known(left).range == Bounds.exactly(returns)
+      and c.draft.known(left)[0].range == Bounds.exactly(returns)
 }
 
 // Has whoever left a turn of a loop, and not the function, go on.

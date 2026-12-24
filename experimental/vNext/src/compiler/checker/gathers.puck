@@ -111,7 +111,7 @@ positional fn replace(c: &Checking.Checking, region: u32, before: u32, now: u32)
         if code.stand(one) != before { continue }
         code.operands.used()[at] = now else { break }
         if step.op == .prove {
-          if let known = &c.draft.about.used()[code.result(walk.at)] { known.label = c.draft.known(now).label }
+          if let known = &c.draft.about.used()[code.result(walk.at)] { known.label = c.draft.known(now)[0].label }
         }
       }
     }
@@ -179,7 +179,7 @@ export positional fn joined(c: &Checking.Checking, from: u32, found: Checking.Fo
     let results = c.args.count
     for nth in 0..count {
       let value = c.args.get(args + nth) else nowhere
-      let result = c.draft.value(c.draft.code.type(value), c.draft.known(value).range, kept)
+      let result = c.draft.value(c.draft.code.type(value), c.draft.known(value)[0].range, kept)
       if c.witness and nth > 0 and nth < plain {
         if let known = &c.draft.about.used()[result] { known.present = ask }
       }

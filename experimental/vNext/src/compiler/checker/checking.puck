@@ -1631,6 +1631,6 @@ export positional fn value(c: &Checking, value: u32, type: u32, after: u32) -> F
     type = type,
     value = value,
     after = after,
-    range = c.draft.known(value).range,
+    range = c.draft.known(value)[0].range,
   )
 }

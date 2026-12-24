@@ -149,7 +149,7 @@ export positional fn why_wrap(
 /// number to all that is known of numbers.
 export positional fn noted(c: &Checking.Checking, value: u32, was: u32, label: u32) -> u32 {
   let yes = c.draft.constant(.bool, 1, c.labels.c)
-  let range = c.draft.known(value).range
+  let range = c.draft.known(value)[0].range
   let made = c.draft.put(Pir.Step(op = .select), [yes, value, was], c.draft.code.type(value), range, label)
   c.draft.set_same(made, value)
   return made

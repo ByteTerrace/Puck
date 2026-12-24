@@ -171,7 +171,7 @@ positional fn choose(c: &Checking.Checking, of: Choice, low: u32, high: u32) -> 
   let left = d.put(Pir.Step(op = .less), [of.index, at], Pir.single(kind = .bool), Bounds.full(.bool), c.labels.t)
   let a = choose(&c, of, low, middle) else { c.no_room() return Pir.nowhere }
   let b = choose(&c, of, middle, high) else { c.no_room() return Pir.nowhere }
-  let range = d.known(a).range.join(d.known(b).range)
+  let range = d.known(a)[0].range.join(d.known(b)[0].range)
   return d.put(Pir.Step(op = .select), [left, a, b], of.type, range, c.labels.t)
 }
 

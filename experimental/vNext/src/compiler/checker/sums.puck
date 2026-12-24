@@ -93,8 +93,8 @@ positional fn nested(d: &Draft.Draft, to: &Sum, value: u32, times: i256, left: u
     return
   }
   if step.op == .multiply {
-    let one = Draft.known(&d, first).range
-    let two = Draft.known(&d, second).range
+    let one = Draft.known(&d, first)[0].range
+    let two = Draft.known(&d, second)[0].range
     if two.is_one() {
       nested(&d, &to, first, sat(times * two.low), left - 1)
       return
@@ -259,8 +259,8 @@ positional fn quotient(d: &Draft.Draft, value: u32) -> Learned.Part? {
   let op = d.code.step(maker).op
   if op != .divide and op != .shift_right { return none }
   let first = d.code.read_at(maker, 0)
-  let by = Draft.known(&d, d.code.read_at(maker, 1)).range
-  if Draft.known(&d, first).range.low < 0 or not by.is_one() or by.low < 0 { return none }
+  let by = Draft.known(&d, d.code.read_at(maker, 1))[0].range
+  if Draft.known(&d, first)[0].range.low < 0 or not by.is_one() or by.low < 0 { return none }
   if op == .shift_right { return Learned.Part(first, 1i256 << clamp(by.low, 0, 128)) }
   return if by.low > 0 then Learned.Part(first, by.low) else none
 }
