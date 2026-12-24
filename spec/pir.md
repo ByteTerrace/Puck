@@ -153,8 +153,14 @@ On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = 
 | `%x = sha256.msg2 %a, %b` | add σ1 of `%b[2]`, `%b[3]`, then first two results |
 | `%x = cpuid %leaf, %subleaf` | `u32x4` `(eax, ebx, ecx, edx)` (interpreter: zeros) |
 | `%x = xcr0` | `u64` `XGETBV(0)` (check `OSXSAVE` first; interpreter: `0`) |
+| `%t = stamp u64, %p + n, %k` | reads counter `%k`, a constant, writes it at `%p + n` and gives it (interpreter: `0`) |
 
 Guard `sha256.*` with CPUID leaf 7, `ebx` bit 29.
+
+Counter 0 of `stamp` is the time-stamp counter. Counters 1 and 2 are MPERF and APERF, which `rdpru` reads:
+guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Each read stands between two `lfence`, so that nothing
+before it is under way and nothing behind it has begun. A `stamp` has its place among loads and stores as an
+atomic step has (§3.4). No built-in gives one.
 
 ### 3.7 What a call hands over
 
