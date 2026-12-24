@@ -130,6 +130,7 @@ export struct Build {
   codes: Lists.List([u8])  /// the digest of its code, and the name of its module.
   tells: bool          // Whether to say what was made and what was kept,
   proves: bool         /// and to make again what was kept.
+  doubts: bool         /// Whether to read each file in [folder] before it counts: a power cut can have left it damaged.
   program: [u8]        // The file of the pack of the program that is made, or nothing.
 }
 
@@ -171,12 +172,24 @@ positional fn path_in(b: &Build, folder: [u8], digest: [u8]) -> [u8] {
   return all.used()
 }
 
+// Whether the file that is named by [digest] is there, and whole where that is in doubt.
+positional fn has_object(b: &Build, digest: [u8]) -> bool {
+  let path = b.path_in(b.folder, digest)
+  if not b.doubts { return Shell.is_file(path) }
+  let m = &shell_of(&b)[0]
+  let mark = m.arena.mark()
+  let bytes = m.read(path) else ""
+  let is_whole = Images.digest(&m.room, bytes) == digest
+  m.arena.reset(mark)
+  return is_whole
+}
+
 /// Puts [bytes] into the file that is named by their digest, and returns that.
 export positional fn put(b: &Build, bytes: [u8]) -> [u8] {
   let digest = Images.digest(&b.room, bytes)
   let path = b.path_in(b.folder, digest)
   let m = &shell_of(&b)[0]
-  if not Shell.is_file(path) and not m.write(path, bytes, false) { b.say("cannot write ", path, "") }
+  if not b.has_object(digest) and not m.write(path, bytes, false) { b.say("cannot write ", path, "") }
   return digest
 }
 
@@ -487,7 +500,7 @@ positional fn is_proved(b: &Build, sort: [u8], name: [u8], was: [u8], now: [u8])
 
 positional fn is_whole(b: &Build, made: &Made) -> bool {
   let objects = made.objects
-  for one in objects { if not Shell.is_file(b.path_in(b.folder, one)) { return false } }
+  for one in objects { if not b.has_object(one) { return false } }
   return true
 }
 
@@ -739,10 +752,7 @@ positional fn begin_image(
     let q = stack(Pens.Pen)
     q.read(was, &b.room.from)
     Composer.pass_sheet(&q, &kept)
-    let is_there = was != ""
-        and q.is_whole()
-        and Shell.is_file(b.path_in(b.folder, kept.image))
-        and Shell.is_file(b.path_in(b.folder, kept.upper))
+    let is_there = was != "" and q.is_whole() and b.has_object(kept.image) and b.has_object(kept.upper)
     if not is_there { was = "" }
     if is_there {
       wrap(b.counts.images_kept += 1)
@@ -976,7 +986,7 @@ positional fn shader(
   let path = b.path_of("shader", key)
   let is_sound = key != "" and not b.room.short and not b.is_lean
   var was: [u8] = if is_sound then b.kept_at(path) else ""
-  if length(was) != Pens.digest_bytes or not Shell.is_file(b.path_in(b.folder, was)) { was = "" }
+  if length(was) != Pens.digest_bytes or not b.has_object(was) { was = "" }
   b.tell("shader ", name, was != "")
   if was != "" { wrap(b.counts.shaders_kept += 1) }
   if was != "" and not b.proves {

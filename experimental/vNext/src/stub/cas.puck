@@ -66,6 +66,7 @@ struct State {
   root: ptr
   failure: ptr         // "<operation> <path>: OS error <n>", or the reason from may_follow, in a page of its own once there is one.
   unlocked: ptr        // An Unlocked, reserved with the first world in it.
+  opened: ptr          // An Opened, or null if every file in objects/ is on the disk once it is there.
   // Set while this process does not hold <root>/open shared; allows reads while preventing races with tmp/ cleanup.
   read_only: bool
   // Set if the file system can put many files on the disk in one wait.
@@ -74,6 +75,8 @@ struct State {
   gathers: bool
   // Set while a file that was left to it has not had it. Entries of a save wait for the next one.
   owes: bool
+  // Set if an object was opened that [opened] has no room for.
+  missed: bool
 }
 cell state
 
@@ -222,6 +225,7 @@ export fn enter(create: bool) -> Entered {
   if not unsynced and join() {
     State(address(state)).settles = Os.syncs_all(path = address(root()))
     if create { sync_own_name() }
+    if not Os.flushes_moves() { open_list() }
     return .good
   }
   if fresh { let _ = Os.remove_dir(path = address(root())) }
@@ -368,9 +372,102 @@ export fn open_object(folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> Resu
   let path = folder.object_path(name = name, out = stack([u8; 1024]))
   let result = read_file(path = path, most = 0xFFFFFFFF, to = &to)
   if result == .cut { return .wrong }
-  if result != .good or hashes(bytes = to.rest, name = name) { return result }
-  drop(file = to.rest)
-  return .wrong
+  if result == .good and not hashes(bytes = to.rest, name = name) {
+    drop(file = to.rest)
+    return .wrong
+  }
+  if result == .good and folder == .objects { remember(name = name) }
+  return result
+}
+
+// The objects that this process opened. The first [kept] are on the disk. Several threads open some.
+struct Opened { lock: u32 kept: u32 count: u32 in 0..=opened_most names: [[u8; 32]; opened_most] }
+const opened_most: u32 = 4096
+
+fn open_list() {
+  let s = &State(address(state))
+  if s.opened == null { s.opened = Os.reserve(bytes = size(Opened)) }
+  if s.opened == null { s.missed = true }
+}
+
+fn lock_list(list: &Opened) {
+  while atomic_exchange(u32, address(list.lock), 1) != 0 unbounded {
+    let _ = Os.wait_u32(at = address(list.lock), expected = 1, timeout = greatest(u64))
+  }
+}
+
+fn unlock_list(list: &Opened) {
+  atomic_exchange(u32, address(list.lock), 0)
+  Os.wake(at = address(list.lock), count = 1)
+}
+
+// Leaves the object [name] to the next [keep_opened], unless it had one.
+fn remember(name: [u8; 32]) {
+  let s = &State(address(state))
+  if s.opened == null { return }
+  let list = &Opened(s.opened)
+  lock_list(list = &list)
+  let n = list.count
+  if not any(for i in 0..n { list.names[i] == name }) {
+    if n < opened_most {
+      list.names[n] = name
+      list.count = n + 1
+    } else {
+      s.missed = true
+    }
+  }
+  unlock_list(list = &list)
+}
+
+/// Puts the objects that this process opened on the disk, if it did not do so before. `puckc run` writes them without
+/// waiting for that. A world runs from no others, so a save that names its plan can be loaded once this returned
+/// `true`. Returns `false` after recording any error. Only one thread at a time may call this.
+export fn keep_opened() -> bool {
+  let s = &State(address(state))
+  if s.missed {
+    // One wait for all that is written, as nobody knows their names.
+    s.missed = s.opened == null      // Without the list, each time.
+    if Os.sync_all(path = address(root())) { return true }
+    s.missed = true
+    return note(what = "syncfs", path = address(root()))
+  }
+  if s.opened == null { return true }
+  let list = &Opened(s.opened)
+  lock_list(list = &list)
+  let from = list.kept
+  let to = list.count
+  unlock_list(list = &list)
+  if from >= to { return true }
+  // One after the other, 60 files take 250 ms on a Steam Deck. If all begin first, they take 8 ms.
+  if not defers(flush = .later) {
+    for i in from..to { let _ = with_object(name = list.names[i], syncs = false) }
+    for i in from..to { if not with_object(name = list.names[i], syncs = true) { return false } }
+    if not sync_name(
+      path = object_path(folder = .objects, name = list.names[from], out = stack([u8; 1024])),
+      flush = .now,
+    ) {
+      return false
+    }
+  }
+  lock_list(list = &list)
+  list.kept = to
+  if to > opened_most / 2 and list.count == to {      // Those that are opened again are written already, which is soon seen.
+    list.kept = 0
+    list.count = 0
+  }
+  unlock_list(list = &list)
+  return true
+}
+
+// Begins to put an object on the disk, or waits until it is there. One that is gone cannot be: the save counts without it.
+fn with_object(name: [u8; 32], syncs: bool) -> bool {
+  let path = object_path(folder = .objects, name = name, out = stack([u8; 1024]))
+  let file = open_file(path = path)
+  if file == 0 { return Os.absent() or note(what = "open", path = path) }
+  if not syncs { Os.begin_sync(file = file) }
+  let good = not syncs or Os.sync(file = file) or note(what = "fsync", path = path)
+  Os.close(file = file)
+  return good
 }
 
 /// Returns `true` if the SHA-256 content digest of [bytes] equals [name].
