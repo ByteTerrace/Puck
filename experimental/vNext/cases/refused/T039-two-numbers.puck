@@ -1,0 +1,6 @@
+module Wrong
+fn half(x: u32) -> u32 { return x / 2 }
+// says T039
+fn f() -> u32 { return (1, 2) }
+// says T039
+property(x: u32) { half(x = x) <= (1, 2) }

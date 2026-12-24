@@ -120,9 +120,8 @@ positional fn is_stage_answer(c: &Checking.Checking, node: u32) -> bool {
 // Whether the function is left at [at]: a `return`, or a line of a test that does not hold.
 positional fn is_exit(c: &Checking.Checking, at: u32) -> bool {
   let kind = c.kind(at)
-  if is_stage_answer(&c, at) {
-    return not is_end(&c, at)
-  }
+  if is_end(&c, at) { return false }
+  if is_stage_answer(&c, at) { return true }
   if kind == .Wait { return c.is_script }
   return kind == .Return or kind == .Discard or Reports.is_claim(&c, at)
 }
@@ -515,7 +514,8 @@ positional fn meet(c: &Checking.Checking, ask: u32, all: Spans.Span, yes: Went, 
       c.learned.learn(&c.draft, value, 0, same)
       c.learned.learn(&c.draft, same, 0, value)
     } else {
-      relate(&c, value, c.saved.get(known + k) else nowhere, yes, a.value, no, b.value)
+      let before = c.saved.get(known + k) else nowhere
+      c.learned.relate(&c.draft, value, before, yes.kept, a.value, no.kept, b.value, min(yes.first, no.first))
       relate_merged(&c, merged, k, yes, no)
     }
   }
@@ -547,80 +547,12 @@ positional fn leave_it(c: &Checking.Checking, guard: Guard) {
   c.merged.truncate(guard.merged.at)
 }
 
-// The most values that one that two ways give is set beside.
-const most_others: u32 = 8
-
-// Learns how [value] lies to others where [a] of the way [yes] and [b] of the way [no], of which it is one, both do.
-positional fn relate(c: &Checking.Checking, value: u32, before: u32, yes: Went, a: u32, no: Went, b: u32) {
-  let others = stack([u32; most_others])
-  var count: u32 in 0..=most_others = 0
-  let x = Learned.term(&c.draft, a).of
-  let y = Learned.term(&c.draft, b).of
-  count = add_other(&others, count, x)
-  count = add_other(&others, count, y)
-  count = add_other(&others, count, Learned.term(&c.draft, before).of)
-  for fact in c.learned.facts.used() {
-    if fact.low == x or fact.low == y { count = add_other(&others, count, fact.high) }
-    if fact.high == x or fact.high == y { count = add_other(&others, count, fact.low) }
-  }
-  for way in 0..2 {
-    let kept = if way == 0 then yes.kept else no.kept
-    let end = if way == 0 then x else y
-    for k in 0..kept.facts.count {
-      let fact = c.learned.kept_facts.get(kept.facts.at + k) else { break }
-      if fact.low == end { count = add_other(&others, count, fact.high) }
-      if fact.high == end { count = add_other(&others, count, fact.low) }
-    }
-  }
-  // Only a name that already stood before the choice has a value on both ways. For instance,
-  // the minimum made inside `if low < top` may have a higher lower bound than top has outside.
-  var kept: u32 in 0..=most_others = 0
-  for k in 0..count {
-    if others[k] >= min(yes.first, no.first) { continue }
-    others[kept] = others[k] else { break }
-    kept = min(kept, most_others - 1) + 1
-  }
-  learn_beside(&c, value, others[0..kept], yes.kept, a, others[0..kept], no.kept, b, others[0..kept])
-}
-
-// Learns how [value] lies to each of [others], where [a] lies so to those of [these] where [yes] is known, and [b] to
-// those of [those] where [no] is. The second way is only asked for what the first one tells anything of.
-positional fn learn_beside(
-  c: &Checking.Checking,
-  value: u32,
-  others: [u32],
-  yes: Learned.Kept,
-  a: u32,
-  these: [u32],
-  no: Learned.Kept,
-  b: u32,
-  those: [u32],
-) {
-  let l = &c.learned
-  let d = &c.draft
-  let count = min(length(others), most_others)
-  let one = stack([Bounds.Range; most_others])
-  let two = stack([Bounds.Range; most_others])
-  var asked = Learned.Asked()
-  let all: u32 = (1 << count) - 1
-  l.beside_all(&d, yes, a, these, Learned.Asked(above = all, below = all), &one)
-  for k in 0..count {
-    if l.new_fact(&d, others[k], one[k].low, value) != none { asked.above = asked.above | (1 << k) }
-    if l.new_fact(&d, value, one[k].high, others[k]) != none { asked.below = asked.below | (1 << k) }
-  }
-  l.beside_all(&d, no, b, those, asked, &two)
-  for k in 0..count {
-    if (asked.above >> k) & 1 != 0 { l.learn(&d, others[k], min(one[k].low, two[k].low), value) }
-    if (asked.below >> k) & 1 != 0 { l.learn(&d, value, min(one[k].high, two[k].high), others[k]) }
-  }
-}
-
 // Learns how the merged local at [nth] lies to those before it, where the two did on both ways.
 positional fn relate_merged(c: &Checking.Checking, merged: Spans.Span, nth: u32, yes: Went, no: Went) {
-  let count = min(nth, most_others)
-  let these = stack([u32; most_others])
-  let those = stack([u32; most_others])
-  let others = stack([u32; most_others])
+  let count = min(nth, Learned.most_beside)
+  let these = stack([u32; Learned.most_beside])
+  let those = stack([u32; Learned.most_beside])
+  let others = stack([u32; Learned.most_beside])
   for k in 0..count {
     these[k] = ended(&c, yes, k).value
     those[k] = ended(&c, no, k).value
@@ -629,15 +561,7 @@ positional fn relate_merged(c: &Checking.Checking, merged: Spans.Span, nth: u32,
   let value = current(&c, merged, nth)
   let a = ended(&c, yes, nth).value
   let b = ended(&c, no, nth).value
-  learn_beside(&c, value, others[0..count], yes.kept, a, these[0..count], no.kept, b, those[0..count])
-}
-
-positional fn add_other(others: &[u32; most_others], count: u32, value: u32) -> u32 in 0..=most_others {
-  let here = min(count, most_others)
-  if here == most_others or value == nowhere { return here }
-  for k in 0..here { if others[k] == value { return here } }
-  others[here] = value
-  return here + 1
+  c.learned.learn_beside(&c.draft, value, others[0..count], yes.kept, a, these[0..count], no.kept, b, those[0..count])
 }
 
 // ---- Statements
@@ -1709,7 +1633,10 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
   }
   if found.gives != .sampled { found = Expressions.taken(&c, found, own.type, last) }
   if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, last) }
-  if c.goes_on() and c.checks.count == from { c.stop(.something_that_can_fail, node) }
+  if c.goes_on() and c.checks.count == from {
+    // A loop is tried with more than may be true.
+    if c.turn.is_tried { c.stop(.something_that_can_fail, node) } else { TellTypes.always_there(&c, last) }
+  }
   if own.type.type == 0 {
     if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, last) }
     own.type = Expressions.said_of(found)
@@ -1845,32 +1772,11 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
 // ---- Arms
 
 positional fn matched(c: &Checking.Checking, node: u32) depth Checking.most_nested bound Views.most {
-  let asked = c.first(node)
-  let whole = Expressions.ungrouped(&c, asked)
-  let is_there = c.kind(whole) == .Unary and c.word(whole, 0) == "&"
-  var lies = if is_there then Expressions.located(&c, c.part(whole, 0)) else Checking.Found()
-  if Peopled.is_past(&c, lies) { lies = TellFlow.gone(&c, whole) }
-  if is_there { lies = Insides.asked(&c, lies, whole) }
-  var found = lies
-  if is_there {
-    found.gives = .parts
-  } else {
-    found = value_asked(&c, asked)
-  }
+  let found = Expressions.subject(&c, node)
   hand_over(&c)
   Matches.verify(&c, node, found)
-  if not c.goes_on() { return }
-  if found.gives == .sampled {
-    let one = Records.leaf(&c, stored(&c, SnapshotReads.variant(&c, found, asked)), 0)
-    if c.goes_on() { chosen(&c, node, found, one) }
-    return
-  }
-  // What is no variable is worked out once, before all arms.
-  let is_named = Records.place(&c, Expressions.ungrouped(&c, asked)).locals.count > 0
-  let of = if is_there then lies else if is_named then found else stored(&c, found)
-  let tag = if is_there then Insides.tag(&c, of) else if Payloads.is_one(&c, of.type) then Payloads.tag(&c, of) else of
-  let one = Records.leaf(&c, if is_there or Payloads.is_one(&c, of.type) then stored(&c, tag) else of, 0)
-  chosen(&c, node, of, one)
+  let own = Expressions.variant(&c, node, found)
+  if c.goes_on() { chosen(&c, node, own.of, own.one) }
 }
 
 // The arms of [node] for the value [of], whose variant has the number [one].
@@ -1880,22 +1786,6 @@ positional fn chosen(c: &Checking.Checking, node: u32, of: Checking.Found, one: 
   } else {
     searched(&c, node, of, one)
   }
-}
-
-// The value that a `match` asks for its variant. In a shader it can be a snapshot, which each arm reads by itself.
-positional fn value_asked(c: &Checking.Checking, asked: u32) -> Checking.Found {
-  let is_base = SnapshotReads.is_asked(&c, Expressions.ungrouped(&c, asked))
-  return Expressions.expression(&c, asked, Checking.Want(several = true, is_base = is_base))
-}
-
-// The numbers of [found] as those of a new variable.
-positional fn stored(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
-  let values = Records.values(&c, found, false)
-  for nth in 0..values.count { Records.zero(&c, Records.leaf(&c, found, nth)) }
-  let all = values.of(c.args.used()) else []
-  let own = Records.given(&c, Checking.Said(type = found.type, kind = found.kind), all, c.draft.here())
-  c.args.truncate(values.at)
-  return own
 }
 
 // The arms of [node] from [part] on, each asked for if none before it was. The last one needs no question.
@@ -1934,24 +1824,7 @@ positional fn nested_tried(
 // The arm [part] of [node], for the value [of].
 positional fn arm(c: &Checking.Checking, node: u32, part: u32, of: Checking.Found) {
   let meanings = c.meanings.count
-  let name = Matches.names(&c, part)
-  if name != 0 {
-    let holds = Enums.find(&c, of.type, c.word(c.first(part), 0)) else { return }
-    if not c.is_free(name) { TellDeclared.duplicate_name(&c, part, c.names.text(name)) }
-    if c.goes_on() and of.gives == .place {
-      let own = Insides.taken(&c, of, holds)
-      Locals.bind(&c, name, Records.said(&c, own.type), own, false)
-    } else if c.goes_on() and of.gives == .sampled {
-      let own = SnapshotReads.held_in(&c, of, holds, c.child(part, .Bindings))
-      if own.gives == .sampled {
-        c.mean(name, .sampled, own.value)
-      } else if c.goes_on() {
-        Locals.bind(&c, name, Expressions.said_of(own), own, false)
-      }
-    } else if c.goes_on() {
-      Locals.bind(&c, name, Records.said(&c, holds.type), Payloads.taken(&c, of, holds), false)
-    }
-  }
+  Expressions.bind_arm(&c, part, of)
   nested_block(&c, c.child(part, .Block)) else { c.stop(.deep_statements, part) }
   c.forget(meanings)
   let is_value = (c.valued.get(c.valued.count - 1) else Checking.Valued(node = 0)).node == node
@@ -2061,13 +1934,11 @@ positional fn asked_inside(
   of: u32,
   node: u32,
 ) -> Checking.Said depth Checking.most_nested bound Views.most {
-  if may_leave(&c, node) { TellTypes.match_leaves(&c, node) }
-  let end = c.tree.node(node).next
-  mark_written(&c, node, end, nowhere)
-  if any(for one in c.written.used() { one }) { c.stop(.match_in_an_expression, node) }
-  if not c.goes_on() { return Checking.Said() }
   let trial = try_out(&c)
   c.kept.push(&c.valued, Checking.Valued(node = node))
+  mark_written(&c, node, c.tree.node(node).next, nowhere)
+  if may_leave(&c, node) or any(for one in c.written.used() { one }) { Matches.refuse(&c, node) }
+  if not c.goes_on() { return given_up(&c, trial).type }
   let _ = statement(&c, of)
   if c.why == .match_in_an_expression and c.where == node { c.why = .none }
   return given_up(&c, trial).type
@@ -2082,12 +1953,7 @@ positional fn work_out(c: &Checking.Checking, of: u32, node: u32, said: Checking
   own.is_said = own.type.type != 0
   if not own.is_said { own.type = type_of(&c, node) }
   if own.type.type == 0 { c.stop(.type_for_the_value_of_a_match, node) }
-  if Optionals.is_one(&c, own.type.type) {
-    // What the arms give is kept until the statement goes on.
-    let held = c.row(own.type.type).is.of
-    if c.row(held).traits & .kept == .none { let _ = TellNames.view_or_none(&c, node) return }
-    own.type = Records.said(&c, Payloads.nested(&c, held))
-  }
+  own.type = Expressions.type_of_arms(&c, node, own.type)
   if not c.goes_on() { return }
   let all = Records.leaves(&c, own.type.type)
   let from = c.args.count
@@ -2336,7 +2202,10 @@ positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
   if part == nowhere { return Checking.Said() }
   let trial = try_out(&c)
   c.kept.push(&c.valued, Checking.Valued(node = node))
-  arm(&c, node, part, value_asked(&c, c.first(node)))
+  let found = Expressions.subject(&c, node)
+  Matches.verify(&c, node, found)
+  let own = Expressions.variant(&c, node, found)
+  if c.goes_on() { arm(&c, node, part, own.of) }
   return given_up(&c, trial).type
 }
 
@@ -2349,14 +2218,9 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
   if own.is_said {
     found = Expressions.fitted(&c, value, own.type)
   } else {
-    found = Expressions.expression(&c, value, Checking.Want(several = true))
-    if found.gives == .fraction and Shading.stage(&c) == .none { TellTypes.untyped_decimal(&c, value) return }
-    if Numbers.is_bare(found) {
-      found = Numbers.settled(&c, found, if found.gives == .fraction then .float32 else .i32, value)
-    }
-    own.type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
+    found = Expressions.first_value(&c, value)
+    own.type = Expressions.said_of(found)
     own.is_said = true
-    if Payloads.is_optional(&c, found.type) { let _ = TellTypes.missing(&c, value) }
   }
   if own.into != nowhere { keep_in(&c, Locals.values_of(&c, own.into), found) }
 }

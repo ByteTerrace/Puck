@@ -892,6 +892,93 @@ export positional fn beside_all(
   let _ = l.leave(&d, mark)
 }
 
+/// The most values that one that two ways give is set beside.
+export const most_beside: u32 = 8
+
+/// Learns how [value] lies to others where [a] and [b] both do: it is [a] where [yes] is known and [b] where [no] is.
+/// What was there [before] is one of the others, but nothing from the number [first] on, which only one of the ways
+/// has.
+export positional fn relate(
+  l: &Learned,
+  d: &Draft.Draft,
+  value: u32,
+  before: u32,
+  yes: Kept,
+  a: u32,
+  no: Kept,
+  b: u32,
+  first: u32,
+) {
+  let others = stack([u32; most_beside])
+  var count: u32 in 0..=most_beside = 0
+  let x = term(&d, a).of
+  let y = term(&d, b).of
+  count = add_other(&others, count, x)
+  count = add_other(&others, count, y)
+  count = add_other(&others, count, term(&d, before).of)
+  for fact in l.facts.used() {
+    if fact.low == x or fact.low == y { count = add_other(&others, count, fact.high) }
+    if fact.high == x or fact.high == y { count = add_other(&others, count, fact.low) }
+  }
+  for way in 0..2 {
+    let kept = if way == 0 then yes else no
+    let end = if way == 0 then x else y
+    for k in 0..kept.facts.count {
+      let fact = l.kept_facts.get(kept.facts.at + k) else { break }
+      if fact.low == end { count = add_other(&others, count, fact.high) }
+      if fact.high == end { count = add_other(&others, count, fact.low) }
+    }
+  }
+  // Only a name that already stood before the choice has a value on both ways. For instance,
+  // the minimum made inside `if low < top` may have a higher lower bound than top has outside.
+  var kept: u32 in 0..=most_beside = 0
+  for k in 0..count {
+    if others[k] >= first { continue }
+    others[kept] = others[k] else { break }
+    kept = min(kept, most_beside - 1) + 1
+  }
+  l.learn_beside(&d, value, others[0..kept], yes, a, others[0..kept], no, b, others[0..kept])
+}
+
+/// Learns how [value] lies to each of [others], where [a] lies so to those of [these] where [yes] is known, and [b] to
+/// those of [those] where [no] is. The second way is only asked for what the first one tells anything of.
+export positional fn learn_beside(
+  l: &Learned,
+  d: &Draft.Draft,
+  value: u32,
+  others: [u32],
+  yes: Kept,
+  a: u32,
+  these: [u32],
+  no: Kept,
+  b: u32,
+  those: [u32],
+) {
+  let count = min(length(others), most_beside)
+  let one = stack([Bounds.Range; most_beside])
+  let two = stack([Bounds.Range; most_beside])
+  var asked = Asked()
+  let all: u32 = (1 << count) - 1
+  l.beside_all(&d, yes, a, these, Asked(above = all, below = all), &one)
+  for k in 0..count {
+    if l.new_fact(&d, others[k], one[k].low, value) != none { asked.above = asked.above | (1 << k) }
+    if l.new_fact(&d, value, one[k].high, others[k]) != none { asked.below = asked.below | (1 << k) }
+  }
+  l.beside_all(&d, no, b, those, asked, &two)
+  for k in 0..count {
+    if (asked.above >> k) & 1 != 0 { l.learn(&d, others[k], min(one[k].low, two[k].low), value) }
+    if (asked.below >> k) & 1 != 0 { l.learn(&d, value, min(one[k].high, two[k].high), others[k]) }
+  }
+}
+
+positional fn add_other(others: &[u32; most_beside], count: u32, value: u32) -> u32 in 0..=most_beside {
+  let here = min(count, most_beside)
+  if here == most_beside or value == nowhere { return here }
+  for k in 0..here { if others[k] == value { return here } }
+  others[here] = value
+  return here + 1
+}
+
 positional fn meet(l: &Learned, d: &Draft.Draft, value: u32, range: Bounds.Range) {
   let known = Draft.known(&d, value)[0]
   let now = Draft.kept(&d, value, known.range.meet(range))

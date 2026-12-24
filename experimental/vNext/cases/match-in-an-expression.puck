@@ -1,0 +1,198 @@
+// A `match` stands wherever an expression can. It runs where it stands, and works out once what it asks.
+module MatchInAnExpression
+enum Sort: u8 { tool = 0 food = 1 }
+enum Part { none_of some(u32 in 0..=9) two(Pair) }
+enum Many { a b c d e f g h i j k l m n o p q r s t }
+struct Pair { a: u32 = 0 b: u32 in 0..=9 = 0 }
+struct Count { n: u32 in 0..=1000 = 0 }
+
+fn number(of: Sort) -> u8 { return u8(of) }
+
+// Both ways of saying it are the same, and one can take the place of the other.
+identity(s: Sort) { number(of = s) == (match s { tool { 0u8 } food { 1u8 } }) }
+
+fn letter(of: Sort) -> u8 { return u8(of) + 'a' }
+
+identity(s: Sort) {
+  letter(of = s) => match s { tool { 'a' } food { 'b' } }
+  letter(of = s) == 'a' when match s { tool { true } food { false } }
+}
+
+fn next(at: &Count) -> u32 in 0..=1000 {
+  at.n = min(at.n + 1, 1000)
+  return at.n
+}
+
+fn sort(at: &Count) -> Sort {
+  at.n = min(at.n * 2, 1000)
+  return if at.n > 5 then .food else .tool
+}
+
+fn half(x: u32) -> u32 { return x / 2 }
+
+// What stands on the left runs before, what stands on the right after it, and of the arms only one.
+fn in_order(at: &Count) -> u32 {
+  let one = next(at = &at) * 1000 + (match sort(at = &at) { tool { next(at = &at) } food { 7 } }) * 10
+  return min(one, 100000) + next(at = &at)
+}
+
+example {
+  let few = stack(Count)
+  in_order(at = &few) == 1034
+  let more = stack(Count(n = 2))
+  in_order(at = &more) == 3077
+}
+
+fn places(s: Sort, x: u32 in 0..=99, v: [u32; 4]) -> u32 {
+  var sum: u32 in 0..=9999 = 0
+  if match s { tool { true } food { x > 5 } } { sum = 1 }
+  while sum < (match s { tool { 5 } food { 9 } }) bound 10 { sum = min(sum + 2, 9999) }
+  for i in 0..(match s { tool { 2 } food { 3 } }) { sum = min(sum + i, 9999) }
+  if half(x = x) > 3 and (match s { tool { x < 50 } food { false } }) { sum = min(sum + 100, 9999) }
+  if half(x = x) > 90 or (match s { tool { false } food { x > 50 } }) { sum = min(sum + 200, 9999) }
+  let pair = Pair(a = half(x = x), b = match s { tool { 1 } food { 2 } })
+  let list: [u32] = [half(x = x), match s { tool { 3 } food { 4 } }]
+  let (_, last) = (half(x = x), match s { tool { 5u32 } food { 6 } })
+  let read = v[x] else (match s { tool { 7 } food { 8 } })
+  let other = v[(match s { tool { x } food { 2 } })] else 9
+  let way: u32 = if x > 50 then (match s { tool { 1 } food { 2 } }) else 3
+  let found = count(for one in v where one > (match s { tool { 1 } food { 2 } }))
+  let least = min(half(x = x), match s { tool { 30 } food { 40 } })
+  let low: u32 = wrap(x + (match s { tool { 1 } food { 2 } }))
+  let deep = half(x = x) / 2 + (match s { tool { 1 + (match s { tool { 2 } food { 90 } }) } food { 7 } })
+  let sum_of = u64(sum) + pair.a + pair.b + list[1] + last + min(read, 9) + min(other, 9) + way + found + least + low
+  return u32(min(sum_of + deep, 100000))
+}
+
+// The same with a choice in place of each `match`.
+fn choices(s: Sort, x: u32 in 0..=99, v: [u32; 4]) -> u32 {
+  let is_tool = s == .tool
+  var sum: u32 in 0..=9999 = 0
+  if (if is_tool then true else x > 5) { sum = 1 }
+  while sum < (if is_tool then 5 else 9) bound 10 { sum = min(sum + 2, 9999) }
+  for i in 0..(if is_tool then 2 else 3) { sum = min(sum + i, 9999) }
+  if half(x = x) > 3 and (if is_tool then x < 50 else false) { sum = min(sum + 100, 9999) }
+  if half(x = x) > 90 or (if is_tool then false else x > 50) { sum = min(sum + 200, 9999) }
+  let pair = Pair(a = half(x = x), b = if is_tool then 1 else 2)
+  let list: [u32] = [half(x = x), if is_tool then 3 else 4]
+  let (_, last) = (half(x = x), if is_tool then 5u32 else 6)
+  let read = v[x] else (if is_tool then 7 else 8)
+  let other = v[(if is_tool then x else 2)] else 9
+  let way: u32 = if x > 50 then (if is_tool then 1 else 2) else 3
+  let found = count(for one in v where one > (if is_tool then 1 else 2))
+  let least = min(half(x = x), if is_tool then 30 else 40)
+  let low: u32 = wrap(x + (if is_tool then 1 else 2))
+  let deep = half(x = x) / 2 + (if is_tool then 1 + (if is_tool then 2 else 90) else 7)
+  let sum_of = u64(sum) + pair.a + pair.b + list[1] + last + min(read, 9) + min(other, 9) + way + found + least + low
+  return u32(min(sum_of + deep, 100000))
+}
+
+property(s: Sort, x: u32 in 0..=99, v: [u32; 4]) { places(s = s, x = x, v = v) == choices(s = s, x = x, v = v) }
+
+// An arm has what its variant holds, and a value of any type goes through.
+fn held(p: Part, x: u32) -> u32 {
+  return half(x = x) / 2 + (match p { none_of { 0 } some(n) { n } two(pair) { min(pair.a, 50) + pair.b } })
+}
+
+fn whole(p: Part, x: u32) -> u32 {
+  let pair = Pair(a = half(x = x) / 2)
+  return min(pair.a, 9) + (match p { none_of { pair } some(n) { Pair(b = n) } two(own) { own } }).b
+}
+
+fn longer(p: Part, a: [u8], b: [u8]) -> u64 {
+  return length(a) / 2 + length(match p { none_of { a } some, two { b } }) / 2
+}
+
+fn put(n: u32, to: &Pair) { to.a = n }
+
+fn into(s: Sort, a: &Pair, b: &Pair) { put(n = half(x = 9), to = match s { tool { &a } food { &b } }) }
+
+fn sure(x: u32?) -> u32 { return x else 3 }
+
+fn perhaps(s: Sort, x: u32) -> u32 { return half(x = x) / 2 + min(sure(x = match s { tool { x } food { none } }), 9) }
+
+example {
+  held(p = .none_of, x = 9) == 2
+  held(p = .some(3), x = 9) == 5
+  held(p = .two(Pair(a = 4, b = 5)), x = 9) == 11
+  whole(p = .none_of, x = 9) == 2
+  whole(p = .some(3), x = 9) == 5
+  whole(p = .two(Pair(a = 4, b = 5)), x = 9) == 7
+  longer(p = .none_of, a = "abcd", b = "ab") == 4
+  longer(p = .some(1), a = "abcd", b = "ab") == 3
+  let a = stack(Pair)
+  let b = stack(Pair)
+  into(s = .food, a = &a, b = &b)
+  a.a == 0
+  b.a == 4
+  perhaps(s = .tool, x = 5) == 6
+  perhaps(s = .food, x = 5) == 4
+}
+
+// Among more variants than are asked for in turn, the arm is searched.
+fn searched(m: Many, x: u32) -> u32 {
+  return half(x = x) / 2 + (match m {
+        a { 1 }
+        b, c { 2 }
+        d { x % 7 }
+        e, f, g, h { 3 }
+        i { 4 }
+        j, k, l, m, n, o { 5 }
+        p { 6 }
+        q, r, s { 7 }
+        t { half(x = x) % 9 }
+      })
+}
+
+example {
+  searched(m = .a, x = 13) == 4
+  searched(m = .c, x = 13) == 5
+  searched(m = .d, x = 13) == 9
+  searched(m = .h, x = 13) == 6
+  searched(m = .i, x = 13) == 7
+  searched(m = .o, x = 13) == 8
+  searched(m = .p, x = 13) == 9
+  searched(m = .s, x = 13) == 10
+  searched(m = .t, x = 13) == 9
+}
+
+// What holds on each way holds behind it.
+fn picked(s: Sort, v: [u32], i: u64, j: u64) -> bool {
+  return i < length(v) and j < length(v) and v[match s { tool { i } food { j } }] > 3
+}
+
+// Each way can call the function again, since only one of them runs.
+fn steps(s: Sort, n: u32) -> u32 depth 40 {
+  if n == 0 { return 0 }
+  return sat(1 + (match s { tool { steps(s = .food, n = n - 1) } food { steps(s = .tool, n = n / 2) } }))
+}
+
+fn halves(s: Sort, n: u32) -> u32 depth 40 {
+  if n == 0 { return 0 }
+  return if s == .tool then sat(1 + halves(s = .food, n = n - 1)) else sat(1 + halves(s = .tool, n = n / 2))
+}
+
+example {
+  let v: [u32] = [1, 9, 2]
+  picked(s = .tool, v = v, i = 1, j = 0) == true
+  picked(s = .food, v = v, i = 1, j = 0) == false
+  picked(s = .food, v = v, i = 1, j = 3) == false
+  steps(s = .tool, n = 9) == 5
+  halves(s = .tool, n = 9) == 5
+}
+
+// Statements of an arm run before the expression, where only names stand in front of it.
+fn before(s: Sort, x: u32 in 0..=99) -> u32 {
+  return x + (match s {
+        tool {
+          let one = half(x = x)
+          one % 10
+        }
+        food { 1 }
+      })
+}
+
+example {
+  before(s = .tool, x = 26) == 29
+  before(s = .food, x = 26) == 27
+}

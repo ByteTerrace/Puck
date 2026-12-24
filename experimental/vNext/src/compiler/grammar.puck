@@ -1455,6 +1455,8 @@ positional fn equation(p: &Parser) {
     return
   }
   let from = p.mark()
+  // A block in a side holds statements, as that of an arm does.
+  p.equates = false
   p.expression()
   if p.accept(.Gives) {
     p.expression()
@@ -1462,6 +1464,7 @@ positional fn equation(p: &Parser) {
   }
   if p.accept_word("via") { p.expression() }
   if p.accept_word("when") { p.expression() }
+  p.equates = true
   p.close(from, .Identity)
 }
 
