@@ -1,0 +1,8 @@
+// A number of 256 bits without a sign is also tried where its highest bit is set.
+module UpperHalf
+fn is_low(x: u256) -> bool { return x < 1 << 255 }
+example { is_low(x = greatest(u256)) == false }
+property(x: u256) { is_low(x = x) }  // says X004 "`property` test failed"
+property(x: u256 in 1..) { is_low(x = x) }  // says X004 "`property` test failed"
+// says X004 "The two sides of this `identity` differ"
+identity(x: u256) { is_low(x = x) == true }

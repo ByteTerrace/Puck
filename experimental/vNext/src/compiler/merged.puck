@@ -65,6 +65,7 @@ export positional fn clear(g: &Merge, c: &Edited.Code, to: &Edited.Written) {
   c.room.open(&c.arena.source)
   c.forget(&to, false)
   c.rows.open(&g.memory.source)
+  Edited.empty(&c.aside, false)
   c.hold(&g.to)
   g.to = empty
   Edited.empty(&g.linked, false)
@@ -374,6 +375,12 @@ export positional fn by_symbol(room: &Supplies.Supply, m: &Pir.Module) -> &[u32]
 /// [nearest] says so they stand in the order in which a search in breadth finds them, and otherwise in their own. The
 /// code of the others goes away with them ([Edited.tidy]).
 export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool) {
+  keep_with(&c, &m, roots, nearest, [])
+}
+
+/// The same for a module that does not have the steps of all of its functions. [named] has by the symbols of the others
+/// what their steps name.
+export positional fn keep_with(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest: bool, named: [[u32]]) {
   let room = &c.room
   let kept = &c.rows
   let rows = by_symbol(&room, &m)
@@ -395,6 +402,7 @@ export positional fn keep(c: &Edited.Code, m: &Pir.Module, roots: [u32], nearest
     let f = m.functions.used()[row - 1] else { break }
     if not Pir.show(of = &m, function = f, to = &body) { return }
     for step in body.steps { put_named(&c, &m, &body, step, &waiting) }
+    room.push_all(&waiting, named[symbol] else [])
   }
   let functions = stack(Lists.List(Pir.Function))
   let tables = stack(Lists.List(Pir.Table))

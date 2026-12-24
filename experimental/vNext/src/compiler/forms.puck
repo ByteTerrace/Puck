@@ -881,23 +881,22 @@ positional fn line(text: [u8], k: u32) -> Line {
 positional fn count_of(k: u32) -> u32 in 0..=64 { return if text(k) == "" then 0 else min(parts(text(k), ';'), 64) }
 positional fn line_of(k: u32, i: u32) -> Line { return line(text(k), i) }
 
+// How many each has. To count them takes a way through the text, so nobody does it twice.
+const counts: [u32 in 0..=64; every] = [for k in 0..every { count_of(k) }]
+
 // How many lines the forms before each have.
 const begins: [u32; every + 1] = [for k in 0..every + 1 {
     var n: u32 = 0
-    for i in 0..k { n = n + count_of(i) }
+    for i in 0..k { n = n + counts[i] }
     n
   }]
 
-const most: u32 = {
-  var n: u32 = 0
-  for i in 0..every { n = n + count_of(i) }
-  n
-}
+const most: u32 = begins[every]
 
 // The lines of all forms.
 const lines: [Line; most] = [for i in 0..most {
     var k: u32 in 0..every = 0
-    for j in 0..every { if begins[j] <= i and count_of(j) > 0 { k = j } }
+    for j in 0..every { if begins[j] <= i and counts[j] > 0 { k = j } }
     line_of(k, sat(i - begins[k]))
   }]
 

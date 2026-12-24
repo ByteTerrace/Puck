@@ -24,6 +24,7 @@ import Kinds
 import Lists
 import Memory
 import Pir
+import Sorts
 import Spans
 import Supplies
 import Texts
@@ -60,6 +61,8 @@ export struct Code {
   rows: Supplies.Supply
   full: u32                      /// How many steps a module has before [tidy] looks for those of no function.
   holder: Holders.Holder         /// The module whose rows [tidy] moves where they lie ([hold]).
+  /// Functions that are not in the module, or not as they are here, whose rows [tidy] keeps all the same.
+  aside: Lists.List(Pir.Function)
   steps: Lists.List(Pir.Step)
   places: Lists.List(Place)
   values: Lists.List(Pir.Value)
@@ -975,28 +978,42 @@ positional fn copy_out(c: &Code, functions: &[Pir.Function], part: Part, list: &
   }
 }
 
+// Room to put functions in the order of their rows: a key and a place in it for each, and as much to sort them.
+struct Order {
+  keys: &[u64]
+  places: &[u32]
+  spare: &[u64]
+  spare_places: &[u32]
+} where length(places) == length(keys) and length(spare) == length(keys) and length(spare_places) == length(keys)
+
 // Has [list], the [part] of the code of [functions], hold only their rows. They move down in their order, each into the
 // place of rows that nobody has.
-positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &Lists.List(T)) where T in zeroed {
-  let count = sum(for f in functions { u64(part_of(f, part).count) })
-  if count == list.count { return }
-  let order: &[u32] = c.room.zeros(length(functions))
-  for k in 0..length(order) { order[k] = wrap(u32(k)) }
-  c.room.sort(items = &order, less = (a, b) {
-    part_of(functions[a] else Pir.Function(), part).at < part_of(functions[b] else Pir.Function(), part).at
-  })
-  if c.room.short { return }
-  // Where the rows end that were seen, how many of them nobody has, and where those that stay end now.
-  var seen: i64 = 0
-  var gone: i64 = 0
-  var end: u32 = 0
-  for k in order {
+positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &Lists.List(T), o: Order) where T in zeroed {
+  let total = sum(for f in functions { u64(part_of(f, part).count) })
+  if total == list.count { return }
+  // Those with rows. The others have none wherever they say that these begin.
+  var has: u64 = 0
+  for k in 0..length(functions) {
     let f = &functions[k] else { break }
-    var span = part_of(f, part)
+    let span = part_of(f, part)
     if span.count == 0 {
       set_part(&f, part, Spans.Span())
       continue
     }
+    o.keys[has] = span.at else { return }
+    o.places[has] = wrap(u32(k)) else { return }
+    has += 1
+  }
+  Sorts.sort_by_key(keys = &o.keys[0..has], ids = &o.places[0..has], room = &o.spare, room_ids = &o.spare_places) else {
+    return
+  }
+  // Where the rows end that were seen, how many of them nobody has, and where those that stay end now.
+  var seen: i64 = 0
+  var gone: i64 = 0
+  var end: u32 = 0
+  for k in o.places[0..has] {
+    let f = &functions[k] else { break }
+    var span = part_of(f, part)
     gone = sat(gone + max(sat(span.at - seen), 0))
     // Two functions can have the same rows, which have moved then.
     let past = i64(span.at) + span.count
@@ -1013,15 +1030,33 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
-/// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view of
-/// the code of [m] is good behind it.
+/// changed it, but for [Code.aside]. It does so if [now] says so, and else once there are a quarter more steps than the
+/// last time. No view of the code of [m] is good behind it.
 ///
 /// The rows that stay move where they lie if [m] is the [Code.holder]. Any other module can be a copy that shares them
 /// with one that is still read. So it waits for [now], gets copies of those that stay, and is the holder from then on.
 export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
   let is_holder = c.holder.is(&m)
   if not now and (not is_holder or m.steps.count < c.full) { return }
-  let functions = m.functions.used()
+  if c.aside.count == 0 {
+    c.tidy_rows(&m, m.functions.used(), is_holder)
+  } else {
+    // Those of the module and those aside, which may share rows.
+    let all: &[Pir.Function] = c.room.zeros(u64(m.functions.count) + c.aside.count)
+    if c.room.short { return }
+    let own = m.functions.used()
+    let aside = c.aside.used()
+    for k in 0..length(own) { all[k] = own[k] else { break } }
+    for k in 0..length(aside) { all[length(own) + k] = aside[k] else { break } }
+    c.tidy_rows(&m, &all, is_holder)
+    for k in 0..length(own) { own[k] = all[k] else { break } }
+    for k in 0..length(aside) { aside[k] = all[length(own) + k] else { break } }
+  }
+  // With more than one of some functions there is less room to spare.
+  c.full = sat(m.steps.count + m.steps.count / (if c.aside.count == 0 then 4 else 10))
+}
+
+positional fn tidy_rows(c: &Code, m: &Pir.Module, functions: &[Pir.Function], is_holder: bool) {
   if not is_holder {
     copy_out(&c, functions, .steps, &m.steps)
     copy_out(&c, functions, .values, &m.values)
@@ -1034,14 +1069,20 @@ export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
     c.own_tables(&m)
     if not c.rows.short { c.hold(&m) }
   } else {
-    pack(&c, functions, .steps, &m.steps)
-    pack(&c, functions, .values, &m.values)
-    pack(&c, functions, .regions, &m.regions)
-    pack(&c, functions, .operands, &m.operands)
-    pack(&c, functions, .numbers, &m.numbers)
-    pack(&c, functions, .distances, &m.distances)
-    pack(&c, functions, .fillers, &m.fillers)
-    pack(&c, functions, .names, &m.names)
+    let n = length(functions)
+    let order = Order(
+      keys = c.room.zeros(n),
+      places = c.room.zeros(n),
+      spare = c.room.zeros(n),
+      spare_places = c.room.zeros(n),
+    ) else { return }
+    pack(&c, functions, .steps, &m.steps, order)
+    pack(&c, functions, .values, &m.values, order)
+    pack(&c, functions, .regions, &m.regions, order)
+    pack(&c, functions, .operands, &m.operands, order)
+    pack(&c, functions, .numbers, &m.numbers, order)
+    pack(&c, functions, .distances, &m.distances, order)
+    pack(&c, functions, .fillers, &m.fillers, order)
+    pack(&c, functions, .names, &m.names, order)
   }
-  c.full = sat(m.steps.count + m.steps.count / 4)
 }

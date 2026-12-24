@@ -236,7 +236,7 @@ positional fn write_copy(name: &Name, copy: u32, bytes: [u8], flush: Cas.Flush) 
     }
   }
   if file == 0 { return .refused }
-  let written = (Os.write(file = file, bytes = bytes) and (flush.waits() or Os.sync(file = file)))
+  let written = (Os.write(file = file, bytes = bytes) and (flush.defers() or Os.sync(file = file)))
       or Cas.note(what = "write and fsync", path = path)
   Os.close(file = file)
   return if written and Cas.sync_dir(path = name.folder_of(copy, stack([u8; 1024])), flush = flush) then .kept
@@ -468,6 +468,7 @@ positional fn put_all(bytes: [u8], path: ptr) -> Found {
   let count = (end - 48) / size(World)
   // The one who moved it there can have been killed before that was on the disk.
   if not Cas.sync_file(path = path, flush = .now) or not Cas.sync_move(path = path, flush = .now) { return .unreadable }
+  Cas.expect(worlds = u32(min(count, Boots.worlds_most)))
   let entries = view_from_pointer(&[World], address(bytes) + 16, count)
   let now = stack(World)
   let name = stack(Name)
@@ -489,7 +490,7 @@ positional fn put_all(bytes: [u8], path: ptr) -> Found {
 positional fn put_world(name: &Name, one: &World, new: bool) -> bool {
   if Views.is_zero(of = one.newer) { return name.remove_world() }
   let bytes = one.bytes_of_world()
-  let there = ((not new and one.moved == 0) or name.make_index())
+  let there = ((not new and one.moved == 0) or (name.make_index() and name.sync_index()))
       and name.write_copy(0, bytes, .later) == .kept
       and name.write_copy(1, bytes, .later) == .kept
   if not there or one.moved == 0 { return there }
@@ -505,6 +506,11 @@ positional fn make_index(name: &Name) -> bool {
     }
   }
   return true
+}
+
+// Puts the names of the folders that [make_index] made on the disk. [write_copy] does that only for what is in them.
+positional fn sync_index(name: &Name) -> bool {
+  return all(for copy in 0..2 { Cas.sync_name(path = name.folder_of(copy, stack([u8; 1024])), flush = .later) })
 }
 
 /// Makes the entry of a new world, whose identity [r] has. The caller holds [take_lock] and has seen that there is

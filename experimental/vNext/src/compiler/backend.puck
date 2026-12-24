@@ -20,6 +20,7 @@ import Regions
 import Rules
 import Selection
 import Spans
+import StructCopies
 import Unused
 import Values
 import Views
@@ -130,6 +131,7 @@ positional fn pass(
   names: [Selection.Entry],
   terms: &[Rules.Term],
   upper: bool,
+  is_shared: bool,
   body: &Pir.Body,
 ) -> bool {
   let c = &b.code
@@ -160,6 +162,8 @@ positional fn pass(
   given.tables = b.tables.used()
   Values.number(&c, &given, &found, &b.loop.facts)
   Unused.remove(&c)
+  // Other threads may look at what code of a node writes, one word after the other.
+  if not is_shared { let _ = StructCopies.run(&c) }
   Regions.group(&c)
   Packed.widen(&c)
   if Packed.tabulate(&c, false) {
@@ -197,7 +201,8 @@ export positional fn make(
   s.executable = target.executable
   s.platform = target.platform
   let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = f, to = &body) or not b.pass(&m, names, terms, target.upper, &body) {
+  if not Pir.show(of = &m, function = f, to = &body)
+      or not b.pass(&m, names, terms, target.upper, f.effect == .node, &body) {
     s.fault = .room
     return
   }

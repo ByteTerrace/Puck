@@ -106,6 +106,8 @@ positional fn unit(kind: Kinds.Kind) -> u256 { return if kind.is_fixed() then 1u
 
 positional fn spot(c: &Checking.Checking, type: u32, kind: Kinds.Kind, at: u32, tag: u32, named: u256) -> Item {
   let limits = c.limits(type)
+  // Numbers of 256 bits without a sign go on behind the last one that a range can name ([Bounds.goes_on]).
+  let high = if limits.goes_on(kind) then greatest(u256) else bits_of(limits.high)
   return Item(
     type = type,
     kind = kind,
@@ -113,7 +115,7 @@ positional fn spot(c: &Checking.Checking, type: u32, kind: Kinds.Kind, at: u32, 
     tag = tag,
     named = named,
     low = bits_of(limits.low),
-    span = wrap(bits_of(limits.high) - bits_of(limits.low)),
+    span = wrap(high - bits_of(limits.low)),
   )
 }
 

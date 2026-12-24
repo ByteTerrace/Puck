@@ -87,11 +87,74 @@ export positional fn check(c: &Checking.Checking, node: u32) {
       TellDeclared.equation(&c, node, .name_more_often, name)
       return
     }
-    if when != nowhere and names(&c, when, name) > 0 and names(&c, left, name) == 0 {
-      TellDeclared.equation(&c, node, .asks_of_others, name)
+    // A member counts by itself: `f(x = s.most)` hands nothing of `s.least` over.
+    if when != nowhere {
+      let other = unhanded(&c, left, when, name)
+      if other != nowhere {
+        TellDeclared.equation(&c, node, .asks_of_others, named(&c, other))
+        return
+      }
+    }
+    let more = unhanded(&c, left, right, name)
+    if more != nowhere {
+      TellDeclared.equation(&c, node, .name_more_often, named(&c, more))
       return
     }
   }
+}
+
+// The first place in [other] that names [name], or a member of it, of which the left side [left] hands nothing over:
+// neither it nor what it is a member of. Where the left side stands, nothing says what such a number is, and each
+// condition could take another one for it. [Pir.nowhere] if there is none.
+positional fn unhanded(c: &Checking.Checking, left: u32, other: u32, name: [u8]) -> u32 {
+  for at in other..max(other, c.tree.node(other).next) {
+    if c.kind(at) != .Name or c.word(at, 0) != name { continue }
+    let is_handed = any(for here in left..max(left, c.tree.node(left).next) {
+      c.kind(here) == .Name and c.word(here, 0) == name and holds(&c, here, at)
+    })
+    if not is_handed { return at }
+  }
+  return nowhere
+}
+
+// Whether what the name [whole] is the start of holds what [part] is the start of: the same members one after the other,
+// and then [part] may go on.
+positional fn holds(c: &Checking.Checking, whole: u32, part: u32) -> bool {
+  for k in 0..most_members {
+    let one = member(&c, whole, k)
+    if one == "" { return true }
+    if one != member(&c, part, k) { return false }
+  }
+  return true
+}
+
+const most_members: u32 = 16
+
+// The name of the member at [nth] behind the name [node], as `b` is the second in `s.a.b`, or nothing where no more
+// stand there. What is called behind a point is no member.
+positional fn member(c: &Checking.Checking, node: u32, nth: u32 in 0..most_members) -> [u8] {
+  var at = node
+  for k in 0..=nth {
+    if at == 0 { return "" }
+    let above: u32 = at - 1
+    if c.kind(above) != .Select or c.part(above, 0) != at { return "" }
+    if above > 0 and c.kind(above - 1) == .Invoke and c.part(above - 1, 0) == above { return "" }
+    if k == nth { return Records.selected(&c, above) }
+    at = above
+  }
+  return ""
+}
+
+// What the name [node] and the members behind it are called, as `s.least`.
+positional fn named(c: &Checking.Checking, node: u32) -> [u8] {
+  var outer = node
+  for k in 0..most_members {
+    if member(&c, node, k) == "" { break }
+    outer = sat(outer - 1)
+  }
+  let from = c.tree.tokens.token(c.tree.node(node).first).start
+  let end = c.tree.tokens.token(wrap(c.tree.node(outer).end - 1)).end
+  return c.tree.tokens.source[from..end] else c.word(node, 0)
 }
 
 // Whether each use of the left side has values that keep to what [type] says, beside the ranges for which [use] asks: the
@@ -237,7 +300,7 @@ positional fn is_taken(c: &Checking.Checking, left: u32, from: u32, value: u32, 
 positional fn is_call(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(node) != .Invoke { return false }
   let to = Leads.target(&c, node)
-  return to.means == .function or to.means == .several
+  return to.means == .function
 }
 
 // How many calls of functions that are written in Puck stand in [node], or only those of [own] if that is one.

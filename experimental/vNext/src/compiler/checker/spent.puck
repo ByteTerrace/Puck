@@ -133,6 +133,7 @@ struct Work {
   answers: Lists.List(Got)         // What this function gives.
   tells: Lists.List(Checking.Told)
   facts: Lists.List(Checking.Fact)
+  places: Lists.List(Place)        // Where the sources lie that end now.
   reads: Lists.List(Checking.Told)  // Which views of its parameters it reads through.
   wrong: Lists.List(Wrong)
   sparing: u32                     // What [Cell.spared] has where what ends now leaves a place as it is,
@@ -909,6 +910,7 @@ positional fn give_back(c: &Checking.Checking, w: &Work, what: Ending) {
     if is_shown(one) { hit = hit | bit(one.of) }
   }
   for one in w.now.cells.used() { if one.set & (pools | gone) != 0 { hit = hit | bit(one.of) } }
+  for one in w.places.used() { hit = hit | bit(one.of) }
   var all = gone
   var ended = pools
   hit = hit & ~bit(rest)
@@ -933,7 +935,9 @@ positional fn give_back(c: &Checking.Checking, w: &Work, what: Ending) {
   w.now.ended = w.now.ended | pools | what.by
   for k in 0..w.now.cells.count {
     let one = &w.now.cells.used()[k] else { break }
-    if is_spared(&w, one) { continue }
+    // What lies in what a place shows is as that is.
+    let own = w.thing(one.of)
+    if is_spared(&w, one) or (is_shown(own) and is_spared_at(&w, own.of, own.at)) { continue }
     if one.over == 0 and (one.set & all != 0 or beside(&w, one) & all != 0) { one.over = w.at }
     // Of another view than at the start it is known what it shows.
     if not one.is_new or one.when != 0 { one.doubt = one.doubt | pools | what.by }
@@ -957,6 +961,7 @@ positional fn by_facts(c: &Checking.Checking, w: &Work, of: u32, pools: u256, go
     if not is_shown(one) or one.of != of or not holds_one(&w, of, one.at, bit(k)) { continue }
     put(&c, if pools & bit(k) != 0 then &ended else &shown, one.at)
   }
+  for one in w.places.used() { if one.of == of { put(&c, &ended, one.at) } }
   for one in w.now.cells.used() {
     if one.of != of { continue }
     if one.set & pools != 0 { put(&c, &ended, one.at) }
@@ -1241,9 +1246,11 @@ positional fn end_all(c: &Checking.Checking, w: &Work, own: Checking.Function, i
   }
   // What ends together ends in one step.
   var all = Ending()
+  let places = stack(Lists.List(Place))
   for k in 0..own.tells.count {
     let one = c.tells.get(from + k) else { break }
     if (one.does != .ends and one.does != .drops) or not counts(one, is) { continue }
+    w.places.clear()
     let what = ending(&c, &w, one)
     var is_alone = what.since != 0
     w.sparing_one = sat(w.sparing_one + 2)
@@ -1256,10 +1263,13 @@ positional fn end_all(c: &Checking.Checking, w: &Work, own: Checking.Function, i
       give_back(&c, &w, what)
     } else {
       all = Ending(pools = all.pools | what.pools, gone = all.gone | what.gone, by = all.by | what.by)
+      c.draft.code.room.push_all(&places, w.places.used())
     }
   }
   w.sparing_one = sat(w.sparing_one + 2)
-  if all.pools | all.gone | all.by != 0 { give_back(&c, &w, all) }
+  w.places.clear()
+  c.draft.code.room.push_all(&w.places, places.used())
+  if all.pools | all.gone | all.by != 0 or places.count != 0 { give_back(&c, &w, all) }
 }
 
 // Has what the function [own] ends and puts in place be so, as far as that [counts] if its result is as [is] says.
@@ -1550,9 +1560,11 @@ positional fn is_spared_at(w: &Work, of: u32, at: u32) -> bool {
   return is_spared(&w, one)
 }
 
-// Who gives the memory of the sources that lie [at] into the things [holders]. Of what the function made itself it is
-// known who took any, and callers learn nothing of it. So one that nobody took any of there is none, unless the
-// members of its struct speak of it.
+// A place, by the thing that it lies in.
+struct Place { of: u32 at: u32 }
+
+// Who gives the memory of the sources that lie [at] into the things [holders], as far as somebody took any of there. The
+// places are noted in [Work.places] for [by_facts]. One that callers know is a thing in any case.
 positional fn sources_at(c: &Checking.Checking, w: &Work, holders: u256, at: u32) -> u256 {
   var all: u256 = 0
   var left = holders
@@ -1560,13 +1572,11 @@ positional fn sources_at(c: &Checking.Checking, w: &Work, holders: u256, at: u32
     let of = tzcnt(left)
     left = left & (left - 1)
     let own = w.thing(of)
-    let is_own = own.sort == .own or (is_shown(own) and w.thing(own.of).sort == .own)
-    if is_own and not any(for one in facts_in(&c, own.type) { one.of == at }) {
-      let one = w.now.cells.get(cell_at(&w.now, of, at)) else Cell(of = of, at = at)
-      all = all | one.set | beside(&w, one)
-    } else {
-      all = all | content(&c, &w, of, at).set
-    }
+    let one = w.now.cells.get(cell_at(&w.now, of, at)) else Cell(of = of, at = at)
+    let is_known = own.sort == .param or (is_shown(own) and w.thing(own.of).sort == .param)
+    if is_known and is_old_view(one) { all = all | from_start(&c, &w, of, at) }
+    all = all | one.set | beside(&w, one)
+    put(&c, &w.places, Place(of = of, at = at))
   }
   return all
 }

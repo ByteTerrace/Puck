@@ -4,10 +4,11 @@
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
 /// file says what the module followed from, and [Sessions.offer] takes it only where that is still so.
 module Shelves
+import KeptDigests
+import KeptModules
 import Lists
 import Pens
 import Sessions
-import Sha256
 import Shell
 
 /// Does [Sessions.check], for which [s] can have the modules that lie under [out], or none if that names nothing. A
@@ -20,11 +21,26 @@ export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> 
     for k in 0..s.parts.count {
       let mark = m.arena.mark()
       let path = path_of(&m, &s, k, out)
-      if path != "" { s.offer(k, m.read(path) else "") }
+      if path != "" { offer(&s, k, path) }
       m.arena.reset(mark)
     }
   }
   return s.check()
+}
+
+// Has [s] take the module or interface at [at] from the file at [path], right to where it stays.
+positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) {
+  let file = stack(Shell.File)
+  if not file.open_file(path) { return }
+  let front = stack([u8; KeptModules.front_bytes])
+  if file.fill(front) {
+    let place = stack(KeptModules.Place)
+    let to = s.place_for(&place, front, file.left)
+    // If there are fewer bytes than the file said, they do not have its digest.
+    let _ = file.fill(&to)
+    s.offer(at, &place)
+  }
+  file.close_file()
 }
 
 /// Puts the modules that [s] checked under [out]. Whoever hands the code of [s] on does that after this. A file that
@@ -49,7 +65,7 @@ positional fn path_of(m: &Shell.Shell, s: &Sessions.Session, at: u32, out: [u8])
   let _ = p.string(one.name)
   let _ = p.string((s.sources.get(one.source) else Sessions.Source()).path)
   let _ = p.word(u32(s.asked))
-  let digest = stack([u8; Sha256.digest_bytes])
-  Sha256.hash(data = p.text.used(), out = digest)
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(p.text.used(), digest)
   return m.room.joined([out, "/c/", m.room.hex(digest)])
 }

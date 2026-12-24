@@ -43,8 +43,7 @@ positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Check
   if given_ != 0 { return c.row(given_).is.of }
   let to = target(&c, node)
   if to.means == .type { return (c.structs.get(to.at) else Checking.Struct()).type }
-  if to.means == .several { return shared(&c, to.at) }
-  return if to.means == .function then (c.functions.get(to.at) else Checking.Function(outside = "")).gives.type else 0
+  return if to.means == .function then shared(&c, to.at) else 0
 }
 
 // The type of `view_from_pointer(&[T], p, n)`, or 0 where `T` is no struct or enum with a name.
@@ -63,13 +62,12 @@ positional fn claimed(c: &Checking.Checking, node: u32) -> u32 {
   return c.entered(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
 }
 
-// The type of what all versions of the function [at] of [Checking.Checking.severals] give, or 0.
+// The type of what the function [at] gives, whichever instance a call goes to, or 0.
 positional fn shared(c: &Checking.Checking, at: u32) -> u32 {
-  let many = c.severals.get(at) else { return 0 }
+  let all = c.versions_of(at)
   var type: u32 = 0
-  for k in 0..many.versions.count {
-    let it = c.versions.get(many.versions.at + k) else { break }
-    let own = (c.functions.get(it.function) else Checking.Function(outside = "")).gives.type
+  for k in 0..all.count {
+    let own = (c.functions.get(all.at + k) else Checking.Function(outside = "")).gives.type
     if type != 0 and own != type { return 0 }
     type = own
   }
@@ -117,12 +115,11 @@ export positional fn leader(c: &Checking.Checking, node: u32) -> u32 {
   let what = if c.kind(c.part(at, 0)) == .Name then c.called(c.name(c.word(c.part(at, 0), 0)))
       else c.meant(c.part(at, 0))
   if what.means == .family { return Families.some(&c, what.name) }
-  if what.means != .several { return 0 }
-  let many = c.severals.get(what.at) else { return 0 }
+  if what.means != .function { return 0 }
+  let all = c.versions_of(what.at)
   var type: u32 = 0
-  for k in 0..many.versions.count {
-    let it = c.versions.get(many.versions.at + k) else { break }
-    let gives = (c.functions.get(it.function) else Checking.Function(outside = "")).gives.type
+  for k in 0..all.count {
+    let gives = (c.functions.get(all.at + k) else Checking.Function(outside = "")).gives.type
     if type != 0 and gives != type and not Families.are_kin(&c, type, gives) { return 0 }
     type = gives
   }

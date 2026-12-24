@@ -45,7 +45,6 @@ export enum Means: u8 {
   later = 6      /// What the checker cannot do yet, for [Meaning.why]. It would be a [Meaning.hides].
   built_in = 7   /// What the language has by that name: [Builtins.rows].
   kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
-  several = 9    /// [Checking.severals].
   foreign = 10   /// [Checking.foreigns].
   cell = 11      /// [Pir.Module.cells].
   state = 12     /// The type of the module's own state, in [Checking.structs]. It names what lies there, and no value.
@@ -572,8 +571,18 @@ export struct Function {
   total: u32 = 0                /// How many of its calls there can be in all, or 0 if it does not say so.
   cycle: u32 = 0                /// The number of its [Cycle], from 1, or 0 if it does not call itself.
   leads: Spans.Span = Spans.Span()  /// The functions of this module that its text calls, in [Checking.leads].
-  several: u32 = nowhere        /// Of which of [Checking.severals] it is a version, or [Pir.nowhere].
-  version: u32 = nowhere        /// Which one of [Checking.versions] it is.
+  // What makes it an instance, or have some ([Versions]).
+  whole: u32 = nowhere          /// The function that it is an instance of, or [Pir.nowhere].
+  kind: Kinds.Kind = .none      /// The type and
+  lanes: u32 = 0                /// the number of lanes that it is for, where the `where` lists them,
+  with: u32 = 0                 /// or a run of the types for those that are left open, and then it has no code.
+  type: u32 = 0                 /// The name of the type in its body, or 0,
+  span: u32 = 0                 /// and that of the number of lanes, or 0.
+  why: Reasons.Reason = .none   /// What hides an instance of another module.
+  versions: Spans.Span = Spans.Span()  /// Its instances for what its `where` lists, in [Checking.functions].
+  /// The instance of it that was made last for types that it leaves open, or for such a one the one before.
+  last: u32 = nowhere
+  second: u32 = 0               /// The node of its second body, whose instances are for `float32`, or 0.
   twin: u32 = nowhere           /// The second function of its name, which is for `float32`, or [Pir.nowhere].
   is_value: bool = false        /// Whether it gives the value of a constant, which it runs for, and nobody calls it.
   is_test: bool = false         /// Whether it writes a report of its lines, whose address it takes last.
@@ -611,7 +620,6 @@ export struct Test {
   call: u32 = nowhere            /// Its node,
   callee: u32 = nowhere          /// the function that it calls,
   before: u32 = nowhere          /// what stands before its point,
-  with: u32 = 0                  /// what it says of open types,
   drawn: u64 = 0                 /// and a bit for each argument that hangs on what was drawn.
 }
 
@@ -629,17 +637,6 @@ export struct Foreign {
   version: u32 = 0
 }
 
-/// A function with a type that is chosen from a list or with a number of lanes, which is one of its own for each.
-export struct Several {
-  name: u32 = 0
-  node: u32 = 0
-  type: u32 = 0                  /// The name of the type, or 0.
-  lanes: u32 = 0                 /// The name of the number of lanes, or 0.
-  versions: Spans.Span = Spans.Span()  /// In [Checking.versions].
-  is_exported: bool = false
-  has_floats: bool = false       /// Whether a second body has those for `float32`.
-}
-
 /// What the call [node] in the value of a constant gave: a value of [type] that is as the run [start] says.
 export struct Answer { node: u32 = nowhere type: u32 = 0 start: u32 = 0 }
 
@@ -648,16 +645,6 @@ export struct Steady {
   node: u32 = nowhere
   found: Found = Found()
   ease: Ease = .always   /// Whether that could have run where nobody asks for it.
-}
-
-/// What a function is for one type and number of lanes, which is 0 if that is not open.
-export struct Version {
-  kind: Kinds.Kind = .none
-  lanes: u32 = 0
-  function: u32 = nowhere        /// In [Checking.functions], unless something stops the checker there.
-  why: Reasons.Reason = .none
-  type: u32 = 0                  /// The name of the type in its body, or 0,
-  span: u32 = 0                  /// and that of the number of lanes, or 0.
 }
 
 /// A number that a [Claim] names, and how often it counts there: which parameter it is of, which of its numbers it is,
@@ -854,7 +841,8 @@ export struct Laid { type: u32 known: u32 facts: Spans.Span }
 /// The room that `stack` gave as [value], which is a struct of [type].
 export struct Roomed { value: u32 type: u32 }
 
-/// A function with the types of a run, and what is known of its calls: the [Tie]s, and the places.
+/// A function with the types of a run, of whose calls the [Tie]s are known. The row of an instance can become that of
+/// another one, once a constant is worked out.
 export struct Signature { by: u32 = 0 with: u32 = 0 }
 
 /// A view: what it shows, whether that may be written, and whether it shows [one] value and no part of an array. It can
@@ -924,9 +912,8 @@ export struct Fit {
   at: u32 = 0       /// and from here on in [Checking.masks] in what each of its views shows.
 }
 
-/// That the step [step] calls the function [at] with the types of the run [with] for those that it leaves open. The one
-/// of the host has no row, and [Pir.nowhere] for that.
-export struct Called { step: u32 at: u32 with: u32 = 0 node: u32 = 0 }
+/// That the step [step] calls the function [at]. The one of the host has no row, and [Pir.nowhere] for that.
+export struct Called { step: u32 at: u32 node: u32 = 0 }
 
 /// That the variable with the name [name], or a number of it, was [value] at some time. The source calls it [label].
 export positional struct Named { name: u32 value: u32 label: u32 }
@@ -1003,9 +990,7 @@ export struct Checking {
   functions: Lists.List(Function)
   own_functions: u32             /// Functions declared in this module before imports and tests are appended.
   graphics: Lists.List(Graphics)
-  severals: Lists.List(Several)
   foreigns: Lists.List(Foreign)
-  versions: Lists.List(Version)
   /// Which lane is asked for of each vector where what a vector gives is worked out lane by lane, from 1 on, or 0.
   lane: u32
   lanes: u32                     /// How many there are then,
@@ -1026,7 +1011,7 @@ export struct Checking {
   /// Whether an argument is asked which version of a function it means. Operands of two whole types say none then.
   chooses: bool
   tests: Lists.List(Test)
-  chosen: u32                    /// Which of [versions] is checked, or [nowhere].
+  chosen: u32                    /// Which instance is checked, or [nowhere].
   span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
   params: Lists.List(Param)
@@ -1331,6 +1316,29 @@ export positional fn params_of(c: &Checking, span: Spans.Span) -> [Param] {
   return span.of(c.params.used()) else []
 }
 
+/// The functions that a call of the function [at] can go to: its instances for what its `where` lists, or it alone.
+export positional fn versions_of(c: &Checking, at: u32) -> Spans.Span {
+  let own = c.functions.get(at) else { return Spans.Span() }
+  return if own.versions.count == 0 then Spans.Span(at = at, count = 1) else own.versions
+}
+
+/// Has the function of which [at] is an instance take and give what that does, unless another one said that before: how
+/// much it is, is the same for all.
+export positional fn shows(c: &Checking, at: u32) {
+  let one = c.functions.get(at) else { return }
+  let whole = &c.functions.used()[one.whole] else { return }
+  if whole.is_said or one.is_unsaid or one.why != .none { return }
+  whole.is_said = true
+  whole.params = one.params
+  whole.gives = one.gives
+}
+
+/// The function whose code a call of the function [at] runs: that of an instance for open types is the one of all.
+export positional fn body_of(c: &Checking, at: u32) -> u32 {
+  let own = c.functions.get(at) else { return at }
+  return if own.with == 0 then at else own.whole
+}
+
 /// The functions [Function.calls] of the module that one calls, as often as it does.
 export positional fn calls_of(c: &Checking, span: Spans.Span) -> [u32] {
   return span.of(c.calls.used()) else []
@@ -1524,7 +1532,7 @@ export positional fn note(c: &Checking, node: u32, what: Meaning) {
   } else if what.means == .type or what.means == .family {
     if what.means == .type and c.row((c.structs.get(what.at) else Struct()).type).is.form == .open { return }
     made.use = .types
-  } else if what.means == .function or what.means == .several or what.means == .foreign or what.means == .script {
+  } else if what.means == .function or what.means == .foreign or what.means == .script {
     if what.means == .function and (c.functions.get(what.at) else Function(outside = "")).is_test { return }
     made.use = if c.kind(node) == .NamedType then .types else .calls
   } else if what.means != .built_in and what.means != .kind and what.means != .lanes {
@@ -1547,7 +1555,7 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
   let what = c.meaning(name)
   // One of a function that the checker did not take too.
   let means = if what.means == .later then what.hides else what.means
-  let is_called = means == .function or means == .several or means == .foreign
+  let is_called = means == .function or means == .foreign
   if any(for one in c.scripts.used() { one.name == name and one.of != 0 }) { return false }
   // Only `tick` and `begin` read a field of the state by its name.
   return is_called

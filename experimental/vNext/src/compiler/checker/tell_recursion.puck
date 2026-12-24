@@ -80,7 +80,7 @@ positional fn explain(c: &Checking.Checking, index: u32, decreases: bool) {
     "",
   )
   // A specialized call may need a new version at each turn. Offer a base case at the recursive call.
-  if own.several != nowhere {
+  if own.whole != nowhere {
     for part in own.node..max(own.node, c.tree.node(own.node).next) {
       if c.kind(part) != .Invoke or c.word(part, 0) != name { continue }
       for arg in c.params_of(own.params) {

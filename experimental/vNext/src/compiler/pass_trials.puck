@@ -210,12 +210,21 @@ positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Modu
     working { let _ = Worked.run(&c, &to, &m, Worked.patience) }
     inlining {
       let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
-      Inliner.run(&c, &to, &m, says, &stack(KeptSteps.Keys), &stack(Stores.Store))
+      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(KeptSteps.Keys), &stack(Stores.Store))
     }
     handing {
       let stays: &[bool] = c.rows.zeros(m.symbols.count)
       stays[root] = true else { return }
-      Blocks.run(&c, &to, &m, stays, &stack(KeptSteps.Keys), &stack(Stores.Store))
+      Blocks.run(
+        &c,
+        &to,
+        &m,
+        stays,
+        &stack(Blocks.Work),
+        &stack(Inliner.Work),
+        &stack(KeptSteps.Keys),
+        &stack(Stores.Store),
+      )
     }
     all { }
   }

@@ -7,6 +7,9 @@ const raw_step: fixed64 = from_raw(1)
 /// Returns the dot product of [a] and [b], rounded once.
 export fn dot(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 { return sum(a * b) }
 
+// Two halves of an odd number of steps are that number again only if nothing is rounded before the sum.
+identity(x: T) { dot(a = (x, x), b = (0.5, 0.5)) == x }
+
 example {
   dot(a = (1, 1), b = (-1, 1)) == 0
   dot(a = (1, 2, 3), b = (4, 5, 6)) == 32
@@ -15,6 +18,8 @@ example {
 /// Returns the signed area of the parallelogram spanned by 2D vectors [a] and [b], rounded once. It is positive if the
 /// shorter turn from [a] to [b] has the direction of the turn from `+x` to `+y`.
 export fn cross(a: Tx2, b: Tx2) -> T where T in fractional { return a.x * b.y - a.y * b.x }
+
+identity(x: T) { cross(a = (x, x), b = (-0.5, 0.5)) == x }
 
 example {
   cross(a = (1, 0), b = (0, 1)) == 1
@@ -25,6 +30,8 @@ example {
 export fn cross3(a: Tx3, b: Tx3) -> Tx3 where T in fractional {
   return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
 }
+
+identity(x: T) { cross3(a = (x, x, x), b = (0.5, -0.5, 0.5)) == (x, 0, -x) when x > least(T) }
 
 property(a: i32x3 in -8..=8, b: i32x3 in -8..=8) {
   let p: fixed64x3 = a
@@ -72,6 +79,8 @@ property(v: fixed64x3) {
 example {
   within_distance(a = (1, 2), b = (4, 6), radius = 5)
   not within_distance(a = (1, 2), b = (4, 6), radius = 4)
+  // Just as far along one axis.
+  within_distance(a = (2, -1), b = (2, -4), radius = 3)
   // The difference in `y` is above the greatest `fixed64`.
   not within_distance(a = (0, -1), b = (0, greatest(fixed64)), radius = greatest(fixed64))
 }
@@ -133,6 +142,9 @@ property(a: TxN, b: TxN, t: T) {
   let p = mix(a = a, b = b, t = t)
   all(p >= min(a, b)) and all(p <= max(a, b))
 }
+
+// The shares add to one, so nothing is lost if nothing is rounded before the sum.
+identity(a: TxN, t: T) { mix(a = a, b = a, t = t) == a }
 
 identity(a: TxN, b: TxN, t: T) {
   mix(a = a, b = b, t = t) == a when t <= 0

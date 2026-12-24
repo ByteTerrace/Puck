@@ -4,11 +4,13 @@
 raw module Shell
 import Arenas
 import Bytes
+import Crews
+import KeptDigests
 import Lists
 import Os
 import Pages
 import Paths
-import Sha256
+import Pens
 import Supplies
 import Texts
 import Views
@@ -61,7 +63,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)
-  m.own = m.room.zeros(Sha256.digest_bytes)
+  m.own = m.room.zeros(Pens.digest_bytes)
   return true
 }
 
@@ -104,24 +106,49 @@ export positional fn is_folder(path: [u8]) -> bool {
   return Os.is_directory(path = ended(if path == "" then "." else path, stack([u8; 1024])))
 }
 
-/// What the file at [path] holds, or `none` if it cannot be read.
-export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
-  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
-  if file == 0 { return none }
-  let bytes = Os.file_size(file = file) else {
-    Os.close(file = file)
-    return none
+/// A file that is read from its start on, a part at a time.
+export struct File {
+  own: u64
+  left: u64  /// How many bytes come after those that were read.
+}
+
+/// Opens [f] at the start of the file at [path]. Returns whether it can be read, and then [close_file] has to follow.
+export positional fn open_file(f: &File, path: [u8]) -> bool {
+  f.own = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if f.own == 0 { return false }
+  if let bytes = Os.file_size(file = f.own) {
+    f.left = bytes
+    return true
   }
-  let made: &[u8] = m.room.zeros(bytes)
+  f.close_file()
+  return false
+}
+
+/// Gives back what [open_file] took.
+export positional fn close_file(f: &File) { Os.close(file = f.own) }
+
+/// Reads as many bytes as [to] has room for. Returns whether there were as many.
+export positional fn fill(f: &File, to: &[u8]) -> bool {
   var at: u64 = 0
-  while at < length(made) bound greatest(u32) {
-    let rest = &made[at..] else { break }
-    let got = Os.read(file = file, to = &rest) else 0
-    if got == 0 { break }
+  while at < length(to) bound greatest(u32) {
+    let rest = &to[at..] else { break }
+    let got = Os.read(file = f.own, to = &rest) else 0
+    if got == 0 { return false }
     at = sat(at + got)
   }
-  Os.close(file = file)
-  if at < bytes { return none }
+  f.left = sat(f.left - at)
+  return true
+}
+
+/// What the file at [path] holds, or `none` if it cannot be read.
+export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
+  let file = stack(File)
+  if not file.open_file(path) { return none }
+  let bytes = file.left
+  let made: &[u8] = m.room.zeros(bytes)
+  let is_whole = length(made) == bytes and file.fill(&made)
+  file.close_file()
+  if not is_whole { return none }
   return made
 }
 
@@ -132,6 +159,20 @@ export positional fn make_folders(path: [u8]) {
       let above = path[0..i] else { break }
       let _ = Os.make_dir(path = ended(above, stack([u8; 1024])))
     }
+  }
+}
+
+/// The same, and the name of each folder that it makes lies on the disk when it returns, if the system can do that.
+export positional fn make_lasting_folders(path: [u8]) {
+  var from: u32 = 0
+  for i in 1..length(path) {
+    if path[i] != '/' { continue }
+    let made = path[0..i] else { break }
+    let above = path[0..max(from, 1)] else { break }
+    if Os.create_dir(path = ended(made, stack([u8; 1024]))) {
+      let _ = Os.sync_dir(path = ended(above, stack([u8; 1024])))
+    }
+    from = i
   }
 }
 
@@ -235,8 +276,8 @@ export positional fn own_digest(m: &Shell) -> [u8] {
   if not m.knows_own {
     let mark = m.arena.mark()
     let bytes = m.read(m.own_path()) else { return "" }
-    let to = &m.own[0..Sha256.digest_bytes] else { return "" }
-    Sha256.hash(data = bytes, out = to)
+    let to = &m.own[0..Pens.digest_bytes] else { return "" }
+    KeptDigests.hash(bytes, to)
     m.arena.reset(mark)
     m.knows_own = true
   }
@@ -302,3 +343,61 @@ export fn run(work: ptr, start: ptr) -> u32 {
   }
   return t.code
 }
+
+const most_tasks: u32 = 1 << 20
+
+// The threads that do the work of [together]: which of [given] comes next, and how many are still at work.
+struct Crew { work: ptr given: ptr count: u32 next: u32 busy: u32 }
+
+fn join_crew(given: ptr) -> u32 {
+  let c = &view_from_pointer(&[Crew], given, 1)[0]
+  let all = view_from_pointer([u64], c.given, min(c.count, most_tasks))
+  while true bound greatest(u32) {
+    let one = all[atomic_add(u32, address(c.next), 1)] else { break }
+    let _ = work(at = c.work, start = ptr(one))
+  }
+  if atomic_add(u32, address(c.busy), greatest(u32)) == 1 { Os.wake(at = address(c.busy), count = 1) }
+  return 0
+}
+
+/// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a
+/// time on a processor with several cores, and waits for all. What one works with no other may touch.
+export positional fn together(m: &Shell, task: ptr, given: [u64]) {
+  let count: u32 = clamp(length(given))
+  let c = stack(Crew)
+  c.work = task
+  c.given = address(given)
+  c.count = count
+  c.busy = 1
+  // This thread works too.
+  for _ in 1..min(m.cores(), count) {
+    let _ = atomic_add(u32, address(c.busy), 1)
+    if Os.thread(start = address(join_crew), given = address(c), stack = stack_bytes) { continue }
+    let _ = atomic_add(u32, address(c.busy), greatest(u32))
+    break
+  }
+  let _ = join_crew(given = address(c))
+  while true unbounded {
+    let left = atomic_add(u32, address(c.busy), 0)
+    if left == 0 { break }
+    let _ = Os.wait_u32(at = address(c.busy), expected = left, timeout = greatest(u64))
+  }
+}
+
+fn run_together(given: ptr, task: ptr, all: ptr, count: u32) {
+  let m = &view_from_pointer(&[Shell], given, 1)[0]
+  m.together(task, view_from_pointer([u64], all, min(count, most_tasks)))
+}
+
+/// The threads of this command, for [Crews.run]. [m] has to stay where it is.
+export positional fn crew(m: &Shell) -> Crews.Crew {
+  return Crews.Crew(
+    call = u64(address(run_together)),
+    given = u64(address(m)),
+    by = u64(address(m.system)),
+    cores = m.cores(),
+  )
+}
+
+// How many threads work at a time. The guard of arenas is for one.
+positional fn cores(m: &Shell) -> u32 { return if m.system.guard != null then 1 else Os.cores() }

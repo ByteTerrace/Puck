@@ -10,6 +10,7 @@ import Pages
 import Pir
 import Priced
 import Reached
+import Rules
 import Shares
 import Spans
 import Stores
@@ -29,12 +30,14 @@ const word: Pir.Type = Pir.single(kind = .u32)
 
 /// Splits the loops of [m] that are worth it. [m] leaves nothing open, and its functions are not put into each other
 /// yet. The time is always that of the code for all processors, so that both images of a module have the same
-/// functions. Returns `false`, and tells why, if [store] has another time than the one that is worked out now.
+/// functions. [rules] are those of [Linker.Linker.rules]. Returns `false`, and tells why, if [store] has another time
+/// than the one that is worked out now.
 export positional fn split(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
   by: &Pages.System,
+  rules: [Rules.Term],
   store: &Stores.Store,
   why: &Texts.Writer,
 ) -> bool {
@@ -50,13 +53,14 @@ export positional fn split(
   let trials = stack(Lists.List(Shares.Trial))
   let kept = stack(Lists.List(Shares.Trial))
   let told = stack(Lists.List(Shares.Decision))
+  let seen = stack(Shares.Seen)
   let tried = stack(Pir.Module)
   tried = m
   Edited.own_rows(&r, &tried)
   // The copy grows beside itself and not beside [m].
   let rows = c.rows
   c.rows.open(&arena.source)
-  Shares.run(&c, &to, &tried, &trials, true, false, &told)
+  Shares.run(&c, &to, &tried, &trials, true, false, &told, &seen)
   let is_short = c.rows.short
   c.rows = rows
   if is_short { c.rows.mark_short() }
@@ -69,7 +73,7 @@ export positional fn split(
     if length(there) == size(u64) and not store.proves {
       priced.time = Views.read_number(there, 0, size(u64), 0u64)
     } else {
-      priced.time = time_of(&r, &by, &tried, one, &store)
+      priced.time = time_of(&r, &by, rules, &tried, one, &store)
       let now = stack([u8; size(u64)])
       store(u64, now, priced.time)
       if there != "" and there != now {
@@ -81,7 +85,7 @@ export positional fn split(
     if priced.time >= Shares.least { r.push(&kept, priced) }
   }
   if r.short { c.rows.mark_short() }
-  if kept.count > 0 { Shares.run(&c, &to, &m, &kept, false, false, &told) }
+  if kept.count > 0 { Shares.run(&c, &to, &m, &kept, false, false, &told, &seen) }
   arena.close()
   return is_same
 }
@@ -96,18 +100,23 @@ positional fn key_of(r: &Supplies.Supply, m: &Pir.Module, known: &Reached.Known,
   return w.key(true)
 }
 
-// The usual picoseconds of all turns: those of one, or of a few together, times their number.
+// The usual picoseconds of all turns, or anything from [Shares.plenty] on if that is more: those of one, or of a few
+// together, times their number.
 positional fn time_of(
   r: &Supplies.Supply,
   by: &Pages.System,
+  rules: [Rules.Term],
   m: &Pir.Module,
   one: Shares.Trial,
   store: &Stores.Store,
 ) -> u64 {
-  let single = call_of(&r, &by, &m, one.name, 1, &store)
-  if single >= light { return sat(single * one.most) }
-  let few = clamp(one.most, 1, together)
-  return sat(call_of(&r, &by, &m, one.name, few, &store) / few * one.most)
+  let most = max(one.most, 1)
+  // With as much for each turn, all of them take enough.
+  let each: u64 = Shares.plenty / most + 1
+  let single = call_of(&r, &by, rules, &m, one.name, 1, max(each, light), &store)
+  if single >= light { return sat(single * most) }
+  let few = min(most, together)
+  return sat(call_of(&r, &by, rules, &m, one.name, few, sat(few * each), &store) / few * most)
 }
 
 positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, type: Pir.Type, step: u32) {
@@ -118,13 +127,16 @@ positional fn put_value(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, t
   r.push(&m.values, Pir.Value(type = type, name = name, step = step))
 }
 
-// The picoseconds of a call of the function [name] of a loop's turns for the first [count] of them.
+// The picoseconds of a call of the function [name] of a loop's turns for the first [count] of them, or [enough] if that
+// is less.
 positional fn call_of(
   r: &Supplies.Supply,
   by: &Pages.System,
+  rules: [Rules.Term],
   from: &Pir.Module,
   name: u32,
   count: u64,
+  enough: u64,
   store: &Stores.Store,
 ) -> u64 {
   let m = stack(Pir.Module)
@@ -163,10 +175,11 @@ positional fn call_of(
   let roots = stack([u32; 1])
   roots[0] = f.name
   let b = stack(Priced.Bench)
+  b.linker.rules = rules
   var time: u64 = 0
   if b.open(&by, false) and b.weave(&m, roots, false, &store) and b.link(&by, &m, roots, &store) {
     b.cost.renew(elements = unsaid, turns = 0)
-    if let place = b.place(f.name) { time = b.cost.about(place) }
+    if let place = b.place(f.name) { time = b.cost.about_until(place, enough) }
   } else if b.why_bytes == 0 or b.code.is_short() or b.linker.room.short {
     r.mark_short()
   }

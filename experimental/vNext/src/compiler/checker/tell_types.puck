@@ -185,7 +185,7 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
   let what = if c.kind(args) == .Arguments and c.kind(call) == .Invoke then c.meant(c.first(call))
       else Checking.Meaning()
   b.c = if what.means == .function then open_parameter(&c, what.at, arg) else ""
-  if what.means == .several and want.lanes > 1 and is.lanes == 1 {
+  if what.means == .function and c.versions_of(what.at).count > 1 and want.lanes > 1 and is.lanes == 1 {
     b.tell(
       .T041,
       at.start,
@@ -1414,8 +1414,7 @@ export positional fn empty_list(c: &Checking.Checking, node: u32) -> Checking.Fo
 // The generic function must still work for each of its types after the edit.
 positional fn width(c: &Checking.Checking, fallback: [u8]) -> [u8] {
   let own = c.functions.get(c.function) else { return fallback }
-  let many = c.severals.get(own.several) else { return fallback }
-  let word = c.names.text(many.type)
+  let word = c.names.text(own.type)
   return if word == "" then fallback else word
 }
 
@@ -1998,15 +1997,6 @@ export positional fn count_type(c: &Checking.Checking, node: u32) {
 
 export positional fn duplicate(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T028, "This variant reuses a number\nhelp: Choose a number no other variant uses.\nplaceholder: ")
-}
-
-export positional fn constant_open(c: &Checking.Checking, node: u32) -> Checking.Found {
-  return wrong(
-    &c,
-    node,
-    .T049,
-    "A constant cannot call a function with an open type\nhelp: Call a function with concrete parameter types.\nplaceholder: 0",
-  )
 }
 
 export positional fn foreign_type(c: &Checking.Checking, node: u32) {
