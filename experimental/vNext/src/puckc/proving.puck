@@ -1,0 +1,125 @@
+/// `puckc proofs`: proves each rule of the compiler for every choice of types that it holds for, and says for which it
+/// found no proof within its steps.
+raw module Proving
+import Arenas
+import Kinds
+import Lists
+import RuleProofs
+import Rules
+import Shell
+import Supplies
+import Texts
+import Workspace
+
+const most_types: u32 = 3
+
+/// `puckc proofs [<rule>]`.
+export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  var only: u64? = none
+  if length(words) != 0 {
+    only = Texts.parse_u64(text = words[0].text) else {
+      let _ = Workspace.refuse(first = "proofs takes the number of a rule", second = "", third = "")
+      return 2
+    }
+  }
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &m.system, most = 1 << 32) { return 1 }
+  let rest = stack(Texts.Cursor(rest = Rules.table))
+  var nth: u64 = 0
+  var whole: u64 = 0
+  var is_wrong = false
+  while length(rest.rest) != 0 bound 1000 {
+    let text = rest.read_until('\n') else { break }
+    wrap(nth += 1)
+    if text == "" or (only != none and only != nth) { continue }
+    let told = stack(Told)
+    if not rule(&m, &arena, text, &told) { break }
+    Shell.say_number(nth)
+    Shell.say(if told.differs != 0 then " WRONG "
+        else if told.unknown != 0 then " part  "
+        else if told.proved == 0 then " none  "
+        else " whole ")
+    Shell.say(text)
+    Shell.say("\n    proved for ")
+    Shell.say_number(told.proved)
+    Shell.say(" choices of types")
+    if told.unknown != 0 {
+      Shell.say(", no proof for ")
+      Shell.say_number(told.unknown)
+      Shell.say(":")
+      Shell.say(told.open.used())
+    }
+    if told.differs != 0 {
+      Shell.say(", wrong for ")
+      Shell.say_number(told.differs)
+      Shell.say(":")
+      Shell.say(told.wrong.used())
+      is_wrong = true
+    }
+    Shell.say(", in ")
+    Shell.say_number(told.steps)
+    Shell.say(" steps\n")
+    if told.differs == 0 and told.unknown == 0 and told.proved != 0 { wrap(whole += 1) }
+  }
+  arena.close()
+  Shell.say_number(whole)
+  Shell.say(" rules are proved for all types that they hold for.\n")
+  return if is_wrong then 1 else 0
+}
+
+struct Told {
+  proved: u64
+  unknown: u64
+  differs: u64
+  steps: u64
+  open: Lists.List(u8)
+  wrong: Lists.List(u8)
+}
+
+positional fn rule(m: &Shell.Shell, arena: &Arenas.Arena, text: [u8], told: &Told) -> bool {
+  let terms = stack(Lists.List(Rules.Term))
+  arena.reset(0)
+  if Rules.read(text = text, to = &terms, from = &arena.source) != none { return false }
+  let mark = arena.mark()
+  let powers: u32 = if RuleProofs.has_power(terms.used()) then 128 else 1
+  let types = stack([u32; most_types])
+  while true bound 10000 {
+    // The worst that came of it for these types.
+    var worst: RuleProofs.Outcome = .unmatched
+    var asked: u32 = 0
+    for claims in 0..2 {
+      for power in 0..powers {
+        let case = stack(RuleProofs.Case(types = types, claims = claims == 0, power = power))
+        arena.reset(mark)
+        let room = stack(Supplies.Supply)
+        room.open(&arena.source)
+        let outcome = RuleProofs.prove(&room, terms.used(), &case)
+        sat(told.steps += case.steps)
+        asked = max(asked, case.asked)
+        if u8(outcome) > u8(worst) { worst = outcome }
+        if worst == .differs { break }
+      }
+    }
+    if worst == .proved { sat(told.proved += 1) }
+    if worst == .unknown { sat(told.unknown += 1) }
+    if worst == .differs { sat(told.differs += 1) }
+    if worst == .unknown or worst == .differs {
+      let to = if worst == .unknown then &told.open else &told.wrong
+      for k in 0..min(asked, most_types) {
+        m.room.push_all(&to, if k == 0 then " " else "/")
+        m.room.push_all(&to, Kinds.name(of = RuleProofs.kinds[types[k]] else .none))
+      }
+    }
+    // The next choice of the types that were asked for.
+    var at = min(asked, most_types)
+    while at != 0 bound 4 {
+      at -= 1
+      if at + 1 < most_types { types[at + 1] = 0 else { break } }
+      wrap(types[at] += 1)
+      if types[at] < length(RuleProofs.kinds) { break }
+      if at == 0 { return true }
+    }
+    if asked == 0 { return true }
+  }
+  return true
+}

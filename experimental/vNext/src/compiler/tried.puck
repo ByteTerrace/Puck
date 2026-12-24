@@ -20,6 +20,7 @@ import Pages
 import Pir
 import Reports
 import Supplies
+import Swaps
 import Texts
 import TrialCode
 import Views
@@ -51,8 +52,12 @@ const name_bytes: u32 = 64
 const enough: u32 = 32
 const most_drawn: u64 = 64 * Drawn.cases
 
-// How many inputs met each condition of an `identity`.
-struct Met { counts: [u32; Reports.most_conditions] asked: u32 in 0..=Reports.most_conditions }
+// How many inputs met each condition of an `identity`, and which of them no input can meet.
+struct Met {
+  counts: [u32; Reports.most_conditions]
+  nevers: [bool; Reports.most_conditions]
+  asked: u32 in 0..=Reports.most_conditions
+}
 
 /// What came of the blocks of a module.
 export struct Told {
@@ -69,7 +74,8 @@ export struct Told {
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
 /// not the value in the middle ([About.answer]), or it is worked out by what it is to try ([About.circular]). It can be
 /// [About.idle], where too few inputs meet what stands behind its `when`, and [About.unused] with a right side that
-/// never takes the place of the left one, or [About.unproved], where nothing shows that it could ([Settled]).
+/// never takes the place of the left one, or [About.unproved], where nothing shows that it could ([Settled]), and
+/// [About.partly], where that is so only for some versions of a function.
 export enum About: u8 {
   example = 0
   property = 1
@@ -79,6 +85,7 @@ export enum About: u8 {
   circular = 5
   unused = 6
   unproved = 7
+  partly = 8
 }
 
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
@@ -389,17 +396,45 @@ positional fn note_met(met: &Met, memory: [u8]) {
 }
 
 positional fn is_lacking(met: &Met, needed: u32) -> bool {
-  return any(for k in 0..met.asked { met.counts[k] < needed })
+  return any(for k in 0..met.asked { met.counts[k] < needed and not met.nevers[k] })
+}
+
+// Whether the code of the test in the row [f] knows without any input that its condition [nth] does not hold: that says
+// something of the types alone, such as `bits(T) <= 64`.
+positional fn is_never(m: &Pir.Module, f: u32, nth: u32) -> bool {
+  let body = stack(Pir.Body)
+  let own = m.functions.get(f) else { return false }
+  if not Pir.show(of = &m, function = own, to = &body) { return false }
+  let store = first(for s in body.steps where s.op == .store and s.number == i64(Reports.conditions_at) + nth) else {
+    return false
+  }
+  return Swaps.is_no(&body, Pir.reads(of = &body, step = store)[0] else nowhere)
+}
+
+// Whether another version of the function that [test] is about can meet its condition [nth]. Then that leaves out those
+// that cannot, and does so on purpose.
+positional fn is_for_others(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  rows: &[u32],
+  test: Checking.Test,
+  nth: u32,
+) -> bool {
+  for other in c.tests.used() {
+    if other.node != test.node { continue }
+    let row = row_of(&c, &m, rows, other)
+    if row != 0 and not is_never(&m, row - 1, nth) { return true }
+  }
+  return false
 }
 
 // Tells what else is wrong with the lines of the `identity` [test], which hold for all inputs tried. That says nothing
-// of a line whose condition fewer than [needed] of them met.
+// of a line whose condition fewer than [needed] of them met, but for a version of its function that it leaves out.
 positional fn tell_lines(
   c: &Checking.Checking,
   m: &Pir.Module,
   room: &Supplies.Supply,
   test: Checking.Test,
-  f: u32,
   met: &Met,
   needed: u32,
   tried: u64,
@@ -411,7 +446,8 @@ positional fn tell_lines(
   while at != nowhere and nth < met.asked bound nowhere {
     if Equations.clause(&c, at, "when") != nowhere {
       let count = met.counts[nth]
-      if count < needed {
+      let is_left_out = met.nevers[nth] and is_for_others(&c, &m, Merged.by_symbol(&room, &m), test, nth)
+      if count < needed and not is_left_out {
         let to = stack(Lists.List(u8))
         room.push_number(&to, count)
         room.push_all(&to, " of ")
@@ -489,6 +525,7 @@ export positional fn try_block(
   var ran: u64 = 0
   let is_identity = about(&c, test) == .identity
   let met = stack(Met(asked = if is_identity then conditions(&c, test) else 0))
+  for k in 0..met.asked { met.nevers[k] = is_never(&m, f, k) }
   // Where it has several parameters the ends of what they can be come first, each with each.
   let ends: u64 = if is_identity and not is_whole then Drawn.ends(&i) else 0
   if not is_whole { count = sat(count + ends) }
@@ -543,7 +580,7 @@ export positional fn try_block(
   if failed { image = nowhere }
   if not failed and image == nowhere {
     if is_identity {
-      tell_lines(&c, &m, &room, test, f, &met, if is_all then 1 else enough, tried, &failures)
+      tell_lines(&c, &m, &room, test, &met, if is_all then 1 else enough, tried, &failures)
     }
     return
   }

@@ -422,6 +422,22 @@ positional fn number_in(body: &Pir.Body, value: u32) -> u128? {
   return body.numbers[step.extra.at] else 0
 }
 
+/// Whether [value], the truth of a condition, is `false` whatever the function gets.
+export positional fn is_no(body: &Pir.Body, value: u32) -> bool depth deepest bound most_looked {
+  let step = step_of(&body, value)
+  let reads = Pir.reads(of = &body, step = step)
+  if step.op == .bits_and {
+    let is_one = is_no(&body, reads[0] else nowhere) else false
+    return is_one or (is_no(&body, reads[1] else nowhere) else false)
+  }
+  if step.op != .branch { return number_in(&body, value) == 0 }
+  // `a and b` asks for `b` in the region of its branch.
+  let nth = place_of(&body, value)
+  let first: bool = is_no(&body, reads[0] else nowhere) else false
+  let is_other = is_no(&body, ended(&body, step.other, nth)) else false
+  return is_other and (first or (is_no(&body, ended(&body, step.region, nth)) else false))
+}
+
 // What the region [region] of [body] hands on as its result [nth].
 positional fn ended(body: &Pir.Body, region: u32, nth: u32) -> u32 {
   let own = body.regions[region] else { return nowhere }

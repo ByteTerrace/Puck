@@ -1098,7 +1098,7 @@ positional fn settle_lines(s: &Session, at: u32, made: &Checker.Checked) -> bool
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   let failures = stack(Lists.List(Tried.Failure))
-  if not Settled.run(&c, &s.merge.to, &s.trial, &s.code, &s.made, s.terms.used(), &failures) { return none }
+  if not Settled.run(&c, &s.merge.to, &s.trial, &s.code, &s.made, s.terms.used(), &s.by, &failures) { return none }
   s.tell_failures((s.parts.get(at) else Part()).source, failures.used())
   return failures.count == 0
 }
@@ -1726,10 +1726,11 @@ const idle_identity: [u8] = "Too few inputs meet the condition of this `identity
 const circular_answer: [u8] = "The answer after `via` calls a function under test\nnote: {a} A mistake in it would then show nowhere.\nhelp: Work out the value in the middle without the two functions of the left side."
 const unused_identity: [u8] = "The right side of this `=>` never takes the place of the left one\nnote: {a}\nhelp: Write `==`. That is tried as well."
 const unproved_identity: [u8] = "Nothing shows that this `=>` holds for every input\nnote: {a}\nhelp: Write `==`, which tries the line and changes no code. Or give the parameters ranges so small that every input can be tried."
+const partly_proved: [u8] = "Nothing shows that this `=>` holds for every input of all versions\nnote: {a}\nhelp: Leave the others out behind `when`, as `bits(T) <= 128` does, and try them with a line with `==`."
 const failed_bare: [u8] = "Example failed"
 
 // Says what is wrong with blocks of [source]. A line with `=>` was tried before the others and is not told again, and
-// that nothing shows one to hold is told once for all versions of a function.
+// what is wrong with its form is told once for all versions of a function.
 positional fn tell_failures(s: &Session, source: u32, failures: [Tried.Failure]) {
   let before = s.messages.count
   for x in failures {
@@ -1741,8 +1742,9 @@ positional fn tell_failures(s: &Session, source: u32, failures: [Tried.Failure])
         else if x.about == .circular then circular_answer
         else if x.about == .unused then unused_identity
         else if x.about == .unproved then unproved_identity
+        else if x.about == .partly then partly_proved
         else failed_example
-    let is_form = x.about == .circular or x.about == .unused or x.about == .unproved
+    let is_form = x.about == .circular or x.about == .unused or x.about == .unproved or x.about == .partly
     let code: Said.Code = if is_form then .X011 else .X004
     let told = s.messages.used()[0..(if is_form then s.messages.count else before)] else []
     if any(for was in told { was.source == source and was.said.code == code and was.said.start == x.start }) {

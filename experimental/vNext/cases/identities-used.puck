@@ -28,7 +28,17 @@ identity(a: T) {
 fn set_ones(x: u256, y: u8) -> u256 { return set_one(a = x, b = 0) ^ set_one(a = 0, b = y) }
 property(x: u256, y: u8) { set_ones(x = x, y = y) == x ^ y }
 
-// Nobody has a proof of this one. It takes 65280 inputs to try them all.
+// A proof goes through no loop with so many turns, but there are only 8 inputs to try.
+fn worn(x: u8 in 0..8) -> u8 {
+  var made = x
+  for turn in 0..200000u32 { made = made ^ u8(turn & 7) }
+  return made
+}
+identity(x: u8 in 0..8) { worn(x = x) => x }
+fn never_worn(x: u8 in 0..8) -> u8 { return worn(x = x) }
+property(x: u8 in 0..8) { never_worn(x = x) == x }
+
+// Of these there is a proof.
 fn down(x: u8, to: u8 in 1..) -> u8 { return x - x % to }
 identity(x: u8, to: u8 in 1..) {
   down(x = down(x = x, to = to), to = to) => down(x = x, to = to)

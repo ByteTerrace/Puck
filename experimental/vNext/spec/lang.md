@@ -1046,7 +1046,7 @@ identity(a: T, b: T) {
   gcd(a = a, b = b) == gcd(a = b, b = a)
 }
 
-identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) == 1 when n % 2 == 1 }
+identity(n: T) { wrap(n * inverse_mod_power_of_two(n = n)) => 1 when bits(T) <= 128 and n % 2 == 1 }
 ```
 
 Each line is one identity, written like those of the
@@ -1061,6 +1061,8 @@ what its parameters can be, on every value where there are few, and on drawn one
 
 - Both sides must have the same value for each input that meets the condition (`X004`).
   At least 32 inputs must meet it, or one where all that there are were tried.
+- A condition on the type alone, such as `bits(T) <= 128`, leaves the other versions of
+  the function out. At least one version has to meet it.
 - A line calls the function that it stands behind: on its left side if it has `=>`.
 - The right side of `=>` calls fewer functions than the left, and repeats no
   name more often (`X011`). So taking the right side for the left always ends,
@@ -1081,19 +1083,36 @@ any module is its left side, in a program and in a world: `gcd(a = y, b = 0)`
 becomes `y`.
 
 A line that is wrong for one input in 2^64 would change a program there, and drawn
-values do not show it. So a line with `=>` has to [hold for every input](../src/compiler/settled.puck),
-in each version of the function that the program has:
+values do not show it. So a line with `=>` has to [hold for every
+input](../src/compiler/settled.puck). There are three answers:
 
-- The compiler [proves](../src/compiler/proofs.puck) it: both sides, with all that
-  they call, become the same code when it simplifies them.
-- Or the parameters have at most 65536 values together, such as one `u16` or two
-  `u8`, and the interpreter tries them all within 2^25 steps.
+- It holds. The compiler [proves](../src/compiler/proofs.puck) it: both sides become the
+  same code when it simplifies them, or [no input](../src/compiler/bit_proofs.puck) can
+  give them different bits. Or the parameters have at most 65536 values together, such
+  as one `u16` or two `u8`, and the interpreter tries them all within 2^25 steps.
+- It does not (`X004`). The search for a proof came to an input, and the code itself
+  gives two values for it. The message shows this input.
+- Nobody knows, and the line is refused (`X011`). The search ended at one of its limits,
+  or met a step that it knows nothing of. The message says which. Write the line with
+  `==`, which tries it and changes no code, or give the parameters ranges so small that
+  every input can be tried.
 
-Any other line with `=>` is refused (`X011`), or with the input for which it is
-wrong if one is found (`X004`). Write it with `==`: it is tried and changes no code.
-This is decided whenever a module is checked, so also by `run`, `build`, `compose`,
-`serve` and `link`. It goes by the source alone, never by time, so every
-machine makes the same code.
+A line has one answer for all versions of its function. If one version has no proof, no
+version uses the line, and the message names those that have one. Leave the others out
+with a condition on the type, and try them with a line of their own:
+
+```puck
+identity(x: T, to: T in 1..) {
+  align_down(x = x, to = to) => x when bits(T) <= 128 and x % to == 0
+  align_down(x = x, to = to) == x when bits(T) > 128 and x % to == 0
+}
+```
+
+This is decided whenever the module of the line is checked, so also by `run`, `build`,
+`compose`, `serve` and `link`. It goes by the source alone. The limits count steps and
+gates, never time, so every machine makes the same code.
+
+`puckc proofs` asks the same of the rules of the built-in operators.
 
 What a line gives is what the code as written gives. `why`, the checker in constants and
 the trial of blocks run that code, and the machine code has the right sides in it.

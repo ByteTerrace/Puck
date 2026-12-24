@@ -34,8 +34,8 @@ export fn decode2(key: u64) -> i32x2 {
   return (wrap(Bits.gather2(x = key) ^ sign), wrap(Bits.gather2(x = key >> 1) ^ sign))
 }
 
-identity(cell: i32x2) { decode2(key = encode2(cell = cell)) == cell }
-identity(key: u64) { encode2(cell = decode2(key = key)) == key via (axis_of(key, 4, 32), axis_of(key >> 1, 4, 32)) }
+identity(cell: i32x2) { decode2(key = encode2(cell = cell)) => cell }
+identity(key: u64) { encode2(cell = decode2(key = key)) => key via (axis_of(key, 4, 32), axis_of(key >> 1, 4, 32)) }
 
 // Three 21-bit axes fill 63 bits: coordinates lie in -2^20..2^20, leaving bit 63 clear.
 const axis_bits: u32 = bits(u64) / 3
@@ -60,9 +60,9 @@ export fn decode3(key: u64 in 0..=last) -> i32x3 in -side..side {
   return (x, y, z)
 }
 
-identity(cell: i32x3 in -side..side) { decode3(key = encode3(cell = cell)) == cell }
+identity(cell: i32x3 in -side..side) { decode3(key = encode3(cell = cell)) => cell }
 identity(key: u64 in 0..=last) {
-  encode3(cell = decode3(key = key)) == key via (
+  encode3(cell = decode3(key = key)) => key via (
     axis_of(key, 8, 21),
     axis_of(key >> 1, 8, 21),
     axis_of(key >> 2, 8, 21)

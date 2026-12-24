@@ -1,0 +1,287 @@
+/// Words as sums of products of other words, modulo 2 to the power of their bits. Two words with the same sum are the
+/// same, in whatever order and with whatever parentheses they were made, which is hard to see from their gates. So each
+/// sum and each product is looked up here first, and one that is there already gives its bits.
+///
+/// Two sums are also taken for one if they differ by a number, or if one is a number less the other: the second word is
+/// then made from the bits of the first.
+module Polynomials
+import Arenas
+import Circuits
+import Lists
+import Sorts
+import Spans
+import Supplies
+
+// Sums with more products than that are words of their own.
+const most_terms: u32 = 80
+
+/// A product: the words that it is made of by their numbers in [Sums.words], in their order, each as often as it is
+/// there, and how often it is in the sum.
+export struct Term { of: Spans.Span times: u256 }
+
+/// A word with its sum, but for the number in it: that is [plus].
+export struct Word { bits: Spans.Span terms: Spans.Span plus: u256 }
+
+/// The words of a circuit whose sums are known.
+export struct Sums {
+  room: Supplies.Supply
+  words: Lists.List(Word)
+  terms: Lists.List(Term)
+  parts: Lists.List(u32)
+}
+
+struct Sum { terms: Lists.List(Term) plus: u256 }
+
+positional fn mask(count: u32) -> u256 { return u256(greatest(u256)) >> ((256 - min(count, 256)) & 255) }
+
+positional fn are_same(c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span) -> bool {
+  if a.count != b.count { return false }
+  if a.at == b.at { return true }
+  return not any(for k in 0..a.count { Circuits.at(&c, a, k) != Circuits.at(&c, b, k) })
+}
+
+// Adds the sum of [word], [times] as often, to [to]. A word without one is a product of itself alone.
+positional fn read(s: &Sums, c: &Circuits.Circuit, word: Spans.Span, times: u256, to: &Sum) {
+  let all = mask(word.count)
+  if let number = Circuits.known(&c, word) {
+    to.plus = wrap(to.plus + number * times) & all
+    return
+  }
+  let at = place(&s, &c, word)
+  let had = s.words.get(at) else return_none()
+  for k in 0..had.terms.count {
+    let one = s.terms.get(u64(had.terms.at) + k) else { return }
+    add(&s, &to, one.of, wrap(one.times * times) & all)
+  }
+  to.plus = wrap(to.plus + had.plus * times) & all
+}
+
+positional fn return_none() -> Word { return Word(bits = Spans.Span(), terms = Spans.Span(), plus = 0) }
+
+// The place of [word], which it gets here if it has none.
+positional fn place(s: &Sums, c: &Circuits.Circuit, word: Spans.Span) -> u32 {
+  for k in 0..s.words.count {
+    let one = s.words.get(k) else { break }
+    if are_same(&c, one.bits, word) { return k }
+  }
+  let at = s.words.count
+  let parts = Spans.Span(at = s.parts.count, count = 1)
+  s.room.push(&s.parts, at)
+  let terms = Spans.Span(at = s.terms.count, count = 1)
+  s.room.push(&s.terms, Term(of = parts, times = 1))
+  s.room.push(&s.words, Word(bits = word, terms = terms, plus = 0))
+  return at
+}
+
+positional fn parts_of(s: &Sums, of: Spans.Span) -> [u32] { return of.each(s.parts.used()) }
+
+// Adds a product to [to], whose products are in the order of their parts.
+positional fn add(s: &Sums, to: &Sum, of: Spans.Span, times: u256) {
+  if times == 0 { return }
+  let own = parts_of(&s, of)
+  var at: u32 = 0
+  while at < to.terms.count bound most_terms * 2 {
+    let one = &to.terms.used()[at] else { break }
+    let other = parts_of(&s, one.of)
+    if other == own {
+      one.times = wrap(one.times + times)
+      return
+    }
+    if comes_first(own, other) { break }
+    sat(at += 1)
+  }
+  s.room.push(&to.terms, Term(of = of, times = times))
+  let all = to.terms.used()
+  var k = u32(length(all))
+  while k > at + 1 bound nowhere {
+    k -= 1
+    let before = all[k - 1] else { break }
+    let here = all[k] else { break }
+    all[k] = before else { break }
+    all[k - 1] = here else { break }
+  }
+}
+
+const nowhere: u32 = Supplies.nowhere
+
+positional fn comes_first(a: [u32], b: [u32]) -> bool {
+  if length(a) != length(b) { return length(a) < length(b) }
+  for k in 0..length(a) { if a[k] != b[k] { return a[k] < b[k] } }
+  return false
+}
+
+// Takes products out that are there no time, modulo what [count] bits hold.
+positional fn tidy(to: &Sum, count: u32) {
+  let all = to.terms.used()
+  var kept: u32 = 0
+  for k in 0..length(all) {
+    var one = all[k]
+    one.times = one.times & mask(count)
+    if one.times == 0 { continue }
+    all[kept] = one else { break }
+    sat(kept += 1)
+  }
+  to.terms.truncate(kept)
+  to.plus = to.plus & mask(count)
+}
+
+// The word of [count] bits with the sum [of], made from one that is there, or `none`.
+positional fn find(s: &Sums, c: &Circuits.Circuit, of: &Sum, count: u32) -> Spans.Span? {
+  if of.terms.count == 0 { return Circuits.number(&c, of.plus, count) }
+  let own = of.terms.used()
+  for k in 0..s.words.count {
+    let one = s.words.get(k) else { break }
+    if one.bits.count != count or one.terms.count != length(own) { continue }
+    let terms = one.terms.each(s.terms.used())
+    if length(terms) != length(own) { continue }
+    var is_same = true
+    var is_opposite = true
+    for j in 0..length(own) {
+      let mine = own[j]
+      let other = terms[j]
+      if parts_of(&s, mine.of) != parts_of(&s, other.of) {
+        is_same = false
+        is_opposite = false
+        break
+      }
+      if mine.times != other.times { is_same = false }
+      if wrap(mine.times + other.times) & mask(count) != 0 { is_opposite = false }
+    }
+    if is_same {
+      let more = wrap(of.plus - one.plus) & mask(count)
+      return if more == 0 then one.bits else Circuits.sum(&c, one.bits, Circuits.number(&c, more, count), Circuits.no)
+    }
+    if is_opposite {
+      let whole = Circuits.number(&c, wrap(of.plus + one.plus), count)
+      return Circuits.difference(&c, whole, one.bits)
+    }
+  }
+  return none
+}
+
+// Notes that [word] has the sum [of].
+positional fn keep(s: &Sums, c: &Circuits.Circuit, of: &Sum, word: Spans.Span) {
+  if Circuits.known(&c, word) != none and of.terms.count == 0 { return }
+  for one in s.words.used() { if are_same(&c, one.bits, word) and Circuits.known(&c, word) == none { return } }
+  let terms = s.room.put_all(&s.terms, of.terms.used())
+  s.room.push(&s.words, Word(bits = word, terms = terms, plus = of.plus))
+}
+
+/// The low bits of `a + b`, or of `a - b` if it [takes].
+export positional fn sum(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span, takes: bool) -> Spans.Span {
+  let of = stack(Sum)
+  read(&s, &c, a, 1, &of)
+  read(&s, &c, b, if takes then u256(greatest(u256)) else 1, &of)
+  tidy(&of, a.count)
+  if let had = find(&s, &c, &of, a.count) {
+    keep(&s, &c, &of, had)
+    return had
+  }
+  let made = if takes then Circuits.difference(&c, a, b) else Circuits.sum(&c, a, b, Circuits.no)
+  if of.terms.count <= most_terms { keep(&s, &c, &of, made) }
+  return made
+}
+
+/// The low [count] bits of [word], with what its sum says of them.
+export positional fn low(s: &Sums, c: &Circuits.Circuit, word: Spans.Span, count: u32) -> Spans.Span {
+  let part = Circuits.part(word, 0, count)
+  if count >= word.count or Circuits.known(&c, word) != none { return part }
+  let of = stack(Sum)
+  let own = stack(Sum)
+  read(&s, &c, word, 1, &own)
+  if own.terms.count > most_terms { return part }
+  let mine = stack(Lists.List(u32))
+  for one in own.terms.used() {
+    mine.clear()
+    for k in 0..one.of.count {
+      let whole = s.words.get(s.parts.get(u64(one.of.at) + k) else 0) else return_none()
+      let here = Circuits.part(whole.bits, 0, count)
+      if one.of.count == 1 {
+        read(&s, &c, here, one.times, &of)
+      } else {
+        s.room.push(&mine, place(&s, &c, here))
+      }
+    }
+    if mine.count == 0 { continue }
+    let _ = Sorts.sort_with_scratch(
+      items = mine.used(),
+      scratch = s.room.zeros(2 * u64(mine.count)),
+      less = (a, b) { a < b },
+    )
+    add(&s, &of, s.room.put_all(&s.parts, mine.used()), one.times)
+  }
+  of.plus = wrap(of.plus + own.plus)
+  tidy(&of, count)
+  if let had = find(&s, &c, &of, count) { return had }
+  keep(&s, &c, &of, part)
+  return part
+}
+
+// The sum of `a * b`, or `false` if it is too long.
+positional fn multiply(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span, to: &Sum) -> bool {
+  let one = stack(Sum)
+  let other = stack(Sum)
+  read(&s, &c, a, 1, &one)
+  read(&s, &c, b, 1, &other)
+  tidy(&one, a.count)
+  tidy(&other, a.count)
+  if one.terms.count > most_terms or other.terms.count > most_terms { return false }
+  for x in one.terms.used() {
+    add(&s, &to, x.of, wrap(x.times * other.plus))
+    for y in other.terms.used() {
+      let at = s.parts.count
+      let mine = parts_of(&s, x.of)
+      let more = parts_of(&s, y.of)
+      var i: u32 = 0
+      var j: u32 = 0
+      // Both are in their order, and so is what they make.
+      for _ in 0..length(mine) + length(more) {
+        let first = parts_of(&s, x.of)[i] else nowhere
+        let second = parts_of(&s, y.of)[j] else nowhere
+        if first <= second { sat(i += 1) } else { sat(j += 1) }
+        s.room.push(&s.parts, min(first, second))
+      }
+      add(&s, &to, Spans.since(at = at, end = s.parts.count), wrap(x.times * y.times))
+      if to.terms.count > 2 * most_terms { return false }
+    }
+  }
+  for y in other.terms.used() { add(&s, &to, y.of, wrap(y.times * one.plus)) }
+  to.plus = wrap(one.plus * other.plus)
+  tidy(&to, a.count)
+  return to.terms.count <= most_terms
+}
+
+/// The low bits of `a * b`, if a word with that sum is there.
+export positional fn product(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span) -> Spans.Span? {
+  let of = stack(Sum)
+  if not multiply(&s, &c, a, b, &of) { return none }
+  let had = find(&s, &c, &of, a.count) else { return none }
+  keep(&s, &c, &of, had)
+  return had
+}
+
+/// Notes that [word] is `a * b`.
+export positional fn keep_product(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span, word: Spans.Span) {
+  let of = stack(Sum)
+  if multiply(&s, &c, a, b, &of) { keep(&s, &c, &of, word) }
+}
+
+// What is the same by the rules of a ring is the same bits, whatever the order.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1000000]))
+  let c = stack(Circuits.Circuit)
+  c.room.open(&arena.source)
+  Circuits.begin(&c, 20000)
+  let s = stack(Sums)
+  s.room.open(&arena.source)
+  let x = Circuits.inputs(&c, 64)
+  let y = Circuits.inputs(&c, 64)
+  let z = Circuits.inputs(&c, 64)
+  let left = sum(&s, &c, sum(&s, &c, x, y, false), z, true)
+  let right = sum(&s, &c, x, sum(&s, &c, y, z, true), false)
+  Circuits.same(&c, left, right) == Circuits.yes
+  Circuits.same(&c, sum(&s, &c, left, right, true), Circuits.number(&c, 0, 64)) == Circuits.yes
+  Circuits.same(&c, sum(&s, &c, x, y, false), sum(&s, &c, x, z, false)) != Circuits.yes
+  not c.room.short and not s.room.short and not c.is_full
+}
