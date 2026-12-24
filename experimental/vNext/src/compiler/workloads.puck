@@ -204,12 +204,16 @@ export positional fn note(m: &Pir.Module, seen: [Interpreter.Seen]) {
     let step = &m.steps.used()[k] else { break }
     let did = seen[k] else { break }
     if did.whole == 0 {
-      if step.op == .loop or (step.op == .stack and step.operands.count != 0) { step.mean = 1 }
+      if step.op == .loop or (step.op == .stack and step.operands.count != 0) {
+        step.mean = 1
+        step.wrong = 1
+      }
       continue
     }
     let bits = (u128(did.part) << 16) / did.whole
     let mean: fixed64 = from_raw(i64(min(bits, 1 << 48)))
     step.mean = mean + 1
+    step.wrong = u16(min(1 + u128(did.wrong) * 65534 / did.whole, 65535))
   }
 }
 

@@ -523,6 +523,17 @@ positional fn load_at(m: &Machine, s: &State, p: &Place, from: i64, slower: bool
   return at
 }
 
+// How long Zen 2 holds its unit for a vector that is stored at [place]: a Steam Deck took 2 cycles for 32 bytes off a
+// multiple of 32, and about 1.5 for 16 bytes off one of 16 (2026-12-24). Only the frame says where a store lies, by 16
+// bytes: any other one counts as if it lay well.
+positional fn apart_for(s: &State, place: &Place) -> i64 in 1..=2 {
+  if place.where_.of != stack_name or place.where_.index > 0 { return 1 }
+  // A call left the address behind it 8 bytes below such a multiple.
+  let is_off = (place.where_.at + 8) & 15 != 0
+  if place.size == 32 { return if is_off or s.stored & 1 == 0 then 2 else 1 }
+  return if place.size == 16 and is_off and s.stored & 1 == 0 then 2 else 1
+}
+
 /// Runs one instruction.
 export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores.Timing) {
   let core = &m.core
@@ -619,7 +630,8 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
     wrap(s.stored += 1)
     if core.data != 0 { let _ = free(&s, core.data, done, 1) }
     // Zen 4 stores 64 bytes in four steps of its two units.
-    let left = free(&s, core.stores, max(start, address_at), if i.size == 64 then 4 else 1)
+    let takes = if i.size == 64 then 4 else if core.upper or not is_vector then 1 else apart_for(&s, &place)
+    let left = free(&s, core.stores, max(start, address_at), takes)
     done = max(done, wrap(left + 1))
     whole = done
   }

@@ -81,6 +81,7 @@ export struct Block {
   way: u32 = 0             // The state that waits to go on here, from 1.
   seen: u32 = 0
   share: u32 = Operations.unknown  // How often the jump is taken.
+  wrong: u32 = 0           // How often it is guessed wrong ([Pir.Step.wrong]).
   number: u32 = 0          // That jump among those with a share, from 1.
   opcode: u8 = 0
   asks: bool = false       // Whether it ends with a conditional jump,
@@ -94,7 +95,8 @@ export struct Block {
 export struct Loop {
   head: u32 = 0
   turns: u64 = 0
-  usual: u32 = Operations.unknown  // The mean turns, with 16 fractional bits.
+  usual: u32 = Operations.unknown  // The mean turns, with 16 fractional bits,
+  wrong: u32 = 0           // and how often its end is guessed wrong.
   steps: u32 = 0
   order: Spans.Span = Spans.Span()     // Its blocks as they run, in [Cost.order].
   base: u32 = 0
@@ -537,6 +539,8 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let share: &[u32] = c.work.zeros(u64(size) + 1)
   let turns: &[u64] = c.work.zeros(u64(size) + 1)
   let usual: &[u32] = c.work.zeros(u64(size) + 1)
+  let wrong: &[u32] = c.work.zeros(u64(size) + 1)
+  let wrong_ends: &[u32] = c.work.zeros(u64(size) + 1)
   let guessed: &[bool] = c.work.zeros(u64(size) + 1)
   let seldom: &[bool] = c.work.zeros(u64(size) + 1)
   let widths: &[u32] = c.work.zeros(u64(size) + 1)
@@ -544,7 +548,9 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   if c.work.short { return Graph() }
   for one in told {
     if one.at > size { continue }
-    let number = u32(min(one.number, greatest(u32)))
+    let number: u32 = wrap(u32(one.number))
+    if one.mark == .usual { wrong_ends[one.at] = wrap(u32(one.number >> 32)) else { continue } }
+    if one.mark == .taken { wrong[one.at] = wrap(u32(one.number >> 32)) else { continue } }
     if one.mark == .begin { lines[one.at] = number else { continue } }
     if one.mark == .loop { turns[one.at] = one.number else { continue } }
     if one.mark == .usual { usual[one.at] = sat(number + 1) else { continue } }
@@ -612,6 +618,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       made.share = min(part - 1, u32(always))
       c.room.push(&c.shares, min(made.share, u32(always) - made.share))
       made.number = c.shares.count
+      made.wrong = wrong[here] else 0
     }
     block_at[head_at] = sat(c.room.put(&c.blocks, made) + 1) else { break }
     from = k + 1
@@ -670,6 +677,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       made.turns = if limit == 0 then greatest(u64) else limit
       let mean = usual[here] else 0
       if mean != 0 { made.usual = mean - 1 }
+      made.wrong = wrong_ends[here] else 0
       made.inside = c.bits.count
       for _ in 0..words { c.room.push(&c.bits, 0) }
       made.latches = c.bits.count
@@ -796,7 +804,8 @@ positional fn walk(
       known = true
       goes = (b.share >= u32(always / 2)) != c.is_flipped(b.number)
       c.add(c.met, b.number)
-      Pipelines.expect(&c.machine, &s, min(b.share, u32(always) - min(b.share, u32(always))))
+      let rarer = min(b.share, u32(always) - min(b.share, u32(always)))
+      Pipelines.expect(&c.machine, &s, if b.wrong != 0 then missed_of(b.wrong) else rarer)
     }
     if not known and not c.longest {
       let there = c.block(b.jumps).seldom
@@ -1232,7 +1241,7 @@ positional fn rounds(
     if after_whole {
       exits = c.between(exits, last_exits, last_on, last_spent, back, share)
       if not is_lent { c.drop(back) }
-      if data { c.leave_guessed(exits, if counted and mean < 131072 then mean - 65536 else 0) }
+      c.leave_guessed(exits, leaving(loop, mean, counted, data))
       c.end_rounds(tests, loose, ends)
       return Rounds(exits = exits, holds = not made.dropped)
     }
@@ -1245,7 +1254,7 @@ positional fn rounds(
     } else if turn >= turns {
       c.drop(back)
       c.drop(start)
-      if data { c.leave_guessed(exits, if counted and mean < 131072 then mean - 65536 else 0) }
+      c.leave_guessed(exits, leaving(loop, mean, counted, data))
       c.end_rounds(tests, loose, ends)
       return Rounds(exits = exits, holds = not made.dropped)
     }
@@ -1335,18 +1344,27 @@ positional fn between(c: &Cost, later: u32, last: u32, last_on: u32, last_spent:
   return made
 }
 
-// Each turn that goes on where most leave, or the one that leaves where most go on, is guessed wrong.
-positional fn leave_guessed(c: &Cost, first: u32, few_turns: u64) {
+// How often so many of [Pir.Step.wrong] are, in parts of 2^31.
+positional fn missed_of(wrong: u32) -> u32 { return min(sat(wrong - 1), 65534) << 15 }
+
+// How often the end of [loop] is guessed wrong, in parts of 2^31. Where nobody saw that, but the mean of its turns, each
+// turn that goes on where most leave is, or the one that leaves where most go on, if data ends it or their number is
+// not always the same.
+positional fn leaving(loop: Loop, mean: u64, counted: bool, data: bool) -> u32 {
+  if counted and loop.wrong != 0 { return missed_of(loop.wrong) }
+  if not data and not (counted and mean & 0xFFFF != 0) { return 0 }
+  return if counted and mean < 131072 then u32(min(sat(mean - 65536), 65535)) << 15 else u32(always)
+}
+
+// The ways out from [first] on are guessed wrong in [share] of 2^31 runs.
+positional fn leave_guessed(c: &Cost, first: u32, share: u32) {
+  if share == 0 { return }
   var at = first
   while at != 0 bound nowhere {
     let one = c.exits.get(at) else { break }
     at = one.next
     let s = &c.state(one.way)[0] else { continue }
-    if few_turns != 0 {
-      Pipelines.expect(&c.machine, &s, u32(min(few_turns, 65535)) << 15)
-    } else {
-      Pipelines.missed(&c.machine, &s)
-    }
+    Pipelines.expect(&c.machine, &s, share)
   }
 }
 

@@ -264,6 +264,9 @@ export struct Step {
   answers: Answers = .learnt
   convention: Convention = .puck
   traits: Traits = .none
+  /// Beside [mean], how often a processor would not have foreseen the truth value or the turns, in 65534ths and one
+  /// more, or 0 where nobody counted.
+  wrong: u16 = 0
   results: Spans.Span = Spans.Span()  /// The values that it defines.
   operands: Spans.Span = Spans.Span()  /// The values that it reads, in [Body.operands].
   extra: Spans.Span = Spans.Span()  /// What else belongs to it, in the table that its [op] names.
