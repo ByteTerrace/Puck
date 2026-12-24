@@ -64,5 +64,16 @@ example {
   length(names.index.slots) == 16 and names.index.count == 0
 }
 
+example {
+  // The hashes of these two have the same high half, so only the texts themselves tell them apart.
+  let first = MulCrc.hash(data = "hdmi", seed = 0)
+  first >> 32 == MulCrc.hash(data = "obta", seed = 0) >> 32
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Names)
+  names.number("hdmi", &arena.source) == 0 and names.number("obta", &arena.source) == 1
+  names.index.seed == 0
+}
+
 /// The name with [number].
 export positional fn text(n: &Names, number: u32) -> [u8] { return n.texts.get(number) else "" }

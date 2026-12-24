@@ -19,6 +19,7 @@ export enum SyntaxKind {
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
+  Ends
 }
 
 /// One node of a tree: the number after the last node in it, and the tokens that it spans, [first] to before [end]. A
@@ -1293,6 +1294,7 @@ positional fn declared_range(p: &Parser) {
   // An open end can stand before a `where`, a `depth` or the next parameter.
   let ends = p.word == "where"
       or (p.word == "depth" and (p.next == .Name or p.next == .Number or p.next == .OpenParen))
+      or (p.word == "ends" and p.next == .Name)
       or (p.kind == .Name and p.next == .Colon)
   if open or inclusive or (p.starts_expr() and not ends) { p.expression() }
 }
@@ -1817,6 +1819,18 @@ positional fn clause(p: &Parser, word: [u8], kind: SyntaxKind) {
   }
 }
 
+// Parses what a function says that it gives back, if anything: `ends of since to`, or `ends of.source`.
+positional fn given_back(p: &Parser) {
+  while p.word == "ends" and p.next == .Name bound Views.most {
+    let from = p.mark()
+    p.take()
+    p.name("the parameter whose memory ends", "of")
+    while p.accept(.Dot) bound Views.most { p.name("the member whose memory ends", "source") }
+    if p.accept_word("since") { p.name("the parameter that says since when", "to") }
+    p.close(from, .Ends)
+  }
+}
+
 // Parses the clauses that say what types may stand for the open ones and which facts hold, if there are any.
 positional fn wheres(p: &Parser) {
   let third = p.kind_at(wrap(p.at + 2))
@@ -2217,6 +2231,7 @@ positional fn exportable(p: &Parser) {
     p.head("the function", "f")
     p.clause("depth", .Depth)
     p.clause("bound", .Bound)
+    p.given_back()
     p.wheres()
     p.block()
     p.close(from, .Function)

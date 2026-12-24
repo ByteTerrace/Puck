@@ -1,0 +1,15 @@
+// The first view shows memory that the arena has given out once more.
+module Life
+import Arenas
+
+export fn stale() -> u8 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let first = room([u8; 16], &arena.source) else { return 0 }
+  first[0] = 7
+  arena.reset(0)
+  let second = room([u8; 16], &arena.source) else { return 0 }
+  second[0] = 9
+  // says E019 "`first` is used after `arena.reset(0)` gave its memory back", "The memory ends here"
+  return first[0]
+}

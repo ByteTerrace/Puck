@@ -742,7 +742,7 @@ fn release_all(by: &Pages.System, first: ptr) {
 
 /// Releases all reservations and invalidates every outstanding block. No other core may hold or be freeing a block from
 /// [of]. Call [open] before allocating again.
-export fn close(of: &Heap) {
+export fn close(of: &Heap) ends of {
   if of.by == null { return }
   let by = &Pages.System(of.by)
   for kind in 0..kinds { release_all(by = &by, first = of.roomy[kind]) }

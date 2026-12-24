@@ -29,23 +29,6 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-// What a source has, in this order.
-const members: [[u8]] = ["take", "resize", "of"]
-
-/// Whether [type] is the struct of std that gives room.
-export positional fn is_source(c: &Checking.Checking, type: u32) -> bool {
-  let is = c.row(type).is
-  if is.form != .record or c.text(is.name) != "Source" { return false }
-  let home = c.text(is.home)
-  if (if home == "" then Pir.text(of = &c.module, symbol = c.module.name) else home) != "Memory" { return false }
-  let all = c.members(type)
-  if length(all) < length(members) { return false }
-  for k in 0..length(members) {
-    if k >= length(all) or c.text(all[k].name) != members[k] or all[k].type != c.plain(.ptr) { return false }
-  }
-  return true
-}
-
 /// Stops the checker if there is no room for elements of [type], of which zeros have to be a value.
 export positional fn begins(c: &Checking.Checking, type: u32, node: u32) {
   let traits = c.row(type).traits
