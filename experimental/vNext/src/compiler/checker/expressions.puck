@@ -3312,9 +3312,10 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
   if want.is_beside or place.form != .plain or not (kind.is_integer() or is_fixed) {
     return TellMath.short_clamp(&c, node)
   }
-  // The type of a whole number is its own, since one of any type goes to the nearest end.
+  // The type of a whole number is its own, since one of any type goes to the nearest end. Only that end has to fit the
+  // place, so a sum is exact in front of it, as any that fills a place.
   let bare = Lanes.bare(&c, want.type)
-  let own = if not is_fixed then Checking.Want(several = true)
+  let own = if not is_fixed then Checking.Want(exact = want.exact, is_wide = want.is_wide, several = true)
       else if place.lanes > 1 then Checking.Want(type = bare, several = true)
       else Checking.Want(type = c.plain(kind), kind = kind, several = true)
   let tuple = ungrouped(&c, first)
