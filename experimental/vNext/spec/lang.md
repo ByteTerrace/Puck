@@ -1060,7 +1060,7 @@ any module is its left side: `reverse(x = reverse(x = y))` becomes `y`. It does
 so only if nothing but the time can differ. The line has no `when`, its
 parameters say no range, its function has one version, and what both sides call
 works with values alone and holds nothing that can fault, such as a loop with
-a `bound`. Any other line is only tried.
+a `bound`. Any other line is only tried, and so are all in the code of a world.
 
 What only comes close is no identity. Two rotations that cancel each other leave
 the last bits of a rounding, and a `property` says how far off they may be.
