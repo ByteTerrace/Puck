@@ -281,7 +281,7 @@ const rows: [Row] = [
   (0, 0x99, 0x99, .always, ax_in | dx_out, (1, alu), (1, alu)),
   (0, 0xB8, 0xBF, .always, rm_out, (0, alu), (0, alu)),
   (0, 0xC1, 0xC1, .always, rm_in | rm_out | sets, (1, alu), (1, one | two)),
-  (0, 0xC7, 0xC7, .memory, rm_out, (0, 0), (0, 0)),
+  (0, 0xC6, 0xC7, .memory, rm_out, (0, 0), (0, 0)),
   (0, 0xC7, 0xC7, .always, rm_out, (0, alu), (0, alu)),
   (0, 0xD3, 0xD3, .always, rm_in | rm_out | sets | cx_in, (1, alu), (1, one | two)),
   (0, 0xF6, 0xF7, .test, rm_in | sets, (1, alu), (1, alu)),

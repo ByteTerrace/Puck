@@ -222,3 +222,64 @@ property(x: u64, y: u64, a: u32 in 0..1000, b: u32 in 0..1000) {
           ^ wrap(wrap(three + x) * 5)
           ^ wrap(four * 7)
 }
+
+/// Masks of no bit too, which `bzhi` gives without a question, and numbers of bits that a mask cuts.
+export fn some_low(x: T, n: u32 in 0..=bits(T)) -> T where T in unsigned {
+  return x & (if n == 0 then 0 else greatest(T) >> T(bits(T) - n))
+}
+export fn cut_counts(x: u64, y: u32, n: u32) -> u64 {
+  let a = x >> (n & 63)
+  let b = x << (n & 63)
+  let c = x | (1u64 << (n & 63))
+  let d = u64(y >> (n & 31))
+  let e: u64 = if (x >> (n & 63)) & 1 != 0 then 11 else 0
+  return a ^ wrap(b * 3) ^ wrap(c * 5) ^ d ^ e
+}
+
+property(x: u64, y: u32, n: u32) {
+  let by = n % 65
+  let few = n % 33
+  some_low(x = x, n = by) == made_of((i) { has(x, i) and i < by })
+  some_low(x = y, n = few) == made_of((i) { has(y, i) and i < few })
+  let at = n % 64
+  let c = made_of((i) { has(x, i) or i == at })
+  let e: u64 = if has(x, at) then 11 else 0
+  let b = made_of((i) { i >= at and has(x, i - at) })
+  cut_counts(x = x, y = y, n = n) == (x / (1u64 << at)) ^ wrap(b * 3) ^ wrap(c * 5) ^ (y / (1u32 << (n % 32))) ^ e
+}
+
+/// Sums whose second number is needed no more, and numbers of two words that are compared with nothing.
+export fn changed_places(a: i128, b: i128, c: u128, x: fixed64, y: fixed64) -> u64 {
+  let one = wrap(a + b)
+  let two = wrap(one - a)
+  let three = x + y - x
+  let four: u64 = if c > 0 then 3 else 5
+  let five: u64 = if c <= 0 then 7 else 9
+  let low: u64 = wrap(u64(wrap(u128(two ^ one))))
+  return wrap(low * four + five) ^ wrap(u64(raw(three)))
+}
+
+property(a: i128, b: i128, c: u128, x: fixed64 in -1000..=1000, y: fixed64 in -1000..=1000) {
+  let sum = wrap(wrap(u128(a)) + wrap(u128(b)))
+  let low: u64 = wrap(u64(wrap(u128(b)) ^ sum))
+  let some = popcount(wrap(u64(c))) + popcount(wrap(u64(c >> 64))) != 0
+  let last: u64 = wrap(u64(raw(y)))
+  changed_places(a = a, b = b, c = c, x = x, y = y) == wrap(low * (if some then 3 else 5) + (if some then 9 else 7))
+          ^ last
+}
+
+/// Numbers that a store of one byte holds itself, beside a register for what it does not.
+export fn stored(to: &[u8], at: u64, x: u8) {
+  if at < length(to) { to[at] = 200 }
+  for k in 0..length(to) { if to[k] == x { to[k] = 7 } }
+}
+
+property(x: u8, k: u64) {
+  let to = stack([1u8, 2, 3, 200])
+  let at = k % 5
+  stored(to = to, at = at, x = x)
+  for i in 0..4 {
+    let was: u8 = if i == at then 200 else if i == 3 then 200 else u8(i) + 1
+    to[i] == (if was == x then 7 else was)
+  }
+}

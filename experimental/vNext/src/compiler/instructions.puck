@@ -42,6 +42,7 @@ const lines = [
   "mov m,i4 C7/0",
   "mov m1,r1 88",
   "mov m2,r2 66.89",
+  "mov m1,i1 C6/0",
   "movabs o8,i8 B8 W",
   "movzx r4,m1 0FB6",
   "movzx r4,m2 0FB7",

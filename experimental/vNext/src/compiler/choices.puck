@@ -773,7 +773,7 @@ positional fn compared(w: &Writer.Work) -> Notes.Condition {
   w.tells = .all
   if is_pair(kind) {
     if o.op == .equal or o.op == .unequal {
-      w.run(.same_pair)
+      w.run(if is_zero(&w, 2) and is_zero(&w, 3) then .zero_pair else .same_pair)
       return condition(o.op, false)
     }
     if o.op == .greater or o.op == .at_most {
@@ -909,18 +909,23 @@ positional fn begins_with_second(w: &Writer.Work) -> bool {
   return w.is_in(2, 0) or (not is_value(&w, 2) and is_value(&w, 3) and not w.is_in(3, 0))
 }
 
-// Makes a zero that goes into the result first in front of the comparison, where `xor` can, which writes the flags: only
-// if nothing that the choice reads lies there. [Assembler] then loads no zero behind it.
+// Makes the zeros of a choice in front of the comparison, where `xor` can, which writes the flags: the one that goes into
+// the result first only if nothing that the choice reads lies there, and the other one if the comparison needs no
+// register of its own. [Assembler] then loads no zero behind it.
 positional fn clear_ahead(w: &Writer.Work, first: u8 in 2..=4) {
   if w.asking or w.o.kind == .float32 or stands(&w, first) or is_told(&w) { return }
   var is_read = any(for k: u8 in 0..4 { w.is_in(k, 0) })
   w.take(2, first)
   w.take(3, first + 1)
-  let clears = is_zero(&w, if begins_with_second(&w) then 2 else 3)
+  let second = begins_with_second(&w)
+  let clears = is_zero(&w, if second then 2 else 3)
+  let plain = first == 2 and w.held(0) and (is_value(&w, 1) or (is_number(&w, 1) and Notes.is_small(number(&w, 1))))
+  let clears_other = plain and is_zero(&w, if second then 3 else 2)
   is_read = is_read or w.is_in(2, 0) or w.is_in(3, 0)
   w.take(2, 2)
   w.take(3, 3)
   if clears and not is_read { w.run(.zero) }
+  if clears_other { w.clear_stage() }
 }
 
 positional fn select(w: &Writer.Work) {

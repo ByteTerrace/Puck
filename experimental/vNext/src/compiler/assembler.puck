@@ -62,8 +62,8 @@ const movabs: u8 = first_of("movabs")
 const ret: u8 = first_of("ret")
 const jmp: u8 = first_of("jmp")
 const test: u8 = first_of("test")
-// Of the family of add, which is the first of the rows.
-const with_xor: u8 = 6
+/// The number of `xor` in the family of add, which is the first of the rows.
+export const with_xor: u8 = 6
 
 positional fn first_of(name: [u8]) -> u8 {
   return first_position(for it in Instructions.rows where it.name == Instructions.letters(name))

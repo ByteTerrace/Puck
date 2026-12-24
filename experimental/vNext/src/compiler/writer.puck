@@ -290,6 +290,13 @@ positional fn stage(w: &Work, vector: bool) -> u8 {
   return w.temp((named & 15) + (sat(w.staged - 1) & 15), false)
 }
 
+/// Makes a zero in the register that the first number of the next text goes into, which then finds it there. It writes
+/// the flags.
+export positional fn clear_stage(w: &Work) {
+  let r = w.temp((w.own[w.number] else 0) & 15, false)
+  w.notes.add(Assembler.Note(member = Assembler.with_xor, size = 4, a = r, b = r, count = 2))
+}
+
 // The register that a text names by `what`, which is none of the arguments. A result is to be in one.
 positional fn named(w: &Work, what: u8) -> u8 {
   if what < 32 {
@@ -621,10 +628,14 @@ positional fn run_lines(w: &Work, form: u32) {
       w.move(l)
     } else if l.what == .take {
       let (a, b) = (l.b & 3, l.c & 3)
-      if w.is_in(b, 0) and not Operations.is_memory(w.args[b].operand) and not w.is_in(a, 0) { w.swap(a, b) }
+      let to = l.a & 1
+      let turns = l.traits & .member == .none or w.how == 0
+      if turns and w.is_in(b, to) and not Operations.is_memory(w.args[b].operand) and not w.is_in(a, to) {
+        w.swap(a, b)
+      }
       w.move(l)
       // A number that takes its place could need a register to come from.
-      if w.args[a].operand.value >= 0 and w.args[b].operand.value >= 0 { w.exchangeable(a, b) }
+      if turns and w.args[a].operand.value >= 0 and w.args[b].operand.value >= 0 { w.exchangeable_in(a, b, to) }
     } else if l.what == .sign {
       let r = if is_argument(l.a) then w.need(l.a & 3, l.other, true, false) else w.named(l.a)
       let size = if l.traits & .sized != .none then w.size else l.size
@@ -664,11 +675,18 @@ export positional fn again(w: &Work) { w.written = 0 }
 
 /// Says that argument `k` may share the register of the first result, which makes the operation shorter, and that it
 /// then changes places with argument `first`.
-export positional fn exchangeable(w: &Work, first: u8, k: u8) {
+export positional fn exchangeable(w: &Work, first: u8, k: u8) { w.exchangeable_in(first, k, 0) }
+
+// The same for result `d`. Those before it are written by now.
+positional fn exchangeable_in(w: &Work, first: u8, k: u8, d: u8) {
   let own = w.args[k & 3]
   if own.use == none_such { return }
+  if d > 0 {
+    w.ask(u64(w.o.defines) + own.use, .after_first)
+    w.ask(u64(w.o.defines) + w.args[first & 3].use, .after_first)
+  }
   w.args[k & 3].other = w.args[first & 3].use
-  w.ask(u64(w.o.defines) + own.use, .like_first)
+  w.ask(u64(w.o.defines) + own.use, if d == 0 then .like_first else .like_second)
 }
 
 /// Gives result `k` what the register `from` holds, by its number or by that in [Forms].
