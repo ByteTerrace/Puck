@@ -13,7 +13,6 @@ import Notes
 
 const nowhere: u32 = greatest(u32)
 const ret: u8 = named("ret")
-const undefined: u8 = named("ud1")
 
 // How many ends of one place are compared with each other.
 const most_ends: u32 = 256
@@ -61,7 +60,11 @@ export positional fn run(n: &Notes.Notes, first: u32) {
     if own.what == .jump and own.row == Notes.jump_always {
       let to = places[own.label] else 0
       if to != 0 { add(&n, &w, End(at = i, to = to - 1, jumps = true)) }
-    } else if own.what == .bind and i > first and before.what != .bind and before.what != .align and goes_on(before) {
+    } else if own.what == .bind
+        and i > first
+        and before.what != .bind
+        and before.what != .align
+        and Notes.goes_on(before) {
       let to = places[own.label] else 0
       if to != 0 { add(&n, &w, End(at = i, to = to - 1)) }
     }
@@ -74,12 +77,6 @@ export positional fn run(n: &Notes.Notes, first: u32) {
 // The first note from [at] on that is no label.
 positional fn behind(notes: [Assembler.Note], at: u32) -> u32 {
   return first(for i: u32 in at..length(notes) where notes[i].what != .bind and notes[i].what != .align) else at
-}
-
-// Whether what follows [n] can run behind it.
-positional fn goes_on(n: Assembler.Note) -> bool {
-  if n.what == .jump { return n.row != Notes.jump_always }
-  return n.what != .instruction or (n.row != ret and n.row != undefined)
 }
 
 positional fn add(n: &Notes.Notes, w: &Work, end: End) {
@@ -96,7 +93,9 @@ positional fn common(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], a: u32,
     let i = a - count - 1
     let j = b - count - 1
     let one = notes[i] else { break }
-    if one.what == .bind or one.what == .align or not goes_on(one) or one != (notes[j] else Assembler.Note()) { break }
+    if one.what == .bind or one.what == .align or not Notes.goes_on(one) or one != (notes[j] else Assembler.Note()) {
+      break
+    }
     let x = w.names[i] else 0
     let y = w.names[j] else 0
     if (x == 0) != (y == 0) { break }

@@ -1,0 +1,200 @@
+/// Settles the jumps of a function once its notes are in their last order. [Tails] leaves of a block that is all common
+/// end its `jmp` alone, and the operations know nothing of what the passes over notes took away.
+///
+/// - A jump to a `jmp` goes where that one goes (jump threading).
+/// - A jump on a condition over a `jmp`, to what stands right behind it, becomes one on the other condition to where
+///   the `jmp` went.
+/// - A jump to what comes next anyway is left out.
+/// - What stands behind a `jmp` or a return, up to a label that some jump goes to, never runs and is left out.
+///
+/// Each of them makes room for the others, so they run until nothing changes.
+module Jumps
+import Arenas
+import Assembler
+import Instructions
+import Lists
+import Notes
+
+// How often all jumps are gone through, and how many jumps one is followed over: jumps in a circle would never end.
+const rounds: u32 = 16
+const hops: u32 = 8
+
+struct Work {
+  places: &[u32]       // By label the note that binds it, and one more.
+  wanted: &[bool]      // By label whether some jump goes to it.
+  gone: &[bool]
+  turned: &[bool]      // By note whether its condition is the other one now.
+  first: u32
+}
+
+/// Does the notes of [n] from [first] on, all in one list with those that seldom run.
+export positional fn run(n: &Notes.Notes, first: u32) {
+  let notes = n.body.used()
+  let count = u32(length(notes)) else { return }
+  let w = stack(Work)
+  w.places = n.supply.zeros(n.labels)
+  w.wanted = n.supply.zeros(n.labels)
+  w.gone = n.supply.zeros(count)
+  w.turned = n.supply.zeros(count)
+  w.first = first
+  if n.supply.short { return }
+  for i in 0..count { if notes[i].what == .bind { w.places[notes[i].label] = i + 1 else { return } } }
+  var found = false
+  for _ in 0..rounds {
+    if not round(&w, notes) { break }
+    found = true
+  }
+  if not found { return }
+  // A jump that was said to be taken where its comparison holds is so now where it does not.
+  let marks = n.marks.used()
+  for k in 0..length(marks) {
+    if not (w.turned[marks[k].note] else false) { continue }
+    if marks[k].mark == .taken { marks[k].mark = .untaken } else if marks[k].mark == .untaken { marks[k].mark = .taken }
+  }
+  n.rearrange(w.gone, [], [])
+}
+
+// Goes through all jumps once. Returns whether something changed.
+positional fn round(w: &Work, notes: &[Assembler.Note]) -> bool {
+  let count = u32(length(notes)) else { return false }
+  var changed = false
+  let wanted = w.wanted
+  for k in 0..length(wanted) { wanted[k] = false }
+  for i in 0..count {
+    if notes[i].what != .jump or (w.gone[i] else true) { continue }
+    if i >= w.first {
+      let to = led(&w, notes, i)
+      if to != notes[i].label {
+        notes[i].label = to
+        changed = true
+      }
+    }
+    w.wanted[notes[i].label] = true else { continue }
+  }
+  var dead = false
+  for i in w.first..count {
+    if (w.gone[i] else true) { continue }
+    let own = notes[i]
+    if own.what == .bind {
+      if (w.wanted[own.label] else true) { dead = false }
+      continue
+    }
+    if own.what == .align { continue }
+    if dead {
+      w.gone[i] = true else { break }
+      changed = true
+      continue
+    }
+    if own.what != .jump {
+      dead = not Notes.goes_on(own)
+      continue
+    }
+    var to = own.label
+    let next = behind(&w, notes, i)
+    let after = notes[next] else Assembler.Note()
+    let is_over = own.row != Notes.jump_always and after.what == .jump and after.row == Notes.jump_always
+    if is_over and binds(&w, notes, next, to) {
+      to = after.label
+      notes[i].member = own.member ^ 1
+      notes[i].label = to
+      w.turned[i] = not w.turned[i] else { break }
+      w.gone[next] = true else { break }
+      changed = true
+    }
+    if binds(&w, notes, i, to) {
+      w.gone[i] = true else { break }
+      changed = true
+      continue
+    }
+    dead = own.row == Notes.jump_always
+  }
+  return changed
+}
+
+// The first note behind [at] that is still there, or the number of all. A label that no jump goes to is none.
+positional fn behind(w: &Work, notes: [Assembler.Note], at: u32) -> u32 {
+  for i: u32 in sat(at + 1)..length(notes) {
+    if (w.gone[i] else true) { continue }
+    if notes[i].what != .bind or (w.wanted[notes[i].label] else true) { return i }
+  }
+  return sat(u32(length(notes)))
+}
+
+// Whether [label] stands behind the note [at], with no instruction between.
+positional fn binds(w: &Work, notes: [Assembler.Note], at: u32, label: u32) -> bool {
+  for i: u32 in sat(at + 1)..length(notes) {
+    if (w.gone[i] else true) { continue }
+    if notes[i].what == .bind and notes[i].label == label { return true }
+    if notes[i].what != .bind and notes[i].what != .align { return false }
+  }
+  return false
+}
+
+// Whether the note [at] is an instruction that is still there.
+positional fn stands(w: &Work, notes: [Assembler.Note], at: u32) -> bool {
+  let what = (notes[at] else Assembler.Note()).what
+  return what != .bind and what != .align and not (w.gone[at] else true)
+}
+
+// Where the jump at [at] ends: behind each `jmp` that stands alone at its label.
+positional fn led(w: &Work, notes: [Assembler.Note], at: u32) -> u32 {
+  var to = (notes[at] else Assembler.Note()).label
+  for _ in 0..hops {
+    let bound_ = w.places[to] else 0
+    if bound_ == 0 { break }
+    let place = first(for k: u32 in bound_..length(notes) where stands(&w, notes, k)) else { break }
+    let there = notes[place] else { break }
+    if place == at or there.what != .jump or there.row != Notes.jump_always or there.label == to { break }
+    to = there.label
+  }
+  return to
+}
+
+// A note that works on two registers.
+positional fn on(name: [u8], a: u8, b: u8) -> Assembler.Note {
+  let own = Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
+  return Assembler.Note(row = own.row, member = own.member, size = 8, a = a, b = b, count = 2)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  let over = n.new_label()
+  let next = n.new_label()
+  let far = n.new_label()
+  let out = n.new_label()
+  n.add(on("test", 0, 0))
+  n.jump_if_so(.no_sign, over)
+  n.jump(far)
+  n.bind(over, 0)
+  n.add(on("cmp", 1, 2))
+  n.jump_if_so(.above_or_equal, far)
+  n.add(on("add", 1, 2))
+  n.jump(next)
+  n.bind(next, 0)
+  n.add(on("mov", 3, 1))
+  n.jump(out)
+  n.bind(far, 0)
+  n.jump(out)
+  n.add(on("mov", 0, 3))
+  n.bind(out, 0)
+  n.put(
+    (Instructions.find(name = "ret") else Instructions.Named(row = Instructions.no_row, member = 0)).row,
+    4,
+    0,
+    0,
+    0,
+  )
+  n.gather()
+  run(&n, 0)
+  let notes = n.body.used()
+  // test, js out, over:, cmp, jae out, add, next:, mov, far:, out:, ret
+  length(notes) == 11
+      and notes[1].what == .jump
+      and notes[1].member == u8(Notes.Condition.sign)
+      and notes[1].label == out
+  notes[4].what == .jump and notes[4].label == out and notes[5] == on("add", 1, 2) and notes[7] == on("mov", 3, 1)
+  notes[8].what == .bind and notes[9].what == .bind and notes[10].what == .instruction
+}

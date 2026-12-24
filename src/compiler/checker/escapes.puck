@@ -806,10 +806,6 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
     let own = n.next
     let count = Loans.levels(&c, all[k])
     n.next = sat(n.next + count)
-    for deep in 1..max(count, 1) {
-      let wide = if deep == 1 then shown_bytes(&c, all[k]) else 0
-      tell(&c, .read, sat(own + (deep - 1)), sat(own + deep), Spent.wide | wide)
-    }
     if k >= length(types) {
       if count > 0 { put(&c, .same, given, own) }
     } else if Handed.is_one(&c, types[k]) {
@@ -821,16 +817,17 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
       let values = Records.leaves(&c, types[k]).count
       let these = code.reads(at)[nth..sat(nth + values)] else []
       if count > 0 { for value in these { put(&c, .same, value, own) } }
-      let is_whole = Opens.is_open(&c, (c.params.get(callee.params.at + k) else Checking.Param()).type.type)
+      let open = (c.params.get(callee.params.at + k) else Checking.Param()).type.type
       for j in 0..length(these) {
-        let leaf = u32(j)
-        let far = Spent.given(if is_whole then Spent.leaf_at(&c, types[k], leaf) else 0, count)
+        let leaf = Spent.leaf_in(&c, open, types[k], u32(j))
+        let far = Spent.given(leaf.at, count)
         // An address by itself is no view: who takes one answers for what it reads there.
         if count != 0 { use(&c, &n, these[j]) }
-        give(&c, these[j], Spent.key(k, if is_whole then 0 else leaf), far, has_views)
+        give(&c, these[j], Spent.key(k, leaf.nth), far, has_views)
       }
       nth = sat(nth + values)
     }
+    for deep in 1..max(count, 1) { tell(&c, .read, sat(own + (deep - 1)), sat(own + deep), Spent.unasked) }
   }
   let to = n.next
   n.next = sat(n.next + 1)
@@ -842,10 +839,22 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
   if can_take and gives_views { put(&c, .same, n.elsewhere, to) }
   for b in 0..c.blocks.count {
     let one = c.blocks.get(b) else { break }
-    if one.call != at or one.region == nowhere { continue }
+    if one.call != at { continue }
+    hand_back(
+      &c,
+      &n,
+      one,
+      (c.params.get(callee.params.at + one.nth) else Checking.Param()).type.type,
+      types[one.nth] else 0,
+    )
+    if one.region == nowhere { continue }
     let params = Handed.params(&c, one)
+    let opens = Handed.takes(&c, (c.params.get(callee.params.at + one.nth) else Checking.Param()).type.type)
     var before: u32 = 0
+    var place: u64 = 0
     for part in Handed.takes(&c, types[one.nth] else 0) {
+      let open = (opens[place] else Types.Part()).type
+      place = sat(place + 1)
       let count = Records.leaves(&c, part.type).count
       let values = params[before..sat(before + count)] else []
       before = sat(before + count)
@@ -856,10 +865,13 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
         let levels = Loans.levels(&c, type)
         if levels > 0 {
           let has = fit(&c, type, part.type, false)
-          for deep in 0..levels { if has.gives & Loans.bit(deep) != 0 { put(&c, .same, sat(from + deep), into) } }
+          for deep in 0..levels {
+            if has.gives & Loans.bit(deep) != 0 { tell(&c, .same, sat(from + deep), into, Spent.unasked) }
+          }
         }
         from = sat(from + levels)
       }
+      hand_all(&c, &n, at, callee, types, open, values)
       if can_take { put(&c, .same, n.elsewhere, into) }
       // What it reads in its place may lie in a buffer of the function that runs the block.
       if c.row(part.type).is.marks & .one != .none {
@@ -872,8 +884,8 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
     tell(&c, .runs, 0, b, 0)
     has_blocks = true
   }
-  if ties.count > 0 or has_views or has_blocks {
-    let is_whole = Opens.is_open(&c, callee.gives.type)
+  // A block that this function was given may read what lies in place now, whatever it is handed.
+  if ties.count > 0 or has_views or has_blocks or is_given {
     for k in 0..length(results) {
       let leaf = u32(k)
       let kind = code.type(results[k]).kind
@@ -884,20 +896,144 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
         continue
       }
       if kind != .u64 and not is_address(&c, results[k]) { continue }
-      let far = if is_whole then Spent.leaf_at(&c, gives, leaf) else 0
-      tell(&c, .gets, far, results[k], if is_whole then 0 else leaf)
+      let own = Spent.leaf_in(&c, callee.gives.type, gives, leaf)
+      tell(&c, .gets, own.at, results[k], own.nth)
     }
     tell(&c, .called, first, c.calls_to.count, body)
     c.kept.push(&c.calls_to, Checking.Call(of = by, ties = ties))
+    // What a block gives is known by the parameter that the block is.
+    for k in 0..length(results) {
+      if not is_given or not is_address(&c, results[k]) { continue }
+      tell(&c, .param, results[k], Spent.key(sat(given - n.params), u32(k)), 1)
+    }
   }
 }
 
-// The bytes of what a value of [type] shows if that is one thing, or 0 if it may be more.
-positional fn shown_bytes(c: &Checking.Checking, type: u32) -> u32 {
-  let is = c.row(type).is
-  if is.form != .reference and is.marks & .one == .none { return 0 }
-  let bytes = c.row(is.of).bytes
-  return if bytes < Spent.loose then bytes else 0
+// Has the values [to], which a block takes, lead to all that the call at the step [at] can hand it there: what lies in
+// its arguments, which are of [types], where the function [callee] has something of its type [want]. Views come to a
+// block only as something of a type that is left open, and of that a function has nothing else.
+positional fn hand_all(
+  c: &Checking.Checking,
+  n: &Notes,
+  at: u32,
+  callee: Checking.Function,
+  types: [u32],
+  want: u32,
+  to: [u32],
+) {
+  let code = &c.draft.code
+  var nth: u32 = 0
+  for k in 0..length(types) {
+    let open = (c.params.get(callee.params.at + k) else Checking.Param()).type.type
+    let values = if Handed.is_one(&c, types[k]) then 0 else Records.leaves(&c, types[k]).count
+    let whole = Spent.Twin(body = open, here = types[k])
+    var last = nowhere
+    var first: u32 = 0
+    for j in 0..if Opens.is_open(&c, open) then values else 0 {
+      let value = code.reads(at)[sat(nth + j)] else { break }
+      let leaf = Spent.leaf_in(&c, open, types[k], j)
+      if leaf.nth != last { first = j }
+      last = leaf.nth
+      if not is_address(&c, value) { continue }
+      let type = Spent.leaf_twin(&c, whole, leaf.nth)
+      if alike(&c, open, want) or alike(&c, type.body, want) {
+        let nearest = if alike(&c, open, want) then j else sat(j - first)
+        let one = to[nearest] else { continue }
+        if is_address(&c, one) { tell(&c, .same, value, one, 0) }
+      } else if is_shower(&c, type.body) {
+        hand(&c, &n, shown_there(&c, &n, value, type), 0, inner_of(&c, type), want, to) else { c.stop(.deep_types, 0) }
+      }
+    }
+    nth = sat(nth + values)
+  }
+}
+
+// Notes that the call to come is given what the block [one] gives, or the parameter that is handed on: [open] in the
+// function that is called, and [type] here.
+positional fn hand_back(c: &Checking.Checking, n: &Notes, one: Checking.Block, open: u32, type: u32) {
+  let gives = c.row(type).is.of
+  let levels = Loans.levels(&c, gives)
+  if levels == 0 { return }
+  var last: [u32] = []
+  if one.region != nowhere { last = c.draft.code.reads(c.draft.code.ends(one.region).last) }
+  for k in 0..Records.leaves(&c, gives).count {
+    var value = last[k] else nowhere
+    if one.region == nowhere {
+      let leaf = Spent.leaf_twin(&c, Spent.Twin(body = gives, here = gives), k)
+      if not is_shower(&c, leaf.here) and c.row(leaf.here).is.form != .open { continue }
+      value = n.next
+      n.next = sat(n.next + 1)
+      tell(&c, .param, value, Spent.key(one.on, k), 1)
+    } else if value == nowhere or (value < c.draft.code.values.count and not is_address(&c, value)) {
+      continue
+    }
+    let leaf = Spent.leaf_in(&c, c.row(open).is.of, gives, k)
+    tell(&c, .given, value, Spent.key(one.nth, leaf.nth), Spent.given(leaf.at, levels))
+  }
+}
+
+positional fn is_shower(c: &Checking.Checking, type: u32) -> bool {
+  let form = c.row(type).is.form
+  return form == .view or form == .reference
+}
+
+positional fn inner_of(c: &Checking.Checking, type: Spent.Twin) -> Spent.Twin {
+  return Spent.Twin(body = c.row(type.body).is.of, here = c.row(type.here).is.of)
+}
+
+// A place that leads to what the view [value] of [type] shows, or to each of its elements.
+positional fn shown_there(c: &Checking.Checking, n: &Notes, value: u32, type: Spent.Twin) -> u32 {
+  let is = c.row(type.here).is
+  if is.form == .reference or is.marks & .one != .none { return value }
+  return each_of(&c, &n, value, is.of)
+}
+
+positional fn each_of(c: &Checking.Checking, n: &Notes, from: u32, type: u32) -> u32 {
+  let own = n.next
+  n.next = sat(n.next + 1)
+  tell(&c, .each, from, own, Records.stride(&c, type))
+  return own
+}
+
+// The same for what lies in a value of [type], which is [by] bytes behind where [from] leads.
+positional fn hand(
+  c: &Checking.Checking,
+  n: &Notes,
+  from: u32,
+  by: u32,
+  type: Spent.Twin,
+  want: u32,
+  to: [u32],
+) depth Checking.most_nested bound Views.most {
+  if not Opens.is_open(&c, type.body) { return }
+  if alike(&c, type.body, want) {
+    for k in 0..length(to) {
+      if is_address(&c, to[k]) { tell(&c, .read, from, to[k], sat(by + Spent.leaf_at(&c, type.here, u32(k)))) }
+    }
+    return
+  }
+  let form = c.row(type.body).is.form
+  if is_shower(&c, type.body) {
+    let own = n.next
+    n.next = sat(n.next + 1)
+    tell(&c, .read, from, own, by)
+    hand(&c, &n, shown_there(&c, &n, own, type), 0, inner_of(&c, type), want, to) else { c.stop(.deep_types, 0) }
+  } else if form == .array {
+    let own = n.next
+    n.next = sat(n.next + 1)
+    tell(&c, .same, from, own, by)
+    let inner = inner_of(&c, type)
+    hand(&c, &n, each_of(&c, &n, own, inner.here), 0, inner, want, to) else { c.stop(.deep_types, 0) }
+  } else if form == .maybe {
+    hand(&c, &n, from, by, inner_of(&c, type), want, to) else { c.stop(.deep_types, 0) }
+  }
+  let parts = c.members(type.body)
+  for k in 0..if form == .record then length(parts) else 0 {
+    let far = c.offsets(type.here)[k] else 0
+    let there = (c.members(type.here)[k] else Types.Part()).type
+    let part = Spent.Twin(body = (parts[k] else Types.Part()).type, here = there)
+    hand(&c, &n, from, sat(by + far), part, want, to) else { c.stop(.deep_types, 0) }
+  }
 }
 
 // Notes that the call to come is given [value] for the parameter number [key], which lies [far] into that. Of what is no address only a truth value

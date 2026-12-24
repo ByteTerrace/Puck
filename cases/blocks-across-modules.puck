@@ -1,0 +1,99 @@
+// A struct of eight words and more goes to a function of another module by the address of a block in the caller's
+// frame, and so it does to the version of a function that leaves its type open, which once took each member as a word
+// of its own. What such a function changes of the struct is its own: the caller's is as it was, and a second call with
+// it gets the same.
+module Rows
+
+/// Ten words of several sizes.
+export struct Row {
+  a: u64 = 0 b: u32 = 0 c: u64 = 0 d: u8 = 0 e: u64 = 0 f: u64 = 0 g: u32 = 0 h: u64 = 0 i: u64 = 0 j: u64 = 0
+}
+
+/// The sum of the members of [row] after [times] rounds that change each of them.
+export fn worn(row: Row, times: u32) -> u64 {
+  var own = row
+  for k in 0..times {
+    own.a = wrap(own.a * 31 + own.j + k)
+    own.b = wrap(own.b + 7)
+    own.c = own.c ^ own.a
+    own.d = wrap(own.d + 1)
+    own.e = wrap(own.e + own.c)
+    own.f = own.f ^ (own.e >> 3)
+    own.g = wrap(own.g * 5 + 1)
+    own.h = wrap(own.h + own.f)
+    own.i = own.i ^ own.h
+    own.j = wrap(own.j + own.i)
+  }
+  return wrap(own.a + own.b + own.c + own.d + own.e + own.f + own.g + own.h + own.i + own.j)
+}
+
+/// Goes through [to] [times] times and leaves [item] in each place, with what stood there as the next item. Returns the
+/// last one.
+export fn handed(to: &[T], item: T, times: u32) -> T where T in zeroed {
+  var own = item
+  for _ in 0..times {
+    for k in 0..length(to) {
+      let before = to[k]
+      to[k] = own
+      own = before
+    }
+  }
+  return own
+}
+
+module BlocksAcrossModules
+import Rows
+
+fn made(seed: u64) -> Rows.Row {
+  return Rows.Row(
+    a = seed,
+    b = 2,
+    c = wrap(seed * 3),
+    d = 4,
+    e = seed ^ 5,
+    f = 6,
+    g = 7,
+    h = wrap(seed + 8),
+    i = 9,
+    j = 10,
+  )
+}
+
+fn is_made(row: Rows.Row, seed: u64) -> bool {
+  return row.a == seed
+      and row.b == 2
+      and row.c == wrap(seed * 3)
+      and row.d == 4
+      and row.e == seed ^ 5
+      and row.f == 6
+      and row.g == 7
+      and row.h == wrap(seed + 8)
+      and row.i == 9
+      and row.j == 10
+}
+
+property(seed: u64, times: u32 in 1..8) {
+  let row = made(seed = seed)
+  let first = Rows.worn(row = row, times = times)
+  let kept = is_made(row = row, seed = seed)
+  first == Rows.worn(row = row, times = times) and kept and is_made(row = row, seed = seed)
+}
+
+property(seed: u64, other: u64, times: u32 in 1..8) {
+  let row = made(seed = seed)
+  let rows = stack([Rows.Row; 3])
+  rows[1] = made(seed = other)
+  let last = Rows.handed(to = &rows, item = row, times = times)
+  let again = Rows.handed(to = &rows, item = row, times = 1)
+  // Each round moves every row one place on, and the one that falls out is the next to come in: four rows in a ring.
+  let there = rows[0]
+  is_made(row = row, seed = seed)
+      and is_made(row = there, seed = seed)
+      and last.a == (if times % 4 == 2 then other else if times % 4 == 0 then seed else 0)
+      and again.a == (if times % 4 == 1 then other else if times % 4 == 3 then seed else 0)
+}
+
+example {
+  Rows.worn(row = Rows.Row(), times = 0) == 0
+  Rows.worn(row = made(seed = 1), times = 2) != Rows.worn(row = made(seed = 1), times = 1)
+}

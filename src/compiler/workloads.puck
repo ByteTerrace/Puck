@@ -24,7 +24,6 @@ const base: u64 = 4096
 const most_steps: u64 = 10000000
 /// The inputs that each estimate takes, of which at least one of two has to reach the call.
 export const cases: u32 = 1000
-const draws: u32 = 2 * cases
 
 /// A `workload` that was priced, or [refused], which says why. [shares] is what its cases did, as `spec/prices.txt` has
 /// it.
@@ -79,11 +78,14 @@ positional fn draw(i: &Drawn.Inputs, r: &Supplies.Supply, d: &Dice, to: &Drawn.I
 
 // ---- The cases
 
-// What the call took each time: [count] numbers behind each other in [given], and the buffers that were open then.
-struct Cases { given: Lists.List(u128) stacks: Lists.List([u8]) count: u32 drawn: u32 redrawn: u32 }
+/// What the call took each time: [count] numbers behind each other in [given], and the buffers that were open then, as
+/// the interpreter has them ([Interpreter.buffers_at]).
+export struct Cases { given: Lists.List(u128) stacks: Lists.List([u8]) count: u32 drawn: u32 redrawn: u32 }
 
-// Runs the block [f] until enough inputs reach the call of [copy].
-positional fn gather(
+/// Runs the block [f] of [m], which is of [test], until [most] inputs reach the call of [copy], and for no more than
+/// twice as many draws. They hang on [name] and on [seed], and are the same for the same two. Returns `false` if the
+/// system gives no memory.
+export positional fn gather(
   c: &Checking.Checking,
   m: &Pir.Module,
   r: &Supplies.Supply,
@@ -91,6 +93,8 @@ positional fn gather(
   f: u32,
   copy: u32,
   name: [u8],
+  most: u32,
+  seed: u64,
   to: &Cases,
 ) -> bool {
   let i = stack(Drawn.Inputs)
@@ -106,8 +110,13 @@ positional fn gather(
   if not run.open(from = &r.from) { return false }
   let d = stack(Dice)
   seed(&d, name)
+  if seed != 0 {
+    d.state = wrap(d.state + wrap(seed * 0x9E3779B97F4A7C15))
+    let _ = roll(&d)
+  }
   let now = stack(Drawn.Input)
-  while to.stacks.count < cases and to.drawn < draws bound draws {
+  let limit = sat(2 * most)
+  while to.stacks.count < most and to.drawn < limit bound nowhere {
     sat(to.drawn += 1)
     draw(&i, &r, &d, &now)
     Drawn.write(&i, &now, &frame)
@@ -146,8 +155,8 @@ positional fn gather(
   return true
 }
 
-// What the copy did for all cases.
-struct Measured { seen: &[Interpreter.Seen] nones: u32 }
+/// What a function did for all cases: [seen] has an element for each step of its module.
+export struct Measured { seen: &[Interpreter.Seen] nones: u32 }
 
 positional fn returns_none(m: &Pir.Module, f: Pir.Function) -> bool {
   let gives = f.gives.each(m.outcomes.used())
@@ -155,14 +164,23 @@ positional fn returns_none(m: &Pir.Module, f: Pir.Function) -> bool {
   return f.gives.count > 1 and last.type.kind == .bool and last.type.lanes == 1
 }
 
-// Runs the function [f] of [m] for all cases.
-positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: &Cases, to: &Measured) -> bool {
+/// Runs the function [f] of [m] for all cases of [from], and counts in [to] what its steps did, beside what is counted
+/// there already. [took] gets the steps of each case, as far as it has room. Returns `false` if the system gives no
+/// memory.
+export positional fn measure(
+  m: &Pir.Module,
+  r: &Supplies.Supply,
+  f: u32,
+  from: &Cases,
+  to: &Measured,
+  took: &[u64],
+) -> bool {
   let own = m.functions.get(f) else { return false }
   let maybe = returns_none(&m, own)
   let run = stack(Interpreter.Run)
   run.module = m
   run.base = base
-  to.seen = r.zeros(m.steps.count)
+  if length(to.seen) != m.steps.count { to.seen = r.zeros(m.steps.count) }
   run.seen = to.seen
   let frame: &[u8] = r.zeros(1 << 16)
   run.memory = &frame
@@ -181,6 +199,7 @@ positional fn measure(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: &Cases,
       run.left = most_steps
       var stop = run.enter(f, &r.from)
       if stop == .none { stop = run.go(&r.from) }
+      if pass == 1 and k < length(took) { took[k] = sat(most_steps - run.left) }
       if stop == .done and pass == 1 and maybe {
         let given = run.handed()
         if length(given) > 0 { if given[length(given) - 1] == 0 { sat(to.nones += 1) } }
@@ -281,13 +300,15 @@ positional fn price(
   r.push_all(&text, name)
   r.push_all(&text, "'call")
   if s.linked(at, &c.module, true, name) == 0 { return false }
-  let m = &s.merge.to
+  // The passes work on a copy, since what they leave lies in memory of the bench.
+  let m = stack(Pir.Module)
+  m = s.merge.to
   let whole = stack(Pir.Module)
   whole = m
   let f = row_of(&m, name) else { return false }
   let copy = row_of(&m, text.used()) else { return false }
   let from = stack(Cases)
-  if not gather(&c, &whole, &r, test, f, copy, name, &from) { return false }
+  if not gather(&c, &whole, &r, test, f, copy, name, cases, 0, &from) { return false }
   if from.stacks.count < cases {
     let why = stack(Lists.List(u8))
     s.room.push_all(&why, "Only ")
@@ -306,7 +327,7 @@ positional fn price(
   if is_done {
     let did = stack(Measured)
     let place = row_of(&m, text.used()) else nowhere
-    is_done = measure(&m, &r, place, &from, &did)
+    is_done = measure(&m, &r, place, &from, &did, r.zeros(0))
     if is_done {
       Interpreter.note(&m, did.seen)
       let kept = stack(Lists.List(u8))

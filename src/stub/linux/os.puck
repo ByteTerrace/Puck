@@ -143,6 +143,18 @@ export fn file_size(file: u64) -> u64? {
   return if end >= 0 and sys_lseek(fd = fd(of = file), offset = 0, whence = 0) == 0 then u64(end) else none
 }
 
+/// Returns when the file at [path] was written or [mark]ed last, in seconds since the Unix epoch, or `none` if there is
+/// none.
+export fn marked(path: ptr) -> u64? {
+  let told = stack(256)
+  // statx from the working directory (AT_FDCWD), with STATX_MTIME. The seconds lie at 112.
+  if sys_syscall(332, -100, path, 0, 0x40, told) != 0 { return none }
+  return u64(max(load(i64, told + 112), 0))
+}
+
+/// Has the file at [path] count as written now. Its bytes stay.
+export fn mark(path: ptr) { let _ = sys_syscall(280, -100, path, null, 0) }      // utimensat
+
 /// Reads up to `min(length(to), 1048576)` bytes from [file]. Returns `0` at EOF or `none` on error.
 export fn read(file: u64, to: &[u8]) -> u64? {
   let got = sys_read(fd = fd(of = file), bytes = address(to), count = min(length(to), 1048576))
@@ -693,6 +705,38 @@ positional fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_thr
 /// Returns what tells this thread from the others of the process. It asks libc and not the kernel, because every tick
 /// of a world asks ([Faults.run_tick]).
 export fn thread_id() -> u64 { return sys_pthread_self() }
+
+/// Keeps this thread on the processor that it runs on now, so that what it counts there is of one core. Returns the
+/// number of that processor, or -1 where the system does not let it.
+export fn pin_thread() -> i32 {
+  let place = stack(8)
+  if sys_syscall(309, place, place + 4, null) != 0 { return -1 }   // getcpu
+  let number = load(u32, place)
+  if number >= most_threads { return -1 }
+  let own = stack([u64; most_threads / 64])
+  own[number / 64] = 1 << (number % 64)
+  if sys_syscall(203, 0, most_threads / 8, address(own)) != 0 { return -1 }   // sched_setaffinity
+  return number
+}
+
+/// Asks the system to run this thread before others, as far as it lets a program without a privilege: a niceness of
+/// -10, which Linux grants only where `RLIMIT_NICE` allows it. Returns `false` where it does not.
+export fn prefer_thread() -> bool { return sys_syscall(141, 0, 0, i64(-10)) == 0 }   // setpriority
+
+/// The cycles of the time-stamp counter that this thread ran by the count of the system, without those of interrupts,
+/// or 0 where the system counts none, as on Linux.
+export fn thread_cycles() -> u64 { return 0 }
+
+/// How often the system took this thread off its processor or mended a page for it (`getrusage` with `RUSAGE_THREAD`),
+/// or 0 where it does not count that for a thread.
+export fn thread_moves() -> u64 {
+  let usage = stack(144)
+  Bytes.fill(to = usage, value = 0, count = 144)
+  let _ = sys_syscall(98, 1, usage)
+  // ru_minflt, ru_majflt, ru_nvcsw and ru_nivcsw.
+  let faults = wrap(load(u64, usage + 64) + load(u64, usage + 72))
+  return wrap(faults + wrap(load(u64, usage + 128) + load(u64, usage + 136)))
+}
 
 /// Ends the call of [Faults] at [call] if it is behind the step that ended its loop when its thread hears of it
 /// (SIGUSR1). Otherwise the thread goes on, and the caller may ask again.

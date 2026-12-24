@@ -7,11 +7,7 @@ import Shell
 positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
-  (
-    "run",
-    false,
-    "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--cores k] [--seed s] [--frames [n]]"
-  ),
+  ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--seed s] [--frames [n]]"),
   ("run", false, "                                          [--end low]"),
   (
     "run",
@@ -34,12 +30,6 @@ const lines: [Line] = [
     false,
     "                                          16 lines of each array, and all of it in state.txt beside the save."
   ),
-  (
-    "run",
-    false,
-    "                                          --cores k lets a tick use at most k cores (1 to 64). They change its"
-  ),
-  ("run", false, "                                          time and never its result."),
   ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...], or"),
   ("run", false, "                                          <world>+<how many more>-<digest> if they are many."),
   (
@@ -176,6 +166,32 @@ const lines: [Line] = [
     "                                          --reference writes the pages of the program under <dir> in the same run, as"
   ),
   ("link", false, "                                          `reference` does, and so does check."),
+  (
+    "kept",
+    false,
+    "puckc kept [--older <days>] [--remove]    Tell how many files lie where commands keep what the next one can take,"
+  ),
+  (
+    "kept",
+    false,
+    "                                          by the compiler that made them and by the day they were taken last."
+  ),
+  (
+    "kept",
+    false,
+    "                                          The folder is that of --kept-at, or out/c of the checkout. --older"
+  ),
+  (
+    "kept",
+    false,
+    "                                          tells only of those that nobody took for so many days, and of drafts"
+  ),
+  (
+    "kept",
+    false,
+    "                                          older than an hour. With --remove they go. Whatever goes is made again"
+  ),
+  ("kept", false, "                                          when a command needs it."),
   (
     "states",
     true,
@@ -479,6 +495,54 @@ const lines: [Line] = [
     "                                          separate, for the baseline target (Zen 2) or with --upper the upper"
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
+  ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
+  ("measure", false, "              [--baseline] [--tsc] [--seed n] [--budget s] [--json]"),
+  (
+    "measure",
+    false,
+    "                                          Time the calls that `workload` blocks stand for on this processor:"
+  ),
+  (
+    "measure",
+    false,
+    "                                          alone, and where each call waits for the one before, in cycles of the"
+  ),
+  (
+    "measure",
+    false,
+    "                                          core, beside the prices of the model. Of a function its blocks, of a"
+  ),
+  (
+    "measure",
+    false,
+    "                                          module or a path all of them, one line each. --against times the"
+  ),
+  (
+    "measure",
+    false,
+    "                                          same calls of a second function of that module and tells which takes"
+  ),
+  (
+    "measure",
+    false,
+    "                                          less. --lines does so for the two sides of the lines with `=>` behind"
+  ),
+  (
+    "measure",
+    false,
+    "                                          the function. --baseline takes the code for every processor, --tsc"
+  ),
+  (
+    "measure",
+    false,
+    "                                          counts time and not the core's cycles. --seed n draws other cases"
+  ),
+  (
+    "measure",
+    false,
+    "                                          and --budget s gives each row s seconds (2). --json prints JSON"
+  ),
+  ("measure", false, "                                          Lines."),
   ("facts", true, "puckc facts [\"<condition>\"] [--by <column>] [--sizes] [--upper] [<path>...] [--most n]"),
   (
     "facts",
@@ -518,6 +582,17 @@ const lines: [Line] = [
   ("facts", true, "                                          target (Zen 4).")
 ]
 
+// What every command takes, of which [Puckc] takes care.
+const always: [u8] = """
+Each command also takes
+  --cores k                               Use at most k cores (1 to 64), here and in the ticks of `run`. They change the
+                                          time and never the result. PUCK_CORES=k holds every command to that.
+  --kept-at <dir>                         Keep what the next command can take in <dir> and not in the folder c beside
+                                          what is made. Several checkouts and commands can share it at the same time.
+                                          PUCK_KEPT_AT=<dir> says so for every command.
+
+"""
+
 /// Says what all commands take, or with [work] those for work on the compiler.
 export positional fn all(work: bool) {
   for k in 0..length(lines) {
@@ -525,6 +600,7 @@ export positional fn all(work: bool) {
     Shell.say(lines[k].text)
     Shell.say("\n")
   }
+  Shell.say(always)
 }
 
 /// Whether there is a command of this name.
@@ -540,6 +616,7 @@ export positional fn say(name: [u8]) {
       Shell.say(lines[k].text)
       Shell.say("\n")
     }
+    Shell.say(always)
     return
   }
   Shell.say("puckc: there is no command `")

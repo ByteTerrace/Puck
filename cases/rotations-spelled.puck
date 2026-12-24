@@ -1,0 +1,86 @@
+// Two shifts of one number whose counts make its width are one rotation, joined by `|` or by `^`, in either order, of 32
+// and of 64 bits. Beside them stand those that are none, or that no rule takes: counts that do not make the width, a
+// number with a sign, a narrow one, a sum, two numbers, and counts that are not known. In a loop the rotation goes
+// abreast as two shifts again.
+module Spelled
+fn left(x: u32) -> u32 { return wrap(x << 7) | (x >> 25) }
+fn left_turned(x: u32) -> u32 { return (x >> 25) | wrap(x << 7) }
+fn left_xor(x: u32) -> u32 { return wrap(x << 7) ^ (x >> 25) }
+fn xor_turned(x: u32) -> u32 { return (x >> 25) ^ wrap(x << 7) }
+fn right(x: u32) -> u32 { return (x >> 7) | wrap(x << 25) }
+fn wide(x: u64) -> u64 { return wrap(x << 13) | (x >> 51) }
+fn wide_xor(x: u64) -> u64 { return (x >> 51) ^ wrap(x << 13) }
+example {
+  left(x = 0x80000001) == 0xC0
+      and left_turned(x = 0x80000001) == 0xC0
+      and left_xor(x = 0x80000001) == 0xC0
+      and xor_turned(x = 0x80000001) == 0xC0
+      and right(x = 0x80000001) == 0x03000000
+      and wide(x = 0x8000000000000001) == 0x3000
+      and wide_xor(x = 0x8000000000000001) == 0x3000
+}
+property(x: u32) {
+  left(x = x) == rotl(x, 7)
+      and left_turned(x = x) == rotl(x, 7)
+      and left_xor(x = x) == rotl(x, 7)
+      and xor_turned(x = x) == rotl(x, 7)
+      and right(x = x) == rotr(x, 7)
+}
+property(x: u64) { wide(x = x) == rotl(x, 13) and wide_xor(x = x) == rotl(x, 13) }
+
+// The counts make one bit less than the width, and one more.
+fn short(x: u32) -> u32 { return wrap(x << 7) | (x >> 24) }
+fn long(x: u32) -> u32 { return wrap(x << 7) | (x >> 26) }
+// A shift to the right of a number with a sign brings its sign in.
+fn signed(x: i32) -> i32 { return wrap(x << 7) | (x >> 25) }
+// These are rotations, which the rule leaves as they are.
+fn narrow(x: u16) -> u16 { return wrap(x << 3) | (x >> 13) }
+fn summed(x: u32) -> u32 { return wrap(wrap(x << 7) + (x >> 25)) }
+fn by(x: u32, n: u32 in 1..32) -> u32 { return wrap(x << n) | (x >> (32 - n)) }
+fn two(x: u32, y: u32) -> u32 { return wrap(x << 7) | (y >> 25) }
+example {
+  short(x = 0x80000001) == 0x80
+      and long(x = 0x80000001) == 0xA0
+      and signed(x = -2147483647) == -64
+      and signed(x = 1) == 128
+      and narrow(x = 0x8001) == 0xC
+      and summed(x = 0x80000001) == 0xC0
+      and by(x = 0x80000001, n = 7) == 0xC0
+      and two(x = 0x80000001, y = 0) == 0x80
+      and two(x = 0, y = 0x80000001) == 0x40
+}
+property(x: u32, y: u32, n: u32 in 1..32) {
+  let high = rotl(x, 7) & 0xFFFFFF80
+  short(x = x) == high | (x >> 24)
+      and long(x = x) == high | (x >> 26)
+      and summed(x = x) == rotl(x, 7)
+      and by(x = x, n = n) == rotl(x, n)
+      and two(x = x, y = y) == high | (y >> 25)
+}
+property(x: u16) { narrow(x = x) == wrap(x * 8) | (x / 8192) }
+
+// Lanes have no rotation: there it is the two shifts.
+fn all_turned(from: [u32], to: &[u32]) {
+  let n = length(to)
+  if length(from) != n { return }
+  for i in 0..n { to[i] = wrap(from[i] << 7) | (from[i] >> 25) }
+}
+fn all_wide(from: [u64], to: &[u64]) {
+  let n = length(to)
+  if length(from) != n { return }
+  for i in 0..n { to[i] = (from[i] >> 51) ^ wrap(from[i] << 13) }
+}
+property(a: u32, b: u32) {
+  let from = stack([u32; 19])
+  let to = stack([u32; 19])
+  for i: u32 in 0..19 { from[i] = wrap(a + wrap(i * b)) }
+  all_turned(from = from, to = to)
+  not any(for i: u32 in 0..19 { to[i] != rotl(from[i], 7) })
+}
+property(a: u64, b: u64) {
+  let from = stack([u64; 11])
+  let to = stack([u64; 11])
+  for i: u64 in 0..11 { from[i] = wrap(a + wrap(i * b)) }
+  all_wide(from = from, to = to)
+  not any(for i: u64 in 0..11 { to[i] != rotl(from[i], 13) })
+}

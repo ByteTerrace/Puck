@@ -63,6 +63,27 @@ Arenas begin with 1 MiB at most there.
 A command over many programs lets each go ([`Symbols.let_go`](../compiler/symbols.puck)) once its pages have what they
 need. Keep what a later step reads as text or numbers of its own, not as a view into a session.
 
+## Several agents on one machine
+
+Give each agent a worktree of its own, and all of them one folder for what is kept, outside the worktrees:
+`PUCK_KEPT_AT=<dir>`, or `--kept-at <dir>` for one command. A build then takes what another tree made of the same
+sources, and after an edit checks and makes only what differs. Commands have to run from the root of their worktree,
+since the paths of the sources as they are named from there are part of what is compared. Any number of commands can use
+the folder at once. Only what `reference` keeps is of one tree, and `seed`, `hashes` and `times` take nothing from there.
+
+Linking the compiler takes about 330 MB and checking it 550 MB, however much there is. Leave that much for each command
+that runs at once. A build uses one core for most of its time and never more than four, so it needs no limit while there
+are at least as many cores as builds. With more, give each agent `PUCK_CORES=1`, or `--cores 1` for one command. The
+ticks of `run` take every core that they get, so agents who play worlds side by side should set it to their share of the
+cores, rounded down. What comes out is the same with any number.
+
+No build takes anything away from the folder. It grows by what each edit makes anew: some megabytes for most, more
+than a hundred for one that changes what a module shows to most others, and some two hundred for each compiler. Whatever
+is taken away is only made again, so any file can go at any time, also while others build. `puckc kept` tells what is
+there, by the compiler that made it and by the day it was taken last. `puckc kept --older 3 --remove` takes away what
+nobody took for three days, and drafts older than an hour, which a command that was ended left. A command notes that it
+takes a file at most every six hours, in the time at which the file was written.
+
 ## What a program uses
 
 `puckc ask` can list a module from syntax alone. For a
@@ -103,6 +124,46 @@ Compiler and node estimates reuse one time for calls with the same arguments
 across callers. The build cache keeps estimates until the function or a
 callee changes. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
 
+## Measuring
+
+`puckc measure` times the call of a [`workload`](../../spec/lang.md#what-a-function-usually-gets) on the processor
+that it runs on, beside what the [price model](../compiler/costs.puck) says of the same machine code. Name
+`Module.function` for its blocks, a module or a path for all of theirs. `--against Module.other` times the same
+calls of a second function of that module, and `--lines` the two sides of each line with `=>` behind the function,
+with inputs that meet its condition.
+
+[Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
+reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
+cases are those of the block, drawn once and taken in a new order for every loop, since a processor learns jumps
+that come again. The setup of the block is no part of a call. The buffers of a case lie behind its numbers, and a
+call finds them as the block left them.
+
+A sample is a loop of n calls and one of 2n. What the longer one takes more is what n calls take, so the reads of the
+counters and the first turns count for nothing. `empty` is the same sample of a function that does nothing, and for
+calls that wait of one that gives its first argument back: the call, the loads of the arguments and the way from an
+answer to the next arguments. It is printed and taken off, and the price of the model stands beside what is left.
+A function that only stores can hide behind the call in the first loop. A row is far from the model only if both
+loops are.
+
+The thread stays on one processor and counts the cycles of the core with `rdpru`, which a change of frequency does
+not move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown away if the
+system says that the thread did not run all the time or was moved, or if the core changed its frequency in it, and the
+command says how many. No counter of a thread shows that the other thread of its core works, and the same code then
+takes up to twice the cycles. So a loop of calls that do nothing runs before and after each sample. A sample goes if
+that took a thirty-second more than at its calmest in the row, and a whole row if its calmest took an eighth more than
+that of the rows before. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
+is from itself, and two functions meet the same cases in the same pass. Their difference is the middle one of these
+pairs, between the two numbers that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval
+holds 0, where the first function is as far from itself, or where the difference is under 0.9 cycles or a hundredth:
+the same code at another place differs by half a cycle.
+
+The longest cases are those that take the most steps in the interpreter. They are few and come again, so their
+time is that of a processor that knows them.
+
+`--seed n` draws other cases and another order, and the same `n` draws the same. `--budget s` gives each row up to
+`s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every processor
+on one that has code of its own. `--json` prints a line of JSON for each row.
+
 ## Playing worlds
 
 Worlds in a run share a store and [switch together](../../spec/lang.md#ports).
@@ -120,7 +181,8 @@ checker looked into and all code that its constants ran. The value of a constant
 counts only where the text [names it](../compiler/shown_constants.puck). A module that is checked again and shows
 what it showed before stops the change there.
 
-Another process takes the modules from [files](shelves.puck) in `<out>/c`: `compose`, `build`, `run`,
+Another process takes the modules from [files](shelves.puck) in `<out>/c`, or in the
+[folder that several trees share](#several-agents-on-one-machine): `compose`, `build`, `run`,
 `serve`, `why` and `times` do, and `link` and `reference` in the folder of what they write. `check`,
 `prices`, `ask --code` and the commands that look for names have theirs in `out/c` of the checkout,
 wherever they run. The file of a module is

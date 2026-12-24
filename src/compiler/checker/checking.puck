@@ -753,7 +753,9 @@ export enum Goes: u8 {
   moved = 14   /// The memory [Flow.to] begins with what lay there.
   room = 15    /// It leads to who gives the memory [Flow.to], which begins with what lay at [Flow.by].
   used = 16    /// Something is read or written there, by the name [Flow.to] if that is not 0, or it is handed on.
-  param = 17   /// The function was given it as [Flow.to], by a number of [Spot.key].
+  /// The function was given it as [Flow.to], by a number of [Spot.key], as it began or, if [Flow.by] is 1, here, by a
+  /// block: that is known by the number of the parameter that the block is.
+  param = 17
   /// The next [called] is given it as [Flow.to]. [Flow.by] says as [Spent.given] how far that lies into the whole value
   /// of an open type, and over how many views its type leads.
   given = 18
@@ -825,15 +827,20 @@ export struct Tie { ends: Ends from: u32 = 0 to: u32 = 0 row: u32 = 0 bit: u64 =
 export struct Spot {
   /// The parameter times [most_leaves], and which of its numbers it is, or [result_key] and which of the result.
   key: u32 = nowhere
+  /// Up to 2, or [deeper] for what lies in what the second view shows, wherever that is.
   deep: u32 = 0
   /// With [Spent.loose] it may lie further, by whole elements.
   at: u32 = 0
-  /// On the source of a [Does.takes], the local name of the allocation. Over two views, how many bytes behind what the
-  /// second one shows. All further ones count as that.
+  /// On the source of a [Does.takes], the number of the block that is taken. Over two views, how many bytes behind what
+  /// the second one shows. All further ones count as that.
   within: u32 = 0
 }
 export const most_leaves: u32 = 64
 export const result_key: u32 = 1 << 16
+export const deeper: u32 = 3
+/// The [Spot.key] of what lies in the block with the number [Spot.within], which the function took, [Spot.at] bytes
+/// behind its start. A row that takes the block says where it is shown.
+export const block_key: u32 = 1 << 17
 
 /// What a function did with the memory that its parameters lead to by the time that it returns.
 export enum Does: u8 {
@@ -850,6 +857,10 @@ export enum Does: u8 {
   /// The view at [Told.into] may be another one now, and the members of its struct say what that shows, or other rows
   /// if [Told.from] leads over a view.
   fills = 8
+  /// Something was read or written through the view that stood at [Told.from] after what the source at [Told.into] gave
+  /// was given back,
+  late = 9
+  lost = 10    /// or after what the view at [Told.into] showed was.
 }
 export const has_given: u32 = 1 << 16
 export struct Told {
@@ -858,16 +869,19 @@ export struct Told {
   into: Spot = Spot()
   /// For [Does.ends] and [Does.drops], 1 more than the [Spot.key] of the number that says since when, or 0. For what
   /// stands at [into], 0, or 2 more than twice the key of the truth value that has to be so, and 1 more if it has to
-  /// hold. What ends has that in the [Spot.at] of [into].
+  /// hold. What ends has that in the [Spot.at] of [into], and [Does.late] and [Does.lost], for which this is what it is
+  /// for the end, in the [Spot.within].
   when: u32 = 0
   /// Whether that is so while the function runs what it was given, and not in the end.
   during: bool = false
+  /// Whether [from] is the place as it stands then, and not as it was when the function began.
+  anew: bool = false
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.
   given: u32 = 0
-  /// For [Does.reads] and [Does.drops] a bit for each view that it is so of, the first at [from] and the others 8 bytes
-  /// further each, and for [Does.renews], [Does.fills], [Does.spoils] and [Does.spares] the same of the places from
-  /// [into] on, or 0 if it is so of whatever may lie at [from].
+  /// For [Does.reads], [Does.late], [Does.lost] and [Does.drops] a bit for each view that it is so of, the first at
+  /// [from] and the others 8 bytes further each, and for [Does.renews], [Does.fills], [Does.spoils] and [Does.spares]
+  /// the same of the places from [into] on, or 0 if it is so of whatever may lie at [from].
   mask: u256 = 0
 }
 

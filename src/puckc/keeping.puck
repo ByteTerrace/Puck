@@ -1,0 +1,276 @@
+/// `puckc kept`: what lies in the folder where commands keep what the next one can take ([Shell.kept_in]), whose it is
+/// and when a command took it last. No other command takes anything away there, and this one only if it is told to.
+///
+/// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
+raw module Keeping
+import KeptDigests
+import Lists
+import Pens
+import Shell
+import Texts
+import Usage
+import Views
+import Workspace
+
+// What stands in front of each file but for those that are named by all their bytes: the digest of what follows, and
+// the compiler that wrote it.
+const front_bytes: u64 = 2 * Pens.digest_bytes
+const name_bytes: u64 = 2 * Pens.digest_bytes
+const day: u64 = 86400
+// A write that took so many seconds is one that ended before its time.
+const most_draft: u64 = 3600
+// Days before that are told together.
+const most_days: u64 = 14
+
+enum Sort: u8 {
+  other = 0   // Not of these commands.
+  own = 1     // It says which compiler made it.
+  object = 2  // An image or a shader, which is the same from any compiler that makes it.
+  proved = 3  // The keys of the lines with `=>` that hold ([Shelves]), and those of the rules ([Proving]).
+  draft = 4   // What a command began to write.
+}
+
+struct Count { files: u64 = 0 bytes: u64 = 0 }
+struct Row { sort: Sort = .other compiler: [u8] = "" all: Count = Count() last: u64 = greatest(u64) }
+
+positional fn add(to: &Count, bytes: u64) {
+  sat(to.files += 1)
+  sat(to.bytes += bytes)
+}
+
+positional fn is_hex(text: [u8]) -> bool {
+  return all(for c in text { Texts.is_digit(c = c) or (c >= 'a' and c <= 'f') })
+}
+
+// Which file one with the [name] is.
+positional fn sort_of(name: [u8]) -> Sort {
+  // Such a name has the number between that says when it was begun.
+  if Texts.ends_with(text = name, end = ".new") {
+    var at = sat(length(name) - 4)
+    let end = at
+    while at > 0 and Texts.is_digit(c = name[sat(at - 1)]) bound name_bytes * 2 { sat(at -= 1) }
+    let is_begun = at != end and name[sat(at - 1)] == '.'
+    return if is_begun and named(name[0..sat(at - 1)]) != .other then .draft else .other
+  }
+  return named(name)
+}
+
+positional fn named(name: [u8]) -> Sort {
+  if name == "arrows" or name == "rules" { return .proved }
+  if length(name) != name_bytes or not is_hex(name) { return .other }
+  // The other digest is half as long, with zeros behind it.
+  return if all(for c in name[name_bytes / 2..] { c == '0' }) then .own else .object
+}
+
+example {
+  sort_of("arrows") == .proved and sort_of("rules") == .proved
+  sort_of("arrows.123.new") == .draft
+  sort_of("notes.txt") == .other
+      and sort_of("a.12.new") == .other
+      and sort_of("") == .other
+      and sort_of(".new") == .other
+  let one: [u8] = "00112233445566778899aabbccddeeff00000000000000000000000000000000"
+  let two: [u8] = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+  sort_of(one) == .own and sort_of(two) == .object
+  sort_of(one[1..]) == .other
+  let more = stack([u8; 80])
+  Views.copy(to = &more, from = one)
+  Views.copy(to = &more[64..], from = ".77.new")
+  sort_of(more[0..71]) == .draft
+  more[64] = 'x'
+  sort_of(more[0..71]) == .other
+}
+
+struct Options { days: u64 has_days: bool removes: bool }
+
+/// Does the command with these arguments and returns its exit code.
+export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let o = stack(Options)
+  var at: u64 = 0
+  while at < length(words) bound 64 {
+    let word = words[at].text
+    at += 1
+    if word == "--remove" {
+      o.removes = true
+      continue
+    }
+    if word != "--older" { return Usage.unknown(command = "kept", option = word) }
+    o.days = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else {
+      return Usage.unknown(command = "kept", option = word)
+    }
+    o.has_days = true
+    at += 1
+  }
+  if o.removes and not o.has_days {
+    let _ = Workspace.refuse(first = "`--remove` needs `--older <days>`, which says what", second = "", third = "")
+    return 2
+  }
+  let home = Workspace.home(&m)
+  let folder = m.kept_in(if home == "" then "" else m.room.joined([home, "/out"]))
+  if folder == "" or not Shell.is_folder(folder) {
+    return Workspace.refuse(first = "nothing is kept in `", second = folder, third = "`")
+  }
+  let files = stack(Lists.List(Shell.Path))
+  m.list(folder, false, &files)
+  let rows = stack(Lists.List(Row))
+  let known = stack(Lists.List([u8]))
+  m.room.push(&known, m.own_digest())
+  let days = stack([Count; most_days + 1])
+  let total = stack(Count)
+  var others: u64 = 0
+  var left: u64 = 0
+  for file in files.used() {
+    let sort = sort_of(file.text[length(folder) + 1..] else "")
+    if sort == .other {
+      sat(others += 1)
+      continue
+    }
+    let row = stack(Row(sort = sort))
+    // Another command can have taken it away.
+    let bytes = look(&m, file.text, &row, &known) else { continue }
+    let unused = Shell.unused(file.text) else { continue }
+    if o.has_days and not is_old(o, sort, unused) { continue }
+    if o.removes {
+      // A build may just have taken it.
+      if not is_old(o, sort, Shell.unused(file.text) else 0) { continue }
+      Shell.remove(file.text)
+      if Shell.is_file(file.text) {
+        sat(left += 1)
+        continue
+      }
+    }
+    total.add(bytes)
+    days[min(unused / day, most_days)].add(bytes)
+    put(&m, &rows, row, bytes, unused)
+  }
+  Shell.say(m.shown(folder))
+  Shell.say(if o.removes then ": removed\n" else if o.has_days then ": what `--remove` would take away\n" else "\n")
+  say_rows(&m, rows.used())
+  if not o.has_days {
+    Shell.say("\n")
+    for k in 0..length(days) { if days[k].files != 0 { say_line(&m, days[k], day_name(&m, k)) } }
+    Shell.say("\n")
+  }
+  say_line(&m, total, "in all")
+  if others != 0 {
+    Shell.say("Files that are not of puckc, and stay: ")
+    Shell.say_number(others)
+    Shell.say("\n")
+  }
+  if left == 0 { return 0 }
+  return Workspace.refuse(
+    first = "the system did not take away ",
+    second = m.room.decimal(left),
+    third = " of the files",
+  )
+}
+
+// Whether [Options] want a file of the sort [sort] that nobody took for [unused] seconds.
+positional fn is_old(o: Options, sort: Sort, unused: u64) -> bool {
+  return if sort == .draft then unused > most_draft else unused / day >= o.days
+}
+
+example {
+  let o = Options(days = 3, has_days = true, removes = false)
+  is_old(o, .own, 3 * day) and not is_old(o, .own, 3 * day - 1)
+  is_old(o, .draft, 3601) and not is_old(o, .draft, 3600)
+  is_old(Options(days = 0, has_days = true, removes = false), .proved, 0)
+}
+
+// Returns how many bytes the file at [path] has, and puts into [to] which compiler made it, if it says so. [known] has
+// the compilers that were found so far.
+positional fn look(m: &Shell.Shell, path: [u8], to: &Row, known: &Lists.List([u8])) -> u64? {
+  let file = stack(Shell.File)
+  if not file.open_file(path) { return none }
+  let bytes = file.left
+  let front = stack([u8; front_bytes])
+  let has_front = to.sort == .own and file.fill(front)
+  file.close_file()
+  if not has_front { return bytes }
+  let compiler = front[Pens.digest_bytes..]
+  if let there = first(for one in known.used() where one == compiler) {
+    to.compiler = there
+    return bytes
+  }
+  // Another puckc can have had something else there. So the first file of each compiler is read whole.
+  let mark = m.arena.mark()
+  let is_one = is_by_puckc(m.read(path) else "")
+  m.arena.reset(mark)
+  if is_one {
+    to.compiler = m.room.copy(compiler)
+    m.room.push(&known, to.compiler)
+  }
+  return bytes
+}
+
+// Whether [all] of a file has in front what this puckc writes there.
+positional fn is_by_puckc(all: [u8]) -> bool {
+  let bytes = all[front_bytes..] else { return false }
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(bytes, digest)
+  return all[0..Pens.digest_bytes] == digest
+}
+
+example {
+  let all = stack([u8; front_bytes + 8])
+  let own = &all[front_bytes..]
+  Views.copy(to = &own, from = "contents")
+  let digest = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(own, digest)
+  Views.copy(to = &all, from = digest)
+  is_by_puckc(all)
+  // Without a compiler, as it was once, the digest is that of all behind it.
+  KeptDigests.hash(all[Pens.digest_bytes..], digest)
+  Views.copy(to = &all, from = digest)
+  not is_by_puckc(all) and not is_by_puckc("") and not is_by_puckc(all[0..front_bytes])
+}
+
+positional fn put(m: &Shell.Shell, rows: &Lists.List(Row), row: Row, bytes: u64, unused: u64) {
+  for k in 0..rows.count {
+    let one = &rows.used()[k] else { break }
+    if one.sort != row.sort or one.compiler != row.compiler { continue }
+    one.all.add(bytes)
+    one.last = min(one.last, unused)
+    return
+  }
+  m.room.push(
+    &rows,
+    Row(sort = row.sort, compiler = row.compiler, all = Count(files = 1, bytes = bytes), last = unused),
+  )
+}
+
+positional fn say_rows(m: &Shell.Shell, rows: [Row]) {
+  let own = m.own_digest()
+  for row in rows {
+    let what = if row.sort == .own then compiler_name(&m, row.compiler, own)
+        else if row.sort == .object then "images and shaders"
+        else if row.sort == .proved then "lines with `=>` and rules that are proved"
+        else "drafts of files that nobody ended"
+    say_line(&m, row.all, m.room.joined([what, ", ", day_name(&m, row.last / day)]))
+  }
+}
+
+positional fn compiler_name(m: &Shell.Shell, compiler: [u8], own: [u8]) -> [u8] {
+  if compiler == "" { return "damaged, or of a form that this puckc does not know" }
+  let front = if compiler == own then "made by this compiler, " else "made by the compiler "
+  return m.room.joined([front, m.room.hex(compiler[0..6] else "")])
+}
+
+positional fn day_name(m: &Shell.Shell, days: u64) -> [u8] {
+  if days == 0 { return "taken in the last 24 hours" }
+  if days == 1 { return "taken 1 day ago" }
+  return m.room.joined(["taken ", m.room.decimal(days), if days == most_days then " days ago or more" else " days ago"])
+}
+
+// Says [count] in columns, and [what] behind it.
+positional fn say_line(m: &Shell.Shell, count: Count, what: [u8]) {
+  let files = m.room.decimal(count.files)
+  let size = m.room.decimal(count.bytes / 1000000)
+  for text in stack([files, size]) {
+    for _ in 0..sat(8 - length(text)) { Shell.say(" ") }
+    Shell.say(text)
+    Shell.say(if address(text) == address(files) then (if count.files == 1 then " file " else " files") else " MB  ")
+  }
+  Shell.say(what)
+  Shell.say("\n")
+}

@@ -158,7 +158,6 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
     if not b.open(&m, folder, "") {
       return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     }
-    if folder == "" { b.is_lean = true }
     if let own = &program[0] { own.files = files.used() }
     r.begin(&m, &l, &b, program, options.pages)
     has_pages = r.is_there()

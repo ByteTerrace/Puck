@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Comments, Costs, Coverage, Cpu, Crews, Derivation, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, KeptModules, Linking, Measured, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Weighed, Why, Workloads, Workspace
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Comments, Costs, Coverage, Cpu, Crews, Derivation, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Keeping, KeptModules, Linking, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Terminal, Ticked, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Weighed, Why, Workloads, Workspace
 import Asking
 import Building
 import Changing
@@ -9,7 +9,10 @@ import Editing
 import Explaining
 import Finding
 import Formats
+import Keeping
 import Linking
+import Lists
+import Measuring
 import MemoryMap
 import Moving
 import Outcomes
@@ -27,6 +30,7 @@ import Twice
 import Usage
 import Using
 import Why
+import Workspace
 
 entry(start: ptr) -> u32 {
   let missing = Cpu.missing_baseline_feature()
@@ -46,10 +50,50 @@ fn command(start: ptr) -> u32 {
     return 1
   }
   let all = m.arguments()
-  let code = done(&m, (all[0] else Shell.Path(text = "help")).text, all[1..] else all[0..0])
+  let rest = stack(Lists.List(Shell.Path))
+  if not put_rest(&m, all, &rest) { return 2 }
+  let code = done(&m, (all[0] else Shell.Path(text = "help")).text, rest.used())
   MemoryMap.say_highest(&m)
   // Whoever got no memory may have gone on without it, and then what the command says can lack something.
   return if MemoryMap.say_full(&m) then max(code, 1) else code
+}
+
+// Puts the words of [all] behind the first one into [rest], without the two options that every command takes: `--cores`
+// with a number and `--kept-at` with a folder. They win over `PUCK_CORES` and `PUCK_KEPT_AT`. Returns `false` once it
+// said what is wrong with one.
+positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
+  let number = m.variable("PUCK_CORES")
+  if number != "" and not m.hold(number) { return is_no_number("PUCK_CORES", number) }
+  var folder = m.variable("PUCK_KEPT_AT")
+  var at: u64 = 1
+  while at < length(all) bound 1024 {
+    let one = all[at]
+    at += 1
+    if one.text != "--cores" and one.text != "--kept-at" {
+      m.room.push(&rest, one)
+      continue
+    }
+    let next = (all[at] else Shell.Path()).text
+    at += 1
+    if one.text == "--cores" {
+      if not m.hold(next) { return is_no_number("--cores", next) }
+      continue
+    }
+    if next == "" {
+      let _ = Workspace.refuse(first = "`--kept-at` takes a folder", second = "", third = "")
+      return false
+    }
+    folder = next
+  }
+  if folder != "" { m.shared = m.whole(folder) }
+  return true
+}
+
+positional fn is_no_number(name: [u8], number: [u8]) -> bool {
+  for text in stack(["puckc: `", name, "` takes a number of cores from 1 to 64, not `", number, "`\n"]) {
+    Shell.warn(text)
+  }
+  return false
 }
 
 // Does the command [word] with the words behind it. Returns the exit code.
@@ -66,9 +110,11 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "uses" { return Using.uses(&m, rest) }
   if word == "why" { return Why.why(&m, rest) }
   if word == "prices" { return Prices.prices(&m, rest) }
+  if word == "measure" { return Measuring.measure(&m, rest) }
   if word == "facts" { return Ranked.facts(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
+  if word == "kept" { return Keeping.kept(&m, rest) }
   if word == "states" { return Outcomes.states(&m, rest) }
   if word == "times" { return Timing.times(&m, rest) }
   if word == "hashes" { return Twice.hashes(&m, rest) }

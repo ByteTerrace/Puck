@@ -129,7 +129,22 @@ export positional fn weave(
   store: &Stores.Store,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, &l, &store, &told, Watch())
+  return weave_told(&c, &to, &m, roots, [], &l, &store, &told, Watch())
+}
+
+/// The same, where the functions [apart] stay what they are, whoever calls them: none of them goes into another. So a
+/// clock that calls one times the code that the price model has for it.
+export positional fn weave_apart(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  roots: [u32],
+  apart: [u32],
+  l: &Linker.Linker,
+  store: &Stores.Store,
+  told: &Texts.Writer,
+) -> bool {
+  return weave_told(&c, &to, &m, roots, apart, &l, &store, &told, Watch())
 }
 
 positional fn weave_told(
@@ -137,6 +152,7 @@ positional fn weave_told(
   to: &Edited.Written,
   m: &Pir.Module,
   roots: [u32],
+  apart: [u32],
   l: &Linker.Linker,
   store: &Stores.Store,
   told: &Texts.Writer,
@@ -156,7 +172,9 @@ positional fn weave_told(
   for k in 0..m.functions.count {
     let one = m.functions.used()[k] else { break }
     let is_kept = stays[one.name] else false
-    if is_kept { says[k] = .kept else { break } }
+    var said: Inliner.Says = if is_kept then .kept else .none
+    if any(for name in apart { name == one.name }) { said = .kept | .stays }
+    if said != .none { says[k] = said else { break } }
   }
   let keys = &l.keys.steps
   keys.open(&m, &store)
@@ -227,7 +245,7 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   let roots = stack(Lists.List(u32))
   w.merge.room.push(&roots, Merged.symbol_in(&w.merge.room, &m, "entry"))
   for one in m.externals.used() { if Linker.is_exit(&m, one) { w.merge.room.push(&roots, one.name) } }
-  if not weave_told(&w.code, &w.made, &m, roots.used(), &w.linker, &store, &told, w.watch) {
+  if not weave_told(&w.code, &w.made, &m, roots.used(), [], &w.linker, &store, &told, w.watch) {
     return none
   }
   tell(w.watch, .verified)
