@@ -9,6 +9,9 @@ If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
 the checker in [Reasons](../compiler/checker/reasons.puck).
 
+The compiler itself runs at ISA 1. Before starting a command it checks that baseline
+and names the first missing feature on stderr.
+
 On a machine missing ISA 2 or x86 SHA instructions, `check`, `check --each`,
 `states`, `hashes` and `seed` report it in one line. With `--json` the
 line goes to stderr to keep the JSON intact. A test that can
