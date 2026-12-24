@@ -154,23 +154,6 @@ export positional fn count(r: &Revision, value: i32, by: i32) {
 }
 export positional fn read(r: &Revision, value: i32) -> u32 { return r.reads[value] else 0 }
 
-/// The comparison that holds if `op` does not, and the one that holds of two operands the other way round.
-export positional fn inverse(op: Pir.Op) -> Pir.Op {
-  return if op == .equal then .unequal
-      else if op == .unequal then .equal
-      else if op == .less then .at_least
-      else if op == .at_most then .greater
-      else if op == .greater then .at_most
-      else .less
-}
-export positional fn mirrored(op: Pir.Op) -> Pir.Op {
-  return if op == .less then .greater
-      else if op == .greater then .less
-      else if op == .at_most then .at_least
-      else if op == .at_least then .at_most
-      else op
-}
-
 /// Whether a kind has two words.
 export positional fn is_pair(kind: Kinds.Kind) -> bool { return kind == .i128 or kind == .u128 }
 

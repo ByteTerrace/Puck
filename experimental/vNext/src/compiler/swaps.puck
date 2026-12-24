@@ -898,7 +898,7 @@ positional fn holds(
   }
   if not step.op.is_comparison() { return false }
   if let number = worked_out(&c, &body, from, at, &meant) { return (number != 0) == wanted }
-  return compares(&c, &here, &body, if wanted then step.op else inverse(step.op), x, y, at, &meant)
+  return compares(&c, &here, &body, if wanted then step.op else step.op.opposite(), x, y, at, &meant)
 }
 
 // The number that [value] of a line is at the step [at], if numbers alone make it there, of whatever types.
@@ -916,16 +916,6 @@ positional fn worked_out(c: &Edited.Code, body: &Pir.Body, value: u32, at: u32, 
   }
   for k in steps..c.steps.count { c.remove(k) }
   return number
-}
-
-// The comparison that holds where [op] does not.
-positional fn inverse(op: Pir.Op) -> Pir.Op {
-  return if op == .equal then .unequal
-      else if op == .unequal then .equal
-      else if op == .less then .at_least
-      else if op == .at_least then .less
-      else if op == .at_most then .greater
-      else .at_most
 }
 
 // Whether [x] of a line lies to [y] as [op] says, by what the code asked or by what its numbers can be.
@@ -952,11 +942,11 @@ positional fn compares(
     }
     let asked = c.step(c.maker(one.of))
     if not is_truth(&c, one.of) or not asked.op.is_comparison() { continue }
-    let says = if (one.number == 1) == one.holds then asked.op else inverse(asked.op)
+    let says = if (one.number == 1) == one.holds then asked.op else asked.op.opposite()
     let a = c.read_at(c.maker(one.of), 0)
     let b = c.read_at(c.maker(one.of), 1)
     for turn in 0..2 {
-      if (if turn == 0 then says else Rules.mirrored(op = says)) != op { continue }
+      if (if turn == 0 then says else says.mirrored()) != op { continue }
       let first = fits(&c, &body, x, if turn == 0 then a else b, &meant) else false
       let second = first and (fits(&c, &body, y, if turn == 0 then b else a, &meant) else false)
       meant.truncate(mark)
