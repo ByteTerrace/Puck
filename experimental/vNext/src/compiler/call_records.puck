@@ -47,6 +47,7 @@ export struct Pool {
 export struct Pools {
   arena: Arenas.Arena
   room: Supplies.Supply
+  texts: Lists.List([u8])  /// The records themselves.
   pools: Lists.List(Pool)
   counts: Lists.List(Count)
   worlds: u32
@@ -159,6 +160,7 @@ export positional fn sum(p: &Pools, span: Spans.Span) -> Count {
 export positional fn add(p: &Pools, text: [u8]) {
   let rest = stack([[u8]; 1])
   rest[0] = text
+  p.room.push(&p.texts, text)
   sat(p.worlds += 1)
   var ticks: u64 = 0
   var now = nowhere

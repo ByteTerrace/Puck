@@ -49,6 +49,9 @@ export struct Made {
   mistakes: [Said.Mistake]
   edits: [Said.Edit]
   words: [u8]
+  /// What the names in it stand for, those in its blocks of tests too, as [References.write] has it, in a session that
+  /// asks for them and if nothing is wrong.
+  names: [u8]
   /// How many bytes of the arena hold all that is above, all of them in its first range. What is below lies behind
   /// them, or elsewhere.
   bytes: u64
@@ -59,9 +62,6 @@ export struct Made {
   /// The one reading of [interface], in a session that makes code. Others need one only now and then, and all of them
   /// together take several times the room of the bytes.
   face: [Interfaces.Interface]
-  /// What the names in it stand for, as [References.write] has it, in a session that asks for them and if nothing is
-  /// wrong.
-  names: [u8]
   /// What is known of the code of its functions, once somebody asked what is reached there.
   known: Reached.Known
   /// The address of the [Checker.Checked] that it was taken from, or 0 where no session keeps it.
@@ -148,7 +148,6 @@ export positional fn write(made: &Made, by: [u8], room: &Supplies.Supply) -> [u8
   let none_of = stack(Arenas.Arena)
   copy.arena = none_of
   copy.face = []
-  copy.names = ""
   let nothing_known = stack(Reached.Known)
   copy.known = nothing_known
   copy.whole = 0
@@ -236,6 +235,7 @@ positional fn is_settled(p: &Place) -> bool {
       and is_in(&arena, &none_of, made.mistakes)
       and is_in(&arena, &none_of, made.edits)
       and is_in(&arena, &none_of, made.words)
+      and is_in(&arena, &none_of, made.names)
 }
 
 // Has each address in [made], which lies [by] bytes further than it says, say so.
@@ -278,6 +278,7 @@ positional fn move(made: &Made, by: u64) {
   made.mistakes = moved(made.mistakes, by)
   made.edits = moved(made.edits, by)
   made.words = moved_text(made.words, by)
+  made.names = moved_text(made.names, by)
 }
 
 positional fn moved(of: [T], by: u64) -> &[T] where T in any {

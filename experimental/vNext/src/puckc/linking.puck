@@ -1,17 +1,19 @@
 /// `puckc link`: an entry module and all that it imports as a program for Windows or Linux.
 raw module Linking
 import Builds
+import Checkout
 import KeptDigests
 import Lists
 import MemoryMap
 import Messages
+import PageBuilds
 import Paths
 import Pens
-import Shell
-import Shelves
 import Programs
 import Resources
 import Sessions
+import Shell
+import Shelves
 import Stores
 import Texts
 import Workspace
@@ -22,6 +24,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   var platform: [u8] = ""
   var out: [u8] = ""
   var window = false
+  var pages: [u8] = ""
   let who = stack(Resources.Identity)
   var at: u64 = 0
   while at < length(arguments) bound 4096 {
@@ -39,6 +42,8 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
       out = next
     } else if word == "--subsystem" {
       window = next == "gui"
+    } else if word == "--reference" {
+      pages = next
     } else if word == "--product" {
       who.product = next
     } else if word == "--company" {
@@ -67,22 +72,41 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let files = stack(Lists.List(Shell.Path))
   let named = Workspace.gather(&m, &library, paths.used(), &files) else { return 2 }
   let folder = Paths.folder_of(out)
-  let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
-  if not s.open(by = &m.system) or not b.open(&m, folder, "") {
+  if not b.open(&m, folder, "") {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   if folder == "" { b.is_lean = true }
   let name = m.room.joined([platform, " ", m.shown(out)])
   let key = key_of(&m, &library, files.used(), named, [platform, if window then "gui" else "console", out], &who)
   let kept = b.program_of(name, key)
-  if kept != "" and not b.proves {
+  let r = stack(PageBuilds.Run)
+  var has_pages = true
+  if pages != "" {
+    let program: &[Checkout.Listed] = m.room.zeros(1)
+    if let own = &program[0] { own.files = files.used() }
+    r.begin(&m, &library, &b, program, pages)
+    has_pages = r.is_there()
+  }
+  if kept != "" and has_pages and not b.proves {
     m.lap("reading the sources and the program that was made of them")
     b.close()
-    s.close()
+    if pages != "" { r.say_index() }
     return put(&m, out, kept)
   }
-  if not Workspace.give_files(&m, &library, &s, files.used(), named) { return 2 }
+  // With pages the program is checked in the session that these are made of, so that it is read and checked once.
+  let plain = stack(Sessions.Session)
+  var place = u64(address(plain))
+  if pages != "" {
+    let own = r.read_one(&library, named)
+    if length(own) == 0 { return 1 }
+    place = u64(address(own))
+  } else if not plain.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  } else if not Workspace.give_files(&m, &library, &plain, files.used(), named) {
+    return 2
+  }
+  let s = &view_from_pointer(&[Sessions.Session], ptr(place), 1)[0]
   tell(&m, &s, "reading")
   if not Shelves.check(&m, &s, folder) or m.lacks() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
@@ -94,6 +118,11 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if m.tells_kept {
     let all = count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))
     Shell.warn(m.room.joined(["checked ", m.room.decimal(s.anew), " of ", m.room.decimal(all), " modules\n"]))
+  }
+  if pages != "" {
+    if not has_pages and not r.write_one() { return 1 }
+    r.say_index()
+    r.hand_over()
   }
   let main = entry_of(&s)
   let first = s.parts.get(main) else { return 1 }
@@ -114,6 +143,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if is_quiet and kept == "" { b.put_program(name, key, file) }
   b.close()
   s.close()
+  if pages != "" { r.close() }
   return put(&m, out, file)
 }
 

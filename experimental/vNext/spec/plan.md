@@ -39,6 +39,12 @@ cores, each under all the code that the turns of the loop reach. A trial of such
 from the same pack.
 A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
+A page of the reference is one more product of the same store. Its key is of
+[all that it shows](../src/puckc/referring.puck). The [machine code](../src/puckc/coded.puck) and the times on it have a
+key of their own for each function: what the function reaches, as for an image, but here with the names of private
+functions and tables, since a listing shows them, and with its own text, the constants that its numbers may be and what
+the worlds recorded of it.
+
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module
 name appears in fault messages.

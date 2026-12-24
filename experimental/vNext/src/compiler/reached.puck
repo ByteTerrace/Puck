@@ -61,6 +61,7 @@ export struct Walk {
   first: Lists.List(u32)    // By them the number of the first that has each.
   text: Lists.List(u8)
   is_hollow: bool           // Whether functions for shaders count as empty ones.
+  is_named: bool            /// Whether what functions and tables are called counts, for whoever shows that.
   is_lost: bool
 }
 
@@ -215,6 +216,9 @@ positional fn describe(w: &Walk, own: Met) {
   let known = &known_at(here.known)[0]
   let one = known.what[own.symbol] else Selection.Entry()
   w.put(stack([u8(one.what)]))
+  if w.is_named {
+    CodeKeys.put_text(&w.room, &w.text, w.whole_name(own.module, Pir.text(of = &m, symbol = own.symbol)))
+  }
   if one.what == .external {
     CodeKeys.put_external(&w.room, &w.text, &m, m.externals.get(one.row) else Pir.External())
   } else if one.what == .table {
