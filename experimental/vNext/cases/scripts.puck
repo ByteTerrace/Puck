@@ -392,7 +392,7 @@ example {
 }
 
 // All go on in the second tick. The first takes the second away and gives its place to another one, whose script begins in the third: which
-// place comes free says nothing of when. The third is started over before its turn, and so begins at its turn.
+// place comes free says nothing of when. The third is started over before its turn, and begins in the third tick too.
 module Instead
 struct Unit { hp: u32 = 0 }
 state { units: [Unit; ..=3] ids: [units.Id; 3] fresh: units.Id }
@@ -421,12 +421,46 @@ example {
   hp(own = &own, id = own.ids[2]) == 1
   tick(own = &own)
   own.fresh.slot == 1 and own.units[own.fresh].live.running
-  hp(own = &own, id = own.ids[0]) == 11 and hp(own = &own, id = own.ids[2]) == 2
+  hp(own = &own, id = own.ids[0]) == 11 and hp(own = &own, id = own.ids[2]) == 1
   hp(own = &own, id = own.fresh) == 100
   tick(own = &own)
-  hp(own = &own, id = own.fresh) == 101 and hp(own = &own, id = own.ids[2]) == 12
+  hp(own = &own, id = own.fresh) == 101 and hp(own = &own, id = own.ids[2]) == 2
   tick(own = &own)
   hp(own = &own, id = own.fresh) == 111 and own.units[own.fresh].live.ticks_left == 9
+  hp(own = &own, id = own.ids[2]) == 12
+}
+
+// In the second tick the member in the middle starts the script of the two others over. One was about to begin, since
+// the tick had started it over too, and neither says by its place when it begins: both do in the third. A script that is
+// declared later has its turn in the same tick.
+module Around
+struct Unit { by: u32 = 0 at: u32 = 0 drank: u32 = 0 }
+state { t: u32 = 0 units: [Unit; ..=3] ids: [units.Id; 3] }
+script live(u: &Unit, by: u32) {
+  u.by = by
+  u.at = t
+  wait 1
+  if by == 1 {
+    for k in 0..3 {
+      units[ids[k]].drink()
+      if k != 1 { units[ids[k]].live(by = 2) }
+    }
+  }
+}
+script drink(u: &Unit) { u.drank = t }
+begin { for i in 0..3 { if let k = units.add(Unit()) { ids[i] = k } } }
+tick {
+  t = wrap(t + 1)
+  if t == 1 { units[ids[1]].live(by = 1) }
+  if t == 2 { units[ids[2]].live(by = 7) }
+}
+example {
+  let own = stack(State)
+  begin(own = &own)
+  for i in 0..2 { tick(own = &own) }
+  for u in own.units { u.drank == 2 and u.by <= 1 }
+  tick(own = &own)
+  for (id, u) in own.units { id == own.ids[1] or (u.by == 2 and u.at == 3) }
 }
 
 // A `property` that draws a population, and starts scripts there.
