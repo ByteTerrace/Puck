@@ -97,6 +97,8 @@ export struct Loop {
   turns: u64 = 0
   usual: u32 = Operations.unknown  // The mean turns, with 16 fractional bits,
   wrong: u32 = 0           // and how often its end is guessed wrong.
+  mostly: u32 = nowhere    // Where it usually leads if it can end in several places, a block or [nowhere] for a return,
+  number: u32 = 0          // and the number of that choice among the jumps with a share, from 1, or 0.
   steps: u32 = 0
   order: Spans.Span = Spans.Span()     // Its blocks as they run, in [Cost.order].
   base: u32 = 0
@@ -715,11 +717,86 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       to.steps = steps
       to.order = Spans.since(at = from_at, end = c.order.count)
     }
+    c.choose_end(k)
   }
   if c.room.short or c.work.short { c.is_wrong = true }
   c.work_arena.reset(mark)
   let loops = Spans.since(at = loops_at, end = c.loops.count)
   return Graph(first = first, order = all, loops = loops, cycle = own.cycle)
+}
+
+// The places where one loop can end that are told apart.
+const most_ends: u32 = 8
+
+// Says where the loop [which] usually ends, if that is in several places. A jump that leaves it does so in a share of the
+// turns, so in as many times that share of its runs as it takes turns. The jumps without a share, such as that at the end
+// of a turn, have what is left.
+positional fn choose_end(c: &Cost, which: u32) {
+  let loop = c.loops.get(which) else { return }
+  if loop.usual == Operations.unknown { return }
+  let places = stack([u32; most_ends])
+  let shares = stack([u64; most_ends])
+  let open = stack([bool; most_ends])
+  var count: u32 in 0..=most_ends = 0
+  var said: u64 = 0
+  for nth in 0..loop.order.count {
+    let own = c.order.get(wrap(loop.order.at + nth)) else { break }
+    let b = c.block(own)
+    if not b.asks { continue }
+    let jumps_in = c.is_inside(loop, b.jumps)
+    if jumps_in == c.is_inside(loop, b.falls) { continue }
+    let to = if jumps_in then b.falls else b.jumps
+    if to != nowhere and (c.block(to).faults or c.block(to).seldom) { continue }
+    var at: u32 = 0
+    while at < count and places[at] != to bound most_ends { at += 1 }
+    if at >= most_ends { return }
+    if at == count {
+      places[at] = to
+      count = at + 1
+    }
+    if b.number == 0 {
+      open[at] = true
+      continue
+    }
+    let leaves = if jumps_in then always - min(b.share, always) else min(u64(b.share), always)
+    let part = min(part_of(leaves, max(loop.usual, 65536), 16), always)
+    shares[at] = sat(shares[at] + part)
+    said = sat(said + part)
+  }
+  if count < 2 or said == 0 { return }
+  let left: u64 = sat(always - said)
+  for k in 0..count {
+    if open[k] {
+      shares[k] = sat(shares[k] + left)
+      break
+    }
+  }
+  var most: u32 = 0
+  var all: u64 = 0
+  for k in 0..count {
+    all = sat(all + shares[k])
+    if shares[k] > (shares[most] else 0) { most = k }
+  }
+  let rarer = always - min(part_of(shares[most] else 0, always, 0) / max(all, 1), always)
+  c.room.push(&c.shares, u32(rarer))
+  if let to = &c.loops.used()[which] {
+    to.mostly = places[most] else nowhere
+    to.number = c.shares.count
+  }
+}
+
+// Whether some of the ways from [first] on lead to [to], and others somewhere else.
+positional fn parts_at(c: &Cost, first: u32, to: u32) -> bool {
+  var there = false
+  var elsewhere = false
+  var at = first
+  while at != 0 bound nowhere {
+    let one = c.exits.get(at) else { break }
+    at = one.next
+    if one.way == 0 or (one.to != nowhere and c.block(one.to).faults) { continue }
+    if one.to == to { there = true } else { elsewhere = true }
+  }
+  return there and elsewhere
 }
 
 // ---- Running
@@ -752,11 +829,20 @@ positional fn walk(
     if c.is_enough { continue }
     if b.loop != 0 and b.loop != within {
       var exit = c.loop_from(g, b.loop, b.way)
+      let ended = c.loops.get(b.loop - 1) else Loop()
+      // Of several places where it can end the usual one is gone on from, or the others where they are asked for.
+      let parts = ended.number != 0 and not c.longest and c.parts_at(exit, ended.mostly)
+      if parts { c.add(c.met, ended.number) }
+      let is_usual = not c.is_flipped(ended.number)
       while exit != 0 bound nowhere {
         let one = c.exits.get(exit) else { break }
         c.room.push(&c.no_exits, exit)
         exit = one.next
-        if one.way != 0 { c.go(&made, within, loop, one.to, one.way) }
+        if parts and (one.to == ended.mostly) != is_usual {
+          c.drop(one.way)
+        } else if one.way != 0 {
+          c.go(&made, within, loop, one.to, one.way)
+        }
       }
       continue
     }
