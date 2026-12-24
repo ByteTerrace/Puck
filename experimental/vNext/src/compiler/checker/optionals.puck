@@ -189,7 +189,7 @@ export positional fn choice(
   spare: u32,
   answers: Pir.Answers,
 ) -> Checking.Found {
-  let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no)
+  let draws = Counts.is_drawn(&c, yes) or Counts.is_drawn(&c, no) or not c.draft.is_free(yes) or not c.draft.is_free(no)
   if c.explaining
       or c.witness
       or draws
