@@ -147,7 +147,7 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
     if not Grains.split(&w.code, &w.made, &m, &by, &store, &told) { return false }
   }
   w.spent.splitting = lap(&w)
-  if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker.keys.steps, &store, &told) { return false }
+  if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, &store, &told) { return false }
   w.spent.inlining = lap(&w)
   let l = &w.linker
   l.names = Selection.index(&l.room, &m)

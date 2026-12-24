@@ -119,19 +119,20 @@ positional fn put_exit(w: &Work) {
   w.merge.room.push(&m.externals, one)
 }
 
-/// Puts small functions of [m] into those that call them, and leaves what [roots] reach. What [store] has of the steps
-/// of its functions is not made again, and [keys] knows them afterwards. Returns `false`, and tells why, for a module
-/// that is wrong then: the fault is the compiler's.
+/// Puts small functions of [m] into those that call them, and leaves what [roots] reach. What [store] has of what the
+/// passes make is not made again. [l] will link [m] with the same store: a function that this needs no steps of has
+/// none then ([KeptSteps]). Returns `false`, and tells why, for a module that is wrong then: the fault is the
+/// compiler's.
 export positional fn weave(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
   roots: [u32],
-  keys: &KeptSteps.Keys,
+  l: &Linker.Linker,
   store: &Stores.Store,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, &keys, &store, &told, Watch())
+  return weave_told(&c, &to, &m, roots, &l, &store, &told, Watch())
 }
 
 positional fn weave_told(
@@ -139,7 +140,7 @@ positional fn weave_told(
   to: &Edited.Written,
   m: &Pir.Module,
   roots: [u32],
-  keys: &KeptSteps.Keys,
+  l: &Linker.Linker,
   store: &Stores.Store,
   told: &Texts.Writer,
   watch: Watch,
@@ -149,7 +150,7 @@ positional fn weave_told(
   Supplied.run(&c, &to, &m)
   let _ = Swaps.run(&c, &to, &m)
   Merged.keep(&c, &m, roots, false)
-  if not is_sound(&c, &m, "making versions", &told) { return false }
+  if not is_sound(&c, &m, [], "making versions", &told) { return false }
   tell(watch, .versions)
   let stays: &[bool] = c.rows.zeros(m.symbols.count)
   for one in roots { stays[one] = true else { continue } }
@@ -160,19 +161,32 @@ positional fn weave_told(
     let is_kept = stays[one.name] else false
     if is_kept { says[k] = .kept else { break } }
   }
-  keys.open(&m, store.is_open)
-  Inliner.run(&c, &to, &m, says, &keys, &store)
+  let keys = &l.keys.steps
+  keys.open(&m, &store)
+  let together = stack(Inliner.Work)
+  Inliner.run(&c, &to, &m, says, &together, &keys, &store)
   // Many went into all of their callers.
-  Merged.keep(&c, &m, roots, false)
-  if not is_sound(&c, &m, "inlining", &told) {
+  keys.keep(&c, &m, roots)
+  if not is_sound(&c, &m, keys.calls(&m), "inlining", &told) {
     // What was kept counts as sound, so nothing of this may stay.
     store.forget()
     return false
   }
   tell(watch, .inlined)
-  Blocks.run(&c, &to, &m, stays, &keys, &store)
+  let blocks = stack(Blocks.Work)
+  Blocks.run(&c, &to, &m, stays, &blocks, &together, &keys, &store)
   tell(watch, .blocks)
-  Merged.keep(&c, &m, roots, false)
+  keys.keep(&c, &m, roots)
+  if keys.takes {
+    // The code of a function also follows from what its tables have and from what others do.
+    l.prepare(&m)
+    for row in 0..m.functions.count {
+      if (m.functions.get(row) else Pir.Function()).sound != .gone or l.is_kept(&m, row, &store) { continue }
+      Blocks.again(&c, &to, &m, &blocks, &together, &keys, row)
+    }
+  }
+  let calls = keys.calls(&m)
+  keys.done_with(&c, &m)
   c.holder = holder
   if keys.wrong != 0 {
     told.write("the steps of `")
@@ -180,19 +194,19 @@ positional fn weave_told(
     told.write("` that were kept are not what is made now. Something reads what their key leaves out")
     return false
   }
-  if is_sound(&c, &m, "handing blocks over", &told) { return true }
+  if is_sound(&c, &m, calls, "handing blocks over", &told) { return true }
   store.forget()
   return false
 }
 
 // Whether the code is right after a pass, whose name [after] is. The next one trusts what it gets: with code that is
-// wrong it can go on without an end. [told] gets the mistake.
-positional fn is_sound(c: &Edited.Code, m: &Pir.Module, after: [u8], told: &Texts.Writer) -> bool {
+// wrong it can go on without an end. [told] gets the mistake, and [calls] is for [Verifier.verify_with].
+positional fn is_sound(c: &Edited.Code, m: &Pir.Module, calls: [[u32]], after: [u8], told: &Texts.Writer) -> bool {
   if c.room.short or c.rows.short {
     told.write("the system gives no memory for the code")
     return false
   }
-  if Verifier.verify(of = &m, told = &told, from = &c.room.from) { return true }
+  if Verifier.verify_with(of = &m, told = &told, from = &c.room.from, calls = calls) { return true }
   told.write(" This is a fault of puckc, found after ")
   told.write(after)
   told.write(".")
@@ -216,7 +230,7 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   let roots = stack(Lists.List(u32))
   w.merge.room.push(&roots, Merged.symbol_in(&w.merge.room, &m, "entry"))
   for one in m.externals.used() { if Linker.is_exit(&m, one) { w.merge.room.push(&roots, one.name) } }
-  if not weave_told(&w.code, &w.made, &m, roots.used(), &w.linker.keys.steps, stack(Stores.Store), &told, w.watch) {
+  if not weave_told(&w.code, &w.made, &m, roots.used(), &w.linker, &store, &told, w.watch) {
     return none
   }
   tell(w.watch, .verified)

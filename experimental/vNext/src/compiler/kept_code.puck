@@ -53,6 +53,7 @@ export struct Stored {
   line: u32
   frame: u64
   differs: bool
+  points: bool
 }
 
 /// Begins [k] for the functions of [m]. What the passes before said of their steps ([KeptSteps]) still holds, and else
@@ -60,7 +61,7 @@ export struct Stored {
 export positional fn begin(k: &Keys, m: &Pir.Module, room: &Supplies.Supply) {
   if not k.steps.is_open() {
     if not k.steps.room.is_open { k.steps.room.open(&room.from) }
-    k.steps.open(&m, false)
+    k.steps.open(&m, stack(Stores.Store))
   }
   k.seen = m
   k.seen.functions = Lists.List(memory = [])
@@ -158,6 +159,7 @@ export positional fn pass(p: &Pens.Pen, it: &Stored) {
   it.line = p.word(it.line)
   it.frame = p.long(it.frame)
   it.differs = p.flag(it.differs)
+  it.points = p.flag(it.points)
 }
 
 const sample: [u8] = """
