@@ -15,7 +15,8 @@
 
 Names match `[A-Za-z_][A-Za-z_0-9]*` and distinguish case. Built-ins need no import.
 Whitespace separates tokens. A newline before `(` or `[` starts a new value.
-`//` ends at newline. Hex integers start with `0x`. Source and text are UTF-8; escape direction marks.
+`//` ends at newline. Hex integers need `0x` and at least one hex digit. The `x` is lowercase.
+Source and text are UTF-8. Escape direction marks.
 
 - A string gives a byte view `[u8]`, or a zero-terminated address when a raw module expects `ptr`.
 - Single-line escapes: `\n`, `\r`, `\t`, `\0`, `\"`, `\\`, and Unicode scalars such as `\u{1F41F}`.
