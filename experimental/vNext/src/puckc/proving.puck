@@ -8,11 +8,8 @@ import OperatorRules
 import RuleProofs
 import Rules
 import Shell
-import Supplies
 import Texts
 import Workspace
-
-const most_types: u32 = 3
 
 /// `puckc proofs [<rule>]`.
 export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -25,6 +22,8 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let arena = stack(Arenas.Arena)
   if not arena.open(by = &m.system, first = 1 << 27) { return 1 }
+  let lemmas = stack(RuleProofs.Lemmas)
+  RuleProofs.begin(&lemmas, &arena)
   let rest = stack(Texts.Cursor(rest = OperatorRules.table))
   var nth: u64 = 0
   var whole: u64 = 0
@@ -34,7 +33,7 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     wrap(nth += 1)
     if text == "" or (only != none and only != nth) { continue }
     let told = stack(Told)
-    if not rule(&m, &arena, text, &told) { break }
+    if not rule(&m, &arena, &lemmas, text, &told) { break }
     Shell.say_number(nth)
     Shell.say(if told.differs != 0 then " WRONG "
         else if told.unknown != 0 then " part  "
@@ -59,7 +58,9 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     Shell.say(", in ")
     Shell.say_number(told.steps)
-    Shell.say(" steps\n")
+    Shell.say(" steps and ")
+    Shell.say_number(told.cases)
+    Shell.say(" cases\n")
     if told.differs == 0 and told.unknown == 0 and told.proved != 0 { wrap(whole += 1) }
   }
   arena.close()
@@ -73,54 +74,41 @@ struct Told {
   unknown: u64
   differs: u64
   steps: u64
+  cases: u64
   open: Lists.List(u8)
   wrong: Lists.List(u8)
 }
 
-positional fn rule(m: &Shell.Shell, arena: &Arenas.Arena, text: [u8], told: &Told) -> bool {
+positional fn rule(m: &Shell.Shell, arena: &Arenas.Arena, lemmas: &RuleProofs.Lemmas, text: [u8], told: &Told) -> bool {
   let terms = stack(Lists.List(Rules.Term))
   arena.reset(0)
   if Rules.read(text = text, to = &terms, from = &arena.source) != none { return false }
-  let mark = arena.mark()
-  let powers: u32 = if RuleProofs.has_power(terms.used()) then 128 else 1
-  let types = stack([u32; most_types])
+  let types = stack([u32; RuleProofs.most_types])
   while true bound 10000 {
-    // The worst that came of it for these types.
-    var worst: RuleProofs.Outcome = .unmatched
-    var asked: u32 = 0
-    for claims in 0..2 {
-      for power in 0..powers {
-        let case = stack(RuleProofs.Case(types = types, claims = claims == 0, power = power))
-        arena.reset(mark)
-        let room = stack(Supplies.Supply)
-        room.open(&arena.source)
-        let outcome = RuleProofs.prove(&room, terms.used(), &case)
-        sat(told.steps += case.steps)
-        asked = max(asked, case.asked)
-        if u8(outcome) > u8(worst) { worst = outcome }
-        if worst == .differs { break }
-      }
-    }
+    let one = stack(RuleProofs.Told)
+    let worst = RuleProofs.settle(&arena, &lemmas, terms.used(), types, &one)
+    sat(told.steps += one.steps)
+    sat(told.cases += one.cases)
     if worst == .proved { sat(told.proved += 1) }
     if worst == .unknown { sat(told.unknown += 1) }
     if worst == .differs { sat(told.differs += 1) }
     if worst == .unknown or worst == .differs {
       let to = if worst == .unknown then &told.open else &told.wrong
-      for k in 0..min(asked, most_types) {
+      for k in 0..min(one.asked, RuleProofs.most_types) {
         m.room.push_all(&to, if k == 0 then " " else "/")
         m.room.push_all(&to, Kinds.name(of = RuleProofs.kinds[types[k]] else .none))
       }
     }
     // The next choice of the types that were asked for.
-    var at = min(asked, most_types)
+    var at = min(one.asked, RuleProofs.most_types)
     while at != 0 bound 4 {
       at -= 1
-      if at + 1 < most_types { types[at + 1] = 0 else { break } }
+      if at + 1 < length(types) { types[at + 1] = 0 }
       wrap(types[at] += 1)
       if types[at] < length(RuleProofs.kinds) { break }
       if at == 0 { return true }
     }
-    if asked == 0 { return true }
+    if one.asked == 0 { return true }
   }
   return true
 }

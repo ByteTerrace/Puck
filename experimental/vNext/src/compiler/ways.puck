@@ -32,6 +32,11 @@ export enum Why: u8 {
   quotient = 4  /// A quotient is no more than the whole.
   less = 5      /// What is left is less than what divided.
   root = 6      /// The square of a whole root is no more than the number, and the next square is.
+  most = 7      /// A number is no more than a quotient where as often what divided is no more than the whole.
+  grows = 8     /// The products of two numbers by the same one are in the order of the two.
+  half = 9      /// A quotient by 2 or more is at most half of the whole.
+  nothing = 10  /// Whatever is multiplied by 0 is 0.
+  proved = 11   /// A proof of its own says it, for all words with so many bits.
 }
 
 /// What was left when [x] was divided by [y], both of [kind].

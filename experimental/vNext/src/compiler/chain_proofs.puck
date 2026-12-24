@@ -1,0 +1,487 @@
+/// Looks for a proof along the places of words. In a sum, a difference or a comparison each bit hangs on those of the
+/// same place and on one that comes from below. So whoever goes from the lowest place up has to know few bits at any
+/// time, and few of all the numbers that these could be are ever there. [Solver] knows nothing of places, and seldom
+/// finds this by itself.
+///
+/// [prove] goes up once and notes each choice of the bits that count that is there, and what each of them leads to. If
+/// none is left at the end there is a proof, and it goes the other way: from the last choice down each one is shown to
+/// be none, first with the next input set and then without. Those are clauses as [Solver.holds] reads them, so nothing
+/// here has to be right for a proof to count.
+module ChainProofs
+import Arenas
+import Bits
+import Chance
+import Circuits
+import Lists
+import Solver
+import Spans
+import Supplies
+
+/// A bit of a question, by its number there: what it is, and the bits of the question that it reads.
+export struct Row {
+  is: Circuits.Is = .constant
+  a: u32 = 0
+  b: u32 = 0
+  /// The first of the clauses that say it: three for [Circuits.Is.both], and four for [Circuits.Is.differ].
+  first: u32 = 0
+  /// The place in a word that it was made for ([Circuits.Gate.place]).
+  place: u32 = 0
+}
+
+const nowhere: u32 = Supplies.nowhere
+// How many bits can count at one time, and how many choices of them are too many.
+const most_live: u32 = 64
+const most_choices: u32 = 4096
+const table_bits: u32 = 14
+// So many gates in a row without an input end a cut, since choices that were two may be one again.
+const most_steps: u32 = 24
+
+// A part of the way up. The input [input] comes in before its [steps], if it is not 0. [live] has the bits that count
+// before that, and [choices] what they can be.
+struct Cut { input: u32 steps: Spans.Span live: Spans.Span choices: Spans.Span }
+
+// A bit that counts, and its place in a choice.
+struct Live { row: u32 slot: u32 }
+
+// What is done for the gate [row]: where the two bits lie that it reads, each twice and one more for its opposite, and
+// where it goes itself, if anybody reads it later.
+struct Step { row: u32 a: u32 b: u32 to: u32 is_both: bool }
+
+struct Walk {
+  rows: [Row]
+  roots: [u32]
+  wants: &[u32]            // For each bit one more than the clause that says what it has to be, or 0.
+  last: &[u32]             // One more than the last step that reads it.
+  slots: &[u32]            // Where it lies in a choice, or [nowhere].
+  steps: Lists.List(Step)
+  cuts: Lists.List(Cut)
+  live: Lists.List(Live)
+  counts: Lists.List(u32)  // The bits that count now.
+  free: u64                // The places of a choice that none of them has.
+  choices: Lists.List(u64)
+  // For each choice what it leads to with the input clear and with it set: one more than the number of that choice, or
+  // 0 for none.
+  leads: Lists.List(u32)
+  from: Lists.List(u32)    // Twice the choice that led to it first, and one more with the input set.
+  table: &[u64]
+}
+
+/// Whether bits can be such that all clauses of [c] hold. These say of the bits [roots], in their order, that they are
+/// set, and then what each of [rows] is, whose numbers are those of the bits. A root of 0 is left out: who does that
+/// knows that it follows from the others. [order] has all numbers, each behind those that its row reads. The answer
+/// comes as from [Solver.solve], in at most [most] steps, each a gate for a choice of bits.
+export positional fn prove(
+  c: &Solver.Clauses,
+  rows: [Row],
+  order: [u32],
+  roots: [u32],
+  most: u64,
+  found: &Lists.List(bool),
+  proof: &Lists.List(u32),
+) -> Solver.Answer {
+  let w = stack(Walk)
+  w.rows = rows
+  w.roots = roots
+  w.wants = c.room.zeros(length(rows))
+  w.last = c.room.zeros(length(rows))
+  w.slots = c.room.zeros(length(rows))
+  w.table = c.room.zeros(1 << table_bits)
+  for k in 0..length(roots) {
+    if roots[k] == 0 { continue }
+    let had = of(w.wants, roots[k] >> 1)
+    let before = roots[i64(had) - 1] else roots[k]
+    // [Solver] sees at once that no bit is set and clear.
+    if before != roots[k] { return .unknown }
+    put(w.wants, roots[k] >> 1, wrap(u32(k) + 1))
+  }
+  c.steps = 0
+  plan(&c, &w, order)
+  let answer = climb(&c, &w, most)
+  if c.room.short { return .unknown }
+  found.clear()
+  if answer == .found { trace(&c, &w, order, &found) }
+  if answer == .never { write(&c, &w, &proof) }
+  return if c.room.short then .unknown else answer
+}
+
+positional fn of(all: [u32], at: u32) -> u32 { return all[at] else 0 }
+
+positional fn put(all: &[u32], at: u32, value: u32) { if at < length(all) { all[at] = value } }
+
+positional fn mark(all: &[bool], at: u32) { if at < length(all) { all[at] = true } }
+
+positional fn row(w: &Walk, at: u32) -> Row { return w.rows[at] else Row() }
+
+// Puts the gates in the order of the places that they hang on, and each input in front of the first that reads it.
+positional fn plan(c: &Solver.Clauses, w: &Walk, order: [u32]) {
+  let levels: &[u32] = c.room.zeros(length(w.rows))
+  let is_read: &[bool] = c.room.zeros(length(w.rows))
+  for bit in w.roots { mark(is_read, bit >> 1) }
+  for back in 0..length(order) {
+    let at = order[length(order) - 1 - back]
+    let is_needed = is_read[at] else false
+    if not is_needed { continue }
+    mark(is_read, row(&w, at).a >> 1)
+    mark(is_read, row(&w, at).b >> 1)
+  }
+  let keys = stack(Lists.List(u64))
+  for k in 0..length(order) {
+    let at = order[k]
+    let own = row(&w, at)
+    if own.is != .both and own.is != .differ {
+      put(levels, at, own.place)
+      continue
+    }
+    let level = max(own.place, max(of(levels, own.a >> 1), of(levels, own.b >> 1)))
+    put(levels, at, level)
+    let is_needed = is_read[at] else false
+    if is_needed { c.room.push(&keys, (u64(level) << 32) | k) }
+  }
+  c.room.sort(items = keys.used(), less = (a, b) { a < b })
+  let open = stack(Cut)
+  for key in keys.used() {
+    let at = order[u32(key & 0xFFFFFFFF)] else 0
+    let own = row(&w, at)
+    for bit in stack([own.a, own.b]) {
+      if row(&w, bit >> 1).is != .input or of(w.last, bit >> 1) != 0 { continue }
+      put(w.last, bit >> 1, 1)
+      end(&c, &w, &open, bit >> 1)
+    }
+    if sat(w.steps.count - open.steps.at) >= most_steps { end(&c, &w, &open, 0) }
+    c.room.push(&w.steps, Step(row = at, a = own.a, b = own.b, to = nowhere, is_both = own.is == .both))
+    put(w.last, own.a >> 1, w.steps.count)
+    put(w.last, own.b >> 1, w.steps.count)
+  }
+  end(&c, &w, &open, 0)
+}
+
+// Ends the cut [open], and begins the next one with [input].
+positional fn end(c: &Solver.Clauses, w: &Walk, open: &Cut, input: u32) {
+  open.steps = Spans.since(at = open.steps.at, end = w.steps.count)
+  c.room.push(&w.cuts, open)
+  open.input = input
+  open.steps = Spans.Span(at = w.steps.count, count = 0)
+}
+
+// ---- Up
+
+// Gives the bit [at] a place in a choice. Returns `false` if none is left.
+positional fn take(c: &Solver.Clauses, w: &Walk, at: u32) -> bool {
+  if w.free == 0 { return false }
+  put(w.slots, at, u32(tzcnt(w.free)))
+  w.free = w.free & wrap(w.free - 1)
+  c.room.push(&w.counts, at)
+  return true
+}
+
+// Takes its place back from the bit [at] if no step from [next] on reads it.
+positional fn drop(w: &Walk, at: u32, next: u32) {
+  let slot = of(w.slots, at)
+  let k = first(for k in 0..w.counts.count where (w.counts.get(k) else nowhere) == at { k }) else { return }
+  if of(w.last, at) > next or slot >= most_live { return }
+  w.free = w.free | (1u64 << slot)
+  let _ = w.counts.swap_remove(k)
+}
+
+// Goes from the choices of each cut to those of the next one, and says whether any are left behind the last.
+positional fn climb(c: &Solver.Clauses, w: &Walk, most: u64) -> Solver.Answer {
+  w.free = greatest(u64)
+  c.room.push(&w.choices, 0)
+  c.room.push(&w.from, 0)
+  var now: u32 = 0
+  for k in 0..w.cuts.count {
+    let cut = &w.cuts.used()[k] else { return .unknown }
+    let next = w.choices.count
+    cut.choices = Spans.since(at = now, end = next)
+    let first = w.live.count
+    for at in w.counts.used() { c.room.push(&w.live, Live(row = at, slot = of(w.slots, at))) }
+    cut.live = Spans.since(at = first, end = w.live.count)
+    if not places(&c, &w, &cut) { return .unknown }
+    let stays = ~w.free
+    for nth in now..next {
+      let own = w.choices.get(nth) else 0
+      for side in 0..2u32 {
+        sat(c.steps += u64(cut.steps.count) + 1)
+        let is_there = side == 0 or cut.input != 0
+        let made: u64? = if is_there then done(&w, cut, own, side) else none
+        var to: u32 = 0
+        if let one = made { to = noted(&c, &w, k, next, one & stays, wrap(2 * nth + side)) }
+        c.room.push(&w.leads, to)
+      }
+      if sat(w.choices.count - next) > most_choices or c.steps > most or c.room.short { return .unknown }
+    }
+    if w.choices.count == next { return .never }
+    now = next
+  }
+  return .found
+}
+
+// Finds where the steps of [cut] take their bits from and put them. Returns `false` if too many bits count.
+positional fn places(c: &Solver.Clauses, w: &Walk, cut: &Cut) -> bool {
+  if cut.input != 0 and not take(&c, &w, cut.input) { return false }
+  for k in 0..cut.steps.count {
+    let step = &w.steps.used()[wrap(cut.steps.at + k)] else { return false }
+    let a = step.a >> 1
+    let b = step.b >> 1
+    step.a = wrap(2 * of(w.slots, a) + (step.a & 1))
+    step.b = wrap(2 * of(w.slots, b) + (step.b & 1))
+    let next = wrap(cut.steps.at + k + 1)
+    drop(&w, a, next)
+    drop(&w, b, next)
+    if of(w.last, step.row) == 0 { continue }
+    if not take(&c, &w, step.row) { return false }
+    step.to = of(w.slots, step.row)
+  }
+  return true
+}
+
+positional fn bit_in(choice: u64, at: u32) -> u32 in 0..=1 { return (u32((choice >> ((at >> 1) & 63)) & 1)) ^ (at & 1) }
+
+// Whether the bit [at] has to be another one than [is].
+positional fn is_wrong(w: &Walk, at: u32, is: u32) -> bool {
+  let clause = of(w.wants, at)
+  return clause != 0 and of(w.roots, wrap(clause - 1)) & 1 == is
+}
+
+positional fn gives(step: Step, choice: u64) -> u32 {
+  let a = bit_in(choice, step.a)
+  let b = bit_in(choice, step.b)
+  return if step.is_both then a & b else a ^ b
+}
+
+positional fn with(choice: u64, slot: u32, is: u32) -> u64 {
+  if slot >= most_live { return choice }
+  return (choice & ~(1u64 << slot)) | (u64(is) << slot)
+}
+
+// What the choice [own] has become behind [cut] with the input [side], or `none` where a bit is not what it has to be.
+positional fn done(w: &Walk, cut: Cut, own: u64, side: u32) -> u64? {
+  var now = own
+  if cut.input != 0 {
+    if is_wrong(&w, cut.input, side) { return none }
+    now = with(now, of(w.slots, cut.input), side)
+  }
+  for step in cut.steps.each(w.steps.used()) {
+    let is = gives(step, now)
+    if is_wrong(&w, step.row, is) { return none }
+    now = with(now, step.to, is)
+  }
+  return now
+}
+
+// The number of the choice [made] behind the cut [k], from 1, among those from [first] on. [from] says what led to it.
+positional fn noted(c: &Solver.Clauses, w: &Walk, k: u32, first: u32, made: u64, from: u32) -> u32 {
+  let stamp = (u64(k) + 1) << 32
+  var at = wrap(made * 0x9E3779B97F4A7C15) >> (64 - table_bits)
+  while true bound 1 << table_bits {
+    let entry = w.table[at] else { return 0 }
+    if entry >> 32 != stamp >> 32 { break }
+    let number = u32(entry & 0xFFFFFFFF)
+    if (w.choices.get(i64(number) - 1) else ~made) == made { return number }
+    at = (at + 1) & ((1 << table_bits) - 1)
+  }
+  c.room.push(&w.choices, made)
+  c.room.push(&w.from, from)
+  if at < length(w.table) { w.table[at] = stamp | w.choices.count }
+  return w.choices.count
+}
+
+// Puts behind [found] what each bit is on the way that led to the last choice.
+positional fn trace(c: &Solver.Clauses, w: &Walk, order: [u32], found: &Lists.List(bool)) {
+  let is: &[u32] = c.room.zeros(max(c.count, length(w.rows)))
+  // An input that no gate reads is what it has to be.
+  for bit in w.roots { put(is, bit >> 1, (bit & 1) ^ 1) }
+  var at = w.choices.count - 1 else 0
+  for back in 0..w.cuts.count {
+    let cut = w.cuts.get(w.cuts.count - 1 - back) else { break }
+    let from = w.from.get(at) else 0
+    if cut.input != 0 { put(is, cut.input, from & 1) }
+    at = from >> 1
+  }
+  for own in order {
+    let one = row(&w, own)
+    let a = of(is, one.a >> 1) ^ (one.a & 1)
+    let b = of(is, one.b >> 1) ^ (one.b & 1)
+    if one.is == .both { put(is, own, a & b) }
+    if one.is == .differ { put(is, own, a ^ b) }
+  }
+  for one in is { c.room.push(&found, one == 1) }
+}
+
+// ---- Down
+
+// Puts the proof behind [proof]: for each choice, from the last up, that it is none. All that it leads to is none by
+// then.
+positional fn write(c: &Solver.Clauses, w: &Walk, proof: &Lists.List(u32)) {
+  // The clause that says so of each choice.
+  let names: &[u32] = c.room.zeros(w.choices.count)
+  var next = c.all.count
+  for back in 0..w.cuts.count {
+    let cut = w.cuts.get(w.cuts.count - 1 - back) else { return }
+    for from_last in 0..cut.choices.count {
+      let nth: u32 = wrap(cut.choices.end() - 1 - from_last)
+      let own = w.choices.get(nth) else 0
+      let count = cut.live.count
+      if cut.input != 0 {
+        c.room.push(&proof, wrap(count + 1))
+        deny(&c, &w, cut, own, &proof)
+        c.room.push(&proof, wrap(2 * cut.input + 1))
+        let hints = proof.count
+        c.room.push(&proof, 0)
+        follow(&c, &w, cut, nth, 1, names, &proof)
+        let _ = proof.set(index = hints, item = wrap(proof.count - hints - 1))
+        wrap(next += 1)
+      }
+      c.room.push(&proof, count)
+      deny(&c, &w, cut, own, &proof)
+      let hints = proof.count
+      c.room.push(&proof, 0)
+      if cut.input != 0 { c.room.push(&proof, wrap(next - 1)) }
+      follow(&c, &w, cut, nth, 0, names, &proof)
+      let _ = proof.set(index = hints, item = wrap(proof.count - hints - 1))
+      put(names, nth, next)
+      wrap(next += 1)
+      // That nothing at all is there ends it.
+      if count == 0 or c.room.short { return }
+    }
+  }
+}
+
+// Puts the bits behind [proof] of which one has to be set where the bits that count are not [own].
+positional fn deny(c: &Solver.Clauses, w: &Walk, cut: Cut, own: u64, proof: &Lists.List(u32)) {
+  for one in cut.live.each(w.live.used()) {
+    c.room.push(&proof, wrap(2 * one.row + bit_in(own, wrap(2 * one.slot))))
+  }
+}
+
+// Puts the clauses behind [proof] that say one after the other what each bit is with the input [side], up to one that
+// does not hold: that a bit is another one, or that what the choice [nth] leads to is there.
+positional fn follow(
+  c: &Solver.Clauses,
+  w: &Walk,
+  cut: Cut,
+  nth: u32,
+  side: u32,
+  names: [u32],
+  proof: &Lists.List(u32),
+) {
+  var now = w.choices.get(nth) else 0
+  if cut.input != 0 {
+    if is_wrong(&w, cut.input, side) {
+      c.room.push(&proof, wrap(of(w.wants, cut.input) - 1))
+      return
+    }
+    now = with(now, of(w.slots, cut.input), side)
+  }
+  for step in cut.steps.each(w.steps.used()) {
+    let a = bit_in(now, step.a)
+    let b = bit_in(now, step.b)
+    let is = gives(step, now)
+    // The clauses of a gate as [Row.first] has them.
+    let which: u32 = if step.is_both and is == 1 then 2
+        else if step.is_both and a == 1 then 1
+        else if step.is_both then 0
+        else if is == 0 then a
+        else 3 - a
+    c.room.push(&proof, wrap(row(&w, step.row).first + which))
+    if is_wrong(&w, step.row, is) {
+      c.room.push(&proof, wrap(of(w.wants, step.row) - 1))
+      return
+    }
+    now = with(now, step.to, is)
+  }
+  c.room.push(&proof, of(names, wrap((w.leads.get(2 * u64(nth) + side) else 0) - 1)))
+}
+
+/// Puts the clauses of [gate] behind those of [c], in the order that [Row.first] has them in. [own] is its bit.
+export positional fn put_gate(c: &Solver.Clauses, own: u32, gate: Circuits.Gate) {
+  let a = gate.a
+  let b = gate.b
+  if gate.is == .both {
+    Solver.add(&c, [own ^ 1, a])
+    Solver.add(&c, [own ^ 1, b])
+    Solver.add(&c, [own, a ^ 1, b ^ 1])
+  } else if gate.is == .differ {
+    Solver.add(&c, [own ^ 1, a, b])
+    Solver.add(&c, [own ^ 1, a ^ 1, b ^ 1])
+    Solver.add(&c, [own, a ^ 1, b])
+    Solver.add(&c, [own, a, b ^ 1])
+  }
+}
+
+// ---- Trials
+
+struct Asked {
+  arena: Arenas.Arena c: Solver.Clauses rows: Lists.List(Row) order: Lists.List(u32) roots: Lists.List(u32)
+}
+
+// Asks whether [bits] can all be set. The question has the numbers of [of] itself.
+positional fn ask(a: &Asked, of: &Circuits.Circuit, bits: [u32]) {
+  let room = &a.c.room
+  a.c.count = of.gates.count
+  for bit in bits {
+    room.push(&a.roots, bit)
+    Solver.add(&a.c, [bit])
+  }
+  for k in 0..of.gates.count {
+    let gate = of.gates.get(k) else { return }
+    room.push(&a.rows, Row(is = gate.is, a = gate.a, b = gate.b, first = a.c.all.count, place = gate.place))
+    if k != 0 { room.push(&a.order, k) }
+    if gate.is == .both or gate.is == .differ { put_gate(&a.c, 2 * k, gate) }
+  }
+}
+
+// Two sums, differences or comparisons of three small words, beside all numbers that these can be.
+property(seed: u64) {
+  let a = stack(Asked)
+  a.arena.over(stack([u8; 1 << 20]))
+  a.c.room.open(&a.arena.source)
+  let c = stack(Circuits.Circuit)
+  c.room.open(&a.arena.source)
+  Circuits.begin(&c, 10000)
+  let words = stack([Spans.Span; 7])
+  for k in 0..3 { words[k] = Circuits.inputs(&c, 3) }
+  for k in 3..7u32 {
+    let draw = Chance.splitmix64(seed = seed, index = k)
+    let x = words[(draw & 255) % k]
+    let y = words[((draw >> 8) & 255) % k]
+    let by = Circuits.less(&c, x, y, (draw >> 16) & 1 == 1)
+    words[k] = if (draw >> 17) & 3 == 0 then Circuits.sum(&c, x, y, by)
+        else if (draw >> 17) & 3 == 1 then Circuits.difference(&c, x, y)
+        else if (draw >> 17) & 3 == 2 then Circuits.chosen(&c, by, x, words[0])
+        else Circuits.paired(&c, .both, x, y)
+  }
+  let bits = stack(Lists.List(u32))
+  for k in 0..1 + u32(seed & 3) {
+    let draw = Chance.splitmix64(seed = seed, index = 100 + k)
+    let x = words[(draw & 255) % 7]
+    let y = words[((draw >> 8) & 255) % 7]
+    let bit = if (draw >> 16) & 3 == 0 then Circuits.same(&c, x, y) else Circuits.less(&c, x, y, false)
+    // Without it nothing is asked.
+    if bit > Circuits.yes { c.room.push(&bits, bit ^ (u32((draw >> 20) & 1))) }
+  }
+  ask(&a, &c, bits.used())
+  let found = stack(Lists.List(bool))
+  let proof = stack(Lists.List(u32))
+  let answer = prove(&a.c, a.rows.used(), a.order.used(), a.roots.used(), 1000000, &found, &proof)
+  // The numbers of the three words that set all bits.
+  var count: u32 = 0
+  for number in 0..512u32 {
+    let gates = stack(Lists.List(bool))
+    let mark = a.arena.mark()
+    var next: u32 = 0
+    while Circuits.follow(&c, &gates, &c.room) bound 10 {
+      c.room.push(&gates, (number >> (next & 31)) & 1 == 1)
+      wrap(next += 1)
+    }
+    if all(for bit in bits.used() { Circuits.is_set(gates.used(), bit) }) { wrap(count += 1) }
+    a.arena.reset(mark)
+  }
+  let has_clash = any(for bit in bits.used() { any(for other in bits.used() { bit == other ^ 1 }) })
+  answer == (if has_clash then Solver.Answer.unknown else if count == 0 then .never else .found)
+  if answer == .never {
+    Solver.holds(&a.c, proof.used())
+    not Solver.holds(&a.c, proof.used()[0..sat(proof.count - 1)] else [])
+  }
+  if answer == .found { all(for bit in bits.used() { Circuits.is_set(found.used(), bit) }) }
+}

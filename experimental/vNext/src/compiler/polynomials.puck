@@ -29,6 +29,8 @@ export struct Sums {
   words: Lists.List(Word)
   terms: Lists.List(Term)
   parts: Lists.List(u32)
+  // Words whose product is 1, by their numbers, two and two.
+  inverses: Lists.List(u32)
   /// Whether the last [sum] or [product] gave a word that was there, and no gates say that it is that.
   found: bool
 }
@@ -250,14 +252,46 @@ positional fn multiply(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.S
         if first <= second { sat(i += 1) } else { sat(j += 1) }
         s.room.push(&s.parts, min(first, second))
       }
+      cancel(&s, at)
       add(&s, &to, Spans.since(at = at, end = s.parts.count), wrap(x.times * y.times))
       if to.terms.count > 2 * most_terms { return false }
     }
   }
   for y in other.terms.used() { add(&s, &to, y.of, wrap(y.times * one.plus)) }
-  to.plus = wrap(one.plus * other.plus)
+  to.plus = wrap(to.plus + one.plus * other.plus)
+  // A product of which all parts went away is a number.
+  for k in 0..to.terms.count {
+    let own = &to.terms.used()[k] else { break }
+    if own.of.count != 0 { continue }
+    to.plus = wrap(to.plus + own.times)
+    own.times = 0
+  }
   tidy(&to, a.count)
   return to.terms.count <= most_terms and not s.room.short
+}
+
+// Takes each two words whose product is 1 out of the parts from [at] on.
+positional fn cancel(s: &Sums, at: u32) {
+  for k in 0..s.inverses.count / 2 {
+    let one = s.inverses.get(2 * k) else { return }
+    let other = s.inverses.get(2 * k + 1) else { return }
+    while true bound nowhere {
+      let first = found_from(&s, at, one) else { break }
+      let second = found_from(&s, at, other) else { break }
+      let _ = s.parts.remove(max(first, second))
+      let _ = s.parts.remove(min(first, second))
+    }
+  }
+}
+
+positional fn found_from(s: &Sums, at: u32, word: u32) -> u32? {
+  return first(for k in at..max(at, s.parts.count) where (s.parts.get(k) else nowhere) == word { k })
+}
+
+/// Notes that the product of [a] and [b], two words of which nothing is known here yet, is 1.
+export positional fn invert(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span) {
+  s.room.push(&s.inverses, place(&s, &c, a))
+  s.room.push(&s.inverses, place(&s, &c, b))
 }
 
 // The word of [count] bits with the sum [of], added up from words that stand for its products, or `none` where one of

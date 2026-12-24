@@ -17,6 +17,7 @@ import Arenas
 import Audits
 import Bits
 import CaseProofs
+import ChainProofs
 import Circuits
 import Evaluator
 import Kinds
@@ -47,6 +48,10 @@ const most_steps: u32 = 200000
 /// The most steps of a proof ([Solver.solve]), and of a question on the way whether a word is one number.
 export const patience: u64 = 20000000
 const short_patience: u64 = 500000
+// The most steps of [ChainProofs.prove].
+const chain_patience: u64 = 4000000
+// So often in a row it may find nothing before it is asked no more.
+const most_falls: u32 = 2
 // The bytes for one question.
 const desk_bytes: u64 = 1 << 26
 // Numbers with more bits are multiplied and divided only where one of them is known.
@@ -144,6 +149,8 @@ export struct Walk {
   lines: Lists.List(Line)
   left: u32
   quick: u64                      // What [Most.quick] says.
+  closed: [u32]                   // The bits whose gates nobody looks at now ([ask_closed]).
+  falls: u32                      // How often [ChainProofs] found nothing, one time after another.
   why: Why                         // Why the code was not gone through to its end.
   tells: bool                      // Whether somebody wants to read the questions, as [files] with the names [called].
   called: [u8]
@@ -276,10 +283,18 @@ positional fn watched(
 }
 
 /// Has [w] be empty, in room from [room].
-export positional fn begin(w: &Walk, room: &Supplies.Supply, most: Most) {
-  w.c.room.open(&room.from)
+export positional fn begin(w: &Walk, room: &Supplies.Supply, most: Most) { begin_at(&w, &room, most, desk_for(&room)) }
+
+/// Memory for the questions of a walk, or of one after another ([begin_at]).
+export positional fn desk_for(room: &Supplies.Supply) -> &[u8] {
   // What a test on the stack has for it is less, and enough for a small question.
-  let desk = room([u8; desk_bytes], &room.from) else room([u8; desk_bytes >> 7], &room.from) else []
+  return room([u8; desk_bytes], &room.from) else room([u8; desk_bytes >> 7], &room.from) else []
+}
+
+/// Does what [begin] does, with [desk] for the questions, which holds nothing. To take so much for each of many small
+/// walks would cost more than they do.
+export positional fn begin_at(w: &Walk, room: &Supplies.Supply, most: Most, desk: &[u8]) {
+  w.c.room.open(&room.from)
   w.desk.over(desk)
   w.is_small = length(desk) < desk_bytes
   w.left = most_steps
@@ -403,51 +418,93 @@ export positional fn is_short(w: &Walk) -> bool {
 }
 
 // Puts a clause into [q] for each of [roots], which have to be set, and those of all gates that these and the word
-// [also] are made of. Returns the number of each gate among them, from 1.
-positional fn put_clauses(w: &Walk, q: &Solver.Clauses, roots: [u32], also: Spans.Span) -> &[u32] {
+// [also] are made of. [rows] gets these gates by their numbers in [q]. Returns the number of each gate among them, from
+// 1.
+positional fn put_clauses(
+  w: &Walk,
+  q: &Solver.Clauses,
+  roots: [u32],
+  also: Spans.Span,
+  rows: &Lists.List(ChainProofs.Row),
+) -> &[u32] {
   let places: &[u32] = q.room.zeros(w.c.gates.count)
   let order = stack(Lists.List(u32))
   for one in roots { reach(&q, places, &order, one) }
   for k in 0..also.count { reach(&q, places, &order, Circuits.at(&w.c, also, k)) }
   var next: u32 = 0
   while next < order.count bound nowhere {
-    let gate = w.c.gates.get(order.get(next) else 0) else Circuits.Gate()
+    let at = order.get(next) else 0
+    let gate = w.c.gates.get(at) else Circuits.Gate()
     sat(next += 1)
-    if gate.is == .both or gate.is == .differ {
+    if (gate.is == .both or gate.is == .differ) and not is_closed(&w, at) {
       reach(&q, places, &order, gate.a)
       reach(&q, places, &order, gate.b)
     }
   }
   q.count = sat(order.count + 1)
   for one in roots { if one != Circuits.yes { Solver.add(&q, [named(places, one)]) } }
+  q.room.push(&rows, ChainProofs.Row())
   for at in order.used() {
     let gate = w.c.gates.get(at) else Circuits.Gate()
-    let own = named(places, wrap(2 * at))
+    if gate.is == .input or is_closed(&w, at) {
+      q.room.push(&rows, ChainProofs.Row(is = .input, place = gate.place))
+      continue
+    }
     let a = named(places, gate.a)
     let b = named(places, gate.b)
-    if gate.is == .both {
-      Solver.add(&q, [own ^ 1, a])
-      Solver.add(&q, [own ^ 1, b])
-      Solver.add(&q, [own, a ^ 1, b ^ 1])
-    } else if gate.is == .differ {
-      Solver.add(&q, [own ^ 1, a, b])
-      Solver.add(&q, [own ^ 1, a ^ 1, b ^ 1])
-      Solver.add(&q, [own, a ^ 1, b])
-      Solver.add(&q, [own, a, b ^ 1])
-    }
+    q.room.push(&rows, ChainProofs.Row(is = gate.is, a = a, b = b, first = q.all.count, place = gate.place))
+    ChainProofs.put_gate(&q, named(places, wrap(2 * at)), Circuits.Gate(is = gate.is, a = a, b = b))
   }
   return places
 }
 
+positional fn is_closed(w: &Walk, gate: u32) -> bool {
+  return any(for one in w.closed { one >> 1 == gate })
+}
+
+/// Does what [ask] does with [closed] as bits that can be whatever they like. So little is looked at, and a question
+/// that has the answer no then has it all the more where they are what they are. Any other answer is none.
+export positional fn ask_closed(w: &Walk, bit: u32, closed: [u32]) -> Asked {
+  let was = w.closed
+  w.closed = closed
+  let made = ask(&w, bit, w.quick, Spans.Span())
+  w.closed = was
+  return if made.answer == .never then made else Asked(answer = .unknown, steps = made.steps, size = 0)
+}
+
 positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, also: Spans.Span) -> Asked {
   let lost = Asked(answer = .unknown, steps = 0, size = 0)
-  let places = put_clauses(&w, &q, roots, also)
+  let rows = stack(Lists.List(ChainProofs.Row))
+  let places = put_clauses(&w, &q, roots, also, &rows)
   let asked = stack(Lists.List(Spans.Span))
   if also.count != 0 { q.room.push(&asked, also) } else { q.room.push_all(&asked, w.params.used()) }
   if let had = kept_answer(&w, &q, asked.count, places, roots) { return had }
   let found = stack(Lists.List(bool))
   let proof = stack(Lists.List(u32))
-  let answer = Solver.solve(&q, most, &found, &proof)
+  var steps: u64 = 0
+  var answer: Solver.Answer = .unknown
+  // First the solver has a few steps, then the way along the places is tried, and then the solver has all that it may.
+  for turn in 0..3 {
+    if answer != .unknown or (turn != 0 and most <= w.quick) or (turn == 1 and w.falls >= most_falls) { continue }
+    let mark = w.desk.mark()
+    // What a search learns lies behind the clauses, and these may have to move for it.
+    let all = q.all
+    let bits = q.bits
+    answer = if turn == 1 then climbed(&w, &q, rows.used(), places, roots, &found, &proof)
+        else Solver.solve(&q, if turn == 0 then min(most, w.quick) else most, &found, &proof)
+    sat(steps += q.steps)
+    if turn == 1 { w.falls = if answer == .unknown then sat(w.falls + 1) else 0 }
+    if answer != .unknown or turn == 2 { continue }
+    // What it took is given back, so that the next one has all the memory.
+    let no_bits = stack(Lists.List(bool))
+    let no_proof = stack(Lists.List(u32))
+    found = no_bits
+    proof = no_proof
+    q.all = all
+    q.bits = bits
+    q.room.short = false
+    w.desk.reset(mark)
+  }
   if answer == .never and not Solver.holds(&q, proof.used()) { return lost }
   if answer == .never and w.tells { tell(&w, &q, places, roots, proof.used()) }
   let first = w.numbers.count
@@ -464,7 +521,31 @@ positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, al
     }
   }
   note_answer(&w, answer, proof.used(), first)
-  return Asked(answer = answer, steps = q.steps, size = proof.count)
+  return Asked(answer = answer, steps = steps, size = proof.count)
+}
+
+// Asks [ChainProofs]. The gates of the walk are in an order in which each stands behind those that it reads. What has a
+// proof of its own is no help there, and is one more thing to know at each place.
+positional fn climbed(
+  w: &Walk,
+  q: &Solver.Clauses,
+  rows: [ChainProofs.Row],
+  places: [u32],
+  roots: [u32],
+  found: &Lists.List(bool),
+  proof: &Lists.List(u32),
+) -> Solver.Answer {
+  let order = stack(Lists.List(u32))
+  for place in places { if place != 0 { q.room.push(&order, place) } }
+  let bits = stack(Lists.List(u32))
+  // Behind the question comes what holds, and then the facts.
+  let first = 1 + u64(w.here.held.count)
+  for k in 0..length(roots) {
+    if roots[k] == Circuits.yes { continue }
+    let is_shown = k >= first and (w.here.whys.get(k - first) else .types) == .proved
+    q.room.push(&bits, if is_shown then 0 else named(places, roots[k]))
+  }
+  return ChainProofs.prove(&q, rows, order.used(), bits.used(), chain_patience, &found, &proof)
 }
 
 // Has the question [q], to which [proof] is the answer, be read by others.
@@ -506,7 +587,7 @@ positional fn tell_whole(w: &Walk, bit: u32) {
     return
   }
   // The words of which a gate is among those that are asked about, with all their bits.
-  let first = put_clauses(&w, &q, roots.used(), nobody)
+  let first = put_clauses(&w, &q, roots.used(), nobody, stack(Lists.List(ChainProofs.Row)))
   let from = w.c.bits.count
   let words = stack(Lists.List(CaseProofs.Word))
   let kept = stack(Lists.List(Split))
@@ -518,7 +599,7 @@ positional fn tell_whole(w: &Walk, bit: u32) {
   let also = Spans.since(at = from, end = w.c.bits.count)
   q.all.clear()
   q.bits.clear()
-  let places = put_clauses(&w, &q, roots.used(), also)
+  let places = put_clauses(&w, &q, roots.used(), also, stack(Lists.List(ChainProofs.Row)))
   for by in kept.used() {
     let bits = stack(Lists.List(u32))
     for k in 0..by.word.count {
