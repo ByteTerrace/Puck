@@ -150,6 +150,7 @@ worlds need, so it retains every plan it has served.
 ### The disk
 
 Test the store before sweeping or writing. Linux must sync the root directory.
+A launch that may create the store also tries to sync the directory above it.
 Windows flushes renames through the file handle. While holding `open` exclusively,
 both a shared and an exclusive request on separate handles must report contention.
 On unsupported sync or locking, remove only the new lock file and empty directory
@@ -224,7 +225,8 @@ across worlds. The first tick to modify an uncopied page must copy it first.
 3. Under `lock`, recheck the predecessor of each entry. Retry on change.
    Rename `round` into place and sync it. If durability is uncertain,
    leave the index untouched and keep both saves.
-4. Write both copies of each entry or remove departing worlds. For `moved`
+4. Write both copies of each entry or remove departing worlds. Sync the
+   names of folders made for them up to the store. For `moved`
    entries, remove the old pair only after writing the new pair.
 5. Reclaim eligible saves as described below.
 

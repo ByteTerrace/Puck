@@ -11,6 +11,9 @@
 /// would only copy them again. No address of a block goes into another block or outlives its frame: it is an operand of
 /// calls and what a branch hands on, and nothing else.
 ///
+/// In a block the values lie as the members of a struct do in memory. So [StructCopies] copies a struct as a whole from
+/// one to the other, and not each member by itself.
+///
 /// Only functions that this module alone calls are changed. What the others are called with stays as `spec/abi.md`
 /// says.
 module Blocks
@@ -23,6 +26,7 @@ import Pir
 import Regions
 import Spans
 import Stores
+import StructCopies
 import Unused
 
 const nowhere: u32 = Pir.nowhere
@@ -35,13 +39,13 @@ const least_given: u32 = 8
 const most_looked: u32 = 32
 
 /// Some of the parameters of a function: a struct that goes by its address, or a single one.
-export struct Part { count: u32 = 0 words: u32 = 0 }
+export struct Part { count: u32 = 0 bytes: u32 = 0 }
 
 /// What a function takes and gives now.
 export struct Own {
   row: u32 = 0           // Its row in the module, from 1, or 0 for a function of another module.
   changes: bool = false
-  gives: u32 = 0         // The words that it writes where its caller says, or 0.
+  gives: u32 = 0         // The bytes that it writes where its caller says, or 0.
   parts: Spans.Span = Spans.Span()
   touches: bool = false  // It has blocks.
 }
@@ -49,10 +53,10 @@ export struct Own {
 // A block, or a place in another one that it was made in.
 export struct Block {
   pointer: u32 = nowhere  // The value that has its address, or [nowhere] for one in the frame.
-  words: u32 = 0
+  bytes: u32 = 0
   region: u32 = 0         // Where it was written, or where the first of its parts was, if that is further out.
   inside: u32 = 0         // The block that it is a part of, from 1, or 0.
-  shift: u32 = 0          // The words before it there.
+  shift: u32 = 0          // The bytes before it there.
   given: bool = false     // The caller of this function said where it is.
   flows: u32 = 0          // For one that a branch chose: what it chose from, from 1 in [Work.flows].
   goes_on: bool = false   // A branch chose it, so that its address lies in a value.
@@ -62,7 +66,7 @@ export struct Block {
   next: u32 = 0           // The one that became a part of the same block before it, or 0.
   first: u32 = nowhere    // The first and the last place in the code that has to do with it.
   last: u32 = 0
-  at: u32 = 0             // The words before it in the frame.
+  at: u32 = 0             // The bytes before it in the frame.
   turn: u32 = 0
 }
 
@@ -71,7 +75,7 @@ export struct Flow { from: u32 next: u32 }
 // Where a value lies.
 export struct Home {
   block: u32 = 0   // From 1, or 0 for a value of its own.
-  at: u32 = 0      // The words before it.
+  at: u32 = 0      // The bytes before it.
   region: u32 = 0  // Where that became so.
   proof: u32 = 0   // The step that proves something of it, and one more, or 0.
   like: u32 = 0    // The value without that proof.
@@ -90,8 +94,8 @@ export struct Read { value: u32 region: u32 calls: u32 before: u32 }
 // Values that were put into a block.
 export struct Built { values: Spans.Span block: u32 region: u32 }
 
-// Values that lie beside each other: so many, in how many words.
-struct Found { block: u32 = 0 at: u32 = 0 count: u32 = 0 words: u32 = 0 }
+// Values that lie beside each other: so many, in how many bytes, and how many registers they would take.
+struct Found { block: u32 = 0 at: u32 = 0 count: u32 = 0 bytes: u32 = 0 words: u32 = 0 }
 
 /// What the pass works in, and what stays of it for [again].
 export struct Work {
@@ -272,10 +276,21 @@ positional fn put_own(keys: &KeptSteps.Keys, w: &Work, own: Own) {
   keys.put(stack([if own.changes then 1 else 0]))
   if not own.changes { return }
   keys.put(stack([own.gives, own.parts.count]))
-  for part in own.parts.each(w.parts.used()) { keys.put(stack([part.count, part.words])) }
+  for part in own.parts.each(w.parts.used()) { keys.put(stack([part.count, part.bytes])) }
 }
 
+// How many registers a value of [type] takes.
 positional fn words_of(type: Pir.Type) -> u32 { return max((type.kind.bytes() * type.lanes + 7) / 8, 1) }
+
+positional fn bytes_of(type: Pir.Type) -> u32 { return max(type.kind.bytes() * type.lanes, 1) }
+
+// Where a value of [type] lies in a block behind one that ends at [end]: as a member does in a struct, so that what lies
+// beside each other in memory does so here and is copied as a whole. The place of all that follow from one is the same
+// wherever that is, if nothing between them has to be moved for this.
+positional fn place_for(type: Pir.Type, end: u32) -> u32 {
+  let align = max(type.kind.bytes(), 1)
+  return wrap((end + (align - 1)) / align * align)
+}
 
 // Says what [f] is to take and give. The members of a struct are parameters beside each other ([Pir.joins]).
 positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, own: &Own) {
@@ -283,25 +298,33 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
   let at = w.parts.count
   var k: u32 = 0
   while k < params.count bound nowhere {
-    var words = words_of((w.body.values[wrap(params.at + k)] else Pir.Value()).type)
+    let first = (w.body.values[wrap(params.at + k)] else Pir.Value()).type
+    var words = words_of(first)
+    var bytes = bytes_of(first)
     var count: u32 = 1
     while wrap(k + count) < params.count bound nowhere {
       let value = wrap(params.at + k + count)
       if not Pir.joins(&w.body, value) { break }
-      wrap(words += words_of((w.body.values[value] else Pir.Value()).type))
+      let type = (w.body.values[value] else Pir.Value()).type
+      wrap(words += words_of(type))
+      bytes = wrap(place_for(type, bytes) + bytes_of(type))
       wrap(count += 1)
     }
     let by_address = words >= least and count > 1
     if by_address { own.changes = true }
-    c.rows.push(&w.parts, if by_address then Part(count = count, words = words) else Part(count = 1))
+    c.rows.push(&w.parts, if by_address then Part(count = count, bytes = bytes) else Part(count = 1))
     wrap(k += if by_address then count else 1)
   }
   own.parts = Spans.since(at = at, end = w.parts.count)
   var words: u32 = 0
+  var bytes: u32 = 0
   let gives = f.gives.of(m.outcomes.used()) else []
-  for one in gives { wrap(words += words_of(one.type)) }
+  for one in gives {
+    wrap(words += words_of(one.type))
+    bytes = wrap(place_for(one.type, bytes) + bytes_of(one.type))
+  }
   if words >= least_given {
-    own.gives = words
+    own.gives = bytes
     own.changes = true
   }
 }
@@ -461,8 +484,10 @@ positional fn lay(c: &Edited.Code, w: &Work, homes: &[Home], values: [u32], bloc
   if let own = &w.blocks.used()[wrap(block - 1)] { if own.values.count == 0 { own.values = c.list(values) } }
   for v in values {
     if let there = &w.blocks.used()[wrap(root - 1)] { there.left = sat(there.left + (w.left[v] else 0)) }
+    let type = c.type(v)
+    here = place_for(type, here)
     homes[v] = Home(block = block, at = here, region = region) else { return }
-    wrap(here += words_of(c.type(v)))
+    wrap(here += bytes_of(type))
   }
 }
 
@@ -479,7 +504,7 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
     let value = c.fresh(pointer, nowhere, "given", 0)
     c.room.push(&params, value)
     c.room.push(&rows, Pir.Param())
-    w.out = add_block(&c, &w, Block(pointer = value, words = own.gives, given = true))
+    w.out = add_block(&c, &w, Block(pointer = value, bytes = own.gives, given = true))
   }
   // Where each parameter that is left stands now.
   let places: &[u32] = c.room.zeros(length(was))
@@ -494,8 +519,8 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
     } else {
       let value = c.fresh(pointer, first, "'block", 0)
       c.room.push(&params, value)
-      c.room.push(&rows, Pir.Param(holds = wrap(8 * part.words)))
-      let made = add_block(&c, &w, Block(pointer = value, words = part.words))
+      c.room.push(&rows, Pir.Param(holds = part.bytes))
+      let made = add_block(&c, &w, Block(pointer = value, bytes = part.bytes))
       lay(&c, &w, &w.homes, was[k..][0..part.count] else [], made, 0, 0)
       for i in k..wrap(k + part.count) {
         let member = was[i] else { break }
@@ -620,7 +645,7 @@ positional fn param_before(w: &Work, nth: u32) -> u32 {
   return wrap((w.body.regions[0] else Pir.Region()).params.at + nth)
 }
 
-// Has the step [step] read or write at [at] words in [block], which its operand [nth] is to say.
+// Has the step [step] read or write at [at] bytes in [block], which its operand [nth] is to say.
 positional fn point_at(c: &Edited.Code, w: &Work, step: u32, nth: u32, block: u32, at: u32) {
   c.room.push(&w.uses, Use(step = step, block = block))
   c.room.push(&w.spots, Spot(step = step, nth = nth, block = block, at = at))
@@ -666,18 +691,36 @@ positional fn beside_in(c: &Edited.Code, homes: [Home], values: [u32], at: u32, 
   var found = Found(block = first.block, at = first.at)
   for v in values {
     let next = homes[v] else { break }
-    if next.block != first.block or next.at != wrap(first.at + found.words) { break }
+    let type = c.type(v)
+    if next.block != first.block or next.at != place_for(type, wrap(first.at + found.bytes)) { break }
     if asks and not c.within(at, next.region) { break }
     wrap(found.count += 1)
-    wrap(found.words += words_of(c.type(v)))
+    wrap(found.words += words_of(type))
+    found.bytes = wrap(next.at - first.at + bytes_of(type))
   }
   return found
+}
+
+// [found] with those of [values] only that lie to each other behind [to] as they do there.
+positional fn alike(c: &Edited.Code, found: Found, values: [u32], to: u32) -> Found {
+  var made = Found(block = found.block, at = found.at)
+  let first = place_for(c.type(values[0] else nowhere), to)
+  for k in 0..found.count {
+    let type = c.type(values[k] else nowhere)
+    let here = place_for(type, wrap(found.at + made.bytes))
+    let there = place_for(type, wrap(first + made.bytes))
+    if wrap(here - found.at) != wrap(there - first) { break }
+    wrap(made.count += 1)
+    wrap(made.words += words_of(type))
+    made.bytes = wrap(here - found.at + bytes_of(type))
+  }
+  return made
 }
 
 // Whether [found] is all of a block in the frame that has no other place yet.
 positional fn is_free(w: &Work, found: Found) -> bool {
   let one = block(&w, found.block)
-  return found.block != 0 and found.at == 0 and found.words == one.words and one.pointer == nowhere and one.inside == 0
+  return found.block != 0 and found.at == 0 and found.bytes == one.bytes and one.pointer == nowhere and one.inside == 0
 }
 
 // The block that [number] is a part of, and where it begins there.
@@ -703,9 +746,11 @@ positional fn fill(c: &Edited.Code, w: &Work, into: u32, start: u32, values: [u3
   var k: u32 = 0
   while k < length(values) bound nowhere {
     let value = values[k] else { return }
-    let found = beside(&c, &w, values[k..], at)
+    here = place_for(c.type(value), here)
+    let near = beside(&c, &w, values[k..], at)
+    let found = alike(&c, near, values[k..], here)
     let is_own = side == nowhere or found.block == known or block(&w, found.block).region == side
-    if is_free(&w, found) and is_own and whole(&w, into).block != found.block {
+    if found.count == near.count and is_free(&w, found) and is_own and whole(&w, into).block != found.block {
       let one = &w.blocks.used()[found.block - 1] else { return }
       one.inside = into
       one.shift = here
@@ -718,33 +763,34 @@ positional fn fill(c: &Edited.Code, w: &Work, into: u32, start: u32, values: [u3
       if let there = &w.blocks.used()[wrap(root - 1)] { there.left = sat(there.left + left) }
       let since = one.region
       if let around = &w.blocks.used()[into - 1] { if encloses(&c, since, around.region) { around.region = since } }
-      wrap(here += found.words)
+      wrap(here += found.bytes)
       wrap(k += found.count)
       continue
     }
     if is_in_place(&w, found, into, here) {
-      wrap(here += found.words)
+      wrap(here += found.bytes)
       wrap(k += found.count)
       continue
     }
-    if found.words >= 4 {
+    if found.bytes >= 32 {
       copy(&c, &w, found, into, here, at)
-      wrap(here += found.words)
+      wrap(here += found.bytes)
       wrap(k += found.count)
       continue
     }
-    if put_constants(&c, &w, values[k..], into, here, at) {
-      wrap(here += 4)
-      wrap(k += 4)
+    let constants = put_constants(&c, &w, values[k..], into, here, at)
+    if constants != 0 {
+      wrap(here += 32)
+      wrap(k += constants)
       continue
     }
     put(&c, &w, read(&c, &w, value, at, calls), into, here, at)
-    wrap(here += words_of(c.type(value)))
+    wrap(here += bytes_of(c.type(value)))
     wrap(k += 1)
   }
 }
 
-// Whether [found] lies at [to] words in [into] already.
+// Whether [found] lies at [to] bytes in [into] already.
 positional fn is_in_place(w: &Work, found: Found, into: u32, to: u32) -> bool {
   if found.block == 0 { return false }
   let one = whole(&w, found.block)
@@ -758,41 +804,52 @@ positional fn goes_on(w: &Work, number: u32) {
   if let one = &w.blocks.used()[wrap(root - 1)] { one.goes_on = true }
 }
 
-// Writes [value] at [to] words in [into], before the step [at].
+// Writes [value] at [to] bytes in [into], before the step [at].
 positional fn put(c: &Edited.Code, w: &Work, value: u32, into: u32, to: u32, at: u32) {
   let step = c.add(Pir.Step(op = .store, mark = c.step(at).mark), [value, nowhere], c.no_values(), at)
   point_at(&c, &w, step, 1, into, to)
 }
 
-// Copies the words of [found] to [to] in [into], four at once as long as there are so many.
+// Copies the bytes of [found] to [to] in [into], as many at once as a register holds.
 positional fn copy(c: &Edited.Code, w: &Work, found: Found, into: u32, to: u32, at: u32) {
   var k: u32 = 0
-  while k < found.words bound nowhere {
-    let four = found.words - k >= 4
-    let type = if four then Pir.vector(kind = .u64, lanes = 4) else Pir.single(kind = .u64)
-    let made = c.fresh(type, nowhere, "copied", wrap(w.spots.count + 1))
+  while k < found.bytes bound nowhere {
+    let piece = StructCopies.piece_of(wrap(found.bytes - k))
+    let made = c.fresh(StructCopies.type_of(piece), nowhere, "copied", wrap(w.spots.count + 1))
     let step = c.add(Pir.Step(op = .load, mark = c.step(at).mark), [nowhere], [made], at)
     point_at(&c, &w, step, 0, found.block, wrap(found.at + k))
     put(&c, &w, made, into, wrap(to + k), at)
-    wrap(k += if four then 4 else 1)
+    wrap(k += piece)
   }
 }
 
-// Writes the first four of [values] at once if they are constants of a word each. Returns whether it did.
-positional fn put_constants(c: &Edited.Code, w: &Work, values: [u32], into: u32, to: u32, at: u32) -> bool {
-  let first = values[0..4] else { return false }
+// Puts the first of [values] into the 32 bytes of [into] from [to] on, if these are constants that fill them, as one
+// constant. Returns how many they are, or 0.
+positional fn put_constants(c: &Edited.Code, w: &Work, values: [u32], into: u32, to: u32, at: u32) -> u32 {
   let bits = stack([u128; 4])
-  for k in 0..4 {
-    let step = c.step(c.maker(first[k]))
-    let type = c.type(first[k])
-    if step.op != .constant or type.kind.is_float() or type.lanes != 1 or words_of(type) != 1 { return false }
-    bits[k] = c.numbers.get(step.extra.at) else { return false }
+  var end: u32 = 0
+  var count: u32 = 0
+  while end < 32 bound 64 {
+    let value = values[count] else { return 0 }
+    let step = c.step(c.maker(value))
+    let type = c.type(value)
+    let place = wrap(place_for(type, wrap(to + end)) - to)
+    let bytes = bytes_of(type)
+    if step.op != .constant or type.kind.is_float() or type.lanes != 1 or bytes > 8 or place + bytes > 32 { return 0 }
+    let number = c.numbers.get(step.extra.at) else { return 0 }
+    let own = number & ((u128(1) << (8 * bytes)) - 1)
+    // What lies at an address that is no multiple of its size goes over into the next word.
+    if place % 8 + bytes > 8 { return 0 }
+    bits[place / 8] = bits[place / 8] | (own << (8 * (place % 8))) else { return 0 }
+    end = place + bytes
+    count += 1
   }
+  if count < 2 { return 0 }
   let made = c.fresh(Pir.vector(kind = .u64, lanes = 4), nowhere, "four", wrap(w.spots.count + 1))
   let row = Pir.Step(op = .constant, extra = c.room.put_all(&c.numbers, bits), mark = c.step(at).mark)
   let _ = c.add(row, c.no_values(), [made], at)
   put(&c, &w, made, into, to, at)
-  return true
+  return count
 }
 
 positional fn words_in(c: &Edited.Code, values: [u32]) -> u32 {
@@ -801,10 +858,17 @@ positional fn words_in(c: &Edited.Code, values: [u32]) -> u32 {
   return words
 }
 
+positional fn bytes_in(c: &Edited.Code, values: [u32]) -> u32 {
+  var bytes: u32 = 0
+  for v in values { bytes = wrap(place_for(c.type(v), bytes) + bytes_of(c.type(v))) }
+  return bytes
+}
+
 // A block that has [values] beside each other, for the step [at]: one that is there, or a new one.
 positional fn holding(c: &Edited.Code, w: &Work, values: [u32], at: u32) -> Found {
   let found = beside(&c, &w, values, at)
-  if found.count == length(values) { return found }
+  // Whoever gets its address counts from there.
+  if found.count == length(values) and alike(&c, found, values, 0).count == found.count { return found }
   for k in 0..min(w.built.count, most_looked) {
     let one = w.built.get(wrap(w.built.count - 1 - k)) else { break }
     if one.values.count == length(values) and c.within(at, one.region) and c.listed(one.values) == values {
@@ -812,8 +876,7 @@ positional fn holding(c: &Edited.Code, w: &Work, values: [u32], at: u32) -> Foun
     }
   }
   let region = c.place(at).region
-  let words = words_in(&c, values)
-  let made = add_block(&c, &w, Block(words = words, region = region))
+  let made = add_block(&c, &w, Block(bytes = bytes_in(&c, values), region = region))
   fill(&c, &w, made, 0, values, at, nowhere, 0)
   lay(&c, &w, &w.others, values, made, 0, region)
   c.room.push(&w.built, Built(values = c.list(values), block = made, region = region))
@@ -831,7 +894,7 @@ positional fn call(c: &Edited.Code, w: &Work, at: u32) {
   let region = c.place(at).region
   if own.gives != 0 {
     let gives = c.room.copy(c.gives(at))
-    let made = add_block(&c, &w, Block(words = own.gives, region = region))
+    let made = add_block(&c, &w, Block(bytes = own.gives, region = region))
     c.room.push(&reads, address(&c, &w, made, 0, at))
     lay(&c, &w, &w.homes, gives, made, 0, region)
     c.set_gives(at, c.no_values())
@@ -850,6 +913,37 @@ positional fn call(c: &Edited.Code, w: &Work, at: u32) {
   c.set_reads(at, reads.used())
 }
 
+// How many of [values], from the first on, a step takes by one address: a call as a struct, the end of the function as
+// what it gives, or a branch that hands them on to such a one, [depth] branches further in.
+positional fn taken_whole(c: &Edited.Code, w: &Work, values: [u32], depth: u32) -> u32 depth 5 bound 4096 {
+  let first = values[0] else { return 0 }
+  for k in (w.read_from[first] else 0)..(w.read_from[u64(first) + 1] else 0) {
+    let at = w.readers[k] else { break }
+    let step = c.step(at)
+    let reads = c.reads(at)
+    let from: u64 = first_position(for v in reads where v == first) else { continue }
+    var count: u32 = 0
+    if step.op == .call {
+      var next: u64 = 0
+      let own = w.all[step.symbol] else Own()
+      for part in (if own.changes then own.parts else Spans.Span()).each(w.parts.used()) {
+        if next == from and part.count > 1 { count = part.count }
+        next = sat(next + part.count)
+      }
+    } else if step.op == .leave and w.out != 0 {
+      count = u32(clamp(length(reads) - from, 0, 1 << 20))
+    } else if step.op == .yield and depth < 4 {
+      let up = owner(&c, at)
+      count = taken_whole(&c, &w, c.gives(up)[from..] else [], depth + 1) else 0
+    }
+    if count < 2 or count > length(values) { continue }
+    let there = reads[from..][0..count] else { continue }
+    if there != values[0..count] { continue }
+    if words_in(&c, values[0..count]) >= least { return count }
+  }
+  return 0
+}
+
 // Has the branch [at] hand on values that lie beside each other as a block: one that both sides write, or the address of
 // the one that a side has already.
 positional fn join(c: &Edited.Code, w: &Work, at: u32) {
@@ -859,7 +953,8 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
   let one = c.room.copy(c.reads(ends[0]))
   let two = c.room.copy(c.reads(ends[1]))
   let gives = c.room.copy(c.gives(at))
-  if not any(for v in one { home(&w, v).block != 0 }) and not any(for v in two { home(&w, v).block != 0 }) {
+  let is_simple = not any(for v in one { home(&w, v).block != 0 }) and not any(for v in two { home(&w, v).block != 0 })
+  if is_simple and not any(for k in 0..length(gives) { (taken_whole(&c, &w, gives[k..], 0) else 0) != 0 }) {
     for end in ends { pass_by(&c, &w, end) }
     return
   }
@@ -872,9 +967,20 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
   while k < length(gives) bound nowhere {
     let first = beside(&c, &w, one[k..] else [], ends[0])
     let second = beside(&c, &w, two[k..] else [], ends[1])
-    let count = max(first.count, second.count)
+    var count = max(first.count, second.count)
     let words = max(first.words, second.words)
     if words < least {
+      let all = taken_whole(&c, &w, gives[k..], 0) else 0
+      if all != 0 and all >= count {
+        // Whoever takes them wants them in a block, so each side writes it.
+        let results = gives[k..][0..all] else []
+        let made = add_block(&c, &w, Block(bytes = bytes_in(&c, results), region = region))
+        fill(&c, &w, made, 0, one[k..][0..all] else [], ends[0], step.region, 0)
+        fill(&c, &w, made, 0, two[k..][0..all] else [], ends[1], step.other, 0)
+        lay(&c, &w, &w.homes, results, made, 0, region)
+        wrap(k += all)
+        continue
+      }
       c.room.push(&left, read(&c, &w, one[k] else nowhere, ends[0], w.ended[ends[0]] else 0))
       c.room.push(&right, read(&c, &w, two[k] else nowhere, ends[1], w.ended[ends[1]] else 0))
       c.room.push(&kept, gives[k])
@@ -925,10 +1031,14 @@ positional fn join(c: &Edited.Code, w: &Work, at: u32) {
       }
       c.room.push(&w.flows, Flow(from = a.block, next = 0))
       c.room.push(&w.flows, Flow(from = b.block, next = w.flows.count))
-      let made = add_block(&c, &w, Block(pointer = value, words = words, region = region, flows = w.flows.count))
+      let made = add_block(
+        &c,
+        &w,
+        Block(pointer = value, bytes = bytes_in(&c, results), region = region, flows = w.flows.count),
+      )
       lay(&c, &w, &w.homes, results, made, 0, region)
     } else {
-      let made = add_block(&c, &w, Block(words = words, region = region))
+      let made = add_block(&c, &w, Block(bytes = bytes_in(&c, results), region = region))
       // A block from before the branch comes first, so that what the other side has of it stays where it is.
       let taken = if is_second and not second_there then second.block else 0
       if taken != 0 { fill(&c, &w, made, 0, twos, ends[1], step.other, taken) }
@@ -948,11 +1058,12 @@ positional fn is_moved(c: &Edited.Code, w: &Work, number: u32, values: [u32]) ->
   var at: u32 = 0
   for v in values {
     let other = w.others[v] else Home()
+    at = place_for(c.type(v), at)
     for one in stack([home(&w, v), other]) {
       let there = whole(&w, one.block)
       if one.block != 0 and there.block == number and wrap(there.at + one.at) != at { return true }
     }
-    wrap(at += words_of(c.type(v)))
+    wrap(at += bytes_of(c.type(v)))
   }
   return false
 }
@@ -1083,14 +1194,14 @@ positional fn settle(c: &Edited.Code, w: &Work) {
       }
     }
   }
-  let words = pack(&c, &w, now)
-  if words != 0 {
+  let bytes = pack(&c, &w, now)
+  if bytes != 0 {
     let zero = c.fresh(Pir.single(kind = .u64), nowhere, "blocks'zero", 0)
     let first = c.ends(0).first
     let mark = c.step(first).mark
     let row = Pir.Step(op = .constant, extra = c.lanes_of(0, Pir.single(kind = .u64)), mark = mark)
     let _ = c.add(row, c.no_values(), [zero], first)
-    let _ = c.add(Pir.Step(op = .stack, mark = mark, number = 8 * i64(words)), [zero], [w.area], first)
+    let _ = c.add(Pir.Step(op = .stack, mark = mark, number = i64(bytes)), [zero], [w.area], first)
   }
   for spot in w.spots.used() {
     let found = whole(&w, spot.block)
@@ -1098,7 +1209,7 @@ positional fn settle(c: &Edited.Code, w: &Work) {
     let place = u64(c.step(spot.step).operands.at) + spot.nth
     c.operands.used()[place] = if root.pointer == nowhere then w.area else root.pointer else { return }
     let row = &c.steps.used()[spot.step] else { return }
-    row.number = 8 * i64(wrap(root.at + found.at + spot.at))
+    row.number = i64(wrap(root.at + found.at + spot.at))
   }
 }
 
@@ -1113,7 +1224,7 @@ positional fn reach(c: &Edited.Code, one: &Block, at: u32, starts: [u32], ends: 
 }
 
 // Puts the blocks in the frame, in the order in which they are written, each at the lowest place that is free as long as
-// it is needed. Returns how many words they take. [count] is the last place in the code.
+// it is needed. Returns how many bytes they take. [count] is the last place in the code.
 positional fn pack(c: &Edited.Code, w: &Work, count: u32) -> u32 {
   // By the first place that has to do with them.
   let heads: &[u32] = c.room.zeros(u64(count) + 1)
@@ -1144,14 +1255,14 @@ positional fn pack(c: &Edited.Code, w: &Work, count: u32) -> u32 {
         again = false
         for other in open.used() {
           let there = block(&w, other)
-          if there.at < wrap(place + one.words) and place < wrap(there.at + there.words) {
-            place = wrap(there.at + there.words)
+          if there.at < wrap(place + one.bytes) and place < wrap(there.at + there.bytes) {
+            place = wrap(there.at + there.bytes + 7) & ~7u32
             again = true
           }
         }
       }
       one.at = place
-      most = max(most, wrap(place + one.words))
+      most = max(most, wrap(place + one.bytes + 7) & ~7u32)
       c.room.push(&open, number)
       number = nexts[number] else 0
     }
