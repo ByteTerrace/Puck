@@ -1,0 +1,12 @@
+module WideShift
+const end: u256 = greatest(u256)
+const high: u256 = end << 1
+const bits: u256 = 3u256 << 255
+const low: i256 = 1i256 << 255
+const zero: u256 = bits << 1
+fn twice(x: u256) -> u256 { return x << 1 }
+example {
+  high == end - 1 and twice(x = end) == high
+  bits == 1u256 << 255 and zero == 0
+  low == least(i256)
+}

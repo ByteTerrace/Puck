@@ -7,9 +7,6 @@ const bad: i256 = least(i256) - 1 // says R001
 module Narrow
 const bad: i256 = greatest(u256) // says R001
 
-module Shift
-const bad: u256 = greatest(u256) << 1 // says R001
-
 module Trap
 const bad: u256 = 1u256 << greatest(u256) // says R004
 

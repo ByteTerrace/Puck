@@ -472,11 +472,7 @@ positional fn result(op: Pir.Op, mode: Pir.Mode, x: u256, y: u256) -> u256? {
   }
   if op == .divide and y != 0 { return x / y }
   if op == .remainder and y != 0 { return x % y }
-  if op == .shift_left and y < 256 {
-    let made: u256 = x << y
-    if mode == .proved and made >> y != x { return none }
-    return made
-  }
+  if op == .shift_left and y < 256 { return x << y }
   if op == .shift_right and y < 256 { return x >> y }
   if op == .bits_and { return x & y }
   if op == .bits_or { return x | y }
@@ -513,6 +509,9 @@ positional fn folded(
   node: u32,
 ) -> Checking.Found {
   if a.kind == .u256 { return fold_unsigned(&c, op, mode, a, b, node) }
+  if op == .shift_left and a.kind == .i256 and b.range.low >= 0 and b.range.low < 256 {
+    return c.number(.i256, a.range.low << b.range.low, b.after)
+  }
   let made = Bounds.number(op, a.range.low, b.range.low) else {
     return TellTypes.wrong(&c, node, .R001, "This result is outside the range of `i256`.")
   }
