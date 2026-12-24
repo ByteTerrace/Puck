@@ -528,11 +528,23 @@ fn say(s: &Session, source: u32, code: Said.Code, start: u32, end: u32, text: [u
   b = empty
   b.source = from.text
   let item = if code == .N013 then item_around(&file_at(from.file)[0].tree, start) else Grammar.Span(0, 0)
-  let _ = b.supply.run(from = &s.room.from, work = () {
+  let fits = b.supply.run(from = &s.room.from, work = () {
     Said.tell(&b, code, start, end, text, first, second)
     if item.end > 0 { Said.more(&b, item.start, item.end, "\nplaceholder: ") }
   })
+  if not fits { s.room.mark_short() return }
   tell(&s, source, b.mistakes.used(), b.edits.used(), b.words.used())
+}
+
+// A diagnostic that did not fit must not turn a failed check into a success.
+example {
+  let s = stack(Session)
+  s.arena.over(stack([u8; size(Source)]))
+  s.room.open(&s.arena.source)
+  let sources = room([Source; 1], &s.arena.source) else { return }
+  s.sources = Lists.List(memory = sources, count = 1)
+  s.say(source = 0, code = .N002, start = 0, end = 0, text = "Duplicate name", first = "", second = "")
+  s.room.short
 }
 
 const conflicts: [u8] = "Module name `{a}` conflicts with a standard-library module\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
@@ -1683,8 +1695,8 @@ positional fn all_apart(mends: [Said.Edit], taken: [Said.Edit]) -> bool {
   return true
 }
 
-/// Checks the comments of the sources that the caller named.
-export fn check_comments(s: &Session) {
+/// Checks the comments of the sources that the caller named. Returns `false` if the messages did not fit.
+export fn check_comments(s: &Session) -> bool {
   let tops: &[Comments.Top] = s.room.zeros(u64(s.parts.count) + s.beyond.count)
   for k in 0..s.beyond.count {
     let one = s.beyond.get(k) else { break }
@@ -1702,6 +1714,7 @@ export fn check_comments(s: &Session) {
     if not from.named { continue }
     let book = stack(Said.Book)
     Comments.check(room = &s.room, file = from.file, tops = tops, book = &book)
+    if s.room.short { return false }
     for one in book.mistakes.used() {
       let message = Message(
         source = k,
@@ -1713,6 +1726,7 @@ export fn check_comments(s: &Session) {
       s.room.push(&s.messages, message)
     }
   }
+  return not s.room.short
 }
 
 const failed_example: [u8] = "Example failed\nnote: {a}"

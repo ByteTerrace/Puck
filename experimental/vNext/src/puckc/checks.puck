@@ -95,8 +95,7 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
   for _ in 0..most_rounds {
     let s = stack(Sessions.Session)
     if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return false }
-    if not s.check() { return false }
-    s.check_comments()
+    if not s.check() or not s.check_comments() { return false }
     s.settle()
     var is_changed = false
     for k in 0..s.sources.count {

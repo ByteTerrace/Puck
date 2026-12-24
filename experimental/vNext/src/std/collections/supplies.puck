@@ -11,7 +11,7 @@
 ///     let fits = job.supply.run(from = &arena.source, work = () { job.read(text) })
 ///     if not fits { return none }
 ///
-/// Nothing is lost in silence. The checker refuses a call of [run] whose result nobody uses (`T022`). A supply gives
+/// Check the result of [run]. It restores the previous supply, so `let _ =` would lose a shortage. A supply gives
 /// memory only during a [run], or once it is [open]: otherwise the first list that has to grow ends the program with a
 /// fault that names `supply_outside_a_run`, also where there is memory enough, so the first try finds it.
 ///

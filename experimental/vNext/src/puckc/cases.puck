@@ -208,7 +208,7 @@ export positional fn try_all(s: &Sessions.Session, told: &Tried.Told) -> bool {
     let from = s.sources.get(part.source) else { continue }
     if from.named and not s.test(k, not is_wrong, &told) { return false }
   }
-  s.check_comments()
+  if not s.check_comments() { return false }
   s.settle()
   return true
 }
@@ -292,11 +292,10 @@ positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Sess
     Workspace.replace(&l, path, now)
     let s = stack(Sessions.Session)
     let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
-    if not is_open or not s.check() {
+    if not is_open or not s.check() or not s.check_comments() {
       put(&m, &to, "the system gives no memory to check what its edits made\n")
       break
     }
-    s.check_comments()
     s.settle()
     let left = errors(&m, &s)
     var is_last = length(left) == 0 or round + 1 == most_rounds or s.stops.count > 0

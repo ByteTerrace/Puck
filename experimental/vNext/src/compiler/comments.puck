@@ -667,7 +667,7 @@ export fn check(room: &Supplies.Supply, file: u64, tops: [Top], book: &Said.Book
   c.book = empty
   c.book.source = tree.tokens.source
   let count = length(tree.tokens.kinds)
-  let _ = c.book.supply.run(from = &room.from, work = () {
+  let fits = c.book.supply.run(from = &room.from, work = () {
     let above: &[bool] = room.zeros(count)
     let beside: &[bool] = room.zeros(count)
     mark(&tree, &above, &beside)
@@ -679,6 +679,7 @@ export fn check(room: &Supplies.Supply, file: u64, tops: [Top], book: &Said.Book
       if length(tree.lost) == 0 { read(&c, &room, i, text, start) }
     }
   })
+  if not fits { room.mark_short() return }
   book = c.book
 }
 
@@ -691,11 +692,12 @@ export fn links(room: &Supplies.Supply, file: u64, tops: [Top]) -> [Linked] {
   c.tops = tops
   c.here_for = nowhere
   c.book.source = tree.tokens.source
-  let _ = c.book.supply.run(from = &room.from, work = () {
+  let fits = c.book.supply.run(from = &room.from, work = () {
     for i in 0..length(tree.tokens.kinds) {
       let text = tree.tokens.trivia(i)
       if length(text) >= 3 { read(&c, &room, i, text, tree.tokens.gap(i)) }
     }
   })
+  if not fits { room.mark_short() return [] }
   return c.links.used()
 }
