@@ -283,7 +283,7 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32) {
     return
   }
   let what = if is_name then c.meant(give.node) else Checking.Meaning()
-  if what.means == .later { c.stop(what.why, give.node) }
+  if what.means == .later { c.follow(what.why, give.node) }
   let to = c.functions.get(what.at) else Checking.Function(outside = "")
   let parts = takes(&c, give.type)
   let params = c.params_of(to.params)

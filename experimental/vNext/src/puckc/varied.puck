@@ -1,0 +1,633 @@
+/// Edits as authors make them, for `puckc edits`. Each is made of the texts of a program alone, without a check, so
+/// some leave no program: whoever asks for one finds out, and asks for another.
+///
+/// An edit of what most programs have in few places first puts that there ([Edit.before]), and then changes it.
+raw module Varied
+import Alterations
+import Files
+import Grammar
+import Lists
+import Pages
+import Pir
+import Supplies
+import Symbols
+import Texts
+import Views
+import Words
+
+const nowhere: u32 = Pir.nowhere
+
+/// What an edit changes.
+export enum Kind: u32 {
+  comment = 0
+  blank = 1
+  local = 2                /// The name of a variable,
+  private = 3              /// of a function that no other module sees,
+  exported = 4             /// and of one that others call, there too.
+  moved = 5                /// The path of a file.
+  literal = 6              /// A constant, written as another literal,
+  sum = 7                  /// as a sum,
+  call = 8                 /// and as what a function gives, always with the same value.
+  called_body = 9          /// The body of a function that a constant calls, which gives the same,
+  called_value = 10        /// or something else.
+  value = 11               /// The value of a constant.
+  body = 12                /// A number in a function.
+  signature = 13           /// A function that takes one argument more, with all its calls.
+  added = 14
+  removed = 15
+  fact = 16                /// What a function says of its arguments behind `where`,
+  range = 17               /// and the range of one.
+  identity = 18            /// Whether the code of others uses an `identity` of the functions that they call.
+}
+
+/// The names of the [Kind]s.
+export const names: [[u8]] = [
+  "comment",
+  "blank",
+  "local",
+  "private",
+  "exported",
+  "moved",
+  "literal",
+  "sum",
+  "call",
+  "called-body",
+  "called-value",
+  "value",
+  "body",
+  "signature",
+  "added",
+  "removed",
+  "fact",
+  "range",
+  "identity",
+]
+
+/// A source of the program. Edits are made in those that are [named], and no file of the standard library moves.
+export struct File { path: [u8] = "" text: [u8] = "" named: bool = false standard: bool = false }
+
+/// The files before the edit, if that puts something there first, and after it. [said] tells what it changes.
+export struct Edit { before: [File] after: [File] said: [u8] }
+
+/// What the edits are made with. The texts are from [room]. [seed] decides which edits come.
+export struct Maker { room: Supplies.Supply by: ptr seed: u64 count: u32 }
+
+/// A number below [end], and another one each time.
+export positional fn draw(w: &Maker, end: u32) -> u32 {
+  var x = max(w.seed, 1)
+  x = x ^ (x >> 12)
+  x = x ^ wrap(x << 25)
+  x = x ^ (x >> 27)
+  w.seed = x
+  let mixed: u64 = wrap(x * 0x2545F4914F6CDD1D)
+  return wrap(u32((mixed >> 32) % max(end, 1)))
+}
+
+// ---- A file
+
+// A file that is read, with its module.
+struct Page { at: u32 = 0 file: u64 = 0 module: u32 = nowhere text: [u8] = "" name: [u8] = "" }
+
+positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
+  return view_from_pointer(&[Files.File], ptr(at), 1)
+}
+
+positional fn close(p: &Page) {
+  if p.file != 0 { tree_at(p.file)[0].arena.close() }
+  p.file = 0
+}
+
+// Reads the file [at] of [files], if it has a module.
+positional fn open(w: &Maker, p: &Page, files: [File], at: u32) -> bool {
+  let from = files[at] else { return false }
+  p = Page(at = at, text = from.text)
+  p.file = u64(Files.read(source = from.text, asked = .tree, by = &Pages.System(w.by)))
+  if p.file == 0 { return false }
+  let tree = &tree_at(p.file)[0].tree
+  var node: u32 = 1
+  while node < tree.node(0).next bound nowhere {
+    if tree.kind(node) == .Module {
+      p.module = node
+      p.name = w.room.copy(Symbols.word(&tree, node, 1))
+      if p.name == "module" { p.name = w.room.copy(Symbols.word(&tree, node, 2)) }
+      return true
+    }
+    node = tree.node(node).next
+  }
+  close(&p)
+  return false
+}
+
+// One of the nodes of the module of [p] for which [is] holds, or [nowhere].
+positional fn pick(w: &Maker, p: &Page, is: fn(node: u32) -> bool) -> u32 {
+  let tree = &tree_at(p.file)[0].tree
+  var found = nowhere
+  var count: u32 = 0
+  for node in wrap(p.module + 1)..tree.node(p.module).next {
+    if not is(node = node) { continue }
+    sat(count += 1)
+    if draw(&w, count) == 0 { found = node }
+  }
+  return found
+}
+
+// The item of the module that has [node].
+positional fn item_of(p: &Page, node: u32) -> u32 {
+  let tree = &tree_at(p.file)[0].tree
+  var at = wrap(p.module + 1)
+  while at < tree.node(p.module).next bound nowhere {
+    if node >= at and node < tree.node(at).next { return at }
+    at = tree.node(at).next
+  }
+  return nowhere
+}
+
+// Whether [node] is a declaration behind which another one can stand.
+positional fn is_item(tree: &Grammar.Tree, node: u32) -> bool {
+  let kind = tree.kind(node)
+  return kind == .Function or kind == .Constant or kind == .Struct or kind == .Enum
+}
+
+positional fn is_function(tree: &Grammar.Tree, node: u32) -> bool {
+  return tree.kind(node) == .Function and Alterations.child(&tree, node, .Block) != nowhere
+}
+
+positional fn is_plain_number(text: [u8]) -> bool {
+  return length(text) > 0 and all(for c in text { (c >= '0' and c <= '9') or c == '.' })
+}
+
+positional fn has_point(text: [u8]) -> bool { return any(for c in text { c == '.' }) }
+
+// ---- Texts
+
+positional fn spliced(w: &Maker, text: [u8], start: u64, end: u64, now: [u8]) -> [u8] {
+  let front = text[0..start] else ""
+  let rest = text[end..] else ""
+  return w.room.joined([front, now, rest])
+}
+
+positional fn line_end(text: [u8], at: u64) -> u64 {
+  for k in at..length(text) { if text[k] == '\n' { return k } }
+  return length(text)
+}
+
+positional fn is_letter(c: u8) -> bool {
+  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+}
+
+positional fn is_upper(word: [u8]) -> bool { return length(word) > 0 and word[0] >= 'A' and word[0] <= 'Z' }
+
+// The word that ends before the byte [end].
+positional fn word_before(text: [u8], end: u64) -> [u8] {
+  var from = min(end, length(text))
+  while from > 0 bound nowhere {
+    if not is_letter(text[from - 1]) { break }
+    from -= 1
+  }
+  return text[from..end] else ""
+}
+
+// [text], which is that of the module [module] itself if [is_own], with the name [now] for its function [was]: also in
+// comments, behind the name of the module and behind a value.
+positional fn renamed(w: &Maker, text: [u8], is_own: bool, module: [u8], was: [u8], now: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let first = was[0] else ' '
+  var done: u64 = 0
+  for k in 0..length(text) {
+    if text[k] != first or (text[k..sat(k + length(was))] else "") != was { continue }
+    let end = sat(k + length(was))
+    let before = if k == 0 then ' ' else text[k - 1]
+    if is_letter(before) or is_letter(text[end] else ' ') { continue }
+    var is_it = is_own
+    if before == '.' {
+      let of = word_before(text, k - 1)
+      let is_module = is_upper(of)
+      is_it = if is_module then of == module else (text[end] else ' ') == '('
+    }
+    if not is_it { continue }
+    w.room.push_all(&all, text[done..k] else "")
+    w.room.push_all(&all, now)
+    done = end
+  }
+  w.room.push_all(&all, text[done..] else "")
+  return all.used()
+}
+
+// [files] with the text [text] at [at].
+positional fn with(w: &Maker, files: [File], at: u32, text: [u8]) -> [File] {
+  let all = w.room.copy(files)
+  if let one = &all[at] { one.text = text }
+  return all
+}
+
+// A name that no program has.
+positional fn fresh(w: &Maker, front: [u8]) -> [u8] {
+  sat(w.count += 1)
+  return w.room.joined([front, "_edit", w.room.decimal(w.count)])
+}
+
+// The text of [p] with the declaration [said] behind one of its items.
+positional fn declared(w: &Maker, p: &Page, said: [u8]) -> [u8]? {
+  let tree = &tree_at(p.file)[0].tree
+  let item = pick(&w, &p, (node) { is_item(&tree, node) })
+  if item == nowhere { return none }
+  let span = Symbols.span_of(&tree, item)
+  let at = line_end(p.text, span.end)
+  return spliced(&w, p.text, at, at, w.room.joined(["\n\n", said]))
+}
+
+// ---- The edits
+
+/// Makes an edit of [kind] in [files]. Returns `false` where it found no place for one.
+export positional fn make(w: &Maker, kind: Kind, files: [File], to: &Edit) -> bool {
+  let empty = stack(Edit)
+  to = empty
+  for _ in 0..200 {
+    let at = draw(&w, wrap(u32(length(files))))
+    if not (files[at] else File()).named { continue }
+    let p = stack(Page)
+    if not open(&w, &p, files, at) { continue }
+    let is_made = made(&w, kind, files, &p, &to)
+    close(&p)
+    if is_made { return not w.room.short }
+  }
+  return false
+}
+
+positional fn made(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) -> bool {
+  match kind {
+    comment, blank { return quiet(&w, kind == .comment, files, &p, &to) }
+    local { return local(&w, files, &p, &to) }
+    private, exported { return function(&w, kind == .exported, files, &p, &to) }
+    moved { return moved(&w, files, &p, &to) }
+    literal, sum, value { return constant(&w, kind, files, &p, &to) }
+    call, called_body, called_value { return called(&w, kind, files, &p, &to) }
+    body { return body(&w, files, &p, &to) }
+    signature { return signature(&w, files, &p, &to) }
+    added, removed { return added(&w, kind == .removed, files, &p, &to) }
+    fact, range { return said(&w, kind == .fact, files, &p, &to) }
+    identity { return identical(&w, files, &p, &to) }
+  }
+}
+
+// A comment or a blank line, behind a declaration or a statement.
+positional fn quiet(w: &Maker, is_comment: bool, files: [File], p: &Page, to: &Edit) -> bool {
+  let is_inside = draw(&w, 2) == 0
+  let tree = &tree_at(p.file)[0].tree
+  let node = pick(&w, &p, (node) { if is_inside then tree.kind(node) == .Let else is_item(&tree, node) })
+  if node == nowhere { return false }
+  let span = Symbols.span_of(&tree, node)
+  let at = line_end(p.text, span.end)
+  if is_inside and at != span.end { return false }
+  let now: [u8] = if not is_comment then "\n"
+      else if is_inside then "  // An edit says this."
+      else "\n\n// An edit says this."
+  to.after = with(&w, files, p.at, spliced(&w, p.text, at, at, now))
+  to.said = p.name
+  return true
+}
+
+positional fn local(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
+  let tree = &tree_at(p.file)[0].tree
+  let node = pick(&w, &p, (node) { tree.kind(node) == .Let or tree.kind(node) == .Var or tree.kind(node) == .For })
+  let was = Symbols.word(&tree, node, 1)
+  if node == nowhere or was == "" or was == "_" { return false }
+  let now = fresh(&w, was)
+  let item = tree.node(item_of(&p, node))
+  let all = stack(Lists.List(u8))
+  var done: u64 = 0
+  for k in item.first..max(item.first, item.end) {
+    let own = tree.tokens.token(k)
+    if own.kind != .Name or tree.tokens.text(k) != was { continue }
+    let before = tree.tokens.token(sat(k - 1)).kind
+    let behind = tree.tokens.token(sat(k + 1)).kind
+    // A member, and the name of an argument.
+    if before == .Dot or (behind == .Assign and (before == .OpenParen or before == .Comma)) { continue }
+    w.room.push_all(&all, p.text[done..own.start] else "")
+    w.room.push_all(&all, now)
+    done = own.end
+  }
+  w.room.push_all(&all, p.text[done..] else "")
+  to.after = with(&w, files, p.at, all.used())
+  to.said = w.room.joined([p.name, " ", was])
+  return true
+}
+
+positional fn function(w: &Maker, is_exported: bool, files: [File], p: &Page, to: &Edit) -> bool {
+  let tree = &tree_at(p.file)[0].tree
+  let node = pick(&w, &p, (node) { is_function(&tree, node) and Symbols.is_exported(&tree, node) == is_exported })
+  if node == nowhere { return false }
+  let was = Symbols.titled(&tree, node)
+  let now = fresh(&w, was)
+  let all = w.room.copy(files)
+  for k in 0..length(all) {
+    let is_own = k == p.at
+    if is_own or is_exported { all[k].text = renamed(&w, all[k].text, is_own, p.name, was, now) }
+  }
+  to.after = all
+  to.said = w.room.joined([p.name, ".", was])
+  return true
+}
+
+positional fn moved(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
+  let one = files[p.at] else { return false }
+  if one.standard { return false }
+  var cut: u64 = 0
+  for k in 0..length(one.path) { if one.path[k] == '/' { cut = k } }
+  let path = spliced(&w, one.path, cut, cut, fresh(&w, "/moved"))
+  // Files are read in the order of their paths, so it comes between others.
+  let all = stack(Lists.List(File))
+  let place = draw(&w, wrap(u32(count(for other in files where other.named))))
+  for k in 0..length(files) {
+    if all.count == place { w.room.push(&all, File(path = path, text = one.text, named = true)) }
+    if k != p.at { w.room.push(&all, files[k]) }
+  }
+  to.after = all.used()
+  to.said = p.name
+  return all.count == length(files)
+}
+
+// A number with another value.
+positional fn other(w: &Maker, text: [u8]) -> [u8] {
+  if has_point(text) { return w.room.joined([text, "1"]) }
+  return w.room.decimal(sat((Texts.parse_u64(text = text) else 0) + 1))
+}
+
+positional fn is_number(tree: &Grammar.Tree, node: u32) -> bool {
+  if tree.kind(node) != .Constant { return false }
+  let value = Alterations.value_of(&tree, node)
+  return tree.kind(value) == .Number and is_plain_number(Alterations.text_of(&tree, value))
+}
+
+positional fn constant(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) -> bool {
+  let tree = &tree_at(p.file)[0].tree
+  let node = pick(&w, &p, (node) { is_number(&tree, node) })
+  if node == nowhere { return false }
+  let value = Alterations.value_of(&tree, node)
+  let was = Alterations.text_of(&tree, value)
+  let span = Symbols.span_of(&tree, value)
+  var now = w.room.joined([was, " + 0"])
+  if kind == .value { now = other(&w, was) }
+  if kind == .literal {
+    let number = Texts.parse_u64(text = was) else 0
+    let digits = Texts.hexadecimal(value = number, least = 2, capitals = true, to = stack([u8; Texts.longest_number]))
+    now = if has_point(was) then w.room.joined([was, "0"]) else w.room.joined(["0x", digits])
+  }
+  to.after = with(&w, files, p.at, spliced(&w, p.text, span.start, span.end, now))
+  to.said = w.room.joined([p.name, ".", Symbols.titled(&tree, node), " = ", now])
+  return true
+}
+
+// A module that imports that of [p], or [nowhere].
+positional fn importer(w: &Maker, files: [File], p: &Page) -> u32 {
+  let asked = w.room.joined(["\nimport ", p.name, "\n"])
+  var found = nowhere
+  var count: u32 = 0
+  for k in 0..length(files) {
+    if not files[k].named or Texts.find(text = files[k].text, part = asked) == none { continue }
+    sat(count += 1)
+    if draw(&w, count) == 0 { found = wrap(u32(k)) }
+  }
+  return found
+}
+
+// Puts [here] into the module of [p] and [there] into one that imports it.
+positional fn put_both(w: &Maker, files: [File], p: &Page, here: [u8], there: [u8]) -> [File] {
+  let at = importer(&w, files, &p)
+  let other = stack(Page)
+  let first = declared(&w, &p, here) else { return [] }
+  if at == nowhere or not open(&w, &other, files, at) { return [] }
+  let second = declared(&w, &other, there) else ""
+  close(&other)
+  return if second == "" then [] else with(&w, with(&w, files, p.at, first), at, second)
+}
+
+// [files] with [now] for [was], which stands in one of them once.
+positional fn changed(w: &Maker, files: [File], at: u32, was: [u8], now: [u8]) -> [File] {
+  let text = (files[at] else File()).text
+  let place = Texts.find(text = text, part = was) else { return [] }
+  return with(&w, files, at, spliced(&w, text, place, sat(place + length(was)), now))
+}
+
+// A constant that a function gives, in its own module or in another one.
+positional fn called(w: &Maker, kind: Kind, files: [File], p: &Page, to: &Edit) -> bool {
+  let tree = &tree_at(p.file)[0].tree
+  let name = fresh(&w, "given")
+  var type: [u8] = "u32"
+  var made: [File] = []
+  if kind != .call and draw(&w, 2) == 0 {
+    let here = w.room.joined(["export positional fn ", name, "(v: u32) -> u32 { return v }"])
+    let taken = fresh(&w, "taken")
+    let there = w.room.joined([
+      "const ",
+      taken,
+      ": u32 = ",
+      p.name,
+      ".",
+      name,
+      "(9)\n\nexport positional fn ",
+      fresh(&w, "reads"),
+      "(x: u32) -> u32 { return x ^ ",
+      taken,
+      " }"
+    ])
+    made = put_both(&w, files, &p, here, there)
+    to.said = w.room.joined([p.name, ".", name, " for a constant of another module"])
+  } else {
+    let node = pick(&w, &p, (node) { is_number(&tree, node) })
+    if node == nowhere { return false }
+    let value = Alterations.value_of(&tree, node)
+    let own = Alterations.text_of(&tree, value)
+    let is_typed = tree.node(wrap(node + 1)).next < tree.node(node).next
+    if not is_typed and has_point(own) { return false }
+    type = if is_typed then Alterations.text_of(&tree, wrap(node + 1)) else "i64"
+    let span = Symbols.span_of(&tree, value)
+    let end = line_end(p.text, span.end)
+    let function = w.room.joined(["\n\npositional fn ", name, "(v: ", type, ") -> ", type, " { return v }"])
+    let text = spliced(
+      &w,
+      spliced(&w, p.text, end, end, function),
+      span.start,
+      span.end,
+      w.room.joined([name, "(", own, ")"]),
+    )
+    made = with(&w, files, p.at, text)
+    to.said = w.room.joined([p.name, ".", Symbols.titled(&tree, node), " = ", name, "(", own, ")"])
+    if has_point(own) { type = "fraction" }
+  }
+  if length(made) == 0 { return false }
+  if kind == .call {
+    to.after = made
+    return true
+  }
+  let now: [u8] = if kind == .called_body then "{\n  let own = v\n  return own\n}"
+      else if type == "fraction" then "{ return v + 0.01 }"
+      else "{ return v ^ 1 }"
+  let front = w.room.joined([name, "(v: ", if type == "fraction" then "" else type])
+  let text = (made[p.at] else File()).text
+  let place = Texts.find(text = text, part = front) else { return false }
+  let behind = Texts.find(text = text[place..], part = "{ return v }") else { return false }
+  let open = sat(place + behind)
+  to.before = made
+  to.after = with(&w, made, p.at, spliced(&w, text, open, sat(open + 12), now))
+  return true
+}
+
+positional fn body(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
+  let tree = &tree_at(p.file)[0].tree
+  let node = pick(&w, &p, (node) {
+    tree.kind(node) == .Number and is_plain_number(Alterations.text_of(&tree, node)) and is_in_block(&p, node)
+  })
+  if node == nowhere { return false }
+  let span = Symbols.span_of(&tree, node)
+  let now = other(&w, Alterations.text_of(&tree, node))
+  to.after = with(&w, files, p.at, spliced(&w, p.text, span.start, span.end, now))
+  to.said = w.room.joined([p.name, ".", Symbols.titled(&tree, item_of(&p, node)), " says ", now])
+  return true
+}
+
+positional fn is_in_block(p: &Page, node: u32) -> bool {
+  let tree = &tree_at(p.file)[0].tree
+  let item = item_of(&p, node)
+  let kind = tree.kind(item)
+  if kind != .Function and kind != .Tick and kind != .Begin and kind != .Script { return false }
+  let block = Alterations.child(&tree, item, .Block)
+  return block != nowhere and node > block and node < tree.node(block).next
+}
+
+positional fn signature(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
+  let tree = &tree_at(p.file)[0].tree
+  let node = pick(&w, &p, (node) { is_function(&tree, node) })
+  if node == nowhere { return false }
+  let name = Symbols.titled(&tree, node)
+  let is_positional = Symbols.word(&tree, node, if Symbols.is_exported(&tree, node) then 1 else 0) == "positional"
+  let param = fresh(&w, "more")
+  let all = w.room.copy(files)
+  var is_made = false
+  for k in 0..length(all) {
+    let is_own = k == p.at
+    if not is_own and not Symbols.is_exported(&tree, node) { continue }
+    let file = u64(Files.read(source = all[k].text, asked = .tree, by = &Pages.System(w.by)))
+    if file == 0 { return false }
+    let own = &tree_at(file)[0].tree
+    // Where the last argument of each call and the last parameter end, from the front.
+    let ends = stack(Lists.List(u32))
+    let declares = stack(Lists.List(bool))
+    for t in 0..wrap(u32(length(own.tokens.kinds))) {
+      if own.tokens.text(t) != name or own.tokens.token(wrap(t + 1)).kind != .OpenParen { continue }
+      if own.tokens.token(t).kind != .Name { continue }
+      let before = if t == 0 then "" else own.tokens.text(t - 1)
+      if before == "." {
+        let of = if t < 2 then "" else own.tokens.text(t - 2)
+        if is_upper(of) and of != p.name { continue }
+      } else if not is_own {
+        continue
+      }
+      var deep: u32 = 1
+      var at = sat(t + 2)
+      while at < length(own.tokens.kinds) bound nowhere {
+        let kind = own.tokens.token(at).kind
+        if kind == .OpenParen or kind == .OpenBracket or kind == .OpenBrace { sat(deep += 1) }
+        if kind == .CloseParen or kind == .CloseBracket or kind == .CloseBrace { sat(deep -= 1) }
+        if deep == 0 { break }
+        at += 1
+      }
+      w.room.push(&ends, at)
+      w.room.push(&declares, before == "fn")
+    }
+    // A call may stand in another one, so they are put in from the last end on.
+    let order = &ends.used()
+    var text = all[k].text
+    for _ in 0..length(order) {
+      var last: u32 = 0
+      for j in 0..length(order) { if order[j] > order[last] { last = wrap(u32(j)) } }
+      let end = order[last] else { break }
+      if end == 0 { break }
+      order[last] = 0 else { break }
+      let is_declared = (declares.get(last) else false)
+      let before = own.tokens.token(sat(end - 1))
+      let comma: [u8] = if before.kind == .OpenParen or before.kind == .Comma then "" else ", "
+      let said = if is_declared then w.room.joined([param, ": u32"])
+          else if is_positional then "1"
+          else w.room.joined([param, " = 1"])
+      text = spliced(&w, text, before.end, before.end, w.room.joined([comma, said]))
+      is_made = true
+    }
+    all[k].text = text
+    tree_at(file)[0].arena.close()
+  }
+  to.after = all
+  to.said = w.room.joined([p.name, ".", name, " takes `", param, "`"])
+  return is_made
+}
+
+positional fn added(w: &Maker, is_removed: bool, files: [File], p: &Page, to: &Edit) -> bool {
+  let name = fresh(&w, "added")
+  let which = draw(&w, 3)
+  let said = if which == 0 then w.room.joined(["/// An edit puts this here.\nexport const ", name, " = 5"])
+      else w.room.joined([
+        if which == 1 then "/// An edit puts this here.\nexport " else "", "positional fn ", name,
+        "(x: u32) -> u32 { return x ^ 5 }"
+      ])
+  let text = declared(&w, &p, said) else { return false }
+  let made = with(&w, files, p.at, text)
+  to.said = w.room.joined([p.name, ".", name, if which == 2 then "" else ", exported"])
+  if is_removed { to.before = made }
+  to.after = if is_removed then files else made
+  return true
+}
+
+// A fact or a range of a function that another module calls.
+positional fn said(w: &Maker, is_fact: bool, files: [File], p: &Page, to: &Edit) -> bool {
+  let name = fresh(&w, "held")
+  let front = w.room.joined(["export positional fn ", name])
+  let here = w.room.joined([
+    front,
+    if is_fact then "(a: u32, b: u32) -> u32 where a <= b { return b - a }"
+        else "(a: u32 in 0..=100, b: u32) -> u32 { return a ^ b }"
+  ])
+  let there = w.room.joined([
+    "export positional fn ",
+    fresh(&w, "asks"),
+    "(a: u32 in 0..=3, b: u32 in 5..=9) -> u32 { return ",
+    p.name,
+    ".",
+    name,
+    "(a, b) }"
+  ])
+  to.before = put_both(&w, files, &p, here, there)
+  if length(to.before) == 0 { return false }
+  let now = if is_fact then "(a: u32, b: u32) -> u32 where a < b" else "(a: u32 in 0..=90"
+  let was = if is_fact then "(a: u32, b: u32) -> u32 where a <= b" else "(a: u32 in 0..=100"
+  to.after = changed(&w, to.before, p.at, w.room.joined([front, was]), w.room.joined([front, now]))
+  to.said = w.room.joined([p.name, ".", name, now])
+  return length(to.after) > 0
+}
+
+// A function that undoes itself, and one of another module that calls it twice: with `=>` that is no call at all.
+positional fn identical(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
+  let name = fresh(&w, "turned")
+  let line = w.room.joined([name, "(", name, "(x)) "])
+  let here = w.room.joined([
+    "export positional fn ", name, "(x: u8) -> u8 { return (x >> 4) | wrap(x << 4) }\n\nidentity(x: u8) { ", line,
+    "=> x }"
+  ])
+  let own = w.room.joined([p.name, ".", name])
+  let there = w.room.joined([
+    "export positional fn ",
+    fresh(&w, "twice"),
+    "(x: u8) -> u8 { return ",
+    own,
+    "(",
+    own,
+    "(x)) }"
+  ])
+  let used = put_both(&w, files, &p, here, there)
+  if length(used) == 0 { return false }
+  let tried = changed(&w, used, p.at, w.room.joined([line, "=>"]), w.room.joined([line, "=="]))
+  let is_used = draw(&w, 2) == 0
+  to.before = if is_used then used else tried
+  to.after = if is_used then tried else used
+  to.said = w.room.joined([own, if is_used then " is no longer used" else " is used"])
+  return length(tried) > 0
+}

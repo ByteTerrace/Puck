@@ -166,7 +166,7 @@ positional fn left_out(c: &Checking.Checking, node: u32) {
 /// Works out what the function [own], which is made here, takes: the state.
 export positional fn takes(c: &Checking.Checking, own: &Checking.Function) {
   let what = c.meaning(c.name("State"))
-  if what.means == .later { c.stop(what.why, own.node) }
+  if what.means == .later { c.follow(what.why, own.node) }
   if not c.goes_on() { return }
   let type = Records.said(&c, c.entered(Types.Type(form = .reference, of = of_state(&c))))
   let name = c.name(if own.makes == .again then "own" else "at")
@@ -358,7 +358,7 @@ export positional fn assign(c: &Checking.Checking, node: u32) {
     for nth in 0..Records.count(found) { Records.zero(&c, Records.leaf(&c, given[k], nth)) }
   }
   let what = c.meaning(c.name("state'again"))
-  if what.means == .later { c.stop(what.why, node) }
+  if what.means == .later { c.follow(what.why, node) }
   if not c.goes_on() { return }
   // The state here counts as one of which nothing is known, so that no function can prove what it says of it.
   if not is_named { Stated.unproved(&c, made, "before this call") }

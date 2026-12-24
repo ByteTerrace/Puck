@@ -5,6 +5,7 @@ import Boards
 import CallRecords
 import CallTimes
 import Codes
+import Edited
 import Excerpts
 import Lists
 import Messages
@@ -226,6 +227,8 @@ positional fn price_alone(
 ) -> [u8] {
   let own = stack(Pir.Module)
   own = from
+  // What makes code of a module moves its rows where they lie, and `from` is woven again for the next function.
+  Edited.own_rows(&s.room, &own)
   let roots = stack([u32; 1])
   roots[0] = symbol
   let b = stack(Priced.Bench)
@@ -267,6 +270,7 @@ positional fn price_module(
   if roots.count > 0 {
     let own = stack(Pir.Module)
     own = whole
+    Edited.own_rows(&s.room, &own)
     let b = stack(Priced.Bench)
     if not b.open(&s.system()[0], false) or not b.make(&s.system()[0], &own, roots.used(), false) {
       let why = text_of(&m, ["The module `", name, "` has no machine code: ", b.trouble(), "\n"])

@@ -12,6 +12,7 @@ import Checkout
 import Grammar
 import Identities
 import Interpreter
+import KeptModules
 import Lists
 import Merged
 import Pens
@@ -422,7 +423,7 @@ export positional fn runs(c: &Counts, t: &Symbols.Table, from: u32, item: u32, a
   // A function that no world reaches does not run. One that only shaders or frames call was not looked for.
   let is_standard = (t.sources.get(page.source) else Symbols.Source()).standard
   if (length(nodes) == 0 and not is_standard) or page.made == 0 or kind == .Tick or kind == .Begin { return uncounted }
-  let code = &Sessions.made_at(page.made)[0].module
+  let code = &KeptModules.made_at(page.made)[0].module
   let name = Symbols.titled(&tree, item)
   for f in code.functions.used() {
     if Symbols.written(Pir.text(of = &code, symbol = f.name)) != name { continue }

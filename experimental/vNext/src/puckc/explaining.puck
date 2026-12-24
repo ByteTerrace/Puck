@@ -165,13 +165,8 @@ positional fn begin(
 
 positional fn has_messages(s: &Sessions.Session) -> bool { return s.stops.count > 0 or s.messages.count > 0 }
 
-// Makes the code of all modules of [s] and the plans of its worlds, and puts these behind [running]. Returns whether
-// all is made.
+// Makes the plans of the worlds of [s] with their code, and puts them behind [running]. Returns whether all is made.
 positional fn compose(m: &Shell.Shell, b: &Builds.Build, s: &Sessions.Session, running: &Lists.List(Running)) -> bool {
-  for k in 0..s.parts.count {
-    let one = s.parts.get(k) else { break }
-    if one.sort == .module { let _ = b.product(&s, k, "") else { return false } }
-  }
   for k in 0..s.parts.count {
     let one = s.parts.get(k) else { break }
     if one.sort != .world and one.sort != .node { continue }

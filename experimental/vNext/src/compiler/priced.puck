@@ -17,6 +17,7 @@ import Costs
 import Edited
 import Inliner
 import Interfaces
+import KeptModules
 import Kinds
 import Linker
 import Lists
@@ -29,6 +30,7 @@ import Reserves
 import Selection
 import Sessions
 import Spans
+import Stores
 import Supplied
 import Supplies
 import Texts
@@ -106,7 +108,7 @@ export positional fn link(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
   let told = stack(Texts.Writer(to = &b.why))
   let l = &b.linker
   l.names = Selection.index(&l.room, &m)
-  let is_done = Linker.link(&l, &m, roots, &b.linked, &told)
+  let is_done = Linker.link(&l, &m, roots, &b.linked, stack(Stores.Store), &told)
   b.why_bytes = told.used
   if not is_done { return false }
   b.has_cost = b.cost.open(linked = &b.linked, m = &m, core = b.core, by = &by)
@@ -404,7 +406,7 @@ export positional fn list(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -
   let part = s.parts.get(at) else { return false }
   if part.made == 0 { return false }
   let r = &s.room
-  let checked = &Sessions.made_at(part.made)[0]
+  let checked = &KeptModules.made_at(part.made)[0]
   let face = stack(Interfaces.Interface)
   if not s.read_face(checked.interface, &face) { return false }
   let own = stack(Pir.Module)
@@ -496,7 +498,7 @@ positional fn is_caller(name: [u8]) -> bool {
 export positional fn alone(s: &Sessions.Session, at: u32, name: [u8]) -> u32? {
   let part = s.parts.get(at) else { return none }
   if part.made == 0 { return none }
-  if not linked(&s, at, &Sessions.made_at(part.made)[0].module, name) { return none }
+  if not linked(&s, at, &KeptModules.made_at(part.made)[0].module, name) { return none }
   let symbol = Pir.find(of = &s.merge.to, name = name) else { return none }
   let f = Pir.function(of = &s.merge.to, symbol = symbol) else { return none }
   if f.effect == .gpu or any(for x in f.takes.each(s.merge.to.openings.used()) { x.is_type }) { return none }

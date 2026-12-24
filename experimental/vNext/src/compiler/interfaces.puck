@@ -23,7 +23,7 @@ import Texts
 import Views
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 13]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 14]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -66,6 +66,8 @@ export const is_optional: u32 = 4
 /// The marks of a [Form.view]: one that is written through, and one that stands for the one thing that it shows.
 export const is_written: u32 = 1
 export const is_one: u32 = 2
+/// The mark of a [Form.exact] that is a whole number and no fraction, which takes other types.
+export const is_whole: u32 = 1
 
 /// The kinds of numbers that no layout has: an open one, and an address.
 export const open_kind: u32 = 254
@@ -126,9 +128,9 @@ export struct Type {
   kind: u32            /// the kind of a number, or of that by which an enum counts
   count: u32           /// how many lanes, elements or members at most, or which of the open types it is
   of: u32              /// the type of its elements, of what it shows, of what a function gives, or that was open
-  home: [u8]           /// the module that declares it: none for this one
+  home: [u8]           /// the module that declares it: none for this one. Of a constant these are the digits,
   name: [u8]           /// its name, or the field that a population is. Of a constant this is what it is divided by.
-  low: [u8]            /// the ends of a range, or how a constant is written and how it is written better
+  low: [u8]            /// the ends of a range
   high: [u8]
   members: [Member]
   gone: [[u8]]         /// the names of members that were there earlier
@@ -187,7 +189,7 @@ const has_scripts: u32 = 64
 export struct Interface {
   module: [u8]
   marks: u32
-  types: &[Type]
+  types: [Type]
   inputs: [Input]
   functions: [Function]        /// by their ordinals
   scripts: [Function]          /// which only other worlds can ask for
@@ -195,6 +197,18 @@ export struct Interface {
   exported: [u32]              /// the types that others can name
   constants: [Constant]
   numbers: [Constant]          /// the numbers that an instance gives, with what they are if it does not
+}
+
+/// Has [to] be what [bytes] say. [known] is the one reading of them if there is one that stays. One that is made now
+/// lies in memory of [from]. Returns `false` if there is none, or for bytes that are something else.
+export positional fn read(bytes: [u8], known: [Interface], from: &Memory.Source, to: &Interface) -> bool {
+  if let there = known[0] {
+    to = there
+    return true
+  }
+  let p = stack(Pens.Pen)
+  p.read(bytes, &from)
+  return pass(&p, &to)
 }
 
 // ---- What follows from a type
@@ -288,7 +302,11 @@ export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth 40 bo
     return
   }
   match of.form {
-    none, exact, behaviour { say(&p, of.low) }
+    none, behaviour { say(&p, of.low) }
+    exact {
+      say(&p, of.home)
+      if of.name != "1" { say_two(&p, "/", of.name) }
+    }
     number, ranged {
       say(&p, kind.name())
       if of.count > 1 { say_two(&p, "x", count) }
@@ -654,8 +672,6 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.home = p.string(it.home)
       it.name = p.string(it.name)
       it.marks = p.byte(it.marks)
-      it.low = p.string(it.low)
-      it.high = p.string(it.high)
     }
     population {
       it.of = p.word(it.of)
@@ -754,20 +770,19 @@ export positional fn pass(p: &Pens.Pen, it: &Interface) -> bool {
   it.marks = p.byte(it.marks)
   let asked = it.marks & has_askers != 0
   let count = p.word(clamp(length(it.types)))
-  if not p.writes {
-    // Each has a byte at least.
-    it.types = room([Type; if count <= length(p.bytes.rest) then count else 0], &p.from) else {
-      p.short = true
-      return false
-    }
+  // Each has a byte at least. One that writes goes over a copy, so that what it is given stays as it is.
+  let types = room([Type; if p.writes or count <= length(p.bytes.rest) then count else 0], &p.from) else {
+    p.short = true
+    return false
   }
-  let types = it.types
   if length(types) != count { return false }
   for i in 0..length(types) {
     let one = &types[i]
+    if p.writes { one = it.types[i] else { return false } }
     some_type(&p, &one, types[0..i])
     if not p.is_whole() { return false }
   }
+  it.types = types
   it.inputs = p.list(items = it.inputs, each = (i) { Input(name = p.string(i.name), type = one_of(&p, i.type, count)) })
   it.functions = p.list(items = it.functions, each = (f) { some_function(&p, f, asked, count) })
   if it.marks & has_scripts != 0 {

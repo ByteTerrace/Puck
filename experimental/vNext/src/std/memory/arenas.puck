@@ -201,9 +201,14 @@ export fn open_range(of: &Arena, by: &Pages.System, bytes: u64) -> bool {
 /// For a struct whose first field is an [Arena], request the size of the whole struct. Never call [reset] below
 /// [bytes], since that would erase the arena itself. Use [close] to release it.
 export fn root(by: &Pages.System, first: u64, bytes: u64) -> ptr {
+  let is_free = by.guard == null or first > Pages.most
+  return root_range(by = &by, first = if is_free then first else min(first, first_guarded), bytes = bytes)
+}
+
+/// Does [root] with a range of [first] bytes in any case, as [open_range] does [open].
+export fn root_range(by: &Pages.System, first: u64, bytes: u64) -> ptr {
   let made = stack(Arena)
-  let wanted = if by.guard == null then first else min(first, first_guarded)
-  if bytes < size(Arena) or not made.open_range(by = &by, bytes = max(wanted, bytes)) { return null }
+  if bytes < size(Arena) or not made.open_range(by = &by, bytes = max(first, bytes)) { return null }
   return made.header(bytes)
 }
 

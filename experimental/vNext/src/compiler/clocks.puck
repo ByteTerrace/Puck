@@ -1,0 +1,11 @@
+/// The time, for whoever wants to know how long its parts take. The compiler has no clock of its own: a command that
+/// asks lends it one.
+raw module Clocks
+
+/// The address of a `fn() -> u64` that gives the time, or 0 for nobody who asks.
+export struct Clock { call: u64 = 0 }
+
+foreign puck { fn time() -> u64 }
+
+/// What [c] says, or 0 where there is none.
+export positional fn now(c: Clock) -> u64 { return if c.call == 0 then 0 else time(at = ptr(c.call)) }

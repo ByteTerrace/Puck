@@ -64,6 +64,9 @@ const waking: u64 = 10000000
 const most_open: u32 = 100
 const most_states: u32 = 4096
 
+// Most code needs a few of the states, which are large, so they come in blocks of this many.
+const block_states: u32 = 64
+
 /// An instruction with its two prices, and the statement that it is of.
 export struct Row {
   step: Instructions.Step
@@ -174,7 +177,7 @@ export struct Cost {
   order: Lists.List(u32)
   bits: Lists.List(u64)
   shares: Lists.List(u32)              // Of the jumps with a share how often the rarer way is taken.
-  states: &[Pipelines.State]
+  states: [&[Pipelines.State]; most_states / block_states]
   given: u32                           // How many of the states were used.
   unused: Lists.List(u32)
   exits: Lists.List(Exit)
@@ -231,7 +234,6 @@ export fn open(c: &Cost, linked: &Linker.Linked, m: &Pir.Module, core: Cores.Cor
   c.room.open(&c.arena.source)
   if not c.work_arena.open(by = &by, first = 1 << 24) { return false }
   c.work.open(&c.work_arena.source)
-  c.states = room([Pipelines.State; most_states], &c.room.from) else { return false }
   c.begins = c.room.zeros(length(c.text) + 1)
   c.graph_of = c.room.zeros(length(c.placed))
   c.calls = c.room.zeros(length(c.placed) + 1)
@@ -314,23 +316,39 @@ positional fn add_all(c: &Cost, set: u32, more: u32) {
   }
 }
 
-// A state that nobody uses, from 1. Where there is none left the last one is used twice, and [Cost.is_wrong] says so.
+// A state that nobody uses, from 1. Where there is none left the last one is used twice, and without memory it is 0.
+// [Cost.is_wrong] says both.
 positional fn take(c: &Cost) -> u32 {
   if let own = c.unused.pop() { return own }
   if c.given >= most_states {
     c.is_wrong = true
     return most_states
   }
+  let block = c.given / block_states
+  if length(c.states[block]) == 0 {
+    c.states[block] = room([Pipelines.State; block_states], &c.room.from) else {
+      c.is_wrong = true
+      return 0
+    }
+  }
   sat(c.given += 1)
   return c.given
+}
+
+// The state [way], if there is one. It stays where it is while others are taken.
+positional fn state(c: &Cost, way: u32) -> &[Pipelines.State] where length(result) <= 1 {
+  let at: u32 = wrap(way - 1)
+  let block = &c.states[at / block_states] else { return [] }
+  let own = at % block_states
+  return &block[own..own + 1] else []
 }
 
 positional fn drop(c: &Cost, way: u32) { if way != 0 { c.room.push(&c.unused, way) } }
 
 positional fn copy(c: &Cost, way: u32) -> u32 {
   let own = c.take()
-  let to = &c.states[own - 1] else { return own }
-  let from = &c.states[way - 1] else { return own }
+  let to = &c.state(own)[0] else { return own }
+  let from = &c.state(way)[0] else { return own }
   to = from
   return own
 }
@@ -341,17 +359,17 @@ positional fn part_of(of: u64, by: u64, bits: u32 in 0..=64) -> u64 {
 }
 
 positional fn cycles_of(c: &Cost, way: u32) -> u64 {
-  let s = &c.states[wrap(way - 1)] else { return 0 }
+  let s = &c.state(way)[0] else { return 0 }
   return Pipelines.cycles(&s)
 }
 
 positional fn spent_of(c: &Cost, way: u32) -> u32 {
-  let s = &c.states[wrap(way - 1)] else { return 0 }
+  let s = &c.state(way)[0] else { return 0 }
   return s.spent
 }
 
 positional fn set_spent(c: &Cost, way: u32, spent: u32) {
-  let s = &c.states[wrap(way - 1)] else { return }
+  let s = &c.state(way)[0] else { return }
   s.spent = spent
 }
 
@@ -362,8 +380,8 @@ positional fn joined(c: &Cost, a: u32, b: u32) -> u32 {
   let is_later = c.cycles_of(b) > c.cycles_of(a)
   let own = if is_later then b else a
   let other = if is_later then a else b
-  let x = &c.states[wrap(own - 1)] else { return own }
-  let y = &c.states[wrap(other - 1)] else { return own }
+  let x = &c.state(own)[0] else { return own }
+  let y = &c.state(other)[0] else { return own }
   Pipelines.join(&c.machine, &x, &y)
   c.drop(other)
   return own
@@ -695,7 +713,7 @@ positional fn walk(
       c.go(&made, within, loop, nowhere, here)
       continue
     }
-    let s = &c.states[wrap(here - 1)] else { break }
+    let s = &c.state(here)[0] else { break }
     if not b.asks {
       if b.jumps != nowhere {
         c.go(&made, within, loop, b.jumps, here)
@@ -754,12 +772,12 @@ positional fn walk(
     if not jumps and not falls { c.drop(here) }
     if falls {
       let on = if jumps then c.copy(here) else here
-      let other = &c.states[wrap(on - 1)] else { break }
+      let other = &c.state(on)[0] else { break }
       Pipelines.learn(&other, b.opcode, false)
       c.go(&made, within, loop, b.falls, on)
     }
     if jumps {
-      let own = &c.states[wrap(here - 1)] else { break }
+      let own = &c.state(here)[0] else { break }
       Pipelines.learn(&own, b.opcode, true)
       Pipelines.goes(&own)
       c.go(&made, within, loop, b.jumps, here)
@@ -795,7 +813,7 @@ positional fn through(c: &Cost, b: Block, way: u32) -> u32 depth deepest bound m
   for k in 0..b.count {
     let row = &c.rows.used()[u64(b.first) + k] else { break }
     let line = row.line
-    let s = &c.states[wrap(here - 1)] else { break }
+    let s = &c.state(here)[0] else { break }
     let before = if c.logs then Pipelines.cycles(&s) else 0
     Pipelines.run(&c.machine, &s, &row.step, if c.longest then row.longest else row.usual)
     if row.step.is_call() { here = c.call(row.step, here) }
@@ -812,7 +830,7 @@ positional fn through(c: &Cost, b: Block, way: u32) -> u32 depth deepest bound m
 }
 
 positional fn waits(c: &Cost, way: u32, more: u64) {
-  let s = &c.states[wrap(way - 1)] else { return }
+  let s = &c.state(way)[0] else { return }
   Pipelines.wait(&c.machine, &s, more)
 }
 
@@ -843,7 +861,7 @@ positional fn call(c: &Cost, step: Instructions.Step, way: u32) -> u32 depth dee
 
 // Runs a call of a function, or takes the time that the same call took.
 positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound most_calls {
-  let s = &c.states[wrap(way - 1)] else { return way }
+  let s = &c.state(way)[0] else { return way }
   let own = c.placed[place] else { return way }
   if c.cycle != 0 and own.cycle == c.cycle {
     c.waits(way, 0)
@@ -894,7 +912,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     let was_unknown = c.here_unknown
     c.here_unknown = false
     let fresh = c.take()
-    if let to = &c.states[wrap(fresh - 1)] {
+    if let to = &c.state(fresh)[0] {
       Pipelines.begin(&c.machine, &to, 0, false)
       Pipelines.know(&to, &said)
     }
@@ -918,7 +936,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   let after = c.whole(place, way)
   c.logs = logs
   c.set_spent(after, spent)
-  if let to = &c.states[wrap(after - 1)] { Pipelines.forget(&c.machine, &to) }
+  if let to = &c.state(after)[0] { Pipelines.forget(&c.machine, &to) }
   let took: u64 = sat(c.cycles_of(after) - before)
   if took > long and not c.is_shared {
     key.time = took
@@ -1001,7 +1019,7 @@ positional fn whole(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound m
   let took: u64 = sat(c.cycles_of(made) - before)
   let calls = c.calls[own.cycle] else 1
   let more: u64 = sat(max(calls, 1) - 1)
-  if let to = &c.states[wrap(made - 1)] {
+  if let to = &c.state(made)[0] {
     to.past = if calls >= nobody then greatest(u64) else sat(to.past + sat(more * took))
   }
   // Without a limit a recursion has no time.
@@ -1022,7 +1040,7 @@ positional fn run(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mos
   if out != 0 { return out }
   // One that only faults never returns.
   let other = c.take()
-  if let to = &c.states[wrap(other - 1)] { Pipelines.begin(&c.machine, &to, 0, false) }
+  if let to = &c.state(other)[0] { Pipelines.begin(&c.machine, &to, 0, false) }
   return other
 }
 
@@ -1166,8 +1184,8 @@ positional fn rounds(
     }
     way = back
     if turn == 1 {
-      let s = &c.states[wrap(way - 1)] else { break }
-      let first = &c.states[wrap(start - 1)] else { break }
+      let s = &c.state(way)[0] else { break }
+      let first = &c.state(start)[0] else { break }
       Pipelines.loosen(&c.machine, &s, &first, &c.room, &c.loose)
       c.drop(start)
     }
@@ -1188,7 +1206,7 @@ positional fn rounds(
     if more == 0 { continue }
     let there = c.ends.get(wrap(ends + count - 1 - period)) else { break }
     let took: u64 = sat(c.cycles_of(way) - there.cycles)
-    if let s = &c.states[wrap(way - 1)] { s.past = sat(s.past + sat(more * took)) }
+    if let s = &c.state(way)[0] { s.past = sat(s.past + sat(more * took)) }
     if c.logs {
       let again: u64 = sat(more * 65536)
       let one = Spent(cycles = 0, again = again, before = c.spent_of(way), line = 0, since = there.spent)
@@ -1230,10 +1248,10 @@ positional fn between(c: &Cost, later: u32, last: u32, last_on: u32, last_spent:
     var way = c.taken_out(last, key.to)
     if way == 0 { way = c.copy(last_on) }
     let more: u64 = sat(c.cycles_of(other) - c.cycles_of(way))
-    let own = &c.states[wrap(way - 1)] else { break }
+    let own = &c.state(way)[0] else { break }
     own.past = sat(own.past + part_of(more, share, 16))
     if way != other {
-      let there = &c.states[wrap(other - 1)] else { break }
+      let there = &c.state(other)[0] else { break }
       Pipelines.meet(&c.machine, &own, &there)
     }
     if c.logs {
@@ -1254,7 +1272,7 @@ positional fn leave_guessed(c: &Cost, first: u32, few_turns: u64) {
   while at != 0 bound nowhere {
     let one = c.exits.get(at) else { break }
     at = one.next
-    let s = &c.states[wrap(one.way - 1)] else { continue }
+    let s = &c.state(one.way)[0] else { continue }
     if few_turns != 0 {
       Pipelines.expect(&c.machine, &s, u32(min(few_turns, 65535)) << 15)
     } else {
@@ -1323,7 +1341,7 @@ struct Side { first: Pipelines.Past step: i64 }
 // A side of a test: what it was in the second turn, and what each turn adds. `none` for one that changes otherwise.
 positional fn side(c: &Cost, p: Pipelines.Past, loose: u32, way: u32) -> Side? {
   let own = c.loosened(loose, p.of) else { return Side(first = p, step = 0) }
-  let s = &c.states[wrap(way - 1)] else { return none }
+  let s = &c.state(way)[0] else { return none }
   let next = Pipelines.cell(&s, own.cell) else { return none }
   if next.of != p.of { return none }
   return Side(first = Pipelines.Past(of = own.first.of, by = wrap(own.first.by + p.by)), step = next.by)
@@ -1331,7 +1349,7 @@ positional fn side(c: &Cost, p: Pipelines.Past, loose: u32, way: u32) -> Side? {
 
 // Whether a side of the test goes on by the same number each turn, as a counter does.
 positional fn steps_on(c: &Cost, test: Test, loose: u32, way: u32) -> bool {
-  let s = &c.states[wrap(way - 1)] else { return false }
+  let s = &c.state(way)[0] else { return false }
   for k in 0..2 {
     let p = if k == 0 then test.compared.left else test.compared.right
     let own = c.loosened(loose, p.of) else { continue }
@@ -1351,7 +1369,7 @@ positional fn until(c: &Cost, test: Test, loose: u32, way: u32, limits: bool) ->
   var b = right.first
   if a.of != b.of {
     if not limits { return greatest(u64) }
-    let s = &c.states[wrap(way - 1)] else { return greatest(u64) }
+    let s = &c.state(way)[0] else { return greatest(u64) }
     if b.of == 0 {
       let most = Pipelines.limit(&s, a.of) else { return greatest(u64) }
       a.by = wrap(a.by + (if step < 0 then most else 0))
@@ -1399,14 +1417,14 @@ positional fn took(c: &Cost, place: u32, slot: u32, fooled: bool, chain: u32) ->
   c.keeping = 0
   c.open_calls = 0
   var way = c.take()
-  let s = &c.states[wrap(way - 1)] else { return 0 }
+  let s = &c.state(way)[0] else { return 0 }
   Pipelines.begin(&c.machine, &s, slot, fooled)
   way = c.whole(place, way)
   if chain != 0 {
     var begun: u64 = 0
     for k in 1..before_chain + in_chain {
       if k == before_chain { begun = c.cycles_of(way) }
-      if let next = &c.states[wrap(way - 1)] { Pipelines.follow(&c.machine, &next, chain - 1) }
+      if let next = &c.state(way)[0] { Pipelines.follow(&c.machine, &next, chain - 1) }
       way = c.whole(place, way)
     }
     let all = c.cycles_of(way)
@@ -1532,7 +1550,7 @@ export positional fn own(c: &Cost, place: u32) -> Own {
   c.open_calls = 0
   c.cycle = one.cycle
   let way = c.take()
-  let s = &c.states[wrap(way - 1)] else { return Own() }
+  let s = &c.state(way)[0] else { return Own() }
   Pipelines.begin(&c.machine, &s, 0, false)
   let after = c.run(place, way)
   c.cycle = 0

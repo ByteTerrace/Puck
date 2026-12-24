@@ -6,13 +6,16 @@
 ///     work.join("Lists")
 ///     work.add(&game, true)
 ///     work.add(&lists, false)
-///     if not work.make(roots, &told, &by) { ... }
+///     work.gather(roots)
+///     if not work.make(&store, &told, &by) { ... }
 ///     let bytes = work.encode(false, &face)
 ///     work.close()
 raw module Images
 import Arenas
 import Backend
+import Clocks
 import Closed
+import CodeKeys
 import Composer
 import Conventions
 import Edited
@@ -26,6 +29,7 @@ import Pir
 import Programs
 import Selection
 import Sha256
+import Stores
 import Supplied
 import Supplies
 import Swaps
@@ -50,6 +54,22 @@ export struct Work {
   upper: Linker.Linked
   roots: Lists.List(u32)
   is_two: bool         /// Whether the code for the upper instructions is another one.
+  spent: Spent         /// How long each part of the work took, if [Linker.Linker.clock] of [linker] says the time.
+  last: u64
+}
+
+/// Times in the unit of the clock: joining the modules, the passes over their code, trying loops on several cores,
+/// putting functions into each other, the code of the functions, and laying out the image.
+export struct Spent {
+  joining: u64 = 0 passes: u64 = 0 splitting: u64 = 0 inlining: u64 = 0 coding: u64 = 0 laying: u64 = 0
+}
+
+// The time since the last call.
+positional fn lap(w: &Work) -> u64 {
+  let now = Clocks.now(w.linker.clock)
+  let spent: u64 = wrap(now - w.last)
+  w.last = now
+  return spent
 }
 
 /// Opens [w] for images. Returns `false` if the system gives no memory.
@@ -70,6 +90,7 @@ export fn close(w: &Work) {
 
 /// Begins with the name of the module that the image is of.
 export positional fn begin(w: &Work, name: [u8]) {
+  let _ = lap(&w)
   // [make] takes out again what only the card runs.
   w.merge.stages = true
   Merged.begin(&w.merge, name)
@@ -81,9 +102,9 @@ export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
 /// Adds the code of a module. The first is the one that the image is of.
 export positional fn add(w: &Work, m: &Pir.Module, first: bool) { Merged.add(&w.merge, &m, first, 0) }
 
-/// Makes the code of the functions [names], which are the exports in their order. Returns `false`, and tells why, if
-/// there is none. [by] gives the memory for what times the loops that several cores share.
-export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer, by: &Pages.System) -> bool {
+/// Says that the image is of the functions [names], which are the exports in their order, and drops what they do not
+/// reach.
+export positional fn gather(w: &Work, names: [[u8]]) {
   let m = &w.merge.to
   for name in names { w.merge.room.push(&w.roots, Merged.symbol_in(&w.merge.room, &m, name)) }
   // What only shaders call keeps its place among the exports, and has no machine code.
@@ -93,28 +114,53 @@ export positional fn make(w: &Work, names: [[u8]], told: &Texts.Writer, by: &Pag
     let made = Closed.hollow(&w.merge.room, &m, f)
     m.functions.used()[k] = made else { break }
   }
-  // Each `identity` is used while the calls are still those that were written, and then its code goes. The list
-  // stays through the passes, so it lies with the merged module.
+  // The key leaves the names of values out, so no pass can read them.
+  CodeKeys.unname(&m, &w.merge.room)
+  // Each `identity` is used while the calls are still those that were written, and then its code goes: the key is of
+  // what these leave. The list stays through the passes, so it lies with the merged module.
   let kept = stack(Lists.List(u32))
   w.merge.room.push_all(&kept, w.roots.used())
   Swaps.keep(&w.merge.room, &m, &kept)
   Merged.keep(&w.code, &m, kept.used(), true)
-  Supplied.run(&w.code, &w.made, &m)
   if kept.count != w.roots.count {
+    Supplied.run(&w.code, &w.made, &m)
     let _ = Swaps.run(&w.code, &w.made, &m)
     Merged.keep(&w.code, &m, w.roots.used(), true)
+    CodeKeys.unname(&m, &w.merge.room)
   }
+  w.spent.joining = lap(&w)
+}
+
+/// Puts all that [make] will read behind [to], as [CodeKeys] has it.
+export positional fn write_key(w: &Work, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  CodeKeys.write(&w.merge.to, w.roots.used(), &room, &to)
+}
+
+/// Makes the code of what [gather] left, but for functions whose code is in [store]. Returns `false`, and tells why, if
+/// there is none. [by] gives the memory for what times the loops that several cores share.
+export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, by: &Pages.System) -> bool {
+  let m = &w.merge.to
+  let _ = lap(&w)
+  Supplied.run(&w.code, &w.made, &m)
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
+  w.spent.passes = lap(&w)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
-  if any(for name in names { name == "tick" }) { Grains.split(&w.code, &w.made, &m, &by) }
+  if any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
+    if not Grains.split(&w.code, &w.made, &m, &by, &store, &told) { return false }
+  }
+  w.spent.splitting = lap(&w)
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &told) { return false }
+  w.spent.inlining = lap(&w)
   let l = &w.linker
   l.names = Selection.index(&l.room, &m)
-  if not Linker.link(&l, &m, w.roots.used(), &w.low, &told) { return false }
-  if not any(for one in l.low.used() { one.differs }) { return true }
-  l.target.upper = true
-  if not Linker.link(&l, &m, w.roots.used(), &w.upper, &told) { return false }
-  w.is_two = true
+  if not Linker.link(&l, &m, w.roots.used(), &w.low, &store, &told) { return false }
+  if any(for one in l.low.used() { one.differs }) {
+    l.target.upper = true
+    if not Linker.link(&l, &m, w.roots.used(), &w.upper, &store, &told) { return false }
+    w.is_two = true
+  }
+  w.spent.coding = l.spent
+  w.spent.laying = sat(lap(&w) - l.spent)
   return true
 }
 

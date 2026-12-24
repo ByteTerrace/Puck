@@ -25,6 +25,7 @@ import Pir
 import Resources
 import Selection
 import Spans
+import Stores
 import Supplied
 import Swaps
 import Texts
@@ -185,7 +186,7 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, told: &Texts.W
   l.names = Selection.index(&l.room, &m)
   let first = stack([u32; 1])
   first[0] = start
-  if not Linker.link(&l, &m, first, &w.linked, &told) { return none }
+  if not Linker.link(&l, &m, first, &w.linked, stack(Stores.Store), &told) { return none }
   tell(w.watch, .linked)
   let image = stack(Executables.Image)
   if not w.fill(&image) {

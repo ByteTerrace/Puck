@@ -11,6 +11,7 @@ import Builtins
 import Draft
 import Gains
 import Grammar
+import Interfaces
 import Kinds
 import Learned
 import Lists
@@ -249,10 +250,10 @@ export struct Said {
   limits: Bounds.Range = Bounds.any
 }
 
-/// What another module shows, as bytes that [Interfaces] describes. Without bytes it is only known that the program has
-/// the module: it has mistakes of its own, or nobody needed it so far. An import of it is right, and what the module
-/// takes from it is passed over without a message.
-export struct Shown { module: [u8] interface: [u8] }
+/// What another module shows, as bytes that [Interfaces] describes, with the one reading of them if there is one that
+/// stays. Without bytes only the name is known. An import of it is right, and what the module takes from it is passed
+/// over without a message.
+export struct Shown { module: [u8] interface: [u8] = "" face: [Interfaces.Interface] = [] }
 
 /// Whether the module [name] shows what it has.
 export positional fn is_shown(c: &Checking, name: [u8]) -> bool {
@@ -786,8 +787,7 @@ export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
   kept_arena: Arenas.Arena
   kept: Supplies.Supply
-  /// Room for what is read and gone again before the next is read, such as the rows of an interface: whoever takes it
-  /// gives all of it back. Only [Checker.check] opens it.
+  /// Room for one interface at a time, if it is read now, and its type numbers here. Only [Checker.check] opens it.
   scratch: Arenas.Arena
   witness: bool                  /// Whether to report the claims on which the steps of a function rely.
   evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
@@ -996,6 +996,20 @@ export positional fn stop(c: &Checking, why: Reasons.Reason, at: u32) {
   if c.telling and why == .fault { c.told.begin() }
   c.why = why
   c.where = at
+}
+
+/// Whether a module that this one imports shows nothing: it has mistakes of its own. What that leaves unknown here is
+/// passed over.
+export positional fn is_cut(c: &Checking) -> bool {
+  return any(for one in c.modules.used() { not c.is_shown(c.names.text(one)) })
+}
+
+/// Stops as the use of a name does that something earlier left without a meaning: for [why], and without a message.
+/// Where an import shows nothing, what the rest of the item would say may only follow from that, so it says no more.
+export positional fn follow(c: &Checking, why: Reasons.Reason, at: u32) {
+  if c.why != .none { return }
+  if why != .none and c.telling and c.is_cut() { c.told.book.unsure = true }
+  c.stop(why, at)
 }
 
 /// Stops for a fault that has a message. Only the second walk writes it, before the evidence goes away.

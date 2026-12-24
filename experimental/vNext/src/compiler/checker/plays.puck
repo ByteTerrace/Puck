@@ -87,7 +87,7 @@ positional fn played(c: &Checking.Checking, text: [u8]) -> u32 {
 export positional fn call(c: &Checking.Checking, node: u32) {
   let text = c.word(node, 0)
   let what = c.called(c.name(text))
-  if what.why != .test_that_calls_it { c.stop(what.why, node) }
+  if what.why != .test_that_calls_it { c.follow(what.why, node) }
   if c.is_raw or c.state == 0 { c.stop(.state_that_a_test_makes, node) }
   let all = c.part(node, 1)
   let given: &[u32] = c.kept.zeros(c.inputs.count)
@@ -181,7 +181,7 @@ positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
   for k in 0..length(places) {
     let one = c.inputs.get(k) else { break }
     let what = c.meaning(one.name)
-    if what.means == .later { c.stop(what.why, one.node) }
+    if what.means == .later { c.follow(what.why, one.node) }
     if not c.goes_on() { return nowhere }
     if one.is_number { continue }
     wrap(count += 1)

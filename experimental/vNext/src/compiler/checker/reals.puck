@@ -34,10 +34,13 @@ export positional fn number(
   node: u32,
 ) -> Checking.Found {
   var made: u32 = 0
-  let is_formula = found.gives == .fraction and (found.plan != 0 or Fixed.is_quotient(c.text(found.digits)))
-  if kind != .float32 or is_formula { c.stop(.floats, node) }
+  let digits = if found.gives == .fraction then Fixed.as_decimal(&c, found) else ""
+  if kind != .float32 or (found.gives == .fraction and digits == "") {
+    c.stop(.floats, node)
+    return found
+  }
   if found.gives == .fraction {
-    let bits = Literals.read(text = c.text(found.digits), kind = kind) else {
+    let bits = Literals.read(text = digits, kind = kind) else {
       TellTypes.too_large(&c, node, kind)
       return found
     }
