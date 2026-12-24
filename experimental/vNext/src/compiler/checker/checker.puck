@@ -58,7 +58,6 @@ import Earlier
 import Heirs
 import Leads
 import TellEarlier
-import TellRecursion
 import Claims
 import Conforms
 import Clauses
@@ -414,12 +413,13 @@ positional fn module(c: &Checking.Checking, lent: [u8], given: [u8]) -> [u8] {
   let is_over = c.is_settled
       or (c.before != "" and c.state != 0 and Earlier.are_alike(&c, c.before, Sketches.write(&c)))
   let _ = c.is_done(0, false)
-  // Those that are chosen from come behind all others: first what other modules may call, then what calls ask for.
+  // A cycle needs all its versions together for Recursion.all, even where only a test calls one of them.
   for is_version in 0..2 {
     for k in 0..functions {
       let one = c.functions.get(k) else { break }
       if is_over and c.kind(one.node) == .Migrate { continue }
-      if (one.several == nowhere) == (is_version == 0) and (is_version == 0 or one.is_exported) { is_asked(&c, k) }
+      if (one.several == nowhere) != (is_version == 0) { continue }
+      if is_version == 0 or one.is_exported or one.cycle != 0 { is_asked(&c, k) }
     }
   }
   var next: u32 = 0
@@ -670,15 +670,7 @@ positional fn others(c: &Checking.Checking, count: u32, to: &Edited.Written) {
     let own = c.functions.get(k) else { break }
     if own.several == nowhere or any(for one in c.order.used() { one == k }) { continue }
     body(&c, k, &to)
-    let done = &c.functions.used()[k] else { break }
-    // No end of calls that go in circles is looked for in what the module does not have.
-    for called in c.calls_of(done.calls) {
-      if called < count and (c.functions.get(called) else own).several == own.several {
-        if own.depth == 0 { TellRecursion.cycle(&c, k, false) } else { c.stop(.chosen_types, own.node) }
-        let _ = c.is_done(own.name, false)
-      }
-    }
-    done.calls = Spans.Span()
+    if let done = &c.functions.used()[k] { done.calls = Spans.Span() }
   }
   // Its names and shapes stay: their indexes are written in place, and would know numbers that are gone.
   let now = c.module

@@ -1,0 +1,7 @@
+module Unused
+
+// says E004 placeholder "decreases the depth"
+fn down(n: T, left: u32 in 0..=40) -> T depth left + 1 where T in u32, u64 {
+  if left == 0 { return n }
+  return down(n = n, left = left)
+}
