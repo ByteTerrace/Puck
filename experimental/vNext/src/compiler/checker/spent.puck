@@ -1365,7 +1365,7 @@ struct Seen { set: u256 = 0 at: u32 = 0 over: u32 = 0 }
 
 // Whether nobody knows which member of the struct [one] lies at [at], for there were more than [most_parts].
 positional fn is_vague(one: Thing, at: u32) -> bool {
-  return at == anywhere and one.stride == 0 and (one.type != 0 or one.sort == .own)
+  return at == anywhere and one.stride == 0 and one.type != 0
 }
 
 // The distances of all views in the thing [of], where [at] is vague there, or [at] alone. That more may be over than is
@@ -2323,11 +2323,14 @@ positional fn find(c: &Checking.Checking, w: &Work, puts: &Lists.List(Put), one:
     }
     return
   }
-  // Where each element goes, all that lies in it goes too.
+  // Where each element goes, all that lies in it goes too, and where memory grows each view goes to where it was.
   let last = if one.from.deep == 1 then one.from.at else one.from.within
-  let goes = one.does == .shows and last & loose != 0 and one.into.deep == 2 and one.into.within == last
+  let goes_to = if one.into.key == Checking.block_key then one.into.at else one.into.within
+  let is_inner = one.into.key == Checking.block_key or one.into.deep == 2
+  let goes = one.does == .shows and is_row(last) and is_inner and goes_to == last
   let copies = if goes then holders(&c, &w, one.from) & ~bit(rest) else 0
-  put(&c, &puts, Put(into = one.into, by = 0, seen = shown_by(&c, &w, one, one.into, 0), copies = copies))
+  let seen = if goes and last == anywhere then Seen() else shown_by(&c, &w, one, one.into, 0)
+  put(&c, &puts, Put(into = one.into, by = 0, seen = seen, copies = copies))
 }
 
 // What [one] says that the call shows at [into], or [by] into the whole value there.
@@ -2428,7 +2431,9 @@ positional fn put_all(c: &Checking.Checking, w: &Work, all: [Put]) {
   for one in all {
     if one.into.deep < 2 and one.into.key != Checking.block_key { continue }
     put_at(&c, &w, one.into, one.by, one.seen)
-    if one.copies != 0 { copy_in(&c, &w, holders(&c, &w, one.into), one.copies) }
+    if one.copies == 0 { continue }
+    let to = if one.into.key == Checking.block_key then block(&w, one.into.within) else holders(&c, &w, one.into)
+    copy_in(&c, &w, to, one.copies)
   }
 }
 
@@ -2456,27 +2461,35 @@ positional fn copy_in(c: &Checking.Checking, w: &Work, to: u256, from: u256) {
   for k in 0..w.now.cells.count {
     let one = w.now.cells.get(k) else { break }
     if whole(&w, from) & bit(one.of) != 0 {
-      put_in(&c, &w, to, one.at | loose, Seen(set = one.set, at = one.far, over = one.over))
+      let at = if one.at == anywhere then anywhere else one.at | loose
+      put_in(&c, &w, to, at, Seen(set = one.set, at = one.far, over = one.over))
     }
   }
-  // Of what nobody put there the type of the elements says which views there are.
-  var left = whole(&w, from)
+  var left = whole(&w, from) & ~bit(rest)
   while left != 0 bound most {
     let of = tzcnt(left)
     left = left & (left - 1)
-    let type = w.thing(of).type
-    if type == 0 { continue }
-    let views = stack(Lists.List(u32))
-    find_views(&c, &views, type, 0)
-    if views.count > most_copied {
-      w.lets_go = true
-      continue
-    }
-    for at in views.used() {
-      let seen = content(&c, &w, of, at | loose)
-      put_in(&c, &w, to, at | loose, seen)
+    if begins_empty(&w, of) { continue }
+    for at in views_in(&c, &w, of) {
+      // What was put there went over already, each to its own place.
+      let seen = if at == anywhere then Seen(set = from_start(&c, &w, of, at)) else content(&c, &w, of, at)
+      put_in(&c, &w, to, at, seen)
     }
   }
+}
+
+// Where views lie in the elements of the thing [of], as their type says, or [anywhere] if that is not known here. In what
+// a step took or made nothing lies but what was put there.
+positional fn views_in(c: &Checking.Checking, w: &Work, of: u32) -> [u32] {
+  let own = w.thing(of)
+  let all = stack(Lists.List(u32))
+  if own.type != 0 {
+    find_views(&c, &all, own.type, loose)
+    if all.count > most_copied { w.lets_go = true }
+  } else if is_shown(own) or own.sort == .param {
+    put(&c, &all, anywhere)
+  }
+  return all.used()
 }
 
 // The most views in a struct that are looked at one by one, where each is copied or nobody knows which is meant.
@@ -3284,9 +3297,8 @@ positional fn taken(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
     while left != 0 bound most {
       let of = tzcnt(left)
       left = left & (left - 1)
-      if is_shown(w.thing(of)) or w.thing(of).sort == .param {
-        add_to(&c, &w, made, anywhere, Seen(set = from_start(&c, &w, of, anywhere)))
-      }
+      if w.thing(of).sort != .param and not is_shown(w.thing(of)) { continue }
+      for at in views_in(&c, &w, of) { add_to(&c, &w, made, at, Seen(set = from_start(&c, &w, of, at))) }
     }
   }
   if let to = &w.leads[one.to] { to = Lead(set = bit(made), born = w.at) }

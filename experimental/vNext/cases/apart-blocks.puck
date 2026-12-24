@@ -12,6 +12,7 @@ struct Row { names: [[u8]] sizes: [u32] }
 struct Box { rows: [Row] title: [u8] }
 struct Two { a: &[[u8]] b: &[[u8]] }
 struct Pair { first: T name: [u8] title: [u8] } where T in any
+struct Named { name: [u8] title: [u8] }
 
 fn read(text: [u8], from: &Memory.Source) -> [Row] {
   let rows = room([Row; 2], &from) else { return [] }
@@ -37,6 +38,8 @@ fn both(t: &Two, from: &Memory.Source) {
 
 fn name_of(p: &Pair(T)) -> [u8] where T in any { return p.name }
 fn title_of(p: &Pair(T)) -> [u8] where T in any { return p.title }
+
+fn more(from: &Memory.Source, had: &[Named]) -> &[Named] { return room([Named; 4], &from, had) else [] }
 
 // The rows end, and the names in them are parts of a text that stays.
 export fn names(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> u8 {
@@ -112,6 +115,26 @@ export fn open_map(text: [u8], stays: &Memory.Source, scratch: &Arenas.Arena) ->
   return name[0] else 0
 }
 
+// Where a list grows, each member of an element goes to its own place.
+export fn grown_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena, n: u32) -> u8 {
+  let all = stack(Lists.List(Named))
+  let gone = room([u8; 4], &scratch.source) else { return 0 }
+  for _ in 0..n { stays.push(&all, Named(name = gone, title = text)) }
+  scratch.reset(0)
+  let one = all.get(0) else { return 0 }
+  return one.title[0] else 0
+}
+
+export fn grown_room(text: [u8], stays: &Memory.Source, scratch: &Arenas.Arena) -> u8 {
+  let two = room([Named; 2], &stays) else { return 0 }
+  let gone = room([u8; 4], &scratch.source) else { return 0 }
+  two[0] = Named(name = gone, title = text) else { return 0 }
+  let four = more(from = &stays, had = two)
+  scratch.reset(0)
+  let one = four[0] else { return 0 }
+  return one.title[0] else 0
+}
+
 example {
   let a = stack(Arenas.Arena)
   a.over(stack([u8; 4096]))
@@ -123,5 +146,7 @@ example {
   deep_names(text = "d", stays = &r, scratch = &b) == 'd'
   two_of_a_call(text = "c", stays = &r, scratch = &b) == 'c'
   two_of_a_source(m = &r, s = &b, text = "s", n = 1) == 's'
+  grown_list(text = "g", stays = &r, scratch = &b, n = 9) == 'g'
+  grown_room(text = "r", stays = &a.source, scratch = &b) == 'r'
   open_member(text = "o", scratch = &b) == 'o' and open_map(text = "m", stays = &a.source, scratch = &b) == 'm'
 }

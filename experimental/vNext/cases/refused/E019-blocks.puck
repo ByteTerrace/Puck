@@ -12,6 +12,7 @@ struct Row { names: [[u8]] sizes: [u32] }
 struct Box { rows: [Row] title: [u8] }
 struct Two { a: &[[u8]] b: &[[u8]] }
 struct Pair { first: T name: [u8] title: [u8] } where T in any
+struct Named { name: [u8] title: [u8] }
 
 fn read(text: [u8], from: &Memory.Source) -> [Row] {
   let rows = room([Row; 2], &from) else { return [] }
@@ -37,6 +38,8 @@ fn both(t: &Two, from: &Memory.Source) {
 
 fn name_of(p: &Pair(T)) -> [u8] where T in any { return p.name }
 fn title_of(p: &Pair(T)) -> [u8] where T in any { return p.title }
+
+fn more(from: &Memory.Source, had: &[Named]) -> &[Named] { return room([Named; 4], &from, had) else [] }
 
 struct Shelf { from: Memory.Source all: Lists.List(T) } where T in zeroed
 fn open(s: &Shelf(T), from: &Memory.Source) where T in zeroed { s.from = from }
@@ -152,4 +155,24 @@ export fn open_shelf(scratch: &Arenas.Arena) -> u32 {
   put(s = &s, one = 7u32)
   scratch.reset(0)
   return s.all.get(0) else 0  // says E019 "gave that memory back"
+}
+
+// Where a list grows, each member of an element goes to its own place.
+export fn grown_list(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena, n: u32) -> u8 {
+  let all = stack(Lists.List(Named))
+  let gone = room([u8; 4], &scratch.source) else { return 0 }
+  for _ in 0..n { stays.push(&all, Named(name = gone, title = text)) }
+  scratch.reset(0)
+  let one = all.get(0) else { return 0 }
+  return one.name[0] else 0  // says E019 "`one` is used after"
+}
+
+export fn grown_room(text: [u8], stays: &Memory.Source, scratch: &Arenas.Arena) -> u8 {
+  let two = room([Named; 2], &stays) else { return 0 }
+  let gone = room([u8; 4], &scratch.source) else { return 0 }
+  two[0] = Named(name = gone, title = text) else { return 0 }
+  let four = more(from = &stays, had = two)
+  scratch.reset(0)
+  let one = four[0] else { return 0 }
+  return one.name[0] else 0  // says E019 "`one` is used after"
 }
