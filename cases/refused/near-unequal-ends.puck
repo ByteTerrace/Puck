@@ -1,5 +1,5 @@
-// What `!=` does not say: a number that is not at an end of what is known of the other one can lie on either side of
-// it. Each module is a program of its own, and has to be refused.
+// What `!=` does not say: a number can lie on either side of one that is no end of what is known of it. Each module is
+// a program of its own, and has to be refused.
 module Within
 // says R015
 fn above(n: u32 in 0..=9) -> u32 in 4..=9 { return if n != 3 then n else 4 }
