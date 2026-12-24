@@ -18,6 +18,7 @@
 raw module Builds
 import Arenas
 import Blueprints
+import Clocks
 import CodeKeys
 import Composer
 import Drafts
@@ -55,6 +56,8 @@ export struct World { name: [u8] part: u32 plan: [u8] digest: [u8] objects: [[u8
 /// What was made, and what was found.
 export struct Counts { images: u32 = 0 functions: u32 = 0 shaders: u32 = 0 images_kept: u32 = 0 shaders_kept: u32 = 0 }
 
+fn clock() -> u64 { return Shell.now() }
+
 /// What is being made. It is large and stays where it is while it is open.
 export struct Build {
   shell: ptr
@@ -67,6 +70,7 @@ export struct Build {
   told: Lists.List(u8)  /// Why there is no code, if so.
   is_lean: bool        /// Whether to keep nothing for the next command.
   counts: Counts
+  spent: Images.Spent  // On the images, in nanoseconds, if [tells] asks.
   lists: bool          /// Whether to keep in [codes] what was made of each function:
   codes: Lists.List([u8])  /// the digest of its code, and the name of its module.
   tells: bool          // Whether to say what was made and what was kept,
@@ -285,7 +289,21 @@ export positional fn say_counts(b: &Build, s: &Sessions.Session) {
   b.room.push_number(&all, c.images_kept)
   b.room.push_all(&all, " images and ")
   b.room.push_number(&all, c.shaders_kept)
-  b.room.push_all(&all, " shaders\n")
+  b.room.push_all(&all, " shaders\nimages took ")
+  let t = b.spent
+  let names: [[u8]] = [
+    " ms to join, ",
+    " for passes, ",
+    " to try loops on several cores, ",
+    " to put functions into each other, ",
+    " for the code of functions, ",
+    " to lay it out\n",
+  ]
+  let times = stack([t.joining, t.passes, t.splitting, t.inlining, t.coding, t.laying])
+  for k in 0..length(names) {
+    b.room.push_number(&all, times[k] / 1000000)
+    b.room.push_all(&all, names[k])
+  }
   Shell.warn(all.used())
 }
 
@@ -434,7 +452,14 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, made: &M
     b.say("the system gives no memory for the code", "", "")
     return false
   }
+  if b.tells { w.linker.clock = Clocks.Clock(call = u64(address(clock))) }
   let is_done = b.make_images(&s, &w, &own, part.name, lent.used(), roots.used(), &objects, &sheet)
+  wrap(b.spent.joining += w.spent.joining)
+  wrap(b.spent.passes += w.spent.passes)
+  wrap(b.spent.splitting += w.spent.splitting)
+  wrap(b.spent.inlining += w.spent.inlining)
+  wrap(b.spent.coding += w.spent.coding)
+  wrap(b.spent.laying += w.spent.laying)
   w.close()
   made.objects = objects.used()
   return is_done

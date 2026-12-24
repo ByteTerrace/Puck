@@ -13,6 +13,7 @@
 raw module Images
 import Arenas
 import Backend
+import Clocks
 import Closed
 import CodeKeys
 import Composer
@@ -53,6 +54,22 @@ export struct Work {
   roots: Lists.List(u32)
   is_two: bool         /// Whether the code for the upper instructions is another one.
   by: Pages.System
+  spent: Spent         /// How long each part of the work took, if [Linker.Linker.clock] of [linker] says the time.
+  last: u64
+}
+
+/// Times in the unit of the clock: joining the modules, the passes over their code, trying loops on several cores,
+/// putting functions into each other, the code of the functions, and laying out the image.
+export struct Spent {
+  joining: u64 = 0 passes: u64 = 0 splitting: u64 = 0 inlining: u64 = 0 coding: u64 = 0 laying: u64 = 0
+}
+
+// The time since the last call.
+positional fn lap(w: &Work) -> u64 {
+  let now = Clocks.now(w.linker.clock)
+  let spent: u64 = wrap(now - w.last)
+  w.last = now
+  return spent
 }
 
 /// Opens [w] for images. Returns `false` if the system gives no memory.
@@ -74,6 +91,7 @@ export fn close(w: &Work) {
 
 /// Begins with the name of the module that the image is of.
 export positional fn begin(w: &Work, name: [u8]) {
+  let _ = lap(&w)
   // [make] takes out again what only the card runs.
   w.merge.stages = true
   Merged.begin(&w.merge, name)
@@ -111,6 +129,7 @@ export positional fn gather(w: &Work, names: [[u8]]) {
     Merged.keep(&w.code, &m, w.roots.used(), true)
     CodeKeys.unname(&m, &w.merge.room)
   }
+  w.spent.joining = lap(&w)
 }
 
 /// Puts all that [make] will read behind [to], as [CodeKeys] has it.
@@ -121,20 +140,27 @@ export positional fn write_key(w: &Work, room: &Supplies.Supply, to: &Lists.List
 /// Makes the code of what [gather] left. Returns `false`, and tells why, if there is none.
 export positional fn make(w: &Work, told: &Texts.Writer) -> bool {
   let m = &w.merge.to
+  let _ = lap(&w)
   Supplied.run(&w.code, &w.made, &m)
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
+  w.spent.passes = lap(&w)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
   if any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
     Grains.split(&w.code, &w.made, &m, &w.by)
   }
+  w.spent.splitting = lap(&w)
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &told) { return false }
+  w.spent.inlining = lap(&w)
   let l = &w.linker
   l.names = Selection.index(&l.room, &m)
   if not Linker.link(&l, &m, w.roots.used(), &w.low, &told) { return false }
-  if not any(for one in l.low.used() { one.differs }) { return true }
-  l.target.upper = true
-  if not Linker.link(&l, &m, w.roots.used(), &w.upper, &told) { return false }
-  w.is_two = true
+  if any(for one in l.low.used() { one.differs }) {
+    l.target.upper = true
+    if not Linker.link(&l, &m, w.roots.used(), &w.upper, &told) { return false }
+    w.is_two = true
+  }
+  w.spent.coding = l.spent
+  w.spent.laying = sat(lap(&w) - l.spent)
   return true
 }
 

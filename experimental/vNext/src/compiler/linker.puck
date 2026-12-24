@@ -6,6 +6,7 @@
 module Linker
 import Arenas
 import Backend
+import Clocks
 import Conventions
 import Emitter
 import Graphs
@@ -103,6 +104,8 @@ export struct Linker {
   upper: Lists.List(Piece)
   low_at: Lists.List(u32)        // By symbol, from 1.
   upper_at: Lists.List(u32)
+  clock: Clocks.Clock
+  spent: u64                     /// How much of the time of [clock] the code of functions took.
 }
 
 /// Opens [l] for code of [target]. Returns `false` if the system gives no memory.
@@ -414,7 +417,9 @@ positional fn piece(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) 
     let there = l.upper_at.get(name) else 0
     if there != 0 { return l.upper.get(there - 1) }
   }
+  let began = Clocks.now(l.clock)
   let made = l.make(&m, name, &told) else { return none }
+  wrap(l.spent += Clocks.now(l.clock) - began)
   if low != 0 {
     enter(&l.room, &l.upper_at, name, wrap(l.room.put(&l.upper, made) + 1))
   } else {
