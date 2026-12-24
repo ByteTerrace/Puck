@@ -774,6 +774,9 @@ export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
   kept_arena: Arenas.Arena
   kept: Supplies.Supply
+  /// Room for what is read and gone again before the next is read, such as the rows of an interface: whoever takes it
+  /// gives all of it back. Only [Checker.check] opens it.
+  scratch: Arenas.Arena
   witness: bool                  /// Whether to report the claims on which the steps of a function rely.
   evidence: Lists.List(u64)      /// The numbers of the claims in Witnesses, by the offsets in the calls.
   original: &[u32]               /// Which change first narrowed a number on the current path, for Witnesses.

@@ -81,16 +81,27 @@ export positional fn under(c: &Checking.Checking, home: [u8], name: [u8]) -> u32
 // A type of an interface in [Checking.Checking.types], or why it has no place there yet.
 struct Known { type: u32 = 0 why: Reasons.Reason = .none }
 
+// Reads the interface [one] and gives its names what they stand for. The rows that the bytes are read into are needed
+// only here, and a module reads many interfaces, so they lie in [Checking.Checking.scratch] and are gone at the end.
+// Nothing that stays may show them: a text of a row lies in the bytes of the interface itself, and a list is copied.
 positional fn show(c: &Checking.Checking, one: Checking.Shown) {
+  enter(&c, one)
+  c.scratch.reset(0)
+}
+
+positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
   let face = stack(Interfaces.Interface)
   let pen = stack(Pens.Pen)
-  pen.read(one.interface, &c.kept.from)
+  pen.read(one.interface, &c.scratch.source)
   if not Interfaces.pass(&pen, &face) {
     c.no_room()
     return
   }
   let all = face.types
-  let types: &[Known] = c.kept.zeros(length(all))
+  let types = room([Known; length(all)], &c.scratch.source) else {
+    c.no_room()
+    return
+  }
   for k in 0..min(length(types), length(all)) { types[k] = type(&c, all[k], types[0..k]) }
   // An input can be the state of this module if that shows, or if a function takes it.
   let has_state = any(for it in face.exported { (all[it].name else "") == "State" })
@@ -141,7 +152,7 @@ positional fn show(c: &Checking.Checking, one: Checking.Shown) {
   }
   for it in face.constants {
     let of = all[it.type] else { break }
-    constant(&c, under(&c, one.module, it.name), it, types[it.type] else Known(), of)
+    constant(&c, under(&c, one.module, it.name), it, types[it.type], of)
   }
 }
 
