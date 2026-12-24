@@ -49,7 +49,8 @@ struct Closer {
 
 // ---- Shapes
 
-/// The size of the shape [number] under the rules for state (`spec/layout.md` §2). Nothing in it may be open.
+/// The size of the shape [number] under the rules for state (`spec/layout.md` §2). For the checker an open type takes
+/// one byte, as in Types.
 export positional fn measure(m: &Pir.Module, number: u32) -> Extent depth deepest bound most_shapes {
   let shape = m.shapes.get(number) else { return Extent() }
   if shape.type.kind != .none {
@@ -79,8 +80,8 @@ positional fn rounded(of: Extent) -> u64 { return max(up(of.bytes, of.align), 1)
 /// The bytes from one element of the shape [number] to the next.
 export positional fn stride(m: &Pir.Module, number: u32) -> u64 { return rounded(measure(&m, number)) }
 
-// Where part [nth] of a shape begins, or for the number of parts where they end.
-positional fn offset(m: &Pir.Module, number: u32, nth: u32) -> u64 {
+/// Where part [nth] of a shape begins, or for the number of parts where they end.
+export positional fn offset(m: &Pir.Module, number: u32, nth: u32) -> u64 {
   let shape = m.shapes.get(number) else { return 0 }
   let parts = shape.parts.each(m.parts.used())
   if length(parts) <= nth { return measure(&m, number).bytes }
@@ -276,10 +277,21 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     let type = c.type(number)
     let now = if row.op == .store then parts(&s, stored) else define(&c, &s, result)
     let leaves = s.own.get(type.open) else Spans.Span()
+    let whole = measure(&m, s.given.each(s.types.used())[type.open] else 0).bytes
     for k in 0..now.count {
       let v = c.listed(now)[k] else { break }
       let leaf = s.leaves.get(wrap(leaves.at + k)) else { break }
-      let made = Pir.Step(op = row.op, mark = row.mark, number = sat(bytes + i64(min(leaf.at, 1 << 62))))
+      // The members of a struct that goes whole, with the bytes behind each that none has.
+      let next = if k + 1 < now.count then (s.leaves.get(wrap(leaves.at + k + 1)) else leaf).at else whole
+      let own: u32 = leaf.type.kind.bytes() * leaf.type.lanes
+      let gap = sat(next - sat(leaf.at + own))
+      let made = Pir.Step(
+        op = row.op,
+        traits = if now.count > 1 then .loose else .none,
+        gap = if now.count > 1 and gap < 16 then u8(gap) else 0,
+        mark = row.mark,
+        number = sat(bytes + i64(min(leaf.at, 1 << 62))),
+      )
       if row.op == .store {
         let _ = c.add(made, [v, c.read_at(at, 1)], [], at)
       } else {

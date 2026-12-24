@@ -196,6 +196,7 @@ export struct Function {
   outgoing: u32        /// The most slots that a call takes for its operands.
   framed: bool         /// Whether it has a frame even if it keeps nothing there.
   ordered: bool        /// Whether other threads see the order of its reads.
+  outside: bool        /// Whether code of others calls it.
 }
 
 /// The values that `o` defines, as operands.

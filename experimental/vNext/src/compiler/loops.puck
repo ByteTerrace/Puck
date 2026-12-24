@@ -30,8 +30,12 @@ export positional fn unroll(c: &Edited.Code, twice: bool) {
     c.settle(at)
     let step = c.step(at)
     if step.op != .loop or c.step(c.ends(step.region).last).traits & .optional == .optional { continue }
-    let cost = cost_of_turn(&c, step.region) else { continue }
     let turns = min(u64(max(step.number, 0)), nowhere)
+    if turns == 1 {
+      write_out(&c, at, 1)
+      continue
+    }
+    let cost = cost_of_turn(&c, step.region) else { continue }
     if twice {
       if cost <= short and turns >= many and turns % 2 == 0 { pair(&c, at) }
     } else if turns >= 2 and turns <= most_turns {

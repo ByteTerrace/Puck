@@ -54,13 +54,18 @@ export struct Bench {
   core: Cores.Core = Cores.low
   upper: bool
   has_cost: bool
+  /// How many instructions the price model may run for a question, or 0 without a limit. Where that is not enough,
+  /// [is_alone] says that all is priced without what the function calls.
+  patience: u64
+  is_alone: bool
   why: &[u8]           // Room for what is wrong,
   why_bytes: u64       // and how much of it that takes.
 }
 
 /// What the price model is asked of a function: how long a call takes where unknown loops have so many elements and
 /// those that end by their data so many turns, each at least one, or the limits of both for 0. With [lines] it says by
-/// statements what [spent] adds up.
+/// statements what [spent] adds up. With [alone] a call counts as the call and not what it takes
+/// ([Costs.Cost.is_alone]).
 export struct Question {
   place: u32 = 0
   longest: bool = false
@@ -68,6 +73,7 @@ export struct Question {
   elements: u64 = 0
   turns: u64 = 0
   cores: u32 = 0
+  alone: bool = false
 }
 
 /// What it says to that: picoseconds, and whether it met such loops.
@@ -303,7 +309,13 @@ export positional fn link(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
 }
 
 /// The usual cycles of the function at [place] by the statements that take them, which [missing] asks for too.
-export positional fn lines(b: &Bench, place: u32) -> [Costs.Line] { return b.ask(line_question(place)).lines }
+export positional fn lines(b: &Bench, place: u32) -> [Costs.Line] {
+  if not b.is_alone {
+    let made = b.ask(line_question(place)).lines
+    if not b.is_alone { return made }
+  }
+  return b.ask(Question(place = place, lines = true, elements = Costs.few, alone = true)).lines
+}
 
 /// The place of the function [symbol] in the [Linker.Linked.functions] of [Bench.linked].
 export positional fn place(b: &Bench, symbol: u32) -> u32? { return b.cost.place_of(symbol) }
@@ -314,6 +326,7 @@ export positional fn place(b: &Bench, symbol: u32) -> u32? { return b.cost.place
 export positional fn answer(cost: &Costs.Cost, of: Question, room: &Supplies.Supply, to: &Answer) {
   cost.renew(elements = of.elements, turns = of.turns)
   cost.cores = of.cores
+  cost.is_alone = of.alone
   var time: u64 = 0
   let all = stack(Lists.List(Costs.Line))
   if of.lines {
@@ -343,7 +356,10 @@ positional fn known(b: &Bench, of: Question) -> Answer? {
 positional fn ask(b: &Bench, of: Question) -> Answer {
   if let there = b.known(of) { return there }
   let made = stack(Answer)
+  b.cost.patience = if b.is_alone then 0 else b.patience
   answer(&b.cost, of, &b.code.rows, &made)
+  // From here on [b] asks without what is called.
+  if b.cost.is_tired { b.is_alone = true }
   b.know(&made)
   return made
 }
@@ -379,19 +395,22 @@ positional fn line_question(place: u32) -> Question {
 }
 
 positional fn time(b: &Bench, place: u32, longest: bool) -> CallTimes.Time {
-  let once = b.ask(Question(place = place, longest = longest))
+  let once = b.ask(Question(place = place, longest = longest, alone = b.is_alone))
   if once.is_unknown {
-    let few = b.ask(Question(place = place, longest = longest, elements = Costs.few)).time
+    let few = b.time_with(place, longest, Costs.few, 0)
     if few == greatest(u64) { return CallTimes.endless }
-    let many = b.ask(Question(place = place, longest = longest, elements = Costs.many)).time
-    let more = b.ask(Question(place = place, longest = longest, elements = Costs.few + Costs.many)).time
-    return CallTimes.by_elements(few, many, more)
+    let many = b.time_with(place, longest, Costs.many, 0)
+    return CallTimes.by_elements(few, many, b.time_with(place, longest, Costs.few + Costs.many, 0))
   }
   if once.is_turned {
-    let ten = b.ask(Question(place = place, longest = longest, turns = 10)).time
-    return CallTimes.by_turns(ten, b.ask(Question(place = place, longest = longest, turns = 20)).time)
+    return CallTimes.by_turns(b.time_with(place, longest, 0, 10), b.time_with(place, longest, 0, 20))
   }
   return CallTimes.whole(once.time)
+}
+
+positional fn time_with(b: &Bench, place: u32, longest: bool, many: u64, ends: u64) -> u64 {
+  let of = Question(place = place, longest = longest, elements = many, turns = ends, alone = b.is_alone)
+  return b.ask(of).time
 }
 
 /// What a call of the function [symbol] takes, as often as it takes to know how the time goes on.
@@ -399,13 +418,22 @@ export positional fn price(b: &Bench, symbol: u32) -> Price {
   let place = b.cost.place_of(symbol) else {
     return Price(usual = CallTimes.endless, longest = CallTimes.endless)
   }
-  let usual = b.time(place, false)
-  return Price(usual = usual, longest = CallTimes.at_least(b.time(place, true), usual))
+  let was_alone = b.is_alone
+  var usual = b.time(place, false)
+  var longest = b.time(place, true)
+  if b.is_alone and not was_alone {
+    // One of the questions was too much, so that all are asked again.
+    usual = b.time(place, false)
+    longest = b.time(place, true)
+  }
+  return Price(usual = usual, longest = CallTimes.at_least(longest, usual))
 }
 
 /// Whether a loop of the function at [place] runs as often as nobody knows, which [price] asked.
 export positional fn is_unknown(b: &Bench, place: u32) -> bool {
-  return b.ask(Question(place = place)).is_unknown or b.ask(Question(place = place, longest = true)).is_unknown
+  let alone = b.is_alone
+  return b.ask(Question(place = place, alone = alone)).is_unknown
+      or b.ask(Question(place = place, longest = true, alone = alone)).is_unknown
 }
 
 /// The picoseconds of a call where every loop was counted, or the greatest number if a loop was not and has no limit.

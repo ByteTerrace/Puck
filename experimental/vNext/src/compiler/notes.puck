@@ -47,6 +47,7 @@ export struct Notes {
   outside: Lists.List(Outside)
   supply: Supplies.Supply
   labels: u32          /// How many labels there are.
+  split: u32           /// How many notes the body has, once [gather] put the others behind it.
   aside: bool          /// Whether instructions go to [cold].
   vexed: bool          /// Whether vectors have 32 bytes somewhere, so that every move takes the form with VEX.
 }
@@ -69,7 +70,7 @@ const movsx: u8 = named("movsx").row
 const movsxd: u8 = named("movsxd").row
 const call_near: u8 = named("call").row
 const xchg: u8 = named("xchg").row
-const jump_always: u8 = named("jmp").row
+export const jump_always: u8 = named("jmp").row
 const jump_if: u8 = named("jo").row
 
 /// The number of the note that comes next.
@@ -92,6 +93,79 @@ export positional fn mark(w: &Notes, what: Mark, number: u64) {
 export positional fn reach(w: &Notes, symbol: u32, past: i32) {
   let item = Outside(note = w.here(), symbol = symbol, past = past, called = false)
   w.supply.push(&w.outside, item)
+}
+
+/// Puts what seldom runs behind the body, which has all notes then.
+export positional fn gather(w: &Notes) {
+  w.split = w.body.count
+  let cold = w.cold.used()
+  w.supply.push_all(&w.body, cold)
+  w.cold.count = 0
+  let marks = w.marks.used()
+  for k in 0..length(marks) { marks[k].note = placed(w.split, marks[k].note) }
+  let outside = w.outside.used()
+  for k in 0..length(outside) { outside[k].note = placed(w.split, outside[k].note) }
+}
+
+positional fn placed(split: u32, note: u32) -> u32 {
+  return if note >= behind then sat(note - behind + split) else note
+}
+
+/// How far [rearrange] moves a note to the front.
+export const most_ahead: u32 = 16
+
+/// Leaves out the notes that are [gone] once all are one list ([gather]). One that goes [ahead] of an earlier one,
+/// whose number from 1 stands there, comes in front of that, and the label that [binds] has for a note, from 1, in
+/// front of it too. What was marked in front of a note is so in front of what stands there now.
+export positional fn rearrange(w: &Notes, gone: [bool], ahead: [u32], binds: [u32]) {
+  let notes = w.body.used()
+  let count = u32(length(notes)) else { return }
+  let made = stack(Lists.List(Assembler.Note))
+  w.supply.reserve(&made, count)
+  // Where each note is, and what stands in the place where it was.
+  let now: &[u32] = w.supply.zeros(u64(count) + 1)
+  let next: &[u32] = w.supply.zeros(u64(count) + 1)
+  if w.supply.short { return }
+  for i in 0..count {
+    next[i] = made.count else { return }
+    let label = binds[i] else 0
+    if label != 0 { w.supply.push(&made, Assembler.Note(label = label - 1, what = .bind)) }
+    for k in i + 1..min(sat(i + most_ahead), count) {
+      if (ahead[k] else 0) != i + 1 { continue }
+      now[k] = made.count else { return }
+      w.supply.push(&made, notes[k])
+    }
+    if (gone[i] else false) or (ahead[i] else 0) != 0 { continue }
+    now[i] = made.count else { return }
+    w.supply.push(&made, notes[i])
+  }
+  next[count] = made.count else { return }
+  if w.supply.short { return }
+  // What is said of an instruction goes with it.
+  let marks = w.marks.used()
+  var kept: u32 = 0
+  for k in 0..length(marks) {
+    var one = marks[k]
+    let is_gone = gone[one.note] else false
+    if is_gone and one.mark != .begin and one.mark != .end { continue }
+    one.note = next[one.note] else made.count
+    marks[kept] = one else { break }
+    kept += 1
+  }
+  w.marks.truncate(kept)
+  let outside = w.outside.used()
+  var left: u32 = 0
+  for k in 0..length(outside) {
+    var one = outside[k]
+    let is_gone = gone[one.note] else false
+    if is_gone { continue }
+    one.note = now[one.note] else made.count
+    outside[left] = one else { break }
+    left += 1
+  }
+  w.outside.truncate(left)
+  w.split = next[w.split] else made.count
+  w.body = made
 }
 
 /// Notes an instruction by its name, with up to two registers.

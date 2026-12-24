@@ -69,6 +69,18 @@ need. Keep what a later step reads as text or numbers of its own, not as a view 
 specific declaration it narrows the check to potential uses and their
 dependencies. A lookup cannot certify the whole program.
 
+`puckc reference src/std worlds` lists the modules in `out/reference/index.md`.
+[Referring](referring.puck) puts each name in `names.md` and groups functions by
+input and result in `types.md`. A count there is the most parameters of that type
+in one call, even when several versions take it.
+
+The Steam Deck column names the version that `ask --code` takes by default.
+Open the comparison under the function for the times and machine code of
+each version the compiler lists. An open type uses `u32` as an example.
+In both listings, offsets are hexadecimal. Latency counts cycles to the first
+result. Instructions can overlap, so adding the column does not give the time
+of the statement.
+
 Read `uses` counts as statement executions. A hoisted expression still counts
 on each loop iteration. Short-circuited operands can count even when skipped.
 

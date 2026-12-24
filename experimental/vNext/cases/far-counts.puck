@@ -1,0 +1,28 @@
+// A shift reads its count without the mask that made it, if the compiler finds that mask close enough in front. In the
+// first branch here the masks of `n` and of `n ^ 63` stand too far in front, each where the search for the other ends.
+module FarCounts
+fn f(x: u256, y: u256, n: u32 in 0..256, m: u32 in 0..256) -> u256 {
+  var z = x
+  for i: u32 in 0..5 {
+    if y & wrap(y - 1) == 0 {
+      z = z ^ ((y & ~(greatest(u256) << n)) | ((wrap(x + x) >> n) & wrap((1u256 << m) - 1)))
+    } else {
+      z = wrap(z + (y >> i))
+    }
+  }
+  return z
+}
+example {
+  f(
+    x = 115792089237316195423570985008687907853269984665640564039457584007913129639935,
+    y = 98099810450414511056431686732796930385709274082997426499885604038384497770608,
+    n = 128,
+    m = 55,
+  ) == 74276293510361919748265408036106144769041733870166949804070773816456834790616
+  f(
+    x = 115792089237316195423570985008687907853269818512141090924973471032030594596864,
+    y = 166153499473114484112975882535043072,
+    n = 242,
+    m = 165,
+  ) == 115792089237316195423570985008687907853269652358641617810489358056148059570175
+}

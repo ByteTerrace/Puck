@@ -1,0 +1,15 @@
+/// An `else` behind a `first` is for a loop that picks nothing. What can fail in its `where` has to be proved there.
+module PicksByIndex
+
+fn some(v: [u32], n: u64) -> [u32] { return v[0..n] else [] }
+
+fn found(v: [u32], n: u64) -> u32 {
+  return first(for at in v where at == some(v = v, n = n)[1] { at }) else 9  // says R011
+}
+
+fn picked(v: [u32], n: u64) -> u32 {
+  let second = some(v = v, n = n)[1] else { return 9 }
+  return first(for at in v where at == second { at }) else 9
+}
+
+example { picked(v = [3, 4, 5], n = 2) == 4 and picked(v = [3, 4, 5], n = 1) == 9 }
