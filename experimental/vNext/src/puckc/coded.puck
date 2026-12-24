@@ -2,9 +2,9 @@
 ///
 ///     let c = stack(Coded.Work)
 ///     if not c.open(&m, &store) { ... }
-///     let number = c.want(&s, part, "below")
+///     let versions = c.want(&s, part, "below", node)
 ///     c.make(&s)
-///     Coded.read_from(&room, c.bytes_of(number), &shown)
+///     Coded.read_from(&room, c.bytes_of(versions.sample), &shown)
 ///     c.close()
 ///
 /// The code of a function hangs on what that reaches and on nothing else of its program, so it is kept by that
@@ -42,7 +42,6 @@ import Shell
 import Stores
 import Supplies
 import Symbols
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -136,21 +135,14 @@ export fn turn(c: &Work) {
   c.called = Lists.List(memory = [])
 }
 
-// Which of [rows] the function [name] of the module [module] is: itself, or its version for the widest type of up to 64
-// bits.
-positional fn row_of(rows: [Priced.Row], room: &Supplies.Supply, module: [u8], name: [u8]) -> u32 {
-  for k in 0..length(rows) { if rows[k].name == name { return k } }
-  let line = room.joined([module, ".", name, " "])
-  for k in 0..length(rows) {
-    if rows[k].is_widest and Texts.starts_with(text = rows[k].line, front = line) { return k }
-  }
-  return nowhere
-}
+/// The numbers of the versions of one function in [Work.wanted]. The table at the top of the page takes [sample], the
+/// same version as `ask --code` without a type.
+export struct Versions { first: u32 = 0 end: u32 = 0 sample: u32 = nowhere }
 
-/// Asks for the function [name], which the item [node] of the module at [part] of [s] declares, and returns its number.
-export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8], node: u32) -> u32 {
-  let one = s.parts.get(part) else { return nowhere }
-  if one.made == 0 { return nowhere }
+/// Asks for the versions of [name] that [Priced.rows] lists. An open type has just the example for `u32`.
+export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8], node: u32) -> Versions {
+  let one = s.parts.get(part) else { return Versions() }
+  if one.made == 0 { return Versions() }
   let checked = &KeptModules.made_at(one.made)[0]
   if c.part != part {
     c.part = part
@@ -160,7 +152,6 @@ export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8],
     s.called_by(part, &checked.module, true, &c.called)
   }
   var own = Wanted(part = part)
-  own.row = c.rows.get(row_of(c.rows.used(), &c.room, one.name, name)) else Priced.Row(name = name, is_plain = true)
   let tree = &s.file_of(part)[0].tree
   let span = tree.span(node)
   own.start = span.start
@@ -171,15 +162,34 @@ export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8],
   let constants = stack(Lists.List(Codes.Constant))
   Codes.constants(&s, &c.homes, part, name, &constants)
   own.constants = constants.used()
-  own.pool = c.pools.find(CallRecords.full(&c.room, one.name, own.row.name)) else nowhere
-  own.key = c.key_of(&s, own, one.name, source[span.start..end] else "")
+  let text = source[span.start..end] else ""
+  var versions = Versions(first = c.wanted.count)
+  for row in c.rows.used() {
+    if Symbols.written(row.name) != name { continue }
+    if row.is_widest and versions.sample == nowhere { versions.sample = c.wanted.count }
+    own.row = row
+    c.ask_for(&s, own, one.name, text)
+  }
+  if c.wanted.count == versions.first {
+    own.row = Priced.Row(name = name, is_plain = true)
+    c.ask_for(&s, own, one.name, text)
+  }
+  if versions.sample == nowhere { versions.sample = versions.first }
+  versions.end = c.wanted.count
+  return versions
+}
+
+positional fn ask_for(c: &Work, s: &Sessions.Session, of: Wanted, home: [u8], text: [u8]) {
+  var own = of
+  own.pool = c.pools.find(CallRecords.full(&c.room, home, own.row.name)) else nowhere
+  own.key = c.key_of(&s, own, home, text)
   let store = &store_of(&c)[0]
   if own.key != "" { own.made = store.find(own.key) }
   if store.proves {
     own.was = own.made
     own.made = ""
   }
-  return c.room.put(&c.wanted, own)
+  c.room.push(&c.wanted, own)
 }
 
 // The digest of all that the code of [own] and what is said of it follow from. [text] is that of its item.
@@ -335,7 +345,12 @@ positional fn begin(w: &Worker, a: &Shared, one: &Wanted, p: &Piece) -> bool {
   let function = Pir.text(of = &m, symbol = p.symbol)
   let own = Symbols.written(function)
   p.shown.is_there = true
-  p.shown.version = room.copy(function[length(own) + 1..] else "")
+  let version = stack(Lists.List(u8))
+  let types = function[length(own) + 1..] else ""
+  for c in types {
+    if c == '\'' { room.push_all(&version, ", ") } else { room.push(&version, c) }
+  }
+  p.shown.version = version.used()
   p.shown.bytes = u32(min(length(placed.piece.bytes), nowhere))
   for x in placed.piece.told {
     if x.mark != .begin { continue }
@@ -384,11 +399,11 @@ positional fn say_worlds(w: &Worker, a: &Shared, one: &Wanted, symbol: u32, room
   if b.open(&by, false) and b.make(&by, &s.merge.to, [symbol], false) {
     let time = b.counted(symbol, false, 0)
     Estimates.write_ratio(&page, pool.calls, pool.ticks, 2)
-    page.write(" times a tick")
+    page.write(" per tick")
     if time != greatest(u64) {
       page.write(", ")
       CallTimes.write_number(&page, time)
-      page.write(" ns each")
+      page.write(" ns/call")
     }
   }
   b.close()

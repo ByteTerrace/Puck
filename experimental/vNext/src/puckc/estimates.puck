@@ -424,6 +424,8 @@ positional fn say_listing(
     if byte != 0 { s.room.push(&bytes_met, byte) }
   }
   var now = nowhere
+  p.write("\n")
+  p.write(Codes.columns)
   for i in steps.used() {
     let byte = statement_at(&s, &s.merge.to, &placed, i.at)
     if byte == nowhere and now == nowhere {
