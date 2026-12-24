@@ -1,0 +1,50 @@
+/// A choice of which only one way ends what is read, where that way is ruled out, and the source that a choice gives.
+module EndedChoices
+import Arenas
+
+struct Pair { a: Arenas.Arena b: Arenas.Arena }
+
+fn taken(p: &Pair, c: bool) -> u32 {
+  let own = room([u32; 4], if c then &p.a.source else &p.b.source) else { return 99 }
+  own[0] = 5
+  p.a.reset(0)
+  if c { return 0 }
+  return own[0]
+}
+fn ended(p: &Pair, c: bool) -> u32 {
+  let own = room([u32; 4], &p.a.source) else { return 99 }
+  own[0] = 6
+  let from = if c then &p.a else &p.b
+  from.reset(0)
+  let again = room([u32; 4], &from.source) else { return 98 }
+  again[0] = 7
+  return if c then again[0] else own[0]
+}
+fn end_one(p: &Pair, c: bool) { (if c then &p.a else &p.b).reset(0) }
+fn by_a_call(p: &Pair) -> u32 {
+  let own = room([u32; 4], &p.a.source) else { return 99 }
+  own[0] = 8
+  end_one(p = &p, c = false)
+  return own[0]
+}
+fn in_one_arm(p: &Pair, c: bool) -> u32 {
+  let own = room([u32; 4], &p.a.source) else { return 99 }
+  own[0] = 9
+  if c { p.a.reset(0) }
+  return if c then 0 else own[0]
+}
+
+example {
+  let p = stack(Pair)
+  p.a.over(stack([u8; 256]))
+  p.b.over(stack([u8; 256]))
+  taken(p = &p, c = false) == 5
+  p.a.in_use() == 0
+  p.b.in_use() == 16
+  taken(p = &p, c = true) == 0
+  p.b.in_use() == 16
+  ended(p = &p, c = true) == 7
+  ended(p = &p, c = false) == 6
+  by_a_call(p = &p) == 8
+  in_one_arm(p = &p, c = false) == 9 and in_one_arm(p = &p, c = true) == 0
+}

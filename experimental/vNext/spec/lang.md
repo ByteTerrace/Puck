@@ -1027,7 +1027,9 @@ A view cannot be read, written or handed on after its memory was given back
 through loops, single arms and calls. In a loop a `stack` buffer ends when a
 later turn makes it again. A struct that the function makes shows nothing until
 something is put there. What a function finds in a struct counts as what the
-other functions of the module put there. The message names the use, the place that ended the
+other functions of the module put there. What may be one of several places, as in
+`if c then &p.a else &p.b` or `all[k]`, counts as each of them until the same
+condition is asked again. The message names the use, the place that ended the
 memory and the function that said so. Copy what is still needed first, or take
 the view again:
 
