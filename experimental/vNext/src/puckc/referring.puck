@@ -882,11 +882,19 @@ positional fn take_page(a: &Answers.Answer, j: &Job, page: u32, p: &Pens.Pen) {
     }
     if not is_function(kind) { continue }
     let link = a.table.room.joined(["[`", leaf.label, ".", one.name, "`](", destination(&a, &j, "", k, ""), ")"])
+    // Count parameters within a call. All six versions of Bits.low_mask take the same single u32.
+    let inputs = stack(Lists.List([u8]))
+    let these = stack(Lists.List([u8]))
     for f in forms(&a, page, one.name) {
-      let takes = f.takes
-      for type in takes {
+      these.count = 0
+      for type in f.takes {
         let text = type_text(&a, page, type)
-        if text != "" { put_taking(&p, text, false, link, "") }
+        if text == "" { continue }
+        a.table.room.push(&these, text)
+        if count(for t in these.used() where t == text) > count(for t in inputs.used() where t == text) {
+          a.table.room.push(&inputs, text)
+          put_taking(&p, text, false, link, "")
+        }
       }
       let given = gives(&a, page, f)
       if given != "" { put_taking(&p, given, true, link, "") }
@@ -932,7 +940,7 @@ export positional fn types(a: &Answers.Answer, made: [Made]) {
     row.is_world = index.find_text(text = own, same = (n) { (common.get(n) else "") == own }) != none
   }
   a.say("# Inputs and results\n\n[Reference](index.md) · [Names](names.md) · **Inputs and results**\n\n")
-  a.say("Each type with the functions that take it and that return it. ×2 means two parameters of this type.\n")
+  a.say("Each type with the functions that take it and that return it. ×2 means up to two parameters of this type in one call.\n")
   let all = rows.used()
   let order = ordered(a = &a, count = length(all), less = (n, o) {
     is_taken_before(all[n] else Taking(), all[o] else Taking())
