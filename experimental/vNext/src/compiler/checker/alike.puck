@@ -292,5 +292,5 @@ positional fn called(c: &Checking.Checking, a: &Side, b: &Side, count: Checking.
     let at = if side.symbol != 0 then address(&c, side.symbol) else side.seen.at
     let _ = Records.values(&c, Places.view(&c, type, at, count, false), true)
   }
-  return Handed.call(&c, what.at, from, 0, Pir.nowhere, Spans.Span(), node)
+  return Handed.call(&c, what.at, from, Pir.nowhere, Spans.Span(), node)
 }

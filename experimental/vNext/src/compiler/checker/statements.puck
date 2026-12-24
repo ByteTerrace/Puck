@@ -70,6 +70,7 @@ import TellTypes
 import Tied
 import Turns
 import Types
+import Versions
 import Views
 import Stated
 import TellInvariants
@@ -2286,7 +2287,11 @@ positional fn nested_hand_over(c: &Checking.Checking, from: u32) depth Checking.
 positional fn handed(c: &Checking.Checking, nth: u32) {
   let give = c.gives_over.get(nth) else { return }
   if c.kind(give.node) != .Handed {
-    Handed.stand_for(&c, nth)
+    let is_name = c.kind(give.node) == .Name or c.kind(give.node) == .Select
+    let what = if is_name then c.meant(give.node) else Checking.Meaning()
+    if what.means == .later { c.follow(what.why, give.node) }
+    let is_one = what.means == .function
+    Handed.stand_for(&c, nth, if is_one then Versions.named(&c, what.at, give.type, give.node) else nowhere)
     return
   }
   let body = c.child(give.node, .Block)
@@ -3136,7 +3141,7 @@ export positional fn go_on(c: &Checking.Checking) {
     let from = c.args.count
     c.kept.push(&c.args, state.value)
     c.kept.push(&c.args, c.world)
-    let _ = Handed.call(&c, script.function, from, 0, nowhere, Spans.Span(), script.node)
+    let _ = Handed.call(&c, script.function, from, nowhere, Spans.Span(), script.node)
     Places.forget_all(&c)
     if not c.goes_on() { return }
     let yes = finish(&c, way, nothing)

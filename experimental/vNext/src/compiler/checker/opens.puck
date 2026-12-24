@@ -121,12 +121,12 @@ positional fn takes(c: &Checking.Checking, is: Types.Type) -> [Types.Part] {
 
 // ---- What compares
 
-/// Notes that the function that is checked calls [to] with the types that the run [with] lists, whose values that may
-/// compare.
-export positional fn compares(c: &Checking.Checking, to: u32, with: u32, node: u32) {
-  if with == 0 { return }
+/// Notes that the function that is checked calls the instance [at], which may compare values of its types.
+export positional fn compares(c: &Checking.Checking, at: u32, node: u32) {
+  let to = c.body_of(at)
+  if to == at { return }
   let own = c.functions.get(to) else { return }
-  let given = list(&c, with)
+  let given = list(&c, (c.functions.get(at) else own).with)
   for k in 0..own.opens.count {
     let type = given[k] else { break }
     if own.node != 0 {
@@ -326,9 +326,27 @@ export positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
   return type
 }
 
-/// The type for the open one [open], from what [Checking.Checking.says] has from [from] on, or else from the place that
-/// asks a value of the type [want] of what gives [gives].
-export positional fn decided(c: &Checking.Checking, open: u32, from: u32, gives: u32, want: u32, node: u32) -> u32 {
+/// The types for the open ones in [opens], as a run, from what [Checking.Checking.says] has from [from] on, which is
+/// gone then, or else from the place that asks a value of the type [want] of what gives [gives].
+export positional fn decided(
+  c: &Checking.Checking,
+  opens: Spans.Span,
+  from: u32,
+  gives: u32,
+  want: u32,
+  node: u32,
+) -> u32 {
+  let with: &[u32] = c.kept.zeros(opens.count)
+  for k in 0..length(with) {
+    if not c.goes_on() { return 0 }
+    with[k] = of_open(&c, c.opens.get(opens.at + k) else 0, from, gives, want, node)
+    Records.shades(&c, c.function, with[k])
+  }
+  c.says.truncate(from)
+  return if c.goes_on() then listed(&c, with) else 0
+}
+
+positional fn of_open(c: &Checking.Checking, open: u32, from: u32, gives: u32, want: u32, node: u32) -> u32 {
   let number = c.row(open).is.count
   var first = Checking.Says()
   for k in from..max(from, c.says.count) {
