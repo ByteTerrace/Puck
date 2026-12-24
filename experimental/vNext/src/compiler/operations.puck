@@ -47,6 +47,21 @@ export enum Code: u8 {
   enabled_state = 28   /// Reads the register XCR0.
   fault = 29           /// Ends the program with the message at its operand.
   accumulate = 30      /// Adds the product of its last two operands to the pair before them, or takes it away.
+  bits = 31            /// Does [Operation.bit].
+}
+
+/// What a [Code.bits] gives of its first operand. Numbers of 4 bytes or fewer, and the result, have zeros above them.
+export enum Bit: u8 {
+  without = 0          /// The bits of the second operand that the first one lacks.
+  clear_lowest = 1     /// All but its lowest set bit.
+  lowest = 2           /// That bit alone.
+  up_to_lowest = 3     /// The ones up to that bit, or all bits if none is set.
+  low = 4              /// As many of its lowest bits as the second operand says, which is at most all.
+  /// The bits from one on: the second operand is a constant with the number of that, and in the byte above how many.
+  field = 5
+  set = 6              /// With the bit set whose number the second operand is,
+  clear = 7            /// without it,
+  flip = 8             /// or with it turned.
 }
 
 /// What a [Code.packed] does to vectors. Their lanes go by [Operation.kind]: `u32` for the four of 16 bytes, and `u8`,
@@ -113,6 +128,7 @@ export flags Trait: u16 {
   guessed = 16         /// Data decides the jump.
   seldom = 32          /// The code behind the label seldom runs.
   swapped = 64         /// The bytes lie in memory the other way round.
+  bit = 128            /// It compares with zero the bit of the first operand whose number the second one is.
 }
 
 /// An operand. The numbers are those of the values, and below 0 [constant] to [outside].
@@ -150,6 +166,7 @@ export struct Operation {
   from: Kinds.Kind = .none  /// What it converts, or what a [Code.select] compares.
   op: Pir.Op = .nothing
   vector: Vector = .constant
+  bit: Bit = .without
   mode: Pir.Mode = .proved
   fits: Fits = .nothing
 }

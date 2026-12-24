@@ -225,6 +225,13 @@ export struct Cost {
   is_wrong: bool
   enough: u64                          // The cycles after which [about_until] looks no further, or 0,
   is_enough: bool                      // and whether a way has taken as many, so that all is left behind.
+  /// How many instructions are run for a question before it is given up, or 0 without a limit: what a function reaches
+  /// can be all of a compiler. [is_tired] says that one was, and its answer nothing.
+  patience: u64
+  is_tired: bool
+  ran: u64                             // The instructions that were run for the question.
+  /// Whether a call counts as the call alone, and not what the function takes that it calls.
+  is_alone: bool
 }
 
 // ---- Opening
@@ -312,6 +319,9 @@ export fn renew(c: &Cost, elements: u64, turns: u64) {
   c.is_unknown = false
   c.is_endless = false
   c.is_turned = false
+  c.is_enough = false
+  c.is_tired = false
+  c.ran = 0
 }
 
 example {
@@ -950,6 +960,12 @@ positional fn is_flipped(c: &Cost, number: u32) -> bool {
 // Runs a block.
 positional fn through(c: &Cost, b: Block, way: u32) -> u32 depth deepest bound most_calls {
   var here = way
+  sat(c.ran += b.count)
+  if c.patience != 0 and c.ran > c.patience {
+    c.is_tired = true
+    c.is_enough = true
+    return here
+  }
   for k in 0..b.count {
     let row = &c.rows.used()[u64(b.first) + k] else { break }
     let line = row.line
@@ -1010,7 +1026,7 @@ positional fn call(c: &Cost, step: Instructions.Step, way: u32) -> u32 depth dee
 positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound most_calls {
   let s = &c.state(way)[0] else { return way }
   let own = c.placed[place] else { return way }
-  if c.cycle != 0 and own.cycle == c.cycle {
+  if c.is_alone or (c.cycle != 0 and own.cycle == c.cycle) {
     c.waits(way, 0, 0)
     return way
   }
@@ -1592,7 +1608,7 @@ positional fn took(c: &Cost, place: u32, slot: u32, fooled: bool) -> u64 {
   var way = c.take()
   let s = &c.state(way)[0] else { return 0 }
   Pipelines.begin(&s, slot, fooled)
-  way = c.whole(place, way)
+  way = if c.is_alone then c.run(place, way) else c.whole(place, way)
   if c.logs { c.written = c.spent_of(way) }
   c.weighed = c.weighed_of(way)
   return c.cycles_of(way)
@@ -1668,7 +1684,7 @@ positional fn mean(c: &Cost, place: u32) -> u64 {
   let slots = max(c.machine.core.dispatch, 1)
   for slot in 0..slots {
     let one = c.once(place, slot)
-    if one == greatest(u64) or (c.is_probe and c.is_unknown) { return one }
+    if one == greatest(u64) or (c.is_probe and c.is_unknown) or c.is_tired { return one }
     wrap(sum += one)
   }
   return u64(min(sum / slots, greatest(u64)))

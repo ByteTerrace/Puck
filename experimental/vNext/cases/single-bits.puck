@@ -1,0 +1,285 @@
+/// What works on single bits, for which the processor has instructions, beside the same done bit by bit.
+module SingleBits
+
+const word: u32 = bits(u64)
+
+// Whether bit [n] of [x] is set, by a division.
+positional fn has(x: u64, n: u32) -> bool { return if n < word then x / (1u64 << n) % 2 == 1 else false }
+
+// The number whose bits [says] gives.
+positional fn made_of(says: fn(n: u32) -> bool) -> u64 {
+  var all: u64 = 0
+  for n in 0..word { if says(n = n) { all = wrap(all + (1u64 << n)) } }
+  return all
+}
+
+/// The lowest bit that is set: without it, alone, and all bits up to it.
+export fn without_lowest(x: T) -> T where T in unsigned { return x & wrap(x - 1) }
+export fn lowest(x: T) -> T where T in unsigned { return x & wrap(0 - x) }
+export fn up_to_lowest(x: T) -> T where T in unsigned { return x ^ wrap(x - 1) }
+export fn is_single(x: T) -> bool where T in unsigned { return x != 0 and x & wrap(x - 1) == 0 }
+export fn has_several(x: T) -> bool where T in unsigned { return x & wrap(x - 1) != 0 }
+
+fn first_of(x: u64) -> u32 { return tzcnt(x) }
+
+property(x: u64) {
+  let first = first_of(x = x)
+  without_lowest(x = x) == made_of((n) { has(x, n) and n != first })
+  lowest(x = x) == made_of((n) { n == first })
+  up_to_lowest(x = x) == made_of((n) { n <= first })
+  is_single(x = x) == (popcount(x) == 1)
+  has_several(x = x) == (popcount(x) > 1)
+}
+
+property(x: u32, y: u16, z: u8) {
+  let first = first_of(x = x)
+  without_lowest(x = x) == made_of((n) { has(x, n) and n != first })
+  lowest(x = x) == made_of((n) { n == first })
+  up_to_lowest(x = x) == made_of((n) { n <= first and n < 32 })
+  let second = first_of(x = y)
+  without_lowest(x = y) == made_of((n) { has(y, n) and n != second })
+  lowest(x = y) == made_of((n) { n == second })
+  up_to_lowest(x = y) == made_of((n) { n <= second and n < 16 })
+  let third = first_of(x = z)
+  without_lowest(x = z) == made_of((n) { has(z, n) and n != third })
+  lowest(x = z) == made_of((n) { n == third })
+  up_to_lowest(x = z) == made_of((n) { n <= third and n < 8 })
+  has_several(x = z) == (popcount(z) > 1) and is_single(x = y) == (popcount(y) == 1)
+}
+
+/// One bit: set, cleared, turned and asked for, in each way to write that.
+export fn with(x: T, n: u32 in 0..bits(T)) -> T where T in unsigned { return x | (T(1) << T(n)) }
+export fn less(x: T, n: u32 in 0..bits(T)) -> T where T in unsigned { return x & ~(T(1) << T(n)) }
+export fn turned(x: T, n: u32 in 0..bits(T)) -> T where T in unsigned { return x ^ (T(1) << T(n)) }
+export fn is_set(x: T, n: u32 in 0..bits(T)) -> bool where T in unsigned { return (x >> T(n)) & 1 == 1 }
+export fn is_clear(x: T, n: u32 in 0..bits(T)) -> bool where T in unsigned { return x & (T(1) << T(n)) == 0 }
+export fn choose(x: T, n: u32 in 0..bits(T), a: u64, b: u64) -> u64 where T in unsigned {
+  return if (x >> T(n)) & 1 != 0 then a else b
+}
+export fn count_if(x: T, n: u32 in 0..bits(T), to: &[u64]) where T in unsigned {
+  if (x >> T(n)) & 1 != 0 { for k in 0..length(to) { to[k] = wrap(to[k] * 7 + 3) } }
+}
+
+property(x: u64, k: u32) {
+  let n = k % word
+  with(x = x, n = n) == made_of((i) { has(x, i) or i == n })
+  less(x = x, n = n) == made_of((i) { has(x, i) and i != n })
+  turned(x = x, n = n) == made_of((i) { has(x, i) != (i == n) })
+  is_set(x = x, n = n) == has(x, n)
+  is_clear(x = x, n = n) == not has(x, n)
+  choose(x = x, n = n, a = 5, b = 9) == (if has(x, n) then 5 else 9)
+  let all = stack([x])
+  count_if(x = x, n = n, to = all)
+  all[0] == (if has(x, n) then wrap(x * 7 + 3) else x)
+}
+
+property(x: u32, y: u8, k: u32) {
+  let n = k % 32
+  let m = k % 8
+  with(x = x, n = n) == made_of((i) { has(x, i) or i == n })
+  less(x = x, n = n) == made_of((i) { has(x, i) and i != n })
+  turned(x = x, n = n) == made_of((i) { has(x, i) != (i == n) })
+  is_set(x = x, n = n) == has(x, n) and is_clear(x = x, n = n) == not has(x, n)
+  with(x = y, n = m) == made_of((i) { has(y, i) or i == m })
+  less(x = y, n = m) == made_of((i) { has(y, i) and i != m })
+  turned(x = y, n = m) == made_of((i) { has(y, i) != (i == m) })
+  is_set(x = y, n = m) == has(y, m) and is_clear(x = y, n = m) == not has(y, m)
+}
+
+/// Bits of numbers with a sign, up to the one that is the sign.
+export fn sign_bits(x: i64, y: i32, n: u32 in 0..64, m: u32 in 0..32) -> u32 {
+  let a: u32 = if (x >> n) & 1 != 0 then 1 else 0
+  let b: u32 = if (y >> m) & 1 != 0 then 2 else 0
+  let c: u32 = if x & wrap(x - 1) == 0 then 4 else 0
+  return a | b | c
+}
+
+property(x: i64, y: i32, n: u32 in 0..64, m: u32 in 0..32) {
+  let whole: u64 = wrap(u64(x))
+  let half: u32 = wrap(u32(y))
+  let all = sign_bits(x = x, y = y, n = n, m = m)
+  (all & 1 == 1) == has(whole, n) and (all & 2 == 2) == has(half, m) and (all & 4 == 4) == (popcount(whole) < 2)
+}
+
+/// The bits of numbers that a constant names, below and above what an instruction holds.
+export fn known_bits(x: u64) -> u32 {
+  let a: u32 = if x & (1 << 63) != 0 then 1 else 0
+  let b: u32 = if x & (1 << 40) == 0 then 2 else 0
+  let c: u32 = if x & (1 << 31) != 0 then 4 else 0
+  let d: u32 = if (x >> 5) & 1 != 0 then 8 else 0
+  let e: u32 = if (x >> 45) & 1 == 1 then 16 else 0
+  let f: u32 = if x & 64 == 64 then 32 else 0
+  return a | b | c | d | e | f
+}
+
+property(x: u64) {
+  let all = known_bits(x = x)
+  (all & 1 != 0) == has(x, 63) and (all & 2 != 0) == not has(x, 40) and (all & 4 != 0) == has(x, 31)
+  (all & 8 != 0) == has(x, 5) and (all & 16 != 0) == has(x, 45) and (all & 32 != 0) == has(x, 6)
+}
+
+/// As many bits as a number says, in each way to write that, and masks by themselves.
+export fn low(x: u64, n: u64 in 0..64) -> u64 { return x & ((1 << n) - 1) }
+export fn low_too(x: u64, n: u64 in 0..64) -> u64 { return x & ~(greatest(u64) << n) }
+export fn low_or_all(x: u64, n: u64 in 1..=64) -> u64 { return x & (greatest(u64) >> (64 - n)) }
+export fn low_half(x: u32, n: u32 in 0..32) -> u32 { return x & ((1 << n) - 1) }
+export fn low_half_or_all(x: u32, n: u32 in 1..=32) -> u32 { return x & (greatest(u32) >> (32 - n)) }
+export fn ones(n: u64 in 0..64) -> u64 { return (1 << n) - 1 }
+export fn ones_half(n: u32 in 0..32) -> u32 { return (1 << n) - 1 }
+export fn ones_or_all(n: u64 in 1..=64) -> u64 { return greatest(u64) >> (64 - n) }
+
+property(x: u64, k: u64) {
+  let n = k % 64
+  let by = u32(n)
+  let all = made_of((i) { has(x, i) and i < by })
+  low(x = x, n = n) == all and low_too(x = x, n = n) == all
+  low_or_all(x = x, n = n + 1) == made_of((i) { has(x, i) and i <= by })
+  ones(n = n) == made_of((i) { i < by }) and ones_or_all(n = n + 1) == made_of((i) { i <= by })
+  let half: u32 = wrap(x)
+  let few = by % 32
+  low_half(x = half, n = few) == made_of((i) { has(half, i) and i < few })
+  low_half_or_all(x = half, n = few + 1) == made_of((i) { has(half, i) and i <= few })
+  ones_half(n = few) == made_of((i) { i < few })
+}
+
+/// Fields that constants name, and masks that no instruction holds.
+export fn fields(x: u64, y: u32) -> u64 {
+  let a = (x >> 8) & 0xFFF
+  let b = (x >> 3) & 0x7FFFFFFFFFF
+  let c = u64((y >> 5) & 0x1FFFF)
+  let d = x & 0xFFFFFFFFFFFF
+  let e = (x >> 52) & 0x7FF
+  return wrap(a + b * 3 + c * 5 + d * 7 + e * 9)
+}
+
+property(x: u64, y: u32) {
+  let a = x / 256 % 4096
+  let b = x / 8 % (1 << 43)
+  let c = u64(y / 32 % (1 << 17))
+  let d = x % (1 << 48)
+  let e = x / (1 << 52) % 2048
+  fields(x = x, y = y) == wrap(a + b * 3 + c * 5 + d * 7 + e * 9)
+}
+
+/// Bits that a loop gathers, so that each turn begins with those of the last one.
+export fn gathered(x: u64, turns: u32 in 0..=64) -> u64 {
+  var all: u64 = 0
+  for n in 0..turns { if (x >> n) & 1 != 0 { all = all | (1u64 << (63 - n)) } }
+  return all
+}
+
+property(x: u64, k: u32) {
+  let turns = k % 65
+  gathered(x = x, turns = turns) == made_of((i) { i >= 64 - turns and has(x, sat(63 - i)) })
+}
+
+/// The sizes of numbers, and choices between 0 and something else.
+export fn sizes(x: i64, y: i32 in -2147483647..=2147483647) -> u64 {
+  let a: u64 = wrap(u64(wrap(abs(x))))
+  let b = u64(abs(y))
+  return wrap(a * 3 + b)
+}
+
+property(x: i64, y: i32 in -2147483647..=2147483647) {
+  let a: u64 = if x < 0 then wrap(0 - wrap(u64(x))) else wrap(u64(x))
+  let b: u64 = if y < 0 then u64(0 - i64(y)) else u64(y)
+  sizes(x = x, y = y) == wrap(a * 3 + b)
+}
+
+export fn or_nothing(a: u64, b: u64, x: u64, y: u32) -> u64 {
+  let first = if a < b then x else 0
+  let second = if a == b then 0 else y
+  let third = if a > 0 then second else 0
+  return wrap(first * 3 + u64(second) * 5 + u64(third))
+}
+
+property(a: u64, b: u64, x: u64, y: u32) {
+  let few = b % 3
+  let first = wrap(u64(lt(a, few)) * x)
+  let second = wrap((1 - u64(same(a, few))) * y)
+  let third = if a == 0 then 0 else second
+  or_nothing(a = a, b = few, x = x, y = y) == wrap(first * 3 + second * 5 + third)
+}
+
+positional fn lt(a: u64, b: u64) -> u32 { return if b > a then 1 else 0 }
+positional fn same(a: u64, b: u64) -> u32 { return if a ^ b == 0 then 1 else 0 }
+
+/// Sums that are one address.
+export fn sums(x: u64, y: u64, a: u32 in 0..1000, b: u32 in 0..1000) -> u64 {
+  let one = wrap(x + (y << 3))
+  let two = wrap(x + y + 12)
+  let three = wrap(wrap(x - 7) + wrap(y << 2))
+  let four = u64(a + b * 4 + 9)
+  return one ^ wrap(two * 3) ^ wrap(three * 5) ^ wrap(four * 7)
+}
+
+property(x: u64, y: u64, a: u32 in 0..1000, b: u32 in 0..1000) {
+  let two = wrap(y + 12)
+  let three = wrap(y * 4 - 7)
+  let four = u64(b) * 4 + a + 9
+  sums(x = x, y = y, a = a, b = b) == wrap(y * 8 + x)
+          ^ wrap(wrap(two + x) * 3)
+          ^ wrap(wrap(three + x) * 5)
+          ^ wrap(four * 7)
+}
+
+/// Masks of no bit too, which `bzhi` gives without a question, and numbers of bits that a mask cuts.
+export fn some_low(x: T, n: u32 in 0..=bits(T)) -> T where T in unsigned {
+  return x & (if n == 0 then 0 else greatest(T) >> T(bits(T) - n))
+}
+export fn cut_counts(x: u64, y: u32, n: u32) -> u64 {
+  let a = x >> (n & 63)
+  let b = x << (n & 63)
+  let c = x | (1u64 << (n & 63))
+  let d = u64(y >> (n & 31))
+  let e: u64 = if (x >> (n & 63)) & 1 != 0 then 11 else 0
+  return a ^ wrap(b * 3) ^ wrap(c * 5) ^ d ^ e
+}
+
+property(x: u64, y: u32, n: u32) {
+  let by = n % 65
+  let few = n % 33
+  some_low(x = x, n = by) == made_of((i) { has(x, i) and i < by })
+  some_low(x = y, n = few) == made_of((i) { has(y, i) and i < few })
+  let at = n % 64
+  let c = made_of((i) { has(x, i) or i == at })
+  let e: u64 = if has(x, at) then 11 else 0
+  let b = made_of((i) { i >= at and has(x, i - at) })
+  cut_counts(x = x, y = y, n = n) == (x / (1u64 << at)) ^ wrap(b * 3) ^ wrap(c * 5) ^ (y / (1u32 << (n % 32))) ^ e
+}
+
+/// Sums whose second number is needed no more, and numbers of two words that are compared with nothing.
+export fn changed_places(a: i128, b: i128, c: u128, x: fixed64, y: fixed64) -> u64 {
+  let one = wrap(a + b)
+  let two = wrap(one - a)
+  let three = x + y - x
+  let four: u64 = if c > 0 then 3 else 5
+  let five: u64 = if c <= 0 then 7 else 9
+  let low: u64 = wrap(u64(wrap(u128(two ^ one))))
+  return wrap(low * four + five) ^ wrap(u64(raw(three)))
+}
+
+property(a: i128, b: i128, c: u128, x: fixed64 in -1000..=1000, y: fixed64 in -1000..=1000) {
+  let sum = wrap(wrap(u128(a)) + wrap(u128(b)))
+  let low: u64 = wrap(u64(wrap(u128(b)) ^ sum))
+  let some = popcount(wrap(u64(c))) + popcount(wrap(u64(c >> 64))) != 0
+  let last: u64 = wrap(u64(raw(y)))
+  changed_places(a = a, b = b, c = c, x = x, y = y) == wrap(low * (if some then 3 else 5) + (if some then 9 else 7))
+          ^ last
+}
+
+/// Numbers that a store of one byte holds itself, beside a register for what it does not.
+export fn stored(to: &[u8], at: u64, x: u8) {
+  if at < length(to) { to[at] = 200 }
+  for k in 0..length(to) { if to[k] == x { to[k] = 7 } }
+}
+
+property(x: u8, k: u64) {
+  let to = stack([1u8, 2, 3, 200])
+  let at = k % 5
+  stored(to = to, at = at, x = x)
+  for i in 0..4 {
+    let was: u8 = if i == at then 200 else if i == 3 then 200 else u8(i) + 1
+    to[i] == (if was == x then 7 else was)
+  }
+}

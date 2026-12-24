@@ -18,6 +18,7 @@ raw module Referring
 import Answers
 import Arenas
 import Coded
+import Codes
 import Crews
 import Documents
 import Estimates
@@ -58,7 +59,7 @@ export struct Place {
   head: u32 = 0
   seen: bool = false
   clash: bool = false
-  code: u32 = 0         // Its number in [Job.coded] from 1, or 0 if its page says nothing of its code.
+  code: Coded.Versions = Coded.Versions()
   mark: [u8] = ""       // The digest of all that others show of it.
 }
 
@@ -153,7 +154,7 @@ export positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
         var one = Place(page = wrap(u32(k)), node = item, name = name, head = j.places.count)
         one.seen = if page.kind == .Module then tree.is_exported(item) else kind == .InterfaceFunction
         if kind == .State and one.seen { one.name = "State" }
-        one.clash = one.seen and Texts.is_same_word(a = one.name, b = page.name)
+        one.clash = one.seen and (Texts.is_same_word(a = one.name, b = page.name) or is_heading(one.name))
         for n in leaf.first..j.places.count {
           let had = j.places.get(n) else { break }
           if had.name == one.name {
@@ -168,6 +169,14 @@ export positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
     }
     leaf.count = wrap(j.places.count - leaf.first)
   }
+}
+
+// The headings of a page that are not names. A name that is one of them but for its letters says its kind too, so
+// that its link leads to it.
+const headings: [[u8]] = ["Types", "Constants", "Functions"]
+
+positional fn is_heading(name: [u8]) -> bool {
+  return any(for one in headings { Texts.is_same_word(a = one, b = name) })
 }
 
 // Whether a page says what a function that runs in [runs] takes. The functions of the compiler and of its commands
@@ -192,7 +201,13 @@ export positional fn make_code(a: &Answers.Answer, j: &Job, session: u64) -> boo
       let one = &j.places.used()[n] else { break }
       if not one.seen or one.head != n or tree.kind(one.node) != .Function { continue }
       if not is_coded(leaf, runs(&a, wrap(u32(k)), one.name)) { continue }
-      one.code = wrap(j.coded.want(&s, page.part, one.name, one.node) + 1)
+      // All versions count statement bytes from the first declaration. A comment between two moves the second.
+      var span = tree.span(one.node)
+      for i in n..sat(leaf.first + leaf.count) {
+        let other = j.places.get(i) else { break }
+        if other.head == n { span.end = tree.span(other.node).end }
+      }
+      one.code = j.coded.want(&s, page.part, one.name, span)
     }
   }
   return j.coded.make(&s) and not s.room.short
@@ -303,16 +318,20 @@ export positional fn key_of(a: &Answers.Answer, j: &Job, page: u32) -> [u8] {
     if not is_shown and k != entry { continue }
     put_related(&a, &j, &p, j.coming.used(), k)
     put_related(&a, &j, &p, j.going.used(), k)
-    if one.code != 0 { let _ = p.long_text(j.coded.bytes_of(one.code - 1)) }
+    let _ = p.word(sat(one.code.end - one.code.first))
+    let _ = p.word(sat(one.code.sample - one.code.first))
+    for n in one.code.first..one.code.end { let _ = p.long_text(j.coded.bytes_of(n)) }
     say_given(&a, &j, one, leaf.folder)
   }
   // The links of the comments.
   for k in a.table.outgoing(page) {
     let r = a.table.references.get(k) else { break }
-    if r.use != .links or r.is_way or r.is_local { continue }
+    if r.use != .links or r.is_way { continue }
+    let _ = p.word(r.start)
+    let _ = p.flag(r.is_local)
+    if r.is_local { continue }
     let place = if r.name == "" then nowhere else place_of(&j, r.to, r.name)
     let to = j.places.get(place) else Place(mark = (j.leaves[r.to] else Leaf()).mark)
-    let _ = p.word(r.start)
     let _ = p.flag(place != nowhere)
     let _ = p.digest(to.mark)
     if place != nowhere and not to.seen { a.say(destination(&a, &j, leaf.folder, place, r.member)) }
@@ -428,17 +447,19 @@ positional fn destination(a: &Answers.Answer, j: &Job, folder: [u8], to: u32, me
 
 // ---- What the comments say
 
-// Where the link between the bytes [at] and [end] of the page [page] leads, or nothing.
-positional fn leads(a: &Answers.Answer, j: &Job, page: u32, at: u32, end: u32, folder: [u8]) -> [u8] {
+// Only the brackets that the checker followed are links. Others, as in `items[i]`, stay in the code.
+// A parameter has no page and gives the empty path.
+positional fn leads(a: &Answers.Answer, j: &Job, page: u32, at: u32, end: u32, folder: [u8]) -> [u8]? {
   let t = &a.table
   for k in t.outgoing(page) {
     let r = t.references.get(k) else { break }
-    if r.start < at or r.use != .links or r.is_way or r.is_local or r.end != end { continue }
+    if r.start < at or r.use != .links or r.is_way or r.end != end { continue }
+    if r.is_local { return "" }
     if r.name == "" { return relative(&a, folder, (j.leaves[r.to] else Leaf()).file) }
     let place = place_of(&j, r.to, r.name)
     if place != nowhere { return destination(&a, &j, folder, place, r.member) }
   }
-  return ""
+  return none
 }
 
 // The line [line] of the page [page] with its links as Markdown has them. That to a parameter is only code, as a
@@ -463,7 +484,11 @@ positional fn linked(a: &Answers.Answer, j: &Job, page: u32, line: Grammar.Span,
       wrap(at += 1)
       continue
     }
-    let to = leads(&a, &j, page, at, end, folder)
+    let to = leads(&a, &j, page, at, end, folder) else {
+      room.push_all(&all, text[at..end + 1] else "")
+      at = wrap(end + 1)
+      continue
+    }
     if to != "" { room.push(&all, '[') }
     room.push(&all, '`')
     room.push_all(&all, text[at + 1..end] else "")
@@ -484,13 +509,59 @@ positional fn prose(a: &Answers.Answer, j: &Job, page: u32, node: u32, folder: [
   for line in Documents.lines(&a.table.room, &tree, node) {
     Documents.join(&a.table.room, &all, linked(&a, &j, page, line, folder))
   }
-  let text = all.used()
+  let text = fenced(&a, all.used())
   var end = length(text)
   while end > 0 bound greatest(u32) {
     if text[end - 1] != '\n' { break }
     end -= 1
   }
   return text[0..end]
+}
+
+// [text] with the lines that are set in by four spaces or more as blocks of code, which a page shows in colours.
+positional fn fenced(a: &Answers.Answer, text: [u8]) -> [u8] {
+  let room = &a.table.room
+  let all = stack(Lists.List(u8))
+  var start: u64 = 0
+  var in_code = false
+  var blanks: u32 = 0
+  var set_in: u64 = 0
+  // One turn more than there are bytes: the last line has no break behind it.
+  let ends = room.joined([text, "\n"])
+  for k in 0..length(ends) {
+    if ends[k] != '\n' { continue }
+    let line = ends[start..k] else ""
+    start = k + 1
+    let lead = (first_position(for c in line where c != ' ')) else length(line)
+    if lead == length(line) {
+      if in_code { sat(blanks += 1) } else { room.push(&all, '\n') }
+      continue
+    }
+    if lead >= 4 {
+      if not in_code {
+        let before: u32 = sat(all.count - 2)
+        if (all.get(before) else '\n') != '\n' { room.push(&all, '\n') }
+        room.push_all(&all, "```puck\n")
+        set_in = lead
+        in_code = true
+      }
+      for _ in 0..blanks { room.push(&all, '\n') }
+      blanks = 0
+      room.push_all(&all, line[min(lead, set_in)..] else line)
+      room.push(&all, '\n')
+      continue
+    }
+    if in_code {
+      room.push_all(&all, "```\n")
+      for _ in 0..blanks { room.push(&all, '\n') }
+      blanks = 0
+      in_code = false
+    }
+    room.push_all(&all, line)
+    room.push(&all, '\n')
+  }
+  if in_code { room.push_all(&all, "```\n") }
+  return all.used()
 }
 
 // ---- Functions
@@ -579,23 +650,29 @@ positional fn section_of(a: &Answers.Answer, j: &Job, page: u32) -> u32 {
   return if all == 0 or all & (in_ticks | in_shaders) != 0 then 0 else 3
 }
 
+// [words] as they stand in a cell of a table.
+positional fn cell(a: &Answers.Answer, words: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for c in words {
+    if c == '|' { a.table.room.push(&all, '\\') }
+    a.table.room.push(&all, c)
+  }
+  return all.used()
+}
+
+// The last folder of [folder]: `maths` of `src/std/maths`.
+positional fn area(folder: [u8]) -> [u8] { return Paths.name_of(folder) }
+
 positional fn summary(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) -> [u8] {
   let words = Documents.first(prose(&a, &j, one.page, one.node, folder))
-  if words != "" {
-    let all = stack(Lists.List(u8))
-    for c in words {
-      if c == '|' { a.table.room.push(&all, '\\') }
-      a.table.room.push(&all, c)
-    }
-    return all.used()
-  }
+  if words != "" { return cell(&a, words) }
   let tree = &tree_of(&a, one.page)[0]
   let kind = tree.kind(one.node)
   if is_function(kind) {
-    for f in forms(&a, one.page, one.name) {
-      let type = gives(&a, one.page, f)
-      if type != "" { return a.table.room.joined(["Returns `", type, "`."]) }
-      break
+    // The declared result follows the parameters. A single version would give a concrete type for T.
+    if tree.own_token_of(id = one.node, kind = .Arrow, nth = 0) != none {
+      let type = tree.text_of(tree.node(wrap(one.node + 1)).next)
+      if not has(type, '\n') { return a.table.room.joined(["Returns `", cell(&a, type), "`."]) }
     }
     return "Function"
   }
@@ -641,29 +718,24 @@ positional fn list_page(a: &Answers.Answer, j: &Job, page: u32, p: &Pens.Pen) {
 // What [list_page] wrote of a name.
 struct Named { page: u32 = 0 name: [u8] = "" link: [u8] = "" says: [u8] = "" }
 
-/// Writes the index of the pages of [j], of which [all] have what was made of them.
+/// Writes the index of the pages of [j], of which [all] have what was made of them: the modules by what they are for.
 export positional fn index(a: &Answers.Answer, j: &Job, all: [Made]) {
   let room = &a.table.room
-  a.say("Run `puckc reference` to rebuild these pages, generated from local sources.\n\n# Puck reference\n\n")
-  a.say("[Modules](#modules) · [Names](#names) · [Inputs and results](types.md)\n\n")
-  a.say("Steam Deck estimates show the usual time and the longest time when it differs.\n\n## Modules\n")
+  a.say("# Puck reference\n\n")
+  a.say("**Modules** · [Names](names.md) · [Inputs and results](types.md)\n\n")
+  a.say("Steam Deck estimates show the usual time and the longest time when it differs. ")
+  a.say("For functions with several versions, the table names the one shown. An open type uses `u32` as an example.\n")
   let leaves = j.leaves
   let kinds: &[u32] = room.zeros(length(leaves))
   for k in 0..length(kinds) { kinds[k] = 9 }
   let drawn: &[bool] = room.zeros(length(leaves))
   let fronts: &[[u8]] = room.zeros(length(leaves))
-  let named = stack(Lists.List(Named))
   for one in all {
     let p = stack(Pens.Pen)
     p.read(one.listed, &room.from)
     kinds[one.page] = p.word(0) else { continue }
     drawn[one.page] = p.flag(false) else { continue }
     fronts[one.page] = p.long_text("") else { continue }
-    while p.flag(false) bound nowhere {
-      let name = p.string("")
-      let link = p.string("")
-      room.push(&named, Named(page = one.page, name = name, link = link, says = p.long_text("")))
-    }
   }
   let order = ordered(a = &a, count = length(leaves), less = (n, o) {
     let x = leaves[n] else Leaf()
@@ -677,40 +749,69 @@ export positional fn index(a: &Answers.Answer, j: &Job, all: [Made]) {
   })
   for section in 0..length(sections) {
     if not any(for k in kinds { k == section }) { continue }
-    a.say("\n### ")
+    a.say("\n## ")
     a.say(sections[section])
-    a.say("\n\n")
+    a.say("\n")
     var folder: [u8] = ""
+    var is_begun = false
     for k in order {
       let leaf = leaves[k] else { continue }
       let page = a.table.pages.get(k) else { continue }
       let own = kinds[k] else 9
       if own != section { continue }
       if section == 5 and leaf.folder != folder {
-        a.say(if folder == "" then "#### " else "\n#### ")
+        a.say("\n### ")
         a.say(leaf.folder)
-        a.say("\n\n")
+        a.say("\n")
         folder = leaf.folder
+        is_begun = false
       }
-      a.say("- [")
+      if not is_begun {
+        a.say(if section == 0 then "\n| Module | Area | Shaders | Description |\n|---|---|:-:|---|\n"
+            else if section == 5 then "\n| Module | Description |\n|---|---|\n"
+            else if section == 1 then "\n| Module | Source | Description |\n|---|---|---|\n"
+            else "\n| Module | Area | Description |\n|---|---|---|\n")
+      }
+      is_begun = true
+      a.say("| [")
       a.say(page.name)
       a.say("](")
       a.say(url(&a, leaf.file))
-      a.say(")")
-      let is_drawn = drawn[k] else false
-      if is_drawn { a.say(" (also in shaders)") }
+      a.say(") | ")
       if section == 1 {
-        a.say(" `")
-        a.say(leaf.source)
         a.say("`")
+        a.say(leaf.source)
+        a.say("` | ")
+      } else if section != 5 {
+        a.say(area(leaf.folder))
+        a.say(" | ")
       }
-      let words = fronts[k] else ""
-      if words != "" { a.say(" ") }
-      a.say(words)
-      a.say("\n")
+      if section == 0 { a.say(if (drawn[k] else false) then "yes | " else " | ") }
+      a.say(cell(&a, fronts[k] else ""))
+      a.say(" |\n")
     }
   }
-  a.say("\n## Names\n\n")
+  a.say("\n---\n\nRun `puckc reference` to make these pages again from the sources.\n")
+}
+
+/// Writes the page of all names that the pages of [j] show, of which [all] have what was made of them.
+export positional fn names(a: &Answers.Answer, j: &Job, all: [Made]) {
+  let room = &a.table.room
+  let leaves = j.leaves
+  let named = stack(Lists.List(Named))
+  for one in all {
+    let p = stack(Pens.Pen)
+    p.read(one.listed, &room.from)
+    let _ = p.word(0)
+    let _ = p.flag(false)
+    let _ = p.long_text("")
+    while p.flag(false) bound nowhere {
+      let name = p.string("")
+      let link = p.string("")
+      room.push(&named, Named(page = one.page, name = name, link = link, says = p.long_text("")))
+    }
+  }
+  a.say("# Names\n\n[Reference](index.md) · **Names** · [Inputs and results](types.md)\n\n")
   let entries = named.used()
   let names = ordered(a = &a, count = length(entries), less = (n, o) {
     let x = entries[n] else Named()
@@ -731,7 +832,7 @@ export positional fn index(a: &Answers.Answer, j: &Job, all: [Made]) {
           a.say(stack([c]))
           a.say(")")
         } else {
-          a.say("\n### ")
+          a.say("\n## ")
           a.say(stack([big]))
           a.say("\n\n| Name | Module | Description |\n|---|---|---|\n")
         }
@@ -757,9 +858,17 @@ positional fn runs_at(a: &Answers.Answer, j: &Job, at: u32) -> u32 {
   return if one.seen then runs(&a, one.page, one.name) else 0
 }
 
-// A function that takes or returns a type, or the declaration of one, which has no [link]. [is_world] says that the
+// A function that takes or returns a type, or the declaration of one, which has no function [name]. [is_world] says that the
 // type is one that worlds have to do with.
-struct Taking { type: [u8] = "" gives: bool = false link: [u8] = "" declared: [u8] = "" is_world: bool = false }
+struct Taking {
+  type: [u8] = ""
+  module: [u8] = ""
+  file: [u8] = ""
+  gives: bool = false
+  name: [u8] = ""
+  link: [u8] = ""
+  is_world: bool = false
+}
 
 positional fn bare(type: [u8]) -> [u8] {
   return if Texts.starts_with(text = type, front = "&") then (type[1..] else "") else type
@@ -767,12 +876,12 @@ positional fn bare(type: [u8]) -> [u8] {
 
 positional fn has(text: [u8], c: u8) -> bool { return any(for one in text { one == c }) }
 
-positional fn put_taking(p: &Pens.Pen, type: [u8], gives: bool, link: [u8], declared: [u8]) {
+positional fn put_taking(p: &Pens.Pen, type: [u8], gives: bool, name: [u8], link: [u8]) {
   let _ = p.flag(true)
   let _ = p.long_text(type)
   let _ = p.flag(gives)
+  let _ = p.string(name)
   let _ = p.string(link)
-  let _ = p.string(declared)
 }
 
 // Puts what the page of types shows of the page [page] behind [p].
@@ -781,24 +890,34 @@ positional fn take_page(a: &Answers.Answer, j: &Job, page: u32, p: &Pens.Pen) {
   let tree = &tree_of(&a, page)[0]
   let name = (a.table.pages.get(page) else Symbols.Page()).name
   let _ = p.flag(section_of(&a, &j, page) == 0)
+  let _ = p.string(leaf.label)
+  let _ = p.string(url(&a, leaf.file))
   for k in leaf.first..sat(leaf.first + leaf.count) {
     let one = j.places.get(k) else { break }
     if not one.seen or one.head != k { continue }
     let kind = tree.kind(one.node)
     if kind == .Struct or kind == .Enum {
-      let declared = a.table.room.joined([leaf.label, "](", destination(&a, &j, "", k, "")])
+      let declared = destination(&a, &j, "", k, "")
       put_taking(&p, a.table.room.joined([name, ".", one.name]), false, "", declared)
     }
     if not is_function(kind) { continue }
-    let link = a.table.room.joined(["[`", leaf.label, ".", one.name, "`](", destination(&a, &j, "", k, ""), ")"])
+    let link = destination(&a, &j, "", k, "")
+    // Count parameters within a call. All six versions of Bits.low_mask take the same single u32.
+    let inputs = stack(Lists.List([u8]))
+    let these = stack(Lists.List([u8]))
     for f in forms(&a, page, one.name) {
-      let takes = f.takes
-      for type in takes {
+      these.count = 0
+      for type in f.takes {
         let text = type_text(&a, page, type)
-        if text != "" { put_taking(&p, text, false, link, "") }
+        if text == "" { continue }
+        a.table.room.push(&these, text)
+        if count(for t in these.used() where t == text) > count(for t in inputs.used() where t == text) {
+          a.table.room.push(&inputs, text)
+          put_taking(&p, text, false, one.name, link)
+        }
       }
       let given = gives(&a, page, f)
-      if given != "" { put_taking(&p, given, true, link, "") }
+      if given != "" { put_taking(&p, given, true, one.name, link) }
     }
   }
   let _ = p.flag(false)
@@ -808,6 +927,7 @@ positional fn take_page(a: &Answers.Answer, j: &Job, page: u32, p: &Pens.Pen) {
 export positional fn types(a: &Answers.Answer, made: [Made]) {
   let room = &a.table.room
   let rows = stack(Lists.List(Taking))
+  let declared = stack(Lists.List(Taking))
   // The types that a page for worlds names, each once.
   let common = stack(Lists.List([u8]))
   let index = stack(Indexes.Index)
@@ -815,11 +935,14 @@ export positional fn types(a: &Answers.Answer, made: [Made]) {
     let p = stack(Pens.Pen)
     p.read(one.taken, &room.from)
     let is_world = p.flag(false)
+    let home = p.string("")
+    let file = p.string("")
     while p.flag(false) bound nowhere {
       let type = p.long_text("")
       let gives = p.flag(false)
-      let link = p.string("")
-      room.push(&rows, Taking(type = type, gives = gives, link = link, declared = p.string("")))
+      let name = p.string("")
+      let row = Taking(type = type, module = home, file = file, gives = gives, name = name, link = p.string(""))
+      if name == "" { room.push(&declared, row) } else { room.push(&rows, row) }
       if not is_world { continue }
       let next = min(common.count, Indexes.most)
       let at = Growable.find_or_insert_text(
@@ -840,59 +963,98 @@ export positional fn types(a: &Answers.Answer, made: [Made]) {
     let own = bare(row.type)
     row.is_world = index.find_text(text = own, same = (n) { (common.get(n) else "") == own }) != none
   }
-  a.say("# Inputs and results\n\n[Reference](index.md) · ×2 means two parameters of this type.\n")
+  a.say("# Inputs and results\n\n[Reference](index.md) · [Names](names.md) · **Inputs and results**\n\n")
   let all = rows.used()
+  if any(for x in all { x.is_world }) and any(for x in all { not x.is_world }) {
+    a.say("[World types](#world-types) · [Engine types](#engine-types)\n\n")
+  }
+  a.say("Type links open declarations. ×2 means up to two parameters of that type in one call.\n")
   let order = ordered(a = &a, count = length(all), less = (n, o) {
     is_taken_before(all[n] else Taking(), all[o] else Taking())
   })
-  var was = Taking()
-  var is_common = false
-  var times: u32 = 0
   var section: u32 = 0
-  for k in order {
+  var start: u64 = 0
+  for k in 0..length(order) {
+    let row = all[order[k]] else { break }
+    if let next = order[k + 1] { if (all[next] else Taking()).type == row.type { continue } }
+    let group = order[start..k + 1] else { break }
+    start = k + 1
+    let here: u32 = if row.is_world then 1 else 2
+    if section != here {
+      a.say(if row.is_world then "\n## World types\n" else "\n## Engine types\n")
+      section = here
+    }
+    let name = declared_type(row.type)
+    let link = first(for d in declared.used() where d.type == name { d.link }) else ""
+    say_type(&a, row.type, link, all, group)
+  }
+}
+
+// The name to look up for a heading, such as `Lists.List` for `&Lists.List(T)`.
+positional fn declared_type(type: [u8]) -> [u8] {
+  let start = first_position(for c in type where c != '&' and c != '[') else { return "" }
+  let rest = type[start..]
+  let end = first_position(for c in rest where c != '.' and not Texts.is_name_byte(c = c)) else { return rest }
+  return rest[0..end]
+}
+
+// One row per module. Keep the common types from hiding the next ones.
+positional fn say_type(a: &Answers.Answer, type: [u8], link: [u8], all: [Taking], group: [u32]) {
+  a.say(if link == "" then "\n### `" else "\n### [`")
+  a.say(type)
+  a.say("`")
+  if link != "" {
+    a.say("](")
+    a.say(link)
+    a.say(")")
+  }
+  a.say("\n")
+  var last: [u8] = ""
+  var modules: u32 = 0
+  var takes = false
+  var returns = false
+  for k in group {
     let row = all[k] else { break }
-    let is_world = row.is_world
-    // A type that only the engine declares and that no function takes is on the page of its module.
-    if row.link == "" and not is_world { continue }
-    if section == 0 or is_common != is_world {
-      say_times(&a, times)
-      times = 0
-      a.say(if is_world then "\n## World types\n" else "\n## Engine types\n")
-      section = 1
-      is_common = is_world
-      was = Taking()
-    }
-    if row.type != was.type {
-      say_times(&a, times)
-      times = 0
-      a.say(if was.link == "" then "\n### `" else "\n\n### `")
-      a.say(row.type)
-      a.say("`\n")
-      was = Taking(type = row.type)
-    }
-    if row.link == "" {
-      a.say("\n[Declaration in ")
-      a.say(row.declared)
-      a.say(")\n")
-      continue
-    }
+    if row.gives { returns = true } else { takes = true }
+    if row.module == last { continue }
+    last = row.module
+    sat(modules += 1)
+  }
+  let folded = modules > 6
+  if folded { a.say_count("\n<details>\n<summary>Functions in ", modules, " modules</summary>\n") }
+  a.say(if takes and returns then "\n| Module | Takes | Returns |\n|---|---|---|\n"
+      else if takes then "\n| Module | Takes |\n|---|---|\n"
+      else "\n| Module | Returns |\n|---|---|\n")
+  var was = Taking()
+  var times: u32 = 0
+  for k in group {
+    let row = all[k] else { break }
     if was.link == row.link and was.gives == row.gives {
       if not row.gives { sat(times += 1) }
       continue
     }
     say_times(&a, times)
     times = 0
-    if was.link == "" or was.gives != row.gives {
-      if was.link != "" { a.say("\n") }
-      a.say(if row.gives then "\n**Returns** " else "\n**Takes** ")
+    if was.module != row.module {
+      if was.link != "" { a.say(if was.gives or not returns then " |\n" else " | |\n") }
+      a.say("| [")
+      a.say(row.module)
+      a.say("](")
+      a.say(row.file)
+      a.say(if takes and row.gives then ") | | " else ") | ")
     } else {
-      a.say(", ")
+      a.say(if was.gives != row.gives then " | " else ", ")
     }
+    a.say("[`")
+    a.say(row.name)
+    a.say("`](")
     a.say(row.link)
+    a.say(")")
     was = row
   }
   say_times(&a, times)
-  a.say("\n")
+  a.say(if was.gives or not returns then " |\n" else " | |\n")
+  if folded { a.say("\n</details>\n") }
 }
 
 positional fn say_times(a: &Answers.Answer, more: u32) { if more > 0 { a.say_count(" ×", u64(more) + 1, "") } }
@@ -906,13 +1068,15 @@ positional fn is_taken_before(a: Taking, b: Taking) -> bool {
   let x = bare(a.type)
   let y = bare(b.type)
   if not Texts.is_same_word(a = x, b = y) { return Texts.is_word_before(a = x, b = y) }
-  if a.type != b.type {
-    return Views.is_less(a = b.type, b = a.type) != (length(a.type) < length(b.type))
-        and length(a.type) <= length(b.type)
+  if x != y { return Views.is_less(a = x, b = y) }
+  if a.type != b.type { return length(a.type) < length(b.type) }
+  if a.module != b.module {
+    if Texts.is_same_word(a = a.module, b = b.module) { return Views.is_less(a = a.module, b = b.module) }
+    return Texts.is_word_before(a = a.module, b = b.module)
   }
-  if (a.link == "") != (b.link == "") { return a.link == "" }
   if a.gives != b.gives { return b.gives }
-  return Texts.is_word_before(a = a.link, b = b.link)
+  if Texts.is_same_word(a = a.name, b = b.name) { return Views.is_less(a = a.name, b = b.name) }
+  return Texts.is_word_before(a = a.name, b = b.name)
 }
 
 positional fn say_part(a: &Answers.Answer, words: [u8]) {
@@ -922,30 +1086,51 @@ positional fn say_part(a: &Answers.Answer, words: [u8]) {
   a.say("\n")
 }
 
-positional fn say_table(a: &Answers.Answer, j: &Job, page: u32, functions: bool) {
+// 0 for a type, 1 for a constant and 2 for a function: the order of a page, and its [headings].
+positional fn group_of(kind: Grammar.SyntaxKind) -> u32 {
+  return if is_function(kind) then 2 else if kind == .Constant then 1 else 0
+}
+
+// What the functions that the page shows take, where that is known of one.
+positional fn has_times(j: &Job, leaf: Leaf) -> bool {
+  return any(for k in leaf.first..sat(leaf.first + leaf.count) {
+    (j.places.get(k) else Place()).code.sample != nowhere
+  })
+}
+
+positional fn estimate(a: &Answers.Answer, shown: &Coded.Shown) -> [u8] {
+  if shown.version == "" or shown.time == "" { return shown.time }
+  return a.table.room.joined([shown.time, " for `", shown.version, "`"])
+}
+
+// The table of the types, constants or functions of [page], by [group].
+positional fn say_table(a: &Answers.Answer, j: &Job, page: u32, group: u32) {
   let leaf = j.leaves[page] else { return }
   let tree = &tree_of(&a, page)[0]
+  let timed = group == 2 and has_times(&j, leaf)
   var is_begun = false
-  for constants in 0..2 {
-    for k in leaf.first..sat(leaf.first + leaf.count) {
-      let one = j.places.get(k) else { break }
-      let kind = tree.kind(one.node)
-      if not one.seen or one.head != k or is_function(kind) != functions { continue }
-      if (kind == .Constant) != (constants == 1) { continue }
-      if not is_begun {
-        a.say("\n| ")
-        a.say(if functions then "Functions" else "Types and constants")
-        a.say(" | Description |\n|---|---|\n")
-      }
-      is_begun = true
-      a.say("| [`")
-      a.say(one.name)
-      a.say("`](")
-      a.say(anchor(&a, &tree, one))
-      a.say(") | ")
-      a.say(summary(&a, &j, one, leaf.folder))
-      a.say(" |\n")
+  for k in leaf.first..sat(leaf.first + leaf.count) {
+    let one = j.places.get(k) else { break }
+    if not one.seen or one.head != k or group_of(tree.kind(one.node)) != group { continue }
+    if not is_begun {
+      a.say("\n| ")
+      a.say(headings[group] else "")
+      a.say(if timed then " | Steam Deck | Description |\n|---|--:|---|\n" else " | Description |\n|---|---|\n")
     }
+    is_begun = true
+    a.say("| [`")
+    a.say(one.name)
+    a.say("`](")
+    a.say(anchor(&a, &tree, one))
+    a.say(") | ")
+    if timed {
+      let shown = stack(Coded.Shown)
+      Coded.read_from(&a.table.room, j.coded.bytes_of(one.code.sample), &shown)
+      a.say(estimate(&a, &shown))
+      a.say(" | ")
+    }
+    a.say(summary(&a, &j, one, leaf.folder))
+    a.say(" |\n")
   }
 }
 
@@ -957,6 +1142,15 @@ positional fn write_page(a: &Answers.Answer, j: &Job, page: u32) {
   a.say(own.name)
   a.say("\n\n[Reference](")
   a.say(relative(&a, leaf.folder, "index.md"))
+  a.say(") › ")
+  if area(leaf.folder) != "" {
+    a.say(area(leaf.folder))
+    a.say(" › ")
+  }
+  a.say("**")
+  a.say(own.name)
+  a.say("** · [Names](")
+  a.say(relative(&a, leaf.folder, "names.md"))
   a.say(") · [Inputs and results](")
   a.say(relative(&a, leaf.folder, "types.md"))
   a.say(")\n")
@@ -967,17 +1161,104 @@ positional fn write_page(a: &Answers.Answer, j: &Job, page: u32) {
   say_part(&a, if is_node then a.table.room.joined(["Node code. ", words]) else words)
   let entry = place_of(&j, page, "entry")
   if entry != nowhere { say_relations(&a, &j, entry, leaf.folder) }
-  say_table(&a, &j, page, false)
-  say_table(&a, &j, page, true)
-  for turn in 0..3 {
+  for group in 0..3 { say_table(&a, &j, page, group) }
+  for group in 0..3 {
+    var is_begun = false
     for k in leaf.first..sat(leaf.first + leaf.count) {
       let one = j.places.get(k) else { break }
-      if not one.seen or one.head != k { continue }
-      let kind = tree.kind(one.node)
-      let own_turn: u32 = if is_function(kind) then 2 else if kind == .Constant then 1 else 0
-      if own_turn == turn { say_place(&a, &j, k, is_node) }
+      if not one.seen or one.head != k or group_of(tree.kind(one.node)) != group { continue }
+      if is_begun {
+        a.say("\n---\n")
+      } else {
+        a.say("\n## ")
+        a.say(headings[group])
+        a.say("\n")
+      }
+      is_begun = true
+      say_place(&a, &j, k, is_node)
     }
   }
+}
+
+// Puts a column behind the two rows of a table of one line, if there is something to say in it.
+positional fn column(a: &Answers.Answer, heads: &Lists.List(u8), cells: &Lists.List(u8), title: [u8], says: [u8]) {
+  if says == "" { return }
+  let room = &a.table.room
+  room.push_all(&heads, "| ")
+  room.push_all(&heads, title)
+  room.push(&heads, ' ')
+  room.push_all(&cells, "| ")
+  room.push_all(&cells, says)
+  room.push(&cells, ' ')
+}
+
+// [text] without the hundredths of a whole number: `512 per tick` of `512.00 per tick`.
+positional fn rounded(a: &Answers.Answer, text: [u8]) -> [u8] {
+  for k in 0..length(text) {
+    if (text[k..k + 4] else "") == ".00 " { return a.table.room.joined([text[0..k], (text[k + 3..] else "")]) }
+  }
+  return text
+}
+
+// Where members have comments, show them beside their types, with links. Keep the whole declaration for copying.
+positional fn say_members(a: &Answers.Answer, j: &Job, item: Place, folder: [u8], words: [u8]) -> bool {
+  let tree = &tree_of(&a, item.page)[0]
+  let kind = tree.kind(item.node)
+  if kind != .Struct and kind != .State and kind != .Enum { return false }
+  let members = stack(Lists.List(u32))
+  let meanings = stack(Lists.List([u8]))
+  var defaults = false
+  for k in item.node..tree.node(item.node).next {
+    if not Symbols.is_member(&tree, k) { continue }
+    let meaning = prose(&a, &j, item.page, k, folder)
+    // A table cannot hold a block of code.
+    if has(meaning, '\n') or has(tree.text_of(k), '\n') { return false }
+    a.table.room.push(&members, k)
+    a.table.room.push(&meanings, meaning)
+    if kind != .Enum {
+      let value = tree.node(wrap(k + 1)).next
+      if value < tree.node(k).next and tree.kind(value) != .Lineage { defaults = true }
+    }
+  }
+  if not any(for text in meanings.used() { text != "" }) { return false }
+  say_part(&a, words)
+  if let close = tree.own_token_of(id = item.node, kind = .CloseBrace, nth = 0) {
+    let tail = Texts.trimmed(a.slice(item.page, tree.tokens.token(close).end, tree.span(item.node).end))
+    if tail != "" { say_part(&a, a.table.room.joined(["`", tail, "`"])) }
+  }
+  if kind == .Enum {
+    a.say("\n| Variant | Meaning |\n|---|---|\n")
+  } else {
+    a.say(if kind == .State then "\n| Field" else "\n| Member")
+    a.say(if defaults then " | Type | Default | Meaning |\n|---|---|---|---|\n"
+        else " | Type | Meaning |\n|---|---|---|\n")
+  }
+  for i in 0..members.count {
+    let k = members.get(i) else { break }
+    a.say("| `")
+    if kind == .Enum {
+      a.say(cell(&a, tree.text_of(k)))
+      a.say("` | ")
+    } else {
+      a.say(tree.own_name(k, 0))
+      a.say("` | `")
+      let type = wrap(k + 1)
+      a.say(cell(&a, tree.text_of(type)))
+      a.say("` | ")
+      if defaults {
+        let value = tree.node(type).next
+        if value < tree.node(k).next and tree.kind(value) != .Lineage {
+          a.say("`")
+          a.say(cell(&a, tree.text_of(value)))
+          a.say("`")
+        }
+        a.say(" | ")
+      }
+    }
+    a.say(cell(&a, meanings.get(i) else ""))
+    a.say(" |\n")
+  }
+  return true
 }
 
 positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
@@ -985,7 +1266,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   let leaf = j.leaves[one.page] else { return }
   let tree = &tree_of(&a, one.page)[0]
   let kind = tree.kind(one.node)
-  a.say("\n## ")
+  a.say("\n### ")
   a.say(one.name)
   if one.clash {
     a.say(" (")
@@ -1000,12 +1281,17 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
   for k in at..sat(leaf.first + leaf.count) {
     let item = j.places.get(k) else { break }
     if item.head != at or not item.seen { continue }
+    let words = prose(&a, &j, one.page, item.node, leaf.folder)
+    let table = say_members(&a, &j, item, leaf.folder, words)
+    if table { a.say("\n<details>\n<summary>Declaration</summary>\n") }
     say_part(&a, a.table.room.joined(["```puck\n", a.signature(one.page, item.node, 16), "\n```"]))
-    say_part(&a, prose(&a, &j, one.page, item.node, leaf.folder))
+    if table { a.say("\n</details>\n") } else { say_part(&a, words) }
     let line = a.table.room.decimal(a.line(page.source, tree.span(item.node).start))
     let source = to_source(&a, &j, leaf.folder, one.page)
     room.push_all(&places, " · [")
-    for part in stack([leaf.source, ":", line, "](", source, "#L", line, ")"]) { room.push_all(&places, part) }
+    for part in stack([Paths.name_of(leaf.source), ":", line, "](", source, "#L", line, ")"]) {
+      room.push_all(&places, part)
+    }
   }
   if kind == .Constant {
     let worth = a.worth(one.page, one.name)
@@ -1015,6 +1301,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
     }
   }
   for tests in 0..2 {
+    var is_said = false
     for k in at..sat(leaf.first + leaf.count) {
       let item = j.places.get(k) else { break }
       if item.head != at or not item.seen { continue }
@@ -1026,42 +1313,85 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
         let is_always = Texts.starts_with(text = text, front = "property")
             or Texts.starts_with(text = text, front = "identity")
         if is_always != (tests == 1) { continue }
-        if is_always { a.say("\n<details>\n<summary>What always holds</summary>\n") }
+        if is_always and not is_said { a.say("\n**Always holds**\n") }
+        is_said = true
         say_part(&a, a.table.room.joined(["```puck\n", text, "\n```"]))
-        if is_always { a.say("\n</details>\n") }
       }
     }
   }
   say_given(&a, &j, one, leaf.folder)
   a.say("\n")
   let shown = stack(Coded.Shown)
-  if one.code != 0 { Coded.read_from(&a.table.room, j.coded.bytes_of(one.code - 1), &shown) }
+  Coded.read_from(&a.table.room, j.coded.bytes_of(one.code.sample), &shown)
+  let linked: [u8] = places.used()
+  let source = linked[length(" · ")..] else ""
+  let heads = stack(Lists.List(u8))
+  let cells = stack(Lists.List(u8))
   if is_function(kind) {
     let all = runs(&a, one.page, one.name)
-    if shown.time != "" {
-      a.say("Steam Deck estimate ")
-      if shown.version != "" {
-        a.say("for `")
-        a.say(shown.version)
-        a.say("`: ")
-      }
-      a.say(shown.time)
-      a.say(" · ")
-    }
-    if shown.worlds != "" {
-      a.say("worlds call it ")
-      a.say(shown.worlds)
-      a.say(" · ")
-    }
-    if not is_node and all != 0 {
-      a.say(say_runs(&a, all))
-      a.say(" · ")
-    }
+    column(&a, &heads, &cells, "Steam Deck", estimate(&a, &shown))
+    column(&a, &heads, &cells, "World calls", rounded(&a, shown.worlds))
+    column(&a, &heads, &cells, "Runs in", if is_node then "" else say_runs(&a, all))
   }
-  a.say(places.used()[length(" · ")..] else "")
-  a.say("\n")
-  say_code(&a, &j, one, &shown)
+  if heads.count == 0 {
+    a.say("Source: ")
+    a.say(source)
+    a.say("\n")
+  } else {
+    column(&a, &heads, &cells, "Source", source)
+    a.say(heads.used())
+    a.say("|\n")
+    for c in heads.used() { if c == '|' { a.say("|---") } }
+    a.say("|\n")
+    a.say(cells.used())
+    a.say("|\n\n")
+  }
+  say_versions(&a, &j, one, &shown)
   say_relations(&a, &j, at, leaf.folder)
+}
+
+// Let the reader compare versions before opening any listing.
+positional fn say_versions(a: &Answers.Answer, j: &Job, one: Place, sample: &Coded.Shown) {
+  let code = one.code
+  if sat(code.end - code.first) <= 1 {
+    say_code(&a, &j, one, &sample)
+    return
+  }
+  let all = stack(Lists.List(Coded.Shown))
+  for k in code.first..code.end {
+    let shown = stack(Coded.Shown)
+    Coded.read_from(&a.table.room, j.coded.bytes_of(k), &shown)
+    if shown.is_there { a.table.room.push(&all, shown) }
+  }
+  if all.count <= 1 {
+    let row = &all.used()[0] else { return }
+    say_code(&a, &j, one, &row)
+    return
+  }
+  let calls = any(for row in all.used() { row.worlds != "" })
+  a.say_count("<details>\n<summary>Time and machine code for ", all.count, " versions</summary>\n\n")
+  a.say("| Type | Steam Deck | Instructions | Bytes |")
+  a.say(if calls then " World calls |\n|---|---|---:|---:|---|\n" else "\n|---|---|---:|---:|\n")
+  for row in all.used() {
+    a.say("| `")
+    a.say(row.version)
+    a.say("` | ")
+    a.say(row.time)
+    a.say_count(" | ", row.count, "")
+    a.say_count(" | ", row.bytes, " |")
+    if calls {
+      a.say(" ")
+      a.say(rounded(&a, row.worlds))
+      a.say(" |")
+    }
+    a.say("\n")
+  }
+  for k in 0..all.count {
+    let row = &all.used()[k] else { break }
+    a.say("\n")
+    say_code(&a, &j, one, &row)
+  }
+  a.say("\n</details>\n")
 }
 
 // Says the machine code of the function [one], folded.
@@ -1072,33 +1402,33 @@ positional fn say_code(a: &Answers.Answer, j: &Job, one: Place, shown: &Coded.Sh
   let start = tree_of(&a, one.page)[0].span(one.node).start
   a.say("<details>\n<summary>Machine code on Zen 2")
   if shown.version != "" {
-    a.say(", for `")
+    a.say(" for ")
     a.say(shown.version)
-    a.say("`")
   }
   a.say_count(": ", shown.count, if shown.count == 1 then " instruction, " else " instructions, ")
   a.say_count("", shown.bytes, if shown.bytes == 1 then " byte" else " bytes")
   if shown.cycles != "" {
     a.say(", ")
     a.say(shown.cycles)
-    a.say(" cycles")
+    a.say(if shown.cycles == "1.0" then " cycle" else " cycles")
   }
-  a.say("</summary>\n\n```asm\n")
+  a.say("</summary>\n\n```asm\n; ")
+  a.say((j.leaves[one.page] else Leaf()).source)
+  a.say("\n")
+  a.say(Codes.columns)
   let rows = shown.rows
   for row in rows {
     if row.byte == nowhere {
       a.say("; entry\n")
     } else {
       let byte = sat(start + row.byte)
-      a.say("; ")
-      a.say((j.leaves[one.page] else Leaf()).source)
-      a.say_count(":", a.line(page.source, byte), "  ")
-      Estimates.write_statement(&a.text, text, byte)
+      a.say_count("; L", a.line(page.source, byte), "  ")
       if row.cycles != 0 {
-        a.say("  (")
+        a.say("(")
         Estimates.write_cycles(&a.text, row.cycles)
-        a.say(" usual cycles)")
+        a.say(")  ")
       }
+      Estimates.write_statement(&a.text, text, byte)
       a.say("\n")
     }
     a.say(row.text)
@@ -1181,7 +1511,16 @@ positional fn say_relations(a: &Answers.Answer, j: &Job, at: u32, folder: [u8]) 
   let used = others(&a, j.coming.used(), at, 0)
   let worlds = stack(Lists.List(u32))
   let engine = stack(Lists.List(u32))
-  for one in used { if is_of_world(&j, one) { room.push(&worlds, one) } else { room.push(&engine, one) } }
+  var hidden: u32 = 0
+  for one in used {
+    if is_of_world(&j, one) {
+      room.push(&worlds, one)
+    } else if (j.places.get(one) else Place()).seen {
+      room.push(&engine, one)
+    } else {
+      sat(hidden += 1)
+    }
+  }
   let uses = stack(Lists.List(u32))
   for one in others(&a, j.going.used(), at, 0) { if (j.places.get(one) else Place()).seen { room.push(&uses, one) } }
   let also = stack(Lists.List(u32))
@@ -1191,10 +1530,10 @@ positional fn say_relations(a: &Answers.Answer, j: &Job, at: u32, folder: [u8]) 
       room.push(&also, one)
     }
   }
-  show(&a, &j, "Used in worlds", worlds.used(), at, folder)
-  show(&a, &j, "Uses", uses.used(), at, folder)
-  show(&a, &j, "Used by", engine.used(), at, folder)
-  show(&a, &j, "See also", also.used(), at, folder)
+  show(&a, &j, "Used in worlds", worlds.used(), at, folder, 0)
+  show(&a, &j, "Uses", uses.used(), at, folder, 0)
+  show(&a, &j, "Used by", engine.used(), at, folder, hidden)
+  show(&a, &j, "See also", also.used(), at, folder, 0)
 }
 
 positional fn is_leaf_before(leaves: [Leaf], a: u32, b: u32) -> bool {
@@ -1203,9 +1542,18 @@ positional fn is_leaf_before(leaves: [Leaf], a: u32, b: u32) -> bool {
   return if Texts.is_same_word(a = x, b = y) then a < b else Texts.is_word_before(a = x, b = y)
 }
 
-// Says the places [all] by their modules, those with the most first.
-positional fn show(a: &Answers.Answer, j: &Job, title: [u8], all: [u32], from: u32, folder: [u8]) {
-  if length(all) == 0 { return }
+// Says the places [all] by their modules, those with the most first, and how many more there are that others do not
+// see: these have no page, and whoever wants them asks `puckc ask`.
+positional fn show(a: &Answers.Answer, j: &Job, title: [u8], all: [u32], from: u32, folder: [u8], hidden: u32) {
+  if length(all) == 0 and hidden == 0 { return }
+  let more = if hidden == 1 then " private declaration" else " private declarations"
+  if length(all) == 0 {
+    a.say("\n**")
+    a.say(title)
+    a.say_count("** ", hidden, more)
+    a.say("\n")
+    return
+  }
   let places = j.places.used()
   let counts: &[u32] = a.table.room.zeros(length(all))
   for k in 0..length(counts) {
@@ -1272,9 +1620,11 @@ positional fn show(a: &Answers.Answer, j: &Job, title: [u8], all: [u32], from: u
     a.say(")")
   }
   if is_folded {
+    if hidden > 0 { a.say_count("\n- and ", hidden, more) }
     a.say("\n\n</details>")
   } else {
     say_module(&a, &j, last, own, folder)
+    if hidden > 0 { a.say_count(" and ", hidden, more) }
   }
   a.say("\n")
 }

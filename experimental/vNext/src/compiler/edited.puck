@@ -48,6 +48,17 @@ export struct Note {
   marked: u32 = 0  /// The turn in which [mark] was called.
 }
 
+/// Where the rules of the operators did not come to an end ([Values]): the mark of the step that they were first used
+/// on, what that was and what it had become, as rules are written, and by their numbers the rules that were used last.
+/// Nothing of such code may be used.
+export struct Endless {
+  is_so: bool = false
+  mark: u32 = 0
+  began: [u8] = ""
+  now: [u8] = ""
+  rules: [u32] = []
+}
+
 /// The code, and all the room that passes take.
 export struct Code {
   arena: Arenas.Arena
@@ -75,6 +86,7 @@ export struct Code {
   turn: u32
   copies: u32                    /// How many names were given by number.
   changed: bool
+  endless: Endless               /// In [room], until the next function is read.
 }
 
 /// A step on a way through the code, and whether its regions lie behind.
@@ -768,6 +780,7 @@ export positional fn forget(c: &Code, to: &Written, rooms: bool) {
   c.turn = 0
   c.copies = 0
   c.changed = false
+  c.endless = Endless()
 }
 
 positional fn start_over(of: &Lists.List(T), from: &Supplies.Supply, rooms: bool) where T in zeroed {

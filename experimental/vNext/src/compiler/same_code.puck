@@ -60,8 +60,10 @@ export positional fn ask(
     for k in 0..made.count {
       let one = made.get(k) else { break }
       if answers.count <= first + k { c.room.push(&answers, .open) }
-      if one == .proved and k == 0 { let _ = answers.set(index = first, item = one) }
+      if one == .proved and k == 0 and not c.endless.is_so { let _ = answers.set(index = first, item = one) }
     }
+    // What came of it hangs on where the rules were stopped. Who asked tells of that.
+    if c.endless.is_so { return }
     if not any(for k in first..max(first, answers.count) { (answers.get(k) else .open) == .open }) { return }
   }
 }

@@ -204,6 +204,10 @@ export positional fn make(
     s.fault = .room
     return
   }
+  if b.code.endless.is_so {
+    s.fault = .endless
+    return
+  }
   s.b = body
   s.choose_shown(&m)
   if s.fault != .none { return }

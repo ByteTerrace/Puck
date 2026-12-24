@@ -19,10 +19,25 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x ^ 0 => x
   x << 0 => x
   x >> 0 => x
-  rotl(x, 0) => x
-  rotr(x, 0) => x
+  // A rotation goes by what is left of the count behind whole turns, and one to the right is one to the left.
+  rotl(x, a) => x when a % bits(x) == 0
+  rotr(x, a) => x when a % bits(x) == 0
+  rotr(x, a) => rotl(x, bits(x) - a % bits(x)) when a % bits(x) != 0
+  rotl(x, a) => rotl(x, a % bits(x)) when a % bits(x) >= 0 and a % bits(x) < a
+  rotl(rotl(x, a), b) => rotl(x, (a + b) % bits(x))
+  // What stands on both sides.
   x - x => 0
+  x ^ x => 0
+  x & x => x
+  x | x => x
+  min(x, x) => x when exact(x)
+  max(x, x) => x when exact(x)
+  if s then x else x => x when any(x)
   0 - x => -x when fits and not unsigned(x)
+  // From a number whose lowest bits are all set, one that is no greater takes just bits away. A difference without a sign
+  // that fits says that it is none.
+  a - x => x ^ a when power(a + 1) and fits and unsigned(x)
+  a - x => x ^ a when power(a + 1) and low(x) >= 0 and high(x) <= a
   x + a + b => x + (a + b) when once
   x - a - b => x - (a + b) when once
   x + a - b => x + (a - b) when once
@@ -35,11 +50,6 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x - (x & a) => x & (top(x) - a) when unsigned(x) and a < 1 << 31
   x >> a >> b => x >> (a + b) when a + b < bits(x)
   x >> a >> b => 0 when a + b >= bits(x) and unsigned(x)
-  (x & a) | ((x & a) << b) => wrap((x & a) * ((1 << b) + 1)) when b >= 1
-      and b <= 3
-      and (a & (a << b)) == 0
-      and unsigned(x)
-      and bits(x) == 64
   raw(fixed64(n)) >> a => i64(n) << (16 - a) when a >= 1 and a <= 16 and bits(n) <= 32
   x * a => x << log(a) when power(a)
   x / a => x >> log(a) when power(a) and unsigned(x)
@@ -48,21 +58,32 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x % a => x - x / a * a when a != 0 and bits(x) <= 64
   x % a == 0 => (x & (a - 1)) == 0 when once and power(a)
   x % a != 0 => (x & (a - 1)) != 0 when once and power(a)
-  x - x / a * a != 0 => not x - x / a * a == 0 when once
   x - ((x / a) << b) == 0 => (x & (a - 1)) == 0 when once and a == 1 << b
   x - ((x / a) << b) != 0 => (x & (a - 1)) != 0 when once and a == 1 << b
-  x - x / a * a == 0 => wrap(word(x) * inverse(a)) <= top(word(x)) / a when once
-      and odd(a)
+  // What is a multiple of `a` gives one of the first numbers when it is multiplied with the inverse of the odd part of
+  // `a` and turned right by its other bits, and nothing else does (Warren, Hacker's Delight, 10-17). With a sign the
+  // multiples lie on both sides of zero, and what is added has them begin there.
+  x - x / a * a == 0 => rotr(wrap(word(x) * inverse(a / (a & -a))), log(a & -a)) <= top(word(x)) / a when once
+      and a > 1
       and unsigned(x)
       and bits(x) <= 64
-  x - x / a * a == 0 => wrap(word(x) * inverse(a) + top(word(x)) / 2 / a) <= top(word(x)) / 2 / a * 2 when once
-      and odd(a)
+  x - x / a * a != 0 => rotr(wrap(word(x) * inverse(a / (a & -a))), log(a & -a)) > top(word(x)) / a when once
       and a > 1
-      and not unsigned(x)
+      and unsigned(x)
       and bits(x) <= 64
-  x - x / a * a == 0 => (x & ((a & -a) - 1)) == 0 and (x >> log(a & -a)) % (a / (a & -a)) == 0 when once
-  min(x, y) => x when high(x) <= low(y)
-  max(x, y) => x when low(x) >= high(y)
+  x - x / a * a == 0
+      => rotr(wrap(word(x) * inverse(a / (a & -a)) + top(word(x)) / 2 / a * (a & -a)), log(a & -a)) <= top(word(x))
+              / 2
+              / a
+              * 2 when once and a > 1 and not power(a) and not unsigned(x) and bits(x) <= 64
+  x - x / a * a != 0
+      => rotr(wrap(word(x) * inverse(a / (a & -a)) + top(word(x)) / 2 / a * (a & -a)), log(a & -a)) > top(word(x))
+              / 2
+              / a
+              * 2 when once and a > 1 and not power(a) and not unsigned(x) and bits(x) <= 64
+  // Between which numbers a value lies is known for up to 64 bits.
+  min(x, y) => x when high(x) <= low(y) and bits(x) <= 64
+  max(x, y) => x when low(x) >= high(y) and bits(x) <= 64
   max(x, y) - min(x, y) => if x > y then wrap(x - y) else wrap(y - x) when once
   clamp(x, a, b) => min(x, b) when a <= low(x)
   clamp(x, a, b) => max(x, a) when b >= high(x) and a <= b

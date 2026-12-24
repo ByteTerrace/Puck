@@ -36,9 +36,7 @@ Keep ad hoc rules out of this guide and speculative plans and diaries out of `do
 
 `experimental/` is read-only prior art: read, cite, or delete when eclipsed—do not edit, build, or run it. The one exception is `experimental/vNext`, the next engine, which is written, built and run there.
 
-On shared machines running concurrent agents, wrap heavy builds or GPU workloads with `puck lease`.
-Pass `--devices none` on any direct `Puck.World` shell invocation so physical input stays free for the owner (`puck_world_start` does this automatically).
-Build outputs can be hard links. Replace files atomically via `AtomicFile`, never mutate copied outputs in place.
+Several agents can share a machine. Write the bulk of a change before building it, and verify a step once, at its end.
 
 ## Multi-Machine & Git Hygiene
 

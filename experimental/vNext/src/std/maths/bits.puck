@@ -159,11 +159,18 @@ identity(x: T) { lowest_bit(x = lowest_bit(x = x)) => lowest_bit(x = x) }
 identity(x: T) { lowest_bit(x = x) => x when x & wrap(x - 1) == 0 }
 
 /// Returns whether [x] is a power of two: 1, 2, 4 and so on. No number below 1 is one.
-export fn is_power_of_two(x: T) -> bool where T in integer { return x > 0 and x & (x - 1) == 0 }
+export fn is_power_of_two(x: T) -> bool where T in integer {
+  // One bit is set. Below 0 a number has its sign in all bits above it, so only the least `i64` has one bit too.
+  if bits(T) <= word and (least(T) == 0 or bits(T) < word) { return popcount(u64(wrap(u64(x)))) == 1 }
+  // Taking 1 away turns all bits up to the lowest one that is set, which are more than the rest only without any other.
+  if least(T) == 0 { return x ^ wrap(x - 1) > wrap(x - 1) }
+  return x > 0 and x & (x - 1) == 0
+}
 
 // Beside the count of the bits that are set.
-property(x: u64, wide: u256, signed: i64) {
-  is_power_of_two(x = x) == (popcount(x) == 1)
+property(x: u64, wide: u256, signed: i64, few: i16) {
+  is_power_of_two(x = x) == (x != 0 and x & wrap(x - 1) == 0)
+  is_power_of_two(x = few) == (few > 0 and few & (few - 1) == 0)
   is_power_of_two(x = signed) == (signed > 0 and popcount(u64(wrap(u64(signed)))) == 1)
   is_power_of_two(x = wide) == (wide != 0 and lzcnt(wide) + tzcnt(wide) + 1 == bits(u256))
 }

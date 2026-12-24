@@ -231,7 +231,12 @@ const lines: [Line] = [
   (
     "proofs",
     true,
-    "                                          which types there is no proof. Exit 1 if a rule is wrong."
+    "                                          which types it is wrong or has no proof. A rule can also be given as text, such as"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          'x / a => x >> log(a) when power(a)'. Exit 1 if a rule is wrong."
   ),
   ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
   (
