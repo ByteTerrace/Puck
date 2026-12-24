@@ -15,6 +15,7 @@
 module BitProofs
 import Arenas
 import Audits
+import CaseProofs
 import Circuits
 import Evaluator
 import Kinds
@@ -31,6 +32,8 @@ import Unknowns
 import Ways
 
 const nowhere: u32 = Pir.nowhere
+/// What [told] says of a line that no input comes to.
+export const never: u32 = nowhere
 
 /// How much [judge] may take.
 export struct Most {
@@ -121,6 +124,7 @@ export struct Walk {
   desk: Arenas.Arena
   is_small: bool                  // Whether that has less than [desk_bytes],
   is_cramped: bool                // and whether a question got no answer because of that.
+  is_torn: bool                   // Whether a value got a word with other than its number of bits: that says nothing.
   values: Lists.List(Spans.Span)  // Of the calls under way, those of the innermost last.
   out: Lists.List(Spans.Span)     // What the region that ended last hands on.
   goes: u32                       // Whether its loop goes on.
@@ -142,6 +146,9 @@ export struct Walk {
   why: Why                         // Why the code was not gone through to its end.
   tells: bool                      // Whether somebody wants to read the questions, as [files] with the names [called].
   called: [u8]
+  shown: Pir.Module                // The code, for the names in it.
+  about: Questions.About           // What is asked now,
+  line_at: u32                     // and which question was that of the line, from 1, or [never] if no input comes to it.
   taken: Lists.List(Questions.Taken)
   files: Lists.List(Questions.File)
 }
@@ -172,7 +179,9 @@ export positional fn judge(
 }
 
 /// Does what [judge] does, and puts each question that it asked and that has the answer no behind [files], in memory of
-/// [keeps]. Their names begin with [called].
+/// [keeps]. Their names begin with [called]. Returns which of them asks whether the sides of the line differ, from 1,
+/// or 0 where there is none: then no file shows that the line holds. It is [never] where nothing can meet what stands
+/// behind `when`, by the types alone.
 export positional fn told(
   room: &Supplies.Supply,
   m: &Pir.Module,
@@ -185,16 +194,18 @@ export positional fn told(
   to: &Lists.List(Line),
   called: [u8],
   files: &Lists.List(Questions.File),
-) {
+) -> u32 {
   let w = stack(Walk)
   let log = stack(Lists.List(u32))
   let numbers = stack(Lists.List(u256))
   w.tells = true
+  w.shown = m
   w.called = called
   watched(&w, &room, &m, rows, row, limits, most, kept, &keeps, &to, &numbers, &log, (what, a, b) { })
   for one in w.files.used() {
     keeps.push(&files, Questions.File(name = keeps.copy(one.name), text = keeps.copy(one.text)))
   }
+  return if is_short(&w) then 0 else w.line_at
 }
 
 /// Does what [judge] does while [audit] holds all that it notes on the way to what is so.
@@ -387,12 +398,12 @@ export positional fn ask(w: &Walk, bit: u32, most: u64, also: Spans.Span) -> Ask
 /// Whether something did not fit at any time. A gate without room gives 0, and a sum may lack a part, so nothing that
 /// was worked out since says anything. Whoever says that something is proved asks this last.
 export positional fn is_short(w: &Walk) -> bool {
-  return w.c.is_full or w.c.room.short or w.here.room.short or w.here.sums.room.short
+  return w.is_torn or w.c.is_full or w.c.room.short or w.here.room.short or w.here.sums.room.short
 }
 
-positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, also: Spans.Span) -> Asked {
-  let lost = Asked(answer = .unknown, steps = 0, size = 0)
-  // The number of each gate among the clauses, from 1.
+// Puts a clause into [q] for each of [roots], which have to be set, and those of all gates that these and the word
+// [also] are made of. Returns the number of each gate among them, from 1.
+positional fn put_clauses(w: &Walk, q: &Solver.Clauses, roots: [u32], also: Spans.Span) -> &[u32] {
   let places: &[u32] = q.room.zeros(w.c.gates.count)
   let order = stack(Lists.List(u32))
   for one in roots { reach(&q, places, &order, one) }
@@ -406,7 +417,7 @@ positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, al
       reach(&q, places, &order, gate.b)
     }
   }
-  q.count = order.count + 1 else { return lost }
+  q.count = sat(order.count + 1)
   for one in roots { if one != Circuits.yes { Solver.add(&q, [named(places, one)]) } }
   for at in order.used() {
     let gate = w.c.gates.get(at) else Circuits.Gate()
@@ -424,6 +435,12 @@ positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, al
       Solver.add(&q, [own, a, b ^ 1])
     }
   }
+  return places
+}
+
+positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, also: Spans.Span) -> Asked {
+  let lost = Asked(answer = .unknown, steps = 0, size = 0)
+  let places = put_clauses(&w, &q, roots, also)
   let asked = stack(Lists.List(Spans.Span))
   if also.count != 0 { q.room.push(&asked, also) } else { q.room.push_all(&asked, w.params.used()) }
   if let had = kept_answer(&w, &q, asked.count, places, roots) { return had }
@@ -451,21 +468,69 @@ positional fn answered(w: &Walk, q: &Solver.Clauses, roots: [u32], most: u64, al
 
 // Has the question [q], to which [proof] is the answer, be read by others.
 positional fn tell(w: &Walk, q: &Solver.Clauses, places: [u32], roots: [u32], proof: [u32]) {
-  let name = w.c.room.joined([w.called, ".", w.c.room.decimal(w.files.count / 2 + 1)])
+  let nth = w.files.count / 2 + 1
+  if w.about.what == .line { w.line_at = nth }
+  let name = w.c.room.joined([w.called, ".", w.c.room.decimal(nth)])
   Questions.put(
     &w.c.room,
     &w.files,
     name,
+    w.about,
+    &w.shown,
     &w.c,
     &w.here,
     &w.unknowns,
     w.params.used(),
     w.taken.used(),
-    &q,
     places,
     roots,
     proof,
   )
+}
+
+// Has the question whether [bit] can be set be read by others where the walk had no single proof: it went through the
+// cases of words, or the gates alone say that it cannot. If no proof in one piece is found there is no file.
+positional fn tell_whole(w: &Walk, bit: u32) {
+  let roots = stack(Lists.List(u32))
+  let room = &w.c.room
+  room.push(&roots, bit)
+  room.push_all(&roots, w.here.held.used())
+  room.push_all(&roots, w.here.facts.used())
+  Unknowns.alike(&w.unknowns, &w.c, &roots)
+  let q = stack(Solver.Clauses)
+  q.room.open(&w.c.room.from)
+  let nobody = Spans.Span()
+  if any(for one in roots.used() { one == Circuits.no }) {
+    if not is_short(&w) { tell(&w, &q, [], roots.used(), []) }
+    return
+  }
+  // The words of which a gate is among those that are asked about, with all their bits.
+  let first = put_clauses(&w, &q, roots.used(), nobody)
+  let from = w.c.bits.count
+  let words = stack(Lists.List(CaseProofs.Word))
+  let kept = stack(Lists.List(Split))
+  for by in w.splits.used() {
+    if not any(for k in 0..by.word.count { (first[Circuits.at(&w.c, by.word, k) >> 1] else 0) != 0 }) { continue }
+    q.room.push(&kept, by)
+    for k in 0..by.word.count { room.push(&w.c.bits, Circuits.at(&w.c, by.word, k)) }
+  }
+  let also = Spans.since(at = from, end = w.c.bits.count)
+  q.all.clear()
+  q.bits.clear()
+  let places = put_clauses(&w, &q, roots.used(), also)
+  for by in kept.used() {
+    let bits = stack(Lists.List(u32))
+    for k in 0..by.word.count {
+      let one = Circuits.at(&w.c, by.word, k)
+      // The lowest set bit is no higher than one that always is.
+      if one == Circuits.yes and by.is_lowest { break }
+      if one > Circuits.yes { q.room.push(&bits, named(places, one)) }
+    }
+    q.room.push(&words, CaseProofs.Word(bits = bits.used(), is_lowest = by.is_lowest))
+  }
+  let proof = stack(Lists.List(u32))
+  let is_there = CaseProofs.prove(&q, &w.desk, words.used(), w.quick, 2 * patience, &proof)
+  if is_there and not is_short(&w) { tell(&w, &q, places, roots.used(), proof.used()) }
 }
 
 // Puts [answer] behind [Walk.log]: what it is, how many numbers it has, and these. They are those of [proof], or the
@@ -523,17 +588,24 @@ positional fn named(places: [u32], bit: u32) -> u32 { return wrap(2 * (places[bi
 // [word], or the only number that it can be here.
 positional fn pinned(w: &Walk, word: Spans.Span) -> Spans.Span {
   let c = &w.c
-  if (w.here.held.count == 0 and w.here.facts.count == 0) or Circuits.known(&c, word) != none { return word }
+  if (w.here.held.count == 0 and w.here.facts.count == 0) or word.count > 256 { return word }
+  if Circuits.known(&c, word) != none { return word }
   let mark = w.numbers.count
+  w.about = Questions.About(what = .comes)
   let first = ask(&w, Circuits.yes, short_patience, word)
+  w.about = Questions.About()
   let value = w.numbers.get(mark) else 0
   w.numbers.truncate(mark)
   if first.answer != .found { return word }
   let only = Circuits.number(&c, value, word.count)
   let other = Circuits.same(&c, word, only) ^ 1
+  w.about = Questions.About(what = .only, word = word, is = only)
   let second = ask(&w, other, short_patience, word)
+  w.about = Questions.About()
   w.numbers.truncate(mark)
-  return if second.answer == .never then only else word
+  if second.answer != .never { return word }
+  if w.tells { note(&w, .only, word, Spans.Span(), only) }
+  return only
 }
 
 /// Does what [ask] does, and where that does not come to an end soon asks for each case of a word on which much hangs
@@ -543,7 +615,11 @@ export positional fn decide(w: &Walk, bit: u32) -> Asked { return decided(&w, bi
 positional fn decided(w: &Walk, bit: u32, watch: fn(what: Audits.Event, a: u32, b: u32)) -> Asked {
   let found = ask(&w, bit, if w.splits.count == 0 then patience else w.quick, Spans.Span())
   if found.answer != .unknown or w.splits.count == 0 { return found }
+  // One question for the whole says more than one for each case ([tell_whole]).
+  let tells = w.tells
+  w.tells = false
   let rest = apart(&w, bit, 0, sat(patience - found.steps), watch) else nothing
+  w.tells = tells
   return Asked(answer = rest.answer, steps = sat(found.steps + rest.steps), size = rest.size)
 }
 
@@ -664,6 +740,7 @@ positional fn line(w: &Walk, bit: u32, watch: fn(what: Audits.Event, a: u32, b: 
   watch(what = .says, a = bit, b = 0)
   let found = decided(&w, bit ^ 1, watch)
   if found.answer == .never { watch(what = .same, a = bit, b = Circuits.yes) }
+  if found.answer == .never and w.tells and w.line_at == 0 { tell_whole(&w, bit ^ 1) }
   Ways.close(&w.here, mark)
   watch(what = .leaves, a = w.asks.count, b = 0)
   w.asks.clear()
@@ -711,7 +788,9 @@ positional fn open_in(w: &Walk, bit: u32) -> Pir.Op {
 // not fit nothing is. The code behind a line goes on as if that held, so nothing is said of another one either.
 positional fn conclude(w: &Walk, one: Line) {
   let is_first = w.lines.count == 0
-  let made = if not is_first then Line() else if is_short(&w) then Line(why = .gates) else one
+  let made = if not is_first then Line()
+      else if is_short(&w) then Line(why = if w.is_torn then .memory else .gates)
+      else one
   w.c.room.push(&w.lines, made)
 }
 
@@ -750,10 +829,15 @@ positional fn give_up(w: &Walk, why: Why) -> bool {
 }
 
 positional fn value(w: &Walk, f: &Frame, v: u32) -> Spans.Span {
-  return Ways.settled_word(&w.here, &w.c, w.values.get(u64(f.at) + v) else Spans.Span())
+  let own = w.values.get(u64(f.at) + v) else Spans.Span()
+  let is = Ways.settled_word(&w.here, &w.c, own)
+  if w.tells and is.at != own.at { note(&w, .known, own, Spans.Span(), is) }
+  return is
 }
 
 positional fn set(w: &Walk, f: &Frame, v: u32, word: Spans.Span) {
+  let type = type_of(&f, v)
+  if word.count != type.kind.width() * type.lanes { w.is_torn = true }
   let _ = w.values.set(index = u64(f.at) + v, item = word)
 }
 
@@ -882,6 +966,7 @@ positional fn pass_by(w: &Walk, f: &Frame, nth: u32) {
   for at in own.first..own.end {
     let step = f.body.steps[at] else { return }
     if step.op != .store or step.number != Reports.used_at { continue }
+    if w.lines.count == 0 { w.line_at = never }
     conclude(&w, Line(outcome = .proved))
   }
 }
@@ -920,7 +1005,9 @@ positional fn loop(
         let _ = all.set(index = k, item = Circuits.chosen(&w.c, done, all.get(k) else one, one))
       }
     }
-    done = Ways.settled(&w.here, Circuits.either(&w.c, done, w.goes ^ 1))
+    let ends = Circuits.either(&w.c, done, w.goes ^ 1)
+    done = Ways.settled(&w.here, ends)
+    if w.tells and done != ends { note(&w, .known, one_bit(&w, ends), Spans.Span(), one_bit(&w, done)) }
     wrap(turn += 1)
   }
   w.out.clear()
@@ -1042,13 +1129,13 @@ positional fn evaluated(w: &Walk, f: &Frame, step: Pir.Step, reads: [u32], type:
   let types = stack([Pir.Type; 3])
   for k in 0..length(reads) {
     let own = type_of(&f, reads[k])
-    let is: u256? = Circuits.known(&c, value(&w, &f, reads[k]))
-    let number = is else { return none }
+    let word = value(&w, &f, reads[k])
     let wide = own.kind.width()
-    if wide == 0 or wide > 128 { return none }
+    if wide == 0 or wide > 128 or own.lanes > Evaluator.most_lanes { return none }
     for nth in 0..min(own.lanes, Evaluator.most_lanes) {
-      lanes[k * Evaluator.most_lanes + nth] = wrap(u128((number >> ((nth * wide) & 255))
-          & (greatest(u256) >> (256 - wide))))
+      let is: u256? = Circuits.known(&c, lane_of(word, own, nth))
+      let number = is else { return none }
+      lanes[k * Evaluator.most_lanes + nth] = wrap(u128(number))
     }
     types[k] = own
   }
@@ -1167,6 +1254,10 @@ positional fn multiplied(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span {
   let from = c.bits.count
   for k in 0..made.count { c.room.push(&c.bits, if k < zeros then Circuits.no else Circuits.at(&c, made, k)) }
   let all = Spans.since(at = from, end = c.bits.count)
+  if w.tells and any(for k in 0..min(zeros, made.count) { Circuits.at(&c, made, k) != Circuits.no }) {
+    note(&w, .zeros, made, of.x, all)
+    if let last = &w.taken.used()[sat(w.taken.count - 1)] { last.other = of.y }
+  }
   Polynomials.keep_product(&w.here.sums, &c, of.x, of.y, all)
   return all
 }
@@ -1179,7 +1270,9 @@ positional fn low_zeros(w: &Walk, word: Spans.Span) -> u32 {
   if w.here.held.count == 0 { return count }
   // An odd number and its inverse leave some, which only their bits tell.
   for k in count..min(word.count, most_exact) {
+    w.about = Questions.About(what = .zero, word = word, nth = k)
     let one = ask(&w, Circuits.at(&c, word, k), short_patience, Spans.Span())
+    w.about = Questions.About()
     if one.answer == .found { w.numbers.truncate(sat(w.numbers.count - w.params.count)) }
     if one.answer != .never { return k }
   }
@@ -1371,7 +1464,25 @@ positional fn note_taken(w: &Walk, how: Questions.How, a: Spans.Span, b: Spans.S
 }
 
 positional fn note(w: &Walk, how: Questions.How, a: Spans.Span, b: Spans.Span, gives: Spans.Span) {
-  w.c.room.push(&w.taken, Questions.Taken(how = how, a = a, b = b, gives = gives, comes = Ways.comes(&w.here)))
+  let one = Questions.Taken(how = how, a = a, b = b, other = Spans.Span(), gives = gives, comes = Ways.comes(&w.here))
+  // Code reads the same value again and again.
+  let all = w.taken.used()
+  for had in all[sat(length(all) - 32)..] {
+    if had.how != how or had.comes != one.comes or had.a.count != a.count or had.b.count != b.count { continue }
+    if has_bits_of(&w, had.a, a) and has_bits_of(&w, had.b, b) and has_bits_of(&w, had.gives, gives) { return }
+  }
+  w.c.room.push(&w.taken, one)
+}
+
+// Whether two words of one length are the same bits, without a gate for that.
+positional fn has_bits_of(w: &Walk, a: Spans.Span, b: Spans.Span) -> bool {
+  return all(for k in 0..a.count { Circuits.at(&w.c, a, k) == Circuits.at(&w.c, b, k) })
+}
+
+positional fn one_bit(w: &Walk, bit: u32) -> Spans.Span {
+  let from = w.c.bits.count
+  w.c.room.push(&w.c.bits, bit)
+  return Spans.Span(at = from, count = 1)
 }
 
 positional fn is_same(w: &Walk, a: Spans.Span, b: Spans.Span) -> bool {
@@ -1391,6 +1502,8 @@ export positional fn product_fits(w: &Walk, kind: Kinds.Kind, a: Spans.Span, b: 
 
 // Notes that [by] is a word that [decide] can ask for the cases of.
 positional fn splits_by(w: &Walk, by: Split) {
+  // Of a longer one [apart] would not ask for each case.
+  if by.word.count > (if by.is_lowest then 256 else 8) { return }
   if any(for one in w.splits.used() { one.is_lowest == by.is_lowest and is_same(&w, one.word, by.word) }) { return }
   w.c.room.push(&w.splits, by)
 }

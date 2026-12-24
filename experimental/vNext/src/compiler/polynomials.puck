@@ -178,7 +178,8 @@ export positional fn sum(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans
   read(&s, &c, b, if takes then u256(greatest(u256)) else 1, &of)
   tidy(&of, a.count)
   s.found = false
-  if s.room.short { return apart(&c, a, b, takes) }
+  // Its numbers have no more than 256 bits.
+  if s.room.short or a.count > 256 { return apart(&c, a, b, takes) }
   if let had = find(&s, &c, &of, a.count) {
     s.found = true
     keep(&s, &c, &of, had)
@@ -196,7 +197,7 @@ positional fn apart(c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span, takes: b
 /// The low [count] bits of [word], with what its sum says of them.
 export positional fn low(s: &Sums, c: &Circuits.Circuit, word: Spans.Span, count: u32) -> Spans.Span {
   let part = Circuits.part(word, 0, count)
-  if count >= word.count or Circuits.known(&c, word) != none { return part }
+  if count >= word.count or word.count > 256 or Circuits.known(&c, word) != none { return part }
   let of = stack(Sum)
   let own = stack(Sum)
   read(&s, &c, word, 1, &own)
@@ -287,7 +288,7 @@ const most_added: u32 = 4
 export positional fn product(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span) -> Spans.Span? {
   let of = stack(Sum)
   s.found = false
-  if not multiply(&s, &c, a, b, &of) { return none }
+  if a.count > 256 or not multiply(&s, &c, a, b, &of) { return none }
   var is_there: Spans.Span? = find(&s, &c, &of, a.count)
   if is_there == none { is_there = composed(&s, &c, &of, a.count) }
   let had = is_there else { return none }
@@ -299,7 +300,7 @@ export positional fn product(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: S
 /// Notes that [word] is `a * b`.
 export positional fn keep_product(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.Span, word: Spans.Span) {
   let of = stack(Sum)
-  if multiply(&s, &c, a, b, &of) { keep(&s, &c, &of, word) }
+  if a.count <= 256 and multiply(&s, &c, a, b, &of) { keep(&s, &c, &of, word) }
 }
 
 // What is the same by the rules of a ring is the same bits, whatever the order.

@@ -136,6 +136,8 @@ positional fn turn_all(of: &Slices) {
 }
 
 positional fn slice(a: &Audit, c: &Circuits.Circuit, word: Spans.Span, to: &Slices) {
+  // A longer word would be looked at in part only.
+  if word.count > most_bits { tell(&a, all(&a), .value) }
   to = Slices()
   to.count = min(word.count, most_bits)
   for k in 0..to.count { to.parts[k] = set(&a, Circuits.at(&c, word, k)) }

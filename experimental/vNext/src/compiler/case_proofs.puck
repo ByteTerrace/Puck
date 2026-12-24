@@ -1,0 +1,244 @@
+/// Looks for a proof case by case and puts one together that says nothing of cases, so that whoever reads it need not
+/// see that these are all there are.
+///
+/// In a case some bits are taken as set. Each clause that its proof adds gets the opposites of these behind it, and
+/// holds without them then. The last one of a case says that this case is none, and those of all cases of a word leave
+/// nothing. [Solver.holds] reads the whole.
+module CaseProofs
+import Arenas
+import Lists
+import Solver
+import Spans
+import Supplies
+import Trials
+
+const nowhere: u32 = Supplies.nowhere
+/// The most words that [prove] asks for the cases of.
+export const most_words: u32 = 8
+// The most bits of a word of which each number is a case.
+const most_bits: u32 = 8
+
+/// A word whose cases are asked for, as bits of the clauses: each number that it can be, or with [is_lowest] each place
+/// of its lowest set bit, and that none is set.
+export struct Word { bits: [u32] is_lowest: bool }
+
+struct Work {
+  first: u32                      // How many clauses were asked.
+  assumed: Lists.List(u32)        // The bits that make the case.
+  proof: Lists.List(u32)
+  added: Lists.List(Spans.Span)   // Where the bits of each clause of it lie there.
+  set: &[bool]
+  quick: u64
+  left: u64
+}
+
+/// Whether no bits meet the clauses of [c], by a proof that comes behind [proof]. A question that takes more than
+/// [quick] steps is asked for each case of the next of [words]. With `false` nobody knows it: all of it takes [most]
+/// steps at most. The clauses are as before, but for the order of their bits. Each search works in [desk], which has to
+/// be another arena than that of [c], and gives back what it took.
+export positional fn prove(
+  c: &Solver.Clauses,
+  desk: &Arenas.Arena,
+  words: [Word],
+  quick: u64,
+  most: u64,
+  proof: &Lists.List(u32),
+) -> bool {
+  let w = stack(Work)
+  w.first = c.all.count
+  w.quick = quick
+  w.left = most
+  w.set = c.room.zeros(2 * u64(c.count))
+  let last = case(&c, &desk, &w, words[0..min(length(words), most_words)], 0) else nowhere
+  if last == nowhere or c.room.short or not Solver.holds(&c, w.proof.used()) { return false }
+  c.room.push_all(&proof, w.proof.used())
+  return true
+}
+
+// Shows that the case of [Work.assumed] is none, by itself or by the cases of the word [nth] and those behind it.
+// Returns the number of the clause that says so, or [nowhere].
+positional fn case(c: &Solver.Clauses, desk: &Arenas.Arena, w: &Work, words: [Word], nth: u32) -> u32 depth most_words
+    + 1 bound nowhere {
+  let word = words[nth] else { return directly(&c, &desk, &w, w.left) }
+  let own = directly(&c, &desk, &w, min(w.quick, w.left))
+  if own != nowhere { return own }
+  // Bits that are known in this case, and those that stand there twice, make no cases of their own.
+  let open = stack(Lists.List(u32))
+  for bit in word.bits {
+    let is_there = any(for one in w.assumed.used() { one >> 1 == bit >> 1 })
+        or any(for one in open.used() { one >> 1 == bit >> 1 })
+    if bit > 1 and not is_there { c.room.push(&open, bit) }
+  }
+  if open.count == 0 { return case(&c, &desk, &w, words, nth + 1) else nowhere }
+  let had = w.assumed.count
+  let ends = stack(Lists.List(u32))
+  if word.is_lowest {
+    for k in 0..=open.count {
+      let before = open.used()[0..k] else []
+      for one in before { c.room.push(&w.assumed, one ^ 1) }
+      if let bit = open.get(k) { c.room.push(&w.assumed, bit) }
+      let one = case(&c, &desk, &w, words, nth + 1) else nowhere
+      w.assumed.truncate(had)
+      if one == nowhere { return nowhere }
+      c.room.push(&ends, one)
+    }
+    // Each says of one bit more that it is not set, and the last leaves nothing.
+    return add(&c, &w, [], ends.used())
+  }
+  var count: u32 in 0..=most_bits = min(open.count, most_bits)
+  if count != open.count { return nowhere }
+  for number in 0..1u32 << count {
+    for k in 0..count { c.room.push(&w.assumed, (open.get(k) else 0) ^ (((number >> k) & 1) ^ 1)) }
+    let one = case(&c, &desk, &w, words, nth + 1) else nowhere
+    w.assumed.truncate(had)
+    if one == nowhere { return nowhere }
+    c.room.push(&ends, one)
+  }
+  // Two cases that differ in the highest bit alone make one without it.
+  while count != 0 bound most_bits {
+    count -= 1
+    let half = 1u32 << count
+    for number in 0..half {
+      for k in 0..count { c.room.push(&w.assumed, (open.get(k) else 0) ^ (((number >> k) & 1) ^ 1)) }
+      let without = ends.get(number) else 0
+      let with = ends.get(number + half) else 0
+      let one = add(&c, &w, [], stack([without, with]))
+      w.assumed.truncate(had)
+      if one == nowhere { return nowhere }
+      let _ = ends.set(index = number, item = one)
+    }
+  }
+  return ends.get(0) else nowhere
+}
+
+// Shows it by a search of [most] steps.
+positional fn directly(c: &Solver.Clauses, desk: &Arenas.Arena, w: &Work, most: u64) -> u32 {
+  let mark = desk.mark()
+  let clauses = c.all.count
+  let all_before = c.all
+  let bits_before = c.bits
+  let room = stack(Supplies.Supply)
+  room = c.room
+  c.room.open(&desk.source)
+  for one in w.assumed.used() { Solver.add(&c, [one]) }
+  let found = stack(Lists.List(bool))
+  let own = stack(Lists.List(u32))
+  let answer = Solver.solve(&c, most, &found, &own)
+  w.left = sat(w.left - c.steps)
+  // What grew lies on the desk, and what was there before still lies where it did.
+  c.all = all_before
+  c.bits = bits_before
+  c.room = room
+  let last = if answer == .never then joined(&c, &w, own.used(), clauses) else nowhere
+  desk.reset(mark)
+  return last
+}
+
+// Puts the proof [all] for the case of [Work.assumed], which was asked beside the first [clauses], behind the others.
+positional fn joined(c: &Solver.Clauses, w: &Work, all: [u32], clauses: u32) -> u32 {
+  // The numbers of its clauses begin behind those that make the case.
+  let begins = clauses + w.assumed.count
+  let before = w.added.count
+  let hints = stack(Lists.List(u32))
+  var last = nowhere
+  var at: u32 = 0
+  while at < length(all) bound nowhere {
+    let said = Spans.Span(at = wrap(at + 1), count = all[at])
+    at = wrap(at + 1 + said.count)
+    let from = Spans.Span(at = wrap(at + 1), count = all[at] else 0)
+    at = wrap(at + 1 + from.count)
+    hints.clear()
+    for one in from.each(all) {
+      if one < clauses { c.room.push(&hints, one) }
+      if one >= begins { c.room.push(&hints, wrap(w.first + before + (one - begins))) }
+    }
+    last = add(&c, &w, said.each(all), hints.used())
+    if last == nowhere { return nowhere }
+  }
+  return last
+}
+
+// Puts the clause of [bits] and the opposites of [Work.assumed] into the proof, with those of [hints] that it takes, and
+// returns its number, or [nowhere] if it does not follow from these.
+positional fn add(c: &Solver.Clauses, w: &Work, bits: [u32], hints: [u32]) -> u32 {
+  let undo = stack(Lists.List(u32))
+  var fits = true
+  for one in bits { fits = fits and note(&c, &w, one ^ 1, &undo) }
+  for one in w.assumed.used() { fits = fits and note(&c, &w, one, &undo) }
+  let own = stack(Lists.List(u32))
+  for one in undo.used() { c.room.push(&own, one ^ 1) }
+  let used = stack(Lists.List(u32))
+  var is_shown = false
+  for hint in hints {
+    if is_shown { break }
+    let later = w.added.get(i64(hint) - w.first) else Spans.Span()
+    let known = if hint < w.first then (c.all.get(hint) else Spans.Span()).each(c.bits.used())
+        else later.each(w.proof.used())
+    var left: u32 = 0
+    var open: u32 = 0
+    var is_met = false
+    for bit in known {
+      is_met = is_met or (w.set[bit] else false)
+      if (w.set[bit ^ 1] else false) or (left != 0 and open == bit) { continue }
+      open = bit
+      sat(left += 1)
+    }
+    // One that holds already says nothing here.
+    if is_met { continue }
+    if left > 1 { fits = false }
+    if left == 1 { fits = fits and note(&c, &w, open, &undo) }
+    is_shown = left == 0
+    c.room.push(&used, hint)
+  }
+  for bit in undo.used() { w.set[bit] = false else { break } }
+  if not fits or not is_shown or c.room.short { return nowhere }
+  c.room.push(&w.proof, own.count)
+  c.room.push(&w.added, Spans.Span(at = w.proof.count, count = own.count))
+  c.room.push_all(&w.proof, own.used())
+  c.room.push(&w.proof, used.count)
+  c.room.push_all(&w.proof, used.used())
+  return wrap(w.first + w.added.count - 1)
+}
+
+// Sets [bit]. Returns `false` if its opposite is set.
+positional fn note(c: &Solver.Clauses, w: &Work, bit: u32, undo: &Lists.List(u32)) -> bool {
+  let is_there = w.set[bit] else true
+  if is_there { return bit < length(w.set) }
+  let is_out = w.set[bit ^ 1] else true
+  if is_out { return false }
+  w.set[bit] = true else { return false }
+  c.room.push(&undo, bit)
+  return true
+}
+
+// Drawn clauses of three bits among eight, with words among these. Whatever is asked for in cases, there is a proof
+// where no choice of the bits meets all clauses, and none where one does.
+property(seed: u64, count: u32 in 20..=60, quick: u64 in 0..=40) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let c = stack(Solver.Clauses)
+  c.room.open(&arena.source)
+  for k in 0..count {
+    let draw = Trials.splitmix64(seed = seed, index = k)
+    Solver.add(&c, [u32(2 + (draw & 15)), u32(2 + ((draw >> 8) & 15)), u32(2 + ((draw >> 16) & 15))])
+  }
+  c.count = 9
+  let bits = stack([u32; 9])
+  for k in 0..9u32 { bits[k] = u32(2 + (Trials.splitmix64(seed = seed, index = 100 + k) & 15)) }
+  let words = stack([
+    Word(bits = bits[0..3], is_lowest = false),
+    Word(bits = bits[3..7], is_lowest = true),
+    Word(bits = bits[6..9], is_lowest = false)
+  ])
+  let has_any = any(for choice in 0u32..256 {
+    all(for one in c.all.used() {
+      any(for bit in one.each(c.bits.used()) { ((choice >> (((bit >> 1) - 1) & 31)) & 1 == 1) == (bit & 1 == 0) })
+    })
+  })
+  let desk = stack(Arenas.Arena)
+  desk.over(stack([u8; 1 << 18]))
+  let proof = stack(Lists.List(u32))
+  prove(&c, &desk, words, quick, 1000000, &proof) == not has_any
+  c.all.count == count
+  has_any or Solver.holds(&c, proof.used())
+}

@@ -125,7 +125,7 @@ fn draw(d: &Draft) -> u64 {
 // One of the numbers below [count].
 positional fn below(d: &Draft, count: u32 in 1..=256) -> u32 in 0..256 { return u32(d.draw() % count) }
 
-positional fn bits(kind: Kinds.Kind) -> u32 in 8..=64 { return clamp(u32(8 * kind.bytes()), 8, 64) }
+positional fn bits(kind: Kinds.Kind) -> u32 in 8..=128 { return clamp(u32(8 * kind.bytes()), 8, 128) }
 
 positional fn low_bits(kind: Kinds.Kind, number: u256) -> u256 {
   return number & (greatest(u256) >> (256 - bits(kind)))
@@ -276,10 +276,15 @@ positional fn put(d: &Draft, form: [u8], values: [u32], kind: Kinds.Kind, gives:
 
 // A step whose value only the code around it reads, as that has a type that the others do not know.
 positional fn make(d: &Draft, form: [u8], values: [u32], kind: Kinds.Kind) -> u32 {
+  return d.make_at(form, values, kind, 0)
+}
+
+// The same with the lane [nth] for `$n`.
+positional fn make_at(d: &Draft, form: [u8], values: [u32], kind: Kinds.Kind, nth: u32) -> u32 {
   let own = d.next
   wrap(d.next += 1)
   d.say("  $0 = ", [own], kind, 0)
-  d.say(form, values, kind, 0)
+  d.say(form, values, kind, nth)
   d.text.write("\n")
   return own
 }
@@ -558,33 +563,54 @@ positional fn wide(d: &Draft, kind: Kinds.Kind, how: u32) {
   let _ = d.put("wrap $k, $0", [high], long, long)
 }
 
-// Two to four values of [kind] in one.
-positional fn joined(d: &Draft, kind: Kinds.Kind, count: u32 in 2..=4) -> u32 {
-  let all = stack([u32; 4])
-  for k in 0..count { all[k] = d.any(kind, false) }
-  return d.make(vectors[count - 2], all, kind)
+// One lane of a vector: any value of [kind], or with [is_known] a number.
+positional fn one_of(d: &Draft, kind: Kinds.Kind, is_known: bool) -> u32 {
+  if is_known { return d.number(kind, d.of_note(kind)) }
+  return if bits(kind) > 64 then d.widened(d.main, kind, false) else d.any(kind, false)
 }
 
-const vectors: [[u8]] = ["vec $kx2, $0, $1", "vec $kx3, $0, $1, $2", "vec $kx4, $0, $1, $2, $3"]
-const inserts: [[u8]] = ["insert $0, 0, $1", "insert $0, 1, $1"]
-const extracts: [[u8]] = ["extract $0, 0", "extract $0, 1", "extract $0, 2", "extract $0, 3"]
+// A vector of [count] lanes of [kind]. Up to four values stand in these, and each lane has any of them. With [numbers]
+// they are known.
+positional fn joined(d: &Draft, kind: Kinds.Kind, count: u32, numbers: bool) -> u32 {
+  let is_known = numbers or d.below(4) == 0
+  let few = stack([u32; 4])
+  for k in 0..4 { few[k] = one_of(&d, kind, is_known) }
+  let own = d.next
+  wrap(d.next += 1)
+  d.say("  $0 = vec $kx", [own], kind, 0)
+  d.text.write_number(count)
+  for k in 0..count { d.say(", $0", [if count <= 4 then few[k & 3] else few[d.below(4) & 3]], kind, 0) }
+  d.text.write("\n")
+  return own
+}
 
-// Does the same with two to four numbers at once. One of them comes out, or what a step says of all.
-positional fn at_once(d: &Draft, kind: Kinds.Kind) {
-  let count = 2 + d.below(3)
-  var all = d.joined(kind, clamp(count, 2, 4))
+// Does the same with several numbers at once: two to four of any kind, also of 128 bits, or as many as 32 bytes have.
+// One of them comes out, or what a step says of all.
+positional fn at_once(d: &Draft, main: Kinds.Kind) {
+  let shape = d.below(4)
+  // Of numbers alone each step gives a number.
+  let numbers = d.below(3) == 0
+  let is_full = shape == 0
+  let kind = if is_full then (if main.has_sign() then turned(main) else main)
+      else if shape == 1 then (if main.has_sign() then Kinds.Kind.i128 else .u128)
+      else main
+  let count = if is_full then 256 / bits(kind) else 2 + d.below(3)
+  var all = d.joined(kind, count, numbers)
   for _ in 0..1 + d.below(2) {
     let how = d.below(length(alike))
     // One number can stand for a vector of it, but not in a product.
     let is_one = how != 2 and how != 10 and d.below(3) == 0
-    let other = if is_one then d.any(kind, false) else d.joined(kind, clamp(count, 2, 4))
+    let other = if is_one then one_of(&d, kind, numbers or d.below(3) == 0) else d.joined(kind, count, numbers)
     all = d.make(alike[how] else "", [all, other], kind)
   }
   let way = d.below(6)
-  if way == 0 { all = d.make(inserts[d.below(2)] else "", [all, d.any(kind, false)], kind) }
-  if way == 1 { all = d.make("select $0, $1, $2", [d.truth(), all, d.joined(kind, clamp(count, 2, 4))], kind) }
-  if kind == .u64 and count == 4 and way > 1 {
-    let other = d.joined(kind, 4)
+  if way == 0 {
+    let own = one_of(&d, kind, d.below(2) == 0)
+    all = d.make_at("insert $0, $n, $1", [all, own], kind, d.below(clamp(count, 1, 32)))
+  }
+  if way == 1 { all = d.make("select $0, $1, $2", [d.truth(), all, d.joined(kind, count, numbers)], kind) }
+  if is_full and way > 1 {
+    let other = d.joined(kind, count, numbers)
     let same = d.make("lanes.eq $0, $1", [all, other], kind)
     if way == 2 {
       let _ = d.put("lanes.least $0", [all], kind, kind)
@@ -597,7 +623,12 @@ positional fn at_once(d: &Draft, kind: Kinds.Kind) {
     }
     all = d.make("lanes.blend $0, $1, $2", [same, all, other], kind)
   }
-  let _ = d.put(extracts[d.below(clamp(count, 2, 4))] else "", [all], kind, kind)
+  let one = d.make_at("extract $0, $n", [all], kind, d.below(clamp(count, 1, 32)))
+  if bits(kind) > 64 {
+    let _ = d.put("wrap $k, $0", [one], main, main)
+  } else {
+    d.give(one, kind)
+  }
 }
 
 // The names of the tables that every program has. The walk knows the elements of the first, and the other is too long for

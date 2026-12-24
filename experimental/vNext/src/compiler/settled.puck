@@ -200,8 +200,8 @@ export positional fn say_holds(m: &Pir.Module, name: [u8]) -> bool {
   return false
 }
 
-// Puts what the walk asked about the lines of the function [row] of [m] behind [KeptProofs.Known.files], and a text that
-// says how much that was. [log] has its answers.
+// Puts what the walk asked about the line of the function [row] of [m] behind [KeptProofs.Known.files], and a text that
+// says which of these files shows that it holds, if there is one. [log] has its answers.
 positional fn tell_questions(
   m: &Pir.Module,
   room: &Supplies.Supply,
@@ -220,18 +220,22 @@ positional fn tell_questions(
   work.open(&desk.source)
   let lines = stack(Lists.List(BitProofs.Line))
   let first = known.files.count
-  BitProofs.told(&work, &m, rows, row, limits, BitProofs.Most(), log, &keeps, &lines, called, &known.files)
+  let own = BitProofs.told(&work, &m, rows, row, limits, BitProofs.Most(), log, &keeps, &lines, called, &known.files)
   let count = (known.files.count - first else 0) / 2
-  let is_open = any(for one in lines.used() { one.outcome != .proved })
-  let says = room.joined([
-    room.decimal(count),
-    " questions, each with a proof.",
-    if is_open
-        then " The walk proves not every line of this block: the passes make both sides the same code, or every input was tried, or it is refused."
-        else if count == 0 then " Both sides have the same bits, or nothing meets what has to hold."
-        else "",
-    "\n"
-  ])
+  let is_proved = (lines.get(0) else BitProofs.Line()).outcome == .proved
+  let whole = room.joined([called, ".", room.decimal(own), ".cnf asks whether the two sides can differ. "])
+  let says = if is_proved and own == BitProofs.never
+      then "Nothing meets what stands behind `when` for these types, so this version of the line is never used.\n"
+      else if is_proved and own != 0
+      then room.joined([
+        whole,
+        "The other ",
+        room.decimal(count - 1 else 0),
+        " questions are for what it takes as known.\n"
+      ])
+      else if is_proved
+      then "The prover went through the cases of words and found no proof in one piece. No file shows that this line holds.\n"
+      else "The prover does not show this line. If it is used, the passes made both sides the same code, or every input was tried. No file shows that.\n"
   keeps.push(&known.files, Questions.File(name = keeps.joined([called, ".txt"]), text = keeps.copy(says)))
 }
 

@@ -146,8 +146,10 @@ export positional fn number(c: &Circuit, value: u256, count: u32) -> Spans.Span 
   return since(&c, from)
 }
 
-/// The number that [word] is, if all its bits are known.
+/// The number that [word] is, if all its bits are known. One with more than 256 bits, as some vectors have, is no
+/// number here: ask for each lane.
 export positional fn known(c: &Circuit, word: Spans.Span) -> u256? {
+  if word.count > 256 { return none }
   var value: u256 = 0
   for k in 0..word.count {
     let one = at(&c, word, k)
