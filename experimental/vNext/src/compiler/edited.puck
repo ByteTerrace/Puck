@@ -17,7 +17,6 @@
 module Edited
 import Arenas
 import Evaluator
-import Growable
 import Indexes
 import Kinds
 import Lists
@@ -904,16 +903,8 @@ positional fn set_part(f: &Pir.Function, part: Part, now: Spans.Span) {
   }
 }
 
-positional fn end_of(f: Pir.Function, part: Part) -> u64 {
-  let own = part_of(f, part)
-  return u64(own.at) + own.count
-}
-
-// So many rows are copied before the memory of those is given back, and so many a new list has room for at first.
-const at_once: u32 = 1 << 16
-
-// Has [list], the [part] of the code of [functions], hold only their rows. It copies from the end, and gives back what
-// it has copied as it goes: the two lists never stand beside each other as a whole.
+// Has [list], the [part] of the code of [functions], hold only their rows. They move down in their order, each into the
+// place of rows that nobody has, and the list keeps its memory for those to come.
 positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &Lists.List(T)) where T in zeroed {
   let count = sum(for f in functions { u64(part_of(f, part).count) })
   if count == list.count { return }
@@ -921,30 +912,34 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
   let scratch: &[u32] = c.room.zeros(2 * length(functions))
   for k in 0..length(order) { order[k] = wrap(u32(k)) }
   let is_sorted = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) {
-    end_of(functions[a] else Pir.Function(), part) > end_of(functions[b] else Pir.Function(), part)
+    part_of(functions[a] else Pir.Function(), part).at < part_of(functions[b] else Pir.Function(), part).at
   })
   if not is_sorted or c.room.short {
     c.room.mark_short()
     return
   }
-  var was = list.memory
-  list = Lists.List(memory = [])
-  c.rows.reserve(&list, min(count, at_once))
-  var last = Spans.Span()
-  var now = Spans.Span()
+  // Where the rows end that were seen, how many of them nobody has, and where those that stay end now.
+  var seen: i64 = 0
+  var gone: i64 = 0
+  var end: u32 = 0
   for k in order {
     let f = &functions[k] else { break }
-    let span = part_of(f, part)
-    // Two functions can have the same rows.
-    if span != last { now = c.rows.put_all(&list, span.each(was)) }
-    last = span
-    set_part(&f, part, now)
-    let end = u64(span.at) + span.count
-    if sat(length(was) - end) >= at_once {
-      was = Growable.shrink_room(block = was, count = end, from = &c.rows.from)
+    var span = part_of(f, part)
+    if span.count == 0 {
+      set_part(&f, part, Spans.Span())
+      continue
     }
+    gone = sat(gone + max(sat(span.at - seen), 0))
+    // Two functions can have the same rows, which have moved then.
+    let past = i64(span.at) + span.count
+    let from = max(seen, span.at)
+    let _ = Views.copy_within(items = list.memory, to = sat(from - gone), from = from, count = sat(past - from))
+    seen = max(seen, past)
+    span.at = wrap(span.at - u32(gone))
+    set_part(&f, part, span)
+    end = max(end, wrap(span.at + span.count))
   }
-  Growable.free_room(block = was, from = &c.rows.from)
+  list.truncate(end)
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
