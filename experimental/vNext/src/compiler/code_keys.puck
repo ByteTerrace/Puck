@@ -8,9 +8,9 @@
 /// comes from outside, and the names of the roots. A function, a table, a cell and a shape stand for their places, and
 /// any other name for its text. So two versions of a function that are linked as one also count as such here.
 ///
-/// It leaves out what no pass may ask: the names of functions that are no roots, of tables, of cells and of values,
-/// and where in a source a step comes from. Whoever adds a member to a row of [Pir] that a pass reads adds it here.
-/// With `PUCK_KEPT=prove` puckc makes again what it finds by such a key, and so finds a member that is missing.
+/// It leaves out what no pass may ask: the names of functions that are no roots, of tables, of cells and of values, and
+/// where in a source a step comes from. Whoever adds a member to a row of [Pir] that a pass reads adds it here. With
+/// `PUCK_KEPT=prove` puckc makes again what it finds by such a key, and so finds a member that is missing.
 raw module CodeKeys
 import Lists
 import Merged
@@ -19,11 +19,11 @@ import Spans
 import Supplies
 
 struct Reader {
-  /// What each symbol stands for, or 0 for one that nothing has named yet: four times its number in [met], or four
-  /// times the place of a function, a table or a cell and 1, 2 or 3.
+  // What each symbol stands for, or 0 for one that nothing has named yet: four times its number in [met], or four
+  // times the place of a function, a table or a cell and 1, 2 or 3.
   symbols: &[u32]
   met: Lists.List(u32)
-  shapes: &[u32]       /// The number of each shape in the order in which they are named, or 0.
+  shapes: &[u32]       // The number of each shape in the order in which they are named, or 0.
   shaped: u32
 }
 
@@ -37,7 +37,9 @@ positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) 
   room.push_all(&to, text)
 }
 
-positional fn word_of(type: Pir.Type) -> u32 { return u32(u8(type.kind)) | (u32(type.lanes) << 8) | (u32(type.open) << 16) }
+positional fn word_of(type: Pir.Type) -> u32 {
+  return u32(u8(type.kind)) | (u32(type.lanes) << 8) | (u32(type.open) << 16)
+}
 
 positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
 
@@ -92,7 +94,7 @@ export positional fn write(m: &Pir.Module, roots: [u32], room: &Supplies.Supply,
     let name = f.name
     r.symbols[name] = wrap(k * 4 + 5) else { break }
     let stem = Merged.symbol_in(&room, &stems, stem_of(Pir.text(of = &m, symbol = name)))
-    while firsts.count <= stem and not room.short bound nowhere { room.push(&firsts, 0) }
+    while firsts.count <= stem and not room.short bound Pir.nowhere { room.push(&firsts, 0) }
     if (firsts.get(stem) else 1) == 0 { let _ = firsts.set(index = stem, item = k + 1) }
   }
   for k in 0..m.tables.count {
@@ -121,9 +123,11 @@ export positional fn write(m: &Pir.Module, roots: [u32], room: &Supplies.Supply,
     put_text(&room, &to, bytes.each(m.data.used()))
   }
   for one in m.externals.used() {
-    put(&room, &to, stack([
-      named(&r, &room, one.name), u8(one.convention), u8(one.effect), bit(one.variadic), bit(one.versioned)
-    ]))
+    put(
+      &room,
+      &to,
+      stack([named(&r, &room, one.name), u8(one.convention), u8(one.effect), bit(one.variadic), bit(one.versioned)]),
+    )
     for name in stack([one.library, one.symbol, one.version]) {
       put_text(&room, &to, Pir.text(of = &m, symbol = name))
     }
@@ -154,8 +158,6 @@ positional fn stem_of(name: [u8]) -> [u8] {
   return name[0..end]
 }
 
-const nowhere: u32 = Pir.nowhere
-
 positional fn put_function(
   r: &Reader,
   room: &Supplies.Supply,
@@ -164,16 +166,47 @@ positional fn put_function(
   f: Pir.Function,
   body: &Pir.Body,
 ) {
-  put(&room, &to, stack([
-    u8(f.effect), u8(f.stage), u8(f.inbound), bit(f.counted), named(&r, &room, f.push), f.local.x, f.local.y,
-    f.local.z, f.depth, wrap(f.calls), wrap(f.calls >> 32), f.params.count, f.gives.count, f.takes.count, f.steps.count,
-    f.values.count, f.regions.count, f.operands.count, f.numbers.count, f.distances.count, f.fillers.count
-  ]))
+  put(
+    &room,
+    &to,
+    stack([
+      u8(f.effect),
+      u8(f.stage),
+      u8(f.inbound),
+      bit(f.counted),
+      named(&r, &room, f.push),
+      f.local.x,
+      f.local.y,
+      f.local.z,
+      f.depth,
+      wrap(f.calls),
+      wrap(f.calls >> 32),
+      f.params.count,
+      f.gives.count,
+      f.takes.count,
+      f.steps.count,
+      f.values.count,
+      f.regions.count,
+      f.operands.count,
+      f.numbers.count,
+      f.distances.count,
+      f.fillers.count
+    ]),
+  )
   for one in body.params {
     let behind = shape(&r, &room, &to, &m, one.behind) else 0
-    put(&room, &to, stack([
-      named(&r, &room, one.binding.name), one.binding.number, bit(one.binding.numbered), one.holds, one.times, behind
-    ]))
+    put(
+      &room,
+      &to,
+      stack([
+        named(&r, &room, one.binding.name),
+        one.binding.number,
+        bit(one.binding.numbered),
+        one.holds,
+        one.times,
+        behind
+      ]),
+    )
   }
   for one in f.gives.each(m.outcomes.used()) {
     let name = named(&r, &room, one.binding.name)
@@ -202,11 +235,32 @@ positional fn put_function(
     let of = shape(&r, &room, &to, &m, one.shape) else 0
     let number: u64 = wrap(one.number)
     let mean: u64 = wrap(raw(one.mean))
-    put(&room, &to, stack([
-      u32(u8(one.op)) | (u32(u8(one.mode)) << 8) | (u32(u8(one.answers)) << 16) | (u32(u8(one.convention)) << 24),
-      u8(one.traits), one.results.at, one.results.count, one.operands.at, one.operands.count, one.extra.at,
-      one.extra.count, one.region, one.other, named(&r, &room, one.symbol), named(&r, &room, one.member), of, one.holds,
-      one.buffer, one.carried, one.shared, wrap(number), wrap(number >> 32), wrap(mean), wrap(mean >> 32)
-    ]))
+    put(
+      &room,
+      &to,
+      stack([
+        u32(u8(one.op)) | (u32(u8(one.mode)) << 8) | (u32(u8(one.answers)) << 16) | (u32(u8(one.convention)) << 24),
+        u8(one.traits),
+        one.results.at,
+        one.results.count,
+        one.operands.at,
+        one.operands.count,
+        one.extra.at,
+        one.extra.count,
+        one.region,
+        one.other,
+        named(&r, &room, one.symbol),
+        named(&r, &room, one.member),
+        of,
+        one.holds,
+        one.buffer,
+        one.carried,
+        one.shared,
+        wrap(number),
+        wrap(number >> 32),
+        wrap(mean),
+        wrap(mean >> 32)
+      ]),
+    )
   }
 }

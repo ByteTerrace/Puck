@@ -9,12 +9,12 @@
 ///
 /// What was made of a module is kept in the folder `c` of the output under two keys, so that the next command finds it.
 /// The first is the digest of the texts that it follows from: where no text changed, nothing is asked. The second is
-/// that of what the texts mean ([CodeKeys]), for each image and each shader by itself: a comment, a name that no
-/// other module sees or a number that is written another way changes a text and not that. Only what is made of code is
-/// kept: the check goes over the sources each time.
+/// that of what the texts mean ([CodeKeys]), for each image and each shader by itself: a comment, a name that no other
+/// module sees or a number that is written another way changes a text and not that. Only what is made of code is kept:
+/// the check goes over the sources each time.
 ///
-/// `PUCK_KEPT=1` says of each image and shader whether it was made, and `PUCK_KEPT=prove` makes again what was kept
-/// and stops where that is something else.
+/// `PUCK_KEPT=1` says of each image and shader whether it was made, and `PUCK_KEPT=prove` makes again what was kept and
+/// stops where that is something else.
 raw module Builds
 import Arenas
 import Blueprints
@@ -237,7 +237,9 @@ export positional fn product(b: &Build, s: &Sessions.Session, at: u32, given: [u
   let key = b.key_of(&s, at, given)
   let path = b.path_in(b.room_text(b.out, "/c"), key)
   let m = &shell_of(&b)[0]
-  if let kept = m.read(path) {
+  // Whoever proves what is kept goes on to the images and shaders.
+  let kept: [u8] = if b.proves then "" else (m.read(path) else "")
+  if kept != "" {
     let p = stack(Pens.Pen)
     p.read(kept, &b.room.from)
     pass_made(&p, &made)

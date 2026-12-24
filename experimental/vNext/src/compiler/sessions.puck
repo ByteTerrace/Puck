@@ -177,8 +177,8 @@ export fn open(s: &Session, by: &Pages.System) -> bool {
 /// [before] is only good for [close].
 ///
 /// A module comes out as it did if its text is the same, and so is all that the checker read of others: the interfaces
-/// that it looked into, and the code that its constants ran. One that is
-/// checked anew and shows what it showed before lets those that import it be: the change goes no further.
+/// that it looked into, and the code that its constants ran. One that is checked anew and shows what it showed before
+/// lets those that import it be: the change goes no further.
 export positional fn follow(s: &Session, before: &Session) {
   if before.types != 0 { s.before = u64(address(before)) }
 }
@@ -1064,7 +1064,9 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     one.is_alike = true
   } else if let was = &earlier(&s)[0] {
     if let there = was.parts.get(s.part_before(at) else nowhere) {
-      one.is_alike = s.says_the_same(there.shown, one.shown) and there.implements == one.implements and there.is_raw == one.is_raw
+      one.is_alike = s.says_the_same(there.shown, one.shown)
+          and there.implements == one.implements
+          and there.is_raw == one.is_raw
     }
   }
   return true

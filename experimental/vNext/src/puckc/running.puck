@@ -755,7 +755,8 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let is_new = has_changed(&m, &watch, paths.used())
     let wait = pause(spent = sat(Shell.now() - began))
     if is_new {
-      let _ = if is_second then Building.again(&m, words, &second, &first) else Building.again(&m, words, &first, &second)
+      let _ = if is_second then Building.again(&m, words, &second, &first)
+          else Building.again(&m, words, &first, &second)
       is_second = not is_second
       Shell.say("waiting for the next change; Ctrl+C ends\n")
     }
