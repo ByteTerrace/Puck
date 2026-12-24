@@ -33,6 +33,7 @@ export enum Reason: u16 {
   conversions_of_other_values = 33
   deep_expressions = 37
   deep_statements = 38
+  deep_ways = 457
   deep_types = 39
   draw_from_the_source = 410
   elements_of_other_values = 44
@@ -74,7 +75,6 @@ export enum Reason: u16 {
   match_in_an_expression = 294
   member_of_a_population = 323
   member_that_there_is = 95
-  members_of_constants = 97
   members_that_begin_with_a_text = 99
   members_that_stay_in_memory = 325
   more_than_128_bits = 101
@@ -177,6 +177,7 @@ const rows: [Row] = [
   (.deep_expressions, "expressions that are nested too deeply", false),
   (.deep_statements, "statements that are nested too deeply", false),
   (.deep_types, "types that are nested too deeply", false),
+  (.deep_ways, "a block where more than 1000 lines may leave it", false),
   (.draw_from_the_source, "not proved: a call of `next_random` or `random_at` around a random source", true),
   (.earlier_state, "what the state before was", false),
   (.elements_of_other_values, "elements of other values", false),
@@ -221,7 +222,6 @@ const rows: [Row] = [
   (.match_in_an_expression, "a `match` in an expression", false),
   (.member_of_a_population, "not proved: a member of a population", true),
   (.member_that_there_is, "not proved: a member that there is", true),
-  (.members_of_constants, "members of constants", false),
   (.members_that_begin_with_a_text, "members that begin with a text", false),
   (.members_that_stay_in_memory, "members that stay in memory", false),
   (.more_than_128_bits, "numbers of more than 128 bits", false),

@@ -604,6 +604,9 @@ export positional fn constant(c: &Checking.Checking, at: u32) -> Checking.Found 
     found = fitted(&c, value, type)
   } else {
     found = expression(&c, value, Checking.Want(several = true))
+    if c.goes_on() and c.row(found.type).traits & .in_place != .none {
+      TellTypes.constant_part(&c, value, found.type)
+    }
   }
   if let row = &c.constants.used()[at] { row.is_begun = false }
   if not c.goes_on() { return Checking.Found() }
@@ -3309,9 +3312,10 @@ positional fn within_place(c: &Checking.Checking, first: u32, want: Checking.Wan
   if want.is_beside or place.form != .plain or not (kind.is_integer() or is_fixed) {
     return TellMath.short_clamp(&c, node)
   }
-  // The type of a whole number is its own, since one of any type goes to the nearest end.
+  // The type of a whole number is its own, since one of any type goes to the nearest end. Only that end has to fit the
+  // place, so a sum is exact in front of it, as any that fills a place.
   let bare = Lanes.bare(&c, want.type)
-  let own = if not is_fixed then Checking.Want(several = true)
+  let own = if not is_fixed then Checking.Want(exact = want.exact, is_wide = want.is_wide, several = true)
       else if place.lanes > 1 then Checking.Want(type = bare, several = true)
       else Checking.Want(type = c.plain(kind), kind = kind, several = true)
   let tuple = ungrouped(&c, first)
@@ -3677,7 +3681,10 @@ positional fn conversion(
   }
   // A choice between numbers without a type is one of the type that they are converted to, and so is one that is shifted.
   let is_typed = is_choice(&c, simple) or waiting(&c, simple)
-  let own = if is_typed then Checking.Want(type = type, kind = kind, several = true) else Checking.Want(several = true)
+  // An `else` is there for what does not fit, so a sum in front of it is exact.
+  let is_exact = c.fails and mode == .proved and kind.is_integer()
+  let own = if is_typed then Checking.Want(type = type, kind = kind, exact = is_exact, several = true)
+      else Checking.Want(exact = is_exact, several = true)
   let before = c.functions.get(c.function) else Checking.Function(outside = "")
   let found = if_there(&c, expression(&c, inner, own))
   if is_literal(&c, found) {
@@ -4457,12 +4464,12 @@ positional fn of_family(c: &Checking.Checking, name: u32, want: Checking.Want, n
     if types[k] == want.type { return made(&c, want.type, all, true, node) }
   }
   if c.function == nowhere { return never(&c, .worked_out_constants, node) }
-  var part = c.first(all)
-  while part != nowhere bound nowhere {
-    let text: [u8] = if c.tree.own_token(part) == none then "" else c.word(part, 0)
+  let is_ordered = is_by_order(&c, Families.some(&c, name))
+  for idx in 0..c.count(all) {
+    let part = c.part(all, idx)
+    let is_nameless = is_ordered and c.tree.own_token(part) == none
     let value = c.part(part, 0)
     let inner = ungrouped(&c, value)
-    part = c.after(all, part)
     // What asks its place for its type says nothing.
     let is_bare = is_untyped(&c, value)
     let is_tuple = c.kind(inner) == .Group and c.count(inner) > 1
@@ -4472,8 +4479,9 @@ positional fn of_family(c: &Checking.Checking, name: u32, want: Checking.Want, n
     if given == 0 and not is_bare { continue }
     for k in 0..4 {
       if types[k] == 0 { continue }
-      let member = Records.member(&c, types[k], text) else { continue }
-      let one = member.type.type
+      let nth = if is_nameless then idx else Orders.place(&c, types[k], part)
+      let member = c.members(types[k])[nth] else { continue }
+      let one = member.type
       let count = if is_tuple then c.count(inner) else 1
       let fits = if is_bare then Lanes.count(&c, one) == count else Versions.takes(&c, one, given)
       if not fits { types[k] = 0 }
@@ -4493,6 +4501,7 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
     let what = c.meant(node)
     if what.means == .type { return (c.structs.get(what.at) else Checking.Struct()).type }
     if what.means == .later { c.follow(what.why, node) }
+    if what.means == .family { return Families.type(&c, what.name, nowhere, node) }
     let own = c.kind_named(node)
     let is_plain = what.means == .kind and (own.is_integer() or own.is_fixed() or own == .bool)
     return if is_plain then c.plain(own) else 0
@@ -4502,9 +4511,19 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
     return if of == 0 then 0 else c.entered(Types.Type(form = .view, of = of))
   }
   if kind != .Invoke or c.count(node) != 2 { return 0 }
+  let all = c.part(node, 1)
+  let what = c.meant(c.part(node, 0))
+  if what.means == .family {
+    // `Rows(3)` says how many lanes the struct has, unless a number can be its first member.
+    let some = c.row(Families.some(&c, what.name))
+    let is_value = some.is.marks & .positional == .positional and some.traits & .in_place == .none
+    if is_value or c.count(all) != 1 or c.tree.own_token(c.first(all)) != none { return 0 }
+    let count = c.first(c.first(all))
+    let is_said = c.kind(count) == .Number or Families.said(&c, count) != 0
+    return if is_said then Families.type(&c, what.name, count, node) else 0
+  }
   let open = type_in(&c, c.part(node, 0)) else 0
   if open == 0 or not Opens.is_open(&c, open) { return 0 }
-  let all = c.part(node, 1)
   let given: &[u32] = c.kept.zeros(c.count(all))
   for k in 0..length(given) {
     given[k] = given_type(&c, c.part(c.part(all, wrap(u32(k))), 0))
@@ -5428,13 +5447,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
     return Enums.named(&c, type, Records.selected(&c, node), node)
   }
   if Heirs.is_state(&c, base) { return of_before(&c, node, want) }
-  // The code has its number, and the proofs only know what the member may be.
   let name = Records.selected(&c, node)
-  if what.means == .constant and c.function != nowhere {
-    let found = named(&c, base, Checking.Want())
-    if Lanes.is_one(&c, found) { return lane(&c, found, Lanes.nth(name), node) }
-    if found.gives != .parts { return never(&c, .members_of_constants, node) }
-  }
   let table = table_with(&c, base)
   if table != 0 {
     // Of an element all is read, but what shows something is read alone.
@@ -6398,7 +6411,6 @@ positional fn nested_initial(
   let row = c.row(type)
   if row.is.marks & .fails != .none and c.count(c.part(node, 1)) == 0 { Tied.start_fault(&c, node, type) }
   if row.traits & .open != .none { return TellTypes.open_start(&c, node) }
-  if row.traits & .holds_view != .none { return never(&c, .values_in_memory, node) }
   let members = c.members(type)
   let values: &[Checking.Found] = c.kept.zeros(length(members))
   let all = c.part(node, 1)
@@ -7732,7 +7744,6 @@ positional fn is_count(c: &Checking.Checking, node: u32, at: u32) -> bool {
 
 /// Whether a constant can have what a function gives as [type].
 export positional fn is_constant(c: &Checking.Checking, type: u32) -> bool {
-  if Optionals.is_one(&c, type) { return false }
   let all = Records.leaves(&c, type)
   for k in 0..all.count {
     let one = c.numbers.get(all.at + k) else { break }

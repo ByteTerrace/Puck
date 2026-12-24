@@ -2663,6 +2663,10 @@ positional fn along(c: &Checking.Checking, w: &Work, from: u32, out: &State, nex
   return last
 }
 
+// The most ways that lie in each other. All that stands behind something that may leave is a way of its own, so a block
+// has as many as it has such lines.
+const most_ways: u32 = 4096
+
 positional fn nested_along(
   c: &Checking.Checking,
   w: &Work,
@@ -2670,7 +2674,7 @@ positional fn nested_along(
   out: &State,
   next: &State,
   end: &Exits,
-) -> u32 depth Checking.most_nested bound Views.most {
+) -> u32 depth most_ways bound Views.most {
   var at = from
   while at < length(w.rows) bound nowhere {
     let one = w.rows[at]

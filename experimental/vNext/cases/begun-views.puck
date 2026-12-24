@@ -1,0 +1,53 @@
+// A struct with an array of views begins anew where it lies, as one with an array of numbers does.
+module BegunViews
+struct Ring { items: [[u8]; 3] name: [u8] = "" from: u8 = 7 }
+struct Two { all: [Ring; 2] count: u8 = 5 }
+fn anew(name: [u8]) -> u64 {
+  let ring = stack(Ring)
+  ring.items[1] = "abc"
+  ring = Ring(name = name, from = 1)
+  let one = length(ring.items[1]) + length(ring.name) * 10 + ring.from
+  ring = Ring(name = ring.name)
+  return one * 100 + length(ring.name) * 10 + ring.from
+}
+fn within() -> u64 {
+  let two = stack(Two)
+  for i in 0..2 { two.all[i].items[2] = "abc" }
+  two.all[1] = Ring(from = 4)
+  let one: u64 = length(two.all[0].items[2]) + length(two.all[1].items[2]) * 10 + two.all[1].from * 100
+  two = Two()
+  return one * 100 + length(two.all[0].items[2]) + two.all[0].from + two.count
+}
+fn each() -> u64 {
+  let rings = stack([Ring; 3])
+  for i in 0..3 { rings[i].items[0] = "abc" }
+  rings = Ring(name = "ab", from = 2)
+  return length(rings[2].items[0]) * 100 + length(rings[2].name) * 10 + rings[0].from
+}
+example {
+  anew(name = "four") == 4147
+  within() == 40312
+  each() == 22
+}
+
+// Of a type that the caller says, and each place of a view as one value.
+module OpenBegunViews
+struct Ring { items: [T; 3] last: T from: u8 = 7 } where T in zeroed
+fn fill(to: &[T; 3], with: T) where T in any { to = with }
+fn shown(last: [u8]) -> u64 {
+  let ring = stack(Ring([u8]))
+  ring.items[1] = last
+  ring = Ring(last = last, from = 1)
+  return length(ring.items[1]) * 100 + length(ring.last) * 10 + ring.from
+}
+fn filled() -> u64 {
+  let names = stack([[u8]; 3])
+  let numbers = stack([u32; 3])
+  fill(to = &names, with = "abc")
+  fill(to = &numbers, with = 9)
+  return length(names[2]) * 10 + numbers[2]
+}
+example {
+  shown(last = "abc") == 31
+  filled() == 39
+}

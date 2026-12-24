@@ -21,3 +21,31 @@ example {
   least(v = two) == 2
   least(v = three) == 3
 }
+
+// The number behind the name of a struct says its lanes, also in `stack` and `size`, and its members say them by their
+// order or by their names.
+module LaneStructs
+struct Rows { at: [u32xN; 3] count: u32 = 4 } where N in 1..=4
+positional struct Box { at: u32xN count: u32 = 4 } where N in 1..=4
+fn begun() -> u32 {
+  let one = stack(Rows(3))
+  let many = stack([Rows(2); 2])
+  one.at[1] = (1, 2, 3)
+  return if many[1].at[2] == (0, 0) and one.count == 4 then one.at[1].z else 0
+}
+fn of_version(v: u32xN) -> u64 where N in 1..=4 {
+  let rows = stack(Rows(N))
+  rows.at[2] = v
+  return if rows.at[2] == v and rows.count == 4 then size(Rows(N)) else 0
+}
+fn by_order(v: u32x3) -> u32 {
+  let three = Box(v, 5)
+  let two = stack(Box((1, 2)))
+  return if three.count == 5 and two.count == 4 and two.at.y == 2 then three.at.z else 0
+}
+example {
+  begun() == 3
+  of_version(v = (7, 8, 9)) == 40
+  of_version(v = 7u32) == 16
+  by_order(v = (7, 8, 9)) == 9
+}
