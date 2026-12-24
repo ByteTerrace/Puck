@@ -269,6 +269,16 @@ positional fn holds(immediate: i64, bytes: u32 in 1..=8, value: i256) -> bool {
   return own & mask == other & mask
 }
 
+/// The columns of [write_step]. Latency is the most until the first result, not a share of the statement's time.
+export const columns: [u8] = "; Offset  Instruction                   Latency (cycles)  uops\n"
+
+// Right align [text] up to [end], counting from the start of the row.
+positional fn right(p: &Excerpts.Page, start: u32, end: u32, text: [u8]) {
+  let used = sat(p.text.count - start) + length(text)
+  for _ in min(used, end)..u64(end) { p.write(" ") }
+  p.write(text)
+}
+
 /// Puts the instruction [i] behind [p] with its cycles and its operations. [name] is what it refers to outside of the
 /// function, which begins at [origin] and of which [told] says how many bits a quotient or a mask usually has.
 export positional fn write_step(
@@ -282,35 +292,32 @@ export positional fn write_step(
 ) {
   let digits = stack([u8; Texts.longest_number])
   let at = wrap(i.at - origin)
-  p.write("  ")
-  p.write(Texts.hexadecimal(value = at & 0xFFFF, least = 4, capitals = false, to = digits))
+  let start = p.text.count
+  right(&p, start, 8, Texts.hexadecimal(value = at, least = 4, capitals = false, to = digits))
   p.write("  ")
   let line = stack(Lists.List(u8))
   Listing.write(r = &p.room, to = &line, i = i, origin = origin, name = name)
-  let text = line.used()
-  p.write(text)
-  for _ in length(text)..max(length(text), 44) { p.write(" ") }
+  p.write(line.used())
   let step = stack(Instructions.Step)
   step = i
   let t = Cores.timing(&core, &step) else Cores.Timing()
-  p.write(if t.latency < 10 then "   " else "  ")
-  p.write_number(t.latency)
-  p.write(" cycles  ")
-  p.write_number(t.counts)
-  p.write(if t.counts == 1 then " uop" else " uops")
+  p.write("  ")
+  right(&p, start, 56, Texts.decimal(t.latency, digits))
+  p.write("  ")
+  right(&p, start, 62, Texts.decimal(t.counts, digits))
   if t.holds > 1 {
-    p.write(", holds ")
+    p.write("  ; holds ")
     p.write_number(t.holds)
   }
-  // The cycles in front are the most until the first result, for whatever it waits.
   for one in told {
     if one.mark != .width or one.at != at { continue }
-    p.write(", usually ")
-    p.write_number(core.sized(&step, t, i32(min(one.number, 128))).latency)
-    p.write(" cycles")
+    let usual = core.sized(&step, t, i32(min(one.number, 128))).latency
+    p.write("  ; usually ")
+    p.write_number(usual)
+    p.write(if usual == 1 then " cycle" else " cycles")
   }
-  if t.uses & .later != .nothing { p.write(", the upper half a cycle later") }
-  if Cores.waits_for_flags(t) { p.write(", a cycle more behind the flags") }
+  if t.uses & .later != .nothing { p.write("  ; the upper half a cycle later") }
+  if Cores.waits_for_flags(t) { p.write("  ; a cycle more behind the flags") }
   let bytes = Listing.number_bytes(i = i)
   var is_first = true
   for c in constants {
