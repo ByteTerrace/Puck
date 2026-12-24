@@ -713,6 +713,14 @@ export positional fn asks_flags(r: Row, member: u8) -> bool {
   return r.asks and (r.name != arithmetic or member == 2 or member == 3)
 }
 
+/// Whether [r] reads rax, rcx or rdx though no operand says so, or as the operand cl.
+export positional fn hides(r: Row) -> bool {
+  let counts = any(for k in 0..4 { (r.operands >> (16 * k)) & 0xFF == 'c' })
+  return counts or r.writes & (.rax | .rdx) != .none or r.writes == .all or r.name == wide_product
+}
+
+const wide_product: u128 = letters("mulx")
+
 // Whether [r] writes its first operand and that is one that can be memory: `writes` tells of general registers alone, and
 // each vector there is written.
 positional fn stores(r: Row, member: u8) -> bool {
@@ -736,6 +744,11 @@ positional fn number(code: [u8], at: u64, count: u8) -> i64? {
   return if count <= 1 then tiny else if count == 4 then low else all
 }
 
+// The prefix that the lowest two bits of the last byte of a VEX or EVEX prefix stand for.
+positional fn prefix_of(byte: u8) -> u8 {
+  return if byte & 3 == 0 then 0 else if byte & 3 == 1 then 0x66 else if byte & 3 == 2 then 0xF3 else 0xF2
+}
+
 /// Reads the instruction that begins at [at]. Returns `none` if the code ends within it, and for one that is not in the
 /// table: also for a VEX or EVEX prefix after another prefix, an EVEX prefix with a register past 15, a mask or a
 /// broadcast, and a memory operand with an index field and no base, none of which the assembler writes.
@@ -756,16 +769,20 @@ export positional fn read(code: [u8], at: u32) -> Step? {
     let one = code[wrap(p + 1)] else { return none }
     if i.prefix != 0 { return none }
     if begins == 0xC5 {
-      if one != 0xF8 { return none }
+      more = (~one >> 5) & 4
+      i.first = ((one >> 3) & 15) ^ 15
+      i.prefix = prefix_of(one)
       i.map = 1
-      form = .short
+      form = if one & 4 != 0 then .whole else .narrow | .short
+      if one & 4 != 0 { i.vector = 32 }
+      i.vex = true
       wrap(p += 2)
     } else {
       let two = code[wrap(p + 2)] else { return none }
       more = ~one >> 5
       i.wide = two >= 0x80
       i.first = ((two >> 3) & 15) ^ 15
-      i.prefix = if two & 3 == 0 then 0 else if two & 3 == 1 then 0x66 else if two & 3 == 2 then 0xF3 else 0xF2
+      i.prefix = prefix_of(two)
       i.map = one & 15
       wrap(p += 3)
       if begins == 0x62 {
@@ -870,20 +887,20 @@ export fn read_all(code: [u8], at: u32, end: u32, to: &[Step]) -> u64 in 0..=len
 
 // add rax, qword ptr [r9 + 4*rcx - 8]
 const added: [u8] = [0x49, 0x03, 0x44, 0x89, 0xF8]
-// vaddps xmm0, xmm0, xmm1, which has a VEX prefix of two bytes.
-const lanes: [u8] = [0xC5, 0xF8, 0x58, 0xC1]
+// vmovupd ymm8, ymm1, which has a VEX prefix of two bytes.
+const lanes: [u8] = [0xC5, 0x7D, 0x10, 0xC1]
 example {
   let i = read(added, 0) else { return false }
   i.next == 5 and i.wide and i.memory and i.size == 8
   i.reg == 0 and i.base == 9 and i.index == 1 and i.scale == 4 and i.disp == -8
   i.written == 1
 }
-// Neither the first four bytes of the first nor the second is read.
+// The first four bytes of the first are not read. The second is, with the upper bit of its first register.
 example {
   let to = stack([Step; 2])
   read_all(code = added, at = 0, end = 5, to = to) == 1 and to[0].next == 5
   read_all(code = added[0..4], at = 0, end = 4, to = to) == 0
-  read_all(code = lanes, at = 0, end = 4, to = to) == 0
+  read_all(code = lanes, at = 0, end = 4, to = to) == 1 and to[0].reg == 8 and to[0].rm == 1 and to[0].vector == 32
 }
 
 example {

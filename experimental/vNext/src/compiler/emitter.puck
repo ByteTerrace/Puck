@@ -17,9 +17,11 @@ import Moves
 import Notes
 import Operations
 import Registers
+import Reused
 import Revisions
 import Shortcuts
 import Spans
+import Tails
 import Writer
 
 /// Where an instruction holds the distance to a symbol and so many bytes more.
@@ -347,6 +349,7 @@ export positional fn begin(k: &Walk, framed: bool, saved: u32, bytes: u32) {
 /// Makes the code of what was written by hand, which ended with [leave].
 export positional fn end(k: &Walk, made: &Made, from: &Memory.Source) {
   made.code.frame = if k.framed then 16 + 8 * u64(popcount(k.w.choice.saved)) + max(k.w.frame, 0) else 8
+  k.w.notes.gather()
   finish(&k, &made.code, &from)
 }
 
@@ -410,7 +413,7 @@ positional fn enter(k: &Walk) {
 /// Ends the function here: it gives its frame back and returns.
 export positional fn leave(k: &Walk) {
   let n = &k.w.notes
-  if n.vexed { n.put(zeroupper, 4, 0, 0, 0) }
+  if n.vexed and k.w.f.outside { n.put(zeroupper, 4, 0, 0, 0) }
   if k.framed {
     if k.w.frame > 0 { n.add(with_number(0, rsp, k.w.frame)) }
     for j: u8 in 0..16 {
@@ -500,8 +503,9 @@ positional fn call(k: &Walk) {
   let n = &k.w.notes
   let own = call_of(&k.w.f, k.w.o)
   k.send(places_of(&k.w.f, own.arguments), false, true)
-  if n.vexed { n.put(zeroupper, 4, 0, 0, 0) }
   if own.thunk != Machine.nothing {
+    // Code of others can be slow while the upper halves hold something.
+    if n.vexed { n.put(zeroupper, 4, 0, 0, 0) }
     if own.target != Machine.nothing {
       n.move(
         Notes.register(r11),
@@ -723,6 +727,11 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
     w.notes.mark(.end, i)
     done = sat(last + 1)
   }
+  let n = &w.notes
+  n.gather()
+  let words = Reused.Words(low = sat(i32(-8 * (i64(w.saved) + w.choice.slots))), high = -8 * i32(w.saved & 31))
+  Reused.run(&n, k.prologue, words)
+  Tails.run(&n, k.prologue)
   finish(&k, &made.code, &from)
 }
 
@@ -734,9 +743,6 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
     made.step = sat(k.w.short - 1)
     return
   }
-  let body = n.body.count
-  let cold = n.cold.used()
-  n.supply.push_all(&n.body, cold)
   let notes = n.body.used()
   // An instruction has 15 bytes at most, and the gap in front of a loop 63.
   let code = room([u8; 64 * u64(length(notes))], &from) else { return }
@@ -751,16 +757,15 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   made.bytes = code[0..own.length] else { return }
   made.line = own.line
   let end = Assembler.Placed(at = own.length, size = 0, field = 0)
-  made.body = (placed[body] else end).at
+  made.body = (placed[n.split] else end).at
   for i in 0..n.marks.count {
     let s = n.marks.used()[i] else { break }
-    let note = if s.note >= Notes.behind then u64(body) + (s.note - Notes.behind) else s.note
-    let item = Told(at = (placed[note] else end).at, mark = s.mark, number = s.number)
+    let item = Told(at = (placed[s.note] else end).at, mark = s.mark, number = s.number)
     n.supply.push(&made.told, item)
   }
   for i in 0..n.outside.count {
     let o = n.outside.used()[i] else { break }
-    let p = placed[if o.note >= Notes.behind then u64(body) + (o.note - Notes.behind) else o.note] else end
+    let p = placed[o.note] else end
     let item = Fixup(
       at = sat(p.at + p.field),
       next = sat(p.at + p.size),

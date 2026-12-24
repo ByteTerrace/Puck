@@ -93,6 +93,9 @@ export flags Traits: u8 {
   ends = 4             /// The [Op.loop] ends by its own condition no later than by its bound.
   variadic = 8         /// The function that [Op.call_pointer] calls takes any number of arguments.
   nonzero = 16         /// [Op.prove] excludes zero too.
+  /// The [Op.load] or [Op.store] is one of those that read or write a struct whole. No other thread has to do with
+  /// these bytes meanwhile, so those that lie beside each other have no order.
+  loose = 32
 }
 
 /// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.
@@ -264,6 +267,9 @@ export struct Step {
   answers: Answers = .learnt
   convention: Convention = .puck
   traits: Traits = .none
+  /// The bytes behind what a [Traits.loose] step reads or writes that no member of the struct has. A read finds zeros
+  /// there, or what a copy of the struct may take along, and a write may put such bytes there.
+  gap: u8 = 0
   /// Beside [mean], how often a processor would not have foreseen the truth value or the turns, in 65534ths and one
   /// more, or 0 where nobody counted.
   wrong: u16 = 0

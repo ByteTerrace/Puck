@@ -27,9 +27,10 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 // Draws on which a mistake is tried before all others, and on which a function is held against the one with it.
-const first_draws: u32 = 12
+const few_draws: u32 = 12
 const compared: u64 = 4000
-// The steps that all calls for one question may take.
+// The steps that all calls for one question may take. No machine code goes on behind them as it does in a check, so
+// what is drawn at first has as many as what comes behind it: neither takes the steps of the other.
 const most_steps: u64 = 1 << 25
 const most_whole: u64 = 1 << 20
 // Inputs that show a mistake and that the sentences pass over, before all are taken to be such.
@@ -328,17 +329,18 @@ positional fn try_code(
     one.how = .unreached
     return
   }
-  // The blocks of the function itself come first, and the sentences before the examples: on a few draws, and then on
-  // all that the check would try.
-  for turn: u32 in 0..8 {
+  // The blocks of the function itself come first, and the sentences before the examples: on a few draws, on all that
+  // are drawn at first, and then on the others that the check tries.
+  for turn: u32 in 0..12 {
     let is_own = turn & 2 == 0
     let sort: Checking.Sort = if turn & 1 == 0 then .property else .example
+    let share: Share = if turn < 4 then .few else if turn < 8 then .first else .rest
     for test in d.tests.used() {
       let own = written(d.names.text(test.of)) == name
       if test.sort != sort or own != is_own { continue }
       let row = row_of(&n, now.rows, name_of(&d, test.function))
       if not (leads[row] else false) { continue }
-      if notices(&b.work, &d, &n, &now, test, row, turn < 4) {
+      if notices(&b.work, &d, &n, &now, test, row, share) {
         one.how = .noticed
         return
       }
@@ -348,7 +350,10 @@ positional fn try_code(
   show(&b, &c, &m, &n, &now, leads, name, &one)
 }
 
-// Tries the block [test], the function in [row]. Returns whether it fails.
+// Which of the inputs that a check tries: a few, the ones that are drawn at first, or the others.
+enum Share { few first rest }
+
+// Tries the block [test], the function in [row], on a [share] of its inputs. Returns whether it fails.
 positional fn notices(
   room: &Supplies.Supply,
   c: &Checking.Checking,
@@ -356,7 +361,7 @@ positional fn notices(
   side: &Side,
   test: Checking.Test,
   row: u32,
-  few: bool,
+  share: Share,
 ) -> bool {
   let i = stack(Drawn.Inputs)
   Drawn.list(&c, &i, &room, test.function, Tried.numbers(&m, &room, side.rows, row))
@@ -365,25 +370,33 @@ positional fn notices(
   t.run.memory = &frame
   t.spent = 0
   let now = stack(Drawn.Input)
+  let is_few = share == .few
   if i.items.count == 0 {
+    if share == .rest { return false }
     if t.fails_with(&room, &i, &now, row) { return true }
-    return t.tired and not few
+    return t.tired and not is_few
   }
   let all = Drawn.whole(&i, most_whole)
+  // All of them where they are few, or quick by what the first ones take.
   var is_whole = all != 0 and all <= Drawn.cases
-  var count: u64 = if is_whole then all else Drawn.draws(&i)
-  if few { count = min(count, first_draws) }
-  var place: u64 = 0
+  if is_whole and share == .rest { return false }
+  let first = Drawn.first_draws(&i)
+  var count = if is_whole then all else if share == .rest then Drawn.draws(&i) else first
+  if is_few { count = min(count, few_draws) }
+  var place: u64 = if share == .rest then first else 0
+  var ran: u64 = 0
   while place < count bound greatest(u32) {
     let is_made = if is_whole then Drawn.nth(&i, &room, place, &now) else Drawn.make(&i, &room, place, &now)
     sat(place += 1)
     if is_made {
       if t.fails_with(&room, &i, &now, row) { return true }
       // One that does not end notices it too.
-      if t.tired { return not few }
+      if t.tired { return not is_few }
       if t.spent > most_steps { return false }
+      sat(ran += 1)
     }
-    if not few and not is_whole and place == count and all != 0 and sat(all * (t.spent / count)) <= most_steps / 4 {
+    let is_time = if share == .rest then place == count else share == .first and place == 4
+    if is_time and not is_whole and all != 0 and sat(all * (t.spent / max(ran, 1))) <= most_steps / 4 {
       is_whole = true
       count = all
       place = 0
@@ -495,24 +508,34 @@ positional fn ask(
   now.trial.spent = 0
   let found = stack(Drawn.Input)
   // What the blocks ask comes first: an input that they ask and whose other answer they do not notice says the most.
-  var is_found = asked(&b, &c, &m, &now, &q, &found)
+  var is_found = asked(&b, &c, &m, &now, &q, .first, &found) or asked(&b, &c, &m, &now, &q, .rest, &found)
   let all = Drawn.whole(&q.takes, most_whole)
-  let is_whole = all != 0
-  let count = if is_whole then all else compared
-  var place: u64 = 0
+  // Those that are drawn come first, unless all follow each other.
+  let is_whole = all != 0 and (q.takes.turns or all <= Drawn.cases)
+  let first = Drawn.first_draws(&q.takes)
+  let last = Drawn.draws(&q.takes)
   var passed: u32 = 0
-  while not is_found and place < count and passed < passed_over bound greatest(u32) {
-    if sat(b.home.trial.spent + now.trial.spent) > most_steps { break }
-    let is_made = if is_whole then Drawn.nth(&q.takes, &b.work, place, &found)
-        else Drawn.make(&q.takes, &b.work, place, &found)
-    sat(place += 1)
-    if not is_made or not differs(&b, &now, &q, &found) { continue }
-    if passes_over(&b, &c, &m, &q, &found) {
-      if passed == 0 { one.shown = call_text(&b.room, &c, &q, &found) }
-      sat(passed += 1)
-      continue
+  for part: u32 in 0..2 {
+    if is_found or passed >= passed_over or (is_whole and part == 1) { break }
+    b.home.trial.spent = 0
+    now.trial.spent = 0
+    let is_all = is_whole or (part == 1 and all != 0)
+    let count = if is_all then all else if part == 0 then compared else sat(last - first)
+    var place: u64 = 0
+    while not is_found and place < count and passed < passed_over bound greatest(u32) {
+      if sat(b.home.trial.spent + now.trial.spent) > most_steps { break }
+      let is_made = if is_all then Drawn.nth(&q.takes, &b.work, place, &found)
+          else if part == 0 then Drawn.input(&q.takes, &b.work, place, &found)
+          else Drawn.make(&q.takes, &b.work, sat(first + place), &found)
+      sat(place += 1)
+      if not is_made or not differs(&b, &now, &q, &found) { continue }
+      if passes_over(&b, &c, &m, &q, &found) {
+        if passed == 0 { one.shown = call_text(&b.room, &c, &q, &found) }
+        sat(passed += 1)
+        continue
+      }
+      is_found = true
     }
-    is_found = true
   }
   if not is_found {
     if passed == 0 { return false }
@@ -617,14 +640,15 @@ positional fn differs(b: &Bench, now: &Side, q: &Question, given: &Drawn.Input) 
   return not is_same(&one.left, &two.left)
 }
 
-// Runs the blocks that reach the function of [q], and holds the two against each other for what they call it with. Puts
-// the first input that shows the mistake into [to].
+// Runs the blocks that reach the function of [q] on a [share] of their inputs, and holds the two against each other for
+// what they call it with. Puts the first input that shows the mistake into [to].
 positional fn asked(
   b: &Bench,
   c: &Checking.Checking,
   m: &Pir.Module,
   now: &Side,
   q: &Question,
+  share: Share,
   to: &Drawn.Input,
 ) -> bool {
   // What lives longer than one mistake grows where it was opened.
@@ -638,6 +662,7 @@ positional fn asked(
   b.watched[q.row] = true else { return false }
   b.asks.run.watched = b.watched
   var is_found = false
+  let before = q.calls
   for test in c.tests.used() {
     if not is_block(test.sort) or is_found { continue }
     let row = row_of(&m, b.home.rows, name_of(&c, test.function))
@@ -646,9 +671,11 @@ positional fn asked(
     Drawn.list(&c, &i, &b.work, test.function, Tried.numbers(&m, &b.work, b.home.rows, row))
     let own_frame: &[u8] = b.work.zeros(i.bytes)
     b.asks.run.memory = &own_frame
-    let draws: u32 = if i.items.count == 0 then 1 else clamp(Drawn.draws(&i))
-    for k in 0..draws {
-      if is_found or spent > most_steps or q.calls > most_asked { break }
+    if share == .rest and i.items.count == 0 { continue }
+    let from: u32 = if share == .rest then Drawn.cases else 0
+    let end: u32 = if i.items.count == 0 then 1 else if share == .rest then clamp(Drawn.draws(&i)) else Drawn.cases
+    for k in from..max(from, end) {
+      if is_found or spent > most_steps or sat(q.calls - before) > most_asked { break }
       if not Drawn.make(&i, &b.work, k, &one) { continue }
       let there = &b.asks.run.memory
       Drawn.write(&i, &one, &there)
@@ -657,7 +684,7 @@ positional fn asked(
         if stop == .none { stop = b.asks.run.go(&source) }
         if stop != .asks_call { break }
         sat(q.calls += 1)
-        if q.calls > most_asked { break }
+        if sat(q.calls - before) > most_asked { break }
         if gather(&b.asks.run, &q.takes, &frame) {
           Drawn.read_back(&q.takes, &b.work, frame, &to)
           // Of a long view only its first elements came along, and these can be too few for what a fact says.

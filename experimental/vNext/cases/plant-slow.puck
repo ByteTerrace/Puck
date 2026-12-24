@@ -1,0 +1,26 @@
+// `plant --only capped` should find that the property notices each mistake that the checker lets pass. Each input takes
+// some 200000 steps, so the steps run out long before all that a check tries. What is drawn at first has its own share.
+module PlantSlow
+
+// What takes long, and no input changes.
+fn idle(turns: u32) -> u32 {
+  var n: u32 = 0
+  for k in 0..turns { n = wrap(n * 5 + k) }
+  return n
+}
+
+// The bits of [x] below the one at [end], one after the other.
+fn capped(x: u64, end: u32 in 0..=64) -> u64 {
+  var all: u64 = 0
+  for k in 0..end { all = all | (x & (1u64 << k)) }
+  return all
+}
+
+property(x: u64, end: u32 in 0..=64, wide: bool) {
+  let same = idle(turns = 40000)
+  same == idle(turns = 40000)
+  let all = capped(x = x, end = end)
+  // Nothing is asked where an end meets another, as in a corner.
+  if x == 0 or wrap(x + 1) <= 4 or end < 2 or end > 62 { return true }
+  all >> end == 0 and all == x & ((1u64 << end) - 1)
+}
