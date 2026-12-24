@@ -258,6 +258,7 @@ struct Notes {
   insides: u32           // The first of the function's rows of [Checking.Checking.insides].
   epoch: u32             // How many calls and ways of the code came by now,
   used: Lists.List(u32)  // and the last of these in which each value was used.
+  names: &[u32]          // What the source calls each value, or 0.
 }
 
 /// Notes where the addresses go in the code of the function [Checking.Checking.function].
@@ -277,7 +278,11 @@ export positional fn note(c: &Checking.Checking) {
     insides = c.insides.count,
     epoch = 1,
     used = Lists.List(memory = []),
+    names = code.room.zeros(first),
   ))
+  for one in c.named.used() {
+    if one.value < length(n.names) and n.names[one.value] == 0 { n.names[one.value] = one.label }
+  }
   let lends = Loans.lend(&c, c.function)
   for _ in c.blocks.used() { c.kept.push(&c.insides, 0) }
   put(&c, .out, n.elsewhere, 0)
@@ -347,6 +352,21 @@ positional fn tell_both(c: &Checking.Checking, goes: Checking.Goes, from: u32, t
   tell(&c, goes, from, to, by)
 }
 
+// What the source calls the view that leads to [value], or 0.
+positional fn name_of(c: &Checking.Checking, n: &Notes, value: u32) -> u32 {
+  let code = &c.draft.code
+  var at = value
+  while at != nowhere bound nowhere {
+    let name = n.names[at] else 0
+    if name != 0 { return name }
+    let maker = code.maker(at)
+    let op = code.step(maker).op
+    if maker == nowhere or (op != .offset and op != .index) { break }
+    at = code.read_at(maker, 0)
+  }
+  return 0
+}
+
 // Notes that something is read or written at [value], once until a call or a way of the code comes. What lies in the
 // frame stays.
 positional fn use(c: &Checking.Checking, n: &Notes, value: u32) {
@@ -358,7 +378,7 @@ positional fn use(c: &Checking.Checking, n: &Notes, value: u32) {
   for _ in n.used.count..max(n.used.count, sat(value + 1)) { code.room.push(&n.used, 0) }
   if n.used.get(value) == n.epoch { return }
   let _ = n.used.set(index = value, item = n.epoch)
-  tell(&c, .used, value, c.draft.known(value)[0].label, 0)
+  tell(&c, .used, value, name_of(&c, &n, value), 0)
 }
 
 // The bytes that the step [step] goes on from an address, or [Pir.nowhere] if these are not known.
@@ -447,12 +467,12 @@ positional fn hold_all(c: &Checking.Checking, asks: u32, is: bool) {
 }
 
 // Notes what the function gives at the end of [region].
-positional fn answer(c: &Checking.Checking, region: u32) {
+positional fn answer(c: &Checking.Checking, n: &Notes, region: u32) {
   let node = c.flows_at
   for one in c.returned.used() {
     if one.region != region { continue }
     c.flows_at = one.node
-    if is_address(&c, one.value) { tell(&c, .answer, one.value, one.nth, 0) }
+    if is_address(&c, one.value) { tell(&c, .answer, one.value, one.nth, name_of(&c, &n, one.value)) }
     if c.draft.code.type(one.value).kind == .bool { tell(&c, .decides, 0, one.nth, truth_of(&c, one.value)) }
   }
   c.flows_at = node
@@ -505,7 +525,7 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     use(&c, &n, code.read_at(at, 0))
   } else if op == .leave {
     for value in code.reads(at) { put(&c, .left, value, 0) }
-    answer(&c, 0)
+    answer(&c, &n, 0)
   } else if op == .branch {
     tell(&c, .either, 0, if step.other == 0 then 0 else 1, asked_of(&c, code.read_at(at, 0)))
     hold_all(&c, code.read_at(at, 0), true)
@@ -521,7 +541,7 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     let region = code.place(at).region
     let how = how_left(&c, region)
     let owner = (code.regions.get(region) else Pir.Region(owner = nowhere)).owner
-    if how == Checking.returned { answer(&c, region) }
+    if how == Checking.returned { answer(&c, &n, region) }
     if op == .yield {
       for nth in 0..code.give_count(owner) {
         tell_both(&c, .joins, code.read_at(at, nth), code.give_at(owner, nth), how)
@@ -736,6 +756,8 @@ positional fn reach(
       for j in 0..length(these) {
         let leaf = u32(j)
         let far = Spent.given(if is_whole then Spent.leaf_at(&c, types[k], leaf) else 0, count)
+        // An address by itself is no view: who takes one answers for what it reads there.
+        if count != 0 { use(&c, &n, these[j]) }
         give(&c, these[j], Spent.key(k, if is_whole then 0 else leaf), far, has_views)
       }
       nth = sat(nth + values)

@@ -891,8 +891,8 @@ positional fn keep_in(c: &Checking.Checking, to: Spans.Span, found: Checking.Fou
       let node = c.draft.standing()
       c.kept.push(&c.returned, Checking.Returned(value = value, node = node, region = c.draft.region, nth = nth))
     }
-    let root = (c.locals.get(at) else Checking.Local()).root
-    if root != 0 { c.kept.push(&c.named, Checking.Named(root, value)) }
+    let there = c.locals.get(at) else Checking.Local()
+    if there.root != 0 { c.kept.push(&c.named, Checking.Named(there.root, value, there.label)) }
   }
   c.args.truncate(from.at)
 }
