@@ -146,12 +146,13 @@ export positional fn write_statement(p: &Excerpts.Page, text: [u8], byte: u32) {
   p.write(line)
 }
 
-/// Puts cycles with 8 fractional bits behind [p], with one digit after the point.
+/// Puts the usual cycles of a statement behind [p], from 8 fractional bits to one digit after the point.
 export positional fn write_cycles(p: &Excerpts.Page, cycles: u64) {
   let tenths = wrap(u64((u128(cycles) * 10 + 128) >> 8))
   p.write_number(tenths / 10)
   p.write(".")
   p.write_number(tenths % 10)
+  p.write(if tenths == 10 then " usual cycle" else " usual cycles")
 }
 
 // Puts [part] of [whole], with [digits] after the point, behind [p].
@@ -443,7 +444,6 @@ positional fn say_listing(
       for x in spent.used() { if x.byte == byte { cycles = x.cycles } }
       p.write("  (")
       write_cycles(&p, cycles)
-      p.write(" usual cycles")
       if calls and not is_unknown {
         p.write(", ")
         let time = b.core.time(cycles)
