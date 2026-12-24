@@ -1,6 +1,6 @@
 // A rotation goes by what is left of the count behind whole turns, whether the count is known or not. That the neutral
 // ones are no instruction is asked in `pass_trials.puck` of the compiler.
-module Rotations
+module Turnings
 fn none(x: u32) -> u32 { return rotl(x, 0) }
 fn whole(x: u32) -> u32 { return rotl(x, 32) }
 fn one(x: u32) -> u32 { return rotl(x, 33) }
