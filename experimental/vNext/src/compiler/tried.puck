@@ -67,6 +67,7 @@ export struct Told {
   upper: bool      /// Whether that was also the code for the upper target.
   proved: u32      /// How many lines with `=>` were proved, of those for which not all inputs were tried,
   unproved: u32    /// and for how many of these there is neither a proof nor an input that fails.
+  sought: u64      /// How many steps the search for the proofs took.
 }
 
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
@@ -445,6 +446,7 @@ positional fn refutes(
   let numbers = stack(Lists.List(u256))
   Proofs.judge(&room, &m, f, limits.used(), &lines, &numbers)
   for line in lines.used() {
+    sat(told.sought += line.steps)
     if line.outcome == .proved { sat(told.proved += 1) }
     if line.outcome == .unknown { sat(told.unproved += 1) }
     if line.outcome != .differs { continue }

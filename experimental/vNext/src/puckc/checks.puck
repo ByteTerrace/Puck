@@ -50,7 +50,8 @@ positional fn praise(told: Tried.Told) {
     Shell.say_number(told.proved)
     Shell.say(" of ")
     count_of(sat(u64(told.proved) + told.unproved), "line with `=>`", "lines with `=>`")
-    Shell.say(" that not all inputs were tried for.")
+    Shell.say(" that not all inputs were tried for, in ")
+    count_of(told.sought, "step.", "steps.")
   }
   let all = sat(told.examples + drawn)
   if told.coded == 0 {
