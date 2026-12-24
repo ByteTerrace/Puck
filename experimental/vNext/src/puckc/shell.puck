@@ -52,7 +52,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
   m.tells_memory = map == "1"
   m.start = start
-  if not m.arena.open(by = &m.system, most = 1 << 36) { return false }
+  if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)

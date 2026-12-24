@@ -39,6 +39,22 @@ arenas too, and so is the room that a pass over a program empties for each funct
 stay silent: a read of an arena that was reset and has filled the same page since, and a read of the small block that
 a list in a reserve left behind when it first became long, which stays until the reserve is reset.
 
+## Addresses that are reserved
+
+An arena reserves addresses and commits pages of them as it fills. It begins with a small range and goes on in further
+ones, each at least twice as long as the last, so what it reserves stays in proportion to what it holds. Choose the
+first range for what is usual and not for the most there can be.
+
+A process reserves at most 1 TiB at once, all its ranges together and [on every machine](../std/memory/pages.puck). A
+command that asks for more is refused like one without memory. It says what held the addresses, and fails in any case.
+
+`PUCK_MEMORY=1` tells at the end of each command how much was reserved at the highest, and each phase says who
+reserves it. With `PUCK_GUARD=1` the addresses that closed arenas have used count too, since nobody gets them again.
+Arenas begin with 1 MiB at most there.
+
+A command over many programs lets each go ([`Symbols.let_go`](../compiler/symbols.puck)) once its pages have what they
+need. Keep what a later step reads as text or numbers of its own, not as a view into a session.
+
 ## What a program uses
 
 `puckc ask` can list a module from syntax alone. For a

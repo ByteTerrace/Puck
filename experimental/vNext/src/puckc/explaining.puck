@@ -183,7 +183,7 @@ positional fn tell(m: &Shell.Shell, one: Entry, folder: [u8], out: [u8]) -> u32 
   let b = stack(Builds.Build)
   let objects = m.room.joined([out, "/o"])
   let p = stack(Excerpts.Page)
-  if not b.open(&m, out, objects) or not p.open(&m.system, 1 << 32) {
+  if not b.open(&m, out, objects) or not p.open(&m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let start = m.room.joined([folder, one.key])

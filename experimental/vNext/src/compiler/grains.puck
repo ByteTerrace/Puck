@@ -42,7 +42,7 @@ export positional fn split(
   if not any(for one in m.steps.used() { one.op == .loop }) { return true }
   let arena = stack(Arenas.Arena)
   let r = stack(Supplies.Supply)
-  if not arena.open(by = &by, most = 1 << 36) { return true }
+  if not arena.open(by = &by, first = 1 << 24) { return true }
   r.open(&arena.source)
   let trials = stack(Lists.List(Shares.Trial))
   let kept = stack(Lists.List(Shares.Trial))

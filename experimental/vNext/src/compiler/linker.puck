@@ -117,7 +117,7 @@ export struct Linker {
 /// Opens [l] for code of [target]. Returns `false` if the system gives no memory.
 export fn open(l: &Linker, target: Backend.Target, by: &Pages.System) -> bool {
   l.target = target
-  if not l.arena.open(by = &by, most = 1 << 36) {
+  if not l.arena.open(by = &by, first = 1 << 27) {
     return false
   }
   l.room.open(&l.arena.source)

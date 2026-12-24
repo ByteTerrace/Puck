@@ -45,13 +45,17 @@ export struct Made {
   mistakes: [Said.Mistake]
   edits: [Said.Edit]
   words: [u8]
-  /// How many bytes of the arena hold all that is above. What is below lies behind them, or elsewhere.
+  /// How many bytes of the arena hold all that is above, all of them in its first range. What is below lies behind
+  /// them, or elsewhere.
   bytes: u64
   /// The digest of all that it follows from, or zeros where nobody asked or nobody can say.
   key: [u8; Sha256.digest_bytes]
   /// The one reading of [interface], in a session that makes code. Others need one only now and then, and all of them
   /// together take several times the room of the bytes.
   face: [Interfaces.Interface]
+  /// What the names in it stand for, as [References.write] has it, in a session that asks for them and if nothing is
+  /// wrong.
+  names: [u8]
   /// The address of the [Checker.Checked] that it was taken from, or 0 where no session keeps it.
   whole: u64
 }
@@ -121,6 +125,7 @@ example {
 /// The bytes of [made], from which [read] makes it again in another process, or nothing if there is no memory.
 export positional fn write(made: &Made, room: &Supplies.Supply) -> [u8] {
   let count = made.bytes
+  if not made.arena.holds(at = address(made), bytes = count) { return "" }
   let all: &[u8] = room.zeros(sat(digest_bytes + count))
   let own = &all[digest_bytes..] else { return "" }
   if length(own) != count or count < size(Made) { return "" }
@@ -131,6 +136,7 @@ export positional fn write(made: &Made, room: &Supplies.Supply) -> [u8] {
   let none_of = stack(Arenas.Arena)
   copy.arena = none_of
   copy.face = []
+  copy.names = ""
   copy.whole = 0
   move(&copy, wrap(0 - u64(address(made))))
   let digest = &all[0..digest_bytes] else { return "" }
@@ -143,7 +149,8 @@ export positional fn write(made: &Made, room: &Supplies.Supply) -> [u8] {
 export positional fn read(bytes: [u8], by: &Pages.System) -> u64 {
   let own = image_of(bytes)
   if own == "" { return 0 }
-  let at = u64(Arenas.root(by = &by, most = 1 << 36, bytes = size(Made)))
+  // All of it lies in one range. A session that makes code puts the reading of the interface behind it.
+  let at = u64(Arenas.root_range(by = &by, first = 2 * length(own), bytes = size(Made)))
   if at == 0 or fill(at, own) { return at }
   made_at(at)[0].arena.close()
   return 0

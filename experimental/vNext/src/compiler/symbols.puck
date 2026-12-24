@@ -4,13 +4,15 @@
 ///     table.begin_program()
 ///     table.give(path = "game.puck", text = text, standard = false)
 ///     let checked = table.check(program = 0, only = [], asked = .tests)
+///     table.let_go(program = 0)
 ///     table.settle(links = true)
 ///     for one in table.incoming(page) { ... }
 ///     table.close()
 ///
 /// A file that several programs have is read once and has one [Page] for each module in it. Each program is checked in
-/// a [Sessions.Session] of its own, since two can have different modules of one name. The names stand in the memory of
-/// those, so they last until [close].
+/// a [Sessions.Session] of its own, since two can have different modules of one name. A session holds all that the
+/// checker made of a program, and there can be many programs. So whoever has asked a session what only that knows lets
+/// it go before the next program is checked ([let_go]). The names, the code and the interfaces last until [close].
 ///
 /// The module is raw because trees and sessions are reached by their addresses.
 raw module Symbols
@@ -21,6 +23,7 @@ import Files
 import Grammar
 import KeptModules
 import Lists
+import Names
 import Pages
 import Pir
 import References
@@ -42,7 +45,7 @@ export struct Source {
   pages: Spans.Span = Spans.Span()  /// In [Table.pages].
 }
 
-/// A program: its files in [Table.members], and the address of its [Sessions.Session] once it is checked.
+/// A program: its files in [Table.members], and the address of its [Sessions.Session] from [check] to [let_go].
 export struct Program { files: Spans.Span = Spans.Span() session: u64 = 0 }
 
 /// A module, an interface, a world or a node.
@@ -53,7 +56,7 @@ export struct Page {
   kind: Grammar.SyntaxKind = .Module
   implements: [u8] = ""      /// The interface that it implements, or nothing.
   /// What the first program that has the module made of it: the address of its [KeptModules.Made], or 0, that of the
-  /// session, and its place in [Sessions.Session.parts].
+  /// session, or 0 once that is let go, and its place in [Sessions.Session.parts].
   made: u64 = 0
   session: u64 = 0
   part: u32 = 0
@@ -81,13 +84,17 @@ export struct Reference {
 export struct Table {
   arena: Arenas.Arena
   room: Supplies.Supply
-  by: Pages.System
+  by: ptr                            /// The [Pages.System] that all of it comes from.
   sources: Lists.List(Source)
   programs: Lists.List(Program)
   members: Lists.List(u32)
   pages: Lists.List(Page)
   references: Lists.List(Reference)  /// By [Reference.to] and then by [Reference.from] and place, after [settle].
   leaving: [u32]                     /// The places in [references] by [Reference.from] and then by place.
+  /// Whether the sessions keep all that the checker works out ([Sessions.Session.keeps]). Set it before [check].
+  keeps: bool
+  made: Lists.List(u64)              // The address of each [KeptModules.Made] whose session is let go.
+  words: Names.Names                 // The names in [references], each once.
 }
 
 /// Something with a name: a module, an item [of] it, a [member] of that, or a parameter of it.
@@ -101,8 +108,8 @@ export struct Name {
 
 /// Opens [t] with memory from [by]. Returns `false` if the system gives none.
 export fn open(t: &Table, by: &Pages.System) -> bool {
-  t.by = by
-  if not t.arena.open(by = &t.by, most = 1 << 36) {
+  t.by = address(by)
+  if not t.arena.open(by = &by, first = 1 << 26) {
     return false
   }
   t.room.open(&t.arena.source)
@@ -112,8 +119,13 @@ export fn open(t: &Table, by: &Pages.System) -> bool {
 /// Gives back all memory of [t] and of the programs that it checked.
 export fn close(t: &Table) {
   for one in t.programs.used() { if one.session != 0 { session_at(one.session)[0].close() } }
-  for one in t.sources.used() { if one.file != 0 { view_from_pointer(&[Arenas.Arena], ptr(one.file), 1)[0].close() } }
+  for at in t.made.used() { arena_at(at)[0].close() }
+  for one in t.sources.used() { if one.file != 0 { arena_at(one.file)[0].close() } }
   t.arena.close()
+}
+
+positional fn arena_at(at: u64) -> &[Arenas.Arena] where length(result) == 1 {
+  return view_from_pointer(&[Arenas.Arena], ptr(at), 1)
 }
 
 /// The session at the address in [Program.session].
@@ -134,7 +146,7 @@ export fn give(t: &Table, path: [u8], text: [u8], standard: bool) -> bool {
   var at = nowhere
   for k in 0..t.sources.count { if (t.sources.used()[k] else Source()).path == path { at = k } }
   if at == nowhere {
-    let file = u64(Files.read(source = text, asked = .tree, by = &t.by))
+    let file = u64(Files.read(source = text, asked = .tree, by = &Pages.System(t.by)))
     if file == 0 { return false }
     at = t.sources.count
     let from = t.pages.count
@@ -282,10 +294,10 @@ export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> 
   if length(memory) == 0 { return [] }
   let made = session_at(u64(address(memory)))
   let s = &made[0]
-  if not s.open(by = &t.by) { return [] }
+  if not s.open(by = &Pages.System(t.by)) { return [] }
   whole.session = u64(address(s))
   s.asked = asked | .names
-  s.keeps = true
+  s.keeps = t.keeps
   // What asks for the waits plays the program, and has no state from before.
   s.makes = asked & .waits != .none
   let given = stack(Lists.List(u32))
@@ -305,6 +317,25 @@ export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> 
   if not s.check() { return [] }
   take(&t, &s, given.used())
   return made
+}
+
+/// Gives back the session of [program], with its messages. The code and the interface of each page ([Page.made]) stay.
+export fn let_go(t: &Table, program: u32) {
+  let whole = &t.programs.used()[program] else { return }
+  if whole.session == 0 { return }
+  let s = &session_at(whole.session)[0]
+  // Without memory for the list the session has to stay, and [close] gives it back.
+  t.room.reserve(&t.made, u64(t.made.count) + s.parts.count)
+  if t.room.short { return }
+  for k in 0..t.pages.count {
+    let one = &t.pages.used()[k] else { break }
+    if one.session != whole.session { continue }
+    one.session = 0
+    let made = s.hand_made(one.part)
+    if made != 0 { t.room.push(&t.made, made) }
+  }
+  s.close()
+  whole.session = 0
 }
 
 /// Whether something is wrong with the program of [s].
@@ -362,14 +393,11 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
     let node = page.node
     var item = next_item(&tree, node, nowhere)
     var next = next_item(&tree, node, item)
-    let lines = stack(Texts.Cursor)
-    var checked = KeptModules.made_at(part.made)[0].whole
+    let lines = stack(Texts.Cursor(rest = KeptModules.made_at(part.made)[0].names))
+    // The names in its tests are known only to who checks these too.
     let has_tests = any(for n in node..tree.node(node).next { tree.kind(n) == .Example })
-    if has_tests {
-      let place = s.examined(k)
-      if place != 0 { checked = place }
-    }
-    lines.rest = References.write(&Sessions.checked_at(checked)[0].checking)
+    let tested = if has_tests then s.examined(k) else 0
+    if tested != 0 { lines.rest = References.write(&Sessions.checked_at(tested)[0].checking) }
     while length(lines.rest) > 0 bound nowhere {
       let start = number(&lines)
       let end = number(&lines)
@@ -388,7 +416,7 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
         end = end,
         use = use_of(use),
         item = item,
-        member = member,
+        member = lasting(&t, member),
       )
       if home == "local" {
         one.is_local = true
@@ -397,17 +425,28 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
         t.room.push(&t.references, one)
         continue
       }
-      one.name = written(name)
+      one.name = lasting(&t, written(name))
       if home == "" {
         t.room.push(&t.references, one)
         continue
       }
-      for to in homes(&t, &s, given, &all, home) {
+      for to in homes(&t, &s, given, &all, lasting(&t, home)) {
         one.to = to
         t.room.push(&t.references, one)
       }
     }
+    if tested != 0 { s.forget_examined() }
   }
+}
+
+// [name] in the memory of [t].
+positional fn lasting(t: &Table, name: [u8]) -> [u8] {
+  if let known = t.words.index.find_text(text = name, same = (k) { t.words.text(k) == name }) {
+    return t.words.text(known)
+  }
+  let copy = t.room.copy(name)
+  if t.words.number(copy, &t.arena.source) == Names.nowhere { t.room.mark_short() }
+  return copy
 }
 
 positional fn number(lines: &Texts.Cursor) -> u32 {

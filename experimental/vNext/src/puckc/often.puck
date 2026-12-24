@@ -70,8 +70,10 @@ export struct Counts {
   silent: Lists.List([u8])         /// Why others did not.
   outside: Lists.List(Outside)
   turn: u32
-  keeps: bool                      /// Whether [histories] is wanted. Set it before [count_all].
-  histories: Lists.List(u64)       /// The address of the [Replays.History] of each world that played.
+  keeps: bool                      /// Whether [histories] is wanted. Set it before [open].
+  /// The address of the [Replays.History] of each of the last [worlds]. Each needs the session of its program. Whoever
+  /// asks for them closes them and takes them away.
+  histories: Lists.List(u64)
   until: u64 = ticks               /// How many ticks the worlds play.
 }
 
@@ -84,24 +86,43 @@ export positional fn rows_of(word: [u8]) -> u32? {
 
 // ---- Playing
 
-/// Checks all programs of [t] and plays their worlds. Returns `false` once it said what is wrong with a program.
+/// Checks all programs of [t], one after the other, and plays their worlds. Returns `false` once it said what is wrong
+/// with a program. Whoever needs more of a program than [Symbols.let_go] leaves goes by [open], [play_program] and
+/// [finish].
 export positional fn count_all(c: &Counts, m: &Shell.Shell, t: &Symbols.Table) -> bool {
-  if not c.arena.open(by = &m.system, most = 1 << 36) {
+  if not open(&c, &m, &t) { return false }
+  for k in 0..t.programs.count {
+    if not play_program(&c, &m, &t, k) { return false }
+    t.let_go(program = k)
+  }
+  finish(&c, &m, &t)
+  return true
+}
+
+/// Opens [c] for the programs of [t]. Returns `false` once it said why not.
+export positional fn open(c: &Counts, m: &Shell.Shell, t: &Symbols.Table) -> bool {
+  if not c.arena.open(by = &m.system, first = 1 << 26) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
   c.room.open(&c.arena.source)
   c.tallies = c.room.zeros(t.sources.count)
-  for k in 0..t.programs.count {
-    if not Checkout.check(&m, &t, k, [], true) { return false }
-    let program = t.programs.get(k) else { break }
-    let s = &Symbols.session_at(program.session)[0]
-    if any(for one in s.parts.used() { one.sort == .world }) { play_all(&c, &m, &t, &s) }
-  }
+  return true
+}
+
+/// Checks the program [program] of [t] and plays its worlds. Returns `false` once it said what is wrong with it.
+export positional fn play_program(c: &Counts, m: &Shell.Shell, t: &Symbols.Table, program: u32) -> bool {
+  if not Checkout.check(&m, &t, program, [], true) { return false }
+  let s = &Symbols.session_at((t.programs.get(program) else Symbols.Program()).session)[0]
+  if any(for one in s.parts.used() { one.sort == .world }) { play_all(&c, &m, &t, &s) }
+  return true
+}
+
+/// Settles [t] once all its programs have played, and reads what the node called for the worlds.
+export positional fn finish(c: &Counts, m: &Shell.Shell, t: &Symbols.Table) {
   t.settle(links = false)
   let root = Workspace.home(&m)
   if root != "" { read_records(&c, &m, m.room.joined([root, "/spec/records"])) }
-  return true
 }
 
 // Zeros for something that is too large for the stack.
@@ -131,7 +152,7 @@ positional fn play_all(c: &Counts, m: &Shell.Shell, t: &Symbols.Table, s: &Sessi
     let h = &view_from_pointer(&[Replays.History], large(&c, size(Replays.History)), 1)[0]
     let why = play(&c, &m, &s, &build, k, &h)
     if why == "" {
-      c.room.push(&c.worlds, part.name)
+      c.room.push(&c.worlds, c.room.copy(part.name))
       for n in 0..h.count { if let code = &h.codes[n] { add_code(&c, &t, &s, pages, &code) } }
     } else {
       let all = stack(Lists.List(u8))

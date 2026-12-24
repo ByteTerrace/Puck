@@ -136,10 +136,10 @@ export positional fn put_before(d: &Draft, at: u32) {
   d.stands(d.site(at))
 }
 
-/// Takes memory from [by], at most [most] bytes. Returns `false` if there is none.
-export positional fn take_memory(d: &Draft, by: &Pages.System, most: u64) -> bool {
+/// Takes memory from [by], with [first] bytes of addresses to begin with. Returns `false` if there is none.
+export positional fn take_memory(d: &Draft, by: &Pages.System, first: u64) -> bool {
   d.unknown[0] = Known()
-  return d.code.arena.open(by = &by, most = most)
+  return d.code.arena.open(by = &by, first = first)
 }
 
 /// Begins a function: what the last one held is gone.

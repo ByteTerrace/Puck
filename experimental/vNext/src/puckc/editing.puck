@@ -100,10 +100,10 @@ export positional fn edits(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if paths.count == 0 { m.room.push(&paths, Shell.Path(text = m.room.joined([home, "/worlds/nightshift"]))) }
   let t = stack(Test)
   t.out = m.room.joined([home, "/out/edits"])
-  if not t.arena.open(by = &m.system, most = 1 << 36) { return no_memory() }
+  if not t.arena.open(by = &m.system, first = 1 << 26) { return no_memory() }
   t.room.open(&t.arena.source)
   t.maker.room = t.room
-  t.maker.by = m.system
+  t.maker.by = address(m.system)
   t.maker.seed = o.seed
   Workspace.open_library(&m, &t.library)
   let named = stack(Lists.List(Shell.Path))
@@ -249,7 +249,7 @@ positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], how: How, to
   if not is_checked { return false }
   if not is_full { Shelves.put(&m, &s, out) }
   let p = stack(Excerpts.Page)
-  if not p.open(&m.system, 1 << 32) { return false }
+  if not p.open(&m.system) { return false }
   if Messages.write_all(&m, &s, &p) {
     to.said = t.room.copy(p.text.used())
   } else if not make(&t, &s, &b, &to) {

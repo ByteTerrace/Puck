@@ -42,7 +42,7 @@ export struct Store {
 
 /// Opens [s]. Returns `false` if the system gives no memory.
 export fn open(s: &Store, by: &Pages.System) -> bool {
-  if not s.arena.open(by = &by, most = 1 << 34) { return false }
+  if not s.arena.open(by = &by, first = 1 << 24) { return false }
   s.room.open(&s.arena.source)
   s.is_open = true
   return true

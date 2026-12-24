@@ -70,7 +70,7 @@ export struct File { path: [u8] = "" text: [u8] = "" named: bool = false standar
 export struct Edit { before: [File] after: [File] said: [u8] }
 
 /// What the edits are made with. The texts are from [room]. [seed] decides which edits come.
-export struct Maker { room: Supplies.Supply by: Pages.System seed: u64 count: u32 }
+export struct Maker { room: Supplies.Supply by: ptr seed: u64 count: u32 }
 
 /// A number below [end], and another one each time.
 export positional fn draw(w: &Maker, end: u32) -> u32 {
@@ -101,7 +101,7 @@ positional fn close(p: &Page) {
 positional fn open(w: &Maker, p: &Page, files: [File], at: u32) -> bool {
   let from = files[at] else { return false }
   p = Page(at = at, text = from.text)
-  p.file = u64(Files.read(source = from.text, asked = .tree, by = &w.by))
+  p.file = u64(Files.read(source = from.text, asked = .tree, by = &Pages.System(w.by)))
   if p.file == 0 { return false }
   let tree = &tree_at(p.file)[0].tree
   var node: u32 = 1
@@ -507,7 +507,7 @@ positional fn signature(w: &Maker, files: [File], p: &Page, to: &Edit) -> bool {
   for k in 0..length(all) {
     let is_own = k == p.at
     if not is_own and not Symbols.is_exported(&tree, node) { continue }
-    let file = u64(Files.read(source = all[k].text, asked = .tree, by = &w.by))
+    let file = u64(Files.read(source = all[k].text, asked = .tree, by = &Pages.System(w.by)))
     if file == 0 { return false }
     let own = &tree_at(file)[0].tree
     // Where the last argument of each call and the last parameter end, from the front.

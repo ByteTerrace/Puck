@@ -738,6 +738,7 @@ positional fn spread(a: &Answers.Answer, program: Symbols.Program, named: [bool]
 // what is wrong.
 positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name]) -> bool {
   let t = &a.table
+  t.keeps = true
   let named = mentions(&a)
   let count = u64(t.sources.count)
   let parts: &[bool] = t.room.zeros(count * t.programs.count)
@@ -795,6 +796,9 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
     }
     if is_within { continue }
     if not Checkout.check(&m, &t, p, part, false) { return false }
+    // Only what is asked for is priced, in the program that checked it first.
+    let session = (t.programs.get(p) else Symbols.Program()).session
+    if not any(for n in wanted { page(&a, n.page).session == session }) { t.let_go(program = p) }
   }
   return true
 }

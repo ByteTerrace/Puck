@@ -98,7 +98,7 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
   b.shell = address(m)
   b.out = out
   b.folder = folder
-  if not b.arena.open(by = &m.system, most = 1 << 36) or not b.store.open(by = &m.system) { return false }
+  if not b.arena.open(by = &m.system, first = 1 << 26) or not b.store.open(by = &m.system) { return false }
   b.room.open(&b.arena.source)
   b.own = m.own_digest()
   // Nobody could say which compiler made it.
@@ -601,7 +601,7 @@ positional fn make_image(
   let store = if b.is_lean then &nothing else &b.store
   let pack = b.path_of("functions", name)
   if store.begin(name) { store.read(m.read(pack) else "") }
-  if not w.make(&store, &told) {
+  if not w.make(&store, &told, &m.system) {
     b.say(name, ": ", told.shortened())
     return false
   }

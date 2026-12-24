@@ -15,6 +15,7 @@ import Growable
 import Lists
 import Pages
 import Pir
+import Purposes
 import Reserves
 import Spans
 import Supplies
@@ -42,9 +43,11 @@ export struct Merge {
 // What the names of a module are in the whole: those that its steps call, and those of its tables and cells.
 struct Names { calls: &[u32] tables: &[u32] shapes: &[u32] }
 
-/// Opens [g], which holds nothing. It stays where it is until [close]. Returns `false` if the system gives no memory.
-export positional fn open(g: &Merge, by: &Pages.System) -> bool {
-  if not g.memory.open(by = &by) { return false }
+/// Opens [g], which holds nothing. It stays where it is until [close]. Each list that gets long has [long] bytes of
+/// addresses to grow in ([Reserves.open]). Returns `false` if the system gives no memory.
+export positional fn open(g: &Merge, by: &Pages.System, long: u64 in Pages.step..=1 << 32) -> bool {
+  if not g.memory.open(by = &by, long = long) { return false }
+  g.memory.count_as(u32(Purposes.Purpose.merged))
   g.room.open(&g.memory.source)
   return true
 }

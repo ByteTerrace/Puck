@@ -34,7 +34,7 @@ export positional fn time(p: &Excerpts.Page, s: &Sessions.Session, part: u32, na
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
-  let is_there = b.open(&s.by, false) and b.make(&s.by, &s.merge.to, roots, false)
+  let is_there = b.open(&s.system()[0], false) and b.make(&s.system()[0], &s.merge.to, roots, false)
   if is_there { write_price(&p, b.price(symbol)) }
   b.close()
   return is_there
@@ -53,7 +53,7 @@ export positional fn lines(p: &Excerpts.Page, s: &Sessions.Session, part: u32, n
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
-  if b.open(&s.by, false) and b.make(&s.by, &s.merge.to, roots, false) {
+  if b.open(&s.system()[0], false) and b.make(&s.system()[0], &s.merge.to, roots, false) {
     let all = stack(Lists.List(Priced.Spent))
     b.spent(&s, symbol, &all)
     let one = s.parts.get(part) else Sessions.Part()
@@ -235,7 +235,9 @@ positional fn ask_worlds(
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
-  if b.open(&s.by, upper) and b.make(&s.by, &s.merge.to, roots, false) { to.time = b.counted(symbol, false, 0) }
+  if b.open(&s.system()[0], upper) and b.make(&s.system()[0], &s.merge.to, roots, false) {
+    to.time = b.counted(symbol, false, 0)
+  }
   b.close()
 }
 
@@ -250,7 +252,9 @@ export positional fn folded(p: &Excerpts.Page, s: &Sessions.Session, part: u32, 
   let b = stack(Priced.Bench)
   let roots = stack([u32; 1])
   roots[0] = symbol
-  if b.open(&s.by, false) and b.make(&s.by, &s.merge.to, roots, false) { say_folded(&p, &s, &b, part, symbol) }
+  if b.open(&s.system()[0], false) and b.make(&s.system()[0], &s.merge.to, roots, false) {
+    say_folded(&p, &s, &b, part, symbol)
+  }
   b.close()
 }
 
@@ -374,7 +378,7 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   }
   let function = Pir.text(of = &s.merge.to, symbol = symbol)
   let p = stack(Excerpts.Page)
-  if not p.open(&m.system, 1 << 32) { return 1 }
+  if not p.open(&m.system) { return 1 }
   let pools = stack(CallRecords.Pools)
   let with = stack(Worlds)
   if pools.open(&m.system) {

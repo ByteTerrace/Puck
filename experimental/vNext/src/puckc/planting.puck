@@ -81,7 +81,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       let of = stack(Planted.Told)
       if not Planted.run(&s, &t, k, options.only, &m.system, &of) { return no_memory() }
       let p = stack(Excerpts.Page)
-      if not p.open(&m.system, 1 << 32) { return no_memory() }
+      if not p.open(&m.system) { return no_memory() }
       sat(found += say(&s, &p, part, from, options.all, &of, begun))
       Shell.say(p.text.used())
       p.arena.close()
