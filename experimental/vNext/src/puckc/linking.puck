@@ -144,6 +144,8 @@ export positional fn entry_of(s: &Sessions.Session) -> u32 {
 }
 
 /// The program of the module at [main] of [s], which is checked, as the bytes of its file, or nothing once it said why.
+/// It closes [s] as soon as the program has the code of its modules ([Sessions.hand_over]), so that what the checker
+/// made is not in memory while the program is. Nothing is left to ask [s] afterwards.
 export positional fn program(
   m: &Shell.Shell,
   s: &Sessions.Session,
@@ -175,9 +177,13 @@ export positional fn program(
   w.begin(first.name)
   let others = reached.used()[1..] else []
   for k in others { w.join((s.parts.get(k) else first).name) }
+  // The session ends here: each module is given back once the program has its code.
+  s.hand_over(reached.used())
   for k in reached.used() {
     w.add(&Sessions.checked_at((s.parts.get(k) else first).made)[0].checking.module, k == main)
+    s.handed(k)
   }
+  s.close()
   tell_work(&m, &s, &w, "joining the modules")
   let watched = stack(Watched)
   watched.shell = address(m)

@@ -164,7 +164,8 @@ positional fn close_at(at: u64) {
   view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0].close()
 }
 
-/// Gives back all memory of [s], and with it the code of its modules.
+/// Gives back all memory of [s], and with it the code of its modules. Afterwards [s] holds nothing, as before [open]:
+/// whoever asks it finds no module and no message, and closing it once more does nothing.
 export fn close(s: &Session) {
   for one in s.parts.used() {
     let own = (s.sources.get(one.source) else Source()).file
@@ -180,6 +181,38 @@ export fn close(s: &Session) {
   s.merge.arena.close()
   s.code.arena.close()
   s.arena.close()
+  // Its lists lay in what is gone now.
+  let empty = stack(Session)
+  s = empty
+}
+
+/// Begins to hand the modules [reached] over to a program, which is the last thing to do with a session before [close].
+/// It gives back at once what the program does not take: every other module, what was checked with tests or with the
+/// numbers of a world, and the messages, which are said by now. Then the caller takes the code of each module of
+/// [reached] in turn and calls [handed] for it, so that the program never lies in memory beside all that the checker
+/// made. A module that is given back counts as one that failed: nobody finds code or an interface of it.
+export positional fn hand_over(s: &Session, reached: [u32]) {
+  for k in 0..s.parts.count {
+    if not any(for other in reached { other == k }) { s.handed(k) }
+    let one = &s.parts.used()[k] else { break }
+    close_at(one.tested)
+    one.tested = 0
+  }
+  for at in s.extra.used() { close_at(at) }
+  s.extra.clear()
+  // Their words lie with the modules.
+  s.messages.clear()
+}
+
+/// Gives back what the checker made of the module at [at], whose code a program has taken ([hand_over]). Once more for
+/// the same module does nothing.
+export positional fn handed(s: &Session, at: u32) {
+  let one = &s.parts.used()[at] else { return }
+  if u8(one.sort) > u8(Sort.platform) { return }
+  close_at(one.made)
+  one.made = 0
+  one.shown = ""
+  one.state = .failed
 }
 
 positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
