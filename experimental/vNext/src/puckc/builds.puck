@@ -60,6 +60,7 @@ export struct Build {
   folder: [u8]         /// Where the files go that are named by their digests.
   own: [u8]            // The digest of this compiler.
   made: Lists.List(Made)
+  texts: Lists.List([u8])   // The digest of each source, or nothing for one that nobody asked for yet.
   told: Lists.List(u8)  /// Why there is no code, if so.
   is_lean: bool        /// Whether to keep nothing for the next command.
   tells: bool          // Whether to say what was made and what was kept,
@@ -153,6 +154,15 @@ positional fn pass_made(p: &Pens.Pen, it: &Made) {
   it.objects = p.strings(it.objects)
 }
 
+positional fn text_digest(b: &Build, s: &Sessions.Session, source: u32) -> [u8] {
+  while b.texts.count <= source and not b.room.short bound nowhere { b.room.push(&b.texts, "") }
+  let known = b.texts.get(source) else ""
+  if known != "" { return known }
+  let made = Images.digest(&b.room, (s.sources.get(source) else Sessions.Source()).text)
+  let _ = b.texts.set(index = source, item = made)
+  return made
+}
+
 // The digest of all that the code of the module at [at] follows from: this compiler, the system, the texts of what it
 // reaches and of the interfaces there, its numbers, and the state before it.
 positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [u8] {
@@ -175,7 +185,7 @@ positional fn key_of(b: &Build, s: &Sessions.Session, at: u32, given: [u8]) -> [
   for k in reached.used() {
     let other = s.parts.get(k) else { break }
     let _ = p.string(other.name)
-    let _ = p.digest(Images.digest(&b.room, (s.sources.get(other.source) else Sessions.Source()).text))
+    let _ = p.digest(b.text_digest(&s, other.source))
   }
   return Images.digest(&b.room, p.text.used())
 }

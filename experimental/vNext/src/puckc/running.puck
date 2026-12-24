@@ -46,6 +46,7 @@ struct Options {
 
 // What plays: its store, and the program that runs it on a thread of its own.
 struct Play {
+  out: [u8]
   root: [u8]
   objects: [u8]
   launcher: [u8]
@@ -395,7 +396,7 @@ positional fn edit(
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let b = stack(Builds.Build)
-  if not s.open(by = &m.system) or not b.open(&m, p.root, p.objects) { return false }
+  if not s.open(by = &m.system) or not b.open(&m, p.out, p.objects) { return false }
   s.follow(&before)
   var is_done = false
   if Workspace.give(&m, &l, &s, paths) {
@@ -522,6 +523,7 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   }
   let p = stack(Play)
   let out = m.whole(o.out)
+  p.out = out
   p.root = m.room.joined([out, "/run/"])
   for k in 0..length(names) {
     if k > 0 { p.root = m.room.joined([p.root, "+"]) }
