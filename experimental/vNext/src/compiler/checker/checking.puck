@@ -1593,6 +1593,18 @@ export positional fn members(c: &Checking, type: u32) -> [Types.Part] {
   return types.parts(if is.form == .record then is.parts else 0)
 }
 
+/// How many bytes behind the beginning of the struct [type] each of its [members] lies.
+export positional fn offsets(c: &Checking, type: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  return types.types(types.row(type).offsets)
+}
+
+/// How many bytes behind the beginning of a [type] each number of it lies. An array is one, whatever it holds.
+export positional fn spots(c: &Checking, type: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  return types.types(types.row(type).spots)
+}
+
 /// The members or variants in the run [parts].
 export positional fn members_of(c: &Checking, parts: u32) -> [Types.Part] {
   let types = &c.types[0] else { return [] }

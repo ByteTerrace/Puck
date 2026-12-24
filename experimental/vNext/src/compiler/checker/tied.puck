@@ -277,7 +277,7 @@ positional fn unread(c: &Checking.Checking, place: Checking.Found, own: Checking
 positional fn leaf_of(c: &Checking.Checking, type: u32, name: Checking.Claimed) -> u32 {
   var nth = name.leaf
   let all = c.members(type)
-  for k in 0..min(length(all), name.of) { nth = sat(nth + Places.numbers(&c, all[k].type)) }
+  for one in all[0..min(length(all), name.of)] { nth = sat(nth + u32(length(c.spots(one.type)))) }
   return nth
 }
 

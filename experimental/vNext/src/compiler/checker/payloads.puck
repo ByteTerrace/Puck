@@ -10,7 +10,6 @@
 module Payloads
 import Bounds
 import Checking
-import Integers
 import Kinds
 import Lanes
 import Limbs
@@ -80,36 +79,6 @@ export positional fn begins(c: &Checking.Checking, of: Types.Part) -> Types.Part
 /// The variant of the optional type [type] that is a value.
 export positional fn some(c: &Checking.Checking, type: u32) -> Types.Part {
   return c.variants(type)[1] else Types.Part()
-}
-
-// ---- Where the numbers lie
-
-// The byte at which the number at [nth] of those that a value of [type] is lies in a state.
-positional fn offset(c: &Checking.Checking, type: u32, nth: u32) -> u32 {
-  var of = type
-  var left = nth
-  var at: u32 = 0
-  while c.row(of).is.form == .record bound nowhere {
-    var end: u32 = 0
-    var next: u32 = 0
-    for one in c.members(of) {
-      let row = c.row(one.type)
-      let count = Records.leaves(&c, one.type).count
-      let align = max(row.align, 1)
-      let start = Integers.align_up(x = end, to = align) else greatest(u32)
-      if left < count {
-        wrap(at += start)
-        next = one.type
-        break
-      }
-      left -= count
-      end = wrap(start + row.bytes)
-    }
-    if next == 0 { break }
-    of = next
-  }
-  let count = max(Records.leaves(&c, of).count, 1)
-  return wrap(at + left * (c.row(of).bytes / count))
 }
 
 // ---- Steps
@@ -185,9 +154,10 @@ export positional fn filled(
   let from = c.args.count
   for _ in 0..words.count { c.kept.push(&c.args, nowhere) }
   if number != 0 { let _ = c.args.set(index = from, item = constant(&c, kind, number)) }
+  let spots = c.spots(own.type)
   for nth in 0..count {
     let one = Records.leaf(&c, found, nth)
-    let at: u32 = wrap(room + offset(&c, own.type, nth))
+    let at: u32 = wrap(room + (spots[nth] else 0))
     let held = c.args.get(values.at + nth) else nowhere
     let of = c.draft.code.type(held).kind
     let lanes = c.draft.code.type(held).lanes
@@ -250,9 +220,10 @@ positional fn word(
   kind: Kinds.Kind,
 ) -> i256 {
   var bits: u64 = 0
+  let spots = c.spots(type)
   for k in 0..Records.count(found) {
     let one = Records.leaf(&c, found, k)
-    let at: u32 = wrap(room + offset(&c, type, k))
+    let at: u32 = wrap(room + (spots[k] else 0))
     if one.gives == .value {
       for nth_lane in 0..u32(c.draft.code.type(one.value).lanes) {
         let own: u32 = wrap(at + nth_lane * one.kind.bytes())
@@ -315,10 +286,11 @@ export positional fn taken(c: &Checking.Checking, found: Checking.Found, own: Ty
   let all = Records.leaves(&c, own.type)
   let words = held(&c, found)
   let from = c.parts.count
+  let spots = c.spots(own.type)
   for nth in 0..all.count {
     if not c.goes_on() { return Checking.Found() }
     let one = c.numbers.get(all.at + nth) else { break }
-    let at: u32 = wrap(room + offset(&c, own.type, nth))
+    let at: u32 = wrap(room + (spots[nth] else 0))
     let value = if one.lanes > 1 then vector(&c, words, at, one) else number(&c, words, at, one.kind)
     c.kept.push(&c.parts, read(&c, value, found, one))
   }

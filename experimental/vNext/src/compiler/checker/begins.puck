@@ -128,18 +128,17 @@ positional fn members(
   type: u32,
   given: Checking.Found,
 ) depth Checking.most_nested bound Views.most {
-  var offset = past
   let all = c.members(type)
+  let offsets = c.offsets(type)
   for k in 0..length(all) {
     let one = all[k]
-    offset = Places.aligned(&c, offset, one.type)
+    let offset = sat(past + (offsets[k] else 0))
     let value = Records.leaf(&c, given, u32(k))
     if value.gives == .nothing {
       part(&c, &own, offset, one.type, one.start)
     } else {
       one_given(&c, &own, offset, one.type, value)
     }
-    offset = sat(offset + c.row(one.type).bytes)
   }
 }
 
@@ -199,12 +198,9 @@ positional fn part(
   let is_apart = row.traits & (.in_place | .holds_view) != .none
   if is_apart and row.is.form == .record {
     if run != 0 { c.stop(.stack_of_begun_values, 0) }
-    var at = offset
-    for member in c.members(type) {
-      at = Places.aligned(&c, at, member.type)
-      part(&c, &own, at, member.type, member.start)
-      at = sat(at + c.row(member.type).bytes)
-    }
+    let all = c.members(type)
+    let offsets = c.offsets(type)
+    for k in 0..length(all) { part(&c, &own, sat(offset + (offsets[k] else 0)), all[k].type, all[k].start) }
     return
   }
   if run == 0 and row.traits & .begins_apart == .none { return }

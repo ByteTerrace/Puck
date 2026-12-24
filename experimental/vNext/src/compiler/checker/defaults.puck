@@ -136,12 +136,9 @@ positional fn listed(
 export positional fn image(c: &Checking.Checking) -> [u8] {
   let bytes: &[u8] = c.kept.zeros(c.row(c.state).bytes)
   let parts = c.members(c.state)
-  var at: u32 = 0
+  let offsets = c.offsets(c.state)
   for k in 0..length(parts) {
-    let type = parts[k].type
-    at = Places.aligned(&c, at, type)
-    lay(&c, bytes, at, type, c.starts.used()[k] else 0) else { c.stop(.deep_types, 0) }
-    at = sat(at + c.row(type).bytes)
+    lay(&c, bytes, offsets[k] else 0, parts[k].type, c.starts.used()[k] else 0) else { c.stop(.deep_types, 0) }
   }
   return bytes
 }
@@ -177,12 +174,9 @@ positional fn lay(
     return
   }
   if row.is.form == .record and run == 0 {
-    var offset = at
-    for member in c.members(type) {
-      offset = Places.aligned(&c, offset, member.type)
-      lay(&c, to, offset, member.type, member.start)
-      offset = sat(offset + c.row(member.type).bytes)
-    }
+    let all = c.members(type)
+    let offsets = c.offsets(type)
+    for k in 0..length(all) { lay(&c, to, sat(at + (offsets[k] else 0)), all[k].type, all[k].start) }
     return
   }
   let all = Records.leaves(&c, type)
