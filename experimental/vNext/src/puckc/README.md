@@ -84,10 +84,18 @@ checker looked into and all code that its constants ran. A module that is checke
 what it showed before stops the change there.
 
 Another process takes the modules from [files](shelves.puck) in `<out>/c`: `compose`, `build`, `run`,
-`serve`, `why` and `times` do, and `link` in the folder of the program that it writes. The file of a
-module is [the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the
-text and all that the checker read of others. Only the compiler that wrote it can read it. `check` keeps
-nothing, since it goes over each module again for its tests, and `seed` takes nothing.
+`serve`, `why` and `times` do, and `link` in the folder of the program that it writes. `check`, `prices`
+and the commands that look for names have theirs in `out/c` of the checkout, wherever they run. The file
+of a module is [the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler,
+the text and all that the checker read of others. Only the compiler that wrote it can read it. A module
+that `check` was asked for is still gone over once more for its tests, `check --each` keeps only what the
+cases import, and `seed` takes nothing.
+
+That the lines with `=>` of a module hold is kept with it, for as long as all that they call is the
+same. Who looks for names has to check the modules again and takes only this answer. Where a module with
+such lines or something that they call was edited, each `identity` looks for [its proofs](../compiler/kept_proofs.puck)
+by its code and what is known of its parameters. A proof that was found by a search is checked again
+without the search. That two sides come to the same code is believed.
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each

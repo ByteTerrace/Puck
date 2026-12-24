@@ -30,6 +30,7 @@ import Growable
 import Indexes
 import Interfaces
 import KeptModules
+import KeptProofs
 import Lists
 import Memory
 import Merged
@@ -150,7 +151,8 @@ export struct Session {
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
-  lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last.
+  lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last,
+  proofs: [u32]                         // and its [KeptModules.Made.proofs].
   anew: u32                             /// How many modules and interfaces were checked, and not taken from there,
   numbered: u32                         /// how many modules with the numbers of a world,
   again: u32                            /// and how many of all these twice, as their constants run code of others.
@@ -161,6 +163,7 @@ export struct Session {
   order: Lists.List(u32)                /// The modules, each behind those that it imports.
   messages: Lists.List(Message)
   stops: Lists.List(u8)                 /// Where the checker stopped without a message, a line for each.
+  mended: u32                           // The source whose edits are tried, or a number past the last ([left]).
   beyond: Lists.List(Comments.Top)      /// Modules that can be had and that nothing imports, for names that are near.
   asked: Checker.Asked                  /// What the checker is asked for of each module beside its code.
   /// Whether all that the checker works out stays ([whole_of]): what the names of a module are, and its tests.
@@ -186,6 +189,7 @@ export struct Session {
 /// Opens [s] with memory from [by]. Returns `false` if the system gives none.
 export fn open(s: &Session, by: &Pages.System) -> bool {
   s.by = by
+  s.mended = nowhere
   s.types = u64(Types.open(by = &s.by))
   if s.types == 0
       or not s.arena.open(by = &s.by, most = 1 << 36)
@@ -796,6 +800,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
   let one = s.parts.get(at) else Part()
   let all = if one.is_settled then asked | .settled else asked
   s.lent = ""
+  s.proofs = []
   var lent: [u8] = ""
   for turn in 0..2 {
     let place = u64(Arenas.root(by = &s.by, most = 1 << 36, bytes = size(Checker.Checked)))
@@ -974,6 +979,7 @@ positional fn keep(s: &Session, place: u64, cleans: bool, keeps: bool) -> u64 {
   }
   made.sees = sees.used()
   made.lent = room.copy(s.lent)
+  made.proofs = room.copy(s.proofs)
   take_module(&s, &made.module, &from.checking.module, &room, cleans)
   made.bytes = made.arena.in_use()
   if s.makes { read_own(&made, &room) }
@@ -1118,8 +1124,7 @@ positional fn are_kept(s: &Session, made: &KeptModules.Made) -> bool {
     s.room.push(&all, find(&s, line[0..dot]) else nowhere)
   }
   if made.lines != .missing and not s.put_called(&made.module, &all) { return false }
-  return s.put_all_called(&all)
-      and all(for k in all.used() { (s.parts.get(k) else Part()).is_kept })
+  return s.put_all_called(&all) and all(for k in all.used() { (s.parts.get(k) else Part()).is_kept })
 }
 
 // Puts the modules and interfaces whose functions [m] calls behind [all], each once. Returns whether all are there.
@@ -1250,14 +1255,38 @@ export positional fn offer(s: &Session, at: u32, bytes: [u8]) {
 }
 
 /// The bytes with which [offer] has the module or interface at [at] in another process, in memory of [room]. There are
-/// none for one that came from there, and for one that is wrong or that only this session can have.
+/// none for one that came from there, and for one that is wrong or that only this session can have. One that keeps what
+/// the checker works out has use only for those with lines that hold.
 export positional fn lasting(s: &Session, at: u32, room: &Supplies.Supply) -> [u8] {
   let one = &s.parts.used()[at] else { return "" }
-  if one.state != .checked or one.made == 0 or one.lasts or s.keeps { return "" }
+  if one.state != .checked or one.made == 0 or one.lasts { return "" }
   let made = &KeptModules.made_at(one.made)[0]
+  if s.keeps and made.lines != .hold { return "" }
   if made.lines == .fail or Views.is_zero(of = made.key) { return "" }
   one.lasts = true
   return KeptModules.write(&made, &room)
+}
+
+// Whether [made], which came from another process, is what the module or interface at [at] would come out as.
+positional fn fits(s: &Session, at: u32, made: &KeptModules.Made) -> bool {
+  let key = stack([u8; Sha256.digest_bytes])
+  return s.sees_uncalled(at, made.sees) and s.key_of(at, &made, &key) and key == made.key
+}
+
+// Whether the lines with `=>` of the module at [at], whose code is [m], held in another process for all that they
+// follow from, and then says so in [m]. A session that keeps what the checker works out has to check the module, but
+// not to settle these once more.
+positional fn hold_still(s: &Session, at: u32, m: &Pir.Module) -> bool {
+  let one = &s.parts.used()[at] else { return false }
+  if not s.keeps or s.proves or one.offered == 0 { return false }
+  let made = &KeptModules.made_at(one.offered)[0]
+  if made.lines != .hold or not s.fits(at, &made) { return false }
+  for f in made.module.functions.used() {
+    if f.holds { let _ = Settled.say_holds(&m, Pir.text(of = &made.module, symbol = f.name)) }
+  }
+  s.proofs = made.proofs
+  one.lasts = true
+  return true
 }
 
 // Takes what [offer] has of the module or interface at [at], if it would come out the same, and returns where that
@@ -1268,8 +1297,7 @@ positional fn take_offered(s: &Session, at: u32) -> u64 {
   one.offered = 0
   if place == 0 { return 0 }
   let made = &KeptModules.made_at(place)[0]
-  let key = stack([u8; Sha256.digest_bytes])
-  if not s.keeps and s.sees_uncalled(at, made.sees) and s.key_of(at, &made, &key) and key == made.key {
+  if not s.keeps and s.fits(at, &made) {
     let room = stack(Supplies.Supply)
     room.open(&made.arena.source)
     if s.makes { read_own(&made, &room) }
@@ -1278,8 +1306,19 @@ positional fn take_offered(s: &Session, at: u32) -> u64 {
       return place
     }
   }
-  close_made(place)
+  // Its proofs may still be those of lines that are the same.
+  if length(made.proofs) != 0 { one.offered = place } else { close_made(place) }
   return 0
+}
+
+// The proofs of the lines with `=>` of the module at [at] from the last time that it was checked.
+positional fn proofs_before(s: &Session, at: u32) -> [u32] {
+  let one = s.parts.get(at) else { return [] }
+  if s.proves { return [] }
+  if one.offered != 0 { return KeptModules.made_at(one.offered)[0].proofs }
+  let was = &earlier(&s)[0] else { return [] }
+  let there = first(for it in was.parts.used() where it.sort == one.sort and it.name == one.name) else { return [] }
+  return if there.made == 0 then [] else KeptModules.made_at(there.made)[0].proofs
 }
 
 // Checks the module or interface at [at], of which [place] has what was kept, once more, and says so if that is
@@ -1401,8 +1440,16 @@ positional fn check_one(s: &Session, at: u32) -> bool {
 // same.
 positional fn settled(s: &Session, at: u32, place: u64, is_done: bool) -> KeptModules.Lines? {
   let made = &checked_at(place)[0]
-  if not is_done or (s.parts.get(at) else Part()).sort != .module { return .missing }
-  if not Settled.is_needed(&made.checking) { return .missing }
+  if (s.parts.get(at) else Part()).sort != .module { return .missing }
+  if not is_done {
+    // Once it is mended its lines are asked about again.
+    s.proofs = s.proofs_before(at)
+    return .missing
+  }
+  // Of a trial of edits only what is wrong with their source counts.
+  let is_aside = s.mended != nowhere and (s.parts.get(at) else Part()).source != s.mended
+  if is_aside or not Settled.is_needed(&made.checking) { return .missing }
+  if s.hold_still(at, &made.checking.module) { return .hold }
   let is_held = s.settle_lines(at, &made) else { return none }
   return if is_held then .hold else .fail
 }
@@ -1423,7 +1470,22 @@ positional fn settle_lines(s: &Session, at: u32, made: &Checker.Checked) -> bool
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   let failures = stack(Lists.List(Tried.Failure))
-  if not Settled.run(&c, &s.merge.to, &s.trial, &s.code, &s.made, s.terms.used(), &s.by, &failures) { return none }
+  let proofs = stack(KeptProofs.Proofs)
+  let is_run = Settled.run(
+    &c,
+    &s.merge.to,
+    &s.trial,
+    &s.code,
+    &s.made,
+    s.terms.used(),
+    &s.by,
+    s.proofs_before(at),
+    s.own,
+    &proofs,
+    &failures,
+  )
+  if not is_run { return none }
+  s.proofs = proofs.made.used()
   s.tell_failures((s.parts.get(at) else Part()).source, failures.used())
   return failures.count == 0
 }
@@ -1955,6 +2017,7 @@ positional fn left(s: &Session, source: u32, all: [u32]) -> Said.Trust {
     trust = .placeholder
   } else {
     for one in s.beyond.used() { t.room.push(&t.beyond, one) }
+    t.mended = source
     if t.check() {
       let is_worse = any(for x in t.messages.used() {
         not x.remark and x.source == source and is_new(&s, x.said, x.words)

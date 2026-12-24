@@ -16,6 +16,7 @@ import Priced
 import Sessions
 import Sha256
 import Shell
+import Shelves
 import Texts
 import Workspace
 
@@ -358,7 +359,7 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool) 
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
   s.keeps = true
-  if not s.check() {
+  if not Shelves.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }

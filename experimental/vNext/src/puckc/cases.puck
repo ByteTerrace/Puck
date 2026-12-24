@@ -14,6 +14,7 @@ import Messages
 import Runs
 import Sessions
 import Shell
+import Shelves
 import Said
 import Texts
 import Tried
@@ -197,10 +198,10 @@ export positional fn differences(m: &Shell.Shell, s: &Sessions.Session, to: &Lis
   put(&m, &to, s.stops.used())
 }
 
-/// Checks what [s] has, and where nothing is wrong tries the blocks of the sources that were asked for. Returns `false`
-/// if the system gives no memory.
-export positional fn try_all(s: &Sessions.Session, told: &Tried.Told) -> bool {
-  if not s.check() { return false }
+/// Checks what [s] has, and where nothing is wrong tries the blocks of the sources that were asked for. Those are cases
+/// if they are [alone] ([Shelves.check_here]). Returns `false` if the system gives no memory.
+export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool, told: &Tried.Told) -> bool {
+  if not Shelves.check_here(&m, &s, alone) { return false }
   let is_wrong = s.stops.count > 0 or any(for one in s.messages.used() { not one.remark })
   if not is_wrong { let _ = Runs.host(to = &s.host, stack = Shell.stack_bytes) }
   for k in s.order.used() {
@@ -224,7 +225,7 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
   let b = stack(Builds.Build)
   let folder = "out/before/o"
   if not before.open(by = &m.system) or not b.open(&m, "out/before", folder) { return false }
-  if not Workspace.give(&m, &l, &before, paths) or not before.check() { return false }
+  if not Workspace.give(&m, &l, &before, paths) or not Shelves.check_here(&m, &before, true) { return false }
   for k in 0..before.parts.count {
     let part = before.parts.get(k) else { break }
     if part.sort != .world { continue }
@@ -248,7 +249,7 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
   paths[0] = Shell.Path(text = path)
   let s = stack(Sessions.Session)
   let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
-  if not is_open or not try_all(&s, &told) {
+  if not is_open or not try_all(&m, &s, true, &told) {
     put(&m, &to, "the system gives no memory to check this\n")
     return
   }
@@ -292,7 +293,7 @@ positional fn mend(m: &Shell.Shell, l: &Workspace.Library, first: &Sessions.Sess
     Workspace.replace(&l, path, now)
     let s = stack(Sessions.Session)
     let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
-    if not is_open or not s.check() or not s.check_comments() {
+    if not is_open or not Shelves.check_here(&m, &s, true) or not s.check_comments() {
       put(&m, &to, "the system gives no memory to check what its edits made\n")
       break
     }
@@ -510,7 +511,7 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
     own[0] = one
     let s = stack(Sessions.Session)
     let told = stack(Tried.Told)
-    if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, own) or not try_all(&s, &told) {
+    if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, own) or not try_all(&m, &s, true, &told) {
       return Workspace.refuse(first = "the system gives no memory to check `", second = one.text, third = "`")
     }
     let at = named_source(&s)

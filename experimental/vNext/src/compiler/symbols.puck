@@ -3,7 +3,9 @@
 ///     table.open(by = &by)
 ///     table.begin_program()
 ///     table.give(path = "game.puck", text = text, standard = false)
-///     let checked = table.check(program = 0, only = [], asked = .tests)
+///     let session = table.begin_check(program = 0, only = [], asked = .tests)
+///     session[0].check()
+///     table.end_check(program = 0)
 ///     table.settle(links = true)
 ///     for one in table.incoming(page) { ... }
 ///     table.close()
@@ -43,7 +45,11 @@ export struct Source {
 }
 
 /// A program: its files in [Table.members], and the address of its [Sessions.Session] once it is checked.
-export struct Program { files: Spans.Span = Spans.Span() session: u64 = 0 }
+export struct Program {
+  files: Spans.Span = Spans.Span()
+  session: u64 = 0
+  given: [u32] = []  // For each source of the session its place in [Table.sources].
+}
 
 /// A module, an interface, a world or a node.
 export struct Page {
@@ -273,10 +279,10 @@ export positional fn means(n: &Name, r: &Reference) -> bool {
 
 // ---- Checking
 
-/// Checks the program [program], or only those of its files that [only] says yes to by their place in [Table.sources]
-/// if that says anything, and notes what its names stand for. [asked] is asked beside those. Gives the session, whose
-/// messages say what is wrong, or nothing if there is no memory. What another file declares is known to it by name.
-export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> &[Sessions.Session] {
+/// Gives the session that checks the program [program], or only those of its files that [only] says yes to by their
+/// place in [Table.sources] if that says anything, or nothing if there is no memory. [asked] is asked beside the names.
+/// What another file declares is known to it by name. Whoever gets it does [Sessions.check], and then [end_check].
+export fn begin_check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> &[Sessions.Session] {
   let whole = &t.programs.used()[program] else { return [] }
   let memory: &[u128] = t.room.zeros(size(Sessions.Session) / size(u128) + 1)
   if length(memory) == 0 { return [] }
@@ -302,9 +308,14 @@ export fn check(t: &Table, program: u32, only: [bool], asked: Checker.Asked) -> 
     let file = (t.sources.get(one.source) else Source()).file
     s.room.push(&s.beyond, Comments.Top(name = one.name, file = file, node = one.node))
   }
-  if not s.check() { return [] }
-  take(&t, &s, given.used())
+  whole.given = given.used()
   return made
+}
+
+/// Notes what the names of the program [program] stand for, which is checked.
+export fn end_check(t: &Table, program: u32) {
+  let whole = t.programs.get(program) else { return }
+  if whole.session != 0 { take(&t, &session_at(whole.session)[0], whole.given) }
 }
 
 /// Whether something is wrong with the program of [s].

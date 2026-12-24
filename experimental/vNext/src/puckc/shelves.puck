@@ -1,5 +1,6 @@
 /// What the checker made of each module, kept in a file under `<out>/c` for the next process. So a program that was
-/// checked before costs only the reading of its files, and after an edit the modules that see something else.
+/// checked before costs only the reading of its files, and after an edit the modules that see something else. A session
+/// that keeps all that the checker works out has only the answers for lines with `=>` from there.
 ///
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
 /// file says what the module followed from, and [Sessions.offer] takes it only where that is still so.
@@ -9,17 +10,34 @@ import Pens
 import Sessions
 import Sha256
 import Shell
+import Workspace
 
 /// Does [Sessions.check], for which [s] can have the modules that lie under [out], or none if that names nothing. A
 /// session that follows another one has them from there.
 export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> bool {
+  return take(&m, &s, out, false)
+}
+
+/// Does [check] and [put] for a command that makes nothing. The folder is the one that builds have in the checkout,
+/// wherever the command runs. With [alone] nothing else imports the sources that were asked for, as with the programs
+/// that are cases, and only what they import is kept.
+export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bool) -> bool {
+  let home = Workspace.home(&m)
+  let out = if home == "" then "" else m.room.joined([home, "/out"])
+  if not take(&m, &s, out, alone) { return false }
+  give(&m, &s, out, alone)
+  return true
+}
+
+positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) -> bool {
+  if out == "" { return s.check() }
   s.own = m.own_digest()
   s.proves = m.variable("PUCK_KEPT") == "prove"
   if s.before == 0 {
     s.list()
     for k in 0..s.parts.count {
       let mark = m.arena.mark()
-      let path = path_of(&m, &s, k, out)
+      let path = path_of(&m, &s, k, out, alone)
       if path != "" { s.offer(k, m.read(path) else "") }
       m.arena.reset(mark)
     }
@@ -29,25 +47,28 @@ export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> 
 
 /// Puts the modules that [s] checked under [out]. Whoever hands the code of [s] on does that after this. A file that
 /// cannot be written costs the next process a check and nothing else.
-export positional fn put(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) {
+export positional fn put(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) { give(&m, &s, out, false) }
+
+positional fn give(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) {
   for k in 0..s.parts.count {
     let mark = m.arena.mark()
-    let path = path_of(&m, &s, k, out)
+    let path = path_of(&m, &s, k, out, alone)
     let bytes = if path == "" then "" else s.lasting(k, &m.room)
     if bytes != "" { let _ = m.write(path, bytes, false) }
     m.arena.reset(mark)
   }
 }
 
-// The file for the module or interface at [at], or nothing for a world and without a folder.
-positional fn path_of(m: &Shell.Shell, s: &Sessions.Session, at: u32, out: [u8]) -> [u8] {
+// The file for the module or interface at [at], or nothing for a world, for one that is [alone], and without a folder.
+positional fn path_of(m: &Shell.Shell, s: &Sessions.Session, at: u32, out: [u8], alone: bool) -> [u8] {
   let one = s.parts.get(at) else { return "" }
-  if out == "" or u8(one.sort) > u8(Sessions.Sort.platform) { return "" }
+  let from = s.sources.get(one.source) else Sessions.Source()
+  if out == "" or u8(one.sort) > u8(Sessions.Sort.platform) or (alone and from.named) { return "" }
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
   let _ = p.string("module")
   let _ = p.string(one.name)
-  let _ = p.string((s.sources.get(one.source) else Sessions.Source()).path)
+  let _ = p.string(from.path)
   let _ = p.word(u32(s.asked))
   let digest = stack([u8; Sha256.digest_bytes])
   Sha256.hash(data = p.text.used(), out = digest)

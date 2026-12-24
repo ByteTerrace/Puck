@@ -1,0 +1,154 @@
+/// The proofs of the lines with `=>` of a module, for the next time that these are settled. The text of the module or
+/// something that it calls is another one then, but most of its lines mean what they meant:
+///
+///     let key = p.key_of(&m, root, limits, &room)
+///     Proofs.ask(kept = p.find(key), log = &log, ...)
+///     p.put(key, log.used(), &room)
+///
+/// A key is of all that a proof follows from: this compiler, the code of the function of an `identity` and of all that
+/// it calls, and what is known of its parameters. What nobody puts in again goes away with the module that had it
+/// ([KeptModules.Made.proofs]).
+module KeptProofs
+import Arenas
+import BitProofs
+import CodeKeys
+import KeptCode
+import Lists
+import Pir
+import PirText
+import Selection
+import Sha256
+import Supplies
+import Texts
+
+const nowhere: u32 = Pir.nowhere
+// The numbers of a key.
+const key_words: u64 = Sha256.digest_bytes / 4
+
+export struct Proofs {
+  kept: [u32]            // Those of the last time: for each function its key, how many numbers its proofs have, and these.
+  made: Lists.List(u32)  /// Those of this time, as the next one gets them.
+  compiler: [u8]
+  names: KeptCode.Keys
+  what: [Selection.Entry]
+  twins: [u32]
+}
+
+/// Begins [p] for the functions of [m], with what [Proofs.made] had the last time as [kept]. [compiler] is the digest
+/// of this compiler, or nothing where [kept] can only be from this process.
+export positional fn begin(p: &Proofs, m: &Pir.Module, kept: [u32], compiler: [u8], room: &Supplies.Supply) {
+  let empty = stack(Proofs)
+  p = empty
+  p.kept = kept
+  p.compiler = compiler
+  p.what = Selection.index(&room, &m)
+  p.twins = CodeKeys.first_twins(&room, &m)
+  CodeKeys.begin(&p.names.names, &m, &room)
+}
+
+/// The key of the proofs of the function [root] of [m] with [limits], or nothing for one that has none.
+export positional fn key_of(
+  p: &Proofs,
+  m: &Pir.Module,
+  root: u32,
+  limits: [BitProofs.Limit],
+  room: &Supplies.Supply,
+) -> [u8] {
+  let more = stack(Lists.List(u32))
+  for k in 0..length(p.compiler) / 4 { room.push(&more, load(u32, p.compiler[4 * k..]) else 0) }
+  room.push(&more, wrap(u32(length(limits))))
+  for one in limits {
+    room.push_all(&more, [one.lane, u8(one.kind), one.tag, u8(one.by), wrap(u32(length(one.known)))])
+    for number in stack([one.low, one.span, one.named]) { put_wide(&room, &more, number) }
+    for number in one.known { put_wide(&room, &more, number) }
+  }
+  return p.names.key_of_reached(&m, p.what, p.twins, root, more.used(), &room)
+}
+
+positional fn put_wide(room: &Supplies.Supply, to: &Lists.List(u32), number: u256) {
+  for part in 0..8u32 { room.push(&to, wrap(u32(number >> (32 * part)))) }
+}
+
+/// The proofs that were put in under [key] the last time, or nothing.
+export positional fn find(p: &Proofs, key: [u8]) -> [u32] {
+  if length(key) != 4 * key_words { return [] }
+  var rest = p.kept
+  while length(rest) > key_words bound nowhere {
+    let end = key_words + 1 + rest[key_words]
+    if all(for k in 0..key_words { rest[k] == load(u32, key[4 * k..]) }) {
+      return rest[key_words + 1..end] else []
+    }
+    rest = rest[end..] else []
+  }
+  return []
+}
+
+/// Puts [proofs] in under [key].
+export positional fn put(p: &Proofs, key: [u8], proofs: [u32], room: &Supplies.Supply) {
+  if length(key) != 4 * key_words { return }
+  for k in 0..key_words { room.push(&p.made, load(u32, key[4 * k..])) }
+  room.push(&p.made, wrap(u32(length(proofs))))
+  room.push_all(&p.made, proofs)
+}
+
+const sample: [u8] = """
+module m
+
+fn @main(%n: u32) -> (u32) effect pure {
+  %a = call @own(%n) -> (u32)
+  return %a
+}
+
+fn @own(%n: u32) -> (u32) effect pure {
+  %a = const u32 7
+  %b = add.wrap %n, %a
+  return %b
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = sample, to = &m, told = &told, from = &room.from)
+  let main = m.find("main") else 0
+  let own = m.find("own") else 0
+  let first = stack(Proofs)
+  first.begin(&m, [], "", &room)
+  let limits = stack([BitProofs.Limit(span = 9)])
+  let one = first.key_of(&m, main, limits, &room)
+  let two = first.key_of(&m, own, limits, &room)
+  let there: [u32] = [5, 6]
+  length(first.find(one)) == 0
+  first.put(one, there, &room)
+  first.put(two, [7], &room)
+  let next = stack(Proofs)
+  next.begin(&m, first.made.used(), "", &room)
+  next.find(next.key_of(&m, main, limits, &room)) == there
+  length(next.find(next.key_of(&m, own, limits, &room))) == 1
+  // What is known of a parameter counts, and so does the compiler.
+  for k in 0..8 {
+    let other = stack([BitProofs.Limit(span = 9)])
+    if k == 0 { other[0].lane = 1 }
+    if k == 1 { other[0].kind = .u8 }
+    if k == 2 { other[0].low = 1 }
+    if k == 3 { other[0].span = 1 << 200 }
+    if k == 4 { other[0].known = [0] }
+    if k == 5 { other[0].tag = 1 }
+    if k == 6 { other[0].by = .u8 }
+    if k == 7 { other[0].named = 1 }
+    length(next.find(next.key_of(&m, main, other, &room))) == 0
+  }
+  length(next.find(next.key_of(&m, main, [], &room))) == 0
+  let other = stack(Proofs)
+  other.begin(&m, first.made.used(), "a digest of thirty-two bytes, or", &room)
+  length(other.find(other.key_of(&m, main, limits, &room))) == 0
+  // One without a key has no proofs, and neither have numbers that end too early.
+  length(other.find("")) == 0
+  next.kept = next.kept[0..10] else []
+  length(next.find(one)) == 0
+}

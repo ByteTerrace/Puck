@@ -12,6 +12,7 @@ import Pir
 import Priced
 import Sessions
 import Shell
+import Shelves
 import Ticked
 import Usage
 import Views
@@ -66,7 +67,7 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   paths[0] = Shell.Path(text = m.room.joined([home, "/src/std"]))
   if not Workspace.give(&m, &library, &s, paths) { return 2 }
   s.asked = .signatures
-  if not s.check() {
+  if not Shelves.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the standard library", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }

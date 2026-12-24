@@ -377,7 +377,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
     }
     if not has or is_within(&w, p) { continue }
     spread(&after, files, &marks)
-    let made = after.check(program = p, only = marks, asked = .signatures)
+    let made = Checkout.checked(&m, &after, p, marks, .signatures)
     if length(made) == 0 {
       w.errors = 1
       return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "") == 0

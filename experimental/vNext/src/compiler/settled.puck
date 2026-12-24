@@ -15,6 +15,7 @@ import Claimed
 import Drawn
 import Edited
 import Equations
+import KeptProofs
 import Lists
 import Merged
 import Pages
@@ -52,7 +53,8 @@ example {
 /// Settles each `identity` of [c]. [m] is its code with that of all it calls, as far as others may take that, and
 /// without anything left open. [code] and [made] are room to work in, and so is [room], which keeps what [failures]
 /// shows. [by] gives what a proof needs until it is done. The interpreter alone tries the inputs, with what the source
-/// says. Returns `false` if the system gives no memory.
+/// says. [proofs], which [KeptProofs.begin] did not see yet, gets what spares the next time the search if it is [kept]
+/// then by the same [compiler]. Returns `false` if the system gives no memory.
 export positional fn run(
   c: &Checking.Checking,
   m: &Pir.Module,
@@ -61,11 +63,15 @@ export positional fn run(
   made: &Edited.Written,
   terms: &[Rules.Term],
   by: &Pages.System,
+  kept: [u32],
+  compiler: [u8],
+  proofs: &KeptProofs.Proofs,
   failures: &Lists.List(Tried.Failure),
 ) -> bool {
   let desk = stack(Arenas.Arena)
   if not desk.open(by = &by, most = 1 << 36) { return false }
-  settle(&c, &m, &room, &code, &made, terms, &desk, &failures)
+  proofs.begin(&m, kept, compiler, &room)
+  settle(&c, &m, &room, &code, &made, terms, &desk, &proofs, &failures)
   desk.close()
   return not room.short and not code.room.short
 }
@@ -89,6 +95,7 @@ positional fn settle(
   made: &Edited.Written,
   terms: &[Rules.Term],
   desk: &Arenas.Arena,
+  proofs: &KeptProofs.Proofs,
   failures: &Lists.List(Tried.Failure),
 ) {
   let rows = Merged.by_symbol(&room, &m)
@@ -111,8 +118,8 @@ positional fn settle(
     let work = stack(Supplies.Supply)
     desk.reset(0)
     work.open(&desk.source)
-    // A store that lasts from one check to the next would give the proofs of the last one here, and take these.
-    let kept: [u32] = []
+    let root = (m.functions.get(row - 1) else Pir.Function()).name
+    let key = proofs.key_of(&m, root, limits.used(), &room)
     let log = stack(Lists.List(u32))
     Proofs.ask(
       &code,
@@ -123,7 +130,7 @@ positional fn settle(
       row - 1,
       terms,
       limits.used(),
-      kept,
+      proofs.find(key),
       &room,
       &asked.lines,
       &asked.numbers,
@@ -133,6 +140,7 @@ positional fn settle(
       room.mark_short()
       return
     }
+    proofs.put(key, log.used(), &room)
     let before = failures.count
     tell_unused(&c, &m, &room, test, asked.verdicts.used(), &failures)
     if any(for nth in 0..asked.verdicts.count { is_open(&asked, nth) }) {
