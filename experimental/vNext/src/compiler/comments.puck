@@ -90,13 +90,7 @@ export positional fn node_of(file: u64, name: [u8]) -> u32 {
 // ---- Links
 
 // Puts the parameters of [item] behind [to], and those of the blocks that it takes.
-positional fn put_params(
-  room: &Supplies.Supply,
-  tree: &Grammar.Tree,
-  item: u32,
-  to: &Lists.List(Offer),
-  goal: Goal,
-) {
+positional fn put_params(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32, to: &Lists.List(Offer), goal: Goal) {
   let whole = tree.node(item)
   for at in wrap(item + 1)..whole.next {
     if tree.kind(at) != .Parameter { continue }
@@ -106,13 +100,7 @@ positional fn put_params(
   }
 }
 
-positional fn put_members(
-  room: &Supplies.Supply,
-  tree: &Grammar.Tree,
-  item: u32,
-  to: &Lists.List(Offer),
-  goal: Goal,
-) {
+positional fn put_members(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32, to: &Lists.List(Offer), goal: Goal) {
   if not has_members(tree.kind(item)) { return }
   let end = tree.node(item).next
   var at = wrap(item + 1)
@@ -127,13 +115,7 @@ positional fn put_members(
 }
 
 // Puts what the module of [goal] declares behind [to], or only what others may name of it.
-positional fn put_items(
-  room: &Supplies.Supply,
-  tree: &Grammar.Tree,
-  to: &Lists.List(Offer),
-  goal: Goal,
-  all: bool,
-) {
+positional fn put_items(room: &Supplies.Supply, tree: &Grammar.Tree, to: &Lists.List(Offer), goal: Goal, all: bool) {
   let kind = tree.kind(goal.top)
   if kind != .Module and kind != .Interface { return }
   let end = tree.node(goal.top).next
@@ -531,14 +513,7 @@ struct Lines { start: u32 = 0 end: u32 = 0 count: u32 = 0 }
 positional fn stands(of: [bool], at: u32) -> bool { return of[at] else false }
 
 // Tells of the lines [of] of `///` before the token [i], if nothing that they could speak of begins or ends there.
-positional fn place(
-  c: &Check,
-  above: &[bool],
-  beside: &[bool],
-  i: u32,
-  is_beside: bool,
-  of: Lines,
-) {
+positional fn place(c: &Check, above: &[bool], beside: &[bool], i: u32, is_beside: bool, of: Lines) {
   if of.count == 0 { return }
   let fits = if is_beside then stands(beside, sat(i - 1)) else stands(above, i)
   if fits { return }

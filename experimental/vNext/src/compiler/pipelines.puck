@@ -677,7 +677,6 @@ export positional fn wait(m: &Machine, s: &State, more: u64) {
   for k in 0..34 { s.ready[k] = s.retired }
 }
 
-
 /// Puts two ways together of which [a] is the later one: it waits for what is ready later in either, and knows what
 /// both know.
 export positional fn join(m: &Machine, a: &State, b: &State) {

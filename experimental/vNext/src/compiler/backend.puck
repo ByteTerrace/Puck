@@ -25,7 +25,6 @@ import Unused
 import Values
 import Views
 
-
 // The addresses that each arena of a bench begins with.
 const first_worked: u64 = 1 << 26
 

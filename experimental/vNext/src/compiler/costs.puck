@@ -53,7 +53,6 @@ const deep: u32 = 16
 const always: u64 = 1 << 31
 const least: u64 = always / 64
 
-
 // Picoseconds until a helper that sleeps begins its part of a loop on several cores.
 const waking: u64 = 10000000
 

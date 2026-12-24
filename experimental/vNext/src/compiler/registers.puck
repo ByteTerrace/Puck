@@ -791,8 +791,8 @@ positional fn solve_all(w: &Work, to: &Choice) {
 }
 
 /// Chooses the places of the values of `f` into `to`, in room from `from`. Where values go to the frame, it tries the
-/// steps in the order of [Schedules.reorder] too, and keeps that if they are used there half as often at most. On a
-/// Zen 2 a smaller gain did not make up for the last lane of a vector that began later.
+/// steps in the order of [Schedules.reorder] too, and keeps that if they are used there half as often at most. On a Zen
+/// 2 a smaller gain did not make up for the last lane of a vector that began later.
 export positional fn choose(f: &Machine.Function, to: &Choice, from: &Memory.Source) {
   solve(&f, &to, &from)
   if to.fault != .none or to.spilled == 0 or length(f.steps) > most_reordered { return }
