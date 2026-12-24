@@ -5492,15 +5492,15 @@ positional fn nested_strides(
   if kind == .Group and c.count(node) == 1 { return strides(&c, c.part(node, 0), times) }
   if kind == .Number {
     let value = literal(&c, node)
-    if value.gives != .whole and value.gives != .number { return none }
-    return sat(value.range.low * times)
+    if value.upper != 0 or (value.gives != .whole and value.gives != .number) { return none }
+    return value.range.low * times else none
   }
   if kind == .Name or kind == .Select {
     let means = c.meaning(c.name(c.word(node, 0))).means
     if kind == .Name and (means == .constant or means == .lanes) {
       let value = named(&c, node, Checking.Want())
-      if value.gives != .whole and value.gives != .number { return none }
-      return sat(value.range.low * times)
+      if value.upper != 0 or (value.gives != .whole and value.gives != .number) { return none }
+      return value.range.low * times else none
     }
     let place = Records.place(&c, node)
     if place.locals.count != 1 or not place.type.kind.is_integer() { return none }
@@ -5516,16 +5516,16 @@ positional fn nested_strides(
     if text == "*" {
       let is_first = c.kind(left) == .Number
       if not is_first and c.kind(right) != .Number { return none }
-      return strides(
-        &c,
-        if is_first then right else left,
-        sat(times * literal(&c, if is_first then left else right).range.low),
-      )
+      let scale = literal(&c, if is_first then left else right)
+      if scale.upper != 0 { return none }
+      let by: i256 = times * scale.range.low else { return none }
+      return strides(&c, if is_first then right else left, by)
     }
     if text != "+" and text != "-" { return none }
     let a = strides(&c, left, times) else { return none }
+    if text == "-" and times == least(i256) { return none }
     let b = strides(&c, right, if text == "+" then times else sat(0 - times)) else { return none }
-    return sat(a + b)
+    return a + b else none
   }
   if kind == .Invoke and c.kind(c.part(node, 0)) == .Name and c.count(c.part(node, 1)) == 1 {
     let to = c.kind_named(node)

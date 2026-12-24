@@ -344,7 +344,8 @@ export positional fn beside(d: &Draft.Draft, value: u32, nth: u32 in 0..2, above
   }
   let kind = d.code.type(value).kind
   // One that wraps in case nobody asks for it is a sum all the same where its operands leave it in its type.
-  let is_exact = step.mode == .proved or (is_sum(op) and Bounds.fits(op, Bounds.result(op, a, b), kind, a, b))
+  let is_exact = step.mode == .proved
+      or (is_sum(op) and Bounds.fits(op, Bounds.made(op, a, kind, b, kind), kind, a, b))
   let is_known = not b.goes_on(kind)
   if op == .add and is_exact and (is_known or not above) {
     return Term(own, if above then sat(0 - b.high) else b.low)
@@ -1361,15 +1362,23 @@ export positional fn wrote_all(l: &Learned, d: &Draft.Draft) {
 }
 
 // How many bytes each that the name [name] counts is worth in all of [strides].
-positional fn sum(strides: [Stride], name: u32) -> i256 {
+positional fn sum(strides: [Stride], name: u32) -> i256? {
   var all: i256 = 0
-  for one in strides { if one.name == name { all = sat(all + one.times) } }
+  for one in strides { if one.name == name { all = all + one.times else { return none } } }
   return all
 }
 
-positional fn further(l: &Learned, d: &Draft.Draft, from: Bounds.Range, by: Stride, times: i256) -> Bounds.Range {
+// A negative stride needs the true upper end for its lower bound. Nor may a later stride
+// bring an overflowed distance back into range and make two equal addresses look apart.
+positional fn further(l: &Learned, d: &Draft.Draft, from: Bounds.Range, by: Stride, times: i256) -> Bounds.Range? {
   if times == 0 { return from }
-  return Bounds.result(.add, from, Bounds.result(.multiply, l.range(&d, by.value), Bounds.exactly(times)))
+  let range = l.range(&d, by.value)
+  if range.goes_on(d.code.type(by.value).kind) { return none }
+  let a = Bounds.number(.multiply, range.low, times) else { return none }
+  let b = Bounds.number(.multiply, range.high, times) else { return none }
+  let low: i256 = from.low + min(a, b) else { return none }
+  let high: i256 = from.high + max(a, b) else { return none }
+  return Bounds.between(low, high)
 }
 
 positional fn is_outside(l: &Learned, name: u32) -> bool {
@@ -1381,18 +1390,24 @@ positional fn are_apart(l: &Learned, d: &Draft.Draft, a: Spot, size: u32, b: Spo
   let is_near = (a.root == l.state and l.is_outside(b.root)) or (b.root == l.state and l.is_outside(a.root))
   if l.state != 0 and is_near { return true }
   if a.root == 0 or a.root != b.root or a.value != b.value { return false }
-  var between = Bounds.exactly(sat(a.past - b.past))
+  let distance: i256 = a.past - b.past else { return false }
+  var between = Bounds.exactly(distance)
   let ours = l.strides_of(a)
   let theirs = l.strides_of(b)
   for k in 0..length(ours) {
     let own = ours[k]
     if any(for m in 0..k { ours[m].name == own.name }) { continue }
-    between = l.further(&d, between, own, sat(sum(ours, own.name) - sum(theirs, own.name)))
+    let left = sum(ours, own.name) else { return false }
+    let right = sum(theirs, own.name) else { return false }
+    let times: i256 = left - right else { return false }
+    between = l.further(&d, between, own, times) else { return false }
   }
   for k in 0..length(theirs) {
     let own = theirs[k]
     if any(for m in 0..k { theirs[m].name == own.name }) or any(for one in ours { one.name == own.name }) { continue }
-    between = l.further(&d, between, own, sat(0 - sum(theirs, own.name)))
+    let right = sum(theirs, own.name) else { return false }
+    let times: i256 = 0 - right else { return false }
+    between = l.further(&d, between, own, times) else { return false }
   }
   return sat(between.high + size) <= 0 or between.low >= other
 }
