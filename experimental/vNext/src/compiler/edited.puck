@@ -948,7 +948,7 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
-/// changed it. It does so if [now] says so, and else once there are half as many steps again as the last time. No view
+/// changed it. It does so if [now] says so, and else once there are a quarter more steps than the last time. No view
 /// of the code of [m] is good behind it.
 export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
   if not now and m.steps.count < c.full { return }
@@ -961,5 +961,5 @@ export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
   pack(&c, functions, .distances, &m.distances)
   pack(&c, functions, .fillers, &m.fillers)
   pack(&c, functions, .names, &m.names)
-  c.full = sat(m.steps.count + m.steps.count / 2)
+  c.full = sat(m.steps.count + m.steps.count / 4)
 }

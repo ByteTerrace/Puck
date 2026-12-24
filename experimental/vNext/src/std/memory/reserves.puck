@@ -33,32 +33,24 @@ const most_bytes: u64 = 1 << 32
 
 /// Blocks that are given back one by one if they are large, and else together.
 export struct Reserve {
-  /// Where small blocks lie. It is the first field, so [Arenas.root] can put a struct that begins with a reserve into the
-  /// memory of that ([begin]).
+  /// Where small blocks lie.
   small: Arenas.Arena
   /// Pass this source to `room`. It points back to the reserve, so keep that at a fixed address while open.
   source: Memory.Source
   /// Backing [Pages.System] pointer, or `null` when closed.
   by: ptr
-  /// One for each large block, which is all that it has. The closed ones are free. They lie in [small].
+  /// One for each large block, which is all that it has. The closed ones are free. They lie at the start of [small].
   ranges: &[Arenas.Arena]
-  /// What [reset] leaves of [small].
-  first: u64 in 0..=Pages.most = 0
 }
 
 /// Opens [of] with memory from [by], which has to stay at a fixed address until [close]. Returns `false` if the system
 /// gives none.
 export fn open(of: &Reserve, by: &Pages.System) -> bool {
   if not of.small.open(by = &by, most = 1 << 36) { return false }
-  if of.begin(by = &by) { return true }
-  of.small.close()
-  return false
-}
-
-/// Does the same where [small] is open already, as in what [Arenas.root] returns. What lies there stays until [close].
-export fn begin(of: &Reserve, by: &Pages.System) -> bool {
-  of.ranges = room([Arenas.Arena; most_ranges], &of.small.source) else { return false }
-  of.first = of.small.mark()
+  of.ranges = room([Arenas.Arena; most_ranges], &of.small.source) else {
+    of.small.close()
+    return false
+  }
   of.source = Memory.Source(
     take = address(take),
     resize = address(resize),
@@ -110,10 +102,10 @@ export fn resize(of: &Reserve, at: ptr, had: u64, bytes: u64) -> ptr {
 export fn reset(of: &Reserve) {
   let ranges = of.ranges
   for k in 0..length(ranges) { ranges[k].close() }
-  of.small.reset(of.first)
+  of.small.reset(length(ranges) * size(Arenas.Arena))
 }
 
-/// Closes [of] and gives back all of its memory, with [of] itself if it lies in that. Every view of it faults.
+/// Closes [of] and gives back all of its memory. Every view of it faults.
 export fn close(of: &Reserve) {
   let ranges = of.ranges
   for k in 0..length(ranges) { ranges[k].close() }
