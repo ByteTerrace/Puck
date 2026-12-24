@@ -3,8 +3,9 @@
 /// Structured code joins the arms of a choice, or the ways out of a loop, before it tests which one it took. On the
 /// path from one arm that value is a constant or a comparison that was just made: the arm goes where the test would
 /// send it, or makes the comparison its own jump (Mueller and Whalley, Avoiding Conditional Branches by Code
-/// Replication, PLDI 1995). A path passes over labels, copies and tests alone, and so repeats nothing but the copies
-/// that are still read. It never passes the head of a loop, which would then have two.
+/// Replication, PLDI 1995). A path passes over labels, copies and tests alone, and over what turns a truth value that
+/// it knows, and so repeats nothing but the copies that are still read. It never passes the head of a loop, which would
+/// then have two.
 module Shortcuts
 import BitSets
 import Lists
@@ -336,6 +337,10 @@ positional fn follow(s: &Search, from: u32, place: u32, taken: bool) -> Way {
       for u in r.uses(o) { r.supply.push(&s.given, s.now(u)) }
       for k in 0..o.defines { s.hold(r.define(o, k), s.given.get(k) else Revisions.no_operand) }
       sat(at += 1)
+    } else if o.code == .unary and o.op == .complement and o.kind == .bool {
+      let known = s.constant(r.use(o, 0), from, taken) else { return best }
+      s.hold(r.define(o, 0), Revisions.number(if known == 0 then 1 else 0))
+      sat(at += 1)
     } else if o.code == .compare or o.code == .select or o.code == .jump_unless {
       let holds = answered(o, r.uses(o), (u) { s.constant(u, from, taken) }) else {
         if o.code != .jump_unless or taken { return best }
@@ -488,7 +493,18 @@ positional fn keep_reached(r: &Revisions.Revision) -> bool {
       if Operations.what_of(o.code).leaves() { break }
     }
   }
-  for i: u32 in 0..n { if not reached[i] { r.drop(i) } }
+  // Nor is a label needed that nothing goes to, which would keep apart what stands in front of it and behind.
+  let goes: &[bool] = r.supply.zeros(r.labels)
+  if length(goes) != r.labels { return false }
+  for i: u32 in 0..n {
+    let o = r.at(i)
+    if reached[i] and Operations.what_of(o.code).jumps() { goes[o.number] = true else { return false } }
+  }
+  for i: u32 in 0..n {
+    let o = r.at(i)
+    let idle = o.code == .label and o.turns == 0 and o.traits == .none and not (goes[o.number] else true)
+    if not reached[i] or idle { r.drop(i) }
+  }
   r.sweep()
   return true
 }

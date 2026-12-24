@@ -19,18 +19,22 @@ const reach: u32 = 48
 export positional fn run(r: &Revisions.Revision) -> bool {
   if not r.begin() { return false }
   r.count_reads()
+  choose_same(&r)
   drop_unread(&r)
   // Backwards, so that a load has gone to its reader before those in front of it ask whether they may pass it.
   let n = r.operations.count
   for back in 0..n {
     let i: u32 = n - 1 - back
     if r.is_gone(i) { continue }
+    ask_itself(&r, i)
     test_bits(&r, i)
     round_word(&r, i)
     round_pair(&r, i)
     accumulate(&r, i)
     update(&r, i)
-    without(&r, i)
+    single_bits(&r, i)
+    absolute(&r, i)
+    sum(&r, i)
     halve(&r, i)
     count_shift(&r, i)
     checksum(&r, i)
@@ -106,6 +110,55 @@ positional fn is_between(u: Operations.Operand, low: u64, high: u64) -> bool {
 
 // ---- what becomes one operation
 
+// What asks whether a truth value holds that a comparison gives, or the opposite of one, makes the comparison itself, if
+// nothing else reads the value.
+positional fn ask_itself(r: &Revisions.Revision, i: u32) {
+  for _ in 0..reach {
+    let o = r.at(i)
+    if (o.code != .jump_unless and o.code != .select and o.code != .compare)
+        or o.traits & (.tests | .bit) != .none
+        or (o.op != .equal and o.op != .unequal)
+        or Operations.compares(o) != .bool
+        or not Revisions.is(r.use(o, 1), 0) {
+      return
+    }
+    let u = r.use(o, 0)
+    let at = giver(&r, i, u) else { return }
+    let own = r.at(at)
+    var made = o
+    if own.code == .unary and own.op == .complement and own.kind == .bool {
+      let x = r.use(own, 0)
+      if x.value < 0 or is_written(&r, at, i, x) { return }
+      made = r.with(o, [x, Revisions.number(0), r.use(o, 2), r.use(o, 3)])
+      made.uses = o.uses
+      made.op = o.op.opposite()
+    } else if own.code == .moves {
+      // It goes on with what the value is a copy of.
+      let x = r.use(own, r.defines_at(own, u.value) else 0)
+      if x.value < 0 or r.read(x.value) != 1 or is_written(&r, at, i, x) { return }
+      made = r.with(o, [x, Revisions.number(0), r.use(o, 2), r.use(o, 3)])
+      made.uses = o.uses
+      if r.keep(at, (v) { v != u.value }) != 0 {
+        r.set(i, made)
+        continue
+      }
+    } else if own.code == .compare and own.kind != .float32 {
+      if any(for x in r.uses(own) { is_written(&r, at, i, x) }) { return }
+      made.first = r.operands.count
+      made.uses = sat(u32(i64(own.uses) + o.uses - 2))
+      for k in 0..o.defines { r.put(Operations.Operand(value = r.define(o, k))) }
+      for k in 0..own.uses { r.put(r.use(own, k)) }
+      for k in 2..o.uses bound 8 { r.put(r.use(o, k)) }
+      if o.code == .select { made.from = own.kind } else { made.kind = own.kind }
+      made.op = if o.op == .unequal then own.op else own.op.opposite()
+    } else {
+      return
+    }
+    r.drop(at)
+    r.set(i, made)
+  }
+}
+
 // x & y compared with 0 tests the bits.
 positional fn test_bits(r: &Revisions.Revision, i: u32) {
   let o = r.at(i)
@@ -115,24 +168,78 @@ positional fn test_bits(r: &Revisions.Revision, i: u32) {
       or (o.op != .equal and o.op != .unequal)
       or kind == .float32
       or Revisions.is_pair(kind)
-      or not Revisions.is(r.use(o, 1), 0) {
+      or r.use(o, 1).value != Operations.constant {
     return
   }
   let at = giver(&r, i, r.use(o, 0)) else { return }
   let bits = r.at(at)
-  if bits.code != .arithmetic or bits.op != .bits_and or bits.defines != 1 { return }
-  let a = r.use(bits, 0)
-  let b = r.use(bits, 1)
-  if a.value == Operations.constant and b.value == Operations.constant { return }
+  if bits.code != .arithmetic or bits.op != .bits_and or bits.defines != 1 or bits.number != 0 { return }
+  let turned = r.use(bits, 0).value == Operations.constant
+  let a = r.use(bits, if turned then 1 else 0)
+  let b = r.use(bits, if turned then 0 else 1)
+  if a.value == Operations.constant { return }
+  // Compared with the one bit that it can have, it asks the opposite.
+  let other = r.use(o, 1)
+  let turns = other.value == Operations.constant and other.number != 0
+  if turns and (not Revisions.same(other, b) or popcount(b.number) != 1) { return }
+  if not turns and not Revisions.is(other, 0) { return }
   if is_written(&r, at, i, a) or is_written(&r, at, i, b) { return }
-  let turned = a.value == Operations.constant
+  // `blsr` tells by itself whether it leaves anything. A jump goes with `test` as one operation, and with that not.
+  if not turns and o.code != .jump_unless and lowest_of(&r, at) != none { return }
+  let asked = asked_of(&r, at, a, b)
+  if asked.first != Machine.nothing {
+    if is_written(&r, asked.first, i, asked.of) or is_written(&r, asked.first, i, asked.by) { return }
+    r.drop(asked.first)
+  }
   r.drop(at)
-  var made = r.with(o, [if turned then b else a, if turned then a else b, r.use(o, 2), r.use(o, 3)])
+  var made = r.with(o, [asked.of, asked.by, r.use(o, 2), r.use(o, 3)])
   made.uses = o.uses
-  made.traits = made.traits | .tests
+  made.traits = made.traits | asked.how
+  if turns { made.op = o.op.opposite() }
   if o.code == .select { made.from = bits.kind } else { made.kind = bits.kind }
   r.set(i, made)
 }
+
+// What the bits that `of` and `by` share are asked for: those of a mask, or the one of a number ([Operations.Trait]). The
+// operation `first`, if there is one, is needed no more.
+struct Asked {
+  of: Operations.Operand
+  by: Operations.Operand
+  how: Operations.Trait = .tests
+  first: u32 = Machine.nothing
+}
+
+// The best way to ask whether `a & b`, which operation `at` works out, is zero. `bt` takes the number of the bit where
+// that is in a register, or where `test` cannot hold the mask.
+positional fn asked_of(r: &Revisions.Revision, at: u32, a: Operations.Operand, b: Operations.Operand) -> Asked {
+  let kind = r.at(at).kind
+  for turn in 0..2 {
+    let one = if turn == 0 then a else b
+    let other = if turn == 0 then b else a
+    let by = shifted(&r, at, one, kind, 1) else { continue }
+    let number = r.use(r.at(by), 1)
+    if other.value >= 0 and number.value >= 0 { return Asked(of = other, by = number, how = .bit, first = by) }
+  }
+  if b.value != Operations.constant or popcount(b.number) != 1 { return Asked(of = a, by = b) }
+  // Bit `n` of `x` is the lowest one of `x >> n`.
+  if b.number == 1 {
+    if let by = arithmetic(&r, at, a, kind, .shift_right) {
+      let of = r.use(r.at(by), 0)
+      let number = r.use(r.at(by), 1)
+      if of.value >= 0 and number.value >= 0 { return Asked(of = of, by = number, how = .bit, first = by) }
+      if of.value >= 0 and number.value == Operations.constant and number.number < 64 {
+        let mask = 1u64 << number.number
+        return if mask <= most_tested then Asked(of = of, by = Revisions.number(mask), first = by)
+            else Asked(of = of, by = number, how = .bit, first = by)
+      }
+    }
+  }
+  if b.number <= most_tested { return Asked(of = a, by = b) }
+  return Asked(of = a, by = Revisions.number(tzcnt(b.number)), how = .bit)
+}
+
+// The greatest mask of one bit that `test` holds in its 4 bytes, for a word too.
+const most_tested: u64 = 1 << 31
 
 // Whether `number` is what rounds to the nearest where a shift by `count` follows, less one half step.
 positional fn rounds(number: Operations.Operand, count: Operations.Operand) -> bool {
@@ -265,23 +372,314 @@ positional fn update(r: &Revisions.Revision, i: u32) {
 // The offset of an address and its scale.
 const greatest_past: u64 = (1 << 40) - 1
 
-// ~a & b.
-positional fn without(r: &Revisions.Revision, i: u32) {
+// ---- single bits
+
+// All bits of a number of this kind.
+positional fn all_of(kind: Kinds.Kind) -> u64 { return greatest(u64) >> ((64 - 8 * u32(Kinds.bytes(of = kind))) & 63) }
+
+// Whether [Operations.Code.bits] works on numbers of this kind: what lies above them is zero, or there is nothing.
+positional fn has_bits(kind: Kinds.Kind) -> bool {
+  return kind == .u64 or kind == .i64 or kind == .u32 or kind == .u16 or kind == .u8
+}
+
+// Where the operand `u` of operation `i` is worked out as `one` shifted up, if nothing else reads it.
+positional fn shifted(r: &Revisions.Revision, i: u32, u: Operations.Operand, kind: Kinds.Kind, one: u64) -> u32? {
+  let at = arithmetic(&r, i, u, kind, .shift_left) else { return none }
+  return if Revisions.is(r.use(r.at(at), 0), one) then at else none
+}
+
+// Whether `o` takes 1 away from its first operand.
+positional fn takes_one(r: &Revisions.Revision, o: Operations.Operation) -> bool {
+  let by = r.use(o, 1)
+  return o.code == .arithmetic
+      and o.mode != .saturate
+      and o.number == 0
+      and ((o.op == .subtract and Revisions.is(by, 1)) or (o.op == .add and Revisions.is(by, all_of(o.kind))))
+}
+
+// Whether `o` is the opposite of `x`.
+positional fn is_opposite(r: &Revisions.Revision, o: Operations.Operation, x: Operations.Operand) -> bool {
+  if o.code == .unary { return o.op == .negate and Revisions.same(r.use(o, 0), x) }
+  return o.code == .arithmetic
+      and o.op == .subtract
+      and o.mode != .saturate
+      and o.number == 0
+      and Revisions.is(r.use(o, 0), 0)
+      and Revisions.same(r.use(o, 1), x)
+}
+
+// What [Operations.Bit] does to `of`, with the operations `first` and `second` that are needed no more.
+struct Found {
+  bit: Operations.Bit
+  of: Operations.Operand
+  by: Operations.Operand = Revisions.no_operand
+  first: u32 = Machine.nothing
+  second: u32 = Machine.nothing
+}
+
+// x & (x - 1), x & -x or x ^ (x - 1), if that is what operation `i` does. A number with a sign and fewer than 8 bytes has
+// it above itself too, where only `x - 1` without a wrap goes on in the same way.
+positional fn lowest_of(r: &Revisions.Revision, i: u32) -> Found? {
   let o = r.at(i)
-  if o.code != .arithmetic or o.op != .bits_and or o.number != 0 { return }
-  if o.kind != .u64 and o.kind != .i64 and o.kind != .u32 { return }
-  if any(for u in r.uses(o) { u.value == Operations.constant or Operations.is_memory(u) }) { return }
+  let whole = Kinds.bytes(of = o.kind) == 8 or o.kind == .u32
+  if o.code != .arithmetic or not Kinds.is_integer(of = o.kind) or Revisions.is_pair(o.kind) { return none }
+  if o.op != .bits_and and not (o.op == .bits_xor and whole) { return none }
   for slot in 0..2u32 {
-    let at = giver(&r, i, r.use(o, slot)) else { continue }
+    let x = r.use(o, slot)
+    let at = giver(&r, i, r.use(o, 1 - slot)) else { continue }
     let own = r.at(at)
+    if x.value < 0 or own.kind != o.kind or is_written(&r, at, i, x) { continue }
+    if own.mode != .proved and not has_bits(o.kind) { continue }
+    if takes_one(&r, own) and Revisions.same(r.use(own, 0), x) {
+      return Found(bit = if o.op == .bits_and then .clear_lowest else .up_to_lowest, of = x, first = at)
+    }
+    if o.op == .bits_and and is_opposite(&r, own, x) { return Found(bit = .lowest, of = x, first = at) }
+  }
+  return none
+}
+
+// How many ones operation `at` gives, from the lowest bit on: `(1 << n) - 1`, `~(-1 << n)`, or `-1 >> (w - n)` with all
+// `w` bits. `first` is the operation that worked out a part of that.
+positional fn ones_of(r: &Revisions.Revision, at: u32) -> Found? {
+  let o = r.at(at)
+  let all = all_of(o.kind)
+  if not has_bits(o.kind) { return none }
+  var by = Machine.nothing
+  if takes_one(&r, o) {
+    by = shifted(&r, at, r.use(o, 0), o.kind, 1) else { return none }
+  } else if o.code == .unary and o.op == .complement {
+    by = shifted(&r, at, r.use(o, 0), o.kind, all) else { return none }
+  } else if o.code == .arithmetic and o.op == .shift_right and o.kind != .i64 and Revisions.is(r.use(o, 0), all) {
+    by = giver(&r, at, r.use(o, 1)) else { return none }
+    let less = r.at(by)
+    let takes = less.code == .arithmetic and less.op == .subtract and less.mode != .saturate and less.number == 0
+    if not takes or not Revisions.is(r.use(less, 0), popcount(all)) { return none }
+  } else {
+    return none
+  }
+  let count = r.use(r.at(by), 1)
+  if count.value < 0 or is_written(&r, by, at, count) { return none }
+  return Found(bit = .low, of = Revisions.number(all), by = count, first = by)
+}
+
+// The cycles until the operand `u` of operation `i` is there, from where its block begins: by at most `left` operations
+// that make it one after another. What comes from outside is there at once.
+positional fn ready(
+  r: &Revisions.Revision,
+  i: u32,
+  u: Operations.Operand,
+  left: u32 in 0..=4,
+) -> u32 depth 5 bound 65536 {
+  if u.value < 0 or left == 0 { return 0 }
+  for back in 1..=reach {
+    if back > i { return 0 }
+    let k = i - back
+    if r.is_gone(k) { continue }
+    let o = r.at(k)
+    if r.defines_at(o, u.value) == none {
+      if o.code == .label or o.code == .jump or o.code == .leave or o.code == .fault { return 0 }
+      continue
+    }
+    if o.code == .moves or o.code == .parameters { return 0 }
+    var most: u32 = 0
+    for own in r.uses(o) { most = max(most, ready(&r, k, own, left - 1)) }
+    let slow = o.code == .divide or o.code == .call or o.code == .atomic
+    return sat(most + (if slow then 12u32 else if o.code == .load then 4 else if o.op == .multiply then 3 else 1))
+  }
+  return 0
+}
+
+// Whether `bts`, `btr` and `btc` give `x` with bit `n` changed as soon as a shift and `or` do. They take two cycles from
+// both, where `or` takes one from `x`: so `x` has to be there no later than `n`, and not come from the last turn of a
+// loop, which would then take longer.
+positional fn is_early(r: &Revisions.Revision, i: u32, x: Operations.Operand, n: Operations.Operand) -> bool {
+  if any(for o in r.operations.used() { o.code == .moves and r.defines_at(o, x.value) != none }) { return false }
+  return ready(&r, i, x, 4) <= ready(&r, i, n, 4)
+}
+
+// What operation `i` does to bits by one instruction.
+positional fn found_at(r: &Revisions.Revision, i: u32) -> Found? {
+  let o = r.at(i)
+  if let found = lowest_of(&r, i) { return found }
+  if not has_bits(o.kind) { return none }
+  if let found = ones_of(&r, i) { return found }
+  if o.code != .arithmetic or (o.op != .bits_and and o.op != .bits_or and o.op != .bits_xor) { return none }
+  for slot in 0..2u32 {
+    let x = r.use(o, slot)
+    let other = r.use(o, 1 - slot)
+    if o.op == .bits_and {
+      if let found = field_of(&r, i, x, other) { return found }
+    }
+    if x.value < 0 { continue }
+    if o.op != .bits_and {
+      let at = shifted(&r, i, other, o.kind, 1) else { continue }
+      let n = r.use(r.at(at), 1)
+      if n.value < 0 or is_written(&r, at, i, n) or not is_early(&r, i, x, n) { continue }
+      return Found(bit = if o.op == .bits_or then .set else .flip, of = x, by = n, first = at)
+    }
+    let at = giver(&r, i, other) else { continue }
+    let own = r.at(at)
+    if own.kind != o.kind { continue }
+    if let found = ones_of(&r, at) {
+      if is_written(&r, at, i, found.by) { continue }
+      return Found(bit = .low, of = x, by = found.by, first = found.first, second = at)
+    }
+    if own.code != .unary or own.op != .complement { continue }
+    if let by = shifted(&r, at, r.use(own, 0), o.kind, 1) {
+      let n = r.use(r.at(by), 1)
+      if n.value >= 0 and not is_written(&r, by, i, n) and is_early(&r, i, x, n) {
+        return Found(bit = .clear, of = x, by = n, first = by, second = at)
+      }
+    }
     let a = r.use(own, 0)
-    if own.code != .unary or own.op != .complement or own.kind != o.kind or a.value < 0 { continue }
-    if is_written(&r, at, i, a) { continue }
+    // On fewer bytes the complement has bits above them.
+    if a.value < 0 or Kinds.bytes(of = o.kind) < 4 or is_written(&r, at, i, a) { continue }
+    return Found(bit = .without, of = a, by = x, first = at)
+  }
+  return none
+}
+
+// (x >> n) & mask for the lowest bits, where both are numbers: `bextr` takes the place of a shift and an `and` that
+// holds its mask in 4 bytes or more. Behind the shift `movzx` or `mov` takes 1, 2 and 4 bytes.
+positional fn field_of(r: &Revisions.Revision, i: u32, x: Operations.Operand, mask: Operations.Operand) -> Found? {
+  let kind = r.at(i).kind
+  let bits = mask.number
+  if mask.value != Operations.constant or bits < 0x80 or bits & wrap(bits + 1) != 0 { return none }
+  if bits == 0xFF or bits == 0xFFFF or bits == 0xFFFFFFFF { return none }
+  let at = arithmetic(&r, i, x, kind, .shift_right) else { return none }
+  let of = r.use(r.at(at), 0)
+  let by = r.use(r.at(at), 1)
+  let count = popcount(bits)
+  if of.value < 0 or by.value != Operations.constant or is_written(&r, at, i, of) { return none }
+  if by.number + count > 8 * u64(Kinds.bytes(of = kind)) { return none }
+  return Found(bit = .field, of = of, by = Revisions.number(by.number | (u64(count) << 8)), first = at)
+}
+
+// Makes one operation of those that work on single bits.
+positional fn single_bits(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if o.defines != 1 or o.mode == .saturate or o.number != 0 { return }
+  let found = found_at(&r, i) else { return }
+  if found.first != Machine.nothing { r.drop(found.first) }
+  if found.second != Machine.nothing { r.drop(found.second) }
+  var made = r.with(o, [found.of, found.by])
+  if found.by.value == Revisions.no_operand.value { made.uses = 1 }
+  made.code = .bits
+  made.bit = found.bit
+  r.set(i, made)
+}
+
+// ---- numbers
+
+// The greater one of x and -x, which `neg` tells by its flags.
+positional fn absolute(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if o.code != .arithmetic or o.op != .greatest or not Kinds.is_signed(of = o.kind) or Revisions.is_pair(o.kind) {
+    return
+  }
+  for slot in 0..2u32 {
+    let x = r.use(o, slot)
+    let at = giver(&r, i, r.use(o, 1 - slot)) else { continue }
+    let own = r.at(at)
+    if x.value < 0 or own.kind != o.kind or not is_opposite(&r, own, x) or is_written(&r, at, i, x) { continue }
+    if own.mode != .proved and o.kind != .i64 { continue }
     r.drop(at)
-    var made = r.with(o, [a, r.use(o, 1 - slot)])
-    made.number = 1
+    var made = r.with(o, [x])
+    made.code = .unary
+    made.op = .absolute
     r.set(i, made)
     return
+  }
+}
+
+// The parts of an address that a sum is, and the operations that are needed no more.
+struct Sum {
+  of: Operations.Operand
+  index: Operations.Operand
+  scale: u64 = 1
+  past: i64 = 0
+  first: u32 = Machine.nothing
+  second: u32 = Machine.nothing
+}
+
+// Whether the sum `o` is that of whole registers: it is one, or both it and all that it adds up fit their kind.
+positional fn is_whole_sum(o: Operations.Operation) -> bool {
+  if o.code != .arithmetic or o.mode == .saturate or o.number != 0 { return false }
+  return o.kind == .u64 or o.kind == .i64 or (o.kind == .u32 and o.mode == .proved)
+}
+
+// The number that `o` adds to its first operand, if `lea` can hold it.
+positional fn added(r: &Revisions.Revision, o: Operations.Operation) -> i64? {
+  let by = r.use(o, 1)
+  if (o.op != .add and o.op != .subtract) or by.value != Operations.constant { return none }
+  let own: i64 = wrap(by.number)
+  if own <= least(i32) or own > greatest(i32) { return none }
+  return if o.op == .add then own else 0 - own
+}
+
+// x + (y << n), and x + y with a number more, are one `lea`. On Zen 2 that takes the two cycles of the two operations.
+positional fn sum(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if not is_whole_sum(o) or o.defines != 1 { return }
+  var found = Sum(of = r.use(o, 0), index = r.use(o, 1))
+  if let past = added(&r, o) {
+    let at = arithmetic(&r, i, found.of, o.kind, .add) else { return }
+    let own = r.at(at)
+    if not is_whole_sum(own) { return }
+    found = Sum(of = r.use(own, 0), index = r.use(own, 1), past = past, first = at)
+  } else if o.op != .add {
+    return
+  } else {
+    for slot in 0..2u32 {
+      let at = arithmetic(&r, i, r.use(o, slot), o.kind, .add) else { continue }
+      let own = r.at(at)
+      let past = added(&r, own) else { continue }
+      if not is_whole_sum(own) { continue }
+      found = Sum(of = r.use(own, 0), index = r.use(o, 1 - slot), past = past, first = at)
+      break
+    }
+  }
+  let end = if found.first == Machine.nothing then i else found.first
+  for turn in 0..2 {
+    let at = arithmetic(&r, end, found.index, o.kind, .shift_left) else {
+      let was = found.of
+      found.of = found.index
+      found.index = was
+      continue
+    }
+    let by = r.use(r.at(at), 1)
+    if not is_between(by, 1, 3) or (o.kind == .u32 and r.at(at).mode != .proved) { break }
+    found.scale = 1u64 << (by.number & 3)
+    found.index = r.use(r.at(at), 0)
+    found.second = at
+    break
+  }
+  if found.of.value < 0 or found.index.value < 0 { return }
+  if found.first == Machine.nothing and found.second == Machine.nothing { return }
+  let gone = stack([found.first, found.second])
+  for at in gone {
+    if at != Machine.nothing and (is_written(&r, at, i, found.of) or is_written(&r, at, i, found.index)) { return }
+  }
+  for at in gone { if at != Machine.nothing { r.drop(at) } }
+  let past: u32 = wrap(u32(found.past))
+  let near = Operations.Operand(value = Operations.memory, number = (2 << 48) | (1 << 40) | (found.scale << 32) | past)
+  var made = r.with(o, [near, found.of, found.index])
+  made.code = .address
+  r.set(i, made)
+}
+
+// A choice between two values that are the same is that value.
+positional fn choose_same(r: &Revisions.Revision) {
+  for i: u32 in 0..r.operations.count {
+    let o = r.at(i)
+    if o.code != .select or o.uses < 2 { continue }
+    let one = r.use(o, o.uses - 1)
+    if not Revisions.same(one, r.use(o, o.uses - 2)) { continue }
+    for u in r.uses(o) { r.count(u.value, -1) }
+    r.count(one.value, 1)
+    var made = r.with(o, [one])
+    made.code = .moves
+    r.set(i, made)
   }
 }
 
@@ -391,7 +789,6 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
             else 0
       }
       if kind == .fixed32 { return if sum then first else 0 }
-      if o.op == .bits_and and o.number == 1 { return second }
       let whole = (size == 8 and kind != .bool) or kind == .u32
       if not whole or not adds(o) or a or b { return 0 }
       return if o.op == .subtract then second else second | first | swapped
@@ -401,13 +798,17 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
     carry { return if o.op == .add then second | first | swapped else second }
     convert { return if o.from == .float32 or Revisions.is_pair(o.from) then 0 else first }
     compare, jump_unless, select {
-      if kind == .float32 or Revisions.is_pair(kind) or size == 2 { return 0 }
+      if kind == .float32 or Revisions.is_pair(kind) or size == 2 or o.traits & .bit != .none { return 0 }
       if b { return first }
       return if size == 1 then 0 else second | first | swapped
     }
     label, jump, turn, moves, parameters, leave, call, unary, load, store, update, atomic, address { return 0 }
     address_of, buffer, divide, multiply_carryless, deposit, extract, packed, enabled_state, fault { return 0 }
     accumulate { return 0 }
+    bits {
+      if size != 8 and kind != .u32 { return 0 }
+      return if o.bit == .without then second else if u8(o.bit) < u8(Operations.Bit.set) then first else 0
+    }
   }
 }
 

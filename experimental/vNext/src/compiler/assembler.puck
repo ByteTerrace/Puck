@@ -14,7 +14,9 @@ export enum What: u8 {
   bind = 2             /// The label [Note.label] is here. A [Note.number] other than 0 says that a loop begins.
   align = 3            /// A loop follows: at 16 bytes, and in one line of 64 if it is at most 40 bytes long.
   load = 4             /// [Note.a] is to hold [Note.number]. Nothing, if it does already.
-  sign = 5             /// The flags are to tell the sign of [Note.a]. Nothing, if they do already.
+  /// The flags are to tell the sign of [Note.a], or only whether it is zero if [Note.member] is 1. Nothing, if they do
+  /// already.
+  sign = 5
 }
 
 /// The place of an operand that lies in memory. A general register is its number, and a vector register that and 16.
@@ -59,6 +61,9 @@ const mov: u8 = first_of("mov")
 const movabs: u8 = first_of("movabs")
 const ret: u8 = first_of("ret")
 const jmp: u8 = first_of("jmp")
+const test: u8 = first_of("test")
+// Of the family of add, which is the first of the rows.
+const with_xor: u8 = 6
 
 positional fn first_of(name: [u8]) -> u8 {
   return first_position(for it in Instructions.rows where it.name == Instructions.letters(name))
@@ -211,8 +216,18 @@ positional fn put_instruction(t: &Tape, r: Instructions.Row, note: Note, f: Fiel
 struct Left {
   numbers: [u64; 16]   // By register the number in it,
   holding: u32         // if its bit is set.
-  sign: u8             // The register whose sign the flags tell, or [Instructions.no_register], and its bytes.
+  sign: u8             // The register whose sign the flags tell, or [Instructions.no_register], and its bytes,
   size: u8
+  zero: bool           // or only whether it is zero.
+}
+
+// Whether the flags already tell what [n] asks of them. What works on 4 bytes leaves zeros above them, and so tells
+// whether all 8 are zero.
+positional fn tells(left: &Left, n: Note) -> bool {
+  let zero = n.member == 1
+  return n.a == left.sign
+      and (zero or not left.zero)
+      and (n.size == left.size or (zero and left.size == 4 and n.size == 8))
 }
 
 // Writes [n] as the first row of its name that it fits, and notes what that leaves behind. Returns where the distance to
@@ -223,38 +238,95 @@ positional fn put_note(t: &Tape, left: &Left, n: Note, vexed: bool) -> u32? {
   for i in n.row..=first.last {
     let r = Instructions.rows[i] else { return none }
     let f = fit(r, n, kinds) else { continue }
-    left.holding = left.holding & ~r.written(n.member, f.reg, f.rm, f.first, f.memory)
+    let written = r.written(n.member, f.reg, f.rm, f.first, f.memory)
+    left.holding = left.holding & ~written
     // What follows a jump or a return is reached through a label alone.
     if n.row == ret { left.holding = 0 }
-    // A move between registers leaves the flags as they are, and arithmetic but cmp tells of its result.
-    if n.row != mov or n.numbered or f.memory or left.sign == n.a {
-      let sums = n.row == 0 and n.member != 7 and n.size >= 4 and n.a != memory
-      left.sign = if sums then n.a else Instructions.no_register
+    let same = n.count == 2 and n.a == n.b and n.a < 16
+    let told = r.left_in_flags(n.member, n.number)
+    if told != .kept {
+      let tells = told == .zero or told == .sign or (same and n.row == test)
+      left.sign = if tells and n.size >= 4 and n.a < 16 then n.a else Instructions.no_register
       left.size = n.size
+      left.zero = told == .zero
+    } else if (written >> (left.sign & 31)) & 1 != 0 {
+      left.sign = Instructions.no_register
+    }
+    if same and n.row == 0 and n.member == with_xor and n.size >= 4 {
+      left.numbers[n.a] = 0
+      left.holding = left.holding | written
     }
     return t.put_instruction(r, n, f, vexed)
   }
   return none
 }
 
-// Puts [number] in the register [to], if it does not hold it yet: in five bytes, in seven with its sign, and otherwise
-// from another register that holds it or in ten.
-positional fn put_load(t: &Tape, left: &Left, to: u8, number: i64) {
+/// Whether the flags behind [notes] tell what [asked], a note that asks for that, wants of them, so that it takes no
+/// instruction there.
+export positional fn tells_behind(notes: [Note], asked: Note) -> bool {
+  for back in 1..=min(most_behind, length(notes)) {
+    let n = notes[length(notes) - back]
+    if n.what == .bind or n.what == .align { return false }
+    if n.what == .jump { continue }
+    let left = stack(Left)
+    left.sign = n.a
+    left.size = n.size
+    if n.what == .sign {
+      left.zero = n.member == 1
+      return tells(&left, asked)
+    }
+    let r = Instructions.rows[n.row] else { return false }
+    let told = if n.what == .load then Instructions.Told.kept else r.left_in_flags(n.member, n.number)
+    if told == .kept {
+      if n.a == asked.a { return false }
+      continue
+    }
+    left.zero = told == .zero
+    return (told == .zero or told == .sign) and n.size >= 4 and tells(&left, asked)
+  }
+  return false
+}
+
+// How many notes back that is looked for.
+const most_behind: u64 = 8
+
+// Whether no instruction from [from] on reads what the flags hold before it. Where the code goes on at a label or behind
+// a jump that asks for them, it takes them to be read. No code takes them along on a jump that asks for nothing.
+positional fn is_unread(notes: [Note], from: u64, left: &Left) -> bool {
+  for k in from..min(sat(from + most_ahead), length(notes)) {
+    let n = notes[k]
+    if n.what == .bind { return false }
+    if n.what == .jump { return n.row == jmp }
+    if n.what == .sign { return not tells(&left, n) }
+    if n.what != .instruction { continue }
+    let r = Instructions.rows[n.row] else { return false }
+    if r.asks_flags(n.member) { return false }
+    let told = r.left_in_flags(n.member, n.number)
+    if told != .kept and told != .some { return true }
+  }
+  return false
+}
+
+// How many notes ahead that is looked for.
+const most_ahead: u64 = 32
+
+// Puts [number] in the register [to], if it does not hold it yet: from another register that holds it, a zero by `xor` if
+// the flags are [unread], and otherwise in five bytes, in seven with its sign or in ten.
+positional fn put_load(t: &Tape, left: &Left, to: u8, number: i64, unread: bool) {
   let bits: u64 = wrap(number)
   var n = Note(number = number, row = mov, size = 8, a = to, count = 1, numbered = true)
   if bits <= greatest(u32) {
     n.size = 4
   } else if number < i64(least(i32)) or number >= 0 {
     n.row = movabs
-    for k: u8 in 0..16 {
-      if (left.holding >> k) & 1 == 1 and left.numbers[k] == bits {
-        n.row = mov
-        n.b = k
-        n.count = 2
-        n.numbered = false
-        break
-      }
-    }
+  }
+  if number == 0 and unread {
+    n = Note(member = with_xor, size = 4, a = to, b = to, count = 2)
+  } else if let k = first(for k: u8 in 0..16 where (left.holding >> k) & 1 == 1 and left.numbers[k] == bits) {
+    n.row = mov
+    n.b = k
+    n.count = 2
+    n.numbered = false
   }
   if (left.holding >> (to & 15)) & 1 == 0 or left.numbers[to & 15] != bits { let _ = t.put_note(&left, n, false) }
   left.numbers[to & 15] = bits
@@ -305,7 +377,7 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
     made.wrong = i + 1
     var field: u32 = 0
     if n.what == .load {
-      t.put_load(&left, n.a, n.number)
+      t.put_load(&left, n.a, n.number, n.number == 0 and is_unread(notes, i + 1, &left))
     } else if n.what == .bind {
       if n.label < length(labels) { labels[n.label] = i }
       left.holding = 0
@@ -315,7 +387,7 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
       // It is the last one so far that goes back to its label.
       let back = labels[n.label] else { return made }
       if back < i and notes[back].what == .bind and notes[back].label == n.label { placed[back].field = i }
-    } else if n.what == .instruction or (n.what == .sign and (n.a != left.sign or n.size != left.size)) {
+    } else if n.what == .instruction or (n.what == .sign and not tells(&left, n)) {
       let beside = t.put_note(&left, n, vexed) else { return made }
       field = sat(beside - begins)
     }

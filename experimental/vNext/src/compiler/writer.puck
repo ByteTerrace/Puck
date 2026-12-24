@@ -24,6 +24,13 @@ export struct Argument {
   other: u8
 }
 
+/// What the flags tell of the first number of a comparison, where the second one is zero.
+export enum Tells: u8 {
+  all = 0              /// All that a comparison does,
+  sign = 1             /// its sign and whether it is zero,
+  zero = 2             /// or the latter alone.
+}
+
 /// A label of a text, and 1, or 0 before it has one.
 export struct Local { label: u32 }
 
@@ -56,7 +63,7 @@ export struct Work {
   written: u8          // The values that it has written, a bit each.
   stands: u32          /// The operation, and 1, whose comparison the flags still tell of, as [flags].
   flags: Notes.Condition
-  signs: bool          /// and whether they tell no more of the first one than its sign and whether it is zero.
+  tells: Tells
   short: u32           /// The operation, and 1, that takes more registers for itself than it asked for.
   locals: [Local; 4]   // The labels of the texts.
   temps: u8            // How many registers the texts named, and how many more a line took, of each kind.
@@ -139,6 +146,18 @@ export positional fn held(w: &Work, k: u8) -> bool {
       and a.register == none_such
       and a.operand.value >= 0
       and w.home(a.operand.value, true).at == .register
+}
+
+// The note that asks the flags for the sign of register `r`, or only whether it is zero if `zero` is 1.
+positional fn sign_of(r: u8, zero: u8, size: u8) -> Assembler.Note {
+  return Assembler.Note(what = .sign, row = test, member = zero, size = max(size, 4), a = r, b = r, count = 2)
+}
+
+/// Whether the flags already tell that argument `k`, a value of `size` bytes in a register, is zero.
+export positional fn tells_zero(w: &Work, k: u8, size: u8) -> bool {
+  if not w.held(k) { return false }
+  let at = w.home(w.args[k & 3].operand.value, true)
+  return Assembler.tells_behind(w.notes.last(), sign_of(at.register, 1, size))
 }
 
 /// Whether argument `k` is a value in vector registers.
@@ -608,8 +627,8 @@ positional fn run_lines(w: &Work, form: u32) {
       if w.args[a].operand.value >= 0 and w.args[b].operand.value >= 0 { w.exchangeable(a, b) }
     } else if l.what == .sign {
       let r = if is_argument(l.a) then w.need(l.a & 3, l.other, true, false) else w.named(l.a)
-      let size = max(if l.traits & .sized != .none then w.size else l.size, 4)
-      if not w.asking { w.notes.add(Assembler.Note(what = .sign, row = test, size = size, a = r, b = r, count = 2)) }
+      let size = if l.traits & .sized != .none then w.size else l.size
+      if not w.asking { w.notes.add(sign_of(r, if l.traits & .member != .none then w.how else 0, size)) }
     } else if l.what == .aside {
       w.aside()
     } else if not w.asking {

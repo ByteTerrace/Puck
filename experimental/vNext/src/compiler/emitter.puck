@@ -127,13 +127,14 @@ positional fn moves(o: Operations.Operation) -> bool {
           or c == .checksum
           or c == .deposit
           or c == .extract
+          or c == .bits
           or c == .packed)
 }
 
 // Whether two selects stand behind each other that compare the same, so that the flags serve both.
 positional fn together(f: &Operations.Function, a: Operations.Operation, b: Operations.Operation) -> bool {
   if a.code != .select or b.code != .select or a.op != b.op or a.from != b.from { return false }
-  if (a.traits ^ b.traits) & .tests != .none { return false }
+  if (a.traits ^ b.traits) & (.tests | .bit) != .none { return false }
   let count: u32 = if a.from == .i128 or a.from == .u128 then 4 else 2
   let first = Operations.used(a, &f)
   let second = Operations.used(b, &f)
@@ -541,8 +542,11 @@ positional fn put_label(k: &Walk) {
   let o = k.w.o
   if o.traits & .loops != .none { n.add(Assembler.Note(what = .align)) }
   if o.traits & .seldom != .none { n.mark(.seldom, 0) }
-  n.mark(.usual, k.w.number)
-  n.bind(wrap(u32(o.number & 0x7FFFFFFF)), o.turns)
+  // Where nothing goes any more, the registers and the flags stay what they were.
+  if o.turns != 0 or (k.targets[o.number] else true) {
+    n.mark(.usual, k.w.number)
+    n.bind(wrap(u32(o.number & 0x7FFFFFFF)), o.turns)
+  }
   if o.number < length(k.placed) and o.number >= 0 { k.placed[o.number] = true }
 }
 

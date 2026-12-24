@@ -22,18 +22,20 @@ import Views
 //   forms too takes that with EVEX for 64 bytes alone. A name gets a `v` in front in the forms `x`, `y`, `e` and `z`.
 // - An instruction writes its first operand if `>` does not name others: fields, `a`, `d` and `s` for rax, rdx and rsp,
 //   and `*` for all.
+// - Last comes what it does to the flags, if anything: with `=` they tell the sign of its first operand and whether that
+//   is zero, with `:` only the latter, with `!` nothing of it, and `~` leaves some of them as they were. `?` reads them.
 //
 // The rows of one name lie together, the one to prefer first: the shorter one, where a number or a distance fits it.
 const lines = [
-  "$a r,m 03+8",
-  "$a m,r 01+8",
-  "$a m,i1 83/+",
-  "$a m,i4 81/+",
-  "$a r1,m1 02+8",
-  "$a m1,r1 00+8",
-  "$a m1,i1 80/+",
-  "$s m,i1 C1/+",
-  "$s m,c1 D3/+",
+  "$a r,m 03+8 =?",
+  "$a m,r 01+8 =?",
+  "$a m,i1 83/+ =?",
+  "$a m,i4 81/+ =?",
+  "$a r1,m1 02+8 =?",
+  "$a m1,r1 00+8 =?",
+  "$a m1,i1 80/+ =?",
+  "$s m,i1 C1/+ =",
+  "$s m,c1 D3/+ ~",
   "mov r,m 8B",
   "mov m,r 89",
   "mov o4,i4 B8",
@@ -52,54 +54,66 @@ const lines = [
   "push o8 50 >s",
   "pop o8 58 >os",
   "xchg m,r 87 >mr",
-  "xadd m,r F0.0FC1 >mr",
-  "cmpxchg m,r F0.0FB1 >ma",
-  "test m,r 85 >",
-  "test m,i4 F7/0 >",
-  "test m1,r1 84 >",
-  "test m1,i1 F6/0 >",
-  "dec m FF/1",
+  "xadd m,r F0.0FC1 >mr!",
+  "cmpxchg m,r F0.0FB1 >ma!",
+  "test m,r 85 >!",
+  "test m,i4 F7/0 >!",
+  "test m1,r1 84 >!",
+  "test m1,i1 F6/0 >!",
+  "dec m FF/1 ~",
   "not m F7/2",
-  "neg m F7/3",
-  "mul m F7/4 >ad",
-  "imul r,m 0FAF",
-  "imul r,m,i1 6B",
-  "imul r,m,i4 69",
-  "imul m F7/5 >ad",
-  "div m F7/6 >ad",
-  "idiv m F7/7 >ad",
+  "neg m F7/3 =",
+  "mul m F7/4 >ad!",
+  "imul r,m 0FAF !",
+  "imul r,m,i1 6B !",
+  "imul r,m,i4 69 !",
+  "imul m F7/5 >ad!",
+  "div m F7/6 >ad!",
+  "idiv m F7/7 >ad!",
   "cdq - 99 >d",
   "cqo - 99 W >d",
-  "bt m,i1 0FBA/4 >",
-  "shld m,r,i1 0FA4",
-  "shrd m,r,i1 0FAC",
+  "bt m,i1 0FBA/4 >~",
+  "bt m,r 0FA3 >~",
+  "bts m,i1 0FBA/5 ~",
+  "bts m,r 0FAB ~",
+  "btr m,i1 0FBA/6 ~",
+  "btr m,r 0FB3 ~",
+  "btc m,i1 0FBA/7 ~",
+  "btc m,r 0FBB ~",
+  "shld m,r,i1 0FA4 ~",
+  "shrd m,r,i1 0FAC ~",
   "shlx r,m,v 66.0F38F7 v",
   "shrx r,m,v F2.0F38F7 v",
   "sarx r,m,v F3.0F38F7 v",
   "rorx r,m,i1 F2.0F3AF0 v",
-  "andn r,v,m 0F38F2 v",
+  "andn r,v,m 0F38F2 v=",
+  "blsr v,m 0F38F3/1 v=",
+  "blsmsk v,m 0F38F3/2 v=",
+  "blsi v,m 0F38F3/3 v=",
+  "bzhi r,m,v 0F38F5 v=",
+  "bextr r,m,v 0F38F7 v:",
   "pdep r,v,m F2.0F38F5 v",
   "pext r,v,m F3.0F38F5 v",
   "mulx r,v,m F2.0F38F6 v >rv",
-  "adcx r,m 66.0F38F6",
-  "adox r,m F3.0F38F6",
-  "lzcnt r,m F3.0FBD",
-  "tzcnt r,m F3.0FBC",
-  "popcnt r,m F3.0FB8",
+  "adcx r,m 66.0F38F6 ~?",
+  "adox r,m F3.0F38F6 ~?",
+  "lzcnt r,m F3.0FBD :",
+  "tzcnt r,m F3.0FBC :",
+  "popcnt r,m F3.0FB8 =",
   "crc32 r8,m8 F2.0F38F1 W",
   "bswap o 0FC8",
-  "set$c m1 0F90+1",
-  "cmov$c r,m 0F40+1",
-  "j$c t1 70+1 >",
-  "j$c t4 0F80+1 >",
+  "set$c m1 0F90+1 ?",
+  "cmov$c r,m 0F40+1 ?",
+  "j$c t1 70+1 >?",
+  "j$c t4 0F80+1 >?",
   "jmp t1 EB >",
   "jmp t4 E9 >",
-  "call t4 E8 >*",
-  "call m8 FF/2 >*",
-  "ret - C3 >",
-  "stc - F9 >",
-  "int3 - CC >",
-  "ud1 r4,m4 0FB9 >",
+  "call t4 E8 >*!",
+  "call m8 FF/2 >*!",
+  "ret - C3 >!",
+  "stc - F9 >~",
+  "int3 - CC >!",
+  "ud1 r4,m4 0FB9 >!",
   "nop - 90 >",
   "nop - 66.90 >",
   "nop m4 0F1F/0 >",
@@ -130,7 +144,7 @@ const lines = [
   "cvttsd2si r8,md F2.0F2C lxW",
   "cvtss2si r8,ms F3.0F2D lxW",
   "cvtsd2si r8,md F2.0F2D lxW",
-  "ucomiss rs,ms 0F2E lx >",
+  "ucomiss rs,ms 0F2E lx >!",
   "$fss rs,vs,ms F3.0F58+1 lx",
   "$fsd rd,vd,md F2.0F58+1 lx",
   "sqrtss rs,vs,ms F3.0F51 lx",
@@ -151,7 +165,7 @@ const lines = [
   "pcmpeqq rx,vx,mx 66.0F3829 lxy",
   "pcmpgtq rx,vx,mx 66.0F3837 lxy",
   "pmovmskb r4,mx 66.0FD7 lxy",
-  "ptest rx,mx 66.0F3817 lxy >",
+  "ptest rx,mx 66.0F3817 lxy >!",
   "pand rx,vx,mx 66.0FDB lxy",
   "pandd rx,vx,mx 66.0FDB e",
   "pandq rx,vx,mx 66.0FDB eW",
@@ -228,6 +242,15 @@ export flags Forms: u16 {
   evex_wide = 512      /// EVEX.W is set, whatever [wide] says.
 }
 
+/// What an instruction leaves in the flags.
+export enum Told: u8 {
+  kept = 0             /// What was there.
+  some = 1             /// It writes some of them.
+  nothing = 2          /// It writes them all, and they say nothing of its first operand.
+  zero = 3             /// They tell whether that is zero,
+  sign = 4             /// and its sign too.
+}
+
 /// The general registers that an instruction writes.
 export flags Writes: u8 {
   none = 0
@@ -273,6 +296,8 @@ export struct Row {
   size: u8             /// The width of the operand that can be memory, or of the one in the opcode.
   forms: Forms
   writes: Writes
+  told: Told
+  asks: bool           /// Whether it reads the flags.
   numbered: Numbered
   sizes: u8            /// The sizes in bytes that it works on, each a power of two, as one mask.
   last: u8             /// The last row of the same name.
@@ -372,6 +397,8 @@ positional fn row(line: [u8]) -> Row {
     size = 0,
     forms = .none,
     writes = .none,
+    told = .kept,
+    asks = false,
     numbered = .no,
     sizes = 0,
     last = 0,
@@ -426,6 +453,10 @@ positional fn row(line: [u8]) -> Row {
       let c = more[i]
       if c == '>' {
         writes = true
+      } else if c == '?' {
+        r.asks = true
+      } else if c == '=' or c == ':' or c == '!' or c == '~' {
+        r.told = if c == '=' then .sign else if c == ':' then .zero else if c == '!' then .nothing else .some
       } else if writes {
         r.writes = r.writes | written_by(c)
       } else {
@@ -609,6 +640,7 @@ export fn extension(of: Step) -> u8 in 0..8 { return of.reg & 7 }
 
 // Names that are asked for once for each instruction, as [Row.name] holds them. `$a` is the family of add.
 const arithmetic: u128 = letters("$a")
+const shifts: u128 = letters("$s")
 const jump: u128 = letters("jmp")
 const jump_if: u128 = letters("j$c")
 const call: u128 = letters("call")
@@ -665,6 +697,19 @@ export positional fn written(r: Row, member: u8, reg: u8, rm: u8, first: u8, mem
       | (if w & .rax != .none then 1 else 0)
       | (if w & .rdx != .none then 4 else 0)
       | (if w & .rsp != .none then 16 else 0)
+}
+
+/// What [r] leaves in the flags, with [number] at its end. A rotation writes two of them, a shift by nothing none, and
+/// `cmp` compares.
+export positional fn left_in_flags(r: Row, member: u8, number: i64) -> Told {
+  if r.name == arithmetic and member == 7 { return .nothing }
+  if r.name == shifts and (member < 4 or number & 63 == 0) { return .some }
+  return r.told
+}
+
+/// Whether [r] reads the flags. Of the family of add only `adc` and `sbb` do.
+export positional fn asks_flags(r: Row, member: u8) -> bool {
+  return r.asks and (r.name != arithmetic or member == 2 or member == 3)
 }
 
 // Whether [r] writes its first operand and that is one that can be memory: `writes` tells of general registers alone, and

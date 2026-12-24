@@ -243,7 +243,9 @@ enum When: u8 {
   negates = 10
   multiplies = 11
   lowers = 12
-  broad = 13           // Of 64 bytes.
+  changes = 13
+  broad = 14           // Of 64 bytes.
+  plain = 15           // Without a prefix.
 }
 
 positional struct Row { map: u8 first: u8 last: u8 when: When uses: Uses low: Price high: Price }
@@ -307,7 +309,13 @@ const rows: [Row] = [
   (1, 0xB8, 0xB8, .always, into | sets, (1, alu), (1, alu)),
   (1, 0xBD, 0xBD, .always, into | sets, (1, alu), (1, alu)),
   (1, 0xBC, 0xBC, .always, into | sets, (2, one | two, 1, 2), (1, alu)),
+  // `bts`, `btr` and `btc` take an operation more than `bt`, and on Zen 4 two units run them.
+  (1, 0xBA, 0xBA, .changes, rm_in | rm_out | carry_out, (2, alu, 1, 2), (2, one | two, 1, 2)),
   (1, 0xBA, 0xBA, .always, rm_in | carry_out, (1, alu), (1, one | two)),
+  (1, 0xA3, 0xA3, .always, reg_in | rm_in | carry_out, (1, alu), (1, one | two)),
+  (1, 0xAB, 0xAB, .always, reg_in | rm_in | rm_out | carry_out, (2, alu, 1, 2), (2, one | two, 1, 2)),
+  (1, 0xB3, 0xB3, .always, reg_in | rm_in | rm_out | carry_out, (2, alu, 1, 2), (2, one | two, 1, 2)),
+  (1, 0xBB, 0xBB, .always, reg_in | rm_in | rm_out | carry_out, (2, alu, 1, 2), (2, one | two, 1, 2)),
   // Zen 2 takes two operations for the conditions of two flags.
   (1, 0x46, 0x47, .always, both | asks, (1, ends, 2, 2), (1, ends)),
   (1, 0x4C, 0x4F, .always, both | asks, (1, ends, 2, 2), (1, ends)),
@@ -369,10 +377,15 @@ const rows: [Row] = [
   (2, 0xF6, 0xF6, .low, both | carry_in | carry_out, (1, alu), (1, alu)),
   (2, 0xF6, 0xF6, .high, both | flags_in | flags_out, (1, alu), (1, alu)),
   (2, 0xF6, 0xF6, .always, rm_in | dx_in | reg_out | first_out | later, (3, one, 1, 2), (3, one, 1, 2)),
-  // `pdep` and `pext`, which Zen 2 takes a loop for.
+  // `bzhi`, and `pdep` and `pext`, which Zen 2 takes a loop for.
+  (2, 0xF5, 0xF5, .plain, into | first_in | sets, (1, alu), (1, one | two)),
   (2, 0xF5, 0xF5, .double, into | first_in | divides, (0, alu, 0, 6), (0, one)),
   (2, 0xF5, 0xF5, .always, into | first_in | divides, (0, alu, 0, 7), (0, one)),
   (2, 0xF2, 0xF2, .always, into | first_in | sets, (1, alu), (1, alu)),
+  // `blsr`, `blsmsk` and `blsi`, whose flags Zen 2 has a cycle before the result.
+  (2, 0xF3, 0xF3, .always, rm_in | first_out | sets, (2, alu, 1, 2), (1, alu)),
+  // `bextr`, and the shifts that leave the flags alone.
+  (2, 0xF7, 0xF7, .plain, into | first_in | sets, (1, alu), (1, one | two)),
   (2, 0xF7, 0xF7, .always, into | first_in, (1, alu), (1, one | two)),
   (2, 0x17, 0x17, .always, reg_in | rm_in | vectors | sets, (3, f1 | f2, 1, 2), (5, f1 | f2, 1, 2)),
   (2, 0x00, 0x00, .always, packs, (1, f1 | f2), (2, f1 | f2)),
@@ -416,7 +429,9 @@ positional fn fits(i: &Instructions.Step, when: When) -> bool {
     negates { e == 3 }
     multiplies { e == 4 or e == 5 }
     lowers { e == 1 }
+    changes { e > 4 }
     broad { i.size == 64 }
+    plain { i.prefix == 0 }
   }
 }
 

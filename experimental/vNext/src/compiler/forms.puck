@@ -14,8 +14,9 @@
 ///   `d`.
 /// - `mov` without a size moves anything anywhere, and leaves the flags alone. `take d a b` is `mov d a`, but it goes
 ///   over `b` if that is in `d` already: then `a` and `b` have changed places from there on.
-/// - `sign` has the flags tell the sign of a register, and nothing where they do. A digit with a `:` is a label, `loop`
-///   puts one that so many turns come back to, and what follows `--` stands behind the function.
+/// - `sign` has the flags tell the sign of a register, or with `?` only whether it is zero if the operation says 1, and
+///   nothing where they do. A digit with a `:` is a label, `loop` puts one that so many turns come back to, and what
+///   follows `--` stands behind the function.
 module Forms
 import Instructions
 import Operations
@@ -174,7 +175,7 @@ export enum Form: u8 {
   set = 139
   float_same = 140
   float_other = 141
-  float_ordered = 142
+  set_late = 142
   choose = 143
   choose_float = 144
   float = 145
@@ -261,10 +262,22 @@ export enum Form: u8 {
   // More of fixed point.
   divide_size = 222
   divide_short = 223
+  // Single bits.
+  clear_lowest = 224
+  lowest = 225
+  up_to_lowest = 226
+  low_bits = 227
+  low_bits_of = 228
+  field = 229
+  set_bit = 230
+  clear_bit = 231
+  flip_bit = 232
+  test_bit = 233
+  test_zero = 234
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 224
+export const named: u32 = 235
 
 positional struct Named { form: Form text: [u8] }
 
@@ -294,7 +307,7 @@ const texts: [Named] = [
   (.times_few, "lea.s d [a/d+a*n]"),
   (.up, "shl.s d n"),
   (.times_number, "imul.s d a/d n"),
-  (.least, "mov d a; cmp d !b/t; cmovo? d b"),
+  (.least, "mov d a; cmp.s d !b/t; cmovo?.s d b"),
   (.least_sign, "sign a/d; mov d a; cmovo? d !b"),
   (.rotate, "rorx.s d a/d n"),
   (.rotate_by, "mov rcx b; mov rax a; rol?.s rax; mov d rax"),
@@ -366,7 +379,7 @@ const texts: [Named] = [
     .root_unit,
     "mov rax a; mov u 0x43D0000000000000; movq y u; xorps.16 x x; cvtsi2sd x rax; mulsd x y; sqrtsd x x; cvttsd2si t x; test rax rax; je 1; mov u rax; mov rdx rax; shr rdx 2; shl rax 62; div t 26; lea t [rax+t+1]; shr t 1; lea rax [t+-1]; mul t; shld rdx rax 2; cmp rdx u; adc t -1; 1:; mov d t"
   ),
-  (.absolute, "mov d a; mov t d; neg t; cmovns d t"),
+  (.absolute, "mov d a; neg d; cmovs d a"),
   (.swap, "mov d a; bswap.s d"),
   (.count, "lzcnt+.s d !a"),
   (.complement, "mov d a; not.s d"),
@@ -444,7 +457,7 @@ const texts: [Named] = [
   (.count_down, "sub.4 a 1"),
   (.compare, "cmp.s a b"),
   (.test, "test.s a b"),
-  (.sign, "sign.s a"),
+  (.sign, "sign?.s a"),
   (.test_vector, "ptest.s a a"),
   (.same_pair, "mov t a; xor t c; mov u b; xor u f; or t u"),
   (.less_pair, "cmp a/t c; mov t b; sbb t f"),
@@ -453,8 +466,9 @@ const texts: [Named] = [
   (.set, "seto?.1 d"),
   (.float_same, "sete.1 d; setnp.1 t; and.1 d t; movzx.1 d d"),
   (.float_other, "setne.1 d; setp.1 t; or.1 d t; movzx.1 d d"),
-  (.float_ordered, "seto?.1 d; movzx.1 d d"),
-  (.choose, "mov d f; cmovo? d ~c"),
+  // Where the flags may not be written in front.
+  (.set_late, "seto?.1 d; movzx.1 d d"),
+  (.choose, "mov d f; cmovo?.s d ~c"),
   (.choose_float, "mov t f; mov u c; cmovo? t u; mov d t"),
   (.float, "mov d a; addss?.4 d b"),
   (.load_swapped, "movbe.s d a"),
@@ -498,7 +512,7 @@ const texts: [Named] = [
   (.pair_difference, "mov d a; sub d c; mov e b; sbb e f"),
   (.pair_round, "mov d a; bt d n; adc? d c; mov e b; adc? e f"),
   // The sign of what came out says which end it is past.
-  (.pair_signed, "jo 1; 2:; --; 1:; sar e 63; mov d e; mov t 0x8000000000000000; xor e t; jmp 2"),
+  (.pair_signed, "jo 1; 2:; --; 1:; sar e 63; mov d e; btc e 63; jmp 2"),
   (.pair_unsigned, "jb 1; 2:; --; 1:; mov d n; mov e d; jmp 2"),
   (.pair_product, "mov rdx a; mulx t v c"),
   (.pair_across, "mov u b; imul u c; add t u"),
@@ -562,7 +576,19 @@ const texts: [Named] = [
   (.ternary, "mov d a; pternlogd+.s d ~b ~c n"),
   (.count_aside, "dec a"),
   (.divide_size, "sar t 63; xor rax t; sub rax t"),
-  (.divide_short, "shl rax n; xor.4 rdx rdx; div u n")
+  (.divide_short, "shl rax n; xor.4 rdx rdx; div u n"),
+  (.clear_lowest, "blsr.s d a"),
+  (.lowest, "blsi.s d a"),
+  (.up_to_lowest, "blsmsk.s d a"),
+  (.low_bits, "bzhi.s d a !b"),
+  (.low_bits_of, "mov t n; bzhi.s d a t"),
+  (.field, "mov t n; bextr.s d a t"),
+  (.set_bit, "mov d a; bts.s d b"),
+  (.clear_bit, "mov d a; btr.s d b"),
+  (.flip_bit, "mov d a; btc.s d b"),
+  // Of a bit in memory `bt` with a register would read any word there.
+  (.test_bit, "bt.s !a b"),
+  (.test_zero, "test.s a a")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.
