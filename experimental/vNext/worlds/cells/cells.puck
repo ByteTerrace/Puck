@@ -38,7 +38,7 @@ tick {
     keys[i] = Morton.encode2(cell = (cell_at(x = motes[i].pos.x), cell_at(x = motes[i].pos.y)))
     ids[i] = i
   }
-  let sorted = Sorts.sort_by_key(keys = keys[..], ids = ids[..], room = room[..], room_ids = room_ids[..])
+  Sorts.sort_by_key(keys = keys[..], ids = ids[..], room = room[..], room_ids = room_ids[..])
   for i in 0..count { motes[ids[i] & (count - 1)].rank = i }
 }
 
