@@ -12,7 +12,6 @@ import Pir
 import Priced
 import Sessions
 import Shell
-import Sorts
 import Ticked
 import Usage
 import Views
@@ -159,8 +158,7 @@ positional fn say_changes(m: &Shell.Shell, p: &Excerpts.Page, now: [Boards.Line]
     }
   }
   let order = &changes.used()[0..changes.count] else { return }
-  let scratch: &[u32] = m.room.zeros(2 * u64(changes.count))
-  let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (a, b) {
+  m.room.sort(items = &order, less = (a, b) {
     if a.is_longest != b.is_longest then b.is_longest else a.by > b.by
   })
   for one in changes.used() {
@@ -495,10 +493,8 @@ positional fn weave(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, na
     }
   }
   let order = &pairs.used()
-  let scratch: &[u32] = m.room.zeros(2 * u64(pairs.count))
-  let _ = Sorts.sort_with_scratch(
+  m.room.sort(
     items = &order,
-    scratch = &scratch,
     less = (a, b) { Views.is_less(a = a.name, b = b.name) },
   )
   let title: [u8] = if upper then "block (upper target, Zen 4)" else "block (baseline target, Zen 2)"

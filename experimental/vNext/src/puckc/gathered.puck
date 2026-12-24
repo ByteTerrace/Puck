@@ -355,7 +355,8 @@ positional fn compare(g: &Facts) {
   let all = &g.all.used()
   for by_form in 0..2 {
     for k in 0..length(order) { order[k] = wrap(u32(k)) }
-    let _ = Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (x, y) {
+    if 2 * length(order) > length(scratch) { g.room.mark_short() return }
+    Sorts.sort_with_scratch(items = &order, scratch = &scratch, less = (x, y) {
       hash_of(&all, x, by_form == 1) < hash_of(&all, y, by_form == 1)
     })
     var from: u64 = 0

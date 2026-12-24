@@ -38,7 +38,6 @@ import Rules
 import Said
 import Settled
 import Sha256
-import Sorts
 import Spans
 import Supplied
 import Supplies
@@ -658,9 +657,8 @@ positional fn put_in_order(s: &Session) {
   let marks: &[u8] = s.room.zeros(s.parts.count)
   let all: &[u32] = s.room.zeros(s.parts.count)
   for k in 0..length(all) { all[k] = wrap(u32(k)) }
-  let scratch: &[u32] = s.room.zeros(2 * length(all))
   let parts = s.parts.used()
-  let _ = Sorts.sort_with_scratch(items = &all, scratch = &scratch, less = (a, b) {
+  s.room.sort(items = &all, less = (a, b) {
     Views.is_less(a = name_of(parts, a), b = name_of(parts, b))
   })
   for nth in 0..2 {
@@ -1286,9 +1284,8 @@ export positional fn known(s: &Session) -> [u32] {
     count += 1
   }
   let own = &all[0..count] else { return [] }
-  let scratch: &[u32] = s.room.zeros(2 * count)
   let parts = s.parts.used()
-  let _ = Sorts.sort_with_scratch(items = &own, scratch = &scratch, less = (a, b) {
+  s.room.sort(items = &own, less = (a, b) {
     Views.is_less(a = name_of(parts, a), b = name_of(parts, b))
   })
   return own
