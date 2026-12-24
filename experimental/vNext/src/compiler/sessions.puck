@@ -171,7 +171,6 @@ export struct Session {
   asked: Checker.Asked                  /// What the checker is asked for of each module beside its code.
   /// Whether all that the checker works out stays ([whole_of]), its tests too. It takes most of the memory by far.
   keeps: bool
-  tests: bool                           /// Whether to check `property` and `example` too.
   book: Said.Book
   types: u64
   code: Edited.Code
@@ -2232,6 +2231,8 @@ positional fn is_told(s: &Session, source: u32, one: Said.Mistake) -> bool {
 export positional fn test(s: &Session, at: u32, runs: bool, to: &Tried.Told) -> bool {
   let one = &s.parts.used()[at] else { return true }
   if one.sort != .module or one.made == 0 or one.is_broken { return true }
+  // Without a block there is nothing that the first check did not see.
+  if not s.keeps and not s.has_block(at, .Example) { return true }
   if one.state != .checked {
     // What is wrong with its imports would be told again.
     for link in one.imports.each(s.links.used()) {
