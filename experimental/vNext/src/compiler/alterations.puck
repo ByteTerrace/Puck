@@ -233,7 +233,9 @@ positional fn is_same_symbol(names: &Names, a: &Side, x: u32, b: &Side, y: u32) 
   let is_function = p.name != 0 or (a.rows[x] else 0) != 0
   if is_function != (q.name != 0 or (b.rows[y] else 0) != 0) { return false }
   if not is_function {
-    return Meanings.same_thing(&m, x, &n, y) else false
+    if let same = Meanings.same_thing(&m, x, &n, y) { return same }
+    // A block names what the function around it takes, which is nothing of the module.
+    return is_now(&names, Pir.text(of = &m, symbol = x), Pir.text(of = &n, symbol = y))
   }
   let library = if p.name != 0 then Pir.text(of = &m, symbol = p.library) else a.name
   let symbol = Pir.text(of = &m, symbol = if p.name != 0 then p.symbol else x)
