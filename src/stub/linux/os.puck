@@ -143,6 +143,18 @@ export fn file_size(file: u64) -> u64? {
   return if end >= 0 and sys_lseek(fd = fd(of = file), offset = 0, whence = 0) == 0 then u64(end) else none
 }
 
+/// Returns when the file at [path] was written or [mark]ed last, in seconds since the Unix epoch, or `none` if there is
+/// none.
+export fn marked(path: ptr) -> u64? {
+  let told = stack(256)
+  // statx from the working directory (AT_FDCWD), with STATX_MTIME. The seconds lie at 112.
+  if sys_syscall(332, -100, path, 0, 0x40, told) != 0 { return none }
+  return u64(max(load(i64, told + 112), 0))
+}
+
+/// Has the file at [path] count as written now. Its bytes stay.
+export fn mark(path: ptr) { let _ = sys_syscall(280, -100, path, null, 0) }      // utimensat
+
 /// Reads up to `min(length(to), 1048576)` bytes from [file]. Returns `0` at EOF or `none` on error.
 export fn read(file: u64, to: &[u8]) -> u64? {
   let got = sys_read(fd = fd(of = file), bytes = address(to), count = min(length(to), 1048576))
