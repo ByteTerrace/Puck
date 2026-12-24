@@ -209,6 +209,11 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
       else 0).end
   if last == nowhere { last = of.child(own.node, .Takes) }
   if last != nowhere { end = of.span(last).end }
+  if (of.tokens.source[end] else ' ') == '\n' {
+    // In front of the next line, since the last import may go with the end of its own.
+    put(&w, at, sat(end + 1), sat(end + 1), w.table.room.joined(["import ", name, "\n"]))
+    return
+  }
   put(&w, at, end, end, w.table.room.joined(["\nimport ", name]))
 }
 
