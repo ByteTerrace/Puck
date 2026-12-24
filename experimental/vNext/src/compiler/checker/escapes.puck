@@ -1082,7 +1082,10 @@ positional fn tell_wrong(c: &Checking.Checking, at: u32, turn: u32) {
 positional fn is_stale(c: &Checking.Checking, at: u32) -> bool {
   let own = c.followed.get(at) else { return true }
   if own.step == 0 { return true }
-  if own.facts != nowhere and (own.facts != c.facts.count or c.splits_step >= own.step) { return true }
+  for k in 0..own.asks.count {
+    let one = c.asks.get(own.asks.at + k) else { break }
+    if Spent.knows_more(&c, one) { return true }
+  }
   return calls_moved_since(&c, at, own.step)
 }
 
@@ -1125,8 +1128,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
   let rows = own.flows.of(c.flows.used()) else []
   if length(rows) == 0 { return false }
   c.steps = sat(c.steps + 1)
-  c.asks_facts = false
-  let facts = c.facts.count
+  c.asks_from = c.asks.count
   let l = stack(Lead)
   l.lends = own.lends
   l.buffers = own.buffers
@@ -1182,11 +1184,12 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
     if let to = &c.functions.used()[at] { to.moved = turn }
   }
   let step = c.steps
+  Spent.note_asked(&c)
   for _ in c.followed.count..max(c.followed.count, sat(at + 1)) { c.kept.push(&c.followed, Checking.Followed()) }
   if let to = &c.followed.used()[at] {
     to.step = step
     if is_more { to.moved = step }
-    to.facts = if c.asks_facts then facts else nowhere
+    to.asks = Spans.since(at = c.asks_from, end = c.asks.count)
     to.is_good = went.is_good and not leaks
   }
   return is_more
