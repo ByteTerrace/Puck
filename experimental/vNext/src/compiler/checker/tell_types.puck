@@ -128,6 +128,29 @@ export positional fn name(c: &Checking.Checking, type: u32) -> [u8] {
   return to.used()
 }
 
+// The type of vectors [type] as the source before [node] writes it, which can be `u32xN` or `Tx3` where the lanes or the
+// type are open.
+positional fn written(c: &Checking.Checking, node: u32, type: u32) -> [u8] {
+  if c.chosen != Pir.nowhere or c.span.name != 0 {
+    var around = c.tree.parent(node)
+    while around != Pir.nowhere and c.kind(around) != .Struct and c.kind(around) != .Function bound Pir.nowhere {
+      around = c.tree.parent(around)
+    }
+    let is = c.row(type).is
+    let from = c.tree.node(around).first
+    let end = c.tree.node(node).first
+    for k in 0..sat(end - from) {
+      let text = c.tree.tokens.text(sat(end - 1 - k))
+      let cut = first(for at in 1..length(text) where text[at] == 'x' { at }) else { continue }
+      let of = c.called(c.name(text[0..cut]))
+      let says_lanes = text[cut + 1..] == c.kept.decimal(is.lanes)
+          or (is.lanes == c.span.lanes and text[cut + 1..] == c.names.text(c.span.name))
+      if says_lanes and of.means == .kind and Kinds.nth(of.at) == is.kind { return text }
+    }
+  }
+  return name(&c, type)
+}
+
 positional fn actual(c: &Checking.Checking, found: Checking.Found) -> [u8] {
   if found.gives == .nothing { return "nothing" }
   if found.gives == .whole { return "integer" }
@@ -205,7 +228,7 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     b.tell(.T001, at.start, at.end, "The limits or arguments of `{a}` do not match this place", need, "")
   } else if want.form == .plain and want.lanes > 1 and found.gives == .whole {
     let say = "This place needs `{a}`, and one number is not repeated by itself\nsuggestion: {a}({})"
-    b.tell(.T001, at.start, at.end, say, need, "")
+    b.tell(.T001, at.start, at.end, say, written(&c, node, to), "")
     return Checking.Found()
   } else {
     let is_free = c.is_raw and b.c == ""
@@ -222,7 +245,8 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
     }
   }
   if want.form == .plain and want.lanes > 1 {
-    b.more(at.start, at.end, "\nplaceholder: {a}(0)")
+    b.c = written(&c, node, to)
+    b.more(at.start, at.end, "\nplaceholder: {c}(0)")
   } else if want.kind == .bool {
     b.more(at.start, at.end, "\nplaceholder: false")
   } else if want.form == .choice {
