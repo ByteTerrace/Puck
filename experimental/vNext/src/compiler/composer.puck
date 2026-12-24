@@ -13,6 +13,7 @@
 /// before it went well. A mistake that shows only here, such as a budget that is too small, is told where those of the
 /// check are.
 module Composer
+import Arenas
 import Blueprints
 import Derivation
 import Drafts
@@ -1172,7 +1173,8 @@ positional fn plan_text(w: &Work, plan: &Blueprints.Plan) -> [u8] {
   return w.written(&out)
 }
 
-// The bytes of a plan without what the one before it adds: the memory beside that, and the migration from it.
+// The bytes of a plan without what the one before it adds, which is the migration from it, and without what it needs,
+// which follows from the rest and from that one.
 positional fn alone(w: &Work, plan: &Blueprints.Plan) -> [u8] {
   let one = stack(plan)
   let kept = stack(Lists.List(Blueprints.Migration))
@@ -1181,6 +1183,7 @@ positional fn alone(w: &Work, plan: &Blueprints.Plan) -> [u8] {
   }
   one.before = ""
   one.cpu_need = 0
+  one.gpu_need = 0
   one.migrations = kept.used()
   return w.plan_text(&one)
 }
@@ -1218,30 +1221,60 @@ positional fn running(w: &Work, plan: &Blueprints.Plan) -> u64 {
   return all
 }
 
+// The digests of the pages of the state after the last tick of a plan.
+positional fn digests(plan: &Blueprints.Plan) -> u64 {
+  return Fingerprints.page_count(bytes = plan.arena) * page_digest
+}
+
 // The bytes of the arena of a plan, of the state after the last tick with its digests, and of what readers may still
 // look at.
 positional fn resting(plan: &Blueprints.Plan) -> u64 {
-  let state = 2 * u64(plan.arena) + Fingerprints.page_count(bytes = plan.arena) * page_digest
-  return sat(state + PresentSlots.region_bytes(count = plan.present))
+  return sat(sat(2 * u64(plan.arena) + digests(&plan)) + PresentSlots.region_bytes(count = plan.present))
 }
 
-positional fn need(w: &Work) {
+// What the plan before takes beside this one until the switch.
+positional fn beside(w: &Work) -> u64 {
+  let running = w.running(&w.plan)
+  let other = w.running(&w.before)
+  // The memory for the input serves both plans if it is large enough. Otherwise both have theirs until the switch.
+  return sat(resting(&w.before) + (if other < running then other else wrap(other - running)))
+}
+
+// Works out what the plan needs. Returns whether it takes the place of another one. The same world again does not: it
+// keeps its plan, and a node has nothing to switch to.
+positional fn need(w: &Work) -> bool {
   let plan = &w.plan
-  let running = w.running(&plan)
-  plan.cpu_need = sat(running + resting(&plan))
-  if w.before.kind != .none {
-    // The memory for the input serves both plans if it is large enough. Otherwise both have theirs until the switch.
-    let other = w.running(&w.before)
-    let beside = if other < running then other else wrap(other - running)
-    sat(plan.cpu_need += sat(resting(&w.before) + beside))
-  }
+  let switches = w.before.kind != .none and w.alone(&w.before) != w.alone(&plan)
+  // The pools of a node say what it takes.
+  if plan.kind != .world { return switches }
+  plan.cpu_need = sat(w.running(&plan) + resting(&plan))
+  if switches { sat(plan.cpu_need += w.beside()) }
   // Two frames of each of two programs, each with both halves of what is shown.
   let halves = PresentSlots.half(count = plan.present) + plan.present
   plan.gpu_need = if plan.present == 0 then 0 else 4 * Integers.align_down(x = halves + 63, to = 64)
+  return switches
+}
+
+// Started again as it was, a world fits where it fitted. Only another one needs both plans at once.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let w = stack(Work)
+  w.supply.open(&arena.source)
+  w.plan.kind = .world
+  w.plan.family = "Hill"
+  w.plan.arena = 16064
+  not w.need()
+  let once = w.plan.cpu_need
+  once == 2 * 16064 + 4 * page_digest + least_input + PresentSlots.region_bytes(count = 0)
+  w.before = w.plan
+  not w.need() and w.plan.cpu_need == once
+  w.plan.family = "Dale"
+  w.need() and w.plan.cpu_need == 2 * once - least_input
 }
 
 // Tells that the plan needs more than the world says that it may take.
-positional fn afford(w: &Work) {
+positional fn afford(w: &Work, switches: bool) {
   let plan = &w.plan
   let c = &w.world
   let budget = c.parts(&c.tree, c.at, .Budget)[0] else c.at
@@ -1255,10 +1288,15 @@ positional fn afford(w: &Work) {
         else c.text([
           "The arena has ",
           c.number_text(plan.arena),
-          " bytes, once more for the last completed state, and what is shown ",
+          " bytes, once more for the last completed state, and ",
+          c.number_text(digests(&plan)),
+          " for the digests of that. What is shown takes ",
           c.number_text(PresentSlots.region_bytes(count = plan.present)),
-          ". The input of a tick takes up to ",
-          c.number_text(w.running(&plan))
+          ", and the input of a tick up to ",
+          c.number_text(w.running(&plan)),
+          if switches then ". The program that runs now keeps " else "",
+          if switches then c.number_text(w.beside()) else "",
+          if switches then " until this one takes its place" else ""
         ])
     let fit = Integers.align_up(x = need, to = 1024) else need
     let say = "World `{a}` needs {number} bytes for `{b}` but declares fewer\nnote: {c}.\nhelp: Lower a capacity, or raise the budget.\nsuggestion: {b} {d} KiB"
@@ -1314,13 +1352,8 @@ positional fn compose_all(w: &Work, order: &Order) {
   w.exports()
   w.show()
   w.take_over()
-  // The pools of a node say what it takes.
-  if w.plan.kind == .world {
-    w.need()
-    w.afford()
-  }
-  // A world that has not changed keeps its plan, so that a node has nothing to switch to.
-  let same = w.before.kind != .none and w.alone(&w.before) == w.alone(&w.plan)
-  w.to.plan = if same then w.text else w.plan_text(&w.plan)
+  let switches = w.need()
+  if w.plan.kind == .world { w.afford(switches) }
+  w.to.plan = if w.before.kind != .none and not switches then w.text else w.plan_text(&w.plan)
   w.to.layouts = w.layouts.used()
 }
