@@ -95,6 +95,13 @@ export positional fn open(k: &Keys, m: &Pir.Module, store: &Stores.Store) {
   k.gone = k.room.zeros(m.symbols.count)
 }
 
+/// Opens [k], which has a room, for keys of functions that [of] knows ([know]), with none of what is kept of steps.
+export positional fn share(k: &Keys, of: &Keys, m: &Pir.Module) {
+  k.codes = of.codes
+  CodeKeys.begin(&k.names, &m, &k.room)
+  CodeKeys.begin(&k.own, &m, &k.room)
+}
+
 /// Whether [k] was opened for a module.
 export positional fn is_open(k: &Keys) -> bool { return length(k.codes) != 0 }
 
