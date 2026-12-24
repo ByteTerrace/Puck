@@ -272,7 +272,7 @@ export positional fn tell(
 ) {
   if not c.goes_on() or found.gives != .value { return }
   // That it holds in no lane says of each that the opposite does.
-  let holds = if every then op else Learned.opposite(op)
+  let holds = if every then op else op.opposite()
   if holds == .unequal { return }
   let turns = holds == .greater or holds == .at_least
   let more: i256 = if holds == .less or holds == .greater then 1 else 0
@@ -313,7 +313,7 @@ export positional fn tell_apart(
   let by = Numbers.settled(&c, Lanes.opened(&c, other), one.kind, 0)
   if not c.goes_on() or by.kind != one.kind { return }
   let told = condition(&c)
-  Fixed.tell_apart(&c, if every then op else Learned.opposite(op), told, one, two, is_far, by)
+  Fixed.tell_apart(&c, if every then op else op.opposite(), told, one, two, is_far, by)
   if every {
     c.learned.add_to(&c.draft, found.value, told)
     return

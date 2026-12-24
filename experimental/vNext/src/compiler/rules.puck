@@ -319,22 +319,13 @@ export fn find(terms: [Term], rule: u32, nodes: [Node], root: u32, found: &Found
   let left = terms[wrap(rule + 1)..] else { return false }
   let first = left[0] else { return false }
   let node = nodes[root] else { return false }
-  if first.is == .step and first.op != node.op and first.op != mirrored(op = node.op) { return false }
+  if first.is == .step and first.op != node.op and first.op != node.op.mirrored() { return false }
   // Each number is one choice of the operations that have their operands the other way round.
   for turns in 0u32..64 {
     if fits(left = left, nodes = nodes, root = root, turns = turns, found = &found) { return true }
     if turns + 1 >= 1 << min(found.turned, 6) { return false }
   }
   return false
-}
-
-/// The comparison that says the same of its operands the other way round, and any other operation as it is.
-export fn mirrored(op: Pir.Op) -> Pir.Op {
-  return if op == .less then .greater
-      else if op == .greater then .less
-      else if op == .at_most then .at_least
-      else if op == .at_least then .at_most
-      else op
 }
 
 fn operand(of: Node, nth: u32) -> u32 { return if nth == 0 then of.a else if nth == 1 then of.b else of.c }
@@ -370,7 +361,7 @@ fn fits(left: [Term], nodes: [Node], root: u32, turns: u32, found: &Found) -> bo
     if node.mode == .saturate and not asks and (k != 0 or after.is == .step) { return false }
     let op = if term.is == .type then .convert else term.op
     var other = node.op != op
-    if other and mirrored(op = node.op) != op { return false }
+    if other and node.op.mirrored() != op { return false }
     if term.is == .type and node.kind != term.kind { return false }
     found.once = found.once and (k == 0 or node.once)
     found.proved = found.proved and node.mode == .proved
@@ -676,14 +667,7 @@ fn worked(op: Pir.Op, a: i128, b: i128) -> i128? {
   if op == .bits_and { value = a & b }
   if op == .bits_or { value = a | b }
   if op == .complement { value = ~a }
-  if (op == .equal and a == b)
-      or (op == .unequal and a != b)
-      or (op == .less and a < b)
-      or (op == .at_most and a <= b)
-      or (op == .greater and a > b)
-      or (op == .at_least and a >= b) {
-    value = 1
-  }
+  if op.is_comparison() and op.holds(a, b) { value = 1 }
   return value
 }
 

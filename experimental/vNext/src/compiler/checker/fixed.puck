@@ -1024,7 +1024,7 @@ positional fn tell(c: &Checking.Checking, op: Pir.Op, found: u32, kind: Kinds.Ki
     let other = p.node(if turn == 0 then y else x)
     var fence = Learned.Fence(
       a = own.value,
-      op = if turn == 0 then op else Learned.mirrored(op),
+      op = if turn == 0 then op else op.mirrored(),
       low = 0,
       above = 0,
       high = 0,
