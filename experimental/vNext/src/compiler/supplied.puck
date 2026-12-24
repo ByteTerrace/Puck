@@ -91,7 +91,7 @@ positional fn is_open(m: &Pir.Module, s: &Supplier, symbol: u32) -> bool depth d
 // ---- What is to be made
 
 positional fn is_there(c: &Edited.Code, s: &Supplier, symbol: u32) -> bool {
-  while s.there.count <= symbol and not c.rows.short bound nowhere {
+  for _ in s.there.count..max(s.there.count, sat(symbol + 1)) {
     c.rows.push(&s.there, 0)
     c.rows.push(&s.effects, .pure)
   }
@@ -235,7 +235,7 @@ positional fn beside(
   put_outcomes(&c, &m, &s, s.now.carried)
   f.gives.count = wrap(m.outcomes.count - f.gives.at)
   Pir.finish(of = &m, function = &f)
-  c.rows.push(&m.functions, f)
+  if not c.rows.short { c.rows.push(&m.functions, f) }
   return name
 }
 
@@ -504,7 +504,7 @@ positional fn version(
 /// functions that are not there stay.
 export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   Closed.run(&c, &to, &m)
-  if m.openings.count == 0 or not any(for f in m.functions.used() { f.takes.count != 0 }) { return }
+  if c.is_short() or m.openings.count == 0 or not any(for f in m.functions.used() { f.takes.count != 0 }) { return }
   let s = stack(Supplier)
   s.rows = Merged.by_symbol(&c.rows, &m)
   s.named = c.rows.zeros(m.symbols.count)
@@ -524,7 +524,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
     }
   }
   var next: u32 = 0
-  while next < s.jobs.count and not c.rows.short and not c.room.short bound nowhere {
+  while next < s.jobs.count bound nowhere {
     let job = s.jobs.used()[next] else { break }
     next += 1
     let f = written[job.of - 1] else { continue }
@@ -532,5 +532,5 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
   }
   // What [beside] made stands behind those that were there.
   for k in written_count..m.functions.count { c.rows.push(&own, m.functions.used()[k] else Pir.Function()) }
-  m.functions = own
+  if not c.is_short() { m.functions = own }
 }

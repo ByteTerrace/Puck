@@ -718,9 +718,9 @@ export positional fn begin_again(of: &Lists.List(T), from: &Supplies.Supply) whe
 }
 
 /// Has [c] and [to] hold nothing. Their rooms stay if [rooms] says so. Otherwise a reset of the arena has taken these
-/// from them, and they get new ones.
+/// from them, and they get new ones. A room that had no memory stays short, so that a pass which begins behind another
+/// one does not hide what that lacked: whoever begins with other code opens it again.
 export positional fn forget(c: &Code, to: &Written, rooms: bool) {
-  c.room.open(&c.arena.source)
   start_over(&c.steps, &c.room, rooms)
   start_over(&c.places, &c.room, rooms)
   start_over(&c.values, &c.room, rooms)
@@ -746,14 +746,16 @@ positional fn start_over(of: &Lists.List(T), from: &Supplies.Supply, rooms: bool
   if rooms { of.clear() } else { begin_again(&of, &from) }
 }
 
-/// Has [c] and [to] hold nothing, for the next function of a module: all that lies in [Code.room] is gone. Where that
-/// had no memory it stays short.
+/// Has [c] and [to] hold nothing, for the next function of a module: all that lies in [Code.room] is gone.
 export positional fn renew(c: &Code, to: &Written) {
-  let is_short = c.room.short
   c.arena.reset_keeping(to = 0, spare = between)
   forget(&c, &to, false)
-  c.room.short = is_short
 }
+
+/// Whether [c] had no memory for some of what was put into it or into the module that it changes. A pass still comes to
+/// its end then, and leaves each function whole: as it was, or as the pass meant it to be. But not all that it was to
+/// do is done, so nobody may go on with that module.
+export positional fn is_short(c: &Code) -> bool { return c.room.short or c.rows.short }
 
 /// Reads [body] into code that holds nothing yet.
 export positional fn read(c: &Code, body: &Pir.Body) {
@@ -940,17 +942,35 @@ positional fn set_part(f: &Pir.Function, part: Part, now: Spans.Span) {
 /// so. [m] has to stay where it is, and a copy of it is another module.
 export positional fn hold(c: &Code, m: &Pir.Module) { c.holder.take(&m) }
 
-/// Gives [m] functions of its own if it may share them with another module. What changes a function where it stands
-/// comes behind this.
+/// Gives [m] functions of its own if it may share them with another module, and tables of its own by which it finds
+/// names and shapes. What changes a function where it stands, or gives [m] a new name, comes behind this.
 export positional fn own_functions(c: &Code, m: &Pir.Module) {
-  if not c.holder.is(&m) { c.rows.take_in(&m.functions) }
+  if c.holder.is(&m) { return }
+  let functions = m.functions
+  c.rows.take_in(&m.functions)
+  if c.rows.short { m.functions = functions }
+  c.own_tables(&m)
+}
+
+positional fn own_tables(c: &Code, m: &Pir.Module) {
+  let names = c.rows.copy(m.symbol_index.slots)
+  let shapes = c.rows.copy(m.shape_index.slots)
+  if c.rows.short { return }
+  m.symbol_index.slots = names
+  m.shape_index.slots = shapes
 }
 
 // Has [list], the [part] of the code of [functions], hold only copies of their rows, in new memory.
 positional fn copy_out(c: &Code, functions: &[Pir.Function], part: Part, list: &Lists.List(T)) where T in zeroed {
-  let given = list.used()
+  let given = list.memory
+  let count = list.count
   list = Lists.List(memory = [])
   c.rows.reserve(&list, sum(for f in functions { u64(part_of(f, part).count) }))
+  if c.rows.short {
+    // They stay where they are, as there is no room for all of them.
+    list = Lists.List(memory = given, count = count)
+    return
+  }
   for k in 0..length(functions) {
     let f = &functions[k] else { break }
     set_part(&f, part, c.rows.put_all(&list, part_of(f, part).each(given)))
@@ -1023,7 +1043,6 @@ export positional fn tidy(c: &Code, m: &Pir.Module, now: bool) {
 
 positional fn tidy_rows(c: &Code, m: &Pir.Module, functions: &[Pir.Function], is_holder: bool) {
   if not is_holder {
-    c.hold(&m)
     copy_out(&c, functions, .steps, &m.steps)
     copy_out(&c, functions, .values, &m.values)
     copy_out(&c, functions, .regions, &m.regions)
@@ -1032,6 +1051,8 @@ positional fn tidy_rows(c: &Code, m: &Pir.Module, functions: &[Pir.Function], is
     copy_out(&c, functions, .distances, &m.distances)
     copy_out(&c, functions, .fillers, &m.fillers)
     copy_out(&c, functions, .names, &m.names)
+    c.own_tables(&m)
+    if not c.rows.short { c.hold(&m) }
   } else {
     pack(&c, functions, .steps, &m.steps)
     pack(&c, functions, .values, &m.values)

@@ -41,7 +41,11 @@ export positional fn split(
   if not any(for one in m.steps.used() { one.op == .loop }) { return true }
   let arena = stack(Arenas.Arena)
   let r = stack(Supplies.Supply)
-  if not arena.open(by = &by, first = 1 << 24) { return true }
+  if not arena.open(by = &by, first = 1 << 24) {
+    // Which loops are split may not hang on how much memory there was.
+    c.rows.mark_short()
+    return true
+  }
   r.open(&arena.source)
   let trials = stack(Lists.List(Shares.Trial))
   let kept = stack(Lists.List(Shares.Trial))
@@ -76,6 +80,7 @@ export positional fn split(
     }
     if priced.time >= Shares.least { r.push(&kept, priced) }
   }
+  if r.short { c.rows.mark_short() }
   if kept.count > 0 { Shares.run(&c, &to, &m, &kept, false, false, &told) }
   arena.close()
   return is_same
@@ -162,6 +167,8 @@ positional fn call_of(
   if b.open(&by, false) and b.weave(&m, roots, false, &store) and b.link(&by, &m, roots, &store) {
     b.cost.renew(elements = unsaid, turns = 0)
     if let place = b.place(f.name) { time = b.cost.about(place) }
+  } else if b.why_bytes == 0 or b.code.is_short() or b.linker.room.short {
+    r.mark_short()
   }
   b.close()
   return time

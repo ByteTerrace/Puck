@@ -900,7 +900,8 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   m.functions = own
   Merged.keep(&c, &m, roots.used(), true)
   let text = stack(Lists.List(u8))
-  if not PirText.write(to = &text, of = &m, from = &s.room.from) { s.room.mark_short() }
+  let is_there = PirText.write(to = &text, of = &m, from = &s.room.from)
+  if not is_there or g.room.short or c.is_short() { s.room.mark_short() }
   return text.used()
 }
 
@@ -1071,6 +1072,7 @@ positional fn take_module(s: &Session, to: &Pir.Module, from: &Pir.Module, room:
     var is_new = false
     if cleans {
       c.arena.reset(0)
+      c.room.open(&c.arena.source)
       Edited.forget(&c, &s.made, false)
       Edited.read(&c, &body)
       Unused.remove(&c)
@@ -2323,6 +2325,7 @@ export positional fn link_into(
   Merged.keep(&c, &m, kept.used(), false)
   Supplied.run(&c, &made, &m)
   Merged.keep(&c, &m, kept.used(), false)
+  if g.room.short or c.is_short() { s.room.mark_short() }
   return m.functions.count
 }
 

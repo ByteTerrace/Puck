@@ -167,7 +167,7 @@ export positional fn run(
       }
       Inliner.tell_again(&c, &to, &m, &t, f.name, k, &keys)
     }
-    if not make_row(&c, &to, &w, &m, own, k) { return }
+    if not make_row(&c, &to, &w, &m, own, k) { break }
     let is_touched = w.blocks.count != 0
     numbers.count = 0
     c.rows.push(&numbers, if is_touched then 1 else 0)
@@ -220,13 +220,16 @@ positional fn calls_any(
       or any(for s in f.steps.each(m.steps.used()) { s.op == .call and holds(one = w.all[s.symbol] else Own()) })
 }
 
-// Makes the function in row [row]. Returns `false` if there is no memory.
+// Makes the function in row [row]. Returns `false`, and leaves it as it was, if there is no memory.
 positional fn make_row(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Module, own: Own, row: u32) -> bool {
-  if not Pir.show(of = &m, function = m.functions.get(row) else Pir.Function(), to = &w.body) { return false }
+  let f = m.functions.get(row) else { return false }
+  if not Pir.show(of = &m, function = f, to = &w.body) { return false }
   make(&c, &to, &w, &m, own)
-  if c.room.short or c.rows.short { return false }
   Inliner.write(&c, &to, &m, row)
-  return true
+  if not c.is_short() { return true }
+  // It says what it takes and gives now, and its code is still the one from before.
+  let _ = m.functions.set(index = row, item = f)
+  return false
 }
 
 // Puts what the function in row [row] takes behind [to], and has one of which there is only the head take that.

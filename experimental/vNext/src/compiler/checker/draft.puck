@@ -536,6 +536,19 @@ export positional fn hoist(d: &Draft, region: u32) {
   }
 }
 
+/// Whether all that [region] does may run where nobody asks for it, as far as its steps say: it calls nothing, writes
+/// nothing and has no way of its own. What a value is known as says less: a view that a call gave stands like a name
+/// once it is there, and nothing of the call is left in it.
+export positional fn is_free(d: &Draft, region: u32) -> bool {
+  var at = d.code.ends(region).first
+  while at != nowhere bound nowhere {
+    let op = d.code.step(at).op
+    if op.within(.store, .exchange_if) or op == .push or op == .discard or op.within(.call, .fault) { return false }
+    at = d.code.place(at).after
+  }
+  return true
+}
+
 /// Whether nothing runs in [region].
 export positional fn is_idle(d: &Draft, region: u32) -> bool {
   var at = d.code.ends(region).first

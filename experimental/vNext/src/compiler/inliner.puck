@@ -146,7 +146,7 @@ export positional fn run(
   }
   for symbol in order.used() {
     make(&c, &to, &m, &w, symbol, &keys, &store)
-    if c.room.short or c.rows.short { return }
+    if c.is_short() { return }
     c.tidy(&m, false)
   }
   list(&c, &m, &all, &order, true, &keys)
@@ -335,7 +335,7 @@ positional fn tell(
     }
     said.count = 0
     let changed = tell_one(&c, &to, &m, &w, symbol, row, &keys, &said, false)
-    if c.room.short or c.rows.short { return }
+    if c.is_short() { return }
     keys.give(&store, &m, row, said.used(), changed)
   }
 }
@@ -552,7 +552,7 @@ positional fn make(
   // Its rows may have moved.
   let there = m.functions.get(row) else { return }
   let done = together(&c, &to, &m, &w, own, there, &keys)
-  if c.room.short or c.rows.short { return }
+  if c.is_short() { return }
   if done.changed { let _ = m.functions.set(index = row, item = done.f) }
   own.size = done.size
   own.leaf = done.leaf
@@ -608,7 +608,7 @@ positional fn bring(
     }
     c.tidy(&m, false)
     let done = together(&c, &to, &m, &w, w.all[symbol] else Own(), keys.was(&c, symbol), &keys)
-    if c.room.short or c.rows.short { break }
+    if c.is_short() { break }
     keys.expect(&m, done.f, asked.digest)
     keys.keep_first(&c, done.f)
   }
@@ -641,7 +641,7 @@ positional fn together(
   let size = size_of(&c)
   let w = stack(Caller(size = size, thin = size <= always and not own.kept, inner = nowhere, again = work.again))
   var walk = c.walk(0)
-  while walk.at != nowhere and not c.room.short and not c.rows.short bound nowhere {
+  while walk.at != nowhere and not c.room.short bound nowhere {
     let at = walk.at
     let place = c.place(at)
     if walk.done and at == w.inner { w.inner = nowhere }
@@ -652,7 +652,7 @@ positional fn together(
       walk = c.shown(if place.before == nowhere then c.ends(place.region).first else c.place(place.before).after)
     }
   }
-  if c.room.short or c.rows.short { return Done(f = f) }
+  if c.is_short() { return Done(f = f) }
   Unused.remove(&c)
   if narrow(&c, &m, &all, &w, &keys) { Unused.remove(&c) }
   let done = stack(Done(f = f, changed = c.changed))
@@ -697,6 +697,8 @@ positional fn written(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> P
   c.rows.push_all(&m.regions, to.regions.used())
   c.rows.push_all(&m.operands, to.operands.used())
   Pir.finish(of = &m, function = &made)
+  // Some of its rows are not there, and what it was before still is.
+  if c.rows.short { return none }
   return made
 }
 
@@ -724,7 +726,7 @@ positional fn narrow(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, k
     }
     let size = size_for(&c, &m, steps_of(&c, &m, own, step.symbol, &keys), needed)
     if size > small_part { continue }
-    put_in(&c, &m, &all, &w, at, &keys)
+    if not put_in(&c, &m, &all, &w, at, &keys) { continue }
     wrap(w.size -= own.size)
     wrap(w.size += size)
     found = true
@@ -785,8 +787,7 @@ positional fn visit(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at
     let own = all[step.symbol] else { return false }
     if own.row == 0 or own.apart or not goes_in(&w, own) { return false }
     if own.hands_on and stays_aside(&c, all, &w, at) { return false }
-    put_in(&c, &m, &all, &w, at, &keys)
-    return true
+    return put_in(&c, &m, &all, &w, at, &keys)
   }
   if step.op == .branch {
     let truth = c.known(first)[0] else { return false }
@@ -923,22 +924,21 @@ positional fn steps_of(c: &Edited.Code, m: &Pir.Module, own: Own, symbol: u32, k
 }
 
 // Puts the function that the step [at] calls in its place.
-positional fn put_in(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at: u32, keys: &KeptSteps.Keys) {
+positional fn put_in(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at: u32, keys: &KeptSteps.Keys) -> bool {
   let symbol = c.step(at).symbol
-  let own = all[symbol] else { return }
-  if not put(&c, &m, steps_of(&c, &m, own, symbol, &keys), at) { return }
+  let own = all[symbol] else { return false }
+  if not put(&c, &m, steps_of(&c, &m, own, symbol, &keys), at) { return false }
   wrap(w.size += own.size)
+  return true
 }
 
 /// Puts the steps of [f] in the place of the step [at], which calls it. Returns `false` if [f] cannot be read.
 export positional fn put(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, at: u32) -> bool {
   let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  if f.steps.count == 0 or not Pir.show(of = &m, function = f, to = &body) { return false }
   wrap(c.copies += 1)
   let first = c.steps.count
   let region = c.bring(&body, at, ".i", c.copies)
-  // A partial copy need not have a place for every step. It cannot be spliced into its caller.
-  if c.room.short { return false }
   let call = m.marks.get(c.step(at).mark) else Pir.Mark()
   for k in first..c.steps.count {
     let step = &c.steps.used()[k] else { break }
