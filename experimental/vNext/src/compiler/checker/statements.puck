@@ -1437,8 +1437,23 @@ positional fn defers(c: &Checking.Checking, node: u32, name: u32) -> bool {
   return plain.gives == .nothing or c.goes_on()
 }
 
+// Has the variable that the assignment [node] is for be there again where one before was refused. Returns whether it can
+// go on: nobody knows a value that is worked out from the refused one.
+positional fn takes_up(c: &Checking.Checking, node: u32) -> bool {
+  let target = c.target(node)
+  let what = if c.kind(target) == .Name then c.meant(target) else Checking.Meaning()
+  let own = c.locals.get(if what.means == .local then what.at else nowhere) else { return true }
+  if own.refused == nowhere { return true }
+  if Checking.reads(&c, c.part(node, max(c.count(node), 1) - 1), own.label) {
+    c.stop(.fault, node)
+    return false
+  }
+  c.mean(own.label, .local, own.refused)
+  return true
+}
+
 positional fn assign(c: &Checking.Checking, node: u32) {
-  if Turns.follows(&c, node) { return }
+  if Turns.follows(&c, node) or not takes_up(&c, node) { return }
   if c.migrates and Heirs.is_state(&c, Expressions.rooted(&c, c.target(node))) {
     TellEarlier.written(&c, node)
     return
@@ -2059,12 +2074,19 @@ positional fn told(c: &Checking.Checking, node: u32, rest: Rest) -> Rest {
       }
     }
     let type = c.entered(Types.Type(form = .special, name = c.run("unknown")))
+    let before = if assigned then c.meant(c.target(node)).at else nowhere
+    let was = c.locals.get(before) else Checking.Local()
     for k in 0..names {
       let word = if assigned then c.word(c.target(node), 0)
           else if split_names then c.word(all, wrap(2 * k + 1))
           else c.word(node, 1)
       let name = c.name(word)
-      let local = Checking.Local(label = name, type = type, changes = kind == .Var)
+      let local = Checking.Local(
+        label = name,
+        type = type,
+        changes = kind == .Var or was.changes,
+        refused = if not was.changes or was.refused != nowhere then was.refused else before,
+      )
       if name != c.name("_") { c.mean(name, .local, c.kept.put(&c.locals, local)) }
     }
   }

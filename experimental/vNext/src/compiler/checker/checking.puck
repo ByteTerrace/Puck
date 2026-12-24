@@ -204,6 +204,8 @@ export struct Local {
   is_named: bool = false  /// Whether the source gives it its name.
   own: u32 = 0           /// The name by which [Learned.Learned.strides] and [Learned.Spot.root] have it.
   root: u32 = 0          /// The same of the variable that it is a number of, if the source gives it a name.
+  /// The variable that this stands for since an assignment to it was refused, up to the next one, or [nowhere].
+  refused: u32 = nowhere
 }
 
 /// What a local stood for where a way or a turn of a loop began or ended.
