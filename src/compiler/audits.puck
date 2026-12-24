@@ -12,6 +12,7 @@ import Bits
 import Circuits
 import Evaluator
 import Floats
+import Integers
 import Kinds
 import Lists
 import Pir
@@ -298,6 +299,9 @@ positional fn work_out(a: &Audit, c: &Circuits.Circuit, u: &Unknowns.Unknowns, o
   for nth in 0..a.count {
     if one.step.op == .multiply and one.kind == .none {
       put(&made, 0, one.gives.count, nth, wrap(read(&o.words[0], 0, 256, nth) * read(&o.words[1], 0, 256, nth)))
+    } else if one.step.op == .multiply_wide and one.nth == 2 {
+      // What gives 1 with an odd number.
+      put(&made, 0, 64, nth, Integers.inverse_mod_power_of_two(n = wrap(u64(read(&o.words[0], 0, 64, nth))) | 1))
     } else if one.step.op == .multiply_wide and one.kind == .bool {
       put(&made, 0, 1, nth, if fits(&o, o.types[0].kind, nth) then 1 else 0)
     } else if one.step.op == .lookup {

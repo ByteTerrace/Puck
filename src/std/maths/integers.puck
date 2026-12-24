@@ -13,9 +13,10 @@ export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer
 identity(a: T in 0.., b: T in 1..) { ceil_divide(a = a, b = b) == a / b + (if a % b == 0 then 0 else 1) }
 
 // By 1 nothing changes, and nothing is divided into nothing.
-identity(a: T in 0..) { ceil_divide(a = a, b = 1) => a }
-
-identity(b: T in 1..) { ceil_divide(a = 0, b = b) => 0 }
+identity(a: T in 0.., b: T in 1..) {
+  ceil_divide(a = a, b = 1) => a
+  ceil_divide(a = 0, b = b) => 0
+}
 
 /// Returns `a / b` rounded down, also for negative [a], where `/` rounds toward zero.
 export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
@@ -25,10 +26,28 @@ export fn floor_divide(a: T, b: T in 1..) -> T where T in integer {
 
 example { floor_divide(a = -7i32, b = 2) == -4 }
 
-// By 1 nothing changes, and nothing is divided into nothing.
-identity(a: T) { floor_divide(a = a, b = 1) => a }
+// By 1 nothing changes, nothing is divided into nothing, and a power of two shifts. A division of 256 bits is a loop of
+// which the compiler has no proof, so what holds there is only tried.
+identity(a: T, b: T in 1..) {
+  floor_divide(a = a, b = 1) => a
+  floor_divide(a = 0, b = b) => 0 when bits(T) <= 128
+  floor_divide(a = 0, b = b) == 0 when bits(T) > 128
+  floor_divide(a = a, b = b) => a >> tzcnt(b) when bits(T) <= 128 and b & (b - 1) == 0
+  floor_divide(a = a, b = b) == a >> tzcnt(b) when bits(T) > 128 and b & (b - 1) == 0
+}
 
-identity(b: T in 1..) { floor_divide(a = 0, b = b) == 0 }
+// What is not below 0 rounds as `/` does.
+identity(a: T in 0.., b: T in 1..) {
+  floor_divide(a = a, b = b) => a / b when bits(T) <= 128
+  floor_divide(a = a, b = b) == a / b when bits(T) > 128
+}
+
+// What [nearest_divide] gives for a power of two.
+fn nearest_shift(a: T, b: T in 1..) -> T where T in signed {
+  let q = a >> tzcnt(b)
+  let r = a & (b - 1)
+  return if r + (q & 1) > b - r then wrap(q + 1) else q
+}
 
 /// Returns `a / b` rounded to the nearest integer, ties to even.
 export fn nearest_divide(a: T, b: T in 1..) -> T where T in signed {
@@ -54,6 +73,12 @@ example {
   nearest_divide(a = -8i32, b = 3) == -3
 }
 
+identity(a: T, b: T in 1..) {
+  nearest_divide(a = a, b = 1) => a
+  nearest_divide(a = a, b = b) => nearest_shift(a = a, b = b) when bits(T) <= 128 and b & (b - 1) == 0
+  nearest_divide(a = a, b = b) == nearest_shift(a = a, b = b) when bits(T) > 128 and b & (b - 1) == 0
+}
+
 /// Returns the remainder of [floor_divide], which is never negative, also for negative [a].
 export fn floor_modulo(a: T, b: T in 1..) -> T in 0..b where T in integer {
   let r = a % b
@@ -72,13 +97,18 @@ property(a: T, b: T in 1..) {
 
 example { floor_modulo(a = -1i32, b = 24) == 23 }
 
-// By 1 nothing is left, and what is left is left again.
-identity(a: T) { floor_modulo(a = a, b = 1) => 0 }
-
+// By 1 nothing is left, and what is left is left again. By a power of two it is the low bits, also for a negative [a].
 identity(a: T, b: T in 1..) {
-  floor_modulo(a = floor_modulo(a = a, b = b), b = b) == floor_modulo(a = a, b = b)
-  // By a power of two, the low bits are what is left, also for a negative [a].
-  floor_modulo(a = a, b = b) == a & (b - 1) when b & (b - 1) == 0
+  floor_modulo(a = a, b = 1) => 0
+  floor_modulo(a = floor_modulo(a = a, b = b), b = b) => floor_modulo(a = a, b = b) when bits(T) <= 128
+  floor_modulo(a = floor_modulo(a = a, b = b), b = b) == floor_modulo(a = a, b = b) when bits(T) > 128
+  floor_modulo(a = a, b = b) => a & (b - 1) when bits(T) <= 128 and b & (b - 1) == 0
+  floor_modulo(a = a, b = b) == a & (b - 1) when bits(T) > 128 and b & (b - 1) == 0
+}
+
+identity(a: T in 0.., b: T in 1..) {
+  floor_modulo(a = a, b = b) => a % b when bits(T) <= 128
+  floor_modulo(a = a, b = b) == a % b when bits(T) > 128
 }
 
 // Gallery model, not recorded: once per tick, a world converts its clock in seconds (worlds/gallery/shapes.puck:1823)
@@ -170,7 +200,7 @@ identity(a: T, b: T) {
 }
 
 identity(a: T) {
-  gcd(a = 0, b = a) == a
+  gcd(a = 0, b = a) => a
   gcd(a = a, b = 1) == 1
   gcd(a = 1, b = a) == 1
 }

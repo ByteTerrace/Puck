@@ -156,7 +156,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `rotl a n`, `rotr a n` | Rotate left or right by `n mod w` bits. Both operands are scalar `u32` or both `u64`. |
 | `isqrt a` | Return the greatest `r` of the same unsigned type with `r² ≤ a`. |
 | `bswap a` | Reverse bytes in each lane of `u16`, `u32`, `u64` or CPU `u32x4`. |
-| `popcount a`, `lzcnt a`, `tzcnt a` | Count ones, leading zeros or trailing zeros in the same unsigned type. Zero gives `0`, `w` or `w` respectively. |
+| `popcount a`, `lzcnt a`, `tzcnt a` | Count ones, leading zeros or trailing zeros in the same unsigned type. Zero gives `0`, `w` or `w` respectively. A source can count the bits of a signed integer, which are those of the unsigned one with the same bits. |
 | `eq ne lt le gt ge` | scalar comparison (`bool`), signed or unsigned by type |
 | `mul.wide a b` | PIR multiplies matching 64-bit integers exactly in 128 bits. |
 | `clmul a b` | The carryless `u64 × u64 → u128` product is the XOR of `a × 2^i` for each set bit `i` of `b`. It is below `2^127`. |

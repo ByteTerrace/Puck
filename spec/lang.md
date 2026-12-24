@@ -1166,9 +1166,12 @@ Each version of the function is tried as a `property` is, but not that for `floa
   the function out. At least one version has to meet it.
 - A line calls the function that it stands behind: on its left side if it has `=>`.
 - The right side of `=>` calls fewer functions than the left, and repeats no
-  name more often (`X011`). So taking the right side for the left always ends,
-  in whatever order and with the lines of whatever modules.
-- A use of a line with `=>` asks for the ranges of its parameters. It cannot ask whether
+  name more often (`X011`). It may call as many if the function goes that the line stands
+  behind, and each that comes stands above that in the module. So taking the right side for
+  the left always ends, in whatever order and with the lines of whatever modules.
+- A call of the function that says nothing else means the version that is tried:
+  `low_mask(count = 0) => 0`. So it is in a `property` too.
+- A use of a line with `=>` asks for the ranges of the parameters that the line names. It cannot ask whether
   a number is that of an enum. So the left side hands an enum, an optional or a struct
   with a `where` as it is to a function that takes that type, or the line is refused
   (`X011`): `price(s = s)` for a `Sort`, and not `price(x = u8(s))`.
@@ -1231,6 +1234,8 @@ says nothing of them. A line that calls through an interface is refused with
 
 The compiler uses a line before it puts functions into each other, and only where:
 
+- The left side is made of calls and operators alone. The right side can have choices,
+  and loops with a limit, such as a division of 256 bits.
 - Nothing but the time can differ. Every function that the line calls works with
   values alone, does not call itself, has a limit for each loop, and has no step
   that can end the program, such as a loop with a `bound` that it could reach.
@@ -1238,8 +1243,8 @@ The compiler uses a line before it puts functions into each other, and only wher
   place: by its numbers, by the ranges of its values, or since an `if`
   around it asked the same. A range that a function on the left side asks for
   anyway needs no proof.
-- More calls go than come. What the left side worked out may be read elsewhere,
-  and then stays.
+- More calls go than come, or as many where the line has as many on both sides. What the
+  left side worked out may be read elsewhere, and then stays.
 - The right side calls no function that leads back to the one that is changed.
 
 A line that could never be used is refused with the reason (`X011`), so that nobody waits

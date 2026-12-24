@@ -1,11 +1,13 @@
 /// Repeats the steps of loops, so that fewer jumps back are left (Dongarra and Hinds, Unrolling Loops in FORTRAN,
 /// 1979).
 ///
-/// Only a loop that says how often it runs, without a condition, whose steps hold no other loop, call or buffer. Where
-/// no turn is left to count, an index is a constant that later passes see, and carries can stay in the flags.
+/// [unroll] takes only a loop that says how often it runs, without a condition, whose steps hold no other loop, call or
+/// buffer. Where no turn is left to count, an index is a constant that later passes see, and carries can stay in the
+/// flags.
 module Loops
 import Edited
 import Kinds
+import Lists
 import Pir
 import Spans
 
@@ -41,6 +43,134 @@ export positional fn unroll(c: &Edited.Code, twice: bool) {
       if cost * turns <= (if looks then most_with_lookup else most_written) { write_out(&c, at, u32(turns)) }
     }
   }
+}
+
+// Two values that are the same, one of each of two loops.
+struct Pair { one: u32 other: u32 }
+
+// How deep the steps of what a loop begins with are compared.
+const most_deep: u32 = 8
+
+/// Has each loop that does what one before it did, and works with numbers alone, give what that gave. A division of
+/// numbers of several words is a loop that gives the quotient and what is left, so whoever asks for both has two.
+export positional fn share(c: &Edited.Code) {
+  let met = stack(Lists.List(u32))
+  var has_any = false
+  let pairs = stack(Lists.List(Pair))
+  for at in c.order(0) {
+    c.settle(at)
+    if c.step(at).op != .loop { continue }
+    var same = nowhere
+    for one in met.used() {
+      let around = c.place(one).region
+      if around != 0 and not c.within(at, around) { continue }
+      pairs.clear()
+      let is_same = is_twin(&c, one, at, &pairs) else false
+      if is_same { same = one }
+      if is_same { break }
+    }
+    if same == nowhere {
+      c.room.push(&met, at)
+      continue
+    }
+    for k in 0..c.give_count(at) { c.replace(c.give_at(at, k), c.give_at(same, k)) }
+    c.remove(at)
+    has_any = true
+  }
+  if has_any { for at in c.order(0) { c.settle(at) } }
+}
+
+// Whether the steps [x] and [y] make the same numbers of the same ones and do nothing else, with all that stands in
+// them. What each gives goes behind [pairs] then.
+positional fn is_twin(c: &Edited.Code, x: u32, y: u32, pairs: &Lists.List(Pair)) -> bool depth deepest bound nowhere {
+  let a = c.step(x)
+  let b = c.step(y)
+  let has_numbers = a.op == .constant or a.op == .prove
+  let holds_steps = a.op == .branch or a.op == .loop
+  let is_quiet = has_numbers or holds_steps or a.op == .yield or a.op == .next or Edited.is_expression(a.op)
+  let is_one = a.op == b.op
+      and a.mode == b.mode
+      and a.traits == b.traits
+      and a.symbol == b.symbol
+      and a.member == b.member
+      and a.shape == b.shape
+      and a.number == b.number
+      and a.operands.count == b.operands.count
+      and a.results.count == b.results.count
+      and (a.region == 0) == (b.region == 0)
+      and (a.other == 0) == (b.other == 0)
+  if not is_quiet or not is_one { return false }
+  if has_numbers and not has_same(&c, a, b) { return false }
+  if not has_numbers and not holds_steps and a.extra.count + b.extra.count != 0 { return false }
+  for k in 0..a.operands.count {
+    if not is_alike(&c, c.read_at(x, k), c.read_at(y, k), pairs.used(), 0) { return false }
+  }
+  for k in 0..a.results.count {
+    if c.type(c.give_at(x, k)) != c.type(c.give_at(y, k)) { return false }
+    c.room.push(&pairs, Pair(one = c.give_at(x, k), other = c.give_at(y, k)))
+  }
+  for turn in 0..2 {
+    let first = if turn == 0 then a.region else a.other
+    let second = if turn == 0 then b.region else b.other
+    if first == 0 { continue }
+    let own = c.params(first)
+    let others = c.params(second)
+    let steps = c.own(first)
+    let others_steps = c.own(second)
+    if length(own) != length(others) or length(steps) != length(others_steps) { return false }
+    for k in 0..length(own) { c.room.push(&pairs, Pair(one = own[k], other = others[k])) }
+    for k in 0..length(steps) {
+      let is_same = is_twin(&c, steps[k], others_steps[k], &pairs) else false
+      if not is_same { return false }
+    }
+    // The step that ends it is not among these, and says what the next turn gets.
+    let is_end_same = is_twin(&c, c.ends(first).last, c.ends(second).last, &pairs) else false
+    if not is_end_same { return false }
+  }
+  return true
+}
+
+// How deep steps can stand in each other.
+const deepest: u32 = 16
+
+positional fn has_same(c: &Edited.Code, a: Pir.Step, b: Pir.Step) -> bool {
+  let one = a.extra.of(c.numbers.used()) else []
+  let other = b.extra.of(c.numbers.used()) else []
+  return length(one) == length(other) and not any(for k in 0..length(one) { one[k] != other[k] })
+}
+
+// Whether two values are the same: one value, two of [pairs], or made by the same steps of such.
+positional fn is_alike(c: &Edited.Code, a: u32, b: u32, pairs: [Pair], deep: u32) -> bool depth most_deep
+    + 1 bound nowhere {
+  let x = c.stand(a)
+  let y = c.stand(b)
+  if x == y or any(for one in pairs { c.stand(one.one) == x and c.stand(one.other) == y }) { return true }
+  let from = c.maker(x)
+  let to = c.maker(y)
+  if from == nowhere or to == nowhere or deep >= most_deep or c.type(x) != c.type(y) { return false }
+  let one = c.step(from)
+  let other = c.step(to)
+  let is_one = one.op == other.op
+      and one.mode == other.mode
+      and one.symbol == other.symbol
+      and one.member == other.member
+      and one.shape == other.shape
+      and one.number == other.number
+      and one.operands.count == other.operands.count
+  if not is_one or not (Edited.is_expression(one.op) or one.op == .prove) or one.region + other.region != 0 {
+    return false
+  }
+  if Edited.place_in(c.gives(from), x) != Edited.place_in(c.gives(to), y) { return false }
+  if one.op == .constant or one.op == .prove {
+    if not has_same(&c, one, other) { return false }
+  } else if one.extra.count + other.extra.count != 0 {
+    return false
+  }
+  for k in 0..one.operands.count {
+    let is_same = is_alike(&c, c.read_at(from, k), c.read_at(to, k), pairs, deep + 1) else false
+    if not is_same { return false }
+  }
+  return true
 }
 
 // What a turn of the loop with the body [region] costs, or `none` for one that is not repeated. The machine code widens

@@ -90,3 +90,46 @@ property(x: u8) {
   first_way(x = x) == wrap(7 - x)
   both_ways(x = x) == 0
 }
+
+// The right side can have a choice, here with a division that one way alone can make, or a loop with a limit, as the
+// division of 256 bits is.
+fn share(x: u32, y: u32, on: bool) -> u32 {
+  if not on or x < y { return 0 }
+  return x / max(y, 1)
+}
+identity(x: u32, y: u32 in 1.., on: bool) { share(x = x & 7, y = y, on = on) => if on then (x & 7) / y else 0 }
+identity(x: u32, y: u32 in 1.., on: bool) { share(x = x, y = y, on = on) => if on then x / y else 0 }
+fn long_share(a: u256, b: u256 in 1..) -> u256 { return a / b }
+identity(a: u256, b: u256 in 1..) { long_share(a = a, b = b) => a / b }
+fn shares(x: u32, y: u32, on: bool, a: u256, b: u256 in 1..) -> u256 {
+  let first = share(x = x, y = y, on = on)
+  let low = share(x = x & 7, y = y, on = on)
+  return long_share(a = a, b = b) ^ first ^ (u256(low) << 40)
+}
+property(x: u32, y: u32, on: bool, a: u256, b: u256 in 1..) {
+  let first: u32 = if on then x / (y | 1) else 0
+  let low: u32 = if on then (x & 7) / (y | 1) else 0
+  shares(x = x, y = y | 1, on = on, a = a, b = b) == (a / b) ^ first ^ (u256(low) << 40)
+  // Nothing says here that `y` is not 0.
+  shares(x = x, y = 0, on = on, a = a, b = b) == (a / b) ^ (if on then x ^ (u256(x & 7) << 40) else 0)
+}
+
+// With as many calls on both sides the function goes behind which the line stands, for one that stands above it. The
+// first line names no `b` and asks nothing about it.
+fn shifted(a: i64, b: i64 in 1..) -> i64 { return a >> tzcnt(b) }
+fn floored(a: i64, b: i64 in 1..) -> i64 { return if a % b < 0 then a / b - 1 else a / b }
+identity(a: i64, b: i64 in 1..) {
+  floored(a = a, b = 1) => a
+  floored(a = a, b = b) => shifted(a = a, b = b) when b & (b - 1) == 0
+}
+fn pages(a: i64) -> i64 { return floored(a = floored(a = a, b = 1), b = 4096) }
+property(a: i64) { pages(a = a) == a >> 12 }
+
+// Where only the result says which version a call means, it is the one that is tried.
+fn low_ones(count: u32 in 0..=bits(T)) -> T where T in unsigned {
+  return if count == 0 then 0 else greatest(T) >> T(bits(T) - count)
+}
+identity() {
+  low_ones(count = 0) => 0
+  low_ones(count = bits(T)) => greatest(T)
+}

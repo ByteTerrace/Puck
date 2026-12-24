@@ -116,10 +116,9 @@ property(count: u32 in 0..=bits(T)) {
 }
 
 // The two ends: no bit, and every bit.
-property() {
-  let none: T = low_mask(count = 0)
-  let all: T = low_mask(count = bits(T))
-  none == 0 and all == greatest(T)
+identity() {
+  low_mask(count = 0) => 0
+  low_mask(count = bits(T)) => greatest(T)
 }
 
 // Gallery model, not recorded: a game search masks the first [count] of the 64 cells of a grid
@@ -197,10 +196,8 @@ property(x: T) {
 
 // A power of two is its own, and taking it twice changes nothing more.
 identity(x: T) {
-  ceil_power_of_two(x = x) => x when bits(T) <= 128 and x & wrap(x - 1) == 0
-  ceil_power_of_two(x = x) == x when bits(T) > 128 and x & wrap(x - 1) == 0
-  ceil_power_of_two(x = ceil_power_of_two(x = x)) => ceil_power_of_two(x = x) when bits(T) <= 128
-  ceil_power_of_two(x = ceil_power_of_two(x = x)) == ceil_power_of_two(x = x) when bits(T) > 128
+  ceil_power_of_two(x = x) => x when x & wrap(x - 1) == 0
+  ceil_power_of_two(x = ceil_power_of_two(x = x)) => ceil_power_of_two(x = x)
   is_power_of_two(x = ceil_power_of_two(x = x)) == (ceil_power_of_two(x = x) != 0)
 }
 
