@@ -10,6 +10,7 @@
 ///
 /// The calls go through the addresses, so that code which leaves a type open can have room for it too.
 module Grants
+import Addresses
 import Bounds
 import Checking
 import Elses
@@ -215,15 +216,8 @@ positional fn push(c: &Checking.Checking, count: Again, stride: u32) {
   c.kept.push(&c.args, if is_known then own.value else Operators.proved(&c, own, false, c.draft.here()))
 }
 
-// How many bytes [count] elements of the open type [of] have. Only the code for each type knows how many one has, so
-// they are how far those lead from nothing.
+// How many bytes [count] elements of the open type [of] have, if they fit in a view.
 positional fn far(c: &Checking.Checking, count: Again, of: u32) -> Again {
-  let base = Operators.held(&c, c.number(.ptr, 0, c.draft.here()))
-  let many = Operators.held(&c, again(&c, count))
-  let step = Pir.Step(op = .index, shape = Opens.shape(&c, of), number = 1)
-  let end = c.draft.put(step, [base.value, many.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
-  let at = c.value(end, c.plain(.ptr), c.draft.here())
-  var bytes = Operators.convert(&c, .convert, at, .u64, Bounds.full(.u64))
-  bytes.fresh = false
+  let bytes = Addresses.open_bytes(&c, again(&c, count), of, Bounds.full(.u64))
   return Again(Elses.within(&c, bytes, Bounds.full(.u32)))
 }
