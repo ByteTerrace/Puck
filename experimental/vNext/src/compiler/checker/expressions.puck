@@ -1511,9 +1511,10 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
     return if op == .equal or not c.goes_on() then same else Numbers.joined(&c, .complement, same, Checking.Found())
   }
   // A variant without the name of its enum is one of the type on the other side.
-  // What a call gives that may give none is asked for first.
-  let is_answer = missing_type(&c, ungrouped(&c, right)) != 0 and not may_miss(&c, ungrouped(&c, left))
-  let is_turned = c.kind(ungrouped(&c, left)) == .Dotted or is_answer
+  let is_turned = c.kind(ungrouped(&c, left)) == .Dotted
+  if want.several and not is_turned and may_miss(&c, ungrouped(&c, right)) and not may_miss(&c, ungrouped(&c, left)) {
+    return equal_maybe(&c, op, left, right, want, node)
+  }
   let from = c.draft.here()
   let asked = if is_turned then want else facing(&c, want, want, left, right)
   let one = expression(&c, if is_turned then right else left, asked)
@@ -1689,7 +1690,8 @@ positional fn shown_by(c: &Checking.Checking, node: u32, found: Checking.Found, 
   return own
 }
 
-// Whether [found], which may be none, is what [right] gives, or not: it has to be one for that.
+// Whether [found], which may be none, is what [right] gives, or not: it has to be one for that. Both sides are worked
+// out as they are written, and only the question whether they are the same hangs on whether there is one.
 positional fn maybe_equal(
   c: &Checking.Checking,
   op: Pir.Op,
@@ -1698,92 +1700,97 @@ positional fn maybe_equal(
   node: u32,
 ) -> Checking.Found {
   let own = Optionals.opened(&c, found)
-  let of = own.value
-  let from = c.draft.here()
   // Two that both may be none have no answer that a `==` between them could mean.
   if may_miss(&c, ungrouped(&c, right)) { return TellTypes.missing(&c, right) }
   // Lanes are compared one by one, and none has no lanes.
-  if Lanes.is_one(&c, of) {
+  if Lanes.is_one(&c, own.value) {
     return TellTypes.missing(&c, if right == c.first(node) then c.part(node, 1) else c.first(node))
   }
-  let known = c.learned.mark()
-  let outer = c.draft.open()
-  let is_choice = Enums.is_choice(&c, of.type)
-  if of.gives == .parts and not is_choice and not Records.is_view(&c, of.type) {
-    // The type of what it is compared with is the bare one, whatever limits the function states.
-    let to = Checking.Said(type = Lanes.bare(&c, of.type))
-    let two = Records.held(&c, fitted(&c, right, to))
-    // When the result is absent there are no views in it that may be read.
-    if Records.is_early(&c, two) and c.row(of.type).traits & .holds_view == .none {
-      c.draft.hoist(drawless(&c, Counts.shut(&c, outer), node))
-      let same = if c.goes_on() then Alike.members(&c, of, two, node) else Checking.Found()
-      return if c.goes_on() then both_say(&c, op, Numbers.joined(&c, .bits_and, own.there, same)) else same
-    }
-    let same = Operators.held(&c, Alike.members(&c, of, two, node))
-    let region = Counts.shut(&c, outer)
-    c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, known), Learned.Kept())
-    if not c.goes_on() { return Checking.Found() }
-    return both_say(&c, op, Numbers.met(&c, .bits_and, own.there, same, region))
-  }
-  let two = expression(&c, right, beside(&c, Checking.Want(exact = true, several = of.gives == .parts), of))
-  let is_asked = c.goes_on() and two.ease == .asked and of.gives != .parts and two.gives != .parts
-  if is_asked {
-    // It is worked out only where there is one to compare it with.
-    let paired = Natives.pair(&c, of, two, true, node)
-    let same = Operators.held(&c, Numbers.compared(&c, .equal, paired.a, paired.b, node))
-    let region = Counts.shut(&c, outer)
-    // What was read there is known nowhere else, and what was written may have been.
-    c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, known), Learned.Kept())
-    if not c.goes_on() { return Checking.Found() }
-    return both_say(&c, op, Numbers.met(&c, .bits_and, own.there, same, region))
-  }
-  if c.explaining {
-    var same = Checking.Found()
-    if Records.is_view(&c, of.type) and Records.is_view(&c, two.type) and Records.is_eager(&c, two) {
-      let a = stack(Alike.Side(seen = seen_in(&c, of, from, node)))
-      let b = stack(Alike.Side)
-      b = shown_by(&c, right, two, from)
-      same = Operators.held(&c, Alike.same(&c, &a, &b, node))
-    } else if two.ease != .asked {
-      let paired = Natives.pair(&c, of, two, true, node)
-      same = Operators.held(&c, Numbers.compared(&c, .equal, paired.a, paired.b, node))
-    }
-    let region = Counts.shut(&c, outer)
-    c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, known), Learned.Kept())
-    if not c.goes_on() { return Checking.Found() }
-    return both_say(&c, op, Numbers.met(&c, .bits_and, own.there, same, region))
-  }
-  c.draft.hoist(drawless(&c, Counts.shut(&c, outer), node))
-  if not c.goes_on() { return Checking.Found() }
-  if Records.is_view(&c, of.type) and Records.is_view(&c, two.type) and Records.is_eager(&c, two) {
-    let a = stack(Alike.Side(seen = seen_in(&c, of, from, node)))
-    let b = stack(Alike.Side)
-    b = shown_by(&c, right, two, from)
-    let mark = c.learned.mark()
-    learn(&c, own.there, true)
-    let was = c.draft.open()
-    let same = Operators.held(&c, Alike.same(&c, &a, &b, node))
-    let region = Counts.shut(&c, was)
-    let _ = c.learned.leave(&c.draft, mark)
-    if not c.goes_on() { return Checking.Found() }
-    return both_say(&c, op, Numbers.met(&c, .bits_and, own.there, same, region))
-  }
-  if two.ease == .asked { return never(&c, .comparisons_of_optional_values, node) }
-  var same = Checking.Found()
-  if of.gives == .parts {
-    if not Records.are_alike(&c, two, of.type) { return never(&c, .operands_of_one_type, node) }
-    same = Records.compared(&c, .equal, of, two)
-  } else {
-    let paired = Natives.pair(&c, of, two, true, node)
-    same = Numbers.compared(&c, .equal, paired.a, paired.b, node)
-  }
-  return both_say(&c, op, Numbers.joined(&c, .bits_and, own.there, same))
+  let from = c.draft.here()
+  let other = stack(Alike.Side)
+  let two = beside_maybe(&c, own.value, right, &other)
+  return where_there(&c, op, own, two, &other, from, node)
 }
 
-// [region], in which nothing may be drawn, since its steps run whether they are asked for or not.
-positional fn drawless(c: &Checking.Checking, region: u32, node: u32) -> u32 {
-  if Counts.is_drawn(&c, region) { c.stop(.comparisons_of_optional_values, node) }
-  return region
+// The same where what may be none is on the right.
+positional fn equal_maybe(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  left: u32,
+  right: u32,
+  want: Checking.Want,
+  node: u32,
+) -> Checking.Found {
+  let inner = ungrouped(&c, right)
+  let declared = missing_type(&c, inner)
+  let gives = if declared != 0 and not Opens.is_open(&c, declared) then declared else probed(&c, inner)
+  if not c.goes_on() { return Checking.Found() }
+  if not Optionals.is_one(&c, gives) { return never(&c, .comparisons_of_optional_values, node) }
+  let of = Optionals.inner(&c, gives)
+  let one = Checking.Found(gives = if of.kind == .none then .parts else .value, kind = of.kind, type = of.type)
+  if Lanes.count(&c, of.type) > 1 { return TellTypes.missing(&c, right) }
+  let other = stack(Alike.Side)
+  let two = beside_maybe(&c, one, left, &other)
+  if not c.goes_on() { return Checking.Found() }
+  let found = expression(&c, right, if two.gives == .parts then want else beside(&c, want, two))
+  if not c.goes_on() { return Checking.Found() }
+  if not Optionals.is_one(&c, found.type) { return never(&c, .comparisons_of_optional_values, node) }
+  let own = Optionals.opened(&c, found)
+  return where_there(&c, op, own, two, &other, c.draft.here(), node)
+}
+
+// What [node] gives beside [of], the value that may be missing. If that is a view, [other] is what [node] shows.
+positional fn beside_maybe(c: &Checking.Checking, of: Checking.Found, node: u32, other: &Alike.Side) -> Checking.Found {
+  if of.gives == .parts and not Enums.is_choice(&c, of.type) and not Records.is_view(&c, of.type) {
+    // The type of what it is compared with is the bare one, whatever limits the function states.
+    return Records.held(&c, fitted(&c, node, Checking.Said(type = Lanes.bare(&c, of.type))))
+  }
+  let from = c.draft.here()
+  let two = expression(&c, node, beside(&c, Checking.Want(exact = true, several = of.gives == .parts), of))
+  if c.goes_on() and Records.is_view(&c, of.type) { other = shown_by(&c, node, two, from) }
+  return two
+}
+
+// Whether there is a value in [own] and it is [two], or the view that [other] is, or not. Where there is none, its
+// numbers say nothing, so what a view in it shows is only read where there is one.
+positional fn where_there(
+  c: &Checking.Checking,
+  op: Pir.Op,
+  own: Optionals.Opened,
+  two: Checking.Found,
+  other: &Alike.Side,
+  from: u32,
+  node: u32,
+) -> Checking.Found {
+  if not c.goes_on() { return Checking.Found() }
+  let of = own.value
+  let is_view = Records.is_view(&c, of.type)
+  let is_read = is_view or c.row(of.type).traits & .holds_view != .none
+  if not is_read and not c.explaining {
+    let same = same_value(&c, of, two, node)
+    return if c.goes_on() then both_say(&c, op, Numbers.joined(&c, .bits_and, own.there, same)) else same
+  }
+  let a = stack(Alike.Side)
+  if is_view { a.seen = seen_in(&c, of, from, node) }
+  let mark = c.learned.mark()
+  learn(&c, own.there, true)
+  let outer = c.draft.open()
+  let same = Operators.held(&c, if is_view then Alike.same(&c, &a, &other, node) else same_value(&c, of, two, node))
+  let region = Counts.shut(&c, outer)
+  let _ = c.learned.leave(&c.draft, mark)
+  if not c.goes_on() { return Checking.Found() }
+  return both_say(&c, op, Numbers.met(&c, .bits_and, own.there, same, region))
+}
+
+// Whether [a] and [b], two numbers, enums or structs, are the same.
+positional fn same_value(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
+  if a.gives != .parts {
+    let paired = Natives.pair(&c, a, b, true, node)
+    return Numbers.compared(&c, .equal, paired.a, paired.b, node)
+  }
+  if not Enums.is_choice(&c, a.type) { return Alike.members(&c, a, b, node) }
+  if not Records.are_alike(&c, b, a.type) { return never(&c, .operands_of_one_type, node) }
+  return Records.compared(&c, .equal, a, b)
 }
 
 // What [op] gives where [same] says that there is a value and that it is the other one.
