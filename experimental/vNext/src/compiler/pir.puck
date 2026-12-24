@@ -220,6 +220,41 @@ export positional fn trades(op: Op) -> bool {
   return op == .add or op == .multiply or op.within(.least, .bits_xor) or op == .equal or op == .unequal
 }
 
+/// Whether the comparison [op] holds of [x] and [y].
+export positional fn holds(op: Op, x: T, y: T) -> bool where T in integer {
+  return if op == .equal then x == y
+      else if op == .unequal then x != y
+      else if op == .less then x < y
+      else if op == .at_most then x <= y
+      else if op == .greater then x > y
+      else x >= y
+}
+
+/// The comparison that holds where [op] does not. Of floating-point numbers that are none, neither of two holds.
+export positional fn opposite(op: Op) -> Op {
+  return if op == .equal then .unequal
+      else if op == .unequal then .equal
+      else if op == .less then .at_least
+      else if op == .at_most then .greater
+      else if op == .greater then .at_most
+      else .less
+}
+
+/// The comparison that says the same of its operands the other way round, and any other operation as it is.
+export positional fn mirrored(op: Op) -> Op {
+  return if op == .less then .greater
+      else if op == .greater then .less
+      else if op == .at_most then .at_least
+      else if op == .at_least then .at_most
+      else op
+}
+
+property(nth: u8 in u8(Op.equal)..=u8(Op.at_least), x: i8, y: i8 in -2..=2) {
+  let op = Op(nth)
+  op.opposite().holds(x, y) == not op.holds(x, y)
+  op.mirrored().holds(y, x) == op.holds(x, y)
+}
+
 /// A step: one instruction. What it does not use is zero.
 export struct Step {
   op: Op = .nothing

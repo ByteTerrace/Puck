@@ -807,16 +807,13 @@ export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
     let is_wrong = any(for x in made.checking.told.book.mistakes.used() { not Said.is_remark(x.code) })
     if not is_wrong and made.why == "" and made.checking.stops.count == 0 {
       // What held was the code without these numbers, and this is another one.
-      let lines = s.settled(at, place, true, []) else .fail
-      if lines == .fail {
-        close_at(place)
+      let kept = s.taken(at, place, true, true, false, [], false) else 0
+      if kept == 0 { return 0 }
+      if KeptModules.made_at(kept)[0].lines == .fail {
+        close_made(kept)
         return 0
       }
-      let kept = s.keep(place, true, false)
-      if kept != 0 {
-        KeptModules.made_at(kept)[0].lines = lines
-        s.room.push(&s.versions, Version(part = at, given = s.room.copy(given), made = kept))
-      }
+      s.room.push(&s.versions, Version(part = at, given = s.room.copy(given), made = kept))
       return kept
     }
     close_at(place)
@@ -983,10 +980,10 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
   return true
 }
 
-// Takes what stays of what the checker made at [place], and gives that back, unless [keeps] says that it stays too. With
-// [cleans] the functions lose what nothing reads. Returns the address of the [KeptModules.Made], or null if the system
-// gives no memory.
-positional fn keep(s: &Session, place: u64, cleans: bool, keeps: bool) -> u64 {
+// Copies what stays of what the checker made at [place], which is [KeptModules.Made.whole] then. With [cleans] the
+// functions lose what nothing reads. Returns the address of the [KeptModules.Made], or null if the system gives no
+// memory, which gives [place] back.
+positional fn keep(s: &Session, place: u64, cleans: bool) -> u64 {
   let from = &checked_at(place)[0]
   let first = room_for(source = from.checking.tree.tokens.source, each = made_each)
   var at = made_from(&s, &from, first, cleans)
@@ -1000,17 +997,28 @@ positional fn keep(s: &Session, place: u64, cleans: bool, keeps: bool) -> u64 {
     close_at(place)
     return 0
   }
-  let made = &KeptModules.made_at(at)[0]
+  KeptModules.made_at(at)[0].whole = place
+  return at
+}
+
+// Puts what the settling of its lines left of proofs into the [KeptModules.Made] at [place], and behind all that is
+// written of it what only this process reads. Returns `false`, and gives it back, if the system gives no memory.
+positional fn finish(s: &Session, place: u64, cleans: bool) -> bool {
+  let made = &KeptModules.made_at(place)[0]
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
-  if s.makes { read_own(&made, &room) }
-  if cleans and s.asked & .names != .none { made.names = room.copy(References.write(&from.checking)) }
-  if keeps { made.whole = place } else { close_at(place) }
-  if room.short {
-    close_made(at)
-    return 0
+  // Only one range is written. Without the proofs the next check just looks for them again.
+  let bytes = size(s.proofs) + 2 * Memory.aligned
+  if made.arena.ranges <= 1 and bytes <= sat(made.arena.most - made.arena.used) {
+    made.proofs = room.copy(s.proofs)
+    made.bytes = made.arena.in_use()
   }
-  return at
+  if s.makes { read_own(&made, &room) }
+  if cleans and s.asked & .names != .none {
+    made.names = room.copy(References.write(&checked_at(made.whole)[0].checking))
+  }
+  if room.short { close_made(place) }
+  return not room.short
 }
 
 // Does that for all that lasts of it, in an arena whose first range has [first] bytes. Returns null without memory.
@@ -1037,7 +1045,6 @@ positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans:
   }
   made.sees = sees.used()
   made.lent = room.copy(s.lent)
-  made.proofs = room.copy(s.proofs)
   take_module(&s, &made.module, &from.checking.module, &room, cleans)
   made.bytes = made.arena.in_use()
   if room.short {
@@ -1363,17 +1370,10 @@ positional fn prove(s: &Session, at: u32, place: u64) -> bool {
   let from = &checked_at(checked)[0]
   let is_done = from.why == "" and from.checking.stops.count == 0
   let was = &KeptModules.made_at(place)[0]
-  let lines = s.settled(at, checked, is_done, was.proofs) else {
-    close_at(checked)
-    return false
-  }
-  // A proof that was only checked is the same one, and of some there was none.
-  s.proofs = was.proofs
-  let again = s.keep(checked, is_done and one.sort == .module, false)
-  if again == 0 { return false }
+  let again = s.taken(at, checked, is_done, is_done, false, was.proofs, true) else { return false }
+  if again == 0 { return true }
   let now = &KeptModules.made_at(again)[0]
   now.key = was.key
-  now.lines = lines
   let mark = s.arena.mark()
   let bytes = KeptModules.write(&was, &s.room)
   let is_same = is_done and bytes != "" and bytes == KeptModules.write(&now, &s.room)
@@ -1427,13 +1427,9 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     let has_stopped = from.why != "" or from.checking.stops.count > 0
     if not is_wrong and has_stopped and not cut and not one.is_broken { put_stop(&s, at, &from) }
     is_done = not is_wrong and not has_stopped
-    let lines = s.settled(at, checked, is_done and not cut and not one.is_broken, s.proofs_before(at)) else {
-      close_at(checked)
-      return false
-    }
-    place = s.keep(checked, is_done and one.sort == .module, s.keeps)
-    if place == 0 { return false }
-    KeptModules.made_at(place)[0].lines = lines
+    let settles = is_done and not cut and not one.is_broken
+    place = s.taken(at, checked, is_done, settles, s.keeps, s.proofs_before(at), false) else { return false }
+    if place == 0 { return true }
   }
   one.made = place
   let made = &KeptModules.made_at(place)[0]
@@ -1468,35 +1464,84 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   return true
 }
 
-// Settles the lines with `=>` of the module at [at], of which the checker made what lies at [place], and says what
-// became of them. Nobody asks for those of a module that is wrong, and [is_done] says whether it is not. [proofs] are
-// those of the last time. Returns `none` if the system gives no memory.
-//
-// That is done while the checker's memory is there: [keep] gives it back, and takes the marks of those that hold along
-// with the code. The code is right without a line that does not hold, so what calls it is checked against it all the
-// same.
-positional fn settled(s: &Session, at: u32, place: u64, is_done: bool, proofs: [u32]) -> KeptModules.Lines? {
-  let made = &checked_at(place)[0]
-  if not is_done or (s.parts.get(at) else Part()).sort != .module { return .missing }
-  // Of a trial of edits only what is wrong with their source counts.
-  let is_aside = s.mended != nowhere and (s.parts.get(at) else Part()).source != s.mended
-  if is_aside or not Settled.is_needed(&made.checking) { return .missing }
-  let is_held = s.settle_lines(at, &made, proofs) else { return none }
-  return if is_held then .hold else .fail
+// Whether the code [m] that the checker made of the module at [at] is right: the passes behind it trust that. If it is
+// not, that is a fault of puckc, which is told as a stop, and nobody takes the code.
+positional fn is_sound(s: &Session, at: u32, m: &Pir.Module) -> bool {
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  if Verifier.verify(of = &m, told = &told, from = &s.code.room.from) { return true }
+  let one = s.parts.get(at) else Part()
+  s.room.push_all(&s.stops, (s.sources.get(one.source) else Source()).path)
+  s.room.push_all(&s.stops, ":1  ")
+  s.room.push_all(&s.stops, one.name)
+  s.room.push_all(&s.stops, "  ")
+  s.room.push_all(&s.stops, told.shortened())
+  s.room.push(&s.stops, '\n')
+  return false
 }
 
-// Finds out which lines with `=>` of the module at [at], whose code is [made], hold for all inputs, and tells the
+// Takes what stays of the module or interface at [at], of which the checker made what lies at [checked], and gives that
+// back unless [keeps] says that it stays too. [is_done] says whether the checker got through it without a mistake, and
+// [settles] whether others may have its code then: that has to be right first, and its lines with `=>` are settled on
+// what is right. The code does without a line that does not hold, so what calls it is checked against it all the same.
+// [before] are the proofs of the last time, and with [is_again] they stay: one that was only checked is the same one,
+// and of some there was none.
+// Returns the address of the [KeptModules.Made], 0 for code that is wrong, or `none` if the system gives no memory.
+positional fn taken(
+  s: &Session,
+  at: u32,
+  checked: u64,
+  is_done: bool,
+  settles: bool,
+  keeps: bool,
+  before: [u32],
+  is_again: bool,
+) -> u64? {
+  let is_module = (s.parts.get(at) else Part()).sort == .module
+  let place = s.keep(checked, is_done and is_module)
+  if place == 0 { return none }
+  let made = &KeptModules.made_at(place)[0]
+  let c = &checked_at(checked)[0].checking
+  if settles and is_module {
+    if not s.is_sound(at, &made.module) {
+      close_made(place)
+      return 0
+    }
+    // Of a trial of edits only what is wrong with their source counts.
+    let is_aside = s.mended != nowhere and (s.parts.get(at) else Part()).source != s.mended
+    if not is_aside and Settled.is_needed(&c) {
+      let is_held = s.settle_lines(at, &c, &made.module, before) else {
+        close_made(place)
+        return none
+      }
+      made.lines = if is_held then .hold else .fail
+    }
+  }
+  if is_again { s.proofs = before }
+  if not s.finish(place, is_done and is_module) { return none }
+  if not keeps {
+    close_at(made.whole)
+    made.whole = 0
+  }
+  return place
+}
+
+// Finds out which lines with `=>` of the module at [at], whose code is [m], hold for all inputs, and tells the
 // others. What it calls through an interface stays unknown: another program can have another module behind that. Returns
 // whether all of them hold, or `none` if the system gives no memory.
-positional fn settle_lines(s: &Session, at: u32, made: &Checker.Checked, before: [u32]) -> bool? {
-  let c = &made.checking
+positional fn settle_lines(
+  s: &Session,
+  at: u32,
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  before: [u32],
+) -> bool? {
   let roots = stack(Lists.List([u8]))
-  for f in c.module.functions.used() {
-    let name = Pir.text(of = &c.module, symbol = f.name)
+  for f in m.functions.used() {
+    let name = Pir.text(of = &m, symbol = f.name)
     if Swaps.is_name(name) { s.room.push(&roots, name) }
   }
   s.merge.stages = false
-  let _ = s.link_into(at, &c.module, roots.used(), false, &s.merge, &s.code, &s.made)
+  let _ = s.link_into(at, &m, roots.used(), false, &s.merge, &s.code, &s.made)
   if s.terms.count == 0 { let _ = Rules.read(text = Rules.table, to = &s.terms, from = &s.room.from) }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
@@ -1505,6 +1550,7 @@ positional fn settle_lines(s: &Session, at: u32, made: &Checker.Checked, before:
   proofs.begin(&s.merge.to, before, s.own, &s.trial)
   let is_run = Settled.run(
     &c,
+    &m,
     &s.merge.to,
     &s.trial,
     &s.code,
@@ -2229,8 +2275,15 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   }
   let c = &made.checking
   if not any(for x in c.tests.used() { x.sort == .example or x.sort == .property }) { return true }
+  s.trial_arena.reset(0)
+  s.trial.open(&s.trial_arena.source)
+  // Whoever links this code later, as `plant` does, gets the lines that hold too.
   s.take_held(at, &c.module)
-  if s.linked(at, &c.module, true, "") == 0 { return true }
+  let own = stack(Pir.Module)
+  s.take_module(&own, &c.module, &s.trial, true)
+  if s.trial.short { return false }
+  if not s.is_sound(at, &own) { return true }
+  if s.linked(at, &own, true, "") == 0 { return true }
   let failures = stack(Lists.List(Tried.Failure))
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)

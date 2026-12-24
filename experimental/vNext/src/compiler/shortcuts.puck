@@ -223,7 +223,7 @@ positional fn append(s: &Search, way: Way, after: &Lists.List(Operations.Operati
     let test = r.at(way.test)
     var o = Revisions.no_operation
     o.code = .jump_unless
-    o.op = if way.holds then test.op else Revisions.inverse(test.op)
+    o.op = if way.holds then test.op else test.op.opposite()
     o.kind = test.kind
     o.number = s.label(way.otherwise)
     if way.guessed { o.traits = .guessed }
@@ -298,14 +298,7 @@ positional fn answered(
   let x = constant(u = uses[0]) else { return none }
   let y = constant(u = uses[1]) else { return none }
   let sign: u64 = if Revisions.is_signed(kind) then 1 << 63 else 0
-  let less = x ^ sign < y ^ sign
-  //isions.is_signed(kind) then x ^ sign < y ^ sign else x < y
-  return if o.op == .equal then x == y
-      else if o.op == .unequal then x != y
-      else if o.op == .less then less
-      else if o.op == .at_most then less or x == y
-      else if o.op == .greater then not less and x != y
-      else not less
+  return o.op.holds(x ^ sign, y ^ sign)
 }
 
 // ---- where a path leads

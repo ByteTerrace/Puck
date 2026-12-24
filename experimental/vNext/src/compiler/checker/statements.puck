@@ -5,6 +5,7 @@
 /// A function ends in one place. Where a `return` stands before other statements, the local `left` says that the
 /// function was left there, and what follows runs only if it was not: so a `return` is an assignment like others.
 module Statements
+import Looks
 import Witnesses
 import Afresh
 import Assigned
@@ -990,6 +991,13 @@ positional fn answer_of(c: &Checking.Checking, node: u32) -> Checking.Found {
 
 // Does the statement [node], or the first part of it, and returns what is left.
 positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
+  let outer = Looks.begin(&c, node)
+  let rest = first_part(&c, node)
+  Looks.end(&c, outer)
+  return rest
+}
+
+positional fn first_part(c: &Checking.Checking, node: u32) -> Rest {
   let kind = c.kind(node)
   let value = Matches.value_of(&c, node)
   c.alone = whole_of(&c, node)
@@ -3875,6 +3883,8 @@ positional fn nested_turn(
 // behind it, from [Turns.Loop.params] on.
 positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   let outer = c.turn
+  // Its numbers are others than in the turn that was tried before.
+  let around = Looks.begin(&c, l.node)
   let is_visit = l.people.at.type != 0
   let way = begin(&c)
   l.params = c.args.count
@@ -3951,6 +3961,7 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   if not c.dead { Turns.note(&c) }
   let went = finish(&c, way, l.merged)
   c.turn = outer
+  Looks.end(&c, around)
   return went
 }
 

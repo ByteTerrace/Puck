@@ -51,15 +51,17 @@ example {
   not is_settled_on(true, false) and not is_settled_on(false, true) and not is_settled_on(true, true)
 }
 
-/// Settles each line of [c]. [m] is its code with that of all it calls, as far as others may take that, and without
-/// anything left open. [code] and [made] are room to work in, and so is [room], which keeps what [failures] shows. [by]
-/// gives what a proof needs until it is done. The interpreter alone tries the inputs, with what the source says.
+/// Settles each line of [c], and marks the functions of those that hold in [own], the code of the module. [m] is that
+/// code with that of all it calls, as far as others may take that, and without anything left open. [code] and [made] are
+/// room to work in, and so is [room], which keeps what [failures] shows. [by] gives what a proof needs until it is done.
+/// The interpreter alone tries the inputs, with what the source says.
 ///
 /// What [known] has of a line is taken as it is, and gets what is found out here, in memory of [keeps]. With [proves]
 /// all of it is found out again: what there is of a proof in [proofs] is checked, and a difference noted. Returns
 /// `false` if the system gives no memory.
 export positional fn run(
   c: &Checking.Checking,
+  own: &Pir.Module,
   m: &Pir.Module,
   room: &Supplies.Supply,
   code: &Edited.Code,
@@ -74,7 +76,7 @@ export positional fn run(
 ) -> bool {
   let desk = stack(Arenas.Arena)
   if not desk.open(by = &by, first = 1 << 27) { return false }
-  settle(&c, &m, &room, &code, &made, terms, &desk, proves, &known, &keeps, &proofs, &failures)
+  settle(&c, &own, &m, &room, &code, &made, terms, &desk, proves, &known, &keeps, &proofs, &failures)
   desk.close()
   return not room.short and not code.room.short
 }
@@ -92,6 +94,7 @@ struct Side { at: u32 of: u32 is_open: bool = false why: [u8] = "" }
 
 positional fn settle(
   c: &Checking.Checking,
+  own: &Pir.Module,
   m: &Pir.Module,
   room: &Supplies.Supply,
   code: &Edited.Code,
@@ -115,7 +118,7 @@ positional fn settle(
     let test = c.tests.used()[k] else { break }
     let row = Tried.row_of(&c, &m, rows, test)
     if test.line == nowhere or row == 0 { continue }
-    let own = c.names.text((c.functions.get(test.function) else Checking.Function(outside = "")).name)
+    let name = c.names.text((c.functions.get(test.function) else Checking.Function(outside = "")).name)
     let i = stack(Drawn.Inputs)
     Drawn.list(&c, &i, &room, test.function, Tried.numbers(&m, &room, rows, row - 1))
     let key = proofs.key_of(&m, (m.functions.get(row - 1) else Pir.Function()).name, &i, &room)
@@ -124,7 +127,7 @@ positional fn settle(
       wrap(known.found += 1)
       proofs.put(key, proofs.find(key), &room)
       room.push(&sides, Side(at = test.line, of = test.function))
-      let _ = say_holds(&c.module, own)
+      let _ = say_holds(&own, name)
       continue
     }
     let proof = proofs.find(key)
@@ -174,7 +177,7 @@ positional fn settle(
       room.push(&sides, Side(at = test.line, of = test.function))
     }
     if failures.count != before or any(for one in sides.used() { one.of == test.function and one.is_open }) { continue }
-    let _ = say_holds(&c.module, own)
+    let _ = say_holds(&own, name)
     known.add(key, &keeps)
     proofs.put(key, log.used(), &room)
     if is_known and (is_spared or length(proof) == 0) { known.differs = differs }

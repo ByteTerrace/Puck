@@ -203,7 +203,7 @@ export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: boo
     let x = c.read_at(at, 0)
     let y = c.read_at(at, 1)
     if op.is_comparison() and is_word(c.type(x)) {
-      f.compare(if truth == 1 then op else inverse(op), f.term(&c, x), f.term(&c, y), &c.room)
+      f.compare(if truth == 1 then op else op.opposite(), f.term(&c, x), f.term(&c, y), &c.room)
     }
     if c.type(c.result(at)).kind != .bool { continue }
     if op == .complement { c.room.push(&open, wrap(x * 2 + 1 - truth)) }
@@ -226,16 +226,6 @@ export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: boo
       }
     }
   }
-}
-
-// The comparison that holds where [op] does not.
-positional fn inverse(op: Pir.Op) -> Pir.Op {
-  return if op == .equal then .unequal
-      else if op == .unequal then .equal
-      else if op == .less then .at_least
-      else if op == .at_least then .less
-      else if op == .at_most then .greater
-      else .at_most
 }
 
 // Learns that the comparison [op] of [a] and [b] holds.

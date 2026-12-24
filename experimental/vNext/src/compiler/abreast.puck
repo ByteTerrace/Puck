@@ -599,13 +599,7 @@ positional fn held(
     return if one == nowhere or two == nowhere then nowhere else either(&c, &b, by, one, two)
   }
   let is = Facts.constant(&c, value) else { return nowhere }
-  let holds = if op == .equal then is == than
-      else if op == .unequal then is != than
-      else if op == .less then is < than
-      else if op == .at_most then is <= than
-      else if op == .greater then is > than
-      else is >= than
-  return all(&c, &b, if holds then b.top else 0)
+  return all(&c, &b, if op.holds(is, than) then b.top else 0)
 }
 
 // ---- In order

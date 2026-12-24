@@ -143,6 +143,7 @@ positional fn weave_told(
   Supplied.run(&c, &to, &m)
   let _ = Swaps.run(&c, &to, &m)
   Merged.keep(&c, &m, roots, false)
+  if not is_sound(&c, &m, "making versions", &told) { return false }
   tell(watch, .versions)
   let stays: &[bool] = c.rows.zeros(m.symbols.count)
   for one in roots { stays[one] = true else { continue } }
@@ -154,16 +155,27 @@ positional fn weave_told(
     if is_kept { says[k] = .kept else { break } }
   }
   Inliner.run(&c, &to, &m, says)
+  if not is_sound(&c, &m, "inlining", &told) { return false }
   tell(watch, .inlined)
   Blocks.run(&c, &to, &m, stays)
   tell(watch, .blocks)
   Merged.keep(&c, &m, roots, false)
   c.holder = holder
+  return is_sound(&c, &m, "handing blocks over", &told)
+}
+
+// Whether the code is right after a pass, whose name [after] is. The next one trusts what it gets: with code that is
+// wrong it can go on without an end. [told] gets the mistake.
+positional fn is_sound(c: &Edited.Code, m: &Pir.Module, after: [u8], told: &Texts.Writer) -> bool {
   if c.room.short or c.rows.short {
     told.write("the system gives no memory for the code")
     return false
   }
-  return Verifier.verify(of = &m, told = &told, from = &c.room.from)
+  if Verifier.verify(of = &m, told = &told, from = &c.room.from) { return true }
+  told.write(" This is a fault of puckc, found after ")
+  told.write(after)
+  told.write(".")
+  return false
 }
 
 /// Makes the file of the program. [who] says for Windows who it is, if it names a file, and [window] that it has

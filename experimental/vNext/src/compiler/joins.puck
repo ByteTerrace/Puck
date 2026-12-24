@@ -440,7 +440,7 @@ positional fn take(r: &Revisions.Revision, i: u32, slot: u32, swap: bool) {
         ))
   }
   for k in 1..load.uses { r.put(r.use(load, k)) }
-  if swap and o.code != .arithmetic and o.code != .carry { made.op = Revisions.mirrored(o.op) }
+  if swap and o.code != .arithmetic and o.code != .carry { made.op = o.op.mirrored() }
   r.drop(at)
   r.set(i, made)
 }

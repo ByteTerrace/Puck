@@ -2,6 +2,7 @@
 /// kind of a node who does that. All that is about numbers stands in [Numbers], and all that is about what is known in
 /// [Learned]. What a part of the language still lacks stands in `later`, with the words by which the checker says so.
 module Expressions
+import Looks
 import Witnesses
 import Addresses
 import Alike
@@ -2301,7 +2302,7 @@ positional fn lanes_hold(
     Lanewise.tell(&c, op, all, whole_of(&c, left), whole_of(&c, right), every)
     if kind.is_fixed() {
       tell_apart(&c, op, all, left, right, every)
-      tell_apart(&c, Learned.mirrored(op), all, right, left, every)
+      tell_apart(&c, op.mirrored(), all, right, left, every)
     }
   }
   return all
@@ -2341,6 +2342,12 @@ positional fn spread(c: &Checking.Checking, left: u32, right: u32, want: Checkin
   if c.function == nowhere { c.stop(.worked_out_constants, left) }
   if c.lane != 0 { c.stop(.built_ins, left) }
   if not c.goes_on() { return }
+  let look = Looks.at(&c, .lanes, left, right, want)
+  if let seen = Looks.known(&c, look) {
+    c.lanes = seen.lanes
+    c.lane_kind = seen.lane_kind
+    return
+  }
   let from = c.draft.here()
   let outer = Elses.hush(&c)
   let was = c.spreads
@@ -2353,12 +2360,9 @@ positional fn spread(c: &Checking.Checking, left: u32, right: u32, want: Checkin
   if not c.goes_on() { return }
   c.lanes = max(Lanes.count(&c, one.type), Lanes.count(&c, two.type))
   c.lane_kind = Lanes.opened(&c, if Lanes.is_one(&c, one) then one else two).kind
-  if c.lanes > 1 {
-    Lanes.agree(&c, .equal, one, two, left)
-    return
-  }
   // Of a single number it is that number.
-  c.lanes = 1
+  if c.lanes > 1 { Lanes.agree(&c, .equal, one, two, left) } else { c.lanes = 1 }
+  Looks.note(&c, look, Checking.Seen(lanes = c.lanes, lane_kind = c.lane_kind))
 }
 
 // Whether what [node] calls, or anything in it, may change what other parts of the expression read.
@@ -2407,6 +2411,8 @@ positional fn filled_with(c: &Checking.Checking, node: u32) -> u32 {
 positional fn is_ready(c: &Checking.Checking, node: u32) -> bool {
   let own = ungrouped(&c, node)
   if c.kind(own) != .Binary or not compares(find(c.own(own))) { return false }
+  let look = Looks.at(&c, .ready, node, nowhere, Checking.Want())
+  if let seen = Looks.known(&c, look) { return seen.is_so }
   let from = c.draft.here()
   let kept = c.steady.count
   let outer = Elses.hush(&c)
@@ -2417,6 +2423,7 @@ positional fn is_ready(c: &Checking.Checking, node: u32) -> bool {
   Counts.cut(&c, from)
   let is_so = c.steady.count == kept
   c.steady.truncate(kept)
+  Looks.note(&c, look, Checking.Seen(is_so = is_so))
   return is_so
 }
 
@@ -2575,6 +2582,8 @@ positional fn works_out(c: &Checking.Checking, node: u32) -> bool {
 // Whether each lane can have both ways of the choice [node]: nothing in them has to be worked out in front, where it
 // would run for the other way too.
 positional fn is_choice_ready(c: &Checking.Checking, node: u32, disturbed: bool) -> bool {
+  let look = Looks.at(&c, if disturbed then .disturbed else .choice, node, nowhere, Checking.Want())
+  if let seen = Looks.known(&c, look) { return seen.is_so }
   let from = c.draft.here()
   let kept = c.steady.count
   let outer = Elses.hush(&c)
@@ -2586,11 +2595,14 @@ positional fn is_choice_ready(c: &Checking.Checking, node: u32, disturbed: bool)
   let has_asked: u32 = if c.kind(ungrouped(&c, c.part(node, 0))) == .Name then 0 else 1
   let is_so = c.steady.count == kept + has_asked
   c.steady.truncate(kept)
+  Looks.note(&c, look, Checking.Seen(is_so = is_so))
   return is_so
 }
 
 // Whether the conversion [node] gives each lane of what it takes as it is.
 positional fn widens(c: &Checking.Checking, node: u32) -> bool {
+  let look = Looks.at(&c, .widens, node, nowhere, Checking.Want())
+  if let seen = Looks.known(&c, look) { return seen.is_so }
   let from = c.draft.here()
   let outer = Elses.hush(&c)
   let was = c.spreads
@@ -2600,9 +2612,11 @@ positional fn widens(c: &Checking.Checking, node: u32) -> bool {
   Elses.speak(&c, outer)
   Counts.cut(&c, from)
   let kind = c.kind_named(node)
-  return Numbers.is_bare(one)
+  let is_so = Numbers.is_bare(one)
       or (one.kind == .fixed32 and kind == .fixed64)
       or (one.kind.is_integer() and kind != one.kind and Bounds.takes(kind, one.kind, Bounds.full(one.kind)))
+  Looks.note(&c, look, Checking.Seen(is_so = is_so))
+  return is_so
 }
 
 // What [node] gives for the lane [Checking.Checking.lane], if it is no operator.
@@ -3892,6 +3906,12 @@ positional fn preview(c: &Checking.Checking, node: u32) -> Checking.Found {
 /// What [node] gives where its sums may leave their type, which no code is kept of.
 export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found {
   let from = c.draft.here()
+  let look = Looks.at(&c, .widest, node, nowhere, Checking.Want())
+  if let seen = Looks.known(&c, look) {
+    var known = seen.found
+    known.after = from
+    return known
+  }
   let outer = Elses.hush(&c)
   let was = c.weighs
   c.weighs = true
@@ -3901,6 +3921,7 @@ export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found 
   Counts.cut(&c, from)
   // What it gives stands nowhere now, but a number can.
   found.after = c.draft.here()
+  Looks.note(&c, look, Checking.Seen(found = found))
   return found
 }
 
@@ -4084,6 +4105,8 @@ positional fn before(c: &Checking.Checking, node: u32) -> u32 {
 positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   if not c.goes_on() { return 0 }
   let own = c.functions.get(c.function) else { return 0 }
+  let look = Looks.at(&c, .probed, node, nowhere, Checking.Want())
+  if let seen = Looks.known(&c, look) { return seen.found.type }
   let calls = c.calls.count
   let loose = c.loose.count
   let args = c.args.count
@@ -4119,7 +4142,9 @@ positional fn probed(c: &Checking.Checking, node: u32) -> u32 {
   c.saved.truncate(outer_locals)
   c.module.fillers.truncate(fillers)
   c.module.distances.truncate(distances)
-  return if is_open or Numbers.is_bare(found) then 0 else found.type
+  let type = if is_open or Numbers.is_bare(found) then 0 else found.type
+  Looks.note(&c, look, Checking.Seen(found = Checking.Found(type = type)))
+  return type
 }
 
 // Whether [node] is the expression [at], or operators make it of that and of others.

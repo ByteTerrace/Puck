@@ -283,6 +283,8 @@ export fn project_direction(v: fixed64x3, normal: fixed64x3 in -1..=1) -> fixed6
   if unit == normal or unit == -normal { return (0, 0, 0) }
   // Inlined copy of [rejected] so the checker preserves lane range proofs for [divided].
   let along: fixed64 = sum(unit * normal)
+  // What lies in the plane is the direction already. Made a unit one once more, it would be rounded a second time.
+  if along == 0 { return unit }
   let across: fixed64x3 = normal * along
   let r = unit - across
   return divided(raw(r))
@@ -889,8 +891,8 @@ export fn step(
 // ground: on the grid and all at the origin.
 example {
   stress(count = tried_agents, steps = 1, together = false, grounded = false) == 0x57414705A51E004B
-  stress(count = 64, steps = 4, together = false, grounded = true) == 0x915E71B1CC726188
-  stress(count = 64, steps = 4, together = true, grounded = true) == 0xA506F0D3D7EEFE7C
+  stress(count = 64, steps = 4, together = false, grounded = true) == 0x883664D68DCEB716
+  stress(count = 64, steps = 4, together = true, grounded = true) == 0xF3B03AACB8E29568
 }
 
 // The flight of `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs`.
