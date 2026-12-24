@@ -1,0 +1,31 @@
+// A variable whose new value is refused takes the next one, and only what follows from the refused one stays untold.
+module Wrong
+fn again(x: u8, v: [u8]) -> u8 {
+  var n: u8 = x
+  n = n + 1  // says R001 placeholder "Cannot prove that `n + 1` fits `u8`"
+  n = n + 2
+  let a = v[n] else 0
+  n = 0
+  let b = v[n]  // says R011 placeholder
+  n += x + 1  // says R001 placeholder
+  n = 3
+  return n
+}
+fn divided(x: u32) -> u32 {
+  var n: u32 = x
+  n = 100 / n  // says R002 placeholder
+  for i in 0..5 { n = i }
+  n = 3
+  return n * x  // says R001 placeholder
+}
+fn optional(x: u8) -> u8? {
+  var n: u8? = none
+  n = x + 1  // says R001 placeholder
+  n = none
+  return n
+}
+fn fixed(x: u8) -> u8 {
+  let n: u8 = x
+  n = 1  // says N011 placeholder
+  return n
+}

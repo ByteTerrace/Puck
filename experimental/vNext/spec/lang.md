@@ -128,7 +128,7 @@ Arrays, views, structs and enums stand in each other up to 64 deep, a number amo
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
-A constant has a type only if one is written. After `const n = tzcnt(u64(4096))`, `n` is the number 12 and fits wherever 12 does.
+A constant number has a type only if one is written, and any other value keeps its own. After `const n = tzcnt(u64(4096))`, `n` is the number 12 and fits wherever 12 does.
 It may contain whatever a typed constant may, except a block. `wrap(n)`, `sat(n)` and `~n` need a type, so write one there (`const n: u32 = ...`).
 Integers made only of constants and plain numbers with `+ - * / % << >> & | ^`, `min`, `max`, `abs`, and `clamp` are exact, also where constants have types:
 with `const edge: u32 = 65536`, both `-edge` and `edge * edge` are allowed, and the place that takes the result has to hold it.
@@ -989,8 +989,8 @@ construct a [Memory.Source](../src/std/memory/memory.puck).
 
 ### Failure
 
-Handle unproved accesses, range checks, `view_from_pointer` and `T?` calls
-with `if let` or `else`. On a binding or assignment the `else` block must
+Handle unproved accesses, range checks, conversions such as `u8(n)`, divisors that can be zero,
+`view_from_pointer` and `T?` calls with `if let` or `else`. On a binding or assignment the `else` block must
 `return`, `break` or `continue`. A standalone call without a result can continue
 after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?` or
 `room` without `else`. Reads inside `e` still need proof.
@@ -998,7 +998,7 @@ after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards
 Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, `a else b` supplies
 a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
-Before `else`, integers use [exact width](#operators-and-loops). Vector
+Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
 
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.

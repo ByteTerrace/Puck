@@ -105,7 +105,7 @@ fn low(n: u64) -> u32? {
 
 - A condition proves things: behind `if i < length(v)`, `v[i]` needs no `else`.
 - A type can say it: `n: u32 in 1..=8`, `-> u32 in 0..n`, `where at <= length(v)`.
-- `else` stands for the whole expression before it, also for a failed conversion.
+- `else` stands for the whole expression before it, also for a failed conversion or a division by zero.
 - A number changes its type by itself where it fits, else with `u32(x)`.
 
 ## Things that surprise

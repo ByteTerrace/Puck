@@ -1434,6 +1434,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.says.count = 0
   c.loops = 0
   c.dead = false
+  c.deepness = 0
   c.locals.count = 0
   c.saved.count = 0
   c.owns.count = 0

@@ -1,0 +1,31 @@
+// The short `clamp` takes a number as it is without an end, as `clamp` with two ends does: only the nearest has to fit.
+module NearestSums
+fn sum(a: u8, b: u8) -> u8 { return clamp(a + b) }
+fn difference(a: i8, b: i8) -> i8 { return clamp(a - b) }
+fn product(a: u8, b: u8) -> u8 in 3..=100 { return clamp(a * b) }
+fn mixed(a: u8, b: i16) -> i8 { return clamp(a + b) }
+fn wide(a: u32, b: u32) -> u64 { return clamp(a + b) }
+fn long(a: u64, b: u64) -> u64 { return clamp(a * b) }
+fn widest(a: u128, b: u128) -> u256 { return clamp(a * b) }
+fn heated(by: u8, is_hot: bool) -> u8 {
+  var heat: u8 in 0..=200 = 150
+  heat = clamp(heat + by)
+  let next: u8 in 0..=200 = clamp(if is_hot then heat + by else heat - by)
+  return sum(a = clamp(next + by), b = 0)
+}
+property(a: u8, b: u8, c: i8, d: i8, e: i16) {
+  sum(a = a, b = b) == min(a + b, 255)
+  difference(a = c, b = d) == min(max(c - d, -128), 127)
+  product(a = a, b = b) == max(min(a * b, 100), 3)
+  mixed(a = a, b = e) == min(max(a + e, -128), 127)
+}
+property(a: u32, b: u32, c: u64, d: u64) {
+  wide(a = a, b = b) == a + b
+  long(a = c, b = d) == min(c * d, greatest(u64))
+  widest(a = c, b = d) == c * d
+}
+example {
+  heated(by = 60, is_hot = true) == 255
+  heated(by = 60, is_hot = false) == 200
+  heated(by = 100, is_hot = false) == 200
+}

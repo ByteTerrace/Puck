@@ -54,6 +54,18 @@ export positional fn within(c: &Checking.Checking, a: Checking.Found, ends: Boun
   return own
 }
 
+/// [by], and where an `else` is around that is taken if [by] is zero.
+export positional fn nonzero(c: &Checking.Checking, by: Checking.Found) -> Checking.Found {
+  let range = c.range(by)
+  let is_asked = c.fails and by.gives == .value and not by.is_formula
+  if not is_asked or not c.goes_on() or range.excludes_zero() or range == Bounds.exactly(0) { return by }
+  var own = by
+  own.fresh = false
+  compare(&c, .unequal, own, c.number(by.kind, 0, c.draft.here()))
+  own.after = c.draft.here()
+  return own
+}
+
 /// What was asked for in code of which nothing is kept, where no `else` is meant.
 export positional struct Outer { fails: bool tries: bool nobody: bool }
 
