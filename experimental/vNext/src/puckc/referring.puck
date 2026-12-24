@@ -663,10 +663,10 @@ positional fn summary(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) -> 
   let tree = &tree_of(&a, one.page)[0]
   let kind = tree.kind(one.node)
   if is_function(kind) {
-    for f in forms(&a, one.page, one.name) {
-      let type = gives(&a, one.page, f)
-      if type != "" { return a.table.room.joined(["Returns `", type, "`."]) }
-      break
+    // The declared result follows the parameters. A single version would give a concrete type for T.
+    if tree.own_token_of(id = one.node, kind = .Arrow, nth = 0) != none {
+      let type = tree.text_of(tree.node(wrap(one.node + 1)).next)
+      if not has(type, '\n') { return a.table.room.joined(["Returns `", cell(&a, type), "`."]) }
     }
     return "Function"
   }
