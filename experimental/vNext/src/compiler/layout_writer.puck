@@ -10,9 +10,9 @@ module LayoutWriter
 import Bits
 import Indexes
 import Lists
-import Hashes
 import Measures
 import Memory
+import MulCrc
 import Readers
 import Texts
 import Views
@@ -185,7 +185,7 @@ positional fn carry_key(s: &Work) -> [u8] {
   }
   // Many structs have a member of the same name. The keys of each begin from another seed, so that they lie apart.
   let found = s.keys.find_or_insert(
-    hash = (seed) { Hashes.of_text(text = key, seed = wrap(seed + since)) },
+    hash = (seed) { MulCrc.hash(data = key, seed = wrap(seed + since)) },
     number = number,
     same = (n) { n >= since and string_at(draft, n) == key },
   ) else {

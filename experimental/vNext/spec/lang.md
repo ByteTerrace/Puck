@@ -583,8 +583,14 @@ See [arithmetic](arithmetic.md) for numeric results, including
 
 `hash(x)` returns a deterministic `u64` for [open types](#a-type-left-open)
 without views. It ignores struct padding. `hash(x, seed)` overrides the
-zero seed. The compiler needs [Hashes](../src/std/hashing/hashes.puck) among its inputs (`N004`) even though `hash` needs no import.
-Shaders cannot hash (`E003`). Use `Sha256` for cryptographic digests.
+zero seed with any `u64`. For bytes use [MulCrc.hash](../src/std/hashing/mul_crc.puck).
+The compiler needs that module among its inputs (`N004`) even though `hash` needs no import.
+Shaders cannot hash (`E003`).
+
+For a table of 2^k slots take the highest k bits. Only the high 32 bits are mixed.
+Compare the keys themselves. Limit how many keys a stranger can send, even with
+a secret seed. Results can change with std. For a digest to keep or compare,
+take `Xxh128` or, where someone could gain by a collision, `Sha256`.
 
 `clamp(x)` uses the destination's inclusive lane bounds or the type limits.
 For parameter or view-length bounds, prove the range nonempty.

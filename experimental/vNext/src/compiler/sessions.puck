@@ -55,7 +55,7 @@ import Worlds
 const nowhere: u32 = Pir.nowhere
 
 /// The modules that the language calls without an import: for `==` of views, for `hash` and for populations.
-export const uncalled: [[u8]] = ["Views", "Hashes", "Populations"]
+export const uncalled: [[u8]] = ["Views", "MulCrc", "Populations"]
 
 /// A file with source. [path] is the one that messages show.
 export struct Source {

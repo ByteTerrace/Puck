@@ -1,68 +1,28 @@
-/// Whether functions mean the same where no name counts: a hash of the code of each, in which a name stands for what it
-/// leads to. Who changes a source asks this to see what else changed with it.
+/// Whether two functions have the same code up to names. [read] numbers the symbols of each function in the order
+/// it meets them. [same_body] compares the code with these numbers in place of names. The caller compares what
+/// the symbols name, allowing for a rename or a move.
 ///
-///     Meanings.read(&m, &room, &to)
-///     let own = to.own[k]                        // The function in row `k`, without what it calls.
-///     let met = Spans.each(span = to.spans[k], items = to.met.items)   // The symbols that it names, each once and in their order.
-///
-/// Where a step comes from and what a `workload` measured says nothing here, nor does the text of a stop, which has a
-/// place in the source.
+/// Where a step comes from, what a `workload` measured and the text of a stop do not count here.
 module Meanings
+import Arenas
 import Edited
 import Graphs
-import Hashes
 import Kinds
 import Lists
 import Merged
 import Pir
+import PirText
 import Spans
 import Supplies
+import Texts
 
 const nowhere: u32 = Pir.nowhere
-const seed: u64 = 0x5bd1e9955bd1e995
 
-/// What is known of the functions of a module, by their rows.
+/// The symbols each function names, once each in [met], and the numbers of their uses in [references].
 export struct Known {
-  own: &[u64]
   spans: &[Spans.Span]
   met: Lists.List(u32)
-}
-
-/// [so] with [next] behind it, in one hash.
-export positional fn with(so: u64, next: u64) -> u64 { return hash(next, so) }
-
-/// The hash of the bytes [text].
-export positional fn of_text(text: [u8]) -> u64 { return Hashes.of_text(text = text, seed = seed) }
-
-/// A hash of the type [type].
-export positional fn of_type(type: Pir.Type) -> u64 {
-  return with(with(with(seed, u8(type.kind)), type.lanes), type.open)
-}
-
-positional fn of_shape(m: &Pir.Module, shape: u32) -> u64 depth 64 bound 1 << 20 {
-  let one = m.shapes.get(shape) else { return seed }
-  var so = with(with(with(of_type(one.type), one.count), one.align), one.parts.count)
-  if one.each != 0 { so = with(so, of_shape(&m, one.each) else 0) }
-  for part in one.parts.each(m.parts.used()) { so = with(so, of_shape(&m, part) else 0) }
-  return so
-}
-
-/// A hash of the table, the cell or the push block that [symbol] names, or `none` if it names a function.
-export positional fn of_thing(m: &Pir.Module, symbol: u32) -> u64? {
-  for one in m.tables.used() {
-    if one.name != symbol { continue }
-    let bytes = u64(one.count) * one.type.kind.bytes() * max(one.type.lanes, 1)
-    let data: [u8] = m.data.used()[one.at..u64(one.at) + bytes] else ""
-    return with(with(of_type(one.type), one.count), of_text(data))
-  }
-  for k in 0..m.cells.count { if (m.cells.used()[k] else 0) == symbol { return with(of_text("cell"), k) } }
-  for one in m.pushes.used() {
-    if one.name != symbol { continue }
-    var so = with(of_text("push"), one.size)
-    for part in one.members.each(m.members.used()) { so = with(with(so, part.offset), of_type(part.type)) }
-    return so
-  }
-  return none
+  references: &[[u64]]
 }
 
 struct Reader { place: &[u32] first: u32 }
@@ -71,7 +31,6 @@ struct Reader { place: &[u32] first: u32 }
 positional fn meet(r: &Reader, room: &Supplies.Supply, to: &Known, symbol: u32) -> u64 {
   if symbol == 0 { return 0 }
   let there = r.place[symbol] else 0
-  // Those of the functions before lie below.
   let all = to.met.used()
   if there > r.first and (all[there - 1] else 0) == symbol { return there - r.first }
   room.push(&to.met, symbol)
@@ -79,114 +38,174 @@ positional fn meet(r: &Reader, room: &Supplies.Supply, to: &Known, symbol: u32) 
   return sat(to.met.count - r.first)
 }
 
-/// Reads the code of all functions of [m] into [to], whose memory is from [room].
+// Open parameters have their own numbers above the range of symbol numbers.
+positional fn named(r: &Reader, room: &Supplies.Supply, to: &Known, opens: [Pir.Opening], symbol: u32) -> u64 {
+  if symbol == 0 { return 0 }
+  for k in 0..length(opens) { if opens[k].name == symbol { return (1u64 << 32) + k } }
+  return meet(&r, &room, &to, symbol)
+}
+
+/// Reads the references of all functions of [m] into [to], whose memory is from [room].
 export positional fn read(m: &Pir.Module, room: &Supplies.Supply, to: &Known) {
   let r = stack(Reader)
-  // A hash may name symbols that are not there yet.
-  r.place = room.zeros(u64(m.symbols.count) + 2)
-  to.own = room.zeros(m.functions.count)
+  r.place = room.zeros(u64(m.symbols.count) + 1)
+  to.references = room.zeros(m.functions.count)
   to.spans = room.zeros(m.functions.count)
   Edited.empty(&to.met, true)
   let body = stack(Pir.Body)
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
-    r.first = to.met.count
     if not Pir.show(of = &m, function = f, to = &body) { break }
-    let so = of_body(&m, &room, &r, &to, f, &body)
-    to.own[k] = so else { break }
+    r.first = to.met.count
+    let refs: &[u64] = room.zeros(1 + length(body.fillers) + length(body.steps))
+    refs[0] = meet(&r, &room, &to, f.push) else { break }
+    let opens = f.takes.each(m.openings.used())
+    for i in 0..length(body.fillers) {
+      refs[i + 1] = named(&r, &room, &to, opens, body.fillers[i].symbol) else { break }
+    }
+    // Which values are only the text of a stop.
+    let spoken: &[bool] = room.zeros(length(body.values))
+    for step in body.steps {
+      if step.op == .fault { for v in Pir.reads(of = &body, step = step) { spoken[v] = true else { break } } }
+    }
+    for step in body.steps {
+      if step.op == .fault { continue }
+      for v in Pir.reads(of = &body, step = step) { spoken[v] = false else { break } }
+    }
+    for i in 0..length(body.steps) {
+      let step = body.steps[i] else { break }
+      if step.op == .address and (spoken[step.results.at] else false) { continue }
+      refs[1 + length(body.fillers) + i] = named(&r, &room, &to, opens, step.symbol) else { break }
+    }
+    to.references[k] = refs else { break }
     to.spans[k] = Spans.since(at = r.first, end = to.met.count) else { break }
   }
 }
 
-positional fn of_body(
-  m: &Pir.Module,
-  room: &Supplies.Supply,
-  r: &Reader,
-  to: &Known,
-  f: Pir.Function,
-  body: &Pir.Body,
-) -> u64 {
-  var so = with(with(with(seed, u8(f.effect)), u8(f.stage)), u8(f.inbound))
-  so = with(with(with(so, f.depth), f.calls), if f.counted then 1 else 0)
-  so = with(with(with(so, f.local.x), f.local.y), f.local.z)
-  if f.push != 0 { so = with(so, meet(&r, &room, &to, f.push)) }
-  for one in body.params {
-    so = with(with(with(so, one.holds), one.times), of_shape(&m, one.behind) else 0)
-    so = with(with(so, one.binding.number), of_text(Pir.text(of = &m, symbol = one.binding.name)))
+positional fn same_shape(m: &Pir.Module, x: u32, n: &Pir.Module, y: u32) -> bool depth 64 bound 1 << 20 {
+  if x == 0 or y == 0 { return x == y }
+  let a = m.shapes.get(x) else { return false }
+  let b = n.shapes.get(y) else { return false }
+  if a.type != b.type or a.count != b.count or a.align != b.align or a.parts.count != b.parts.count { return false }
+  if a.each != 0 and not (same_shape(&m, a.each, &n, b.each) else false) { return false }
+  if a.each == 0 and b.each != 0 { return false }
+  let first = a.parts.each(m.parts.used())
+  let second = b.parts.each(n.parts.used())
+  for k in 0..length(first) {
+    if not (same_shape(&m, first[k], &n, second[k] else 0) else false) { return false }
   }
-  for one in f.gives.each(m.outcomes.used()) {
-    so = with(with(so, of_type(one.type)), one.binding.number)
-    so = with(so, of_text(Pir.text(of = &m, symbol = one.binding.name)))
-  }
-  // What it leaves open is told by its place.
-  let opens = f.takes.each(m.openings.used())
-  for one in opens {
-    so = with(so, if one.is_type then 1 else 2)
-    for type in one.takes.each(m.types.used()) { so = with(so, of_type(type)) }
-    for type in one.gives.each(m.types.used()) { so = with(so, of_type(type)) }
-  }
-  for one in body.values { so = with(so, of_type(one.type)) }
-  for one in body.regions {
-    so = with(with(with(so, one.params.at), one.params.count), with(one.first, one.end))
-    so = with(with(so, one.owner), one.parent)
-  }
-  for n in body.operands { so = with(so, n) }
-  for n in body.numbers { so = with(with(so, wrap(u64(n))), wrap(u64(n >> 64))) }
-  for one in body.distances {
-    so = with(with(so, of_shape(&m, one.shape) else 0), with(one.nth, if one.part then 1 else 0))
-  }
-  for one in body.fillers {
-    so = with(so, of_shape(&m, one.shape) else 0)
-    so = with(so, named(&m, &room, &r, &to, opens, one.symbol))
-  }
-  // Which values are only the text of a stop.
-  let spoken: &[bool] = room.zeros(length(body.values))
-  for step in body.steps {
-    if step.op == .fault { for v in Pir.reads(of = &body, step = step) { spoken[v] = true else { break } } }
-  }
-  for step in body.steps {
-    if step.op == .fault { continue }
-    for v in Pir.reads(of = &body, step = step) { spoken[v] = false else { break } }
-  }
-  for step in body.steps {
-    so = with(with(so, u8(step.op)), with(u8(step.mode), u8(step.answers)))
-    so = with(with(so, u8(step.convention)), u8(step.traits))
-    so = with(with(so, step.results.at), step.results.count)
-    so = with(with(so, step.operands.at), step.operands.count)
-    so = with(with(so, step.extra.at), step.extra.count)
-    so = with(with(so, step.region), step.other)
-    so = with(with(so, step.holds), step.buffer)
-    so = with(with(so, step.carried), step.shared)
-    so = with(so, wrap(u64(step.number)))
-    if step.shape != 0 { so = with(so, of_shape(&m, step.shape) else 0) }
-    if step.member != 0 { so = with(so, nth_member(&m, step.symbol, step.member)) }
-    if step.symbol == 0 { continue }
-    let is_text = step.op == .address and (spoken[step.results.at] else false)
-    if not is_text { so = with(so, named(&m, &room, &r, &to, opens, step.symbol)) }
-  }
-  return so
+  return true
 }
 
-positional fn named(
-  m: &Pir.Module,
-  room: &Supplies.Supply,
-  r: &Reader,
-  to: &Known,
-  opens: [Pir.Opening],
-  symbol: u32,
-) -> u64 {
-  for k in 0..length(opens) { if symbol != 0 and opens[k].name == symbol { return with(of_text("open"), k) } }
-  let _ = m
-  return meet(&r, &room, &to, symbol)
+positional fn same_binding(m: &Pir.Module, a: Pir.Binding, n: &Pir.Module, b: Pir.Binding) -> bool {
+  return a.number == b.number and a.numbered == b.numbered
+      and Pir.text(of = &m, symbol = a.name) == Pir.text(of = &n, symbol = b.name)
 }
 
-positional fn nth_member(m: &Pir.Module, block: u32, name: u32) -> u64 {
-  for one in m.pushes.used() {
-    if one.name != block { continue }
-    let all = one.members.each(m.members.used())
-    for k in 0..length(all) { if all[k].name == name { return k } }
+positional fn bare(m: &Pir.Module, step: Pir.Step) -> Pir.Step {
+  var s = step
+  s.mark = 0
+  s.mean = 0
+  s.shape = 0
+  s.symbol = 0
+  if step.member != 0 {
+    for one in m.pushes.used() {
+      if one.name != step.symbol { continue }
+      let members = one.members.each(m.members.used())
+      let k = first_position(for part in members where part.name == step.member) else nowhere
+      s.member = sat(k + 1)
+    }
   }
-  return 0
+  return s
+}
+
+/// Compares functions by row. A table hash could hide a change, so compare the fields themselves.
+export positional fn same_body(m: &Pir.Module, a: &Known, i: u32, n: &Pir.Module, b: &Known, j: u32) -> bool {
+  let left = a.references[i] else { return false }
+  let right = b.references[j] else { return false }
+  if length(left) == 0 or left != right { return false }
+  let f = m.functions.get(i) else { return false }
+  let g = n.functions.get(j) else { return false }
+  if f.effect != g.effect or f.stage != g.stage or f.inbound != g.inbound or f.counted != g.counted
+      or f.depth != g.depth or f.calls != g.calls or f.local != g.local { return false }
+  let x = stack(Pir.Body)
+  let y = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &x) or not Pir.show(of = &n, function = g, to = &y) { return false }
+  if x.regions != y.regions or x.operands != y.operands or x.numbers != y.numbers
+      or length(x.params) != length(y.params) or f.gives.count != g.gives.count or f.takes.count != g.takes.count
+      or length(x.values) != length(y.values) or length(x.steps) != length(y.steps)
+      or length(x.distances) != length(y.distances) or length(x.fillers) != length(y.fillers) { return false }
+  for k in 0..length(x.params) {
+    let p = x.params[k] else { return false }
+    let q = y.params[k] else { return false }
+    if p.holds != q.holds or p.times != q.times or not same_binding(&m, p.binding, &n, q.binding)
+        or not (same_shape(&m, p.behind, &n, q.behind) else false) { return false }
+  }
+  let gives = g.gives.each(n.outcomes.used())
+  for k in 0..length(gives) {
+    let p = f.gives.each(m.outcomes.used())[k] else { return false }
+    if p.type != gives[k].type or not same_binding(&m, p.binding, &n, gives[k].binding) { return false }
+  }
+  let opens = g.takes.each(n.openings.used())
+  for k in 0..length(opens) {
+    let p = f.takes.each(m.openings.used())[k] else { return false }
+    let q = opens[k]
+    if p.is_type != q.is_type or p.takes.each(m.types.used()) != q.takes.each(n.types.used())
+        or p.gives.each(m.types.used()) != q.gives.each(n.types.used()) { return false }
+  }
+  for k in 0..length(x.values) {
+    let q = y.values[k] else { return false }
+    let p = x.values[k] else { return false }
+    if p.type != q.type { return false }
+  }
+  for k in 0..length(x.distances) {
+    let p = x.distances[k] else { return false }
+    let q = y.distances[k] else { return false }
+    if p.nth != q.nth or p.part != q.part or not (same_shape(&m, p.shape, &n, q.shape) else false) { return false }
+  }
+  for k in 0..length(x.fillers) {
+    let q = y.fillers[k] else { return false }
+    let p = x.fillers[k] else { return false }
+    if not (same_shape(&m, p.shape, &n, q.shape) else false) { return false }
+  }
+  for k in 0..length(x.steps) {
+    let p = x.steps[k] else { return false }
+    let q = y.steps[k] else { return false }
+    if bare(&m, p) != bare(&n, q) or not (same_shape(&m, p.shape, &n, q.shape) else false) { return false }
+  }
+  return true
+}
+
+positional fn data(m: &Pir.Module, one: Pir.Table) -> [u8] {
+  let bytes = u64(one.count) * one.type.kind.bytes() * max(one.type.lanes, 1)
+  return m.data.used()[one.at..u64(one.at) + bytes] else ""
+}
+
+/// Compares the tables, cells or push blocks that [x] and [y] name. Returns `none` where neither names one.
+export positional fn same_thing(m: &Pir.Module, x: u32, n: &Pir.Module, y: u32) -> bool? {
+  for a in m.tables.used() {
+    if a.name != x { continue }
+    let b = first(for one in n.tables.used() where one.name == y) else { return false }
+    return a.type == b.type and a.count == b.count and data(&m, a) == data(&n, b)
+  }
+  if any(for one in n.tables.used() { one.name == y }) { return false }
+  let i = first_position(for cell in m.cells.used() where cell == x) else nowhere
+  let j = first_position(for cell in n.cells.used() where cell == y) else nowhere
+  if i != nowhere or j != nowhere { return i == j }
+  for a in m.pushes.used() {
+    if a.name != x { continue }
+    let b = first(for one in n.pushes.used() where one.name == y) else { return false }
+    if a.size != b.size or a.members.count != b.members.count { return false }
+    let first = a.members.each(m.members.used())
+    let second = b.members.each(n.members.used())
+    for k in 0..length(first) {
+      let other = second[k] else { return false }
+      if first[k].offset != other.offset or first[k].type != other.type { return false }
+    }
+    return true
+  }
+  if any(for one in n.pushes.used() { one.name == y }) { return false }
+  return none
 }
 
 /// Which functions of [m] the ones that [roots] marks reach, themselves among them. [known] is what [read] found.
@@ -216,4 +235,49 @@ positional fn spread(m: &Pir.Module, room: &Supplies.Supply, known: &Known, mark
     room.mark_short()
   }
   return all
+}
+
+// Changing the second word of a table with this first word left the old hash of the table unchanged.
+example {
+  let m = stack(Pir.Module)
+  let data = stack([u8; 32])
+  store(u64, data, 0x6A09E667F3BCC909 ^ 0x5BD1E9955BD1E995)
+  store(u64, data[16..], load(u64, data))
+  m.data = Lists.List(memory = data, count = 32)
+  let type = Pir.single(kind = .u64)
+  m.tables = Lists.List(memory = stack([
+    Pir.Table(name = 1, type = type, count = 2),
+    Pir.Table(name = 2, type = type, count = 2, at = 16),
+  ]), count = 2)
+  same_thing(&m, 1, &m, 2) == true
+  data[24] = 1
+  same_thing(&m, 1, &m, 2) == false
+}
+
+// The same body up to names, then another operation with the same references.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let text = """
+    module m
+    fn @f(%a: i32) -> (i32) effect pure {
+      %b = call @f(%a) -> (i32)
+      return %b
+    }
+    fn @g(%x: i32) -> (i32) effect pure {
+      %y = call @g(%x) -> (i32)
+      return %y
+    }
+    """
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = text, to = &m, told = &w, from = &arena.source)
+  let a = stack(Known)
+  read(&m, &room, &a)
+  same_body(&m, &a, 0, &m, &a, 1)
+  let step = &m.steps.used()[0] else { return false }
+  step.number = 1
+  not same_body(&m, &a, 0, &m, &a, 1)
 }

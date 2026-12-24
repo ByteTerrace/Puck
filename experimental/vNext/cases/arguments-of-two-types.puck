@@ -24,5 +24,5 @@ example { least_of_two(n = 8, to = 3) == 3 }
 example { one_of_two(n = 2, to = 3) == 3 }
 example { up_to_an_end(n = 8) == 0 }
 example { greatest_of_a_type() == greatest(u64) - 7 }
-example { hash(greatest(u64)) == 16298718131249505135 }
+example { hash(greatest(u64)) == 3244818064523756523 }
 example { hash(greatest(u32)) == hash(4294967295u32) }

@@ -28,6 +28,7 @@ import Lists
 import Memory
 import Pir
 import Spans
+import Trials
 import Views
 
 // Where what an address can name begins. The program's own memory lies below all of these.
@@ -429,7 +430,7 @@ positional fn drawn(kind: Kinds.Kind, draw: u64) -> u128 {
 property(seed: u64) {
   for k in 0..length(tried_ops) {
     let op = tried_ops[k]
-    let draw = hash(wrap(seed + k))
+    let draw = Trials.splitmix64(seed = seed, index = k)
     // The first 13 are for whole numbers alone.
     let kind = tried_kinds[(draw >> 8) % (if k < 13 then 8 else 10)]
     let from = if op == .select then .bool
@@ -442,8 +443,15 @@ property(seed: u64) {
       traits = if op == .prove and (draw >> 32) & 1 == 1 then .nonzero else .none,
     )
     let type = Pir.single(kind = if op.is_comparison() then .bool else kind)
-    let lanes = stack([drawn(from, hash(draw)), drawn(kind, hash(wrap(draw + 1))), drawn(kind, hash(wrap(draw + 2)))])
-    let numbers = stack([drawn(from, hash(wrap(draw + 3))), drawn(from, hash(wrap(draw + 4)))])
+    let lanes = stack([
+      drawn(from, Trials.splitmix64(seed = draw, index = 0)),
+      drawn(kind, Trials.splitmix64(seed = draw, index = 1)),
+      drawn(kind, Trials.splitmix64(seed = draw, index = 2)),
+    ])
+    let numbers = stack([
+      drawn(from, Trials.splitmix64(seed = draw, index = 3)),
+      drawn(from, Trials.splitmix64(seed = draw, index = 4)),
+    ])
     let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
     let b = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[1..2]))
     let c = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[2..3]))

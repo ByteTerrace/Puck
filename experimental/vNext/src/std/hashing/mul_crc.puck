@@ -1,0 +1,158 @@
+/// Multiply and CRC-32C for table lookups. [Indexes] and [Maps] call it for you.
+///
+/// Use `hash(key)` or `hash(key, seed)` for a value and [hash] for a view of bytes. Take the highest bits for
+/// the slot and at most the high 32 bits for a tag. Compare the keys themselves. The low half is for the next step.
+/// The result may change with the next version of std.
+///
+/// Equal keys under the same seed give the same number on every machine in one build.
+/// Any `u64` can be the seed. Keep it for the life of the table. Even with a secret seed, limit how many keys a
+/// stranger can send.
+///
+/// For files and states, take [Xxh128]. Where someone could gain by a collision,
+/// take [Sha256]. For a P-384 signature, take [Sha384].
+module MulCrc
+import Multipliers
+import Trials
+import Views
+
+/// The step of the built-in `hash`. The first [seed] is zero unless given, each later one is the previous result.
+export positional fn fold_word(word: u64, seed: u64) -> u64 {
+  // XOR with a fixed seed only reorders the words. An odd product alone carries changes upwards, but a change
+  // at the top scarcely moves. Take another 32 bits of product above it and spread the carries by CRC-32C.
+  let product = mul_wide(word ^ seed, Multipliers.golden)
+  let low = wrap(u64(product))
+  return low ^ (u64(crc32(wrap(u32(product >> 64)), low)) << 32)
+}
+
+workload(word: u64, seed: u64) { fold_word(word, seed) }
+
+// Turn the high bits down between products. The turn is not a whole number of bytes. Where the two loads
+// overlap, a changed bit moves to different places in the two words.
+fn step(h: u64, word: u64) -> u64 { return rotl(wrap((h ^ word) * Multipliers.golden), 31) }
+
+// Leave the last one to eight bytes for the load from the end.
+fn prefix(data: [u8], seed: u64) -> u64 {
+  var rest = data
+  var a = seed
+  if length(rest) > 32 {
+    // Four chains keep the next load and product free of the wait for the last one.
+    var b = wrap(seed + Multipliers.golden)
+    var c = wrap(seed + 2 * Multipliers.golden)
+    var d = wrap(seed + 3 * Multipliers.golden)
+    while length(rest) > 32 bound Views.most / 32 {
+      a = step(h = a, word = load(u64, rest))
+      b = step(h = b, word = load(u64, rest[8..]))
+      c = step(h = c, word = load(u64, rest[16..]))
+      d = step(h = d, word = load(u64, rest[24..]))
+      rest = rest[32..]
+    }
+    // Give each chain a different number of steps to the end.
+    a = step(h = a, word = 0)
+    a = step(h = a, word = b)
+    a = step(h = a, word = c)
+    a = step(h = a, word = d)
+  }
+  while length(rest) > 8 bound 3 {
+    a = step(h = a, word = load(u64, rest))
+    rest = rest[8..]
+  }
+  return a
+}
+
+/// Returns the table hash of [data] under [seed]. Reads only within the view and uses constant space.
+/// Up to eight bytes take one word, up to sixteen take two. Longer inputs take time proportional to their length.
+export fn hash(data: [u8], seed: u64) -> u64 {
+  let n = length(data)
+  var h = seed ^ wrap(n * Multipliers.golden)
+  var tail: u64 = 0
+  if n > 8 {
+    h = step(h = h, word = load(u64, data))
+    tail = load(u64, data[n - 8..n])
+    if n > 16 { h = prefix(data = data[8..], seed = h) }
+  } else if n >= 4 {
+    tail = u64(load(u32, data)) | (u64(load(u32, data[n - 4..n])) << 32)
+  } else if n > 0 {
+    tail = u64(data[0]) | (u64(data[n / 2]) << 8) | (u64(data[n - 1]) << 16)
+  }
+  return fold_word(tail, h)
+}
+
+workload name(n: u32 in 1..=12, seed: u64) {
+  let text = "instructions"
+  hash(data = text[0..n], seed = seed)
+}
+
+// The two seeds that made the old multiplier zero and one, and two draws of SplitMix64 from zero.
+const seeds: [u64] = [0, 1, 0xBB67AE8584CAA73B, 0xBB67AE8584CAA73A, 0x6E789E6AA1B965F4, 0xF88BB8A8724C81EC]
+
+// Changing a bit of the seed does exactly what changing that bit of the key does. Count the changes in
+// each bit that a table reads. Allow five standard deviations either way in 512 trials.
+property(bit: u32 in 0..64) {
+  let mask = 1u64 << bit
+  for seed in seeds {
+    let counts = stack([u32; 32])
+    for i in 0..512 {
+      let key = Trials.splitmix64(seed = 0, index = i)
+      let other = fold_word(key ^ mask, seed)
+      other == fold_word(key, seed ^ mask)
+      let changed = u32((fold_word(key, seed) ^ other) >> 32)
+      for j in 0..32 { wrap(counts[j] += (changed >> j) & 1) }
+    }
+    all(for n in counts { n >= 199 and n <= 313 })
+  }
+}
+
+// Counters at either end and all words with just one nonzero byte. Count pairs in the same slot.
+// For n keys and m slots the expected count is n * (n - 1) / (2 * m).
+property(which: u32 in 0..length(seeds), kind: u32 in 0..3) {
+  let slots = stack([u16; 65536])
+  for bits_used in 4..=16 {
+    var pairs: u64 = 0
+    for i in 0..2040u64 {
+      let key = if kind == 0 then i else if kind == 1 then i << 48 else (1 + i / 8) << (8 * (i % 8))
+      let at = fold_word(key, seeds[which]) >> (64 - bits_used)
+      wrap(pairs += slots[at])
+      slots[at] += 1 else { return false }
+    }
+    let expected: u64 = (2040 * 2039 / 2) >> bits_used
+    let off = max(pairs, expected) - min(pairs, expected)
+    u128(off) * off <= 36 * expected
+    for j in 0..(1u64 << bits_used) { slots[j] = 0 }
+  }
+}
+
+// The first word used to be able to erase the second.
+example {
+  let data = stack([u8; 16])
+  store(u64, data, 0x6A09E667F3BCC909)
+  let before = hash(data = data, seed = 0)
+  data[8] = 1
+  hash(data = data, seed = 0) >> 32 != before >> 32
+}
+
+// From a separate calculation that packed bytes one by one and took every fourth word for a chain.
+example {
+  fold_word(2, fold_word(1, 5)) == 0x80E3978137B65F0E
+  hash(data = "width", seed = 5) == 0x537A28544A977F37
+  hash(data = "instructions", seed = 5) == 0x39CAA999BB1F08EA
+  let bytes = stack([u8; 97])
+  for i in 0..length(bytes) { bytes[i] = i }
+  hash(data = bytes[0..32], seed = 5) == 0xF37D826EBAA25CB2
+  hash(data = bytes, seed = 5) == 0x899918CD6FA9CB11
+}
+
+// Try each byte through two complete groups. Bytes just outside the view have no say.
+property(n: u32 in 0..=97) {
+  let data = stack([u8; 99])
+  let seed = Trials.splitmix64(seed = 0, index = n)
+  let h = hash(data = data[1..n + 1], seed = seed) >> 32
+  data[0] = 255
+  data[n + 1] = 255
+  h == hash(data = data[1..n + 1], seed = seed) >> 32
+  h != hash(data = data[1..n + 2], seed = seed) >> 32
+  for i in 1..=n {
+    data[i] = 1
+    h != hash(data = data[1..n + 1], seed = seed) >> 32
+    data[i] = 0
+  }
+}

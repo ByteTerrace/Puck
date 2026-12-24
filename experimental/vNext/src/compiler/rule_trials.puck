@@ -11,6 +11,7 @@ import Kinds
 import Lists
 import Pir
 import Rules
+import Trials
 import Verifier
 
 const nowhere: u32 = Pir.nowhere
@@ -84,7 +85,7 @@ fn read(t: &Trial, text: [u8]) -> bool {
 fn at(t: &Trial, k: u32) -> Rules.Node { return t.nodes[k] else Rules.Node() }
 
 fn draw(t: &Trial) -> u64 {
-  t.seed = hash(t.seed)
+  t.seed = Trials.splitmix64(seed = t.seed, index = 0)
   return t.seed
 }
 
@@ -353,7 +354,7 @@ fn work_out(t: &Trial, k: u32 in 0..64) {
 
 // Tries the rule on one left side, with [main] for the type of its values.
 fn once(t: &Trial, main: Kinds.Kind, seed: u64) -> Outcome {
-  t.seed = hash(seed)
+  t.seed = Trials.splitmix64(seed = seed, index = 0)
   let terms = t.terms.used()
   let first = terms[1] else { return .unmatched }
   let left = terms[1..1 + first.size] else { return .unmatched }

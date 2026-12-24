@@ -250,9 +250,7 @@ positional fn is_same_symbol(names: &Names, a: &Side, x: u32, b: &Side, y: u32) 
   let is_function = p.name != 0 or (a.rows[x] else 0) != 0
   if is_function != (q.name != 0 or (b.rows[y] else 0) != 0) { return false }
   if not is_function {
-    let one = Meanings.of_thing(&m, x) else 0
-    let other = Meanings.of_thing(&n, y) else 0
-    return one == other
+    return Meanings.same_thing(&m, x, &n, y) else false
   }
   let library = if p.name != 0 then Pir.text(of = &m, symbol = p.library) else a.name
   let symbol = Pir.text(of = &m, symbol = if p.name != 0 then p.symbol else x)
@@ -262,7 +260,9 @@ positional fn is_same_symbol(names: &Names, a: &Side, x: u32, b: &Side, y: u32) 
 }
 
 positional fn is_same(names: &Names, a: &Side, i: u32, b: &Side, j: u32) -> bool {
-  if (a.known.own[i] else 0) != (b.known.own[j] else 1) { return false }
+  let m = &a.module[0] else { return false }
+  let n = &b.module[0] else { return false }
+  if not Meanings.same_body(&m, &a.known, i, &n, &b.known, j) { return false }
   let first = Spans.each(span = a.known.spans[i] else Spans.Span(), items = a.known.met.used())
   let second = Spans.each(span = b.known.spans[j] else Spans.Span(), items = b.known.met.used())
   if length(first) != length(second) { return false }

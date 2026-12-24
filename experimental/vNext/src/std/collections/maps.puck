@@ -16,14 +16,14 @@
 /// There are three ways to take entries out. [remove] keeps the order, and moves every entry that follows.
 /// [swap_remove] moves only the last entry, into the gap. For many at a time, [remove_where] goes once over all.
 ///
-/// A stranger who picks the keys can make every search long. The module Indexes says when to set [Indexes.Index.seed]
-/// against that.
+/// [Indexes] takes the slot from the highest bits and reads only the high 32 bits of the hash. Limit how many keys
+/// a stranger can send. Even with a secret [Indexes.Index.seed], a search can pass every key.
 ///
 /// Like a list of the module Lists, a map takes the memory that its owner gives: a view of entries, and a view of slots
 /// for the index. The functions here say `false` or `none` where that is full. Those of the module Growable take more
 /// from a source of memory instead. A map lies outside the state.
 ///
-/// A text is a view of bytes that lie elsewhere, and `==` of a key would ask where, so it is no key of a [Map]. Keep
+/// A text is a view, so the built-in `hash` cannot take it. Keep
 /// the texts in a list, and find them by an [Indexes.Index].
 module Maps
 import Indexes

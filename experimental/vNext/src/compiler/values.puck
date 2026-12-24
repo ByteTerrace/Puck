@@ -11,7 +11,6 @@ import Bits
 import Edited
 import Evaluator
 import Facts
-import Hashes
 import Lists
 import Pir
 import Ranges
@@ -61,7 +60,7 @@ struct Counter { value: u32 start: Facts.Line step: u64 }
 struct Mover { owner: u32 base: u32 count: u32 scale: u64 start: u32 at: u32 step: i64 }
 
 // A step that others can equal, and where it can be read: in [region], the block [depth].
-struct Entry { hash: u64 step: u32 next: u32 region: u32 depth: u32 }
+struct Entry { hash: u32 step: u32 next: u32 region: u32 depth: u32 }
 
 struct Work {
   facts: Facts.Facts
@@ -328,18 +327,17 @@ positional fn trades(c: &Edited.Code, at: u32) -> bool {
 
 // Equal steps have equal hashes. Steps with equal hashes need not be equal, so [is_equal] has the last word.
 positional fn hash_of(c: &Edited.Code, w: &Work, at: u32) -> u64 {
-  let seed: u64 = 0
   let step = c.step(at)
   let type = c.type(c.result(at))
   let what = u32(step.op) + u32(type.kind) * 256 + u32(type.lanes) * 65536
-  var hash = Hashes.fold_word(Hashes.start(seed), (u64(what) << 32) | step.member, seed)
-  hash = Hashes.fold_word(hash, wrap(u64(step.number)), seed)
+  var hash = hash((u64(what) << 32) | step.member)
+  hash = hash(wrap(u64(step.number)), hash)
   if trades(&c, at) {
     let sum = u64(w.facts.class(c.read_at(at, 0))) + w.facts.class(c.read_at(at, 1))
-    return Hashes.fold_word(hash, sum, seed)
+    return hash(sum, hash)
   }
-  for v in c.reads(at) { hash = Hashes.fold_word(hash, w.facts.class(v), seed) }
-  for number in numbers_of(&c, at) { hash = Hashes.fold_word(hash, wrap(u64(number)), seed) }
+  for v in c.reads(at) { hash = hash(w.facts.class(v), hash) }
+  for number in numbers_of(&c, at) { hash = hash(wrap(u64(number)), hash) }
   return hash
 }
 
@@ -383,7 +381,7 @@ positional fn unique(c: &Edited.Code, w: &Work, at: u32, depth: u32) -> u32 {
   if not (Edited.is_expression(step.op) or (step.op == .call and step.member != 0)) or result == nowhere {
     return result
   }
-  let hash = hash_of(&c, &w, at)
+  let hash = u32(hash_of(&c, &w, at) >> 32)
   let head = hash % max(length(w.heads), 1)
   var best = Entry(hash = 0, step = nowhere, next = nowhere, region = 0, depth = 0)
   var here = w.heads[head] else nowhere

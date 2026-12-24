@@ -1,7 +1,7 @@
 /// Numbers for a test that tries many cases, and never for the draws of a world.
 ///
 /// [splitmix64] gives numbers to make the cases from, and [fnv_word] makes one number that stands for all their
-/// results. Both are the same in every version of std. Take [Chance] for the draws of a world and [Hashes] to look
+/// results. Both are the same in every version of std. Take [Chance] for the draws of a world and [MulCrc] to look
 /// something up.
 module Trials
 import Multipliers
