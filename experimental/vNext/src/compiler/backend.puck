@@ -17,6 +17,7 @@ import Packed
 import Pages
 import Pir
 import Regions
+import Rooms
 import Rules
 import Selection
 import Spans
@@ -160,8 +161,9 @@ positional fn pass(
   given.tables = b.tables.used()
   Values.number(&c, &given, &found, &b.loop.facts)
   Unused.remove(&c)
+  let _ = Rooms.run(&c)
   // Other threads may look at what code of a node writes, one word after the other.
-  if not is_shared { let _ = StructCopies.run(&c) }
+  let _ = StructCopies.run(&c, is_shared)
   Regions.group(&c)
   Packed.widen(&c)
   if Packed.tabulate(&c, false) {
@@ -212,6 +214,7 @@ export positional fn make(
   s.choose_shown(&m)
   if s.fault != .none { return }
   s.show(ordered = f.effect == .node, to = &made.function)
+  made.function.outside = f.inbound != .puck
   Emitter.emit(&made, &b.emitting.source)
 }
 

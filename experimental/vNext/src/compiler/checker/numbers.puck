@@ -197,8 +197,16 @@ positional fn is_named(c: &Checking.Checking, found: Checking.Found) -> bool {
 positional fn exactly(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Checking.Found) -> Bounds.Range {
   var made = Bounds.result(op, c.range(a), c.range(b))
   if op == .add and a.gives == .value and b.gives == .value {
-    let one = c.learned.filled(&c.draft, a.value, b.value, is_named(&c, a))
-    let all = one.meet(c.learned.filled(&c.draft, b.value, a.value, is_named(&c, b)))
+    let is_one = is_named(&c, a)
+    let is_other = is_named(&c, b)
+    let one = c.learned.filled(&c.draft, a.value, b.value, is_one)
+    var all = one.meet(c.learned.filled(&c.draft, b.value, a.value, is_other))
+    // What is not enough for the type is worth a longer look, so that `a + (left - told)` holds as it does where the
+    // part has a name.
+    if not (is_one and is_other) and not made.meet(all).within(Bounds.full(a.kind)) {
+      all = all.meet(c.learned.filled(&c.draft, a.value, b.value, true))
+      all = all.meet(c.learned.filled(&c.draft, b.value, a.value, true))
+    }
     if c.witness { Witnesses.pair(&c, .sum, a.value, b.value, all) }
     let near = made.meet(all)
     if not near.is_empty() { made = near }

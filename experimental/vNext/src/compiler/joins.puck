@@ -972,13 +972,16 @@ positional fn count_shift(r: &Revisions.Revision, i: u32) {
   let most: u64 = if Kinds.bytes(of = Operations.compares(o)) == 8 then 63 else 31
   // Those that read it behind the mask, up to this one.
   var readers: u32 = 0
-  var at = i
+  var at = Machine.nothing
   for back in 0..=reach {
     if back > i { return }
-    at = i - back
-    if r.is_gone(at) { continue }
-    let own = r.at(at)
-    if r.defines_at(own, u.value) != none { break }
+    let k = i - back
+    if r.is_gone(k) { continue }
+    let own = r.at(k)
+    if r.defines_at(own, u.value) != none {
+      at = k
+      break
+    }
     if back > 0 and (own.code == .label or own.code == .jump or own.code == .leave or own.code == .fault) { return }
     let bytes = Kinds.bytes(of = Operations.compares(own))
     if counted(own)
@@ -988,7 +991,7 @@ positional fn count_shift(r: &Revisions.Revision, i: u32) {
       sat(readers += 1)
     }
   }
-  if readers != r.read(u.value) { return }
+  if at == Machine.nothing or readers != r.read(u.value) { return }
   let mask = r.at(at)
   let count = r.use(mask, 0)
   if mask.code != .arithmetic or mask.op != .bits_and or mask.number != 0 or mask.uses != 2 or count.value < 0 {

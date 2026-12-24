@@ -1116,12 +1116,16 @@ makes the same inputs on every machine:
 
 - Where there are at most 400 inputs, it tries each of them, whatever their types are and however
   long one takes. It also tries all of more, up to millions, where the drawn ones took few steps.
-- Else the ends come first: all numbers at their least, at their greatest, at 0 and at 1, and each
-  end of one beside those of the others. A lane, a member and the elements of a view count as
-  numbers. A view is empty, full (40 elements) and between, and so is a population, which is full
-  with all its places, up to 4096.
-- Then come 400 drawn inputs. An element of a view can be any of its type, like any other number.
-  The numbers that the code names, and those beside them, come more often.
+- Else it draws 400 at first. The numbers that the code names, and those beside them, come more
+  often.
+- Then the ends meet: all numbers at their least, at their greatest, at 0 and at 1, and each end
+  of one beside those of the others. A lane, a member and the elements of a view count as numbers.
+  A view is empty, full (40 elements) and between, and so is a population, which is full with all
+  its places, up to 4096.
+- Each of the first 12 numbers that the code names is all of one parameter, beside the ends of the
+  others, in a view of one element, of two and in a full one.
+- For views and numbers with few values, such as bytes, 400 more are drawn, of which a third is
+  what the code names. An element of a view can be any number of its type.
 
 In each of them a struct's `where` holds, so do not ask for it again. If fewer than 32 can be
 made, the block fails (`X004`). Steps of the interpreter say what is quick, so coverage does not

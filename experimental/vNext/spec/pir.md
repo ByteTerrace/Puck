@@ -128,6 +128,11 @@ order of `clamp` bounds (`FIX04` or `FIX06`).
 
 `atomic.exchange`, `atomic.add` (mod `2^w`), and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 In `node` code, aligned 1/2/4/8-byte plain `load`/`store` preserve x86-TSO ordering (loads never pass loads, stores never pass stores/loads; only loads may pass earlier stores to different addresses, never across atomics).
+`load loose` and `store loose` read and write the members of a struct that is read or written whole. No other thread
+has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them.
+Signal between threads by a word of its own, never by a member of a struct that is assigned whole.
+`gap 3` behind the address says that no member has the next three bytes. A copy may take them along where the read and the
+write both say so, and a write may put zeros there.
 Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent `u32`/`u64` loads/stores used solely as `u32x4`/`u64x4` lanes into one unordered vector access.
 
 ### 3.5 Integers of 128 bits, and longer ones

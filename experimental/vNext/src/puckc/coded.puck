@@ -169,10 +169,7 @@ export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8],
     own.row = row
     c.ask_for(&s, own, one.name, text)
   }
-  if c.wanted.count == versions.first {
-    own.row = Priced.Row(name = name, is_plain = true)
-    c.ask_for(&s, own, one.name, text)
-  }
+  if c.wanted.count == versions.first { return Versions() }
   if versions.sample == nowhere { versions.sample = versions.first }
   versions.end = c.wanted.count
   return versions
@@ -397,7 +394,11 @@ positional fn say_worlds(w: &Worker, a: &Shared, one: &Wanted, symbol: u32, room
   let by = &s.system()[0]
   if b.open(&by, false) and b.make(&by, &s.merge.to, [symbol], false) {
     let time = b.counted(symbol, false, 0)
-    Estimates.write_ratio(&page, pool.calls, pool.ticks, 2)
+    if u128(pool.calls) * 200 < u128(pool.ticks) {
+      page.write("< 0.01")
+    } else {
+      Estimates.write_ratio(&page, pool.calls, pool.ticks, 2)
+    }
     page.write(" per tick")
     if time != greatest(u64) {
       page.write(", ")
