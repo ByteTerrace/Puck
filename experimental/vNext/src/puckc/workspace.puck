@@ -173,19 +173,24 @@ export positional fn give(m: &Shell.Shell, l: &Library, s: &Sessions.Session, pa
     if is_there or any(for other in own.used() { other.name == one.name }) { continue }
     let top = if is_linked(&m, &l, files.used()[0..count] else [], one.name) then top_of(&m, &l, one)
         else Comments.Top(name = one.name)
+    if top.file != 0 { s.room.push(&s.extra, top.file) }
     s.room.push(&s.beyond, top)
   }
   return true
 }
 
-// Whether a comment of [files] may have a link to the module [name].
+// A doc comment can name a module before a dot even without brackets. D003 looks up the name to offer a link.
 positional fn is_linked(m: &Shell.Shell, l: &Library, files: [Shell.Path], name: [u8]) -> bool {
   for file in files {
     let text = text_at(&m, &l, file.text) else { continue }
     for k in 0..length(text) {
-      if text[k] != '[' { continue }
-      let rest = text[k + 1..]
-      if (rest[0..length(name)] else "") == name and not is_name(rest[length(name)] else ' ') { return true }
+      if text[k] != (name[0] else 0) { continue }
+      let before = text[k - 1] else ' '
+      if is_name(before) { continue }
+      let rest = text[k..]
+      if (rest[0..length(name)] else "") != name { continue }
+      let after = rest[length(name)] else ' '
+      if after == '.' or (before == '[' and not is_name(after)) { return true }
     }
   }
   return false
