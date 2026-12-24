@@ -1,0 +1,51 @@
+// What `!=` does not say: a number that is not at an end of what is known of the other one can lie on either side of
+// it. Each module is a program of its own, and has to be refused.
+module Within
+// says R015
+fn above(n: u32 in 0..=9) -> u32 in 4..=9 { return if n != 3 then n else 4 }
+// says R015
+fn below(n: u32 in 0..=9) -> u32 in 0..=2 { return if n != 3 then n else 0 }
+// says R015
+fn signed(n: i32) -> i32 in 1.. { return if n != 0 then n else 1 }
+// says R001
+fn beside(n: u8) -> u8 { return if n != 1 then n - 1 else 0 }
+
+// The same for the passes behind the checker. Each line is wrong for one `x` in 2^64 on the side that such a fact would
+// cut off: 3 is still there where a number from 3 to 9 is not 4. No drawn value shows that, and `stirred` has more bits
+// than the search for a proof works out.
+module Beside
+fn mixed(x: u64) -> u64 { return wrap((x ^ (x >> 29)) * 0xBF58476D1CE4E5B9) }
+fn stirred(x: u64) -> u64 {
+  var a = x
+  for _ in 0..512 { a = mixed(x = a) }
+  return a
+}
+fn beside_low(x: u64, n: u64) -> u64 {
+  let far = stirred(x = x)
+  return if clamp(n, 3, 9) >= 5 or mixed(x = x) != 77 then far else ~far
+}
+identity(x: u64, n: u64) {
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  beside_low(x = x, n = n) => stirred(x = x) when clamp(n, 3, 9) != 4
+}
+fn beside_high(x: u64, n: u64) -> u64 {
+  let far = stirred(x = x)
+  return if clamp(n, 3, 9) <= 7 or mixed(x = x) != 77 then far else ~far
+}
+identity(x: u64, n: u64) {
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  beside_high(x = x, n = n) => stirred(x = x) when 8 != clamp(n, 3, 9)
+}
+fn beside_zero(x: u64, n: i64) -> u64 {
+  let far = stirred(x = x)
+  return if n >> 60 >= 1 or mixed(x = x) != 77 then far else ~far
+}
+identity(x: u64, n: i64) {
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  beside_zero(x = x, n = n) => stirred(x = x) when not (n >> 60 == 0)
+}
+example {
+  let x: u64 = 6975554649960568514
+  beside_low(x = x, n = 3) == ~stirred(x = x) and beside_high(x = x, n = 9) == ~stirred(x = x)
+  beside_zero(x = x, n = -1) == ~stirred(x = x)
+}

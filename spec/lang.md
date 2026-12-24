@@ -193,7 +193,9 @@ Other expressions take their type's range.
 **Conditions.** A branch or `while` body inherits its condition. After an
 early exit the surviving path keeps the opposite facts. Merges keep shared
 facts. Empty ranges mark unreachable code. Comparisons narrow names and
-can exclude zero. Boolean operators propagate constraints. A true `all`
+can exclude zero. `x != c` takes the number `c` from the range of `x` where it is
+one of its ends, and where `a <= b` is known `a != b` proves `a < b`.
+Boolean operators propagate constraints. A true `all`
 or false `any` bounds every lane.
 
 For unsigned operands, `b < a` proves `a - b >= 1`. Comparing a difference

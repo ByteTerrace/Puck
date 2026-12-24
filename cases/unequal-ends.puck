@@ -1,0 +1,74 @@
+// Two whole numbers that are not the same lie at least one apart. So where `!=` holds, or `==` does not, a number at an
+// end of what is known of the other one leaves that end out: `n != 0` says `1 <= n` of a number without a sign.
+module UnequalEnds
+
+// The checker has always read that, as a divisor and an index show.
+fn shared(a: u32, b: u32) -> u32 {
+  if b != 0 { return a / b }
+  return 0
+}
+fn at(v: [u8], i: u64) -> u8 where i <= length(v) {
+  if i != length(v) { return v[i] }
+  return 0
+}
+
+// The passes behind it once learned nothing there, and proved none of the lines below: `stirred` has more bits than
+// the search for a proof works out, so the two sides of each have to become the same code.
+fn stirred(x: u64) -> u64 {
+  var a = x
+  for _ in 0..512 { a = wrap((a ^ (a >> 29)) * 0xBF58476D1CE4E5B9) }
+  return a
+}
+
+// The lower end of a range, and its upper end with the number first.
+fn above_low(x: u64, n: u64) -> u64 {
+  let far = stirred(x = x)
+  return if clamp(n, 3, 9) >= 4 then far else ~far
+}
+identity(x: u64, n: u64) { above_low(x = x, n = n) => stirred(x = x) when clamp(n, 3, 9) != 3 }
+fn below_high(x: u64, n: u64) -> u64 {
+  let far = stirred(x = x)
+  return if clamp(n, 3, 9) <= 8 then far else ~far
+}
+identity(x: u64, n: u64) { below_high(x = x, n = n) => stirred(x = x) when 9 != clamp(n, 3, 9) }
+
+// The side of `==` that does not hold, of a number without a sign and 0.
+fn above_zero(x: u64, n: u64) -> u64 {
+  let far = stirred(x = x)
+  return if n >> 1 >= 1 then far else ~far
+}
+identity(x: u64, n: u64) { above_zero(x = x, n = n) => stirred(x = x) when not (n >> 1 == 0) }
+
+// The least number of one with a sign.
+fn above_least(x: u64, n: i64) -> u64 {
+  let far = stirred(x = x)
+  return if n >> 60 >= -7 then far else ~far
+}
+identity(x: u64, n: i64) { above_least(x = x, n = n) => stirred(x = x) when n >> 60 != -8 }
+
+// One end after the other.
+fn above_one(x: u64, n: u64) -> u64 {
+  let far = stirred(x = x)
+  return if n & 7 >= 2 then far else ~far
+}
+identity(x: u64, n: u64) { above_one(x = x, n = n) => stirred(x = x) when n & 7 != 0 and n & 7 != 1 }
+
+// Of two values the one that is no greater is less, also where that is said behind `!=`.
+fn below(x: u64, i: u64, n: u64) -> u64 {
+  let far = stirred(x = x)
+  return if i < n then far else ~far
+}
+identity(x: u64, i: u64, n: u64) { below(x = x, i = i, n = n) => stirred(x = x) when i != n and i <= n }
+
+// A loop that goes on while a number is not 0 has one that is at least 1 in each turn, and no more is known of it: in
+// the last turn it is 1.
+fn turns(n: u64) -> u64 {
+  var left = n
+  var all: u64 = 0
+  while left != 0 bound 1000 {
+    all += if left >= 2 then 1 else 3
+    left -= 1
+  }
+  return all
+}
+property(n: u64 in 0..1000) { turns(n = n) == (if n == 0 then 0 else n + 2) }

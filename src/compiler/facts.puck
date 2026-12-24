@@ -191,16 +191,23 @@ positional fn set_top(f: &Facts, value: u32, top: Term) {
 /// Learns what follows where the truth value [condition] is [held].
 export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: bool) {
   let open = stack(Lists.List(u32))
+  // The comparisons that say only that two numbers differ. They wait for what the others say of these.
+  let apart = stack(Lists.List(u32))
   c.room.push(&open, condition * 2 + (if held then 1 else 0) else nowhere)
   while open.count != 0 bound nowhere {
-    let one = open.pop() else { return }
+    let one = open.pop() else { break }
     let truth = one % 2
     let at = c.maker(one / 2)
     let op = c.step(at).op
     let x = c.read_at(at, 0)
     let y = c.read_at(at, 1)
     if op.is_comparison() and is_word(c.type(x)) {
-      f.compare(if truth == 1 then op else op.opposite(), f.term(&c, x), f.term(&c, y), &c.room)
+      let says = if truth == 1 then op else op.opposite()
+      if says == .unequal {
+        c.room.push(&apart, at)
+      } else {
+        f.compare(says, f.term(&c, x), f.term(&c, y), &c.room)
+      }
     }
     if c.type(c.result(at)).kind != .bool { continue }
     if op == .complement { c.room.push(&open, wrap(x * 2 + 1 - truth)) }
@@ -223,9 +230,14 @@ export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: boo
       }
     }
   }
+  // The first of a condition was met last.
+  while apart.count != 0 bound nowhere {
+    let at = apart.pop() else { break }
+    f.differ(&c, c.read_at(at, 0), c.read_at(at, 1))
+  }
 }
 
-// Learns that the comparison [op] of [a] and [b] holds.
+// Learns that the comparison [op] of [a] and [b] holds. One that says only that they differ is for [differ].
 positional fn compare(f: &Facts, op: Pir.Op, a: Term, b: Term, room: &Supplies.Supply) {
   let less: i128 = if op == .less or op == .greater then 1 else 0
   let gap = wrap(a.plus - b.plus)
@@ -234,6 +246,24 @@ positional fn compare(f: &Facts, op: Pir.Op, a: Term, b: Term, room: &Supplies.S
   }
   if op == .greater or op == .at_least or op == .equal {
     room.push(&f.known, Fact(low = b.of, high = a.of, gap = wrap(less - gap)))
+  }
+}
+
+// Learns that [x] and [y], two whole numbers of one type, are not the same. No number lies between one and the next,
+// so the one that is no greater is less: `x != 0` says `1 <= x` of a number without a sign, and `x != 9` says `x <= 8`
+// of one in `3..=9`. Which one is no greater is known by the numbers that each can be, or by what holds here. Where
+// neither says so, as for `x != 5` there, nothing follows.
+positional fn differ(f: &Facts, c: &Edited.Code, x: u32, y: u32) {
+  let a = f.term(&c, x)
+  let b = f.term(&c, y)
+  let plain = not c.type(x).kind.is_signed()
+  let one = f.range(&c, x)
+  let other = f.range(&c, y)
+  let ranged = not one.is_empty() and not other.is_empty()
+  if (ranged and one.high.is_within(other.low)) or f.reaches(a, b, 0, plain) {
+    f.compare(.less, a, b, &c.room)
+  } else if (ranged and other.high.is_within(one.low)) or f.reaches(b, a, 0, plain) {
+    f.compare(.greater, a, b, &c.room)
   }
 }
 
@@ -361,7 +391,10 @@ positional fn goes_on(f: &Facts, c: &Edited.Code, at: u32, p: u32, next: u32, st
   let moves = c.within(c.maker(asks.limit), body) and constant(&c, asks.limit) == none
   if moves or any(for one in c.params(body) { one == asks.limit }) { return }
   let limit = f.term(&c, c.stand(asks.limit))
-  if (f.decided(asks.op, start, limit, not c.type(p).kind.is_signed()) else false) {
+  if not (f.decided(asks.op, start, limit, not c.type(p).kind.is_signed()) else false) { return }
+  if asks.op == .unequal {
+    f.differ(&c, p, c.stand(asks.limit))
+  } else {
     f.compare(asks.op, Term(of = p), limit, &c.room)
   }
 }
