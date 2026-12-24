@@ -112,7 +112,9 @@ positional fn has_word(text: [u8], word: [u8]) -> bool {
     let end = sat(k + length(word))
     let next = text[end] else ' '
     if not Texts.is_name_byte(c = next)
-        or ((next | 32) == 's' and not Texts.is_name_byte(c = text[sat(end + 1)] else ' ')) { return true }
+        or ((next | 32) == 's' and not Texts.is_name_byte(c = text[sat(end + 1)] else ' ')) {
+      return true
+    }
   }
   return false
 }

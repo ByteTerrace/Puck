@@ -447,7 +447,8 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
         in_comment = true
         is_doc = (rest[0..3] else "") == "///"
         let is_code = (rest[0..8] else "") == "///     " or (rest[0..7] else "") == "///    "
-        let is_case = (rest[0..8] else "") == "// says " and is_upper(rest[8] else 0)
+        let is_case = (rest[0..8] else "") == "// says "
+            and is_upper(rest[8] else 0)
             and Texts.is_digit(c = rest[9] else 0)
         if is_code or is_case { at = wrap(at + skip_line(rest)) } else { at = sat(at + (if is_doc then 3 else 2)) }
         continue

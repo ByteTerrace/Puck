@@ -159,7 +159,9 @@ example {
   stays(word = "abcd", names = ["abef"]) == "abef" and stays(word = "abc", names = ["ade"]) == ""
   // One edit is found before two that were offered first, and of two as far the first stays.
   stays(word = "flour", names = ["floor_", "flur"]) == "flur" and stays(word = "cat", names = ["bat", "hat"]) == "bat"
-  stays(word = "x", names = ["y"]) == "" and stays(word = "ab", names = ["a"]) == "" and stays(word = "same", names = ["same"]) == ""
+  stays(word = "x", names = ["y"]) == ""
+      and stays(word = "ab", names = ["a"]) == ""
+      and stays(word = "same", names = ["same"]) == ""
   // A name of 64 bytes is measured, and one of 65 is not.
   stays(
     word = "a234567890123456789012345678901234567890123456789012345678901234",

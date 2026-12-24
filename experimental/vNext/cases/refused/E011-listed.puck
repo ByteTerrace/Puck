@@ -1,10 +1,10 @@
 module BadList
 fn escapes(x: u32) -> [u32] {
   let items: [u32] = [x]
-  return items // says E011
+  return items  // says E011
 }
 fn writable() {
-  let items: &[u32] = [1, 2] // says T011
+  let items: &[u32] = [1, 2]  // says T011
 }
 fn two(v: [u32; 2]) -> u64 { return length(v) }
-fn empty() -> u64 { return two(v = []) } // says R011
+fn empty() -> u64 { return two(v = []) }  // says R011

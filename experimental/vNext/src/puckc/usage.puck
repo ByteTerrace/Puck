@@ -188,7 +188,11 @@ const lines: [Line] = [
     true,
     "                                          from before and then with what that kept, as the least of n builds (default 7). Say"
   ),
-  ("times", true, "                                          which are slower than spec/times.txt. Exit 1 if any are slower."),
+  (
+    "times",
+    true,
+    "                                          which are slower than spec/times.txt. Exit 1 if any are slower."
+  ),
   ("times", true, "                                          --keep writes the new times instead."),
   (
     "hashes",

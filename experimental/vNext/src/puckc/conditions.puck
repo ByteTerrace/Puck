@@ -171,7 +171,8 @@ positional fn next_word(rest: &[[u8]; 1]) -> [u8] {
   if Texts.is_name_start(c = first) or Texts.is_digit(c = first) {
     while end < length(text) bound 65536 {
       let c = text[end]
-      let goes_on = Texts.is_digit(c = c) or c == '.'
+      let goes_on = Texts.is_digit(c = c)
+          or c == '.'
           or (Texts.is_name_start(c = first) and (Texts.is_name_start(c = c) or c == '\''))
       if not goes_on { break }
       end += 1

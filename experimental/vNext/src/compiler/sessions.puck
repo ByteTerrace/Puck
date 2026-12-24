@@ -167,8 +167,8 @@ positional fn close_at(at: u64) {
   view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0].close()
 }
 
-/// Gives back all memory of [s], and with it the code of its modules. Only the paging system stays. Whoever asks
-/// finds no module and no message, and closing it once more does nothing.
+/// Gives back all memory of [s], and with it the code of its modules. Only the paging system stays. Whoever asks finds
+/// no module and no message, and closing it once more does nothing.
 export fn close(s: &Session) {
   for one in s.parts.used() {
     let own = (s.sources.get(one.source) else Source()).file
@@ -1267,8 +1267,9 @@ positional fn names(text: [u8], name: [u8]) -> bool {
   for k in 0..length(text) {
     if (text[k..sat(k + length(name))] else "") != name { continue }
     let before = if k == 0 then ' ' else text[k - 1]
-    if not Texts.is_name_byte(c = before)
-        and not Texts.is_name_byte(c = text[k + length(name)] else ' ') { return true }
+    if not Texts.is_name_byte(c = before) and not Texts.is_name_byte(c = text[k + length(name)] else ' ') {
+      return true
+    }
   }
   return false
 }
@@ -1609,8 +1610,8 @@ export struct Again { made: u64 = 0 file: u64 = 0 own: u64 = 0 }
 
 /// Checks the module at [at] of [Session.parts] as it is with [text] in the place of its source, with its blocks of
 /// tests. What it imports is checked, and nothing of [s] changes. Returns `none` where something is wrong with it, and
-/// else what the caller gives to [let_go]. Whoever does this often resets [Session.arena] after that and not before: the
-/// answer shows the list of the other modules, which lies there.
+/// else what the caller gives to [let_go]. Whoever does this often resets [Session.arena] after that and not before:
+/// the answer shows the list of the other modules, which lies there.
 export positional fn checked_as(s: &Session, at: u32, text: [u8]) -> Again? {
   let was = s.parts.get(at) else { return none }
   let from = s.sources.get(was.source) else { return none }
