@@ -3,7 +3,7 @@
 ///
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
 /// file says what the module followed from, and [Sessions.offer] takes it only where that is still so.
-module Shelves
+raw module Shelves
 import KeptDigests
 import KeptModules
 import Lists
@@ -18,17 +18,31 @@ export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> 
   s.proves = m.variable("PUCK_KEPT") == "prove"
   if s.before == 0 {
     s.list()
+    let mark = m.arena.mark()
+    let offers = stack(Lists.List(Offer))
     for k in 0..s.parts.count {
-      let mark = m.arena.mark()
       let path = path_of(&m, &s, k, out)
-      if path != "" { offer(&s, k, path) }
-      m.arena.reset(mark)
+      if path != "" { m.room.push(&offers, Offer(session = u64(address(s)), at = k, path = path)) }
     }
+    let all = stack(Lists.List(u64))
+    for k in 0..offers.count { if let one = &offers.used()[k] { m.room.push(&all, u64(address(one))) } }
+    m.together(address(take_one), all.used())
+    m.arena.reset(mark)
   }
   return s.check()
 }
 
-// Has [s] take the module or interface at [at] from the file at [path], right to where it stays.
+// The file at [path] for the module or interface at [at].
+struct Offer { session: u64 at: u32 path: [u8] }
+
+fn take_one(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Offer], given, 1)[0]
+  offer(&view_from_pointer(&[Sessions.Session], ptr(own.session), 1)[0], own.at, own.path)
+  return 0
+}
+
+// Has [s] take the module or interface at [at] from the file at [path], right to where it stays. The files of several
+// are read at the same time, each into memory of its own.
 positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) {
   let file = stack(Shell.File)
   if not file.open_file(path) { return }

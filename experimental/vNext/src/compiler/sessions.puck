@@ -21,6 +21,7 @@ import Arenas
 import Blueprints
 import Checker
 import Comments
+import Crews
 import Checking
 import Edited
 import Excerpts
@@ -342,6 +343,12 @@ export positional fn find(s: &Session, name: [u8]) -> u32? {
 /// Adds a source. [path] and [text] have to stay. Returns `false` if the system gives no memory or the source is too
 /// large.
 export fn give(s: &Session, path: [u8], text: [u8], standard: bool, named: bool) -> bool {
+  s.name_source(path = path, text = text, standard = standard, named = named)
+  return s.read_sources(Crews.Crew()) == none
+}
+
+/// Does [give] but for the reading, which is for [read_sources].
+export fn name_source(s: &Session, path: [u8], text: [u8], standard: bool, named: bool) {
   var made = Source(path = path, text = text, standard = standard, named = named)
   if let was = &earlier(&s)[0] {
     for k in 0..was.sources.count {
@@ -354,10 +361,37 @@ export fn give(s: &Session, path: [u8], text: [u8], standard: bool, named: bool)
       break
     }
   }
-  if made.file == 0 { made.file = u64(Files.read(source = text, asked = .tree, by = &s.system()[0])) }
-  if made.file == 0 { return false }
   s.room.push(&s.sources, made)
-  return not s.room.short
+}
+
+// A source that is to be read, the address of the [Pages.System] for that, and the address of its [Files.File] or 0.
+struct Unread { source: u32 text: [u8] by: u64 file: u64 = 0 }
+
+fn read_one(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Unread], given, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], ptr(own.by), 1)[0]
+  own.file = u64(Files.read(source = own.text, asked = .tree, by = &by))
+  return 0
+}
+
+/// Reads all sources that [name_source] added, on the threads of [crew]. Returns the first one that is too large or
+/// that the system gives no memory for, or `none`.
+export positional fn read_sources(s: &Session, crew: Crews.Crew) -> u32? {
+  let unread = stack(Lists.List(Unread))
+  for k in 0..s.sources.count {
+    let one = s.sources.get(k) else { break }
+    if one.file == 0 { s.room.push(&unread, Unread(source = k, text = one.text, by = u64(s.by))) }
+  }
+  let all = stack(Lists.List(u64))
+  for k in 0..unread.count { if let one = &unread.used()[k] { s.room.push(&all, u64(address(one))) } }
+  if s.room.short { return 0 }
+  Crews.run(crew, address(read_one), all.used())
+  var first: u32? = none
+  for one in unread.used() {
+    if let own = &s.sources.used()[one.source] { own.file = one.file }
+    if one.file == 0 and first == none { first = one.source }
+  }
+  return first
 }
 
 positional fn tell(s: &Session, source: u32, mistakes: [Said.Mistake], edits: [Said.Edit], words: [u8]) {
