@@ -1238,8 +1238,8 @@ something else uses a part of the expression, or what is known of a value.
   did. Otherwise, and inside `wrap`, its low bits are the result.
 - A side has at most 64 names, numbers and operations.
 
-Beside the operators and `if`, a line can have `min`, `max`, `clamp`, `abs`, `rotl`, `rotr`, `raw`
-and conversions such as `i64(x)`, and these words:
+Beside the operators and `if`, a line can have `min`, `max`, `clamp`, `abs`, `rotl`, `rotr`,
+conversions such as `i64(x)`, on its left side `raw`, and these words:
 
 | Word | Stands | Gives |
 |---|---|---|
@@ -1254,6 +1254,33 @@ and conversions such as `i64(x)`, and these words:
 | `exact(x)`, `any(x)` | `when` | true: the rule holds for fixed-point numbers too, or for every type. Without either, all values are whole numbers or truth values |
 | `once` | `when` | whether nothing else uses a result inside the left side |
 | `fits` | `when` | whether all operations of the left side claim that their results fit |
+
+##### Each rule goes down
+
+Rules feed one another: `x % a` becomes `x - x / a * a`, and `x / a` in that a shift. So the right
+side of each has to be [lower](../src/compiler/checker/rule_order.puck) than the left one in an order that is the
+same for all (`X012`). Then any rules together come to an end, in whatever order they are used, and
+nobody has to know those of another module. From the heaviest to the lightest there are:
+
+`%` · `/` · `*` · `clamp` · `min` `max` · `if` · `and` `or` · `==` `!=` `<` `<=` `>` `>=` · `not` ·
+`abs` · `+` `-` · `-x` · `>>` · `<<` · `rotl` `rotr` · `&` `|` `^` · `~` · conversions · names · constants
+
+One side is lower than another
+
+- if it is a part of that: `x & a => x`,
+- if its operator is lighter, and each of its operands is lower than all of the other side:
+  `x % a => x - x / a * a`, however many operators that takes,
+- or if both have operators of one weight and its operands are lower, in whatever order they stand:
+  `x + a + b => x + (a + b)`. So `x | y => y | x` is no rule.
+
+What is made of constants alone counts as one constant, and all constants are of one height. Only
+where nothing but constants differs they are compared. One is lower if it is nearer to zero, or as near
+and without a sign, and `when` has to say so: `x % a => x % -a when a < 0`, or `b >= 0 and b < a` for
+`b` in the place of `a`. Of truth values `&`, `|` and `^` are as heavy as `and`. A rule for any type has to
+go down for those too.
+
+What the order refuses can often be said the other way round. A form that only a processor likes
+is no rule: [Selection](../src/compiler/selection.puck) makes instructions of what the rules leave.
 
 A block is a constant `[u8]` with one line of text for each rule, which the compiler reads when it
 starts. The compiler has the rules that it was made with, and not those of the program that it compiles.

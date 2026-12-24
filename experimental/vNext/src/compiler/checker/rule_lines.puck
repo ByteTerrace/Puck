@@ -9,6 +9,8 @@
 /// - What the left side joins has one type there, since code is like that. What the right side joins must have one by
 ///   that, or by what `when` asks: `bits(x) == bits(y) and unsigned(x) and unsigned(y)`.
 /// - Each word stands where it has an answer: `once` behind `when`, `log(a)` with a constant.
+/// - The right side is lower than the left one in one order for all rules ([RuleOrder]), so that no rules go round in a
+///   circle.
 ///
 /// Whether a rule is right is not asked here. [RuleTrials] tries those of the library.
 ///
@@ -20,6 +22,7 @@ import Checking
 import Kinds
 import Lists
 import Pir
+import RuleOrder
 import Rules
 import Tables
 import TellDeclared
@@ -50,7 +53,7 @@ struct Type {
 // Two types that have as many bits, as `when` says.
 struct Pair { one: u32 other: u32 }
 
-enum Side { left asks right }
+enum Side: u8 { left = 0 asks = 1 right = 2 }
 
 struct Line {
   names: &[Named]
@@ -59,7 +62,8 @@ struct Line {
   side: Side = .left
   // Whether a word such as `high(x)` asks about what is read.
   is_asked: bool = false
-  terms: u32 = 0
+  // What stands on each side, each thing before what it is made of.
+  rows: [Lists.List(Row); 3]
 }
 
 enum Sort { truth number value }
@@ -67,6 +71,9 @@ enum Sort { truth number value }
 // What an expression gives: a truth value, a number that is made of constants alone and has no type, or a value of the
 // type [type]. A truth value can be made of constants alone too.
 struct Given { sort: Sort type: u32 = 0 is_known: bool = false }
+
+// The name, the number or the operation [node], what it gives, and how many rows it is with all that it is made of.
+struct Row { node: u32 of: Given size: u32 }
 
 /// Makes the table of the constant [it], which is a block of `rules`. Returns 1 more than its number, or 0.
 export positional fn table(c: &Checking.Checking, it: Checking.Constant) -> u32 {
@@ -198,14 +205,17 @@ positional fn check(c: &Checking.Checking, names: &[Named], node: u32) {
     note(&c, &l, asks)
   }
   let right = side(&c, &l, c.part(sides, 1), .right) else { return }
-  if joined(&l, left, right) == none { TellDeclared.rule(&c, sides, .other_type, "", "") }
+  if joined(&l, left, right) == none {
+    TellDeclared.rule(&c, sides, .other_type, "", "")
+    return
+  }
+  goes_down(&c, &l, node, asks)
 }
 
 positional fn side(c: &Checking.Checking, l: &Line, node: u32, side: Side) -> Given? {
   l.side = side
-  l.terms = 0
   let found = given(&c, &l, node) else { return none }
-  if l.terms > Rules.most {
+  if l.rows[u8(side)].count > Rules.most {
     TellDeclared.rule(&c, node, .too_long, "", "")
     return none
   }
@@ -331,9 +341,18 @@ positional fn asked(c: &Checking.Checking, l: &Line, node: u32, word: [u8]) -> u
 
 // Goes through [node], and tells the first thing in it that no rule can say.
 positional fn given(c: &Checking.Checking, l: &Line, node: u32) -> Given? depth Checking.most_nested bound Views.most {
+  let at = ungrouped(&c, node)
+  let rows = &l.rows[u8(l.side)]
+  let nth = c.kept.put(&rows, Row(node = at, of = Given(sort = .number), size = 1))
+  let found = gives(&c, &l, at) else { return none }
+  let row = &rows.used()[nth] else { return none }
+  row.of = found
+  row.size = wrap(rows.count - nth)
+  return found
+}
+
+positional fn gives(c: &Checking.Checking, l: &Line, node: u32) -> Given? depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
-  if kind == .Group and c.count(node) == 1 { return given(&c, &l, c.part(node, 0)) else none }
-  sat(l.terms += 1)
   if kind == .Name { return name(&c, &l, node) }
   let word = if kind == .Binary then c.own(node) else c.word(node, 0)
   if kind == .Number and Rules.meant(word = word, unary = false) != none {
@@ -360,7 +379,7 @@ positional fn given(c: &Checking.Checking, l: &Line, node: u32) -> Given? depth 
     }
     // A choice of constants alone is a condition of the rule, and one that gives such does not say of which type.
     if l.side != .left and (asks.is_known or made.is_known) { return misplaced(&c, &l, node, "if") }
-    return made
+    return Given(sort = made.sort, type = made.type, is_known = made.is_known and asks.is_known)
   }
   if kind == .Invoke and c.kind(c.part(node, 1)) == .Arguments {
     let all = c.part(node, 1)
@@ -503,7 +522,10 @@ positional fn called(c: &Checking.Checking, l: &Line, node: u32, word: [u8], of:
       or of.is == .odd
       or of.is == .power
   let is_code = of.is == .step or of.is == .type
-  if (asks and l.side != .asks) or (l.side == .left and not is_code) or (of.is == .wrap and l.side != .right) {
+  // A conversion on the right side takes the steps of a fixed-point number by itself, and says which type they have.
+  let is_raw = of.is == .step and of.op == .raw and l.side == .right
+  let is_wrap = of.is == .wrap and l.side != .right
+  if (asks and l.side != .asks) or (l.side == .left and not is_code) or is_wrap or is_raw {
     return misplaced(&c, &l, node, word)
   }
   let is_about = of.is == .low
@@ -589,4 +611,255 @@ positional fn called(c: &Checking.Checking, l: &Line, node: u32, word: [u8], of:
     return none
   }
   return shifted(&c, &l, node, word, first, second, one, two)
+}
+
+// ---- The order
+
+// Tells of the line [node] if its right side is not lower than the left one.
+positional fn goes_down(c: &Checking.Checking, l: &Line, node: u32, asks: u32) {
+  // What joins values of a type that is not known can join truth values too, and those are as heavy as `and`.
+  let open = stack(Lists.List(u32))
+  for rows in 0..3 {
+    for row in l.rows[rows].used() {
+      let of = type(&l, row.of.type)
+      let is_open = row.of.sort == .value and of.kind == .none and of.word == 0 and not of.is_number
+      if is_open and is_either(&c, row.node) and not any(for one in open.used() { one == of.same }) {
+        c.kept.push(&open, of.same)
+      }
+    }
+  }
+  for truths in 0..1u32 << min(open.count, most_open) {
+    if not is_lower(&c, &l, node, asks, open.used(), truths) { return }
+  }
+}
+
+// So many types that are not known are looked at each by itself. Any others count as numbers on the left side and as
+// truth values on the right one, which refuses more.
+const most_open: u32 = 6
+
+// Whether the operation [node] can join truth values as well as numbers.
+positional fn is_either(c: &Checking.Checking, node: u32) -> bool {
+  let op = operation(&c, node).op
+  return c.kind(node) != .Name and (op.within(.bits_and, .bits_xor) or op == .complement)
+}
+
+// What [Rules] knows the operation [node] as.
+positional fn operation(c: &Checking.Checking, node: u32) -> Rules.Term {
+  let word = if c.kind(node) == .Binary then c.own(node) else c.word(node, 0)
+  return Rules.meant(word = word, unary = c.kind(node) == .Unary)
+      else Rules.Term(is = .number, op = .nothing, kind = .none, parts = 0, wraps = false, size = 1, number = 0)
+}
+
+// How many steps [Rules] may take for the conversion [of] of the right side, whose operand has the row [from]: one from a
+// fixed-point number to its steps, and one more for a number with a sign that becomes one of more bits without one.
+positional fn steps_of(c: &Checking.Checking, l: &Line, of: Rules.Term, from: u32) -> u32 in 1..=3 {
+  if of.op == .raw { return 1 }
+  let own = type(&l, (l.rows[2].get(from) else Row(node = 0, of = Given(sort = .number), size = 1)).of.type)
+  let is_whole = own.is_unsigned or own.is_signed or own.kind.is_integer()
+  let asks = any(for row in l.rows[1].used() {
+    c.kind(row.node) == .Invoke and (c.word(row.node, 0) == "exact" or c.word(row.node, 0) == "any")
+  })
+  let has_no_sign = own.is_unsigned or own.kind.sort() == .unsigned
+  let turns = (of.is == .word or of.kind.sort() == .unsigned) and not has_no_sign
+  return 1 + (if asks and not is_whole then 1 else 0) + (if turns then 1 else 0)
+}
+
+// Puts what stands on the side [side] behind [to], as [RuleOrder] sees it. Of the types [open] those are truth values
+// that have a bit in [truths].
+positional fn weigh(
+  c: &Checking.Checking,
+  l: &Line,
+  side: Side,
+  open: [u32],
+  truths: u32,
+  to: &Lists.List(RuleOrder.Part),
+) {
+  let rows = l.rows[u8(side)].used()
+  // The row behind the last one of each part.
+  let ends = stack(Lists.List(u32))
+  let from = stack(Lists.List(u32))
+  var at: u32 = 0
+  while at < length(rows) bound nowhere {
+    let row = rows[at]
+    var next = at + 1
+    let one = stack(RuleOrder.Part(weight = .constant, node = row.node))
+    var times: u32 = 1
+    if row.of.is_known {
+      next = sat(at + max(row.size, 1))
+    } else if c.kind(row.node) == .Name {
+      one.weight = .value
+      let nth = place_of(l.names, c.word(row.node, 0)) else 0
+      one.what = nth
+    } else {
+      let of = operation(&c, row.node)
+      if of.is == .wrap {
+        at = next
+        continue
+      }
+      let type = type(&l, row.of.type)
+      let nth = first_position(for root in open where root == type.same) else most_open
+      let is_open = row.of.sort == .value and any(for root in open { root == type.same })
+      let is_truth = row.of.sort == .truth
+          or type.kind == .bool
+          or (is_open and (if nth < most_open then (truths >> nth) & 1 == 1 else side == .right))
+      let op = if of.is == .step then of.op else .convert
+      one.weight = RuleOrder.weight_of(op, is_truth)
+      one.trades = op.trades()
+      one.turned = op == .greater or op == .at_least
+      one.what = if of.is != .step then 256 * u32(u8(of.is)) + u8(of.kind)
+          else if one.turned then u8(op.mirrored())
+          else u8(op)
+      if one.weight == .conversion and side == .right { times = steps_of(&c, &l, of, at + 1) }
+    }
+    for _ in 0..times {
+      c.kept.push(&to, one)
+      c.kept.push(&from, at)
+      c.kept.push(&ends, if row.of.is_known then next else sat(at + max(row.size, 1)))
+    }
+    at = next
+  }
+  for k in 0..to.count {
+    let end = ends.get(k) else 0
+    var size: u32 = 1
+    while (from.get(k + size) else nowhere) < end bound nowhere { wrap(size += 1) }
+    if let part = &to.used()[k] { part.size = size }
+  }
+}
+
+positional fn is_lower(c: &Checking.Checking, l: &Line, node: u32, asks: u32, open: [u32], truths: u32) -> bool {
+  let left = stack(Lists.List(RuleOrder.Part))
+  let right = stack(Lists.List(RuleOrder.Part))
+  weigh(&c, &l, .left, open, truths, &left)
+  weigh(&c, &l, .right, open, truths, &right)
+  let all = RuleOrder.compare(&c.kept, left.used(), right.used())
+  let whole = RuleOrder.stands(all, right.count, 0, 0)
+  if whole == .above { return true }
+  if RuleOrder.is_same(&c.kept, left.used(), right.used()) {
+    let comes = nearer(&c, left.used(), right.used(), asks)
+    if comes == .yes { return true }
+    if comes == .no {
+      TellDeclared.rule(&c, node, .no_nearer, "", "")
+      return false
+    }
+  }
+  let at = RuleOrder.blamed(all, right.used())
+  let one = right.get(at) else { return false }
+  let is_there = any(for part in left.used() { part.weight == one.weight })
+  let is_lighter = not any(for part in left.used() { u8(part.weight) >= u8(one.weight) })
+  let why = if RuleOrder.stands(all, right.count, 0, at) == .alike then "is as high as the whole left side"
+      else if is_lighter then "is heavier than everything on the left side"
+      else if is_there then "is no lower than what has an operator of this weight on the left side"
+      else "is made of more than what is heavier on the left side"
+  TellDeclared.rule(&c, node, .no_lower, c.tree.text_of(one.node), why)
+  return false
+}
+
+// ---- Constants that come nearer to zero
+
+enum Nearer { no same yes }
+
+// Whether the constants of the right side are nearer to zero than those of the left one, where both sides are the same
+// otherwise: each that the left side does not have is nearer than one that the right side does not have, and one of
+// these there is.
+positional fn nearer(c: &Checking.Checking, left: [RuleOrder.Part], right: [RuleOrder.Part], asks: u32) -> Nearer {
+  let gone = stack(Lists.List(u32))
+  let kept = stack(Lists.List(u32))
+  for one in left { if one.weight == .constant { c.kept.push(&gone, one.node) } }
+  for one in right {
+    if one.weight != .constant { continue }
+    if let same = first_position(for node in gone.used() where is_written(&c, node, one.node)) {
+      let last = gone.pop() else { break }
+      if same < gone.count { let _ = gone.set(index = same, item = last) }
+    } else {
+      c.kept.push(&kept, one.node)
+    }
+  }
+  if gone.count == 0 and kept.count == 0 { return .same }
+  let is_so = all(for one in kept.used() { any(for was in gone.used() { is_nearer_than(&c, one, was, asks) }) })
+  return if gone.count > 0 and is_so then .yes else .no
+}
+
+// Whether two expressions are written the same, but for the parentheses around them.
+positional fn is_written(c: &Checking.Checking, a: u32, b: u32) -> bool depth Checking.most_nested bound Views.most {
+  let x = ungrouped(&c, a)
+  let y = ungrouped(&c, b)
+  if c.kind(x) != c.kind(y) or c.own(x) != c.own(y) or c.count(x) != c.count(y) { return false }
+  for k in 0..c.count(x) {
+    let is_same = is_written(&c, c.part(x, k), c.part(y, k)) else false
+    if not is_same { return false }
+  }
+  return true
+}
+
+// The greatest number that a line can write.
+const written: i128 = greatest(u64)
+
+// The number that [node] writes, or `none`.
+positional fn literal(c: &Checking.Checking, node: u32) -> i128 in -written..=written? {
+  let at = ungrouped(&c, node)
+  let is_below = c.kind(at) == .Unary and c.word(at, 0) == "-"
+  let digits = if is_below then ungrouped(&c, c.part(at, 0)) else at
+  if c.kind(digits) != .Number { return none }
+  let size = Texts.parse_u64(text = c.word(digits, 0)) else { return none }
+  return if is_below then -i128(size) else i128(size)
+}
+
+// Whether the constant [one] is nearer to zero than [was], or is its negative and has no sign, by what stands there or
+// by what the condition [asks] says.
+positional fn is_nearer_than(c: &Checking.Checking, one: u32, was: u32, asks: u32) -> bool {
+  if let number = literal(&c, one) {
+    if let other = literal(&c, was) {
+      let size = max(number, -number)
+      let had = max(other, -other)
+      return size < had or (size == had and other < 0 and number > 0)
+    }
+  }
+  let at = ungrouped(&c, one)
+  if c.kind(at) == .Unary and c.word(at, 0) == "-" and is_written(&c, c.part(at, 0), was) {
+    return says(&c, asks, was, nowhere, true)
+  }
+  return says(&c, asks, one, was, true) and says(&c, asks, one, nowhere, false)
+}
+
+// Whether [asks] says that [one] is less than [other], or than zero for [nowhere]. Without [below] it is whether it says
+// that [one] is not below that.
+positional fn says(
+  c: &Checking.Checking,
+  asks: u32,
+  one: u32,
+  other: u32,
+  below: bool,
+) -> bool depth Checking.most_nested bound Views.most {
+  if asks == nowhere { return false }
+  let at = ungrouped(&c, asks)
+  if c.kind(at) != .Binary { return false }
+  let sign = c.own(at)
+  let first = c.part(at, 0)
+  let second = c.part(at, 1)
+  if sign == "and" {
+    let is_first = says(&c, first, one, other, below) else false
+    return is_first or (says(&c, second, one, other, below) else false)
+  }
+  for turn in 0..2 {
+    let left = if turn == 0 then first else second
+    let right = if turn == 0 then second else first
+    let is_one = is_written(&c, left, one) else false
+    if not is_one { continue }
+    let less = if turn == 0 then "<" else ">"
+    let least = if turn == 0 then ">=" else "<="
+    if other != nowhere {
+      let is_other = is_written(&c, right, other) else false
+      if is_other and sign == (if below then less else least) { return true }
+      continue
+    }
+    let end = literal(&c, right) else { continue }
+    // `a < 0`, or a lesser end. `a >= 0`, or a greater one.
+    if below and ((sign == less and end <= 0) or (sign == (if turn == 0 then "<=" else ">=") and end < 0)) {
+      return true
+    }
+    if not below and ((sign == least and end >= 0) or (sign == (if turn == 0 then ">" else "<") and end >= -1)) {
+      return true
+    }
+  }
+  return false
 }

@@ -649,6 +649,8 @@ export enum Unruly: u8 {
   not_on_the_left = 17
   bare_value = 18
   misplaced = 19
+  no_lower = 20
+  no_nearer = 21
 }
 
 /// Tells `X012` for the block of `rules` or the part of it [node], for the reason [why], which is about the word [a]
@@ -702,8 +704,14 @@ export positional fn rule(c: &Checking.Checking, node: u32, why: Unruly, a: [u8]
     bare_value {
       "`{a}` is a value, and behind `when` stand constants\nhelp: Ask for what is known of it, such as `high({a}) < 8`, or declare it with `: const`."
     }
+    no_lower {
+      "The right side of this rule is not lower than the left one\nnote: `{a}` {b}. From the heaviest to the lightest there are `%`, `/`, `*`, `clamp`, `min` and `max`, `if`, `and` and `or`, comparisons, `not`, `abs`, `+` and `-`, `-x`, `>>`, `<<`, `rotl` and `rotr`, `&`, `|` and `^`, `~`, conversions, names and constants.\nhelp: Write on the right side what is lighter than something on the left one. Otherwise two rules could undo each other for ever."
+    }
+    no_nearer {
+      "The right side of this rule is the left one with other constants, and nothing says that those are nearer to zero\nnote: Each use of such a rule has to come nearer to an end.\nhelp: Say it behind `when`: `a < 0` for `-a` in the place of `a`, or `b >= 0 and b < a` for `b`."
+    }
     misplaced {
-      "`{a}` cannot stand {b} with these operands\nhelp: Questions stand behind `when`, `wrap` on the right side, and what is made of constants alone is no operation of the code."
+      "`{a}` cannot stand {b} with these operands\nhelp: Questions stand behind `when`, `wrap` on the right side, `raw` on the left one, and what is made of constants alone is no operation of the code."
     }
   }
   c.told.book.tell(.X012, at.start, at.end, words, a, b)
