@@ -11,6 +11,7 @@ import Paths
 import Pens
 import Sessions
 import Shell
+import Shelves
 import Texts
 import Workspace
 
@@ -78,12 +79,41 @@ positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
 }
 
 /// `puckc build`.
-export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 { return work(&m, words, false) }
+export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let s = stack(Sessions.Session)
+  let code = work(&m, words, false, &s, &stack(Sessions.Session))
+  s.close()
+  return code
+}
 
 /// `puckc compose`.
-export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 { return work(&m, words, true) }
+export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let s = stack(Sessions.Session)
+  let code = work(&m, words, true, &s, &stack(Sessions.Session))
+  s.close()
+  return code
+}
 
-positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
+/// Does what `puckc compose` does in [s], which holds nothing, and takes from [before] what is the same there
+/// ([Sessions.follow]). Then [before] holds nothing, and [s] stays open for the next time.
+export positional fn again(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  s: &Sessions.Session,
+  before: &Sessions.Session,
+) -> u32 {
+  let code = work(&m, words, true, &s, &before)
+  before.close()
+  return code
+}
+
+positional fn work(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  plans: bool,
+  s: &Sessions.Session,
+  before: &Sessions.Session,
+) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   var out: [u8] = "out"
   var at: u64 = 0
@@ -104,23 +134,24 @@ positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
     let _ = Workspace.refuse(first = "name a file or a folder", second = "", third = "")
     return 2
   }
-  let s = stack(Sessions.Session)
   let library = stack(Workspace.Library)
   let b = stack(Builds.Build)
   let folder = m.room.joined([out, "/o"])
   if not s.open(by = &m.system) or not b.open(&m, out, folder) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
+  s.follow(&before)
   Workspace.open_library(&m, &library)
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   Linking.tell(&m, &s, "reading")
   resume(&m, &s, out, folder)
   s.makes = true
-  if not s.check() {
+  if not Shelves.check(&m, &s, out) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
   Linking.tell(&m, &s, "checking")
+  Shelves.put(&m, &s, out)
   let is_done = write(&m, &s, &b, out, plans)
   let r = stack(MemoryMap.Map)
   if r.open(&m) {
@@ -130,8 +161,8 @@ positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
     r.say("making the images and the plans")
   }
   Shell.warn(b.told.used())
+  b.say_counts(&s)
   b.close()
-  s.close()
   if not is_done { return 1 }
   Shell.say("object directory ")
   Shell.say(folder)
@@ -140,13 +171,38 @@ positional fn work(m: &Shell.Shell, words: [Shell.Path], plans: bool) -> u32 {
 }
 
 positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out: [u8], plans: bool) -> bool {
+  if not plans {
+    for k in 0..s.parts.count {
+      let one = s.parts.get(k) else { break }
+      if one.sort == .module and b.product(&s, k, "") == none { return false }
+    }
+    say_modules(&m, &b, 0)
+    return true
+  }
   for k in 0..s.parts.count {
     let one = s.parts.get(k) else { break }
-    if one.sort != .module { continue }
-    let at = b.product(&s, k, "") else { return false }
-    let made = b.made.get(at) else { return false }
+    if one.sort != .world and one.sort != .node { continue }
+    let world = stack(Builds.World)
+    let was = s.messages.count
+    let had = b.made.count
+    if not b.compose(&s, k, false, &world) {
+      if s.messages.count > was { let _ = Messages.say(&m, &s) }
+      return false
+    }
+    say_modules(&m, &b, had)
+    if not head(&m, out, world.name, world.digest) { return false }
+    say_plan(&m, one.sort == .node, &world)
+  }
+  return true
+}
+
+// Says what was made of modules, from the one number [first] on.
+positional fn say_modules(m: &Shell.Shell, b: &Builds.Build, first: u32) {
+  for k in first..b.made.count {
+    let made = b.made.get(k) else { break }
     Shell.say("module ")
-    Shell.say(one.name)
+    Shell.say(made.sheet.name)
+    if made.given != "" { Shell.say(" with numbers of a world") }
     let image = made.sheet.image
     if any(for c in image { c != 0 }) {
       Shell.say(" image ")
@@ -162,20 +218,6 @@ positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out
     Shell.say(m.room.hex(made.interface))
     Shell.say("\n")
   }
-  if not plans { return true }
-  for k in 0..s.parts.count {
-    let one = s.parts.get(k) else { break }
-    if one.sort != .world and one.sort != .node { continue }
-    let world = stack(Builds.World)
-    let was = s.messages.count
-    if not b.compose(&s, k, false, &world) {
-      if s.messages.count > was { let _ = Messages.say(&m, &s) }
-      return false
-    }
-    if not head(&m, out, world.name, world.digest) { return false }
-    say_plan(&m, one.sort == .node, &world)
-  }
-  return true
 }
 
 /// Writes that the plan with the digest [digest] is the one of [world] from now on.

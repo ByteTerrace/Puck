@@ -16,6 +16,7 @@ import Checking
 import Columns
 import Edited
 import Files
+import KeptModules
 import Linker
 import Lists
 import Merged
@@ -332,14 +333,19 @@ positional fn checked(r: &Map, kind: [u8], at: u64) {
 
 positional fn made(r: &Map, at: u64) {
   if at == 0 { return }
-  let one = &Sessions.made_at(at)[0]
-  r.enter("Sessions.Made.arena", &one.arena)
-  r.put("Sessions.Made", at, 1, size(Sessions.Made), size(Sessions.Made))
-  r.table("Sessions.Made.interface", one.interface)
-  r.table("Sessions.Made.signatures", one.signatures)
-  r.table("Sessions.Made.waits", one.waits)
-  r.table("Sessions.Made.passes", one.passes)
-  r.table("Sessions.Made.layout", one.layout)
+  let one = &KeptModules.made_at(at)[0]
+  r.enter("KeptModules.Made.arena", &one.arena)
+  r.put("KeptModules.Made", at, 1, size(KeptModules.Made), size(KeptModules.Made))
+  r.table("KeptModules.Made.interface", one.interface)
+  if let face = one.face[0] {
+    r.table("KeptModules.Made.face", one.face)
+    r.table("Interfaces.Interface.types", face.types)
+    r.table("Interfaces.Interface.functions", face.functions)
+  }
+  r.table("KeptModules.Made.signatures", one.signatures)
+  r.table("KeptModules.Made.waits", one.waits)
+  r.table("KeptModules.Made.passes", one.passes)
+  r.table("KeptModules.Made.layout", one.layout)
   r.module(&one.module)
   r.checked("Checking.Checking.kept_arena", one.whole)
 }
@@ -350,6 +356,7 @@ export positional fn shell(r: &Map, m: &Shell.Shell) { r.enter("Shell.Shell.aren
 /// Looks at what the images, shaders and plans of a command are kept in.
 export positional fn build(r: &Map, b: &Builds.Build) {
   r.enter("Builds.Build.arena", &b.arena)
+  r.enter("Builds.Build.store.arena", &b.store.arena)
   r.list("Builds.Build.made", &b.made)
 }
 
@@ -365,6 +372,7 @@ export positional fn session(r: &Map, s: &Sessions.Session) {
   r.list("Sessions.Session.beyond", &s.beyond)
   r.list("Sessions.Session.running", &s.running)
   r.list("Sessions.Session.extra", &s.extra)
+  r.list("Sessions.Session.versions", &s.versions)
   r.enter("Sessions.Session.code.arena", &s.code.arena)
   r.code(&s.code, &s.made)
   r.merged("Sessions.Session.merge.memory", &s.merge)
@@ -388,6 +396,7 @@ export positional fn session(r: &Map, s: &Sessions.Session) {
     r.checked("Checking.Checking.kept_arena, with tests", one.tested)
     if one.realm != 0 { r.enter("Sessions.Realm.arena", &Sessions.realm_at(one.realm)[0].arena) }
   }
+  for one in s.versions.used() { r.made(one.made) }
   for at in s.extra.used() { r.enter("Sessions.Session.extra", &view_from_pointer(&[Arenas.Arena], ptr(at), 1)[0]) }
 }
 

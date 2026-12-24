@@ -8,6 +8,7 @@ import Lists
 import Os
 import Pages
 import Paths
+import Sha256
 import Supplies
 import Texts
 import Views
@@ -30,6 +31,8 @@ export struct Shell {
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say after each phase what memory holds ([MemoryMap]).
   start: ptr      // Where the system put the arguments.
+  own: &[u8]      // Room for what [own_digest] gives,
+  knows_own: bool // and whether it is there.
 }
 
 /// Opens [m] for the process that began with [start].
@@ -53,6 +56,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)
+  m.own = m.room.zeros(Sha256.digest_bytes)
   return true
 }
 
@@ -210,6 +214,19 @@ export positional fn shown(m: &Shell, path: [u8]) -> [u8] {
   let is_in = (all[0..n] else "") == m.here and (all[n] else ' ') == '/'
   if not is_in { return all }
   return all[n + 1..] else all
+}
+
+/// The digest of the program that runs, which says which compiler this is, or nothing if its file cannot be read.
+export positional fn own_digest(m: &Shell) -> [u8] {
+  if not m.knows_own {
+    let mark = m.arena.mark()
+    let bytes = m.read(m.own_path()) else { return "" }
+    let to = &m.own[0..Sha256.digest_bytes] else { return "" }
+    Sha256.hash(data = bytes, out = to)
+    m.arena.reset(mark)
+    m.knows_own = true
+  }
+  return m.own
 }
 
 /// The path of the program that runs.

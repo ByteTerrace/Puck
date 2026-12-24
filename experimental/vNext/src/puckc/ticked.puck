@@ -14,7 +14,9 @@ import Priced
 import Replays
 import Shell
 import Slices
+import Stores
 import Supplies
+import Texts
 import Workloads
 import Workspace
 
@@ -85,7 +87,10 @@ positional fn price(r: &Supplies.Supply, by: &Pages.System, h: &Replays.History,
     let roots = stack([u32; 1])
     roots[0] = symbol
     let is_open = b.open(&by, false)
-    if is_open and cores > 0 { Grains.split(&b.code, &b.made, &own, &by) }
+    if is_open and cores > 0 {
+      let why = stack(Texts.Writer(to = stack([u8; 256])))
+      let _ = Grains.split(&b.code, &b.made, &own, &by, stack(Stores.Store), &why)
+    }
     let is_there = is_open and b.make(&by, &own, roots, false)
     if is_there {
       if b.linked.splits { shares = true }

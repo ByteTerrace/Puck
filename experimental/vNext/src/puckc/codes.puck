@@ -6,6 +6,7 @@ import Cores
 import Excerpts
 import Instructions
 import Interfaces
+import KeptModules
 import Linker
 import Listing
 import Lists
@@ -163,7 +164,7 @@ positional fn add(
 ) {
   let one = s.parts.get(home) else { return }
   if one.made == 0 { return }
-  let made = &Sessions.made_at(one.made)[0]
+  let made = &KeptModules.made_at(one.made)[0]
   let c = &Sessions.whole_of(one.made)[0].checking
   var is_function = false
   for f in c.functions.used() { if f.node != 0 and c.names.text(f.name) == word { is_function = true } }

@@ -5,6 +5,7 @@ import MemoryMap
 import Messages
 import Paths
 import Shell
+import Shelves
 import Programs
 import Resources
 import Sessions
@@ -65,11 +66,13 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   Workspace.open_library(&m, &library)
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   tell(&m, &s, "reading")
-  if not s.check() {
+  let folder = Paths.folder_of(out)
+  if not Shelves.check(&m, &s, folder) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
   tell(&m, &s, "checking")
+  Shelves.put(&m, &s, folder)
   let main = entry_of(&s)
   let first = s.parts.get(main) else { return 1 }
   if out == "" { out = m.room.joined([first.name, if platform == "windows" then ".exe" else ""]) }
