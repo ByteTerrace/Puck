@@ -35,11 +35,6 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x - (x & a) => x & (top(x) - a) when unsigned(x) and a < 1 << 31
   x >> a >> b => x >> (a + b) when a + b < bits(x)
   x >> a >> b => 0 when a + b >= bits(x) and unsigned(x)
-  (x & a) | ((x & a) << b) => wrap((x & a) * ((1 << b) + 1)) when b >= 1
-      and b <= 3
-      and (a & (a << b)) == 0
-      and unsigned(x)
-      and bits(x) == 64
   raw(fixed64(n)) >> a => i64(n) << (16 - a) when a >= 1 and a <= 16 and bits(n) <= 32
   x * a => x << log(a) when power(a)
   x / a => x >> log(a) when power(a) and unsigned(x)
@@ -48,19 +43,29 @@ export rules table(x, y, n, s, a: const, b: const, c: const, d: const) {
   x % a => x - x / a * a when a != 0 and bits(x) <= 64
   x % a == 0 => (x & (a - 1)) == 0 when once and power(a)
   x % a != 0 => (x & (a - 1)) != 0 when once and power(a)
-  x - x / a * a != 0 => not x - x / a * a == 0 when once
   x - ((x / a) << b) == 0 => (x & (a - 1)) == 0 when once and a == 1 << b
   x - ((x / a) << b) != 0 => (x & (a - 1)) != 0 when once and a == 1 << b
-  x - x / a * a == 0 => wrap(word(x) * inverse(a)) <= top(word(x)) / a when once
-      and odd(a)
+  // What is a multiple of `a` gives one of the first numbers when it is multiplied with the inverse of the odd part of
+  // `a` and turned right by its other bits, and nothing else does (Warren, Hacker's Delight, 10-17). With a sign the
+  // multiples lie on both sides of zero, and what is added has them begin there.
+  x - x / a * a == 0 => rotr(wrap(word(x) * inverse(a / (a & -a))), log(a & -a)) <= top(word(x)) / a when once
+      and a > 1
       and unsigned(x)
       and bits(x) <= 64
-  x - x / a * a == 0 => wrap(word(x) * inverse(a) + top(word(x)) / 2 / a) <= top(word(x)) / 2 / a * 2 when once
-      and odd(a)
+  x - x / a * a != 0 => rotr(wrap(word(x) * inverse(a / (a & -a))), log(a & -a)) > top(word(x)) / a when once
       and a > 1
-      and not unsigned(x)
+      and unsigned(x)
       and bits(x) <= 64
-  x - x / a * a == 0 => (x & ((a & -a) - 1)) == 0 and (x >> log(a & -a)) % (a / (a & -a)) == 0 when once
+  x - x / a * a == 0
+      => rotr(wrap(word(x) * inverse(a / (a & -a)) + top(word(x)) / 2 / a * (a & -a)), log(a & -a)) <= top(word(x))
+              / 2
+              / a
+              * 2 when once and a > 1 and not power(a) and not unsigned(x) and bits(x) <= 64
+  x - x / a * a != 0
+      => rotr(wrap(word(x) * inverse(a / (a & -a)) + top(word(x)) / 2 / a * (a & -a)), log(a & -a)) > top(word(x))
+              / 2
+              / a
+              * 2 when once and a > 1 and not power(a) and not unsigned(x) and bits(x) <= 64
   min(x, y) => x when high(x) <= low(y)
   max(x, y) => x when low(x) >= high(y)
   max(x, y) - min(x, y) => if x > y then wrap(x - y) else wrap(y - x) when once
