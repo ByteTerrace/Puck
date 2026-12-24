@@ -257,6 +257,19 @@ property(a: [u8; 6], b: [u8; 6], n: u32 in 0..=6, m: u32 in 0..=6, same: u32 in 
   is_word_before(a = x[0..n], b = y[0..m]) == Views.is_less(a = small_x[0..n], b = small_y[0..m])
 }
 
+// The same of long texts, which are compared 32 bytes at a time. One has a capital, and the other may have another byte.
+property(n: u32 in 0..=80, m: u32 in 0..=80, capital: u32 in 0..80, at: u32 in 0..80, c: u8) {
+  let x = stack([u8; 80])
+  let y = stack([u8; 80])
+  let small = stack([u8; 80])
+  for i in 0..80 {
+    small[i] = 'a' + u8(i % 26)
+    x[i] = if i == capital then small[i] - 32 else small[i]
+    y[i] = if i == at then lowercase(c = c) else small[i]
+  }
+  is_word_before(a = x[0..n], b = y[0..m]) == Views.is_less(a = small[0..n], b = y[0..m])
+}
+
 // ---- Kinds of bytes
 
 /// Returns [c] as a small letter if it is one of `A` to `Z`, and else [c].
