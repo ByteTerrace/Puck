@@ -313,6 +313,19 @@ positional fn whole(
   return found
 }
 
+// The types that a number shifted down is worked out in where the count can go past its own.
+const longer_ones: [[Kinds.Kind; 4]; 2] = [[.u32, .u64, .u128, .u256], [.i32, .i64, .i128, .i256]]
+
+// The first of these that has more bits than a count in [count] takes from a number of [kind], or none if that has so
+// many itself or no type does. One of 256 bits is among them only where [grows].
+positional fn longer(kind: Kinds.Kind, count: Bounds.Range, grows: bool) -> Kinds.Kind {
+  let most = count.high.near()
+  if count.low.near() < 0 or most < Operators.width(kind) { return .none }
+  return first(for one in longer_ones[if kind.is_signed() then 1 else 0] where most < Operators.width(one)
+      and (grows or not Limbs.is_wide(one)))
+      else .none
+}
+
 positional fn worked(
   c: &Checking.Checking,
   op: Pir.Op,
@@ -324,20 +337,13 @@ positional fn worked(
   var a = left
   var b = right
   let own = sort(op)
-  let count = c.range(b)
-  let most = count.high.near()
-  if op == .shift_right
-      and want.exact
-      and count.low.near() >= 0
-      and most < 127
-      and most >= i256(Operators.width(a.kind)) {
-    let signed = a.kind.is_signed()
-    let wide: Kinds.Kind = if most < 32 then (if signed then .i32 else .u32)
-        else if most < 64 then (if signed then .i64 else .u64)
-        else if signed then .i128
-        else .u128
-    let is_cut = Operators.is_cut(&c, a, wide)
-    let same = Operators.turn_both(&c, a, b, wide)
+  // Worked out exactly, a number has as many bits as the count can take away: `(a + b) >> 8` is the carry of two `u8`.
+  let long = if op == .shift_right and want.exact then longer(a.kind, c.range(b), grows(want, a.kind, a.kind))
+      else .none
+  if long != .none {
+    if Limbs.is_wide(long) { c.outside("arithmetic past 128 bits in the function body") }
+    let is_cut = Operators.is_cut(&c, a, long)
+    let same = Operators.turn_both(&c, a, b, long)
     a = exact(&c, same.a, left.kind, is_cut)
     b = same.b
   }

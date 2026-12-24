@@ -227,6 +227,20 @@ fn plain(n: u64 in 0..31) -> i32 { let x = -1 << n return x }
 fn long(n: u8 in 0..8, d: u64 in 1..) -> u32 { return wrap((greatest(u64) >> n) / d + 1) }
 example { named(n = 60) == 15 and plain(n = 4) == -16 and long(n = 0, d = 1 << 62) == 4 }
 
+// Where a place takes it, a shift down is exact, also by more bits than the number has.
+module FarShifts
+fn down(x: T, n: u32 in 0..128) -> T where T in integer { return x >> n }
+property(x: T, n: u32 in 0..128) {
+  let near: T = x >> min(n, bits(T) - 1)
+  down(x = x, n = n) == (if n < bits(T) or x < 0 then near else 0)
+}
+fn whole(x: i128, n: u32 in 0..256) -> i256 { return x >> n }
+fn is_left(x: u32, n: u8 in 0..128) -> bool { return x >> n != 0 }
+example {
+  whole(x = -5, n = 255) == -1 and whole(x = 1 << 126, n = 126) == 1 and whole(x = 5, n = 128) == 0
+  is_left(x = 1 << 31, n = 31) and not is_left(x = greatest(u32), n = 127)
+}
+
 // Between constants a shift is exact, whatever type the count has.
 module Constants
 const n: u8 = 40
