@@ -80,6 +80,9 @@ export positional fn add(w: &Notes, note: Assembler.Note) {
   if w.aside { w.supply.push(&w.cold, note) } else { w.supply.push(&w.body, note) }
 }
 
+/// The notes of the part that the next one goes to.
+export positional fn last(w: &Notes) -> [Assembler.Note] { return if w.aside then w.cold.used() else w.body.used() }
+
 /// Notes something about the place where the next instruction goes.
 export positional fn mark(w: &Notes, what: Mark, number: u64) {
   w.supply.push(&w.marks, Said(note = w.here(), mark = what, number = number))
