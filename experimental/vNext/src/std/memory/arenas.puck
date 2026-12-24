@@ -454,5 +454,25 @@ export fn close(of: &Arena) {
 /// Returns the number of bytes in use, including padding and space left behind by [resize].
 export fn in_use(of: &Arena) -> u64 in 0..=Pages.most { return of.used }
 
+/// Returns whether the [bytes] bytes at [at] lie in [of] below its mark, where [reset] and [close] have taken nothing
+/// back. No bytes at all lie in any arena, also a closed one.
+export fn holds(of: &Arena, at: ptr, bytes: u64) -> bool {
+  let start = wrap(u64(at) - u64(of.base))
+  return bytes == 0 or (start < of.used and bytes <= of.used - start)
+}
+
+example {
+  let arena = stack(Arena)
+  arena.over(stack([u8; 64]))
+  let one = arena.take(16)
+  let two = arena.take(16)
+  arena.holds(at = one, bytes = 32) and arena.holds(at = two, bytes = 16)
+  not arena.holds(at = one, bytes = 33) and not arena.holds(at = two + 16, bytes = 1)
+  arena.reset(16)
+  arena.holds(at = one, bytes = 16) and not arena.holds(at = two, bytes = 1)
+  arena.close()
+  not arena.holds(at = one, bytes = 1) and arena.holds(at = one, bytes = 0)
+}
+
 /// Returns the committed byte count for [of] or the usable buffer size for an arena opened with [over].
 export fn held(of: &Arena) -> u64 in 0..=Pages.most { return of.ready }
