@@ -110,7 +110,6 @@ struct Section {
 
 struct Symbol { name: u32 kind: u8 other: u8 = 0 section: u16 = 0 value: u64 = 0 size: u64 = 0 }
 struct Relocation { place: u64 kind: u64 addend: u64 = 0 }
-struct Dynamic { tag: u64 value: u64 }
 
 // How the versions of a library begin, and each of them after that.
 struct Need { version: u16 = 1 count: u16 file: u32 first: u32 = 16 next: u32 }
@@ -377,7 +376,7 @@ positional fn put_parts(f: &File, image: &Executables.Image, slots: &Executables
   let n = length(imports)
   t.used = size(Header) + segments * size(Segment)
   f.next(.interpreter)
-  t.put("/lib64/ld-linux-x86-64.so.2\0")
+  t.put(interpreter)
 
   // The imports are symbols without a place here. No name is looked for in this file, so the table of hashes has one
   // bucket, which is empty.

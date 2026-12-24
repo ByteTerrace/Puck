@@ -288,11 +288,6 @@ export positional fn run_by(c: &Checking.Checking, function: u32) -> u32 {
       else nowhere
 }
 
-/// The script whose field is of the type [type].
-export positional fn of_type(c: &Checking.Checking, type: u32) -> Checking.Script {
-  return first(for one in c.scripts.used() where one.type == type) else Checking.Script()
-}
-
 /// Whether [node] names a script of the state, by its name alone or as in `own.rest`, or that of a struct, as in
 /// `cars[i].ride`.
 export positional fn is_named(c: &Checking.Checking, node: u32) -> bool {

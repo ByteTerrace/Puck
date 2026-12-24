@@ -1,3 +1,0 @@
-module UpperBound
-const top: u256 = 1u256 << 255
-fn f(x: u256 in top..) -> u256 { return x } // says R013 "lower bound"

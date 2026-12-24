@@ -16,7 +16,7 @@ import Bounds
 import Builtins
 import Checking
 import Counts
-import Draft
+import Edges
 import Fixed
 import Kinds
 import Learned
@@ -125,8 +125,7 @@ export positional fn open(c: &Checking.Checking, q: &Query) {
   if q.end.gives == .value {
     c.learned.learn(&c.draft, counter, 1 - q.extra, q.end.value)
     // There is no turn unless the end lies past where it begins.
-    let least = sat(c.range(q.first).low + (1 - q.extra))
-    c.learned.refine(&c.draft, q.end.value, Bounds.between(least, greatest(i256)))
+    c.learned.refine(&c.draft, q.end.value, Bounds.from(c.range(q.first).low.more(1 - q.extra)))
   }
   if q.people.at.type != 0 { return }
   if not c.is_free(q.name) { TellDeclared.duplicate_name(&c, q.node, c.names.text(q.name)) }
@@ -306,7 +305,7 @@ positional fn counted(c: &Checking.Checking, q: &Query, turns: Bounds.Range) -> 
         range,
         c.labels.step,
       )
-  if c.range(q.first).low == 0 { return step }
+  if c.range(q.first).low == Edges.End() { return step }
   let row = Pir.Step(op = .add, mode = if fits then .proved else .wrap)
   return c.draft.put(row, [q.first.value, step], type, q.range, q.name)
 }
@@ -471,17 +470,18 @@ export positional fn close_first(
 
 // Has it known that [value] is one that the loop counts to, where [there] holds.
 positional fn learn_counter(c: &Checking.Checking, q: &Query, value: u32, there: u32) {
-  let one = Learned.Fence(a = value, op = .equal, low = q.range.low, above = 0, high = q.range.high, below = 0)
+  let zero = Edges.End()
+  let one = Learned.Fence(a = value, op = .equal, low = q.range.low, above = zero, high = q.range.high, below = zero)
   c.learned.fence(&c.draft, there, one)
   if q.end.gives != .value { return }
   let below = Learned.Fence(
     a = value,
     b = q.end.value,
     op = .equal,
-    low = least(i256),
-    above = 0,
-    high = q.extra - 1,
-    below = 0,
+    low = Edges.least,
+    above = zero,
+    high = Edges.of(q.extra - 1),
+    below = zero,
   )
   c.learned.fence(&c.draft, there, below)
 }
@@ -638,8 +638,7 @@ positional fn reach(c: &Checking.Checking, q: &Query, kind: Kinds.Kind, each: Bo
   let full = Bounds.full(kind)
   if q.way == .count { return Bounds.between(0, q.turns) }
   if q.way != .sum { return full }
-  let turns: i256 = q.turns
-  let all = Bounds.between(min(sat(turns * each.low), 0), max(sat(turns * each.high), 0))
+  let all = Bounds.result(.multiply, each, Bounds.exactly(q.turns)).join(Bounds.Range())
   if not all.within(full) { let _ = TellMath.sum(&c, q.node, kind, all) }
   return all
 }

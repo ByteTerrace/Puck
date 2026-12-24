@@ -30,9 +30,7 @@ import Spans
 import TellCalls
 import TellDeclared
 import TellTypes
-import Texts
 import Types
-import Views
 
 const nowhere: u32 = Pir.nowhere
 // How many versions a function can have: 15 types with 4 numbers of lanes each.

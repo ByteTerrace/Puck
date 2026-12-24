@@ -76,7 +76,7 @@ positional fn declared_name(name: [u8]) -> [u8] {
 
 // What a note calls the module [home], which is nothing for the one that is checked.
 positional fn homed(c: &Checking.Checking, home: [u8]) -> u32 {
-  return c.name(if home == Pir.text(of = &c.module, symbol = c.module.name) then "" else home)
+  return c.name(if home == c.own_name() then "" else home)
 }
 
 /// Notes that [callee], such as `x.f`, names a function of the module that declares [type], and whether that takes the
@@ -181,13 +181,6 @@ positional fn shown(c: &Checking.Checking, node: u32) {
   }
 }
 
-// What the struct [node] is called.
-positional fn name_of(c: &Checking.Checking, node: u32) -> [u8] {
-  var at: u32 = 0
-  while c.word(node, at) == "export" or c.word(node, at) == "positional" bound 2 { wrap(at += 1) }
-  return c.word(node, wrap(at + 1))
-}
-
 // Notes the members that the facts of the struct [node] name.
 positional fn stated(c: &Checking.Checking, node: u32) {
   let whole = c.tree.node(node)
@@ -198,7 +191,7 @@ positional fn stated(c: &Checking.Checking, node: u32) {
       let is_one = any(for one in node..whole.next where c.kind(one) == .Member { c.word(one, 0) == c.word(name, 0) })
       if not is_one { continue }
       let to = &c.notes[c.tree.node(name).first] else { return }
-      to = Checking.Note(use = .reads, name = c.name(name_of(&c, node)), member = c.name(c.word(name, 0)))
+      to = Checking.Note(use = .reads, name = c.name(c.tree.declared(node)), member = c.name(c.word(name, 0)))
     }
   }
 }

@@ -18,6 +18,7 @@ module Records
 import Bounds
 import Checking
 import Counts
+import Edges
 import Evaluator
 import Heirs
 import Integers
@@ -352,7 +353,7 @@ export positional fn compared(
   for nth in 0..count(a) {
     let one = leaf(&c, a, nth)
     let two = leaf(&c, b, nth)
-    if count(a) == 1 and not holds and one.gives == .number and two.gives == .number and one.kind != .u256 {
+    if count(a) == 1 and not holds and one.gives == .number and two.gives == .number {
       return c.number(.bool, if Bounds.holds(op, one.range.low, two.range.low) then 1 else 0, two.after)
     }
     let what = Operators.Made(op = op, range = Bounds.full(.bool), early = true)
@@ -440,6 +441,17 @@ export positional fn reach(c: &Checking.Checking, found: Checking.Found) {
   }
 }
 
+/// Whether [a], whose code is in the region [yes], and [b] in [no] may both be worked out, and one of them chosen then.
+export positional fn may_both_run(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  yes: u32,
+  no: u32,
+) -> bool {
+  return Counts.is_free(&c, yes) and Counts.is_free(&c, no) and is_early(&c, a) and is_early(&c, b)
+}
+
 /// The choice between [one] and [two], of one type, whose code is in the regions [yes] and [no].
 export positional fn choice(
   c: &Checking.Checking,
@@ -455,13 +467,10 @@ export positional fn choice(
   let first = values(&c, a, false)
   let second = values(&c, b, false)
   let all = min(first.count, second.count)
-  var eases = not Counts.is_drawn(&c, yes) and not Counts.is_drawn(&c, no)
-  eases = eases and c.draft.is_free(yes) and c.draft.is_free(no)
-  for nth in 0..all { eases = eases and leaf(&c, a, nth).ease != .asked and leaf(&c, b, nth).ease != .asked }
   let ones = first.of(c.args.used()) else []
   let others = second.of(c.args.used()) else []
   let from = c.parts.count
-  if not c.explaining and not c.witness and eases {
+  if may_both_run(&c, a, b, yes, no) {
     c.draft.hoist(yes)
     c.draft.hoist(no)
     for nth in 0..all {
@@ -726,7 +735,7 @@ export positional fn first_number(c: &Checking.Checking, type: u32, run: u32, nt
   for own in all[0..nth] { wrap(at += own.lanes * Limbs.count(own.kind)) }
   let own = all[nth]
   if own.lanes > 1 { return none }
-  return if own.kind == .open then 0 else number_at(&c, own.kind, c.text(run), at, Checking.nowhere).range.low
+  return if own.kind == .open then 0 else number_at(&c, own.kind, c.text(run), at, Checking.nowhere).range.low.near()
 }
 
 /// The number of [kind] that stands in [bytes], a run of 16 for each value of PIR, from the one at [at] on. A step for
@@ -762,10 +771,12 @@ positional fn known_after(c: &Checking.Checking, kind: Kinds.Kind, bits: u128, a
 
 /// What [known] takes for the number [one], or none if that is no constant.
 export positional fn bits(one: Checking.Found) -> u128? {
-  if one.gives != .number or Limbs.is_wide(one.kind) or (one.kind == .ptr and one.digits == 0 and one.range.low != 0) {
+  if one.gives != .number
+      or Limbs.is_wide(one.kind)
+      or (one.kind == .ptr and one.digits == 0 and one.range.low != Edges.End()) {
     return none
   }
-  return if one.digits != 0 then one.digits else Bounds.bits(one.kind, one.range.low)
+  return if one.digits != 0 then one.digits else Bounds.bits(one.kind, one.range.low.at)
 }
 
 /// The numbers that [found] is as a run of 16 bytes for each, or 0 if one of them is no constant.
@@ -801,7 +812,7 @@ export positional fn put(c: &Checking.Checking, found: Checking.Found, to: &[u12
     if is_wide and one.gives != .number { return false }
     for k in 0..Limbs.count(one.kind) {
       var own: u128 = 0
-      if is_wide { own = Limbs.word_of(c.pattern(one), k) } else { own = bits(one) else { return false } }
+      if is_wide { own = Limbs.word_of(one.range.low.at, k) } else { own = bits(one) else { return false } }
       to[at] = own else { return false }
       wrap(at += 1)
     }

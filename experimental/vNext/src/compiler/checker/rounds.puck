@@ -13,9 +13,7 @@
 module Rounds
 import Bounds
 import Checking
-import Edited
 import Elses
-import Grammar
 import Graphs
 import Kinds
 import Leads
@@ -294,7 +292,7 @@ export positional fn text(c: &Checking.Checking, at: u32, in_all: bool, keeps: b
   let cycle = of(&c, at)
   let data = &c.module.data
   let from = data.count
-  c.kept.push_all(&data, Pir.text(of = &c.module, symbol = c.module.name))
+  c.kept.push_all(&data, c.own_name())
   c.kept.push_all(&data, ": ")
   way(&c, at)
   c.kept.push_all(&data, ": more than ")

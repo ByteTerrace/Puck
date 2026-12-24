@@ -38,7 +38,6 @@ export struct Loosened { name: i64 cell: i64 first: Past }
 
 const carry: u32 = 32
 const flags: u32 = 33
-const window: u32 = 512
 const words: u32 = 128
 const limits: u32 = 32
 const rsp: u32 = 4
@@ -67,7 +66,6 @@ export struct State {
   slot: u32 = 0  /// In which slot of the first cycle the code begins.
   fooled: bool = false  /// Whether every guess is wrong.
   spent: u32 = 0  /// For who keeps the state.
-  given: u32 = 0
   compared: Compared = Compared()
   registers: [Past; 16]
   ready: [i64; 34] = 0
@@ -75,7 +73,6 @@ export struct State {
   wrote: [i64; 152] = 0
   queue: [i64; 96] = 0
   wrote_to: [i64; 16] = 0
-  arguments: [i64; 16] = 0
   busy: [i64; 512] = 0  // The cycle above the units that are taken in it.
   kept: [Place; 64]
   words: [Word; 128]  // By the low bits of their place.
@@ -86,7 +83,7 @@ export struct State {
 export struct Machine { core: Cores.Core = Cores.low names: i64 = 17 }
 
 /// Sets [s] to where code begins that finds nothing in the processor.
-export positional fn begin(m: &Machine, s: &State, slot: u32, fooled: bool) {
+export positional fn begin(s: &State, slot: u32, fooled: bool) {
   s = State()
   s.taken = -1
   s.counted = -1
@@ -500,10 +497,6 @@ positional fn queue(m: &Machine, s: &State, places: u32, counts: u32) -> Spot {
 positional fn load_at(m: &Machine, s: &State, p: &Place, from: i64, slower: bool, vector: bool, folded: bool) -> i64 {
   let core = &m.core
   let f = core.forward
-  // The arguments that no register takes lie above the return address.
-  if p.where_.of == stack_name and p.where_.at >= 8 and p.where_.at / 8 <= s.given {
-    return max(from, s.arguments[u32(clamp(p.where_.at / 8 - 1, 0, 15))])
-  }
   let full = p.size == 64
   let takes: i64 = if vector then core.vector else if slower then core.scaled else core.plain
   let begun = free(&s, core.loads, from, if full then 3 else 1)
@@ -683,25 +676,6 @@ export positional fn wait(m: &Machine, s: &State, more: u64) {
   next(&s, s.retired, 0)
   for k in 0..34 { s.ready[k] = s.retired }
 }
-
-/// Begins a call with [count] words that wait for the answer in rax of the call that has just returned.
-export positional fn follow(m: &Machine, s: &State, count: u32) {
-  let top = s.ready[rsp]
-  let answer = s.ready[0]
-  for k in 0..34 { s.ready[k] = answer }
-  s.ready[rsp] = top
-  s.given = min(sat(count - 6), 16)
-  for k in 0..min(count, 22) {
-    let at = free(&s, m.core.loads, answer, 1)
-    if k < 6 { s.ready[min(argument_registers[k], 15)] = at } else { s.arguments[k - 6] = at }
-  }
-  // What the calls before stored has names that this one gives to other places.
-  begin_known(&s)
-  s.stored = 0
-}
-
-/// Whether [a] comes later than [b], or at the same time.
-export positional fn is_later(a: &State, b: &State) -> bool { return cycles(&a) >= cycles(&b) }
 
 /// Puts two ways together of which [a] is the later one: it waits for what is ready later in either, and knows what
 /// both know.

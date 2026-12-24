@@ -8,6 +8,7 @@
 module Enums
 import Bounds
 import Checking
+import Edges
 import Kinds
 import Numbers
 import Operators
@@ -82,7 +83,7 @@ export positional fn converted(c: &Checking.Checking, type: u32, found: Checking
   if is.marks & .set == .set { return made(&c, type, Payloads.apart(&c, found, c.range(found))) }
   let range = c.range(found)
   let all = c.variants(type)
-  let trips = if range.is_empty() then length(all) else sat(range.high - range.low)
+  let trips = if range.is_empty() then length(all) else range.high.minus(range.low).near()
   if trips >= length(all) or not names_all(&c, type, range) { return perhaps(&c, type, found, range, node) }
   return made(&c, type, Payloads.apart(&c, Operators.into(&c, found, is.kind), range))
 }
@@ -118,8 +119,9 @@ positional fn perhaps(
     there = names_one(&c, type, found, false, node)
   } else {
     c.kept.push(&c.parts, Payloads.apart(&c, Operators.convert(&c, .wrap, again(&c, found), kind, full), full))
-    if range.high > full.high { there = beyond(&c, .at_most, found, full.high, node) }
-    let above = if range.low < full.low then beyond(&c, .at_least, found, full.low, node) else Checking.Found()
+    if full.high.is_below(range.high) { there = beyond(&c, .at_most, found, full.high.near(), node) }
+    let is_past = range.low.is_below(full.low)
+    let above = if is_past then beyond(&c, .at_least, found, full.low.near(), node) else Checking.Found()
     let named = names_one(&c, type, found, true, node)
     let both = if above.gives == .nothing then named else Numbers.joined(&c, .bits_and, above, named)
     there = if there.gives == .nothing then both else Numbers.joined(&c, .bits_and, there, both)
@@ -169,8 +171,9 @@ positional fn names_one(
       wrap(at += 1)
     }
     var own = Checking.Found()
-    if low == high or low == full.low or high == full.high {
-      let op: Pir.Op = if low == high then .equal else if low == full.low then .at_most else .at_least
+    let is_first = low == full.low.near()
+    if low == high or is_first or high == full.high.near() {
+      let op: Pir.Op = if low == high then .equal else if is_first then .at_most else .at_least
       own = asked(&c, op, found, if op == .at_most then high else low, kind, is_wide, node)
     } else {
       let above = asked(&c, .at_least, found, low, kind, is_wide, node)
@@ -197,7 +200,7 @@ positional fn asked(
 // Whether each number in [range], which are no more than there are variants, names one of [type].
 positional fn names_all(c: &Checking.Checking, type: u32, range: Bounds.Range) -> bool {
   let named = count(for one in c.variants(type) where Bounds.exactly(c.limit_of(one.number)).within(range))
-  return named == sat(range.high - range.low) + 1
+  return range.high.minus(range.low) == Edges.of(i256(named) - 1)
 }
 
 /// The operator [op] of two sets of flags.
@@ -217,8 +220,8 @@ export positional fn operated(
   let x = Records.leaf(&c, a, 0)
   let y = Records.leaf(&c, b, 0)
   if x.gives == .number and y.gives == .number {
-    let bits = Bounds.number(op, x.range.low, y.range.low) else 0
-    return made(&c, a.type, c.number(is.kind, bits, y.after))
+    let bits = Bounds.number(op, x.range.low, y.range.low) else Edges.End()
+    return made(&c, a.type, c.number_of(is.kind, bits, y.after))
   }
   return made(&c, a.type, Operators.work(&c, Operators.Made(op = op, range = Bounds.full(is.kind)), x, y))
 }
@@ -235,7 +238,7 @@ export positional fn others(c: &Checking.Checking, found: Checking.Found, node: 
     return made(
       &c,
       found.type,
-      c.number(is.kind, Bounds.cyclic(is.kind, -1 - clamp(one.range.low, -(1i256 << 64), 1i256 << 64)), one.after),
+      c.number_of(is.kind, Bounds.cyclic(is.kind, Edges.of(-1).minus(one.range.low)), one.after),
     )
   }
   let what = Operators.Made(op = .complement, range = Bounds.full(is.kind))

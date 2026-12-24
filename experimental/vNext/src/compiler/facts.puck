@@ -85,7 +85,7 @@ positional fn number_of(c: &Edited.Code, value: u32) -> i256? {
 export positional fn range(f: &Facts, c: &Edited.Code, value: u32) -> Bounds.Range {
   if let number = number_of(&c, value) { return Bounds.exactly(number) }
   if let about = &f.about.used()[value] { if about.narrow { return about.range } }
-  return Bounds.whole(c.type(value)) else Bounds.Range(low = 1)
+  return Bounds.whole(c.type(value)) else Bounds.nothing
 }
 
 /// Notes that [value] lies in [range]. An empty one is that of code that nothing reaches, and says nothing.
@@ -110,11 +110,8 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Bounds.Ran
   let second = c.read_at(at, 1)
   let full = Bounds.whole(c.type(c.result(at))) else { return none }
   if op == .prove {
-    let claim = Bounds.Range(
-      low = c.claimed(at, 0),
-      high = c.claimed(at, 1),
-      nonzero = step.traits & .nonzero == .nonzero,
-    )
+    var claim = Bounds.between(c.claimed(at, 0), c.claimed(at, 1))
+    claim.nonzero = step.traits & .nonzero == .nonzero
     return f.range(&c, first).meet(claim)
   }
   if (op == .convert or op == .wrap) and Bounds.whole(c.type(first)) != none {
@@ -125,7 +122,7 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Bounds.Ran
     // One gathers as many bits as its mask has, and the other has no bit outside of it.
     let mask = constant(&c, second) else { return none }
     let bits = popcount(u128(max(mask, 0)))
-    return Bounds.Range(high = if op == .deposit then mask else (1i256 << bits) - 1)
+    return Bounds.between(0, if op == .deposit then mask else (1i256 << bits) - 1)
   }
   if op == .select {
     let third = c.read_at(at, 2)
@@ -134,7 +131,7 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Bounds.Ran
   }
   if Bounds.whole(c.type(first)) == none { return none }
   if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
-    return Bounds.Range(high = 8 * c.type(first).kind.bytes())
+    return Bounds.between(0, 8 * c.type(first).kind.bytes())
   }
   if op == .absolute {
     let is = f.range(&c, first)
@@ -534,11 +531,11 @@ export positional fn turns(f: &Facts, c: &Edited.Code, at: u32, slots: [Edited.S
       let start = f.range(&c, one.start)
       let end = f.range(&c, asks.limit)
       if start.is_empty() or end.is_empty() { continue }
-      let last = sat(end.high + (if compared == one.param then more else 0))
+      let last = sat(end.high.near() + (if compared == one.param then more else 0))
       let past = sat(last + (if asks.op == .at_most then 1 else 0))
       // One that wraps would begin again below the end, also from a start that lies above it.
-      if not f.proved and sat(max(sat(past - 1), start.high) + more) > full.high { continue }
-      let count = max(1, sat(sat(past - start.low) + (more - 1)) / more)
+      if not f.proved and sat(max(sat(past - 1), start.high.near()) + more) > full.high.near() { continue }
+      let count = max(1, sat(sat(past - start.low.near()) + (more - 1)) / more)
       most = min(count, most else count)
     }
   }

@@ -11,6 +11,7 @@ import Kinds
 import Lanes
 import Leads
 import Lists
+import Measures
 import Operators
 import Payloads
 import Peopled
@@ -22,7 +23,6 @@ import References
 import Sampling
 import Scripts
 import Shading
-import Tables
 import TellNames
 import Types
 import Views
@@ -452,16 +452,16 @@ export positional fn prepare(c: &Checking.Checking, pass: u32) {
 }
 
 positional fn pack(c: &Checking.Checking, drawing: &Checking.Graphics) -> bool {
-  var end_at: u32 = 0
+  let block = stack(Measures.Extent)
   let fields = &drawing.fields
   for k in 0..length(fields) {
     let one = &fields[k]
     if drawing.repacked and not one.read { continue }
-    one.offset = Places.aligned(&c, end_at, one.type)
-    end_at = sat(one.offset + c.row(one.type).bytes)
-    if end_at > greatest(i32) { c.stop(.far_places, drawing.node) return false }
+    var at: u32? = none
+    if let own = c.row(one.type).extent() { at = block.place(own) }
+    one.offset = at else { c.stop(.far_places, drawing.node) return false }
   }
-  return end_at > 0
+  return block.bytes > 0
 }
 
 /// A let binding alone need not read any member. Only in that case can the actual fields have different offsets.

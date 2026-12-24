@@ -236,7 +236,7 @@ positional fn write_copy(name: &Name, copy: u32, bytes: [u8], flush: Cas.Flush) 
     }
   }
   if file == 0 { return .refused }
-  let written = (Os.write(file = file, bytes = bytes) and (flush.defers() or Os.sync(file = file)))
+  let written = (Os.write(file = file, bytes = bytes) and Cas.flushed(file = file, path = path, flush = flush))
       or Cas.note(what = "write and fsync", path = path)
   Os.close(file = file)
   return if written and Cas.sync_dir(path = name.folder_of(copy, stack([u8; 1024])), flush = flush) then .kept
@@ -468,7 +468,6 @@ positional fn put_all(bytes: [u8], path: ptr) -> Found {
   let count = (end - 48) / size(World)
   // The one who moved it there can have been killed before that was on the disk.
   if not Cas.sync_file(path = path, flush = .now) or not Cas.sync_move(path = path, flush = .now) { return .unreadable }
-  Cas.expect(worlds = u32(min(count, Boots.worlds_most)))
   let entries = view_from_pointer(&[World], address(bytes) + 16, count)
   let now = stack(World)
   let name = stack(Name)

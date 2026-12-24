@@ -311,20 +311,19 @@ export positional fn leaf_at(c: &Checking.Checking, type: u32, nth: u32) -> u32 
       continue
     }
     if is.form != .record { break }
-    var far: u32 = 0
+    let parts = c.members(own)
+    let offsets = c.offsets(own)
     var there: u32 = 0
-    for one in c.members(own) {
-      far = Places.aligned(&c, far, one.type)
-      let count = Records.leaves(&c, one.type).count
+    for k in 0..length(parts) {
+      let count = Records.leaves(&c, parts[k].type).count
       if left < count {
-        there = one.type
+        there = parts[k].type
+        all = sat(all + (offsets[k] else 0))
         break
       }
       left = left - count
-      far = sat(far + c.row(one.type).bytes)
     }
     if there == 0 { break }
-    all = sat(all + far)
     own = there
   }
   return if all < anywhere then all else anywhere
@@ -334,12 +333,12 @@ struct Member { type: u32 = 0 at: u32 = 0 name: u32 = 0 }
 
 // The member of the struct [type] in which the byte at [at] lies, and where that begins.
 positional fn inside(c: &Checking.Checking, type: u32, at: u32) -> Member {
-  var far: u32 = 0
-  for one in c.members(type) {
-    far = Places.aligned(&c, far, one.type)
-    let bytes = c.row(one.type).bytes
-    if at >= far and at - far < bytes { return Member(type = one.type, at = far, name = one.name) }
-    far = sat(far + bytes)
+  let all = c.members(type)
+  let offsets = c.offsets(type)
+  for k in 0..length(all) {
+    let one = all[k]
+    let far = offsets[k] else 0
+    if at >= far and at - far < c.row(one.type).bytes { return Member(type = one.type, at = far, name = one.name) }
   }
   return Member()
 }
@@ -581,11 +580,10 @@ positional fn nested_lay(c: &Checking.Checking, type: u32, by: u32) depth Checki
     own.of = sat(one.of + by)
     c.kept.push(&c.laid_facts, own)
   }
-  var far: u32 = 0
-  for one in c.members(type) {
-    far = Places.aligned(&c, far, one.type)
-    if c.row(one.type).is.form == .record { lay(&c, one.type, sat(by + far)) }
-    far = sat(far + c.row(one.type).bytes)
+  let all = c.members(type)
+  let offsets = c.offsets(type)
+  for k in 0..length(all) {
+    if c.row(all[k].type).is.form == .record { lay(&c, all[k].type, sat(by + (offsets[k] else 0))) }
   }
 }
 
@@ -687,12 +685,9 @@ positional fn nested_ends(
     ends_in(&c, key, is.of, by | loose, since)
     return
   }
-  var far: u32 = 0
-  for one in c.members(type) {
-    far = Places.aligned(&c, far, one.type)
-    ends_in(&c, key, one.type, sat(by + far), since)
-    far = sat(far + c.row(one.type).bytes)
-  }
+  let all = c.members(type)
+  let offsets = c.offsets(type)
+  for k in 0..length(all) { ends_in(&c, key, all[k].type, sat(by + (offsets[k] else 0)), since) }
 }
 
 // ---- What holds at a place
@@ -1707,11 +1702,10 @@ positional fn nested_views(
     put(&c, &all, by)
     return
   }
-  var far: u32 = 0
-  for one in c.members(type) {
-    far = Places.aligned(&c, far, one.type)
-    if all.count <= most_copied { find_views(&c, &all, one.type, sat(by + far)) }
-    far = sat(far + c.row(one.type).bytes)
+  let parts = c.members(type)
+  let offsets = c.offsets(type)
+  for k in 0..length(parts) {
+    if all.count <= most_copied { find_views(&c, &all, parts[k].type, sat(by + (offsets[k] else 0))) }
   }
 }
 

@@ -21,10 +21,11 @@ export struct Type {
   kind: Kind bytes: u32 align: u32
   from: u32            /// descriptor offset of what follows its kind
   bounds: u32          // Descriptor offset of inclusive (low, high) byte ends, or 0 if unbounded.
-  names: u32           // Descriptor offset of enum variant lists when discriminants are non-contiguous, or 0.
-  held: u32            // Descriptor offset of enum variant lists when any variant carries a payload, or 0.
+  names: bool          // Whether the numbers of its variants do not count from zero without a gap.
+  held: bool           /// whether a variant of it holds a value
   facts: u32           // Descriptor offset of what a struct says of its members, or 0.
   zeros: bool          /// Whether all bytes zero are a value of it.
+  form: Form           /// what kind of enum it is, if it is one
   room: u32            // Payload byte offset after the 1-byte discriminant, or of a pool's first slot.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
   count: u32           // Lane count (vector), element count (array), slot count (pool or handle), field count (struct), or total enum variants.
@@ -39,6 +40,13 @@ export enum Kind: u32 {
   float16 = 13 float32 = 14 fixed64 = 10 fixed32 = 11 snorm16 = 12 vector = 16 array = 17 record = 18 pool = 19
   handle = 20
   named = 24           /// enum or flag set
+}
+/// What a type of the kind [Kind.named] is.
+export enum Form: u8 {
+  names = 0            /// an enum of names alone
+  flags = 1
+  payloads = 2         /// an enum of which a variant holds a value, or did
+  optional = 3         /// `T?`
 }
 
 /// Why a descriptor is refused.
@@ -87,13 +95,12 @@ const longest_key: u32 = 64
 // then has the rule of a state.
 const first_word: u64 = 0x0259414c4b435550
 const state_rule: u32 = 1
-// The kind of a number with bounds, whose own kind is in the next byte, and that of a struct with facts.
-const bounded_kind: u32 = 26
-const factual_kind: u32 = 27
-// The forms of a named type: a flag set, an enum with payloads, and an optional value. A plain enum has the form 0.
-const flag_form: u32 = 1
-const payload_form: u32 = 2
-const optional_form: u32 = 3
+/// What stands in place of a [Kind] for a number with bounds, whose own kind is in the next byte, and for a struct with
+/// facts.
+export const bounded_kind: u32 = 26
+export const factual_kind: u32 = 27
+/// In place of the number of a type, says that a variant holds nothing.
+export const nothing: u32 = greatest(u32)
 // The bit in the length of a default run that says that the run comes again.
 const again: u32 = 1 << 31
 // The parts of a pool lie in words, and a number of up to one is read as one.
@@ -175,8 +182,9 @@ export fn offset_of(v: &Layout, member: u32) -> u32? {
   if member >= whole.count { return none }
   let r = stack(Readers.Reader)
   r.open(v.text[whole.of..] else "")
-  for _ in 0..member { let _ = field(r = &r) }
-  return field(r = &r).offset
+  let one = stack(Field)
+  for _ in 0..member + 1 { next_field(r = &r, to = &one) }
+  return one.offset
 }
 
 /// Returns the number in [v.types] of the type of the member [key] of the whole value, or `none` if it has no such
@@ -185,14 +193,13 @@ export fn type_of(v: &Layout, key: [u8]) -> u32? {
   let whole = v.types[v.root] else { return none }
   let r = stack(Readers.Reader)
   r.open(v.text[whole.of..] else "")
+  let one = stack(Field)
   for _ in 0..whole.count {
-    let one = field(r = &r)
+    next_field(r = &r, to = &one)
     if one.key == key { return one.type }
   }
   return none
 }
-
-struct Field { key: [u8] type: u32 offset: u32 }
 
 // Non-zero default-image run; arrays repeat one element run count times at stride bytes.
 struct Run { offset: u32 count: u32 stride: u32 text: [u8] }
@@ -206,30 +213,44 @@ fn default_run(r: &Readers.Reader) -> Run {
   return Run(offset = offset, count = count, stride = stride, text = r.take(bytes & ~again))
 }
 
-fn field(r: &Readers.Reader) -> Field {
-  let key = r.string()
-  r.skip_string()
-  let one = Field(key = key, type = r.word(), offset = r.word())
-  pass_names(r = &r)
-  return one
+/// A member of a struct as a descriptor has it. [was] is the list of its earlier keys ([Readers.strings]).
+export struct Field { key: [u8] name: [u8] type: u32 offset: u32 was: [u8] }
+
+/// Reads the next member of a struct to [to]. The first stands at [Type.of].
+export fn next_field(r: &Readers.Reader, to: &Field) {
+  to = Field(key = r.string(), name = r.string(), type = r.word(), offset = r.word(), was = r.strings())
 }
 
-fn pass_names(r: &Readers.Reader) {
-  for i in 0..r.half() { r.skip_string() }
+/// A variant of an enum as a descriptor has it. [type] is the number of the type that it holds, or [nothing], and
+/// [start] what such a value begins as, where [begins] says that a migration may use that. [was] and [bare] are the
+/// lists of its earlier keys and of those whose values are not kept ([Readers.strings]).
+export struct Variant {
+  key: [u8] = ""
+  number: u64 = 0
+  was: [u8] = ""
+  type: u32 = nothing
+  begins: bool = false
+  start: [u8] = ""
+  bare: [u8] = ""
 }
 
-// Sentinel type index for enum variants without a payload.
-const nothing: u32 = greatest(u32)
+/// Has [r] read the variants of the enum [of] in the descriptor [text]: how many live, each of these ([next_variant]),
+/// and then the same for those that are retired.
+export fn open_variants(of: Type, text: [u8], r: &Readers.Reader) { r.open(text[of.from + 2 * size(u32)..] else "") }
 
-// Reads an enum variant's payload type index and skips its default bytes and discarded-payload aliases.
-fn held(r: &Readers.Reader) -> u32 {
-  let type = r.word()
-  if type != nothing {
-    r.skip(size(u32))
-    r.skip(r.word())
+/// Whether each variant of an enum of the form [form] says what it holds.
+export fn says_values(form: Form) -> bool { return form == .payloads or form == .optional }
+
+/// Reads the next variant of an enum of the form [form] to [to], whether it lives or is retired.
+export fn next_variant(r: &Readers.Reader, form: Form, to: &Variant) {
+  to = Variant(key = r.string(), number = r.long(), was = r.strings())
+  if not form.says_values() { return }
+  to.type = r.word()
+  if to.type != nothing {
+    to.begins = r.word() != 0
+    to.start = r.long_text()
   }
-  pass_names(r = &r)
-  return type
+  to.bare = r.strings()
 }
 
 // Parses type entry i and computes its size and alignment (`spec/layout.md` §2). Results are invalid if r.cut is set.
@@ -246,6 +267,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   one.bounds = 0
   one.facts = 0
   one.zeros = true
+  one.form = .names
   if bounded {
     let n = width(kind = kind)
     if n == 0 or known == .truth or known == .snorm16 { return .kind }
@@ -296,48 +318,43 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   if one.kind == .named {
     // Underlying integer type, followed by active and retired variant lists.
     one.of = r.word()
-    let form = r.word()
+    one.form = Form(r.word()) else { return .form }
     // A flag set accepts any integer value; contiguous 0..count enums need no linear search.
-    let lists = wrap(u32(length(v.text) - length(r.rest)))
     one.count = 0
-    one.names = 0
-    one.held = 0
-    one.zeros = form == flag_form  // Else a variant has to have the number 0.
+    one.names = false
+    one.held = false
+    one.zeros = one.form == .flags  // Else a variant has to have the number 0.
     let most = stack(Measures.Extent)
+    let part = stack(Variant)
     for list in 0..2 {
       for k in 0..r.entries() {
-        r.skip_string()
-        let number = r.long()
-        if number == 0 { one.zeros = true }
-        if number != one.count { one.names = lists }
+        next_variant(r = &r, form = one.form, to = &part)
+        if part.number == 0 { one.zeros = true }
+        if part.number != one.count { one.names = true }
         wrap(one.count += 1)
-        pass_names(r = &r)
-        if form >= payload_form and list == 0 {
-          let inner = held(r = &r)
-          if inner == nothing { continue }
-          if r.cut or inner >= i { return .order }
-          let of = &types[inner]
-          one.held = lists
-          if number == 0 { one.zeros = of.zeros }
-          one.depth = max(one.depth, wrap(of.depth + 1))
-          let part = extent(of = of) else { return .size }
-          most.hold(part)
-        }
+        if part.type == nothing { continue }
+        if r.cut or part.type >= i { return .order }
+        if list == 1 { return .form }              // Who is gone holds nothing.
+        let of = &types[part.type]
+        one.held = true
+        if part.number == 0 { one.zeros = of.zeros }
+        one.depth = max(one.depth, wrap(of.depth + 1))
+        let held = extent(of = of) else { return .size }
+        most.hold(held)
       }
     }
-    if form == flag_form {
+    if one.form == .flags {
       one.count = 0
-      one.names = 0
+      one.names = false
     }
     if one.of >= i { return .order }
     let of = &types[one.of]
     if of.bounds != 0 or u32(of.kind) < u32(Kind.n8) or u32(of.kind) > u32(Kind.s64) { return .kind }
     one.bytes = of.bytes
     one.align = of.align
-    if form > optional_form { return .form }
-    if one.held != 0 {
+    if one.held {
       // 1-byte discriminant followed by aligned payload storage sized to the largest variant (`spec/layout.md` §2).
-      if of.bytes != 1 or one.names != 0 { return .kind }
+      if of.bytes != 1 or one.names { return .kind }
       let tagged = Measures.tagged(held = most) else { return .size }
       one.room = tagged.room
       one.align = tagged.all.align
@@ -372,8 +389,9 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   one.count = r.entries()
   one.of = wrap(length(v.text) - length(r.rest))
   let members = stack(Measures.Extent)
+  let part = stack(Field)
   for k in 0..one.count {
-    let part = field(r = &r)
+    next_field(r = &r, to = &part)
     if r.cut or part.type >= i { return .order }
     let of = &types[part.type]
     let whole = extent(of = of) else { return .size }
@@ -383,7 +401,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
     one.zeros = one.zeros and of.zeros
     one.pools = one.pools or of.pools
   }
-  pass_names(r = &r)
+  let _ = r.strings()
   let all = Measures.closed(members = members) else { return .size }
   one.bytes = all.bytes
   one.align = all.align
@@ -397,9 +415,9 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   return if one.depth > deepest then .deep else .none
 }
 
-// The most numbers that a fact adds up. [pass_facts] refuses a descriptor with more, and those who read the facts of an
-// opened one stop there, so that their time has a limit.
-const most_terms: u32 = 4
+/// The most numbers that a fact adds up. [open] refuses a descriptor with more, and those who read the facts of an
+/// opened one stop there, so that their time has a limit.
+export const most_terms: u32 = 4
 
 // Reads past the facts of a struct of [bytes], and returns whether each names numbers within it.
 fn pass_facts(r: &Readers.Reader, bytes: u32) -> bool {
@@ -546,23 +564,20 @@ fn enter(w: &Walk, type: u32, at: u32) {
     level.at = wrap(at + one.room)
   }
   if one.kind == .named {
-    level.inner = w.holding(lists = one.held, at = at)
+    level.inner = if one.held then w.holding(one = one, at = at) else nothing
     level.left = if level.inner == nothing then 0 else 1
   }
 }
 
-// Returns the payload type index for the enum variant stored at byte offset at, or nothing.
-fn holding(w: &Walk, lists: u32, at: u32) -> u32 {
+// Returns the payload type index for the variant of the enum [one] stored at byte offset at, or nothing.
+fn holding(w: &Walk, one: Type, at: u32) -> u32 {
   let name = w.block[at] else { return nothing }
-  let names = w.text[lists..] else { return nothing }
   let r = stack(Readers.Reader)
-  r.open(names)
+  one.open_variants(text = w.text, r = &r)
+  let part = stack(Variant)
   for k in 0..min(r.entries(), u32(name) + 1) bound greatest(u8) + 1 {
-    r.skip_string()
-    r.skip(size(u64))
-    pass_names(r = &r)
-    let type = held(r = &r)
-    if k == name { return type }
+    next_variant(r = &r, form = one.form, to = &part)
+    if k == name { return part.type }
   }
   return nothing
 }
@@ -583,7 +598,8 @@ export fn advance(w: &Walk) -> bool {
     var type = whole.of
     var at = level.at
     if whole.kind == .record {
-      let part = field(r = &level.fields)
+      let part = stack(Field)
+      next_field(r = &level.fields, to = &part)
       level.key = part.key
       type = part.type
       wrap(at += part.offset)
@@ -600,7 +616,7 @@ export fn advance(w: &Walk) -> bool {
       let bits = w.block[level.inner..] else { return false }
       if not taken(bits = bits, slot = wrap(whole.count - level.left - 1)) { continue }
     }
-    let own = one.held != 0 or one.kind == .pool  // Is given out itself, before what it holds.
+    let own = one.held or one.kind == .pool  // Is given out itself, before what it holds.
     if one.kind != .record and one.kind != .array {
       w.type = type
       w.at = at
@@ -684,7 +700,7 @@ export fn mistake(types: [Type], text: [u8], block: [u8], w: &Walk) -> Mistake {
     let pool = one.kind == .pool
     let slots = min(one.count, Measures.most_slots)
     let makes = if pool then holds_pools(types = types, k = one.of) else false
-    covered = w.at + (if one.held != 0 then 1 else if pool then heads(slots = slots, makes = makes) else one.bytes)
+    covered = w.at + (if one.held then 1 else if pool then heads(slots = slots, makes = makes) else one.bytes)
     let value = block[w.at..covered] else { return w.here(.size) }
     if pool {
       let found = peopled(pool = value, slots = one.count)
@@ -701,7 +717,7 @@ export fn mistake(types: [Type], text: [u8], block: [u8], w: &Walk) -> Mistake {
     let part = types[if vector then one.of else w.type] else { return w.here(.size) }
     for lane in 0..(if vector then one.count else 1) bound 4 {
       let from = value[wrap(lane * part.bytes)..] else { return w.here(.size) }
-      let number = from[0..if part.held != 0 then 1 else part.bytes] else { return w.here(.size) }
+      let number = from[0..if part.held then 1 else part.bytes] else { return w.here(.size) }
       let why = unfit(text = text, part = part, number = number)
       if why != .none {
         let found = w.here(why)
@@ -767,17 +783,16 @@ fn is_name(text: [u8], one: Type, value: [u8]) -> bool {
   let bytes = stack([u8; word])
   Views.copy(to = bytes, from = value[0..min(length(value), word)])
   let number = load(u64, bytes)
-  if one.names == 0 { return one.count == 0 or number < one.count }
+  if not one.names { return one.count == 0 or number < one.count }
   let r = stack(Readers.Reader)
-  let lists = text[one.names..] else { return false }
-  r.open(lists)
+  one.open_variants(text = text, r = &r)
+  let part = stack(Variant)
   // Variant numbers in the descriptor are sign-extended to 8 bytes; mask to the field width.
   let all = if one.bytes >= word then greatest(u64) else (1 << u64((one.bytes & (word - 1)) * bits(u8))) - 1
   for list in 0..2 {
     for k in 0..r.entries() {
-      r.skip_string()
-      if r.long() & all == number { return true }
-      pass_names(r = &r)
+      next_variant(r = &r, form = one.form, to = &part)
+      if part.number & all == number { return true }
     }
   }
   return false

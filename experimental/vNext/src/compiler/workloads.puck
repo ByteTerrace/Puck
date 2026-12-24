@@ -9,7 +9,6 @@ import Drawn
 import Edited
 import Interpreter
 import Lists
-import Merged
 import Pages
 import Pir
 import Priced
@@ -18,7 +17,6 @@ import Sha256
 import Spans
 import Stores
 import Supplies
-import Texts
 import Views
 
 const nowhere: u32 = Pir.nowhere

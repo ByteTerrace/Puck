@@ -6,13 +6,11 @@
 module Witnesses
 import Bounds
 import Checking
-import Draft
-import Kinds
+import Edges
 import Limbs
 import Longs
 import Pir
 import Planning
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -22,12 +20,17 @@ positional fn wide(c: &Checking.Checking, x: i256) {
   for k in 0..Limbs.words { word(&c, Limbs.word_of(x, k)) }
 }
 
+// The words of an end: those of its 256 bits, and one for what the laps leave above them, with its sign.
+positional fn end(c: &Checking.Checking, x: Edges.End) {
+  wide(&c, x.at)
+  word(&c, wrap(u64(x.laps - (if x.at < 0 then 1 else 0))))
+}
+
 positional fn limits(c: &Checking.Checking, range: Bounds.Range) {
-  word(&c, Limbs.words)
-  wide(&c, range.low)
-  wide(&c, range.high)
+  word(&c, Limbs.words + 1)
+  end(&c, range.low)
+  end(&c, range.high)
   word(&c, if range.nonzero then 1 else 0)
-  word(&c, if range.ends then 1 else 0)
 }
 
 // The low byte names the kind. Beyond 256 bits the next gives the number of words.
@@ -50,7 +53,7 @@ positional fn part(c: &Checking.Checking, at: u32) {
     word(&c, f.lanes)
     wide(&c, f.step.over)
     wide(&c, f.step.under)
-    limits(&c, Bounds.Range(low = f.low, high = f.high, nonzero = f.nonzero))
+    limits(&c, Bounds.Range(low = Edges.of(f.low), high = Edges.of(f.high), nonzero = f.nonzero))
     for k in 0..f.count {
       c.kept.push(&p.waits, Planning.Wait(node = Planning.part(f, sat(f.count - 1 - k)), at = 0))
     }
@@ -68,7 +71,7 @@ positional fn formula(c: &Checking.Checking, end: Planning.End) {
 }
 
 positional fn row(c: &Checking.Checking, first: u32, what: [u8]) -> Pir.Step {
-  let home = Pir.text(of = &c.module, symbol = c.module.name)
+  let home = c.own_name()
   return Pir.Step(op = .call, symbol = c.symbol(c.name(c.kept.joined([home, what, c.kept.decimal(first)]))))
 }
 
@@ -97,7 +100,7 @@ export positional fn fact(c: &Checking.Checking, one: Checking.Claim, values: [C
     wide(&c, name.times)
     if a.gives == .number {
       word(&c, 0)
-      wide(&c, a.range.low)
+      wide(&c, a.range.low.at)
     } else {
       var v = a.value
       if a.observed != nowhere {
@@ -162,11 +165,11 @@ export positional fn pair(c: &Checking.Checking, proof: Proof, a: u32, b: u32, r
 export positional fn order(c: &Checking.Checking, a: Checking.Found, gap: i256, b: Checking.Found) {
   if not c.witness or c.tries or not c.goes_on() { return }
   if a.gives == .value and b.gives == .value {
-    mark(&c, .order, a.value, b.value, Bounds.between(least(i256), sat(0 - gap)))
+    mark(&c, .order, a.value, b.value, Bounds.up_to(Edges.of(gap).turned()))
   } else if a.gives == .value and b.gives == .number {
-    within(&c, .order, a, Bounds.between(least(i256), sat(b.range.low - gap)))
+    within(&c, .order, a, Bounds.up_to(b.range.low.minus(Edges.of(gap))))
   } else if a.gives == .number and b.gives == .value {
-    within(&c, .order, b, Bounds.between(sat(a.range.low + gap), greatest(i256)))
+    within(&c, .order, b, Bounds.from(a.range.low.more(gap)))
   }
 }
 
@@ -194,7 +197,6 @@ positional fn value(c: &Checking.Checking, at: u32, before: u32, made: u32) {
     word(&c, Longs.end_words)
     for k in 0..2 * Longs.end_words { word(&c, d.ends.used()[u64(known.far) + k] else 0) }
     word(&c, 0)
-    word(&c, 1)
   } else {
     // At the end of the walk an early return can have left us in only one arm. Its refinements apply at
     // the uses in that arm, not at the definition or the entry of the function.

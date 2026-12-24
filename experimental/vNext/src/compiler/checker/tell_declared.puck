@@ -3,13 +3,7 @@
 module TellDeclared
 import Checking
 import Grammar
-import Kinds
 import Pir
-import Records
-import Said
-import Telling
-import Texts
-import Types
 
 const nowhere: u32 = Pir.nowhere
 
@@ -19,11 +13,6 @@ positional fn fault_here(c: &Checking.Checking, node: u32) -> bool {
   if c.function != nowhere { return false }
   c.told.book.source = c.tree.tokens.source
   return true
-}
-
-positional fn text_of(c: &Checking.Checking, node: u32) -> [u8] {
-  let at = Telling.span(&c.tree, node)
-  return c.tree.tokens.source[at.start..at.end] else ""
 }
 
 positional fn token_span(c: &Checking.Checking, tok: u32) -> Grammar.Span {
@@ -55,12 +44,12 @@ positional fn decl_name_span(c: &Checking.Checking, node: u32, text: [u8]) -> Gr
     if c.tree.tokens.text(ti) == text { return token_span(&c, ti) }
     ti = wrap(ti + 1)
   }
-  return Telling.span(&c.tree, node)
+  return c.tree.span(node)
 }
 
 // Finds the start of the comma/space before [child] inside a comma-separated list, or [child]'s start.
 positional fn span_with_separator(c: &Checking.Checking, child: u32) -> Grammar.Span {
-  let at = Telling.span(&c.tree, child)
+  let at = c.tree.span(child)
   let first = c.tree.node(child).first
   if first == 0 { return at }
   let prev = c.tree.tokens.token(sat(first - 1))
@@ -111,7 +100,7 @@ positional fn find_enum_cycle_expr(c: &Checking.Checking, root: u32, target: [u8
 export positional fn duplicate_name(c: &Checking.Checking, node: u32, text: [u8]) {
   if not fault_here(&c, node) { return }
   let kind = c.kind(node)
-  let whole = Telling.span(&c.tree, node)
+  let whole = c.tree.span(node)
   let b = &c.told.book
   if kind == .Tick or kind == .Begin or kind == .Migrate or kind == .State or kind == .Entry {
     let block = c.word(node, 0)
@@ -182,7 +171,7 @@ export positional fn reserved_function_name(c: &Checking.Checking, node: u32, te
 /// Tells `N002` when an `import` duplicates an owner `input` of the same module.
 export positional fn redundant_import(c: &Checking.Checking, node: u32, mod_name: [u8]) {
   if not fault_here(&c, node) { return }
-  let whole = Telling.span(&c.tree, node)
+  let whole = c.tree.span(node)
   c.told.book.tell(
     .N002,
     whole.start,
@@ -221,9 +210,9 @@ export positional fn foreign_at_param(c: &Checking.Checking, param_node: u32, fn
 export positional fn duplicate_variant(c: &Checking.Checking, enum_node: u32, part: u32, is_dup_name: bool) {
   if not fault_here(&c, part) { return }
   let vname = c.word(part, if c.kind(part) == .Retired then 1 else 0)
-  let ename = c.word(enum_node, if c.word(enum_node, 0) == "export" then 2 else 1)
+  let ename = c.tree.declared(enum_node)
   let vspan = decl_name_span(&c, part, vname)
-  let whole = Telling.span(&c.tree, part)
+  let whole = c.tree.span(part)
   let b = &c.told.book
   if is_dup_name {
     b.tell(
@@ -254,7 +243,7 @@ export positional fn lineage_conflict(c: &Checking.Checking, parent: u32, name_n
   if not fault_here(&c, name_node) { return }
   let name = if c.kind(name_node) == .Retired then c.word(name_node, 1) else c.word(name_node, 0)
   let name_span = decl_name_span(&c, name_node, name)
-  let parent_span = Telling.span(&c.tree, parent)
+  let parent_span = c.tree.span(parent)
   let b = &c.told.book
   if is_retired {
     b.tell(
@@ -293,7 +282,7 @@ export positional fn lineage_conflict(c: &Checking.Checking, parent: u32, name_n
 export positional fn retired_enum_variant(c: &Checking.Checking, part: u32) {
   if not fault_here(&c, part) { return }
   let name = c.word(part, 1)
-  let whole = Telling.span(&c.tree, part)
+  let whole = c.tree.span(part)
   c.told.book.tell(
     .F002,
     whole.start,
@@ -356,7 +345,7 @@ export positional fn bad_convention(c: &Checking.Checking, all: u32, is_puck_lib
 /// Tells `N005` where the pass [node] is neither a graphics pass nor a compute pass.
 export positional fn pass_kind(c: &Checking.Checking, node: u32) {
   if not fault_here(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let say = "There is no pass of the kind `{a}`\nhelp: Write `graphics(screen)`, or `compute(n)` for `n` elements."
   c.told.book.tell(.N005, at.start, at.end, say, c.word(node, 3), "")
 }
@@ -364,7 +353,7 @@ export positional fn pass_kind(c: &Checking.Checking, node: u32) {
 /// Tells `T018` where the options [args] of a graphics pass do not begin with the screen.
 export positional fn no_screen(c: &Checking.Checking, args: u32) {
   if not fault_here(&c, args) { return }
-  let at = Telling.span(&c.tree, args)
+  let at = c.tree.span(args)
   let b = &c.told.book
   b.tell(.T018, at.start, at.end, "The first option of a graphics pass is `screen`, which it draws on", "", "")
   let inside = min(at.start + 1, at.end)
@@ -377,8 +366,8 @@ export positional fn bad_stage_binding(c: &Checking.Checking, node: u32, expecte
   let b = &c.told.book
   if c.kind(node) == .Parameter {
     let first = c.first(node)
-    let at = Telling.span(&c.tree, first)
-    let name = text_of(&c, first)
+    let at = c.tree.span(first)
+    let name = c.tree.text_of(first)
     b.tell(
       .N005,
       at.start,
@@ -389,7 +378,7 @@ export positional fn bad_stage_binding(c: &Checking.Checking, node: u32, expecte
     )
     return
   }
-  let whole = Telling.span(&c.tree, node)
+  let whole = c.tree.span(node)
   b.tell(
     .N005,
     whole.start,
@@ -405,7 +394,7 @@ export positional fn cyclic_constant(c: &Checking.Checking, at: u32, value_node:
   if not fault_here(&c, value_node) { return }
   let own = c.constants.get(at) else Checking.Constant()
   let name = c.names.text(own.name)
-  let span = Telling.span(&c.tree, value_node)
+  let span = c.tree.span(value_node)
   c.told.book.tell(
     .N006,
     span.start,
@@ -417,7 +406,7 @@ export positional fn cyclic_constant(c: &Checking.Checking, at: u32, value_node:
 }
 
 export positional fn cyclic_read(c: &Checking.Checking, node: u32, name: u32) {
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(.N006, at.start, at.end, "This call reads `{a}` before its value is known", c.names.text(name), "")
 }
 
@@ -427,7 +416,7 @@ export positional fn cyclic_type(c: &Checking.Checking, node: u32, name: [u8]) {
   let b = &c.told.book
   if c.kind(node) == .Enum {
     let expr = find_enum_cycle_expr(&c, node, name)
-    let at = Telling.span(&c.tree, if expr != nowhere then expr else node)
+    let at = c.tree.span(if expr != nowhere then expr else node)
     b.tell(
       .N006,
       at.start,
@@ -440,7 +429,7 @@ export positional fn cyclic_type(c: &Checking.Checking, node: u32, name: [u8]) {
   }
   if c.kind(node) == .Struct {
     let self_use = find_named_type(&c, node, name)
-    let at = Telling.span(&c.tree, if self_use != nowhere then self_use else node)
+    let at = c.tree.span(if self_use != nowhere then self_use else node)
     b.tell(
       .N006,
       at.start,
@@ -451,7 +440,7 @@ export positional fn cyclic_type(c: &Checking.Checking, node: u32, name: [u8]) {
     )
     return
   }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   b.tell(
     .N006,
     at.start,
@@ -468,7 +457,7 @@ export positional fn missing_graphics_item(c: &Checking.Checking, node: u32) {
   let missing = if c.child(node, .Vertex) == nowhere then "vertex"
       else if c.child(node, .Fragment) == nowhere then "fragment"
       else "draw"
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   if c.child(node, .Draw) != nowhere and missing == "draw" {
     let say = "A graphics pass has one `vertex`, one `fragment` and one `draw`\nhelp: Give what is more a pass of its own."
     c.told.book.tell(.N012, at.start, at.end, say, "", "")
@@ -537,7 +526,7 @@ positional fn fault_always(c: &Checking.Checking, node: u32) -> bool {
 export positional fn missing_test_owner(c: &Checking.Checking, node: u32) {
   if not fault_always(&c, node) { return }
   let word = c.word(node, 0)
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .X001,
     at.start,
@@ -555,7 +544,7 @@ export positional fn test_after_workload(c: &Checking.Checking, node: u32) {
   if not fault_always(&c, node) { return }
   let word = c.word(node, 0)
   let head = token_at_name(&c, node, 0)
-  let whole = Telling.span(&c.tree, node)
+  let whole = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .X001,
@@ -571,7 +560,7 @@ export positional fn test_after_workload(c: &Checking.Checking, node: u32) {
 /// Remarks with `X005` that the state [node] of a test begins without `begin`, which reads the input [owner].
 export positional fn begin_left_out(c: &Checking.Checking, node: u32, owner: [u8]) {
   if c.tries { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.source = c.tree.tokens.source
   let words = "This state begins without `begin`\nnote: `begin` reads `{a}`, the state of another module.\nhelp: Make that state with `stack` too, and call `begin` with both."
   c.told.book.tell(.X005, at.start, at.end, words, owner, "")
@@ -580,7 +569,7 @@ export positional fn begin_left_out(c: &Checking.Checking, node: u32, owner: [u8
 /// Tells `X001` when an `example` asks for a `property` that does not stand before it.
 export positional fn property_missing(c: &Checking.Checking, node: u32) {
   if not fault_here(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let words = "No `property` stands before this `example`\nhelp: Put the `property` in front of the `example` that asks it.\nplaceholder: "
   c.told.book.tell(.X001, at.start, at.end, words, "", "")
 }
@@ -604,7 +593,7 @@ export positional fn equation(c: &Checking.Checking, node: u32, why: Unequal, na
   // Where there is no version nothing is written that could be told again.
   let is_told = if why == .only_floats then fault_always(&c, node) else fault_here(&c, node)
   if not is_told { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let words = match why {
     no_sides {
       "A line of an `identity` has two sides\nhelp: Write `left == right`, or `left => right` where the right side can take the place of the left one. Put a condition behind `when`, and anything else into a `property`.\nplaceholder: "
@@ -641,7 +630,7 @@ export positional fn equation(c: &Checking.Checking, node: u32, why: Unequal, na
 export positional fn workload_name(c: &Checking.Checking, node: u32, name: [u8]) {
   if not fault_always(&c, node) { return }
   let head = token_at_name(&c, node, 0)
-  let whole = Telling.span(&c.tree, node)
+  let whole = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .X009,
@@ -657,7 +646,7 @@ export positional fn workload_name(c: &Checking.Checking, node: u32, name: [u8])
 /// Tells `X001` when two statements share one line inside an `example` or `property`.
 export positional fn same_line_statement(c: &Checking.Checking, node: u32) {
   if not fault_here(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .X001,
@@ -674,9 +663,9 @@ export positional fn same_line_statement(c: &Checking.Checking, node: u32) {
 export positional fn test_cannot_run(c: &Checking.Checking, test: Checking.Test) {
   if not fault_always(&c, test.node) { return }
   let call_node = find_beyond_call(&c, test)
-  let at = Telling.span(&c.tree, if call_node != nowhere then call_node else test.node)
-  let whole = Telling.span(&c.tree, test.node)
-  let name = if call_node != nowhere then text_of(&c, c.part(call_node, 0)) else c.names.text(test.of)
+  let at = c.tree.span(if call_node != nowhere then call_node else test.node)
+  let whole = c.tree.span(test.node)
+  let name = if call_node != nowhere then c.tree.text_of(c.part(call_node, 0)) else c.names.text(test.of)
   let b = &c.told.book
   if test.sort == .workload or c.word(test.node, 0) == "workload" {
     b.tell(
@@ -703,7 +692,7 @@ export positional fn test_cannot_run(c: &Checking.Checking, test: Checking.Test)
 /// Tells `X008` when the last line [node] of a `workload` block does more than call the function [name] that it times.
 export positional fn workload_call(c: &Checking.Checking, node: u32, name: [u8]) {
   if not fault_always(&c, node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let words = "This `workload` must end with a call to `{a}`\nnote: Only that call is timed. The lines in front of it prepare its arguments.\nhelp: Make the call the last line of the block.\nplaceholder: "
   c.told.book.tell(.X008, at.start, at.end, words, name, "")
 }
@@ -718,8 +707,8 @@ export positional fn undrawable_param(
   if not fault_always(&c, if param_node != nowhere then param_node else test.node) { return }
   let pname = c.names.text(param.name)
   let tname = type_label(&c, param.type.type)
-  let at = if param_node != nowhere then decl_name_span(&c, param_node, pname) else Telling.span(&c.tree, test.node)
-  let whole = Telling.span(&c.tree, test.node)
+  let at = if param_node != nowhere then decl_name_span(&c, param_node, pname) else c.tree.span(test.node)
+  let whole = c.tree.span(test.node)
   let is = c.row(param.type.type).is
   let is_state_ref = is.form == .reference and c.state != 0 and is.of == c.state
   let b = &c.told.book

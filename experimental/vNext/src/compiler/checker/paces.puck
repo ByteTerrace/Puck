@@ -16,7 +16,6 @@
 module Paces
 import Bounds
 import Checking
-import Expressions
 import Learned
 import Pir
 import Places
@@ -25,7 +24,7 @@ import Turns
 const nowhere: u32 = Pir.nowhere
 
 // Two numbers of steps, of which the first is at most 0 and the second at least that.
-const none_at_all: Bounds.Range = Bounds.Range(low = 0, high = 0)
+const none_at_all: Bounds.Range = Bounds.Range()
 
 /// Notes in front of [loop_] what it does to the fields that it only adds to. Whoever calls this has
 /// [Checking.Checking.paces] be as long as before when the loop is done.
@@ -44,7 +43,7 @@ export positional fn enter(c: &Checking.Checking, loop_: &Turns.Loop) {
     let turns = if loop_.asks == nowhere then loop_.turns else loop_.limit
     let all = times(gain, turns)
     // A saturated gain cannot say how much is left before a step.
-    if all.low == least(i256) or all.high == greatest(i256) { continue }
+    if all.low.is_far() or all.high.is_far() { continue }
     let start = start_of(&c, place, all)
     if start.is_empty() { continue }
     let own = Checking.Pace(spot = place.spot, type = place.type, start = start, gain = all)
@@ -177,5 +176,5 @@ positional fn number(c: &Checking.Checking, node: u32, type: u32) -> i256? {
   let from = c.draft.here()
   let range = Turns.added(&c, node, Checking.Said(type = type, kind = c.row(type).is.kind))
   c.draft.cut(from)
-  return if c.goes_on() and range.is_one() then range.low else none
+  return if c.goes_on() and range.is_one() then range.low.held() else none
 }

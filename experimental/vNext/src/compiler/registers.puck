@@ -128,7 +128,6 @@ struct Work {
   callers: u32         // How many slots from [Machine.callers] on the operands name.
   conventional: &[Conventional]  // The slots of the convention of calls, those first.
   placed: Lists.List(u32)        // The values with a register that may still be needed.
-  allowed: u32
   temps: u32           // The number of the first value that is a register for a step.
   made: Choice
   supply: Supplies.Supply
@@ -173,9 +172,9 @@ positional fn one_of(w: &Work, v: u32) -> u32 {
 // ---- before the scan
 
 positional fn link(w: &Work, v: u32, tie: Tie, to: u32, depth: u8) {
-  w.supply.push(&w.links, Link(to = to, next = 0, tie = tie, depth = depth))
-  let number = sat(w.links.count - 1)
-  w.append(v, number, number)
+  let number = w.supply.put(&w.links, Link(to = to, next = 0, tie = tie, depth = depth))
+  // Without memory for it the last one that is there would come to lead to itself.
+  if number != Supplies.nowhere { w.append(v, number, number) }
 }
 
 // Puts the links from `first` to `last` behind those of `v`.
@@ -299,11 +298,8 @@ positional fn worth(w: &Work, v: u32) -> u64 {
 // Finds a place for the value `v`, when all that begin before it have theirs.
 positional fn place(w: &Work, v: u32) {
   let own = w.life(v)
-  // Only values are held to the registers that are allowed: a step cannot do without the one it works in. No call leaves a
-  // vector register as it was.
-  var allowed = (if v >= w.temps then usable else w.allowed)
-      & w.value(v).shape.registers()
-      & (if own.calls then preserved else usable)
+  // No call leaves a vector register as it was.
+  var allowed = w.value(v).shape.registers() & (if own.calls then preserved else usable)
   each_link(w = &w, v = v, tie = .apart, do = (other) { allowed = allowed & ~w.value(other).own })
   let open = allowed & ~w.over(w.taken, v)
   var best: u32 = 0
@@ -579,8 +575,8 @@ positional fn reload(w: &Work) -> bool {
     w.list(s)
     given.count = sat(made.reloads.count - first)
     // The registers still free while the step reads, and while it writes.
-    var before = (usable & w.allowed & ~reading) | kept
-    var after = (usable & w.allowed & ~writing) | kept
+    var before = (usable & ~reading) | kept
+    var after = (usable & ~writing) | kept
     let defined = s.defined(&w.f)
     let used = s.used(&w.f)
     var failed: u32 = 0
@@ -640,7 +636,7 @@ positional fn reload(w: &Work) -> bool {
 // that. A register does that hold no value while the step runs, and that a call may change or the function saves anyway.
 positional fn loosen(w: &Work) {
   let steps = w.f.steps
-  let spare = usable & w.allowed & (~preserved | w.made.saved)
+  let spare = usable & (~preserved | w.made.saved)
   for n in 0..length(steps) {
     let s = steps[n]
     if not s.what.takes_slots() or s.what == .turn { continue }
@@ -739,12 +735,11 @@ positional fn begin(w: &Work) -> bool {
   return true
 }
 
-// Chooses for the steps of `f` as they stand. Of the registers it uses those in `allowed`.
-positional fn solve(f: &Machine.Function, allowed: u32, to: &Choice, from: &Memory.Source) {
+// Chooses for the steps of `f` as they stand.
+positional fn solve(f: &Machine.Function, to: &Choice, from: &Memory.Source) {
   to.fault = .room
   let w = stack(Work)
   w.f = f
-  w.allowed = allowed
   // Without room the fault stays what it is, and [to] has nothing.
   if not w.supply.run(from = &from, work = () { w.solve_all(&to) }) { to.fault = .room }
 }
@@ -752,6 +747,7 @@ positional fn solve(f: &Machine.Function, allowed: u32, to: &Choice, from: &Memo
 positional fn solve_all(w: &Work, to: &Choice) {
   if not w.begin() { return }
   w.wishes()
+  if w.supply.short { return }
   w.join()
   for k in 0..length(w.values) {
     let v: u32 = wrap(length(w.values) - 1 - k)
@@ -795,12 +791,11 @@ positional fn solve_all(w: &Work, to: &Choice) {
   to = made
 }
 
-/// Chooses the places of the values of `f` into `to`, in room from `from`, among the registers in `allowed`. Where
-/// values go to the frame, it tries the steps in the order of [Schedules.reorder] too, and keeps that if they are used
-/// there half as often at most. On a Zen 2 a smaller gain did not make up for the last lane of a vector that began
-/// later.
-export positional fn choose(f: &Machine.Function, allowed: u32, to: &Choice, from: &Memory.Source) {
-  solve(&f, allowed, &to, &from)
+/// Chooses the places of the values of `f` into `to`, in room from `from`. Where values go to the frame, it tries the
+/// steps in the order of [Schedules.reorder] too, and keeps that if they are used there half as often at most. On a Zen
+/// 2 a smaller gain did not make up for the last lane of a vector that began later.
+export positional fn choose(f: &Machine.Function, to: &Choice, from: &Memory.Source) {
+  solve(&f, &to, &from)
   if to.fault != .none or to.spilled == 0 or length(f.steps) > most_reordered { return }
   let order = Schedules.reorder(&f, &from) else { return }
   let steps = room([Machine.Step; length(order)], &from) else { return }
@@ -808,7 +803,7 @@ export positional fn choose(f: &Machine.Function, allowed: u32, to: &Choice, fro
   let other = stack(Machine.Function)
   other = Machine.Function(steps = steps, operands = f.operands, shapes = f.shapes, labels = f.labels)
   let second = stack(Choice)
-  solve(&other, allowed, &second, &from)
+  solve(&other, &second, &from)
   if second.fault != .none or second.spilled > to.spilled / 2 { return }
   to = second
   to.order = order

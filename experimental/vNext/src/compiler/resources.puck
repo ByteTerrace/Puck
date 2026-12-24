@@ -6,7 +6,6 @@
 module Resources
 import Arenas
 import Executables
-import Lists
 import Memory
 import Texts
 import Utf16

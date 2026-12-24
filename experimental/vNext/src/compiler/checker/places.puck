@@ -13,7 +13,7 @@
 module Places
 import Bounds
 import Checking
-import Integers
+import Edges
 import Kinds
 import Lanes
 import Learned
@@ -81,13 +81,14 @@ export positional fn view(
 
 /// Whether [a] and [more] is at most [b].
 export positional fn is_inside(c: &Checking.Checking, a: Checking.Found, more: i256, b: Checking.Found) -> bool {
-  if sat(c.proved(a).high + more) <= c.proved(b).low { return true }
+  if c.proved(a).high.more(more).is_within(c.proved(b).low) { return true }
   if b.gives != .value {
-    return a.gives == .value and Sums.is_at_most(&c.learned, &c.draft, a.value, sat(c.proved(b).low - more))
+    return a.gives == .value
+        and Sums.is_at_most(&c.learned, &c.draft, a.value, c.proved(b).low.minus(Edges.of(more)).near())
   }
   if a.gives == .number {
     let (of, plus) = Learned.term(&c.draft, b.value)
-    let least = sat(a.range.low + more)
+    let least = a.range.low.more(more).near()
     return if of == nowhere then least <= plus else Sums.is_reached(&c.learned, &c.draft, least, b.value)
   }
   if a.gives != .value { return false }
@@ -238,12 +239,12 @@ export positional fn step(
 ) -> Checking.Found {
   let size = Records.stride(&c, of)
   let is_open = Opens.is_open(&c, of)
-  if is_open and nth.gives == .number and nth.range.low > 0 and nth.range.low <= greatest(u16) {
-    let number: u32 = clamp(nth.range.low, 0, greatest(u16))
+  if is_open and nth.gives == .number and nth.range.low.near() > 0 and nth.range.low.near() <= greatest(u16) {
+    let number: u32 = clamp(nth.range.low.near(), 0, greatest(u16))
     return past_open(&c, at, Pir.Distance(shape = Opens.shape(&c, of), nth = number), sat(number * size), of)
   }
-  if nth.gives == .number and (not is_open or nth.range.low == 0) {
-    let far = sat(nth.range.low * size)
+  if nth.gives == .number and (not is_open or nth.range.low == Edges.End()) {
+    let far = sat(nth.range.low.near() * size)
     if far <= greatest(i32) / 2 { return past(&c, at, sat(u32(far)), of) }
   }
   let base = address(&c, at)
@@ -267,42 +268,26 @@ export positional fn step(
 /// The member [name] of the struct at [at], or nothing if it has none.
 export positional fn member(c: &Checking.Checking, at: Checking.Found, name: [u8]) -> Checking.Found {
   let run = c.run(name)
-  var offset: u32 = 0
-  var nth: u32 = 0
-  for one in c.members(at.type) {
-    offset = aligned(&c, offset, one.type)
-    if one.name == run {
-      if offset == 0 or not Opens.is_open(&c, at.type) { return past(&c, at, offset, one.type) }
-      let over = Pir.Distance(shape = Opens.shape(&c, at.type), nth = nth, part = true)
-      return past_open(&c, at, over, offset, one.type)
-    }
-    offset = sat(offset + c.row(one.type).bytes)
-    wrap(nth += 1)
-  }
-  return Checking.Found()
+  let all = c.members(at.type)
+  let nth = first_position(for one in all where one.name == run) else { return Checking.Found() }
+  let type = all[nth].type
+  let offset = c.offsets(at.type)[nth] else 0
+  if offset == 0 or not Opens.is_open(&c, at.type) { return past(&c, at, offset, type) }
+  let over = Pir.Distance(shape = Opens.shape(&c, at.type), nth = wrap(u32(nth)), part = true)
+  return past_open(&c, at, over, offset, type)
 }
 
 /// How many bytes behind the start of a [type] its member [name] lies, where nothing in that is open.
 export positional fn offset_of(c: &Checking.Checking, type: u32, name: [u8]) -> u32 {
   let run = c.run(name)
-  var offset: u32 = 0
-  for one in c.members(type) {
-    offset = aligned(&c, offset, one.type)
-    if one.name == run { return offset }
-    offset = sat(offset + c.row(one.type).bytes)
-  }
-  return offset
+  let nth = first_position(for one in c.members(type) where one.name == run) else { return 0 }
+  return c.offsets(type)[nth] else 0
 }
 
 /// The place of lane [nth] of the vector that lies at [found].
 export positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Checking.Found {
   let of = Lanes.of_one(&c, found.type)
   return past(&c, found, sat(nth * of.kind.bytes()), of.type)
-}
-
-/// The first byte from [at] on where a value of [type] can lie.
-export positional fn aligned(c: &Checking.Checking, at: u32, type: u32) -> u32 {
-  return Integers.align_up(x = at, to = clamp(c.row(type).align, 1, 16)) else greatest(u32)
 }
 
 // Where the place [at] lies, and further by what the structs around it say.
@@ -319,70 +304,31 @@ positional fn way(c: &Checking.Checking, at: Checking.Found) -> Checking.Way {
 
 // Puts where each number of the place [at] lies behind [Checking.Checking.ways], where something in it is open.
 positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.most_nested bound Views.most {
-  let row = c.row(at.type)
+  let form = c.row(at.type).is.form
   var own = at
-  if row.is.form == .record {
-    var offset: u32 = 0
-    var nth: u32 = 0
-    let is_open = Opens.is_open(&c, at.type)
-    for one in c.members(at.type) {
-      offset = aligned(&c, offset, one.type)
-      own.type = one.type
-      let count = c.path.count
-      if not is_open {
-        own.offset = sat(at.offset + offset)
-      } else if nth > 0 {
-        c.kept.push(&c.path, Pir.Distance(shape = Opens.shape(&c, at.type), nth = nth, part = true))
+  if Opens.is_open(&c, at.type) {
+    if form == .record {
+      let all = c.members(at.type)
+      for k in 0..length(all) {
+        own.type = all[k].type
+        let count = c.path.count
+        if k > 0 {
+          c.kept.push(&c.path, Pir.Distance(shape = Opens.shape(&c, at.type), nth = wrap(u32(k)), part = true))
+        }
+        wander(&c, own)
+        c.path.truncate(count)
       }
-      wander(&c, own)
-      c.path.truncate(count)
-      offset = sat(offset + c.row(one.type).bytes)
-      wrap(nth += 1)
+      return
     }
-    return
-  }
-  if row.is.form == .open or row.is.form == .view {
-    c.kept.push(&c.ways, way(&c, own))
-    if row.is.form == .view and row.is.marks & .sized == .none {
-      own.offset = sat(own.offset + 8)
-      c.kept.push(&c.ways, way(&c, own))
+    if form != .open and form != .view and form != .reference {
+      c.stop(.type_whose_size_is_known, 0)
+      return
     }
-    return
   }
-  if Opens.is_open(&c, at.type) and row.is.form != .reference {
-    c.stop(.type_whose_size_is_known, 0)
-    return
-  }
-  let first = c.args.count
-  spread(&c, at.type, at.offset)
-  for k in first..max(first, c.args.count) {
-    own.offset = c.args.get(k) else 0
+  for offset in c.spots(at.type) {
+    own.offset = sat(at.offset + offset)
     c.kept.push(&c.ways, way(&c, own))
   }
-  c.args.truncate(first)
-}
-
-// Puts where each number of a [type] lies that begins at [at] behind [Checking.Checking.args]. In what a type leaves
-// open that is where [Learned] has it, and no address.
-positional fn spread(c: &Checking.Checking, type: u32, at: u32) depth Checking.most_nested bound Views.most {
-  let row = c.row(type)
-  if row.is.form == .record {
-    var offset = at
-    for one in c.members(type) {
-      offset = aligned(&c, offset, one.type)
-      spread(&c, one.type, offset)
-      offset = sat(offset + c.row(one.type).bytes)
-    }
-    return
-  }
-  if row.is.form == .choice {
-    // The words of one that holds another value lie behind each other.
-    let all = Records.leaves(&c, type).count
-    for nth in 0..all { c.kept.push(&c.args, sat(at + sat(nth * (row.bytes / max(all, 1))))) }
-    return
-  }
-  c.kept.push(&c.args, at)
-  if row.is.form == .view and row.is.marks & .sized == .none { c.kept.push(&c.args, sat(at + 8)) }
 }
 
 /// Has [Checking.Checking.ways] say where the numbers of [at] lie behind its address.
@@ -396,22 +342,7 @@ export positional fn offsets(c: &Checking.Checking, at: Checking.Found) {
 /// code can read them there: its addresses are those of [offsets].
 export positional fn spots(c: &Checking.Checking, at: Checking.Found) {
   c.ways.clear()
-  let from = c.args.count
-  spread(&c, at.type, at.offset) else { c.stop(.deep_types, 0) }
-  for k in from..max(from, c.args.count) { c.kept.push(&c.ways, Checking.Way(offset = c.args.get(k) else 0)) }
-  c.args.truncate(from)
-}
-
-/// How many numbers [offsets] has for a place of [type]. An array is one, whatever it holds.
-export positional fn numbers(c: &Checking.Checking, type: u32) -> u32 { return nested_numbers(&c, type) else 0 }
-
-positional fn nested_numbers(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
-  let form = c.row(type).is.form
-  if form == .array or form == .population { return 1 }
-  if form != .record { return Records.leaves(&c, type).count }
-  var all: u32 = 0
-  for one in c.members(type) { all = sat(all + nested_numbers(&c, one.type)) }
-  return all
+  for offset in c.spots(at.type) { c.kept.push(&c.ways, Checking.Way(offset = sat(at.offset + offset))) }
 }
 
 // Whether something is known of the number that a place of [type] holds.
@@ -594,12 +525,12 @@ export positional fn is_alone(c: &Checking.Checking, place: Learned.Spot) -> boo
   }
   if c.learned.state == 0 or place.root != c.learned.state or place.past < 0 { return false }
   let at: u32 = clamp(place.past)
-  var offset: u32 = 0
-  for one in c.members(c.state) {
-    let row = c.row(one.type)
-    offset = aligned(&c, offset, one.type)
+  let all = c.members(c.state)
+  let offsets = c.offsets(c.state)
+  for k in 0..length(all) {
+    let row = c.row(all[k].type)
+    let offset = offsets[k] else 0
     if at >= offset and at - offset < row.bytes { return row.traits & .in_place == .none }
-    offset = sat(offset + row.bytes)
   }
   return false
 }
@@ -733,19 +664,11 @@ positional fn nested_lies(
 
 // The member [nth] of the struct [of].
 positional fn inside(c: &Checking.Checking, of: Learned.Held, nth: u32) -> Learned.Held {
+  let one = c.members(of.type)[nth] else { return of }
   var own = of
-  var offset: u32 = 0
-  let all = c.members(of.type)
-  for k in 0..length(all) {
-    offset = aligned(&c, offset, all[k].type)
-    if k == nth {
-      own.spot.past = sat(own.spot.past + offset)
-      own.type = all[k].type
-      own.bytes = c.row(own.type).bytes
-      return own
-    }
-    offset = sat(offset + c.row(all[k].type).bytes)
-  }
+  own.spot.past = sat(own.spot.past + (c.offsets(of.type)[nth] else 0))
+  own.type = one.type
+  own.bytes = c.row(own.type).bytes
   return own
 }
 

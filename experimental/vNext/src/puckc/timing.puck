@@ -17,7 +17,6 @@ import Workspace
 const stages: [[u8]; 5] = ["read", "check", "make", "compose", "total"]
 // A line is slower if it takes more than half as long again and this many microseconds more.
 const floor: u64 = 5000
-const whole: u32 = 4
 
 // Something to build: its paths, and the edit that is made in one file between the two builds, if there is one.
 struct Job { name: [u8] paths: [Shell.Path] file: [u8] = "" was: [u8] = "" now: [u8] = "" }

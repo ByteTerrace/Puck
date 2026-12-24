@@ -274,7 +274,7 @@ positional fn permit(w: &Work) {
     let what = if length(sheet.passes) != 0 then "a graphics pass" else "a `begin` block"
     let say = "Module `{a}` defines {b}, which is allowed only in a world\nhelp: Instantiate this module in a `world` instead of a `node`."
     if w.refuse(.W010, at, say, [sheet.name, what]) {
-      w.world.more(Worlds.span(&w.world.tree, all[i].at), "\nplaceholder: ")
+      w.world.more(w.world.tree.span(all[i].at), "\nplaceholder: ")
     }
   }
 }
@@ -290,14 +290,9 @@ positional fn matches(w: &Work) {
   if of.kind != .array or of.count == w.plan.worlds { return }
   let c = &w.world
   let limits = c.parts(&c.tree, c.at, .Limit)
-  let limit = first(for l in limits where Worlds.name(&c.tree, l, 0) == "worlds") else c.at
+  let limit = first(for l in limits where c.tree.own_name(l, 0) == "worlds") else c.at
   let say = "`worlds` limit ({c}) does not match the {b} places of `worlds` in the state of `{a}`\nhelp: Set `worlds {b}`, or resize the array in `{a}`.\nsuggestion: worlds {b}"
-  let _ = w.refuse(
-    .W011,
-    Worlds.span(&c.tree, limit),
-    say,
-    [entry.name, c.number_text(of.count), c.number_text(w.plan.worlds)],
-  )
+  let _ = w.refuse(.W011, c.tree.span(limit), say, [entry.name, c.number_text(of.count), c.number_text(w.plan.worlds)])
 }
 
 // ---- Code
@@ -315,7 +310,7 @@ positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
     if has_one == Blueprints.none { continue }
     if found != Blueprints.none {
       let first = modules[found].name else ""
-      let place = Worlds.span(&w.world.tree, w.instances()[has_one].at else w.world.at)
+      let place = w.world.tree.span(w.instances()[has_one].at else w.world.at)
       let say = "Two implementations of interface `{a}` have an instance here\nnote: Module `{b}` binds ambiguously between `{c}` and `{d}`.\nhelp: Keep only one implementation of `{a}`."
       let importer = w.sheets[by].name else ""
       if w.refuse(.W012, w.world.own_name(), say, [one.implements, importer, first, one.name]) {
@@ -370,7 +365,7 @@ positional fn link(w: &Work, number: u32) {
     let at = w.instances()[w.placed].at else w.world.at
     let say = "Module `{a}` calls functions outside of Puck, which only a linked executable can\nhelp: Move the calls to a platform module of the node, which finds the functions with `host.sym`."
     if w.refuse(.W008, w.world.name_span(at), say, [one.name]) {
-      w.world.more(Worlds.span(&w.world.tree, at), "\nplaceholder: ")
+      w.world.more(w.world.tree.span(at), "\nplaceholder: ")
     }
   }
   let images: &[Blueprints.Made] = w.supply.zeros(if one.upper == one.image then 1 else 2)
@@ -522,10 +517,10 @@ positional fn drafted(w: &Work, d: &Drafts.Draft) -> [u8] {
 // Makes a layout by itself of [of], which [d] made last. What is no struct is the one member of one, and for nothing
 // the struct is empty.
 positional fn laid(w: &Work, d: &Drafts.Draft, of: Drafts.Part) -> Laid {
-  if of.kind != Drafts.record_kind {
-    let members: &[Drafts.Member] = w.supply.zeros(if of.kind == 0 then 0 else 1)
+  if of.kind != .record {
+    let members: &[Drafts.Member] = w.supply.zeros(if of.kind == .none then 0 else 1)
     if let one = &members[0] {
-      one = Drafts.Member(name = if of.kind == Drafts.array_kind then "places" else "value", of = of)
+      one = Drafts.Member(name = if of.kind == .array then "places" else "value", of = of)
     }
     let _ = d.record(members)
   }
@@ -620,7 +615,7 @@ positional fn seat(w: &Work, o: &Own, it: Worlds.Seat) {
   let places = Worlds.places(types, type)
   let inside = stack(Lists.List(Drafts.Member))
   w.supply.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, type)))
-  w.supply.push(&inside, Drafts.Member(name = "players", of = o.d.array(o.d.number(Drafts.long), places)))
+  w.supply.push(&inside, Drafts.Member(name = "players", of = o.d.array(o.d.number(.n64), places)))
   let parts = inside.used()
   w.supply.push(
     &o.parts,
@@ -646,9 +641,9 @@ positional fn seat(w: &Work, o: &Own, it: Worlds.Seat) {
 positional fn port(w: &Work, o: &Own, it: Worlds.Port) {
   let types = w.world.types(it.gives.module)
   let inside = stack(Lists.List(Drafts.Member))
-  let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
   w.supply.push(&inside, Drafts.Member(name = "sender", of = digest))
-  w.supply.push(&inside, Drafts.Member(name = "sender_tick", of = o.d.number(Drafts.long)))
+  w.supply.push(&inside, Drafts.Member(name = "sender_tick", of = o.d.number(.n64)))
   w.supply.push(&inside, Drafts.Member(name = "record", of = o.d.type(types, it.gives.type)))
   w.supply.push(
     &o.parts,
@@ -675,7 +670,7 @@ positional fn ask(w: &Work, o: &Own, it: Worlds.Port) {
   let record = Worlds.asking(types, it.gives.type) else { return }
   let places = Worlds.places(types, it.gives.type)
   let inside = stack(Lists.List(Drafts.Member))
-  let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
   let each = o.d.type(types, record)
   w.supply.push(&inside, Drafts.Member(name = "world", of = digest))
   w.supply.push(&inside, Drafts.Member(name = "records", of = o.d.array(each, places)))
@@ -759,11 +754,11 @@ positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
   // it gets.
   let gives = (face.types[f.gives].name else "") != "nothing"
   let inside = stack(Lists.List(Drafts.Member))
-  let digest = o.d.array(o.d.number(Drafts.byte), Pens.digest_bytes)
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
   w.supply.push(&inside, Drafts.Member(name = "world", of = digest))
-  w.supply.push(&inside, Drafts.Member(name = "decided", of = o.d.number(Drafts.long)))
-  w.supply.push(&inside, Drafts.Member(name = "place", of = o.d.number(Drafts.word)))
-  if later { w.supply.push(&inside, Drafts.Member(name = "runs", of = o.d.number(Drafts.truth))) }
+  w.supply.push(&inside, Drafts.Member(name = "decided", of = o.d.number(.n64)))
+  w.supply.push(&inside, Drafts.Member(name = "place", of = o.d.number(.n32)))
+  if later { w.supply.push(&inside, Drafts.Member(name = "runs", of = o.d.number(.truth))) }
   let answer = if gives then w.answer(&o.d, face.types, f.gives) else Drafts.Part()
   if gives { w.supply.push(&inside, Drafts.Member(name = "answer", of = answer)) }
   let row = o.d.record(inside.used())
@@ -803,7 +798,7 @@ positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
 
 // Makes the optional in which a state has what a function gives: one of an optional, if it gives such a one.
 positional fn answer(w: &Work, d: &Drafts.Draft, types: [Interfaces.Type], gives: u32) -> Drafts.Part {
-  let tag = d.number(Drafts.byte)
+  let tag = d.number(.n8)
   let of = types[gives] else { return Drafts.Part() }
   let type = if of.form == .optional then of.of else gives
   let value = d.type(types, type)
@@ -822,7 +817,7 @@ positional fn question(
 ) -> Drafts.Part {
   let own = w.world.questions(f.takes, f.asker, script)
   if length(own) == 0 { return Drafts.Part() }
-  let tag = d.number(Drafts.byte)
+  let tag = d.number(.n8)
   let members: &[Drafts.Member] = w.supply.zeros(length(own))
   var begins = true
   for k in 0..min(length(own), length(members)) {
@@ -1133,7 +1128,7 @@ positional fn renamed(w: &Work) {
 positional fn rename(w: &Work, id: u32, could: u32, has_names: bool, say: [[u8]]) {
   let c = &w.world
   if w.is_stopped() and w.to.stop != .wrong { return }
-  let all = Worlds.span(&c.tree, id)
+  let all = c.tree.span(id)
   let name = c.name_span(id)
   c.tell(.LAY07, name, say[0] else "", say[1..] else [])
   w.halt(.wrong)
@@ -1251,7 +1246,7 @@ positional fn afford(w: &Work) {
   let c = &w.world
   let budget = c.parts(&c.tree, c.at, .Budget)[0] else c.at
   for item in c.parts(&c.tree, budget, .BudgetItem) {
-    let what = Worlds.name(&c.tree, item, 0)
+    let what = c.tree.own_name(item, 0)
     let is_gpu = what == "gpu"
     let need = if is_gpu then plan.gpu_need else plan.cpu_need
     if (not is_gpu and what != "cpu") or need <= (if is_gpu then plan.gpu else plan.cpu) { continue }
@@ -1270,7 +1265,7 @@ positional fn afford(w: &Work) {
     c.book.number = clamp(need)
     let _ = w.refuse(
       if is_gpu then .BUD02 else .BUD01,
-      Worlds.span(&c.tree, item),
+      c.tree.span(item),
       say,
       [plan.family, what, terms, c.number_text(fit / 1024)],
     )

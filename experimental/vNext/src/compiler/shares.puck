@@ -213,7 +213,7 @@ positional fn look(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, seen: &
     let f = m.functions.used()[k] else { break }
     if f.depth != 0 or not (is_asked[k] else false) { continue }
     if not begin(&c, &to, &m, &l, &w, f) { return false }
-    summarize(&c, &m, &l, f)
+    summarize(&c, &l, f)
   }
   return true
 }
@@ -287,7 +287,7 @@ positional fn begin(
   for param in w.params {
     if param.times != nowhere {
       // No view has more elements.
-      if let v = c.params(0)[param.times] { l.facts.lies(&c, v, Bounds.Range(high = nowhere)) }
+      if let v = c.params(0)[param.times] { l.facts.lies(&c, v, Bounds.between(0, nowhere)) }
     }
   }
   for at in c.order(0) {
@@ -362,7 +362,7 @@ positional fn time_of(trials: [Trial], function: u32, at: u32) -> u64 {
 // ---- What functions touch
 
 // Notes what the function [f] in [c] reads and writes through its parameters.
-positional fn summarize(c: &Edited.Code, m: &Pir.Module, l: &Apart.Loop, f: Pir.Function) {
+positional fn summarize(c: &Edited.Code, l: &Apart.Loop, f: Pir.Function) {
   l.at = nowhere
   l.body = nowhere
   l.facts.known.count = 0
@@ -430,8 +430,8 @@ positional fn touch(
   let param = Edited.place_in(c.params(0), place.base)
   if param == nowhere { return false }
   let all = l.reach(&c, place, Bounds.Range(), not writes)
-  let low = sat(all.low + from)
-  let high = sat(all.high + past)
+  let low = sat(all.low.near() + from)
+  let high = sat(all.high.near() + past)
   for k in 0..to.count {
     let one = &to.used()[k] else { break }
     if one.param == param and one.writes == writes {
@@ -488,11 +488,11 @@ const pointer: Pir.Type = Pir.Type(kind = .ptr, lanes = 1)
 // What changes nothing in a value of [kind] that [op] gathers: the greatest number for the least of two, the least for
 // the greatest, all bits for the bits that both have, else zero.
 positional fn neutral(kind: Kinds.Kind, op: Pir.Op) -> i256 {
-  let full = Bounds.whole(Pir.single(kind = kind)) else Bounds.Range(high = 1)
-  if op == .least { return full.high }
-  if op == .greatest { return full.low }
+  let full = Bounds.whole(Pir.single(kind = kind)) else Bounds.between(0, 1)
+  if op == .least { return full.high.near() }
+  if op == .greatest { return full.low.near() }
   if op != .bits_and { return 0 }
-  return if full.low < 0 then -1 else full.high
+  return if full.low.near() < 0 then -1 else full.high.near()
 }
 
 // Puts the function whose code stands in [root] into the rows of the function in the place [k].
@@ -645,7 +645,7 @@ positional fn taken(
   let accesses = c.room.copy(l.accesses.used())
   let summing: &[bool] = c.room.zeros(c.values.count)
   for v in l.summing.used() { summing[v] = true else { break } }
-  if x.leaves and not is_unread(&c, &l, &w, &x, accesses) {
+  if x.leaves and not is_unread(&c, &w, &x, accesses) {
     return Answer(
       why = "a step can leave the loop, and what the steps after it write can still be read. Write into a `stack` buffer, and copy that after the loop",
     )
@@ -893,7 +893,7 @@ positional fn put_steps(
     } else if row.op == .prove {
       let full = Bounds.whole(Pir.lane(of = c.type(was))) else { continue }
       let kind = c.type(was).kind
-      let claims = stack([Evaluator.bits(kind, full.low), Evaluator.bits(kind, full.high)])
+      let claims = stack([Evaluator.bits(kind, full.low.near()), Evaluator.bits(kind, full.high.near())])
       let extra = c.room.put_all(&c.numbers, claims)
       if let one = &c.steps.used()[made] {
         one.extra = extra
@@ -1135,7 +1135,7 @@ positional fn put_ends(c: &Edited.Code, w: &Work, x: &Split, context: u32, all: 
 // Whether no byte that the turns write can be read once one of them has left the loop: they are buffers of this function
 // that no loop around this one keeps, no turn reads them, and with the values that a leaving turn gives, no step after
 // the loop does.
-positional fn is_unread(c: &Edited.Code, l: &Apart.Loop, w: &Work, x: &Split, accesses: [Apart.Access]) -> bool {
+positional fn is_unread(c: &Edited.Code, w: &Work, x: &Split, accesses: [Apart.Access]) -> bool {
   let writes = stack(Lists.List(u32))
   for one in accesses { if one.writes { c.room.push(&writes, one.whole.base) } }
   if writes.count == 0 { return true }

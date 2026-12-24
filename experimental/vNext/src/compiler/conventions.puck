@@ -2,7 +2,6 @@
 /// (§4). The code of a function, the thunks between conventions and the hashes of images all go by this one table.
 module Conventions
 import Arenas
-import Edited
 import Kinds
 import Lists
 import Operations

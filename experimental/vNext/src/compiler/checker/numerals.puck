@@ -125,8 +125,8 @@ export positional fn bit(c: &Checking.Checking, ask: u32, kind: Kinds.Kind) -> u
 export positional fn proved(c: &Checking.Checking, value: u32, range: Bounds.Range, label: [u8]) -> u32 {
   let numbers = &c.draft.code.numbers
   let at = numbers.count
-  c.draft.code.room.push(&numbers, wrap(u128(range.low)))
-  c.draft.code.room.push(&numbers, wrap(u128(range.high)))
+  c.draft.code.room.push(&numbers, wrap(u128(range.low.at)))
+  c.draft.code.room.push(&numbers, wrap(u128(range.high.at)))
   let row = Pir.Step(op = .prove, extra = Spans.Span(at = at, count = 2))
   let gives = c.draft.value(c.draft.code.type(value), Bounds.full(kind(&c, value)), c.name(label))
   put(&c, row, [value], [gives])

@@ -12,7 +12,6 @@ import Checking
 import Claimed
 import Drawn
 import Edited
-import Equations
 import Lists
 import Merged
 import Pir

@@ -10,10 +10,10 @@
 ///
 /// [Statements] walks. What stands here says what a turn begins with, and looks at where it ends.
 module Turns
+import Edges
 import Witnesses
 import Bounds
 import Checking
-import Edited
 import Expressions
 import Gains
 import Learned
@@ -401,10 +401,9 @@ export positional fn pace(c: &Checking.Checking, loop_: &Loop, counter: u32, ahe
     let start = c.ended.get(loop_.starts + k) else { return }
     let gain = gain(&c, &loop_, k) else { continue }
     let own = local(&c, &loop_, k)
-    if start.range.is_empty() or gain.all.high > 1 or not is_whole(&c, own) { continue }
-    if start.range.goes_on(c.draft.code.type(own.value).kind) { continue }
-    let gap = sat(sat(c.range(loop_.first).low - ahead) - start.range.high)
-    c.learned.learn(&c.draft, own.value, gap, counter)
+    if start.range.is_empty() or gain.all.high.near() > 1 or not is_whole(&c, own) { continue }
+    let gap = c.range(loop_.first).low.minus(Edges.of(ahead)).minus(start.range.high)
+    c.learned.learn(&c.draft, own.value, gap.near(), counter)
   }
 }
 

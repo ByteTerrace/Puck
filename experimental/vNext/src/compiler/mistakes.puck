@@ -21,51 +21,9 @@ export struct Mistake {
   said: [u8] = ""  /// What it is, for a sentence such as `nobody notices ...`.
 }
 
-const before_names: [[u8]] = [
-  "export",
-  "positional",
-  "raw",
-  "fn",
-  "const",
-  "script",
-  "struct",
-  "enum",
-  "flags",
-  "foreign",
-]
-
-/// The name that [item], an item of a module, declares.
-export positional fn name_of(tree: &Grammar.Tree, item: u32) -> [u8] {
-  for nth in 0..5 {
-    let token = tree.own_token_of(id = item, kind = .Name, nth = nth) else { return "" }
-    let word = tree.tokens.text(token)
-    if not any(for one in before_names { one == word }) { return word }
-  }
-  return ""
-}
-
-/// The text of [node].
-export positional fn text_of(tree: &Grammar.Tree, node: u32) -> [u8] {
-  let one = tree.node(node)
-  if one.end <= one.first { return "" }
-  let start = tree.tokens.token(one.first).start
-  return tree.tokens.source[start..tree.tokens.token(one.end - 1).end] else ""
-}
-
-/// The first part of [node] that is a [kind], or [Pir.nowhere].
-export positional fn child(tree: &Grammar.Tree, node: u32, kind: Grammar.SyntaxKind) -> u32 {
-  let end = tree.node(node).next
-  var at = wrap(node + 1)
-  while at < end bound nowhere {
-    if tree.kind(at) == kind { return at }
-    at = tree.node(at).next
-  }
-  return nowhere
-}
-
 /// Whether [item] is the overload of a function that takes `float32`, which only shaders call.
 export positional fn shades(tree: &Grammar.Tree, item: u32) -> bool {
-  let takes = child(&tree, item, .Parameters)
+  let takes = tree.child(item, .Parameters)
   if takes == nowhere { return false }
   return any(for at in takes..max(takes, tree.node(takes).next) {
     tree.kind(at) == .NamedType and (tree.tokens.text(tree.node(at).first)[0..7] else "") == "float32"
@@ -217,7 +175,7 @@ export positional fn list(room: &Supplies.Supply, tree: &Grammar.Tree, item: u32
       at = tree.node(at).next
     }
   } else {
-    from = child(&tree, item, .Block)
+    from = tree.child(item, .Block)
   }
   if from == nowhere { return }
   let l = stack(Listing(item = item, places = 0))
@@ -259,7 +217,7 @@ positional fn plant(
     let condition = tree.node(first)
     let from = tree.tokens.token(condition.first).start
     let behind = tree.tokens.token(sat(condition.end - 1)).end
-    let now = room.joined(["not (", text_of(&tree, first), ")"])
+    let now = room.joined(["not (", tree.text_of(first), ")"])
     put(&room, &l, &to, from, behind, now, "the branch taken the other way")
     return
   }
@@ -270,7 +228,7 @@ positional fn plant(
     put_instead(&room, &l, &to, &tree, own, others.first)
     put_instead(&room, &l, &to, &tree, own, others.second)
   } else if kind == .Unary and (word == "-" or word == "not") {
-    let now = room.joined(["(", text_of(&tree, first), ")"])
+    let now = room.joined(["(", tree.text_of(first), ")"])
     put(&room, &l, &to, start, end, now, room.joined(["no `", word, "`"]))
   } else if kind == .Number {
     put_near(&room, &l, &to, &tree, own)
@@ -303,7 +261,7 @@ export positional fn of_constants(room: &Supplies.Supply, tree: &Grammar.Tree) -
     let from = open.pop() else { break }
     for item in items.used() {
       let was = made[item] else true
-      if was or not names(&tree, from, name_of(&tree, item)) { continue }
+      if was or not names(&tree, from, tree.declared(item)) { continue }
       made[item] = true else { break }
       room.push(&open, item)
     }

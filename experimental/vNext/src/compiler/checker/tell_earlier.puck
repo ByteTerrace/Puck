@@ -3,14 +3,13 @@ module TellEarlier
 import Checking
 import Lineages
 import Lists
-import Telling
 import Heirs
 import Near
 
 /// Tells `N007` where the state before stands for a value.
 export positional fn alone(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .N007,
     at.start,
@@ -25,7 +24,7 @@ export positional fn alone(c: &Checking.Checking, node: u32) -> Checking.Found {
 /// Tells `N009` where the field or the input [node], which means [what], is read.
 export positional fn unread(c: &Checking.Checking, node: u32, what: Checking.Meaning) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   let name = c.word(node, 0)
   if what.means == .field {
@@ -55,7 +54,7 @@ export positional fn unread(c: &Checking.Checking, node: u32, what: Checking.Mea
 /// Tells `N001` where `old` has no field [name], which [node] asks of it.
 export positional fn missing(c: &Checking.Checking, node: u32, name: [u8]) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let whole = Telling.span(&c.tree, node)
+  let whole = c.tree.span(node)
   let start = c.tree.tokens.token(max(c.tree.node(node).end, 1) - 1).start
   let near = nearest(&c, name)
   let b = &c.told.book
@@ -94,8 +93,8 @@ export enum Wrong: u8 { again = 0 loop = 1 part = 2 }
 /// Tells `A002` for the assignment [node] to the field [name].
 export positional fn covers(c: &Checking.Checking, node: u32, name: [u8], why: Wrong) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, c.target(node))
-  let whole = Telling.span(&c.tree, node)
+  let at = c.tree.span(c.target(node))
+  let whole = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .A002,
@@ -119,7 +118,7 @@ export positional fn covers(c: &Checking.Checking, node: u32, name: [u8], why: W
 export positional fn uncovered(c: &Checking.Checking, node: u32, names: [[u8]], lines: [u8]) {
   if not c.fault(node) { return }
   let word = c.tree.tokens.token(c.tree.node(node).first)
-  let end = Telling.span(&c.tree, node).end
+  let end = c.tree.span(node).end
   var room: u64 = 1
   for one in names { sat(room += sat(length(one) + 4)) }
   let w = stack(Lists.List(u8))
@@ -146,8 +145,8 @@ export positional fn uncovered(c: &Checking.Checking, node: u32, names: [[u8]], 
 /// Tells `N011` where the assignment [node] writes to the state before.
 export positional fn written(c: &Checking.Checking, node: u32) {
   if not c.fault(node) { return }
-  let at = Telling.span(&c.tree, c.target(node))
-  let whole = Telling.span(&c.tree, node)
+  let at = c.tree.span(c.target(node))
+  let whole = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .N011,

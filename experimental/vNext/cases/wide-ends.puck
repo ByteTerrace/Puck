@@ -1,0 +1,64 @@
+// Each number of 256 bits can be an end of a range, and so can the sum, the difference and the double of any two.
+module WideEnds
+
+const half: u256 = 1 << 255
+
+fn twice(x: u256 in 0..half) -> u256 { return x * 2 }
+fn above(x: u256 in half..) -> u256 { return x - half }
+fn next(x: u256 in ..=greatest(u256) - 1) -> u256 { return x + 1 }
+fn signed(x: u256 in 0..half) -> i256 { return i256(x) }
+fn opposite(x: i256 in least(i256) + 1..) -> i256 { return -x }
+fn part(x: u256 in half..=half + 7) -> u8 { return u8(x - half) }
+
+// A guard, a `clamp` and a quotient say where a number of this half lies too.
+fn guarded(x: u256) -> i256 {
+  if x < half { return i256(x) }
+  return greatest(i256)
+}
+fn held(x: u256) -> u8 { return u8(clamp(x, half, half + 9) - half) }
+fn nearest(x: u256) -> u256 in half..=half + 1 { return clamp(x) }
+fn small(x: u256) -> i256 {
+  let y: i256 = clamp(x)
+  return y
+}
+fn third(x: u256) -> i256 { return i256(x / 3) }
+fn top(x: u256) -> u8 { return u8(x >> 248) }
+fn is_past(x: u256 in half..) -> bool { return x > greatest(i256) }
+fn below(all: [u256], x: u256 in ..=greatest(u256) - 1) -> u32 { return count(for y in all where y <= x + 1) }
+
+// It stops and wraps as every other type does.
+fn stops(x: u256 in half..) -> u256 { return sat(x * 2) }
+fn wraps(x: u256 in half..) -> u256 { return wrap(x * 2) }
+
+const list: [u256] = [0, half - 1, half, greatest(u256)]
+const ends: [u256] = [clamp(half + 1, 0, half), greatest(u256) / 2, half >> 1, half % 7, half * 2 - 1]
+
+example {
+  twice(x = half - 1) == greatest(u256) - 1 and above(x = greatest(u256)) == half - 1 and above(x = half) == 0
+  next(x = greatest(u256) - 1) == greatest(u256) and signed(x = half - 1) == greatest(i256)
+  opposite(x = least(i256) + 1) == greatest(i256) and part(x = half + 7) == 7
+  guarded(x = half - 1) == greatest(i256) and guarded(x = half) == greatest(i256) and guarded(x = 3) == 3
+  held(x = 0) == 0 and held(x = half + 4) == 4 and held(x = greatest(u256)) == 9
+  nearest(x = 3) == half and nearest(x = greatest(u256)) == half + 1 and small(x = half) == greatest(i256)
+  third(x = greatest(u256)) == i256(greatest(u256) / 3) and top(x = half) == 128 and is_past(x = half)
+  let all = stack([u256; 4])
+  for k in 0..4 { all[k] = list[k] }
+  below(all = all, x = half - 1) == 3 and below(all = all, x = greatest(u256) - 1) == 4
+  stops(x = half) == greatest(u256) and wraps(x = half) == 0 and wraps(x = greatest(u256)) == greatest(u256) - 1
+  ends[0] == half and ends[1] == half - 1 and ends[2] == 1u256 << 254 and ends[4] == greatest(u256)
+}
+
+property(x: u256 in 0..half) { twice(x = x) / 2 == x and guarded(x = x) == signed(x = x) }
+property(x: u256 in half..) { above(x = x) + half == x and stops(x = x) >= x }
+
+// The parts of a depth may go past what the depth is.
+module WideDepths
+const end: i256 = greatest(i256)
+fn down(a: u32 in 0..=3) -> u32 depth end + 3 - end + 1 bound 4 { return if a == 0 then 1 else down(a = a - 1) }
+example { down(a = 3) == 1 }
+
+// A plain number that is shifted down keeps its width, whatever the count is.
+module WideShifts
+fn low(n: u32 in 0..64, d: u64 in 1..) -> u32 { return wrap((greatest(u64) >> n) / d + 1) }
+fn high(n: u32 in 0..256, d: u256 in 1..) -> u32 { return wrap((greatest(u256) >> n) / d + 1) }
+example { low(n = 60, d = 5) == 4 and high(n = 252, d = 5) == 4 }

@@ -23,7 +23,6 @@ import Checking
 import Edited
 import Growable
 import Handed
-import Kinds
 import Lists
 import Loans
 import Maps

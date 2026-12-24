@@ -2,14 +2,13 @@
 module TellScripts
 import Checking
 import Pir
-import Telling
 
 /// Tells `T026` if the script [own] names no struct that this module declares, or one with lanes.
 export positional fn not_a_struct(c: &Checking.Checking, own: Checking.Script) {
   let type = c.part(own.led, 0)
   if not c.final_fault(type) { return }
-  let at = Telling.span(&c.tree, type)
-  let given = Telling.span(&c.tree, own.led)
+  let at = c.tree.span(type)
+  let given = c.tree.span(own.led)
   let b = &c.told.book
   b.tell(
     .T026,
@@ -26,7 +25,7 @@ export positional fn not_a_struct(c: &Checking.Checking, own: Checking.Script) {
 export positional fn not_in_array(c: &Checking.Checking, own: Checking.Script, field: u32, is_place: bool) {
   let type = c.first(field)
   if not c.final_fault(type) { return }
-  let at = Telling.span(&c.tree, type)
+  let at = c.tree.span(type)
   let b = &c.told.book
   b.tell(
     .T026,
@@ -46,7 +45,7 @@ export positional fn not_in_array(c: &Checking.Checking, own: Checking.Script, f
 export positional fn in_member_array(c: &Checking.Checking, own: Checking.Script, field: u32) {
   let type = c.first(field)
   if not c.final_fault(type) { return }
-  let at = Telling.span(&c.tree, type)
+  let at = c.tree.span(type)
   let b = &c.told.book
   b.tell(
     .T026,
@@ -63,8 +62,8 @@ export positional fn in_member_array(c: &Checking.Checking, own: Checking.Script
 export positional fn nowhere_held(c: &Checking.Checking, own: Checking.Script) {
   let type = c.part(own.led, 0)
   if not c.final_fault(type) { return }
-  let at = Telling.span(&c.tree, type)
-  let given = Telling.span(&c.tree, own.led)
+  let at = c.tree.span(type)
+  let given = c.tree.span(own.led)
   let b = &c.told.book
   b.tell(
     .T026,
@@ -81,8 +80,8 @@ export positional fn nowhere_held(c: &Checking.Checking, own: Checking.Script) {
 /// of the population of these names.
 export positional fn not_a_member(c: &Checking.Checking, own: Checking.Script, named: u32) {
   if not c.final_fault(own.named) { return }
-  let at = Telling.span(&c.tree, own.named)
-  let struct_at = Telling.span(&c.tree, own.led)
+  let at = c.tree.span(own.named)
+  let struct_at = c.tree.span(own.led)
   let is = c.row(named).is
   let is_name = is.form == .record and is.marks & .names != .none
   let b = &c.told.book
@@ -103,7 +102,7 @@ export positional fn not_a_member(c: &Checking.Checking, own: Checking.Script, n
 export positional fn foreign(c: &Checking.Checking, type: u32, field: u32) {
   let node = c.first(field)
   if not c.final_fault(node) { return }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let is = c.row(type).is
   let b = &c.told.book
   b.tell(
@@ -132,7 +131,7 @@ export positional fn member_of_its_name(c: &Checking.Checking, node: u32, name: 
     at.end,
     "`{b}` has a member `{a}`, and its script needs that name\nhelp: Rename one of them.\nplaceholder: {a}2",
     name,
-    c.word(node, if c.word(node, 0) == "export" then 2 else 1),
+    c.tree.declared(node),
   )
 }
 
@@ -145,8 +144,8 @@ export positional fn without_struct(
 ) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
   let callee = c.first(node)
-  let at = Telling.span(&c.tree, if starts then callee else c.first(callee))
-  let whole = Telling.span(&c.tree, node)
+  let at = c.tree.span(if starts then callee else c.first(callee))
+  let whole = c.tree.span(node)
   let b = &c.told.book
   b.tell(
     .N009,
@@ -165,10 +164,10 @@ export positional fn without_struct(
 export positional fn copied(c: &Checking.Checking, own: Checking.Script, whose: u32, starts: bool, node: u32) {
   if not c.fault(node) { return }
   let callee = c.first(node)
-  let at = Telling.span(&c.tree, if starts then callee else c.first(callee))
-  let whole = Telling.span(&c.tree, node)
+  let at = c.tree.span(if starts then callee else c.first(callee))
+  let whole = c.tree.span(node)
   let b = &c.told.book
-  let copy = Telling.span(&c.tree, whose)
+  let copy = c.tree.span(whose)
   b.c = c.names.text(own.of)
   b.tell(
     .N011,
@@ -186,7 +185,7 @@ export positional fn copied(c: &Checking.Checking, own: Checking.Script, whose: 
 /// Tells `N008` if the name [node] of a script of a struct stands where a value is asked.
 export positional fn no_value(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   c.told.book.tell(
     .N008,
     at.start,
@@ -202,7 +201,7 @@ export positional fn no_value(c: &Checking.Checking, node: u32) -> Checking.Foun
 /// index itself, or there are too many of the structs.
 export positional fn draw(c: &Checking.Checking, own: Checking.Script, says_index: bool, node: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
-  let at = Telling.span(&c.tree, node)
+  let at = c.tree.span(node)
   let b = &c.told.book
   b.number = own.many
   b.tell(
