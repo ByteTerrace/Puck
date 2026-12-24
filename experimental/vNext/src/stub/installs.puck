@@ -94,6 +94,9 @@ positional fn tag_of(name: &Name) -> [u8] where length(result) == 16 {
   return "puck.indexed.v2\0"
 }
 
+/// How many bytes the longest path in a store has behind [Cas.root]: `/asleep-a/`, a maker, `/` and a world.
+export const deepest: u64 = 10 + 64 + 1 + 64
+
 // The folder of the folders with the entries of each maker, for the worlds that are asleep or for the others.
 positional fn index(asleep: bool, copy: u32) -> [u8] {
   if asleep { return if copy == 0 then "/asleep-a/" else "/asleep-b/" }

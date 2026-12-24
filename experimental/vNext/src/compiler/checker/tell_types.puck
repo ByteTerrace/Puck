@@ -1984,7 +1984,8 @@ export positional fn layout(c: &Checking.Checking, node: u32) {
   )
 }
 
-export positional fn constant_block(c: &Checking.Checking, value: u32) {
+/// Tells that the constant with the value [value] has to say its type, which nothing else says.
+export positional fn constant_unsaid(c: &Checking.Checking, value: u32) {
   if not start(&c, value) { return }
   let at = c.tree.span(value)
   let b = &c.told.book
@@ -1992,8 +1993,8 @@ export positional fn constant_block(c: &Checking.Checking, value: u32) {
     .T022,
     at.start,
     at.end,
-    "A constant made by a block needs a type\nhelp: Give its type after the name.",
-    "",
+    "A constant made by {a} needs a type\nhelp: Give its type after the name.",
+    if c.kind(value) == .Block then "a block" else "this expression",
     "",
   )
   let end = c.tree.tokens.token(sat(c.tree.node(value).first - 2)).end

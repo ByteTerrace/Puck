@@ -40,7 +40,8 @@ const lines: [Line] = [
     "                                          --cores k lets a tick use at most k cores (1 to 64). They change its"
   ),
   ("run", false, "                                          time and never its result."),
-  ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...]."),
+  ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...], or"),
+  ("run", false, "                                          <world>+<how many more>-<digest> if they are many."),
   (
     "run",
     false,
