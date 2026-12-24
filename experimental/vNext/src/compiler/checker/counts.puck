@@ -39,10 +39,10 @@ export positional fn is_one(c: &Checking.Checking, local: u32) -> bool {
   return c.counts.has(local)
 }
 
-/// Whether the node [node] has the hidden variable [local] count on, since it draws from the source of that.
-export positional fn counts(c: &Checking.Checking, node: u32, local: u32) -> bool {
-  if not is_one(&c, local) { return false }
-  return (c.sources.get(counted(&c, node)) else Checking.RandomSource()).count == local
+/// The hidden variable that the node [node] has count on, since it draws from the source of that, or [nowhere].
+export positional fn count_of(c: &Checking.Checking, node: u32) -> u32 {
+  let local = (c.sources.get(counted(&c, node)) else Checking.RandomSource()).count
+  return if is_one(&c, local) then local else nowhere
 }
 
 // ---- Parts that may not run
@@ -232,7 +232,7 @@ export positional fn merged_with(c: &Checking.Checking, merged: Spans.Span, regi
 export positional fn enter(c: &Checking.Checking, node: u32) -> Spans.Span {
   let from = c.turning.count
   for local in c.counts.at..c.counts.end() {
-    if not any(for at in node..max(node, c.tree.node(node).next) { counts(&c, at, local) }) { continue }
+    if not any(for at in node..max(node, c.tree.node(node).next) { count_of(&c, at) == local }) { continue }
     let own = c.locals.get(local) else { break }
     let param = c.draft.value(Pir.single(kind = .u32), Bounds.full(.u32), own.label)
     c.kept.push(&c.turning, Checking.Turned(local = local, first = own.value, param = param))

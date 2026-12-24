@@ -31,18 +31,19 @@ const most_tried = 32
 /// Returns the number that the [count] bytes of [bytes] from [at] on are, the lowest first. Bytes behind the end of
 /// [bytes] are zeros, and so are those that `T` has no room for. [zero] is the 0 of `T`.
 export positional fn read_number(bytes: [u8], at: u32, count: u32, zero: T) -> T where T in unsigned {
+  let from = bytes[min(at, length(bytes))..]
+  if let whole = load(T, from) { return if count < size(T) then whole & ~(~zero << (8 * count)) else whole }
   var number = zero
-  for k in 0..min(count, size(T)) { number = number | (T(bytes[u64(at) + k] else 0) << (8 * k)) }
+  for k in 0..min(count, size(T), length(from)) { number = number | (T(from[k]) << (8 * k)) }
   return number
 }
 
 /// Writes the [count] bytes of [number] into [to] from [at] on, the lowest first, as [read_number] reads them. Where
 /// [count] is more than `T` has, zeros follow. It stops at the end of [to].
 export positional fn write_number(to: &[u8], at: u32, count: u32, number: T) where T in unsigned {
-  for k in 0..count {
-    let byte: u8 = if k < size(T) then wrap(u8(number >> (8 * min(k, size(T) - 1)))) else 0
-    to[u64(at) + k] = byte else { return }
-  }
+  let into = &to[min(at, length(to))..]
+  for k in 0..min(count, size(T), length(into)) { into[k] = wrap(u8(number >> (8 * k))) }
+  for k in size(T)..min(count, length(into)) { into[k] = 0 }
 }
 
 // Beside `load`, which reads a whole width, of bytes that are followed by zeros as far as anything reads.

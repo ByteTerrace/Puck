@@ -28,7 +28,7 @@ struct Ends { low: [u64; end_words] high: [u64; end_words] }
 
 /// Whether [a] is one.
 export positional fn is_one(c: &Checking.Checking, a: Checking.Found) -> bool {
-  return a.gives == .value and c.draft.known(a.value).words > Limbs.words
+  return a.gives == .value and c.draft.known(a.value)[0].words > Limbs.words
 }
 
 // ---- The ends of a number, which have a word more than that for their sign
@@ -80,7 +80,7 @@ positional fn length_of(a: [u64]) -> u64 in 0..=64 * end_words {
 // Writes where [a] lies to [to].
 positional fn write_ends(c: &Checking.Checking, a: Checking.Found, to: &Ends) {
   if is_one(&c, a) {
-    let from = u64(c.draft.known(a.value).far)
+    let from = u64(c.draft.known(a.value)[0].far)
     for k in 0..end_words {
       to.low[k] = c.draft.ends.used()[from + k] else 0
       to.high[k] = c.draft.ends.used()[from + end_words + k] else 0
@@ -144,7 +144,7 @@ export positional fn sum(
   if op == .multiply and x.value == y.value { ends.low = 0 }
   let has_sign = op == .subtract or is_below_zero(ends.low)
   let bits = max(length_of(ends.low), length_of(ends.high)) + (if has_sign then 1 else 0)
-  let most = max(c.draft.known(x.value).words, c.draft.known(y.value).words)
+  let most = max(c.draft.known(x.value)[0].words, c.draft.known(y.value)[0].words)
   let words = max(sat(u32((bits + 63) / 64)), most)
   if words > most_words {
     TellMath.too_long(&c, node)

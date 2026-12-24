@@ -81,6 +81,7 @@ export struct Part {
   has_entry: bool = false
   /// Whether its file cannot be read as it stands. It is checked for other mistakes, and none use it.
   is_broken: bool = false
+  travels: bool = false  // Whether [travels] found that others may take its code, which stays so once it is checked.
   source: u32 = 0  /// In [Session.sources].
   node: u32 = 0  /// In the tree of that.
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
@@ -143,6 +144,7 @@ export struct Session {
   by: Pages.System
   sources: Lists.List(Source)
   parts: Lists.List(Part)
+  names: Indexes.Index                  // The places in [parts] of the modules and interfaces, by their names.
   links: Lists.List(Link)
   order: Lists.List(u32)                /// The modules, each behind those that it imports.
   messages: Lists.List(Message)
@@ -341,11 +343,7 @@ export positional fn checked_at(at: u64) -> &[Checker.Checked] where length(resu
 
 /// The place of the module or interface [name] in [Session.parts], or `none`.
 export positional fn find(s: &Session, name: [u8]) -> u32? {
-  for k in 0..s.parts.count {
-    let one = &s.parts.used()[k] else { break }
-    if u8(one.sort) <= u8(Sort.platform) and one.name == name { return k }
-  }
-  return none
+  return s.names.find_text(text = name, same = (k) { name_of(s.parts.used(), k) == name })
 }
 
 // ---- Reading
@@ -576,10 +574,12 @@ positional fn list_parts(s: &Session) {
       let token = tree.own_token_of(id = node, kind = .Name, nth = 1) else { continue }
       let name = tree.tokens.text(token)
       let is_module = u8(sort) <= u8(Sort.platform)
-      var other = nowhere
-      for k in 0..s.parts.count {
-        let one = &s.parts.used()[k] else { break }
-        if one.name == name and (u8(one.sort) <= u8(Sort.platform)) == is_module { other = k }
+      var other = if is_module then (find(&s, name) else nowhere) else nowhere
+      if not is_module {
+        for k in 0..s.parts.count {
+          let one = &s.parts.used()[k] else { break }
+          if one.name == name and u8(one.sort) > u8(Sort.platform) { other = k }
+        }
       }
       if let one = &s.parts.used()[other] {
         let place = tree.tokens.token(token)
@@ -603,6 +603,16 @@ positional fn list_parts(s: &Session) {
         made.is_raw = child(&tree, node, .Raw) != nowhere
         made.has_entry = child(&tree, node, .Entry) != nowhere
         if named(&tree, node, 2) == "implements" { made.implements = named(&tree, node, 3) }
+        let _ = Growable.find_or_insert_text(
+          into = &s.names,
+          text = name,
+          number = min(s.parts.count, Indexes.most),
+          same = (_) { false },
+          from = &s.room.from,
+        ) else {
+          s.room.mark_short()
+          break
+        }
       }
       s.room.push(&s.parts, made)
     }
@@ -915,15 +925,21 @@ export positional fn has_block(s: &Session, at: u32, kind: Grammar.SyntaxKind) -
 
 /// Whether other modules may take the code of the module at [at] of [Session.parts] into their own.
 export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhere {
-  let one = s.parts.get(at) else { return false }
+  let one = &s.parts.used()[at] else { return false }
   if one.state != .checked or one.sort != .module or one.is_raw or one.implements != "" { return false }
+  if one.travels { return true }
   let m = &made_at(one.made)[0].module
   if m.cells.count > 0 { return false }
+  // The functions of one module often stand together.
+  var last = nowhere
   for e in m.externals.used() {
     if e.convention != .puck { return false }
-    let other = find(&s, Pir.text(of = &m, symbol = e.library)) else { return false }
+    if e.library == last { continue }
+    last = e.library
+    let other = find(&s, Pir.text(of = &m, symbol = last)) else { return false }
     if other != at and not travels(&s, other) { return false }
   }
+  one.travels = true
   return true
 }
 

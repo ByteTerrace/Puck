@@ -52,7 +52,7 @@ positional fn whole(c: &Checking.Checking, value: u32) -> Draft.Number {
 positional fn parts(c: &Checking.Checking, value: u32) -> Draft.Number {
   let at = c.draft.apart.get(value) else 0
   if at == 0 { c.stop(.words_of_256_bits, 0) }
-  return Draft.Number(at = sat(at - 1), count = max(c.draft.known(value).words, Limbs.words))
+  return Draft.Number(at = sat(at - 1), count = max(c.draft.known(value)[0].words, Limbs.words))
 }
 
 // [a] with as many words as [count] says, which has a sign if it [is_signed].
@@ -188,7 +188,7 @@ positional fn is_known(c: &Checking.Checking, a: Draft.Number) -> bool {
 // The word of [a] at [nth], of which that is so, and 0 before the first.
 positional fn said(c: &Checking.Checking, a: Draft.Number, nth: u32) -> u64 {
   if nth >= a.count { return 0 }
-  return u64(clamp(c.draft.known(Numerals.word(&c, a, nth)).range.low, 0, greatest(u64)))
+  return u64(clamp(c.draft.known(Numerals.word(&c, a, nth))[0].range.low, 0, greatest(u64)))
 }
 
 // Such a number [by] bits further up.
@@ -298,13 +298,13 @@ positional fn operated(c: &Checking.Checking, at: u32, step: Pir.Step, signed: b
     let own = Numerals.kind(&c, two)
     let count = if Limbs.is_wide(own) then Numerals.word(&c, parts(&c, two), 0)
         else Numerals.turned(&c, two, .u64, if own.bytes() < 8 then .convert else .wrap)
-    let known: i256? = if is_known then c.draft.known(two).range.low else none
+    let known: i256? = if is_known then c.draft.known(two)[0].range.low else none
     return shifted(&c, op, whole(&c, one), count, known, signed)
   }
   // A square has no sign, whatever it is made of.
   let a_signed = Numerals.kind(&c, one).is_signed() and reach.a.low < 0
   let b_signed = Numerals.kind(&c, two).is_signed() and reach.b.low < 0
-  let count = clamp(c.draft.known(c.draft.code.result(at)).words, 4, 8)
+  let count = clamp(c.draft.known(c.draft.code.result(at))[0].words, 4, 8)
   let is_product = op == .multiply
   let a = extended(&c, whole(&c, one), if is_product then 4 else count, a_signed)
   let b = extended(&c, whole(&c, two), if is_product then 4 else count, b_signed)
@@ -394,7 +394,7 @@ positional fn stand(c: &Checking.Checking, value: u32, number: Draft.Number) {
 
 // Four new values for [value], with its name.
 positional fn fresh(c: &Checking.Checking, value: u32) {
-  let label = c.draft.known(value).label
+  let label = c.draft.known(value)[0].label
   let all = stack([u32; 4])
   for k in 0..4 { all[k] = c.draft.value(Pir.single(kind = .u64), Bounds.full(.u64), label) }
   stand(&c, value, Numerals.of(&c, all))
@@ -535,7 +535,7 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     if not wide { stand(&c, made, Numerals.of(&c, to)) }
   } else if op == .constant {
     if is_upper_end(&c, at, made) { return }
-    stand(&c, made, Numerals.number(&c, c.draft.known(made).range.low, 256))
+    stand(&c, made, Numerals.number(&c, c.draft.known(made)[0].range.low, 256))
   } else if op == .prove {
     stand(&c, made, parts(&c, one))
   } else if op == .vector {
@@ -550,7 +550,7 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     let a = parts(&c, two)
     let b = parts(&c, code.read_at(at, 2))
     let to = stack([u32; 4])
-    let base = c.names.text(c.draft.known(made).label)
+    let base = c.names.text(c.draft.known(made)[0].label)
     let is_why = c.explaining and length(base) >= 5 and base[0..5] == "'why'"
     for k in 0..4 {
       var label: [u8] = "t"
@@ -590,7 +590,7 @@ positional fn take_apart(c: &Checking.Checking, at: u32) {
     // Nobody asks for the words of the upper end before that.
     let end = code.read_at(at, 2)
     let is_left = Numerals.is_constant(&c, end) and Limbs.is_wide(Numerals.kind(&c, end))
-    let high = if is_left then Numerals.number(&c, c.draft.known(end).range.low, 256) else whole(&c, end)
+    let high = if is_left then Numerals.number(&c, c.draft.known(end)[0].range.low, 256) else whole(&c, end)
     if is_left {
       stand(&c, end, high)
       code.remove(code.maker(end))

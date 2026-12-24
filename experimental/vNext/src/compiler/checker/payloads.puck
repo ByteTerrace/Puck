@@ -142,7 +142,7 @@ export positional fn apart(c: &Checking.Checking, found: Checking.Found, range: 
   if found.gives != .value { return found }
   let type = c.draft.code.type(found.value)
   var own = found
-  own.value = c.draft.value(type, range, c.draft.known(found.value).label)
+  own.value = c.draft.value(type, range, c.draft.known(found.value)[0].label)
   c.draft.code.replace(own.value, found.value)
   own.range = range
   own.fresh = false

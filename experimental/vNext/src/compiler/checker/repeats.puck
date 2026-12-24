@@ -58,7 +58,7 @@ positional fn nested_adds(
   to: &Sum,
 ) -> bool depth Checking.most_nested bound Views.most {
   let code = &c.draft.code
-  let range = c.draft.known(value).range
+  let range = c.draft.known(value)[0].range
   if range.is_one() {
     let all = sat(to.constant + sat(by * range.low))
     if all < -farthest or all > farthest { return false }
@@ -71,8 +71,8 @@ positional fn nested_adds(
   let b = code.read_at(at, 1)
   let is_number = code.type(value).lanes == 1 and code.type(a).lanes == 1 and code.type(a).kind.is_integer()
   if not is_number { return part(&to, value, by) }
-  let x = c.draft.known(a).range
-  let y = c.draft.known(b).range
+  let x = c.draft.known(a)[0].range
+  let y = c.draft.known(b)[0].range
   let type = Bounds.full(code.type(value).kind)
   if step.op == .prove or ((step.op == .convert or step.op == .wrap) and x.within(type)) { return adds(&c, a, by, &to) }
   if step.op == .add or step.op == .subtract {
@@ -177,7 +177,7 @@ positional fn lay(c: &Checking.Checking, own: Checking.Drew, to: &Line) {
     for lap in c.laps.used() {
       if lap.region != region { continue }
       let range = if lap.counter == nowhere then Bounds.between(0, if lap.most == 0 then 1 else lap.most - 1)
-          else c.draft.known(lap.counter).range
+          else c.draft.known(lap.counter)[0].range
       if range.high < range.low { return }
       var by: i128 in -longest..=longest = 0
       for one in sum.used() { if one.value == lap.counter { by = one.by } }

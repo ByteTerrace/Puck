@@ -584,19 +584,34 @@ export struct Step {
 /// The low three bits of the reg field, by which some opcodes name an operation.
 export fn extension(of: Step) -> u8 in 0..8 { return of.reg & 7 }
 
-positional fn is_named(i: Step, name: [u8]) -> bool { return rows[min(i.row, length(rows) - 1)].name == letters(name) }
+// Names that are asked for once for each instruction, as [Row.name] holds them. `$a` is the family of add.
+const arithmetic: u128 = letters("$a")
+const jump: u128 = letters("jmp")
+const jump_if: u128 = letters("j$c")
+const call: u128 = letters("call")
+const returns: u128 = letters("ret")
+const breakpoint: u128 = letters("int3")
+const undefined: u128 = letters("ud1")
+
+positional fn name_of(i: Step) -> u128 { return rows[min(i.row, length(rows) - 1)].name }
 
 /// Whether [of] is a jump that is not taken where its condition does not hold.
-export fn is_conditional(of: Step) -> bool { return of.is_named("j$c") }
+export fn is_conditional(of: Step) -> bool { return name_of(of) == jump_if }
 
 /// Whether [of] goes to another place in the code, always or under a condition.
-export fn is_jump(of: Step) -> bool { return of.is_named("jmp") or of.is_conditional() }
+export fn is_jump(of: Step) -> bool {
+  let name = name_of(of)
+  return name == jump or name == jump_if
+}
 
 /// Whether [of] calls a function, by its place or through a register or memory.
-export fn is_call(of: Step) -> bool { return of.is_named("call") }
+export fn is_call(of: Step) -> bool { return name_of(of) == call }
 
 /// Whether nothing after [of] runs: it returns, or it stops the program.
-export fn is_last(of: Step) -> bool { return of.is_named("ret") or of.is_named("int3") or of.is_named("ud1") }
+export fn is_last(of: Step) -> bool {
+  let name = name_of(of)
+  return name == returns or name == breakpoint or name == undefined
+}
 
 /// The place in the code that a jump or a call by its place leads to.
 export fn target(of: Step) -> i64 { return wrap(of.immediate + of.next) }
@@ -619,7 +634,7 @@ export positional fn bytes_of(width: u8, vector: u8, wide: bool) -> u8 {
 /// the last one, cmp, writes none.
 export positional fn written(r: Row, member: u8, reg: u8, rm: u8, first: u8, memory: bool) -> u32 {
   let w = r.writes
-  if member == 7 and r.name == letters("$a") { return 0 }
+  if member == 7 and r.name == arithmetic { return 0 }
   if w == .all { return 0xFFFF }
   return (if w & .reg != .none then 1u32 << (reg & 15) else 0)
       | (if w & .rm != .none and not memory then 1u32 << (rm & 15) else 0)
@@ -635,7 +650,7 @@ positional fn stores(r: Row, member: u8) -> bool {
   let width = (r.operands >> 8) & 0xFF
   return r.operands & 0xFF == 'm'
       and (width >= 'A' or r.writes & .rm != .none)
-      and not (member == 7 and r.name == letters("$a"))
+      and not (member == 7 and r.name == arithmetic)
 }
 
 // The number of [count] bytes at [at], with its sign: 1, 4 or 8, and 0 for none.

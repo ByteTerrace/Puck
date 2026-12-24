@@ -131,7 +131,7 @@ positional fn pass(
   body: &Pir.Body,
 ) -> bool {
   let c = &b.code
-  c.arena.reset(0)
+  c.arena.reset_keeping(to = 0, spare = Edited.between)
   Edited.forget(&c, &b.written, false)
   Edited.empty(&b.members, false)
   Edited.empty(&b.tables, false)
@@ -184,7 +184,7 @@ export positional fn make(
   target: Target,
 ) {
   b.differs = false
-  b.emitting.reset(0)
+  b.emitting.reset_keeping(to = 0, spare = Edited.between)
   let s = &b.chosen
   Selection.begin(&s)
   s.names = names
