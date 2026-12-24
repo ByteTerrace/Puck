@@ -96,7 +96,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   m.room.push_all(&written, "# a line is slower if one of its numbers is more than half as large again and 5 ms more\n")
   m.room.push_all(
     &written,
-    "# each edit-... is the program before the edit, then the program with it and what was kept before\n",
+    "# each edit-... is the program before the edit, then a save of it with what the session and the files kept\n",
   )
   let jobs = stack(Lists.List(Job))
   list_jobs(&m, home, &jobs)
@@ -112,7 +112,12 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     for _ in 0..runs {
       let mark = m.arena.mark()
       Twice.clear(&m, out)
-      let is_built = build(&m, job, false, out, &cold) and build(&m, job, true, out, &warm)
+      let first = stack(Sessions.Session)
+      let second = stack(Sessions.Session)
+      let is_built = build(&m, job, false, out, &cold, &first, &second)
+          and build(&m, job, true, out, &warm, &second, &first)
+      first.close()
+      second.close()
       m.arena.reset(mark)
       if not is_built { return 1 }
     }
@@ -187,11 +192,19 @@ positional fn one_path(m: &Shell.Shell, path: [u8]) -> [Shell.Path] {
 }
 
 // Builds [job] once, with its edit if it is the [second] build, and keeps the times that are less than those in [to],
-// in microseconds. Returns `false` once it said what is wrong.
-positional fn build(m: &Shell.Shell, job: Job, second: bool, out: [u8], to: &[u64]) -> bool {
+// in microseconds. An edit is made as a save does it, in [s] and with what stays in [before]. Any other second build is
+// a command of its own. Returns `false` once it said what is wrong.
+positional fn build(
+  m: &Shell.Shell,
+  job: Job,
+  second: bool,
+  out: [u8],
+  to: &[u64],
+  s: &Sessions.Session,
+  before: &Sessions.Session,
+) -> bool {
   let begun = Shell.now()
   let l = stack(Workspace.Library)
-  let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   if not s.open(by = &m.system) or not b.open(&m, out, m.room.joined([out, "/o"])) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
@@ -199,6 +212,7 @@ positional fn build(m: &Shell.Shell, job: Job, second: bool, out: [u8], to: &[u6
   }
   Workspace.open_library(&m, &l)
   if second and job.file != "" {
+    s.follow(&before)
     let text = Workspace.text_at(&m, &l, job.file) else ""
     let edited = with_edit(&m, text, job.was, job.now)
     if edited == "" {
@@ -239,14 +253,13 @@ positional fn build(m: &Shell.Shell, job: Job, second: bool, out: [u8], to: &[u6
   let composed = Shell.now()
   Shell.warn(b.told.used())
   b.close()
-  s.close()
   let spans = stack([
     read - min(begun, read), checked - min(read, checked), made - min(checked, made), composed - min(made, composed),
     composed - min(begun, composed)
   ])
   for k in 0..length(spans) {
-    let before = to[k] else { break }
-    to[k] = min(before, spans[k] / 1000)
+    let least = to[k] else { break }
+    to[k] = min(least, spans[k] / 1000)
   }
   return is_done
 }
