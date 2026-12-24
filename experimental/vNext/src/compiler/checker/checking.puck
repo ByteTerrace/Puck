@@ -386,6 +386,9 @@ export struct Keep { scoped: u32 = nowhere name: u32 = 0 }
 /// The numbers that a value of [type] is, in [Checking.numbers].
 export struct Shape { type: u32 = 0 leaves: Spans.Span = Spans.Span() }
 
+/// How many shapes lie where one look finds them ([Checking.near]).
+export const near_shapes: u32 = 64
+
 /// A constant `for` loop counter while evaluating a constant list.
 export struct LoopCount { name: u32 = 0 value: u32 = 0 }
 
@@ -969,6 +972,7 @@ export struct Checking {
   tree: Grammar.Tree
   types: &[Types.Table]
   names: Names.Names
+  token_names: &[u32]            // By token its number there, and 1, once somebody asked ([name_at]).
   shown: [Shown]                 /// What this module may see of others.
   faces: &[Entered]              /// What is known of that already, or nothing where each module finds it out by itself.
   faces_room: Supplies.Supply    /// Where that lies.
@@ -1021,6 +1025,7 @@ export struct Checking {
   fields: Lists.List(Types.Part)  /// The members of the types that are being made for scripts.
   sets: Lists.List(Set)          /// Which function starts or stops which script.
   shapes: Lists.List(Shape)
+  near: [Shape; near_shapes]     /// The last of [shapes] that was asked for, by the low bits of its type.
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
@@ -1474,6 +1479,16 @@ export positional fn mean(c: &Checking, name: u32, means: Means, at: u32) {
   put(&c, Meaning(name = name, means = means, at = at))
 }
 
+/// The number of the token [at] of [node] as a name. The same token is asked for in each walk that goes over it.
+export positional fn name_at(c: &Checking, node: u32, at: u32) -> u32 {
+  let token: u32 = wrap(c.tree.node(node).first + at)
+  let had = c.token_names[token] else 0
+  if had != 0 { return had - 1 }
+  let number = c.name(c.tree.tokens.text(token))
+  if c.goes_on() { c.token_names[token] = number + 1 else { return number } }
+  return number
+}
+
 /// Whether something in [node] is named [name].
 export positional fn reads(c: &Checking, node: u32, name: u32) -> bool {
   let text = c.names.text(name)
@@ -1537,7 +1552,7 @@ export positional fn meant(c: &Checking, node: u32) -> Meaning {
 }
 
 positional fn looked_up(c: &Checking, node: u32) -> Meaning {
-  let own = c.meaning(c.name(c.word(node, 0)))
+  let own = c.meaning(c.name_at(node, 0))
   let whole = c.tree.node(node)
   if whole.end == whole.first + 1 { return own }
   // `Queue(Card)` has its types behind the name.
@@ -1638,7 +1653,7 @@ positional fn spoken(c: &Checking, node: u32) -> Meaning {
     return if to == .none then Meaning() else Meaning(means = .kind, at = Kinds.number(to))
   }
   if kind != .Name and kind != .NamedType { return Meaning() }
-  var what = c.called(c.name(c.word(own, 0)))
+  var what = c.called(c.name_at(own, 0))
   // Over a loop only the language has a name, whatever the module calls so.
   while c.is_query(node) and what.means != .nothing and what.means != .built_in bound nowhere {
     what = c.meanings.get(what.was) else Meaning()

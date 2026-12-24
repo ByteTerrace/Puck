@@ -190,6 +190,7 @@ export fn check(
   c.tree = tree
   if asked & .names != .none { References.begin(&c) }
   c.looked = c.kept.zeros(c.tree.node(0).next)
+  c.token_names = c.kept.zeros(length(c.tree.tokens.kinds))
   c.types = &types
   c.shown = shown
   c.test = Checking.Test()
