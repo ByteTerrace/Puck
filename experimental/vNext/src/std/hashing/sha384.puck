@@ -1,7 +1,8 @@
-/// The SHA-384 digest of bytes, for signatures that [P384] checks, and never for passwords or other secrets.
+/// SHA-384 of FIPS 180-4. Time can depend on the input. Keep passwords and other secrets out of it.
 ///
-/// It is that of FIPS 180-4, and how long it takes can depend on the input. Use [hash] for one view, or [update] and
-/// [finish] for chunks. To name content, take [Sha256].
+/// Use [hash] for one view, or [update] and [finish] for pieces. A new [Hasher] is ready for [update]. For a table
+/// lookup, take [MulCrc]. For files and states, take [Xxh128]. Where someone could gain by a collision, take [Sha256].
+/// For a P-384 signature, take [Sha384].
 module Sha384
 import Primes
 import Views
@@ -24,7 +25,7 @@ const length_at = block_bytes - length_bytes
 // The bit 1 that follows the message (5.1.2), and the zeros that fill its byte.
 const end_mark: u8 = 1 << (bits(u8) - 1)
 
-/// Incremental SHA-384 state. A new one is ready for [update].
+/// The state of a digest whose input comes in pieces. A new one is ready for [update].
 export struct Hasher {
   state: [u64; state_words] = initial
   total_bytes: u64          /// total input bytes
@@ -90,6 +91,13 @@ fn compress(words: &[u64; state_words], data: [u8]) -> [u8] {
   return rest
 }
 
+/// Writes the SHA-384 digest of [data] to [out].
+export fn hash(data: [u8], out: &[u8; digest_bytes]) {
+  let h = stack(Hasher)
+  h.update(data)
+  h.finish(out)
+}
+
 /// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
 export fn begin(h: &Hasher) {
   h.state = initial
@@ -132,13 +140,6 @@ export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
   h.update(pad[0..filled + length_bytes])
   for i in 0..digest_words { store(u64, out[i * word_bytes..], bswap(h.state[i])) }
   h.begin()
-}
-
-/// Computes the SHA-384 digest of [data] into [out].
-export fn hash(data: [u8], out: &[u8; digest_bytes]) {
-  let h = stack(Hasher)
-  h.update(data)
-  h.finish(out)
 }
 
 // The longest message of the tests, of more than four blocks.

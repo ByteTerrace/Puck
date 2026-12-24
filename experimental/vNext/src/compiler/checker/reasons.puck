@@ -60,7 +60,7 @@ export enum Reason: u16 {
   handing_over_functions_that_leave_types_open = 243
   handing_over_functions_whose_calls_are_counted = 244
   handing_over_functions_with_a_where = 259
-  hashing_without_the_module_hashes = 268
+  hashing_without_mul_crc = 268
   imports = 71
   in_other_places = 72
   input_that_a_test_gives = 401
@@ -214,7 +214,7 @@ const rows: [Row] = [
   (.handing_over_functions_that_leave_types_open, "handing over functions that leave types open", false),
   (.handing_over_functions_whose_calls_are_counted, "handing over functions whose calls are counted", false),
   (.handing_over_functions_with_a_where, "handing over functions with a `where`", false),
-  (.hashing_without_the_module_hashes, "`hash` without the module `Hashes`", false),
+  (.hashing_without_mul_crc, "`hash` without the module `MulCrc`", false),
   (.imports, "imports", false),
   (.in_other_places, "`&` in other places", false),
   (.input_that_a_test_gives, "not proved: a value for each input that the played code reads", true),

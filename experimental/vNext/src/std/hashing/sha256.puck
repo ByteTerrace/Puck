@@ -1,7 +1,8 @@
-/// The SHA-256 digest of bytes, to name content that someone could try to forge, and never for passwords.
+/// SHA-256 of FIPS 180-4. Keep passwords out of it.
 ///
-/// It is that of FIPS 180-4. Use [hash] for one view, or [update] and [finish] for chunks. To look something up, take
-/// [Hashes], and to tell apart data that nobody would forge, [Xxh128]: both are far faster.
+/// Use [hash] for one view, or [update] and [finish] for pieces. A new [Hasher] is ready for [update]. For a table
+/// lookup, take [MulCrc]. For files and states, take [Xxh128]. Where someone could gain by a collision, take [Sha256].
+/// For a P-384 signature, take [Sha384].
 module Sha256
 import Cpu
 import Primes
@@ -24,7 +25,7 @@ const four_words = size(u32x4)
 // The bit 1 that follows the message (5.1.1), and the zeros that fill its byte.
 const end_mark: u8 = 1 << (bits(u8) - 1)
 
-/// Incremental SHA-256 state. A new one is ready for [update].
+/// The state of a digest whose input comes in pieces. A new one is ready for [update].
 export struct Hasher {
   state: [u32; state_words] = initial
   total_bytes: u64          /// total input bytes
@@ -141,22 +142,18 @@ fn compress_sha_ni(words: &[u32; state_words], data: [u8]) -> [u8] {
   return rest
 }
 
+/// Writes the SHA-256 digest of [data] to [out].
+export fn hash(data: [u8], out: &[u8; digest_bytes]) {
+  let h = stack(Hasher)
+  h.update(data)
+  h.finish(out)
+}
+
 /// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
 export fn begin(h: &Hasher) {
   h.state = initial
   h.total_bytes = 0
   h.buffered = 0
-}
-
-example {
-  let new = stack(Hasher)
-  let begun = stack(Hasher)
-  begun.state[3] = 0
-  begun.total_bytes = block_bytes + 7
-  begun.buffered = 7
-  begun.begin()
-  new.state == begun.state
-  begun.total_bytes == 0 and begun.buffered == 0
 }
 
 /// Feeds [data] into [h]. Keep the total below 2^61 bytes, so that the number of its bits fits in `u64`.
@@ -195,13 +192,6 @@ export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
   h.begin()
 }
 
-/// Computes the SHA-256 digest of [data] into [out].
-export fn hash(data: [u8], out: &[u8; digest_bytes]) {
-  let h = stack(Hasher)
-  h.update(data)
-  h.finish(out)
-}
-
 /// Does what [hash] does, and does not ask the processor whether it has SHA instructions: for code that has no place to
 /// keep the answer.
 export fn hash_software(data: [u8], out: &[u8; digest_bytes]) {
@@ -217,6 +207,17 @@ export fn hash_software(data: [u8], out: &[u8; digest_bytes]) {
   store(u64, last[end - length_bytes..], bswap(wrap(length(data) * bits(u8))))
   let _ = compress_software(words = words, data = last[0..end])
   for i in 0..state_words { store(u32, out[i * word_bytes..], bswap(words[i])) }
+}
+
+example {
+  let new = stack(Hasher)
+  let begun = stack(Hasher)
+  begun.state[3] = 0
+  begun.total_bytes = block_bytes + 7
+  begun.buffered = 7
+  begun.begin()
+  new.state == begun.state
+  begun.total_bytes == 0 and begun.buffered == 0
 }
 
 // The messages of NIST's examples for SHA-256, one of a block and one of two, and what it gives for them.

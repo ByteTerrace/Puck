@@ -119,6 +119,7 @@ Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](ar
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
+- The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
 - Untyped integers default to `i32`. Decimals and vectors require a type, except decimals in shaders default to `float32`.
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
@@ -547,6 +548,10 @@ Integer vectors and shaders wrap each operation. See [fixed formulas](arithmetic
 for `wrap` on `unit64`. Only `add` and `sub` take a wrapping mode on
 `unit64` in [PIR](pir.md).
 
+Constants follow the same rules even when a sum, difference or product
+exceeds 256 bits. For example, with `const m: u128 = greatest(u128)`,
+`wrap(m * m)` gives 1 and `sat(m * m)` gives `m`.
+
 `sat`, `~`, `<<` and a nested `wrap` use operand width, even through an
 untyped binding. Implicit widening requires proof that the result fits
 or agrees with the wider computation (`T050`). Widen an operand in
@@ -583,8 +588,14 @@ See [arithmetic](arithmetic.md) for numeric results, including
 
 `hash(x)` returns a deterministic `u64` for [open types](#a-type-left-open)
 without views. It ignores struct padding. `hash(x, seed)` overrides the
-zero seed. The compiler needs [Hashes](../src/std/hashing/hashes.puck) among its inputs (`N004`) even though `hash` needs no import.
-Shaders cannot hash (`E003`). Use `Sha256` for cryptographic digests.
+zero seed with any `u64`. For bytes use [MulCrc.hash](../src/std/hashing/mul_crc.puck).
+The compiler needs that module among its inputs (`N004`) even though `hash` needs no import.
+Shaders cannot hash (`E003`).
+
+For a table of 2^k slots take the highest k bits. Only the high 32 bits are mixed.
+Compare the keys themselves. Limit how many keys a stranger can send, even with
+a secret seed. Results can change with std. For a digest to keep or compare,
+take `Xxh128` or, where someone could gain by a collision, `Sha256`.
 
 `clamp(x)` uses the destination's inclusive lane bounds or the type limits.
 For parameter or view-length bounds, prove the range nonempty.
@@ -594,7 +605,8 @@ bounds checks and rounding. Module declarations can shadow them.
 
 `v[k]` reads a lane. Prove the index in range (`R005`) or supply `else`.
 Write by name (`v.x = 3`, `N011`). Equality compares all lanes or members
-and can broadcast scalars (`v != 0`). Ordered vector comparisons need
+and can broadcast scalars (`v != 0`). A view in a struct value compares
+by length and contents, as on its own. Ordered vector comparisons need
 `all(a <= b)` or `any(a <= b)`.
 
 Constant tables accept nested lists, fixed-length byte strings and

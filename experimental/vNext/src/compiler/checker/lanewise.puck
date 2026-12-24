@@ -106,11 +106,11 @@ export positional fn opposite(
 }
 
 /// How far each lane of [of] is from zero.
-export positional fn absolute(c: &Checking.Checking, of: Checking.Found, node: u32) -> Checking.Found {
+export positional fn absolute(c: &Checking.Checking, of: Checking.Found, mode: Pir.Mode, node: u32) -> Checking.Found {
   let one = Lanes.opened(&c, of)
   if one.kind.is_float() { return Lanes.closed(&c, Reals.single(&c, .absolute, one, node)) }
   if c.spreads and one.kind.is_signed() { return of }
-  return Lanes.closed(&c, Natives.absolute(&c, one, Checking.Want(), node))
+  return Lanes.closed(&c, Natives.absolute(&c, one, Checking.Want(mode = mode), node))
 }
 
 /// Each lane of [of] between [low] and [high], or their lanes.

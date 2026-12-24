@@ -33,6 +33,7 @@ export positional fn run(r: &Revisions.Revision) -> bool {
     without(&r, i)
     halve(&r, i)
     count_shift(&r, i)
+    checksum(&r, i)
     let slots = loads_of(&r, r.at(i))
     for k in 0..4 {
       let slot: u32 = 3 - k
@@ -349,6 +350,19 @@ positional fn count_shift(r: &Revisions.Revision, i: u32) {
   if not Revisions.is(r.use(mask, 1), if word then 63 else 31) or is_written(&r, at, i, count) { return }
   r.drop(at)
   r.set(i, r.with(o, [r.use(o, 0), count]))
+}
+
+// CRC32 with a word of input reads just the low 32 bits of its running checksum.
+positional fn checksum(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if o.code != .checksum or o.uses != 2 { return }
+  let at = giver(&r, i, r.use(o, 0)) else { return }
+  let cut = r.at(at)
+  if not cuts(cut) or cut.uses != 1 { return }
+  let whole = r.use(cut, 0)
+  if whole.value < 0 or is_written(&r, at, i, whole) { return }
+  r.drop(at)
+  r.set(i, r.with(o, [whole, r.use(o, 1)]))
 }
 
 // ---- loads

@@ -14,6 +14,7 @@ import Checking
 import Handed
 import Imports
 import Kinds
+import Lanes
 import Numbers
 import Operators
 import Pir
@@ -45,6 +46,52 @@ export positional fn address(c: &Checking.Checking, symbol: u32) -> Checking.Fou
   let row = Pir.Step(op = .address, symbol = symbol)
   let value = c.draft.put(row, c.draft.code.no_values(), Pir.single(kind = .ptr), Bounds.any, c.labels.p)
   return c.value(value, c.plain(.ptr), c.draft.code.maker(value))
+}
+
+/// Whether [a] and [b], of one type, are the same.
+export positional fn members(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
+  let one = Records.held(&c, a)
+  let two = Records.held(&c, b)
+  var same = nested_equal(&c, one, two, node) else Checking.Found()
+  // Nothing is known of an answer that took work which only its own code may do.
+  same.fresh = same.fresh and Records.is_eager(&c, one) and Records.is_eager(&c, two)
+  return same
+}
+
+positional fn nested_equal(
+  c: &Checking.Checking,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  if a.gives != .parts { return Numbers.compared(&c, .equal, a, b, node) }
+  if c.row(a.type).is.form == .view {
+    let x = stack(Side(seen = Places.seen(&c, a)))
+    let y = stack(Side(seen = Places.seen(&c, b)))
+    x.seen.is_kept = not Records.is_eager(&c, a)
+    y.seen.is_kept = not Records.is_eager(&c, b)
+    return same(&c, &x, &y, node)
+  }
+  if c.row(a.type).is.form == .reference { c.stop(.comparing_what_views_show, node) }
+  if Lanes.is_one(&c, a) { return Lanes.equal(&c, Checking.Found(), a, b, node) }
+  if c.row(a.type).is.form != .record { return Records.compared(&c, .equal, a, b) }
+  var all = Checking.Found()
+  var at: u32 = 0
+  for one in c.members(a.type) {
+    let span = Spans.Span(at = at, count = Records.leaves(&c, one.type).count)
+    let own = Records.Member(type = Records.said(&c, one.type), leaves = span)
+    let x = Records.part(&c, a, own)
+    let y = Records.part(&c, b, own)
+    wrap(at += own.leaves.count)
+    if Lanes.is_one(&c, x) {
+      all = Lanes.equal(&c, all, x, y, node)
+      continue
+    }
+    let same = nested_equal(&c, x, y, node) else Checking.Found()
+    if not c.goes_on() { return Checking.Found() }
+    all = if all.gives == .nothing then same else Numbers.joined(&c, .bits_and, all, same)
+  }
+  return all
 }
 
 /// The condition that [one] and [two] show the same.

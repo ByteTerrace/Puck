@@ -22,10 +22,6 @@ import Texts
 
 const nowhere: u32 = Pir.nowhere
 
-/// The functions of `Hashes` that a [Pir.Op.hash_values] calls, by their names where modules are linked.
-export const hash_start: [u8] = "Hashes.start"
-export const hash_fold: [u8] = "Hashes.fold_word"
-
 /// Where a step of a module was made: the module, by the number that who added it gave, and the step's own mark there.
 export struct Origin { module: u32 = 0 mark: u32 = 0 }
 
@@ -331,17 +327,15 @@ export positional fn put_named(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body,
     }
   }
   if step.op == .hash_values {
-    c.room.push(&to, hashes(&c.rows, &m, hash_start))
-    c.room.push(&to, hashes(&c.rows, &m, hash_fold))
+    c.room.push(&to, hash_step(&c.rows, &m))
   }
 }
 
-/// The function [name] of `Hashes`, by its bare name where [m] is that module.
-export positional fn hashes(room: &Supplies.Supply, m: &Pir.Module, name: [u8]) -> u32 {
+/// The function that [Pir.Op.hash_values] calls, by its bare name in its own module.
+export positional fn hash_step(room: &Supplies.Supply, m: &Pir.Module) -> u32 {
+  let name = "MulCrc.fold_word"
   if let there = Pir.find(of = &m, name = name) { return there }
-  let bare = name[7..] else name
-  if Pir.text(of = &m, symbol = m.name) == "Hashes" { return symbol_in(&room, &m, bare) }
-  return symbol_in(&room, &m, name)
+  return symbol_in(&room, &m, if Pir.text(of = &m, symbol = m.name) == "MulCrc" then "fold_word" else name)
 }
 
 /// The place of each function in [m] by its symbol, counted from 1. A symbol that names none has 0.

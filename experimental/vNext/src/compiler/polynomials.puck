@@ -8,7 +8,6 @@ module Polynomials
 import Arenas
 import Circuits
 import Lists
-import Sorts
 import Spans
 import Supplies
 
@@ -203,11 +202,7 @@ export positional fn low(s: &Sums, c: &Circuits.Circuit, word: Spans.Span, count
       }
     }
     if mine.count == 0 { continue }
-    let _ = Sorts.sort_with_scratch(
-      items = mine.used(),
-      scratch = s.room.zeros(2 * u64(mine.count)),
-      less = (a, b) { a < b },
-    )
+    s.room.sort(items = mine.used(), less = (a, b) { a < b })
     add(&s, &of, s.room.put_all(&s.parts, mine.used()), one.times)
   }
   of.plus = wrap(of.plus + own.plus)

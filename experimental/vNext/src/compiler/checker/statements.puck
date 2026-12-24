@@ -1564,6 +1564,8 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   c.fails = true
   let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
   c.fails = fails
+  // The blocks belong to the call, before the other path can leave or change a captured name.
+  hand_over(&c)
   if found.gives != .nothing { TellTypes.unasked(&c, node, other, found) }
   if c.checks.count > wrap(from + 1) { c.stop(.call_where_several_things_can_fail, node) }
   if not c.goes_on() { return }

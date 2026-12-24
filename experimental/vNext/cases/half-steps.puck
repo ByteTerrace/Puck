@@ -1,0 +1,24 @@
+module HalfSteps
+
+// The low bit of the result decides which way a half step rounds.
+fn times(x: i64) -> i64 {
+  let answer: fixed64 = from_raw(x) * from_raw(32768)
+  return raw(answer)
+}
+
+fn over(x: i64) -> i64 {
+  let answer: fixed64 = from_raw(x) / 2
+  return raw(answer)
+}
+
+fn unit(x: i64) -> i64 {
+  let answer: unit64 = unit_from_raw(x) * unit_from_raw(2305843009213693952)
+  return raw(answer)
+}
+
+example {
+  times(x = 1) == 0 and times(x = 3) == 2 and times(x = 5) == 2
+  over(x = -1) == 0 and over(x = -3) == -2 and over(x = -5) == -2
+  unit(x = 1) == 0 and unit(x = 3) == 2 and unit(x = -5) == -2
+  unit(x = least(i64)) == -2305843009213693952 * 2
+}

@@ -10,3 +10,6 @@ example {
   size(Entry(u64, u8)) == 16
   table(count = 3) == 48
 }
+
+fn bytes(items: [T]) -> u64 where T in zeroed { return size(items) }
+example { bytes(items = stack([u64; 8])) == 64 }

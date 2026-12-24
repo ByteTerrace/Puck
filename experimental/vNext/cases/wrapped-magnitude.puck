@@ -1,0 +1,14 @@
+module WrappedMagnitude
+
+fn magnitude(x: i128) -> i128 { return wrap(abs(x)) }
+fn long(x: i256) -> i256 { return wrap(abs(x)) }
+fn wider(x: i32) -> i64 { return wrap(i64(abs(x))) }
+
+example {
+  magnitude(x = least(i128)) == least(i128)
+  magnitude(x = -greatest(i128)) == greatest(i128)
+  long(x = least(i256)) == least(i256)
+  long(x = -greatest(i256)) == greatest(i256)
+  long(x = 3) == 3
+  wider(x = least(i32)) == 2147483648
+}

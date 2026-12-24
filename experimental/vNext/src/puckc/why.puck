@@ -90,6 +90,8 @@ positional fn compile(m: &Shell.Shell, path: [u8], out: [u8], p: &Program) -> bo
   p.part = nowhere
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
+  // The program as written comes first: it tells what is wrong, also of a line with `=>`, which the code with marks
+  // settles none of ([Settled.is_needed]).
   if not check(&m, &l, &p.plain, path) or Messages.say(&m, &p.plain) { return false }
   p.noted.asked = .explained | .waits | .signatures
   if not check(&m, &l, &p.noted, path) or Messages.say(&m, &p.noted) { return false }

@@ -11,7 +11,6 @@ import Lists
 import Measured
 import Often
 import Shell
-import Sorts
 import Symbols
 import Usage
 import Views
@@ -138,7 +137,6 @@ positional fn tell(
   let r = &g.room
   let all = &g.all.used()
   let found: &[u32] = r.zeros(length(all))
-  let scratch: &[u32] = r.zeros(2 * length(all))
   var count: u64 = 0
   var bytes: u64 = 0
   for k in 0..length(all) {
@@ -150,7 +148,7 @@ positional fn tell(
   }
   let rows = &found[0..count] else { return }
   let none_there = stack(Measured.Fact)
-  let _ = Sorts.sort_with_scratch(items = &rows, scratch = &scratch, less = (x, y) {
+  r.sort(items = &rows, less = (x, y) {
     is_before(&all[x] else &none_there, &all[y] else &none_there, column)
   })
   a.say(Columns.grouped(&r, count))

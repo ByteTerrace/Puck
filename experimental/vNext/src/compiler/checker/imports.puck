@@ -55,11 +55,11 @@ export positional fn owner_of(c: &Checking.Checking, name: [u8]) -> u32 {
 }
 
 /// Reads the interfaces of the modules that are imported, and of those that declare the types in these. `==` of two
-/// views calls a function of `Views`, `hash` those of `Hashes`, and a population those of `Populations`, which nobody
-/// has to import for that.
+/// views calls a function of `Views`, `hash` one of `MulCrc`, and a population those of `Populations`, which nobody has
+/// to import for that.
 export positional fn read(c: &Checking.Checking) {
   if c.is_shown("Views") { see(&c, c.name("Views")) }
-  if c.is_shown("Hashes") { see(&c, c.name("Hashes")) }
+  if c.is_shown("MulCrc") { see(&c, c.name("MulCrc")) }
   if c.is_shown("Populations") { see(&c, c.name("Populations")) }
   var at: u32 = 0
   while at < c.modules.count and c.goes_on() bound greatest(u32) {

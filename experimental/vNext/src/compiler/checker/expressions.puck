@@ -1077,6 +1077,23 @@ positional fn find(text: [u8]) -> Pir.Op { return sign(text).op }
 
 positional fn compares(op: Pir.Op) -> bool { return u8(op) >= u8(Pir.Op.equal) and u8(op) <= u8(Pir.Op.at_least) }
 
+// The sign belongs to the least literal. Its magnitude alone need not fit, even inside a wrap or a sat.
+positional fn least_literal(c: &Checking.Checking, inner: u32) -> Checking.Found? {
+  if c.kind(inner) != .Number { return none }
+  let token = c.word(inner, 0)
+  let end = Words.digits_of(number = token)
+  let kind = Kinds.named(text = token[end..]) else .none
+  if kind.is_integer() and kind.is_signed() {
+    if let n = Texts.parse_grouped(text = token[0..end]) {
+      if n == 1u256 << (8 * max(kind.bytes(), 1) - 1) { return c.number(kind, Bounds.full(kind).low, c.draft.here()) }
+    }
+  }
+  if length(token) >= 64 and Texts.parse_grouped(text = token) == 1u256 << 255 {
+    return c.number(.none, least(i256), c.draft.here())
+  }
+  return none
+}
+
 positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let inner = c.part(node, 0)
   let text = c.word(node, 0)
@@ -1095,28 +1112,11 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   if text == "~" { own.is_alone = false }
   own.type = part_type(&c, own)
   let before = c.draft.here()
-  if text == "-" and c.kind(inner) == .Number {
-    // The sign belongs to a signed literal. Its magnitude alone need not fit.
-    let token = c.word(inner, 0)
-    let end = Words.digits_of(number = token)
-    let kind = Kinds.named(text = token[end..]) else .none
-    if kind.is_integer() and kind.is_signed() {
-      if let n = Texts.parse_grouped(text = token[0..end]) {
-        if n == 1u256 << (8 * max(kind.bytes(), 1) - 1) { return c.number(kind, Bounds.full(kind).low, before) }
-      }
-    }
-    if length(token) >= 64 and Texts.parse_grouped(text = token) == 1u256 << 255 {
-      return c.number(.none, least(i256), before)
-    }
-  }
+  if text == "-" { if let value = least_literal(&c, inner) { return value } }
   let a = if_there(&c, expression(&c, inner, own))
   if text == "-" and want.mode == .proved and a.gives == .number and a.kind.is_integer() and is_known(&c, inner) {
-    if a.upper != 0 {
-      if c.pattern(a) == least(i256) { return c.number(.none, least(i256), a.after) }
-      return TellTypes.wrong(&c, node, .R001, "This negative number is below `least(i256)`.")
-    }
-    if a.range.low == least(i256) { return c.number(.u256, least(i256), a.after) }
-    return at_home(&c, c.number(.none, sat(0 - a.range.low), a.after), a.kind)
+    let turned = Natives.opposite(&c, a, node)
+    return if turned.kind == .u256 or a.upper != 0 then turned else at_home(&c, turned, a.kind)
   }
   if Lanes.is_one(&c, a) {
     if text == "-" { return Lanewise.opposite(&c, a, before, want, node) }
@@ -1160,8 +1160,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   // The opposite of a whole zero is another number where the place takes one with a floating point.
   if a.gives == .whole and a.range.low == 0 and want.kind.is_float() { return never(&c, .floats, node) }
   if a.gives == .whole {
-    if a.range.low == least(i256) { return c.number(.u256, least(i256), a.after) }
-    var turned = c.number(.none, sat(0 - a.range.low), a.after)
+    var turned = Natives.opposite(&c, a, node)
     turned.digits = a.digits
     return turned
   }
@@ -1576,7 +1575,7 @@ positional fn compared(c: &Checking.Checking, op: Pir.Op, left: u32, right: u32,
     if Enums.is_choice(&c, one.type) {
       return if is_turned then Records.compared(&c, op, two, one) else Records.compared(&c, op, one, two)
     }
-    let same = Records.equal(&c, one, two, node)
+    let same = Alike.members(&c, one, two, node)
     if not c.goes_on() { return Checking.Found() }
     return if op == .equal then same else Numbers.joined(&c, .complement, same, Checking.Found())
   }
@@ -1731,12 +1730,13 @@ positional fn maybe_equal(
     // The type of what it is compared with is the bare one, whatever limits the function states.
     let to = Checking.Said(type = Lanes.bare(&c, of.type))
     let two = Records.held(&c, fitted(&c, right, to))
-    if Records.is_early(&c, two) {
+    // When the result is absent there are no views in it that may be read.
+    if Records.is_early(&c, two) and c.row(of.type).traits & .holds_view == .none {
       c.draft.hoist(drawless(&c, Counts.shut(&c, outer), node))
-      let same = if c.goes_on() then Records.equal(&c, of, two, node) else Checking.Found()
+      let same = if c.goes_on() then Alike.members(&c, of, two, node) else Checking.Found()
       return if c.goes_on() then both_say(&c, op, Numbers.joined(&c, .bits_and, own.there, same)) else same
     }
-    let same = Operators.held(&c, Records.equal(&c, of, two, node))
+    let same = Operators.held(&c, Alike.members(&c, of, two, node))
     let region = Counts.shut(&c, outer)
     c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, known), Learned.Kept())
     if not c.goes_on() { return Checking.Found() }
@@ -2736,7 +2736,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if not takes(&c, row, count, c.part(node, 1)) { return TellCalls.built_in_names(&c, node, row) }
   let outer = c.cuts
   c.cuts = outer and of.passes
-  var own = if want.is_low then proved(want) else want
+  var own = if want.is_low and of.does != .absolute then proved(want) else want
   own.several = false
   own.exact = want.exact and not want.is_alone
   own.is_alone = false
@@ -2935,8 +2935,10 @@ positional fn native(
     direction { return Lanewise.direction(&c, laned(&c, first, Checking.Want()), node) }
     absolute {
       if let known = exact_call(&c, of, node, want) { return known }
-      let a = laned(&c, first, want)
-      return if Lanes.is_one(&c, a) then Lanewise.absolute(&c, a, node) else Natives.absolute(&c, a, want, node)
+      // Only the magnitude wraps. Its operand must still have the right sign.
+      let a = laned(&c, first, if want.is_low then proved(want) else want)
+      return if Lanes.is_one(&c, a) then Lanewise.absolute(&c, a, want.mode, node)
+          else Natives.absolute(&c, a, want, node)
     }
     end, bits { return Natives.told(&c, of, c.number_named(first), node) }
     ones { return Natives.counted(&c, of.op, expression(&c, first, Checking.Want()), want, node) }
@@ -3676,11 +3678,18 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
   let is_less = c.kind(inner) == .Unary and c.word(inner, 0) == "-"
   if is_less or (c.kind(inner) == .Invoke and c.built_in(inner).does == .absolute) {
     let of = if is_less then c.part(inner, 0) else argument(&c, inner, 0)
+    if is_less {
+      if let value = least_literal(&c, of) { if value.kind != .none { return value } }
+    }
     let from = c.draft.here()
-    let a = laned(&c, of, Checking.Want(type = want.type, kind = want.kind, several = true))
+    var a = laned(&c, of, Checking.Want(type = want.type, kind = want.kind, several = true))
     if not c.goes_on() { return a }
     if Lanes.is_one(&c, a) { return turned_lanes(&c, a, is_less, from, inner, node) }
     if is_untyped(&c, of) { return TellTypes.needs_width(&c, node, of, want.kind) }
+    if a.gives == .whole {
+      let named = named_in(&c, of)
+      if named.is_integer() { a = Numbers.settled(&c, a, named, of) }
+    }
     if Numbers.is_bare(a) or not a.kind.is_integer() { return never(&c, .sat_of_other_values, node) }
     let zero = c.number(a.kind, 0, from)
     if not a.kind.is_signed() {
@@ -3755,7 +3764,8 @@ positional fn turned_lanes(
   let even = if c.range(one).low > full.low then a
       else Lanewise.operated(&c, .greatest, a, c.number(one.kind, sat(0 - full.high), from), Checking.Want(), node)
   if not c.goes_on() { return Checking.Found() }
-  return if is_less then Lanewise.opposite(&c, even, from, Checking.Want(), node) else Lanewise.absolute(&c, even, node)
+  return if is_less then Lanewise.opposite(&c, even, from, Checking.Want(), node)
+      else Lanewise.absolute(&c, even, .proved, node)
 }
 
 /// Whether no part of [node] has a type of its own: `(if x > 0 then 1 else 2) + most`, after `const most = 3`.
@@ -3923,20 +3933,31 @@ positional fn low_of(
   mark: Learned.Mark,
   args: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
-  if place.is_integer() and c.why == .operands_of_one_type {
-    // Operands that meet in no type of their own do in that of the place, of which their low bits are enough.
+  // A bare sum may pass the last number of i256. Work out the low bits from its parts, so a division
+  // or a right shift inside still gets its full operand.
+  var width: Kinds.Kind = .none
+  if c.why == .more_than_256_bits {
+    width = named_in(&c, node)
+    // A conversion inside the wrap names a width even when all its operands are bare.
+    if width == .none and place.is_integer() and c.kind_named(at) == place { width = place }
+    if width == .none and c.built_in(at).does == .wrap and is_untyped(&c, node) {
+      c.why = .none
+      return TellTypes.needs_width(&c, at, node, place)
+    }
+  }
+  if (place.is_integer() and c.why == .operands_of_one_type) or width.is_integer() {
     c.why = .none
     c.draft.region = region
     let _ = c.learned.leave(&c.draft, mark)
     c.args.truncate(args)
-    return low(&c, node, place)
+    return low(&c, node, if place == .none then width else place)
   }
   if not c.goes_on() { return own }
   if Numbers.is_bare(own) {
     let inner = ungrouped(&c, node)
-    if place == .none {
+    if place == .none or c.built_in(at).does == .wrap {
       let named = named_in(&c, node)
-      if named != .none { return low(&c, node, named) }
+      if named != .none { return low(&c, node, if place == .none then named else place) }
     }
     if c.built_in(at).does == .wrap { return TellTypes.needs_width(&c, at, inner, place) }
     return if own.gives == .fraction then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
@@ -4023,6 +4044,7 @@ positional fn nested_low(
     }
   }
   if what == .Unary and c.word(node, 0) == "-" {
+    if let value = least_literal(&c, c.part(node, 0)) { return cut(&c, value, kind) }
     let a = low(&c, c.part(node, 0), kind)
     if not c.goes_on() { return a }
     return Numbers.operate(&c, .subtract, c.number(kind, 0, a.after), a, wraps, node)
@@ -4038,7 +4060,9 @@ positional fn nested_low(
     // `wrap`, what it takes keeps its own.
     let one = cutting(&c, argument(&c, node, 0), Checking.Want(exact = not c.is_alone))
     if not c.goes_on() { return one }
-    return cut(&c, Natives.absolute(&c, one, Checking.Want(exact = true), node), kind)
+    // At the same width or below, the least number can keep its bits. A wider place needs its positive magnitude.
+    let mode = if kind.bytes() <= one.kind.bytes() then Pir.Mode.wrap else Pir.Mode.proved
+    return cut(&c, Natives.absolute(&c, one, Checking.Want(exact = true, mode = mode), node), kind)
   }
   if what == .Conditional { return arms(&c, node, Checking.Want(type = c.plain(kind), kind = kind), kind) }
   return cut(&c, cutting(&c, node, Checking.Want(exact = true, is_alone = c.is_alone)), kind)

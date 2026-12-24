@@ -29,6 +29,7 @@ import Lists
 import Maps
 import Memory
 import Rings
+import Trials
 
 /// A buffer, and the source that gives what does not fit into it.
 export struct Buffer {
@@ -99,7 +100,7 @@ property(seed: u64, bytes: u32 in 0..=2048, steps: u32 in 0..=200) {
   let right_ring = stack(Rings.Ring(u32))
 
   for i in 0..steps {
-    let draw = hash(wrap(seed + i))
+    let draw = Trials.splitmix64(seed = seed, index = i)
     let key: u32 = (draw >> 8) % 64
     let kind = draw % 8
     if kind < 2 {

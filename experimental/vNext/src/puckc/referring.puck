@@ -198,7 +198,9 @@ positional fn sorted(a: &Answers.Answer, all: &Lists.List(u64)) {
   let ids: &[u32] = a.table.room.zeros(all.count)
   let room: &[u64] = a.table.room.zeros(all.count)
   let others: &[u32] = a.table.room.zeros(all.count)
-  let _ = Sorts.sort_by_key(keys = all.used(), ids = &ids, room = &room, room_ids = &others)
+  let keys = &all.used()
+  if length(ids) != length(keys) or length(room) < length(keys) or length(others) < length(keys) { return }
+  Sorts.sort_by_key(keys = keys, ids = &ids, room = &room, room_ids = &others)
 }
 
 positional fn link_places(a: &Answers.Answer, j: &Job) {
@@ -499,9 +501,8 @@ positional fn summary(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) -> 
 // The numbers from 0 to before [count] in the order of [less].
 fn ordered(a: &Answers.Answer, count: u64, less: fn(a: u32, b: u32) -> bool) -> [u32] {
   let all: &[u32] = a.table.room.zeros(count)
-  let scratch: &[u32] = a.table.room.zeros(2 * length(all))
   for k in 0..length(all) { all[k] = wrap(u32(k)) }
-  let _ = Sorts.sort_with_scratch(items = &all, scratch = &scratch, less = (x, y) { less(a = x, b = y) })
+  a.table.room.sort(items = &all, less = (x, y) { less(a = x, b = y) })
   return all
 }
 

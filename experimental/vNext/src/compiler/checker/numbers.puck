@@ -363,7 +363,9 @@ positional fn worked(
     return fold_unsigned(&c, op, want.mode, a, b, node)
   }
   // The least number of a signed type has no opposite there.
-  let flips = own.divides and kind.is_signed() and x.low == full.low and y.low <= -1 and y.high >= -1
+  // The four-word remainder is taken on unsigned magnitudes. No signed quotient has to fit.
+  let needs_quotient = op == .divide or (op == .remainder and kind != .i256)
+  let flips = needs_quotient and kind.is_signed() and x.low == full.low and y.low <= -1 and y.high >= -1
   if flips and not want.exact and not c.spreads {
     return TellMath.division(&c, node, a)
   }
@@ -377,7 +379,7 @@ positional fn worked(
           and c.learned.has_room(&c.draft, a.value, y.low))
   if want.exact and want.mode == .proved and not c.tries and (flips or not fits) {
     let all = if flips then made.join(Bounds.exactly(sat(0 - full.low))) else made
-    let may_grow = grows(want, a.kind, b.kind)
+    let may_grow = grows(want, a.kind, b.kind) or (flips and (op == .remainder or c.fails))
     var wide = wider(kind.is_signed(), x.join(y).join(all), may_grow)
     if wide == .none and may_grow and op == .multiply and Bounds.fits(op, made, .u256, x, y) { wide = .u256 }
     if wide == .none and want.is_sum and not flips { return Longs.sum(&c, op, a, b, node) }
@@ -453,8 +455,9 @@ positional fn worked(
   return Operators.put(&c, what, reads, p, q)
 }
 
-// Unlike range arithmetic, a fold must keep every bit.
-positional fn result(op: Pir.Op, mode: Pir.Mode, x: u256, y: u256) -> u256? {
+// A product can pass the last signed number even for two u128 operands. Keep the low bits or stop at the
+// ends of 256 bits first. Cutting again to a narrower type then gives the same answer as cutting once.
+positional fn arithmetic(op: Pir.Op, mode: Pir.Mode, x: T, y: T) -> T? where T in i256, u256 {
   if op == .add {
     if mode == .wrap { return wrap(x + y) }
     if mode == .saturate { return sat(x + y) }
@@ -470,6 +473,12 @@ positional fn result(op: Pir.Op, mode: Pir.Mode, x: u256, y: u256) -> u256? {
     if mode == .saturate { return sat(x * y) }
     return x * y else none
   }
+  return none
+}
+
+// Unlike range arithmetic, a fold must keep every bit.
+positional fn result(op: Pir.Op, mode: Pir.Mode, x: u256, y: u256) -> u256? {
+  if op == .add or op == .subtract or op == .multiply { return arithmetic(op, mode, x, y) }
   if op == .divide and y != 0 { return x / y }
   if op == .remainder and y != 0 { return x % y }
   if op == .shift_left and y < 256 { return x << y }
@@ -512,13 +521,20 @@ positional fn folded(
   if op == .shift_left and a.kind == .i256 and b.range.low >= 0 and b.range.low < 256 {
     return c.number(.i256, a.range.low << b.range.low, b.after)
   }
-  let made = Bounds.number(op, a.range.low, b.range.low) else {
+  var made: i256 = 0
+  var past = false
+  if let value = Bounds.number(op, a.range.low, b.range.low) {
+    made = value
+  } else if let value = arithmetic(op, mode, a.range.low, b.range.low) {
+    made = value
+    past = true
+  } else {
     return TellTypes.wrong(&c, node, .R001, "This result is outside the range of `i256`.")
   }
   let full = Bounds.full(a.kind)
   let kept = if mode == .saturate then min(max(made, full.low), full.high) else Bounds.cyclic(a.kind, made)
   var found = c.number(a.kind, kept, b.after)
-  found.is_cut = mode == .saturate and kept != made
+  found.is_cut = mode == .saturate and (past or kept != made)
   return found
 }
 
@@ -916,8 +932,8 @@ export positional fn counted(c: &Checking.Checking, op: Pir.Op, a: Checking.Foun
   let most = i256(Operators.width(a.kind))
   let some = range.excludes_zero()
   let least_bits = i256(Limbs.length_of(if some then max(range.low, 1) else max(range.low, 0)))
-  // The greatest of `u256` stands for all that are more than is worked with here.
-  let most_bits = if range.high == greatest(i256) then most else i256(Limbs.length_of(max(range.high, 0)))
+  // The last number of `i256` has 255 bits. Only a range that goes on can have the next bit too.
+  let most_bits = if range.goes_on(a.kind) then most else i256(Limbs.length_of(max(range.high, 0)))
   let made = if op == .count_ones then Bounds.between(if some then 1 else 0, most_bits)
       else if op == .leading_zeros then Bounds.between(most - most_bits, most - least_bits)
       else Bounds.between(0, if some then most_bits - 1 else most)

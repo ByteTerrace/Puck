@@ -8,7 +8,6 @@ import Lists
 import Os
 import Pages
 import Paths
-import Sorts
 import Supplies
 import Texts
 import Views
@@ -194,12 +193,7 @@ export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.Lis
 
 /// Sorts [paths] by their bytes.
 export positional fn sort_paths(m: &Shell, paths: &[Path]) {
-  let scratch: &[u32] = m.room.zeros(2 * length(paths))
-  let _ = Sorts.sort_with_scratch(
-    items = &paths,
-    scratch = &scratch,
-    less = (a, b) { Views.is_less(a = a.text, b = b.text) },
-  )
+  m.room.sort(items = &paths, less = (a, b) { Views.is_less(a = a.text, b = b.text) })
 }
 
 /// [path] from the root on, without `.` and `..`, with `/` between its parts.

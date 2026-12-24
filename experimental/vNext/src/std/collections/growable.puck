@@ -38,11 +38,12 @@ module Growable
 import Arenas
 import Bits
 import Indexes
+import Lists
+import Maps
 import Memory
 import Rings
 import Sets
-import Lists
-import Maps
+import Trials
 import Views
 
 // The least capacity that a list gets at first, and the least slots that an index gets.
@@ -56,7 +57,7 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
   let have = length(own.memory)
   if least <= have { return true }
   // Twice the capacity, so that pushes copy in all no more than twice what they bring.
-  let stays = from.stays_from != 0 and have >= from.stays_from
+  let stays = from.stays_from != 0 and size(own.memory) >= from.stays_from
   let wanted = max(least, if stays then have + have / 8 else have * 2, first_capacity)
   let more = room([T; wanted], &from, own.memory) else {
     // Near the end of an arena, what is needed may still fit.
@@ -190,7 +191,7 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
   let text = stack(Lists.List(u8))
   let plain = stack(Lists.List(memory = stack([u8; 1800])))
   for i in 0..steps {
-    let draw = hash(wrap(seed + i))
+    let draw = Trials.splitmix64(seed = seed, index = i)
     let kind = draw % 16
     let item = Pair(key = draw, at = i, kind = 7)
     let at = u32((draw >> 32) % (u64(whole.count) + 1))
@@ -358,7 +359,7 @@ property(seed: u64, steps: u32 in 0..=200, bytes: u32 in 0..=4096) {
   var left: u32 = 0
   var came: u32 = 0
   for i in 0..steps {
-    let draw = hash(wrap(seed + i))
+    let draw = Trials.splitmix64(seed = seed, index = i)
     if draw % 8 < 5 {
       let was = ring
       let n = length(ring.memory)
@@ -579,7 +580,7 @@ property(seed: u64, steps: u32 in 0..=400, bytes: u32 in 0..=16384) {
   let set = stack(Sets.Set(u32))
   let held = stack([bool; 200])
   for i in 0..steps {
-    let draw = hash(wrap(seed + i))
+    let draw = Trials.splitmix64(seed = seed, index = i)
     let key: u32 in 0..200 = (draw >> 32) % 200
     if draw % 8 == 0 {
       set.swap_remove(key) == held[key]
@@ -608,7 +609,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
   arena.source.secret = seed
   let seen = stack([bool; 300])
   for i in 0..steps {
-    let draw = hash(wrap(seed + i))
+    let draw = Trials.splitmix64(seed = seed, index = i)
     let key: u32 in 0..300 = (draw >> 32) % keys
     let kind = draw % 16
     var fits = true

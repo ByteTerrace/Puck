@@ -12,12 +12,12 @@
 module PirText
 import Arenas
 import Growable
-import Hashes
 import Indexes
 import Kinds
 import Lists
 import Literals
 import Memory
+import MulCrc
 import Pir
 import Spans
 import Steps
@@ -460,7 +460,7 @@ positional fn is_named(s: &Scribe, number: u32, name: [u8]) -> bool {
 positional fn known(s: &Scribe, name: [u8]) -> u32 {
   let first = s.function.values.at
   let found = s.names.find(
-    hash = (seed) { Hashes.of_text(text = name, seed = wrap(seed + s.order)) },
+    hash = (seed) { MulCrc.hash(data = name, seed = wrap(seed + s.order)) },
     same = (number) { is_named(&s, number, name) },
   ) else {
     return Pir.nowhere
@@ -515,7 +515,7 @@ positional fn define(s: &Scribe, number: u32, step: u32, region: u32) {
   }
   let found = Growable.find_or_insert(
     into = &s.names,
-    hash = (seed) { Hashes.of_text(text = name, seed = wrap(seed + s.order)) },
+    hash = (seed) { MulCrc.hash(data = name, seed = wrap(seed + s.order)) },
     number = own,
     same = (n) { is_named(&s, n, name) },
     from = &s.from,
