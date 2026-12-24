@@ -1,10 +1,13 @@
 /// The word that a misspelt one most likely means. The words to choose from stand in one text with a space between
-/// them, as in "let var", or the caller goes through its own table and keeps what is [closer].
+/// them, as in "let var", or they are a list, or the caller goes through its own table and keeps what is [closer]. A
+/// name that somebody gave, such as that of a function or a member, is held to stricter bounds: offer each to a
+/// [Closest].
 module Near
 import Views
 
-// A longer word is near nothing.
-const longest: u32 = 24
+// A longer word is near nothing, and a longer name.
+const longest_word: u32 = 24
+const longest_name: u32 = 64
 
 /// Returns where the word ends that begins at [from] in [words].
 export positional fn end_of(words: [u8], from: u64) -> u64 where from <= length(words)
@@ -28,24 +31,27 @@ export positional fn holds(words: [u8], word: [u8]) -> bool {
 }
 
 // The distance of [a] and [b] in single edits, where two neighbours that changed places count as one (restricted
-// Damerau-Levenshtein).
+// Damerau-Levenshtein). Only the row that is filled and the two above it are kept.
 positional fn distance(a: [u8], b: [u8]) -> u32 {
-  if length(a) > longest or length(b) > longest { return Views.most }
-  let steps = stack([[u32; longest + 1]; longest + 1])
+  if length(a) > longest_name or length(b) > longest_name { return Views.most }
+  let steps = stack([[u32; longest_name + 1]; 3])
   for i in 0..=length(a) {
+    let row = i % 3
+    let above = (i + 2) % 3
+    let higher = (i + 1) % 3
     for j in 0..=length(b) {
       var least = max(i, j)
       if i > 0 and j > 0 {
         let change: u32 = if a[i - 1] == b[j - 1] then 0 else 1
-        least = min(least, min(steps[i - 1][j - 1] + change, min(steps[i - 1][j], steps[i][j - 1]) + 1))
+        least = min(least, min(steps[above][j - 1] + change, min(steps[above][j], steps[row][j - 1]) + 1))
         if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1] {
-          least = min(least, steps[i - 2][j - 2] + 1)
+          least = min(least, steps[higher][j - 2] + 1)
         }
       }
-      steps[i][j] = least
+      steps[row][j] = least
     }
   }
-  return steps[length(a)][length(b)]
+  return steps[length(a) % 3][length(b)]
 }
 
 // How many bytes the two have in common at their start.
@@ -58,6 +64,7 @@ positional fn shared(a: [u8], b: [u8]) -> u64 {
 /// what is at most a third of the longer of the two in single edits away, or one. Among equals the one that shares the
 /// longest start with it is closer, and then the first by its bytes.
 export positional fn closer(word: [u8], a: [u8], b: [u8]) -> bool {
+  if length(word) > longest_word or length(a) > longest_word { return false }
   let away = distance(word, a)
   if away > max(1, max(length(word), length(a)) / 3) { return false }
   if b == "" or away != distance(word, b) { return b == "" or away < distance(word, b) }
@@ -77,6 +84,93 @@ export positional fn nearest(word: [u8], words: [u8]) -> [u8] {
   return best
 }
 
+/// Does what [nearest] does, where the words are a list and not one text.
+export positional fn nearest_of(word: [u8], words: [[u8]]) -> [u8] {
+  var best: [u8] = ""
+  for one in words { if closer(word, one, best) { best = one } }
+  return best
+}
+
+/// The name that [word], which is not known, most likely means, where the names to choose from are offered one at a
+/// time:
+///
+///     let best = stack(Near.Closest(word = asked))
+///     for one in names { best.offer(one) }
+///
+/// [name] is that name, or no text, and [edits] is how far it lies from [word].
+export struct Closest { word: [u8] name: [u8] = "" edits: u32 = 3 }
+
+/// Keeps [name] in [best] if it can be what was meant, and more likely than what is there. It can be meant if both have
+/// 2 to 64 bytes and are not the same, and are one single edit apart, or two where the shorter has 4 bytes or more. The
+/// edits are at most half as many as the bytes of the longer. Of two that are as far, the one offered first stays.
+export positional fn offer(best: &Closest, name: [u8]) {
+  let word = best.word
+  let short = min(length(word), length(name))
+  if short <= 1 or word == name { return }
+  let edits = distance(word, name)
+  let most: u32 = if short <= 3 then 1 else 2
+  if edits > most or 2 * u64(edits) > max(length(word), length(name)) or edits >= best.edits { return }
+  best = Closest(word = word, name = name, edits = edits)
+}
+
+// Whether [b] is [a] with one byte changed, added or left out, or with two neighbours that changed places.
+fn is_one_edit(a: [u8], b: [u8]) -> bool {
+  let is_first = length(a) <= length(b)
+  let short = if is_first then a else b
+  let long = if is_first then b else a
+  if length(short) == length(long) {
+    let at = first(for i in 0..length(short) where short[i] != long[i]) else { return false }
+    let others = count(for i in 0..length(short) where short[i] != long[i])
+    if others == 1 { return true }
+    return others == 2 and at + 1 < length(short) and short[at] == long[at + 1] and short[at + 1] == long[at]
+  }
+  if length(long) != length(short) + 1 { return false }
+  return any(for out in 0..length(long) {
+    all(for i in 0..length(short) { short[i] == long[i + (if i < out then 0 else 1)] })
+  })
+}
+
+// Names of up to 3 letters are meant just where they are one edit apart, and of two the first stays.
+property(letters: u32, n: u32 in 0..=3, m: u32 in 0..=3, k: u32 in 0..=3) {
+  let room = stack([u8; 9])
+  for i in 0..9 { room[i] = 'a' + ((letters >> (2 * i)) & 3) }
+  let word = room[0..n]
+  let one = room[3..3 + m]
+  let two = room[6..6 + k]
+  let is_one = n > 1 and m > 1 and is_one_edit(a = word, b = one)
+  let is_two = n > 1 and k > 1 and is_one_edit(a = word, b = two)
+  let best = stack(Closest(word = word))
+  best.offer(one)
+  best.offer(two)
+  best.name == (if is_one then one else if is_two then two else word[0..0])
+}
+
+// The name that stays when those of [names] are offered to [word] in their order.
+fn stays(word: [u8], names: [[u8]]) -> [u8] {
+  let best = stack(Closest(word = word))
+  for one in names { best.offer(one) }
+  return best.name
+}
+
+example {
+  stays(word = "lenght", names = ["length"]) == "length"
+  stays(word = "cuont", names = ["account", "count"]) == "count"
+  // Two edits reach a name of 4 bytes, but not one of 3.
+  stays(word = "abcd", names = ["abef"]) == "abef" and stays(word = "abc", names = ["ade"]) == ""
+  // One edit is found before two that were offered first, and of two as far the first stays.
+  stays(word = "flour", names = ["floor_", "flur"]) == "flur" and stays(word = "cat", names = ["bat", "hat"]) == "bat"
+  stays(word = "x", names = ["y"]) == "" and stays(word = "ab", names = ["a"]) == "" and stays(word = "same", names = ["same"]) == ""
+  // A name of 64 bytes is measured, and one of 65 is not.
+  stays(
+    word = "a234567890123456789012345678901234567890123456789012345678901234",
+    names = ["b234567890123456789012345678901234567890123456789012345678901234"],
+  ) != ""
+  stays(
+    word = "a2345678901234567890123456789012345678901234567890123456789012345",
+    names = ["b2345678901234567890123456789012345678901234567890123456789012345"],
+  ) == ""
+}
+
 example {
   holds("let var", "var") and not holds("let var", "va") and not holds("let var", "let var")
   not holds("let  var", "") and not holds(" let", "") and not holds("", "")
@@ -84,4 +178,6 @@ example {
   nearest("an", "and or") == "and"
   nearest("i23", "i32 i8") == "i32"
   nearest("whale", "return break") == ""
+  nearest_of("retrun", ["return", "break", "continue"]) == "return"
+  nearest_of("an", ["and", "or"]) == "and" and nearest_of("whale", ["return", "break"]) == ""
 }

@@ -5,7 +5,7 @@ import Checking
 import Grammar
 import Lists
 import Pir
-import TellNames
+import Near
 import Telling
 import TellRanges
 import TellTypes
@@ -37,17 +37,13 @@ export positional fn missing_interface(c: &Checking.Checking, node: u32, asked: 
   if not c.final_fault(node) { return }
   let from = header_token(&c, node, 2)
   let at = header_token(&c, node, 3)
-  var best: u32 = 99
-  var near: [u8] = ""
+  let best = stack(Near.Closest(word = asked))
   for one in c.shown {
     let start = length("interface ")
     if length(one.module) <= start or one.module[0..start] != "interface " { continue }
-    let d = TellNames.is_near(asked, one.module[start..])
-    if d < best {
-      best = d
-      near = one.module[start..]
-    }
+    best.offer(one.module[start..])
   }
+  let near = best.name
   if near != "" {
     c.told.book.tell(
       .N015,

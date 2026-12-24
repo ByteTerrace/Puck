@@ -4,6 +4,7 @@ import Checking
 import Grammar
 import Kinds
 import Lists
+import Near
 import Pir
 import Records
 import Said
@@ -606,42 +607,6 @@ positional fn fault_here(c: &Checking.Checking, node: u32) -> bool {
   return true
 }
 
-positional fn edit_distance(a: [u8], b: [u8]) -> u32 {
-  let n = length(a)
-  let m = length(b)
-  if n <= 1 or m <= 1 or n > 64 or m > 64 { return 99 }
-  let prev2 = stack([u8; 65])
-  let prev = stack([u8; 65])
-  let cur = stack([u8; 65])
-  for j in 0..=m { prev[j] = u8(j) }
-  for i in 1..=n {
-    cur[0] = u8(i)
-    for j in 1..=m {
-      let cost: u8 = if a[i - 1] == b[j - 1] then 0 else 1
-      var best = min(min(sat(prev[j] + 1), sat(cur[j - 1] + 1)), sat(prev[j - 1] + cost))
-      if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1] {
-        best = min(best, sat(prev2[j - 2] + 1))
-      }
-      cur[j] = best
-    }
-    for j in 0..=m {
-      prev2[j] = prev[j]
-      prev[j] = cur[j]
-    }
-  }
-  return cur[m]
-}
-
-/// How far the name [a] is from [b], or 99 where nobody would take one for the other.
-export positional fn is_near(a: [u8], b: [u8]) -> u32 {
-  if a == b { return 99 }
-  let d = edit_distance(a, b)
-  let small = min(length(a), length(b))
-  let big = max(length(a), length(b))
-  let limit: u32 = if small <= 3 then 1 else 2
-  return if d <= limit and sat(u64(d) * 2) <= big then d else 99
-}
-
 positional fn has_char(text: [u8], ch: u8) -> bool {
   return any(for b in text { b == ch })
 }
@@ -699,136 +664,86 @@ const plain_types: [[u8]] = [
 ]
 
 positional fn near_visible(c: &Checking.Checking, target: [u8]) -> [u8] {
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = target))
   for one in c.locals.used() {
     let text = c.names.text(one.label)
     if not one.is_named or text == "" { continue }
-    let d = is_near(target, text)
-    if d < best {
-      best = d
-      found = text
-    }
+    best.offer(text)
   }
   for one in c.constants.used() {
     let text = c.names.text(one.name)
     if text == "" or has_char(text, '.') { continue }
-    let d = is_near(target, text)
-    if d < best {
-      best = d
-      found = text
-    }
+    best.offer(text)
   }
   if c.plays and c.state != 0 {
     for one in c.members(c.state) {
       let text = c.text(one.name)
-      let d = is_near(target, text)
-      if d < best {
-        best = d
-        found = text
-      }
+      best.offer(text)
     }
   }
   if c.plays {
     for one in c.inputs.used() {
       let text = c.names.text(one.name)
-      let d = is_near(target, text)
-      if d < best {
-        best = d
-        found = text
-      }
+      best.offer(text)
     }
   }
-  return found
+  return best.name
 }
 
 positional fn near_callable(c: &Checking.Checking, target: [u8]) -> [u8] {
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = target))
   for one in c.functions.used() {
     let text = c.names.text(one.name)
     if length(text) == 0 or text[0] == '\'' or has_char(text, '.') { continue }
-    let d = is_near(target, text)
-    if d < best {
-      best = d
-      found = text
-    }
+    best.offer(text)
   }
   for text in common_builtins {
-    let d = is_near(target, text)
-    if d < best {
-      best = d
-      found = text
-    }
+    best.offer(text)
   }
-  return found
+  return best.name
 }
 
 positional fn near_type(c: &Checking.Checking, target: [u8]) -> [u8] {
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = target))
   for one in c.structs.used() {
     let text = c.names.text(one.name)
     if length(text) == 0 or has_char(text, '.') or text == "Host" or text == "State" { continue }
-    let d = is_near(target, text)
-    if d < best {
-      best = d
-      found = text
-    }
+    best.offer(text)
   }
   for text in plain_types {
-    let d = is_near(target, text)
-    if d < best {
-      best = d
-      found = text
-    }
+    best.offer(text)
   }
-  return found
+  return best.name
 }
 
 positional fn near_module_type(c: &Checking.Checking, mod_name: [u8], target: [u8]) -> [u8] {
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = target))
   for one in c.meanings.used() {
     if one.means != .type or one.name == 0 { continue }
     let suffix = after_dot(c.names.text(one.name), mod_name)
     if suffix == "" { continue }
-    let d = is_near(target, suffix)
-    if d < best {
-      best = d
-      found = suffix
-    }
+    best.offer(suffix)
   }
-  return found
+  return best.name
 }
 
 positional fn near_shown_module(c: &Checking.Checking, target: [u8]) -> [u8] {
   let own = c.word(c.child(0, .Module), 1)
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = target))
   for one in c.shown {
     if one.module == own or one.module == "" { continue }
-    let d = is_near(target, one.module)
-    if d < best {
-      best = d
-      found = one.module
-    }
+    best.offer(one.module)
   }
-  return found
+  return best.name
 }
 
 positional fn near_imported_module(c: &Checking.Checking, target: [u8]) -> [u8] {
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = target))
   for name in c.modules.used() {
     let text = c.names.text(name)
-    let d = is_near(target, text)
-    if d < best {
-      best = d
-      found = text
-    }
+    best.offer(text)
   }
-  return found
+  return best.name
 }
 
 positional fn vector_alias(name: [u8]) -> [u8] {
@@ -1566,33 +1481,23 @@ positional fn first_member_name(c: &Checking.Checking, type: u32) -> [u8] {
 }
 
 positional fn near_member(c: &Checking.Checking, type: u32, target: [u8]) -> [u8] {
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = target))
   for one in c.members(type) {
     let text = c.text(one.name)
     if length(text) == 0 or text[0] == '\'' { continue }
-    let d = is_near(target, text)
-    if d < best {
-      best = d
-      found = text
-    }
+    best.offer(text)
   }
-  return found
+  return best.name
 }
 
 positional fn near_variant(c: &Checking.Checking, type: u32, target: [u8]) -> [u8] {
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = target))
   for one in c.variants(type) {
     let text = c.text(one.name)
     if length(text) == 0 { continue }
-    let d = is_near(target, text)
-    if d < best {
-      best = d
-      found = text
-    }
+    best.offer(text)
   }
-  return found
+  return best.name
 }
 
 positional fn module_exports_function(c: &Checking.Checking, home: [u8], name: [u8]) -> bool {
@@ -1608,20 +1513,15 @@ positional fn module_exports_function(c: &Checking.Checking, home: [u8], name: [
 
 positional fn near_module_function(c: &Checking.Checking, home: [u8], target: [u8]) -> [u8] {
   let own = c.word(c.child(0, .Module), 1)
-  var best: u32 = 99
-  var found: [u8] = ""
+  let best = stack(Near.Closest(word = target))
   for one in c.meanings.used() {
     if (one.means != .function and one.means != .several) or one.name == 0 { continue }
     let full = c.names.text(one.name)
     let suffix = if home == "" or home == own then (if has_char(full, '.') then "" else full) else after_dot(full, home)
     if length(suffix) == 0 or suffix[0] == '\'' { continue }
-    let d = is_near(target, suffix)
-    if d < best {
-      best = d
-      found = suffix
-    }
+    best.offer(suffix)
   }
-  return found
+  return best.name
 }
 
 positional fn is_script_struct_name(c: &Checking.Checking, type: u32) -> bool {
@@ -1961,18 +1861,14 @@ export positional fn missing_module_member(c: &Checking.Checking, node: u32) -> 
   let name = Records.selected(&c, node)
   let mtok = select_member_token(&c, node)
   let whole = Telling.span(&c.tree, node)
-  var best: u32 = 99
-  var near: [u8] = ""
+  let best = stack(Near.Closest(word = name))
   for one in c.meanings.used() {
     if (one.means != .constant and one.means != .function and one.means != .several) or one.name == 0 { continue }
     let suffix = after_dot(c.names.text(one.name), mod_name)
     if suffix == "" { continue }
-    let d = is_near(name, suffix)
-    if d < best {
-      best = d
-      near = suffix
-    }
+    best.offer(suffix)
   }
+  let near = best.name
   let b = &c.told.book
   if near != "" {
     b.tell(.N010, mtok.start, mtok.end, "Module `{a}` does not export constant `{b}`", mod_name, name)
