@@ -172,7 +172,14 @@ positional fn compose(m: &Shell.Shell, b: &Builds.Build, s: &Sessions.Session, r
     if one.sort != .world and one.sort != .node { continue }
     let world = stack(Builds.World)
     if not b.compose(&s, k, false, &world) { return false }
-    m.room.push(&running, Running(name = m.room.copy(world.name), digest = m.room.copy(m.room.hex(world.digest))))
+    // A later program replaces just the worlds it names.
+    let next = Running(name = m.room.copy(world.name), digest = m.room.copy(m.room.hex(world.digest)))
+    let all = running.used()
+    if let at = first_position(for previous in all where previous.name == world.name) {
+      all[at] = next
+    } else {
+      m.room.push(&running, next)
+    }
   }
   return true
 }
@@ -199,11 +206,12 @@ positional fn tell(m: &Shell.Shell, one: Entry, folder: [u8], out: [u8]) -> u32 
     say_program(&p, text)
     let s = stack(Sessions.Session)
     if not begin(&m, &l, &s, path, "", running.used(), objects) or not s.check() { return 2 }
-    running.count = 0
     if has_messages(&s) or not compose(&m, &b, &s, &running) {
       let _ = Messages.say(&m, &s)
       return Workspace.refuse(first = "the program before it is refused", second = "", third = "")
     }
+    // Part numbers and the sheets they name belong to this session alone.
+    b.made.count = 0
     s.close()
   }
   let path = m.room.joined([start, ".puck"])

@@ -130,6 +130,7 @@ example {
   isa_level_from_cpuid(ebx = all, ecx = all, saved = avx_states) == 1
   missing_upper(Words(seven_ebx = all, seven_ecx = without_vbmi2), avx512_states) == "AVX-512 VBMI2"
   missing_upper(Words(seven_ebx = all, seven_ecx = all), avx_states) == "AVX-512 OS register state"
+  Words(one_ecx = ~(1u32 << 20)).first_missing(1) == "SSE4.2"
   Words(one_ecx = ~(1u32 << 27)).first_missing(1) == "OSXSAVE"
 }
 

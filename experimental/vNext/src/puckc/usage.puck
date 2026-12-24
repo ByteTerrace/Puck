@@ -322,7 +322,7 @@ const lines: [Line] = [
     false,
     "                                          and exclusive helpers. Update imports and uses in place if checks pass."
   ),
-  ("plant", false, "puckc plant <path>... [--only <function>] [--all]"),
+  ("plant", false, "puckc plant <path>... [--only <function-or-constant>] [--all]"),
   (
     "plant",
     false,
@@ -337,6 +337,11 @@ const lines: [Line] = [
     "plant",
     false,
     "                                          are any. --all adds those for which no input that shows a difference was found."
+  ),
+  (
+    "plant",
+    false,
+    "                                          Give a module by its path. --only must match a function or constant to plant in."
   ),
   ("reference", false, "puckc reference [<path>... [--and <path>...]...] [--out <dir>]"),
   (

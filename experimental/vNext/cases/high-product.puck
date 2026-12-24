@@ -1,0 +1,3 @@
+module HighProduct
+fn high(a: u128) -> u128 { return mul_wide(a, a) >> 128 }
+example { high(a = greatest(u128)) == greatest(u128) - 1 }

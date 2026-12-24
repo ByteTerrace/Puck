@@ -29,7 +29,6 @@ cell state
 fn begin() -> bool {
   let s = &State(address(state))
   s.event = no_event
-  if Cpu.missing_baseline_feature() != "" { return false }
   let memory = Os.reserve(bytes = Faults.room)
   if memory == null { return false }
   Faults.begin(memory = memory)
