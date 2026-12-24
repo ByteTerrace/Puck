@@ -204,21 +204,82 @@ export fn commit(by: &System, at: ptr, bytes: u64) -> bool {
 /// [page]. The pages read as zero when recommitted: if the system refuses to discard them, as Linux does for pages that
 /// are locked in memory, this function clears them. Failure to forbid access faults with [Arenas.guard] on.
 export fn decommit(by: &System, at: ptr, bytes: u64) {
+  let safe = discarded(
+    kind = by.kind,
+    at = at,
+    bytes = bytes,
+    guarded = by.guard != null,
+    free = (how) { virtual_free(at = by.second, address = at, size = bytes, kind = how) },
+    advise = (how) { madvise(at = by.third, address = at, length = bytes, advice = how) },
+    protect = (mode) { mprotect(at = by.second, address = at, length = bytes, protection = mode) },
+  )
+  if not safe { cannot_guard_pages() }
+}
+
+// A guard needs the system to forbid access. Otherwise, clearing the bytes is enough.
+fn discarded(
+  kind: u32,
+  at: ptr,
+  bytes: u64,
+  guarded: bool,
+  free: fn(how: u32) -> i32,
+  advise: fn(how: i32) -> i32,
+  protect: fn(mode: i32) -> i32,
+) -> bool {
   // At the base of a reservation Windows takes a size of zero for all of it.
-  if bytes == 0 { return }
-  if by.kind == on_windows {
-    if virtual_free(at = by.second, address = at, size = bytes, kind = mem_decommit) == 0 {
-      if by.guard != null { cannot_guard_pages() }
+  if bytes == 0 { return true }
+  if kind == on_windows {
+    if free(how = mem_decommit) == 0 {
+      if guarded { return false }
       Bytes.fill(to = at, value = 0, count = bytes)
     }
-  } else if by.kind == on_linux {
+  } else if kind == on_linux {
     // The first call discards the contents. The last makes stray reads and writes fault, as they do on Windows, so
     // clear the pages before it.
-    if madvise(at = by.third, address = at, length = bytes, advice = madv_dontneed) != 0 {
-      Bytes.fill(to = at, value = 0, count = bytes)
-    }
-    if mprotect(at = by.second, address = at, length = bytes, protection = prot_none) != 0 and by.guard != null {
-      cannot_guard_pages()
+    if advise(how = madv_dontneed) != 0 { Bytes.fill(to = at, value = 0, count = bytes) }
+    return protect(mode = prot_none) == 0 or not guarded
+  }
+  return true
+}
+
+// A failed discard must clear just the page, before the call that takes away read and write access.
+example {
+  let block = stack([u8; 4098])
+  let at = address(block) + 1
+  for kind in 1..=2 {
+    for mask in 0..8 {
+      let guard = mask & 1 != 0
+      let refuse = mask & 2 != 0
+      let locked = mask & 4 != 0
+      for k in 0..4098 { block[k] = 57 }
+      let calls = stack([u32; 3])
+      let safe = discarded(
+        kind = kind,
+        at = at,
+        bytes = 4096,
+        guarded = guard,
+        free = (how) {
+          calls[0] = how
+          if refuse then 0 else 1
+        },
+        advise = (how) {
+          if how == 4 { calls[1] = 1 }
+          if locked then -1 else 0
+        },
+        protect = (mode) {
+          if mode == 0 and calls[1] == 1 and block[4096] == (if locked then 0 else 57) { calls[2] = 1 }
+          if refuse then -1 else 0
+        },
+      )
+      safe == (not guard or not refuse)
+      if kind == 1 {
+        calls[0] == 0x4000 and calls[1] == 0 and calls[2] == 0
+      } else {
+        calls[0] == 0 and calls[1] == 1 and calls[2] == 1
+      }
+      block[0] == 57 and block[4097] == 57
+      let cleared = if kind == 1 then refuse and not guard else locked
+      all(for k in 1..4097 { block[k] == (if cleared then 0 else 57) })
     }
   }
 }
