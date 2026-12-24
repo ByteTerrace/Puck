@@ -1872,6 +1872,55 @@ positional fn next_place(row: &Row) -> bool {
   return true
 }
 
+// Where [all], which [Work.heads] and [Work.before] are for, has a row that says the same as [one] with the hash [hash],
+// be it of other places near it. Returns [nowhere] if there is none.
+positional fn like(w: &Work, all: [Checking.Told], one: Checking.Told, hash: u32) -> u32 {
+  var next = w.heads[hash % max(length(w.heads), 1)] else 0
+  while next != 0 bound nowhere {
+    let link = w.before.get(next - 1) else 0
+    if link >> 32 == hash {
+      var own = all[next - 1] else { break }
+      let is_mask = (own.mask == 0) == (one.mask == 0)
+      own.mask = one.mask
+      if is_mask and is_same(own, one) { return next - 1 }
+    }
+    next = u32(link & greatest(u32))
+  }
+  return nowhere
+}
+
+// Whether a row of this sort says what is so in any case, and not what may be.
+positional fn is_sure(does: Checking.Does) -> bool { return does == .renews or does == .spares }
+
+// Has [Work.tells] say no less than [was], what the function was found to do in the turn before: what may be there stays,
+// and what is sure is so by both. Functions that call each other can else go to and fro for ever.
+positional fn keep_told(c: &Checking.Checking, w: &Work, was: [Checking.Told]) {
+  let now = stack(Lists.List(Checking.Told))
+  forget_heads(&w)
+  for one in w.tells.used() { add_told(&c, &w, &now, one, hash_of(one)) }
+  let kept = stack(Lists.List(Checking.Told))
+  for one in was {
+    var own = one
+    if is_sure(one.does) {
+      own.mask = one.mask & (now.get(like(&w, now.used(), one, hash_of(one))) else Checking.Told(does = .renews)).mask
+      let is_there = like(&w, now.used(), one, hash_of(one)) != nowhere
+      if not is_there or (one.mask != 0 and own.mask == 0) { continue }
+    }
+    put(&c, &kept, own)
+  }
+  let made = stack(Lists.List(Checking.Told))
+  forget_heads(&w)
+  for one in kept.used() { add_told(&c, &w, &made, one, hash_of(one)) }
+  for one in now.used() {
+    if is_sure(one.does) { continue }
+    let hash = hash_of(one)
+    let place = like(&w, made.used(), one, hash)
+    if let row = &made.used()[place] { row.mask = row.mask | one.mask } else { add_told(&c, &w, &made, one, hash) }
+  }
+  w.tells.clear()
+  c.draft.code.room.push_all(&w.tells, made.used())
+}
+
 // Has the rows of [Work.tells] about places near each other be one. Nobody asks for one of them with [told_at] then.
 positional fn join_rows(c: &Checking.Checking, w: &Work) {
   let made = stack(Lists.List(Checking.Told))
@@ -3294,8 +3343,10 @@ positional fn is_same(a: Checking.Told, b: Checking.Told) -> bool {
       and a.mask == b.mask
 }
 
-// The most turns over all functions after which what one does with memory is taken as it is by then.
-const most_rounds: u32 = 12
+// After so many turns over all functions one only does more than it did in the turn before ([keep_told]).
+const free_rounds: u32 = 4
+// The most turns after which what a function does with memory is taken as it is by then.
+const most_rounds: u32 = 100
 
 /// What [go] found: whether others know more of the function than before, and whether it looked and nothing is wrong.
 export struct Went { is_more: bool = false is_good: bool = false }
@@ -3365,6 +3416,7 @@ export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) 
     let one = c.tells.get(own.says_ends.at + k) else { break }
     if not any(for x in w.tells.used() { is_same(x, one) }) { put(&c, &w.tells, one) }
   }
+  if round > free_rounds and not last { keep_told(&c, &w, own.tells.each(c.tells.used())) }
   var is_new = false
   if last {
     for one in w.wrong.used() {
