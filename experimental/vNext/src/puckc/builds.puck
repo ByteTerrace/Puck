@@ -874,9 +874,18 @@ export positional fn make_all(b: &Build, s: &Sessions.Session) -> bool {
 }
 
 /// Composes the world or the node at [at] of [Sessions.Session.parts]. [cuts] lets its state lose what no longer fits.
-/// Returns `false` if there is no plan, and then [Build.told] or a message of [s] says why.
+/// Returns `false` if there is no plan, and then [Build.told] or a message of [s] says why. The session has to be one
+/// that makes code ([Sessions.Session.makes]), set before it was checked.
 export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: bool, world: &World) -> bool {
   let part = s.parts.get(at) else { return false }
+  if not s.makes {
+    b.say(
+      "`",
+      part.name,
+      "` was checked in a session that makes no code, which keeps too little of a module to compose",
+    )
+    return false
+  }
   let realm = &Sessions.realm_at(part.realm)[0]
   let parts = stack(Parts)
   if not b.gather(&s, at, &parts) { return false }

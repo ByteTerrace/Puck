@@ -224,6 +224,8 @@ export positional fn recall(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions
   let b = stack(Builds.Build)
   let folder = "out/before/o"
   if not before.open(by = &m.system) or not b.open(&m, "out/before", folder) { return false }
+  // Its worlds are composed, and only a session that makes code keeps what that needs of a module.
+  before.makes = true
   if not Workspace.give(&m, &l, &before, paths) or not before.check() { return false }
   for k in 0..before.parts.count {
     let part = before.parts.get(k) else { break }
@@ -247,7 +249,11 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   let s = stack(Sessions.Session)
-  let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path)
+  let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths)
+  if is_open and not recall(&m, &l, &s, path) {
+    put(&m, &to, "the program before this one, in the `.before.puck` beside it, gives no plan to go on from\n")
+    return
+  }
   if not is_open or not try_all(&s, &told) {
     put(&m, &to, "the system gives no memory to check this\n")
     return
