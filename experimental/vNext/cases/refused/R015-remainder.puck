@@ -1,0 +1,7 @@
+module Last
+const top: i256 = greatest(i256)
+fn part(x: i256) -> i256 in ..top { return x % least(i256) } // says R015
+
+module First
+const top: i256 = greatest(i256)
+fn part(x: i256) -> i256 in -top + 1.. { return x % least(i256) } // says R015
