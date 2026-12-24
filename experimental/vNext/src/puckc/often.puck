@@ -392,9 +392,10 @@ export positional fn place(c: &Counts, t: &Symbols.Table, from: u32, item: u32, 
 
 /// How often the byte [at] of [item], in the page [from], runs, in thousandths of a time in a tick, or [uncounted]. A
 /// declaration never runs, and what checks code not in a tick. With a [callee], a function called there such as
-/// `Bits.spread2`, it is how often the statement there calls that.
+/// `Bits.spread2`, it is how often the statement there calls that. Nobody counted for [Pir.nowhere], as the item of a
+/// function that the checker makes and no declaration names: the one through which a world asks another one.
 export positional fn runs(c: &Counts, t: &Symbols.Table, from: u32, item: u32, at: u32, callee: [u8]) -> u64 {
-  if c.worlds.count == 0 { return uncounted }
+  if c.worlds.count == 0 or item == nowhere { return uncounted }
   let page = t.pages.get(from) else { return uncounted }
   let tree = &t.tree(page.source)[0].tree
   let kind = tree.kind(item)

@@ -51,6 +51,10 @@ updates to one table entry can serialize a loop that runs quickly on
 distinct entries. Compare [measured loops](loops.txt) before relying on
 the estimate.
 
+`puckc ask` runs at most 2^26 instructions of a function and what it calls
+through the model for each question. Beyond that, as for most functions of
+the compiler, it says so and gives the time without what the function calls.
+
 For an unknown loop length, the estimate
 compares 100, 200 and 300 iterations. `each` gives the slope per element.
 `at 100 each` describes nested loops without a constant slope.

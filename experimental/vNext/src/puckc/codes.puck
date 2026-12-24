@@ -100,6 +100,7 @@ export struct Item {
   is_function: bool = false
   is_read: bool = false
   names: [Visit] = []         // What the function names, once [is_read]: each function and constant once.
+  met: u32 = 0                // The last question of [constants] that came by here, by [Homes.asked].
 }
 
 /// The functions and constants of a module, by their names too, and what it shows and has for itself.
@@ -112,7 +113,7 @@ export struct Home {
 }
 
 /// The functions and constants of the modules of a session, each module read once somebody asks. It is for [constants].
-export struct Homes { all: &[Home] }
+export struct Homes { all: &[Home] asked: u32 }
 
 // The constant [name] among [constants], as a number.
 positional fn worth(face: &Interfaces.Interface, name: [u8]) -> i256? {
@@ -223,16 +224,19 @@ export positional fn constants(s: &Sessions.Session, h: &Homes, part: u32, name:
   let own = &home_at(&s, &h, part)[0] else { return }
   let open = stack(Lists.List(Visit))
   let first = own.item_named(name) else { return }
+  wrap(h.asked += 1)
+  if let item = &own.items.used()[first] { item.met = h.asked }
   s.room.push(&open, Visit(part = part, item = first))
   var next: u32 = 0
-  while next < open.count bound 4096 {
+  while next < open.count bound nowhere {
     let now = open.used()[next] else { break }
     next += 1
     for one in names_of(&s, &h, now) {
       let there = &home_at(&s, &h, one.part)[0] else { continue }
-      let item = there.items.get(one.item) else { continue }
-      if any(for x in open.used() { x == one }) { continue }
-      // A constant leads no further.
+      let item = &there.items.used()[one.item] else { continue }
+      if item.met == h.asked { continue }
+      item.met = h.asked
+      // A constant can be made of others.
       s.room.push(&open, one)
       if not item.is_function { add(&s, &there, item, one.part, part, &to) }
     }
