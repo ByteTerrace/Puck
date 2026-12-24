@@ -180,6 +180,9 @@ example {
   nearest("an", "and or") == "and"
   nearest("i23", "i32 i8") == "i32"
   nearest("whale", "return break") == ""
+  // Of two as far the one that begins alike is closer, and else the first by its bytes. A third of the longer one counts.
+  nearest("cat", "bat car") == "car" and nearest("cat", "hat bat") == "bat" and nearest("cat", "bat hat") == "bat"
+  nearest("abcd", "abcdef") == "abcdef" and nearest("abcdef", "abcd") == "abcd" and nearest("abc", "abcde") == ""
   nearest_of("retrun", ["return", "break", "continue"]) == "return"
   nearest_of("an", ["and", "or"]) == "and" and nearest_of("whale", ["return", "break"]) == ""
 }
