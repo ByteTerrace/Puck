@@ -1,0 +1,11 @@
+module LastMagnitude
+
+fn magnitude() -> u256 { return abs(least(i256)) }
+fn opposite() -> u256 { return -least(i256) }
+fn wrapped() -> i256 { return wrap(abs(i256(least(i256)))) }
+
+example {
+  magnitude() == 1u256 << 255
+  opposite() == 1u256 << 255
+  wrapped() == least(i256)
+}

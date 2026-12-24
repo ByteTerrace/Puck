@@ -1,0 +1,6 @@
+module Magnitude
+// says R001
+fn magnitude() -> i256 { return abs(least(i256)) }
+module Opposite
+// says R001
+fn opposite() -> i256 { return -least(i256) }

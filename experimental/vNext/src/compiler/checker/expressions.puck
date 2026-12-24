@@ -1095,7 +1095,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   }
   let a = if_there(&c, expression(&c, inner, own))
   if text == "-" and want.mode == .proved and a.gives == .number and a.kind.is_integer() and is_known(&c, inner) {
-    return at_home(&c, c.number(.none, sat(0 - a.range.low), a.after), a.kind)
+    return at_home(&c, Natives.opposite(&c, a, node), a.kind)
   }
   if Lanes.is_one(&c, a) {
     if text == "-" { return Lanewise.opposite(&c, a, before, want, node) }
@@ -1138,7 +1138,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
   // The opposite of a whole zero is another number where the place takes one with a floating point.
   if a.gives == .whole and a.range.low == 0 and want.kind.is_float() { return never(&c, .floats, node) }
   if a.gives == .whole {
-    var turned = c.number(.none, sat(0 - a.range.low), a.after)
+    var turned = Natives.opposite(&c, a, node)
     turned.digits = a.digits
     return turned
   }
