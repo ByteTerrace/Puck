@@ -191,10 +191,17 @@ positional fn put_instruction(t: &Tape, r: Instructions.Row, note: Note, f: Fiel
   if r.forms & .short != .none {
     t.put_number(0xF8C5, 2)
   } else if r.forms & .legacy == .none or whole or evex or ((vexed or f.apart) and r.forms & .narrow != .none) {
-    t.put(if evex then 0x62 else 0xC4)
-    t.put(((~more & 7) << 5) | (if evex then 0x10 else 0) | r.map)
     let implied: u8 = if r.prefix == 0 then 0 else if r.prefix == 0x66 then 1 else if r.prefix == 0xF3 then 2 else 3
-    t.put((if wide then 0x80 else 0) | ((~f.first & 15) << 3) | (if evex or whole then 4 else 0) | implied)
+    let last = ((~f.first & 15) << 3) | (if evex or whole then 4 else 0) | implied
+    if not evex and r.map == 1 and not wide and more & 3 == 0 {
+      // The prefix of two bytes has room for the upper bit of the reg field alone.
+      t.put(0xC5)
+      t.put(((~more & 4) << 5) | last)
+    } else {
+      t.put(if evex then 0x62 else 0xC4)
+      t.put(((~more & 7) << 5) | (if evex then 0x10 else 0) | r.map)
+      t.put((if wide then 0x80 else 0) | last)
+    }
     if evex { t.put((if n.size == 64 then 0x40 else if n.size == 32 then 0x20 else 0) | 8) }
   } else {
     if r.prefix != 0 { t.put(r.prefix) }
