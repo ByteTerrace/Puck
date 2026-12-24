@@ -121,8 +121,8 @@ export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32,
 export positional fn made_again(c: &Checking.Checking, node: u32, by: u32, name: u32, place: [u8]) {
   let b = &c.told.book
   b.source = c.tree.tokens.source
-  let at = Telling.span(&c.tree, node)
-  let end = Telling.span(&c.tree, by)
+  let at = c.tree.span(node)
+  let end = c.tree.span(by)
   let text = if name == 0 then "" else c.names.text(name)
   b.tell(
     .E019,
