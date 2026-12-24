@@ -8,6 +8,7 @@
 /// A number is kept as 256 bits, and a range as its first number and how many more there are. Differences wrap, so this
 /// holds with and without a sign.
 module Drawn
+import Chance
 import Checking
 import Claims
 import Edited
@@ -20,7 +21,6 @@ import Records
 import Spans
 import Supplies
 import Tied
-import Trials
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -785,7 +785,7 @@ positional fn with_facts(i: &Inputs, free: u64, most: u64) -> u64 {
 struct Dice { seed: u64 drawn: u64 near: Lists.List(u256) last: u32 }
 
 positional fn next(d: &Dice, below: u32) -> u32 {
-  let word = Trials.splitmix64(seed = d.seed, index = d.drawn)
+  let word = Chance.splitmix64(seed = d.seed, index = d.drawn)
   wrap(d.drawn += 1)
   return wrap(u32((word >> 32) % max(below, 1)))
 }
@@ -793,7 +793,7 @@ positional fn next(d: &Dice, below: u32) -> u32 {
 positional fn wide(d: &Dice) -> u256 {
   var made: u256 = 0
   for _ in 0..4 {
-    made = (made << 64) | Trials.splitmix64(seed = d.seed, index = d.drawn)
+    made = (made << 64) | Chance.splitmix64(seed = d.seed, index = d.drawn)
     wrap(d.drawn += 1)
   }
   return made
