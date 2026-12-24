@@ -134,6 +134,7 @@ Chance.below_large                                 1.8                 1.8
 Chance.bernoulli                                   0.9                 0.9
 Chance.philox                                      16.1                16.1
 Chance.shuffle for u32                             7.7 + 12.9 each     7.7 + 12.9 each
+Chance.splitmix64                                  4.9                 4.9
 Chance.uniform                                     2.5                 2.5
 Contacts.gap                                       3752622.0           4627683.4
 Contacts.gap by the worlds                         2541.1              4627683.4  0.01 a tick, 2406.2 with `a.0`, `a.1`, `a.2`, `a.3`, `a.4`, `a.5`, `a.6`, `a.8`, `b.0`, `b.1`, `b.2`, `b.3`, `b.4`, `b.5`, `b.6`, `b.8` written in
@@ -180,6 +181,7 @@ Flocks.project_direction                           133.5               310.3
 Flocks.project_direction by the worlds             67.6                310.3  358.14 a tick
 Flocks.project_direction usual                     65.2                305.3  jumps 0.00 1.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 0.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 0.60 0.00 0.80 0.00 0.60 0.00 1.00
 Flocks.step                                        4018699.1 at 100 each  7134807.2 at 100 each
+Fnv.word                                           1.1                 1.1
 Grids.cell                                         1.5                 1.5
 Grids.complement                                   3.2 + 0.6 each      3.2 + 0.6 each
 Grids.complement_small for u64                     2.9                 2.9
@@ -598,8 +600,6 @@ Transforms.point_to_local usual pointing           24.4                25.4  jum
 Transforms.point_to_parent                         24.0                24.7
 Transforms.point_to_parent by the worlds           24.0                24.7  1.95 a tick
 Transforms.point_to_parent usual attached          24.0                24.7  jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00
-Trials.fnv_word                                    1.1                 1.1
-Trials.splitmix64                                  4.9                 4.9
 Utf16.from_utf8                                    3.1 + 11.7 each     3.1 + 11.7 each
 Utf16.joined                                       1.1                 1.1
 Utf16.to_utf8                                      2.6 + 14.9 each     2.6 + 14.9 each
