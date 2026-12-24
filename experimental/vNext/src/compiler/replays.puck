@@ -224,7 +224,7 @@ positional fn list_areas(h: &History, s: &Sessions.Session, at: u32) -> bool {
 
 const asked: [u8] = "'asked"
 
-// The function that other worlds ask for as the number [ordinal] of a module. The exports of it stand as [Builds] puts
+// The function that other worlds ask for as the number [ordinal] of a module. The exports of it stand as `Builds` puts
 // them: first the functions of its interface, and then what only a plan names.
 positional fn root_name(h: &History, unit: &Slices.Unit, starts: u32, ordinal: u32) -> [u8] {
   var left = ordinal
