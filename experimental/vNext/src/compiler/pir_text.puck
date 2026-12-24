@@ -608,7 +608,7 @@ positional fn loop_head(s: &Scribe, step: &Pir.Step, own: u32) {
     let _ = s.marks(&step, " ends", .ends)
   }
   let counters: u32 = if is_indexed then 1 else 0
-  let rest = Spans.Span(at = wrap(params.at + counters), count = wrap(params.count - counters))
+  let rest = params.after(counters)
   if s.has(" carry(", params.count > counters) {
     let _ = s.list(span = rest, do = (at) { s.carried(at, region) })
   }

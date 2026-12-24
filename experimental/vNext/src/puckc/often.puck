@@ -21,6 +21,7 @@ import Sessions
 import Sha256
 import Shell
 import Slices
+import Spans
 import Supplies
 import Symbols
 import Texts
@@ -237,7 +238,7 @@ positional fn add_code(c: &Counts, t: &Symbols.Table, s: &Sessions.Session, page
     for n in 0..length(steps) {
       let step = steps[n]
       let often = runs[n] else { break }
-      let seen = code.run.seen[u64(f.steps.at) + n] else Interpreter.Seen()
+      let seen = f.steps.get(code.run.seen, n) else Interpreter.Seen()
       let mark = m.marks.get(step.mark) else Pir.Mark()
       let origin = code.merge.origins.get(mark.step) else Merged.Origin()
       let place = t.pages.get(pages[origin.module] else nowhere) else Symbols.Page()

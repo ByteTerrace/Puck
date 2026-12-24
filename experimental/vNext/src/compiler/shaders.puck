@@ -11,6 +11,7 @@ import Pir
 import ShaderCode
 import ShaderRules
 import ShaderWords
+import Spans
 import Spirv
 import Steps
 import Texts
@@ -96,7 +97,7 @@ positional fn show(w: &Work, m: &Pir.Module, function: Pir.Function) {
 
 // Number [k] of those that [step] holds.
 positional fn literal(w: &Work, step: Pir.Step, k: u32) -> u128 {
-  return w.body.numbers[u64(step.extra.at) + k] else 0
+  return step.extra.get(w.body.numbers, k) else 0
 }
 
 // The number of the kind [kind] with the low bits [bits].
@@ -621,7 +622,7 @@ positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
   }
   if f.stage == .compute { return }
   for k in 0..f.gives.count {
-    let outcome = m.outcomes.used()[u64(f.gives.at) + k] else { return }
+    let outcome = f.gives.get(m.outcomes.used(), k) else { return }
     w.crosses(outcome.type)
     let output = w.port(&m, outcome.type, outcome.binding)
     g.supply.push(&w.outside.outputs, output)

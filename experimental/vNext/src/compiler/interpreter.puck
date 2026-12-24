@@ -232,14 +232,14 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     size.lanes = size.lanes + values[k].type.lanes else { return false }
   }
   let params = (b.regions[0] else Pir.Region()).params
-  for k in 0..params.count { wrap(size.takes += (values[u64(params.at) + k] else Pir.Value()).type.lanes) }
+  for k in 0..params.count { wrap(size.takes += (params.get(values, k) else Pir.Value()).type.lanes) }
   for k in 0..length(steps) {
     let step = steps[k]
     let op = step.op
     let row = &rows[k]
     if op == .call {
       for v in 0..step.results.count {
-        wrap(row.gives += (values[u64(step.results.at) + v] else Pir.Value()).type.lanes)
+        wrap(row.gives += (step.results.get(values, v) else Pir.Value()).type.lanes)
       }
     }
     let reads = Pir.reads(of = &b, step = step)
@@ -516,7 +516,7 @@ export positional fn stacked(r: &Run) -> u32 { return r.top }
 
 /// The values that the run hands over ([Stop]).
 export positional fn handed(r: &Run) -> &[u128] {
-  return r.lanes.memory[r.given.at..u64(r.given.at) + r.given.count] else r.lanes.memory[0..0]
+  return r.given.writable_of(r.lanes.memory) else r.lanes.memory[0..0]
 }
 
 /// Begins a call of the function [function] of the module with the arguments in [arguments]. It can begin while another
@@ -587,7 +587,8 @@ positional fn own(r: &Run) -> &[u128] {
 }
 
 positional fn known(r: &Run, step: Pir.Step, nth: u32, to: &Evaluator.Known) {
-  let value = r.body.operands[u64(step.operands.at) + min(nth, sat(step.operands.count - 1))] else { return }
+  let last: u32 = sat(step.operands.count - 1)
+  let value = step.operands.get(r.body.operands, min(nth, last)) else { return }
   let place = u64(r.places[value] else 0)
   to.type = (r.body.values[value] else Pir.Value()).type
   to.lanes = r.own()[place..place + to.type.lanes] else []
@@ -602,7 +603,7 @@ positional fn copy(lanes: &[u128], sources: [u32], from: Spans.Span, to: u32) {
 // Puts the lanes that the current step reads, but for the first [but], behind those of the call: what it hands on.
 positional fn hand(r: &Run, but: u32) {
   let row = &r.rows[r.now.at] else { return }
-  let from = Spans.Span(at = wrap(row.sources.at + but), count = sat(row.sources.count - but))
+  let from = row.sources.after(but)
   copy(r.own(), r.sources.used(), from, wrap(r.end - r.now.low))
   r.given = Spans.Span(at = r.end, count = from.count)
 }
@@ -794,7 +795,7 @@ positional fn reaches(r: &Run, step: Pir.Step) -> Stop {
     lanes[row.to] = at else { return .unknown }
   } else if op == .disjoint {
     let other = lanes[row.c] else 0
-    let last = r.sources.used()[u64(row.sources.at) + 3] else { return .unknown }
+    let last = row.sources.get(r.sources.used(), 3) else { return .unknown }
     let other_count = lanes[last] else 0
     let is_apart = wrap(x + y) <= other or wrap(other + other_count) <= x
     lanes[row.to] = if is_apart then 1 else 0 else { return .unknown }
@@ -935,7 +936,7 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
   var changes: u32 = 0
   var reads: u32 = 0
   for k in 0..around {
-    let value = r.body.operands[u64(step.operands.at) + first + k] else { return .unknown }
+    let value = step.operands.get(r.body.operands, first + k) else { return .unknown }
     let lanes = (r.body.values[value] else Pir.Value()).type.lanes
     if k < step.carried { wrap(changes += lanes) } else { wrap(reads += lanes) }
   }
@@ -956,7 +957,7 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
     var copies = true
     for k in 0..step.extra.count {
       let opening = r.module.openings.get(callee.takes.at + k) else { return .unknown }
-      let filler = fillers[wrap(step.extra.at + k)] else { return .unknown }
+      let filler = step.extra.get(fillers, k) else { return .unknown }
       let shape = r.module.shapes.get(filler.shape) else Pir.Shape()
       if not opening.is_type
           or shape.type.lanes != 1
@@ -970,7 +971,7 @@ positional fn hands_over(r: &Run, step: Pir.Step, from: &Memory.Source) -> Stop 
   }
   for k in 0..step.extra.count {
     let opening = r.module.openings.get(callee.takes.at + k) else { return .unknown }
-    let filler = fillers[wrap(step.extra.at + k)] else { return .unknown }
+    let filler = step.extra.get(fillers, k) else { return .unknown }
     // The lanes of a type that is left open are not known in the code.
     if opening.is_type or filler.symbol == 0 { return .unknown }
     let own = Binding(target = filler.symbol, held = kept, changes = changes, reads = reads, around = r.now.bindings)

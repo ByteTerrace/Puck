@@ -467,7 +467,7 @@ positional fn version(
     let params = (c.regions.get(0) else Pir.Region()).params
     let at: u32 = min(if job.is_block then wrap(job.own + job.changed) else params.count, params.count)
     let first = Spans.Span(at = params.at, count = at)
-    let rest = Spans.Span(at = wrap(params.at + at), count = sat(params.count - at))
+    let rest = params.after(at)
     let start = joined(&c, first, carried, rest)
     let all = joined(&c, start, shared, Spans.Span())
     c.set_params(0, c.listed(all))
