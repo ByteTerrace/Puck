@@ -323,6 +323,7 @@ export positional fn note(c: &Checking.Checking) {
   if (lends > Loans.most_apart or n.stacks > Loans.most_apart) and c.goes_on() {
     c.stop(.more_than_64_buffers_in_one_function, own.node)
   }
+  if let was = &c.followed.used()[c.function] { was = Checking.Followed() }
   let row = &c.functions.used()[c.function] else { return }
   row.flows = Spans.since(at = from, end = c.flows.count)
   Loans.open(&c, &row, lends, n.stacks, n.next)
@@ -1046,7 +1047,7 @@ export positional fn all(c: &Checking.Checking) {
           or calls_moved(&c, k, sat(turn - 1))
           or (own.gives_back and c.facts_moved == turn - 1)
           or (own.fills and c.splits_moved == turn - 1)
-      if is_asked and follow(&c, k, turn, false) { changed = true }
+      if is_asked and is_stale(&c, k) and follow(&c, k, turn, false) { changed = true }
     }
     // Who gives memory back sees more of it by what others found of the members of a struct.
     if c.facts_moved == turn {
@@ -1057,7 +1058,7 @@ export positional fn all(c: &Checking.Checking) {
   }
   if not c.goes_on() { return }
   for k in 0..c.functions.count {
-    let _ = follow(&c, k, turn, true)
+    tell_wrong(&c, k, turn)
     // Each function has a mistake of its own.
     let own = c.functions.get(k) else { break }
     if not c.goes_on() { let _ = c.is_done(own.name, false) }
@@ -1067,8 +1068,32 @@ export positional fn all(c: &Checking.Checking) {
 /// The same for the function [at] alone, which nobody calls, when all others are done.
 export positional fn again(c: &Checking.Checking, at: u32) {
   var turn: u32 = 1
-  while turn < nowhere - 1 and follow(&c, at, turn, false) bound nowhere { turn += 1 }
+  while turn < nowhere - 1 and is_stale(&c, at) and follow(&c, at, turn, false) bound nowhere { turn += 1 }
+  tell_wrong(&c, at, turn)
+}
+
+// Looks for what is left behind in the function [at], unless it is known that there is nothing.
+positional fn tell_wrong(c: &Checking.Checking, at: u32, turn: u32) {
+  if (c.followed.get(at) else Checking.Followed()).is_good and not is_stale(&c, at) { return }
   let _ = follow(&c, at, turn, true)
+}
+
+// Whether something changed of which follows what was found last of the function [at].
+positional fn is_stale(c: &Checking.Checking, at: u32) -> bool {
+  let own = c.followed.get(at) else { return true }
+  if own.step == 0 { return true }
+  if own.facts != nowhere and (own.facts != c.facts.count or c.splits_step >= own.step) { return true }
+  return calls_moved_since(&c, at, own.step)
+}
+
+// Whether one of the functions that the function [at] calls was found to keep more in that step or a later one.
+positional fn calls_moved_since(c: &Checking.Checking, at: u32, step: u32) -> bool {
+  let own = &c.functions.used()[at] else { return false }
+  for one in own.flows.each(c.flows.used()) {
+    if one.goes != .called { continue }
+    if (c.followed.get(one.by) else Checking.Followed()).moved >= step { return true }
+  }
+  return false
 }
 
 // Whether a function that the function [at] calls was found to keep more in the turn [since] or later.
@@ -1099,6 +1124,9 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
   let own = &c.functions.used()[at] else { return false }
   let rows = own.flows.of(c.flows.used()) else []
   if length(rows) == 0 { return false }
+  c.steps = sat(c.steps + 1)
+  c.asks_facts = false
+  let facts = c.facts.count
   let l = stack(Lead)
   l.lends = own.lends
   l.buffers = own.buffers
@@ -1148,11 +1176,20 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
     if place == 0 { TellFlow.left(&c, own.node, .left) }
     c.stop(.fault, if place == 0 then own.node else place)
   }
-  let more = Spent.go(&c, at, turn, last)
-  if l.moved or more {
+  let went = Spent.go(&c, at, turn, last)
+  let is_more = l.moved or went.is_more
+  if is_more {
     if let to = &c.functions.used()[at] { to.moved = turn }
   }
-  return l.moved or more
+  let step = c.steps
+  for _ in c.followed.count..max(c.followed.count, sat(at + 1)) { c.kept.push(&c.followed, Checking.Followed()) }
+  if let to = &c.followed.used()[at] {
+    to.step = step
+    if is_more { to.moved = step }
+    to.facts = if c.asks_facts then facts else nowhere
+    to.is_good = went.is_good and not leaks
+  }
+  return is_more
 }
 
 // The first node that lets a view out, or 0 if none is known.

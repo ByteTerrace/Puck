@@ -961,6 +961,16 @@ export positional struct Named { name: u32 value: u32 label: u32 }
 /// What stopped the checker in the item [name] of the module, or in the module itself for 0.
 export struct Stop { name: u32 = 0 why: Reasons.Reason where: u32 = 0 }
 
+/// When the flows of a function were followed last, as [Checking.steps] counts, and when that last found that it keeps
+/// or does more. What it finds follows from the functions that it calls and, if it asked for them, from the [facts]
+/// that there were. So as long as these are the same nothing new comes of following it again.
+export struct Followed {
+  step: u32 = 0
+  moved: u32 = 0
+  facts: u32 = nowhere           /// How many of [Checking.facts] there were, or [Pir.nowhere] if it did not ask.
+  is_good: bool = false          /// Whether nothing was wrong.
+}
+
 export struct Checking {
   /// Where what lasts as long as the module gets its memory, which holds this struct too. [draft] has another.
   kept_arena: Arenas.Arena
@@ -1075,6 +1085,10 @@ export struct Checking {
   tells: Lists.List(Told)        /// What functions do with memory.
   facts: Lists.List(Fact)        /// What lies in the memory of what in structs.
   facts_taken: u32               /// How many of these other modules say.
+  followed: Lists.List(Followed)  /// What was found of each function by going along its [flows].
+  steps: u32                     /// How often that was done,
+  splits_step: u32               /// how often it was when one of [splits] was new,
+  asks_facts: bool               /// and whether it asked for [facts] this time.
   facts_moved: u32               /// The last turn in which one of these was new,
   splits_moved: u32              /// or in which one of [splits] was.
   splits: Lists.List(u32)

@@ -712,6 +712,7 @@ positional fn struct_of(c: &Checking.Checking, own: Checking.Function, key: u32)
 
 // What is known of the members of [type], with their distances from its start.
 positional fn facts_in(c: &Checking.Checking, type: u32) -> [Checking.Fact] {
+  c.asks_facts = true
   let place = first_position(for one in c.laid.used() where one.type == type) else nowhere
   if let own = c.laid.get(place) {
     if own.known == c.facts.count { return own.facts.each(c.laid_facts.used()) }
@@ -761,7 +762,11 @@ positional fn add_once(c: &Checking.Checking, to: &Lists.List(u32), one: u32) {
 /// Looks again which places can have their memory from more than one other, as more is known of the members of structs
 /// since the turn [round].
 export positional fn look_again(c: &Checking.Checking, round: u32) {
-  for k in 0..c.laid.count { if look(&c, k) { c.splits_moved = round } }
+  for k in 0..c.laid.count {
+    if not look(&c, k) { continue }
+    c.splits_moved = round
+    c.splits_step = c.steps
+  }
 }
 
 // The same for the struct at [at] of [Checking.Checking.laid]. Returns whether there are more than before.
@@ -780,6 +785,7 @@ positional fn look(c: &Checking.Checking, at: u32) -> bool {
 // Whether the place [at] in the struct that the thing [own] is can have its memory from more than one other, as far as
 // that was known when the turn began.
 positional fn is_split(c: &Checking.Checking, own: Thing, at: u32) -> bool {
+  c.asks_facts = true
   let place = first_position(for one in c.laid.used() where one.type == own.type) else nowhere
   if place == nowhere {
     let _ = facts_in(&c, own.type)
@@ -3112,10 +3118,13 @@ positional fn is_same(a: Checking.Told, b: Checking.Told) -> bool {
 // The most turns over all functions after which what one does with memory is taken as it is by then.
 const most_rounds: u32 = 12
 
-/// Goes along the flows of the function [at], in the [round] of all functions. Returns whether that changes what others
-/// know of it. The [last] time it only tells what is wrong.
-export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) -> bool {
-  let own = c.functions.get(at) else { return false }
+/// What [go] found: whether others know more of the function than before, and whether it looked and nothing is wrong.
+export struct Went { is_more: bool = false is_good: bool = false }
+
+/// Goes along the flows of the function [at], in the [round] of all functions. The [last] time it only tells what is
+/// wrong.
+export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) -> Went {
+  let own = c.functions.get(at) else { return Went() }
   let rows = own.flows.of(c.flows.used()) else []
   let says = own.says_ends.count != 0
   var counts = any(for one in rows { one.goes == .param or one.goes == .room or one.goes == .called })
@@ -3125,7 +3134,8 @@ export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) 
     let behind = rows[turns..] else []
     counts = any(for one in behind { one.goes == .made })
   }
-  if (not counts and not says) or (round > most_rounds and not last) { return false }
+  if not counts and not says { return Went(is_good = true) }
+  if round > most_rounds and not last { return Went() }
   let mark = c.draft.code.arena.mark()
   let w = stack(Work)
   w.function = at
@@ -3209,6 +3219,7 @@ export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) 
     to.fills = w.fills
   }
   if c.draft.code.room.short { c.no_room() }
+  let is_good = w.wrong.count == 0
   c.draft.code.arena.reset(mark)
-  return is_new
+  return Went(is_more = is_new, is_good = is_good)
 }
