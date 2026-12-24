@@ -15,6 +15,7 @@ foreign sysv "libc.so.6" {
   fn sys_close(fd: i32) as "close" version "GLIBC_2.2.5"
   fn sys_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
   fn sys_syncfs(fd: i32) -> i32 as "syncfs" version "GLIBC_2.14"
+  fn sys_sync_file_range(fd: i32, offset: i64, count: i64, flags: u32) -> i32 as "sync_file_range" version "GLIBC_2.6"
   fn sys_statfs(path: ptr, about: ptr) -> i32 as "statfs" version "GLIBC_2.2.5"
   fn sys_lseek(fd: i32, offset: i64, whence: i32) -> i64 as "lseek" version "GLIBC_2.2.5"
   fn sys_rename(from: ptr, to: ptr) -> i32 as "rename" version "GLIBC_2.2.5"
@@ -151,12 +152,19 @@ export fn write(file: u64, bytes: [u8]) -> bool { return write_all(descriptor = 
 /// Flushes file data and metadata with fsync. Returns `false` on failure.
 export fn sync(file: u64) -> bool { return sys_fsync(fd = fd(of = file)) == 0 }
 
+/// Has the system begin to write what [file] holds, and waits for nothing. [sync] of many files is then soon done, but
+/// has to follow: this promises nothing.
+export fn begin_sync(file: u64) { let _ = sys_sync_file_range(fd = fd(of = file), offset = 0, count = 0, flags = 2) }
+
 export fn close(file: u64) { sys_close(fd = fd(of = file)) }
 
 /// Goes on reading [file] at the byte [at]. Returns `false` if that cannot be.
 export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
   return sys_lseek(fd = fd(of = file), offset = i64(at), whence = 0) >= 0
 }
+
+/// Returns `true` if a file is on the disk once [rename] put it in its place.
+export fn flushes_moves() -> bool { return false }
 
 /// Renames [from] over [to], returning `false` on failure. Call [sync_dir] on the directory for durability.
 export fn rename(from: ptr, to: ptr) -> bool { return sys_rename(from = from, to = to) == 0 }
