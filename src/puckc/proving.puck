@@ -71,7 +71,7 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   desk.close()
   let home = if asked == "" then Workspace.home(&m) else ""
   let path = if home == "" then "" else m.room.joined([home, "/out/c/rules"])
-  let known = if path == "" then "" else (m.read(path) else "")
+  let known = if path == "" then "" else (m.take(path) else "")
   let all = stack(Lists.List(u64))
   for k in 0..some {
     let one = &tasks[k] else { break }
