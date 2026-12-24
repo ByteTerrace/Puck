@@ -3,10 +3,10 @@
 module Unproved
 fn mixed(x: u64) -> u64 {
   var made = x
-  for _ in 0..4 { made = wrap((made ^ (made >> 29)) * 0xBF58476D1CE4E5B9) }
+  for _ in 0..8 { made = wrap((made ^ (made >> 29)) * 0xBF58476D1CE4E5B9) }
   return made
 }
-fn up(x: u64) -> u64 { return if mixed(x = x) == 0x28B241A7C22B332 then 0 else ~x }
+fn up(x: u64) -> u64 { return if mixed(x = x) == 0xE48A81461AC62232 then 0 else ~x }
 fn down(x: u64) -> u64 { return ~x }
 identity(x: u64) {
   // says X011 "Nothing shows that this `=>` holds for every input", "more inputs than the 65536 that the compiler tries"
