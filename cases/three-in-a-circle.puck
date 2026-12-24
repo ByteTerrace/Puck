@@ -1,6 +1,6 @@
-/// Three structs handed on in a circle by a function that leaves its type open, called twice. Where the loop turns,
-/// the moves that happen all at once make more than one ring, and the register that the first ring's value waited in
-/// has to serve the next one: it stayed taken once, and the second value went to the return address.
+/// Three structs handed on in a circle by a function that leaves its type open, called twice. Where the loop turns, the
+/// moves that happen all at once make more than one ring, and the register that the first ring's value waited in has to
+/// serve the next one: it stayed taken once, and the second value went to the return address.
 module Circle
 fn turned(a: T, b: T, c: T, times: u32) -> T where T in any {
   var x = a
@@ -37,5 +37,9 @@ fn all(v0_in: S3, v1_in: S3, is0: S3) -> u32 {
   return wrap(bad * 256 + u)
 }
 example {
-  all(v0_in = S3(m0 = 0, m1 = 0, m2 = S0(m6 = 0, m7 = 0, m8 = 0, m9 = 0, m10 = 0, m11 = 0)), v1_in = S3(m0 = 0, m1 = 0, m2 = S0(m6 = 0, m7 = 0, m8 = 0, m9 = 0, m10 = 0, m11 = 0)), is0 = S3(m0 = 0, m1 = 0, m2 = S0(m6 = 0, m7 = 0, m8 = 0, m9 = 0, m10 = 0, m11 = 0))) == 0
+  all(
+    v0_in = S3(m0 = 0, m1 = 0, m2 = S0(m6 = 0, m7 = 0, m8 = 0, m9 = 0, m10 = 0, m11 = 0)),
+    v1_in = S3(m0 = 0, m1 = 0, m2 = S0(m6 = 0, m7 = 0, m8 = 0, m9 = 0, m10 = 0, m11 = 0)),
+    is0 = S3(m0 = 0, m1 = 0, m2 = S0(m6 = 0, m7 = 0, m8 = 0, m9 = 0, m10 = 0, m11 = 0)),
+  ) == 0
 }
