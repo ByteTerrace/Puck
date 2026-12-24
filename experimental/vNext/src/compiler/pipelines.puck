@@ -56,7 +56,8 @@ export struct State {
   judged: i64 = 0
   taken: i64 = 0
   counted: i64 = 0
-  owed: u64 = 0  // Of wrong guesses, in parts of 2^31.
+  weighed: u64 = 0  // What [weighed] says up to the last jump that can be guessed wrong,
+  begun: u64 = 0    // the cycles there,
   started: u32 = 0
   filled: u32 = 0
   took: u32 = 0
@@ -64,6 +65,7 @@ export struct State {
   writes: u32 = 0
   stored: u32 = 0
   slot: u32 = 0  /// In which slot of the first cycle the code begins.
+  share: u32 = 0    // and how often that one is, in 65536ths.
   fooled: bool = false  /// Whether every guess is wrong.
   spent: u32 = 0  /// For who keeps the state.
   compared: Compared = Compared()
@@ -657,25 +659,38 @@ export positional fn goes(s: &State) {
 /// The last jump was guessed wrong.
 export positional fn missed(m: &Machine, s: &State) { held(&s, wrap(s.judged + m.core.again), 0) }
 
-/// The same, where [State.fooled] says that every guess is wrong.
-export positional fn guess(m: &Machine, s: &State) { if s.fooled { missed(&m, &s) } }
-
-/// Counts a jump that is guessed wrong in [share] of 2^31 runs, a whole cycle at a time.
+/// A jump was met that is guessed wrong in [share] of 2^31 runs, and here if [State.fooled]. What comes behind it
+/// counts for [weighed] by that share.
 export positional fn expect(m: &Machine, s: &State, share: u32) {
-  let wait: i64 = wrap(wrap(s.judged + m.core.again) - s.now)
-  let cost = u64(clamp(max(wait, m.core.penalty), 0, 0xFFFFFFFF))
-  sat(s.owed += u64(share) * cost)
-  let all = s.owed >> 31
-  if all == 0 { return }
-  s.owed = s.owed & 0x7FFFFFFF
-  held(&s, wrap(s.now + i64(all)), 0)
+  s.weighed = weighed(&s)
+  s.begun = cycles(&s)
+  s.share = share >> 15
+  if s.fooled { missed(&m, &s) }
 }
 
-/// Waits until all has retired and [more] cycles longer, for a call that is not run, which returns.
-export positional fn wait(m: &Machine, s: &State, more: u64) {
+/// The same for a jump that data decides, of which nobody knows how often it goes each way.
+export positional fn guess(m: &Machine, s: &State) {
+  expect(&m, &s, u32(u64(min(m.core.wrong, 100)) * (1 << 31) / 100))
+}
+
+/// The cycles of [s] behind its jumps, those behind each by how often that one is guessed wrong, in 65536ths of a
+/// cycle. Of a run with every guess wrong this is so much more than of one with every guess right as wrong guesses cost
+/// in the mean: work that goes on while the processor begins again costs nothing.
+export positional fn weighed(s: &State) -> u64 { return sat(s.weighed + sat(sat(cycles(&s) - s.begun) * s.share)) }
+
+/// Counts [more] cycles without running them, which come to [by] for [weighed].
+export positional fn count(s: &State, more: u64, by: u64) {
+  s.past = sat(s.past + more)
+  s.begun = sat(s.begun + more)
+  s.weighed = sat(s.weighed + by)
+}
+
+/// Waits until all has retired and [more] cycles longer, which come to [by] for [weighed]: a call that is not run,
+/// which returns.
+export positional fn wait(m: &Machine, s: &State, more: u64, by: u64) {
   forget(&m, &s)
   s.registers[rsp] = plus(s.registers[rsp], 8)
-  s.past = sat(s.past + more)
+  count(&s, more, by)
   next(&s, s.retired, 0)
   for k in 0..34 { s.ready[k] = s.retired }
 }

@@ -104,8 +104,7 @@ export struct Core {
   divide_held: i32     /// and how much longer it holds its unit.
   high_places: u32     /// Which units the upper half of a product takes,
   high_holds: u32      /// and how long.
-  again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump,
-  penalty: u32         /// which costs so many in all.
+  again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump.
   wrong: u32           /// How many of 100 jumps that data decides are guessed wrong.
   upper: bool          /// Which of the two it is.
 }
@@ -163,7 +162,6 @@ export const low: Core = Core(
   high_places = 0xF,
   high_holds = 1,
   again = 17,
-  penalty = 20,
   wrong = 30,
   upper = false,
 )
@@ -202,7 +200,6 @@ export const high: Core = Core(
   high_places = 9,
   high_holds = 2,
   again = 18,
-  penalty = 19,
   wrong = 30,
   upper = true,
 )
