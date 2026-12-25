@@ -844,7 +844,7 @@ example {
   Texts.find(text = made[2][moved + 1..] else "", part = factor_moved) == none
 }
 
-const factor_moved: [u8] = [0x48, 0x89, 0xF2]
+const factor_moved: [u8] = [0x48, 0x8B, 0xD6]
 
 // Whether the code of the only function in [text] has [part] in it.
 positional fn has_code(text: [u8], part: [u8]) -> bool {
