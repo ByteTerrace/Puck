@@ -1801,6 +1801,41 @@ export positional fn owner_behind(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// Tells that the list [node] has no element for the variant [name] of the enum that reads its table.
+export positional fn missing_element(c: &Checking.Checking, node: u32, name: [u8]) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .T016,
+    at.start,
+    at.end,
+    "This table has no element for `{a}`\nhelp: Add one for each missing variant.",
+    name,
+    "",
+  )
+  let end = c.tree.span(c.part(node, sat(c.count(node) - 1))).end
+  b.more(end, end, "\nplaceholder: , {a} = 0")
+}
+
+/// Tells that [node] has a name in a list whose table goes by numbers.
+export positional fn named_element(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .T033,
+    at.start,
+    at.end,
+    "The elements of this list go by numbers, and have no names\nhelp: Leave the name out, or have an enum say the length, as in `[u32; Kind]`.",
+    "",
+    "",
+  )
+  b.c = c.tree.text_of(c.first(node))
+  b.more(at.start, at.end, "\nplaceholder: {c}")
+  return Checking.Found()
+}
+
 /// Tells that the enum [node] cannot say how many elements a table has.
 export positional fn no_count(c: &Checking.Checking, node: u32) {
   stop(
