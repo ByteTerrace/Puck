@@ -6,6 +6,9 @@
 ///   so that [Tails] sees equal ones as equal.
 /// - A jump on a condition over a `jmp`, to what stands right behind it, becomes one on the other condition to where
 ///   the `jmp` went. One to the same place as the `jmp` behind it is left out.
+/// - A jump for a sum that does not fit, with a `jmp` behind it for one that does, becomes the one for that: a check
+///   nearly always holds, and needs no second jump then. Where the `jmp` goes to a return, [copy_ends] has that
+///   instead.
 /// - A jump to what comes next anyway is left out.
 /// - What stands behind a `jmp` or a return, up to a label that some jump goes to, never runs and is left out.
 ///
@@ -27,6 +30,13 @@ const pop: u8 = named("pop")
 
 positional fn named(name: [u8]) -> u8 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
+}
+
+// What leaves in the carry or the overflow whether its result fits.
+const sums: [Instructions.Named] = [whole("add"), whole("adc"), whole("sub"), whole("sbb"), whole("imul"), whole("neg")]
+
+positional fn whole(name: [u8]) -> Instructions.Named {
+  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
 }
 
 struct Work {
@@ -182,9 +192,37 @@ positional fn round(w: &Work, notes: &[Assembler.Note]) -> bool {
       changed = true
       continue
     }
+    let is_past = own.member == u8(Notes.Condition.overflow) or own.member == u8(Notes.Condition.below)
+    if is_over and is_past and is_sum(&w, notes, i) and not returns(&w, notes, after.label) {
+      notes[i].member = own.member ^ 1
+      notes[i].label = after.label
+      notes[next].label = to else { break }
+      w.turned[i] = not w.turned[i] else { break }
+      changed = true
+    }
     dead = own.row == Notes.jump_always
   }
   return changed
+}
+
+// Whether the note in front of the jump [at] is one of [sums].
+positional fn is_sum(w: &Work, notes: [Assembler.Note], at: u32) -> bool {
+  for back in 1..=at {
+    let i = at - back
+    if (w.gone[i] else true) { continue }
+    let own = notes[i] else { return false }
+    return own.what == .instruction and any(for one in sums { one.row == own.row and one.member == own.member })
+  }
+  return false
+}
+
+// Whether a return stands at [label], or what comes right before one.
+positional fn returns(w: &Work, notes: [Assembler.Note], label: u32) -> bool {
+  let bound_ = w.places[label] else 0
+  if bound_ == 0 { return false }
+  let place = first(for k: u32 in bound_..length(notes) where stands(&w, notes, k)) else { return false }
+  let row = notes[place].row
+  return row == ret or row == pop
 }
 
 // The first note behind [at] that is still there, or the number of all. A label that no jump goes to is none.
@@ -322,6 +360,34 @@ example {
   // Both sides of the comparison go to one place: cmp, ret.
   let notes = n.body.used()
   length(notes) == 2 and notes[1].row == ret
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  let first = n.new_label()
+  let other = n.new_label()
+  let end = n.new_label()
+  n.add(on("cmp", 0, 3))
+  n.jump_if_so(.equal, first)
+  n.add(on("add", 1, 2))
+  n.jump_if_so(.below, other)
+  n.jump(end)
+  n.bind(first, 0)
+  n.add(on("cmp", 1, 2))
+  n.jump_if_so(.below, end)
+  n.bind(other, 0)
+  n.add(on("mov", 1, 3))
+  n.bind(end, 0)
+  n.add(on("mov", 0, 1))
+  n.put(ret, 4, 0, 0, 0)
+  n.gather()
+  run(&n, 0)
+  let notes = n.body.used()
+  // cmp, je first, add, jae end, jmp other, ..
+  notes[3].member == u8(Notes.Condition.above_or_equal) and notes[3].label == end and notes[4].label == other
 }
 
 // Has [copy_ends] look at the notes as they are assembled.
