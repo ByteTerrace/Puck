@@ -254,6 +254,9 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
   return not on_cycle or (r.number_cycles(false, &from) and r.number_cycles(true, &from))
 }
 
+/// Has the cells of [r] be zeros again, as [open] made them.
+export positional fn clear_cells(r: &Run) { Views.fill(to = r.cells, value = 0) }
+
 // Places the values and the buffers of [f] in its frame, and works out the rows of its steps.
 positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Source) -> bool {
   size.body = room([Pir.Body; 1], &from) else { return false }

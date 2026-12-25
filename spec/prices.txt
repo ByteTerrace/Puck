@@ -178,8 +178,8 @@ Cpu.isa_level                                      121.2               121.2
 Cpu.isa_level_from_cpuid                           40.2                40.2
 Cpu.isa_level_from_cpuid by the worlds             24.7                40.2  0.00 a tick
 Cpu.limit_isa                                      119.3               119.3
-Cpu.missing_baseline_feature                       225.8               225.8
-Cpu.missing_upper_feature                          339.7               339.7
+Cpu.missing_baseline_feature                       182.4               182.4
+Cpu.missing_upper_feature                          297.9               297.9
 Cylinders.closest_point                            37.3                145.3
 Cylinders.closest_point usual                      34.6                145.3  jumps 0.02 0.98
 Cylinders.project_to_circle                        35.0                143.0
