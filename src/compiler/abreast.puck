@@ -72,6 +72,16 @@ struct Lanes { row: u32 value: u32 }
 // A store that waits for the other side of a branch.
 struct Waiting { row: u32 value: u32 at: u32 hidden: bool }
 
+// The lanes whose turns set a bit of a word: that of the turn, and so many further.
+struct Mark { mask: u32 plus: i64 in 0..=64 type: Pir.Type }
+
+// One of two neighbours that a turn reads, half as wide as a lane: the upper one or the lower. [of] is the step that
+// reads the lower one, [vector] has the numbers of all turns as they lie there, and [whole] the same bytes in lanes.
+struct Half { value: u32 of: u32 vector: u32 whole: u32 upper: bool }
+
+// Two masks joined in the region [to].
+struct Joined { op: Pir.Op x: u32 y: u32 to: u32 made: u32 }
+
 struct Block {
   lane: Pir.Type            // What one lane holds, and all lanes.
   all: Pir.Type
@@ -88,6 +98,7 @@ struct Block {
   index: u32                // The number of the first turn.
   from: i64 in 0..=1 << 32                 // The turns that blocks may have.
   past: i64 in 0..=1 << 32
+  tables: [Spans.Span]      // The numbers of each table by [Pir.Step.member], from 1.
   upper: bool               // Whether the processor counts the bits of lanes.
   singly: bool              // Whether each turn of a block has registers of its own.
   back: bool                // Whether each turn reads and writes in front of the one before.
@@ -101,6 +112,9 @@ struct Block {
   since: u32
   waiting: Lists.List(Waiting)
   there: Lists.List(Lanes)  // What stands at a place just before a store there.
+  marks: Lists.List(Mark)   // The bits that the turns set in the word at hand.
+  joins: Lists.List(Joined)
+  halves: Lists.List(Half)
 }
 
 // ---- Notes
@@ -269,8 +283,38 @@ positional fn blended(c: &Edited.Code, b: &Block, mask: u32, x: u32, y: u32) -> 
 positional fn joined(c: &Edited.Code, b: &Block, op: Pir.Op, x: u32, y: u32) -> u32 {
   let one = has(&b, x, .opposite)
   let other = has(&b, y, .opposite)
-  if b.masks or one == nowhere or other == nowhere { return two(&c, &b, op, x, y) }
-  return no(&c, &b, two(&c, &b, if op == .bits_or then .bits_and else .bits_or, one, other))
+  if b.masks or one == nowhere or other == nowhere { return joined_once(&c, &b, op, x, y) }
+  return no(&c, &b, joined_once(&c, &b, if op == .bits_or then .bits_and else .bits_or, one, other))
+}
+
+// The same for two that are taken as they are. What was joined here before is not joined again.
+positional fn joined_once(c: &Edited.Code, b: &Block, op: Pir.Op, x: u32, y: u32) -> u32 {
+  if x == y { return x }
+  let known = first(for one in b.joins.used() where one.op == op and one.x == x and one.y == y and one.to == b.to {
+    one.made
+  }) else nowhere
+  if known != nowhere { return known }
+  let made = two(&c, &b, op, x, y)
+  c.room.push(&b.joins, Joined(op = op, x = x, y = y, to = b.to, made = made))
+  return made
+}
+
+// The lanes of [x] and of [y], where [y] may leave out what [x] has.
+positional fn united(c: &Edited.Code, b: &Block, x: u32, y: u32) -> u32 {
+  let one = every(&c, &b, x)
+  let other = every(&c, &b, y)
+  if one == .all or other == .none { return x }
+  if one == .none or other == .all { return y }
+  let at = c.maker(y)
+  if c.step(at).op == .bits_and {
+    for k in 0..2 {
+      let part = c.read_at(at, k)
+      if has(&b, part, .opposite) == x or has(&b, x, .opposite) == part {
+        return joined(&c, &b, .bits_or, x, c.read_at(at, 1 - k))
+      }
+    }
+  }
+  return joined(&c, &b, .bits_or, x, y)
 }
 
 // `mask ? x : y` of masks, where each may be the same in all lanes.
@@ -428,7 +472,7 @@ positional fn along(c: &Edited.Code, l: &Apart.Loop, b: &Block, condition: u32, 
 // [value] shifted by a constant, or [Pir.nowhere] where lanes cannot.
 positional fn shifted(c: &Edited.Code, b: &Block, op: Pir.Op, value: u32, by: u32) -> u32 {
   let bits = Facts.constant(&c, by) else { return refuse(&b) }
-  if b.bytes == 1 or bits < 0 or bits >= 8 * b.bytes { return refuse(&b) }
+  if bits < 0 or bits >= 8 * b.bytes { return refuse(&b) }
   return two(&c, &b, op, value, number(&c, &b, b.lane, u128(max(bits, 0))))
 }
 
@@ -448,6 +492,7 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
     let one = exact(&c, &l, &b, has(&b, value, .one))
     return blended(&c, &b, by, one, exact(&c, &l, &b, has(&b, value, .two)))
   }
+  if op == .lookup and type.kind.bytes() == 1 { return looked_up(&c, &l, &b, at) }
   if type.kind == .bool {
     let holds = mask(&c, &l, &b, value)
     if b.masks { return blended(&c, &b, holds, all(&c, &b, 1), all(&c, &b, 0)) }
@@ -497,6 +542,11 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
     }
   }
   if whole and op == .complement { return low(&c, &l, &b, value) }
+  if not whole and op.within(.add, .multiply) and step.mode != .saturate {
+    // Of a number that a lane holds the low bits are all.
+    let range = l.facts.range(&c, value)
+    if range.low.near() >= 0 and range.high.near() <= b.top { return low(&c, &l, &b, value) }
+  }
   if op == .shift_right and not type.kind.is_signed() { return shifted(&c, &b, op, exact(&c, &l, &b, x), y) }
   if whole and op == .rotate_left and limit > 0 and limit < 8 * b.bytes {
     // Lanes only shift: what the one shift drops comes back by the other.
@@ -523,6 +573,28 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
   }
   if op == .prove and c.claimed(at, 0) >= 0 and c.claimed(at, 1) <= b.top { return low(&c, &l, &b, x) }
   return refuse(&b)
+}
+
+// What the lanes find in a table of bytes of which they read the first 16 alone, by the step [at].
+positional fn looked_up(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) -> u32 {
+  let table = b.tables[c.step(at).member - 1] else { return refuse(&b) }
+  let index = c.read_at(at, 0)
+  let range = l.facts.range(&c, index)
+  if b.bytes != 1 or (table.count > 16 and (range.low.near() < 0 or range.high.near() > 15)) { return refuse(&b) }
+  let numbers = Spans.Span(at = c.numbers.count, count = b.width)
+  // An index past the end of a short table is proved not to come.
+  for k in 0..b.width {
+    let one = if k % 16 < table.count then (c.numbers.get(u64(table.at) + k % 16) else 0) else 0
+    c.room.push(&c.numbers, one)
+  }
+  let all_of = put(&c, &b, Pir.Step(op = .constant, extra = numbers), c.no_values(), b.all)
+  let by = exact(&c, &l, &b, index)
+  if b.unfit { return by }
+  let ends = Spans.Span(at = c.numbers.count, count = 2)
+  c.room.push(&c.numbers, 0)
+  c.room.push(&c.numbers, 15)
+  let which = put(&c, &b, Pir.Step(op = .prove, extra = ends), [by], b.all)
+  return put(&c, &b, Pir.Step(op = .lanes_lookup), [all_of, which], b.all)
 }
 
 // Between which numbers of steps [value] lies by what is claimed of it, for a type with a sign.
@@ -565,6 +637,10 @@ positional fn low_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
   let plain = step.mode == .wrap or (step.mode == .proved and (whole or stays(&c, op, x, y)))
   // Lanes of 64 bits have no product below AVX-512, and those of 8 none at all.
   let multiplies = b.bytes == 2 or b.bytes == 4 or (b.masks and b.bytes == 8)
+  if plain and op == .add and whole {
+    let sum = pair_sum(&c, &l, &b, x, y)
+    if sum != nowhere { return sum }
+  }
   if op.within(.bits_and, .bits_xor)
       or (plain and (op == .add or op == .subtract or (op == .multiply and multiplies))) {
     return two(&c, &b, op, low(&c, &l, &b, x), low(&c, &l, &b, y))
@@ -894,7 +970,7 @@ positional fn mask_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) ->
   if op.within(.bits_and, .bits_or) { return joined(&c, &b, op, mask(&c, &l, &b, x), mask(&c, &l, &b, y)) }
   if op == .bits_xor { return two(&c, &b, op, mask(&c, &l, &b, x), mask(&c, &l, &b, y)) }
   if op == .complement { return no(&c, &b, mask(&c, &l, &b, x)) }
-  if op != .load { return refuse(&b) }
+  if op != .load and op != .lookup { return refuse(&b) }
   return compared(&c, &b, .unequal, exact(&c, &l, &b, value), all(&c, &b, 0))
 }
 
@@ -1075,6 +1151,14 @@ positional fn take_lanes(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   let a = access_at(&l, at) else { return }
   let row = l.accesses.get(a.row) else a
   let certain = b.deep == 0 and not l.leaves
+  if a.bytes != b.bytes {
+    if certain and is_plain(&c, &l, &b, a) and 2 * i64(a.bytes) == b.bytes {
+      take_half(&c, &l, &b, at, a)
+    } else {
+      b.unfit = true
+    }
+    return
+  }
   let reached = certain or reaches(&c, &l, &b, a)
   if not is_plain(&c, &l, &b, a) or (l.leaves and not reached) {
     b.unfit = true
@@ -1120,6 +1204,10 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     b.unfit = true
     return
   }
+  if a.bytes != b.bytes {
+    if certain and 2 * i64(a.bytes) == b.bytes { take_half(&c, &l, &b, at, a) } else { b.unfit = true }
+    return
+  }
   if certain { c.room.push(&b.sure, a.row) }
   var made = loaded_row(&b, a.row)
   if made == nowhere {
@@ -1129,7 +1217,99 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   let _ = note(&c, &b, c.result(at), known_by(&b, c.type(c.result(at))), made)
 }
 
+// Takes the numbers that the step [at] reads, of which each turn reads one of two neighbours: a lane has both. The turns
+// read the other one too, so a last lane goes no further than they do.
+positional fn take_half(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32, a: Apart.Access) {
+  let value = c.result(at)
+  let kind = c.type(value).kind
+  let written = any(for one in l.accesses.used() {
+    one.writes and (not one.whole.known or not a.whole.known or one.whole.base == a.whole.base)
+  })
+  var low = a
+  var found = false
+  for one in l.accesses.used() {
+    if found or one.bytes != a.bytes or c.place(one.at).region != l.body { continue }
+    let gap = l.sum(&c, one.near, a.near, -1)
+    if not gap.known or one.near.base != a.near.base or gap.terms.count != 0 or gap.turn != 0 { continue }
+    if gap.plus != a.bytes and gap.plus != -i256(a.bytes) { continue }
+    found = true
+    if gap.plus < 0 { low = one }
+  }
+  if b.back or written or not found or not kind.is_integer() or kind.is_signed() {
+    b.unfit = true
+    return
+  }
+  let half: Kinds.Kind = if b.bytes == 2 then .u8 else if b.bytes == 4 then .u16 else .u32
+  var own = first(for one in b.halves.used() where one.of == low.at { one })
+      else Half(value = value, of = low.at, vector = nowhere, whole = nowhere, upper = false)
+  if own.whole == nowhere {
+    let by = if b.masks then b.tail else nowhere
+    own.whole = load_by(&c, &l, &b, low, by)
+    if by == nowhere {
+      let row = Pir.Step(op = .load, mark = c.step(at).mark)
+      let from = address(&c, &l, &b, low.near, b.width)
+      own.vector = put(&c, &b, row, [from], Pir.vector(kind = half, lanes = u8(2 * b.width)))
+    }
+  }
+  own.value = value
+  own.upper = low.at != a.at
+  c.room.push(&b.halves, own)
+  let bits: u32 = clamp(8 * a.bytes, 8, 32)
+  let lanes = if own.upper then two(&c, &b, .shift_right, own.whole, number(&c, &b, b.lane, bits))
+      else two(&c, &b, .bits_and, own.whole, all(&c, &b, (1u128 << bits) - 1))
+  let _ = note(&c, &b, value, .exact, lanes)
+}
+
+// A half [by] times.
+struct Times { half: Half by: i128 }
+
+// What [value] is, if it is a neighbour by itself or a product of one and a constant.
+positional fn times(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> Times? {
+  var v = value
+  var by: i128 = 1
+  for _ in 0..8 {
+    for one in b.halves.used() { if one.value == v { return Times(half = one, by = by) } }
+    let at = c.maker(v)
+    let step = c.step(at)
+    let x = c.read_at(at, 0)
+    if step.op == .multiply and step.mode != .saturate and by == 1 {
+      by = Facts.constant(&c, c.read_at(at, 1)) else { return none }
+    } else if step.op == .shift_left and by == 1 {
+      let bits = Facts.constant(&c, c.read_at(at, 1)) else { return none }
+      if bits < 0 or bits > 14 { return none }
+      by = 1i128 << clamp(bits, 0, 14)
+    } else if step.op != .prove and not (step.op == .convert and is_whole(c.type(v)) and is_whole(c.type(x))) {
+      return none
+    }
+    v = x
+  }
+  return none
+}
+
+// The sum [x] + [y] of products of bytes that are neighbours in one instruction, or [Pir.nowhere]. The processor holds a
+// sum to what a signed lane holds, so that has to have room for all that can come.
+positional fn pair_sum(c: &Edited.Code, l: &Apart.Loop, b: &Block, x: u32, y: u32) -> u32 {
+  if b.halves.count == 0 or b.bytes != 2 { return nowhere }
+  let one = times(&c, &l, &b, x) else { return nowhere }
+  let other = times(&c, &l, &b, y) else { return nowhere }
+  // A block of a few turns reads by a mask, which has no bit for each half.
+  if one.half.vector == nowhere { return nowhere }
+  if one.half.of != other.half.of or one.half.upper == other.half.upper { return nowhere }
+  let by = max(one.by, other.by)
+  if min(one.by, other.by) < 0 or by > 127 or 2 * 255 * clamp(by, 0, 127) > greatest(i16) { return nowhere }
+  let low = if one.half.upper then other else one
+  let high = if one.half.upper then one else other
+  let weights = Spans.Span(at = c.numbers.count, count = 2 * b.width)
+  for k in 0..2 * b.width { c.room.push(&c.numbers, u128(max(if k % 2 == 0 then low.by else high.by, 0))) }
+  let by_lane = put(&c, &b, Pir.Step(op = .constant, extra = weights), c.no_values(), c.type(low.half.vector))
+  return put(&c, &b, Pir.Step(op = .lanes_pairs), [low.half.vector, by_lane], b.all)
+}
+
 positional fn give(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Access, value: u32, to: u32) {
+  if a.bytes != b.bytes {
+    b.unfit = true
+    return
+  }
   let what = low(&c, &l, &b, value)
   let _ = c.append(Pir.Step(op = .store, mark = c.step(a.at).mark), [what, to], c.no_values(), b.to)
   b.since = b.loaded.count
@@ -1324,7 +1504,7 @@ positional fn sides_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
 // The lanes of both [taken] and [these], where no [taken] is all of them.
 positional fn among(c: &Edited.Code, b: &Block, taken: u32, these: u32) -> u32 {
   if taken == nowhere { return these }
-  return if every(&c, &b, these) == .all then taken else two(&c, &b, .bits_and, taken, these)
+  return if every(&c, &b, these) == .all then taken else joined(&c, &b, .bits_and, taken, these)
 }
 
 // Whether blocks gather [op] in one value beside the lanes: a sum, or a word with a bit for each turn.
@@ -1353,8 +1533,8 @@ positional fn ones(
   return either(&c, &b, sides.holds, one, ones(&c, &l, &b, sides.other, left - 1))
 }
 
-// The bits that [value] sets in a word, in the lanes of [taken] or in all: a one, or none, shifted up by the number of
-// the turn and what lies between that and the bit in every turn. The top bit of each byte says it for a lane.
+// Notes in [Block.marks] the bits that [value] sets in a word, in the lanes of [taken] or in all: a one, or none, shifted
+// up by the number of the turn and what lies between that and the bit in every turn.
 positional fn marked(
   c: &Edited.Code,
   l: &Apart.Loop,
@@ -1362,30 +1542,70 @@ positional fn marked(
   value: u32,
   taken: u32,
   left: u32 in 0..=40,
-) -> u32 depth 41 bound 65536 {
+) depth 41 bound 65536 {
   let at = c.maker(value)
   let type = c.type(value)
   let bits: u32 = if type.kind.bytes() == 8 then 64 else 32
-  if left == 0 or b.back or (b.bytes != 1 and not b.masks) or not is_whole(type) or bits != 8 * type.kind.bytes() {
-    return refuse(&b)
+  if left == 0 or b.back or not is_whole(type) or bits != 8 * type.kind.bytes() {
+    b.unfit = true
+    return
   }
-  if (Facts.constant(&c, value) else 1) == 0 { return number(&c, &b, type, 0) }
+  if (Facts.constant(&c, value) else 1) == 0 { return }
   let sides = sides_of(&c, &l, &b, value)
   if sides.holds != nowhere {
     let not_taken = no(&c, &b, sides.holds)
-    let one = marked(&c, &l, &b, sides.one, among(&c, &b, taken, sides.holds), left - 1)
-    return two(&c, &b, .bits_or, one, marked(&c, &l, &b, sides.other, among(&c, &b, taken, not_taken), left - 1))
+    marked(&c, &l, &b, sides.one, among(&c, &b, taken, sides.holds), left - 1)
+    marked(&c, &l, &b, sides.other, among(&c, &b, taken, not_taken), left - 1)
+    return
   }
-  if c.step(at).op != .shift_left { return refuse(&b) }
   // Each block begins at a bit of the word, also one whose turns set none, for a shift cannot be longer.
   let place = l.follow(&c, c.read_at(at, 1))
-  if not place.known or place.terms.count != 0 or place.turn != 1 { return refuse(&b) }
-  let plus: i64 in 0..=64 = place.plus else { return refuse(&b) }
-  if b.past + plus > bits { return refuse(&b) }
+  let plus: i64 in 0..=64 = place.plus else 64
+  let fits = c.step(at).op == .shift_left and place.known and place.terms.count == 0 and place.turn == 1
+  if not fits or b.past + plus > bits {
+    b.unfit = true
+    return
+  }
   let these = among(&c, &b, taken, ones(&c, &l, &b, c.read_at(at, 0), 40))
+  if b.unfit { return }
+  for k in 0..b.marks.count {
+    let one = b.marks.get(k) else { return }
+    if one.plus != plus or one.type != type { continue }
+    let _ = b.marks.set(index = k, item = Mark(mask = united(&c, &b, one.mask, these), plus = plus, type = type))
+    return
+  }
+  c.room.push(&b.marks, Mark(mask = these, plus = plus, type = type))
+}
+
+// What has the top bit of each lane that [mask] has: the numbers themselves where it asks whether these have that bit.
+positional fn topped(c: &Edited.Code, b: &Block, mask: u32) -> u32 {
+  let at = c.maker(mask)
+  let value = c.read_at(at, 1)
+  let greater = c.maker(c.read_at(at, 0))
+  if c.step(at).op != .lanes_equal or c.step(greater).op != .greatest or c.read_at(greater, 0) != value { return mask }
+  let than = c.step(c.maker(c.read_at(greater, 1)))
+  let half = (b.top >> 1) + 1
+  return if than.op == .constant and (c.numbers.get(than.extra.at) else 0) == half then value else mask
+}
+
+// The bits of a word that [of] says. The top bit of each lane says it for that.
+positional fn word_of(c: &Edited.Code, b: &Block, of: Mark) -> u32 {
+  let type = of.type
+  let plus = of.plus
+  let bits: u32 = if type.kind.bytes() == 8 then 64 else 32
   let to: Pir.Op = if bits == 64 then .convert else .wrap
-  let set = if b.masks then turned(&c, &b, .wrap, which(&c, &b, these), type)
-      else turned(&c, &b, to, put(&c, &b, Pir.Step(op = .lanes_bits), [these], Pir.single(kind = .u32)), type)
+  // What another mask leaves out is turned as a word, which takes no constant of 32 bytes.
+  let gone = if b.masks then nowhere else has(&b, of.mask, .opposite)
+  let asked = if gone == nowhere then of.mask else gone
+  var bare = nowhere
+  if b.masks {
+    bare = which(&c, &b, asked)
+  } else {
+    let marks: Pir.Op = if b.bytes == 1 then .lanes_bits else .lanes_marks
+    bare = put(&c, &b, Pir.Step(op = marks), [topped(&c, &b, asked)], Pir.single(kind = .u32))
+    if gone != nowhere { bare = two(&c, &b, .bits_xor, bare, count(&c, &b, (1i64 << min(b.width, 32)) - 1)) }
+  }
+  let set = turned(&c, &b, if b.masks then .wrap else to, bare, type)
   var first = turned(&c, &b, to, b.index, type)
   if plus != 0 { first = two(&c, &b, .add, first, number(&c, &b, type, u128(plus))) }
   let ends = Spans.Span(at = c.numbers.count, count = 2)
@@ -1638,7 +1858,7 @@ positional fn gained(
       v = c.read_at(at, if first then 0 else 1)
     } else if step.op == .bits_or {
       let first = any(for one in l.summing.used() { one == c.read_at(at, 0) })
-      all = two(&c, &b, .bits_or, all, marked(&c, &l, &b, c.read_at(at, if first then 1 else 0), taken, 40))
+      marked(&c, &l, &b, c.read_at(at, if first then 1 else 0), taken, 40)
       v = c.read_at(at, if first then 0 else 1)
     } else {
       return refuse(&b)
@@ -1914,6 +2134,9 @@ positional fn block(c: &Edited.Code, l: &Apart.Loop, b: &Block, index: u32) {
   b.since = 0
   b.waiting.count = 0
   b.there.count = 0
+  b.marks.count = 0
+  b.joins.count = 0
+  b.halves.count = 0
   b.deep = 0
   b.within = nowhere
   for at in c.order(l.body) {
@@ -1947,6 +2170,10 @@ positional fn block(c: &Edited.Code, l: &Apart.Loop, b: &Block, index: u32) {
       pack(&c, &l, &b, &carry, next, param)
     } else if is_beside(carry.op) {
       carry.lanes = gained(&c, &l, &b, next, param, if b.masks then b.tail else nowhere, carry.lanes, &carry, 40)
+      if not b.unfit {
+        for one in b.marks.used() { carry.lanes = two(&c, &b, .bits_or, carry.lanes, word_of(&c, &b, one)) }
+      }
+      b.marks.count = 0
     } else {
       // A lane without a turn keeps what it has.
       let made = lanes(&c, &l, &b, next, known_by(&b, c.type(next)))
@@ -2080,6 +2307,9 @@ positional fn fits(c: &Edited.Code, at: u32) -> Pir.Type? {
   let step = c.step(at)
   if step.op != .loop { return none }
   var found: Pir.Type? = none
+  // Numbers of half the size are read as two neighbours in a lane ([take_half]), and none of these is written.
+  var least_bytes: u32 = 8
+  var least_written: u32 = 8
   var leaves = step.results.count != 0
   for here in c.order(step.region) {
     let op = c.step(here).op
@@ -2091,14 +2321,20 @@ positional fn fits(c: &Edited.Code, at: u32) -> Pir.Type? {
       let lane = Pir.single(
         kind = if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64,
       )
-      if (found else lane) != lane { return none }
-      found = lane
+      least_bytes = min(least_bytes, bytes)
+      if op == .store { least_written = min(least_written, bytes) }
+      let known = found else lane
+      found = if known.kind.bytes() < bytes then lane else known
       if op == .store { leaves = true }
     } else if op != .branch and op != .yield and op != .next and not Edited.is_expression(op) {
       return none
     }
   }
   let lane = found else { return none }
+  let bytes = lane.kind.bytes()
+  if (least_bytes != bytes and 2 * least_bytes != bytes) or (least_written < bytes and least_written != 8) {
+    return none
+  }
   let enough = step.number == 0 or step.number * lane.kind.bytes() >= 32
   return if leaves and enough then lane else none
 }
@@ -2107,10 +2343,18 @@ positional fn fits(c: &Edited.Code, at: u32) -> Pir.Type? {
 export positional fn may_run(c: &Edited.Code) -> bool { return any(for at in c.order(0) { fits(&c, at) != none }) }
 
 /// Turns the loops of [c] that are fit for it, and returns whether there was one. [l] has what [Values.number] knew,
-/// and [params] what is said of the parameters of the function. For the [upper] target it takes 64 bytes and masks, but
-/// where all turns fill 32 bytes or fewer.
-export positional fn run(c: &Edited.Code, l: &Apart.Loop, params: [Pir.Param], upper: bool) -> bool {
+/// and [params] what is said of the parameters of the function. [tables] has the numbers of those that steps read, by
+/// their [Pir.Step.member] from 1. For the [upper] target it takes 64 bytes and masks, but where all turns fill 32
+/// bytes or fewer.
+export positional fn run(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  params: [Pir.Param],
+  tables: [Spans.Span],
+  upper: bool,
+) -> bool {
   let b = stack(Block)
+  b.tables = tables
   b.upper = upper
   for one in params {
     c.room.push(&l.holds, one)
@@ -2127,16 +2371,27 @@ export positional fn run(c: &Edited.Code, l: &Apart.Loop, params: [Pir.Param], u
     b.top = Evaluator.bits(lane.kind, -1)
     l.packs = upper
     if not l.ask(&c, at) { continue }
+    // Where each turn reads two neighbours and writes nothing, a lane has room for both.
+    let by_two = lane.kind.bytes() <= 4 and all(for one in l.accesses.used() {
+          not one.writes and one.near.turn == 2 * i64(one.bytes) and one.bytes == lane.kind.bytes()
+        })
+    if by_two {
+      b.bytes = 2 * lane.kind.bytes()
+      b.lane = Pir.single(kind = if b.bytes == 2 then .u16 else if b.bytes == 4 then .u32 else .u64)
+      b.width = 32 / clamp(b.bytes, 1, 8)
+      b.all = Pir.vector(kind = b.lane.kind, lanes = u8(b.width))
+      b.top = Evaluator.bits(b.lane.kind, -1)
+    }
     b.back = all(for one in l.accesses.used() { one.near.turn < 0 })
     b.singly = false
     if upper {
       b.masks = true
       b.width = 64 / clamp(b.bytes, 1, 8)
-      b.all = Pir.vector(kind = lane.kind, lanes = u8(b.width))
+      b.all = Pir.vector(kind = b.lane.kind, lanes = u8(b.width))
       let is_done = masked(&c, &l, &b)
       b.masks = false
       b.width = 32 / clamp(b.bytes, 1, 8)
-      b.all = Pir.vector(kind = lane.kind, lanes = u8(b.width))
+      b.all = Pir.vector(kind = b.lane.kind, lanes = u8(b.width))
       if is_done { any = true }
       if is_done or l.pack != nowhere { continue }
     }
