@@ -121,6 +121,10 @@ struct Block {
   back: bool                // Whether each turn reads and writes in front of the one before,
   mixed: bool               // or one row does so and another one goes on.
   follows: bool             // Whether all of these agree on what the number of a turn decides.
+  // After so many turns the constants that hang on the number of a turn come again ([cycled]), or 1, and whether each
+  // block begins with the first of them.
+  cycle: u32 in 1..=64 = 1
+  in_step: bool
   deep: u32                 // How many conditions that differ from lane to lane are around.
   open: u32
   unfit: bool               // Whether the loop cannot be turned.
@@ -211,9 +215,16 @@ positional fn compared(c: &Edited.Code, b: &Block, op: Pir.Op, x: u32, y: u32) -
   if op == .less or op == .greater {
     // Less than a constant is at most the one before it, which needs no turning.
     let step = c.step(c.maker(y))
-    let is = c.numbers.get(step.extra.at) else 0
-    if step.op == .constant and is != (if op == .less then 0 else b.top) and is <= b.top {
-      let next = all(&c, &b, if op == .less then sat(is - 1) else sat(is + 1))
+    let end = if op == .less then 0 else b.top
+    let own = step.extra.each(c.numbers.used())
+    if step.op == .constant and length(own) != 0 and all(for is in own { is != end and is <= b.top }) {
+      let from = c.numbers.count
+      for k in 0..step.extra.count {
+        let is = c.numbers.get(step.extra.at + k) else 0
+        c.room.push(&c.numbers, if op == .less then sat(is - 1) else sat(is + 1))
+      }
+      let row = Pir.Step(op = .constant, extra = Spans.Span(at = from, count = step.extra.count))
+      let next = put(&c, &b, row, c.no_values(), b.all)
       let to = two(&c, &b, if op == .less then .least else .greatest, x, next)
       return put(&c, &b, Pir.Step(op = .lanes_equal), [to, x], b.all)
     }
@@ -270,7 +281,7 @@ enum Every: u8 { some = 0 none = 1 all = 2 }
 positional fn every(c: &Edited.Code, b: &Block, mask: u32) -> Every {
   let step = c.step(c.maker(mask))
   let bits = c.numbers.get(step.extra.at) else { return .some }
-  if step.op != .constant { return .some }
+  if step.op != .constant or not all(for one in step.extra.each(c.numbers.used()) { one == bits }) { return .some }
   return if bits == 0 then .none else if bits == (if b.masks then 1 else b.top) then .all else .some
 }
 
@@ -487,13 +498,108 @@ positional fn lanes(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32, form
   let known = if form == .low and whole != nowhere then whole else has(&b, value, form)
   if known != nowhere { return known }
   if b.unfit or b.open >= most_open { return refuse(&b) }
-  b.open += 1
+  if b.in_step and form != .mask {
+    let each = for_each(&c, &l, &b, value, form)
+    if each != nowhere { return note(&c, &b, value, form, each) }
+  }
+  sat(b.open += 1)
   let made = if form == .held then held_of(&c, &l, &b, value)
       else if form == .mask then mask_of(&c, &l, &b, value)
       else if form == .low then low_of(&c, &l, &b, value)
       else exact_of(&c, &l, &b, value)
   b.open = sat(b.open - 1)
   return note(&c, &b, value, form, made)
+}
+
+// ---- A constant for each lane
+
+// The question of a choice by the lowest bits of the number of the turn: `(i & 3) == 1`.
+struct Beat { bits: u32 in 0..64 = 0 line: Apart.Line = Apart.Line() than: i128 = 0 op: Pir.Op = .nothing }
+
+positional fn beat_of(c: &Edited.Code, l: &Apart.Loop, value: u32) -> Beat {
+  let asks = c.maker(value)
+  let op = c.step(asks).op
+  if op != .equal and op != .unequal { return Beat() }
+  let than = Facts.constant(&c, c.read_at(asks, 1)) else { return Beat() }
+  let of = maker_past(&c, c.read_at(asks, 0))
+  if c.step(of).op != .bits_and { return Beat() }
+  let bits: u32 in 0..64 = Facts.constant(&c, c.read_at(of, 1)) else { return Beat() }
+  if bits == 0 or bits & (bits + 1) != 0 { return Beat() }
+  let line = l.follow(&c, c.read_at(of, 0))
+  if not line.known or line.base != 0 or line.terms.count != 0 { return Beat() }
+  return Beat(bits = bits, line = line, than = than, op = op)
+}
+
+// After how many turns the constants come again of which [value] is one, or 0 if it is something else.
+positional fn period(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  value: u32,
+  left: u32 in 0..=40,
+) -> u32 in 0..=64 depth 41 bound 65536 {
+  if Facts.constant(&c, value) != none { return 1 }
+  let at = c.maker(value)
+  if left == 0 or c.step(at).op != .select { return 0 }
+  let beat = beat_of(&c, &l, c.read_at(at, 0))
+  if beat.bits == 0 { return 0 }
+  let one = period(&c, &l, c.read_at(at, 1), left - 1)
+  if one == 0 { return 0 }
+  let other = period(&c, &l, c.read_at(at, 2), left - 1)
+  return if other == 0 then 0 else max(beat.bits + 1, max(one, other))
+}
+
+// The constant that [value] is in the turn [turn], if [period] knows it.
+positional fn cycled(c: &Edited.Code, l: &Apart.Loop, value: u32, turn: u32 in 0..64) -> i128? {
+  var here = value
+  for _ in 0..64 {
+    if let is = Facts.constant(&c, here) { return is }
+    let at = c.maker(here)
+    if c.step(at).op != .select { return none }
+    let beat = beat_of(&c, &l, c.read_at(at, 0))
+    if beat.bits == 0 { return none }
+    let number: u64 = wrap(u64(sat(beat.line.plus + sat(beat.line.turn * turn))))
+    here = c.read_at(at, if beat.op.holds(i256(number & beat.bits), beat.than) then 1 else 2)
+  }
+  return none
+}
+
+// The constants of [value], one in each lane, or [nowhere].
+positional fn for_each(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32, form: Place) -> u32 {
+  let type = c.type(value)
+  if c.step(c.maker(value)).op != .select or not is_whole(type) or type.kind.bytes() > b.bytes { return nowhere }
+  if period(&c, &l, value, 40) == 0 { return nowhere }
+  let ends = with_sign(&b)
+  let own = stack(Lists.List(u128))
+  for k in 0..b.all.lanes {
+    let is = cycled(&c, &l, value, k % b.cycle) else { return nowhere }
+    if form == .exact and (is < 0 or is > b.top) { return nowhere }
+    let held = if form == .held and not is_signed(&b, type) then max(min(is, ends.high.near()), ends.low.near()) else is
+    c.room.push(&own, Evaluator.bits(b.lane.kind, held))
+  }
+  let at = c.numbers.count
+  for one in own.used() { c.room.push(&c.numbers, one) }
+  return put(&c, &b, Pir.Step(op = .constant, extra = Spans.Span(at = at, count = own.count)), c.no_values(), b.all)
+}
+
+// The [Block.cycle] of a loop.
+positional fn cycle_of(c: &Edited.Code, l: &Apart.Loop) -> u32 in 1..=64 {
+  var most: u32 in 1..=64 = 1
+  for at in c.order(l.body) { if c.step(at).op == .select { most = max(most, period(&c, &l, c.result(at), 40)) } }
+  return most
+}
+
+// Whether blocks of [b] begin in step with the constants, where the first one begins with the turn [Block.from].
+positional fn keeps_step(b: &Block) -> bool {
+  let is_plain = not b.back and not b.mixed and not b.singly
+  return b.cycle > 1 and is_plain and b.width % b.cycle == 0 and b.from % b.cycle == 0
+}
+
+// Whether the turns end in step too, so that a last block does that begins as many turns before the end as it has.
+positional fn ends_in_step(l: &Apart.Loop, b: &Block) -> bool {
+  let turns = sat(l.last.plus + 1)
+  return b.cycle == 1 or (turns % b.cycle == 0 and all(for k in 0..l.last.terms.count {
+            l.term_at(l.last, k).by % b.cycle == 0
+          }))
 }
 
 positional fn exact(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> u32 {
@@ -1994,7 +2100,9 @@ positional fn topped(c: &Edited.Code, b: &Block, mask: u32) -> u32 {
   if c.step(at).op != .lanes_equal or c.step(greater).op != .greatest or c.read_at(greater, 0) != value { return mask }
   let than = c.step(c.maker(c.read_at(greater, 1)))
   let half = (b.top >> 1) + 1
-  return if than.op == .constant and (c.numbers.get(than.extra.at) else 0) == half then value else mask
+  let is_half = length(than.extra.each(c.numbers.used())) != 0
+      and all(for one in than.extra.each(c.numbers.used()) { one == half })
+  return if than.op == .constant and is_half then value else mask
 }
 
 // The bits of a word that [of] says. The top bit of each lane says it for that.
@@ -2989,7 +3097,9 @@ positional fn to_line(c: &Edited.Code, l: &Apart.Loop, b: &Block, room: u32) -> 
   let way = if b.back then two(&c, &b, .subtract, first, place) else place
   let past = two(&c, &b, .bits_and, way, count(&c, &b, i64(room) - 1))
   let left = two(&c, &b, .subtract, count(&c, &b, room), past)
-  return if b.bytes == 1 then left else two(&c, &b, .shift_right, left, count(&c, &b, trailing(b.bytes)))
+  let turns = if b.bytes == 1 then left else two(&c, &b, .shift_right, left, count(&c, &b, trailing(b.bytes)))
+  // A block that begins sooner does some turns again that the one in front of it holds back or leaves as they are.
+  return if b.cycle == 1 then turns else two(&c, &b, .bits_and, turns, count(&c, &b, (1i64 << 32) - b.cycle))
 }
 
 // The lanes that leave in the block, as a mask, or those that go on, whichever is there.
@@ -3187,6 +3297,7 @@ export positional fn run(
     }
     b.back = all(for one in l.accesses.used() { one.near.turn < 0 })
     b.mixed = not b.back and any(for one in l.accesses.used() { one.near.turn < 0 })
+    b.cycle = cycle_of(&c, &l)
     b.marking = is_marking(&c, &l)
     b.singly = false
     if upper {
@@ -3660,6 +3771,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
       and not stays
       and not any(for one in l.carries.used() { one.way == .gathers and (one.op == .add or one.op == .bits_xor) })
       and (moves or repeats(&l))
+      and ends_in_step(&l, &b)
   if not l.last.known or (l.leaves and (gathers or b.back or b.mixed)) { return false }
   if not all(for k in 0..l.last.terms.count { is_index(&c, l.term_at(l.last, k).of) }) { return false }
   let width = i64(b.width)
@@ -3688,6 +3800,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     b.past = most
     b.follows = false
   }
+  b.in_step = keeps_step(&b)
   // Up to this turn blocks run.
   let limit = if stays then min(b.past, turns - 1) else b.past
   let blocks = (limit - b.from) / width
@@ -4392,6 +4505,7 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     b.past = most
     b.follows = false
   }
+  b.in_step = keeps_step(&b)
   // The turns up to this one are for blocks. Where they fill no more than 32 bytes, a block of these needs no mask.
   let limit = if stays then min(b.past, turns - 1) else b.past
   if known and ((limit - b.from) * b.bytes <= 32 or turns < enough) { return false }

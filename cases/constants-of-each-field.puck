@@ -1,0 +1,349 @@
+/// Loops over rows of structs whose fields each have a constant of their own, which lanes do side by side: every
+/// length, from any element on, so that a row also begins in the middle of 16 bytes, to a row that lies apart, right
+/// over the other one or some elements away. And loops that choose a number by the lowest bits of the number of the
+/// turn, which also begin at an odd one. Each is held against a loop with a flag that is read in each turn, which no
+/// lanes can do.
+module ConstantsOfEachField
+
+const most: u32 = 80
+const pairs: u32 = 19
+const fours: u32 = 6
+
+struct Two { a: T b: T } where T in any
+struct Four { a: T b: T c: T d: T } where T in any
+
+// Of every size, so that a small constant decides something too.
+fn drawn(seed: u64, i: u32, k: u32) -> u64 {
+  return hash(wrap(i * 8 + k), seed) >> (hash(wrap(i * 8 + k), ~seed) % 64)
+}
+
+fn by_two(how: u32 in 0..pairs, to: &[Two(T)], from: [Two(T)], deep: u32 in 0..2) depth deep
+    + 1 where T in u8, u16, u32, u64 {
+  if deep > 0 {
+    by_two(how = how, to = &to, from = from, deep = deep - 1)
+    return
+  }
+  let n = min(length(to), length(from))
+  match how {
+    0 { for i in 0..n { to[i] = Two(a = from[i].a & 3, b = from[i].b & 12) } }
+    1 { for i in 0..n { to[i] = Two(a = from[i].a | 3, b = from[i].b | 12) } }
+    2 { for i in 0..n { to[i] = Two(a = from[i].a ^ 3, b = from[i].b ^ 12) } }
+    3 { for i in 0..n { to[i] = Two(a = wrap(from[i].a + 3), b = wrap(from[i].b + 12)) } }
+    4 { for i in 0..n { to[i] = Two(a = sat(from[i].a + 3), b = sat(from[i].b + 12)) } }
+    5 { for i in 0..n { to[i] = Two(a = from[i].a >> 3, b = from[i].b >> 5) } }
+    6 { for i in 0..n { to[i] = Two(a = from[i].a << 1, b = from[i].b << 7) } }
+    7 { for i in 0..n { to[i] = Two(a = (if from[i].a < 3 then 1 else 2), b = (if from[i].b < 12 then 4 else 3)) } }
+    8 { for i in 0..n { to[i] = Two(a = min(from[i].a, 3), b = min(from[i].b, 12)) } }
+    9 { for i in 0..n { to[i] = Two(a = (max(from[i].a, 3) ^ 12), b = (max(from[i].b, 12) ^ 3)) } }
+    10 { for i in 0..n { to[i] = Two(a = from[i].a, b = from[i].b & 12) } }
+    11 { for i in 0..n { to[i] = Two(a = from[i].a ^ 3, b = wrap(from[i].b + 12)) } }
+    12 { for i in 0..n { to[i] = Two(a = wrap(from[i].a * 3), b = wrap(from[i].b * 5)) } }
+    13 {
+      for i in 0..n {
+        to[i] = Two(a = (if from[i].a == 3 then 12 else from[i].a), b = (if from[i].b == 12 then 3 else from[i].b))
+      }
+    }
+    14 { for i in 0..n { to[i] = Two(a = 7, b = 9) } }
+    15 { for i in 0..n { to[i] = Two(a = (from[i].a & 3) ^ (from[i].a & 5), b = (from[i].b & 3) ^ (from[i].b & 9)) } }
+    16 { for i in 0..n { to[i] = Two(a = ~from[i].a & 3, b = ~from[i].b & 12) } }
+    17 { for i in 0..n { to[i] = Two(a = from[i].a, b = wrap(from[i].b - 5)) } }
+    // One number of the first field stands beside two of the other one.
+    18 {
+      for i in 0..n {
+        let (x, y) = (from[i].a, from[i].b)
+        to[i] = Two(a = (x & 3) | ((x & 3) << 4), b = (y & 3) | ((y & 5) << 4))
+      }
+    }
+  }
+}
+fn one_two(how: u32 in 0..pairs, x: Two(T)) -> Two(T) where T in u8, u16, u32, u64 {
+  return match how {
+    0 { Two(a = x.a & 3, b = x.b & 12) }
+    1 { Two(a = x.a | 3, b = x.b | 12) }
+    2 { Two(a = x.a ^ 3, b = x.b ^ 12) }
+    3 { Two(a = wrap(x.a + 3), b = wrap(x.b + 12)) }
+    4 { Two(a = sat(x.a + 3), b = sat(x.b + 12)) }
+    5 { Two(a = x.a >> 3, b = x.b >> 5) }
+    6 { Two(a = x.a << 1, b = x.b << 7) }
+    7 { Two(a = (if x.a < 3 then 1 else 2), b = (if x.b < 12 then 4 else 3)) }
+    8 { Two(a = min(x.a, 3), b = min(x.b, 12)) }
+    9 { Two(a = (max(x.a, 3) ^ 12), b = (max(x.b, 12) ^ 3)) }
+    10 { Two(a = x.a, b = x.b & 12) }
+    11 { Two(a = x.a ^ 3, b = wrap(x.b + 12)) }
+    12 { Two(a = wrap(x.a * 3), b = wrap(x.b * 5)) }
+    13 { Two(a = (if x.a == 3 then 12 else x.a), b = (if x.b == 12 then 3 else x.b)) }
+    14 { Two(a = 7, b = 9) }
+    15 { Two(a = (x.a & 3) ^ (x.a & 5), b = (x.b & 3) ^ (x.b & 9)) }
+    16 { Two(a = ~x.a & 3, b = ~x.b & 12) }
+    17 { Two(a = x.a, b = wrap(x.b - 5)) }
+    18 { Two(a = (x.a & 3) | ((x.a & 3) << 4), b = (x.b & 3) | ((x.b & 5) << 4)) }
+  }
+}
+fn by_four(how: u32 in 0..fours, to: &[Four(T)], from: [Four(T)], deep: u32 in 0..2) depth deep
+    + 1 where T in u8, u16, u32, u64 {
+  if deep > 0 {
+    by_four(how = how, to = &to, from = from, deep = deep - 1)
+    return
+  }
+  let n = min(length(to), length(from))
+  match how {
+    0 { for i in 0..n { to[i] = Four(a = from[i].a & 1, b = from[i].b & 2, c = from[i].c & 4, d = from[i].d & 8) } }
+    1 { for i in 0..n { to[i] = Four(a = from[i].a ^ 1, b = from[i].b ^ 2, c = from[i].c ^ 1, d = from[i].d ^ 2) } }
+    2 {
+      for i in 0..n {
+        to[i] = Four(a = wrap(from[i].a + 1), b = wrap(from[i].b + 2), c = wrap(from[i].c + 3), d = from[i].d)
+      }
+    }
+    3 { for i in 0..n { to[i] = Four(a = from[i].a >> 1, b = from[i].b >> 2, c = from[i].c >> 3, d = from[i].d >> 4) } }
+    4 {
+      for i in 0..n {
+        to[i] = Four(
+          a = (if from[i].a < 1 then 9 else 1),
+          b = (if from[i].b < 200 then 8 else 2),
+          c = (if from[i].c < 30 then 7 else 3),
+          d = (if from[i].d < 4 then 6 else 4),
+        )
+      }
+    }
+    5 { for i in 0..n { to[i] = Four(a = 1, b = 2, c = 3, d = 4) } }
+  }
+}
+fn one_four(how: u32 in 0..fours, x: Four(T)) -> Four(T) where T in u8, u16, u32, u64 {
+  return match how {
+    0 { Four(a = x.a & 1, b = x.b & 2, c = x.c & 4, d = x.d & 8) }
+    1 { Four(a = x.a ^ 1, b = x.b ^ 2, c = x.c ^ 1, d = x.d ^ 2) }
+    2 { Four(a = wrap(x.a + 1), b = wrap(x.b + 2), c = wrap(x.c + 3), d = x.d) }
+    3 { Four(a = x.a >> 1, b = x.b >> 2, c = x.c >> 3, d = x.d >> 4) }
+    4 {
+      Four(
+        a = (if x.a < 1 then 9 else 1),
+        b = (if x.b < 200 then 8 else 2),
+        c = (if x.c < 30 then 7 else 3),
+        d = (if x.d < 4 then 6 else 4),
+      )
+    }
+    5 { Four(a = 1, b = 2, c = 3, d = 4) }
+  }
+}
+
+fn twos_right(
+  how: u32 in 0..pairs,
+  n: u32 in 0..=most,
+  at: u32 in 0..=5,
+  over: u32 in 0..=11,
+  seed: u64,
+  like: T,
+) -> bool where T in u8, u16, u32, u64 {
+  let one = stack([Two(T); most + 11])
+  let two = stack([Two(T); most + 11])
+  let far = stack([Two(T); most + 11])
+  for i in 0..most + 11 {
+    one[i] = Two(a = wrap(T(drawn(seed = seed, i = i, k = size(T)))), b = wrap(T(drawn(seed = seed, i = i, k = 7))))
+    two[i] = one[i]
+  }
+  let no = stack([bool; most])
+  if over == 11 {
+    by_two(how = how, to = &far[at..at + n], from = one[at..at + n], deep = 1)
+    return all(for i in 0..most + 11 {
+      far[i] == (if i >= at and i < at + n then one_two(how = how, x = two[i]) else Two(a = 0, b = 0))
+    })
+  }
+  by_two(how = how, to = &one[at..at + n], from = one[over..over + n], deep = 1)
+  for i in 0..n { if not no[i] { two[at + i] = one_two(how = how, x = two[over + i]) } }
+  return all(for i in 0..most + 11 { one[i] == two[i] })
+}
+fn fours_right(
+  how: u32 in 0..fours,
+  n: u32 in 0..=most,
+  at: u32 in 0..=5,
+  over: u32 in 0..=11,
+  seed: u64,
+  like: T,
+) -> bool where T in u8, u16, u32, u64 {
+  let one = stack([Four(T); most + 11])
+  let two = stack([Four(T); most + 11])
+  for i in 0..most + 11 {
+    let x: T = wrap(T(drawn(seed = seed, i = i, k = size(T))))
+    one[i] = Four(a = x, b = wrap(x * 5), c = ~x, d = x >> 1)
+    two[i] = one[i]
+  }
+  let no = stack([bool; most])
+  by_four(how = how, to = &one[at..at + n], from = one[over..over + n], deep = 1)
+  for i in 0..n { if not no[i] { two[at + i] = one_four(how = how, x = two[over + i]) } }
+  return all(for i in 0..most + 11 { one[i] == two[i] })
+}
+property(how: u32 in 0..pairs, n: u32 in 0..=most, at: u32 in 0..=5, over: u32 in 0..=11, seed: u64) {
+  twos_right(how = how, n = n, at = at, over = over, seed = seed, like = 0u8)
+  twos_right(how = how, n = n, at = at, over = over, seed = seed, like = 0u16)
+  twos_right(how = how, n = n, at = at, over = over, seed = seed, like = 0u32)
+  twos_right(how = how, n = n, at = at, over = over, seed = seed, like = 0u64)
+}
+property(how: u32 in 0..fours, n: u32 in 0..=most, at: u32 in 0..=5, over: u32 in 0..=11, seed: u64) {
+  fours_right(how = how, n = n, at = at, over = over, seed = seed, like = 0u8)
+  fours_right(how = how, n = n, at = at, over = over, seed = seed, like = 0u16)
+  fours_right(how = how, n = n, at = at, over = over, seed = seed, like = 0u32)
+  fours_right(how = how, n = n, at = at, over = over, seed = seed, like = 0u64)
+}
+
+// ---- Numbers of 128 and 256 bits, whose words have constants of their own
+
+const low_mask: u128 = 0xFFFF000000000000F0F0123456789ABC
+const high_mask: u256 = 0x11110000000000002222000000000000000000000000000044440000000000AA
+
+fn long(how: u32 in 0..3, to: &[u128], wide: &[u256], deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    long(how = how, to = &to, wide = &wide, deep = deep - 1)
+    return
+  }
+  match how {
+    0 { for i in 0..length(to) { to[i] = to[i] & low_mask } }
+    1 { for i in 0..length(to) { to[i] = (to[i] ^ low_mask) | 1 } }
+    2 { for i in 0..length(wide) { wide[i] = wide[i] ^ high_mask } }
+  }
+}
+property(how: u32 in 0..3, n: u32 in 0..=20, seed: u64) {
+  let one = stack([u128; 20])
+  let two = stack([u256; 20])
+  for i in 0..20 {
+    one[i] = (u128(drawn(seed = seed, i = i, k = 1)) << 64) | drawn(seed = seed, i = i, k = 2)
+    two[i] = (u256(one[i]) << 128) | u256(~one[i])
+  }
+  long(how = how, to = &one[0..n], wide = &two[0..n], deep = 1)
+  for i in 0..20 {
+    let x = (u128(drawn(seed = seed, i = i, k = 1)) << 64) | drawn(seed = seed, i = i, k = 2)
+    let y = (u256(x) << 128) | u256(~x)
+    let is_in = i < n
+    one[i] == (if not is_in or how == 2 then x else if how == 0 then x & low_mask else (x ^ low_mask) | 1)
+    two[i] == (if is_in and how == 2 then y ^ high_mask else y)
+  }
+}
+
+// ---- Fields of which not the same is known
+
+struct Pair { low: u32 in 0..10 = 0 far: u32 in 0..1000 = 0 }
+fn raise(all: &[Pair], deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    raise(all = &all, deep = deep - 1)
+    return
+  }
+  for i in 0..length(all) { all[i] = Pair(low = min(all[i].low + 1, 9), far = min(all[i].far + 3, 999)) }
+}
+property(n: u32 in 0..=most, seed: u64) {
+  let all = stack([Pair; most])
+  for i in 0..most {
+    all[i] = Pair(low = drawn(seed = seed, i = i, k = 1) % 10, far = drawn(seed = seed, i = i, k = 2) % 1000)
+  }
+  let was = stack([Pair; most])
+  for i in 0..most { was[i] = all[i] }
+  raise(all = &all[0..n], deep = 1)
+  all(for i in 0..most {
+    all[i] == (if i < n then Pair(low = min(was[i].low + 1, 9), far = min(was[i].far + 3, 999)) else was[i])
+  })
+}
+
+// The half of a sum that 16 bits hold for the one field and not for the other.
+struct Halves { low: u16 in 0..10 = 0 far: u16 = 0 }
+fn halve(all: &[Halves], deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    halve(all = &all, deep = deep - 1)
+    return
+  }
+  for i in 0..length(all) {
+    all[i] = Halves(low = min((u32(all[i].low) + 100) >> 4, 9), far = min((u32(all[i].far) + 100) >> 4, 60000))
+  }
+}
+property(n: u32 in 0..=most, seed: u64) {
+  let all = stack([Halves; most])
+  let was = stack([Halves; most])
+  for i in 0..most {
+    all[i] = Halves(
+      low = drawn(seed = seed, i = i, k = 1) % 10,
+      far = ~wrap(u16(drawn(seed = seed, i = i, k = 2) % 200)),
+    )
+    was[i] = all[i]
+  }
+  halve(all = &all[0..n], deep = 1)
+  for i in 0..most {
+    all[i].low == (if i < n then min((u32(was[i].low) + 100) >> 4, 9) else was[i].low)
+    all[i].far == (if i < n then min((u32(was[i].far) + 100) >> 4, 60000) else was[i].far)
+  }
+}
+
+// ---- A number by the turn
+
+fn by_turns(how: u32 in 0..7, all: &[u32], bytes: &[u8], from: u32 in 0..4) -> u32 {
+  let n = min(length(all), length(bytes))
+  var sum: u32 = 0
+  match how {
+    0 { for i in 0..n { all[i] = all[i] ^ (if i % 2 == 0 then 0xFF else 0xFF00) } }
+    1 { for i in 1..n { all[i] = wrap(all[i] + (if i & 3 == 2 then 100 else if i & 1 == 0 then 7 else 9)) } }
+    2 { for i in 3..n { bytes[i] = bytes[i] & (if i % 8 == 0 then 1 else if i % 4 == 3 then 2 else 0x7F) } }
+    3 { for i in 0..n { sum = wrap(sum + (all[i] & (if i % 2 != 0 then 3 else 12))) } }
+    4 { for i: u64 in from..n { all[i] = all[i] ^ (if i % 2 == 0 then 0xFF else 0xFF00) } }
+    // The rows go by where the turn is seen from the end.
+    5 { for i in 0..n { all[n - 1 - i] = all[n - 1 - i] ^ (if i % 2 == 0 then 0xFF else 0xFF00) } }
+    // More turns than any lanes have come by before the first number comes again.
+    6 { for i in 0..n { all[i] = all[i] ^ (if i % 32 == 0 then 0xFF else 0xFF00) } }
+  }
+  return sum
+}
+property(how: u32 in 0..7, n: u32 in 0..=most, from: u32 in 0..4, seed: u64) {
+  let all = stack([u32; most])
+  let bytes = stack([u8; most])
+  for i in 0..most {
+    all[i] = wrap(u32(drawn(seed = seed, i = i, k = 1)))
+    bytes[i] = wrap(u8(drawn(seed = seed, i = i, k = 2)))
+  }
+  let sum = by_turns(how = how, all = &all[0..n], bytes = &bytes[0..n], from = from)
+  var other: u32 = 0
+  for i in 0..most {
+    let x: u32 = wrap(drawn(seed = seed, i = i, k = 1))
+    let y: u8 = wrap(drawn(seed = seed, i = i, k = 2))
+    let is_in = i < n
+    if is_in and how == 3 { other = wrap(other + (x & (if i % 2 != 0 then 3 else 12))) }
+    let way = if how == 5 then sat(sat(n - 1) - i) else i
+    let changed = match how {
+      0, 5 { x ^ (if way % 2 == 0 then 0xFF else 0xFF00) }
+      1 { if i == 0 then x else wrap(x + (if i % 4 == 2 then 100 else if i % 2 == 0 then 7 else 9)) }
+      4 { if i < from then x else x ^ (if i % 2 == 0 then 0xFF else 0xFF00) }
+      6 { x ^ (if i % 32 == 0 then 0xFF else 0xFF00) }
+      else { x }
+    }
+    all[i] == (if is_in then changed else x)
+    bytes[i] == (if is_in and how == 2 and i >= 3 then y & (if i % 8 == 0 then 1 else if i % 4 == 3 then 2 else 0x7F)
+            else y)
+  }
+  sum == other
+}
+
+// To a row that lies apart, so that a last block may do turns again, and of a count that is known, of which some turns
+// go another way first.
+fn beside(to: &[u32], from: [u32], deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    beside(to = &to, from = from, deep = deep - 1)
+    return
+  }
+  for i in 0..min(length(to), length(from)) { to[i] = from[i] ^ (if i % 2 == 0 then 0xFF else 0xFF00) }
+}
+fn known(all: &[u32; most], first: u32 in 0..2) {
+  if first == 0 {
+    for i in 0..77 { all[i] = all[i] ^ (if i % 2 == 0 then 0xFF else 0xFF00) ^ (if i < 5 then 1 << 20 else 0) }
+  } else {
+    for i in 0..77 { all[i] = all[i] ^ (if i % 4 == 1 then 0xFF else 0xFF00) ^ (if i > 70 then 0 else 1 << 20) }
+  }
+}
+property(n: u32 in 0..=most, seed: u64) {
+  let one = stack([u32; most])
+  let two = stack([u32; most])
+  for i in 0..most { one[i] = wrap(drawn(seed = seed, i = i, k = 1)) }
+  beside(to = &two[0..n], from = one[0..n], deep = 1)
+  all(for i in 0..most { two[i] == (if i < n then one[i] ^ (if i % 2 == 0 then 0xFF else 0xFF00) else 0) })
+  for i in 0..most { two[i] = one[i] }
+  known(all = &two, first = n % 2)
+  for i in 0..most {
+    let x = one[i]
+    let first = x ^ (if i % 2 == 0 then 0xFF else 0xFF00) ^ (if i < 5 then 1 << 20 else 0)
+    let second = x ^ (if i % 4 == 1 then 0xFF else 0xFF00) ^ (if i > 70 then 0 else 1 << 20)
+    two[i] == (if i >= 77 then x else if n % 2 == 0 then first else second)
+  }
+}

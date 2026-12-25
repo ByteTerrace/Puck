@@ -253,6 +253,7 @@ positional fn pass(
   // Numbers that memory held are chosen now.
   FourWords.run(&c, is_shared)
   Unused.remove(&c)
+  if Packed.whole(&c) { Unused.remove(&c) }
   if StructCopies.run(&c, is_shared, if upper then 64 else 32) { b.differs = true }
   Regions.group(&c)
   Packed.widen(&c)

@@ -367,7 +367,7 @@ Exchanges.header                                33480.9 at 100 each  33480.9 at 
 Exchanges.host_of                               111.6 + 11.3 each   111.6 + 11.3 each   guess/guess
 Exchanges.may_pass                              2.80                2.80                -
 Exchanges.once                                  73412862.9 at 100 each  73412862.9 at 100 each  guess/guess
-Exchanges.pause                                 57297.3 at 100 each  57297.3 at 100 each  guess/guess
+Exchanges.pause                                 57300.2 at 100 each  57300.2 at 100 each  guess/guess
 Exchanges.refuse                                26521.7 + 9272.6 each  26531.7 + 9272.6 each  guess/guess
 Exchanges.send                                  no limit known      no limit known      guess
 Exchanges.wanted_pause                          57351.0 at 100 each  57351.0 at 100 each  guess/guess
