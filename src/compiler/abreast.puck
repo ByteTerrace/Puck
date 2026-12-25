@@ -2754,7 +2754,11 @@ positional fn work_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, begins_anew: b
 // On the upper target a block of 64 bytes takes the only unit that loads or stores so many for as long as the rest of a
 // turn takes. By the model two or four of them a turn are no faster, at any length.
 positional fn several_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Several {
-  if b.upper or b.mixed { return Several() }
+  // A row that goes back beside one that goes on has two stores a block, and what counts takes as long as they do.
+  if b.mixed {
+    return if l.leaves or b.singly then Several() else Several(by = 4, line = 16 * i64(b.width), walks = true)
+  }
+  if b.upper { return Several() }
   let long = 32 * i64(b.width)
   if b.singly { return Several(by = 2, line = 2 * long) }
   // A word with a bit for each turn has no more than two blocks.

@@ -9,6 +9,7 @@ import Abreast
 import Ahead
 import Apart
 import Arenas
+import Closings
 import Contents
 import Counters
 import Deposits
@@ -133,6 +134,10 @@ export positional fn free_loops(
     Values.number(&c, &given, &l.counting, &l.facts)
     Unused.remove(&c)
   }
+  if Closings.run(&c, &l, &ahead) {
+    Values.number(&c, &given, &l.counting, &l.facts)
+    Unused.remove(&c)
+  }
   if Limits.run(&c, &l, &ahead) {
     Values.number(&c, &given, &l.counting, &l.facts)
     Unused.remove(&c)
@@ -151,6 +156,7 @@ positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], u
       and not Keeps.may_run(&c)
       and not Limits.may_run(&c)
       and not Reeled.may_run(&c)
+      and not Closings.may_run(&c)
       and not Drains.may_run(&c) {
     return
   }
