@@ -5,7 +5,7 @@ world Hall {
   rate 60
   seat pad
   seat rail
-  // says W003 placeholder "Declare a `seat` or `port` with this name"
+  // says W003 placeholder "Declare a `seat`, `port` or `data` with this name"
   Lift(lever = other)
   budget { cpu 64 KiB, gpu 1 MiB }
 }

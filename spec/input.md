@@ -24,7 +24,8 @@ u8   flags                   bit 0: a switch follows; bit 1: the tick failed, on
                              every other bit zero (INP02)
 D    switch plan             only with bit 0: full hash of the plan that the world took since its last tick (spec/plan.md §2)
 u16  n, routes[n]            {u16 port, D world}: the world that a port is bound to from this tick on, or zero for none (INP06);
-                             sorted by port, unique. Ports that ask count on after the plan's sampled ports
+                             sorted by port, unique. Ports that ask count on after the plan's sampled ports, and data
+                             after these, with its digest as the world
 u16  n, players[n]           {u16 seat, u32 place, u64 mark}: who has the place from this tick on, or zero for nobody (§7);
                              sorted by seat and place, unique
 u16  n, commands[n]          {u16 seat, u16 length, bytes}: sorted by seat, unique; length = seat layout size (INP04);
@@ -38,6 +39,8 @@ u16  n, questions[n]         {u16 function, u32 asker, u64 number, u64 mark, u32
 u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}: sorted by ask and place, unique;
                              bytes = the optional answer (INP07)
 ```
+
+[Data](lang.md#data) has a route in the first tick if it is given, and later in a tick where it changed.
 
 Indices start at zero. Check indices, kinds and [payloads](layout.md#8-restore)
 against the plan for this tick before copying.

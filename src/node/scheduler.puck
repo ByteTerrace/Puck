@@ -249,6 +249,7 @@ state {
 struct Shared {
   boot: ptr        // The boot record.
   wake: ptr        // The host's [wake], for [watch].
+  data: [Object; Boots.given_most]     // What data is given, by digest. It is open as long as the node runs.
   scratch: Piece   // The pool. It begins with the ring of device events and the window's `Frames.Area`.
   saves: Piece     // The pool.
 }
@@ -1498,6 +1499,64 @@ positional fn put_routes(line: &Texts.Writer, node: &State, p: &Plans.Plan, stat
     if asks[i].function == Plans.none or asks[i].begins() { continue }      // The question itself names its world.
     put_route(&line, at, length(ports) + i, state, asks[i].offset, node.worlds[to].id)
   }
+  put_data(&line, at, &p, state)
+}
+
+// Appends for each data input what is given under its name, by its digest, or zeros if nothing is.
+positional fn put_data(line: &Texts.Writer, at: u64, p: &Plans.Plan, state: [u8]) {
+  let data = p.data
+  let before = length(p.ports) + length(p.asks)
+  let given = Boots.Boot(boot()).data()
+  for i in 0..length(data) bound 65535 {
+    let id = stack([u8; 32])
+    for k in 0..length(given) {
+      let one = &given[k]
+      let name = one.name[0..length(data[i].key)] else { continue }
+      let ends = length(name) == 64 or one.name[length(name)] == 0
+      if ends and Views.equal(a = name, b = data[i].key) and open_data(one.digest) != none { id = one.digest }
+    }
+    put_route(&line, at, before + i, state, data[i].offset, id)
+  }
+}
+
+// Returns the number in the shared table of the data with this digest that is open, or none.
+positional fn open_data(digest: [u8]) -> u32 in 0..Boots.given_most? {
+  let all = &Shared(address(shared)).data
+  return first(for i in 0..Boots.given_most where all[i].users != 0 and all[i].name[..] == digest)
+}
+
+// Opens all data that is given, before any world runs. What cannot be read is as if it were not given.
+positional fn open_all_data(host: Host) {
+  let given = Boots.Boot(boot()).data()
+  let all = &Shared(address(shared)).data
+  for i in 0..min(length(given), Boots.given_most) {
+    if open_data(given[i].digest) != none { continue }
+    let count = stack(8)
+    let at = host.object(digest = address(given[i].digest), length = count)
+    let one = &all[i]
+    one.name = given[i].digest
+    if at == null {
+      log(host, "data that a world is given cannot be read: its object is missing or damaged")
+      continue
+    }
+    one.piece = Piece(at = u64(at), bytes = load(u64, count))
+    one.users = 1
+  }
+}
+
+// Has the modules of the plan see the data whose digests [state] has.
+positional fn show_data(w: &World, g: &Generation, p: &Plans.Plan, state: [u8]) {
+  let data = p.data
+  let all = &Shared(address(shared)).data
+  let envs = ptr(w.around[g.around].memory.at)
+  for i in 0..length(data) bound 65535 {
+    let held = state[data[i].offset..data[i].offset + 32] else { return }
+    let nth = open_data(held) else {
+      p.show(envs = envs, nth = i, bytes = "")
+      continue
+    }
+    p.show(envs = envs, nth = i, bytes = all[nth].piece.bytes_in())
+  }
 }
 
 // Appends the route of port i to world id, unless state holds that id at offset.
@@ -1980,6 +2039,7 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
     Views.copy(to = state, from = k.shadows) else { return fault(&w, "its `prev` copies do not fit its plan") }
   }
   Inputs.apply(input = input, p = &p, arena = state)
+  show_data(&w, &g, &p, state)
   let step = stack(Step)
   step.kit = kit(&g)
   step.input = input
@@ -3821,6 +3881,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     log(host, bad)
     return 5
   }
+  open_all_data(host)
   // Sample node.bell before reading quit; the host increments and wakes node.bell after setting quit so waits cannot
   // miss a shutdown signal (`spec/abi.md` §5).
   let quit = host.quit()

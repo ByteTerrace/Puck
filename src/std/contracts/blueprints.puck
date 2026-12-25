@@ -93,6 +93,8 @@ export struct Answer {
 }
 /// The program that brings the state of the arena [from] here.
 export struct Migration { from: [u8] program: [u8] }
+/// Data that is given at the start, and where the world keeps the digest of what it got.
+export struct Data { key: [u8] offset: u32 }
 /// A pass of a frame, by the digests of its shaders.
 export struct Pass {
   vertex: [u8]
@@ -129,6 +131,7 @@ export struct Plan {
   exports: [Export]
   asks: [Ask]
   answers: [Answer]
+  data: [Data]
   rest: u32
   before: [u8]
   migrations: [Migration]
@@ -242,6 +245,7 @@ positional fn simulation(p: &Pens.Pen, it: &Plan) {
       answer_at = p.word(a.answer_at),
     )
   })
+  it.data = p.list(items = it.data, each = (d) { Data(key = p.string(d.key), offset = p.word(d.offset)) })
   it.rest = p.word(it.rest)
   it.before = p.digest(it.before)
   it.migrations = p.list(items = it.migrations, each = (m) {
@@ -432,6 +436,7 @@ example {
       answer_at = 45,
     ),
   )
+  it.data = one(&p, Data(key = "level", offset = 16))
   // A program with no operation is the number of them.
   it.migrations = one(&p, Migration(from = name, program = [0, 0, 0, 0]))
   it.present = 16

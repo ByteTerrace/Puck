@@ -284,7 +284,7 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
   h.question_at = sat(u32(end))
   var most: u32 = 0
   for a in answers { most = max(most, h.bytes_of(a.question)) }
-  h.memory = h.room.zeros(wrap(end + most))
+  h.memory = h.room.zeros(wrap(end + most + 16))
   h.times = h.room.zeros(h.arena_bytes)
   if not h.genesis(0) { return false }
   // Such a code is too large to be handed on, so it only gets its room here.
@@ -316,7 +316,9 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
     for i in 0..length(b.inputs) {
       let from = TickEnvs.input_at(nth = wrap(i))
       let to = &place[from..from + 8] else { return false }
-      store(u64, to, Slices.base + b.inputs[i])
+      // Data is not at hand here, and counts as empty: the 16 bytes that no question lies in say so.
+      let is_data = any(for d in h.plan.data { d.offset == b.inputs[i] })
+      store(u64, to, Slices.base + (if is_data then h.question_at + most else b.inputs[i]))
     }
     env = wrap(env + u32(env_bytes(b)))
     h.room.push(&h.seated, one)

@@ -968,6 +968,13 @@ with a literal or exported constant. Without a default it must supply one.
 Numbers, vectors, booleans and payload-free enums qualify. Checking uses
 the declared range. Lengths, ranges and constants cannot depend on the input. No input is a `ptr`: an address means nothing in another run.
 
+### Data
+
+`data wad` in a world binds the input `wad: [u8]` of an instance (`Doom(wad = wad)`) to a file or words that the
+player gives, such as a level or a font. It is read-only and the same on every tick, and empty if nothing is given.
+[Tick inputs](input.md#2-tick-inputs) name it by its digest, so a replay needs the same bytes. State cannot hold a view
+of it. Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
+
 ### Scripts
 
 A `script` is module code that suspends across ticks:

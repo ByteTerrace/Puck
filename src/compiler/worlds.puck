@@ -43,6 +43,9 @@ export struct Wanted { module: u32 type: u32 }
 /// What comes from players, of what type, and the exported function that brings them to it, or nothing.
 export struct Seat { name: [u8] at: u32 gives: Wanted from: [u8] }
 
+/// A file that is given at the start: a row of bytes that no tick changes.
+export struct Data { name: [u8] at: u32 }
+
 /// What comes from another world: a part of its state, or the answers of a function that is asked.
 export struct Port {
   name: [u8]
@@ -76,6 +79,7 @@ export struct World {
   plan: Blueprints.Plan
   seats: Lists.List(Seat)
   ports: Lists.List(Port)
+  data: Lists.List(Data)
   exports: Lists.List(Export)
   instances: Lists.List(Instance)      /// the entry of a node first
 }
@@ -453,6 +457,18 @@ positional fn seat(w: &Work, id: u32) {
     gives = Wanted(module = Blueprints.none, type = Blueprints.none)
   }
   w.book.supply.push(&w.world.seats, Seat(name = named, at = id, gives = gives, from = w.tree.own_name(id, 3)))
+}
+
+positional fn data(w: &Work, id: u32) {
+  let named = w.tree.own_name(id, 1)
+  if named == "" or not w.declare(named, "data", own_span(&w.tree, id, .Name, 1)) { return }
+  w.book.supply.push(&w.world.data, Data(name = named, at = id))
+}
+
+// Whether the input type [type] takes data: a view of bytes that is only read.
+positional fn is_data(types: [Interfaces.Type], type: u32) -> bool {
+  let of = types[type] else { return false }
+  return of.form == .view
 }
 
 positional fn given(w: &Work, id: u32, named: [u8]) -> Wanted {
@@ -1076,16 +1092,25 @@ positional fn is_right(w: &Work, id: u32, asked: Wanted, named: [u8], value: u32
     w.more(all, "\nplaceholder: ")
     return false
   }
+  let is_given = any(for d in w.world.data.used() where d.name == said)
+  if is_given and is_data(types, asked.type) { return true }
+  if is_given {
+    let say = "Input `{a}` of `{b}` expects `{c}`, but `{}` is data\nnote: Data is a row of bytes, which an input of the type `[u8]` takes.\nhelp: Declare `input {a}: [u8]` in `{b}`."
+    w.tell(.T009, at, say, [named, module, w.type_text(asked)])
+    w.more(all, "\nplaceholder: ")
+    return false
+  }
   let seat = first(for s in w.world.seats.used() where s.name == said) else {
     let names = stack(Lists.List([u8]))
     for s in w.world.seats.used() { w.book.supply.push(&names, s.name) }
     for p in w.world.ports.used() { w.book.supply.push(&names, p.name) }
+    for d in w.world.data.used() { w.book.supply.push(&names, d.name) }
     var near: [u8] = ""
     for one in names.used() { if Spellings.closer(said, one, near) { near = one } }
     if near == "" and names.count == 1 { near = names.used()[0] else "" }
     let is_name = w.tree.kind(value) == .Name
     w.tell(.W003, at, "Unknown seat or port `{}` in this world", [if is_name then said else "pad"])
-    let help = "\nhelp: Declare a `seat` or `port` with this name before binding it.\nplaceholder: seat {a}\n  "
+    let help = "\nhelp: Declare a `seat`, `port` or `data` with this name before binding it.\nplaceholder: seat {a}\n  "
     w.offer(near, at, (all.start, all.start), help)
     return false
   }
@@ -1522,6 +1547,7 @@ positional fn check_all(w: &Work, own: u32) {
   w.rest()
   for id in w.parts(&w.tree, w.at, .Seat) { w.seat(id) }
   for id in w.parts(&w.tree, w.at, .Port) { w.port(id) }
+  for id in w.parts(&w.tree, w.at, .Data) { w.data(id) }
   for id in w.parts(&w.tree, w.at, .Export) { w.export_(id) }
   for i in 0..w.world.seats.count { w.entered(i) }
   for port in w.world.ports.used() { if port.asks { w.brings(port) } }

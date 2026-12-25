@@ -116,6 +116,9 @@ Sleeping entries use `asleep-a` and `asleep-b` instead. Look them up
 individually [on wake](input.md#a-world-for-each-key). Treat an identity
 or sleep flag inconsistent with its path as damage.
 
+The file `<store>/data` says what [data](lang.md#data) the worlds are given: a line for each, at most 16, with its
+name, a blank and the digest of the object that has the bytes.
+
 Publishing `<store>/round` [commits all changes in a save](#installed-worlds-and-replays).
 
 ```

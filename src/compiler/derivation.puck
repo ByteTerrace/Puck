@@ -629,6 +629,7 @@ positional fn fields(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool
     }
     let what = if Texts.starts_with(text = key, front = "answer_") then "export"
         else if Texts.starts_with(text = key, front = "seat_") then "seat"
+        else if Texts.starts_with(text = key, front = "data_") then "data"
         else "port"
     w.note(&w.to.dropped, if outer then w.said("$ `$`", [what, had.name]) else w.whole(had.key))
   }
@@ -663,7 +664,9 @@ positional fn begins_well(w: &Work, new: Part, to: Value) -> bool {
 // none: seats and ports are filled by the next input, a seat keeps who has a place that is still there, a question keeps its world and is forgotten only if its type
 // changed, and the rows of an answer keep who asked and what was decided last.
 positional fn in_flight(w: &Work, o: Value, new: Part, n: Value) -> bool {
-  if Texts.starts_with(text = new.key, front = "port_") { return true }
+  if Texts.starts_with(text = new.key, front = "port_") or Texts.starts_with(text = new.key, front = "data_") {
+    return true
+  }
   if Texts.starts_with(text = new.key, front = "seat_") {
     let had = named(w.type(o.of).parts, "players") else { return true }
     let has = named(w.type(n.of).parts, "players") else { return true }
