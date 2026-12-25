@@ -857,6 +857,9 @@ export positional fn join(m: &Machine, a: &State, b: &State) {
   } else {
     for k in 0..34 { a.ready[k] = max(a.ready[k], 0) }
   }
+  // Where they went different ways the last jump did not come again and again for both. A loop whose turns can go either
+  // way would else pay in each of them for the end of a loop.
+  a.again = min(a.again, b.again)
   meet(&m, &a, &b)
 }
 
