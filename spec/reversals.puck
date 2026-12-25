@@ -1,0 +1,49 @@
+/// The clock of [Views.reverse](../src/std/memory/views.puck) at rows of numbers of three sizes, each with short
+/// lengths and with long ones: `puckc measure Reversals spec/reversals.puck` with the code of two compilers. Each
+/// length is drawn anew, for a processor learns the jumps of one that comes again.
+module Reversals
+import Chance
+import Views
+
+fn draw(to: &[T], seed: u64) where T in u8, u16, u32, u64 {
+  for i in 0..length(to) { to[i] = wrap(Chance.splitmix64(seed = seed, index = i)) }
+}
+
+/// Turns a row of `u32` around.
+export fn of_u32(v: &[u32]) { Views.reverse(items = &v) }
+workload short(seed: u64, n: u32 in 1..=48) {
+  let a = stack([u32; 48])
+  draw(to = &a, seed = seed)
+  of_u32(v = &a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=1050) {
+  let a = stack([u32; 1050])
+  draw(to = &a, seed = seed)
+  of_u32(v = &a[0..n])
+}
+
+/// Turns a row of `u8` around.
+export fn of_u8(v: &[u8]) { Views.reverse(items = &v) }
+workload short(seed: u64, n: u32 in 1..=48) {
+  let a = stack([u8; 48])
+  draw(to = &a, seed = seed)
+  of_u8(v = &a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=1050) {
+  let a = stack([u8; 1050])
+  draw(to = &a, seed = seed)
+  of_u8(v = &a[0..n])
+}
+
+/// Turns a row of `u64` around.
+export fn of_u64(v: &[u64]) { Views.reverse(items = &v) }
+workload short(seed: u64, n: u32 in 1..=48) {
+  let a = stack([u64; 48])
+  draw(to = &a, seed = seed)
+  of_u64(v = &a[0..n])
+}
+workload long(seed: u64, n: u32 in 950..=1050) {
+  let a = stack([u64; 1050])
+  draw(to = &a, seed = seed)
+  of_u64(v = &a[0..n])
+}

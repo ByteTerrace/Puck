@@ -65,6 +65,7 @@ export positional fn declared(c: &Checking.Checking, own: Checking.Struct) -> u3
     home = c.run(""),
     parts = types.enter_parts(all[0..count] else []),
     retired = types.enter_parts(gone[0..retired] else []),
+    called = Lineages.called(&c, own.node),
   ))
 }
 
@@ -75,6 +76,7 @@ positional fn variant(c: &Checking.Checking, node: u32, to: Checking.Said, count
   var own = Types.Part(
     name = c.run(c.word(node, if c.kind(node) == .Retired then 1 else 0)),
     was = Lineages.earlier(&c, node, false),
+    called = if c.kind(node) == .Retired then 0 else Lineages.called(&c, node),
   )
   if not counts {
     own.number = c.limit(nth)

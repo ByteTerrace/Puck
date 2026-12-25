@@ -1,0 +1,272 @@
+/// The shapes of the three documents by which readers of JSON are compared (github.com/miloyip/nativejson-benchmark).
+module Documents
+import Json
+import Maps
+
+// ---- twitter.json
+
+export struct Metadata {
+  result_type: [u8]
+  iso_language_code: [u8]
+}
+
+export struct Url {
+  url: [u8]
+  expanded_url: [u8]
+  display_url: [u8]
+  indices: [u64]
+}
+
+export struct Description {
+  urls: [Url]
+}
+
+export struct Entities {
+  description: Description
+  url: Json.Perhaps(Description)
+}
+
+export struct User {
+  id: u64
+  id_str: [u8]
+  name: [u8]
+  screen_name: [u8]
+  location: [u8]
+  description: [u8]
+  url: [u8] = ""
+  entities: Entities
+  protected: bool
+  followers_count: u64
+  friends_count: u64
+  listed_count: u64
+  created_at: [u8]
+  favourites_count: u64
+  utc_offset: i64? = none
+  time_zone: [u8] = ""
+  geo_enabled: bool
+  verified: bool
+  statuses_count: u64
+  lang: [u8]
+  contributors_enabled: bool
+  is_translator: bool
+  is_translation_enabled: bool
+  profile_background_color: [u8]
+  profile_background_image_url: [u8]
+  profile_background_image_url_https: [u8]
+  profile_background_tile: bool
+  profile_image_url: [u8]
+  profile_image_url_https: [u8]
+  profile_banner_url: [u8] = ""
+  profile_link_color: [u8]
+  profile_sidebar_border_color: [u8]
+  profile_sidebar_fill_color: [u8]
+  profile_text_color: [u8]
+  profile_use_background_image: bool
+  default_profile: bool
+  default_profile_image: bool
+  following: bool
+  follow_request_sent: bool
+  notifications: bool
+}
+
+export struct Hashtag {
+  text: [u8]
+  indices: [u64]
+}
+
+export struct UserMention {
+  screen_name: [u8]
+  name: [u8]
+  id: u64
+  id_str: [u8]
+  indices: [u64]
+}
+
+export struct Medium {
+  w: u64
+  h: u64
+  resize: [u8]
+}
+
+export struct Sizes {
+  medium: Medium
+  small: Medium
+  thumb: Medium
+  large: Medium
+}
+
+export struct Media {
+  id: u64
+  id_str: [u8]
+  indices: [u64]
+  media_url: [u8]
+  media_url_https: [u8]
+  url: [u8]
+  display_url: [u8]
+  expanded_url: [u8]
+  type: [u8]
+  sizes: Sizes
+  source_status_id: u64? = none
+  source_status_id_str: [u8] = ""
+}
+
+export struct EntitiesB {
+  hashtags: [Hashtag]
+  symbols: [Json.Value]
+  urls: [Url]
+  user_mentions: [UserMention]
+  media: [Media] = []
+}
+
+export struct RetweetedStatus {
+  metadata: Metadata
+  created_at: [u8]
+  id: u64
+  id_str: [u8]
+  text: [u8]
+  source: [u8]
+  truncated: bool
+  in_reply_to_status_id: u64? = none
+  in_reply_to_status_id_str: [u8] = ""
+  in_reply_to_user_id: u64? = none
+  in_reply_to_user_id_str: [u8] = ""
+  in_reply_to_screen_name: [u8] = ""
+  user: User
+  geo: Json.Value
+  coordinates: Json.Value
+  place: Json.Value
+  contributors: Json.Value
+  retweet_count: u64
+  favorite_count: u64
+  entities: EntitiesB
+  favorited: bool
+  retweeted: bool
+  possibly_sensitive: bool? = none
+  lang: [u8]
+}
+
+export struct Statuse {
+  metadata: Metadata
+  created_at: [u8]
+  id: u64
+  id_str: [u8]
+  text: [u8]
+  source: [u8]
+  truncated: bool
+  in_reply_to_status_id: u64? = none
+  in_reply_to_status_id_str: [u8] = ""
+  in_reply_to_user_id: u64? = none
+  in_reply_to_user_id_str: [u8] = ""
+  in_reply_to_screen_name: [u8] = ""
+  user: User
+  geo: Json.Value
+  coordinates: Json.Value
+  place: Json.Value
+  contributors: Json.Value
+  retweet_count: u64
+  favorite_count: u64
+  entities: EntitiesB
+  favorited: bool
+  retweeted: bool
+  lang: [u8]
+  retweeted_status: Json.Perhaps(RetweetedStatus)
+  possibly_sensitive: bool? = none
+}
+
+export struct SearchMetadata {
+  completed_in: fixed64
+  max_id: u64
+  max_id_str: [u8]
+  next_results: [u8]
+  query: [u8]
+  refresh_url: [u8]
+  count: u64
+  since_id: u64
+  since_id_str: [u8]
+}
+
+export struct Twitter {
+  statuses: [Statuse]
+  search_metadata: SearchMetadata
+}
+
+// ---- canada.json
+
+export struct Properties {
+  name: [u8]
+}
+
+export struct Geometry {
+  type: [u8]
+  coordinates: [[fixed64x2]]
+}
+
+export struct Feature {
+  type: [u8]
+  properties: Properties
+  geometry: Geometry
+}
+
+export struct Canada {
+  type: [u8]
+  features: [Feature]
+}
+
+// ---- citm_catalog.json
+
+export struct EventsOf {
+  description: Json.Value
+  id: u64
+  logo: Json.Value
+  name: [u8]
+  subTopicIds: [u64]
+  subjectCode: Json.Value
+  subtitle: Json.Value
+  topicIds: [u64]
+}
+
+export struct Price {
+  amount: u64
+  audienceSubCategoryId: u64
+  seatCategoryId: u64
+}
+
+export struct Area {
+  areaId: u64
+  blockIds: [Json.Value]
+}
+
+export struct SeatCategorie {
+  areas: [Area]
+  seatCategoryId: u64
+}
+
+export struct Performance {
+  eventId: u64
+  id: u64
+  logo: [u8] = ""
+  name: Json.Value
+  prices: [Price]
+  seatCategories: [SeatCategorie]
+  seatMapImage: Json.Value
+  start: u64
+  venueCode: [u8]
+}
+
+export struct VenueNames {
+  PLEYEL_PLEYEL: [u8]
+}
+
+export struct Citm {
+  areaNames: Maps.Map(u32, [u8])
+  audienceSubCategoryNames: Maps.Map(u32, [u8])
+  blockNames: Json.Value
+  events: Maps.Map(u32, EventsOf)
+  performances: [Performance]
+  seatCategoryNames: Maps.Map(u32, [u8])
+  subTopicNames: Maps.Map(u32, [u8])
+  subjectNames: Json.Value
+  topicNames: Maps.Map(u32, [u8])
+  topicSubTopics: Maps.Map(u32, [u64])
+  venueNames: VenueNames
+}

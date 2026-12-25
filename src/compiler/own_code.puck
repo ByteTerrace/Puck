@@ -30,7 +30,7 @@ import PirText
 import Pens
 import Selection
 import Spans
-import Stores
+import KeptStores
 import Supplies
 import Texts
 
@@ -133,7 +133,7 @@ positional fn fill_in(m: &Pir.Module, work: &Supplies.Supply, room: &Supplies.Su
   let what = Selection.index(&work, &m)
   let k = stack(KeptSteps.Keys)
   k.room.open(&work.from)
-  k.open(&m, stack(Stores.Store))
+  k.open(&m, stack(KeptStores.Store))
   // No digest is of what another one was put into.
   let all = stack(Lists.List(Filled))
   for at in 0..m.tables.count {

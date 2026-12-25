@@ -106,7 +106,7 @@ export positional fn edits(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   t.room.open(&t.arena.source)
   t.maker.room = t.room
   t.maker.by = address(m.system)
-  t.maker.seed = o.seed
+  t.maker.chance.seed = o.seed
   Workspace.open_library(&m, &t.library)
   let named = stack(Lists.List(Shell.Path))
   let count = Workspace.gather(&m, &t.library, paths.used(), &named) else { return 2 }

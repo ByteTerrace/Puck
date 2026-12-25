@@ -1,5 +1,5 @@
-/// `puck-vulkan [vk.xml]`: writes `src/gpu/vulkan.puck` from Khronos's registry and `engine.txt` beside this file.
-/// Without a path it takes the registry of an installed SDK that has the version of the list.
+/// `puck-vulkan [vk.xml]`: writes `src/gpu/vulkan/vulkan.puck` from Khronos's registry and `engine.txt` beside this
+/// file. Without a path it takes the registry of an installed SDK that has the version of the list.
 raw module VulkanBindings takes Arenas, Bytes, Cpu, Faults, Files, Gates, Markup, Memory, Os, Pages, Phrases, Registry, Shell, Wrappers
 import Phrases
 import Files
@@ -57,7 +57,7 @@ fn command(start: ptr) -> u32 {
     }
     let made = Wrappers.write(&m, &r, items.used())
     if r.failed { return 1 }
-    return written(&m, m.room.joined([home, "/src/gpu/vulkan.puck"]), made, one.text)
+    return written(&m, m.room.joined([home, "/src/gpu/vulkan/vulkan.puck"]), made, one.text)
   }
   return refuse("no registry of version ", wanted, ": give the path of its `vk.xml`")
 }

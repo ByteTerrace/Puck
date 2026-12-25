@@ -1,163 +1,204 @@
-/// Runs the node's window threads (platform, swapchain, and frame) called by the scheduler exports of those names. Raw
-/// module because platform and GPU APIs take addresses and the three threads share atomic handoff words.
+/// Shows the world in the window of a node, on every system: three threads of the scheduler call this, each its own
+/// functions. The window and what the player does there come from [Os], and the card from [Cards], so nothing here
+/// knows whether Vulkan draws or the WebGPU of a page.
 ///
-/// The platform thread opens the window and writes input events to the node ring (`spec/input.md` §7). The swapchain
-/// thread prepares frame programs and rebuilds swapchains; the frame thread only draws (`spec/frame.md` §5). Shared
-/// state lives in one [Area] in the scratch pool. Data fields are written before their handoff words (`spec/pir.md`
-/// §3.4); [Area.left] is atomically incremented by exiting helper threads, and [Scenes] hands the places of programs
-/// from the swapchain thread to the frame thread and back.
+/// The platform thread has the window and writes what happens there to the ring of the node (`spec/input.md` §7). The
+/// swapchain thread has the card make frame programs, and does what else would hold a frame up. The frame thread only
+/// draws (`spec/frame.md` §5). They share one [Area] in the scratch pool. Data is written before the word that hands it
+/// over (`spec/pir.md` §3.4): [Scenes] hands the places of programs from the swapchain thread to the frame thread and
+/// back, and each of the two says in [Area.left] that it has ended.
+///
+/// The module is raw because of these words and of the memory that the card has behind the area.
 raw module Frames
-import Drawing
-import FramePrograms
-import Gpu
+import Cards
 import Os
-import PassTimes
-import Pacer
 import PresentSlots
 import Refusals
 import Scenes
-import Swapchains
 import Texts
-import Device
 
-/// What the frame programs of a window are for.
-export const target: FramePrograms.Target = .vulkan
 const report_every: u64 = 300
 
 enum Window: u32 { unopened = 0 open = 1 failed = 2 closed = 3 }
 
-// Frame metrics accumulated by the frame thread since the last periodic log report.
+// The frames since the last report. Times are in nanoseconds.
 struct Tally {
-  counted: u64
-  longest: u64                       // Longest frame-start interval, ns.
-  refreshes: u64                     // Estimated display refreshes on a fixed-cycle display over the same frames.
-  total: u64                         // Sum of frame-start intervals, ns.
-  uneven: u64                        // Largest mismatch between world-time advance and frame-start delta, ns.
-  uneven_count: u64                  // Number of frames where that mismatch exceeded 1 ms.
-  before: Pacer.Record               // Frame records bracketing the longest interval.
-  after: Pacer.Record
+  counted: u64 = 0
+  total: u64 = 0       // The time from the start of each to that of the next, all together,
+  longest: u64 = 0     // and the longest.
+  uneven: u64 = 0      // The most that the world went on by more or less than the time from frame to frame,
+  uneven_count: u64 = 0       // and how many frames had more than 1 ms of that.
 }
 
-// Shared window state allocated in the node's scratch pool.
+// What the threads share. The card has its memory right behind it.
 struct Area {
   os: [u8; 65536]
-  gpu: Gpu.Block
-  opened: Window                     // Written by platform thread (and finish).
-  quit: u32                          // Set to 1 to end the swapchain thread, once the frame thread has exited.
-  left: u32                          // Count of helper threads that have exited; incremented atomically by each.
-  size_seen: u64                     // Last window size observed by the platform thread.
+  opened: Window       // Written by the platform thread.
+  quit: u32            // Set to 1 to end the swapchain thread, once the frame thread has ended.
+  left: u32            // How many of these two have ended.
+  asks: u32            // Goes up when the frame thread wants something of the swapchain thread.
+  size_seen: u64       // The size of the window that the platform thread saw last.
   scene: Scenes.Scene
-  slowest_step: u64                  // Slowest swapchain worker step observed (ns, e.g., pipeline build); never reset.
-  most: u64                          // Frames to draw as fast as the card can and then no more, or 0 for a display's pace.
+  programs: [ptr; 2]   // The bytes of the program in each place, until the next one is made there.
+  slowest_step: u64    // The slowest turn of the swapchain thread, such as one that made pipelines.
+  most: u64            // How many frames to draw as fast as the card can and then no more, or 0 for the pace of a display.
+  drawn: u64
+  last: Shown
   tally: Tally
 }
 
-/// Returns the size of [Area] in bytes, rounded up to a 4 KiB page boundary.
-export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + 4095) & 0xFFFFFFFFFFFFF000 }
+// The last frame that was shown: when it began, the time that it was to show, and that of the world in it, or 0.
+struct Shown { began: u64 start: u64 world: u64 }
 
-/// Opens the 1280x720 window and Vulkan device on the platform thread before helper threads start. With [most] frames
-/// to draw, no frame waits for the display, and the window is not shown. If GPU initialization fails, drains any window
-/// events into [ring], closes the window, and returns the refusal code.
+/// Returns how many bytes [Area] and the card take, in whole pages.
+export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + Cards.room() + 4095) & 0xFFFFFFFFFFFFF000 }
+
+positional fn card(a: &Area) -> ptr { return address(a) + size(Area) }
+
+positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
+
+// ---- The platform thread
+
+/// Opens the window, 1280 by 720 where the system asks, and the card, before the other two threads begin. With [most]
+/// frames to draw none waits for the display, and the window is not shown. If the card does not open, the window is
+/// closed again, once [ring] has what happened there.
 export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
   a.most = most
   if not Os.open(host = host, os = a.os, width = 1280, height = 720, title = "puck", shown = most == 0) {
     atomic_exchange(Window, address(a.opened), .failed)
     return .no_window
   }
-  // A synchronous size change during GPU open must reach the worker on the first pump.
+  // If the size changes while the card opens, the first pump says so to the card.
   a.size_seen = Os.size(os = a.os)
-  let opened = Gpu.open(host = host, g = &a.gpu, os = a.os, free = most != 0)
-  if opened != .ready {
-    let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
+  let why = Cards.open(host = host, card = card(&a), os = a.os, free = most != 0)
+  if why != 0 {
+    let _ = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
     Os.close(host = host, os = a.os)
     atomic_exchange(Window, address(a.opened), .failed)
-    return why_not(opened = opened)
+    return Refusals.Why(why) else .gpu_refused
   }
   Scenes.begin(s = &a.scene)
   atomic_exchange(Window, address(a.opened), .open)
   return .none
 }
 
-fn why_not(opened: Device.Opened) -> Refusals.Why {
-  match opened {
-    ready { return .none }
-    no_loader { return .no_vulkan }
-    no_instance { return .no_instance }
-    no_surface { return .no_surface }
-    no_device { return .no_gpu }
-    no_objects { }
-    no_swapchain { return .no_swapchain }
-  }
-  return .gpu_refused
-}
-
-/// Runs one swapchain-thread step: handles swapchain maintenance (waiting up to 2 ms for requests), prepares any
-/// pending frame program off the frame thread, and records the slowest step duration for [finish]. Returns `false`
-/// after quit is signaled.
-export fn swapchain(host: Host, a: &Area) -> bool {
-  if a.quit != 0 { return false }
-  let began = host.now_ns()
-  Swapchains.work(host = host, d = &a.gpu.device, s = &a.gpu.swapchains)
-  if a.gpu.device.health == .well { prepare(host = host, a = &a) }
-  let took = wrap(host.now_ns() - began)
-  if took > a.slowest_step { atomic_exchange(u64, address(a.slowest_step), took) }
-  return true
-}
-
-// Prepares the requested program into the inactive slot once no frame in flight references it.
-fn prepare(host: Host, a: &Area) {
-  let scene = &a.scene
-  let want = Scenes.wanted(s = &scene)
-  if want == 0 { return }
-  if Scenes.is_empty(s = &scene) {
-    let line = "this world draws nothing: it has no pass"
-    host.log(text = address(line), length = length(line))
-    Scenes.refuse(s = &scene, want = want)
-    return
-  }
-  let into = Scenes.take_spare(s = &scene)
-  let previous = a.gpu.drawing.programs[into].program
-  if previous != null { host.release(object = previous) }
-  let length = stack(16)
-  let bytes = host.object(digest = address(scene.digest), length = length)
-  if Drawing.prepare(
-    host = host,
-    d = &a.gpu.device,
-    w = &a.gpu.drawing,
-    which = into,
-    program = bytes,
-    length = load(u64, length),
-    present = scene.present,
-    schema = address(scene.schema),
-  ) == .ready
-      and (not a.gpu.drawing.programs[into].depth or Swapchains.give_depth(d = &a.gpu.device, s = &a.gpu.swapchains)) {
-    Scenes.give(s = &scene, want = want, into = into)
-  } else {
-    a.gpu.drawing.programs[into].program = null      // Clear before release, even if only depth allocation failed.
-    if bytes != null { host.release(object = bytes) }
-    Scenes.refuse(s = &scene, want = want)
-  }
-}
-
-/// Pumps window and controller events into [ring], notifies swapchains on resize, and waits up to 4 ms for quit.
-/// Returns `true` if new events arrived.
+/// Puts what happened in the window into [ring], tells the card of another size, and waits for more. The
+/// [Wishes.Wishes] at [wishes] are those of the world in front. Returns `true` if something happened.
 export fn platform(host: Host, a: &Area, ring: ptr, wishes: ptr) -> bool {
   let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = wishes)
   let now = Os.size(os = a.os)
   if now != a.size_seen {
     a.size_seen = now
-    a.gpu.swapchains.resized()
+    Cards.resized(card = card(&a))
   }
-  let woken = host.wait(word = address(a.quit), expected = 0, timeout = 4000000)
+  Os.rest(host = host, os = a.os)
   return moved
 }
 
-/// Renders one frame for scene generation [number] (`0` waits up to 16 ms and skips drawing). No two scenes of a node
-/// have one number, but an earlier one can come again. When [number] changes and the schema differs from the active
-/// program, requests a new frame program from the swapchain thread while continuing to draw the previous scene.
-/// Computes world sample time as ([Gpu.pace] - ([origin] + 3 ms)) * `min(rate, 1000)` in 1/65,536-tick units,
-/// independent of when a presentation slot was published. Returns the oldest scene generation that a frame in flight
-/// may still reference.
+/// Waits for the [helpers] threads, and closes the card and the window. Returns `true` once the window is closed. If a
+/// thread is not back after the longest that it can wait for something (NOD19), or if the card is not done, it returns
+/// `false`: then [a] stays as it is, and this is called again.
+export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
+  if a.opened == .closed { return true }
+  // The swapchain thread serves the frame thread until that has ended, and is told to end only then. The messages of the
+  // window are taken all the while, since a present can wait for that.
+  let longest = Cards.longest()
+  var since = host.now_ns()
+  var asked_quit = false
+  var ended_ = false
+  for i in 0..1000000 {
+    let done = a.left
+    if done >= helpers {
+      ended_ = true
+      break
+    }
+    if wrap(done + 1) == helpers and not asked_quit {
+      atomic_exchange(u32, address(a.quit), 1)
+      a.ask(host)
+      asked_quit = true
+      since = host.now_ns()
+    }
+    let limit = if asked_quit then sat(longest + sat(a.slowest_step * 2)) else longest
+    if wrap(host.now_ns() - since) > limit { break }
+    if not asked_quit { Cards.stop(card = card(&a)) }
+    let _ = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
+    let _ = host.wait(word = address(a.left), expected = done, timeout = 4000000)
+  }
+  if not ended_ {
+    say(
+      host,
+      "NOD19 the window's helpers have not ended within what they wait on; the window stays open and finish is asked again",
+    )
+    return false
+  }
+  if not Cards.close(host = host, card = card(&a)) {
+    let _ = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
+    return false
+  }
+  for bytes in a.programs { if bytes != null { host.release(object = bytes) } }
+  Os.close(host = host, os = a.os)
+  atomic_exchange(Window, address(a.opened), .closed)
+  return true
+}
+
+// ---- The swapchain thread
+
+/// Makes the program that the frame thread asks for, if there is one, and does what the card has to do beside the
+/// frames, or waits for either. Returns `false` once the frames have ended.
+export fn swapchain(host: Host, a: &Area) -> bool {
+  if a.quit != 0 { return false }
+  let began = host.now_ns()
+  let seen = a.asks
+  if not Cards.lost(card = card(&a)) { prepare(host = host, a = &a) }
+  Cards.work(host = host, card = card(&a), asks = address(a.asks), seen = seen)
+  let took = wrap(host.now_ns() - began)
+  if took > a.slowest_step { atomic_exchange(u64, address(a.slowest_step), took) }
+  return true
+}
+
+// Makes the program that is asked for, once no frame has the one in its place any more.
+fn prepare(host: Host, a: &Area) {
+  let scene = &a.scene
+  let want = Scenes.wanted(s = &scene)
+  if want == 0 { return }
+  if Scenes.is_empty(s = &scene) {
+    say(host, "this world draws nothing: it has no pass")
+    Scenes.refuse(s = &scene, want = want)
+    return
+  }
+  let into = Scenes.take_spare(s = &scene)
+  if a.programs[into] != null { host.release(object = a.programs[into]) }
+  let count = stack([u64; 1])
+  let bytes = host.object(digest = address(scene.digest), length = address(count))
+  let is_made = Cards.make(
+    host = host,
+    card = card(&a),
+    which = into,
+    program = bytes,
+    count = count[0],
+    fields = scene.present,
+    schema = scene.schema,
+  )
+  a.programs[into] = if is_made then bytes else null
+  if is_made {
+    Scenes.give(s = &scene, want = want, into = into)
+  } else {
+    if bytes != null { host.release(object = bytes) }
+    Scenes.refuse(s = &scene, want = want)
+  }
+}
+
+positional fn ask(a: &Area, host: Host) {
+  let _ = atomic_add(u32, address(a.asks), 1)
+  host.wake(word = address(a.asks), count = 1)
+}
+
+// ---- The frame thread
+
+/// Draws one frame of the scene [number], or waits a moment if that is 0. No two scenes of a node have one number, but
+/// an earlier one can come again. If the program that is drawn does not fit the scene, it asks for the one of the
+/// scene, and draws the scene before until that is there. The frame shows the world at the time of the display and not
+/// at that of the last tick ([Scenes.world_time]). Returns the oldest scene that a frame may still show.
 export fn frame(
   host: Host,
   a: &Area,
@@ -170,9 +211,10 @@ export fn frame(
   origin: u64,
 ) -> u64 {
   let scene = &a.scene
-  if number == 0 {
-    let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
-    return scene.held
+  let is_seen = Cards.draws(card = card(&a))
+  if number == 0 or not is_seen {
+    let _ = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
+    return if is_seen then scene.held else number
   }
   let did = Scenes.follow(
     s = &scene,
@@ -181,109 +223,96 @@ export fn frame(
     schema = schema,
     program = program,
     present = present,
-    drawn = a.gpu.drawing.programs[scene.drawing & 1].schema,
   )
-  if did & .switched != .none { a.gpu.drawing.times.forget() }
+  if did & .asked != .none { a.ask(host) }
   if scene.drawing == Scenes.none {
-    let woken = host.wait(word = address(a.quit), expected = 0, timeout = 2000000)
+    let _ = host.wait(word = address(a.quit), expected = 0, timeout = 2000000)
     return scene.held
   }
-  let at = Scenes.world_time(now = Gpu.pace(host = host, g = &a.gpu), origin = origin, rate = rate)
-  if Gpu.begin_frame(host = host, g = &a.gpu) {
-    let drawn = Drawing.execute(
-      host = host,
-      d = &a.gpu.device,
-      w = &a.gpu.drawing,
-      v = &a.gpu.view,
-      which = scene.drawing,
-      region = scene.region,      // Of the previous scene until the new program is ready.
-      at = at,
-    )
-    let before = a.gpu.pacer.presented
-    let presented = Gpu.present(host = host, g = &a.gpu)
-    // An out-of-date present was submitted. A failed submit leaves the older frames in flight.
-    if a.gpu.pacer.presented != before {
-      count_frame(host = host, a = &a, region = region, present = present, rate = rate)
-      let _ = Scenes.hold(s = &scene)
-    }
-  } else if a.gpu.pacer.next.tries > 1 and a.gpu.pacer.display.cycle == 0 {
-    // Wait briefly when a minimized window yields no image and the display cycle is unknown. Retry the first miss
-    // immediately, because a swapchain replaced for a new size has images then.
-    let woken = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
+  let start = Cards.next(host = host, card = card(&a))
+  let began = host.now_ns()
+  if not Cards.begin(host = host, card = card(&a)) { return scene.held }
+  let world = Cards.draw(
+    host = host,
+    card = card(&a),
+    which = scene.drawing,
+    region = scene.region,      // Of the scene before until the new program is ready.
+    at = Scenes.world_time(now = start, origin = origin, rate = rate),
+  )
+  if Cards.show(host = host, card = card(&a)) {
+    wrap(a.drawn += 1)
+    a.count(host, Shown(began = began, start = start, world = world), region, present, rate)
+    if Scenes.hold(s = &scene) { a.ask(host) }
   }
   return scene.held
 }
 
-/// Returns the scene generation of the most recently refused frame program, or `0` if none has been refused. After a
-/// refusal, [frame] draws the active program with a null region so the previous scene's region can be released.
+/// Returns the last scene whose program the card refused, or `0`. From then on [frame] draws the one before without its
+/// region, so that this can be given back.
 export fn refused(a: &Area) -> u64 { return a.scene.refused }
 
 /// Returns `true` once all frames that [open] was given are drawn, or if there is nothing to draw.
 export fn is_done(a: &Area) -> bool {
-  return a.most != 0 and (a.gpu.frames >= a.most or (a.scene.drawing == Scenes.none and a.scene.refused != 0))
+  return a.most != 0 and (a.drawn >= a.most or (a.scene.drawing == Scenes.none and a.scene.refused != 0))
 }
 
-/// Returns `true` once the Vulkan device enters the lost state; recovery requires ending the session and reopening.
-export fn device_lost(a: &Area) -> bool { return a.gpu.device.health == .lost }
+/// Returns `true` once the card is lost. The run ends then, and another one opens it again.
+export fn device_lost(a: &Area) -> bool { return Cards.lost(card = card(&a)) }
 
-// Accumulates one presented frame, and logs a line about pacing and one about the passes every report_every frames.
-fn count_frame(host: Host, a: &Area, region: ptr, present: u32, rate: u32) {
-  let presented = a.gpu.pacer.presented
-  let tick_time = 1000000000 / u64(max(min(rate, 1000), 1))
-  if not a.tally.count(
-    last = &a.gpu.pacer.records[wrap(presented - 1) & 63],
-    mine = &a.gpu.pacer.records[presented & 63],
-    cycle = if a.gpu.pacer.display.varies != 0 then 0 else a.gpu.pacer.display.cycle,
-    tick_time = tick_time,
-  ) {
-    return
-  }
+/// Says that the frame thread or the swapchain thread has ended.
+export fn ended(a: &Area) { let _ = atomic_add(u32, address(a.left), 1) }
+
+// ---- What the frames were like
+
+// Counts a frame that was shown, and logs what they were like when there are enough.
+positional fn count(a: &Area, host: Host, now: Shown, region: ptr, present: u32, rate: u32) {
+  let last = a.last
+  a.last = now
+  if last.began == 0 { return }
+  a.tally.add(last, now, 1000000000 / u64(max(min(rate, 1000), 1)))
   if a.tally.counted < report_every and not a.is_done() { return }
-  let line = stack(Texts.Writer(to = stack([u8; 1500])))
-  report(w = &line, g = &a.gpu, t = &a.tally, region = region, present = present)
-  host.log(text = address(line.shortened()), length = length(line.shortened()))
-  line.clear()
-  let program = &a.gpu.drawing.programs[a.scene.drawing & 1]
-  if a.gpu.drawing.times.report(w = &line, schema = program.schema) {
-    host.log(text = address(line.shortened()), length = length(line.shortened()))
-  }
-  a.tally.counted = 0
-  a.tally.longest = 0
-  a.tally.refreshes = 0
-  a.tally.total = 0
-  a.tally.uneven = 0
-  a.tally.uneven_count = 0
+  let line = stack(Texts.Writer(to = stack([u8; 512])))
+  report(w = &line, t = a.tally, region = region, present = present)
+  say(host, line.shortened())
+  Cards.tell(host = host, card = card(&a), which = a.scene.drawing)
+  a.tally = Tally()
 }
 
-// Adds one frame interval to t using consecutive records. Returns false if the records are not adjacent.
-fn count(t: &Tally, last: &Pacer.Record, mine: &Pacer.Record, cycle: u64, tick_time: u64) -> bool {
-  if last.id == 0 or wrap(last.id + 1) != mine.id { return false }
-  let gap = sat(mine.began - last.began)
-  if mine.world != 0 and last.world != 0 {
-    let stepped = min(wrap(mine.world - last.world), greatest(u32)) * min(tick_time, 1000000000) / 65536
-    let passed = wrap(mine.start - last.start)
+// Adds the time between two frames of a world whose ticks are [tick_time] apart.
+positional fn add(t: &Tally, last: Shown, now: Shown, tick_time: u64) {
+  let gap = sat(now.began - last.began)
+  if now.world != 0 and last.world != 0 {
+    let stepped = min(wrap(now.world - last.world), greatest(u32)) * min(tick_time, 1000000000) / 65536
+    let passed = wrap(now.start - last.start)
     let off = max(sat(stepped - passed), sat(passed - stepped))
     t.uneven = max(t.uneven, off)
     if off > 1000000 { wrap(t.uneven_count += 1) }
   }
-  if gap > t.longest {
-    t.longest = gap
-    t.before = last
-    t.after = mine
-  }
-  if cycle != 0 {
-    wrap(t.refreshes += min(wrap(sat(mine.refresh - last.refresh) + cycle / 2) / cycle, 1000))
-  }
+  t.longest = max(t.longest, gap)
   wrap(t.total += gap)
   wrap(t.counted += 1)
-  return true
 }
 
-// Logs frame pacing summary, newest presentation slot values (tick and first two raw i64 values), swapchain extent
-// and rebuild count, display cycle mode and lead, world-time unevenness, and a per-stage breakdown of the longest
-// interval. Unattributed time appears under "elsewhere". Fixed-display refreshes above frame count indicate repeated
-// images.
-fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32) {
+// 60 ticks a second, and a frame that shows one tick more though two have passed.
+example {
+  let t = stack(Tally)
+  t.add(
+    Shown(began = 5, start = 5, world = 1 << 16),
+    Shown(began = 16666671, start = 16666671, world = 2 << 16),
+    16666666,
+  )
+  t.counted == 1 and t.longest == 16666666 and t.uneven == 0
+  t.add(
+    Shown(began = 5, start = 5, world = 1 << 16),
+    Shown(began = 33333337, start = 33333337, world = 2 << 16),
+    16666666,
+  )
+  t.uneven == 16666666 and t.uneven_count == 1 and t.total == 49999998
+}
+
+// Writes how the frames came, the newest tick with the first two numbers that its world shows, and how evenly the world
+// went on.
+fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
   w.write("frames: ")
   w.write_number(t.counted)
   w.write(" in ")
@@ -292,141 +321,33 @@ fn report(w: &Texts.Writer, g: &Gpu.Block, t: &Tally, region: ptr, present: u32)
   w.write_number(t.total / max(t.counted, 1) / 1000)
   w.write(" us, longest ")
   w.write_number(t.longest / 1000)
-  w.write(" us, ")
-  w.write_number(t.refreshes)
-  w.write(" refreshes; shown tick ")
+  w.write(" us; shown tick ")
   report_slot(w = &w, region = region, present = present)
-  report_display(w = &w, g = &g)
-  w.write(" us before a refresh; world uneven by ")
+  w.write("; world uneven by ")
   w.write_number(t.uneven / 1000)
   w.write(" us, ")
   w.write_number(t.uneven_count)
-  w.write(" by over 1 ms; longest after present ")
-  report_longest(w = &w, longest = t.longest, r = &t.before, next = &t.after)
+  w.write(" by over 1 ms")
 }
 
-// Pins the newest presentation slot while reading tick and the first two raw i64 values (`spec/layout.md` §10).
+// Pins the newest slot of what the world shows while it reads there (`spec/layout.md` §10).
 fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
   let slot = PresentSlots.pin_latest(region = region, count = present)
-  let there = slot != null and present >= 16
-  let tick = if slot != null then PresentSlots.Slot(slot).tick else 0
+  var tick: u64 = 0
   var x: i64 = 0
   var y: i64 = 0
-  if there {
+  if slot != null {
+    tick = PresentSlots.Slot(slot).tick
     let shown = PresentSlots.current_state(slot = slot, count = present)
     if length(shown) >= 16 {
       x = load(i64, shown)
       y = load(i64, shown[8..])
     }
+    PresentSlots.unpin(slot = slot)
   }
-  if slot != null { PresentSlots.unpin(slot = slot) }
   w.write_number(tick)
   w.write(" pos ")
   w.write_number(x)
   w.write(" ")
   w.write_number(y)
-}
-
-fn report_display(w: &Texts.Writer, g: &Gpu.Block) {
-  let k = g.swapchains.current & 3
-  w.write("; extent ")
-  w.write_number(g.swapchains.chains[k].width)
-  w.write("x")
-  w.write_number(g.swapchains.chains[k].height)
-  w.write(" builds ")
-  w.write_number(g.swapchains.builds)
-  w.write(
-    if g.pacer.display.cycle == 0 then "; display unknown "
-        else if g.pacer.display.varies != 0 then "; display variable "
-        else "; display fixed ",
-  )
-  w.write_number(g.pacer.display.cycle / 1000)
-  w.write(" us, started ")
-  w.write_number(g.pacer.lead / 1000)
-}
-
-// Writes per-stage timing breakdown for the longest frame interval.
-fn report_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer.Record) {
-  w.write_number(r.id)
-  part(w = &w, name = ": gate ", ns = r.gate)
-  part(w = &w, name = " slot ", ns = r.slot)
-  part(w = &w, name = " acquire ", ns = r.acquire)
-  part(w = &w, name = " record ", ns = r.record)
-  part(w = &w, name = " submit ", ns = r.submit)
-  part(w = &w, name = " present ", ns = r.present)
-  part(w = &w, name = " wait ", ns = r.wait)
-  part(w = &w, name = " release ", ns = r.release)
-  part(w = &w, name = " handover ", ns = r.handover)
-  let parts = r.gate + r.slot + r.acquire + r.record + r.submit + r.present + r.wait + r.release + r.handover
-  w.write(" us, then ")
-  w.write_number(next.between / 1000)
-  w.write(" waiting for ")
-  let starts: u64 = next.tries + 1
-  w.write_number(starts)
-  w.write(" starts, ")
-  w.write_number(next.lost / 1000)
-  w.write(" in ")
-  w.write_number(next.tries)
-  w.write(" tries with no image, ")
-  let elsewhere: u64 = sat(longest - wrap(parts + next.between + next.lost)) / 1000
-  w.write_number(elsewhere)
-  w.write(" elsewhere")
-}
-
-fn part(w: &Texts.Writer, name: [u8], ns: u32) {
-  w.write(name)
-  w.write_number(u64(ns) / 1000)
-}
-
-/// Marks one helper thread (frame or swapchain) as having exited.
-export fn ended(a: &Area) {
-  let was = atomic_add(u32, address(a.left), 1)
-}
-
-/// Shuts down the [helpers] threads, GPU, and window on the window's creating thread. Returns `true` once the window is
-/// closed. On `false` (a helper exceeded its wait bound with NOD19, or [Gpu.close] failed), keep [a], its OS block, and
-/// its GPU block alive and call [finish] again.
-export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
-  if a.opened == .closed { return true }
-  // Wait for the frame thread within frame_bound, then signal the swapchain worker, which serves the frame thread until
-  // then, and wait frame_bound + 2 * slowest_step.
-  // Pump window messages on the creating thread (required by Win32 PeekMessage/DestroyWindow) while presents drain.
-  let frame_bound = Gpu.frame_bound_ns()
-  var since = host.now_ns()
-  var asked_quit = false
-  var ended_ = false
-  for i in 0..1000000 {
-    let done = a.left
-    if done >= helpers {
-      ended_ = true
-      break
-    }
-    if wrap(done + 1) == helpers and not asked_quit {
-      atomic_exchange(u32, address(a.quit), 1)
-      asked_quit = true
-      since = host.now_ns()
-    }
-    let limit = if asked_quit then sat(frame_bound + sat(a.slowest_step * 2)) else frame_bound
-    if wrap(host.now_ns() - since) > limit { break }
-    let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
-    let woken = host.wait(word = address(a.left), expected = done, timeout = 4000000)
-  }
-  if not ended_ {
-    host.log(
-      text = "NOD19 the window's helpers have not ended within what they wait on; the window stays open and finish is asked again",
-      length = 115,
-    )
-    return false
-  }
-  if not a.gpu.close() {
-    let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
-    return false
-  }
-  for k in 0..2 {
-    let bytes = a.gpu.drawing.programs[k].program
-    if bytes != null { host.release(object = bytes) }
-  }
-  Os.close(host = host, os = a.os)
-  atomic_exchange(Window, address(a.opened), .closed)
-  return true
 }

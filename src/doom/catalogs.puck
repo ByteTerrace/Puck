@@ -250,7 +250,7 @@ positional fn read_sprites(c: &Catalog, of: &Wads.Files) {
   for i in 0..count { names[i] = Wads.name_of(&of, sat(first + 1 + i)) }
   for s in 0..States.sprite_count {
     let four = u64(load(u32, States.sprites[s]))
-    c.sprites[s].first = u16(used) else 0
+    c.sprites[s].first = u16(used)
     var most: u32 = 0
     for i in 0..count {
       let name = names[i]

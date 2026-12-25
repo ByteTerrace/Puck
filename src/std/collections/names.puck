@@ -53,6 +53,7 @@ example {
   first == 0 and other == 1
   names.number("width", &arena.source) == first
   names.text(first) == "width" and names.text(other) == "height"
+  names.find("height") == other and names.find("depth") == none and names.texts.count == 2
 }
 
 example {
@@ -73,6 +74,11 @@ example {
   let names = stack(Names)
   names.number("hdmi", &arena.source) == 0 and names.number("obta", &arena.source) == 1
   names.index.seed == 0
+}
+
+/// The number of the name [text], or `none` if these do not have it.
+export positional fn find(n: &Names, text: [u8]) -> u32? {
+  return n.index.find_text(text = text, same = (k) { (n.texts.get(k) else "") == text })
 }
 
 /// The name with [number].

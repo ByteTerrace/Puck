@@ -658,7 +658,7 @@ positional fn steer_menu(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.
     }
   }
   if m.pad_wait != 0 { return }
-  let push = Gamepads.push(pad = d.pad)
+  let push = d.pad.push
   let x = push.x
   let y = push.y
   let key = if y > 0.5 then Keys.down
@@ -718,7 +718,7 @@ positional fn take_desk(p: &Program, g: &Games.Game, of: &Wads.Files, d: Desks.D
     p.mouse_buttons = 0
   }
   p.pad = u32(d.pad.buttons) | pressed
-  let push = Gamepads.push(pad = d.pad)
+  let push = d.pad.push
   p.stick_x = i32(floor(push.x * 65535))
   p.stick_y = i32(floor(push.y * 65535))
   p.turn_x = i32(floor(d.pad.right_stick.x * 65535))

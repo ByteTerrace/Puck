@@ -4,9 +4,10 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, Frames, Gpu, Headless, Identities, Linux, LinuxPads, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, Web, WebPosts, Win, WinPads, WinPosts, Wishes
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, Linux, LinuxPads, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebPosts, Win, WinPads, WinPosts, Wishes
 import Boots
 import Bytes
+import Cards
 import Devices
 import Frames
 import Identities
@@ -801,7 +802,7 @@ positional fn kitted(host: Host, node: &State, g: &Generation, count: u64, bytes
   if not take(host, &node, .scratch, &g.kit, count) { return .room }
   Bytes.fill(to = kit(&g), value = 0, count = count)
   let k = view_from_pointer(&[Kit], kit(&g), 1)
-  return Plans.open(p = &k[0].plan, bytes = bytes, memory = kit(&g) + size(Kit), target = u32(Frames.target))
+  return Plans.open(p = &k[0].plan, bytes = bytes, memory = kit(&g) + size(Kit), target = Cards.target())
 }
 
 // Places what a kit holds behind the layouts, from address at on, and returns where that ends.
@@ -3871,7 +3872,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   let own = stack(Plans.Plan)
   let room = Plans.room(length = length(bytes))
   let why = if room > 65536 then Refusals.Why.room
-      else own.open(bytes = bytes, memory = stack(65536), target = u32(Frames.target))
+      else own.open(bytes = bytes, memory = stack(65536), target = Cards.target())
   if why != .none or own.kind != .node {
     return "PLN03 the node's own plan is not a node plan this node reads; recompose it"
   }

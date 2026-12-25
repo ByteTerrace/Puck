@@ -1,0 +1,75 @@
+/// The public suite for readers of JSON (github.com/nst/JSONTestSuite), of which every text that begins with `y` has to
+/// be taken and every one with `n` refused. The standard leaves those with `i` open, and `spec/json.md` says what
+/// becomes of them here. The files stand in `json-files/suite.json`, in hexadecimal where they are no UTF-8. Two that
+/// are 100 KB and more are built below. Each text is checked and read as a tree, and both have to agree.
+///
+/// MIT License, Copyright (c) 2016 Nicolas Seriot
+///
+/// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+/// documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+/// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+/// permit persons to whom the Software is furnished to do so, subject to the following conditions:
+///
+/// The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+/// Software.
+///
+/// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+/// WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+/// OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+/// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+module JsonSuite
+import Arenas
+import Json
+import JsonTrees
+import Supplies
+import Texts
+
+export struct Test { name: [u8] text: [u8] = "" hex: [u8] = "" }
+
+const tests: [Test] = Json.constant(file("json-files/suite.json"))
+
+// The bytes of [test], in [to] if they are no text.
+positional fn bytes_of(test: Test, to: &[u8]) -> [u8] {
+  if test.hex == "" { return test.text }
+  let own = &to[0..length(test.hex) / 2] else { return "" }
+  if not Texts.read_hex(text = test.hex, to = &own) { return "" }
+  return own
+}
+
+// Whether [text] is JSON, by the check alone and as a tree.
+positional fn is_taken(text: [u8]) -> bool? {
+  let r = stack(Json.Reader(text = text, most_deep = 400))
+  let is_right = r.check()
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  // The suite has a name twice in two texts, which a tree refuses unless it is allowed.
+  let tree = stack(Json.Reader(text = text, allows = .repeated_names, most_deep = 400))
+  let of = stack(JsonTrees.Tree)
+  let _ = of.read(&tree, &more)
+  return if is_right == (tree.fault == .none) then is_right else none
+}
+
+// Whether [one] has the end that its name says. Of those that the standard leaves open numbers are taken, as one that is
+// out of every range is still a number, and nothing else is.
+positional fn is_right(one: Test) -> bool {
+  let taken = is_taken(bytes_of(one, stack([u8; 1000]))) else { return false }
+  let wants = Texts.starts_with(text = one.name, front = "y_")
+      or Texts.starts_with(text = one.name, front = "i_number_")
+  return taken == wants
+}
+
+example {
+  length(tests) == 316
+  count(for one in tests where not is_right(one)) == 0
+}
+
+// `n_structure_100000_opening_arrays` and `n_structure_open_array_object`, as far as the greatest depth and one further.
+example {
+  let text = stack([u8; 5 * (Json.deepest + 1)])
+  for i in 0..length(text) { text[i] = '[' }
+  is_taken(text) == false
+  for i in 0..length(text) { text[i] = "[{\"\":"[i % 5] }
+  is_taken(text) == false
+}

@@ -14,6 +14,8 @@ export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64
 
 export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool { return false }
 
+export fn rest(host: Host, os: &[u8; 65536]) { }
+
 export fn size(os: [u8; 65536]) -> u64 { return 0 }
 
 export fn close(host: Host, os: &[u8; 65536]) { }

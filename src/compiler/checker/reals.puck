@@ -4,6 +4,7 @@
 module Reals
 import Bounds
 import Checking
+import Decimals
 import Fixed
 import Integers
 import Kinds
@@ -11,6 +12,7 @@ import Literals
 import Operators
 import Pir
 import TellTypes
+import Texts
 
 // The exponent of what is greater than every `float32`.
 const infinity: u32 = 0x7F800000
@@ -24,6 +26,15 @@ positional fn near(size: u128 in 0..=greatest(i128)) -> u32 {
   return wrap(u32(digits + ((top + 126) << 23)))
 }
 
+// The bits of the quotient [text], as [Fixed.unsaid] has it.
+positional fn quotient(text: [u8]) -> u32? {
+  let over = Texts.parse_digits(text = Fixed.over_of(text)) else { return none }
+  let under = Texts.parse_digits(text = Fixed.under_of(text)) else { return none }
+  if under == 0 { return none }
+  let bits = Decimals.bits_of_quotient(over, under, Decimals.single) else { return none }
+  return wrap(u32(bits))
+}
+
 /// The number without a type [found] as a [kind], which is the nearest one.
 export positional fn number(
   c: &Checking.Checking,
@@ -32,19 +43,22 @@ export positional fn number(
   node: u32,
 ) -> Checking.Found {
   var made: u32 = 0
-  let digits = if found.gives == .fraction then Fixed.as_decimal(&c, found) else ""
-  if kind != .float32 or (found.gives == .fraction and digits == "") {
+  if kind != .float32 {
     c.stop(.floats, node)
     return found
   }
   if found.gives == .fraction {
-    let bits = Literals.read(text = digits, kind = kind) else {
-      TellTypes.too_large(&c, node, kind)
-      return found
+    // What operators make of numbers without a type is exact until here, and so it is rounded once.
+    let own = if found.plan == 0 then found else Fixed.unsaid(&c, found, node)
+    if not c.goes_on() { return found }
+    let digits = c.text(own.digits)
+    if Fixed.is_quotient(digits) {
+      made = quotient(digits) else infinity
+    } else {
+      made = u32(Literals.read(text = digits, kind = kind) else infinity) else infinity
     }
-    made = wrap(u32(bits))
     if made & infinity == infinity { TellTypes.too_large(&c, node, kind) }
-    if found.range.low.near() < 0 { made = made ^ (1 << 31) }
+    if own.range.low.near() < 0 { made = made ^ (1 << 31) }
   } else if not found.range.within(Bounds.between(-(1 << 24), 1 << 24)) {
     // A longer one is only rounded where the source asks for that.
     if c.kind(node) != .Invoke { TellTypes.long_float(&c, node) }

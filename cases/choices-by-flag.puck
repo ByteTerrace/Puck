@@ -1,0 +1,21 @@
+/// The two choices of `last` stand behind each other. The first takes the flags of the comparison in front of it and so
+/// has no operands of its own, two zeros, and the second really asks whether 0 is unequal to 0. They counted as two
+/// that compare the same, and the second one, which was to compare nothing then, found nothing in the flags.
+module ChoicesByFlag
+
+fn last(x: u128) -> u32 {
+  var z = x
+  var h: u32 = 0
+  for i: u32 in 0..5 {
+    let is_less: bool = z < 0xA753661C3745408A7B4FFD0DDB2D33ED
+    z = if i != 1 or (i != 4) == false then x else 0xA753661C3745408A7B4FFD0DDB2D33ED
+    h = wrap(h * 3 + (if not (i != 4) or z >= 0x581822AED83342A3243F709BFADDE623 then 1 else 2))
+  }
+  return h
+}
+fn far(x: u128, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return far(x = x, deep = deep - 1) }
+  return last(x = x)
+}
+
+example { far(x = 0x000001FFFFFFFFFF, deep = 1) == 214 }

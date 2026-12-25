@@ -1,0 +1,430 @@
+/// Results that commands keep for each other by the digests of all that they follow from, in one file for each sort:
+///
+///     results.read(bytes, false)
+///     if let words = results.find(key) { ... } else { results.put(key, made) }
+///     let bytes = results.write(there, &room)
+///     ... the file has them now ...
+///     results.settle()
+///
+/// A result is some words, and only one that is good is ever put in: what is wrong is found and told each time. Whoever
+/// wants to see that the keys leave nothing out ([Results.proves]) makes all results again, compares each with the one
+/// that is there, and [drop]s one that differs. [Results.doubts] shows that this comparison is made: it changes a word
+/// of the first result that somebody takes, so that has to be found out.
+///
+/// Many commands put results into one file. So [write] joins what this one has with what the file has by then, and who
+/// calls it lets nobody else write in the meantime. A file has room for [most] results. With more, those go that no
+/// command has used for the longest time, and never one that this command used or made. A file whose bytes are not
+/// those that somebody wrote has none.
+///
+/// As long as a file is no more than half full nothing is about to go. Then the results stand in the order of their
+/// keys, so the same ones are the same bytes whichever command came first. In a fuller one they stand in the order in
+/// which they were used.
+///
+/// In a [KeptStores.Store] a pack has only what its last build asked for. Here nothing goes since one command had no use
+/// for it.
+module KeptResults
+import Arenas
+import Growable
+import Indexes
+import KeptDigests
+import Lists
+import Pages
+import Pens
+import Spans
+import Supplies
+import Views
+
+/// How many results a file keeps. The lines with `=>` of the library and the compiler take two thousand and all their
+/// modules five hundred for each compiler that proves, prices or tries them in another way, so this is enough for some
+/// ten of these and for as many worlds besides.
+export const most: u32 = 32768
+
+/// A result: its key, its words in [Results.words], and what became of it here.
+export struct Item {
+  key: [u8] = ""
+  words: Spans.Span = Spans.Span()
+  is_lent: bool = false     // Whether it came from elsewhere than the file, which does not get it.
+  is_new: bool = false      // Whether this command made it, and no file has it.
+  is_used: bool = false     // Whether this command asked for it.
+  is_dropped: bool = false  // Whether it is no result. Nobody finds it any more.
+}
+
+/// The results of one sort. One that is not open has none and takes none.
+export struct Results {
+  is_open: bool
+  proves: bool              /// Whether to make each again and to compare. [find] gives them as before.
+  doubts: bool              /// Whether [find] gives the first one with another word.
+  has_doubted: bool         /// Whether it did.
+  folder: [u8]              /// Whose file was read last, for whoever reads and writes it.
+  gone: u32                 /// How many the last [write] left out since there were too many.
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  items: Lists.List(Item)
+  words: Lists.List(u32)
+  index: Indexes.Index
+  read_count: u32           // How many of [items] were there after the last [read].
+}
+
+/// Opens [s]. Returns `false` if the system gives no memory.
+export fn open(s: &Results, by: &Pages.System) -> bool {
+  if not s.arena.open(by = &by, first = 1 << 20) { return false }
+  s.room.open(&s.arena.source)
+  s.is_open = true
+  return true
+}
+
+/// Gives back what [open] took.
+export fn close(s: &Results) {
+  if s.is_open { s.arena.close() }
+  s.is_open = false
+}
+
+positional fn is_item(s: &Results, number: u32, key: [u8]) -> bool {
+  let one = s.items.get(number) else { return false }
+  return one.key == key
+}
+
+positional fn place(s: &Results, key: [u8]) -> u32? {
+  return s.index.find_text(text = key, same = (n) { s.is_item(n, key) })
+}
+
+/// The words of the result with [key], or `none` if there is none.
+export positional fn find(s: &Results, key: [u8]) -> [u32]? {
+  if not s.is_open or key == "" { return none }
+  let number = s.place(key) else { return none }
+  let one = &s.items.used()[number] else { return none }
+  if one.is_dropped { return none }
+  one.is_used = true
+  let span = one.words
+  if s.doubts and not s.has_doubted {
+    let _ = s.words.set(index = span.at, item = (s.words.get(span.at) else 0) ^ 1)
+    s.has_doubted = true
+  }
+  return span.each(s.words.used())
+}
+
+/// The same for several threads at a time, while nobody changes [s]. Who takes what it gives has to [find] it later, so
+/// that it counts as used.
+export positional fn look(s: &Results, key: [u8]) -> [u32]? {
+  if not s.is_open or key == "" { return none }
+  let one = s.items.get(s.place(key) else greatest(u32)) else { return none }
+  if one.is_dropped { return none }
+  return one.words.each(s.words.used())
+}
+
+/// Puts [words] in under [key]. What is there already stays.
+export positional fn put(s: &Results, key: [u8], words: [u32]) { let _ = s.insert(key, words, false, true) }
+
+positional fn insert(s: &Results, key: [u8], words: [u32], is_lent: bool, is_new: bool) -> bool {
+  if not s.is_open or length(key) != Pens.digest_bytes or length(words) == 0 { return false }
+  if let number = s.place(key) {
+    let one = &s.items.used()[number] else { return false }
+    // One that was dropped is made again.
+    if is_new and one.is_dropped {
+      one.words = s.room.put_all(&s.words, words)
+      one.is_dropped = false
+      one.is_new = true
+    }
+    // From here on the file has it.
+    if not is_lent and not is_new { one.is_lent = false }
+    return true
+  }
+  let own = s.room.copy(key)
+  let next = clamp(s.items.count, 0, Indexes.most)
+  let number = Growable.find_or_insert_text(
+    into = &s.index,
+    text = own,
+    number = next,
+    same = (n) { s.is_item(n, own) },
+    from = &s.room.from,
+  ) else { return false }
+  if number != next { return false }
+  let at = s.room.put_all(&s.words, words)
+  s.room.push(&s.items, Item(key = own, words = at, is_lent = is_lent, is_new = is_new, is_used = is_new))
+  return true
+}
+
+/// Has nobody find the result with [key] any more, and no file keep it: it is none.
+export positional fn drop(s: &Results, key: [u8]) {
+  let one = &s.items.used()[(s.place(key) else greatest(u32))] else { return }
+  one.is_dropped = true
+}
+
+/// Takes in what [write] gave for the file. Bytes that are something else give nothing. With [is_lent] they are of
+/// another file, whose results nobody writes into this one. Returns whether they were whole.
+export positional fn read(s: &Results, bytes: [u8], is_lent: bool) -> bool {
+  let p = stack(Pens.Pen)
+  let count = begin(&p, bytes, &s.room) else { return false }
+  for _ in 0..count {
+    let one = next(&p)
+    if not p.is_whole() { return false }
+    let _ = s.insert(one.key, one.words, is_lent, false)
+  }
+  if not is_lent { s.read_count = s.items.count }
+  return p.is_whole()
+}
+
+// A result as a file has it.
+struct Row { key: [u8] words: [u32] }
+
+// Has [p] read the results in [bytes]. Returns how many there are, or `none` if these are no bytes that [write] gave.
+positional fn begin(p: &Pens.Pen, bytes: [u8], room: &Supplies.Supply) -> u32? {
+  let digest = bytes[0..Pens.digest_bytes] else { return none }
+  let own = bytes[Pens.digest_bytes..]
+  let now = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(own, now)
+  if digest != now { return none }
+  p.read(own, &room.from)
+  return p.word(0)
+}
+
+positional fn next(p: &Pens.Pen) -> Row {
+  let key = p.digest("")
+  return Row(key = key, words = p.list(items = [], each = (one) { p.word(one) }))
+}
+
+positional fn put_row(p: &Pens.Pen, key: [u8], words: [u32]) {
+  let _ = p.digest(key)
+  let _ = p.list(items = words, each = (one) { p.word(one) })
+}
+
+/// Whether the file should be written: it lacks a result or has one that is none, or one that was used here would soon
+/// have to go for others.
+export positional fn has_news(s: &Results) -> bool { return has_news_for(&s, most) }
+
+positional fn has_news_for(s: &Results, limit: u32) -> bool {
+  if any(for one in s.items.used() { one.is_new != one.is_dropped }) { return true }
+  let half = s.read_count / 2
+  if s.read_count <= limit / 2 { return false }
+  let early = s.items.used()[0..half] else []
+  return any(for one in early { one.is_used and not one.is_lent })
+}
+
+/// The bytes for the file, which has [there] by now, in memory of [room]. In one that is more than half full the
+/// results of others that nobody used here come first, and last those that were made here. They are empty if there is
+/// no memory. Once the file has them, [settle] has to follow.
+export positional fn write(s: &Results, there: [u8], room: &Supplies.Supply) -> [u8] {
+  return write_within(&s, there, &room, most)
+}
+
+positional fn write_within(s: &Results, there: [u8], room: &Supplies.Supply, limit: u32) -> [u8] {
+  let rows = stack(Lists.List(Row))
+  let r = stack(Pens.Pen)
+  let count = begin(&r, there, &room) else 0
+  for _ in 0..count {
+    let one = next(&r)
+    if not r.is_whole() { break }
+    room.push(&rows, one)
+  }
+  // The others stay in their order, and those that are used here go behind them.
+  let others = stack(Lists.List(Row))
+  let own = stack(Lists.List(Row))
+  for row in rows.used() {
+    let one = s.items.get(s.place(row.key) else greatest(u32)) else {
+      room.push(&others, row)
+      continue
+    }
+    if one.is_dropped or one.is_new { continue }
+    if one.is_used { room.push(&own, row) } else { room.push(&others, row) }
+  }
+  for one in s.items.used() {
+    if one.is_new and not one.is_dropped {
+      room.push(&own, Row(key = one.key, words = one.words.each(s.words.used())))
+    }
+  }
+  let left = min(others.count, sat(limit - own.count))
+  s.gone = others.count - left
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.digest("")
+  let _ = p.word(sat(left + own.count))
+  let all_rows = stack(Lists.List(Row))
+  room.push_all(&all_rows, others.used()[s.gone..] else [])
+  room.push_all(&all_rows, own.used())
+  if all_rows.count <= limit / 2 {
+    room.sort(items = &all_rows.used(), less = (a, b) { Views.is_less(a = a.key, b = b.key) })
+  }
+  for row in all_rows.used() { put_row(&p, row.key, row.words) }
+  if not p.is_whole() or room.short or s.room.short { return "" }
+  let all = p.text.used()
+  let digest = &all[0..Pens.digest_bytes] else { return "" }
+  let now = stack([u8; Pens.digest_bytes])
+  KeptDigests.hash(all[Pens.digest_bytes..], now)
+  for k in 0..length(digest) { digest[k] = now[k] else { break } }
+  return all
+}
+
+/// Notes that the file has what [write] gave.
+export positional fn settle(s: &Results) {
+  for k in 0..s.items.count {
+    let one = &s.items.used()[k] else { break }
+    one.is_new = false
+    // Nothing has this key, so nobody finds it.
+    if one.is_dropped { one.key = "" }
+    one.is_dropped = false
+  }
+  s.read_count = 0
+}
+
+// [s] over memory that is not from the system.
+positional fn over(s: &Results, bytes: &[u8]) {
+  s.arena.over(bytes)
+  s.room.open(&s.arena.source)
+  s.is_open = true
+}
+
+// The key number [n] of the examples.
+positional fn key_at(n: u32, to: &[u8; Pens.digest_bytes]) -> [u8] {
+  store(u32, to, n)
+  return to
+}
+
+// Whether [s] has [word] as the only one of the result number [n].
+positional fn has(s: &Results, n: u32, word: u32) -> bool {
+  let words = s.find(key_at(n, stack([u8; Pens.digest_bytes]))) else { return false }
+  return length(words) == 1 and words[0] == word
+}
+
+positional fn put_at(s: &Results, n: u32, word: u32) { s.put(key_at(n, stack([u8; Pens.digest_bytes])), [word]) }
+positional fn drop_at(s: &Results, n: u32) { s.drop(key_at(n, stack([u8; Pens.digest_bytes]))) }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let s = stack(Results)
+  // One that is not open keeps nothing.
+  put_at(&s, 1, 10)
+  not has(&s, 1, 10) and not s.has_news()
+  over(&s, stack([u8; 16384]))
+  not s.has_news()
+  put_at(&s, 1, 10)
+  put_at(&s, 2, 20)
+  // What is there stays.
+  put_at(&s, 2, 21)
+  has(&s, 1, 10) and has(&s, 2, 20) and not has(&s, 3, 0) and s.has_news()
+  let looked = s.look(key_at(2, stack([u8; Pens.digest_bytes]))) else { return false }
+  length(looked) == 1 and looked[0] == 20 and s.look("") == none
+  let first = s.write("", &room)
+  // As long as no file has it, it is news.
+  s.has_news()
+  s.settle()
+  not s.has_news()
+  // Two commands that read the same file and write one after the other: the second finds what the first one put there.
+  let a = stack(Results)
+  over(&a, stack([u8; 16384]))
+  a.read(first, false)
+  let b = stack(Results)
+  over(&b, stack([u8; 16384]))
+  b.read(first, false)
+  put_at(&a, 3, 30)
+  put_at(&b, 4, 40)
+  let one = a.write(first, &room)
+  let two = b.write(one, &room)
+  let c = stack(Results)
+  over(&c, stack([u8; 16384]))
+  c.read(two, false)
+  has(&c, 1, 10) and has(&c, 2, 20) and has(&c, 3, 30) and has(&c, 4, 40)
+  // What is no result goes from the file, and can come back as another one.
+  drop_at(&c, 1)
+  not has(&c, 1, 10) and c.has_news()
+  let d = stack(Results)
+  over(&d, stack([u8; 16384]))
+  d.read(c.write(two, &room), false)
+  not has(&d, 1, 10) and has(&d, 4, 40)
+  put_at(&c, 1, 11)
+  has(&c, 1, 11)
+  // A byte that is another one makes the whole file nothing, for who reads it and for who writes it.
+  let damaged = room.copy(two)
+  damaged[length(damaged) - 5] = 99 else { return false }
+  let e = stack(Results)
+  over(&e, stack([u8; 16384]))
+  not e.read(damaged, false) and not e.read(two[0..40] else "", false) and not e.read("", false)
+  not has(&e, 1, 10)
+  put_at(&e, 5, 50)
+  let f = stack(Results)
+  over(&f, stack([u8; 16384]))
+  f.read(e.write(damaged, &room), false)
+  has(&f, 5, 50) and not has(&f, 1, 10)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let s = stack(Results)
+  over(&s, stack([u8; 16384]))
+  put_at(&s, 1, 10)
+  let bytes = s.write("", &room)
+  // What came from elsewhere is found and never written.
+  let a = stack(Results)
+  over(&a, stack([u8; 16384]))
+  a.read(bytes, true)
+  has(&a, 1, 10) and not a.has_news()
+  put_at(&a, 2, 20)
+  let b = stack(Results)
+  over(&b, stack([u8; 16384]))
+  b.read(a.write("", &room), false)
+  has(&b, 2, 20) and not has(&b, 1, 10)
+  // The first one that is taken is another one where somebody doubts.
+  b.doubts = true
+  not b.has_doubted and has(&b, 2, 21) and b.has_doubted and has(&b, 2, 21)
+}
+
+// The same results are the same bytes, whoever put them there first.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = stack(Results)
+  over(&one, stack([u8; 16384]))
+  put_at(&one, 7, 70)
+  put_at(&one, 1, 10)
+  let other = stack(Results)
+  over(&other, stack([u8; 16384]))
+  put_at(&other, 4, 40)
+  let first = other.write(one.write("", &room), &room)
+  let second = one.write(other.write("", &room), &room)
+  first != "" and first == second
+  // Past the half it counts who used them last.
+  one.write_within(other.write_within("", &room, 4), &room, 4) != other.write_within(
+        one.write_within("", &room, 4),
+        &room,
+        4,
+      )
+}
+
+// With too many the oldest go that nobody used here.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let s = stack(Results)
+  over(&s, stack([u8; 16384]))
+  for n in 0..4u32 { put_at(&s, n, n) }
+  let full = s.write_within("", &room, 4)
+  s.gone == 0
+  let a = stack(Results)
+  over(&a, stack([u8; 16384]))
+  a.read(full, false)
+  not a.has_news_for(4)
+  // One of the older half was used, so it goes behind the others.
+  has(&a, 0, 0) and a.has_news_for(4)
+  put_at(&a, 4, 7)
+  let next = a.write_within(full, &room, 4)
+  a.gone == 1
+  let b = stack(Results)
+  over(&b, stack([u8; 16384]))
+  b.read(next, false)
+  has(&b, 0, 0) and has(&b, 4, 7) and not has(&b, 1, 1) and has(&b, 2, 2)
+  // What a command itself has made or used never goes.
+  for n in 5..9u32 { put_at(&b, n, n) }
+  let c = stack(Results)
+  over(&c, stack([u8; 16384]))
+  c.read(b.write_within(next, &room, 4), false)
+  has(&c, 0, 0) and has(&c, 5, 5) and has(&c, 8, 8) and not has(&c, 3, 3)
+}

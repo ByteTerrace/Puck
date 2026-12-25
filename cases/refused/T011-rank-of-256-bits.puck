@@ -1,0 +1,3 @@
+module RankOf256
+// says T011 placeholder "cannot hold the order of `i256`"
+fn use(a: i256) -> u64 { return rank(a) }

@@ -81,7 +81,7 @@ class Kept {
 
 // ---- What the player does
 
-// What the page tells of, as `Hands.Heard` has it: what it is, how it goes on, its number, when it was, where, and what
+// What the page tells of, as `WebHands.Heard` has it: what it is, how it goes on, its number, when it was, where, and what
 // else there is to say of a pad.
 const sorts = { key: 1, touch: 2, pad: 3, leave: 4, mouse: 5, text: 6, compose: 7, letter: 8, size: 9 };
 const begins = 0, moves = 1, ends = 2, turns = 3, cancels = 4, places = 5, every_key = 0xffffffff;
@@ -300,7 +300,7 @@ const shake = (index, low, high, left, right) => {
 
 // The samples of the world, one piece behind the other. A browser plays nothing before the player has touched the page.
 const speaker = {
-  ahead: 0.08,
+  ahead: 0.08,         // Known to src/os/web/web.puck too.
   end: 0,
   wake() { if (this.context?.state === 'suspended') this.context.resume().catch(() => {}); },
   open(rate) {
@@ -402,7 +402,7 @@ const author_parts = later(async () => {
 let card, player, kept;
 
 // What draws nothing, for a run without a picture.
-const no_picture = Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw'].map(name => [name, () => 0]));
+const no_picture = Object.fromEntries(['program', 'pipeline', 'made', 'next', 'draw', 'release'].map(name => [name, () => 0]));
 no_picture.begin = () => 2;
 
 // What of a store says how it runs now, and not where the worlds are.
@@ -424,7 +424,7 @@ class Player {
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
-      mail: asks.has('network') ? mail : undefined, stopping: () => drawn?.release(),
+      mail: asks.has('network') ? mail : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
     this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });

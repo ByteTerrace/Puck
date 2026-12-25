@@ -1,0 +1,814 @@
+/// Decimal numbers with a point and an exponent, as JSON (RFC 8259, section 6) and most other texts write them: read
+/// into the nearest number of a type, and written with as few digits as say which number it is.
+///
+///     let d = Decimals.read(text, 0)
+///     if d.end == 0 { return none }                       // No number stands there.
+///     let part = Decimals.fixed64_of(text, d) else 0      // 0.25 for "2.5e-1"
+///
+/// Each result is exact or the nearest one, and the even one of two, however long the text is. So all machines read the
+/// same number, and of a type with a floating point it is the one that IEEE 754 asks for. Nothing here works with such
+/// numbers, only with their bits, so a simulation can use all of it but for [float32_of].
+///
+/// Reading into bits takes the first 19 digits and one or two products (Mushtak and Lemire, Fast Number Parsing Without
+/// Fallback, 2022). Of a longer text the digits that are left out can matter. So both ends of what they can say are
+/// worked out, and where these differ, all digits are compared with what lies halfway between. Writing takes three
+/// products (Giulietti, The Schubfach Way to Render Doubles, 2020). Both read a table of the powers of ten.
+module Decimals
+import ByteBlocks
+import Chance
+import Texts
+import Views
+
+/// A decimal in a text.
+export struct Decimal {
+  digits: u64 = 0             /// Its first 19 digits, without zeros in front.
+  power: i32 = 0              /// It is [digits] × 10^[power].
+  from: u64 = 0               /// The place of its first byte.
+  end: u64 = 0                /// The place behind its last byte, or 0 if no number stands there.
+  is_negative: bool = false   /// Whether a `-` stands in front of it.
+  is_cut: bool = false        /// Whether it has more digits, so that it is a little further from 0.
+  is_plain: bool = false      /// Whether it is written without a point and an exponent.
+}
+
+// So many digits fit any `u64`.
+const most_digits: u32 = 19
+
+// An exponent beyond which a number is 0 or too large, whatever its digits are.
+const far: i32 = 100000000
+
+/// Reads the number that begins at [from] in [text]: a `-` if it is below zero, digits without zeros in front, a point
+/// with digits behind it, and an `e` or `E` with a whole number. The point and the exponent can be missing. It ends
+/// where nothing goes on with it, and what stands there is for the caller to ask.
+export positional fn read(text: [u8], from: u64) -> Decimal {
+  let is_negative = (text[from] else 0) == '-'
+  let first = sat(from + (if is_negative then 1 else 0))
+  let whole = all_digits(text, first, 0)
+  if whole.end == first or (whole.end - first > 1 and (text[first] else 0) == '0') { return Decimal() }
+  var own = Decimal(digits = whole.digits, from = from, end = whole.end, is_negative = is_negative, is_plain = true)
+  let next = text[whole.end] else 0
+  // No digit is lost of so few, and most numbers end here.
+  if next != '.' and next | 0x20 != 'e' and whole.end - first <= most_digits { return own }
+  own.is_plain = next != '.' and next | 0x20 != 'e'
+  var count = whole.end - first
+  if next == '.' {
+    let behind = sat(whole.end + 1)
+    let part = all_digits(text, behind, whole.digits)
+    if part.end == behind { return Decimal() }
+    own.digits = part.digits
+    own.end = part.end
+    own.power = -i32(min(part.end - behind, u64(far)))
+    count = sat(count + (part.end - behind))
+  }
+  let last = own.end
+  if (text[last] else 0) | 0x20 == 'e' {
+    let sign = text[last + 1] else 0
+    let start = sat(last + (if sign == '+' or sign == '-' then 2 else 1))
+    var at = start
+    var size: i32 in 0..=far = 0
+    while at < length(text) and Texts.is_digit(c = text[at]) bound Views.most {
+      size = min(size * 10 + (text[at] & 15), far)
+      at += 1
+    }
+    if at == start { return Decimal() }
+    own.end = at
+    own.power = clamp(own.power + (if sign == '-' then -size else size), -far, far)
+  }
+  return if count <= most_digits then own else long(text, own, first, last)
+}
+
+example {
+  read("-12.50e+3,", 0) == Decimal(digits = 1250, power = 1, end = 9, is_negative = true)
+  read("[0]", 1) == Decimal(from = 1, end = 2, is_plain = true)
+  read("0.00000000000000000000000000000123", 0) == Decimal(digits = 123, power = -32, end = 34)
+  let long = read("123456789012345678901", 0)
+  long == Decimal(digits = 1234567890123456789, power = 2, end = 21, is_cut = true, is_plain = true)
+  read("12345678901234567890", 0).is_cut == false
+  for wrong in stack(["", "-", "01", "-01", ".5", "1.", "1.e1", "1e", "1e+", "+1", "a"]) { read(wrong, 0).end == 0 }
+  read("1", 1).end == 0 and read("1", 9).end == 0
+  read("1e99999999999999999999", 0).power == far
+}
+
+// Whole numbers of 1 to 9 digits, as most are.
+workload whole(n: u32 in 1..=9, seed: u64) {
+  let text = stack([u8; 24])
+  for i in 0..24 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
+  text[n] = ','
+  read(text, 0)
+}
+
+// Places on a map: two digits, a point and 15 digits.
+workload place(n: u32 in 14..=16, seed: u64) {
+  let text = stack([u8; 24])
+  for i in 0..24 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
+  text[2] = '.'
+  text[3 + n] = ','
+  read(text, 0)
+}
+
+struct Run { digits: u64 end: u64 }
+
+// Goes on with [digits] over the digits from [from] on, up to eight at a time however many there are. What more than 19 of
+// them lose, [long] finds.
+positional fn all_digits(text: [u8], from: u64, digits: u64) -> Run where from <= result.end {
+  var all = digits
+  var at = from
+  while at < length(text) bound Views.most {
+    let word = load(u64, text[at..][0..8]) else { break }
+    // Where all eight are digits, what follows does not wait for how many there are.
+    if let eight = ByteBlocks.eight_digits(word) {
+      all = wrap(all * 100000000 + eight)
+      at += 8
+      continue
+    }
+    let count = ByteBlocks.place_of(~ByteBlocks.marks_of_digits(word) & ByteBlocks.eight_times(128))
+    if count == 0 { return Run(digits = all, end = at) }
+    all = wrap(all * tens[count] + (ByteBlocks.eight_digits(ByteBlocks.behind_zeros(word, count)) else 0))
+    return Run(digits = all, end = at + count)
+  }
+  while at < length(text) bound 8 {
+    let digit: u8 = wrap(text[at] - '0')
+    if digit > 9 { break }
+    all = wrap(all * 10 + digit)
+    at += 1
+  }
+  return Run(digits = all, end = at)
+}
+
+// The number [of] with its first 19 digits, which begin behind any zeros. They all go from [first] to before [last].
+positional fn long(text: [u8], of: Decimal, first: u64, last: u64) -> Decimal {
+  var own = of
+  own.digits = 0
+  var count: u32 = 0
+  var left_out: i32 = 0
+  let digits = text[first..last] else ""
+  for c in digits {
+    if c == '.' or (count == 0 and c == '0') { continue }
+    if count < most_digits {
+      own.digits = wrap(own.digits * 10 + (c & 15))
+      count += 1
+    } else {
+      left_out = min(left_out + 1, far)
+      if c != '0' { own.is_cut = true }
+    }
+  }
+  own.power = clamp(of.power + left_out, -far, far)
+  return own
+}
+
+// ---- All digits
+
+// The most digits behind the point that a number halfway between two steps of 2^-[unit_bits] has.
+const most_behind: u32 = unit_bits + 1
+// Each part has nine digits, and one more says whether anything stands behind them.
+const parts: u32 = most_behind / 9 + 1
+const part_end: u32 = 1000000000
+
+// What stands in front of the point of a number and behind it, in parts of nine digits.
+struct Apart { front: u256 = 0 behind: [u32 in 0..part_end; parts + 1] }
+
+// Takes the number [of] in [text] apart, digit by digit. Returns `false` if what stands in front of its point does not
+// fit.
+positional fn take_apart(text: [u8], of: Decimal, to: &Apart) -> bool {
+  // How many digits stand in front of the point, or for less than 0 how many zeros behind it.
+  var place = i64(of.power) + digits_in(n = of.digits)
+  // All these are done sooner than their zeros are written.
+  if place > 78 { return false }
+  var has_begun = false
+  let written = text[of.from..of.end] else ""
+  for c in written {
+    if c == '-' or c == '.' or (c == '0' and not has_begun) { continue }
+    if not Texts.is_digit(c = c) { break }
+    has_begun = true
+    let digit: u32 = c & 15
+    if place > 0 {
+      to.front = to.front * 10 + digit else { return false }
+    } else {
+      let nth = 0 - place
+      if nth < 9 * parts {
+        to.behind[nth / 9] = clamp(to.behind[nth / 9] + u64(digit) * tens[8 - nth % 9])
+      } else if digit != 0 {
+        to.behind[parts] = 1
+      }
+    }
+    place = max(place - 1, least(i32))
+  }
+  // The exponent can bring zeros in front of the point.
+  for _ in 0..clamp(place, 0, 78) { to.front = to.front * 10 else { return false } }
+  return true
+}
+
+// How many decimal digits [n] has, or 0 for 0.
+fn digits_in(n: u64) -> u32 in 0..=20 { return count(for ten in tens where n >= ten) }
+
+// 10 to the power of each number that a `u64` holds it for.
+const tens: [u64; 20] = [for i in 0..20 {
+    var n: u64 = 1
+    for _ in 0..i { n = wrap(n * 10) }
+    n
+  }]
+
+// ---- Whole numbers
+
+/// Returns the number that [of] is in [text], without its sign, if it is a whole one of up to 256 bits, or `none`. So
+/// `1.50e2` is 150, and `1.5` is none.
+export positional fn whole_of(text: [u8], of: Decimal) -> u256? {
+  if of.end == 0 { return none }
+  if of.digits == 0 or (of.power == 0 and not of.is_cut) { return of.digits }
+  let all = stack(Apart)
+  if not take_apart(text, of, &all) or any(for part in all.behind { part != 0 }) { return none }
+  return all.front
+}
+
+workload(n: u32 in 1..=30, seed: u64) {
+  let text = stack([u8; 40])
+  for i in 0..40 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
+  text[n] = ','
+  whole_of(text, read(text, 0))
+}
+
+positional fn whole(text: [u8]) -> u256? { return whole_of(text, read(text, 0)) }
+
+example {
+  whole("150") == 150 and whole("1.50e2") == 150 and whole("1.5") == none and whole("0e99") == 0
+  whole("-7") == 7 and whole("1e-1") == none and whole("1000e-3") == 1
+  whole("115792089237316195423570985008687907853269984665640564039457584007913129639935") == greatest(u256)
+  whole("115792089237316195423570985008687907853269984665640564039457584007913129639936") == none
+  whole("1e78") == none and whole("1e999999999") == none and whole("1e-999999999") == none
+  whole("12345678901234567890123.0") == 12345678901234567890123
+  whole("12345678901234567890123.1") == none and whole("") == none
+  whole("1234567890.1234567890123e13") == 12345678901234567890123
+  whole("0.00000000000000000000000001e26") == 1
+  whole("1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000001") == none
+}
+
+property(n: u256, zeros: u32 in 1..=30) {
+  let w = stack(Texts.Writer(to = stack([u8; 120])))
+  w.write_number(n)
+  whole(w.written() else "") == n
+  w.write(".000000000000000000000000000000"[0..zeros + 1])
+  whole(w.written() else "") == n
+}
+
+// ---- Fixed point
+
+// The bits behind the point of a `fixed64` and of a `unit64`.
+const fixed_bits: u32 = 16
+const unit_bits: u32 = 62
+
+/// Returns the `fixed64` nearest to the number [of] in [text], the even one of two, or `none` if it lies outside.
+export positional fn fixed64_of(text: [u8], of: Decimal) -> fixed64? {
+  let steps: i64 = steps_of(text, of, fixed_bits) else { return none }
+  return from_raw(if of.is_negative then -steps else steps)
+}
+
+// Numbers such as 3.25 and 17.5.
+workload(front: u32 in 1..=3, n: u32 in 1..=5, seed: u64) {
+  let text = stack([u8; 16])
+  for i in 0..16 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
+  text[front] = '.'
+  text[front + 1 + n] = ','
+  let of = read(text, 0)
+  fixed64_of(text, of)
+}
+
+/// Returns the `unit64` nearest to the number [of] in [text], the even one of two, or `none` if it lies outside.
+export positional fn unit64_of(text: [u8], of: Decimal) -> unit64? {
+  let size = steps_of(text, of, unit_bits) else { return none }
+  let steps: i64 = (if of.is_negative then -i128(size) else i128(size)) else { return none }
+  return unit_from_raw(steps)
+}
+
+workload(n: u32 in 1..=17, seed: u64) {
+  let text = stack([u8; 24])
+  for i in 0..24 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
+  store(u16, text, '0' | ('.' << 8))
+  text[n + 2] = ','
+  unit64_of(text, read(text, 0))
+}
+
+// The number [of] without its sign in steps of 2^-[point], rounded to the nearest and the even one of two, or `none` if
+// no `u64` holds it.
+positional fn steps_of(text: [u8], of: Decimal, point: u32 in 1..=unit_bits) -> u64? {
+  if of.end == 0 { return none }
+  if of.digits == 0 { return 0 }
+  let by = tens[0 - i64(of.power)] else { return long_steps(text, of, point) }
+  if of.is_cut { return long_steps(text, of, point) }
+  if of.digits >> (63 - point) == 0 {
+    // Nearly all numbers that somebody writes.
+    let all = of.digits << point
+    return nearer(all / by, all % by, by)
+  }
+  let all = u128(of.digits) << point
+  let steps: u64 = all / by else { return none }
+  return nearer(steps, all % by, by)
+}
+
+// [steps] or the next one, whichever is nearer to [steps] and [rest] / [by].
+positional fn nearer(steps: u64, rest: u64, by: u64) -> u64? {
+  let twice = u128(rest) * 2
+  let is_up = twice > by or (twice == by and steps & 1 == 1)
+  return steps + (if is_up then 1 else 0) else none
+}
+
+// Does the same with all digits, by doubling the part behind the point once for each bit.
+positional fn long_steps(text: [u8], of: Decimal, point: u32 in 1..=unit_bits) -> u64? {
+  let all = stack(Apart)
+  if not take_apart(text, of, &all) { return none }
+  var steps: u64 = all.front else { return none }
+  for _ in 0..point { steps = steps * 2 + twice(&all) else { return none } }
+  let last = steps & 1
+  // The bit behind the last step, and whether anything is left behind that.
+  if twice(&all) == 0 { return steps }
+  let is_more = any(for part in all.behind { part != 0 })
+  return steps + (if is_more then 1 else last) else none
+}
+
+// Doubles what stands behind the point, and returns the bit that comes in front of it.
+positional fn twice(all: &Apart) -> u64 in 0..=1 {
+  var carry: u32 in 0..=1 = 0
+  for k in 0..parts {
+    let i = parts - 1 - k
+    let sum = all.behind[i] * 2 + carry
+    carry = if sum >= part_end then 1 else 0
+    all.behind[i] = clamp(if sum >= part_end then sum - part_end else sum)
+  }
+  return carry
+}
+
+positional fn fixed(text: [u8]) -> fixed64? { return fixed64_of(text, read(text, 0)) }
+positional fn unit(text: [u8]) -> unit64? { return unit64_of(text, read(text, 0)) }
+
+// What Texts writes comes back, and with any more digits behind it too.
+property(value: fixed64, zeros: u32 in 10..=30) {
+  let w = stack(Texts.Writer(to = stack([u8; 80])))
+  w.write_fixed64(value)
+  let text = w.written() else ""
+  fixed(text) == value
+  if first_position(for c in text where c == '.') == none { w.write(".") }
+  w.write("0000000000000000000000000000001"[30 - zeros..])
+  fixed(w.written() else "") == value
+}
+
+property(value: unit64) { unit(Texts.decimal_unit64(value, stack([u8; Texts.longest_number]))) == value }
+
+// The short way and the long one say the same.
+property(digits: u64 in 0..10000000000000000000, power: i32 in -19..=0, point: u32 in 1..=unit_bits) {
+  let w = stack(Texts.Writer(to = stack([u8; 40])))
+  w.write_number(digits)
+  w.write("e")
+  w.write_number(power)
+  let text = w.written() else ""
+  let of = read(text, 0)
+  if digits == 0 { return true }
+  let long = long_steps(text, of, point) else { return steps_of(text, of, point) == none }
+  steps_of(text, of, point) == long
+}
+
+example {
+  fixed("1e3") == 1000 and fixed("-1.25") == -1.25 and fixed("0.1") == 0.1 and fixed("12.5E-1") == 1.25
+  // 2^-17 lies halfway between 0 and one step, and three times that between one step and two.
+  fixed("0.00000762939453125") == 0 and fixed("0.000007629394531250000000000000000001") == from_raw(1)
+  fixed("0.00002288818359375") == from_raw(2) and fixed("0.0000228881835937499999999999999999999") == from_raw(1)
+  fixed("140737488355327.99999") == from_raw(9223372036854775807) and fixed("140737488355328") == none
+  fixed("1e15") == none and fixed("1e-400") == 0 and fixed("0e400") == 0 and fixed("99999999999999999999999") == none
+  fixed("0.1000000000000000055511151231257827") == 0.1 and fixed("x") == none
+  unit("-2") == unit_from_raw(least(i64)) and unit("2") == none and unit("1.99999999999999999999999") == none
+  unit("0.5e0") == 0.5unit64
+  // 2^-63 and three times that.
+  unit("0.000000000000000000108420217248550443400745280086994171142578125") == 0
+  unit("0.0000000000000000001084202172485504434007452800869941711425781251") == unit_from_raw(1)
+  unit("0.000000000000000000325260651745651330202235840260982513427734375") == unit_from_raw(2)
+}
+
+// ---- Powers of ten
+
+const least_power: i32 = -342
+const greatest_power: i32 = 324
+
+// The first 128 bits of 5 to each power from [least_power] to [greatest_power]. The highest is 1, and what follows them
+// is left out. 10 to that power has the same bits.
+const powers: [u128; 667] = [for i in 0..667 { first_bits(power = i32(i) + least_power) }]
+
+// Each step loses less than one of 256 bits. So of the first 128 none is wrong, unless 119 bits behind them were all 0
+// or all 1. An example compares them all with the exact ones.
+fn first_bits(power: i32 in -342..=324) -> u128 {
+  var bits: u256 = 1u256 << 255
+  for _ in 0..abs(power) {
+    if power > 0 {
+      // Five quarters of it, or five eighths where that is too much.
+      bits = bits + (bits >> 2) else (bits >> 1) + (bits >> 3)
+    } else {
+      // A fifth of it eight times or four times.
+      let fifth = bits / 5
+      let more: u32 = if fifth >> 253 == 0 then 3 else 2
+      let rest: u32 = bits % 5
+      bits = (fifth << more) | ((rest << more) / 5)
+    }
+  }
+  return wrap(u128(bits >> 128))
+}
+
+// The bits for 10 to the power [power] where a number has to be no less than it. So many are exact.
+positional fn bits_above(power: i32) -> u128 {
+  let bits = powers[power - least_power] else { return 0 }
+  return if power >= 0 and power <= 55 then bits else wrap(bits + 1)
+}
+
+// ---- Floating point
+
+/// How a number with a floating point lies in its bits (IEEE 754): behind the sign the exponent, and then so many bits
+/// of what it is of.
+export struct Format { bits: u32 in 0..=52 least: i32 beyond: u32 lowest_tie: i32 highest_tie: i32 }
+
+/// 32 bits, as a `float32` has them, and 64 bits, which the numbers of JavaScript are and those of [RFC
+/// 8785](https://www.rfc-editor.org/rfc/rfc8785).
+export const single: Format = Format(bits = 23, least = -127, beyond = 0xFF, lowest_tie = -17, highest_tie = 10)
+export const double: Format = Format(bits = 52, least = -1023, beyond = 0x7FF, lowest_tie = -4, highest_tie = 23)
+
+/// Returns the bits of the number of the format [as] that is nearest to the number [of] in [text], the even one of two,
+/// or `none` if it lies outside.
+export positional fn bits_of(text: [u8], of: Decimal, as: Format) -> u64? {
+  if of.end == 0 { return none }
+  let near = nearest(of.digits, of.power, as)
+  let is_up = of.is_cut and nearest(sat(of.digits + 1), of.power, as) != near and is_past_half(text, of, near, as)
+  let own = sat(near + (if is_up then 1 else 0))
+  if own >> as.bits >= as.beyond { return none }
+  return own | (if of.is_negative then (u64(as.beyond) + 1) << as.bits else 0)
+}
+
+// Numbers of 14 to 17 digits with two in front of the point, as places on a map are.
+workload(n: u32 in 14..=17, seed: u64) {
+  let text = stack([u8; 24])
+  for i in 0..24 { text[i] = '1' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 9) }
+  text[2] = '.'
+  text[n + 1] = ','
+  bits_of(text, read(text, 0), double)
+}
+
+// The bits of the number that is nearest to [digits] × 10^[power], without a sign. An infinite one has the exponent
+// [Format.beyond].
+positional fn nearest(digits: u64, power: i32, as: Format) -> u64 {
+  if digits == 0 or power < least_power { return 0 }
+  let infinite = u64(as.beyond) << as.bits
+  if power > 308 { return infinite }
+  let above = lzcnt(digits)
+  let word = digits << min(above, 63)
+  let bits = powers[power - least_power] else { return 0 }
+  // Of these the numbers were rounded up, as they lie just below one that is asked for.
+  let own = if power < 0 and power >= -27 then wrap(bits + 1) else bits
+  var product = mul_wide(word, wrap(u64(own >> 64)))
+  // Only where all bits behind those that count are 1, the others could change them.
+  if wrap(u64(product >> 64)) | ~(greatest(u64) >> (as.bits + 3)) == greatest(u64) {
+    product = wrap(product + (mul_wide(word, wrap(u64(own))) >> 64))
+  }
+  let high: u64 = wrap(product >> 64)
+  let is_upper: u32 = high >> 63
+  let shift: u32 = clamp(is_upper + 61 - as.bits, 0, 63)
+  var kept = high >> shift
+  // The exponent of 10^power in twos, and where the highest bit stands.
+  var exponent: i32 = clamp(((power * 217706) >> 16) + 63 + i32(is_upper) - i32(above) - as.least, -4000, 4000)
+  if exponent <= 0 {
+    // Too small for its highest bit to go without saying.
+    if exponent < -62 { return 0 }
+    kept = kept >> clamp(1 - exponent, 0, 63)
+    kept = (kept + (kept & 1)) >> 1
+    // Rounding can bring it back up, and then that bit is the lowest one of the exponent.
+    return kept
+  }
+  // A product can say that the number lies just halfway, and only for so few powers does it do that.
+  let is_even = wrap(u64(product)) <= 1
+      and power >= as.lowest_tie
+      and power <= as.highest_tie
+      and kept & 3 == 1
+      and kept << shift == high
+  if is_even { kept = kept & ~1u64 }
+  kept = (kept + (kept & 1)) >> 1
+  // The highest bit of it adds one to the exponent, and one more if it was rounded up to the next.
+  return min(wrap((u64(exponent - 1) << as.bits) + kept), infinite)
+}
+
+// ---- All digits against a half
+
+// As many words as both sides of a comparison take: 770 digits, or 5 to the power of all zeros in front of so many.
+const most_words: u32 = 64
+
+// A long whole number, its lowest word first.
+struct Long { words: [u64; most_words] count: u32 in 0..=most_words = 0 }
+
+// Has [n] be so many times as much, and [plus] more.
+positional fn multiply(n: &Long, times: u64, plus: u64) {
+  var carry = plus
+  for i in 0..n.count {
+    let all = mul_wide(n.words[i], times) + carry
+    n.words[i] = wrap(u64(all))
+    carry = wrap(u64(all >> 64))
+  }
+  let end = n.count
+  if carry != 0 and end < most_words {
+    n.words[end] = carry
+    n.count = end + 1
+  }
+}
+
+positional fn times_five_to(n: &Long, power: u32) {
+  for _ in 0..power / 27 { multiply(&n, 7450580596923828125, 0) }
+  for _ in 0..power % 27 { multiply(&n, 5, 0) }
+}
+
+positional fn times_two_to(n: &Long, power: u32) {
+  for _ in 0..power / 63 { multiply(&n, 1 << 63, 0) }
+  multiply(&n, 1u64 << (power % 63), 0)
+}
+
+// The most digits that a number halfway between two of 64 bits has.
+const most_told: u32 = 770
+
+// Whether the number [of] in [text] lies above what is halfway between the number with the bits [near] and the next one,
+// or just there while [near] is odd.
+positional fn is_past_half(text: [u8], of: Decimal, near: u64, as: Format) -> bool {
+  let one = stack(Long)
+  let other = stack(Long)
+  var count: u32 in 0..=most_told = 0
+  var power: i32 in -1000..=1000 = clamp(of.power + i32(most_digits))
+  let written = text[of.from..of.end] else ""
+  for c in written {
+    if c == '-' or c == '.' or (c == '0' and count == 0) { continue }
+    if not Texts.is_digit(c = c) { break }
+    if count == most_told {
+      if c == '0' { continue }
+      // Whatever follows only says that it is more.
+      multiply(&one, 10, 1)
+      power = max(power - 1, -1000)
+      break
+    }
+    multiply(&one, 10, c & 15)
+    count += 1
+    power = max(power - 1, -1000)
+  }
+  let field: u32 = (near >> as.bits) & 0x7FF
+  let rest = near & ((1u64 << as.bits) - 1)
+  let own = if field == 0 then rest else rest | (1u64 << as.bits)
+  multiply(&other, 1, wrap(own * 2 + 1))
+  let twos: i32 = clamp(max(field, 1) + i64(as.least) - as.bits - 1, -1100, 1100)
+  times_five_to(if power >= 0 then &one else &other, abs(power))
+  let more = clamp(power - twos, -2400, 2400)
+  times_two_to(if more >= 0 then &one else &other, abs(more))
+  for k in 0..most_words {
+    let i = most_words - 1 - k
+    if one.words[i] != other.words[i] { return one.words[i] > other.words[i] }
+  }
+  return near & 1 == 1
+}
+
+// The table against whole numbers of any length: 5 to the power itself, or for one below 0 what gives a power of two with
+// it. That lies between the products with the number of the table and with the next one.
+property(at: u32 in 0..667) {
+  let power = i32(at) + least_power
+  let one = stack(Long)
+  multiply(&one, 1, 1)
+  times_five_to(&one, abs(power))
+  let bits = powers[at]
+  bits >> 127 == 1
+  if power >= 0 {
+    let top = one.count - 1 else { return false }
+    let up = lzcnt(one.words[top])
+    if up != 0 { times_two_to(&one, up) }
+    one.words[top] == bits >> 64 and (one.words[top - 1] else 0) == bits & greatest(u64)
+  } else {
+    // The product with 128 bits, by the halves of these.
+    let own = stack(Long)
+    let next = stack(Long)
+    times_all(&own, one, bits)
+    times_all(&next, one, wrap(bits + 1))
+    let has = sat(one.count * 64 - lzcnt(one.words[one.count - 1] else 0))
+    is_two_to(own, next, has + 127)
+  }
+}
+
+// Whether 2 to the power of [two] is more than [own] and no more than [next].
+positional fn is_two_to(own: Long, next: Long, two: u32) -> bool {
+  let at = two / 64
+  let bit = 1u64 << (two % 64)
+  return (own.words[at] else 0) < bit and (next.words[at] else 0) >= bit
+}
+
+positional fn times_all(to: &Long, of: Long, by: u128) {
+  let low = stack(Long)
+  low = of
+  multiply(&low, wrap(u64(by)), 0)
+  let high = stack(Long)
+  high = of
+  multiply(&high, wrap(u64(by >> 64)), 0)
+  var carry: u64 = 0
+  for i in 0..most_words - 1 {
+    let sum = u128(low.words[i]) + (high.words[i - 1] else 0) + carry
+    to.words[i] = wrap(u64(sum))
+    carry = wrap(u64(sum >> 64))
+  }
+}
+
+/// Returns the bits of the number of the format [as] that is nearest to [over] / [under], the even one of two, or
+/// `none` if it lies outside.
+export positional fn bits_of_quotient(over: u128, under: u128 in 1.., as: Format) -> u64? {
+  if over == 0 { return 0 }
+  // With so many zeros behind it the quotient has at least 127 bits, more than any format keeps.
+  let zeros: u32 in 128..=255 = 128 + min(lzcnt(over), 127)
+  let all = wrap(u256(over) << zeros)
+  let quotient = all / under
+  let top: u32 in 0..=255 = 255 - min(lzcnt(quotient), 255)
+  let exponent = i64(top) - i64(zeros) - as.least
+  // Below the least exponent there are fewer bits.
+  let off: u32 in 1..=255 = clamp(i64(top) - as.bits + max(1 - exponent, 0), 1, 255)
+  var whole: u64 = wrap(u64(quotient >> off))
+  let half = (quotient >> (off - 1)) & 1 == 1
+  let is_more = quotient & wrap((u256(1) << (off - 1)) - 1) != 0 or all % under != 0
+  if half and (is_more or whole & 1 == 1) { whole = wrap(whole + 1) }
+  // The highest bit adds one to the exponent, also where rounding has just made it.
+  let own = wrap((u64(max(exponent - 1, 0)) << as.bits) + whole)
+  return if own >> as.bits >= as.beyond then none else own
+}
+
+example {
+  bits_of_quotient(21, 10, single) == 0x40066666 and bits_of_quotient(1, 3, single) == 0x3EAAAAAB
+  bits_of_quotient(1, 3, double) == 0x3FD5555555555555 and bits_of_quotient(0, 7, single) == 0
+  bits_of_quotient(1 << 100, 1, single) == 0x71800000 and bits_of_quotient(1, greatest(u128), single) == 0x200000
+  bits_of_quotient(greatest(u128), 1, single) == none and bits_of_quotient(greatest(u128), 1, double) != none
+  // Halfway between two, the one whose last bit is 0.
+  bits_of_quotient(16777217, 1, single) == 0x4B800000 and bits_of_quotient(16777219, 1, single) == 0x4B800002
+}
+
+property(digits: u32, places: u32 in 0..=9) {
+  let w = stack(Texts.Writer(to = stack([u8; 32])))
+  w.write_steps(digits, places)
+  bits_of_quotient(digits, tens[places], single) == (singled(w.written() else "") else 1)
+  bits_of_quotient(digits, tens[places], double) == (doubled(w.written() else "") else 1)
+}
+
+// ---- As few digits as there can be
+
+/// The number [digits] × 10^[power].
+export struct Shortest { digits: u64 = 0 power: i32 = 0 }
+
+/// Returns the shortest decimal that [bits_of] reads as the number with the bits [bits] of the format [as], without its
+/// sign, and the nearest one of these. Of an infinite number and of what is no number this says nothing.
+export positional fn shortest_of(bits: u64, as: Format) -> Shortest {
+  let rest = bits & ((1u64 << as.bits) - 1)
+  let field: u32 = (bits >> as.bits) & as.beyond
+  if rest == 0 and field == 0 { return Shortest() }
+  let own: u64 in 1..1 << 54 = clamp(if field == 0 then rest else rest | (1u64 << as.bits))
+  let twos: i32 in -1100..=1100 = clamp(max(field, 1) + i64(as.least) - as.bits)
+  if twos <= 0 and twos > -53 and own & ((1u64 << -twos) - 1) == 0 {
+    return without_zeros(Shortest(digits = own >> -twos))
+  }
+  // The number four times, and what lies halfway to the one below and to the one above. The one below is only half as
+  // far away where an exponent begins.
+  let is_nearer = rest == 0 and field > 1
+  let power = (twos * 1262611 - (if is_nearer then 524031 else 0)) >> 22
+  let up: u32 = clamp(twos + ((-power * 1741647) >> 19) + 1, 0, 6)
+  let there = bits_above(-power)
+  let low = times(there, wrap((own * 4 - (if is_nearer then 1 else 2)) << up))
+  let middle = times(there, wrap((own * 4) << up))
+  let high = times(there, wrap((own * 4 + 2) << up))
+  // Only an even number is read for what lies just halfway.
+  let from = u128(low) + (own & 1)
+  let to = u128(high) - (own & 1) else 0
+  let whole = middle / 4
+  let tenth = whole / 10
+  if tenth != 0 {
+    let has_below = from <= 40 * u128(tenth)
+    let has_above = 40 * u128(tenth) + 40 <= to
+    if has_below != has_above {
+      return without_zeros(Shortest(digits = tenth + (if has_above then 1 else 0), power = power + 1))
+    }
+  }
+  let has_below = from <= 4 * u128(whole)
+  let has_above = 4 * u128(whole) + 4 <= to
+  let part = middle & 3
+  let is_up = if has_below != has_above then has_above else part == 3 or (part == 2 and whole & 1 == 1)
+  return without_zeros(Shortest(digits = whole + (if is_up then 1 else 0), power = power))
+}
+
+// Numbers between 1 and 2^10 with all their bits.
+workload(bits: u64 in 0x3FF0000000000000..0x4090000000000000) { shortest_of(bits, double) }
+
+// The upper bits of the product of [bits] and [of], with the lowest one set if anything lies below them.
+positional fn times(bits: u128, of: u64) -> u64 {
+  let below: u64 = wrap(mul_wide(wrap(u64(bits)), of) >> 64)
+  let all = mul_wide(wrap(u64(bits >> 64)), of) + below
+  return wrap(u64(all >> 64)) | (if wrap(u64(all)) > 1 then 1 else 0)
+}
+
+positional fn without_zeros(of: Shortest) -> Shortest {
+  var digits = of.digits
+  var power: i32 in -2000..=2000 = clamp(of.power)
+  while digits != 0 and digits % 10 == 0 bound 20 {
+    digits /= 10
+    power = min(power + 1, 2000)
+  }
+  return Shortest(digits = digits, power = power)
+}
+
+/// Writes [of] as the language JavaScript writes a number (ECMA-262, Number::toString, and so RFC 8785), with a `-` in
+/// front if it [is_negative]: with an exponent only from 10^21 on and below 10^-6. The text stands in [to].
+export positional fn written(of: Shortest, is_negative: bool, to: &[u8; Texts.longest_number]) -> [u8] {
+  let digits = Texts.decimal(of.digits, stack([u8; Texts.longest_number]))
+  let count: i32 in 0..=20 = clamp(length(digits))
+  // Where the point stands, from the first digit on.
+  let point: i32 in -400..=400 = clamp(i64(of.power) + count)
+  let zeros = "000000000000000000000"
+  let w = stack(Texts.Writer(to = to))
+  if is_negative { w.write("-") }
+  if of.digits == 0 {
+    w.write("0")
+  } else if point > 0 and point <= 21 {
+    w.write(digits[0..min(point, count)] else "")
+    if point < count {
+      w.write(".")
+      w.write(digits[point..] else "")
+    } else {
+      w.write(zeros[0..point - count])
+    }
+  } else if point <= 0 and point > -6 {
+    w.write("0.")
+    w.write(zeros[0..-point])
+    w.write(digits)
+  } else {
+    w.write(digits[0..1] else "")
+    if count > 1 {
+      w.write(".")
+      w.write(digits[1..] else "")
+    }
+    w.write(if point > 0 then "e+" else "e-")
+    w.write_number(abs(point - 1))
+  }
+  return w.to[0..w.used]
+}
+
+workload(bits: u64 in 0x3FF0000000000000..0x4090000000000000) {
+  written(shortest_of(bits, double), false, stack([u8; Texts.longest_number]))
+}
+
+positional fn doubled(text: [u8]) -> u64? { return bits_of(text, read(text, 0), double) }
+positional fn singled(text: [u8]) -> u64? { return bits_of(text, read(text, 0), single) }
+positional fn prints(bits: u64, text: [u8]) -> bool {
+  return written(shortest_of(bits, double), bits >> 63 == 1, stack([u8; Texts.longest_number])) == text
+      and doubled(text) == bits
+}
+
+// The cases of RFC 8785, Appendix B.
+example {
+  prints(0, "0") and prints(1 << 63, "-0") and prints(1, "5e-324") and prints(0x8000000000000001, "-5e-324")
+  prints(0x7fefffffffffffff, "1.7976931348623157e+308") and prints(0xffefffffffffffff, "-1.7976931348623157e+308")
+  prints(0x4340000000000000, "9007199254740992") and prints(0xc340000000000000, "-9007199254740992")
+  prints(0x4430000000000000, "295147905179352830000") and prints(0x44b52d02c7e14af5, "9.999999999999997e+22")
+  prints(0x44b52d02c7e14af6, "1e+23") and prints(0x44b52d02c7e14af7, "1.0000000000000001e+23")
+  prints(0x444b1ae4d6e2ef4e, "999999999999999700000") and prints(0x444b1ae4d6e2ef4f, "999999999999999900000")
+  prints(0x444b1ae4d6e2ef50, "1e+21") and prints(0x3eb0c6f7a0b5ed8c, "9.999999999999997e-7")
+  prints(0x3eb0c6f7a0b5ed8d, "0.000001") and prints(0x41b3de4355555553, "333333333.3333332")
+  prints(0x41b3de4355555554, "333333333.33333325") and prints(0x41b3de4355555555, "333333333.3333333")
+  prints(0x41b3de4355555556, "333333333.3333334") and prints(0x41b3de4355555557, "333333333.33333343")
+  prints(0xbecbf647612f3696, "-0.0000033333333333333333") and prints(0x43143ff3c1cb0959, "1424953923781206.2")
+}
+
+// Just halfway, and a little beside it.
+example {
+  doubled("9007199254740993") == 0x4340000000000000
+  doubled("9007199254740993.00000000000000000000000000000000000000000001") == 0x4340000000000001
+  doubled("2.2250738585072011e-308") == 0x000fffffffffffff
+  doubled("2.4703282292062327208299439634110864e-324") == 0 and doubled("2.4703282292062328e-324") == 1
+  doubled("1.7976931348623159e308") == none and doubled("1.7976931348623158e308") == 0x7fefffffffffffff
+  doubled("1e400") == none and doubled("1e-400") == 0 and doubled("-1e-400") == 1 << 63 and doubled("") == none
+  singled("0.1") == 0x3dcccccd and singled("16777217") == 0x4b800000 and singled("16777217.0000000000001") == 0x4b800001
+  singled("3.4028235e38") == 0x7f7fffff and singled("3.4028236e38") == none and singled("1e-46") == 0
+  singled("1.401298464324817e-45") == 1
+}
+
+property(bits: u64) {
+  // Of what is infinite or no number there is no text.
+  if (bits >> 52) & 0x7FF == 0x7FF { return true }
+  doubled(written(shortest_of(bits, double), bits >> 63 == 1, stack([u8; Texts.longest_number]))) == bits
+}
+
+property(bits: u32) {
+  if (bits >> 23) & 0xFF == 0xFF { return true }
+  singled(written(shortest_of(bits, single), bits >> 31 == 1, stack([u8; Texts.longest_number]))) == bits
+}
+
+/// Returns the `float32` nearest to the number [of] in [text], the even one of two, or `none` if it lies outside.
+export positional fn float32_of(text: [u8], of: Decimal) -> float32? {
+  let bits = bits_of(text, of, single) else { return none }
+  return float32_from_raw(wrap(u32(bits)))
+}
+
+/// Writes the shortest decimal that [float32_of] reads as [value], as [written] does. One that is infinite or no number
+/// gives nothing.
+export positional fn float32_text(value: float32, to: &[u8; Texts.longest_number]) -> [u8] {
+  let bits = raw(value)
+  if (bits >> 23) & 0xFF == 0xFF { return "" }
+  return written(shortest_of(bits, single), bits >> 31 == 1, to)
+}
+
+example {
+  let to = stack([u8; Texts.longest_number])
+  float32_text(0.1, &to) == "0.1" and float32_text(-1.5, &to) == "-1.5" and float32_text(16777216, &to) == "16777216"
+}

@@ -130,6 +130,8 @@ foreign sysv {
   fn snd_pcm_get_params(pcm: ptr, buffer: ptr, period: ptr) -> i32
   fn snd_pcm_avail_update(pcm: ptr) -> i64
   fn snd_pcm_writei(pcm: ptr, samples: ptr, count: u64) -> i64
+  fn snd_pcm_state(pcm: ptr) -> i32
+  fn snd_pcm_start(pcm: ptr) -> i32
   fn snd_pcm_recover(pcm: ptr, why: i32, silent: i32) -> i32
   fn snd_pcm_close(pcm: ptr) -> i32
   fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
@@ -912,6 +914,11 @@ positional fn hear_touch(w: &Block, t: &Touched) {
   let _ = w.put(kind = .contact, code = code, device = 0, value = Controls.pair(t.x >> 16, t.y >> 16))
 }
 
+// The window and its pads are asked, and a pad has room for so many of its reports.
+export fn rest(host: Host, os: &[u8; 65536]) {
+  let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
+}
+
 export fn size(os: [u8; 65536]) -> u64 {
   let w = &Block(address(os))
   return (u64(w.width) << 32) | w.height
@@ -1189,20 +1196,42 @@ export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
     if snd_pcm_recover(at = alsa(host, "snd_pcm_recover"), pcm = own.pcm, why = why, silent = 1) < 0 { own.rate = 1 }
     return true
   }
-  // Never more than 30 ms ahead, whatever there is room for.
-  let waits = sat(own.buffer - u64(room))
-  let count = min(min(sat(u64(own.rate) * 3 / 100 - waits), u64(room)), 960)
+  let hungry = hunger(own.rate, own.buffer, u64(room))
+  let count = min(hungry, 960)
+  var done: i64 = 0
   if count != 0 {
-    s.take(way = &own.way, to = &own.samples[0..count])
-    let _ = snd_pcm_writei(
-      at = alsa(host, "snd_pcm_writei"),
-      pcm = own.pcm,
-      samples = address(own.samples),
-      count = count,
-    )
+    let waits = sat(own.buffer - u64(room))
+    let some = s.take(way = &own.way, to = &own.samples[0..count], hungry = hungry, ahead = waits)
+    if some != 0 {
+      done = snd_pcm_writei(
+        at = alsa(host, "snd_pcm_writei"),
+        pcm = own.pcm,
+        samples = address(own.samples),
+        count = some,
+      )
+    }
+  }
+  // `snd_pcm_set_params` has a stream begin by itself once its buffer is almost full, which it never is here. So it is
+  // begun once it has all that it is to have ahead, at first and after each [snd_pcm_recover].
+  if done >= 0 and u64(done) == hungry and snd_pcm_state(at = alsa(host, "snd_pcm_state"), pcm = own.pcm) == prepared {
+    let _ = snd_pcm_start(at = alsa(host, "snd_pcm_start"), pcm = own.pcm)
   }
   let _ = host.wait(word = address(s.bell), expected = atomic_add(u32, address(s.bell), 0), timeout = 5000000)
   return true
+}
+
+// SND_PCM_STATE_PREPARED: open, but not begun.
+const prepared: i32 = 2
+
+// How many samples a device with room for [room] in a buffer of [buffer] is to get: never more than 30 ms ahead.
+positional fn hunger(rate: u32, buffer: u64, room: u64) -> u64 {
+  let waits = sat(buffer - room)
+  return min(sat(u64(rate) * 3 / 100 - waits), room)
+}
+example {
+  // One of 60 ms gets half of that, then nothing until some of it was played. One of 20 ms is filled.
+  hunger(44100, 2646, 2646) == 1323 and hunger(44100, 2646, 1323) == 0 and hunger(44100, 2646, 1984) == 661
+  hunger(48000, 960, 960) == 960 and hunger(48000, 960, 0) == 0
 }
 
 positional fn open_speaker(host: Host, own: &Speaker, rate: u32) -> bool {
@@ -1236,7 +1265,7 @@ positional fn open_speaker(host: Host, own: &Speaker, rate: u32) -> bool {
     return false
   }
   own.buffer = sizes[0]
-  own.way = Stages.Way(part = 0, begun = false, least = 0, left = 0)
+  own.way = Stages.Way()
   return true
 }
 

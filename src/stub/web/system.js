@@ -175,7 +175,7 @@ const row = { stamp: 0, bytes: 8, count: 16, base: 24, first: 32, places: 40, ex
 const row_bytes = 64;
 
 // A program in memory of its own, of at most `most` pages of 64 KiB, else 4 GiB. [more] can have `say(kind, text)`,
-// `run(path, words)`, `end(hard)`, `events(program, to, most, bell)`, `keys(names)`, `stopping()`, `variables`,
+// `run(path, words)`, `end(hard)`, `events(program, to, most, bell)`, `keys(names)`, `variables`,
 // `imports`, `low` for the code that every browser takes, and `shared` for one whose helpers work beside it.
 export class Program {
   constructor(files, args, more = {}) {
@@ -341,7 +341,6 @@ export class Program {
     const at = Number(this.quit), words = this.words();
     Atomics.add(words, at / 4 + 4, 1);
     if (Atomics.exchange(words, at / 4, 1) === 0) this.ring(this.data().getBigUint64(at + 8, true));
-    this.more.stopping?.();
   }
 
   // ---- Code

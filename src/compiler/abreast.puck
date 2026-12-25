@@ -43,6 +43,7 @@ import Bounds
 import Edited
 import Evaluator
 import Facts
+import Integers
 import Kinds
 import Lists
 import Loops
@@ -633,40 +634,6 @@ positional fn bits_turned(c: &Edited.Code, b: &Block, value: u32) -> u32 {
 
 // ---- By a constant
 
-// A number and a shift that divide: the upper half of the product with [by], shifted down by [down].
-struct Inverse { by: i256 = 0 down: u32 = 0 found: bool = false }
-
-// The factor for numbers without a sign of [bits] bits, of which the upper [free] are zeros, if it has no more bits
-// itself (Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994).
-positional fn inverse(bits: u32 in 8..=64, by: i256 in 1..=1 << 64, free: u32 in 0..=64) -> Inverse {
-  for down in 0..=bits {
-    let size = 1i256 << (bits + down)
-    let more = (size + by - 1) / by
-    if more < 1i256 << bits and more * by - size <= 1i256 << (down + free) {
-      return Inverse(by = more, down = down, found = true)
-    }
-  }
-  return Inverse()
-}
-
-// The same for numbers with a sign (Warren, Hacker's Delight, 10-1). The factor may be past the end of a lane, which
-// takes it for less than zero.
-positional fn inverse_signed(bits: u32 in 8..=64, by: i256 in -(1 << 63)..=1 << 63) -> Inverse {
-  let size = max(abs(by), 1)
-  let limit = (1i256 << (bits - 1)) + (if by < 0 then 1 else 0)
-  // The greatest size of a number that leaves the most.
-  let most = limit - 1 - limit % size
-  for down in 0..=bits {
-    let all = 1i256 << (bits + down)
-    let rest = size - all % size
-    if all > most * rest {
-      let factor = (all + rest) / size
-      return Inverse(by = if by < 0 then -factor else factor, down = down, found = true)
-    }
-  }
-  return Inverse()
-}
-
 // The quotient of the number [x] in lanes of 16 or 32 bits and the constant [y], or what is left, as [op] says.
 positional fn divided(c: &Edited.Code, l: &Apart.Loop, b: &Block, op: Pir.Op, x: u32, y: u32) -> u32 {
   let by = Facts.constant(&c, y) else { return refuse(&b) }
@@ -680,29 +647,40 @@ positional fn divided(c: &Edited.Code, l: &Apart.Loop, b: &Block, op: Pir.Op, x:
   if divisor > b.top or divisor < -(1i256 << 31) { return refuse(&b) }
   var quotient = nowhere
   if signed {
-    let how = inverse_signed(bits, clamp(divisor, -(1 << 63), 1 << 63))
     let half = 1i256 << (bits - 1)
-    let factor = all(&c, &b, Evaluator.bits(b.lane.kind, how.by))
+    // A quotient by a number below zero turns its sign, and then the least number of a lane counts like a greatest one.
+    let most = half - (if divisor < 0 then 0 else 1)
+    let how = Integers.inverse_of(clamp(u128(abs(divisor)), 2, 1 << 32), u128(most), bits) else { return refuse(&b) }
+    let part = if divisor < 0 then -i256(how.factor) else i256(how.factor)
+    let factor = all(&c, &b, Evaluator.bits(b.lane.kind, part))
     quotient = two_signed(&c, &b, Pir.Step(op = .lanes_upper), from, factor)
-    if how.by >= half { quotient = two(&c, &b, .add, quotient, from) }
-    if how.by < -half { quotient = two(&c, &b, .subtract, quotient, from) }
-    if how.down != 0 { quotient = shifted_signed(&c, &b, quotient, how.down) }
+    if part >= half { quotient = two(&c, &b, .add, quotient, from) }
+    if part < -half { quotient = two(&c, &b, .subtract, quotient, from) }
+    if how.shift != 0 { quotient = shifted_signed(&c, &b, quotient, how.shift) }
     // It is rounded down, and below zero that is one too few.
     let sign = two(&c, &b, .shift_right, quotient, number(&c, &b, b.lane, bits - 1))
     quotient = two(&c, &b, .add, quotient, sign)
   } else {
-    let own = clamp(divisor, 1, 1 << 64)
-    let how = inverse(bits, own, 0)
-    let even: u32 in 0..=64 = tzcnt(wrap(u64(own)))
-    let less = if how.found then how else inverse(bits, clamp(own >> even, 1, 1 << 64), even)
-    if less.found {
-      let first = if how.found or even == 0 then from else two(&c, &b, .shift_right, from, number(&c, &b, b.lane, even))
-      let factor = all(&c, &b, Evaluator.bits(b.lane.kind, less.by))
+    let own: u128 in 2..=1 << 32 = clamp(divisor, 2, 1 << 32)
+    let even: u32 in 0..=32 = tzcnt(own)
+    let all_of: u128 = (1 << bits) - 1
+    var before: u32 in 0..=32 = 0
+    var how = Integers.inverse_of(own, all_of, bits) else Integers.Inverse(factor = 0, shift = 0)
+    if how.factor == 0 and even != 0 and own >> even != 1 {
+      // Where a number has none, half of it can have one.
+      before = even
+      how = Integers.inverse_of(clamp(own >> even, 2, 1 << 32), all_of >> even, bits) else how
+    }
+    if own >> even == 1 {
+      quotient = two(&c, &b, .shift_right, from, number(&c, &b, b.lane, even))
+    } else if how.factor != 0 {
+      let first = if before == 0 then from else two(&c, &b, .shift_right, from, number(&c, &b, b.lane, before))
+      let factor = all(&c, &b, Evaluator.bits(b.lane.kind, how.factor))
       quotient = put(&c, &b, Pir.Step(op = .lanes_upper), [first, factor], b.all)
-      if less.down != 0 { quotient = two(&c, &b, .shift_right, quotient, number(&c, &b, b.lane, less.down)) }
+      if how.shift != 0 { quotient = two(&c, &b, .shift_right, quotient, number(&c, &b, b.lane, how.shift)) }
     } else {
       // The factor has one more bit, which stands for the number itself.
-      let down = clamp(128 - lzcnt(wrap(u128(own - 1))), 1, 64)
+      let down = clamp(128 - lzcnt(own - 1), 1, 64)
       let factor = ((1i256 << (bits + down)) + own - 1) / own - (1i256 << bits)
       let part = put(
         &c,
@@ -830,6 +808,9 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
       and (b.bytes == 8 or (b.bytes == 4 and l.facts.range(&c, x).within(Bounds.between(0, i256(b.top))))) {
     return put(&c, &b, Pir.Step(op = .lanes_roots), [low(&c, &l, &b, x)], b.all)
   }
+  if b.bytes == 8 and op == .deposit and Facts.constant(&c, y) == 0x5555555555555555 {
+    return put(&c, &b, Pir.Step(op = .lanes_spread), [low(&c, &l, &b, x)], b.all)
+  }
   if op == .leading_zeros and c.type(x).kind.bytes() == b.bytes and (b.bytes == 4 or b.bytes == 8) {
     return put(&c, &b, Pir.Step(op = .lanes_zeros), [low(&c, &l, &b, x)], b.all)
   }
@@ -926,6 +907,16 @@ positional fn low_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
   if by != nowhere {
     let one = low(&c, &l, &b, has(&b, value, .one))
     return blended(&c, &b, by, one, low(&c, &l, &b, has(&b, value, .two)))
+  }
+  if op == .multiply_carryless and b.bytes == 8 {
+    // By all ones each bit gets the parity of those up to it.
+    if Facts.constant(&c, y) != greatest(u64) { return refuse(&b) }
+    var parity = low(&c, &l, &b, x)
+    for far in stack([1u32, 2, 4, 8, 16, 32]) {
+      let up = two(&c, &b, .shift_left, parity, number(&c, &b, b.lane, far))
+      parity = two(&c, &b, .bits_xor, parity, up)
+    }
+    return parity
   }
   if not is_number(type) or type.kind.bytes() < b.bytes { return exact(&c, &l, &b, value) }
   if is_fixed(&c, &l, &b, value) {
@@ -1557,6 +1548,10 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     if not one.hidden and not are_apart(&c, &l, store, a) { hidden = true }
   }
   let certain = b.deep == 0 and not l.leaves
+  if certain and not hidden and is_narrow(&b, a) {
+    take_narrow(&c, &l, &b, at, a)
+    return
+  }
   if hidden or not is_plain(&c, &l, &b, a) or (not certain and not reaches(&c, &l, &b, a)) {
     b.unfit = true
     return
@@ -1572,6 +1567,45 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     c.room.push(&b.loaded, Lanes(row = a.row, value = made))
   }
   let _ = note(&c, &b, c.result(at), known_by(&b, c.type(c.result(at))), made)
+}
+
+// Whether [a] is one of a row of `u32` that goes on by one a turn, where the lanes are words.
+positional fn is_narrow(b: &Block, a: Apart.Access) -> bool {
+  return b.bytes == 8
+      and a.bytes == 4
+      and a.near.turn == 4
+      and a.near.known
+      and a.near.terms.count == 0
+      and a.near.plus > -(1 << 30)
+      and a.near.plus < 1 << 30
+      and not b.back
+      and not b.mixed
+      and not b.masks
+}
+
+// Takes such numbers: half as many bytes as the lanes have, each of them in 64 bits.
+positional fn take_narrow(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32, a: Apart.Access) {
+  let value = c.result(at)
+  if c.type(value) != Pir.single(kind = .u32) {
+    b.unfit = true
+    return
+  }
+  c.room.push(&b.sure, a.row)
+  var made = loaded_row(&b, a.row)
+  if made == nowhere {
+    let pointer = Pir.single(kind = .ptr)
+    let first = turned(&c, &b, .convert, b.index, Pir.single(kind = .u64))
+    let there = put(&c, &b, Pir.Step(op = .index, number = 4), [a.near.base, first], pointer)
+    let past: i64 in -(1 << 31)..=1 << 31 = a.near.plus + 4 * b.skip else {
+      b.unfit = true
+      return
+    }
+    let from = if past == 0 then there else put(&c, &b, Pir.Step(op = .offset, number = past), [there], pointer)
+    let four = put(&c, &b, Pir.Step(op = .load, mark = c.step(at).mark), [from], Pir.vector(kind = .u32, lanes = 4))
+    made = put(&c, &b, Pir.Step(op = .lanes_widened), [four], b.all)
+    c.room.push(&b.loaded, Lanes(row = a.row, value = made))
+  }
+  let _ = note(&c, &b, value, .exact, made)
 }
 
 // Takes the numbers that the step [at] reads, of which each turn reads one of two neighbours: a lane has both. The turns
@@ -2674,6 +2708,8 @@ positional fn weight(c: &Edited.Code, at: u32) -> u32 in 0..=9 {
   // One unit chooses, and the same one alone tells which of two words is greater.
   if op == .select or (op.within(.less, .at_least) and c.type(c.read_at(at, 0)).kind.bytes() == 8) { return 3 }
   if op == .lanes_upper { return if bytes == 2 then 1 else 6 }
+  if op == .lanes_spread { return 5 }
+  if op == .lanes_widened { return 2 }
   if op == .lanes_zeros { return if bytes == 4 then 7 else 9 }
   if op == .lanes_roots { return 9 }
   return if op == .lanes_pairs or op == .lanes_sum then 3 else 1
@@ -2754,7 +2790,11 @@ positional fn work_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, begins_anew: b
 // On the upper target a block of 64 bytes takes the only unit that loads or stores so many for as long as the rest of a
 // turn takes. By the model two or four of them a turn are no faster, at any length.
 positional fn several_of(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> Several {
-  if b.upper or b.mixed { return Several() }
+  // A row that goes back beside one that goes on has two stores a block, and what counts takes as long as they do.
+  if b.mixed {
+    return if l.leaves or b.singly then Several() else Several(by = 4, line = 16 * i64(b.width), walks = true)
+  }
+  if b.upper { return Several() }
   let long = 32 * i64(b.width)
   if b.singly { return Several(by = 2, line = 2 * long) }
   // A word with a bit for each turn has no more than two blocks.
@@ -2979,7 +3019,7 @@ positional fn all_apart(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32) -
         &c,
         &b,
         .add,
-        two(&c, &b, .multiply, last, word(&c, &b, b.bytes)),
+        two(&c, &b, .multiply, last, word(&c, &b, span.step)),
         word(&c, &b, sat(span.past - span.from)),
       )
       let at = put(&c, &b, Pir.Step(op = .offset, number = from), [span.base], Pir.single(kind = .ptr))
@@ -4322,6 +4362,8 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
       or asks_for_last(&c, &l)
   let gathers = any(for one in l.carries.used() { one.way == .gathers })
   if not l.last.known or b.mixed or (l.leaves and (gathers or b.back)) { return false }
+  // A row of numbers half as wide is read by 16 bytes.
+  if any(for one in l.accesses.used() { one.bytes == 4 and b.bytes == 8 and one.near.turn == 4 }) { return false }
   if l.pack != nowhere and (l.leaves or b.back) { return false }
   if not all(for k in 0..l.last.terms.count { is_index(&c, l.term_at(l.last, k).of) }) { return false }
   let width = i64(b.width)

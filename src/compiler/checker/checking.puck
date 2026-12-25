@@ -214,6 +214,7 @@ export struct Local {
 /// What a local stood for where a way or a turn of a loop began or ended.
 export struct End {
   value: u32 = nowhere
+  of: u32 = nowhere      /// The local, where a loop on trial notes what was done to one.
   range: Bounds.Range = Bounds.Range()
   steady: bool = false   /// Whether all that a loop does with it is to add to it.
   /// What the steps of a loop on trial did to it since its turn began, or none if there was no step.
@@ -231,6 +232,7 @@ export struct Pair { low: Side high: Side gap: i256 stands: bool = true }
 export struct Turn {
   merged: Spans.Span = Spans.Span()
   ended: u32 = 0
+  gained: u32 = 0         /// The first of [Checking.gained] that is of this turn.
   pairs: Spans.Span = Spans.Span()
   is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
   is_sure: bool = false   /// Whether an `else` had nothing to do in that trial.
@@ -569,13 +571,17 @@ export enum Makes: u8 { nothing = 0 again = 1 kept = 2 begun = 3 tick = 4 }
 /// What stands behind the name of a function in that of the second one, which is for `float32`.
 export const floating = "'float"
 
+/// What stands behind the name of a function in that of its version without the block that a call can leave out.
+export const without = "'without"
+
 /// A function of the module, or one that another module shows, which has no node.
 export struct Function {
   name: u32 = 0
   node: u32 = 0
   params: Spans.Span = Spans.Span()  /// In [Checking.params].
   opens: Spans.Span = Spans.Span()   /// The types that it leaves open, in [Checking.opens].
-  compares: u64 = 0              /// A bit for each of these whose values it compares.
+  compares: u64 = 0              /// A bit for each of these whose values it compares,
+  ranks: u64 = 0                 /// and for each whose own order it asks for.
   gives: Said = Said()
   is_exported: bool = false
   is_positional: bool = false
@@ -629,6 +635,9 @@ export struct Function {
   last: u32 = nowhere
   second: u32 = 0               /// The node of its second body, whose instances are for `float32`, or 0.
   twin: u32 = nowhere           /// The second function of its name, which is for `float32`, or [Pir.nowhere].
+  /// Its version without the block that a call can leave out, or [Pir.nowhere] if there is no such block.
+  bare: u32 = nowhere
+  is_bare_one: bool = false     /// Whether it is such a version.
   is_value: bool = false        /// Whether it gives the value of a constant, which it runs for, and nobody calls it.
   is_test: bool = false         /// Whether it writes a report of its lines, whose address it takes last.
   asker: u32 = 0                /// 1 more than the parameter that says who asks, or 0 if no world can.
@@ -733,6 +742,16 @@ export positional fn claim_name(one: &Claim, nth: u32, name: Claimed) {
   if nth == 3 { one.fourth = name }
 }
 
+/// That the function [made] of this module does for [type] what the function [name] of the library does for any type
+/// that is data, such as `Json.read` ([Derived]).
+export struct Derived { name: [u8] type: u32 made: [u8] }
+
+/// A file that lies beside the source of the module, by the [name] that this has for it, and whether there is one.
+export struct Neighbour { name: [u8] text: [u8] = "" is_there: bool = false }
+
+/// Whether the module [name] of the library has functions that the compiler writes for each type.
+export positional fn has_data_functions(name: [u8]) -> bool { return name == "Json" or name == "JsonRooms" }
+
 /// Functions that call each other: how many calls of those that count theirs can be open, and how many calls there can
 /// be of those that bound them, or 0 where none does.
 export struct Cycle { depth: u32 = 0 total: u32 = 0 }
@@ -798,6 +817,8 @@ export enum Goes: u8 {
   holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
   /// The memory [Flow.to], which a [room] gave, is a row of structs that a view of the type [Flow.by] shows.
   typed = 34
+  /// [Flow.to] is the address of the element that [Flow.from] is: the code that makes the one does the same.
+  alike = 35
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
@@ -894,15 +915,21 @@ export struct Told {
   when: u32 = 0
   /// Whether that is so while the function runs what it was given, and not in the end.
   during: bool = false
-  /// Whether [from] is the place as it stands then, and not as it was when the function began.
+  /// Whether [from] is the place as it stands then, and not as it was when the function began. For [Does.drops],
+  /// whether the memory that the view showed is over for whoever shows it: that is so of a struct without a source of
+  /// its own.
   anew: bool = false
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.
   given: u32 = 0
-  /// For [Does.reads], [Does.late], [Does.lost] and [Does.drops] a bit for each view that it is so of, the first at
-  /// [from] and the others 8 bytes further each, and for [Does.renews], [Does.fills], [Does.spoils] and [Does.spares]
-  /// the same of the places from [into] on, or 0 if it is so of whatever may lie at [from].
+  /// For [Does.reads], [Does.late], [Does.lost], [Does.ends] and [Does.drops] a bit for each view or source that it is
+  /// so of, the first at [from] and the others 8 bytes further each, and for [Does.renews], [Does.fills], [Does.spoils]
+  /// and [Does.spares] the same of the places from [into] on, or 0 if it is so of whatever may lie at [from].
   mask: u256 = 0
+  /// The same for what was given back, so that a struct that ends as a whole is one row: for [Does.late] and
+  /// [Does.lost] a bit for each source or view from [into] on, and for [Does.spares] for each source from [from] on, or
+  /// 0 if it is that place alone. Of each view that [mask] says it is so with each of these.
+  ended: u256 = 0
 }
 
 /// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it
@@ -912,18 +939,24 @@ export struct Told {
 /// which are those in the first.
 export struct Fact {
   type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false rows: u32 = 0
+  by: u32 = 0  /// The function that puts it there, behind the name of its module, as a run of [Checking.types].
   /// Of a row of [Checking.laid_facts], which are in this order for each struct: [of], or the place in the first
   /// element if that is each one of a row.
   like: u32 = 0
 }
 
+/// One more than the first and the last of [Checking.facts] that are about a type, or 0.
+export struct About { first: u32 = 0 last: u32 = 0 }
+
 /// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
 /// rows [facts] of [Checking.laid_facts].
 ///
 /// Of [splits], a part of [Checking.splits], each is a place that can have its memory from more than one other, by the
-/// first [looked] facts.
+/// first [looked] facts. [inner] are the structs that lie in it and itself, a part of [Checking.laid_types]: a fact
+/// about others says nothing of it.
 export struct Laid {
   type: u32 known: u32 = 0 facts: Spans.Span = Spans.Span() looked: u32 = 0 splits: Spans.Span = Spans.Span()
+  inner: Spans.Span = Spans.Span()
 }
 
 /// The room that `stack` gave as [value], which is a struct of [type], or a row of structs, or what `room` gave, which
@@ -939,8 +972,9 @@ export struct Signature { by: u32 = 0 with: u32 = 0 }
 export struct View { of: u32 = 0 writes: bool = false one: bool = false open: bool = false }
 /// A view that a value leads to, over how many others.
 export struct Reach { deep: u32 = 0 view: View = View() }
-/// A type, and what may lie inside of its values: something of the type [of], also in a row unless [one].
-export struct Holding { type: u32 = 0 of: u32 = 0 one: bool = false }
+/// A type, and what may lie inside of its values: something of the type [of], also in a row unless [one]. With [asks]
+/// it is whether what such a view shows can lie there, as Escapes numbers what it asks.
+export struct Holding { type: u32 = 0 of: u32 = 0 one: bool = false asks: u32 = 0 }
 
 /// Why an expression is looked at without its code ([Looks]).
 export enum How: u8 {
@@ -1144,9 +1178,16 @@ export struct Checking {
   /// Whether an argument is asked which version of a function it means. Operands of two whole types say none then.
   chooses: bool
   tests: Lists.List(Test)
+  /// The argument that is worked out for a parameter whose type is left open: a name of a type in it says that one.
+  says_type: u32
   chosen: u32                    /// Which instance is checked, or [nowhere].
   span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
+  derived: [Derived]             /// The functions that [Derived] wrote for this module, which stand in its tree
+  derived_at: u32                /// from this byte of the source on, or 0 if there are none,
+  wants: Lists.List(Derived)     /// and those that it has to write besides.
+  wants_constants: bool          /// Whether a constant waits for [Embedded] to write its value.
+  files: [Neighbour]                /// The files that its constants name.
   params: Lists.List(Param)
   opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
   says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.
@@ -1170,10 +1211,15 @@ export struct Checking {
   splits: Lists.List(u32)
   laid: Lists.List(Laid)         /// What is known of the members of each struct that was asked for,
   laid_facts: Lists.List(Fact)   /// with the distances from its start.
+  laid_types: Lists.List(u32)
+  facts_of: Lists.List(About)    /// Which of [facts] are about each type,
+  facts_next: Lists.List(u32)    /// and for each fact one more than the next one about the same type, or 0.
+  facts_open: Lists.List(u32)    /// Those about a struct that leaves a type open.
   agreed: Maps.Map(Signature, Spans.Span)
   masks: Lists.List(u64)
   fits: Maps.Map(Fitting, Fit)
   holds: Maps.Map(Holding, bool)
+  takes: Lists.List(u32)         /// For each type 1 if its values hold no address, 2 if they do, and 0 if nobody asked.
   views: Lists.List(Reach)       /// The views that types lead to,
   views_of: Lists.List(Spans.Span)  /// and for each type its own there, or none where it was not asked for them.
   loose: Lists.List(u32)         /// Which of [calls] are not proved to get nearer to the end of a [Function.depth].
@@ -1228,7 +1274,7 @@ export struct Checking {
   owns: Lists.List(Function)     /// The function as it was known where walks began of which nothing is kept ([Looks]).
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.
-  gained: Lists.List(End)        /// The values that a loop on trial added to others, each with its gain.
+  gained: Lists.List(End)        /// The values that a loop on trial gave its variables, each with what is known of it.
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn
   paces: Lists.List(Pace)       /// Those of the loops around this place, the innermost last.
@@ -1327,6 +1373,15 @@ export positional fn final_fault(c: &Checking, node: u32) -> bool {
   let _ = c.fault(node)
   c.told.book.source = c.tree.tokens.source
   return true
+}
+
+/// The parameter of the function that [node] declares which a call can leave out, `less: fn(a: T, b: T) -> bool =
+/// none`, or [Pir.nowhere].
+export positional fn optional_block(c: &Checking, node: u32) -> u32 {
+  if c.kind(node) != .Function { return nowhere }
+  let all = c.child(node, .Parameters)
+  if all == nowhere { return nowhere }
+  return first(for k in 0..c.count(all) where c.count(c.part(all, k)) > 1 { c.part(all, k) }) else nowhere
 }
 
 /// Withdraws an attempt. The first walk may try more than one type even in a good program.

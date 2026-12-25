@@ -58,6 +58,8 @@ const sorts: [Sort] = [
   (.lanes_roots, "matchlanes", .nothing, false),
   (.lanes_reversed, "matchlanes", .nothing, false),
   (.lanes_bits_turned, "matchlanes", .nothing, false),
+  (.lanes_widened, "widelanes", .nothing, false),
+  (.lanes_spread, "matchlanes", .nothing, false),
   (.disjoint, "disjoint", .nothing, false),
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
@@ -95,7 +97,8 @@ const sorts: [Sort] = [
   (.fault, "fault", .memory, false),
   (.yield, "yield", .nothing, true),
   (.next, "next", .nothing, true),
-  (.leave, "return", .nothing, true)
+  (.leave, "return", .nothing, true),
+  (.rank, "rank", .nothing, true)
 ]
 
 // What is said of the steps [first] to [last] where one of the places [at] is not as it should be: an operand from `a`
@@ -203,6 +206,13 @@ const refusals: [Refusal] = [
   ),
   (.lanes_reversed, .lanes_reversed, "an", "expects a vector of 32 bytes and gives one, found `({a}) -> {r}`"),
   (.lanes_bits_turned, .lanes_bits_turned, "an", "expects a vector of 64 bytes and gives one, found `({a}) -> {r}`"),
+  (.lanes_widened, .lanes_widened, "ar", "expects a `u32x4` and gives a `u64x4`, found `({a}) -> {r}`"),
+  (
+    .lanes_spread,
+    .lanes_spread,
+    "an",
+    "expects a vector of `u64` with 32 or 64 bytes and gives one, found `({a}) -> {r}`"
+  ),
   (.disjoint, .disjoint, "abcd", "expects `(ptr, u64, ptr, u64) -> bool`, found `({a}, {b}, {c}, {d}) -> {r}`"),
   (.checksum, .checksum, "ab", "expects `(u32, u64) -> u32`, found `({a}, {b}) -> {r}`"),
   (.negate, .complement, "a", "does not support `{a}`"),
@@ -291,7 +301,8 @@ const refusals: [Refusal] = [
   ),
   (.branch, .branch, "a", "condition `{A}` must have type `bool`, found `{a}`"),
   (.fault, .fault, "a", "requires a `ptr` to a zero-terminated message"),
-  (.constant, .leave, "abcdnr", "returns `{r}`, expected `{g}`")
+  (.rank, .rank, "an", "takes a value of an open type, found `{a}`"),
+  (.constant, .rank, "abcdnr", "returns `{r}`, expected `{g}`")
 ]
 
 // What a parameter or a result of a stage can be bound to, beside `location` and `element`, and the type that it has.
@@ -617,7 +628,7 @@ positional fn converts(op: Pir.Op, from: Pir.Type, to: Pir.Type) -> bool {
     return ((a == .fixed64 or a == .unit64) and b == .i64)
         or (a == .i64 and (b == .fixed64 or b == .unit64))
         or (a == .fixed32 and b == .i32)
-        or (a == .float32 and b == .u32 and from.lanes == 1)
+        or (((a == .float32 and b == .u32) or (a == .u32 and b == .float32)) and from.lanes == 1)
   }
   if op == .round or op == .floor { return a.is_fixed() and b.is_integer() }
   if op == .narrow { return (a == .fixed64 and b == .fixed32) or (whole and (wide > wider or not same_sign)) }
@@ -647,10 +658,11 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
   if op == .lanes_lookup { return c.operand(0).kind == .u8 }
   if op == .lanes_roots { return c.operand(0).kind == .u32 or c.operand(0).kind == .u64 }
   if op == .lanes_zeros { return c.operand(0).kind == .u32 or c.operand(0).kind == .u64 }
+  if op == .lanes_spread { return c.operand(0).kind == .u64 }
   if op == .lanes_reversed { return u32(c.operand(0).lanes) * c.operand(0).kind.bytes() == 32 }
   if op == .lanes_bits_turned { return u32(c.operand(0).lanes) * c.operand(0).kind.bytes() == 64 }
   if op == .lanes_upper { return c.operand(0).kind.bytes() == 2 or c.operand(0).kind.bytes() == 4 }
-  if op == .hash_values { return any(for k in 0..step.operands.count { c.operand(k).kind == .open }) }
+  if op == .hash_values or op == .rank { return any(for k in 0..step.operands.count { c.operand(k).kind == .open }) }
   if is_conversion(op) { return converts(op, c.operand(0), c.result()) }
   if op == .vector { return step.operands.count == c.result().lanes }
   let named = c.place(step.symbol)

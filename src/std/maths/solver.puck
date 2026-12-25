@@ -1,0 +1,531 @@
+/// Whether bits can be such that all of some clauses hold. A clause is a list of bits of which at least one has to be
+/// set. [solve] gives such bits, or a proof that there are none, or neither within its steps. It counts those and asks
+/// no clock, so it gives the same answer on every machine.
+///
+/// It learns a clause from each conflict (Marques-Silva and Sakallah, GRASP, 1996), looks at two bits of each clause
+/// (Moskewicz and others, Chaff, 2001), and decides on the bit that was in a conflict last (Biere and Fröhlich, 2015).
+///
+/// The proof is the clauses that it learned, each with those from which it follows, in the order in which they say so:
+/// LRAT (Cruz-Filipe and others, 2017). [holds] reads one without any search. It shares nothing with [solve] but the
+/// clauses that were asked, and is all that has to be right for a proof to count.
+module Solver
+import Arenas
+import Chance
+import Lists
+import Spans
+import Supplies
+
+/// Clauses, each a span of [bits]. A bit is twice its number, and one more for its opposite. Number 0 is not used.
+export struct Clauses {
+  room: Supplies.Supply
+  all: Lists.List(Spans.Span)
+  bits: Lists.List(u32)
+  /// One more than the greatest number of a bit.
+  count: u32
+  /// How many steps the last [solve] took.
+  steps: u64
+}
+
+/// Puts a clause of the bits [of] behind the others.
+export positional fn add(c: &Clauses, of: [u32]) {
+  let at = c.bits.count
+  c.room.push_all(&c.bits, of)
+  c.room.push(&c.all, Spans.since(at = at, end = c.bits.count))
+  for bit in of { c.count = max(c.count, wrap((bit >> 1) + 1)) }
+}
+
+positional fn clause(c: &Clauses, nth: u32) -> [u32] {
+  return (c.all.get(nth) else Spans.Span()).each(c.bits.used())
+}
+
+/// What came of a question.
+export enum Answer: u8 {
+  unknown = 0  /// The steps or the memory did not reach.
+  never = 1    /// No bits meet all clauses, and there is a proof.
+  found = 2    /// There are such bits.
+}
+
+// ---- The check of a proof
+
+/// Whether [proof] shows that no bits meet all of [c]. For each clause that it adds it has how many bits that has and
+/// these, and how many clauses it follows from and their numbers. Each of these has one bit left that can be set, and
+/// the last has none. The clause that it adds last is empty.
+export positional fn holds(c: &Clauses, proof: [u32]) -> bool {
+  let first = c.all.count
+  // Where the bits of each clause that was added lie in the proof.
+  let added = stack(Lists.List(Spans.Span))
+  let set: &[bool] = c.room.zeros(2 * u64(c.count))
+  let undo = stack(Lists.List(u32))
+  var at: u64 = 0
+  while at < length(proof) bound Supplies.nowhere {
+    let own = Spans.Span(at = wrap(u32(at + 1)), count = proof[at])
+    let bits = own.of(proof) else { return false }
+    let hints_at = at + 1 + own.count
+    let hints_count = proof[hints_at] else { return false }
+    let hints = proof[hints_at + 1..hints_at + 1 + hints_count] else { return false }
+    undo.clear()
+    for bit in bits {
+      set[bit ^ 1] = true else { return false }
+      c.room.push(&undo, bit ^ 1)
+    }
+    var is_shown = false
+    for hint in hints {
+      if is_shown { return false }
+      if hint >= first and hint - first >= added.count { return false }
+      let later = added.get(i64(hint) - first) else Spans.Span()
+      let known = if hint < first then clause(&c, hint) else later.each(proof)
+      var left: u32 = 0
+      var open: u32 = 0
+      for bit in known {
+        let is_out = set[bit ^ 1] else { return false }
+        if is_out { continue }
+        if left != 0 and open == bit { continue }
+        open = bit
+        sat(left += 1)
+      }
+      if left > 1 or length(known) == 0 { return false }
+      if left == 0 {
+        is_shown = true
+      } else {
+        set[open] = true else { return false }
+        c.room.push(&undo, open)
+      }
+    }
+    if not is_shown or c.room.short { return false }
+    for bit in undo.used() { set[bit] = false else { return false } }
+    c.room.push(&added, own)
+    at = hints_at + 1 + hints_count
+  }
+  return (added.last() else Spans.Span(count = 1)).count == 0
+}
+
+// ---- The search
+
+const nowhere: u32 = Supplies.nowhere
+// How many conflicts come before the first fresh start, in units of the sequence of Luby and others, 1993.
+const unit: u64 = 128
+
+struct Search {
+  first: u32              // How many clauses were asked.
+  links: Lists.List(u32)  // For each of the two watched bits of a clause the next place that watches it, from 1.
+  heads: &[u32]           // The first such place for each bit.
+  set: &[bool]            // Whether a bit is set, for it and for its opposite.
+  level: &[u32]           // How many decisions stood when a bit was set, by its number,
+  reason: &[u32]          // the clause that set it, from 1,
+  place: &[u32]           // and its place in [trail].
+  trail: Lists.List(u32)
+  begins: Lists.List(u32)  // Where each decision stands in it.
+  looked: u32             // How many of them were followed.
+  before: &[u32]          // The bits in the order of their last conflict, by their numbers.
+  after: &[u32]
+  last: u32
+  next: u32               // No bit behind this one is open.
+  stamp: &[u32]
+  clock: u32
+  likes: &[bool]          // Which way a bit was set last.
+  met: &[bool]
+  used: Lists.List(u64)   // What a conflict was made of: the place in the trail and the clause.
+  learned: Lists.List(u32)
+  steps: u64
+}
+
+positional fn put(to: &[u32], at: u32, value: u32) { if at < length(to) { to[at] = value } }
+positional fn mark(to: &[bool], at: u32, value: bool) { if at < length(to) { to[at] = value } }
+positional fn is_set(s: &Search, bit: u32) -> bool { return s.set[bit] else false }
+positional fn is_open(s: &Search, bit: u32) -> bool { return not is_set(&s, bit) and not is_set(&s, bit ^ 1) }
+positional fn level_of(s: &Search, bit: u32) -> u32 { return s.level[bit >> 1] else 0 }
+positional fn reason_of(s: &Search, bit: u32) -> u32 { return s.reason[bit >> 1] else 0 }
+positional fn place_of(s: &Search, bit: u32) -> u32 { return s.place[bit >> 1] else 0 }
+
+/// Looks for bits that meet all of [c], in at most [most] steps: the bits of clauses that it looks at. The bits of
+/// [found] are those then, by their numbers, and [proof] says for [holds] why there are none. [Clauses.steps] says how
+/// many it took.
+export positional fn solve(c: &Clauses, most: u64, found: &Lists.List(bool), proof: &Lists.List(u32)) -> Answer {
+  let s = stack(Search)
+  let first = c.all.count
+  s.first = first
+  let twice = 2 * u64(c.count)
+  s.heads = c.room.zeros(twice)
+  s.set = c.room.zeros(twice)
+  s.level = c.room.zeros(c.count)
+  s.reason = c.room.zeros(c.count)
+  s.place = c.room.zeros(c.count)
+  s.before = c.room.zeros(c.count)
+  s.after = c.room.zeros(c.count)
+  s.stamp = c.room.zeros(c.count)
+  s.likes = c.room.zeros(c.count)
+  s.met = c.room.zeros(c.count)
+  for k in 1..c.count { push_last(&s, k) }
+  s.next = s.last
+  let answer = search(&c, &s, most, &proof)
+  c.steps = s.steps
+  found.clear()
+  if answer == .found { for k in 0..c.count { c.room.push(&found, is_set(&s, wrap(2 * k))) } }
+  // What it learned is in the proof.
+  c.all.truncate(first)
+  return if c.room.short then .unknown else answer
+}
+
+positional fn search(c: &Clauses, s: &Search, most: u64, proof: &Lists.List(u32)) -> Answer {
+  for k in 0..s.first {
+    let bits = clause(&c, k)
+    watch(&c, &s, k)
+    let bit = bits[0] else 0
+    if length(bits) != 1 or is_set(&s, bit) { continue }
+    if is_set(&s, bit ^ 1) {
+      finish(&c, &s, k, &proof)
+      return .never
+    }
+    assign(&c, &s, bit, k + 1, &proof)
+  }
+  var conflicts: u64 = 0
+  var starts: u64 = 1
+  var until = unit
+  while s.steps < most and not c.room.short bound greatest(u32) {
+    let wrong = follow(&c, &s, &proof)
+    if wrong != nowhere {
+      if s.begins.count == 0 {
+        finish(&c, &s, wrong, &proof)
+        return .never
+      }
+      learn(&c, &s, wrong, &proof)
+      sat(conflicts += 1)
+      continue
+    }
+    if conflicts >= until and s.begins.count != 0 {
+      sat(starts += 1)
+      sat(until += sat(unit * luby(starts)))
+      back(&s, 0)
+      continue
+    }
+    var at = s.next
+    while at != 0 and not is_open(&s, wrap(2 * at)) bound nowhere {
+      sat(s.steps += 1)
+      at = s.before[at] else 0
+    }
+    s.next = at
+    if at == 0 { return .found }
+    c.room.push(&s.begins, s.trail.count)
+    let likes = s.likes[at] else false
+    assign(&c, &s, wrap(2 * at + (if likes then 0 else 1)), 0, &proof)
+  }
+  return .unknown
+}
+
+// The sequence 1 1 2 1 1 2 4 and so on, from 1.
+positional fn luby(nth: u64) -> u64 {
+  var at = max(nth, 1)
+  for _ in 0..64 {
+    let top = 63 - min(lzcnt(at), 63)
+    let whole = 1u64 << (top & 63)
+    if at == wrap(2 * whole - 1) { return whole }
+    at = max(wrap(at - whole + 1), 1)
+  }
+  return 1
+}
+
+// Puts the bit with the number [k] last in the order.
+positional fn push_last(s: &Search, k: u32) {
+  put(&s.after, s.last, k)
+  put(&s.before, k, s.last)
+  put(&s.after, k, 0)
+  s.last = k
+  wrap(s.clock += 1)
+  put(&s.stamp, k, s.clock)
+}
+
+positional fn move_last(s: &Search, k: u32) {
+  if s.last == k { return }
+  let one = s.before[k] else 0
+  let other = s.after[k] else 0
+  if s.next == k { s.next = if one != 0 then one else other }
+  if one != 0 { put(&s.after, one, other) }
+  put(&s.before, other, one)
+  push_last(&s, k)
+}
+
+// Watches the first two bits of the clause [k].
+positional fn watch(c: &Clauses, s: &Search, k: u32) {
+  let bits = clause(&c, k)
+  for side in 0..2u32 {
+    let bit = bits[side] else 0
+    let at = wrap(2 * k + side + 1)
+    c.room.push(&s.links, if length(bits) > 1 then (s.heads[bit] else 0) else 0)
+    if length(bits) > 1 { put(&s.heads, bit, at) }
+  }
+}
+
+// Sets [bit], which the clause [reason] says, from 1, or nobody.
+positional fn assign(c: &Clauses, s: &Search, bit: u32, reason: u32, proof: &Lists.List(u32)) {
+  var why = reason
+  let level = s.begins.count
+  if level == 0 and reason != 0 {
+    let from = clause(&c, reason - 1)
+    // What holds whatever is decided becomes a clause of its own, so that a proof can name it.
+    if length(from) > 1 {
+      c.room.push_all(&proof, [1, bit, u32(length(from))])
+      for other in from { if other != bit { c.room.push(&proof, wrap(reason_of(&s, other) - 1)) } }
+      c.room.push(&proof, reason - 1)
+      why = keep(&c, &s, [bit]) + 1
+    }
+  }
+  mark(&s.set, bit, true)
+  put(&s.level, bit >> 1, level)
+  put(&s.reason, bit >> 1, why)
+  put(&s.place, bit >> 1, s.trail.count)
+  mark(&s.likes, bit >> 1, bit & 1 == 0)
+  c.room.push(&s.trail, bit)
+}
+
+positional fn keep(c: &Clauses, s: &Search, bits: [u32]) -> u32 in 0..nowhere {
+  let k = min(c.all.count, nowhere - 1)
+  add(&c, bits)
+  watch(&c, &s, k)
+  return k
+}
+
+// The proof ends: the clause [wrong] has no bit left, whatever is decided.
+positional fn finish(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)) {
+  let from = clause(&c, wrong)
+  c.room.push_all(&proof, [0, sat(u32(length(from)) + 1)])
+  for bit in from { c.room.push(&proof, wrap(reason_of(&s, bit) - 1)) }
+  c.room.push(&proof, wrong)
+}
+
+// Sets all bits that follow from those that are set. Returns a clause of which no bit is left, or [nowhere].
+positional fn follow(c: &Clauses, s: &Search, proof: &Lists.List(u32)) -> u32 {
+  while s.looked < s.trail.count bound nowhere {
+    let out = (s.trail.get(s.looked) else 0) ^ 1
+    wrap(s.looked += 1)
+    var at = s.heads[out] else 0
+    put(&s.heads, out, 0)
+    var wrong = nowhere
+    while at != 0 bound nowhere {
+      let own = wrap(at - 1)
+      let next = s.links.get(own) else 0
+      let k = own >> 1
+      let side = own & 1
+      let span = c.all.get(k) else Spans.Span()
+      let bits = span.writable_of(c.bits.used()) else { return nowhere }
+      sat(s.steps += 1)
+      var to = out
+      let other = bits[side ^ 1] else 0
+      if wrong == nowhere and not is_set(&s, other) {
+        for j in 2..length(bits) {
+          let bit = bits[j]
+          sat(s.steps += 1)
+          if is_set(&s, bit ^ 1) { continue }
+          bits[j] = out
+          bits[side] = bit else { return nowhere }
+          to = bit
+          break
+        }
+        if to == out {
+          if is_set(&s, other ^ 1) { wrong = k } else { assign(&c, &s, other, k + 1, &proof) }
+        }
+      }
+      let _ = s.links.set(index = own, item = s.heads[to] else 0)
+      put(&s.heads, to, at)
+      at = next
+    }
+    if wrong != nowhere { return wrong }
+  }
+  return nowhere
+}
+
+// Takes back all decisions but the first [level].
+positional fn back(s: &Search, level: u32) {
+  let to = s.begins.get(level) else { return }
+  while s.trail.count > to bound nowhere {
+    let bit = s.trail.pop() else { return }
+    let k = bit >> 1
+    mark(&s.set, bit, false)
+    if (s.stamp[k] else 0) > (s.stamp[s.next] else 0) { s.next = k }
+  }
+  s.begins.truncate(level)
+  s.looked = s.trail.count
+}
+
+// Notes that a clause is used which set a bit, or for one that holds whatever is decided the clause that says so.
+positional fn note(c: &Clauses, s: &Search, place: u32, k: u32) { c.room.push(&s.used, (u64(place) << 32) | k) }
+
+// Learns from the clause [wrong] what was decided wrongly, takes that back and sets the opposite.
+positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)) {
+  let level = s.begins.count
+  s.used.clear()
+  s.learned.clear()
+  c.room.push(&s.learned, 0)
+  note(&c, &s, nowhere, wrong)
+  var from = wrong
+  var open: u32 = 0
+  var at = s.trail.count
+  var bit: u32 = 0
+  let touched = stack(Lists.List(u32))
+  while true bound nowhere {
+    for other in clause(&c, from) {
+      sat(s.steps += 1)
+      let k = other >> 1
+      let was = s.met[k] else true
+      if was or other == bit { continue }
+      mark(&s.met, k, true)
+      c.room.push(&touched, k)
+      let own = level_of(&s, other)
+      if own == 0 {
+        note(&c, &s, place_of(&s, other), wrap(reason_of(&s, other) - 1))
+      } else if own == level {
+        sat(open += 1)
+      } else {
+        c.room.push(&s.learned, other)
+      }
+    }
+    while at > 0 bound nowhere {
+      at -= 1
+      bit = s.trail.get(at) else 0
+      if level_of(&s, bit) == level and (s.met[bit >> 1] else false) { break }
+    }
+    sat(open -= 1)
+    if open == 0 or c.room.short { break }
+    from = wrap(reason_of(&s, bit) - 1)
+    note(&c, &s, place_of(&s, bit), from)
+  }
+  let _ = s.learned.set(index = 0, item = bit ^ 1)
+  shorten(&c, &s, &touched)
+  // The two bits that are watched are the last to become open again.
+  var second: u32 = 0
+  let bits = s.learned.used()
+  for j in 1..length(bits) {
+    if second == 0 or level_of(&s, bits[j]) > level_of(&s, bits[second] else 0) { second = u32(j) }
+  }
+  let to = if second == 0 then 0 else level_of(&s, bits[second] else 0)
+  if second > 1 and length(bits) > 1 {
+    let one = bits[1]
+    let other = bits[second] else one
+    bits[1] = other
+    bits[second] = one else { return }
+  }
+  prove(&c, &s, bits, &proof)
+  // Bits keep the order that they had among themselves, so that this does not depend on that of the clauses.
+  let order: &[u64] = c.room.zeros(touched.count)
+  for j in 0..length(order) {
+    let k = touched.get(j) else 0
+    order[j] = (u64(s.stamp[k] else 0) << 32) | k
+    mark(&s.met, k, false)
+  }
+  c.room.sort(order)
+  back(&s, to)
+  for one in order { move_last(&s, wrap(u32(one))) }
+  s.next = s.last
+  let k = keep(&c, &s, bits)
+  assign(&c, &s, bit ^ 1, k + 1, &proof)
+}
+
+// Leaves out the bits that follow from others of the clause.
+positional fn shorten(c: &Clauses, s: &Search, touched: &Lists.List(u32)) {
+  var count: u32 = 1
+  let bits = s.learned.used()
+  for j in 1..length(bits) {
+    let bit = bits[j]
+    let reason = reason_of(&s, bit)
+    var stays = reason == 0
+    if not stays {
+      for other in clause(&c, wrap(reason - 1)) {
+        sat(s.steps += 1)
+        if other >> 1 != bit >> 1 and level_of(&s, other) != 0 and not (s.met[other >> 1] else false) {
+          stays = true
+          break
+        }
+      }
+    }
+    if stays {
+      bits[count] = bit else { return }
+      sat(count += 1)
+      continue
+    }
+    note(&c, &s, place_of(&s, bit), wrap(reason - 1))
+    for other in clause(&c, wrap(reason - 1)) {
+      let was = s.met[other >> 1] else true
+      if was or level_of(&s, other) != 0 { continue }
+      mark(&s.met, other >> 1, true)
+      c.room.push(&touched, other >> 1)
+      note(&c, &s, place_of(&s, other), wrap(reason_of(&s, other) - 1))
+    }
+  }
+  s.learned.truncate(count)
+}
+
+// Puts [bits] and the clauses they follow from into [proof], in the order in which their bits were set.
+positional fn prove(c: &Clauses, s: &Search, bits: [u32], proof: &Lists.List(u32)) {
+  let used = s.used.used()
+  c.room.sort(used)
+  c.room.push(&proof, wrap(u32(length(bits))))
+  c.room.push_all(&proof, bits)
+  c.room.push(&proof, wrap(u32(length(used))))
+  for one in used { c.room.push(&proof, wrap(u32(one))) }
+}
+
+// ---- Trials
+
+struct Asked { arena: Arenas.Arena c: Clauses found: Lists.List(bool) proof: Lists.List(u32) }
+
+positional fn open(a: &Asked, room: &[u8]) {
+  a.arena.over(room)
+  a.c.room.open(&a.arena.source)
+}
+
+// Adds [count] clauses of three bits among eight.
+positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
+  for k in 0..count {
+    let draw = Chance.splitmix64(seed = seed, index = k)
+    add(&c, [u32(2 + (draw & 15)), u32(2 + ((draw >> 8) & 15)), u32(2 + ((draw >> 16) & 15))])
+  }
+  c.count = 9
+}
+
+// Drawn clauses beside a trial of all 256 choices. A proof holds, and does not with one clause less asked or without
+// its end. What comes of memory that runs short is tried where somebody asks.
+property(seed: u64, count: u32 in 0..=60) {
+  let a = stack(Asked)
+  open(&a, &stack([u8; 400000]))
+  add_drawn(&a.c, seed, count)
+  let answer = solve(&a.c, 1000000, &a.found, &a.proof)
+  let has_any = any(for choice in 0u32..256 { meets(&a.c, choice << 1) })
+  answer == (if has_any then Answer.found else Answer.never)
+  if answer == .found {
+    var choice: u32 = 0
+    for k in 1..9u32 { if (a.found.get(k) else false) { choice = choice | (1 << k) } }
+    meets(&a.c, choice)
+  } else {
+    holds(&a.c, a.proof.used())
+    not holds(&a.c, a.proof.used()[0..sat(a.proof.count - 1)] else [])
+  }
+}
+
+// Whether the bits whose numbers [choice] has meet all clauses.
+positional fn meets(c: &Clauses, choice: u32) -> bool {
+  return all(for k in 0..c.all.count {
+    any(for bit in clause(&c, k) { ((choice >> ((bit >> 1) & 31)) & 1 == 1) == (bit & 1 == 0) })
+  })
+}
+
+// Five things do not fit into four places. That takes many conflicts, and too few steps give no answer.
+example {
+  let a = stack(Asked)
+  open(&a, &stack([u8; 1000000]))
+  for thing in 0..5u32 {
+    let bits = stack([u32; 4])
+    for place in 0..4u32 { bits[place] = 2 * (1 + 4 * thing + place) }
+    add(&a.c, bits)
+  }
+  for place in 0..4u32 {
+    for thing in 0..5u32 {
+      for other in 0..thing { add(&a.c, [2 * (1 + 4 * thing + place) + 1, 2 * (1 + 4 * other + place) + 1]) }
+    }
+  }
+  solve(&a.c, 60, &a.found, &a.proof) == .unknown
+  a.proof.clear()
+  solve(&a.c, 10000000, &a.found, &a.proof) == .never
+  holds(&a.c, a.proof.used())
+  not holds(&a.c, a.proof.used()[10..] else [])
+  a.c.all.truncate(a.c.all.count - 1 else 0)
+  not holds(&a.c, a.proof.used())
+}

@@ -1,0 +1,33 @@
+/// A row of a constant table can be another constant, whatever single number that lists.
+module RowsOfEachNumber
+
+export const small: [i8] = [1, -2, 3]
+const few: [i8] = [-128, 127]
+export const signed: [[i8]; 2] = [small, few]
+
+const wide: [i64] = [-5, 9223372036854775807]
+const none_: [i64] = [7]
+const longs: [[i64]] = [wide, none_, [1, 2, 3]]
+
+const halves: [float32] = [0.5, -2.0]
+const reals: [[float32]; 2] = [halves, halves]
+
+enum Sort { tool food }
+const sorts: [Sort] = [.food, .tool]
+struct Line { of: [Sort] parts: [fixed64] flags: [bool] }
+const parts: [fixed64] = [0.25, -1]
+const flags: [bool] = [true, false, true]
+const lines: [Line] = [Line(of = sorts, parts = parts, flags = flags), Line(of = [], parts = [1.5], flags = [false])]
+
+fn at(row: u32 in 0..2, nth: u32) -> i32 { return signed[row][nth] else 100 }
+
+example {
+  at(row = 0, nth = 1) == -2 and at(row = 1, nth = 0) == -128 and at(row = 1, nth = 2) == 100
+  signed[0] == small
+  sum(for row in longs { length(row) }) == 6
+  (longs[0][1] else 0) == greatest(i64)
+  reals[1][0] == 0.5
+  (lines[0].of[0] else .tool) == .food
+  (lines[0].parts[1] else 0) == -1 and lines[1].parts[0] == 1.5
+  count(for it in lines[0].flags where it) == 2
+}

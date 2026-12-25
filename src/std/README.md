@@ -36,10 +36,19 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, and [SystemErrors](text/systemerrors.puck) puts into words why a system did
   not take one.
+- [Columns](text/columns.puck) for tables that people read in a terminal: texts at the left or the right end of so many
+  columns, and numbers with a comma before each three digits.
+- [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
+  values is what the text has to keep to. Its `look` takes a few things out of a long document without the rest.
+  [JsonRooms](text/jsonrooms.puck) does the same with a supply, for lists and maps of any length, and takes a document that
+  arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before.
+  [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
+  and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
 - [ByteBlocks](text/byteblocks.puck) for a loop over all bytes of a text: blocks of 64 with the last one filled up, for
   `positions`, `look_up` and `pack`, and eight bytes as one number for texts that are shorter than a block.
-- [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, and [Pens](pens.puck)
-  for a record that is both written and read here, so that its order is said once.
+- [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, also numbers in
+  groups of 7 bits (LEB128), which [Supplies](collections/supplies.puck) writes, and [Pens](pens.puck) for a record
+  that is both written and read here, so that its order is said once.
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   a [reserve](memory/reserves.puck) for lists that die together and grow long,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
@@ -47,15 +56,27 @@ Which of two neighbours to take:
 - [OperatorRules](maths/operatorrules.puck) for what an expression with the operators can become, such as `x * 8` with
   `x << 3`. The compiler makes all code simpler by these rules, so nobody imports them to calculate. What a function
   gives, such as `gcd(a = a, b = 0) => a`, is an `identity` behind that function.
+- [Solver](maths/solver.puck) for whether bits can be such that some clauses hold: it gives the bits or a proof that there
+  are none, and `holds` reads that proof without any search. [Circuits](maths/circuits.puck) makes the gates of what is
+  worked out from numbers whose bits nobody knows, and finds where two ways give the same bit.
+- [Samples](maths/samples.puck) for what somebody measured several times: the middle, and between which two numbers it
+  lies.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
   by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck).
   [Lattices](maths/lattices.puck) gives a number for a place. For a test, `Chance.splitmix64` gives the numbers of
-  its cases and [Fnv](hashing/fnv.puck) one number for a long result.
+  its cases, a `Chance.Stream` one after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
+- For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
+  [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
+  [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
+- For results that last from one run of a program to the next, found by the digest of all that they follow from:
+  [KeptStores](kept/keptstores.puck) keeps in a pack what its last build asked for, and [KeptResults](kept/keptresults.puck) has one
+  file for many commands, from which the ones go that nobody took for the longest time. Neither opens a file.
+  [KeptDigests](kept/keptdigests.puck) gives their keys, and says of a file who wrote it and whether it is whole.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A queue holds 32, and two in which the same things wait have the same bytes and so the same hash. For that `pop`
   moves the others up. A ring has any size, in memory that its owner gives, and nothing in it moves. The call says what
@@ -75,11 +96,12 @@ Which of two neighbours to take:
   [Feels](hands/feels.puck) says what the device does. A program with a window of its own reads [Devices](hands/devices.puck).
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
   changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
-- [Sorts](collections/sorts.puck) for a stable order. `sort` takes a rule and room for as many elements again. If the
-  checker cannot prove that they fit, the call needs an `else`. With a supply, its `sort` takes that memory and
+- [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
+  the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
+  `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the
+  faster ones, and so is `sort_by_key` for keys with an ID each in rows of their own. If the
+  checker cannot prove that the elements fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
-  Where the order is that of numbers, `sort_numbers` and `sort_by_number` are faster, and so is `sort_by_key` for keys
-  with an ID each in rows of their own.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
 - For requests to services, [Exchanges](net/exchanges.puck) with [Jobs](net/jobs.puck); for who may send them,

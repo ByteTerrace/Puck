@@ -32,7 +32,7 @@ import PirText
 import Resources
 import Selection
 import Spans
-import Stores
+import KeptStores
 import Supplied
 import Swaps
 import Texts
@@ -265,7 +265,7 @@ export positional fn weave(
   m: &Pir.Module,
   roots: [u32],
   l: &Linker.Linker,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
   told: &Texts.Writer,
 ) -> bool {
   return weave_told(&c, &to, &m, roots, [], &l, &store, &told, Watch())
@@ -280,7 +280,7 @@ export positional fn weave_apart(
   roots: [u32],
   apart: [u32],
   l: &Linker.Linker,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
   told: &Texts.Writer,
 ) -> bool {
   return weave_told(&c, &to, &m, roots, apart, &l, &store, &told, Watch())
@@ -293,7 +293,7 @@ positional fn weave_told(
   roots: [u32],
   apart: [u32],
   l: &Linker.Linker,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
   told: &Texts.Writer,
   watch: Watch,
 ) -> bool {
@@ -301,7 +301,11 @@ positional fn weave_told(
   let holder = c.holder
   Supplied.run(&c, &to, &m)
   let _ = Swaps.run(&c, &to, &m)
-  Merged.keep(&c, &m, roots, false)
+  // Behind this the list of its functions is its own.
+  if not Merged.keep_shared(&c, &m, roots, false) {
+    let _ = is_sound(&c, &m, [], "making versions", &told)
+    return false
+  }
   if not is_sound(&c, &m, [], "making versions", &told) { return false }
   tell(watch, .versions)
   let stays: &[bool] = c.rows.zeros(m.symbols.count)
@@ -370,7 +374,13 @@ positional fn is_sound(c: &Edited.Code, m: &Pir.Module, calls: [[u32]], after: [
 /// Makes the file of the program. [who] says for Windows who it is, if it names a file, and [window] that it has
 /// windows of its own and no console. What [store] has of the code of its functions is not made again. Returns `none`
 /// and tells why where there is no such program. The file can be read until [close].
-export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores.Store, told: &Texts.Writer) -> &[u8]? {
+export fn write(
+  w: &Work,
+  who: &Resources.Identity,
+  window: bool,
+  store: &KeptStores.Store,
+  told: &Texts.Writer,
+) -> &[u8]? {
   w.put_exit()
   let is_upper = w.linker.target.upper and w.system != .web
   if is_upper and not w.put_guard(&told) { return none }
@@ -431,7 +441,7 @@ positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Wri
   let m = &w.merge.to
   let roots = stack([u32; 1])
   roots[0] = main
-  if not weave_told(&w.code, &w.made, &m, roots, [], &w.linker, stack(Stores.Store), &told, w.watch) { return none }
+  if not weave_told(&w.code, &w.made, &m, roots, [], &w.linker, stack(KeptStores.Store), &told, w.watch) { return none }
   tell(w.watch, .verified)
   let exports = stack([Wasm.Export(name = "entry", symbol = main)])
   let made = stack(Wasm.Made)

@@ -13,7 +13,7 @@ import Credentials
 import Dates
 import Entra
 import Jobs
-import JsonTexts
+import JsonTrees
 import Jwts
 import Lists
 import ManagedIdentities
@@ -143,7 +143,7 @@ positional fn by_tool(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Adm
 }
 
 // Runs [line] and reads the JSON that it prints into [d]. If it does not work, a second run says why.
-positional fn run(j: &Jobs.Job, s: &Setup, line: [u8], advice: [u8], missing: [u8], d: &JsonTexts.Document) -> bool {
+positional fn run(j: &Jobs.Job, s: &Setup, line: [u8], advice: [u8], missing: [u8], d: &JsonTrees.Tree) -> bool {
   let name = name_of(s.tool)
   let said: &[u8] = j.room.zeros(262144)
   let code = stack([u32; 1])
@@ -154,7 +154,7 @@ positional fn run(j: &Jobs.Job, s: &Setup, line: [u8], advice: [u8], missing: [u
   let text: [u8] = said[0..count] else ""
   // Some print a remark in front of the object.
   let open = first_position(for c in text where c == '{') else length(text)
-  if code[0] == 0 and d.read(Texts.trimmed(text[open..] else ""), &j.room) { return true }
+  if code[0] == 0 and d.read_from(Texts.trimmed(text[open..] else ""), &j.room) { return true }
   let more: &[u8] = j.room.zeros(262144)
   let size = Surroundings.run(j.room.joined([line, " 2>&1\0"]), &more, patience, code) else 0
   let told: [u8] = more[0..size] else ""
@@ -176,8 +176,8 @@ positional fn take(j: &Jobs.Job, s: &Setup, value: [u8], expires: u64, to: &Admi
   to.value = Secrets.lying(value)
   to.expires = expires
   if expires == 0 {
-    let claims = stack(JsonTexts.Document)
-    if Jwts.claims(&j, value, &claims) { to.expires = claims.number_of("exp") else 0 }
+    let claims = stack(JsonTrees.Tree)
+    if Jwts.claims(&j, value, &claims) { to.expires = claims.amount_of("exp") else 0 }
     if to.expires == 0 { to.expires = sat(j.now() + 300) }
   }
   return true
@@ -188,7 +188,7 @@ positional fn by_cli(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8], to: 
   let more = if tenant != "" then j.room.joined([" --tenant ", tenant])
       else if s.subscription != "" then j.room.joined([" --subscription \"", s.subscription, "\""])
       else ""
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   if not run(
     &j,
     &s,
@@ -200,7 +200,7 @@ positional fn by_cli(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8], to: 
     return false
   }
   // `expiresOn` is in the time of the machine, without its zone. The number is there since version 2.54.
-  return take(&j, &s, d.text_of("accessToken"), d.number_of("expires_on") else 0, &to)
+  return take(&j, &s, d.text_of("accessToken"), d.amount_of("expires_on") else 0, &to)
 }
 
 positional fn by_developer_cli(
@@ -221,7 +221,7 @@ positional fn by_developer_cli(
     j.room.push_all(&line, " --claims ")
     j.room.push_all(&line, Base64.encode(bytes = want.claims, to = &room, form = .plain) else "")
   }
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   if not run(&j, &s, line.used(), "azd auth login", "it is not installed", &d) { return false }
   return take(&j, &s, d.text_of("token"), Dates.read_rfc3339(text = d.text_of("expiresOn")) else 0, &to)
 }
@@ -265,7 +265,7 @@ positional fn by_powershell(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8
   }
   let room: &[u8] = j.room.zeros(Base64.encoded_length(length(units), .plain))
   let encoded = Base64.encode(bytes = units, to = &room, form = .plain) else ""
-  let d = stack(JsonTexts.Document)
+  let d = stack(JsonTrees.Tree)
   for i in 0..2 {
     let program = if s.program != "" then s.program else if i == 0 then "pwsh" else "powershell"
     let line = j.room.joined([program, " -NoProfile -NonInteractive -EncodedCommand ", encoded])
@@ -281,7 +281,7 @@ positional fn by_powershell(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8
       )
       continue
     }
-    return take(&j, &s, d.text_of("token"), d.number_of("until") else 0, &to)
+    return take(&j, &s, d.text_of("token"), d.amount_of("until") else 0, &to)
   }
   return false
 }
@@ -290,43 +290,43 @@ positional fn by_powershell(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8
 positional fn by_visual_studio(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8], to: &Admissions.Grant) -> bool {
   let folder = j.variable("LOCALAPPDATA")
   let path = j.room.joined([folder, "\\.IdentityService\\AzureServiceAuth\\tokenprovider.json"])
-  let list = stack(JsonTexts.Document)
+  let list = stack(JsonTrees.Tree)
   let text = j.file(path, 1 << 20) else ""
   let is_front = Texts.starts_with(text = text, front = "\u{FEFF}")
-  if folder == "" or not list.read(text[if is_front then 3 else 0..] else "", &j.room) {
+  if folder == "" or not list.read_from(text[if is_front then 3 else 0..] else "", &j.room) {
     return j.fail(.unavailable, ["Visual Studio: no installation of it was found"])
   }
   let all = list.member(0, "TokenProviders")
   var last: i64 = -1
   for _ in 0..16 {
     // The next one by its preference, the least number first.
-    var best = JsonTexts.nowhere
+    var best = JsonTrees.nowhere
     var least: i64 = greatest(i64)
     var at = list.first_of(all)
-    while at != JsonTexts.nowhere bound 1024 {
-      let preference = i64(list.number_at(list.member(at, "Preference")) else 0) else 0
+    while at != JsonTrees.nowhere bound 1024 {
+      let preference = i64(list.amount(list.member(at, "Preference")) else 0) else 0
       if preference > last and preference < least {
         least = preference
         best = at
       }
       at = list.next(all, at)
     }
-    if best == JsonTexts.nowhere { break }
+    if best == JsonTrees.nowhere { break }
     last = least
-    let program = list.text_at(list.member(best, "Path"))
+    let program = list.text(list.member(best, "Path"))
     if program == "" or any(for c in program { c == '"' or c == '%' or c < ' ' }) { continue }
     let line = stack(Lists.List(u8))
     for part in stack(["\"", program, "\""]) { j.room.push_all(&line, part) }
     let words = list.member(best, "Arguments")
     var word = list.first_of(words)
-    while word != JsonTexts.nowhere bound 64 {
-      let one = list.text_at(word)
+    while word != JsonTrees.nowhere bound 64 {
+      let one = list.text(word)
       if is_plain(one) { for part in stack([" ", one]) { j.room.push_all(&line, part) } }
       word = list.next(words, word)
     }
     for part in stack([" --resource ", resource]) { j.room.push_all(&line, part) }
     if tenant != "" { for part in stack([" --tenant ", tenant]) { j.room.push_all(&line, part) } }
-    let d = stack(JsonTexts.Document)
+    let d = stack(JsonTrees.Tree)
     if not run(&j, &s, line.used(), "a sign-in in Visual Studio", "its token provider is not there", &d) { continue }
     return take(&j, &s, d.text_of("access_token"), Dates.read_rfc3339(text = d.text_of("expires_on")) else 0, &to)
   }

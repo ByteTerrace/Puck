@@ -1,0 +1,8 @@
+/// A decimal can have more digits than any type keeps. It was refused as out of range from 65 bytes on.
+module LongDecimals
+
+const long: fixed64 = 0.12345678901234567890123456789012345678901234567890123456789012345678901234567890
+const zeros: fixed64 = 007.50
+const third: unit64 = 0.33333333333333333333333333333333333333333333333333333333333333333333333333333333
+
+example { raw(long) == 8091 and zeros == 7.5 and raw(third) == 1537228672809129301 }

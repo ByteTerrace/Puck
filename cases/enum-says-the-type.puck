@@ -1,0 +1,16 @@
+// The name of an enum in an argument is what says the type that a function leaves open. It was refused there as given by
+// the place, and without it nothing said the type.
+module EnumSaysTheType
+
+enum Colour: u8 { red = 3 green = 1 blue = 2 }
+
+fn same(a: T, b: T) -> bool where T in any { return a == b }
+
+positional fn one(a: T) -> T where T in any { return a }
+
+example {
+  same(a = Colour.red, b = Colour.red)
+  same(a = Colour.red, b = .red)
+  not same(a = .green, b = Colour.blue)
+  one(Colour.red) == .red
+}
