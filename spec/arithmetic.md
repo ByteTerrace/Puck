@@ -163,7 +163,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `crc32 h x` | Update raw `u32` CRC-32C state with `u64 x`, low byte first, without inversion. Start at `r = x xor h`. Repeat `r = (r >> 1) xor (if (r & 1) != 0 then 0x82F63B78 else 0)` 64 times. |
 | `hash a … s` | [Pack](../src/compiler/checker/hash_steps.puck) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From `h = s` (zero by default), apply [`h = MulCrc.fold_word(word, h)`](../src/std/hashing/mul_crc.puck) per word, including one zero word for empty input. Tables read only the high 32 bits. |
 | `bits.deposit a m`, `bits.extract a m` | For matching `u32` or `u64`, deposit sends bit `k` to the `k`th lowest set bit of `m`. Extract reverses the mapping. Other bits are zero. |
-| `add.carry a b c`, `sub.borrow a b c` | Return the low 64 bits of `a + b + c` or `a − b − c` and whether the result falls outside `u64`. Carry and borrow are `bool` in both directions. |
+| `add.carry a b c`, `sub.borrow a b c`, `mul.carry a b` | Return the low bits of `a + b + c`, `a − b − c` or `a × b` for two `u32`, `i32`, `u64` or `i64` of one type, and whether the exact result falls outside that type. Carry and borrow are `bool` in both directions. |
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |
 | narrowing (`wrap T`, `narrow T`) | `wrap T` keeps the low `w` bits (also emitted when a plain cast is proved in `T`'s range, `FIX06`); `narrow T` clamps to `[MIN, MAX]` (`sat(T(x))` in source) |
 

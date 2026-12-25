@@ -232,7 +232,8 @@ positional fn write_number(m: &Shell.Shell, w: &Layouts.Walk, to: &Lists.List(u8
       let signed: i64 = i64_of(low << shift) >> shift
       m.room.push_number(&to, signed)
     }
-    none, n8, n16, n32, n64, n128, s128, unit64, n256, s256, float16, float32, vector, array, record, pool, handle, named {
+    none, n8, n16, n32, n64, n128, s128, unit64, n256, s256, float16, float32, vector, array, record, pool, handle,
+        named {
       var is_large = false
       for k in 8..max(of.bytes, 8) { if (w.block[sat(at + k)] else 0) != 0 { is_large = true } }
       if not is_large {

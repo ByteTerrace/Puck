@@ -54,6 +54,7 @@ import Afresh
 import Asks
 import Bounds
 import Carriers
+import Carries
 import Checking
 import Closed
 import Earlier
@@ -1386,6 +1387,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Repeats.check(&c)
   if c.witness and c.goes_on() { Witnesses.write(&c) }
   Endings.all(&c)
+  Carries.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
   d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)

@@ -107,7 +107,7 @@ positional fn is_ground(c: &Checking.Checking, up: [u32], script: u32, node: u32
     let is_last = c.tree.node(at).next == c.tree.node(over).next
     let goes = kind == .Block
         or (kind == .Match and not is_first)
-        or ((kind == .Arm or kind == .Script) and c.kind(at) == .Block)
+        or ((kind == .Arm or kind == .Otherwise or kind == .Script) and c.kind(at) == .Block)
         or ((kind == .If or kind == .Until) and not is_first)
         or ((kind == .For or kind == .While) and is_last)
     if not goes { return false }

@@ -1,0 +1,10 @@
+// Missing: `match` takes no text, such as `"tick"`.
+module Words
+fn kind(word: [u8]) -> u32 {
+  // says T030 placeholder
+  match word {
+    "tick" { return 1 }
+    "state" { return 2 }
+    else { return 0 }
+  }
+}
