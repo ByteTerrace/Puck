@@ -355,7 +355,7 @@ positional fn find(m: &Shell.Shell, h: &Replays.History, field: [u8], to: &Locat
 // The identity and the ticks of the recording in [tape].
 positional fn read_tape(m: &Shell.Shell, tape: [u8], to: &Identities.Identity) -> [u8] {
   let bytes = m.read(tape) else {
-    let _ = refuse(&m, ["cannot read `", tape, "`"])
+    let _ = Workspace.cannot(&m, "read", tape)
     return ""
   }
   if not Identities.is_recording(bytes = bytes) {

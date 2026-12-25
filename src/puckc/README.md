@@ -234,9 +234,16 @@ code of puckc that tries them, and the processor. A block that fails is never ke
 or a step that asks for the processor or the time, has no key and is tried each time, and so are cases.
 
 The prover and what tries blocks are [parts of puckc](../compiler/own_code.puck): the linker puts a digest of the code
-that each reaches into the program. So a new puckc proves and tries again only what the change can matter for. One that
-an older puckc linked, which does not know of these digests, takes its whole program in their place. `link` lists with
-`PUCK_KEPT=1` which modules each digest is of.
+that each reaches into the program. So a new puckc proves and tries again only what the change can matter for. `link`
+lists with `PUCK_KEPT=1` which modules each digest is of.
+
+Which compiler a puckc is, for all else that it keeps, the linker puts there too: the digest of the whole program as it
+is without that. No command reads its own file for it, since `puckc seed` can put another puckc in that place while one
+starts, and what the old one keeps would then count as made by the new one. So a copy, a link to it and one that was
+moved aside are the same compiler. A file that somebody changes after the link still takes itself for what was linked,
+so change the sources and link again instead.
+A puckc that was linked by one without this knows no name for itself. It keeps nothing, takes nothing that others kept,
+and `check --each` does not start. What it links knows itself.
 
 A checkout has the `lines` of the library and of puckc beside the [seed](../../bootstrap/seed/README.md), so a folder
 with nothing in it does not have to prove them. No command writes there but `seed`.

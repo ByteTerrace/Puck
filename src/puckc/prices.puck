@@ -128,7 +128,7 @@ positional fn say(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, home
   if keeps {
     let to = m.room.joined([home, board])
     if not m.write(to, p.text.used()[0..text] else "", false) {
-      return Workspace.refuse(first = "cannot write `", second = to, third = "`")
+      return Workspace.cannot(&m, "write", to)
     }
   }
   return 0

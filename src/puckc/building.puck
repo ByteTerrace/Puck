@@ -264,7 +264,7 @@ positional fn say_modules(m: &Shell.Shell, b: &Builds.Build, first: u32) {
 export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8]) -> bool {
   let path = m.room.joined([out, "/w/", world])
   if m.write(path, m.room.joined([m.room.hex(digest), "\n"]), false) { return true }
-  let _ = Workspace.refuse(first = "cannot write `", second = path, third = "`")
+  let _ = Workspace.cannot(&m, "write", path)
   return false
 }
 

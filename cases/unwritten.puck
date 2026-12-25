@@ -1,0 +1,13 @@
+// A command that cannot write says why: here a folder lies where the program should go.
+
+// puckc link --platform windows --out out/each fails "cannot write `out/each`: it is a folder"
+// puckc link --platform linux --out out/each fails "cannot write `out/each`: it is a folder"
+
+// Neither can it read one, and it asks for no memory first: on Linux a folder can say that it is larger than any memory.
+// puckc rename all @out/each fails "cannot read `out/each`: it is a folder"
+
+// It says the whole path, also of more than a thousand bytes.
+// puckc link --platform windows --out out/a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-a-long-name-end fails "a-long-name-end`: its path is too long"
+raw module Unwritten
+
+entry(start: ptr) -> u32 { return 0 }

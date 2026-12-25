@@ -34,9 +34,12 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var asked: [u8] = ""
   var is_listing = false
   var is_upper = false
+  var is_called = false
   for one in words {
     if one.text == "--code" {
       is_listing = true
+    } else if one.text == "--called" {
+      is_called = true
     } else if one.text == "--upper" {
       is_upper = true
     } else if asked == "" and (one.text[0..2] else "") != "--" {
@@ -48,11 +51,12 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
   }
   if asked == "" { return Usage.tell("ask") }
+  if is_called and not is_listing { return Usage.unknown(command = "ask", option = "--called") }
   if is_listing {
     let all = stack(Lists.List(Shell.Path))
     m.room.push(&all, Shell.Path(text = asked))
     m.room.push_all(&all, paths.used())
-    return Estimates.listing(&m, all.used(), is_upper)
+    return Estimates.listing(&m, all.used(), is_upper, is_called)
   }
   let a = stack(Answers.Answer)
   if not a.open(&m, paths.used()) { return 1 }

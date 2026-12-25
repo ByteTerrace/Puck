@@ -302,7 +302,7 @@ const lines: [Line] = [
     false,
     "                                          Use a module name such as Chance to list its exports in source order."
   ),
-  ("ask", false, "puckc ask <Module.function> --code [--upper] [<path>...]"),
+  ("ask", false, "puckc ask <Module.function> --code [--called] [--upper] [<path>...]"),
   (
     "ask",
     false,
@@ -323,7 +323,21 @@ const lines: [Line] = [
     false,
     "                                          one of the standard library. --upper compiles for the upper target (Zen 4) and"
   ),
-  ("ask", false, "                                          estimates timing on Zen 4."),
+  (
+    "ask",
+    false,
+    "                                          estimates timing on Zen 4. --called shows the code that the function has in a program"
+  ),
+  (
+    "ask",
+    false,
+    "                                          that calls it, where a struct of 64 bytes or more goes by its address. It leaves out what"
+  ),
+  (
+    "ask",
+    false,
+    "                                          one caller alone would change: constants, and code that goes into it."
+  ),
   ("rename", false, "puckc rename <name> <new> [<path>... [--and <path>...]...]"),
   (
     "rename",

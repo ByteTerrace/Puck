@@ -27,13 +27,15 @@ fn command(start: ptr) -> u32 {
   if not m.open(start = start) { return refuse("the system gives no memory", "", "") }
   let home = Phrases.home(&m)
   let list_path = m.room.joined([home, "/src/bindings/vulkan/engine.txt"])
-  let text = m.read(list_path) else { return refuse("cannot read `", list_path, "`: run this in the checkout") }
+  let text = m.read(list_path) else {
+    return refuse("cannot read `", list_path, m.room.joined(["`: ", m.why(), ". Run this in the checkout"]))
+  }
   let items = stack(Lists.List(Wrappers.Item))
   if not Wrappers.list(&m, text, &items) { return 1 }
   var wanted: [u8] = ""
   for one in items.used() { if one.kind == "registry" { wanted = one.name } }
   let paths = stack(Lists.List(Shell.Path))
-  let words = m.arguments()
+  let words = m.arguments() else { return 2 }
   if length(words) > 0 {
     m.room.push(&paths, words[0])
   } else {
@@ -68,7 +70,9 @@ positional fn written(m: &Shell.Shell, path: [u8], text: [u8], from: [u8]) -> u3
   if let said = file.mistakes[0] {
     return refuse("wrote no Puck: ", m.room.joined(["line ", m.room.decimal(Texts.line_of(text, said.start))]), "")
   }
-  if not m.write(path, file.text, false) { return refuse("cannot write `", path, "`") }
+  if not m.write(path, file.text, false) {
+    return refuse("cannot write `", path, m.room.joined(["`: ", m.why()]))
+  }
   let lines = count(for c in file.text where c == '\n')
   Shell.say(m.room.joined(["wrote ", path, ", ", m.room.decimal(lines), " lines, from ", from, "\n"]))
   return 0

@@ -653,7 +653,12 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
     if core.data != 0 { let _ = free(&s, core.data, done, 1) }
     // Zen 4 stores 64 bytes in four steps of its two units.
     let takes = if i.size == 64 then 4 else if core.upper or not is_vector then 1 else apart_for(&s, &place)
-    let left = free(&s, core.stores, max(start, address_at), takes)
+    var from = max(start, address_at)
+    // Zen 2 has a unit for the addresses of stores, which takes no index. Such a store has one of those that load, but
+    // where the instruction loads from there too, that was done with the load.
+    let indexed = i.memory and i.index != Instructions.no_register and uses & .rm_in == .nothing
+    if indexed and core.indexed != 0 { from = free(&s, core.indexed, from, 1) }
+    let left = free(&s, core.stores, from, takes)
     done = max(done, wrap(left + 1))
     whole = done
   }
@@ -870,6 +875,26 @@ example {
       0x24, 0xF0, 0x48, 0x8B, 0x54, 0x24, 0xE0
     ],
     231,
+  )
+}
+
+// Stores with an index and without beside loads, timed on a Steam Deck on 2026-12-25.
+example {
+  // `mov rdx, [rsp-64]` twice and `mov [rdi], rax`, all of it twice
+  took_about(
+    [
+      0x48, 0x8B, 0x54, 0x24, 0xC0, 0x48, 0x8B, 0x54, 0x24, 0xC0, 0x48, 0x89, 0x07, 0x48, 0x8B, 0x54, 0x24, 0xC0, 0x48,
+      0x8B, 0x54, 0x24, 0xC0, 0x48, 0x89, 0x07
+    ],
+    20,
+  )
+  // The same with `mov [rdi+8*rcx], rax`
+  took_about(
+    [
+      0x48, 0x8B, 0x54, 0x24, 0xC0, 0x48, 0x8B, 0x54, 0x24, 0xC0, 0x48, 0x89, 0x04, 0xCF, 0x48, 0x8B, 0x54, 0x24, 0xC0,
+      0x48, 0x8B, 0x54, 0x24, 0xC0, 0x48, 0x89, 0x04, 0xCF
+    ],
+    30,
   )
 }
 

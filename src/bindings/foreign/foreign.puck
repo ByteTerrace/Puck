@@ -52,14 +52,14 @@ fn command(start: ptr) -> u32 {
   let home = Phrases.home(&m)
   let list = m.room.joined([home, "/src/bindings/foreign/pairs.txt"])
   let text = m.read(list) else {
-    Models.told(&m, ["cannot read `", list, "`: run this in the checkout"])
+    Models.told(&m, ["cannot read `", list, "`: ", m.why(), ". Run this in the checkout"])
     return 2
   }
   let w = stack(Work)
   if not Pairs.read(&m, text, &w.pairs) { return 2 }
   var linux: [u8] = if Shell.system == "win" then "" else "/"
   var is_all = false
-  let words = m.arguments()
+  let words = m.arguments() else { return 2 }
   for i in 0..length(words) {
     if words[i].text == "--all" { is_all = true }
     if words[i].text == "--linux" { linux = (words[i + 1] else Shell.Path()).text }

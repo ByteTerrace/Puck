@@ -120,6 +120,28 @@ export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
   return b.weave(&m, roots, separate, &nothing) and b.link(&by, &m, roots, &nothing)
 }
 
+/// Makes the code of the function [symbol] of [m] as a program has it that calls it, with that of all that it reaches:
+/// a struct of many words comes by its address, and such a one goes back to where the caller says (`Blocks`). [make]
+/// has a root of its own keep what `spec/abi.md` says. No caller is known, so nothing is known of what one hands over,
+/// and the function goes into none. [r] has the rows of [m]. Returns `false` too for a function that is given
+/// functions.
+export positional fn make_called(
+  b: &Bench,
+  by: &Pages.System,
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  symbol: u32,
+) -> bool {
+  let f = Pir.function(of = &m, symbol = symbol) else { return false }
+  if f.takes.count != 0 { return false }
+  let caller = Pir.find(of = &m, name = put_caller(&r, &m, f)) else { return false }
+  let nothing = stack(Stores.Store)
+  let told = stack(Texts.Writer(to = &b.why))
+  let is_done = Programs.weave_apart(&b.code, &b.made, &m, [caller], [symbol], &b.linker, &nothing, &told)
+  b.why_bytes = told.used
+  return is_done and b.link(&by, &m, [caller], &nothing)
+}
+
 /// Works out the calls of [m] whose arguments are known, as [Images.make] does before all else for the code of a world.
 export positional fn work_out(b: &Bench, m: &Pir.Module) {
   Supplied.run(&b.code, &b.made, &m)

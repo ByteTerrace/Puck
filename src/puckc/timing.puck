@@ -156,7 +156,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if not keep { return if slower == 0 then 0 else 1 }
   if not m.write(file, written.used(), false) {
-    return Workspace.refuse(first = "cannot write `", second = file, third = "`")
+    return Workspace.cannot(&m, "write", file)
   }
   return 0
 }

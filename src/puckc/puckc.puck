@@ -52,7 +52,7 @@ fn command(start: ptr) -> u32 {
   }
   let kept = stack(Commands.Kept)
   Commands.begin(&m, &kept)
-  let all = m.arguments()
+  let all = m.arguments() else { return 2 }
   let rest = stack(Lists.List(Shell.Path))
   if not put_rest(&m, all, &rest) { return 2 }
   let code = done(&m, (all[0] else Shell.Path(text = "help")).text, rest.used())
@@ -88,7 +88,13 @@ positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(She
     }
     folder = next
   }
-  if folder != "" { m.shared = m.whole(folder) }
+  if folder != "" {
+    m.shared = m.whole(folder)
+    if length(m.shared) > Shell.longest {
+      let _ = Workspace.refuse(first = "the path of the folder of `--kept-at` is too long", second = "", third = "")
+      return false
+    }
+  }
   return true
 }
 

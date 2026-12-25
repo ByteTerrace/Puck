@@ -105,7 +105,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push(&all, '\n')
     }
     if m.write(file, all.used(), false) { return if takes_saves then 0 else 1 }
-    return Workspace.refuse(first = "cannot write `", second = file, third = "`")
+    return Workspace.cannot(&m, "write", file)
   }
   if differ != 0 { return 1 }
   Shell.say("all ")
