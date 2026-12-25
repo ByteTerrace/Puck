@@ -12,6 +12,7 @@ foreign sysv "gpu" {
   fn made(which: u32) -> u32
   fn next(to: ptr) -> u32
   fn draw(frame: ptr)
+  fn release()
 }
 foreign sysv "page" {
   fn use_keys(names: ptr, count: u64, wishes: u32)
@@ -40,6 +41,7 @@ foreign sysv {
   fn to_made(which: u32) -> u32 { return made(which = which) }
   fn to_next(to: ptr) -> u32 { return next(to = to) }
   fn to_draw(frame: ptr) { draw(frame = frame) }
+  fn to_release() { release() }
   fn to_keys(names: ptr, count: u64, wishes: u32) { use_keys(names = names, count = count, wishes = wishes) }
   fn to_write_at(place: u32, height: u32) { write_at(place = place, height = height) }
   fn to_feel(pad: u32, motors: u32) { feel(pad = pad, motors = motors) }
@@ -59,6 +61,7 @@ foreign sysv {
         else if own == "made" then address(to_made)
         else if own == "next" then address(to_next)
         else if own == "draw" then address(to_draw)
+        else if own == "release" then address(to_release)
         else if own == "use_keys" then address(to_keys)
         else if own == "write_at" then address(to_write_at)
         else if own == "feel" then address(to_feel)

@@ -1,5 +1,5 @@
-/// Operating-system contract used by the node and GPU, implemented per platform under src/os/linux, src/os/win, and
-/// src/os/headless.
+/// Operating-system contract used by the node and GPU, implemented per platform under src/os/linux, src/os/win and
+/// src/os/web, and by src/os/headless.puck.
 ///
 /// Every call taking an os buffer shares the same caller-owned 65,536-byte buffer, zero-initialized before [open]. Only
 /// one thread calls these functions, except [surface] and [last_refresh].
@@ -21,6 +21,9 @@ interface Os platform {
   /// The [Wishes.Wishes] at [wishes], or null, say what the program in the window asks of the system, such as to have
   /// the mouse for itself, and what the pads are to do.
   fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool
+  /// Waits as long as this system may be left alone between two calls of [pump]: until it says that something happened,
+  /// or some milliseconds where it has to be asked.
+  fn rest(host: Host, os: &[u8; 65536])
   /// Returns the window's client-area size in pixels, with width in the high 32 bits and height in the low 32 bits.
   fn size(os: [u8; 65536]) -> u64
   /// Closes the window and input devices. Call only after nothing renders to the window anymore.
