@@ -61,6 +61,7 @@ export enum Does: u8 {
   race = 17         // or writes it by both names in each turn of a loop.
   few = 18          // Goes over the first few of a view and changes some, with a read of one of them before and after.
   keep = 19         // Writes one place in each turn of a loop, in one of [keeps] ways, next to other reads and writes.
+  borrow = 20       // Calls a function of its own that reads rows of its frame through a view that it chose before.
 }
 
 // The steps from the next one up to [mid] belong to it, and those from there to [end] to its `else`.
@@ -144,6 +145,7 @@ export struct Program {
   // The model
   cell: [u64; 192]
   gave: u32
+  own_ones: Sheets.Sheet    // The functions of [Does.borrow].
   body: Sheets.Sheet
   sheet: Sheets.Sheet
 }
@@ -235,7 +237,7 @@ positional fn draw_word(p: &Program) -> Place {
 
 positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 6 bound 100000 {
   let group = p.drawn.open()
-  let q = p.drawn.below(50)
+  let q = p.drawn.below(52)
   // The second and the third function are called in loops, so they have none within another.
   let is_deep = level >= 2 or (p.own != 0 and p.is_in_loop)
   let does: Does = if q < 8 then .put
@@ -257,7 +259,8 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 6 bound 100000 {
       else if q < 40 then .either
       else if q < 42 then (if is_deep then .either else .race)
       else if q < 44 then .few
-      else (if is_deep then .add else .keep)
+      else if q < 50 then (if is_deep then .add else .keep)
+      else .borrow
   let at = p.room.put(&p.steps, Step(does = does))
   let one = stack(Step)
   one.does = does
@@ -294,6 +297,10 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 6 bound 100000 {
     one.second = if p.drawn.is_so(50) then one.view else draw_view(&p)
     one.value = Value(n = p.drawn.below(6))
     one.place = Place(base = one.view, n = p.drawn.below(8))
+  } else if does == .borrow {
+    one.view = draw_view(&p)
+    one.value = draw_value(&p)
+    one.other = Value(n = p.drawn.below(6))
   } else if does == .keep {
     one.view = draw_view(&p)
     one.bytes = match p.drawn.below(3) { 0 { .y } 1 { .p_small } else { .q_small } }
@@ -631,6 +638,18 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
     }
     sweep { write_sweep(&p, one) }
     keep { write_keep(&p, one, at) }
+    borrow {
+      let r = one.other.n % locals
+      to.count("r", r)
+      to.count(" = own", at)
+      to.put("(given = ")
+      put_base(&p, one.view)
+      to.put(", n = wrap(u32(")
+      put_value(&p, one.value)
+      to.count(")), big = r", r)
+      to.put(" % 4 != 0)\n")
+      write_own(&p, one, at)
+    }
     either {
       put_both_reads(&p, one, 0, level)
       let whole = one.place
@@ -847,6 +866,46 @@ positional fn write_keep(p: &Program, one: Step, at: u32) {
   to.put("\n")
 }
 
+// How a function chooses a view of the rows `a` and `b` of its frame, and how it reads there. Nothing behind the choice
+// names a row, so only who follows the address knows how long the frame has to stand. What lies below the stack pointer is
+// nearly always whole, so a wrong result shows only where something writes there.
+const choice_texts: [[u8]] = [
+  "    let v: [u32] = if which == 0 then a else b\n",
+  "    var v: [u32] = given\n    if which == 1 { v = a[n % 8..] } else if n % 8 > 4 { v = b }\n",
+  "    let two = stack(Rows(a = a, b = b, which = which))\n    let v = chosen(o = &two, deep = 1)\n",
+  "    let v: [u32] = if which == 0 then a[2..7] else b[1..8]\n",
+  "    var v: [u32] = b\n    if n % 3 == 0 { v = a } else if which == 0 { v = given }\n",
+]
+const read_texts: [[u8]] = [
+  "    if length(v) > 3 { made = wrap(v[1] * 3 + v[3]) }\n",
+  "    for x in v { made = wrap(made * 31 + x) }\n",
+  "    if length(v) > 0 { made = wrap(v[length(v) - 1] * 7 + v[0]) }\n",
+]
+positional fn choice_of(one: Step) -> u32 { return one.n % 6 }
+positional fn read_of(one: Step) -> u32 {
+  return if choice_of(one) == 0 or choice_of(one) == 3 then 1 else (one.n / 6) % 3
+}
+
+positional fn write_own(p: &Program, one: Step, at: u32) {
+  let to = &p.own_ones
+  to.count("fn own", at)
+  to.put("(given: [u32], n: u32, big: bool) -> u64 {\n")
+  to.count("  var made: u32 = ", one.other.n)
+  to.put("\n  if big {\n")
+  if choice_of(one) == 5 {
+    to.put("    let rows = stack([Part; 4])\n    rows[1].x = n\n    rows[2].x = 3\n    let o = &rows[n % 4]\n")
+    to.put("    turn_part(o = &o, by = n, deep = 1)\n    turn_part(o = &rows[1], by = 5, deep = 1)\n")
+    to.put("    made = wrap(o.x * 3 + u32(o.y))\n")
+  } else {
+    to.put("    let a = stack([u32; 8])\n    let b = stack([u32; 8])\n    let _ = put_row(to = &a, by = n, deep = 1)\n")
+    to.count("    let which = put_row(to = &b, by = wrap(n + ", one.other.n)
+    to.put("), deep = 1)\n")
+    to.put(choice_texts[choice_of(one)] else "")
+    to.put(read_texts[read_of(one)] else "")
+  }
+  to.put("  }\n  return wrap(made * 5)\n}\n")
+}
+
 positional fn small_of(one: Step) -> Place {
   return Place(base = if one.to == .p then .p_small else .q_small, n = one.value.n)
 }
@@ -919,6 +978,21 @@ fn byte_at(v: [u8], i: u64) -> u64 { return u64(v[i] else 9) }
 fn past_at(v: [u32], i: u64, deep: u32 in 0..2) -> u64 depth deep + 1 {
   if deep > 0 { return past_at(v = v, i = i, deep = deep - 1) }
   return u64(v[i] else 9)
+}
+struct Rows { a: [u32] b: [u32] which: u32 }
+fn chosen(o: &Rows, deep: u32 in 0..2) -> [u32] depth deep + 1 {
+  if deep > 0 { return chosen(o = &o, deep = deep - 1) }
+  return if o.which == 0 then o.a else o.b
+}
+fn put_row(to: &[u32; 8], by: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return put_row(to = &to, by = by, deep = deep - 1) }
+  for i: u32 in 0..8 { to[i] = wrap(by * 7 + i) }
+  return by & 1
+}
+fn turn_part(o: &Part, by: u32, deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 { turn_part(o = &o, by = by, deep = deep - 1) }
+  o.y = wrap(u8(o.x * 3 + by))
+  o.x = wrap(o.x + by)
 }
 fn seen_part(h: u32, o: &Part) -> u32 { return with(h = with(h = with(h = h, x = o.x), x = o.y), x = o.z) }
 fn seen(w: &World) -> u32 {
@@ -1006,6 +1080,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.steps = Lists.List(memory = [])
   p.sheet.begin(room)
   p.body.begin(room)
+  p.own_ones.begin(room)
   p.is_far = not p.drawn.is_so(25)
   p.spread = 1 + p.drawn.below(50)
   p.start = p.drawn.below(50)
@@ -1034,6 +1109,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.sheet.count(" + ", p.start)
   p.sheet.count(") % ", p.under)
   p.sheet.put(" }\n")
+  p.sheet.put(p.own_ones.text.used())
   p.sheet.put(p.body.text.used())
   draw_calls(&p)
   p.sheet.put(if p.is_far then "example { far(o = 0, deep = 1) == 0 }\n" else "example { all(o = 0) == 0 }\n")
@@ -1331,6 +1407,10 @@ positional fn run_step(
     copy_part { copy(&p, part_of(&n, one.to), part_of(&n, one.from), 3) }
     sweep { run_sweep(&p, &n, one) }
     keep { run_keep(&p, &n, one) }
+    borrow {
+      let r = one.other.n % locals
+      n.held[r] = run_own(&p, view_of(&n, one.view), wrap(u32(work(&p, &n, one.value))), n.held[r] % 4 != 0, one)
+    }
     either {
       add_read(&p, &n, one.n, one.other.one, 0)
       if n.held[one.n % locals] % 2 == (one.n / 3) % 2 { write(&p, &n, one.place, work(&p, &n, one.value)) }
@@ -1512,4 +1592,69 @@ positional fn run_keep(p: &Program, n: &Names, one: Step) {
       }
     }
   }
+}
+
+// What the function that [write_own] writes returns.
+positional fn run_own(p: &Program, given: View, n: u32, big: bool, one: Step) -> u64 {
+  var made: u32 = one.other.n
+  let form = choice_of(one)
+  if big and form == 5 {
+    let x = stack([u32; 4])
+    let y = stack([u32; 4])
+    x[1] = n
+    x[2] = 3
+    let at = n % 4
+    // Each call does it twice, once in the call of itself.
+    for k in 0..4u32 {
+      let to = if k < 2 then at else 1
+      let by = if k < 2 then n else 5
+      y[to] = wrap(x[to] * 3 + by) & 255
+      x[to] = wrap(x[to] + by)
+    }
+    made = wrap(x[at] * 3 + y[at])
+  } else if big {
+    let other = wrap(n + one.other.n)
+    let which = other & 1
+    let row = stack([u32; 80])
+    var count: u32 in 0..=80 = 0
+    // From which number the row counts on: of `a`, of `b`, or it is the one that is given.
+    var by = n
+    var from: u32 = 0
+    count = 8
+    var is_given = false
+    match form {
+      0, 2 { by = if which == 0 then n else other }
+      1 {
+        if which == 1 {
+          from = n % 8
+          count = 8 - n % 8
+        } else if n % 8 > 4 {
+          by = other
+        } else {
+          is_given = true
+        }
+      }
+      3 {
+        by = if which == 0 then n else other
+        from = if which == 0 then 2 else 1
+        count = if which == 0 then 5 else 7
+      }
+      else {
+        if n % 3 != 0 {
+          by = other
+          is_given = which == 0
+        }
+      }
+    }
+    if is_given { count = given.count }
+    for i: u32 in 0..count {
+      row[i] = if is_given then wrap(u32(p.cell[wrap(given.first + i)] else 0)) else wrap(by * 7 + from + i)
+    }
+    match read_of(one) {
+      0 { if count > 3 { made = wrap(row[1] * 3 + row[3]) } }
+      1 { for x in row[0..count] { made = wrap(made * 31 + x) } }
+      else { if count > 0 { made = wrap(row[count - 1] * 7 + row[0]) } }
+    }
+  }
+  return wrap(made * 5)
 }

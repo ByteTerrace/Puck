@@ -20,7 +20,7 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `choices` | Have a `match` or an `if` inside sums and products, whose ways can fail, with one `else` around it all. Each says the same in both spellings |
 | `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends. About one program in 9,000 is refused with `R016` |
 | `rows` | Go over views of 0 to 200 elements in larger buffers, and in one of seven programs of up to 2,400: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two; shift and turn them by a count of their own, turn their bytes and bits round, halve sums, divide by constants. In half of them a `property` hands the same functions views at either end of a page |
-| `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch |
+| `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch; write one place in each turn of a loop; read rows of the frame through a view that was chosen, joined, or given back by a call |
 
 ## A model that shares a fault with the compiler
 
@@ -188,6 +188,27 @@ that is raw throughout is blind to the passes that remember what memory holds.
 | A store under a mask forgets nothing, or counts as whole | No |
 | A loop that writes by both names keeps what it held | No |
 | A read goes in front of a loop that may have no turn | No: it shows only where a page is missing |
+
+In 6,000 programs `shared` finds these in [what a loop holds in a register](../compiler/keeps.puck):
+
+| Planted | Found |
+|---|---|
+| The store behind the loop is left out | 256 |
+| Two addresses never lead to the same place | 216 |
+| What the two sides of a branch leave changes places | 80 |
+| The second side of a branch goes on from what the first one left | 77 |
+| Nobody asks whether two of the held places are one | 67 |
+| A place is held though a call stands in the loop | 10 |
+| Of a row that is gone over downwards, the wrong end is asked for | 9 |
+| The last element does not count where it is asked whether a row lies apart | Seldom: 3 |
+| An address is read in front of the loop though a turn writes it | Seldom: 2. `turns` finds 437 in 3,000 |
+| A place is held though no turn may come to it | Seldom: 1, where a view has no memory |
+| A place is held though something reads or writes a part of it, or a limit of an index is taken for one less | No |
+
+A function that gives its frame back too early reads below the stack pointer. What lies there is nearly always
+whole, so such a program gives what it should. It takes something that writes there: under a program that overwrites
+1 KiB below the stack pointer before each instruction, about one in 30 programs of `shared` was wrong with a compiler that
+had this fault, and none without.
 
 `choices` was made for two faults that people found: a way that was not taken read an element or
 divided all the same, and a choice took the operand of its other way. The interpreter gave the same wrong
