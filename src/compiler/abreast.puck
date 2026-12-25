@@ -3994,6 +3994,82 @@ positional fn blocks(
   b.to = around
 }
 
+// How many steps behind a copy a load still meets a store through a mask, and through how many branches it is looked
+// for. The wait is over some 17 to 20 cycles behind the store.
+const soon: u32 = 40
+const ways_followed: u32 = 6
+
+// Whether fewer numbers than a block has are better copied by short forms than through a mask, on the upper target. A
+// Steam Machine timed both (2026-12-25), each with its loop: a copy through a mask takes 4 cycles whatever its length,
+// but a load from the 64 bytes behind its address waits 17 more until the store is done, also for bytes that the mask
+// leaves out. The short forms take 4 where their length is foreseen, and 19 where it is drawn anew each time. So they
+// are right where every count that can come takes the same one, and where something close is loaded right behind.
+positional fn is_brief(c: &Edited.Code, l: &Apart.Loop, b: &Block, ends: Bounds.Range, most: i64) -> bool {
+  let bytes = clamp(i64(b.bytes), 1, 8)
+  let fewest = clamp(sat(ends.low.near() + 1), 1, 1 << 40) * bytes
+  let longest = clamp(min(sat(ends.high.near() + 1), most), 1, 1 << 40) * bytes
+  if any(for one in few_bytes where one > b.bytes { fewest >= one and longest <= 2 * i64(one) }) { return true }
+  let to = first(for one in l.accesses.used() where one.writes) else { return false }
+  return loads_close(&c, &l, to, c.place(l.at).after, c.place(l.at).region, soon, ways_followed)
+}
+
+// Whether a load that may lie close behind the address of [to] comes on a way that goes on at the step [at] of the
+// region [region], within [left] steps and past no loop or call.
+positional fn loads_close(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  to: Apart.Access,
+  at: u32,
+  region: u32,
+  left: u32 in 0..=soon,
+  ways: u32 in 0..=ways_followed,
+) -> bool depth ways_followed + 1 bound 65536 {
+  var here = at
+  var within = region
+  for _ in 0..left {
+    if here == nowhere {
+      // What ends a region goes on behind its branch, or with the next turn of its loop.
+      let owner = (c.regions.get(within) else Pir.Region(owner = nowhere)).owner
+      if owner == nowhere { return false }
+      here = if c.step(owner).op == .loop then c.ends(within).first else c.place(owner).after
+      if c.step(owner).op != .loop { within = c.place(owner).region }
+      continue
+    }
+    let step = c.step(here)
+    if step.op == .loop or step.op.within(.call, .split) or step.op == .leave or step.op == .fault { return false }
+    if (step.op == .load or step.op == .load_lanes) and is_close(&c, &l, to, here) { return true }
+    if step.op == .branch and ways != 0 {
+      let after = c.place(here).after
+      for side in stack([step.region, step.other]) {
+        if side == 0 {
+          if loads_close(&c, &l, to, after, within, left, ways - 1) { return true }
+        } else if loads_close(&c, &l, to, c.ends(side).first, side, left, ways - 1) {
+          return true
+        }
+      }
+      return false
+    }
+    here = c.place(here).after
+  }
+  return false
+}
+
+// Whether the load [at] can read from the 64 bytes behind the first address of [to]. Two buffers of the frame lie beside
+// each other, and so may what two references of a caller lead to. What an address leads to that was loaded lies
+// elsewhere.
+positional fn is_close(c: &Edited.Code, l: &Apart.Loop, to: Apart.Access, at: u32) -> bool {
+  let from = l.address(&c, c.read_at(at, 0), false)
+  let one = c.step(c.maker(to.whole.base)).op
+  let other = c.step(c.maker(from.base)).op
+  if to.whole.base == from.base {
+    let gap = l.sum(&c, from, to.whole, -1)
+    return gap.terms.count != 0 or (gap.plus < 64 and gap.plus > -64)
+  }
+  if one == .stack { return other == .stack }
+  let given = c.maker(to.whole.base) == nowhere
+  return given and c.maker(from.base) == nowhere
+}
+
 // Where a loop with masks begins its blocks, whose last turn is [last]: at the turn [first], or where it is long and
 // stores at the first one whose store begins at a multiple of 32 bytes. A store of 64 bytes takes Zen 4 3 cycles in
 // place of 2 where it begins anywhere else, and a long row 183 in place of 146 (a Steam Machine, 2026-12-25).
@@ -4083,12 +4159,12 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   c.room.push_all(&starts, c.reads(at))
   if b.from != 0 { begin_alone(&c, &l, &b, front, &starts) }
   let usual = step.mean - 1
-  // A store through a mask writes no more than its lanes, but what is loaded soon from the 64 bytes there waits until it
-  // is done. So fewer numbers than a block has are copied or stored without one.
+  // A copy or a fill of less than a block goes through a mask, or by short forms that touch no other bytes ([is_brief]).
   let is_short = not known
       and not stays
       and (copies(&c, &l, &b) or fills(&c, &l, &b))
       and last_is(&c, &l, &b, .less, 1) != nowhere
+      and is_brief(&c, &l, &b, ends, most)
   let ways = part_ways(&c, &l, &b, known, if is_short then width else enough, most, 0)
   let laned = ways.laned
   b.to = laned
