@@ -281,7 +281,7 @@ Desks.pressed                                   0.57                0.57        
 Desks.touch                                     11.7                11.7                -
 Desks.with_key                                  8.00                8.00                -
 Devices.contact_code                            0.86                0.86                -
-Devices.desk_of                                 24429.1             37905.7             guess
+Devices.desk_of                                 24432.6             37906.6             guess
 Devices.forget_words                            0.29                0.29                -
 Devices.given_of                                12509985.9 + 57161.7 each  12523653.8 + 57161.7 each  guess/guess
 Devices.has                                     2.57                2.57                -
@@ -289,7 +289,7 @@ Devices.hover                                   28037.4             43145.0     
 Devices.is_stand                                6.74                6.74                guess
 Devices.mine_of                                 44575.8             58362.3             guess
 Devices.open                                    0.57                0.57                -
-Devices.pad_of                                  161.0               172.4               -
+Devices.pad_of                                  160.9               172.3               -
 Devices.put                                     4.86                4.86                -
 Devices.put_scalar                              10.7                10.7                -
 Devices.rest                                    82.0                82.0                -
@@ -350,10 +350,9 @@ FramePrograms.check                             10.1 + 2.00 each    10.1 + 2.00 
 FramePrograms.pass_at                           1.43                1.43                -
 Fusions.feel                                    276.5               404.2               -
 Gamepads.is_down                                2.57                2.57                -
-Gamepads.is_down by the worlds                  2.57                2.57                -            4.67 a tick
+Gamepads.is_down by the worlds                  2.57                2.57                -            2.00 a tick
 Gamepads.is_pressed                             2.57                2.57                -
-Gamepads.push                                   4.29                4.29                -
-Gamepads.push by the worlds                     4.29                4.29                -            1.00 a tick
+Gamepads.pushed                                 3.89                3.89                -
 Glyphs.key_word                                 184.7               184.7               guess
 Glyphs.learn                                    0.97                0.97                -
 Glyphs.look                                     254.7               254.7               guess
@@ -1249,11 +1248,11 @@ world east                                      2.63                60.1        
 world gloves                                    63.4                no limit known      -
 world marks                                     6.11                6.11                -
 world moon                                      9.83                12.2                -
-world nightshift                                47034.6             no limit known      -
-world nightshift on 4 cores                     16731.8             no limit known      guess
+world nightshift                                47032.1             no limit known      -
+world nightshift on 4 cores                     16729.3             no limit known      guess
 world pinball                                   1000.6              23628722.5          -
 world shoal                                     38.8                218.2               -
-world slice                                     13.9                13.9                -
-world stroll                                    40.6                47.1                -
+world slice                                     11.1                11.1                -
+world stroll                                    34.9                40.5                -
 world tide                                      6.57                17.5                -
 world west                                      13.6                60.1                -
