@@ -465,12 +465,7 @@ positional fn gather(c: &Checking.Checking, ask: u32, merged: Spans.Span, yes: W
     }
     c.kept.push(&c.args, value)
     if c.tries {
-      Turns.meet(
-        &c,
-        value,
-        ended(&c, if yes.dead then no else yes, k).value,
-        ended(&c, if no.dead then yes else no, k).value,
-      )
+      Turns.meet(&c, at, value, ended(&c, if yes.dead then no else yes, k), ended(&c, if no.dead then yes else no, k))
     }
   }
   let results = Checking.args_of(&c, from, c.args.count)
@@ -3922,7 +3917,17 @@ positional fn whole_loop(c: &Checking.Checking, l: &Turns.Loop) {
     fresh(&c, l.merged)
     Turns.gained(&c, &l)
   } else {
-    if l.is_limited() and Turns.is_worthwhile(&c, &l) and try_turn(&c, &l, .gains) { l.gains = l.noted }
+    var unlimited = Turns.unlimited(&c, &l)
+    if unlimited > 0 or (l.is_limited() and Turns.is_worthwhile(&c, &l)) {
+      if try_turn(&c, &l, .gains) { l.gains = l.noted }
+    }
+    // Of two that change places a turn finds the limits of one after those of the other.
+    for _ in 0..2 {
+      let left = Turns.unlimited(&c, &l)
+      if left == 0 or left == unlimited or not try_turn(&c, &l, .gains) { break }
+      l.gains = l.noted
+      unlimited = left
+    }
     if not c.turn.is_tried {
       Turns.pair_up(&c, &l)
       for tries in 0..=3 {
@@ -4066,8 +4071,8 @@ positional fn turn(c: &Checking.Checking, l: &Turns.Loop, how: Walk) -> Went {
   fresh(&c, l.merged)
   l.noted = c.ended.count
   Turns.begin(&c, &l, how == .pairs)
+  Turns.reach(&c, &l, if l.asks == nowhere then max(l.turns - 1, 0) else l.limit)
   if how != .gains {
-    Turns.reach(&c, &l, if l.asks == nowhere then max(l.turns - 1, 0) else l.limit)
     if how == .pairs {
       Turns.drop_known(&c, &l)
       l.stood = Turns.standing(&c, &l)

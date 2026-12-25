@@ -228,6 +228,9 @@ at most (N − 1)s at body entry and Ns at exit. Nested counts multiply.
 Fixed-point accumulators saturate at each step, so a bound must also
 cover a partial sum starting at the last saturation. An integer gaining at most
 one per step keeps its bound relative to the counter, including for a final slice.
+A number that turns set otherwise lies [where it began or where a turn puts
+it](../cases/limits-set-in-loops.puck), which counts what is known in every turn.
+Behind `var at: u32 = 0`, `at = (at + 1) % 8` keeps it below 8.
 
 **Polynomials.** For repeated fixed-point names the checker intersects
 intervals with Bernstein bounds. The [limits](../src/compiler/checker/formulas.puck) are 16 names, degree 15 per
