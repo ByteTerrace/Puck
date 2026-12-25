@@ -2432,7 +2432,8 @@ positional fn lying_at(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u64
 positional fn has(all: &Lists.List(u32), at: u32) -> bool { return any(for one in all.used() { one == at }) }
 
 // Notes that what the view at [at] in the thing [of] showed is over, and returns the things that this is. Where that is
-// each element of a row, it is so of every place there that may still hold what the function found.
+// each element of a row, it is so of every place there that may still hold what the function found, but for one of
+// which a call has said all that it shows ([Cell.is_told]).
 positional fn end_there(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u64 {
   if of == rest or is_spared_at(&w, of, at) { return 0 }
   var place = cell_at(&w.now, of, at)
@@ -2457,7 +2458,7 @@ positional fn end_there(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u6
   for k in 0..w.now.cells.count {
     let one = &w.now.cells.used()[k] else { break }
     if k == place or one.of != of or not meets(&c, held, one.at, at) { continue }
-    if is_spared(&w, one) or not (is_old_view(&w, one) or one.is_later) { continue }
+    if is_spared(&w, one) or one.is_told or not (is_old_view(&w, one) or one.is_later) { continue }
     be_over(&c, &w, &one, w.ends_if, not one.is_later)
   }
   for k in 0..w.things.count {
@@ -2465,8 +2466,10 @@ positional fn end_there(c: &Checking.Checking, w: &Work, of: u32, at: u32) -> u6
     if not is_shown(one) or one.of != of or one.at == at or not meets(&c, held, one.at, at) { continue }
     // A place that nothing is known of is as the row is.
     like.at = one.at
-    let cell = w.now.cells.get(cell_at(&w.now, of, one.at)) else like
-    if not is_spared(&w, cell) and w.sets.has(beside(&w, cell), k) { all = w.sets.both(all, bit(k)) }
+    let there = cell_at(&w.now, of, one.at)
+    let cell = w.now.cells.get(there) else like
+    if is_spared(&w, cell) or (there != nowhere and cell.is_told) { continue }
+    if w.sets.has(beside(&w, cell), k) { all = w.sets.both(all, bit(k)) }
   }
   return all
 }

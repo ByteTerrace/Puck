@@ -282,3 +282,46 @@ example {
   s.a.over(stack([u8; 64]))
   other_row(&s, 1, "abc") == 'a'
 }
+
+struct Board { a: Arenas.Arena b: Arenas.Arena title: [u8] row: [[u8]; 3] }
+
+positional fn pin(d: &Board, at: u32 in 0..3) { d.row[at] = room([u8; 4], &d.a.source) else { return } }
+positional fn pin_title(d: &Board) { d.row[1] = d.title }
+positional fn pin_other(d: &Board) {
+  d.row[2] = ""
+  let new = room([u8; 4], &d.b.source) else { return }
+  new[0] = 9
+  d.row[2] = new
+}
+
+// A call puts at one element for sure what another member shows, or memory of another arena, and says so. That element
+// does not end with the arena that the row has memory of by numbers that are not known.
+export positional fn titled(d: &Board) -> u8 {
+  pin_title(&d)
+  d.a.reset(0)
+  return d.row[1][0] else 0
+}
+
+export positional fn of_another(d: &Board) -> u8 {
+  pin_other(&d)
+  d.a.reset(0)
+  return d.row[2][0] else 0
+}
+
+// A view of the element that was read before the reset stays good too.
+export positional fn titled_before(d: &Board) -> u8 {
+  pin_title(&d)
+  let one = d.row[1]
+  d.a.reset(0)
+  return one[0] else 0
+}
+
+example {
+  let d = stack(Board)
+  d.a.over(stack([u8; 64]))
+  d.b.over(stack([u8; 64]))
+  d.title = "abc"
+  titled(&d) == 'a'
+  of_another(&d) == 9
+  titled_before(&d) == 'a'
+}
