@@ -74,8 +74,21 @@ export positional fn told(m: &Shell.Shell, text: [u8], to: &Lists.List(Shell.Pat
   }
 }
 
+/// The first line that `check --each` told of [file], as [text] says, or nothing.
+export positional fn told_of(text: [u8], file: [u8]) -> [u8] {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if length(line) == length(file) + 1 and Texts.starts_with(text = line, front = file) {
+      return Texts.trimmed(lines.read_part('\n'))
+    }
+  }
+  return ""
+}
+
 example {
   let line = first_error("a.puck:\n  a.puck:3:1: error X004: Example failed\n")
   line == "a.puck:3:1: error X004: Example failed" and word_of(line) == "X004"
+  told_of("a.puck:\n  one\nb.puck:\n  two\n  three\n", "b.puck") == "two" and told_of("a.puck:\n", "b.puck") == ""
   first_error("All checks passed.\n") == "" and word_of("") == ""
 }

@@ -1,0 +1,439 @@
+// Rows of views, of structs and of lists whose memory ends, read where that is right: at another member, at an element
+// that holds another view for sure since then, after the end of other memory, at another element that is known, and in
+// another struct of a row.
+module KeptRows
+import Arenas
+import Lists
+
+struct Desk { a: Arenas.Arena b: Arenas.Arena row: [[u8]; 3] other: [[u8]; 3] }
+
+positional fn put(d: &Desk, at: u32 in 0..3) {
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = 214
+  d.row[at] = new
+}
+positional fn keep(d: &Desk, at: u32 in 0..3) {
+  let new = room([u8; 4], &d.b.source) else { return }
+  new[0] = 7
+  d.other[at] = new
+}
+positional fn set_second(d: &Desk, text: [u8]) { d.row[1] = text }
+positional fn take_second(d: &Desk) {
+  d.row[1] = ""
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = 9
+  d.row[1] = new
+}
+positional fn second_of(d: &Desk) -> u8 { return d.row[1][0] else 0 }
+
+// The write goes to another member than the one that is read.
+export positional fn other_member(d: &Desk) -> u8 {
+  put(&d, 1)
+  keep(&d, 1)
+  d.a.reset(0)
+  return d.other[1][0] else 0
+}
+
+// The reset stands before a call that puts another view at the element for sure,
+export positional fn reset_before(d: &Desk, text: [u8]) -> u8 {
+  put(&d, 1)
+  d.a.reset(0)
+  set_second(&d, text)
+  return d.row[1][0] else 0
+}
+
+// or that takes its memory anew.
+export positional fn taken_anew(d: &Desk) -> u8 {
+  put(&d, 1)
+  d.a.reset(0)
+  take_second(&d)
+  return d.row[1][0] else 0
+}
+
+// The row is written again after the reset, and another function reads it.
+export positional fn written_again(d: &Desk, text: [u8]) -> u8 {
+  put(&d, 1)
+  d.a.reset(0)
+  d.row[1] = text
+  return second_of(&d)
+}
+
+// Another arena is reset than the one that the row has its memory from.
+export positional fn other_arena(d: &Desk) -> u8 {
+  put(&d, 1)
+  d.b.reset(0)
+  return d.row[1][0] else 0
+}
+
+example {
+  let d = stack(Desk)
+  d.a.over(stack([u8; 256]))
+  d.b.over(stack([u8; 256]))
+  other_member(&d) == 7
+  reset_before(&d, "abc") == 'a'
+  taken_anew(&d) == 9
+  written_again(&d, "abc") == 'a'
+  other_arena(&d) == 214
+}
+
+struct Slot { a: Arenas.Arena text: [u8] }
+struct Camp { slots: [Slot; 3] grid: [[Slot; 2]; 2] }
+
+positional fn fill(s: &Slot) {
+  let new = room([u8; 4], &s.a.source) else { return }
+  new[0] = 5
+  s.text = new
+}
+
+// Each struct of a row has an arena of its own, and that of another element is reset.
+export positional fn other_element(c: &Camp) -> u8 {
+  fill(&c.slots[1])
+  c.slots[0].a.reset(0)
+  return c.slots[1].text[0] else 0
+}
+
+export positional fn other_in_a_grid(c: &Camp) -> u8 {
+  fill(&c.grid[1][0])
+  c.grid[1][1].a.reset(0)
+  return c.grid[1][0].text[0] else 0
+}
+
+example {
+  let c = stack(Camp)
+  c.slots[1].a.over(stack([u8; 64]))
+  c.grid[1][0].a.over(stack([u8; 64]))
+  other_element(&c) == 5
+  other_in_a_grid(&c) == 5
+}
+
+struct Shelf { a: Arenas.Arena row: [[u8]; 3] }
+
+positional fn put_second(s: &Shelf) {
+  let new = room([u8; 4], &s.a.source) else { return }
+  s.row[1] = new
+}
+
+// One element has its memory from the arena. Another one that was read before the reset stays good, also beside a view
+// that was read by a number which is not known.
+export positional fn other_read(s: &Shelf, i: u32 in 0..3) -> u8 {
+  put_second(&s)
+  let one = s.row[2]
+  let any = s.row[i]
+  let first = any[0] else 0
+  s.a.reset(0)
+  return max(one[0] else 0, first)
+}
+
+example {
+  let s = stack(Shelf)
+  s.a.over(stack([u8; 64]))
+  s.row[2] = "abc"
+  other_read(&s, 0) == 'a'
+}
+
+struct Rack { a: Arenas.Arena names: [Lists.List([u8]); 3] }
+
+// The function pushes to two lists of a row by numbers that it knows, and reads the one whose memory stays.
+export positional fn other_list(r: &Rack, text: [u8]) -> u8 {
+  let x = room([u8; 4], &r.a.source) else { return 0 }
+  let _ = r.names[1].push(x)
+  let _ = r.names[2].push(text)
+  r.a.reset(0)
+  let one = r.names[2].get(0) else ""
+  return one[0] else 0
+}
+
+// What was read in that list before the reset stays good too, also beside a view that was read in one of the lists by a
+// number which is not known.
+export positional fn other_list_read(r: &Rack, text: [u8], i: u32 in 0..3) -> u8 {
+  let x = room([u8; 4], &r.a.source) else { return 0 }
+  let _ = r.names[1].push(x)
+  let _ = r.names[2].push(text)
+  let one = r.names[2].get(0) else ""
+  let any = r.names[i].get(0) else ""
+  let first = any[0] else 0
+  r.a.reset(0)
+  return max(one[0] else 0, first)
+}
+
+example {
+  let r = stack(Rack)
+  r.a.over(stack([u8; 64]))
+  r.names[1] = Lists.List(memory = stack([[u8]; 2]))
+  r.names[2] = Lists.List(memory = stack([[u8]; 2]))
+  other_list(&r, "abc") == 'a'
+}
+
+example {
+  let r = stack(Rack)
+  r.a.over(stack([u8; 64]))
+  r.names[1] = Lists.List(memory = stack([[u8]; 2]))
+  r.names[2] = Lists.List(memory = stack([[u8]; 2]))
+  other_list_read(&r, "abc", 0) == 'a'
+}
+
+struct Ledger { a: Arenas.Arena row: [[u8]; 3] }
+
+// The function puts memory into the row by a number that is not known itself, and writes one element again after that
+// ended.
+export positional fn again_by_itself(l: &Ledger, i: u32 in 0..3) -> u8 {
+  l.row[i] = room([u8; 4], &l.a.source) else { return 0 }
+  l.a.reset(0)
+  let new = room([u8; 4], &l.a.source) else { return 0 }
+  new[0] = 3
+  l.row[1] = new
+  return l.row[1][0]
+}
+
+// Each turn of a loop writes the element after the memory of the row ended.
+export positional fn again_in_turns(l: &Ledger, i: u32 in 0..3, n: u32, text: [u8]) -> u8 {
+  l.row[1] = text
+  for _ in 0..n {
+    l.row[i] = room([u8; 4], &l.a.source) else { return 0 }
+    l.a.reset(0)
+    l.row[1] = text
+  }
+  return l.row[1][0] else 0
+}
+
+example {
+  let l = stack(Ledger)
+  l.a.over(stack([u8; 64]))
+  again_by_itself(&l, 2) == 3
+  again_in_turns(&l, 0, 2, "abc") == 'a'
+}
+
+struct Booth { a: Arenas.Arena texts: [[u8]; 3] }
+struct Fair { booths: [Booth; 2] }
+
+positional fn stock(b: &Booth, at: u32 in 0..3) {
+  let new = room([u8; 4], &b.a.source) else { return }
+  new[0] = 5
+  b.texts[at] = new
+}
+positional fn text_of(b: &Booth, at: u32 in 0..3) -> u8 { return b.texts[at][0] else 0 }
+
+// Each struct of a row has an arena and a row of views with memory of it, and the arena of another struct is reset.
+// What a function put into the row of this one by a number that it does not know stays good,
+export positional fn other_booth(f: &Fair) -> u8 {
+  stock(&f.booths[0], 1)
+  f.booths[1].a.reset(0)
+  return f.booths[0].texts[1][0] else 0
+}
+
+// also for a function that reads it by such a number,
+export positional fn other_booth_read(f: &Fair) -> u8 {
+  stock(&f.booths[0], 1)
+  f.booths[1].a.reset(0)
+  return text_of(&f.booths[0], 1)
+}
+
+// and so does what the function only finds there.
+export positional fn other_booth_found(f: &Fair) -> u8 {
+  f.booths[1].a.reset(0)
+  return f.booths[0].texts[1][0] else 0
+}
+
+example {
+  let f = stack(Fair)
+  f.booths[0].a.over(stack([u8; 64]))
+  f.booths[1].a.over(stack([u8; 64]))
+  other_booth(&f) == 5
+  other_booth_read(&f) == 5
+  other_booth_found(&f) == 5
+}
+
+struct Stall { arenas: [Arenas.Arena; 2] text: [u8] }
+struct Market { stalls: [Stall; 2] }
+
+positional fn stock_first(s: &Stall) {
+  let new = room([u8; 4], &s.arenas[0].source) else { return }
+  new[0] = 5
+  s.text = new
+}
+
+// One arena of another struct of the row is reset, by a number that is not known.
+export positional fn other_stall(m: &Market, j: u32 in 0..2) -> u8 {
+  stock_first(&m.stalls[0])
+  m.stalls[1].arenas[j].reset(0)
+  return m.stalls[0].text[0] else 0
+}
+
+example {
+  let m = stack(Market)
+  m.stalls[0].arenas[0].over(stack([u8; 64]))
+  m.stalls[1].arenas[0].over(stack([u8; 64]))
+  m.stalls[1].arenas[1].over(stack([u8; 64]))
+  other_stall(&m, 1) == 5
+}
+
+struct Block { booths: [[[Booth; 2]; 2]; 2] }
+
+// The same three rows deep: the arena of the struct beside it is reset.
+export positional fn other_in_a_block(b: &Block) -> u8 {
+  stock(&b.booths[1][0][1], 1)
+  b.booths[1][0][0].a.reset(0)
+  return b.booths[1][0][1].texts[1][0] else 0
+}
+
+example {
+  let b = stack(Block)
+  b.booths[1][0][0].a.over(stack([u8; 64]))
+  b.booths[1][0][1].a.over(stack([u8; 64]))
+  other_in_a_block(&b) == 5
+}
+
+struct Sheet { a: Arenas.Arena rows: [[[u8]; 3]; 2] }
+
+// One row of a row of rows takes memory by a number that is not known: the other row stays good.
+export positional fn other_row(s: &Sheet, j: u32 in 0..3, text: [u8]) -> u8 {
+  s.rows[0][2] = text
+  s.rows[1][j] = room([u8; 4], &s.a.source) else { return 0 }
+  s.a.reset(0)
+  return s.rows[0][2][0] else 0
+}
+
+example {
+  let s = stack(Sheet)
+  s.a.over(stack([u8; 64]))
+  other_row(&s, 1, "abc") == 'a'
+}
+
+struct Board { a: Arenas.Arena b: Arenas.Arena title: [u8] row: [[u8]; 3] }
+
+positional fn pin(d: &Board, at: u32 in 0..3) { d.row[at] = room([u8; 4], &d.a.source) else { return } }
+positional fn pin_title(d: &Board) { d.row[1] = d.title }
+positional fn pin_other(d: &Board) {
+  d.row[2] = ""
+  let new = room([u8; 4], &d.b.source) else { return }
+  new[0] = 9
+  d.row[2] = new
+}
+
+// A call puts at one element for sure what another member shows, or memory of another arena, and says so. That element
+// does not end with the arena that the row has memory of by numbers that are not known.
+export positional fn titled(d: &Board) -> u8 {
+  pin_title(&d)
+  d.a.reset(0)
+  return d.row[1][0] else 0
+}
+
+export positional fn of_another(d: &Board) -> u8 {
+  pin_other(&d)
+  d.a.reset(0)
+  return d.row[2][0] else 0
+}
+
+// A view of the element that was read before the reset stays good too.
+export positional fn titled_before(d: &Board) -> u8 {
+  pin_title(&d)
+  let one = d.row[1]
+  d.a.reset(0)
+  return one[0] else 0
+}
+
+example {
+  let d = stack(Board)
+  d.a.over(stack([u8; 64]))
+  d.b.over(stack([u8; 64]))
+  d.title = "abc"
+  titled(&d) == 'a'
+  of_another(&d) == 9
+  titled_before(&d) == 'a'
+}
+
+struct Tray { a: Arenas.Arena row: [[u8]; 3] }
+
+positional fn set_down(t: &Tray, at: u32 in 0..3) { t.row[at] = room([u8; 4], &t.a.source) else { return } }
+
+// Each element of the row is written again after its memory ended, by numbers that are known: a loop over the row then
+// finds nothing of what the row held.
+export positional fn each_again(t: &Tray, text: [u8]) -> u64 {
+  set_down(&t, 1)
+  t.a.reset(0)
+  t.row[0] = text
+  t.row[1] = text
+  t.row[2] = text
+  var all: u64 = 0
+  for one in t.row {
+    let x = one[0] else 0
+    all += x
+  }
+  return all
+}
+
+example {
+  let t = stack(Tray)
+  t.a.over(stack([u8; 64]))
+  each_again(&t, "abc") == 291
+}
+
+// A row of structs that a view shows, or that the function made: the arena of another element is reset.
+positional fn other_in_a_view(all: &[Slot]) -> u8 {
+  if length(all) < 2 { return 0 }
+  fill(&all[1])
+  all[0].a.reset(0)
+  return all[1].text[0] else 0
+}
+
+export positional fn other_of_its_own(first: &[u8]) -> u8 {
+  let all = stack([Slot; 2])
+  all[1].a.over(first)
+  fill(&all[1])
+  all[0].a.reset(0)
+  return all[1].text[0] else 0
+}
+
+example {
+  let all = stack([Slot; 2])
+  all[1].a.over(stack([u8; 64]))
+  other_in_a_view(&all) == 5
+  other_of_its_own(stack([u8; 64])) == 5
+}
+
+struct Lane { arena: Arenas.Arena at: u32 }
+struct Depot { small: Arenas.Arena lanes: &[Lane] lacks: u32 }
+
+positional fn open(d: &Depot) {
+  d.lanes = room([Lane; 4], &d.small.source) else {
+    d.lanes = []
+    return
+  }
+}
+positional fn close(d: &Depot) ends d {
+  let lanes = d.lanes
+  for k in 0..length(lanes) { lanes[k].arena.reset(0) }
+  d.lanes = []
+  d.small.reset(0)
+}
+positional fn close_if_short(d: &Depot) {
+  if d.lacks == 0 { return }
+  d.lacks = 0
+  close(&d)
+}
+
+// A function gives a row of structs back on one of its ways and leaves it on the other. Then the row is no more or
+// as it was, and who goes over it reads no struct whose memory ended.
+export positional fn closed_or_not(d: &Depot) {
+  close_if_short(&d)
+  close(&d)
+}
+
+positional fn turned_over(l: &Ledger, i: u32 in 0..3, text: [u8]) {
+  if let new = room([u8; 4], &l.a.source) { l.row[i] = new }
+  l.a.reset(0)
+  l.row[1] = text
+}
+
+// A function that is called puts memory into the row by a number that it does not know, lets it end and then writes
+// one element again: that one is good for who called it.
+export positional fn again_by_a_call(l: &Ledger, text: [u8]) -> u8 {
+  turned_over(&l, 2, text)
+  return l.row[1][0] else 0
+}
+
+example {
+  let l = stack(Ledger)
+  l.a.over(stack([u8; 64]))
+  again_by_a_call(&l, "abc") == 'a'
+}

@@ -734,7 +734,8 @@ export struct Call { of: u32 ties: Spans.Span }
 /// What a [Flow] says of the value or place with the number [Flow.from].
 export enum Goes: u8 {
   lent = 0     /// It leads to the buffer [Flow.to] of what the parameters show.
-  /// It leads to the buffer [Flow.to] of the function, which is a struct of the type [Flow.by] unless that is 0.
+  /// It leads to the buffer [Flow.to] of the function, which is a struct or a row of structs of the type [Flow.by]
+  /// unless that is 0.
   made = 1
   out = 2      /// It leads elsewhere.
   same = 3     /// [Flow.to] may lead where it leads.
@@ -829,7 +830,8 @@ export struct Spot {
   key: u32 = nowhere
   /// Up to 2, or [deeper] for what lies in what the second view shows, wherever that is.
   deep: u32 = 0
-  /// With [Spent.loose] it may lie further, by whole elements.
+  /// With [Spent.loose] or a mark above it, it may lie further, by whole elements of each row on the way there but the
+  /// outermost ones that the mark says are known.
   at: u32 = 0
   /// On the source of a [Does.takes], the number of the block that is taken. Over two views, how many bytes behind what
   /// the second one shows. All further ones count as that.
@@ -887,7 +889,12 @@ export struct Told {
 
 /// That in a struct of [type] the view at [to] shows what the one at [of] shows, or memory from the source there if it
 /// [takes] that. If [within] is not [nowhere], that is so of the views that lie there in what the one at [to] shows.
-export struct Fact { type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false }
+/// With [Spent.loose] or a mark above it, [to] or [of] is each element of a row, said by the first one that it may be.
+/// What is so of a struct that lies in [rows] rows is so of each element of them, of the same one for both places,
+/// which are those in the first.
+export struct Fact {
+  type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false rows: u32 = 0
+}
 
 /// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
 /// rows [facts] of [Checking.laid_facts].
@@ -898,7 +905,7 @@ export struct Laid {
   type: u32 known: u32 = 0 facts: Spans.Span = Spans.Span() looked: u32 = 0 splits: Spans.Span = Spans.Span()
 }
 
-/// The room that `stack` gave as [value], which is a struct of [type].
+/// The room that `stack` gave as [value], which is a struct of [type], or a row of structs.
 export struct Roomed { value: u32 type: u32 }
 
 /// A function with the types of a run, of whose calls the [Tie]s are known. The row of an instance can become that of
@@ -1172,7 +1179,7 @@ export struct Checking {
   stirs: Lists.List(Stir)        /// What it did with populations by now.
   returned: Lists.List(Returned)  /// What its statements have it give.
   exits: Lists.List(Exit)        /// Where its code leaves something.
-  roomed: Lists.List(Roomed)     /// The structs that lie in its frame.
+  roomed: Lists.List(Roomed)     /// The structs and the rows of structs that lie in its frame.
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   width_node: u32 = nowhere      /// Where the last search for a loss of bits found one.
@@ -1889,11 +1896,19 @@ export positional fn limits(c: &Checking, type: u32) -> Bounds.Range {
 
 /// Where [found] lies, by all that is known here.
 export positional fn range(c: &Checking, found: Found) -> Bounds.Range {
+  if c.learned.is_idle { return Bounds.nothing }
   return if found.gives == .value then c.learned.range(&c.draft, found.value) else found.range
+}
+
+/// What [found] notes as its [Found.range] to be told elsewhere where it lies. A number is what it says there, also
+/// where nothing gets.
+export positional fn noted(c: &Checking, found: Found) -> Bounds.Range {
+  return if found.gives == .value then c.range(found) else found.range
 }
 
 /// Where [found] lies by all that is known of it, as [Learned.proved] says.
 export positional fn proved(c: &Checking, found: Found) -> Bounds.Range {
+  if c.learned.is_idle { return Bounds.nothing }
   return if found.gives == .value then c.learned.proved(&c.draft, found.value) else found.range
 }
 

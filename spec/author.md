@@ -17,6 +17,9 @@ In a Linux shell use `puckc() { bootstrap/seed/puckc "$@"; }`.
 Where [several agents share a machine](../src/puckc/README.md#several-agents-on-one-machine), set `PUCK_KEPT_AT` to a
 folder outside the worktrees, so that they build on what each other made.
 
+`check` tries the blocks of a module once and takes them as passing as long as nothing that they reach changes.
+`PUCK_KEPT=prove puckc check <path>` tries all of them again and compares.
+
 ## The ferry
 
 Save this as `out/ferry/ferry.puck` in UTF-8. Keep the [example](lang.md#documentation)

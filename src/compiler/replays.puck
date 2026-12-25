@@ -28,14 +28,13 @@ import Sessions
 import Slices
 import Supplies
 import Texts
+import TickEnvs
 import Views
 
 const nowhere: u32 = Pir.nowhere
 // The bytes that the states between may take, and the steps of one call.
 const between: u64 = 32 << 20
 const most_steps: u64 = 1000000000
-// Where what a module finds in its environment lies, for as many inputs as follow (`spec/plan.md` §4).
-const env_bytes: u32 = 40
 // Where an ask and an answer keep what (`spec/input.md` §5).
 const record_at: u32 = 32
 const answered_at: u32 = 8
@@ -187,7 +186,7 @@ positional fn list_units(h: &History, s: &Sessions.Session) {
     unit.path = source.path
     unit.text = source.text
     unit.tree = s.file_of(k)[0].tree
-    unit.lines = Slices.lines_of(&h.room, source.text)
+    unit.lines = h.room.line_starts(source.text)
     let _ = s.read_face(part.shown, &unit.shown)
     if checked.signatures != "" { let _ = s.read_face(checked.signatures, &unit.own) }
   }
@@ -271,6 +270,9 @@ positional fn round_up(at: u32, to: u32) -> u32 {
   return Integers.align_up(x = at, to = max(to, 1)) else greatest(u32)
 }
 
+// How many bytes the environment of the block [b] takes.
+positional fn env_bytes(b: Blueprints.Block) -> u64 { return TickEnvs.input_at(nth = clamp(length(b.inputs))) }
+
 // Makes the first state and the memory, and links the code of each instance.
 positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System) -> bool {
   let realm = &Sessions.realm_at((s.parts.get(at) else Sessions.Part()).realm)[0]
@@ -278,7 +280,7 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
   let answers = h.plan.answers
   let envs = round_up(h.arena_bytes, 8)
   var end = u64(envs)
-  for b in blocks { end = wrap(end + env_bytes + 8 * length(b.inputs)) }
+  for b in blocks { end = wrap(end + env_bytes(b)) }
   h.question_at = sat(u32(end))
   var most: u32 = 0
   for a in answers { most = max(most, h.bytes_of(a.question)) }
@@ -306,16 +308,17 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
     one.tick = if b.tick == Blueprints.none then nowhere else function_of(&c, "tick")
     // One that only begins, such as a module that draws a map, runs too.
     if one.begin == nowhere and one.tick == nowhere and not h.answers_of(k) { continue }
-    let place = &h.memory[env..u64(env) + env_bytes + 8 * length(b.inputs)] else { return false }
+    let place = &h.memory[env..u64(env) + env_bytes(b)] else { return false }
     let oldest = if length(b.was) > 0 then b.was[0] else b.key
-    let words = stack([u8; 12])
-    Origins.draws(out = words, world = h.world, instance = oldest)
-    Views.copy(to = &place[16..28], from = words)
-    store(u32, place[32..], wrap(u32(length(b.inputs))))
+    let head = &TickEnvs.TickEnv(address(place))
+    Origins.draws(out = &head.draws, world = h.world, instance = oldest)
+    head.inputs = wrap(u32(length(b.inputs)))
     for i in 0..length(b.inputs) {
-      store(u64, place[u64(env_bytes) + 8 * i..], Slices.base + b.inputs[i])
+      let from = TickEnvs.input_at(nth = wrap(i))
+      let to = &place[from..from + 8] else { return false }
+      store(u64, to, Slices.base + b.inputs[i])
     }
-    env = wrap(env + env_bytes + 8 * u32(min(length(b.inputs), 4096)))
+    env = wrap(env + u32(env_bytes(b)))
     h.room.push(&h.seated, one)
   }
   return true
@@ -823,7 +826,7 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
   }
   let lists = h.input_of(h.now)
   if lists != "" or length(h.plan.seats) > 0 or length(h.plan.asks) > 0 { h.input(&s, lists) }
-  for one in h.seated.used() { h.put_long(one.env, h.now) }
+  for one in h.seated.used() { h.put_long(sat(one.env + TickEnvs.tick_at()), h.now) }
   for one in h.seated.used() {
     if one.begin == nowhere or not (h.now == 1 or (one.is_new and h.now == h.start + 1)) { continue }
     let went = h.call(&s, one, one.begin, stack([h.self_of(one), Slices.base + one.env]))

@@ -17,6 +17,7 @@
 /// [Cost.elements] is how often such loops run.
 module Costs
 import Arenas
+import BitSets
 import Cores
 import Instructions
 import Linker
@@ -358,23 +359,22 @@ positional fn new_set(c: &Cost) -> u32 {
   return sat(at + 1)
 }
 
-positional fn has(c: &Cost, set: u32, number: u32) -> bool {
-  if set == 0 or number == 0 or number > 64 * set_words { return false }
-  return ((c.sets.get(wrap(set - 1 + (number - 1) / 64)) else 0) >> ((number - 1) % 64)) & 1 != 0
+// The words of the set [set], or none for 0. A jump stands in them by the number before its own.
+positional fn jumps(c: &Cost, set: u32) -> &[u64] {
+  let at = u64(set) - 1 else { return [] }
+  return &c.sets.used()[at..at + set_words] else []
 }
 
-positional fn add(c: &Cost, set: u32, number: u32) {
-  if set == 0 or number == 0 or number > 64 * set_words { return }
-  let at: u32 = wrap(set - 1 + (number - 1) / 64)
-  let _ = c.sets.set(index = at, item = (c.sets.get(at) else 0) | (1u64 << ((number - 1) % 64)))
+positional fn has(c: &Cost, set: u32, number: u32) -> bool {
+  return BitSets.contains(of = c.jumps(set), number = wrap(number - 1))
 }
+
+positional fn add(c: &Cost, set: u32, number: u32) { BitSets.add(to = &c.jumps(set), number = wrap(number - 1)) }
 
 positional fn add_all(c: &Cost, set: u32, more: u32) {
-  if set == 0 or more == 0 { return }
-  for k in 0..set_words {
-    let at: u32 = wrap(set - 1 + k)
-    let _ = c.sets.set(index = at, item = (c.sets.get(at) else 0) | (c.sets.get(wrap(more - 1 + k)) else 0))
-  }
+  let to = &c.jumps(set)
+  let from = c.jumps(more)
+  for k in 0..min(length(to), length(from)) { to[k] = to[k] | from[k] }
 }
 
 // A state that nobody uses, from 1. Where there is none left the last one is used twice, and without memory it is 0.
@@ -503,15 +503,13 @@ positional fn block(c: &Cost, at: u32) -> Block { return c.blocks.get(at) else B
 
 positional fn bit(c: &Cost, first: u32, base: u32, at: u32) -> bool {
   if at == nowhere or at < base { return false }
-  return ((c.bits.get(wrap(first + (at - base) / 64)) else 0) >> ((at - base) % 64)) & 1 != 0
+  return BitSets.contains(of = c.bits.used()[first..] else [], number = at - base)
 }
 
 positional fn is_inside(c: &Cost, l: Loop, at: u32) -> bool { return c.bit(l.inside, l.base, at) }
 
 positional fn set_bit(c: &Cost, first: u32, base: u32, at: u32) {
-  let past: u32 = sat(at - base)
-  let k: u32 = wrap(first + past / 64)
-  let _ = c.bits.set(index = k, item = (c.bits.get(k) else 0) | (1u64 << (past % 64)))
+  BitSets.add(to = &c.bits.used()[first..] else [], number = sat(at - base))
 }
 
 struct Edge { from: u32 next: u32 }

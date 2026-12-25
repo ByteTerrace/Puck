@@ -1,16 +1,13 @@
-/// What a command of `puckc` takes from the system that it runs on: memory, files, folders and a thread with a stack
-/// that the checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of
-/// the command until it ends. The module is raw because the system takes and gives addresses.
+/// What a command takes from the system that it runs on: memory, files, folders and a thread with a stack that the
+/// checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of the
+/// command until it ends. The module is raw because the system takes and gives addresses.
 raw module Shell
 import Arenas
 import Bytes
-import Crews
-import KeptDigests
 import Lists
 import Os
 import Pages
 import Paths
-import Pens
 import Supplies
 import Texts
 import Views
@@ -32,13 +29,15 @@ export struct Shell {
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say after each phase what memory holds.
-  tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]).
+  tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]),
+  proves_kept: bool   /// whether to make again what was kept, and to stop where that is something else,
+  /// and whether to change something of it first, which has to be found out.
+  doubts_kept: bool
   last: u64           /// When the last phase ended.
   most: u32           /// The most cores that the command uses, or 0 if nobody said a number ([hold]).
   shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
   start: ptr      // Where the system put the arguments.
-  own: &[u8]      // Room for what [own_digest] gives,
-  knows_own: bool  // and whether it is there.
+  kept: ptr       /// What the program has beside this as long as the command lives, or `null`.
 }
 
 /// Opens [m] for the process that began with [start].
@@ -58,7 +57,9 @@ export fn open(m: &Shell, start: ptr) -> bool {
   let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
   m.tells_memory = map == "1"
   let kept = Os.variable(name = "PUCK_KEPT", to = &word) else ""
-  m.tells_kept = kept == "1" or kept == "prove"
+  m.doubts_kept = kept == "doubt"
+  m.proves_kept = m.doubts_kept or kept == "prove"
+  m.tells_kept = m.proves_kept or kept == "1"
   m.last = now()
   m.start = start
   m.most = 0
@@ -67,7 +68,6 @@ export fn open(m: &Shell, start: ptr) -> bool {
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
   m.here = m.room.copy(here)
-  m.own = m.room.zeros(Pens.digest_bytes)
   return true
 }
 
@@ -345,19 +345,6 @@ export positional fn shown(m: &Shell, path: [u8]) -> [u8] {
   return all[n + 1..] else all
 }
 
-/// The digest of the program that runs, which says which compiler this is, or nothing if its file cannot be read.
-export positional fn own_digest(m: &Shell) -> [u8] {
-  if not m.knows_own {
-    let mark = m.arena.mark()
-    let bytes = m.read(m.own_path()) else { return "" }
-    let to = &m.own[0..Pens.digest_bytes] else { return "" }
-    KeptDigests.hash(bytes, to)
-    m.arena.reset(mark)
-    m.knows_own = true
-  }
-  return m.own
-}
-
 /// The path of the program that runs.
 export positional fn own_path(m: &Shell) -> [u8] {
   let there = Os.own_path(to = stack([u8; 1024])) else { return "" }
@@ -380,8 +367,8 @@ export fn now() -> u64 { return Os.now_ns() }
 export positional fn lap(m: &Shell, name: [u8]) {
   if not m.tells_kept { return }
   let time = now()
-  let tenths: u64 = sat(time - m.last) / 100000
-  warn(m.room.joined([name, " took ", m.room.decimal(tenths / 10), ".", m.room.decimal(tenths % 10), " ms\n"]))
+  let took = Texts.decimal_steps(sat(time - m.last) / 100000, 1, stack([u8; Texts.longest_number]))
+  warn(m.room.joined([name, " took ", took, " ms\n"]))
   m.last = time
 }
 
@@ -416,73 +403,4 @@ export fn run(work: ptr, start: ptr) -> u32 {
     let _ = Os.wait_u32(at = address(t.done), expected = 0, timeout = greatest(u64))
   }
   return t.code
-}
-
-const most_tasks: u32 = 1 << 20
-
-// The stack of a thread that [together] starts. Linux counts all of it as memory of the program from the start, so it is
-// no larger than what runs there can need: the linker finds less than 3 MiB for each of the tasks (`Linked.stack`
-// without what it allows for the system).
-const crew_stack: u64 = 6 << 20
-
-// The most threads of a crew where nobody said a number. Each works in some 10 MB of its own, and with more of them a
-// link of the compiler would hold more while it makes the code of functions than it does anywhere.
-const most_threads: u32 = 4
-
-// The threads that do the work of [together]: which of [given] comes next, and how many are still at work.
-struct Crew { work: ptr given: ptr count: u32 next: u32 busy: u32 }
-
-fn join_crew(given: ptr) -> u32 {
-  let c = &view_from_pointer(&[Crew], given, 1)[0]
-  let all = view_from_pointer([u64], c.given, min(c.count, most_tasks))
-  while true bound greatest(u32) {
-    let one = all[atomic_add(u32, address(c.next), 1)] else { break }
-    let _ = work(at = c.work, start = ptr(one))
-  }
-  if atomic_add(u32, address(c.busy), greatest(u32)) == 1 { Os.wake(at = address(c.busy), count = 1) }
-  return 0
-}
-
-/// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a
-/// time on a processor with several cores, and waits for all. What one works with no other may touch.
-export positional fn together(m: &Shell, task: ptr, given: [u64]) {
-  let count: u32 = clamp(length(given))
-  let c = stack(Crew)
-  c.work = task
-  c.given = address(given)
-  c.count = count
-  c.busy = 1
-  // This thread works too.
-  for _ in 1..min(m.cores(), count) {
-    let _ = atomic_add(u32, address(c.busy), 1)
-    if Os.thread(start = address(join_crew), given = address(c), stack = crew_stack) { continue }
-    let _ = atomic_add(u32, address(c.busy), greatest(u32))
-    break
-  }
-  let _ = join_crew(given = address(c))
-  while true unbounded {
-    let left = atomic_add(u32, address(c.busy), 0)
-    if left == 0 { break }
-    let _ = Os.wait_u32(at = address(c.busy), expected = left, timeout = greatest(u64))
-  }
-}
-
-fn run_together(given: ptr, task: ptr, all: ptr, count: u32) {
-  let m = &view_from_pointer(&[Shell], given, 1)[0]
-  m.together(task, view_from_pointer([u64], all, min(count, most_tasks)))
-}
-
-/// The threads of this command, for [Crews.run]. [m] has to stay where it is.
-export positional fn crew(m: &Shell) -> Crews.Crew {
-  return Crews.Crew(
-    call = u64(address(run_together)),
-    given = u64(address(m)),
-    by = u64(address(m.system)),
-    cores = m.cores(),
-  )
-}
-
-// How many threads work at a time. The guard of arenas is for one.
-positional fn cores(m: &Shell) -> u32 {
-  return if m.system.guard != null then 1 else min(Os.cores(), if m.most == 0 then most_threads else m.most)
 }

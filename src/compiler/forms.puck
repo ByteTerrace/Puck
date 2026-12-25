@@ -13,8 +13,12 @@
 ///   value goes into the one behind the `/`. `~` says that the way to here does not pass the instruction that wrote
 ///   `d`.
 /// - `mov` without a size moves anything anywhere, and leaves the flags alone. `take d a b` is `mov d a`, but it goes
-///   over `b` if that is in `d` already: then `a` and `b` have changed places from there on. With `?` it does so only
-///   where the operation adds.
+///   over `b` if that is in `d` already: then `a` and `b` have changed places from there on. `take t a b` moves nothing
+///   where `a` lives in a register, the operation is the last to read it, and no other operand is the same value: the
+///   register of `a` is `t` from there on. If that holds of `b` alone, it is the one of `b`, and the two have changed
+///   places. What follows reads `b` once, and neither after that. A text that has `t` so each time has no register of
+///   its own for it, so none is `t` before the first `take`: one that was named by then stays the text's own. With `?`
+///   they change places only where the operation adds.
 /// - `sign` has the flags tell the sign of a register, or with `?` only whether it is zero if the operation says 1, and
 ///   nothing where they do. A digit with a `:` is a label, `loop` puts one that so many turns come back to, and what
 ///   follows `--` stands behind the function.
@@ -199,7 +203,7 @@ export enum Form: u8 {
   // Words of more.
   carry_set = 161
   carry_in = 162
-  carry_out = 163
+  past_end = 163
   product = 164
   product_signed = 165
   square_signed = 166
@@ -281,10 +285,12 @@ export enum Form: u8 {
   stamp = 237
   stamp_counter = 238
   stamp_event = 239
+  // A product of two words, and whether it needs another one.
+  product_word = 240
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 240
+export const named: u32 = 241
 
 positional struct Named { form: Form text: [u8] }
 
@@ -466,7 +472,7 @@ const texts: [Named] = [
   (.test, "test.s a b"),
   (.sign, "sign?.s a"),
   (.test_vector, "ptest.s a a"),
-  (.same_pair, "mov t a; xor t c; mov u b; xor u f; or t u"),
+  (.same_pair, "take t a c; xor t c; take u b f; xor u f; or t u"),
   (.less_pair, "cmp a/t c; mov t b; sbb t f"),
   (.compare_float, "ucomiss.4 a b"),
   (.zero, "xor.4 d d"),
@@ -498,7 +504,7 @@ const texts: [Named] = [
   (.enabled_state, "xor.4 rcx rcx; xgetbv.4; shl rdx 32; or rax rdx; mov d rax"),
   (.carry_set, "stc.4"),
   (.carry_in, "bt !c 0"),
-  (.carry_out, "setb.1 e; movzx.1 e e"),
+  (.past_end, "seto?.1 e; movzx.1 e e"),
   (.product, "mov rdx a; mulx e d b"),
   (.product_signed, "mov rax a; imul b"),
   (.square_signed, "mov rax a; imul rax"),
@@ -523,8 +529,8 @@ const texts: [Named] = [
   (.pair_signed, "jo 1; 2:; --; 1:; sar e 63; mov d e; btc e 63; jmp 2"),
   (.pair_unsigned, "jb 1; 2:; --; 1:; mov d n; mov e d; jmp 2"),
   (.pair_product, "mov rdx a; mulx t v c"),
-  (.pair_across, "mov u b; imul u c; add t u"),
-  (.pair_across_too, "mov u f; imul u a; add t u"),
+  (.pair_across, "take u b c; imul u c; add t u"),
+  (.pair_across_too, "take u f a; imul u a; add t u"),
   (.pair_give, "mov d v; mov e t"),
   (.pair_least, "mov d a; mov e b; cmp d c; mov t e; sbb t f; cmovo? d c; cmovo? e f"),
   (.pair_up, "mov d a; mov e b; shld e d n; shl d n"),
@@ -597,12 +603,13 @@ const texts: [Named] = [
   // Of a bit in memory `bt` with a register would read any word there.
   (.test_bit, "bt.s !a b"),
   (.test_zero, "test.s a a"),
-  (.zero_pair, "mov t a; or t b"),
-  (.same_low, "mov t a; xor t c; or t b"),
+  (.zero_pair, "take t a b; or t b"),
+  (.same_low, "take t a c; xor t c; or t b"),
   // Nothing before the read is still under way when it is made, and nothing behind it has begun.
   (.stamp, "lfence.4; rdtsc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
   (.stamp_counter, "mov.4 rcx n; lfence.4; rdpru.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
-  (.stamp_event, "mov.4 rcx n; lfence.4; rdpmc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax")
+  (.stamp_event, "mov.4 rcx n; lfence.4; rdpmc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
+  (.product_word, "mov rdx a; mulx.s t d b; test.s t t")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.
@@ -756,20 +763,6 @@ export struct Line {
   label: u8 = 0
 }
 
-// Part number [k] of [text], whose parts have [by] between them.
-positional fn part(text: [u8], by: u8, k: u32) -> [u8] {
-  var from: u64 = 0
-  var left = k
-  for i in 0..length(text) {
-    if text[i] == by {
-      if left == 0 { return text[from..i] else "" }
-      sat(left -= 1)
-      from = i + 1
-    }
-  }
-  return if left == 0 then text[from..] else ""
-}
-
 positional fn parts(text: [u8], by: u8) -> u32 {
   var n: u32 = 1
   for i in 0..length(text) { if text[i] == by { sat(n += 1) } }
@@ -813,26 +806,26 @@ positional fn operand(text: [u8]) -> u8 {
             else vector_temp + (sat(c - 'x') & 3))
   }
   if own == "xmm0" { return 16 }
-  return first(for k: u8 in 0..8 where part("rax rcx rdx rbx rsp rbp rsi rdi", ' ', k) == own) else nothing
+  return first(for k: u8 in 0..8 where Texts.nth_part("rax rcx rdx rbx rsp rbp rsi rdi", ' ', k) == own) else nothing
 }
 
 // The line [of] with the address [text], which stands in brackets.
 positional fn with_address(of: Line, text: [u8]) -> Line {
   var l = of
   let inner = text[1..length(text) - 1] else ""
-  let first = part(inner, '+', 0)
-  l.base = operand(part(first, '/', 0))
-  if parts(first, '/') > 1 { l.other = operand(part(first, '/', 1)) }
+  let first = Texts.nth_part(inner, '+', 0)
+  l.base = operand(Texts.nth_part(first, '/', 0))
+  if parts(first, '/') > 1 { l.other = operand(Texts.nth_part(first, '/', 1)) }
   for k: u32 in 1..parts(inner, '+') {
-    let own = part(inner, '+', k)
+    let own = Texts.nth_part(inner, '+', k)
     let c = own[0] else ' '
     if Texts.is_digit(c = c) or c == '-' or source(own) != .text {
       l.past = source(own)
       l.disp = if l.past == .text then sat(i32(number(own))) else 0
       continue
     }
-    l.index = operand(part(own, '*', 0))
-    let scale = part(own, '*', 1)
+    l.index = operand(Texts.nth_part(own, '*', 0))
+    let scale = Texts.nth_part(own, '*', 1)
     l.times = source(scale)
     if scale != "" and l.times == .text { l.scale = wrap(number(scale)) }
   }
@@ -842,9 +835,9 @@ positional fn with_address(of: Line, text: [u8]) -> Line {
 // Line number [k] of [text].
 positional fn line(text: [u8], k: u32) -> Line {
   var l = Line()
-  var own = part(text, ';', k)
+  var own = Texts.nth_part(text, ';', k)
   if (own[0] else 0) == ' ' { own = own[1..] else "" }
-  let word = part(own, ' ', 0)
+  let word = Texts.nth_part(own, ' ', 0)
   let first = word[0] else ' '
   let rest = parts(own, ' ')
   if word == "--" {
@@ -853,12 +846,12 @@ positional fn line(text: [u8], k: u32) -> Line {
   }
   if Texts.is_digit(c = first) or word == "loop" {
     l.what = if word == "loop" then .loop else .bind
-    l.label = wrap(number(if word == "loop" then part(own, ' ', 1) else part(word, ':', 0)))
-    l.from = source(part(own, ' ', 2))
+    l.label = wrap(number(if word == "loop" then Texts.nth_part(own, ' ', 1) else Texts.nth_part(word, ':', 0)))
+    l.from = source(Texts.nth_part(own, ' ', 2))
     return l
   }
-  var name = part(word, '.', 0)
-  let size = part(word, '.', 1)
+  var name = Texts.nth_part(word, '.', 0)
+  let size = Texts.nth_part(word, '.', 1)
   let last = name[length(name) - 1] else ' '
   if last == '?' { l.traits = l.traits | .member }
   if last == '+' { l.traits = l.traits | .row }
@@ -883,7 +876,7 @@ positional fn line(text: [u8], k: u32) -> Line {
     l.traits = l.traits | .reads
   }
   for i: u32 in 1..rest {
-    let all = part(own, ' ', i)
+    let all = Texts.nth_part(own, ' ', i)
     let c = all[0] else ' '
     if l.what == .jump {
       l.label = wrap(number(all))
@@ -895,11 +888,11 @@ positional fn line(text: [u8], k: u32) -> Line {
       if not counted { l.traits = l.traits | .numbered }
       continue
     }
-    let what = operand(part(all, '/', 0))
+    let what = operand(Texts.nth_part(all, '/', 0))
     if what == memory {
       l = with_address(l, all)
     } else if parts(all, '/') > 1 {
-      l.other = operand(part(all, '/', 1))
+      l.other = operand(Texts.nth_part(all, '/', 1))
       l.into = l.count
     }
     if l.count == 0 {

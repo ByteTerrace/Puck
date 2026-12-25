@@ -41,7 +41,8 @@ export enum Code: u8 {
   checksum = 23
   deposit = 24
   extract = 25
-  /// Adds or subtracts with a carry and gives a carry, both as values or in the flag ([Trait.by_flag]).
+  /// Adds or subtracts with a carry, or multiplies, and gives whether that is past an end of [Operation.kind], both as
+  /// values or in the flag ([Trait.by_flag]).
   carry = 26
   packed = 27          /// Does [Operation.vector].
   enabled_state = 28   /// Reads the register XCR0.
@@ -122,13 +123,15 @@ export enum Fits: u8 {
 export flags Trait: u16 {
   none = 0
   tests = 1            /// It compares the bits that two operands share with zero, not one with the other.
-  by_flag = 2          /// The carry that it takes is in the flag.
+  /// What it takes is in the flags: the carry, or what the last operation with [asked] tells.
+  by_flag = 2
   keeps_carry = 4      /// It leaves that flag alone.
   loops = 8            /// A loop without another one in it begins here.
   guessed = 16         /// Data decides the jump.
   seldom = 32          /// The code behind the label seldom runs.
   swapped = 64         /// The bytes lie in memory the other way round.
   bit = 128            /// It compares with zero the bit of the first operand whose number the second one is.
+  asked = 256          /// Something behind it takes the truth value that it gives from the flags.
 }
 
 /// An operand. The numbers are those of the values, and below 0 [constant] to [outside].
@@ -163,7 +166,10 @@ export struct Operation {
   traits: Trait = .none
   code: Code = .label
   kind: Kinds.Kind = .none
-  from: Kinds.Kind = .none  /// What it converts, or what a [Code.select] compares.
+  /// What it converts, or what a [Code.select] compares. Of an arithmetic on whole numbers of less than a word it is
+  /// the kind of the operands if that is not [Operation.kind]: then the low bytes of these are read, and what lies
+  /// above them in their registers is not zero, nor a sign.
+  from: Kinds.Kind = .none
   op: Pir.Op = .nothing
   vector: Vector = .constant
   bit: Bit = .without

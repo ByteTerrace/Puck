@@ -1938,12 +1938,12 @@ export positional fn bad_match_arm(c: &Checking.Checking, type: u32, arm: u32, n
   }
 }
 
-/// Tells `T039` where the names [node] of an arm take a payload that its variant [name] does not have, or one of
-/// several variants, where [name] is empty.
+/// Tells `T039` where the names [node] of an arm take a payload that its variant or number [name] does not have, or one
+/// of several variants, where [name] is empty.
 export positional fn no_payload(c: &Checking.Checking, node: u32, name: [u8]) {
   if not c.fault(node) { return }
   let at = c.tree.span(node)
-  let say = if name != "" then "Variant `{a}` holds no value\nfix: "
+  let say = if name != "" then "`{a}` holds no value\nfix: "
       else "Only an arm for one variant takes its value\nhelp: Give each variant an arm of its own.\nplaceholder: "
   c.told.book.tell(.T039, at.start, at.end, say, name, "")
 }

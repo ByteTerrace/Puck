@@ -105,8 +105,8 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 | fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
 | decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
-| `fixed64` ↔ [decimal text](../src/std/text/texts.puck) | `Texts.write_fixed64` uses the shortest round-tripping decimal (up to five fractional digits), nearest with ties to even. One raw step prints `0.00002`. `Texts.parse_fixed64` accepts up to nine fractional digits. |
-| [decimal text](../src/std/text/texts.puck) → `unit64` | `Texts.parse_unit64` accepts up to 18 fractional digits and returns `RNE(d × 2^62)`. Out of range is refused. |
+| `fixed64` ↔ [decimal text](../src/std/text/texts.puck) | `Texts.write_fixed64` uses the shortest round-tripping decimal (up to five fractional digits), nearest with ties to even. One raw step prints `0.00002`. `Texts.rounded_fixed64` returns `RNE(value × 10^n) / 10^n` with `n` fractional digits, up to nine. `Texts.parse_fixed64` accepts up to nine fractional digits. |
+| `unit64` ↔ [decimal text](../src/std/text/texts.puck) | `Texts.decimal_unit64` does the same with up to 19 fractional digits. `Texts.parse_unit64` accepts as many and returns `RNE(d × 2^62)`. Out of range is refused. |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
 
 ### Turns
@@ -163,7 +163,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `crc32 h x` | Update raw `u32` CRC-32C state with `u64 x`, low byte first, without inversion. Start at `r = x xor h`. Repeat `r = (r >> 1) xor (if (r & 1) != 0 then 0x82F63B78 else 0)` 64 times. |
 | `hash a … s` | [Pack](../src/compiler/checker/hash_steps.puck) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From `h = s` (zero by default), apply [`h = MulCrc.fold_word(word, h)`](../src/std/hashing/mul_crc.puck) per word, including one zero word for empty input. Tables read only the high 32 bits. |
 | `bits.deposit a m`, `bits.extract a m` | For matching `u32` or `u64`, deposit sends bit `k` to the `k`th lowest set bit of `m`. Extract reverses the mapping. Other bits are zero. |
-| `add.carry a b c`, `sub.borrow a b c` | Return the low 64 bits of `a + b + c` or `a − b − c` and whether the result falls outside `u64`. Carry and borrow are `bool` in both directions. |
+| `add.carry a b c`, `sub.borrow a b c`, `mul.carry a b` | Return the low bits of `a + b + c`, `a − b − c` or `a × b` for two `u32`, `i32`, `u64` or `i64` of one type, and whether the exact result falls outside that type. Carry and borrow are `bool` in both directions. |
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |
 | narrowing (`wrap T`, `narrow T`) | `wrap T` keeps the low `w` bits (also emitted when a plain cast is proved in `T`'s range, `FIX06`); `narrow T` clamps to `[MIN, MAX]` (`sat(T(x))` in source) |
 
@@ -191,9 +191,9 @@ each tick:  c = (j >> 2, low32(tick), high32(tick), s)      for j in u32
 timeless:   c = (low32(j >> 2), high32(j >> 2), 0, s)       for j in u64
 ```
 
-The [node](../src/std/contracts/origins.puck) uses the [WorldId](input.md#1-identities)
+[Origins](../src/std/contracts/origins.puck) makes both. The node gives it the [WorldId](input.md#1-identities)
 and the instance's oldest [plan key](plan.md#the-sim-section-in-order).
-The [compiler](../src/compiler/drawn.puck) uses the source's oldest
+The [compiler](../src/compiler/checker/draws.puck) gives it the source's oldest
 name and `begin`, `tick` or the script's oldest name. For a timeless source
 the block name is empty. The tick comes from [TickEnv](abi.md#entry-points).
 Examples use `SHA-256("example")` and the module name.

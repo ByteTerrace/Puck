@@ -48,7 +48,7 @@ export enum Fault: u32 {
   places = 2           /// [Registers.Choice.fault] says it.
   frame = 3            /// The frame of [Code.frame] bytes is too large for the processor.
   instruction = 4      /// [Code.wrong] is a note for which there is no instruction.
-  temps = 5            /// Operation [Code.step] takes more registers for itself than it asked for.
+  temps = 5            /// Operation [Code.step] needs more than it asked for ([Writer.lacks]).
   moves = 6            /// The moves of operation [Code.step] need room in the frame that [Registers] did not keep.
 }
 
@@ -106,6 +106,9 @@ const rsp: u8 = 4
 const rbp: u8 = 5
 const r11: u8 = 11
 const page: u32 = 4096
+// How often equal ends are looked for. None of the compiler's own functions takes more than seven times, the last of
+// which finds nothing.
+const rounds: u32 = 16
 
 positional fn row_of(name: [u8]) -> u8 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
@@ -116,7 +119,7 @@ positional fn row_of(name: [u8]) -> u8 {
 // Whether an operation only works out what it defines, so that it can stand elsewhere.
 positional fn moves(o: Operations.Operation) -> bool {
   let c = o.code
-  return o.traits & .keeps_carry == .none
+  return o.traits & (.keeps_carry | .by_flag | .asked) == .none
       and o.defines > 0
       and (c == .arithmetic
           or c == .unary
@@ -136,19 +139,22 @@ positional fn moves(o: Operations.Operation) -> bool {
           or c == .packed)
 }
 
-// Whether two selects stand behind each other that compare the same, so that the flags serve both.
+// How many of its operands a select compares: two, or the four words of two pairs.
+positional fn compared(o: Operations.Operation) -> u32 { return if o.from == .i128 or o.from == .u128 then 4 else 2 }
+
+// Whether two selects stand behind each other that compare the same, so that the flags of the first serve both where
+// they still tell of it behind it.
 positional fn together(f: &Operations.Function, a: Operations.Operation, b: Operations.Operation) -> bool {
   if a.code != .select or b.code != .select or a.op != b.op or a.from != b.from { return false }
   if (a.traits ^ b.traits) & (.tests | .bit) != .none { return false }
-  let count: u32 = if a.from == .i128 or a.from == .u128 then 4 else 2
   let first = Operations.used(a, &f)
   let second = Operations.used(b, &f)
-  for k in 0..count {
+  for k in 0..compared(a) {
     let x = first[k] else { return false }
     let y = second[k] else { return false }
     if x.value != y.value or x.number != y.number { return false }
   }
-  return true
+  return Choices.leaves_flags(&f, a)
 }
 
 positional fn places_of(f: &Operations.Function, span: Spans.Span) -> [Operations.Place] {
@@ -196,7 +202,16 @@ positional fn ask(w: &Writer.Work, i: u32) {
   if moves(o) { step.traits = step.traits | .moves }
   if i > 0 {
     let before = w.f.operations[i - 1] else o
-    if together(&w.f, before, o) { step.traits = step.traits | .beside }
+    if together(&w.f, before, o) {
+      step.traits = step.traits | .beside
+      // It reads nothing of what the one before it compared. The words of two pairs are no uses of it, then: that one
+      // takes the register of a word for its own where it is the last to read the word. Two words stay uses of both:
+      // `cmp` writes neither, and where they ended a step sooner, the second choice no longer found its number in the
+      // register that the first one had loaded it into, which made 343 more moves in the compiler's own program.
+      if compared(o) == 4 {
+        for k in 0..4 { if let own = &w.asked[u64(o.first) + o.defines + k] { own.value = Machine.nothing } }
+      }
+    }
   }
   if w.f.ordered and (o.code == .load or any(for u in w.uses { Operations.is_memory(u) })) {
     step.traits = step.traits | .reads
@@ -424,7 +439,6 @@ export positional fn leave(k: &Walk) {
       if (k.w.choice.saved >> r) & 1 != 0 { n.put(pop, 8, 1, r, 0) }
     }
     n.put(pop, 8, 1, rbp, 0)
-    n.mark(.leave, 0)
   }
   n.put(ret, 4, 0, 0, 0)
 }
@@ -580,7 +594,7 @@ positional fn write(k: &Walk, i: u32) -> u32 {
     }
   }
   let stands = o.code == .select or o.code == .jump_unless or (o.code == .label and not (k.targets[o.number] else true))
-  if not stands { w.stands = 0 }
+  if not stands and not Choices.keeps_comparison(&w) { w.stands = 0 }
   if o.code == .label {
     k.put_label()
   } else if o.code == .jump_unless {
@@ -740,12 +754,17 @@ positional fn emit_all(k: &Walk, made: &Made, from: &Memory.Source) {
   let n = &w.notes
   n.gather()
   Reused.run(&n, k.prologue, words)
-  Tails.run(&n, k.prologue)
-  Jumps.run(&n, k.prologue)
+  // [Reused] goes first: at a label that joining makes, it would forget what the registers hold. What is left out of an
+  // end or a jump that goes elsewhere can make other ends equal.
+  for round in 0..rounds {
+    let joined = Tails.run(&n, k.prologue, round != 0)
+    if round != 0 and not joined { break }
+    let _ = Jumps.run(&n, k.prologue)
+  }
   finish(&k, &made.code, &from)
 }
 
-// Makes the bytes of the notes, and says where in them everything is that was marked.
+// Makes the bytes of the notes, twice where [Jumps.copy_ends] finds a jump that is no shorter than its end.
 positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
   let n = &k.w.notes
   if k.w.short != 0 {
@@ -758,25 +777,43 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
     made.step = sat(k.cramped - 1)
     return
   }
-  let notes = n.body.used()
-  // An instruction has 15 bytes at most, and the gap in front of a loop 63.
-  let code = room([u8; 64 * u64(length(notes))], &from) else { return }
-  let placed = room([Assembler.Placed; length(notes)], &from) else { return }
-  let labels = room([u32; n.labels], &from) else { return }
-  let own = Assembler.assemble(notes = notes, vexed = n.vexed, to = &code, placed = &placed, labels = &labels)
-  if own.wrong != 0 {
-    made.fault = .instruction
-    made.wrong = notes[own.wrong - 1] else Assembler.Note()
+  for copied in stack([false, true]) {
+    let notes = n.body.used()
+    // An instruction has 15 bytes at most, and the gap in front of a loop 63.
+    let code = room([u8; 64 * u64(length(notes))], &from) else { return }
+    let placed = room([Assembler.Placed; length(notes)], &from) else { return }
+    let labels = room([u32; n.labels], &from) else { return }
+    let own = Assembler.assemble(notes = notes, vexed = n.vexed, to = &code, placed = &placed, labels = &labels)
+    if own.wrong != 0 {
+      made.fault = .instruction
+      made.wrong = notes[own.wrong - 1] else Assembler.Note()
+      return
+    }
+    if not copied and Jumps.copy_ends(&n, k.prologue, placed) { continue }
+    made.bytes = code[0..own.length] else { return }
+    made.line = own.line
+    tell(&k, &made, own, placed)
     return
   }
-  made.bytes = code[0..own.length] else { return }
-  made.line = own.line
+}
+
+// Says where in the code everything is that was marked.
+positional fn tell(k: &Walk, made: &Code, own: Assembler.Finished, placed: [Assembler.Placed]) {
+  let n = &k.w.notes
+  let notes = n.body.used()
   let end = Assembler.Placed(at = own.length, size = 0, field = 0)
   made.body = (placed[n.split] else end).at
   for i in 0..n.marks.count {
     let s = n.marks.used()[i] else { break }
     let item = Told(at = (placed[s.note] else end).at, mark = s.mark, number = s.number)
     n.supply.push(&made.told, item)
+  }
+  // In front of each return the frame is given back. Who describes that wants them in the order of the code.
+  if k.framed {
+    for i in 0..length(notes) {
+      if notes[i].what != .instruction or notes[i].row != ret { continue }
+      n.supply.push(&made.told, Told(at = (placed[i] else end).at, mark = .leave, number = 0))
+    }
   }
   for i in 0..n.outside.count {
     let o = n.outside.used()[i] else { break }

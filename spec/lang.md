@@ -192,9 +192,18 @@ Other expressions take their type's range.
 
 **Conditions.** A branch or `while` body inherits its condition. After an
 early exit the surviving path keeps the opposite facts. Merges keep shared
-facts. Empty ranges mark unreachable code. Comparisons narrow names and
-can exclude zero. Boolean operators propagate constraints. A true `all`
+facts. Comparisons narrow names and
+can exclude zero. `x != c` takes the number `c` from the range of `x` where it is
+one of its ends, and where `a <= b` is known `a != b` proves `a < b`.
+Boolean operators propagate constraints. A true `all`
 or false `any` bounds every lane.
+
+Where a condition cannot hold by what is known of its numbers, nothing gets
+behind it. No range, index, count or divisor [has to be proved
+there](../cases/where-nothing-gets.puck), and what a way that nothing takes
+would give does not count behind it. Types are checked as anywhere. Such a condition
+is no mistake, since a type or a constant can decide it. The variant of an enum
+is no number: each arm of a `match` over one is checked.
 
 For unsigned operands, `b < a` proves `a - b >= 1`. Comparing a difference
 or its absolute value bounds both directions per lane. Linear combinations
@@ -504,6 +513,43 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   share one version, including in shaders.
 - Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`). `raw` modules cannot export open-type functions.
 
+### Match
+
+`match` runs one of its arms. Over an enum an arm names one or more variants
+([section 10](#10-exports-enums-and-flag-sets)). Over a whole number it names
+numbers, constants and ranges, written as in a loop or a type:
+
+```puck
+fn length_of(op: u8) -> u32 {
+  match op {
+    0x00, 0x76 { return 1 }
+    0x40..=0x7F { return 1 }
+    0xC0.. { return 3 }
+    else { return 2 }
+  }
+}
+```
+
+- Each number that can come has an arm (`A010`), and no number has two (`A014`).
+  What can come is the [range](#how-the-checker-infers-ranges) of the value there: `op >> 6` of a `u8` needs arms
+  for `0` to `3`.
+- An arm that no such number leads to is refused (`A015`).
+- A number can be worked out by a call, as in `least(i32)..=-1` and `greatest(u8)`.
+  An arm of a name with one other name in brackets is read as a variant and its
+  value, so `(greatest(T))` needs brackets around it (`T039`).
+- `else` takes the rest. It stands last, and takes at least one variant or one
+  number (`A012`).
+- To be told of a variant that is added later, leave the `else` out: then every
+  variant has an arm (`A010`). [`puckc ask`](../src/puckc/README.md#what-a-program-uses)
+  of an enum or a variant lists each `else` that takes it.
+- In an arm the value lies between the least and the greatest number that leads
+  there: in the second one above `op - 0x40` needs no check.
+- The order of the other arms changes nothing. The arm is searched with about as
+  many comparisons as the binary logarithm of the stretches of numbers. Up to 16
+  variants of an enum are tried in the order of the arms.
+
+Text, `bool` and fixed-point numbers have no arms (`T030`).
+
 ### A match as a value
 
 `match` yields the chosen arm's last expression. It can stand wherever
@@ -511,6 +557,9 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 member](../cases/match-in-an-expression.puck). It runs where it stands and works
 out once what it asks. The place says its type, or else the first arm.
 Constants and the numbers of a type exclude it (`E002`).
+
+An arm can end with another `match`, or with an `if` that has an `else`. Their
+arms end in the same way, to [any depth](../cases/matches-in-arms.puck).
 
 An arm can have statements before its value. In the middle of an expression
 those run before all of it. So only names and numbers may stand in front of the
@@ -925,7 +974,7 @@ Use `At.shelf` without a type context and `.shelf` with one (`T037`).
 Initialize state explicitly, as in
 `rows: [[At; 4]; 2] = .shelf`. Equality compares variant and payload.
 Variants have no order. A payload holds whole or fixed-point numbers, their vectors, booleans, enums
-or structs of these. A `match` covers all variants without `else` and
+or structs of these. A [`match`](#match) names all variants, or has an `else` for the rest, and
 can bind a payload with `deck(d)`.
 
 During [migration](layout.md#7-zeroing-and-what-migrations-derive),
@@ -1004,6 +1053,12 @@ proof. In bindings, assignments, returns and arguments, `a else b` supplies
 a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
+Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck) or an untyped binding,
+`a` must fit the type that it has without `else`: `x ^ (x + (if n > 3 then x else y) else y)` with `i8`
+operands takes `y` where the sum fits no `i8`. The type of `n` does not count, nor that of what a call takes.
+Operators without exact width need their operands in their type, so `(a + b) ^ c else 0` gives 0 if `a + b` does not fit.
+An `else` behind what cannot fail is refused (`T032`), but not in a
+function for several types or lane counts, where [another of them](../cases/else-for-some-types.puck) can need it.
 
 `T?` holds a whole or fixed-point number, vector, `bool`, enum or a struct of these. It defaults to `none`.
 A value of a narrower range, such as a `u32 in 0..=9?`, goes where a `u32?` is due. A function
@@ -1036,14 +1091,22 @@ export's [interface](plan.md#1-products-and-their-keys) invalidates callers.
 A view cannot be read, written or handed on after its memory was given back
 (`E019`). The checker follows views in structs, lists, optionals and blocks,
 through loops, single arms and calls: a call also fails if its function reads
-what it was handed after it gave that back. In a loop a `stack` buffer ends
-when a later turn makes it again. A struct that the function makes shows
-nothing until something is put there. What a function finds in a struct counts
-as what the other functions of the module put there. What may be one of
-several places, as in `if c then &p.a else &p.b` or `all[k]`, counts as each
-of them until the same condition is asked again. The message names the use,
-the place that ended the memory and the function that said so. Copy what is
-still needed first, or take the view again:
+what it was handed after it gave that back. What a function puts into a struct
+and gives back before it returns is over for its caller, and so is a view that
+it copies there from a place of the struct whose memory had ended. In a loop a
+`stack` buffer ends when a later turn makes it again. A struct that the
+function makes shows nothing until something is put there. What a function
+finds in a struct counts as what the other functions of the module put there,
+in each struct of a row as in one alone. What may be one of several places, as
+in `if c then &p.a else &p.b` or `all[k]`, counts as each of them until the
+same condition is asked again. So what a function puts at `all[k]` lies at
+each element for the functions that call it, beside what the row held, and
+`all[1] = x` then makes that one element another view. Once each element was
+written again, a loop over the row finds nothing of what it held. The rows
+that such a row lies in stay known: `slots[1].texts[k]` is no element of
+`slots[0].texts`. The message names the use, the place that ended the memory
+and the function that said so. Copy what is still needed first, or take the
+view again:
 
 ```puck
 let first = room([u8; 16], &arena.source) else { return 0 }

@@ -17,6 +17,7 @@ raw module Measuring
 import Bytes
 import Chance
 import Checking
+import Columns
 import Excerpts
 import KeptModules
 import KeptProofs
@@ -457,7 +458,7 @@ positional fn rows_of(
     for fact in facts.used() {
       if plain(fact.name) != plain(function) { continue }
       let row = stack(Row)
-      let line = Excerpts.position(from.text, fact.start).line
+      let line = Texts.line_of(from.text, fact.start)
       row.name = m.room.joined([part.name, ".", fact.name, " at ", from.path, ":", m.room.decimal(line)])
       row.first.name = "its left side"
       row.second.name = "its right side"
@@ -1310,14 +1311,12 @@ example {
 positional fn hundredths(r: &Supplies.Supply, thousandths: i64) -> [u8] {
   if thousandths == nothing { return "-" }
   let size: u64 = wrap(u64(if thousandths < 0 then sat(0 - thousandths) else thousandths))
-  let all = sat(size + 5) / 10
-  return r.joined([
-    if thousandths < 0 and all != 0 then "-" else "",
-    r.decimal(all / 100),
-    ".",
-    r.decimal(all / 10 % 10),
-    r.decimal(all % 10)
-  ])
+  let all: i64 = wrap(i64(sat(size + 5) / 10))
+  return r.copy(Texts.decimal_steps(
+    if thousandths < 0 then wrap(0 - all) else all,
+    2,
+    stack([u8; Texts.longest_number]),
+  ))
 }
 
 // [part] by [whole] with two digits behind the point, or a dash where one of them is not there.
@@ -1340,14 +1339,12 @@ positional fn time_of(w: &Work, ticks: i64) -> i64 {
 
 // [text] at the right end of [width] columns.
 positional fn cell(p: &Excerpts.Page, text: [u8], width: u64) {
-  for _ in 0..clamp(sat(width - length(text)), 1, 64) { p.write(" ") }
-  p.write(text)
+  Columns.right(&p.room, &p.text, text, sat(u32(sat(width - 1))))
 }
 
 // [text] at the left end of them.
 positional fn label(p: &Excerpts.Page, text: [u8], width: u64) {
-  p.write(text)
-  for _ in 0..min(sat(width - length(text)), 64) { p.write(" ") }
+  Columns.put(&p.room, &p.text, text, width)
 }
 
 // Whether what is left of [loop] without [empty] is more than a quarter from [model].
@@ -1696,18 +1693,12 @@ positional fn say_end(w: &Work, p: &Excerpts.Page) {
 positional fn put_text(p: &Excerpts.Page, name: [u8], text: [u8]) {
   p.write("\"")
   p.write(name)
-  p.write("\":\"")
-  for k in 0..length(text) {
-    let c = text[k]
-    if c == '"' or c == '\\' { p.write("\\") }
-    p.write(if c < 32 then " " else text[k..k + 1])
-  }
-  p.write("\"")
+  p.write("\":")
+  Messages.write_text(&p, text)
 }
 
 // A number of thousandths with three digits behind the point, or `null`.
 positional fn put_number(p: &Excerpts.Page, name: [u8], thousandths: i64) {
-  let r = &p.room
   p.write("\"")
   p.write(name)
   p.write("\":")
@@ -1715,13 +1706,7 @@ positional fn put_number(p: &Excerpts.Page, name: [u8], thousandths: i64) {
     p.write("null")
     return
   }
-  let size: u64 = wrap(u64(if thousandths < 0 then sat(0 - thousandths) else thousandths))
-  if thousandths < 0 { p.write("-") }
-  p.write_number(size / 1000)
-  p.write(".")
-  p.write(r.decimal(size / 100 % 10))
-  p.write(r.decimal(size / 10 % 10))
-  p.write(r.decimal(size % 10))
+  p.write(Texts.decimal_steps(thousandths, 3, stack([u8; Texts.longest_number])))
 }
 
 positional fn put_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, around: Loop, model: i64) {

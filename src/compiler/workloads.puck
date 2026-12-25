@@ -19,6 +19,7 @@ import Sha256
 import Spans
 import Stores
 import Supplies
+import Texts
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -352,15 +353,18 @@ export positional fn put_noted(r: &Supplies.Supply, from: &Pir.Module, seen: [In
 
 positional fn put(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
 
-// Puts [part] of [whole] with [digits] after the point.
-positional fn put_share(r: &Supplies.Supply, to: &Lists.List(u8), part: u64, whole: u64, digits: u32 in 1..=2) {
-  let unit: u128 = if digits == 1 then 10 else 100
-  let made: u64 = wrap(u64((u128(part) * unit * 2 + whole) / max(u128(whole) * 2, 1)))
-  let by = u64(unit)
-  r.push_number(&to, wrap(u32(made / max(by, 1))))
-  put(&r, &to, ".")
-  if digits == 2 { r.push_number(&to, wrap(u32(made / 10 % 10))) }
-  r.push_number(&to, wrap(u32(made % 10)))
+/// Puts [part] of [whole] with [places] behind the point, rounded to the nearest and up at just half.
+export positional fn put_ratio(
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  part: u128,
+  whole: u128,
+  places: u32 in 0..=2,
+) {
+  let unit: u128 = if places == 0 then 1 else if places == 1 then 10 else 100
+  let most: u128 = 1 << 110
+  let made: u64 = wrap(u64((min(part, most) * unit * 2 + min(whole, most)) / max(min(whole, most) * 2, 1)))
+  put(&r, &to, Texts.decimal_steps(made, places, stack([u8; Texts.longest_number])))
 }
 
 positional fn shares(m: &Pir.Module, r: &Supplies.Supply, did: &Measured, from: &Cases, f: u32) -> [u8] {
@@ -374,13 +378,13 @@ positional fn shares(m: &Pir.Module, r: &Supplies.Supply, did: &Measured, from: 
       if step.op != .branch or step.answers == .mostly or seen.whole == 0 { continue }
       put(&r, &to, if is_first then "jumps " else " ")
       is_first = false
-      put_share(&r, &to, seen.part, seen.whole, 2)
+      put_ratio(&r, &to, seen.part, seen.whole, 2)
     }
   }
   let own = m.functions.get(f) else { return "" }
   if returns_none(&m, own) {
     put(&r, &to, if to.count > 0 then ", none " else "none ")
-    put_share(&r, &to, did.nones, max(from.stacks.count, 1), 2)
+    put_ratio(&r, &to, did.nones, max(from.stacks.count, 1), 2)
   }
   is_first = true
   for one in m.functions.used() {
@@ -392,12 +396,12 @@ positional fn shares(m: &Pir.Module, r: &Supplies.Supply, did: &Measured, from: 
       if is_first and to.count > 0 { put(&r, &to, ", ") }
       put(&r, &to, if is_first then "turns " else " ")
       is_first = false
-      put_share(&r, &to, seen.part, max(seen.whole, 1), 1)
+      put_ratio(&r, &to, seen.part, max(seen.whole, 1), 1)
     }
   }
   if from.redrawn > 0 {
     put(&r, &to, if to.count > 0 then ", redraws " else "redraws ")
-    put_share(&r, &to, from.redrawn, max(from.drawn, 1), 2)
+    put_ratio(&r, &to, from.redrawn, max(from.drawn, 1), 2)
   }
   return to.used()
 }

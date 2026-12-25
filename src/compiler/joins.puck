@@ -37,6 +37,7 @@ export positional fn run(r: &Revisions.Revision) -> bool {
     let i: u32 = n - 1 - back
     if r.is_gone(i) { continue }
     ask_itself(&r, i)
+    ask_each(&r, i)
     test_bits(&r, i)
     round_word(&r, i)
     round_pair(&r, i)
@@ -189,6 +190,12 @@ positional fn base_away(r: &Revisions.Revision, i: u32) {
   }
 }
 
+// Whether the arithmetic `o` reads the low bytes alone of operands that are of another kind
+// ([Operations.Operation.from]). Its result has nothing of what these hold above, so that none of them can stand for it.
+positional fn takes_low(o: Operations.Operation) -> bool {
+  return Kinds.bytes(of = o.kind) < 8 and o.from != .none and o.from != o.kind
+}
+
 // A sum with 0, and what else gives one of its operands or 0 beside that, becomes a copy.
 positional fn settle_sum(r: &Revisions.Revision, holds: &[Holds], i: u32) {
   let o = r.at(i)
@@ -204,7 +211,15 @@ positional fn settle_sum(r: &Revisions.Revision, holds: &[Holds], i: u32) {
       else if left and turns then r.use(o, 1)
       else Revisions.no_operand
   if one.value != Operations.constant and one.value < 0 { return }
-  var made = r.with(o, [one])
+  if takes_low(o) and one.value >= 0 {
+    // Without the sum nothing takes off what the operand has above.
+    var cut = r.with(o, [one])
+    cut.code = .convert
+    cut.op = .wrap
+    r.set(i, cut)
+    return
+  }
+  var made = r.with(o, [if takes_low(o) then Revisions.number(one.number & all_of(o.kind)) else one])
   made.code = .moves
   r.set(i, made)
   let own = &holds[r.define(o, 0)] else { return }
@@ -307,21 +322,74 @@ positional fn ask_itself(r: &Revisions.Revision, i: u32) {
       }
     } else if own.code == .compare and own.kind != .float32 {
       if any(for x in r.uses(own) { is_written(&r, at, i, x) }) { return }
-      made.first = r.operands.count
-      made.uses = sat(u32(i64(own.uses) + o.uses - 2))
-      for k in 0..o.defines { r.put(Operations.Operand(value = r.define(o, k))) }
-      for k in 0..own.uses { r.put(r.use(own, k)) }
-      for k in 2..o.uses bound 8 { r.put(r.use(o, k)) }
-      if o.code == .select { made.from = own.kind } else { made.kind = own.kind }
-      made.op = if o.op == .unequal then own.op else own.op.opposite()
-      // How the comparison asks goes with it: one that tests bits, or one bit by its number, is no comparison of the two.
-      made.traits = made.traits | (own.traits & (.tests | .bit))
+      made = asking(&r, o, own)
     } else {
       return
     }
     r.drop(at)
     r.set(i, made)
   }
+}
+
+// `o`, which asks whether the truth value of the comparison `own` holds or not, as one that makes the comparison itself.
+positional fn asking(
+  r: &Revisions.Revision,
+  o: Operations.Operation,
+  own: Operations.Operation,
+) -> Operations.Operation {
+  var made = o
+  made.first = r.operands.count
+  made.uses = sat(u32(i64(own.uses) + o.uses - 2))
+  for k in 0..o.defines { r.put(Operations.Operand(value = r.define(o, k))) }
+  for k in 0..own.uses { r.put(r.use(own, k)) }
+  for k in 2..o.uses bound 8 { r.put(r.use(o, k)) }
+  if o.code == .select { made.from = own.kind } else { made.kind = own.kind }
+  made.op = if o.op == .unequal then own.op else own.op.opposite()
+  // How the comparison asks goes with it: one that tests bits, or one bit by its number, is no comparison of the two.
+  made.traits = made.traits | (own.traits & (.tests | .bit))
+  return made
+}
+
+// How many of those that read a truth value make the comparison with a number themselves instead.
+const most_asking: u32 = 4
+
+// The same for a comparison with a number whose truth value several ask for, if none of them wants the value itself:
+// comparing again costs what testing the value does, and the value needs no register.
+positional fn ask_each(r: &Revisions.Revision, i: u32) {
+  let own = r.at(i)
+  if own.code != .compare or own.kind == .float32 or Revisions.is_pair(own.kind) or own.uses != 2 { return }
+  let truth = r.define(own, 0)
+  let x = r.use(own, 0)
+  let wanted = r.read(truth)
+  if wanted < 2 or wanted > most_asking or x.value < 0 or r.use(own, 1).value != Operations.constant { return }
+  // A comparison of bits takes the operation that makes them along, which only one can.
+  if let at = giver(&r, i, x) { if r.at(at).op == .bits_and { return } }
+  let all = stack([u32; most_asking])
+  var found: u32 in 0..=most_asking = 0
+  for k: u32 in sat(i + 1)..sat(i + reach) {
+    if found == wanted or k >= r.operations.count { break }
+    if r.is_gone(k) { continue }
+    let o = r.at(k)
+    if o.code == .label { return }
+    let reads: u32 = wrap(u32(count(for u in r.uses(o) where u.value == truth)))
+    if reads != 0 {
+      let asks = (o.code == .jump_unless or o.code == .select)
+          and o.traits & (.tests | .bit) == .none
+          and (o.op == .equal or o.op == .unequal)
+          and Operations.compares(o) == .bool
+          and Revisions.is(r.use(o, 1), 0)
+          and o.uses <= 4
+      if not asks or reads != 1 or r.use(o, 0).value != truth { return }
+      all[found] = k else { return }
+      found = min(found + 1, most_asking)
+    }
+    let ends = o.code == .jump or o.code == .leave or o.code == .fault
+    if ends or r.defines_at(o, x.value) != none or r.defines_at(o, truth) != none { break }
+  }
+  if found != wanted { return }
+  for k in 0..found { r.set(all[k], asking(&r, r.at(all[k]), own)) }
+  r.count(x.value, i32(found) - 1)
+  r.drop(i)
 }
 
 // x & y compared with 0 tests the bits.
@@ -515,6 +583,8 @@ positional fn update_of(r: &Revisions.Revision, i: u32) -> Update? {
   let sum = r.at(at)
   if sum.code != .arithmetic or sum.defines != 1 or sum.mode == .saturate { return none }
   if sum.kind == .float32 or Kinds.is_fixed(of = sum.kind) { return none }
+  // In memory the sum has the bytes of the store. One of fewer bytes that loses what goes out of these would keep it.
+  if Kinds.bytes(of = sum.kind) < Kinds.bytes(of = o.kind) and (sum.mode == .wrap or takes_low(sum)) { return none }
   let turns = sum.op == .add or sum.op == .bits_and or sum.op == .bits_or or sum.op == .bits_xor
   if not turns and sum.op != .subtract { return none }
   let to = r.use(o, 0)
@@ -1278,6 +1348,7 @@ positional fn halve(r: &Revisions.Revision, i: u32) {
         for k in 0..4u32 { uses[k] = if k == slot then a else r.use(o, k) }
         var made = r.with(o, uses)
         made.uses = o.uses
+        if o.code == .convert or own.from != o.kind { made.from = own.from }
         r.set(i, made)
         continue
       }
@@ -1389,7 +1460,11 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
     }
     multiply_wide { return second | first }
     checksum { return second }
-    carry { return if o.op == .add then second | first | swapped else second }
+    carry {
+      // A product without a sign takes one of them into a register anyway.
+      let is_product = o.op == .multiply and not Revisions.is_signed(o.kind)
+      return if o.op == .add then second | first | swapped else if is_product then second | first else second
+    }
     convert { return if o.from == .float32 or Revisions.is_pair(o.from) then 0 else first }
     compare, jump_unless, select {
       if kind == .float32 or Revisions.is_pair(kind) or size == 2 or o.traits & .bit != .none { return 0 }

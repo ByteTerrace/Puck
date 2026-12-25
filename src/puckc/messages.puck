@@ -120,7 +120,8 @@ export positional fn write(p: &Excerpts.Page, s: &Sessions.Session, at: u32, als
   Excerpts.show(&p, &shown, others.used())
 }
 
-positional fn write_text(p: &Excerpts.Page, text: [u8]) {
+/// Writes [text] behind [p] as a string of JSON, in its quotes.
+export positional fn write_text(p: &Excerpts.Page, text: [u8]) {
   p.write("\"")
   for c in text {
     if c == '"' or c == '\\' {
@@ -149,7 +150,7 @@ positional fn write_member(p: &Excerpts.Page, name: [u8], text: [u8]) {
 }
 
 positional fn write_where(p: &Excerpts.Page, source: [u8], start: u32, end: u32) {
-  let at = Excerpts.position(source, start)
+  let at = Texts.position(source, start)
   p.write("\"line\":")
   p.write_number(at.line)
   p.write(",\"column\":")
@@ -235,8 +236,7 @@ export positional fn write_lines(m: &Shell.Shell, s: &Sessions.Session, p: &Exce
 /// Says that the checker of [s] stopped, where a command says what went wrong, so that the lines of JSON stay by
 /// themselves.
 export positional fn warn_stops(s: &Sessions.Session) {
-  // What stops behind a mistake of the program may follow from it.
-  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
+  if s.tells_stops() {
     Shell.warn("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     Shell.warn(s.stops.used())
   }
@@ -276,8 +276,7 @@ export positional fn write_all(m: &Shell.Shell, s: &Sessions.Session, p: &Excerp
       write(&p, &s, k, also.used())
     }
   }
-  // What stops behind a mistake of the program may follow from it.
-  if s.stops.count > 0 and not any(for one in s.messages.used() { not one.remark }) {
+  if s.tells_stops() {
     p.write("puckc: CHK01: The checker stops, which is a fault of puckc and says nothing against the program:\n")
     p.write(s.stops.used())
   }

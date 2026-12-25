@@ -70,14 +70,22 @@ export struct Types {
   spelled: Sheets.Sheet
 }
 
-/// Draws the structs of a program. With [large] the last one has as many members as go by address, or more.
-export positional fn draw(t: &Types, room: Supplies.Supply, d: &Decisions.Decisions, large: bool) {
+/// Draws the structs of a program. With [large] the last one has as many members as go by address, or more. With [even]
+/// there is one struct, of 8 to 12 words.
+export positional fn draw(t: &Types, room: Supplies.Supply, d: &Decisions.Decisions, large: bool, even: bool) {
   t.room = room
   t.members = Lists.List(memory = [])
   t.shapes = Lists.List(memory = [])
   t.literals = Lists.List(memory = [])
   t.spelled.begin(room)
   t.room.push(&t.literals, Literal(first = 0, end = 0))
+  if even {
+    let shape = stack(Shape)
+    shape = Shape()
+    for _ in 0..8 + d.below(5) { add(&t, &shape, Type(of = 1)) }
+    t.room.push(&t.shapes, shape)
+    return
+  }
   let style = d.below(length(styles) + 2)
   let count = 1 + d.below(4)
   for k in 0..count {

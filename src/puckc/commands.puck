@@ -1,0 +1,111 @@
+/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, what it keeps for the next one, and
+/// threads that share its work. The module is raw because threads take and give addresses.
+raw module Commands
+import Crews
+import KeptDigests
+import KeptResults
+import Os
+import Pages
+import Pens
+import Shell
+
+foreign puck { fn work(start: ptr) -> u32 }
+
+/// What a command has from its start to its end beside its [Shell], which knows where this is ([begin]).
+export struct Kept {
+  own: [u8]                    // What [own_digest] gives.
+  lines: KeptResults.Results   /// What is kept of lines with `=>`, and of the blocks of modules. Each is read once for
+  trials: KeptResults.Results  /// the folder that a command keeps things in ([Shelves]).
+}
+
+/// Has [m] know of [kept], which is empty and stays where it is as long as the command lives. The program is read once,
+/// and before the command does anything: later another file can lie at its path.
+export positional fn begin(m: &Shell.Shell, kept: &Kept) {
+  m.kept = address(kept)
+  let to: &[u8] = m.room.zeros(Pens.digest_bytes)
+  let out = &to[0..Pens.digest_bytes] else { return }
+  let mark = m.arena.mark()
+  let bytes = m.read(m.own_path()) else { return }
+  KeptDigests.hash(bytes, out)
+  m.arena.reset(mark)
+  kept.own = to
+}
+
+/// What [begin] gave [m].
+export positional fn kept_of(m: &Shell.Shell) -> &[Kept] where length(result) == 1 {
+  return view_from_pointer(&[Kept], m.kept, 1)
+}
+
+/// The digest of the program that runs, which says which compiler this is, or nothing if its file cannot be read.
+export positional fn own_digest(m: &Shell.Shell) -> [u8] { return kept_of(&m)[0].own }
+
+// ---- Threads
+
+const most_tasks: u32 = 1 << 20
+
+// The stack of a thread that [together] starts. Linux counts all of it as memory of the program from the start, so it is
+// no larger than what runs there can need: the linker finds less than 3 MiB for each of the tasks (`Linked.stack`
+// without what it allows for the system).
+const crew_stack: u64 = 6 << 20
+
+// The most threads of a crew where nobody said a number. Each works in some 10 MB of its own, and with more of them a
+// link of the compiler would hold more while it makes the code of functions than it does anywhere.
+const most_threads: u32 = 4
+
+// The threads that do the work of [together]: which of [given] comes next, and how many are still at work.
+struct Crew { work: ptr given: ptr count: u32 next: u32 busy: u32 }
+
+fn join_crew(given: ptr) -> u32 {
+  let c = &view_from_pointer(&[Crew], given, 1)[0]
+  let all = view_from_pointer([u64], c.given, min(c.count, most_tasks))
+  while true bound greatest(u32) {
+    let one = all[atomic_add(u32, address(c.next), 1)] else { break }
+    let _ = work(at = c.work, start = ptr(one))
+  }
+  if atomic_add(u32, address(c.busy), greatest(u32)) == 1 { Os.wake(at = address(c.busy), count = 1) }
+  return 0
+}
+
+/// Runs the function at [task] once with each address of [given], of which there are at most [most_tasks], several at a
+/// time on a processor with several cores, and waits for all. What one works with no other may touch.
+export positional fn together(m: &Shell.Shell, task: ptr, given: [u64]) {
+  let count: u32 = clamp(length(given))
+  let c = stack(Crew)
+  c.work = task
+  c.given = address(given)
+  c.count = count
+  c.busy = 1
+  // This thread works too.
+  for _ in 1..min(cores(&m), count) {
+    let _ = atomic_add(u32, address(c.busy), 1)
+    if Os.thread(start = address(join_crew), given = address(c), stack = crew_stack) { continue }
+    let _ = atomic_add(u32, address(c.busy), greatest(u32))
+    break
+  }
+  let _ = join_crew(given = address(c))
+  while true unbounded {
+    let left = atomic_add(u32, address(c.busy), 0)
+    if left == 0 { break }
+    let _ = Os.wait_u32(at = address(c.busy), expected = left, timeout = greatest(u64))
+  }
+}
+
+fn run_together(given: ptr, task: ptr, all: ptr, count: u32) {
+  let m = &view_from_pointer(&[Shell.Shell], given, 1)[0]
+  together(&m, task, view_from_pointer([u64], all, min(count, most_tasks)))
+}
+
+/// The threads of this command, for [Crews.run]. [m] has to stay where it is.
+export positional fn crew(m: &Shell.Shell) -> Crews.Crew {
+  return Crews.Crew(
+    call = u64(address(run_together)),
+    given = u64(address(m)),
+    by = u64(address(m.system)),
+    cores = cores(&m),
+  )
+}
+
+// How many threads work at a time. The guard of arenas is for one.
+positional fn cores(m: &Shell.Shell) -> u32 {
+  return if m.system.guard != null then 1 else min(Os.cores(), if m.most == 0 then most_threads else m.most)
+}

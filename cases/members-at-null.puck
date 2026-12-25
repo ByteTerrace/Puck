@@ -1,0 +1,13 @@
+// Where a member lies in a struct, handed over as an address: that of the first one is known to be null.
+raw module MembersAtNull
+
+struct Head { first: u64 second: u32 third: u32 }
+
+fn place(of: ptr) -> u32 { return wrap(u64(of)) }
+fn is_first(of: ptr) -> bool { return of == null }
+
+example {
+  place(of = address(Head(null).first)) == 0
+  place(of = address(Head(null).third)) == 12
+  is_first(of = address(Head(null).first)) and not is_first(of = address(Head(null).second))
+}

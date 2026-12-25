@@ -1,0 +1,27 @@
+// An arm that ends with a choice gives a value on each way through that.
+module InAnArm
+enum Kind { a b }
+fn note(n: u32) { }
+fn of_match(kind: Kind, n: u32) -> u32 {
+  // says T022 placeholder "ends without a value"
+  return match kind { a { match n { 0 { 1 } else { } } } b { 2 } }
+}
+fn without_else(kind: Kind, n: u32) -> u32 {
+  // says T022 placeholder "ends without a value"
+  return match kind { a { if n == 0 { note(n = n) } } b { 2 } }
+}
+fn of_if(kind: Kind, n: u32) -> u32 {
+  // says T022 placeholder "ends without a value"
+  return match kind { a { if n == 0 { 1 } else { } } b { 2 } }
+}
+// What is no last statement gives no value.
+fn in_front(kind: Kind, n: u32) -> u32 {
+  return match kind {
+    a {
+      // says T022
+      match n { 0 { 1 } else { note(n = n) } }
+      3
+    }
+    b { 2 }
+  }
+}

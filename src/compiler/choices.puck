@@ -57,9 +57,8 @@ positional fn least_of(kind: Kinds.Kind) -> i64 {
       else least(i64)
 }
 positional fn greatest_of(kind: Kinds.Kind) -> u64 {
-  let bits = 8 * u32(min(bytes(kind), 8))
   if kind == .bool { return 1 }
-  let all = if bits >= 64 then greatest(u64) else (1u64 << (bits & 63)) - 1
+  let all: u64 = Bits.low_mask(count = 8 * u32(min(bytes(kind), 8)))
   return if Kinds.is_signed(of = kind) then all >> 1 else all
 }
 
@@ -812,9 +811,7 @@ positional fn compared(w: &Writer.Work) -> Notes.Condition {
   if o.traits & .tests != .none {
     if not is_memory(&w, 0) and is_number(&w, 1) {
       let bits = number(&w, 1)
-      w.size = if bits <= 0xFF then 1 else if bits <= 0xFFFFFFFF then 4 else 8
-    } else if not is_memory(&w, 0) {
-      w.size = 8
+      w.size = if bits <= 0xFF then 1 else if bits <= 0xFFFFFFFF then 4 else w.size
     }
     w.run(.test)
     return condition(o.op, signed)
@@ -854,6 +851,15 @@ positional fn stands(w: &Writer.Work, count: u32) -> bool {
   return w.tells == .sign or is_zero_or_not(c)
 }
 
+/// Whether the operation at hand, which only moves something to or from memory, leaves alone what the flags still tell
+/// of.
+export positional fn keeps_comparison(w: &Writer.Work) -> bool {
+  if w.o.code != .load and w.o.code != .store { return false }
+  let by = w.f.operations[w.stands - 1] else { return false }
+  let had = Operations.used(by, &w.f)
+  return not any(for d in w.defines { any(for u in had { u.value == d.value }) })
+}
+
 // The condition for a comparison with zero that the sign of a number answers, or whether it is zero.
 positional fn by_sign(o: Operations.Operation, signed: bool) -> Notes.Condition? {
   if o.op == .equal or (o.op == .at_most and not signed) { return .equal }
@@ -864,22 +870,38 @@ positional fn by_sign(o: Operations.Operation, signed: bool) -> Notes.Condition?
 
 positional fn is_zero_or_not(c: Notes.Condition) -> bool { return c == .equal or c == .unequal }
 
-// The condition that the operation at hand asks for: `a != b` and then `a < b` compare once.
+/// Whether the flags still tell of what `o` compares when it is done, so that the next one may take them: it compares
+/// nothing in memory, and none of the values that it defines.
+export positional fn leaves_flags(f: &Operations.Function, o: Operations.Operation) -> bool {
+  let count: u32 = if is_pair(Operations.compares(o)) then 4 else 2
+  let used = Operations.used(o, &f)
+  let defined = Operations.defined(o, &f)
+  for k in 0..count {
+    let own = used[k] else { break }
+    if Operations.is_memory(own) or any(for d in defined { d.value == own.value }) { return false }
+  }
+  return true
+}
+
+// The condition that the operation at hand asks for: `a != b` and then `a < b` compare once. A choice that takes the
+// flags of the one before it ([Writer.takes_flags]) compares nothing and asks for nothing: whoever chose the
+// registers knows of no read of what was compared, so it may not compare after all.
 positional fn tested(w: &Writer.Work) -> Notes.Condition {
   let o = w.o
+  if o.traits & .by_flag != .none { return if o.op == .unequal then w.left else Notes.other(w.left) }
   let kind = Operations.compares(o)
   let count: u32 = if is_pair(kind) then 4 else 2
-  let c = if not stands(&w, count) then compared(&w)
+  let taken = w.takes_flags()
+  if w.asking and taken { return condition_of(o, kind) }
+  let told = stands(&w, count)
+  if taken and not told { w.lacks() }
+  let c = if not told then compared(&w)
       else if (w.f.operations[w.stands - 1] else o).op == o.op then w.flags
       else if w.tells != .all then (by_sign(o, spread(kind)) else condition(o.op, spread(kind)))
       else condition_of(o, kind)
   if w.asking { return c }
-  w.stands = w.number + 1 else 0
+  w.stands = if leaves_flags(&w.f, o) then (w.number + 1 else 0) else 0
   w.flags = c
-  for k in 0..count {
-    let own = w.uses[k] else { break }
-    if Operations.is_memory(own) or any(for d in w.defines { d.value == own.value }) { w.stands = 0 }
-  }
   return c
 }
 
@@ -897,10 +919,16 @@ positional fn set(w: &Writer.Work) {
     w.run(if o.op == .equal then .float_same else if o.op == .unequal then .float_other else .set_late)
     return
   }
+  if o.defines == 0 {
+    // Only those that take it from the flags ask for it.
+    w.left = compared(&w)
+    return
+  }
   // Where the flags tell it already, `xor` in front would write them.
   let ready = is_told(&w)
   if not ready { w.run(.zero) }
-  w.how = u8(compared(&w))
+  w.left = compared(&w)
+  w.how = u8(w.left)
   w.run(if ready then .set_late else .set)
 }
 
@@ -926,7 +954,8 @@ positional fn begins_with_second(w: &Writer.Work) -> bool {
 // the result first only if nothing that the choice reads lies there, and the other one if the comparison needs no
 // register of its own. [Assembler] then loads no zero behind it.
 positional fn clear_ahead(w: &Writer.Work, first: u8 in 2..=4) {
-  if w.asking or w.o.kind == .float32 or stands(&w, first) or is_told(&w) { return }
+  let is_ready = w.o.traits & .by_flag != .none
+  if w.asking or is_ready or w.o.kind == .float32 or stands(&w, first) or is_told(&w) { return }
   var is_read = any(for k: u8 in 0..4 { w.is_in(k, 0) })
   w.take(2, first)
   w.take(3, first + 1)
@@ -1106,18 +1135,45 @@ positional fn deposit(w: &Writer.Work) {
 
 positional fn carry(w: &Writer.Work) {
   let o = w.o
+  w.left = if spread(o.kind) then .overflow else if o.op == .multiply then .unequal else .below
+  w.size = if bytes(o.kind) == 4 then 4 else 8
+  if o.op == .multiply {
+    product_or_past(&w)
+    give_past(&w)
+    return
+  }
   let adds = o.op == .add
   var carried = o.traits & .by_flag != .none
   if not carried and not is_zero(&w, 2) {
     w.run(if is_number(&w, 2) then .carry_set else .carry_in)
     carried = true
   }
-  w.size = 8
   w.how = if adds then (if carried then with_carry else add_member)
       else if carried then with_borrow
       else subtract_member
   w.run(if adds then .over else .difference)
-  if o.defines > 1 { w.run(.carry_out) }
+  give_past(&w)
+}
+
+positional fn give_past(w: &Writer.Work) {
+  // An `i32` has its sign in the upper half of the register too. This leaves the flags alone.
+  if w.o.kind == .i32 { w.run(.widen_half) }
+  w.how = u8(w.left)
+  if w.o.defines > 1 { w.run(.past_end) }
+}
+
+// Has the flags say whether the product of two words is past an end of their type.
+positional fn product_or_past(w: &Writer.Work) {
+  // One operand goes into rdx in any case: a number, which would need a register of its own as the other.
+  if is_number(&w, if spread(w.o.kind) then 0 else 1) { w.swap(0, 1) }
+  if not spread(w.o.kind) {
+    w.run(.product_word)
+  } else if is_number(&w, 1) and Notes.is_small(number(&w, 1)) {
+    w.n = wrap(number(&w, 1))
+    w.run(.times_number)
+  } else {
+    w.run(.times)
+  }
 }
 
 positional fn pair_arithmetic(w: &Writer.Work) {

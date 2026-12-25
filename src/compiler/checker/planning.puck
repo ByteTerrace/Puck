@@ -4,10 +4,10 @@
 ///
 /// All numbers here have 256 bits at most, as those of a formula must. [Plans.full] says that one had more.
 module Planning
-import Bits
 import Bounds
 import Edges
 import Formulas
+import Integers
 import Kinds
 import Limbs
 import Lists
@@ -125,40 +125,19 @@ export positional fn width(a: i256, b: i256) -> u32 {
 
 /// The greatest number that divides both, of which one is not zero.
 export positional fn common(a: i256, b: i256) -> i256 {
-  var x: u256 = wrap(u256(abs(max(a, -greatest(i256)))))
-  var y: u256 = wrap(u256(abs(max(b, -greatest(i256)))))
-  if x == 0 { return wrap(i256(y)) }
-  if y == 0 { return wrap(i256(x)) }
-  let twos = min(tzcnt(x), tzcnt(y))
-  x = x >> min(tzcnt(x), 255)
-  // The greater one becomes less by a bit at least.
-  while y != 0 bound 512 {
-    y = y >> min(tzcnt(y), 255)
-    if x == 1 or y == 1 {
-      x = 1
-      break
-    }
-    let less = min(x, y)
-    y = max(x, y) - less
-    x = less
-  }
-  return wrap(i256(x << min(twos, 255)))
+  let x: u256 = wrap(u256(abs(max(a, -greatest(i256)))))
+  let y: u256 = wrap(u256(abs(max(b, -greatest(i256)))))
+  return wrap(i256(Integers.gcd(a = x, b = y)))
 }
 
 /// `n / d` for a [d] above zero, or the number below.
 export positional fn below(n: i256, d: i256) -> i256 {
-  if d <= 1 { return n }
-  if Bits.is_power_of_two(x = d) { return n >> sat(Limbs.length_of(d) - 1) }
-  return if n % d < 0 then sat(n / d - 1) else n / d
+  return Integers.floor_divide(a = n, b = max(d, 1))
 }
 
 /// The number that is nearest to `n / d` for a [d] above zero, and the even one from the middle.
 export positional fn nearest(n: i256, d: i256) -> i256 {
-  if d <= 1 { return n }
-  let low = below(n, d)
-  let rest: i256 = wrap(n - wrap(low * d))
-  let more: i256 = wrap(d - rest)
-  return if rest > more or (rest == more and low & 1 != 0) then sat(low + 1) else low
+  return Integers.nearest_divide(a = n, b = max(d, 1))
 }
 
 /// The number that is nearest to the root of `n / d` for a [d] above zero, up to 2^63, or 0 for a number below zero.

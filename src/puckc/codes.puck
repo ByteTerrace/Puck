@@ -1,6 +1,7 @@
 /// Finds the functions whose machine code somebody asks for, and writes instructions with what they cost.
 raw module Codes
 import CallRecords
+import Columns
 import Cores
 import Excerpts
 import Grammar
@@ -274,9 +275,7 @@ export const columns: [u8] = "; Offset  Instruction                   Latency (c
 
 // Right align [text] up to [end], counting from the start of the row.
 positional fn right(p: &Excerpts.Page, start: u32, end: u32, text: [u8]) {
-  let used = sat(p.text.count - start) + length(text)
-  for _ in min(used, end)..u64(end) { p.write(" ") }
-  p.write(text)
+  Columns.put_right(&p.room, &p.text, text, sat(end - sat(p.text.count - start)))
 }
 
 /// Puts the instruction [i] behind [p] with its cycles and its operations. [name] is what it refers to outside of the

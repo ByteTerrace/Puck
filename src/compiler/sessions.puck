@@ -33,10 +33,11 @@ import Interfaces
 import KeptDigests
 import KeptModules
 import KeptProofs
+import KeptResults
+import KeptTrials
 import Lists
 import Memory
 import Merged
-import OperatorRules
 import Pages
 import Pens
 import Pir
@@ -49,6 +50,7 @@ import Said
 import Settled
 import ShownConstants
 import Spans
+import Splices
 import Supplied
 import Supplies
 import Swaps
@@ -184,7 +186,12 @@ export struct Session {
   proofs: [u32]                         // its [KeptModules.Made.proofs],
   facts: [u32]                          // its [KeptModules.Made.facts],
   tested: Tested                        // and what the check of its blocks of tests adds.
-  lines: KeptProofs.Known               /// The lines with `=>` that hold, of whatever module.
+  /// The addresses of the [KeptResults.Results] with what is known of lines with `=>`, and of the blocks of whole
+  /// modules, or 0 for nobody who keeps these. They count only if [own] is there.
+  held: u64
+  trials: u64
+  lines: KeptProofs.Lines               /// How the lines with `=>` came out.
+  tried: KeptTrials.Counts              /// How the blocks of modules came out.
   anew: u32                             /// How many modules and interfaces were checked, and not taken from there,
   numbered: u32                         /// how many modules with the numbers of a world,
   again: u32                            /// and how many of all these twice, as their constants run code of others.
@@ -195,6 +202,7 @@ export struct Session {
   order: Lists.List(u32)                /// The modules, each behind those that it imports.
   messages: Lists.List(Message)
   stops: Lists.List(u8)                 /// Where the checker stopped without a message, a line for each.
+  differs: bool                         /// Whether something that was kept is not what is made now ([tells_stops]).
   mended: u32                           // The source whose edits are tried, or a number past the last ([left]).
   is_settled: bool                      // Whether [settle] or [settle_texts] looked at the edits.
   beyond: Lists.List(Comments.Top)      /// Modules that can be had and that nothing imports, for names that are near.
@@ -215,6 +223,7 @@ export struct Session {
   trial_arena: Arenas.Arena
   trial: Supplies.Supply          /// What the blocks of a module work in while they are tried.
   host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
+  front: [u8]                           /// What the keys in [trials] begin with ([KeptTrials.front_of]).
   coded: TrialCode.Code                 /// Their machine code.
   terms: Lists.List(Rules.Term)         // The rules that lines with `=>` are proved with, once there is one.
 }
@@ -288,6 +297,11 @@ export positional fn follow(s: &Session, before: &Session) {
 
 positional fn earlier(s: &Session) -> &[Session] where length(result) <= 1 {
   return view_from_pointer(&[Session], ptr(s.before), if s.before == 0 then 0 else 1)
+}
+
+// The results that lie at [at], for the compiler that this is, or nothing.
+positional fn results_at(s: &Session, at: u64) -> &[KeptResults.Results] where length(result) <= 1 {
+  return view_from_pointer(&[KeptResults.Results], ptr(at), if at == 0 or s.own == "" then 0 else 1)
 }
 
 positional fn close_at(at: u64) {
@@ -1315,10 +1329,7 @@ positional fn put_stop(s: &Session, at: u32, made: &Checker.Checked) {
   let c = &made.checking
   s.room.push_all(&s.stops, from.path)
   s.room.push(&s.stops, ':')
-  var row: u64 = 1
-  let above = from.text[0..made.at] else ""
-  for b in above { if b == '\n' { sat(row += 1) } }
-  s.room.push_number(&s.stops, row)
+  s.room.push_number(&s.stops, Texts.line_of(from.text, made.at))
   s.room.push_all(&s.stops, "  ")
   s.room.push_all(&s.stops, one.name)
   var name: [u8] = ""
@@ -1640,8 +1651,22 @@ positional fn prove(s: &Session, at: u32, place: u64) -> bool {
   return true
 }
 
+/// Whether whoever says the messages says [Session.stops] too. What stops behind a mistake of the program may follow
+/// from it. That something was kept which is not what is made now is told beside any mistake: without it nobody would
+/// have seen that one.
+export positional fn tells_stops(s: &Session) -> bool {
+  return s.stops.count > 0 and (s.differs or not any(for one in s.messages.used() { not one.remark }))
+}
+
+/// Has [why] stop the program, whatever is in it.
+export positional fn stop(s: &Session, why: [u8]) {
+  s.room.push_all(&s.stops, why)
+  s.room.push(&s.stops, '\n')
+}
+
 // Has [why] stop the program at the module [one].
 positional fn tell_kept(s: &Session, one: Part, why: [u8]) {
+  s.differs = true
   let path = (s.sources.get(one.source) else Source()).path
   for text in stack([path, ":1  ", one.name, "  ", why, "\n"]) { s.room.push_all(&s.stops, text) }
 }
@@ -1826,7 +1851,6 @@ positional fn settle_lines(
   }
   s.merge.stages = false
   let _ = s.link_into(at, &m, roots.used(), false, &s.merge, &s.code, &s.made)
-  if s.terms.count == 0 { let _ = Rules.read(text = OperatorRules.table, to = &s.terms, from = &s.room.from) }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   let failures = stack(Lists.List(Tried.Failure))
@@ -1834,6 +1858,8 @@ positional fn settle_lines(
   proofs.begin(&s.merge.to, before, s.own, &s.trial)
   proofs.most = most
   let facts = stack(Lists.List(u32))
+  let nothing = stack(KeptResults.Results)
+  let held = &s.results_at(s.held)[0] else &nothing
   let is_run = Settled.run(
     &c,
     &m,
@@ -1841,9 +1867,10 @@ positional fn settle_lines(
     &s.trial,
     &s.code,
     &s.made,
-    s.terms.used(),
+    &s.terms,
     &s.system()[0],
     s.proves,
+    &held,
     &s.lines,
     &s.room,
     &proofs,
@@ -1855,7 +1882,10 @@ positional fn settle_lines(
   s.facts = facts.used()
   if s.lines.differs {
     s.lines.differs = false
-    s.tell_kept(s.parts.get(at) else Part(), "a line with `=>` was known to hold, and nothing shows that now")
+    s.tell_kept(
+      s.parts.get(at) else Part(),
+      "a line with `=>` was known to hold and at which price, and that is not what comes of it now: a key leaves something out",
+    )
   }
   s.tell_failures((s.parts.get(at) else Part()).source, failures.used())
   return failures.count == 0
@@ -2193,18 +2223,6 @@ positional fn numbers_of(s: &Session, realm: &Realm, world: Part, i: Worlds.Inst
   return text.used()
 }
 
-// Whether [name] stands in [text] as a word.
-positional fn names(text: [u8], name: [u8]) -> bool {
-  for k in 0..length(text) {
-    if (text[k..sat(k + length(name))] else "") != name { continue }
-    let before = if k == 0 then ' ' else text[k - 1]
-    if not Texts.is_name_byte(c = before) and not Texts.is_name_byte(c = text[k + length(name)] else ' ') {
-      return true
-    }
-  }
-  return false
-}
-
 // Works out the [value] that a world gives the number [one] of the module [of], as the constant of a module that is
 // there for nothing else. What is wrong with it is told where the world says it.
 positional fn number(
@@ -2226,7 +2244,9 @@ positional fn number(
   for k in 0..s.parts.count {
     let part = s.parts.get(k) else { break }
     if part.sort != .module or part.state != .checked { continue }
-    if not names(said, part.name) and not names(p.text.used(), part.name) { continue }
+    let is_named = Texts.find_word(text = said, word = part.name, from = 0) != none
+        or Texts.find_word(text = p.text.used(), word = part.name, from = 0) != none
+    if not is_named { continue }
     s.room.push_all(&text, "import ")
     s.room.push_all(&text, part.name)
     s.room.push(&text, '\n')
@@ -2288,7 +2308,7 @@ export positional fn list(s: &Session) { if s.parts.count == 0 { s.list_parts() 
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory.
 export fn check(s: &Session) -> bool {
   s.list()
-  if let was = &earlier(&s)[0] { s.lines.follow(&was.lines, &s.room) }
+  if let was = &earlier(&s)[0] { if s.held == 0 { s.held = was.held } }
   for k in 0..s.parts.count { s.find_before(k) }
   for k in 0..s.parts.count {
     let sort = (s.parts.get(k) else Part()).sort
@@ -2432,26 +2452,20 @@ positional fn is_new(s: &Session, one: Said.Mistake, words: [u8]) -> bool {
 /// The text of [source] with the edits of the messages [all]. Of messages whose edits overlap only the first is taken.
 export positional fn with_edits(s: &Session, source: u32, all: [u32]) -> [u8] {
   let from = (s.sources.get(source) else Source()).text
-  let taken = stack(Lists.List(Said.Edit))
-  let words = stack(Lists.List(u8))
+  let taken = stack(Lists.List(Splices.Splice))
   for k in all {
     let one = s.messages.get(k) else { break }
     let mends = s.edits_of(k)
     let is_apart = all_apart(mends, taken.used())
     if one.source != source or not is_apart { continue }
     for e in mends {
-      let own = run_of(one.words, e.text)
-      let run = Said.Run(words.count, wrap(u32(length(own))))
-      s.room.push_all(&words, own)
-      var kept = e
-      kept.text = run
-      s.room.push(&taken, kept)
+      s.room.push(&taken, Splices.Splice(start = e.start, end = e.end, text = run_of(one.words, e.text)))
     }
   }
-  return if taken.count == 0 then from else Excerpts.mended(&s.room, from, taken.used(), words.used())
+  return Splices.spliced(&s.room, from, 0, length(from), taken.used())
 }
 
-positional fn all_apart(mends: [Said.Edit], taken: [Said.Edit]) -> bool {
+positional fn all_apart(mends: [Said.Edit], taken: [Splices.Splice]) -> bool {
   for e in mends {
     for t in taken {
       let is_apart = (e.end <= t.start or e.start >= t.end) and (e.start != t.start or e.end != t.end)
@@ -2616,10 +2630,39 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   let failures = stack(Lists.List(Tried.Failure))
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
+  let nothing = stack(KeptResults.Results)
+  let kept = &s.results_at(s.trials)[0] else &nothing
+  let key = stack(KeptTrials.Key(why = .unkept))
+  if kept.is_open {
+    let text = KeptDigests.digest(&s.trial, c.tree.tokens.source)
+    KeptTrials.key_of(&c, &s.merge.to, &s.trial, s.front, text, s.host, &key)
+    // The room of the trial is emptied before its result is there.
+    key.digest = s.room.copy(key.digest)
+  }
+  let was = stack(Tried.Told)
+  let is_known = KeptTrials.find(&kept, key.digest, &was)
+  // Which names stand for what beside the code is not in the key, so that is asked again.
+  if is_known and not kept.proves and KeptTrials.are_told(&c, &s.merge.to, &s.trial) {
+    s.tried.count(true, key.why, was)
+    Tried.add(&to, was)
+    return not s.trial.short
+  }
+  s.trial_arena.reset(0)
+  s.trial.open(&s.trial_arena.source)
   TrialCode.clear(&s.coded)
-  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.system()[0], &failures, &to) { return false }
+  let told = stack(Tried.Told)
+  if not Tried.run(&c, &s.merge.to, &s.trial, s.host, &s.coded, &s.system()[0], &failures, &told) { return false }
+  Tried.add(&to, told)
+  s.tried.count(false, key.why, told)
   s.tell_failures(one.source, failures.used())
-  return not s.trial.short
+  if s.trial.short { return false }
+  let holds = failures.count == 0
+  if is_known and (not holds or told != was) {
+    kept.drop(key.digest)
+    s.tell_kept(one, "its blocks were kept as passing, or with other counts: a key leaves something out")
+  }
+  if holds { KeptTrials.put(&kept, key.digest, told) }
+  return true
 }
 
 /// A module that was checked with another text, by [checked_as]. [made] is the address of its [Checker.Checked].

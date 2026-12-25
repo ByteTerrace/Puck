@@ -1,0 +1,71 @@
+/// Two structs that a branch hands on. One of them has its place in the block of a turn already, which the end of the
+/// turn wants it in, and the other has a block of its own. On one side of the next branch a loop takes the block of the
+/// turn for the second struct, and on the other side the turn hands on the first. The second struct lay in the block of
+/// the turn from its first write on then, which comes before that branch. So it was written over the first one, and
+/// machine code gave the wrong struct without a word: it was asked only what the side with the loop still reads.
+module BeforeTheBranch
+struct S3 { m0: u64 m1: u64 m2: u64 m3: u64 m4: u64 m5: u64 m6: u64 m7: u64 }
+
+fn made(from: u64 in 0..1000) -> S3 {
+  return S3(
+    m0 = from,
+    m1 = from + 1,
+    m2 = from + 2,
+    m3 = from + 3,
+    m4 = from + 4,
+    m5 = from + 5,
+    m6 = from + 6,
+    m7 = from + 7,
+  )
+}
+
+fn is_made(s: S3, from: u64 in 0..1000) -> bool {
+  return s.m0 == from
+      and s.m1 == from + 1
+      and s.m2 == from + 2
+      and s.m3 == from + 3
+      and s.m4 == from + 4
+      and s.m5 == from + 5
+      and s.m6 == from + 6
+      and s.m7 == from + 7
+}
+
+// The buffer keeps the function a call, which takes a struct by its address.
+fn all(x_in: S3, z_in: S3, c: bool, d: bool, e: bool, x_is: u64 in 0..1000, z_is: u64 in 0..1000) -> u32 {
+  var z = z_in
+  let w = stack([S3; 1])
+  w[0] = made(from = 30)
+  var bad: u32 = 0
+  for _ in 0..1 {
+    // This one lies in the block of `z`, and the next in one of its own.
+    var y = z
+    if c { y = w[0] }
+    var x = x_in
+    if d { x = w[0] }
+    if e {
+      var other = x_in
+      for _ in 0..3 {
+        let t = x
+        x = other
+        other = t
+      }
+      z = x
+    } else {
+      if not is_made(s = x, from = x_is) { bad = bad | 1 }
+      z = y
+    }
+  }
+  if not is_made(s = z, from = z_is) { bad = bad | 2 }
+  if not is_made(s = w[0], from = 30) { bad = bad | 4 }
+  return bad
+}
+
+example {
+  let x = made(from = 10)
+  let z = made(from = 20)
+  all(x_in = x, z_in = z, c = false, d = false, e = false, x_is = 10, z_is = 20) == 0
+  all(x_in = x, z_in = z, c = true, d = false, e = false, x_is = 10, z_is = 30) == 0
+  all(x_in = x, z_in = z, c = false, d = true, e = false, x_is = 30, z_is = 20) == 0
+  all(x_in = x, z_in = z, c = false, d = true, e = true, x_is = 0, z_is = 10) == 0
+  all(x_in = made(from = 40), z_in = z, c = true, d = true, e = true, x_is = 0, z_is = 40) == 0
+}

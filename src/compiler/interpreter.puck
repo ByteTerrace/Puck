@@ -509,6 +509,10 @@ positional fn broad(row: &Row, x: u128, y: u128, z: u128) -> Broad? {
     let less: u128 = y + z else { return none }
     return Broad(made = wrap(x - less) & mask, carry = if less > x then 1 else 0)
   }
+  if op == .multiply_carry {
+    let all: u128 = x * y else { return none }
+    return Broad(made = all & mask, carry = if all > mask then 1 else 0)
+  }
   var made: u128 = 0
   if op == .prove {
     if x < wrap(u128(row.low)) or x > wrap(u128(row.high)) { return none }
@@ -635,10 +639,10 @@ property(seed: u64) {
 
 const broad_kinds: [Kinds.Kind] = [.u8, .u16, .u32, .u64, .u128, .bool, .ptr]
 const broad_ops: [Pir.Op] = [
-  .add_carry, .subtract_borrow, .multiply_wide, .multiply_carryless, .deposit, .gather, .add, .subtract, .multiply,
-  .divide, .remainder, .least, .greatest, .shift_left, .shift_right, .rotate_left, .rotate_right, .count_ones,
-  .trailing_zeros, .leading_zeros, .bits_and, .bits_or, .bits_xor, .convert, .wrap, .equal, .unequal, .less, .at_most,
-  .greater, .at_least, .prove
+  .add_carry, .subtract_borrow, .multiply_carry, .multiply_wide, .multiply_carryless, .deposit, .gather, .add,
+  .subtract, .multiply, .divide, .remainder, .least, .greatest, .shift_left, .shift_right, .rotate_left, .rotate_right,
+  .count_ones, .trailing_zeros, .leading_zeros, .bits_and, .bits_or, .bits_xor, .convert, .wrap, .equal, .unequal,
+  .less, .at_most, .greater, .at_least, .prove
 ]
 
 // The same of [broad], which may leave more to the evaluator: what it answers is so.
@@ -646,16 +650,19 @@ property(seed: u64) {
   for k in 0..length(broad_ops) {
     let op = broad_ops[k]
     let draw = Chance.splitmix64(seed = seed, index = k)
-    // The first six are for words, and the last two kinds are only compared or have their bits put together.
+    // The first seven are for words, and the first three for half ones too. The last two kinds are only compared or have
+    // their bits put together.
     let takes_all = op.within(.bits_and, .bits_xor) or op.is_comparison() or op == .prove
-    let kind = if k < 6 then Kinds.Kind.u64 else broad_kinds[(draw >> 8) % (if takes_all then 7 else 5)]
+    let kind = if op.has_carry() and (draw >> 40) & 1 == 1 then Kinds.Kind.u32
+        else if k < 7 then .u64
+        else broad_kinds[(draw >> 8) % (if takes_all then 7 else 5)]
     let from = if op == .convert or op == .wrap then broad_kinds[(draw >> 16) % 5] else kind
     let step = Pir.Step(
       op = op,
       mode = if op.within(.add, .multiply) or op == .shift_left then Pir.Mode((draw >> 24) % 3) else .proved,
       traits = if op == .prove and (draw >> 32) & 1 == 1 then .nonzero else .none,
     )
-    let type = Pir.single(kind = if op.is_comparison() then .bool else if k == 2 or k == 3 then .u128 else kind)
+    let type = Pir.single(kind = if op.is_comparison() then .bool else if k == 3 or k == 4 then .u128 else kind)
     let lanes = stack([
       wide_drawn(from, Chance.splitmix64(seed = draw, index = 0)),
       wide_drawn(kind, Chance.splitmix64(seed = draw, index = 1)),
@@ -669,7 +676,7 @@ property(seed: u64) {
     let b = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[1..2]))
     let c = stack(Evaluator.Known(type = Pir.single(kind = .u64), lanes = lanes[2..3]))
     let to = stack([u128; 2])
-    let out = &to[0..if k < 2 then 2 else 1]
+    let out = &to[0..if op.has_carry() then 2 else 1]
     let count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &c, proved = numbers, to = &out)
     let row = stack(Row)
     row.plan(step, type, a.type, b.type, numbers)
@@ -680,7 +687,7 @@ property(seed: u64) {
       count == 0 or op.within(.add, .multiply) or op == .shift_left or op == .prove
       continue
     }
-    count != 0 and gives.made == to[0] and (k >= 2 or gives.carry == to[1])
+    count != 0 and gives.made == to[0] and (not op.has_carry() or gives.carry == to[1])
   }
 }
 
@@ -994,7 +1001,7 @@ positional fn goes_broad(row: &Row, lanes: &[u128]) -> bool {
   }
   let gives = row.broad(lanes[row.a] else 0, lanes[row.b] else 0, lanes[row.c] else 0) else { return false }
   lanes[row.to] = gives.made else { return false }
-  if row.wide == .add_carry or row.wide == .subtract_borrow {
+  if row.wide.has_carry() {
     lanes[u64(row.to) + 1] = gives.carry else { return false }
   }
   return true
@@ -1041,9 +1048,7 @@ positional fn works(r: &Run) -> Stop {
   if step.op == .prove { r.claim(&a) }
   let row = &r.rows[r.now.at] else { return .unknown }
   // The carry of a sum is the value behind it.
-  let out = &r.own()[row.to..u64(row.to)
-      + type.lanes
-      + (if step.op == .add_carry or step.op == .subtract_borrow then 1 else 0)] else { return .full }
+  let out = &r.own()[row.to..u64(row.to) + type.lanes + (if step.op.has_carry() then 1 else 0)] else { return .full }
   if step.op == .processor or step.op == .enabled_state {
     // No processor has anything that code could ask for.
     Views.fill(to = out, value = 0)

@@ -1,0 +1,16 @@
+// Constants whose value calls functions of other modules by a value of the type that these declare.
+module ConstantsThatCallThroughTypes
+import Texts
+
+const written: u64 = {
+  let text = stack(Texts.Writer(to = stack([u8; 16])))
+  text.write("abc")
+  text.write_number(12u32)
+  text.used
+}
+const first: u64 = {
+  let line = stack(Texts.Cursor(rest = "ab,c"))
+  length(line.read_part(','))
+}
+
+example { written == 5 and first == 2 }

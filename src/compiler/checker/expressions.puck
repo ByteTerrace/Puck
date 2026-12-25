@@ -1959,7 +1959,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   let was = c.draft.open()
   let outer = Elses.aside(&c)
   var a = valued(&c, c.part(node, 1), way(&c, c.part(node, 1), want.type, to, cut))
-  a.range = c.range(a)
+  a.range = c.noted(a)
   Records.reach(&c, a)
   let yes = Counts.shut(&c, was)
   let after_yes = c.learned.leave(&c.draft, mark)
@@ -1970,10 +1970,11 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   let other = if is_told then beside(&c, want, a) else want
   var b = valued(&c, c.part(node, 2), way(&c, c.part(node, 2), want.type, other, cut))
   Elses.rejoin(&c, outer)
-  b.range = c.range(b)
+  b.range = c.noted(b)
   Records.reach(&c, b)
   let no = Counts.shut(&c, was)
-  c.learned.either_memory(&c.draft, after_yes, c.learned.leave(&c.draft, mark))
+  let after_no = c.learned.leave(&c.draft, mark)
+  c.learned.either_memory(&c.draft, after_yes, after_no)
   if a.gives == .parts or b.gives == .parts {
     if not c.goes_on() { return Checking.Found() }
     if Optionals.is_one(&c, a.type) or Payloads.is_optional(&c, a.type) {
@@ -1991,12 +1992,25 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
   }
   if c.goes_on() and a.gives == .nothing and b.gives == .nothing { return TellTypes.no_value(&c, node) }
   if c.goes_on() and (a.gives == .nothing or b.gives == .nothing) { return TellTypes.missing_operand(&c, node) }
-  return choice(&c, ask, a, b, yes, no, want, node)
+  let made = choice(&c, ask, a, b, yes, no, want, node)
+  if after_yes.is_idle == after_no.is_idle { return made }
+  return only_way(&c, made, if after_yes.is_idle then b else a)
+}
+
+// What the choice [made] gives, which is [one], as nothing gets to the other way.
+positional fn only_way(c: &Checking.Checking, made: Checking.Found, one: Checking.Found) -> Checking.Found {
+  let is_same = made.kind == one.kind or (made.kind.is_integer() and one.gives == .whole)
+  if made.gives != .value or not is_same or not c.goes_on() { return made }
+  var own = made
+  own.range = one.range
+  c.draft.set_range(made.value, one.range)
+  return own
 }
 
 // ---- A `match` in an expression
 
-/// What a `match` asks: the enum [of], and the number [one] of its variant. Both are worked out once, before all arms.
+/// What a `match` asks: the enum [of] and the number [one] of its variant, or a number as both. They are worked out
+/// once, before all arms.
 export struct Subject { of: Checking.Found = Checking.Found() one: Checking.Found = Checking.Found() }
 
 /// What the `match` [node] asks: a value, or behind a `&` the place there. In a shader it can be a snapshot, which each
@@ -2005,16 +2019,26 @@ export positional fn subject(c: &Checking.Checking, node: u32) -> Checking.Found
   let asked = c.first(node)
   let whole = ungrouped(&c, asked)
   if c.kind(whole) != .Unary or c.word(whole, 0) != "&" {
-    return expression(&c, asked, Checking.Want(several = true, is_base = SnapshotReads.is_asked(&c, whole)))
+    let found = settled_value(&c, asked, SnapshotReads.is_asked(&c, whole))
+    let is = c.row(found.type).is
+    // The name of a reference to a number stands for the number.
+    return if is.form == .reference and c.row(is.of).is.form == .plain then valued(&c, asked, found) else found
   }
   var lies = located(&c, c.part(whole, 0))
   if Peopled.is_past(&c, lies) { lies = TellFlow.gone(&c, whole) }
   return Insides.asked(&c, lies, whole)
 }
 
-/// [found], which [subject] gave for the `match` [node], with the number of its variant.
+/// [found], which [subject] gave for the `match` [node], with the number of its variant, or as that number.
 export positional fn variant(c: &Checking.Checking, node: u32, found: Checking.Found) -> Subject {
   if not c.goes_on() { return Subject() }
+  let is_variable = Records.place(&c, ungrouped(&c, c.first(node))).locals.count != 0
+  if Matches.is_number(&c, found) {
+    var one = Operators.held(&c, found)
+    if not is_variable { one = kept_apart(&c, one) }
+    one.fresh = false
+    return Subject(of = one, one = one)
+  }
   var of = found
   var tag = Checking.Found()
   if found.gives == .sampled {
@@ -2023,7 +2047,7 @@ export positional fn variant(c: &Checking.Checking, node: u32, found: Checking.F
     tag = Insides.tag(&c, found)
   } else {
     // What is no variable is worked out once, before all arms.
-    if Records.place(&c, ungrouped(&c, c.first(node))).locals.count == 0 { of = kept_apart(&c, found) }
+    if not is_variable { of = kept_apart(&c, found) }
     if not Payloads.is_one(&c, of.type) { return Subject(of = of, one = Records.leaf(&c, of, 0)) }
     tag = Payloads.tag(&c, of)
   }
@@ -2038,6 +2062,74 @@ positional fn kept_apart(c: &Checking.Checking, found: Checking.Found) -> Checki
   let own = Records.given(&c, Checking.Said(type = found.type, kind = found.kind), all, c.draft.here())
   c.args.truncate(values.at)
   return own
+}
+
+/// What leads to each arm of the `match` [node], which asks [own], in the order of the numbers. The checker stops if
+/// the arms do not take each number that can come once. For an enum whose variants are tried one after the other it is
+/// nothing.
+export positional fn stretches(c: &Checking.Checking, node: u32, own: Subject) -> [Matches.Stretch] {
+  if not c.goes_on() { return [] }
+  if not Matches.is_number(&c, own.of) {
+    let is_searched = length(c.variants(own.of.type)) > Matches.most_tried
+    return if is_searched then Matches.of_variants(&c, node, own.of.type) else []
+  }
+  var count: u64 = 0
+  var part = c.after(node, c.first(node))
+  while part != nowhere bound nowhere {
+    wrap(count += c.count(part))
+    part = c.after(node, part)
+  }
+  let said: &[Matches.Stretch] = c.kept.zeros(count)
+  var to: u32 = 0
+  var arm: u32 = 0
+  part = c.after(node, c.first(node))
+  while part != nowhere and c.goes_on() bound nowhere {
+    var one = c.first(part)
+    while one != nowhere and c.kind(one) != .Block and c.goes_on() bound nowhere {
+      if c.kind(one) == .Bindings {
+        TellNames.no_payload(&c, one, c.tree.text_of(c.first(part)))
+        break
+      }
+      let behind = c.after(part, one)
+      if c.kind(behind) == .Bindings and c.kind(one) == .Name {
+        let means = c.meant(one).means
+        if means != .constant and means != .local { TellResults.call_in_arm(&c, one, behind) }
+      }
+      let range = numbers_of_arm(&c, one, own.one.kind)
+      said[to] = Matches.Stretch(range = range, arm = arm, node = one) else { return [] }
+      wrap(to += 1)
+      one = c.after(part, one)
+    }
+    wrap(arm += 1)
+    part = c.after(node, part)
+  }
+  if not c.goes_on() { return [] }
+  return Matches.of_numbers(&c, node, own.one.kind, c.range(own.one), said[0..to] else [])
+}
+
+// The numbers that the part [node] of an arm of a `match` over one of [kind] names.
+positional fn numbers_of_arm(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Bounds.Range {
+  if c.kind(node) != .Between { return Bounds.only(number_of_arm(&c, node, kind)) }
+  let full = Bounds.full(kind)
+  let sign = c.own(node)
+  let first = c.word(node, 0)
+  let is_from = first == ".." or first == "..="
+  let low = if is_from then full.low else number_of_arm(&c, c.first(node), kind)
+  let last = if is_from then c.first(node) else c.part(node, 1)
+  // `0x80..` ends where the type does.
+  if last == nowhere and not is_from { return Bounds.Range(low = low, high = full.high) }
+  if last == nowhere { return full }
+  let end = number_of_arm(&c, last, kind)
+  let high = if sign == "..=" then end else end.more(-1)
+  if high.is_below(low) { TellRanges.empty(&c, node, kind, low, high) }
+  return Bounds.Range(low = low, high = high)
+}
+
+positional fn number_of_arm(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> Edges.End {
+  if not c.goes_on() { return Edges.End() }
+  let found = end_at(&c, node, kind, node)
+  if found.gives != .number or not found.kind.is_integer() { TellResults.no_number(&c, node) }
+  return found.range.low
 }
 
 /// Has the name that the arm [part] of a `match` says, if it says one, stand for what [of] holds there.
@@ -2088,12 +2180,14 @@ export positional fn type_of_arms(c: &Checking.Checking, node: u32, to: Checking
   return Records.said(&c, Payloads.nested(&c, held))
 }
 
-// The arms of the `match` [node]. Until the place or the first of them says it, their [type] is none. Where they are
-// many, [arm] is the number of the one that runs. Only the low bits of their values count in the type [cut] if that is
-// one.
+// The arms of the `match` [node]. Until the place or the first of them says it, their [type] is none. Where [stretches]
+// say what leads to them, these are searched: they are [ordered] as the arms, or [arm] is the number of the one that
+// runs. Only the low bits of their values count in the type [cut] if that is one.
 struct Arms {
   node: u32
   own: Subject
+  stretches: [Matches.Stretch]
+  ordered: bool
   arm: Checking.Found
   type: Checking.Said
   cut: Kinds.Kind
@@ -2107,11 +2201,21 @@ positional fn matched(c: &Checking.Checking, node: u32, want: Checking.Want, cut
   let own = variant(&c, node, found)
   let asked = if want.type != 0 then Records.said(&c, want.type) else Checking.Said()
   let type = type_of_arms(&c, node, asked)
+  let some = stretches(&c, node, own)
   if not c.goes_on() { return Checking.Found() }
-  let all = stack(Arms(node = node, own = own, arm = Checking.Found(), type = type, cut = cut))
-  if length(c.variants(found.type)) > Matches.most_tried {
-    let goals = Matches.goals(&c, node, found.type)
-    all.arm = goal_of(&c, goals, 0, u32(min(length(goals), greatest(u32))), own.one)
+  let all = stack(
+    Arms(
+      node = node,
+      own = own,
+      stretches = some,
+      ordered = Matches.is_ordered(some, sat(c.count(node) - 1)),
+      arm = Checking.Found(),
+      type = type,
+      cut = cut,
+    ),
+  )
+  if length(some) > 0 and not all.ordered {
+    all.arm = arm_of(&c, some, 0, u32(min(length(some), greatest(u32))), own.one)
         else never(&c, .deep_expressions, node)
   }
   let locals = c.locals.count
@@ -2121,24 +2225,23 @@ positional fn matched(c: &Checking.Checking, node: u32, want: Checking.Want, cut
   return made
 }
 
-// The number of the arm that the variant with the number [one] leads to, whose goal is among those of [goals] from
-// [from] to before [end].
-positional fn goal_of(
+// The number of the arm that [one] leads to, by the stretches of [all] from [from] to before [end].
+positional fn arm_of(
   c: &Checking.Checking,
-  goals: [Matches.Goal],
+  all: [Matches.Stretch],
   from: u32,
   end: u32,
   one: Checking.Found,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let half: u32 = wrap(from + sat(end - from) / 2)
-  let own = goals[half] else { return Checking.Found() }
+  let own = all[half] else { return Checking.Found() }
   if sat(end - from) <= 1 { return c.number(.u32, own.arm, c.draft.here()) }
-  let ask = Numbers.compared(&c, .less, one, c.number(one.kind, own.number, c.draft.here()), 0)
+  let ask = Matches.is_before(&c, all, half, one)
   let was = c.draft.open()
-  let low = goal_of(&c, goals, from, half, one) else { return Checking.Found() }
+  let low = arm_of(&c, all, from, half, one) else { return Checking.Found() }
   let yes = Counts.shut(&c, was)
   let _ = c.draft.open()
-  let high = goal_of(&c, goals, half, end, one) else { return Checking.Found() }
+  let high = arm_of(&c, all, half, end, one) else { return Checking.Found() }
   let no = Counts.shut(&c, was)
   return choice(&c, ask, low, high, yes, no, Checking.Want(type = c.plain(.u32), kind = .u32), 0)
 }
@@ -2151,10 +2254,11 @@ positional fn among(
   from: u32,
   end: u32,
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
-  if sat(end - from) <= 1 { return arm_value(&c, &all, c.part(all.node, wrap(from + 1))) }
-  let is_halved = all.arm.gives != .nothing
+  if sat(end - from) <= 1 { return arm_value(&c, &all, from) }
+  let is_halved = all.ordered or all.arm.gives != .nothing
   let half: u32 = wrap(from + (if is_halved then sat(end - from) / 2 else 1))
-  let asked = if is_halved then Numbers.compared(&c, .less, all.arm, c.number(.u32, half, c.draft.here()), all.node)
+  let asked = if all.ordered then Matches.is_before(&c, all.stretches, half, all.own.one)
+      else if is_halved then Numbers.compared(&c, .less, all.arm, c.number(.u32, half, c.draft.here()), all.node)
       else Matches.asks(&c, c.part(all.node, half), all.own.of.type, all.own.one)
   let ask = Operators.held(&c, asked)
   let first = c.draft.code.values.count
@@ -2175,6 +2279,7 @@ positional fn among(
   var made = if one.gives == .parts then Records.choice(&c, ask, one, two, yes, no, .guessed)
       else choice(&c, ask, one, two, yes, no, want, all.node)
   if not c.goes_on() { return made }
+  if after_yes.is_idle != after_no.is_idle { made = only_way(&c, made, if after_yes.is_idle then two else one) }
   // Each number lies to others as those of both ways do, and to the ones in front of it in the same value.
   let these = stack([u32; Learned.most_beside])
   let those = stack([u32; Learned.most_beside])
@@ -2207,11 +2312,13 @@ positional fn among(
   return made
 }
 
-// What the arm [part] of [all] gives, as values that stand at the end of its way.
-positional fn arm_value(c: &Checking.Checking, all: &Arms, part: u32) -> Checking.Found {
+// What the arm of [all] at [nth] gives, as values that stand at the end of its way.
+positional fn arm_value(c: &Checking.Checking, all: &Arms, nth: u32) -> Checking.Found {
+  let part = c.part(all.node, wrap(nth + 1))
   let meanings = c.meanings.count
+  Matches.narrow(&c, all.stretches, nth, all.own.one)
   bind_arm(&c, part, all.own.of)
-  let node = c.first(Matches.last_of(&c, part))
+  let node = Matches.said_by(&c, Matches.last_of(&c, part))
   let outer = Elses.aside(&c)
   let cuts = c.cuts
   c.cuts = false
@@ -2226,7 +2333,7 @@ positional fn arm_value(c: &Checking.Checking, all: &Arms, part: u32) -> Checkin
   found = if found.gives == .parts then Records.held(&c, found) else Operators.held(&c, found)
   found.is_formula = false
   found.plan = 0
-  found.range = c.range(found)
+  found.range = c.noted(found)
   Records.reach(&c, found)
   return found
 }
@@ -6533,7 +6640,7 @@ export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) 
   let from = seen(&c, node)
   if not c.goes_on() { return from }
   let long = c.proved(from.length)
-  let is_as_long = long.is_one() and long.low.near() == is.count
+  let is_as_long = c.learned.is_idle or (long.is_one() and long.low.near() == is.count)
   let is_other = from.of != is.of and not (c.migrates and Heirs.moves(&c, from.of, is.of))
   if is_other or not is_as_long or from.at.gives != .value {
     TellTypes.copy(&c, node, is_other or (long.is_one() and not is_as_long))
@@ -6627,6 +6734,11 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     // Neither addresses nor floating-point numbers lie in the memory of a simulation.
     let is_plain = c.row(of.type).traits & (.addressed | .floating) == .none
     let at = frame(&c, if is_plain then .sim else .node, sat(i64(count) * size), c.draft.code.no_values())
+    // The memory check knows a row of structs by its type, as it knows one struct.
+    if c.row(of.type).is.form == .record {
+      let row = c.entered(Types.Type(form = .array, of = of.type, count = count))
+      c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = row))
+    }
     Begins.elements(&c, at, of.type, count)
     let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = of.type, count = count))
     return if c.goes_on() then Places.view(&c, type, at, at, true) else at
@@ -6860,11 +6972,12 @@ positional fn has_signs(c: &Checking.Checking, node: u32) -> bool depth Checking
     let last = c.part(inner, wrap(first + 1))
     return (has_signs(&c, c.part(inner, first)) else false) and (has_signs(&c, last) else false)
   }
-  if kind != .Match { return false }
-  var part = Matches.valued(&c, inner)
+  if not Matches.branches(&c, inner) { return false }
+  var part = c.after(inner, c.first(inner))
   while part != nowhere bound nowhere {
     let last = Matches.last_of(&c, part)
-    if c.kind(last) == .Value and not (has_signs(&c, c.part(last, 0)) else false) { return false }
+    let gives = c.kind(last) == .Value or Matches.branches(&c, last)
+    if gives and not (has_signs(&c, Matches.said_by(&c, last)) else false) { return false }
     part = c.after(inner, part)
   }
   return true
@@ -6947,7 +7060,8 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   }
   if writes and not all.at.writes { return TellNames.cannot_pass_view(&c, node, to.type) }
   let long = c.proved(all.length)
-  if want.marks & .sized != .none and not (long.is_one() and long.low.near() == want.count) {
+  let is_as_long = c.learned.is_idle or (long.is_one() and long.low.near() == want.count)
+  if want.marks & .sized != .none and not is_as_long {
     return TellRanges.size(&c, node, long, want.count)
   }
   var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
@@ -7506,7 +7620,7 @@ positional fn following(
       then fit_wrap(&c, next, ungrouped(&c, next), to)
       else strict_fitted(&c, next, to)
   Elses.rejoin(&c, outer)
-  other.range = c.range(other)
+  other.range = c.noted(other)
   Records.reach(&c, other)
   c.learned.either_memory(&c.draft, c.learned.leave(&c.draft, mark), Learned.Kept())
   if c.goes_on() and (other.kind != to.kind or (other.gives == .parts and not is_same(&c, other.type, to.type))) {
@@ -7536,7 +7650,7 @@ positional fn checked(
     c.turn.is_sure = true
     return one
   }
-  one.range = c.range(one)
+  one.range = c.noted(one)
   Records.reach(&c, one)
   let kept = Elses.back(&c, from)
   let promised = Counts.promise(&c, from)
@@ -7604,6 +7718,7 @@ export positional fn asked_for(c: &Checking.Checking, node: u32, to: Checking.Sa
 export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let outer = c.keeps
   let fails = c.fails
+  let from = c.checks.count
   c.keeps = true
   c.fails = true
   let inner = ungrouped(&c, node)
@@ -7615,30 +7730,39 @@ export positional fn failing(c: &Checking.Checking, node: u32, to: Checking.Said
   if to.type != 0 and c.row(to.type).is.form == .record { found = valued(&c, node, found) }
   c.keeps = outer
   c.fails = fails
+  let is_there = found.gives == .value or found.gives == .number or found.gives == .parts
+  if is_there and not Optionals.is_one(&c, found.type) { Elses.stay(&c, from) }
   return if c.goes_on() and not is_optional and Payloads.is_optional(&c, found.type) then Payloads.opened(&c, found)
       else found
 }
 
-// The same in a place that says nothing of the numbers in it.
+// The same where the place does not say the type of a number. Then it is that of its operands, as it is for a name
+// without a type, and [node] goes there as to any place: what does not fit takes the `else`.
 positional fn alone(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
-  let inner = ungrouped(&c, node)
   let several = Checking.Want(type = if to.kind == .none then to.type else 0, several = true)
-  let is_sum_of_numbers = c.kind(inner) == .Binary and sign(c.own(inner)).carries and Lanes.count(&c, to.type) <= 1
-  if to.kind != .none or not is_sum_of_numbers { return strict(&c, node, several) }
-  let kind = kind_of_all(&c, node, widest(&c, node).kind)
-  if not kind.is_integer() { return strict(&c, node, several) }
-  let found = strict(&c, node, Checking.Want(exact = true, is_sum = true))
-  if Numbers.is_bare(found) { return Numbers.settled(&c, found, .i32, node) }
-  let full = Bounds.full(kind)
-  let is_long = Longs.is_one(&c, found)
-  // As in Checker.Attempt, the check is against the type of the operands in the source. A wider
-  // subtraction such as n - 1 for a u32 still goes to the alternative when n is zero.
-  let known = found.gives == .value and Operators.said(found) == kind and not found.is_cut
-  if is_sum(&c, node) and (is_long or (not known and not c.range(found).within(full))) {
-    return never(&c, .type_for_a_sum_with_else, node)
+  if to.kind != .none or to.type != 0 or not is_worked_out(&c, ungrouped(&c, node)) { return strict(&c, node, several) }
+  let own = widest(&c, node)
+  let kind = Operators.said(own)
+  // What stops it is told where it is worked out.
+  if not c.goes_on() {
+    c.retry()
+  } else if kind.is_integer() and not Numbers.is_bare(own) {
+    return strict_fitted(&c, node, Records.said(&c, c.plain(kind)))
   }
-  if is_long { return Longs.fitted(&c, found, kind, node) }
-  return Operators.into(&c, Elses.within(&c, found, full), kind)
+  return strict(&c, node, several)
+}
+
+// Whether [node] makes a number of others, so that it may have another type than what it gives.
+positional fn is_worked_out(c: &Checking.Checking, node: u32) -> bool {
+  let kind = c.kind(node)
+  if kind == .Binary { return find(c.own(node)) != .nothing and not compares(find(c.own(node))) }
+  return kind == .Unary or is_choice(&c, node) or (kind == .Invoke and not c.is_query(node) and takes_type(&c, node))
+}
+
+// Whether the call [node] gives a number of the type of what it takes.
+positional fn takes_type(c: &Checking.Checking, node: u32) -> bool {
+  let does = c.built_in(node).does
+  return does == .extreme or does == .clamp or does == .absolute or does == .wrap or does == .sat
 }
 
 /// [found], which [failing] gave for a place of the type [to]: that it is one is checked too, and that it fits there.
@@ -7722,14 +7846,15 @@ export positional fn kind_of_all(c: &Checking.Checking, node: u32, none_there: K
   let end = max(node, c.tree.node(node).next)
   var at = node
   while at < end bound nowhere {
-    let one = at
-    let is_one = is_part(c.kind(at)) or (c.kind(at) == .Invoke and c.kind_named(c.part(at, 0)) != .none)
-    at = if is_one then c.tree.node(at).next else wrap(at + 1)
-    // What is called is no member: `k.bytes()` reads `k`, which comes next, and no `bytes` of it.
-    if not is_one and c.kind(one) == .Invoke and c.kind(c.part(one, 0)) == .Select {
-      at = wrap(c.part(one, 0) + 1)
+    let given = behind_question(&c, at)
+    if given != at {
+      at = given
       continue
     }
+    let one = at
+    // What a call takes says nothing of what it gives.
+    let is_one = is_part(c.kind(at)) or (c.kind(at) == .Invoke and not takes_type(&c, at))
+    at = if is_one then c.tree.node(at).next else wrap(at + 1)
     if not is_one and c.kind(one) != .Name { continue }
     let means = c.meant(one).means
     // The type of a constant counts only beside other things than sums.

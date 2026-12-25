@@ -2,6 +2,7 @@
 /// where a step claims what does not hold. What the passes and the interpreter know of a step stands here, but for
 /// numbers with a floating point (`Floats`) and for steps that reach memory or go elsewhere (`Interpreter`).
 module Evaluator
+import Integers
 import Kinds
 import Pir
 
@@ -56,11 +57,7 @@ positional fn formed(kind: Kinds.Kind, mode: Pir.Mode, value: i256) -> i256? {
 // `above / below` rounded to the nearest whole number, and to an even one from the middle.
 positional fn nearest(above: i256, below: i256) -> i256? {
   if below <= 0 { return none }
-  let low = if above % below < 0 then wrap(above / below - 1) else above / below
-  // What is left over is below [below], and more than half of it if it is more than what then lacks.
-  let rest = wrap(above - wrap(low * below))
-  let lacks = wrap(below - rest)
-  return if rest > lacks or (rest == lacks and low & 1 == 1) then wrap(low + 1) else low
+  return Integers.nearest_divide(a = above, b = below)
 }
 
 // The greatest number below 2 to the 64 whose square, times [by], is at most [value].
@@ -82,7 +79,7 @@ export positional fn is_known(kind: Kinds.Kind) -> bool {
 
 /// Works out [step], whose result is of [type], for its operands [a], [b] and [c], and puts the bits of each lane into
 /// [to]. [proved] are the two numbers of an `Op.prove`. Returns how many lanes there are, or 0 where it has no answer.
-/// The carry of `Op.add_carry` and `Op.subtract_borrow` comes after the word.
+/// Of a step that `Op.has_carry` the second answer comes after the word.
 export fn evaluate(
   step: Pir.Step,
   type: Pir.Type,
@@ -122,10 +119,14 @@ export fn evaluate(
     let x: i256 in least..=most = a.lane(k) else { return 0 }
     let y: i256 in least..=most = b.lane(k) else 0
     let z: i256 in least..=most = c.lane(k) else 0
-    if (op == .add_carry or op == .subtract_borrow) and length(to) >= 2 {
-      let exact = if op == .add_carry then x + y + z else x - y - z
-      to[0] = bits(.u64, exact)
-      to[1] = if exact < 0 or exact > greatest(u64) then 1 else 0
+    if op.has_carry() and length(to) >= 2 {
+      // Both operands are words, so that no product is cut here.
+      let kind = a.type.kind
+      let exact: i256 = if op == .add_carry then x + y + z
+          else if op == .subtract_borrow then x - y - z
+          else wrap(x * y)
+      to[0] = bits(kind, exact)
+      to[1] = if exact != number(kind, to[0]) then 1 else 0
       return 2
     }
     if op == .prove {

@@ -17,6 +17,7 @@ import Bounds
 import Edited
 import Evaluator
 import Facts
+import Graphs
 import Integers
 import Kinds
 import Lists
@@ -218,33 +219,26 @@ positional fn look(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, seen: &
   return true
 }
 
-// The places of the functions of [m], each behind those that it calls but on a cycle.
+// The places of the functions of [m], each behind those that it calls but on a cycle. Of those that one calls, the ones
+// of its last call come first.
 positional fn in_order(c: &Edited.Code, m: &Pir.Module, rows: &[u32]) -> [u32] {
-  let found = stack(Lists.List(u32))
-  let open = stack(Lists.List(u32))
-  // 0 for one that nobody saw, 1 for one that waits for those that it calls, and 2 for one that is there.
-  let met: &[u8] = c.room.zeros(m.functions.count)
+  let calls = stack(Lists.List(Graphs.Edge))
   for k in 0..m.functions.count {
-    c.room.push(&open, k)
-    while open.count != 0 bound nowhere {
-      let at = open.used()[open.count - 1] else { break }
-      let state = met[at] else { break }
-      if state != 0 {
-        let _ = open.pop()
-        if state == 1 { c.room.push(&found, at) }
-        met[at] = 2 else { break }
-        continue
-      }
-      met[at] = 1 else { break }
-      let f = m.functions.used()[at] else { break }
-      for step in f.steps.each(m.steps.used()) {
-        if step.op != .call { continue }
-        let row = rows[step.symbol] else 0
-        if row != 0 and (met[row - 1] else 2) == 0 { c.room.push(&open, row - 1) }
-      }
+    let steps = (m.functions.get(k) else Pir.Function()).steps.each(m.steps.used())
+    for back in 0..length(steps) {
+      let step = steps[length(steps) - 1 - back]
+      if step.op != .call { continue }
+      let row = rows[step.symbol] else 0
+      if row != 0 { c.room.push(&calls, Graphs.Edge(from = k, to = row - 1)) }
     }
   }
-  return found.used()
+  let from = &c.room.from
+  let graph = stack(Graphs.Graph)
+  if graph.join(edges = calls.used(), count = m.functions.count, from = &from) {
+    if let order = graph.order(from = &from) { return order }
+  }
+  c.room.mark_short()
+  return []
 }
 
 positional fn splits(f: Pir.Function) -> bool { return (f.effect == .sim or f.effect == .present) and f.stage == .none }

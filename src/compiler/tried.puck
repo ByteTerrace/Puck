@@ -76,6 +76,20 @@ export struct Told {
   upper: bool      /// Whether that was also the code for the upper target.
 }
 
+/// Adds what [more] counts to [to].
+export positional fn add(to: &Told, more: Told) {
+  to.examples = sat(to.examples + more.examples)
+  to.properties = sat(to.properties + more.properties)
+  to.identities = sat(to.identities + more.identities)
+  to.whole = sat(to.whole + more.whole)
+  to.inputs = sat(to.inputs + more.inputs)
+  to.cut = sat(to.cut + more.cut)
+  to.cut_inputs = sat(to.cut_inputs + more.cut_inputs)
+  to.no_sha = sat(to.no_sha + more.no_sha)
+  to.coded = sat(to.coded + more.coded)
+  to.upper = to.upper or more.upper
+}
+
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
 /// not the value in the middle ([About.answer]), or it is worked out by what it is to try ([About.circular]). It can be
 /// [About.idle], where too few inputs meet what stands behind its `when`, and [About.unused] with a right side that
@@ -160,6 +174,9 @@ export positional fn run(
     if has_code(&t, &code, 0) {
       sat(told.coded += 1)
       if host.upper { told.upper = true }
+    } else {
+      // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
+      t.nth = 0
     }
     try_block(&c, &m, &room, &t, &code, &i, test, row - 1, &failures, &told)
   }
@@ -403,14 +420,15 @@ positional fn go_on(i: &Drawn.Inputs, room: &Supplies.Supply, place: u64, now: &
   return is_there
 }
 
-positional fn about(c: &Checking.Checking, test: Checking.Test) -> About {
+/// Whether [test] is an `example`, a `property` or an `identity`.
+export positional fn about(c: &Checking.Checking, test: Checking.Test) -> About {
   return if test.sort != .property then .example
       else if c.word(test.node, 0) == "identity" then .identity
       else .property
 }
 
-// How many lines with a `when` the `identity` [test] has.
-positional fn conditions(c: &Checking.Checking, test: Checking.Test) -> u32 in 0..=Reports.most_conditions {
+/// How many lines with a `when` the `identity` [test] has.
+export positional fn conditions(c: &Checking.Checking, test: Checking.Test) -> u32 in 0..=Reports.most_conditions {
   let block = c.child(test.node, .Block)
   var all: u32 in 0..=Reports.most_conditions = 0
   var at = c.first(block)
@@ -562,7 +580,8 @@ export positional fn try_block(
   let now = stack(Drawn.Input)
   if i.items.count == 0 {
     sat(told.examples += 1)
-    let failed = t.fails_with(&room, &i, &now, f)
+    // One that the interpreter gives up on, and that has no machine code, was not tried at all.
+    let failed = t.fails_with(&room, &i, &now, f) or (t.tired and t.nth == 0)
     let image = if failed then nowhere else wrong_code(&t, &code, &i, &now)
     if failed or image != nowhere { tell(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures) }
     return
@@ -781,7 +800,7 @@ positional fn stands(c: &Checking.Checking, test: Checking.Test, line: u32) -> u
   let node = test.node
   if test.line != nowhere { return test.line }
   let begin = c.start(node)
-  let text = tree.tokens.source
+  let text = tree.tokens.source[begin..] else ""
   var found = nowhere
   var around = nowhere
   for block in node..max(node, tree.node(node).next) {
@@ -789,10 +808,7 @@ positional fn stands(c: &Checking.Checking, test: Checking.Test, line: u32) -> u
     let end = tree.node(block).next
     var at = wrap(block + 1)
     while at < end bound nowhere {
-      let from = c.start(at)
-      let above = text[begin..max(begin, from)] else ""
-      let own = wrap(u32(count(for one in above where one == '\n')) + 1)
-      if own == line {
+      if Texts.line_of(text, sat(c.start(at) - begin)) == line {
         let kind = tree.kind(at)
         if kind == .For or kind == .While or kind == .If or kind == .Match {
           if around == nowhere { around = at }
@@ -815,6 +831,9 @@ positional fn why(stop: Interpreter.Stop) -> [u8] {
   if stop == .many { return "there were more calls than `calls` states" }
   if stop == .asks_pointer { return "it called an address where no function of the program lies" }
   if stop == .full { return "the system gives no memory" }
+  if stop == .tired {
+    return "the interpreter gives up after ten million steps, and there is no machine code of it here"
+  }
   return "it called what only a shader or another system has"
 }
 
