@@ -531,7 +531,6 @@ const many: u64 = 1 << 14
 // So many pairs may be [alike] where the highest digits are taken first. A choice.
 const most_alike: u64 = 2
 
-const lanes: u64 = size(u64x4) / size(u64)
 // How many keys [near] looks at before it asks whether too many descend.
 const part_keys: u64 = 64
 // The most keys in a test.
@@ -786,23 +785,20 @@ fn together(all: Pairs) where length(all.keys) <= few {
 // Keep varying bits unless they match or invert a bit one, two or three places higher. Any difference in such a
 // bit is already decided higher up. This skips repeated sign bits even in 2D and 3D Morton keys.
 fn deciding(keys: [u64]) -> u64 {
-  let n = length(keys)
-  if n < lanes { return greatest(u64) }
-  let first = keys[0]
-  var differ: u64x4 = (0, 0, 0, 0)
-  var one = differ
-  var two = differ
-  var three = differ
-  for i in 0..(n + lanes - 1) / lanes {
-    let at = min(i * lanes, n - lanes)  // re-read the last four elements if fewer remain
-    let x = load(u64x4, keys[at..at + lanes]) ^ first
+  let first = keys[0] else { return 0 }
+  var differ: u64 = 0
+  var one: u64 = 0
+  var two: u64 = 0
+  var three: u64 = 0
+  for key in keys {
+    let x = key ^ first
     differ = differ | x
     one = one | (x ^ (x >> 1))
     two = two | (x ^ (x >> 2))
     three = three | (x ^ (x >> 3))
   }
-  // OR each mask across lanes before intersecting; a bit is redundant only if every element obeys the relation, not just one lane.
-  return joined(of = differ) & joined(of = one) & joined(of = two) & joined(of = three)
+  // A bit goes only where every key obeys the relation.
+  return differ & one & two & three
 }
 
 // The deciding bits alone order any two keys as all bits do.
@@ -827,8 +823,6 @@ example {
   few_keys[1] = 9
   deciding(keys = few_keys) == 8
 }
-
-fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
 
 fn digit(key: u64, first: u64 in 0..bits(u64)) -> u64 in 0..buckets { return (key >> first) & (buckets - 1) }
 
