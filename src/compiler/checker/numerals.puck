@@ -136,9 +136,10 @@ export positional fn proved(c: &Checking.Checking, value: u32, range: Bounds.Ran
 /// A word and what it carries to the next one.
 export positional struct Carried { word: u32 next: u32 }
 
-/// The sum of two words and a carry, or what is left of the first if it [takes] the others from that.
+/// The sum of two words and a carry, or what is left of the first if it [takes] the others from that, and whether that
+/// is past an end of their type.
 export positional fn carried(c: &Checking.Checking, takes: bool, a: u32, b: u32, carry: u32) -> Carried {
-  let word = made(&c, .u64, "word")
+  let word = made(&c, kind(&c, a), "word")
   let next = made(&c, .bool, if takes then "borrow" else "carry")
   put(&c, Pir.Step(op = if takes then .subtract_borrow else .add_carry), [a, b, carry], [word, next])
   return (word, next)
@@ -358,12 +359,26 @@ export positional fn compare(
     x_top = term(&c, .bits_xor, x_top, sign)
     y_top = term(&c, .bits_xor, y_top, sign)
   }
+  // Words from the lowest up say nothing where nothing is taken from them, or all that a word holds is there.
+  var from: u32 = 0
+  while from + 1 < count bound most_words {
+    if not is_zero(&c, word(&c, y, from)) and not is_full(&c, word(&c, x, from)) { break }
+    from += 1
+  }
   var borrow = constant(&c, .bool, 0)
-  for k in 0..count {
-    let is_top = k + 1 == count
-    let p = if is_top then x_top else word(&c, x, k)
-    let q = if is_top then y_top else word(&c, y, k)
-    borrow = carried(&c, true, p, q, borrow).next
+  if is_zero(&c, x_top) and all(for k in from..count { is_zero(&c, word(&c, x, k)) }) {
+    // Zero is less than all but zero.
+    var some = y_top
+    for k in from..sat(count - 1) { some = term(&c, .bits_or, some, word(&c, y, k)) }
+    let zero = constant(&c, .u64, 0)
+    borrow = test(&c, .unequal, some, zero)
+  } else {
+    for k in from..count {
+      let is_top = k + 1 == count
+      let p = if is_top then x_top else word(&c, x, k)
+      let q = if is_top then y_top else word(&c, y, k)
+      borrow = carried(&c, true, p, q, borrow).next
+    }
   }
   // A negative number is less than any without a sign, and its words are those of a very large one.
   if x_signed != y_signed {
@@ -392,6 +407,11 @@ export positional fn twice(c: &Checking.Checking, a: u32, b: u32) -> u32 {
 positional fn is_zero(c: &Checking.Checking, value: u32) -> bool {
   let _ = constant(&c, kind(&c, value), 0)
   return is_constant(&c, value) and c.draft.known(value)[0].range == Bounds.exactly(0)
+}
+
+// Whether [value] is a word with every bit set.
+positional fn is_full(c: &Checking.Checking, value: u32) -> bool {
+  return is_constant(&c, value) and c.draft.known(value)[0].range == Bounds.exactly(greatest(u64))
 }
 
 /// The lowest [count] words of the product of two numbers of words, from the products of single ones. A top word with a
