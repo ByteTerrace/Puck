@@ -1,0 +1,7 @@
+/// A parameter of a block of tests has nothing that a call leaves out, since nobody calls the block.
+module Tried
+
+/// The greater of two.
+export fn greater(a: u8, b: u8) -> u8 { return if a > b then a else b }
+
+property(a: u8 = 1, b: u8) { greater(a = a, b = b) >= a }  // says T033

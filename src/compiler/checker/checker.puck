@@ -433,7 +433,7 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
     let _ = c.is_done(0, false)
     at = c.after(own, at)
   }
-  Versions.hold_optional(&c)
+  Versions.hold_optional(&c, false)
   // All that the module has by a name of its own stands before a module of that name.
   Imports.declare_named(&c, named)
   for k in 0..c.functions.count { Versions.make(&c, k) }
@@ -546,7 +546,7 @@ positional fn interface(c: &Checking.Checking, node: u32) {
   if node == nowhere { return }
   c.module.name = c.symbol(c.name(c.word(node, 1)))
   c.is_raw = c.word(node, 2) == "platform"
-  Versions.hold_optional(&c)
+  Versions.hold_optional(&c, false)
   var one = c.first(node)
   while one != nowhere bound nowhere {
     let is_positional = c.tree.is_positional(one)
@@ -1573,6 +1573,7 @@ positional fn examine(c: &Checking.Checking, only_used: bool) {
   if only_used and not Examples.has_used(&c, c.child(0, .Module)) { return }
   let is_whole = c.stops.count == 0
   let to = stack(Edited.Written)
+  if not only_used { Versions.hold_optional(&c, true) }
   Examples.spread(&c, c.functions.count)
   Examples.declare(&c, c.child(0, .Module), only_used)
   for k in Afresh.prepare(&c)..c.functions.count {
