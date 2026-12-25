@@ -1122,7 +1122,8 @@ return kept        // `first[0]` here is E019
 It refuses only what it can trace. A view stays unchecked if it came through
 an address or from a foreign function. A view can show any number of places.
 Where a call is handed `all[k]` by a number that is not known, a reset to a
-mark from before it ends nothing of what the call puts there.
+mark from before it ends nothing of what the call puts there. `ends of` ends
+the view where it lies in `of`, and not one that the caller holds beside that.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than two views deep in what a function is
 handed, or reach a limit on loops or calls. `link`, `compose` and `run` leave

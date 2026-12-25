@@ -4095,6 +4095,7 @@ positional fn ending_in(
   // What the view at a place showed ends where nothing was read there yet: the place holds it still.
   if one.from.deep == 1 and since.at == 0 {
     note_places(&c, &w, set, first, one.mask)
+    end_held(&c, &w, one, set, first)
   }
   let gone = found_gone(&c, &w, one, set, at, first)
   var by: u64 = 0
@@ -4128,6 +4129,20 @@ positional fn ending_in(
     }
   }
   return what
+}
+
+// Has the views be over that somebody put at the places in the things [set] which [one] drops: at [first], and where its
+// mask has a bit from there on. What else shows the same is as it was: who gives back what a place shows often does so
+// only where that is its own, and nobody says that.
+positional fn end_held(c: &Checking.Checking, w: &Work, one: Checking.Told, set: u64, first: u32) {
+  let if_ = here(&w.now, w.asks_here)
+  if if_ == nowhere { return }
+  for x in 0..w.now.cells.count {
+    let cell = &w.now.cells.used()[x] else { break }
+    if cell.set == 0 or not w.sets.has(set, cell.of) or is_spared(&w, cell) { continue }
+    if nth_place(&c, w.thing(cell.of), first, max(one.mask, 1), cell.at) == nowhere { continue }
+    be_over(&c, &w, &cell, if_, false)
+  }
 }
 
 // Notes for who calls this function that it gives back what the views [all] lead to, as far as they lay in what it was
