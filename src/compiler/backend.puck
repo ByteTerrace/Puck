@@ -14,6 +14,7 @@ import Deposits
 import Edited
 import Emitter
 import Guards
+import Keeps
 import Lists
 import Loops
 import Packed
@@ -109,9 +110,9 @@ export positional fn number_of(m: &Pir.Module, table: Pir.Table, nth: u32) -> u1
 
 // Runs [Abreast] over code whose exits are threaded and whose values are numbered: that leaves a condition where its
 // answer is known, drops the checks that hold anyway and hoists what each turn would work out again.
-positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], upper: bool) {
+positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], upper: bool, is_shared: bool) {
   let c = &b.code
-  if not Abreast.may_run(&c) { return }
+  if not Abreast.may_run(&c) and not Keeps.may_run(&c) { return }
   let l = &b.loop
   l.forget()
   let copies = c.copies
@@ -124,10 +125,17 @@ positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], u
   given.told = true
   Values.number(&c, &given, &l.counting, &l.facts)
   Unused.remove(&c)
+  let held = stack(Lists.List(u32))
+  if Keeps.run(&c, &l, params, is_shared, &held) {
+    Values.number(&c, &given, &l.counting, &l.facts)
+    Unused.remove(&c)
+  }
   // The upper target has longer vectors, and masks for loops that the other one leaves as they are.
   b.differs = true
   // Sums that lie in lanes and never meet go to registers of their own.
-  if Abreast.run(&c, &l, params, b.tables.used(), upper) { Regions.carry(&c) }
+  let has_lanes = Abreast.run(&c, &l, params, b.tables.used(), upper)
+  Keeps.settle(&c, held.used())
+  if has_lanes { Regions.carry(&c) }
   c.copies = copies
 }
 
@@ -157,7 +165,7 @@ positional fn pass(
   Loops.share(&c)
   Loops.unroll(&c, false)
   Loops.leave(&c)
-  b.turn_loops(terms, body.params, upper)
+  b.turn_loops(terms, body.params, upper, is_shared)
   Loops.unroll(&c, true)
   Counters.join(&c)
   Regions.thread(&c)

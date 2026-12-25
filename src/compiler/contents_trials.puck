@@ -2,6 +2,8 @@
 /// of a buffer that a call may know, with branches, loops and calls between them, and moves of some lanes of 64 bytes
 /// through masks. Many of the writes put back what was read from there. The steps are played before the pass and behind
 /// it, and both have to leave the same memory.
+///
+/// `KeepsTrials` plays its code the same way.
 module ContentsTrials
 import Arenas
 import Chance
@@ -15,15 +17,17 @@ import Texts
 
 const nowhere: u32 = Pir.nowhere
 
-// Where the parameters lead, a buffer of the frame, and all of the memory. The second one begins with the first, or
-// four bytes behind it, or lies apart.
-const seconds: [u32; 3] = [0, 4, 64]
+// Where the parameters lead, a buffer of the frame, and all of the memory.
+/// The second one begins with the first, or four bytes behind it, or lies apart.
+export const seconds: [u32 in 0..=most; 3] = [0, 4, 64]
 const answers_at: u32 = 128
 const frame_at: u32 = 384
 const most: u32 = 512
+// The address of its first byte.
+const lowest: u32 = 1 << 16
 
-// The function that the drawn code calls: it changes sixteen bytes at the address that it gets.
-const front: [u8] = """
+/// The function that the drawn code calls: it changes sixteen bytes at the address that it gets.
+export const front: [u8] = """
 module m
 
 fn @touch(%p: ptr 16) -> () effect sim {
@@ -40,12 +44,12 @@ struct Played { memory: &[u8] held: &[u64] broad: &[u8] frame: u32 }
 
 positional fn word(memory: [u8], at: u64, bytes: u32) -> u64 {
   var made: u64 = 0
-  for k in 0..min(bytes, 8) { made = made | (u64(memory[wrap(at + k)] else 0) << (8 * k)) }
+  for k in 0..min(bytes, 8) { made = made | (u64(memory[wrap(at - lowest + k)] else 0) << (8 * k)) }
   return made
 }
 
 positional fn put(memory: &[u8], at: u64, bytes: u32, value: u64) {
-  for k in 0..min(bytes, 8) { memory[wrap(at + k)] = wrap(u8(value >> (8 * k))) else { return } }
+  for k in 0..min(bytes, 8) { memory[wrap(at - lowest + k)] = wrap(u8(value >> (8 * k))) else { return } }
 }
 
 // Runs the steps of [region].
@@ -58,20 +62,28 @@ positional fn play(c: &Edited.Code, p: &Played, region: u32, left: u32 in 0..=7)
     match step.op {
       constant { made = wrap(u64(c.numbers.get(step.extra.at) else 0)) }
       add { made = wrap(one + two) }
+      subtract { made = wrap(one - two) }
+      multiply { made = wrap(one * two) }
+      convert, wrap { made = one }
       bits_and { made = one & two }
       less { made = if one < two then 1 else 0 }
+      disjoint {
+        let other = p.held[c.read_at(at, 2)] else 0
+        let long = p.held[c.read_at(at, 3)] else 0
+        made = if wrap(one + two) <= other or wrap(other + long) <= one then 1 else 0
+      }
       load { made = word(p.memory, wrap(one + wrap(u64(step.number))), c.type(c.result(at)).kind.bytes()) }
       store { put(p.memory, wrap(two + wrap(u64(step.number))), c.type(c.read_at(at, 0)).kind.bytes(), one) }
       offset { made = wrap(one + wrap(u64(step.number))) }
       index { made = wrap(one + wrap(two * wrap(u64(step.number)))) }
       stack {
-        made = p.frame
-        for k in 0..64 { p.memory[made + k] = 0 else { break } }
+        made = lowest + p.frame
+        for k in 0..64 { p.memory[p.frame + k] = 0 else { break } }
       }
       lanes_first { set(&p, c.result(at), greatest(u64) >> clamp(64 - i64(min(one, 63)), 1, 63)) }
       load_lanes, store_lanes {
         let reads = step.op == .load_lanes
-        let from = wrap((if reads then one else two) + wrap(u64(step.number)))
+        let from = wrap((if reads then one else two) + wrap(u64(step.number)) - lowest)
         let mask = p.held[c.read_at(at, if reads then 1 else 2)] else 0
         let lanes = &p.broad[64 * u64(if reads then c.result(at) else c.read_at(at, 0))..][0..64] else { break }
         for k in 0..64 {
@@ -129,13 +141,13 @@ positional fn give(c: &Edited.Code, p: &Played, value: u32, number: u64) {
   p.held[value] = number & (greatest(u64) >> (64 - 8 * clamp(bytes, 1, 8))) else { return }
 }
 
-// The memory behind the code [c], where the second address leads to [second].
-positional fn played(c: &Edited.Code, second: u32, x: u32, y: u32) -> [u8] {
+/// The memory behind the code [c], where the second address leads to [second].
+export positional fn played(c: &Edited.Code, second: u32 in 0..=most, x: u32, y: u32) -> [u8] {
   let memory: &[u8] = c.room.zeros(most)
   for k in 0..length(memory) { memory[k] = wrap(u8(k * 167 + k / 256 * 29)) }
   let count = u64(c.values.count)
   let p = stack(Played(memory = memory, held = c.room.zeros(count), broad = c.room.zeros(64 * count), frame = frame_at))
-  let numbers = stack([0u32, second, answers_at, x, y])
+  let numbers = stack([lowest, lowest + second, lowest + answers_at, x, y])
   let given = c.params(0)
   for k in 0..5 { if let value = given[k] { give(&c, &p, value, numbers[k]) } }
   play(&c, &p, 0, 7)
@@ -143,8 +155,8 @@ positional fn played(c: &Edited.Code, second: u32, x: u32, y: u32) -> [u8] {
   return memory[0..frame_at] else memory
 }
 
-// Reads the code that [source] has behind [front].
-positional fn show(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body, source: [u8], from: &Arenas.Arena) -> bool {
+/// Reads the code that [source] has behind [front].
+export positional fn show(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body, source: [u8], from: &Arenas.Arena) -> bool {
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
   if not Pir.show(of = &m, function = m.functions.get(1) else Pir.Function(), to = &body) { return false }
@@ -442,8 +454,7 @@ property(seed: u64, ordered: bool, x: u32 in 0..4, y: u32) {
 
 // ---- Shapes
 
-// What the pass leaves of the reads and writes of the function with the steps [steps]: for each `r` or `w`, or `R` or `W`
-// through a mask, the bytes behind the address, and `{` and `}` around those of a region.
+// What the pass leaves of the reads and writes of the function with the steps [steps], as [shape_of] says it.
 positional fn left_of(steps: [u8], ordered: bool, from: &Arenas.Arena) -> [u8] {
   let room = stack(Supplies.Supply)
   room.open(&from.source)
@@ -454,6 +465,12 @@ positional fn left_of(steps: [u8], ordered: bool, from: &Arenas.Arena) -> [u8] {
   c.room.open(&c.arena.source)
   if not show(&c, &m, &body, room.joined([front, steps, "  return\n}\n"]), &from) { return "" }
   let _ = Contents.run(&c, body.params, ordered)
+  return shape_of(&c, &room)
+}
+
+/// The reads and writes of [c]: for each `r` or `w`, or `R` or `W` through a mask, the bytes behind the address, and
+/// `{` and `}` around those of a region.
+export positional fn shape_of(c: &Edited.Code, room: &Supplies.Supply) -> [u8] {
   let said = stack(Lists.List(u8))
   var walk = c.walk(0)
   while walk.at != nowhere bound nowhere {
