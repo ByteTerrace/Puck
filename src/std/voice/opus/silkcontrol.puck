@@ -318,21 +318,11 @@ positional fn setup_fs(ps_enc: &SilkStates.EncoderChannel, fs_k_hz: i32, packet_
       ps_enc.s_cmn.nb_subfr = if packet_size_ms == 10 then 2 else 1
       ps_enc.s_cmn.frame_length = OpusMaths.smulbb(packet_size_ms, fs_k_hz)
       ps_enc.s_cmn.pitch_lpc_win_length = OpusMaths.smulbb(14, fs_k_hz)
-      if ps_enc.s_cmn.fs_k_hz == 8 {
-        ps_enc.s_cmn.pitch_contour_icdf = SilkTables.pitch_contour_10_ms_nb_icdf
-      } else {
-        ps_enc.s_cmn.pitch_contour_icdf = SilkTables.pitch_contour_10_ms_icdf
-      }
     } else {
       ps_enc.s_cmn.n_frames_per_packet = packet_size_ms / OpusSizes.max_frame_length_ms
       ps_enc.s_cmn.nb_subfr = OpusSizes.max_nb_subfr
       ps_enc.s_cmn.frame_length = OpusMaths.smulbb(20, fs_k_hz)
       ps_enc.s_cmn.pitch_lpc_win_length = OpusMaths.smulbb(24, fs_k_hz)
-      if ps_enc.s_cmn.fs_k_hz == 8 {
-        ps_enc.s_cmn.pitch_contour_icdf = SilkTables.pitch_contour_nb_icdf
-      } else {
-        ps_enc.s_cmn.pitch_contour_icdf = SilkTables.pitch_contour_icdf
-      }
     }
     ps_enc.s_cmn.packet_size_ms = packet_size_ms
     // trigger new SNR computation
@@ -357,25 +347,12 @@ positional fn setup_fs(ps_enc: &SilkStates.EncoderChannel, fs_k_hz: i32, packet_
     ps_enc.s_cmn.s_nsq.prev_gain_q16 = 65536
     ps_enc.s_cmn.prev_signal_type = OpusSizes.type_no_voice_activity
     ps_enc.s_cmn.fs_k_hz = fs_k_hz
-    if ps_enc.s_cmn.fs_k_hz == 8 {
-      if ps_enc.s_cmn.nb_subfr == OpusSizes.max_nb_subfr {
-        ps_enc.s_cmn.pitch_contour_icdf = SilkTables.pitch_contour_nb_icdf
-      } else {
-        ps_enc.s_cmn.pitch_contour_icdf = SilkTables.pitch_contour_10_ms_nb_icdf
-      }
-    } else {
-      if ps_enc.s_cmn.nb_subfr == OpusSizes.max_nb_subfr {
-        ps_enc.s_cmn.pitch_contour_icdf = SilkTables.pitch_contour_icdf
-      } else {
-        ps_enc.s_cmn.pitch_contour_icdf = SilkTables.pitch_contour_10_ms_icdf
-      }
-    }
     if ps_enc.s_cmn.fs_k_hz == 8 or ps_enc.s_cmn.fs_k_hz == 12 {
       ps_enc.s_cmn.predict_lpcorder = OpusSizes.min_lpc_order
-      SilkTables.nlsf_cb_take(&ps_enc.s_cmn.nlsf_book, 0)
+      ps_enc.s_cmn.is_wide = false
     } else {
       ps_enc.s_cmn.predict_lpcorder = OpusSizes.max_lpc_order
-      SilkTables.nlsf_cb_take(&ps_enc.s_cmn.nlsf_book, 1)
+      ps_enc.s_cmn.is_wide = true
     }
     ps_enc.s_cmn.subfr_length = wrap(OpusSizes.sub_frame_length_ms * fs_k_hz)
     ps_enc.s_cmn.frame_length = OpusMaths.smulbb(ps_enc.s_cmn.subfr_length, ps_enc.s_cmn.nb_subfr)
@@ -386,15 +363,6 @@ positional fn setup_fs(ps_enc: &SilkStates.EncoderChannel, fs_k_hz: i32, packet_
       ps_enc.s_cmn.pitch_lpc_win_length = OpusMaths.smulbb(24, fs_k_hz)
     } else {
       ps_enc.s_cmn.pitch_lpc_win_length = OpusMaths.smulbb(14, fs_k_hz)
-    }
-    if ps_enc.s_cmn.fs_k_hz == 16 {
-      ps_enc.s_cmn.pitch_lag_low_bits_icdf = SilkTables.uniform8_icdf
-    } else {
-      if ps_enc.s_cmn.fs_k_hz == 12 {
-        ps_enc.s_cmn.pitch_lag_low_bits_icdf = SilkTables.uniform6_icdf
-      } else {
-        ps_enc.s_cmn.pitch_lag_low_bits_icdf = SilkTables.uniform4_icdf
-      }
     }
   }
   // Check that settings are valid

@@ -1,10 +1,11 @@
-/// The host of a circle of friends, a small program for a machine that is always on. It brings what the devices say to each
-/// other and can read none of it (`spec/voice.md`).
+/// The host of a circle of friends, a small program for a machine that is always on. It brings what the devices say to
+/// each other and can read none of it (`spec/voice.md`).
 ///
 ///     voicehost <folder> [--port 18777] [--near] [--name <address>]
 ///
 /// The folder has all that it keeps. With `--near` only this machine reaches it, for trials. `--name` is the address by
-/// which others find it, for the invitation that it shows until the first one has come in. Ctrl+C ends it at any moment.
+/// which others find it, for the invitation that it shows until the first one has come in. Ctrl+C ends it at any
+/// moment.
 ///
 /// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks. The
 /// program is raw because sockets are.

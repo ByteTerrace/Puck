@@ -1,0 +1,504 @@
+/// The sound of a room, 10 ms at a time at 48 kHz: what the one here says goes out as frames that only the group can
+/// open, and what the others say comes in, waits as long as the network needs, and is mixed.
+///
+/// [speak] and [hear] are called once for each 10 ms of the devices, and [take] for each frame that came. Nothing here
+/// waits or asks a system but for the ciphers.
+///
+/// How long a voice waits goes by what the network did in the last seconds: 95 of 100 frames are to be there in time.
+/// At the start of what somebody says that is set at once. While somebody speaks it is reached by playing up to one
+/// part in 50 faster or slower, which also makes up for clocks that do not run alike.
+module Talks
+import Cleaners
+import Echoes
+import MlsWires
+import OpusDecoder
+import OpusEncoder
+import OpusPackets
+import SFrames
+import Spectra
+
+export const block: u32 = Echoes.block
+/// The samples of a frame, 20 ms.
+export const frame: u32 = 2 * block
+export const voices_most: u32 = 32
+/// The most bytes that a frame has when it goes out.
+export const frame_bytes: u32 = 1000
+const packets_most: u32 = 32
+const sound_most: u32 = 8192                    // Decoded samples that wait, a power of two.
+const streams_kept: u32 = 2
+
+/// How somebody is heard: how loud, where between the left and the right ear, and through how much of a wall.
+export struct Hearing { loud: float32 = 1.0 side: float32 = 0.0 muffled: float32 = 0.0 }
+
+export struct Packet { is_there: bool = false time: u32 = 0 count: u32 in 0..=frame_bytes = 0 bytes: [u8; frame_bytes] }
+
+/// What a voice has been through, for whoever wants to know.
+export struct Tally {
+  played: u64 = 0 repaired: u64 = 0 concealed: u64 = 0 late: u64 = 0 twice: u64 = 0 forged: u64 = 0
+}
+
+export struct Voice {
+  is_there: bool = false
+  kid: u64 = 0
+  who: u32 in 0..64 = 0                          /// Its place in the group.
+  keys: SFrames.Keys
+  seen: SFrames.Seen
+  heard: u64 = 0                                 /// When its last frame came, in samples of this device.
+  decoder: OpusDecoder.Decoder
+  packets: [Packet; packets_most]
+  plays: bool = false                            /// Whether it is in the middle of something.
+  next: u32 = 0                                  /// The time of the frame that comes next, by the clock of the sender.
+  missing: u32 = 0                               /// How many frames in a row were made up.
+  ends_at: u32 = 0
+  has_end: bool = false
+  sound: [i16; sound_most]
+  first: u32 = 0                                 /// Counts that go on for ever, of which the low bits are the place.
+  last: u32 = 0
+  part: float32 = 0.0                            /// How far between two samples the reading is.
+  /// The least time that a frame took, and the one that is looked for next.
+  base: i64 = 0
+  next_base: i64 = 0
+  turned: u64 = 0
+  has_base: bool = false
+  /// How often frames came how much later than the least, in steps of 5 ms.
+  spread: [float32; 40]
+  wants: u32 = 1440                              /// For how many samples it is to wait.
+  level: float32 = 0.0                           /// How loud it is right now, for a sign on the screen.
+  hearing: Hearing
+  now: Hearing
+  low: [float32; 2]
+  delayed: [float32; 32]
+  delayed_at: u32 = 0
+  has_position: bool = false                     /// What the sender says of where it stands, for a world.
+  position: [i16; 4]
+  tally: Tally
+}
+
+export struct Wishes {
+  is_open: bool = true                           /// Speaks when a voice is there, or only while `holds`.
+  holds: bool = false
+  is_mute: bool = false
+  is_deaf: bool = false
+  cancels: bool = true
+  cleaning: Cleaners.Wishes
+  loud: float32 = 1.0                            /// How loud everything is.
+  bits: u32 = 48000
+  threshold: float32 = 0.35
+}
+
+export struct Talk {
+  turns: Spectra.Turns
+  echo: Echoes.Echo
+  cleaner: Cleaners.Cleaner
+  encoder: OpusEncoder.Encoder
+  wishes: Wishes
+  voices: [Voice; voices_most]
+  clock: u64 = 0                                 /// Samples that were played.
+  time: u32 = 0                                  /// Samples that were heard, as others see them.
+  collected: [i16; frame]
+  collected_count: u32 in 0..=frame = 0
+  voice_blocks: u32 = 0
+  speaks: bool = false                           /// Whether the last frame went out.
+  has_keys: bool = false
+  own: u32 = 0                                   /// The place of the one here.
+  base: [[u8; 16]; streams_kept]                 /// The keys of this epoch and the last one.
+  epoch: [u64; streams_kept]
+  has_base: [bool; streams_kept]
+  sends: SFrames.Keys
+  chance: u32 = 0
+  count: u64 = 0
+  position: [i16; 4]                             /// Where the one here stands in a world, if it does.
+  has_position: bool = false
+  level: float32 = 0.0                           /// How loud the microphone is after all, for a sign on the screen.
+  most: float32 = 0.0
+}
+
+/// Begins without anybody to talk to. [chance] is a new number for every start, for the keys.
+export positional fn begin(t: &Talk, chance: u32) -> bool {
+  Spectra.begin(&t.turns)
+  t.chance = chance & 0xFFFFFF
+  t.has_keys = false
+  return t.encoder.open(rate = 48000, channels = 1, use = .talk)
+}
+
+/// Goes on with the keys of an epoch of the group, in which the one here has the place [own].
+export positional fn use_keys(t: &Talk, base: [u8; 16], epoch: u64, own: u32) -> bool {
+  if t.has_base[0] and t.epoch[0] == epoch and t.own == own { return true }
+  t.base[1] = t.base[0]
+  t.epoch[1] = t.epoch[0]
+  t.has_base[1] = t.has_base[0]
+  t.base[0] = base
+  t.epoch[0] = epoch
+  t.has_base[0] = true
+  t.own = own
+  // Counts may not come twice for a key, so a new one comes with a new number.
+  t.chance = wrap(t.chance + 1) & 0xFFFFFF
+  t.count = 0
+  t.has_keys = SFrames.derive(base, SFrames.kid_of(epoch, own, t.chance), &t.sends)
+  return t.has_keys
+}
+
+/// Forgets all voices and keys: the one here has left the room.
+export positional fn leave(t: &Talk) {
+  for i in 0..voices_most { t.voices[i].is_there = false }
+  t.speaks = false
+}
+
+// ---- Out
+
+/// Takes the 10 ms that the microphone [heard] while [played] was in the loudspeaker. Once in two times that makes a
+/// frame for the room in [to]. Returns its length, or 0.
+export positional fn speak(t: &Talk, heard: [float32; block], played: [float32; block], to: &[u8; frame_bytes]) -> u32 {
+  let rest = stack([float32; block])
+  if t.wishes.cancels {
+    Echoes.cancel(&t.echo, t.turns, played, heard, &rest)
+  } else {
+    rest = heard
+    for i in 0..Spectra.places { t.echo.left[i] = 0.0 }
+  }
+  let clean = stack([float32; block])
+  Cleaners.clean(&t.cleaner, t.turns, t.wishes.cleaning, rest, t.echo.left, &clean)
+  t.level = max(t.cleaner.level, 0.8 * t.level)
+  let at = if t.collected_count >= block then block else 0u32
+  for i in 0..block { t.collected[at + i] = i16(clamp(Spectra.nearest(clean[i] * 32767.0), -32768, 32767)) }
+  t.collected_count = at + block
+  t.time = wrap(t.time + block)
+  if at == 0 { return 0 }
+  t.collected_count = 0
+  let is_voice = if t.wishes.is_open then Cleaners.is_voice(t.cleaner) else t.wishes.holds
+  let is_on = is_voice and not t.wishes.is_mute and t.has_keys
+  let ends = not is_on and t.speaks
+  if not is_on and not ends { return 0 }
+  if is_on and not t.speaks {
+    t.encoder.set(
+      how = OpusEncoder.Settings(
+        bits = clamp(t.wishes.bits, 6000, 128000),
+        is_bounded = true,
+        effort = 8,
+        repairs = true,
+        loss = 10,
+      ),
+    )
+  }
+  t.speaks = is_on
+  return write_frame(&t, wrap(t.time - frame), t.collected, ends, &to)
+}
+
+// A frame as the others get it: what it is, when it was said and how loud, where from, and the sound. Zeros at its end hide
+// how long the sound is, since that tells about words (RFC 6562).
+positional fn write_frame(t: &Talk, time: u32, sound: [i16; frame], ends: bool, to: &[u8; frame_bytes]) -> u32 {
+  let packet = stack([u8; 700])
+  let count = t.encoder.encode(pcm = sound, to = &packet) else { return 0 }
+  let w = stack(MlsWires.Writer(to = stack([u8; 900])))
+  w.put8((if ends then 1u8 else 0) | (if t.has_position then 2 else 0))
+  w.put32(time)
+  w.put8(u8(clamp(Spectra.nearest(t.level * 255.0), 0, 255)))
+  if t.has_position { for i in 0..4 { w.put16(raw_of(t.position[i])) } }
+  w.put16(u16(min(count, 700)))
+  w.put(packet[0..count] else "")
+  while w.at % 24 != 0 and not w.is_full bound 24 else { return 0 } { w.put8(0) }
+  let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
+  t.count = sat(t.count + 1)
+  return u32(min(made, frame_bytes))
+}
+
+positional fn raw_of(x: i16) -> u16 { return u16(i32(x) & 0xFFFF) }
+positional fn from_raw(x: u16) -> i16 { return wrap(i16(x)) }
+
+// ---- In
+
+positional fn base_for(t: &Talk, epoch: u32) -> u32 in 0..streams_kept? {
+  for i in 0..streams_kept { if t.has_base[i] and t.epoch[i] & 15 == epoch { return i } }
+  return none
+}
+
+// The voice that sends with [kid], or a new one if a frame shows that it has the key.
+positional fn voice_of(t: &Talk, kid: u64) -> u32 in 0..voices_most? {
+  for i in 0..voices_most { if t.voices[i].is_there and t.voices[i].kid == kid { return i } }
+  return none
+}
+
+/// Takes a [bytes] that came for the room.
+export positional fn take(t: &Talk, bytes: [u8]) {
+  let h = SFrames.read_header(bytes)
+  if h.size == 0 { return }
+  let plain = stack([u8; frame_bytes])
+  if let there = voice_of(&t, h.kid) {
+    let v = &t.voices[there]
+    let count = SFrames.open(v.keys, h, "", bytes, &plain) else {
+      v.tally.forged = sat(v.tally.forged + 1)
+      return
+    }
+    if not SFrames.is_new(&v.seen, h.count) {
+      v.tally.twice = sat(v.tally.twice + 1)
+      return
+    }
+    put(&t, there, plain[0..count] else "")
+    return
+  }
+  let which = base_for(&t, SFrames.epoch_of(h.kid)) else { return }
+  if SFrames.place_of(h.kid) == t.own and which == 0 { return }
+  let keys = stack(SFrames.Keys)
+  if not SFrames.derive(t.base[which], h.kid, &keys) { return }
+  let count = SFrames.open(keys, h, "", bytes, &plain) else { return }
+  // It is somebody of the group. The quietest place is for it: that of the same one before, a free one, or the oldest.
+  let who = SFrames.place_of(h.kid)
+  var place: u32 in 0..voices_most = 0
+  var oldest: u64 = greatest(u64)
+  for i in 0..voices_most {
+    let age: u64 = if not t.voices[i].is_there then 1
+        else if t.voices[i].who == who then 0
+        else sat(t.voices[i].heard + 2)
+    if age < oldest {
+      oldest = age
+      place = i
+    }
+  }
+  let v = &t.voices[place]
+  let is_same = v.is_there and v.who == who
+  if not is_same {
+    v = Voice()
+    if not v.decoder.open(rate = 48000, channels = 1) { return }
+  }
+  v.is_there = true
+  v.who = who
+  v.kid = h.kid
+  v.keys = keys
+  v.seen = SFrames.Seen()
+  let _ = SFrames.is_new(&v.seen, h.count)
+  put(&t, place, plain[0..count] else "")
+}
+
+positional fn put(t: &Talk, i: u32 in 0..voices_most, bytes: [u8]) {
+  let v = &t.voices[i]
+  let r = stack(MlsWires.Reader(rest = bytes))
+  let what = r.take8()
+  let time = r.take32()
+  let level = r.take8()
+  let has_position = what & 2 != 0
+  if has_position { for k in 0..4 { v.position[k] = from_raw(r.take16()) } }
+  let packet = r.take(r.take16())
+  if r.is_bad { return }
+  v.has_position = has_position
+  v.heard = t.clock
+  v.level = max(v.level, float32(level) * 0.0039)
+  measure(&v, t.clock, time)
+  if what & 1 != 0 {
+    v.has_end = true
+    v.ends_at = time
+  }
+  if v.plays and since(time, v.next) < 0 {
+    v.tally.late = sat(v.tally.late + 1)
+    return
+  }
+  let p = &v.packets[(time / frame) % packets_most]
+  p.is_there = true
+  p.time = time
+  p.count = u32(min(length(packet), frame_bytes))
+  for k in 0..length(packet) { p.bytes[k] = packet[k] else { return } }
+  if not v.plays {
+    v.plays = true
+    v.next = time
+    v.missing = 0
+    v.first = v.last
+    v.part = 0.0
+  }
+}
+
+// How much later [a] is than [b] on a clock that begins anew after 2^32.
+positional fn since(a: u32, b: u32) -> i32 { return wrap(i32(wrap(a - b))) }
+
+// Learns how long frames take and how much that differs. The two clocks have nothing in common, so only the difference to
+// the quickest frame of the last seconds counts.
+positional fn measure(v: &Voice, clock: u64, time: u32) {
+  let took = i64(since(wrap(u32(clock)), time))
+  if not v.has_base {
+    v.has_base = true
+    v.base = took
+    v.next_base = took
+    v.turned = clock
+    for i in 0..40 { v.spread[i] = 0.0 }
+    v.spread[3] = 1.0
+  }
+  v.base = min(v.base, took)
+  v.next_base = min(v.next_base, took)
+  if clock > sat(v.turned + 48000 * 5) {
+    v.turned = clock
+    v.base = v.next_base
+    v.next_base = took
+  }
+  let late = u32(clamp(sat(took - v.base) / 240, 0, 39))
+  for i in 0..40 { v.spread[i] = v.spread[i] * 0.99 }
+  v.spread[late] = v.spread[late] + 0.01
+  // The step below which 95 of 100 lie, and one more for the 10 ms in which the devices take their turns.
+  var sum_: float32 = 0.0
+  var step: u32 = 39
+  for i in 0..40 {
+    sum_ = sum_ + v.spread[i]
+    if sum_ >= 0.95 and step == 39 { step = i }
+  }
+  v.wants = clamp((step + 1) * 240 + block, 720, 9600)
+}
+
+// By how many samples the reading is behind where it should be, by the clock here. Below 0 it is too early.
+positional fn behind(v: &Voice, clock: u64) -> i64 {
+  let should = sat(sat(i64(min(clock, 1 << 62)) - v.base) - v.wants)
+  let left = v.last - v.first else 0
+  let now = i64(since(v.next, wrap(u32(should)))) - left
+  return -now
+}
+
+// The end of what somebody said was played. What it says next can be there already, and begins when its time has come.
+positional fn begin_again(v: &Voice) -> bool {
+  var least: i32 = greatest(i32)
+  for i in 0..packets_most {
+    let later = since(v.packets[i].time, v.next)
+    if v.packets[i].is_there and later > 0 { least = min(least, later) }
+  }
+  if least == greatest(i32) { return false }
+  v.plays = true
+  v.missing = 0
+  v.next = wrap(v.next + u32(max(least, 0)))
+  return true
+}
+
+// Decodes the next 20 ms: the frame, what the one behind it says of it, or something made up.
+positional fn decode_next(v: &Voice) -> bool {
+  let pcm = stack([i16; frame])
+  let own = &v.packets[(v.next / frame) % packets_most]
+  let after = &v.packets[(wrap(v.next + frame) / frame) % packets_most]
+  var got: u32 = 0
+  var is_new_start = false
+  if own.is_there and own.time == v.next {
+    got = v.decoder.decode(packet = own.bytes[0..own.count], pcm = &pcm, most = frame, is_repair = false) else 0
+    own.is_there = false
+    v.missing = 0
+    v.tally.played = sat(v.tally.played + 1)
+    if v.has_end and v.ends_at == v.next {
+      v.has_end = false
+      v.plays = false
+      is_new_start = begin_again(&v)
+    }
+  } else if after.is_there
+      and after.time == wrap(v.next + frame)
+      and OpusPackets.has_repair(after.bytes[0..after.count]) {
+    got = v.decoder.decode(packet = after.bytes[0..after.count], pcm = &pcm, most = frame, is_repair = true) else 0
+    v.tally.repaired = sat(v.tally.repaired + 1)
+  } else {
+    // After 100 ms without anything the voice is over, until something comes again.
+    if v.missing >= 5 {
+      v.plays = false
+      return false
+    }
+    got = v.decoder.decode(packet = "", pcm = &pcm, most = frame, is_repair = false) else 0
+    v.missing = sat(v.missing + 1)
+    v.tally.concealed = sat(v.tally.concealed + 1)
+  }
+  if got != frame { for i in 0..frame { pcm[i] = 0 } }
+  for i in 0..frame { v.sound[(v.last + i) % sound_most] = pcm[i] }
+  v.last = wrap(v.last + frame)
+  v.next = if is_new_start then v.next else wrap(v.next + frame)
+  return true
+}
+
+/// Writes the next 10 ms for the loudspeaker to [left] and [right].
+export positional fn hear(t: &Talk, left: &[float32; block], right: &[float32; block]) {
+  for i in 0..block {
+    left[i] = 0.0
+    right[i] = 0.0
+  }
+  for i in 0..voices_most { if t.voices[i].is_there { hear_one(&t, i, &left, &right) } }
+  t.clock = sat(t.clock + block)
+  let loud = if t.wishes.is_deaf then 0.0 else t.wishes.loud
+  var most: float32 = 0.0
+  for i in 0..block { most = max(most, abs(left[i]) * loud, abs(right[i]) * loud) }
+  // What would go beyond the end gets quieter as a whole, at once, and comes back slowly.
+  let wanted = if most > 0.95 then 0.95 / most else 1.0
+  t.most = if t.most == 0.0 then 1.0 else min(t.most + 0.02 * (1.0 - t.most), 1.0)
+  t.most = min(t.most, wanted)
+  for i in 0..block {
+    left[i] = left[i] * loud * t.most
+    right[i] = right[i] * loud * t.most
+  }
+}
+
+positional fn hear_one(t: &Talk, i: u32 in 0..voices_most, left: &[float32; block], right: &[float32; block]) {
+  let v = &t.voices[i]
+  v.level = v.level * 0.9
+  let ready = wrap(v.last - v.first)
+  if not v.plays and ready < 8 { return }
+  var ahead = behind(&v, t.clock)
+  if v.plays and ready == 0 and v.missing == 0 and ahead < 0 {
+    // It begins once its time has come.
+    return
+  }
+  // Faster or slower by up to one part in 50, and more exactly the nearer it is.
+  let speed = 1.0 + clamp(float32(i32(clamp(ahead, -4800, 4800))) * 0.00001, -0.02, 0.02)
+  let sound = stack([float32; block])
+  var place = v.part
+  var first = v.first
+  for k in 0..block {
+    while wrap(v.last - first) < 4 and v.plays bound 4 else { return } { if not decode_next(&v) { break } }
+    if wrap(v.last - first) < 4 { break }
+    // Between four samples, by the curve of Catmull and Rom.
+    let a = float32(v.sound[first % sound_most])
+    let b = float32(v.sound[wrap(first + 1) % sound_most])
+    let c = float32(v.sound[wrap(first + 2) % sound_most])
+    let d = float32(v.sound[wrap(first + 3) % sound_most])
+    let x = place
+    sound[k] = 0.00003051758
+        * (b + 0.5 * x * (c - a + x * (2.0 * a - 5.0 * b + 4.0 * c - d + x * (3.0 * (b - c) + d - a))))
+    place = place + speed
+    if place >= 1.0 {
+      place = place - 1.0
+      first = wrap(first + 1)
+    }
+    if place >= 1.0 {
+      place = place - 1.0
+      first = wrap(first + 1)
+    }
+  }
+  v.first = first
+  v.part = place
+  place_voice(&v, sound, &left, &right)
+}
+
+// Lets a voice come from where it is: the ear on the far side hears it later, quieter and duller, and a wall makes it
+// duller for both. Changes take 10 ms, so nothing clicks.
+positional fn place_voice(v: &Voice, sound: [float32; block], left: &[float32; block], right: &[float32; block]) {
+  let step: float32 = 0.0020833
+  for i in 0..block {
+    v.now.loud = v.now.loud + step * (v.hearing.loud - v.now.loud) * 4.0
+    v.now.side = v.now.side + step * (v.hearing.side - v.now.side) * 4.0
+    v.now.muffled = v.now.muffled + step * (v.hearing.muffled - v.now.muffled) * 4.0
+    let side = clamp(v.now.side, -1.0, 1.0)
+    // A wall lets the low tones through.
+    let dull = 1.0 - 0.94 * clamp(v.now.muffled, 0.0, 1.0)
+    v.low[0] = v.low[0] + dull * (sound[i] * v.now.loud - v.low[0])
+    v.delayed[v.delayed_at % 32] = v.low[0]
+    let far = abs(side)
+    let later = u32(clamp(Spectra.nearest(far * 29.0), 0, 29))
+    let heard_later = v.delayed[wrap(v.delayed_at + 32 - later) % 32]
+    v.delayed_at = wrap(v.delayed_at + 1)
+    v.low[1] = v.low[1] + (1.0 - 0.6 * far) * (heard_later - v.low[1])
+    let near_ear = v.low[0] * (0.7071 + 0.25 * far)
+    let far_ear = v.low[1] * (0.7071 - 0.35 * far)
+    if side >= 0.0 {
+      right[i] = right[i] + near_ear
+      left[i] = left[i] + far_ear
+    } else {
+      left[i] = left[i] + near_ear
+      right[i] = right[i] + far_ear
+    }
+  }
+}
+
+/// How long the voice [v] takes from its frame coming in to the loudspeaker, in samples.
+export positional fn waits(v: &Voice) -> u32 { return v.wants }
+
+/// Whether the member at the place [who] is heard right now, and how loud.
+export positional fn level_of(t: &Talk, who: u32) -> float32 {
+  var most: float32 = 0.0
+  for i in 0..voices_most { if t.voices[i].is_there and t.voices[i].who == who { most = max(most, t.voices[i].level) } }
+  return most
+}

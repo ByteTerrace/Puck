@@ -521,6 +521,8 @@ export positional fn encode_indices(
   encode_lbrr: i32,
   cond_coding: i32,
 ) {
+  let book = stack(SilkTables.NlsfBook)
+  SilkTables.nlsf_cb_take(&book, if ps_enc_c.is_wide then 1 else 0)
   let ec_ix = stack([i16; OpusSizes.max_lpc_order])
   let pred_q8 = stack([u8; OpusSizes.max_lpc_order])
   let ps_indices = if encode_lbrr != 0 then &ps_enc_c.indices_lbrr[max(0, min(frame_index, 2))] else &ps_enc_c.indices
@@ -548,15 +550,15 @@ export positional fn encode_indices(
     OpusCoder.ec_enc_icdf(&ps_range_enc, ps_indices.gains_indices[i], SilkTables.delta_gain_icdf, 8) else { return }
   }
   // Encode NLSFs
-  let cb1_icdf_3 = ps_enc_c.nlsf_book.cb1_icdf[i32(ps_indices.signal_type >> 1) * ps_enc_c.nlsf_book.n_vectors..] else {
+  let cb1_icdf_3 = book.cb1_icdf[i32(ps_indices.signal_type >> 1) * book.n_vectors..] else {
     return
   }
   OpusCoder.ec_enc_icdf(&ps_range_enc, ps_indices.nlsfindices[0], cb1_icdf_3, 8)
-  SilkPredictors.nlsf_unpack(&ec_ix, &pred_q8, &ps_enc_c.nlsf_book, ps_indices.nlsfindices[0])
-  for i in 0..ps_enc_c.nlsf_book.order {
+  SilkPredictors.nlsf_unpack(&ec_ix, &pred_q8, &book, ps_indices.nlsfindices[0])
+  for i in 0..book.order {
     let is_4 = (ps_indices.nlsfindices[i + 1] >= OpusSizes.nlsf_quant_max_amplitude) else false
     if is_4 {
-      let ec_icdf_5 = ps_enc_c.nlsf_book.ec_icdf[ec_ix[i]..] else { return }
+      let ec_icdf_5 = book.ec_icdf[ec_ix[i]..] else { return }
       OpusCoder.ec_enc_icdf(&ps_range_enc, 8, ec_icdf_5, 8)
       OpusCoder.ec_enc_icdf(
         &ps_range_enc,
@@ -567,7 +569,7 @@ export positional fn encode_indices(
     } else {
       let is_6 = (ps_indices.nlsfindices[i + 1] <= -4) else false
       if is_6 {
-        let ec_icdf_7 = ps_enc_c.nlsf_book.ec_icdf[ec_ix[i]..] else { return }
+        let ec_icdf_7 = book.ec_icdf[ec_ix[i]..] else { return }
         OpusCoder.ec_enc_icdf(&ps_range_enc, 0, ec_icdf_7, 8)
         OpusCoder.ec_enc_icdf(
           &ps_range_enc,
@@ -576,7 +578,7 @@ export positional fn encode_indices(
           8,
         )
       } else {
-        let ec_icdf_8 = ps_enc_c.nlsf_book.ec_icdf[ec_ix[i]..] else { return }
+        let ec_icdf_8 = book.ec_icdf[ec_ix[i]..] else { return }
         OpusCoder.ec_enc_icdf(
           &ps_range_enc,
           wrap(i32(ps_indices.nlsfindices[i + 1]) + OpusSizes.nlsf_quant_max_amplitude),
@@ -611,11 +613,16 @@ export positional fn encode_indices(
       let pitch_high_bits: i32 = ps_indices.lag_index / (ps_enc_c.fs_k_hz >> 1) else 0
       let pitch_low_bits: i32 = wrap(ps_indices.lag_index - OpusMaths.smulbb(pitch_high_bits, ps_enc_c.fs_k_hz >> 1))
       OpusCoder.ec_enc_icdf(&ps_range_enc, pitch_high_bits, SilkTables.pitch_lag_icdf, 8)
-      OpusCoder.ec_enc_icdf(&ps_range_enc, pitch_low_bits, ps_enc_c.pitch_lag_low_bits_icdf, 8)
+      OpusCoder.ec_enc_icdf(&ps_range_enc, pitch_low_bits, SilkTables.lag_low_bits_for(ps_enc_c.fs_k_hz), 8)
     }
     ps_enc_c.ec_prev_lag_index = ps_indices.lag_index
     // Countour index
-    OpusCoder.ec_enc_icdf(&ps_range_enc, ps_indices.contour_index, ps_enc_c.pitch_contour_icdf, 8)
+    OpusCoder.ec_enc_icdf(
+      &ps_range_enc,
+      ps_indices.contour_index,
+      SilkTables.contour_for(ps_enc_c.fs_k_hz, ps_enc_c.nb_subfr),
+      8,
+    )
     // Encode LTP gains
     // PERIndex value
     OpusCoder.ec_enc_icdf(&ps_range_enc, ps_indices.perindex, SilkTables.ltp_per_index_icdf, 8)
@@ -643,6 +650,8 @@ export positional fn decode_indices(
   decode_lbrr: i32,
   cond_coding: i32,
 ) {
+  let book = stack(SilkTables.NlsfBook)
+  SilkTables.nlsf_cb_take(&book, if ps_dec.is_wide then 1 else 0)
   let ec_ix = stack([i16; OpusSizes.max_lpc_order])
   let pred_q8 = stack([u8; OpusSizes.max_lpc_order])
   var ix: i32
@@ -677,13 +686,13 @@ export positional fn decode_indices(
     }
   }
   // Decode LSF Indices
-  let cb1_icdf_1 = ps_dec.nlsf_book.cb1_icdf[i32(ps_dec.indices.signal_type >> 1) * ps_dec.nlsf_book.n_vectors..] else {
+  let cb1_icdf_1 = book.cb1_icdf[i32(ps_dec.indices.signal_type >> 1) * book.n_vectors..] else {
     return
   }
   ps_dec.indices.nlsfindices[0] = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, cb1_icdf_1, 8))
-  SilkPredictors.nlsf_unpack(&ec_ix, &pred_q8, &ps_dec.nlsf_book, ps_dec.indices.nlsfindices[0])
-  for i in 0..ps_dec.nlsf_book.order {
-    let ec_icdf_2 = ps_dec.nlsf_book.ec_icdf[ec_ix[i]..] else { return }
+  SilkPredictors.nlsf_unpack(&ec_ix, &pred_q8, &book, ps_dec.indices.nlsfindices[0])
+  for i in 0..book.order {
+    let ec_icdf_2 = book.ec_icdf[ec_ix[i]..] else { return }
     ix = OpusCoder.ec_dec_icdf(&ps_range_dec, ec_icdf_2, 8)
     if ix == 0 {
       ix = wrap(ix - OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.nlsf_ext_icdf, 8))
@@ -722,11 +731,15 @@ export positional fn decode_indices(
       ps_dec.indices.lag_index = wrap(i32(wrap(i16(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.pitch_lag_icdf, 8))))
           * (ps_dec.fs_k_hz >> 1))
       ps_dec.indices.lag_index = wrap(i32(ps_dec.indices.lag_index)
-          + i32(wrap(i16(OpusCoder.ec_dec_icdf(&ps_range_dec, ps_dec.pitch_lag_low_bits_icdf, 8)))))
+          + i32(wrap(i16(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.lag_low_bits_for(ps_dec.fs_k_hz), 8)))))
     }
     ps_dec.ec_prev_lag_index = ps_dec.indices.lag_index
     // Get countour index
-    ps_dec.indices.contour_index = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, ps_dec.pitch_contour_icdf, 8))
+    ps_dec.indices.contour_index = wrap(OpusCoder.ec_dec_icdf(
+      &ps_range_dec,
+      SilkTables.contour_for(ps_dec.fs_k_hz, ps_dec.nb_subfr),
+      8,
+    ))
     // Decode LTP gains
     // Decode PERIndex value
     ps_dec.indices.perindex = wrap(OpusCoder.ec_dec_icdf(&ps_range_dec, SilkTables.ltp_per_index_icdf, 8))

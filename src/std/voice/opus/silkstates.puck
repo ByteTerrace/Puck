@@ -139,9 +139,7 @@ export struct EncoderState {
   warping_q16: i32 = 0
   use_cbr: i32 = 0
   prefill_flag: i32 = 0
-  pitch_lag_low_bits_icdf: [u8] = ""
-  pitch_contour_icdf: [u8] = ""
-  nlsf_book: SilkTables.NlsfBook
+  is_wide: bool = false
   input_quality_bands_q15: [i32; OpusSizes.vad_n_bands]
   input_tilt_q15: i32 = 0
   snr_d_b_q7: i32 = 0
@@ -216,8 +214,6 @@ export struct DecoderState {
   lpc_order: i32 = 0
   prev_nlsf_q15: [i16; OpusSizes.max_lpc_order]
   first_frame_after_reset: i32 = 0
-  pitch_lag_low_bits_icdf: [u8] = ""
-  pitch_contour_icdf: [u8] = ""
   n_frames_decoded: i32 = 0
   n_frames_per_packet: i32 = 0
   ec_prev_signal_type: i32 = 0
@@ -226,7 +222,7 @@ export struct DecoderState {
   lbrr_flag: i32 = 0
   lbrr_flags: [i32; OpusSizes.max_frames_per_packet]
   resampler_state: Resampler
-  nlsf_book: SilkTables.NlsfBook
+  is_wide: bool = false
   indices: Indices
   s_cng: Comfort
   loss_cnt: i32 = 0

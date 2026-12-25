@@ -1,5 +1,5 @@
-/// The connection of a device to its host: one that stands, which carries all that has to arrive, and datagrams beside it
-/// for sound where the way lets them through. It comes back by itself after a loss.
+/// The connection of a device to its host: one that stands, which carries all that has to arrive, and datagrams beside
+/// it for sound where the way lets them through. It comes back by itself after a loss.
 ///
 /// [step] does all that can be done now and never waits longer than it was told, but for a new connection.
 module Callers
@@ -39,7 +39,9 @@ export positional fn open(k: &Caller, host: [u8], port: u32) {
 }
 
 /// Whether datagrams go through.
-export positional fn has_datagrams(k: Caller, now: u64) -> bool { return k.answered != 0 and sat(now - k.answered) < 12 * second }
+export positional fn has_datagrams(k: Caller, now: u64) -> bool {
+  return k.answered != 0 and sat(now - k.answered) < 12 * second
+}
 
 positional fn drop(c: &Circles.Circle, k: &Caller, now: u64) {
   Surroundings.hang_up(k.link)
@@ -80,8 +82,8 @@ positional fn dial(c: &Circles.Circle, k: &Caller, now: u64) {
   }
 }
 
-/// Does what there is to do with [c] by the connection [k], waiting for something to come until [until] at most. [is_awake]
-/// says whether somebody is there who wants to be connected at once.
+/// Does what there is to do with [c] by the connection [k], waiting for something to come until [until] at most.
+/// [is_awake] says whether somebody is there who wants to be connected at once.
 export positional fn step(c: &Circles.Circle, k: &Caller, until: u64, is_awake: bool) {
   var now = Surroundings.now()
   if k.link == 0 {

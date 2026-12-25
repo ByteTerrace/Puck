@@ -1,0 +1,152 @@
+/// Makes a voice out of what a microphone hears, 10 ms at a time at 48 kHz: noise that stays the same goes, what is
+/// left of an echo goes, the level comes to that of everybody else, and it says whether somebody speaks.
+///
+/// The noise is what each place of the spectrum has when it is quietest (Cohen and Berdugo, "Noise Estimation by Minima
+/// Controlled Recursive Averaging", 2002), and how much stays of each goes by Wiener with the decision of the block
+/// before (Ephraim and Malah, 1984). It adds 5 ms.
+module Cleaners
+import Echoes
+import Spectra
+
+export const block: u32 = Echoes.block
+const places: u32 = Spectra.places
+const tail: u32 = 240
+// How many blocks a minimum is looked for, twice over.
+const window: u32 = 60
+
+export struct Cleaner {
+  before: [float32; tail]                 /// The end of the last block, and what it had to go on into the next one.
+  overlap: [float32; tail]
+  noise: [float32; places]
+  smooth: [float32; places]
+  least: [float32; places]
+  next: [float32; places]
+  last: [float32; places]                 /// What was left in the block before, over the noise.
+  count: u32 = 0
+  gain: float32 = 1.0                     /// The level.
+  loud: float32 = 0.0                     /// How loud the voice is, as a mean of squares.
+  speech: float32 = 0.0                   /// How probable it is that somebody speaks, from 0 to 1.
+  hold: u32 = 0
+  level: float32 = 0.0                    /// The loudest sample that went out.
+}
+
+/// What [clean] is to do.
+export struct Wishes { quiets: bool = true levels: bool = true strength: float32 = 0.12 }
+
+/// Cleans [from] into [to]. [left] is the power of an echo that may still be there.
+export positional fn clean(
+  c: &Cleaner,
+  t: Spectra.Turns,
+  wishes: Wishes,
+  from: [float32; block],
+  left: [float32; places],
+  to: &[float32; block],
+) {
+  // The window rises over the first 5 ms and falls over the last ones, and is flat between.
+  let time = stack([float32; Spectra.size])
+  for i in 0..tail { time[i] = c.before[i] * rise(t, i) }
+  for i in 0..block - tail { time[tail + i] = from[i] }
+  for i in 0..tail { time[block + i] = from[block - tail + i] * rise(t, tail - 1 - i) }
+  for i in 0..tail { c.before[i] = from[block - tail + i] }
+  let s = stack(Spectra.Spectrum)
+  Spectra.forward(t, time, &s)
+
+  c.count = min(c.count + 1, 100000000)
+  let is_new = c.count % window == 0
+  var over: float32 = 0.0
+  for i in 0..places {
+    let power = s.re[i] * s.re[i] + s.im[i] * s.im[i]
+    c.smooth[i] = if c.count == 1 then power else 0.8 * c.smooth[i] + 0.2 * power
+    if c.count == 1 {
+      c.least[i] = power
+      c.next[i] = power
+      c.noise[i] = power
+    }
+    c.least[i] = min(c.least[i], c.smooth[i])
+    c.next[i] = min(c.next[i], c.smooth[i])
+    if is_new {
+      c.least[i] = c.next[i]
+      c.next[i] = c.smooth[i]
+    }
+    // Where it is much louder than the quietest, somebody speaks, and the noise stays as it was.
+    let rate: float32 = if c.count < 20 then 0.3 else if c.smooth[i] > 5.0 * c.least[i] + 0.0000001 then 0.0 else 0.05
+    c.noise[i] = c.noise[i] + rate * (power - c.noise[i])
+  }
+
+  // Where voices are, from 200 Hz to 4 kHz, by bands of nearly equal width for the ear.
+  var bands: float32 = 0.0
+  var first: u32 in 0..=places = 4
+  for band in 0..14 {
+    let wide = 2 + band
+    var own: float32 = 0.0
+    var base: float32 = 0.0000001
+    for i in first..min(first + wide, places) {
+      own = own + s.re[i] * s.re[i] + s.im[i] * s.im[i]
+      base = base + c.noise[i] + 6.0 * left[i]
+    }
+    over = over + clamp(own / base / 10.0 - 0.3, 0.0, 1.0)
+    bands = bands + 1.0
+    first = min(first + wide, places)
+  }
+  let now = over / bands
+  c.speech = if now > c.speech then 0.5 * c.speech + 0.5 * now else 0.9 * c.speech + 0.1 * now
+
+  let gains = stack([float32; places])
+  for i in 0..places {
+    let power = s.re[i] * s.re[i] + s.im[i] * s.im[i]
+    let bad = c.noise[i] * 1.2 + left[i] * 6.0 + 0.00000001
+    let after = min(power / bad, 1000.0)
+    let before = 0.95 * c.last[i] + 0.05 * max(after - 1.0, 0.0)
+    let gain = if wishes.quiets then max(before / (1.0 + before), wishes.strength) else 1.0
+    gains[i] = gain
+    c.last[i] = gain * gain * after
+  }
+  // Neighbours go together, or single places would chirp.
+  for i in 0..places {
+    let a = gains[if i == 0 then 0 else i - 1]
+    let b = gains[min(i + 1, places - 1)]
+    let g = 0.25 * a + 0.5 * gains[i] + 0.25 * b
+    s.re[i] = s.re[i] * g
+    s.im[i] = s.im[i] * g
+  }
+  Spectra.backward(t, s, &time)
+  for i in 0..tail { to[i] = c.overlap[i] + time[i] * rise(t, i) }
+  for i in tail..block { to[i] = time[i] }
+  for i in 0..tail { c.overlap[i] = time[block + i] * rise(t, tail - 1 - i) }
+
+  bring(&c, wishes, &to)
+}
+
+// The square root of a rising cosine, of which two that overlap add up to 1 as squares.
+positional fn rise(t: Spectra.Turns, i: u32 in 0..tail) -> float32 {
+  // A quarter of a turn has 256 steps of 1/1024.
+  let at = float32(i32(2 * i + 1)) * 0.533333
+  let k = u32(clamp(Spectra.nearest(at - 0.5), 0, 255))
+  let part = at - float32(i32(k))
+  return t.sin[k] + part * (t.sin[k + 1] - t.sin[k])
+}
+
+// Brings the voice to a level of about -20 dB, slowly and only while somebody speaks, and never above the end.
+positional fn bring(c: &Cleaner, wishes: Wishes, to: &[float32; block]) {
+  var power: float32 = 0.0
+  for i in 0..block { power = power + to[i] * to[i] }
+  power = power / float32(i32(block))
+  // An echo that is still there is no voice to go by.
+  if c.speech > 0.5 {
+    c.loud = if c.loud == 0.0 then power else c.loud + 0.02 * (power - c.loud)
+    let wanted = clamp(sqrt(0.01 / (c.loud + 0.0000001)), 0.25, 8.0)
+    let step: float32 = if wanted < c.gain then 0.05 else 0.01
+    if wishes.levels { c.gain = c.gain + step * (wanted - c.gain) }
+  }
+  if not wishes.levels { c.gain = 1.0 }
+  var most: float32 = 0.0
+  for i in 0..block { most = max(most, abs(to[i])) }
+  // A block that would go beyond the end gets quieter as a whole.
+  let own = if most * c.gain > 0.97 then 0.97 / most else c.gain
+  for i in 0..block { to[i] = to[i] * own }
+  c.level = most * own
+  c.hold = if c.speech > 0.35 then 25 else sat(c.hold - 1)
+}
+
+/// Whether somebody speaks: from the first sound on, and a quarter of a second longer than the last.
+export positional fn is_voice(c: Cleaner) -> bool { return c.hold > 0 }

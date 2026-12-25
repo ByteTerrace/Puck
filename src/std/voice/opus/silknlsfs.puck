@@ -303,6 +303,8 @@ export positional fn process_nlsfs(
   p_nlsf_q15: &[i16],
   prev_nlsfq_q15: [i16],
 ) {
+  let book = stack(SilkTables.NlsfBook)
+  SilkTables.nlsf_cb_take(&book, if ps_enc_c.is_wide then 1 else 0)
   let p_nlsf0_temp_q15 = stack([i16; OpusSizes.max_lpc_order])
   let p_nlsfw_qw = stack([i16; OpusSizes.max_lpc_order])
   let p_nlsfw0_temp_qw = stack([i16; OpusSizes.max_lpc_order])
@@ -341,7 +343,7 @@ export positional fn process_nlsfs(
   let _ = nlsf_encode(
     &ps_enc_c.indices.nlsfindices,
     &p_nlsf_q15,
-    &ps_enc_c.nlsf_book,
+    &book,
     p_nlsfw_qw,
     nlsf_mu_q20,
     ps_enc_c.nlsf_msvq_survivors,

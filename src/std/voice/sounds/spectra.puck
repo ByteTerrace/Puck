@@ -1,0 +1,149 @@
+/// Sound as a spectrum and back: the Fourier transform of 1,024 real numbers, by one of 512 complex ones. It is for
+/// what a person hears and never for a world, since floats can differ between machines.
+module Spectra
+import Angles
+
+export const size: u32 = 1024
+export const half: u32 = 512
+/// How many places a spectrum has, from 0 to 24 kHz.
+export const places: u32 = 513
+
+/// The whole number nearest to [x], which has to lie between -4,000,000 and 4,000,000. Added to 1.5 × 2^23 a number has
+/// its whole part in its last bits.
+export positional fn nearest(x: float32) -> i32 {
+  return wrap(i32(raw(clamp(x, -4000000.0, 4000000.0) + 12582912.0)) - 0x4B400000)
+}
+
+/// The sines and cosines, which [begin] works out.
+export struct Turns { is_ready: bool = false cos: [float32; half] sin: [float32; half] }
+
+export struct Spectrum { re: [float32; places] im: [float32; places] }
+
+export positional fn begin(t: &Turns) {
+  for i in 0..half {
+    // One turn has 1,024 steps.
+    let (s, c) = Angles.sincos(turns = unit64(fixed64(i32(i)) / 1024))
+    t.cos[i] = float32(c)
+    t.sin[i] = float32(s)
+  }
+  t.is_ready = true
+}
+
+// The place whose nine bits are those of [i] in the other direction.
+positional fn mirrored(i: u32) -> u32 in 0..half {
+  var bits: u32 = 0
+  for k in 0..9 { bits = bits | (((i >> k) & 1) << (8 - k)) }
+  return bits & 511
+}
+
+// The transform of 512 complex numbers in place.
+positional fn turn(t: Turns, re: &[float32; half], im: &[float32; half]) {
+  for i in 0..half {
+    let k = mirrored(i)
+    if k > i {
+      let r = re[i]
+      re[i] = re[k]
+      re[k] = r
+      let m = im[i]
+      im[i] = im[k]
+      im[k] = m
+    }
+  }
+  var wide: u32 in 0..=512 = 1
+  for stage in 0..9 {
+    // The angle between two neighbours of a group, in steps of 1/1024 of a turn.
+    let step = 512 >> stage
+    var first: u32 in 0..=1024 = 0
+    while first < half bound 512 else { return } {
+      for k in 0..wide {
+        let a = (first + k) & 511
+        let b = (first + k + wide) & 511
+        let c = t.cos[(k * step) & 511]
+        let s = t.sin[(k * step) & 511]
+        let r = re[b] * c + im[b] * s
+        let m = im[b] * c - re[b] * s
+        re[b] = re[a] - r
+        im[b] = im[a] - m
+        re[a] = re[a] + r
+        im[a] = im[a] + m
+      }
+      first = min(first + 2 * wide, 1024)
+    }
+    wide = min(wide * 2, 512)
+  }
+}
+
+/// Writes the spectrum of [from] to [to].
+export positional fn forward(t: Turns, from: [float32; size], to: &Spectrum) {
+  let re = stack([float32; half])
+  let im = stack([float32; half])
+  for i in 0..half {
+    re[i] = from[2 * i]
+    im[i] = from[2 * i + 1]
+  }
+  turn(t, &re, &im)
+  to.re[0] = re[0] + im[0]
+  to.im[0] = 0
+  to.re[half] = re[0] - im[0]
+  to.im[half] = 0
+  for i in 1..half {
+    let k = 512 - i
+    let even_re = 0.5 * (re[i] + re[k])
+    let even_im = 0.5 * (im[i] - im[k])
+    let odd_re = 0.5 * (im[i] + im[k])
+    let odd_im = 0.5 * (re[k] - re[i])
+    to.re[i] = even_re + odd_re * t.cos[i] + odd_im * t.sin[i]
+    to.im[i] = even_im + odd_im * t.cos[i] - odd_re * t.sin[i]
+  }
+}
+
+workload voice(seed: u32) {
+  let t = stack(Turns)
+  begin(&t)
+  let from = stack([float32; size])
+  for i in 0..size { from[i] = float32(i32((seed ^ wrap(i * 2654435761)) >> 20)) }
+  let to = stack(Spectrum)
+  forward(t, from, &to)
+}
+
+/// Writes the numbers whose spectrum is [from] to [to].
+export positional fn backward(t: Turns, from: Spectrum, to: &[float32; size]) {
+  let re = stack([float32; half])
+  let im = stack([float32; half])
+  // The conjugate goes in and comes out, so that one transform does for both ways.
+  for i in 0..half {
+    let k = 512 - i
+    let even_re = 0.5 * (from.re[i] + from.re[k])
+    let even_im = 0.5 * (from.im[i] - from.im[k])
+    let part_re = 0.5 * (from.re[i] - from.re[k])
+    let part_im = 0.5 * (from.im[i] + from.im[k])
+    let odd_re = part_re * t.cos[i] - part_im * t.sin[i]
+    let odd_im = part_im * t.cos[i] + part_re * t.sin[i]
+    re[i] = even_re - odd_im
+    im[i] = 0.0 - (even_im + odd_re)
+  }
+  turn(t, &re, &im)
+  let scale: float32 = 0.001953125
+  for i in 0..half {
+    to[2 * i] = re[i] * scale
+    to[2 * i + 1] = 0.0 - im[i] * scale
+  }
+}
+
+example {
+  let t = stack(Turns)
+  begin(&t)
+  let from = stack([float32; size])
+  // A cosine with 5 waves, one of 100, and something that is no wave.
+  for i in 0..size {
+    from[i] = t.cos[(5 * i) & 511] * (if (5 * i) & 512 == 0 then 1.0 else -1.0) + float32(i32(i * 7919 % 100)) * 0.01
+  }
+  let s = stack(Spectrum)
+  let back = stack([float32; size])
+  forward(t, from, &s)
+  s.re[5] > 500.0 and s.re[5] < 524.0
+  backward(t, s, &back)
+  all(for i in 0..size { abs(back[i] - from[i]) < 0.00001 })
+}
+
+example { nearest(0.4) == 0 and nearest(-0.6) == -1 and nearest(32767.2) == 32767 and nearest(-32768.0) == -32768 }

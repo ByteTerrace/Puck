@@ -15,39 +15,14 @@ positional fn decoder_set_fs(ps_dec: &SilkStates.DecoderState, fs_k_hz: i32, fs_
     ps_dec.fs_api_hz = fs_api_hz
   }
   if ps_dec.fs_k_hz != fs_k_hz or frame_length != ps_dec.frame_length {
-    if fs_k_hz == 8 {
-      if ps_dec.nb_subfr == OpusSizes.max_nb_subfr {
-        ps_dec.pitch_contour_icdf = SilkTables.pitch_contour_nb_icdf
-      } else {
-        ps_dec.pitch_contour_icdf = SilkTables.pitch_contour_10_ms_nb_icdf
-      }
-    } else {
-      if ps_dec.nb_subfr == OpusSizes.max_nb_subfr {
-        ps_dec.pitch_contour_icdf = SilkTables.pitch_contour_icdf
-      } else {
-        ps_dec.pitch_contour_icdf = SilkTables.pitch_contour_10_ms_icdf
-      }
-    }
     if ps_dec.fs_k_hz != fs_k_hz {
       ps_dec.ltp_mem_length = OpusMaths.smulbb(OpusSizes.ltp_mem_length_ms, fs_k_hz)
       if fs_k_hz == 8 or fs_k_hz == 12 {
         ps_dec.lpc_order = OpusSizes.min_lpc_order
-        SilkTables.nlsf_cb_take(&ps_dec.nlsf_book, 0)
+        ps_dec.is_wide = false
       } else {
         ps_dec.lpc_order = OpusSizes.max_lpc_order
-        SilkTables.nlsf_cb_take(&ps_dec.nlsf_book, 1)
-      }
-      if fs_k_hz == 16 {
-        ps_dec.pitch_lag_low_bits_icdf = SilkTables.uniform8_icdf
-      } else {
-        if fs_k_hz == 12 {
-          ps_dec.pitch_lag_low_bits_icdf = SilkTables.uniform6_icdf
-        } else {
-          if fs_k_hz == 8 {
-            ps_dec.pitch_lag_low_bits_icdf = SilkTables.uniform4_icdf
-          } else {
-          }
-        }
+        ps_dec.is_wide = true
       }
       // unsupported sampling rate
       ps_dec.first_frame_after_reset = 1
@@ -93,6 +68,8 @@ positional fn decode_parameters(
   ps_dec_ctrl: &SilkStates.DecoderControl,
   cond_coding: i32,
 ) {
+  let book = stack(SilkTables.NlsfBook)
+  SilkTables.nlsf_cb_take(&book, if ps_dec.is_wide then 1 else 0)
   let p_nlsf_q15 = stack([i16; OpusSizes.max_lpc_order])
   let p_nlsf0_q15 = stack([i16; OpusSizes.max_lpc_order])
   // Dequant Gains
@@ -106,7 +83,7 @@ positional fn decode_parameters(
   )
   ps_dec.last_gain_index = own_1[0]
   // Decode NLSFs
-  SilkPredictors.nlsf_decode(&p_nlsf_q15, &ps_dec.indices.nlsfindices, &ps_dec.nlsf_book)
+  SilkPredictors.nlsf_decode(&p_nlsf_q15, &ps_dec.indices.nlsfindices, &book)
   // Convert NLSF parameters to AR prediction filter coefficients
   SilkPredictors.nlsf2a(&ps_dec_ctrl.pred_coef_q12[1], p_nlsf_q15, ps_dec.lpc_order)
   // If just reset, e.g., because internal Fs changed, do not allow interpolation

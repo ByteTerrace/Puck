@@ -1,0 +1,143 @@
+/// Takes out of the microphone what the loudspeaker plays into it, 10 ms at a time at 48 kHz.
+///
+/// It learns the way from the loudspeaker to the microphone as a filter in 20 parts of 10 ms, in the frequency domain
+/// (Soo and Pang, "Multidelay Block Frequency Domain Adaptive Filter", 1990). How fast it learns goes by how much echo
+/// is left compared with what else is heard (Valin, "On Adjusting the Learning Rate in Frequency Domain Echo
+/// Cancellation with Double-Talk", 2007), so that it does not learn from the voice of the one here.
+module Echoes
+import Spectra
+
+export const block: u32 = 480
+const parts: u32 = 20
+const places: u32 = Spectra.places
+
+export struct Echo {
+  far: [float32; Spectra.size]                    /// What was played last.
+  spoken: [Spectra.Spectrum; parts]               /// Its spectrum for each of the last blocks, in a ring.
+  at: u32 in 0..parts = 0
+  way: [Spectra.Spectrum; parts]                  /// The filter.
+  power: [float32; places]                        /// How loud the loudspeaker has been.
+  error_mean: [float32; places]
+  echo_mean: [float32; places]
+  /// How much of what is left goes with the echo, over how strong that is.
+  both: float32 = 1.0
+  alone: float32 = 1.0
+  leak: float32 = 0.1
+  turn: u32 = 0
+  learned: float32 = 0.0                          /// How much it has learned in all, until it knows the way.
+  knows: bool = false
+  /// What of the echo is probably still there, as a power for each place.
+  left: [float32; places]
+}
+
+/// Takes the echo of [played] out of [heard] into [to]. All three have [block] samples between -1 and 1. [played] is
+/// what left the loudspeaker while [heard] was taken, or earlier by up to 200 ms.
+export positional fn cancel(
+  e: &Echo,
+  t: Spectra.Turns,
+  played: [float32; block],
+  heard: [float32; block],
+  to: &[float32; block],
+) {
+  // The newest block of what was played, behind the ones before.
+  for i in 0..Spectra.size - block { e.far[i] = e.far[i + block] }
+  for i in 0..block { e.far[Spectra.size - block + i] = played[i] }
+  e.at = (e.at + parts - 1) % parts
+  Spectra.forward(t, e.far, &e.spoken[e.at])
+  let now = e.at
+  for i in 0..places {
+    let r = e.spoken[now].re[i]
+    let m = e.spoken[now].im[i]
+    e.power[i] = 0.9 * e.power[i] + 0.1 * (r * r + m * m)
+  }
+
+  // The echo as the filter has it.
+  let sum_ = stack(Spectra.Spectrum)
+  for p in 0..parts {
+    let x = (now + p) % parts
+    for i in 0..places {
+      sum_.re[i] = sum_.re[i] + e.spoken[x].re[i] * e.way[p].re[i] - e.spoken[x].im[i] * e.way[p].im[i]
+      sum_.im[i] = sum_.im[i] + e.spoken[x].re[i] * e.way[p].im[i] + e.spoken[x].im[i] * e.way[p].re[i]
+    }
+  }
+  let echo = stack([float32; Spectra.size])
+  Spectra.backward(t, sum_, &echo)
+  let rest = stack([float32; Spectra.size])
+  let own = stack([float32; Spectra.size])
+  for i in 0..block {
+    let guess = echo[Spectra.size - block + i]
+    to[i] = heard[i] - guess
+    rest[Spectra.size - block + i] = to[i]
+    own[Spectra.size - block + i] = guess
+  }
+  let error = stack(Spectra.Spectrum)
+  let guess = stack(Spectra.Spectrum)
+  Spectra.forward(t, rest, &error)
+  Spectra.forward(t, own, &guess)
+
+  // How much of the echo leaks through: what is left rises and falls with the echo to that part.
+  var both: float32 = 0.0
+  var alone: float32 = 0.0
+  var strong: float32 = 0.000001
+  var left: float32 = 0.000001
+  for i in 0..places {
+    let echo_power = guess.re[i] * guess.re[i] + guess.im[i] * guess.im[i]
+    let error_power = error.re[i] * error.re[i] + error.im[i] * error.im[i]
+    let a = echo_power - e.echo_mean[i]
+    let b = error_power - e.error_mean[i]
+    e.echo_mean[i] = e.echo_mean[i] + 0.05 * a
+    e.error_mean[i] = e.error_mean[i] + 0.05 * b
+    both = both + a * b
+    alone = alone + a * a
+    strong = strong + echo_power
+    left = left + error_power
+  }
+  let trust = 0.05 * min(strong / left, 1.0)
+  e.both = (1.0 - trust) * e.both + trust * both
+  e.alone = (1.0 - trust) * e.alone + trust * alone
+  if e.alone < 0.000001 { e.alone = 0.000001 }
+  e.leak = clamp(e.both / e.alone, 0.005, 1.0)
+  // Nothing was learned yet: then it goes by how loud both are.
+  let first = clamp(0.25 * power_of(e, now) / left, 0.0, 0.25)
+  if not e.knows {
+    e.learned = e.learned + first
+    e.knows = e.learned > float32(i32(parts)) and strong > 0.03 * left
+  }
+
+  let gain = stack([float32; places])
+  for i in 0..places {
+    let echo_power = guess.re[i] * guess.re[i] + guess.im[i] * guess.im[i]
+    let error_power = error.re[i] * error.re[i] + error.im[i] * error.im[i]
+    let slow = min(e.leak * echo_power, 0.5 * error_power) / (error_power + 0.00001)
+    let rate = if e.knows then slow else first
+    gain[i] = rate / (e.power[i] * float32(i32(parts)) + 0.01)
+    // Before it knows the way all of it can be echo.
+    e.left[i] = if e.knows then e.leak * echo_power else min(error_power, 0.25 * e.power[i])
+  }
+  for p in 0..parts {
+    let x = (now + p) % parts
+    for i in 0..places {
+      let xr = e.spoken[x].re[i]
+      let xi = e.spoken[x].im[i]
+      e.way[p].re[i] = e.way[p].re[i] + gain[i] * (xr * error.re[i] + xi * error.im[i])
+      e.way[p].im[i] = e.way[p].im[i] + gain[i] * (xr * error.im[i] - xi * error.re[i])
+    }
+  }
+  // Each part may only be as long as a block. One is brought to that in each turn, and the first in every second one, since
+  // most of the way is there.
+  e.turn = wrap(e.turn + 1)
+  shorten(&e, t, if e.turn & 1 == 0 then 0 else (e.turn >> 1) % parts)
+}
+
+positional fn power_of(e: Echo, x: u32 in 0..parts) -> float32 {
+  var all: float32 = 0.0
+  for i in 0..places { all = all + e.spoken[x].re[i] * e.spoken[x].re[i] + e.spoken[x].im[i] * e.spoken[x].im[i] }
+  return all
+}
+
+positional fn shorten(e: &Echo, t: Spectra.Turns, p: u32 in 0..parts) {
+  let time = stack([float32; Spectra.size])
+  Spectra.backward(t, e.way[p], &time)
+  for i in block..Spectra.size { time[i] = 0.0 }
+  Spectra.forward(t, time, &e.way[p])
+}

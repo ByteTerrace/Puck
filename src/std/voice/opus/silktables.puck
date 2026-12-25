@@ -584,3 +584,13 @@ export positional fn ltp_vq(nr: i32) -> [i8] {
     else { ltp_gain_vq_2_flat }
   }
 }
+
+/// The tables for the last bits of a pitch and for how it goes on in a frame, by the thousands of samples a second and
+/// the number of subframes.
+export positional fn lag_low_bits_for(rate: i32) -> [u8] {
+  return if rate == 16 then uniform8_icdf else if rate == 12 then uniform6_icdf else uniform4_icdf
+}
+export positional fn contour_for(rate: i32, subframes: i32) -> [u8] {
+  if rate == 8 { return if subframes == 4 then pitch_contour_nb_icdf else pitch_contour_10_ms_nb_icdf }
+  return if subframes == 4 then pitch_contour_icdf else pitch_contour_10_ms_icdf
+}
