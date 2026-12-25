@@ -150,7 +150,10 @@ positional fn is_twin(
     return first.near.base == second.near.base and second.near.plus == first.near.plus + plus
   }
   if a.op == .constant { return is_same_number(&c, x, y) }
-  if a.number != b.number { return false }
+  // Lanes of a vector, tables and addresses are named beside the operands.
+  if a.op.within(.extract, .insert) or a.op.within(.lookup, .index) or a.op == .offset or a.op == .table {
+    return false
+  }
   let count = length(c.reads(one))
   if count == 0 or count != length(c.reads(other)) { return false }
   return all(for k: u32 in 0..u32(count) {
