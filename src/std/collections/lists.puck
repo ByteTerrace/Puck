@@ -161,9 +161,15 @@ export fn insert(to: &List(T), index: i64, item: T) -> bool where T in any {
 }
 
 // Somewhere in a short list.
-workload(used: u32 in 0..32, at: u32 in 0..32) {
+workload usual(used: u32 in 0..32, at: u32 in 0..32) {
   let list = stack(List(memory = stack([u32; 32]), count = used))
   insert(to = &list, index = min(at, used), item = 7)
+}
+
+// Near the start of a long one.
+workload long(used: u32 in 1000..1024, at: u32 in 0..32) {
+  let list = stack(List(memory = stack([u64; 1024]), count = used))
+  insert(to = &list, index = at, item = 7)
 }
 
 /// Takes the last element away and returns it, or returns `none` if the list is empty.
@@ -187,9 +193,15 @@ export fn remove(from: &List(T), index: i64) -> T? where T in any {
 }
 
 // Somewhere in a short list.
-workload(used: u32 in 1..=32, at: u32 in 0..32) {
+workload usual(used: u32 in 1..=32, at: u32 in 0..32) {
   let list = stack(List(memory = stack([u32; 32]), count = used))
   remove(from = &list, index = min(at, used - 1))
+}
+
+// Near the start of a long one.
+workload long(used: u32 in 1000..=1024, at: u32 in 0..32) {
+  let list = stack(List(memory = stack([u64; 1024]), count = used))
+  remove(from = &list, index = at)
 }
 
 /// Takes the element at [index] away and returns it, or returns `none` where the list has none. The last element takes
