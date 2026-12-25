@@ -1056,6 +1056,12 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     now = l.range(&d, at).meet(now)
     l.meet(&d, at, now)
     let same = Draft.known(&d, at)[0].same
+    // The note of an assignment is the number that it notes. It is learned of that one, and once: each time counts for a
+    // question.
+    if same != 0 and d.code.step(d.code.maker(at)).op == .select {
+      at = same - 1
+      continue
+    }
     // No code reads a value that no step makes, so that a range of its own does no harm.
     if same != 0 and d.code.maker(same - 1) == nowhere {
       l.meet(&d, same - 1, l.range(&d, same - 1).meet(now))
@@ -1065,11 +1071,6 @@ export positional fn refine(l: &Learned, d: &Draft.Draft, value: u32, range: Bou
     let kind = d.code.type(at).kind
     let maker = d.code.maker(at)
     let step = d.code.step(maker)
-    // The note of an assignment is the number that it notes.
-    if step.op == .select and same != 0 {
-      at = same - 1
-      continue
-    }
     if now.is_empty() {
       // A remainder below 0 where none can be: what was divided is no number either.
       if step.op != .remainder or not is_below or kind.is_signed() { return }

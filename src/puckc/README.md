@@ -293,6 +293,10 @@ all that `check` does, and for the first inputs of each block it runs the instru
 memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is kept
 apart too.
 
+`check --why` checks the sources once more as [`why`](#asking-why) plays them, where each value has a note of its name.
+A note changes no number, so what is refused only then is a fault of `puckc`. It is for changes of the checker, and
+before a merge.
+
 ## What a save does again
 
 `run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes

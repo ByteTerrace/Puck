@@ -184,6 +184,9 @@ export struct Watch { call: u64 = 0 given: u64 = 0 }
 
 foreign puck { fn tell_moment(given: ptr, part: u32, moment: u32) -> u32 }
 
+/// What `puckc why` asks of the check beside the code: that each value of the source has a note of its name.
+export const noted: Checker.Asked = .explained | .waits | .signatures
+
 /// A program that is read and checked. It is large and stays where it is while it is open.
 export struct Session {
   arena: Arenas.Arena
