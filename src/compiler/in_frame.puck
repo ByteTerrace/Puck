@@ -1,6 +1,10 @@
 /// Finds the operations that reach memory of the frame. One names a buffer itself, or goes through an address that lies
 /// in one: such an address was worked out before, or somebody kept it in memory or handed it to a function that gave it
 /// back. The frame has to stand at each of them, also behind the last one that names a buffer.
+///
+/// Nothing is asked of where an address goes. Whatever is made of one, by a sum, a choice, a copy or the join of two
+/// ways, may be one, and so may whatever has room for one and was read from memory or came back from a call. A
+/// parameter is none, since nobody knew of the frame before the function began.
 module InFrame
 import Arenas
 import Kinds
@@ -19,14 +23,15 @@ positional fn says(known: &[u8], v: i32) -> u8 { return if v < 0 then 0 else (kn
 // Whether the operation gives the address of its operand and does not read there.
 positional fn is_address(c: Operations.Code) -> bool { return c == .address or c == .address_of }
 
-// What the values that [o] defines may be.
-positional fn gives(o: Operations.Operation, uses: [Operations.Operand], known: &[u8]) -> u8 {
+// What the values that [o] defines may be. [holds] says whether one of them has room for an address: a vector can hold
+// several.
+positional fn gives(o: Operations.Operation, uses: [Operations.Operand], holds: bool, known: &[u8]) -> u8 {
   if o.code == .call { return from_others }
   if o.code == .parameters { return 0 }
   var made: u8 = 0
   for u in uses {
     if u.value == Operations.buffer { made = made | own }
-    if Operations.is_memory(u) and not is_address(o.code) and o.kind.bytes() == 8 { made = made | from_others }
+    if Operations.is_memory(u) and not is_address(o.code) and holds { made = made | from_others }
   }
   // The base and the index of an address stand among the values. What was read there is another one.
   let reads = any(for u in uses { Operations.is_memory(u) }) and not is_address(o.code)
@@ -40,26 +45,36 @@ positional fn gives(o: Operations.Operation, uses: [Operations.Operand], known: 
   return made
 }
 
-/// Marks in [to] each of [operations] that reaches a buffer of the frame, by the [operands] of all and the number of
-/// [values]. Returns whether there is one.
+// Whether the memory [u] among [uses] can be in the frame. An index that counts bytes can be the address itself.
+positional fn leads(u: Operations.Operand, uses: [Operations.Operand], known: &[u8]) -> bool {
+  if not Operations.is_memory(u) { return false }
+  let base = says(known, (uses[Operations.base(u)] else u).value)
+  let index = says(known, (uses[Operations.index(u)] else u).value)
+  return base != 0 or index & own != 0 or (index != 0 and Operations.scale(u) == 1)
+}
+
+/// Marks in [to] each of [operations] that reaches a buffer of the frame, by the [operands] of all and the [shapes] of
+/// the values. Returns whether there is one.
 export positional fn mark(
   operations: [Operations.Operation],
   operands: [Operations.Operand],
-  values: u64,
+  shapes: [Machine.Shape],
   to: &[bool],
   supply: &Supplies.Supply,
 ) -> bool {
   let f = stack(Operations.Function)
   f.operands = operands
   if not any(for o in operations { Operations.takes_buffer(o, Operations.used(o, &f)) }) { return false }
-  let known: &[u8] = supply.zeros(values)
+  let known: &[u8] = supply.zeros(length(shapes))
   var again = true
   while again bound greatest(u32) {
     again = false
     for o in operations {
-      let more = gives(o, Operations.used(o, &f), known)
+      let defined = Operations.defined(o, &f)
+      let holds = o.kind.bytes() >= 8 or any(for d in defined { (shapes[d.value] else Machine.Shape()).vector })
+      let more = gives(o, Operations.used(o, &f), holds, known)
       if more == 0 { continue }
-      for d in Operations.defined(o, &f) {
+      for d in defined {
         let was = known[d.value] else { continue }
         if was | more == was { continue }
         known[d.value] = was | more
@@ -70,12 +85,8 @@ export positional fn mark(
   for i in 0..min(length(operations), length(to)) {
     let o = operations[i]
     let uses = Operations.used(o, &f)
-    to[i] = Operations.takes_buffer(o, uses) or any(for u in uses {
-          Operations.is_memory(u)
-              and not is_address(o.code)
-              and (says(known, (uses[Operations.base(u)] else u).value) != 0
-                  or says(known, (uses[Operations.index(u)] else u).value) & own != 0)
-        })
+    to[i] = Operations.takes_buffer(o, uses)
+        or (not is_address(o.code) and any(for u in uses { leads(u, uses, known) }))
   }
   return true
 }
@@ -110,6 +121,6 @@ example {
       Operations.Operation(first = 3, defines = 1, uses = 2, code = .load, kind = .u32),
       Operations.Operation(first = 6, defines = 1, uses = 2, code = .load, kind = .ptr),
       Operations.Operation(first = 9, defines = 1, uses = 2, code = .load, kind = .u32)
-    ], operands, 5, marks, &supply)
+    ], operands, stack([Machine.Shape(), Machine.Shape(), Machine.Shape(), Machine.Shape(), Machine.Shape()]), marks, &supply)
   found and marks == stack([false, true, true, true, false, true])
 }
