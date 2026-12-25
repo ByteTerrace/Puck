@@ -305,7 +305,8 @@ positional fn initialize(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) {
   let r = &d.room
   let folders = j.member(given, "workspaceFolders")
   var uri = j.text(j.member(given, "rootUri"))
-  if j.first_of(folders) != nowhere { uri = j.text(j.member(j.first_of(folders), "uri")) }
+  // An editor with several folders open has a server for each, and says which by the root.
+  if uri == "" and j.first_of(folders) != nowhere { uri = j.text(j.member(j.first_of(folders), "uri")) }
   let root = d.path_of(uri)
   d.learn_disk(uri)
   if root != "" { m.here = r.copy(root) }
@@ -341,8 +342,7 @@ positional fn initialize(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32) {
   d.write(",\"completionProvider\":{\"triggerCharacters\":[\".\"],\"resolveProvider\":true}")
   d.write(",\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}")
   d.write(",\"renameProvider\":{\"prepareProvider\":true}")
-  d.write(",\"executeCommandProvider\":{\"commands\":[\"puck.try\"]}")
-  if has_lenses { d.write(",\"codeLensProvider\":{}") }
+  if has_lenses { d.write(",\"codeLensProvider\":{},\"executeCommandProvider\":{\"commands\":[\"puck.try\"]}") }
   d.write("}}")
 }
 

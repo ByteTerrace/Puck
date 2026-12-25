@@ -155,6 +155,35 @@ test('a file that comes and goes changes the program', async () => {
   await editor.until('a mistake without it', () => counts.problems()?.length > 0);
 });
 
+test('a file with another name is the same module', async () => {
+  const more = new Text(editor, 'src/before.puck', 'module Moved\n\n/// Four.\nexport const four: u32 = 4\n');
+  editor.tell('workspace/didChangeWatchedFiles', { changes: [{ uri: more.uri, type: 1 }] });
+  const user = new Text(editor, 'src/user.puck', 'module User\nimport Moved\n\n/// Five.\nexport const five: u32 = Moved.four + 1\n');
+  user.open();
+  await user.right();
+  const now = path.join(path.dirname(more.file), 'after.puck');
+  fs.renameSync(more.file, now);
+  editor.tell('workspace/didChangeWatchedFiles', { changes: [{ uri: more.uri, type: 3 }, { uri: editor.uriOf(now), type: 1 }] });
+  await editor.until('the module in its new file', async () => (await user.ask('textDocument/definition', { position: user.at('four') }))?.uri === editor.uriOf(now));
+  await user.right();
+  editor.tell('textDocument/didClose', { textDocument: { uri: user.uri } });
+  fs.rmSync(now);
+  fs.rmSync(user.file);
+});
+
+test('of several folders the root is the one of this server', async () => {
+  const other = path.join(folder, 'other');
+  fs.mkdirSync(other, { recursive: true });
+  const own = new Editor({ programs: ['left right'] }, undefined, undefined, [other, folder]);
+  const given = new Text(own, 'right/given.puck', 'module Given\n\n/// Six.\nexport const six: u32 = 6\n');
+  const taker = new Text(own, 'left/taker.puck', 'module Taker\nimport Given\n\n/// Seven.\nexport const seven: u32 = Given.six + 1\n').open();
+  await own.until('the import', async () => (await taker.ask('textDocument/definition', { position: taker.at('six') }))?.uri === given.uri);
+  await taker.right();
+  await own.ask('shutdown');
+  own.tell('exit');
+  assert.equal(await own.ended, 0);
+});
+
 test('a file has the name that VS Code gives it, whether it is open or not', async () => {
   const other = new Editor({}, file => asCode(pathToFileURL(file).href));
   try {

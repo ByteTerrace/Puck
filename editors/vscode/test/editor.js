@@ -15,7 +15,7 @@ const asCode = uri => uri.replace(/^file:\/\/\/([A-Z]):/, (_, disk) => `file:///
 
 class Editor {
   // With [kept] nothing of earlier checks is known, but for what that folder has.
-  constructor(options = {}, uriOf = file => pathToFileURL(file).href, kept = undefined) {
+  constructor(options = {}, uriOf = file => pathToFileURL(file).href, kept = undefined, folders = undefined) {
     this.uriOf = uriOf;
     this.next = 1;
     this.waits = new Map();
@@ -42,7 +42,7 @@ class Editor {
         rest = rest.subarray(head + 4 + size);
       }
     });
-    this.ready = this.ask('initialize', { processId: null, rootUri: this.uriOf(folder), capabilities: { textDocument: { completion: { completionItem: { snippetSupport: true } } } }, initializationOptions: options, trace: kept ? 'messages' : 'off' })
+    this.ready = this.ask('initialize', { processId: null, rootUri: this.uriOf(folder), ...(folders ? { workspaceFolders: folders.map(one => ({ uri: this.uriOf(one), name: path.basename(one) })) } : {}), capabilities: { textDocument: { completion: { completionItem: { snippetSupport: true } } } }, initializationOptions: options, trace: kept ? 'messages' : 'off' })
       .then(said => { this.can = said.capabilities; this.tell('initialized', {}); });
   }
   take(message) {

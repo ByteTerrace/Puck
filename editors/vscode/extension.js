@@ -6,9 +6,9 @@ const { execFile } = require('node:child_process');
 const { LanguageClient } = require('vscode-languageclient/node');
 const { blocksOf } = require('./blocks');
 
-let client;
+// One for each checkout or folder that is open: what is right depends on the compiler and the library there.
+let servers = [];
 let blocks;
-let programWatcher;
 let pending = Promise.resolve();
 
 const program = process.platform === 'win32' ? 'puckc.exe' : 'puckc';
@@ -45,8 +45,8 @@ function copied(context, file) {
 }
 
 async function serverFor(context, folder) {
-  const own = vscode.workspace.getConfiguration('puck').get('server.path', '');
-  const checkout = folder && checkoutOf(folder);
+  const own = vscode.workspace.getConfiguration('puck', folder?.uri).get('server.path', '');
+  const checkout = folder && checkoutOf(folder.uri.fsPath);
   const bundled = path.join(context.extensionPath, 'server', `${process.platform}-${process.arch}`, program);
   // What is kept of checks goes into the checkout, and for others where VS Code keeps things of an extension.
   const args = checkout ? ['language'] : ['language', '--out', path.join(context.globalStorageUri.fsPath, 'kept')];
@@ -62,49 +62,83 @@ async function serverFor(context, folder) {
 
 // Starts anew once somebody puts another compiler in the place of `file`.
 function watchProgram(context, file) {
-  programWatcher?.dispose();
-  programWatcher = undefined;
-  if (!file) return;
+  if (!file) return undefined;
   let timer;
   const soon = () => { clearTimeout(timer); timer = setTimeout(() => void restart(context), 2000); };
   const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(file)), path.basename(file)));
   watcher.onDidChange(soon);
   watcher.onDidCreate(soon);
-  programWatcher = { dispose() { clearTimeout(timer); watcher.dispose(); } };
+  return { dispose() { clearTimeout(timer); watcher.dispose(); } };
 }
 
 async function stop() {
-  programWatcher?.dispose();
-  programWatcher = undefined;
   blocks?.dispose();
   blocks = undefined;
-  const was = client;
-  client = undefined;
-  await was?.dispose();
+  const were = servers;
+  servers = [];
+  for (const one of were) one.watcher?.dispose();
+  await Promise.all(were.map(one => one.client.dispose()));
+}
+
+// The folders that are open, those of one checkout together.
+function roots() {
+  const all = new Map();
+  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+    if (folder.uri.scheme !== 'file') continue;
+    const root = checkoutOf(folder.uri.fsPath) ?? folder.uri.fsPath;
+    all.set(root, [...(all.get(root) ?? []), folder]);
+  }
+  return [...all];
+}
+
+async function startOne(context, root, folders, nth, count) {
+  const folder = folders[0];
+  const server = await serverFor(context, folder);
+  const settings = vscode.workspace.getConfiguration('puck', folder?.uri);
+  // Several servers would each answer for one file, so each has its own then. The first one takes what lies in none.
+  const below = at => ({ scheme: 'file', language: 'puck', pattern: { baseUri: vscode.Uri.file(at).toString(), pattern: '**' } });
+  const own = count < 2 ? [{ scheme: 'file', language: 'puck' }] : nth === 0 ? [below(root), below(context.extensionPath)] : [below(root)];
+  const client = new LanguageClient('puck', count < 2 ? 'Puck' : `Puck (${path.basename(root)})`, {
+    command: server.command,
+    args: server.args,
+    options: { cwd: folder?.uri.fsPath }
+  }, {
+    documentSelector: nth === 0 ? [...own, { scheme: 'untitled', language: 'puck' }] : own,
+    workspaceFolder: folder,
+    synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher(count < 2 ? '**/*.puck' : new vscode.RelativePattern(vscode.Uri.file(root), '**/*.puck')) },
+    initializationOptions: {
+      programs: folders.flatMap(one => vscode.workspace.getConfiguration('puck', one.uri).get('programs', [])),
+      triesOnSave: settings.get('tryOnSave', true)
+    }
+  });
+  client.outputChannel.appendLine(`Starts ${server.from ?? server.command} ${server.args.join(' ')}`);
+  const watcher = watchProgram(context, server.from);
+  try {
+    await client.start();
+  } catch (error) {
+    watcher?.dispose();
+    throw error;
+  }
+  servers.push({ root, client, watcher });
+}
+
+// Who answers for the file at `uri`.
+function clientOf(uri) {
+  if (servers.length < 2) return servers[0]?.client;
+  const isBelow = root => { const way = path.relative(root, uri.fsPath); return !way.startsWith('..') && !path.isAbsolute(way); };
+  return (servers.find(one => isBelow(one.root)) ?? servers[0]).client;
 }
 
 async function start(context) {
   await stop();
   if (!vscode.workspace.isTrusted) return;
-  const folder = vscode.workspace.workspaceFolders?.find(one => one.uri.scheme === 'file')?.uri.fsPath;
-  const server = await serverFor(context, folder);
-  const settings = vscode.workspace.getConfiguration('puck');
-  client = new LanguageClient('puck', 'Puck', {
-    command: server.command,
-    args: server.args,
-    options: { cwd: folder }
-  }, {
-    documentSelector: [{ scheme: 'file', language: 'puck' }, { scheme: 'untitled', language: 'puck' }],
-    synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher('**/*.puck') },
-    initializationOptions: {
-      programs: settings.get('programs', []),
-      triesOnSave: settings.get('tryOnSave', true)
-    }
-  });
-  client.outputChannel.appendLine(`Starts ${server.from ?? server.command} ${server.args.join(' ')}`);
-  watchProgram(context, server.from);
-  await client.start();
-  blocks = blocksOf(vscode, client);
+  const all = roots();
+  if (all.length === 0) all.push([undefined, []]);
+  const wrong = [];
+  for (const [nth, [root, folders]] of all.entries()) await startOne(context, root, folders, nth, all.length).catch(error => wrong.push(error));
+  // One that cannot start leaves the others alone.
+  if (servers.length > 0) blocks = blocksOf(vscode, clientOf, servers.map(one => one.client));
+  if (wrong.length > 0) throw wrong[0];
 }
 
 function restart(context) {
@@ -119,6 +153,7 @@ async function activate(context) {
     vscode.commands.registerCommand('puck.restartLanguageServer', () => restart(context)),
     vscode.commands.registerCommand('puck.tryAtCursor', () => blocks?.tryAt(vscode.window.activeTextEditor)),
     vscode.workspace.onDidGrantWorkspaceTrust(() => restart(context)),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => restart(context)),
     vscode.workspace.onDidChangeConfiguration(event => {
       if (['server', 'programs', 'tryOnSave'].some(one => event.affectsConfiguration(`puck.${one}`))) void restart(context);
     })

@@ -1,16 +1,19 @@
 // The blocks of `example`, `property` and `identity` as tests: a mark beside each, and what puckc says of it.
 
-function blocksOf(vscode, client) {
+// `clientOf` gives the client that answers for a file, one of `clients`.
+function blocksOf(vscode, clientOf, clients) {
   const tests = vscode.tests.createTestController('puck', 'Puck');
   const timers = new Map();
-  const toUri = text => client.protocol2CodeConverter.asUri(text);
-  const toRange = range => client.protocol2CodeConverter.asRange(range);
+  // All of them write places and names of files alike.
+  const [{ protocol2CodeConverter: heard, code2ProtocolConverter: said }] = clients;
+  const toUri = text => heard.asUri(text);
+  const toRange = range => heard.asRange(range);
 
   // The item of a file, with one for each of its blocks.
   async function list(document) {
     if (document.languageId !== 'puck' || document.uri.scheme !== 'file') return;
     const id = document.uri.toString();
-    const found = await client.sendRequest('puck/blocks', { textDocument: { uri: client.code2ProtocolConverter.asUri(document.uri) } }).catch(() => undefined);
+    const found = await clientOf(document.uri).sendRequest('puck/blocks', { textDocument: { uri: said.asUri(document.uri) } }).catch(() => undefined);
     if (!found) return;
     if (found.length === 0) return tests.items.delete(id);
     let file = tests.items.get(id);
@@ -67,13 +70,13 @@ function blocksOf(vscode, client) {
     if (request.include) for (const one of request.include) one.parent ? add(one.parent, [one], false) : add(one, childrenOf(one), true);
     else tests.items.forEach(file => add(file, childrenOf(file), true));
     for (const [file, { items, whole }] of wanted) {
-      const uri = client.code2ProtocolConverter.asUri(file.uri);
+      const uri = said.asUri(file.uri);
       for (const one of items) run.started(one);
       for (const some of whole ? [items] : items.map(one => [one])) {
         if (token?.isCancellationRequested) { for (const one of some) run.skipped(one); continue; }
         try {
           const line = whole ? undefined : some[0].range?.start.line;
-          show(run, some, await client.sendRequest('puck/try', { textDocument: { uri }, line }));
+          show(run, some, await clientOf(file.uri).sendRequest('puck/try', { textDocument: { uri }, line }));
         } catch (error) {
           for (const one of some) run.errored(one, new vscode.TestMessage(error.message));
         }
@@ -88,7 +91,7 @@ function blocksOf(vscode, client) {
     vscode.workspace.onDidChangeTextDocument(event => listSoon(event.document)),
     vscode.workspace.onDidCloseTextDocument(document => tests.items.delete(document.uri.toString())),
     // What a file that was saved gives.
-    client.onNotification('puck/tried', async answer => {
+    ...clients.map(client => client.onNotification('puck/tried', async answer => {
       const document = vscode.workspace.textDocuments.find(one => one.uri.toString() === toUri(answer.uri).toString());
       if (document) await list(document);
       const file = tests.items.get(toUri(answer.uri).toString());
@@ -96,7 +99,7 @@ function blocksOf(vscode, client) {
       const run = tests.createTestRun(new vscode.TestRunRequest([file]), 'saved', false);
       show(run, childrenOf(file), answer);
       run.end();
-    })
+    }))
   ];
   vscode.workspace.textDocuments.forEach(document => void list(document));
 

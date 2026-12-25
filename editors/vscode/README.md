@@ -16,6 +16,9 @@ Nothing else is needed: the extension brings `puckc` for Windows and Linux on x6
 checkout of Puck it takes `bootstrap/seed/puckc` if that has the `language` command, so that the errors are those of
 that checkout.
 
+Several folders can be open at once. Those of one checkout share a server, and each other one has its own, with the
+compiler and the library of that folder.
+
 Version 2 is for Puck as this repository has it now. Sources of the engine before need version 1.
 
 ## What it does
@@ -62,5 +65,5 @@ npm run package   # makes puck.vsix
 npm test          # colouring, and the server: set PUCKC to try another puckc than the seed
 ```
 
-`test/extension-host.js` runs inside VS Code, with `--extensionDevelopmentPath` at this folder and
-`--extensionTestsPath` at that file.
+`test/extension-host.js` and `test/extension-host-folders.js` run inside VS Code, with `--extensionDevelopmentPath` at
+this folder and `--extensionTestsPath` at that file.
