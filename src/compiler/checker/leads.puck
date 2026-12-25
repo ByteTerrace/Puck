@@ -83,6 +83,11 @@ export positional fn given(c: &Checking.Checking, node: u32) -> u32 {
   return if what.means == .local and c.row(type).is.form == .behaviour then type else 0
 }
 
+/// The name of the parameter by which this function is given what [node] names. An `if let` may call it another way.
+export positional fn given_as(c: &Checking.Checking, node: u32) -> u32 {
+  return (c.locals.get(c.meaning(c.name(c.word(node, 0))).at) else Checking.Local()).label
+}
+
 /// The state that the owner [type] leads to, or 0 if its module does not show it.
 export positional fn state_of(c: &Checking.Checking, type: u32) -> u32 {
   let what = c.meaning(Imports.under(&c, c.text(c.row(type).is.name), "State"))
@@ -127,8 +132,42 @@ export positional fn leader(c: &Checking.Checking, node: u32) -> u32 {
   return type
 }
 
+/// Which part of the `if` [node] the function [at] has, if that asks whether a call left the block out: the one with a
+/// name for it (1) or the other one (2). Else 0, as of any other `if`.
+///
+///     if let rule = less { ... } else { ... }
+export positional fn settled(c: &Checking.Checking, at: u32, node: u32) -> u32 in 0..=2 {
+  if c.kind(node) != .If { return 0 }
+  let asked = c.part(node, 0)
+  if c.kind(asked) != .Let or c.count(asked) != 1 or c.kind(c.first(asked)) != .Name { return 0 }
+  let own = c.functions.get(at) else { return 0 }
+  let param = c.optional_block(own.node)
+  if param == nowhere or c.word(param, 0) != c.word(c.first(asked), 0) { return 0 }
+  return if own.is_bare_one then 2 else 1
+}
+
+/// The version of the function [at] that the call [node] goes to by how many arguments it has: the one without the
+/// block if it leaves that out. [led] says how many values stand before the point.
+export positional fn by_count(c: &Checking.Checking, at: u32, node: u32, led: u32) -> u32 {
+  let own = c.functions.get(at) else { return at }
+  if own.bare == nowhere { return at }
+  // While constants are worked out nobody knows the parameters yet.
+  let need = if own.node == 0 then own.params.count else c.count(c.child(own.node, .Parameters))
+  return if sat(sat(c.count(c.part(node, 1)) + led) + 1) == need then own.bare else at
+}
+
 /// What the call [node] calls. For `x.f(...)` that is the `f` of the module that declares the type of `x`.
 export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meaning {
+  var to = any_target(&c, node)
+  if to.means == .function {
+    let callee = c.part(node, 0)
+    let is_led = c.kind(callee) == .Select and c.meant(callee).means == .nothing
+    to.at = by_count(&c, to.at, node, if is_led then 1 else 0)
+  }
+  return to
+}
+
+positional fn any_target(c: &Checking.Checking, node: u32) -> Checking.Meaning {
   let callee = c.part(node, 0)
   let through = Entries.called(&c, node)
   if through != nowhere { return Checking.Meaning(means = .function, at = through) }

@@ -55,6 +55,7 @@ export enum Does: u8 {
   checksum = 39   /// Takes a word into a CRC-32C.
   look_up = 40    /// Takes a byte from a table of 16.
   pack = 41       /// Puts chosen elements of a block side by side.
+  rank = 42       /// Gives a word that has the order of the values of a type.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -157,6 +158,7 @@ export const rows: [Row] = [
   Row(text = "next_random", is = BuiltIn(does = .draw)),
   Row(text = "random_at", is = BuiltIn(does = .draw_at, takes = 2)),
   Row(text = "hash", is = BuiltIn(does = .hash, more = true)),
+  Row(text = "rank", is = BuiltIn(does = .rank)),
   Row(text = "rotl", is = BuiltIn(does = .turn, op = .rotate_left, takes = 2)),
   Row(text = "rotr", is = BuiltIn(does = .turn, op = .rotate_right, takes = 2)),
   Row(text = "bswap", is = BuiltIn(does = .swap)),

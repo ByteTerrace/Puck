@@ -108,8 +108,7 @@ positional fn number(c: &Checking.Checking, w: &Work, value: u32, node: u32) {
     take(&c, &w, turned(&c, .convert, turned(&c, .raw, one, .u32), .u64), 4)
   } else if kind.is_integer() and kind.bytes() <= 8 {
     let bytes = kind.bytes()
-    let same: Kinds.Kind = if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
-    let plain = if kind.is_signed() then turned(&c, .wrap, value, same) else value
+    let plain = if kind.is_signed() then turned(&c, .wrap, value, kind.unsigned_of()) else value
     take(&c, &w, if bytes == 8 then plain else turned(&c, .convert, plain, .u64), bytes)
   } else {
     c.stop(.built_ins, node)

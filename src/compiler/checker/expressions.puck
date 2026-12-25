@@ -71,6 +71,7 @@ import Orders
 import Payloads
 import Queries
 import Quotes
+import Ranks
 import Reasons
 import References
 import Rounds
@@ -3920,7 +3921,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if c.kind(callee) == .Select {
     let what = c.meant(c.part(callee, 0))
     let type = (c.structs.get(what.at) else Checking.Struct()).type
-    if what.means == .type and type == want.type {
+    if what.means == .type and type == want.type and node != c.says_type {
       return TellTypes.redundant(&c, node, callee)
     }
     if what.means == .type { return filling(&c, type, Records.selected(&c, callee), node) }
@@ -4266,6 +4267,11 @@ positional fn native(
     draw_at {
       let index = fitted(&c, argument(&c, node, 1), Draws.index_type(&c, first))
       return if c.goes_on() then Draws.drawn(&c, first, index, node) else index
+    }
+    rank {
+      var a = valued(&c, first, strict(&c, first, Checking.Want(several = true)))
+      if Numbers.is_bare(a) { a = Numbers.settled(&c, a, kind_in(&c, first), node) }
+      return if c.goes_on() then Ranks.of(&c, a, node) else a
     }
     hash {
       if c.count(c.part(node, 1)) > 2 { return TellCalls.some(&c, node, "1 or 2") }
@@ -5938,13 +5944,14 @@ positional fn kept_as(c: &Checking.Checking, found: Checking.Found, after: u32) 
   return if Enums.is_choice(&c, one.type) then Records.behind(&c, one, after) else Records.held(&c, one)
 }
 
-// A call of what the source names by the function [of], which is given the value [x] first where one stands before the
+// A call of what the source names by the function [said], which is given the value [x] first where one stands before the
 // point.
-positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, node: u32) -> Checking.Found {
+positional fn call(c: &Checking.Checking, said: u32, x: u32, want: Checking.Want, node: u32) -> Checking.Found {
+  let led: u32 = if x == nowhere then 0 else 1
+  let of = Leads.by_count(&c, said, node, led)
   let whole = c.functions.get(of) else { return Checking.Found() }
   let element = c.element
   let all = c.part(node, 1)
-  let led: u32 = if x == nowhere then 0 else 1
   let is_alone = x != nowhere and c.count(all) == 1 and not whole.is_unwritten
   for one in c.answers.used() { if one.node == node { return answered(&c, one) } }
   if c.function == nowhere { return never(&c, .worked_out_constants, node) }
@@ -6008,6 +6015,7 @@ positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, 
         return TellCalls.order(&c, all, 0, to.params, led)
       }
       let is_changed = is_first and Records.may_change(&c, type.type)
+      if Opens.is_open(&c, Versions.type_at(&c, of, nth)) { c.says_type = ungrouped(&c, value) }
       let found = if is_first and whole.takes_element then element
           else standing(&c, if is_changed then lent(&c, value, type, true) else passed(&c, value, type))
       if not c.goes_on() { return found }
@@ -6057,6 +6065,7 @@ positional fn call(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want, 
       }
       // The value before the point is handed over as `&x` where that is what the function takes.
       let is_changed = is_first and Records.may_change(&c, type.type)
+      if Opens.is_open(&c, Versions.type_at(&c, of, nth)) { c.says_type = ungrouped(&c, value) }
       let is_drawn = is_measured and nth < 64 and (c.test.drawn >> nth) & 1 != 0
       let found = if is_drawn then local_named(&c, c.meaning(param.name).at, c.draft.here())
           else if is_first and whole.takes_element then element
@@ -6317,7 +6326,7 @@ positional fn given_call(c: &Checking.Checking, callee: u32, node: u32) -> Check
   let gives = Records.said(&c, c.row(type).is.of)
   let results = Records.fresh(&c, gives, c.labels.r, false)
   let made = results.of(c.args.used()) else []
-  let row = Pir.Step(op = .call, symbol = Handed.opening(&c, own.name, c.name(c.word(callee, 0))))
+  let row = Pir.Step(op = .call, symbol = Handed.opening(&c, own.name, Leads.given_as(&c, callee)))
   let step = c.draft.code.append(row, reads, made, c.draft.region)
   c.args.truncate(from)
   return if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, gives, made, step)
@@ -6571,7 +6580,7 @@ positional fn selected(c: &Checking.Checking, node: u32, want: Checking.Want) ->
   if what.means == .module { return TellNames.missing_module_member(&c, node) }
   if what.means == .type {
     let type = (c.structs.get(what.at) else Checking.Struct()).type
-    if type == want.type { return TellTypes.redundant(&c, node, node) }
+    if type == want.type and node != c.says_type { return TellTypes.redundant(&c, node, node) }
     return Enums.named(&c, type, Records.selected(&c, node), node)
   }
   if Heirs.is_state(&c, base) { return of_before(&c, node, want) }

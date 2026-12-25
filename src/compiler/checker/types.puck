@@ -65,6 +65,7 @@ export flags Marks: u32 {
   fails = 8192         /// A struct whose start values are not as its facts say.
   fails_zero = 16384   /// A struct of which zeros are not as its facts say.
   data = 32768         /// An open type for which the compiler writes the code of each function ([Derived]).
+  ranked = 65536       /// An open type whose values have an order of their own.
 }
 
 /// What follows for a type from what it is made of.

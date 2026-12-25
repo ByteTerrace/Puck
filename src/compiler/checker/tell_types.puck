@@ -1035,6 +1035,36 @@ export positional fn for_script(c: &Checking.Checking, node: u32) {
   b.more(at.start, at.end, "\nplaceholder: ")
 }
 
+/// Tells that `rank` in [node] is given a value of [type], which has no order of its own.
+export positional fn rank(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  let is = c.row(type).is
+  c.told.book.tell(
+    .T011,
+    at.start,
+    at.end,
+    if is.form == .plain and is.lanes == 1
+        then "`rank` gives a `u64`, which cannot hold the order of `{a}`\nhelp: Compare the values, or take `rank` of a number of up to 64 bits.\nplaceholder: 0"
+        else "The values of `{a}` have no order of their own\nhelp: Take `rank` of a number, of a `bool` or of an enum without values, such as a member.\nplaceholder: 0",
+    name(&c, type),
+    "",
+  )
+}
+
+/// Tells that the call [node] asks for the order of [type], which has none, in place of the open type [open].
+export positional fn needs_rule(c: &Checking.Checking, node: u32, open: u32, type: u32) {
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .T011,
+    at.start,
+    at.end,
+    "Without a rule this call goes by the order that `{a}` has of its own, and `{b}` has none in a `u64`\nhelp: Hand over a rule that says which of two values comes first.\nplaceholder: 0",
+    c.text(c.row(open).is.name),
+    name(&c, type),
+  )
+}
+
 export positional fn hash(c: &Checking.Checking, node: u32) {
   stop(&c, node, .T011, "`hash` needs a type with no views\nhelp: To hash text, use `MulCrc.hash`.\nplaceholder: 0")
 }

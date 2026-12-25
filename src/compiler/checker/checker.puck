@@ -433,6 +433,7 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
     let _ = c.is_done(0, false)
     at = c.after(own, at)
   }
+  Versions.hold_optional(&c)
   // All that the module has by a name of its own stands before a module of that name.
   Imports.declare_named(&c, named)
   for k in 0..c.functions.count { Versions.make(&c, k) }
@@ -545,6 +546,7 @@ positional fn interface(c: &Checking.Checking, node: u32) {
   if node == nowhere { return }
   c.module.name = c.symbol(c.name(c.word(node, 1)))
   c.is_raw = c.word(node, 2) == "platform"
+  Versions.hold_optional(&c)
   var one = c.first(node)
   while one != nowhere bound nowhere {
     let is_positional = c.tree.is_positional(one)
@@ -907,7 +909,9 @@ positional fn declare(c: &Checking.Checking, node: u32) {
       is_positional = is_positional,
       outside = "",
     )
-    c.mean(name, .function, c.kept.put(&c.functions, own))
+    let at = c.kept.put(&c.functions, own)
+    c.mean(name, .function, at)
+    Versions.without(&c, at)
   }
 }
 
@@ -1184,6 +1188,10 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     if kind == .Parameters {
       var one = c.first(part)
       while one != nowhere and c.goes_on() bound nowhere {
+        if own.is_bare_one and c.count(one) > 1 {
+          one = c.after(part, one)
+          continue
+        }
         let type = Expressions.in_its_place(&c, Expressions.said(&c, c.part(one, 0)), one)
         let param = Checking.Param(name = c.name(c.word(one, 0)), type = type)
         c.kept.push(&c.params, param)

@@ -32,6 +32,7 @@ import Records
 import Rows
 import Rounds
 import Spans
+import TellNames
 import TellTypes
 import Types
 import Views
@@ -131,7 +132,7 @@ export positional fn fill(c: &Checking.Checking, from: u32, extra: Spans.Span) -
     let one = &c.gives_over.used()[k] else { break }
     one.filler = c.module.fillers.count
     let is_given = Leads.given(&c, one.node) != 0
-    let symbol = if is_given then opening(&c, own.name, c.name(c.word(one.node, 0))) else 0
+    let symbol = if is_given then opening(&c, own.name, Leads.given_as(&c, one.node)) else 0
     c.kept.push(&c.module.fillers, Pir.Filler(symbol = symbol))
   }
   return Spans.Span(at = first, count = sat(sat(c.module.fillers.count - c.fillers) - first))
@@ -227,7 +228,7 @@ export positional fn begin(c: &Checking.Checking, nth: u32) -> u32 {
   let own = c.functions.get(c.function) else { return nowhere }
   var one = Checking.Block(call = give.call, nth = give.nth, first = c.draft.code.values.count)
   if Leads.given(&c, give.node) != 0 {
-    let name = c.name(c.word(give.node, 0))
+    let name = Leads.given_as(&c, give.node)
     let params = c.params_of(own.params)
     for k in 0..length(params) { if params[k].name == name { one.on = wrap(u32(k)) } }
   } else {
@@ -287,6 +288,7 @@ export positional fn stand_for(c: &Checking.Checking, nth: u32, called: u32) {
   let to = c.functions.get(called) else Checking.Function(outside = "")
   let parts = takes(&c, give.type)
   let params = c.params_of(to.params)
+  if called == nowhere and TellNames.left_out(&c, give.node, c.tree.text_of(give.node)) { return }
   if called == nowhere or length(params) != length(parts) { TellTypes.no_stand(&c, give.node) }
   if to.claims.count > 0 { c.stop(.handing_over_functions_with_a_where, give.node) }
   if c.kind(to.node) == .ForeignFunction { c.stop(.function_that_puck_can_call, give.node) }

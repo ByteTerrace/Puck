@@ -2473,6 +2473,8 @@ positional fn needs_body(form: Interfaces.Form) -> bool {
       or form == .compared
       or form == .zeroed_and_compared
       or form == .data
+      or form == .ranked
+      or form == .zeroed_and_ranked
 }
 
 // Tells that the module at [at] exports a function whose callers need its body, though none may take it.

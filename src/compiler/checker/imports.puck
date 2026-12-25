@@ -182,6 +182,14 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
     if first.means != .function or second.means != .function { continue }
     if let own = &c.functions.used()[first.at] { own.twin = second.at }
   }
+  for it in face.functions {
+    let length = sat(length(it.name) - length(Checking.without))
+    if it.name[length..] != Checking.without { continue }
+    let first = c.meaning(under(&c, home, it.name[0..length]))
+    let second = c.meaning(under(&c, home, it.name))
+    if first.means != .function or second.means != .function { continue }
+    if let own = &c.functions.used()[first.at] { own.bare = second.at }
+  }
   for it in face.scripts { script(&c, under(&c, home, it.name), it, types) }
   for it in face.generics {
     let name = under(&c, home, it.name)
@@ -284,10 +292,12 @@ positional fn type(
   }
   let is_compared = it.form == .compared or it.form == .zeroed_and_compared
   let is_zeroed = it.form == .zeroed or it.form == .zeroed_and_compared
-  if it.form == .open or it.form == .data or is_compared or is_zeroed {
+  let is_ranked = it.form == .ranked or it.form == .zeroed_and_ranked
+  if it.form == .open or it.form == .data or is_compared or is_zeroed or is_ranked {
     let marks: Types.Marks = (if it.form == .data then .data else .none)
         | (if is_compared then .compared else .none)
-        | (if is_zeroed then .zeroed else .none)
+        | (if is_zeroed or it.form == .zeroed_and_ranked then .zeroed else .none)
+        | (if is_ranked then .ranked else .none)
     return Checking.Known(
       type = c.entered(Types.Type(form = .open, count = it.count, name = c.run(it.name), marks = marks)),
     )

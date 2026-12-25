@@ -64,7 +64,7 @@ to the effect limits in §4.
   `bswap` also accepts `u16` and, on the CPU, `u32x4`.
 - `sqrt` on `u128` rounds to nearest and caps at `i64.MAX`. `isqrt` on
   `u64` rounds down. `direction` takes a `unit64` vector.
-- `hash` requires an open operand (`PIR04`).
+- `hash` and `rank` require an open operand (`PIR04`).
 - `lanes.eq` gives all ones for equal lanes and zero otherwise.
   `lanes.blend` selects the first data lane for all ones and the second
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
@@ -213,7 +213,7 @@ fn @swap(%of: ptr, %n: u64) -> () effect sim takes type @swap'of'T {
 call @swap(%v, %n) with type {u32, u8} carried() shared()
 ```
 
-`open0`/`open1` values support `const` (zero), `load`, `store`, `select`, `hash`, all `Compare` ops (`eq ne lt le gt ge`), calls, results, and region carries (`PIR04`).
+`open0`/`open1` values support `const` (zero), `load`, `store`, `select`, `hash`, `rank`, all `Compare` ops (`eq ne lt le gt ge`), calls, results, and region carries (`PIR04`).
 Shapes encode layout (`[S, n]`, `{S, S}`, `align n`); offsets use `past n of S`, `past part n of S`, and `index %p, %i, of S`.
 Before [Versions](../src/compiler/supplied.puck), [Closed](../src/compiler/closed.puck) specializes per shape (e.g. `@swap'u32.u8`).
 

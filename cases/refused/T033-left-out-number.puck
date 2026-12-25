@@ -1,0 +1,3 @@
+module LeftOutNumber
+// says T033 placeholder "Only a block can be left out"
+fn use(a: u32, b: u32 = 4) -> u32 { return a }

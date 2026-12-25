@@ -569,13 +569,17 @@ export enum Makes: u8 { nothing = 0 again = 1 kept = 2 begun = 3 tick = 4 }
 /// What stands behind the name of a function in that of the second one, which is for `float32`.
 export const floating = "'float"
 
+/// What stands behind the name of a function in that of its version without the block that a call can leave out.
+export const without = "'without"
+
 /// A function of the module, or one that another module shows, which has no node.
 export struct Function {
   name: u32 = 0
   node: u32 = 0
   params: Spans.Span = Spans.Span()  /// In [Checking.params].
   opens: Spans.Span = Spans.Span()   /// The types that it leaves open, in [Checking.opens].
-  compares: u64 = 0              /// A bit for each of these whose values it compares.
+  compares: u64 = 0              /// A bit for each of these whose values it compares,
+  ranks: u64 = 0                 /// and for each whose own order it asks for.
   gives: Said = Said()
   is_exported: bool = false
   is_positional: bool = false
@@ -629,6 +633,9 @@ export struct Function {
   last: u32 = nowhere
   second: u32 = 0               /// The node of its second body, whose instances are for `float32`, or 0.
   twin: u32 = nowhere           /// The second function of its name, which is for `float32`, or [Pir.nowhere].
+  /// Its version without the block that a call can leave out, or [Pir.nowhere] if there is no such block.
+  bare: u32 = nowhere
+  is_bare_one: bool = false     /// Whether it is such a version.
   is_value: bool = false        /// Whether it gives the value of a constant, which it runs for, and nobody calls it.
   is_test: bool = false         /// Whether it writes a report of its lines, whose address it takes last.
   asker: u32 = 0                /// 1 more than the parameter that says who asks, or 0 if no world can.
@@ -1154,6 +1161,8 @@ export struct Checking {
   /// Whether an argument is asked which version of a function it means. Operands of two whole types say none then.
   chooses: bool
   tests: Lists.List(Test)
+  /// The argument that is worked out for a parameter whose type is left open: a name of a type in it says that one.
+  says_type: u32
   chosen: u32                    /// Which instance is checked, or [nowhere].
   span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
@@ -1342,6 +1351,15 @@ export positional fn final_fault(c: &Checking, node: u32) -> bool {
   let _ = c.fault(node)
   c.told.book.source = c.tree.tokens.source
   return true
+}
+
+/// The parameter of the function that [node] declares which a call can leave out, `less: fn(a: T, b: T) -> bool =
+/// none`, or [Pir.nowhere].
+export positional fn optional_block(c: &Checking, node: u32) -> u32 {
+  if c.kind(node) != .Function { return nowhere }
+  let all = c.child(node, .Parameters)
+  if all == nowhere { return nowhere }
+  return first(for k in 0..c.count(all) where c.count(c.part(all, k)) > 1 { c.part(all, k) }) else nowhere
 }
 
 /// Withdraws an attempt. The first walk may try more than one type even in a good program.

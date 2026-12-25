@@ -189,7 +189,7 @@ positional fn is_far(step: Pir.Step) -> bool {
       or op == .table
       or op == .disjoint
       or op.within(.sha_rounds, .hash_values)
-      or op.within(.branch, .leave))
+      or op.within(.branch, .rank))
 }
 
 // Whether [op] reads or writes at an address, all of its bytes or those of the lanes that a mask says.

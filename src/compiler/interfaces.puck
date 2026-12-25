@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 18]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 19]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -56,6 +56,8 @@ export enum Form: u32 {
   entry = 22           /// a function in a constant, which another function calls by the number of its element
   zeroed_and_compared = 23
   data = 24            /// an open one for which the compiler writes the code of the function
+  ranked = 25          /// an open one whose own order is asked for
+  zeroed_and_ranked = 26
 }
 
 /// The mark of a record whose values are written by the order of its members, without their names.
@@ -325,7 +327,7 @@ export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> b
   match one.form {
     array, table, reference, view, optional, population { return is_same(types, one.of, others, other.of) }
     none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, entry, open, given,
-        zeroed, compared, zeroed_and_compared, data {
+        zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked {
       return true
     }
   }
@@ -377,7 +379,7 @@ export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth deepe
         number_text(&p, of.high, kind)
       }
     }
-    special, owner, open, zeroed, compared, zeroed_and_compared, data { say(&p, of.name) }
+    special, owner, open, zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked { say(&p, of.name) }
     record, begun, asking, given, named, member {
       if of.home != "" { say_two(&p, of.home, ".") }
       say(&p, of.name)
@@ -537,9 +539,9 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
       t.begins = true
       t.holds = .name
     }
-    open, zeroed, compared, zeroed_and_compared, data {
+    open, zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked {
       put_number(&p, &to, open_kind, 1)
-      t.zero = t.form == .zeroed or t.form == .zeroed_and_compared
+      t.zero = t.form == .zeroed or t.form == .zeroed_and_compared or t.form == .zeroed_and_ranked
     }
     array {
       let _ = place(&p, &to, of.array(t.count))
@@ -756,7 +758,7 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.members = some_members(&p, it.form, it.members, types)
       it.of = p.word(it.of)
     }
-    open, zeroed, compared, zeroed_and_compared, data {
+    open, zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked {
       it.name = p.string(it.name)
       it.count = p.word(it.count)
     }
