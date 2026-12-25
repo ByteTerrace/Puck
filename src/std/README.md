@@ -46,8 +46,9 @@ Which of two neighbours to take:
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
 - [ByteBlocks](text/byteblocks.puck) for a loop over all bytes of a text: blocks of 64 with the last one filled up, for
   `positions`, `look_up` and `pack`, and eight bytes as one number for texts that are shorter than a block.
-- [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, and [Pens](pens.puck)
-  for a record that is both written and read here, so that its order is said once.
+- [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, also numbers in
+  groups of 7 bits (LEB128), which [Supplies](collections/supplies.puck) writes, and [Pens](pens.puck) for a record
+  that is both written and read here, so that its order is said once.
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   a [reserve](memory/reserves.puck) for lists that die together and grow long,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.

@@ -6,6 +6,7 @@
 module WasmFolds
 import Arenas
 import Lists
+import Readers
 import Spans
 import Supplies
 import WasmBytes
@@ -88,7 +89,7 @@ export positional fn fold(
       if one.op == .local_get or w.is_single(one) { continue }
     }
     WasmRules.put(&room, &to, if one.fate == .kept then .local_tee else one.op)
-    WasmBytes.number(&room, &to, numbers[home_of(takes, taken, one.local)] else 0)
+    room.push_leb(&to, numbers[home_of(takes, taken, one.local)] else 0)
   }
   c.copy_until(&room, code, clamp(length(code)), hints, &to)
 }
@@ -154,22 +155,22 @@ positional fn number_locals(
         next = sat(next + 1)
       }
       if next == first { continue }
-      WasmBytes.number(&room, &runs, next - first)
+      room.push_leb(&runs, next - first)
       room.push(&runs, u8(type))
       count = sat(count + 1)
     }
   }
-  WasmBytes.number(&room, &to, count)
+  room.push_leb(&to, count)
   room.push_all(&to, runs.used())
 }
 
 // Finds the mentions of locals, and what becomes of each.
 positional fn read_all(w: &Work, room: &Supplies.Supply, code: [u8], effects: [Effect], shapes: [Effect]) {
-  let b = stack(WasmBytes.Reader(all = code))
+  let b = stack(Readers.Reader(rest = code))
   let n = stack(WasmRules.Next)
   room.push(&w.opened, Opened())
-  while not b.is_done() bound greatest(u32) {
-    let at: u32 = clamp(b.at)
+  while b.rest != "" bound greatest(u32) {
+    let at: u32 = clamp(i64(length(code)) - length(b.rest))
     WasmRules.next(&b, &n)
     match n.op {
       block, loop, branch {
@@ -196,7 +197,10 @@ positional fn read_all(w: &Work, room: &Supplies.Supply, code: [u8], effects: [E
         w.pass(shapes[n.number] else Effect())
       }
       local_get, local_set, local_tee {
-        w.mention(&room, Mention(at = at, end = clamp(b.at), local = clamp(n.number), op = n.op))
+        w.mention(
+          &room,
+          Mention(at = at, end = clamp(i64(length(code)) - length(b.rest)), local = clamp(n.number), op = n.op),
+        )
       }
       else { w.pass(Effect(takes = clamp(length(n.takes)), gives = clamp(length(n.gives)))) }
     }
