@@ -2,7 +2,9 @@
 // version 2 or later. So is this file: see README.md in this folder.
 /// What is heard: the sounds of the voices of [Sounds], each left and right as loud as it is near, and the music under
 /// them. A sound of the data file is a row of bytes, mostly 11,025 for a second, behind eight that say its rate and its
-/// length. As the library of the time did, the first 16 and the last 16 are not played.
+/// length. As the library of the time did, the first 16 and the last 16 are not played. That library was never
+/// released, so this follows Chocolate Doom, and not the mixing for Linux in the released source, where a sound cannot
+/// be stopped.
 module Mixers
 import Games
 import Noises
@@ -56,10 +58,8 @@ positional fn add_voice(m: &Mixer, of: &Wads.Files, v: &Games.Voice, to: &[i32x2
       v.noise = 0
       return
     }
-    let next = samples[(at >> 16) + 1] else own
-    let part = i32(u32(at & 65535) >> 8)
-    // Of 8 bits 16, between this one and the next.
-    let sample = ((i32(own) - 128) * (256 - part) + (i32(next) - 128) * part) * 257 / 256
+    // Of 8 bits 16. A sample stays until the next one, as nothing of the time drew a line between them.
+    let sample = (i32(own) - 128) * 257
     to[i] = wrap(to[i] + (sample * left / 255, sample * right / 255))
     wrap(at += more)
   }

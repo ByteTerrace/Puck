@@ -83,7 +83,9 @@ export struct Voice {
 }
 
 // A track of a MIDI file: where it goes on, where it ends, and how many of its ticks are left until then.
-export struct Track { at: u64 = 0 end: u64 = 0 pause: u32 = 0 status: u32 in 0..256 = 0 over: bool = true }
+/// The next event of a track in microseconds, or with the number behind the last track the piece from its start.
+export struct Due { time: u64 = 0 track: u32 = 0 }
+export struct Track { at: u64 = 0 end: u64 = 0 status: u32 in 0..256 = 0 over: bool = true }
 const tracks_most: u32 = 64
 
 export struct Song {
@@ -94,12 +96,16 @@ export struct Song {
   loops: bool = false
   at: u64 = 0
   pause: u32 = 0                     // how many steps until the next event
-  // Of a MIDI file: the ticks in a beat, the microseconds of a beat, how much of a tick is over, and its tracks.
+  // Of a MIDI file: the ticks in a beat, the microseconds of a beat, the samples since it began, and its tracks.
   division: u32 = 0
   beat: u32 = 500000
   clock: u64 = 0
   tracks: [Track; tracks_most]
   track_count: u32 in 0..=tracks_most = 0
+  running: u32 = 0                   // how many of them have not ended
+  // What is due when, the first at the top.
+  queue: [Due; tracks_most]
+  queue_count: u32 in 0..=tracks_most = 0
   volume: u32 in 0..128 = 64
   first_volume: u32 in 0..128 = 64
   channels: [Channel; 16]
@@ -366,18 +372,20 @@ export positional fn play(s: &Song, of: &Wads.Files, lump: u32, loops: bool, is_
   s.loops = loops
   s.pause = 0
   for i in 0..16 { s.velocities[i] = 127 }
-  begin(&s, Wads.lump(&of, lump))
+  s.beat = 500000
+  s.clock = 0
+  s.queue_count = 0
+  begin(&s, Wads.lump(&of, lump), 0)
 }
 
-// Goes to the first event.
-positional fn begin(s: &Song, score: [u8]) {
+// Goes to the first event, which comes at the microsecond [now] or behind it.
+positional fn begin(s: &Song, score: [u8], now: u64) {
   begin_channels(&s)
   s.at = Wads.u16_at(score, 6)
   s.pause = 0
   s.division = 0
   s.track_count = 0
-  s.clock = 0
-  s.beat = 500000
+  s.running = 0
   if Wads.u32_at(score, 0) != 0x6468544D { return }
   let division = big(score, 12, 2)
   s.division = if division == 0 or division >= 0x8000 then 96 else division
@@ -387,8 +395,9 @@ positional fn begin(s: &Song, score: [u8]) {
     if big(score, at, 4) != 0x4D54726B or at + long > length(score) { return }
     let track = &s.tracks[i]
     track = Track(at = at + 8, end = at + 8 + long, over = false)
-    track.pause = number(score, &track)
     s.track_count = i + 1
+    s.running = i + 1
+    push(&s, wrap(now + long_of(&s, number(score, &track))), i)
     at = min(at + 8 + long, 0xFFFFFFFF)
   }
 }
@@ -427,41 +436,84 @@ export positional fn turn(s: &Song, of: &Wads.Files, stands: bool, to: &[i32x2])
   }
 }
 
+// How many microseconds [ticks] of a MIDI file are.
+positional fn long_of(s: &Song, ticks: u32) -> u64 { return u64(ticks) * s.beat / max(s.division, 1) }
+
+// Puts what is due into the queue. It is a heap that takes no notice of what is due at the same time, and as this
+// decides which notes get a voice, it is that of the source.
+positional fn push(s: &Song, time: u64, track: u32) {
+  if s.queue_count >= tracks_most { return }
+  var at: u32 in 0..tracks_most = s.queue_count
+  s.queue_count = at + 1
+  for turn in 0..8 {
+    if at == 0 { break }
+    let above = (at - 1) / 2
+    if time >= s.queue[above].time { break }
+    s.queue[at] = s.queue[above]
+    at = above
+  }
+  s.queue[at] = Due(time = time, track = track)
+}
+// Takes the first out of the queue.
+positional fn pop(s: &Song) -> Due {
+  let first = s.queue[0]
+  if s.queue_count == 0 { return first }
+  let count: u32 in 0..tracks_most = s.queue_count - 1
+  s.queue_count = count
+  let last = s.queue[count]
+  var at: u32 in 0..tracks_most = 0
+  for turn in 0..8 {
+    let left = at * 2 + 1
+    let right = at * 2 + 2
+    let has_left = left < count and s.queue[left % tracks_most].time < last.time
+    let has_right = right < count and s.queue[right % tracks_most].time < last.time
+    if not has_left and not has_right { break }
+    let next = if not has_left then right
+        else if right < count and s.queue[right % tracks_most].time < s.queue[left % tracks_most].time then right
+        else left
+    s.queue[at] = s.queue[next % tracks_most]
+    at = next % tracks_most
+  }
+  s.queue[at] = last
+  return first
+}
+
 // Does what is due in a MIDI file.
 positional fn look(s: &Song, of: &Wads.Files) {
   if s.lump == Wads.none { return }
-  if s.pause > 0 {
-    s.pause -= 1
-    return
-  }
   let score = Wads.lump(&of, s.lump)
   let bank = Wads.lump_named(&of, "GENMIDI")
-  wrap(s.clock += u64(look_samples) * 1000000 * s.division)
-  for turn in 0..256 {
-    let long = u64(max(s.beat, 1)) * rate
-    if s.clock < long { return }
-    s.clock -= long
-    var goes_on = false
-    for i in 0..s.track_count {
-      let track = &s.tracks[i]
-      if track.over { continue }
-      goes_on = true
-      if track.pause > 0 { track.pause -= 1 }
-      for k in 0..4096 {
-        if track.pause > 0 or track.over { break }
-        play_event(&s, bank, score, &track)
-        if track.at >= track.end { track.over = true }
-        if not track.over { track.pause = number(score, &track) }
+  let now = u64(s.clock & 0xFFFFFFFFFF) * 1000000 / rate
+  wrap(s.clock += look_samples)
+  for turn in 0..4096 {
+    if s.queue_count == 0 or s.queue[0].time > now { return }
+    let due = pop(&s)
+    let track = &s.tracks[due.track] else {
+      begin(&s, score, due.time)
+      continue
+    }
+    let beat = s.beat
+    play_event(&s, bank, score, &track)
+    if s.beat != beat {
+      // Another tempo: what waits is due sooner or later by as much.
+      for i in 0..s.queue_count {
+        let left: u64 = sat(s.queue[i].time - due.time)
+        s.queue[i].time = wrap(due.time + (left & 0xFFFFFFFF) * s.beat / max(beat, 1))
       }
     }
-    if goes_on { continue }
+    if track.at >= track.end { track.over = true }
+    if not track.over {
+      push(&s, wrap(due.time + long_of(&s, number(score, &track))), due.track)
+      continue
+    }
+    s.running = sat(s.running - 1)
+    if s.running != 0 { continue }
     if s.loops {
-      begin(&s, score)
-      s.pause = 6
+      push(&s, wrap(due.time + 5000), tracks_most)
     } else {
       s.lump = Wads.none
+      return
     }
-    return
   }
 }
 
@@ -544,7 +596,7 @@ positional fn step(s: &Song, of: &Wads.Files) {
           s.lump = Wads.none
           return
         }
-        begin(&s, score)
+        begin(&s, score, 0)
         s.pause = 1
         return
       }
