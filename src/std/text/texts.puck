@@ -35,6 +35,13 @@ export positional fn end_of_part(text: [u8], delimiter: u8) -> u64 in 0..=length
   return min(first_position(for c in text where c == delimiter) else length(text), length(text))
 }
 
+// A field of a line.
+workload(n: u32 in 1..=31) {
+  let text = stack([u8; 80])
+  text[n] = ','
+  end_of_part(text, ',')
+}
+
 /// Returns the text before the next [delimiter] and moves [r] past that, or returns `none` and leaves [r] where it is
 /// if there is no such byte. For what must have its end, such as a key before a `=`. For parts of which the last one
 /// has no delimiter behind it, take [read_part].
@@ -85,6 +92,14 @@ property(n: u32 in 0..=70, at: u32 in 0..=70) {
   let r = stack(Cursor(rest = text[0..n]))
   length(r.read_part('\n')) == min(at, n)
   length(r.rest) == sat(n - min(at, n) - 1)
+}
+
+// A field of a line.
+workload(n: u32 in 1..=31) {
+  let text = stack([u8; 80])
+  text[n] = ','
+  let r = stack(Cursor(rest = text))
+  read_part(r = &r, delimiter = ',')
 }
 
 /// Returns the part number [nth] of [text], from 0, between one [delimiter] and the next, or an empty text if there are
@@ -159,6 +174,11 @@ property(n: u32 in 0..=80, m: u32 in 0..=80, at: u32 in 0..=80) {
   shared_prefix_length(a = x[0..n], b = y[0..m]) == min(at, min(n, m))
 }
 
+// Two short names, of which one goes on.
+workload(n: u32 in 1..=31, m: u32 in 1..=31) {
+  shared_prefix_length(a = stack([u8; 31])[0..n], b = stack([u8; 31])[0..m])
+}
+
 /// Returns the first place in [text] where [part] stands, or `none` if it stands nowhere. An empty [part] stands at 0.
 /// To find the next one, search what lies behind it: `text[at + length(part)..]`. For a single byte ask
 /// `first_position(for c in text where c == byte)`.
@@ -202,10 +222,14 @@ example {
   find(text = "", part = "") == 0 and find(text = "a", part = "") == 0 and find(text = "", part = "a") == none
 }
 
-// A word in a line, behind some places where it only begins.
-workload(at: u32 in 0..90) {
+// A word in a line with words of 1 to 12 bytes, behind some places where it only begins.
+workload(at: u32 in 0..90, seed: u64) {
   let text = stack([u8; 100])
-  for i in 0..100 { text[i] = if i % 6 == 5 then ' ' else 'a' }
+  var left: u64 in 0..=12 = seed % 12 + 1
+  for i in 0..100 {
+    text[i] = if left == 0 then ' ' else 'a'
+    left = if left == 0 then (wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) >> 32) % 12 + 1 else left - 1
+  }
   text[at + 1] = 't'
   text[at] = ' '
   find(text = text, part = " t")
@@ -284,6 +308,17 @@ example {
   is_same_word(a = "Content-Length", b = "content-length")
   not is_same_word(a = "KERNEL32.dll", b = "kernel33.dll")
   not is_same_word(a = "a", b = "ab") and is_same_word(a = "", b = "")
+}
+
+// Two spellings of one name, such as those of headers and libraries.
+workload(n: u32 in 1..=31) {
+  let a = stack([u8; 31])
+  let b = stack([u8; 31])
+  for i in 0..31 {
+    a[i] = 'a' + u8(i % 26)
+    b[i] = if i % 8 == 0 then 'A' + u8(i % 26) else 'a' + u8(i % 26)
+  }
+  is_same_word(a = a[0..n], b = b[0..n])
 }
 
 /// Returns whether [a] comes before [b] where capitals count as small letters, as [is_same_word] compares them: by the
