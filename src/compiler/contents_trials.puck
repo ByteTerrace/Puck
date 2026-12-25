@@ -258,31 +258,39 @@ positional fn choice(d: &Drawn) {
   say(&d, "\n  }\n")
   if draw(&d, 2) == 0 { write(&d, some_value(&d), some_place(&d), at) }
   if draw(&d, 4) == 0 { let _ = read(&d, some_place(&d), at) }
+  let lanes = if draw(&d, 4) == 0 then read_lanes(&d) else 0
   write(&d, made, place, at)
+  if lanes != 0 { write_lanes(&d, lanes) }
 }
 
-// Some of the 16 words behind one address go to another one, through a mask each.
-positional fn some_lanes(d: &Drawn) {
+// Makes the mask of some of 16 words, `%k` with the number that it gives.
+positional fn some_mask(d: &Drawn) -> u32 {
   let made = fresh(&d)
-  let from = some_place(&d)
-  let to = some_place(&d)
-  for k in 0..2u32 {
-    say_number(&d, "  %c", made)
-    say_number(&d, ".", k)
-    say_number(&d, " = const u32 ", 1 + draw(&d, 5))
-    say_number(&d, "\n  %k", made)
-    say_number(&d, ".", k)
-    say_number(&d, " = lanes.first boolx16, %c", made)
-    say_number(&d, ".", k)
-    say(&d, "\n")
-  }
+  say_number(&d, "  %c", made)
+  say_number(&d, " = const u32 ", 1 + draw(&d, 5))
+  say_number(&d, "\n  %k", made)
+  say_number(&d, " = lanes.first boolx16, %c", made)
+  say(&d, "\n")
+  return made
+}
+
+// Reads some of the 16 words behind an address: `%x` with the number that it gives.
+positional fn read_lanes(d: &Drawn) -> u32 {
+  let mask = some_mask(&d)
+  let made = fresh(&d)
   say_number(&d, "  %x", made)
-  say_number(&d, " = load.lanes u32x16, %p", from)
-  say_number(&d, " + 0, %k", made)
-  say_number(&d, ".0\n  store.lanes %x", made)
-  say_number(&d, ", %p", to)
-  say_number(&d, " + 0, %k", made)
-  say(&d, ".1\n")
+  say_number(&d, " = load.lanes u32x16, %p", some_place(&d))
+  say_number(&d, " + 0, %k", mask)
+  say(&d, "\n")
+  return made
+}
+
+positional fn write_lanes(d: &Drawn, value: u32) {
+  let mask = some_mask(&d)
+  say_number(&d, "  store.lanes %x", value)
+  say_number(&d, ", %p", some_place(&d))
+  say_number(&d, " + 0, %k", mask)
+  say(&d, "\n")
 }
 
 positional fn region(d: &Drawn, deep: u32 in 0..=4) depth 5 bound 4096 {
@@ -331,7 +339,7 @@ positional fn region(d: &Drawn, deep: u32 in 0..=4) depth 5 bound 4096 {
       say(&d, ", 4\n")
       d.room.push(&d.places, made)
     } else if kind == 16 and draw(&d, 2) == 0 {
-      some_lanes(&d)
+      write_lanes(&d, read_lanes(&d))
     } else if kind == 16 {
       say_number(&d, "  call @touch(%p", some_place(&d))
       say(&d, ")\n")
@@ -632,6 +640,22 @@ const own_through_a_mask: [u8] = """
   store loose %a, %to + 0
 """
 
+// What the mask reads may be the place, before that is written.
+const read_before_the_end: [u8] = """
+  %one = const u32 1
+  %k = lanes.first boolx16, %one
+  %m = load loose u32, %p0 + 0
+  %t = lt %v0, %v1
+  %n = if %t -> (u32) {
+    yield %v0
+  } else {
+    yield %m
+  }
+  %x = load.lanes u32x16, %p1 + 0, %k
+  store loose %n, %p0 + 0
+  store.lanes %x, %to + 64, %k
+"""
+
 const masked_in_turns: [u8] = """
   %one = const u32 1
   %k = lanes.first boolx16, %one
@@ -683,6 +707,7 @@ example {
   left_of(read_through_a_mask, false, &arena) == "r0R0w0W64"
   left_of(read_through_a_mask, true, &arena) == "r0R0r0w0W64"
   left_of(own_through_a_mask, false, &arena) == "w0w64R0W0r0w0"
+  left_of(read_before_the_end, false, &arena) == "r0{}R0w0W64"
   left_of(masked_in_turns, false, &arena) == "r64{r0r60R0W0}w0"
   // Behind a word of another thread everything can be new.
   left_of(flagged, true, &arena) == "r0r0w0"
