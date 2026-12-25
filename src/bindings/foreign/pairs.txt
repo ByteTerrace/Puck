@@ -40,7 +40,8 @@ number OPEN_ALWAYS : access = 0xC0000000, share = 0, disposition = <4>)
 number GENERIC_READ : fn share_file(path: ptr) -> u64 { return opened(path = path, access = <0x80000000>
 number FILE_SHARE_READ : access = 0x80000000, share = <1>
 number OPEN_ALWAYS : access = 0x80000000, share = 1, disposition = <4>)
-number GENERIC_WRITE | DELETE : opened_with(path = from, access = <0x40010000>
+number GENERIC_WRITE | DELETE : if flushes then <0x40010000> else
+number DELETE : if flushes then 0x40010000 else <0x10000>
 number FILE_FLAG_WRITE_THROUGH | FILE_ATTRIBUTE_NORMAL : if flushes then <0x80000080> else
 number FileRenameInfo : kind = <3>, information = address(info)
 number FILE_RENAME_INFO.FileName : size = <20> + bytes

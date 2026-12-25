@@ -9,10 +9,12 @@ import Linking
 import Lists
 import Messages
 import Os
+import Paths
 import Resources
 import Sessions
 import Shell
 import Shelves
+import Texts
 import Workspace
 
 const parts: [[u8]] = [
@@ -29,6 +31,8 @@ const parts: [[u8]] = [
 const names: [[u8]] = ["/puckc.exe", "/puckc"]
 // What that compiler finds out of the lines with `=>` of its sources, which a checkout takes from there ([Shelves]).
 const known: [u8] = "/lines"
+// What the name of a program begins with that a new one took the place of while it ran ([Shell.write_program]).
+const replaced: [u8] = "old-"
 
 /// Does the command with these arguments and returns its exit code. `--make` with a folder only writes the programs
 /// that this compiler makes there.
@@ -45,6 +49,7 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let first = m.room.joined([out, "/1"])
   let second = m.room.joined([out, "/2"])
   let third = m.room.joined([out, "/3"])
+  remove_old(&m, out)
   let made = make(&m, home, first)
   if made != 0 { return made }
   let again = make_with(&m, first, second)
@@ -74,7 +79,10 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let bytes = m.read(from) else { return Workspace.cannot(&m, "read", from) }
     if (m.read(to) else "") == bytes { continue }
     is_new = true
-    if not m.write(to, bytes, true) { return Workspace.cannot(&m, "write", to) }
+    // This program can be the one that gives way. Nobody can take it away until it has ended, so the next `seed` does that.
+    let aside = m.room.joined([out, "/", replaced, m.room.decimal(Os.now_ns()), Shell.suffix])
+    if not m.write_program(to, bytes, aside) { return Workspace.cannot(&m, "write", to) }
+    Shell.remove(aside)
   }
   let from = m.room.joined([lines, known])
   let to = m.room.joined([home, "/bootstrap/seed", known])
@@ -88,6 +96,15 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   Shell.say(if is_new then "bootstrap/seed is the compiler of these sources, which makes itself\n"
       else "bootstrap/seed is right: it makes itself\n")
   return 0
+}
+
+// Takes away the programs in [folder] that gave way to new ones and have ended since.
+positional fn remove_old(m: &Shell.Shell, folder: [u8]) {
+  let files = stack(Lists.List(Shell.Path))
+  m.list(folder, false, &files)
+  for one in files.used() {
+    if Texts.starts_with(text = Paths.name_of(one.text), front = replaced) { Shell.remove(one.text) }
+  }
 }
 
 positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {

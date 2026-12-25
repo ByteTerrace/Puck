@@ -13,5 +13,11 @@ makes the compiler of those sources, has it make itself, and puts both programs
 and `lines` here once the bytes repeat. The programs for both systems come from either one.
 Each step lies in `out/seed`, so that a mistake can be looked at there.
 
+The program here can be the one that runs `puckc seed`. Windows lets nobody write over
+a program that runs, so there the old one moves to `out/seed/old-<number>.exe` and the new
+one takes its place. Any `puckc` that runs from the old one goes on with it, and the next `puckc seed`
+takes it away. One that starts itself again, as `check --each` does, finds the new one:
+that run fails and says so.
+
 A new form of the language needs two seeds: one that takes it, and after that one
 whose own sources use it. To recover, restore the seed of a known good revision.

@@ -288,19 +288,25 @@ const patience: u64 = 500000000
 /// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
 /// It waits a moment for who reads what is there. If it returns `false`, [why] says the reason.
 export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
-  return m.placed(path, bytes, runs, true, patience)
+  return m.placed(path, bytes, runs, true, patience, "")
+}
+
+/// The same for a program of which processes can run, this one too. Windows lets nobody take the place of the file of
+/// such a program, but lets it be moved. So then it goes to [aside], on the same disk, and they run on from there.
+export positional fn write_program(m: &Shell, path: [u8], bytes: [u8], aside: [u8]) -> bool {
+  return m.placed(path, bytes, true, true, patience, aside)
 }
 
 /// The same for a file that says itself whether it is whole, with a digest that who reads it looks at. So nobody waits
 /// until it lies on the disk, or for who reads what is there. If it cannot be written, it is made again another time.
-export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.placed(path, bytes, false, false, 0) }
+export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) { let _ = m.placed(path, bytes, false, false, 0, "") }
 
 /// The same for a file that has to be there: it waits for who reads the one before, and returns whether it is written.
 export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
-  return m.placed(path, bytes, false, false, patience)
+  return m.placed(path, bytes, false, false, patience, "")
 }
 
-positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool, waits: u64) -> bool {
+positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool, waits: u64, aside: [u8]) -> bool {
   if m.lacks() { return false }
   let above = folders_of(path)
   let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])
@@ -315,7 +321,20 @@ positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool
   Os.close(file = file)
   if runs { let _ = Os.make_executable(path = at) }
   let to = ended(path, stack([u8; 1024]))
-  if is_whole and m.moved(at, to, lasts, waits) { return true }
+  if is_whole {
+    if m.moved(at, to, lasts, waits) { return true }
+    if aside != "" and Os.in_use() {
+      make_folders(aside)
+      let there = ended(aside, stack([u8; 1024]))
+      // Between the two moves nothing lies at [path], so all that takes time is done before.
+      if m.moved(to, there, false, waits) {
+        if m.moved(at, to, lasts, waits) { return true }
+        let refused = m.refused
+        let _ = m.moved(there, to, false, waits)
+        m.refused = refused
+      }
+    }
+  }
   let _ = Os.remove(path = at)
   return false
 }
