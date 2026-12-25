@@ -123,7 +123,7 @@ Arrays, views, structs and enums stand in each other up to 64 deep, a number amo
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
-- Untyped integers default to `i32`. Decimals and vectors require a type, except decimals in shaders default to `float32`.
+- Untyped integers default to `i32`. Decimals and vectors require a type, also as [each way of a choice](../cases/refused/T039-arm.puck), except decimals in shaders default to `float32`.
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
@@ -1288,6 +1288,13 @@ block without any `check` says after how many inputs it stopped.
 [Machine trials](../src/compiler/trial_code.puck) run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
+
+A block may reach only what it is given. The interpreter stops where it leaves a view. Machine code runs
+each input with a view or an array twice: these end where pages end that nothing lies behind, and then begin
+where nothing lies in front of them. An access one byte outside is a fault there, also where it changes no
+answer, and the block fails with its address, how far outside it is and the parameter. A buffer that the
+block makes with `stack` lies among others in its frame, where nobody sees an access that leaves it.
+[Raw code](../cases/loops-where-memory-ends.puck) can write to what it is given to try that.
 
 ### What is the same
 

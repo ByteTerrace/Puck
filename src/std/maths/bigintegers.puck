@@ -511,6 +511,13 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
   return part.rest >> shift
 }
 
+// Numbers of a few words.
+workload(seed: u64, by: u64 in 1..=greatest(u64), n: u32 in 1..=8) {
+  let a = stack([u64; 8])
+  for i in 0..n { a[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) }
+  divide_word(a = a[0..n], by = by, quotient = stack([u64; 8])[0..n])
+}
+
 // Returns `(2^192 - 1) / d - 2^64` for the number d with the words [d1] and [d0] (algorithm 6 of the paper that
 // [reciprocal] names).
 positional fn reciprocal_of_two(d1: u64 in top_bit..=greatest(u64), d0: u64) -> u64 {

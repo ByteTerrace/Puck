@@ -64,6 +64,8 @@ export struct End {
   mode: Pir.Mode = .proved  /// What becomes of a number that is outside of its type.
   kind: Kinds.Kind = .none
   lanes: u32 in 0..=4 = 1
+  /// How many of the whole numbers that it gives are the number 1, or 0 where [kind] says that.
+  scale: Step = Step(over = 0, under = 1)
   /// Whether it is one difference that only fits because of what is known of its two numbers together.
   is_apart: bool = false
 }
@@ -176,6 +178,20 @@ export positional fn times(p: &Plans, a: Step, by: Step) -> Step {
 /// The step of [f] where [scale] of its steps are the number 1.
 export positional fn to(p: &Plans, f: Node, scale: i256) -> Step {
   return p.times(f.step, Step(over = scale, under = 1))
+}
+
+/// The step of the end [own], whose formula is [f], in steps of the place.
+export positional fn to_end(p: &Plans, own: End, f: Node) -> Step {
+  return if own.scale.over != 0 then p.times(f.step, own.scale) else p.to(f, scale(own.kind))
+}
+
+/// All numbers of [a] and [b] as one part, which counts in the greatest step of which theirs are multiples.
+export positional fn both(p: &Plans, a: Node, b: Node) -> Node {
+  if is_empty(a) { return b }
+  if is_empty(b) { return a }
+  let unit = p.shared(a, b)
+  let all = p.range(a, p.count(a, unit)).join(p.range(b, p.count(b, unit)))
+  return Node(op = .read, lanes = max(a.lanes, b.lanes), step = unit, low = all.low.near(), high = all.high.near())
 }
 
 /// How many times the step [unit], of which it is a multiple, [f] counts by one. A zero counts by any.
