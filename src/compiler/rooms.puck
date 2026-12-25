@@ -13,6 +13,7 @@ import PirText
 import Supplies
 import Texts
 import Unused
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -121,14 +122,8 @@ positional fn empty(c: &Edited.Code, w: &Work, room: u32) -> bool {
   for one in reads.used() {
     let type = c.type(c.result(one.step))
     // The first write that ends behind the start of it.
-    var low: u64 = 0
-    var high = length(all)
-    while low < high bound 64 {
-      let middle = low + (high - low) / 2
-      let there = all[middle] else { return false }
-      if sat(there.at + there.bytes) <= one.at { low = middle + 1 } else { high = middle }
-    }
-    let there = all[low] else Access(at = greatest(i64))
+    let place = Views.partition_point(items = all, before = (it) { sat(it.at + it.bytes) <= one.at })
+    let there = all[place] else Access(at = greatest(i64))
     if there.at >= sat(one.at + one.bytes) {
       c.room.push(&gives, nowhere)
       continue

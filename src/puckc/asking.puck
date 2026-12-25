@@ -8,6 +8,7 @@ import Comments
 import Documents
 import Estimates
 import Grammar
+import Graphs
 import KeptModules
 import Kinds
 import Lists
@@ -707,31 +708,36 @@ positional fn mentions(a: &Answers.Answer) -> [bool] {
   return all
 }
 
-positional fn has_at(all: [bool], at: u64) -> bool { return all[at] else false }
+// Which files of a program name modules of which others, and the other way around, by the places of their sources.
+struct Naming { names: Graphs.Graph named: Graphs.Graph }
 
-// The files of [program] that [marks] has reached: those that a marked one names, or with [back] those that name one.
-positional fn spread(a: &Answers.Answer, program: Symbols.Program, named: [bool], marks: &[bool], back: bool) {
+// Makes [to] what the files of [program] name, by the rows of [mentions].
+positional fn read_names(a: &Answers.Answer, program: Symbols.Program, mentions: [bool], to: &Naming) {
   let t = &a.table
-  let wide = u64(t.pages.count)
+  let pages = t.pages.used()
   let files = program.files.each(t.members.used())
-  for _ in 0..length(files) {
-    var is_changed = false
-    for from in files {
-      for to in files {
-        let is_from = marks[from] else false
-        let is_to = marks[to] else false
-        if is_from == is_to or is_to != back { continue }
-        let there = t.sources.get(to) else { continue }
-        let row = u64(from) * wide
-        let pages = there.pages
-        let has = any(for p in pages.at..pages.end() { has_at(named, row + p) })
-        if not has { continue }
-        marks[if back then from else to] = true else { continue }
-        is_changed = true
-      }
+  let is_file: &[bool] = t.room.zeros(t.sources.count)
+  for file in files { is_file[file] = true else { break } }
+  let edges = stack(Lists.List(Graphs.Edge))
+  for file in files {
+    let row = u64(file) * length(pages)
+    for p in 0..length(pages) {
+      let other = pages[p].source
+      let is_named = mentions[row + p] else false
+      let is_there = is_file[other] else false
+      if is_named and is_there { t.room.push(&edges, Graphs.Edge(from = file, to = other)) }
     }
-    if not is_changed { break }
   }
+  let from = &t.room.from
+  let is_known = to.names.join(edges = edges.used(), count = t.sources.count, from = &from)
+      and to.named.turn(of = &to.names, from = &from)
+  if not is_known { t.room.mark_short() }
+}
+
+// Marks all files that the marked ones lead to by [way].
+positional fn spread(a: &Answers.Answer, way: &Graphs.Graph, marks: &[bool]) {
+  let room = &a.table.room
+  if not way.spread(marks = &marks, from = &room.from) { room.mark_short() }
 }
 
 // Checks of each program the files that can use one of [wanted], with all that they need. Returns `false` once it said
@@ -739,13 +745,15 @@ positional fn spread(a: &Answers.Answer, program: Symbols.Program, named: [bool]
 positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name]) -> bool {
   let t = &a.table
   t.keeps = true
-  let named = mentions(&a)
+  let mentions = mentions(&a)
   let count = u64(t.sources.count)
   let parts: &[bool] = t.room.zeros(count * t.programs.count)
   for p in 0..t.programs.count {
     let program = t.programs.get(p) else { break }
     let files = program.files.each(t.members.used())
     let part = &parts[count * p..count * p + count] else { break }
+    let naming = stack(Naming)
+    read_names(&a, program, mentions, &naming)
     for n in wanted {
       let own = page(&a, n.page)
       if not any(for x in files { x == own.source }) and own.name != "Host" { continue }
@@ -757,7 +765,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
           if own.implements != "" and page(&a, k).name == own.implements { near[x] = true else { break } }
         }
       }
-      spread(&a, program, named, &near, true)
+      spread(&a, &naming.named, &near)
       let l = stack(Look)
       look_of(&a, n, &l)
       for x in files {
@@ -781,7 +789,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
         for one in Sessions.uncalled { if one == name { part[x] = true else { break } } }
       }
     }
-    spread(&a, program, named, &part, false)
+    spread(&a, &naming.names, &part)
   }
   for p in 0..t.programs.count {
     let part = parts[count * p..count * p + count] else { break }

@@ -100,6 +100,90 @@ export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
   return true
 }
 
+/// Returns the things on the shortest way from [start] to [goal], with both of them, and an empty view if no way leads
+/// there. The way from a thing to itself is the shortest cycle that it lies on, with the thing at both ends.
+///
+/// Of ways that are equally short it is the one that a search from [start] finds first, which looks at the things in
+/// the order in which it reached them, and at the edges of each in their order.
+///
+/// Returns `none` if [from] has no room, which takes 8 bytes for each thing and 4 more, or if the graph has more than
+/// 4,294,967,295 things.
+export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]? {
+  let n: u32 = length(of.ways) else { return none }
+  // The thing from which the search reached each, counted from 1, and the things in the order in which it did. Only
+  // [start] can stand there twice.
+  let before = room([u32; n], &from) else { return none }
+  let places = room([u32; u64(n) + 1], &from) else { return none }
+  if goal >= n { return places[0..0] }
+  places[0] = start
+  var count: u64 = 1
+  for k in 0..length(places) {
+    if k >= count or before[goal] != 0 { break }
+    let at = places[k]
+    for end in of.leads(at) {
+      let was = before[end] else { continue }
+      if was != 0 { continue }
+      before[end] = sat(at + 1)
+      places[count] = end else { break }
+      count += 1
+    }
+  }
+  if before[goal] == 0 { return places[0..0] }
+  // Back from the goal, from the end of the same room on.
+  var first: u64 = n
+  places[n] = goal
+  var at = goal
+  for _ in 0..n {
+    at = before[at] - 1 else { break }
+    first = sat(first - 1)
+    places[first] = at else { break }
+    if at == start { break }
+  }
+  return places[first..]
+}
+
+/// Returns the numbers of all things, each behind those that it leads to, but where they lie on one cycle. A search
+/// that goes deep first is done with them in that order. It begins at each thing in turn that it has not reached yet,
+/// and follows the edges of each in their order. So the things up to 0 are those that 0 leads to, and it.
+///
+/// Returns `none` if [from] has no room, which takes 8 bytes for each thing, or if things and edges are together more
+/// than 4,294,967,295.
+export fn order(of: &Graph, from: &Memory.Source) -> [u32]? {
+  let n: u32 = length(of.ways) else { return none }
+  // What the search is done with, from the front on, and the way that it is on, from the end on. A thing is in one of
+  // them at most, so they never meet.
+  let places = room([u32; n], &from) else { return none }
+  // How many of its edges the search has looked at, and one more, or 0 for a thing that it has not reached.
+  let looked = room([u32; n], &from) else { return none }
+  var done: u32 = 0
+  // Turns of the search that are left.
+  var left: u32 = greatest(u32)
+  for root in 0..n {
+    if looked[root] != 0 { continue }
+    looked[root] = 1
+    var last: u32 = n - 1
+    places[last] = root
+    while last < n bound greatest(u32) {
+      left = left - 1 else { return none }
+      let at = places[last]
+      let next = looked[at] else { return none }
+      let end = of.leads(at)[next - 1] else {
+        last += 1
+        places[done] = at else { return none }
+        done += 1
+        continue
+      }
+      looked[at] = sat(next + 1)
+      let was = looked[end] else { continue }
+      if was != 0 { continue }
+      looked[end] = 1
+      last = last - 1 else { return none }
+      places[last] = end
+    }
+  }
+  return places
+}
+
 // What the search knows of a thing. [waiting] and [above] are numbers counted from 1, and 0 is none.
 struct Node {
   // When the search reached it, from 1, or 0 before.
@@ -194,11 +278,11 @@ export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
 // The most things of a graph that a test makes, one bit for each in a row of what is reached.
 const tried: u32 = 8
 
-// Beside a table of what leads to what in any number of steps (Warshall, 1962), for graphs with edges to nowhere, edges
-// that stand there twice, and things without any.
+// Beside a table of the fewest steps from each to each, 0 where there is no way (Floyd, 1962), for graphs with edges to
+// nowhere, edges that stand there twice, and things without any.
 property(drawn: [u8x2], count: u32 in 0..=tried) {
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 4096]))
+  arena.over(stack([u8; 8192]))
   let edges = stack(Lists.List(memory = stack([Edge; 24])))
   let direct = stack([bool; tried * tried])
   for one in drawn {
@@ -206,11 +290,17 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
     if not edges.push(edge) { break }
     if edge.from < count and edge.to < count { direct[edge.from * tried + edge.to] = true else { return false } }
   }
-  let far = stack([bool; tried * tried])
-  for k in 0..tried * tried { far[k] = direct[k] }
+  let far = stack([u32; tried * tried])
+  for k in 0..tried * tried { far[k] = if direct[k] then 1 else 0 }
   for by in 0..tried {
     for a in 0..tried {
-      for b in 0..tried { if far[a * tried + by] and far[by * tried + b] { far[a * tried + b] = true } }
+      for b in 0..tried {
+        let first = far[a * tried + by]
+        let second = far[by * tried + b]
+        let had = far[a * tried + b]
+        if first == 0 or second == 0 or (had != 0 and had <= sat(first + second)) { continue }
+        far[a * tried + b] = sat(first + second)
+      }
     }
   }
   let graph = stack(Graph)
@@ -243,17 +333,35 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
     marks[other] = true
     graph.spread(marks = marks[0..count], from = &arena.source)
     for b in 0..count {
-      marks[b] == (b == a or b == other or far[a * tried + b] or far[other * tried + b])
+      marks[b] == (b == a or b == other or far[a * tried + b] != 0 or far[other * tried + b] != 0)
+    }
+    // To another one, and back to itself.
+    for goal in stack([other, a]) {
+      let way = graph.way(start = a, goal = goal, from = &arena.source) else { return false }
+      let steps = far[a * tried + goal] else { return false }
+      length(way) == (if steps == 0 then 0 else steps + 1)
+      if steps == 0 { continue }
+      (way[0] else tried) == a and (way[steps] else tried) == goal
+      all(for k in 1..length(way) { (direct[way[k - 1] * tried + way[k]] else false) })
+    }
+  }
+  let sorted = graph.order(from = &arena.source) else { return false }
+  length(sorted) == count
+  for a in 0..count {
+    let own = first_position(for one in sorted where one == a) else { return false }
+    for b in 0..count {
+      let end = first_position(for one in sorted where one == b) else { return false }
+      end <= own or not direct[a * tried + b] or far[b * tried + a] != 0
     }
   }
   let numbers = stack([u32; tried])
   for k in 0..tried { numbers[k] = 77 }
   let found = graph.cycles(numbers = numbers, from = &arena.source) else { return false }
   for a in 0..count {
-    (numbers[a] != 0) == far[a * tried + a] and numbers[a] <= found
+    (numbers[a] != 0) == (far[a * tried + a] != 0) and numbers[a] <= found
     for b in 0..count {
       if a == b or numbers[a] == 0 { continue }
-      (numbers[a] == numbers[b]) == (far[a * tried + b] and far[b * tried + a])
+      (numbers[a] == numbers[b]) == (far[a * tried + b] != 0 and far[b * tried + a] != 0)
     }
   }
   for k in 1..=found { any(for a in 0..count { numbers[a] == k }) }
@@ -278,6 +386,21 @@ example {
   numbers[0] == 1 and numbers[1] == 1 and numbers[2] == 2 and numbers[3] == 0
   graph.cycles(numbers = numbers[0..3], from = &arena.source) == none
 
+  // The things in the order in which a search is done with them, and of two ways the one by the edge that came first.
+  let doors = stack([
+    Edge(from = 0, to = 2),
+    Edge(from = 0, to = 1),
+    Edge(from = 1, to = 3),
+    Edge(from = 2, to = 3),
+    Edge(from = 3, to = 0)
+  ])
+  let rooms = stack(Graph)
+  rooms.join(edges = doors, count = 5, from = &arena.source)
+  (rooms.order(from = &arena.source) else []) == stack([3u32, 2, 1, 0, 4])
+  (rooms.way(start = 0, goal = 3, from = &arena.source) else []) == stack([0u32, 2, 3])
+  (rooms.way(start = 3, goal = 3, from = &arena.source) else []) == stack([3u32, 0, 2, 3])
+  length(rooms.way(start = 0, goal = 4, from = &arena.source) else [7]) == 0
+
   // One that has its edges in groups already joins nothing. What leads past its end is passed over.
   let own = stack(Graph(
     ways = stack([Spans.Span(at = 1, count = 1), Spans.Span(at = 0, count = 2)]),
@@ -295,4 +418,5 @@ example {
       and not graph.spread(marks = marks, from = &few.source)
       and not marks[1]
   graph.cycles(numbers = numbers, from = &few.source) == none
+  graph.order(from = &few.source) == none and graph.way(start = 0, goal = 1, from = &few.source) == none
 }
