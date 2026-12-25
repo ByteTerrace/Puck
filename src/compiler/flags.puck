@@ -6,8 +6,8 @@ import Machine
 import Operations
 import Revisions
 
-// Whether an operation can leave the carry alone.
-positional fn keeps(o: Operations.Operation) -> bool {
+/// Whether an operation can leave the carry alone.
+export positional fn keeps(o: Operations.Operation) -> bool {
   let c = o.code
   return c == .load
       or c == .store

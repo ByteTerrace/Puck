@@ -735,6 +735,19 @@ positional fn last_turn(c: &Edited.Code, l: &Loop, near: bool) -> Line {
   return found
 }
 
+/// Finds how many turns the loop [at] takes at most, for [Loop.last], whatever else it does. One that goes on while two
+/// numbers are not the same may go past, so nothing is known of it.
+export positional fn count_turns(l: &Loop, c: &Edited.Code, at: u32) {
+  l.at = at
+  l.body = c.step(at).region
+  learn_around(&c, &l)
+  let optional = c.step(c.ends(l.body).last).traits & .optional == .optional
+  let condition = if optional then c.end_read(l.body, c.step(at).operands.count) else nowhere
+  l.leaves = optional and may_leave(&c, &l, condition, 40)
+  l.last = last_turn(&c, &l, true)
+  if optional and asked(&c, &l, condition, true, 40).op == .unequal { l.last.known = false }
+}
+
 /// Whether the comparison [value] holds at the turn [turn], or `none` where it asks for more than the number of it.
 export positional fn along(l: &Loop, c: &Edited.Code, value: u32, turn: i64) -> bool? {
   let asks = compared(&c, &l, value, false)
