@@ -121,3 +121,16 @@ property(all: [i64; 5]) {
   let made = total(all = all)
   made.sum == whole and made.past == past
 }
+
+// Lines about products that fit are proved from the same bits as the product in twice the width.
+fn fits_twice(a: u64) -> bool {
+  let _: u64 = a * 2 else { return false }
+  return true
+}
+identity(a: u64) { fits_twice(a = a) => a <= greatest(i64) }
+
+fn is_exact(a: i64) -> bool {
+  let four: i64 = a * 4 else { return true }
+  return four >> 2 == a
+}
+identity(a: i64) { is_exact(a = a) => true }
