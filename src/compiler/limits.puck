@@ -7,6 +7,9 @@
 /// No lanes can do that in the middle of a block. Where it is known in front of the loop how many turns there are at
 /// most, a copy of it without that question runs if they are no more than the bound, and else the loop as it was. The
 /// copy stays only if [Abreast] puts it in lanes ([Ahead.settle]). `KeepsTrials` tries it.
+///
+/// A loop that takes a bit out of a word in each turn, and goes on while there are some, needs no question at all if
+/// its limit is no less than the bits of that word ([spend]).
 module Limits
 import Ahead
 import Apart
@@ -15,6 +18,7 @@ import Lists
 import Pir
 
 const nowhere: u32 = Pir.nowhere
+const most_deep: u32 = 6
 
 /// The branch [at] ends the program in the turn [turn], counted from 0.
 export struct Limit { at: u32 turn: i64 in 0..=1 << 32 }
@@ -83,4 +87,128 @@ export positional fn limit_of(c: &Edited.Code, at: u32) -> Limit? {
     if is_count and last >= first { return Limit(at = one, turn = last - first) }
   }
   return none
+}
+
+// ---- Bits that run out
+
+// What a turn begins with: the word whose bits it walks over, and the count of the turns. [asks] is the question whether
+// that is the number that ends the loop.
+struct Turn { word: u32 count: u32 asks: u32 }
+
+/// Whether [c] has a loop that takes bits out of a word and counts its turns against as many or more.
+export positional fn may_spend(c: &Edited.Code) -> bool {
+  return any(for at in c.order(0) {
+    c.step(at).op == .loop and any(for word in c.carried(at) { turn_of(&c, at, word) != none })
+  })
+}
+
+/// Has each such loop not count, if it goes on only while the word has bits left:
+///
+///     while word != 0 bound 64 { sum = wrap(sum + tzcnt(word)) word = word & (word - 1) }
+///
+/// Each turn takes the lowest bit away, so there are no more turns than bits. The exits of [c] are threaded. Returns
+/// whether there was one.
+export positional fn spend(c: &Edited.Code) -> bool {
+  var has_any = false
+  for at in c.order(0) {
+    if c.step(at).op != .loop { continue }
+    let body = c.step(at).region
+    let list = c.carried(at)
+    for word in list {
+      let turn = turn_of(&c, at, word) else { continue }
+      let next = c.end_read(body, Edited.place_in(list, word))
+      let more = c.end_read(body, Edited.place_in(list, turn.count))
+      if not spends(&c, turn, c.end_read(body, wrap(u32(length(list)))), next, more, most_deep) { continue }
+      let truth = Pir.single(kind = .bool)
+      c.become(turn.asks, Pir.Step(op = .constant, extra = c.lanes_of(0, truth)), c.no_values())
+      for one in c.order(body) {
+        let step = c.step(one)
+        let is_asked = c.stand(c.read_at(one, 0)) == c.result(turn.asks)
+        if step.op == .branch and step.other == 0 and is_asked { c.remove(one) }
+      }
+      let bits = bits_of(&c, word)
+      let row = &c.steps.used()[at] else { continue }
+      if row.number == 0 or row.number > bits { row.number = bits }
+      has_any = true
+    }
+  }
+  return has_any
+}
+
+positional fn bits_of(c: &Edited.Code, word: u32) -> i64 { return i64(c.type(word).kind.bytes()) * 8 }
+
+// The turn of the loop [at] that carries [word], if it makes that without its lowest bit, and asks whether a count that
+// it carries is what this is behind as many turns as the word has bits, or behind more.
+positional fn turn_of(c: &Edited.Code, at: u32, word: u32) -> Turn? {
+  let body = c.step(at).region
+  if not c.is_word(word) or not any(for one in c.order(body) { is_without_lowest(&c, c.result(one), word) }) {
+    return none
+  }
+  for one in c.order(body) {
+    let count = c.stand(c.read_at(one, 0))
+    let nth = Edited.place_in(c.carried(at), count)
+    if c.step(one).op != .equal or nth == nowhere or count == word or not c.is_word(count) { continue }
+    let first = Ahead.small_of(&c, c.read_at(at, nth)) else { continue }
+    let last = Ahead.small_of(&c, c.read_at(one, 1)) else { continue }
+    if last - first >= bits_of(&c, word) { return Turn(word = word, count = count, asks = one) }
+  }
+  return none
+}
+
+// Whether a loop that goes on by [goes_on] does so only where [word], what the next turn begins with, is that of this
+// turn without its lowest bit and not 0, and [count] is one more.
+positional fn spends(
+  c: &Edited.Code,
+  turn: Turn,
+  goes_on: u32,
+  word: u32,
+  count: u32,
+  left: u32 in 0..=most_deep,
+) -> bool depth most_deep + 1 bound 64 {
+  let own = c.stand(goes_on)
+  let at = c.maker(own)
+  let step = c.step(at)
+  if step.op == .constant { return Ahead.small_of(&c, own) == 0 }
+  if step.op == .bits_and and left > 0 {
+    return spends(&c, turn, c.read_at(at, 0), word, count, left - 1)
+        or spends(&c, turn, c.read_at(at, 1), word, count, left - 1)
+  }
+  if step.op == .branch and step.other != 0 and left > 0 {
+    let gives = c.gives(at)
+    let nth = Edited.place_in(gives, own)
+    let word_at = Edited.place_in(gives, c.stand(word))
+    let count_at = Edited.place_in(gives, c.stand(count))
+    for side in 0..2 {
+      let region = if side == 0 then step.region else step.other
+      let next = if word_at == nowhere then word else c.end_read(region, word_at)
+      let more = if count_at == nowhere then count else c.end_read(region, count_at)
+      if not spends(&c, turn, c.end_read(region, nth), next, more, left - 1) { return false }
+    }
+    return true
+  }
+  return step.op == .unequal
+      and c.stand(c.read_at(at, 0)) == c.stand(word)
+      and Ahead.small_of(&c, c.read_at(at, 1)) == 0
+      and is_without_lowest(&c, word, turn.word)
+      and is_next(&c, count, turn.count)
+}
+
+// Whether [value] is [word] without its lowest bit.
+positional fn is_without_lowest(c: &Edited.Code, value: u32, word: u32) -> bool {
+  let at = c.maker(c.stand(value))
+  if c.step(at).op != .bits_and { return false }
+  let one = c.stand(c.read_at(at, 0))
+  let two = c.stand(c.read_at(at, 1))
+  if one != word and two != word { return false }
+  let less = c.maker(if one == word then two else one)
+  return c.step(less).op == .subtract
+      and c.step(less).mode != .saturate
+      and c.stand(c.read_at(less, 0)) == word
+      and Ahead.small_of(&c, c.read_at(less, 1)) == 1
+}
+
+// Whether [value] is one more than [count].
+positional fn is_next(c: &Edited.Code, value: u32, count: u32) -> bool {
+  let at = c.maker(c.stand(value))
+  return c.step(at).op == .add and c.stand(c.read_at(at, 0)) == count and Ahead.small_of(&c, c.read_at(at, 1)) == 1
 }

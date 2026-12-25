@@ -206,6 +206,11 @@ positional fn pass(
   let _ = Guards.split(&c)
   b.turn_loops(terms, body.params, upper, is_shared)
   Loops.unroll(&c, true)
+  if Limits.may_spend(&c) {
+    // How a loop goes on is plain once its exits are threaded.
+    Regions.thread(&c)
+    if Limits.spend(&c) { Unused.remove(&c) }
+  }
   Counters.join(&c)
   Regions.thread(&c)
   Guards.lift(&c)
