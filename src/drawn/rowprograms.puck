@@ -64,13 +64,26 @@ export enum Does: u8 {
   bytes_zero = 47
   bytes_clear = 48
   bytes_copy = 49
+  nested = 50       // Puts something by an `if` within an `if`,
+  nested_total = 51  // or adds it up,
+  nested_places = 52  // or looks first whether the other view has the place.
+  holds_ends = 53   // Holds each between two numbers,
+  adds_held = 54    // or a sum
+  takes_held = 55   // or a difference at the ends of its type.
+  sizes = 56        // The size of each, held to the type,
+  sizes_low = 57    // or its low bits.
+  wide_total = 58   // Sums of 64 bits of what may be shorter,
+  wide_products = 59  // and of products.
+  high_products = 60  // The upper half of a product of twice the width.
+  shifts = 61
 }
 
-enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 }
+enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 signed = 4 }
 
 // In a text, `#a` and `#b` are the views, `#q` is a question to the number before it, `#r` and `#z` stand between and
 // behind a pair, `#k` is a number, `#d` a distance, `#g` a fixed one, `#i` a place in a list, `#v` and `#w` what is put,
-// `#m` how many places both have, and `#t` the type.
+// `#m` how many places both have, and `#t` the type. `#l` and `#h` are the less and the greater of two numbers, `#p` is the
+// type of twice the bits, `#n` how many bits there are, `#s` fewer than that, and `#u` the type of a wide sum.
 struct Shape { does: Does text: [u8] of: Of = .all }
 const shapes: [Shape] = [
   Shape(does = .any_of, text = "return if any(for x in #a { x#q }) then 1 else 2"),
@@ -171,7 +184,34 @@ const shapes: [Shape] = [
   Shape(does = .bytes_less, text = "return if Views.is_less(a = #a, b = #b) then 1 else 2", of = .bytes),
   Shape(does = .bytes_zero, text = "return if Views.is_zero(of = #a) then 1 else 2", of = .bytes),
   Shape(does = .bytes_clear, text = "Views.clear(of = #a)\n  return 0", of = .bytes),
-  Shape(does = .bytes_copy, text = "Views.copy(to = #a, from = #b) else { return 3 }\n  return 0", of = .bytes)
+  Shape(does = .bytes_copy, text = "Views.copy(to = #a, from = #b) else { return 3 }\n  return 0", of = .bytes),
+  Shape(
+    does = .nested,
+    text = "for i in 0..#m {\n    let x = #a[i]\n    let y = #b[i]\n    if x#q {\n      if x#ry#z { #a[i] = #k } else { #a[i] = wrap(x + y) }\n    } else {\n      if y#q { #a[i] = y }\n    }\n  }\n  return 0",
+  ),
+  Shape(
+    does = .nested_total,
+    text = "var s: #t = 0\n  for i in 0..#m {\n    let x = #a[i]\n    let y = #b[i]\n    if x#q {\n      if y#q { s = wrap(s + x) } else { s = wrap(s + y) }\n    } else {\n      if x#ry#z { s = wrap(s - y) }\n    }\n  }\n  return wrap(u32(s))",
+  ),
+  Shape(
+    does = .nested_places,
+    text = "for i in 0..length(#a) {\n    if #a[i]#q {\n      if i < length(#b) { #a[i] = #b[i] } else { #a[i] = #k }\n    }\n  }\n  return 0",
+  ),
+  Shape(does = .holds_ends, text = "for i in 0..length(#a) { #a[i] = clamp(#a[i], #l, #h) }\n  return 0"),
+  Shape(does = .adds_held, text = "for i in 0..#m { #a[i] = sat(#a[i] + #b[i]) }\n  return 0"),
+  Shape(does = .takes_held, text = "for i in 0..#m { #a[i] = sat(#a[i] - #b[i]) }\n  return 0"),
+  Shape(does = .sizes, text = "for i in 0..length(#a) { #a[i] = sat(abs(#a[i])) }\n  return 0", of = .signed),
+  Shape(does = .sizes_low, text = "for i in 0..length(#a) { #a[i] = wrap(abs(#a[i])) }\n  return 0", of = .signed),
+  Shape(
+    does = .wide_total,
+    text = "var s: #u = 0\n  for x in #a { s = wrap(s + x) }\n  return wrap(u32(s ^ (s >> 32)))",
+  ),
+  Shape(
+    does = .wide_products,
+    text = "var s: #u = 0\n  for i in 0..#m { s = wrap(s + #a[i] * #b[i]) }\n  return wrap(u32(s ^ (s >> 32)))",
+  ),
+  Shape(does = .high_products, text = "for i in 0..#m { #a[i] = wrap(#t((#p(#a[i]) * #b[i]) >> #n)) }\n  return 0"),
+  Shape(does = .shifts, text = "for i in 0..length(#a) { #a[i] = #a[i] >> #s }\n  return 0")
 ]
 
 // What a number is asked, and what two are. The last two ask for shared bits.
@@ -232,6 +272,7 @@ export struct Program {
   fill_mask: u32
   fill_or: u32
   spread: u64
+  has_ends: bool            // Whether each fourth number or so is one of [end_of].
   is_shared: bool           // Whether both views lie in one buffer.
   is_equal: bool            // Whether as many places as both have hold the same at first.
   is_twin: bool             // Whether the second hit stands at the place of the first.
@@ -346,7 +387,22 @@ positional fn at_turn(of: Rule, t: u32) -> u32 { return wrap(t * of.by + of.from
 positional fn filled(p: &Program, i: u32, t: u32) -> u64 {
   let mixed: u32 = wrap(i * p.fill.by + t * p.fill.under + p.fill.from)
   let small = ((mixed >> min(p.fill_shift, 31)) & p.fill_mask) | p.fill_or
+  if p.has_ends and mixed & 12 == 0 { return end_of(&p, (mixed >> 4) & 7) }
   return cut(&p, wrap(u64(small) * p.spread))
+}
+
+// The number [at] of eight that lie at the ends of the type and around 0.
+positional fn end_of(p: &Program, at: u32) -> u64 {
+  return match at {
+    0 { lowest(&p) }
+    1 { cut(&p, wrap(lowest(&p) + 1)) }
+    2 { cut(&p, wrap(highest(&p) - 1)) }
+    3 { highest(&p) }
+    4 { cut(&p, greatest(u64)) }
+    5 { 0 }
+    6 { 1 }
+    else { cut(&p, wrap(highest(&p) / 2 + 1)) }
+  }
 }
 
 positional fn draw_row(p: &Program) {
@@ -360,6 +416,7 @@ positional fn draw_row(p: &Program) {
       unsigned { not p.signed }
       words { p.bits == 64 and not p.signed }
       bytes { p.bits == 8 and not p.signed }
+      signed { p.signed }
     }
     // [Views.copy] says nothing of bytes that change on the way.
     if fits and not (shape.does == .bytes_copy and p.is_shared) {
@@ -421,6 +478,17 @@ positional fn spell(p: &Program, one: Row, text: [u8], level: u32 in 0..=1) dept
       to.count("", one.fixed)
     } else if c == 'i' {
       to.count(if one.is_behind then "i64(l.count) - " else "", one.fixed)
+    } else if c == 'l' or c == 'h' {
+      let is_first = is_less(&p, one.k, p.hit) == (c == 'l')
+      put_number(&p, &p.body, if is_first then one.k else p.hit)
+    } else if c == 'p' {
+      to.count(if p.signed then "i" else "u", 2 * p.bits)
+    } else if c == 'u' {
+      to.put(if p.signed then "i64" else "u64")
+    } else if c == 'n' {
+      to.count("", p.bits)
+    } else if c == 's' {
+      to.count("", shift_of(&p, one))
     } else if c == 'v' {
       if level == 0 { spell(&p, one, both[one.puts], 1) }
     } else if c == 'w' {
@@ -428,6 +496,8 @@ positional fn spell(p: &Program, one: Row, text: [u8], level: u32 in 0..=1) dept
     }
   }
 }
+
+positional fn shift_of(p: &Program, one: Row) -> u32 { return 1 + one.fixed % (max(p.bits, 2) - 1) }
 
 positional fn put_k(p: &Program, one: Row) {
   if one.is_open {
@@ -446,6 +516,11 @@ positional fn is_writer(does: Does) -> bool {
       or does == .set_drop
       or does == .bytes_clear
       or does == .bytes_copy
+      or does == .nested
+      or does == .nested_places
+      or (own >= u8(Does.holds_ends) and own <= u8(Does.sizes_low))
+      or does == .high_products
+      or does == .shifts
 }
 
 struct Uses { b: bool = false k: bool = false d: bool = false }
@@ -503,7 +578,7 @@ positional fn put_fill(p: &Program, name: [u8], further: u32) {
   to.count(" + ", wrap(p.fill.from + further * p.fill.by))
   to.put(")\n      ")
   to.put(name)
-  to.put("[i] = wrap(")
+  to.put(if p.has_ends then "[i] = if (c & 12) == 0 then edges[(c >> 4) & 7] else wrap(" else "[i] = wrap(")
   put_type(&p, &p.sheet)
   to.count("(((c >> ", p.fill_shift)
   to.count(") & ", p.fill_mask)
@@ -715,6 +790,26 @@ positional fn put_of(p: &Program, one: Row, k: u64, a: u64, b: u64) -> u64 {
   }
 }
 
+positional fn wide(p: &Program, x: u64) -> i128 { return if p.signed then wrap(i64(x)) else x }
+
+// The nearest number of the type.
+positional fn held_of(p: &Program, x: i128) -> u64 {
+  let least = wide(&p, lowest(&p))
+  let most = wide(&p, highest(&p))
+  return if x < least then lowest(&p) else if x > most then highest(&p) else wrap(u64(wrap(u128(x))))
+}
+
+positional fn upper_half(p: &Program, x: u64, y: u64) -> u64 {
+  let half: u64 = 0xFFFFFFFF
+  let low_ones = wrap((x & half) * (y & half))
+  let first = wrap((x >> 32) * (y & half) + (low_ones >> 32))
+  let second = wrap((x & half) * (y >> 32) + (first & half))
+  var all: u64 = wrap((x >> 32) * (y >> 32) + (first >> 32) + (second >> 32))
+  if p.signed and x >> 63 == 1 { all = wrap(all - y) }
+  if p.signed and y >> 63 == 1 { all = wrap(all - x) }
+  return all
+}
+
 positional fn work(p: &Program, one: Row) -> u32 {
   let n = p.n
   let k = one.k
@@ -782,6 +877,76 @@ positional fn work(p: &Program, one: Row) -> u32 {
       return if n < p.m then 1 else 2
     }
     put_both { for i in 0..pairs { put_a(&p, i, put_of(&p, one, k, of_a(&p, i), of_b(&p, i))) } }
+    nested {
+      for i in 0..pairs {
+        let x = of_a(&p, i)
+        let y = of_b(&p, i)
+        if is_so(&p, q, x, k) {
+          put_a(&p, i, if is_so(&p, q, x, y) then k else wrap(x + y))
+        } else if is_so(&p, q, y, k) {
+          put_a(&p, i, y)
+        }
+      }
+    }
+    nested_total {
+      var all: u64 = 0
+      for i in 0..pairs {
+        let x = of_a(&p, i)
+        let y = of_b(&p, i)
+        if is_so(&p, q, x, k) {
+          all = wrap(all + (if is_so(&p, q, y, k) then x else y))
+        } else if is_so(&p, q, x, y) {
+          all = wrap(all - y)
+        }
+      }
+      return low(cut(&p, all))
+    }
+    nested_places {
+      for i in 0..n { if is_so(&p, q, of_a(&p, i), k) { put_a(&p, i, if i < p.m then of_b(&p, i) else k) } }
+    }
+    holds_ends {
+      let is_first = is_less(&p, k, p.hit)
+      let low_end = if is_first then k else p.hit
+      let high_end = if is_first then p.hit else k
+      for i in 0..n {
+        let x = of_a(&p, i)
+        put_a(&p, i, if is_less(&p, x, low_end) then low_end else if is_less(&p, high_end, x) then high_end else x)
+      }
+    }
+    adds_held { for i in 0..pairs { put_a(&p, i, held_of(&p, wrap(wide(&p, of_a(&p, i)) + wide(&p, of_b(&p, i))))) } }
+    takes_held { for i in 0..pairs { put_a(&p, i, held_of(&p, wrap(wide(&p, of_a(&p, i)) - wide(&p, of_b(&p, i))))) } }
+    sizes, sizes_low {
+      for i in 0..n {
+        let x = wide(&p, of_a(&p, i))
+        let size: i128 = if x < 0 then wrap(0 - x) else x
+        put_a(&p, i, if one.does == .sizes then held_of(&p, size) else wrap(u64(size)))
+      }
+    }
+    wide_total {
+      var all: u64 = 0
+      for i in 0..n { all = wrap(all + of_a(&p, i)) }
+      return low(all) ^ low(all >> 32)
+    }
+    wide_products {
+      var all: u64 = 0
+      for i in 0..pairs { all = wrap(all + of_a(&p, i) * of_b(&p, i)) }
+      return low(all) ^ low(all >> 32)
+    }
+    high_products {
+      for i in 0..pairs {
+        // Of two words the upper half comes from halves of them, without a sign, and what a sign changes in it after that.
+        let x = of_a(&p, i)
+        let y = of_b(&p, i)
+        put_a(&p, i, if p.bits == 64 then upper_half(&p, x, y) else wrap(x * y) >> min(p.bits, 63))
+      }
+    }
+    shifts {
+      let by = min(shift_of(&p, one), 63)
+      for i in 0..n {
+        let x = of_a(&p, i)
+        put_a(&p, i, if p.signed then wrap(u64(wrap(i64(x)) >> by)) else x >> by)
+      }
+    }
     put_one { for i in 0..n { put_a(&p, i, put_of(&p, one, k, of_a(&p, i), 0)) } }
     closes {
       if n < d { return 3 }
@@ -960,6 +1125,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.fill_mask = if fill < 3 then 0 else if fill < 5 then 3 else 63
   p.fill_or = if fill < 7 then p.drawn.below(2) else 0
   p.spread = if p.drawn.is_so(30) then max(1, draw_number(&p) & (highest(&p) >> 1)) else 1
+  p.has_ends = p.drawn.is_so(if p.signed then 60 else 25)
   p.is_shared = p.drawn.is_so(25)
   p.is_equal = p.drawn.is_so(50)
   p.is_twin = p.drawn.is_so(50)
@@ -977,12 +1143,25 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   let written = p.sheet.text.used()
   p.sheet = whole
   p.sheet.begin(room)
-  p.sheet.put("/// Drawn by src/drawn.\nraw module Made\n")
+  // Only a raw module may take views by an address, for [write_property]. Other threads may see what one does, so a
+  // compiler leaves much there as it is written: half of the programs are none.
+  let is_raw = p.drawn.is_so(50)
+  p.sheet.put(if is_raw then "/// Drawn by src/drawn.\nraw module Made\n" else "/// Drawn by src/drawn.\nmodule Made\n")
   if p.uses_sets { p.sheet.put("import BitSets\n") }
   if p.uses_lists { p.sheet.put("import Lists\n") }
   if p.uses_queues { p.sheet.put("import Queues\n") }
   if p.uses_views { p.sheet.put("import Views\n") }
   p.sheet.put("\n")
+  if p.has_ends {
+    p.sheet.put("const edges: [")
+    put_type(&p, &p.sheet)
+    p.sheet.put("; 8] = [")
+    for k in 0..8u32 {
+      if k != 0 { p.sheet.put(", ") }
+      put_number(&p, &p.sheet, end_of(&p, k))
+    }
+    p.sheet.put("]\n")
+  }
   p.sheet.put(written)
   write_all(&p, uses[0..count])
   p.sheet.put("fn far(q: u32, k: ")
@@ -998,5 +1177,5 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.sheet.put("\n")
   }
   p.sheet.put("}\n\n")
-  write_property(&p, uses[0..count])
+  if is_raw { write_property(&p, uses[0..count]) }
 }

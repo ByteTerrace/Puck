@@ -98,12 +98,15 @@ export positional fn marks_of_digits(word: u64) -> u64 { return between(word = w
 
 /// Returns the number that the eight decimal digits of [word] are, the first one most, or `none` if one is no digit.
 export positional fn eight_digits(word: u64) -> u32 in 0..=99999999? {
-  if marks_of_digits(word) != tops { return none }
-  // Neighbours go together three times, with the first one 10, 100 and 10,000 times.
-  let one = word & (ones * 15)
-  let two = wrap(one * 10 + (one >> 8)) & 0x00FF00FF00FF00FF
-  let four = wrap(two * 100 + (two >> 16)) & 0x0000FFFF0000FFFF
-  return min(wrap(u32(wrap(four * 10000 + (four >> 32)))), 99999999)
+  let one = word ^ (ones * '0')
+  // A byte of 10 or more gets its high bit from the sum, or has it.
+  if (wrap(one + ones * 0x76) | one) & tops != 0 { return none }
+  // Neighbours go together, with the first one 10 times. The four numbers of two digits then have their weights from two
+  // products at once: 1,000,000 and 100 in the one, 10,000 and 1 in the other.
+  let two: u64 = wrap(one * 10 + (one >> 8))
+  let odd = wrap((two & 0x000000FF000000FF) * ((1000000 << 32) | 100))
+  let even = wrap(((two >> 16) & 0x000000FF000000FF) * ((10000 << 32) | 1))
+  return min(wrap(u32(wrap(odd + even) >> 32)), 99999999)
 }
 
 /// Returns the eight decimal digits of [number], the first one lowest, with zeros in front.
