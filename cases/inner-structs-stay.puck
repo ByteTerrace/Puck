@@ -1,0 +1,50 @@
+/// Structs that lie in structs end with the one around them, and the others, and what was moved out before with memory
+/// of its own, stay.
+module InnerStructsStay
+import Arenas
+import Lists
+import Supplies
+
+struct Page { title: [u8] lines: Lists.List([u8]) }
+struct Book { arena: Arenas.Arena room: Supplies.Supply front: Page back: Page }
+struct Shelf { left: Book right: Book }
+
+positional fn write(b: &Book, v: [u8]) {
+  b.front.title = b.room.copy(v)
+  b.room.push(&b.back.lines, b.front.title)
+}
+positional fn close(b: &Book) ends b {
+  b.arena.close()
+  let empty = stack(Book)
+  b = empty
+}
+positional fn close_all(s: &Shelf) ends s {
+  s.left.arena.close()
+  s.right.arena.close()
+}
+
+export positional fn the_other(s: &Shelf, v: [u8]) -> u64 {
+  write(&s.right, v)
+  close(&s.left)
+  return length(s.right.back.lines.get(0) else "")
+}
+export positional fn moved_out(s: &Shelf, v: [u8], own: &Arenas.Arena) -> u8 {
+  write(&s.left, v)
+  let r = stack(Supplies.Supply)
+  r.open(&own.source)
+  let page = stack(s.left.front)
+  page.title = r.copy(page.title)
+  close(&s.left)
+  return page.title[0] else 0
+}
+export positional fn in_a_loop(s: &Shelf, v: [u8]) -> u64 {
+  var n: u64 = 0
+  for k in 0..3 {
+    n = max(n, length(s.left.back.lines.get(0) else ""))
+    write(&s.left, v)
+    n = max(n, length(s.left.back.lines.get(0) else ""))
+    close(&s.left)
+  }
+  close_all(&s)
+  return n
+}

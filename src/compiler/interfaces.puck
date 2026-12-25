@@ -180,8 +180,8 @@ export struct Told {
 }
 /// What members of the struct [type] say of each other: the view at [to] shows what the one at [of] does, or memory
 /// from the source there if it [takes] that. Unless [within] has all bits, that is so of the views that lie there in
-/// what the one at [to] shows.
-export struct Shown { type: u32 to: u32 within: u32 of: u32 takes: bool }
+/// what the one at [to] shows. The function [by] puts it there, for who is told of a mistake that follows.
+export struct Shown { type: u32 to: u32 within: u32 of: u32 takes: bool by: [u8] }
 
 export struct Function {
   name: [u8]
@@ -908,6 +908,7 @@ positional fn pass_rest(p: &Pens.Pen, it: &Interface) -> bool {
       within = p.word(s.within),
       of = p.word(s.of),
       takes = p.flag(s.takes),
+      by = p.string(s.by),
     )
   })
   return p.is_whole() and p.bytes.rest == ""

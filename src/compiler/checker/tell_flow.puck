@@ -90,7 +90,17 @@ export enum Late: u8 { through = 0 given = 1 inside = 2 }
 /// Tells that [node] uses the view [name] after the call [by] gave its memory back, or calls the function [name] that
 /// uses the one that it finds at [place]. What memory shows is known by what all functions tell of it, so where an
 /// import shows nothing this is not known.
-export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32, how: Late, place: [u8]) {
+///
+/// [since] says who put the view there and where, if it is over by what members of a struct say of each other.
+export positional fn spent(
+  c: &Checking.Checking,
+  node: u32,
+  by: u32,
+  name: u32,
+  how: Late,
+  place: [u8],
+  since: [u8],
+) {
   if c.is_cut() { return }
   let b = &c.told.book
   b.source = c.tree.tokens.source
@@ -110,6 +120,8 @@ export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32,
     text,
     place,
   )
+  b.d = since
+  if since != "" { b.more(0, 0, "\nnote: {d}") }
   b.more(
     0,
     0,

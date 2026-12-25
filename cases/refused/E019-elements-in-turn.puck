@@ -1,0 +1,160 @@
+/// An element by a number that is not known, read after its memory was given back, or after that of another one that it
+/// may be.
+module ElementsTooLate
+import Arenas
+import Lists
+import Supplies
+
+export struct Desk { a: Arenas.Arena text: [u8] other: [u8] }
+
+positional fn fill(d: &Desk, with: u8) {
+  d.text = ""
+  let new = room([u8; 4], &d.a.source) else { return }
+  new[0] = with
+  d.text = new
+}
+positional fn wipe(d: &Desk) { d.a.reset(0) }
+positional fn first(d: &Desk) -> u8 { return d.text[0] else 0 }
+positional fn wipe_all(all: &[Desk]) { for k in 0..length(all) { all[k].a.reset(0) } }
+positional fn swap(d: &Desk) { d.other = d.text }
+
+export positional fn another_number(all: &[Desk], i: u32, k: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  let e = &all[i] else { return 0 }
+  fill(&d, 1)
+  e.a.reset(0)
+  // says E019 no edit
+  return d.text[0] else 0
+}
+export positional fn the_same(all: &[Desk], k: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  fill(&d, 1)
+  d.a.reset(0)
+  // says E019 no edit
+  return d.text[0] else 0
+}
+export positional fn in_the_next_turn(all: &[Desk]) -> u8 {
+  var n: u8 = 0
+  for k in 0..length(all) {
+    let d = &all[k]
+    // says E019 no edit
+    n = max(n, d.text[0] else 0)
+    fill(&d, 1)
+    for j in 0..length(all) { all[j].a.reset(0) }
+  }
+  return n
+}
+export positional fn made_before_the_loop(all: &[Desk], k: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  var n: u8 = 0
+  fill(&d, 1)
+  for _ in 0..3 {
+    // says E019 no edit
+    n = max(n, d.text[0] else 0)
+    d.a.reset(0)
+  }
+  return n
+}
+export positional fn all_of_them(all: &[Desk], k: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  fill(&d, 1)
+  wipe_all(&all)
+  // says E019 no edit
+  return d.text[0] else 0
+}
+export positional fn read_before(all: &[Desk], k: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  fill(&d, 1)
+  let x = d.text
+  d.a.reset(0)
+  // says E019 no edit
+  return x[0] else 0
+}
+export positional fn on_one_way(all: &[Desk], k: u32, c: bool) -> u8 {
+  let d = &all[k] else { return 0 }
+  fill(&d, 1)
+  if c { wipe(&d) }
+  // says E019 no edit
+  return d.text[0] else 0
+}
+export positional fn by_a_call(all: &[Desk], k: u32, i: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  fill(&d, 1)
+  wipe(&all[i]) else { return 0 }
+  // says E019 no edit
+  return first(&d)
+}
+export positional fn put_by_another_number(all: &[Desk], k: u32, i: u32, b: &Arenas.Arena) -> u8 {
+  let d = &all[k] else { return 0 }
+  let gone = room([u8; 4], &b.source) else { return 0 }
+  b.reset(0)
+  fill(&d, 1)
+  all[i].text = gone else { return 0 }
+  // says E019 no edit
+  return d.text[0] else 0
+}
+export positional fn by_a_counter(all: &[Desk]) -> u8 {
+  var n: u8 = 0
+  var k: u32 = 0
+  while k + 1 < length(all) bound 100 {
+    fill(&all[k], 1)
+    all[k].a.reset(0)
+    all[k].text = ""
+    n = max(n, all[k].text[0] else 0)
+    k += 1
+    all[k].a.reset(0)
+    // says E019 no edit
+    n = max(n, all[k].text[0] else 0)
+  }
+  return n
+}
+export positional fn moved_within(all: &[Desk], k: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  fill(&d, 1)
+  swap(&d)
+  d.a.reset(0)
+  d.text = ""
+  // says E019 no edit
+  return d.other[0] else 0
+}
+export positional fn all_but_one(all: &[Desk], k: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  fill(&d, 1)
+  for j in 0..length(all) { if j != k { all[j].a.reset(0) } }
+  // says E019 no edit
+  return first(&d)
+}
+export positional fn filled_by_two(all: &[Desk], k: u32, i: u32) -> u8 {
+  let d = &all[k] else { return 0 }
+  let e = &all[i] else { return 0 }
+  fill(&d, 1)
+  fill(&e, 2)
+  d.a.reset(0)
+  fill(&d, 1)
+  // says E019 no edit
+  return first(&e)
+}
+export positional fn kept_behind_the_loop(all: &[Desk]) -> u8 {
+  var last: [u8] = ""
+  for k in 0..length(all) {
+    let d = &all[k]
+    fill(&d, 1)
+    last = d.text
+    wipe(&d)
+  }
+  // says E019 no edit
+  return last[0] else 0
+}
+
+export struct Hall { desks: &[Desk] }
+export positional fn in_a_member(h: &Hall, i: u32) -> u8 {
+  var n: u8 = 0
+  for k in 0..length(h.desks) {
+    let d = &h.desks[k] else { break }
+    fill(&d, 1)
+    wipe(&h.desks[i]) else { break }
+    // says E019 no edit
+    n = max(n, first(&d))
+  }
+  return n
+}

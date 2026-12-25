@@ -1,0 +1,133 @@
+/// One of several structs is closed, and what is read is not known to be another one, or to be empty since.
+module OneOfSeveralClosed
+import Arenas
+import Lists
+import Supplies
+
+export struct Desk { arena: Arenas.Arena room: Supplies.Supply names: Lists.List([u8]) text: [u8] }
+export struct Two { first: Desk second: Desk third: Desk is_second: bool which: u8 }
+
+positional fn put(d: &Desk, v: [u8]) { d.room.push(&d.names, d.room.copy(v)) d.text = d.room.copy(v) }
+positional fn shut(d: &Desk) ends d { d.arena.close() }
+positional fn close(d: &Desk) ends d {
+  d.arena.close()
+  let empty = stack(Desk)
+  d = empty
+}
+positional fn see(d: &Desk) -> u64 { return length(d.names.get(0) else "") + (d.text[0] else 0) }
+positional fn clear(d: &Desk) {
+  let empty = stack(Desk)
+  d.names = empty.names
+  d.text = ""
+}
+
+// Closed and not made empty.
+positional fn turn_shut(t: &Two, v: [u8]) {
+  let one = if t.is_second then &t.first else &t.second
+  put(&one, v)
+  shut(&one)
+}
+export positional fn closed_only(t: &Two, v: [u8]) -> u64 {
+  turn_shut(&t, v)
+  // says E019 no edit
+  return see(&t.first)
+}
+// The other one is made empty.
+positional fn turn_other(t: &Two, v: [u8]) {
+  let one = if t.is_second then &t.first else &t.second
+  let two = if t.is_second then &t.second else &t.first
+  put(&one, v)
+  shut(&one)
+  clear(&two)
+}
+export positional fn other_emptied(t: &Two, v: [u8]) -> u64 {
+  turn_other(&t, v)
+  // says E019 no edit
+  return see(&t.first)
+}
+// Another condition.
+positional fn turn_mixed(t: &Two, v: [u8], c: bool, d: bool) {
+  let one = if c then &t.first else &t.second
+  let two = if d then &t.first else &t.second
+  put(&one, v)
+  shut(&one)
+  clear(&two)
+}
+export positional fn asked_twice(t: &Two, v: [u8], c: bool, d: bool) -> u64 {
+  turn_mixed(&t, v, c, d)
+  // says E019 no edit
+  return see(&t.first)
+}
+// One of three is closed, and another may be read.
+export positional fn one_of_three(t: &Two, v: [u8], c: bool) -> u64 {
+  let one = if c then &t.first else if t.is_second then &t.second else &t.third
+  put(&one, v)
+  shut(&one)
+  // says E019 no edit
+  return see(&t.first)
+}
+export positional fn another_of_three(t: &Two, v: [u8], c: bool) -> u64 {
+  let one = if c then &t.first else if t.is_second then &t.second else &t.third
+  put(&t.third, v)
+  shut(&one)
+  clear(&t.first)
+  clear(&t.second)
+  // says E019 no edit
+  return see(&t.third)
+}
+// It is emptied before it is closed.
+positional fn turn_before(t: &Two, v: [u8]) {
+  let one = if t.is_second then &t.first else &t.second
+  clear(&one)
+  put(&one, v)
+  shut(&one)
+}
+export positional fn emptied_before(t: &Two, v: [u8]) -> u64 {
+  turn_before(&t, v)
+  // says E019 no edit
+  return see(&t.second)
+}
+// Closed on both ways, and emptied on one.
+export positional fn emptied_on_one_way(t: &Two, v: [u8], c: bool) -> u64 {
+  let one = if c then &t.first else &t.second
+  put(&t.first, v)
+  shut(&t.first)
+  clear(&one)
+  // says E019 no edit
+  return see(&t.first)
+}
+// A copy of what the closed one held.
+export positional fn kept_before(t: &Two, v: [u8], c: bool) -> u64 {
+  let one = if c then &t.first else &t.second
+  put(&one, v)
+  let kept = one.text
+  close(&one)
+  // says E019 no edit
+  return length(kept) + (kept[0] else 0)
+}
+// In a loop.
+export positional fn in_turns(t: &Two, v: [u8]) -> u64 {
+  var n: u64 = 0
+  for k in 0..4 {
+    let one = if k % 2 == 0 then &t.first else &t.second
+    // says E019 no edit
+    n = max(n, see(&one))
+    // says E019 no edit
+    put(&one, v)
+    shut(&one)
+  }
+  return n
+}
+positional fn turn_right(t: &Two, v: [u8]) {
+  let one = if t.is_second then &t.first else &t.second
+  put(&one, v)
+  close(&one)
+}
+// The caller has a view of its own.
+export positional fn held_by_the_caller(t: &Two, v: [u8]) -> u64 {
+  put(&t.first, v)
+  let mine = t.first.text
+  turn_right(&t, v)
+  // says E019 no edit
+  return mine[0] else 0
+}

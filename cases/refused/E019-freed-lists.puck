@@ -1,0 +1,45 @@
+/// Who gives back what a list shows gives it back for each view of the same memory.
+module FreedTooSoon
+import Growable
+import Lists
+import Memory
+
+export struct D { row: [[u8]; 3] text: [u8] list: Lists.List(u32) }
+positional fn drop_row(d: &D) ends d.row { }
+
+export positional fn by_a_declaration(d: &D, text: [u8]) -> u8 {
+  d.row[1] = text
+  drop_row(&d)
+  // says E019 no edit
+  return text[0] else 0
+}
+export positional fn its_own(l: &Lists.List(u32), from: &Memory.Source) -> u32 {
+  let v = l.memory
+  Growable.free(of = &l, from = &from)
+  // says E019 no edit
+  return v[0] else 0
+}
+export positional fn given_to_a_list(d: &D, v: &[u32], from: &Memory.Source) -> u32 {
+  d.list = Lists.List(memory = v)
+  Growable.free(of = &d.list, from = &from)
+  // says E019 no edit
+  return v[0] else 0
+}
+positional fn give(d: &D, v: &[u32], from: &Memory.Source) {
+  d.list = Lists.List(memory = v)
+  Growable.free(of = &d.list, from = &from)
+}
+export positional fn given_in_a_call(d: &D, v: &[u32], from: &Memory.Source) -> u32 {
+  give(&d, v, &from)
+  // says E019 no edit
+  return v[0] else 0
+}
+positional fn swap_free(l: &Lists.List(u32), v: &[u32], from: &Memory.Source) {
+  l = Lists.List(memory = v)
+  Growable.free(of = &l, from = &from)
+}
+export positional fn freed_in_a_call(l: &Lists.List(u32), v: &[u32], from: &Memory.Source) -> u32 {
+  swap_free(&l, v, &from)
+  // says E019 no edit
+  return v[0] else 0
+}

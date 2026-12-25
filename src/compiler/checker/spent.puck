@@ -252,7 +252,10 @@ struct Got { leaf: u32 value: u32 = nowhere by: u32 = 0 set: u64 = 0 at: u32 = 0
 
 // Something wrong: the row where a view is used, the one that ended it, and the name of the view, or of the function
 // that reads it at [from].
-struct Wrong { at: u32 by: u32 name: u32 how: TellFlow.Late from: Checking.Spot }
+struct Wrong { at: u32 by: u32 name: u32 how: TellFlow.Late from: Checking.Spot since: Checking.Fact }
+
+// That what lies [at] into the thing [of] is over since the row [row] by the fact [since].
+struct Cause { row: u32 of: u32 at: u32 since: Checking.Fact }
 
 // That the value that the row [at] joins is over by the row [over], as it was where a loop was left before that.
 struct Left { at: u32 over: u32 }
@@ -304,6 +307,7 @@ struct Work {
   read_heads: &[u32]               // with one more than the last of these for each hash, or 0,
   read_before: Lists.List(u32)     // and the same for the one before each.
   wrong: Lists.List(Wrong)
+  causes: Lists.List(Cause)        // By which facts something is over, for these.
   sparing: u32                     // What [Cell.spared] has where what ends now leaves a place as it is.
   decided: u32                     // The truth value of the result at the next end, as in [Checking.Goes.decides],
   leaf: u32                        // and which of its numbers that is.
@@ -1080,7 +1084,9 @@ positional fn add_fact(c: &Checking.Checking, said: Checking.Fact) -> bool {
   if one.to == one.of and one.within == nowhere { return false }
   var next = (c.facts_of.get(one.type) else Checking.About()).first
   while next != 0 bound nowhere {
-    if (c.facts.get(next - 1) else said) == one { return false }
+    var had = c.facts.get(next - 1) else said
+    had.by = one.by
+    if had == one { return false }
     next = c.facts_next.get(next - 1) else 0
   }
   put_fact(&c, one)
@@ -1158,10 +1164,10 @@ export positional fn show(c: &Checking.Checking, at: u32, to: &Interfaces.Functi
 }
 
 /// Notes what the interface of another module says of the members of the struct [type].
-export positional fn believe(c: &Checking.Checking, type: u32, one: Interfaces.Shown) {
+export positional fn believe(c: &Checking.Checking, type: u32, one: &Interfaces.Shown) {
   if type == 0 { return }
   // Who found it said it of the innermost struct, and nobody else says it again.
-  let own = Checking.Fact(type = type, to = one.to, within = one.within, of = one.of, takes = one.takes)
+  let own = Checking.Fact(type = type, to = one.to, within = one.within, of = one.of, takes = one.takes, by = c.run(one.by))
   put_fact(&c, own)
   c.facts_taken = c.facts.count
 }
@@ -1175,7 +1181,7 @@ export positional fn shown(c: &Checking.Checking, types: [u32]) -> [Interfaces.S
     let type = first_position(for x in types where x == one.type) else { continue }
     c.kept.push(
       &all,
-      Interfaces.Shown(type = u32(type), to = one.to, within = one.within, of = one.of, takes = one.takes),
+      Interfaces.Shown(type = u32(type), to = one.to, within = one.within, of = one.of, takes = one.takes, by = c.text(one.by)),
     )
   }
   return all.used()
@@ -2436,16 +2442,86 @@ positional fn over_in(w: &Work, s: &State, value: u32) -> u32 {
   return 0
 }
 
-positional fn wrong(c: &Checking.Checking, w: &Work, by: u32, name: u32, how: TellFlow.Late, from: Checking.Spot) {
+positional fn wrong(
+  c: &Checking.Checking,
+  w: &Work,
+  by: u32,
+  name: u32,
+  how: TellFlow.Late,
+  from: Checking.Spot,
+  since: Checking.Fact,
+) {
   if any(for one in w.wrong.used() { one.by == by and one.name == name }) { return }
-  put(&c, &w.wrong, Wrong(at = w.at, by = by, name = name, how = how, from = from))
+  put(&c, &w.wrong, Wrong(at = w.at, by = by, name = name, how = how, from = from, since = since))
+}
+
+// Notes that the place [at] of the thing [of] ends here by the fact [since].
+positional fn note_cause(c: &Checking.Checking, w: &Work, of: u32, at: u32, since: Checking.Fact) {
+  if w.causes.count >= most_causes { return }
+  if any(for one in w.causes.used() { one.row == w.at and one.of == of and one.at == at }) { return }
+  put(&c, &w.causes, Cause(row = w.at, of = of, at = at, since = since))
+}
+
+const most_causes: u32 = 64
+
+// The fact by which something of [set] is over since the row [row], or none that is known.
+positional fn cause_of(c: &Checking.Checking, w: &Work, row: u32, set: u64) -> Checking.Fact {
+  let left = stack(PlaceSets.walk(known(&w, whole(&w, set))))
+  while w.sets.next(&left) bound nowhere {
+    let one = w.thing(left.at)
+    if is_shown(one) and w.causes.count != 0 {
+      let since = cause_at(&c, &w, row, one.of, one.at)
+      if since.type != 0 { return since }
+    }
+  }
+  return Checking.Fact()
+}
+
+// The same for the place [at] of the thing [of].
+positional fn cause_at(c: &Checking.Checking, w: &Work, row: u32, of: u32, at: u32) -> Checking.Fact {
+  let held = w.thing(of)
+  return first(for one in w.causes.used() where one.row == row and one.of == of and meets(&c, held, one.at, at) { one.since })
+      else Checking.Fact()
+}
+
+// What the fact [one] is, for the author of code that reads a view which is over by it.
+positional fn since_text(c: &Checking.Checking, one: Checking.Fact) -> [u8] {
+  if one.type == 0 or one.by == 0 { return "" }
+  let to = path_of(&c, one.type, one.to)
+  let of = path_of(&c, one.type, one.of)
+  let struct_ = c.text(c.row(one.type).is.name)
+  if to == "" or of == "" or struct_ == "" { return "" }
+  let shows = if one.takes then "` shows memory of its `" else "` shows what lies at its `"
+  let inside = if one.within == nowhere then "" else " in what lies there"
+  return c.kept.joined(["The `", to, "` of a `", struct_, shows, of, "`", inside, ", since `", c.text(one.by), "` puts that there."])
+}
+
+// The members on the way to the view or source that lies [at] into a struct of [type], as an author writes them.
+positional fn path_of(c: &Checking.Checking, type: u32, at: u32) -> [u8] {
+  var text: [u8] = ""
+  var own = type
+  var far = at & (loose - 1)
+  for _ in 0..Checking.most_nested {
+    if is_list(&c, own) { break }
+    let there = inside(&c, own, far)
+    if there.type == 0 or Loans.is_source(&c, there.type) { break }
+    text = c.kept.joined([text, if text == "" then "" else ".", c.text(there.name)])
+    far = sat(far - there.at)
+    own = there.type
+    if c.row(own).is.form == .array {
+      own = c.row(own).is.of
+      far = far % max(Records.stride(&c, own), 1)
+      text = c.kept.joined([text, "[..]"])
+    }
+  }
+  return text
 }
 
 // Notes that something is read or written through [value], or that it is handed on.
 positional fn use(c: &Checking.Checking, w: &Work, value: u32, name: u32, how: TellFlow.Late) {
   let by = over(&w, value)
-  if by != 0 { wrong(&c, &w, by, name, how, Checking.Spot()) }
   let one = w.leads[value] else Lead()
+  if by != 0 { wrong(&c, &w, by, name, how, Checking.Spot(), cause_of(&c, &w, by, one.set)) }
   read_through(&c, &w, one.set, one.born, by != 0)
 }
 
@@ -2629,7 +2705,7 @@ positional fn read_late(c: &Checking.Checking, w: &Work, of: u32, one: Checking.
     let each = stack(PlaceSets.walk(known(&w, whole(&w, set))))
     while w.sets.next(&each) bound nowhere {
       let k = each.at
-      if ends_by(&c, &w, k, what, if_) { wrong(&c, &w, w.at, of, .inside, spot) }
+      if ends_by(&c, &w, k, what, if_) { wrong(&c, &w, w.at, of, .inside, spot, cause_of(&c, &w, w.at, bit(k))) }
       let from = spot_of(&w, k)
       if from.key == nowhere or what.since.at >= 2 { continue }
       // Whoever calls this function may know more of both.
@@ -3128,7 +3204,10 @@ positional fn spread(
     for one in facts_by(&c, held, facts, from) {
       if one.within != nowhere or (one.takes and not is_end) { continue }
       let to = said_of(&c, held, one, from)
-      if to != nowhere { add_place(&c, &w, of, to, if is_end and not one.takes then &ended else &shown) }
+      if to == nowhere { continue }
+      let had = shown.all.count
+      add_place(&c, &w, of, to, if is_end and not one.takes then &ended else &shown)
+      if shown.all.count != had { note_cause(&c, &w, of, to, one) }
     }
   }
   return facts
@@ -3796,7 +3875,7 @@ positional fn called(c: &Checking.Checking, w: &Work, by: u32) {
         continue
       }
       let seen = found_at(&c, &w, one.from, 0)
-      if seen.over != 0 { wrong(&c, &w, seen.over, of, .inside, one.from) }
+      if seen.over != 0 { wrong(&c, &w, seen.over, of, .inside, one.from, cause_of(&c, &w, seen.over, seen.set)) }
       read_through(&c, &w, seen.set, w.at, seen.over != 0)
     } else if one.does == .late or one.does == .lost {
       read_late(&c, &w, of, one)
@@ -4264,7 +4343,7 @@ positional fn read_group(
         let late = if is_row(cell.at) then nth_late(&c, &w, of, first, asked, cell) else nth
         let spot = Checking.Spot(key = one.from.key, deep = one.from.deep, at = sat(one.from.at + 8 * (late % 256)))
         if late != nowhere {
-          wrong(&c, &w, cell.over, by, .inside, spot)
+          wrong(&c, &w, cell.over, by, .inside, spot, cause_at(&c, &w, cell.over, of, cell.at))
           told = told | (u256(1) << (late % 256))
         }
       }
@@ -4867,14 +4946,15 @@ positional fn fill(c: &Checking.Checking, w: &Work, one: Checking.Told) {
     let own = w.thing(of)
     let had = w.now.fresh.get(fresh_at(&w.now, there.elem, of, at)) else no_fresh
     drop_fresh(&c, &w, of, at)
-    if (own.sort != .own and own.sort != .param) or own.is_fixed { continue }
+    let is_told = one.does == .fills and one.from.deep == 1
+    let is_whole = own.sort == .own or own.sort == .param
+    if (had.elem.by == 0 and not is_whole) or own.is_fixed { continue }
     if is_vague(own, at) {
       w.gap = .place
       continue
     }
     if cell_at(&w.now, of, at) == nowhere { add_cell(&c, &w, &w.now, Cell(of = of, at = at, doubt = w.now.ended)) }
-    let is_told = one.does == .fills and one.from.deep == 1
-    fill_at(&w, of, at, is_told)
+    if is_whole { fill_at(&w, of, at, is_told) }
     if had.elem.by != 0 {
       // What the members say of it is known by what a call put there.
       if let cell = &w.now.cells.used()[cell_at(&w.now, of, at)] {
@@ -4890,7 +4970,7 @@ positional fn fill(c: &Checking.Checking, w: &Work, one: Checking.Told) {
       put_fresh(&c, &w, Fresh(elem = had.elem, of = of, at = at, set = all.set, far = all.at))
     }
     // An element by a number that is not known may be each one that is known by itself.
-    if not is_row(at) { continue }
+    if not is_row(at) or not is_whole { continue }
     let same = stack(Lists.List(u32))
     var next = chain_of(&w.now, of).first
     while next != 0 bound nowhere {
@@ -5820,8 +5900,8 @@ positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
     gets { put(&c, &w.gets, Got(leaf = one.by, value = one.to, by = one.from)) }
     answer {
       let by = over(&w, one.from)
-      if by != 0 { wrong(&c, &w, by, one.by, .given, Checking.Spot()) }
       let from = w.leads[one.from] else { return }
+      if by != 0 { wrong(&c, &w, by, one.by, .given, Checking.Spot(), cause_of(&c, &w, by, from.set)) }
       put(&c, &w.answers, Got(leaf = one.to, set = from.set, at = from.at, over = by))
       keep_held(&c, &w, whole(&w, from.set))
     }
@@ -6474,7 +6554,7 @@ export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) 
       if by.goes == .made {
         TellFlow.made_again(&c, here.node, by.node, name, from)
       } else {
-        TellFlow.spent(&c, here.node, by.node, name, one.how, from)
+        TellFlow.spent(&c, here.node, by.node, name, one.how, from, since_text(&c, one.since))
       }
       if c.goes_on() { c.stop(.fault, here.node) }
     }
@@ -6490,7 +6570,11 @@ export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) 
     }
   }
   if not last {
-    for one in w.facts.used() { if add_fact(&c, one) { c.facts_moved = round } }
+    for one in w.facts.used() {
+      var fact = one
+      fact.by = c.run(c.kept.joined([c.own_name(), ".", c.told_name(own.name)]))
+      if add_fact(&c, fact) { c.facts_moved = round }
+    }
   }
   if let to = &c.functions.used()[at] {
     to.gives_back = w.gives_back

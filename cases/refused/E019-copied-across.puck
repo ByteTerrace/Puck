@@ -1,0 +1,34 @@
+/// A view of one struct lies in another one, and the first is closed. That the call leaves the struct that it is handed
+/// empty says nothing of the other one.
+module CopiedAcross
+import Arenas
+import Lists
+import Supplies
+
+export struct Desk { arena: Arenas.Arena room: Supplies.Supply names: Lists.List([u8]) text: [u8] }
+export struct Two { first: Desk second: Desk third: Desk is_second: bool which: u8 }
+
+positional fn put(d: &Desk, v: [u8]) { d.room.push(&d.names, d.room.copy(v)) d.text = d.room.copy(v) }
+positional fn close(d: &Desk) ends d {
+  d.arena.close()
+  let empty = stack(Desk)
+  d = empty
+}
+positional fn see(d: &Desk) -> u64 { return length(d.names.get(0) else "") + (d.text[0] else 0) }
+export positional fn in_the_other_one(t: &Two, v: [u8], c: bool) -> u64 {
+  let one = if c then &t.first else &t.second
+  let two = if c then &t.second else &t.first
+  put(&one, v)
+  two.text = one.text
+  close(&one)
+  // says E019 no edit
+  return two.text[0] else 0
+}
+export positional fn in_a_third_one(t: &Two, v: [u8], c: bool) -> u64 {
+  let one = if c then &t.first else &t.second
+  put(&one, v)
+  t.third.text = one.text
+  close(&one)
+  // says E019 no edit
+  return see(&t.third)
+}
