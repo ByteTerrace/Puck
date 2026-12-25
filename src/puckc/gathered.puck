@@ -292,11 +292,13 @@ positional fn add_ran(g: &Facts, by: &Pages.System, t: &Symbols.Table, h: &Repla
     }
     if roots.count == 0 { continue }
     let m = stack(Pir.Module)
+    let passed = Workloads.passes(&from, &g.room, code.run.seen, [], 0)
     Workloads.put_noted(&g.room, &from, code.run.seen, &m)
     let b = stack(Priced.Bench)
     let is_open = b.open(&by, g.upper)
     if is_open { b.work_out(&m) }
     if is_open and b.make(&by, &m, roots.used(), false) {
+      b.cost.tell(passed)
       for k in 0..length(left) {
         if not left[k] { continue }
         let f = from.functions.used()[k] else { break }

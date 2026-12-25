@@ -46,8 +46,7 @@ positional fn line(w: &Texts.Writer, work: Work, count: u64, coded: u32, skipped
 
 /// Keep the report apart from structured output.
 export positional fn report(work: Work, count: u64, coded: u32, skipped: u32, json: bool) {
-  // A page has no processor to tell of.
-  if Shell.system == "web" { return }
+  if not Cpu.is_there() { return }
   let upper = Cpu.missing_upper_feature()
   let sha = Cpu.features() & .sha != .none
   let w = stack(Texts.Writer(to = stack([u8; 512])))

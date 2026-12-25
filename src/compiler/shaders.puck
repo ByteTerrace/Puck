@@ -4,10 +4,12 @@
 /// The steps are taken in the order of the text, and a region or a call is what is open meanwhile: nothing here calls
 /// itself, however deep a shader goes.
 module Shaders
+import Arenas
 import Kinds
 import Lists
 import Memory
 import Pir
+import PirText
 import ShaderCode
 import ShaderRules
 import ShaderWords
@@ -602,21 +604,19 @@ positional fn take_all(w: &Work, m: &Pir.Module) -> Pir.Step? {
 
 // ---- the stage
 
-positional struct BuiltIn { name: [u8] number: u32 }
+positional struct BuiltIn { name: [u8] value: Spirv.BuiltIn }
 
-// The values that a stage gets or gives beside those at locations, by their numbers in SPIR-V.
+// The values that a stage gets or gives beside those at locations.
 const built_ins: [BuiltIn] = [
-  ("position", 0),
-  ("frag_coord", 15),
-  ("frag_depth", 22),
-  ("group_id", 26),
-  ("local_id", 27),
-  ("global_id", 28),
-  ("vertex_index", 42),
-  ("instance_index", 43)
+  ("position", .position),
+  ("frag_coord", .frag_coord),
+  ("frag_depth", .frag_depth),
+  ("group_id", .workgroup_id),
+  ("local_id", .local_invocation_id),
+  ("global_id", .global_invocation_id),
+  ("vertex_index", .vertex_index),
+  ("instance_index", .instance_index)
 ]
-
-const global_id: u32 = 28
 
 // Holds that a value of [type] can cross from one stage to another or from a push block.
 positional fn crosses(w: &Work, type: Pir.Type) {
@@ -630,7 +630,7 @@ positional fn crosses(w: &Work, type: Pir.Type) {
 positional fn port(w: &Work, m: &Pir.Module, type: Pir.Type, binding: Pir.Binding) -> ShaderWords.Port {
   if binding.numbered { return (type, ShaderCode.nowhere, binding.number) }
   let name = Pir.text(of = &m, symbol = binding.name)
-  for k in 0..length(built_ins) { if built_ins[k].name == name { return (type, built_ins[k].number) } }
+  for k in 0..length(built_ins) { if built_ins[k].name == name { return (type, u32(built_ins[k].value)) } }
   w.graph.refuse("has an input or an output with a binding that shaders do not have.")
   return (type, 0)
 }
@@ -672,7 +672,9 @@ positional fn begin_elements(w: &Work, m: &Pir.Module, f: Pir.Function) -> u32x2
   var index: u32 = 0
   let inputs = w.outside.inputs.used()
   for i in 0..length(inputs) {
-    if inputs[i].built_in == global_id { index = g.part(w.bound_to(u32(i)), 0, ShaderCode.u32_type) }
+    if inputs[i].built_in == u32(Spirv.BuiltIn.global_invocation_id) {
+      index = g.part(w.bound_to(u32(i)), 0, ShaderCode.u32_type)
+    }
   }
   let outcome = m.outcomes.used()[f.gives.at] else { return (0, 0) }
   let body = g.new_block()
@@ -808,4 +810,94 @@ positional fn made_graph(
     return none
   }
   return f
+}
+
+// Two stages as WGSL. The browser compiles this text: what changes it here has to be shown to one (`spec/web.md` §9).
+const sample: [u8] = """
+module m
+
+push Shown size 8 { 0 at: float32x2 }
+
+fn @corner(%i: i32 @vertex_index) -> (float32x4 @position, float32 @location(0)) effect gpu stage vertex push Shown {
+  %at = push Shown.at: float32x2
+  %x = extract %at, 0
+  %y = extract %at, 1
+  %f = convert float32, %i
+  %zero = const float32 0
+  %one = const float32 1
+  %p = vec float32x4, %x, %y, %zero, %one
+  return %p, %f
+}
+
+fn @colour(%f: float32 @location(0)) -> (float32x4 @location(0)) effect gpu stage fragment {
+  %half = const float32 0.5
+  %far = const float32 1e39
+  %is = lt %f, %half
+  %r = if %is -> (float32) {
+    %twice = add %f, %f
+    yield %twice
+  } else {
+    yield %far
+  }
+  %v = vec float32x4, %r, %half, %half, %half
+  return %v
+}
+
+"""
+
+const sample_corner: [u8] = """
+requires immediate_address_space;
+struct Push { w0: u32, w1: u32, }
+var<immediate> push: Push;
+struct Out {
+@builtin(position) o0: vec4<f32>,
+@location(0) o1: f32,
+}
+@vertex fn main(@builtin(vertex_index) in0: u32) -> Out {
+var out: Out;
+let v0_0 = bitcast<i32>(in0);
+let v1_0 = bitcast<f32>(push.w0);
+let v1_1 = bitcast<f32>(push.w1);
+let v2_0 = v1_0;
+let v3_0 = v1_1;
+let v4_0 = f32(v0_0);
+let v7_0 = v2_0;
+let v7_1 = v3_0;
+let v7_2 = bitcast<f32>(0x00000000u);
+let v7_3 = bitcast<f32>(0x3f800000u);
+out.o0 = vec4<f32>(v7_0, -v7_1, v7_2, v7_3);
+out.o1 = v4_0;
+return out;
+}
+"""
+
+const sample_colour: [u8] = """
+fn real(a: u32) -> f32 { return bitcast<f32>(a); }
+struct Out {
+@location(0) o0: vec4<f32>,
+}
+@fragment fn main(@location(0) in0: f32) -> Out {
+var out: Out;
+let v0_0 = in0;
+let v3_0 = (v0_0 < bitcast<f32>(0x3f000000u));
+let v4_0 = (v0_0 + v0_0);
+let v5_0 = select(real(0x7f800000u), v4_0, v3_0);
+let v6_0 = v5_0;
+let v6_1 = bitcast<f32>(0x3f000000u);
+let v6_2 = bitcast<f32>(0x3f000000u);
+let v6_3 = bitcast<f32>(0x3f000000u);
+out.o0 = vec4<f32>(v6_0, v6_1, v6_2, v6_3);
+return out;
+}
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  PirText.read(source = sample, to = &m, told = &told, from = &arena.source)
+  let first = write_text(of = &m, entry = "corner", from = &arena.source, told = &told) else ""
+  let second = write_text(of = &m, entry = "colour", from = &arena.source, told = &told) else ""
+  Texts.trimmed(first) == sample_corner and Texts.trimmed(second) == sample_colour
 }

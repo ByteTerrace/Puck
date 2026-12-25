@@ -9,9 +9,11 @@
 /// can. The module is raw since the page takes addresses.
 raw module Os
 import Bytes
+import Cpu
 import Faults
+import Pages
+import Spaces
 import Texts
-import Views
 
 foreign sysv "page" {
   fn say(kind: u32, text: ptr, count: u64)
@@ -21,8 +23,8 @@ foreign sysv "page" {
   fn file_write(file: u32, from: ptr, count: u64) -> i64
   fn file_seek(file: u32, at: u64)
   fn file_close(file: u32)
-  // Opens the file as [file_open] does with 3, and holds it alone or together with others who share it, until it is closed.
-  // Returns 0 if somebody holds it otherwise.
+  // Opens the file as [file_open] does with 3, and holds it alone or together with others who share it, until it is
+  // closed. Returns 0 if somebody holds it otherwise.
   fn file_lock(path: ptr, shares: u32) -> u32
   fn file_move(from: ptr, to: ptr) -> u32
   fn file_remove(path: ptr) -> u32
@@ -50,8 +52,8 @@ foreign sysv "page" {
   fn take_code()
   fn attempt(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32, cause: ptr, text: ptr) -> u32
   fn end_attempt(call: ptr)
-  // Places a module with its constants at [base], and writes the places of its first [exports] functions, `e0` and so on,
-  // to [to], each as a `u64`. Returns a number for [drop_trial], or 0 for bytes that the browser refuses.
+  // Places a module with its constants at [base], and writes the places of its first [exports] functions, `e0` and so
+  // on, to [to], each as a `u64`. Returns a number for [drop_trial], or 0 for bytes that the browser refuses.
   fn place_trial(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
   fn drop_trial(module: u64)
   // Runs the program at the path until it ends, or returns -1. Writes a number that is not 0 to [started].
@@ -83,10 +85,9 @@ const no_entry: u32 = 2
 const is_there: u32 = 17
 const not_here: u32 = 38
 
-struct Memory { rows: ptr count: u32 used: u64 failed: u32 }
-cell memory
+cell failed
 
-fn fails(why: u32) { Memory(address(memory)).failed = why }
+fn fails(why: u32) { store(u32, address(failed), why) }
 
 /// Writes [text] to standard output.
 export fn out(text: [u8]) -> bool {
@@ -273,133 +274,39 @@ export fn make_dir(path: ptr) -> bool {
 
 // ---- Memory
 
-// A piece of the memory, which was given out or is free. All behind the first [clean] bytes of it was never written. The
-// pieces lie in their order without a gap between them, and no two free ones beside each other.
-struct Piece { at: u64 bytes: u64 clean: u64 is_free: bool }
+// The pieces of the memory, which [Spaces] counts. Their rows lie at its beginning.
+struct Memory { space: Spaces.Space }
+cell memory
 
 const most_pieces: u32 = 1 << 16
-const unit: u64 = 65536
 
-fn pieces() -> &[Piece] where length(result) == most_pieces {
-  return view_from_pointer(&[Piece], Memory(address(memory)).rows, most_pieces)
-}
-
-// Has the memory go on to [end].
-positional fn reach(m: &Memory, end: u64) -> bool {
-  if grow_to(end = end) == 0 { return false }
-  m.used = end
-  return true
-}
-
-fn begins() -> bool {
-  let m = &Memory(address(memory))
-  if m.rows != null { return true }
-  let from = wrap(heap() + (unit - 1)) / unit * unit
-  if not reach(&m, wrap(from + u64(most_pieces) * size(Piece))) { return false }
-  m.rows = ptr(from)
-  return true
-}
-
-// Puts [new] at the place [k] of the pieces, before the one that is there.
-positional fn put_piece(m: &Memory, k: u32, new: Piece) -> bool {
-  let count = m.count
-  if count >= most_pieces or k > count { return false }
-  let all = &pieces()
-  let _ = Views.copy_within(items = &all, to = k + 1, from = k, count = count - k)
-  m.count = count + 1
-  all[k] = new
-  return true
-}
-
-positional fn take_piece(m: &Memory, k: u32) {
-  if k >= m.count { return }
-  let _ = Views.copy_within(items = &pieces(), to = k, from = k + 1, count = i64(m.count) - k - 1)
-  sat(m.count -= 1)
-}
-
-// The place of the piece that has the address [at], or [most_pieces].
-positional fn place_of(m: &Memory, at: u64) -> u32 {
-  let all = pieces()
-  var low: u32 = 0
-  var high = min(m.count, most_pieces)
-  while low < high bound 32 {
-    let middle = low + (high - low) / 2
-    if all[middle].at <= at { low = middle + 1 } else { high = middle }
+fn space() -> &[Memory] where length(result) == 1 {
+  let own = view_from_pointer(&[Memory], address(memory), 1)
+  let s = &own[0].space
+  if s.start != 0 { return own }
+  let from = wrap(heap() + (Spaces.step - 1)) / Spaces.step * Spaces.step
+  let start = wrap(from + u64(most_pieces) * size(Spaces.Piece))
+  if grow_to(end = start) != 0 {
+    s.rows = view_from_pointer(&[Spaces.Piece], ptr(from), most_pieces)
+    s.start = start
+    s.end = start
   }
-  let k: u32 in 0..most_pieces = low - 1 else { return most_pieces }
-  return if wrap(at - all[k].at) < all[k].bytes then k else most_pieces
+  return own
 }
 
 /// Reserves [bytes] bytes, which can be used at once and are zero, or returns null.
 export fn reserve(bytes: u64) -> ptr {
-  let m = &Memory(address(memory))
-  if bytes > 1 << 40 or not begins() { return null }
-  let some = (max(bytes, 1) + (unit - 1)) / unit * unit
-  let all = pieces()
-  // The smallest free one that is large enough.
-  var best = most_pieces
-  for k in 0..min(m.count, most_pieces) {
-    if not all[k].is_free or all[k].bytes < some { continue }
-    if best >= most_pieces or all[k].bytes < all[best].bytes { best = k }
-  }
-  if best >= most_pieces {
-    // The last one grows, if it is free.
-    let last = sat(m.count - 1)
-    let is_free = m.count > 0 and last < most_pieces and all[last].is_free
-    let from = if is_free then all[last].at else m.used
-    if not reach(&m, wrap(from + some)) { return null }
-    if is_free {
-      all[last].bytes = some
-      best = last
-    } else {
-      best = m.count
-      if not put_piece(&m, best, Piece(at = from, bytes = some, clean = 0, is_free = true)) { return null }
-    }
-  }
-  if best >= most_pieces { return null }
-  let one = &all[best]
-  if one.bytes > some {
-    let rest = Piece(
-      at = wrap(one.at + some),
-      bytes = wrap(one.bytes - some),
-      clean = sat(one.clean - some),
-      is_free = true,
-    )
-    // Without a place for the rest the piece stays whole.
-    if put_piece(&m, best + 1, rest) {
-      one.bytes = some
-      one.clean = min(one.clean, some)
-    }
-  }
-  Bytes.fill(to = ptr(one.at), value = 0, count = one.clean)
-  one.clean = one.bytes
-  one.is_free = false
-  return ptr(one.at)
+  if bytes > 1 << 40 { return null }
+  let got = space()[0].space.take(bytes = bytes, grow = (end) { grow_to(end = end) != 0 }) else { return null }
+  Bytes.fill(to = ptr(got.at), value = 0, count = got.used)
+  return ptr(got.at)
 }
 
 /// Gives back what [reserve] gave.
-export fn release(at: ptr) {
-  let m = &Memory(address(memory))
-  if at == null or m.rows == null { return }
-  let all = pieces()
-  var k = place_of(&m, u64(at))
-  if k >= most_pieces or all[k].is_free { return }
-  all[k].is_free = true
-  if k + 1 < m.count and k + 1 < most_pieces and all[k + 1].is_free {
-    if all[k + 1].clean > 0 { all[k].clean = wrap(all[k].bytes + all[k + 1].clean) }
-    wrap(all[k].bytes += all[k + 1].bytes)
-    take_piece(&m, k + 1)
-  }
-  if k > 0 and all[k - 1].is_free {
-    k -= 1
-    if all[k + 1].clean > 0 { all[k].clean = wrap(all[k].bytes + all[k + 1].clean) }
-    wrap(all[k].bytes += all[k + 1].bytes)
-    take_piece(&m, k + 1)
-  }
-}
+export fn release(at: ptr) { let _ = space()[0].space.give_back(at = u64(at)) }
 
-// The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved can
-// be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
+// The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved
+// can be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
 foreign sysv {
   fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
     return if kind & 0x2000 != 0 then reserve(bytes = bytes) else at
@@ -410,10 +317,10 @@ foreign sysv {
   }
 }
 
-/// The functions that give and take memory, in the order in which `Pages.windows` takes them.
-export fn memory_functions(to: &[ptr; 4]) {
-  to[0] = address(allocate)
-  to[1] = address(free)
+/// Has [to] take memory from this system.
+export fn open_memory(to: &Pages.System) {
+  to.windows(virtual_alloc = address(allocate), virtual_free = address(free))
+  to.flat = true
 }
 
 /// Nobody can keep a program from what lies in its memory, and nothing there runs.
@@ -476,7 +383,7 @@ export fn own_path(to: &[u8; 1024]) -> [u8]? {
 export fn unfit_to_follow(path: ptr) -> u32? { return none }
 
 /// Why the last call failed, by the numbers of Linux.
-export fn last_error() -> u32 { return Memory(address(memory)).failed }
+export fn last_error() -> u32 { return load(u32, address(failed)) }
 
 /// Files need no leave to run.
 export fn make_executable(path: ptr) -> bool { return true }
@@ -557,7 +464,7 @@ export fn sleep_ms(milliseconds: u32) {
 
 // Memory for the stack of a thread, whose end is the greatest address, a multiple of 16.
 fn stack_end(bytes: u64) -> ptr {
-  let some = max(bytes, unit) & ~15u64
+  let some = max(bytes, Spaces.step) & ~15u64
   let at = reserve(bytes = some)
   return if at == null then null else at + some
 }
@@ -579,18 +486,28 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 /// Has a helper know the code that was placed since it last worked.
 export fn catch_up() { take_code() }
 
-/// Which form of the code this browser runs: 2 for the upper one, or 1.
-export fn isa_level() -> u32 { return level() }
-
-/// Has the browser run the module of WebAssembly at [bytes] beside this program, with its constants and cells at
-/// [base]. Writes the addresses of its first [exports] functions to [to], and returns a number for [drop_module], or
-/// `0` if the browser refuses it.
-export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
-  return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
+/// Writes to [to] the functions with which the browser runs modules of WebAssembly beside this program: `place_trial`
+/// and `drop_trial`, as they stand above.
+export fn browser(to: &[ptr; 2]) -> bool {
+  to[0] = address(to_place)
+  to[1] = address(to_drop)
+  return true
 }
 
-/// Takes such a module away.
-export fn drop_module(module: u64) { drop_trial(module = module) }
+// An address leads to a function of this module, and to none of the page.
+foreign puck {
+  fn to_place(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
+    return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
+  }
+  fn to_drop(module: u64) { drop_trial(module = module) }
+}
+
+/// What this machine lacks to run programs of the engine: nothing, as its browser took the code. That one says which
+/// form of the code it runs too, for there is no processor to ask.
+export fn lacking() -> [u8] {
+  Cpu.take_isa(level = level())
+  return ""
+}
 
 /// Waits need no better clock.
 export fn steady_waits() { }

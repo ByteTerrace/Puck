@@ -1,0 +1,73 @@
+/// What the first section of a module of WebAssembly says of it (`spec/web.md` §4). The compiler writes that and reads
+/// it back, and the launcher of a page places the module by it.
+module ModuleHeads
+
+/// The name of that section, which is a custom one.
+export const name: [u8] = "puck"
+
+/// What the module needs and has. Each is a number of 32 bits in the section, in this order. Behind them the section
+/// says of the functions that can call themselves how often, with [counted] where the code counts that.
+export struct Head {
+  bytes: u32 = 0       /// Of the constants and cells.
+  places: u32 = 0      /// How many places in the table it takes.
+  stack: u32 = 0       /// The most bytes of the stack in memory that one of its exports takes.
+  exports: u32 = 0
+  flags_at: u32 = 0    /// Where in the file the flags of the memory stand.
+}
+
+/// What is added to the depth of a function whose code counts its calls, for who reads the section.
+export const counted: u32 = 1 << 31
+
+/// The bytes that the constants begin on a multiple of.
+export const align: u32 = 64
+
+// A module begins with these bytes: that it is one, its version, and the number of a custom section.
+const front: [u8] = "\0asm\u{1}\0\0\0\0"
+
+/// Returns where in [file] the numbers of its [Head] begin, or `none` for another module and other bytes.
+export fn place(file: [u8]) -> u64? {
+  if (file[0..length(front)] else "") != front { return none }
+  // The length of the section, in groups of seven bits.
+  var at = length(front)
+  while (file[at] else 0) >= 128 bound 5 { at += 1 }
+  let from = at + 1
+  if (file[from] else 0) != length(name) or (file[from + 1..from + 1 + length(name)] else "") != name { return none }
+  return from + 1 + length(name)
+}
+
+/// Returns what the module [file] says of itself, or `none` for another one and other bytes.
+export fn read(file: [u8]) -> Head? {
+  let at = place(file = file) else { return none }
+  let own = file[at..at + size(Head)] else { return none }
+  return Head(
+    bytes = load(u32, own),
+    places = load(u32, own[4..]),
+    stack = load(u32, own[8..]),
+    exports = load(u32, own[12..]),
+    flags_at = load(u32, own[16..]),
+  )
+}
+
+/// Writes [head] to [to], as [read] reads it.
+export fn write(head: Head, to: &[u8; 20]) {
+  store(u32, to, head.bytes)
+  store(u32, &to[4..], head.places)
+  store(u32, &to[8..], head.stack)
+  store(u32, &to[12..], head.exports)
+  store(u32, &to[16..], head.flags_at)
+}
+
+property(head: Head) {
+  let file = stack([u8; 40])
+  // A length of two bytes.
+  let begin: [u8] = [0, 'a', 's', 'm', 1, 0, 0, 0, 0, 0x99, 1, 4, 'p', 'u', 'c', 'k']
+  for k in 0..length(begin) { file[k] = begin[k] }
+  write(head = head, to = &file[length(begin)..length(begin) + 20])
+  let back = read(file = file) else { return false }
+  back == head
+}
+
+example {
+  read(file = "") == none and read(file = "\0asm\u{1}\0\0\0\0\u{5}\u{4}puck") == none
+  read(file = "\0asm\u{1}\0\0\0\u{1}\u{19}\u{4}puck12345678901234567890") == none
+}

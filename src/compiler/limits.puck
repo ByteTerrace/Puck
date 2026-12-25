@@ -16,8 +16,8 @@ import Pir
 
 const nowhere: u32 = Pir.nowhere
 
-// The branch [at] ends the program in the turn [turn], counted from 0.
-struct Limit { at: u32 turn: i64 in 0..=1 << 32 }
+/// The branch [at] ends the program in the turn [turn], counted from 0.
+export struct Limit { at: u32 turn: i64 in 0..=1 << 32 }
 
 /// Whether [c] has a loop with a limit.
 export positional fn may_run(c: &Edited.Code) -> bool {
@@ -63,8 +63,8 @@ positional fn has_limit(c: &Edited.Code, at: u32) -> bool {
   return reaches and faults == 1 and cost <= Ahead.most_copied and limit_of(&c, at) != none
 }
 
-// The branch by which the loop [at] ends the program where it takes too many turns, if it has one.
-positional fn limit_of(c: &Edited.Code, at: u32) -> Limit? {
+/// The branch by which the loop [at] ends the program where it takes too many turns, if it has one.
+export positional fn limit_of(c: &Edited.Code, at: u32) -> Limit? {
   let body = c.step(at).region
   for one in c.own(body) {
     let step = c.step(one)

@@ -292,7 +292,8 @@ signature ecdsa-p384-sha384 <192 hex>
 ## 7. Devices and players
 
 The platform produces events and the tick thread consumes them at tick boundaries. The 64-aligned ring holds
-`u32 capacity` (1024, a power of two), four zero bytes, `u64 written`, `u64 read` and 40 zero bytes.
+`u32 capacity` (1024, a power of two), four zero bytes, `u64 written`, `u64 read`, `bool leaves` (code 3 of a window came,
+and the reader sets it back) and 39 zero bytes.
 Event `n` at `64 + 16 × (n mod capacity)` is `{u16 kind, u16 code, u32 device, i32 value, u32 milliseconds}`.
 Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
 ([memory order](pir.md#34-words-that-threads-share)). A full ring drops ordinary events. Time since open wraps at
@@ -307,7 +308,7 @@ and once on departure. An axis or button from an unknown pad also signals arriva
 | 4 text | UTF-8 byte count `1..4` | one scalar in memory order, unused bytes zero |
 | 5 pointer / wheel | `0` client position; `1` vertical, `2` horizontal wheel; `3` motion, while the world has the mouse for itself (§8) | signed `x` low 16 and `y` high 16; signed wheel delta |
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2 | `1` down, `0` up |
-| 7 window | `1` size; `2` close | `width × 2^16 + height`; `0` |
+| 7 window | `1` size; `2` close; `3` it may not come back, so save now | `width × 2^16 + height`; `0`; `1` |
 | 8 pad | `0` | `1` it is there, `0` it has left |
 
 See [Windows event handling](../src/os/win/README.md#events).

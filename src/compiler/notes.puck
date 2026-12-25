@@ -75,6 +75,8 @@ const call_near: u16 = named("call").row
 const xchg: u16 = named("xchg").row
 export const jump_always: u16 = named("jmp").row
 const jump_if: u16 = named("jo").row
+/// Goes on if rcx is 0, whatever the flags say. It has the short form alone, so [jump_at_some] puts its label near.
+export const jump_near: u16 = named("jrcxz").row
 const ret: u16 = named("ret").row
 const undefined: u16 = named("ud1").row
 
@@ -426,6 +428,14 @@ export positional fn bind(w: &Notes, label: u32, turns: u64) {
 /// Goes on at the label `label`.
 export positional fn jump(w: &Notes, label: u32) {
   w.add(Assembler.Note(label = label, what = .jump, row = jump_always))
+}
+
+/// Goes back to the label `label` unless rcx is 0, and asks no flag for that.
+export positional fn jump_at_some(w: &Notes, label: u32) {
+  let over = w.new_label()
+  w.add(Assembler.Note(label = over, what = .jump, row = jump_near))
+  w.jump(label)
+  w.bind(over, 0)
 }
 
 /// The conditions of the processor by their numbers. The other one of each two holds where it does not.

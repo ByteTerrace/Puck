@@ -162,6 +162,24 @@ positional fn steps(d: &Drawn, deep: u32 in 0..=2) depth 3 bound 256 {
   }
 }
 
+// Takes one of what a place counts, if there is one left, and says in `%found` whether there was.
+positional fn take(d: &Drawn) {
+  let buffer = draw(&d, 3)
+  let at = some_word(&d)
+  let value = load(&d, buffer, at)
+  let count = d.values.count
+  let made = fresh(&d)
+  say(&d, "  %t# = lt %zero, %v#\n  %found, %v# = if %t# -> (bool, u32) {\n", [made, value, made, made])
+  let rest = fresh(&d)
+  say(&d, "  %v# = sub %v#, %one\n  store loose %v#, %p# + #\n", [rest, value, rest, buffer, at])
+  touch(&d, draw(&d, 3), rest)
+  let own = some_value(&d)
+  say(&d, "  %yes = const bool true\n  yield %yes, %v#\n  } else {\n  %no = const bool false\n", [own])
+  say(&d, "  yield %no, %zero\n  }\n", [])
+  d.values.truncate(count)
+  d.room.push(&d.values, made)
+}
+
 // Draws a loop of up to eight turns.
 positional fn make(d: &Drawn, seed: u64, from: &Arenas.Arena) {
   d.room.open(&from.source)
@@ -175,24 +193,34 @@ positional fn make(d: &Drawn, seed: u64, from: &Arenas.Arena) {
   for k in 0..3 { say(&d, "  store loose %last, %p# + #\n", [k, some_word(&d)]) }
   // Some have a limit, which ends the program in the turn that it says.
   let limited = draw(&d, 3) == 0
-  say(&d, "  %few = const u32 #\n  %first = const u32 #\n", [draw(&d, 9), draw(&d, 2)])
+  let first: u32 = draw(&d, 2)
+  say(&d, "  %few = const u32 #\n  %first = const u32 #\n", [first + draw(&d, 9), first])
   say(&d, if limited then "  %i.3, %v8, %turns.3" else "  %i.3, %v8", [])
-  say(&d, " = loop bound 8 ends carry(%i: u32 = %zero, %v7: u32 = %v1", [])
+  say(&d, " = loop bound 16 ends carry(%i: u32 = %zero, %v7: u32 = %v1", [])
   say(&d, if limited then ", %turns: u32 = %first) -> (u32, u32, u32) {\n" else ") -> (u32, u32) {\n", [])
   if limited {
     say(&d, "  %over = eq %turns, %few\n  if %over {\n  fault %p0\n  yield\n  }\n  %turns.2 = add %turns, %one\n", [])
   }
   d.room.push(&d.values, 7)
+  let takes = draw(&d, 3) == 0
+  if takes { take(&d) }
   steps(&d, 2)
   say(&d, "  %i.2 = add %i, %one\n  %more = lt %i.2, %n\n", [])
   let given = some_value(&d)
   let leaves = draw(&d, 2) == 0
+  // By its limit it ends in any case.
+  let drains = takes and draw(&d, 2) == 0
+  let is_alone = drains and limited and draw(&d, 2) == 0
   if leaves {
     say(&d, "  %here = lt %v#, %v#\n  %on = and %here, %more\n", [some_value(&d), some_value(&d)])
   }
+  if drains { say(&d, if leaves then "  %both = and %found, %on\n" else "  %both = and %found, %more\n", []) }
   say(&d, "  next %i.2, %v#", [given])
   if limited { say(&d, ", %turns.2", []) }
-  say(&d, if leaves then " while %on\n  }\n" else " while %more\n  }\n", [])
+  let test = if is_alone then "%found" else if drains then "%both" else if leaves then "%on" else "%more"
+  say(&d, " while ", [])
+  say(&d, test, [])
+  say(&d, "\n  }\n", [])
   say(&d, "  store loose %v8, %to + 0\n", [])
   // What lies in the frame is seen only so.
   for k in 0..16u32 {
@@ -245,12 +273,12 @@ positional fn left_of(steps: [u8], ordered: bool, from: &Arenas.Arena) -> [u8] {
   let m = stack(Pir.Module)
   let body = stack(Pir.Body)
   let c = stack(Edited.Code)
-  c.arena.over(stack([u8; 1 << 17]))
+  c.arena.over(stack([u8; 1 << 19]))
   c.room.open(&c.arena.source)
   let source = room.joined([ContentsTrials.front, begins, steps, ends])
   if not ContentsTrials.show(&c, &m, &body, source, &from) { return "" }
   let _ = keep(&c, body.params, ordered)
-  return ContentsTrials.shape_of(&c, &room)
+  return if c.is_short() then "" else ContentsTrials.shape_of(&c, &room)
 }
 
 const begins: [u8] = """
@@ -365,5 +393,5 @@ example {
   left_of(adds_a_row, false, &arena) == "r8{{r0}w8{r0w8}}r4w0"
   // Nobody knows in front of the loop how far a count goes that rises.
   left_of(pushes, false, &arena) == "{r8w8w0}r4w0"
-  left_of(pops, false, &arena) == "r8{{{w0}}w8{r8{w8w0}}}r4w0"
+  left_of(pops, false, &arena) == "r8{{{w0}}{{{w0}}}w8{r8{w8w0}}}r4w0"
 }

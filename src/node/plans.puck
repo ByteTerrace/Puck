@@ -212,7 +212,7 @@ export fn text(p: &Plan, at: u32) -> [u8] {
 // Parsing and format validation.
 
 /// Parses [bytes] into [p] using [memory] (sized by [room]) and runs all self-contained `spec/plan.md` §7 checks.
-export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
+export fn open(p: &Plan, bytes: [u8], memory: ptr, target: u32) -> Refusals.Why {
   p.bytes = bytes
   p.spare = memory
   p.spare_bytes = room(length = length(bytes))
@@ -240,13 +240,9 @@ export fn open(p: &Plan, bytes: [u8], memory: ptr) -> Refusals.Why {
   if length(r.rest) != length(after) { return .plan_rest }
   p.present = r.word()
   p.shown = r.take(u64(r.entries()) * 12)
-  // Sorted frame programs by GPU target: SPIR-V (1), or WGSL for a page (2).
+  // Sorted frame programs by GPU target. Only the one of this node is supported.
   let frames = r.entries()
-  if frames > 1 { return .unsorted }
-  if frames == 1 {
-    let target = r.word()
-    if target != 1 and target != 2 { return .unsorted }
-  }
+  if frames > 1 or (frames == 1 and r.word() != target) { return .unsorted }
   p.frame = r.take(u64(frames) * 32)
   if r.cut { return .plan_cut }
   if length(r.rest) != u64(budgeted) { return .plan_rest }

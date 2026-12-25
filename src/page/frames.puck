@@ -1,17 +1,23 @@
 /// The picture and the input of a node in a page: what `src/node/frames.puck` does with a window and Vulkan, by WebGPU
-/// (`spec/web.md` §5). The scheduler calls the same functions on the same threads, which take turns here: a frame waits
-/// for the display, and the worlds tick meanwhile.
+/// (`spec/web.md` §6 and §7). The scheduler calls the same functions on the same threads, which take turns here: a
+/// frame waits for the display, and the worlds tick meanwhile.
 ///
 /// The frame thread writes a whole frame into memory, and the page goes over that once. Of each program the page keeps
 /// the pipelines, the buffer of what the world shows and that of what its kernels work out, under the number 0 or 1.
 /// The swapchain thread has the page make those of a new program while the one before is drawn on.
 raw module Frames
-import Bytes
 import Devices
+import FramePrograms
+import Hands
+import Integers
 import Os
 import PresentSlots
 import Refusals
+import Scenes
 import Texts
+
+/// What the frame programs of a page are for.
+export const target: FramePrograms.Target = .web
 
 // Functions of the page, whose addresses [open] asks for.
 foreign c {
@@ -27,46 +33,38 @@ foreign c {
   // Waits until the display wants the next frame, and says when that is and how large: 0 once the card is lost.
   fn next(to: ptr) -> u32
   fn draw(frame: ptr)
-  // Writes up to [most] events, each a [Heard], and returns how many. After them the page adds one to [bell] and wakes
-  // it as soon as there are more. [wishes] is what the world wants of the player ([Stages.Stage.wishes]).
-  fn take_events(to: ptr, most: u32, bell: ptr, wishes: u32) -> u32
+  // Says which keys the page is to take from the browser: their names, each with a blank behind it. [wishes] is what the
+  // world wants of the player ([Stages.Stage.wishes]).
+  fn use_keys(names: ptr, count: u64, wishes: u32)
+  // Writes up to [most] things that the player did, each a [Hands.Heard], and returns how many. After them the page
+  // adds one to [bell] and wakes it as soon as there are more.
+  fn take_events(to: ptr, most: u32, bell: ptr) -> u32
 }
-struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr take_events: ptr }
+struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr take_events: ptr use_keys: ptr }
 
-const frames_in_flight: u64 = 3
 const report_every: u64 = 300
-// Grace (ns) after a tick's due time, for timers of a page that come late and for the tick itself.
-const publish_slack: u64 = 3000000
-const most_passes: u32 = 16
-const nothing: u32 = greatest(u32)
-const none: u32 = greatest(u32)
-const group: u32 = 64
-const kernel_mode: u32 = 2
-
-// The head of a frame program and one of its passes (`spec/frame.md` §4).
-struct Program { puck: u32 version: u32 target: u32 passes: u32 clear: [float32; 4] }
-struct Pass {
-  vertex: [u8; 32] fragment: [u8; 32] vertices: u32 instances: u32 shown: u32 mode: u32 blend: u32
-}
+// The most that is taken of what the player did at once.
+const most_heard: u32 = 32
 
 // A program that the page has.
-struct Prepared { there: bool program: ptr passes: u32 depth: bool fields: u32 schema: [u8; 32] }
+struct Prepared { program: ptr passes: u32 depth: bool fields: u32 schema: [u8; 32] }
 
-// What the display says of the next frame, what the page hears from the player, and a frame.
+// What the display says of the next frame.
 struct Wanted { now: u64 width: u32 height: u32 }
-struct Heard { kind: u32 code: u32 device: u32 value: i32 }
-// One pass of a frame: which pipeline, how many groups of a kernel or vertices, and what it reads (`spec/frame.md` §3).
-struct Command {
-  pipeline: u32 count: u32 instances: u32 is_kernel: u32
-  now: u32 before: u32 between: float32 width: float32 height: float32 work: u32
-}
-struct Frame {
-  which: u32 is_deep: u32 count: u32 zero: u32
-  shown: ptr bytes: u64 commands: ptr clear: [float32; 4]
-}
 
-struct Slot { read: Read previous: bool tick: u64 }
-enum Read { nothing whole mismatched }
+// One pass of a frame: which pipeline, how many groups of a kernel or vertices, and what it reads. The page goes over
+// these and [Frame] by their places ([card.js](../stub/web/card.js)).
+struct Command { pipeline: u32 count: u32 instances: u32 is_kernel: u32 pushed: FramePrograms.Pushed }
+struct Frame {
+  which: u32
+  is_deep: u32
+  count: u32
+  zero: u32
+  shown: ptr
+  bytes: u64
+  commands: ptr
+  clear: [float32; 4]
+}
 
 // What the threads share, in the node's scratch pool.
 struct Area {
@@ -75,35 +73,23 @@ struct Area {
   bell: u32            // The page adds to it when the player does something.
   opened: bool
   blind: bool          // Whether nothing is to be drawn.
-  page: Page
   lost: bool
-  // What the frame thread asks for before it writes [asked].
-  asked: u64
-  digest: [u8; 32]
-  schema: [u8; 32]
-  present: u32
-  // What the swapchain thread answers.
-  ready: u64
-  ready_slot: u32
-  refused: u64
-  spare_free: bool
+  page: Page
+  hands: Hands.Hands
+  scene: Scenes.Scene
   asks: u32            // Wakes the swapchain thread.
   programs: [Prepared; 2]
-  drawing: u32
-  drawing_number: u64
-  drawing_made: u64
-  region: ptr
-  held: u64
-  shown: u64           // Frames drawn of [drawing_number] since the last switch.
   most: u64
   drawn: u64
-  // What was counted since the last report: frames, their time and the longest, and the time that it took to write them.
+  // What was counted since the last report: frames, their time and the longest, and the time that it took to write
+  // them.
   counted: u64
   last: u64
   total: u64
   longest: u64
   busy: u64
-  commands: [Command; most_passes]
+  tick: u64            // The last tick that was shown.
+  commands: [Command; FramePrograms.most_passes]
 }
 
 /// Returns the size of [Area] in bytes, with room for what a world shows, rounded up to a page.
@@ -114,11 +100,21 @@ const most_shown: u64 = 4 << 20
 
 positional fn shown_at(a: &Area) -> ptr { return address(a) + size(Area) }
 
+// The page goes over these by their places.
+example {
+  size(Command) == 40 and size(Frame) == 56 and size(Hands.Heard) == 32
+  let heard = stack(Hands.Heard)
+  address(heard.x) == address(heard) + 16 and address(heard.buttons) == address(heard) + 28
+  let one = stack(Command)
+  let all = stack(Frame)
+  address(one.pushed) == address(one) + 16
+  address(all.shown) == address(all) + 16 and address(all.clear) == address(all) + 40
+}
+
 /// Begins to draw. With [most] frames none is reported before the end.
 export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
   a.most = most
-  a.drawing = none
-  a.spare_free = true
+  Scenes.begin(s = &a.scene)
   let all = Os.vulkan(host = host)
   if all == null { return .no_gpu }
   a.page = Page(
@@ -128,9 +124,10 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
     next = find(at = all, name = "next"),
     draw = find(at = all, name = "draw"),
     take_events = find(at = all, name = "take_events"),
+    use_keys = find(at = all, name = "use_keys"),
   )
-  let start = find(at = all, name = "begin")
-  let has = if start == null then 0 else begin(at = start)
+  tell_keys(&a, 0)
+  let has = begin(at = find(at = all, name = "begin"))
   a.opened = has != 0
   a.blind = has == 2
   return if a.opened then .none else .no_gpu
@@ -140,8 +137,8 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
 export fn swapchain(host: Host, a: &Area) -> bool {
   if a.quit != 0 { return false }
   let rung = a.asks
-  let want = a.asked
-  if want != 0 and want != a.ready and want != a.refused and a.spare_free { prepare(host = host, a = &a, want = want) }
+  let want = Scenes.wanted(s = &a.scene)
+  if want != 0 { prepare(host = host, a = &a, want = want) }
   let _ = host.wait(word = address(a.asks), expected = rung, timeout = 1000000000)
   return a.quit == 0
 }
@@ -149,29 +146,25 @@ export fn swapchain(host: Host, a: &Area) -> bool {
 positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
 
 fn prepare(host: Host, a: &Area, want: u64) {
-  let no_program = stack([u8; 32])
-  if a.digest == no_program {
+  let scene = &a.scene
+  if Scenes.is_empty(s = &scene) {
     say(host, "this world draws nothing: it has no pass")
-    a.refused = want
+    Scenes.refuse(s = &scene, want = want)
     return
   }
-  let into: u32 = if a.drawing == 0 then 1 else 0
+  let into = Scenes.take_spare(s = &scene)
   let p = &a.programs[into]
-  a.spare_free = false
   if p.program != null { host.release(object = p.program) }
   p.program = null
-  p.there = false
   let length = stack(16)
-  let bytes = host.object(digest = address(a.digest), length = length)
-  p.fields = a.present
-  p.schema = a.schema
+  let bytes = host.object(digest = address(scene.digest), length = length)
+  p.fields = scene.present
+  p.schema = scene.schema
   if bytes != null
       and p.take(host, a.page, into, bytes, load(u64, length))
       and made(at = a.page.made, which = into) != 0 {
     p.program = bytes
-    p.there = true
-    a.ready_slot = into
-    a.ready = want
+    Scenes.give(s = &scene, want = want, into = into)
     return
   }
   if bytes != null { host.release(object = bytes) }
@@ -179,45 +172,33 @@ fn prepare(host: Host, a: &Area, want: u64) {
     host,
     "FRM10: this frame program is not drawn: a shader is missing, or the card makes no pipeline of it; the one before it is drawn on",
   )
-  a.refused = want
-  a.spare_free = true
+  Scenes.refuse(s = &scene, want = want)
 }
-
-positional fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i) * size(Pass) }
 
 // Has the page make the pipelines of the program at [program].
 positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: ptr, count: u64) -> bool {
-  if count < size(Program) { return false }
-  let head = &Program(program)
-  if head.puck != 0x4B435550 or head.version != 0x044D5246 or head.target != 2 or head.passes > most_passes {
-    return false
-  }
-  if count < size(Program) + u64(head.passes) * size(Pass) or p.fields > most_shown / 2 - 64 { return false }
-  p.passes = head.passes
-  p.depth = false
-  var words: u64 = 0
-  for i in 0..head.passes {
-    let pass = &Pass(pass_at(program, i))
-    if pass.mode > kernel_mode or pass.blend > 2 or (pass.shown != nothing and pass.shown >= p.fields) { return false }
-    if pass.mode == 1 { p.depth = true }
-    if pass.mode == kernel_mode { words = sat(words + sat(u64(pass.vertices) * pass.instances)) }
-  }
+  let needs = stack(FramePrograms.Needs)
+  let fault = FramePrograms.check(program = program, length = count, target = target, fields = p.fields, to = &needs)
+  if fault != .none or p.fields > most_shown / 2 - 64 { return false }
+  p.passes = FramePrograms.Program(program).passes
+  p.depth = needs.depth
   program(
     at = page.program,
     which = which,
     shown = PresentSlots.half(count = p.fields) + p.fields,
-    work = sat(words * 4),
+    work = u64(needs.words) * 4,
   )
-  for i in 0..head.passes {
-    let pass = &Pass(pass_at(program, i))
+  for i in 0..p.passes {
+    let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = program, i = i))
     let first = stack(8)
     let second = stack(8)
+    let is_kernel = pass.mode == FramePrograms.is_kernel
     let vertex = host.object(digest = address(pass.vertex), length = first)
-    let is_kernel = pass.mode == kernel_mode
     let fragment = if is_kernel then null else host.object(digest = address(pass.fragment), length = second)
     let is_there = vertex != null and (is_kernel or fragment != null)
     // The blend, 4 where a program has depth, 8 for a pass that tests it, and 16 for a kernel.
-    let how = if is_kernel then 16 else pass.blend | (if p.depth then 4 else 0) | (if pass.mode == 1 then 8 else 0)
+    let tests = pass.mode == FramePrograms.tests_depth
+    let how = if is_kernel then 16 else u32(pass.blend) | (if p.depth then 4 else 0) | (if tests then 8 else 0)
     if is_there {
       pipeline(
         at = page.pipeline,
@@ -236,29 +217,31 @@ positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: pt
   return true
 }
 
-/// Puts what the player did into [ring], and waits for more. Returns `true` if there was something.
+// Has the page take the keys that a world with these wishes uses.
+positional fn tell_keys(a: &Area, wishes: u32) {
+  let names = stack(Texts.Writer(to = stack([u8; 2048])))
+  Hands.names(wishes = wishes, w = &names)
+  use_keys(at = a.page.use_keys, names = address(names.to), count = names.used, wishes = wishes)
+}
+
+/// Puts what the player did into [ring], and waits for more. [wishes] is what the world in front wants of the player.
+/// Returns `true` if there was something.
 export fn platform(host: Host, a: &Area, ring: ptr, wishes: u32) -> bool {
   let rung = atomic_add(u32, address(a.bell), 0)
-  let all = stack([Heard; 64])
-  let count = min(
-    take_events(at = a.page.take_events, to = address(all), most = 64, bell = address(a.bell), wishes = wishes),
-    64,
-  )
   let to = &Devices.Ring(ring)
-  let now: u32 = wrap(host.now_ns() / 1000000)
-  for one in all[0..count] {
-    let kind = Devices.Kind(u16(min(one.kind, 0xFFFF))) else { continue }
-    let _ = Devices.put(
-      ring = &to,
-      kind = kind,
-      code = u16(one.code & 0xFFFF),
-      device = one.device,
-      value = one.value,
-      time = now,
-    )
+  if a.hands.wishes != wishes {
+    a.hands.wish(wishes, &to, wrap(u32(host.now_ns() / 1000000)))
+    tell_keys(&a, wishes)
   }
-  // What the world wishes can change with a tick.
-  if count < 64 { let _ = host.wait(word = address(a.bell), expected = rung, timeout = 50000000) }
+  let all = stack([Hands.Heard; most_heard])
+  let some = take_events(at = a.page.take_events, to = address(all), most = most_heard, bell = address(a.bell))
+  let count = min(some, most_heard)
+  for k in 0..count { a.hands.hear(all[k], &to) }
+  let left = a.hands.rest(time = wrap(u32(host.now_ns() / 1000000)), ring = &to)
+  if count < most_heard {
+    let time = if left != 0 then u64(left) * 1000000 else 50000000      // What the world wishes can change with a tick.
+    let _ = host.wait(word = address(a.bell), expected = rung, timeout = time)
+  }
   return count != 0
 }
 
@@ -275,59 +258,35 @@ export fn frame(
   rate: u32,
   origin: u64,
 ) -> u64 {
+  let scene = &a.scene
   if number == 0 or a.blind {
     let _ = host.wait(word = address(a.quit), expected = 0, timeout = if number == 0 then 4000000 else 50000000)
-    return if a.blind then number else a.held
+    return if a.blind then number else scene.held
   }
-  let prepared = a.ready
-  let same = a.drawing != none and a.programs[a.drawing & 1].schema == schema
-  if number != a.asked and not same and (a.asked == prepared or a.asked == a.refused) {
-    if a.asked == prepared and prepared != a.drawing_made { a.spare_free = true }
-    a.digest = program
-    a.schema = schema
-    a.present = present
-    a.asked = number
-    a.ask(host)
-  }
-  if number != a.drawing_number and (same or prepared == number) {
-    if not same {
-      a.drawing = a.ready_slot
-      a.drawing_made = prepared
-    }
-    a.drawing_number = number
-    a.region = region
-    a.shown = 0
-  }
-  if a.refused == number and a.drawing_number != number {
-    a.drawing_number = 0
-    a.held = 0
-    a.region = null
-  }
-  if a.drawing == none {
+  let did = Scenes.follow(
+    s = &scene,
+    number = number,
+    region = region,
+    schema = schema,
+    program = program,
+    present = present,
+    drawn = a.programs[scene.drawing & 1].schema,
+  )
+  if did & .asked != .none { a.ask(host) }
+  if scene.drawing == Scenes.none {
     let _ = host.wait(word = address(a.quit), expected = 0, timeout = 2000000)
-    return a.held
+    return scene.held
   }
   let wanted = stack(Wanted)
   if next(at = a.page.next, to = address(wanted)) == 0 {
     a.lost = true
-    return a.held
+    return scene.held
   }
-  let since = sat(wanted.now - wrap(origin + publish_slack))
-  let ticks = u64(min(rate, 1000))
-  let at = wrap((wrap(since / 1000000000 * ticks) << 16) + since % 1000000000 * ticks * 65536 / 1000000000)
   let began = host.now_ns()
-  a.write(&wanted, at)
+  a.write(&wanted, Scenes.world_time(now = wanted.now, origin = origin, rate = rate))
   a.count(host, wanted.now, sat(host.now_ns() - began))
-  if a.held != a.drawing_number {
-    wrap(a.shown += 1)
-    if a.shown >= frames_in_flight {
-      a.held = a.drawing_number
-      a.shown = 0
-      a.spare_free = true
-      a.ask(host)
-    }
-  }
-  return a.held
+  if Scenes.hold(s = &scene) { a.ask(host) }
+  return scene.held
 }
 
 positional fn ask(a: &Area, host: Host) {
@@ -335,70 +294,44 @@ positional fn ask(a: &Area, host: Host) {
   host.wake(word = address(a.asks), count = 1)
 }
 
-// Copies the slot that covers the time [at], as `Drawing.snapshot` does: that of tick t holds the world at t - 1 and at t,
-// and serves the times from t to t + 1.
-fn snapshot(a: &Area, p: &Prepared, at: u64, copy: &Slot) {
-  if a.region == null { return }
-  for attempt in 0..3 {
-    let latest = PresentSlots.Region(a.region).latest
-    let n = latest >> 2
-    if n == 0 { return }
-    copy.read = a.read_slot(p = &p, i = latest & 3, n = n, copy = &copy)
-    if copy.read == .whole and at >> 16 < copy.tick {
-      for k in 1..3 {
-        let i = wrap((latest & 3) + k)
-        if a.read_slot(p = &p, i = i, n = wrap(n - 1), copy = &copy) == .whole { break }
-      }
-    }
-    if copy.read != .nothing { return }
-  }
-}
-
-fn read_slot(a: &Area, p: &Prepared, i: u64, n: u64, copy: &Slot) -> Read {
-  let pinned = PresentSlots.try_pin_slot(region = a.region, i = i, n = n, count = p.fields)
-  if pinned == null { return .nothing }
-  let slot = &PresentSlots.Slot(pinned)
-  let same = slot.schema == p.schema
-  if same {
-    let halves = PresentSlots.both_states(slot = pinned, count = p.fields)
-    Bytes.copy(to = shown_at(&a), from = address(halves), count = min(length(halves), most_shown))
-    copy.previous = slot.flags & 1 != 0
-    copy.tick = slot.tick
-  }
-  PresentSlots.unpin(slot = pinned)
-  return if same then .whole else .mismatched
-}
-
 // Writes the frame for the time [at] and has the page draw it.
 positional fn write(a: &Area, wanted: &Wanted, at: u64) {
-  let p = &a.programs[a.drawing & 1]
-  if not p.there { return }
-  let copy = stack(Slot)
-  a.snapshot(p = &p, at = at, copy = &copy)
-  let alpha = u32(min(sat(at - wrap(copy.tick << 16)), 65536))
+  let p = &a.programs[a.scene.drawing & 1]
+  if p.program == null { return }
+  let copy = stack(PresentSlots.Copied)
+  PresentSlots.copy_covering(
+    region = a.scene.region,
+    schema = p.schema,
+    count = p.fields,
+    at = at,
+    into = shown_at(&a),
+    found = &copy,
+  )
+  a.tick = copy.tick
   let is_whole = copy.read == .whole
-  let half: u64 = PresentSlots.half(count = p.fields)
-  let head = &Program(p.program)
-  var count: u32 in 0..=2 * most_passes = 0
+  let half = PresentSlots.half(count = p.fields)
+  var count: u32 in 0..=2 * FramePrograms.most_passes = 0
   // The kernels first, since every pass can read what they give.
   for kernels in stack([true, false]) {
     var work: u32 = 0
-    for i in 0..min(p.passes, most_passes) {
-      let pass = &Pass(pass_at(p.program, i))
-      let is_kernel = pass.mode == kernel_mode
+    for i in 0..min(p.passes, FramePrograms.most_passes) {
+      let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = p.program, i = i))
+      let is_kernel = pass.mode == FramePrograms.is_kernel
+      let shows = pass.shown != FramePrograms.nothing
       let own = work
       if is_kernel { wrap(work += pass.vertices * pass.instances) }
-      if is_kernel != kernels or (pass.shown != nothing and not is_whole) { continue }
+      if is_kernel != kernels or (shows and not is_whole) { continue }
       let to = &a.commands[count] else { break }
-      let now = if pass.shown == nothing then 0 else u32(wrap((half + pass.shown) / 4))
-      to = Command(
-        pipeline = i,
-        count = if is_kernel then wrap(pass.vertices + (group - 1)) / group else pass.vertices,
-        instances = pass.instances,
-        is_kernel = if is_kernel then 1 else 0,
+      let now: u32 = if shows then wrap((half + pass.shown) / 4) else 0
+      to.pipeline = i
+      to.count = if is_kernel then Integers.ceil_divide(a = pass.vertices, b = FramePrograms.group_size)
+          else pass.vertices
+      to.instances = pass.instances
+      to.is_kernel = if is_kernel then 1 else 0
+      to.pushed = FramePrograms.Pushed(
         now = now,
-        before = if pass.shown == nothing then 0 else if copy.previous then pass.shown / 4 else now,
-        between = float32(alpha) / 65536.0,
+        before = if not shows then 0 else if copy.previous then pass.shown / 4 else now,
+        between = float32(u32(min(sat(at - wrap(copy.tick << 16)), 65536))) / 65536.0,
         width = float32(wanted.width & 0xFFFFFF),
         height = float32(wanted.height & 0xFFFFFF),
         work = own,
@@ -407,13 +340,13 @@ positional fn write(a: &Area, wanted: &Wanted, at: u64) {
     }
   }
   let all = stack(Frame)
-  all.which = a.drawing
+  all.which = a.scene.drawing
   all.is_deep = if p.depth then 1 else 0
   all.count = count
   all.shown = shown_at(&a)
   all.bytes = if is_whole then half + p.fields else 0
   all.commands = address(a.commands)
-  all.clear = head.clear
+  all.clear = FramePrograms.Program(p.program).clear
   draw(at = a.page.draw, frame = address(all))
 }
 
@@ -429,8 +362,6 @@ positional fn count(a: &Area, host: Host, now: u64, busy: u64) {
   a.last = now
   if a.counted < report_every and not a.is_done() { return }
   let w = stack(Texts.Writer(to = stack([u8; 512])))
-  let copy = stack(Slot)
-  a.snapshot(p = &a.programs[a.drawing & 1], at = greatest(u64), copy = &copy)
   let counted = max(a.counted, 1)
   w.write("frames: ")
   w.write_number(a.counted)
@@ -443,7 +374,7 @@ positional fn count(a: &Area, host: Host, now: u64, busy: u64) {
   w.write(" us, each written in ")
   w.write_number(a.busy / counted / 1000)
   w.write(" us; shown tick ")
-  w.write_number(copy.tick)
+  w.write_number(a.tick)
   say(host, w.shortened())
   a.counted = 0
   a.total = 0
@@ -452,11 +383,11 @@ positional fn count(a: &Area, host: Host, now: u64, busy: u64) {
 }
 
 /// Returns the scene of the program that the card last refused, or `0`.
-export fn refused(a: &Area) -> u64 { return a.refused }
+export fn refused(a: &Area) -> u64 { return a.scene.refused }
 
 /// Returns `true` once all frames that [open] was given are drawn, or if there is nothing to draw.
 export fn is_done(a: &Area) -> bool {
-  return a.most != 0 and (a.drawn >= a.most or (a.drawing == none and a.refused != 0))
+  return a.most != 0 and (a.drawn >= a.most or (a.scene.drawing == Scenes.none and a.scene.refused != 0))
 }
 
 /// Returns `true` once the card is lost.

@@ -1,6 +1,7 @@
-/// The functions of a page that a node asks for by their names: those of the picture and the sound, and what the player
-/// did (`spec/web.md` §5). An image takes no function of the page itself, so each stands here once more, and its
-/// address leads there. `host.sym` gives the node the function `find` of `page`, which finds the others.
+/// The functions of a page that a node asks for by their names: those of the picture and the sound, what the player
+/// did, and letters (`spec/web.md` §6, §7 and §10). An image takes no function of the page itself, so each stands here
+/// once more, and its address leads there. `host.sym` gives the node the function `find` of `page`, which finds the
+/// others.
 raw module Pictures
 import Bytes
 
@@ -13,7 +14,8 @@ foreign sysv "gpu" {
   fn draw(frame: ptr)
 }
 foreign sysv "page" {
-  fn take_events(to: ptr, most: u32, bell: ptr, wishes: u32) -> u32
+  fn use_keys(names: ptr, count: u64, wishes: u32)
+  fn take_events(to: ptr, most: u32, bell: ptr) -> u32
   fn sound_room(rate: u32) -> u32
   fn sound(from: ptr, count: u32, rate: u32)
   fn mail_post(box: ptr) -> u32
@@ -36,13 +38,12 @@ foreign sysv {
   fn to_made(which: u32) -> u32 { return made(which = which) }
   fn to_next(to: ptr) -> u32 { return next(to = to) }
   fn to_draw(frame: ptr) { draw(frame = frame) }
-  fn to_events(to: ptr, most: u32, bell: ptr, wishes: u32) -> u32 {
-    return take_events(to = to, most = most, bell = bell, wishes = wishes)
-  }
+  fn to_keys(names: ptr, count: u64, wishes: u32) { use_keys(names = names, count = count, wishes = wishes) }
+  fn to_events(to: ptr, most: u32, bell: ptr) -> u32 { return take_events(to = to, most = most, bell = bell) }
   fn to_sound_room(rate: u32) -> u32 { return sound_room(rate = rate) }
+  fn to_sound(from: ptr, count: u32, rate: u32) { sound(from = from, count = count, rate = rate) }
   fn to_post(box: ptr) -> u32 { return mail_post(box = box) }
   fn to_collect(box: ptr) -> u32 { return mail_collect(box = box) }
-  fn to_sound(from: ptr, count: u32, rate: u32) { sound(from = from, count = count, rate = rate) }
 }
 
 foreign sysv {
@@ -54,6 +55,7 @@ foreign sysv {
         else if own == "made" then address(to_made)
         else if own == "next" then address(to_next)
         else if own == "draw" then address(to_draw)
+        else if own == "use_keys" then address(to_keys)
         else if own == "take_events" then address(to_events)
         else if own == "sound_room" then address(to_sound_room)
         else if own == "sound" then address(to_sound)

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Trials</title>
+<link rel="icon" href="data:,">
+<pre id="log"></pre>
+<script type="module">
+  // Runs the trials of the page, shows what they say, and tells it to the stand-in that served it.
+  import { Files, Program } from './system.js';
+  import { net } from './net.js';
+  const doors = Array.from({ length: 7 }, (_, k) => `http://127.0.0.1:${Number(location.port) - 6 + k}`), log = document.getElementById('log');
+  let told = Promise.resolve();
+  const say = text => { log.textContent += text; told = told.then(() => fetch('/stand/said', { method: 'POST', body: text, keepalive: true })); };
+  const PHASE = sessionStorage.getItem('left') ? '2' : '1';
+  if (PHASE === '1') { sessionStorage.setItem('left', 'yes'); say(`${navigator.userAgent}\n`); }
+  const variables = { PHASE, PAGE: location.origin + location.pathname };
+  const program = new Program(new Files(), doors, { variables, say: (kind, text) => say(text), imports: { net: net(() => program) } });
+  try { await program.run(new Uint8Array(await (await fetch('page_trials.wasm')).arrayBuffer())); }
+  catch (error) { say(`FAIL ${error?.stack ?? error}\n\n0 held, 1 did not.\n`); }
+</script>

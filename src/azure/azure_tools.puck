@@ -1,0 +1,335 @@
+/// The sign-ins that a developer already has on their machine: those of the Azure CLI (`az`), the Azure Developer CLI
+/// (`azd`), Azure PowerShell and Visual Studio. Each tool is asked for a token as the SDK asks it, by running it, and
+/// nobody here looks into the files in which it keeps its own.
+///
+/// What a tool prints of mistakes can have in it what nobody should see. So it is looked through for the few things
+/// that a user can do something about, and never shown.
+///
+/// The module is raw because a credential has the addresses of its functions.
+raw module AzureTools
+import Admissions
+import Base64
+import Credentials
+import Dates
+import Entra
+import Jobs
+import JsonTexts
+import Jwts
+import Lists
+import ManagedIdentities
+import Secrets
+import Surroundings
+import Texts
+
+/// What the credentials here take.
+export struct Options {
+  tenant: [u8] = ""            /// The tenant that tokens are wanted of, else the one that the tool is signed in to.
+  subscription: [u8] = ""      /// For `az`: the subscription whose tenant that is.
+  allowed_tenants: [[u8]] = []
+  /// What the shell runs in place of the name of the tool, for one that is not on the path.
+  program: [u8] = ""
+  patience: u32 = 0            /// How long (s) the tool may take, or 0 for 13, and for PowerShell 30.
+}
+
+enum Tool { az azd powershell visual_studio }
+
+struct Setup { tool: Tool tenant: [u8] subscription: [u8] allowed: [[u8]] program: [u8] patience: u32 }
+
+positional fn make(j: &Jobs.Job, to: &Credentials.Credential, tool: Tool, options: &Options) -> bool {
+  j.clear()
+  to = Credentials.Credential()
+  let name = name_of(tool)
+  if Surroundings.is_page() { return j.fail(.unsupported, [name, ": a page cannot run a program of its visitor"]) }
+  if options.tenant != "" and not Entra.is_tenant(options.tenant) {
+    return j.fail(.wrong, [name, ": that is no tenant"])
+  }
+  if not is_word(options.subscription) { return j.fail(.wrong, [name, ": that is no subscription"]) }
+  let room = &j.base_of()[0].room
+  let own_options = stack(Entra.Options(allowed_tenants = options.allowed_tenants))
+  let setup = Setup(
+    tool = tool,
+    tenant = room.copy(options.tenant),
+    subscription = room.copy(options.subscription),
+    allowed = Entra.allowed_of(&j, &own_options),
+    program = room.copy(options.program),
+    patience = if options.patience != 0 then min(options.patience, 600) else if tool == .powershell then 30 else 13,
+  )
+  let own: &[Setup] = room.copy(stack([setup]))
+  to = Credentials.Credential(
+    name = name,
+    gives = u64(address(give)),
+    hears = Entra.hears(),
+    own = u64(address(own)),
+    key = room.joined([options.tenant, "|", options.subscription, "|", options.program]),
+  )
+  return not room.short or j.short()
+}
+
+/// The user whom `az login` signed in.
+export positional fn azure_cli(j: &Jobs.Job, to: &Credentials.Credential, options: &Options) -> bool {
+  return make(&j, &to, .az, &options)
+}
+
+/// The user whom `azd auth login` signed in.
+export positional fn azure_developer_cli(j: &Jobs.Job, to: &Credentials.Credential, options: &Options) -> bool {
+  return make(&j, &to, .azd, &options)
+}
+
+/// The user whom `Connect-AzAccount` signed in.
+export positional fn azure_powershell(j: &Jobs.Job, to: &Credentials.Credential, options: &Options) -> bool {
+  return make(&j, &to, .powershell, &options)
+}
+
+/// The user who is signed in in Visual Studio.
+export positional fn visual_studio(j: &Jobs.Job, to: &Credentials.Credential, options: &Options) -> bool {
+  return make(&j, &to, .visual_studio, &options)
+}
+
+positional fn name_of(tool: Tool) -> [u8] {
+  return match tool {
+    az { "Azure CLI" }
+    azd { "Azure Developer CLI" }
+    powershell { "Azure PowerShell" }
+    visual_studio { "Visual Studio" }
+  }
+}
+
+// What goes into a line of a shell is made of these letters alone, so nothing in it can end a word and begin a command.
+positional fn is_plain(text: [u8]) -> bool {
+  return all(for c in text {
+    Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' or c == '_' or c == '.' or c == ':' or c == '/'
+  })
+}
+
+positional fn is_word(text: [u8]) -> bool {
+  return all(for c in text {
+    Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' or c == '_' or c == '.' or c == ' '
+  })
+}
+
+fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let s = &view_from_pointer(&[Setup], own, 1)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let grant = &Credentials.grant_at(to)[0]
+  if by_tool(&j, &s, &wanted, &grant) { return 1 }
+  // In a chain a tool that does not work is one that is not there, as in the SDK: the next one may.
+  if wanted.is_chained { j.why = .unavailable }
+  return 0
+}
+
+positional fn by_tool(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Admissions.Grant) -> bool {
+  let name = name_of(s.tool)
+  let tenant = Entra.tenant_for(&j, name, s.tenant, s.allowed, &want)
+  if tenant == "" and want.tenant != "" { return false }
+  let resource = ManagedIdentities.resource_of(want.scope)
+  if resource == "" or not is_plain(resource) or not is_plain(want.scope) {
+    return j.fail(.wrong, [name, ": the scope has letters in it that no scope has"])
+  }
+  if want.claims != "" and s.tool != .azd {
+    let _ = j.fail(
+      .signed_out,
+      [name, ": the service wants more of the user than this sign-in has. Sign in again with it"],
+    )
+    j.want_claims(want.claims)
+    return false
+  }
+  return match s.tool {
+    az { by_cli(&j, &s, resource, tenant, &to) }
+    azd { by_developer_cli(&j, &s, &want, tenant, &to) }
+    powershell { by_powershell(&j, &s, resource, tenant, &to) }
+    visual_studio { by_visual_studio(&j, &s, resource, tenant, &to) }
+  }
+}
+
+// Runs [line] and reads the JSON that it prints into [d]. If it does not work, a second run says why.
+positional fn run(j: &Jobs.Job, s: &Setup, line: [u8], advice: [u8], missing: [u8], d: &JsonTexts.Document) -> bool {
+  let name = name_of(s.tool)
+  let said: &[u8] = j.room.zeros(262144)
+  let code = stack([u32; 1])
+  let patience = j.left(sat(s.patience * 1000))
+  let count = Surroundings.run(j.room.joined([line, "\0"]), &said, patience, code) else {
+    return j.fail(.late, [name, ": the tool did not answer in time"])
+  }
+  let text: [u8] = said[0..count] else ""
+  // Some print a remark in front of the object.
+  let open = first_position(for c in text where c == '{') else length(text)
+  if code[0] == 0 and d.read(Texts.trimmed(text[open..] else ""), &j.room) { return true }
+  let more: &[u8] = j.room.zeros(262144)
+  let size = Surroundings.run(j.room.joined([line, " 2>&1\0"]), &more, patience, code) else 0
+  let told: [u8] = more[0..size] else ""
+  if Texts.find(text = told, part = "is not recognized") != none
+      or Texts.find(text = told, part = "not found") != none
+      or code[0] == 127
+      or code[0] == 9009 {
+    return j.fail(.unavailable, [name, ": ", missing])
+  }
+  if Texts.find(text = told, part = advice) != none {
+    return j.fail(.signed_out, [name, ": nobody is signed in there. Run `", advice, "`"])
+  }
+  return j.fail(.signed_out, [name, ": the tool gave no token. Run it by hand to see why, or `", advice, "`"])
+}
+
+// Takes the token [value], which holds until the second [expires], or as long as it says itself.
+positional fn take(j: &Jobs.Job, s: &Setup, value: [u8], expires: u64, to: &Admissions.Grant) -> bool {
+  if value == "" { return j.fail(.failed, [name_of(s.tool), ": what the tool printed has no token in it"]) }
+  to.value = Secrets.lying(value)
+  to.expires = expires
+  if expires == 0 {
+    let claims = stack(JsonTexts.Document)
+    if Jwts.claims(&j, value, &claims) { to.expires = claims.number_of("exp") else 0 }
+    if to.expires == 0 { to.expires = sat(j.now() + 300) }
+  }
+  return true
+}
+
+positional fn by_cli(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8], to: &Admissions.Grant) -> bool {
+  let program = if s.program != "" then s.program else "az"
+  let more = if tenant != "" then j.room.joined([" --tenant ", tenant])
+      else if s.subscription != "" then j.room.joined([" --subscription \"", s.subscription, "\""])
+      else ""
+  let d = stack(JsonTexts.Document)
+  if not run(
+    &j,
+    &s,
+    j.room.joined([program, " account get-access-token --output json --resource ", resource, more]),
+    "az login",
+    "it is not installed",
+    &d,
+  ) {
+    return false
+  }
+  // `expiresOn` is in the time of the machine, without its zone. The number is there since version 2.54.
+  return take(&j, &s, d.text_of("accessToken"), d.number_of("expires_on") else 0, &to)
+}
+
+positional fn by_developer_cli(
+  j: &Jobs.Job,
+  s: &Setup,
+  want: &Credentials.Want,
+  tenant: [u8],
+  to: &Admissions.Grant,
+) -> bool {
+  let program = if s.program != "" then s.program else "azd"
+  let line = stack(Lists.List(u8))
+  for text in stack([program, " auth token --output json --no-prompt --scope ", want.scope]) {
+    j.room.push_all(&line, text)
+  }
+  if tenant != "" { for text in stack([" --tenant-id ", tenant]) { j.room.push_all(&line, text) } }
+  if want.claims != "" {
+    let room: &[u8] = j.room.zeros(Base64.encoded_length(length(want.claims), .plain))
+    j.room.push_all(&line, " --claims ")
+    j.room.push_all(&line, Base64.encode(bytes = want.claims, to = &room, form = .plain) else "")
+  }
+  let d = stack(JsonTexts.Document)
+  if not run(&j, &s, line.used(), "azd auth login", "it is not installed", &d) { return false }
+  return take(&j, &s, d.text_of("token"), Dates.read_rfc3339(text = d.text_of("expiresOn")) else 0, &to)
+}
+
+// Asks for the token, as text also where the module gives a secure string, and prints it with its last second.
+const script: [u8] = """
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$module = Import-Module Az.Accounts -MinimumVersion 2.2.0 -PassThru -ErrorAction SilentlyContinue
+if (-not $module) { [Console]::Out.Write('{"missing":"module"}'); exit 0 }
+$wanted = @{ ResourceUrl = '$RESOURCE'; WarningAction = 'Ignore' }
+if ('$TENANT') { $wanted['TenantId'] = '$TENANT' }
+if ($module.Version -ge [version]'2.17.0' -and $module.Version -lt [version]'5.0.0') { $wanted['AsSecureString'] = $true }
+$token = Get-AzAccessToken @wanted
+$text = $token.Token
+if ($text -is [System.Security.SecureString]) { $text = [System.Net.NetworkCredential]::new('', $text).Password }
+$until = [DateTimeOffset]::new($token.ExpiresOn.UtcDateTime, [TimeSpan]::Zero).ToUnixTimeSeconds()
+[Console]::Out.Write((ConvertTo-Json -Compress @{ token = $text; until = $until }))
+"""
+
+positional fn by_powershell(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8], to: &Admissions.Grant) -> bool {
+  let whole = stack(Lists.List(u8))
+  var rest: [u8] = script
+  // Both are of plain letters only, so nothing in them ends a quote.
+  while rest != "" bound 100 {
+    let at = Texts.find(text = rest, part = "'$") else length(rest)
+    j.room.push_all(&whole, rest[0..at] else "")
+    rest = rest[at..] else ""
+    if Texts.starts_with(text = rest, front = "'$RESOURCE'") {
+      for text in stack(["'", resource, "'"]) { j.room.push_all(&whole, text) }
+      rest = rest[11..] else ""
+    } else if Texts.starts_with(text = rest, front = "'$TENANT'") {
+      for text in stack(["'", tenant, "'"]) { j.room.push_all(&whole, text) }
+      rest = rest[9..] else ""
+    }
+  }
+  // `-EncodedCommand` takes Base64 of UTF-16.
+  let units: &[u8] = j.room.zeros(2 * u64(whole.count))
+  for i in 0..whole.count {
+    if let one = &units[2 * u64(i)..] { if length(one) > 0 { one[0] = whole.used()[i] else 0 } }
+  }
+  let room: &[u8] = j.room.zeros(Base64.encoded_length(length(units), .plain))
+  let encoded = Base64.encode(bytes = units, to = &room, form = .plain) else ""
+  let d = stack(JsonTexts.Document)
+  for i in 0..2 {
+    let program = if s.program != "" then s.program else if i == 0 then "pwsh" else "powershell"
+    let line = j.room.joined([program, " -NoProfile -NonInteractive -EncodedCommand ", encoded])
+    let is_run = run(&j, &s, line, "Connect-AzAccount", "PowerShell is not installed", &d)
+    if not is_run {
+      if j.why == .unavailable { continue }
+      return false
+    }
+    if d.text_of("missing") != "" {
+      let _ = j.fail(
+        .unavailable,
+        ["Azure PowerShell: the module `Az.Accounts` of version 2.2.0 or later is not installed"],
+      )
+      continue
+    }
+    return take(&j, &s, d.text_of("token"), d.number_of("until") else 0, &to)
+  }
+  return false
+}
+
+// Visual Studio writes down which programs give its tokens, the best first.
+positional fn by_visual_studio(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8], to: &Admissions.Grant) -> bool {
+  let folder = j.variable("LOCALAPPDATA")
+  let path = j.room.joined([folder, "\\.IdentityService\\AzureServiceAuth\\tokenprovider.json"])
+  let list = stack(JsonTexts.Document)
+  let text = j.file(path, 1 << 20) else ""
+  let is_front = Texts.starts_with(text = text, front = "\u{FEFF}")
+  if folder == "" or not list.read(text[if is_front then 3 else 0..] else "", &j.room) {
+    return j.fail(.unavailable, ["Visual Studio: no installation of it was found"])
+  }
+  let all = list.member(0, "TokenProviders")
+  var last: i64 = -1
+  for _ in 0..16 {
+    // The next one by its preference, the least number first.
+    var best = JsonTexts.nowhere
+    var least: i64 = greatest(i64)
+    var at = list.first_of(all)
+    while at != JsonTexts.nowhere bound 1024 {
+      let preference = i64(list.number_at(list.member(at, "Preference")) else 0) else 0
+      if preference > last and preference < least {
+        least = preference
+        best = at
+      }
+      at = list.next(all, at)
+    }
+    if best == JsonTexts.nowhere { break }
+    last = least
+    let program = list.text_at(list.member(best, "Path"))
+    if program == "" or any(for c in program { c == '"' or c == '%' or c < ' ' }) { continue }
+    let line = stack(Lists.List(u8))
+    for part in stack(["\"", program, "\""]) { j.room.push_all(&line, part) }
+    let words = list.member(best, "Arguments")
+    var word = list.first_of(words)
+    while word != JsonTexts.nowhere bound 64 {
+      let one = list.text_at(word)
+      if is_plain(one) { for part in stack([" ", one]) { j.room.push_all(&line, part) } }
+      word = list.next(words, word)
+    }
+    for part in stack([" --resource ", resource]) { j.room.push_all(&line, part) }
+    if tenant != "" { for part in stack([" --tenant ", tenant]) { j.room.push_all(&line, part) } }
+    let d = stack(JsonTexts.Document)
+    if not run(&j, &s, line.used(), "a sign-in in Visual Studio", "its token provider is not there", &d) { continue }
+    return take(&j, &s, d.text_of("access_token"), Dates.read_rfc3339(text = d.text_of("expires_on")) else 0, &to)
+  }
+  if j.why == .nothing { return j.fail(.unavailable, ["Visual Studio: no installation of it was found"]) }
+  return false
+}

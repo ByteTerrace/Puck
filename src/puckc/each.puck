@@ -492,6 +492,7 @@ positional fn do_round(r: &Run, m: &Shell.Shell, nth: u32) -> u32 {
     w.program = r.program
     w.arguments = m.room.joined([
       "check\0--each\0--worker\0", w.own, "\0--cores\0", "1\0", if r.json then "--json\0" else "",
+      if m.tries_web then "--web\0" else "",
       if m.shared == "" then "" else m.room.joined(["--kept-at\0", m.shared, "\0"])
     ])
     w.log = Os.open_append(path = address(m.room.joined([w.own, ".txt\0"])))

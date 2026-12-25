@@ -1,0 +1,147 @@
+/// Loops whose turns do one thing to several neighbours: the words of a `u256`, or the fields of a struct that are of
+/// one type. The compiler has them do it to one a turn, and then to a block of them (`Reeled`). Others look alike and
+/// may not go so: each field has a number of its own, two change places, or a row begins in the middle of an element of
+/// the other. Each is held against the same done element by element from the last to the first, where they do not
+/// overlap, and else against one that a `bound` keeps as it is.
+raw module LoopsOverNeighbours
+
+const most: u32 = 40
+
+struct Two { x: u64 y: u64 }
+struct Four { a: u32 b: u32 c: u32 d: u32 }
+struct Three { a: u16 b: u16 c: u16 }
+
+fn draw(to: &[u64], seed: u64) { for i in 0..length(to) { to[i] = rotl(wrap((seed ^ i) * 0x9E3779B97F4A7C15), 29) } }
+
+// ---- Wide numbers
+
+fn wide(how: u32 in 0..6, to: &[u256], a: [u256], x: u256) {
+  let n = min(length(to), length(a))
+  match how {
+    0 { for i in 0..n { to[i] = to[i] ^ a[i] } }
+    1 { for i in 0..n { to[i] = to[i] & ~a[i] } }
+    2 { for i in 0..n { to[i] = a[i] } }
+    3 { for i in 0..n { to[i] = ~to[i] | a[i] } }
+    4 { for i in 0..n { to[i] = to[i] ^ x } }
+    5 { for i in 0..n { to[i] = wrap(to[i] + a[i]) } }
+  }
+}
+fn one_wide(how: u32 in 0..6, to: u256, a: u256, x: u256) -> u256 {
+  return match how {
+    0 { to ^ a }
+    1 { to & ~a }
+    2 { a }
+    3 { ~to | a }
+    4 { to ^ x }
+    5 { wrap(to + a) }
+  }
+}
+
+property(how: u32 in 0..6, n: u32 in 0..=most, m: u32 in 0..=most, x: u256, seed: u64) {
+  let words = stack([u64; 8 * most])
+  draw(to = words, seed = seed)
+  let a = view_from_pointer(&[u256], address(words[0]), most)
+  let to = view_from_pointer(&[u256], address(words[4 * most]), most)
+  let was = stack([u256; most])
+  for i in 0..most { was[i] = to[i] }
+  wide(how = how, to = to[0..n], a = a[0..m], x = x)
+  all(for i in 0..most {
+    to[i] == (if i < min(n, m) then one_wide(how = how, to = was[i], a = a[i], x = x) else was[i])
+  })
+}
+
+// ---- Fields
+
+// Each turn asks whether it is to be left out, so nothing but one element after the other can come of it.
+fn twos(how: u32 in 0..8, to: &[Two], a: [Two], left_out: [bool]) {
+  for i in 0..min(length(to), length(a), length(left_out)) {
+    if left_out[i] { continue }
+    let own = to[i]
+    let other = a[i]
+    match how {
+      0 { to[i] = Two(x = wrap(own.x + other.x), y = wrap(own.y + other.y)) }
+      1 { to[i] = Two(x = other.y, y = other.x) }
+      2 { to[i] = Two(x = own.y, y = own.x) }
+      3 { to[i] = Two(x = own.x ^ 1, y = own.y ^ 2) }
+      4 { to[i] = Two(x = max(own.x, other.x), y = max(own.y, other.y)) }
+      5 { to[i] = Two(x = wrap(other.x + i), y = wrap(other.y + i)) }
+      6 { to[i] = Two(x = wrap(own.x + other.x), y = wrap(own.y + other.x)) }
+      7 { if i > 0 { to[i - 1] = Two(x = own.x ^ 7, y = own.y ^ 7) } }
+    }
+  }
+}
+fn twos_apart(how: u32 in 0..8, to: &[Two], a: [Two]) {
+  let n = min(length(to), length(a))
+  if how == 0 { for i in 0..n { to[i] = Two(x = wrap(to[i].x + a[i].x), y = wrap(to[i].y + a[i].y)) } }
+  if how == 1 { for i in 0..n { to[i] = Two(x = a[i].y, y = a[i].x) } }
+  if how == 2 { for i in 0..n { to[i] = Two(x = to[i].y, y = to[i].x) } }
+  if how == 3 { for i in 0..n { to[i] = Two(x = to[i].x ^ 1, y = to[i].y ^ 2) } }
+  if how == 4 { for i in 0..n { to[i] = Two(x = max(to[i].x, a[i].x), y = max(to[i].y, a[i].y)) } }
+  if how == 5 { for i in 0..n { to[i] = Two(x = wrap(a[i].x + i), y = wrap(a[i].y + i)) } }
+  if how == 6 { for i in 0..n { to[i] = Two(x = wrap(to[i].x + a[i].x), y = wrap(to[i].y + a[i].x)) } }
+  if how == 7 { for i in 1..n { to[i - 1] = Two(x = to[i].x ^ 7, y = to[i].y ^ 7) } }
+}
+
+// The second begins some words behind the first, or in front of it, also in the middle of an element.
+property(how: u32 in 0..8, n: u32 in 0..=most, near: u32 in 0..=5, far: bool, back: bool, turned: bool, seed: u64) {
+  let past = if far then near + 2 * most else near
+  let one = stack([u64; 8 * most])
+  let two = stack([u64; 8 * most])
+  draw(to = one, seed = seed)
+  draw(to = two, seed = seed)
+  let at = 8 * (if back then past else 0)
+  let from = 8 * (if back then 0 else past)
+  // From a drawn place of a table, so that nobody sees that both rows lie in one buffer.
+  let which: u32 = if turned then 1 else 0
+  let ones = stack([address(one[0]) + at, address(one[0]) + from, address(one[0]) + at])
+  let twos_at = stack([address(two[0]) + at, address(two[0]) + from, address(two[0]) + at])
+  twos_apart(
+    how = how,
+    to = view_from_pointer(&[Two], ones[which], n),
+    a = view_from_pointer([Two], ones[which + 1], n),
+  )
+  twos(
+    how = how,
+    to = view_from_pointer(&[Two], twos_at[which], n),
+    a = view_from_pointer([Two], twos_at[which + 1], n),
+    left_out = stack([bool; most])[0..n],
+  )
+  all(for i in 0..8 * most { one[i] == two[i] })
+}
+
+fn fours(to: &[Four], a: [Four], up: u32) {
+  for i in 0..min(length(to), length(a)) {
+    to[i] = Four(
+      a = wrap(to[i].a + wrap(a[i].a * 3)) ^ up,
+      b = wrap(to[i].b + wrap(a[i].b * 3)) ^ up,
+      c = wrap(to[i].c + wrap(a[i].c * 3)) ^ up,
+      d = wrap(to[i].d + wrap(a[i].d * 3)) ^ up,
+    )
+  }
+}
+fn threes(to: &[Three], a: [Three]) {
+  for i in 0..min(length(to), length(a)) {
+    to[i] = Three(a = wrap(to[i].a - a[i].a), b = wrap(to[i].b - a[i].b), c = wrap(to[i].c - a[i].c))
+  }
+}
+
+property(n: u32 in 0..=most, seed: u64, up: u32) {
+  let words = stack([u64; 4 * most])
+  draw(to = words, seed = seed)
+  let a = view_from_pointer(&[u32], address(words[0]), 4 * most)
+  let to = view_from_pointer(&[u32], address(words[2 * most]), 4 * most)
+  let was = stack([u32; 4 * most])
+  for i in 0..4 * most { was[i] = to[i] }
+  fours(to = view_from_pointer(&[Four], address(to[0]), n), a = view_from_pointer([Four], address(a[0]), most), up = up)
+  all(for i in 0..4 * most { to[i] == (if i < 4 * n then wrap(was[i] + wrap(a[i] * 3)) ^ up else was[i]) })
+}
+property(n: u32 in 0..=most, seed: u64) {
+  let words = stack([u64; 4 * most])
+  draw(to = words, seed = seed)
+  let a = view_from_pointer(&[u16], address(words[0]), 3 * most)
+  let to = view_from_pointer(&[u16], address(words[2 * most]), 3 * most)
+  let was = stack([u16; 3 * most])
+  for i in 0..3 * most { was[i] = to[i] }
+  threes(to = view_from_pointer(&[Three], address(to[0]), n), a = view_from_pointer([Three], address(a[0]), most))
+  all(for i in 0..3 * most { to[i] == (if i < 3 * n then wrap(was[i] - a[i]) else was[i]) })
+}

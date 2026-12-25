@@ -80,6 +80,67 @@ fn over_itself_slowly(row: &[u64; 6], at: u64 in 0..3, from: u64 in 0..3, flip: 
   }
 }
 
+// Two sums that go on from turn to turn, one word each, and what is left of both. The compiler keeps one carry in the carry
+// flag and the other one in the overflow flag, and counts the turns with neither.
+fn twice_over(x: [u64], y: [u64], to: &[u64]) -> u64 in 0..=2 {
+  var one = false
+  var two = false
+  for i in 0..min(length(x), length(y), length(to)) {
+    let s = add_carry(a = x[i], b = y[i], carry = one)
+    let t = add_carry(a = s.sum, b = to[i], carry = two)
+    to[i] = t.sum
+    one = s.carry
+    two = t.carry
+  }
+  return (if one then 1 else 0) + (if two then 1 else 0)
+}
+
+// The same where a turn has two words, and the first sum is a difference, for which there is no flag beside the carry.
+fn over_and_under(x: [u64], y: [u64], to: &[u64]) -> bool {
+  var one = false
+  var two = false
+  let pairs = min(length(x), length(y), length(to)) / 2
+  for i in 0..pairs {
+    let s = sub_borrow(a = x[2 * i], b = y[2 * i], borrow = one)
+    let u = sub_borrow(a = x[2 * i + 1], b = y[2 * i + 1], borrow = s.borrow)
+    let t = add_carry(a = s.difference, b = to[2 * i], carry = two)
+    let v = add_carry(a = u.difference, b = to[2 * i + 1], carry = t.carry)
+    to[2 * i] = t.sum
+    to[2 * i + 1] = v.sum
+    one = u.borrow
+    two = v.carry
+  }
+  return one != two
+}
+
+positional fn part(of: [u64], n: u32 in 0..=3) -> u256 in 0..1 << 192 {
+  var made: u256 in 0..1 << 192 = 0
+  for k in 0..n { made = made | (u256(of[k] else 0) << (64 * k)) }
+  return made
+}
+
+property(x: [u64; 4], y: [u64; 4], z: [u64; 4], n: u32 in 0..=3, ones: u32 in 0..16) {
+  let a = stack([u64; 4])
+  let b = stack([u64; 4])
+  let to = stack([u64; 4])
+  for k in 0..4 {
+    // Words of only ones have the carries go far.
+    a[k] = if (ones >> k) & 1 != 0 then greatest(u64) else x[k]
+    b[k] = y[k]
+    to[k] = z[k]
+  }
+  let whole = part(a, n) + part(b, n) + part(to, n)
+  let more = twice_over(x = a[0..n], y = b[0..n], to = &to[0..n])
+  part(to, n) + (u256(more) << (64 * n)) == whole
+}
+
+property(x: [u64; 4], y: [u64; 4], z: [u64; 4]) {
+  let to = stack([u64; 4])
+  for k in 0..4 { to[k] = z[k] }
+  let _ = over_and_under(x = x, y = y, to = &to)
+  row_number(to) == wrap(row_number(x) - row_number(y) + row_number(z))
+}
+
 property(a: [u64; 4], b: [u64; 4], c: [u64; 4], flip: u64) {
   let all = Four(flip, flip, flip, flip)
   number(turned_over(a = a, b = b, flip = flip)) == wrap(row_number(a) + (row_number(b) ^ number(all)))

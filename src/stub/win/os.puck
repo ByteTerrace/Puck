@@ -3,8 +3,10 @@
 /// module because OS calls take raw addresses.
 raw module Os
 import Bytes
+import Cpu
 import Faults
 import Gates
+import Pages
 import Texts
 import Utf16
 
@@ -462,10 +464,12 @@ export fn variable(name: ptr, to: &[u8; 1024]) -> [u8]? {
   return narrow(address(value), &to)
 }
 
-/// The functions that give and take memory, in the order in which `Pages.windows` takes them.
-export fn memory_functions(to: &[ptr; 4]) {
-  to[0] = symbol(library = "kernel32.dll", name = "VirtualAlloc")
-  to[1] = symbol(library = "kernel32.dll", name = "VirtualFree")
+/// Has [to] take memory from this system.
+export fn open_memory(to: &Pages.System) {
+  to.windows(
+    virtual_alloc = symbol(library = "kernel32.dll", name = "VirtualAlloc"),
+    virtual_free = symbol(library = "kernel32.dll", name = "VirtualFree"),
+  )
 }
 
 export fn create_dir(path: ptr) -> bool {
@@ -742,14 +746,11 @@ export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
 /// Has a helper know the code that was mapped since it last worked, which each thread sees here at once.
 export fn catch_up() { }
 
-/// Which code a browser runs. There is none, and the processor says that itself ([Cpu]).
-export fn isa_level() -> u32 { return 1 }
+/// Writes to [to] the functions with which a browser runs modules of WebAssembly beside this program. There is none.
+export fn browser(to: &[ptr; 2]) -> bool { return false }
 
-/// Has the browser run a module of WebAssembly, of which there is none: `0`.
-export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 { return 0 }
-
-/// Nothing to take away.
-export fn drop_module(module: u64) { }
+/// What this machine lacks to run programs of the engine, or an empty text. Runs on any x86-64 processor.
+export fn lacking() -> [u8] { return Cpu.missing_baseline_feature() }
 
 /// Starts a detached thread calling `start(given)` with a reserved stack of [stack] bytes. Returns `false` on failure.
 export fn thread(start: ptr, given: ptr, stack: u64) -> bool {

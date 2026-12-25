@@ -3,10 +3,11 @@
 /// orders them, which say where it goes to or comes from, and then its bytes. The module is raw because sockets take
 /// addresses.
 raw module LetterServing
+import Connections
 import Mails
 import Os
-import Sending
 import Texts
+import Views
 
 // What a page says that only it can know, and what the answer proves by it (§1.3).
 const guid: [u8] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -70,64 +71,39 @@ example {
   out == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
 }
 
-/// Whether [head] asks for a WebSocket.
-export positional fn is_asked(head: [u8]) -> bool { return header(head, "upgrade") == "websocket" }
-
-// The value of the header [name] of [head], or nothing.
-positional fn header(head: [u8], name: [u8]) -> [u8] {
-  let r = stack(Texts.Cursor(rest = head))
-  while length(r.rest) > 0 bound 256 {
-    let line = r.read_part('\n')
-    let colon = first_position(for c in line where c == ':') else { continue }
-    if colon != length(name) or not all(for i in 0..colon { (line[i] | 32) == name[i] or line[i] == name[i] }) {
-      continue
-    }
-    let value = line[colon + 1..]
-    let from = first_position(for c in value where c != ' ') else { return "" }
-    let end = first_position(for c in value where c == '\r') else length(value)
-    return value[from..end] else ""
-  }
-  return ""
-}
-
-example {
-  let head = "GET /mail?port=5029 HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nSec-WebSocket-Key: xy==\r\n"
-  is_asked(head) and header(head, "sec-websocket-key") == "xy==" and header(head, "host") == "a"
-  header(head, "origin") == ""
-}
-
-/// Answers [head], which asks for a WebSocket at [target], and carries letters until the page goes. A page of another
-/// place cannot use it: its browser says in `Origin` where it comes from. Returns nothing, or the status with which to
-/// refuse it (§4.2.2).
-export positional fn serve(socket: u64, head: [u8], target: [u8]) -> [u8] {
-  if header(head, "sec-websocket-version") != "13" { return "426 Upgrade Required\r\nSec-WebSocket-Version: 13" }
+/// Answers the request [h], which asks for a WebSocket, and carries letters until the page goes. A page of another
+/// place cannot use it: its browser says in `Origin` where it comes from. Returns 0, or the status with which to refuse
+/// it (§4.2.2).
+export positional fn serve(c: &Connections.Connection, h: &Connections.Head) -> u32 {
+  if (h.header("Sec-WebSocket-Version") else "") != "13" { return 426 }
   // 16 bytes in base 64.
-  if length(header(head, "sec-websocket-key")) != 24 { return "400 Bad Request" }
-  let forbidden = "403 Forbidden"
-  let origin = header(head, "origin")
+  let key = h.header("Sec-WebSocket-Key") else ""
+  if length(key) != 24 { return 400 }
+  let origin = h.header("Origin") else ""
+  let host = h.header("Host") else ""
   let here = stack(Texts.Writer(to = stack([u8; 256])))
   here.write("http://")
-  here.write(header(head, "host"))
-  if origin == "" or origin != here.shortened() or not is_near(header(head, "host")) { return forbidden }
-  let query = Texts.nth_part(target, '?', 1)
+  here.write(host)
+  if origin == "" or origin != here.shortened() or not is_near(host) { return 403 }
+  let query = Texts.nth_part(h.second, '?', 1)
   let near = Texts.ends_with(text = query, end = "&near")
   let port = Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(query, '=', 1), '&', 0)) else 0
-  if port == 0 or port > 65535 { return "400 Bad Request" }
+  if port == 0 or port > 65535 { return 400 }
   let place = stack(16)
   store(u16, place, 2)
   store(u16, place + 2, bswap(u16(port)))
   store(u32, place + 4, if near then bswap(0x7F000001u32) else 0)
   let letters = Os.open_letters(at = place)
-  if letters == 0 { return "503 Service Unavailable" }
+  if letters == 0 { return 503 }
   let answer = stack([u8; 28])
-  accepted(header(head, "sec-websocket-key"), answer)
+  accepted(key, answer)
   let w = stack(Texts.Writer(to = stack([u8; 256])))
   w.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ")
   w.write(answer)
   w.write("\r\n\r\n")
-  if Sending.send(socket, w.shortened()) { carry(socket, letters) }
+  if c.send(w.shortened()) { carry(&c, letters) }
   Os.close_socket(s = letters)
-  return ""
+  return 0
 }
 
 // The host of a browser on this machine. A name that somebody else gives to 127.0.0.1 is none.
@@ -270,24 +246,24 @@ const most: u64 = 4096
 // What has come of a message whose frames are not all there.
 struct Message { goes_on: bool = false count: u64 in 0..=most_message = 0 bytes: [u8; most_message] }
 
-positional fn send_control(socket: u64, kind: u8, bytes: [u8]) -> bool {
+positional fn send_control(c: &Connections.Connection, kind: u8, bytes: [u8]) -> bool {
   let w = stack(Texts.Writer(to = stack([u8; 135])))
   let front = stack([u8; 10])
   w.write(front[0..write_front(front, kind, min(length(bytes), 125))])
   w.write(bytes[0..125] else bytes)
-  return Sending.send(socket, w.shortened())
+  return c.send(w.shortened())
 }
 
 // Says why this end closes. The caller then ends the connection, and reads nothing more from it.
-positional fn end(socket: u64, code: u32 in 1000..5000) {
+positional fn end(c: &Connections.Connection, code: u32 in 1000..5000) {
   let bytes = stack([u8; 2])
   store(u16, bytes, bswap(u16(code)))
-  let _ = send_control(socket, close_frame, bytes)
+  let _ = send_control(&c, close_frame, bytes)
 }
 
 // Takes one whole frame, already without its mask. Returns the reason to end the connection, from 1000 on, or 0.
-positional fn take(socket: u64, letters: u64, m: &Message, f: Front, bytes: [u8]) -> u32 in 0..5000 {
-  if f.kind == ping_frame { return if send_control(socket, pong_frame, bytes) then 0 else goes_away }
+positional fn take(c: &Connections.Connection, letters: u64, m: &Message, f: Front, bytes: [u8]) -> u32 in 0..5000 {
+  if f.kind == ping_frame { return if send_control(&c, pong_frame, bytes) then 0 else goes_away }
   if f.kind == pong_frame { return 0 }
   if f.kind == text_frame { return wrong_type }
   // A message in parts begins with its kind, and all parts behind it have none.
@@ -309,9 +285,12 @@ positional fn take(socket: u64, letters: u64, m: &Message, f: Front, bytes: [u8]
   return 0
 }
 
-positional fn carry(socket: u64, letters: u64) {
+positional fn carry(c: &Connections.Connection, letters: u64) {
   let room = stack([u8; most])
-  var count: u64 in 0..=most = 0
+  // What came right behind the request.
+  let early: [u8] = c.buffer[c.at..c.filled] else ""
+  var count: u64 in 0..=most = min(length(early), most)
+  Views.copy(to = room, from = early[0..count])
   let from = stack(16)
   // A front, the address and the port, and the letter. One byte more than a letter has shows that this is none.
   let out = stack([u8; 10 + most_message + 1])
@@ -330,11 +309,11 @@ positional fn carry(socket: u64, letters: u64) {
       store(u16, out[14..16], load(u16, from + 2))
       let some = write_front(front, letter_frame, long)
       for i in 0..some { out[10 - some + i] = front[i] }
-      if not Sending.send(socket, out[10 - some..10 + long]) { return }
+      if not c.send(out[10 - some..10 + long]) { return }
     }
-    let is_there = Os.poll(s = socket, sends = false, milliseconds = 2) else { return }
+    let is_there = Os.poll(s = c.socket, sends = false, milliseconds = 2) else { return }
     if not is_there { continue }
-    let got = Os.receive(s = socket, to = &room[count..])
+    let got = Os.receive(s = c.socket, to = &room[count..])
     if got == 0 or (got < 0 and not Os.unfinished()) { return }
     if got > 0 { count = min(sat(count + u64(got)), most) }
     var at: u64 = 0
@@ -343,12 +322,12 @@ positional fn carry(socket: u64, letters: u64) {
       let f = read_front(rest)
       if f.reading == .waits { break }
       if f.reading == .wrong {
-        end(socket, breaks_rules)
+        end(&c, breaks_rules)
         return
       }
       // Nothing that is longer than this can be a letter, so it is not waited for.
       if f.long > most_message {
-        end(socket, too_long)
+        end(&c, too_long)
         return
       }
       let next = at + f.front + f.long
@@ -361,15 +340,15 @@ positional fn carry(socket: u64, letters: u64) {
         // The answer has the same reason, or none if there was none.
         let code = if length(bytes) >= 2 then u32(bswap(load(u16, bytes[0..2]))) else 0
         if length(bytes) == 0 {
-          let _ = send_control(socket, close_frame, "")
+          let _ = send_control(&c, close_frame, "")
         } else {
-          end(socket, if is_reason(code) then clamp(code, 1000, 4999) else breaks_rules)
+          end(&c, if is_reason(code) then clamp(code, 1000, 4999) else breaks_rules)
         }
         return
       }
-      let reason = take(socket, letters, &m, f, bytes)
+      let reason = take(&c, letters, &m, f, bytes)
       if reason != 0 {
-        end(socket, max(reason, 1000))
+        end(&c, max(reason, 1000))
         return
       }
       at = next
@@ -378,5 +357,5 @@ positional fn carry(socket: u64, letters: u64) {
     for i in 0..length(rest) { room[i] = rest[i] }
     count = length(rest)
   }
-  end(socket, goes_away)
+  end(&c, goes_away)
 }

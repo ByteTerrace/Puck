@@ -144,6 +144,7 @@ const lines = [
   "j$c t4 0F80+1 >?",
   "jmp t1 EB >",
   "jmp t4 E9 >",
+  "jrcxz t1 E3 >?",
   "call t4 E8 >*!",
   "call m8 FF/2 >*!",
   "ret - C3 >!",
@@ -191,8 +192,18 @@ const lines = [
   "cvtss2si r8,ms F3.0F2D lxW",
   "cvtsd2si r8,md F2.0F2D lxW",
   "ucomiss rs,ms 0F2E lx >!",
+  // They have an opcode in the middle of the families below, and [next_rows] only finds what shares their first one.
+  "cvtdq2ps rx,mx 0F5B lxyeb",
+  "cvtps2dq rx,mx 66.0F5B lxyeb",
   "$fss rs,vs,ms F3.0F58+1 lx",
   "$fsd rd,vd,md F2.0F58+1 lx",
+  "$fps rx,vx,mx 0F58+1 lxyeb",
+  "$fpd rx,vx,mx 66.0F58+1 lxyEb",
+  "sqrtps rx,mx 0F51 lxyeb",
+  "sqrtpd rx,mx 66.0F51 lxyEb",
+  "cvtudq2ps rx,mx F2.0F7A eb",
+  "cvtuqq2pd rx,mx F3.0F7A eWb",
+  "cvttpd2uqq rx,mx 66.0F78 eWb",
   "sqrtss rs,vs,ms F3.0F51 lx",
   "sqrtsd rd,vd,md F2.0F51 lx",
   "xorps rx,vx,mx 0F57 lxye",
@@ -254,6 +265,8 @@ const lines = [
   "pmuludq rx,vx,mx 66.0FF4 lxyEb",
   "pmullq rx,vx,mx 66.0F3840 eWb",
   "pmuldq rx,vx,mx 66.0F3828 lxyEb",
+  "pmulhuw rx,vx,mx 66.0FE4 lxye",
+  "pmulhw rx,vx,mx 66.0FE5 lxye",
   "pmaddwd rx,vx,mx 66.0FF5 lxye",
   "psadbw rx,vx,mx 66.0FF6 lxye",
   "pabsb rx,mx 66.0F381C lxye",
@@ -788,6 +801,7 @@ const arithmetic: u128 = letters("$a")
 const shifts: u128 = letters("$s")
 const jump: u128 = letters("jmp")
 const jump_if: u128 = letters("j$c")
+const jump_at_none: u128 = letters("jrcxz")
 const call: u128 = letters("call")
 const returns: u128 = letters("ret")
 const breakpoint: u128 = letters("int3")
@@ -796,12 +810,15 @@ const undefined: u128 = letters("ud1")
 positional fn name_of(i: Step) -> u128 { return rows[min(i.row, length(rows) - 1)].name }
 
 /// Whether [of] is a jump that is not taken where its condition does not hold.
-export fn is_conditional(of: Step) -> bool { return name_of(of) == jump_if }
+export fn is_conditional(of: Step) -> bool {
+  let name = name_of(of)
+  return name == jump_if or name == jump_at_none
+}
 
 /// Whether [of] goes to another place in the code, always or under a condition.
 export fn is_jump(of: Step) -> bool {
   let name = name_of(of)
-  return name == jump or name == jump_if
+  return name == jump or name == jump_if or name == jump_at_none
 }
 
 /// Whether [of] calls a function, by its place or through a register or memory.

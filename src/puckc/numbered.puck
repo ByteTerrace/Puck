@@ -15,6 +15,7 @@ import Sorts
 import Spans
 import Stores
 import Symbols
+import Systems
 import Texts
 import Uses
 import Views
@@ -118,7 +119,7 @@ positional fn compile(
 ) -> bool {
   let r = &a.table.room
   let w = stack(Images.Work)
-  if not w.open(by = &m.system, system = if Shell.system == "win" then .windows else .linux) { return false }
+  if not w.open(by = &m.system, system = Systems.own) { return false }
   w.begin(name)
   w.add(&own, true, [])
   let roots = stack(Lists.List([u8]))

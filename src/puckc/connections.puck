@@ -1,8 +1,9 @@
 /// One HTTP/1.1 connection (RFC 9112), for a server and for a client: a head at a time, and bodies by their
-/// `Content-Length` (`spec/channel.md` §1). Every call waits for as long as it takes, but no other end that has been
-/// silent for [patience] keeps a thread. The module is raw because sockets take addresses.
+/// `Content-Length` (`spec/channel.md` §1). The server of a channel and that of a page answer over it. Every call waits
+/// for as long as it takes, but no other end that has been silent for [patience] keeps a thread. The module is raw
+/// because sockets take addresses.
 raw module Connections
-import Http
+import Lists
 import Os
 import Shell
 import Texts
@@ -43,11 +44,10 @@ export struct Head {
   is_request: bool
 }
 
-/// Connects to [server], `a.b.c.d:port`. Returns `false` if it cannot.
-export positional fn open(c: &Connection, server: [u8]) -> bool {
-  let to = Http.endpoint(server = server) else { return false }
+/// Connects to [ipv4] and [port]. Returns `false` if it cannot.
+export positional fn open(c: &Connection, ipv4: u32, port: u32 in 0..=65535) -> bool {
   let place = stack(16)
-  write_place(place, to.ipv4, to.port)
+  write_place(place, ipv4, port)
   let socket = Os.open_socket()
   if socket == 0 { return false }
   c.take(socket)
@@ -58,11 +58,37 @@ export positional fn open(c: &Connection, server: [u8]) -> bool {
   return false
 }
 
-/// Writes a `sockaddr_in` to the 16 bytes at [to].
-export positional fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
+// Writes a `sockaddr_in` to the 16 bytes at [to].
+positional fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
   store(u16, to, 2)      // AF_INET
   store(u16, to + 2, bswap(u16(port)))
   store(u32, to + 4, bswap(ipv4))
+}
+
+/// A socket that listens, and the port that it got.
+export struct Door { socket: u64 port: u32 }
+
+/// Listens at [ipv4] and [port], or at a port that is free for 0. Returns `none` if it cannot.
+export positional fn listen(ipv4: u32, port: u32 in 0..=65535) -> Door? {
+  let at = stack(16)
+  write_place(at, ipv4, port)
+  let socket = Os.listen(at = at)
+  if socket == 0 { return none }
+  return Door(socket = socket, port = bswap(load(u16, at + 2)))
+}
+
+/// Has each who comes to the [socket] of a door answered by the function [converse], a `fn(socket: ptr) -> u32`, on a
+/// thread of its own with [stack] bytes. Returns once the end was asked for, if the program listens for that
+/// (`Os.listen_quit`), and else never.
+export positional fn answer_all(socket: u64, converse: ptr, stack: u64) {
+  while Os.times_asked() == 0 unbounded {
+    let _ = Os.poll(s = socket, sends = false, milliseconds = 200)
+    while true unbounded {
+      let one = Os.accept(s = socket)
+      if one == 0 { break }
+      if not Os.thread(start = converse, given = ptr(one), stack = stack) { Os.close_socket(s = one) }
+    }
+  }
 }
 
 /// Begins with a [socket] that is connected already.
@@ -112,6 +138,49 @@ export positional fn send(c: &Connection, bytes: [u8]) -> bool {
     }
   }
   return true
+}
+
+positional fn reason(status: u32) -> [u8] {
+  return if status == 200 then "OK"
+      else if status == 201 then "Created"
+      else if status == 204 then "No Content"
+      else if status == 206 then "Partial Content"
+      else if status == 304 then "Not Modified"
+      else if status == 400 then "Bad Request"
+      else if status == 403 then "Forbidden"
+      else if status == 404 then "Not Found"
+      else if status == 405 then "Method Not Allowed"
+      else if status == 409 then "Conflict"
+      else if status == 411 then "Length Required"
+      else if status == 412 then "Precondition Failed"
+      else if status == 413 then "Content Too Large"
+      else if status == 416 then "Range Not Satisfiable"
+      else if status == 422 then "Unprocessable Content"
+      else if status == 426 then "Upgrade Required"
+      else if status == 428 then "Precondition Required"
+      else if status == 431 then "Request Header Fields Too Large"
+      else if status == 501 then "Not Implemented"
+      else if status == 503 then "Service Unavailable"
+      else "Internal Server Error"
+}
+
+/// Sends the head of an answer: its [status], the lines [headers], each with its end, and the length of the body unless
+/// that is none. The head is put together in room of [m].
+export positional fn send_head(c: &Connection, m: &Shell.Shell, status: u32, headers: [u8], bytes: u64?) -> bool {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, "HTTP/1.1 ")
+  m.room.push_number(&to, status)
+  m.room.push_all(&to, " ")
+  m.room.push_all(&to, reason(status))
+  m.room.push_all(&to, "\r\n")
+  m.room.push_all(&to, headers)
+  if let n = bytes {
+    m.room.push_all(&to, "Content-Length: ")
+    m.room.push_number(&to, n)
+    m.room.push_all(&to, "\r\n")
+  }
+  m.room.push_all(&to, "\r\n")
+  return c.send(to.used())
 }
 
 // Reads more behind what the buffer has.
