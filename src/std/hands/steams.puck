@@ -280,6 +280,8 @@ export positional fn wants(d: &Pads.Device, now: u64, out: &[u8; 128]) -> Pads.W
     match d.step {
       1 { return command(&d, &out, clear_keys, []) }
       2 {
+        // Only the first one has more to say in the beginning.
+        if d.family != .steam { d.step = 4 }
         d.due = if is_deck then wrap(now + 1000000000) else 0
         if is_deck {
           // A press that no thumb has keeps the pads from clicking by themselves.
@@ -292,16 +294,13 @@ export positional fn wants(d: &Pads.Device, now: u64, out: &[u8; 128]) -> Pads.W
           air_format, 2, 0, left_mouse, 7, 0, right_mouse, 7, 0, smooth, 0, 0, sensors, 0x18, 0
         ])
       }
-      3 { if d.family == .steam { return command(&d, &out, attributes, []) } }
+      3 { return command(&d, &out, attributes, []) }
       4 {
         // How often it tells is one of its attributes.
-        if d.family == .steam {
-          out[0] = 0
-          return .ask(65)
-        }
+        out[0] = 0
+        return .ask(65)
       }
     }
-    return .nothing
   }
   // The keyboard and the mouse of a Deck come back by themselves, so that a game that fell leaves a desktop that works.
   if is_deck and d.scope == .all and now >= d.due and d.flags & asks_motion == 0 {

@@ -13,6 +13,7 @@ import Feels
 import Pads
 import Steams
 import Switches
+import Texts
 
 /// Begins with a device that was opened. [number] is the one by which the stream knows it ([Pads.number_of]).
 export positional fn begin(
@@ -127,4 +128,404 @@ export positional fn farewell(d: &Pads.Device, nth: u32, out: &[u8; 128]) -> Pad
     steam, triton, deck { Steams.farewell(&d, nth, &out) }
     else { .nothing }
   }
+}
+
+// ---- Tried, with reports and commands as the drivers of Linux and SDL have them. None was recorded from a device.
+
+struct Trial { ring: Devices.Ring state: Devices.Connected d: Pads.Device now: u64 = 0 out: [u8; 128] }
+fn begins(t: &Trial, vendor: u16, product: u16, is_bluetooth: bool, scope: Pads.Scope) {
+  t.ring.open(0)
+  t.now = 1000000000
+  begin(&t.d, vendor, product, is_bluetooth, scope, 9)
+}
+// Hands over a report, and has the stream taken.
+positional fn told(t: &Trial, bytes: [u8]) {
+  hear(&t.d, &t.ring, bytes, t.ring.time_at(t.now), t.now)
+  let _ = t.ring.take(&t.state)
+}
+positional fn waits(t: &Trial, ms: u64 in 0..=10000) { wrap(t.now += ms * 1000000) }
+// The next thing that the device is told, as text in hexadecimal digits: how, and the first [count] bytes. An answer to a
+// question is never given.
+positional fn next(t: &Trial, count: u64 in 0..=32, room: &[u8; 72]) -> [u8] {
+  let want = wants(&t.d, t.now, &t.out)
+  let w = stack(Texts.Writer(to = room))
+  match want {
+    nothing { return "" }
+    write(n) { w.write(if n >= count then "w " else "short ") }
+    set(n) { w.write(if n >= count then "s " else "short ") }
+    ask(n) { w.write(if n >= count then "a " else "short ") }
+  }
+  w.write_hex(t.out[0..count])
+  return w.written() else "long"
+}
+
+// A whole report of a cable: cross, Options and mute, and one finger in the lower right corner. The bits of an Edge say
+// nothing on another pad.
+example {
+  let t = stack(Trial)
+  let room = stack([u8; 72])
+  t.begins(vendor = Families.sony, product = 0x0CE6, is_bluetooth = false, scope = .all)
+  let report = stack([u8; 64])
+  report[0] = 1
+  for k in 1..5 { report[k] = 128 }
+  report[8] = 0x28
+  report[9] = 0x20
+  report[10] = 0xF4
+  report[33] = 0x80
+  report[37] = 0x05
+  report[38] = 0x7F
+  report[39] = 0x77
+  report[40] = 0x43
+  report[53] = 0x15
+  t.told(report)
+  let slot = &t.state.entries[0]
+  slot.is_here and slot.buttons == .south | .start | .mute and slot.power == .charging and slot.charge == 55
+  slot.contacts.all[0].id == 1 and slot.contacts.all[0].x == 65535 and slot.contacts.all[0].y == 65535
+  slot.contacts.all[1].sort == .none
+  // Nothing but a whole one counts.
+  report[8] = 0x48
+  t.told(report[0..10])
+  slot.buttons & .east == .none
+  // What it is told: its calibration is asked for 12 times, its firmware and its address, then its light ends, and then
+  // all that it does. The mute lamp is on, since the button was pressed.
+  for k in 0..12 {
+    t.next(1, &room) == "a 05"
+    answer(&t.d, "", t.now)
+    t.next(1, &room) == "" or k == 11
+    t.waits(30)
+  }
+  t.next(1, &room) == "a 20"
+  answer(&t.d, "", t.now)
+  t.waits(30)
+  t.next(1, &room) == "a 09"
+  answer(&t.d, "", t.now)
+  t.next(3, &room) == "w 020008" and t.out[39] == 2 and t.out[42] == 2
+  t.next(3, &room) == "w 020e17"
+  t.out[9] == 1 and t.out[10] == 0x10 and t.out[11] == 0x05 and t.out[22] == 0x05 and t.out[39] == 4 and t.out[44] == 0x24
+  t.next(1, &room) == ""
+  // It rumbles, and no sooner than 30 ms later.
+  feel(&t.d, Feels.Feel(low = 255, high = 16, light = 0x102030), 1)
+  t.next(1, &room) == ""
+  t.waits(30)
+  t.next(5, &room) == "w 020e1710ff" and t.out[44] == 0x2A and t.out[45] == 0x10 and t.out[47] == 0x30
+}
+
+// Bluetooth: a report whose checksum is wrong is none. The short one that comes first has no more than the controls.
+example {
+  let t = stack(Trial)
+  let room = stack([u8; 72])
+  t.begins(vendor = Families.sony, product = 0x0CE6, is_bluetooth = true, scope = .all)
+  t.told([0x01, 0x80, 0x80, 0x80, 0x80, 0x88, 0x00, 0x00, 0xFF, 0x00])
+  let slot = &t.state.entries[0]
+  slot.buttons == .north | .left_trigger and slot.triggers[0] == 32767 and slot.power == .unknown
+  let report = stack([u8; 78])
+  report[0] = 0x31
+  report[9] = 0x08
+  report[54] = 0x2A
+  t.told(report)
+  slot.power == .unknown
+  // As zlib works it out for 0xA1 and the 74 bytes.
+  store(u32, &report[74..78], 0x8D01231E)
+  t.told(report)
+  slot.power == .charged and slot.charge == 100
+  t.d.step = 3
+  t.next(3, &room) == "w 310010" and t.out[4] == 8
+  t.next(3, &room) == "w 311010"
+}
+
+// What the factory measured: a bias of 100 along x, and 1/12 of a degree in a second for each step. 1,300 then are 100
+// degrees in a second.
+example {
+  let t = stack(Trial)
+  t.begins(vendor = Families.sony, product = 0x0CE6, is_bluetooth = false, scope = .all)
+  let own = stack([u8; 41])
+  own[0] = 0x05
+  store(i16, &own[1..3], 100)
+  for k in 0..3 {
+    store(i16, &own[7 + k * 4..][0..2], 6144)
+    store(i16, &own[9 + k * 4..][0..2], -6144)
+    store(i16, &own[23 + k * 4..][0..2], 8192)
+    store(i16, &own[25 + k * 4..][0..2], -8192)
+  }
+  store(i16, &own[19..21], 512)
+  store(i16, &own[21..23], 512)
+  answer(&t.d, own, t.now)
+  t.d.step == 1
+  let report = stack([u8; 64])
+  report[0] = 1
+  report[8] = 8
+  store(i16, &report[16..18], 1300)
+  store(i16, &report[24..26], 8192)
+  for k in 0u32..26 {
+    store(u32, &report[28..32], k * 12000)
+    t.told(report)
+    t.waits(4)
+  }
+  // A tenth of a second at 100 degrees in a second.
+  let desk = t.state.desk_of(player = 0, now = 0, moves = true)
+  abs(desk.motion.turned.x - 0.02777) < 0.0002 and abs(desk.motion.pull.y - 1) < 0.001
+  // One that no pad can have changes nothing.
+  t.d.step = 0
+  store(i16, &own[19..21], 5000)
+  let was = t.d.numbers[3]
+  answer(&t.d, own, t.now)
+  t.d.numbers[3] == was
+}
+
+// The pad of Nintendo on a cable, with every answer that it gives: the handshake, who it is, its sticks and sensors, its
+// lamps. The player has set the left stick anew.
+example {
+  let t = stack(Trial)
+  let room = stack([u8; 72])
+  t.begins(vendor = Families.nintendo, product = 0x2009, is_bluetooth = false, scope = .all)
+  for code in 1u8..=3 {
+    t.next(2, &room) != ""
+    t.out[0] == 0x80 and t.out[1] == code
+    t.told([0x81, code])
+    t.waits(20)
+  }
+  t.next(2, &room) == "w 8002"
+  // Without an answer it is said again, after a while.
+  t.waits(100)
+  t.next(2, &room) == ""
+  t.waits(100)
+  t.next(2, &room) == "w 8002"
+  t.told([0x81, 0x02])
+  t.waits(20)
+  t.next(2, &room) == "w 8004"
+  let reply = stack([u8; 64])
+  reply[0] = 0x21
+  reply[13] = 0x90
+  var asked: u32 = 0
+  while t.d.step < 18 bound 40 else { return false } {
+    t.waits(20)
+    if t.next(12, &room) == "" { return false }
+    if t.out[0] == 0x80 { break }
+    t.out[0] == 1 and load(u32, t.out[2..6]) == 0x40400100
+    asked += 1
+    for k in 14..64 { reply[k] = 0xFF }
+    reply[14] = t.out[10]
+    if t.out[10] == 0x10 {
+      for k in 0..5 { reply[15 + k] = t.out[11 + k] }
+      // Magic, then above, middle and below of x and y: 1,000 steps each way from 2,000.
+      if load(u32, t.out[11..15]) == 0x8010 {
+        for k in 0..11 { reply[20 + k] = own_stick[k] }
+      }
+    }
+    t.told(reply)
+  }
+  asked == 12 and t.d.numbers[0] == 2000 and t.d.numbers[2] == 1000 and t.d.numbers[4] == 1000
+  // The right stick had nothing that can be, and keeps the usual way.
+  t.d.numbers[6] == 2048 and t.d.numbers[8] == 1800
+  let report = stack([u8; 49])
+  report[0] = 0x30
+  report[2] = 0x91
+  report[3] = 0x80
+  report[4] = 0x30
+  report[5] = 0x02
+  // The left stick at 3,000 and 1,000: all the way to the right and down.
+  report[6] = 0xB8
+  report[7] = 0x8B
+  report[8] = 0x3E
+  t.told(report)
+  let slot = &t.state.entries[0]
+  slot.buttons == .capture | .guide | .up | .right_trigger and slot.power == .charging and slot.charge == 100
+  slot.sticks[0] == 0x7FFF7FFF
+  // An answer has the same controls, and no battery changes a stick.
+  report[0] = 0x21
+  report[2] = 0x81
+  t.told(report[0..13])
+  slot.power == .charged and slot.sticks[0] == 0x7FFF7FFF
+}
+const own_stick: [u8] = [0xB2, 0xA1, 0xE8, 0x83, 0x3E, 0xD0, 0x07, 0x7D, 0xE8, 0x83, 0x3E]
+
+// By air it needs no handshake, and hears of nothing sooner than 60 ms after the last.
+example {
+  let t = stack(Trial)
+  let room = stack([u8; 72])
+  t.begins(vendor = Families.nintendo, product = 0x2009, is_bluetooth = true, scope = .all)
+  t.next(11, &room) == "w 0100000140400001404002"
+  t.waits(59)
+  t.next(1, &room) == ""
+  // A pad that answers nothing at all is opened again.
+  for k in 0..500 {
+    t.waits(60)
+    let _ = t.next(1, &room)
+  }
+  t.d.is_lost
+}
+
+// The controller of 2015 tells its left touchpad and its stick in one place, by turns while both are used.
+example {
+  let t = stack(Trial)
+  let room = stack([u8; 72])
+  t.begins(vendor = Families.valve, product = 0x1102, is_bluetooth = false, scope = .all)
+  let report = stack([u8; 64])
+  report[0] = 1
+  report[2] = 1
+  report[3] = 60
+  report[4] = 1
+  report[10] = 0x08
+  t.told(report)
+  let slot = &t.state.entries[0]
+  slot.contacts.all[0].sort == .left_pad and slot.sticks[0] == 0
+  report[4] = 2
+  report[10] = 0x80
+  store(i16, &report[16..18], 32767)
+  t.told(report)
+  slot.sticks[0] == 32767 and slot.contacts.all[0].sort == .left_pad and not slot.contacts.all[0].ended
+  // Nobody touches the pad, so older firmware means the stick when it says that this was pressed.
+  report[4] = 3
+  report[10] = 0x02
+  t.told(report)
+  slot.buttons == .left_stick and slot.contacts.all[0].ended
+  // Its battery comes in a report of its own.
+  let status = stack([u8; 64])
+  status[0] = 1
+  status[2] = 4
+  status[14] = 77
+  t.told(status)
+  slot.charge == 77 and slot.power == .battery and slot.buttons == .left_stick
+  // What it is told in the beginning, and what the motors of its touchpads play.
+  t.next(3, &room) == "s 008100"
+  t.next(18, &room) == "s 00870f310200070700080700180000301800"
+  t.next(3, &room) == "s 008300"
+  t.next(1, &room) == "a 00"
+  answer(&t.d, [0, 0x83, 10, 1, 2, 0, 0, 0, 11, 0x88, 0x13, 0, 0], t.now)
+  t.d.period == 5000
+  t.waits(50)
+  t.next(6, &room) == "s 0087032d0000"
+  feel(&t.d, Feels.Feel(low = 128), 0)
+  // 128 of 255 of 1,300 microseconds on, the rest off, 47 times.
+  t.next(11, &room) == "s 008f08018c0288022f0000"
+}
+
+// A receiver says who comes and goes, and is nobody until somebody does.
+example {
+  let t = stack(Trial)
+  t.begins(vendor = Families.valve, product = 0x1142, is_bluetooth = false, scope = .all)
+  t.told([0x01, 0x00, 0x03, 0x01, 0x02])
+  not t.state.entries[0].is_here and not t.d.has_left
+  t.told([0x01, 0x00, 0x03, 0x01, 0x01])
+  t.d.has_left
+  t.begins(vendor = Families.valve, product = 0x1304, is_bluetooth = false, scope = .all)
+  t.told([0x46, 0x02])
+  not t.d.has_left
+  // What the puck of the receiver tells twice in a second says nothing that is known.
+  t.told([0x7B, 0x02, 60, 1])
+  t.told([0x43, 0x02, 60])
+  not t.d.has_state
+  t.told([0x79, 0x01])
+  t.d.has_left
+}
+
+// That of 2026 has its touchpads two bytes later in one of its reports, and tells how hard they are pressed.
+example {
+  let t = stack(Trial)
+  let room = stack([u8; 72])
+  t.begins(vendor = Families.valve, product = 0x1302, is_bluetooth = false, scope = .all)
+  let report = stack([u8; 64])
+  report[0] = 0x42
+  report[4] = 0x20                       // The right touchpad is touched.
+  store(i16, &report[24..26], 16384)
+  store(u16, &report[28..30], 16384)
+  t.told(report)
+  let one = &t.state.entries[0].contacts.all[0]
+  one.sort == .right_pad and one.x == 49152 and one.force == 32768
+  report[0] = 0x47
+  store(u32, &report[24..28], 0)
+  store(i16, &report[26..28], 16384)
+  store(u16, &report[28..30], 0)
+  store(u16, &report[30..32], 32768)
+  t.told(report)
+  one.x == 49152 and one.force == 65535
+  t.told([0x43, 0x02, 60])
+  t.state.entries[0].charge == 60 and t.state.entries[0].power == .charging
+  // Its keyboard and the watchdog that would bring that back go together.
+  t.next(3, &room) == "s 018100"
+  t.next(12, &room) == "s 018709090000470000301800"
+  t.next(1, &room) == "w 80"
+  feel(&t.d, Feels.Feel(
+    low = 255,
+    left_tap = Feels.Tap(turn = 1, play = .pulses, first = 400, second = 100, count = 3),
+    right_tap = Feels.Tap(turn = 1, play = .click, gain = -6),
+  ), 0)
+  t.next(8, &room) == "w 8101900164000300"
+  t.next(4, &room) == "w 820202fa"
+  t.next(1, &room) == ""
+  t.waits(30)
+  t.next(9, &room) == "w 80000000ffff000000"
+  // Its motors stop after 50 ms unless they are told again.
+  t.waits(40)
+  t.next(9, &room) == "w 80000000ffff000000"
+  let out = stack([u8; 128])
+  farewell(&t.d, 0, &out) == .set(64) and out[0..3] == stack([1u8, 0x85, 0])
+  farewell(&t.d, 1, &out) == .set(64) and out[1] == 0x8E and farewell(&t.d, 2, &out) == .nothing
+}
+
+// A Steam Deck: the keyboard and the mouse that it plays end, stay away as long as somebody says so each second, and
+// come back in the end. Rumbling and pulses are commands too.
+example {
+  let t = stack(Trial)
+  let room = stack([u8; 72])
+  t.begins(vendor = Families.valve, product = 0x1205, is_bluetooth = false, scope = .all)
+  t.next(3, &room) == "s 008100"
+  t.next(21, &room) == "s 00871218000007070008070034ffff35ffff301800"
+  t.next(1, &room) == ""
+  t.waits(999)
+  t.next(1, &room) == ""
+  t.waits(1)
+  t.next(3, &room) == "s 008100"
+  t.next(6, &room) == "s 008703080700"
+  t.next(1, &room) == ""
+  feel(&t.d, Feels.Feel(low = 128, high = 255, right_tap = Feels.Tap(turn = 1, play = .pulses, gain = -3, first = 0x304, second = 0x102, count = 7)), 0)
+  t.next(11, &room) == "s 008f0800040302010700fd"
+  t.waits(50)
+  t.next(12, &room) == "s 00eb090000008080ffff0200"
+}
+
+// With Steam behind it, its sensors are asked for at once and then every four seconds, and nothing else is written but a
+// pulse. Its buttons are for Steam, and what it feels is for us.
+example {
+  let t = stack(Trial)
+  let room = stack([u8; 72])
+  t.begins(vendor = Families.valve, product = 0x1205, is_bluetooth = false, scope = .shared)
+  let report = stack([u8; 64])
+  report[0] = 1
+  report[2] = 9
+  report[8] = 0x80
+  var asked: u32 = 0
+  for k in 1u32..=2500 {
+    store(u32, &report[4..8], k)
+    t.told(report)
+    t.waits(4)
+    feel(&t.d, Feels.Feel(low = u8(k & 255)), 0)
+    let said = t.next(6, &room)
+    if said != "" {
+      said == "s 008703301800"
+      asked += 1
+    }
+  }
+  asked == 3 and not t.state.entries[0].is_here
+  let out = stack([u8; 128])
+  farewell(&t.d, 0, &out) == .nothing
+}
+
+// Bytes that say nothing never do more than that, whatever they are and however many.
+property(bytes: [u8], which: u32 in 0..5, id: u8, air: bool) {
+  let t = stack(Trial)
+  let products = stack([0x0CE6u16, 0x2009, 0x1102, 0x1302, 0x1205])
+  let vendors = stack([Families.sony, Families.nintendo, Families.valve, Families.valve, Families.valve])
+  t.begins(vendor = vendors[which], product = products[which], is_bluetooth = air, scope = .all)
+  let own = stack([u8; 80])
+  for i in 0..80 { own[i] = if length(bytes) == 0 then 0 else bytes[i % length(bytes)] }
+  own[0] = id
+  t.told(own)
+  t.told(own[0..min(length(bytes), 80)])
+  answer(&t.d, own, t.now)
+  for k in 0..20 {
+    let _ = wants(&t.d, t.now, &t.out)
+    t.waits(30)
+  }
+  all(for k in 0..4 { t.state.entries[k].charge <= 100 })
 }
