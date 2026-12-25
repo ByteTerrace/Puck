@@ -158,15 +158,26 @@ const lines: [Line] = [
     false,
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
+  ("page", false, "puckc page [--out <dir>] [--serve] [--made] [--port <n>]"),
   (
     "page",
     false,
-    "puckc page [--out <dir>]                  Write a page for a server of files under <dir>, else out/page: the"
+    "                                          Write a page of the web under <dir>, else out/page, that plays the"
   ),
   (
     "page",
     false,
-    "                                          compiler as WebAssembly, which compiles and plays the worlds there."
+    "                                          worlds of the checkout and has this compiler for who changes them."
+  ),
+  (
+    "page",
+    false,
+    "                                          --serve gives it to browsers of this machine at 127.0.0.1, port 8080"
+  ),
+  (
+    "page",
+    false,
+    "                                          or <n>, until Ctrl+C. --made serves what is there already."
   ),
   ("link", false, "puckc link <path>... --platform windows|linux|web [--out <file>] [--subsystem gui|console]"),
   ("link", false, "           [--upper] [--reference <dir>]"),

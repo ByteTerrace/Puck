@@ -1414,10 +1414,10 @@ positional fn node(w: &Work) {
     let at = own_span(&w.tree, platform, .Name, 1)
     w.tell(.W009, at, "Unknown platform `{}`", [])
     w.offer(
-      Spellings.nearest(system, "windows linux"),
+      Spellings.nearest(system, "windows linux web"),
       at,
       at,
-      "\nhelp: Use `os windows` or `os linux`.\nplaceholder: windows",
+      "\nhelp: Use `os windows`, `os linux` or `os web`.\nplaceholder: windows",
     )
   }
   w.rate()

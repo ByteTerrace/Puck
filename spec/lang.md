@@ -900,7 +900,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 
 ## 7. Nodes
 
-A [node](../src/node/scheduler.puck) declares `os` (`windows`/`linux`), an `entry` instance exporting [`run`](abi.md#entry-points) (its second parameter can be `&State`), and module instances without inputs, ticks, or passes.
+A [node](../src/node/scheduler.puck) declares `os` (`windows`/`linux`/`web`), an `entry` instance exporting [`run`](abi.md#entry-points) (its second parameter can be `&State`), and module instances without inputs, ticks, or passes.
 `worlds` caps concurrent worlds. `retiring` limits admission during reclamation.
 The [required pools](../src/compiler/worlds.puck) are `code`, `gpu`, `scratch`,
 `staging` and `worlds`. See [pool lifetimes](budget.md#5-node-pools-and-admission)

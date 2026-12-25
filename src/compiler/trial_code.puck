@@ -43,6 +43,7 @@ import Stores
 import Texts
 import Views
 import Wasm
+import WasmDepths
 import WasmReader
 import Weighed
 
@@ -403,7 +404,15 @@ positional fn place_web(c: &Code, told: &Texts.Writer) -> bool {
     return false
   }
   w.turns = base + w.written.turns_at
-  for k in 0..count { offsets[k] = wrap(u32(to[k] else 0) + 1) else { break } }
+  let m = &w.merge.to
+  for k in 0..count {
+    let name = w.blocks.get(k) else { break }
+    let row = first_position(for f in m.functions.used() where f.name == name) else { continue }
+    // What lies behind an address is not known, and mostly little.
+    let kept = (w.written.needs[row] else WasmDepths.Need()).kept
+    let known = if kept >= WasmDepths.behind_pointer then kept - WasmDepths.behind_pointer else kept
+    if known <= WasmDepths.browser_stack { offsets[k] = wrap(u32(to[k] else 0) + 1) else { break } }
+  }
   let own = view_from_pointer(&[u8], base + w.written.cells_at, cell_bytes * u64(min(w.merge.to.cells.count, 1 << 20)))
   c.merge.room.push(&c.images, Image(base = 0, isa = web_isa, offsets = offsets, cells = own))
   return not c.merge.room.short
@@ -538,9 +547,38 @@ export positional fn run(c: &Code, image: u32, nth: u32) {
   if offset == 0 { return }
   let target = ptr(one.base) + (offset - 1)
   let turns = if c.host.module == null then null else c.web.turns
-  if turns != null { store(i64, turns, most_turns) }
+  if turns != null {
+    store(i64, turns, most_turns)
+    c.close_around(turns + 8)
+  }
   c.ended.line = call(at = c.host.call, target = target, frame = address(c.frame), ended = address(c.ended))
-  if turns != null and c.ended.way == .fault and load(i64, turns) < 0 { c.ended.way = .endless }
+  if turns != null and c.ended.way == .fault {
+    if load(i64, turns) < 0 { c.ended.way = .endless }
+    c.ended.address = load(u64, turns + 8)
+  }
+}
+
+// Has nothing in a page read or write around the places of the current block, whose pages all can be used there. [to]
+// is behind the count of the turns ([Wasm.Made]).
+positional fn close_around(c: &Code, to: ptr) {
+  var least = greatest(u64)
+  var most: u64 = 0
+  var count: u32 = 0
+  for one in c.places.used() {
+    if not one.is_taken or count + 2 > Wasm.most_ranges { continue }
+    let end = sat(one.at + one.bytes)
+    for from in stack([sat(one.at - page), end]) {
+      store(u64, to + 32 + 16 * u64(count), from)
+      store(u64, to + 40 + 16 * u64(count), sat(from + page))
+      least = min(least, from)
+      most = max(most, sat(from + page))
+      wrap(count += 1)
+    }
+  }
+  store(u64, to, 0)
+  store(u64, to + 8, least)
+  store(u64, to + 16, most)
+  store(u64, to + 24, count)
 }
 
 /// The address of the code of the block [nth] in [image], or null where this thread has no stack for it.

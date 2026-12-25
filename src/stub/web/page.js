@@ -264,6 +264,8 @@ async function start() {
   // A command of `puckc`. What it changes in the sources counts as an edit.
   const command = async line => {
     say(3, `puckc ${line}\n`);
+    // What a command wrote can be read by `show`.
+    if (line.startsWith('show ')) { const bytes = made_there.get(line.slice(5).trim()); say(bytes ? 1 : 2, bytes ? decode(bytes) : 'there is no such file\n'); return bytes ? 0 : 1; }
     const parts = (line.match(/"[^"]*"|\S+/g) ?? []).map(word => word.replace(/^"|"$/g, '')), all = await author_parts();
     // A run plays without a picture. What commands write under /out stays for the next one.
     const own = new Player('', new Files(), null);

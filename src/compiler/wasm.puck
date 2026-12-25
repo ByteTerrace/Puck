@@ -39,12 +39,18 @@ import WasmRules
 /// A function that the page or another module finds by [name].
 export struct Export { name: [u8] = "" symbol: u32 = 0 }
 
+/// How many ranges can stop a load or a store of code that counts.
+export const most_ranges: u32 = 60
+const guard_bytes: u32 = 40 + 16 * most_ranges + 24
+
 /// What [write] made beside the bytes: where each table lies in the constants, by its symbol and from 1, and where the
 /// constants begin in the file. [needs] has what each function takes of the stacks, by its row. [cells_at] is where the
 /// cells begin behind the constants. It takes [needs_bytes] for both. With [counts], which whoever calls [write] sets,
 /// each turn of a loop takes one from the `i64` at [turns_at] behind the constants, and the code stops when that is
-/// below zero. With [is_wide], which is set in the same way, it is for browsers that have wide arithmetic, and
-/// [has_wide] says whether that makes other code.
+/// below zero. Behind that stand more `u64`: where a load or a store stopped the code, the least and the greatest
+/// address that one may stop at, how many ranges stop it, at most [most_ranges], and for each its beginning and its
+/// end. With [is_wide], which is set in the same way, it is for browsers that have wide arithmetic, and [has_wide] says
+/// whether that makes other code.
 export struct Made {
   bytes: &[u8]
   tables_at: [u32]
@@ -134,7 +140,7 @@ export positional fn write(
   let cells_at: &[u32] = room.zeros(m.cells.count)
   for k in 0..length(cells_at) { cells_at[k] = clamp(cells + k * cell_bytes) }
   let turns_at: u32 = clamp(cells + u64(m.cells.count) * cell_bytes)
-  let whole: u32 = sat(turns_at + (if made.counts then cell_bytes else 0))
+  let whole: u32 = sat(turns_at + (if made.counts then guard_bytes else 0))
   w.turns_at = if made.counts then turns_at else nowhere
   w.tables_at = tables_at
   w.cells_at = cells_at

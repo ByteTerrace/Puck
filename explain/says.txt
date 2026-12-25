@@ -180,7 +180,7 @@ W005 An instance binds every input of its module that has no default.
 W006 A world states its `cpu` and `gpu` budget, and a node a size for each of its pools.
 W007 A budget names known items with sizes in `B`, `KiB`, `MiB` or `GiB`.
 W008 A world's modules reach the host through the node, so none of them imports native code.
-W009 A node names its platform with `os windows` or `os linux`.
+W009 A node names its platform with `os windows`, `os linux` or `os web`.
 W010 A node starts at an `entry` instance whose module exports `run`.
 W011 A node states how many worlds it holds and how many retiring plans it keeps, each from 1 to 65536.
 W012 A world that calls an interface instantiates exactly one module that implements it.

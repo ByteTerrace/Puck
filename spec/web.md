@@ -36,7 +36,7 @@ to all modules in it. From the lowest:
 
 | Bytes | Content |
 |---|---|
-| 0–65535 | nothing: an address there is a fault of the program |
+| 0–65535 | nothing. No browser stops a program that reads or writes there, as a system does. |
 | 65536–131071 | where the images are placed (§4), for helpers |
 | up to a multiple of 65536 | the stack of the first thread, as long as the module says |
 | what the module says | its constants and cells |

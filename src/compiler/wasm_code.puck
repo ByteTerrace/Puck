@@ -1057,10 +1057,22 @@ positional fn store_code(kind: Kinds.Kind) -> u8 {
       else 0x3B
 }
 
+// Has `check` see whether [bytes] bytes there are free to use, if it asks for that.
+positional fn guard(w: &Work, room: &Supplies.Supply, place: Slot, more: i64, bytes: u32) {
+  if w.turns_at == nowhere { return }
+  w.get(&room, place)
+  w.long(&room, more)
+  w.op(&room, 0x7C)
+  w.long(&room, bytes)
+  w.get_constant(&room, w.turns_at)
+  w.help(&room, "guard")
+}
+
 // Reads the slots of the value [v] at the address [place] and [more] bytes.
 positional fn load(w: &Work, room: &Supplies.Supply, v: u32, place: Slot, more: i64) {
   let type = w.value_type(v)
   let step: i64 = type.kind.bytes() / parts(type.kind)
+  w.guard(&room, place, more, type.kind.bytes() * type.lanes)
   if type.kind == .float16 { w.refuse("reads a `float16`, which only shaders have") }
   if is_packed(type) {
     for k in 0..2 {
@@ -1082,6 +1094,7 @@ positional fn load(w: &Work, room: &Supplies.Supply, v: u32, place: Slot, more: 
 positional fn store(w: &Work, room: &Supplies.Supply, v: u32, place: Slot, more: i64) {
   let type = w.value_type(v)
   let step: i64 = type.kind.bytes() / parts(type.kind)
+  w.guard(&room, place, more, type.kind.bytes() * type.lanes)
   if type.kind == .float16 { w.refuse("writes a `float16`, which only shaders have") }
   if is_packed(type) {
     for k in 0..2 {

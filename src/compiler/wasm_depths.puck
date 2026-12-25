@@ -16,6 +16,10 @@ const most_calls: u32 = nowhere
 /// What a function that is called through its address may take of both stacks. Nobody knows which one that is.
 export const behind_pointer: u64 = 1 << 20
 
+/// What the browser's own stack has for a program: Chrome gives a thread a little less than 1 MiB, and part of that is
+/// for the page.
+export const browser_stack: u64 = 768 << 10
+
 /// A function: what one call of it takes of the stack in memory and of that of the browser, whether it calls through
 /// addresses, and the limits that it states on calls of itself.
 export struct Frame { memory: u64 = 0 kept: u64 = 0 points: bool = false depth: u32 = 0 counted: bool = false }

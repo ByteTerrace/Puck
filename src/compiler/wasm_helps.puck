@@ -9,6 +9,7 @@
 ///     5 0xff -1       an `i64`, `5w` an `i32`, and `0x3f800000f` an `f32` by its bits
 ///     + - * <s &      an instruction on `i64`, and `+w` that on `i32`
 ///     @name           calls another helper
+///     load8 long8     reads an `i32` or an `i64` so many bytes behind an address
 ///     b0 ?b0          goes to the block 0, always or if what is on the stack holds
 ///
 /// A number of 128 bits is two words, the low one first. Some browsers have instructions for wide arithmetic: Firefox
@@ -28,6 +29,8 @@ export const lines: [u8] = """
 // words
 fn min_u ll l _
 g0 g1 g0 g1 <u ?
+fn max_u ll l _
+g0 g1 g0 g1 >u ?
 fn min_s ll l _
 g0 g1 g0 g1 <s ?
 fn max_s ll l _
@@ -254,6 +257,15 @@ fn gather ll l ll
 block loop g1 eqz ?b1
 g0 g1 0 g1 - & & 0 != if g2 1 g3 << | s2 end g3 1 + s3
 g1 g1 1 - & s1 b0 end end g2
+// Whether bytes at an address, so many, lie in one of the ranges that `check` keeps free around what it lends: then the
+// first of them is noted, and the program stops ([Wasm.Made.turns_at]).
+fn guard lll _ lll
+g0 g1 + g2 long16 <=u g0 g2 long24 >=u |w if return end
+g2 40 + s3 g2 long32 s4
+block loop g4 eqz ?b1
+g0 g1 + g3 long0 >u g0 g3 long8 <u &w if
+g2 8 + g0 g3 long0 @max_u store trap end
+g3 16 + s3 g4 1 - s4 b0 end end
 // Eight tables of 1024 bytes each lie at the start of the constants ([Wasm]).
 fn crc32 il i ll
 g0 wide g1 ^ s2 base s3
@@ -301,7 +313,7 @@ const words: [Word] = [
   ("<=s", 0x57), ("<=u", 0x58), (">=s", 0x59), (">=u", 0x5A), ("+w", 0x6A), ("-w", 0x6B), ("*w", 0x6C), ("&w", 0x71),
   ("|w", 0x72), ("^w", 0x73), ("<<w", 0x74), (">>uw", 0x76), (">>>w", 0x78), ("eqzw", 0x45), ("wide", 0xAD),
   ("low", 0xA7), ("?", 0x1B), ("return", 0x0F), ("end", 0x0B), ("else", 0x05), ("float", 0xB5), ("*f", 0x94),
-  ("-f", 0x8C)
+  ("-f", 0x8C), ("trap", 0x00)
 ]
 
 /// Finds the helpers that [from] has the lines of, in memory of [room].
@@ -408,6 +420,9 @@ positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: 
     room.push_all(&to, [0x23, WasmBytes.global_base])
   } else if Texts.starts_with(text = word, front = "load") {
     room.push_all(&to, [0x28, 0x00])
+    WasmBytes.number(&room, &to, number_in(word, 4))
+  } else if Texts.starts_with(text = word, front = "long") {
+    room.push_all(&to, [0x29, 0x00])
     WasmBytes.number(&room, &to, number_in(word, 4))
   } else if word == "store" or word == "store8" {
     room.push(&to, if word == "store" then 0x37 else 0x3A)
