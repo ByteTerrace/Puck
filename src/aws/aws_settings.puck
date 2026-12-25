@@ -1,0 +1,204 @@
+/// Where the services of AWS are: the settings of the files `config` and `credentials` that all of its tools share, the
+/// region, and the address of a service in it.
+///
+/// The files are those of `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE`, or `config` and `credentials` in the
+/// folder `.aws` of the user, in the form that "Format of the config file" describes.
+module AwsSettings
+import Jobs
+import Texts
+import Urls
+
+/// The settings of a section that is not there are empty.
+export enum Section { profile session services }
+
+positional fn home(j: &Jobs.Job) -> [u8] {
+  let own = j.variable("HOME")
+  return if own != "" then own else j.variable("USERPROFILE")
+}
+
+/// Returns the path of [name] in the folder `.aws` of the user, or an empty text if there is none.
+export positional fn own_path(j: &Jobs.Job, name: [u8]) -> [u8] {
+  let folder = home(&j)
+  return if folder == "" then "" else j.room.joined([folder, "/.aws/", name])
+}
+
+positional fn text_of(j: &Jobs.Job, variable: [u8], name: [u8]) -> [u8] {
+  let said = j.variable(variable)
+  let path = if said == "" then own_path(&j, name)
+      else if Texts.starts_with(text = said, front = "~/")
+      then j.room.joined([home(&j), "/", Texts.nth_part(said, '~', 1)])
+      else said
+  if path == "" { return "" }
+  return j.file(path, 1 << 22) else ""
+}
+
+/// Returns the name of the profile that counts: [said], or that of `AWS_PROFILE`, or `default`.
+export positional fn profile_name(j: &Jobs.Job, said: [u8]) -> [u8] {
+  if said != "" { return said }
+  let own = j.variable("AWS_PROFILE")
+  return if own != "" then own else "default"
+}
+
+// Whether the line [line] begins the section [name].
+positional fn is_head(line: [u8], section: Section, name: [u8], is_config: bool) -> bool {
+  let inner = Texts.trimmed(Texts.nth_part(line[1..] else "", ']', 0))
+  if section == .profile and (not is_config or name == "default") and inner == name { return true }
+  if not is_config { return false }
+  let word = match section {
+    profile { "profile" }
+    session { "sso-session" }
+    services { "services" }
+  }
+  if not Texts.starts_with(text = inner, front = word) { return false }
+  var rest = Texts.trimmed(inner[length(word)..] else "")
+  if length(rest) >= 2 and Texts.starts_with(text = rest, front = "\"") and Texts.ends_with(text = rest, end = "\"") {
+    rest = rest[1..length(rest) - 1]
+  }
+  return rest == name and length(inner) > length(word)
+}
+
+/// Returns the setting [key] of the section [name] in [text], and with [group] one of those that stand indented below
+/// that. The last one counts.
+export positional fn setting_in(
+  text: [u8],
+  section: Section,
+  name: [u8],
+  is_config: bool,
+  group: [u8],
+  key: [u8],
+) -> [u8] {
+  let r = stack(Texts.Cursor(rest = text))
+  var is_own = false
+  var in_group = false
+  var found = ""
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    let bare = Texts.trimmed(line)
+    let sign = bare[0] else '#'
+    if sign == '#' or sign == ';' { continue }
+    if sign == '[' {
+      is_own = is_head(bare, section, name, is_config)
+      in_group = false
+      continue
+    }
+    if not is_own { continue }
+    let is_deeper = Texts.is_blank(c = line[0] else 'a')
+    let pair = stack(Texts.Cursor(rest = bare))
+    let own = Texts.trimmed(pair.read_part('='))
+    if not is_deeper { in_group = group != "" and Texts.is_same_word(a = own, b = group) }
+    if is_deeper != (group != "") or (group != "" and not in_group) { continue }
+    if not Texts.is_same_word(a = own, b = key) { continue }
+    var value = Texts.trimmed(pair.rest)
+    // A remark stands behind a blank.
+    let at = min(
+      Texts.find(text = value, part = " #") else length(value),
+      Texts.find(text = value, part = " ;") else length(value),
+    )
+    value = Texts.trimmed(value[0..at] else "")
+    found = value
+  }
+  return found
+}
+
+example {
+  let text = """
+  # a remark
+  [default]
+  region = us-east-2 # here
+  [profile dev]
+  role_arn=arn:aws:iam::123456789012:role/x
+  s3 =
+    endpoint_url = http://127.0.0.1:9000
+    region = none
+  region = eu-west-1
+  [profile "two words"]
+  region = a
+  [sso-session dev]
+  sso_region = b
+  """
+  setting_in(text, .profile, "default", true, "", "region") == "us-east-2"
+  setting_in(text, .profile, "dev", true, "", "region") == "eu-west-1"
+  setting_in(text, .profile, "dev", true, "", "ROLE_ARN") == "arn:aws:iam::123456789012:role/x"
+  setting_in(text, .profile, "dev", true, "s3", "endpoint_url") == "http://127.0.0.1:9000"
+  setting_in(text, .profile, "dev", true, "", "endpoint_url") == ""
+  setting_in(text, .profile, "two words", true, "", "region") == "a"
+  setting_in(text, .session, "dev", true, "", "sso_region") == "b"
+  setting_in(text, .profile, "dev", false, "", "region") == ""
+  setting_in("[dev]\nregion=c", .profile, "dev", false, "", "region") == "c"
+}
+
+/// Returns the setting [key] of the profile [profile]. For the keys of an account the file `credentials` goes first.
+export positional fn setting(j: &Jobs.Job, profile: [u8], key: [u8]) -> [u8] {
+  let secret = setting_in(text_of(&j, "AWS_SHARED_CREDENTIALS_FILE", "credentials"), .profile, profile, false, "", key)
+  return if secret != "" then secret else section_setting(&j, .profile, profile, "", key)
+}
+
+/// Returns the setting [key] of a section of the file `config`.
+export positional fn section_setting(j: &Jobs.Job, section: Section, name: [u8], group: [u8], key: [u8]) -> [u8] {
+  return setting_in(text_of(&j, "AWS_CONFIG_FILE", "config"), section, name, true, group, key)
+}
+
+/// Returns the region: [said], or `AWS_REGION`, `AWS_DEFAULT_REGION`, or that of the profile. An empty text if nobody
+/// says one.
+export positional fn region_of(j: &Jobs.Job, said: [u8], profile: [u8]) -> [u8] {
+  if said != "" { return said }
+  let first = j.variable("AWS_REGION")
+  if first != "" { return first }
+  let second = j.variable("AWS_DEFAULT_REGION")
+  return if second != "" then second else setting(&j, profile_name(&j, profile), "region")
+}
+
+/// Whether [text] can be a region, so that no other host gets into an address.
+export positional fn is_region(text: [u8]) -> bool {
+  return text != ""
+      and length(text) < 40
+      and all(for c in text { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '-' })
+}
+
+/// The domain of the partition that [region] is in.
+export positional fn domain_of(region: [u8]) -> [u8] {
+  if Texts.starts_with(text = region, front = "cn-") { return "amazonaws.com.cn" }
+  if Texts.starts_with(text = region, front = "us-iso-") { return "c2s.ic.gov" }
+  if Texts.starts_with(text = region, front = "us-isob-") { return "sc2s.sgov.gov" }
+  if Texts.starts_with(text = region, front = "eusc-") { return "amazonaws.eu" }
+  return "amazonaws.com"
+}
+
+positional fn without_slash(text: [u8]) -> [u8] {
+  var rest = text
+  while Texts.ends_with(text = rest, end = "/") bound greatest(u32) { rest = rest[0..sat(length(rest) - 1)] }
+  return rest
+}
+
+/// Returns the address that the settings give the service [name], such as `S3` or `STS` ("Service-specific endpoints"),
+/// or an empty text for the usual one.
+export positional fn own_endpoint(j: &Jobs.Job, name: [u8], profile: [u8]) -> [u8] {
+  if Texts.is_same_word(a = j.variable("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"), b = "true") { return "" }
+  let one = j.variable(j.room.joined(["AWS_ENDPOINT_URL_", name]))
+  if one != "" { return without_slash(one) }
+  let own = profile_name(&j, profile)
+  let group = setting(&j, own, "services")
+  if group != "" {
+    let found = section_setting(&j, .services, group, name, "endpoint_url")
+    if found != "" { return without_slash(found) }
+  }
+  let all = j.variable("AWS_ENDPOINT_URL")
+  return without_slash(if all != "" then all else setting(&j, own, "endpoint_url"))
+}
+
+/// Returns the address of the service whose host begins with [host] in [region].
+export positional fn endpoint_of(j: &Jobs.Job, name: [u8], host: [u8], region: [u8], profile: [u8]) -> [u8] {
+  let own = own_endpoint(&j, name, profile)
+  if own != "" { return own }
+  return j.room.joined(["https://", host, ".", region, ".", domain_of(region)])
+}
+
+/// Returns the scheme, the host and the port of [url], or an empty text if it is no address.
+export positional fn origin_of(url: [u8]) -> [u8] {
+  let at = stack(Urls.Url)
+  if not Urls.read(text = url, to = &at) { return "" }
+  let behind = Texts.find(text = url, part = "://") else { return "" }
+  let rest = url[behind + 3..]
+  let end = first_position(for c in rest where c == '/' or c == '?' or c == '#') else length(rest)
+  return url[0..behind + 3 + end] else ""
+}

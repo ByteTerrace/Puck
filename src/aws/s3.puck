@@ -1,0 +1,529 @@
+/// Amazon S3 behind the interface of [Storage]: objects in a bucket, also of other services that speak its protocol.
+///
+///     let box = stack(Storage.Box)
+///     if not S3.open(&j, &box, "saves", &who, &options) { return false }
+///
+/// A bucket has a host of its own, `<bucket>.s3.<region>.amazonaws.com`, unless its name has a `.` in it, for which no
+/// certificate is good, or the address of the service is another one. Then it stands in the path.
+///
+/// Every body goes with its CRC-64/NVME, which the service checks, keeps for the whole object and gives back with it. A
+/// read of a whole object checks that again here. Over TLS nobody signs the body as well. Without TLS, as with a
+/// stand-in on this machine, its digest is signed, and with [Options.in_pieces] each piece of it.
+///
+/// A 403 for a name can mean that there is no such object: the service says 404 only to whoever may list the bucket.
+raw module S3
+import AwsCredentials
+import AwsSettings
+import Base64
+import Crcs
+import Credentials
+import Dates
+import Exchanges
+import Jobs
+import Lists
+import Signatures4
+import Storage
+import Texts
+import Trusted
+import Urls
+import Wires
+import Xml
+
+/// How a bucket is reached.
+export struct Options {
+  region: [u8] = ""            /// Of the bucket, else that of the variables or the profile.
+  profile: [u8] = ""           /// Whose settings count, else `AWS_PROFILE`, or `default`.
+  endpoint: [u8] = ""          /// The address of another service, else `AWS_ENDPOINT_URL_S3` and the others.
+  in_path: bool = false        /// Whether the bucket stands in the path in any case.
+  in_pieces: bool = false      /// Whether a body goes in signed pieces, with its checksum behind them.
+}
+
+struct Service {
+  base: [u8]                   // Up to the bucket, or the bucket itself, without a `/` at its end.
+  origin: [u8]
+  region: [u8]
+  bucket: [u8]
+  is_secret: bool
+  in_pieces: bool
+  who: Credentials.Credential
+}
+
+/// Opens the bucket [bucket] with [who].
+export positional fn open(
+  j: &Jobs.Job,
+  to: &Storage.Box,
+  bucket: [u8],
+  who: &Credentials.Credential,
+  options: &Options,
+) -> bool {
+  j.clear()
+  to = Storage.Box()
+  let is_name = length(bucket) >= 3
+      and length(bucket) <= 63
+      and all(for c in bucket { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '-' or c == '.' })
+  if not is_name { return j.fail(.wrong, ["S3: `", bucket, "` is no name of a bucket"]) }
+  let profile = AwsSettings.profile_name(&j, options.profile)
+  let region = AwsSettings.region_of(&j, options.region, profile)
+  if not AwsSettings.is_region(region) {
+    return j.fail(.wrong, ["S3: nobody says in which region the bucket is. Set `AWS_REGION` or name it"])
+  }
+  let said = if options.endpoint != "" then options.endpoint else AwsSettings.own_endpoint(&j, "S3", profile)
+  let host = if said != "" then said else j.room.joined(["https://s3.", region, ".", AwsSettings.domain_of(region)])
+  let url = stack(Urls.Url)
+  if not Urls.read(text = host, to = &url) or not Trusted.may_go(&url) or url.query != "" {
+    return j.fail(.wrong, ["S3: the address of the service has to be one with `https`"])
+  }
+  let in_path = options.in_path or said != "" or any(for c in bucket { c == '.' })
+  let base = if in_path then j.room.joined([host, "/", bucket])
+      else j.room.joined(["https://", bucket, ".s3.", region, ".", AwsSettings.domain_of(region)])
+  let room = &j.base_of()[0].room
+  let own: &[Service] = room.copy(stack([
+    Service(
+      base = room.copy(base),
+      origin = room.copy(AwsSettings.origin_of(base)),
+      region = room.copy(region),
+      bucket = room.copy(bucket),
+      is_secret = Urls.has_scheme(url = &url, scheme = "https"),
+      in_pieces = options.in_pieces,
+      who = who,
+    )
+  ]))
+  to = Storage.Box(name = room.copy(bucket), does = u64(address(act)), own = u64(address(own)))
+  return not room.short or j.short()
+}
+
+fn act(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let s = &view_from_pointer(&[Service], own, 1)[0]
+  let c = &Storage.call_at(call)[0]
+  let wanted = Storage.Act(act) else { return 0 }
+  let is_done = match wanted {
+    put { put(&j, &s, &c) }
+    get { get(&j, &s, &c) }
+    look { look(&j, &s, &c) }
+    list { list(&j, &s, &c) }
+    remove { remove(&j, &s, &c) }
+    note { note(&j, &s, &c) }
+    make { make(&j, &s) }
+    begin { begin(&j, &s, &c) }
+    part { part(&j, &s, &c) }
+    finish { finish(&j, &s, &c) }
+    drop { drop(&j, &s, &c) }
+    link { link(&j, &s, &c) }
+  }
+  return if is_done then 1 else 0
+}
+
+// ---- A request
+
+struct Sent { headers: Lists.List(Wires.Header) ask: Exchanges.Ask reply: Exchanges.Reply what: [u8] }
+
+positional fn encoded(j: &Jobs.Job, text: [u8], slashes: bool) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let one = stack([u8; 3])
+  for c in text { j.room.push_all(&all, Urls.encoded(c, slashes, &one)) }
+  return all.used()
+}
+
+positional fn address_of(j: &Jobs.Job, s: &Service, name: [u8], query: [u8]) -> [u8] {
+  return j.room.joined([s.base, "/", encoded(&j, name, true), if query == "" then "" else "?", query])
+}
+
+positional fn put_header(j: &Jobs.Job, q: &Sent, name: [u8], value: [u8]) {
+  if value != "" { j.room.push(&q.headers, Wires.Header(name = name, value = value)) }
+}
+
+// The CRC-64 of a body in Base64, its highest byte first.
+positional fn sum_of(j: &Jobs.Job, bytes: [u8]) -> [u8] {
+  let sum = stack([u8; 8])
+  store(u64, sum, bswap(Crcs.of(data = bytes, kind = .crc64nvme)))
+  let to: &[u8] = j.room.zeros(12)
+  return Base64.encode(bytes = sum, to = &to, form = .plain) else ""
+}
+
+positional fn prepare(j: &Jobs.Job, s: &Service, q: &Sent, what: [u8], method: [u8], url: [u8]) {
+  q = Sent(headers = Lists.List(memory = []), ask = Exchanges.Ask(), reply = Exchanges.Reply(), what = what)
+  q.ask.request.method = method
+  q.ask.request.url = url
+  q.ask.request.is_empty = method == "PUT" or method == "POST"
+}
+
+// Gives [q] the body [bytes] of an object, with its checksum, and signed as the box says.
+positional fn put_body(j: &Jobs.Job, s: &Service, q: &Sent, bytes: [u8]) {
+  let sum = sum_of(&j, bytes)
+  if s.in_pieces {
+    q.ask.plain = bytes
+    q.ask.trailer = sum
+    put_header(&j, &q, "Content-Encoding", "aws-chunked")
+    put_header(&j, &q, "x-amz-decoded-content-length", j.room.decimal(length(bytes)))
+    put_header(&j, &q, "x-amz-trailer", "x-amz-checksum-crc64nvme")
+    put_header(&j, &q, "x-amz-content-sha256", Signatures4.pieces_and_trailer)
+    return
+  }
+  q.ask.request.body = bytes
+  put_header(&j, &q, "x-amz-checksum-crc64nvme", sum)
+}
+
+positional fn put_conditions(j: &Jobs.Job, q: &Sent, how: &Storage.How) {
+  put_header(&j, &q, "If-Match", how.if_match)
+  put_header(&j, &q, "If-None-Match", how.if_none_match)
+}
+
+positional fn put_metadata(j: &Jobs.Job, q: &Sent, how: &Storage.How) -> bool {
+  for one in how.metadata {
+    let is_name = one.name != ""
+        and all(for c in one.name { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '_' or c == '-' })
+    if not is_name or any(for c in one.value { c < ' ' or c >= 127 }) {
+      return j.fail(
+        .wrong,
+        ["S3: `", one.name, "` cannot be metadata: a name has letters, digits, `-` and `_`, and a value is ASCII"],
+      )
+    }
+    put_header(&j, &q, j.room.joined(["x-amz-meta-", one.name]), one.value)
+  }
+  return true
+}
+
+positional fn send(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
+  let has_way = any(for one in q.headers.used() { one.name == "x-amz-content-sha256" })
+  if not has_way {
+    let body = if s.is_secret and length(q.ask.request.body) > 0 then Signatures4.unsigned
+        else Signatures4.digest(&j, q.ask.request.body)
+    put_header(&j, &q, "x-amz-content-sha256", body)
+  }
+  if j.room.short { return j.short() }
+  q.ask.headers = q.headers.used()
+  let want = stack(Credentials.Want(scope = "s3", origin = s.origin, region = s.region))
+  if not Credentials.send(&j, &s.who, &want, &q.ask, &q.reply) { return false }
+  if q.reply.status < 300 { return true }
+  return refuse(&j, &s, &q)
+}
+
+positional fn refuse(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
+  let d = stack(Xml.Document)
+  let is_read = q.reply.body != "" and d.read(q.reply.body, &j.room)
+  let code = if is_read then d.text_of(0, "Code") else ""
+  let _ = Exchanges.refuse(&j, &q.reply, q.what, code, if is_read then d.text_of(0, "Message") else "")
+  let region = Exchanges.header(&q.reply, "x-amz-bucket-region")
+  if (q.reply.status == 301 or q.reply.status == 400) and region != "" and region != s.region {
+    j.why = .wrong
+    j.add(". The bucket is in the region ")
+    j.add_foreign(region)
+  }
+  return false
+}
+
+positional fn text_after(text: [u8], front: [u8]) -> [u8] {
+  for i in 0..length(front) { if Texts.lowercase(c = text[i] else 0) != front[i] { return "" } }
+  return text[length(front)..] else ""
+}
+
+positional fn describe(j: &Jobs.Job, reply: &Exchanges.Reply, t: &Storage.Thing) {
+  t.etag = Exchanges.header(&reply, "ETag")
+  t.modified = Dates.read_http(text = Exchanges.header(&reply, "Last-Modified")) else 0
+  t.version = Exchanges.header(&reply, "x-amz-version-id")
+  let all = stack(Lists.List(Storage.Pair))
+  for one in reply.headers {
+    let name = text_after(one.name, "x-amz-meta-")
+    if name != "" { j.room.push(&all, Storage.Pair(name = name, value = one.value)) }
+  }
+  t.metadata = all.used()
+}
+
+positional fn is_named(j: &Jobs.Job, c: &Storage.Call) -> bool {
+  return c.name != "" or j.fail(.wrong, ["S3: an object needs a name"])
+}
+
+positional fn version_query(j: &Jobs.Job, how: &Storage.How) -> [u8] {
+  return if how.version == "" then "" else j.room.joined(["versionId=", encoded(&j, how.version, false)])
+}
+
+// ---- What the service does
+
+positional fn put(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  if not is_named(&j, &c) { return false }
+  let q = stack(Sent)
+  prepare(&j, &s, &q, "putting an object", "PUT", address_of(&j, &s, c.name, ""))
+  put_body(&j, &s, &q, c.bytes)
+  put_header(&j, &q, "Content-Type", if c.how.kind == "" then "application/octet-stream" else c.how.kind)
+  put_conditions(&j, &q, &c.how)
+  if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
+  let t = &Storage.thing_of(&c)[0]
+  describe(&j, &q.reply, &t)
+  t.size = length(c.bytes)
+  t.kind = c.how.kind
+  t.metadata = c.how.metadata
+  return true
+}
+
+positional fn get(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  if not is_named(&j, &c) { return false }
+  if length(c.into) == 0 {
+    c.got = 0
+    return look(&j, &s, &c)
+  }
+  let q = stack(Sent)
+  prepare(&j, &s, &q, "reading an object", "GET", address_of(&j, &s, c.name, version_query(&j, &c.how)))
+  let last: u64 = c.from + (length(c.into) - 1) else greatest(u64)
+  put_header(&j, &q, "Range", j.room.joined(["bytes=", j.room.decimal(c.from), "-", j.room.decimal(last)]))
+  put_header(&j, &q, "x-amz-checksum-mode", "ENABLED")
+  put_conditions(&j, &q, &c.how)
+  q.ask.into = c.into
+  let is_there = send(&j, &s, &q)
+  let t = &Storage.thing_of(&c)[0]
+  let range = Exchanges.header(&q.reply, "Content-Range")
+  let total = Texts.parse_u64(text = Texts.nth_part(range, '/', 1)) else greatest(u64)
+  if not is_there {
+    if q.reply.status == 416 {
+      j.clear()
+      c.got = 0
+      if total != greatest(u64) { t.size = total }
+      return true
+    }
+    return false
+  }
+  describe(&j, &q.reply, &t)
+  t.kind = Exchanges.header(&q.reply, "Content-Type")
+  c.got = length(q.reply.body)
+  if q.reply.status == 206 {
+    if not Texts.starts_with(text = range, front = j.room.joined(["bytes ", j.room.decimal(c.from), "-"]))
+        or total == greatest(u64) {
+      return j.fail(.failed, ["reading an object: the service gave another range than the one asked for"])
+    }
+    t.size = total
+    if c.got != min(length(c.into), sat(total - c.from)) {
+      return j.fail(.failed, ["reading an object: the answer is shorter than it said"])
+    }
+  } else {
+    t.size = c.got
+    if c.from != 0 { return j.fail(.failed, ["reading an object: the service gave all of it and not the range"]) }
+  }
+  // The checksum is that of the whole object. One with a `-` in it is made of those of its parts.
+  let sum = Exchanges.header(&q.reply, "x-amz-checksum-crc64nvme")
+  let is_whole = c.from == 0 and c.got == t.size
+  if is_whole and sum != "" and Texts.find(text = sum, part = "-") == none and sum != sum_of(&j, q.reply.body) {
+    return j.fail(.failed, ["reading an object: its checksum is another one than the service kept"])
+  }
+  return true
+}
+
+positional fn look(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  if not is_named(&j, &c) { return false }
+  let q = stack(Sent)
+  prepare(&j, &s, &q, "looking at an object", "HEAD", address_of(&j, &s, c.name, version_query(&j, &c.how)))
+  put_conditions(&j, &q, &c.how)
+  if not send(&j, &s, &q) { return false }
+  let t = &Storage.thing_of(&c)[0]
+  describe(&j, &q.reply, &t)
+  t.kind = Exchanges.header(&q.reply, "Content-Type")
+  t.size = Texts.parse_u64(text = Exchanges.header(&q.reply, "Content-Length")) else {
+    return j.fail(.failed, ["looking at an object: the service does not say how large it is"])
+  }
+  return true
+}
+
+positional fn listed(j: &Jobs.Job, text: [u8]) -> [u8] {
+  let to: &[u8] = j.room.zeros(length(text))
+  return Urls.decode(text = text, form = true, to = &to) else text
+}
+
+// ListObjectsV2. Names come encoded, since XML cannot hold every one.
+positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  let page = &Storage.page_of(&c)[0]
+  let query = stack(Lists.List(u8))
+  j.room.push_all(&query, "list-type=2&encoding-type=url&max-keys=")
+  j.room.push_number(&query, if page.most == 0 then 1000 else min(page.most, 1000))
+  if page.prefix != "" {
+    for text in stack(["&prefix=", encoded(&j, page.prefix, false)]) { j.room.push_all(&query, text) }
+  }
+  if page.delimiter != "" {
+    for text in stack(["&delimiter=", encoded(&j, page.delimiter, false)]) { j.room.push_all(&query, text) }
+  }
+  if page.marker != "" {
+    for text in stack(["&continuation-token=", encoded(&j, page.marker, false)]) { j.room.push_all(&query, text) }
+  }
+  let q = stack(Sent)
+  prepare(&j, &s, &q, "listing a bucket", "GET", address_of(&j, &s, "", query.used()))
+  q.ask.most = 1 << 26
+  if not send(&j, &s, &q) { return false }
+  let d = stack(Xml.Document)
+  if not d.read(q.reply.body, &j.room) or d.name_of(0) != "ListBucketResult" {
+    return j.fail(.failed, ["listing a bucket: the answer is no list"])
+  }
+  let all = d.nodes.used()
+  var at: u32 = 1
+  while at < d.nodes.count bound greatest(u32) {
+    let one = all[at] else { break }
+    if one.name == "Contents" {
+      j.room.push(
+        &page.things,
+        Storage.Thing(
+          name = listed(&j, d.text_of(at, "Key")),
+          size = Texts.parse_u64(text = d.text_of(at, "Size")) else 0,
+          etag = d.text_of(at, "ETag"),
+          modified = Dates.read_rfc3339(text = d.text_of(at, "LastModified")) else 0,
+        ),
+      )
+    } else if one.name == "CommonPrefixes" {
+      j.room.push(&page.things, Storage.Thing(name = listed(&j, d.text_of(at, "Prefix")), is_folder = true))
+    }
+    at = max(one.end, at + 1) else { break }
+  }
+  page.marker = j.room.copy(d.text_of(0, "NextContinuationToken"))
+  return not j.room.short or j.short()
+}
+
+positional fn remove(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  if not is_named(&j, &c) { return false }
+  let q = stack(Sent)
+  prepare(&j, &s, &q, "deleting an object", "DELETE", address_of(&j, &s, c.name, version_query(&j, &c.how)))
+  put_conditions(&j, &q, &c.how)
+  return send(&j, &s, &q)
+}
+
+// An object keeps its metadata for good, so it is copied onto itself with other ones (CopyObject, up to 5 GB).
+positional fn note(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  if not look(&j, &s, &c) { return false }
+  let t = &Storage.thing_of(&c)[0]
+  let kind = j.room.copy(t.kind)
+  let was = j.room.copy(if c.how.if_match != "" then c.how.if_match else t.etag)
+  let q = stack(Sent)
+  prepare(&j, &s, &q, "noting metadata", "PUT", address_of(&j, &s, c.name, ""))
+  put_header(&j, &q, "x-amz-copy-source", j.room.joined([s.bucket, "/", encoded(&j, c.name, true)]))
+  put_header(&j, &q, "x-amz-copy-source-if-match", was)
+  put_header(&j, &q, "x-amz-metadata-directive", "REPLACE")
+  put_header(&j, &q, "Content-Type", kind)
+  if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
+  let d = stack(Xml.Document)
+  // The service can say so late that it did not work.
+  if not d.read(q.reply.body, &j.room) or d.name_of(0) != "CopyObjectResult" { return refuse_late(&j, &q, &d) }
+  t.etag = d.text_of(0, "ETag")
+  t.metadata = c.how.metadata
+  return true
+}
+
+positional fn refuse_late(j: &Jobs.Job, q: &Sent, d: &Xml.Document) -> bool {
+  let code = d.text_of(0, "Code")
+  let _ = j.fail(
+    if code == "PreconditionFailed" then .unmet else .failed,
+    [q.what, ": the service began to answer and then failed: "],
+  )
+  j.add_foreign(code)
+  j.note(q.reply.status, code)
+  return false
+}
+
+positional fn make(j: &Jobs.Job, s: &Service) -> bool {
+  let q = stack(Sent)
+  prepare(&j, &s, &q, "making a bucket", "PUT", address_of(&j, &s, "", ""))
+  if s.region != "us-east-1" {
+    q.ask.request.body = j.room.joined([
+      "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>", s.region,
+      "</LocationConstraint></CreateBucketConfiguration>"
+    ])
+  }
+  if send(&j, &s, &q) { return true }
+  if Jobs.code(&j) != "BucketAlreadyOwnedByYou" { return false }
+  j.clear()
+  return true
+}
+
+// ---- In parts
+
+positional fn begin(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  if not is_named(&j, &c) { return false }
+  let q = stack(Sent)
+  prepare(&j, &s, &q, "beginning an upload", "POST", address_of(&j, &s, c.name, "uploads="))
+  put_header(&j, &q, "Content-Type", if c.how.kind == "" then "application/octet-stream" else c.how.kind)
+  put_header(&j, &q, "x-amz-checksum-algorithm", "CRC64NVME")
+  put_header(&j, &q, "x-amz-checksum-type", "FULL_OBJECT")
+  if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
+  let d = stack(Xml.Document)
+  let _ = d.read(q.reply.body, &j.room)
+  c.upload = d.text_of(0, "UploadId")
+  return c.upload != "" or j.fail(.failed, ["beginning an upload: the answer does not name it"])
+}
+
+positional fn part(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  let query = j.room.joined(["partNumber=", j.room.decimal(c.number), "&uploadId=", encoded(&j, c.upload, false)])
+  let q = stack(Sent)
+  prepare(&j, &s, &q, "putting a part", "PUT", address_of(&j, &s, c.name, query))
+  put_body(&j, &s, &q, c.bytes)
+  if not send(&j, &s, &q) { return false }
+  c.part = Storage.Part(number = c.number, etag = Exchanges.header(&q.reply, "ETag"), sum = sum_of(&j, c.bytes))
+  return c.part.etag != "" or j.fail(.failed, ["putting a part: the service gave no tag for it"])
+}
+
+positional fn finish(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  let body = stack(Lists.List(u8))
+  j.room.push_all(&body, "<CompleteMultipartUpload xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">")
+  for one in c.parts {
+    j.room.push_all(&body, "<Part>")
+    Xml.put_element(&j.room, &body, "ChecksumCRC64NVME", one.sum)
+    Xml.put_element(&j.room, &body, "ETag", one.etag)
+    Xml.put_element(&j.room, &body, "PartNumber", j.room.decimal(one.number))
+    j.room.push_all(&body, "</Part>")
+  }
+  j.room.push_all(&body, "</CompleteMultipartUpload>")
+  let q = stack(Sent)
+  let query = j.room.joined(["uploadId=", encoded(&j, c.upload, false)])
+  prepare(&j, &s, &q, "putting the parts together", "POST", address_of(&j, &s, c.name, query))
+  q.ask.request.body = body.used()
+  put_header(&j, &q, "x-amz-checksum-type", "FULL_OBJECT")
+  put_header(&j, &q, "x-amz-mp-object-size", j.room.decimal(c.size))
+  put_conditions(&j, &q, &c.how)
+  if not send(&j, &s, &q) { return false }
+  let d = stack(Xml.Document)
+  // It answers 200 at once, and says at the end of the answer whether it worked.
+  if not d.read(Texts.trimmed(q.reply.body), &j.room) or d.name_of(0) != "CompleteMultipartUploadResult" {
+    return refuse_late(&j, &q, &d)
+  }
+  let t = &Storage.thing_of(&c)[0]
+  describe(&j, &q.reply, &t)
+  t.etag = d.text_of(0, "ETag")
+  t.size = c.size
+  t.kind = c.how.kind
+  t.metadata = c.how.metadata
+  return true
+}
+
+positional fn drop(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  let q = stack(Sent)
+  let query = j.room.joined(["uploadId=", encoded(&j, c.upload, false)])
+  prepare(&j, &s, &q, "ending an upload", "DELETE", address_of(&j, &s, c.name, query))
+  return send(&j, &s, &q)
+}
+
+// ---- A link
+
+positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
+  let wanted = &c.link
+  if wanted.addresses != "" or wanted.correlation != "" {
+    return j.fail(.unsupported, ["a link: S3 signs no address range and no correlation into one"])
+  }
+  let may = if wanted.may == Storage.May(0) then Storage.May.read else wanted.may
+  let method = if may == .read then "GET"
+      else if may == .write then "PUT"
+      else if may == .delete then "DELETE"
+      else if may == .list and c.name == "" then "GET"
+      else ""
+  if method == "" or (c.name == "" and may != .list) {
+    return j.fail(
+      .unsupported,
+      ["a link: S3 signs one thing at a time: to read, to write or to delete an object, or to list the bucket"],
+    )
+  }
+  var query = if wanted.version == "" then "" else j.room.joined(["versionId=", encoded(&j, wanted.version, false)])
+  if may == .list { query = "list-type=2" }
+  let want = stack(Credentials.Want(scope = "s3", origin = s.origin, region = s.region))
+  let seconds = if wanted.seconds == 0 then 3600 else wanted.seconds
+  c.url = AwsCredentials.presigned(
+    &j,
+    &s.who,
+    &want,
+    method,
+    address_of(&j, &s, c.name, query),
+    clamp(seconds, 1, 604800),
+  )
+  return c.url != ""
+}

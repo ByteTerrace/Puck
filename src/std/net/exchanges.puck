@@ -25,6 +25,8 @@ export struct Ask {
   request: Wires.Request       /// Its `headers` are those of [headers] and what a credential puts there.
   headers: [Wires.Header] = []
   most: u64 = 1 << 22          /// The most bytes that the answer may have.
+  plain: [u8] = ""             /// The bytes that a signature puts into pieces to make the body, if it signs them so.
+  trailer: [u8] = ""           /// The value of the line that stands behind those pieces, if there is one.
   into: &[u8] = []             /// Where the body of an answer below 300 goes, if it has any bytes.
   tries: u32 = 4               /// How often it is sent, at most.
   delay: u32 = 800             /// The milliseconds before the second time.

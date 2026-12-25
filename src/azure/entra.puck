@@ -403,17 +403,6 @@ positional fn claims_for(j: &Jobs.Job, claims: [u8], has_cae: bool) -> [u8] {
   return j.room.joined(["{\"access_token\":{", cp1, "}", comma, behind])
 }
 
-/// Returns a new UUID, version 4 (RFC 9562).
-export positional fn new_uuid(j: &Jobs.Job) -> [u8] {
-  let bytes = stack([u8; 16])
-  let _ = Surroundings.random(bytes)
-  bytes[6] = (bytes[6] & 0x0F) | 0x40
-  bytes[8] = (bytes[8] & 0x3F) | 0x80
-  let all = j.room.hex(bytes)
-  if length(all) != 32 { return "" }
-  return j.room.joined([all[0..8], "-", all[8..12], "-", all[12..16], "-", all[16..20], "-", all[20..32]])
-}
-
 // Signs an assertion with the certificate of [s] ("Certificate credentials" of the platform): PS256, with the SHA-256
 // thumbprint of the certificate, for ten minutes.
 positional fn certificate_assertion(j: &Jobs.Job, s: &Setup, audience: [u8]) -> [u8] {
@@ -458,7 +447,7 @@ positional fn certificate_assertion(j: &Jobs.Job, s: &Setup, audience: [u8]) -> 
   JsonTexts.put_member(&j.room, &claims, "aud", audience)
   JsonTexts.put_member(&j.room, &claims, "iss", s.app.client)
   JsonTexts.put_member(&j.room, &claims, "sub", s.app.client)
-  JsonTexts.put_member(&j.room, &claims, "jti", new_uuid(&j))
+  JsonTexts.put_member(&j.room, &claims, "jti", Pkce.new_uuid(&j))
   JsonTexts.put_number(&j.room, &claims, "nbf", now)
   JsonTexts.put_number(&j.room, &claims, "iat", now)
   JsonTexts.put_number(&j.room, &claims, "exp", sat(now + 600))

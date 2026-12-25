@@ -17,10 +17,10 @@
 /// - The secrets of a vault: `value`, `id`, a list of objects, `nextLink`; and the file of kept grants, a list of flat
 ///   objects of texts and whole numbers.
 ///
-/// Every number is whole and below 2^64. A part behind a point is dropped. What is written is one flat object, or one with
-/// a list of texts or with an object of texts in it: the header and the claims of a signed token, the bodies of requests
-/// of a few members. Nobody compares or signs the bytes of an object that was read, so the canonical form is needed
-/// nowhere: a signature is over the bytes as they were written here, once.
+/// Every number is whole and below 2^64. A part behind a point is dropped. What is written is one flat object, or one
+/// with a list of texts or with an object of texts in it: the header and the claims of a signed token, the bodies of
+/// requests of a few members. Nobody compares or signs the bytes of an object that was read, so the canonical form is
+/// needed nowhere: a signature is over the bytes as they were written here, once.
 ///
 /// The text comes from a stranger. So values stand in each other at most [deepest] deep, a text has to be UTF-8, and a
 /// name that an object has twice counts as one that it has not: two programs could each take another one of them.

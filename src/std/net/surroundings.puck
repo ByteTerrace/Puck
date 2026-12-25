@@ -518,14 +518,10 @@ export positional fn say(text: [u8]) {
 export positional fn prompt(text: [u8], to: &[u8]) -> u64? {
   let f = own(.prompt)
   if f == null { return none }
-  return told(protects(
-    at = f,
-    opens = 0,
-    bytes = address(text),
-    count = length(text),
-    to = address(to),
-    room = length(to),
-  ), length(to))
+  return told(
+    protects(at = f, opens = 0, bytes = address(text), count = length(text), to = address(to), room = length(to)),
+    length(to),
+  )
 }
 
 /// Keeps [text] under [name], which ends with a NUL, as long as the window of the page is open, or forgets it if it is
