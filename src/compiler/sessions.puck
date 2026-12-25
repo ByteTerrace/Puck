@@ -232,7 +232,6 @@ export struct Session {
   host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
   front: [u8]                           /// What the keys in [trials] begin with ([KeptTrials.front_of]),
   web_front: [u8]                       /// and those of the WebAssembly.
-  coded: TrialCode.Code                 /// Their machine code.
   texts: KeptWholes.Program             // What the keys in [wholes] are made of, once all is checked.
   terms: Lists.List(Rules.Term)         // The rules that lines with `=>` are proved with, once there is one.
 }
@@ -2817,9 +2816,9 @@ positional fn try_blocks(s: &Session, at: u32, made: &Checker.Checked, runs: boo
   if not web.is_open { host.web = null }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
-  TrialCode.clear(&s.coded)
+  let code = stack(TrialCode.Code)
   let told = stack(Tried.Told)
-  if not Tried.run(&c, &s.merge.to, &s.trial, host, &s.coded, &s.system()[0], &failures, &told) { return none }
+  if not Tried.run(&c, &s.merge.to, &s.trial, host, &code, &s.system()[0], &failures, &told) { return none }
   s.tell_failures(one.source, failures.used())
   if s.trial.short { return none }
   let holds = failures.count == 0

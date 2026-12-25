@@ -173,12 +173,6 @@ export struct Code {
   ended: Ended                   /// How the last call ended.
 }
 
-/// Has [c] hold nothing.
-export positional fn clear(c: &Code) {
-  let empty = stack(Code)
-  c = empty
-}
-
 /// Opens [c], which holds nothing. Returns `false` if the system gives no memory.
 export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   c.host = host
