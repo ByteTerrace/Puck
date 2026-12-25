@@ -25,7 +25,7 @@ const far: i64 = 2 * farthest
 // A cell and those beside it.
 const near_cells = 3 * 3 * 3
 
-/// The width of a cell in the query of `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:77`, in meters.
+/// The width of a cell in the query of the old engine's FixedFlockPipelineStressTests, in meters.
 export const stress_width = 20
 /// How many candidates that query looks at.
 export const stress_budget = 32
@@ -229,10 +229,9 @@ example {
   rebuild(points = points, width = 1, placed = placed, cells = stack([Cell; 2])) == none
 }
 
-// Gallery model, not recorded: matches the rebuild in `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:70`,
-// which places creatures spaced 1 m apart into 20 m cells (all in one cell, so slot order). Uses the first 64 points
-// of [stress] (one quarter of its 256) to keep the baseline fast; the baseline entry for [rebuild] adds a per-point
-// cost.
+// Gallery model, not recorded: matches the rebuild in the old engine's FixedFlockPipelineStressTests, which places
+// creatures spaced 1 m apart into 20 m cells (all in one cell, so slot order). Uses the first 64 points of [stress]
+// (one quarter of its 256) to keep the baseline fast; the baseline entry for [rebuild] adds a per-point cost.
 workload(n: u64 in quarter..=quarter) {
   let points = stack([Point; quarter])
   for i in 0..quarter { points[i] = stress[i] }
@@ -501,7 +500,7 @@ example {
   few[0].index == 1 and few[1].index == 5
 }
 
-// Gallery model, not recorded: matches the query shape of `tests/Puck.Physics.Tests/FixedFlockPipelineStressTests.cs:77`
+// Gallery model, not recorded: matches the query shape of the old engine's FixedFlockPipelineStressTests
 // ([stress_width]), using the [stress] layout packed into one cell by [rebuild].
 workload(at: u32 in 0..stress_count, ordinal: u64 in 0..65536) {
   let placed = stack([CellEntry; stress_count])

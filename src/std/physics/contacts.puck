@@ -242,8 +242,8 @@ example {
   g.signed_distance == -0.25 and g.point_on_a == (end, 0, 0) and g.point_on_b == (end, 0, 0)
 }
 
-// Gallery model, not recorded: superellipsoids with exponents 2, 3, 4, and 8 (worlds/gallery/shapes.md:308) tested
-// against a 0.25 m sphere within 1 m.
+// Gallery model, not recorded: superellipsoids with exponents 2, 3, 4, and 8 tested against a 0.25 m sphere within
+// 1 m.
 workload(at: fixed64x3 in -1..=1, e: u32 in 0..=3) {
   let exponent = fixed64(if e == 3 then 8 else e + 2)
   let still: unit64x4 = (0, 0, 0, 1)

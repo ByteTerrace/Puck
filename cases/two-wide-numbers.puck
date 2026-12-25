@@ -1,5 +1,6 @@
-// Where a loop is taken apart, a comparison can meet two numbers of 128 bits whose low words are too long for an
-// instruction: each of these needs a register of its own.
+// A comparison can meet two numbers of 128 bits whose low words are too long for an instruction: each of these needs a
+// register of its own. Where a loop is taken apart the compiler works such a comparison out by itself. Where a buffer
+// hands the numbers on it does not, since the buffer goes behind that, and the processor compares them.
 module TwoWideNumbers
 fn f(x: u128, y: u128, n: u32 in 0..128) -> u128 {
   var z = x
@@ -8,10 +9,25 @@ fn f(x: u128, y: u128, n: u32 in 0..128) -> u128 {
   }
   return z
 }
+
+struct Pair { first: u128 second: u128 }
+
+fn fill(to: &Pair) {
+  to.first = 340282366920938463463374044481814790144
+  to.second = 340282366920938463463370103832140840960
+}
+
+fn is_above() -> bool {
+  let pair = stack(Pair)
+  fill(to = &pair)
+  return pair.first > pair.second
+}
+
 example {
   f(
     x = 340282366920938463463374044481814790144,
     y = 340282366920938463463370103832140840960,
     n = 127,
   ) == 255211775190703847597532644423686422529
+  is_above()
 }

@@ -19,8 +19,8 @@ export fn point_to_parent(p: Transform, v: fixed64x3) -> fixed64x3 {
 }
 
 // Gallery model, not recorded: each tick the server places each attached solid at its body's position plus its
-// orientation applied to the offset (src/Puck.World.Server/WorldPlacementAttachment.cs:68), about 18 per tick for lift
-// solids and reach boxes (worlds/gallery/building/lifts.puck:119). Bodies rotate about the vertical axis only.
+// orientation applied to the offset, about 18 per tick for lift solids and reach boxes. Bodies rotate about the
+// vertical axis only.
 workload attached(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, offset: fixed64x3 in -2..=2) {
   let q = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
   Transform(position = at, rotation = q).point_to_parent(offset)
@@ -39,8 +39,8 @@ example {
   p.point_to_local((10, 2, 1)) == (2, 0, 1)
 }
 
-// Gallery model, not recorded: each pointing seat transforms its hand into the frame of each of 12 console surfaces
-// (src/Puck.World.Schema/WorldPointerSurface.cs:9), rotated about the vertical axis.
+// Gallery model, not recorded: each pointing seat transforms its hand into the frame of each of 12 console surfaces,
+// rotated about the vertical axis.
 workload pointing(at: fixed64x3 in -28..=86, turns: unit64 in -1..=1, hand: fixed64x3 in -28..=86) {
   let q = Rotations.from_axis_angle(axis = (0, 1, 0), turns = turns) else { return }
   Transform(position = at, rotation = q).point_to_local(hand)
