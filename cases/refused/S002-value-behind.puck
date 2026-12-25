@@ -1,0 +1,4 @@
+// Without the word that nothing expects, two values would stand side by side on the line, and neither would go anywhere.
+// So that is no suggestion, also where a command says a mistake and checks no edit.
+module ValueBehind
+fn f(a: u32) -> u32 { a / 2 then 0 }  // says S002 placeholder "found `then`"

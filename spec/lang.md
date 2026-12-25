@@ -565,8 +565,9 @@ An arm can have statements before its value. In the middle of an expression
 those run before all of it. So only names and numbers may stand in front of the
 `match`, no `and`, `or`, `if` or condition may decide whether it runs, and the
 statements neither change a variable nor leave (`T022`). When the `match` supplies
-the whole statement value, they may do all of that, and an arm may
-`return`, `break` or `continue` instead of giving a value.
+the whole statement value, also with an `else` behind it, they may do all of that,
+and an arm may `return`, `break` or `continue` instead of giving a value.
+What an [`else` behind the `match`](#failure) covers is the value that each arm ends in.
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
@@ -1049,14 +1050,35 @@ after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards
 `room` without `else`. Reads inside `e` still need proof.
 
 Conditions, returns and right operands of `and`, `or` and `then` require
-proof. In bindings, assignments, returns and arguments, `a else b` supplies
-a lazy fallback, as in `f(x = v[i] else 0)`. Parenthesize it elsewhere.
+proof. In bindings, assignments, returns and arguments, and as the last value of
+a block or an arm, `a else b` supplies a lazy fallback, as in
+`f(x = v[i] else 0)`. Parenthesize it elsewhere.
 Before `else`, integers use [exact width](#operators-and-loops), also inside a conversion: `u8(a + b) else 0`. Vector
 lanes still need proof except inside `sum`.
 Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck) or an untyped binding,
 `a` must fit the type that it has without `else`: `x ^ (x + (if n > 3 then x else y) else y)` with `i8`
 operands takes `y` where the sum fits no `i8`. The type of `n` does not count, nor that of what a call takes.
 Operators without exact width need their operands in their type, so `(a + b) ^ c else 0` gives 0 if `a + b` does not fit.
+
+An `else` behind a `match` or an `if ... then ... else` stands behind the value that each arm or way ends in,
+[to any depth](../cases/else-behind-a-match.puck): what fails there gives the fallback. That holds for what a `T?`
+can hold. In a view, a reference or a floating-point number each arm needs its own proof.
+
+```puck
+let next: u32 = match op {
+  0 { count + 1 }
+  1 { v[count] }
+  2 { count - by else 1 }      // This `else` decides for its arm.
+  else {
+    let half: u32 = count / by // Not covered: `by` must be proved not to be zero.
+    half * 3
+  }
+} else 0
+```
+
+Only that last value is covered. Statements before it must hold or have an `else` of their own. So must the
+arms of a `match` that is only a part of what stands in front of the `else`, as in `a + (match ...) else 0`.
+Where no place says a type, whole numbers have the widest type that an arm ends in.
 An `else` behind what cannot fail is refused (`T032`), but not in a
 function for several types or lane counts, where [another of them](../cases/else-for-some-types.puck) can need it.
 
