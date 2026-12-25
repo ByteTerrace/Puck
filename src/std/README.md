@@ -66,7 +66,7 @@ Which of two neighbours to take:
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
   by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck).
   [Lattices](maths/lattices.puck) gives a number for a place. For a test, `Chance.splitmix64` gives the numbers of
-  its cases and [Fnv](hashing/fnv.puck) one number for a long result.
+  its cases, a `Chance.Stream` one after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
