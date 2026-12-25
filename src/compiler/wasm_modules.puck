@@ -1,6 +1,6 @@
 /// Reads a module of WebAssembly back into PIR, so that a machine without a browser can run what [Wasm] wrote: the x86
-/// back end makes machine code of it. `puckc check` can try every block that way, and `puckc states` plays the worlds on
-/// images that went through WebAssembly.
+/// back end makes machine code of it. `puckc check` can try every block that way, and `puckc states` plays the worlds
+/// on images that went through WebAssembly.
 ///
 /// It holds the sections to the rules of the specification (WebAssembly 3.0, chapters 3 and 5), and [WasmReader] the
 /// functions. What a browser would refuse is refused here, and so is what this compiler never writes.
@@ -45,7 +45,13 @@ positional fn put_types(room: &Supplies.Supply, m: &Pir.Module, letters: [u8]) -
 }
 
 // The imports: first what the page has for every module, and then the functions that [of] takes from others.
-positional fn read_imports(w: &WasmReader.Work, room: &Supplies.Supply, b: &WasmBytes.Reader, of: &Pir.Module, m: &Pir.Module) {
+positional fn read_imports(
+  w: &WasmReader.Work,
+  room: &Supplies.Supply,
+  b: &WasmBytes.Reader,
+  of: &Pir.Module,
+  m: &Pir.Module,
+) {
   var slot: u32 = 0
   for _ in 0..b.number_of(32) bound greatest(u32) {
     if b.cut { return }

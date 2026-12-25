@@ -112,7 +112,9 @@ export positional fn count_of(type: Pir.Type) -> u32 {
 }
 
 /// What each of these is.
-export positional fn number_of(type: Pir.Type) -> WasmBytes.Type { return if is_packed(type) then .v128 else type_of(type.kind) }
+export positional fn number_of(type: Pir.Type) -> WasmBytes.Type {
+  return if is_packed(type) then .v128 else type_of(type.kind)
+}
 
 /// Puts the numbers of a value of [type] behind [to], each as the byte of its type.
 export positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), type: Pir.Type) {

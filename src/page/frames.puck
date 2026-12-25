@@ -1,6 +1,6 @@
 /// The picture and the input of a node in a page: what `src/node/frames.puck` does with a window and Vulkan, by WebGPU
-/// (`spec/web.md` §6 and §7). The scheduler calls the same functions on the same threads, which take turns here: a frame
-/// waits for the display, and the worlds tick meanwhile.
+/// (`spec/web.md` §6 and §7). The scheduler calls the same functions on the same threads, which take turns here: a
+/// frame waits for the display, and the worlds tick meanwhile.
 ///
 /// The frame thread writes a whole frame into memory, and the page goes over that once. Of each program the page keeps
 /// the pipelines, the buffer of what the world shows and that of what its kernels work out, under the number 0 or 1.
@@ -35,8 +35,8 @@ foreign c {
   fn draw(frame: ptr)
   // Says which keys the page is to take from the browser: their names, each with a blank behind it.
   fn use_keys(names: ptr, count: u64)
-  // Writes up to [most] things that the player did, each a [Hands.Heard], and returns how many. After them the page adds
-  // one to [bell] and wakes it as soon as there are more.
+  // Writes up to [most] things that the player did, each a [Hands.Heard], and returns how many. After them the page
+  // adds one to [bell] and wakes it as soon as there are more.
   fn take_events(to: ptr, most: u32, bell: ptr) -> u32
 }
 struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr take_events: ptr }
@@ -80,7 +80,8 @@ struct Area {
   programs: [Prepared; 2]
   most: u64
   drawn: u64
-  // What was counted since the last report: frames, their time and the longest, and the time that it took to write them.
+  // What was counted since the last report: frames, their time and the longest, and the time that it took to write
+  // them.
   counted: u64
   last: u64
   total: u64
@@ -311,7 +312,8 @@ positional fn write(a: &Area, wanted: &Wanted, at: u64) {
       let to = &a.commands[count] else { break }
       let now: u32 = if shows then wrap((half + pass.shown) / 4) else 0
       to.pipeline = i
-      to.count = if is_kernel then Integers.ceil_divide(a = pass.vertices, b = FramePrograms.group_size) else pass.vertices
+      to.count = if is_kernel then Integers.ceil_divide(a = pass.vertices, b = FramePrograms.group_size)
+          else pass.vertices
       to.instances = pass.instances
       to.is_kernel = if is_kernel then 1 else 0
       to.pushed = FramePrograms.Pushed(

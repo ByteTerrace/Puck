@@ -19,10 +19,8 @@ export enum Op: u16 {
   leave = 0x0F call = 0x10 call_indirect = 0x11 drop = 0x1A select = 0x1B
   local_get = 0x20 local_set = 0x21 local_tee = 0x22 global_get = 0x23 global_set = 0x24
   i32_load = 0x28 i64_load = 0x29 f32_load = 0x2A i32_load8_s = 0x2C i32_load8_u = 0x2D i32_load16_s = 0x2E
-  i32_load16_u = 0x2F i64_load8_s = 0x30 i64_load8_u = 0x31 i64_load16_s = 0x32 i64_load16_u = 0x33
-  i64_load32_s = 0x34 i64_load32_u = 0x35
-  i32_store = 0x36 i64_store = 0x37 f32_store = 0x38 i32_store8 = 0x3A i32_store16 = 0x3B i64_store8 = 0x3C
-  i64_store16 = 0x3D i64_store32 = 0x3E
+  i32_load16_u = 0x2F
+  i32_store = 0x36 i64_store = 0x37 f32_store = 0x38 i32_store8 = 0x3A i32_store16 = 0x3B
   i32_const = 0x41 i64_const = 0x42 f32_const = 0x43
   i32_eqz = 0x45 i32_eq = 0x46 i32_ne = 0x47 i32_lt_s = 0x48 i32_lt_u = 0x49 i32_gt_s = 0x4A i32_gt_u = 0x4B
   i32_le_s = 0x4C i32_le_u = 0x4D i32_ge_s = 0x4E i32_ge_u = 0x4F
@@ -39,15 +37,14 @@ export enum Op: u16 {
   f64_sqrt = 0x9F
   i32_wrap_i64 = 0xA7 i64_extend_i32_s = 0xAC i64_extend_i32_u = 0xAD f32_convert_i32_s = 0xB2
   f32_convert_i32_u = 0xB3 f32_convert_i64_s = 0xB4 f32_convert_i64_u = 0xB5 f64_convert_i64_u = 0xBA
-  i32_reinterpret_f32 = 0xBC i32_extend8_s = 0xC0 i32_extend16_s = 0xC1 i64_extend8_s = 0xC2 i64_extend16_s = 0xC3
-  i64_extend32_s = 0xC4
+  i32_reinterpret_f32 = 0xBC i32_extend8_s = 0xC0 i32_extend16_s = 0xC1
   i64_trunc_sat_f64_u = 0xFC07 memory_fill = 0xFC0B i64_add128 = 0xFC13 i64_sub128 = 0xFC14 i64_mul_wide_s = 0xFC15
   i64_mul_wide_u = 0xFC16
   v128_load = 0xFD00 v128_store = 0xFD0B v128_const = 0xFD0C i8x16_shuffle = 0xFD0D i8x16_swizzle = 0xFD0E
   i8x16_splat = 0xFD0F i16x8_splat = 0xFD10 i32x4_splat = 0xFD11 i64x2_splat = 0xFD12 i32x4_extract_lane = 0xFD1B
-  i32x4_replace_lane = 0xFD1C i64x2_extract_lane = 0xFD1D i64x2_replace_lane = 0xFD1E
+  i64x2_extract_lane = 0xFD1D i64x2_replace_lane = 0xFD1E
   i8x16_eq = 0xFD23 i8x16_gt_s = 0xFD27 i16x8_eq = 0xFD2D i16x8_gt_s = 0xFD31 i32x4_eq = 0xFD37 i32x4_gt_s = 0xFD3B
-  v128_not = 0xFD4D v128_and = 0xFD4E v128_andnot = 0xFD4F v128_or = 0xFD50 v128_xor = 0xFD51 v128_bitselect = 0xFD52
+  v128_not = 0xFD4D v128_and = 0xFD4E v128_or = 0xFD50 v128_xor = 0xFD51 v128_bitselect = 0xFD52
   i8x16_popcnt = 0xFD62 i8x16_bitmask = 0xFD64 i8x16_shl = 0xFD6B i8x16_shr_s = 0xFD6C i8x16_shr_u = 0xFD6D
   i8x16_add = 0xFD6E i8x16_add_sat_s = 0xFD6F i8x16_add_sat_u = 0xFD70 i8x16_sub = 0xFD71 i8x16_sub_sat_s = 0xFD72
   i8x16_sub_sat_u = 0xFD73 i8x16_min_s = 0xFD76 i8x16_min_u = 0xFD77 i8x16_max_s = 0xFD78 i8x16_max_u = 0xFD79
@@ -59,8 +56,8 @@ export enum Op: u16 {
   i32x4_bitmask = 0xFDA4 i32x4_shl = 0xFDAB i32x4_shr_s = 0xFDAC i32x4_shr_u = 0xFDAD i32x4_add = 0xFDAE
   i32x4_sub = 0xFDB1 i32x4_mul = 0xFDB5 i32x4_min_s = 0xFDB6 i32x4_min_u = 0xFDB7 i32x4_max_s = 0xFDB8
   i32x4_max_u = 0xFDB9 i32x4_dot_i16x8_s = 0xFDBA
-  i64x2_bitmask = 0xFDC4 i64x2_shl = 0xFDCB i64x2_shr_s = 0xFDCC i64x2_shr_u = 0xFDCD i64x2_add = 0xFDCE
-  i64x2_sub = 0xFDD1 i64x2_mul = 0xFDD5 i64x2_eq = 0xFDD6 i64x2_ne = 0xFDD7 i64x2_gt_s = 0xFDD9
+  i64x2_bitmask = 0xFDC4 i64x2_shl = 0xFDCB i64x2_shr_u = 0xFDCD i64x2_add = 0xFDCE
+  i64x2_sub = 0xFDD1 i64x2_mul = 0xFDD5 i64x2_eq = 0xFDD6 i64x2_gt_s = 0xFDD9
   i64x2_extmul_low_i32x4_s = 0xFDDC i64x2_extmul_high_i32x4_s = 0xFDDD i64x2_extmul_low_i32x4_u = 0xFDDE
   i64x2_extmul_high_i32x4_u = 0xFDDF
   i32_atomic_load = 0xFE10 i64_atomic_load = 0xFE11 i32_atomic_rmw_add = 0xFE1E i64_atomic_rmw_add = 0xFE1F
@@ -91,73 +88,65 @@ export positional struct Rule { op: Op name: [u8] form: Form takes: [u8] gives: 
 
 /// All of them, by their bytes.
 export const all: [Rule] = [
-  (.unreachable, "unreachable", .plain, "*", ""), (.block, "block", .block, "*", ""),
-  (.loop, "loop", .block, "*", ""), (.branch, "if", .block, "*", ""), (.otherwise, "else", .plain, "*", ""),
-  (.end, "end", .plain, "*", ""), (.br, "br", .number, "*", ""), (.br_if, "br_if", .number, "*", ""),
-  (.leave, "return", .plain, "*", ""), (.call, "call", .number, "*", ""),
-  (.call_indirect, "call_indirect", .two, "*", ""), (.drop, "drop", .plain, "*", ""),
+  (.unreachable, "unreachable", .plain, "*", ""), (.block, "block", .block, "*", ""), (.loop, "loop", .block, "*", ""),
+  (.branch, "if", .block, "*", ""), (.otherwise, "else", .plain, "*", ""), (.end, "end", .plain, "*", ""),
+  (.br, "br", .number, "*", ""), (.br_if, "br_if", .number, "*", ""), (.leave, "return", .plain, "*", ""),
+  (.call, "call", .number, "*", ""), (.call_indirect, "call_indirect", .two, "*", ""), (.drop, "drop", .plain, "*", ""),
   (.select, "select", .plain, "*", ""), (.local_get, "local.get", .number, "*", ""),
   (.local_set, "local.set", .number, "*", ""), (.local_tee, "local.tee", .number, "*", ""),
   (.global_get, "global.get", .number, "*", ""), (.global_set, "global.set", .number, "*", ""),
   (.i32_load, "i32.load", .place, "l", "i"), (.i64_load, "i64.load", .place, "l", "l"),
   (.f32_load, "f32.load", .place, "l", "f"), (.i32_load8_s, "i32.load8_s", .place, "l", "i"),
   (.i32_load8_u, "i32.load8_u", .place, "l", "i"), (.i32_load16_s, "i32.load16_s", .place, "l", "i"),
-  (.i32_load16_u, "i32.load16_u", .place, "l", "i"), (.i64_load8_s, "i64.load8_s", .place, "l", "l"),
-  (.i64_load8_u, "i64.load8_u", .place, "l", "l"), (.i64_load16_s, "i64.load16_s", .place, "l", "l"),
-  (.i64_load16_u, "i64.load16_u", .place, "l", "l"), (.i64_load32_s, "i64.load32_s", .place, "l", "l"),
-  (.i64_load32_u, "i64.load32_u", .place, "l", "l"), (.i32_store, "i32.store", .place, "li", ""),
+  (.i32_load16_u, "i32.load16_u", .place, "l", "i"), (.i32_store, "i32.store", .place, "li", ""),
   (.i64_store, "i64.store", .place, "ll", ""), (.f32_store, "f32.store", .place, "lf", ""),
   (.i32_store8, "i32.store8", .place, "li", ""), (.i32_store16, "i32.store16", .place, "li", ""),
-  (.i64_store8, "i64.store8", .place, "ll", ""), (.i64_store16, "i64.store16", .place, "ll", ""),
-  (.i64_store32, "i64.store32", .place, "ll", ""), (.i32_const, "i32.const", .word, "", "i"),
-  (.i64_const, "i64.const", .long, "", "l"), (.f32_const, "f32.const", .real, "", "f"),
-  (.i32_eqz, "i32.eqz", .plain, "i", "i"), (.i32_eq, "i32.eq", .plain, "ii", "i"),
-  (.i32_ne, "i32.ne", .plain, "ii", "i"), (.i32_lt_s, "i32.lt_s", .plain, "ii", "i"),
-  (.i32_lt_u, "i32.lt_u", .plain, "ii", "i"), (.i32_gt_s, "i32.gt_s", .plain, "ii", "i"),
-  (.i32_gt_u, "i32.gt_u", .plain, "ii", "i"), (.i32_le_s, "i32.le_s", .plain, "ii", "i"),
-  (.i32_le_u, "i32.le_u", .plain, "ii", "i"), (.i32_ge_s, "i32.ge_s", .plain, "ii", "i"),
-  (.i32_ge_u, "i32.ge_u", .plain, "ii", "i"), (.i64_eqz, "i64.eqz", .plain, "l", "i"),
-  (.i64_eq, "i64.eq", .plain, "ll", "i"), (.i64_ne, "i64.ne", .plain, "ll", "i"),
-  (.i64_lt_s, "i64.lt_s", .plain, "ll", "i"), (.i64_lt_u, "i64.lt_u", .plain, "ll", "i"),
-  (.i64_gt_s, "i64.gt_s", .plain, "ll", "i"), (.i64_gt_u, "i64.gt_u", .plain, "ll", "i"),
-  (.i64_le_s, "i64.le_s", .plain, "ll", "i"), (.i64_le_u, "i64.le_u", .plain, "ll", "i"),
-  (.i64_ge_s, "i64.ge_s", .plain, "ll", "i"), (.i64_ge_u, "i64.ge_u", .plain, "ll", "i"),
-  (.f32_eq, "f32.eq", .plain, "ff", "i"), (.f32_ne, "f32.ne", .plain, "ff", "i"),
-  (.f32_lt, "f32.lt", .plain, "ff", "i"), (.f32_gt, "f32.gt", .plain, "ff", "i"),
-  (.f32_le, "f32.le", .plain, "ff", "i"), (.f32_ge, "f32.ge", .plain, "ff", "i"),
-  (.i32_clz, "i32.clz", .plain, "i", "i"), (.i32_ctz, "i32.ctz", .plain, "i", "i"),
-  (.i32_popcnt, "i32.popcnt", .plain, "i", "i"), (.i32_add, "i32.add", .plain, "ii", "i"),
-  (.i32_sub, "i32.sub", .plain, "ii", "i"), (.i32_mul, "i32.mul", .plain, "ii", "i"),
-  (.i32_div_s, "i32.div_s", .plain, "ii", "i"), (.i32_div_u, "i32.div_u", .plain, "ii", "i"),
-  (.i32_rem_s, "i32.rem_s", .plain, "ii", "i"), (.i32_rem_u, "i32.rem_u", .plain, "ii", "i"),
-  (.i32_and, "i32.and", .plain, "ii", "i"), (.i32_or, "i32.or", .plain, "ii", "i"),
-  (.i32_xor, "i32.xor", .plain, "ii", "i"), (.i32_shl, "i32.shl", .plain, "ii", "i"),
-  (.i32_shr_s, "i32.shr_s", .plain, "ii", "i"), (.i32_shr_u, "i32.shr_u", .plain, "ii", "i"),
-  (.i32_rotl, "i32.rotl", .plain, "ii", "i"), (.i32_rotr, "i32.rotr", .plain, "ii", "i"),
-  (.i64_clz, "i64.clz", .plain, "l", "l"), (.i64_ctz, "i64.ctz", .plain, "l", "l"),
-  (.i64_popcnt, "i64.popcnt", .plain, "l", "l"), (.i64_add, "i64.add", .plain, "ll", "l"),
-  (.i64_sub, "i64.sub", .plain, "ll", "l"), (.i64_mul, "i64.mul", .plain, "ll", "l"),
-  (.i64_div_s, "i64.div_s", .plain, "ll", "l"), (.i64_div_u, "i64.div_u", .plain, "ll", "l"),
-  (.i64_rem_s, "i64.rem_s", .plain, "ll", "l"), (.i64_rem_u, "i64.rem_u", .plain, "ll", "l"),
-  (.i64_and, "i64.and", .plain, "ll", "l"), (.i64_or, "i64.or", .plain, "ll", "l"),
-  (.i64_xor, "i64.xor", .plain, "ll", "l"), (.i64_shl, "i64.shl", .plain, "ll", "l"),
-  (.i64_shr_s, "i64.shr_s", .plain, "ll", "l"), (.i64_shr_u, "i64.shr_u", .plain, "ll", "l"),
-  (.i64_rotl, "i64.rotl", .plain, "ll", "l"), (.i64_rotr, "i64.rotr", .plain, "ll", "l"),
-  (.f32_abs, "f32.abs", .plain, "f", "f"), (.f32_neg, "f32.neg", .plain, "f", "f"),
-  (.f32_sqrt, "f32.sqrt", .plain, "f", "f"), (.f32_add, "f32.add", .plain, "ff", "f"),
-  (.f32_sub, "f32.sub", .plain, "ff", "f"), (.f32_mul, "f32.mul", .plain, "ff", "f"),
-  (.f32_div, "f32.div", .plain, "ff", "f"), (.f64_sqrt, "f64.sqrt", .plain, "d", "d"),
-  (.i32_wrap_i64, "i32.wrap_i64", .plain, "l", "i"), (.i64_extend_i32_s, "i64.extend_i32_s", .plain, "i", "l"),
-  (.i64_extend_i32_u, "i64.extend_i32_u", .plain, "i", "l"),
+  (.i32_const, "i32.const", .word, "", "i"), (.i64_const, "i64.const", .long, "", "l"),
+  (.f32_const, "f32.const", .real, "", "f"), (.i32_eqz, "i32.eqz", .plain, "i", "i"),
+  (.i32_eq, "i32.eq", .plain, "ii", "i"), (.i32_ne, "i32.ne", .plain, "ii", "i"),
+  (.i32_lt_s, "i32.lt_s", .plain, "ii", "i"), (.i32_lt_u, "i32.lt_u", .plain, "ii", "i"),
+  (.i32_gt_s, "i32.gt_s", .plain, "ii", "i"), (.i32_gt_u, "i32.gt_u", .plain, "ii", "i"),
+  (.i32_le_s, "i32.le_s", .plain, "ii", "i"), (.i32_le_u, "i32.le_u", .plain, "ii", "i"),
+  (.i32_ge_s, "i32.ge_s", .plain, "ii", "i"), (.i32_ge_u, "i32.ge_u", .plain, "ii", "i"),
+  (.i64_eqz, "i64.eqz", .plain, "l", "i"), (.i64_eq, "i64.eq", .plain, "ll", "i"),
+  (.i64_ne, "i64.ne", .plain, "ll", "i"), (.i64_lt_s, "i64.lt_s", .plain, "ll", "i"),
+  (.i64_lt_u, "i64.lt_u", .plain, "ll", "i"), (.i64_gt_s, "i64.gt_s", .plain, "ll", "i"),
+  (.i64_gt_u, "i64.gt_u", .plain, "ll", "i"), (.i64_le_s, "i64.le_s", .plain, "ll", "i"),
+  (.i64_le_u, "i64.le_u", .plain, "ll", "i"), (.i64_ge_s, "i64.ge_s", .plain, "ll", "i"),
+  (.i64_ge_u, "i64.ge_u", .plain, "ll", "i"), (.f32_eq, "f32.eq", .plain, "ff", "i"),
+  (.f32_ne, "f32.ne", .plain, "ff", "i"), (.f32_lt, "f32.lt", .plain, "ff", "i"),
+  (.f32_gt, "f32.gt", .plain, "ff", "i"), (.f32_le, "f32.le", .plain, "ff", "i"),
+  (.f32_ge, "f32.ge", .plain, "ff", "i"), (.i32_clz, "i32.clz", .plain, "i", "i"),
+  (.i32_ctz, "i32.ctz", .plain, "i", "i"), (.i32_popcnt, "i32.popcnt", .plain, "i", "i"),
+  (.i32_add, "i32.add", .plain, "ii", "i"), (.i32_sub, "i32.sub", .plain, "ii", "i"),
+  (.i32_mul, "i32.mul", .plain, "ii", "i"), (.i32_div_s, "i32.div_s", .plain, "ii", "i"),
+  (.i32_div_u, "i32.div_u", .plain, "ii", "i"), (.i32_rem_s, "i32.rem_s", .plain, "ii", "i"),
+  (.i32_rem_u, "i32.rem_u", .plain, "ii", "i"), (.i32_and, "i32.and", .plain, "ii", "i"),
+  (.i32_or, "i32.or", .plain, "ii", "i"), (.i32_xor, "i32.xor", .plain, "ii", "i"),
+  (.i32_shl, "i32.shl", .plain, "ii", "i"), (.i32_shr_s, "i32.shr_s", .plain, "ii", "i"),
+  (.i32_shr_u, "i32.shr_u", .plain, "ii", "i"), (.i32_rotl, "i32.rotl", .plain, "ii", "i"),
+  (.i32_rotr, "i32.rotr", .plain, "ii", "i"), (.i64_clz, "i64.clz", .plain, "l", "l"),
+  (.i64_ctz, "i64.ctz", .plain, "l", "l"), (.i64_popcnt, "i64.popcnt", .plain, "l", "l"),
+  (.i64_add, "i64.add", .plain, "ll", "l"), (.i64_sub, "i64.sub", .plain, "ll", "l"),
+  (.i64_mul, "i64.mul", .plain, "ll", "l"), (.i64_div_s, "i64.div_s", .plain, "ll", "l"),
+  (.i64_div_u, "i64.div_u", .plain, "ll", "l"), (.i64_rem_s, "i64.rem_s", .plain, "ll", "l"),
+  (.i64_rem_u, "i64.rem_u", .plain, "ll", "l"), (.i64_and, "i64.and", .plain, "ll", "l"),
+  (.i64_or, "i64.or", .plain, "ll", "l"), (.i64_xor, "i64.xor", .plain, "ll", "l"),
+  (.i64_shl, "i64.shl", .plain, "ll", "l"), (.i64_shr_s, "i64.shr_s", .plain, "ll", "l"),
+  (.i64_shr_u, "i64.shr_u", .plain, "ll", "l"), (.i64_rotl, "i64.rotl", .plain, "ll", "l"),
+  (.i64_rotr, "i64.rotr", .plain, "ll", "l"), (.f32_abs, "f32.abs", .plain, "f", "f"),
+  (.f32_neg, "f32.neg", .plain, "f", "f"), (.f32_sqrt, "f32.sqrt", .plain, "f", "f"),
+  (.f32_add, "f32.add", .plain, "ff", "f"), (.f32_sub, "f32.sub", .plain, "ff", "f"),
+  (.f32_mul, "f32.mul", .plain, "ff", "f"), (.f32_div, "f32.div", .plain, "ff", "f"),
+  (.f64_sqrt, "f64.sqrt", .plain, "d", "d"), (.i32_wrap_i64, "i32.wrap_i64", .plain, "l", "i"),
+  (.i64_extend_i32_s, "i64.extend_i32_s", .plain, "i", "l"), (.i64_extend_i32_u, "i64.extend_i32_u", .plain, "i", "l"),
   (.f32_convert_i32_s, "f32.convert_i32_s", .plain, "i", "f"),
   (.f32_convert_i32_u, "f32.convert_i32_u", .plain, "i", "f"),
   (.f32_convert_i64_s, "f32.convert_i64_s", .plain, "l", "f"),
   (.f32_convert_i64_u, "f32.convert_i64_u", .plain, "l", "f"),
   (.f64_convert_i64_u, "f64.convert_i64_u", .plain, "l", "d"),
-  (.i32_reinterpret_f32, "i32.reinterpret_f32", .plain, "f", "i"),
-  (.i32_extend8_s, "i32.extend8_s", .plain, "i", "i"), (.i32_extend16_s, "i32.extend16_s", .plain, "i", "i"),
-  (.i64_extend8_s, "i64.extend8_s", .plain, "l", "l"), (.i64_extend16_s, "i64.extend16_s", .plain, "l", "l"),
-  (.i64_extend32_s, "i64.extend32_s", .plain, "l", "l"),
+  (.i32_reinterpret_f32, "i32.reinterpret_f32", .plain, "f", "i"), (.i32_extend8_s, "i32.extend8_s", .plain, "i", "i"),
+  (.i32_extend16_s, "i32.extend16_s", .plain, "i", "i"),
   (.i64_trunc_sat_f64_u, "i64.trunc_sat_f64_u", .plain, "d", "l"), (.memory_fill, "memory.fill", .number, "lil", ""),
   (.i64_add128, "i64.add128", .plain, "llll", "ll"), (.i64_sub128, "i64.sub128", .plain, "llll", "ll"),
   (.i64_mul_wide_s, "i64.mul_wide_s", .plain, "ll", "ll"), (.i64_mul_wide_u, "i64.mul_wide_u", .plain, "ll", "ll"),
@@ -166,22 +155,21 @@ export const all: [Rule] = [
   (.i8x16_swizzle, "i8x16.swizzle", .plain, "vv", "v"), (.i8x16_splat, "i8x16.splat", .plain, "i", "v"),
   (.i16x8_splat, "i16x8.splat", .plain, "i", "v"), (.i32x4_splat, "i32x4.splat", .plain, "i", "v"),
   (.i64x2_splat, "i64x2.splat", .plain, "l", "v"), (.i32x4_extract_lane, "i32x4.extract_lane", .lane, "v", "i"),
-  (.i32x4_replace_lane, "i32x4.replace_lane", .lane, "vi", "v"),
   (.i64x2_extract_lane, "i64x2.extract_lane", .lane, "v", "l"),
   (.i64x2_replace_lane, "i64x2.replace_lane", .lane, "vl", "v"), (.i8x16_eq, "i8x16.eq", .plain, "vv", "v"),
   (.i8x16_gt_s, "i8x16.gt_s", .plain, "vv", "v"), (.i16x8_eq, "i16x8.eq", .plain, "vv", "v"),
   (.i16x8_gt_s, "i16x8.gt_s", .plain, "vv", "v"), (.i32x4_eq, "i32x4.eq", .plain, "vv", "v"),
   (.i32x4_gt_s, "i32x4.gt_s", .plain, "vv", "v"), (.v128_not, "v128.not", .plain, "v", "v"),
-  (.v128_and, "v128.and", .plain, "vv", "v"), (.v128_andnot, "v128.andnot", .plain, "vv", "v"),
-  (.v128_or, "v128.or", .plain, "vv", "v"), (.v128_xor, "v128.xor", .plain, "vv", "v"),
-  (.v128_bitselect, "v128.bitselect", .plain, "vvv", "v"), (.i8x16_popcnt, "i8x16.popcnt", .plain, "v", "v"),
-  (.i8x16_bitmask, "i8x16.bitmask", .plain, "v", "i"), (.i8x16_shl, "i8x16.shl", .plain, "vi", "v"),
-  (.i8x16_shr_s, "i8x16.shr_s", .plain, "vi", "v"), (.i8x16_shr_u, "i8x16.shr_u", .plain, "vi", "v"),
-  (.i8x16_add, "i8x16.add", .plain, "vv", "v"), (.i8x16_add_sat_s, "i8x16.add_sat_s", .plain, "vv", "v"),
-  (.i8x16_add_sat_u, "i8x16.add_sat_u", .plain, "vv", "v"), (.i8x16_sub, "i8x16.sub", .plain, "vv", "v"),
-  (.i8x16_sub_sat_s, "i8x16.sub_sat_s", .plain, "vv", "v"), (.i8x16_sub_sat_u, "i8x16.sub_sat_u", .plain, "vv", "v"),
-  (.i8x16_min_s, "i8x16.min_s", .plain, "vv", "v"), (.i8x16_min_u, "i8x16.min_u", .plain, "vv", "v"),
-  (.i8x16_max_s, "i8x16.max_s", .plain, "vv", "v"), (.i8x16_max_u, "i8x16.max_u", .plain, "vv", "v"),
+  (.v128_and, "v128.and", .plain, "vv", "v"), (.v128_or, "v128.or", .plain, "vv", "v"),
+  (.v128_xor, "v128.xor", .plain, "vv", "v"), (.v128_bitselect, "v128.bitselect", .plain, "vvv", "v"),
+  (.i8x16_popcnt, "i8x16.popcnt", .plain, "v", "v"), (.i8x16_bitmask, "i8x16.bitmask", .plain, "v", "i"),
+  (.i8x16_shl, "i8x16.shl", .plain, "vi", "v"), (.i8x16_shr_s, "i8x16.shr_s", .plain, "vi", "v"),
+  (.i8x16_shr_u, "i8x16.shr_u", .plain, "vi", "v"), (.i8x16_add, "i8x16.add", .plain, "vv", "v"),
+  (.i8x16_add_sat_s, "i8x16.add_sat_s", .plain, "vv", "v"), (.i8x16_add_sat_u, "i8x16.add_sat_u", .plain, "vv", "v"),
+  (.i8x16_sub, "i8x16.sub", .plain, "vv", "v"), (.i8x16_sub_sat_s, "i8x16.sub_sat_s", .plain, "vv", "v"),
+  (.i8x16_sub_sat_u, "i8x16.sub_sat_u", .plain, "vv", "v"), (.i8x16_min_s, "i8x16.min_s", .plain, "vv", "v"),
+  (.i8x16_min_u, "i8x16.min_u", .plain, "vv", "v"), (.i8x16_max_s, "i8x16.max_s", .plain, "vv", "v"),
+  (.i8x16_max_u, "i8x16.max_u", .plain, "vv", "v"),
   (.i16x8_extadd_pairwise_i8x16_u, "i16x8.extadd_pairwise_i8x16_u", .plain, "v", "v"),
   (.i32x4_extadd_pairwise_i16x8_u, "i32x4.extadd_pairwise_i16x8_u", .plain, "v", "v"),
   (.i16x8_bitmask, "i16x8.bitmask", .plain, "v", "i"),
@@ -202,10 +190,9 @@ export const all: [Rule] = [
   (.i32x4_min_u, "i32x4.min_u", .plain, "vv", "v"), (.i32x4_max_s, "i32x4.max_s", .plain, "vv", "v"),
   (.i32x4_max_u, "i32x4.max_u", .plain, "vv", "v"), (.i32x4_dot_i16x8_s, "i32x4.dot_i16x8_s", .plain, "vv", "v"),
   (.i64x2_bitmask, "i64x2.bitmask", .plain, "v", "i"), (.i64x2_shl, "i64x2.shl", .plain, "vi", "v"),
-  (.i64x2_shr_s, "i64x2.shr_s", .plain, "vi", "v"), (.i64x2_shr_u, "i64x2.shr_u", .plain, "vi", "v"),
-  (.i64x2_add, "i64x2.add", .plain, "vv", "v"), (.i64x2_sub, "i64x2.sub", .plain, "vv", "v"),
-  (.i64x2_mul, "i64x2.mul", .plain, "vv", "v"), (.i64x2_eq, "i64x2.eq", .plain, "vv", "v"),
-  (.i64x2_ne, "i64x2.ne", .plain, "vv", "v"), (.i64x2_gt_s, "i64x2.gt_s", .plain, "vv", "v"),
+  (.i64x2_shr_u, "i64x2.shr_u", .plain, "vi", "v"), (.i64x2_add, "i64x2.add", .plain, "vv", "v"),
+  (.i64x2_sub, "i64x2.sub", .plain, "vv", "v"), (.i64x2_mul, "i64x2.mul", .plain, "vv", "v"),
+  (.i64x2_eq, "i64x2.eq", .plain, "vv", "v"), (.i64x2_gt_s, "i64x2.gt_s", .plain, "vv", "v"),
   (.i64x2_extmul_low_i32x4_s, "i64x2.extmul_low_i32x4_s", .plain, "vv", "v"),
   (.i64x2_extmul_high_i32x4_s, "i64x2.extmul_high_i32x4_s", .plain, "vv", "v"),
   (.i64x2_extmul_low_i32x4_u, "i64x2.extmul_low_i32x4_u", .plain, "vv", "v"),

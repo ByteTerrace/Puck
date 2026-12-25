@@ -9,6 +9,7 @@ module Wasm
 import Arenas
 import Backend
 import Depths
+import Evaluator
 import Linker
 import Lists
 import ModuleHeads
@@ -42,7 +43,8 @@ export positional fn numbered(room: &Supplies.Supply, symbols: [u32]) -> [Export
 export struct Order {
   /// Whether it is for browsers that have wide arithmetic.
   is_wide: bool = false
-  /// Whether each turn of a loop takes one from the `i64` at [Made.turns_at], and the code stops when that is below zero.
+  /// Whether each turn of a loop takes one from the `i64` at [Made.turns_at], and the code stops when that is below
+  /// zero.
   counts: bool = false
 }
 
@@ -106,9 +108,9 @@ struct Work {
   calls: Lists.List(Depths.Call)
 }
 
-/// Writes [m] with the functions [exports] for others to [made], as [order] says, in room from [room]. [l] has the bench on which the passes over a function run,
-/// as they do for machine code that every processor can run ([Backend]). Returns `false`, and tells why, where there is
-/// no code for it.
+/// Writes [m] with the functions [exports] for others to [made], as [order] says, in room from [room]. [l] has the
+/// bench on which the passes over a function run, as they do for machine code that every processor can run ([Backend]).
+/// Returns `false`, and tells why, where there is no code for it.
 export positional fn write(
   room: &Supplies.Supply,
   by: &Pages.System,
@@ -160,18 +162,10 @@ export positional fn write(
 
 // The tables that take eight bytes at a time into a CRC-32C, by how many bytes come behind one.
 positional fn put_crc(room: &Supplies.Supply, to: &Lists.List(u8)) {
-  let first = stack([u32; 256])
-  let now = stack([u32; 256])
-  for i in 0..256 {
-    var made: u32 = i
-    for _ in 0..8 { made = (made >> 1) ^ (if made & 1 == 1 then 0x82F63B78 else 0) }
-    first[i] = made
-    now[i] = made
-  }
-  for k in 0..8 {
-    for i in 0..256 {
-      if k > 0 { now[i] = (now[i] >> 8) ^ first[now[i] & 255] }
-      WasmBytes.fixed(&room, &to, now[i])
+  for behind in 0..8u32 {
+    for byte in 0..256u32 {
+      let one = Evaluator.worded(.checksum, u128(byte) << (56 - 8 * behind), 0)
+      WasmBytes.fixed(&room, &to, wrap(u32(one)))
     }
   }
 }
@@ -224,14 +218,18 @@ positional fn take_function(w: &Work, of: [u8], name: [u8], takes: [u8], gives: 
   WasmBytes.number(&w.room, &w.imports, w.code.signature(takes, gives))
 }
 
-// Writes what the module takes from others, and gives the numbers of the functions. Returns where the flags of the memory
-// stand in that.
+// Writes what the module takes from others, and gives the numbers of the functions. Returns where the flags of the
+// memory stand in that.
 positional fn put_imports(w: &Work, m: &Pir.Module) -> u32 {
   let room = &w.room
   let c = &w.code
   let splits = any(for step in m.steps.used() { step.op == .split })
   // A memory, a table and the globals come behind the functions.
-  WasmBytes.number(&room, &w.imports, u64(m.externals.count) + (if splits then 2 else 1) + 2 + length(WasmBytes.globals))
+  WasmBytes.number(
+    &room,
+    &w.imports,
+    u64(m.externals.count) + (if splits then 2 else 1) + 2 + length(WasmBytes.globals),
+  )
   // The first one is [WasmBytes.fault_function].
   w.take_function("env", "fault", WasmBytes.typed(&room, "l"), "")
   if splits {
@@ -263,10 +261,7 @@ positional fn put_imports(w: &Work, m: &Pir.Module) -> u32 {
   room.push_all(&w.imports, [WasmBytes.has_long_addresses | WasmBytes.has_most, 0])
   WasmBytes.number(&room, &w.imports, most_pages)
   w.put_name("env", "table")
-  room.push_all(
-    &w.imports,
-    [u8(WasmBytes.Sort.table), WasmBytes.any_function, WasmBytes.has_long_addresses, 0],
-  )
+  room.push_all(&w.imports, [u8(WasmBytes.Sort.table), WasmBytes.any_function, WasmBytes.has_long_addresses, 0])
   for k in 0..length(WasmBytes.globals) {
     w.put_name("env", WasmBytes.globals[k])
     // The last says whether it can change.

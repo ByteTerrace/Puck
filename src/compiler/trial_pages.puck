@@ -14,8 +14,8 @@ const most_turns: i64 = 1 << 31
 /// What the browser does for it.
 export struct Browser {
   /// `fn(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64`: runs a module of WebAssembly with its
-  /// constants at `base`, and writes the addresses of its functions to `to`. Returns a number, or 0. Elsewhere than in a
-  /// page it is null.
+  /// constants at `base`, and writes the addresses of its functions to `to`. Returns a number, or 0. Elsewhere than in
+  /// a page it is null.
   module: ptr
   drop: ptr            /// `fn(module: u64)`: takes that away.
 }
@@ -35,7 +35,13 @@ export struct Placed {
 
 /// Has the browser run the module [made] of [d], with its constants in memory of the code. Returns `false`, and tells
 /// why, if it does not.
-export positional fn place(p: &Placed, browser: Browser, d: &TrialDesks.Desk, made: &Wasm.Made, told: &Texts.Writer) -> bool {
+export positional fn place(
+  p: &Placed,
+  browser: Browser,
+  d: &TrialDesks.Desk,
+  made: &Wasm.Made,
+  told: &Texts.Writer,
+) -> bool {
   let room = &d.merge.room
   let bytes: &[u8] = room.zeros(u64(made.head.bytes) + ModuleHeads.align)
   let skip = wrap(0 - u64(address(bytes))) % ModuleHeads.align

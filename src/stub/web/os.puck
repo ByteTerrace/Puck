@@ -52,8 +52,8 @@ foreign sysv "page" {
   fn take_code()
   fn attempt(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32, cause: ptr, text: ptr) -> u32
   fn end_attempt(call: ptr)
-  // Places a module with its constants at [base], and writes the places of its first [exports] functions, `e0` and so on,
-  // to [to], each as a `u64`. Returns a number for [drop_trial], or 0 for bytes that the browser refuses.
+  // Places a module with its constants at [base], and writes the places of its first [exports] functions, `e0` and so
+  // on, to [to], each as a `u64`. Returns a number for [drop_trial], or 0 for bytes that the browser refuses.
   fn place_trial(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
   fn drop_trial(module: u64)
   // Runs the program at the path until it ends, or returns -1. Writes a number that is not 0 to [started].
@@ -305,8 +305,8 @@ export fn reserve(bytes: u64) -> ptr {
 /// Gives back what [reserve] gave.
 export fn release(at: ptr) { let _ = space()[0].space.give_back(at = u64(at)) }
 
-// The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved can
-// be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
+// The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved
+// can be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
 foreign sysv {
   fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
     return if kind & 0x2000 != 0 then reserve(bytes = bytes) else at

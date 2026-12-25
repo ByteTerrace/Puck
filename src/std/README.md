@@ -11,7 +11,8 @@ that needs to grow. Its owner controls the allocation lifetime.
 [Contracts](contracts/) say what two programs hand each other, such as the launcher and
 the node, or the compiler and the node: both sides take it from there. Such are the
 [table of the host](contracts/hosttables.puck), [what a tick gets](contracts/tickenvs.puck), the
-[digests of a plan](contracts/plandigests.puck) and the [draw words](contracts/origins.puck).
+[digests of a plan](contracts/plandigests.puck), the [draw words](contracts/origins.puck), what a
+[frame program](contracts/frameprograms.puck) is and the [head of a module](contracts/moduleheads.puck) of WebAssembly.
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
@@ -42,6 +43,7 @@ Which of two neighbours to take:
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   a [reserve](memory/reserves.puck) for lists that die together and grow long,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
+  [Spaces](memory/spaces.puck) are for a system whose memory only grows.
 - [OperatorRules](maths/operatorrules.puck) for what an expression with the operators can become, such as `x * 8` with
   `x << 3`. The compiler makes all code simpler by these rules, so nobody imports them to calculate. What a function
   gives, such as `gcd(a = a, b = 0) => a`, is an `identity` behind that function.

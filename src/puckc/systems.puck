@@ -1,6 +1,6 @@
-/// What puckc knows of each system that it makes programs for: what it is called, and which files of the checkout are its
-/// compiler, its launcher and its node. A page of the web is one of them. The module is raw because [Os] is, which says
-/// the system that puckc itself runs on.
+/// What puckc knows of each system that it makes programs for: what it is called, and which files of the checkout are
+/// its compiler, its launcher and its node. A page of the web is one of them. The module is raw because [Os] is, which
+/// says the system that puckc itself runs on.
 raw module Systems
 import Lists
 import Os
@@ -84,8 +84,8 @@ export positional fn compiler(m: &Shell.Shell, root: [u8], system: Programs.Syst
   paths(&m, root, all[system].compiler, &to)
 }
 
-/// Puts the paths in [line], with a blank between them, behind [to], each below [root]. `*` stands for all files right in
-/// a folder, and `!` takes one of them out again.
+/// Puts the paths in [line], with a blank between them, behind [to], each below [root]. `*` stands for all files right
+/// in a folder, and `!` takes one of them out again.
 export positional fn paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List(Shell.Path)) {
   let words = stack(Texts.Cursor(rest = line))
   while length(words.rest) > 0 bound 64 {

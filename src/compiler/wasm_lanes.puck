@@ -1,8 +1,8 @@
 /// What the instructions of WebAssembly on vectors of 128 bits do, said on words: a vector is two of them, the low one
 /// first. [WasmReader] calls these in the place of such an instruction, so that what it has to give stands here once
-/// more, and in another way than any processor works it out. Each has the name that [WasmRules] has for its instruction.
-/// So do the few on words that PIR has no step for. The others are what these share. They are written as [WasmHelps]
-/// says.
+/// more, and in another way than any processor works it out. Each has the name that [WasmRules] has for its
+/// instruction. So do the few on words that PIR has no step for. The others are what these share. They are written as
+/// [WasmHelps] says.
 module WasmLanes
 import Texts
 import WasmHelps
@@ -51,8 +51,6 @@ fn v128.not ll ll _
 g0 -1 ^ g1 -1 ^
 fn v128.and llll ll _
 g0 g2 & g1 g3 &
-fn v128.andnot llll ll _
-g0 g2 -1 ^ & g1 g3 -1 ^ &
 fn v128.or llll ll _
 g0 g2 | g1 g3 |
 fn v128.xor llll ll _
@@ -220,11 +218,14 @@ g0 g2 0x8080808080808080 7 @lane_sub_signed g1 g3 0x8080808080808080 7 @lane_sub
 fn i16x8.sub_sat_s llll ll _
 g0 g2 0x8000800080008000 15 @lane_sub_signed g1 g3 0x8000800080008000 15 @lane_sub_signed
 fn i8x16.shr_s lli ll l
-g2 wide 7 & s3 g0 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed g1 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed
+g2 wide 7 & s3 g0 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed
+g1 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed
 fn i16x8.shr_s lli ll l
-g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed g1 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed
+g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed
+g1 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed
 fn i32x4.shr_s lli ll l
-g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed g1 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed
+g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed
+g1 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed
 fn i64x2.gt_s llll ll _
 0 g0 g2 >s wide - 0 g1 g3 >s wide -
 // Products of lanes in twice the width

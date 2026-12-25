@@ -47,8 +47,8 @@ const keys: [Key] = [
   ("KeyZ", 0, 0, 1 << 8), ("KeyC", 0, 0, 1 << 9), ("Backspace", 0, 0, 1 << 10), ("Escape", 0, 0, 1 << 11)
 ]
 
-/// Writes the names that a browser has for all keys that do something, each with a blank behind it, in the order of their
-/// numbers. With the others it does what it always does.
+/// Writes the names that a browser has for all keys that do something, each with a blank behind it, in the order of
+/// their numbers. With the others it does what it always does.
 export fn names(w: &Texts.Writer) {
   for one in keys {
     w.write(one.name)
@@ -104,8 +104,8 @@ export positional fn hear(h: &Hands, one: Heard, ring: &Devices.Ring) {
   }
 }
 
-/// Ends a tap whose button was down for long enough at [time]. Returns how many milliseconds are left until then, or 0 if
-/// none is down.
+/// Ends a tap whose button was down for long enough at [time]. Returns how many milliseconds are left until then, or 0
+/// if none is down.
 export fn rest(h: &Hands, time: u32, ring: &Devices.Ring) -> u32 in 0..=tap_holds {
   if not h.taps { return 0 }
   let passed = wrap(time - h.tapped_at)

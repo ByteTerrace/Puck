@@ -2,9 +2,9 @@
 /// blocks and locals, so each step becomes a few instructions in the order of the text. The browser's own compiler does
 /// the rest: it knows the processor.
 ///
-/// [WasmDesk] has the places of the values, [WasmNumbers] the arithmetic on them and [WasmVectors] that on vectors of 32
-/// bytes. Here are memory, calls, regions and the steps that go over several lanes. What a `stack` gives lies in memory,
-/// on a stack of its own that every module shares (`WasmBytes.global_stack`).
+/// [WasmDesk] has the places of the values, [WasmNumbers] the arithmetic on them and [WasmVectors] that on vectors of
+/// 32 bytes. Here are memory, calls, regions and the steps that go over several lanes. What a `stack` gives lies in
+/// memory, on a stack of its own that every module shares (`WasmBytes.global_stack`).
 module WasmCode
 import Kinds
 import Lists
@@ -432,7 +432,10 @@ positional fn each_lane(w: &WasmDesk.Work, step: Pir.Step) {
       WasmNumbers.pick(&w, type.kind, y, z, w.lane_of(a, 0).low)
     } else if op == .clamp {
       WasmNumbers.choose(&w, .greatest, type.kind, x, y)
-      let held = WasmDesk.Lane(low = w.scratch(WasmDesk.type_of(type.kind)), high = w.scratch(WasmDesk.type_of(type.kind)))
+      let held = WasmDesk.Lane(
+        low = w.scratch(WasmDesk.type_of(type.kind)),
+        high = w.scratch(WasmDesk.type_of(type.kind)),
+      )
       w.set_lane(held, type.kind)
       WasmNumbers.choose(&w, .least, type.kind, held, z)
     } else if op.within(.convert, .raw) {
@@ -557,7 +560,8 @@ positional fn across(w: &WasmDesk.Work, step: Pir.Step) {
       let z = w.lane_of(w.operand(step, 2), k)
       w.get(if step.op == .lanes_equal then ones else y.low)
       w.get(if step.op == .lanes_equal then zero else z.low)
-      WasmNumbers.compare(&w, 
+      WasmNumbers.compare(
+        &w,
         if step.op == .lanes_equal then .equal else .unequal,
         kind,
         x,
@@ -618,7 +622,8 @@ positional fn exchange(w: &WasmDesk.Work, step: Pir.Step) {
   let rest = get_place(&w, w.lane_of(w.operand(step, 0), 0).low, step.number)
   w.get(w.lane_of(w.operand(step, 1), 0).low)
   if step.op == .exchange_if { w.get(w.lane_of(w.operand(step, 2), 0).low) }
-  shared(&w, 
+  shared(
+    &w,
     if step.op == .exchange_add then (if is_word then .i32_atomic_rmw_add else .i64_atomic_rmw_add)
         else if step.op == .exchange then (if is_word then .i32_atomic_rmw_xchg else .i64_atomic_rmw_xchg)
         else if is_word then .i32_atomic_rmw_cmpxchg

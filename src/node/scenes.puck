@@ -1,6 +1,6 @@
-/// Which scene the frame thread draws, and which frame program the swapchain thread makes for the next one. A window and
-/// a page of the web go by it alike. Data is written before the word that hands it over (`spec/pir.md` §3.4). In a page
-/// the threads take turns, and there it is as good. The module is raw because of the region and those words.
+/// Which scene the frame thread draws, and which frame program the swapchain thread makes for the next one. A window
+/// and a page of the web go by it alike. Data is written before the word that hands it over (`spec/pir.md` §3.4). In a
+/// page the threads take turns, and there it is as good. The module is raw because of the region and those words.
 raw module Scenes
 
 /// What stands in [Scene.drawing] before the first program.
@@ -75,9 +75,9 @@ export flags Did: u32 {
   switched = 2         /// The frames from now on are of another program.
 }
 
-/// Goes on to the scene [number], which shows [present] bytes as [schema] says in [region] and is drawn by [program]. If
-/// its fields are those of the program that is drawn, that one draws it at once. Else it asks for the new one, and the
-/// scene before stays until that is there. [drawn] is the schema of the program in the place [Scene.drawing].
+/// Goes on to the scene [number], which shows [present] bytes as [schema] says in [region] and is drawn by [program].
+/// If its fields are those of the program that is drawn, that one draws it at once. Else it asks for the new one, and
+/// the scene before stays until that is there. [drawn] is the schema of the program in the place [Scene.drawing].
 export fn follow(
   s: &Scene,
   number: u64,
@@ -130,8 +130,8 @@ export fn hold(s: &Scene) -> bool {
   return true
 }
 
-/// The time of a world of [rate] ticks a second that a frame of the time [now] (ns) shows, in steps of 2^-16 ticks: that
-/// of a world whose first tick was due at [origin]. It never hangs on when a tick was ready.
+/// The time of a world of [rate] ticks a second that a frame of the time [now] (ns) shows, in steps of 2^-16 ticks:
+/// that of a world whose first tick was due at [origin]. It never hangs on when a tick was ready.
 export fn world_time(now: u64, origin: u64, rate: u32) -> u64 {
   let since = sat(now - wrap(origin + publish_slack))
   let ticks = u64(min(rate, 1000))
@@ -143,8 +143,8 @@ example {
   world_time(now = 1000, origin = 0, rate = 60) == 0
 }
 
-// A world comes, then an edit with other fields: the first one stays until the program of the second is there, and holds
-// its place for as many frames as a card can still draw.
+// A world comes, then an edit with other fields: the first one stays until the program of the second is there, and
+// holds its place for as many frames as a card can still draw.
 example {
   let s = stack(Scene)
   begin(s = &s)

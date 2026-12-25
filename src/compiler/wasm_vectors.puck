@@ -226,138 +226,147 @@ export positional fn assemble(w: &WasmDesk.Work, step: Pir.Step) {
 
 /// What the steps on 32 bytes give where these are packed.
 export positional fn across_packed(w: &WasmDesk.Work, step: Pir.Step) {
-  let op = step.op
   let a = w.operand(step, 0)
   let kind = w.value_type(a).kind
-  let size = nth_size(kind)
   let v = step.results.at
-  if op == .lanes_equal or op == .lanes_above {
-    let _ = on_halves(&w, step)
-  } else if op == .lanes_blend {
-    for half in 0..2 {
-      get_half(&w, w.operand(step, 1), half)
-      get_half(&w, w.operand(step, 2), half)
-      get_half(&w, a, half)
-      w.op(.v128_bitselect)
-      w.set(w.slot_of(v, half))
-    }
-  } else if op == .lanes_lookup {
-    for half in 0..2 {
-      w.get(w.slot_of(a, half))
-      w.get(w.slot_of(w.operand(step, 1), half))
-      w.op(.i8x16_swizzle)
-      w.set(w.slot_of(v, half))
-    }
-  } else if op == .lanes_bits or op == .lanes_marks {
-    for half in 0..2 {
-      w.get(w.slot_of(a, half))
-      w.op(if op == .lanes_bits then .i8x16_bitmask else code_for(op, false, kind))
-    }
-    w.word(if op == .lanes_bits then 16 else 16 / max(kind.bytes(), 1))
-    w.op(.i32_shl)
-    w.op(.i32_or)
-    w.set(w.slot_of(v, 0))
-  } else if op == .lanes_least {
-    if size == 3 {
-      let least = w.scratch(.i64)
-      let first = w.any_lane(a, 0)
-      w.get(first.low)
-      w.set(least)
-      for k in 1..4 {
-        let next = w.any_lane(a, k)
-        WasmNumbers.choose(&w, .least, kind, WasmDesk.Lane(low = least), next)
-        w.set(least)
+  match step.op {
+    lanes_equal, lanes_above { let _ = on_halves(&w, step) }
+    lanes_blend {
+      for half in 0..2 {
+        get_half(&w, w.operand(step, 1), half)
+        get_half(&w, w.operand(step, 2), half)
+        get_half(&w, a, half)
+        w.op(.v128_bitselect)
+        w.set(w.slot_of(v, half))
       }
-      w.get(least)
-      w.set(w.slot_of(v, 0))
-      return
     }
-    // The least of both halves, and then of its own halves, until one lane is left.
-    let held = w.scratch(.v128)
-    let code = code_for(.least, false, kind)
-    w.get(w.slot_of(a, 0))
-    w.get(w.slot_of(a, 1))
+    lanes_lookup {
+      for half in 0..2 {
+        w.get(w.slot_of(a, half))
+        w.get(w.slot_of(w.operand(step, 1), half))
+        w.op(.i8x16_swizzle)
+        w.set(w.slot_of(v, half))
+      }
+    }
+    lanes_bits, lanes_marks {
+      let of = if step.op == .lanes_bits then Kinds.Kind.u8 else kind
+      for half in 0..2 {
+        w.get(w.slot_of(a, half))
+        w.op(code_for(.lanes_marks, false, of))
+      }
+      w.word(16 / max(of.bytes(), 1))
+      w.op(.i32_shl)
+      w.op(.i32_or)
+      w.set(w.slot_of(v, 0))
+    }
+    lanes_least { if nth_size(kind) == 3 { least_long(&w, a, kind, v) } else { least_packed(&w, a, kind, v) } }
+    lanes_pairs { for half in 0..2 { pairs(&w, a, w.operand(step, 1), kind, half, v) } }
+    else { sums(&w, a, if step.op == .lanes_ones then 0 else nth_size(kind), step.op == .lanes_ones, v) }
+  }
+}
+
+// The least lane of [a], whose lanes have eight bytes. No instruction has that.
+positional fn least_long(w: &WasmDesk.Work, a: u32, kind: Kinds.Kind, v: u32) {
+  let least = w.scratch(.i64)
+  w.get(w.any_lane(a, 0).low)
+  w.set(least)
+  for k in 1..4 {
+    WasmNumbers.choose(&w, .least, kind, WasmDesk.Lane(low = least), w.any_lane(a, k))
+    w.set(least)
+  }
+  w.get(least)
+  w.set(w.slot_of(v, 0))
+}
+
+// The least of both halves of [a], and then of its own halves, until one lane is left.
+positional fn least_packed(w: &WasmDesk.Work, a: u32, kind: Kinds.Kind, v: u32) {
+  let held = w.scratch(.v128)
+  let code = code_for(.least, false, kind)
+  w.get(w.slot_of(a, 0))
+  w.get(w.slot_of(a, 1))
+  w.op(code)
+  w.set(held)
+  var by: u32 = 8
+  while by >= kind.bytes() and by > 0 bound 4 {
+    w.get(held)
+    w.get(held)
+    w.get(held)
+    w.op(.i8x16_shuffle)
+    for k in 0..16 { w.byte(u8(wrap(k + by) & 15)) }
     w.op(code)
     w.set(held)
-    var by: u32 = 8
-    while by >= kind.bytes() and by > 0 bound 4 {
-      w.get(held)
-      w.get(held)
-      w.get(held)
-      w.op(.i8x16_shuffle)
-      for k in 0..16 { w.byte(u8(wrap(k + by) & 15)) }
-      w.op(code)
+    by /= 2
+  }
+  w.get(held)
+  w.op(.i32x4_extract_lane)
+  w.byte(0)
+  w.trim(kind)
+  w.set(w.slot_of(v, 0))
+}
+
+// The products of the lanes of [a] and [b] in one half, with each two beside each other added.
+positional fn pairs(w: &WasmDesk.Work, a: u32, b: u32, kind: Kinds.Kind, half: u32, v: u32) {
+  let size = nth_size(kind)
+  if size == 1 {
+    get_half(&w, a, half)
+    get_half(&w, b, half)
+    w.op(.i32x4_dot_i16x8_s)
+    w.set(w.slot_of(v, half))
+    return
+  }
+  if size == 0 {
+    // Of bytes the products in 16 bits, the sums in 32, and those in 16 again.
+    for k in 0..2 {
+      get_half(&w, a, half)
+      get_half(&w, b, half)
+      w.op(if k == 0 then .i16x8_extmul_low_i8x16_u else .i16x8_extmul_high_i8x16_u)
+      w.op(.i32x4_extadd_pairwise_i16x8_u)
+    }
+    w.op(.i16x8_narrow_i32x4_u)
+    w.set(w.slot_of(v, half))
+    return
+  }
+  // The products of the first two lanes and of the last two, and then of each two the sum.
+  let low = w.scratch(.v128)
+  let high = w.scratch(.v128)
+  let signed = kind.has_sign()
+  for k in 0..2 {
+    get_half(&w, a, half)
+    get_half(&w, b, half)
+    w.op(if k == 0 then (if signed then .i64x2_extmul_low_i32x4_s else .i64x2_extmul_low_i32x4_u)
+        else if signed then .i64x2_extmul_high_i32x4_s
+        else .i64x2_extmul_high_i32x4_u)
+    w.set(if k == 0 then low else high)
+  }
+  for k in 0..2 {
+    w.get(low)
+    w.get(high)
+    w.op(.i8x16_shuffle)
+    for i in 0..16 { w.byte(u8(8 * k + i + (if i >= 8 then 8 else 0))) }
+  }
+  w.op(.i64x2_add)
+  w.set(w.slot_of(v, half))
+}
+
+// The sums of ever longer lanes of [a], up to eight bytes, from those of the size [from] on ([nth_size]), or of how
+// many bits each byte has.
+positional fn sums(w: &WasmDesk.Work, a: u32, from: u8, counts: bool, v: u32) {
+  let held = w.scratch(.v128)
+  for half in 0..2 {
+    w.get(w.slot_of(a, half))
+    if counts { w.op(.i8x16_popcnt) }
+    if from == 0 { w.op(.i16x8_extadd_pairwise_i8x16_u) }
+    if from <= 1 { w.op(.i32x4_extadd_pairwise_i16x8_u) }
+    if from <= 2 {
       w.set(held)
-      by /= 2
-    }
-    w.get(held)
-    w.op(.i32x4_extract_lane)
-    w.byte(0)
-    w.trim(kind)
-    w.set(w.slot_of(v, 0))
-  } else if op == .lanes_pairs {
-    let b = w.operand(step, 1)
-    for half in 0..2 {
-      if size == 0 {
-        // Of bytes the products in 16 bits, the sums in 32, and those in 16 again.
-        for k in 0..2 {
-          get_half(&w, a, half)
-          get_half(&w, b, half)
-          w.op(if k == 0 then .i16x8_extmul_low_i8x16_u else .i16x8_extmul_high_i8x16_u)
-          w.op(.i32x4_extadd_pairwise_i16x8_u)
-        }
-        w.op(.i16x8_narrow_i32x4_u)
-        w.set(w.slot_of(v, half))
-        continue
-      }
-      if size == 1 {
-        get_half(&w, a, half)
-        get_half(&w, b, half)
-        w.op(.i32x4_dot_i16x8_s)
-        w.set(w.slot_of(v, half))
-        continue
-      }
-      // The products of the first two lanes and of the last two, and then of each two the sum.
-      let low = w.scratch(.v128)
-      let high = w.scratch(.v128)
-      for k in 0..2 {
-        get_half(&w, a, half)
-        get_half(&w, b, half)
-        w.op(if kind.has_sign() then (if k == 0 then .i64x2_extmul_low_i32x4_s else .i64x2_extmul_high_i32x4_s)
-            else if k == 0 then .i64x2_extmul_low_i32x4_u
-            else .i64x2_extmul_high_i32x4_u)
-        w.set(if k == 0 then low else high)
-      }
-      for k in 0..2 {
-        w.get(low)
-        w.get(high)
-        w.op(.i8x16_shuffle)
-        for i in 0..16 { w.byte(u8(8 * k + i + (if i >= 8 then 8 else 0))) }
-      }
+      w.get(held)
+      w.get(WasmDesk.Slot(type = .v128, known = true, number = 0xFFFFFFFF, high = 0xFFFFFFFF))
+      w.op(.v128_and)
+      w.get(held)
+      w.word(32)
+      w.op(.i64x2_shr_u)
       w.op(.i64x2_add)
-      w.set(w.slot_of(v, half))
     }
-  } else {
-    // The sums of ever longer lanes, up to eight bytes.
-    let counts = op == .lanes_ones
-    let held = w.scratch(.v128)
-    for half in 0..2 {
-      w.get(w.slot_of(a, half))
-      if counts { w.op(.i8x16_popcnt) }
-      let from: u8 = if counts then 0 else size
-      if from == 0 { w.op(.i16x8_extadd_pairwise_i8x16_u) }
-      if from <= 1 { w.op(.i32x4_extadd_pairwise_i16x8_u) }
-      if from <= 2 {
-        w.set(held)
-        w.get(held)
-        w.get(WasmDesk.Slot(type = .v128, known = true, number = 0xFFFFFFFF, high = 0xFFFFFFFF))
-        w.op(.v128_and)
-        w.get(held)
-        w.word(32)
-        w.op(.i64x2_shr_u)
-        w.op(.i64x2_add)
-      }
-      w.set(w.slot_of(v, half))
-    }
+    w.set(w.slot_of(v, half))
   }
 }

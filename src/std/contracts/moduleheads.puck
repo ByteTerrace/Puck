@@ -1,5 +1,5 @@
-/// What the first section of a module of WebAssembly says of it (`spec/web.md` §4). The compiler writes that and reads it
-/// back, and the launcher of a page places the module by it.
+/// What the first section of a module of WebAssembly says of it (`spec/web.md` §4). The compiler writes that and reads
+/// it back, and the launcher of a page places the module by it.
 module ModuleHeads
 
 /// The name of that section, which is a custom one.

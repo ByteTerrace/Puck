@@ -505,7 +505,9 @@ positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: 
     }
     root {
       // The nearest root of 53 digits, cut to a whole number.
-      for op in stack([WasmRules.Op.f64_convert_i64_u, .f64_sqrt, .i64_trunc_sat_f64_u]) { WasmRules.put(&room, &to, op) }
+      for op in stack([WasmRules.Op.f64_convert_i64_u, .f64_sqrt, .i64_trunc_sat_f64_u]) {
+        WasmRules.put(&room, &to, op)
+      }
     }
     base {
       WasmRules.put(&room, &to, .global_get)

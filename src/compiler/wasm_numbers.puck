@@ -52,7 +52,6 @@ positional fn plain_code(op: Pir.Op, kind: Kinds.Kind) -> WasmRules.Op {
   return if is_word then one.word else one.long
 }
 
-
 // The names of the helpers for a step that `saturate` stops at the ends of 64 bits, and of 128.
 positional fn stopping(op: Pir.Op, signed: bool) -> [u8] {
   if op == .add { return if signed then "add_s" else "add_u" }
@@ -252,7 +251,13 @@ export positional fn choose(w: &WasmDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: 
 }
 
 /// [x] if [holds], else [y].
-export positional fn pick(w: &WasmDesk.Work, kind: Kinds.Kind, x: WasmDesk.Lane, y: WasmDesk.Lane, holds: WasmDesk.Slot) {
+export positional fn pick(
+  w: &WasmDesk.Work,
+  kind: Kinds.Kind,
+  x: WasmDesk.Lane,
+  y: WasmDesk.Lane,
+  holds: WasmDesk.Slot,
+) {
   w.get(x.low)
   w.get(y.low)
   w.get(holds)

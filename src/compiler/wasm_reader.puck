@@ -1,7 +1,7 @@
-/// Reads a function of WebAssembly back into PIR, for [WasmModules]. It holds the code to the rules of the specification
-/// on the way (WebAssembly 3.0, chapter 3 and the algorithm of its appendix): the types on the stack, the labels, the
-/// locals and the signatures. What a browser would refuse is refused here, and so is an instruction that no back end of
-/// this compiler writes ([WasmRules]).
+/// Reads a function of WebAssembly back into PIR, for [WasmModules]. It holds the code to the rules of the
+/// specification on the way (WebAssembly 3.0, chapter 3 and the algorithm of its appendix): the types on the stack, the
+/// labels, the locals and the signatures. What a browser would refuse is refused here, and so is an instruction that no
+/// back end of this compiler writes ([WasmRules]).
 ///
 /// An address stays what it is: the globals of the page stand for addresses of this process, so a load reads where it
 /// would have read without WebAssembly. The place of a function in the table becomes the address of that function. The
@@ -80,7 +80,7 @@ export const why_stops: [[u8]; Stop] = [
   unreachable = "the code came to a place that it says nobody gets to\0",
   unbalanced = "a function left the stack in memory otherwise than it found it\0",
   overflow = "a division has a quotient that its type does not hold\0",
-  unaligned = "a word that threads share lies at an address that is no multiple of its size\0"
+  unaligned = "a word that threads share lies at an address that is no multiple of its size\0",
 ]
 
 export struct Work {
@@ -213,7 +213,8 @@ positional fn push_truth(w: &Work, c: &Edited.Code, value: u32) {
   c.room.push(&w.items, Item(type = 'i', value = value, truth = true))
 }
 
-// Takes the last item, which has to be a [type], or any for 0. In code that nobody gets to there are as many as it asks.
+// Takes the last item, which has to be a [type], or any for 0. In code that nobody gets to there are as many as it
+// asks.
 positional fn take(w: &Work, type: u8) -> Item {
   let frame = w.frames.last() else Frame()
   if w.items.count <= frame.base {
@@ -331,7 +332,8 @@ positional fn set_regions(c: &Edited.Code, at: u32, region: u32, other: u32) {
 // Where the way is now.
 positional fn way(w: &Work) -> Exit { return if w.live then Exit(falls = true) else w.exit }
 
-// Gives the results of the branch [step], whose regions have their ends, to the locals [written], and goes on behind it.
+// Gives the results of the branch [step], whose regions have their ends, to the locals [written], and goes on behind
+// it.
 positional fn join(w: &Work, c: &Edited.Code, step: u32, region: u32, written: Spans.Span, exit: Exit) {
   let gives = stack(Lists.List(u32))
   w.renew(&c, written, &gives)
@@ -594,7 +596,12 @@ positional fn signed_quotient(w: &Work, c: &Edited.Code, a: u32, b: u32, type: P
 }
 
 positional fn is_least(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> u32 {
-  return w.put(&c, .equal, stack([v, w.constant(&c, if type.kind == .u32 then 1u128 << 31 else 1u128 << 63, type)]), truth)
+  return w.put(
+    &c,
+    .equal,
+    stack([v, w.constant(&c, if type.kind == .u32 then 1u128 << 31 else 1u128 << 63, type)]),
+    truth,
+  )
 }
 
 positional fn is_all(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> u32 {
@@ -791,17 +798,15 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmBytes.Reader, n: &Was
     i32_load, i32_atomic_load { if n.op == .i32_load { w.load_as(&c, &n, .u32) } else { w.atomic(&c, &n, .load) } }
     i64_load, i64_atomic_load { if n.op == .i64_load { w.load_as(&c, &n, .u64) } else { w.atomic(&c, &n, .load) } }
     f32_load { w.load_as(&c, &n, .float32) }
-    i32_load8_s, i64_load8_s { w.load_as(&c, &n, .i8) }
-    i32_load8_u, i64_load8_u { w.load_as(&c, &n, .u8) }
-    i32_load16_s, i64_load16_s { w.load_as(&c, &n, .i16) }
-    i32_load16_u, i64_load16_u { w.load_as(&c, &n, .u16) }
-    i64_load32_s { w.load_as(&c, &n, .i32) }
-    i64_load32_u { w.load_as(&c, &n, .u32) }
-    i32_store, i64_store32 { w.store_as(&c, &n, .u32) }
+    i32_load8_s { w.load_as(&c, &n, .i8) }
+    i32_load8_u { w.load_as(&c, &n, .u8) }
+    i32_load16_s { w.load_as(&c, &n, .i16) }
+    i32_load16_u { w.load_as(&c, &n, .u16) }
+    i32_store { w.store_as(&c, &n, .u32) }
     i64_store { w.store_as(&c, &n, .u64) }
     f32_store { w.store_as(&c, &n, .float32) }
-    i32_store8, i64_store8 { w.store_as(&c, &n, .u8) }
-    i32_store16, i64_store16 { w.store_as(&c, &n, .u16) }
+    i32_store8 { w.store_as(&c, &n, .u8) }
+    i32_store16 { w.store_as(&c, &n, .u16) }
     i32_atomic_rmw_add, i64_atomic_rmw_add { w.atomic(&c, &n, .exchange_add) }
     i32_atomic_rmw_xchg, i64_atomic_rmw_xchg { w.atomic(&c, &n, .exchange) }
     i32_atomic_rmw_cmpxchg, i64_atomic_rmw_cmpxchg { w.atomic(&c, &n, .exchange_if) }
@@ -852,9 +857,9 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmBytes.Reader, n: &Was
     i32_shr_s, i64_shr_s { w.signed_pair(&c, &n, .shift_right) }
     i32_wrap_i64 { w.push(&c, 'i', w.put(&c, .wrap, stack([w.take_whole(&c, 'l')]), half)) }
     i32_reinterpret_f32 { w.push(&c, 'i', w.put(&c, .raw, stack([w.take_whole(&c, 'f')]), half)) }
-    i32_extend8_s, i64_extend8_s { w.extend(&c, &n, .i8) }
-    i32_extend16_s, i64_extend16_s { w.extend(&c, &n, .i16) }
-    i64_extend_i32_s, i64_extend32_s { w.extend(&c, &n, .i32) }
+    i32_extend8_s { w.extend(&c, &n, .i8) }
+    i32_extend16_s { w.extend(&c, &n, .i16) }
+    i64_extend_i32_s { w.extend(&c, &n, .i32) }
     i64_extend_i32_u { w.extend(&c, &n, .u32) }
     f32_convert_i32_s, f32_convert_i64_s { w.to_real(&c, &n, true) }
     f32_convert_i32_u, f32_convert_i64_u { w.to_real(&c, &n, false) }
@@ -878,7 +883,7 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &WasmBytes.Reader, n: &Was
       if w.live { let _ = c.append(Pir.Step(op = .store, number = wrap(n.more)), stack([value, there]), [], w.here) }
     }
     v128_const { w.push(&c, 'v', w.vector_of(&c, n.bytes)) }
-    i32x4_extract_lane, i64x2_extract_lane, i32x4_replace_lane, i64x2_replace_lane { w.lane(&c, &n) }
+    i32x4_extract_lane, i64x2_extract_lane, i64x2_replace_lane { w.lane(&c, &n) }
     // [WasmLanes] has a function on words for each of the others.
     else { w.call_twin(&c, &n) }
   }
@@ -986,12 +991,12 @@ positional fn vector_of(w: &Work, c: &Edited.Code, bytes: [u8]) -> u32 {
   return w.put_row(&c, Pir.Step(op = .constant, extra = Spans.Span(at = at, count = 2)), [], type_of('v'))
 }
 
-// Reads or writes one lane of 32 or 64 bits.
+// Reads one lane of 32 or 64 bits, or writes one of 64.
 positional fn lane(w: &Work, c: &Edited.Code, n: &WasmRules.Next) {
   let writes = n.gives == "v"
-  let is_half = n.op == .i32x4_extract_lane or n.op == .i32x4_replace_lane
+  let is_half = n.op == .i32x4_extract_lane
   w.must(n.number < (if is_half then 4 else 2), "a vector has no such lane")
-  let value = if writes then w.take_whole(&c, if is_half then 'i' else 'l') else nowhere
+  let value = if writes then w.take_whole(&c, 'l') else nowhere
   let of = w.take_whole(&c, 'v')
   let word: i64 = clamp(if is_half then n.number / 2 else n.number, 0, 1)
   let high = is_half and n.number % 2 == 1
@@ -1005,14 +1010,7 @@ positional fn lane(w: &Work, c: &Edited.Code, n: &WasmRules.Next) {
     w.push(&c, 'i', w.put(&c, .wrap, stack([low]), half))
     return
   }
-  var new = value
-  if is_half {
-    let wide = w.put(&c, .convert, stack([value]), long)
-    let up = if high then w.put(&c, .shift_left, stack([wide, w.constant(&c, 32, long)]), long) else wide
-    let mask = w.constant(&c, if high then 0xFFFFFFFF else 0xFFFFFFFF00000000, long)
-    new = w.put(&c, .bits_or, stack([up, w.put(&c, .bits_and, stack([had, mask]), long)]), long)
-  }
-  w.push(&c, 'v', w.put_row(&c, Pir.Step(op = .insert, number = word), stack([of, new]), type_of('v')))
+  w.push(&c, 'v', w.put_row(&c, Pir.Step(op = .insert, number = word), stack([of, value]), type_of('v')))
 }
 
 positional fn jump(w: &Work, c: &Edited.Code, b: &WasmBytes.Reader, n: &WasmRules.Next) {

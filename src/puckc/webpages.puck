@@ -152,8 +152,8 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 {
   return if put(&m, m.room.joined([out, "/plays"]), plays.used()) then 0 else 1
 }
 
-// Puts the files of [folder] in the checkout [home] whose names end in [end] behind [to]. Returns `false`, and says so, if
-// one cannot be read.
+// Puts the files of [folder] in the checkout [home] whose names end in [end] behind [to]. Returns `false`, and says so,
+// if one cannot be read.
 positional fn add_folder(m: &Shell.Shell, home: [u8], folder: [u8], end: [u8], to: &Lists.List(u8)) -> bool {
   let files = stack(Lists.List(Shell.Path))
   m.list_all(m.room.joined([home, folder]), end, &files)
@@ -189,8 +189,8 @@ positional fn put(m: &Shell.Shell, path: [u8], bytes: [u8]) -> bool {
   return true
 }
 
-// What this compiler finds out of the lines with `=>` of the library and the worlds ([Shelves]), or nothing once it said
-// why there is none. The page would need ten seconds and a gigabyte to find it out again.
+// What this compiler finds out of the lines with `=>` of the library and the worlds ([Shelves]), or nothing once it
+// said why there is none. The page would need ten seconds and a gigabyte to find it out again.
 positional fn lines_of(m: &Shell.Shell, home: [u8], work: [u8]) -> [u8] {
   let paths = stack(Lists.List(Shell.Path))
   for part in stack(["/src/std", "/worlds"]) { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }

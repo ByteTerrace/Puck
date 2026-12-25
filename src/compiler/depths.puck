@@ -1,6 +1,6 @@
-/// How much stack each function of a program takes with all that it calls: for the machine code that [Linker] places, and
-/// for both stacks of WebAssembly ([Wasm]). A cycle of calls has a limit that one of its functions counts, or one that
-/// the checker proved.
+/// How much stack each function of a program takes with all that it calls: for the machine code that [Linker] places,
+/// and for both stacks of WebAssembly ([Wasm]). A cycle of calls has a limit that one of its functions counts, or one
+/// that the checker proved.
 ///
 ///     if not depths.begin(&room.from, frames, calls) { return false }
 ///     depths.measure(frames)
@@ -60,8 +60,8 @@ export struct Taken {
   outside: Spans.Span = Spans.Span()
 }
 
-/// Finds the cycles among the [calls] of [frames]. The calls stand by [Call.from], which rises. Returns `false` if there
-/// is no memory, all of which comes from [from].
+/// Finds the cycles among the [calls] of [frames]. The calls stand by [Call.from], which rises. Returns `false` if
+/// there is no memory, all of which comes from [from].
 export positional fn begin(d: &Work, from: &Memory.Source, frames: [Frame], calls: [Call]) -> bool {
   d.room.open(&from)
   d.frames = frames
@@ -102,8 +102,8 @@ positional fn members(d: &Work, to: &Graphs.Graph, numbers: [u32]) -> bool {
   return to.join(edges = all.used(), count = u32(min(length(numbers), nowhere)), from = &d.room.from)
 }
 
-/// Works out [Work.stacks] and [Work.outside] of all functions, each of which takes what [frames] says: those of [begin],
-/// or others with the same limits. The results of the last time are gone, or stay with whoever has taken them.
+/// Works out [Work.stacks] and [Work.outside] of all functions, each of which takes what [frames] says: those of
+/// [begin], or others with the same limits. The results of the last time are gone, or stay with whoever has taken them.
 export positional fn measure(d: &Work, frames: [Frame]) {
   d.frames = frames
   let count = length(d.cycle)

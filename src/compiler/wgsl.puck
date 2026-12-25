@@ -60,7 +60,8 @@ fn real64(a: vec2u) -> f32 { return f32(a.y) * 4294967296.0 + f32(a.x); }
 fn real64s(a: vec2u) -> f32 { if a.y >= 0x80000000u { return -real64(sub64(vec2u(), a)); } return real64(a); }
 """
 
-// A constant that is infinite or no number: WGSL refuses to work one out beforehand, and a call is worked out by the card.
+// A constant that is infinite or no number: WGSL refuses to work one out beforehand, and a call is worked out by the
+// card.
 const reals: [u8] = "fn real(a: u32) -> f32 { return bitcast<f32>(a); }\n"
 
 // What one lane is.
