@@ -192,6 +192,7 @@ W014 An owner input binds an earlier instance of the module it names, never the 
 W015 A world that a port starts with `new` lives for one question, and only that port and the worlds that it starts name it.
 W016 The functions that a world such as `world dungeon by party` exports take its key, all with one type, and other worlds reach it only with questions. Behind the key `for 300 seconds` says how long one runs on after the last question.
 W017 `seat pads from enter` takes the players of those that ask `enter`, an exported function that answers at once with `bool` or `T?`. It has a place for each asker, and the port that asks has as many places as the seat of its own world.
+W018 An export called `sound`, `mouse`, `over` or `mail` is for the machine that shows the world: the samples of a tick as `[i16x2; N]`, whether the mouse is for the world alone, whether the game is over, and the letters that go out as `Mails.Box`.
 X001.order Put `property` and `example` in any order before `workload`.
 X001.owner Tests follow a function, `tick` or `begin`.
 X001.property Call `property(...)` after its `property` block.

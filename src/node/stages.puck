@@ -1,0 +1,135 @@
+/// What the world in the window asks of the machine besides its picture (`spec/input.md` §8): sound, the mouse for
+/// itself, letters, and an end. The tick thread writes it after each tick of that world, the sound thread takes the
+/// sound, and the platform thread asks what to do with the mouse.
+///
+/// Ticks come by the clock of the system, and the sound card has one of its own. So [take] goes a little faster or
+/// slower than the samples say, by as much as keeps the same number of them waiting, and by never more than one in 200.
+module Stages
+import Mails
+import Plans
+import Views
+
+/// One sample for the left and the right loudspeaker.
+export const sample_bytes: u32 = 4
+/// How many samples can wait.
+export const samples_most: u32 = 16384
+// Samples per second that a world can give.
+const rate_least: u64 = 8000
+const rate_most: u64 = 192000
+
+/// What the threads share. Whoever writes a word says so by the last one that it writes.
+export struct Stage {
+  bell: u32            /// wakes the sound thread
+  wishes: u32          /// [wish_keys] and [wish_mouse]
+  rate: u32            /// samples per second, or 0 while there was no sound
+  tick: u32            /// samples in a tick
+  written: u64         /// how many samples ever came,
+  read: u64            /// and how many were taken
+  samples: [i16x2; samples_most]
+  /// What the platform keeps of its socket, and room for the letters that came. Only the tick thread has both.
+  socket: [u8; 64]
+  box: Mails.Box
+}
+/// Set in [Stage.wishes] if the world has a seat for the keyboard.
+export const wish_keys: u32 = 1
+/// Set in [Stage.wishes] if the world wants to have the mouse for itself.
+export const wish_mouse: u32 = 2
+
+/// Where the way through the samples stands, in 1/65,536 of one, for the thread that takes them.
+export struct Way { part: u32 in 0..65536 begun: bool least: u64 left: u32 }
+
+/// Appends the samples of one tick, which are lost if nobody took those before.
+export fn give(s: &Stage, samples: [u8], rate: u32) {
+  let count = length(samples) / sample_bytes
+  let per_second = count * rate
+  if count == 0 or count > samples_most / 4 or per_second < rate_least or per_second > rate_most { return }
+  if wrap(s.written - s.read) + count > samples_most { return }
+  for i in 0..count {
+    let at = wrap(s.written + i) % samples_most
+    let one = samples[i * 4..][0..4] else { return }
+    s.samples[at] = (load(i16, one), load(i16, one[2..]))
+  }
+  s.tick = u32(count)
+  s.rate = u32(per_second)
+  wrap(s.written += count)
+}
+
+/// Writes the next samples to [to], and silence where there are none.
+export fn take(s: &Stage, way: &Way, to: &[i16x2]) {
+  let tick = max(s.tick, 1)
+  var waiting: u64 = min(wrap(s.written - s.read), samples_most)
+  // After a silence some have to wait first, so that the next tick can come a little late.
+  if not way.begun and waiting < tick + tick / 4 {
+    for i in 0..length(to) { to[i] = (0, 0) }
+    return
+  }
+  if not way.begun { way = Way(part = 0, begun = true, least = greatest(u64), left = s.rate / 4) }
+  // The fewest that waited in the last quarter of a second say how the two clocks go.
+  way.least = min(way.least, waiting)
+  way.left = sat(way.left - u32(min(length(to), greatest(u32))))
+  let aim = u64(s.rate / 128)
+  let step: u32 = if way.least > aim * 2 then 65536 + 327 else if way.least < aim then 65536 - 327 else 65536
+  if way.left == 0 {
+    way.left = s.rate / 4
+    way.least = greatest(u64)
+  }
+  // Far too many wait after a time in which nobody took any.
+  if waiting > u64(tick) * 5 {
+    let over: u64 = sat(waiting - u64(tick) * 2)
+    wrap(s.read += over)
+    waiting -= over
+  }
+  for i in 0..length(to) {
+    if waiting < 2 {
+      way.begun = false
+      to[i] = (0, 0)
+      continue
+    }
+    let a = s.samples[s.read % samples_most]
+    let b = s.samples[wrap(s.read + 1) % samples_most]
+    to[i] = (between(a = a[0], b = b[0], part = way.part), between(a = a[1], b = b[1], part = way.part))
+    let next = way.part + step
+    let gone = next >> 16
+    way.part = next & 65535
+    wrap(s.read += gone)
+    waiting = sat(waiting - gone)
+  }
+}
+
+fn between(a: i16, b: i16, part: u32 in 0..65536) -> i16 {
+  return clamp(a + (((i32(b) - a) * i32(part >> 2)) >> 14), -32768, 32767)
+}
+
+property(a: i16, b: i16, part: u32 in 0..65536) {
+  let c = between(a = a, b = b, part = part)
+  c >= min(a, b) and c <= max(a, b)
+  between(a = a, b = b, part = 0) == a
+}
+
+example {
+  let s = stack(Stage)
+  let way = stack(Way)
+  let tick = stack([u8; 1280])
+  for i in 0..320 { store(i16, tick[i * 4..][0..2], 100) }
+  let out = stack([i16x2; 200])
+  s.take(way = &way, to = &out)
+  out[0] == (0, 0)
+  s.give(samples = tick, rate = 60)
+  s.rate == 19200 and s.written == 320
+  s.take(way = &way, to = &out)
+  // One tick is too little to begin with.
+  s.read == 0
+  s.give(samples = tick, rate = 60)
+  s.take(way = &way, to = &out)
+  out[0] == (100, 0) and out[199] == (100, 0) and s.read >= 199
+  for i in 0..3 { s.take(way = &way, to = &out) }
+  out[199] == (0, 0)
+}
+
+/// The bytes that the world whose arena is [state] exports as [name], or none.
+export fn exported(p: &Plans.Plan, state: [u8], name: [u8]) -> [u8] {
+  let exports = p.exports
+  let nth = first_position(for one in exports where Views.equal(a = one.key, b = name)) else { return "" }
+  let at = u64(exports[nth].offset)
+  return state[at..at + exports[nth].bytes] else ""
+}

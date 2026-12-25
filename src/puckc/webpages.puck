@@ -23,7 +23,7 @@ const first_world: [u8] = "pinball"
 const own_files: [[u8]] = ["/index.html", "/page.js", "/system.js", "/card.js"]
 // What a launcher needs of a store to begin: the objects, which of them the release is, and the file that brings edits.
 // The rest is of the machine that made it.
-const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit"]
+const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit", "/data"]
 
 /// Does the command with these arguments and returns its exit code.
 export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -34,14 +34,18 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var out = m.room.joined([home, "/out/page"])
   var port: u32 = 8080
   var serves = false
+  var letters = false
   var makes = true
   var at: u64 = 0
-  while at < length(words) bound 16 {
+  let more = stack(Lists.List(Shell.Path))
+  while at < length(words) bound 64 {
     let word = words[at].text
     let next = (words[at + 1] else Shell.Path()).text
     at += 1
     if word == "--serve" {
       serves = true
+    } else if word == "--network" {
+      letters = true
     } else if word == "--made" {
       makes = false
       serves = true
@@ -55,18 +59,25 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       }
       serves = true
       at = sat(at + 1)
+    } else if (word[0] else '-') != '-' {
+      let folder = m.whole(word)
+      if not Shell.is_folder(folder) {
+        return Workspace.refuse(first = "there is no folder `", second = word, third = "`")
+      }
+      m.room.push(&more, Shell.Path(text = folder))
     } else {
       return Workspace.refuse(first = "page does not take `", second = word, third = "`; see `puckc help page`")
     }
   }
   if makes {
-    let code = make(&m, home, out)
+    let code = make(&m, home, out, more.used())
     if code != 0 { return code }
   }
-  return if serves then PageServing.serve(&m, out, clamp(port, 1, 65535)) else 0
+  return if serves then PageServing.serve(&m, out, clamp(port, 1, 65535), letters) else 0
 }
 
-positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
+// Makes the page in [out]. The folders of worlds [more] count as if they were beside the others.
+positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -> u32 {
   let work = m.room.joined([out, "/work"])
   let known = lines_of(&m, home, work)
   if known == "" { return 1 }
@@ -88,10 +99,18 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
   }
   // The worlds are apart, as the page shows them before anybody needs the rest.
   let worlds = stack(Lists.List(u8))
-  if not add_folder(&m, home, "/worlds", ".puck", &worlds)
-      or not put(&m, m.room.joined([out, "/worlds"]), worlds.used()) {
-    return 1
+  if not add_folder(&m, home, "/worlds", ".puck", &worlds) { return 1 }
+  for folder in more {
+    let own = stack(Lists.List(Shell.Path))
+    m.list_all(folder.text, ".puck", &own)
+    let name = m.room.joined(["/worlds/", Paths.name_of(folder.text)])
+    for one in own.used() {
+      let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
+      let rest = one.text[length(folder.text)..] else ""
+      add(&m.room, &worlds, m.room.joined([name, rest]), text)
+    }
   }
+  if not put(&m, m.room.joined([out, "/worlds"]), worlds.used()) { return 1 }
   // The sources for an author: the library, what `explain` and `check` read, and the node, which no page makes itself.
   let all = stack(Lists.List(u8))
   if not add_folder(&m, home, "/src/std", ".puck", &all) or not add_folder(&m, home, "/explain", "", &all) { return 1 }
@@ -114,13 +133,14 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
   if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
   let digest = m.room.hex(Images.digest(&m.room, m.room.joined([program, launcher, worlds.used(), all.used()])))
   if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
-  return plays(&m, home, out, work)
+  return plays(&m, home, out, work, more)
 }
 
 // Writes for each folder of worlds a store that a launcher plays as it is.
-positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 {
+positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [Shell.Path]) -> u32 {
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([home, "/worlds"]), true, &folders)
+  for folder in more { m.room.push(&folders, folder) }
   m.sort_paths(&folders.used())
   // A store keeps what it had before, which no player needs.
   let before = stack(Lists.List(Shell.Path))

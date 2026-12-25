@@ -18,8 +18,9 @@ interface Os platform {
   /// surface creation fails.
   fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64?
   /// Appends pending window and device events to the node's Devices.Ring at [ring], returning true if any event was
-  /// written.
-  fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool
+  /// written. [wishes] are those of the world in the window ([Stages.Stage.wishes]): while it wants the mouse for
+  /// itself and the window has the focus, the pointer is hidden and stays inside, and its motion comes as it was made.
+  fn pump(host: Host, os: &[u8; 4096], ring: ptr, wishes: u32) -> bool
   /// Returns the window's client-area size in pixels, with width in the high 32 bits and height in the low 32 bits.
   fn size(os: [u8; 4096]) -> u64
   /// Closes the window and input devices. Call only after nothing renders to the window anymore.
@@ -27,4 +28,10 @@ interface Os platform {
   /// Writes the display's last refresh timestamp (ns), refresh cycle (ns), and variable-refresh flag (0 or 1) into
   /// [out] without blocking, for the frame thread to query before each frame. Returns false when unavailable.
   fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool
+  /// Hands sound from the [Stages.Stage] at [stage] to the loudspeakers, waits until they take more, and returns true
+  /// if it is to be called again. Only the sound thread calls it, always with the same buffer, zeroed before the first
+  /// call.
+  fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool
+  /// Ends what [sound] began.
+  fn silence(host: Host, out: &[u8; 4096])
 }

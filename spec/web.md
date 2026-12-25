@@ -14,7 +14,7 @@ place, and nothing else is.
 | `index.html` `page.js` `system.js` `card.js` | the page: what is on it, what a program finds (§5), and the picture (§6) |
 | `launcher.wasm` | the launcher for every game |
 | `plays` | a line for each folder of worlds: its name and the name of its store |
-| `play/<folder>` | the store of these worlds, a bundle |
+| `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
 | `worlds` | the sources of the worlds, a bundle |
 | `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources of the library and the compiled objects of the node, which no page builds |
 | `version` | the digest of all of it |
@@ -29,7 +29,8 @@ A bundle has for each file a line `<path> <bytes>` and then its bytes.
 
 The page opens the first world of `plays`. `?world=<folder>` opens another one with its sources, and `?play=<folder>` a
 world alone. `seed=<hex>` begins it again with that seed. `alone` takes one thread and `low` the form of the code for
-every browser, as a check of both.
+every browser, as a check of both. A parameter with the name of a data input, such as `words=-warp+1+3`,
+gives the world these words.
 
 ## 2. Memory
 
@@ -98,7 +99,8 @@ module is a custom one with the name `puck`, all of it `u32`:
 12    number of exports
 16    where in the file the flags of the memory stand: 5, which the page makes 7 where threads share it
 20    n, the functions that can call themselves
-24    for each: its number, how many calls can be open, and how many there are in all (u64)
+24    for each: its number, how many calls can be open, with 1 << 31 where it counts
+        them itself, and how many there are in all (u64)
 ```
 
 There are two forms of an image, the images of [ISA 1 and ISA 2](abi.md#1-the-puck-abi) in the plan. The upper one is
@@ -131,9 +133,11 @@ number is one that never comes. `~` marks what may let other threads run.
 | `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module that `puckc check` tries, and takes it away |
 | `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
 | `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
-| `use_keys(names, count)` | the keys that the program wants, by their names in a browser with a blank behind each. The others do what they always do. |
+| `use_keys(names, count, wishes)` | the keys that the program wants, by their names in a browser with a blank behind each. The others do what they always do. `wishes` has 1 for a world with a seat for the keyboard, and 2 for one that wants the mouse for itself. |
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
 | `take_events(to, most, bell) -> i32` | writes what the player did since, at most so many (§7). What comes later wakes `bell`. |
+| `mail_post(box)`, `mail_collect(box) -> i32` | sends the letters of a [`Mails.Box`](../src/std/mails.puck), and puts those that came into one (§10) |
+| `sound_room(rate) -> i32`, `sound(from, count, rate)` | how many samples the page takes now, and samples of two `i16` to play behind the others |
 | `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
 | `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
@@ -161,12 +165,12 @@ The page says what happened, 32 bytes for each thing, and [`Hands`](../src/page/
 [events](input.md#7-devices-and-players) of a node of it, with the buttons of a gamepad on Linux:
 
 ```
-0   u32 sort     1 a key, 2 a finger or the mouse, 3 a gamepad, 4 the page is hidden
-4   u32 way      0 it begins, 1 it moves, 2 it ends
-8   u32 id       the finger or gamepad, or the place of the key in `use_keys`, where all ones stand for every key
+0   u32 sort     1 a key, 2 a finger or the mouse, 3 a gamepad, 4 the page is hidden, 5 the mouse of a desk
+4   u32 way      0 it begins, 1 it moves, 2 it ends, 3 a wheel turns
+8   u32 id       the finger, gamepad or button of the mouse, or the place of the key in `use_keys`, where all ones stand for every key
 12  u32 time     milliseconds
-16  i32 x, y     where a finger is in pixels, or the stick from -32767 to 32767, +y down
-24  u32 size     the shorter side of the picture in pixels
+16  i32 x, y     where a finger is or how far the mouse went in pixels, or the stick from -32767 to 32767, +y down
+24  u32 size     the shorter side of the picture in pixels, or the right stick, with y in the upper half
 28  u32 buttons  those of a gamepad, by bits in the order of a browser
 ```
 
@@ -177,8 +181,36 @@ and have to be `standard`.
   buttons south, east, north, west, the bumpers and triggers, select and start.
 - A finger or the mouse is a stick around the place where it went down. A short tap is south, and a second finger east.
 - A hidden page tells `window` 3, and the node saves at once.
+- For a world whose seat is a [`Desks.Desk`](../src/std/desks.puck), keys come by their places and the mouse by its
+  motion and buttons, and neither stands for a stick. A finger still does. While such a world wants the mouse, a click or
+  a key has the browser lock the pointer. Escape ends that without a word to the page, which then tells of the key.
 
-## 8. What stays
+## 8. Sound
+
+The page plays the samples of a world by WebAudio at their own rate, one buffer behind the other, 80 ms ahead: a page has
+no thread that comes on time. A browser plays nothing before the player has clicked or typed.
+
+## 9. What a player gives
+
+If a world asks for [data](lang.md#data) and has none, the page asks the player for a file or words for each name. A file
+can also be dropped on it. The page puts them into the store ([format](release.md#4-the-install-record-and-the-selector))
+and keeps them like a save, so nothing of them leaves the browser. **Data** beside the sources asks again.
+
+## 10. Letters
+
+A browser gives a page neither UDP nor a port that others can reach. WebRTC would need a server for each meeting and a
+protocol of its own on the other side. So a page that is opened with `?network` has a WebSocket to its server, and that
+has a UDP socket for it: `/mail?port=<n>`, with `&near` for one that only this machine reaches. Each binary message is a
+[letter](input.md#9-letters-between-machines): four bytes of the address and two of the port, the highest first, and
+then its bytes. The other side cannot tell such a player from one with a native node.
+The server follows [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455): it puts messages together that come in parts and
+answers pings. It ends the connection with 1002 for a frame that breaks the rules, 1009 for a message longer than a
+letter, 1008 for one shorter than an address and 1003 for text. A datagram that is longer than a letter is dropped where
+it arrives, here and in a native node.
+[`LetterServing`](../src/puckc/letterserving.puck) does this for `puckc page --serve --network`, and only for pages of
+its own that a browser on this machine shows.
+
+## 11. What stays
 
 The page keeps the files under `/out/run/<store>` in IndexedDB (database `puck`, store `files`, by path), but for
 `running` and `log.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were at
@@ -186,7 +218,7 @@ one moment, and the [saves](release.md) hold as on a disk. It keeps the edited s
 compiler made under `/out/c`, which goes with another `version`. A lock with the name `puck` lets one page keep files at
 a time: a second one that is open plays, but keeps no saves and no edits, and says so.
 
-## 9. Browsers
+## 12. Browsers
 
 | Needs | Chrome, Edge | Firefox | Safari |
 |---|---|---|---|

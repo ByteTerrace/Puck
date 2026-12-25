@@ -17,7 +17,8 @@ export enum SyntaxKind {
   File Module Raw Takes Import Input State Field Lineage Retired Constant Struct Member Enum EnumValue Dotted Begin Tick
   Migrate Script Function Parameters Parameter Foreign ForeignFunction Cell Entry Random Pass Vertex Fragment Draw
   Kernel
-  World Rate Seat Port Export Instance Budget BudgetItem Node Platform Limit NodeEntry Interface InterfaceFunction Where
+  World Rate Seat Port Data Export Instance Budget BudgetItem Node Platform Limit NodeEntry Interface InterfaceFunction
+  Where
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
@@ -285,7 +286,7 @@ const places: [Place] = [
   ("`module`, `interface`, `world`, or `node`", tops),
   ("a module item or top-level declaration", ""),
   ("`vertex`, `fragment`, `kernel` or `draw`", "vertex fragment draw kernel"),
-  ("`rate`, `seat`, `port`, `export`, `budget` or an instance", "export rate seat port budget"),
+  ("`rate`, `seat`, `port`, `data`, `export`, `budget` or an instance", "export rate seat port data budget"),
   ("`os`, `rate`, `worlds`, `retiring`, `entry`, `budget` or an instance", "entry rate budget os worlds retiring")
 ]
 const in_file: u32 = 0
@@ -2395,6 +2396,10 @@ positional fn plan(p: &Parser) {
         p.name("the exported function that brings players to it", "enter")
       }
       p.close(one, .Seat)
+    } else if word == "data" {
+      p.name("the data", "level")
+      p.untyped("Data")
+      p.close(one, .Data)
     } else if word == "port" {
       p.name("the port", "link")
       p.untyped("A port")

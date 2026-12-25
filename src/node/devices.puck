@@ -1,7 +1,9 @@
 /// Bridges raw platform input events into world seat commands (`spec/input.md` §7). The platform thread appends events
 /// to a single-producer ring; the tick thread drains them into controller slots and serializes seat commands each tick.
 module Devices
+import Desks
 import Gamepads
+import Mails
 import Plans
 import Players
 import Refusals
@@ -17,7 +19,7 @@ export enum Told: u16 { size = 1 close = 2 leave = 3 }
 /// Raw event pushed by the platform thread into [Ring].
 export struct Event {
   kind: Kind
-  code: u16            /// axis (0=x, 1=y), evdev button code (`0x130..0x140`), or [Told] value
+  code: u16            /// axis (0=x, 1=y, 3 and 4 of the right stick), evdev code of a button or key, or [Told] value
   device: u32          /// platform-assigned device identifier
   value: i32           /// axis in `-32767..=32767`; button `1` down / `0` up; pad `1` connected / `0` disconnected
   time: u32            /// event timestamp in milliseconds (used only for latency measurement)
@@ -25,10 +27,30 @@ export struct Event {
 /// Single-producer single-consumer event ring (platform writes [written] and [events]; tick thread writes the others).
 /// [leaves] says that the window may not come back, as when a page of the web is hidden: whoever reads that saves.
 export struct Ring { capacity: u32 zero: u32 written: u64 read: u64 leaves: bool rest: [u64; 4] events: [Event; 1024] }
-/// Active controller slots tracked by the tick thread.
-export struct Connected { entries: [Pad; 4] }
+/// Active controller slots tracked by the tick thread, and the keyboard and mouse, which the first player has.
+export struct Connected { entries: [Pad; 4] hands: Hands }
 /// State of one controller slot: [assigned] is 1 while a device occupies it, and an empty slot is all zeros.
-export struct Pad { x: i16 = 0 y: i16 = 0 buttons: u16 = 0 assigned: u16 = 0 device: u32 = 0 }
+export struct Pad {
+  x: i16 = 0
+  y: i16 = 0
+  buttons: u16 = 0
+  assigned: u16 = 0
+  device: u32 = 0
+  right_x: i16 = 0
+  right_y: i16 = 0
+  cross: u16 = 0    /// up, down, left and right of the cross, from bit 0 on
+  pressed: u16 = 0  /// the buttons that went down since a tick took them
+}
+/// The keyboard and the mouse, as [Desks.Desk] has them. [here] is 1 once somebody used one of them.
+export struct Hands {
+  down: [u64; 4]
+  struck: [u64; 4]
+  moved: [i32; 2]
+  wheel: i32
+  buttons: u16
+  clicked: u16
+  here: u32
+}
 
 /// Lets [ring] take events. Before that its capacity is 0, and [put] refuses each.
 export fn open(ring: &Ring) { ring.capacity = 1024 }
@@ -63,6 +85,7 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
     if event.kind == .window and event.code == u16(Told.close) { closing = true }
     if event.kind == .window and event.code == u16(Told.leave) { ring.leaves = true }
     if event.kind == .axis or event.kind == .button or event.kind == .pad { state.turn(&event) }
+    if event.kind == .key or event.kind == .pointer or event.kind == .pointer_button { state.hands.changed_by(&event) }
     wrap(ring.read += 1)
   }
   return closing
@@ -107,6 +130,45 @@ example {
   pads[0].entries[3].assigned == 0
 }
 
+fn changed_by(hands: &Hands, event: &Event) {
+  let on = event.value == 1
+  if event.kind == .key {
+    if event.code >= 256 or event.value > 1 { return }
+    let nth = event.code >> 6
+    let bit = 1u64 << (event.code & 63)
+    hands.down[nth] = if on then hands.down[nth] | bit else hands.down[nth] & ~bit
+    if on { hands.struck[nth] = hands.struck[nth] | bit }
+  } else if event.kind == .pointer_button {
+    if event.code == 0 or event.code > 16 { return }
+    let bit = 1u16 << ((event.code - 1) & 15)
+    hands.buttons = if on then hands.buttons | bit else hands.buttons & ~bit
+    if on { hands.clicked = hands.clicked | bit }
+  } else if event.code == 1 {
+    sat(hands.wheel += event.value)
+  } else if event.code == 3 {
+    sat(hands.moved[0] += i32(wrap(i16(event.value))))
+    sat(hands.moved[1] += i32(wrap(i16(event.value >> 16))))
+  } else {
+    return
+  }
+  hands.here = 1
+}
+
+example {
+  let state = stack(Connected)
+  let ring = stack(Ring)
+  ring.open()
+  ring.put(kind = .key, code = 30, device = 0, value = 1, time = 0)
+  ring.put(kind = .key, code = 30, device = 0, value = 0, time = 0)
+  ring.put(kind = .key, code = 105, device = 0, value = 1, time = 0)
+  ring.put(kind = .pointer, code = 3, device = 0, value = (-3 << 16) | 7, time = 0)
+  ring.put(kind = .pointer, code = 3, device = 0, value = (-1 << 16) | 0xFFFE, time = 0)
+  ring.put(kind = .pointer_button, code = 2, device = 0, value = 1, time = 0)
+  not ring.take(&state)
+  state.hands.down[0] == 0 and state.hands.struck[0] == 1 << 30 and state.hands.down[1] == 1 << 41
+  state.hands.moved[0] == 5 and state.hands.moved[1] == -4 and state.hands.buttons == 2 and state.hands.here == 1
+}
+
 fn leaves(event: &Event) -> bool { return event.kind == .pad and event.value == 0 }
 
 fn changed(pad: &Pad, event: &Event) {
@@ -119,26 +181,43 @@ fn changed(pad: &Pad, event: &Event) {
     // Clamp out -32768 so axis magnitudes stay symmetric (`spec/arithmetic.md` §2).
     let axis = clamp(event.value, -32767, 32767)
     if code == 0 { pad.x = axis } else if code == 1 { pad.y = axis }
+    if code == 3 { pad.right_x = axis } else if code == 4 { pad.right_y = axis }
   } else if event.kind == .button and code >= 0x130 and code < 0x140 and event.value <= 1 {
     let bit = 1u16 << (code & 15)
     pad.buttons = if event.value == 1 then pad.buttons | bit else pad.buttons & ~bit
+    if event.value == 1 { pad.pressed = pad.pressed | bit }
+  } else if event.kind == .button and code >= 0x220 and code < 0x224 and event.value <= 1 {
+    let bit = 1u16 << (code & 3)
+    pad.cross = if event.value == 1 then pad.cross | bit else pad.cross & ~bit
   }
 }
 
-// What a controller gives.
+// What a controller gives, and what the first player gives who sits in front of the machine.
 const gamepad: [u8; 32] = layout(Gamepads.Gamepad)
+const whole_desk: [u8; 32] = layout(Desks.Desk)
+const mail_box: [u8; 32] = layout(Mails.Box)
 
-/// Returns [Refusals.Why.none] if every seat in [p] accepts controller input, or [Refusals.Why.seat] otherwise.
+/// Returns [Refusals.Why.none] if every seat in [p] takes a controller or a desk, or [Refusals.Why.seat] otherwise.
 export fn reaches(p: &Plans.Plan) -> Refusals.Why {
-  return if all(for seat in p.seats { seat.record == gamepad[..] }) then .none else .seat
+  return if all(for seat in p.seats {
+    seat.record == gamepad[..] or (seat.places == 0 and (seat.record == whole_desk[..] or seat.record == mail_box[..]))
+  }) then .none else .seat
 }
 
+/// Returns true if [seat] takes the keyboard and the mouse.
+export fn takes_desk(seat: &Plans.Seat) -> bool { return seat.record == whole_desk[..] }
+
+/// Returns true if [seat] takes letters, so that no player sits there.
+export fn takes_mail(seat: &Plans.Seat) -> bool { return seat.record == mail_box[..] }
+
 /// Returns true if slot [player] has a device.
-export fn has(state: &Connected, player: u32 in 0..4) -> bool { return state.entries[player].assigned != 0 }
+export fn has(state: &Connected, player: u32 in 0..4) -> bool {
+  return state.entries[player].assigned != 0 or (player == 0 and state.hands.here != 0)
+}
 
 /// Appends the seat commands of [world] to [w] in plan seat order: what the devices of the players give who have a
-/// place there. The device of a player with a bit in [held] is at rest, whatever it does. Omits a seat of a single
-/// record that is all zeros, and one of optional records without a device (INP05).
+/// place there, and the letters [mail] or none. The device of a player with a bit in [held] is at rest, whatever it
+/// does. Omits a seat of a single record that is all zeros, and one of optional records without a device (INP05).
 export fn commands(
   w: &Texts.Writer,
   state: &Connected,
@@ -146,6 +225,7 @@ export fn commands(
   world: u32,
   held: u32,
   p: &Plans.Plan,
+  mail: [u8],
 ) {
   let seats = p.seats
   let before = w.used
@@ -164,8 +244,29 @@ export fn commands(
       let gives = pads[k].x != 0 or pads[k].y != 0 or pads[k].buttons != 0
       told = told or (pads[k].assigned != 0 and (seats[i].places != 0 or gives))
     }
+    if takes_mail(seat = &seats[i]) {
+      if length(mail) != seats[i].layout.bytes { continue }
+      wrap(count += 1)
+      w.write_value(wrap(u16(i)))
+      w.write_value(wrap(u16(seats[i].layout.bytes)))
+      w.write(mail)
+      continue
+    }
+    if takes_desk(seat = &seats[i]) {
+      for k in 0..4 {
+        let at = &players.places[k]
+        if at.mark == 0 or at.world != world or at.seat != i { continue }
+        let given = state.desk_of(player = k)
+        if held & (1 << k) != 0 or given == Desks.Desk() { continue }
+        wrap(count += 1)
+        w.write_value(wrap(u16(i)))
+        w.write_value(wrap(u16(seats[i].layout.bytes)))
+        write_desk(w = &w, desk = given)
+      }
+      continue
+    }
     if not told { continue }
-    count += 1
+    wrap(count += 1)
     w.write_value(wrap(u16(i)))
     w.write_value(wrap(u16(seats[i].layout.bytes)))
     for place in 0..seats[i].count() bound 65535 {
@@ -178,7 +279,62 @@ export fn commands(
       w.write_value(u64(pad.buttons))
     }
   }
-  w.to[before] = min(count, 4) else { return }
+  w.to[before] = min(count, 5) else { return }
+}
+
+// What [player] did since the last call. The cross of a gamepad counts as its left stick.
+fn desk_of(state: &Connected, player: u32 in 0..4) -> Desks.Desk {
+  let pad = &state.entries[player]
+  let across = i32((pad.cross >> 3) & 1) - i32((pad.cross >> 2) & 1)
+  let along = i32((pad.cross >> 1) & 1) - i32(pad.cross & 1)
+  var desk = Desks.Desk(
+    left_stick = (
+      fixed64(clamp(pad.x + across * 32767, -32767, 32767)) / 32767,
+      fixed64(clamp(pad.y + along * 32767, -32767, 32767)) / 32767
+    ),
+    right_stick = (
+      fixed64(clamp(pad.right_x, -32767, 32767)) / 32767,
+      fixed64(clamp(pad.right_y, -32767, 32767)) / 32767
+    ),
+    pad = pad.buttons,
+    pressed = pad.pressed,
+  )
+  pad.pressed = 0
+  if player != 0 { return desk }
+  let hands = &state.hands
+  desk.down = (hands.down[0], hands.down[1], hands.down[2], hands.down[3])
+  desk.struck = (hands.struck[0], hands.struck[1], hands.struck[2], hands.struck[3])
+  desk.moved = (hands.moved[0], hands.moved[1])
+  desk.wheel = hands.wheel
+  desk.buttons = hands.buttons
+  desk.clicked = hands.clicked
+  hands.struck = 0
+  hands.moved = 0
+  hands.wheel = 0
+  hands.clicked = 0
+  return desk
+}
+
+// Writes the bytes of [desk] as its layout has them (`spec/layout.md` §2).
+fn write_desk(w: &Texts.Writer, desk: Desks.Desk) {
+  for i in 0..4 { w.write_value(desk.down[i]) }
+  for i in 0..4 { w.write_value(desk.struck[i]) }
+  for i in 0..2 { w.write_value(desk.moved[i]) }
+  w.write_value(desk.wheel)
+  w.write_value(desk.buttons)
+  w.write_value(desk.clicked)
+  for i in 0..2 { w.write_value(raw(desk.left_stick[i])) }
+  for i in 0..2 { w.write_value(raw(desk.right_stick[i])) }
+  w.write_value(desk.pad)
+  w.write_value(desk.pressed)
+  w.write_value(0u32)
+}
+
+example {
+  let bytes = stack([u8; 256])
+  let w = stack(Texts.Writer(to = bytes))
+  write_desk(w = &w, desk = Desks.Desk())
+  w.used == size(Desks.Desk)
 }
 
 // Maps signed axis (-32767..=32767) to raw fixed64 in -1..=1 (`spec/arithmetic.md` §2).

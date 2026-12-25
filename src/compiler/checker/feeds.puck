@@ -5,6 +5,7 @@
 ///     input keys: Keys                       // the state of the module Keys
 ///     input speed: u32 in 0..=9 = 3          // a number, which is 3 where the world says nothing
 ///     input pads: [Gamepads.Gamepad?; 2]     // a seat with two places
+///     input level: [u8]                      // the bytes of a file that is given at the start
 module Feeds
 import Asks
 import Bounds
@@ -114,8 +115,15 @@ positional fn typed(c: &Checking.Checking, one: &Checking.Input) {
     return
   }
   if c.count(one.node) > 1 { TellTypes.input_default(&c, one.node) }
+  // Data that is given at the start is a view of bytes.
+  if row.is.form == .view {
+    let of = c.row(row.is.of).is
+    let is_bytes = of.form == .plain and row.is.marks & (.writes | .sized) == .none and c.row(row.is.of).bytes == 1
+    if not is_bytes { TellTypes.input_type(&c, c.first(one.node)) }
+    return
+  }
   // A seat gives zeros where nobody plays, and a port gives nothing until the value is there.
-  let is_begun = row.traits & (.can_start | .kept) == (.can_start | .kept) and row.traits & .begins_apart == .none
+  let is_begun = row.traits & (.can_start | .lodges) == (.can_start | .lodges) and row.traits & .begins_apart == .none
   let of = c.row(row.is.of)
   let is_places = row.is.form == .array and is_optional(of) and holds_struct(&c, of)
   let is_seat = (row.is.form == .record and is_begun) or is_places

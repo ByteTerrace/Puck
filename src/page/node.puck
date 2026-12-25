@@ -5,6 +5,7 @@ node Page {
   worlds 4096
   retiring 2
   Web()
+  WebPosts()
   entry Scheduler()
   budget { code 16 MiB, gpu 256 MiB, scratch 16 MiB, saves 16 MiB, staging 32 MiB, worlds 64 MiB }
 }

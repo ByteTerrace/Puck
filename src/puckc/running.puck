@@ -18,6 +18,7 @@ import Installs
 import KeptDigests
 import Linking
 import Lists
+import MachineNames
 import Messages
 import Os
 import Paths
@@ -59,7 +60,16 @@ struct Options {
   frames: u64 = 0
   low: bool = false
   through: Images.Through = .nothing
+  // Whether the world in the window sends and gets letters.
+  network: bool = false
+  given: Lists.List(Given) = Lists.List(memory = [])
+  // The names of machines whose addresses go into the words that are given.
+  hosts: Lists.List(Shell.Path) = Lists.List(memory = [])
+  kept: Lists.List(Given) = Lists.List(memory = [])
 }
+
+// Data that the worlds are given: how they call it, and the file or the words that it is.
+struct Given { name: [u8] text: [u8] is_file: bool }
 
 // What plays: its store, and the program that runs it on a thread of its own.
 struct Play {
@@ -699,6 +709,10 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     let word = words[at].text
     let next = (words[at + 1] else Shell.Path()).text
     at += 1
+    if word == "--network" {
+      to.network = true
+      continue
+    }
     if word == "--fresh" {
       to.fresh = true
       continue
@@ -722,6 +736,16 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.headless = true
     } else if word == "--frames" and number > 0 {
       to.frames = number
+    } else if word == "--find" and next != "" {
+      m.room.push(&to.hosts, Shell.Path(text = next))
+    } else if word == "--data" or word == "--text" or word == "--keep" {
+      let cut = first_position(for c in next where c == '=') else 0
+      if cut == 0 or cut > 64 {
+        let _ = Workspace.refuse(first = "`", second = word, third = "` takes a name, `=` and what it stands for")
+        return false
+      }
+      let one = Given(name = next[0..cut] else "", text = next[cut + 1..] else "", is_file = word == "--data")
+      if word == "--keep" { m.room.push(&to.kept, one) } else { m.room.push(&to.given, one) }
     } else if word == "--end" and next == "low" {
       to.low = true
     } else if word == "--end" and next == "web" {
@@ -909,6 +933,15 @@ positional fn make_store(
     return Workspace.cannot(&m, "write", file)
   }
   if not publish(&m, p.root, worlds.used()) { return Workspace.cannot(&m, "write", m.room.joined([p.root, "/edit"])) }
+  for host in o.hosts.used() {
+    let address = MachineNames.address_of(&m, host.text)
+    if address == "" { return Workspace.refuse(first = "no machine is called `", second = host.text, third = "`") }
+    for i in 0..o.given.count {
+      let one = &o.given.used()[i] else { break }
+      if not one.is_file { one.text = MachineNames.put(&m, one.text, host.text, address) }
+    }
+  }
+  if not give_data(&m, &p, o.given.used(), Sessions.data_of(&s), system == .web) { return 1 }
   if not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
     return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")
   }
@@ -935,6 +968,7 @@ positional fn play_in(
   let code = make_store(&m, &o, paths.used(), Systems.own, &l, &s, &b, &p, &worlds)
   if code != 0 { return code }
   let names = families(&m, &s)
+  let parts = any(for name in Sessions.exports_of(&s) { name == "parting" })
   let text = p.seed
   var digits = length(text)
   while digits > 1 bound 32 {
@@ -949,6 +983,7 @@ positional fn play_in(
   add(&m, &p, "run")
   add(&m, &p, p.root)
   add(&m, &p, "--follow")
+  if o.network { add(&m, &p, "--network") }
   add_number(&m, &p, "--ticks", o.ticks)
   add_number(&m, &p, "--frames", o.frames)
   add_number(&m, &p, "--cores", m.most)
@@ -1042,6 +1077,7 @@ positional fn play_in(
   other.close()
   watch.arena.close()
   if o.frames != 0 { CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used()) }
+  if o.kept.count != 0 or parts { keep_exports(&m, &p, names, o.kept.used()) }
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
   if p.process == 0 {
@@ -1060,6 +1096,53 @@ positional fn play_in(
   }
   if p.code != 0 or not o.headless { return p.code }
   return if say_all(&m, &p, names, known.used(), &told) then 0 else 1
+}
+
+// Puts what the worlds are given into the store, and notes in its file `data` which object each name stands for. What was
+// given to an earlier run stays, but for a name that is given again. A name without a file has nothing from then on. One
+// that the worlds ask for by [asked] and that has nothing stands there alone, for a page that asks the player for it.
+positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]], makes_page: bool) -> bool {
+  if length(given) == 0 and length(asked) == 0 { return true }
+  let has = stack(Lists.List([u8]))
+  let path = m.room.joined([p.root, "/data"])
+  let all = stack(Lists.List(u8))
+  var left = m.read(path) else ""
+  for turn in 0..1024 {
+    let end = first_position(for c in left where c == '\n') else { break }
+    let line = left[0..end]
+    left = left[end + 1..]
+    let blank = first_position(for c in line where c == ' ') else { continue }
+    if blank + 1 == end or any(for one in given { one.name == line[0..blank] }) { continue }
+    m.room.push(&has, line[0..blank])
+    m.room.push_all(&all, line)
+    m.room.push(&all, '\n')
+  }
+  for one in given {
+    if one.text == "" { continue }
+    var bytes = one.text
+    if one.is_file { bytes = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) == 0 } }
+    let name = m.room.hex(Images.digest(&m.room, bytes))
+    let object = m.room.joined([p.objects, "/", name])
+    if not Shell.is_file(object) and not m.write(object, bytes, false) {
+      return Workspace.cannot(&m, "write", object) == 0
+    }
+    m.room.push(&has, one.name)
+    m.room.push_all(&all, one.name)
+    m.room.push(&all, ' ')
+    m.room.push_all(&all, name)
+    m.room.push(&all, '\n')
+  }
+  for name in asked {
+    if any(for one in has.used() { one == name }) { continue }
+    m.room.push_all(&all, name)
+    m.room.push_all(&all, " \n")
+    if not makes_page {
+      Shell.say(m.room.joined([
+        "the worlds ask for `", name, "`, which has nothing: `--data ", name, "=<file>` gives it\n"
+      ]))
+    }
+  }
+  return m.write(path, all.used(), false) or Workspace.cannot(&m, "write", path) == 0
 }
 
 // The checkpoint [digest] of the store, if it is whole.
@@ -1092,6 +1175,56 @@ positional fn is_started(m: &Shell.Shell, p: &Play, worlds: [Builds.World], fami
     }
   }
   return false
+}
+
+positional fn until_zero(text: [u8]) -> [u8] {
+  let end = first_position(for c in text where c == 0) else { return text }
+  return text[0..end]
+}
+
+// Says the last words of a world: in color on a terminal, and elsewhere without the signs for that (`ESC [ ... m`).
+positional fn say_parting(text: [u8]) {
+  if text == "" or Os.show(text = text) { return }
+  var rest = text
+  while length(rest) > 0 bound greatest(u32) {
+    let sign = first_position(for c in rest where c == 27) else {
+      Shell.say(rest)
+      return
+    }
+    Shell.say(rest[0..sign])
+    let end = first_position(for c in rest[sign..] where c == 'm') else { return }
+    rest = rest[sign..][end + 1..]
+  }
+}
+
+// Writes what a world exports under a name of [kept] into the file that it says, as the last save has it, without the
+// zeros at its end. What it exports as `parting` is said, up to its first zero.
+positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) {
+  for name in names {
+    let entry = stack(Installs.World)
+    if not entry_of(name.text, &entry) { continue }
+    let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
+    let s = stack(Sessions.Session)
+    if not s.open(by = &m.system) { return }
+    let bytes = m.read(m.room.joined([p.root, "/saves/", m.room.hex(c.snapshot)])) else ""
+    if Building.accept(&m, &s, name.text, m.room.hex(c.plan), p.objects)
+        and Images.digest(&m.room, bytes) == c.snapshot {
+      if let running = &s.running.used()[0] {
+        for one in running.plan.exports {
+          let all = Holdings.arena_of(bytes)[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
+          if one.key == "parting" { say_parting(until_zero(all)) }
+          let file = first(for k in kept where k.name == one.key { k.text }) else { continue }
+          var end = length(all)
+          while end > 0 bound greatest(u32) {
+            if all[end - 1] != 0 { break }
+            end -= 1
+          }
+          if not m.write(file, all[0..end], false) { let _ = Workspace.cannot(&m, "write", file) }
+        }
+      }
+    }
+    s.close()
+  }
 }
 
 // Says what each world holds in its last save, and writes all of it to `state.txt`.

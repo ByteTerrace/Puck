@@ -24,7 +24,8 @@ u8   flags                   bit 0: a switch follows; bit 1: the tick failed, on
                              every other bit zero (INP02)
 D    switch plan             only with bit 0: full hash of the plan that the world took since its last tick (spec/plan.md §2)
 u16  n, routes[n]            {u16 port, D world}: the world that a port is bound to from this tick on, or zero for none (INP06);
-                             sorted by port, unique. Ports that ask count on after the plan's sampled ports
+                             sorted by port, unique. Ports that ask count on after the plan's sampled ports, and data
+                             after these, with its digest as the world
 u16  n, players[n]           {u16 seat, u32 place, u64 mark}: who has the place from this tick on, or zero for nobody (§7);
                              sorted by seat and place, unique
 u16  n, commands[n]          {u16 seat, u16 length, bytes}: sorted by seat, unique; length = seat layout size (INP04);
@@ -38,6 +39,8 @@ u16  n, questions[n]         {u16 function, u32 asker, u64 number, u64 mark, u32
 u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}: sorted by ask and place, unique;
                              bytes = the optional answer (INP07)
 ```
+
+[Data](lang.md#data) has a route in the first tick if it is given, and later in a tick where it changed.
 
 Indices start at zero. Check indices, kinds and [payloads](layout.md#8-restore)
 against the plan for this tick before copying.
@@ -301,9 +304,9 @@ and once on departure. An axis or button from an unknown pad also signals arriva
 |---|---|---|
 | 1 pad axis / trigger | `0, 1` left x/y, `3, 4` right x/y; `2, 5` triggers | axes `-32767..32767` (+y down); triggers `0..32767` |
 | 2 pad button | Linux evdev `0x130`–`0x13f`, D-pad `0x220`–`0x223` | `1` down, `0` up |
-| 3 key | platform key code (Win32 virtual key on Windows) | `1` down (once per press), `0` up |
+| 3 key | the place of the key as evdev numbers it (`KEY_*`, below 256) on every system | `1` down (once per press), `0` up |
 | 4 text | UTF-8 byte count `1..4` | one scalar in memory order, unused bytes zero |
-| 5 pointer / wheel | `0` client position; `1` vertical, `2` horizontal wheel | signed `x` low 16 and `y` high 16; signed wheel delta |
+| 5 pointer / wheel | `0` client position; `1` vertical, `2` horizontal wheel; `3` motion, while the world has the mouse for itself (§8) | signed `x` low 16 and `y` high 16; signed wheel delta |
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2 | `1` down, `0` up |
 | 7 window | `1` size; `2` close; `3` it may not come back, so save now | `width × 2^16 + height`; `0`; `1` |
 | 8 pad | `0` | `1` it is there, `0` it has left |
@@ -313,14 +316,20 @@ Linux reports window events and up to four evdev pads (four axes and buttons
 `0x130..0x13f`). If Steam Input pads `28de:11ff` exist, use only those.
 
 Assign each pad the first free slot of four until disconnect. Each slot
-represents one local player, even without a device. Only recordings admit
-other seat types (`NOD03`).
+represents one local player, even without a device. The keyboard and the
+mouse belong to the first one, who has a device once somebody uses them,
+and with a window also has a seat for them before.
+Only recordings admit other seat types (`NOD03`).
 
 - [`Gamepads.Gamepad`](../src/std/gamepads.puck) has one place. At each tick convert
   the left axes to `fixed64` by [`snorm16`](arithmetic.md#conversions)
   and map buttons `0x130..0x13f` to bits `code − 0x130`. Omit the command when axes and buttons are all zero.
 - `[Gamepads.Gamepad?; n]` has n places. One without a player, or whose player has no device,
   gives `none`. A connected pad at rest is present. Omit the command only when all are empty.
+- [`Mails.Box`](../src/std/mails.puck) has one place, in which no player sits: the letters that came (§9).
+- [`Desks.Desk`](../src/std/desks.puck) has one place, with all that one player has at hand: keys, mouse and a pad.
+  What went down and how far the mouse went counts since the last tick that took it. The cross of the pad counts as its
+  left stick. Omit the command when nothing is touched.
 
 ### Where a player is
 
@@ -359,3 +368,33 @@ input. If no world claims the player, repeat initial assignment with
 
 The place stays occupied until another transfer. When all places are
 taken, the node answers `false` or `none` without calling the world.
+
+## 8. What a world asks of the machine
+
+The world in the window can ask for more than its picture, by [exports](lang.md#ports) with these names. The composer
+holds them to their types (`W018`), and the node reads them after each tick of that world.
+
+| Export | Type | Meaning |
+|---|---|---|
+| `sound` | `[i16x2; N]` | the samples of this tick for the left and the right loudspeaker. `N` times the rate of the world is their rate, 8,000 to 192,000 in a second. |
+| `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`Desks.Desk`](../src/std/desks.puck), and the focus. |
+| `over` | `bool` | whether the game is over: the node saves and ends, as if the window was closed |
+| `mail` | [`Mails.Box`](../src/std/mails.puck) | the letters that go out after this tick, and where the world wants to be reached (§9) |
+| `parting` | `[u8; N]` | what the world says last, as UTF-8 up to the first zero, with colors by `ESC [ ... m` if it wants. Not the node reads it but `puckc run`, which writes it to its terminal once the node has ended. |
+
+The tick thread puts the samples into a ring of 16,384 ([`Stages`](../src/node/stages.puck)), and the sound thread takes
+them. Ticks go by the clock of the system and loudspeakers by their own, so it plays up to one part in 200 faster or
+slower, whichever keeps some 8 ms waiting when the next tick comes. Without samples there is silence. Runs of a counted
+number of ticks and nodes without a window play nothing. What is heard never comes back into a tick.
+
+## 9. Letters between machines
+
+A world can send datagrams of up to 120 bytes to other machines and get theirs, 16 in a tick at most. They can get lost,
+come twice or out of order, and nobody proves who sent one, so a world treats them as untrusted. The world says in its
+`mail` at which UDP port it is to be reached, and whether by this machine alone. The node opens that port, and before a
+tick puts what came since the last one into the seat of the type `Mails.Box`. So the letters are input like that of a
+player: a recording has them, and a replay sends and needs none.
+
+Only the world in the window can do this, or without a window the one that would be in it, and only if the node was
+started with `--network` ([`puckc run --network`](../src/puckc/README.md#playing-worlds), the flag 4 of the [boot record](../src/std/contracts/boots.puck)).
+A page has no UDP. There the server of the page [carries the letters](web.md#10-letters).

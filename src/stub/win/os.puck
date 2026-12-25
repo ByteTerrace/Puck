@@ -12,6 +12,9 @@ import Utf16
 
 foreign win64 "kernel32.dll" {
   fn GetStdHandle(which: u32) -> ptr
+  fn GetConsoleMode(console: ptr, mode: ptr) -> i32
+  fn SetConsoleMode(console: ptr, mode: u32) -> i32
+  fn WriteConsoleW(console: ptr, units: ptr, count: u32, written: ptr, reserved: ptr) -> i32
   fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
   fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
   fn CreateFileW(path: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: ptr) -> ptr
@@ -117,6 +120,8 @@ foreign win64 "ws2_32.dll" {
   fn getsockopt(s: u64, level: i32, name: i32, value: ptr, length: ptr) -> i32
   fn WSAPoll(sockets: ptr, count: u32, milliseconds: i32) -> i32
   fn WSAGetLastError() -> i32
+  fn sendto(s: u64, bytes: ptr, count: i32, flags: i32, to: ptr, length: i32) -> i32
+  fn recvfrom(s: u64, bytes: ptr, count: i32, flags: i32, from: ptr, length: ptr) -> i32
 }
 
 /// The number of this system in plans and in the table for the host (`spec/abi.md` §5).
@@ -188,6 +193,34 @@ const standard_error: u32 = 0xFFFFFFF4
 
 /// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = standard_output), bytes = text) }
+
+/// Shows [text] on the terminal that standard output goes to, with the colors that it has by the signs of ECMA-48.
+/// Returns `false` if that is no terminal or takes no such signs, and nothing was written.
+export fn show(text: [u8]) -> bool {
+  let console = GetStdHandle(which = standard_output)
+  let was = stack([0u32])
+  if GetConsoleMode(console = console, mode = address(was)) == 0 { return false }
+  // ENABLE_PROCESSED_OUTPUT and ENABLE_VIRTUAL_TERMINAL_PROCESSING.
+  if SetConsoleMode(console = console, mode = was[0] | 5) == 0 { return false }
+  let units = stack([u16; 1024])
+  var rest = text
+  while length(rest) > 0 bound greatest(u32) {
+    // A part ends where a character does. Bytes that are no UTF-8 end the text.
+    var count = min(length(rest), 1000)
+    while count > 1 and count < length(rest) bound 4 { if rest[count] & 0xC0 != 0x80 { break } count -= 1 }
+    let part = Utf16.from_utf8(text = rest[0..count], to = &units) else { break }
+    let _ = WriteConsoleW(
+      console = console,
+      units = address(units),
+      count = length(part),
+      written = stack(4),
+      reserved = null,
+    )
+    rest = rest[count..]
+  }
+  let _ = SetConsoleMode(console = console, mode = was[0])
+  return true
+}
 
 foreign win64 { fn message_box(owner: ptr, text: ptr, caption: ptr, style: u32) }
 
@@ -523,12 +556,17 @@ export fn decommit_pages(at: ptr, bytes: u64) {
 
 cell network                              // u32: Winsock has started
 
-/// Opens a TCP socket whose calls never wait. Returns `0` on failure.
-export fn open_socket() -> u64 {
+fn begin_network() -> bool {
   if load(u32, address(network)) == 0 {
-    if WSAStartup(version = 0x0202, data = stack(512)) != 0 { return 0 }
+    if WSAStartup(version = 0x0202, data = stack(512)) != 0 { return false }
     store(u32, address(network), 1)
   }
+  return true
+}
+
+/// Opens a TCP socket whose calls never wait. Returns `0` on failure.
+export fn open_socket() -> u64 {
+  if not begin_network() { return 0 }
   let s = socket(family = 2, kind = 1, protocol = 6)
   if s == greatest(u64) { return 0 }
   let yes = stack(8)
@@ -576,6 +614,33 @@ export fn receive(s: u64, to: &[u8]) -> i64 {
 }
 
 export fn close_socket(s: u64) { closesocket(s = s) }
+
+/// Opens a UDP socket at the IPv4 address at [at], whose calls never wait. Returns `0` on failure.
+export fn open_letters(at: ptr) -> u64 {
+  if not begin_network() { return 0 }
+  let s = socket(family = 2, kind = 2, protocol = 17)
+  if s == greatest(u64) { return 0 }
+  let yes = stack(8)
+  store(u32, yes, 1)
+  if ioctlsocket(s = s, command = 0x8004667E, value = yes) == 0 and bind(s = s, address = at, length = 16) == 0 {
+    return s
+  }
+  closesocket(s = s)
+  return 0
+}
+
+/// Sends one letter from [s] to the IPv4 address at [to].
+export fn send_letter(s: u64, to: ptr, bytes: [u8]) {
+  let _ = sendto(s = s, bytes = address(bytes), count = min(length(bytes), 65535), flags = 0, to = to, length = 16)
+}
+
+/// Receives one letter into [to], and writes to [from] where it came from. Returns how long it is, or a number below 0
+/// if there is none or if an earlier one found nobody ([unfinished] tells them apart).
+export fn receive_letter(s: u64, from: ptr, to: &[u8]) -> i64 {
+  let long = stack(8)
+  store(u32, long, 16)
+  return recvfrom(s = s, bytes = address(to), count = min(length(to), 65535), flags = 0, from = from, length = long)
+}
 
 /// Has [s] send small pieces at once and not wait for an answer to those before (`TCP_NODELAY`).
 export fn send_at_once(s: u64) {

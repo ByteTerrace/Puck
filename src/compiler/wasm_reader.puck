@@ -37,6 +37,7 @@ export struct Function {
   name: u32 = 0        // Its symbol in the module that is made.
   stacks: bool = false  // Whether it uses the stack in memory, so that it takes its end.
   depth: u32 = 0
+  counted: bool = false
   calls: u64 = 0
   asked: bool = false  // Whether anything calls it, if it is one of [WasmLanes].
 }
@@ -1167,6 +1168,7 @@ export positional fn read_function(
   made.name = f.name
   made.effect = .node
   made.depth = f.depth
+  made.counted = f.counted
   made.calls = f.calls
   let params = stack(Lists.List(u32))
   let count = length(f.shape.takes)

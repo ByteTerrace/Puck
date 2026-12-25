@@ -4,6 +4,8 @@
 
 const unit = 65536;
 const never = 0xffffffffffffffffn;
+// The bytes of a `Mails.Box`.
+const box_bytes = 2056;
 
 // ---- Files
 
@@ -504,8 +506,14 @@ export class Program {
         if (started) this.data().setUint32(Number(started), 1, true);
         return BigInt(await code);
       }),
-      use_keys: (names, count) => this.more.keys?.(this.decode(names, count).trim().split(' ')),
+      use_keys: (names, count, wishes) => this.more.keys?.(this.decode(names, count).trim().split(' '), wishes),
       take_events: (to, most, bell) => this.more.events?.(this, to, most, bell) ?? 0,
+      mail_post: box => this.more.mail?.post(this.view(box, box_bytes)) ?? 0,
+      mail_collect: box => this.more.mail?.collect(this.view(box, box_bytes)) ?? 0,
+      sound_room: rate => this.more.sound?.room(rate) ?? 0,
+      sound: (from, count, rate) => {
+        this.more.sound?.play(new Int16Array(this.view(from, 4 * count).slice().buffer), rate);
+      },
 
       folder_make: path => {
         const own = this.path(path);

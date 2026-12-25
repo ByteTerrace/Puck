@@ -1,0 +1,48 @@
+/// What one player at this machine has at hand, supplied by the node to world seats: the keyboard, the mouse and a
+/// gamepad together, so that a world does not ask which of them somebody plays with.
+module Desks
+
+/// The devices at the start of a tick, and what they did since the last one. All zeros say that nothing is touched.
+///
+/// A key has the number of its place on the keyboard, whatever it writes there: KEY_A of `input-event-codes.h` is 30 on
+/// every system. Bit `n & 63` of lane `n >> 6` is the key n.
+export struct Desk {
+  down: u64x4 = u64x4(0)  /// the keys that are down
+  struck: u64x4 = u64x4(0)  /// the keys that went down since the last tick, also those that are up again
+  moved: i32x2 = i32x2(0)         /// how far the mouse went (+x right, +y down)
+  wheel: i32 = 0  /// how far its wheel turned, 120 for each step (+ away from the player)
+  buttons: u16 = 0  /// the buttons of the mouse that are down: bit 0 left, 1 right, 2 middle
+  clicked: u16 = 0  /// those that went down since the last tick
+  left_stick: fixed64x2 in -1..=1 = fixed64x2(0)  /// the left stick of the gamepad (+x right, +y down)
+  right_stick: fixed64x2 in -1..=1 = fixed64x2(0)
+  pad: u16 = 0  /// its buttons, as `Gamepads.Gamepad.buttons` has them
+  pressed: u16 = 0  /// those that went down since the last tick
+}
+
+/// Whether the key [key] is down.
+export fn is_down(desk: Desk, key: u32 in 0..256) -> bool { return (desk.down[key >> 6] >> (key & 63)) & 1 != 0 }
+
+/// Whether the key [key] went down since the last tick.
+export fn is_struck(desk: Desk, key: u32 in 0..256) -> bool { return (desk.struck[key >> 6] >> (key & 63)) & 1 != 0 }
+
+/// Returns [keys] with the key [key] in it, or without it.
+export fn with_key(keys: u64x4, key: u32 in 0..256, down: bool) -> u64x4 {
+  let bit = 1u64 << (key & 63)
+  let own: u64x4 = (
+    if key >> 6 == 0 then bit else 0,
+    if key >> 6 == 1 then bit else 0,
+    if key >> 6 == 2 then bit else 0,
+    if key >> 6 == 3 then bit else 0
+  )
+  return if down then keys | own else keys & ~own
+}
+
+property(a: u32 in 0..256, b: u32 in 0..256) {
+  var desk = Desk()
+  desk.down = with_key(keys = with_key(keys = desk.down, key = a, down = true), key = b, down = true)
+  is_down(desk = desk, key = a) and is_down(desk = desk, key = b)
+  desk.down = with_key(keys = desk.down, key = a, down = false)
+  is_down(desk = desk, key = b) == (a != b)
+      and not is_down(desk = desk, key = a)
+      and not is_struck(desk = desk, key = b)
+}

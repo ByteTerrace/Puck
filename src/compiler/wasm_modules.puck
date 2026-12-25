@@ -288,7 +288,9 @@ positional fn read_code(
   let d = stack(WasmBytes.Reader(all = parts.deep))
   for _ in 0..d.word() bound greatest(u32) {
     let own = &w.functions.used()[d.word()] else { break }
-    own.depth = d.word()
+    let depth = d.word()
+    own.depth = depth & ~ModuleHeads.counted
+    own.counted = depth & ModuleHeads.counted != 0
     own.calls = d.word() | (u64(d.word()) << 32)
   }
   // The twins come behind the functions of the module.

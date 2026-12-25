@@ -1,0 +1,91 @@
+/// Letters by the sockets of libc.so.6.
+raw module LinuxPosts implements Posts
+import Mails
+
+foreign sysv {
+  fn libc_close(fd: i32)
+  fn libc_socket(family: i32, kind: i32, protocol: i32) -> i32
+  fn libc_bind(s: i32, place: ptr, length: u32) -> i32
+  fn libc_sendto(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: u32) -> i64
+  fn libc_recvfrom(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: ptr) -> i64
+}
+
+positional fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
+
+// A socket for letters, and the port that it was opened for.
+struct Postbox { socket: i32 port: u32 near: bool is_open: bool }
+struct Place { family: u16 port: u16 address: u32 zero: u64 }        // sockaddr_in
+
+// Closes what was opened for another port, and opens the one that is asked for. A port that is taken is asked for again
+// with the next tick.
+positional fn open_postbox(host: Host, b: &Postbox, port: u32, near: bool) {
+  if b.port == port and b.near == near and (b.is_open or port == 0) { return }
+  if b.is_open { libc_close(at = libc(host, "close"), fd = b.socket) }
+  b.is_open = false
+  b.port = port
+  b.near = near
+  if port == 0 { return }
+  let s = libc_socket(at = libc(host, "socket"), family = 2, kind = 0x80802, protocol = 17)      // SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC
+  if s < 0 { return }
+  let place = stack(Place)
+  place.family = 2
+  place.port = bswap(u16(port & 0xFFFF))
+  place.address = if near then bswap(0x7F000001u32) else 0
+  if libc_bind(at = libc(host, "bind"), s = s, place = address(place), length = 16) != 0 {
+    libc_close(at = libc(host, "close"), fd = s)
+    return
+  }
+  b.socket = s
+  b.is_open = true
+}
+
+export fn post(host: Host, socket: &[u8; 64], box: ptr) {
+  let b = &Postbox(address(socket))
+  let letters = &Mails.Box(box)
+  open_postbox(host, &b, letters.port, letters.near)
+  if not b.is_open { return }
+  let to = libc(host, "sendto")
+  for i in 0..letters.count {
+    let one = &letters.letters[i]
+    let place = stack(Place)
+    place.family = 2
+    place.port = bswap(one.port)
+    place.address = bswap(one.address)
+    let _ = libc_sendto(
+      at = to,
+      s = b.socket,
+      bytes = address(one.bytes),
+      count = one.length,
+      flags = 0,
+      place = address(place),
+      length = 16,
+    )
+  }
+}
+
+export fn collect(host: Host, socket: &[u8; 64], box: ptr) -> bool {
+  let b = &Postbox(address(socket))
+  let came = &Mails.Box(box)
+  came = Mails.Box()
+  if not b.is_open { return false }
+  let from = libc(host, "recvfrom")
+  for i in 0..Mails.letters_most {
+    let place = stack(Place)
+    let length = stack([16u32])
+    // One byte more than a letter has: what fills it is none, and [Mails.add] refuses it.
+    let room = stack([u8; Mails.bytes_most + 1])
+    let got = libc_recvfrom(
+      at = from,
+      s = b.socket,
+      bytes = address(room),
+      count = Mails.bytes_most + 1,
+      flags = 0,
+      place = address(place),
+      length = address(length),
+    )
+    if got < 0 { break }
+    let text = room[0..got] else { continue }
+    came.add(address = bswap(place.address), port = bswap(place.port), bytes = text)
+  }
+  return came.count != 0
+}

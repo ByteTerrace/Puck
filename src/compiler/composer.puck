@@ -253,6 +253,7 @@ positional fn declare(w: &Work) {
   let from = &w.world.world
   w.supply.sort(items = from.seats.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.supply.sort(items = from.ports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  w.supply.sort(items = from.data.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.supply.sort(items = from.exports.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   w.plan = from.plan
   let all = w.plan.targets
@@ -553,6 +554,7 @@ struct Own {
   ports: Lists.List(Blueprints.Port)
   asks: Lists.List(Blueprints.Ask)
   answers: Lists.List(Blueprints.Answer)
+  data: Lists.List(Blueprints.Data)
   rooms: Lists.List(u32)       // Where each answer has its value.
 }
 
@@ -566,6 +568,7 @@ positional fn furnish(w: &Work) {
   for one in from.ports.used() { if not one.asks { w.port(&o, one) } }
   for one in from.ports.used() { if one.asks { w.ask(&o, one) } }
   for one in from.exports.used() { if one.of.is != .state { w.share(&o, one) } }
+  for one in from.data.used() { w.data(&o, one) }
   let all = o.parts.used()
   let _ = o.d.record(all)
   w.root = w.drafted(&o.d)
@@ -593,10 +596,23 @@ positional fn furnish(w: &Work) {
     if let one = &o.answers.used()[i] { one.offset = all[next].at else 0 }
     sat(next += 1)
   }
+  for i in 0..o.data.count {
+    if let one = &o.data.used()[i] { one.offset = all[next].at else 0 }
+    sat(next += 1)
+  }
   w.plan.seats = o.seats.used()
   w.plan.ports = o.ports.used()
   w.plan.asks = o.asks.used()
   w.plan.answers = o.answers.used()
+  w.plan.data = o.data.used()
+}
+
+// The world keeps the digest of the data that it got. The bytes are no state.
+positional fn data(w: &Work, o: &Own, it: Worlds.Data) {
+  let digest = o.d.array(o.d.number(.n8), Pens.digest_bytes)
+  w.supply.push(&o.parts, Drafts.Member(name = w.supply.joined(["data_", it.name]), shown = it.name, of = digest))
+  w.supply.push(&w.places, Place(name = it.name, at = 0))
+  w.supply.push(&o.data, Blueprints.Data(key = it.name, offset = 0))
 }
 
 // Finds the function that takes players in at a seat, if it names any.
@@ -1199,6 +1215,8 @@ const question_input: u64 = 68
 const link_input: u64 = 34
 const port_input: u64 = 14
 const answer_input: u64 = 18
+// The address and the length of data that was given.
+const view_place: u64 = 16
 // The digest that a page of the last completed state has.
 const page_digest: u64 = 16
 
@@ -1212,6 +1230,7 @@ positional fn running(w: &Work, plan: &Blueprints.Plan) -> u64 {
     sat(all += link_input)
     sat(all += sat(u64(one.places) * (answer_input + w.layout_of(one.answer).bytes)))
   }
+  sat(all += (link_input + view_place) * length(plan.data))
   for one in plan.answers {
     sat(all += sat(u64(one.askers) * (question_input + w.layout_of(one.question).bytes)))
   }
