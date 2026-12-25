@@ -53,6 +53,9 @@ Which of two neighbours to take:
 - [OperatorRules](maths/operatorrules.puck) for what an expression with the operators can become, such as `x * 8` with
   `x << 3`. The compiler makes all code simpler by these rules, so nobody imports them to calculate. What a function
   gives, such as `gcd(a = a, b = 0) => a`, is an `identity` behind that function.
+- [Solver](maths/solver.puck) for whether bits can be such that some clauses hold: it gives the bits or a proof that there
+  are none, and `holds` reads that proof without any search. [Circuits](maths/circuits.puck) makes the gates of what is
+  worked out from numbers whose bits nobody knows, and finds where two ways give the same bit.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain

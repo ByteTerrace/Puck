@@ -1,6 +1,6 @@
 /// Numbers whose bits are not known, as the gates that make them. A bit is a gate or its opposite, and the same gate is
 /// there once, so two ways to one value are often the same bit: a permutation of bits and its way back are nothing but
-/// names. What is left to ask is a question for `Solver`.
+/// names. What is left to ask is a question for [Solver].
 module Circuits
 import Arenas
 import Growable
@@ -22,7 +22,7 @@ export enum Is: u8 {
 }
 
 /// A gate and the two bits that it reads. A bit is twice the number of its gate, and one more for its opposite. [place]
-/// is the bit of a word that it was made for, or 0: whoever goes through the gates can go by that ([ChainProofs]).
+/// is the bit of a word that it was made for, or 0: whoever goes through the gates can go by that.
 export struct Gate { is: Is = .constant a: u32 = 0 b: u32 = 0 place: u32 = 0 }
 
 /// Gates, and the words made of them. A word is a span of [bits], the lowest first.
