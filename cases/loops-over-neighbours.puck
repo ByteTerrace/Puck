@@ -83,8 +83,17 @@ fn twos_apart(how: u32 in 0..8, to: &[Two], a: [Two]) {
 }
 
 // The second begins some words behind the first, or in front of it, also in the middle of an element.
-property(how: u32 in 0..8, n: u32 in 0..=most, near: u32 in 0..=5, far: bool, back: bool, turned: bool, seed: u64) {
-  let past = if far then near + 2 * most else near
+property(
+  how: u32 in 0..8,
+  n: u32 in 0..=most,
+  near: u32 in 0..=5,
+  where: u32 in 0..3,
+  back: bool,
+  turned: bool,
+  seed: u64,
+) {
+  // Beside its beginning, beside its end, or far away.
+  let past = if where == 0 then near else if where == 1 then sat(2 * n + 2 - near) else near + 2 * most
   let one = stack([u64; 8 * most])
   let two = stack([u64; 8 * most])
   draw(to = one, seed = seed)
@@ -152,9 +161,15 @@ const digits: [u32; 8] = [3, 1, 4, 1, 5, 9, 2, 6]
 const others: [u32; 8] = [2, 7, 1, 8, 2, 8, 1, 8]
 struct Pair { x: u32 y: u32 }
 
-// Each field has a table of its own, or a lane.
+// Each field has a table of its own, or both have one, or each a lane.
 fn by_table(to: &[Pair], a: [Pair]) {
   for i in 0..min(length(to), length(a)) { to[i] = Pair(x = digits[a[i].x % 8], y = others[a[i].y % 8]) }
+}
+fn up_by_table(x: u32) -> u32 { return wrap(x + digits[wrap(x * 11) % 8]) }
+fn by_one_table(to: &[Pair]) {
+  for i in 0..length(to) {
+    to[i] = Pair(x = wrap(to[i].x + digits[wrap(to[i].x * 11) % 8]), y = wrap(to[i].y + digits[wrap(to[i].y * 11) % 8]))
+  }
 }
 fn by_lanes(to: &[Pair], a: [Pair], k: u32x4) {
   for i in 0..min(length(to), length(a)) {
@@ -170,8 +185,50 @@ property(n: u32 in 0..=most, seed: u32, k: u32x4) {
   for i: u32 in 0..most { a[i] = Pair(x = wrap(seed * (i + 1)), y = wrap(seed * (i + 7))) }
   by_table(to = to[0..n], a = a)
   if not all(for i in 0..n { to[i].x == digits[a[i].x % 8] and to[i].y == others[a[i].y % 8] }) { return false }
+  by_one_table(to = to[0..n])
+  if not all(for i in 0..n {
+    to[i].x == up_by_table(x = digits[a[i].x % 8]) and to[i].y == up_by_table(x = others[a[i].y % 8])
+  }) {
+    return false
+  }
   by_lanes(to = to[0..n], a = a, k = k)
   all(for i in 0..n { to[i].x == a[i].x ^ k.x and to[i].y == a[i].y ^ k.y })
+}
+
+// ---- Numbers of 128 bits
+
+fn long(how: u32 in 0..6, to: &[u128], a: [u128], x: u128) {
+  let n = min(length(to), length(a))
+  match how {
+    0 { for i in 0..n { to[i] = to[i] ^ a[i] } }
+    1 { for i in 0..n { to[i] = to[i] & ~a[i] } }
+    2 { for i in 0..n { to[i] = a[i] } }
+    3 { for i in 0..n { to[i] = ~to[i] | a[i] } }
+    4 { for i in 0..n { to[i] = to[i] ^ x } }
+    5 { for i in 0..n { to[i] = wrap(to[i] + a[i]) } }
+  }
+}
+fn one_long(how: u32 in 0..6, to: u128, a: u128, x: u128) -> u128 {
+  return match how {
+    0 { to ^ a }
+    1 { to & ~a }
+    2 { a }
+    3 { ~to | a }
+    4 { to ^ x }
+    5 { wrap(to + a) }
+  }
+}
+property(how: u32 in 0..6, n: u32 in 0..=most, m: u32 in 0..=most, x: u128, seed: u64) {
+  let words = stack([u64; 4 * most])
+  draw(to = words, seed = seed)
+  let a = view_from_pointer(&[u128], address(words[0]), most)
+  let to = view_from_pointer(&[u128], address(words[2 * most]), most)
+  let was = stack([u128; most])
+  for i in 0..most { was[i] = to[i] }
+  long(how = how, to = to[0..n], a = a[0..m], x = x)
+  all(for i in 0..most {
+    to[i] == (if i < min(n, m) then one_long(how = how, to = was[i], a = a[i], x = x) else was[i])
+  })
 }
 
 // ---- A turn that reads what it has stored
