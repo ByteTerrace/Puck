@@ -5,7 +5,13 @@
 ///
 /// Whether `w` allows a turn is the same in all turns of `y`, and where it does not these do nothing. So it is asked
 /// once, behind the question for `h` and in front of both loops. No way through the code has a step more by that.
+///
+/// A question whose answer no turn changes, but that leaves a turn something to do both ways, gets a loop for each
+/// answer where the loop is small ([split]):
+///
+///     for i in 0..n { sum += v[i] * (if doubles then 2 else 1) }
 module Guards
+import Ahead
 import Edited
 import Lists
 import Pir
@@ -15,6 +21,9 @@ const nowhere: u32 = Pir.nowhere
 
 // The most steps that a question is made of.
 const most_steps: u32 = 8
+// The most that a turn may cost whose loop is there twice, and one whose loops are there twice again.
+const most_split: u32 = 64
+const most_split_again: u32 = 24
 
 /// Puts each question of a loop in front of it that all turns answer alike, and without which they do nothing.
 export positional fn lift(c: &Edited.Code) {
@@ -104,7 +113,8 @@ positional fn goes_before(c: &Edited.Code, value: u32, at: u32) -> bool {
     }
     if not c.within(maker, body) { continue }
     let step = c.step(maker)
-    if not Edited.is_expression(step.op) or step.op == .prove or c.place(maker).region != body { return false }
+    let may_end = step.op == .divide or step.op == .remainder or step.op == .prove
+    if not Edited.is_expression(step.op) or may_end or c.place(maker).region != body { return false }
     steps[count] = maker else { return false }
     count = min(count + 1, most_steps)
     for v in c.reads(maker) { c.room.push(&open, v) }
@@ -115,4 +125,78 @@ positional fn goes_before(c: &Edited.Code, value: u32, at: u32) -> bool {
     if c.within(one, body) { c.move(one, at) }
   }
   return true
+}
+
+/// Makes two loops of each small one without another in it that asks something in each turn whose answer no turn
+/// changes. Nothing is asked in either then, and what stands in front of them asks once. Returns whether there was one.
+export positional fn split(c: &Edited.Code) -> bool {
+  let first = split_once(&c, most_split)
+  return (first and split_once(&c, most_split_again)) or first
+}
+
+positional fn split_once(c: &Edited.Code, most: u32) -> bool {
+  var changed = false
+  for at in c.order(0) {
+    if c.step(at).op != .loop or c.step(at).number == 1 { continue }
+    let asks = fixed_question(&c, at, most) else { continue }
+    let answers = c.step(asks).answers
+    let question = c.stand(c.read_at(asks, 0))
+    let yes = Ahead.copied(&c, at)
+    let around = Ahead.choose(&c, at, yes, question)
+    if let row = &c.steps.used()[around] { row.answers = answers }
+    for side in stack([yes, c.step(around).other]) {
+      let truth = Pir.single(kind = .bool)
+      let row = Pir.Step(op = .constant, extra = c.lanes_of(if side == yes then 1 else 0, truth))
+      let known = Ahead.put(&c, row, c.no_values(), truth, around)
+      for one in c.order(side) {
+        let reads = stack(Lists.List(u32))
+        for v in c.reads(one) { c.room.push(&reads, if c.stand(v) == question then known else v) }
+        c.set_reads(one, reads.used())
+      }
+    }
+    changed = true
+  }
+  if changed { for at in c.order(0) { c.settle(at) } }
+  return changed
+}
+
+// The first branch or choice in the loop [at] whose question is the same in all turns, and stands in front of the loop
+// then. `none` for a loop with another one or a call in it, or a long one.
+positional fn fixed_question(c: &Edited.Code, at: u32, most: u32) -> u32? {
+  let body = c.step(at).region
+  var cost: u32 = 0
+  for one in c.order(body) {
+    let op = c.step(one).op
+    let is_known = op == .load or op == .store or op == .branch or op.within(.fault, .next)
+    if not is_known and not Edited.is_expression(op) { return none }
+    wrap(cost += c.cost(one))
+  }
+  if cost > most { return none }
+  for one in c.order(body) {
+    let op = c.step(one).op
+    let question = c.stand(c.read_at(one, 0))
+    if (op != .branch and op != .select) or c.type(question).lanes != 1 { continue }
+    if c.step(c.maker(question)).op == .constant or gives_same(&c, one, body) { continue }
+    if not goes_before(&c, question, at) { continue }
+    return one
+  }
+  return none
+}
+
+// Whether the branch or choice [at] gives the same in all turns if its question does, so that it can go in front of the
+// loop with the body [body] itself.
+positional fn gives_same(c: &Edited.Code, at: u32, body: u32) -> bool {
+  let step = c.step(at)
+  if step.op == .select { return is_fixed(&c, c.read_at(at, 1), body) and is_fixed(&c, c.read_at(at, 2), body) }
+  for region in stack([step.region, step.other]) {
+    if region == 0 { continue }
+    if any(for one in c.own(region) { c.step(one).op != .constant }) { return false }
+    if not all(for v in c.reads(c.ends(region).last) { is_fixed(&c, v, body) }) { return false }
+  }
+  return true
+}
+
+positional fn is_fixed(c: &Edited.Code, value: u32, body: u32) -> bool {
+  let own = c.stand(value)
+  return c.step(c.maker(own)).op == .constant or not Ahead.is_in(&c, own, body)
 }

@@ -186,6 +186,7 @@ positional fn pass(
   Loops.share(&c)
   Loops.unroll(&c, false)
   Loops.leave(&c)
+  let _ = Guards.split(&c)
   b.turn_loops(terms, body.params, upper, is_shared)
   Loops.unroll(&c, true)
   Counters.join(&c)

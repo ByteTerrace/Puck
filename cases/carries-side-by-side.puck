@@ -1,0 +1,148 @@
+/// Long sums whose steps have other things between them: numbers that a step needs, a second sum that goes on from the
+/// first one in turns, and writes to the row that a later step reads. The compiler puts the steps beside each other, so
+/// that the carry stays in the processor's flag, and moves what stands between them in front or behind. None of that
+/// may change what a step reads.
+module CarriesSideBySide
+
+positional struct Four { a: u64 b: u64 c: u64 d: u64 }
+
+positional fn number(of: Four) -> u256 {
+  return (u256(of.d) << 192) | (u256(of.c) << 128) | (u256(of.b) << 64) | of.a
+}
+positional fn row_number(of: [u64; 4]) -> u256 { return number(Four(of[0], of[1], of[2], of[3])) }
+
+// Each second operand is worked out between two steps.
+fn turned_over(a: [u64; 4], b: [u64; 4], flip: u64) -> Four {
+  let s0 = add_carry(a = a[0], b = b[0] ^ flip, carry = false)
+  let s1 = add_carry(a = a[1], b = b[1] ^ flip, carry = s0.carry)
+  let s2 = add_carry(a = a[2], b = b[2] ^ flip, carry = s1.carry)
+  let s3 = add_carry(a = a[3], b = b[3] ^ flip, carry = s2.carry)
+  return Four(s0.sum, s1.sum, s2.sum, s3.sum)
+}
+
+fn taken_over(a: [u64; 4], b: [u64; 4], flip: u64) -> Four {
+  let s0 = sub_borrow(a = a[0], b = b[0] ^ flip, borrow = false)
+  let s1 = sub_borrow(a = a[1], b = b[1] ^ flip, borrow = s0.borrow)
+  let s2 = sub_borrow(a = a[2], b = b[2] ^ flip, borrow = s1.borrow)
+  let s3 = sub_borrow(a = a[3], b = b[3] ^ flip, borrow = s2.borrow)
+  return Four(s0.difference, s1.difference, s2.difference, s3.difference)
+}
+
+// Two sums in turns: the second adds to what the first gives.
+fn in_turns(x: [u64; 4], y: [u64; 4], z: [u64; 4]) -> Four {
+  let s0 = add_carry(a = x[0], b = y[0], carry = false)
+  let t0 = add_carry(a = s0.sum, b = z[0], carry = false)
+  let s1 = add_carry(a = x[1], b = y[1], carry = s0.carry)
+  let t1 = add_carry(a = s1.sum, b = z[1], carry = t0.carry)
+  let s2 = add_carry(a = x[2], b = y[2], carry = s1.carry)
+  let t2 = add_carry(a = s2.sum, b = z[2], carry = t1.carry)
+  let s3 = add_carry(a = x[3], b = y[3], carry = s2.carry)
+  let t3 = add_carry(a = s3.sum, b = z[3], carry = t2.carry)
+  return Four(t0.sum, t1.sum, t2.sum, t3.sum)
+}
+
+// A step needs what the one before it gave, by way of an `xor`. So nothing can go anywhere.
+fn hanging(a: [u64; 4]) -> Four {
+  let s0 = add_carry(a = a[0], b = a[1], carry = false)
+  let s1 = add_carry(a = a[1], b = s0.sum ^ a[2], carry = s0.carry)
+  let s2 = add_carry(a = a[2], b = s1.sum ^ a[3], carry = s1.carry)
+  let s3 = add_carry(a = a[3], b = s2.sum ^ a[0], carry = s2.carry)
+  return Four(s0.sum, s1.sum, s2.sum, s3.sum)
+}
+
+fn hanging_slowly(a: [u64; 4]) -> Four {
+  let s0 = u128(a[0]) + a[1]
+  let w0: u64 = wrap(s0)
+  let s1 = u128(a[1]) + (w0 ^ a[2]) + (s0 >> 64)
+  let w1: u64 = wrap(s1)
+  let s2 = u128(a[2]) + (w1 ^ a[3]) + (s1 >> 64)
+  let w2: u64 = wrap(s2)
+  let s3 = u128(a[3]) + (w2 ^ a[0]) + (s2 >> 64)
+  return Four(w0, w1, w2, wrap(s3))
+}
+
+// The words that a step reads are those that a write in front of it left, wherever `to` lies in the row.
+fn over_itself(row: &[u64; 6], at: u64 in 0..3, from: u64 in 0..3, flip: u64) {
+  let s0 = add_carry(a = row[from], b = row[from + 1] ^ flip, carry = false)
+  row[at] = s0.sum
+  let s1 = add_carry(a = row[from + 1], b = row[from + 2] ^ flip, carry = s0.carry)
+  row[at + 1] = s1.sum
+  let s2 = add_carry(a = row[from + 2], b = row[from + 3] ^ flip, carry = s1.carry)
+  row[at + 2] = s2.sum
+}
+
+fn over_itself_slowly(row: &[u64; 6], at: u64 in 0..3, from: u64 in 0..3, flip: u64) {
+  var carry: u128 in 0..=1 = 0
+  for k in 0..3 {
+    let sum = u128(row[from + k]) + (row[from + k + 1] ^ flip) + carry
+    row[at + k] = wrap(sum)
+    carry = min(sum >> 64, 1)
+  }
+}
+
+property(a: [u64; 4], b: [u64; 4], c: [u64; 4], flip: u64) {
+  let all = Four(flip, flip, flip, flip)
+  number(turned_over(a = a, b = b, flip = flip)) == wrap(row_number(a) + (row_number(b) ^ number(all)))
+  number(taken_over(a = a, b = b, flip = flip)) == wrap(row_number(a) - (row_number(b) ^ number(all)))
+  number(in_turns(x = a, y = b, z = c)) == wrap(row_number(a) + row_number(b) + row_number(c))
+  number(hanging(a = a)) == number(hanging_slowly(a = a))
+}
+
+// Numbers whose carries go all the way.
+property(a: u64 in 0..3, b: u64 in 0..3, flips: bool) {
+  let ones = stack([wrap(greatest(u64) - 1 + a), greatest(u64), greatest(u64), greatest(u64)])
+  let few = stack([b, 0u64, 0, 0])
+  let flip: u64 = if flips then greatest(u64) else 0
+  let all = Four(flip, flip, flip, flip)
+  number(turned_over(a = ones, b = few, flip = flip)) == wrap(row_number(ones) + (row_number(few) ^ number(all)))
+  number(taken_over(a = few, b = ones, flip = flip)) == wrap(row_number(few) - (row_number(ones) ^ number(all)))
+}
+
+property(seed: [u64; 6], at: u64 in 0..3, from: u64 in 0..3, flip: u64) {
+  let row = stack([u64; 6])
+  let same = stack([u64; 6])
+  for k in 0..6 {
+    row[k] = seed[k]
+    same[k] = seed[k]
+  }
+  over_itself(row = &row, at = at, from = from, flip = flip)
+  over_itself_slowly(row = &same, at = at, from = from, flip = flip)
+  for k in 0..6 { row[k] == same[k] }
+}
+
+// Products by one number, which stands first or last.
+fn by_first(x: [u64; 4], by: u64) -> u64 {
+  return wrap((mul_wide(by, x[0]) >> 64) + (mul_wide(by, x[1]) >> 64) + (mul_wide(by, x[2]) >> 64) + mul_wide(by, x[3]))
+}
+fn by_last(x: [u64; 4], by: u64) -> u64 {
+  return wrap((mul_wide(x[0], by) >> 64) + (mul_wide(x[1], by) >> 64) + (mul_wide(x[2], by) >> 64) + mul_wide(x[3], by))
+}
+
+property(x: [u64; 4], by: u64) { by_first(x = x, by = by) == by_last(x = x, by = by) }
+
+// A question whose answer no turn changes, with something to do both ways.
+fn weighed(x: [u32], doubles: bool, to: &[u32], keeps: u32) -> u64 {
+  var sum: u64 = 0
+  for i in 0..min(length(x), length(to)) {
+    let v = x[i]
+    sum = wrap(sum + (if doubles then u64(v) * 2 else v))
+    to[i] = wrap(v + (if keeps > 3 then to[i] else 0))
+  }
+  return sum
+}
+
+property(size: u32 in 0..=70, doubles: bool, keeps: u32 in 0..8) {
+  let row = stack([u32; 70])
+  let to = stack([u32; 70])
+  var sum: u64 = 0
+  for k in 0..70 {
+    row[k] = k * 60000000
+    to[k] = 7
+    if k < size { sum += u64(k) * 60000000 * (if doubles then 2 else 1) }
+  }
+  weighed(x = row[0..size], doubles = doubles, to = &to, keeps = keeps) == sum
+  for k in 0..70 {
+    let own: u32 = k * 60000000
+    to[k] == (if k >= size then 7 else if keeps > 3 then own + 7 else own)
+  }
+}
