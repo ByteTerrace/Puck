@@ -8,6 +8,7 @@ import Messages
 import Resources
 import Sessions
 import Shell
+import Shelves
 import Supplies
 import Texts
 import Workspace
@@ -41,12 +42,16 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let files = stack(Lists.List(Shell.Path))
   m.list_all(m.room.joined([home, "/src/std"]), ".puck", &files)
   m.list_all(m.room.joined([home, "/worlds"]), ".puck", &files)
-  // What is known of the lines with `=>` in the library: to find it out again takes ten seconds.
-  m.room.push(&files, Shell.Path(text = m.room.joined([home, "/bootstrap/seed/lines"])))
   for one in files.used() {
     let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
     add(&m.room, &all, one.text[length(home)..] else one.text, text)
   }
+  // What this compiler found out of the lines with `=>` of the library, where a checkout has it ([Shelves]). The page
+  // would need ten seconds to find it out again.
+  let lines = m.room.joined([out, "/lines"])
+  if not Shelves.write_lines(&m, lines) { return Workspace.cannot(&m, "write", lines) }
+  add(&m.room, &all, "/bootstrap/seed/lines", m.read(lines) else "")
+  Shell.remove(lines)
   return if put(&m, m.room.joined([out, "/sources"]), all.used()) then 0 else 1
 }
 
@@ -83,6 +88,7 @@ positional fn link(m: &Shell.Shell, home: [u8], parts: [u8], to: [u8]) -> u32 {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
+  Shelves.hold_lines(&m, &s)
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
