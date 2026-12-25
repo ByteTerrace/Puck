@@ -68,7 +68,7 @@ struct Frame {
 struct Slot { read: Read previous: bool tick: u64 }
 enum Read { nothing whole mismatched }
 
-/// What the threads share, in the node's scratch pool.
+// What the threads share, in the node's scratch pool.
 struct Area {
   quit: u32
   left: u32

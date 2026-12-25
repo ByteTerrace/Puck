@@ -235,7 +235,7 @@ fn v140 lli ll l
 g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed g1 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed
 fn v172 lli ll l
 g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed g1 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed
-fn v218 llll ll _
+fn v217 llll ll _
 0 g0 g2 >s wide - 0 g1 g3 >s wide -
 // Products of lanes in twice the width
 fn short_at ll l _

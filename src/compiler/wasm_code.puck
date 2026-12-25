@@ -1540,7 +1540,7 @@ const by_size: [Sizes] = [
   Sizes(op = .shift_right, codes = [0x6D, 0x8D, 0xAD, 0xCD], signed = [0x6C, 0x8C, 0xAC, no_code]),
   Sizes(op = .lanes_marks, codes = [0x64, 0x84, 0xA4, 0xC4]),
   Sizes(op = .lanes_equal, codes = [0x23, 0x2D, 0x37, 0xD6]),
-  Sizes(op = .lanes_above, codes = [0x27, 0x31, 0x3B, 0xDA])
+  Sizes(op = .lanes_above, codes = [0x27, 0x31, 0x3B, 0xD9])
 ]
 
 // The instruction for [op] on lanes of [kind], or [no_code].
