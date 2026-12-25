@@ -14,6 +14,7 @@ Each pump borrows a [device ring](../../../spec/input.md#7-devices-and-players).
 Retry a pending close and the latest size when space returns. Keep a UTF-16
 high surrogate across pumps.
 
+Keys have the numbers of their places, from the scan codes of the messages.
 Release keys on focus loss. Read `GetAsyncKeyState` on return because Windows
 repeats only the last key pressed. Capture the mouse while a button is down
 so a release outside the window arrives. After lost capture, recover held
@@ -22,6 +23,17 @@ buttons on the next move over the window.
 Dispatch input method messages too. Keep Alt and F10 out of the modal window
 menu. A timer polls pads while dragging the frame runs a modal loop.
 Probe disconnected slots once a second because absent XInput devices are slow.
+
+A world can have the mouse for itself. Then the pointer is hidden and held in the
+middle of the window by `ClipCursor`, which other windows undo, so it is said
+again every 32 pumps. The motion is that of `WM_INPUT`, before Windows makes the
+way of a pointer of it.
+
+## Sound
+
+[Speakers](speakers.puck) uses WASAPI on the sound thread, with the conversion of
+Windows from the rate of the world. It fills 25 ms ahead. After any failure it
+opens the device anew, once a second.
 
 ## The display
 

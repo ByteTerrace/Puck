@@ -55,7 +55,7 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
     r.skip(32)
     if r.cut { return .input_cut }
     if port < next { return .command_order }
-    if port >= length(p.ports) + length(p.asks) { return .absent }
+    if port >= length(p.ports) + length(p.asks) + length(p.data) { return .absent }
     next = wrap(port + 1)
   }
   // Players, new askers and answers are sorted by their seat, function or ask, and then by place or asker.
@@ -177,8 +177,15 @@ export fn apply(input: [u8], p: &Plans.Plan, arena: &[u8]) {
     let index = r.half()
     let world = r.take(32)
     if index >= length(p.ports) {
+      let past = wrap(u64(index) - length(p.ports))
+      if past >= length(p.asks) {
+        let data = &p.data[wrap(past - length(p.asks))] else { return }
+        let own = arena[data.offset..data.offset + 32] else { return }
+        Views.copy(to = own, from = world) else { return }
+        continue
+      }
       // Open questions stay, and the world that the port is bound to now decides them.
-      let ask = &p.asks[wrap(u64(index) - length(p.ports))] else { return }
+      let ask = &p.asks[past] else { return }
       let held = arena[ask.offset..ask.offset + 32] else { return }
       Views.copy(to = held, from = world) else { return }
       continue

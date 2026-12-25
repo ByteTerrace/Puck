@@ -22,7 +22,6 @@ export enum Mark: u8 {
   /// It has a loop that nobody counted, itself or in what it calls, which got 100 turns, 10 or all that it can have.
   guess = 1
   depth = 2    /// It calls itself, or what it calls does so, and nobody counted how often.
-  stale = 3    /// It was counted in other code than this, so that it is as if nobody had.
 }
 
 /// A time in picoseconds: the whole one, or without that of the loop that [each] is for.
@@ -82,6 +81,11 @@ export positional fn at_least(longest: Time, usual: Time) -> Time {
   let is_like = longest.sort == usual.sort or (longest.sort == .elements and usual.sort == .whole)
   if not is_like { return longest }
   return Time(call = max(longest.call, usual.call), each = max(longest.each, usual.each), sort = longest.sort)
+}
+
+/// Whether a loop that nobody counted got its turns in [t].
+export positional fn is_guess(t: Time) -> bool {
+  return t.sort == .elements or t.sort == .turns or t.sort == .nested
 }
 
 /// The picoseconds at so many elements, by which two times are compared.

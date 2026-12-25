@@ -957,6 +957,9 @@ An instance is the name of a module with its inputs in parentheses, `Ferry(helm 
 Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = pad)`; rename with `from` to preserve state.
 `begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
 
+**For the machine.** The machine that shows a world reads what this exports as `sound`, `mouse`, `over` and `mail`
+([types and meaning](input.md#8-what-a-world-asks-of-the-machine), `W018`).
+
 **Owner inputs.** `input keys: Keys` binds an earlier instance. With
 `export state` another instance can read fields directly or use
 `shown(keys.key)`. Owner calls pass `&State` implicitly, run immediately
@@ -967,6 +970,13 @@ a statement, condition or right side. It invalidates state-field proofs.
 with a literal or exported constant. Without a default it must supply one.
 Numbers, vectors, booleans and payload-free enums qualify. Checking uses
 the declared range. Lengths, ranges and constants cannot depend on the input. No input is a `ptr`: an address means nothing in another run.
+
+### Data
+
+`data book` in a world binds the input `book: [u8]` of an instance (`Reader(book = book)`) to a file or words that the
+player gives, such as a level or a font. It is read-only and the same on every tick, and empty if nothing is given.
+[Tick inputs](input.md#2-tickinput) name it by its digest, so a replay needs the same bytes. State cannot hold a view
+of it. Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
 
 ### Scripts
 

@@ -38,7 +38,8 @@ import Views
 export const buffers_at: u64 = 1 << 30
 export const tables_at: u64 = 3 << 29
 export const cells_at: u64 = 13 << 27
-const functions_at: u64 = 7 << 28    // one address for each function
+/// One address for each function, by its row.
+export const functions_at: u64 = 7 << 28
 const cell_bytes: u32 = 64
 
 /// Why a run stands still.
@@ -185,6 +186,9 @@ export struct Run {
   calls: &[u64]
   seen: &[Seen]
   claims: &[Claim]
+  /// For each step that calls through an address the row of the function that lay there, from 1, or [Pir.nowhere] where
+  /// it was not always the same one. It has room if [seen] has.
+  led: &[u32]
   foresight: Foresight.Tables  // With entries only where [seen] has some.
   /// How much a time counts in [seen].
   weight: u64
@@ -868,6 +872,14 @@ positional fn saw(r: &Run, at: u32, part: u64) {
   seen.whole = wrap(seen.whole + r.weight)
 }
 
+// The current step calls the function in the row [there] through its address.
+positional fn saw_led(r: &Run, there: u32) {
+  r.saw(r.now.at, 1)
+  let at = u64(r.first()) + r.now.at
+  let had = r.led[at] else { return }
+  r.led[at] = if had == 0 or had == there + 1 then there + 1 else Pir.nowhere else { return }
+}
+
 // A condition held or not, by which a jump goes if [jumps].
 positional fn saw_condition(r: &Run, at: u32, held: bool, jumps: bool) {
   r.guess(at, held, jumps)
@@ -890,7 +902,7 @@ export positional fn note(m: &Pir.Module, seen: [Seen]) {
     let step = &m.steps.used()[k] else { break }
     let did = seen[k] else { break }
     // How often a call runs is asked of [seen] itself: it says nothing of how that goes.
-    if step.op == .call or step.op == .split { continue }
+    if step.op == .call or step.op == .split or step.op == .call_pointer { continue }
     if did.whole == 0 {
       if step.op == .loop or (step.op == .stack and step.operands.count != 0) {
         step.mean = 1
@@ -1239,7 +1251,11 @@ positional fn leads(r: &Run, from: &Memory.Source) -> Stop {
     if step.extra.count > 0 { return r.hands_over(&from) }
     return r.calls_to(r.addresses[step.symbol] else 0, &from)
   }
-  if op == .call_pointer { return r.calls_to(wrap(u64(first)), &from) }
+  if op == .call_pointer {
+    let address = wrap(u64(first))
+    if length(r.led) != 0 { if let there = r.function_at(address) { r.saw_led(there) } }
+    return r.calls_to(address, &from)
+  }
   if op == .leave { return r.returns(&from) }
   if op == .fault {
     r.asked = wrap(u64(first))

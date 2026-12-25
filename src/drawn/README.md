@@ -21,6 +21,8 @@ It starts `puckc` through the [stub](../stub/README.md). With `--web` that runs 
 | `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends. About one program in 9,000 is refused with `R016` |
 | `rows` | Go over views of 0 to 200 elements in larger buffers, and in one of seven programs of up to 2,400: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two; shift and turn them by a count of their own, turn their bytes and bits round, halve sums, divide by constants, take roots, count the zeros in front, and fold a view by `&`, `\|` and `^`. In half of them a `property` hands the same functions views at either end of a page |
 | `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch; write one place in each turn of a loop; read rows of the frame through a view that was chosen, joined, or given back by a call |
+| `fields` | Do one thing to all fields of a struct or to the words of a `u256`, or to all fields but one another way, by loops over up to 130 elements of rows that often lie over each other; a turn has up to three such statements, and a later one mostly reads what the one before it stored |
+| `orders` | Do up to five things a turn, one after the other, to three rows of numbers or of structs, over up to 300 elements: store a whole element, one field or each field, some only where a number is odd, made of what the rows hold at that moment. Rows often lie over each other, and in some loops one goes back while the others go on |
 
 ## A model that shares a fault with the compiler
 
@@ -213,6 +215,34 @@ A function that gives its frame back too early reads below the stack pointer. Wh
 whole, so such a program gives what it should. It takes something that writes there: under a program that overwrites
 1 KiB below the stack pointer before each instruction, about one in 30 programs of `shared` was wrong with a compiler that
 had this fault, and none without.
+
+`fields` found that a statement read a place as it was before the one in front of it stored there: in some 90 of
+12,000 programs, and never while a turn had only one statement. In 6,000 programs it finds these in
+[loops over neighbours](../compiler/reeled.puck):
+
+| Planted | Found |
+|---|---|
+| The loop has one turn too few | 759 |
+| Nobody asks whether the rows lie over each other | 140 |
+| Two numbers count as the same | 126 |
+| Another field counts as the neighbour | 103 |
+| Of a row, only whether its first access writes is known | 60 |
+| Another row counts as the same one | 41 |
+| Another operation counts as the same | 28 |
+| A row ends one number too early, or begins at the last field that is touched | No: here rows lie over each other by whole elements |
+
+`orders` was made after a load behind a store read the old number, in two passes at once, and `fields` had one statement a
+turn then. In 3,000 programs it finds:
+
+| Planted | Found |
+|---|---|
+| A turn made again for one neighbour loads before it stores, whatever stood in front of the load | 45 |
+| A row held back for its first two blocks, and a load behind a store through a mask overlooked | 5 |
+| A field stored twice in a turn counts as a neighbour of another one | 1 |
+| What a row that goes back had is mixed with its lanes the wrong way round | 6 and 12 |
+| Two addresses into one buffer are not asked about, or a row is touched outside of the neighbours that a turn stores | No |
+
+It does not move elements together into a row, and all rows of a loop have the same size.
 
 `choices` was made for two faults that people found: a way that was not taken read an element or
 divided all the same, and a choice took the operand of its other way. The interpreter gave the same wrong

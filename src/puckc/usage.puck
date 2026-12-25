@@ -8,7 +8,12 @@ positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
   ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--seed s] [--frames [n]]"),
-  ("run", false, "                                          [--end low|web|wide]"),
+  (
+    "run",
+    false,
+    "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>]"
+  ),
+  ("run", false, "                                          [--keep name=file]"),
   (
     "run",
     false,
@@ -148,6 +153,21 @@ const lines: [Line] = [
     false,
     "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
   ),
+  (
+    "links",
+    false,
+    "puckc links [<path>...]                   Check that each link of the documents, and of the comments of"
+  ),
+  (
+    "links",
+    false,
+    "                                          sources, leads to a file and a heading that are there. Without a path"
+  ),
+  (
+    "links",
+    false,
+    "                                          it takes the documents of the checkout. It asks nothing of the web."
+  ),
   ("compose", false, "puckc compose <path>... [--out <dir>] [--platform web]"),
   (
     "compose",
@@ -164,7 +184,7 @@ const lines: [Line] = [
     false,
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
-  ("page", false, "puckc page [--out <dir>] [--serve] [--made] [--port <n>]"),
+  ("page", false, "puckc page [<folder>...] [--out <dir>] [--serve] [--made] [--port <n>] [--network]"),
   (
     "page",
     false,
@@ -355,7 +375,7 @@ const lines: [Line] = [
   (
     "ask",
     false,
-    "                                          that a number in it is, and recorded world call rates. Without a path the function is"
+    "                                          that a number in it is, and how often the worlds call it. Without a path the function is"
   ),
   (
     "ask",
@@ -557,7 +577,7 @@ const lines: [Line] = [
   (
     "prices",
     true,
-    "                                          time nobody counted has a mark behind its times (guess, depth or stale), and"
+    "                                          time nobody counted has a mark behind its times (guess or depth), and"
   ),
   ("prices", true, "                                          those come behind the others."),
   ("prices", true, "                                          --keep updates spec/prices.txt."),

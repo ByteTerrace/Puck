@@ -15,6 +15,10 @@ that file fails with the code of the process and the line of the fault, the othe
 checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
 what that looks like.
 
+`puckc links` follows the links of the documents and of the comments in sources, and ends with 1 if one leads to no file
+or to no heading. Run it after a heading or a file gets another name. Without a path it takes the checkout, but for
+`out` and what is hidden.
+
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
 
@@ -145,12 +149,16 @@ same of two files, such as those that `git show <commit>:spec/prices.txt` gives.
 are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take the same.
 
 Each line has four fields and what the counts were, with two blanks or more between them: the name, the usual time, the
-longest one, and a mark. The mark is `-` where the usual time was counted, by a `workload`, by a record of the worlds or
-by the code itself. `guess` stands where a loop that nobody counted got 100 turns, 10 or its limit, also in a function
-that is called, `depth` where a function calls itself as often as nobody knows, and `stale` where a record of
-[the worlds](../../spec/records) names other branches than the code has. Then the time is that of any call. Marked lines
-that rose or fell are listed behind the others and counted by themselves. A board without the fourth field can still be
-compared: there a time by turns or elements with nothing behind it counts as a guess.
+longest one, and a mark. The mark is `-` where the usual time was counted, by a `workload`, by the worlds or by the code
+itself. `guess` stands where a loop that nobody counted got 100 turns, 10 or its limit, also in a function that is
+called, and `depth` where a function calls itself as often as nobody knows. `/guess` behind either says that the longest
+time has such a loop. Marked times that rose or fell are listed behind the others and counted by themselves. A board
+without the fourth field can still be compared: there a time by turns or elements with nothing behind it counts as a
+guess.
+
+A function with a `workload` has no line without one, but for its versions for other types whose time the code says. The
+lines `by the worlds` come from the worlds that the command plays: each function of the library that one called is priced
+by the calls, branches and turns of that run, and of several worlds it is the mean over all calls.
 
 A line can move though its code is not slower:
 
@@ -162,7 +170,7 @@ A line can move though its code is not slower:
   apart, and the cheaper one does not show.
 - The plain functions of a module share a program. A function that another one calls too can go into its callers or
   stay apart by what else the module has.
-- A line for `by the worlds` and one for `usual` also follow the recorded calls and the cases of the block.
+- A line for `by the worlds` and one for `usual` also follow what the worlds do and the cases of the block.
 
 ## Measuring
 
@@ -231,6 +239,19 @@ Resume from the checkpoint’s plan. On edits migrate from what the node
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
+`--data name=file` gives the [data](../../spec/lang.md#data) of that name to every world that asks for it, and
+`--text name=words` gives words. Both stay with the run directory, whose store has them as objects, listed in its file
+`data`. A name without anything behind its `=` takes them back.
+
+`--keep name=file` writes at the end what a world [exports](../../spec/lang.md#ports) as `name` into a file, without the
+zeros behind it.
+
+`--network` lets the world in the window, or with `--headless` the one that would be in it, send and get
+[letters](../../spec/input.md#9-letters-between-machines) over UDP. Without it a world can ask for that and gets
+nothing. `puckc page --serve --network` does the same for pages. `--find mate.local` looks this machine up before the
+start and puts its IPv4 address in the place of that word in what `--text` gives, also with a port behind it as in
+`mate.local:5030`. So a world, and a replay of it, knows only addresses.
+
 ## A page of the web
 
     puckc page --serve
@@ -238,7 +259,8 @@ builds, restarts and momentarily empty files.
 writes `out/page` and gives it to browsers of this machine at `http://127.0.0.1:8080/` (`--port` takes another port)
 until Ctrl+C. The page has the worlds of the checkout, the launcher and this compiler as WebAssembly, and the sources
 that an author needs. [Web](../../spec/web.md) says what the files are and what a browser has to have. `--made` writes
-nothing and serves what is there. Any server of files can show the folder, but without the two headers of the
+nothing and serves what is there. Folders of worlds that are not under `worlds` can be named, such as
+`puckc page mine --serve`. Any server of files can show the folder, but without the two headers of the
 [server](pageserving.puck) a browser runs a world on one thread.
 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and

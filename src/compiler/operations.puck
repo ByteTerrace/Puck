@@ -163,6 +163,8 @@ export enum Vector: u8 {
   /// The whole number next to the root of each `f64`, or [roots_of_words] of the word itself for 64 bytes. The second
   /// operand is the greatest root, and that for 32 bytes a third one, 2^52.
   roots_of_words = 81
+  halves_turned = 83   /// The two halves of 32 bytes in each other's places.
+  bits_turned = 84     /// The bits of each byte from the last to the first, by the matrix that the second operand is.
   less_if_over = 82    /// Each word of the second, less one if its square is more than the word of the first.
 }
 

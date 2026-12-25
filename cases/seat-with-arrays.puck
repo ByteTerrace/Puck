@@ -1,0 +1,39 @@
+// A seat can give a record that holds arrays, such as the letters that came.
+module Counter
+import Mails
+input post: Mails.Box
+export state { letters: u32 = 0 last: [u8; 4] mail: Mails.Box }
+
+positional fn first_of(box: &Mails.Box) -> u8 { return box.letters[0].bytes[0] }
+
+tick {
+  letters = sat(letters + post.count)
+  for i in 0..post.count {
+    for k in 0..4 { last[k] = post.letters[i].bytes[k] }
+    mail.add(address = post.letters[i].address, port = post.letters[i].port, bytes = "ok")
+  }
+  mail.port = 5029
+  mail.near = true
+}
+
+const digest: [u8; 32] = layout(Mails.Box)
+
+example {
+  let own = stack(State)
+  let came = stack(Mails.Box)
+  came.add(address = 7, port = 9, bytes = "abcd")
+  came.add(address = 7, port = 9, bytes = "efgh")
+  tick(own = &own, post = &came)
+  own.letters == 2 and own.last == "efgh" and own.mail.count == 2 and own.mail.letters[1].port == 9
+  first_of(&came) == 'a' and digest[0] != digest[1]
+  tick(own = &own)
+  own.letters == 2
+}
+
+world counter {
+  rate 60
+  seat post
+  Counter(post = post)
+  export mail = Counter.mail
+  budget { cpu 1 MiB, gpu 0 }
+}

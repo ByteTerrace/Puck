@@ -1128,32 +1128,21 @@ fn together(all: Pairs(u64, u32)) where length(all.keys) <= few {
 // Keep varying bits unless they match or invert a bit one, two or three places higher. Any difference in such a
 // bit is already decided higher up. This skips repeated sign bits even in 2D and 3D Morton keys.
 fn deciding(keys: [T], number: fn(it: T) -> u64) -> u64 where T in any {
-  let n = length(keys)
-  if n < 4 { return greatest(u64) }
-  let first = number(it = keys[0])
-  var differ: u64x4 = (0, 0, 0, 0)
-  var one = differ
-  var two = differ
-  var three = differ
-  for i in 0..(n + 3) / 4 {
-    let at = min(i * 4, n - 4)  // the last four once more where fewer are left
-    let four: u64x4 = (
-      number(it = keys[at]),
-      number(it = keys[at + 1]),
-      number(it = keys[at + 2]),
-      number(it = keys[at + 3])
-    )
-    let x = four ^ first
+  let first = number(it = keys[0]) else { return 0 }
+  var differ: u64 = 0
+  var one: u64 = 0
+  var two: u64 = 0
+  var three: u64 = 0
+  for key in keys {
+    let x = number(it = key) ^ first
     differ = differ | x
     one = one | (x ^ (x >> 1))
     two = two | (x ^ (x >> 2))
     three = three | (x ^ (x >> 3))
   }
-  // Together over the lanes before they meet: a bit is needless only where every element says so, not where one lane does.
-  return joined(of = differ) & joined(of = one) & joined(of = two) & joined(of = three)
+  // A bit goes only where every key says so.
+  return differ & one & two & three
 }
-
-fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
 
 // The deciding bits alone order any two keys as all bits do.
 property(keys: [u64]) {

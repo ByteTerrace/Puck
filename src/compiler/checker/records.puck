@@ -600,8 +600,8 @@ positional fn holds(c: &Checking.Checking, node: u32, at: u32) -> bool {
   return locals.has(at)
 }
 
-// Whether [type] holds an address that neither a view nor, outside raw modules, a reference keeps in its bounds.
-positional fn is_bare(c: &Checking.Checking, type: u32) -> bool {
+/// Whether [type] holds an address that neither a view nor, outside raw modules, a reference keeps in its bounds.
+export positional fn is_bare(c: &Checking.Checking, type: u32) -> bool {
   let of = if c.row(type).is.form == .maybe then c.row(type).is.of else type
   let row = c.row(of)
   // What is only read where it lies is a value.

@@ -192,6 +192,7 @@ W014 An owner input binds an earlier instance of the module it names, never the 
 W015 A world that a port starts with `new` lives for one question, and only that port and the worlds that it starts name it.
 W016 The functions that a world such as `world dungeon by party` exports take its key, all with one type, and other worlds reach it only with questions. Behind the key `for 300 seconds` says how long one runs on after the last question.
 W017 `seat pads from enter` takes the players of those that ask `enter`, an exported function that answers at once with `bool` or `T?`. It has a place for each asker, and the port that asks has as many places as the seat of its own world.
+W018 An export called `sound`, `mouse`, `over` or `mail` is for the machine that shows the world: the samples of a tick as `[i16x2; N]`, whether the mouse is for the world alone, whether the game is over, and the letters that go out as `Mails.Box`.
 X001.order Put `property` and `example` in any order before `workload`.
 X001.owner Tests follow a function, `tick` or `begin`.
 X001.property Call `property(...)` after its `property` block.
@@ -203,7 +204,8 @@ X005 `stack(State)` in an example runs `begin` only when it reads no owner; give
 X007 `workload` draws integers, fixed-point numbers, booleans and their vectors; build other values from them.
 X008 A `workload` block ends by calling the function it follows.
 X009 A function with more than one `workload` block names each one.
-X010 A `workload` block that rejects more than half its draws represents too few calls to estimate timing.
+X010.draws A `workload` block that rejects more than half its draws represents too few calls to estimate timing.
+X010.end A call of a `workload` block that ends with a fault, or takes more than ten million steps, says nothing of the time that one takes which ends well.
 X011 A line of an `identity` has two sides that speak of the function before it. The right side of `=>` calls fewer functions, repeats no name and can take the place of the left one. That needs a proof by the compiler, or so few inputs that it tries them all, and the right side may not cost clearly more. `via` works out the middle of a round trip `g(f(x))` without its two functions.
 X012.module Only the module `OperatorRules` of the library declares `rules`. A program says what a function gives in an `identity`.
 X012.line A rule is `left => right when condition`. The left side has all names, both sides are of one type, and behind `when` stand constants and what is known of a value.

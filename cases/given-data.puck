@@ -1,0 +1,35 @@
+// A world reads the bytes that it is given: a struct may hold views of them for the length of a tick.
+module Level
+input map: [u8]
+input extra: [u8]
+struct Files { map: [u8] extra: [u8] }
+state {
+  walls: u32 = 0
+  first: u8 = 0
+  tail: u32 = 0
+}
+
+positional fn walls_of(f: &Files) -> u32 { return count(for c in f.map where c == '#') }
+
+tick {
+  let f = stack(Files(map = map, extra = extra))
+  walls = walls_of(&f)
+  first = map[0] else 0
+  tail = load(u32, f.extra[1..][0..4] else "\0\0\0\0")
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own, map = "#..#", extra = "_\u{1}\0\0\0")
+  own.walls == 2 and own.first == '#' and own.tail == 1
+  tick(own = &own)
+  own.walls == 0 and own.first == 0 and own.tail == 0
+}
+
+world level {
+  rate 60
+  data map
+  data more
+  Level(map = map, extra = more)
+  budget { cpu 1 MiB, gpu 0 }
+}

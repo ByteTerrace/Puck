@@ -1,0 +1,258 @@
+/// `puckc links`: whether each link of the documents leads somewhere, to a file or folder that is there and to a
+/// heading of it. It reads Markdown whole and of a source its comments, and looks at no address on the web.
+raw module LinkChecks
+import Lists
+import Paths
+import Shell
+import Texts
+import Usage
+import Workspace
+
+// A document that was read, by its path from the root on. [is_there] says whether there is one.
+struct Page { path: [u8] text: [u8] is_there: bool = false }
+
+struct Job {
+  pages: Lists.List(Page)
+  links: u64 = 0
+  broken: u64 = 0
+}
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn links(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let files = stack(Lists.List(Shell.Path))
+  if length(words) == 0 {
+    let home = Workspace.home(&m)
+    if home == "" { return Usage.tell("links") }
+    take_checkout(&m, home, &files)
+  }
+  for one in words {
+    if (one.text[0..2] else "") == "--" { return Usage.unknown(command = "links", option = one.text) }
+    let path = m.whole(one.text)
+    if Shell.is_folder(path) {
+      m.list_all(path, ".md", &files)
+      m.list_all(path, ".puck", &files)
+    } else if Shell.is_file(path) {
+      m.room.push(&files, Shell.Path(text = path))
+    } else {
+      let _ = Workspace.refuse(first = "path not found: `", second = one.text, third = "`")
+      return 2
+    }
+  }
+  let j = stack(Job)
+  for one in files.used() {
+    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", m.shown(one.text)) }
+    check_page(&m, &j, one.text, text)
+  }
+  Shell.say_number(j.links)
+  Shell.say(" links in ")
+  Shell.say_number(files.count)
+  Shell.say(if j.broken == 0 then " files, and each leads somewhere\n" else " files, and ")
+  if j.broken == 0 { return 0 }
+  Shell.say_number(j.broken)
+  Shell.say(if j.broken == 1 then " leads nowhere\n" else " lead nowhere\n")
+  return 1
+}
+
+// Puts what belongs to the checkout behind [to]: all but what commands make in `out`, and of the hidden folders only
+// the skills.
+positional fn take_checkout(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.Path)) {
+  let here = stack(Lists.List(Shell.Path))
+  m.list(home, false, &here)
+  for one in here.used() { if Texts.ends_with(text = one.text, end = ".md") { m.room.push(&to, one) } }
+  let folders = stack(Lists.List(Shell.Path))
+  m.list(home, true, &folders)
+  m.room.push(&folders, Shell.Path(text = m.room.joined([home, "/.claude/skills"])))
+  for one in folders.used() {
+    let name = Paths.name_of(one.text)
+    if name == "out" or (name[0] else '.') == '.' { continue }
+    m.list_all(one.text, ".md", &to)
+    m.list_all(one.text, ".puck", &to)
+  }
+}
+
+// ---- Links
+
+// The next link of a text from a place on: where its target begins and ends, and where to go on. Without one [until] is 0.
+struct Link { from: u64 = 0 until: u64 = 0 next: u64 = 0 }
+
+// Finds a link in [line], which is no code: `[words](target)`, or `[name]: target` at its start.
+positional fn next_link(line: [u8], at: u64) -> Link {
+  var is_code = false
+  for k in 0..length(line) {
+    let c = line[k]
+    if c == '`' { is_code = not is_code }
+    if k < at or is_code or c != ']' { continue }
+    let after = line[k + 1] else ' '
+    let is_name = after == ':'
+        and (line[k + 2] else 'x') == ' '
+        and (Texts.trimmed(line)[0] else ' ') == '['
+        and first_position(for d in line where d == ']') == k
+    if after != '(' and not is_name { continue }
+    let from = k + (if is_name then 3 else 2)
+    let rest = line[from..] else { continue }
+    let long = first_position(for d in rest where d == ')' or Texts.is_blank(c = d)) else length(rest)
+    if long != 0 { return Link(from = from, until = from + long, next = from + long) }
+  }
+  return Link()
+}
+
+positional fn check_page(m: &Shell.Shell, j: &Job, path: [u8], text: [u8]) {
+  let is_source = Texts.ends_with(text = path, end = ".puck")
+  let r = stack(Texts.Cursor(rest = text))
+  var number: u32 = 0
+  var is_block = false
+  while length(r.rest) > 0 bound greatest(u32) {
+    let line = r.read_part('\n')
+    number = sat(number + 1)
+    let own = Texts.trimmed(line)
+    if is_source {
+      if not Texts.starts_with(text = own, front = "//") { continue }
+    } else if Texts.starts_with(text = own, front = "```") {
+      is_block = not is_block
+      continue
+    }
+    if is_block { continue }
+    var at: u64 = 0
+    for turn in 0..256 {
+      let l = next_link(line, at)
+      if l.until == 0 { break }
+      at = l.next
+      let target = line[l.from..l.until] else { break }
+      // A comment can have code that looks like a link.
+      if is_source and Texts.find(text = target, part = ".md") == none { continue }
+      check_link(&m, &j, path, number, target)
+    }
+  }
+}
+
+// Whether [target] leads out of the checkout: `https:`, `mailto:`.
+positional fn is_address(target: [u8]) -> bool {
+  let colon = first_position(for c in target where c == ':') else { return false }
+  return colon > 1 and all(for c in target[0..colon] { Texts.is_letter(c = c) })
+}
+
+positional fn check_link(m: &Shell.Shell, j: &Job, path: [u8], line: u32, target: [u8]) {
+  if is_address(target) { return }
+  j.links = sat(j.links + 1)
+  let mark = first_position(for c in target where c == '#') else length(target)
+  let file = target[0..mark] else target
+  let heading = target[mark + 1..] else ""
+  let to = if file == "" then path else m.whole(m.room.joined([Paths.folder_of(path), "/", file]))
+  let page = page_at(&m, &j, to)
+  if not page.is_there {
+    if Shell.is_folder(to) or (heading == "" and Shell.is_file(to)) { return }
+    tell(&m, &j, path, line, ["nothing is at `", file, "`"])
+  } else if heading != "" and not has_heading(page.text, heading) {
+    tell(&m, &j, path, line, ["`", m.shown(to), "` has no heading `#", heading, "`"])
+  }
+}
+
+positional fn tell(m: &Shell.Shell, j: &Job, path: [u8], line: u32, words: [[u8]]) {
+  j.broken = sat(j.broken + 1)
+  Shell.say(m.room.joined([m.shown(path), ":", m.room.decimal(line), ": "]))
+  for word in words { Shell.say(word) }
+  Shell.say("\n")
+}
+
+// The document at [path], which is read once.
+positional fn page_at(m: &Shell.Shell, j: &Job, path: [u8]) -> Page {
+  if not Texts.ends_with(text = path, end = ".md") { return Page(path = path, text = "") }
+  for one in j.pages.used() { if one.path == path { return one } }
+  var page = Page(path = path, text = "")
+  if Shell.is_file(path) {
+    if let text = m.read(path) { page = Page(path = path, text = text, is_there = true) }
+  }
+  m.room.push(&j.pages, page)
+  return page
+}
+
+// ---- Headings
+
+// The name by which a link finds the heading [words], as GitHub makes it: small letters, digits, `-` and `_`, with a
+// `-` for each blank. Of a link in it only the words count.
+positional fn name_of(words: [u8], w: &Texts.Writer) {
+  var is_target = false
+  for i in 0..length(words) {
+    let c = words[i]
+    if is_target {
+      is_target = c != ')'
+      continue
+    }
+    if c == '(' and i > 0 and words[i - 1] == ']' {
+      is_target = true
+      continue
+    }
+    // Dashes and quotes of U+2010 to U+206F have three bytes and no place in a name.
+    let first = if i >= 2 then words[i - 2] else 0
+    let second = if i >= 1 then words[i - 1] else 0
+    let is_sign = (c == 0xE2 and (words[i + 1] else 0) & 0xFE == 0x80)
+        or (second == 0xE2 and c & 0xFE == 0x80)
+        or (first == 0xE2 and second & 0xFE == 0x80)
+    if is_sign { continue }
+    if c == ' ' { w.write("-") }
+    if Texts.is_word_byte(c = c) or c == '_' or c == '-' { w.write([Texts.lowercase(c = c)]) }
+  }
+}
+
+// Whether a heading of [text] has the name [name]. One whose words were there before has `-1`, `-2` and so on behind it.
+positional fn has_heading(text: [u8], name: [u8]) -> bool {
+  // Which of the headings with the same words is meant, if the end of [name] counts them.
+  var dash: u64 = 0
+  for i in 0..length(name) { if name[i] == '-' { dash = i } }
+  let nth: u64? = if dash == 0 then none else Texts.parse_u64(text = name[dash + 1..] else "")
+  var before: u64 = 0
+  let r = stack(Texts.Cursor(rest = text))
+  var is_block = false
+  while length(r.rest) > 0 bound greatest(u32) {
+    let line = r.read_part('\n')
+    if Texts.starts_with(text = Texts.trimmed(line), front = "```") { is_block = not is_block }
+    if is_block { continue }
+    let level = first_position(for c in line where c != '#') else 0
+    if level == 0 or level > 6 { continue }
+    let words = line[level..] else ""
+    if (words[0] else 'x') != ' ' { continue }
+    let w = stack(Texts.Writer(to = stack([u8; 1024])))
+    name_of(Texts.trimmed(words), &w)
+    let own = w.shortened()
+    if own == name { return true }
+    if let count = nth {
+      if own != name[0..dash] { continue }
+      if count != 0 and before == count { return true }
+      before = sat(before + 1)
+    }
+  }
+  return false
+}
+
+positional fn is_named(words: [u8], name: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  name_of(words, &w)
+  return w.shortened() == name
+}
+
+example {
+  is_named("1. The Puck ABI", "1-the-puck-abi") and is_named("2. `TickInput`", "2-tickinput")
+  is_named("What a [save](a.md#b) does, again", "what-a-save-does-again") and is_named("A — b_c-D", "a--b_c-d")
+}
+
+example {
+  let text = "# One\n```sh\n# no heading\n```\n## Two words\n## One\n#none\n## One\n"
+  has_heading(text, "one")
+      and has_heading(text, "two-words")
+      and has_heading(text, "one-1")
+      and has_heading(text, "one-2")
+  not has_heading(text, "one-3") and not has_heading(text, "no-heading") and not has_heading(text, "none")
+}
+
+positional fn first_target(line: [u8]) -> [u8] {
+  let l = next_link(line, 0)
+  return line[l.from..l.until] else "?"
+}
+
+example {
+  first_target("see [the words](a/b.md#c), and") == "a/b.md#c" and first_target("[name]: b.md") == "b.md"
+  first_target("no `[code](x)` here") == ""
+      and first_target("`a` [b](c \"d\")") == "c"
+      and first_target("a[1]: b") == ""
+  is_address("https://a") and is_address("mailto:a") and not is_address("a.md#b:c") and not is_address("a/b:c")
+}

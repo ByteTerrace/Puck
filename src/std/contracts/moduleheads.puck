@@ -6,7 +6,7 @@ module ModuleHeads
 export const name: [u8] = "puck"
 
 /// What the module needs and has. Each is a number of 32 bits in the section, in this order. Behind them the section
-/// says of the functions that can call themselves how often.
+/// says of the functions that can call themselves how often, with [counted] where the code counts that.
 export struct Head {
   bytes: u32 = 0       /// Of the constants and cells.
   places: u32 = 0      /// How many places in the table it takes.
@@ -14,6 +14,9 @@ export struct Head {
   exports: u32 = 0
   flags_at: u32 = 0    /// Where in the file the flags of the memory stand.
 }
+
+/// What is added to the depth of a function whose code counts its calls, for who reads the section.
+export const counted: u32 = 1 << 31
 
 /// The bytes that the constants begin on a multiple of.
 export const align: u32 = 64

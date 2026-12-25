@@ -147,6 +147,7 @@ positional fn reason(status: u32) -> [u8] {
       else if status == 206 then "Partial Content"
       else if status == 304 then "Not Modified"
       else if status == 400 then "Bad Request"
+      else if status == 403 then "Forbidden"
       else if status == 404 then "Not Found"
       else if status == 405 then "Method Not Allowed"
       else if status == 409 then "Conflict"
@@ -155,9 +156,11 @@ positional fn reason(status: u32) -> [u8] {
       else if status == 413 then "Content Too Large"
       else if status == 416 then "Range Not Satisfiable"
       else if status == 422 then "Unprocessable Content"
+      else if status == 426 then "Upgrade Required"
       else if status == 428 then "Precondition Required"
       else if status == 431 then "Request Header Fields Too Large"
       else if status == 501 then "Not Implemented"
+      else if status == 503 then "Service Unavailable"
       else "Internal Server Error"
 }
 

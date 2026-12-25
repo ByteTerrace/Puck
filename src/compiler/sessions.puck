@@ -422,6 +422,32 @@ export positional fn file_of(s: &Session, at: u32) -> &[Files.File] where length
   return file_at((s.parts.get(at) else Part()).file)
 }
 
+/// The names of the data that the worlds of the program ask for, each once.
+export positional fn data_of(s: &Session) -> [[u8]] { return named_in(&s, .Data) }
+
+/// And the names under which they export something.
+export positional fn exports_of(s: &Session) -> [[u8]] { return named_in(&s, .Export) }
+
+// The names behind the first word of all items of this kind in the worlds.
+positional fn named_in(s: &Session, kind: Grammar.SyntaxKind) -> [[u8]] {
+  let all = stack(Lists.List([u8]))
+  for own in s.parts.used() {
+    if own.sort != .world { continue }
+    let tree = &file_at((s.sources.get(own.source) else Source()).file)[0].tree
+    let end = tree.node(own.node).next
+    var at = sat(own.node + 1)
+    while at < end bound nowhere {
+      let one = tree.node(at)
+      if tree.kind(at) == kind {
+        let name = tree.tokens.text(sat(one.first + 1))
+        if not any(for had in all.used() { had == name }) { s.room.push(&all, name) }
+      }
+      at = one.next
+    }
+  }
+  return all.used()
+}
+
 /// All that the checker worked out of the module whose [KeptModules.Made] lies at [made]. Only a session that
 /// [Session.keeps] it can be asked, and any other ends the program.
 export positional fn whole_of(made: u64) -> &[Checker.Checked] where length(result) == 1 {
