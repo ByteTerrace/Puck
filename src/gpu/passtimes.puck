@@ -134,7 +134,7 @@ fn write_entry(t: &Block, w: &Texts.Writer, e: u32 in 0..entries) {
   let n = min(t.counts[e], most_samples)
   t.counts[e] = 0
   let all = &t.samples[e][0..n]
-  Sorts.sort(items = &all, room = stack([u32; most_samples]), less = (a, b) { a < b })
+  Sorts.sort_numbers(items = &all, room = stack([u32; most_samples]))
   w.write(" ")
   if e == whole { w.write("all") } else { w.write_number(e - 1) }
   w.write(" ")

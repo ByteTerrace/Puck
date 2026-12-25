@@ -151,6 +151,12 @@ export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool) where T i
   Sorts.sort(items = items, room = of.zeros(length(items)), less = less) else { of.mark_short() }
 }
 
+/// Puts whole numbers in ascending order as [Sorts.sort_numbers] does. If there is no memory for as many of them again,
+/// marks [of] short and leaves [items] as they were.
+export positional fn sort_numbers(of: &Supply, items: &[T]) where T in u8, u16, u32, u64, i8, i16, i32, i64 {
+  Sorts.sort_numbers(items = items, room = of.zeros(length(items))) else { of.mark_short() }
+}
+
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 32]))
@@ -162,6 +168,11 @@ example {
   not r.short and values[0] == 1
   r.sort(items = values, less = (a, b) { a < b })
   r.short and values[0] == 1
+  arena.reset(0)
+  r.open(&arena.source)
+  values[3] = 9
+  r.sort_numbers(&values)
+  not r.short and values[0] == 0 and values[7] == 9
 }
 
 /// Returns a copy of [items] in memory of its own, or none of them if there is no memory. As the owner of the supply

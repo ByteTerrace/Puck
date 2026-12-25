@@ -139,7 +139,7 @@ Sha384.begin                       -        -     -     -             -         
 Sha384.finish                      -        -     -     -             -                  -           -      -  as Sha384.hash
 Sha384.hash                        -        -     -     -             -                  -           -      -  OpenSSL 3.6, AVX2, 1024 bytes; behind: no schedule in vectors; one manifest at a start
 Sha384.update                      -        -     -     -             -                  -           -      -  as Sha384.hash
-Sorts.sort_by_key                  -        -     -     -             -                  -           -      -  all digits counted in one walk, 1000 keys of 40 bits; new keys each time; behind: keys of 16 bits are level, 17400 and 20800
+Sorts.sort_by_key                  -        -     -     -             -                  -           -      -  all digits counted in one walk, 1000 keys of 40 bits; new keys each time; to be timed again: since 2026-12-25 ours counts two digits in a walk and sorts most keys by their highest 16 bits alone
 Springs.follow                     -        -   250     -             -       7c315ee4a0bc.5d4e      -      -  none beside it; e^-x, cosine and sine in closed form
 Springs.follow2                    -        -     -     -             -                  -           -      -  as the flat one
 Springs.follow3                    -        -     -     -             -                  -           -      -  as the flat one
