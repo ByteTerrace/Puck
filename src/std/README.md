@@ -68,6 +68,10 @@ Which of two neighbours to take:
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
+- For results that last from one run of a program to the next, found by the digest of all that they follow from:
+  [Stores](kept/stores.puck) keeps in a pack what its last build asked for, and [KeptResults](kept/keptresults.puck) has one
+  file for many commands, from which the ones go that nobody took for the longest time. Neither opens a file.
+  [KeptDigests](kept/keptdigests.puck) gives their keys, and says of a file who wrote it and whether it is whole.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A queue holds 32, and two in which the same things wait have the same bytes and so the same hash. For that `pop`
   moves the others up. A ring has any size, in memory that its owner gives, and nothing in it moves. The call says what
